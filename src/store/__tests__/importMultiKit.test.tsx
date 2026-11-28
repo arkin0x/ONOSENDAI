@@ -210,6 +210,17 @@ describe('a thousand shards', () => {
 })
 
 describe('PUBLISH on', () => {
+  it('does not pause for rows the run would only skip: nothing is left to press for', async () => {
+    // Three pieces already yours, listed after the 500 new ones: SKIP leaves them out.
+    const mine3 = Object.fromEntries([0, 1, 2].map((i) => [`alpha-kit/zz${i}.json`, sno(`zz${i}`)]))
+    await importZip(zipOf(mine3, 'alpha-kit.zip'))
+    imp().close()
+    const files = { ...many(PUBLISH_MAX_RUN, PUBLISH_MAX_RUN), ...mine3 }
+    await importZip(zipOf(files, 'alpha-kit.zip'), { publish: true })
+    expect(sent()).toHaveLength(PUBLISH_MAX_RUN)
+    expect(imp().stall).toBeNull()
+    expect(imp().phase).toBe('done')
+  })
   it(`sends at most ${PUBLISH_MAX_RUN} a run, pauses, and pressing again sends the rest, each once`, async () => {
     const n = PUBLISH_MAX_RUN + 3
     await importZip(zipOf(many(n, n), 'alpha-kit.zip'), { publish: true })
@@ -232,13 +243,13 @@ describe('past the limit', () => {
   it(`a zip of more than ${ZIP_MAX_SHARDS} shards is refused whole, with a short line, before a file is read`, async () => {
     const files = Object.fromEntries(Array.from({ length: ZIP_MAX_SHARDS + 1 }, (_, i) => [`alpha-kit/p${i}.json`, '{}']))
     await imp().openZip(zipOf(files, 'huge.zip'))
-    expect(imp().error).toBe('That zip holds 5001 shards. Import reads up to 5000.')
+    expect(imp().error).toBe('That zip holds 5,001 shards. Import reads up to 5,000.')
     expect(imp().rows).toHaveLength(0)
     expect(imp().phase).toBe('review')
   })
 
   it('every new line is short, with no long dash and none of the words the owner keeps out', () => {
-    for (const copy of [PUBLISH_PAUSED, 'That zip holds 5001 shards. Import reads up to 5000.', 'A zip inside the zip', 'Past 5000 shards']) {
+    for (const copy of [PUBLISH_PAUSED, 'That zip holds 5,001 shards. Import reads up to 5,000.', 'A zip inside the zip', 'Past 5,000 shards']) {
       expect(copy.length).toBeLessThanOrEqual(60)
       expect(copy).not.toMatch(/[\u2013\u2014]/)
       expect(copy).not.toMatch(/\bstand(s|ing)?\b/i)

@@ -87,7 +87,7 @@ export function ZipImport(): JSX.Element | null {
   if (!s.open) return null
 
   const ready = s.rows.filter((r) => r.read === 'ok')
-  // Recomputed each render: picks and the answer to a taken name decide which pieces a shell can place.
+  // Recomputed each render: picks and the answer to a taken name decide which pieces an outer piece can place.
   const blocked = s.phase === 'review' || s.phase === 'done' ? plannedBlocks(s.rows, s.dups, s.dupMode, s.published, mineIds()) : new Map<string, string>()
   // What IMPORT would do something with: a taken name under SKIP is left out, unless a first try already made its shard.
   const todo = ready.filter((r) => r.picked && r.run !== 'done' && r.run !== 'skipped' && !(r.shardId === null && blocked.has(r.key)) && (r.shardId !== null || dupAction(s.dups[r.key] ?? null, s.dupMode).act !== 'skip'))
@@ -128,6 +128,8 @@ export function ZipImport(): JSX.Element | null {
           <ModalClose onClose={() => s.close()} disabled={running} />
         </div>
         <div className={`zipimport__line ${s.error || s.stall ? 'is-bad' : ''}`} aria-live="polite">{s.stall ? `${s.stall.toUpperCase()} ${line}` : line}</div>
+        {/* A zip of several top folders with nothing at its top: say how its kits are told apart. */}
+        {s.phase === 'review' && !s.error && s.kits.length > 1 && <div className="zipimport__meta">Each top folder is its own kit.</div>}
         {/* A sheen runs along the bar while the import works, so a long save never looks like a frozen tab. */}
         <div className={`zipimport__bar ${running ? 'is-working' : ''}`} aria-hidden><span style={{ width: `${Math.round(fraction * 100)}%` }} /></div>
         {s.rows.length > 0 && (

@@ -19,10 +19,12 @@
  * the chunk's own revision (lib/terrain/groundRevision.ts), 2 for every
  * layer made before revision 3. A diff is read against that revision's
  * ground, whatever the chunk's revision is now (rebaseBlocks moves it).
+ * A developed chunk's layer names open ground, 0 (DECK-0009 §3.10a): its
+ * ground is every cell empty, and it is read over that.
  */
 
 import { CELLS } from './coords'
-import { isGroundRevision, type GroundRevision } from './generate'
+import { isBaseGround, type BaseGround } from './groundRevision'
 
 export interface Layer {
   plane: 0 | 1
@@ -70,7 +72,7 @@ function unrun(r: unknown, into: Uint16Array, limit: number): boolean {
   return o === into.length
 }
 
-function plane(form: 'diff' | 'whole', p: 0 | 1, generated: Uint8Array, current: Uint8Array, revision: GroundRevision): Layer {
+function plane(form: 'diff' | 'whole', p: 0 | 1, generated: Uint8Array, current: Uint8Array, revision: BaseGround): Layer {
   const pal: Array<number | null> = form === 'diff' ? [null] : []
   const at = new Map<number, number>()
   const cells = new Uint16Array(CELLS)
@@ -85,21 +87,21 @@ function plane(form: 'diff' | 'whole', p: 0 | 1, generated: Uint8Array, current:
 }
 
 /** The diff of `current` from `generated`, the ground at `revision`. */
-export const diffLayer = (generated: Uint8Array, current: Uint8Array, p: 0 | 1, revision: GroundRevision): Layer => plane('diff', p, generated, current, revision)
+export const diffLayer = (generated: Uint8Array, current: Uint8Array, p: 0 | 1, revision: BaseGround): Layer => plane('diff', p, generated, current, revision)
 
 /** The whole of `current`, over the ground at `revision`. */
-export const wholeLayer = (current: Uint8Array, p: 0 | 1, revision: GroundRevision): Layer => plane('whole', p, current, current, revision)
+export const wholeLayer = (current: Uint8Array, p: 0 | 1, revision: BaseGround): Layer => plane('whole', p, current, current, revision)
 
 /** The plane to write: the diff or the whole chunk, whichever is shorter as compact JSON (DECK §5.5), against the ground at `revision`. */
-export function encodeLayer(generated: Uint8Array, current: Uint8Array, p: 0 | 1, revision: GroundRevision): Layer {
+export function encodeLayer(generated: Uint8Array, current: Uint8Array, p: 0 | 1, revision: BaseGround): Layer {
   const d = diffLayer(generated, current, p, revision)
   const w = wholeLayer(current, p, revision)
   return JSON.stringify(w).length < JSON.stringify(d).length ? w : d
 }
 
-/** The ground revision a layer was written against, or null when it names none this client makes (absent is revision 1). */
-export function layerRevision(l: Pick<Layer, 'ground'>): GroundRevision | null {
-  return isGroundRevision(l.ground) ? l.ground : null
+/** The ground a layer was written against: a revision, or open ground (0); null when it names none this client reads (absent is revision 1). */
+export function layerRevision(l: Pick<Layer, 'ground'>): BaseGround | null {
+  return isBaseGround(l.ground) ? l.ground : null
 }
 
 /**
@@ -130,7 +132,7 @@ export function isLayer(v: unknown): v is Layer {
  * null when it cannot be read (malformed, or a diff against another
  * revision's ground: read it over that one, layerRevision).
  */
-export function applyLayer(generated: Uint8Array, layer: Layer, revision: GroundRevision): Uint8Array | null {
+export function applyLayer(generated: Uint8Array, layer: Layer, revision: BaseGround): Uint8Array | null {
   if (!isLayer(layer)) return null
   // A whole chunk stands by itself; only a diff depends on the ground it was taken against.
   if (layer.form === 'diff' && layer.ground !== revision) return null

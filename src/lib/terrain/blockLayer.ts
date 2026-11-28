@@ -30,8 +30,10 @@
  *   is 0 is developed. Its base is every cell empty, and for the base
  *   revision it is a survey like any other (own rank, then `surveyed`), so
  *   where a develop comes first the reader's base is empty though the plane
- *   is surveyed. This release reads it and never writes it: a writer carries
- *   a developed plane unchanged and refuses to rebuild one (planeWritable).
+ *   is surveyed. Release 1 (#985) read it and never wrote it; this release
+ *   writes it, encoded as a diff over open ground, and the signing guard
+ *   lets a new develop out only through the explicit develop action
+ *   (assertOpenGroundCarried, its grants).
  * - The Stack (§7): per cell, the first candidate in Stack order. Ranks: 1
  *   the home owner inside their home (the 3 by 3 by 3 chunks round the chunk
  *   of their spawn coordinate, in its plane, wrapping at the axis ends), 2
@@ -231,31 +233,62 @@ export function planeGround(pl: Pick<PlaneObject, 'survey' | 'ground'>): BaseGro
 
 /**
  * Whether this release may write a new version of a plane (§3.10, §3.10a):
- * one that does not survey, or surveys at a revision it makes. A plane it
- * sets aside (a ground it does not implement) or a developed one (open
- * ground, which this release reads but never writes) is carried unchanged,
- * and its user's changes there are refused.
+ * one that does not survey, or claims a ground it reads (a revision it
+ * makes, or open ground). A plane it sets aside (a ground it does not
+ * implement) is carried unchanged, and its user's changes there are refused.
  */
 export function planeWritable(pl: Pick<PlaneObject, 'survey' | 'ground'>): boolean {
-  return !pl.survey || isGroundRevision(pl.ground)
+  return !pl.survey || isBaseGround(pl.ground)
 }
 
 /** A plane as plaintextJson writes it: what "byte for byte" compares. */
 const planeText = (pl: PlaneObject): string => plaintextJson({ planes: [pl], cobuilders: [] })
 
+/** A new develop the explicit develop action made (store/useTerrain.ts develop): its plane and its `surveyed`. Nothing else hands one out. */
+export interface DevelopGrant {
+  plane: 0 | 1
+  surveyed: number
+}
+
 /**
- * The signing-time guard of the read release (§3.10a, read before write):
- * every developed plane (`survey` true, `ground` 0) in a layer about to be
- * signed must be, byte for byte as plaintextJson writes it, a plane of one
- * of the layers it was built from (`from`: the previous version, the
- * author's other keys' layers). So a develop is only ever carried, never
- * made or changed. Throws otherwise.
+ * The signing-time guard (§3.10a): a develop goes out only where it was
+ * meant, and a claim never changes (rule 3). For each claimed plane of a
+ * layer about to be signed, against the layers it was built from (`from`:
+ * the previous version, the author's other keys' layers):
+ *
+ * - a developed plane (`survey` true, `ground` 0) must be one of theirs
+ *   byte for byte (carried), or a new version of a develop one of them
+ *   already makes (same plane, same `surveyed`: building on your plot, a
+ *   new key naming the author's develop), or a NEW develop named by
+ *   `grants`, which only the explicit develop action makes; a grant never
+ *   replaces a claim of another date in `from` (a survey over the same date
+ *   is the earlier build's rewrite, which the develop is published again
+ *   over);
+ * - a surveyed plane never replaces a develop: where `from` develops the
+ *   plane, it must name a survey one of them makes (same ground and date).
+ *
+ * Throws otherwise, and nothing is signed.
  */
-export function assertOpenGroundCarried(next: LayerPlaintext, from: ReadonlyArray<LayerPlaintext | null>): void {
+export function assertOpenGroundCarried(next: LayerPlaintext, from: ReadonlyArray<LayerPlaintext | null>, grants: readonly DevelopGrant[] = []): void {
   const known = new Set<string>()
-  for (const p of from) if (p) for (const pl of p.planes) if (pl.survey && pl.ground === OPEN_GROUND) known.add(planeText(pl))
+  const claims: Array<{ plane: 0 | 1; ground: number | undefined; surveyed: number | undefined }> = []
+  for (const p of from) if (p) for (const pl of p.planes) {
+    if (!pl.survey) continue
+    claims.push({ plane: pl.plane, ground: pl.ground ?? 2, surveyed: pl.surveyed })
+    if (pl.ground === OPEN_GROUND) known.add(planeText(pl))
+  }
   for (const pl of next.planes) {
-    if (pl.survey && pl.ground === OPEN_GROUND && !known.has(planeText(pl))) throw new Error('a developed plane is only carried by this release, never written')
+    if (!pl.survey) continue
+    const ground = pl.ground ?? 2
+    const same = claims.some((c) => c.plane === pl.plane && c.ground === ground && c.surveyed === pl.surveyed)
+    if (ground === OPEN_GROUND) {
+      if (known.has(planeText(pl)) || same) continue
+      const granted = grants.some((g) => g.plane === pl.plane && g.surveyed === pl.surveyed)
+      const other = claims.some((c) => c.plane === pl.plane && c.surveyed !== pl.surveyed)
+      if (granted && !other) continue
+      throw new Error('a new develop goes out only through the develop action, and never over another claim')
+    }
+    if (!same && claims.some((c) => c.plane === pl.plane && c.ground === OPEN_GROUND)) throw new Error('a developed plane is never surveyed')
   }
 }
 
@@ -293,9 +326,9 @@ export function decodePlane(pl: PlaneObject, ground: Uint8Array | null, createdA
   return { plane: pl.plane, survey: pl.survey, ground: ground2, surveyed: pl.survey ? readSurveyed(pl, createdAt) : createdAt, values, changed }
 }
 
-/** What a writer names on a plane (§5.4, §3.10): the ground revision it is written against, and its first survey's date. */
+/** What a writer names on a plane (§5.4, §3.10, §3.10a): the ground it is written against (a revision, or open ground), and its claim's first date. */
 export interface PlaneAt {
-  revision: GroundRevision
+  revision: BaseGround
   surveyed: number
 }
 
@@ -304,12 +337,15 @@ export interface PlaneAt {
  * chunk's ground at `named.revision`, when it surveys), and `explicit` cells
  * written as changed at their base value (which only a diff can say), in the
  * shorter of the forms that can express them. A surveyed plane always names
- * `surveyed`. Only revisions 2 and 3: this release never writes open ground
- * (§3.10a, read before write), so a call that names anything else throws.
+ * `surveyed`. Revisions 2 and 3, and open ground (§3.10a): a developed
+ * plane's base is every cell empty (`ground` is not read), and it is always
+ * a diff, as the DECK's develop vector writes it, so its explicit cells can
+ * be said and an older reader sets it aside unread. Any other ground throws.
  */
 export function encodePlane(plane: 0 | 1, survey: boolean, values: ArrayLike<number>, ground: Uint8Array, named: PlaneAt, explicit: ReadonlySet<number> = new Set()): PlaneObject {
-  if (!isGroundRevision(named.revision)) throw new Error(`encodePlane: this release writes revisions 2 and 3 only, not ${String(named.revision)}`)
-  const base = survey ? ground : new Uint8Array(CELLS)
+  if (!isBaseGround(named.revision)) throw new Error(`encodePlane: this release writes revisions 2 and 3 and open ground only, not ${String(named.revision)}`)
+  const open = survey && named.revision === OPEN_GROUND
+  const base = survey && !open ? ground : new Uint8Array(CELLS)
   const make = (form: 'diff' | 'whole'): PlaneObject => {
     const pal: Array<number | null> = form === 'diff' ? [null] : []
     const at = new Map<number, number>()
@@ -324,7 +360,7 @@ export function encodePlane(plane: 0 | 1, survey: boolean, values: ArrayLike<num
     return { plane, survey, ...(survey ? { surveyed: named.surveyed } : {}), ground: named.revision, form, pal, cells: encodeRuns(idx) }
   }
   const d = make('diff')
-  if (explicit.size > 0) return d
+  if (explicit.size > 0 || open) return d
   const w = make('whole')
   return JSON.stringify(d).length <= JSON.stringify(w).length ? d : w
 }
@@ -405,13 +441,17 @@ export function surveyedToWrite(prev: LayerPlaintext | null, plane: 0 | 1, prevC
  * changed at their base value, the other plane carried as `prev` (a layer of
  * `prevCreatedAt`) holds it, unchanged (§5.6), and the Crew. Null when that
  * is what `prev` already says. Throws when `prev`'s plane is one this release
- * may not write (planeWritable): it is never rebuilt as a survey (§3.10,
- * §3.10a rule 3), the caller holds instead. A twin plane it may not write is
- * carried unchanged, its `ground` (0 included) as written.
+ * may not write (planeWritable): it is never rebuilt (§3.10), the caller
+ * holds instead. Throws too when `prev` claims the plane at another ground
+ * than `at` (a claim never changes, §3.10a rule 3), unless `restore`: a
+ * develop published again over the survey an earlier build wrote in its
+ * place, with the develop's own date. A twin plane it may not write is
+ * carried unchanged, its `ground` as written.
  */
-export function nextPlaintext(prev: LayerPlaintext | null, plane: 0 | 1, values: ArrayLike<number>, ground: Uint8Array, at: PlaneAt, cobuilders: readonly string[] = [], explicit: ReadonlySet<number> = new Set(), prevCreatedAt = at.surveyed): LayerPlaintext | null {
+export function nextPlaintext(prev: LayerPlaintext | null, plane: 0 | 1, values: ArrayLike<number>, ground: Uint8Array, at: PlaneAt, cobuilders: readonly string[] = [], explicit: ReadonlySet<number> = new Set(), prevCreatedAt = at.surveyed, restore = false): LayerPlaintext | null {
   const was = prev?.planes.find((p) => p.plane === plane)
   if (was && !planeWritable(was)) throw new Error('nextPlaintext: a plane this release cannot write is carried, never rewritten')
+  if (was?.survey && (was.ground ?? 2) !== at.revision && !restore) throw new Error('nextPlaintext: a claim never changes')
   const mine = encodePlane(plane, true, values, ground, at, explicit)
   const crew = [...cobuilders]
   if (prev && was && JSON.stringify(was) === JSON.stringify(mine) && JSON.stringify(prev.cobuilders) === JSON.stringify(crew)) return null
@@ -619,9 +659,9 @@ const claimsSeen = (o: ClaimView): readonly SurveyEntry[] => (o.inOwnHome ? [] :
 
 /**
  * Whether DEVELOP may be offered (§3.10a rule 1): nothing the writer counts
- * claims the plane, and its author claims nothing there under any key
- * (readable or not). This release never offers it; it decides only whether
- * a first claim here would be a develop (firstClaimGround).
+ * claims the plane (in its author's own home, nobody else's claim is taken
+ * into account), and its author claims nothing there under any key
+ * (readable or not).
  */
 export function mayDevelop(o: ClaimView): boolean {
   return o.authorClaims.length === 0 && baseRevision(claimsSeen(o)) === null
@@ -631,8 +671,7 @@ export function mayDevelop(o: ClaimView): boolean {
  * What a first claim names (§3.10, §3.10a rule 2): the base of the writer's
  * view where a counted layer claims the plane (a revision, or open ground),
  * otherwise `newest` for a survey or open ground for a develop; null where
- * its author already claims the plane, whose claim never changes. A writer
- * of this release that gets open ground here refuses (it never writes it).
+ * its author already claims the plane, whose claim never changes.
  */
 export function firstClaimGround(o: ClaimView & { choice: 'survey' | 'develop'; newest: GroundRevision }): BaseGround | null {
   if (o.authorClaims.length > 0) return null
@@ -756,9 +795,8 @@ export function startAt(parts: ReadonlyArray<{ changes: PlaneChanges; builder: s
  * claimed plane names the author's own earliest claim (startAt: its ground
  * and its `surveyed`), and is written against that revision's ground; a
  * cell changed at its base value is written explicitly, so it stays a
- * change whichever revision the new layer names. A claim on open ground is
- * never written by this release (§3.10a): it throws, and the caller holds
- * (it checks plaintextWritable on every layer it starts from first).
+ * change whichever revision the new layer names. A claim on open ground
+ * (§3.10a) is written over an empty base, as the author's develop.
  */
 export function startFrom(others: ReadonlyArray<{ changes: Map<0 | 1, PlaneChanges>; createdAt: number; builder: string; id: string }>, mine: Map<0 | 1, PlaneChanges>, groundOf: GroundAt, cobuilders: readonly string[], mineKey: { builder: string; id: string } = { builder: '', id: '' }): LayerPlaintext {
   // Oldest first, so the newer layer's value is the one left standing.
@@ -769,15 +807,14 @@ export function startFrom(others: ReadonlyArray<{ changes: Map<0 | 1, PlaneChang
       .filter((c): c is { changes: PlaneChanges; builder: string; id: string } => !!c.changes)
     if (sources.length === 0) continue
     const at = startAt(sources)
-    if (at && !isGroundRevision(at.revision)) throw new Error('startFrom: a developed plane is carried by a later release, never written by this one')
-    const g = at && isGroundRevision(at.revision) ? groundOf(plane, at.revision) : null
+    const g = at && isGroundRevision(at.revision) ? groundOf(plane, at.revision) : at ? new Uint8Array(CELLS) : null
     if (at && !g) continue
     const base = g ?? new Uint8Array(CELLS)
     const values = Int32Array.from(base)
     const touched = new Set<number>()
     for (const { changes } of sources) for (const [c, v] of changes.cells) { values[c] = v; touched.add(c) }
     const explicit = new Set([...touched].filter((c) => values[c] === base[c]))
-    planes.push(encodePlane(plane, at !== null, values, base, at && isGroundRevision(at.revision) ? { revision: at.revision, surveyed: at.surveyed } : { revision: 2, surveyed: 0 }, explicit))
+    planes.push(encodePlane(plane, at !== null, values, base, at ? { revision: at.revision, surveyed: at.surveyed } : { revision: 2, surveyed: 0 }, explicit))
   }
   return { planes, cobuilders: [...cobuilders] }
 }
@@ -785,8 +822,9 @@ export function startFrom(others: ReadonlyArray<{ changes: Map<0 | 1, PlaneChang
 /**
  * A version of a layer (one of `createdAt`) that changes no cell (§5.6): each
  * plane keeps its `survey`, `ground` and `surveyed`; the Crew is the
- * writer's current one. A plane this release may not write (planeWritable:
- * set aside, or open ground) is carried as it is, never emptied (§3.10).
+ * writer's current one: a develop stays a develop, emptied (§3.10a rule 3).
+ * A plane this release may not write (planeWritable: set aside) is carried
+ * as it is, never emptied (§3.10).
  */
 export function emptiedPlaintext(p: LayerPlaintext, cobuilders: readonly string[] = [], createdAt = 0): LayerPlaintext {
   return {

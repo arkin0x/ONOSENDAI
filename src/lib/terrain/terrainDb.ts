@@ -16,8 +16,15 @@
  * - surveyed: the chunks this identity has surveyed, each with the ground
  *   revision it was first surveyed at and when (DECK-0009 §3.10, §7.5: a
  *   chunk keeps its first survey's revision). A row written before revision
- *   3 names none, and is revision 2. The ground itself is never stored:
- *   everyone computes it again.
+ *   3 names none, and is revision 2; a row naming any other value is
+ *   unknown (lib/terrain/groundRevision.ts storedRevision): not drawn, not
+ *   written. The ground itself is never stored: everyone computes it again.
+ *   A chunk this identity DEVELOPED (DECK-0009 §3.10a, open ground) is never
+ *   a surveyed row: builds from before develops existed read every surveyed
+ *   row's unknown revision as 2, and would draw rock under the plot and
+ *   could publish it again as a survey (cyberspace #130's Note). Develops
+ *   are kept in the meta store instead, one row each under
+ *   `<owner>|develop|<chunk>`, a key no earlier build reads.
  * - meta: the inventory (counts by block id, the hotbar, the chosen slot, the
  *   Quarry Charges), the first-visit hint's progress, and the Quarry Charge's
  *   drops still floating (never published).
@@ -28,7 +35,7 @@
 
 import { openDatabase, putMany, request } from '../idb'
 import { isLayer, type Layer } from './layer'
-import { storedRevision, type GroundRevision } from './groundRevision'
+import { OPEN_GROUND, storedRevision, type BaseGround } from './groundRevision'
 
 export const TERRAIN_DB = 'onosendai:terrain'
 export const DB_VERSION = 1
@@ -76,16 +83,35 @@ export interface SurveyedRow {
   surveyed?: number
 }
 
-/** A chunk's revision and first survey's date, as a surveyed row keeps them (an old row: revision 2, its `t`). */
+/** A chunk's claim and its first date, as kept (an old row: revision 2, its `t`): a revision of the ground, or open ground (0) for a develop (§3.10a). */
 export interface ChunkSurvey {
-  revision: GroundRevision
+  revision: BaseGround
   surveyed: number
 }
 
-export function surveyedOf(r: Pick<SurveyedRow, 't' | 'revision' | 'surveyed'>): ChunkSurvey {
+/** A surveyed row as this client reads it, or null when it names a revision this client does not know (storedRevision): not drawn, not written. */
+export function surveyedOf(r: Pick<SurveyedRow, 't' | 'revision' | 'surveyed'>): ChunkSurvey | null {
   const s = r.surveyed
   const t = typeof r.t === 'number' && Number.isFinite(r.t) ? Math.max(0, Math.floor(r.t / 1000)) : 0
-  return { revision: storedRevision(r.revision), surveyed: typeof s === 'number' && Number.isInteger(s) && s >= 0 ? s : t }
+  const revision = storedRevision(r.revision)
+  return revision === null ? null : { revision, surveyed: typeof s === 'number' && Number.isInteger(s) && s >= 0 ? s : t }
+}
+
+/** A develop as kept in the meta store (§3.10a): when it was made, Unix seconds, and when written, ms. */
+export interface DevelopRow {
+  surveyed: number
+  t: number
+}
+
+const developPrefix = (owner: string): string => `${owner}|develop|`
+/** Where a chunk's develop is kept: the meta store, never the surveyed store earlier builds read. */
+export const developKey = (owner: string, chunk: string): string => `${developPrefix(owner)}${chunk}`
+
+/** A develop row as read back, or null when it is not one. */
+function developOf(v: unknown): DevelopRow | null {
+  const r = v as Partial<DevelopRow> | null
+  if (!r || typeof r !== 'object' || typeof r.surveyed !== 'number' || !Number.isInteger(r.surveyed) || r.surveyed < 0) return null
+  return { surveyed: r.surveyed, t: typeof r.t === 'number' ? r.t : 0 }
 }
 
 /**
@@ -295,20 +321,47 @@ export async function readKept(db: IDBDatabase, owner: string, chunks: readonly 
   }
 }
 
-/** What one identity kept that is not per chunk: every chunk it surveyed (keys, and each one's revision), the inventory, the hint, and past its newest op. */
-export async function readOwner(db: IDBDatabase, owner: string): Promise<{ surveyed: string[]; revisions: Map<string, ChunkSurvey>; inventory: Inventory; hint: number; nextSeq: number }> {
+/**
+ * What one identity kept that is not per chunk: every chunk it surveyed or
+ * developed (keys, and each one's claim), the chunks whose stored revision
+ * this client does not know (`unknown`: kept as claimed, so they are never
+ * surveyed again, but not drawn as yours and never written), the
+ * inventory, the hint, and past its newest op. A develop wins over a
+ * surveyed row of the same chunk: a claim never changes (§3.10a rule 3), and
+ * such a row can only be an earlier build's survey over the plot.
+ */
+export async function readOwner(db: IDBDatabase, owner: string): Promise<{ surveyed: string[]; revisions: Map<string, ChunkSurvey>; unknown: string[]; inventory: Inventory; hint: number; nextSeq: number }> {
   const tx = db.transaction([OPS, SURVEYED, META], 'readonly')
-  const [rows, inv, hint, last] = await Promise.all([
+  const [rows, develops, inv, hint, last] = await Promise.all([
     request(tx.objectStore(SURVEYED).index(BY_OWNER).getAll(owner)) as Promise<SurveyedRow[]>,
+    request(tx.objectStore(META).getAll(IDBKeyRange.bound(developPrefix(owner), `${developPrefix(owner)}~`))) as Promise<Array<{ key: string; value?: unknown }>>,
     request(tx.objectStore(META).get(metaKey(owner, 'inventory'))) as Promise<{ value?: unknown } | undefined>,
     request(tx.objectStore(META).get(metaKey(owner, 'hint'))) as Promise<{ value?: unknown } | undefined>,
     request(tx.objectStore(OPS).openCursor(IDBKeyRange.bound(`${owner}|`, `${owner}|~`), 'prev')) as Promise<IDBCursorWithValue | null>,
   ])
   const lastSeq = last && typeof (last.value as OpRow).seq === 'number' ? (last.value as OpRow).seq : 0
-  const kept = rows.filter((r) => r && typeof r.chunk === 'string')
+  const revisions = new Map<string, ChunkSurvey>()
+  const unknown = new Set<string>()
+  const surveyed = new Set<string>()
+  for (const r of rows) {
+    if (!r || typeof r.chunk !== 'string') continue
+    surveyed.add(r.chunk)
+    const at = surveyedOf(r)
+    if (at) revisions.set(r.chunk, at)
+    else unknown.add(r.chunk)
+  }
+  for (const r of develops ?? []) {
+    const d = developOf(r?.value)
+    if (!d || typeof r.key !== 'string') continue
+    const chunk = r.key.slice(developPrefix(owner).length)
+    surveyed.add(chunk)
+    unknown.delete(chunk)
+    revisions.set(chunk, { revision: OPEN_GROUND, surveyed: d.surveyed })
+  }
   return {
-    surveyed: kept.map((r) => r.chunk),
-    revisions: new Map(kept.map((r) => [r.chunk, surveyedOf(r)])),
+    surveyed: [...surveyed],
+    revisions,
+    unknown: [...unknown],
     inventory: tidyInventory(inv?.value),
     hint: typeof hint?.value === 'number' ? hint.value : 0,
     nextSeq: lastSeq + 1,
@@ -319,8 +372,14 @@ export function writeOps(db: IDBDatabase, rows: OpRow[]): Promise<void> {
   return rows.length === 0 ? Promise.resolve() : putMany(db, OPS, rows)
 }
 
-/** A chunk surveyed (at `t`, ms), at a ground revision, first surveyed at `surveyed` (Unix seconds). */
+/**
+ * A chunk claimed (at `t`, ms): surveyed at a ground revision, as a surveyed
+ * row, or developed (open ground, §3.10a), as a develop row in the meta
+ * store and never as a surveyed row, so no earlier build reads a develop as
+ * a survey. `surveyed` is the claim's first date (Unix seconds).
+ */
 export function writeSurveyed(db: IDBDatabase, owner: string, chunk: string, t: number, at: ChunkSurvey): Promise<void> {
+  if (at.revision === OPEN_GROUND) return putMany(db, META, [{ key: developKey(owner, chunk), value: { surveyed: at.surveyed, t } satisfies DevelopRow }])
   return putMany(db, SURVEYED, [{ rowKey: chunkRowKey(owner, chunk), owner, chunk, t, revision: at.revision, surveyed: at.surveyed } satisfies SurveyedRow])
 }
 

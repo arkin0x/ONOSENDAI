@@ -7,6 +7,11 @@
  * - SURVEY (G) fills the chunk you stand in, or the next one in reach the way
  *   you look, with its generated ground. Standing in a surveyed chunk, its
  *   slot is CARD: the chunk's survey card (SurveyCard.tsx), what it holds.
+ *   While SURVEY is held on a chunk nobody claimed, DEVELOP rises out of it
+ *   into SMASH's place (SMASH fades away): slide the finger up to it (or
+ *   hold Shift with G) and the hold becomes DEVELOP's 10 seconds; complete,
+ *   the chunk is an open plot (DECK-0009 §3.10a), flashes bright and keeps a
+ *   blue outline (scene/PlotOutline.tsx).
  * - MINE (Q, a click or a tap on a block) and PLACE (E, a right click or a
  *   act on the block under the cross, or under the pointer: a tap mines, PLACE places.
  * - The hotbar, 1 to 9, and the bag (I): what you carry, on this device, and
@@ -22,13 +27,13 @@
  */
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Backpack, Box, Hammer, HandFist, Radar, ScrollText } from 'lucide-react'
+import { Backpack, Box, Hammer, HandFist, LandPlot, Radar, ScrollText } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import quarryIcon from '../assets/quarry-charge.png'
-import { HINT_DONE, cardChunkHere, headNow, offsetOf, surveyTarget as targetNow, terrainSession, useTerrain } from '../store/useTerrain'
+import { HINT_DONE, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, terrainSession, useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { terrainCursor } from '../scene/TerrainLayer'
-import { SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, useSurveyHold } from './surveyHold'
+import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
 import { HoldRing } from './HoldRing'
 import { walkLookBy } from '../lib/walkLook'
 import { topEscape } from '../hooks/useEscape'
@@ -175,8 +180,9 @@ export function terrainWheel(on: EventTarget): () => void {
   return () => on.removeEventListener('wheel', wheel)
 }
 
-function Key({ children }: { children: ReactNode }): JSX.Element {
-  return <kbd className="terrain-key">{children}</kbd>
+function Key({ children, desktop = false }: { children: ReactNode; desktop?: boolean }): JSX.Element {
+  // `desktop`: a key only a keyboard has a use for, hidden on a touch screen (styles.css .terrain-key--desktop).
+  return <kbd className={`terrain-key${desktop ? ' terrain-key--desktop' : ''}`}>{children}</kbd>
 }
 
 /** The carried block's dip, ms (styles.css terrain-held-dip). */
@@ -579,18 +585,120 @@ export function surveyChunk(key: string | null): boolean {
 }
 
 /**
+ * Develop the chunk `key` (DECK-0009 §3.10a). Returns whether the develop
+ * took the chunk, as surveyChunk does: store/useTerrain.ts develop asks the
+ * offer again before its first wait and marks it `surveying` only when it
+ * goes ahead. No card opens: the plot is there to build on.
+ */
+export function developChunk(key: string | null): boolean {
+  const st = useTerrain.getState()
+  if (!key) return false
+  const before = st.surveying.includes(key)
+  void st.develop(key)
+  return !before && useTerrain.getState().surveying.includes(key)
+}
+
+/**
  * Start the 5 second hold that surveys when it completes (surveyHold.ts), on
  * the chunk SURVEY offers as it starts: that chunk is lit while it is held
  * (scene/SurveyGlow.tsx) and is the one surveyed, whatever the look does meanwhile.
+ * Where DEVELOP is offered on it (store/useTerrain.ts developOffered), the
+ * hold can switch to DEVELOP's 10 seconds (switchSurveyHold); complete, it
+ * develops the chunk instead, and the flash is the bright one.
  */
 export function holdSurvey(): void {
   if (useSurveyHold.getState().since !== null) return
-  // The glow flashes only once the survey has taken the chunk, never over one it turned down.
-  startSurveyHold((key) => {
-    // A hold that began as CARD is over: its press goes with it, so the next tap on CARD opens the card (review of #956).
-    if (cardPress?.surveying) cardPress = null
-    if (surveyChunk(key) && key) flashSurvey(key)
-  }, performance.now(), surveyTarget())
+  const key = surveyTarget()
+  // A hold that began as CARD is over when it completes: its press goes with it, so the next tap on CARD opens the card (review of #956).
+  const endCard = (): void => { if (cardPress?.surveying) cardPress = null }
+  // The glow flashes only once the claim has taken the chunk, never over one it turned down.
+  startSurveyHold((k) => {
+    endCard()
+    if (surveyChunk(k) && k) flashSurvey(k)
+  }, performance.now(), key, developOffered(key) ? (k) => {
+    endCard()
+    if (developChunk(k) && k) flashSurvey(k, performance.now(), true)
+  } : null)
+}
+
+/** How far outside SURVEY and DEVELOP a finger may stray, CSS pixels, and still hold them. */
+export const FINGER_SLOP = 14
+
+/** A button's box on screen, as getBoundingClientRect gives it. */
+type Box4 = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>
+
+/**
+ * Which hold a finger at (x, y) asks for (owner, 2026-11-28: "sliding your
+ * finger up switches the DEVELOP button to be active"): with DEVELOP up over
+ * SURVEY, anywhere in their column (a little either side) from DEVELOP's top
+ * to SURVEY's bottom is one or the other, split halfway across the gap
+ * between them, so the gap is never a dead zone; without it, SURVEY's box
+ * (and a little round it). Anywhere else is 'off': the finger slid away,
+ * and the hold is cancelled.
+ */
+export function fingerZone(x: number, y: number, survey: Box4, develop: Box4 | null, slop: number = FINGER_SLOP): 'survey' | 'develop' | 'off' {
+  if (develop) {
+    const left = Math.min(survey.left, develop.left) - slop
+    const right = Math.max(survey.right, develop.right) + slop
+    if (x >= left && x <= right && y >= develop.top - slop && y <= survey.bottom + slop) return y < (develop.bottom + survey.top) / 2 ? 'develop' : 'survey'
+    return 'off'
+  }
+  return x >= survey.left - slop && x <= survey.right + slop && y >= survey.top - slop && y <= survey.bottom + slop ? 'survey' : 'off'
+}
+
+/** The finger that pressed SURVEY, followed over the whole window while DEVELOP is offered (followFinger), or null. */
+let finger: { id: number; stop: () => void } | null = null
+
+/** Stop following the finger on SURVEY. */
+export function stopFinger(): void {
+  const f = finger
+  finger = null
+  f?.stop()
+}
+
+/**
+ * Follow the finger that pressed SURVEY (`id`) wherever it slides, while its
+ * hold runs: over DEVELOP the hold is DEVELOP's, back over SURVEY it is
+ * SURVEY's (each switch starts the timer again: surveyHold.ts
+ * switchSurveyHold), off both it is cancelled; lifted, it ends (cancelled
+ * unless complete), and a tap on CARD opens the card as ever. `surveyEl` is
+ * SURVEY's button; DEVELOP's is found by its class while it shows.
+ */
+export function followFinger(id: number, surveyEl: HTMLElement): void {
+  stopFinger()
+  const move = (ev: Event): void => {
+    const e = ev as PointerEvent
+    if (e.pointerId !== id) return
+    const st = useSurveyHold.getState()
+    // Only a hold DEVELOP is offered on is followed past SURVEY's box: without it, SURVEY's own leave cancels, as ever.
+    if (st.since === null || !st.offer) return
+    const dev = document.querySelector<HTMLElement>('.terrain-act--develop')
+    const zone = fingerZone(e.clientX, e.clientY, surveyEl.getBoundingClientRect(), dev ? dev.getBoundingClientRect() : null)
+    if (zone === 'off') { stopFinger(); abandonCard(); cancelSurveyHold(); return }
+    switchSurveyHold(zone)
+  }
+  const up = (ev: Event): void => {
+    if ((ev as PointerEvent).pointerId !== id) return
+    stopFinger()
+    if (!releaseCard()) cancelSurveyHold()
+  }
+  const cancel = (ev: Event): void => {
+    if ((ev as PointerEvent).pointerId !== id) return
+    stopFinger()
+    abandonCard()
+    cancelSurveyHold()
+  }
+  window.addEventListener('pointermove', move, true)
+  window.addEventListener('pointerup', up, true)
+  window.addEventListener('pointercancel', cancel, true)
+  finger = {
+    id,
+    stop: () => {
+      window.removeEventListener('pointermove', move, true)
+      window.removeEventListener('pointerup', up, true)
+      window.removeEventListener('pointercancel', cancel, true)
+    },
+  }
 }
 
 /**
@@ -660,6 +768,8 @@ export function terrainKeys(on: EventTarget): () => void {
     const slot = slotKey(e.code)
     if (slot !== null) { take(); st.selectSlot(slot); return }
     if (e.code === 'KeyG') { take(); if (!e.repeat) { if (cardChunkHere() && st.surveying.length === 0 && useSurveyHold.getState().since === null) pressCard(); else holdSurvey() } return }
+    // G held where DEVELOP is offered: Shift switches the hold to DEVELOP while it is down (the finger's slide up), and back on its release.
+    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && useSurveyHold.getState().since !== null && useSurveyHold.getState().offer) { take(); if (!e.repeat) switchSurveyHold('develop'); return }
     if (e.code === 'KeyF') { take(); if (!e.repeat) holdSmash(); return }
     if (e.code === 'KeyR' && useBlueprintTool.getState().capturing) { take(); if (!e.repeat) recordAtCursor(); return }
     if (e.code === 'KeyQ') { take(); if (!e.repeat) terrainInput.action = { kind: 'mine', at: null }; return }
@@ -669,9 +779,10 @@ export function terrainKeys(on: EventTarget): () => void {
   const up = (ev: Event): void => {
     const code = (ev as KeyboardEvent).code
     if (code === 'KeyG' && !releaseCard()) cancelSurveyHold()
+    if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
     if (code === 'KeyF') cancelSmashHold()
   }
-  const blur = (): void => { abandonCard(); cancelSurveyHold(); cancelSmashHold() }
+  const blur = (): void => { stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() }
   on.addEventListener('keydown', down, true)
   on.addEventListener('keyup', up, true)
   const win = typeof window !== 'undefined' ? window : null
@@ -680,6 +791,7 @@ export function terrainKeys(on: EventTarget): () => void {
     on.removeEventListener('keydown', down, true)
     on.removeEventListener('keyup', up, true)
     win?.removeEventListener('blur', blur)
+    stopFinger()
     abandonCard()
     cancelSurveyHold()
     cancelSmashHold()
@@ -705,6 +817,9 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   useEffect(() => { resetTerrainInput() }, [])
 
   const holding = useSurveyHold((s) => s.since !== null)
+  // DEVELOP up out of SURVEY while a hold DEVELOP is offered on runs (SMASH fades away), and whether it is DEVELOP's now.
+  const offering = useSurveyHold((s) => s.since !== null && s.offer)
+  const developing = useSurveyHold((s) => s.since !== null && s.mode === 'develop')
   const smashing = useSmashHold((s) => s.since !== null)
   const smashMs = useSmashHold((s) => s.ms)
   const bare = useTerrain((s) => !isCompiler(s.inventory.hotbar[s.inventory.slot]))
@@ -714,7 +829,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   // CARD in SURVEY's slot: standing in a surveyed chunk, while no survey is held or under way (those show SURVEY's own state).
   const showCard = !!card && !holding && !surveying
   // A SURVEY or SMASH hold the fold hides would never hear its finger lift: it ends there.
-  useEffect(() => { if (folded) { abandonCard(); cancelSurveyHold(); cancelSmashHold() } }, [folded])
+  useEffect(() => { if (folded) { stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() } }, [folded])
   // A tour run guides TERRAIN itself (tutorial/terrainRoute.ts): its own three steps wait until after, their slot kept.
   const touring = useTutorial((s) => s.active)
 
@@ -766,9 +881,11 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <button className="terrain-act terrain-act--place" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); terrainInput.action = { kind: 'place', at: null } }} title="Place the chosen block (E, or right click)" aria-label="Place (E)"><Box size={15} strokeWidth={2.25} aria-hidden />PLACE<Key>E</Key></button>
         {/* SMASH, a hold (smashHold.ts; the times are lib/blueprint/smash.ts COMPILER_HOLD_MS and BARE_HOLD_MS). A hammer
             with the Compiler in hand, a fist with a bare hand (owner, 2026-11-27). Its slot is always there. */}
-        <span className="terrain-tools__slot terrain-tools__slot--smash">
+        <span className={`terrain-tools__slot terrain-tools__slot--smash${offering ? ' is-developing' : ''}`}>
           <button
             className={`terrain-act terrain-act--smash${smashing ? ' is-holding' : ''}${bare ? ' is-bare' : ''}`}
+            aria-hidden={offering || undefined}
+            tabIndex={offering ? -1 : undefined}
             style={{ ['--hold-ms' as string]: `${smashMs || (bare ? BARE_HOLD_MS : COMPILER_HOLD_MS)}ms` }}
             {...noCallout}
             onPointerDown={(e) => {
@@ -785,6 +902,29 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
             {bare ? <HandFist size={15} strokeWidth={2.25} aria-hidden data-icon="fist" /> : <Hammer size={15} strokeWidth={2.25} aria-hidden data-icon="hammer" />}{smashing ? 'Smashing' : 'SMASH'}<Key>F</Key>
             <span className="terrain-act__bar" aria-hidden />
           </button>
+          {/* DEVELOP, risen out of SURVEY into SMASH's place while a hold it is offered on runs (owner, 2026-11-28): the
+              finger that holds SURVEY slides up onto it (followFinger), or Shift while G is held. A plot's blue. */}
+          {offering && (
+            <button
+              className={`terrain-act terrain-act--develop${developing ? ' is-active is-holding' : ''}`}
+              style={{ ['--hold-ms' as string]: `${DEVELOP_HOLD_MS}ms` }}
+              {...noCallout}
+              onPointerDown={(e) => {
+                e.preventDefault(); e.stopPropagation()
+                try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
+                // Pressed on its own (a second finger, a mouse while G is held): the hold is DEVELOP's while that press stays on it.
+                const switched = switchSurveyHold('develop')
+                const survey = switched && typeof document !== 'undefined' ? document.querySelector<HTMLElement>('.terrain-act--survey') : null
+                if (survey) followFinger(e.pointerId, survey)
+              }}
+              title="Develop this chunk: an open plot to build on (slide up from SURVEY, or hold G then Shift)"
+              aria-label="Develop: slide up from survey (hold G, then Shift)"
+              aria-pressed={developing}
+            >
+              <LandPlot size={15} strokeWidth={2.25} aria-hidden data-icon="develop" />{developing ? 'Developing' : 'DEVELOP'}<Key desktop>⇧</Key>
+              <span className="terrain-act__bar" aria-hidden />
+            </button>
+          )}
         </span>
         <AirStepper />
         {/* SURVEY's slot: CARD while you stand in a surveyed chunk (a tap shows its survey card; held, it surveys the next
@@ -793,7 +933,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <span className="terrain-tools__slot terrain-tools__slot--survey">
           {(card || target || surveying || holding) && (
             <button
-              className={`terrain-act terrain-act--survey${holding ? ' is-holding' : ''}${showCard ? ' is-card' : ''}`}
+              className={`terrain-act terrain-act--survey${holding && !developing ? ' is-holding' : ''}${showCard ? ' is-card' : ''}`}
               style={{ ['--hold-ms' as string]: `${SURVEY_HOLD_MS}ms` }}
               disabled={surveying}
               {...noCallout}
@@ -804,15 +944,17 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
                 if (surveying) return
                 if (showCard) pressCard()
                 else holdSurvey()
+                // Where DEVELOP is offered, the finger is followed past SURVEY's box: up onto DEVELOP and back.
+                followFinger(e.pointerId, e.currentTarget)
               }}
-              onPointerUp={() => { if (!releaseCard()) cancelSurveyHold() }}
-              onPointerLeave={() => { abandonCard(); cancelSurveyHold() }}
-              onPointerCancel={() => { abandonCard(); cancelSurveyHold() }}
+              onPointerUp={() => { stopFinger(); if (!releaseCard()) cancelSurveyHold() }}
+              onPointerLeave={() => { if (!useSurveyHold.getState().offer) { stopFinger(); abandonCard(); cancelSurveyHold() } }}
+              onPointerCancel={() => { stopFinger(); abandonCard(); cancelSurveyHold() }}
               title={showCard ? 'Survey card (G). Hold to survey the next chunk ahead' : 'Survey this chunk (hold G)'}
               aria-label={showCard ? 'Survey card (G)' : 'Hold to survey (hold G)'}
             >
               {showCard ? <ScrollText size={15} strokeWidth={2.25} aria-hidden data-icon="card" /> : <Radar size={15} strokeWidth={2.25} aria-hidden data-icon="survey" />}
-              {surveying ? '...' : holding ? 'Surveying' : showCard ? 'CARD' : 'SURVEY'}<Key>G</Key>
+              {surveying ? '...' : holding && !developing ? 'Surveying' : showCard ? 'CARD' : 'SURVEY'}<Key>G</Key>
               <span className="terrain-act__bar" aria-hidden />
             </button>
           )}

@@ -35,7 +35,7 @@ vi.mock('../../store/terrainShare', async (orig) => {
 
 import { createElement } from 'react'
 import { mount } from '../../test/elementRoot'
-import { PLOT_LABEL, PLOT_VALUE, SurveyCard } from '../SurveyCard'
+import { PLOT_LABEL, PLOT_NOTE, PLOT_VALUE, SurveyCard } from '../SurveyCard'
 import { setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { useCyberspace } from '../../store/useCyberspace'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
@@ -98,6 +98,9 @@ describe('the survey card for a plot', () => {
       expect(m.says('26 NOV 2026')).toBe(true)
       expect(m.says('28 NOV 2026')).toBe(false)
       expect(m.says('HARDNESS')).toBe(false)
+      // One short line where the hardness is: what a plot is for.
+      expect(PLOT_NOTE).toBe('No ore here: build with blocks you carry.')
+      expect(m.says(PLOT_NOTE)).toBe(true)
       expect(m.all().some((h) => h.props.role === 'meter')).toBe(false)
       expect(m.says('Ground revision')).toBe(false)
       expect(m.says('Open ground')).toBe(true)

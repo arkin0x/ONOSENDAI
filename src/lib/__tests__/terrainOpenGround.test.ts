@@ -391,7 +391,7 @@ describe('the write release (§3.10a): a develop is written, and a claim never c
         if (/^\s*(\*|\/\/)/.test(line)) return
         if (/choice:\s*'develop'/.test(line) || /\bground:\s*(0|OPEN_GROUND)\b/.test(line) || /\brevision:\s*(0|OPEN_GROUND)\b/.test(line)
           || /(encodePlane|nextPlaintext|startFrom|writeSurveyed|encodeLayer)\([^)]*OPEN_GROUND/.test(line)
-          || /claimChunk\([^)]*'develop'\)/.test(line)) hits.add(f.slice(root.length + 1))
+          || /claimChunk\([^)]*'develop'/.test(line)) hits.add(f.slice(root.length + 1))
       })
     }
     // store/useTerrain.ts: the develop action and a first claim on a plot (§3.10a rule 2); lib/terrain/terrainDb.ts: develops read back

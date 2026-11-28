@@ -24,6 +24,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../HeldCompiler', () => ({ HeldCompiler: () => null }))
+// The offer rule is the store's (tested with the real store in store/__tests__/terrainOpenGround.test.ts): here a chunk 'k' is
+// always open and offered, so the screen's own gating (the tour) is what is tested.
+vi.mock('../../store/useTerrain', async (orig) => ({ ...(await orig<typeof import('../../store/useTerrain')>()), developOffered: (k: string | null) => k === 'k', surveyTarget: () => 'k' }))
 
 // A window that hears events (followFinger, terrainKeys' blur), with the timers TERRAIN's screen uses.
 const win = Object.assign(new EventTarget(), { setInterval, clearInterval, setTimeout, clearTimeout })
@@ -44,10 +47,11 @@ import { createElement } from 'react'
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from '../surveyHold'
 import { DEVELOP_BLUE, HOLD_ACTIONS } from '../holdProgress'
-import { FINGER_SLOP, TerrainView, fingerZone, followFinger, stopFinger, terrainKeys } from '../TerrainView'
+import { FINGER_DEPTH, FINGER_SLOP, TerrainView, developHere, fingerZone, followFinger, holdSurvey, stopFinger, terrainKeys } from '../TerrainView'
+import { useTutorial } from '../../store/useTutorial'
 import { GLOW_BRIGHT_COLOUR, GLOW_BRIGHT_FACE, GLOW_BRIGHT_MS, GLOW_COLOUR, GLOW_FLASH_FACE, glowColour, glowLook, type GlowLook } from '../surveyGlow'
 import { PLOT_OUTLINES_MAX, plotsToOutline } from '../plotOutline'
-import { makePlotOutlines } from '../../scene/PlotOutline'
+import { FACE_GLOW_BASE, FACE_GLOW_EDGE, makePlotFaces, makePlotOutlines, plotHere } from '../../scene/PlotOutline'
 import { useTerrain } from '../../store/useTerrain'
 import { useCyberspace } from '../../store/useCyberspace'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
@@ -59,6 +63,7 @@ afterEach(() => {
   useSurveyHold.setState({ flash: null })
   useTerrain.setState({ active: false, inventory: emptyInventory() })
   useCyberspace.setState({ walking: false })
+  useTutorial.setState({ active: false })
 })
 
 describe('the hold: survey, slide up to DEVELOP, slide down, release', () => {
@@ -129,12 +134,22 @@ describe('where the finger is', () => {
   const develop = { left: 100, right: 186, top: 600, bottom: 654 }
   const survey = { left: 100, right: 186, top: 658, bottom: 696 }
 
-  it('over DEVELOP, over SURVEY, split halfway across the gap; off both is off', () => {
-    expect(fingerZone(140, 620, survey, develop)).toBe('develop')
-    expect(fingerZone(140, 680, survey, develop)).toBe('survey')
-    expect(fingerZone(140, 655, survey, develop)).toBe('develop')
-    expect(fingerZone(140, 657, survey, develop)).toBe('survey')
-    expect(fingerZone(140, 600 - FINGER_SLOP - 1, survey, develop)).toBe('off')
+  it('DEVELOP only once the finger is well inside it (30% of its height past its edge); back to SURVEY only once as far inside SURVEY; between, the hold stays', () => {
+    const into = develop.bottom - FINGER_DEPTH * 54
+    expect(FINGER_DEPTH).toBe(0.3)
+    // From SURVEY: just over the edge, and the gap, keep SURVEY; well inside DEVELOP switches.
+    expect(fingerZone(140, 650, survey, develop, 'survey')).toBe('survey')
+    expect(fingerZone(140, 656, survey, develop, 'survey')).toBe('survey')
+    expect(fingerZone(140, into + 0.5, survey, develop, 'survey')).toBe('survey')
+    expect(fingerZone(140, into, survey, develop, 'survey')).toBe('develop')
+    expect(fingerZone(140, 610, survey, develop, 'survey')).toBe('develop')
+    // From DEVELOP: back over the gap and SURVEY's top keeps DEVELOP; well inside SURVEY goes back.
+    const back = survey.top + FINGER_DEPTH * 38
+    expect(fingerZone(140, 660, survey, develop, 'develop')).toBe('develop')
+    expect(fingerZone(140, back - 0.5, survey, develop, 'develop')).toBe('develop')
+    expect(fingerZone(140, back, survey, develop, 'develop')).toBe('survey')
+    // Off both is off.
+    expect(fingerZone(140, 600 - FINGER_SLOP - 1, survey, develop, 'develop')).toBe('off')
     expect(fingerZone(186 + FINGER_SLOP + 1, 620, survey, develop)).toBe('off')
     expect(fingerZone(186 + FINGER_SLOP, 620, survey, develop)).toBe('develop')
     expect(fingerZone(140, 696 + FINGER_SLOP + 1, survey, develop)).toBe('off')
@@ -158,6 +173,9 @@ describe('where the finger is', () => {
       expect(useSurveyHold.getState().ms).toBe(DEVELOP_HOLD_MS)
       // Another finger moving changes nothing.
       move(140, 680, 8)
+      expect(useSurveyHold.getState().mode).toBe('develop')
+      // Back over the gap: still DEVELOP (hysteresis); well into SURVEY: SURVEY.
+      move(140, 657)
       expect(useSurveyHold.getState().mode).toBe('develop')
       move(140, 680)
       expect(useSurveyHold.getState().mode).toBe('survey')
@@ -252,6 +270,39 @@ describe('on screen', () => {
   })
 })
 
+describe('never during a tour run', () => {
+  const find = (m: Mounted, cls: string): Host | undefined => m.all().find((h) => String(h.props.className ?? '').split(' ').includes(cls))
+
+  it('a SURVEY hold during the tour offers no DEVELOP: no button, SMASH stays, Shift does nothing', async () => {
+    expect(developHere('k')).toBe(true)
+    holdSurvey()
+    expect(useSurveyHold.getState().offer).toBe(true)
+    cancelSurveyHold()
+    useTutorial.setState({ active: true })
+    expect(developHere('k')).toBe(false)
+    holdSurvey()
+    expect(useSurveyHold.getState()).toMatchObject({ key: 'k', offer: false })
+    cancelSurveyHold()
+    // Even a hold that was offered DEVELOP before the tour began shows none while it runs.
+    useCyberspace.setState({ walking: true })
+    useTerrain.setState({ active: true, loading: false, sheet: false, inventory: emptyInventory() })
+    const m = await mount(createElement(TerrainView))
+    const keys = new EventTarget()
+    const stop = terrainKeys(keys)
+    try {
+      startSurveyHold(() => {}, performance.now(), 'k', () => {})
+      await settled()
+      expect(find(m, 'terrain-act--develop')).toBeUndefined()
+      expect(String(find(m, 'terrain-tools__slot--smash')!.props.className)).not.toContain('is-developing')
+      keys.dispatchEvent(Object.assign(new Event('keydown'), { code: 'ShiftLeft', repeat: false, metaKey: false, ctrlKey: false, altKey: false }))
+      expect(useSurveyHold.getState().mode).toBe('survey')
+    } finally {
+      stop()
+      await m.unmount()
+    }
+  })
+})
+
 describe('the flash and the outline', () => {
   it('a develop\'s flash is the bright one: longer, brighter faces, a pale bright blue; DEVELOP held glows blue', () => {
     flashSurvey('k', 1000, true)
@@ -288,6 +339,26 @@ describe('the flash and the outline', () => {
     const got = plotsToOutline(many, () => 0, [0, 0, 0])
     expect(got).toHaveLength(PLOT_OUTLINES_MAX)
     expect(got[0].key).toBe('p0')
+  })
+
+  it('from inside a plot: its faces glow softly at their borders and are clear in their middle, in a plot\'s blue', () => {
+    const f = makePlotFaces()
+    expect(f.material.uniforms.uEdge.value).toBe(FACE_GLOW_EDGE)
+    expect(`#${f.material.uniforms.uColor.value.getHexString()}`).toBe(DEVELOP_BLUE)
+    expect(f.material.depthWrite).toBe(false)
+    expect(f.material.transparent).toBe(true)
+    // The glow at a face's edge, a few blocks in, and its middle (the shader's own falloff).
+    const u = f.material.uniforms
+    const a = (e: number): number => u.uBase.value + FACE_GLOW_EDGE * Math.exp(-e * u.uFalloff.value)
+    expect(a(0)).toBeCloseTo(FACE_GLOW_BASE + FACE_GLOW_EDGE)
+    expect(a(4 / 32)).toBeLessThan(FACE_GLOW_BASE + FACE_GLOW_EDGE * 0.4)
+    // A wall's middle keeps only the faint tint, so a wall reads as the plot's from the middle too; one near you glows more.
+    expect(a(0.5)).toBeCloseTo(FACE_GLOW_BASE, 2)
+    expect(FACE_GLOW_BASE).toBeGreaterThan(0)
+    expect(u.uNear.value).toBeGreaterThan(FACE_GLOW_BASE)
+    expect(plotHere([1, 0, 0], [1, 0, 0])).toBe(true)
+    expect(plotHere([1, 0, 0], [0, 0, 0])).toBe(false)
+    f.geometry.dispose(); f.material.dispose()
   })
 
   it('the outline: one shared geometry and one blue material for a pool of 27 lines, hidden until a plot needs one, never taking a tap', () => {

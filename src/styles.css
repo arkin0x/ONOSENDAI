@@ -17475,5 +17475,3 @@ div.bpt-tile__hit { cursor: default; }
 @media (hover: none), (pointer: coarse) {
   .terrainview .terrain-key--desktop { display: none; }
 }
-/* A plot's survey card: one line where a surveyed chunk's hardness is. */
-.survey-card__plot-note { margin: 6px 0 0; font-size: 11px; color: rgba(255, 255, 255, 0.82); letter-spacing: 0.02em; }

@@ -374,13 +374,23 @@ export function writeOps(db: IDBDatabase, rows: OpRow[]): Promise<void> {
 
 /**
  * A chunk claimed (at `t`, ms): surveyed at a ground revision, as a surveyed
- * row, or developed (open ground, §3.10a), as a develop row in the meta
- * store and never as a surveyed row, so no earlier build reads a develop as
- * a survey. `surveyed` is the claim's first date (Unix seconds).
+ * row (any develop row of the chunk removed with it), or developed (open
+ * ground, §3.10a), as a develop row in the meta store and never as a
+ * surveyed row, so no earlier build reads a develop as a survey.
+ * `surveyed` is the claim's first date (Unix seconds).
  */
 export function writeSurveyed(db: IDBDatabase, owner: string, chunk: string, t: number, at: ChunkSurvey): Promise<void> {
   if (at.revision === OPEN_GROUND) return putMany(db, META, [{ key: developKey(owner, chunk), value: { surveyed: at.surveyed, t } satisfies DevelopRow }])
-  return putMany(db, SURVEYED, [{ rowKey: chunkRowKey(owner, chunk), owner, chunk, t, revision: at.revision, surveyed: at.surveyed } satisfies SurveyedRow])
+  // A survey kept: a develop row of the same chunk goes, in the same transaction, so a claim that moved onto a survey (another tab, or
+  // another device of yours, claimed first: §3.10a rule 3) is never read back as a develop, nor hands out a develop's grant.
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([SURVEYED, META], 'readwrite')
+    tx.objectStore(SURVEYED).put({ rowKey: chunkRowKey(owner, chunk), owner, chunk, t, revision: at.revision, surveyed: at.surveyed } satisfies SurveyedRow)
+    tx.objectStore(META).delete(developKey(owner, chunk))
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'))
+  })
 }
 
 export function writeInventory(db: IDBDatabase, owner: string, inv: Inventory): Promise<void> {

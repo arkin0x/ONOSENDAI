@@ -185,8 +185,10 @@ export interface TerrainState {
    * DEVELOP a chunk, by key (DECK-0009 §3.10a): claim it on open ground, a
    * flat plot with no generated rock, ore or rare blocks, to build on with
    * blocks mined elsewhere. Only where it is offered (developOffered).
+   * `taken` runs once the offer has been asked again and holds, as the
+   * develop goes ahead (the bright flash waits for it).
    */
-  develop: (key: string) => Promise<void>
+  develop: (key: string, taken?: () => void) => Promise<void>
   /** Mine the block a ray hit (cs offsets). True when it was mined. */
   mine: (hit: RayHit | null) => boolean
   /**
@@ -422,7 +424,7 @@ function surveyShown(s: TerrainSession, slot: ChunkSlot | null): slot is ChunkSl
  * where it is offered (developOffered), asked again once your published
  * layer here is read.
  */
-async function claimChunk(key: string, choice: 'survey' | 'develop'): Promise<void> {
+async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () => void): Promise<void> {
   const st = useTerrain.getState()
   const s = terrainSession
   if (!s || st.surveying.includes(key)) return
@@ -444,6 +446,7 @@ async function claimChunk(key: string, choice: 'survey' | 'develop'): Promise<vo
     if (terrainSession !== s) return
     if (lockedHere(s, slot)) { useTerrain.getState().say(NEWER_NEEDED); return }
     if (develop && !developOffered(key, s)) { useTerrain.getState().say(DEVELOP_TAKEN); return }
+    taken?.()
     s.surveyedKeys.add(key)
     s.revisions.set(key, at)
     await build(s, slot)
@@ -453,8 +456,9 @@ async function claimChunk(key: string, choice: 'survey' | 'develop'): Promise<vo
     // A claim is shared like any change (DECK-0009 §3.1, §3.10a).
     noteChange(key)
     clearWalker(s, key)
-    count('surveyed')
-    noteMining({ type: 'survey', chunk: key }, s.owner)
+    // A develop is its own count: never a survey in the MINING numbers, nor the tour's "surveyed".
+    if (at.revision === OPEN_GROUND) noteMining({ type: 'develop', chunk: key }, s.owner)
+    else { count('surveyed'); noteMining({ type: 'survey', chunk: key }, s.owner) }
     useTerrain.getState().say(at.revision === OPEN_GROUND ? DEVELOPED_WORDS : 'Terrain revealed from cyberspace\'s structure.')
   } catch {
     s.surveyedKeys.delete(key)
@@ -466,7 +470,7 @@ async function claimChunk(key: string, choice: 'survey' | 'develop'): Promise<vo
 }
 
 /** Said once a chunk is developed: the plot is yours to build on. */
-export const DEVELOPED_WORDS = 'Developed: an open plot to build on.'
+export const DEVELOPED_WORDS = 'Developed.'
 /** Said when DEVELOP is asked where it is not offered (§3.10a rule 1). */
 export const DEVELOP_TAKEN = 'Only an unclaimed chunk can be developed.'
 
@@ -523,7 +527,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
 
   survey: (key) => claimChunk(key, 'survey'),
 
-  develop: (key) => claimChunk(key, 'develop'),
+  develop: (key, taken) => claimChunk(key, 'develop', taken),
 
   mine: (hit) => {
     const s = terrainSession
@@ -1072,6 +1076,8 @@ export function hereSurveyedBy(s: TerrainSession | null = terrainSession): 'you'
   const here = s.world.slotAtCs(w[0], w[1], w[2])
   if (!here || !here.inSpace) return null
   if (s.surveyedKeys.has(here.key)) return 'you'
+  // A chunk of your own home only others claimed waits for your own SURVEY (homeWaiting): unsurveyed for you, so the tour asks for one.
+  if (homeWaiting(s, here)) return null
   return surveyedForYou(here.key) ? 'someone' : null
 }
 
@@ -1220,7 +1226,8 @@ export async function groundFor(chunk: string | ChunkBase): Promise<{ revision: 
   return { revision, blocks: g.blocks, base, facts: typeof g.family === 'string' ? { family: g.family, maxK: g.maxK, meanK: g.meanK, top: g.top } : null }
 }
 
-connectShareHost({
+/** What the field hands store/terrainShare.ts (exported for tests: a rebase or adopt for another identity does nothing). */
+export const terrainShareHost: Parameters<typeof connectShareHost>[0] & object = {
   field: () => {
     const s = terrainSession
     return s ? {
@@ -1233,10 +1240,11 @@ connectShareHost({
   active: () => useTerrain.getState().active,
   fold: async (key) => { const s = terrainSession; if (s) await foldKey(s, key) },
   redisplay,
-  adopt: async (key, cells) => {
+  adopt: async (owner, key, cells) => {
     const s = terrainSession
     const slot = s?.world.slotByKey(key)
-    if (!s || !slot?.generated || !slot.own) return
+    // Only the identity whose publish asked: a switch of identity mid-publish never touches another identity's blocks.
+    if (!s || s.owner !== owner || !slot?.generated || !slot.own) return
     // Another key's blocks a new key started from (store/terrainShare.ts, DECK-0009 §5.6): yours on this device now.
     for (const [c, v] of cells) slot.own[c] = Math.min(v, 255)
     for (const { change } of s.pending.get(key) ?? []) slot.own[change.cell] = change.id
@@ -1245,12 +1253,14 @@ connectShareHost({
     if (s.db) await foldChunk(s.db, s.owner, key, layer, [], Date.now()).catch(() => { /* kept in memory */ })
     redisplay(key)
   },
-  rebase: async (key, revision, surveyed, changed) => {
+  rebase: async (owner, key, revision, surveyed, changed) => {
     const s = terrainSession
     const slot = s?.world.slotByKey(key)
-    if (!s || !slot?.generated || !slot.own || (slot.revision ?? 2) === revision) return
+    // Only the identity whose publish asked: a switch of identity mid-publish never touches another identity's blocks.
+    if (!s || s.owner !== owner || !slot?.generated || !slot.own || (slot.revision ?? 2) === revision) return
     const g = (await groundOfBase(slot.base, revision)).blocks
-    if (terrainSession !== s || s.world.slotByKey(key) !== slot || !slot.own || !slot.generated) return
+    if (terrainSession !== s || s.owner !== owner || s.world.slotByKey(key) !== slot || !slot.own || !slot.generated) return
+    slot.ground = revision === OPEN_GROUND ? null : undefined
     // Every cell you changed keeps its value (the ones named, and any other your blocks hold); the rest take the new ground.
     const was = slot.generated
     const explicit = explicitCells(key)
@@ -1272,7 +1282,8 @@ connectShareHost({
     if (s.db) await foldChunk(s.db, s.owner, key, layer, [], Date.now()).catch(() => { /* kept in memory */ })
     redisplay(key)
   },
-})
+}
+connectShareHost(terrainShareHost)
 
 // Development only: the field, for browser probes (never in a production build).
 if (import.meta.env.DEV && typeof window !== 'undefined') {

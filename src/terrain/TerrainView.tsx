@@ -590,12 +590,22 @@ export function surveyChunk(key: string | null): boolean {
  * offer again before its first wait and marks it `surveying` only when it
  * goes ahead. No card opens: the plot is there to build on.
  */
-export function developChunk(key: string | null): boolean {
+export function developChunk(key: string | null, taken?: () => void): boolean {
   const st = useTerrain.getState()
   if (!key) return false
   const before = st.surveying.includes(key)
-  void st.develop(key)
+  void st.develop(key, taken)
   return !before && useTerrain.getState().surveying.includes(key)
+}
+
+/**
+ * Whether DEVELOP is offered on a SURVEY hold of `key`: where the offer rule
+ * allows it (store/useTerrain.ts developOffered), and never during a tour
+ * run, which teaches SURVEY alone and must not be turned aside by a button
+ * it never mentions.
+ */
+export function developHere(key: string | null): boolean {
+  return !useTutorial.getState().active && developOffered(key)
 }
 
 /**
@@ -615,33 +625,41 @@ export function holdSurvey(): void {
   startSurveyHold((k) => {
     endCard()
     if (surveyChunk(k) && k) flashSurvey(k)
-  }, performance.now(), key, developOffered(key) ? (k) => {
+  }, performance.now(), key, developHere(key) ? (k) => {
     endCard()
-    if (developChunk(k) && k) flashSurvey(k, performance.now(), true)
+    // The bright flash only once the develop has asked the offer again and goes ahead, never over one it turned down.
+    if (k) developChunk(k, () => flashSurvey(k, performance.now(), true))
   } : null)
 }
 
 /** How far outside SURVEY and DEVELOP a finger may stray, CSS pixels, and still hold them. */
 export const FINGER_SLOP = 14
+/** How far into a button a finger must be, as a share of its height past the edge it came over, before the hold becomes that button's. */
+export const FINGER_DEPTH = 0.3
 
 /** A button's box on screen, as getBoundingClientRect gives it. */
 type Box4 = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>
 
 /**
- * Which hold a finger at (x, y) asks for (owner, 2026-11-28: "sliding your
- * finger up switches the DEVELOP button to be active"): with DEVELOP up over
- * SURVEY, anywhere in their column (a little either side) from DEVELOP's top
- * to SURVEY's bottom is one or the other, split halfway across the gap
- * between them, so the gap is never a dead zone; without it, SURVEY's box
- * (and a little round it). Anywhere else is 'off': the finger slid away,
- * and the hold is cancelled.
+ * Which hold a finger at (x, y) asks for, the hold being `now` (owner,
+ * 2026-11-28: "sliding your finger up switches the DEVELOP button to be
+ * active"): with DEVELOP up over SURVEY, anywhere in their column (a little
+ * either side) from DEVELOP's top to SURVEY's bottom keeps one or the other.
+ * It becomes DEVELOP only once the finger is well inside DEVELOP (at least
+ * FINGER_DEPTH of its height above its bottom edge), so a thumb rolling on
+ * SURVEY never develops by accident; and it goes back to SURVEY only once
+ * the finger is as far inside SURVEY. Anywhere between keeps the hold as it
+ * is. Without DEVELOP, SURVEY's box (and a little round it). Anywhere else
+ * is 'off': the finger slid away, and the hold is cancelled.
  */
-export function fingerZone(x: number, y: number, survey: Box4, develop: Box4 | null, slop: number = FINGER_SLOP): 'survey' | 'develop' | 'off' {
+export function fingerZone(x: number, y: number, survey: Box4, develop: Box4 | null, now: 'survey' | 'develop' = 'survey', slop: number = FINGER_SLOP): 'survey' | 'develop' | 'off' {
   if (develop) {
     const left = Math.min(survey.left, develop.left) - slop
     const right = Math.max(survey.right, develop.right) + slop
-    if (x >= left && x <= right && y >= develop.top - slop && y <= survey.bottom + slop) return y < (develop.bottom + survey.top) / 2 ? 'develop' : 'survey'
-    return 'off'
+    if (x < left || x > right || y < develop.top - slop || y > survey.bottom + slop) return 'off'
+    if (y <= develop.bottom - FINGER_DEPTH * (develop.bottom - develop.top)) return 'develop'
+    if (y >= survey.top + FINGER_DEPTH * (survey.bottom - survey.top)) return 'survey'
+    return now
   }
   return x >= survey.left - slop && x <= survey.right + slop && y >= survey.top - slop && y <= survey.bottom + slop ? 'survey' : 'off'
 }
@@ -673,7 +691,7 @@ export function followFinger(id: number, surveyEl: HTMLElement): void {
     // Only a hold DEVELOP is offered on is followed past SURVEY's box: without it, SURVEY's own leave cancels, as ever.
     if (st.since === null || !st.offer) return
     const dev = document.querySelector<HTMLElement>('.terrain-act--develop')
-    const zone = fingerZone(e.clientX, e.clientY, surveyEl.getBoundingClientRect(), dev ? dev.getBoundingClientRect() : null)
+    const zone = fingerZone(e.clientX, e.clientY, surveyEl.getBoundingClientRect(), dev ? dev.getBoundingClientRect() : null, st.mode)
     if (zone === 'off') { stopFinger(); abandonCard(); cancelSurveyHold(); return }
     switchSurveyHold(zone)
   }
@@ -769,7 +787,7 @@ export function terrainKeys(on: EventTarget): () => void {
     if (slot !== null) { take(); st.selectSlot(slot); return }
     if (e.code === 'KeyG') { take(); if (!e.repeat) { if (cardChunkHere() && st.surveying.length === 0 && useSurveyHold.getState().since === null) pressCard(); else holdSurvey() } return }
     // G held where DEVELOP is offered: Shift switches the hold to DEVELOP while it is down (the finger's slide up), and back on its release.
-    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && useSurveyHold.getState().since !== null && useSurveyHold.getState().offer) { take(); if (!e.repeat) switchSurveyHold('develop'); return }
+    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && useSurveyHold.getState().since !== null && useSurveyHold.getState().offer && !useTutorial.getState().active) { take(); if (!e.repeat) switchSurveyHold('develop'); return }
     if (e.code === 'KeyF') { take(); if (!e.repeat) holdSmash(); return }
     if (e.code === 'KeyR' && useBlueprintTool.getState().capturing) { take(); if (!e.repeat) recordAtCursor(); return }
     if (e.code === 'KeyQ') { take(); if (!e.repeat) terrainInput.action = { kind: 'mine', at: null }; return }
@@ -818,7 +836,9 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
 
   const holding = useSurveyHold((s) => s.since !== null)
   // DEVELOP up out of SURVEY while a hold DEVELOP is offered on runs (SMASH fades away), and whether it is DEVELOP's now.
-  const offering = useSurveyHold((s) => s.since !== null && s.offer)
+  // Never during a tour run (developHere): it teaches SURVEY alone.
+  const touringNow = useTutorial((s) => s.active)
+  const offering = useSurveyHold((s) => s.since !== null && s.offer) && !touringNow
   const developing = useSurveyHold((s) => s.since !== null && s.mode === 'develop')
   const smashing = useSmashHold((s) => s.since !== null)
   const smashMs = useSmashHold((s) => s.ms)

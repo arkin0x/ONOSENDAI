@@ -52,9 +52,10 @@ import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nos
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { DEVELOPED_WORDS, DEVELOP_TAKEN, cardChunkHere, developOffered, setTerrainSession, surveyTarget, terrainSession, useTerrain } from '../useTerrain'
+import { DEVELOPED_WORDS, DEVELOP_TAKEN, cardChunkHere, developOffered, hereSurveyedBy, setTerrainSession, surveyTarget, terrainSession, terrainShareHost, useTerrain } from '../useTerrain'
+import { miningRecordFor } from '../miningStats'
 import {
-  NEWER_NEEDED, chunkRegionKey, composeView, confirmTags, flush, planeLocked, prepareChunk, readChunks, resetShare, sceneDraws, setShareDeps, shownRevision, surveyedForYou, useShare,
+  NEWER_NEEDED, chunkRead, chunkRegionKey, composeView, confirmTags, flush, planeLocked, prepareChunk, readChunks, resetShare, sceneDraws, setShareDeps, shownRevision, surveyedForYou, useShare,
 } from '../terrainShare'
 import { cardFor } from '../../terrain/surveyCard'
 import { META, SURVEYED, developKey, readOwner } from '../../lib/terrain/terrainDb'
@@ -639,6 +640,8 @@ describe('where DEVELOP is offered (§3.10a rule 1)', () => {
     // SURVEY's target, not a card; and nothing is claimed for you by a block mined or placed there (release 1's follow-up 5).
     expect(surveyTarget()).toBe(key)
     expect(cardChunkHere()).toBeNull()
+    // The tour agrees: unsurveyed for you, so it asks you to survey.
+    expect(hereSurveyedBy()).toBeNull()
     const { at, rocks } = cellsOf(base)
     const shown = rocks.find((r) => terrainSession!.world.blockCs(...at(r)) !== EMPTY)!
     expect(T().mine({ cell: at(shown), normal: [0, 1, 0], distance: 1 })).toBe(false)
@@ -760,5 +763,118 @@ describe('the bag\'s line while a chunk holds (release 1\'s follow-up 6)', () =>
     const outs = published.filter((e) => e.kind === LAYER_KIND)
     expect(outs).toHaveLength(1)
     expect(useShare.getState().words).toContain(NEWER_NEEDED)
+  })
+})
+
+describe('review of #986', () => {
+  it('the bright flash waits for the offer asked again: `taken` runs once a develop goes ahead, never for one turned down', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    await readChunks([base])
+    const no = vi.fn()
+    const who = stranger()
+    const other = chunkKey({ ...base, y: base.y + 32n })
+    await holdLayer(who.pubkey, who.builder, { ...base, y: base.y + 32n }, { planes: [surveyOnly({ ...base, y: base.y + 32n }, 3, 1_790_000_000)], cobuilders: [] }, 1_790_000_100)
+    await readChunks([{ ...base, y: base.y + 32n }])
+    await T().develop(other, no)
+    expect(no).not.toHaveBeenCalled()
+    const yes = vi.fn()
+    await T().develop(key, yes)
+    expect(yes).toHaveBeenCalledTimes(1)
+    expect(T().message).toBe('Developed.')
+    expect(DEVELOPED_WORDS).toBe('Developed.')
+  })
+
+  it('a develop is its own count: no MINING survey, no tour "surveyed"', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    await readChunks([base])
+    const tally = T().tally.surveyed
+    const before = Object.values(miningRecordFor(me()).devices).reduce((n, d) => n + (d.c.surveys ?? 0), 0)
+    await T().develop(key)
+    expect(T().tally.surveyed).toBe(tally)
+    const devs = Object.values(miningRecordFor(me()).devices)
+    expect(devs.reduce((n, d) => n + (d.c.surveys ?? 0), 0)).toBe(before)
+    expect(devs.reduce((n, d) => n + (d.c.develops ?? 0), 0)).toBeGreaterThanOrEqual(1)
+  })
+
+  it('the reverse case: this tab developed, the other tab (same key) surveyed first; your blocks move onto the survey and the develop row goes', async () => {
+    const { key: builder, base } = await named(HEAD)
+    const key = chunkKey(base)
+    await readChunks([base])
+    await T().develop(key)
+    const s = terrainSession!
+    T().carry(5, 1)
+    const c = 16 | (16 << 5) | (12 << 10)
+    const { at } = cellsOf(base)
+    expect(T().place(null, { cell: at(c), eye: null })).toBe(true)
+    await settle(100)
+    expect((await keptRows(key)).develop).toBeDefined()
+    // The other tab, same key, published a survey at revision 3 dated before this develop.
+    await putPublished(key, { planes: [surveyOnly(base, 3, 1_790_000_000)], cobuilders: [] }, builder, Math.floor(Date.now() / 1000) - 5)
+    await flush('test')
+    const out = published.filter((e) => e.kind === LAYER_KIND)
+    expect(out.length).toBeGreaterThan(0)
+    const p = await opened(out.at(-1)!, base)
+    expect(p.planes[0]).toMatchObject({ survey: true, ground: 3, surveyed: 1_790_000_000 })
+    expect(s.revisions.get(key)).toEqual({ revision: 3, surveyed: 1_790_000_000 })
+    expect(s.world.slotByKey(key)!.revision).toBe(3)
+    // The develop row is gone with the move: no develop read back, no develop's grant.
+    const rows = await keptRows(key)
+    expect(rows.develop).toBeUndefined()
+    expect(rows.surveyed).toMatchObject({ revision: 3, surveyed: 1_790_000_000 })
+    // Your placed block is kept as yours over the survey's ground.
+    expect(s.world.blockCs(...at(c))).toBe(5)
+  })
+
+  it('rule 3 across keys: another device of yours claimed first, so this key publishes again naming that claim', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    setShareDeps({ keyStatus: async (_a, keys) => new Map<string, KeyStatus>(keys.map((k) => [k, 'valid'])) })
+    await T().survey(key)
+    const { at, rocks } = cellsOf(base)
+    expect(T().mine({ cell: at(rocks[rocks.length - 1]), normal: [0, 1, 0], distance: 1 })).toBe(true)
+    await settle(50)
+    await flush('test')
+    expect((await opened(published.filter((e) => e.kind === LAYER_KIND).at(-1)!, base)).planes[0]).toMatchObject({ ground: 3 })
+    // Before either saw the other, your other device's key surveyed this plane at revision 2, earlier.
+    const other = generateSecretKey()
+    await holdLayer(me(), other, base, { planes: [surveyOnly(base, 2, 1_790_000_000)], cobuilders: [] }, 1_790_000_100)
+    expect(T().mine({ cell: at(rocks[rocks.length - 2]), normal: [0, 1, 0], distance: 1 })).toBe(true)
+    await settle(50)
+    await flush('test')
+    const mine = published.filter((e) => e.kind === LAYER_KIND && e.pubkey !== getPublicKey(other))
+    const p = await opened(mine.at(-1)!, base)
+    expect(p.planes[0]).toMatchObject({ survey: true, ground: 2, surveyed: 1_790_000_000 })
+    expect(terrainSession!.world.slotByKey(key)!.revision).toBe(2)
+    // The two cells you mined stay mined: explicit where the other ground has rock.
+    expect(terrainSession!.world.blockCs(...at(rocks[rocks.length - 1]))).toBe(EMPTY)
+    expect(terrainSession!.world.blockCs(...at(rocks[rocks.length - 2]))).toBe(EMPTY)
+  })
+
+  it('a layer of your other key that cannot be read yet counts as a claim: DEVELOP is not offered', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    const other = generateSecretKey()
+    setShareDeps({ keyStatus: async (_a, keys) => new Map<string, KeyStatus>(keys.map((k) => [k, k === getPublicKey(other) ? 'unknown' : 'valid'])) })
+    await holdLayer(me(), other, base, { planes: [surveyOnly({ ...base, plane: 1 }, 3, 1_790_000_000)], cobuilders: [] }, 1_790_000_100)
+    await readChunks([base])
+    await settle(100)
+    expect(chunkRead(key)).toBe(true)
+    expect(developOffered(key)).toBe(false)
+  })
+
+  it('a rebase or adopt asked for another identity touches nothing', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    await T().survey(key)
+    const s = terrainSession!
+    const slot = s.world.slotByKey(key)!
+    const own = slot.own!.slice()
+    await terrainShareHost.rebase('f'.repeat(64), key, 0, 1, new Set())
+    await terrainShareHost.adopt('f'.repeat(64), key, new Map([[5, 9]]))
+    expect(slot.revision).toBe(3)
+    expect(Array.from(slot.own!)).toEqual(Array.from(own))
+    expect(s.revisions.get(key)!.revision).toBe(3)
   })
 })

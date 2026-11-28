@@ -55,8 +55,6 @@ export function tallyLine(mined: number, left: number): string {
 /** A plot's ground, as the card says it (DECK-0009 §3.10a): a label and a value. */
 export const PLOT_LABEL = 'Ground:'
 export const PLOT_VALUE = 'open (developed)'
-/** A plot's one line in place of its hardness: what a plot is for (§3.10a rule 5: it gives no ore). */
-export const PLOT_NOTE = 'No ore here: build with blocks you carry.'
 
 /** The line under a kind's name: "2 visible · 5 buried", "all visible" or "all buried"; "none left" once it is all gone. */
 export function visibilityLine(visible: number, buried: number): string {
@@ -265,7 +263,6 @@ export function SurveyCard(): JSX.Element | null {
               </div>
               <span className="survey-card__stamp" aria-label={`${plot ? 'Developed' : 'Surveyed'} ${date}`}><span className="survey-card__stamp-word">{stampWord}</span><span className="survey-card__stamp-date">{date}</span></span>
             </div>
-            {plot && <p className="survey-card__plot-note">{PLOT_NOTE}</p>}
             {!plot && <div className="survey-card__hardness">
               <span className="survey-card__label">HARDNESS</span>
               {h ? (

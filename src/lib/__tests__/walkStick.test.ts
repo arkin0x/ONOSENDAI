@@ -6,6 +6,8 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { STICK_DEAD, STICK_RELEASE, STICK_SECTOR_HOLD, STICK_SLOW_SHARE, StickTracker, followCentre, knobAt, quantize8, stickPeriod, stickVector } from '../walkStick'
 
 const R = 48
@@ -151,5 +153,14 @@ describe('8 ways for the step WALK', () => {
     expect(stickPeriod(0.5, 110)).toBeGreaterThan(110)
     expect(stickPeriod(0.5, 110)).toBeLessThan(110 / STICK_SLOW_SHARE)
     expect(stickPeriod(5, 110)).toBeCloseTo(110, 9)
+  })
+})
+
+describe('the stick is silent (owner, 2026-11-28: "the haptics on the move controls are distracting")', () => {
+  it('neither the stick nor its maths ever calls navigator.vibrate or the buzz gate', () => {
+    for (const f of ['src/hud/WalkStick.tsx', 'src/lib/walkStick.ts']) {
+      const code = readFileSync(resolve(process.cwd(), f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+      expect(code, f).not.toMatch(/vibrate|buzzGate|from '\.\.?\/lib\/buzz'|from '\.\/buzz'/)
+    }
   })
 })

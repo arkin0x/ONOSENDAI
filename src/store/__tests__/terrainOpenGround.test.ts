@@ -55,7 +55,7 @@ import { useWalk } from '../useWalk'
 import { DEVELOPED_WORDS, DEVELOP_TAKEN, cardChunkHere, developOffered, hereSurveyedBy, setTerrainSession, surveyTarget, terrainSession, terrainShareHost, useTerrain } from '../useTerrain'
 import { miningRecordFor } from '../miningStats'
 import {
-  NEWER_NEEDED, chunkRead, chunkRegionKey, composeView, confirmTags, flush, planeLocked, prepareChunk, readChunks, resetShare, sceneDraws, setShareDeps, shownRevision, surveyedForYou, useShare,
+  CLAIM_MOVING, HOLD_OTHER_KEYS, NEWER_NEEDED, chunkRead, chunkRegionKey, composeView, confirmTags, flush, planeLocked, prepareChunk, readChunks, resetShare, sceneDraws, setShareDeps, shownRevision, surveyedForYou, useShare,
 } from '../terrainShare'
 import { cardFor } from '../../terrain/surveyCard'
 import { META, SURVEYED, developKey, readOwner } from '../../lib/terrain/terrainDb'
@@ -827,7 +827,7 @@ describe('review of #986', () => {
     expect(s.world.blockCs(...at(c))).toBe(5)
   })
 
-  it('rule 3 across keys: another device of yours claimed first, so this key publishes again naming that claim', async () => {
+  it('rule 3 across keys: a conflict known from the layers read (another device of yours claimed first) is settled with no query: this key publishes again naming that claim', async () => {
     const { base } = await named(HEAD)
     const key = chunkKey(base)
     setShareDeps({ keyStatus: async (_a, keys) => new Map<string, KeyStatus>(keys.map((k) => [k, 'valid'])) })
@@ -840,9 +840,15 @@ describe('review of #986', () => {
     // Before either saw the other, your other device's key surveyed this plane at revision 2, earlier.
     const other = generateSecretKey()
     await holdLayer(me(), other, base, { planes: [surveyOnly(base, 2, 1_790_000_000)], cobuilders: [] }, 1_790_000_100)
+    await readChunks([base])
+    await settle(100)
     expect(T().mine({ cell: at(rocks[rocks.length - 2]), normal: [0, 1, 0], distance: 1 })).toBe(true)
     await settle(50)
+    // No query for your other keys' layers on this publish: the conflict was known from the read.
+    const asked: Filter[] = []
+    setShareDeps({ query: async (f) => { asked.push(f); return held.filter((e) => matches(f, e)) } })
     await flush('test')
+    expect(asked.filter((f) => f['#p'])).toHaveLength(0)
     const mine = published.filter((e) => e.kind === LAYER_KIND && e.pubkey !== getPublicKey(other))
     const p = await opened(mine.at(-1)!, base)
     expect(p.planes[0]).toMatchObject({ survey: true, ground: 2, surveyed: 1_790_000_000 })
@@ -876,5 +882,53 @@ describe('review of #986', () => {
     expect(slot.revision).toBe(3)
     expect(Array.from(slot.own!)).toEqual(Array.from(own))
     expect(s.revisions.get(key)!.revision).toBe(3)
+  })
+})
+
+describe('the same-key publish waits only where open ground is involved (re-review of #986)', () => {
+  it('a revision 3 publish goes out though another key of yours cannot be checked yet, and asks nothing about it', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    await T().survey(key)
+    const { at, rocks } = cellsOf(base)
+    expect(T().mine({ cell: at(rocks[rocks.length - 1]), normal: [0, 1, 0], distance: 1 })).toBe(true)
+    await settle(50)
+    await flush('test')
+    const first = published.filter((e) => e.kind === LAYER_KIND).length
+    expect(first).toBe(1)
+    // An older key of yours, whose status cannot be told, has a layer here.
+    const old = generateSecretKey()
+    const valid = getPublicKey(old)
+    setShareDeps({ keyStatus: async (author, keys) => new Map<string, KeyStatus>(keys.map((k) => [k, k === valid ? 'unknown' : builderKeyValid(k, held.filter((e) => e.pubkey === author && e.kind === 3333)) ? 'valid' : 'void'])) })
+    await holdLayer(me(), old, base, { planes: [surveyOnly({ ...base, plane: 1 }, 3, 1_790_000_000)], cobuilders: [] }, 1_790_000_100)
+    await readChunks([base])
+    expect(T().mine({ cell: at(rocks[rocks.length - 2]), normal: [0, 1, 0], distance: 1 })).toBe(true)
+    await settle(50)
+    await flush('test')
+    const out = published.filter((e) => e.kind === LAYER_KIND)
+    expect(out).toHaveLength(2)
+    expect((await opened(out[1], base)).planes[0]).toMatchObject({ survey: true, ground: 3 })
+    expect(useShare.getState().words).not.toContain(HOLD_OTHER_KEYS)
+  })
+
+  it('a develop waits for another key of yours that cannot be checked yet', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    await readChunks([base])
+    await T().develop(key)
+    await flush('test')
+    expect(published.filter((e) => e.kind === LAYER_KIND)).toHaveLength(1)
+    const old = generateSecretKey()
+    const valid = getPublicKey(old)
+    setShareDeps({ keyStatus: async (author, keys) => new Map<string, KeyStatus>(keys.map((k) => [k, k === valid ? 'unknown' : builderKeyValid(k, held.filter((e) => e.pubkey === author && e.kind === 3333)) ? 'valid' : 'void'])) })
+    await holdLayer(me(), old, base, { planes: [surveyOnly({ ...base, plane: 1 }, 3, 1_790_000_000)], cobuilders: [] }, 1_790_000_100)
+    T().carry(5, 1)
+    const { at } = cellsOf(base)
+    expect(T().place(null, { cell: at(16 | (16 << 5) | (12 << 10)), eye: null })).toBe(true)
+    await settle(50)
+    await flush('test')
+    expect(published.filter((e) => e.kind === LAYER_KIND)).toHaveLength(1)
+    expect(useShare.getState().words).toContain(HOLD_OTHER_KEYS)
+    expect(CLAIM_MOVING).toBe('Moving your blocks to your first claim.')
   })
 })

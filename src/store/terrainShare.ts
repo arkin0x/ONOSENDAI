@@ -68,7 +68,7 @@ import {
   nextPlaintext, parsePlaintext, planeGround, planeWritable, plaintextJson, plaintextWritable, resolveStack, serializedBytes, startFrom, surveyedToWrite, surveysOf, withinRank,
   type DecodedPlane, type DevelopGrant, type GroundAt, type LayerPlaintext, type PlaneChanges, type PlaneObject, type StackLayer, type StackView, type SurveyEntry,
 } from '../lib/terrain/blockLayer'
-import { OPEN_GROUND, isGroundRevision, readSurveyed, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
+import { OPEN_GROUND, isBaseGround, isGroundRevision, readSurveyed, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { readLayer, type KeyStatus } from '../lib/terrain/layerReader'
 import { deviceKeys, ensureBuilderKey, namedKey, noteFound, onBuilderChange, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
 import { onActionSigned } from '../lib/terrain/builderTags'
@@ -299,8 +299,19 @@ interface Session {
   held: Map<string, string>
   /** Chunks whose layers have been read from the relay at least once this session: DEVELOP waits for it (§3.10a rule 1). */
   read: Set<string>
-  /** Your other keys' claims per chunk, on this session's plane, read from their plaintexts whatever the ground (one set aside still claims). */
-  mineClaims: Map<string, Array<{ ground: number; surveyed: number }>>
+  /**
+   * Your other keys' claims per chunk, on this session's plane, read from their plaintexts whatever the ground (one set aside still
+   * claims), with the key and event that made each; `ground` -1 for a layer of yours that could not be read yet (it may claim).
+   */
+  mineClaims: Map<string, MineClaim[]>
+}
+
+/** One of your other keys' claims at a chunk (Session.mineClaims). */
+interface MineClaim {
+  ground: number
+  surveyed: number
+  builder: string
+  id: string
 }
 
 let session: Session | null = null
@@ -1272,16 +1283,28 @@ async function publishChunk(s: Session, key: string): Promise<void> {
     for (const c of changesOf(prev, groundAt, row.createdAt).get(plane)?.cells.keys() ?? []) explicit.add(c)
     at.surveyed = developed
   }
-  // The same key: your other keys' layers here are read too, since the author's claim is the earliest among all of them (§3.10a rule 3).
+  // The same key and the author's claim (§3.10a rule 3: the earliest among all of the author's keys). Your other keys' layers are asked
+  // for, and waited on, only where open ground is involved (this plane, your published one, a restore, or another key's develop here);
+  // a conflict already known from the layers read round you (another key's claim on this plane differs from or predates yours) is
+  // settled from what was read, with no query and no wait; anything else publishes as before, never waiting on a key's status.
   let others: OtherKey[] = []
+  let known: ClaimPart[] = []
   if (row.builder === k.pub) {
-    others = (await otherKeys(s, slot.base, k.pub)).filter((o) => o.valid)
-    if (others.some((o) => !plaintextWritable(o.plaintext))) throw new Held(NEWER_NEEDED)
+    const mineHere = (s.mineClaims.get(key) ?? []).filter((c) => c.ground >= 0)
+    const zero = revision === OPEN_GROUND || (!!was?.survey && was.ground === OPEN_GROUND) || restore || mineHere.some((c) => c.ground === OPEN_GROUND)
+    if (zero) {
+      others = (await otherKeys(s, slot.base, k.pub)).filter((o) => o.valid)
+      if (others.some((o) => !plaintextWritable(o.plaintext))) throw new Held(NEWER_NEEDED)
+    } else {
+      const wasClaim = was?.survey ? { ground: was.ground ?? 2, surveyed: readSurveyed(was, row.createdAt) } : null
+      const conflict = mineHere.some((c) => !wasClaim || c.ground !== wasClaim.ground || c.surveyed < wasClaim.surveyed)
+      if (conflict) known = mineHere.filter((c) => isBaseGround(c.ground)).map((c) => ({ revision: c.ground as BaseGround, surveyed: c.surveyed, builder: c.builder, id: c.id }))
+    }
   }
   // The author's claim: when it is not the one this device holds (another tab of this key, or another device of yours, claimed first), your
   // blocks move onto it (host.rebase: the cells you changed kept, written as explicit values where they now equal its ground) and the
   // next version names it. A claim never changes; a layer that named another is published again naming the author's.
-  const claimAt = row.builder === k.pub && !restore ? authorsClaim(was, row, k.pub, others, plane) : null
+  const claimAt = row.builder === k.pub && !restore ? authorsClaim(was, row, k.pub, [...others.map((o) => partOf(o, plane)).filter((p): p is ClaimPart => !!p), ...known]) : null
   if (claimAt && claimAt.revision !== revision) {
     const changed = new Set<number>()
     for (let c = 0; c < CELLS; c++) if (slot.own[c] !== slot.generated[c] || explicit.has(c)) changed.add(c)
@@ -1329,23 +1352,33 @@ async function publishChunk(s: Session, key: string): Promise<void> {
 }
 
 /** Said while your blocks at a chunk are being moved onto your first claim there and it has not finished: tried again soon. */
-export const CLAIM_MOVING = 'Lining your blocks up with your first claim here. Sharing again soon.'
+export const CLAIM_MOVING = 'Moving your blocks to your first claim.'
+
+/** One claim on a plane among the author's keys: its ground, its date, and the key and event that made it. */
+interface ClaimPart {
+  revision: BaseGround
+  surveyed: number
+  builder: string
+  id: string
+}
+
+/** Another key's claim on a plane, from its layer read for §5.6, or null when it does not claim it at a ground this client reads. */
+function partOf(o: OtherKey, plane: 0 | 1): ClaimPart | null {
+  const pl = o.plaintext.planes.find((p) => p.plane === plane)
+  const g = pl?.survey ? planeGround(pl) : null
+  return pl && g !== null ? { revision: g, surveyed: readSurveyed(pl, o.createdAt), builder: o.builder, id: o.id } : null
+}
 
 /**
  * The author's claim on a plane (§3.10a rule 3, §5.6 step 2's order): the
  * earliest of this key's published claim (`was`, in a version of `row`) and
- * the claims of the author's other keys' layers (`others`), by `surveyed`,
- * then builder key, then event id. Null when none of them claims the plane.
+ * the other keys' claims (`others`), by `surveyed`, then builder key, then
+ * event id. Null when none of them claims the plane.
  */
-function authorsClaim(was: PlaneObject | undefined, row: PublishedRow, myKey: string, others: readonly OtherKey[], plane: 0 | 1): { revision: BaseGround; surveyed: number } | null {
-  const parts: Array<{ revision: BaseGround; surveyed: number; builder: string; id: string }> = []
+function authorsClaim(was: PlaneObject | undefined, row: PublishedRow, myKey: string, others: readonly ClaimPart[]): { revision: BaseGround; surveyed: number } | null {
+  const parts: ClaimPart[] = [...others]
   const g = was?.survey ? planeGround(was) : null
   if (was && g !== null) parts.push({ revision: g, surveyed: readSurveyed(was, row.createdAt), builder: myKey, id: row.eventId ?? '' })
-  for (const o of others) {
-    const pl = o.plaintext.planes.find((p) => p.plane === plane)
-    const og = pl?.survey ? planeGround(pl) : null
-    if (pl && og !== null) parts.push({ revision: og, surveyed: readSurveyed(pl, o.createdAt), builder: o.builder, id: o.id })
-  }
   parts.sort((a, b) => a.surveyed - b.surveyed || (a.builder < b.builder ? -1 : a.builder > b.builder ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   return parts[0] ? { revision: parts[0].revision, surveyed: parts[0].surveyed } : null
 }
@@ -1704,7 +1737,7 @@ export function authorClaims(key: string): Array<{ ground: number; surveyed: num
   const row = s.rows.get(key)
   const pl = publishedOf(s, key)?.pl
   if (pl?.survey && row) out.push({ ground: pl.ground ?? 2, surveyed: readSurveyed(pl, row.createdAt) })
-  out.push(...(s.mineClaims.get(key) ?? []))
+  for (const c of s.mineClaims.get(key) ?? []) out.push({ ground: c.ground, surveyed: c.surveyed })
   return out
 }
 
@@ -1760,7 +1793,7 @@ async function stackChunk(s: Session, base: ChunkBase, lookupId: string): Promis
   for (const [author, ks] of byAuthor) for (const [k, st] of await statusesOf(author, ks)) status.set(`${author}|${k}`, st)
   const { key: rkey } = chunkRegionKey(base)
   const layers: StackLayer[] = []
-  const claims: Array<{ ground: number; surveyed: number }> = []
+  const claims: MineClaim[] = []
   for (const ev of list) {
     const shape = layerShape(ev)!
     if (!allowed.has(shape.author)) continue
@@ -1772,13 +1805,13 @@ async function stackChunk(s: Session, base: ChunkBase, lookupId: string): Promis
     if (r?.status !== 'counted') {
       // One of your other keys' layers here that cannot be read yet (its key not checked, or it does not open): it may claim the plane,
       // so it counts as a claim for the offer rule, and DEVELOP is not offered (§3.10a rule 1, failing closed). A retired key's never does.
-      if (shape.author === s.owner && !(r?.status === 'dropped' && r.why === 'builder key not valid')) claims.push({ ground: -1, surveyed: ev.created_at })
+      if (shape.author === s.owner && !(r?.status === 'dropped' && r.why === 'builder key not valid')) claims.push({ ground: -1, surveyed: ev.created_at, builder: ev.pubkey, id: ev.id })
       continue
     }
     layers.push(r.layer)
     // Your other keys' claims here, from the plaintext: a plane this client sets aside still claims (§3.10a rule 1).
     const pl = shape.author === s.owner ? r.plaintext.planes.find((p) => p.plane === s.plane) : undefined
-    if (pl?.survey) claims.push({ ground: pl.ground ?? 2, surveyed: readSurveyed(pl, ev.created_at) })
+    if (pl?.survey) claims.push({ ground: pl.ground ?? 2, surveyed: readSurveyed(pl, ev.created_at), builder: ev.pubkey, id: ev.id })
   }
   if (s.closed) return
   if (claims.length) s.mineClaims.set(key, claims)

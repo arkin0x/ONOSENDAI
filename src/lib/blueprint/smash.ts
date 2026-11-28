@@ -73,7 +73,7 @@ export const MISS_LINE = 'Breaks. Nothing compiled.'
 export const NO_MATCH_LINE = 'Unknown result: no blueprint matches.'
 
 /** What a smash says when no relay answered and nothing on this device matched. */
-export const OFFLINE_LINE = 'Unknown result: no relay answered, and no blueprint on this device matches.'
+export const OFFLINE_LINE = 'No relay answered. No match on this device.'
 
 /**
  * The line a smash that found no prize leaves: a construction was compiled (the preview said UNKNOWN RESULT), so it says no

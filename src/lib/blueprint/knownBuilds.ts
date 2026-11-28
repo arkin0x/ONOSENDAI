@@ -7,16 +7,20 @@
  *
  * - the game's recipes (recipes.ts), named as their cards are ("The Compiler", "The Quarry Charge");
  * - a blueprint this player made (MINE: its maker's secret keeps the whole arrangement);
- * - a blueprint held (HELD) whose record reveals every block. One with blocks hidden as smoke is not known: its hidden
- *   blocks could be anything, and only the key could tell.
+ * - a blueprint held (HELD) whose record reveals every block, once those blocks are checked against the record's
+ *   lookup (verifyCard: their key made in the worker, once, the prize never opened), since a record could show one
+ *   build and answer to another. One with blocks hidden as smoke is not known: only the key could tell.
  *
  * Left out, so that "COMPILES: X" always means the smash yields X (compile in smash.ts): a location-locked blueprint
  * (only its region's key could say whether this place satisfies it), a card whose maker is muted (§6.2: never
- * unsealed), and a player's card whose prize is a tool (never shown: §5.5).
+ * unsealed), and a player's card whose prize is a tool or of a kind this client cannot open (§5.5). Of one maker's
+ * records under one lookup only the newest counts, and the names come in the smash's order (§6.2: yours, then people
+ * you follow, then everyone else, newest first).
  */
 
 import type { BlueprintCard } from './blueprintDb'
 import { cellsFromBytes, fromBase64, readRecord, type Arrangement } from './format'
+import { keyOf } from './keyClient'
 import { COMPILER_RECIPE, QUARRY_CHARGE_RECIPE, sameArrangement } from './recipes'
 
 /** One known build: its arrangement and the name the preview gives it. */
@@ -31,28 +35,55 @@ export const GAME_BUILDS: ReadonlyArray<KnownBuild> = [
   { name: 'The Quarry Charge', arrangement: QUARRY_CHARGE_RECIPE },
 ]
 
+/** Prize kinds this client opens and shows (an absent kind is a found card's sealed prize: opened at the smash). */
+const OPENABLE: ReadonlySet<string | undefined> = new Set([undefined, 'sno', 'item'])
+
+/** The whole arrangement a card shows: the maker's secret, or a record that reveals every block; null otherwise. */
+export function cardArrangement(card: BlueprintCard): Arrangement | null {
+  if (card.secret) {
+    const bytes = fromBase64(card.secret.cells)
+    return bytes ? { size: [...card.secret.size] as [number, number, number], cells: cellsFromBytes(bytes) } : null
+  }
+  const rec = readRecord(card.record)
+  if (!rec || rec.cells.some((v) => v === null)) return null
+  return { size: [rec.sheet.size.x, rec.sheet.size.y, rec.sheet.size.z], cells: Uint16Array.from(rec.cells as number[]) }
+}
+
+/** Whether a held card wants checking: a standard record that reveals every block, not checked yet. */
+export function needsVerify(card: BlueprintCard): boolean {
+  if (card.source !== 'found' || card.verified !== undefined || card.secret) return false
+  const rec = readRecord(card.record)
+  return !!rec && rec.sheet.lock !== 'location' && rec.cells.every((v) => v !== null)
+}
+
+/** Check a held card's shown blocks against its lookup: their key made (in the worker), the prize never opened. Null when the key could not be made. */
+export async function verifyCard(card: BlueprintCard): Promise<boolean | null> {
+  const a = cardArrangement(card)
+  if (!a) return false
+  try { return (await keyOf(a)).lookup === card.lookup } catch { return null }
+}
+
 /**
- * The player's known builds from their cards (MINE and HELD), in the order a smash would open them: their own first,
- * then the newest. `muted` are pubkeys whose records are never opened.
+ * The player's known builds from their cards, in the order a smash opens them (§6.2): the player's own, then people
+ * they follow, then everyone else, newest first. A card they made counts (its blocks are theirs); a held card only once
+ * verified. `muted` are pubkeys whose records are never opened.
  */
-export function knownBuildsOf(cards: ReadonlyArray<BlueprintCard>, muted: ReadonlySet<string>, me = ''): KnownBuild[] {
-  const out: Array<KnownBuild & { mine: boolean; at: number }> = []
+export function knownBuildsOf(cards: ReadonlyArray<BlueprintCard>, muted: ReadonlySet<string>, me = '', follows: ReadonlySet<string> = new Set()): KnownBuild[] {
+  const newest = new Map<string, { name: string; arrangement: Arrangement; maker: string; at: number }>()
   for (const card of cards) {
     if (card.source === 'game') continue
+    if (card.source === 'found' && card.verified !== true) continue
     const rec = readRecord(card.record)
-    if (!rec || rec.sheet.lock === 'location' || muted.has(card.record.pubkey) || card.prizeKind === 'tool') continue
-    let arrangement: Arrangement | null = null
-    if (card.secret) {
-      const bytes = fromBase64(card.secret.cells)
-      if (bytes) arrangement = { size: [...card.secret.size] as [number, number, number], cells: cellsFromBytes(bytes) }
-    } else if (rec.cells.every((v) => v !== null)) {
-      arrangement = { size: [rec.sheet.size.x, rec.sheet.size.y, rec.sheet.size.z], cells: Uint16Array.from(rec.cells as number[]) }
-    }
+    if (!rec || rec.sheet.lock === 'location' || muted.has(card.record.pubkey) || !OPENABLE.has(card.prizeKind)) continue
+    const arrangement = cardArrangement(card)
     if (!arrangement) continue
-    out.push({ name: rec.title, arrangement, mine: card.record.pubkey === me || card.source === 'made', at: card.record.created_at })
+    // Per maker and lookup only the newest record counts, as the smash opens them.
+    const k = `${card.record.pubkey}|${card.lookup}`
+    const was = newest.get(k)
+    if (!was || card.record.created_at > was.at) newest.set(k, { name: rec.title, arrangement, maker: card.record.pubkey, at: card.record.created_at })
   }
-  out.sort((a, b) => Number(b.mine) - Number(a.mine) || b.at - a.at)
-  return out.map(({ name, arrangement }) => ({ name, arrangement }))
+  const rank = (maker: string): number => (maker === me ? 1 : follows.has(maker) ? 2 : 3)
+  return [...newest.values()].sort((a, b) => rank(a.maker) - rank(b.maker) || b.at - a.at).map(({ name, arrangement }) => ({ name, arrangement }))
 }
 
 /** The name of the known build an arrangement is, exactly: a game recipe first, then the player's; null when none. */

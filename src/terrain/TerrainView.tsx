@@ -360,9 +360,9 @@ function useCompiling(): boolean {
 
 /**
  * What a smash at the cross would do, in one line just over the hold ring's place (scene/SmashPreview.tsx pulses the
- * blocks): the preview's label (lib/blueprint/smashPreview.ts previewLabel), with a mark in the pulse's colour: a game
- * recipe's prize in mint, a recipe built wrong in the warning red ("MISSING A BLOCK", "NOT AIR GAPPED"), COMPILES for
- * any other construction, BREAKS and the count for anything else. Its slot is always there, whether a ring is up or
+ * blocks): the preview's label (lib/blueprint/smashPreview.ts previewLabel), with a mark in the pulse's colour: a known
+ * build's "COMPILES: <name>" in mint, a recipe built wrong in the warning red ("MISSING A BLOCK", "NOT AIR GAPPED"),
+ * UNKNOWN RESULT in grey for any other construction, BREAKS and the count for anything else. Its slot is always there, whether a ring is up or
  * not, so nothing moves when it or a hold comes and goes (styles.css --terrain-over-cross). Over the cross (beside the
  * ring on a screen on its side) it never covers the first-visit steps, SMASH or LOOK.
  */

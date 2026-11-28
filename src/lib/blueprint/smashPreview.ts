@@ -21,10 +21,11 @@
  * rest, a natural island included, BREAKS and the count. The same words from
  * every block of a build.
  *
- * COMPILES means the set is a construction the smash will compile: its key is
- * made and its lookup checked. It never says whether a blueprint matches:
- * that takes the key (PBKDF2, 500,000 rounds) and the relay, and the Compiler
- * tells you nothing about prizes before a smash (smash.ts).
+ * "COMPILES: <name>" means the smash yields that build's prize: the build is
+ * known on this device, compared block for block (knownBuilds.ts). UNKNOWN
+ * RESULT says only that the set will be compiled: whether a blueprint the
+ * player never saw matches takes the key (PBKDF2, 500,000 rounds) and the
+ * relay, and nothing is said of it before a smash (DECK-0010 §4.4).
  *
  * The scene draws it (scene/SmashPreview.tsx) and the HUD prints its line
  * (terrain/TerrainView.tsx SmashPreviewLabel). Here are the rules, without
@@ -113,10 +114,12 @@ export function smashPreview(read: (x: number, y: number, z: number) => number, 
   const compiled = compiles(g.arrangement)
   const keys = new Set<number>()
   for (const c of g.smash) keys.add(packCell(c[0] - hit[0], c[1] - hit[1], c[2] - hit[2]))
+  // A known build is what it is: never also called a game recipe built wrong (review of #984).
+  const name = knownName(g.arrangement, known)
   // Built wrong: touching or in the wrong hand only breaks; turned may compile, as another shape (nearMiss.ts).
-  const miss = nearMiss(read, hit, natural)
+  const miss = name ? null : nearMiss(read, hit, natural)
   const tooBig = !compiled && !miss && !g.naturalOnly && tooBigBare(read, hit, bare, g)
-  const p = { hit: [hit[0], hit[1], hit[2]] as Cell, bare, cells: g.smash, state: (compiled ? 'compiles' : 'breaks') as PreviewState, known: knownName(g.arrangement, known), miss, tooBig, keys, label: '' }
+  const p = { hit: [hit[0], hit[1], hit[2]] as Cell, bare, cells: g.smash, state: (compiled ? 'compiles' : 'breaks') as PreviewState, known: name, miss, tooBig, keys, label: '' }
   p.label = previewLabel(p)
   return p
 }
@@ -160,7 +163,7 @@ export function previewColor(state: PreviewState, cause: MissCause | null = null
   return cause ? PREVIEW_NEAR_MISS : state === 'compiles' ? PREVIEW_COMPILES : PREVIEW_BREAKS
 }
 
-/** The line by the cross: COMPILES, or BREAKS and how many blocks, and why a recipe built wrong will not make its prize. */
+/** The bare line for a state, COMPILES or BREAKS and how many blocks, with a cause's words: previewLabel says what the HUD shows. */
 export function previewLine(state: PreviewState, count: number, cause: MissCause | null = null): string {
   const head = state === 'compiles' ? 'COMPILES' : `BREAKS ${count}`
   return cause ? `${head} · ${CAUSE_WORDS[cause]}` : head
@@ -230,6 +233,8 @@ export interface PreviewAim {
   z: number
   bare: boolean
   version: number
+  /** The known builds the preview is worked out with (store/knownBuildsNow.ts): a new list works it out again. */
+  known?: object
 }
 
 /**
@@ -247,6 +252,7 @@ export class PreviewTracker {
   private doneX = 0; private doneY = 0; private doneZ = 0
   private doneBare = false
   private doneVersion = -1
+  private doneKnown: object | undefined = undefined
   private has = false
   private seenField: object | null = null
   private seenX = 0; private seenY = 0; private seenZ = 0
@@ -266,8 +272,15 @@ export class PreviewTracker {
   /** One frame's aim; returns what to show now (the preview, the old one while a new aim waits, or null). */
   step(aim: PreviewAim | null, now: number): Preview | null {
     if (!aim) { this.clear(); return null }
-    if (this.has && aim.field === this.doneField && aim.x === this.doneX && aim.y === this.doneY && aim.z === this.doneZ && aim.bare === this.doneBare && aim.version === this.doneVersion) {
+    if (this.has && aim.field === this.doneField && aim.x === this.doneX && aim.y === this.doneY && aim.z === this.doneZ && aim.bare === this.doneBare && aim.version === this.doneVersion && aim.known === this.doneKnown) {
       this.seenField = null
+      return this.current
+    }
+    // Only what is known changed (a card checked, a mute, another identity): worked out again at once, same aim.
+    if (this.has && aim.field === this.doneField && aim.x === this.doneX && aim.y === this.doneY && aim.z === this.doneZ && aim.bare === this.doneBare && aim.version === this.doneVersion) {
+      this.computed++
+      this.current = this.compute(aim)
+      this.doneKnown = aim.known
       return this.current
     }
     if (aim.field !== this.seenField || aim.x !== this.seenX || aim.y !== this.seenY || aim.z !== this.seenZ || aim.bare !== this.seenBare || aim.version !== this.seenVersion) {
@@ -278,7 +291,7 @@ export class PreviewTracker {
       this.computed++
       this.current = this.compute(aim)
       this.has = true
-      this.doneField = aim.field; this.doneX = aim.x; this.doneY = aim.y; this.doneZ = aim.z; this.doneBare = aim.bare; this.doneVersion = aim.version
+      this.doneField = aim.field; this.doneX = aim.x; this.doneY = aim.y; this.doneZ = aim.z; this.doneBare = aim.bare; this.doneVersion = aim.version; this.doneKnown = aim.known
       this.seenField = null
       return this.current
     }

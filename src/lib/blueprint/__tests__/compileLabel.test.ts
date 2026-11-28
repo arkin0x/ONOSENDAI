@@ -12,12 +12,16 @@ import { generate } from '../../terrain/generate'
 import { idx } from '../../terrain/coords'
 import { smashGroup, compiles, compile, type SmashDeps } from '../smash'
 import { arrangementFrom } from '../arrangement'
-import { knownBuildsOf } from '../knownBuilds'
+import { knownBuildsOf, needsVerify, verifyCard, type KnownBuild } from '../knownBuilds'
+import { PREVIEW_COMPILES, PreviewTracker, previewColorOf } from '../smashPreview'
+import { useBlueprints, scheduleVerify } from '../../../store/useBlueprints'
 import { makeBlueprint, makerSecret } from '../make'
 import type { BlueprintCard } from '../blueprintDb'
 import { naturalOf, nearMiss } from '../nearMiss'
 import { previewLabel, smashPreview } from '../smashPreview'
 import { smashAsk } from '../smashConfirm'
+import * as format from '../format'
+import { vi } from 'vitest'
 import { COMPILER_RECIPE, GRIDSTONE, QUARRY_CHARGE_RECIPE, RUSTBAND, UMBERSLATE } from '../recipes'
 import { KINDS } from '../../terrain/blocks'
 import { cellAt } from '../format'
@@ -138,12 +142,18 @@ describe('known builds: COMPILES and the name only where the smash yields it', (
     const open = await makeBlueprint({ arrangement: a, shown: () => true, title: 'Open Arch', prize: { type: 'sno', payload: { v: 2 } }, reveal: 'description', text: 'an arch', lock: 'standard' }, sign(maker))
     if ('refused' in open) throw new Error(open.refused)
     const { w, read } = worldOf(new Uint8Array(32768), build)
-    const held = knownBuildsOf([card(open.record, 'found')], new Set(), me)
+    // Not checked yet: not known. Checked against its lookup (the key made, the prize never opened): known.
+    expect(knownBuildsOf([card(open.record, 'found')], new Set(), me)).toEqual([])
+    const found = card(open.record, 'found')
+    found.lookup = open.lookup
+    expect(needsVerify(found)).toBe(true)
+    expect(await verifyCard(found)).toBe(true)
+    const held = knownBuildsOf([{ ...found, verified: true }], new Set(), me)
     expect(previewLabel(smashPreview(read, [6, 6, 5], false, naturalOf(w), held)!)).toBe('COMPILES: Open Arch')
     const out = await compile(smashGroup(read, [6, 6, 5], false, naturalOf(w)).arrangement!, deps([open.record]))
     expect(out.found.map((f) => f.name)).toContain('Open Arch')
     // Its maker muted: never opened, so not known either.
-    expect(knownBuildsOf([card(open.record, 'found')], new Set([maker]), me)).toEqual([])
+    expect(knownBuildsOf([{ ...found, verified: true }], new Set([maker]), me)).toEqual([])
     const smoke = await makeBlueprint({ arrangement: a, shown: (i) => i !== 0 && a.cells[i] !== GRIDSTONE, title: 'Smoky Arch', prize: { type: 'sno', payload: { v: 2 } }, reveal: 'description', text: 'an arch', lock: 'standard' }, sign(maker))
     if ('refused' in smoke) throw new Error(smoke.refused)
     expect(previewLabel(smashPreview(read, [6, 6, 5], false, naturalOf(w), knownBuildsOf([card(smoke.record, 'found')], new Set(), me))!)).toBe('UNKNOWN RESULT')
@@ -158,4 +168,80 @@ describe('known builds: COMPILES and the name only where the smash yields it', (
     const { w, read } = worldOf(new Uint8Array(32768), build)
     expect(previewLabel(smashPreview(read, [5, 5, 5], true, naturalOf(w), known)!)).toBe('UNKNOWN RESULT')
   }, 120_000)
+
+  it('a card that lies (its d tag from build B, its shown blocks build A): checked false, never COMPILES', async () => {
+    const a = arrangement()!
+    const other = arrangementFrom([{ at: [0, 0, 0], id: GRIDSTONE }, { at: [1, 0, 0], id: GRIDSTONE }])!
+    const honestA = await makeBlueprint({ arrangement: a, shown: () => true, title: 'Looks Like A', prize: { type: 'sno', payload: { v: 2 } }, reveal: 'description', text: 'a', lock: 'standard' }, sign(maker))
+    const madeB = await makeBlueprint({ arrangement: other, shown: () => true, title: 'Really B', prize: { type: 'sno', payload: { v: 2 } }, reveal: 'description', text: 'b', lock: 'standard' }, sign(maker))
+    if ('refused' in honestA || 'refused' in madeB) throw new Error('refused')
+    const lie = { ...honestA.record, tags: honestA.record.tags.map((t) => (t[0] === 'd' ? ['d', madeB.lookup] : t)) }
+    const liar: BlueprintCard = { rowKey: `${me}/lie`, owner: me, lookup: madeB.lookup, record: lie as never, source: 'found', at: 2 }
+    expect(await verifyCard(liar)).toBe(false)
+    // Through the store's background check too: kept as verified false, and never named.
+    useBlueprints.setState({ owner: me, cards: [liar] })
+    await scheduleVerify(0)
+    const kept = useBlueprints.getState().cards[0]
+    expect(kept.verified).toBe(false)
+    const { w, read } = worldOf(new Uint8Array(32768), build)
+    expect(previewLabel(smashPreview(read, [5, 5, 5], true, naturalOf(w), knownBuildsOf([kept], new Set(), me))!)).toBe('UNKNOWN RESULT')
+    expect(previewLabel(smashPreview(read, [5, 5, 5], true, naturalOf(w), knownBuildsOf([{ ...kept, verified: undefined }], new Set(), me))!)).toBe('UNKNOWN RESULT')
+    useBlueprints.setState({ cards: [] })
+  }, 180_000)
+
+  it('a MINE card that is a near miss of the Quarry Charge: COMPILES: My Charge in mint, and nothing asked', async () => {
+    const q: B[] = []
+    QUARRY_CHARGE_RECIPE.cells.forEach((id, i) => { if (id) { const [x, y, z] = cellAt(QUARRY_CHARGE_RECIPE.size, i); if (!(y === 2)) q.push([x + 8, y + 8, z + 8, id]) } })
+    const a = arrangementFrom(q.map(([x, y, z, id]) => ({ at: [x, y, z] as [number, number, number], id })))!
+    const made = await makeBlueprint({ arrangement: a, shown: () => false, title: 'My Charge', prize: { type: 'sno', payload: { v: 2 } }, reveal: 'description', text: 'mine', lock: 'standard' }, sign(me))
+    if ('refused' in made) throw new Error(made.refused)
+    const known = knownBuildsOf([card(made.record, 'made', makerSecret(a, made.key))], new Set(), me)
+    const { w, read } = worldOf(new Uint8Array(32768), q)
+    // Without the card it is the Quarry Charge missing a block.
+    expect(previewLabel(smashPreview(read, [9, 9, 9], true, naturalOf(w))!)).toBe('MISSING A BLOCK')
+    for (const [x, y, z] of q) {
+      const p = smashPreview(read, [x, y, z], true, naturalOf(w), known)!
+      expect(previewLabel(p)).toBe('COMPILES: My Charge')
+      expect(previewColorOf(p)).toBe(PREVIEW_COMPILES)
+      expect(p.miss).toBeNull()
+      expect(smashAsk(read, [x, y, z], true, naturalOf(w), known)).toBeNull()
+    }
+  }, 120_000)
 })
+
+describe('known builds: order, newest record, kinds, refresh', () => {
+  const me = 'b'.repeat(64), friend = 'a'.repeat(64), stranger = 'c'.repeat(64)
+  const a = arrangementFrom([{ at: [0, 0, 0], id: GRIDSTONE }, { at: [1, 0, 0], id: RUSTBAND }])!
+  /** A card with a fake record (only its maker, time, title and the shown blocks matter here), made by `maker`. */
+  function fake(maker: string, title: string, at: number, extra: Partial<BlueprintCard> = {}): BlueprintCard {
+    const secret = makerSecret(a, new Uint8Array(32))
+    const record = { id: `${maker.slice(0, 4)}${at}`.padEnd(64, '0'), pubkey: maker, created_at: at, kind: 33343, tags: [['d', 'l'.repeat(64)], ['title', title]], content: '', sig: '' }
+    return { rowKey: `${me}/${record.id}`, owner: me, lookup: 'l'.repeat(64), record: record as never, source: 'made', at, secret, prizeKind: 'sno', ...extra }
+  }
+
+  it('names in the smash order: yours, then people you follow, then everyone else, newest first; the newest record of a maker', () => {
+    // knownBuildsOf reads each record (format.ts): stand-in records are read through a spy.
+    const order = (cards: BlueprintCard[], follows: string[]): string[] => knownBuildsOfForTest(cards, me, follows)
+    expect(order([fake(stranger, 'Theirs', 30), fake(friend, 'Friend', 20), fake(me, 'Mine', 10)], [friend])).toEqual(['Mine', 'Friend', 'Theirs'])
+    expect(order([fake(stranger, 'Older', 10), fake(stranger, 'Newer', 20)], [])).toEqual(['Newer'])
+    expect(order([fake(friend, 'Weird', 10, { prizeKind: 'weird' as never })], [])).toEqual([])
+  })
+
+  it('the preview works itself out again when what is known changes, aimed at the same block', () => {
+    let n = 0
+    const tracker = new PreviewTracker(() => { n++; return null }, 0)
+    const field = {}
+    const known1: KnownBuild[] = [], known2: KnownBuild[] = []
+    tracker.step({ field, x: 1, y: 2, z: 3, bare: true, version: 1, known: known1 }, 0)
+    tracker.step({ field, x: 1, y: 2, z: 3, bare: true, version: 1, known: known1 }, 10)
+    expect(n).toBe(1)
+    tracker.step({ field, x: 1, y: 2, z: 3, bare: true, version: 1, known: known2 }, 20)
+    expect(n).toBe(2)
+  })
+})
+
+/** knownBuildsOf over stand-in records: readRecord answers with the record's title and a standard sheet of its shown blocks. */
+function knownBuildsOfForTest(cards: BlueprintCard[], me: string, follows: string[]): string[] {
+  const spy = vi.spyOn(format, 'readRecord').mockImplementation((ev: { tags: string[][] }) => ({ title: ev.tags.find((t) => t[0] === 'title')![1], sheet: { lock: 'standard', size: { x: 2, y: 1, z: 1 } }, cells: [1, 5] }) as never)
+  try { return knownBuildsOf(cards, new Set(), me, new Set(follows)).map((k) => k.name) } finally { spy.mockRestore() }
+}

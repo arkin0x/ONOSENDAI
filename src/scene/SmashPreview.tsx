@@ -12,7 +12,7 @@
  * The glow shows only while a SMASH hold is under way, with either hand (at
  * the hold's own block); it fades in quickly and is gone on release, cancel or
  * the swing. While aiming at a block in reach with the Compiler in hand only
- * the label (COMPILES / BREAKS N) shows, and the faces are not built. The
+ * the label (COMPILES: <name>, UNKNOWN RESULT, BREAKS N) shows, and the faces are not built. The
  * set is worked out again only when the aimed cell, the hand or the blocks
  * change, once the aim has rested a moment (PreviewTracker); a frame only
  * moves the pulse, which quickens with the hold's charge, and stays still
@@ -32,9 +32,8 @@ import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useSmashHold } from '../terrain/smashHold'
 import { RESOLVE_AFTER_MS, SWING_MS } from '../lib/blueprint/smash'
 import { PreviewTracker, advancePhase, previewColorOf, pulseOpacity, outerFaces, showPreview, smashPreview, type Preview, type PreviewAim } from '../lib/blueprint/smashPreview'
-import { knownBuildsOf, type KnownBuild } from '../lib/blueprint/knownBuilds'
-import { useBlueprints } from '../store/useBlueprints'
-import { useMutes } from '../store/useMutes'
+import type { KnownBuild } from '../lib/blueprint/knownBuilds'
+import { knownNow } from '../store/knownBuildsNow'
 import { naturalOf } from '../lib/blueprint/nearMiss'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { terrainCursor } from './TerrainLayer'
@@ -79,7 +78,7 @@ export function previewAim(out: PreviewAim, now: number, s: TerrainSession | nul
     if (bare || !hit || !reachable(s, hit.cell, inReach)) return null
     cell = hit.cell
   }
-  out.field = s; out.x = cell[0]; out.y = cell[1]; out.z = cell[2]; out.bare = bare; out.version = s.version
+  out.field = s; out.x = cell[0]; out.y = cell[1]; out.z = cell[2]; out.bare = bare; out.version = s.version; out.known = knownNow()
   return out
 }
 
@@ -91,16 +90,6 @@ function holdCharge(now: number): number {
 
 /** How long the glow takes to fade in once the hold starts, in milliseconds (none with reduced motion). */
 export const GLOW_FADE_IN_MS = 150
-
-/** The builds this player knows (lib/blueprint/knownBuilds.ts), worked out again only when the cards or the mutes change. */
-let knownMemo: { cards: unknown; muted: unknown; me: string; list: KnownBuild[] } | null = null
-function knownNow(): KnownBuild[] {
-  const cards = useBlueprints.getState().cards
-  const muted = useMutes.getState().muted.pubkeys
-  const me = useCyberspace.getState().identity.pubkey
-  if (!knownMemo || knownMemo.cards !== cards || knownMemo.muted !== muted || knownMemo.me !== me) knownMemo = { cards, muted, me, list: knownBuildsOf(cards, muted, me) }
-  return knownMemo.list
-}
 
 export function SmashPreview(): JSX.Element {
   const reduced = useReducedMotion()
@@ -115,7 +104,7 @@ export function SmashPreview(): JSX.Element {
   const aim = useRef<PreviewAim>({ field: {}, x: 0, y: 0, z: 0, bare: false, version: 0 })
   const tracker = useMemo(() => new PreviewTracker((a) => {
     const s = a.field as TerrainSession
-    return smashPreview((x, y, z) => s.world.blockCs(x, y, z), [a.x, a.y, a.z], a.bare, naturalOf(s.world), knownNow())
+    return smashPreview((x, y, z) => s.world.blockCs(x, y, z), [a.x, a.y, a.z], a.bare, naturalOf(s.world), (a.known as KnownBuild[] | undefined) ?? knownNow())
   }), [])
   useEffect(() => () => {
     geometry.current?.dispose()

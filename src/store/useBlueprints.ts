@@ -26,6 +26,7 @@ import {
   type BlueprintCard, type RecordRow, type ToyRow,
 } from '../lib/blueprint/blueprintDb'
 import { readRecord, recordLookup } from '../lib/blueprint/format'
+import { needsVerify, verifyCard } from '../lib/blueprint/knownBuilds'
 import type { NostrEvent } from '../lib/events'
 import { noteMining } from './miningStats'
 
@@ -105,6 +106,8 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     const toyKeys = new Map(toys.map((t) => [t.rowKey, t]))
     for (const t of get().toys) toyKeys.set(t.rowKey, t)
     set({ cards: [...byKey.values()].sort((a, b) => b.at - a.at), toys: [...toyKeys.values()], loadedFor: who })
+    // Held cards from before the check, checked in the background, one at a time (knownBuilds.ts verifyCard).
+    scheduleVerify()
   },
 
   addGame: (c) => {
@@ -136,6 +139,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     get().remember([record])
     void persist((d) => writeCards(d, [card]))
     noteMining({ type: 'blueprint', what: 'found' }, owner)
+    scheduleVerify()
     return card
   },
 
@@ -214,3 +218,37 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     void persist((d) => writeCards(d, changed))
   },
 }))
+
+/** The pause between two card checks: each makes a key (PBKDF2, in the worker), so they never come in a burst. */
+export const VERIFY_GAP_MS = 400
+let verifying: Promise<void> | null = null
+/** Cards whose key could not be made this session: not asked again until the next load. */
+const unverifiable = new Set<string>()
+
+/**
+ * Check the held cards that reveal every block against their lookups, one at a time, in the background (knownBuilds.ts
+ * verifyCard: their key made in the worker, the prize never opened); each result kept on the card. A card that lies
+ * (shows one build, answers to another) is kept as `verified: false` and never named as a known build. Returns when
+ * the queue is empty (tests).
+ */
+export function scheduleVerify(gapMs = VERIFY_GAP_MS): Promise<void> {
+  verifying ??= (async () => {
+    try {
+      for (;;) {
+        await new Promise((r) => setTimeout(r, gapMs))
+        const st = useBlueprints.getState()
+        const card = st.cards.find((c) => needsVerify(c) && !unverifiable.has(c.rowKey))
+        if (!card) return
+        const ok = await verifyCard(card)
+        if (ok === null) { unverifiable.add(card.rowKey); continue }
+        const now2 = useBlueprints.getState()
+        const cur = now2.cards.find((c) => c.rowKey === card.rowKey)
+        if (!cur) continue
+        const n = { ...cur, verified: ok }
+        useBlueprints.setState({ cards: now2.cards.map((c) => (c.rowKey === n.rowKey ? n : c)) })
+        void persist((d) => writeCards(d, [n]))
+      }
+    } finally { verifying = null }
+  })()
+  return verifying
+}

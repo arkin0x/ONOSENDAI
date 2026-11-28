@@ -13,6 +13,8 @@
  * grey dust and one line.
  */
 
+import { knownNow } from '../../store/knownBuildsNow'
+import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { useTerrain, terrainSession, cellInReach, compilerInHand, fieldLoaded, OUT_OF_REACH } from '../../store/useTerrain'
 import { useSmashFx } from '../../store/useSmashFx'
@@ -63,7 +65,7 @@ export function holdSmash(): void {
       setTimeout(() => { void strike(target, b, { field, me }) }, SWING_MS)
     }
     // A recipe built wrong, or a smash that will not compile and would destroy placed rare materials, asks first (smashConfirm.ts).
-    const ask = terrainSession === field && smashAskingFor(me) ? smashAsk((x, y, z) => field.world.blockCs(x, y, z), target, b, naturalOf(field.world)) : null
+    const ask = terrainSession === field && smashAskingFor(me) ? smashAsk((x, y, z) => field.world.blockCs(x, y, z), target, b, naturalOf(field.world), knownNow()) : null
     if (!ask) { go(); return true }
     askBeforeSmash(ask, () => { startSwing(); go() })
     return false
@@ -129,7 +131,8 @@ export async function strike(target: readonly [number, number, number], bare: bo
   const g = smashGroup(read, target, bare, natural)
   if (!g.smash.length) { useTerrain.getState().say('Nothing to smash.'); return }
   // A game recipe built wrong, read before its blocks go, so the line after says why when nothing came of it (nearMiss.ts).
-  const miss = nearMiss(read, target, natural)
+  // A known build is never also a game recipe built wrong (smashPreview.ts).
+  const miss = knownName(g.arrangement, knownNow()) ? null : nearMiss(read, target, natural)
   // Bare-handed, an isolated build too long for the bare reach: said after (nearMiss.ts tooBigBare).
   const tooBig = !miss && !compiles(g.arrangement) && !g.naturalOnly && tooBigBare(read, target, bare, g)
   // What goes is the smash set (a construction whole, else the reach's box round the hit), spent whether or not it

@@ -13,12 +13,13 @@
  * grey dust and one line.
  */
 
+import { useSmashPreview } from './smashPreview'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { useTerrain, terrainSession, cellInReach, compilerInHand, fieldLoaded, OUT_OF_REACH } from '../../store/useTerrain'
 import { useSmashFx } from '../../store/useSmashFx'
-import { useBlueprints } from '../../store/useBlueprints'
+import { setVerifyBusy, useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
 import { useMutes } from '../../store/useMutes'
@@ -254,6 +255,12 @@ export function takeToy(rowKey: string): boolean {
   return true
 }
 
+// Background checks of held cards (store/useBlueprints.ts scheduleVerify) wait while a smash is aimed, held or swung, so
+// a smash's own key never waits behind one in the worker (review of #984).
+setVerifyBusy(() => {
+  const h = useSmashHold.getState()
+  return h.since !== null || (h.swingAt !== null && performance.now() - h.swingAt < SWING_MS + RESOLVE_AFTER_MS + 2000) || useSmashPreview.getState().state !== null
+})
 // A hold is for the hand it started with: choosing another slot lets go (a Compiler hold never finishes bare, or the other way round).
 // A confirm waiting for its answer goes the same way, with nothing spent.
 useTerrain.subscribe((t, prev) => { if (t.inventory.slot !== prev.inventory.slot || t.active !== prev.active) { cancelSmashHold(); dropSmashAsk() } })

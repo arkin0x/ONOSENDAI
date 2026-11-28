@@ -14,7 +14,9 @@ import { smashGroup, compiles, compile, type SmashDeps } from '../smash'
 import { arrangementFrom } from '../arrangement'
 import { knownBuildsOf, needsVerify, verifyCard, type KnownBuild } from '../knownBuilds'
 import { PREVIEW_COMPILES, PreviewTracker, previewColorOf } from '../smashPreview'
-import { useBlueprints, scheduleVerify } from '../../../store/useBlueprints'
+import { useBlueprints, scheduleVerify, resetVerifyForTests } from '../../../store/useBlueprints'
+import { knownNow } from '../../../store/knownBuildsNow'
+import inspector from 'node:inspector'
 import { makeBlueprint, makerSecret } from '../make'
 import type { BlueprintCard } from '../blueprintDb'
 import { naturalOf, nearMiss } from '../nearMiss'
@@ -180,6 +182,7 @@ describe('known builds: COMPILES and the name only where the smash yields it', (
     expect(await verifyCard(liar)).toBe(false)
     // Through the store's background check too: kept as verified false, and never named.
     useBlueprints.setState({ owner: me, cards: [liar] })
+    resetVerifyForTests()
     await scheduleVerify(0)
     const kept = useBlueprints.getState().cards[0]
     expect(kept.verified).toBe(false)
@@ -225,6 +228,27 @@ describe('known builds: order, newest record, kinds, refresh', () => {
     expect(order([fake(stranger, 'Theirs', 30), fake(friend, 'Friend', 20), fake(me, 'Mine', 10)], [friend])).toEqual(['Mine', 'Friend', 'Theirs'])
     expect(order([fake(stranger, 'Older', 10), fake(stranger, 'Newer', 20)], [])).toEqual(['Newer'])
     expect(order([fake(friend, 'Weird', 10, { prizeKind: 'weird' as never })], [])).toEqual([])
+    // The newest record of a maker decides: a verified older "Old" under a newer card not checked yet names nothing.
+    const held = (title: string, at: number, verified?: boolean): BlueprintCard => fake(stranger, title, at, { source: 'found', secret: undefined, verified })
+    expect(order([held('Old', 10, true), held('New', 20)], [])).toEqual([])
+    expect(order([held('Old', 10, true), held('New', 20, false)], [])).toEqual([])
+    expect(order([held('Old', 10, true), held('New', 20, true)], [])).toEqual(['New'])
+  })
+
+  it('knownNow allocates nothing frame to frame while nothing it reads changes', async () => {
+    const first = knownNow()
+    for (let i = 0; i < 100; i++) expect(knownNow()).toBe(first)
+    const s = new inspector.Session()
+    s.connect()
+    const post = <T>(method: string, params?: object): Promise<T> => new Promise((resolve, reject) => { s.post(method, params as never, (e, r) => (e ? reject(e) : resolve(r as T))) })
+    try {
+      await post('HeapProfiler.startSampling', { samplingInterval: 256, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true })
+      for (let i = 0; i < 20000; i++) knownNow()
+      const { profile } = await post<{ profile: { head: { selfSize: number; children: unknown[] } } }>('HeapProfiler.stopSampling')
+      const sum = (n: { selfSize: number; children: unknown[] }): number => n.selfSize + n.children.reduce((t: number, c) => t + sum(c as never), 0)
+      // 20,000 frames: a few KB of profiler noise at most; a Set and a sort per frame would be megabytes.
+      expect(sum(profile.head) / 1024).toBeLessThan(64)
+    } finally { s.disconnect() }
   })
 
   it('the preview works itself out again when what is known changes, aimed at the same block', () => {

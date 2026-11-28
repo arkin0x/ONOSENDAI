@@ -314,6 +314,11 @@ const groundsReady = new Map<string, Uint8Array>()
 const keys = new Map<string, { key: Uint8Array; lookupId: string }>()
 let followsOf: { me: string; list: string[] } | null = null
 
+/** The follows as last read, the same object until they are read again (null before): a frame can ask whether they changed without allocating. */
+export function followsSnapshot(): { me: string; list: string[] } | null {
+  return followsOf
+}
+
 /** Whom `me` follows, as last read for the Stack (empty before the first read): blueprint prizes rank by it too (lib/blueprint/smashRun.ts). */
 export function followsKnown(me: string): ReadonlySet<string> {
   return new Set(followsOf && followsOf.me === me ? followsOf.list : [])

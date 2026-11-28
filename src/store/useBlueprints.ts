@@ -221,24 +221,41 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
 
 /** The pause between two card checks: each makes a key (PBKDF2, in the worker), so they never come in a burst. */
 export const VERIFY_GAP_MS = 400
+/** The most cards checked in the background in one session; the rest wait for a later one (review of #984). */
+export const VERIFY_PER_SESSION = 20
 let verifying: Promise<void> | null = null
+let checkedThisSession = 0
 /** Cards whose key could not be made this session: not asked again until the next load. */
 const unverifiable = new Set<string>()
+/** Whether the player is busy with a smash (aiming, holding, swinging): a check waits, so a smash's own key comes first (smashRun.ts sets it). */
+let verifyBusy: () => boolean = () => false
+export function setVerifyBusy(busy: () => boolean): void { verifyBusy = busy }
+
+/** Wait for an idle moment: the browser's idle callback where there is one, else the gap. */
+function idle(gapMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    const w = globalThis as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }
+    setTimeout(() => (w.requestIdleCallback ? w.requestIdleCallback(() => resolve(), { timeout: 5000 }) : resolve()), gapMs)
+  })
+}
 
 /**
  * Check the held cards that reveal every block against their lookups, one at a time, in the background (knownBuilds.ts
  * verifyCard: their key made in the worker, the prize never opened); each result kept on the card. A card that lies
- * (shows one build, answers to another) is kept as `verified: false` and never named as a known build. Returns when
- * the queue is empty (tests).
+ * (shows one build, answers to another) is kept as `verified: false` and never named as a known build. Only when idle
+ * and never while a smash is aimed, held or swung (its key comes first), at most VERIFY_PER_SESSION a session.
+ * Returns when the queue is empty or the session's checks are spent (tests).
  */
 export function scheduleVerify(gapMs = VERIFY_GAP_MS): Promise<void> {
   verifying ??= (async () => {
     try {
-      for (;;) {
-        await new Promise((r) => setTimeout(r, gapMs))
+      while (checkedThisSession < VERIFY_PER_SESSION) {
+        await idle(gapMs)
+        if (verifyBusy()) continue
         const st = useBlueprints.getState()
         const card = st.cards.find((c) => needsVerify(c) && !unverifiable.has(c.rowKey))
         if (!card) return
+        checkedThisSession++
         const ok = await verifyCard(card)
         if (ok === null) { unverifiable.add(card.rowKey); continue }
         const now2 = useBlueprints.getState()
@@ -252,3 +269,6 @@ export function scheduleVerify(gapMs = VERIFY_GAP_MS): Promise<void> {
   })()
   return verifying
 }
+
+/** For tests: a new session's allowance of checks. */
+export function resetVerifyForTests(): void { checkedThisSession = 0; unverifiable.clear() }

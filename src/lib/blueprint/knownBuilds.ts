@@ -13,7 +13,9 @@
  *
  * Left out, so that "COMPILES: X" always means the smash yields X (compile in smash.ts): a location-locked blueprint
  * (only its region's key could say whether this place satisfies it), a card whose maker is muted (§6.2: never
- * unsealed), and a player's card whose prize is a tool or of a kind this client cannot open (§5.5). Of one maker's
+ * unsealed), and a player's card whose prize is a tool or of a kind this client cannot open (§5.5). A known gap: a
+ * held card whose blocks are true but whose sealed prize this client cannot open still counts, since the check never
+ * opens prizes (the smash then says so: smash.ts UNKNOWN_LINE). Of one maker's
  * records under one lookup only the newest counts, and the names come in the smash's order (§6.2: yours, then people
  * you follow, then everyone else, newest first).
  */
@@ -69,21 +71,27 @@ export async function verifyCard(card: BlueprintCard): Promise<boolean | null> {
  * verified. `muted` are pubkeys whose records are never opened.
  */
 export function knownBuildsOf(cards: ReadonlyArray<BlueprintCard>, muted: ReadonlySet<string>, me = '', follows: ReadonlySet<string> = new Set()): KnownBuild[] {
-  const newest = new Map<string, { name: string; arrangement: Arrangement; maker: string; at: number }>()
+  // First the newest record of each maker under each lookup, among all the cards, as the smash opens only that one
+  // (§6.2); then that winner must itself be known: an older verified card under a newer unverified one names nothing
+  // (review of #984). Records seen on the device without a card are not looked at (a known gap: they need the
+  // database, read when the smash asks).
+  const newest = new Map<string, BlueprintCard>()
   for (const card of cards) {
     if (card.source === 'game') continue
+    const k = `${card.record.pubkey}|${card.lookup}`
+    const was = newest.get(k)
+    if (!was || card.record.created_at > was.record.created_at || (card.record.created_at === was.record.created_at && card.record.id < was.record.id)) newest.set(k, card)
+  }
+  const out: Array<{ name: string; arrangement: Arrangement; maker: string; at: number }> = []
+  for (const card of newest.values()) {
     if (card.source === 'found' && card.verified !== true) continue
     const rec = readRecord(card.record)
     if (!rec || rec.sheet.lock === 'location' || muted.has(card.record.pubkey) || !OPENABLE.has(card.prizeKind)) continue
     const arrangement = cardArrangement(card)
-    if (!arrangement) continue
-    // Per maker and lookup only the newest record counts, as the smash opens them.
-    const k = `${card.record.pubkey}|${card.lookup}`
-    const was = newest.get(k)
-    if (!was || card.record.created_at > was.at) newest.set(k, { name: rec.title, arrangement, maker: card.record.pubkey, at: card.record.created_at })
+    if (arrangement) out.push({ name: rec.title, arrangement, maker: card.record.pubkey, at: card.record.created_at })
   }
   const rank = (maker: string): number => (maker === me ? 1 : follows.has(maker) ? 2 : 3)
-  return [...newest.values()].sort((a, b) => rank(a.maker) - rank(b.maker) || b.at - a.at).map(({ name, arrangement }) => ({ name, arrangement }))
+  return out.sort((a, b) => rank(a.maker) - rank(b.maker) || b.at - a.at).map(({ name, arrangement }) => ({ name, arrangement }))
 }
 
 /** The name of the known build an arrangement is, exactly: a game recipe first, then the player's; null when none. */

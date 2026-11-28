@@ -150,26 +150,91 @@ describe('planZip', () => {
     expect(parts.slice(fit).every((r) => /for the zip/.test(r.error ?? ''))).toBe(true)
   })
 
-  it('takes at most the shard limit and lists the rest as skipped', () => {
+  it('takes at most the shard limit, lists the rest as skipped and counts them (the store refuses such a zip)', () => {
     const plan = planZip(Array.from({ length: ZIP_MAX_SHARDS + 3 }, (_, i) => entry(`s${i}.json`)))
     expect(plan.rows).toHaveLength(ZIP_MAX_SHARDS)
+    expect(plan.over).toBe(3)
     expect(plan.skipped).toHaveLength(3)
-    expect(plan.skipped[0].reason).toMatch(/Past 500/)
+    expect(plan.skipped[0].reason).toBe('Past 5000 shards')
+  })
+
+  it('takes a kit past 500 in one folder, and several such kits in one zip', () => {
+    const big = planZip(Array.from({ length: 600 }, (_, i) => entry(`alpha-kit/room/p${i}.json`)))
+    expect(big.rows).toHaveLength(600)
+    expect(big.over).toBe(0)
+    const all = planZip([...Array.from({ length: 600 }, (_, i) => entry(`alpha-kit/p${i}.json`)), ...Array.from({ length: 400 }, (_, i) => entry(`beta-kit/q${i}.json`))])
+    expect(all.rows).toHaveLength(1000)
+    expect(all.rows.every((r) => !r.error)).toBe(true)
+  })
+
+  it('never opens a zip inside the zip', () => {
+    const plan = planZip([entry('alpha-kit/a.json'), entry('alpha-kit/more.zip'), entry('beta-kit/LOUD.ZIP')])
+    expect(plan.rows.map((r) => r.path)).toEqual(['alpha-kit/a.json'])
+    expect(plan.skipped).toEqual([{ path: 'alpha-kit/more.zip', reason: 'A zip inside the zip' }, { path: 'beta-kit/LOUD.ZIP', reason: 'A zip inside the zip' }])
   })
 })
 
 describe('ids and references', () => {
   it('ids are paths without the extension under the kit folder, or under the zip name when files sit at the top', () => {
     const kit = planZip([entry('maze-kit/forest/hall-straight.json'), entry('maze-kit/shared/plug.ply')], 'whatever.zip')
-    expect(kit.kit).toBe('maze-kit')
+    expect(kit.kits).toEqual(['maze-kit'])
     expect(kit.rows.map((r) => r.id)).toEqual(['maze-kit/forest/hall-straight', 'maze-kit/shared/plug'])
     const loose = planZip([entry('hall.json'), entry('sub/tee.json')], 'My Kit.zip')
-    expect(loose.kit).toBe('My Kit')
+    expect(loose.kits).toEqual(['My Kit'])
     expect(loose.rows.map((r) => r.id)).toEqual(['My Kit/hall', 'My Kit/sub/tee'])
     // A second download keeps the kit.
     expect(planZip([entry('hall.json')], 'My Kit (1).zip').rows[0].id).toBe('My Kit/hall')
+    // Several top folders: each is a kit, and each id its path, as a zip of that folder alone gives it.
     const two = planZip([entry('a/x.json'), entry('b/y.json')], 'pair.zip')
-    expect(two.rows.map((r) => r.id)).toEqual(['pair/a/x', 'pair/b/y'])
+    expect(two.kits).toEqual(['a', 'b'])
+    expect(two.rows.map((r) => r.id)).toEqual(['a/x', 'b/y'])
+    // A file at the top beside folders: the zip's name in front of every id, as before.
+    const mixed = planZip([entry('top.json'), entry('a/x.json'), entry('b/y.json')], 'pair.zip')
+    expect(mixed.kits).toEqual(['pair'])
+    expect(mixed.rows.map((r) => r.id)).toEqual(['pair/top', 'pair/a/x', 'pair/b/y'])
+  })
+
+  // Fixtures of every shape a zip came in before several kits could share one: the ids are the ones
+  // these zips were given before 2026-11-28, written out, so a change to naming cannot pass unseen.
+  it('names every earlier zip shape exactly as before', () => {
+    const cases: Array<[string, string[], string[]]> = [
+      ['alpha-kit.zip', ['alpha-kit/room/hall.json', 'alpha-kit/room/hall-end.ply', 'alpha-kit/deep/a/b/c.obj', 'alpha-kit/top.json'], ['alpha-kit/room/hall', 'alpha-kit/room/hall-end', 'alpha-kit/deep/a/b/c', 'alpha-kit/top']],
+      ['renamed (2).zip', ['alpha-kit/room/hall.json'], ['alpha-kit/room/hall']],
+      ['Flat Kit (1).zip', ['one.json', 'two.ply'], ['Flat Kit/one', 'Flat Kit/two']],
+      ['mixed.zip', ['one.json', 'sub/two.json'], ['mixed/one', 'mixed/sub/two']],
+      ['import.zip', ['blue-chicken.json'], ['import/blue-chicken']],
+      ['odd:name.zip', ['x.json'], ['odd-name/x']],
+    ]
+    for (const [zip, paths, ids] of cases) expect(planZip(paths.map((p) => entry(p)), zip).rows.map((r) => r.id)).toEqual(ids)
+  })
+
+  it('a zip of several kits names each piece as a zip of its kit alone does, and its references resolve the same, within and across kits', () => {
+    const kits: Record<string, string[]> = {
+      'alpha-kit': ['alpha-kit/room/hall.json', 'alpha-kit/room/door.ply', 'alpha-kit/set.json'],
+      'beta-kit': ['beta-kit/hill.json', 'beta-kit/far/tree.json'],
+      'gamma-kit': ['gamma-kit/a/b/arch.json'],
+    }
+    const alone = new Map<string, string>()
+    for (const [name, paths] of Object.entries(kits)) for (const r of planZip(paths.map((p) => entry(p)), `${name}.zip`).rows) alone.set(r.path, r.id)
+    const all = planZip(Object.values(kits).flat().map((p) => entry(p)), 'ALL.zip')
+    expect(all.kits).toEqual(['alpha-kit', 'beta-kit', 'gamma-kit'])
+    expect(all.rows.map((r) => [r.path, r.id])).toEqual([...alone.entries()])
+    const me = 'a'.repeat(64)
+    const ref = (d: string): ['a', string] => ['a', `33331:${PLACEHOLDER_PUBKEY}:${d}`]
+    const refs = [ref('alpha-kit/room/hall'), ref('beta-kit/far/tree'), ref('gamma-kit/a/b/arch')]
+    const want = [['a', `33331:${me}:alpha-kit/room/hall`], ['a', `33331:${me}:beta-kit/far/tree`], ['a', `33331:${me}:gamma-kit/a/b/arch`]]
+    expect(resolveRefs(refs, refTargets(all.rows), me)).toEqual(want)
+    expect(unresolved(refs, refTargets(all.rows))).toEqual([])
+    // Within one kit, exactly as its own zip resolves it.
+    const alpha = planZip(kits['alpha-kit'].map((p) => entry(p)), 'alpha-kit.zip')
+    expect(resolveRefs([refs[0]], refTargets(alpha.rows), me)).toEqual(resolveRefs([refs[0]], refTargets(all.rows), me))
+  })
+
+  it('a piece of any of the zip\'s kits is never a name match', () => {
+    const rows = [{ key: '1', id: 'beta-kit/hill', name: 'hill', folder: ['beta-kit'], error: null }]
+    const mine = [{ id: 'alpha-kit/hill', name: 'hill', folder: null }]
+    expect(findDups(rows, mine, false, ['alpha-kit', 'beta-kit']).get('1')).toBeNull()
+    expect(findDups(rows, mine, false, ['beta-kit']).get('1')).toEqual({ in: 'name', ids: ['alpha-kit/hill'] })
   })
 
   it('a colon in a path is an error, since the id is an address part', () => {

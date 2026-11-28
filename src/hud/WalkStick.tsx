@@ -16,7 +16,7 @@
  * | at rest (.walkstick-home, in the walk pad's box) | a faint ring where the walk pad stood, with MOVE in it: where to put a thumb. Hidden while the stick is held |
  * | a mouse or keys (hooks/useFingerInput.ts) | no zone; the home box prints W A S D instead, as every control prints its key |
  * | the newcomer view | veiled with the walk keys it replaced (pad.arrows): hidden, it takes no touch |
- * | haptics | a light tick (navigator.vibrate, where there is one: not on an iPhone) when the finger lands and when the push leaves the dead zone |
+ * | haptics | none: the stick never vibrates (owner, 2026-11-28: "the haptics on the move controls are distracting") |
  *
  * Only one finger takes the stick; it keeps it wherever it slides until it
  * lifts (pointer capture), so a thumb walking off the zone keeps walking.
@@ -30,7 +30,6 @@ import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent } fr
 import { StickTracker, type StickState } from '../lib/walkStick'
 import { stickHold } from '../store/walkHold'
 import { fluidOn } from '../store/fluidSwitch'
-import { buzzGate } from '../lib/buzz'
 import { noCallout } from '../hooks/useRepeatable'
 
 /** The knob's reach from the centre, CSS px: the push is 1 at this distance (a 112px ring, the walk pad's box). */
@@ -39,8 +38,6 @@ export const STICK_REACH = 48
 const RING_HALF = 56
 /** How far inside the screen's edges the ring is kept, CSS px. */
 const RING_MARGIN = 4
-/** A light tick, ms of vibration. */
-const TICK_MS = 8
 
 /** The ring's chamfered outline (an octagon, flat sides square to the screen) in its 120-unit box. */
 const OCTAGON = (() => {
@@ -120,7 +117,6 @@ export function WalkStickZone({ terrain, onHeld, veil = '' }: { terrain: boolean
   const base = useRef<HTMLDivElement>(null)
   const knob = useRef<HTMLDivElement>(null)
   const tracker = useMemo(() => new StickTracker(() => STICK_REACH), [])
-  const pushed = useRef(false)
   // The zone's box, read once as the finger lands (the ring is placed from it on every move).
   const rect = useRef<DOMRect | null>(null)
   // Whether the finger's pointer was captured; without it, its moves come from the window (below).
@@ -152,7 +148,6 @@ export function WalkStickZone({ terrain, onHeld, veil = '' }: { terrain: boolean
   const release = (id: number | null): void => {
     if (id !== null ? !tracker.up(id) : !tracker.state) return
     tracker.clear()
-    pushed.current = false
     captured.current = false
     rect.current = null
     stickHold({ fwd: 0, strafe: 0, mag: 0 }, null)
@@ -164,8 +159,6 @@ export function WalkStickZone({ terrain, onHeld, veil = '' }: { terrain: boolean
   const moveTo = (id: number, x: number, y: number): boolean => {
     const s = tracker.move(id, x, y)
     if (!s) return false
-    if (s.dir && !pushed.current) buzzGate(['walkstick:go'], performance.now(), 120, TICK_MS)
-    pushed.current = s.dir !== null
     stickHold(s.vec, s.dir)
     draw(s)
     return true
@@ -205,7 +198,6 @@ export function WalkStickZone({ terrain, onHeld, veil = '' }: { terrain: boolean
     e.stopPropagation()
     rect.current = e.currentTarget.getBoundingClientRect()
     try { e.currentTarget.setPointerCapture(e.pointerId); captured.current = true } catch { captured.current = false /* the window hears its moves and lift */ }
-    buzzGate(['walkstick:down'], performance.now(), 60, TICK_MS)
     draw(tracker.move(e.pointerId, e.clientX, e.clientY))
     onHeld(true)
   }

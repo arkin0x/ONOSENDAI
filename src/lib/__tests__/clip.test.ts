@@ -12,8 +12,6 @@ import {
 } from '../space'
 import { alignedOrigin } from '../../store/useCyberspace'
 
-// These measure where the region's own walls land (margin 0); the cut runs
-// half a gibson outside them (REGION_CUT_MARGIN, clipTangent.test.ts).
 describe('the region box in a shard frame', () => {
   const axes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } } as const
 

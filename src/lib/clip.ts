@@ -25,9 +25,9 @@ import type { Position, ViewAxes } from './space'
  *
  * The shard's group sits where shardOrigin draws it, at its gibson's low
  * corner in its own frame, (x, y, z + 1), at every zoom, so that world point
- * is the frame's origin and the zoom does not enter into it. Which part of a shard lies inside its
- * bag's region is a fact about the data, and now it is drawn as one: the same
- * box, the same cut, the same shape at every zoom. It used to be measured from
+ * is the frame's origin and the zoom does not enter into it. Which part of a
+ * shard lies inside its bag's region is a fact about the data, and now it is
+ * drawn as one: the same box, the same cut, the same shape at every zoom. It used to be measured from
  * the frame of the zoom's cell, where the shard was snapped, and once a cell
  * was larger than the region the snap carried the shard out of its own region
  * and the clipper cut it away. A 16-gibson shard hidden off centre in a 2^4
@@ -48,33 +48,29 @@ import type { Position, ViewAxes } from './space'
  * space the walls fall where the region cages draw them: the item's place
  * plus (edge minus at minus from) is the edge's own place.
  *
- * The box is cut `margin` gibsons outside the walls, half a gibson unless a
- * caller asks for the walls themselves (0): the region cut (DECK-0003 §1.12).
- * It was ruled when an object's origin was drawn at its gibson's centre, so a
- * shape built on whole units (a 64 tile, a 16 room) ended on a half gibson,
- * never on a wall, and cut at the wall such a shape left a strip half a
- * gibson wide where a region met the next: arkinox's 2^12 bridge, cut where
- * its region began, stood half a gibson off a Landscape Kit meadow whose edge
- * stopped half a gibson short of the same wall (2026-11-15). Drawn from the
- * corner (2026-11-28), such a shape ends on a wall, and two of them meet there
- * whichever region holds the one that crosses; the cut is still half a gibson
- * out, as the spec has it, so a shape that crosses its wall is drawn half a
- * gibson into the next region. It is the same on all six walls, so a shape
- * centred in its region is cut evenly, and every gibson's centre stays one
- * whole gibson inside the cut. Neighbours' cuts overlap by one gibson, which
- * only shows where two regions' shapes both reach into that slab.
+ * The box is cut at the region's walls (DECK-0003 §1.12, the region cut;
+ * owner, 2026-11-28: "with corner-based shard origins, the regions will cut
+ * naturally, we don't need that margin anymore"). `margin` grows it on every
+ * side, in gibsons, for a caller that wants more; nothing in the app does.
+ *
+ * The cut ran half a gibson outside the walls from 2026-11-15, while an
+ * object's origin was drawn at its gibson's centre: a shape built on whole
+ * units (a 64 tile, a 16 room) then ended on a half gibson, never on a wall,
+ * and cut at the wall it left a strip half a gibson wide where a region met
+ * the next (arkinox's 2^12 bridge stood half a gibson off a meadow whose edge
+ * stopped half a gibson short of the same wall). Drawn from a corner of its
+ * gibson, such a shape ends on whole gibsons, where every wall is, so two of
+ * them meet at a wall whichever region holds the one that crosses, and no
+ * two regions' cuts overlap. A face lying on a wall is drawn (the clipper
+ * keeps a point on the cut).
+ *
+ * WALK cuts its walls at the same walls. It used to cut them a hair short of
+ * the drawn cut, which ran through the centres of the next region's first
+ * gibsons, so that a wall from this region did not hold a walker there by an
+ * edge it barely touched. A walker is a point at its gibson's centre, half a
+ * gibson from every wall, so no wall cut at a wall can touch it.
  */
-export const REGION_CUT_MARGIN = 0.5
-
-/**
- * Where WALK's walls are cut: a hair short of the drawn cut. A walker is a
- * point at the centre of its gibson (DECK-0003 §1.12), and the drawn cut runs
- * through the centres of the next region's first gibsons, so cut there a wall
- * from this region would hold a walker standing in the next one, by an edge
- * it barely touches. A walker is still held only where a wall is drawn. A
- * power of two, so the cut is exact in a float at every unit.
- */
-export const WALK_CUT_MARGIN = 0.5 - 1 / 256
+export const REGION_CUT_MARGIN = 0
 
 /** Where a frame's origin sits from its coordinate, in gibsons along each world axis (regionBox `from`). */
 export interface FrameFrom { x: number; y: number; z: number }

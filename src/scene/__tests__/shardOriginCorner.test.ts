@@ -10,9 +10,9 @@
  * Before, the origin was drawn at the gibson's centre, G + 1/2: a 1 by 1 by 1
  * workshop cube hidden at G sat half a gibson off block cell G on every axis,
  * at every zoom. These tests pin the new place, that the deploy ghost shows
- * it, that WALK's walls stand exactly where the shard is drawn, that the
- * region cut still clips where it did, and that the blocks' own walls did
- * not move.
+ * it, that WALK's walls are exactly where the shard is drawn, that the
+ * region cut is the region's walls (owner, 2026-11-28), and that the blocks'
+ * own walls did not move.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -198,7 +198,7 @@ describe("WALK's walls are where the shard is drawn", () => {
     const items = await wallsOf(box([0, 0, 0], [1, 1, 1]), last, 4)
     const next = { ...last, x: last.x + 1n }
     expect(stepLimit(next, 'x', -1, 1n, items).reach).toBe(0n)
-    // The face that is cut away holds nothing: the same cube one further on reaches past the cut, and its far face is not a wall.
+    // The part cut away at the wall holds nothing: a box three long from the same gibson is cut at the wall, and its far face is no wall.
     const past = await wallsOf(box([0, 0, 0], [3, 1, 1]), last, 4)
     const beyond = { ...last, x: last.x + 3n }
     expect(stepLimit(beyond, 'x', -1, 1n, past).reach).toBe(1n)

@@ -24,7 +24,7 @@
  */
 
 import type { ShardModel } from 'sno-core/shards'
-import { FRAME_CENTRE, WALK_CUT_MARGIN, regionBox, type Box } from '../clip'
+import { FRAME_CENTRE, REGION_CUT_MARGIN, regionBox, type Box } from '../clip'
 import { placedPose } from '../pose'
 import type { AxisName, Position, ViewAxes } from '../space'
 import { firstHit, walkerShift, wallMesh, type WallMesh } from '../walkConstrain'
@@ -54,7 +54,7 @@ function wallsOf(w: WorldShard): Walls {
   let walls = byPlace.get(k)
   if (!walls) {
     // Measured from the walker's point, the centre of the shard's gibson, as walkWalls builds them (walkerShift).
-    walls = { mesh: wallMesh(w.shard, [], placedPose(WALL_AXES), walkerShift(w.shard.unit)), clip: regionBox(w.at, w.height, w.shard.unit, WALL_AXES, WALK_CUT_MARGIN, FRAME_CENTRE) }
+    walls = { mesh: wallMesh(w.shard, [], placedPose(WALL_AXES), walkerShift(w.shard.unit)), clip: regionBox(w.at, w.height, w.shard.unit, WALL_AXES, REGION_CUT_MARGIN, FRAME_CENTRE) }
     byPlace.set(k, walls)
   }
   return walls

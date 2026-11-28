@@ -562,7 +562,7 @@ export function ItemMark({ id, lineage, text, sub, who, at, opacity = 1, wears, 
   at: [number, number, number]
   opacity?: number
   wears?: ItemWears
-  /** The region's cut about the item, half a gibson outside its walls, gibsons, render frame (regionBox at unit 0). */
+  /** The region's cut about the item, at its walls, gibsons, render frame (regionBox at unit 0). */
   region?: Box | null
   axes?: ViewAxes
   /** The cube's edge in scene units, a size in the world (keyBoxSide); absent, a size on screen. */

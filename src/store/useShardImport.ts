@@ -2,7 +2,7 @@
  * useShardImport.ts - bulk import: one .zip dropped on the workshop, every
  * shard file in it one of your shards, published one at a time.
  *
- * arkinox, 2026-10-23: "i need to import every maze kit piece to the
+ * arkinox, 2026-10-23: "i need to import every kit piece to the
  * workshop ... upload a zip of shards/PLY?" Each file comes in by the door
  * one object comes in by, never a new one: a .json SNO payload as PASTE reads
  * it (shardFromText, DECK-0003 §1), a 3D file as IMPORT reads it
@@ -564,7 +564,8 @@ export const useShardImport = create<ShardImportState>((set, get) => {
         if (!r || !r.picked || r.read !== 'ok' || !r.shard || r.run === 'done' || r.run === 'skipped') continue
         inBatch++
         // Enough for one go of your signer: the rest waits for IMPORT (or RETRY), as it does after STOP.
-        if (publish && asked >= PUBLISH_MAX_RUN) { set({ stall: PUBLISH_PAUSED }); break }
+        // Only a row that would really be sent pauses the run: one the run skips or blocks needs no press.
+        if (publish && asked >= PUBLISH_MAX_RUN && (r.shardId !== null || (!blocked.has(key) && dupAction(dups[key] ?? null, mode).act !== 'skip'))) { set({ stall: PUBLISH_PAUSED }); break }
         inHand = key
         patch(key, { run: 'working', failure: null })
         // A key change mid-run would sign with one key what references name another.
@@ -683,7 +684,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
     if (plan.over > 0) {
       zip = null
       const n = plan.rows.length + plan.over
-      set({ error: `${noun === 'zip' ? 'That zip holds' : 'Those files hold'} ${n} shards. Import reads up to ${ZIP_MAX_SHARDS}.`, skipped: plan.skipped, phase: 'review' })
+      set({ error: `${noun === 'zip' ? 'That zip holds' : 'Those files hold'} ${n.toLocaleString('en-US')} shards. Import reads up to ${ZIP_MAX_SHARDS.toLocaleString('en-US')}.`, skipped: plan.skipped, phase: 'review' })
       return
     }
     if (rows.length === 0) set({ error: `No shard files in that ${noun}.` })
@@ -732,7 +733,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
       zip = null
       forget()
       // PUBLISH starts off on every import, whatever the last one used
-      // (arkinox, 2026-10-24: "I accidentally published part of the maze kit
+      // (arkinox, 2026-10-24: "I accidentally published part of the kit
       // because the import has 'publish' ON by default").
       set({ ...blank, open: true, fileName: file.name, foldersOn: !!folderApi() })
       if (file.size > ZIP_MAX_BYTES) { set({ error: `That zip is ${Math.round(file.size / 1048576)} MB. Import reads zips of up to ${ZIP_MAX_BYTES / 1048576} MB.`, phase: 'review' }); return }

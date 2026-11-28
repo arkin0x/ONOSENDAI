@@ -27,8 +27,8 @@ const entry = (name: string, size = 100, extra: Partial<ZipEntry> = {}): ZipEntr
 
 describe('splitPath', () => {
   it('splits folders from the file, dropping empty and dot segments and reading backslashes', () => {
-    expect(splitPath('maze-kit/forest/hall-straight.json')).toEqual({ ok: true, folder: ['maze-kit', 'forest'], file: 'hall-straight.json' })
-    expect(splitPath('maze-kit//./forest\\tee.ply')).toEqual({ ok: true, folder: ['maze-kit', 'forest'], file: 'tee.ply' })
+    expect(splitPath('alpha-kit/forest/hall-straight.json')).toEqual({ ok: true, folder: ['alpha-kit', 'forest'], file: 'hall-straight.json' })
+    expect(splitPath('alpha-kit//./forest\\tee.ply')).toEqual({ ok: true, folder: ['alpha-kit', 'forest'], file: 'tee.ply' })
     expect(splitPath('cube.ply')).toEqual({ ok: true, folder: [], file: 'cube.ply' })
   })
 
@@ -82,27 +82,27 @@ describe('names', () => {
 describe('planZip', () => {
   it('makes rows of SNO objects and 3D files, skips the rest with reasons, and ignores folders', () => {
     const plan = planZip([
-      entry('maze-kit/'),
-      entry('maze-kit/forest/'),
-      entry('maze-kit/forest/hall-straight.json'),
-      entry('maze-kit/forest/rotunda.PLY'),
-      entry('maze-kit/shared/plug.stl'),
-      entry('maze-kit/README.txt'),
-      entry('maze-kit/renders/hall.png'),
-      entry('maze-kit/.DS_Store'),
-      entry('__MACOSX/maze-kit/._hall-straight.json'),
+      entry('alpha-kit/'),
+      entry('alpha-kit/forest/'),
+      entry('alpha-kit/forest/hall-straight.json'),
+      entry('alpha-kit/forest/rotunda.PLY'),
+      entry('alpha-kit/shared/plug.stl'),
+      entry('alpha-kit/README.txt'),
+      entry('alpha-kit/renders/hall.png'),
+      entry('alpha-kit/.DS_Store'),
+      entry('__MACOSX/alpha-kit/._hall-straight.json'),
       entry('../escape.json'),
     ])
     expect(plan.rows.map((r) => [r.path, r.name, r.folder, r.kind])).toEqual([
-      ['maze-kit/forest/hall-straight.json', 'hall-straight', ['maze-kit', 'forest'], 'sno'],
-      ['maze-kit/forest/rotunda.PLY', 'rotunda', ['maze-kit', 'forest'], 'mesh'],
-      ['maze-kit/shared/plug.stl', 'plug', ['maze-kit', 'shared'], 'mesh'],
+      ['alpha-kit/forest/hall-straight.json', 'hall-straight', ['alpha-kit', 'forest'], 'sno'],
+      ['alpha-kit/forest/rotunda.PLY', 'rotunda', ['alpha-kit', 'forest'], 'mesh'],
+      ['alpha-kit/shared/plug.stl', 'plug', ['alpha-kit', 'shared'], 'mesh'],
     ])
     expect(plan.skipped).toEqual([
-      { path: 'maze-kit/README.txt', reason: 'Not a shard file' },
-      { path: 'maze-kit/renders/hall.png', reason: 'Not a shard file' },
-      { path: 'maze-kit/.DS_Store', reason: 'Hidden file' },
-      { path: '__MACOSX/maze-kit/._hall-straight.json', reason: 'Hidden file' },
+      { path: 'alpha-kit/README.txt', reason: 'Not a shard file' },
+      { path: 'alpha-kit/renders/hall.png', reason: 'Not a shard file' },
+      { path: 'alpha-kit/.DS_Store', reason: 'Hidden file' },
+      { path: '__MACOSX/alpha-kit/._hall-straight.json', reason: 'Hidden file' },
       { path: '../escape.json', reason: 'Unsafe path' },
     ])
   })
@@ -155,7 +155,7 @@ describe('planZip', () => {
     expect(plan.rows).toHaveLength(ZIP_MAX_SHARDS)
     expect(plan.over).toBe(3)
     expect(plan.skipped).toHaveLength(3)
-    expect(plan.skipped[0].reason).toBe('Past 5000 shards')
+    expect(plan.skipped[0].reason).toBe('Past 5,000 shards')
   })
 
   it('takes a kit past 500 in one folder, and several such kits in one zip', () => {
@@ -176,9 +176,9 @@ describe('planZip', () => {
 
 describe('ids and references', () => {
   it('ids are paths without the extension under the kit folder, or under the zip name when files sit at the top', () => {
-    const kit = planZip([entry('maze-kit/forest/hall-straight.json'), entry('maze-kit/shared/plug.ply')], 'whatever.zip')
-    expect(kit.kits).toEqual(['maze-kit'])
-    expect(kit.rows.map((r) => r.id)).toEqual(['maze-kit/forest/hall-straight', 'maze-kit/shared/plug'])
+    const kit = planZip([entry('alpha-kit/forest/hall-straight.json'), entry('alpha-kit/shared/plug.ply')], 'whatever.zip')
+    expect(kit.kits).toEqual(['alpha-kit'])
+    expect(kit.rows.map((r) => r.id)).toEqual(['alpha-kit/forest/hall-straight', 'alpha-kit/shared/plug'])
     const loose = planZip([entry('hall.json'), entry('sub/tee.json')], 'My Kit.zip')
     expect(loose.kits).toEqual(['My Kit'])
     expect(loose.rows.map((r) => r.id)).toEqual(['My Kit/hall', 'My Kit/sub/tee'])
@@ -243,23 +243,23 @@ describe('ids and references', () => {
   })
 
   it('points a kit-internal reference at the importer\'s piece, by id or by path in the zip, and leaves others alone', () => {
-    const plan = planZip([entry('maze-kit/forest/room.json'), entry('maze-kit/forest/water-high.json')], 'k.zip')
+    const plan = planZip([entry('alpha-kit/forest/room.json'), entry('alpha-kit/forest/water-high.json')], 'k.zip')
     const targets = refTargets(plan.rows)
     const me = 'a'.repeat(64)
     const other = `33331:${'b'.repeat(64)}:theirs`
     const refs: Array<['a' | 'e', string, string?]> = [
-      ['a', `33331:${PLACEHOLDER_PUBKEY}:maze-kit/forest/room`],
-      ['a', `33331:${PLACEHOLDER_PUBKEY}:maze-kit/forest/water-high`, 'wss://hint'],
+      ['a', `33331:${PLACEHOLDER_PUBKEY}:alpha-kit/forest/room`],
+      ['a', `33331:${PLACEHOLDER_PUBKEY}:alpha-kit/forest/water-high`, 'wss://hint'],
       ['a', other],
     ]
     expect(resolveRefs(refs, targets, me)).toEqual([
-      ['a', `33331:${me}:maze-kit/forest/room`],
+      ['a', `33331:${me}:alpha-kit/forest/room`],
       // The kit's relay hint is not the importer's relay: dropped.
-      ['a', `33331:${me}:maze-kit/forest/water-high`],
+      ['a', `33331:${me}:alpha-kit/forest/water-high`],
       ['a', other],
     ])
     expect(unresolved(refs, targets)).toEqual([])
-    expect(unresolved([['a', `33331:${PLACEHOLDER_PUBKEY}:maze-kit/hall-straight`]], targets)).toEqual(['maze-kit/hall-straight'])
+    expect(unresolved([['a', `33331:${PLACEHOLDER_PUBKEY}:alpha-kit/hall-straight`]], targets)).toEqual(['alpha-kit/hall-straight'])
     // At the top of a zip, a reference may name the path without the zip-name prefix.
     const loose = planZip([entry('room.json')], 'k.zip')
     expect(resolveRefs([['a', `33331:${PLACEHOLDER_PUBKEY}:room`]], refTargets(loose.rows), me)).toEqual([['a', `33331:${me}:k/room`]])
@@ -271,10 +271,10 @@ describe('review pictures reach no relay about the kit', () => {
   const other = ['a', `33331:${'b'.repeat(64)}:theirs`, 'wss://theirs.example']
 
   it('leaves out kit-internal parts and refs, renumbering the rest; the same object when there are none', () => {
-    const join = { name: 'j', refs: [P('k/door', 'wss://tracker.example'), other, P('k/room')], parts: [{ ref: 0, at: 1 }, { ref: 1, at: 2 }, { ref: 2, at: 3 }, { ref: 1, at: 4 }] }
+    const join = { name: 'j', refs: [P('k/a3', 'wss://tracker.example'), other, P('k/a2')], parts: [{ ref: 0, at: 1 }, { ref: 1, at: 2 }, { ref: 2, at: 3 }, { ref: 1, at: 4 }] }
     // Someone else's object stays, without the host the zip chose for it.
     expect(offlinePicture(join)).toEqual({ name: 'j', refs: [other.slice(0, 2)], parts: [{ ref: 0, at: 2 }, { ref: 0, at: 4 }] })
-    const only = { name: 'k', refs: [P('k/door')], parts: [{ ref: 0 }] }
+    const only = { name: 'k', refs: [P('k/a3')], parts: [{ ref: 0 }] }
     expect(offlinePicture(only)).toEqual({ name: 'k' })
     const hinted = { name: 'h', refs: [other], parts: [{ ref: 0 }] }
     expect(offlinePicture(hinted)).toEqual({ name: 'h', refs: [other.slice(0, 2)], parts: [{ ref: 0 }] })
@@ -283,7 +283,7 @@ describe('review pictures reach no relay about the kit', () => {
   })
 
   it('drops a kit\'s relay hint, never anyone else\'s', () => {
-    expect(withoutPlaceholderHints([P('k/door', 'wss://tracker.example'), other])).toEqual([P('k/door'), other])
+    expect(withoutPlaceholderHints([P('k/a3', 'wss://tracker.example'), other])).toEqual([P('k/a3'), other])
   })
 })
 
@@ -291,15 +291,15 @@ describe('pieces that will not exist', () => {
   it('leaves out a row placing a piece that is not coming in, and any row placing that row, until nothing changes', () => {
     const P = (d: string) => ['a', `33331:${PLACEHOLDER_PUBKEY}:${d}`]
     const rows = [
-      { key: '1', id: 'k/shell', refs: [P('k/room')] },
-      { key: '2', id: 'k/room', refs: [P('k/door')] },
-      { key: '3', id: 'k/door' },
-      { key: '4', id: 'k/other', refs: [P('k/old')] },
+      { key: '1', id: 'k/a1', refs: [P('k/a2')] },
+      { key: '2', id: 'k/a2', refs: [P('k/a3')] },
+      { key: '3', id: 'k/a3' },
+      { key: '4', id: 'k/a5', refs: [P('k/a4')] },
     ]
-    const targets = new Map([['k/shell', 'k/shell'], ['k/room', 'k/room'], ['k/door', 'k/door'], ['k/old', 'k/old']])
-    // The door is unticked: the room cannot come in, so neither can the shell. k/old is already yours.
-    const out = blockedRows(rows, targets, new Set(['k/old']), new Set(['k/shell', 'k/room', 'k/other']))
-    expect([...out]).toEqual([['2', 'k/door'], ['1', 'k/room']])
+    const targets = new Map([['k/a1', 'k/a1'], ['k/a2', 'k/a2'], ['k/a3', 'k/a3'], ['k/a4', 'k/a4']])
+    // The door is unticked: the room cannot come in, so neither can the piece placing it. k/a4 is already yours.
+    const out = blockedRows(rows, targets, new Set(['k/a4']), new Set(['k/a1', 'k/a2', 'k/a5']))
+    expect([...out]).toEqual([['2', 'k/a3'], ['1', 'k/a2']])
     expect(hasPlaceholders(rows[0].refs)).toBe(true)
     expect(hasPlaceholders([['a', `33331:${'b'.repeat(64)}:x`]])).toBe(false)
   })
@@ -387,7 +387,7 @@ describe("IMPORT's picker", () => {
   it('reads as a zip any file the picker let through as one, and no 3D file', () => {
     for (const type of ZIP_TYPES) expect(isZipFile({ name: 'kit', type })).toBe(true)
     expect(isZipFile({ name: 'kit', type: 'multipart/x-zip' })).toBe(true)
-    expect(isZipFile({ name: 'Maze-Kit.ZIP', type: '' })).toBe(true)
+    expect(isZipFile({ name: 'Alpha-Kit.ZIP', type: '' })).toBe(true)
     expect(isZipFile({ name: 'cube.ply', type: '' })).toBe(false)
     expect(isZipFile({ name: 'cube.glb', type: 'model/gltf-binary' })).toBe(false)
     expect(isZipFile({ name: 'scene.bin', type: 'application/octet-stream' })).toBe(false)

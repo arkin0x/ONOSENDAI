@@ -94,14 +94,14 @@ export interface PlannedRow {
   path: string
   /**
    * The shard's id, and so its published `d`: its path in the zip without the
-   * extension, under the kit's folder ("maze-kit/forest/hall-straight"). The
+   * extension, under the kit's folder ("alpha-kit/forest/hall-straight"). The
    * same zip imported again names the same shards, so they are updated in
    * place rather than doubled. See kitIds.
    */
   id: string
   /** The file's name without its extension. */
   name: string
-  /** Folders from the zip's top, outermost first: ["maze-kit", "forest"]. */
+  /** Folders from the zip's top, outermost first: ["alpha-kit", "forest"]. */
   folder: string[]
   kind: RowKind
   /** Stated size, inflated, in bytes. */
@@ -216,7 +216,7 @@ export function planZip(entries: readonly ZipEntry[], zipName = 'kit.zip'): ZipP
     if (!kind) { skipped.push({ path, reason: ext === 'zip' ? 'A zip inside the zip' : 'Not a shard file' }); continue }
     const name = nameOf(split.file)
     if (!name) { skipped.push({ path, reason: REASON.empty }); continue }
-    if (rows.length >= ZIP_MAX_SHARDS) { over++; skipped.push({ path, reason: `Past ${ZIP_MAX_SHARDS} shards` }); continue }
+    if (rows.length >= ZIP_MAX_SHARDS) { over++; skipped.push({ path, reason: `Past ${ZIP_MAX_SHARDS.toLocaleString('en-US')} shards` }); continue }
     let error: string | null = null
     if (entry.encrypted) error = 'Encrypted'
     else if (entry.method !== 0 && entry.method !== 8) error = 'Compressed in a way import does not read'
@@ -251,7 +251,7 @@ const stem = (path: string): string => path.replace(/\.[^./]+$/, '')
 export function kitIds(rows: PlannedRow[], zipName: string): string[] {
   const tops = new Set(rows.map((r) => (r.folder.length ? r.folder[0] : '')))
   const foldered = tops.size > 0 && !tops.has('')
-  // A browser saves a second download as "maze-kit (1).zip": the same kit.
+  // A browser saves a second download as "alpha-kit (1).zip": the same kit.
   const fromName = nameOf(zipName.replace(/\\/g, '/').split('/').pop() ?? zipName).replace(/\s*\(\d+\)$/, '').replace(/[:/]/g, '-')
   const kit = fromName || 'kit'
   for (const r of rows) {

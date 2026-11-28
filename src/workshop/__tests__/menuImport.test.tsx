@@ -52,8 +52,8 @@ describe('IMPORT in the workshop MENU', () => {
     expect(button('READING')!.props.disabled).toBe(true)
   })
 
-  it('the picker offers a .ply, and MENU is the first area on the top bar', () => {
-    expect(IMPORT_PICKER_ACCEPT.split(',')).toContain('.ply')
+  it('the picker takes any file (a .ply among them), and MENU is the first area on the top bar', () => {
+    expect(IMPORT_PICKER_ACCEPT).toBe('*/*')
     // The first area the top bar lists, right after the way out.
     expect(AREAS[0].area).toBe('menu')
     // MENU's IMPORT is the workshop's own picker, kept mounted.

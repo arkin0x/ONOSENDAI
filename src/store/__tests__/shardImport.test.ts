@@ -1023,3 +1023,73 @@ describe('BOUNCE through a lone .json (the owner\'s hand-made test shards, maze-
     expect(wire.springboard).toBe(true)
   })
 })
+
+describe('a single .sno.json as a phone hands it over (arkinox, 2026-11-28: "operative.sno.json didn\'t import")', () => {
+  // The owner's own 296-point shard: v 2, unit 0, solid, constrain opaque, face upright.
+  const SUIT = readFileSync(join(__dirname, 'fixtures', 'suit.sno.json'), 'utf8')
+
+  /** Picked, routed and opened as the workshop's picker does it, then imported. */
+  async function importAsPicked(file: File): Promise<void> {
+    const route = await routeImport([file])
+    expect(route).toEqual({ to: 'shards', files: [file] })
+    if (route.to !== 'shards') return
+    await imp().openFiles(route.files)
+    expect(imp().error).toBeNull()
+    expect(imp().phase).toBe('review')
+    await imp().start()
+  }
+
+  for (const type of ['', 'application/json', 'application/octet-stream']) {
+    it(`comes in whole as "operative", labelled ${JSON.stringify(type)}`, async () => {
+      await importAsPicked(new File([SUIT], 'operative.sno.json', { type }))
+      expect(imp().rows.map((r) => [r.name, r.id, r.read, r.run, r.outcome])).toEqual([['operative', 'import/operative.sno', 'ok', 'done', 'new']])
+      const s = mine()[0]
+      expect(mine()).toHaveLength(1)
+      expect([s.name, s.vertices.length, s.mode, s.unit]).toEqual(['operative', 296, 'solid', 0])
+      expect(sent()).toHaveLength(0)
+    })
+  }
+
+  it('comes in when the phone dropped its .json, or every extension, and gave no type', async () => {
+    await importAsPicked(new File([SUIT], 'operative.sno', { type: 'application/octet-stream' }))
+    expect(mine().map((x) => [x.name, x.vertices.length])).toEqual([['operative', 296]])
+    imp().close()
+    useWorkshop.setState({ shards: [] })
+    await importAsPicked(new File([SUIT], 'operative', { type: '' }))
+    expect(mine().map((x) => [x.name, x.vertices.length])).toEqual([['operative', 296]])
+  })
+
+  it('a second download, "operative.sno (1).json", is the same shard, and SKIP says so', async () => {
+    await importAsPicked(new File([SUIT], 'operative.sno.json'))
+    imp().close()
+    await imp().openFiles([new File([SUIT], 'operative.sno (1).json')])
+    expect(imp().dups[rowOf('operative').key]).toEqual({ in: 'same', id: 'import/operative.sno' })
+  })
+
+  it('a zip known only by its first bytes still goes to bulk import, alone', async () => {
+    const zip = new File([zipSync({ 'operative.sno.json': strToU8(SUIT) })], 'download', { type: '' })
+    expect(await routeImport([zip])).toEqual({ to: 'zip', file: zip })
+    await imp().openZip(zip)
+    expect(imp().rows.map((r) => [r.name, r.read])).toEqual([['operative', 'ok']])
+  })
+
+  it('anything else picked says why it was not imported', async () => {
+    expect(await routeImport([new File(['{"hello":"world"}'], 'notes', { type: '' })])).toEqual({ to: 'none', error: NOT_SNO_OR_GLTF })
+    expect(await routeImport([new File([SUIT], 'a.sno.json'), new File(['{"x":1}'], 'b', { type: '' })])).toEqual({ to: 'none', error: `b: ${NOT_SNO_OR_GLTF}` })
+    // Not JSON and not a zip: IMPORT's 3D reader judges it, and its line says why.
+    const photo = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])], 'photo.jpg', { type: 'image/jpeg' })
+    expect((await routeImport([photo])).to).toBe('mesh')
+    const res = await importFiles([photo], { fit: 8, unit: 0, palette: BUILT_IN, color: [255, 255, 255] })
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.error.length).toBeGreaterThan(0)
+  })
+
+  it('the workshop says why when it takes no file: a read still going, or no shard open; and says the same words twice', () => {
+    const src = readFileSync(join(__dirname, '..', '..', 'workshop', 'Workshop.tsx'), 'utf8')
+    const body = src.slice(src.indexOf('const importFromFiles'), src.indexOf('const draggingFiles'))
+    expect(body).toContain("if (importing) { say('Still reading the last import. Try again in a moment.'); return }")
+    expect(body).toContain("if (!s) { say('Open a shard first, then import into it.'); return }")
+    expect(src).toContain('useWorkshop.setState({ notice: null })')
+    expect(src).toContain('accept={IMPORT_PICKER_ACCEPT}')
+  })
+})

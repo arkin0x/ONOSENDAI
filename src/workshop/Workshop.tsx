@@ -269,7 +269,13 @@ export function Workshop(): JSX.Element | null {
 
   if (!open) return null
   const w = useWorkshop.getState
-  const say = (notice: string): void => useWorkshop.setState({ notice })
+  const say = (notice: string): void => {
+    // The toast shows when the notice changes: the same words a second time
+    // (a second try at the same file) are cleared first, so they show again.
+    if (useWorkshop.getState().notice !== notice) { useWorkshop.setState({ notice }); return }
+    useWorkshop.setState({ notice: null })
+    window.setTimeout(() => useWorkshop.setState({ notice }), 0)
+  }
   const toggle = (s: SheetKind): void => setSheet((cur) => (cur === s ? null : s))
   // The view menu and a sheet are never up together: Esc closes one at a time, in sight.
   const toggleView = (): void => { if (!viewOpen) setSheet(null); setViewOpen(!viewOpen) }
@@ -286,8 +292,11 @@ export function Workshop(): JSX.Element | null {
    */
   const importFromFiles = async (list: FileList | File[] | null): Promise<void> => {
     const files = list ? Array.from(list) : []
+    // Nothing picked: the picker was closed, and there is nothing to say.
+    if (!files.length) return
     // While the import's list is open, a drop on it (React carries a portal's events here) changes nothing.
-    if (!files.length || importing || useShardImport.getState().open) return
+    if (useShardImport.getState().open) return
+    if (importing) { say('Still reading the last import. Try again in a moment.'); return }
     // A newer deploy refuses this tab's saves: nothing comes in that could not be kept (lib/versionGate.ts).
     if (savingBlocked()) { say(SAVE_BLOCKED_MESSAGE); return }
     // READING from the moment the files are sniffed, so a second pick or drop meanwhile is not a second import.
@@ -299,7 +308,7 @@ export function Workshop(): JSX.Element | null {
       if (route.to === 'zip') { void useShardImport.getState().openZip(route.file); return }
       if (route.to === 'shards') { void useShardImport.getState().openFiles(route.files); return }
       const s = w().current()
-      if (!s) return
+      if (!s) { say('Open a shard first, then import into it.'); return }
       say(`Reading ${files.find((f) => !/\.(mtl|bin)$/i.test(f.name))?.name ?? files[0].name}…`)
       const res = await importFiles(files, { fit: importFitFor(s.extent), unit: s.unit, palette: s.palette ?? BUILT_IN, color: w().color })
       if (!res.ok) { say(res.error); return }

@@ -10,15 +10,16 @@
  * depth limits mark rows before a byte is read; and duplicate matching finds
  * your namesakes (in a folder when folders exist), an earlier row of the
  * zip before them, and turns SKIP, COPY and UPDATE into one action per row.
- * IMPORT's picker lists a zip by its type as well as its extension, beside
- * every 3D format, and only a real zip is read as one.
+ * IMPORT's picker takes any file; a .json is known by name or type, a file
+ * known by neither is looked inside, and only a real zip is read as one.
+ * A .sno.json is named without its .sno.
  */
 import { describe, expect, it } from 'vitest'
 import type { ZipEntry } from '../zipRead'
 import { IMPORT_ACCEPT } from 'sno-core/importFile'
 import {
   NAME_MAX, ZIP_MAX_DEPTH, ZIP_MAX_ENTRY_BYTES, ZIP_MAX_SHARDS, ZIP_MAX_TOTAL_BYTES,
-  IMPORT_PICKER_ACCEPT, PLACEHOLDER_PUBKEY, ZIP_TYPES, blockedRows, cleanSegment, hasPlaceholders, offlinePicture, withoutPlaceholderHints, companionsFor, copyName, dupAction, dupKey, findDups, nameOf, planZip, refTargets, resolveRefs, splitPath, unresolved, isZipFile, isJsonFile,
+  IMPORT_PICKER_ACCEPT, PLACEHOLDER_PUBKEY, ZIP_TYPES, blockedRows, cleanSegment, hasPlaceholders, offlinePicture, withoutPlaceholderHints, companionsFor, copyName, dupAction, dupKey, findDups, nameOf, planZip, refTargets, resolveRefs, splitPath, unresolved, isZipFile, isJsonFile, isUnknownFile,
 } from '../shardZip'
 
 let nextIndex = 0
@@ -80,6 +81,16 @@ describe('names', () => {
 })
 
 describe('planZip', () => {
+  it('names a .sno.json without its .sno, and keeps its id as it was', () => {
+    const plan = planZip([entry('kit/operative.sno.json'), entry('kit/Hall.SNO.JSON'), entry('kit/plain.json'), entry('kit/mesh.sno.ply')], 'kit.zip')
+    expect(plan.rows.map((r) => [r.name, r.id])).toEqual([
+      ['operative', 'kit/operative.sno'],
+      ['Hall', 'kit/Hall.SNO'],
+      ['plain', 'kit/plain'],
+      ['mesh.sno', 'kit/mesh.sno'],
+    ])
+  })
+
   it('makes rows of SNO objects and 3D files, skips the rest with reasons, and ignores folders', () => {
     const plan = planZip([
       entry('alpha-kit/'),
@@ -361,27 +372,26 @@ describe('duplicates', () => {
 })
 
 describe("IMPORT's picker", () => {
-  const accept = IMPORT_PICKER_ACCEPT.split(',')
-
-  it('lists a zip by extension and by every type a zip is labelled with', () => {
-    expect(accept).toContain('.zip')
-    for (const t of ['application/zip', 'application/x-zip-compressed', 'application/x-zip', 'multipart/x-zip']) expect(accept).toContain(t)
+  it('takes any file, so a phone never greys out a .json it labelled octet-stream or nothing (arkinox, 2026-11-28)', () => {
+    expect(IMPORT_PICKER_ACCEPT).toBe('*/*')
   })
 
-  it('offers a .json by extension and by type, so a phone offers an SNO object (arkinox, 2026-11-09)', () => {
-    expect(accept).toContain('.json')
-    expect(accept).toContain('application/json')
+  it('knows a .json by its name or its type', () => {
     expect(isJsonFile({ name: 'blue-chicken.json', type: '' })).toBe(true)
     expect(isJsonFile({ name: 'Blue-Chicken.JSON', type: '' })).toBe(true)
+    expect(isJsonFile({ name: 'operative.sno.json', type: 'application/octet-stream' })).toBe(true)
     expect(isJsonFile({ name: 'blue-chicken', type: 'application/json' })).toBe(true)
     expect(isJsonFile({ name: 'scene.gltf', type: 'model/gltf+json' })).toBe(false)
     expect(isJsonFile({ name: 'kit.zip', type: 'application/zip' })).toBe(false)
   })
 
-  it('keeps every 3D format IMPORT reads, with nothing empty or repeated', () => {
-    for (const ext of IMPORT_ACCEPT.split(',')) expect(accept).toContain(ext)
-    expect(accept.every((t) => t.length > 0 && t === t.trim())).toBe(true)
-    expect(new Set(accept).size).toBe(accept.length)
+  it('looks inside a file it knows by neither name nor type, and never inside a 3D file, a zip or a .json', () => {
+    for (const name of ['operative', 'operative.sno', 'shard.txt', 'download']) expect(isUnknownFile({ name, type: '' })).toBe(true)
+    expect(isUnknownFile({ name: 'operative.sno', type: 'application/octet-stream' })).toBe(true)
+    for (const ext of IMPORT_ACCEPT.split(',')) expect(isUnknownFile({ name: `cube${ext}`, type: '' })).toBe(false)
+    expect(isUnknownFile({ name: 'operative.sno.json', type: '' })).toBe(false)
+    expect(isUnknownFile({ name: 'kit.zip', type: '' })).toBe(false)
+    expect(isUnknownFile({ name: 'kit', type: 'application/zip' })).toBe(false)
   })
 
   it('reads as a zip any file the picker let through as one, and no 3D file', () => {

@@ -19,25 +19,37 @@
  */
 
 import { IMPORT_MAX_FILE_BYTES } from 'sno-core/mesh'
-import { IMPORT_ACCEPT } from 'sno-core/importFile'
 import type { ZipEntry } from './zipRead'
 
 /**
  * The types a zip is labelled with: the registered one, then the ones Windows,
- * older systems and some pickers give it. Listed beside `.zip` in case a
- * picker filters by type rather than by extension: none of the browsers we
- * read does today, so this is a guard, not a fix for a known picker.
+ * older systems and some pickers give it. A file with one of them is a zip
+ * whatever it is called (isZipFile).
  */
 export const ZIP_TYPES = ['application/zip', 'application/x-zip-compressed', 'application/x-zip', 'multipart/x-zip'] as const
 /**
- * IMPORT's picker: the 3D files one object comes in by, a .json (an SNO
- * object, or a glTF) by extension and by type so a phone's picker offers it,
- * and a zip by extension and by type.
+ * IMPORT's picker takes any file, and import tells what it is once picked
+ * (store/useShardImport routeImport). A phone's picker filters by type, and
+ * a .json a phone saved from a chat or a download is often labelled
+ * application/octet-stream or nothing at all, so a list of extensions and
+ * types left it greyed out and impossible to pick (arkinox, 2026-11-28: a
+ * single .sno.json "didn't import"). Whatever comes in is read only under
+ * the same limits as before: a zip by ZIP_MAX_BYTES and listZip's caps, a
+ * .json by IMPORT_MAX_FILE_BYTES, and a file that is neither is told why.
  */
-export const IMPORT_PICKER_ACCEPT = [IMPORT_ACCEPT, '.json', 'application/json', '.zip', ...ZIP_TYPES].join(',')
+export const IMPORT_PICKER_ACCEPT = '*/*'
 /** A .json by its name or its type: an SNO object or a glTF, which store/useShardImport routeImport tells apart. */
 export function isJsonFile(file: { name: string; type: string }): boolean {
   return /\.json$/i.test(file.name) || file.type === 'application/json'
+}
+/**
+ * A file import knows by neither its name nor its type: no extension, or one
+ * no reader here uses ("operative.sno", "shard.txt", a name a phone gave it).
+ * Import looks inside it before it gives up on it (routeImport).
+ */
+export function isUnknownFile(file: { name: string; type: string }): boolean {
+  const ext = extOf(file.name)
+  return !isJsonFile(file) && !isZipFile(file) && !([...MESH_EXT, ...COMPANION_EXT] as readonly string[]).includes(ext)
 }
 /** A zip by its name or by any type a zip is labelled with: bulk import, not one 3D file. */
 export function isZipFile(file: { name: string; type: string }): boolean {
@@ -214,7 +226,8 @@ export function planZip(entries: readonly ZipEntry[], zipName = 'kit.zip'): ZipP
     const kind: RowKind | null = (SNO_EXT as readonly string[]).includes(ext) ? 'sno' : (MESH_EXT as readonly string[]).includes(ext) ? 'mesh' : null
     // A zip inside the zip is never opened: one zip, one level.
     if (!kind) { skipped.push({ path, reason: ext === 'zip' ? 'A zip inside the zip' : 'Not a shard file' }); continue }
-    const name = nameOf(split.file)
+    // operative.sno.json is the shard "operative": .sno says what the .json holds, it is not part of the name.
+    const name = nameOf(kind === 'sno' ? split.file.replace(/\.sno(?=\.json$)/i, '') : split.file)
     if (!name) { skipped.push({ path, reason: REASON.empty }); continue }
     if (rows.length >= ZIP_MAX_SHARDS) { over++; skipped.push({ path, reason: `Past ${ZIP_MAX_SHARDS.toLocaleString('en-US')} shards` }); continue }
     let error: string | null = null

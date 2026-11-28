@@ -49,7 +49,7 @@ import { mtlNames } from 'sno-core/obj'
 import { BUILT_IN } from 'sno-core/snoPalette'
 import { listZip, readEntry, ZipError, type ZipEntry } from '../lib/zipRead'
 import {
-  ZIP_MAX_BYTES, ZIP_MAX_ENTRIES, ZIP_MAX_ENTRY_BYTES, ZIP_MAX_SHARDS, ZIP_MAX_TOTAL_BYTES, companionsFor, copyName, dupAction, findDups, isJsonFile, isZipFile, planZip,
+  ZIP_MAX_BYTES, ZIP_MAX_ENTRIES, ZIP_MAX_ENTRY_BYTES, ZIP_MAX_SHARDS, ZIP_MAX_TOTAL_BYTES, companionsFor, copyName, dupAction, findDups, isJsonFile, isUnknownFile, isZipFile, planZip,
   blockedRows, hasPlaceholders, offlinePicture, refTargets, resolveRefs, withoutPlaceholderHints,
   type Companion, type Dup, type DupMode, type PlannedRow, type SkippedFile, type ZipPlan,
 } from '../lib/shardZip'
@@ -260,22 +260,51 @@ export type ImportRoute =
   | { to: 'mesh'; files: File[] }
   | { to: 'none'; error: string }
 
+/** A zip's first four bytes, "PK\x03\x04": a zip whatever it is called. */
+const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04]
+/** Whether these bytes, past any BOM and white space, start as a JSON object does. */
+function opensLikeJson(head: Uint8Array): boolean {
+  let i = head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0
+  while (i < head.length && (head[i] === 0x20 || head[i] === 0x09 || head[i] === 0x0a || head[i] === 0x0d)) i++
+  return head[i] === 0x7b
+}
+/** How far into a file import looks to tell what it is. */
+const SNIFF_BYTES = 256
+
 /**
- * Which door these files take. A zip goes alone to bulk import. Every .json
- * is read and sniffed: one that is neither an SNO object nor a glTF stops
- * them all with NOT_SNO_OR_GLTF; if any is an SNO object, every file goes to
- * bulk import (openFiles), as a zip of them would; otherwise they are 3D
- * files for IMPORT's reader, a glTF .json among them, as before.
+ * What a file import knows by neither name nor type holds, by its first
+ * bytes: a zip, a JSON object (an SNO object or a glTF, told apart by
+ * reading it), or something IMPORT's 3D reader will judge.
+ */
+async function sniff(f: File): Promise<'zip' | 'json' | null> {
+  let head: Uint8Array
+  try { head = new Uint8Array(await f.slice(0, SNIFF_BYTES).arrayBuffer()) } catch { return null }
+  if (ZIP_MAGIC.every((b, i) => head[i] === b)) return 'zip'
+  return opensLikeJson(head) ? 'json' : null
+}
+
+/**
+ * Which door these files take. The picker takes any file
+ * (lib/shardZip IMPORT_PICKER_ACCEPT), so each is known by its name, its
+ * type, or failing both its first bytes: a phone often labels a .json
+ * application/octet-stream or nothing, and may drop the extension. A zip
+ * goes alone to bulk import. Every .json is read and sniffed: one that is
+ * neither an SNO object nor a glTF stops them all with NOT_SNO_OR_GLTF; if
+ * any is an SNO object, every file goes to bulk import (openFiles), as a zip
+ * of them would; otherwise they are 3D files for IMPORT's reader, a glTF
+ * .json among them, as before. Every way out that is not a door says why.
  */
 export async function routeImport(files: File[]): Promise<ImportRoute> {
-  const zips = files.filter(isZipFile)
+  const sniffed = new Map<File, 'zip' | 'json' | null>()
+  for (const f of files.filter(isUnknownFile)) sniffed.set(f, await sniff(f))
+  const zips = files.filter((f) => isZipFile(f) || sniffed.get(f) === 'zip')
   if (zips.length) return zips.length > 1 || files.length > 1 ? { to: 'none', error: 'Import one zip at a time, on its own.' } : { to: 'zip', file: zips[0] }
   let sno = false
-  for (const f of files.filter(isJsonFile)) {
+  for (const f of files.filter((x) => isJsonFile(x) || sniffed.get(x) === 'json')) {
     const big = tooLarge([f])
-    if (big) return { to: 'none', error: big }
+    if (big) return { to: 'none', error: files.length > 1 ? `${f.name}: ${big}` : big }
     let kind: 'sno' | 'gltf' | null
-    try { kind = jsonKind(await f.text()) } catch { return { to: 'none', error: 'That file could not be opened.' } }
+    try { kind = jsonKind(await f.text()) } catch { return { to: 'none', error: files.length > 1 ? `${f.name} could not be opened.` : 'That file could not be opened.' } }
     if (!kind) return { to: 'none', error: files.length > 1 ? `${f.name}: ${NOT_SNO_OR_GLTF}` : NOT_SNO_OR_GLTF }
     if (kind === 'sno') sno = true
   }
@@ -768,7 +797,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
       if (g !== generation) return
       // Each a file at the top of the zip, named for what it holds before the zip's plan reads the names (looseName).
       const entries: ZipEntry[] = files.map((f, index) => ({
-        index, name: looseName(f.name, isJsonFile(f) ? jsonKind(text.decode(loose[index])) : null), dir: false, method: 0, encrypted: false,
+        index, name: looseName(f.name, isJsonFile(f) || (isUnknownFile(f) && opensLikeJson(loose[index].subarray(0, SNIFF_BYTES))) ? jsonKind(text.decode(loose[index])) : null), dir: false, method: 0, encrypted: false,
         compressedSize: f.size, size: loose[index].length, offset: 0, crc: 0,
       }))
       const plan = planZip(entries, LOOSE_ZIP)

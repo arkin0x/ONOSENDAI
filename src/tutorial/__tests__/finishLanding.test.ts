@@ -70,28 +70,28 @@ describe('the finish step waits for the walker to come down on the deck', () => 
     // The bounce flew through the deck's region (which reveals the chest) and came down past it:
     // its hops are being proved after the landing, the walk still behind.
     useShards.setState({ discovered: { ...useShards.getState().discovered, [stage!.ids.finishChest]: {} as never } })
-    useWalk.setState({ falling: false, behind: 3, running: courseToWorld(layout!.frame, [0, 10, 33]) })
-    head([0, 10, 33])
+    useWalk.setState({ falling: false, behind: 3, running: courseToWorld(layout!.frame, [0, 10, 27]) })
+    head([0, 10, 27])
     expect(useWalk.getState().behind).toBe(3)
     expect(useTutorial.getState().done).toBe(false)
     // Still in the air: not the finish either.
     useWalk.setState({ falling: true, behind: 3, running: null })
     expect(useTutorial.getState().done).toBe(false)
     // Every hop proved, the head where it came down: the floor under the deck. Not the finish.
-    head([0, -2, 36])
+    head([0, -2, 30])
     useWalk.setState({ falling: false, behind: 0, running: null })
     expect(useTutorial.getState().done).toBe(false)
     // Come down on the deck's edge still running (the open segment walks on, off it): not yet.
-    useWalk.setState({ falling: false, behind: 0, running: null, open: { end: courseToWorld(layout!.frame, [0, 10, 34]) } as never })
-    head([0, 10, 34])
+    useWalk.setState({ falling: false, behind: 0, running: null, open: { end: courseToWorld(layout!.frame, [0, 10, 28]) } as never })
+    head([0, 10, 28])
     expect(useTutorial.getState().done).toBe(false)
     // It ran on off the edge and came down on the floor below.
-    head([0, -2, 36])
+    head([0, -2, 30])
     useWalk.setState({ open: null })
     expect(useTutorial.getState().done).toBe(false)
     // Come down on the deck, nothing left to prove: the finish.
-    useWalk.setState({ falling: false, behind: 1, running: courseToWorld(layout!.frame, [0, 10, 31]) })
-    head([0, 10, 31])
+    useWalk.setState({ falling: false, behind: 1, running: courseToWorld(layout!.frame, [0, 10, 26]) })
+    head([0, 10, 26])
     expect(useTutorial.getState().done).toBe(false)
     useWalk.setState({ behind: 0, running: null })
     expect(useTutorial.getState().done).toBe(true)

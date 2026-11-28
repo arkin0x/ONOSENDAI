@@ -45,7 +45,7 @@ import { sealEntries } from '../lib/chests'
 import { lockOf } from '../lib/locks'
 import type { Position } from '../lib/space'
 import { BOX_HEIGHT, chestCell, regionBase, toWorld, type Frame, type TutorialLayout } from './layout'
-import { BACK_STEP, CATCH_FLOOR, COURSE, FINISH_CHEST, PLOT, PLOT_AT, WALL_FAR, WALL_SIDE, courseToWorld, type CoursePart } from './course'
+import { BACK_STEP, CATCH_FLOOR, COURSE, FINISH_CHEST, PLOT, PLOT_AT, TRAMPOLINE_BASE, WALL_FAR, WALL_SIDE, courseToWorld, pieceToWorld, type CoursePart } from './course'
 import trophyPayload from './pieces/trophy.json'
 import platSquare6 from './pieces/plat-square-6.json'
 import platSquare4 from './pieces/plat-square-4.json'
@@ -63,6 +63,7 @@ const PIECES: Record<CoursePart['piece'], unknown> = {
   'plat-square-4': platSquare4,
   'line-start-4x2': lineStart,
   'trampoline-4': trampoline,
+  'trampoline-base': TRAMPOLINE_BASE,
   'flag-checkered': flagCheckered,
   'catch-floor': CATCH_FLOOR,
   'back-step': BACK_STEP,
@@ -152,10 +153,11 @@ export const WELCOME_ITEM = welcomeItemSigned as unknown as NostrEvent
  * each, retracing three to get round (16 points).
  */
 export function boxModel(): ShardModel {
-  // Drawn from its origin at a gibson's centre (the box's middle gibson,
-  // base + 4), so corners at -4.5 and +3.5 meet the region's faces exactly:
-  // the whole numbers -5 and 3, with 60 of 120 ticks.
-  const corner = [[-5, -5, -5], [3, -5, -5], [3, -5, 3], [-5, -5, 3], [-5, 3, -5], [3, 3, -5], [3, 3, 3], [-5, 3, 3]] as Array<[number, number, number]>
+  // Hidden at the box's middle gibson, base + 4, and drawn from that
+  // gibson's low corner in its own frame, (x, y, z + 1) (DECK-0003 §1.12,
+  // 2026-11-28): the region's faces are -4 and +4 from it on X and Y, and on
+  // Z, which runs against the world's, -3 and +5.
+  const corner = [[-4, -4, -3], [4, -4, -3], [4, -4, 5], [-4, -4, 5], [-4, 4, -3], [4, 4, -3], [4, 4, 5], [-4, 4, 5]] as Array<[number, number, number]>
   const c = [0, 1, 2, 3, 0, 4, 5, 6, 7, 4, 5, 1, 2, 6, 7, 3].map((i) => corner[i])
   const payload: ShardPayload = {
     v: 2,
@@ -164,7 +166,6 @@ export function boxModel(): ShardModel {
     extent: 8,
     mode: 'lines',
     vertices: c,
-    ticks: c.map(() => [60, 60, 60] as [number, number, number]),
     colors: c.map(() => 159),
     faces: [],
     // The outline reads clearly from across the region, but short of solid so
@@ -283,7 +284,7 @@ export async function buildStage(secret: Uint8Array, player: string, layout: Tut
   const finishChest = await chestOf(STAGE_TEXT.finishName, finishKey.key, finishAt, finishContents)
 
   const blueBox = await sign(shardInnerTemplate(boxModel(), boxMiddle, plane, createdAt))
-  const course = await Promise.all(COURSE.map((part, i) => sign(shardInnerTemplate(courseModel(part, frame, `tutorial-course-${i}`), courseToWorld(frame, part.at), plane, createdAt))))
+  const course = await Promise.all(COURSE.map((part, i) => sign(shardInnerTemplate(courseModel(part, frame, `tutorial-course-${i}`), pieceToWorld(frame, part), plane, createdAt))))
   // The dirt plot (A5). The tutorial tree's DNA is in the welcome chest as
   // the owner signed it, never re-signed by the guide, since a DNA's id names
   // its signer; a seed names that event (TUTORIAL_DNA_ID).

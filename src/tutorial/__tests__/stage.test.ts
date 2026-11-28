@@ -28,7 +28,7 @@ import { BOX_HEIGHT, COVER_MAX, FOOTPRINT, arrivalCell, chestCell, inRegion, reg
 import { TUTORIAL_DNA_EVENT } from '../dna'
 import { STAGE_TEXT, WELCOME_ITEM, boxModel, buildStage, readStage, stageKey, writeStage, type KeyAt } from '../stage'
 import { guideBagsFor, isGuideAuthor, isGuideBag, onGuideBags, passesTaps, setGuideBags } from '../guideBags'
-import { COURSE, FINISH_CHEST, PLOT_AT, PLOT_STAND, START_STAND, TARGET, atStart, courseToFrame, courseToWorld, inPlot, onPlot, onTarget, plantCell, targetAt } from '../course'
+import { COURSE, FINISH_CHEST, PLOT_AT, PLOT_STAND, START_STAND, TARGET, atStart, courseToFrame, courseToWorld, inPlot, onPlot, onTarget, pieceToWorld, plantCell, targetAt } from '../course'
 import type { Position } from '../../lib/space'
 
 const MAX_COMPUTE = 20
@@ -88,7 +88,7 @@ describe('the course', () => {
     for (const fwd of [1, -1] as const) for (const side of [1, -1] as const) {
       const frame = { fwd, side, boxBase: { x: 1n << 40n, y: 1n << 40n, z: 1n << 40n } }
       const region = regionBase(courseToWorld(frame, FINISH_CHEST), BOX_HEIGHT)
-      for (let x = -3; x <= 3; x++) for (let z = 28; z <= 34; z++) for (const y of [10, 11, 14]) {
+      for (let x = -3; x <= 2; x++) for (let z = 23; z <= 28; z++) for (const y of [10, 11, 14]) {
         expect(inRegion(courseToWorld(frame, [x, y, z]), region, BOX_HEIGHT), `${fwd},${side} ${x},${y},${z}`).toBe(true)
       }
     }
@@ -112,8 +112,9 @@ describe('the course', () => {
   it('counts a walker on the start square as at the start, and nowhere else', () => {
     const frame = tutorialLayout(MID, 0).frame
     expect(atStart(frame, courseToWorld(frame, START_STAND))).toBe(true)
-    expect(atStart(frame, courseToWorld(frame, [3, 1, -3]))).toBe(true)
-    expect(atStart(frame, courseToWorld(frame, [0, 1, 4]))).toBe(false)
+    expect(atStart(frame, courseToWorld(frame, [2, 1, -3]))).toBe(true)
+    expect(atStart(frame, courseToWorld(frame, [3, 1, -3]))).toBe(false)
+    expect(atStart(frame, courseToWorld(frame, [0, 1, 3]))).toBe(false)
     expect(atStart(frame, courseToWorld(frame, [0, -3, 0]))).toBe(false)
   })
 })
@@ -148,7 +149,7 @@ describe('the stage', () => {
     COURSE.forEach((part, i) => {
       const item = coverItems[1 + i]
       expect(item.type).toBe('shard')
-      expect(item.at).toEqual(courseToWorld(l.frame, part.at))
+      expect(item.at).toEqual(pieceToWorld(l.frame, part))
       expect(inRegion(item.at, l.cover.base, l.cover.height)).toBe(true)
     })
     const box = coverItems[0]
@@ -327,11 +328,12 @@ describe('the plant cursor goes on the dirt beside the player (feedback 2026-11-
     for (const f of frames) {
       const frame = { ...f, boxBase: { x: 800n, y: 800n, z: 800n } }
       const u = PLOT_STAND.u
-      // In the dirt: the dirt's own height, one gibson below where the player
-      // stands (owner, 2026-11-13: "the cursor needs to be 1g lower so the
-      // seed is in the dirt").
+      // On the dirt: the dirt's own height, which is where the player stands
+      // now that a seed's bloom is drawn from its gibson's floor (course.ts
+      // PLOT_SEED_U; owner, 2026-11-13: "the cursor needs to be 1g lower so
+      // the seed is in the dirt").
       const d = PLOT_AT.u
-      expect(d).toBe(u - 1)
+      expect(d).toBe(u)
       expect(plantCell(frame, toWorld(frame, 14, 4, u))).toEqual(toWorld(frame, 14, 5, d))
       // At the side edge (r 6), the other side.
       expect(plantCell(frame, toWorld(frame, 14, 6, u))).toEqual(toWorld(frame, 14, 5, d))
@@ -351,9 +353,10 @@ describe('the plant cursor goes on the dirt beside the player (feedback 2026-11-
         expect(inPlot(frame, toWorld(frame, ff, r, PLOT_AT.u + 2))).toBe(true)
         expect(inPlot(frame, toWorld(frame, ff, r, PLOT_AT.u - 1))).toBe(false)
         expect(inPlot(frame, toWorld(frame, ff, r, PLOT_AT.u + 3))).toBe(false)
-        // Standing (the at-plot wait) is unchanged: one or two above the dirt, never in it.
-        expect(onPlot(frame, toWorld(frame, ff, r, PLOT_AT.u))).toBe(false)
+        // Standing (the at-plot wait): on the dirt's top or one above, never in it.
+        expect(onPlot(frame, toWorld(frame, ff, r, PLOT_AT.u - 1))).toBe(false)
         expect(onPlot(frame, toWorld(frame, ff, r, PLOT_STAND.u))).toBe(true)
+        expect(onPlot(frame, toWorld(frame, ff, r, PLOT_STAND.u + 1))).toBe(true)
       }
       expect(inPlot(frame, toWorld(frame, 11, 4, PLOT_AT.u))).toBe(false)
       expect(inPlot(frame, toWorld(frame, 14, 7, PLOT_AT.u))).toBe(false)

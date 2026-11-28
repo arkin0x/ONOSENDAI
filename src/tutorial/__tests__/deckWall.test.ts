@@ -161,11 +161,11 @@ afterEach(() => {
 const HOLDS = [900, 1200, 2000, 3000]
 
 describe.each([[1, 1], [1, -1], [-1, 1], [-1, -1]] as const)('the finish deck\'s wall, the course facing fwd %i side %i', (fwd, side) => {
-  // The trampoline's near cell and middle (its cells are z 24 to 26). Not its far cell: held forward from the
+  // The trampoline's near cell and middle (its cells are z 19 to 22). Not its far cells: held forward from the
   // bounce's first frame there, the walker leaves the pad before it has risen and runs in under the deck, whose
   // underside stops the rise (ceiling at stand y 8), and on below it to the floor: under the deck, not over it,
   // so no wall at its far edge can catch it (reported with this change, not part of it).
-  it.each(HOLDS.flatMap((ms) => [24, 25].map((z) => [ms, z])))('a forward hold of %i ms through the bounce, from a standstill on the trampoline at z %i, comes down on the deck', async (ms, z) => {
+  it.each(HOLDS.flatMap((ms) => [19, 20].map((z) => [ms, z])))('a forward hold of %i ms through the bounce, from a standstill on the trampoline at z %i, comes down on the deck', async (ms, z) => {
     const layout = layoutFacing(start, fwd, side)
     const { items } = await stagedWorld(layout)
     // On the trampoline (stand y 2), a jump in place lands on it and it bounces; the hold begins with the bounce.
@@ -179,7 +179,7 @@ describe.each([[1, 1], [1, -1], [-1, 1], [-1, -1]] as const)('the finish deck\'s
     const layout = layoutFacing(start, fwd, side)
     const { items } = await stagedWorld(layout)
     // The trampoline's square's near edge (stand y 1); the hold walks onto the trampoline and its step up launches.
-    await standAt(layout, items, [0, 1, 22])
+    await standAt(layout, items, [0, 1, 18])
     const end = await holdForward(ms + 300)
     expect(onDeck(layout.frame, end), `came down at ${coursePoint(layout, end)}`).toBe(true)
   })
@@ -195,20 +195,20 @@ describe('the wall itself', () => {
       const worldDir = (axis === 'z' ? layout.frame.fwd : layout.frame.side) * dir as 1 | -1
       return walkStep(courseToWorld(layout.frame, p), axis, worldDir, 1n, walls, true).to
     }
-    // Every height the wall stands over the deck (stand y 10 to 14): the far edge and the sides hold.
-    for (let y = DECK_ZONE.y[0]; y < 9 + WALL_RISE; y++) {
-      expect(step([0, y, 34], 'z', 1), `far edge at y ${y}`).toEqual(courseToWorld(layout.frame, [0, y, 34]))
-      expect(step([3, y, 31], 'x', 1), `side at y ${y}`).toEqual(courseToWorld(layout.frame, [3, y, 31]))
-      expect(step([-3, y, 31], 'x', -1), `other side at y ${y}`).toEqual(courseToWorld(layout.frame, [-3, y, 31]))
+    // Every height the wall is over the deck (stand y 10 to 15): the far edge and the sides hold.
+    for (let y = DECK_ZONE.y[0]; y < 10 + WALL_RISE; y++) {
+      expect(step([0, y, 28], 'z', 1), `far edge at y ${y}`).toEqual(courseToWorld(layout.frame, [0, y, 28]))
+      expect(step([2, y, 26], 'x', 1), `side at y ${y}`).toEqual(courseToWorld(layout.frame, [2, y, 26]))
+      expect(step([-3, y, 26], 'x', -1), `other side at y ${y}`).toEqual(courseToWorld(layout.frame, [-3, y, 26]))
     }
     // The near edge is open: the bounce comes in over it.
-    expect(step([0, 12, 28], 'z', -1)).toEqual(courseToWorld(layout.frame, [0, 12, 27]))
+    expect(step([0, 12, 23], 'z', -1)).toEqual(courseToWorld(layout.frame, [0, 12, 22]))
     // Every wall piece is in the covering bag's region (spec §7.6).
     const wallIds = new Set(stage.ids.walls)
     expect(wallIds.size).toBe(COURSE.filter((p) => p.piece.startsWith('wall-')).length)
     for (const w of items.filter((i) => wallIds.has(i.key))) expect(inRegion(w.at, layout.cover.base, layout.cover.height)).toBe(true)
-    // And all of each wall, not only its origin: every cell it covers, x -4 to 4, z 28 to 35, from the deck to its top.
-    for (const x of [-4, 4]) for (const z of [28, 35]) for (const y of [9, 9 + WALL_RISE]) {
+    // And all of each wall, not only its origin: every cell it covers, x -4 to 4, z 23 to 29, from the deck to its top.
+    for (const x of [-4, 4]) for (const z of [23, 29]) for (const y of [10, 9 + WALL_RISE]) {
       expect(inRegion(courseToWorld(layout.frame, [x, y, z]), layout.cover.base, layout.cover.height), `x ${x} y ${y} z ${z}`).toBe(true)
     }
     // The finish chest sits on the deck, inside the walls.

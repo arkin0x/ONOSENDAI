@@ -21,7 +21,10 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { loadWorld } from '../world'
 import { FALLOUT_PAD, TUTORIAL_ENTRY, TUTORIAL_GAME } from '../tutorialGame'
-import { padUnder, type WorldShard } from '../play'
+import { blocked, padUnder, type WorldShard } from '../play'
+import { placedPose } from '../../pose'
+import { firstHit, wallMesh } from '../../walkConstrain'
+import type { ViewAxes } from '../../space'
 import { jump, move, standing, tick, type Body } from '../gravity'
 import { offerHere, openDoor, reachExit, startProgress, takeKey, type Offer, type Progress } from '../progress'
 import { doorKey, doorSecretWith, inKeyBag, keyItemHeld, readKeyBag, readRoom, sceneNow, thingsNow, type Scene } from '../keyDoor'
@@ -31,12 +34,13 @@ import { forgeKey } from '../../chests'
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
 import type { NostrEvent } from '../../events'
 import type { GameDef } from '../types'
+import { legacyCornerGame } from './legacyCorner'
 import type { Position } from '../../space'
 
 /** The world with a real key item and door: the DEV fixture. */
 const G = TUTORIAL_GAME
-/** The LEGACY world, published 2026-11-13: the same game, its world the v1 fixture. */
-const V1: GameDef = { ...TUTORIAL_GAME, world: { kind: 'fixture', load: async () => (await import('./tutorialDungeon.v1.fixture.json')).default.events } }
+/** The LEGACY world, published 2026-11-13, laid out for origins at a gibson's corner (legacyCorner.ts). */
+let V1: GameDef = TUTORIAL_GAME
 const ME = 'ab'.repeat(32)
 const B = G.region.base
 const at = (x: number, y: number, z: number): Position => ({ x: B.x + BigInt(x), y: B.y + BigInt(y), z: B.z + BigInt(z) })
@@ -134,6 +138,7 @@ beforeAll(async () => {
   world = w.shards
   door = w.door
   entry = w.entry
+  V1 = await legacyCornerGame()
   const old = await loadWorld(V1)
   v1World = old.shards
   expect(old.door).toBeNull()
@@ -364,10 +369,36 @@ describe('falling out of the tutorial dungeon', () => {
   })
 })
 
+describe('the pieces in their wrappers (ONOSENDAI #988: origins at a gibson\'s corner)', () => {
+  it('every wall stands where it stood when origins were drawn at gibson centres, cell by cell, on every axis', () => {
+    // The walls as this client built them before #988: each piece's own object, its origin at its gibson's centre, no shift.
+    const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } }
+    const before = world.map((w) => {
+      const piece = w.placed?.[0]?.model
+      expect(piece, w.shard.name).toBeTruthy()
+      return { at: w.at, mesh: wallMesh(piece!, [], placedPose(AXES)) }
+    })
+    const was = (p: Position, i: 0 | 1 | 2, d: 1 | -1): boolean => before.some(({ at: a, mesh }) => !!mesh.min && firstHit(mesh, [Number(p.x - a.x), Number(p.y - a.y), -Number(p.z - a.z)], i, (i === 2 ? -d : d) as 1 | -1, 1 + 1e-6, 1e-6) !== null)
+    let checked = 0
+    let differ = 0
+    // Every gibson from the floor of the halls to above the dome, the region's full width and depth.
+    for (let y = 15; y <= 34; y++) for (let x = 0; x < 64; x++) for (let z = 0; z < 64; z++) {
+      const p = at(x, y, z)
+      for (const [axis, i] of [['x', 0], ['y', 1], ['z', 2]] as const) for (const d of [1, -1] as const) {
+        checked++
+        if (blocked(p, axis, d, world) !== was(p, i, d)) differ++
+      }
+    }
+    expect(checked).toBe(20 * 64 * 64 * 6)
+    expect(differ).toBe(0)
+  }, 60_000)
+})
+
 /**
  * The LEGACY world, published 2026-11-13: no door in its bag, so the game-only
- * key and gate (lib/games/progress.ts). This client plays it until the world
- * with a real key item and door replaces it.
+ * key and gate (lib/games/progress.ts). This client still plays a world with
+ * no door by those rules; played here laid out for origins at a gibson's
+ * corner (legacyCorner.ts).
  */
 describe('the LEGACY tutorial dungeon (the world published 2026-11-13)', () => {
   it('reads all fifteen pieces and no door', () => {

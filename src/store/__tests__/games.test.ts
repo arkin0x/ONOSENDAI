@@ -492,7 +492,8 @@ describe('the tutorial dungeon: gravity, the key door and the clock (useGame)', 
   })
 
   it('the LEGACY world (published 2026-11-13, no door): the game-only key into hand, nothing into ITEMS, the gate opened with it', async () => {
-    const v1: GameDef = { ...TUTORIAL_GAME, world: { kind: 'fixture', load: async () => (await import('../../lib/games/__tests__/tutorialDungeon.v1.fixture.json')).default.events } }
+    // Laid out for origins at a gibson's corner (lib/games/__tests__/legacyCorner.ts).
+    const v1: GameDef = await (await import('../../lib/games/__tests__/legacyCorner')).legacyCornerGame()
     expect(await G().enter(v1)).toBeNull()
     await worldLoaded()
     expect(G().session!.door).toBeNull()

@@ -62,7 +62,10 @@ describe('the key item, sealed to its own place', () => {
     expect(model.shard.unit).toBe(0)
     // The platform under it, its top face, in gibsons from the key's spot (its origin is the middle of its top face).
     const platform = shards.find((w) => w.shard.name.includes('platform') && w.at.y === KEY_AT.y && w.at.x === KEY_AT.x)!
-    const top = Math.max(...platform.shard.vertices.map((v) => v.p[1] + (v.t?.[1] ?? 0) / 120)) + Number(platform.at.y - KEY_AT.y)
+    // The platform's own object, which its wrapper places back at its gibson's centre (worldDeploy.ts cornerWrapper): measured from there, as before.
+    const piece = platform.placed?.[0]?.model ?? platform.shard
+    expect(piece.vertices.length).toBeGreaterThan(0)
+    const top = Math.max(...piece.vertices.map((v) => v.p[1] + (v.t?.[1] ?? 0) / 120)) + Number(platform.at.y - KEY_AT.y)
     // The key's lowest point at the bottom of its bob, in either view: the cyberspace one (lib/itemModel.ts) bobs further than the game's (0.08).
     const animation = animationOf(k.inner!.tags)
     const bob = Math.max(0.08, bobAmplitude(sweptHalf(model.extent, animation), animation))
@@ -76,7 +79,7 @@ describe('the key item, sealed to its own place', () => {
     const { key: wk, lookupId } = worldKey(G)
     const worldBag = events.find((e) => e.kind === HIDDEN_KIND && dOf(e) === lookupId)!
     const list = (await bagList(worldBag, wk))!
-    // No key item, and no reference to anything but the pieces' objects (none here: the DEV world is inline).
+    // No key item, and nothing that names the key's secret.
     expect(list.some((e) => !Array.isArray(e) && (e as { kind?: number }).kind === 3340)).toBe(false)
     expect(list.some((e) => JSON.stringify(e).includes(keys[0].key!.secretHex))).toBe(false)
     const kb = regionKeyAt(regionBase(KEY_BAG.at, KEY_BAG.height), KEY_BAG.height, 8)

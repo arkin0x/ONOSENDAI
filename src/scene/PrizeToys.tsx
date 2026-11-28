@@ -10,8 +10,8 @@
  * Up to RING_MAX toys stand in the ring; the rest wait in the picker
  * (terrain/PrizePanel.tsx). Walk into one to take it, or tap it for its
  * name and maker and TAKE (owner, 2026-11-27: all three ways, TAKE ALL
- * too). Untaken toys stay in their orbit, on this device only, until taken,
- * put away, or left behind; they stay in BUILT either way.
+ * too). Untaken toys stay in their orbit, on this device only, until taken
+ * or left behind; they stay in BUILT either way.
  *
  * Placed in the TERRAIN field's frame (scene/TerrainLayer.tsx fieldMatrix),
  * so a toy stands at its gibson as blocks do, but drawn in render space with

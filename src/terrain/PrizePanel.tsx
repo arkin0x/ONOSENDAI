@@ -35,7 +35,7 @@ import type { ToyRow } from '../lib/blueprint/blueprintDb'
 /** How near (gibsons) prizes count as here, for the strip and TAKE ALL. */
 const HERE = 24
 
-/** The prizes waiting near you and not put away, looked at a few times a second. */
+/** The prizes waiting near you, looked at a few times a second. */
 export function usePrizesHere(): ToyRow[] {
   const toys = useBlueprints((s) => s.toys)
   const plane = useCyberspace((s) => s.plane)

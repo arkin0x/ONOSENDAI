@@ -1,11 +1,8 @@
 /**
- * quarryFollowups.test.ts - the review of #952: a switch of identity during
- * a fuse fizzles it at once and stops its beeps; a drop collected is carried
- * and gone in one IndexedDB transaction; a read of the stored drops under
- * way while one was collected never brings it back; a prize goes only to
- * the identity that struck, on screen and with its own blocks loaded (the
- * Compiler too); and a smash that switched identity while it compiled gives
- * no prize to anyone.
+ * prizeTakeAll.test.ts - TAKE ALL on the prize strip: it takes every prize
+ * waiting (Quarry Charges and the Compiler into the inventory, shards into
+ * ITEMS) exactly once; closing the picker or a card leaves the toys
+ * orbiting; and no hide-only path (PUT AWAY) remains.
  */
 
 import 'fake-indexeddb/auto'
@@ -21,40 +18,17 @@ if (typeof localStorage === 'undefined') {
   }
 }
 
-const h = vi.hoisted(() => ({
-  stops: [] as Array<ReturnType<typeof import('vitest').vi.fn>>,
-  /** When set, readDrops waits for it (a read under way). */
-  gate: null as null | { promise: Promise<unknown>; resolve: (v: unknown) => void },
-}))
-
 vi.mock('../../lib/relay', () => ({
   publishMany: vi.fn(async () => ({ ok: true })),
   query: vi.fn(async () => []),
   relaySet: () => ['wss://relay.test'],
 }))
-vi.mock('../../lib/blueprint/smashSound', async (orig) => {
-  const real = await orig<typeof import('../../lib/blueprint/smashSound')>()
-  const { vi: v } = await import('vitest')
-  return { ...real, fuseBeeps: () => { const stop = v.fn(); h.stops.push(stop); return stop } }
-})
-vi.mock('../../lib/terrain/terrainDb', async (orig) => {
-  const real = await orig<typeof import('../../lib/terrain/terrainDb')>()
-  const { vi: v } = await import('vitest')
-  return {
-    ...real,
-    writeInventoryAndDrops: v.fn(real.writeInventoryAndDrops),
-    writeInventory: v.fn(real.writeInventory),
-    writeDrops: v.fn(real.writeDrops),
-    readDrops: v.fn(async (db: IDBDatabase, owner: string) => (h.gate ? h.gate.promise : real.readDrops(db, owner))),
-  }
-})
 
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
 import { useQuarry } from '../useQuarry'
 import { useBlueprints } from '../useBlueprints'
-import * as db from '../../lib/terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import type { Position } from '../../lib/space'
 
@@ -77,7 +51,6 @@ async function openSurveyed(): Promise<void> {
 
 beforeEach(async () => {
   vi.useRealTimers()
-  h.gate = null
   if (T().active) await T().exit()
   setTerrainSession(null)
   useTerrain.setState({ active: false, loading: false })
@@ -86,16 +59,11 @@ beforeEach(async () => {
   A = run.toString(16).padStart(64, 'e')
   useWalk.setState({ gravity: false })
   useQuarry.setState({ charges: [], drops: [], owner: '', version: 0, tally: { placed: 0, quarried: 0 } })
-  h.stops.length = 0
-  vi.mocked(db.writeInventoryAndDrops).mockClear()
-  vi.mocked(db.writeInventory).mockClear()
-  vi.mocked(db.writeDrops).mockClear()
   as(A)
 })
 
 import { newShard, toPayload } from 'sno-core/shards'
 import { useInventory } from '../useInventory'
-import { takeAllWithFlight } from '../../terrain/PrizePanel'
 import * as PrizePanel from '../../terrain/PrizePanel'
 
 const toolToy = (tool: 'compiler' | 'quarry-charge') => ({
@@ -113,14 +81,14 @@ describe('TAKE ALL on the prize strip', () => {
     useBlueprints.setState({ owner: A, loadedFor: A, toys: [toolToy('quarry-charge'), toolToy('compiler'), shardToy()] })
     const items = Object.keys(useInventory.getState().items).length
     const charges = T().inventory.charges ?? 0
-    takeAllWithFlight(useBlueprints.getState().toys)
+    PrizePanel.takeAllWithFlight(useBlueprints.getState().toys)
     expect(useBlueprints.getState().toys).toHaveLength(0)
     expect(T().inventory.charges).toBe(charges + 7)
     expect(T().inventory.compiler).toBe('made')
     expect(Object.keys(useInventory.getState().items).length).toBe(items + 1)
     expect(T().message).toMatch(/Quarry Charges: slot \d\./)
     // A second press finds nothing left, so nothing is credited twice.
-    takeAllWithFlight(useBlueprints.getState().toys)
+    PrizePanel.takeAllWithFlight(useBlueprints.getState().toys)
     expect(T().inventory.charges).toBe(charges + 7)
     expect(Object.keys(useInventory.getState().items).length).toBe(items + 1)
   })

@@ -37,7 +37,7 @@ import { foundAsOf, useTv } from '../store/useTv'
 import { useProfile } from '../hooks/useProfile'
 import { PlacedShard, drawableShards, useSteadied } from './WorldShards'
 import { ItemMark, itemMarkText, type ItemWears } from './WorldMessages'
-import { regionBox, type Box } from '../lib/clip'
+import { FRAME_CENTRE, REGION_CUT_MARGIN, regionBox, type Box } from '../lib/clip'
 import { useItemModel } from '../hooks/useItemModel'
 import { useMutes } from '../store/useMutes'
 import { findHidden } from '../store/useShards'
@@ -282,7 +282,8 @@ export function TvFinds({ axes }: { axes: ViewAxes }): JSX.Element | null {
         author: h.author,
         centre: itemCentre(h.at, origin, scaleExp, axes),
         wears: h.type === 'key' && h.key?.model ? { model: h.key.model, animation: h.key.animation ?? NO_MOTION } : undefined,
-        region: h.type === 'key' && h.key?.model ? regionBox(h.at, h.height, 0, axes) : null,
+        // About the item's point, its gibson's centre (DECK-0004 §2.5), as WorldMessages has it.
+        region: h.type === 'key' && h.key?.model ? regionBox(h.at, h.height, 0, axes, REGION_CUT_MARGIN, FRAME_CENTRE) : null,
       }))
       .filter((m) => Math.hypot(...m.centre) <= REACH)
   }, [shown, anchor, plane, scaleExp, axes])

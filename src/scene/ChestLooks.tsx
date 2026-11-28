@@ -16,7 +16,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useFrame } from '@react-three/fiber'
 import type { Group } from 'three'
 import { ACCENT } from '../lib/palette'
-import { GRID_RADIUS, itemCentre, type ViewAxes } from '../lib/space'
+import { GRID_RADIUS, shardOrigin, type ViewAxes } from '../lib/space'
 import { drawnLook, lookFacing, lookOf, lookStand, onSealedLooks, sealedLooksVersion, swapsOnOpen, type Look } from '../lib/looks'
 import { regionBox } from '../lib/clip'
 import type { ShardModel } from 'sno-core/shards'
@@ -131,7 +131,8 @@ export function ChestLooks({ axes }: { axes: ViewAxes }): JSX.Element | null {
       if (w.type !== 'chest' || !w.chest || w.plane !== anchorPlane) continue
       const look = lookOf(w)
       if (!look) continue
-      const centre = itemCentre(w.at, origin, scaleExp, axes)
+      // A look is placed the way a shard is (DECK-0004 §3.6): its origin on the gibson's low corner (shardOrigin, 2026-11-28).
+      const centre = shardOrigin(w.at, origin, scaleExp, axes)
       if (Math.hypot(...centre) > reach) continue
       const inside = openedContents(opened, me, w.key, w.chest.lockPubkey)
       // What the mute list hides is not drawn coming out, as it is not listed (ItemRows ChestBlock).

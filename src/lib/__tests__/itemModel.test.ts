@@ -9,7 +9,7 @@ import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
 import { flatten, fromPayload, newShard, toPayload, vertexAt, type ShardModel } from 'sno-core/shards'
 import { keyInnerTemplate, keyItemOf, readItem, editedTemplate, type KeyItem } from '../hidden'
 import { forgeKey } from '../chests'
-import { regionBox } from '../clip'
+import { FRAME_CENTRE, REGION_CUT_MARGIN, regionBox } from '../clip'
 import { renderPose, viewPose } from '../pose'
 import type { ViewAxes } from '../space'
 import {
@@ -169,7 +169,7 @@ describe('the box', () => {
   it('is cut at the walls of its region, and says when it was', () => {
     // A 2^2 region holding a point one gibson in from its low corner: walls at
     // -1.5 and +2.5 about the item's place, cut half a gibson outside them.
-    const region = regionBox({ x: 1n, y: 1n, z: 1n }, 2, 0, { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } })
+    const region = regionBox({ x: 1n, y: 1n, z: 1n }, 2, 0, { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }, REGION_CUT_MARGIN, FRAME_CENTRE)
     expect(region).toEqual({ min: [-2, -2, -2], max: [3, 3, 3] })
     const small = boxInRegion([2, 1, 1], region, 0)
     expect(small.clipped).toBe(false)

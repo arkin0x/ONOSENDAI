@@ -12,7 +12,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } f
 import { followsVersion, onFollows, readFollows, trustedPlacement } from '../lib/trust'
 import { useFrame } from '@react-three/fiber'
 import type { Group, Material, Object3D } from 'three'
-import { GRID_RADIUS, itemCentre, type Position, type ViewAxes } from '../lib/space'
+import { GRID_RADIUS, shardOrigin, type Position, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { useCeremony } from '../store/useCeremony'
 import { editingId, useShards, type WorldItem } from '../store/useShards'
@@ -150,7 +150,7 @@ export interface PlacedShardDraw {
  * Where and how a hidden shard is drawn, in the render frame anchored at
  * `origin` and turned to the view frame `axes`.
  *
- * Every part of the answer goes through `axes`: the place (itemCentre), the
+ * Every part of the answer goes through `axes`: the place (shardOrigin), the
  * clip box (regionBox) and the shape (placedPose). A view turn therefore
  * turns the whole scene as one rigid thing. The shape used to skip it unless
  * the shard stood on the Earth, so a turn moved each shard's place but left
@@ -161,9 +161,10 @@ export function placeShard(
   origin: Position, scaleExp: number, axes: ViewAxes,
 ): PlacedShardDraw {
   const shard = w.shard!
-  // At its true place, at every zoom (itemCentre): a scene of many
-  // shards keeps its layout as you zoom out.
-  const centre = itemCentre(w.at, origin, scaleExp, axes)
+  // At its true place, at every zoom: a scene of many shards keeps its
+  // layout as you zoom out. Its origin on its gibson's low corner, where a
+  // block's corner is (shardOrigin; owner, 2026-11-28).
+  const centre = shardOrigin(w.at, origin, scaleExp, axes)
   // 2^(unit - scaleExp) render cells per model unit, in fixed point so
   // the ratio survives past a double at large separations of the two.
   const exp = shard.unit - scaleExp

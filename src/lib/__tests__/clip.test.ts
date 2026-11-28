@@ -5,9 +5,9 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { clipMesh, regionBox } from '../clip'
+import { FRAME_CENTRE, SHARD_FRAME, clipMesh, regionBox } from '../clip'
 import {
-  MAX_SCALE_EXP, alignTo, clampAxis, itemCentre, pointCentre,
+  MAX_SCALE_EXP, alignTo, clampAxis, pointCentre, shardOrigin,
   rotateView, stepFor, topDownQuaternion, viewAxes, type Position, type ViewAxes,
 } from '../space'
 import { alignedOrigin } from '../../store/useCyberspace'
@@ -19,14 +19,25 @@ describe('the region box in a shard frame', () => {
 
   it('a shard at the low corner of its region sees the cube run from itself up 2^h', () => {
     // at is aligned to 2^4; unit 0 (one gibson per model unit). The frame's
-    // origin is at + half a gibson.
+    // origin is its gibson's low corner in the shard's own frame (DECK-0003
+    // §1.12, 2026-11-28): at itself on X and Y, and at z + 1, since a shard's
+    // +Z is Cyberspace's -Z.
     const at = { x: 32n, y: 64n, z: 96n }
     const box = regionBox(at, 4, 0, axes as never, 0)
-    expect(box.min[0]).toBeCloseTo(-0.5)
-    expect(box.max[0]).toBeCloseTo(15.5)
-    // The out axis points the other way: the range flips sign.
-    expect(box.min[2]).toBeCloseTo(-15.5)
-    expect(box.max[2]).toBeCloseTo(0.5)
+    expect(box.min[0]).toBe(0)
+    expect(box.max[0]).toBe(16)
+    // The out axis points the other way: the range flips sign. On Z the walls are at -1 and 15 from z + 1.
+    expect(box.min[2]).toBe(-15)
+    expect(box.max[2]).toBe(1)
+  })
+
+  it('a frame from the gibson\'s centre (a key\'s model, WALK\'s walls) sees it half a gibson nearer', () => {
+    const at = { x: 32n, y: 64n, z: 96n }
+    const box = regionBox(at, 4, 0, axes as never, 0, FRAME_CENTRE)
+    expect(box.min[0]).toBe(-0.5)
+    expect(box.max[0]).toBe(15.5)
+    expect(box.min[2]).toBe(-15.5)
+    expect(box.max[2]).toBe(0.5)
   })
 
   it('scales with the model unit', () => {
@@ -38,14 +49,14 @@ describe('the region box in a shard frame', () => {
   it('a shard in the middle of its region sees walls on both sides', () => {
     const at = { x: 40n, y: 64n, z: 96n }
     const box = regionBox(at, 4, 0, axes as never, 0)
-    expect(box.min[0]).toBeCloseTo(-8.5)
-    expect(box.max[0]).toBeCloseTo(7.5)
+    expect(box.min[0]).toBe(-8)
+    expect(box.max[0]).toBe(8)
   })
 })
 
 /**
- * The clip box is drawn inside the shard's group, which itemCentre places at
- * the shard's true coordinate plus half a gibson at every zoom, so the box is
+ * The clip box is drawn inside the shard's group, which shardOrigin places at
+ * the shard's true coordinate, its gibson's low corner, at every zoom, so the box is
  * a fact about the data, not about the zoom. Carried out of that frame into
  * render space, its walls land on the region's own walls, which the cages
  * draw where pointCentre puts the region's corners (arkinox, 2026-10-01).
@@ -86,10 +97,21 @@ describe('the clip box is the same at every zoom and sits on its region', () => 
     return { min, max }
   }
 
-  it('is exactly what it was at 2^0', () => {
+  it('is exactly what it was at 2^0, from the gibson\'s centre, and half a gibson further from its corner', () => {
     for (const height of [0, 4, 9, 30]) {
       for (const unit of [0, 1, 3]) {
-        for (const ax of VIEWS) expect(regionBox(AT, height, unit, ax, 0)).toEqual(cellFrameBoxAtZero(AT, height, unit, ax))
+        for (const ax of VIEWS) {
+          const was = cellFrameBoxAtZero(AT, height, unit, ax)
+          expect(regionBox(AT, height, unit, ax, 0, FRAME_CENTRE)).toEqual(was)
+          // From the shard's corner, every wall moves by the frame's move along its world axis: half a gibson back on X and Y, half on up Z.
+          const box = regionBox(AT, height, unit, ax, 0)
+          ;[ax.right, ax.up, ax.out].forEach((a, i) => {
+            const move = SHARD_FRAME[a.axis] - FRAME_CENTRE[a.axis]
+            const d = (a.dir >= 0 ? -move : move) / 2 ** unit
+            expect(box.min[i]).toBeCloseTo(was.min[i] + d, 9)
+            expect(box.max[i]).toBeCloseTo(was.max[i] + d, 9)
+          })
+        }
       }
     }
   })
@@ -105,7 +127,7 @@ describe('the clip box is the same at every zoom and sits on its region', () => 
         const unit = Math.max(0, scaleExp - 3)
         const cellsPerUnit = 2 ** (unit - scaleExp)
         for (const ax of VIEWS) {
-          const drawn = itemCentre(AT, origin, scaleExp, ax)
+          const drawn = shardOrigin(AT, origin, scaleExp, ax)
           const box = regionBox(AT, height, unit, ax, 0)
           const h = BigInt(height)
           const lowCorner: Position = { x: (AT.x >> h) << h, y: (AT.y >> h) << h, z: (AT.z >> h) << h }
@@ -164,8 +186,8 @@ describe('the clip box is the same at every zoom and sits on its region', () => 
       expect(triangles(regionBox(at, 4, 0, ax)), `scaleExp ${scaleExp}`).toBe(now)
       if (scaleExp <= 12) before.add(triangles(oldBox(scaleExp)))
     }
-    // At 2^0 the old frame was this frame; above it, it wandered and emptied.
-    expect(triangles(oldBox(0))).toBe(now)
+    // At 2^0 the old frame was the frame from the gibson's centre; above it, it wandered and emptied.
+    expect(triangles(oldBox(0))).toBe(triangles(regionBox(at, 4, 0, ax, undefined, FRAME_CENTRE)))
     expect(before.size).toBeGreaterThan(2)
     expect(before.has(0)).toBe(true)
   })

@@ -59,7 +59,7 @@ import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/
 import { regionKeyAt, encryptForRegion } from '../lib/shardCrypto'
 import { reachDistance } from '../lib/terrain/world'
 import {
-  LAYER_KIND, LAYER_MAX_BYTES, COBUILDERS_MAX, baseRevision, carriedPlane, changesOf, countedLayers, decodePlane, emptiedPlaintext, freeTextWithinBounds, groundsNeeded, inHome, layerShape, layerTags,
+  LAYER_KIND, LAYER_MAX_BYTES, COBUILDERS_MAX, assertOpenGroundCarried, baseRevision, firstClaim, carriedPlane, changesOf, countedLayers, decodePlane, emptiedPlaintext, freeTextWithinBounds, groundsNeeded, inHome, layerShape, layerTags,
   nextPlaintext, parsePlaintext, planeGroundRevision, planeWritable, plaintextJson, plaintextWritable, resolveStack, serializedBytes, startFrom, surveyedToWrite, surveysOf, withinRank,
   type DecodedPlane, type GroundAt, type LayerPlaintext, type PlaneChanges, type PlaneObject, type StackLayer, type StackView, type SurveyEntry,
 } from '../lib/terrain/blockLayer'
@@ -446,6 +446,27 @@ async function rowOf(s: Session, key: string): Promise<ShareRow> {
   return p
 }
 
+/**
+ * A chunk's row with what this device last published at its address read
+ * again from the device, right before a publish: another tab of this device
+ * (an earlier or a later build) may have published there since this one read
+ * it, and a publish built on the older version would undo that one. The
+ * newer of the two is kept (by created_at).
+ */
+async function freshRow(s: Session, key: string): Promise<ShareRow> {
+  const row = await rowOf(s, key)
+  const d = db()
+  if (!d) return row
+  try {
+    const got = await request(d.transaction([META], 'readonly').objectStore(META).get(pubKey(s.owner, key))) as { value?: Partial<PublishedRow> } | undefined
+    const pub = pickPublished(got?.value)
+    if (pub.plaintext === null || pub.createdAt <= row.createdAt) return row
+    const next: ShareRow = { ...(s.rows.get(key) ?? row), ...pub }
+    s.rows.set(key, next)
+    return next
+  } catch { return row }
+}
+
 function pickPublished(v: Partial<PublishedRow> | undefined): PublishedRow {
   return { plaintext: v?.plaintext ?? null, eventId: v?.eventId ?? null, builder: v?.builder ?? null, createdAt: typeof v?.createdAt === 'number' ? v.createdAt : 0 }
 }
@@ -729,6 +750,21 @@ export function othersRevision(key: string): BaseGround | null {
 export function planeLocked(key: string): boolean {
   const s = sessionFor()
   return !!s && publishedLockOf(s, key)
+}
+
+/**
+ * When the survey or develop that decides a chunk's base for you was made
+ * (§7.5, §3.10a), in milliseconds, as last drawn, your own blocks counted:
+ * for a plot, the develop that opened it. Null when not surveyed for you or
+ * not drawn yet.
+ */
+export function baseClaimAt(key: string): number | null {
+  const s = sessionFor()
+  const v = s?.views.get(key)
+  const base = parseChunkKey(key)
+  if (!s || !v || !base) return null
+  const first = firstClaim(surveysOf(v.layers, s.plane as 0 | 1, stackView(current().me() || null, base)))
+  return first && first.surveyed > 0 ? first.surveyed * 1000 : null
 }
 
 /** Words for a change refused in a plane this release does not write (planeLocked, or a plot you have not claimed). */
@@ -1149,8 +1185,15 @@ function failWords(err: unknown): string {
   return 'Sharing again soon.'
 }
 
-/** Sign a plaintext as a layer: sealed, tagged, and checked against the size guard and the free-text bounds. */
-async function signLayer(o: { plaintext: LayerPlaintext; author: string; base: ChunkBase; sec: string; createdAt: number }): Promise<NostrEvent> {
+/**
+ * Sign a plaintext as a layer: sealed, tagged, and checked against the size
+ * guard and the free-text bounds. `from` are the layers it was built from
+ * (the previous version, the author's other keys' layers): a developed
+ * plane in it must be one of theirs, byte for byte, or nothing is signed
+ * (§3.10a: this release carries open ground and never writes it).
+ */
+async function signLayer(o: { plaintext: LayerPlaintext; author: string; base: ChunkBase; sec: string; createdAt: number; from: ReadonlyArray<LayerPlaintext | null> }): Promise<NostrEvent> {
+  try { assertOpenGroundCarried(o.plaintext, o.from) } catch { throw new Held(NEWER_NEEDED) }
   const { key, lookupId } = chunkRegionKey(o.base)
   const encrypted = await encryptForRegion(key, plaintextJson(o.plaintext))
   const tags = layerTags({ lookupId, author: o.author, encrypted })
@@ -1171,7 +1214,8 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   const k = namedKey(s.owner)
   if (!k || !k.named) throw new Held('Shared after your next move.')
   await host!.fold(key)
-  const row = await rowOf(s, key)
+  // As kept now, not as this tab last read it: another tab of this device may have published here since.
+  const row = await freshRow(s, key)
   const waitingAtStart = s.waiting.get(key) ?? 0
   const prev = row.plaintext ? parsePlaintext(row.plaintext) : null
   const explicit = new Set(row.explicit)
@@ -1206,7 +1250,7 @@ async function publishChunk(s: Session, key: string): Promise<void> {
     newKey = { mine, groundAt }
   }
   if (plain) {
-    const ev = await signLayer({ plaintext: plain, author: s.owner, base: slot.base, sec: k.sec, createdAt })
+    const ev = await signLayer({ plaintext: plain, author: s.owner, base: slot.base, sec: k.sec, createdAt, from: [prev, ...olds.map((o) => o.plaintext)] })
     const res = await pacedPublish(ev, () => mayPublish(s) && !s.closed)
     if (!res.ok) throw new Held('Sharing again soon.')
     saveRow(s, key, { ...(s.rows.get(key) ?? row), plaintext: plaintextJson(plain), eventId: ev.id, builder: k.pub, createdAt, dirty: false })
@@ -1338,7 +1382,7 @@ async function emptyOlds(s: Session, olds: OtherKey[], base: ChunkBase, createdA
     const held = deviceKeys(s.owner).find((r) => r.pub === o.builder && !r.retire)
     if (!held || !o.valid) continue
     // It keeps your Crew: the newest of your layers here may be this one (§8), and an empty list would drop every lift.
-    const ev = await signLayer({ plaintext: emptiedPlaintext(o.plaintext, s.crew, o.createdAt), author: s.owner, base, sec: held.sec, createdAt })
+    const ev = await signLayer({ plaintext: emptiedPlaintext(o.plaintext, s.crew, o.createdAt), author: s.owner, base, sec: held.sec, createdAt, from: [o.plaintext] })
     await pacedPublish(ev, () => mayPublish(s) && !s.closed).catch(() => undefined)
   }
 }
@@ -1389,7 +1433,7 @@ async function republishRow(s: Session, store: IDBDatabase, k: { pub: string; se
     newKey = { mine, groundAt }
   }
   const createdAt = Math.max(Math.floor(d.now() / 1000), pub.createdAt + 1)
-  const ev = await signLayer({ plaintext: plain, author: s.owner, base: at, sec: k.sec, createdAt })
+  const ev = await signLayer({ plaintext: plain, author: s.owner, base: at, sec: k.sec, createdAt, from: [prev, ...olds.map((o) => o.plaintext)] })
   const res = await pacedPublish(ev, () => mayPublish(s) && !s.closed)
   if (!res.ok) throw new Held('Sharing again soon.')
   const next: PublishedRow = { plaintext: plaintextJson(plain), eventId: ev.id, builder: k.pub, createdAt }

@@ -240,6 +240,25 @@ export function planeWritable(pl: Pick<PlaneObject, 'survey' | 'ground'>): boole
   return !pl.survey || isGroundRevision(pl.ground)
 }
 
+/** A plane as plaintextJson writes it: what "byte for byte" compares. */
+const planeText = (pl: PlaneObject): string => plaintextJson({ planes: [pl], cobuilders: [] })
+
+/**
+ * The signing-time guard of the read release (§3.10a, read before write):
+ * every developed plane (`survey` true, `ground` 0) in a layer about to be
+ * signed must be, byte for byte as plaintextJson writes it, a plane of one
+ * of the layers it was built from (`from`: the previous version, the
+ * author's other keys' layers). So a develop is only ever carried, never
+ * made or changed. Throws otherwise.
+ */
+export function assertOpenGroundCarried(next: LayerPlaintext, from: ReadonlyArray<LayerPlaintext | null>): void {
+  const known = new Set<string>()
+  for (const p of from) if (p) for (const pl of p.planes) if (pl.survey && pl.ground === OPEN_GROUND) known.add(planeText(pl))
+  for (const pl of next.planes) {
+    if (pl.survey && pl.ground === OPEN_GROUND && !known.has(planeText(pl))) throw new Error('a developed plane is only carried by this release, never written')
+  }
+}
+
 /** Whether every claimed plane of a plaintext is one this release may write (planeWritable). */
 export function plaintextWritable(p: LayerPlaintext): boolean {
   return p.planes.every(planeWritable)
@@ -563,11 +582,16 @@ export interface SurveyEntry {
  * exactly as a survey does (§3.10a), so the base may be open ground, 0.
  */
 export function baseRevision(surveys: readonly SurveyEntry[]): BaseGround | null {
+  return firstClaim(surveys)?.revision ?? null
+}
+
+/** The counted survey or develop that decides the base (§7.5): the first by own rank, then `surveyed`, then author, builder key and event id; null when none. */
+export function firstClaim(surveys: readonly SurveyEntry[]): SurveyEntry | null {
   const first = (a: SurveyEntry, b: SurveyEntry): number =>
     a.rank - b.rank || a.surveyed - b.surveyed || lowerFirst(a.author, b.author) || lowerFirst(a.builder, b.builder) || lowerFirst(a.id, b.id)
   let best: SurveyEntry | null = null
   for (const e of surveys) if (!best || first(e, best) < 0) best = e
-  return best ? best.revision : null
+  return best
 }
 
 /** The counted surveys and develops of one plane over these layers (§7.5, §3.10a): inside a home, only a home owner's count. */

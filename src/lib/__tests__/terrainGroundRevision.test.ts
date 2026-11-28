@@ -1,8 +1,9 @@
 /**
  * terrainGroundRevision.test.ts - the ground's revisions (DECK-0009 §3.9,
  * §3.10, §5.4, §7.5; cyberspace master f4d553f, #128), against the DECK's
- * own vectors (fixtures/deck0009-blocks-vectors.json, master's
- * decks/blocks-vectors.json byte for byte):
+ * own vectors (fixtures/deck0009-blocks-vectors.json: cyberspace #130's
+ * decks/blocks-vectors.json byte for byte, at 95a4991, whose sections before
+ * `develop` are master's unchanged):
  *
  * - revision 2 is frozen: every revision 2 chunk of the file, byte for byte;
  * - revision 3: its feature table and its five chunks, each with its revision

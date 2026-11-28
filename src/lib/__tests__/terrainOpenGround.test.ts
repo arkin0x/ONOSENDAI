@@ -2,9 +2,8 @@
  * terrainOpenGround.test.ts - open ground (DECK-0009 §3.10a, cyberspace PR
  * #130), the read release: ONOSENDAI reads `ground: 0` as a developed plane
  * and never writes one. Against the DECK's own `develop` vectors
- * (fixtures/deck0009-develop-vectors.json: the section #130 appends to
- * decks/blocks-vectors.json, copied unchanged from its branch; its other
- * sections are master's, fixtures/deck0009-blocks-vectors.json):
+ * (fixtures/deck0009-blocks-vectors.json, #130's decks/blocks-vectors.json
+ * byte for byte, which appends `develop` to master's sections):
  *
  * - a layer that only develops: its plaintext and its 117 bytes;
  * - outside any home: D develops, F surveys after D (layout A) or before D
@@ -23,8 +22,9 @@
  * - the eleven writer checks (mayDevelop, firstClaimGround);
  * - layers written before open ground still read exactly as before;
  * - the writer never writes ground 0: encodePlane, nextPlaintext and
- *   startFrom refuse it, a developed twin is carried unchanged, and an
- *   emptied version carries a developed plane as it is.
+ *   startFrom refuse it, a developed twin is carried unchanged, an emptied
+ *   version carries a developed plane as it is, and at signing a develop
+ *   must be a plane of a layer it was built from, byte for byte.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -34,12 +34,12 @@ import { CELLS, idx, type ChunkBase } from '../terrain/coords'
 import { generate } from '../terrain/generate'
 import { OPEN_GROUND, isBaseGround, type GroundRevision } from '../terrain/groundRevision'
 import {
-  baseRevision, changesOf, countedLayers, decodePlane, emptiedPlaintext, encodePlane, encodeRuns, firstClaimGround, inHome, mayDevelop, nextPlaintext, parsePlaintext,
+  assertOpenGroundCarried, baseRevision, changesOf, firstClaim, countedLayers, decodePlane, emptiedPlaintext, encodePlane, encodeRuns, firstClaimGround, inHome, mayDevelop, nextPlaintext, parsePlaintext,
   planeGround, planeGroundRevision, planeWritable, plaintextJson, plaintextWritable, resolveStack, startAt, startFrom, surveysOf,
   type DecodedPlane, type LayerPlaintext, type PlaneObject, type StackLayer, type StackView, type SurveyEntry,
 } from '../terrain/blockLayer'
 import { composeView } from '../../store/terrainShare'
-import V from './fixtures/deck0009-develop-vectors.json'
+import V from './fixtures/deck0009-blocks-vectors.json'
 
 const D = V.develop
 type VLayer = { id: string; author: string; builder: string; created_at: number; cobuilders: string[]; planes: PlaneObject[] }
@@ -292,6 +292,28 @@ describe('this release never writes ground 0 (read before write, §3.10a)', () =
     const ch = changesOf({ planes: [developed(0)], cobuilders: [] }, () => null, 1000).get(0)!
     expect(ch.revision).toBe(0)
     expect([...ch.cells]).toEqual([[8, 42]])
+  })
+
+  it('the signing-time guard: a developed plane goes out only as a plane of a layer it was built from, byte for byte', () => {
+    const twin = developed(1)
+    const survey = encodePlane(0, true, g3(), g3(), { revision: 3, surveyed: 100 })
+    const prev: LayerPlaintext = { planes: [survey, twin], cobuilders: [] }
+    // Carried as it was, from the previous version or from another key's layer: signed.
+    expect(() => assertOpenGroundCarried({ planes: [survey, twin], cobuilders: ['f'.repeat(64)] }, [prev])).not.toThrow()
+    expect(() => assertOpenGroundCarried({ planes: [twin], cobuilders: [] }, [null, { planes: [twin], cobuilders: [] }])).not.toThrow()
+    // No develop at all: nothing to check.
+    expect(() => assertOpenGroundCarried({ planes: [survey], cobuilders: [] }, [])).not.toThrow()
+    // A develop made here, one changed by a cell, one moved to the other plane, one redated: never signed.
+    expect(() => assertOpenGroundCarried({ planes: [developed(0)], cobuilders: [] }, [prev])).toThrow(/only carried/)
+    expect(() => assertOpenGroundCarried({ planes: [survey, { ...twin, pal: [null, 8] }], cobuilders: [] }, [prev])).toThrow(/only carried/)
+    expect(() => assertOpenGroundCarried({ planes: [survey, { ...twin, surveyed: 199 }], cobuilders: [] }, [prev])).toThrow(/only carried/)
+    expect(() => assertOpenGroundCarried({ planes: [twin], cobuilders: [] }, [null])).toThrow(/only carried/)
+  })
+
+  it('firstClaim names the survey or develop that decides the base', () => {
+    const t = (D.ties as unknown as Array<{ surveys: SurveyEntry[]; base_ground: number }>)[0]
+    expect(firstClaim(t.surveys)?.revision).toBe(t.base_ground)
+    expect(firstClaim([])).toBeNull()
   })
 
   it('no app code names ground 0 for a write: no develop choice, no `ground: 0` or `revision: 0` written, no OPEN_GROUND handed to a writer', () => {

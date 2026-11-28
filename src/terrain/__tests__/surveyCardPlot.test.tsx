@@ -2,7 +2,8 @@
  * surveyCardPlot.test.tsx - the survey card for a plot (DECK-0009 §3.10a,
  * cyberspace PR #130): a chunk whose base is open ground for you, developed
  * instead of surveyed. The card says so as a label and a value, "Ground:
- * open (developed)", stamps it DEVELOPED, shows no hardness and no ground
+ * open (developed)", stamps it DEVELOPED with the date of the develop that
+ * decided its base, shows no hardness and no ground
  * revision, and lists only the blocks people placed. A surveyed chunk's card
  * is unchanged.
  */
@@ -28,7 +29,8 @@ if (typeof localStorage === 'undefined') {
 const shown = vi.hoisted(() => ({ key: null as string | null }))
 vi.mock('../../store/terrainShare', async (orig) => {
   const real = await orig<typeof import('../../store/terrainShare')>()
-  return { ...real, shownRevision: (key: string) => (key === shown.key ? 0 : real.shownRevision(key)), firstSurveyedAt: () => null }
+  // The develop that decided the plot's base was made on 26 Nov (its date, never your own survey's 28 Nov under it).
+  return { ...real, shownRevision: (key: string) => (key === shown.key ? 0 : real.shownRevision(key)), firstSurveyedAt: () => null, baseClaimAt: (key: string) => (key === shown.key ? new Date(2026, 10, 26, 12).getTime() : null) }
 })
 
 import { createElement } from 'react'
@@ -93,7 +95,8 @@ describe('the survey card for a plot', () => {
       expect(m.says('Volcanic')).toBe(false)
       expect(m.says('DEVELOPED')).toBe(true)
       expect(m.says('SURVEYED')).toBe(false)
-      expect(m.says('28 NOV 2026')).toBe(true)
+      expect(m.says('26 NOV 2026')).toBe(true)
+      expect(m.says('28 NOV 2026')).toBe(false)
       expect(m.says('HARDNESS')).toBe(false)
       expect(m.all().some((h) => h.props.role === 'meter')).toBe(false)
       expect(m.says('Ground revision')).toBe(false)

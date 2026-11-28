@@ -20,6 +20,12 @@
  *   included.
  * - A new key never starts from a layer of yours that develops a plane: it
  *   holds.
+ * - A publish reads its row again first: a develop another tab published
+ *   since is never undone.
+ * - A plot's card is dated by the develop that decides its base.
+ * - A home owner at revision 3 and a visitor at revision 2 who publishes
+ *   again from a new key: the new layer keeps revision 2, readers who count
+ *   the owner see the same blocks, and with the owner muted the base stays 2.
  */
 
 import 'fake-indexeddb/auto'
@@ -50,7 +56,7 @@ import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
 import {
-  NEWER_NEEDED, chunkRegionKey, confirmTags, flush, planeLocked, prepareChunk, readChunks, resetShare, sceneDraws, setShareDeps, shownRevision, surveyedForYou, useShare, viewOf,
+  NEWER_NEEDED, chunkRegionKey, composeView, confirmTags, flush, planeLocked, prepareChunk, readChunks, resetShare, sceneDraws, setShareDeps, shownRevision, surveyedForYou, useShare, viewOf,
 } from '../terrainShare'
 import { cardFor } from '../../terrain/surveyCard'
 import { META } from '../../lib/terrain/terrainDb'
@@ -59,8 +65,8 @@ import { builderRecord, forgetBuilderRecords } from '../../lib/terrain/builderKe
 import { CELLS, chunkKey, chunkOf, type ChunkBase } from '../../lib/terrain/coords'
 import { generate } from '../../lib/terrain/generate'
 import { EMPTY } from '../../lib/terrain/blocks'
-import { type KeyStatus } from '../../lib/terrain/layerReader'
-import { LAYER_KIND, builderKeyValid, encodeRuns, layerTags, parsePlaintext, plaintextJson, type LayerPlaintext, type PlaneObject } from '../../lib/terrain/blockLayer'
+import { readLayer, type KeyStatus } from '../../lib/terrain/layerReader'
+import { LAYER_KIND, builderKeyValid, encodePlane, encodeRuns, inHome, layerTags, parsePlaintext, plaintextJson, type LayerPlaintext, type PlaneObject, type StackLayer } from '../../lib/terrain/blockLayer'
 import { encryptForRegion, decryptForRegion } from '../../lib/shardCrypto'
 import { spawnTemplate, type NostrEvent } from '../../lib/events'
 import type { Filter } from 'nostr-tools/filter'
@@ -230,6 +236,7 @@ describe('a plot someone else developed', () => {
     // The survey card names it a plot.
     const card = (await cardFor(key))!
     expect(card.plot).toBe(true)
+    expect(card.at).toBe(1_790_000_050 * 1000)
     expect(card.revision).toBe(0)
     expect(card.card.ground).toBeNull()
     expect(card.card.hardness).toBeNull()
@@ -286,6 +293,8 @@ describe('in a home whose owner developed after you surveyed', () => {
     // The card shows the plot.
     const card = (await cardFor(key))!
     expect(card.plot).toBe(true)
+    // Dated by the owner's develop, which decides the base, never by your survey under it.
+    expect(card.at).toBe(1_790_000_500 * 1000)
     expect(card.card.minedTotal).toBe(0)
     // Your layer names your own survey, never open ground.
     await flush('test')
@@ -337,6 +346,22 @@ describe('your own plane, developed by a later build on this device', () => {
     expect(useShare.getState().words).toContain(NEWER_NEEDED)
   })
 
+  it('another tab published a develop here after this one read the row: the publish reads the row again and holds', async () => {
+    const { key: builder, base } = await named(HEAD)
+    const key = chunkKey(base)
+    const { at, rocks, airs } = cellsOf(base)
+    await T().survey(key)
+    expect(T().mine({ cell: at(rocks[rocks.length - 1]), normal: [0, 1, 0], distance: 1 })).toBe(true)
+    await settle(100)
+    expect(planeLocked(key)).toBe(false)
+    // No reset here: this tab still holds the row it read before the other tab's publish.
+    await putPublished(key, { planes: [developedPlane(0, { [airs[airs.length - 1]]: 42 }, 1_790_000_050)], cobuilders: [] }, builder, Math.floor(Date.now() / 1000) - 10)
+    await flush('test')
+    expect(published.filter((e) => e.kind === LAYER_KIND)).toHaveLength(0)
+    expect(useShare.getState().words).toContain(NEWER_NEEDED)
+    expect(planeLocked(key)).toBe(true)
+  })
+
   it('writing the other plane keeps your developed twin as written, ground 0 included', async () => {
     const { key: builder, base } = await named(HEAD)
     const key = chunkKey(base)
@@ -372,5 +397,80 @@ describe('a new key and your other key\'s develop', () => {
     await flush('test')
     expect(published.filter((e) => e.kind === LAYER_KIND && e.pubkey !== getPublicKey(other))).toHaveLength(0)
     expect(useShare.getState().words).toContain(NEWER_NEEDED)
+  })
+})
+
+describe('a home owner at revision 3, and a visitor at revision 2 who publishes again from a new key (§5.6 step 2, §7.5)', () => {
+  it('the new layer keeps the visitor\'s own claim: readers who count the owner see the same, and with the owner muted the base stays revision 2', async () => {
+    const owner = stranger()
+    const c = coordToXyz(hexToCoord(owner.pubkey))
+    const spawn = chunkOf(c.x, c.y, c.z, c.plane)
+    const { key: device, base } = await named({ x: spawn.x + 16n, y: spawn.y + 16n, z: spawn.z + 16n, plane: spawn.plane })
+    const key = chunkKey(base)
+    const plane = base.plane as 0 | 1
+    setShareDeps({ keyStatus: async (_a, keys) => new Map<string, KeyStatus>(keys.map((k) => [k, 'valid'])) })
+    const g2 = generate(base, null, 2).blocks, g3 = generate(base, null, 3).blocks
+    // Where you are (the chunk's middle): a survey opens it if the ground fills it, a change of this device's own.
+    const head = 16 | (16 << 5) | (16 << 10)
+    const air = g3.findIndex((v, o) => v === EMPTY && g2[o] === EMPTY && o !== head)
+    // The owner surveyed at revision 3 and placed Glowcore.
+    const hv = g3.slice(); hv[air] = 42
+    await holdLayer(owner.pubkey, owner.builder, base, { planes: [encodePlane(plane, true, hv, g3, { revision: 3, surveyed: 1_790_000_100 })], cobuilders: [] }, 1_790_000_200)
+    // You, on your other device (another key), surveyed earlier at revision 2: mined a rock where the revisions differ, if any, and placed Prismite.
+    const rock = Math.max(g2.findIndex((v, o) => v !== EMPTY && v !== g3[o] && o !== head), g2.findIndex((v, o) => v !== EMPTY && o !== head))
+    const placed = g2.findIndex((v, o) => v === EMPTY && o !== air && o !== head && g3[o] === EMPTY)
+    const vv = g2.slice(); vv[rock] = EMPTY; vv[placed] = 8
+    const oldKey = generateSecretKey()
+    await holdLayer(me(), oldKey, base, { planes: [encodePlane(plane, true, vv, g2, { revision: 2, surveyed: 1_790_000_000 })], cobuilders: [] }, 1_790_000_050)
+    await readChunks([base])
+    await settle(300)
+    // This device surveys: its layer is a new key's, started from the old one.
+    await T().survey(key)
+    await settle(50)
+    await flush('test')
+    const out = published.filter((e) => e.kind === LAYER_KIND && e.pubkey === device)
+    expect(out).toHaveLength(1)
+    const mine = (await opened(out[0], base)).planes.find((p) => p.plane === plane)!
+    expect(mine).toMatchObject({ survey: true, ground: 2, surveyed: 1_790_000_000 })
+    // Each layer as any reader reads it.
+    const { key: rk, lookupId } = chunkRegionKey(base)
+    const read = async (ev: NostrEvent): Promise<StackLayer> => {
+      const r = await readLayer(ev, { verify: (e) => verifyEvent(e as never), key: rk, lookupId, ground: async (_p, rev) => generate(base, null, rev).blocks, keyStatus: async () => 'valid' })
+      if (r.status !== 'counted') throw new Error(r.status)
+      return r.layer
+    }
+    const byKey = (pk: string): NostrEvent => held.find((e) => e.kind === LAYER_KIND && e.pubkey === pk)!
+    const H = await read(byKey(getPublicKey(owner.builder)))
+    const vOld = await read(byKey(getPublicKey(oldKey)))
+    const vNew = await read(out[0])
+    // The new layer is the old one's cells plus, at most, the cell you are in, opened by the survey.
+    const changedOf = (l: StackLayer): Set<number> => new Set(l.planes.find((p) => p.plane === plane)!.changed)
+    const extra = [...changedOf(vNew)].filter((o) => !changedOf(vOld).has(o))
+    expect(extra.every((o) => o === head)).toBe(true)
+    expect([...changedOf(vOld)].every((o) => changedOf(vNew).has(o))).toBe(true)
+    const same = (b: Uint8Array): number[] => Array.from(b, (v, o) => (o === head ? -1 : v))
+    const draw = (layers: StackLayer[], reader: string, follows: string[], mutes: Set<string>) => composeView({
+      ground: g3, revision: 3, groundAt: (r) => (r === 2 ? g2 : g3), own: null, explicit: new Set(), others: layers, plane,
+      view: { me: reader, follows: new Set(follows), home: (a) => inHome(a, base) }, myCrew: [], mutes, now: Math.floor(Date.now() / 1000),
+    })
+    const reader = getPublicKey(generateSecretKey())
+    for (const follows of [[], [me()]]) {
+      // Readers who count the owner: inside the home only the owner's survey counts, so the base is revision 3 either way, and every cell is the same.
+      const before = draw([H, vOld], reader, follows, new Set())
+      const after = draw([H, vNew], reader, follows, new Set())
+      expect(after.baseRevision).toBe(3)
+      expect(before.baseRevision).toBe(3)
+      expect(same(after.blocks)).toEqual(same(before.blocks))
+      expect(after.blocks[air]).toBe(42)
+      expect(after.blocks[placed]).toBe(8)
+      expect(after.blocks[rock]).toBe(EMPTY)
+      // The owner muted: your claim decides, and it is still revision 2, as before the new key.
+      const mutedBefore = draw([H, vOld], reader, follows, new Set([owner.pubkey]))
+      const mutedAfter = draw([H, vNew], reader, follows, new Set([owner.pubkey]))
+      expect(mutedAfter.baseRevision).toBe(2)
+      expect(mutedBefore.baseRevision).toBe(2)
+      expect(same(mutedAfter.blocks)).toEqual(same(mutedBefore.blocks))
+    }
+    expect(await noOpenGroundWritten(out, base)).toEqual([true])
   })
 })

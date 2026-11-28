@@ -18,7 +18,7 @@
 import { create } from 'zustand'
 import { groundFor, groundRevisionFor, terrainSession, useTerrain, type TerrainSession } from '../store/useTerrain'
 import { explicitCells, othersRevision } from '../store/terrainShare'
-import { firstSurveyedAt } from '../store/terrainShare'
+import { baseClaimAt, firstSurveyedAt } from '../store/terrainShare'
 import { useTutorial } from '../store/useTutorial'
 import { chunkAssay, chunkMined, surveyCard, type SurveyCardData } from '../lib/terrain/assay'
 import type { ChunkSlot } from '../lib/terrain/world'
@@ -142,10 +142,12 @@ export async function cardFor(key: string, keep?: Iterable<number>): Promise<Car
   const explicit = (slot.revision ?? 2) !== ground.revision ? explicitCells(key) : null
   const mined = chunkMined(slot, ground.blocks, ground.revision, explicit)
   const card = surveyCard(assay, ground.facts, { ownsCompiler: !!useTerrain.getState().inventory.compiler, mined, keep })
-  // When: your own first survey's date where you surveyed it (0, as older rows can carry, is unknown); else the
-  // earliest first-survey date of the surveying layers drawn there.
+  // When: for a plot, the develop that decides its base (DECK-0009 §3.10a), never a survey of yours under it; else your
+  // own first survey's date where you surveyed it (0, as older rows can carry, is unknown); else the earliest
+  // first-survey date of the surveying layers drawn there.
+  const plot = ground.revision === OPEN_GROUND
   const mine = s.surveyedKeys.has(key) ? s.revisions.get(key)?.surveyed ?? 0 : 0
-  return { card, at: mine > 0 ? mine * 1000 : firstSurveyedAt(key), revision: ground.revision, plot: ground.revision === OPEN_GROUND }
+  return { card, at: plot ? baseClaimAt(key) : mine > 0 ? mine * 1000 : firstSurveyedAt(key), revision: ground.revision, plot }
 }
 
 /** How often an open card looks at its chunk's version: at most four counts a second, and never per frame. */

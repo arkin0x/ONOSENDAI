@@ -125,12 +125,13 @@ export async function strike(target: readonly [number, number, number], bare: bo
   const read = (x: number, y: number, z: number): number => s.world.blockCs(x, y, z)
   // Who struck, as the impact lands.
   const owner0 = useCyberspace.getState().identity.pubkey
-  const g = smashGroup(read, target, bare)
+  const natural = naturalOf(s.world)
+  const g = smashGroup(read, target, bare, natural)
   if (!g.smash.length) { useTerrain.getState().say('Nothing to smash.'); return }
   // A game recipe built wrong, read before its blocks go, so the line after says why when nothing came of it (nearMiss.ts).
-  const miss = nearMiss(read, target, naturalOf(s.world))
+  const miss = nearMiss(read, target, natural)
   // Bare-handed, an isolated build too long for the bare reach: said after (nearMiss.ts tooBigBare).
-  const tooBig = !miss && !compiles(g.arrangement) && tooBigBare(read, target, bare, g)
+  const tooBig = !miss && !compiles(g.arrangement) && !g.naturalOnly && tooBigBare(read, target, bare, g)
   // What goes is the smash set (a construction whole, else the reach's box round the hit), spent whether or not it
   // compiles (DECK-0010 §4.3); what compiles is the gather's arrangement.
   const refused = useTerrain.getState().clear(g.smash)

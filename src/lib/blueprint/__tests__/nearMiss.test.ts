@@ -58,9 +58,9 @@ describe("the owner's build: a correct T resting on the floor", () => {
     expect(PREVIEW_NEAR_MISS).not.toBe(PREVIEW_BREAKS)
     // The HUD's line hears the cause.
     showPreview(p)
-    expect(useSmashPreview.getState()).toEqual({ state: 'breaks', count: 5, cause: 'ground', label: 'NOT AIR GAPPED' })
+    expect(useSmashPreview.getState()).toEqual({ state: 'breaks', count: 5, cause: 'ground', label: 'NOT AIR GAPPED', color: '#ff3b6b' })
     showPreview(null)
-    expect(useSmashPreview.getState()).toEqual({ state: null, count: 0, cause: null, label: '' })
+    expect(useSmashPreview.getState()).toEqual({ state: null, count: 0, cause: null, label: '', color: '' })
   })
 
   it('struck at any of its five blocks: the same near miss', () => {

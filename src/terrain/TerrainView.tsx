@@ -371,11 +371,12 @@ export function SmashPreviewLabel(): JSX.Element {
   const count = useSmashPreview((s) => s.count)
   const cause = useSmashPreview((s) => s.cause)
   const label = useSmashPreview((s) => s.label)
+  const color = useSmashPreview((s) => s.color)
   return (
     <div className="terrain-smash-preview" aria-live="off">
       {state && (
         <span className={`terrain-smash-preview__text terrain-smash-preview__text--${state}${cause ? ' terrain-smash-preview__text--near' : ''}`}>
-          <span className="terrain-smash-preview__mark" style={{ background: previewColor(state, cause) }} aria-hidden />
+          <span className="terrain-smash-preview__mark" style={{ background: color }} aria-hidden />
           {cause === 'big' ? <>{previewLine(state, count)}<span className="terrain-smash-preview__why" style={{ color: previewColor(state, cause) }}>{' · '}{CAUSE_WORDS[cause]}</span></>
             : cause ? <span className="terrain-smash-preview__why" style={{ color: previewColor(state, cause) }}>{label}</span> : label}
         </span>

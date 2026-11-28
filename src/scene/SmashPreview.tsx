@@ -31,7 +31,10 @@ import { modalUp } from '../hooks/useEscape'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useSmashHold } from '../terrain/smashHold'
 import { RESOLVE_AFTER_MS, SWING_MS } from '../lib/blueprint/smash'
-import { PreviewTracker, advancePhase, previewCause, previewColor, pulseOpacity, outerFaces, showPreview, smashPreview, type Preview, type PreviewAim } from '../lib/blueprint/smashPreview'
+import { PreviewTracker, advancePhase, previewColorOf, pulseOpacity, outerFaces, showPreview, smashPreview, type Preview, type PreviewAim } from '../lib/blueprint/smashPreview'
+import { knownBuildsOf, type KnownBuild } from '../lib/blueprint/knownBuilds'
+import { useBlueprints } from '../store/useBlueprints'
+import { useMutes } from '../store/useMutes'
 import { naturalOf } from '../lib/blueprint/nearMiss'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { terrainCursor } from './TerrainLayer'
@@ -89,6 +92,16 @@ function holdCharge(now: number): number {
 /** How long the glow takes to fade in once the hold starts, in milliseconds (none with reduced motion). */
 export const GLOW_FADE_IN_MS = 150
 
+/** The builds this player knows (lib/blueprint/knownBuilds.ts), worked out again only when the cards or the mutes change. */
+let knownMemo: { cards: unknown; muted: unknown; me: string; list: KnownBuild[] } | null = null
+function knownNow(): KnownBuild[] {
+  const cards = useBlueprints.getState().cards
+  const muted = useMutes.getState().muted.pubkeys
+  const me = useCyberspace.getState().identity.pubkey
+  if (!knownMemo || knownMemo.cards !== cards || knownMemo.muted !== muted || knownMemo.me !== me) knownMemo = { cards, muted, me, list: knownBuildsOf(cards, muted, me) }
+  return knownMemo.list
+}
+
 export function SmashPreview(): JSX.Element {
   const reduced = useReducedMotion()
   const calm = useRef(reduced)
@@ -102,7 +115,7 @@ export function SmashPreview(): JSX.Element {
   const aim = useRef<PreviewAim>({ field: {}, x: 0, y: 0, z: 0, bare: false, version: 0 })
   const tracker = useMemo(() => new PreviewTracker((a) => {
     const s = a.field as TerrainSession
-    return smashPreview((x, y, z) => s.world.blockCs(x, y, z), [a.x, a.y, a.z], a.bare, naturalOf(s.world))
+    return smashPreview((x, y, z) => s.world.blockCs(x, y, z), [a.x, a.y, a.z], a.bare, naturalOf(s.world), knownNow())
   }), [])
   useEffect(() => () => {
     geometry.current?.dispose()
@@ -128,7 +141,7 @@ export function SmashPreview(): JSX.Element {
       g.computeBoundingSphere()
       geometry.current = g
       m.geometry = g
-      material.color.set(previewColor(shown.state, previewCause(shown)))
+      material.color.set(previewColorOf(shown))
     }
     phase.current = advancePhase(phase.current, Math.min(delta, 0.1) * 1000, holdCharge(now))
     if (fade.current < 0) fade.current = now

@@ -54,13 +54,13 @@ export interface SmashAsk {
  * natural ore never asks, and only natural ground is "the ground"; without it every block counts as placed.
  */
 export function smashAsk(read: (x: number, y: number, z: number) => number, target: Cell, bare: boolean, natural?: (x: number, y: number, z: number) => boolean): SmashAsk | null {
-  const g = smashGroup(read, target, bare)
+  const g = smashGroup(read, target, bare, natural)
   if (!g.smash.length) return null
   const compiled = compiles(g.arrangement)
   const miss = nearMiss(read, target, natural)
   const rare = rareLost(g.blocks, natural)
   if (!miss && (compiled || !rare.length)) return null
-  const tooBig = !compiled && !miss && tooBigBare(read, target, bare, g)
+  const tooBig = !compiled && !miss && !g.naturalOnly && tooBigBare(read, target, bare, g)
   return { words: confirmWords(g.smash.length, rare, miss, compiled, tooBig), count: g.smash.length, rare, miss }
 }
 

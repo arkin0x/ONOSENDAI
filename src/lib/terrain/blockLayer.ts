@@ -26,6 +26,12 @@
  *   revision (§7.5): the first counted survey by own rank, then the
  *   earliest `surveyed` (baseRevision), so a chunk keeps the revision it
  *   was first surveyed at (lib/terrain/groundRevision.ts).
+ * - Open ground (§3.10a, cyberspace #130): a surveyed plane whose `ground`
+ *   is 0 is developed. Its base is every cell empty, and for the base
+ *   revision it is a survey like any other (own rank, then `surveyed`), so
+ *   where a develop comes first the reader's base is empty though the plane
+ *   is surveyed. This release reads it and never writes it: a writer carries
+ *   a developed plane unchanged and refuses to rebuild one (planeWritable).
  * - The Stack (§7): per cell, the first candidate in Stack order. Ranks: 1
  *   the home owner inside their home (the 3 by 3 by 3 chunks round the chunk
  *   of their spawn coordinate, in its plane, wrapping at the axis ends), 2
@@ -38,7 +44,7 @@
 
 import { CELLS, type ChunkBase } from './coords'
 import { coordToXyz } from 'cyberspace-core'
-import { isGroundRevision, readSurveyed, type GroundRevision } from './groundRevision'
+import { OPEN_GROUND, isBaseGround, isGroundRevision, readSurveyed, type BaseGround, type GroundRevision } from './groundRevision'
 
 /** The block layer's kind (DECK-0009 §5.1; the owner confirmed 33339 on 2026-11-25). */
 export const LAYER_KIND = 33339
@@ -205,34 +211,57 @@ export function canonicalCells(text: string): boolean {
 export interface DecodedPlane {
   plane: 0 | 1
   survey: boolean
-  /** The ground revision its cells were read against (surveyed planes; a plane that does not survey reads over open space). */
-  ground: GroundRevision
+  /** The ground its cells were read against: a revision, or open ground (0) for a developed plane (surveyed planes; a plane that does not survey reads over open space). */
+  ground: BaseGround
   /** Its first survey's date as read (§5.4: readSurveyed); the layer's created_at for a plane that does not survey. */
   surveyed: number
   values: Int32Array
   changed: number[]
 }
 
-/** The revision whose ground a plane is read against: its own `ground` when it surveys and names one this client makes, else null (no ground needed, or set aside). */
+/** The revision whose ground a plane is read against: its own `ground` when it surveys and names one this client makes, else null (no ground needed: it does not survey, it is open ground, or it is set aside). */
 export function planeGroundRevision(pl: Pick<PlaneObject, 'survey' | 'ground'>): GroundRevision | null {
   return pl.survey && isGroundRevision(pl.ground) ? pl.ground : null
+}
+
+/** A surveyed plane's base as this client reads it (§3.10, §3.10a): a revision it makes, or open ground; null when it does not survey or names a ground this client does not implement (set aside). */
+export function planeGround(pl: Pick<PlaneObject, 'survey' | 'ground'>): BaseGround | null {
+  return pl.survey && isBaseGround(pl.ground) ? pl.ground : null
+}
+
+/**
+ * Whether this release may write a new version of a plane (§3.10, §3.10a):
+ * one that does not survey, or surveys at a revision it makes. A plane it
+ * sets aside (a ground it does not implement) or a developed one (open
+ * ground, which this release reads but never writes) is carried unchanged,
+ * and its user's changes there are refused.
+ */
+export function planeWritable(pl: Pick<PlaneObject, 'survey' | 'ground'>): boolean {
+  return !pl.survey || isGroundRevision(pl.ground)
+}
+
+/** Whether every claimed plane of a plaintext is one this release may write (planeWritable). */
+export function plaintextWritable(p: LayerPlaintext): boolean {
+  return p.planes.every(planeWritable)
 }
 
 /**
  * Decode a plane against its own revision's ground (`ground`: the chunk's
  * ground in its plane at planeGroundRevision(pl); unused when it does not
- * survey), `createdAt` the layer's, for `surveyed`. 'aside' for a surveyed
- * plane under a revision this reader does not implement (§3.10: a diff set
- * aside; a whole read for its values only, which takes no part in the
- * Stack); null when malformed.
+ * survey or is open ground, whose base is every cell empty, §3.10a),
+ * `createdAt` the layer's, for `surveyed`. 'aside' for a surveyed plane under
+ * a ground this reader does not implement (§3.10: a diff set aside; a whole
+ * read for its values only, which takes no part in the Stack); null when
+ * malformed.
  */
 export function decodePlane(pl: PlaneObject, ground: Uint8Array | null, createdAt = 0): DecodedPlane | 'aside' | null {
   const idx = expandRuns(pl.cells, CELLS, pl.pal.length)
   if (!idx) return null
-  const revision = planeGroundRevision(pl)
-  if (pl.survey && revision === null) return 'aside'
-  if (pl.survey && !ground) throw new Error('decodePlane: a surveyed plane needs its own revision\'s ground')
-  const base = pl.survey ? ground! : new Uint8Array(CELLS)
+  const named = planeGround(pl)
+  if (pl.survey && named === null) return 'aside'
+  const generated = pl.survey && named !== OPEN_GROUND
+  if (generated && !ground) throw new Error('decodePlane: a surveyed plane needs its own revision\'s ground')
+  const base = generated ? ground! : new Uint8Array(CELLS)
   const values = new Int32Array(CELLS)
   const changed: number[] = []
   for (let o = 0; o < CELLS; o++) {
@@ -241,7 +270,7 @@ export function decodePlane(pl: PlaneObject, ground: Uint8Array | null, createdA
     // A non-null cell of a diff is a change even at the base value; in a whole only a different value is.
     if (pl.form === 'diff' ? g !== null : values[o] !== base[o]) changed.push(o)
   }
-  const ground2: GroundRevision = revision ?? (isGroundRevision(pl.ground) ? pl.ground : 2)
+  const ground2: BaseGround = named ?? (isGroundRevision(pl.ground) ? pl.ground : 2)
   return { plane: pl.plane, survey: pl.survey, ground: ground2, surveyed: pl.survey ? readSurveyed(pl, createdAt) : createdAt, values, changed }
 }
 
@@ -256,9 +285,11 @@ export interface PlaneAt {
  * chunk's ground at `named.revision`, when it surveys), and `explicit` cells
  * written as changed at their base value (which only a diff can say), in the
  * shorter of the forms that can express them. A surveyed plane always names
- * `surveyed`.
+ * `surveyed`. Only revisions 2 and 3: this release never writes open ground
+ * (§3.10a, read before write), so a call that names anything else throws.
  */
 export function encodePlane(plane: 0 | 1, survey: boolean, values: ArrayLike<number>, ground: Uint8Array, named: PlaneAt, explicit: ReadonlySet<number> = new Set()): PlaneObject {
+  if (!isGroundRevision(named.revision)) throw new Error(`encodePlane: this release writes revisions 2 and 3 only, not ${String(named.revision)}`)
   const base = survey ? ground : new Uint8Array(CELLS)
   const make = (form: 'diff' | 'whole'): PlaneObject => {
     const pal: Array<number | null> = form === 'diff' ? [null] : []
@@ -354,11 +385,15 @@ export function surveyedToWrite(prev: LayerPlaintext | null, plane: 0 | 1, prevC
  * chunk's ground at `at.revision`), named as `at` says, its `explicit` cells
  * changed at their base value, the other plane carried as `prev` (a layer of
  * `prevCreatedAt`) holds it, unchanged (§5.6), and the Crew. Null when that
- * is what `prev` already says.
+ * is what `prev` already says. Throws when `prev`'s plane is one this release
+ * may not write (planeWritable): it is never rebuilt as a survey (§3.10,
+ * §3.10a rule 3), the caller holds instead. A twin plane it may not write is
+ * carried unchanged, its `ground` (0 included) as written.
  */
 export function nextPlaintext(prev: LayerPlaintext | null, plane: 0 | 1, values: ArrayLike<number>, ground: Uint8Array, at: PlaneAt, cobuilders: readonly string[] = [], explicit: ReadonlySet<number> = new Set(), prevCreatedAt = at.surveyed): LayerPlaintext | null {
-  const mine = encodePlane(plane, true, values, ground, at, explicit)
   const was = prev?.planes.find((p) => p.plane === plane)
+  if (was && !planeWritable(was)) throw new Error('nextPlaintext: a plane this release cannot write is carried, never rewritten')
+  const mine = encodePlane(plane, true, values, ground, at, explicit)
   const crew = [...cobuilders]
   if (prev && was && JSON.stringify(was) === JSON.stringify(mine) && JSON.stringify(prev.cobuilders) === JSON.stringify(crew)) return null
   const other = prev?.planes.find((p) => p.plane !== plane)
@@ -507,9 +542,9 @@ export function countedLayers<T extends Pick<StackLayer, 'author' | 'createdAt'>
   return kept.filter((l) => allowed.has(l.author))
 }
 
-/** One counted survey of a plane, as §7.5 orders them. */
+/** One counted survey or develop of a plane, as §7.5 orders them (§3.10a: a develop is a survey at open ground, 0). */
 export interface SurveyEntry {
-  revision: GroundRevision
+  revision: BaseGround
   /** The author's own rank (§7.3), never a co-builder's lift. */
   rank: number
   surveyed: number
@@ -524,9 +559,10 @@ export interface SurveyEntry {
  * event id; null when nothing surveys the plane. Rank comes first, so a
  * stranger who dates a survey early cannot force a revision past the people
  * a reader ranks above them; the earliest survey decides among equals, so a
- * chunk keeps the revision it was first surveyed at.
+ * chunk keeps the revision it was first surveyed at. A develop takes part
+ * exactly as a survey does (§3.10a), so the base may be open ground, 0.
  */
-export function baseRevision(surveys: readonly SurveyEntry[]): GroundRevision | null {
+export function baseRevision(surveys: readonly SurveyEntry[]): BaseGround | null {
   const first = (a: SurveyEntry, b: SurveyEntry): number =>
     a.rank - b.rank || a.surveyed - b.surveyed || lowerFirst(a.author, b.author) || lowerFirst(a.builder, b.builder) || lowerFirst(a.id, b.id)
   let best: SurveyEntry | null = null
@@ -534,7 +570,7 @@ export function baseRevision(surveys: readonly SurveyEntry[]): GroundRevision | 
   return best ? best.revision : null
 }
 
-/** The counted surveys of one plane over these layers (§7.5): inside a home, only a home owner's count. */
+/** The counted surveys and develops of one plane over these layers (§7.5, §3.10a): inside a home, only a home owner's count. */
 export function surveysOf(layers: readonly StackLayer[], plane: 0 | 1, v: StackView): SurveyEntry[] {
   const own = layers.map((l) => ownRank(l.author, v))
   const anyHome = own.some((r) => r === 1)
@@ -547,6 +583,38 @@ export function surveysOf(layers: readonly StackLayer[], plane: 0 | 1, v: StackV
   return out
 }
 
+/** A writer's view of a plane for its first claim (§3.10a rules 1 and 2): the counted surveys and develops it sees, its author's own claims there under any key, and whether the chunk is in its author's own home. */
+export interface ClaimView {
+  view: readonly SurveyEntry[]
+  authorClaims: ReadonlyArray<{ ground: number; surveyed: number }>
+  inOwnHome?: boolean
+}
+
+/** The surveys and develops a first claim takes into account (§3.10a rule 1): in its author's own home none of anyone else's, since only the author's will count there. */
+const claimsSeen = (o: ClaimView): readonly SurveyEntry[] => (o.inOwnHome ? [] : o.view)
+
+/**
+ * Whether DEVELOP may be offered (§3.10a rule 1): nothing the writer counts
+ * claims the plane, and its author claims nothing there under any key
+ * (readable or not). This release never offers it; it decides only whether
+ * a first claim here would be a develop (firstClaimGround).
+ */
+export function mayDevelop(o: ClaimView): boolean {
+  return o.authorClaims.length === 0 && baseRevision(claimsSeen(o)) === null
+}
+
+/**
+ * What a first claim names (§3.10, §3.10a rule 2): the base of the writer's
+ * view where a counted layer claims the plane (a revision, or open ground),
+ * otherwise `newest` for a survey or open ground for a develop; null where
+ * its author already claims the plane, whose claim never changes. A writer
+ * of this release that gets open ground here refuses (it never writes it).
+ */
+export function firstClaimGround(o: ClaimView & { choice: 'survey' | 'develop'; newest: GroundRevision }): BaseGround | null {
+  if (o.authorClaims.length > 0) return null
+  return baseRevision(claimsSeen(o)) ?? (o.choice === 'develop' ? OPEN_GROUND : o.newest)
+}
+
 /**
  * One plane of a chunk by the Stack (§7.4, §8), over counted layers. Per
  * cell: the candidates are the layers that changed it; a candidate whose
@@ -557,7 +625,7 @@ export function surveysOf(layers: readonly StackLayer[], plane: 0 | 1, v: StackV
  * says whether the plane is surveyed (inside a home only a home owner's
  * surveys count, §7.5).
  */
-export function resolveStack(layers: readonly StackLayer[], plane: 0 | 1, v: StackView): { values: Int32Array; from: Int32Array; rank: Int8Array; surveyed: boolean; baseRevision: GroundRevision | null } {
+export function resolveStack(layers: readonly StackLayer[], plane: 0 | 1, v: StackView): { values: Int32Array; from: Int32Array; rank: Int8Array; surveyed: boolean; baseRevision: BaseGround | null } {
   const values = new Int32Array(CELLS).fill(-1)
   const from = new Int32Array(CELLS).fill(-1)
   const rank = new Int8Array(CELLS)
@@ -568,7 +636,7 @@ export function resolveStack(layers: readonly StackLayer[], plane: 0 | 1, v: Sta
   const newestOf = new Map<string, StackLayer>()
   for (const l of layers) { const n = newestOf.get(l.author); if (!n || withinRank(l, n) < 0) newestOf.set(l.author, l) }
   for (const [a, l] of newestOf) lists.set(a, new Set(l.cobuilders.filter((c) => c !== a)))
-  // Surveyed, and at which revision the base is (§7.5).
+  // Surveyed, and at which revision the base is (§7.5): open ground (0) when a develop comes first (§3.10a).
   const base = baseRevision(surveysOf(layers, plane, v))
   const surveyed = base !== null
   // Per cell, the layers that changed it.
@@ -595,11 +663,11 @@ export function resolveStack(layers: readonly StackLayer[], plane: 0 | 1, v: Sta
 // ---------------------------------------------------------------------------------------------------------------
 // A new builder key at a chunk (§5.6)
 
-/** One plane's changed cells and their values, whether it surveys, and (when it does) its revision and first survey's date. */
+/** One plane's changed cells and their values, whether it surveys, and (when it does) its revision (or open ground) and first survey's date. */
 export interface PlaneChanges {
   survey: boolean
   cells: Map<number, number>
-  revision: GroundRevision
+  revision: BaseGround
   surveyed: number
 }
 
@@ -615,16 +683,18 @@ export function groundsNeeded(p: LayerPlaintext): Array<[0 | 1, GroundRevision]>
 
 /**
  * A plaintext's changed cells, per plane, each read against its own
- * revision's ground; `createdAt` is the layer's (for `surveyed`). Planes this
- * reader sets aside, or whose ground is not given, are left out.
+ * revision's ground (open ground: every cell empty); `createdAt` is the
+ * layer's (for `surveyed`). Planes this reader sets aside, or whose ground is
+ * not given, are left out: a writer checks plaintextWritable before it
+ * starts a layer from them.
  */
 export function changesOf(p: LayerPlaintext, groundOf: GroundAt, createdAt = 0): Map<0 | 1, PlaneChanges> {
   const out = new Map<0 | 1, PlaneChanges>()
   for (const pl of p.planes) {
+    if (pl.survey && planeGround(pl) === null) continue
     const r = planeGroundRevision(pl)
-    if (pl.survey && r === null) continue
     const g = r === null ? null : groundOf(pl.plane, r)
-    if (pl.survey && !g) continue
+    if (r !== null && !g) continue
     const d = decodePlane(pl, g, createdAt)
     if (!d || d === 'aside') continue
     out.set(pl.plane, { survey: d.survey, cells: new Map(d.changed.map((c) => [c, d.values[c]])), revision: d.ground, surveyed: d.surveyed })
@@ -632,34 +702,26 @@ export function changesOf(p: LayerPlaintext, groundOf: GroundAt, createdAt = 0):
   return out
 }
 
-/**
- * What a new key's layer names on each surveyed plane (§5.6): the base
- * revision of the plane in the writer's view among the author's layers there
- * (all of one rank, so the earliest `surveyed`, then the lower builder key
- * and event id), and that earliest `surveyed`. Null when no part surveys.
- */
-export function startAt(parts: ReadonlyArray<{ changes: PlaneChanges; builder: string; id: string }>, view: WriterView | null = null): PlaneAt | null {
-  const surveys = parts.filter((p) => p.changes.survey)
-  if (surveys.length === 0) return null
-  const rank = view?.rank ?? 0
-  const own: SurveyEntry[] = surveys.map((p) => ({ revision: p.changes.revision, rank, surveyed: p.changes.surveyed, author: view?.author ?? '', builder: p.builder, id: p.id }))
-  // Everyone else's counted surveys in the writer's view (§7.5): inside a home only a home owner's count, so the author's own count only when the author is one.
-  const others = view?.others ?? []
-  const homeOnly = others.some((e) => e.rank === 1) && rank !== 1
-  const revision = baseRevision(homeOnly ? others : [...own, ...others])
-  if (revision === null) return null
-  return { revision, surveyed: Math.min(...surveys.map((p) => p.changes.surveyed)) }
+/** What a writer names on a claimed plane it carries from the author's layers (§3.10a rule 3): the claim's ground, a revision or open ground, and its date. */
+export interface ClaimAt {
+  revision: BaseGround
+  surveyed: number
 }
 
 /**
- * The rest of a writer's view of a plane, for a layer started from the
- * author's other keys (§5.6): the author's own rank there, and everyone
- * else's counted surveys (surveysOf over their counted layers).
+ * The author's claim on a plane, which a new key's layer names (§5.6 step 2
+ * as cyberspace #130 writes it, §3.10a rule 3): the earliest of the author's
+ * own claims among their layers there, all of one rank, so the smaller
+ * `surveyed`, then the lower builder key, then the lower event id. Never
+ * anyone else's base, inside a home included: a claim never changes. Null
+ * when no part claims the plane.
  */
-export interface WriterView {
-  author: string
-  rank: number
-  others: readonly SurveyEntry[]
+export function startAt(parts: ReadonlyArray<{ changes: PlaneChanges; builder: string; id: string }>): ClaimAt | null {
+  type Part = { changes: PlaneChanges; builder: string; id: string }
+  const before = (a: Part, b: Part): number => a.changes.surveyed - b.changes.surveyed || lowerFirst(a.builder, b.builder) || lowerFirst(a.id, b.id)
+  let first: Part | null = null
+  for (const p of parts) if (p.changes.survey && (!first || before(p, first) < 0)) first = p
+  return first ? { revision: first.changes.revision, surveyed: first.changes.surveyed } : null
 }
 
 /**
@@ -667,13 +729,14 @@ export interface WriterView {
  * author's other keys' layers there, the twin included, with every changed
  * cell's value, the newer layer winning where two change one cell; then
  * this writer's own changes over them (`mine`, signed by `mineKey`). Each
- * surveyed plane names the base revision in the writer's view (`viewOf`:
- * inside a home, the home owner's) and the earliest of the author's
- * `surveyed` (startAt), and is written against that revision's ground; a
+ * claimed plane names the author's own earliest claim (startAt: its ground
+ * and its `surveyed`), and is written against that revision's ground; a
  * cell changed at its base value is written explicitly, so it stays a
- * change whichever revision the new layer names.
+ * change whichever revision the new layer names. A claim on open ground is
+ * never written by this release (§3.10a): it throws, and the caller holds
+ * (it checks plaintextWritable on every layer it starts from first).
  */
-export function startFrom(others: ReadonlyArray<{ changes: Map<0 | 1, PlaneChanges>; createdAt: number; builder: string; id: string }>, mine: Map<0 | 1, PlaneChanges>, groundOf: GroundAt, cobuilders: readonly string[], mineKey: { builder: string; id: string } = { builder: '', id: '' }, viewOf: (plane: 0 | 1) => WriterView | null = () => null): LayerPlaintext {
+export function startFrom(others: ReadonlyArray<{ changes: Map<0 | 1, PlaneChanges>; createdAt: number; builder: string; id: string }>, mine: Map<0 | 1, PlaneChanges>, groundOf: GroundAt, cobuilders: readonly string[], mineKey: { builder: string; id: string } = { builder: '', id: '' }): LayerPlaintext {
   // Oldest first, so the newer layer's value is the one left standing.
   const order = [...others].sort((a, b) => -withinRank({ ...a, author: '' }, { ...b, author: '' }))
   const planes: PlaneObject[] = []
@@ -681,15 +744,16 @@ export function startFrom(others: ReadonlyArray<{ changes: Map<0 | 1, PlaneChang
     const sources = [...order.map((o) => ({ changes: o.changes.get(plane), builder: o.builder, id: o.id })), { changes: mine.get(plane), ...mineKey }]
       .filter((c): c is { changes: PlaneChanges; builder: string; id: string } => !!c.changes)
     if (sources.length === 0) continue
-    const at = startAt(sources, viewOf(plane))
-    const g = at ? groundOf(plane, at.revision) : null
+    const at = startAt(sources)
+    if (at && !isGroundRevision(at.revision)) throw new Error('startFrom: a developed plane is carried by a later release, never written by this one')
+    const g = at && isGroundRevision(at.revision) ? groundOf(plane, at.revision) : null
     if (at && !g) continue
     const base = g ?? new Uint8Array(CELLS)
     const values = Int32Array.from(base)
     const touched = new Set<number>()
     for (const { changes } of sources) for (const [c, v] of changes.cells) { values[c] = v; touched.add(c) }
     const explicit = new Set([...touched].filter((c) => values[c] === base[c]))
-    planes.push(encodePlane(plane, at !== null, values, base, at ?? { revision: 2, surveyed: 0 }, explicit))
+    planes.push(encodePlane(plane, at !== null, values, base, at && isGroundRevision(at.revision) ? { revision: at.revision, surveyed: at.surveyed } : { revision: 2, surveyed: 0 }, explicit))
   }
   return { planes, cobuilders: [...cobuilders] }
 }
@@ -697,11 +761,12 @@ export function startFrom(others: ReadonlyArray<{ changes: Map<0 | 1, PlaneChang
 /**
  * A version of a layer (one of `createdAt`) that changes no cell (§5.6): each
  * plane keeps its `survey`, `ground` and `surveyed`; the Crew is the
- * writer's current one.
+ * writer's current one. A plane this release may not write (planeWritable:
+ * set aside, or open ground) is carried as it is, never emptied (§3.10).
  */
 export function emptiedPlaintext(p: LayerPlaintext, cobuilders: readonly string[] = [], createdAt = 0): LayerPlaintext {
   return {
-    planes: p.planes.map((pl) => ({
+    planes: p.planes.map((pl) => (!planeWritable(pl) ? carriedPlane(pl, createdAt) : {
       plane: pl.plane, survey: pl.survey, ...(pl.survey ? { surveyed: readSurveyed(pl, createdAt) } : {}),
       ground: pl.ground ?? 2, form: 'diff' as const, pal: [null], cells: [0, -(CELLS - 1)],
     })),

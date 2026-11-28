@@ -22,7 +22,7 @@ import { firstSurveyedAt } from '../store/terrainShare'
 import { useTutorial } from '../store/useTutorial'
 import { chunkAssay, chunkMined, surveyCard, type SurveyCardData } from '../lib/terrain/assay'
 import type { ChunkSlot } from '../lib/terrain/world'
-import type { GroundRevision } from '../lib/terrain/groundRevision'
+import { OPEN_GROUND, type BaseGround } from '../lib/terrain/groundRevision'
 import { aroundIndex } from '../lib/terrain/light'
 import { chunkInSpace, chunkKey, type ChunkBase } from '../lib/terrain/coords'
 
@@ -73,8 +73,8 @@ export function resetSurveyCards(): void {
  * nobody surveyed is open space, as the scene draws it and as you can move
  * through it, so it is left out.
  */
-function unloadedAround(s: TerrainSession, slot: ChunkSlot): Array<{ i: number; base: ChunkBase; key: string; revision: GroundRevision }> {
-  const out: Array<{ i: number; base: ChunkBase; key: string; revision: GroundRevision }> = []
+function unloadedAround(s: TerrainSession, slot: ChunkSlot): Array<{ i: number; base: ChunkBase; key: string; revision: BaseGround }> {
+  const out: Array<{ i: number; base: ChunkBase; key: string; revision: BaseGround }> = []
   const o = s.world.origin
   for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
     const cx = slot.off[0] + dx, cy = slot.off[1] + dy, cz = slot.off[2] + dz
@@ -92,7 +92,7 @@ function unloadedAround(s: TerrainSession, slot: ChunkSlot): Array<{ i: number; 
 const grounds = new Map<string, Promise<Uint8Array | null>>()
 
 /** A surveyed chunk's generated ground at `revision` (the blocks worker), kept per key and revision; null when it could not be made. */
-function neighbourGround(base: ChunkBase, key: string, revision: GroundRevision): Promise<Uint8Array | null> {
+function neighbourGround(base: ChunkBase, key: string, revision: BaseGround): Promise<Uint8Array | null> {
   const k = `${key}|${revision}`
   let g = grounds.get(k)
   if (!g) {
@@ -103,8 +103,13 @@ function neighbourGround(base: ChunkBase, key: string, revision: GroundRevision)
   return g
 }
 
-/** A survey card, with when the chunk was surveyed (ms, or null when not known) and the ground revision it counts. */
-export interface CardFor { card: SurveyCardData; at: number | null; revision: GroundRevision }
+/**
+ * A survey card, with when the chunk was surveyed (ms, or null when not
+ * known), the ground revision it counts, and whether it is a plot: a chunk
+ * whose base is open ground for you (DECK-0009 §3.10a), developed instead of
+ * surveyed, so it has no ground type and no hardness.
+ */
+export interface CardFor { card: SurveyCardData; at: number | null; revision: BaseGround; plot: boolean }
 
 /**
  * The card for a loaded chunk, at the ground revision you see it at
@@ -140,7 +145,7 @@ export async function cardFor(key: string, keep?: Iterable<number>): Promise<Car
   // When: your own first survey's date where you surveyed it (0, as older rows can carry, is unknown); else the
   // earliest first-survey date of the surveying layers drawn there.
   const mine = s.surveyedKeys.has(key) ? s.revisions.get(key)?.surveyed ?? 0 : 0
-  return { card, at: mine > 0 ? mine * 1000 : firstSurveyedAt(key), revision: ground.revision }
+  return { card, at: mine > 0 ? mine * 1000 : firstSurveyedAt(key), revision: ground.revision, plot: ground.revision === OPEN_GROUND }
 }
 
 /** How often an open card looks at its chunk's version: at most four counts a second, and never per frame. */

@@ -343,30 +343,34 @@ describe('a `surveyed` that is not an integer never drops the layer (§5.4)', ()
   })
 })
 
-describe('a layer started from your other keys inside a home names the home owner\'s base (§5.6)', () => {
+describe('a layer started from your other keys names your own earliest claim, inside a home too (§5.6 step 2, cyberspace #130)', () => {
   const own = [{ changes: { survey: true, cells: new Map<number, number>(), revision: 2 as const, surveyed: 100 }, builder: pk(2), id: pk(20) }]
-  const ownerAt3 = { revision: 3 as const, rank: 1, surveyed: 900, author: pk(0x70), builder: pk(0x71), id: pk(0x72) }
 
-  it('the home owner\'s revision, your own earliest date', () => {
-    expect(startAt(own, { author: pk(1), rank: 2, others: [ownerAt3] })).toEqual({ revision: 3, surveyed: 100 })
-  })
-
-  it('outside a home, or when you are the home owner, your own keys decide', () => {
+  it('your own earliest claim: its revision and its date, whoever else surveyed (a claim never changes, §3.10a rule 3)', () => {
     expect(startAt(own)).toEqual({ revision: 2, surveyed: 100 })
-    expect(startAt(own, { author: pk(1), rank: 2, others: [{ ...ownerAt3, rank: 4, surveyed: 0 }] })).toEqual({ revision: 2, surveyed: 100 })
-    expect(startAt(own, { author: pk(1), rank: 1, others: [ownerAt3] })).toEqual({ revision: 2, surveyed: 100 })
+    // Before #130 a non-owner inside a home took the owner's revision; now nobody else's base is named.
+    const later = { changes: { survey: true, cells: new Map<number, number>(), revision: 3 as const, surveyed: 300 }, builder: pk(1), id: pk(10) }
+    expect(startAt([later, ...own])).toEqual({ revision: 2, surveyed: 100 })
   })
 
-  it('startFrom writes it: the owner\'s revision, your changes explicit against its ground', () => {
+  it('in one second, the lower builder key, then the lower event id', () => {
+    const a = { changes: { survey: true, cells: new Map<number, number>(), revision: 3 as const, surveyed: 100 }, builder: pk(1), id: pk(30) }
+    expect(startAt([...own, a])).toEqual({ revision: 3, surveyed: 100 })
+    const b = { ...a, builder: pk(2), id: pk(10) }
+    expect(startAt([...own, b])).toEqual({ revision: 3, surveyed: 100 })
+    expect(startAt([{ ...own[0], changes: { ...own[0].changes, survey: false } }])).toBeNull()
+  })
+
+  it('startFrom writes your own claim: your revision, your changes against its ground', () => {
     const b: ChunkBase = { x: BigInt(M.base_revision.mixed.chunk[0]), y: BigInt(M.base_revision.mixed.chunk[1]), z: BigInt(M.base_revision.mixed.chunk[2]), plane: 0 }
     const g2 = generate(b, null, 2).blocks, g3 = generate(b, null, 3).blocks
     const c = g2.findIndex((id, o) => id !== g3[o] && id !== 0)
-    const mine = new Map([[0 as const, { survey: true, cells: new Map([[c, g2[c]]]), revision: 2 as const, surveyed: 100 }]])
-    const p = startFrom([], mine, (_pl, r) => (r === 3 ? g3 : g2), [], { builder: pk(2), id: '' }, () => ({ author: pk(1), rank: 2, others: [ownerAt3] }))
-    expect(p.planes[0]).toMatchObject({ ground: 3, surveyed: 100 })
-    const d = decodePlane(p.planes[0], g3, 1000)
+    const mine = new Map([[0 as const, { survey: true, cells: new Map([[c, 0]]), revision: 2 as const, surveyed: 100 }]])
+    const p = startFrom([], mine, (_pl, r) => (r === 3 ? g3 : g2), [], { builder: pk(2), id: '' })
+    expect(p.planes[0]).toMatchObject({ ground: 2, surveyed: 100 })
+    const d = decodePlane(p.planes[0], g2, 1000)
     if (!d || d === 'aside') throw new Error('plane')
     expect(d.changed).toEqual([c])
-    expect(d.values[c]).toBe(g2[c])
+    expect(d.values[c]).toBe(0)
   })
 })

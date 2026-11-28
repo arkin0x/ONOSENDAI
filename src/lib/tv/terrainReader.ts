@@ -68,7 +68,7 @@ import {
   type StackLayer, type StackView,
 } from '../terrain/blockLayer'
 import { readLayer, type KeyStatus } from '../terrain/layerReader'
-import type { GroundRevision } from '../terrain/groundRevision'
+import { OPEN_GROUND, type BaseGround, type GroundRevision } from '../terrain/groundRevision'
 
 /** What the reader talks to: the canonical relay, the builder keys' status, the ground, and whom the viewer blocked. */
 export interface TvTerrainDeps {
@@ -172,7 +172,8 @@ export interface ChunkAsOf {
   stack: StackLayer[]
   /** A counted survey at or before tape time (§7.5): the ground shows. */
   surveyed: boolean
-  baseRevision: GroundRevision | null
+  /** The base revision (§7.5): open ground (0) where a develop comes first (§3.10a), its cells empty. */
+  baseRevision: BaseGround | null
   /** Some counted layer changed a cell of this plane: drawn even where nothing surveys it. */
   cells: boolean
   /** What went into the blocks: the same signature, the same blocks (and mesh). */
@@ -580,7 +581,8 @@ export class TvTerrainReader {
   private async compose(a: ChunkAsOf): Promise<Uint8Array> {
     const plane = a.base.plane as 0 | 1
     const r = resolveStack(a.stack, plane, tvStackView(a.base))
-    const ground = a.baseRevision !== null ? await this.groundOf(a.base, a.baseRevision) : null
+    // Open ground (§3.10a) makes no ground: every cell nobody changed is empty.
+    const ground = a.baseRevision !== null && a.baseRevision !== OPEN_GROUND ? await this.groundOf(a.base, a.baseRevision) : null
     const out = new Uint8Array(CELLS)
     for (let c = 0; c < CELLS; c++) {
       const v = r.values[c]

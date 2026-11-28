@@ -38,7 +38,6 @@ interface BlueprintsState {
   /** Prizes waiting to be taken (BUILT). */
   toys: ToyRow[]
   /** Toys put away from the scene this session (still in BUILT). */
-  putAway: ReadonlySet<string>
   /** Card row keys the player has not looked at yet (the NEW mark). */
   fresh: ReadonlySet<string>
   load: (owner?: string) => Promise<void>
@@ -56,7 +55,6 @@ interface BlueprintsState {
   /** A toy taken (or its prize given): gone from the scene and BUILT. */
   dropToy: (rowKey: string) => void
   /** Put toys away from the scene (they stay in BUILT). */
-  putAwayToys: (rowKeys: string[]) => void
   markSeen: (rowKeys?: string[]) => void
   /** One more build of a held blueprint. */
   noteBuilt: (lookup: string) => void
@@ -87,7 +85,6 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
   loadedFor: '',
   cards: [],
   toys: [],
-  putAway: new Set(),
   fresh: new Set(),
 
   load: async (owner) => {
@@ -96,7 +93,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
       useCyberspace.subscribe((s, prev) => { if (s.identity.pubkey !== prev.identity.pubkey) void get().load(s.identity.pubkey) })
     }
     const who = owner ?? useCyberspace.getState().identity.pubkey
-    if (who !== get().owner) set({ owner: who, loadedFor: '', cards: [], toys: [], putAway: new Set(), fresh: new Set() })
+    if (who !== get().owner) set({ owner: who, loadedFor: '', cards: [], toys: [], fresh: new Set() })
     const d = await database()
     if (!d || get().owner !== who) return
     const [cards, toys] = await Promise.all([readCards(d, who).catch(() => []), readToys(d, who).catch(() => [])])
@@ -173,7 +170,6 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     void persist((d) => deleteToys(d, [rowKey]))
   },
 
-  putAwayToys: (rowKeys) => set({ putAway: new Set([...get().putAway, ...rowKeys]) }),
 
   markSeen: (rowKeys) => {
     if (!rowKeys) { set({ fresh: new Set() }); return }

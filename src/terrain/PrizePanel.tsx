@@ -1,18 +1,18 @@
 /**
  * PrizePanel.tsx - TERRAIN's hand on the prizes a smash made (owner,
  * 2026-11-27): the prize strip in the hint's slot over the hotbar (how many
- * wait here, COLLECT ALL, every prize when there are more than the ring
- * shows, PUT AWAY), the card a tapped toy opens (its name, its maker, TAKE),
+ * wait here, TAKE ALL, every prize when there are more than the ring
+ * shows), the card a tapped toy opens (its name, its maker, TAKE),
  * the picker, and the toys flying to the menu as they are taken.
  *
  * Taking is the player's choice, three ways: walk into a toy, tap it and
- * TAKE, or COLLECT ALL. PUT AWAY only takes the toys out of the scene: they
- * wait in ITEMS › BLUEPRINTS › BUILT, so nothing is lost by a stray tap.
+ * TAKE, or TAKE ALL. Closing the picker or a card leaves the toys
+ * orbiting; ITEMS › BLUEPRINTS › BUILT still has TAKE for any left behind.
  */
 
 import { ITEM_ORANGE, isItemPrize } from '../lib/blueprint/itemMark'
 import { useEffect, useMemo, useState } from 'react'
-import { Bomb, Boxes, EyeOff, Hammer, PackageCheck, Sparkles } from 'lucide-react'
+import { Bomb, Boxes, Hammer, PackageCheck, Sparkles } from 'lucide-react'
 import { isQuarryPrize, toolWhat } from '../lib/blueprint/gameCard'
 import { quarryModelNow, useQuarryModel } from '../lib/blueprint/quarryModel'
 import { fromPayload } from 'sno-core/shards'
@@ -32,13 +32,12 @@ import { CardSpin } from '../scene/CardSpin'
 import { Stacked, useModalStack } from '../hud/modalStack'
 import type { ToyRow } from '../lib/blueprint/blueprintDb'
 
-/** How near (gibsons) prizes count as here, for the strip and COLLECT ALL. */
+/** How near (gibsons) prizes count as here, for the strip and TAKE ALL. */
 const HERE = 24
 
 /** The prizes waiting near you and not put away, looked at a few times a second. */
 export function usePrizesHere(): ToyRow[] {
   const toys = useBlueprints((s) => s.toys)
-  const putAway = useBlueprints((s) => s.putAway)
   const plane = useCyberspace((s) => s.plane)
   const [here, setHere] = useState<ToyRow[]>([])
   useEffect(() => {
@@ -47,7 +46,7 @@ export function usePrizesHere(): ToyRow[] {
       if (!s) { setHere([]); return }
       const head = offsetOf(s, headNow())
       const list = toys.filter((t) => {
-        if (t.at.plane !== plane || putAway.has(t.rowKey)) return false
+        if (t.at.plane !== plane) return false
         const o = offsetOf(s, { x: BigInt(t.at.x), y: BigInt(t.at.y), z: BigInt(t.at.z) })
         return Math.max(Math.abs(o[0] - head[0]), Math.abs(o[1] - head[1]), Math.abs(o[2] - head[2])) <= HERE
       })
@@ -56,7 +55,7 @@ export function usePrizesHere(): ToyRow[] {
     look()
     const t = window.setInterval(look, 400)
     return () => clearInterval(t)
-  }, [toys, putAway, plane])
+  }, [toys, plane])
   return here
 }
 
@@ -66,6 +65,12 @@ export function takeWithFlight(key: string): void {
   const pick = usePrizePick.getState()
   const from = pick.measure(key)
   if (takeToy(key)) pick.flyFrom(key, from)
+}
+
+/** Take every prize in the list: shards first, then the Compiler, then Quarry Charges, so the last line said is the charges' slot. */
+export function takeAllWithFlight(toys: ToyRow[]): void {
+  const rank = (t: ToyRow): number => (t.prize.type !== 'tool' ? 0 : t.prize.tool === 'quarry-charge' ? 2 : 1)
+  for (const t of [...toys].sort((a, b) => rank(a) - rank(b))) takeWithFlight(t.rowKey)
 }
 
 /** A maker's name for a prize: their profile's, a short npub, or the game's own for a starter recipe. */
@@ -84,8 +89,7 @@ export function PrizeStrip({ here }: { here: ToyRow[] }): JSX.Element | null {
       <Sparkles size={14} strokeWidth={2} aria-hidden />
       <span className="prize-strip__count">{here.length === 1 ? '1 prize' : `${here.length} prizes`}</span>
       {more > 0 && <button className="prize-strip__btn" onClick={() => usePrizePick.getState().setPicker(true)}>+{more} MORE</button>}
-      <button className="prize-strip__btn prize-strip__btn--go" onClick={() => { for (const t of here) takeWithFlight(t.rowKey) }}><PackageCheck size={13} strokeWidth={2.25} aria-hidden />COLLECT ALL</button>
-      <button className="prize-strip__btn" onClick={() => useBlueprints.getState().putAwayToys(here.map((t) => t.rowKey))} title="Put away to ITEMS, BLUEPRINTS, BUILT"><EyeOff size={13} strokeWidth={2.25} aria-hidden />PUT AWAY</button>
+      <button className="prize-strip__btn prize-strip__btn--go" onClick={() => { takeAllWithFlight(here) }}><PackageCheck size={13} strokeWidth={2.25} aria-hidden />TAKE ALL</button>
     </span>
   )
 }

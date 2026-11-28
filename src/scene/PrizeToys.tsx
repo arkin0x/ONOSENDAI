@@ -9,7 +9,7 @@
  * turning, glowing softly in its maker's colour, its name decoding above it.
  * Up to RING_MAX toys stand in the ring; the rest wait in the picker
  * (terrain/PrizePanel.tsx). Walk into one to take it, or tap it for its
- * name and maker and TAKE (owner, 2026-11-27: all three ways, COLLECT ALL
+ * name and maker and TAKE (owner, 2026-11-27: all three ways, TAKE ALL
  * too). Untaken toys stay in their orbit, on this device only, until taken,
  * put away, or left behind; they stay in BUILT either way.
  *
@@ -202,7 +202,6 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
 export function PrizeToys({ axes }: { axes: ViewAxes }): JSX.Element {
   const frame = useRef<Group>(null)
   const toys = useBlueprints((s) => s.toys)
-  const putAway = useBlueprints((s) => s.putAway)
   const plane = useCyberspace((s) => s.plane)
   const calm = useReducedMotion()
   const m = useMemo(() => new Matrix4(), [])
@@ -225,7 +224,7 @@ export function PrizeToys({ axes }: { axes: ViewAxes }): JSX.Element {
       if (!s) { setNear([]); return }
       const head = offsetOf(s, headNow())
       const list = toys.filter((t) => {
-        if (t.at.plane !== plane || putAway.has(t.rowKey)) return false
+        if (t.at.plane !== plane) return false
         const o = offsetOf(s, { x: BigInt(t.at.x), y: BigInt(t.at.y), z: BigInt(t.at.z) })
         return Math.max(Math.abs(o[0] - head[0]), Math.abs(o[1] - head[1]), Math.abs(o[2] - head[2])) <= NEAR
       })
@@ -234,7 +233,7 @@ export function PrizeToys({ axes }: { axes: ViewAxes }): JSX.Element {
     look()
     const t = setInterval(look, 400)
     return () => clearInterval(t)
-  }, [toys, putAway, plane])
+  }, [toys, plane])
   // Groups of toys by where they wait: each smash's prizes are one ring.
   const rings = useMemo(() => {
     const by = new Map<string, ToyRow[]>()

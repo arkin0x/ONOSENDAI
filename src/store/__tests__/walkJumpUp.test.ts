@@ -61,11 +61,15 @@ import { useFluidWalk } from '../fluidSwitch'
 import { useCalibration } from '../../lib/calibration'
 import { setWalkFacing, walkFacing, walkFall } from '../../lib/walkEye'
 import { JUMP_HEIGHT } from '../walkGravity'
-import { withConstrain, type Constrain } from '../../lib/walkConstrain'
+import { withConstrain as constrainRaw, type Constrain } from '../../lib/walkConstrain'
+import { inWalkerFrame } from './walkerFrame'
 import { canonicalQuaternion, claimScreenAxes, levelScreenAxes, rotateView, viewAxes, type AxisDirection, type Position, type ViewAxes } from '../../lib/space'
 import { upOf } from '../../lib/walkDown'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
 import { padHold, walkPad } from '../../hud/TouchControls'
+
+/** Every test shard's faces where the walker's frame puts them (walkerFrame.ts): written on the walker's gibson centres, as before 2026-11-28. */
+const withConstrain = ((s: ShardModel, c: Constrain) => inWalkerFrame(constrainRaw(s, c))) as typeof constrainRaw
 
 type V3 = [number, number, number]
 

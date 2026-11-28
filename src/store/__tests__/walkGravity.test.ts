@@ -69,11 +69,15 @@ import { standing, walkStep } from '../walkStep'
 import { DOUBLE_JUMP_HEIGHT, DOUBLE_JUMP_SPEED, GIBSON_METRES, GRAVITY_KEY, JUMP_HANG_S, JUMP_HEIGHT, JUMP_SPEED, STANDARD_GRAVITY, WALK_GRAVITY, affordableAlongY, arcHeight, loadGravity } from '../walkGravity'
 import { walkFall } from '../../lib/walkEye'
 import { useCalibration } from '../../lib/calibration'
-import { withConstrain, type Constrain } from '../../lib/walkConstrain'
+import { withConstrain as constrainRaw, type Constrain } from '../../lib/walkConstrain'
+import { inWalkerFrame } from './walkerFrame'
 import { canonicalQuaternion, levelScreenAxes, rotateView, viewAxes, type Position, type ViewAxes } from '../../lib/space'
 import { walkCancel, walkKeyDown } from '../../hooks/useKeyboard'
 import { Vector3 } from 'three'
 import hallStairs from '../fixtures/maze-kit-basilica-hall-stairs.json'
+
+/** Every test shard's faces where the walker's frame puts them (walkerFrame.ts): written on the walker's gibson centres, as before 2026-11-28. */
+const withConstrain = ((s: ShardModel, c: Constrain) => inWalkerFrame(constrainRaw(s, c))) as typeof constrainRaw
 
 /** Right +X, up +Y, toward the camera +Z: 'away' walks -Z. Level, as GRAVITY keeps the keys. */
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
@@ -887,29 +891,30 @@ describe('a jump', () => {
 })
 
 describe('a Maze Kit room', () => {
-  const stair = (): ShardModel => withConstrain(fromPayload(hallStairs as unknown as ShardPayload, 'x')!, 'all')
+  const stair = (): ShardModel => constrainRaw(fromPayload(hallStairs as unknown as ShardPayload, 'x')!, 'all')
 
   it('the step-up climbs the grand stair with gravity on, one segment, no fall', () => {
-    // The walker at the stair's foot doorway, as walkStepWalk.test.ts puts it.
-    world(start, [stair(), [0, 7, -8]])
+    // The walker at the stair's foot doorway, as walkStepWalk.test.ts puts it: half a gibson over the
+    // floor, with the piece's origin at its gibson's corner (DECK-0003 §1.12, 2026-11-28).
+    world(start, [stair(), [0, 8, -8]])
     walk(true)
-    for (let k = 1; k <= 16; k++) {
+    for (let k = 1; k <= 15; k++) {
       useWalk.getState().press('away')
       expect(useWalk.getState().falling).toBe(false)
     }
-    expect(at(start)).toEqual([0, 16, -16])
+    expect(at(start)).toEqual([0, 16, -15])
     expect(useWalk.getState().queue).toHaveLength(0)
     // And back down, settling onto every tread.
-    for (let k = 0; k < 16; k++) useWalk.getState().press('toward')
+    for (let k = 0; k < 15; k++) useWalk.getState().press('toward')
     expect(at(start)).toEqual([0, 0, 0])
     expect(useWalk.getState().falling).toBe(false)
   })
 
   it('out of the top landing\'s back door, down onto the vault of the room below: one hop', async () => {
-    // Room A: the walker on its top landing (9 over its origin, 8 behind).
+    // Room A: the walker on its top landing (8 over its origin, 7 behind).
     // Room B: 40 lower, its middle under A's back door, where its vault's
-    // crown has a walker standing 16 over B's origin.
-    world(start, [stair(), [0, -9, 8]], [stair(), [0, -40, -1]])
+    // crown has a walker 15 over B's origin.
+    world(start, [stair(), [0, -8, 7]], [stair(), [0, -40, -1]])
     walk(true)
     expect(useWalk.getState().falling).toBe(false)
     useWalk.getState().press('away')
@@ -917,7 +922,7 @@ describe('a Maze Kit room', () => {
     expect(at(start)).toEqual([0, 0, -1])
     expect(useWalk.getState().falling).toBe(true)
     fallOut()
-    const landing = { ...off, y: start.y - 24n }
+    const landing = { ...off, y: start.y - 25n }
     expect(useCyberspace.getState().cursor).toEqual(landing)
     expect(useWalk.getState().queue).toEqual([off, landing])
     await vi.waitFor(() => expect(posted).toHaveLength(1))
@@ -929,7 +934,7 @@ describe('a Maze Kit room', () => {
 
   it('a fall\'s frames touch neither store, and the walls are built once a model, as #480 holds them', () => {
     const a = stair()
-    const items = world(start, [a, [0, -9, 8]], [a, [0, -40, -1]])
+    const items = world(start, [a, [0, -8, 7]], [a, [0, -40, -1]])
     walk(true)
     const walls = wallItems(useCyberspace.getState().plane)
     const meshes = walls.map((w) => entryFor(w).mesh)

@@ -27,12 +27,16 @@ vi.hoisted(() => {
 })
 
 import { fromPayload, newShard, type ShardModel, type ShardPayload } from 'sno-core/shards'
-import { withConstrain, type Constrain } from '../../lib/walkConstrain'
+import { withConstrain as constrainRaw, type Constrain } from '../../lib/walkConstrain'
+import { inWalkerFrame } from './walkerFrame'
 import type { AxisName, Position } from '../../lib/space'
 import { clearWalls, stepLimit, type WallItem } from '../walkWalls'
 import { standing, walkStep } from '../walkStep'
 import hallStairs from '../fixtures/maze-kit-basilica-hall-stairs.json'
 import aqCascade from '../fixtures/maze-kit-basilica-civic-aq-cascade.json'
+
+/** Every test shard's faces where the walker's frame puts them (walkerFrame.ts): written on the walker's gibson centres, as before 2026-11-28. */
+const withConstrain = ((s: ShardModel, c: Constrain) => inWalkerFrame(constrainRaw(s, c))) as typeof constrainRaw
 
 /** The shards' origin, in the middle of a region so no clip cuts them. */
 const AT: Position = { x: (1n << 50n) + (1n << 39n), y: (1n << 50n) + (1n << 39n), z: (1n << 50n) + (1n << 39n) }
@@ -331,14 +335,19 @@ describe('everything else is the plain step', () => {
 const kit = (payload: unknown): ShardModel => fromPayload(payload as ShardPayload, 'x')!
 
 /**
- * The two Maze Kit stairs, from the walker's line: the grand stair climbs
- * along -z at x 0 from its foot doorway (y -7, standing on the floor at -8,
- * z 8) to its head (y 9, z -8); the cascade's stair runs along +x's wall at x
- * 5, along +z, from the lower floor (z -7) to the platform (y 9, z 7).
+ * The two Maze Kit stairs, from the walker's line, with the piece's origin
+ * at its gibson's corner (DECK-0003 §1.12, 2026-11-28): the walker's point
+ * is half a gibson above each tread, a gibson lower than it was when the
+ * origin was drawn at the gibson's centre. The grand stair climbs along -z
+ * at x 0 from its foot doorway (y -8, on the floor whose top is -8, z 8) to
+ * its head (y 8, z -7: the landing's rim row at -8 is gone, as a platform's
+ * far rim is); the cascade's stair runs along +x's wall at x 5, along +z,
+ * from the lower floor (y -8, z -6: the gibson behind it at -7 is now inside
+ * the floor's edge) to the platform (y 8, z 7).
  */
 const STAIRS = [
-  { name: 'grand stair', shard: () => kit(hallStairs), x: 0, dir: -1 as const, foot: -7, head: 9, z0: 8, z1: -8 },
-  { name: 'aqueduct cascade', shard: () => kit(aqCascade), x: 5, dir: 1 as const, foot: -7, head: 9, z0: -7, z1: 7 },
+  { name: 'grand stair', shard: () => kit(hallStairs), x: 0, dir: -1 as const, foot: -8, head: 8, z0: 8, z1: -7 },
+  { name: 'aqueduct cascade', shard: () => kit(aqCascade), x: 5, dir: 1 as const, foot: -8, head: 8, z0: -6, z1: 7 },
 ]
 
 describe('the Maze Kit stairs', () => {
@@ -369,7 +378,11 @@ describe('the Maze Kit stairs', () => {
       for (const len of [2n, 4n, 16n]) {
         let at = rel(st.x, st.foot, st.z0)
         const dir = (st.z1 > st.z0 ? 1 : -1) as 1 | -1
-        for (let k = 0; k < 16 && off(at)[2] !== st.z1; k++) at = walkStepG(at, 'z', dir, len, items).to
+        // The flight is 15 and 13 gibsons long, so the last press is cut to end on the head.
+        for (let k = 0; k < 16 && off(at)[2] !== st.z1; k++) {
+          const left = BigInt(Math.abs(st.z1 - off(at)[2]))
+          at = walkStepG(at, 'z', dir, len < left ? len : left, items).to
+        }
         expect(off(at)).toEqual([st.x, st.head, st.z1])
       }
     })

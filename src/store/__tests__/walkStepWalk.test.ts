@@ -49,9 +49,13 @@ import { clearWalls } from '../walkWalls'
 import { WALK_HOLD_MS, holdReleaseAll, holdStart } from '../walkHold'
 import { useFluidWalk } from '../fluidSwitch'
 import { useCalibration } from '../../lib/calibration'
-import { withConstrain, type Constrain } from '../../lib/walkConstrain'
+import { withConstrain as constrainRaw, type Constrain } from '../../lib/walkConstrain'
+import { inWalkerFrame } from './walkerFrame'
 import type { Position, ViewAxes } from '../../lib/space'
 import hallStairs from '../fixtures/maze-kit-basilica-hall-stairs.json'
+
+/** Every test shard's faces where the walker's frame puts them (walkerFrame.ts): written on the walker's gibson centres, as before 2026-11-28. */
+const withConstrain = ((s: ShardModel, c: Constrain) => inWalkerFrame(constrainRaw(s, c))) as typeof constrainRaw
 
 /** Right +X, up +Y, toward the camera +Z: 'away' walks -Z, the way the grand stair climbs. */
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
@@ -65,7 +69,7 @@ function world(start: Position, shard: ShardModel, o: [number, number, number]):
   useShards.setState({ worldItems: () => items })
 }
 
-const stair = (c: Constrain = 'all'): ShardModel => withConstrain(fromPayload(hallStairs as unknown as ShardPayload, 'x')!, c)
+const stair = (c: Constrain = 'all'): ShardModel => constrainRaw(fromPayload(hallStairs as unknown as ShardPayload, 'x')!, c)
 
 /** The walker's offset from where it started. */
 function moved(start: Position, p: Position = useCyberspace.getState().cursor): [number, number, number] {
@@ -93,20 +97,23 @@ describe('WALK up a stair', () => {
   })
 
   it('the grand stair: one key, one press per gibson, one segment, one hop', async () => {
-    // The walker at the stair's foot doorway: x 0, standing on the floor (y -8) at z 8.
-    world(start, stair(), [0, 7, -8])
+    // The walker at the stair's foot doorway: x 0, on the floor whose top is y -8, at z 8. With the
+    // piece's origin at its gibson's corner (DECK-0003 §1.12, 2026-11-28) the walker's point is half
+    // a gibson above it, at y -8, a gibson lower than it was.
+    world(start, stair(), [0, 8, -8])
     // The step-up and step-down are gravity's (store/walkStep.ts).
     useWalk.getState().setGravity(true)
     useWalk.getState().enter()
     useCyberspace.setState({ screenAxes: AXES })
-    for (let k = 1; k <= 16; k++) {
+    // Fifteen presses to the head: the landing's rim row at z -8 is gone, as a platform's far rim is.
+    for (let k = 1; k <= 15; k++) {
       useWalk.getState().press('away')
       // Every press is one gibson along, and the walk is one open segment still.
       expect(moved(start)[2]).toBe(-k)
       expect(useWalk.getState().queue).toHaveLength(0)
     }
-    // At the head of the flight, 16 up, standing on the top landing.
-    expect(moved(start)).toEqual([0, 16, -16])
+    // At the head of the flight, 16 up, on the top landing.
+    expect(moved(start)).toEqual([0, 16, -15])
     expect(useToast.getState().toast).toBeNull()
     const end = useWalk.getState().open!.end
     expect(useWalk.getState().open).toMatchObject({ axis: 'z', dir: -1, from: start })
@@ -123,19 +130,19 @@ describe('WALK up a stair', () => {
   })
 
   it('and down again: the same one segment, settling onto every tread', async () => {
-    // The walker at the head: standing on the top landing (y 8) at z -8.
-    world(start, stair(), [0, -9, 8])
+    // The walker at the head: on the top landing (y 8) at z -7.
+    world(start, stair(), [0, -8, 7])
     useWalk.getState().setGravity(true)
     useWalk.getState().enter()
     useCyberspace.setState({ screenAxes: AXES })
-    for (let k = 0; k < 16; k++) useWalk.getState().press('toward')
-    expect(moved(start)).toEqual([0, -16, 16])
+    for (let k = 0; k < 15; k++) useWalk.getState().press('toward')
+    expect(moved(start)).toEqual([0, -16, 15])
     expect(useWalk.getState().queue).toHaveLength(0)
     expect(useWalk.getState().open).toMatchObject({ axis: 'z', dir: 1, from: start })
   })
 
   it('gravity off, the stair is flown, not climbed: the first riser holds you at your height, and down from the head you fly on level', () => {
-    world(start, stair(), [0, 7, -8])
+    world(start, stair(), [0, 8, -8])
     useWalk.getState().enter()
     useCyberspace.setState({ screenAxes: AXES })
     for (let k = 0; k < 16; k++) useWalk.getState().press('away')
@@ -146,7 +153,7 @@ describe('WALK up a stair', () => {
     useWalk.getState().exit()
     useToast.setState({ toast: null })
     // At the head, on the top landing: off its edge the walk goes on at the same height, over the stair.
-    world(start, stair(), [0, -9, 8])
+    world(start, stair(), [0, -8, 7])
     useCyberspace.setState({ cursor: { ...start } })
     useWalk.getState().enter()
     useCyberspace.setState({ screenAxes: AXES })
@@ -160,7 +167,7 @@ describe('WALK up a stair', () => {
     useFluidWalk.setState({ on: false, paused: false })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     try {
-      world(start, stair(), [0, 7, -8])
+      world(start, stair(), [0, 8, -8])
       useWalk.getState().enter()
       useCyberspace.setState({ screenAxes: AXES })
       holdStart('key:KeyW', { fwd: 1, strafe: 0, vert: 0 })
@@ -178,7 +185,7 @@ describe('WALK up a stair', () => {
   })
 
   it('a press up turns, and closes the segment, as before', () => {
-    world(start, stair(), [0, 7, -8])
+    world(start, stair(), [0, 8, -8])
     useWalk.getState().enter()
     useCyberspace.setState({ screenAxes: AXES })
     for (let k = 0; k < 4; k++) useWalk.getState().press('away')

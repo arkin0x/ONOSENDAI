@@ -66,10 +66,14 @@ import { useShards, type WorldItem } from '../useShards'
 import { useToast } from '../useToast'
 import { clearWalls } from '../walkWalls'
 import { useCalibration } from '../../lib/calibration'
-import { withConstrain, type Constrain } from '../../lib/walkConstrain'
+import { withConstrain as constrainRaw, type Constrain } from '../../lib/walkConstrain'
+import { inWalkerFrame } from './walkerFrame'
 import { walkFacing } from '../../lib/walkEye'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
 import type { Position, ViewAxes } from '../../lib/space'
+
+/** Every test shard's faces where the walker's frame puts them (walkerFrame.ts): written on the walker's gibson centres, as before 2026-11-28. */
+const withConstrain = ((s: ShardModel, c: Constrain) => inWalkerFrame(constrainRaw(s, c))) as typeof constrainRaw
 
 /** Right +X, up +Y, toward the camera +Z: level, as WALK's keys are. */
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
@@ -96,7 +100,7 @@ function boxes(name: string, c: Constrain | null, list: Array<[V3, V3]>, extra: 
   }
   const model: ShardModel = { ...newShard(name), mode: 'solid', vertices, faces, ...extra }
   // null: no constrain field at all, which a walker reads as off (DECK-0003 §1.12).
-  return c === null ? model : withConstrain(model, c)
+  return c === null ? inWalkerFrame(model) : withConstrain(model, c)
 }
 
 /** The world holds exactly these shards, each with its origin at `start`. */

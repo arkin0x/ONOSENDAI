@@ -69,7 +69,8 @@ import { SYNC_SLOWDOWN_ON, syncSlowdownOn, walkSpeedFactor, walkWarnOpacity } fr
 import { DOUBLE_JUMP_HEIGHT, JUMP_HEIGHT } from '../walkGravity'
 import { walkFacing, walkFall, walkGlide } from '../../lib/walkEye'
 import { useCalibration } from '../../lib/calibration'
-import { withConstrain, type Constrain } from '../../lib/walkConstrain'
+import { withConstrain as constrainRaw, type Constrain } from '../../lib/walkConstrain'
+import { inWalkerFrame } from './walkerFrame'
 import { FLUID_ACCEL, FLUID_EASE_FROM, FLUID_HOLD_AT, FLUID_PAUSE_AT, FLUID_RESUME_AT, FLUID_SLOWEST, FLUID_MAX_SPEED, FLUID_NUDGE_STEPS, FLUID_WALL_REACH, len, onLine, syncSpeedFactor, syncWarnOpacity } from '../../lib/fluidWalk'
 import { eventsAhead } from '../walkAhead'
 import { useLayers } from '../useLayers'
@@ -80,6 +81,9 @@ import { holdEnd, holdStart, stickHold } from '../walkHold'
 import { quantize8, stickVector } from '../../lib/walkStick'
 import { estimateHopCost } from 'cyberspace-core'
 import { projectCantorMs } from '../../lib/calibration'
+
+/** Every test shard's faces where the walker's frame puts them (walkerFrame.ts): written on the walker's gibson centres, as before 2026-11-28. */
+const withConstrain = ((s: ShardModel, c: Constrain) => inWalkerFrame(constrainRaw(s, c))) as typeof constrainRaw
 
 /** Right +X, up +Y, toward the camera +Z: 'away' walks -Z. */
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }

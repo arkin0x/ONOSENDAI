@@ -136,8 +136,8 @@ describe('the world WALK reads', () => {
   })
 
   it('a walker inside the door slab still gets the door marked as holding them, on a copy', () => {
-    // Strictly inside the door's slab (doorWalls.test.ts): one gibson up.
-    const at = wallItemsAt(1, { x: AT.x, y: AT.y + 1n, z: AT.z })
+    // Strictly inside the door's slab (doorWalls.test.ts): one gibson up and one along z.
+    const at = wallItemsAt(1, { x: AT.x, y: AT.y + 1n, z: AT.z + 1n })
     const kept = wallItems(1)
     expect(at.find((w) => w.key === doorWallKey(DOOR))!.inside).toBe(true)
     expect(at).not.toBe(kept)

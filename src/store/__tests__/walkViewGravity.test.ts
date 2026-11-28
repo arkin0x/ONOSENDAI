@@ -61,9 +61,13 @@ import { clearWalls, wallsBuilt } from '../walkWalls'
 import { DOUBLE_JUMP_SPEED, JUMP_HANG_S, JUMP_SPEED, WALK_GRAVITY, launchSpeed } from '../walkGravity'
 import { walkFall, walkFallUp } from '../../lib/walkEye'
 import { useCalibration } from '../../lib/calibration'
-import { withConstrain } from '../../lib/walkConstrain'
+import { withConstrain as constrainRaw, type Constrain } from '../../lib/walkConstrain'
+import { inWalkerFrame } from './walkerFrame'
 import { canonicalQuaternion, levelScreenAxes, rotateView, viewAxes, type AxisDirection, type Position, type RotateDirection, type ViewAxes } from '../../lib/space'
 import { raised, sameDir, upOf, viewDown } from '../../lib/walkDown'
+
+/** Every test shard's faces where the walker's frame puts them (walkerFrame.ts): written on the walker's gibson centres, as before 2026-11-28. */
+const withConstrain = ((s: ShardModel, c: Constrain) => inWalkerFrame(constrainRaw(s, c))) as typeof constrainRaw
 
 /** Right +X, up +Y, toward the camera +Z: the level keys of the default view. */
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
@@ -139,7 +143,8 @@ function world(start: Position, ...shards: ShardModel[]): WorldItem[] {
 function carrying(piece: ShardModel): ShardModel {
   const me = useCyberspace.getState().identity.pubkey
   const address = `33331:${me}:piece`
-  return withConstrain({ ...newShard('Carrier'), mode: 'solid', vertices: [], faces: [], author: me, refs: [['a', address]], parts: [{ ref: 0, at: [0, 0, 0], turn: [0, 0, 0], step: 0 }], objects: { [address]: toPayload(piece) } } as ShardModel, 'off')
+  // The piece is in the walker's frame already, and the carrier has no faces of its own: it is not moved again.
+  return constrainRaw({ ...newShard('Carrier'), mode: 'solid', vertices: [], faces: [], author: me, refs: [['a', address]], parts: [{ ref: 0, at: [0, 0, 0], turn: [0, 0, 0], step: 0 }], objects: { [address]: toPayload(piece) } } as ShardModel, 'off')
 }
 
 /** A box of its own corners, `lo` to `hi`, across `g`: from `a` to `b` gibsons along `g`, `half` wide on the other two axes. */

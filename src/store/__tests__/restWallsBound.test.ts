@@ -35,8 +35,12 @@ import { newShard, type ShardModel } from 'sno-core/shards'
 import { useCyberspace } from '../useCyberspace'
 import { useShards, type WorldItem } from '../useShards'
 import { clearWalls, restBounds, restDrop, restWallsKept } from '../walkWalls'
-import { withConstrain } from '../../lib/walkConstrain'
+import { withConstrain as constrainRaw, type Constrain } from '../../lib/walkConstrain'
+import { inWalkerFrame } from './walkerFrame'
 import type { Position } from '../../lib/space'
+
+/** Every test shard's faces where the walker's frame puts them (walkerFrame.ts): written on the walker's gibson centres, as before 2026-11-28. */
+const withConstrain = ((s: ShardModel, c: Constrain) => inWalkerFrame(constrainRaw(s, c))) as typeof constrainRaw
 
 const worldItemsOriginal = useShards.getState().worldItems
 const boundsOriginal = { ...restBounds }

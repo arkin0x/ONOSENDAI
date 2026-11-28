@@ -45,7 +45,9 @@ import { clearWalls, wallsBuilt } from '../walkWalls'
 import { fallState, tickFall } from '../useWalk'
 import { useCalibration } from '../../lib/calibration'
 import { withConstrain } from '../../lib/walkConstrain'
+import { inWalkerFrame } from './walkerFrame'
 import type { Position, ViewAxes } from '../../lib/space'
+
 
 /** Right +X, up +Y, toward the camera +Z: 'away' walks -Z, the way the grand stair climbs. */
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
@@ -73,8 +75,9 @@ function carrying(piece: ShardModel): ShardModel {
   return withConstrain({ ...newShard('Carrier'), mode: 'solid', vertices: [], faces: [], author: me, refs: [['a', address]], parts: [{ ref: 0, at: [0, 0, 0], turn: [0, 0, 0], step: 0 }], objects: { [address]: toPayload(piece) } }, 'off')
 }
 
+/** The one shard in the world, its faces where the walker's frame puts them (walkerFrame.ts); what it carries moves with it. */
 function world(at: Position, shard: ShardModel): void {
-  const items: WorldItem[] = [{ key: `w-${shard.id}`, type: 'shard', at, plane: useCyberspace.getState().plane as WorldItem['plane'], height: 84, mine: true, shard }]
+  const items: WorldItem[] = [{ key: `w-${shard.id}`, type: 'shard', at, plane: useCyberspace.getState().plane as WorldItem['plane'], height: 84, mine: true, shard: inWalkerFrame(shard) }]
   useShards.setState({ worldItems: () => items })
 }
 

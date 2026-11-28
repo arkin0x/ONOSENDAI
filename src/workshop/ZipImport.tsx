@@ -17,7 +17,7 @@ import { Explanation } from '../hud/Explanation'
 import { ShardThumb } from '../hud/ShardThumb'
 import { useEscape } from '../hooks/useEscape'
 import { useCyberspace } from '../store/useCyberspace'
-import { mineIds, plannedBlocks, useShardImport, type ImportRow } from '../store/useShardImport'
+import { PUBLISH_MAX_RUN, mineIds, plannedBlocks, useShardImport, type ImportRow } from '../store/useShardImport'
 import { dupAction, type Dup, type DupMode } from '../lib/shardZip'
 import { ModalClose } from '../hud/ui/ModalClose'
 
@@ -166,8 +166,9 @@ export function ZipImport(): JSX.Element | null {
           it were alone in a zip named import.zip: its address is import/ and its name. A 3D file is fitted to a new shard&apos;s grid, as IMPORT fits one. If one of your
           shards has the name, or the address is already yours (here, or on your relays): SKIP leaves it out, COPY adds a copy, UPDATE replaces a piece
           imported before at the same address, so everything placing it draws the new one. A shard that only shares a
-          name is never replaced. With PUBLISH on, each shard is signed and sent as PUBLISH
-          sends one, one after another; a failed one can be tried again, and is sent to the same address, never twice.
+          name is never replaced. Kits in their own top folders, several in one zip, keep the addresses each
+          kit&apos;s own zip gives them. With PUBLISH on, each shard is signed and sent as PUBLISH
+          sends one, one after another, {PUBLISH_MAX_RUN} at most before it pauses for you to go on; a failed one can be tried again, and is sent to the same address, never twice.
         </Explanation>
         <div className={`modal__row ${primary ? '' : 'zipimport__one'}`}>
           {primary

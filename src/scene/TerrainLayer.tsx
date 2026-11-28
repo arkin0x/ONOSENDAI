@@ -75,6 +75,7 @@ import { usePrizePick } from '../store/usePrizePick'
 import { useAirPlace } from '../store/useAirPlace'
 import { airPlacing } from '../store/airSwitch'
 import { SurveyGlow } from './SurveyGlow'
+import { PlotOutline } from './PlotOutline'
 import { airCellInto, type Cell } from '../lib/terrain/airPlace'
 import { isQuarry, placeable } from '../lib/terrain/terrainDb'
 import { ITEM_ORANGE } from '../lib/blueprint/itemMark'
@@ -712,6 +713,8 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       </lineSegments>
       {/* The chunk a SURVEY hold will fill, lit while it is held, flashing as it completes. */}
       <SurveyGlow />
+      {/* Every developed plot near you keeps a blue outline (DECK-0009 §3.10a). */}
+      <PlotOutline />
     </group>
   )
 }

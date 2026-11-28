@@ -1,7 +1,7 @@
 /**
  * terrainOpenGround.test.ts - open ground (DECK-0009 §3.10a, cyberspace PR
- * #130), the read release: ONOSENDAI reads `ground: 0` as a developed plane
- * and never writes one. Against the DECK's own `develop` vectors
+ * #130): ONOSENDAI reads `ground: 0` as a developed plane (release 1, #985)
+ * and writes one through DEVELOP (release 2). Against the DECK's own `develop` vectors
  * (fixtures/deck0009-blocks-vectors.json, #130's decks/blocks-vectors.json
  * byte for byte, which appends `develop` to master's sections):
  *
@@ -21,10 +21,14 @@
  * - the six tie-breaks between a survey and a develop;
  * - the eleven writer checks (mayDevelop, firstClaimGround);
  * - layers written before open ground still read exactly as before;
- * - the writer never writes ground 0: encodePlane, nextPlaintext and
- *   startFrom refuse it, a developed twin is carried unchanged, an emptied
- *   version carries a developed plane as it is, and at signing a develop
- *   must be a plane of a layer it was built from, byte for byte.
+ * - the write release (DEVELOP): a develop with nothing built is the
+ *   DECK's develop-only plane byte for byte; open ground is written as a
+ *   diff over an empty base; a claim never changes (nextPlaintext never
+ *   surveys a develop or develops a survey); a develop an earlier build
+ *   rewrote goes out again, its cells explicit; a developed twin is carried
+ *   unchanged; an emptied develop stays a develop; a new key names the
+ *   author's develop; and the signing guard lets a NEW develop out only
+ *   with the develop action's grant, never over another claim.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -130,9 +134,9 @@ describe('a layer that only develops (§5.4, §3.10a)', () => {
     expect(d).toMatchObject({ survey: true, ground: 0, surveyed: 1_800_000_000 })
     expect(d.changed).toEqual([])
     expect(d.values.every((x) => x === 0)).toBe(true)
-    // Its writer may not rebuild it in this release (read before write).
-    expect(planeWritable(pl)).toBe(false)
-    expect(plaintextWritable(p)).toBe(false)
+    // The write release writes it: building on a plot is a new version of its develop.
+    expect(planeWritable(pl)).toBe(true)
+    expect(plaintextWritable(p)).toBe(true)
   })
 })
 
@@ -244,22 +248,57 @@ describe('writer checks (§3.10a rules 1 and 2): mayDevelop and firstClaimGround
   }
 })
 
-describe('this release never writes ground 0 (read before write, §3.10a)', () => {
+describe('the write release (§3.10a): a develop is written, and a claim never changes', () => {
   const b = chunkOf(D.outside_the_home.chunk, 0)
   const g3 = () => groundAt(b, 3)
+  const empty = () => new Uint8Array(CELLS)
   const developed = (plane: 0 | 1): PlaneObject => ({ plane, survey: true, surveyed: 200, ground: 0, form: 'diff', pal: [null, 42], cells: [0, -7, 1, 0, -32758] })
 
-  it('encodePlane refuses open ground and any ground it does not make', () => {
-    expect(() => encodePlane(0, true, g3(), g3(), { revision: 0 as unknown as GroundRevision, surveyed: 1 })).toThrow(/revisions 2 and 3 only/)
-    expect(() => encodePlane(0, false, g3(), g3(), { revision: 0 as unknown as GroundRevision, surveyed: 1 })).toThrow(/revisions 2 and 3 only/)
-    expect(() => encodePlane(0, true, g3(), g3(), { revision: 7 as unknown as GroundRevision, surveyed: 1 })).toThrow()
+  it('a develop with nothing built is the DECK\'s develop-only plane, byte for byte', () => {
+    const pl = encodePlane(0, true, empty(), g3(), { revision: OPEN_GROUND, surveyed: 1_800_000_000 })
+    expect(plaintextJson({ planes: [pl], cobuilders: [] })).toBe(D.develop_only_plaintext.replace(/}$/, ',"cobuilders":[]}'))
   })
 
-  it('a developed plane, or one at a ground set aside, is never rewritten: nextPlaintext throws, the writer holds', () => {
+  it('encodePlane writes open ground as a diff over an empty base (the ground passed is never read), and refuses a ground it does not make', () => {
+    const values = empty(); values[9] = 42; values[10] = 77
+    const pl = encodePlane(0, true, values, g3(), { revision: OPEN_GROUND, surveyed: 500 }, new Set([11]))
+    expect(pl).toMatchObject({ plane: 0, survey: true, ground: 0, surveyed: 500, form: 'diff' })
+    const d = decodePlane(pl, null, 600)
+    if (!d || d === 'aside') throw new Error('plane')
+    expect(d.changed).toEqual([9, 10, 11])
+    expect([d.values[9], d.values[10], d.values[11], d.values[12]]).toEqual([42, 77, 0, 0])
+    // Even a develop that fills the whole chunk stays a diff (the DECK's form, which an older reader sets aside unread).
+    expect(encodePlane(0, true, new Uint8Array(CELLS).fill(5), g3(), { revision: OPEN_GROUND, surveyed: 1 }).form).toBe('diff')
+    expect(() => encodePlane(0, true, g3(), g3(), { revision: 7 as unknown as GroundRevision, surveyed: 1 })).toThrow()
+    expect(() => encodePlane(0, true, g3(), g3(), { revision: 1 as unknown as GroundRevision, surveyed: 1 })).toThrow()
+  })
+
+  it('a claim never changes: nextPlaintext never surveys a developed plane nor develops a surveyed one; a ground set aside is never rewritten', () => {
     const prev: LayerPlaintext = { planes: [developed(0)], cobuilders: [] }
-    expect(() => nextPlaintext(prev, 0, g3(), g3(), { revision: 3, surveyed: 500 })).toThrow(/never rewritten/)
+    expect(() => nextPlaintext(prev, 0, g3(), g3(), { revision: 3, surveyed: 200 })).toThrow(/never changes/)
+    const surveyed: LayerPlaintext = { planes: [encodePlane(0, true, g3(), g3(), { revision: 3, surveyed: 100 })], cobuilders: [] }
+    expect(() => nextPlaintext(surveyed, 0, empty(), empty(), { revision: OPEN_GROUND, surveyed: 100 })).toThrow(/never changes/)
     const unknown: LayerPlaintext = { planes: [{ ...developed(0), ground: 7 }], cobuilders: [] }
     expect(() => nextPlaintext(unknown, 0, g3(), g3(), { revision: 3, surveyed: 500 })).toThrow(/never rewritten/)
+    // Building on your plot: a new version of the develop, its date carried.
+    const values = empty(); values[8] = 42; values[20] = 9
+    const next = nextPlaintext(prev, 0, values, empty(), { revision: OPEN_GROUND, surveyed: 200 }, [], new Set(), 900)!
+    expect(next.planes[0]).toMatchObject({ plane: 0, survey: true, ground: 0, surveyed: 200, form: 'diff' })
+    expect(() => assertOpenGroundCarried(next, [prev])).not.toThrow()
+  })
+
+  it('restore: a develop goes out again over the survey an earlier build wrote at its date, those cells explicit', () => {
+    const rewritten: LayerPlaintext = { planes: [encodePlane(0, true, g3(), g3(), { revision: 3, surveyed: 200 }, new Set([3]))], cobuilders: [] }
+    const values = empty()
+    const next = nextPlaintext(rewritten, 0, values, empty(), { revision: OPEN_GROUND, surveyed: 200 }, [], new Set([3]), 900, true)!
+    expect(next.planes[0]).toMatchObject({ ground: 0, surveyed: 200, form: 'diff' })
+    const d = decodePlane(next.planes[0], null, 901)
+    if (!d || d === 'aside') throw new Error('plane')
+    expect(d.changed).toEqual([3])
+    // Signed with the develop's grant, over a survey of the same date; never over a survey of another date.
+    expect(() => assertOpenGroundCarried(next, [rewritten], [{ plane: 0, surveyed: 200 }])).not.toThrow()
+    const other: LayerPlaintext = { planes: [encodePlane(0, true, g3(), g3(), { revision: 3, surveyed: 150 })], cobuilders: [] }
+    expect(() => assertOpenGroundCarried(next, [other], [{ plane: 0, surveyed: 200 }])).toThrow(/never over another claim/)
   })
 
   it('writing the other plane keeps the developed twin exactly as written, ground 0 included', () => {
@@ -275,26 +314,32 @@ describe('this release never writes ground 0 (read before write, §3.10a)', () =
     expect(back.planes[1].ground).toBe(0)
   })
 
-  it('an emptied version carries a developed plane as it is (never an emptied develop of its own)', () => {
+  it('an emptied version keeps a develop a develop, its date kept and its cells gone; a ground set aside is carried as it is', () => {
     const p: LayerPlaintext = { planes: [developed(0), encodePlane(1, true, g3(), g3(), { revision: 3, surveyed: 100 })], cobuilders: [] }
     const e = emptiedPlaintext(p, [], 1000)
-    expect(e.planes[0]).toEqual(developed(0))
+    expect(e.planes[0]).toEqual({ plane: 0, survey: true, surveyed: 200, ground: 0, form: 'diff', pal: [null], cells: [0, -32767] })
     expect(e.planes[1]).toMatchObject({ plane: 1, survey: true, ground: 3, pal: [null], cells: [0, -32767] })
+    expect(() => assertOpenGroundCarried(e, [p])).not.toThrow()
+    const aside = { ...developed(0), ground: 7 }
+    expect(emptiedPlaintext({ planes: [aside], cobuilders: [] }, [], 1000).planes[0]).toEqual(aside)
   })
 
-  it('a new key never names open ground: startAt names the author\'s own earliest claim, and startFrom refuses a develop', () => {
-    const dev = { changes: { survey: true, cells: new Map<number, number>(), revision: OPEN_GROUND as 0, surveyed: 200 }, builder: 'a'.repeat(64), id: 'b'.repeat(64) }
+  it('a new key names the author\'s own earliest claim, a develop included: startFrom writes it over open ground', () => {
+    const dev = { changes: { survey: true, cells: new Map<number, number>([[8, 42]]), revision: OPEN_GROUND as 0, surveyed: 200 }, builder: 'a'.repeat(64), id: 'b'.repeat(64) }
     const sur = { changes: { survey: true, cells: new Map<number, number>(), revision: 3 as const, surveyed: 300 }, builder: 'c'.repeat(64), id: 'd'.repeat(64) }
     expect(startAt([sur, dev])).toEqual({ revision: 0, surveyed: 200 })
     const fromDev = new Map([[0 as const, dev.changes]])
-    expect(() => startFrom([{ changes: fromDev, createdAt: 1000, builder: dev.builder, id: dev.id }], new Map(), (_p, r) => groundAt(b, r), [])).toThrow(/never written/)
-    // changesOf reads a developed plane over an empty base, so a writer sees it (plaintextWritable) and holds before startFrom.
-    const ch = changesOf({ planes: [developed(0)], cobuilders: [] }, () => null, 1000).get(0)!
-    expect(ch.revision).toBe(0)
-    expect([...ch.cells]).toEqual([[8, 42]])
+    const mine = new Map([[0 as const, { survey: true, cells: new Map<number, number>([[30, 7]]), revision: 3 as const, surveyed: 300 }]])
+    const plain = startFrom([{ changes: fromDev, createdAt: 1000, builder: dev.builder, id: dev.id }], mine, (_p, r) => groundAt(b, r), [])
+    expect(plain.planes[0]).toMatchObject({ plane: 0, survey: true, ground: 0, surveyed: 200, form: 'diff' })
+    const ch = changesOf(plain, () => null, 1001).get(0)!
+    expect([...ch.cells].sort((x, y) => x[0] - y[0])).toEqual([[8, 42], [30, 7]])
+    // Signed: it names a develop one of the layers it was built from makes.
+    expect(() => assertOpenGroundCarried(plain, [{ planes: [developed(0)], cobuilders: [] }])).not.toThrow()
+    expect(plaintextWritable({ planes: [developed(0)], cobuilders: [] })).toBe(true)
   })
 
-  it('the signing-time guard: a developed plane goes out only as a plane of a layer it was built from, byte for byte', () => {
+  it('the signing guard: a new develop goes out only with the develop action\'s grant; a develop is never surveyed', () => {
     const twin = developed(1)
     const survey = encodePlane(0, true, g3(), g3(), { revision: 3, surveyed: 100 })
     const prev: LayerPlaintext = { planes: [survey, twin], cobuilders: [] }
@@ -303,11 +348,20 @@ describe('this release never writes ground 0 (read before write, §3.10a)', () =
     expect(() => assertOpenGroundCarried({ planes: [twin], cobuilders: [] }, [null, { planes: [twin], cobuilders: [] }])).not.toThrow()
     // No develop at all: nothing to check.
     expect(() => assertOpenGroundCarried({ planes: [survey], cobuilders: [] }, [])).not.toThrow()
-    // A develop made here, one changed by a cell, one moved to the other plane, one redated: never signed.
-    expect(() => assertOpenGroundCarried({ planes: [developed(0)], cobuilders: [] }, [prev])).toThrow(/only carried/)
-    expect(() => assertOpenGroundCarried({ planes: [survey, { ...twin, pal: [null, 8] }], cobuilders: [] }, [prev])).toThrow(/only carried/)
-    expect(() => assertOpenGroundCarried({ planes: [survey, { ...twin, surveyed: 199 }], cobuilders: [] }, [prev])).toThrow(/only carried/)
-    expect(() => assertOpenGroundCarried({ planes: [twin], cobuilders: [] }, [null])).toThrow(/only carried/)
+    // A new version of a develop (same plane, same date), built on: signed.
+    expect(() => assertOpenGroundCarried({ planes: [survey, { ...twin, pal: [null, 8] }], cobuilders: [] }, [prev])).not.toThrow()
+    // A new develop with no grant, one redated, one moved to the other plane, one over a survey: never signed.
+    expect(() => assertOpenGroundCarried({ planes: [twin], cobuilders: [] }, [null])).toThrow(/develop action/)
+    expect(() => assertOpenGroundCarried({ planes: [survey, { ...twin, surveyed: 199 }], cobuilders: [] }, [prev])).toThrow(/develop action/)
+    expect(() => assertOpenGroundCarried({ planes: [developed(0), twin], cobuilders: [] }, [prev])).toThrow(/develop action/)
+    // With the develop action's grant (its plane and date): a first develop is signed; a grant for another date or plane is not.
+    expect(() => assertOpenGroundCarried({ planes: [developed(0)], cobuilders: [] }, [null], [{ plane: 0, surveyed: 200 }])).not.toThrow()
+    expect(() => assertOpenGroundCarried({ planes: [developed(0)], cobuilders: [] }, [null], [{ plane: 0, surveyed: 201 }])).toThrow(/develop action/)
+    expect(() => assertOpenGroundCarried({ planes: [developed(0)], cobuilders: [] }, [null], [{ plane: 1, surveyed: 200 }])).toThrow(/develop action/)
+    // A grant never develops over a claim of another date: the survey at 100 stays.
+    expect(() => assertOpenGroundCarried({ planes: [developed(0)], cobuilders: [] }, [prev], [{ plane: 0, surveyed: 200 }])).toThrow(/never over another claim/)
+    // A developed plane is never surveyed again: a survey where the previous version developed is not signed.
+    expect(() => assertOpenGroundCarried({ planes: [encodePlane(1, true, g3(), g3(), { revision: 3, surveyed: 200 })], cobuilders: [] }, [prev])).toThrow(/never surveyed/)
   })
 
   it('firstClaim names the survey or develop that decides the base', () => {
@@ -316,7 +370,7 @@ describe('this release never writes ground 0 (read before write, §3.10a)', () =
     expect(firstClaim([])).toBeNull()
   })
 
-  it('no app code names ground 0 for a write: no develop choice, no `ground: 0` or `revision: 0` written, no OPEN_GROUND handed to a writer', () => {
+  it('only the develop paths name ground 0 for a write: the develop action, a first claim on a plot, and the device\'s develop record', () => {
     const root = join(__dirname, '..', '..')
     const files: string[] = []
     const walk = (dir: string): void => {
@@ -329,16 +383,19 @@ describe('this release never writes ground 0 (read before write, §3.10a)', () =
     }
     walk(root)
     expect(files.length).toBeGreaterThan(100)
-    const hits: string[] = []
+    const hits = new Set<string>()
     for (const f of files) {
       const text = readFileSync(f, 'utf8')
       const lines = text.split('\n')
-      lines.forEach((line, i) => {
+      lines.forEach((line) => {
         if (/^\s*(\*|\/\/)/.test(line)) return
-        if (/choice:\s*'develop'/.test(line) || /\bground:\s*(0|OPEN_GROUND)\b/.test(line) || /\brevision:\s*(0|OPEN_GROUND)\b/.test(line)) hits.push(`${f}:${i + 1}: ${line.trim()}`)
-        if (/(encodePlane|nextPlaintext|startFrom|writeSurveyed|encodeLayer)\([^)]*OPEN_GROUND/.test(line)) hits.push(`${f}:${i + 1}: ${line.trim()}`)
+        if (/choice:\s*'develop'/.test(line) || /\bground:\s*(0|OPEN_GROUND)\b/.test(line) || /\brevision:\s*(0|OPEN_GROUND)\b/.test(line)
+          || /(encodePlane|nextPlaintext|startFrom|writeSurveyed|encodeLayer)\([^)]*OPEN_GROUND/.test(line)
+          || /claimChunk\([^)]*'develop'/.test(line)) hits.add(f.slice(root.length + 1))
       })
     }
-    expect(hits).toEqual([])
+    // store/useTerrain.ts: the develop action and a first claim on a plot (§3.10a rule 2); lib/terrain/terrainDb.ts: develops read back
+    // from where they are kept on the device.
+    expect([...hits].sort()).toEqual(['lib/terrain/terrainDb.ts', 'store/useTerrain.ts'])
   })
 })

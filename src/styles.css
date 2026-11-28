@@ -17442,3 +17442,36 @@ div.bpt-tile__hit { cursor: default; }
 /* CARD in SURVEY's slot: the field card's amber, so it reads as another thing than the mint SURVEY hold. */
 .terrain-act--survey.is-card { --terrain-line: var(--sv-btn, #ffb547); color: var(--sv-btn, #ffb547); }
 .terrain-act--survey.is-card:active::before { background: rgba(255, 181, 71, 0.22); }
+
+/* ===== DEVELOP (DECK-0009 §3.10a; owner, 2026-11-28) ===== */
+/* While SURVEY is held on a chunk nobody claimed, SMASH fades away quickly and DEVELOP slides up out of SURVEY into its
+   place: the finger slides up onto it, and the hold becomes DEVELOP's 10 seconds. A plot's blue (holdProgress.ts
+   DEVELOP_BLUE). SMASH's slot keeps its place, so nothing else moves. */
+.terrain-tools__slot--smash { position: relative; }
+.terrain-tools__slot--smash > .terrain-act--smash { transition: opacity 150ms ease-out; }
+.terrain-tools__slot--smash.is-developing > .terrain-act--smash { opacity: 0; pointer-events: none; }
+.terrain-act--develop {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  --terrain-line: rgba(77, 163, 255, 0.75);
+  color: #b9dcff;
+  animation: terrain-develop-rise 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.terrain-act--develop.is-active { --terrain-line: #4da3ff; color: #fff; }
+.terrain-act--develop.is-active::before, .terrain-act--develop:active::before { background: rgba(77, 163, 255, 0.28); }
+.terrain-act--develop .terrain-act__bar { background: rgba(77, 163, 255, 0.2); }
+.terrain-act--develop .terrain-act__bar::after { background: #4da3ff; }
+.terrain-act--develop.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 10s) linear forwards; }
+@keyframes terrain-develop-rise {
+  from { transform: translateY(42px) scale(0.92); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .terrain-act--develop { animation: none; }
+  .terrain-tools__slot--smash > .terrain-act--smash { transition: none; }
+}
+/* A key only a keyboard uses (DEVELOP's Shift): shown on a desktop, never on a touch screen. */
+@media (hover: none), (pointer: coarse) {
+  .terrainview .terrain-key--desktop { display: none; }
+}

@@ -275,7 +275,7 @@ describe('the write revision (§3.10: read a release before writing)', () => {
   })
 
   it('a stored row without a revision is revision 2', () => {
-    expect([undefined, null, 1, 2, 3, 4, '3'].map(storedRevision)).toEqual([2, 2, 2, 2, 3, 2, 2])
+    expect([undefined, null, 1, 2, 3, 4, '3', 0].map(storedRevision)).toEqual([2, 2, null, 2, 3, null, null, null])
   })
 })
 

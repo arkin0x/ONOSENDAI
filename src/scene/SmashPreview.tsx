@@ -12,7 +12,7 @@
  * The glow shows only while a SMASH hold is under way, with either hand (at
  * the hold's own block); it fades in quickly and is gone on release, cancel or
  * the swing. While aiming at a block in reach with the Compiler in hand only
- * the label (COMPILES / BREAKS N) shows, and the faces are not built. The
+ * the label (COMPILES: <name>, UNKNOWN RESULT, BREAKS N) shows, and the faces are not built. The
  * set is worked out again only when the aimed cell, the hand or the blocks
  * change, once the aim has rested a moment (PreviewTracker); a frame only
  * moves the pulse, which quickens with the hold's charge, and stays still
@@ -31,7 +31,9 @@ import { modalUp } from '../hooks/useEscape'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useSmashHold } from '../terrain/smashHold'
 import { RESOLVE_AFTER_MS, SWING_MS } from '../lib/blueprint/smash'
-import { PreviewTracker, advancePhase, previewCause, previewColor, pulseOpacity, outerFaces, showPreview, smashPreview, type Preview, type PreviewAim } from '../lib/blueprint/smashPreview'
+import { PreviewTracker, advancePhase, previewColorOf, pulseOpacity, outerFaces, showPreview, smashPreview, type Preview, type PreviewAim } from '../lib/blueprint/smashPreview'
+import type { KnownBuild } from '../lib/blueprint/knownBuilds'
+import { knownNow } from '../store/knownBuildsNow'
 import { naturalOf } from '../lib/blueprint/nearMiss'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { terrainCursor } from './TerrainLayer'
@@ -76,7 +78,7 @@ export function previewAim(out: PreviewAim, now: number, s: TerrainSession | nul
     if (bare || !hit || !reachable(s, hit.cell, inReach)) return null
     cell = hit.cell
   }
-  out.field = s; out.x = cell[0]; out.y = cell[1]; out.z = cell[2]; out.bare = bare; out.version = s.version
+  out.field = s; out.x = cell[0]; out.y = cell[1]; out.z = cell[2]; out.bare = bare; out.version = s.version; out.known = knownNow()
   return out
 }
 
@@ -102,7 +104,7 @@ export function SmashPreview(): JSX.Element {
   const aim = useRef<PreviewAim>({ field: {}, x: 0, y: 0, z: 0, bare: false, version: 0 })
   const tracker = useMemo(() => new PreviewTracker((a) => {
     const s = a.field as TerrainSession
-    return smashPreview((x, y, z) => s.world.blockCs(x, y, z), [a.x, a.y, a.z], a.bare, naturalOf(s.world))
+    return smashPreview((x, y, z) => s.world.blockCs(x, y, z), [a.x, a.y, a.z], a.bare, naturalOf(s.world), (a.known as KnownBuild[] | undefined) ?? knownNow())
   }), [])
   useEffect(() => () => {
     geometry.current?.dispose()
@@ -128,7 +130,7 @@ export function SmashPreview(): JSX.Element {
       g.computeBoundingSphere()
       geometry.current = g
       m.geometry = g
-      material.color.set(previewColor(shown.state, previewCause(shown)))
+      material.color.set(previewColorOf(shown))
     }
     phase.current = advancePhase(phase.current, Math.min(delta, 0.1) * 1000, holdCharge(now))
     if (fade.current < 0) fade.current = now

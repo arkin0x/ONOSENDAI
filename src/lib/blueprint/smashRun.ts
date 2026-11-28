@@ -13,10 +13,13 @@
  * grey dust and one line.
  */
 
+import { useSmashPreview } from './smashPreview'
+import { knownNow } from '../../store/knownBuildsNow'
+import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { useTerrain, terrainSession, cellInReach, compilerInHand, fieldLoaded, OUT_OF_REACH } from '../../store/useTerrain'
 import { useSmashFx } from '../../store/useSmashFx'
-import { useBlueprints } from '../../store/useBlueprints'
+import { setVerifyBusy, useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
 import { useMutes } from '../../store/useMutes'
@@ -63,7 +66,7 @@ export function holdSmash(): void {
       setTimeout(() => { void strike(target, b, { field, me }) }, SWING_MS)
     }
     // A recipe built wrong, or a smash that will not compile and would destroy placed rare materials, asks first (smashConfirm.ts).
-    const ask = terrainSession === field && smashAskingFor(me) ? smashAsk((x, y, z) => field.world.blockCs(x, y, z), target, b, naturalOf(field.world)) : null
+    const ask = terrainSession === field && smashAskingFor(me) ? smashAsk((x, y, z) => field.world.blockCs(x, y, z), target, b, naturalOf(field.world), knownNow()) : null
     if (!ask) { go(); return true }
     askBeforeSmash(ask, () => { startSwing(); go() })
     return false
@@ -125,12 +128,14 @@ export async function strike(target: readonly [number, number, number], bare: bo
   const read = (x: number, y: number, z: number): number => s.world.blockCs(x, y, z)
   // Who struck, as the impact lands.
   const owner0 = useCyberspace.getState().identity.pubkey
-  const g = smashGroup(read, target, bare)
+  const natural = naturalOf(s.world)
+  const g = smashGroup(read, target, bare, natural)
   if (!g.smash.length) { useTerrain.getState().say('Nothing to smash.'); return }
   // A game recipe built wrong, read before its blocks go, so the line after says why when nothing came of it (nearMiss.ts).
-  const miss = nearMiss(read, target, naturalOf(s.world))
+  // A known build is never also a game recipe built wrong (smashPreview.ts).
+  const miss = knownName(g.arrangement, knownNow()) ? null : nearMiss(read, target, natural)
   // Bare-handed, an isolated build too long for the bare reach: said after (nearMiss.ts tooBigBare).
-  const tooBig = !miss && !compiles(g.arrangement) && tooBigBare(read, target, bare, g)
+  const tooBig = !miss && !compiles(g.arrangement) && !g.naturalOnly && tooBigBare(read, target, bare, g)
   // What goes is the smash set (a construction whole, else the reach's box round the hit), spent whether or not it
   // compiles (DECK-0010 §4.3); what compiles is the gather's arrangement.
   const refused = useTerrain.getState().clear(g.smash)
@@ -250,6 +255,12 @@ export function takeToy(rowKey: string): boolean {
   return true
 }
 
+// Background checks of held cards (store/useBlueprints.ts scheduleVerify) wait while a smash is aimed, held or swung, so
+// a smash's own key never waits behind one in the worker (review of #984).
+setVerifyBusy(() => {
+  const h = useSmashHold.getState()
+  return h.since !== null || (h.swingAt !== null && performance.now() - h.swingAt < SWING_MS + RESOLVE_AFTER_MS + 2000) || useSmashPreview.getState().state !== null
+})
 // A hold is for the hand it started with: choosing another slot lets go (a Compiler hold never finishes bare, or the other way round).
 // A confirm waiting for its answer goes the same way, with nothing spent.
 useTerrain.subscribe((t, prev) => { if (t.inventory.slot !== prev.inventory.slot || t.active !== prev.active) { cancelSmashHold(); dropSmashAsk() } })

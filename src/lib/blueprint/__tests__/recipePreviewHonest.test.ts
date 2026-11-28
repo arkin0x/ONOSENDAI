@@ -52,13 +52,13 @@ function fromEvery(read: (x: number, y: number, z: number) => number, cells: Rea
 }
 
 describe("the owner's Quarry Charge (06:43:57Z), natural Umberslate at the bottom", () => {
-  it('QUARRY CHARGE from every block, in either hand, and no question before the smash', () => {
+  it('COMPILES: The Quarry Charge from every block, in either hand, and no question before the smash', () => {
     const { w, read } = world(PLACED, NATURAL)
     const natural = naturalOf(w)
     expect(natural!(12, 14, 8)).toBe(true)
     for (const bare of [true, false]) {
       const seen = fromEvery(read, [...PLACED, ...NATURAL], bare, natural)
-      expect([...seen]).toEqual(['QUARRY CHARGE | compiles true | recipe quarry | -'])
+      expect([...seen]).toEqual(['COMPILES: The Quarry Charge | compiles true | recipe quarry | -'])
       for (const [x, y, z] of [...PLACED, ...NATURAL]) expect(smashAsk(read, [x, y, z], bare, natural)).toBeNull()
     }
   })
@@ -100,13 +100,13 @@ describe("the owner's Quarry Charge (06:43:57Z), natural Umberslate at the botto
 })
 
 describe('labels', () => {
-  it('a correct Quarry Charge says QUARRY CHARGE, the T says COMPILER, any other isolated build COMPILES, ground BREAKS', () => {
+  it('a correct Quarry Charge says COMPILES: The Quarry Charge, the T COMPILES: The Compiler, any other placed build UNKNOWN RESULT, ground BREAKS', () => {
     const q = blocks(QUARRY_CHARGE_RECIPE, [5, 5, 5])
-    expect([...fromEvery(world(q).read, q, true)][0]).toMatch(/^QUARRY CHARGE /)
+    expect([...fromEvery(world(q).read, q, true)][0]).toMatch(/^COMPILES: The Quarry Charge /)
     const t = blocks(COMPILER_RECIPE, [5, 5, 5])
-    expect([...fromEvery(world(t).read, t, false)][0]).toMatch(/^COMPILER /)
+    expect([...fromEvery(world(t).read, t, false)][0]).toMatch(/^COMPILES: The Compiler /)
     const other: B[] = [[5, 5, 5, GRIDSTONE], [6, 5, 5, GRIDSTONE]]
-    expect([...fromEvery(world(other).read, other, true)][0]).toMatch(/^COMPILES /)
+    expect([...fromEvery(world(other).read, other, true)][0]).toMatch(/^UNKNOWN RESULT /)
     const floor: B[] = []
     for (let x = 0; x < 20; x++) for (let z = 0; z < 20; z++) floor.push([x, 2, z, GRIDSTONE])
     const { read } = world(floor)
@@ -129,7 +129,7 @@ describe('review of #982', () => {
     const t = blocks(COMPILER_RECIPE, [5, 5, 5]).filter((b) => !(b[3] === RUSTBAND && b[0] === 5)).map((b) => (b[3] === FERROVEIN && b[1] === 5 ? [b[0], b[1], b[2], GRIDSTONE] as B : b))
     const a = world(t)
     for (const [x, y, z] of t) expect(nearMiss(a.read, [x, y, z])).toBeNull()
-    expect([...fromEvery(a.read, t, true)][0]).toMatch(/^COMPILES /)
+    expect([...fromEvery(a.read, t, true)][0]).toMatch(/^UNKNOWN RESULT /)
     // A Quarry Charge of five with only three right: two missing and two wrong, past its 2.
     const q = blocks(QUARRY_CHARGE_RECIPE, [5, 5, 5]).filter((b) => !(b[3] === RUSTBAND && b[2] === 5) && !(b[3] === UMBERSLATE && b[1] === 7))
       .map((b) => (b[3] === CINDERROCK || b[3] === FERROVEIN ? [b[0], b[1], b[2], GRIDSTONE] as B : b))
@@ -163,11 +163,11 @@ describe('review of #982', () => {
     }
   })
 
-  it('a T without its middle Ferrovein, in two pieces: separate builds, COMPILES from every piece (coordinator\'s ruling)', () => {
+  it('a T without its middle Ferrovein, in two pieces: separate builds, UNKNOWN RESULT from every piece (coordinator\'s ruling)', () => {
     const t = blocks(COMPILER_RECIPE, [5, 5, 5]).filter((b) => !(b[3] === FERROVEIN && b[1] === 6))
     const { read } = world(t)
     expect(gather(read, [6, 5, 5], 3).cells).toHaveLength(1)
-    expect([...fromEvery(read, t, true)]).toEqual(['COMPILES | compiles true | recipe null | -'])
+    expect([...fromEvery(read, t, true)]).toEqual(['UNKNOWN RESULT | compiles true | recipe null | -'])
     // The same one cell over natural ground: still one verdict from both pieces.
     const floor: B[] = []
     for (let x = 0; x < 12; x++) for (let z = 0; z < 12; z++) floor.push([x, 3, z, GRIDSTONE])

@@ -31,6 +31,7 @@ import { kvGet, kvSet } from '../kvStore'
 import { useCyberspace } from '../../store/useCyberspace'
 import { compiles, smashGroup } from './smash'
 import { confirmWords, nearMiss, rareLost, tooBigBare, type NearMiss } from './nearMiss'
+import { knownName, type KnownBuild } from './knownBuilds'
 import type { Cell } from './arrangement'
 
 /** The record's prefix; the pubkey follows. */
@@ -53,14 +54,16 @@ export interface SmashAsk {
  * and would delete placed rare materials; null otherwise. `natural` tells natural ground (TerrainWorld naturalCs):
  * natural ore never asks, and only natural ground is "the ground"; without it every block counts as placed.
  */
-export function smashAsk(read: (x: number, y: number, z: number) => number, target: Cell, bare: boolean, natural?: (x: number, y: number, z: number) => boolean): SmashAsk | null {
-  const g = smashGroup(read, target, bare)
+export function smashAsk(read: (x: number, y: number, z: number) => number, target: Cell, bare: boolean, natural?: (x: number, y: number, z: number) => boolean, known: ReadonlyArray<KnownBuild> = []): SmashAsk | null {
+  const g = smashGroup(read, target, bare, natural)
   if (!g.smash.length) return null
   const compiled = compiles(g.arrangement)
+  // A known build compiles into what it is: nothing to ask (review of #984).
+  if (knownName(g.arrangement, known)) return null
   const miss = nearMiss(read, target, natural)
   const rare = rareLost(g.blocks, natural)
   if (!miss && (compiled || !rare.length)) return null
-  const tooBig = !compiled && !miss && tooBigBare(read, target, bare, g)
+  const tooBig = !compiled && !miss && !g.naturalOnly && tooBigBare(read, target, bare, g)
   return { words: confirmWords(g.smash.length, rare, miss, compiled, tooBig), count: g.smash.length, rare, miss }
 }
 

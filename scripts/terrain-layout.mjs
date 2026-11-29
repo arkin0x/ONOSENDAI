@@ -23,7 +23,8 @@
  * stands in the right cluster (`jump`, .walkside) under JUMP and DOWN, directly over the commit block (over the hotbar
  * on a phone held upright, `gravity`), 24px or more under them (`order`), and on a touch screen the stick's zone
  * (.walkstick, under every button by design) must reach none of TERRAIN's tools, the hotbar, the right cluster, the
- * LOOK ball or the commit block. scripts/walk-layout.mjs checks the cluster's arc and its gap over the commit block.
+ * LOOK ball or the commit block, and its top edge must lie a quarter of the screen over its bottom (150px to 220px;
+ * owner, 2026-11-29: "the area that captures touch for the move joystick is too tall"). scripts/walk-layout.mjs checks the cluster's arc and its gap over the commit block.
  *
  * Usage: start the dev server (npm run dev -- --port 5197), then
  *   node scripts/terrain-layout.mjs [http://localhost:5197/]
@@ -180,8 +181,12 @@ for (const size of SIZES) {
       else {
         const z = zone.zone
         const under = ['hotbar', 'survey', 'place', 'smash', 'jump', 'look', 'commit', 'air', 'chat', 'menu'].filter((k) => rects[k] && z.l < rects[k].r && rects[k].l < z.r && z.t < rects[k].b && rects[k].t < z.b)
+        // Its top edge (owner, 2026-11-29: "too tall"): a quarter of the screen over its bottom, 150px to 220px.
+        const tall = Math.min(220, Math.max(150, size.h * 0.26))
+        const top = Math.abs(z.b - z.t - tall) <= 1.5 && Math.abs(z.t - (z.b - tall)) <= 1.5
         if (under.length) { bad++; console.log(`${label}: the stick zone reaches ${under.join(', ')}`) }
-        else console.log(`${label}: the stick zone clear`)
+        else if (!top) { bad++; console.log(`${label}: the stick zone ${(z.b - z.t).toFixed(1)}px tall with its top at ${z.t.toFixed(1)}px, not ${tall.toFixed(1)}px tall`) }
+        else console.log(`${label}: the stick zone clear, ${tall.toFixed(0)}px tall, its top at ${z.t.toFixed(0)}px`)
       }
     }
     // The right column's order (owner, 2026-11-28: "The gravity button should go directly above the mode buttons and

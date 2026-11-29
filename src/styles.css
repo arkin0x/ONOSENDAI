@@ -6100,6 +6100,27 @@ select.avatars__input option:checked {
   height: var(--compass-size);
 }
 
+/* TERRAIN's compass is your chunk, a cube that fills it (scene/Compass3D;
+ * owner, 2026-11-29: "the new green cube is good but too small to be useful.
+ * maybe we should make the box much bigger"): 128px on a phone (84px in every
+ * other mode), 112px on a phone on its side, 160px on a desktop (120px). The
+ * size is the one variable everything at the top right is laid out by, so the
+ * bars that stop short of the compass (the reserve) and whatever sits under
+ * it (6px down, 26px tall) follow, and the view menu hangs below both. */
+.app:has(.terrainview) {
+  --compass-size: 128px;
+  --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px);
+}
+@media (max-height: 520px) {
+  .app:has(.terrainview) { --compass-size: 112px; }
+}
+@media (min-width: 1101px) {
+  .app:has(.terrainview) { --compass-size: 160px; }
+}
+/* The view menu under the compass and the 26px chip under it: the same offset the chip's column gives it (size + 52px),
+   here so the larger compass never covers the menu before that column lands. */
+.app:has(.terrainview) .viewmenu { top: calc(var(--compass-size) + 52px); }
+
 /* ---------- Summoned controls: view menu, hint chip ---------- */
 
 .compass-3d--tappable {
@@ -12158,13 +12179,18 @@ a.feed__act { text-decoration: none; }
  * (the menu button, CHAT, the walk pad's box and TERRAIN's tools all stand
  * over it), from just under the resting ring up past it. Half the screen
  * wide in WALK, at most 340px; in TERRAIN only up to the tools' column, so
- * a ring is never drawn under PLACE or SMASH. */
+ * a ring is never drawn under PLACE or SMASH. Its height (owner, 2026-11-29:
+ * "the area that captures touch for the move joystick is too tall. can we
+ * dial it back a bit?"): about a quarter of the screen, 220px on a phone
+ * held upright, so a touch high on the left is the scene's; never under
+ * 150px, which keeps the resting ring (122px, 16px up from the zone's
+ * bottom in WALK) inside it on a phone on its side. */
 .walkstick {
   position: fixed;
   left: 0;
   bottom: calc(var(--walkside-bottom) - 16px);
   width: min(50vw, 340px);
-  height: min(46vh, 360px);
+  height: clamp(150px, 26vh, 220px);
   z-index: 99;
   touch-action: none;
   user-select: none;

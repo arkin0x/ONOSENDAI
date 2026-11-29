@@ -64,6 +64,7 @@ import { ToastChip } from './hud/ToastChip'
 import { SignerStuckChip, SignerUiHost } from './hud/SignerControls'
 import { TutorialToast } from './hud/TutorialToast'
 import { watchTutorialToast } from './tutorial/toast'
+import { watchDeployToast } from './store/deployToast'
 import { StarNickname } from './hud/StarNickname'
 import { StarredPlaceCard } from './hud/StarredPlaceCard'
 import { LootDetail } from './hud/LootDetail'
@@ -202,6 +203,8 @@ export default function App(): JSX.Element {
   useEffect(() => watchStartMode(), [])
   // The tutorial toast for a returning player who has not finished it (tutorial/toast.ts).
   useEffect(() => watchTutorialToast(), [])
+  // How a hide is going, in the toast rather than on the deploy bar's button (store/deployToast.ts).
+  useEffect(() => watchDeployToast(), [])
   // onosendai.tech/tv: Cyberspace TV (store/useTv.ts). Back off /tv turns
   // it off, Forward onto /tv turns it on, as loading that address would.
   useEffect(() => {
@@ -505,6 +508,14 @@ export default function App(): JSX.Element {
           }} />}
           {/* Under the last chip, or alone in the corner while they are away. */}
           {foldOffered && <ChipFold phase={chipPhase} folded={chipsFolded} />}
+        </div>
+      )}
+      {/* While placing, the stack steps aside for the scene, all but its toast:
+          how the hide is going is said there, not on the bar's button (owner,
+          2026-11-29; store/deployToast.ts). */}
+      {!crowded && !secretOpen && !offerUp && deploying && (
+        <div className="instruments instruments--shown">
+          <ToastChip />
         </div>
       )}
       {showPanels && !offerUp && <CrashNote where="the menu"><Hud menuOpen={menuCrowded} /></CrashNote>}

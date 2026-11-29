@@ -2,9 +2,11 @@
  * audioFadeEnd.test.tsx: hidden audio's two spheres on the deploy bar, by
  * its real steppers (owner, 2026-11-29): FADE START, the full-volume sphere
  * held inside the region, and FADE END, the silent sphere, always past FADE
- * START and free to reach past the region's walls. And inside a room turned
- * off with the chip's X, a FADE change leaves the room off, the height and
- * the bag settings as they were. No network.
+ * START and free to reach past the region's walls. Each steps by one gibson
+ * and takes a typed number; neither ever changes the other ("don't make them
+ * change the other's value"). And inside a room turned off with the chip's X,
+ * a FADE change leaves the room off, the height and the bag settings as they
+ * were. No network.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -51,7 +53,7 @@ vi.mock('../ui/Switch', () => ({ Field: () => null, Switch: () => null }))
 import { forgeKey } from '../../lib/chests'
 import type { AudioItem } from '../../lib/audioItem'
 import type { Position } from '../../lib/space'
-import { mount, type Host, type Mounted } from '../../test/elementRoot'
+import { mount, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { resetDoorSecrets } from '../../store/doorSecrets'
 import { useBuilder } from '../../store/useBuilder'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -67,6 +69,8 @@ const me = (): string => C().identity.pubkey
 // An exact gibson (no cell's centre on all three axes), so one step is a gibson; 2, 2 and 3 gibsons from its height-4 region's low corner.
 const CURSOR: Position = { x: (1n << 70n) + 0x1d3c5a7f2n, y: (1n << 60n) + 0x2b2n, z: (1n << 72n) + 0x7e3n }
 const HEIGHT = 4
+// The middle of a height-9 region, near enough: 200 gibsons from its low x wall, 256 from the others, on an exact gibson.
+const MIDDLE: Position = { x: (1n << 70n) + 200n, y: (1n << 60n) + 256n, z: (1n << 72n) + 256n }
 
 const audio: AudioItem = {
   title: 'Drip', about: '', url: 'https://blossom.test/' + 'ab'.repeat(32), mime: 'audio/mpeg', hash: 'ab'.repeat(32),
@@ -106,8 +110,36 @@ async function tap(bar: Mounted, label: string): Promise<void> {
 
 const pendingAudio = (): AudioItem => { const p = S().pending; if (p?.type !== 'audio') throw new Error('no audio'); return p.audio }
 
+/** The words a row's value shows. */
+function valueOf(bar: Mounted, label: string): string {
+  const b = bar.all().find((h) => h.props['aria-label'] === label)
+  if (!b) throw new Error(`no value labelled ${label}`)
+  return textOf(b)
+}
+
+/** The AUTO toggle of a row: the one whose title says what automatic is. */
+function autoOf(bar: Mounted, title: string): Host {
+  const b = bar.all().find((h) => h.type === 'button' && h.props.title === title)
+  if (!b) throw new Error(`no AUTO titled ${title}`)
+  return b
+}
+
+/** Tap a value, type into it, and press Enter. */
+async function typeInto(bar: Mounted, valueLabel: string, fieldLabel: string, text: string): Promise<void> {
+  const b = bar.all().find((h) => h.props['aria-label'] === valueLabel)!
+  ;(b.props.onClick as () => void)()
+  await new Promise((r) => setTimeout(r, 5))
+  const field = bar.all().find((h) => h.type === 'input' && h.props['aria-label'] === fieldLabel)
+  if (!field) throw new Error(`no field ${fieldLabel}`)
+  ;(field.props.onChange as (e: unknown) => void)({ target: { value: text } })
+  await new Promise((r) => setTimeout(r, 5))
+  const typed = bar.all().find((h) => h.type === 'input' && h.props['aria-label'] === fieldLabel)!
+  ;(typed.props.onKeyDown as (e: unknown) => void)({ key: 'Enter', preventDefault: () => undefined, stopPropagation: () => undefined })
+  await new Promise((r) => setTimeout(r, 5))
+}
+
 describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => {
-  it('shows both rows; FADE END starts one step past FADE START and cannot go below it', async () => {
+  it('shows both rows; FADE END starts one step past FADE START, steps by one, and cannot go below it', async () => {
     S().startDeployAudio({ ...audio, fade: 1 })
     S().setDeployHeight(HEIGHT)
     useShards.setState({ deployHeightAuto: false })
@@ -118,39 +150,126 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     expect(stepper(bar, 'Smaller fade end').props.disabled).toBe(true)
     expect(stepper(bar, 'Larger fade end').props.disabled).toBe(false)
     await tap(bar, 'Larger fade end')
+    expect(pendingAudio().fadeEnd).toBe(3)
+    await tap(bar, 'Larger fade end')
     expect(pendingAudio().fadeEnd).toBe(4)
+    await tap(bar, 'Smaller fade end')
+    expect(pendingAudio().fadeEnd).toBe(3)
     await tap(bar, 'Smaller fade end')
     expect(pendingAudio().fadeEnd).toBe(2)
     expect(stepper(bar, 'Smaller fade end').props.disabled).toBe(true)
+    expect(pendingAudio().fade).toBe(1)
     await bar.unmount()
     S().cancelDeploy()
   })
 
-  it('FADE END is never held inside the region: 2 gibsons from a corner it steps past the walls', async () => {
-    S().startDeployAudio({ ...audio, fade: 1 })
+  it('FADE START stops at the nearest wall; FADE END is never held inside the region', async () => {
+    S().startDeployAudio({ ...audio, fade: 1, fadeEnd: 3 })
     S().setDeployHeight(HEIGHT)
     useShards.setState({ deployHeightAuto: false })
     const bar = await mount(<DeployBar />)
     // FADE START stops at the nearest wall, 2.5 gibsons away.
-    expect(stepper(bar, 'Larger sphere').props.disabled).toBe(false)
     await tap(bar, 'Larger sphere')
     expect(pendingAudio().fade).toBe(2)
     expect(stepper(bar, 'Larger sphere').props.disabled).toBe(true)
-    // FADE END goes on past the 16-gibson region.
-    for (let i = 0; i < 5; i++) await tap(bar, 'Larger fade end')
-    expect(pendingAudio().fadeEnd).toBe(64)
-    expect(bar.says('64')).toBe(true)
+    // FADE END goes on past the 16-gibson region, a gibson a tap.
+    for (let i = 0; i < 20; i++) await tap(bar, 'Larger fade end')
+    expect(pendingAudio().fadeEnd).toBe(23)
+    expect(valueOf(bar, 'Type fade end')).toBe('23')
+    expect(pendingAudio().fade).toBe(2)
     await bar.unmount()
     S().cancelDeploy()
   })
 
-  it('a FADE START at or past a chosen FADE END takes FADE END back to one step past it', async () => {
-    S().startDeployAudio({ ...audio, fade: 1, fadeEnd: 2 })
-    S().setDeployHeight(HEIGHT)
+  it('the owner’s case: FADE START up and back down by one, and FADE END stays exactly where it was', async () => {
+    useCyberspace.setState({ position: MIDDLE, anchor: MIDDLE, cursor: MIDDLE })
+    S().startDeployAudio({ ...audio })
+    S().setDeployHeight(9)
+    useShards.setState({ deployHeightAuto: false })
+    const bar = await mount(<DeployBar />)
+    // Both automatic: FADE START half the way to the nearest wall (100.25), FADE END one gibson past it, written out whole (102).
+    expect(valueOf(bar, 'Type fade start')).toBe('100')
+    expect(valueOf(bar, 'Type fade end')).toBe('102')
+    expect(autoOf(bar, 'Half the way to the nearest wall').props['aria-pressed']).toBe(true)
+    expect(autoOf(bar, 'One step past FADE START').props['aria-pressed']).toBe(true)
+    // FADE END first, up to 140.
+    for (let i = 0; i < 38; i++) await tap(bar, 'Larger fade end')
+    expect(pendingAudio().fadeEnd).toBe(140)
+    expect(pendingAudio().fade).toBeUndefined()
+    // FADE START up a gibson at a time to one short of FADE END, where + stops; FADE END never moves.
+    for (let i = 0; i < 45; i++) if (!stepper(bar, 'Larger sphere').props.disabled) await tap(bar, 'Larger sphere')
+    expect(pendingAudio().fade).toBe(139)
+    expect(stepper(bar, 'Larger sphere').props.disabled).toBe(true)
+    expect(pendingAudio().fadeEnd).toBe(140)
+    // And back down: FADE END stays at 140, not FADE START plus one.
+    for (let i = 0; i < 11; i++) await tap(bar, 'Smaller sphere')
+    expect(pendingAudio().fade).toBe(128)
+    expect(pendingAudio().fadeEnd).toBe(140)
+    expect(valueOf(bar, 'Type fade end')).toBe('140')
+    // FADE END comes down to one past FADE START, and no further.
+    for (let i = 0; i < 20; i++) if (!stepper(bar, 'Smaller fade end').props.disabled) await tap(bar, 'Smaller fade end')
+    expect(pendingAudio().fadeEnd).toBe(129)
+    expect(pendingAudio().fade).toBe(128)
+    expect(autoOf(bar, 'Half the way to the nearest wall').props['aria-pressed']).toBe(false)
+    expect(autoOf(bar, 'One step past FADE START').props['aria-pressed']).toBe(false)
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
+  it('FADE START raised from automatic writes FADE END out where it was shown, so it does not follow', async () => {
+    useCyberspace.setState({ position: MIDDLE, anchor: MIDDLE, cursor: MIDDLE })
+    S().startDeployAudio({ ...audio })
+    S().setDeployHeight(9)
     useShards.setState({ deployHeightAuto: false })
     const bar = await mount(<DeployBar />)
     await tap(bar, 'Larger sphere')
-    expect(pendingAudio().fade).toBe(2)
+    expect(pendingAudio().fade).toBe(101)
+    expect(pendingAudio().fadeEnd).toBe(102)
+    // One short of FADE END: + is off, and FADE END is still 102.
+    expect(stepper(bar, 'Larger sphere').props.disabled).toBe(true)
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
+  it('a typed number is taken, held inside its range, and changes only its own value', async () => {
+    useCyberspace.setState({ position: MIDDLE, anchor: MIDDLE, cursor: MIDDLE })
+    S().startDeployAudio({ ...audio, fade: 64, fadeEnd: 142 })
+    S().setDeployHeight(9)
+    useShards.setState({ deployHeightAuto: false })
+    const bar = await mount(<DeployBar />)
+    await typeInto(bar, 'Type fade end', 'Fade end', '300')
+    expect(pendingAudio().fadeEnd).toBe(300)
+    expect(pendingAudio().fade).toBe(64)
+    await typeInto(bar, 'Type fade start', 'Fade start', '173')
+    expect(pendingAudio().fade).toBe(173)
+    expect(pendingAudio().fadeEnd).toBe(300)
+    // Past the room (200.5 gibsons to the nearest wall): held at 200.
+    await typeInto(bar, 'Type fade start', 'Fade start', '999')
+    expect(pendingAudio().fade).toBe(200)
+    // Under FADE START: held at one past it.
+    await typeInto(bar, 'Type fade end', 'Fade end', '5')
+    expect(pendingAudio().fadeEnd).toBe(201)
+    expect(pendingAudio().fade).toBe(200)
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
+  it('AUTO is always there, lit while automatic; a tap on it puts only its own value back', async () => {
+    useCyberspace.setState({ position: MIDDLE, anchor: MIDDLE, cursor: MIDDLE })
+    S().startDeployAudio({ ...audio, fade: 64, fadeEnd: 142 })
+    S().setDeployHeight(9)
+    useShards.setState({ deployHeightAuto: false })
+    const bar = await mount(<DeployBar />)
+    const startAuto = (): Host => autoOf(bar, 'Half the way to the nearest wall')
+    const endAuto = (): Host => autoOf(bar, 'One step past FADE START')
+    expect(startAuto().props['aria-pressed']).toBe(false)
+    ;(startAuto().props.onClick as () => void)()
+    await new Promise((r) => setTimeout(r, 5))
+    expect(pendingAudio().fade).toBeUndefined()
+    expect(pendingAudio().fadeEnd).toBe(142)
+    expect(startAuto().props['aria-pressed']).toBe(true)
+    ;(endAuto().props.onClick as () => void)()
+    await new Promise((r) => setTimeout(r, 5))
     expect(pendingAudio().fadeEnd).toBeUndefined()
     await bar.unmount()
     S().cancelDeploy()
@@ -173,9 +292,10 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     expect(bar.says('North Door')).toBe(false)
     expect(S().deployHeight).toBe(HEIGHT)
     S().setDeployBag({ riddle: 'kept' })
-    await tap(bar, 'Larger sphere')
     await tap(bar, 'Larger fade end')
+    await tap(bar, 'Larger sphere')
     expect(pendingAudio().fade).toBe(2)
+    expect(pendingAudio().fadeEnd).toBe(3)
     expect(bar.says('North Door')).toBe(false)
     expect(S().deployRoomSnap).toBeNull()
     expect(S().deployHeight).toBe(HEIGHT)

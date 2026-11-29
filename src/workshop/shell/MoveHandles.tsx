@@ -14,12 +14,15 @@
  * React, as the compass labels are.
  *
  * Their middle is BY SIZE (owner, 2026-11-23: "move the selection by units
- * of the selection itself"): a chip on the held middle, where the dot was,
- * that switches every move (drag, tap, the keys; X) between the grid step and
- * the held size on each axis, which its second line prints ("16 × 16 × 16",
- * in grid units, the step a move takes either way). On the middle it turns
- * and travels with the handles and never meets a knob: a knob's edge stays
- * 50px out, and the chip is 84 by 44 (its corner reaches 47px).
+ * of the selection itself"): a chip that switches every move (drag, tap, the
+ * keys; X) between the grid step and the held size on each axis, which its
+ * second line prints ("16 × 16 × 16", in grid units, the step a move takes
+ * either way). It sat on the held middle and hid the very point it moved
+ * (owner, 2026-11-29: "put it floating in the top left relative to the point
+ * so we can see the vertex it's currently covering"). Now it floats beside
+ * it, its bottom right corner 24px left of and above the point, and travels
+ * with it (bySizeBox): to another corner where that one would leave the
+ * view or meet a handle or its line.
  *
  * In SET EYE (AVATAR's FIRST-PERSON EYE; shell/EyeBar) the same handles move
  * the eye: the middle is an eye marker, a cyan ring with an eye, and a dashed
@@ -33,7 +36,7 @@ import { TICKS_PER_UNIT, unitsLabel } from 'sno-core/shards'
 import { dragHistory } from '../../lib/opacityStep'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useBenchResolved } from '../../store/heldSize'
-import { handleSteps, setHandleSink, type HandleFrame } from '../benchAxes'
+import { handleSteps, setHandleSink, useBenchView, type HandleFrame } from '../benchAxes'
 import { slopFor } from '../deadZone'
 
 /** How far a handle stands from the middle, in CSS pixels. */
@@ -55,6 +58,66 @@ export function handleAt(frame: HandleFrame, axis: 0 | 1 | 2, reach = HANDLE_REA
   const len = Math.hypot(dx, dy)
   if (len < 4) return null
   return [frame.center[0] + (dx / len) * reach, frame.center[1] + (dy / len) * reach]
+}
+
+/** The BY SIZE chip's box in CSS pixels (styles.css .ws__bysize), and its gap from the point on each axis. */
+export const BYSIZE_W = 84
+export const BYSIZE_H = 44
+export const BYSIZE_GAP = 24
+/** A knob's radius (styles.css .ws__handle): the chip may come no nearer its middle. */
+const KNOB_R = 22
+/** Room kept from the view's edges. */
+const EDGE_ROOM = 4
+
+/** The part of the canvas left to see, in CSS pixels. */
+export interface ViewBox { left: number; top: number; right: number; bottom: number }
+
+/** Whether the segment from `a` to `b` crosses the box at x0, y0, `w` by `h` (Liang and Barsky's clip). */
+function crosses(a: readonly [number, number], b: readonly [number, number], x0: number, y0: number, w: number, h: number): boolean {
+  const dx = b[0] - a[0], dy = b[1] - a[1]
+  let t0 = 0, t1 = 1
+  const sides: Array<[number, number]> = [[-dx, a[0] - x0], [dx, x0 + w - a[0]], [-dy, a[1] - y0], [dy, y0 + h - a[1]]]
+  for (const [p, q] of sides) {
+    if (p === 0) { if (q < 0) return false; continue }
+    const t = q / p
+    if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t } else { if (t < t0) return false; if (t < t1) t1 = t }
+  }
+  return true
+}
+
+/**
+ * Where the BY SIZE chip goes for the handles in `frame`: its top left
+ * corner, in CSS pixels. Above and left of the point first, its bottom right
+ * corner BYSIZE_GAP from it on each axis, so the point, its dot and the move
+ * handles all stay in sight. Then above right, below left and below right,
+ * mirrored the same way: the first that stays inside `view` and clear of
+ * every knob and the line out to it. If none is clear, the first inside the
+ * view; if none is inside, above left held inside it. The gap is from the
+ * point, wider than any dot is drawn (handleDots), however the division
+ * shrinks them. Pure.
+ */
+export function bySizeBox(frame: HandleFrame, view: ViewBox, w = BYSIZE_W, h = BYSIZE_H, gap = BYSIZE_GAP): [number, number] {
+  const [cx, cy] = frame.center
+  const knobs = AXES.map(({ axis }) => handleAt(frame, axis)).filter((k): k is [number, number] => k !== null)
+  const corners: Array<[number, number]> = [
+    [cx - gap - w, cy - gap - h],
+    [cx + gap, cy - gap - h],
+    [cx - gap - w, cy + gap],
+    [cx + gap, cy + gap],
+  ]
+  const inside = ([x, y]: [number, number]): boolean => x >= view.left + EDGE_ROOM && y >= view.top + EDGE_ROOM && x + w <= view.right - EDGE_ROOM && y + h <= view.bottom - EDGE_ROOM
+  const clear = ([x, y]: [number, number]): boolean => knobs.every((k) => {
+    const nx = Math.max(x, Math.min(x + w, k[0]))
+    const ny = Math.max(y, Math.min(y + h, k[1]))
+    return Math.hypot(k[0] - nx, k[1] - ny) > KNOB_R && !crosses(frame.center, k, x, y, w, h)
+  })
+  const pick = corners.find((c) => inside(c) && clear(c)) ?? corners.find(inside)
+  if (pick) return pick
+  const [x, y] = corners[0]
+  return [
+    Math.max(view.left + EDGE_ROOM, Math.min(view.right - EDGE_ROOM - w, x)),
+    Math.max(view.top + EDGE_ROOM, Math.min(view.bottom - EDGE_ROOM - h, y)),
+  ]
 }
 
 /** One step's length on `axis`, in ticks: the snap's for the eye; for the selection, its own size there with BY SIZE on (useWorkshop moveStep). */
@@ -132,7 +195,13 @@ export function MoveHandles(): JSX.Element {
       if (!el) return
       el.hidden = f === null
       if (!f) return
-      if (hub.current) hub.current.style.transform = `translate(${f.center[0]}px, ${f.center[1]}px)`
+      const h = hub.current
+      if (h && !useWorkshop.getState().eyeEdit) {
+        // Beside the point, never on it, inside what the sheets and the side panel leave of the canvas.
+        const ins = useBenchView.getState().insets
+        const at = bySizeBox(f, { left: 0, top: ins.top, right: (el.clientWidth || Infinity) - (ins.right ?? 0), bottom: (el.clientHeight || Infinity) - ins.bottom })
+        h.style.transform = `translate(${at[0]}px, ${at[1]}px)`
+      } else if (h) h.style.transform = `translate(${f.center[0]}px, ${f.center[1]}px)`
       // SET EYE: the dashed line down to 0, 0, 0 and its label, where the origin is in front of the camera.
       const o = f.origin ?? null
       if (eyeLine.current) {

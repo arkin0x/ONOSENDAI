@@ -16,14 +16,15 @@
  * | the order | from the bottom: the commit block, GRAVITY directly over it (8px or less; in TERRAIN on a phone held upright the hotbar row stands between, and GRAVITY is directly over that), then 24px or more, then JUMP and DOWN (owner, 2026-11-28: "The gravity button should go directly above the mode buttons and then have a gap between it and the jump and down buttons") |
  * | the arc | DOWN lower than JUMP and further out (right), JUMP and DOWN round and not touching |
  * | a mouse | no zone; the walk pad's box prints W A S D |
- * | the menu open on a wide touch screen | no zone while the panels stand at the left edge (1366x1024) |
+ * | the menu open on a tablet | from 1101px wide (the panels beside the scene) the zone inside the scene, 8px or more past the left panel and short of the right, clear of every control, the live ring drawn clear of both panels, the stick walking with JUMP under a second finger, a touch on a panel never taking it; CHAT clear of the hotbar; narrower, the menu covers the scene and takes the zone with the pad (1000x832, 1024x768, 1180x820, 1211x973, 1366x1024, 820x1180) |
  *
  * On a touch screen it also drives the stick with real touches (Input.dispatchTouchEvent, so the browser does its own
  * hit testing and pointer capture): a finger landing at the zone's far left walks nothing, a drag up walks forward, a
  * second finger on JUMP while the stick is held jumps without letting the stick go, and the lift stops the walk.
  *
  * Nothing reaches a relay: every socket is answered here. With SHOTS=<dir>, screenshots at 390x844 and 844x390 (at rest
- * and with the stick held); with VIDEO=<dir>, a short recording of the stick in use at both.
+ * and with the stick held) and of each tablet with the menu open (TERRAIN at rest; the stick held where the panels
+ * sit beside the scene); with VIDEO=<dir>, a short recording of the stick in use at both.
  *
  * Usage: start the dev server (npx vite --port 5363), then
  *   node scripts/walk-layout.mjs [http://localhost:5363/]
@@ -248,23 +249,117 @@ for (const size of SIZES) {
   }
 }
 
-// A wide touch screen with the menu's panels open (review of #974): they stand at the left edge, where the stick's
-// zone is, so the zone stands down while they are open and comes back when they close.
-if (!ONLY || ONLY.split(',').includes('1366x1024 menu')) {
+// A tablet with the menu open (owner, 2026-11-29: "chat button on top of inventory 1 at this media query. also, the move
+// joystick doesnt work with the menu open - touch and drag only seems to look"). From 1101px wide the panels sit
+// beside the scene: the stick's zone works there, inside the scene between the panels (8px or more past the left one,
+// short of the right one), clear of every control, and the live ring is drawn whole inside the scene; the controls
+// (CHAT and the hotbar among them) do not overlap; real touches walk with JUMP under a second finger; closing the menu
+// leaves the zone working. Narrower, the menu covers the scene and the pad goes with it, so only the boxes left showing
+// are compared. 1211x973 is the owner's tablet (a 2119px screenshot, the panels 336px and 316px wide).
+const MENU_SIZES = [
+  { name: '1000x832 menu', w: 1000, h: 832 },
+  { name: '1024x768 menu', w: 1024, h: 768 },
+  { name: '1180x820 menu', w: 1180, h: 820 },
+  { name: '1211x973 menu', w: 1211, h: 973 },
+  { name: '1366x1024 menu', w: 1366, h: 1024 },
+  { name: '820x1180 menu', w: 820, h: 1180 },
+].filter((z) => !ONLY || ONLY.split(',').includes(z.name))
+for (const size of MENU_SIZES) {
   for (const mode of ['walk', 'terrain']) {
-    const label = `1366x1024 touch, menu open, ${mode.toUpperCase()}`
-    const { ctx, page } = await open(browser, { name: '1366x1024', w: 1366, h: 1024, touch: true }, mode)
-    const zoneUp = () => page.evaluate(() => !!document.querySelector('.walkstick'))
-    if (!await zoneUp()) fail(`${label}: no zone with the menu closed`)
+    const label = `${size.w}x${size.h} touch, menu open, ${mode.toUpperCase()}`
+    const { ctx, page } = await open(browser, { ...size, touch: true }, mode)
+    const bad0 = bad
     await page.evaluate(async () => { (await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(true) })
-    await page.waitForTimeout(1200)
-    const cols = await page.evaluate(() => [...document.querySelectorAll('.hud__col')].filter((e) => e.getBoundingClientRect().width > 0).length)
-    if (cols === 0) fail(`${label}: the menu's panels did not open`)
-    if (await zoneUp()) fail(`${label}: the stick's zone is up under the open panels`)
+    // Settled: the panels mounted (the first open mounts every panel, a long frame on a loaded machine) and the HUD's
+    // slide over, read as the same boxes twice running.
+    if (size.w >= 1101) await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--hud-cover-l') !== '', null, { timeout: 30000 }).catch(() => {})
+    let last = ''
+    for (let k = 0; k < 40; k++) {
+      await page.waitForTimeout(400)
+      const now = JSON.stringify(await page.evaluate(`(${measure.toString()})(${JSON.stringify({ ...BOXES, zone: ZONE, col: '.hud__col--left' })})`))
+      if (k >= 2 && now === last) break
+      last = now
+    }
+    const cols = await page.evaluate(() => Object.fromEntries(['left', 'right'].map((side) => {
+      const e = document.querySelector(`.hud__col--${side}`)
+      const r = e?.getBoundingClientRect()
+      return [side, r && r.width > 0 ? { l: r.left, t: r.top, r: r.right, b: r.bottom } : null]
+    })))
+    const beside = size.w >= 1101
+    if (!cols.left && !cols.right) fail(`${label}: the menu did not open`)
+    const r = await page.evaluate(`(${measure.toString()})(${JSON.stringify(BOXES)})`)
+    const zone = (await page.evaluate(`(${measure.toString()})(${JSON.stringify({ zone: ZONE })})`)).zone
+    const keys = Object.keys(r).filter((k) => r[k])
+    const hits = []
+    for (let i = 0; i < keys.length; i++) for (let j = i + 1; j < keys.length; j++) if (meet(r[keys[i]], r[keys[j]])) hits.push(`${keys[i]} x ${keys[j]}`)
+    if (hits.length) fail(`${label}: OVERLAP ${hits.join('; ')}`)
+    if (meet(r.chat, r.hotbar)) fail(`${label}: CHAT on the hotbar`)
+    // Nothing of the HUD over a panel.
+    const overCol = keys.filter((k) => k !== 'menu' && (meet(r[k], cols.left) || meet(r[k], cols.right)))
+    if (beside && overCol.length) fail(`${label}: over a panel: ${overCol.join(', ')}`)
+    if (SHOTS && mode === 'terrain') { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: `${SHOTS}/${mode}-${size.w}x${size.h}-menu-rest.png` }) }
+    if (!beside) {
+      if (zone) fail(`${label}: a stick zone under the menu that covers the scene`)
+      if (bad === bad0) console.log(`${label}: the menu covers the scene; showing ${keys.join(', ') || 'nothing'}, nothing overlapping`)
+      await ctx.close()
+      continue
+    }
+    const must = ['home', 'gravity', 'jump', 'down', 'look', 'commit', 'menu', 'chat', ...(mode === 'terrain' ? ['place', 'smash', 'air', 'hotbar'] : [])]
+    const missing = must.filter((k) => !r[k])
+    if (missing.length) fail(`${label}: missing ${missing.join(', ')}`)
+    if (!zone) { fail(`${label}: no stick zone with the menu open`); await ctx.close(); continue }
+    // Inside the scene between the panels.
+    if (cols.left && zone.l < cols.left.r + 8 - 0.5) fail(`${label}: the zone starts ${(zone.l - cols.left.r).toFixed(1)}px past the left panel (under 8)`)
+    if (cols.right && zone.r > cols.right.l) fail(`${label}: the zone reaches the right panel`)
+    const under = ['gravity', 'jump', 'down', 'look', 'commit', 'place', 'smash', 'air', 'survey', 'hotbar', 'chat', 'menu'].filter((k) => meet(zone, r[k]))
+    if (under.length) fail(`${label}: the zone reaches ${under.join(', ')}`)
+    if (r.home && !(zone.l <= r.home.l && zone.r >= r.home.r && zone.b >= r.home.b && zone.t <= r.home.t)) fail(`${label}: the zone does not cover the resting ring`)
+    // Real touches: land at the zone's far left, drag up, a second finger on JUMP, lift.
+    const cdp = await ctx.newCDPSession(page)
+    const x0 = zone.l + 6, y0 = (r.home.t + r.home.b) / 2
+    const before = await cursorOf(page)
+    await touch(cdp, 'touchStart', [{ id: 1, x: x0, y: y0 }])
+    await sleep(400)
+    for (let k = 1; k <= 6; k++) { await touch(cdp, 'touchMove', [{ id: 1, x: x0, y: y0 - k * 10 }]); await sleep(30) }
+    await sleep(700)
+    const walked = await cursorOf(page)
+    if (walked.join() === before.join()) fail(`${label}: a drag up walked nothing (the touch went to LOOK)`)
+    const ring = await page.evaluate(() => { const b = document.querySelector('.walkstick__base'); if (!b?.classList.contains('is-on')) return null; const q = b.getBoundingClientRect(); return { l: q.left, t: q.top, r: q.right, b: q.bottom } })
+    if (!ring) fail(`${label}: the ring is not drawn while held`)
+    else {
+      if (cols.left && ring.l < cols.left.r) fail(`${label}: the ring is drawn over the left panel (${ring.l.toFixed(1)} < ${cols.left.r.toFixed(1)})`)
+      if (cols.right && ring.r > cols.right.l) fail(`${label}: the ring is drawn over the right panel`)
+    }
+    if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: `${SHOTS}/${mode}-${size.w}x${size.h}-menu-held.png` }) }
+    const jb = r.jump
+    const jp = { id: 2, x: (jb.l + jb.r) / 2, y: (jb.t + jb.b) / 2 }
+    await page.evaluate(() => { window.__ptr = []; for (const t of ['pointerdown', 'pointercancel']) document.addEventListener(t, (e) => window.__ptr.push(`${t} ${e.target.closest?.('button, .walkstick')?.className.split(' ')[0] ?? e.target.tagName}`), true) })
+    await touch(cdp, 'touchStart', [{ id: 1, x: x0, y: y0 - 60 }, jp])
+    await sleep(250)
+    const both = await page.evaluate(() => document.querySelector('.walkstick__base')?.classList.contains('is-on') && window.__ptr.some((l) => /^pointerdown touchpad__key/.test(l)))
+    if (!both) fail(`${label}: JUMP did not take its finger with the stick held (${(await page.evaluate(() => window.__ptr)).join('; ')})`)
+    if ((await page.evaluate(() => window.__ptr)).some((l) => l.startsWith('pointercancel'))) fail(`${label}: a finger was cancelled`)
+    await touch(cdp, 'touchEnd', [{ id: 1, x: x0, y: y0 - 60 }])
+    await sleep(100)
+    await touch(cdp, 'touchEnd', [jp])
+    await sleep(200)
+    if (await page.evaluate(async () => (await import('/src/store/walkHold.ts')).holding())) fail(`${label}: something still held after every finger lifted`)
+    // A touch on a panel is the panel's, never the stick's.
+    const pc = cols.left
+    if (pc) {
+      await touch(cdp, 'touchStart', [{ id: 3, x: pc.r - 4, y: Math.min(pc.b - 4, y0) }])
+      await sleep(200)
+      const took = await page.evaluate(() => document.querySelector('.walkstick__base')?.classList.contains('is-on'))
+      await touch(cdp, 'touchEnd', [{ id: 3, x: pc.r - 4, y: Math.min(pc.b - 4, y0) }])
+      if (took) fail(`${label}: a touch on the left panel took the stick`)
+    }
+    // Closed again: the zone is still there, back at the screen's edge.
     await page.evaluate(async () => { (await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(false) })
     await page.waitForTimeout(1200)
-    if (!await zoneUp()) fail(`${label}: the zone did not come back when the panels closed`)
-    if (!bad) console.log(`${label}: the zone stands down under the panels and comes back`)
+    const closed = (await page.evaluate(`(${measure.toString()})(${JSON.stringify({ zone: ZONE })})`)).zone
+    if (!closed) fail(`${label}: no zone after the menu closed`)
+    else if (closed.l > 0.5) fail(`${label}: the zone did not go back to the screen's edge (${closed.l.toFixed(1)})`)
+    if (bad === bad0) console.log(`${label}: the zone ${zone.l.toFixed(0)}-${zone.r.toFixed(0)} inside the scene ${cols.left?.r.toFixed(0)}-${cols.right?.l.toFixed(0)}, clear of every control; the stick walks, JUMP with it; CHAT ${r.chat.r.toFixed(0)} clear of the hotbar ${r.hotbar ? r.hotbar.l.toFixed(0) : '-'}`)
     await ctx.close()
   }
 }

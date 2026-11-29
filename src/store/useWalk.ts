@@ -140,7 +140,7 @@ import { moveDirection, type MoveName } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
-import { MAX_COMPUTE_HEIGHT, checkWalkLanes, dropWalkLanes, samePosition, setWalkLaneHooks, useCyberspace } from './useCyberspace'
+import { AIM_CHANGED_MESSAGE, MAX_COMPUTE_HEIGHT, PLANE_WAITS_FALL, PLANE_WAITS_STEP, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace } from './useCyberspace'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { standing, walkStep, type WalkStep } from './walkStep'
 import { planWalkMove, walkHeading, type Stepper, type WalkHeading } from '../lib/walkSlide'
@@ -324,6 +324,9 @@ export interface WalkState {
   /** Close the open segment and queue it to be proved (stillness, a turn, the cost cap). */
   settle: () => void
 }
+
+/** Why WALK stopped when the plane on screen changed before a step was signed: nothing was sent. */
+export const WALK_AIM_CHANGED_MESSAGE = 'WALK stopped: the plane on screen changed before that step was signed, so it was not sent. Step again to walk on from here.'
 
 /** Something of the store's is still working on a move: a proof, a route, a cloud job. */
 function moveBusy(): boolean {
@@ -1465,12 +1468,17 @@ function pumpOnce(): void {
   if (walk.running) {
     if (moveBusy()) return
     const ran = walk.running
-    if (samePosition(cs.position, ran)) {
+    // Landed: at the step's cell, in the plane on screen, the one it was planned in.
+    if (samePosition(cs.position, ran) && cs.headPlane === cs.plane) {
       const rest = walk.queue.slice(1)
       useWalk.setState({ queue: rest, running: null, behind: rest.length })
       pumpAgain = true
       return
     }
+    // The plane on screen changed before it was signed (WALK holds a switch
+    // then, planeHeld, so this is a backstop): nothing was sent, and the walk
+    // says that, not that the step failed or that a cursor should be committed.
+    if (cs.proof.message === AIM_CHANGED_MESSAGE) { walk.stop(WALK_AIM_CHANGED_MESSAGE); return }
     // It ended without landing. A route paused on a declined signature, or
     // failed, keeps its own words; everything else left them on the proof.
     const message = cs.plan?.message ?? cs.proof.message ?? 'WALK stopped: that step did not land.'
@@ -1483,7 +1491,8 @@ function pumpOnce(): void {
     const target = w.queue[w.handed]
     if (!target) return
     // Already there with nothing down the lanes: nothing to prove (a step that undid the one before it lands on your head).
-    if (w.handed === 0 && !moveBusy() && samePosition(useCyberspace.getState().position, target)) {
+    // Only in the plane on screen: the same cell in the other plane is a move there, the next action after a switch.
+    if (w.handed === 0 && !moveBusy() && samePosition(useCyberspace.getState().position, target) && useCyberspace.getState().plane === useCyberspace.getState().headPlane) {
       const rest = w.queue.slice(1)
       useWalk.setState({ queue: rest, behind: rest.length })
       continue
@@ -1553,6 +1562,9 @@ useCyberspace.subscribe((s, prev) => {
   // Under gravity, down follows the view: a turn that changes it holds from now.
   if (turned) turnGravity()
   const w = useWalk.getState()
+  // A switch is only for looking (owner, 2026-11-29): nothing is queued. The
+  // next step lands in the plane on screen, so its walls are made ready now.
+  if (s.plane !== prev.plane) warmWalls(s.plane, s.position)
   // Your head moved mid-fall with none of the walk's own hops in flight:
   // another device's move, or a chain cut short. The fall's hops would start
   // from a place you never were, so it goes, with the walk, back to the head.
@@ -1568,6 +1580,29 @@ useCyberspace.subscribe((s, prev) => {
   }
   pump()
 })
+
+/**
+ * Whether WALK holds a plane switch now (useCyberspace setPlaneGuard). A
+ * switch is only for looking, and the next step lands in the plane on screen,
+ * whose walls, floors and gravity WALK walks by. Steps already planned, an
+ * open segment, a queue, a step on its way, or a fall in the air, were
+ * planned on the plane on screen when they were made, and land there: a
+ * switch in the middle of them would leave a step landing in a plane other
+ * than the one on screen (a jump with P at its height did: the review of
+ * #997). So it waits until they are down, as a proof holds it. Then the plane
+ * on screen and your head's agree again, and the next step crosses.
+ */
+export function planeHeld(): boolean {
+  return planeHeldWhy() !== null
+}
+
+/** planeHeld, in the words the switch shows when it waits: a fall comes down first, steps land first. */
+export function planeHeldWhy(): string | null {
+  const w = useWalk.getState()
+  if (fall !== null) return PLANE_WAITS_FALL
+  return w.open !== null || w.queue.length > 0 || w.running !== null || w.handed > 0 ? PLANE_WAITS_STEP : null
+}
+setPlaneGuard(planeHeldWhy)
 
 /** Whether `ahead` events ahead (store/walkAhead.ts) shows the LOSING SYNC warning at all. */
 export function losingSync(ahead: number): boolean {

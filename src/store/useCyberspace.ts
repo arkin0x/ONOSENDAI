@@ -6473,7 +6473,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (!s.walking || !s.atHead() || s.events.length === 0 || !s.genesisId || laneRefusal() || s.plan !== null || s.cloud.status !== 'idle') return 'serial'
     if (!empty && s.plane !== lanes.plane) return 'serial'
     const from = empty ? s.position : lanes.list[lanes.list.length - 1].to
-    const still = samePosition(from, to)
+    // The same cell is no move only in the plane you are in: the first lane of
+    // a plane switched in WALK is a hop to the same cell in the other plane.
+    const still = samePosition(from, to) && (!empty || s.plane === s.headPlane)
     if (!still) {
       const ceiling = Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight())
       if (estimateHopCost(from.x, from.y, from.z, to.x, to.y, to.z, s.plane, ceiling).exceedsLimit) return 'serial'
@@ -6778,7 +6780,15 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   },
 
   // The plane on show flips: yours at your head, the view's in a view.
-  togglePlane: () => { const shown = get().atHead() ? get().plane : get().anchorPlane; get().setPlane(shown === 0 ? 1 : 0) },
+  togglePlane: () => {
+    // History shows each action in the plane it was taken in, as a spectation
+    // shows theirs: nothing on screen to switch. It used to set the plane
+    // RETURN comes back to, the first time only, with the button reading the
+    // same (the plane-switch sweep, 2026-11-29).
+    if (get().exploreIndex !== null) return
+    const shown = get().atHead() ? get().plane : get().anchorPlane
+    get().setPlane(shown === 0 ? 1 : 0)
+  },
 
   applyProofMessage: async (msg) => {
     // Stale responses from a cancelled commit must not overwrite fresh state.

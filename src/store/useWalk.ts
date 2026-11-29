@@ -370,8 +370,11 @@ export const useWalk = create<WalkState>((set, get) => ({
     // keepScale it went back to the one VIEW began at.
     if (cs.viewing()) cs.clearFocus(true)
     if (!useCyberspace.getState().atHead()) return
-    const { position } = useCyberspace.getState()
-    useCyberspace.setState({ walking: true, cursor: { ...position } })
+    const { position, headPlane } = useCyberspace.getState()
+    // From your head, in the plane you are in: a plane lined up in HOP is
+    // left there, as the cursor is, so the scene never shows a plane you are
+    // not in while you walk (a switch in WALK is a step of its own: planeStep).
+    useCyberspace.setState({ walking: true, cursor: { ...position }, plane: headPlane, anchorPlane: headPlane })
     // The shards' walls, and the objects they place, ready before the first step.
     warmWalls(useCyberspace.getState().plane, useCyberspace.getState().position)
     clearSettle()
@@ -404,8 +407,12 @@ export const useWalk = create<WalkState>((set, get) => ({
     dropWalkLanes()
     if (moveBusy() || cs.plan) cs.cancel()
     const now = useCyberspace.getState()
+    // Back at the real head, in its plane: a switch whose step did not land
+    // (or never ran) leaves the scene in the plane you are in.
+    const home = now.atHead() && (now.plane !== now.headPlane || now.anchorPlane !== now.headPlane) ? { plane: now.headPlane, anchorPlane: now.headPlane } : {}
     useCyberspace.setState({
       cursor: { ...now.position },
+      ...home,
       pendingTarget: null,
       ...(message ? { proof: { ...now.proof, status: 'infeasible' as const, message } } : {}),
     })
@@ -1465,7 +1472,8 @@ function pumpOnce(): void {
   if (walk.running) {
     if (moveBusy()) return
     const ran = walk.running
-    if (samePosition(cs.position, ran)) {
+    // Landed: at the step's cell, in the plane lined up (a switch's step is the same cell in the other plane).
+    if (samePosition(cs.position, ran) && cs.headPlane === cs.plane) {
       const rest = walk.queue.slice(1)
       useWalk.setState({ queue: rest, running: null, behind: rest.length })
       pumpAgain = true
@@ -1483,7 +1491,7 @@ function pumpOnce(): void {
     const target = w.queue[w.handed]
     if (!target) return
     // Already there with nothing down the lanes: nothing to prove (a step that undid the one before it lands on your head).
-    if (w.handed === 0 && !moveBusy() && samePosition(useCyberspace.getState().position, target)) {
+    if (w.handed === 0 && !moveBusy() && samePosition(useCyberspace.getState().position, target) && useCyberspace.getState().plane === useCyberspace.getState().headPlane) {
       const rest = w.queue.slice(1)
       useWalk.setState({ queue: rest, behind: rest.length })
       continue
@@ -1553,6 +1561,7 @@ useCyberspace.subscribe((s, prev) => {
   // Under gravity, down follows the view: a turn that changes it holds from now.
   if (turned) turnGravity()
   const w = useWalk.getState()
+  if (s.plane !== prev.plane) planeStep(s)
   // Your head moved mid-fall with none of the walk's own hops in flight:
   // another device's move, or a chain cut short. The fall's hops would start
   // from a place you never were, so it goes, with the walk, back to the head.
@@ -1568,6 +1577,24 @@ useCyberspace.subscribe((s, prev) => {
   }
   pump()
 })
+
+/**
+ * A plane switched at your head while walking: WALK has no COMMIT to take
+ * you there, so the switch is a step of the walk's own, a hop to the same
+ * cell in the plane now lined up, shown at once like every press. Steps
+ * already queued and not yet handed on are taken in that plane anyway, so
+ * only an idle walk needs one. Without it you stayed in the plane you left
+ * while the scene showed the other, and the next step crossed without a word
+ * (found in the plane-switch sweep, 2026-11-29). A switch back before it is
+ * proved leaves nothing to prove (pumpOnce: same cell, same plane).
+ */
+function planeStep(s: ReturnType<typeof useCyberspace.getState>): void {
+  if (s.plane === s.headPlane) return
+  const w = useWalk.getState()
+  if (w.queue.length > 0 || w.open !== null || w.running !== null || w.handed > 0 || fall !== null) return
+  const next = [{ ...s.position }]
+  useWalk.setState({ queue: next, behind: next.length })
+}
 
 /** Whether `ahead` events ahead (store/walkAhead.ts) shows the LOSING SYNC warning at all. */
 export function losingSync(ahead: number): boolean {

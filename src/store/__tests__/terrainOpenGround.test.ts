@@ -102,7 +102,7 @@ function hold(ev: NostrEvent): void {
 
 function standAt(p: { x: bigint; y: bigint; z: bigint; plane: number }): void {
   const at = { x: p.x, y: p.y, z: p.z }
-  useCyberspace.setState({ position: { ...at }, cursor: { ...at }, anchor: { ...at }, plane: p.plane as 0 | 1, walking: false, spectate: null, exploreIndex: null, transit: null })
+  useCyberspace.setState({ position: { ...at }, cursor: { ...at }, anchor: { ...at }, plane: p.plane as 0 | 1, headPlane: p.plane as 0 | 1, anchorPlane: p.plane as 0 | 1, walking: false, spectate: null, exploreIndex: null, transit: null })
 }
 
 beforeEach(async () => {

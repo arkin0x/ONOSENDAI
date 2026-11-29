@@ -3,15 +3,17 @@
  * cube with your cell in it as a red dot (arkinox, 2026-11-29: "could the 3D
  * compass in terrain mode have a green cube in the center ... inside the cube
  * you see a small red dot indicating where you are in relation to the cube's
- * volume"), large, with no arrows and each axis letter on its + face (then:
- * "make the box much bigger, ditch the arrows, put the letters directly on
- * their respective faces").
+ * volume"), large, with no arrows and each axis label at its + face's
+ * centre (then: "make the box much bigger, ditch the arrows, put the letters
+ * directly on their respective faces"; and after the screenshots: "keep the
+ * letters it had before centered in their faces. The faces should not be
+ * green. Just keep the green box outline").
  */
 
 import inspector from 'node:inspector'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Group, MeshBasicMaterial, Quaternion, Vector3, type Mesh, type Object3D } from 'three'
-import { CHUNK_LAYOUT, CompassScene, dotAt, faceSeen, localDir, nowhere, placeTerrainSun, seeHere, type FaceLetter, type SunParts } from '../Compass3D'
+import { CompassScene, CHUNK_LAYOUT, dotAt, farFace, labelAt, localDir, nowhere, placeTerrainSun, seeHere, type LabelPosition, type SunParts } from '../Compass3D'
 import { canonicalQuaternion, renderDirection, topDownQuaternion, viewAxes, type Position } from '../../lib/space'
 import { useCyberspace } from '../../store/useCyberspace'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
@@ -151,15 +153,14 @@ describe('the update path', () => {
     expect(kb).toBeLessThan(16)
   })
 
-  it('allocates nothing on a drawn frame: the letters turned to the eye, and the sun placed, grown and dimmed', async () => {
-    const stub = (): FaceLetter => ({ axis: 'x', group: new Group(), ink: { opacity: 1 }, shade: { opacity: 1 }, outward: new Quaternion(), inward: new Quaternion(0, 1, 0, 0) }) as unknown as FaceLetter
-    const letters = [stub(), stub(), stub()]
+  it('allocates nothing on a drawn frame: the labels placed on their faces, and the sun placed, grown and dimmed', async () => {
+    const at = new Vector3()
     const eye = new Vector3(3, 2, 4)
     const pose = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 1.3)
     const parts: SunParts = { group: new Group(), disc: new MeshBasicMaterial({ transparent: true }), ring: new MeshBasicMaterial({ transparent: true }) }
     const rounds = (): void => {
       for (let i = 0; i < 100_000; i++) {
-        faceSeen(letters[0], CANON.x, eye); faceSeen(letters[1], CANON.y, eye); faceSeen(letters[2], CANON.z, eye)
+        labelAt(CANON.x, true, 1, at); farFace(CANON.x, eye); labelAt(CANON.y, true, 1, at); farFace(CANON.y, eye); labelAt(CANON.z, true, 1, at); farFace(CANON.z, eye)
         placeTerrainSun(parts, CANON.z, pose, 1)
       }
     }
@@ -200,85 +201,80 @@ describe('CompassScene', () => {
     expect(find('compass-centre')).toHaveLength(0)
   })
 
-  it('drops the arrows and the floating labels\' places in TERRAIN, and keeps them in every other mode', async () => {
+  /** The scene drawn once at 128px, the labels it hands up kept (a copy of each). */
+  async function labelsFor(chunk: boolean, pose = new Quaternion(), given = CANON): Promise<LabelPosition[]> {
+    let got: LabelPosition[] = []
+    root = await r3fRoot({ width: 128, height: 128 })
+    await root.render(<CompassScene onLabelsUpdate={(l) => { got = l.map((p) => ({ ...p, screen: { ...p.screen } })) }} onSun={() => {}} pose={pose} given={given} sun chunk={chunk} />)
+    await root.frame()
+    await root.frame()
+    return got
+  }
+  /** Where a point in the compass's frame lands on a 128px panel for a pose. */
+  const onPanel = (p: Vector3, pose: Quaternion): { x: number; y: number } => {
+    const cam = root!.state().camera
+    cam.quaternion.copy(pose); cam.position.set(0, 0, 5).applyQuaternion(pose); cam.updateMatrixWorld()
+    const v = p.clone().project(cam)
+    return { x: (v.x * 0.5 + 0.5) * 128, y: (-v.y * 0.5 + 0.5) * 128 }
+  }
+
+  it('drops the arrows and the green faces in TERRAIN, keeping only the box\'s outline, and keeps the arrows in every other mode', async () => {
     await show(false)
     expect(find('compass-shaft')).toHaveLength(3)
     expect(find('compass-head')).toHaveLength(3)
-    for (const a of ['x', 'y', 'z']) expect(find(`compass-letter-${a}`)).toHaveLength(0)
     await root!.unmount()
-    let labels = 0
-    root = await r3fRoot({ width: 128, height: 128 })
-    await root.render(<CompassScene onLabelsUpdate={() => { labels++ }} onSun={() => {}} pose={new Quaternion()} given={CANON} sun chunk />)
-    await root.frame()
-    await root.frame()
+    await show(true)
     expect(find('compass-shaft')).toHaveLength(0)
     expect(find('compass-head')).toHaveLength(0)
-    expect(labels).toBe(0)
-    for (const a of ['x', 'y', 'z']) expect(find(`compass-letter-${a}`)).toHaveLength(1)
+    // The chunk is its outline and the dot, and nothing else: no fill.
+    const chunk = find('compass-chunk')[0]
+    expect(chunk.children.map((c) => c.name).sort()).toEqual(['compass-chunk-edges', 'compass-here'])
+    let meshes = 0
+    chunk.traverse((o) => { if ((o as Mesh).isMesh && o.name !== 'compass-here' && o.name !== 'compass-chunk-edges') meshes++ })
+    expect(meshes).toBe(0)
   })
 
-  it('puts each letter on its own + face in the field frame (§11.1, left handed): X on the right, Y on top, Z ahead', async () => {
-    await show(true)
-    const centre = (a: string): Vector3 => find(`compass-letter-${a}`)[0].getWorldPosition(new Vector3())
-    const lift = half * CHUNK_LAYOUT.letterLift
-    // Facing +Z with +Y up: +X is to the right, +Y up, +Z ahead (into the screen, -z in three's frame).
-    close(centre('x'), lift, 0, 0)
-    close(centre('y'), 0, lift, 0)
-    close(centre('z'), 0, 0, -lift)
+  it('puts each label at the centre of its own + face in the field frame (§11.1, left handed): X right, Y up, Z ahead', async () => {
+    const pose = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 0.5).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -0.4))
+    const got = await labelsFor(true, pose)
+    expect(got.map((l) => l.axis)).toEqual(['x', 'y', 'z'])
+    const centre: Record<string, Vector3> = { x: new Vector3(half, 0, 0), y: new Vector3(0, half, 0), z: new Vector3(0, 0, -half) }
+    for (const l of got) {
+      const want = onPanel(centre[l.axis], pose)
+      expect(l.screen.x).toBeCloseTo(want.x, 6)
+      expect(l.screen.y).toBeCloseTo(want.y, 6)
+    }
   })
 
-  /** A letter's own axes in the compass's frame, seen by a camera turned `yaw` about +Y and tipped `pitch` about +X. */
-  async function letterAxes(a: string, yawRad: number, pitchRad = 0): Promise<{ right: Vector3; up: Vector3; normal: Vector3 }> {
-    root = await r3fRoot({ width: 128, height: 128 })
-    const pose = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yawRad).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), pitchRad))
-    await root.render(<CompassScene onLabelsUpdate={() => {}} onSun={() => {}} pose={pose} given={CANON} sun chunk />)
-    await root.frame()
-    const q = find(`compass-letter-${a}`)[0].getWorldQuaternion(new Quaternion())
-    const out = { right: new Vector3(1, 0, 0).applyQuaternion(q), up: new Vector3(0, 1, 0).applyQuaternion(q), normal: new Vector3(0, 0, 1).applyQuaternion(q) }
-    await root.unmount()
-    root = null
-    return out
-  }
-
-  it('lays each letter flat on its face, upright, reading from outside: X and Z with +Y up, Y with +Z up', async () => {
-    // Each seen from outside its face (the camera past it): its normal the face's outward normal, its right the screen's right.
-    const x = await letterAxes('x', Math.PI / 2) // the camera out past +X
-    close(x.normal, 1, 0, 0); close(x.up, 0, 1, 0); close(x.right, 0, 0, -1)
-    const z = await letterAxes('z', Math.PI) // the camera out past +Z (three's -z)
-    close(z.normal, 0, 0, -1); close(z.up, 0, 1, 0); close(z.right, -1, 0, 0)
-    const y = await letterAxes('y', 0, -Math.PI / 2) // the camera over the top, looking down
-    close(y.normal, 0, 1, 0); close(y.up, 0, 0, -1); close(y.right, 1, 0, 0)
+  it('reads the frame the right way round: facing +Z with +Y up, X is right of centre, Y above it, Z at the centre', async () => {
+    const got = await labelsFor(true)
+    const [x, y, z] = got
+    expect(x.screen.x).toBeGreaterThan(64 + 10)
+    expect(x.screen.y).toBeCloseTo(64, 6)
+    expect(y.screen.y).toBeLessThan(64 - 10)
+    expect(y.screen.x).toBeCloseTo(64, 6)
+    expect(z.screen.x).toBeCloseTo(64, 6)
+    expect(z.screen.y).toBeCloseTo(64, 6)
+    // Every + face is the far side from in front of the cube facing +Z: all three faint.
+    expect(got.every((l) => l.faint)).toBe(true)
   })
 
-  it('turns a letter seen from inside, through the cube, half round about its up, so it still reads left to right', async () => {
-    // The canonical camera, in front of the cube facing +Z, sees the +Z face from inside: Z faces the camera, its right still the screen's right.
-    const z = await letterAxes('z', 0)
-    close(z.normal, 0, 0, 1); close(z.up, 0, 1, 0); close(z.right, 1, 0, 0)
-    // Never mirrored: a mirroring scale would cull its strokes.
-    await show(true)
-    for (const a of ['x', 'y', 'z']) expect(find(`compass-letter-${a}`)[0].scale.toArray()).toEqual([1, 1, 1])
+  it('keeps the labels out past the arrows in every other mode, never faint', async () => {
+    const got = await labelsFor(false)
+    expect(got[0].screen.x).toBeGreaterThan(onPanel(new Vector3(half, 0, 0), new Quaternion()).x + 2)
+    expect(got.some((l) => l.faint)).toBe(false)
   })
 
-  it('follows the view: in the top-down map the Z letter lies on the face toward the top of the screen', async () => {
-    root = await r3fRoot({ width: 128, height: 128 })
-    const top = dirsFor(topDownQuaternion())
-    await root.render(<CompassScene onLabelsUpdate={() => {}} onSun={() => {}} pose={new Quaternion()} given={top} sun chunk />)
-    await root.frame()
-    const z = find('compass-letter-z')[0].getWorldPosition(new Vector3())
-    expect(z.clone().normalize().dot(top.z)).toBeCloseTo(1, 9)
-    expect(z.y).toBeGreaterThan(0)
+  it('follows the view: in the top-down map the Z label sits on the face toward the top of the screen', async () => {
+    const got = await labelsFor(true, new Quaternion(), dirsFor(topDownQuaternion()))
+    expect(got[2].screen.y).toBeLessThan(64 - 10)
   })
 
-  it('sees a face from outside only past its plane, and dims the letter on the far side', () => {
-    const inward = new Quaternion(0, 1, 0, 0)
-    const l = { axis: 'x', group: new Group(), ink: { opacity: 1 }, shade: { opacity: 1 }, outward: new Quaternion(), inward } as unknown as FaceLetter
-    expect(faceSeen(l, CANON.x, new Vector3(5, 0, 0))).toBe(true)
-    expect(l.group.quaternion.equals(l.outward)).toBe(true)
-    expect(l.ink.opacity).toBe(1)
-    expect(faceSeen(l, CANON.x, new Vector3(half - 0.01, 0, 5))).toBe(false)
-    expect(l.group.quaternion.equals(inward)).toBe(true)
-    expect(l.ink.opacity).toBeLessThan(1)
-    expect(l.ink.opacity).toBeGreaterThan(0.2)
+  it('draws a face\'s label faint only while that face is the far side of the cube', () => {
+    expect(farFace(CANON.x, new Vector3(5, 0, 0))).toBe(false)
+    expect(farFace(CANON.x, new Vector3(half - 0.01, 0, 5))).toBe(true)
+    expect(farFace(CANON.z, new Vector3(0, 0, -5))).toBe(false)
+    expect(labelAt(CANON.y, true, 1, new Vector3()).toArray()).toEqual([0, half, 0])
   })
 
   it('draws a frame when TERRAIN comes on or goes off, though the view holds still', async () => {

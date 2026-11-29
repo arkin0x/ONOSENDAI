@@ -46,14 +46,15 @@
  * directly on their respective faces, and make the black sun get bigger if it
  * would go out of frame on the left or right of the box"). The cube is the
  * chunk you are in (an aligned h5, 32 cubed: lib/terrain/coords.ts), in
- * TERRAIN's mint, a faint fill with clear edges, laid along the cyberspace
- * axes, so it turns with the view. It fills most of the panel, which is
- * larger in TERRAIN (styles.css). There are no arrows: each + face carries its
- * axis letter, X red, Y green, Z blue, drawn on the face as strokes so it turns
- * with the cube; a face seen from inside, through the cube, shows its letter
- * dimmed and turned to read the right way round (faceSeen). The red dot is your
+ * TERRAIN's mint, laid along the cyberspace axes, so it turns with the view. It fills most of the panel, which is
+ * larger in TERRAIN (styles.css). It is drawn as its mint edges alone, no
+ * fill (arkinox, 2026-11-29: "The faces should not be green. Just keep the
+ * green box outline"). There are no arrows: each axis label, the same X, Y
+ * and Z as every other mode's, sits at the centre of its + face ("keep the
+ * letters it had before centered in their faces"), always upright, and faint
+ * while that face is the far side of the cube. The red dot is your
  * head's cell in that chunk (0 to 31 on each axis), drawn over everything so
- * the faces never hide it, and moved only when the cell changes. The sun keeps
+ * the edges never hide it, and moved only when the cell changes. The sun keeps
  * its bearing, out past the cube along +Z; where that would put it off the
  * panel, it rests on the panel's edge instead, and off the left or right it
  * grows the further out it would be (sunFrame), so its side still reads.
@@ -61,9 +62,8 @@
  */
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Group, Matrix4, Quaternion, Vector3, type Mesh, type MeshBasicMaterial } from 'three'
-import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { BufferGeometry, Color, Float32BufferAttribute, Quaternion, Vector3, type Group, type Mesh, type MeshBasicMaterial } from 'three'
 import { useCyberspace } from '../store/useCyberspace'
 import { cameraPose } from '../lib/cameraPose'
 import type { AxisName, Position, ViewAxes } from '../lib/space'
@@ -72,9 +72,11 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { outlineMaterial, sizeOutline } from './hiddenParts'
 import { N } from '../lib/terrain/coords'
 
-interface LabelPosition {
+export interface LabelPosition {
   axis: 'x' | 'y' | 'z'
   screen: { x: number; y: number }
+  /** TERRAIN: its face is the far side of the cube, seen through it. */
+  faint: boolean
 }
 
 /** The labels, in the order they are drawn. */
@@ -145,7 +147,6 @@ const SUN_GLOW = '#d48cff'
 const CHUNK_HALF = 0.9
 /** TERRAIN's mint (styles.css --terrain-mode). */
 const CHUNK_MINT = '#7cffc4'
-const CHUNK_FILL_OPACITY = 0.12
 const CHUNK_EDGE_PX = 1.5
 const CHUNK_EDGE_OPACITY = 0.95
 /** The red dot: your cell in the chunk, a fifth of the cube's half side, as it was beside the smaller cube. */
@@ -159,25 +160,8 @@ const DOT_SPAN = CHUNK_HALF - DOT_RADIUS
 
 /** The axis colours, the arrows' and the labels' (styles.css .compass-label--x/y/z). */
 const AXIS_COLOR = { x: '#ff4444', y: '#44ff44', z: '#4488ff' } as const
-/** A face letter's height and width on its face, in the compass's units. */
-const LETTER_H = CHUNK_HALF * 0.9
-const LETTER_W = LETTER_H * 0.72
-/** Its stroke, CSS px, and the dark stroke under it that keeps it legible over any scene. */
-const LETTER_PX = 3
-const LETTER_SHADE_PX = 6.5
-const LETTER_SHADE = '#02060a'
-const LETTER_SHADE_OPACITY = 0.55
-/** A letter's opacity on a face seen from inside, through the cube. */
-const LETTER_BACK = 0.5
-/** Just off the face, so the letter never fights the fill for the same depth. */
-const LETTER_LIFT = 1.002
-
-/** The letters as strokes in a unit box (x right, y up, -0.5 to 0.5), four numbers a stroke. */
-const GLYPHS: Record<'x' | 'y' | 'z', readonly number[]> = {
-  x: [-0.5, -0.5, 0.5, 0.5, -0.5, 0.5, 0.5, -0.5],
-  y: [-0.5, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 0, 0, -0.5],
-  z: [-0.5, 0.5, 0.5, 0.5, 0.5, 0.5, -0.5, -0.5, -0.5, -0.5, 0.5, -0.5],
-}
+/** A label's opacity while its face is the far side of the cube. */
+const FAINT_LABEL = 0.45
 
 /** Local-frame direction that a cyberspace axis currently points along. */
 export function localDir(axes: ViewAxes, axis: AxisName): Vector3 {
@@ -280,94 +264,21 @@ function makeChunkCube(): { edges: LineSegments2; dispose: () => void } {
   return { edges, dispose: () => { geometry.dispose(); material.dispose() } }
 }
 
-/** One face letter: its group (placed on the face, turned to it), its two strokes' materials, and its two turns (faceOn). */
-export interface FaceLetter {
-  axis: 'x' | 'y' | 'z'
-  group: Group
-  ink: LineMaterial
-  shade: LineMaterial
-  /** Lying on the face reading from outside the cube, and the same turned about its up to read from inside. */
-  outward: Quaternion
-  inward: Quaternion
-}
-
-/**
- * The three face letters, X, Y and Z in their axis colours, each a group of
- * two stroke objects (a dark stroke under the coloured one) sharing one
- * geometry, made once per compass that shows the chunk. faceOn places them.
- */
-function makeFaceLetters(): { letters: FaceLetter[]; dispose: () => void } {
-  const owned: Array<{ dispose: () => void }> = []
-  const letters = AXES.map((axis): FaceLetter => {
-    const g = GLYPHS[axis]
-    const pos = new Float32Array((g.length / 4) * 6)
-    for (let i = 0, o = 0; i < g.length; i += 4, o += 6) {
-      pos[o] = g[i] * LETTER_W; pos[o + 1] = g[i + 1] * LETTER_H; pos[o + 2] = 0
-      pos[o + 3] = g[i + 2] * LETTER_W; pos[o + 4] = g[i + 3] * LETTER_H; pos[o + 5] = 0
-    }
-    const geometry = new LineSegmentsGeometry()
-    geometry.setPositions(pos)
-    const shade = outlineMaterial({ color: LETTER_SHADE, opacity: LETTER_SHADE_OPACITY, px: LETTER_SHADE_PX })
-    const ink = outlineMaterial({ color: AXIS_COLOR[axis], opacity: 1, px: LETTER_PX })
-    const group = new Group()
-    group.name = `compass-letter-${axis}`
-    for (const [m, order] of [[shade, 2], [ink, 3]] as const) {
-      const line = new LineSegments2(geometry, m)
-      line.frustumCulled = false
-      line.renderOrder = order
-      group.add(line)
-    }
-    owned.push(geometry, shade, ink)
-    return { axis, group, ink, shade, outward: new Quaternion(), inward: new Quaternion() }
-  })
-  return { letters, dispose: () => { for (const o of owned) o.dispose() } }
-}
-
-const BASIS = new Matrix4()
-const RIGHT = new Vector3()
-
-const BACK = new Vector3()
-
-/**
- * Lays each letter on its + face for these directions: centred on the face,
- * just off it, its up along +Y (on the Y face along +Z, so it reads from the
- * front, looking down), its right so that it reads from outside the cube
- * (`outward`), and the same turned half round about its up, so that it reads
- * from inside (`inward`). It starts reading from outside; faceSeen picks.
- */
-export function faceOn(letters: readonly FaceLetter[], dirs: Dirs): void {
-  for (const l of letters) {
-    const n = dirs[l.axis]
-    const up = l.axis === 'y' ? dirs.z : dirs.y
-    // Seen from outside, looking down -n with `up` up, the screen's right is up x n.
-    RIGHT.crossVectors(up, n)
-    l.outward.setFromRotationMatrix(BASIS.makeBasis(RIGHT, up, n))
-    // From inside, looking down +n: right and the normal both turn round.
-    RIGHT.negate()
-    l.inward.setFromRotationMatrix(BASIS.makeBasis(RIGHT, up, BACK.copy(n).negate()))
-    l.group.quaternion.copy(l.outward)
-    l.group.position.copy(n).multiplyScalar(CHUNK_HALF * LETTER_LIFT)
-  }
-}
-
-/**
- * Whether the + face along `n` is seen from outside by a camera at `eye`:
- * the eye lies past the face's plane. A face seen from inside, through the
- * cube, would show its letter mirrored, so the letter is turned half round
- * about its up (`inward`, never a mirroring scale, which would turn its
- * strokes' faces away and cull them) to read the right way, and dimmed: it is
- * the far side. No allocation: it runs on each drawn frame.
- */
-export function faceSeen(letter: FaceLetter, n: Vector3, eye: Vector3): boolean {
-  const outside = n.dot(eye) > CHUNK_HALF
-  letter.group.quaternion.copy(outside ? letter.outward : letter.inward)
-  letter.ink.opacity = outside ? 1 : LETTER_BACK
-  letter.shade.opacity = LETTER_SHADE_OPACITY * (outside ? 1 : LETTER_BACK)
-  return outside
-}
-
 /** The layout the tests check the chunk cube against. */
-export const CHUNK_LAYOUT = { half: CHUNK_HALF, dotRadius: DOT_RADIUS, dotSpan: DOT_SPAN, letterLift: LETTER_LIFT } as const
+export const CHUNK_LAYOUT = { half: CHUNK_HALF, dotRadius: DOT_RADIUS, dotSpan: DOT_SPAN } as const
+
+/**
+ * Where an axis label goes, in the compass's frame, written to `out`: out
+ * past its arrow in every other mode, at its + face's centre in TERRAIN.
+ */
+export function labelAt(dir: Vector3, chunk: boolean, arrowLength: number, out: Vector3): Vector3 {
+  return out.copy(dir).multiplyScalar(chunk ? CHUNK_HALF : arrowLength + LABEL_OFFSET)
+}
+
+/** Whether the + face along `n` is the far side of the cube from a camera at `eye`: the eye is not past its plane. */
+export const farFace = (n: Vector3, eye: Vector3): boolean => n.dot(eye) <= CHUNK_HALF
+
+const LABEL_AT = new Vector3()
 
 const INVERSE = new Quaternion()
 
@@ -697,10 +608,8 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
   const arrowLength = sun ? SUN_ARROW : ARROW_LENGTH
   const cube = useMemo(() => (chunk ? makeChunkCube() : null), [chunk])
   useEffect(() => () => cube?.dispose(), [cube])
-  // TERRAIN's face letters, laid on their faces again whenever the axes change.
-  const letters = useMemo(() => (chunk ? makeFaceLetters() : null), [chunk])
-  useEffect(() => () => letters?.dispose(), [letters])
-  useLayoutEffect(() => { if (letters) faceOn(letters.letters, dirs) }, [letters, dirs])
+  // The labels' places, written over on each drawn frame and handed up: made once.
+  const labels = useRef<LabelPosition[]>(AXES.map((axis) => ({ axis, screen: { x: 0, y: 0 }, faint: false })))
   const dot = useRef<Mesh>(null)
   const here = useRef(nowhere())
   // Your cell, looked at on each store change and acted on only when it
@@ -736,13 +645,6 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
       camera.position.set(0, 0, CAMERA_DISTANCE).applyQuaternion(pose)
       if (sun) onSun(chunk ? placeTerrainSun(sunParts.current, dirs.z, pose, (size.width || 1) / (size.height || 1)) : placeSun(sunParts.current, dirs.z, pose))
       if (cube) sizeOutline(cube.edges.material, size)
-      if (letters) {
-        for (const l of letters.letters) {
-          sizeOutline(l.ink, size)
-          sizeOutline(l.shade, size)
-          faceSeen(l, dirs[l.axis], camera.position)
-        }
-      }
       const d = dot.current
       if (d) {
         d.visible = !Number.isNaN(here.current.cell[0])
@@ -750,19 +652,13 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
       }
     }
 
-    // TERRAIN has no labels to place: its letters are on the cube.
-    if (chunk) {
-      if (step === 'draw') gl.render(scene, camera)
-      return
+    for (const l of labels.current) {
+      const projected = labelAt(dirs[l.axis], chunk, arrowLength, LABEL_AT).project(camera)
+      l.screen.x = (projected.x * 0.5 + 0.5) * size.width
+      l.screen.y = (-projected.y * 0.5 + 0.5) * size.height
+      l.faint = chunk && farFace(dirs[l.axis], camera.position)
     }
-    const labels: LabelPosition[] = (['x', 'y', 'z'] as const).map((axis) => {
-      const world = dirs[axis].clone().multiplyScalar(arrowLength + LABEL_OFFSET)
-      const projected = world.project(camera)
-      const x = (projected.x * 0.5 + 0.5) * size.width
-      const y = (-projected.y * 0.5 + 0.5) * size.height
-      return { axis, screen: { x, y } }
-    })
-    onLabelsUpdate(labels)
+    onLabelsUpdate(labels.current)
     if (step === 'draw') gl.render(scene, camera)
   }, 1)
 
@@ -775,20 +671,13 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
           <Arrow dir={dirs.z} color={AXIS_COLOR.z} length={arrowLength} />
         </>
       )}
-      {cube && letters ? (
-        // The chunk: a faint mint fill (both sides, so the far faces tint too)
-        // and clear mint edges, neither writing depth, so the dot, the far
-        // edges and the far faces' letters show through. The cube is the same
-        // from any quarter turn, so it needs no turning of its own: the
-        // camera's pose turns it. The letters lie on the + faces (faceOn). The
-        // dot draws last and over everything.
+      {cube ? (
+        // The chunk: its mint edges alone, no fill, writing no depth. The cube
+        // is the same from any quarter turn, so it needs no turning of its
+        // own: the camera's pose turns it. The dot draws last and over
+        // everything.
         <group name="compass-chunk">
-          <mesh renderOrder={0}>
-            <boxGeometry args={[CHUNK_HALF * 2, CHUNK_HALF * 2, CHUNK_HALF * 2]} />
-            <meshBasicMaterial color={CHUNK_MINT} transparent opacity={CHUNK_FILL_OPACITY} depthWrite={false} side={DoubleSide} forceSinglePass toneMapped={false} />
-          </mesh>
           <primitive object={cube.edges} />
-          {letters.letters.map((l) => <primitive key={l.axis} object={l.group} />)}
           <mesh ref={dot} name="compass-here" renderOrder={5} visible={false}>
             <sphereGeometry args={[DOT_RADIUS, 16, 12]} />
             <meshBasicMaterial color={DOT_RED} depthTest={false} depthWrite={false} transparent toneMapped={false} />
@@ -860,6 +749,7 @@ export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidde
     if (!span || !at) return
     span.style.left = `${at.screen.x}px`
     span.style.top = `${at.screen.y}px`
+    span.style.opacity = at.faint ? String(FAINT_LABEL) : ''
   }, [])
   // A span placed as it arrives: positions that came in between the render
   // and its arrival are not lost.
@@ -871,23 +761,22 @@ export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidde
     return { x: one('x'), y: one('y'), z: one('z') }
   }, [place])
 
+  // The scene hands the same three places over on each drawn frame, written
+  // over in place; they are copied here, in place too, so a turn allocates
+  // nothing, and a span moves only when its label moved half a pixel or more.
   const handleLabelsUpdate = useCallback((newLabels: LabelPosition[]) => {
     const prev = placed.current
-    if (
-      prev.length === newLabels.length &&
-      prev.every((p, i) =>
-        Math.abs(p.screen.x - newLabels[i].screen.x) < 0.5 &&
-        Math.abs(p.screen.y - newLabels[i].screen.y) < 0.5
-      )
-    ) {
-      return
-    }
-    placed.current = newLabels
     if (prev.length === 0) {
+      placed.current = newLabels.map((l) => ({ axis: l.axis, screen: { x: l.screen.x, y: l.screen.y }, faint: l.faint }))
       setShown(true)
       return
     }
-    for (const { axis } of newLabels) place(axis)
+    for (let i = 0; i < newLabels.length; i++) {
+      const p = prev[i], n = newLabels[i]
+      if (Math.abs(p.screen.x - n.screen.x) < 0.5 && Math.abs(p.screen.y - n.screen.y) < 0.5 && p.faint === n.faint) continue
+      p.screen.x = n.screen.x; p.screen.y = n.screen.y; p.faint = n.faint
+      place(p.axis)
+    }
   }, [place])
 
   return (
@@ -908,8 +797,7 @@ export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidde
         <pointLight position={[5, 5, 5]} intensity={0.8} />
         <CompassScene onLabelsUpdate={handleLabelsUpdate} onSun={handleSun} pose={pose} given={dirs} sun={sun} chunk={terrain} />
       </Canvas>
-      {/* TERRAIN's letters are on the cube's faces; the floating labels are every other mode's. */}
-      {shown && !terrain && AXES.map((axis) => (
+      {shown && AXES.map((axis) => (
         <span key={axis} ref={attach[axis]} className={`compass-label compass-label--${axis}`}>
           {axis.toUpperCase()}
         </span>

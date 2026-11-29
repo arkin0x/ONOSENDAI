@@ -132,7 +132,7 @@ describe('where it is used', () => {
     expect(chains).toMatch(/const CHAIN_READ = \{ evenHung: true, perRelay: true \}/)
     expect(chains).toMatch(/gatherChain\(\(f\) => query\(f, \{ \.\.\.CHAIN_READ, offThread: true, onAnswers: opts\.onAnswers \}\)/)
     // A catch-up's every question on both paths (chains.ts catchUpAsker): the first, the pages, a missing event by id.
-    expect(chains).toMatch(/firstQuestion\(f, maxWait, \{ \.\.\.read, offThread: true, untilSilent: FIRST_SILENT, onAnswers: opts\.onAnswers \}/)
+    expect(chains).toMatch(/firstQuestion\(f, maxWait, \{ \.\.\.read, offThread: true, untilSilent: silent\(FIRST_SILENT\), onAnswers: opts\.onAnswers \}/)
     expect(chains).toMatch(/const read2: ReadOptions = \{ perRelay: true, offThread: true, onAnswers: opts\.onAnswers \}/)
     expect(chains.match(/offThread: true/g)).toHaveLength(3)
   })

@@ -57,6 +57,7 @@ import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { useCyberspace } from '../../store/useCyberspace'
 import { actionEvent } from './chainFixtures'
 import { DEFAULT_RELAY } from '../../store/useRelays'
+import { HEAD_LIMIT } from '../chains'
 import { newestOnRelays } from '../../store/useCyberspace'
 import type { NostrEvent } from '../events'
 
@@ -100,7 +101,7 @@ describe('the watch on your own chain', () => {
   it('asks for new events whatever their created_at: no since, one stored event', () => {
     startSelfSync()
     const own = net.filters.find((f) => f.authors?.includes(S().identity.pubkey))
-    expect(own).toEqual({ kinds: [3333], authors: [S().identity.pubkey], limit: 1 })
+    expect(own).toEqual({ kinds: [3333], authors: [S().identity.pubkey], limit: HEAD_LIMIT })
   })
 
   it('a move signed long ago and published now is adopted at once, with no fetch', async () => {

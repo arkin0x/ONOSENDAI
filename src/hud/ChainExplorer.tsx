@@ -173,11 +173,13 @@ function catchingUpLabel(state: string): string {
   const fetched = `${catchingUpWords(`catching:${got}:${total}`)} of its moves fetched`
   if (!total || !eta) return fetched
   const secs = Number(eta)
+  if (secs > 3_600) return `${fetched}, over an hour left`
   return `${fetched}, about ${secs < 60 ? `${Math.max(5, Math.ceil(secs / 5) * 5)} seconds` : `${Math.ceil(secs / 60)} minute${Math.ceil(secs / 60) === 1 ? '' : 's'}`} left`
 }
 
-/** "40 S LEFT" under a minute, "3 MIN LEFT" from one on. */
+/** "40 S LEFT" under a minute, "3 MIN LEFT" from one on, "OVER 60 MIN" past an hour. */
 export function timeLeftWords(seconds: number): string {
+  if (seconds > 3_600) return 'OVER 60 MIN'
   return seconds < 60 ? `${Math.max(5, Math.ceil(seconds / 5) * 5)} S LEFT` : `${Math.ceil(seconds / 60)} MIN LEFT`
 }
 

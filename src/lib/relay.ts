@@ -1583,8 +1583,25 @@ const NO_ANSWER = 'no answer in time'
  * it was still arriving went on downloading, unread, ahead of the next
  * page, whose own wait then ran out behind it; every retry asked again and
  * fed the same loop. `maxWait` still bounds the connect.
+ *
+ * Bounded all the same (review of #1008): a question whose filter names how
+ * many events it wants (`limit`, or its `ids`) ends once the relay has sent
+ * more than that and UNTIL_SILENT_SLACK besides, so a relay trickling events
+ * forever, or flooding forged ones, cannot hold it open; and with `endAt` it
+ * ends then whatever is still arriving. Either way what arrived is kept, and
+ * checked like any answer.
  */
-export interface UntilSilent { silenceMs: number; stallMs: number }
+export interface UntilSilent { silenceMs: number; stallMs: number; endAt?: number }
+
+/** How many events past what a filter asked for a relay may send before the question is ended (untilSilent). */
+export const UNTIL_SILENT_SLACK = 10
+
+/** The most distinct events a question asked of one relay should bring, from its filter: its `limit`, or how many `ids` it names. */
+function askedFor(filter: Filter | Filter[]): number | undefined {
+  if (Array.isArray(filter)) return undefined
+  if (typeof filter.limit === 'number') return filter.limit
+  return Array.isArray(filter.ids) ? filter.ids.length : undefined
+}
 
 export interface ReadOptions { evenHung?: boolean; offThread?: boolean; stream?: { quietMs: number; capMs: number }; untilSilent?: UntilSilent; graceMs?: number; written?: boolean; perRelay?: boolean; only?: string[]; onAnswers?: (answers: RelayAnswer[]) => void }
 
@@ -1654,13 +1671,15 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
     // `untilSilent`: no deadline; a look every so often at when the socket, and this question, last heard anything.
     let silence: ReturnType<typeof setTimeout> | undefined
     let ownAt = Date.now()
+    const asked = untilSilent ? askedFor(filter) : undefined
+    const most = asked === undefined ? Infinity : asked + UNTIL_SILENT_SLACK
     const listen = (): void => {
       if (!untilSilent || settled) return
       const now = Date.now()
       const socketAt = now - frameAge(url)
       const heard = Math.max(ownAt, socketAt)
-      if (now - heard >= untilSilent.silenceMs || now - ownAt >= untilSilent.stallMs) { outOfTime(); return }
-      const next = Math.min(untilSilent.silenceMs - (now - heard), untilSilent.stallMs - (now - ownAt))
+      if (now - heard >= untilSilent.silenceMs || now - ownAt >= untilSilent.stallMs || (untilSilent.endAt !== undefined && now >= untilSilent.endAt)) { outOfTime(); return }
+      const next = Math.min(untilSilent.silenceMs - (now - heard), untilSilent.stallMs - (now - ownAt), untilSilent.endAt === undefined ? Infinity : untilSilent.endAt - now)
       silence = setTimeout(listen, Math.max(50, Math.min(next, 1_000)))
     }
     if (untilSilent) { ownAt = Date.now(); listen() } else if (answerMs === undefined) arm(remaining())
@@ -1675,6 +1694,8 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
           ownAt = Date.now()
           stretch()
           onEvent?.(e)
+          // More than it was asked for, and the slack besides: a relay that would never stop (untilSilent).
+          if (events.size > most) outOfTime()
         }
         sub = relay.subscribe(Array.isArray(filter) ? filter : [filter], {
           // nostr-tools reads the id before parsing: one another relay of

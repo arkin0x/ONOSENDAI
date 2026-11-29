@@ -24,6 +24,16 @@ export interface RelayModel {
   countFails?: number
   /** Never answers anything. */
   silent?: boolean
+  /**
+   * Answers a page (a REQ with `until`, no `since`, no `ids`) by sending
+   * events one at a time every `everyMs`, forever, never an EOSE: its own
+   * moves in order (`forged: false`), or copies of them with made-up ids
+   * and signatures (`forged: true`). `none: true` sends nothing to a page at
+   * all, while `chatterMs` keeps the socket busy with NOTICEs.
+   */
+  pageTrickle?: { everyMs: number; forged?: boolean; none?: boolean }
+  /** Sends a NOTICE this often while the socket is open: other traffic on the socket. */
+  chatterMs?: number
 }
 
 export interface LinkLog {
@@ -124,12 +134,16 @@ export function installLink(opts: { bytesPerSec: number; latencyMs?: number; cou
     onerror?: (() => void) | null
     onmessage?: ((e: { data: string }) => void) | null
     private listeners = new Map<string, Array<(e: unknown) => void>>()
+    private trickles = new Map<string, ReturnType<typeof setInterval>>()
+    private chatter: ReturnType<typeof setInterval> | null = null
     constructor(url: string | URL) {
       this.url = String(url)
       setTimeout(() => {
         if (this.readyState !== 0) return
         this.readyState = 1
         this.onopen?.()
+        const m = link.relays.get(this.url)
+        if (m?.chatterMs) this.chatter = setInterval(() => this.queue(JSON.stringify(['NOTICE', 'busy'])), m.chatterMs)
       }, link.latencyMs * 2)
     }
     addEventListener(type: string, fn: (e: unknown) => void): void {
@@ -174,12 +188,30 @@ export function installLink(opts: { bytesPerSec: number; latencyMs?: number; cou
           const cap = Math.min(500, ...filters.map((f) => (typeof f.limit === 'number' ? f.limit : Infinity)))
           const out = model ? sortedOf(model).filter((e) => filters.some((f) => matches(f, e))).slice(0, cap) : []
           const ping = filters.some((f) => f.limit === 0)
+          const trickle = model?.pageTrickle
+          if (trickle && filters.some((f) => f.until !== undefined && f.since === undefined && f.ids === undefined)) {
+            link.log.push({ at: Date.now(), url, type: 'REQ', sub, filters, sent: Infinity })
+            if (trickle.none) return
+            const all = model ? sortedOf(model).filter((e) => filters.some((f) => matches(f, e))) : []
+            let i = 0
+            this.trickles.set(sub, setInterval(() => {
+              const real = all[i % Math.max(1, all.length)]
+              i++
+              if (!real) return
+              const hex = (n: number): string => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join('')
+              const e = trickle.forged ? { ...real, id: hex(64), sig: hex(128) } : real
+              this.queue(JSON.stringify(['EVENT', sub, e]))
+            }, trickle.everyMs))
+            return
+          }
           if (!ping) link.log.push({ at: Date.now(), url, type: 'REQ', sub, filters, sent: out.length })
           // Written at once: the relay is fast, the phone's link is not.
           for (const e of out) this.queue(JSON.stringify(['EVENT', sub, e]))
           this.queue(JSON.stringify(['EOSE', sub]), 0, ping ? undefined : () => link.log.push({ at: Date.now(), url, type: 'EOSE-landed', sub }))
         } else if (msg[0] === 'CLOSE') {
           link.log.push({ at: Date.now(), url, type: 'CLOSE', sub })
+          const t = this.trickles.get(sub)
+          if (t) { clearInterval(t); this.trickles.delete(sub) }
         } else if (msg[0] === 'COUNT') {
           link.log.push({ at: Date.now(), url, type: 'COUNT', sub, filters: msg.slice(2) as Array<Record<string, unknown>> })
           if (model && (model.countFails ?? 0) > 0) {
@@ -201,6 +233,9 @@ export function installLink(opts: { bytesPerSec: number; latencyMs?: number; cou
       if (this.readyState === 3) return
       this.readyState = 3
       queues.delete(this)
+      for (const t of this.trickles.values()) clearInterval(t)
+      this.trickles.clear()
+      if (this.chatter) clearInterval(this.chatter)
       const e = { code: 1000, reason: '' }
       this.onclose?.(e)
       this.emit('close', e)

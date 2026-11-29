@@ -126,8 +126,8 @@ export const MAX_CHAIN_PAGES = 60
  *
  * | | Head check | Catch-up (catchUpAsker) |
  * |---|---|---|
- * | the first question | every read relay, the newest 500 | the canonical relay its newest CATCH_UP_PAGE, every other read relay its head alone (`limit: 1`); with `headOnly` (a retry, or pages kept already) the canonical relay its head alone too |
- * | pages (`until`) | every read relay | ONE relay: the canonical one (pageSource), or, when it did not answer, one other relay that holds the chain |
+ * | the first question | every read relay, the newest 500 | the canonical relay its newest CATCH_UP_PAGE, every other read relay its head alone (HEAD_LIMIT, and its newest second whole when that holds several moves: wholeNewestSecond); with `headOnly` (a retry, or pages kept already) the canonical relay its head alone too |
+ * | pages (`until`) | every read relay | ONE relay: the canonical one (pageSource), or, when it did not answer, one other relay that holds the chain; after a hole it left was filled by another holder, that holder (filledBy) |
  * | a missing event (`ids`) | every read relay | the canonical relay and the relays known to hold the chain that answered the first question (pageRelays): never a hung one, a dead one, or the read-only old relay |
  * | page size | the relay's cap (500) | catchUpPageSize: CATCH_UP_PAGE to start, then fitted to the throughput measured, CATCH_UP_PAGE_MIN to CATCH_UP_PAGE_MAX |
  * | a relay still sending | cut off at the deadline | never cut off while its socket is receiving (relay.ts ReadOptions untilSilent): only silence ends a question |
@@ -156,7 +156,7 @@ export interface ChainPageOptions {
    */
   onPaging?: () => void | Promise<void>
   /**
-   * The first question asks every relay for its head alone (`limit: 1`), the
+   * The first question asks every relay for its head alone (HEAD_LIMIT), the
    * canonical relay too: a retry, or a stretch whose pages are kept already,
    * where the newest page is in hand and asking for it again is the cost
    * that fed the loop above.
@@ -167,16 +167,30 @@ export interface ChainPageOptions {
 /** How long a catch-up page has to connect (relay.ts maxWait); once asked, only silence ends it (CHAIN_SILENT). */
 export const CHAIN_PAGE_MS = 6000
 /**
- * A catch-up page is never cut off while the relay's socket is receiving:
- * it ends as no answer only after 8 s with no frame at all, or a minute
- * with none of its own events while other traffic flows (a REQ the relay
- * dropped). A page is at most CATCH_UP_PAGE_MAX events, about 3 MB.
+ * A catch-up page is never cut off while its own moves keep arriving: it ends
+ * as no answer after 8 s with no frame at all on the socket, or 15 s with
+ * none of its own moves while other traffic flows (a REQ the relay dropped:
+ * review of #1008, a minute of that cost too much). It also ends once the
+ * relay has sent more than the page asked for (relay.ts UNTIL_SILENT_SLACK),
+ * and PAGE_GRACE_MS after the attempt's deadline (ChainPageOptions).
  */
-export const CHAIN_SILENT: UntilSilent = { silenceMs: 8_000, stallMs: 60_000 }
+export const CHAIN_SILENT: UntilSilent = { silenceMs: 8_000, stallMs: 15_000 }
 /** The first question of a catch-up, and a missing event by id: small answers, the same rule, a shorter stall. */
 export const FIRST_SILENT: UntilSilent = { silenceMs: 6_000, stallMs: 10_000 }
 /** The longest the first page waits for what onPaging returned (the count queued ahead of it). */
 export const PAGING_WAIT_MS = 1_000
+/** A question still out at the attempt's deadline is ended this long after it, with what it brought (kept, and checked). */
+export const PAGE_GRACE_MS = 10_000
+/**
+ * How many moves a relay is asked for when only its head is wanted. Not 1:
+ * the head and its previous move can share a second (nextCreatedAt allows
+ * it), and a relay orders within a second as it likes, so one slot could
+ * hold the previous move, and a catch-up end "whole" one short of the head
+ * (review of #1008). When the newest second of an answer holds several
+ * moves, that whole second is asked for as well (firstQuestion), and the
+ * head is always the chain's links' head, never the newest by order.
+ */
+export const HEAD_LIMIT = 10
 /** The most pages one catch-up attempt asks; the deadline usually ends one first. */
 export const CATCH_UP_MAX_PAGES = 400
 
@@ -427,9 +441,36 @@ async function firstQuestion(f: Filter, maxWait: number, read: ReadOptions, head
   const relays = [...new Set((read.only ?? readRelaySet()).map((u) => normalizeURL(u)))]
   const others = relays.filter((u) => u !== canonical)
   const asks: Array<Promise<RelayAnswer[]>> = []
-  if (relays.includes(canonical)) asks.push(queryEach({ ...f, limit: headOnly ? 1 : catchUpPageSize() }, maxWait, { ...read, only: [canonical] }))
-  if (others.length > 0) asks.push(queryEach({ ...f, limit: 1 }, maxWait, { ...read, only: others }))
-  return (await Promise.all(asks)).flat()
+  const canonicalLimit = headOnly ? HEAD_LIMIT : catchUpPageSize()
+  if (relays.includes(canonical)) asks.push(queryEach({ ...f, limit: canonicalLimit }, maxWait, { ...read, only: [canonical] }))
+  if (others.length > 0) asks.push(queryEach({ ...f, limit: HEAD_LIMIT }, maxWait, { ...read, only: others }))
+  const answers = (await Promise.all(asks)).flat()
+  return wholeNewestSecond(f, answers, (url) => (url === canonical ? canonicalLimit : HEAD_LIMIT), maxWait, read)
+}
+
+/**
+ * The newest second of each relay's answer, asked for whole where the answer
+ * may not hold all of it: a head ask (HEAD_LIMIT) whose newest second has
+ * several moves, or any answer that is all one second and as long as it was
+ * asked to be. Merged into that relay's answer, so the head the chain's links
+ * give is the true one (HEAD_LIMIT). One question per second in question.
+ */
+export async function wholeNewestSecond(f: Filter, answers: RelayAnswer[], limitOf: (url: string) => number, maxWait: number, read: ReadOptions): Promise<RelayAnswer[]> {
+  const bySecond = new Map<number, string[]>()
+  for (const a of answers) {
+    if (a.events.length === 0) continue
+    let newest = -Infinity
+    for (const e of a.events) if (e.created_at > newest) newest = e.created_at
+    const atNewest = a.events.filter((e) => e.created_at === newest).length
+    const limit = limitOf(normalizeURL(a.url))
+    const unsure = limit <= HEAD_LIMIT ? atNewest >= 2 : atNewest === a.events.length && a.events.length >= limit
+    if (!unsure) continue
+    bySecond.set(newest, [...(bySecond.get(newest) ?? []), normalizeURL(a.url)])
+  }
+  if (bySecond.size === 0) return answers
+  const { limit: _limit, ...rest } = f
+  const more = (await Promise.all([...bySecond].map(([second, urls]) => queryEach({ ...rest, since: second, until: second }, maxWait, { ...read, only: urls })))).flat()
+  return combineAnswers(answers, more)
 }
 
 /**
@@ -446,23 +487,46 @@ async function firstQuestion(f: Filter, maxWait: number, read: ReadOptions, head
 function catchUpAsker(pubkey: string, opts: ChainPageOptions): (f: Filter, maxWait: number, read: ReadOptions) => Promise<RelayAnswer[]> {
   let first: RelayAnswer[] | undefined
   let paging = false
+  // A holder that filled a hole the page source left: the rest of the attempt's pages come from it (filledBy).
+  let source: string | undefined
+  // Every question still out PAGE_GRACE_MS after the attempt's deadline is ended there (relay.ts UntilSilent endAt).
+  const endAt = opts.deadline === undefined ? undefined : opts.deadline + PAGE_GRACE_MS
+  const silent = (u: UntilSilent): UntilSilent => (endAt === undefined ? u : { ...u, endAt })
   return async (f, maxWait, read) => {
     if (f.until === undefined && !f.ids) {
-      const answers = await firstQuestion(f, maxWait, { ...read, offThread: true, untilSilent: FIRST_SILENT, onAnswers: opts.onAnswers }, !!opts.headOnly)
+      const answers = await firstQuestion(f, maxWait, { ...read, offThread: true, untilSilent: silent(FIRST_SILENT), onAnswers: opts.onAnswers }, !!opts.headOnly)
       first = first ? combineAnswers(first, answers) : answers
       return answers
     }
     if (opts.deadline !== undefined && Date.now() >= opts.deadline) return []
     if (!paging) { paging = true; await within(opts.onPaging?.(), PAGING_WAIT_MS) }
     const read2: ReadOptions = { perRelay: true, offThread: true, onAnswers: opts.onAnswers }
-    if (f.ids) return queryEach(f, CHAIN_PAGE_MS, { ...read2, untilSilent: FIRST_SILENT, only: pageRelays(pubkey, first) })
+    const from = source ?? pageSource(pubkey, first)
+    if (f.ids) {
+      const answers = await queryEach(f, CHAIN_PAGE_MS, { ...read2, untilSilent: silent(FIRST_SILENT), only: pageRelays(pubkey, first) })
+      source = filledBy(answers, from) ?? source
+      return answers
+    }
     const size = catchUpPageSize()
     const started = Date.now()
-    const answers = await queryEach({ ...f, limit: size }, CHAIN_PAGE_MS, { ...read2, untilSilent: CHAIN_SILENT, only: [pageSource(pubkey, first)] })
+    const answers = await queryEach({ ...f, limit: size }, CHAIN_PAGE_MS, { ...read2, untilSilent: silent(CHAIN_SILENT), only: [from] })
     const a = answers[0]
     if (a?.outcome === 'answered') notePageTime(a.events.length, Date.now() - started, size)
     return answers
   }
+}
+
+/**
+ * The relay that sent a missing move the page source `from` did not: it holds
+ * what the page source lacks, so it is asked the attempt's next pages (a
+ * page source that lost a stretch would otherwise cost two round trips a
+ * move). Undefined when the page source sent it too, or nobody did.
+ */
+export function filledBy(answers: RelayAnswer[], from: string): string | undefined {
+  const own = answers.find((a) => normalizeURL(a.url) === from)
+  if (own && own.events.length > 0) return undefined
+  const other = answers.find((a) => normalizeURL(a.url) !== from && a.events.length > 0 && !isReadFallbackRelay(a.url))
+  return other ? normalizeURL(other.url) : undefined
 }
 
 /** How long the own-chain check waits for each relay's real answer, per question. */
@@ -647,14 +711,14 @@ export function watchAuthor(pubkey: string, since: number, onEvent: (ev: NostrEv
 
 /**
  * Your own new actions as the relays take them, whatever their created_at:
- * no `since`, and `limit: 1`, so a (re)subscription costs one stored event
+ * no `since`, and `limit: HEAD_LIMIT`, so a (re)subscription costs a few stored events (the head and any move in its second)
  * and every event the relay stores from then on is delivered. A `since`
  * would drop the moves another device of yours signed while LOCAL or
  * offline and publishes now (owner's tablet, 2026-11-21: 458 moves, signed
  * hours before the phone went LIVE, never reached the open tablet).
  */
 export function watchOwnChain(pubkey: string, onEvent: (ev: NostrEvent) => void, onEose?: () => void): () => void {
-  return subscribe({ kinds: [KIND], authors: [pubkey], limit: 1 }, onEvent, onEose)
+  return subscribe({ kinds: [KIND], authors: [pubkey], limit: HEAD_LIMIT }, onEvent, onEose)
 }
 
 /** Accepts an npub, an nprofile (its relay hints dropped) or 64-char hex; returns hex, or null when it is none of them. */

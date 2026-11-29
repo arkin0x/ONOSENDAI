@@ -281,6 +281,10 @@ export const COUNT_FRESH_MS = 5_000
 export const ETA_WINDOW_MS = 30_000
 /** No time left is shown before a rate has been measured over this long. */
 export const ETA_FROM_MS = 3_000
+/** How often the time left is worked out again while nothing arrives, so a stall shows it growing. */
+export const ETA_TICK_MS = 5_000
+/** Past this, the time left is only "over" it (ChainExplorer timeLeftWords). */
+export const ETA_CAP_S = 3_600
 
 /**
  * Catching up with your other device: a stretch of this chain the relays
@@ -317,6 +321,8 @@ interface Backlog {
   countRetry: ReturnType<typeof setTimeout> | null
   /** When `got` was what (ms, events): the rate behind the time left, over ETA_WINDOW_MS. */
   samples: Array<[number, number]>
+  /** Works the time left out again every ETA_TICK_MS while open. */
+  etaTick: ReturnType<typeof setInterval> | null
   /** Attempts in a row that brought nothing. */
   idle: number
   /** Events this attempt brought so far. */
@@ -346,9 +352,10 @@ function openBacklog(pubkey: string): Backlog | null {
   if (cur) return cur
   dropBacklog()
   const since = newestOnRelays(s.events, s.published)
-  const b: Backlog = { pubkey, genesisId: s.genesisId, since, total: null, counting: false, countedAt: -Infinity, countRetry: null, samples: [], idle: 0, added: 0, retry: null, headId: null }
+  const b: Backlog = { pubkey, genesisId: s.genesisId, since, total: null, counting: false, countedAt: -Infinity, countRetry: null, samples: [], etaTick: null, idle: 0, added: 0, retry: null, headId: null }
   backlog = b
   showBacklog(b)
+  b.etaTick = setInterval(() => showBacklog(b), ETA_TICK_MS)
   return b
 }
 
@@ -413,7 +420,8 @@ export function catchUpEta(samples: ReadonlyArray<readonly [number, number]>, re
   if (span < ETA_FROM_MS || g1 <= g0) return null
   const perSecond = (g1 - g0) / (span / 1000)
   const secs = remaining / perSecond
-  // Rounded as the chip says it, so it is not redrawn every page for a second's change.
+  // Rounded as the chip says it, so it is not redrawn every page for a second's change; past ETA_CAP_S only "over" it.
+  if (secs > ETA_CAP_S) return ETA_CAP_S + 60
   return secs < 60 ? Math.max(5, Math.ceil(secs / 5) * 5) : Math.ceil(secs / 60) * 60
 }
 
@@ -436,6 +444,7 @@ function showBacklog(b: Backlog): void {
 function dropBacklog(): void {
   if (backlog?.retry) clearTimeout(backlog.retry)
   if (backlog?.countRetry) clearTimeout(backlog.countRetry)
+  if (backlog?.etaTick) clearInterval(backlog.etaTick)
   backlog = null
 }
 

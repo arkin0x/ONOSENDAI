@@ -37,9 +37,10 @@ vi.hoisted(() => {
 
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { abandoned, installLink, newestPageAsks, type Link } from './throttledLink'
-import { chainGap, hopTemplate, spawnTemplate, type NostrEvent } from '../events'
+import { buildChain, chainGap, chainHead, hopTemplate, spawnTemplate, type NostrEvent } from '../events'
 import { useRelays } from '../../store/useRelays'
-import { CATCH_UP_PAGE, CATCH_UP_PAGE_MAX, ChainGapError, fetchChainEvents, resetPageSize } from '../chains'
+import { CATCH_UP_PAGE, CATCH_UP_PAGE_MAX, CHAIN_SILENT, ChainGapError, HEAD_LIMIT, PAGE_GRACE_MS, fetchChainEvents, resetPageSize } from '../chains'
+import { UNTIL_SILENT_SLACK } from '../relay'
 import { dropRelays } from '../relay'
 
 vi.setConfig({ testTimeout: 120_000 })
@@ -88,7 +89,8 @@ async function drive<T>(p: Promise<T>, capMs = 30 * 60_000): Promise<{ value?: T
   return { value: out.value, error: out.error, ms: Date.now() - t0 }
 }
 
-const pagesOf = (l: Link): Link['log'] => l.log.filter((e) => e.type === 'REQ' && (e.filters ?? []).some((f) => f.until !== undefined))
+/** Pages: `until` without `since` (a head's whole second, since = until, is no page). */
+const pagesOf = (l: Link): Link['log'] => l.log.filter((e) => e.type === 'REQ' && (e.filters ?? []).some((f) => f.until !== undefined && f.since === undefined))
 const idAsks = (l: Link): Link['log'] => l.log.filter((e) => e.type === 'REQ' && (e.filters ?? []).some((f) => Array.isArray(f.ids) && f['#e'] === undefined && f.limit !== 0))
 
 describe('catching up 600 moves at 2 Mbit/s', () => {
@@ -115,7 +117,7 @@ describe('catching up 600 moves at 2 Mbit/s', () => {
     }
     // The first question: the canonical relay its newest page, every other relay its head alone.
     expect(newestPageAsks(link.log, CATCH_UP_PAGE)).toEqual([])
-    for (const q of newestPageAsks(link.log, 1)) expect(q.url).toBe(CANON)
+    for (const q of newestPageAsks(link.log, HEAD_LIMIT)) expect(q.url).toBe(CANON)
     // About the stretch's bytes on the link, not several relays' worth (600 moves at about 8 KB).
     expect(link.bytes).toBeLessThan(600 * 8_300 * 1.4)
     // 600 moves at about 8 KB is about 20 s of a 2 Mbit/s link; well inside a minute.
@@ -141,7 +143,7 @@ describe('catching up 600 moves at 2 Mbit/s', () => {
     expect(chainGap([...have, ...kept.values()], spawn.id)).toBeNull()
     const retryLog = link.log.slice(mark)
     // No relay is asked for more than its head: never the newest page again.
-    expect(newestPageAsks(retryLog, 1)).toEqual([])
+    expect(newestPageAsks(retryLog, HEAD_LIMIT)).toEqual([])
     // Only what is still missing is paged: the kept stretch is never asked for again.
     const retryPages = pagesOf({ ...link, log: retryLog })
     const sentInRetry = retryPages.reduce((n, p) => n + (p.sent ?? 0), 0)
@@ -151,7 +153,7 @@ describe('catching up 600 moves at 2 Mbit/s', () => {
 })
 
 describe('a hole the canonical relay leaves', () => {
-  it('is asked by id of the relays that hold the chain; the pages still come from the canonical relay alone', async () => {
+  it('is asked by id of the relays that hold the chain, and the holder that filled it pages the rest of the attempt', async () => {
     link = installLink({ bytesPerSec: 10e6 / 8, latencyMs: 80 })
     const lost = new Set([chain.length - 250, chain.length - 249, chain.length - 248].map((i) => chain[i].id))
     link.relays.set(CANON, { events: chain.filter((e) => !lost.has(e.id)) })
@@ -162,12 +164,108 @@ describe('a hole the canonical relay leaves', () => {
     expect(r.error).toBeUndefined()
     expect(chainGap([...have, ...r.value!], spawn.id)).toBeNull()
     for (const id of lost) expect(r.value!.some((e) => e.id === id)).toBe(true)
-    for (const p of pagesOf(link)) expect(p.url).toBe(CANON)
-    // The three missing moves, by id: of the holders as well as the canonical relay, one move a question.
+    // The missing move, by id: of the holders as well as the canonical relay, one move a question.
     const asks = idAsks(link)
-    expect(asks.length).toBeGreaterThanOrEqual(3)
+    expect(asks.length).toBeGreaterThanOrEqual(1)
     expect(new Set(asks.map((a) => a.url))).toEqual(new Set([CANON, PUB1, PUB2]))
     for (const a of asks) expect((a.filters![0].ids as string[]).length).toBe(1)
+    // Pages from the canonical relay until the hole; from the holder that filled it after (no crawl of two round trips a move).
+    const firstAsk = asks[0].at
+    const pages = pagesOf(link)
+    for (const p of pages.filter((p) => p.at < firstAsk)) expect(p.url).toBe(CANON)
+    const later = pages.filter((p) => p.at > firstAsk)
+    expect(later.length).toBeGreaterThan(0)
+    for (const p of later) expect([PUB1, PUB2]).toContain(p.url)
+    expect(new Set(asks.map((a) => a.at)).size).toBeLessThanOrEqual(2)
     expect(abandoned(link.log)).toEqual([])
+  })
+})
+
+/** A move after `prev` in the same second, signed, whose id sorts below `prev`'s: a relay ordering a second by id puts `prev` first. */
+function sameSecondAfter(prev: NostrEvent): NostrEvent {
+  for (let x = 1; ; x++) {
+    const t = hopTemplate({ createdAt: prev.created_at, genesisId: spawn.id, previousId: prev.id, prevCoordHex: pk, to: { x: BigInt(10_000 + x), y: 1n, z: 1n }, plane: 0, proofHash: '0'.repeat(64), mn: '0'.repeat(16), mp: 'ab'.repeat(4_000) } as never)
+    const e = JSON.parse(JSON.stringify(finalizeEvent(t, sk))) as NostrEvent
+    if (e.id < prev.id) return e
+  }
+}
+
+describe('the head and its previous move in the same second (review of #1008)', () => {
+  it('a retry with the canonical relay down still lands on the true head, not its previous move', async () => {
+    link = installLink({ bytesPerSec: 10e6 / 8, latencyMs: 80 })
+    const parent = chain[chain.length - 1]
+    const head = sameSecondAfter(parent)
+    const all = [...chain, head]
+    link.relays.set(CANON, { events: all, silent: true })
+    link.relays.set(PUB1, { events: all })
+    link.relays.set(PUB2, { events: all })
+    // An earlier attempt kept the newest 200 up to the previous move; the head was published since.
+    const have = chain.slice(0, chain.length - 400)
+    const kept = chain.slice(chain.length - 200)
+    const r = await drive(fetchChainEvents(pk, spawn.id, [...have, ...kept], have[have.length - 1].created_at, { deadline: Date.now() + 10 * 60_000, headOnly: true }))
+    expect(r.error).toBeUndefined()
+    const got = [...have, ...kept, ...r.value!]
+    expect(r.value!.some((e) => e.id === head.id)).toBe(true)
+    expect(chainHead(buildChain(got, pk))?.id).toBe(head.id)
+    // Its second was asked for whole, of the relays whose head asks held several moves of it.
+    expect(link.log.some((l) => l.type === 'REQ' && (l.filters ?? []).some((f) => f.since === head.created_at && f.until === head.created_at))).toBe(true)
+  })
+})
+
+describe('a page that would never end (review of #1008)', () => {
+  it('a relay trickling its own moves forever, never an EOSE: the page ends at the attempt\'s deadline and grace, keeping what came', async () => {
+    link = installLink({ bytesPerSec: 10e6 / 8, latencyMs: 80 })
+    link.relays.set(CANON, { events: chain, pageTrickle: { everyMs: 3_000 } })
+    link.relays.set(PUB1, { events: chain })
+    link.relays.set(PUB2, { events: chain })
+    const have = chain.slice(0, chain.length - 600)
+    const kept = new Map<string, NostrEvent>()
+    const deadline = Date.now() + 30_000
+    const r = await drive(fetchChainEvents(pk, spawn.id, have, have[have.length - 1].created_at, { deadline, onAnswers: (as) => { for (const a of as) for (const e of a.events) kept.set(e.id, e) } }), 5 * 60_000)
+    // Settled (so the catch-up's `catching` resets and its retry follows): a hole, at the deadline and grace.
+    expect(r.error).toBeInstanceOf(ChainGapError)
+    expect(r.ms).toBeLessThanOrEqual(30_000 + PAGE_GRACE_MS + 2_000)
+    // What trickled in is kept, real moves only.
+    const ids = new Set(chain.map((e) => e.id))
+    expect(kept.size).toBeGreaterThan(CATCH_UP_PAGE)
+    for (const id of kept.keys()) expect(ids.has(id)).toBe(true)
+  })
+
+  it('a relay flooding forged moves cannot hold a page: it ends past the page\'s limit, none is kept, and the holder that fills the hole pages the rest', async () => {
+    link = installLink({ bytesPerSec: 10e6 / 8, latencyMs: 80 })
+    // The canonical relay holds only its newest 150, and answers every page with forgeries.
+    link.relays.set(CANON, { events: [spawn, ...chain.slice(-150)], pageTrickle: { everyMs: 20, forged: true } })
+    link.relays.set(PUB1, { events: chain })
+    link.relays.set(PUB2, { events: chain })
+    const have = chain.slice(0, chain.length - 600)
+    const r = await drive(fetchChainEvents(pk, spawn.id, have, have[have.length - 1].created_at, { deadline: Date.now() + 10 * 60_000 }))
+    expect(r.error).toBeUndefined()
+    expect(chainGap([...have, ...r.value!], spawn.id)).toBeNull()
+    const real = new Set(chain.map((e) => e.id))
+    for (const e of r.value!) expect(real.has(e.id) || e.id === spawn.id).toBe(true)
+    // The flooded page ended once it had more than it asked for, in about the time those took.
+    const flooded = pagesOf(link).filter((p) => p.url === CANON)
+    expect(flooded).toHaveLength(1)
+    const closed = link.log.find((l) => l.type === 'CLOSE' && l.url === CANON && l.sub === flooded[0].sub && l.at >= flooded[0].at)!
+    expect(closed.at - flooded[0].at).toBeLessThan(((CATCH_UP_PAGE + UNTIL_SILENT_SLACK + 1) * 20) + 2_000)
+    // Every page after the hole was filled came from a holder that filled it.
+    const after = pagesOf(link).filter((p) => p.at > flooded[0].at)
+    expect(after.length).toBeGreaterThan(0)
+    for (const p of after) expect([PUB1, PUB2]).toContain(p.url)
+  })
+
+  it('a page the relay never answers on a busy socket ends after CHAIN_SILENT.stallMs of nothing of its own, not a minute', async () => {
+    link = installLink({ bytesPerSec: 10e6 / 8, latencyMs: 80 })
+    link.relays.set(CANON, { events: chain, pageTrickle: { everyMs: 1_000, none: true }, chatterMs: 500 })
+    link.relays.set(PUB1, { events: chain })
+    link.relays.set(PUB2, { events: chain })
+    const have = chain.slice(0, chain.length - 600)
+    void fetchChainEvents(pk, spawn.id, have, have[have.length - 1].created_at, { deadline: Date.now() + 10 * 60_000 }).catch(() => {})
+    for (let i = 0; i < 300; i++) await vi.advanceTimersByTimeAsync(100)
+    const page = pagesOf(link).find((p) => p.url === CANON)!
+    const closed = link.log.find((l) => l.type === 'CLOSE' && l.url === CANON && l.sub === page.sub && l.at >= page.at)
+    expect(closed).toBeDefined()
+    expect(closed!.at - page.at).toBeGreaterThanOrEqual(CHAIN_SILENT.stallMs - 200)
+    expect(closed!.at - page.at).toBeLessThan(CHAIN_SILENT.stallMs + 2_000)
   })
 })

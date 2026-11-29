@@ -137,7 +137,7 @@ import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { actionEvent, hopEvent } from './chainFixtures'
 import { buildChain, positionHex, type NostrEvent } from '../events'
 import { backlogDeps, backlogSize, backlogWritten, resetBacklog } from '../ownBacklog'
-import { CATCH_UP_PAGE, CATCH_UP_PAGE_MIN, pageRelays, pageSource, resetPageSize } from '../chains'
+import { CATCH_UP_PAGE, CATCH_UP_PAGE_MIN, HEAD_LIMIT, pageRelays, pageSource, resetPageSize } from '../chains'
 import { chainChipState, catchingUpWords, timeLeftWords } from '../../hud/ChainExplorer'
 import { idsOf, sortIncoming } from '../chainOrphans'
 
@@ -255,7 +255,7 @@ function expectOnlyWhatIsMissing(before: number, kept: number): void {
   const fs = (q: (typeof net.asked)[number]): Filter[] => (Array.isArray(q.filter) ? q.filter : [q.filter])
   const firsts = after.filter((q) => fs(q).some((f) => f['#e'] !== undefined && f.until === undefined && !f.ids))
   expect(firsts.length).toBeGreaterThan(0)
-  for (const q of firsts) for (const f of fs(q)) expect(f.limit).toBe(1)
+  for (const q of firsts) for (const f of fs(q)) expect(f.limit).toBe(HEAD_LIMIT)
   const pages = after.filter((q) => fs(q).some((f) => f.until !== undefined))
   for (const p of pages) expect(p.relays).toEqual([CANON])
   expect(pages.length).toBeLessThanOrEqual(Math.ceil((3_760 - kept) / (CATCH_UP_PAGE - 1)) + 1)
@@ -674,6 +674,17 @@ describe('the count, the time left, and what counts as a failure (2026-11-29)', 
     const limits = net.asked.filter((q) => (Array.isArray(q.filter) ? q.filter : [q.filter]).some((f) => f.until !== undefined)).map((q) => (q.filter as Filter).limit)
     expect(limits[0]).toBe(CATCH_UP_PAGE)
     expect(limits[limits.length - 1]).toBe(CATCH_UP_PAGE_MIN)
+    // Nothing more arrives: the time left is worked out again as the clock runs, and grows.
+    const before = c.eta!
+    clock += 120_000
+    vi.setSystemTime(clock)
+    await until(() => (S().chainCatchUp?.eta ?? 0) > before)
+    expect(S().chainCatchUp!.eta!).toBeGreaterThan(before)
+    // Hours of it: only "over an hour".
+    clock += 10 * 3_600_000
+    vi.setSystemTime(clock)
+    await until(() => (S().chainCatchUp?.eta ?? 0) > 3_600)
+    expect(timeLeftWords(S().chainCatchUp!.eta!)).toBe('OVER 60 MIN')
   })
 
   it('the time left, worked out and said', () => {
@@ -692,6 +703,10 @@ describe('the count, the time left, and what counts as a failure (2026-11-29)', 
     expect(timeLeftWords(3)).toBe('5 S LEFT')
     expect(timeLeftWords(60)).toBe('1 MIN LEFT')
     expect(timeLeftWords(240)).toBe('4 MIN LEFT')
+    expect(timeLeftWords(3_600)).toBe('60 MIN LEFT')
+    expect(timeLeftWords(3_660)).toBe('OVER 60 MIN')
+    expect(catchUpEta([[0, 0], [10_000, 10]], 100_000, 10_000)).toBe(3_660)
+    expect(catchingUpWords('catching:10:100000:3660')).toBe('10 / 100,000 · OVER 60 MIN')
     expect(catchingUpWords('catching:1500:3760:120')).toBe('1,500 / 3,760 · 2 MIN LEFT')
     expect(catchingUpWords('catching:1500:3760:')).toBe('1,500 / 3,760')
     expect(catchingUpWords('catching:1500::')).toBe('1,500')
@@ -699,6 +714,33 @@ describe('the count, the time left, and what counts as a failure (2026-11-29)', 
     for (const w of [timeLeftWords(15), timeLeftWords(240), catchingUpWords('catching:1500:3760:120')]) {
       expect(w).not.toMatch(/—|stand/i)
     }
+  })
+
+  it('the head published in the same second as its previous move, while a catch-up was cut short: the retry lands on it, not on its previous move', async () => {
+    const { head: parent } = await tabletBehind(300, 600)
+    // Cut short after the newest page and one more: the previous move is kept, the head not yet published.
+    net.pagesLeft = 1
+    recheckNow()
+    await until(() => net.pagesLeft === 0 && !selfSyncBusy())
+    await settle()
+    expect(S().chainCatchUp).not.toBeNull()
+    // The other device publishes the head, in the same second, with an id the relay sorts after its previous move.
+    let head: NostrEvent | null = null
+    for (let x = 1; !head; x++) {
+      const e = hopEvent({ pubkey: parent.pubkey, createdAt: parent.created_at, genesisId: S().genesisId, previousId: parent.id, c: '0'.repeat(64), to: { x: BigInt(5_000 + x), y: 0n, z: 0n } })
+      e.id = getEventHash(e)
+      if (e.id < parent.id) head = e
+    }
+    net.chain.push(head)
+    net.pagesLeft = Infinity
+    const before = net.asked.length
+    recheckNow()
+    await until(() => S().chainCatchUp === null && !selfSyncBusy())
+    expect(S().prevEventId).toBe(head.id)
+    // Each relay's head asked with room for its whole second, and that second then asked whole.
+    const after = net.asked.slice(before).flatMap((q) => (Array.isArray(q.filter) ? q.filter : [q.filter]))
+    expect(after.some((f) => f['#e'] && f.limit === HEAD_LIMIT)).toBe(true)
+    expect(after.some((f) => f.since === parent.created_at && f.until === parent.created_at)).toBe(true)
   })
 
   it('pages come from the canonical relay, or from one holder that answered when it did not', () => {

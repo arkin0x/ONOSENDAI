@@ -289,7 +289,7 @@ export function TouchControls(): JSX.Element {
   useEffect(() => () => holdEndAll('pad:'), [])
   // Steps pressed in WALK and not yet proven, queued or still being walked:
   // STOP has something to stop.
-  const behind = useWalk((s) => s.behind + (s.open ? 1 : 0) + (s.falling ? 1 : 0))
+  const behind = useWalk((s) => s.behind + (s.open ? 1 : 0) + (s.falling ? 1 : 0) + (s.riding ? 1 : 0))
   // The mode WALK was entered from: the dim mode button names it, and goes back to it.
   const walkFrom = useWalk((s) => s.from)
   // GRAVITY in WALK (store/useWalk.ts): JUMP jumps, DOWN absorbs a bounce.

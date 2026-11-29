@@ -59,7 +59,7 @@ beforeEach(async () => {
   run++
   A = run.toString(16).padStart(64, 'c')
   useWalk.setState({ gravity: false })
-  useCyberspace.setState({ identity: { pubkey: A, npub: '' }, position: { ...HEAD }, cursor: { ...HEAD }, anchor: { ...HEAD }, plane: 0, headPlane: 0, anchorPlane: 0, walking: false, spectate: null, exploreIndex: null, transit: null })
+  useCyberspace.setState({ identity: { pubkey: A, npub: '' }, position: { ...HEAD }, cursor: { ...HEAD }, anchor: { ...HEAD }, plane: 0, walking: false, spectate: null, exploreIndex: null, transit: null })
 })
 
 /** Counts of each id in `blocks`, scanned directly. */

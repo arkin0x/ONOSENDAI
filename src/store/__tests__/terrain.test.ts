@@ -51,7 +51,7 @@ const T = () => useTerrain.getState()
 const settle = (ms = 30): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 function as(pubkey: string, at: Position = HEAD): void {
-  useCyberspace.setState({ identity: { pubkey, npub: '' }, position: { ...at }, cursor: { ...at }, anchor: { ...at }, plane: 0, headPlane: 0, anchorPlane: 0, walking: false, spectate: null, exploreIndex: null, transit: null })
+  useCyberspace.setState({ identity: { pubkey, npub: '' }, position: { ...at }, cursor: { ...at }, anchor: { ...at }, plane: 0, walking: false, spectate: null, exploreIndex: null, transit: null })
 }
 
 /** A hit on the block at cs offsets from the field's origin, its +y face out. */

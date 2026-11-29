@@ -5,9 +5,10 @@
  * and lands where the context says (arkinox, 2026-11-29: "switching planes
  * can cause crashes").
  *
- * Each context is switched once, then 50 times in a row. Your own head's
- * plane (headPlane) never moves: a switch is the view's or the next move's,
- * never a move.
+ * Each context is switched once, then 50 times in a row. A switch is only
+ * ever for looking (owner, 2026-11-29, ruling B): nothing is queued, proved,
+ * signed or published, and your own head's plane (headPlane) never moves. The
+ * next move lands in the plane on screen (the WALK case checks that).
  */
 
 import 'fake-indexeddb/auto'
@@ -32,6 +33,7 @@ vi.mock('../../lib/relay', () => ({
 }))
 vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
 
+import { postProof } from '../../lib/workers'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { useTerrain, terrainSession, syncTerrain } from '../useTerrain'
@@ -135,15 +137,21 @@ describe('the plane switched in every context', () => {
     expect(r.shownAfterOne).toBe(1 - r.shownBefore)
   })
 
-  it('spectating someone: their plane is theirs', async () => {
+  it('spectating someone: the view shows the other plane at the same spot, your own plane untouched', async () => {
+    const lined = cs().plane
     cs().beginSpectate('ab'.repeat(32))
     const r = await exercise()
-    expect(r.shownAfterOne).toBe(r.shownBefore)
+    expect(r.shownAfterOne).toBe(1 - r.shownBefore)
+    expect(cs().plane).toBe(lined)
   })
 
-  it('in history (the explore index)', async () => {
+  it('in history (the explore index): the view flips, your own plane untouched', async () => {
+    const lined = cs().plane
     cs().explore(0)
+    // A chain of one action has no history: explore(0) is its head, where the switch is yours.
+    const inHistory = cs().exploreIndex !== null
     await exercise()
+    if (inHistory) expect(cs().plane).toBe(lined)
   })
 
   it('during a hyperspace ride (in transit)', async () => {
@@ -151,25 +159,41 @@ describe('the plane switched in every context', () => {
     await exercise()
   })
 
-  it('in WALK, step and fluid, gravity on and off', async () => {
+  it('in WALK, gravity on and off: a switch queues and proves nothing; the next step lands in the plane on screen', async () => {
     for (const gravity of [false, true]) {
       useWalk.setState({ gravity })
       enterWalk({ noFall: true })
       expect(cs().walking).toBe(true)
+      vi.mocked(postProof).mockClear()
       await exercise()
+      expect(useWalk.getState().queue).toEqual([])
+      expect(useWalk.getState().behind).toBe(0)
+      expect(postProof).not.toHaveBeenCalled()
+      if (!gravity) {
+        const shown = cs().plane
+        useWalk.getState().press('right')
+        useWalk.getState().settle()
+        await vi.waitFor(() => expect(postProof).toHaveBeenCalledTimes(1))
+        expect(vi.mocked(postProof).mock.calls[0][0]).toMatchObject({ plane: shown })
+      }
       leaveWalk()
+      useCyberspace.setState({ proof: { ...cs().proof, status: 'idle' } })
     }
   })
 
-  it('in TERRAIN: the field follows the plane and comes back', async () => {
+  it('in TERRAIN: the field follows the plane on screen, and a switch queues nothing', async () => {
     await useTerrain.getState().enter()
     await syncTerrain()
     const plane0 = terrainSession?.plane
+    vi.mocked(postProof).mockClear()
     await exercise()
     await syncTerrain()
     expect(terrainSession).not.toBeNull()
-    expect([0, 1]).toContain(terrainSession!.plane)
+    // The field is the plane on screen's: the next block mined or placed is there.
+    expect(terrainSession!.plane).toBe(cs().anchorPlane)
     expect(plane0).toBeDefined()
+    expect(useWalk.getState().queue).toEqual([])
+    expect(postProof).not.toHaveBeenCalled()
   })
 
   it('in BUILD: the plane you build in flips, the head\'s stays', async () => {

@@ -140,7 +140,7 @@ import { moveDirection, type MoveName } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
-import { MAX_COMPUTE_HEIGHT, checkWalkLanes, dropWalkLanes, samePosition, setWalkLaneHooks, useCyberspace } from './useCyberspace'
+import { AIM_CHANGED_MESSAGE, MAX_COMPUTE_HEIGHT, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace } from './useCyberspace'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { standing, walkStep, type WalkStep } from './walkStep'
 import { planWalkMove, walkHeading, type Stepper, type WalkHeading } from '../lib/walkSlide'
@@ -325,6 +325,9 @@ export interface WalkState {
   settle: () => void
 }
 
+/** Why WALK stopped when the plane on screen changed before a step was signed: nothing was sent. */
+export const WALK_AIM_CHANGED_MESSAGE = 'WALK stopped: the plane on screen changed before that step was signed, so it was not sent. Step again to walk on from here.'
+
 /** Something of the store's is still working on a move: a proof, a route, a cloud job. */
 function moveBusy(): boolean {
   const s = useCyberspace.getState()
@@ -370,11 +373,8 @@ export const useWalk = create<WalkState>((set, get) => ({
     // keepScale it went back to the one VIEW began at.
     if (cs.viewing()) cs.clearFocus(true)
     if (!useCyberspace.getState().atHead()) return
-    const { position, headPlane } = useCyberspace.getState()
-    // From your head, in the plane you are in: a plane lined up in HOP is
-    // left there, as the cursor is, so the scene never shows a plane you are
-    // not in while you walk (a switch in WALK is a step of its own: planeStep).
-    useCyberspace.setState({ walking: true, cursor: { ...position }, plane: headPlane, anchorPlane: headPlane })
+    const { position } = useCyberspace.getState()
+    useCyberspace.setState({ walking: true, cursor: { ...position } })
     // The shards' walls, and the objects they place, ready before the first step.
     warmWalls(useCyberspace.getState().plane, useCyberspace.getState().position)
     clearSettle()
@@ -407,12 +407,8 @@ export const useWalk = create<WalkState>((set, get) => ({
     dropWalkLanes()
     if (moveBusy() || cs.plan) cs.cancel()
     const now = useCyberspace.getState()
-    // Back at the real head, in its plane: a switch whose step did not land
-    // (or never ran) leaves the scene in the plane you are in.
-    const home = now.atHead() && (now.plane !== now.headPlane || now.anchorPlane !== now.headPlane) ? { plane: now.headPlane, anchorPlane: now.headPlane } : {}
     useCyberspace.setState({
       cursor: { ...now.position },
-      ...home,
       pendingTarget: null,
       ...(message ? { proof: { ...now.proof, status: 'infeasible' as const, message } } : {}),
     })
@@ -1472,13 +1468,17 @@ function pumpOnce(): void {
   if (walk.running) {
     if (moveBusy()) return
     const ran = walk.running
-    // Landed: at the step's cell, in the plane lined up (a switch's step is the same cell in the other plane).
+    // Landed: at the step's cell, in the plane on screen, the one it was planned in.
     if (samePosition(cs.position, ran) && cs.headPlane === cs.plane) {
       const rest = walk.queue.slice(1)
       useWalk.setState({ queue: rest, running: null, behind: rest.length })
       pumpAgain = true
       return
     }
+    // The plane on screen changed before it was signed (WALK holds a switch
+    // then, planeHeld, so this is a backstop): nothing was sent, and the walk
+    // says that, not that the step failed or that a cursor should be committed.
+    if (cs.proof.message === AIM_CHANGED_MESSAGE) { walk.stop(WALK_AIM_CHANGED_MESSAGE); return }
     // It ended without landing. A route paused on a declined signature, or
     // failed, keeps its own words; everything else left them on the proof.
     const message = cs.plan?.message ?? cs.proof.message ?? 'WALK stopped: that step did not land.'
@@ -1491,6 +1491,7 @@ function pumpOnce(): void {
     const target = w.queue[w.handed]
     if (!target) return
     // Already there with nothing down the lanes: nothing to prove (a step that undid the one before it lands on your head).
+    // Only in the plane on screen: the same cell in the other plane is a move there, the next action after a switch.
     if (w.handed === 0 && !moveBusy() && samePosition(useCyberspace.getState().position, target) && useCyberspace.getState().plane === useCyberspace.getState().headPlane) {
       const rest = w.queue.slice(1)
       useWalk.setState({ queue: rest, behind: rest.length })
@@ -1561,7 +1562,9 @@ useCyberspace.subscribe((s, prev) => {
   // Under gravity, down follows the view: a turn that changes it holds from now.
   if (turned) turnGravity()
   const w = useWalk.getState()
-  if (s.plane !== prev.plane) planeStep(s)
+  // A switch is only for looking (owner, 2026-11-29): nothing is queued. The
+  // next step lands in the plane on screen, so its walls are made ready now.
+  if (s.plane !== prev.plane) warmWalls(s.plane, s.position)
   // Your head moved mid-fall with none of the walk's own hops in flight:
   // another device's move, or a chain cut short. The fall's hops would start
   // from a place you never were, so it goes, with the walk, back to the head.
@@ -1579,22 +1582,21 @@ useCyberspace.subscribe((s, prev) => {
 })
 
 /**
- * A plane switched at your head while walking: WALK has no COMMIT to take
- * you there, so the switch is a step of the walk's own, a hop to the same
- * cell in the plane now lined up, shown at once like every press. Steps
- * already queued and not yet handed on are taken in that plane anyway, so
- * only an idle walk needs one. Without it you stayed in the plane you left
- * while the scene showed the other, and the next step crossed without a word
- * (found in the plane-switch sweep, 2026-11-29). A switch back before it is
- * proved leaves nothing to prove (pumpOnce: same cell, same plane).
+ * Whether WALK holds a plane switch now (useCyberspace setPlaneGuard). A
+ * switch is only for looking, and the next step lands in the plane on screen,
+ * whose walls, floors and gravity WALK walks by. Steps already planned, an
+ * open segment, a queue, a step on its way, or a fall in the air, were
+ * planned on the plane on screen when they were made, and land there: a
+ * switch in the middle of them would leave a step landing in a plane other
+ * than the one on screen (a jump with P at its height did: the review of
+ * #997). So it waits until they are down, as a proof holds it. Then the plane
+ * on screen and your head's agree again, and the next step crosses.
  */
-function planeStep(s: ReturnType<typeof useCyberspace.getState>): void {
-  if (s.plane === s.headPlane) return
+export function planeHeld(): boolean {
   const w = useWalk.getState()
-  if (w.queue.length > 0 || w.open !== null || w.running !== null || w.handed > 0 || fall !== null) return
-  const next = [{ ...s.position }]
-  useWalk.setState({ queue: next, behind: next.length })
+  return fall !== null || w.open !== null || w.queue.length > 0 || w.running !== null || w.handed > 0
 }
+setPlaneGuard(planeHeld)
 
 /** Whether `ahead` events ahead (store/walkAhead.ts) shows the LOSING SYNC warning at all. */
 export function losingSync(ahead: number): boolean {

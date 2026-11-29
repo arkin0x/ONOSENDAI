@@ -4506,6 +4506,16 @@ const lanes = {
 /** How the walk hears of its lanes (store/useWalk.ts): one landed, in order, or the walk has to stop with these words. */
 export interface WalkLaneHooks { landed: () => void; failed: (message: string) => void; dropped: () => void }
 let laneHooks: WalkLaneHooks | null = null
+/**
+ * Whether WALK holds a plane switch at your head now (store/useWalk.ts
+ * registers it): true while steps it planned in the plane on screen are
+ * still on their way or a fall is in the air.
+ */
+let planeGuard: (() => boolean) | null = null
+export function setPlaneGuard(guard: (() => boolean) | null): void {
+  planeGuard = guard
+}
+
 export function setWalkLaneHooks(hooks: WalkLaneHooks | null): void {
   laneHooks = hooks
 }
@@ -6473,8 +6483,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (!s.walking || !s.atHead() || s.events.length === 0 || !s.genesisId || laneRefusal() || s.plan !== null || s.cloud.status !== 'idle') return 'serial'
     if (!empty && s.plane !== lanes.plane) return 'serial'
     const from = empty ? s.position : lanes.list[lanes.list.length - 1].to
-    // The same cell is no move only in the plane you are in: the first lane of
-    // a plane switched in WALK is a hop to the same cell in the other plane.
+    // The same cell is no move only in the plane you are in: after a switch,
+    // a step back onto your own cell is a move to it in the plane on screen.
     const still = samePosition(from, to) && (!empty || s.plane === s.headPlane)
     if (!still) {
       const ceiling = Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight())
@@ -6761,8 +6771,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // A plane flip mid-proof would desync the in-flight terrain K.
     if (get().proof.status === 'computing') return
     const focus = get().focus
-    // Someone else's plane is theirs; the terrain follows their chain. A
-    // driven view kept through a spectation (BUILD mode) is yours, and its
+    // Someone else's plane is theirs; the terrain follows their chain. (The
+    // switch a player presses while watching flips only the view: togglePlane.)
+    // A driven view kept through a spectation (BUILD mode) is yours, and its
     // plane is the one you build in.
     if (get().spectate && !focus?.drive) return
     if (get().plane === plane && get().anchorPlane === plane) return
@@ -6774,6 +6785,12 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // In a free view the flip is the view's alone: the plane you have lined
     // up at your head is untouched, and RETURN puts the scene back in it.
     if (focus?.drive && get().exploreIndex === null) { set({ anchorPlane: plane, focus: { ...focus, plane } }); return }
+    // A switch is only ever for looking: nothing is signed or published, and
+    // the next move lands in the plane on screen (owner, 2026-11-29). WALK
+    // holds it while steps it has already planned in the plane on screen are
+    // still on their way, a fall among them, as a proof holds it above: they
+    // land where they were planned, and the plane on screen then matches.
+    if (get().walking && get().atHead() && planeGuard?.()) return
     const next: Partial<CyberspaceState> = { plane, proof: IDLE_PROOF }
     if (get().exploreIndex === null) next.anchorPlane = plane
     set(next)
@@ -6781,13 +6798,22 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
 
   // The plane on show flips: yours at your head, the view's in a view.
   togglePlane: () => {
-    // History shows each action in the plane it was taken in, as a spectation
-    // shows theirs: nothing on screen to switch. It used to set the plane
-    // RETURN comes back to, the first time only, with the button reading the
-    // same (the plane-switch sweep, 2026-11-29).
-    if (get().exploreIndex !== null) return
-    const shown = get().atHead() ? get().plane : get().anchorPlane
-    get().setPlane(shown === 0 ? 1 : 0)
+    const s = get()
+    // Watching someone, or in a chain's history, the switch shows the other
+    // plane at the same spot and nothing else (owner, 2026-11-29: "why cant
+    // we switch while watching someone or in their chain history? that may be
+    // useful"). Never your own lined-up plane, never a move. The view goes
+    // back to the action's own plane when history is scrubbed (explore), to
+    // the watched player's when they move (setSpectateChain), and to yours
+    // when the view is left (endSpectate, explore(null)). In history it used
+    // to set the plane RETURN comes back to, once, with the button reading the
+    // same.
+    if (!s.focus?.drive && (s.spectate !== null || s.exploreIndex !== null)) {
+      set({ anchorPlane: s.anchorPlane === 0 ? 1 : 0 })
+      return
+    }
+    const shown = s.atHead() ? s.plane : s.anchorPlane
+    s.setPlane(shown === 0 ? 1 : 0)
   },
 
   applyProofMessage: async (msg) => {
@@ -7324,7 +7350,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const placeOf = (i: number): { position: Position; plane: Plane } => get().focusStand(i) ?? chain[i]
     if (index === null || index >= last) {
       const a = placeOf(last)
-      set({ exploreIndex: null, anchor: a.position, anchorPlane: a.plane })
+      // Your own head shows the plane you have lined up there, as RETURN does,
+      // whatever plane history was switched to; a watched chain's head, theirs.
+      const own = get().spectate === null && get().focus === null
+      set({ exploreIndex: null, anchor: a.position, anchorPlane: own ? get().plane : a.plane })
       return
     }
     const i = Math.max(0, Math.floor(index))
@@ -7419,6 +7448,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // The same place kept as the same object, so a chain that agrees with
     // where they were seen changes nothing on screen.
     const anchor = samePosition(get().anchor, to.position) ? get().anchor : { ...to.position }
+    // A plane switched while watching (togglePlane) holds until they move: a
+    // fetch that brings nothing new keeps it, a new move shows their plane.
+    const moved = events.length !== prev.events.length || anchor !== get().anchor
     set({
       spectate: {
         ...prev,
@@ -7429,7 +7461,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       },
       exploreIndex: keep ? get().exploreIndex : null,
       anchor,
-      anchorPlane: to.plane,
+      anchorPlane: moved ? to.plane : get().anchorPlane,
     })
   },
 

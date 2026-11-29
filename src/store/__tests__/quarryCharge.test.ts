@@ -49,7 +49,7 @@ const Q = () => useQuarry.getState()
 const settle = (ms = 30): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 function as(pubkey: string, at: Position = HEAD): void {
-  useCyberspace.setState({ identity: { pubkey, npub: '' }, position: { ...at }, cursor: { ...at }, anchor: { ...at }, plane: 0, headPlane: 0, anchorPlane: 0, walking: false, spectate: null, exploreIndex: null, transit: null, live: false })
+  useCyberspace.setState({ identity: { pubkey, npub: '' }, position: { ...at }, cursor: { ...at }, anchor: { ...at }, plane: 0, walking: false, spectate: null, exploreIndex: null, transit: null, live: false })
 }
 
 function reload(): void {

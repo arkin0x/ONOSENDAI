@@ -163,7 +163,7 @@ describe('the update path', () => {
         placeTerrainSun(parts, CANON.z, pose, 1)
       }
     }
-    // Warmed up first, so what is measured is running code (optimised, its helpers inlined) and not its compile.
+    // Warmed up first, so what is measured is running code and not its compile.
     for (let k = 0; k < 6; k++) await allocatedKb(rounds)
     const kb = await allocatedKb(rounds)
     // 100,000 rounds: even 8 bytes each would be 780 KB.

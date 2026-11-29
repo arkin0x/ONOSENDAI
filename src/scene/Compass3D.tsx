@@ -565,17 +565,21 @@ const FRAME = new SunFrame()
  */
 export function placeTerrainSun(parts: SunParts, sunDir: Vector3, pose: Quaternion, aspect: number): SunBearing {
   const seen = sunInView(sunDir, pose, SUN_SEEN)
-  const near = sunNearness(seen)
+  // sunNearness, sunEndOn and sunOpacity written out, the same formulas: a helper the optimiser leaves out of line
+  // boxes the fraction it returns, a heap allocation on every drawn frame (seen on a loaded machine).
+  const t = Math.min(1, Math.max(0, (seen.z + 0.25) / 0.5))
+  const near = t * t * (3 - 2 * t)
+  const u = Math.min(1, Math.sqrt(seen.x * seen.x + seen.y * seen.y) / 0.5)
+  const endOn = 1 - u * u * (3 - 2 * u)
   if (parts.group) {
     const f = sunFrame(seen, aspect, FRAME)
     // The point at panel (x, y), `depth` in front of the camera, which sits CAMERA_DISTANCE out along the view.
     parts.group.position.set(f.x * f.depth * HALF_FOV_TAN * aspect, f.y * f.depth * HALF_FOV_TAN, CAMERA_DISTANCE - f.depth).applyQuaternion(pose)
     parts.group.quaternion.copy(pose)
-    const reticle = 1 + (SUN_RETICLE - 1) * sunEndOn(seen)
-    parts.group.scale.setScalar((f.depth / CAMERA_DISTANCE) * reticle * f.grow * TERRAIN_SUN_SIZE)
+    parts.group.scale.setScalar((f.depth / CAMERA_DISTANCE) * (1 + (SUN_RETICLE - 1) * endOn) * f.grow * TERRAIN_SUN_SIZE)
   }
-  if (parts.disc) parts.disc.opacity = sunOpacity(0, near) * (seen.z > 0 ? 1 - sunEndOn(seen) : 1)
-  if (parts.ring) { parts.ring.opacity = sunOpacity(1, near); parts.ring.depthTest = seen.z >= 0 }
+  if (parts.disc) parts.disc.opacity = (SUN_FAR[0] + (SUN_NEAR[0] - SUN_FAR[0]) * near) * (seen.z > 0 ? 1 - endOn : 1)
+  if (parts.ring) { parts.ring.opacity = SUN_FAR[1] + (SUN_NEAR[1] - SUN_FAR[1]) * near; parts.ring.depthTest = seen.z >= 0 }
   return sunBearing(seen)
 }
 

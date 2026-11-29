@@ -119,6 +119,20 @@ describe('placeTerrainSun', () => {
     expect(onScreen(90)).toBeGreaterThan(1.5 * onScreen(30))
   })
 
+  it('dims the disc and the ring exactly as the plain compass does', () => {
+    for (const deg of [0, 30, 60, 90, 120, 150, 175, 180, 200, 270]) {
+      for (const tip of [0, -20, 40]) {
+        const pose = yaw(deg).multiply(pitch(tip))
+        const t = parts(), p = parts()
+        placeTerrainSun(t, SUN_DIR, pose, 1)
+        placeSun(p, SUN_DIR, pose)
+        expect(t.disc!.opacity).toBeCloseTo(p.disc!.opacity, 12)
+        expect(t.ring!.opacity).toBeCloseTo(p.ring!.opacity, 12)
+        expect(t.ring!.depthTest).toBe(p.ring!.depthTest)
+      }
+    }
+  })
+
   it('says the same bearing as the plain compass', () => {
     for (const deg of [0, 45, 90, 135, 180, 270]) {
       const pose = yaw(deg)

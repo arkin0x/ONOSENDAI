@@ -9,9 +9,10 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const spy = vi.hoisted(() => ({ verifies: 0 }))
-vi.mock('nostr-tools/pure', async (orig) => {
-  const real = await orig<typeof import('nostr-tools/pure')>()
-  return { ...real, verifyEvent: (e: Parameters<typeof real.verifyEvent>[0]) => { spy.verifies++; return real.verifyEvent(e) } }
+// The worker's Schnorr check (lib/fastVerify.ts: wasm, or noble where it cannot load), counted.
+vi.mock('../fastVerify', async (orig) => {
+  const real = await orig<typeof import('../fastVerify')>()
+  return { ...real, verifyFast: (e: Parameters<typeof real.verifyFast>[0]) => { spy.verifies++; return real.verifyFast(e) } }
 })
 
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'

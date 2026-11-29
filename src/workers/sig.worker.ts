@@ -6,10 +6,16 @@
  * events, so checking them on the main thread at boot held the first draw
  * for seconds. Here they are checked while the chain is already on screen;
  * lib/sigCheck.ts holds every chain action until the answer is in.
+ *
+ * The Schnorr check is libsecp256k1 in WebAssembly (lib/fastVerify.ts), about
+ * 4.6 times faster than noble's on a phone, which a long catch-up spends most
+ * of its CPU on (owner's chain, 2026-11-29). Where the wasm cannot load, noble
+ * checks as before. Either way every event is checked (§8.7.3).
  */
 
-import { getEventHash, verifyEvent, type VerifiedEvent } from 'nostr-tools/pure'
+import { getEventHash } from 'nostr-tools/pure'
 import type { NostrEvent } from '../lib/events'
+import { loadFastVerify, verifyFast } from '../lib/fastVerify'
 
 export interface SigCheckRequest {
   events: NostrEvent[]
@@ -35,21 +41,28 @@ export const PROVEN_KEPT = 50_000
  */
 const proven = new Set<string>()
 
+/** Requests answered in turn: each waits for the wasm (once) and for the one before it. */
+let turn: Promise<void> = Promise.resolve()
+
 self.onmessage = (message: MessageEvent<SigCheckRequest>): void => {
-  const { events, seq } = message.data
-  const known = new Set(message.data.known ?? [])
+  turn = turn.then(() => loadFastVerify()).then(() => answer(message.data), () => answer(message.data))
+}
+
+function answer(data: SigCheckRequest): void {
+  const { events, seq } = data
+  const known = new Set(data.known ?? [])
   const bad: string[] = []
   for (const e of events) {
     const key = `${e.id}:${e.sig}`
-    const holds = known.has(key) || proven.has(key) ? idHolds(e) : verifyEvent(e as unknown as VerifiedEvent)
+    const holds = known.has(key) || proven.has(key) ? idHolds(e) : verifyFast(e)
     if (!holds) { bad.push(e.id); continue }
     if (!proven.has(key)) {
       if (proven.size >= PROVEN_KEPT) proven.clear()
       proven.add(key)
     }
   }
-  const answer: SigCheckResponse = seq === undefined ? { bad } : { bad, seq }
-  self.postMessage(answer)
+  const reply: SigCheckResponse = seq === undefined ? { bad } : { bad, seq }
+  self.postMessage(reply)
 }
 
 function idHolds(e: NostrEvent): boolean {

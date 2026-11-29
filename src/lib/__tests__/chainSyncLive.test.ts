@@ -29,6 +29,8 @@ const net = vi.hoisted(() => ({
 vi.mock('../relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../relay')>()),
   subscribe: (f: Filter) => { net.filters.push(f); return () => {} },
+  // A catch-up of a stretch counts it first (selfSync.ts startCount): no relay here can.
+  countRelay: async () => null,
   // The standing subscription on each relay (lib/ownWatch.ts).
   subscribeOne: (_url: string, f: Filter | Filter[]) => { net.filters.push(...(Array.isArray(f) ? f : [f])); return { close: () => {} } },
 }))

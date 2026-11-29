@@ -130,7 +130,7 @@ function keptHere(events: CyberspaceState['events'], published: CyberspaceState[
  *
  * | State | Chip |
  * |---|---|
- * | a stretch another device of yours published is being fetched (store chainCatchUp) | CATCHING UP got / total (got alone when the relay could not count) |
+ * | a stretch another device of yours published is being fetched (store chainCatchUp) | CATCHING UP got / total · 2 MIN LEFT (got alone when the relay could not count; the time once a rate is measured) |
  * | the same, after retries that brought nothing | CHAIN NOT CHECKED |
  * | the page's first look at the relays is out | CHECKING YOUR CHAIN |
  * | the relays could not be asked | CHAIN NOT CHECKED |
@@ -145,7 +145,7 @@ function keptHere(events: CyberspaceState['events'], published: CyberspaceState[
 export function chainChipState(s: Pick<CyberspaceState, 'identity' | 'chainSync' | 'events' | 'published' | 'live' | 'held' | 'chainConflict'> & Partial<Pick<CyberspaceState, 'chainCatchUp'>>, gateOpen = false): string {
   if (s.events.length === 0 || s.held || s.chainConflict) return ''
   const catching = s.chainCatchUp?.pubkey === s.identity.pubkey ? s.chainCatchUp : null
-  if (catching) return catching.stuck ? 'unchecked' : `catching:${catching.got}:${catching.total ?? ''}`
+  if (catching) return catching.stuck ? 'unchecked' : `catching:${catching.got}:${catching.total ?? ''}:${catching.total !== null ? catching.eta ?? '' : ''}`
   const sync = s.chainSync?.pubkey === s.identity.pubkey ? s.chainSync.status : null
   if (sync === 'checking') return 'checking'
   if (sync === 'unreachable') return 'unchecked'
@@ -155,11 +155,30 @@ export function chainChipState(s: Pick<CyberspaceState, 'identity' | 'chainSync'
   return ''
 }
 
-/** "1,500 / 3,760" from the chip state `catching:1500:3760`, or "1,500" when the relay could not count. */
+/**
+ * "1,500 / 3,760" from the chip state `catching:1500:3760`, "1,500 / 3,760 ·
+ * 2 MIN LEFT" from `catching:1500:3760:120`, or "1,500" when the relay could
+ * not count.
+ */
 export function catchingUpWords(state: string): string {
-  const [, got, total] = state.split(':')
+  const [, got, total, eta] = state.split(':')
   const n = (v: string): string => Number(v).toLocaleString('en-US')
-  return total ? `${n(got)} / ${n(total)}` : n(got)
+  if (!total) return n(got)
+  return eta ? `${n(got)} / ${n(total)} · ${timeLeftWords(Number(eta))}` : `${n(got)} / ${n(total)}`
+}
+
+/** What a screen reader hears of it: "1,500 / 3,760 of its moves fetched, about 2 minutes left". */
+function catchingUpLabel(state: string): string {
+  const [, got, total, eta] = state.split(':')
+  const fetched = `${catchingUpWords(`catching:${got}:${total}`)} of its moves fetched`
+  if (!total || !eta) return fetched
+  const secs = Number(eta)
+  return `${fetched}, about ${secs < 60 ? `${Math.max(5, Math.ceil(secs / 5) * 5)} seconds` : `${Math.ceil(secs / 60)} minute${Math.ceil(secs / 60) === 1 ? '' : 's'}`} left`
+}
+
+/** "40 S LEFT" under a minute, "3 MIN LEFT" from one on. */
+export function timeLeftWords(seconds: number): string {
+  return seconds < 60 ? `${Math.max(5, Math.ceil(seconds / 5) * 5)} S LEFT` : `${Math.ceil(seconds / 60)} MIN LEFT`
 }
 
 function ChainExplorerChip(): JSX.Element {
@@ -324,7 +343,7 @@ function ChainExplorerChip(): JSX.Element {
           className="chip explorer__toggle explorer__toggle--syncing"
           {...noCallout}
           onPointerDown={pressChip}
-          label={`Catching up with your other device: ${catchingUpWords(chipState)} of its moves fetched. A move waits until this is done.`}
+          label={`Catching up with your other device: ${catchingUpLabel(chipState)}. A move waits until this is done.`}
           words={['CATCHING UP ', catchingUpWords(chipState)]}
         />
       ) : own && chipState === 'checking' ? (

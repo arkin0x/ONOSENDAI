@@ -105,14 +105,19 @@ async function check(pubkey: string): Promise<void> {
     // what is still missing is asked for.
     const genesis = knownGenesis(pubkey)
     const since = sinceFor(pubkey)
+    // A stretch being caught up is counted first, ahead of any page on the socket (startCount).
+    const openStretch = backlogFor(pubkey)
+    if (openStretch) void startCount(openStretch)
     const resumed = genesis ? await resumeBacklog(pubkey, genesis, since, idsOf(knownEvents(pubkey))) : []
     if (useCyberspace.getState().identity.pubkey !== pubkey) return
-    if (resumed.length > 0) longBacklog(pubkey)
+    if (resumed.length > 0) void longBacklog(pubkey)
     const known = knownEvents(pubkey)
     const answers = await askChainEvents(pubkey, genesis, resumed.length > 0 ? known.concat(resumed) : known, {
       onAnswers: heard(pubkey),
       onPaging: () => longBacklog(pubkey),
       deadline: Date.now() + CATCH_UP_DEADLINE_MS,
+      // A retry, or pages kept already: the newest page is in hand, so each relay is asked for its head alone.
+      headOnly: resumed.length > 0 || openStretch !== null,
     })
     if (useCyberspace.getState().identity.pubkey !== pubkey) return
     let verdict: CheckVerdict = decideSelfCheck(answers, DEFAULT_RELAY, online(), checkHolders(pubkey))
@@ -213,14 +218,18 @@ export function catchUp(reason: CatchUpReason = 'focus'): void {
   catching = true
   const since = newestOnRelays(s.events, s.published)
   const genesis = knownGenesis(pubkey)
+  // A stretch being caught up is counted first, ahead of any page on the socket (startCount).
+  if (waiting) void startCount(waiting)
   void (genesis ? resumeBacklog(pubkey, genesis, since, idsOf(s.events)) : Promise.resolve([] as NostrEvent[]))
     .then((resumed) => {
-      if (resumed.length > 0) longBacklog(pubkey)
+      if (resumed.length > 0) void longBacklog(pubkey)
       const known = knownEvents(pubkey)
       return fetchChainEvents(pubkey, genesis, resumed.length > 0 ? known.concat(resumed) : known, since, {
         onAnswers: heard(pubkey),
         onPaging: () => longBacklog(pubkey),
         deadline: Date.now() + CATCH_UP_DEADLINE_MS,
+        // A retry, or pages kept already: the newest page is in hand, so each relay is asked for its head alone.
+        headOnly: resumed.length > 0 || waiting !== null,
       })
     })
     .then((events) => {
@@ -244,8 +253,11 @@ export function catchUp(reason: CatchUpReason = 'focus'): void {
     .catch(() => {
       // Unreachable, or a hole: the head check before any signature asks
       // again, and a stretch being caught up is tried again after a wait.
-      failures++
-      if (backlogFor(pubkey)) cutShort(pubkey, () => catchUp('retry'))
+      // One that brought moves before it ended on a hole made progress, and
+      // is no failure: the next one is not put off for it.
+      const b = backlogFor(pubkey)
+      if (!b || b.added === 0) failures++
+      if (b) cutShort(pubkey, () => catchUp('retry'))
     })
     .finally(() => {
       catching = false
@@ -261,6 +273,14 @@ export const CATCH_UP_DEADLINE_MS = 60_000
 export const CATCH_UP_RETRY_MS = [2_000, 5_000, 10_000, 20_000, 30_000, 60_000]
 /** Attempts in a row that brought nothing before the HUD says CHAIN NOT CHECKED rather than CATCHING UP. */
 export const STUCK_AFTER = 3
+/** A count the canonical relay could not give is asked again after this long, for as long as the catch-up is open. */
+export const COUNT_RETRY_MS = 15_000
+/** A count this recent is not asked again (the start of an attempt and its first page are a moment apart). */
+export const COUNT_FRESH_MS = 5_000
+/** The moves per second behind the time left are measured over about this long. */
+export const ETA_WINDOW_MS = 30_000
+/** No time left is shown before a rate has been measured over this long. */
+export const ETA_FROM_MS = 3_000
 
 /**
  * Catching up with your other device: a stretch of this chain the relays
@@ -268,7 +288,7 @@ export const STUCK_AFTER = 3
  * made on the phone). Opened when the first answer of a fetch leaves a hole
  * (the pages begin), when an earlier attempt's pages were kept, or when the
  * live watch delivers a move whose previous one is not here. While it is
- * open the HUD says CATCHING UP got / total, the newest move from the other
+ * open the HUD says CATCHING UP got / total and the time left, the newest move from the other
  * device is shown at once (showCatchUpHead), and nothing is signed
  * (whyNoMove, confirmHead). Every page is kept as it lands
  * (lib/ownBacklog.ts); an attempt cut short by its deadline or a hole is
@@ -279,7 +299,8 @@ export const STUCK_AFTER = 3
  * | Step | Cost |
  * |---|---|
  * | live moves, folded with whatever lands within LIVE_BATCH_MS; one that does not link to the chain in hand set aside after a lookup (lib/chainOrphans.ts) | no build of the chain |
- * | the stretch, a page per 500 moves from the relays that hold the chain, kept as it lands | one attempt, retried with a backoff |
+ * | its size, one COUNT to the canonical relay at the start of each attempt, ahead of any page on that socket, asked again every COUNT_RETRY_MS while it fails | one small question |
+ * | the stretch, pages of 100 to 400 moves from the canonical relay alone (chains.ts catchUpAsker), each never cut off while it is arriving, kept as it lands | one attempt, retried with a backoff; a retry asks each relay for its head alone |
  * | its adoption | one fold |
  */
 interface Backlog {
@@ -288,8 +309,14 @@ interface Backlog {
   /** The newest event of the chain in hand the relays held when it opened: what the count is from. */
   since: number | undefined
   total: number | null
-  /** The canonical relay was asked to count it (longBacklog). */
-  counted: boolean
+  /** A count is out (startCount). */
+  counting: boolean
+  /** When the last count was sent: one this attempt already sent is not sent again when its pages begin. */
+  countedAt: number
+  /** The next try of a count that failed. */
+  countRetry: ReturnType<typeof setTimeout> | null
+  /** When `got` was what (ms, events): the rate behind the time left, over ETA_WINDOW_MS. */
+  samples: Array<[number, number]>
   /** Attempts in a row that brought nothing. */
   idle: number
   /** Events this attempt brought so far. */
@@ -319,7 +346,7 @@ function openBacklog(pubkey: string): Backlog | null {
   if (cur) return cur
   dropBacklog()
   const since = newestOnRelays(s.events, s.published)
-  const b: Backlog = { pubkey, genesisId: s.genesisId, since, total: null, counted: false, idle: 0, added: 0, retry: null, headId: null }
+  const b: Backlog = { pubkey, genesisId: s.genesisId, since, total: null, counting: false, countedAt: -Infinity, countRetry: null, samples: [], idle: 0, added: 0, retry: null, headId: null }
   backlog = b
   showBacklog(b)
   return b
@@ -328,32 +355,87 @@ function openBacklog(pubkey: string): Backlog | null {
 /**
  * The catch-up for a stretch longer than one answer (the pages began, or an
  * earlier attempt's were kept): opened, and its size asked of the canonical
- * relay once, with one COUNT, for the chip's total.
+ * relay (startCount). Resolves once that COUNT is queued on the socket, which
+ * the first page waits for (chains.ts ChainPageOptions onPaging).
  */
-function longBacklog(pubkey: string): void {
+function longBacklog(pubkey: string): Promise<void> {
   const b = openBacklog(pubkey)
-  if (!b || b.counted || b.since === undefined) return
-  b.counted = true
+  return b ? startCount(b) : Promise.resolve()
+}
+
+/**
+ * Ask the canonical relay how long the stretch is, for the chip's total: one
+ * COUNT, at the start of every attempt, so it is queued on the socket ahead
+ * of that attempt's pages (2026-11-29: asked after a 4 MB page on the same
+ * socket, it waited behind it, its 5 s ran out, and it was never asked
+ * again). One that fails is asked again every COUNT_RETRY_MS for as long as
+ * the catch-up is open. Resolves once the COUNT is queued (or could not be).
+ */
+function startCount(b: Backlog): Promise<void> {
+  if (backlog !== b || b.since === undefined || b.counting) return Promise.resolve()
+  if (b.total !== null && Date.now() - b.countedAt < COUNT_FRESH_MS) return Promise.resolve()
+  if (b.countRetry) { clearTimeout(b.countRetry); b.countRetry = null }
+  b.counting = true
+  b.countedAt = Date.now()
   const since = b.since
   let atOrAfter = 0
   for (const e of useCyberspace.getState().events) if (e.created_at >= since) atOrAfter++
-  void countBacklog(pubkey, b.genesisId, since, atOrAfter).then((n) => {
-    if (backlog !== b || n === null) return
+  let queued: () => void = () => {}
+  const sent = new Promise<void>((resolve) => { queued = resolve })
+  void countBacklog(b.pubkey, b.genesisId, since, atOrAfter, () => queued()).then((n) => {
+    queued()
+    b.counting = false
+    if (backlog !== b) return
+    if (n === null) {
+      b.countRetry = setTimeout(() => {
+        b.countRetry = null
+        if (backlog === b && online()) void startCount(b)
+      }, COUNT_RETRY_MS)
+      return
+    }
     b.total = n
     showBacklog(b)
   })
+  return sent
 }
 
-/** What the HUD shows of it (store chainCatchUp). */
+/**
+ * Seconds left of the stretch: `remaining` events at the moves per second
+ * measured from the first of `samples` (ms, got) to `now`, so a catch-up
+ * that has stalled shows its time growing. Null before ETA_FROM_MS of
+ * measurement, or with nothing brought in it.
+ */
+export function catchUpEta(samples: ReadonlyArray<readonly [number, number]>, remaining: number, now: number): number | null {
+  if (samples.length < 2) return null
+  const [t0, g0] = samples[0]
+  const [, g1] = samples[samples.length - 1]
+  const span = now - t0
+  if (span < ETA_FROM_MS || g1 <= g0) return null
+  const perSecond = (g1 - g0) / (span / 1000)
+  const secs = remaining / perSecond
+  // Rounded as the chip says it, so it is not redrawn every page for a second's change.
+  return secs < 60 ? Math.max(5, Math.ceil(secs / 5) * 5) : Math.ceil(secs / 60) * 60
+}
+
+/** What the HUD shows of it (store chainCatchUp): got / total, and the time left once there is a rate. */
 function showBacklog(b: Backlog): void {
   if (backlog !== b) return
   const got = backlogSize(b.pubkey)
-  useCyberspace.getState().setChainCatchUp({ pubkey: b.pubkey, got, total: b.total === null ? null : Math.max(b.total, got), stuck: b.idle >= STUCK_AFTER, headId: b.headId })
+  const now = Date.now()
+  const last = b.samples[b.samples.length - 1]
+  if (!last || last[1] !== got) {
+    b.samples.push([now, got])
+    while (b.samples.length > 2 && now - b.samples[1][0] > ETA_WINDOW_MS) b.samples.shift()
+  }
+  const total = b.total === null ? null : Math.max(b.total, got)
+  const eta = total === null ? null : catchUpEta(b.samples, total - got, now)
+  useCyberspace.getState().setChainCatchUp({ pubkey: b.pubkey, got, total, stuck: b.idle >= STUCK_AFTER, headId: b.headId, eta })
 }
 
 /** Forget the catch-up without a word to the store (an identity switch resets it there). */
 function dropBacklog(): void {
   if (backlog?.retry) clearTimeout(backlog.retry)
+  if (backlog?.countRetry) clearTimeout(backlog.countRetry)
   backlog = null
 }
 
@@ -386,9 +468,8 @@ function cutShort(pubkey: string, retry: () => void): void {
   b.added = 0
   showBacklog(b)
   if (b.retry) { clearTimeout(b.retry); b.retry = null }
-  // CHAIN NOT CHECKED: no more retries on their own (each asks every relay
-  // for its newest page again, about 3.6 MB apiece on a long chain). The tab
-  // shown or focused, the network back, or CHECK AGAIN asks again.
+  // CHAIN NOT CHECKED: no more retries on their own. The tab shown or
+  // focused, the network back, or CHECK AGAIN asks again.
   if (b.idle >= STUCK_AFTER) return
   const wait = CATCH_UP_RETRY_MS[Math.min(b.idle, CATCH_UP_RETRY_MS.length - 1)]
   b.retry = setTimeout(() => {
@@ -579,9 +660,10 @@ function resync(pubkey: string): void {
   void check(pubkey)
 }
 
-/** For tests: forget any catch-up left open by the case before (its retry waiting). */
+/** For tests: forget any catch-up left open by the case before (its retry waiting), and the backoff of the ones before it. */
 export function forgetCatchUp(): void {
   dropBacklog()
+  failures = 0
   useCyberspace.getState().setChainCatchUp(null)
 }
 

@@ -31,7 +31,7 @@
 import type { Filter } from 'nostr-tools/filter'
 import { RECOGNIZED_ACTIONS, actionLink, buildChain, chainGap, newestSpawn, parseAction, type ActionEvent, type NostrEvent } from './events'
 import { nip19 } from 'nostr-tools'
-import { CYBERSPACE_RELAY, signInOwed, authPending, dropRelays, query, queryEach, queryEachSettled, readRelaySet, subscribe, type ReadOptions } from './relay'
+import { CYBERSPACE_RELAY, signInOwed, authPending, dropRelays, query, queryEach, queryEachSettled, readRelaySet, subscribe, type ReadOptions, type UntilSilent } from './relay'
 import { normalizeURL } from 'nostr-tools/utils'
 import { PARTIAL_CHAIN_REASON, mergeAnswers, type RelayAnswer, AUTH_STALLED } from './relayOutcome'
 import { chainHolders, noteHoldersFrom } from './chainHolders'
@@ -124,13 +124,23 @@ export const MAX_CHAIN_PAGES = 60
  * 2026-11-27: 3,760 moves behind, 28 MB, the self-check gave up at its
  * 60-question cap with nothing kept):
  *
- * | | Head check | Catch-up pages (chainPages) |
+ * | | Head check | Catch-up (catchUpAsker) |
  * |---|---|---|
- * | relays | every read relay, each to its deadline | the canonical relay and the relays known to hold the chain that answered the first question (pageRelays): never a hung one, a dead one, or the read-only old relay, a mirror nothing takes a head from |
- * | a relay still sending | cut off at the deadline | given CHAIN_STREAM: each event buys quietMs more, up to capMs |
+ * | the first question | every read relay, the newest 500 | the canonical relay its newest CATCH_UP_PAGE, every other read relay its head alone (`limit: 1`); with `headOnly` (a retry, or pages kept already) the canonical relay its head alone too |
+ * | pages (`until`) | every read relay | ONE relay: the canonical one (pageSource), or, when it did not answer, one other relay that holds the chain |
+ * | a missing event (`ids`) | every read relay | the canonical relay and the relays known to hold the chain that answered the first question (pageRelays): never a hung one, a dead one, or the read-only old relay |
+ * | page size | the relay's cap (500) | catchUpPageSize: CATCH_UP_PAGE to start, then fitted to the throughput measured, CATCH_UP_PAGE_MIN to CATCH_UP_PAGE_MAX |
+ * | a relay still sending | cut off at the deadline | never cut off while its socket is receiving (relay.ts ReadOptions untilSilent): only silence ends a question |
  * | signatures | as each event lands | in the worker (offThread) |
- * | bound | MAX_CHAIN_PAGES questions | CATCH_UP_MAX_PAGES questions, and one deadline over the whole attempt (`deadline`) |
+ * | bound | MAX_CHAIN_PAGES questions | CATCH_UP_MAX_PAGES questions, and one deadline over the whole attempt (`deadline`), past which no new page is asked |
  * | what each page brought | in memory, lost with a hole | handed to `onAnswers` as it lands, so it is kept (lib/ownBacklog.ts) and the next attempt starts from it |
+ *
+ * Why, on the owner's chain (18,250 moves, 140 MB, 2026-11-29), over a phone
+ * link: pages cut at a deadline while the relay kept sending downloaded on,
+ * unread, ahead of the next page, whose first-event wait then ran out behind
+ * them; every retry asked every relay for its newest 500 again (about 4 MB
+ * apiece), and several relays sent whole pages at once. A simulation of it
+ * (catchUpTiming.sim.test.ts) never finished a day's stretch at 2 Mbit/s.
  */
 export interface ChainPageOptions {
   /** Each relay's checked answer, as it lands, the first question's included. */
@@ -138,24 +148,66 @@ export interface ChainPageOptions {
   /** When this attempt stops asking for more pages (ms since the epoch); a hole left then is a hole. */
   deadline?: number
   maxPages?: number
-  /** Called once, when the first answer left a hole and the pages begin: the stretch is longer than one answer. */
-  onPaging?: () => void
+  /**
+   * Called once, when the first answer left a hole and the pages begin: the
+   * stretch is longer than one answer. What it returns is waited for (at most
+   * PAGING_WAIT_MS) before the first page is asked: the count, queued on the
+   * canonical relay's socket ahead of the pages (selfSync.ts startCount).
+   */
+  onPaging?: () => void | Promise<void>
+  /**
+   * The first question asks every relay for its head alone (`limit: 1`), the
+   * canonical relay too: a retry, or a stretch whose pages are kept already,
+   * where the newest page is in hand and asking for it again is the cost
+   * that fed the loop above.
+   */
+  headOnly?: boolean
 }
 
-/** How long a catch-up page waits for a relay before its first event; CHAIN_STREAM stretches it while events keep coming. */
+/** How long a catch-up page has to connect (relay.ts maxWait); once asked, only silence ends it (CHAIN_SILENT). */
 export const CHAIN_PAGE_MS = 6000
-/** A relay still sending a page is not cut off: each event buys this much more, up to the cap. */
-export const CHAIN_STREAM = { quietMs: 3000, capMs: 30_000 }
 /**
- * The first question of the self-check streams too, with a shorter cap:
- * every relay is asked it, and its answer waits for the slowest, so a slow
- * one holds CHECKING YOUR CHAIN up to capMs rather than CHAIN_CHECK_MS. Its
- * newest page is about 3.6 MB on a long chain (7 KB a hop), which a slow link
- * did not finish in 6 s.
+ * A catch-up page is never cut off while the relay's socket is receiving:
+ * it ends as no answer only after 8 s with no frame at all, or a minute
+ * with none of its own events while other traffic flows (a REQ the relay
+ * dropped). A page is at most CATCH_UP_PAGE_MAX events, about 3 MB.
  */
-export const FIRST_STREAM = { quietMs: 1500, capMs: 12_000 }
-/** The most pages one catch-up attempt asks: 3,760 moves is 8 pages, a whole 11,000-move chain 23. The deadline usually ends one first. */
-export const CATCH_UP_MAX_PAGES = 200
+export const CHAIN_SILENT: UntilSilent = { silenceMs: 8_000, stallMs: 60_000 }
+/** The first question of a catch-up, and a missing event by id: small answers, the same rule, a shorter stall. */
+export const FIRST_SILENT: UntilSilent = { silenceMs: 6_000, stallMs: 10_000 }
+/** The longest the first page waits for what onPaging returned (the count queued ahead of it). */
+export const PAGING_WAIT_MS = 1_000
+/** The most pages one catch-up attempt asks; the deadline usually ends one first. */
+export const CATCH_UP_MAX_PAGES = 400
+
+/** A catch-up page's size to start with: about 1.2 MB of the owner's moves (8 KB each). */
+export const CATCH_UP_PAGE = 150
+export const CATCH_UP_PAGE_MIN = 100
+export const CATCH_UP_PAGE_MAX = 400
+/** What a page is sized to take on the link measured, so a slow link gets small pages and a fast one fewer round trips. */
+export const CATCH_UP_PAGE_TARGET_MS = 3_000
+/** A page that took less than this says nothing of the link (a relay on this machine, a test). */
+const PAGE_MEASURE_FROM_MS = 250
+
+/** The page size now: fitted after each page to the moves per second it came at (catchUpPageSize). */
+let pageSize = CATCH_UP_PAGE
+
+/** The size of the next catch-up page. */
+export function catchUpPageSize(): number {
+  return pageSize
+}
+
+/** A page of `n` events took `ms`: the next is sized to take about CATCH_UP_PAGE_TARGET_MS at that rate. A full page only, or a short one: a page cut short by the end of the chain says little. */
+export function notePageTime(n: number, ms: number, asked: number): void {
+  if (ms < PAGE_MEASURE_FROM_MS || n < Math.min(asked, CATCH_UP_PAGE_MIN)) return
+  const fitted = Math.round((n / ms) * CATCH_UP_PAGE_TARGET_MS)
+  pageSize = Math.max(CATCH_UP_PAGE_MIN, Math.min(CATCH_UP_PAGE_MAX, fitted))
+}
+
+/** For tests: back to the starting size. */
+export function resetPageSize(): void {
+  pageSize = CATCH_UP_PAGE
+}
 
 /**
  * The relays a catch-up pages from after the first question: the canonical
@@ -174,6 +226,22 @@ export function pageRelays(pubkey: string, first: RelayAnswer[] | undefined): st
     out = out.filter((u) => answered.has(u))
   }
   return out.length > 0 ? out : [canonical]
+}
+
+/**
+ * The one relay a catch-up asks its pages of: the canonical relay, unless it
+ * did not answer the first question (`first`), and then one other relay
+ * that did and sent some of this chain (never the read-only old relay).
+ * Several relays sending the same pages at once over a phone link only
+ * divided it; a hole the canonical relay leaves is asked by id of every
+ * holder instead (pageRelays).
+ */
+export function pageSource(pubkey: string, first: RelayAnswer[] | undefined): string {
+  const canonical = normalizeURL(CYBERSPACE_RELAY)
+  if (!first || first.some((a) => normalizeURL(a.url) === canonical && a.outcome === 'answered')) return canonical
+  const holders = pageRelays(pubkey, first).filter((u) => u !== canonical)
+  const sent = holders.find((u) => first.some((a) => normalizeURL(a.url) === u && a.events.length > 0))
+  return sent ?? holders[0] ?? canonical
 }
 
 
@@ -236,7 +304,7 @@ async function gatherChain<T>(
   byAuthor: (t: T, pubkey: string) => T,
   since?: number,
   askBoth?: (fs: Filter[]) => Promise<T>,
-  paging?: { ask: (f: Filter) => Promise<T>; deadline?: number; maxPages?: number; onPaging?: () => void },
+  paging?: { ask: (f: Filter) => Promise<T>; deadline?: number; maxPages?: number; onPaging?: () => void | Promise<void> },
 ): Promise<{ got: T; whole: boolean }> {
   // Whatever a relay sends back, only the identity's own events are kept:
   // the filter asks for that author, but a relay that ignores it must not be
@@ -286,14 +354,19 @@ async function gatherChain<T>(
   // The pages after the first answer: a catch-up's own way of asking when given (ChainPageOptions).
   const page = paging ? async (f: Filter): Promise<T> => byAuthor(await paging.ask(f), pubkey) : ask
   const maxPages = paging?.maxPages ?? MAX_CHAIN_PAGES
+  // The `until` of the page asked last: the same page again would bring the same answer, so the missing event is asked by id at once.
+  let lastUntil: number | undefined
   for (let asked = 0; asked < maxPages; asked++) {
     const gap = hole()
     if (!gap) return { got, whole: true }
     if (paging?.deadline !== undefined && Date.now() >= paging.deadline) break
-    if (asked === 0) paging?.onPaging?.()
+    if (asked === 0) await within(paging?.onPaging?.(), PAGING_WAIT_MS)
     const before = eventsOf(got).length
-    got = combine(got, await page(chainFilter(pubkey, genesis, gap.until)))
-    if (eventsOf(got).length > before) continue
+    if (gap.until !== lastUntil) {
+      lastUntil = gap.until
+      got = combine(got, await page(chainFilter(pubkey, genesis, gap.until)))
+      if (eventsOf(got).length > before) continue
+    }
     asked++
     got = combine(got, await page({ kinds: [KIND], authors: [pubkey], ids: [gap.missingId] }))
     if (eventsOf(got).length === before) break
@@ -316,44 +389,79 @@ const CHAIN_READ = { evenHung: true, perRelay: true }
  * Rejects with ChainGapError when a hole could not be filled.
  */
 export async function fetchChainEvents(pubkey: string, knownSpawnId?: string, have: NostrEvent[] = [], since?: number, opts: ChainPageOptions = {}): Promise<NostrEvent[]> {
-  // What each relay said to the first question decides where the pages come from (pageRelays).
-  let first: RelayAnswer[] | undefined
-  const heard = (answers: RelayAnswer[]): void => { first = first ? combineAnswers(first, answers) : answers; opts.onAnswers?.(answers) }
-  // Only your own catch-up (it gives a deadline) pages as a catch-up; every
-  // other read of a chain (a neighbor's, a spectated one, a tracked one, the
-  // look before publishing) keeps the plain pages and MAX_CHAIN_PAGES.
-  const paging = opts.deadline === undefined ? undefined : {
-    ask: (f: Filter) => query(f, { offThread: true, perRelay: true, stream: CHAIN_STREAM, only: pageRelays(pubkey, first), onAnswers: opts.onAnswers }),
-    deadline: opts.deadline,
-    maxPages: opts.maxPages ?? CATCH_UP_MAX_PAGES,
-    onPaging: opts.onPaging,
+  // Only your own catch-up (it gives a deadline) asks as a catch-up
+  // (catchUpAsker); every other read of a chain (a neighbor's, a spectated
+  // one, a tracked one, the look before publishing) keeps the plain pages
+  // and MAX_CHAIN_PAGES.
+  if (opts.deadline !== undefined) {
+    const ask = catchUpAsker(pubkey, { ...opts, maxPages: opts.maxPages ?? CATCH_UP_MAX_PAGES })
+    const { got, whole } = await gatherChain(async (f) => mergeAnswers(await ask(f, CHAIN_CHECK_MS, CHAIN_READ)), (e) => e, mergeEvents, pubkey, knownSpawnId, have, ownEvents, since,
+      undefined, { ask: async (f) => mergeAnswers(await ask(f, CHAIN_PAGE_MS, CHAIN_READ)), deadline: opts.deadline, maxPages: opts.maxPages ?? CATCH_UP_MAX_PAGES })
+    if (!whole) throw new ChainGapError(got)
+    return got
   }
-  const { got, whole } = await gatherChain((f) => query(f, { ...CHAIN_READ, offThread: true, onAnswers: heard }), (e) => e, mergeEvents, pubkey, knownSpawnId, have, ownEvents, since, undefined, paging)
+  const { got, whole } = await gatherChain((f) => query(f, { ...CHAIN_READ, offThread: true, onAnswers: opts.onAnswers }), (e) => e, mergeEvents, pubkey, knownSpawnId, have, ownEvents, since)
   if (!whole) throw new ChainGapError(got)
   return got
 }
 
+/** `p` (when there is one), or PAGING_WAIT_MS, whichever ends first. Never rejects. */
+async function within(p: void | Promise<void>, ms: number): Promise<void> {
+  if (!p) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([p.catch(() => {}), new Promise<void>((r) => { timer = setTimeout(r, ms) })])
+  clearTimeout(timer)
+}
+
 /**
- * The self-check's questions, as a catch-up asks them (ChainPageOptions).
- * The first (the spawns, the newest page) goes to every read relay, each
- * answer its own, streamed (FIRST_STREAM) and checked in the worker. A page
- * after it (a filter with `until`, or the missing event by id) goes only to
- * the relays that answered the first and hold the chain (pageRelays),
- * streamed (CHAIN_STREAM); past the attempt's deadline nothing more is asked,
- * and the hole left is a hole. Every answer goes to `onAnswers` as it lands.
+ * The first question of a catch-up: the spawns from every read relay as
+ * ever, and the chain from the canonical relay as its newest page
+ * (catchUpPageSize, or its head alone with `headOnly`) and from every other
+ * read relay as its head alone. Each relay's head still says whether it
+ * holds something newer, and what the canonical relay lacks is asked by id
+ * (pageRelays); none of them sends a whole page over the phone's link.
  */
-function catchUpAsk(pubkey: string, opts: ChainPageOptions): (f: Filter, maxWait: number, read: ReadOptions) => Promise<RelayAnswer[]> {
+async function firstQuestion(f: Filter, maxWait: number, read: ReadOptions, headOnly: boolean): Promise<RelayAnswer[]> {
+  if (f['#e'] === undefined) return queryEach(f, maxWait, read)
+  const canonical = normalizeURL(CYBERSPACE_RELAY)
+  const relays = [...new Set((read.only ?? readRelaySet()).map((u) => normalizeURL(u)))]
+  const others = relays.filter((u) => u !== canonical)
+  const asks: Array<Promise<RelayAnswer[]>> = []
+  if (relays.includes(canonical)) asks.push(queryEach({ ...f, limit: headOnly ? 1 : catchUpPageSize() }, maxWait, { ...read, only: [canonical] }))
+  if (others.length > 0) asks.push(queryEach({ ...f, limit: 1 }, maxWait, { ...read, only: others }))
+  return (await Promise.all(asks)).flat()
+}
+
+/**
+ * Your own chain's questions, as a catch-up asks them (ChainPageOptions, the
+ * table above). The first question (no `until`, no `ids`) as firstQuestion
+ * says; a page (`until`) of pageSource alone, catchUpPageSize events, its
+ * time noted to size the next (notePageTime); a missing event (`ids`) of
+ * every relay that holds the chain and answered (pageRelays). Every question
+ * is given as long as its relay's socket is receiving (FIRST_SILENT,
+ * CHAIN_SILENT), and checked in the worker; past the attempt's deadline no
+ * new page is asked, and the hole left is a hole. Every answer goes to
+ * `onAnswers` as it lands.
+ */
+function catchUpAsker(pubkey: string, opts: ChainPageOptions): (f: Filter, maxWait: number, read: ReadOptions) => Promise<RelayAnswer[]> {
   let first: RelayAnswer[] | undefined
   let paging = false
   return async (f, maxWait, read) => {
     if (f.until === undefined && !f.ids) {
-      const answers = await queryEach(f, maxWait, { ...read, offThread: true, stream: FIRST_STREAM, onAnswers: opts.onAnswers })
+      const answers = await firstQuestion(f, maxWait, { ...read, offThread: true, untilSilent: FIRST_SILENT, onAnswers: opts.onAnswers }, !!opts.headOnly)
       first = first ? combineAnswers(first, answers) : answers
       return answers
     }
     if (opts.deadline !== undefined && Date.now() >= opts.deadline) return []
-    if (!paging) { paging = true; opts.onPaging?.() }
-    return queryEach(f, CHAIN_PAGE_MS, { perRelay: true, offThread: true, stream: CHAIN_STREAM, only: pageRelays(pubkey, first), onAnswers: opts.onAnswers })
+    if (!paging) { paging = true; await within(opts.onPaging?.(), PAGING_WAIT_MS) }
+    const read2: ReadOptions = { perRelay: true, offThread: true, onAnswers: opts.onAnswers }
+    if (f.ids) return queryEach(f, CHAIN_PAGE_MS, { ...read2, untilSilent: FIRST_SILENT, only: pageRelays(pubkey, first) })
+    const size = catchUpPageSize()
+    const started = Date.now()
+    const answers = await queryEach({ ...f, limit: size }, CHAIN_PAGE_MS, { ...read2, untilSilent: CHAIN_SILENT, only: [pageSource(pubkey, first)] })
+    const a = answers[0]
+    if (a?.outcome === 'answered') notePageTime(a.events.length, Date.now() - started, size)
+    return answers
   }
 }
 
@@ -369,9 +477,9 @@ const LATE_CHALLENGE_MS = 1000
  * this identity has a chain, has none, or cannot be told (chainHold.ts).
  */
 export async function askChainEvents(pubkey: string, knownSpawnId?: string, have: NostrEvent[] = [], opts: ChainPageOptions = {}): Promise<RelayAnswer[]> {
-  // Every question below asked as a catch-up asks it (catchUpAsk), under the
+  // Every question below asked as a catch-up asks it (catchUpAsker), under the
   // name of the read it stands in for.
-  const queryEach = catchUpAsk(pubkey, opts)
+  const queryEach = catchUpAsker(pubkey, opts)
   const read = (): ReturnType<typeof gatherChain<RelayAnswer[]>> => gatherChain((f) => queryEach(f, CHAIN_CHECK_MS, CHAIN_READ), mergeAnswers, combineAnswers, pubkey, knownSpawnId, have,
     (answers, author) => answers.map((a) => ({ ...a, events: ownEvents(a.events, author) })))
   let { got, whole } = await read()

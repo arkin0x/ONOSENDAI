@@ -840,11 +840,11 @@ body {
   --instruments-left: 8px;
   --compass-right: 12px;
   --compass-size: 84px;
-  /* D-SPACE | I-SPACE chip under the compass, and where the view menu starts below it (hud/PlaneChip.tsx). */
-  --planechip-h: 36px;
-  --planechip-w: 120px;
+  /* The plane button under the compass, GRAVITY's height and the compass's width, and where the view menu starts below
+     it (hud/PlaneChip.tsx). */
+  --planechip-h: var(--gravity-h);
   --viewmenu-top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) + 6px);
-  --compass-reserve: calc(var(--compass-right) + max(var(--compass-size), var(--planechip-w)) + 8px);
+  --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px);
   /* The stack's left edge on the page: its inset, or the safe area where that is wider. */
   --instruments-x: max(var(--instruments-left), env(safe-area-inset-left, 0px));
 }
@@ -6104,11 +6104,9 @@ select.avatars__input option:checked {
   height: var(--compass-size);
 }
 
-/* The compass and D-SPACE | I-SPACE chip (hud/PlaneChip.tsx) share one fixed dock: the
- * compass keeps its own size and the chip flows directly under it, as wide as the
- * compass, so it follows the compass when that grows. The dock takes the compass's
- * place and shifts; the lit cell is the plane on show. The house chamfer
- * (top-left and bottom-right cut); white text with a dark shadow for the scene. */
+/* The compass and the plane button (hud/PlaneChip.tsx) share one fixed dock: the compass
+ * keeps its own size and the button flows directly under it, as wide as the compass, so
+ * it follows the compass when that grows. The dock takes the compass's place and shifts. */
 .compassdock {
   position: fixed;
   top: 12px;
@@ -6127,40 +6125,61 @@ select.avatars__input option:checked {
   translate: none;
   flex: none;
 }
+/* The plane button (owner, 2026-11-29: "the dspace/ispace toggle should be the exact width
+ * of the compass. the text is way too large. i imagine it like the gravity button. very
+ * thin. it should be purple for ideaspace active and blue for dataspace ... If both D
+ * space and I space don't fit on the same button as a left right toggle, then make it
+ * simply show the one that you're currently in. Pressing toggles it."). Both words at
+ * GRAVITY's 9px with its spacing need about 110px, more than the 84px compass, so it is
+ * one button naming the plane you are in, in the position panel's colour for it (.plane--0
+ * and .plane--1): DATASPACE's cyan, IDEASPACE's violet. GRAVITY's height, type, corner
+ * and ground. */
 .planechip {
   flex: none;
   align-self: flex-end;
-  width: max(100%, var(--planechip-w));
+  width: var(--compass-size);
   height: var(--planechip-h);
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1px;
-  padding: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   pointer-events: auto;
-  background: rgba(0, 229, 255, 0.45);
-  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
-}
-.planechip__cell {
-  min-width: 0;
-  padding: 0 9px;
-  border: 0;
-  background: rgba(6, 14, 22, 0.82);
-  color: #fff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
   font: inherit;
-  font-size: 11px;
-  font-weight: bold;
-  letter-spacing: 0.02em;
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.14em;
   white-space: nowrap;
+  color: var(--plane-c);
+  background: linear-gradient(rgba(var(--plane-rgb), 0.16), rgba(var(--plane-rgb), 0.16)), rgba(6, 14, 22, 0.72);
+  border: 1px solid rgba(var(--plane-rgb), 0.85);
+  border-radius: 9px;
+  backdrop-filter: blur(6px);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
   cursor: pointer;
   touch-action: none;
 }
-.planechip__cell:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
-.planechip__cell.is-on {
-  background: var(--accent, #00e5ff);
-  color: #04141c;
-  text-shadow: none;
-  cursor: default;
+.planechip--0 { --plane-c: var(--accent, #00e5ff); --plane-rgb: 0, 229, 255; }
+.planechip--1 { --plane-c: #c07dff; --plane-rgb: 192, 125, 255; }
+.planechip:active { background: linear-gradient(rgba(var(--plane-rgb), 0.4), rgba(var(--plane-rgb), 0.4)), rgba(6, 14, 22, 0.72); }
+.planechip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+/* TERRAIN's compass is your chunk, a cube that fills it (scene/Compass3D;
+ * owner, 2026-11-29: "the new green cube is good but too small to be useful.
+ * maybe we should make the box much bigger"): 128px on a phone (84px in every
+ * other mode), 112px on a phone on its side, 160px on a desktop (120px). The
+ * size is the one variable everything at the top right is laid out by: the
+ * plane chip under it follows in the dock, and the two values worked out from
+ * it on :root are worked out again here, so the bars that stop short of the
+ * compass (the reserve) and the view menu under the chip follow too. */
+.app:has(.terrainview) {
+  --compass-size: 128px;
+  --viewmenu-top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) + 6px);
+  --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px);
+}
+@media (max-height: 520px) {
+  .app:has(.terrainview) { --compass-size: 112px; }
+}
+@media (min-width: 1101px) {
+  .app:has(.terrainview) { --compass-size: 160px; }
 }
 
 /* ---------- Summoned controls: view menu, hint chip ---------- */
@@ -6247,6 +6266,8 @@ select.avatars__input option:checked {
   grid-template-columns: 1fr 1fr;
   gap: 3px;
 }
+/* BACK, TOP and SUN in one row: the plane has its own button under the compass (hud/PlaneChip.tsx). */
+.viewmenu__row--three { grid-template-columns: repeat(3, 1fr); }
 
 .viewmenu__op {
   height: 30px;
@@ -12241,14 +12262,19 @@ a.feed__act { text-decoration: none; }
  * 8px past the left panel's (--stick-in: the panel's reach less the shift,
  * plus 8px only while a panel reaches over; 0 with the menu closed), and in
  * WALK at most half the scene's width, so it never takes a touch meant for a
- * panel, the right cluster or the LOOK ball. */
+ * panel, the right cluster or the LOOK ball. Its height (owner, 2026-11-29:
+ * "the area that captures touch for the move joystick is too tall. can we
+ * dial it back a bit?"): about a quarter of the screen, 220px on a phone
+ * held upright, so a touch high on the left is the scene's; never under
+ * 150px, which keeps the resting ring (122px, 16px up from the zone's
+ * bottom in WALK) inside it on a phone on its side. */
 .walkstick {
   --stick-in: calc(var(--hud-cover-l, 0px) - var(--hud-shift-l) + min(var(--hud-cover-l, 0px), 8px));
   position: fixed;
   left: var(--stick-in);
   bottom: calc(var(--walkside-bottom) - 16px);
   width: min(50vw, 340px, calc((100vw - var(--hud-shift-l) - var(--hud-shift-r)) / 2 - min(var(--hud-cover-l, 0px), 8px)));
-  height: min(46vh, 360px);
+  height: clamp(150px, 26vh, 220px);
   z-index: 99;
   touch-action: none;
   user-select: none;

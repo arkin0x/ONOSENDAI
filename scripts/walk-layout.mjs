@@ -12,6 +12,7 @@
  * |---|---|
  * | no overlap | no two controls' boxes intersect (the zone is under the walk pad's box by design, so those two are not compared) |
  * | the zone | it touches none of the right-hand controls, the LOOK ball, the commit block, TERRAIN's tools or the hotbar |
+ * | the zone's top | a quarter of the screen over its bottom, 150px to 220px (220px on a 390x844 phone; it was 360px) |
  * | the order | from the bottom: the commit block, GRAVITY directly over it (8px or less; in TERRAIN on a phone held upright the hotbar row stands between, and GRAVITY is directly over that), then 24px or more, then JUMP and DOWN (owner, 2026-11-28: "The gravity button should go directly above the mode buttons and then have a gap between it and the jump and down buttons") |
  * | the arc | DOWN lower than JUMP and further out (right), JUMP and DOWN round and not touching |
  * | a mouse | no zone; the walk pad's box prints W A S D |
@@ -65,6 +66,8 @@ const BOXES = {
 }
 const ZONE = '.walkstick'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+/** The stick zone's height on a screen `h` tall: styles.css .walkstick, clamp(150px, 26vh, 220px). */
+const zoneHeight = (h) => Math.min(220, Math.max(150, h * 0.26))
 const meet = (a, b) => a && b && a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b
 
 function measure(sels) {
@@ -152,6 +155,13 @@ for (const size of SIZES) {
       }, ZONE)
       if (buried.length) fail(`${label}: under the zone: ${buried.join(', ')}`)
       if (zone && r.home && !(zone.l <= r.home.l && zone.r >= r.home.r && zone.b >= r.home.b && zone.t <= r.home.t)) fail(`${label}: the zone does not cover the resting ring`)
+      // Its height (owner, 2026-11-29: "the area that captures touch for the move joystick is too tall"): a quarter of
+      // the screen, 150px to 220px, so its top edge lies that far over its bottom and a touch higher is the scene's.
+      if (zone) {
+        const tall = zoneHeight(size.h)
+        if (Math.abs(zone.b - zone.t - tall) > 1.5 || Math.abs(zone.t - (zone.b - tall)) > 1.5) fail(`${label}: the zone ${(zone.b - zone.t).toFixed(1)}px tall, its top at ${zone.t.toFixed(1)}px, not ${tall.toFixed(1)}px tall with its top at ${(zone.b - tall).toFixed(1)}px`)
+        else console.log(`${label}: the zone ${tall.toFixed(0)}px tall, its top at ${zone.t.toFixed(0)}px`)
+      }
     } else {
       if (zone) fail(`${label}: a stick zone with a mouse`)
       const caps = await page.locator('.walkstick-home--keys .walkstick-home__cap').count()

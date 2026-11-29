@@ -284,6 +284,30 @@ describe('GRAVITY, JUMP and DOWN on the right (arkinox, 2026-11-10; owner, 2026-
     expect(drawn().some((b) => b.props.className === 'walkside')).toBe(false)
   })
 
+  it('the stick\'s zone is about a quarter of the screen tall, 220px on a phone held upright, the resting ring always inside it (owner, 2026-11-29: "the area that captures touch for the move joystick is too tall")', () => {
+    const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
+    const at = css.indexOf('\n.walkstick {')
+    const rule = css.slice(at, css.indexOf('}', at))
+    const m = /height: clamp\((\d+)px, (\d+)vh, (\d+)px\);/.exec(rule)
+    expect(m, 'the zone\'s height').not.toBeNull()
+    const [lo, vh, hi] = [Number(m![1]), Number(m![2]), Number(m![3])]
+    const height = (screen: number): number => Math.min(hi, Math.max(lo, (screen * vh) / 100))
+    expect(rule).toContain('bottom: calc(var(--walkside-bottom) - 16px);')
+    expect(rule).toContain('width: min(50vw, 340px, calc((100vw - var(--hud-shift-l) - var(--hud-shift-r)) / 2 - min(var(--hud-cover-l, 0px), 8px)));')
+    // A 390x844 phone: about 220px tall (it was 360px), so its top edge is near 548px from the top, not 408px.
+    const bottom = 92 - 16
+    expect(height(844)).toBeGreaterThanOrEqual(200)
+    expect(height(844)).toBeLessThanOrEqual(225)
+    expect(844 - bottom - height(844)).toBeGreaterThan(540)
+    expect(height(844) / 360).toBeLessThan(0.65)
+    // At every screen height the resting ring's box (122px, from 92px up; 116px when lifted) lies inside the zone,
+    // in WALK (the zone from 16px under it) and in TERRAIN (the zone from the box's own bottom).
+    for (const screen of [375, 390, 500, 667, 812, 844, 932, 1024]) {
+      for (const pad of [92, 116]) expect(pad - 16 + height(screen), `WALK at ${screen}px`).toBeGreaterThanOrEqual(pad + 122)
+      expect(height(screen), `TERRAIN at ${screen}px`).toBeGreaterThanOrEqual(122)
+    }
+  })
+
   it('the stylesheet: the stick\'s place on the left over the menu button; on the right GRAVITY directly over the commit block, a clear gap, then round JUMP and DOWN on a thumb\'s arc, DOWN lower and outboard, and the LOOK ball above', () => {
     const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
     const rule = (sel: string): string => {

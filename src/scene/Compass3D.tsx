@@ -53,8 +53,9 @@
  * and Z as every other mode's, sits at the centre of its + face ("keep the
  * letters it had before centered in their faces"), always upright and at
  * full strength, as before, near face or far. The red dot is your
- * head's cell in that chunk (0 to 31 on each axis), drawn over everything so
- * the edges never hide it, and moved only when the cell changes. The sun keeps
+ * head's cell in that chunk (0 to 31 on each axis), small, dark-rimmed and
+ * inside the cube (the edges in front of it cross it), moved only when the
+ * cell changes. The sun keeps
  * its bearing, out past the cube along +Z; where that would put it off the
  * panel, it rests on the panel's edge instead, and off the left or right it
  * grows the further out it would be (sunFrame), so its side still reads.
@@ -63,7 +64,7 @@
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BufferGeometry, Color, Float32BufferAttribute, Quaternion, Vector3, type Group, type Mesh, type MeshBasicMaterial } from 'three'
+import { BackSide, BufferGeometry, Color, Float32BufferAttribute, Quaternion, Vector3, type Group, type Mesh, type MeshBasicMaterial } from 'three'
 import { useCyberspace } from '../store/useCyberspace'
 import { cameraPose } from '../lib/cameraPose'
 import type { AxisName, Position, ViewAxes } from '../lib/space'
@@ -147,14 +148,22 @@ const CHUNK_HALF = 0.9
 const CHUNK_MINT = '#7cffc4'
 const CHUNK_EDGE_PX = 1.5
 const CHUNK_EDGE_OPACITY = 0.95
-/** The red dot: your cell in the chunk, a fifth of the cube's half side, as it was beside the smaller cube. */
-const DOT_RADIUS = CHUNK_HALF * 0.2
+/**
+ * The red dot: your cell in the chunk, inside the cube (arkinox, 2026-11-29:
+ * "why is the red dot on top of the green box line? is it just overpowering
+ * it?"). Smaller than it was, with a thin dark rim (DOT_RIM, its outer
+ * radius), and depth tested against the edges, which write depth: an edge in
+ * front of it crosses over it, one behind it passes behind.
+ */
+const DOT_RADIUS = CHUNK_HALF * 0.13
+const DOT_RIM = DOT_RADIUS * 1.3
 const DOT_RED = '#ff2d3c'
+const DOT_RIM_DARK = '#02060a'
 /**
  * How far from the centre the dot's centre goes along an axis: the corner
- * cells put it in the cube's corners, just touching the faces from inside.
+ * cells put it in the cube's corners, its rim just touching the faces from inside.
  */
-const DOT_SPAN = CHUNK_HALF - DOT_RADIUS
+const DOT_SPAN = CHUNK_HALF - DOT_RIM
 
 /** The axis colours, the arrows' and the labels' (styles.css .compass-label--x/y/z). */
 const AXIS_COLOR = { x: '#ff4444', y: '#44ff44', z: '#4488ff' } as const
@@ -252,6 +261,8 @@ function makeChunkCube(): { edges: LineSegments2; dispose: () => void } {
   const geometry = new LineSegmentsGeometry()
   geometry.setPositions(cubeEdges(CHUNK_HALF))
   const material = outlineMaterial({ color: CHUNK_MINT, opacity: CHUNK_EDGE_OPACITY, px: CHUNK_EDGE_PX })
+  // Written to depth, so the dot (drawn after, depth tested) passes behind an edge in front of it.
+  material.depthWrite = true
   const edges = new LineSegments2(geometry, material)
   edges.name = 'compass-chunk-edges'
   edges.frustumCulled = false
@@ -260,7 +271,7 @@ function makeChunkCube(): { edges: LineSegments2; dispose: () => void } {
 }
 
 /** The layout the tests check the chunk cube against. */
-export const CHUNK_LAYOUT = { half: CHUNK_HALF, dotRadius: DOT_RADIUS, dotSpan: DOT_SPAN } as const
+export const CHUNK_LAYOUT = { half: CHUNK_HALF, dotRadius: DOT_RIM, dotSpan: DOT_SPAN } as const
 
 /**
  * Where an axis label goes, in the compass's frame, written to `out`: out
@@ -663,15 +674,21 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
         </>
       )}
       {cube ? (
-        // The chunk: its mint edges alone, no fill, writing no depth. The cube
+        // The chunk: its mint edges alone, no fill, writing depth. The cube
         // is the same from any quarter turn, so it needs no turning of its
-        // own: the camera's pose turns it. The dot draws last and over
-        // everything.
+        // own: the camera's pose turns it. The dot draws after the edges,
+        // depth tested, so it reads as inside: crossed by the edges in front
+        // of it, over the ones behind. Its rim is a larger dark ball seen from
+        // inside (its back faces), round the red.
         <group name="compass-chunk">
           <primitive object={cube.edges} />
           <mesh ref={dot} name="compass-here" renderOrder={5} visible={false}>
             <sphereGeometry args={[DOT_RADIUS, 16, 12]} />
-            <meshBasicMaterial color={DOT_RED} depthTest={false} depthWrite={false} transparent toneMapped={false} />
+            <meshBasicMaterial color={DOT_RED} depthWrite={false} transparent toneMapped={false} />
+            <mesh name="compass-here-rim" renderOrder={4}>
+              <sphereGeometry args={[DOT_RIM, 16, 12]} />
+              <meshBasicMaterial color={DOT_RIM_DARK} side={BackSide} depthWrite={false} transparent opacity={0.85} toneMapped={false} />
+            </mesh>
           </mesh>
         </group>
       ) : (

@@ -1,10 +1,10 @@
 /**
- * planechip-layout.mjs: the D-SPACE | I-SPACE chip under the compass (hud/PlaneChip.tsx; owner, 2026-11-29).
+ * planechip-layout.mjs: the plane button under the compass (hud/PlaneChip.tsx; owner, 2026-11-29).
  *
- * At 375x667, 390x844, 430x932 and 844x390 (and a desktop), with the view menu shut and open: the chip sits directly under
- * the compass (same right edge, a gap of 2 to 12px), meets neither the compass, the view menu, the menu button nor the
- * top-left stack, stays on screen, its words fit their cells, and the lit cell follows the plane after a tap on the dark
- * one. Nothing reaches a relay: every socket is answered here. With SHOTS=<dir>, a screenshot of each size is saved there.
+ * At 375x667, 390x844, 430x932 and 844x390 (and a desktop), in HOP and in TERRAIN (whose compass is larger), with the view
+ * menu shut and open: the button sits directly under the compass, exactly its width (same left and right edges, a gap of
+ * 2 to 12px), as tall as GRAVITY (24px), meets neither the compass, the view menu, the menu button nor the top-left stack,
+ * stays on screen, its word fits, and a press flips the plane it names. Nothing reaches a relay: every socket is answered here. With SHOTS=<dir>, a screenshot of each size is saved there.
  *
  * Usage: start the dev server (npx vite --port 5391), then
  *   node scripts/planechip-layout.mjs [http://localhost:5391/]
@@ -48,8 +48,14 @@ for (const size of SIZES) {
   await page.goto(URL)
   await page.waitForSelector('.planechip', { timeout: 90000 }).catch(() => {})
   await page.waitForTimeout(4000)
+  for (const mode of ['hop', 'terrain']) {
+  if (mode === 'terrain') {
+    if (await page.$('.viewmenu')) { await page.evaluate(() => document.querySelector('.compass-3d')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))); await page.waitForTimeout(400) }
+    await page.evaluate(async () => { const pm = await import('/src/store/padMode.ts'); pm.enterTerrainMode() })
+    await page.waitForTimeout(3000)
+  }
   for (const open of [false, true]) {
-    const label = `${size.name} menu ${open ? 'open' : 'shut'}`
+    const label = `${size.name} ${mode.toUpperCase()} menu ${open ? 'open' : 'shut'}`
     if (open !== (await page.$('.viewmenu') !== null)) { await page.evaluate(() => document.querySelector('.compass-3d')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))); await page.waitForTimeout(600) }
     const r = await page.evaluate(`(${measure.toString()})(${JSON.stringify(BOXES)})`)
     if (!r.chip) { fail(`${label}: no chip`); continue }
@@ -59,6 +65,8 @@ for (const size of SIZES) {
     const gap = r.chip.t - r.compass.b
     if (gap < 2 || gap > 12) fail(`${label}: gap under compass ${gap}px`)
     if (Math.abs(r.chip.r - r.compass.r) > 1) fail(`${label}: right edge ${r.chip.r} vs compass ${r.compass.r}`)
+    if (Math.abs(r.chip.l - r.compass.l) > 1) fail(`${label}: left edge ${r.chip.l} vs compass ${r.compass.l}: not the compass's width`)
+    if (Math.abs(r.chip.b - r.chip.t - 24) > 1) fail(`${label}: ${r.chip.b - r.chip.t}px tall, not GRAVITY's 24px`)
     if (r.chip.r > size.w || r.chip.b > size.h) fail(`${label}: off screen`)
     if (r.view && r.view.b > size.h) fail(`${label}: view menu bottom ${r.view.b} is off screen (${size.h})`)
     if (r.view && r.view.t - r.chip.b < 2) fail(`${label}: view menu ${r.view.t - r.chip.b}px under chip`)
@@ -77,17 +85,18 @@ for (const size of SIZES) {
       })
       if (covered.length) fail(`${label}: menu rows covered: ${covered.join('; ')}`)
     }
-    const fit = await page.evaluate(() => [...document.querySelectorAll('.planechip__cell')].every((c) => c.scrollWidth <= c.clientWidth))
-    if (!fit) fail(`${label}: words do not fit their cells`)
+    const fit = await page.evaluate(() => { const c = document.querySelector('.planechip'); return c.scrollWidth <= c.clientWidth })
+    if (!fit) fail(`${label}: its word does not fit`)
     console.log(`${label}: ok chip ${JSON.stringify(r.chip)} compass.b ${r.compass.b}`)
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/${size.name.replace(/ /g, '-')}-menu-${open ? 'open' : 'shut'}.png` })
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/${size.name.replace(/ /g, '-')}-${mode}-menu-${open ? 'open' : 'shut'}.png` })
   }
-  const litOf = () => page.evaluate(() => [...document.querySelectorAll('.planechip__cell')].findIndex((c) => c.classList.contains('is-on')))
-  const before = await litOf()
-  await page.evaluate((i) => { const c = document.querySelectorAll('.planechip__cell')[i]; c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }, 1 - before)
+  }
+  const wordOf = () => page.evaluate(() => document.querySelector('.planechip')?.textContent)
+  const before = await wordOf()
+  await page.evaluate(() => document.querySelector('.planechip').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
   await page.waitForTimeout(600)
-  const after = await litOf()
-  if (after === before) fail(`${size.name}: tap on the dark cell did not move the lit one (${before})`)
+  const after = await wordOf()
+  if (after === before) fail(`${size.name}: a press did not flip the plane (${before})`)
   await ctx.close()
 }
 await browser.close()

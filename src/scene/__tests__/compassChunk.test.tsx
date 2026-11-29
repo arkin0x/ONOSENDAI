@@ -12,7 +12,7 @@
 
 import inspector from 'node:inspector'
 import { afterEach, describe, expect, it } from 'vitest'
-import { Group, MeshBasicMaterial, Quaternion, Vector3, type Mesh, type Object3D } from 'three'
+import { BackSide, Group, MeshBasicMaterial, Quaternion, Vector3, type Mesh, type Object3D, type SphereGeometry } from 'three'
 import { CompassScene, CHUNK_LAYOUT, dotAt, labelAt, localDir, nowhere, placeTerrainSun, seeHere, type LabelPosition, type SunParts } from '../Compass3D'
 import { canonicalQuaternion, renderDirection, topDownQuaternion, viewAxes, type Position } from '../../lib/space'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -229,8 +229,32 @@ describe('CompassScene', () => {
     const chunk = find('compass-chunk')[0]
     expect(chunk.children.map((c) => c.name).sort()).toEqual(['compass-chunk-edges', 'compass-here'])
     let meshes = 0
-    chunk.traverse((o) => { if ((o as Mesh).isMesh && o.name !== 'compass-here' && o.name !== 'compass-chunk-edges') meshes++ })
+    chunk.traverse((o) => { if ((o as Mesh).isMesh && !['compass-here', 'compass-here-rim', 'compass-chunk-edges'].includes(o.name)) meshes++ })
     expect(meshes).toBe(0)
+  })
+
+  it('puts the dot inside the cube: smaller, dark-rimmed, drawn after the edges and depth tested against them, which write depth', async () => {
+    await show(true)
+    const edges = find('compass-chunk-edges')[0] as Mesh
+    const dot = find('compass-here')[0] as Mesh
+    const rim = find('compass-here-rim')[0] as Mesh
+    const mat = (m: Mesh) => m.material as MeshBasicMaterial
+    // The edges write depth; the dot and its rim test against it, so an edge in front crosses the dot and one behind passes behind it.
+    expect((edges.material as unknown as { depthWrite: boolean }).depthWrite).toBe(true)
+    expect(mat(dot).depthTest).toBe(true)
+    expect(mat(rim).depthTest).toBe(true)
+    expect(dot.renderOrder).toBeGreaterThan(edges.renderOrder)
+    expect(rim.renderOrder).toBeGreaterThan(edges.renderOrder)
+    expect(rim.renderOrder).toBeLessThan(dot.renderOrder)
+    // The rim: a larger dark ball round the red, seen from inside, riding with the dot.
+    expect(rim.parent).toBe(dot)
+    expect(mat(rim).side).toBe(BackSide)
+    const r = (m: Mesh) => (m.geometry as SphereGeometry).parameters.radius
+    expect(r(rim)).toBeGreaterThan(r(dot))
+    expect(r(rim)).toBeLessThan(r(dot) * 1.5)
+    expect(r(rim)).toBeCloseTo(CHUNK_LAYOUT.dotRadius, 9)
+    // Smaller than before beside the cube: under a sixth of its half side.
+    expect(r(dot)).toBeLessThan(half / 6)
   })
 
   it('puts each label at the centre of its own + face in the field frame (§11.1, left handed): X right, Y up, Z ahead', async () => {

@@ -74,6 +74,20 @@ describe('GRID SIZE number entry', () => {
     await m.unmount()
   })
 
+  it('Escape then a blur from the field being removed does not commit the cancelled value', async () => {
+    const m = await mount(<GridBody />)
+    call(byLabel(m, 'Type a grid size')!, 'onClick')
+    await settle()
+    call(byLabel(m, 'Grid size')!, 'onChange', { target: { value: '300' } })
+    await settle()
+    const f = byLabel(m, 'Grid size')!
+    call(f, 'onKeyDown', key('Escape'))
+    call(f, 'onBlur')
+    await settle()
+    expect(w().current()?.extent).toBe(16)
+    await m.unmount()
+  })
+
   it('refuses a size below what the points need, with a notice', async () => {
     load(40, 30)
     const m = await mount(<GridBody />)

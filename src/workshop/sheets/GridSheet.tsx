@@ -9,7 +9,7 @@
 
 import { DIVISIONS, MAX_EXTENT, MAX_UNIT, MIN_EXTENT, neededExtent } from 'sno-core/shards'
 import { formatCellSize } from 'sno-core/scale'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRepeatable } from '../../hooks/useRepeatable'
 import { useWorkshop } from '../../store/useWorkshop'
 import { stepDivision } from '../divisions'
@@ -22,7 +22,10 @@ import { parseExtent, stepExtent } from '../gridSize'
  */
 function ExtentValue({ extent, minExtent }: { extent: number; minExtent: number }): JSX.Element {
   const [typing, setTyping] = useState<string | null>(null)
+  // Escape can be followed by a blur while the field is removed, with the old text in its closure: that must not commit.
+  const cancelled = useRef(false)
   const commit = (): void => {
+    if (cancelled.current) return
     const r = typing === null ? null : parseExtent(typing, minExtent)
     setTyping(null)
     if (!r) return
@@ -30,7 +33,7 @@ function ExtentValue({ extent, minExtent }: { extent: number; minExtent: number 
     else useWorkshop.getState().setExtent(r.extent)
   }
   if (typing === null) {
-    return <button className="workshop__value" onClick={() => setTyping(String(extent))} aria-label="Type a grid size" title="Tap to type a grid size">{extent}</button>
+    return <button className="workshop__value" onClick={() => { cancelled.current = false; setTyping(String(extent)) }} aria-label="Type a grid size" title="Tap to type a grid size">{extent}</button>
   }
   return (
     <input
@@ -47,7 +50,7 @@ function ExtentValue({ extent, minExtent }: { extent: number; minExtent: number 
       onKeyDown={(e) => {
         if (e.key === 'Enter') { e.preventDefault(); commit() }
         // Escape puts the field away and nothing else; preventDefault keeps the panel open (useKeyboard).
-        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setTyping(null) }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelled.current = true; setTyping(null) }
       }}
     />
   )

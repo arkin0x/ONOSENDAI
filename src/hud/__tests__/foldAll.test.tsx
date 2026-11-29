@@ -29,7 +29,7 @@ const mk = (id: string, name: string, parent: string | null = null): FolderOp =>
 
 function store(collapsed: Record<string, true>): void {
   const tree = applyOps(EMPTY_TREE, [
-    mk('kit', 'maze-kit'), mk('water', 'water', 'kit'), mk('other', 'other-kit'),
+    mk('kit', 'north-set'), mk('water', 'water', 'kit'), mk('other', 'south-set'),
     { op: 'assign', refs: ['oak'], folder: 'kit' }, { op: 'assign', refs: ['pond'], folder: 'water' }, { op: 'assign', refs: ['gate'], folder: 'other' },
   ])
   useShardFolders.setState({ tree: { ...tree, collapsed }, storage: 'indexeddb' })
@@ -92,7 +92,7 @@ describe('COLLAPSE ALL / EXPAND ALL', () => {
     const input = m.all().find((h) => h.type === 'input' && h.props['aria-label'] === 'Search your shards and folders')
     ;(input?.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: 'stone' } })
     await new Promise((r) => setTimeout(r, 5))
-    // The search opens "other-kit" for its match, so the button collapses it.
+    // The search opens "south-set" for its match, so the button collapses it.
     expect(heads(m.all()).length).toBe(1)
     expect(label(m.all())).toBe('Collapse all folders')
     await click(m)

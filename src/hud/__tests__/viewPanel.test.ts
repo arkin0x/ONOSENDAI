@@ -157,14 +157,14 @@ describe('the Settings panel', () => {
 
     viewSwitch('view-terrain-dots').props.onCheckedChange(false)
     expect(useLayers.getState()).toMatchObject({ dots: false, boxes: true })
-    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toEqual({ dots: false, boxes: true, walkAvatarHidden: false, walkLookSphere: true, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true })
+    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toEqual({ dots: false, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true })
     expect(switchTag(view(), 'view-terrain-dots')).toContain('aria-checked="false"')
     expect(switchTag(view(), 'view-hx-boxes')).toContain('aria-checked="true"')
 
     viewSwitch('view-hx-boxes').props.onCheckedChange(false)
     viewSwitch('view-terrain-dots').props.onCheckedChange(true)
     expect(useLayers.getState()).toMatchObject({ dots: true, boxes: false })
-    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toEqual({ dots: true, boxes: false, walkAvatarHidden: false, walkLookSphere: true, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true })
+    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toEqual({ dots: true, boxes: false, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true })
     expect(viewSwitch('view-hx-boxes').props.checked).toBe(false)
 
     viewSwitch('view-hx-boxes').props.onCheckedChange(true)
@@ -182,15 +182,15 @@ describe('the Settings panel', () => {
     expect(useLayers.getState().walkAvatarHidden).toBe(false)
   })
 
-  it('Look sphere in WALK starts on and drives the layer store, remembered on this device', () => {
-    expect(useLayers.getState().walkLookSphere).toBe(true)
-    expect(switchTag(view(), 'view-walk-look')).toContain('aria-checked="true"')
-    viewSwitch('view-walk-look').props.onCheckedChange(false)
+  it('Look sphere in WALK starts off for a new device and drives the layer store, remembered on this device', () => {
     expect(useLayers.getState().walkLookSphere).toBe(false)
-    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toMatchObject({ walkLookSphere: false })
     expect(switchTag(view(), 'view-walk-look')).toContain('aria-checked="false"')
     viewSwitch('view-walk-look').props.onCheckedChange(true)
     expect(useLayers.getState().walkLookSphere).toBe(true)
+    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toMatchObject({ walkLookSphere: true })
+    expect(switchTag(view(), 'view-walk-look')).toContain('aria-checked="true"')
+    viewSwitch('view-walk-look').props.onCheckedChange(false)
+    expect(useLayers.getState().walkLookSphere).toBe(false)
   })
 
   it('Headlamp starts on and drives the layer store, remembered on this device', () => {

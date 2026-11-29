@@ -26,7 +26,7 @@ import { useEffect } from 'react'
 /** What counts as one control: a click is let through only onto the control the press began on. */
 const CONTROL = 'button, a, input, textarea, select, label, [role="switch"], [role="button"]'
 
-/** How long after its press a click is still that press's, in milliseconds. */
+/** How long after its lift a click is still that press's, in milliseconds: counted from pointerup, so a long hold keeps its click (review of #1010). */
 const CLICK_WITHIN_MS = 1500
 
 /** Whether `t` is an element (asked by shape, so it reads the same without a DOM). */
@@ -59,6 +59,11 @@ export function installPressGuard(
     pressed = isElement(t) && inside(t) ? { control: controlOf(t, inside), at: now() } : null
   }
 
+  // The window runs from the lift: a held stepper repeating for seconds still owns the click that follows its release.
+  const up = (): void => {
+    if (pressed) pressed.at = now()
+  }
+
   const click = (e: Event): void => {
     const p = pressed
     pressed = null
@@ -69,9 +74,11 @@ export function installPressGuard(
   }
 
   win.addEventListener('pointerdown', down, { capture: true, passive: true })
+  win.addEventListener('pointerup', up, { capture: true, passive: true })
   win.addEventListener('click', click, { capture: true })
   return () => {
     win.removeEventListener('pointerdown', down, { capture: true })
+    win.removeEventListener('pointerup', up, { capture: true })
     win.removeEventListener('click', click, { capture: true })
   }
 }

@@ -7,7 +7,9 @@
  * walk stopped short, a /C/ link's, with a pin, on what the link named, and
  * the signer's, with a crossed-out person, when it is on another account,
  * and how a hide is going (store/deployToast.ts), with a spinner, a tick or
- * a warning; while the deploy bar is up it shows alone (App.tsx).
+ * a warning; while the deploy bar is up it shows alone (App.tsx). A toast
+ * still under way (held: a hide's steps, a seed's mining ticks) is not read
+ * out at each word; what it ends with is (review of #1010).
  * Its clock starts when it is on screen, so a job finishing behind the menu
  * is still announced when the scene comes back. Tap to dismiss. A sticky
  * one (a /C/ link's block) has no clock and shows its ✕.
@@ -31,7 +33,7 @@ export function ToastChip(): JSX.Element | null {
 
   if (!toast) return null
   return (
-    <div className={`hyperbar hyperbar--found hyperbar--toast${toast.mark === 'build' ? ' hyperbar--buildtoast' : toast.mark === 'walk' ? ' hyperbar--buildtoast hyperbar--walktoast' : toast.mark === 'place' || toast.mark === 'goal' || toast.mark === 'block' || toast.mark === 'hiding' || toast.mark === 'hidden' ? ' hyperbar--buildtoast' : toast.mark === 'unhidden' ? ' hyperbar--buildtoast hyperbar--unhiddentoast' : toast.mark === 'signer' ? ' hyperbar--buildtoast hyperbar--signertoast' : ''}`} role="status" onClick={() => useToast.getState().dismiss()} title="Tap to dismiss">
+    <div className={`hyperbar hyperbar--found hyperbar--toast${toast.mark === 'build' ? ' hyperbar--buildtoast' : toast.mark === 'walk' ? ' hyperbar--buildtoast hyperbar--walktoast' : toast.mark === 'place' || toast.mark === 'goal' || toast.mark === 'block' || toast.mark === 'hiding' || toast.mark === 'hidden' ? ' hyperbar--buildtoast' : toast.mark === 'unhidden' ? ' hyperbar--buildtoast hyperbar--unhiddentoast' : toast.mark === 'signer' ? ' hyperbar--buildtoast hyperbar--signertoast' : ''}`} role={toast.held ? undefined : 'status'} aria-live={toast.held ? 'off' : undefined} onClick={() => useToast.getState().dismiss()} title="Tap to dismiss">
       {toast.mark === 'build'
         ? <Wrench className="toast__build" size={16} strokeWidth={2.25} aria-hidden />
         : toast.mark === 'walk'

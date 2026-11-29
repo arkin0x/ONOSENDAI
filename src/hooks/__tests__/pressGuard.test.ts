@@ -103,9 +103,18 @@ describe('a click goes only to what was pressed', () => {
     expect(tap(plus, auto, { gapMs: 5000 }).stopped).toBe(false)
   })
 
+  it('a long hold keeps its click: the window runs from the lift, not the press', () => {
+    const { win, tick } = setup()
+    win.dispatch('pointerdown', plus)
+    tick(5000)
+    win.dispatch('pointerup', plus)
+    tick(90)
+    expect(win.dispatch('click', auto).stopped).toBe(true)
+  })
+
   it('uninstalls whole', () => {
     const { win, off } = setup()
-    expect(win.ls.length).toBe(2)
+    expect(win.ls.length).toBe(3)
     off()
     expect(win.ls.length).toBe(0)
   })

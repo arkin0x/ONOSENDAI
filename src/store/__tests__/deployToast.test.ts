@@ -73,6 +73,21 @@ describe('the deploy toast', () => {
     expect(toast()).toBeNull()
   })
 
+  it('the same refusal on the next press is said again after the toast was put away (review of #1010)', async () => {
+    const { useCyberspace } = await import('../useCyberspace')
+    useCyberspace.setState({ live: false })
+    // A sector hint on a bag higher than a sector: refused before any work, the same words each time.
+    useShards.setState({ deployHeight: 31, deployBag: { ...useShards.getState().deployBag, hint: [30, 30, 30] } })
+    await useShards.getState().deploy()
+    expect(toast()?.label).toBe('NOT HIDDEN')
+    const words = toast()?.meta
+    useToast.getState().dismiss()
+    expect(toast()).toBeNull()
+    await useShards.getState().deploy()
+    expect(toast()?.label).toBe('NOT HIDDEN')
+    expect(toast()?.meta).toBe(words)
+  })
+
   it('a refusal before any work is said too', () => {
     useShards.setState({ deployStatus: 'error', deployError: 'Turn the hint off or hide lower.' })
     expect(toast()?.label).toBe('NOT HIDDEN')

@@ -94,7 +94,7 @@ import { roomOf } from '../lib/doors'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
-import { clampWhole, fadeEndChosen, fadeEndMax, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
+import { clampWhole, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
 import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, copyLinedUp, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards } from '../store/useShards'
 import { aimedPoint } from '../lib/chests'
 import { snapOffered } from '../lib/pose'
@@ -568,7 +568,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const heightTip = [roomTip, fitTip].filter(Boolean).join('. ') || undefined
   // The action, one short word (owner, 2026-11-29: "make the button just say
   // HIDE"), the same while it works: LOCAL only when nothing will be published.
-  const verb = placing ? (door ? 'PLACE DOOR' : 'PLACE CHEST') : intoChest ? 'PUT IN CHEST' : moving ? 'MOVE' : 'HIDE'
+  // The action said as it is (review of #1010): an EDIT of a shard says EDIT, never MOVE, and a blueprint card is left, not hidden.
+  const verb = placing ? (door ? 'PLACE DOOR' : 'PLACE CHEST') : intoChest ? 'PUT IN CHEST' : moving ? (pending.type === 'shard' ? 'EDIT' : 'MOVE') : pending.type === 'blueprint' ? 'LEAVE' : 'HIDE'
   const stays = !placing && !intoChest && route !== 'cloud' && (moving ? !(live || movedPublished) : !(live && !cardsLocal))
   const action = stays ? `${verb} (LOCAL)` : verb
 
@@ -848,6 +849,29 @@ export function setFadeStart(next: (shown: number) => number): void {
   s.setDeployFade(v)
 }
 
+/**
+ * Whether FADE START's AUTO may be taken: the automatic sphere, half the way
+ * to the nearest wall, must stay short of FADE END as shown, or AUTO would
+ * push FADE END out to one step past it and a FADE END set by hand would be
+ * lost (review of #1010).
+ */
+export function fadeStartAutoFits(room: number, outer: number): boolean {
+  return Math.round(room / 2) + 1 <= Math.round(outer)
+}
+
+/**
+ * FADE START back to automatic, only where that leaves FADE END where it is
+ * (fadeStartAutoFits): an automatic FADE END is written out at the value on
+ * screen first, as setFadeStart does, so it does not follow.
+ */
+export function setFadeStartAuto(): void {
+  const now = audioNow()
+  if (!now || now.a.fade === undefined || !fadeStartAutoFits(now.room, now.outer)) return
+  const s = useShards.getState()
+  if (!fadeEndChosen(now.a.fadeEnd, now.inner)) s.setDeployFadeEnd(Math.round(now.outer))
+  s.setDeployFade(undefined)
+}
+
 /** FADE END to `next` whole gibsons, held inside its range; FADE START is never touched. */
 export function setFadeEnd(next: (shown: number) => number): void {
   const now = audioNow()
@@ -878,8 +902,11 @@ function FadeSteppers({ audio: a, height, fadeRoom, cursor, step, bind }: { audi
   const shownEnd = Math.round(end)
   const startAuto = a.fade === undefined
   const endAuto = !fadeEndChosen(a.fadeEnd, r)
-  // Wide enough for the largest value at this height, so the row never moves as the number grows; one width for both, so the two rows line up.
-  const digits = String(fadeEndMax(height)).length
+  // Each value as wide as the largest it can take, from what a press never
+  // changes, so the row never moves as the number grows: FADE START the room
+  // it has here, FADE END its stepper's top at this height.
+  const startDigits = String(Math.max(1, Math.floor(fadeRoom))).length
+  const endDigits = String(endRange.max).length
   const radius = (v: number): string => `${formatDistance(BigInt(Math.max(1, Math.round(v))))} radius`
   return (
     <>
@@ -890,9 +917,10 @@ function FadeSteppers({ audio: a, height, fadeRoom, cursor, step, bind }: { audi
         hint={r < 1 ? 'no room here' : radius(r)}
       >
         <button className="deploybar__btn" {...bind(() => setFadeStart((v) => v - 1))} disabled={!startRange || shownStart <= startRange.min} aria-label="Smaller sphere">−</button>
-        <FadeValue value={shownStart} digits={digits} range={startRange} label={oneShot ? 'Trigger zone' : 'Fade start'} onCommit={(v) => setFadeStart(() => v)} />
+        <FadeValue value={shownStart} digits={startDigits} range={startRange} label={oneShot ? 'Trigger zone' : 'Fade start'} onCommit={(v) => setFadeStart(() => v)} />
         <button className="deploybar__btn" {...bind(() => setFadeStart((v) => v + 1))} disabled={!startRange || shownStart >= startRange.max} aria-label="Larger sphere">+</button>
-        <button className={`deploybar__toggle ${startAuto ? 'is-on' : ''}`} aria-pressed={startAuto} onClick={() => { if (!startAuto) useShards.getState().setDeployFade(undefined) }} title="Half the way to the nearest wall" {...noCallout}>AUTO</button>
+        {/* Off while the automatic sphere would reach FADE END: AUTO never moves FADE END. */}
+        <button className={`deploybar__toggle ${startAuto ? 'is-on' : ''}`} aria-pressed={startAuto} disabled={!startAuto && !fadeStartAutoFits(fadeRoom, end)} onClick={() => { if (!startAuto) setFadeStartAuto() }} title={startAuto || fadeStartAutoFits(fadeRoom, end) ? 'Half the way to the nearest wall' : 'Half the way to the nearest wall: past FADE END here, so raise FADE END first'} {...noCallout}>AUTO</button>
       </DeployRow>
       <DeployRow
         kind="fadeend"
@@ -901,7 +929,7 @@ function FadeSteppers({ audio: a, height, fadeRoom, cursor, step, bind }: { audi
         hint={radius(end)}
       >
         <button className="deploybar__btn" {...bind(() => setFadeEnd((v) => v - 1))} disabled={shownEnd <= endRange.min} aria-label="Smaller fade end">−</button>
-        <FadeValue value={shownEnd} digits={digits} range={endRange} label="Fade end" onCommit={(v) => setFadeEnd(() => v)} />
+        <FadeValue value={shownEnd} digits={endDigits} range={endRange} label="Fade end" onCommit={(v) => setFadeEnd(() => v)} />
         <button className="deploybar__btn" {...bind(() => setFadeEnd((v) => v + 1))} disabled={shownEnd >= endRange.max} aria-label="Larger fade end">+</button>
         <button className={`deploybar__toggle ${endAuto ? 'is-on' : ''}`} aria-pressed={endAuto} onClick={() => { if (!endAuto) useShards.getState().setDeployFadeEnd(undefined) }} title="One step past FADE START" {...noCallout}>AUTO</button>
       </DeployRow>

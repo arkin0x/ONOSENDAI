@@ -254,6 +254,43 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     S().cancelDeploy()
   })
 
+  it('FADE START\u2019s AUTO never moves a FADE END set by hand: off while the automatic sphere would reach it (review of #1010)', async () => {
+    useCyberspace.setState({ position: MIDDLE, anchor: MIDDLE, cursor: MIDDLE })
+    // The automatic FADE START here is 100 (half of 200.5); FADE END set by hand at 90, under it.
+    S().startDeployAudio({ ...audio, fade: 64, fadeEnd: 90 })
+    S().setDeployHeight(9)
+    useShards.setState({ deployHeightAuto: false })
+    const bar = await mount(<DeployBar />)
+    const startAuto = (): Host => bar.all().find((h) => h.type === 'button' && String(h.props.title ?? '').startsWith('Half the way to the nearest wall'))!
+    expect(startAuto().props.disabled).toBe(true)
+    ;(startAuto().props.onClick as () => void)()
+    await new Promise((r) => setTimeout(r, 5))
+    expect(pendingAudio().fade).toBe(64)
+    expect(pendingAudio().fadeEnd).toBe(90)
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
+  it('FADE START\u2019s AUTO from a hand-set FADE START writes an automatic FADE END out where it was shown', async () => {
+    useCyberspace.setState({ position: MIDDLE, anchor: MIDDLE, cursor: MIDDLE })
+    // FADE START 30 by hand, FADE END automatic: 31 on screen, under the automatic START of 100, so AUTO is off.
+    S().startDeployAudio({ ...audio, fade: 30 })
+    S().setDeployHeight(9)
+    useShards.setState({ deployHeightAuto: false })
+    const bar = await mount(<DeployBar />)
+    const startAuto = (): Host => bar.all().find((h) => h.type === 'button' && String(h.props.title ?? '').startsWith('Half the way to the nearest wall'))!
+    expect(startAuto().props.disabled).toBe(true)
+    // FADE END raised past it: AUTO is on offer, and taking it leaves FADE END at 150.
+    await typeInto(bar, 'Type fade end', 'Fade end', '150')
+    expect(startAuto().props.disabled).toBe(false)
+    ;(startAuto().props.onClick as () => void)()
+    await new Promise((r) => setTimeout(r, 5))
+    expect(pendingAudio().fade).toBeUndefined()
+    expect(pendingAudio().fadeEnd).toBe(150)
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
   it('AUTO is always there, lit while automatic; a tap on it puts only its own value back', async () => {
     useCyberspace.setState({ position: MIDDLE, anchor: MIDDLE, cursor: MIDDLE })
     S().startDeployAudio({ ...audio, fade: 64, fadeEnd: 142 })

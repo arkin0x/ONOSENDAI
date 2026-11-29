@@ -147,6 +147,12 @@ async function crossStack(page, label) {
 }
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+/**
+ * The LOOK ball is off on a new device since #1001 (store/useLayers.ts walkLookSphereStored): every run here but the
+ * last stores the layers an existing player has, the ball on, so the ball is measured with the rest. The last run is a
+ * new device (no layers stored) and checks the ball is absent.
+ */
+const LOOK_ON = true
 let bad = 0
 for (const size of SIZES) {
   for (const menu of [false, true]) {
@@ -155,7 +161,7 @@ for (const size of SIZES) {
     await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
     const page = await ctx.newPage()
     const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
-    await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+    await page.addInitScript(([pk, ns, look]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })); if (look) localStorage.setItem('onosendai:layers', JSON.stringify({ walkLookSphere: true })) } catch {} }, [pk, ns, LOOK_ON])
     await page.goto(URL)
     await page.waitForTimeout(9000)
     await page.keyboard.press('Escape')
@@ -264,7 +270,7 @@ for (const size of SIZES.filter((z) => z.w <= 430 && z.h > z.w)) {
   await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
   const page = await ctx.newPage()
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
-  await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+  await page.addInitScript(([pk, ns, look]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })); if (look) localStorage.setItem('onosendai:layers', JSON.stringify({ walkLookSphere: true })) } catch {} }, [pk, ns, LOOK_ON])
   await page.goto(URL)
   await page.waitForTimeout(9000)
   await page.keyboard.press('Escape')
@@ -301,5 +307,31 @@ for (const size of SIZES.filter((z) => z.w <= 430 && z.h > z.w)) {
   if (gone.length) { bad++; console.log(`${size.name}: not back when the bag closed: ${gone.join(', ')}`) }
   await ctx.close()
 }
+// A new device (no layers stored): TERRAIN shows no LOOK ball; on a touch screen the stick's zone is still there.
+for (const size of SIZES.filter((z) => ['390x844', '844x390', '1440x900'].includes(z.name))) {
+  const ctx = await browser.newContext(size.touch ? { viewport: { width: size.w, height: size.h }, isMobile: true, hasTouch: true } : { viewport: { width: size.w, height: size.h } })
+  await ctx.route((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)/.test(u.toString()), (r) => r.abort())
+  await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
+  const page = await ctx.newPage()
+  const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
+  await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+  await page.goto(URL)
+  await page.waitForTimeout(9000)
+  await page.keyboard.press('Escape')
+  await page.evaluate(async () => { const pm = await import('/src/store/padMode.ts'); pm.enterTerrainMode() })
+  await page.waitForTimeout(3500)
+  const label = `${size.name}, a new device (LOOK ball off)`
+  const seen = await page.evaluate(() => ({
+    look: [...document.querySelectorAll('.orbsquare')].some((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && getComputedStyle(e).visibility !== 'hidden' }),
+    zone: !!document.querySelector('.walkstick'),
+    hotbar: !!document.querySelector('.terrain-hotbar'),
+  }))
+  if (!seen.hotbar) { bad++; console.log(`${label}: TERRAIN did not open`) }
+  else if (seen.look) { bad++; console.log(`${label}: a LOOK ball is showing`) }
+  else if (size.touch && !seen.zone) { bad++; console.log(`${label}: no stick zone`) }
+  else console.log(`${label}: no LOOK ball${size.touch ? ', the stick zone there' : ''}`)
+  await ctx.close()
+}
 await browser.close()
+console.log(bad ? `${bad} failure(s)` : 'all clear')
 process.exit(bad ? 1 : 0)

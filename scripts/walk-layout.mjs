@@ -16,6 +16,7 @@
  * | the order | from the bottom: the commit block, GRAVITY directly over it (8px or less; in TERRAIN on a phone held upright the hotbar row stands between, and GRAVITY is directly over that), then 24px or more, then JUMP and DOWN (owner, 2026-11-28: "The gravity button should go directly above the mode buttons and then have a gap between it and the jump and down buttons") |
  * | the arc | DOWN lower than JUMP and further out (right), JUMP and DOWN round and not touching |
  * | a mouse | no zone; the walk pad's box prints W A S D |
+ * | a new device | the LOOK ball off (#1001): none drawn in WALK or TERRAIN; every other run stores the ball on, as an existing player has it |
  * | the menu open on a tablet | from 1101px wide (the panels beside the scene) the zone inside the scene, 8px or more past the left panel and short of the right, clear of every control, the live ring drawn clear of both panels, the stick walking with JUMP under a second finger, a touch on a panel never taking it; CHAT clear of the hotbar; narrower, the menu covers the scene and takes the zone with the pad (1000x832, 1024x768, 1180x820, 1211x973, 1366x1024, 820x1180) |
  *
  * On a touch screen it also drives the stick with real touches (Input.dispatchTouchEvent, so the browser does its own
@@ -79,7 +80,11 @@ function measure(sels) {
   }))
 }
 
-async function open(browser, size, mode, video) {
+/**
+ * `look`: the layers an existing player has stored, the LOOK ball on (it is off on a new device since #1001,
+ * store/useLayers.ts walkLookSphereStored), so the ball is measured with the rest; false opens as a new device.
+ */
+async function open(browser, size, mode, video, look = true) {
   const opts = size.touch ? { viewport: { width: size.w, height: size.h }, isMobile: true, hasTouch: true } : { viewport: { width: size.w, height: size.h } }
   if (video) opts.recordVideo = { dir: video, size: { width: size.w, height: size.h } }
   const ctx = await browser.newContext(opts)
@@ -90,7 +95,7 @@ async function open(browser, size, mode, video) {
   })
   const page = await ctx.newPage()
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
-  await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+  await page.addInitScript(([pk, ns, look]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })); if (look) localStorage.setItem('onosendai:layers', JSON.stringify({ walkLookSphere: true })) } catch {} }, [pk, ns, look])
   await page.goto(URL)
   // The controls up (a loaded machine takes longer), then a moment for the scene.
   await page.waitForSelector('.touchops', { timeout: 90000 }).catch(() => {})
@@ -390,6 +395,21 @@ if (VIDEO) {
     const v = page.video()
     await ctx.close()
     if (v) fs.renameSync(await v.path(), `${VIDEO}/stick-${size.w}x${size.h}.webm`)
+  }
+}
+// A new device (no layers stored): WALK and TERRAIN show no LOOK ball, and on a touch screen the stick still walks
+// from its zone with nothing to its right taking the touch.
+for (const size of SIZES.filter((z) => ['390x844', '844x390', '1440x900 mouse'].includes(z.name))) {
+  for (const mode of ['walk', 'terrain']) {
+    const label = `${size.name} ${mode.toUpperCase()}, a new device (LOOK ball off)`
+    const { ctx, page } = await open(browser, size, mode, undefined, false)
+    const r = await page.evaluate(`(${measure.toString()})(${JSON.stringify({ ...BOXES, zone: ZONE })})`)
+    const missing = ['home', 'gravity', 'jump', 'down', 'commit', 'menu'].filter((k) => !r[k])
+    if (missing.length) fail(`${label}: missing ${missing.join(', ')}`)
+    if (r.look) fail(`${label}: a LOOK ball is showing`)
+    if (size.touch && !r.zone) fail(`${label}: no stick zone`)
+    if (!missing.length && !r.look && (!size.touch || r.zone)) console.log(`${label}: no LOOK ball${size.touch ? ', the stick zone there' : ''}`)
+    await ctx.close()
   }
 }
 await browser.close()

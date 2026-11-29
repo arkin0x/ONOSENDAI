@@ -39,16 +39,21 @@ import { countRelay, CYBERSPACE_RELAY } from './relay'
 const KIND = 3333
 /** The most events kept on this page per identity: a whole 11,000-move chain is 82 MB. */
 export const BACKLOG_KEPT_MAX = 15_000
-/** How long the canonical relay is given to count the stretch. */
-const COUNT_WAIT_MS = 5_000
+/**
+ * How long the canonical relay is given to count the stretch. It answers in
+ * well under a second on a quiet socket (2026-11-29: 0.6 s), and the count is
+ * queued ahead of the pages (selfSync.ts startCount), so a wait this long is
+ * only a link that is truly slow.
+ */
+export const COUNT_WAIT_MS = 10_000
 
 /** Injected for tests: whether rows are kept, and how the database and the canonical relay are reached. */
 export const backlogDeps = {
   rows: (): boolean => rowsWanted(),
   ingest: (items: IngestItem[]): Promise<unknown> => callEventDb('ingest', [TAB_ID, items]),
   seenSince: (pubkey: string, since: number, limit: number): Promise<NostrEvent[]> => callEventDb('seenSince', [pubkey, KIND, since, limit]),
-  count: (pubkey: string, genesisId: string, since: number): Promise<number | null> =>
-    countRelay(CYBERSPACE_RELAY, { kinds: [KIND], authors: [pubkey], '#e': [genesisId], since }, COUNT_WAIT_MS),
+  count: (pubkey: string, genesisId: string, since: number, onSent?: () => void): Promise<number | null> =>
+    countRelay(CYBERSPACE_RELAY, { kinds: [KIND], authors: [pubkey], '#e': [genesisId], since }, COUNT_WAIT_MS, onSent),
 }
 
 /** What this page holds of each identity's stretch, by id. */
@@ -162,11 +167,12 @@ export function settleBacklog(pubkey: string, inHand: ReadonlySet<string>, genes
  * How many events the stretch from `since` on holds that are not in hand,
  * from one COUNT to the canonical relay, or null when it cannot count (no
  * NIP-45, no answer in time). `atOrAfter` is how many of the chain in hand
- * are dated from `since` on: the count includes them.
+ * are dated from `since` on: the count includes them. `onSent` is told once
+ * the COUNT is queued on the socket (relay.ts countRelay).
  */
-export async function countBacklog(pubkey: string, genesisId: string, since: number, atOrAfter: number): Promise<number | null> {
+export async function countBacklog(pubkey: string, genesisId: string, since: number, atOrAfter: number, onSent?: () => void): Promise<number | null> {
   try {
-    const n = await backlogDeps.count(pubkey, genesisId, since)
+    const n = await backlogDeps.count(pubkey, genesisId, since, onSent)
     return n === null ? null : Math.max(0, n - atOrAfter)
   } catch {
     return null

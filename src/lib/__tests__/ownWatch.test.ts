@@ -6,6 +6,7 @@
  * reconnected, or while its socket has gone quiet.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { HEAD_LIMIT } from '../chains'
 
 import { outsideChain, forgetOwnWatchMoves, DROP_AFTER_MS, EOSE_WAIT_MS, FRESHEN_WAIT_MS, LIVE_MS, STALL_MS, freshenOwnWatch, ownWatchDeps, unexplainedMoves, ownWatchState, startOwnWatch, stopOwnWatch, SINCE_LIMIT } from '../ownWatch'
 import type { NostrEvent } from '../events'
@@ -88,7 +89,7 @@ describe('the standing watch', () => {
     install()
     let since: number | undefined = 1000
     startOwnWatch(PK, () => {}, () => {}, () => since)
-    expect(own(A).filters).toEqual([{ kinds: [3333], authors: [PK], limit: 1 }, { kinds: [3333], authors: [PK], since: 1000, limit: SINCE_LIMIT }])
+    expect(own(A).filters).toEqual([{ kinds: [3333], authors: [PK], limit: HEAD_LIMIT }, { kinds: [3333], authors: [PK], since: 1000, limit: SINCE_LIMIT }])
     own(A).h.oneose()
     since = 1234
     own(A).h.onclose('socket gone')
@@ -97,7 +98,7 @@ describe('the standing watch', () => {
     since = undefined
     stopOwnWatch()
     startOwnWatch(PK, () => {}, () => {}, () => since)
-    expect(own(A).filters).toEqual([{ kinds: [3333], authors: [PK], limit: 1 }])
+    expect(own(A).filters).toEqual([{ kinds: [3333], authors: [PK], limit: HEAD_LIMIT }])
   })
 
   it('a socket that has gone quiet past LIVE_MS is not current, and is again once it is heard from', () => {

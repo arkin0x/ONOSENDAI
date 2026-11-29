@@ -382,7 +382,8 @@ function stoppedChainMessage(chain: ActionEvent[]): string | null {
 }
 
 /** What catching up with your other device is, as the HUD and a store action read it (lib/selfSync.ts). */
-export interface ChainCatchUp { pubkey: string; got: number; total: number | null; stuck: boolean; headId: string | null }
+/** `eta`: seconds left at the moves per second measured, rounded (lib/selfSync.ts catchUpEta), or null before there is a rate or a total. */
+export interface ChainCatchUp { pubkey: string; got: number; total: number | null; stuck: boolean; headId: string | null; eta?: number | null }
 
 /** Why a move waits while the stretch your other device published is fetched (chainCatchUp). */
 export const CATCHING_UP_MESSAGE = 'Catching up with your other device…'
@@ -8077,7 +8078,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       }
       return
     }
-    if (prev && prev.pubkey === next.pubkey && prev.got === next.got && prev.total === next.total && prev.stuck === next.stuck && prev.headId === next.headId) return
+    if (prev && prev.pubkey === next.pubkey && prev.got === next.got && prev.total === next.total && prev.stuck === next.stuck && prev.headId === next.headId && (prev.eta ?? null) === (next.eta ?? null)) return
     set({ chainCatchUp: next })
   },
 

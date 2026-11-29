@@ -48,6 +48,10 @@ const net = vi.hoisted(() => ({
   /** Run on every question, before it is answered. */
   onAsk: null as null | ((f: Filter | Filter[]) => void),
   count: null as number | null,
+  /** Answers for the next counts, in turn, before `count` (null: the relay could not count). */
+  counts: [] as Array<number | null>,
+  /** Every count and every question, in the order they were sent, with the clock. */
+  order: [] as Array<{ what: 'COUNT' | 'REQ'; at: number; page: boolean }>,
   onEvent: null as null | ((ev: unknown, url: string) => void),
 }))
 
@@ -88,6 +92,7 @@ vi.mock('../relay', async (importOriginal) => {
   const ask = (filter: Filter | Filter[], opts: Opts = {}): ReturnType<typeof answerOf>[] => {
     const relays = opts.only ?? ALL
     net.asked.push({ relays, filter })
+    net.order.push({ what: 'REQ', at: Date.now(), page: (Array.isArray(filter) ? filter : [filter]).some((f) => f.until !== undefined || f.ids !== undefined) })
     net.onAsk?.(filter)
     const answers = relays.map((u) => answerOf(u, filter))
     opts.onAnswers?.(answers)
@@ -107,7 +112,11 @@ vi.mock('../relay', async (importOriginal) => {
       return [...seen.values()]
     },
     queryEach: async (f: Filter, _ms: number, opts: Opts = {}) => ask(f, opts),
-    countRelay: async () => net.count,
+    countRelay: async (_url: string, _f: Filter, _wait?: number, onSent?: () => void) => {
+      net.order.push({ what: 'COUNT', at: Date.now(), page: false })
+      onSent?.()
+      return net.counts.length > 0 ? net.counts.shift()! : net.count
+    },
     subscribe: () => () => {},
     subscribeOne: () => ({ close: () => {} }),
   }
@@ -128,11 +137,11 @@ import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { actionEvent, hopEvent } from './chainFixtures'
 import { buildChain, positionHex, type NostrEvent } from '../events'
 import { backlogDeps, backlogSize, backlogWritten, resetBacklog } from '../ownBacklog'
-import { pageRelays } from '../chains'
-import { chainChipState, catchingUpWords } from '../../hud/ChainExplorer'
+import { CATCH_UP_PAGE, CATCH_UP_PAGE_MIN, HEAD_LIMIT, pageRelays, pageSource, resetPageSize } from '../chains'
+import { chainChipState, catchingUpWords, timeLeftWords } from '../../hud/ChainExplorer'
 import { idsOf, sortIncoming } from '../chainOrphans'
 
-const { startSelfSync, recheckNow, catchUp, selfSyncBusy, CATCH_UP_GAP_MS, CATCH_UP_DEADLINE_MS, STUCK_AFTER } = await import('../selfSync')
+const { startSelfSync, recheckNow, catchUp, selfSyncBusy, forgetCatchUp, catchUpEta, CATCH_UP_GAP_MS, CATCH_UP_DEADLINE_MS, STUCK_AFTER } = await import('../selfSync')
 
 const S = () => useCyberspace.getState()
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -194,12 +203,16 @@ beforeEach(() => {
   net.silent = false
   net.onAsk = null
   net.count = null
+  net.counts.length = 0
+  net.order.length = 0
   builds.chain = 0
   builds.divergence = 0
   resetBacklog()
+  resetPageSize()
   backlogDeps.rows = () => false
   vi.useFakeTimers({ toFake: ['Date'] })
-  clock += CATCH_UP_GAP_MS * 17 + CATCH_UP_DEADLINE_MS * 2
+  // Never back in time: a case that ran its fake clock an hour on left its last catch-up there.
+  clock = Math.max(clock, Date.now()) + CATCH_UP_GAP_MS * 17 + CATCH_UP_DEADLINE_MS * 2
   vi.setSystemTime(clock)
   if (!started) { started = true; startSelfSync() }
 })
@@ -229,6 +242,25 @@ describe('the live watch handing over a long backlog', () => {
   })
 })
 
+/** The newest page and three more, less the event each two pages share at their boundary second (one hop a second here). */
+const FOUR_PAGES = CATCH_UP_PAGE * 4 - 3
+
+/**
+ * The attempt after a cut-short one asks each relay for its head alone, never
+ * the newest page again, and pages only through what is still missing of the
+ * 3,760, a page of CATCH_UP_PAGE at a time.
+ */
+function expectOnlyWhatIsMissing(before: number, kept: number): void {
+  const after = net.asked.slice(before)
+  const fs = (q: (typeof net.asked)[number]): Filter[] => (Array.isArray(q.filter) ? q.filter : [q.filter])
+  const firsts = after.filter((q) => fs(q).some((f) => f['#e'] !== undefined && f.until === undefined && !f.ids))
+  expect(firsts.length).toBeGreaterThan(0)
+  for (const q of firsts) for (const f of fs(q)) expect(f.limit).toBe(HEAD_LIMIT)
+  const pages = after.filter((q) => fs(q).some((f) => f.until !== undefined))
+  for (const p of pages) expect(p.relays).toEqual([CANON])
+  expect(pages.length).toBeLessThanOrEqual(Math.ceil((3_760 - kept) / (CATCH_UP_PAGE - 1)) + 1)
+}
+
 describe('catching up a 3,760-move stretch', () => {
   it('completes, pages only from the relays that hold the chain, and adopts the stretch in one go', async () => {
     const { head } = await tabletBehind(300, 3_760)
@@ -253,14 +285,14 @@ describe('catching up a 3,760-move stretch', () => {
     const { head } = await tabletBehind(300, 3_760)
     net.pagesLeft = 3
     recheckNow()
-    await until(() => (S().chainCatchUp?.got ?? 0) >= 1_900 && net.pagesLeft === 0)
+    await until(() => (S().chainCatchUp?.got ?? 0) >= FOUR_PAGES && net.pagesLeft === 0)
     await settle()
     // Cut short: nothing adopted, the head still ours, and progress said, not CHAIN NOT CHECKED.
     expect(S().events).toHaveLength(301)
     expect(S().chainCatchUp?.stuck).toBe(false)
     const kept = backlogSize(S().identity.pubkey)
     // The newest page and three more, less the events two pages share at their boundary second.
-    expect(kept).toBeGreaterThanOrEqual(1_900)
+    expect(kept).toBeGreaterThanOrEqual(FOUR_PAGES)
     expect(chainChipState(S())).toMatch(/^catching:/)
     expect(whyNoMove(S().actions())).toBe(CATCHING_UP_MESSAGE)
     // Retries that bring nothing: still CATCHING UP until STUCK_AFTER of them, then CHAIN NOT CHECKED.
@@ -278,8 +310,7 @@ describe('catching up a 3,760-move stretch', () => {
     await until(() => S().prevEventId === head.id)
     expect(S().prevEventId).toBe(head.id)
     expect(S().chainCatchUp).toBeNull()
-    const pagesAfter = net.asked.slice(before).filter((q) => (Array.isArray(q.filter) ? q.filter : [q.filter]).some((f) => f.until !== undefined))
-    expect(pagesAfter.length).toBeLessThanOrEqual(4)
+    expectOnlyWhatIsMissing(before, kept)
   })
 
   it('resumes after a reload from the rows kept in the event database', async () => {
@@ -295,7 +326,7 @@ describe('catching up a 3,760-move stretch', () => {
       await until(() => !selfSyncBusy())
       await backlogWritten()
       const kept = backlogSize(S().identity.pubkey)
-      expect(kept).toBeGreaterThanOrEqual(1_900)
+      expect(kept).toBeGreaterThanOrEqual(FOUR_PAGES)
       const { callEventDb } = await import('../eventDb/client')
       const rows = await callEventDb('seenSince', [S().identity.pubkey, 3333, 0, 20_000])
       expect(rows.length).toBeGreaterThanOrEqual(kept)
@@ -311,8 +342,7 @@ describe('catching up a 3,760-move stretch', () => {
     await until(() => S().prevEventId === head.id)
     expect(S().prevEventId).toBe(head.id)
     expect(S().events).toHaveLength(1 + 300 + 3_760)
-    const pagesAfter = net.asked.slice(before).filter((q) => (Array.isArray(q.filter) ? q.filter : [q.filter]).some((f) => f.until !== undefined))
-    expect(pagesAfter.length).toBeLessThanOrEqual(4)
+    expectOnlyWhatIsMissing(before, FOUR_PAGES)
   })
 
   it('one deadline over the whole attempt: past it no more pages are asked, and a retry follows on its own', async () => {
@@ -543,5 +573,182 @@ describe('the relays a page is asked of', () => {
     ]
     expect(pageRelays(pk, first).sort()).toEqual([CANON, normalizeURL('wss://holder.example/')].sort())
     expect(pageRelays(pk, [{ url: DEAD, outcome: 'unreachable', reason: 'x', events: [] }])).toEqual([CANON])
+  })
+})
+
+describe('the count, the time left, and what counts as a failure (2026-11-29)', () => {
+  /** Fake timers too: the count's retry waits 15 s. */
+  const run = async (ms: number): Promise<void> => { for (let t = 0; t < ms; t += 250) await vi.advanceTimersByTimeAsync(250) }
+  const counts = (): number => net.order.filter((o) => o.what === 'COUNT').length
+
+  it('an attempt that brought moves and ended on a hole is no failure: the next catch-up is not put off for it', async () => {
+    const { stretch, head } = await tabletBehind(50, 1_500)
+    forgetCatchUp()
+    await settle()
+    useCyberspace.setState({ chainSync: { pubkey: S().identity.pubkey, status: 'done' } })
+    // Two pages, then the canonical relay goes quiet: the attempt brings moves and ends on a hole.
+    net.pagesLeft = 2
+    net.onEvent!(head, CANON)
+    for (const ev of stretch.slice(-5, -1)) net.onEvent!(ev, CANON)
+    await settle()
+    await until(() => net.pagesLeft === 0 && !selfSyncBusy())
+    await settle()
+    expect(S().chainCatchUp).not.toBeNull()
+    expect(backlogSize(S().identity.pubkey)).toBeGreaterThan(CATCH_UP_PAGE)
+    // Just past one gap: a failure would have doubled it, and this resume would wait.
+    net.pagesLeft = Infinity
+    clock = Date.now() + CATCH_UP_GAP_MS + 50
+    vi.setSystemTime(clock)
+    const before = net.asked.length
+    catchUp('resume')
+    await settle()
+    expect(net.asked.length).toBeGreaterThan(before)
+    await until(() => S().prevEventId === head.id)
+    expect(S().prevEventId).toBe(head.id)
+  })
+
+  it('goes out at the start of each attempt, ahead of its pages, and is asked again every 15 s while it fails, even with no attempt out', async () => {
+    await tabletBehind(10, 1_200)
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    try {
+      // The canonical relay pages nothing: every attempt is cut short, until CHAIN NOT CHECKED.
+      net.pagesLeft = 0
+      net.counts = Array(20).fill(null)
+      net.count = 1_200 + 1
+      recheckNow()
+      await run(2 * 60_000)
+      expect(S().chainCatchUp?.stuck).toBe(true)
+      expect(S().chainCatchUp?.total).toBeNull()
+      // Each attempt's pages (a run of page questions) had a count sent ahead of them in that attempt.
+      let counted = false
+      let runs = 0
+      net.order.forEach((o, i) => {
+        if (o.what === 'COUNT') { counted = true; return }
+        if (!o.page || net.order[i - 1]?.page) return
+        runs++
+        expect(counted).toBe(true)
+        counted = false
+      })
+      const pages = runs
+      expect(pages).toBeGreaterThan(0)
+      // Stuck: no attempt asks anything more, but the count is asked again every 15 s.
+      const asked = net.asked.length
+      const c0 = counts()
+      await run(45_000)
+      expect(net.asked.length).toBe(asked)
+      expect(counts() - c0).toBe(3)
+      // The relay counts again: the next try gives the chip its total.
+      net.counts.length = 0
+      await run(15_000)
+      expect(S().chainCatchUp?.total).toBe(1_200)
+      // And no more counts once it has one, until the next attempt.
+      const c1 = counts()
+      await run(60_000)
+      expect(counts()).toBe(c1)
+    } finally {
+      vi.useFakeTimers({ toFake: ['Date'] })
+    }
+  })
+
+  it('shows got / total and the time left from the moves per second measured, with pages sized to a slow link', async () => {
+    await tabletBehind(10, 1_200)
+    net.count = 1_200 + 1
+    // Each page takes four seconds on the link (about 37 moves a second); four of them, then the relay goes quiet and the catch-up waits, open.
+    net.pagesLeft = 4
+    net.onAsk = (f) => {
+      if ((Array.isArray(f) ? f : [f]).some((x) => x.until !== undefined)) { clock += 4_000; vi.setSystemTime(clock) }
+    }
+    recheckNow()
+    await until(() => net.pagesLeft === 0 && !selfSyncBusy())
+    await settle()
+    net.onAsk = null
+    const c = S().chainCatchUp!
+    expect(c.total).toBe(1_200)
+    expect(c.got).toBeGreaterThan(CATCH_UP_PAGE * 3)
+    expect(c.eta).not.toBeNull()
+    // What is left at the rate measured: some seconds, under a minute.
+    expect(c.eta!).toBeGreaterThanOrEqual(5)
+    expect(c.eta!).toBeLessThan(60)
+    expect(catchingUpWords(chainChipState(S()))).toMatch(/^[\d,]+ \/ 1,200 · \d+ S LEFT$/)
+    // A slow link gets small pages: down to the least after the first ones are timed.
+    const limits = net.asked.filter((q) => (Array.isArray(q.filter) ? q.filter : [q.filter]).some((f) => f.until !== undefined)).map((q) => (q.filter as Filter).limit)
+    expect(limits[0]).toBe(CATCH_UP_PAGE)
+    expect(limits[limits.length - 1]).toBe(CATCH_UP_PAGE_MIN)
+    // Nothing more arrives: the time left is worked out again as the clock runs, and grows.
+    const before = c.eta!
+    clock += 120_000
+    vi.setSystemTime(clock)
+    await until(() => (S().chainCatchUp?.eta ?? 0) > before)
+    expect(S().chainCatchUp!.eta!).toBeGreaterThan(before)
+    // Hours of it: only "over an hour".
+    clock += 10 * 3_600_000
+    vi.setSystemTime(clock)
+    await until(() => (S().chainCatchUp?.eta ?? 0) > 3_600)
+    expect(timeLeftWords(S().chainCatchUp!.eta!)).toBe('OVER 60 MIN')
+  })
+
+  it('the time left, worked out and said', () => {
+    // 100 moves in 10 s: 10 a second; 600 left is a minute.
+    expect(catchUpEta([[0, 0], [10_000, 100]], 600, 10_000)).toBe(60)
+    expect(catchUpEta([[0, 0], [10_000, 100]], 2_000, 10_000)).toBe(240)
+    // Stalled since: the rate falls as the clock runs, and the time grows.
+    expect(catchUpEta([[0, 0], [10_000, 100]], 600, 20_000)).toBe(120)
+    // Not before a rate has been measured for a few seconds, nor with nothing brought.
+    expect(catchUpEta([[0, 0], [1_000, 100]], 600, 1_000)).toBeNull()
+    expect(catchUpEta([[0, 100], [10_000, 100]], 600, 10_000)).toBeNull()
+    expect(catchUpEta([[0, 0]], 600, 10_000)).toBeNull()
+    // Under a minute in fives.
+    expect(catchUpEta([[0, 0], [10_000, 100]], 120, 10_000)).toBe(15)
+    expect(timeLeftWords(15)).toBe('15 S LEFT')
+    expect(timeLeftWords(3)).toBe('5 S LEFT')
+    expect(timeLeftWords(60)).toBe('1 MIN LEFT')
+    expect(timeLeftWords(240)).toBe('4 MIN LEFT')
+    expect(timeLeftWords(3_600)).toBe('60 MIN LEFT')
+    expect(timeLeftWords(3_660)).toBe('OVER 60 MIN')
+    expect(catchUpEta([[0, 0], [10_000, 10]], 100_000, 10_000)).toBe(3_660)
+    expect(catchingUpWords('catching:10:100000:3660')).toBe('10 / 100,000 · OVER 60 MIN')
+    expect(catchingUpWords('catching:1500:3760:120')).toBe('1,500 / 3,760 · 2 MIN LEFT')
+    expect(catchingUpWords('catching:1500:3760:')).toBe('1,500 / 3,760')
+    expect(catchingUpWords('catching:1500::')).toBe('1,500')
+    // The owner's chip rules: no em dashes, no "stand".
+    for (const w of [timeLeftWords(15), timeLeftWords(240), catchingUpWords('catching:1500:3760:120')]) {
+      expect(w).not.toMatch(/—|stand/i)
+    }
+  })
+
+  it('the head published in the same second as its previous move, while a catch-up was cut short: the retry lands on it, not on its previous move', async () => {
+    const { head: parent } = await tabletBehind(300, 600)
+    // Cut short after the newest page and one more: the previous move is kept, the head not yet published.
+    net.pagesLeft = 1
+    recheckNow()
+    await until(() => net.pagesLeft === 0 && !selfSyncBusy())
+    await settle()
+    expect(S().chainCatchUp).not.toBeNull()
+    // The other device publishes the head, in the same second, with an id the relay sorts after its previous move.
+    let head: NostrEvent | null = null
+    for (let x = 1; !head; x++) {
+      const e = hopEvent({ pubkey: parent.pubkey, createdAt: parent.created_at, genesisId: S().genesisId, previousId: parent.id, c: '0'.repeat(64), to: { x: BigInt(5_000 + x), y: 0n, z: 0n } })
+      e.id = getEventHash(e)
+      if (e.id < parent.id) head = e
+    }
+    net.chain.push(head)
+    net.pagesLeft = Infinity
+    const before = net.asked.length
+    recheckNow()
+    await until(() => S().chainCatchUp === null && !selfSyncBusy())
+    expect(S().prevEventId).toBe(head.id)
+    // Each relay's head asked with room for its whole second, and that second then asked whole.
+    const after = net.asked.slice(before).flatMap((q) => (Array.isArray(q.filter) ? q.filter : [q.filter]))
+    expect(after.some((f) => f['#e'] && f.limit === HEAD_LIMIT)).toBe(true)
+    expect(after.some((f) => f.since === parent.created_at && f.until === parent.created_at)).toBe(true)
+  })
+
+  it('pages come from the canonical relay, or from one holder that answered when it did not', () => {
+    const pk = S().identity.pubkey
+    const HOLDER = normalizeURL('wss://holder.example/')
+    expect(pageSource(pk, undefined)).toBe(CANON)
+    expect(pageSource(pk, [{ url: CANON, outcome: 'answered', events: [] }, { url: HOLDER, outcome: 'answered', events: S().events.slice(-1) }])).toBe(CANON)
+    expect(pageSource(pk, [{ url: CANON, outcome: 'unreachable', reason: 'no answer in time', events: [] }, { url: MIRROR, outcome: 'answered', events: S().events.slice(-1) }, { url: HOLDER, outcome: 'answered', events: S().events.slice(-1) }])).toBe(HOLDER)
+    expect(pageSource(pk, [{ url: CANON, outcome: 'unreachable', reason: 'no answer in time', events: [] }])).toBe(CANON)
   })
 })

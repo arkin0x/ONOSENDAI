@@ -587,7 +587,7 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
         <group name="compass-chunk">
           <mesh renderOrder={0}>
             <boxGeometry args={[CHUNK_HALF * 2, CHUNK_HALF * 2, CHUNK_HALF * 2]} />
-            <meshBasicMaterial color={CHUNK_MINT} transparent opacity={CHUNK_FILL_OPACITY} depthWrite={false} side={DoubleSide} toneMapped={false} />
+            <meshBasicMaterial color={CHUNK_MINT} transparent opacity={CHUNK_FILL_OPACITY} depthWrite={false} side={DoubleSide} forceSinglePass toneMapped={false} />
           </mesh>
           <primitive object={cube.edges} />
           <mesh ref={dot} name="compass-here" renderOrder={5} visible={false}>

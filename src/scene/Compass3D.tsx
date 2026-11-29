@@ -51,8 +51,8 @@
  * fill (arkinox, 2026-11-29: "The faces should not be green. Just keep the
  * green box outline"). There are no arrows: each axis label, the same X, Y
  * and Z as every other mode's, sits at the centre of its + face ("keep the
- * letters it had before centered in their faces"), always upright, and faint
- * while that face is the far side of the cube. The red dot is your
+ * letters it had before centered in their faces"), always upright and at
+ * full strength, as before, near face or far. The red dot is your
  * head's cell in that chunk (0 to 31 on each axis), drawn over everything so
  * the edges never hide it, and moved only when the cell changes. The sun keeps
  * its bearing, out past the cube along +Z; where that would put it off the
@@ -75,8 +75,6 @@ import { N } from '../lib/terrain/coords'
 export interface LabelPosition {
   axis: 'x' | 'y' | 'z'
   screen: { x: number; y: number }
-  /** TERRAIN: its face is the far side of the cube, seen through it. */
-  faint: boolean
 }
 
 /** The labels, in the order they are drawn. */
@@ -160,9 +158,6 @@ const DOT_SPAN = CHUNK_HALF - DOT_RADIUS
 
 /** The axis colours, the arrows' and the labels' (styles.css .compass-label--x/y/z). */
 const AXIS_COLOR = { x: '#ff4444', y: '#44ff44', z: '#4488ff' } as const
-/** A label's opacity while its face is the far side of the cube. */
-const FAINT_LABEL = 0.45
-
 /** Local-frame direction that a cyberspace axis currently points along. */
 export function localDir(axes: ViewAxes, axis: AxisName): Vector3 {
   const screen = [axes.right, axes.up, axes.out]
@@ -274,9 +269,6 @@ export const CHUNK_LAYOUT = { half: CHUNK_HALF, dotRadius: DOT_RADIUS, dotSpan: 
 export function labelAt(dir: Vector3, chunk: boolean, arrowLength: number, out: Vector3): Vector3 {
   return out.copy(dir).multiplyScalar(chunk ? CHUNK_HALF : arrowLength + LABEL_OFFSET)
 }
-
-/** Whether the + face along `n` is the far side of the cube from a camera at `eye`: the eye is not past its plane. */
-export const farFace = (n: Vector3, eye: Vector3): boolean => n.dot(eye) <= CHUNK_HALF
 
 const LABEL_AT = new Vector3()
 
@@ -609,7 +601,7 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
   const cube = useMemo(() => (chunk ? makeChunkCube() : null), [chunk])
   useEffect(() => () => cube?.dispose(), [cube])
   // The labels' places, written over on each drawn frame and handed up: made once.
-  const labels = useRef<LabelPosition[]>(AXES.map((axis) => ({ axis, screen: { x: 0, y: 0 }, faint: false })))
+  const labels = useRef<LabelPosition[]>(AXES.map((axis) => ({ axis, screen: { x: 0, y: 0 } })))
   const dot = useRef<Mesh>(null)
   const here = useRef(nowhere())
   // Your cell, looked at on each store change and acted on only when it
@@ -656,7 +648,6 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
       const projected = labelAt(dirs[l.axis], chunk, arrowLength, LABEL_AT).project(camera)
       l.screen.x = (projected.x * 0.5 + 0.5) * size.width
       l.screen.y = (-projected.y * 0.5 + 0.5) * size.height
-      l.faint = chunk && farFace(dirs[l.axis], camera.position)
     }
     onLabelsUpdate(labels.current)
     if (step === 'draw') gl.render(scene, camera)
@@ -749,7 +740,6 @@ export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidde
     if (!span || !at) return
     span.style.left = `${at.screen.x}px`
     span.style.top = `${at.screen.y}px`
-    span.style.opacity = at.faint ? String(FAINT_LABEL) : ''
   }, [])
   // A span placed as it arrives: positions that came in between the render
   // and its arrival are not lost.
@@ -767,14 +757,14 @@ export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidde
   const handleLabelsUpdate = useCallback((newLabels: LabelPosition[]) => {
     const prev = placed.current
     if (prev.length === 0) {
-      placed.current = newLabels.map((l) => ({ axis: l.axis, screen: { x: l.screen.x, y: l.screen.y }, faint: l.faint }))
+      placed.current = newLabels.map((l) => ({ axis: l.axis, screen: { x: l.screen.x, y: l.screen.y } }))
       setShown(true)
       return
     }
     for (let i = 0; i < newLabels.length; i++) {
       const p = prev[i], n = newLabels[i]
-      if (Math.abs(p.screen.x - n.screen.x) < 0.5 && Math.abs(p.screen.y - n.screen.y) < 0.5 && p.faint === n.faint) continue
-      p.screen.x = n.screen.x; p.screen.y = n.screen.y; p.faint = n.faint
+      if (Math.abs(p.screen.x - n.screen.x) < 0.5 && Math.abs(p.screen.y - n.screen.y) < 0.5) continue
+      p.screen.x = n.screen.x; p.screen.y = n.screen.y
       place(p.axis)
     }
   }, [place])

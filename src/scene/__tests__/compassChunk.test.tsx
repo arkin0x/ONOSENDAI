@@ -13,7 +13,7 @@
 import inspector from 'node:inspector'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Group, MeshBasicMaterial, Quaternion, Vector3, type Mesh, type Object3D } from 'three'
-import { CompassScene, CHUNK_LAYOUT, dotAt, farFace, labelAt, localDir, nowhere, placeTerrainSun, seeHere, type LabelPosition, type SunParts } from '../Compass3D'
+import { CompassScene, CHUNK_LAYOUT, dotAt, labelAt, localDir, nowhere, placeTerrainSun, seeHere, type LabelPosition, type SunParts } from '../Compass3D'
 import { canonicalQuaternion, renderDirection, topDownQuaternion, viewAxes, type Position } from '../../lib/space'
 import { useCyberspace } from '../../store/useCyberspace'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
@@ -155,12 +155,11 @@ describe('the update path', () => {
 
   it('allocates nothing on a drawn frame: the labels placed on their faces, and the sun placed, grown and dimmed', async () => {
     const at = new Vector3()
-    const eye = new Vector3(3, 2, 4)
     const pose = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 1.3)
     const parts: SunParts = { group: new Group(), disc: new MeshBasicMaterial({ transparent: true }), ring: new MeshBasicMaterial({ transparent: true }) }
     const rounds = (): void => {
       for (let i = 0; i < 100_000; i++) {
-        labelAt(CANON.x, true, 1, at); farFace(CANON.x, eye); labelAt(CANON.y, true, 1, at); farFace(CANON.y, eye); labelAt(CANON.z, true, 1, at); farFace(CANON.z, eye)
+        labelAt(CANON.x, true, 1, at); labelAt(CANON.y, true, 1, at); labelAt(CANON.z, true, 1, at)
         placeTerrainSun(parts, CANON.z, pose, 1)
       }
     }
@@ -255,14 +254,11 @@ describe('CompassScene', () => {
     expect(y.screen.x).toBeCloseTo(64, 6)
     expect(z.screen.x).toBeCloseTo(64, 6)
     expect(z.screen.y).toBeCloseTo(64, 6)
-    // Every + face is the far side from in front of the cube facing +Z: all three faint.
-    expect(got.every((l) => l.faint)).toBe(true)
   })
 
-  it('keeps the labels out past the arrows in every other mode, never faint', async () => {
+  it('keeps the labels out past the arrows in every other mode', async () => {
     const got = await labelsFor(false)
     expect(got[0].screen.x).toBeGreaterThan(onPanel(new Vector3(half, 0, 0), new Quaternion()).x + 2)
-    expect(got.some((l) => l.faint)).toBe(false)
   })
 
   it('follows the view: in the top-down map the Z label sits on the face toward the top of the screen', async () => {
@@ -270,11 +266,9 @@ describe('CompassScene', () => {
     expect(got[2].screen.y).toBeLessThan(64 - 10)
   })
 
-  it('draws a face\'s label faint only while that face is the far side of the cube', () => {
-    expect(farFace(CANON.x, new Vector3(5, 0, 0))).toBe(false)
-    expect(farFace(CANON.x, new Vector3(half - 0.01, 0, 5))).toBe(true)
-    expect(farFace(CANON.z, new Vector3(0, 0, -5))).toBe(false)
+  it('places a TERRAIN label at its face\'s centre, and every other mode\'s out past its arrow', () => {
     expect(labelAt(CANON.y, true, 1, new Vector3()).toArray()).toEqual([0, half, 0])
+    expect(labelAt(CANON.x, false, 1, new Vector3()).x).toBeGreaterThan(1)
   })
 
   it('draws a frame when TERRAIN comes on or goes off, though the view holds still', async () => {

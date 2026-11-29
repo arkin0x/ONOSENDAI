@@ -116,3 +116,55 @@ describe('nearestPortToView reads only the rows that could win (review of #585)'
     expect(decoded / VIEWS).toBeLessThan(40)
   })
 })
+
+describe('nearestPortToView at the planet: the landfalls round Earth are not ports (arkinox, 2026-11-29)', () => {
+  // EARTH, then I-SPACE: the view stays on Earth's centre, the cube's own
+  // centre, and the NEAREST port is looked for from there. Every landfall of
+  // the line is filed in the same index (its key carries no plane), crowded
+  // onto the planet round that very point, so every cell near the view held
+  // rows and none could be passed over: the search split its way down to each
+  // landfall in turn, and the page froze (StopField's useMemo) until it was
+  // closed. Only a cell that holds a port is worth splitting.
+  const EARTH = { x: 1n << 84n, y: 1n << 84n, z: 1n << 84n }
+  const LANDFALLS = 100_000
+  function landfall(height: number, x: bigint, y: bigint, z: bigint): Stop {
+    const coord = xyzToCoord(x, y, z, 0)
+    return { height, kind: 'landfall', merkleRoot: '0'.repeat(63) + '0', blockHash: 'f'.repeat(64), coordExact: coord, coordApprox: coord }
+  }
+
+  it('finds the nearest port at once with 100,000 landfalls on the planet\'s surface', () => {
+    const rng = mulberry32(11)
+    // Landfalls lie on the surface, about 2^56.6 gibsons from the centre: a
+    // sphere, so every one of them is about as far from the view as the rest.
+    const R = 2 ** 56.6
+    const stops: Stop[] = []
+    for (let i = 0; i < LANDFALLS; i++) {
+      const u = 2 * rng() - 1
+      const t = 2 * Math.PI * rng()
+      const r = Math.sqrt(1 - u * u)
+      stops.push(landfall(2 * i, EARTH.x + BigInt(Math.round(R * r * Math.cos(t))), EARTH.y + BigInt(Math.round(R * r * Math.sin(t))), EARTH.z + BigInt(Math.round(R * u))))
+    }
+    // The nearest ports are far off, as on the line (the nearest is h79 away).
+    const far = port(7, EARTH.x + (1n << 79n), EARTH.y + 3n, EARTH.z)
+    const farther = port(9, EARTH.x - (1n << 80n), EARTH.y, EARTH.z + (1n << 79n))
+    stops.push(far, farther)
+    // And ports everywhere else, as proof of work scatters them.
+    const r85 = (): bigint => (BigInt(Math.floor(rng() * 2 ** 30)) << 55n) | (BigInt(Math.floor(rng() * 2 ** 30)) << 25n) | BigInt(Math.floor(rng() * 2 ** 25))
+    for (let i = 0; i < 20_000; i++) {
+      const p = port(1_000_001 + 2 * i, r85(), r85(), r85())
+      const at = coordToXyz(p.coordExact as bigint)
+      // None nearer the planet than the two above.
+      if (d2(at, EARTH) > d2(coordToXyz(far.coordExact as bigint), EARTH)) stops.push(p)
+    }
+    const index = buildIndex(stops)
+    const t0 = performance.now()
+    const got = nearestPortToView(index, EARTH)
+    const ms = performance.now() - t0
+    expect(got?.stop.height).toBe(7)
+    // Milliseconds (8 here); it was seconds at this count and minutes on the
+    // whole line, a frontier of landfall cells all at the planet's radius,
+    // each pop scanning the rest.
+    expect(ms).toBeLessThan(1000)
+    expect(index.xyz.filter((d) => d !== undefined).length).toBeLessThan(200)
+  }, 60_000)
+})

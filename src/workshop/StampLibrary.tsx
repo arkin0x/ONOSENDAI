@@ -27,9 +27,10 @@
  * to the top bar, and the list has the room; a pick, or a tap or drag on the
  * object, lowers it to rest, where the pick is one line (tap it for the list
  * again) over the bar, SNAP and STAMP IT, and the object shows above. COPY or
- * LINK is one line at the top at both heights. As a column (desktop, a phone
- * held sideways) there is room for all of it, so the column shows the list
- * and the bar together, as before.
+ * LINK is one line at the top at both heights. A desktop's column has room
+ * for all of it, so it shows the list and the bar together, as before; a
+ * phone held sideways has a short column, which keeps the two ways (the list,
+ * then the pick and the bar) at its one height.
  *
  * The look: the rows are the Shard Feed's, an 80px chamfered picture beside
  * two lines; the two ways are a pair of chamfered tiles with a lit edge on

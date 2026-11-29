@@ -4847,13 +4847,14 @@ select.avatars__input option:checked {
     border-radius: 14px;
   }
   .ws__sheet-grab { display: none; }
-  /* A column is one height: two heights are the phone's (shell/Sheet `onFull`), and STAMP's list and bar share the column. */
+  /* The column is one height. It is too short for STAMP's list and bar
+     together, so it keeps the phone's two ways (the list while choosing, then
+     the pick's line and the bar) at that one height, and at rest scrolls if
+     the bar is taller than what is left. */
   .ws__sheet.ws__sheet--snap,
   .ws__sheet.ws__sheet--snap.ws__sheet--full { height: auto; transition: none; }
   .workshop:has(.ws__sheet--full) .ws__bottom { z-index: 4; }
-  .stamplib .stamplib__chip { display: none; }
-  .stamplib.stamplib--full .stamplib__foot { display: flex; }
-  .stamplib.stamplib--rest .stamplib__scroll { flex: 1; margin-top: 0; padding-bottom: 4px; visibility: visible; }
+  .stamplib-sheet .ws__sheet-body { overflow-y: auto; }
   .palettes.ws__sheet .palettes__grid { grid-template-columns: repeat(8, 1fr); }
 }
 

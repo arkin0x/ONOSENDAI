@@ -730,7 +730,7 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
     if (step === 'draw') {
       camera.quaternion.copy(pose)
       camera.position.set(0, 0, CAMERA_DISTANCE).applyQuaternion(pose)
-      if (sun) onSun(chunk ? placeTerrainSun(sunParts.current, dirs.z, pose, size.width / size.height) : placeSun(sunParts.current, dirs.z, pose))
+      if (sun) onSun(chunk ? placeTerrainSun(sunParts.current, dirs.z, pose, (size.width || 1) / (size.height || 1)) : placeSun(sunParts.current, dirs.z, pose))
       if (cube) sizeOutline(cube.edges.material, size)
       if (letters) {
         for (const l of letters.letters) {

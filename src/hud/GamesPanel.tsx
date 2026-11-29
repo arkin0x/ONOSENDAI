@@ -60,7 +60,7 @@ export function GamesPanel(): JSX.Element {
   useTutorial((s) => s.active)
   useTv((s) => s.on)
   useWorkshop((s) => s.open)
-  useWalk((s) => s.queue.length + (s.open ? 1 : 0) + (s.running ? 1 : 0) + (s.falling ? 1 : 0))
+  useWalk((s) => s.queue.length + (s.open ? 1 : 0) + (s.running ? 1 : 0) + (s.falling ? 1 : 0) + (s.riding ? 1 : 0))
   useCyberspace(() => whyNoEnter())
   const blocked = whyNoEnter()
   const [entering, setEntering] = useState<string | null>(null)

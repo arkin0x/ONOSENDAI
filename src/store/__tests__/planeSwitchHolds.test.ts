@@ -9,11 +9,14 @@
  * - a route paused on a declined signature keeps its proof for RESUME, where
  *   it is signed in the plane lined up: a switch in between named the wrong
  *   plane, so the switch waits ("Sign or cancel the waiting move first.");
- * - a HOSAKA job lands in its own plane: a switch while it ran left the chip
- *   reading one plane and the scene showing the other, so the switch waits
- *   ("After the HOSAKA job."), and a landing lines up the plane it landed in;
+ * - a HOSAKA movement job lands in its own plane: a switch while it ran left
+ *   the chip reading one plane and the scene showing the other, so the switch
+ *   waits ("After the HOSAKA job."), and a landing lines up the plane it
+ *   landed in; a balance top-up moves nothing and holds nothing;
  * - a proof computing ("After this move."), WALK's steps ("After this step.")
- *   and a fall in the air ("Lands first.") as before, now with the words.
+ *   and a fall in the air ("Lands first.") as before, now with the words:
+ *   once per press (a held P's repeats are quiet), never over a toast that
+ *   waits for a tap.
  *
  * Watching someone: a switched view holds until the player's chain has a new
  * head. A refetch with the same events again, older ones, or extra ones that
@@ -65,7 +68,7 @@ beforeEach(async () => {
   const s = cs()
   if (s.spectate) s.endSpectate()
   if (s.exploreIndex !== null) s.explore(null)
-  useCyberspace.setState({ cloudPrefs: { ...cs().cloudPrefs, mode: 'off' }, plan: null, cloud: { ...cs().cloud, status: 'idle' } })
+  useCyberspace.setState({ cloudPrefs: { ...cs().cloudPrefs, mode: 'off' }, plan: null, cloud: { ...cs().cloud, status: 'idle', quote: null, job: null } })
   await cs().respawn()
   cs().cancel()
   useCalibration.setState({ cantorMsByHeight: undefined })
@@ -87,16 +90,43 @@ describe('the switch waits for a move made for the plane on screen, and says so'
     expect(cs().plane).toBe(1 - was)
   })
 
-  for (const status of ['quoting', 'confirm', 'awaiting_payment', 'paid', 'computing', 'verifying'] as const) {
-    it(`a HOSAKA job (${status})`, () => {
+  // A movement job is a quote for the move, then the job record once bought.
+  const QUOTE = { action: 'hop', costMsats: 1000 } as never
+  const JOB = { jobId: 'job-p', action: 'hop' } as never
+  for (const [status, bought] of [['quoting', false], ['confirm', false], ['awaiting_payment', false], ['paid', false], ['computing', true], ['verifying', true]] as const) {
+    it(`a HOSAKA movement job (${status})`, () => {
       const was = cs().headPlane
-      useCyberspace.setState({ cloud: { ...cs().cloud, status } })
+      useCyberspace.setState({ cloud: { ...cs().cloud, status, quote: bought ? null : QUOTE, job: bought ? JOB : null } })
       cs().togglePlane()
       expect(planes()).toEqual({ shown: was, lined: was, head: was })
       expect(said()).toBe(PLANE_WAITS_HOSAKA)
-      useCyberspace.setState({ cloud: { ...cs().cloud, status: 'idle' } })
+      useCyberspace.setState({ cloud: { ...cs().cloud, status: 'idle', quote: null, job: null } })
     })
   }
+
+  for (const status of ['funding', 'awaiting_payment'] as const) {
+    it(`a balance top-up (${status}) holds nothing: its invoice moves nothing`, () => {
+      const was = cs().plane
+      useCyberspace.setState({ cloud: { ...cs().cloud, status, quote: null, job: null, invoice: status === 'funding' ? null : { bolt11: 'lnbc1', msats: 100000 } as never, invoiceOpen: status !== 'funding' } })
+      cs().togglePlane()
+      expect(cs().plane).toBe(1 - was)
+      expect(said()).toBeNull()
+      useCyberspace.setState({ cloud: { ...cs().cloud, status: 'idle', invoice: null, invoiceOpen: false } })
+    })
+  }
+
+  it('says it once per press (a key\'s repeat is quiet), and never over a toast that waits for a tap', () => {
+    useCyberspace.setState({ cloud: { ...cs().cloud, status: 'computing', job: JOB } })
+    cs().togglePlane({ quiet: true })
+    expect(said()).toBeNull()
+    useToast.getState().show({ label: 'CHAIN', meta: 'Choose which chain to keep.', mark: 'signer', sticky: true })
+    cs().togglePlane()
+    expect(said()).toBe('Choose which chain to keep.')
+    useToast.getState().dismiss()
+    cs().togglePlane()
+    expect(said()).toBe(PLANE_WAITS_HOSAKA)
+    useCyberspace.setState({ cloud: { ...cs().cloud, status: 'idle', job: null } })
+  })
 
   it('a failed HOSAKA job holds nothing', () => {
     const was = cs().headPlane

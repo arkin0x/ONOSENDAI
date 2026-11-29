@@ -1096,7 +1096,8 @@ export interface CyberspaceState {
   popView: () => void
   resetView: () => void
   canonicalView: () => void
-  togglePlane: () => void
+  /** `quiet`: a held switch says nothing (a key's repeat). */
+  togglePlane: (opts?: { quiet?: boolean }) => void
   /** Line up a plane for the next commit; the scene switches to it at once. */
   setPlane: (plane: Plane) => void
   applyProofMessage: (msg: ProofResponse) => void
@@ -4524,7 +4525,7 @@ export const PLANE_WAITS_STEP = 'After this step.'
 export const PLANE_WAITS_MOVE = 'After this move.'
 /** A route paused on a declined signature, its proof kept for RESUME. */
 export const PLANE_WAITS_SIGNATURE = 'Sign or cancel the waiting move first.'
-/** A HOSAKA job under way. */
+/** A HOSAKA movement job under way (a quote or a job, not a balance top-up). */
 export const PLANE_WAITS_HOSAKA = 'After the HOSAKA job.'
 
 /**
@@ -4539,7 +4540,8 @@ export const PLANE_WAITS_HOSAKA = 'After the HOSAKA job.'
 function planeSwitchHold(s: CyberspaceState): string | null {
   if (s.proof.status === 'computing') return s.walking ? PLANE_WAITS_STEP : PLANE_WAITS_MOVE
   if (s.plan?.awaiting) return PLANE_WAITS_SIGNATURE
-  if (s.cloud.status !== 'idle' && s.cloud.status !== 'error') return PLANE_WAITS_HOSAKA
+  // A movement job only (a quote or a job record): a balance top-up's invoice moves nothing.
+  if (s.cloud.status !== 'idle' && s.cloud.status !== 'error' && (s.cloud.job !== null || s.cloud.quote !== null)) return PLANE_WAITS_HOSAKA
   return s.walking ? planeGuard?.() ?? null : null
 }
 
@@ -6825,7 +6827,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   },
 
   // The plane on show flips: yours at your head, the view's in a view.
-  togglePlane: () => {
+  togglePlane: (opts) => {
     const s = get()
     // Watching someone, or in a chain's history, the switch shows the other
     // plane at the same spot and nothing else (owner, 2026-11-29: "why cant
@@ -6842,7 +6844,11 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     }
     // Held (a move on its way in the plane on screen): it says why, briefly, rather than doing nothing.
     const held = s.focus?.drive ? (s.proof.status === 'computing' ? PLANE_WAITS_MOVE : null) : s.atHead() ? planeSwitchHold(s) : null
-    if (held) { useToast.getState().show({ label: 'PLANE', meta: held, mark: 'place', ms: BRIEF_TOAST_MS }); return }
+    if (held) {
+      // Never over a toast that waits for a tap, and once per press, not per key repeat.
+      if (!opts?.quiet && !useToast.getState().toast?.sticky) useToast.getState().show({ label: 'PLANE', meta: held, mark: 'place', ms: BRIEF_TOAST_MS })
+      return
+    }
     const shown = s.atHead() ? s.plane : s.anchorPlane
     s.setPlane(shown === 0 ? 1 : 0)
   },

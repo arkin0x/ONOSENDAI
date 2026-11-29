@@ -384,7 +384,8 @@ export function useKeyboard(): void {
 
       if (event.code === 'KeyP') {
         event.preventDefault()
-        store.togglePlane()
+        // A held P repeats: a held switch says why once, on the press.
+        store.togglePlane({ quiet: event.repeat })
         return
       }
 

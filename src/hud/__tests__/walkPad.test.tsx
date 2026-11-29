@@ -76,6 +76,7 @@ vi.mock('zustand', async (importOriginal) => {
 })
 
 import { TouchControls } from '../TouchControls'
+import { useMenuIsOpen } from '../../hooks/useMenuOpen'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
 import { useScan } from '../../store/useScan'
@@ -186,6 +187,20 @@ describe('the WALK pad', () => {
     expect(drawn().some(isType('WalkStickHome'))).toBe(false)
   })
 
+  it('the stick works with the menu open (owner, 2026-11-29: "the move joystick doesnt work with the menu open"): the zone stays, kept to the scene by the stylesheet', () => {
+    const isType = (name: string) => (b: Btn): boolean => typeof b.type === 'function' && (b.type as { name?: string }).name === name
+    setFingerInput(true)
+    useWalk.getState().enter()
+    useMenuIsOpen.setState({ open: true })
+    try {
+      expect(drawn().some(isType('WalkStickZone'))).toBe(true)
+      expect(drawn().some(isType('WalkStickHome'))).toBe(true)
+    } finally {
+      useMenuIsOpen.setState({ open: false })
+      useWalk.getState().exit()
+    }
+  })
+
   // Each key from a fresh WALK at the same head, against its keyboard key.
   const pairs: Array<[string, string]> = [
     ['touchpad__key--jump', 'Space'],
@@ -288,9 +303,13 @@ describe('GRAVITY, JUMP and DOWN on the right (arkinox, 2026-11-10; owner, 2026-
     expect(css.indexOf('\n.touchpad--mode-walk {')).toBeGreaterThan(css.indexOf('\n.touchpad,\n.touchops {'))
     // The zone: under every button (the pad is 103, the LOOK ball 100), on the left only.
     expect(rule('.walkstick')).toContain('z-index: 99;')
-    expect(rule('.walkstick')).toContain('left: 0;')
     expect(rule('.walkstick')).toContain('touch-action: none;')
-    expect(rule('.walkstick')).toContain('width: min(50vw, 340px);')
+    // With the menu open on a wide screen (owner, 2026-11-29): 8px past the left panel, at most half the scene between
+    // the panels; 0 and half the screen (at most 340px) with it closed, when every term is 0.
+    expect(rule('.walkstick')).toContain('--stick-in: calc(var(--hud-cover-l, 0px) - var(--hud-shift-l) + min(var(--hud-cover-l, 0px), 8px));')
+    expect(rule('.walkstick')).toContain('left: var(--stick-in);')
+    expect(rule('.walkstick')).toContain('width: min(50vw, 340px, calc((100vw - var(--hud-shift-l) - var(--hud-shift-r)) / 2 - min(var(--hud-cover-l, 0px), 8px)));')
+    expect(rule('.walkstick.is-terrain')).toContain('width: calc(var(--walkpad-left) + var(--walkside-width) + 2px - var(--stick-in));')
     // The right cluster: the controls' edge and width, lifted over the commit block.
     expect(rule('.walkside')).toContain('right: var(--controls-right);')
     expect(rule('.walkside')).not.toContain('left:')

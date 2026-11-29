@@ -12233,12 +12233,21 @@ a.feed__act { text-decoration: none; }
  * (the menu button, CHAT, the walk pad's box and TERRAIN's tools all stand
  * over it), from just under the resting ring up past it. Half the screen
  * wide in WALK, at most 340px; in TERRAIN only up to the tools' column, so
- * a ring is never drawn under PLACE or SMASH. */
+ * a ring is never drawn under PLACE or SMASH.
+ *
+ * With the menu open on a wide screen (owner, 2026-11-29: "the move joystick
+ * doesnt work with the menu open") the zone slides inboard with the HUD
+ * (--hud-shift-l) and keeps to the scene between the panels: its left edge
+ * 8px past the left panel's (--stick-in: the panel's reach less the shift,
+ * plus 8px only while a panel reaches over; 0 with the menu closed), and in
+ * WALK at most half the scene's width, so it never takes a touch meant for a
+ * panel, the right cluster or the LOOK ball. */
 .walkstick {
+  --stick-in: calc(var(--hud-cover-l, 0px) - var(--hud-shift-l) + min(var(--hud-cover-l, 0px), 8px));
   position: fixed;
-  left: 0;
+  left: var(--stick-in);
   bottom: calc(var(--walkside-bottom) - 16px);
-  width: min(50vw, 340px);
+  width: min(50vw, 340px, calc((100vw - var(--hud-shift-l) - var(--hud-shift-r)) / 2 - min(var(--hud-cover-l, 0px), 8px)));
   height: min(46vh, 360px);
   z-index: 99;
   touch-action: none;
@@ -12248,7 +12257,7 @@ a.feed__act { text-decoration: none; }
 }
 .walkstick.is-terrain {
   bottom: var(--walkside-bottom);
-  width: calc(var(--walkpad-left) + var(--walkside-width) + 2px);
+  width: calc(var(--walkpad-left) + var(--walkside-width) + 2px - var(--stick-in));
 }
 .walkstick__base {
   position: absolute;
@@ -15763,6 +15772,34 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .terrain-hotbar,
 .terrain-hint { translate: var(--hud-skew) 0; }
 :root[data-hud-slide] :is(.terrain-tools, .terrain-hotbar, .terrain-hint) { transition: var(--hud-slide); }
+/* With the menu open beside the scene (a tablet on its side, a desktop) the bottom row is the scene's width, not the
+   screen's (owner, 2026-11-29: "chat button on top of inventory 1"): the hotbar stands centred in the run between CHAT
+   (29px, its bubble alone, right of the menu button) and the commit block, a gap from each, rather than in the
+   middle of the screen. Where that run is narrower than the row of ten (the scene under about 1340px wide less the two
+   columns), the hotbar stands as two rows of five, 34px slots, low enough to stay under the walk pad and the tools. */
+@media (min-width: 1101px) {
+  .app:has(.hud__col) .terrain-hotbar {
+    translate: calc(var(--hud-skew) + (var(--menu-left) + var(--menu-size) + var(--routeov-gap) + 29px - var(--controls-right) - var(--controls-width)) / 2) 0;
+  }
+}
+@media (min-width: 1101px) and (min-height: 521px) {
+  /* The first visit's steps likewise: centred in the scene short of the LOOK ball, not in the screen, so on a narrow
+     scene (a tablet on its side, 1180px wide) the line never reaches the ball. */
+  .app:has(.hud__col) .terrainview .terrain-hint {
+    right: calc(var(--controls-right) + var(--terrain-orb) + var(--routeov-gap) + var(--hud-shift-l) + var(--hud-shift-r));
+    translate: var(--hud-shift-l) 0;
+  }
+}
+@media (min-width: 1101px) and (max-width: 1339px) {
+  .app:has(.hud__col) .terrain-hotbar {
+    --terrain-slot: 34px;
+    display: grid;
+    grid-template-columns: repeat(5, var(--terrain-slot));
+  }
+}
+@media (min-width: 1101px) and (max-width: 1339px) and (max-height: 520px) {
+  .app:has(.hud__col) .terrain-hotbar { --terrain-slot: 30px; }
+}
 
 /* TERRAIN on a phone held upright (owner, 2026-11-24: "On portrait, put the hot bar just below the left back right survey
    down jump buttons"): from the bottom, the bottom row (menu, CHAT, the commit block), then the hotbar across the screen,

@@ -76,6 +76,21 @@ export function followCentre(origin: StickPt, at: StickPt, radius: number): Stic
   return { x: origin.x + dx * k, y: origin.y + dy * k }
 }
 
+/** The part of the screen the ring may be drawn in, CSS px from the viewport's top left. */
+export interface StickBounds { left: number; right: number; top: number; bottom: number }
+
+/**
+ * Where the ring is drawn for a centre at `centre`: kept whole inside
+ * `bounds`, `half` (the ring's half-width and its margin) from every edge;
+ * a box too small for it gets the ring in its middle. On a wide screen with
+ * the menu open the bounds are the scene between the side panels, so the
+ * ring is never drawn over a panel (owner, 2026-11-29).
+ */
+export function ringCentre(centre: StickPt, bounds: StickBounds, half: number): StickPt {
+  const fit = (v: number, lo: number, hi: number): number => (lo <= hi ? Math.min(hi, Math.max(lo, v)) : (lo + hi) / 2)
+  return { x: fit(centre.x, bounds.left + half, bounds.right - half), y: fit(centre.y, bounds.top + half, bounds.bottom - half) }
+}
+
 /** The knob's place from the centre for a thumb at (dx, dy): kept inside the ring. */
 export function knobAt(dx: number, dy: number, radius: number): { dx: number; dy: number } {
   const r = Math.hypot(dx, dy)

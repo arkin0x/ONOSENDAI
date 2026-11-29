@@ -16,6 +16,7 @@
 
 import { Box, Earth } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
+import { togglePlaneNow, usePlaneToggle } from '../hooks/usePlaneToggle'
 import { viewCyberspace, viewEarth } from './HyperspacePanel'
 import type { RotateDirection } from '../lib/space'
 import { useEscape } from '../hooks/useEscape'
@@ -26,7 +27,7 @@ interface Props {
 
 export function ViewMenu({ onClose }: Props): JSX.Element {
   // The plane on show: yours at your head, the view's in a view (D-SPACE flips that one).
-  const plane = useCyberspace((s) => (s.atHead() ? s.plane : s.anchorPlane))
+  const { plane } = usePlaneToggle()
   const canGoBack = useCyberspace((s) => s.viewHistory.length > 0)
   // Mounted only while open, so it is a chip on the Escape stack for as long
   // as it lives (arkinox, 2026-10-01).
@@ -73,7 +74,7 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
         >SUN</button>
         <button
           className="viewmenu__op"
-          onContextMenu={noCallout.onContextMenu} onPointerDown={press(() => useCyberspace.getState().togglePlane())}
+          onContextMenu={noCallout.onContextMenu} onPointerDown={press(togglePlaneNow)}
         >{plane === 0 ? 'D-SPACE' : 'I-SPACE'}</button>
       </div>
 

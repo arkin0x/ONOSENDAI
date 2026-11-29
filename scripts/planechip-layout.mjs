@@ -62,6 +62,21 @@ for (const size of SIZES) {
     if (r.chip.r > size.w || r.chip.b > size.h) fail(`${label}: off screen`)
     if (r.view && r.view.b > size.h) fail(`${label}: view menu bottom ${r.view.b} is off screen (${size.h})`)
     if (r.view && r.view.t - r.chip.b < 2) fail(`${label}: view menu ${r.view.t - r.chip.b}px under chip`)
+    if (open) {
+      // No menu row is covered by the HUD (the walk pad etc.): the topmost thing at each visible button's centre is the menu's own.
+      const covered = await page.evaluate(() => {
+        const menu = document.querySelector('.viewmenu')
+        const m = menu.getBoundingClientRect()
+        return [...menu.querySelectorAll('button')].flatMap((b) => {
+          const r = b.getBoundingClientRect()
+          const x = r.left + r.width / 2, y = r.top + r.height / 2
+          if (y < m.top || y > m.bottom || y > innerHeight) return []
+          const top = document.elementFromPoint(x, y)
+          return menu.contains(top) ? [] : [`${(b.textContent || b.getAttribute('aria-label') || b.className).trim().slice(0, 12)} under ${top?.className?.toString().slice(0, 30)}`]
+        })
+      })
+      if (covered.length) fail(`${label}: menu rows covered: ${covered.join('; ')}`)
+    }
     const fit = await page.evaluate(() => [...document.querySelectorAll('.planechip__cell')].every((c) => c.scrollWidth <= c.clientWidth))
     if (!fit) fail(`${label}: words do not fit their cells`)
     console.log(`${label}: ok chip ${JSON.stringify(r.chip)} compass.b ${r.compass.b}`)

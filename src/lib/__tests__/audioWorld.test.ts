@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import { itemCentre, type Position, type ViewAxes } from '../space'
 import { sourceLocal, type AudioItem } from '../audioItem'
-import { DUCKED, QUIET_MS, freshMemory, hearSource, listenerLocal, planWorld, shouldDuck, type WorldSource } from '../audioWorld'
+import { DUCKED, QUIET_MS, freshMemory, hearSource, listenerLocal, planWorld, shouldDuck, sourceSpheres, type WorldSource } from '../audioWorld'
 
 const FRONT: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
 const TURNED: ViewAxes = { right: { axis: 'z', dir: -1 }, up: { axis: 'x', dir: 1 }, out: { axis: 'y', dir: -1 } }
@@ -50,13 +50,22 @@ const shot: AudioItem = { ...loop, loop: false }
 
 describe('how one source is heard', () => {
   const src = sourceLocal(at, H)
-  it('full in the sphere, fading to the wall, silent outside the region', () => {
+  it('full in the inner sphere, fading to the outer one (the inner plus one step without fade-end), silent beyond', () => {
     expect(hearSource(loop, at, H, src, false)).toEqual({ gain: 1, inSphere: true })
-    const off = hearSource(loop, at, H, [src[0] + 8, src[1], src[2]], false)
+    // Placed on an exact gibson: one step is a gibson, so the outer sphere is 5.
+    expect(sourceSpheres(loop, at, H)).toEqual({ inner: 4, outer: 5 })
+    const off = hearSource(loop, at, H, [src[0] + 4.5, src[1], src[2]], false)
     expect(off.inSphere).toBe(false)
     expect(off.gain).toBeGreaterThan(0)
     expect(off.gain).toBeLessThan(1)
-    expect(hearSource(loop, at, H, [-1, src[1], src[2]], false).gain).toBe(0)
+    expect(hearSource(loop, at, H, [src[0] + 5, src[1], src[2]], false).gain).toBe(0)
+    expect(hearSource(loop, at, H, [src[0] + 8, src[1], src[2]], false).gain).toBe(0)
+  })
+  it('the outer sphere reaches past the region\u2019s walls (owner, 2026-11-29)', () => {
+    const wide = { ...loop, fadeEnd: 40 }
+    // 20.5 gibsons from the low x wall: a gibson past it is heard.
+    expect(hearSource(wide, at, H, [-1, src[1], src[2]], false).gain).toBeGreaterThan(0)
+    expect(hearSource(wide, at, H, [src[0] - 40, src[1], src[2]], false).gain).toBe(0)
   })
   it('walk only: nothing at all outside first person, in the sphere or not', () => {
     const walkOnly = { ...loop, walkOnly: true }
@@ -142,14 +151,14 @@ describe('one tick of the world', () => {
   })
 })
 
-describe('a file is fetched only inside its region', () => {
-  it('a source the ears are outside of, however near its wall, is never started, so its file is never asked for', () => {
+describe('a file is fetched only inside its outer sphere', () => {
+  it('a source the ears are beyond, however near, is never started, so its file is never asked for', () => {
     const src = sourceLocal(at, H)
-    // Just past the region's low x wall, a gibson from the source's own wall.
-    const outside = hearSource({ ...loop, fade: 40 }, at, H, [-0.01, src[1], src[2]], false)
+    // Just past the outer sphere (4 plus one gibson).
+    const outside = hearSource(loop, at, H, [src[0] + 5.01, src[1], src[2]], false)
     expect(outside.gain).toBe(0)
     expect(planWorld([{ key: 'o', lineage: 'Lo', audio: loop, heard: outside }], new Set(), () => false, 0, freshMemory()).start).toEqual([])
-    const shotOutside = hearSource(shot, at, H, [-0.01, src[1], src[2]], true)
+    const shotOutside = hearSource(shot, at, H, [src[0] + 5.01, src[1], src[2]], true)
     expect(planWorld([{ key: 'o', lineage: 'Lo', audio: shot, heard: shotOutside }], new Set(), () => false, 0, freshMemory()).start).toEqual([])
   })
 })

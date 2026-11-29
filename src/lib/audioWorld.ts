@@ -16,7 +16,7 @@
  * the loudness of where you are; nothing without autoplay sounds here at all.
  */
 
-import { audioGain, fadeRadius, insideRegion, sourceLocal, type AudioItem, type Local } from './audioItem'
+import { audioGain, fadeEndRadius, fadeRadius, placedStepGibsons, sourceLocal, type AudioItem, type Local } from './audioItem'
 import { hasTrigger, stepTrigger, TRIGGER_START, type TriggerState } from './audioTrigger'
 import type { Position, ViewAxes } from './space'
 
@@ -42,15 +42,24 @@ export interface Heard {
   inSphere: boolean
 }
 
-/** How one source sounds at a listener, its walk-only gate applied: outside first person it is not heard at all (§4.5). */
-export function hearSource(a: Pick<AudioItem, 'fade' | 'walkOnly'>, at: Position, height: number, listener: Local, walking: boolean): Heard {
-  const source = sourceLocal(at, height)
-  const side = 2 ** height
-  const r = fadeRadius(a.fade, source, height)
+/** The two spheres of a source, in gibsons: full volume inside `inner`, silent from `outer` out. */
+export function sourceSpheres(a: Pick<AudioItem, 'fade' | 'fadeEnd'>, at: Position, height: number): { inner: number; outer: number } {
+  const inner = fadeRadius(a.fade, sourceLocal(at, height), height)
+  return { inner, outer: fadeEndRadius(a.fadeEnd, inner, placedStepGibsons(at, height)) }
+}
+
+/**
+ * How one source sounds at a listener, its walk-only gate applied: outside
+ * first person it is not heard at all (§4.5). The full-volume sphere, the
+ * trigger zone, always fits in the region (fadeRadius), so being in it is
+ * being in the region.
+ */
+export function hearSource(a: Pick<AudioItem, 'fade' | 'fadeEnd' | 'walkOnly'>, at: Position, height: number, listener: Local, walking: boolean): Heard {
   if (a.walkOnly && !walking) return { gain: 0, inSphere: false }
-  const inside = insideRegion(listener, side)
+  const source = sourceLocal(at, height)
+  const { inner, outer } = sourceSpheres(a, at, height)
   const d = Math.hypot(listener[0] - source[0], listener[1] - source[1], listener[2] - source[2])
-  return { gain: audioGain(source, listener, side, r), inSphere: inside && d <= r }
+  return { gain: audioGain(source, listener, inner, outer), inSphere: d <= inner }
 }
 
 /** One source in the world this tick. */

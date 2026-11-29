@@ -1,20 +1,21 @@
 /**
- * AudioSphereGhost.tsx: hidden audio's sphere on the placement ghost
- * (arkinox, 2026-10-23, step 3). Full volume inside it, fading to silence at
- * the walls of the region the deploy bar's green box shows; for a one-shot
- * it is the trigger zone. Three rings on the axes and one facing the camera,
- * the note's blue, following the ghost and resized every frame from the
- * stores: the FADE stepper, the height and the zoom (one scene unit is
- * 2^scaleExp gibsons, so the sphere stays the same size in gibsons). Never
- * past the region's nearest wall from where it lands (lib/audioItem
- * fadeRadius), which is where the deploy clamps it too. Explained in the
- * legend.
+ * AudioSphereGhost.tsx: hidden audio's two spheres on the placement ghost
+ * (arkinox, 2026-10-23, step 3; owner, 2026-11-29: two spheres). Full volume
+ * inside the inner one, which for a one-shot is the trigger zone, fading to
+ * silence at the outer one, drawn fainter. Three rings on the axes and one
+ * facing the camera, the note's blue, following the ghost and resized every
+ * frame from the stores: the FADE START and FADE END steppers, the height and
+ * the zoom (one scene unit is 2^scaleExp gibsons, so the spheres stay the
+ * same size in gibsons). The inner one never reaches past the region's
+ * nearest wall from where it lands (lib/audioItem fadeRadius), which is where
+ * the deploy clamps it too; the outer one may (fadeEndRadius). Explained in
+ * the legend.
  */
 
 import { useEffect, useMemo, useRef, type Ref } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BufferGeometry, Float32BufferAttribute, type Group } from 'three'
-import { fadeAt, fadeRadius, sourceLocal } from '../lib/audioItem'
+import { deployFadeEnd, fadeAt, fadeEndRadius, fadeRadius, placedStepGibsons, sourceLocal } from '../lib/audioItem'
 import { deployPoint } from '../lib/space'
 import { buildStepOf } from '../lib/buildCursor'
 import { useCyberspace } from '../store/useCyberspace'
@@ -50,6 +51,19 @@ export function pendingSphereRadius(): number {
   return p.audio.fade === undefined ? fadeRadius(undefined, sourceLocal(at, height), height) : fadeAt(p.audio.fade, at, height) ?? 0
 }
 
+/** The silent sphere's radius in gibsons where the pending audio would land, as the deploy writes it and a reader reads it; 0 when nothing is placed. */
+export function pendingFadeEndRadius(): number {
+  const p = useShards.getState().pending
+  if (p?.type !== 'audio') return 0
+  const height = useShards.getState().deployHeight
+  const at = deployPoint(useCyberspace.getState().cursor, buildStepOf(useCyberspace.getState()), height)
+  const fade = p.audio.fade === undefined ? undefined : fadeAt(p.audio.fade, at, height)
+  return fadeEndRadius(deployFadeEnd(p.audio.fadeEnd, fade, at, height), pendingSphereRadius(), placedStepGibsons(at, height))
+}
+
+/** How much fainter the outer, silent sphere is drawn than the inner one. */
+export const OUTER_OPACITY = 0.4
+
 /**
  * A unit sphere drawn as rings, the note's blue: three on the axes and one
  * that turns to face the camera every frame, so it reads as a sphere at any
@@ -79,15 +93,23 @@ export function FadeRings({ group, opacity = 1 }: { group?: Ref<Group>; opacity?
 }
 
 export function AudioSphereGhost({ landingAt }: { landingAt: () => [number, number, number] }): JSX.Element {
-  const group = useRef<Group>(null)
+  const inner = useRef<Group>(null)
+  const outer = useRef<Group>(null)
   useFrame(() => {
-    const g = group.current
-    if (!g) return
     const at = landingAt()
-    g.position.set(at[0], at[1], at[2])
-    const r = pendingSphereRadius() / 2 ** useCyberspace.getState().scaleExp
-    g.visible = r > 0
-    g.scale.setScalar(Math.max(1e-6, r))
+    const unit = 2 ** useCyberspace.getState().scaleExp
+    for (const [g, radius] of [[inner.current, pendingSphereRadius()], [outer.current, pendingFadeEndRadius()]] as const) {
+      if (!g) continue
+      g.position.set(at[0], at[1], at[2])
+      const r = radius / unit
+      g.visible = r > 0
+      g.scale.setScalar(Math.max(1e-6, r))
+    }
   })
-  return <FadeRings group={group} />
+  return (
+    <>
+      <FadeRings group={inner} />
+      <FadeRings group={outer} opacity={OUTER_OPACITY} />
+    </>
+  )
 }

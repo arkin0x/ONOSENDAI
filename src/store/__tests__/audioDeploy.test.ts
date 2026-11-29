@@ -37,7 +37,7 @@ import { useInventory } from '../useInventory'
 import { useBuilder } from '../useBuilder'
 import { useToast } from '../useToast'
 import { pendingEmpty, pendingName, useShards } from '../useShards'
-import { pendingSphereRadius } from '../../scene/AudioSphereGhost'
+import { pendingFadeEndRadius, pendingSphereRadius } from '../../scene/AudioSphereGhost'
 
 const S = () => useShards.getState()
 
@@ -124,6 +124,34 @@ describe('the FADE stepper (step 3)', () => {
     // Never past the nearest wall of a 64-gibson region.
     expect(d.audio!.fade).toBeLessThanOrEqual(32)
     expect(d.inner.tags.find((t) => t[0] === 'fade')?.[1]).toBe(String(d.audio!.fade))
+  })
+})
+
+describe('the FADE END stepper (owner, 2026-11-29: two spheres)', () => {
+  it('the silent sphere defaults to one step past the inner, and a chosen one is written as chosen, past the region too', async () => {
+    S().startDeployAudio(audio)
+    S().setDeployFade(4)
+    useShards.setState({ deployHeight: 6, deployHeightAuto: false })
+    expect(pendingFadeEndRadius()).toBeGreaterThan(pendingSphereRadius())
+    S().setDeployFadeEnd(1000)
+    expect(pendingFadeEndRadius()).toBe(1000)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    const d = S().mine.find((x) => x.type === 'audio')!
+    expect(d.audio!.fadeEnd).toBe(1000)
+    expect(d.inner.tags.find((t) => t[0] === 'fade-end')?.[1]).toBe('1000')
+  })
+
+  it('a fade end not past the inner sphere where it lands is left out, and AUTO writes none', async () => {
+    S().startDeployAudio(audio)
+    S().setDeployFade(4)
+    useShards.setState({ deployHeight: 6, deployHeightAuto: false })
+    // At most the inner sphere where it lands (4, or less by a wall).
+    S().setDeployFadeEnd(Math.floor(pendingSphereRadius()))
+    await S().deploy()
+    const d = S().mine.find((x) => x.type === 'audio')!
+    expect(d.audio!.fadeEnd).toBeUndefined()
+    expect(d.inner.tags.some((t) => t[0] === 'fade-end')).toBe(false)
   })
 })
 

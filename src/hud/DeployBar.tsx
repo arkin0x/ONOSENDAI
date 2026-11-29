@@ -94,7 +94,7 @@ import { roomOf } from '../lib/doors'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
-import { fadeStep, inscribedRadius, sourceLocal } from '../lib/audioItem'
+import { fadeEndMax, fadeEndRadius, fadeEndStep, fadeStep, inscribedRadius, placedStepGibsons, sourceLocal } from '../lib/audioItem'
 import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, copyLinedUp, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards } from '../store/useShards'
 import { aimedPoint } from '../lib/chests'
 import { snapOffered } from '../lib/pose'
@@ -380,6 +380,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // would land, the distance to the region's nearest wall, so the FADE row
   // and the rings on the ghost never reach out of the hide region.
   const fadeRoom = useCyberspace((s) => inscribedRadius(sourceLocal(deployPoint(s.cursor, buildStepOf(s), height), height), 2 ** height))
+  // One step where it would land (lib/audioItem placedStepGibsons): the silent sphere's default distance past the full-volume one.
+  const landStep = useCyberspace((s) => placedStepGibsons(deployPoint(s.cursor, buildStepOf(s), height), height))
   // Hooks stay above the early return below. The controls take this region's
   // bag settings when the cursor's region changes (seedDeployBag decides).
   useEffect(() => {
@@ -678,36 +680,69 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
 
       {!intoChest && fit.auto && fit.height === null && <FitNote cause={fit.cause} autoMax={autoMax} ceiling={ceiling} />}
 
-      {/* Hidden audio's sphere (arkinox, 2026-10-23): full volume inside it,
-          fading to silence at the region's walls; for a one-shot it is the
-          trigger zone. Blue rings on the ghost show it. Never past the
-          nearest wall: the stepper stops there, and the deploy clamps it to
-          where it really lands. */}
+      {/* Hidden audio's two spheres (arkinox, 2026-10-23; owner, 2026-11-29):
+          full volume inside FADE START, which for a one-shot is the trigger
+          zone, then a fade to silence at FADE END. The ghost shows FADE START
+          as blue rings and FADE END as fainter ones. FADE START never reaches
+          past the nearest wall (the stepper stops there, and the deploy
+          clamps it to where it really lands); FADE END may reach past the
+          walls, so a sound near an edge or a corner still fills it, and is
+          always past FADE START. */}
       {pending.type === 'audio' && (() => {
         const a = pending.audio
         const oneShot = a.autoplay && !a.loop
         // What the deploy writes (lib/audioItem fadeAt): whole gibsons, never
         // past the room; AUTO is half the room, written as nothing.
         const r = a.fade === undefined ? fadeRoom / 2 : Math.max(0, Math.min(Math.floor(a.fade), Math.floor(fadeRoom)))
+        // The silent sphere as the deploy writes it and a reader reads it (deployFadeEnd, fadeEndRadius).
+        const end = fadeEndRadius(a.fadeEnd === undefined ? undefined : Math.ceil(a.fadeEnd), r, landStep)
+        const endMin = Math.floor(r) + 1
+        const endMax = fadeEndMax(height)
+        // A FADE START at or past a chosen FADE END takes FADE END back to its default, one step past it.
+        const keepEnd = (inner: number | undefined): void => {
+          const s = useShards.getState()
+          const p = s.pending
+          if (p?.type !== 'audio' || p.audio.fadeEnd === undefined) return
+          if (p.audio.fadeEnd <= (inner ?? fadeRoom / 2)) s.setDeployFadeEnd(undefined)
+        }
         const set = (dir: 1 | -1): void => {
           const s = useShards.getState()
           const p = s.pending
           if (p?.type !== 'audio') return
           const next = fadeStep(p.audio.fade ?? r, fadeRoom, dir)
-          if (next !== null) s.setDeployFade(next)
+          if (next !== null) { s.setDeployFade(next); keepEnd(next) }
         }
+        const setEnd = (dir: 1 | -1): void => {
+          const s = useShards.getState()
+          if (s.pending?.type !== 'audio') return
+          s.setDeployFadeEnd(fadeEndStep(end, endMin, endMax, dir))
+        }
+        const radius = (v: number): string => `${formatDistance(BigInt(Math.max(1, Math.round(v))))} radius`
         return (
-          <DeployRow
-            kind="fade"
-            label={oneShot ? 'TRIGGER ZONE' : 'FADE'}
-            hintTitle={oneShot ? 'Entering this sphere starts it; it fades to silence at the region’s walls' : 'Full volume inside this sphere, fading to silence at the region’s walls'}
-            hint={`${r < 1 ? 'no room here' : `${formatDistance(BigInt(Math.max(1, Math.round(r))))} radius`}${a.fade === undefined ? ' · auto' : ''}`}
-          >
-            <button className="deploybar__btn" {...bind(() => set(-1))} disabled={fadeRoom < 1 || r <= 1} aria-label="Smaller sphere">−</button>
-            <span className="deploybar__value">{r < 1 ? '0' : Math.round(r)}</span>
-            <button className="deploybar__btn" {...bind(() => set(1))} disabled={fadeRoom < 1 || r >= Math.floor(fadeRoom)} aria-label="Larger sphere">+</button>
-            {a.fade !== undefined && <button className="deploybar__toggle" onClick={() => useShards.getState().setDeployFade(undefined)} title="Half the way to the nearest wall" {...noCallout}>AUTO</button>}
-          </DeployRow>
+          <>
+            <DeployRow
+              kind="fade"
+              label={oneShot ? 'TRIGGER ZONE' : 'FADE START'}
+              hintTitle={oneShot ? 'Entering this sphere starts it. Full volume inside' : 'Full volume inside this sphere'}
+              hint={`${r < 1 ? 'no room here' : radius(r)}${a.fade === undefined ? ' · auto' : ''}`}
+            >
+              <button className="deploybar__btn" {...bind(() => set(-1))} disabled={fadeRoom < 1 || r <= 1} aria-label="Smaller sphere">−</button>
+              <span className="deploybar__value">{r < 1 ? '0' : Math.round(r)}</span>
+              <button className="deploybar__btn" {...bind(() => set(1))} disabled={fadeRoom < 1 || r >= Math.floor(fadeRoom)} aria-label="Larger sphere">+</button>
+              {a.fade !== undefined && <button className="deploybar__toggle" onClick={() => { useShards.getState().setDeployFade(undefined); keepEnd(undefined) }} title="Half the way to the nearest wall" {...noCallout}>AUTO</button>}
+            </DeployRow>
+            <DeployRow
+              kind="fadeend"
+              label="FADE END"
+              hintTitle="Silent from this sphere out. It may reach past the region’s walls"
+              hint={`${radius(end)}${a.fadeEnd === undefined || Math.ceil(a.fadeEnd) <= r ? ' · auto' : ''}`}
+            >
+              <button className="deploybar__btn" {...bind(() => setEnd(-1))} disabled={end <= endMin} aria-label="Smaller fade end">−</button>
+              <span className="deploybar__value">{Math.round(end)}</span>
+              <button className="deploybar__btn" {...bind(() => setEnd(1))} disabled={end >= endMax} aria-label="Larger fade end">+</button>
+              {a.fadeEnd !== undefined && <button className="deploybar__toggle" onClick={() => useShards.getState().setDeployFadeEnd(undefined)} title="One step past FADE START" {...noCallout}>AUTO</button>}
+            </DeployRow>
+          </>
         )
       })()}
 

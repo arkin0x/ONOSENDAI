@@ -7,7 +7,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   AUDIO_KIND, audioFileName, fadeAt, fadeStep, audioGain, audioInnerTemplate, audioItemOf, decryptAudioFile, encryptAudioFile, fadeRadius,
-  fetchableUrl, inscribedRadius, insideRegion, regionBase, sourceLocal, titleFromFileName, type AudioItem, type Local,
+  fetchableUrl, inscribedRadius, regionBase, sourceLocal, titleFromFileName, type AudioItem, type Local,
+  fadeEndRadius, fadeEndStep, fadeEndMax, placedStepGibsons, sphereTags,
 } from '../audioItem'
 import { positionHex } from '../events'
 import { toneWav } from './audioFixture'
@@ -171,51 +172,123 @@ describe('how loud it is (DECK-0007 §4)', () => {
     expect(sourceLocal(at, H)).toEqual([Number(at.x - base.x) + 0.5, Number(at.y - base.y) + 0.5, Number(at.z - base.z) + 0.5])
   })
 
-  it('a sphere never reaches past the nearest wall; without a fade it is half the way to it, so it fades every way', () => {
+  it('a sphere never reaches past the nearest wall; without a fade it is half the way to it', () => {
     const src: Local = [10.5, 32, 50]
     expect(inscribedRadius(src, side)).toBe(10.5)
     expect(fadeRadius(undefined, src, H)).toBe(5.25)
-    // Toward the nearest wall too there is a fade: loud at the sphere, silent at the wall.
-    expect(audioGain(src, [10.5 - 5.25, 32, 50], side, 5.25)).toBe(1)
-    expect(audioGain(src, [10.5 - 7.875, 32, 50], side, 5.25)).toBeCloseTo(0.5, 10)
     expect(fadeRadius(4, src, H)).toBe(4)
     expect(fadeRadius(500, src, H)).toBe(10.5)
     expect(fadeRadius(-3, src, H)).toBe(0)
   })
 
-  it('is full inside the sphere, silent at the walls and outside, and falls smoothly between', () => {
+  it('is full inside the inner sphere, 0 at the outer sphere and beyond, and never rises between', () => {
     const src: Local = [32, 32, 32]
     const r = 8
-    expect(audioGain(src, [32, 32, 32], side, r)).toBe(1)
-    expect(audioGain(src, [32 + 8, 32, 32], side, r)).toBe(1)
-    expect(audioGain(src, [64, 32, 32], side, r)).toBe(0)
-    expect(audioGain(src, [0, 32, 32], side, r)).toBe(0)
-    expect(audioGain(src, [65, 32, 32], side, r)).toBe(0)
-    expect(audioGain(src, [32, -0.01, 32], side, r)).toBe(0)
-    // Halfway from the sphere to the wall is half loud (smoothstep's midpoint).
-    expect(audioGain(src, [32 + 8 + 12, 32, 32], side, r)).toBeCloseTo(0.5, 10)
+    const R = 24
+    expect(audioGain(src, [32, 32, 32], r, R)).toBe(1)
+    expect(audioGain(src, [32 + 8, 32, 32], r, R)).toBe(1)
+    expect(audioGain(src, [32 + 24, 32, 32], r, R)).toBe(0)
+    expect(audioGain(src, [32 + 30, 32, 32], r, R)).toBe(0)
+    expect(audioGain(src, [32, 32 - 1000, 32], r, R)).toBe(0)
     let last = 1
-    for (let x = 40; x <= 64; x += 0.5) {
-      const g = audioGain(src, [x, 32, 32], side, r)
+    for (let d = 0; d <= 30; d += 0.25) {
+      const g = audioGain(src, [32 + d, 32, 32], r, R)
+      expect(g).toBeGreaterThanOrEqual(0)
       expect(g).toBeLessThanOrEqual(last + 1e-12)
       last = g
     }
+    // Just inside the outer sphere it is all but silent: no click as it stops.
+    expect(audioGain(src, [32 + 23.9, 32, 32], r, R)).toBeLessThan(1e-4)
+    // The same every way: only the distance counts.
+    const d = 16 / Math.sqrt(3)
+    expect(audioGain(src, [32 + d, 32 + d, 32 + d], r, R)).toBeCloseTo(audioGain(src, [32 + 16, 32, 32], r, R), 12)
   })
 
-  it('ends at the wall the line from the source meets, whichever way that is', () => {
-    // Off centre: the east wall is 54 away, the west one 10.
-    const src: Local = [10, 32, 32]
-    const r = fadeRadius(10, src, H)
-    expect(r).toBe(10)
-    expect(audioGain(src, [10 + 32, 32, 32], side, r)).toBeCloseTo(0.5, 10)
-    expect(audioGain(src, [63.999, 32, 32], side, r)).toBeLessThan(1e-6)
-    // Along a diagonal the wall is further, and the fade stretches to it.
-    const d = Math.SQRT1_2
-    const corner = audioGain(src, [10 + 30 * d, 32 + 30 * d, 32], side, r)
-    expect(corner).toBeGreaterThan(0)
+  it('sounds even: half way between the spheres is half as loud, -10 dB (Stevens), not the old -6 dB', () => {
+    const src: Local = [0, 0, 0]
+    const half = audioGain(src, [12, 0, 0], 8, 16)
+    expect(half).toBeCloseTo(0.5 ** (5 / 3), 12)
+    expect(20 * Math.log10(half)).toBeCloseTo(-10.03, 2)
+    // Three quarters of the way: -30 dB, where a smoothstep on the amplitude was -16.5 dB.
+    expect(20 * Math.log10(audioGain(src, [14, 0, 0], 8, 16))).toBeLessThan(-25)
+  })
+
+  it('the region does not cut it: a source 2 gibsons from a corner fills that corner, past the walls too (owner, 2026-11-29)', () => {
+    // A height-6 region; the source 2 gibsons from the low corner on every axis.
+    const src: Local = [2.5, 2.5, 2.5]
+    const r = fadeRadius(undefined, src, H)
+    expect(r).toBe(1.25)
+    const R = fadeEndRadius(40, r, 1)
+    expect(R).toBe(40)
+    // The corner inside the region, sqrt(3) * 2.5 gibsons away: heard.
+    const corner = audioGain(src, [0, 0, 0], r, R)
+    expect(corner).toBeGreaterThan(0.5)
     expect(corner).toBeLessThan(1)
-    expect(insideRegion([0, 0, 64], side)).toBe(true)
-    expect(insideRegion([0, 0, 64.1], side)).toBe(false)
+    // So is the far side of a wall, for a finder who walks out with the key.
+    expect(audioGain(src, [-5, 2.5, 2.5], r, R)).toBeGreaterThan(0)
+    expect(audioGain(src, [-50, 2.5, 2.5], r, R)).toBe(0)
+  })
+
+  it('the outer sphere: the hider\u2019s when it is larger than the inner, else the inner plus one step (old items too)', () => {
+    expect(fadeEndRadius(30, 8, 4)).toBe(30)
+    expect(fadeEndRadius(undefined, 8, 4)).toBe(12)
+    expect(fadeEndRadius(8, 8, 4)).toBe(12)
+    expect(fadeEndRadius(5, 8, 4)).toBe(12)
+    expect(fadeEndRadius(undefined, 5.25, 1)).toBe(6.25)
+    // Never clamped to the region.
+    expect(fadeEndRadius(5000, 8, 4)).toBe(5000)
+  })
+
+  it('one step is read back from where the item was placed: the cell its deploy snapped to', () => {
+    const base = (1n << 70n)
+    // Snapped at step 3 (cells of 8): the centre of its cell, 4 past the cell's corner on every axis.
+    const snapped = { x: base + 8n * 5n + 4n, y: base + 8n * 2n + 4n, z: base + 4n }
+    expect(placedStepGibsons(snapped, 6)).toBe(8)
+    // Placed on an exact gibson: one gibson.
+    expect(placedStepGibsons({ x: base + 10n, y: base + 16n, z: base + 16n }, 6)).toBe(1)
+    // Never past the height.
+    expect(placedStepGibsons({ x: base + 32n, y: base + 32n, z: base + 32n }, 3)).toBe(1)
+    expect(placedStepGibsons({ x: base + 32n, y: base + 32n, z: base + 32n }, 6)).toBe(64)
+  })
+})
+
+describe('reading and writing the outer sphere (fade-end)', () => {
+  it('an old item without fade-end reads with none; the ears give it the inner sphere plus one step', () => {
+    const ev = audioInnerTemplate({ ...item, fade: 6 }, at, 0, 1)
+    const a = audioItemOf(ev)!
+    expect(a.fade).toBe(6)
+    expect(a.fadeEnd).toBeUndefined()
+  })
+
+  it('writes fade-end only when the hider chose it, and reads it back', () => {
+    const t = audioInnerTemplate({ ...item, fade: 6, fadeEnd: 20 }, at, 0, 1)
+    expect(t.tags).toContainEqual(['fade', '6'])
+    expect(t.tags).toContainEqual(['fade-end', '20'])
+    expect(audioItemOf(t)!.fadeEnd).toBe(20)
+    const none = audioInnerTemplate({ ...item, fade: 6 }, at, 0, 1)
+    expect(none.tags.some((x) => x[0] === 'fade-end')).toBe(false)
+    expect(sphereTags({ fadeEnd: 7.2 })).toEqual([['fade-end', '8']])
+  })
+
+  it('reads a fade-end that is not a decimal integer as absent', () => {
+    for (const v of ['-3', '1.5', '07', 'far']) {
+      const t = audioInnerTemplate({ ...item, fade: 6 }, at, 0, 1)
+      const ev = { ...t, tags: [...t.tags, ['fade-end', v]] }
+      expect(audioItemOf(ev)!.fadeEnd).toBeUndefined()
+    }
+  })
+})
+
+describe('the FADE END stepper on the deploy bar', () => {
+  it('steps by powers of two, never under one past the inner sphere, never over its top', () => {
+    expect(fadeEndStep(9, 9, 1024, 1)).toBe(16)
+    expect(fadeEndStep(16, 9, 1024, 1)).toBe(32)
+    expect(fadeEndStep(16, 9, 1024, -1)).toBe(9)
+    expect(fadeEndStep(64, 9, 1024, -1)).toBe(32)
+    expect(fadeEndStep(1024, 9, 1024, 1)).toBe(1024)
+    expect(fadeEndStep(3, 8.5, 1024, -1)).toBe(9)
+    // Past the region's side is allowed: the top is sixteen sides.
+    expect(fadeEndMax(6)).toBe(1024)
   })
 })
 

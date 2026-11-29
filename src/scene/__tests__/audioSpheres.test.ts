@@ -40,11 +40,17 @@ describe('the sound spheres', () => {
     expect(auto).toBeGreaterThan(0)
     const [a, b] = audioSpheres([sound('auto', undefined), sound('two', 2)], 0, ORIGIN, 0, FRONT)
     // Centred where the note is drawn (itemCentre, as WorldMessages places it).
-    expect(a).toEqual({ key: 'auto', centre: itemCentre(AT, ORIGIN, 0, FRONT), radius: auto })
+    // AT is the centre of a 2-gibson cell, so one step is 2 gibsons: the outer, silent sphere is 2 past the inner one.
+    expect(a).toEqual({ key: 'auto', centre: itemCentre(AT, ORIGIN, 0, FRONT), radius: auto, outer: auto + 2 })
     expect(b.radius).toBe(2)
-    // At 2^1 a scene unit is two gibsons: the same sphere is half as many units.
+    expect(b.outer).toBe(4)
+    // At 2^1 a scene unit is two gibsons: the same spheres are half as many units.
     const [c] = audioSpheres([sound('two', 2)], 0, ORIGIN, 1, FRONT)
     expect(c.radius).toBe(1)
+    expect(c.outer).toBe(2)
+    // A chosen fade-end, past the region's walls (16 gibsons a side), is drawn as chosen.
+    const [d] = audioSpheres([{ ...sound('wide', 2), audio: { title: 'wide', fade: 2, fadeEnd: 40 } } as unknown as WorldItem], 0, ORIGIN, 0, FRONT)
+    expect(d.outer).toBe(40)
   })
 
   it('leave out what is not a sound, a sound on the other plane, and one with no room', async () => {

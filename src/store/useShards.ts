@@ -117,7 +117,7 @@ import { seedItemOf } from '../lib/seeds/seedItem'
 import { SEALED_KIND, freshSealedD, isSealedRef, refOf, rememberSealed, utf8Bytes, retractSealed, sealedChanges, sealedEventOf, sealedItemOf, sealedRefParts, sealedTemplate, sendBagWithSealed, type OutgoingSealed } from '../lib/sealed'
 import { loadLedger, retractionTemplate, type Ledger } from '../lib/published'
 import { sealedAsPiece } from '../lib/partForm'
-import { audioInnerTemplate, fadeAt, type AudioItem } from '../lib/audioItem'
+import { audioInnerTemplate, deployFadeEnd, fadeAt, sphereTags, type AudioItem } from '../lib/audioItem'
 import { resealCopy } from '../lib/audioFile'
 import { movableIntoRoom, openWithSecret, openWithSigner, openerFor, placeOf as eventPlace, plaintextWithSecret, readContents, resealWithout, revealedIn, sealEntries, sealedInside, sealerOf, sealsLooksFor, type ChestEntry, type OpeningKey } from '../lib/chests'
 import { openedByHand, restoreOpened } from './useOpenedChests'
@@ -1828,6 +1828,8 @@ interface ShardsState {
   startDeployAudio: (audio: AudioItem, opts?: { server?: string; reseal?: boolean }) => void
   /** The FADE stepper: the pending audio's full-volume sphere (a one-shot's trigger zone), in gibsons; undefined for the default, half the way to the wall. */
   setDeployFade: (fade: number | undefined) => void
+  /** The silent sphere's radius in gibsons for the audio being placed (DECK-0007 `fade-end`); undefined: the inner sphere plus one step. */
+  setDeployFadeEnd: (fadeEnd: number | undefined) => void
   /** Hide a chest as the composer drafted it; its contents are signed (the aimed ones already are) and sealed when it is hidden. */
   startDeployChest: (draft: ChestDraft & { lock: ChestLock }) => void
   /** The hide bar's model row: what the chest being hidden wears. SCALE and WALK start from that model's own. */
@@ -4470,6 +4472,13 @@ export const useShards = create<ShardsState>((set, get) => {
       void _drop
       edit({ pending: { ...p, audio: fade === undefined ? rest : { ...rest, fade } } })
     },
+    setDeployFadeEnd: (fadeEnd) => {
+      const p = get().pending
+      if (p?.type !== 'audio') return
+      const { fadeEnd: _drop, ...rest } = p.audio
+      void _drop
+      edit({ pending: { ...p, audio: fadeEnd === undefined ? rest : { ...rest, fadeEnd } } })
+    },
     startDeployAudio: (audio, opts) => set({ pending: { type: 'audio', audio, ...(opts?.reseal ? { reseal: true as const } : {}), ...(opts?.server ? { server: opts.server } : {}) }, ...freshDeploy() }),
     // With shards aimed inside, the height starts at the fit that holds them
     // all (DeployBar, lib/deployFit.ts fitHeightAll) and follows the cursor
@@ -5332,13 +5341,16 @@ export const useShards = create<ShardsState>((set, get) => {
         if (!pending.audio.url) return
         // The sphere is set at the ghost; where it really lands it is clamped to the room it has there (never out of the hide region).
         const fade = fadeAt(pending.audio.fade, at, deployHeight)
-        const { fade: _old, ...rest } = pending.audio
+        // The silent sphere may reach past the region (owner, 2026-11-29); one not past the inner sphere is left out, as a reader would read it.
+        const fadeEnd = deployFadeEnd(pending.audio.fadeEnd, fade, at, deployHeight)
+        const { fade: _old, fadeEnd: _oldEnd, ...rest } = pending.audio
         void _old
-        audio = { ...rest, ...(fade !== undefined ? { fade } : {}), title: pending.audio.title.trim() || 'audio', about: pending.audio.about.trim() }
+        void _oldEnd
+        audio = { ...rest, ...(fade !== undefined ? { fade } : {}), ...(fadeEnd !== undefined ? { fadeEnd } : {}), title: pending.audio.title.trim() || 'audio', about: pending.audio.about.trim() }
         // A copy's template waits for its fresh key, inside the try below.
         // Moved, it is the same file under the same key; only its sphere is
         // set again, for the room it has at the new place.
-        if (movedItem) innerTemplate = movedTemplate(movedItem.inner, at, plane, movedAt, { names: ['fade'], tags: audio.fade !== undefined ? [['fade', String(Math.max(0, Math.floor(audio.fade)))]] : [] })
+        if (movedItem) innerTemplate = movedTemplate(movedItem.inner, at, plane, movedAt, { names: ['fade', 'fade-end'], tags: sphereTags(audio) })
         else if (!pending.reseal) innerTemplate = audioInnerTemplate(audio, at, plane, createdAt)
       } else if (pending.type === 'seed') {
         // Its template is made, and its work mined, inside the try below, once its key is in hand.
@@ -6629,9 +6641,12 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
 }
 
 // The X on the door-name chip leaves one placement out (R2): whatever is
-// lined up next asks again. A chest being placed and then filled is one placement.
+// lined up next asks again. A chest being placed and then filled is one placement,
+// and so is anything edited in place (`edit`: a fade, a look, a chest's spot):
+// a new FADE inside a room used to put the room back ON, and the room's height
+// over the one chosen (owner, 2026-11-29).
 useShards.subscribe((s, prev) => {
-  if (s.pending === prev.pending || (s.deployLeaveOut.length === 0 && !s.deploySealMove)) return
+  if (s.pending === prev.pending || editingPending || (s.deployLeaveOut.length === 0 && !s.deploySealMove)) return
   if (s.pending?.type === 'chest' && prev.pending?.type === 'chest') return
   useShards.setState({ deployLeaveOut: [], deploySealMove: false })
 })

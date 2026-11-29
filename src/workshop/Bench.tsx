@@ -838,9 +838,13 @@ function HandleProjector(): null {
     }
     const c = toPx(center)
     if (!c) { reportHandles(null); return }
+    // A unit's pixels along each axis, measured over a short step and scaled
+    // up: a whole unit off the point is behind the camera once it comes in
+    // close at a fine division (benchReach minDistanceFor), and its handle hid.
+    const step = Math.min(1, camera.position.distanceTo(center) * 0.1)
     const perUnit = dirs.map((d) => {
-      const e = toPx(v.copy(center).add(d))
-      return e ? [e[0] - c[0], e[1] - c[1]] as [number, number] : [0, 0] as [number, number]
+      const e = toPx(v.copy(center).addScaledVector(d, step))
+      return e ? [(e[0] - c[0]) / step, (e[1] - c[1]) / step] as [number, number] : [0, 0] as [number, number]
     }) as [[number, number], [number, number], [number, number]]
     reportHandles(eyeEdit ? { center: c, perUnit, origin: toPx(v.set(0, 0, 0)) } : { center: c, perUnit })
   })

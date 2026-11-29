@@ -8,9 +8,9 @@
  *
  * | Part | What it does |
  * |---|---|
- * | the zone (.walkstick) | an invisible box over the lower left of the scene, under every button (z 99): a finger landing in it takes the stick; a finger landing on a button, the LOOK ball or the scene elsewhere never does |
+ * | the zone (.walkstick) | an invisible box over the lower left of the scene, under every button (z 99): a finger landing in it takes the stick; a finger landing on a button, the LOOK ball or the scene elsewhere never does. With the menu open on a wide screen it starts 8px past the left panel and keeps to the scene between the panels (owner, 2026-11-29: "the move joystick doesnt work with the menu open") |
  * | the centre | where the finger lands (lib/walkStick.ts): it starts at no movement, wherever it lands |
- * | the ring and the knob | drawn where the finger landed (kept on screen), fading in; the knob follows the finger, kept inside the ring; past the ring the ring trails the finger (followCentre), so pulling back reverses at once |
+ * | the ring and the knob | drawn where the finger landed (kept whole in the scene: on screen and clear of the menu's panels), fading in; the knob follows the finger, kept inside the ring; past the ring the ring trails the finger (followCentre), so pulling back reverses at once |
  * | the direction mark | an arc on the ring: the way the stick walks, snapped to the 8 directions the step WALK takes, or as pushed in fluid WALK; as bright as the push |
  * | let go | the ring fades out, the walk stops (store/walkHold.ts stickHold) |
  * | at rest (.walkstick-home, in the walk pad's box) | a faint ring where the walk pad stood, with MOVE in it: where to put a thumb. Hidden while the stick is held |
@@ -27,7 +27,7 @@
  */
 
 import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react'
-import { StickTracker, type StickState } from '../lib/walkStick'
+import { StickTracker, ringCentre, type StickBounds, type StickState } from '../lib/walkStick'
 import { stickHold } from '../store/walkHold'
 import { fluidOn } from '../store/fluidSwitch'
 import { noCallout } from '../hooks/useRepeatable'
@@ -109,6 +109,18 @@ export function WalkStickHome({ finger, held, terrain }: { finger: boolean; held
 }
 
 /**
+ * Where the live ring may be drawn: the screen, from the zone's left edge
+ * (past the left panel and its margin while the menu is open on a wide
+ * screen: styles.css .walkstick) to the right panel's inner edge
+ * (--hud-cover-r, hooks/useMenuInset.ts, 0 with the menu closed).
+ */
+export function sceneBounds(zone: { left: number }): StickBounds {
+  if (typeof window === 'undefined') return { left: zone.left, right: Infinity, top: 0, bottom: Infinity }
+  const coverR = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hud-cover-r')) || 0
+  return { left: Math.max(0, zone.left), right: window.innerWidth - coverR, top: 0, bottom: window.innerHeight }
+}
+
+/**
  * The zone and the live ring. `onHeld` hears the stick taken and let go
  * (the rest ring steps back meanwhile).
  */
@@ -119,6 +131,8 @@ export function WalkStickZone({ terrain, onHeld, veil = '' }: { terrain: boolean
   const tracker = useMemo(() => new StickTracker(() => STICK_REACH), [])
   // The zone's box, read once as the finger lands (the ring is placed from it on every move).
   const rect = useRef<DOMRect | null>(null)
+  // The part of the screen the ring may be drawn in, read with the zone's box.
+  const area = useRef<StickBounds | null>(null)
   // Whether the finger's pointer was captured; without it, its moves come from the window (below).
   const captured = useRef(false)
 
@@ -129,13 +143,8 @@ export function WalkStickZone({ terrain, onHeld, veil = '' }: { terrain: boolean
     if (!z || !b || !k) return
     if (!s) { b.classList.remove('is-on'); return }
     const box = rect.current ?? z.getBoundingClientRect()
-    const w = typeof window !== 'undefined' ? window.innerWidth : Infinity
-    const h = typeof window !== 'undefined' ? window.innerHeight : Infinity
-    const m = RING_HALF + RING_MARGIN
-    const fit = (v: number, lo: number, hi: number): number => (lo <= hi ? Math.min(hi, Math.max(lo, v)) : (lo + hi) / 2)
-    // The ring where the centre is, kept whole on screen; the knob from there.
-    const cx = fit(s.origin.x, m, w - m)
-    const cy = fit(s.origin.y, m, h - m)
+    // The ring where the centre is, kept whole in the scene (on screen, and clear of the menu's panels); the knob from there.
+    const { x: cx, y: cy } = ringCentre(s.origin, area.current ?? sceneBounds(box), RING_HALF + RING_MARGIN)
     b.style.transform = `translate(${cx - box.left - RING_HALF}px, ${cy - box.top - RING_HALF}px)`
     k.style.transform = `translate(${s.knob.dx}px, ${s.knob.dy}px)`
     // The direction arc: the 8-way step the step WALK takes, or the push itself in fluid WALK.
@@ -150,6 +159,7 @@ export function WalkStickZone({ terrain, onHeld, veil = '' }: { terrain: boolean
     tracker.clear()
     captured.current = false
     rect.current = null
+    area.current = null
     stickHold({ fwd: 0, strafe: 0, mag: 0 }, null)
     draw(null)
     onHeld(false)
@@ -197,6 +207,7 @@ export function WalkStickZone({ terrain, onHeld, veil = '' }: { terrain: boolean
     e.preventDefault()
     e.stopPropagation()
     rect.current = e.currentTarget.getBoundingClientRect()
+    area.current = sceneBounds(rect.current)
     try { e.currentTarget.setPointerCapture(e.pointerId); captured.current = true } catch { captured.current = false /* the window hears its moves and lift */ }
     draw(tracker.move(e.pointerId, e.clientX, e.clientY))
     onHeld(true)

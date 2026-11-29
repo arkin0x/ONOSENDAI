@@ -16070,11 +16070,12 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 /* A message in a list: the folded letter with its seal, whole until read. */
 .letterthumb__paper { position: relative; display: block; }
 .letterthumb__paper > svg { display: block; overflow: visible; }
-.letterthumb__sheet { fill: rgba(200, 245, 255, 0.07); stroke: #c8f5ff; stroke-width: 3; }
-.letterthumb__fold { fill: none; stroke: #c8f5ff; stroke-width: 3; opacity: 0.7; }
+/* The world's letter (lib/hiddenLook): the paper #0b1824, its edge and its flap one outline, bright until read and steel after. */
+.letterthumb__sheet { fill: #0b1824; stroke: #c8f5ff; stroke-width: 3; }
+.letterthumb__fold { fill: none; stroke: #c8f5ff; stroke-width: 3; }
 .letterthumb__seal { position: absolute; left: 50%; top: 57%; transform: translate(-50%, -50%); }
-.letterthumb--read .letterthumb__sheet { fill: rgba(200, 245, 255, 0.04); stroke: #6f8d9a; }
-.letterthumb--read .letterthumb__fold { stroke: #6f8d9a; opacity: 0.55; }
+.letterthumb--read .letterthumb__sheet { stroke: #5b7d8f; }
+.letterthumb--read .letterthumb__fold { stroke: #5b7d8f; }
 
 /* The voice line: a large play button beside the waveform, which is the scrubber. */
 .voice { gap: 10px; }

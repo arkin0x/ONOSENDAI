@@ -2,8 +2,12 @@
  * ShardGhost.tsx — the thing about to be placed, at the cursor.
  *
  * While deploying, this draws what you are aiming, see-through, where and at
- * the size it would land: a shard at 2^(unit - scaleExp) cells per model unit,
- * or a message as a note. Moving the cursor moves it, so you place by looking.
+ * the size it would land: a shard at 2^(unit - scaleExp) cells per model unit.
+ * Moving the cursor moves it, so you place by looking. A message has no ghost
+ * beyond the cursor cube: its words are in the hide panel, and a line of them
+ * floating at the cursor only got in the way (owner, 2026-11-29: "the message
+ * text probably doesnt need to be there. it only shows up in this mode but
+ * its kinda annoying").
  * A shard looks as it will once placed (its own colours and the headlamp's
  * shading, at GHOST_OPACITY), with thin crisp edges (ShardMesh GHOST_EDGES)
  * and no bloom, so it lines up with what stands around it (owner, 2026-11-16:
@@ -53,7 +57,6 @@ import { lookModelOf, sealingDoor, useShards } from '../store/useShards'
 import { seedDraftName } from '../store/plantSeed'
 import { seedSnapOffered, standArrows } from '../lib/seeds/orientation'
 import { SeedArrows } from './SeedArrows'
-import { messagePreview } from '../lib/hidden'
 import { ShardMesh } from './ShardMesh'
 import { regionBox } from '../lib/clip'
 import { WorldLabel } from './WorldLabel'
@@ -167,9 +170,8 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
   const sealing = useShards((s) => (s.pending ? sealingDoor(s, me, (s.pending.type === 'chest' && s.pending.spot?.at) || at, plane, deployHeight)?.name ?? null : null))
   const sealed = sealing !== null && <WorldLabel text={sealing} color="#ff3b4e" follow={landingAt} align="center" px={11} />
 
-  // A message ghosts as a dim note that follows the cursor; a key, a chest
-  // and hidden audio ghost as their mark and name, the way the world draws
-  // them once hidden.
+  // A message has no label at the cursor: the hide panel holds its words. A
+  // key, a chest and hidden audio ghost as their name at the cursor.
   if (pending?.type === 'message' || pending?.type === 'key' || (pending?.type === 'chest' && !shard) || pending?.type === 'audio' || pending?.type === 'seed') {
     return (
       <>
@@ -177,14 +179,14 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
       {pending.type === 'audio' && <AudioSphereGhost landingAt={landingAt} />}
       {seedArrows && <SeedArrows follow={landingAt} up={seedArrows.up} front={seedArrows.front} length={arrowLength} />}
       {sealed}
-      <WorldLabel
-        text={pending.type === 'message' ? messagePreview(pending.text, 40) : pending.type === 'key' ? pending.key.name : pending.type === 'audio' ? `AUDIO · ${pending.audio.title}` : pending.type === 'seed' ? `SEED · ${seedDraftName(pending.seed)}` : pending.name}
+      {pending.type !== 'message' && <WorldLabel
+        text={pending.type === 'key' ? pending.key.name : pending.type === 'audio' ? `AUDIO · ${pending.audio.title}` : pending.type === 'seed' ? `SEED · ${seedDraftName(pending.seed)}` : pending.name}
         color="#ffd27d"
         follow={landingAt}
         align="center"
         px={13}
         opacity={0.5}
-      />
+      />}
       </>
     )
   }

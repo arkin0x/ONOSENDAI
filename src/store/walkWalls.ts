@@ -167,6 +167,8 @@ interface Entry {
    * DECK-0003 §1.14). For a still shard, its coordinate and `clip`.
    */
   place: { at: Position; clip: Box }
+  /** The item it was last asked for and matched (entryFor): the same object again is the same place, with no key string made. */
+  seen?: WallItem
   /** A stamp from motionGen, new whenever its walls move or are built (setWallTime): with its region, what motionKeyAt reads. 0 for a still shard. */
   gen: number
 }
@@ -539,7 +541,9 @@ function build(w: WallItem, placed: readonly Placed[], starved = false, first = 
 export function entryFor(w: WallItem): Entry {
   const held = entries.get(w.key)
   // A part a relay did not answer is asked for again after a while (lib/parts.ts does not keep a miss).
-  if (held && held.shard === w.shard && held.where === whereOf(w)) {
+  // The same item as last time is the same place: no key string made, a frame of WALK asks this often.
+  if (held && held.shard === w.shard && (held.seen === w || held.item === w || held.where === whereOf(w))) {
+    held.seen = w
     if (held.missingAt !== null && Date.now() - held.missingAt > RETRY_MS) { held.missingAt = null; resolveInto(w, held) }
     // Starved in an earlier WALK: built again with this WALK's budget.
     else if ((held.starved || held.nextWalk) && !held.pending && held.walk !== walkNo) { held.walk = walkNo; resolveInto(w, held) }

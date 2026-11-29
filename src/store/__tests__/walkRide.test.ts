@@ -60,7 +60,7 @@ vi.mock('../../lib/relay', async (orig) => {
 
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { useCyberspace } from '../useCyberspace'
-import { fallState, rideState, segmentAffordable, tickFall, tickRide, useWalk } from '../useWalk'
+import { HELD_WAIT_MAX_S, fallState, rideClock, rideState, segmentAffordable, tickFall, tickRide, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls, setWallTime, stepLimit, wallItemsAt, wallShift } from '../walkWalls'
@@ -176,6 +176,8 @@ beforeEach(async () => {
   useWorkshop.setState({ open: false })
   clearWalls()
   setWallTime(T0)
+  // The ride's clock is the test's world clock.
+  rideClock.now = () => worldT
   useCyberspace.setState({ cloudPrefs: { ...useCyberspace.getState().cloudPrefs, mode: 'off' }, scaleExp: 0, view: canonicalQuaternion() })
   await useCyberspace.getState().respawn()
   useCyberspace.getState().cancel()
@@ -557,6 +559,43 @@ describe('the ride holds on', () => {
     useWalk.getState().enter({ noFall: true })
     frame()
     expect(wallShift(car).y).toBe(8n)
+  })
+})
+
+describe('entering WALK and waiting', () => {
+  it('entering WALK with the car gone up: its walls are where it is now, so you fall instead of hanging where it was', () => {
+    shaft(start)
+    // Outside WALK the walls stood at the car's rest; it is at its top stop now.
+    worldT = T0 + 9
+    walk()
+    expect(useWalk.getState().falling).toBe(true)
+    expect(rideState()).toBeNull()
+    for (let n = 0; n < 400 && fallState(); n++) frame()
+    expect(fallState()).toBeNull()
+    expect(rel(start)).toEqual([0, -30, 0])
+  })
+
+  it('a ceiling wait is never longer than HELD_WAIT_MAX_S, however slow the car: then contact ends where you are, and you fall', () => {
+    expect(HELD_WAIT_MAX_S).toBe(20)
+    // The same lift on a 120 s cycle: it rises from 24 s to 60 s, so it meets the ceiling about 42 s in and is back only after 100 s.
+    const slow = withAnim(boxes('Slow elevator', 'all', [CAR]), [['lift', 'y', 1920, 20, 1, 120, 0]]).shard
+    world(start, [slow, [0, -1, 0]], [boxes('Landings', 'all', [PIT, [[-1.5, 9, -1.5], [1.5, 10, 1.5]]]), [0, -1, 0]])
+    walk()
+    frame()
+    expect(rideState()).not.toBeNull()
+    let heldAt: number | null = null
+    while (worldT < T0 + 80 && rideState()) {
+      frame()
+      if (heldAt === null && rideState()?.held != null) heldAt = rideState()!.held
+    }
+    expect(heldAt).not.toBeNull()
+    // Held under the ceiling until HELD_WAIT_MAX_S had passed, not the car's 120 s cycle.
+    expect(rideState()).toBeNull()
+    expect(worldT - heldAt!).toBeGreaterThan(HELD_WAIT_MAX_S)
+    expect(worldT - heldAt!).toBeLessThan(HELD_WAIT_MAX_S + 0.1)
+    // Contact ended where the ceiling held you: one hop there, and the fall begins.
+    expect(useWalk.getState().queue).toEqual([{ ...start, y: start.y + 7n }])
+    expect(useWalk.getState().falling).toBe(true)
   })
 })
 

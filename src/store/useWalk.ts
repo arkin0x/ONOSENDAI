@@ -382,6 +382,10 @@ export const useWalk = create<WalkState>((set, get) => ({
     if (!useCyberspace.getState().atHead()) return
     const { position } = useCyberspace.getState()
     useCyberspace.setState({ walking: true, cursor: { ...position } })
+    // Moving walls where they are drawn now, before anything asks for a floor:
+    // outside WALK they stood still (tickRide), so a car that went away while
+    // you were out lets you fall instead of holding you where it was.
+    setWallTime(rideClock.now())
     // The shards' walls, and the objects they place, ready before the first step.
     warmWalls(useCyberspace.getState().plane, useCyberspace.getState().position)
     clearSettle()
@@ -1417,7 +1421,8 @@ function dropFall(): void {
  * goes on through you (DECK-0003 §1.14: motion never shuts a walker in), and
  * you wait there, publishing nothing, until it comes back to you and carries
  * you again; only if it has not come back within one cycle of its slowest
- * motion does contact end there, and you fall. A wall beside you that holds
+ * motion, or HELD_WAIT_MAX_S, whichever is shorter, does contact end there,
+ * and you fall. A wall beside you that holds
  * a sideways carry ends contact once the object is out from under you, as
  * any edge. Your facing never turns with
  * it, and leaving it keeps no speed (§1.14 note). Others see you where your
@@ -1436,7 +1441,8 @@ interface Ride {
    * When a still face over you held the carry (Unix seconds), or null: the
    * ride waits where it held you, publishing nothing, while the object goes
    * on through you, and carries you again when it comes back to you; after
-   * one cycle of its slowest motion without it, contact ends there.
+   * one cycle of its slowest motion without it (HELD_WAIT_MAX_S at most),
+   * contact ends there.
    */
   held: number | null
   /** Contact just began or came back (boarding, or the object back after a hold): whether you are on its face's own plane is asked at the next frame. */
@@ -1444,6 +1450,15 @@ interface Ride {
 }
 
 let ride: Ride | null = null
+
+/**
+ * The longest a ride held under a ceiling waits for its object to come back,
+ * seconds, however slow its cycle: past it, contact ends where you are.
+ */
+export const HELD_WAIT_MAX_S = 20
+
+/** The clock the ride and WALK's moving walls read, Unix seconds: the world clock (lib/worldClock.ts). Tests stand in their own. */
+export const rideClock = { now: (): number => worldNow() }
 
 /** The ride under way, for tests and the DEV handle: read only. */
 export function rideState(): Readonly<Ride> | null {
@@ -1573,7 +1588,7 @@ function carry(at: Position, d: Position, items: readonly WallItem[], g: AxisDir
  * a walker on a moving object boards it. Called by the rig before fluid
  * WALK and the fall take their frames (scene/Scene.tsx). True while riding.
  */
-export function tickRide(t: number = worldNow()): boolean {
+export function tickRide(t: number = rideClock.now()): boolean {
   const cs = useCyberspace.getState()
   // Outside WALK nothing of this is asked: no moving walls are moved, every frame.
   if (!cs.walking) return ride !== null
@@ -1609,9 +1624,9 @@ export function tickRide(t: number = worldNow()): boolean {
     const onStill = !on && standing(to, items, true, down)
     if (takeWallWait()) return true
     if (!on) {
-      // Held under a ceiling, with nothing still under you: wait for the object to come back, one cycle at most.
+      // Held under a ceiling, with nothing still under you: wait for the object to come back, one cycle at most, and never past HELD_WAIT_MAX_S.
       const motions = walkMotionOf(r.item.shard)
-      if (!onStill && r.held !== null && motions && t - r.held <= longestCycle({ motions })) {
+      if (!onStill && r.held !== null && motions && t - r.held <= Math.min(longestCycle({ motions }), HELD_WAIT_MAX_S)) {
         if (!samePosition(to, at)) { carried(r, to, cs.plane); useCyberspace.setState({ cursor: { ...to } }) }
         return true
       }

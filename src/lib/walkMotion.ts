@@ -110,7 +110,7 @@ export function shiftHolds(m: WallMotion, t: number, shift: Position, reduced?: 
   return Math.round(o[0]) === Number(shift.x) && Math.round(o[1]) === Number(shift.y) && Math.round(o[2]) === Number(shift.z)
 }
 
-/** One cycle of the slowest of `m`'s motions, seconds: how long a held ride waits for its platform to come back (store/useWalk.ts). */
+/** One cycle of the slowest of `m`'s motions, seconds: how long a held ride waits for its platform to come back, capped by store/useWalk.ts HELD_WAIT_MAX_S. */
 export function longestCycle(m: Pick<WallMotion, 'motions'>): number {
   let s = 0
   for (const x of m.motions) s = Math.max(s, x.b / Math.abs(x.c))

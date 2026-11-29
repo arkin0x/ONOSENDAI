@@ -30,7 +30,7 @@
  */
 
 import type { ShardModel } from 'sno-core/shards'
-import { applyPose, type Pose } from 'sno-core/pose'
+import type { Pose } from 'sno-core/pose'
 import { animOf, motionPose, newPose, phaseAt, type Motion, type MotionPose } from './anim'
 import { reducedMotionNow } from './reducedMotion'
 import { worldNow } from './worldClock'
@@ -61,6 +61,8 @@ export interface WallMotion {
 }
 
 const scratch: MotionPose[] = []
+/** motionOffset's answer when no `out` is given: one array, reused (a frame of WALK allocates nothing for it). */
+const offsetOut: [number, number, number] = [0, 0, 0]
 
 /**
  * Where `m` puts the object at Unix time `t`, in cyberspace gibsons from its
@@ -68,10 +70,11 @@ const scratch: MotionPose[] = []
  * turns, so they compose by adding), from the model frame (DECK-0003 §2,
  * +Z toward the viewer: cyberspace Z flipped) into cyberspace axes, through
  * the pose the walls stand in, and from ticks into gibsons at the object's
- * unit. Zero under reduced motion.
+ * unit. Zero under reduced motion. Written into `out` (by default one shared
+ * array, so read it before the next call).
  */
-export function motionOffset(m: WallMotion, t: number, reduced: boolean = reducedMotionNow()): [number, number, number] {
-  if (reduced) return [0, 0, 0]
+export function motionOffset(m: WallMotion, t: number, reduced: boolean = reducedMotionNow(), out: [number, number, number] = offsetOut): [number, number, number] {
+  if (reduced) { out[0] = 0; out[1] = 0; out[2] = 0; return out }
   let x = 0, y = 0, z = 0
   for (let i = 0; i < m.motions.length; i++) {
     const p = (scratch[i] ??= newPose())
@@ -79,17 +82,39 @@ export function motionOffset(m: WallMotion, t: number, reduced: boolean = reduce
     x += p.t[0]; y += p.t[1]; z += p.t[2]
   }
   // Model frame to cyberspace axes: Z flips.
-  let v: [number, number, number] = [x / TICKS, y / TICKS, -z / TICKS]
-  if (m.pose) v = applyPose(m.pose, v) as [number, number, number]
-  const g = 2 ** m.unit
-  return [v[0] * g, v[1] * g, v[2] * g]
+  const g = 2 ** m.unit / TICKS
+  const vx = x * g, vy = y * g, vz = -z * g
+  const q = m.pose
+  // The pose, as sno-core applyPose turns a vector: out[j] = sum_i v[i] pose[i * 3 + j].
+  if (q) {
+    out[0] = vx * q[0] + vy * q[3] + vz * q[6]
+    out[1] = vx * q[1] + vy * q[4] + vz * q[7]
+    out[2] = vx * q[2] + vy * q[5] + vz * q[8]
+  } else { out[0] = vx; out[1] = vy; out[2] = vz }
+  return out
 }
 
 /** motionOffset in whole gibsons: the nearest gibson on each axis (the walls' shift). */
 export function motionShift(m: WallMotion, t: number, reduced?: boolean): Position {
   const o = motionOffset(m, t, reduced)
-  const r = (v: number): bigint => BigInt(Math.round(v))
-  return { x: r(o[0]), y: r(o[1]), z: r(o[2]) }
+  return { x: BigInt(Math.round(o[0])), y: BigInt(Math.round(o[1])), z: BigInt(Math.round(o[2])) }
+}
+
+/**
+ * Whether `shift` is already where `m` puts the object at `t` (motionShift),
+ * asked without making anything: a frame of a still or resting platform
+ * allocates nothing.
+ */
+export function shiftHolds(m: WallMotion, t: number, shift: Position, reduced?: boolean): boolean {
+  const o = motionOffset(m, t, reduced)
+  return Math.round(o[0]) === Number(shift.x) && Math.round(o[1]) === Number(shift.y) && Math.round(o[2]) === Number(shift.z)
+}
+
+/** One cycle of the slowest of `m`'s motions, seconds: how long a held ride waits for its platform to come back (store/useWalk.ts). */
+export function longestCycle(m: Pick<WallMotion, 'motions'>): number {
+  let s = 0
+  for (const x of m.motions) s = Math.max(s, x.b / Math.abs(x.c))
+  return s
 }
 
 /**

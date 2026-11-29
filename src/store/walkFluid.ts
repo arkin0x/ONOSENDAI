@@ -39,7 +39,7 @@ import { aheadOfState, eventsAhead } from './walkAhead'
 import { walkLimitsOn, walkSpeedFactor } from './walkLimits'
 import { useLayers } from './useLayers'
 import { walkInputOpen } from './walkInput'
-import { FOOT_SLOPE, REST_FLOOR, clearShare, faceDistance, footGround, groundUnder, restDrop, steepGround, wallItemsAt, wallMotionGen, type WallItem } from './walkWalls'
+import { FOOT_SLOPE, REST_FLOOR, clearShare, faceDistance, footGround, groundUnder, restDrop, steepGround, wallItemsAt, motionKeyAt, type WallItem } from './walkWalls'
 import { STEP_DOWN_MAX, STEP_UP_MAX } from './walkStep'
 import { WALK_GRAVITY } from './walkGravity'
 
@@ -571,8 +571,8 @@ let stepKept = { key: '', at: -Infinity, drop: REST_FLOOR }
 function stepWalkDrop(at: Position, plane: number, scaleExp: number, g: AxisDirection, now: number): number {
   // Zoomed out past a gibson: the cell's floor, as everywhere (scene/useRestDrop.ts).
   if (scaleExp !== 0) return REST_FLOOR * 2 ** scaleExp
-  // A moving shard's walls moving (walkWalls wallMotionGen) asks again.
-  const k = `${plane}|${at.x},${at.y},${at.z}|${g.axis}${g.dir}|${wallMotionGen()}`
+  // A moving shard's walls moving (walkWalls motionKeyAt) asks again.
+  const k = `${plane}|${at.x},${at.y},${at.z}|${g.axis}${g.dir}|${motionKeyAt(at, plane)}`
   if (k === stepKept.key && now - stepKept.at <= FOOT_ITEMS_MS) return stepKept.drop
   const r = restDrop(at, plane, g)
   stepKept = { key: k, at: now, drop: r.drop }
@@ -612,7 +612,7 @@ export function stepFloor(lead: readonly [number, number, number], now: number =
   const g = useWalk.getState().gravity ? walkDown() : WORLD_DOWN
   const up = upOf(g)
   const ui = AXIS_INDEX[up.axis]
-  const k = `${cs.plane}|${cs.cursor.x},${cs.cursor.y},${cs.cursor.z}|${wallMotionGen()}`
+  const k = `${cs.plane}|${cs.cursor.x},${cs.cursor.y},${cs.cursor.z}|${motionKeyAt(cs.cursor, cs.plane)}`
   if (k !== stepKeep.key || now - stepKeep.at > FOOT_ITEMS_MS) {
     stepKeep.items = wallItemsAt(cs.plane, cs.cursor)
     stepKeep.key = k
@@ -752,8 +752,8 @@ const AXIS_INDEX: Record<AxisName, 0 | 1 | 2> = { x: 0, y: 1, z: 2 }
 
 /** The walls near the walker at `at`, listed again every FOOT_ITEMS_MS or on a new gibson. */
 function itemsNear(plane: number, at: Position, now: number): WallItem[] {
-  // A moving shard's walls moving (walkWalls wallMotionGen) asks every kept answer again.
-  const k = `${plane}|${at.x},${at.y},${at.z}|${wallMotionGen()}`
+  // A moving shard's walls moving (walkWalls motionKeyAt) asks every kept answer again.
+  const k = `${plane}|${at.x},${at.y},${at.z}|${motionKeyAt(at, plane)}`
   if (k !== foot.itemsKey || now - foot.itemsAt > FOOT_ITEMS_MS) {
     foot.items = wallItemsAt(plane, at)
     foot.itemsKey = k

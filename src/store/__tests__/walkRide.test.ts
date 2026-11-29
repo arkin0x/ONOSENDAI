@@ -451,6 +451,112 @@ describe('step WALK', () => {
     }
     expect(q.length).toBeGreaterThan(0)
     expect(q.length).toBeLessThanOrEqual(4 * 2 * 2)
+    // Stepping off at the next top stop: the final hop is split by the budget too.
+    until(T0 + 67.6)
+    useWalk.getState().press('right')
+    useWalk.getState().press('right')
+    expect(rideState()).toBeNull()
+    const all = [start, ...useWalk.getState().queue]
+    expect(all[all.length - 1]).toEqual({ ...start, x: start.x + 2n, y: start.y + 16n })
+    for (let n = 1; n < all.length; n++) {
+      const step = (['x', 'y', 'z'] as const).reduce((m, a) => { const d = all[n][a] - all[n - 1][a]; return d < 0n ? (m > -d ? m : -d) : (m > d ? m : d) }, 0n)
+      expect(segmentAffordable(all[n - 1], all[n], plane) || step === 1n).toBe(true)
+    }
+  })
+})
+
+describe('the ride holds on', () => {
+  it('a fresh copy of the car from a refresh of the world\'s shards keeps carrying you', () => {
+    const items = shaft(start)
+    walk()
+    frame()
+    until(T0 + 4.5)
+    const mid = rel(start)[1]
+    expect(mid).toBeGreaterThan(0)
+    // The world's list refreshed: the same keys, new objects (a relay re-read, a re-parse).
+    const fresh = items.map((w) => ({ ...w, shard: JSON.parse(JSON.stringify(w.shard)) as ShardModel }))
+    useShards.setState({ worldItems: () => fresh })
+    until(T0 + 7.6)
+    expect(rideState()).not.toBeNull()
+    expect(rideState()!.item.shard).toBe(fresh[0].shard)
+    expect(rel(start)).toEqual([0, 16, 0])
+    expect(posted).toHaveLength(0)
+  })
+
+  it('a plane switch while riding waits until you are off: the ride goes on in its plane', () => {
+    shaft(start)
+    walk()
+    frame()
+    until(T0 + 4.5)
+    const p = useCyberspace.getState().anchorPlane
+    useCyberspace.getState().togglePlane()
+    expect(useCyberspace.getState().anchorPlane).toBe(p)
+    expect(useCyberspace.getState().plane).toBe(p)
+    until(T0 + 7.6)
+    expect(rideState()).not.toBeNull()
+    expect(rel(start)).toEqual([0, 16, 0])
+    expect(posted).toHaveLength(0)
+  })
+
+  it('reload mid-ride: your chain has you on the boarding spot, nothing stray is published, and the car takes you again when it comes back', () => {
+    shaft(start)
+    walk()
+    frame()
+    until(T0 + 6)
+    // The app closes: the ride is gone with the page.
+    useWalk.getState().exit()
+    clearWalls()
+    resetFluid()
+    expect(useCyberspace.getState().position).toEqual(start)
+    // Reopened with the car up: you are on the boarding spot, held there until you move.
+    worldT = T0 + 9
+    useWalk.getState().setGravity(true)
+    useWalk.getState().enter({ noFall: true })
+    useCyberspace.setState({ screenAxes: AXES })
+    frame()
+    expect(useCyberspace.getState().cursor).toEqual(start)
+    expect(rideState()).toBeNull()
+    // The car comes back down to you and takes you; nothing is published for any of it.
+    until(T0 + 15.2)
+    expect(rideState()).not.toBeNull()
+    expect(rel(start)).toEqual([0, 0, 0])
+    expect(posted).toHaveLength(0)
+  })
+
+  it('a ceiling over the shaft: the car goes on through it and you wait under it, then it carries you back down; no fall, nothing published', () => {
+    // A slab over the car's column, its underside 8 over the walker's floor.
+    world(start, [elevator(), [0, -1, 0]], [boxes('Landings', 'all', [UPPER, LOWER, PIT, [[-1.5, 9, -1.5], [1.5, 10, 1.5]]]), [0, -1, 0]])
+    walk()
+    frame()
+    until(T0 + 7.6)
+    // Held one short of the ceiling, still riding, not falling.
+    expect(rel(start)).toEqual([0, 7, 0])
+    expect(rideState()).not.toBeNull()
+    expect(useWalk.getState().falling).toBe(false)
+    until(T0 + 10)
+    expect(rel(start)).toEqual([0, 7, 0])
+    expect(useWalk.getState().falling).toBe(false)
+    // The car comes back down to you and carries you to the bottom stop.
+    until(T0 + 15.2)
+    expect(rel(start)).toEqual([0, 0, 0])
+    expect(rideState()).not.toBeNull()
+    expect(posted).toHaveLength(0)
+    expect(useWalk.getState().queue).toEqual([])
+  })
+
+  it('outside WALK no moving walls are moved, frame after frame', () => {
+    shaft(start)
+    walk()
+    frame()
+    const car = wallItemsAt(useCyberspace.getState().plane, start).find((w) => w.shard.name === 'Elevator')!
+    useWalk.getState().exit()
+    until(T0 + 5.25)
+    expect(wallShift(car)).toEqual({ x: 0n, y: 0n, z: 0n })
+    // Back in WALK, the first frame puts them where the car is drawn.
+    useWalk.getState().setGravity(true)
+    useWalk.getState().enter({ noFall: true })
+    frame()
+    expect(wallShift(car).y).toBe(8n)
   })
 })
 

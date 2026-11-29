@@ -64,7 +64,7 @@ import { WALK_CUT_MARGIN, regionBox, type Box } from '../lib/clip'
 import { placedPose } from '../lib/pose'
 import type { AxisDirection, AxisName, Position, ViewAxes } from '../lib/space'
 import { WORLD_DOWN, upOf } from '../lib/walkDown'
-import { motionShift, walkMotionOf, wallClock, type WallMotion } from '../lib/walkMotion'
+import { motionShift, shiftHolds, walkMotionOf, wallClock, type WallMotion } from '../lib/walkMotion'
 import { constrainOf, enclosed, firstHit, segmentHit, triangleClosest, triangleDistance, triangleNormal, trianglesNear, wallMesh, type WallMesh } from '../lib/walkConstrain'
 import type { Bounce } from '../lib/walkBounce'
 import { useShards, type WorldItem } from './useShards'
@@ -167,6 +167,8 @@ interface Entry {
    * DECK-0003 §1.14). For a still shard, its coordinate and `clip`.
    */
   place: { at: Position; clip: Box }
+  /** A stamp from motionGen, new whenever its walls move or are built (setWallTime): with its region, what motionKeyAt reads. 0 for a still shard. */
+  gen: number
 }
 
 /** No shift: a still shard's. */
@@ -210,18 +212,45 @@ export function setWallTime(t: number, reduced?: boolean): boolean {
   let changed = false
   for (const e of moving) {
     if (entries.get(e.item.key) !== e && restEntries.get(e.item.key)?.e !== e) { moving.delete(e); continue }
-    const next = motionShift(e.motion as WallMotion, t, reduced)
-    if (next.x === e.shift.x && next.y === e.shift.y && next.z === e.shift.z) continue
-    shiftTo(e, next)
+    // Asked without making anything: only a platform that moved a gibson allocates.
+    if (shiftHolds(e.motion as WallMotion, t, e.shift, reduced)) continue
+    shiftTo(e, motionShift(e.motion as WallMotion, t, reduced))
+    e.gen = ++motionGen
     changed = true
   }
-  if (changed) motionGen++
   return changed
 }
 
-/** Rises whenever a moving shard's walls move: a ground answer kept from before is asked again (store/walkFluid.ts). */
+/** Rises whenever any moving shard's walls move: a fall among them asks again where it comes to rest (store/useWalk.ts). */
 export function wallMotionGen(): number {
   return motionGen
+}
+
+/**
+ * The moves of the moving shards whose region holds `at` (DECK-0003 §1.12:
+ * a shard is drawn, and holds a walker, only inside its region), as one
+ * number that rises whenever any of them moves: a ground answer kept for a
+ * walker there (store/walkFluid.ts) is asked again only when a platform it
+ * could meet moved, not when one in another region did. 0 with none.
+ */
+export function motionKeyAt(at: Position, plane: number): number {
+  let k = 0
+  for (const e of moving) {
+    if (e.item.plane !== plane || !regionHolds(e.item, at)) continue
+    k += e.gen
+  }
+  return k
+}
+
+/** Whether `w`'s region (its cube at its height, plus the gibson either side the cut reaches) holds `at`; an uncut look holds everywhere. */
+function regionHolds(w: WallItem, at: Position): boolean {
+  if (w.uncut) return true
+  const h = BigInt(w.height)
+  for (const a of ['x', 'y', 'z'] as const) {
+    const base = (w.at[a] >> h) << h
+    if (at[a] < base - 1n || at[a] > base + (1n << h)) return false
+  }
+  return true
 }
 
 /**
@@ -243,10 +272,10 @@ export function movesWalkers(w: WallItem): boolean {
   return walkMotionOf(w.shard) !== null
 }
 
-/** Where `w`'s walls stand now, in whole gibsons from its rest pose (zero for a still shard), from its built walls; null before they are built. */
-export function wallShift(w: WallItem): Position | null {
-  const e = entries.get(w.key)
-  return e && e.shard === w.shard && e.where === whereOf(w) ? e.shift : null
+/** Where `w`'s walls stand now, in whole gibsons from its rest pose (zero for a still shard), building them if they are not built for this copy of it. */
+export function wallShift(w: WallItem): Position {
+  // Built now if the list brought a fresh copy of it (a refresh of the world's shards): the ride goes on by its key.
+  return entryFor(w).shift
 }
 
 const entries = new Map<string, Entry>()
@@ -497,9 +526,10 @@ function build(w: WallItem, placed: readonly Placed[], starved = false, first = 
   const clip = w.uncut ? NO_CUT : regionBox(w.at, w.height, w.shard.unit, WALL_AXES, WALK_CUT_MARGIN)
   const motions = walkMotionOf(w.shard)
   const motion: WallMotion | null = motions ? { motions, unit: w.shard.unit, pose: w.shard.up && w.plane === 0 ? pose : null } : null
-  const e: Entry = { item: w, starved, first, walk: walkNo, shard: w.shard, missingAt, where: whereOf(w), mesh, clip, reach: reachOf(mesh, w.shard.unit), motion, shift: NO_SHIFT, place: { at: w.at, clip } }
+  const e: Entry = { item: w, starved, first, walk: walkNo, shard: w.shard, missingAt, where: whereOf(w), mesh, clip, reach: reachOf(mesh, w.shard.unit), motion, shift: NO_SHIFT, place: { at: w.at, clip }, gen: 0 }
   if (motion) {
     shiftTo(e, motionShift(motion, wallClock.t))
+    e.gen = ++motionGen
     moving.add(e)
   }
   return e

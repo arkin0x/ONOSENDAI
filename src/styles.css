@@ -6100,20 +6100,36 @@ select.avatars__input option:checked {
   height: var(--compass-size);
 }
 
-/* D-SPACE | I-SPACE directly under the compass (hud/PlaneChip.tsx): the compass's
- * width and inset, 6px below it, the lit cell the plane on show. The house chamfer
+/* The compass and D-SPACE | I-SPACE chip (hud/PlaneChip.tsx) share one fixed dock: the
+ * compass keeps its own size and the chip flows directly under it, as wide as the
+ * compass, so it follows the compass when that grows. The dock takes the compass's
+ * place and shifts; the lit cell is the plane on show. The house chamfer
  * (top-left and bottom-right cut); white text with a dark shadow for the scene. */
-.planechip {
+.compassdock {
   position: fixed;
-  top: calc(12px + var(--compass-size) + 6px);
+  top: 12px;
   right: var(--compass-right);
-  width: var(--compass-size);
-  height: 26px;
   z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+.compassdock .compass-3d:not(.compass-3d--bench) {
+  position: relative;
+  top: auto;
+  right: auto;
+  translate: none;
+  flex: none;
+}
+.planechip {
+  flex: none;
+  height: 26px;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 1px;
   padding: 1px;
+  pointer-events: auto;
   background: rgba(0, 229, 255, 0.45);
   clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
 }
@@ -6153,7 +6169,7 @@ select.avatars__input option:checked {
 
 .viewmenu {
   position: fixed;
-  top: 136px;
+  top: calc(var(--compass-size) + 52px);
   right: 12px;
   z-index: 101;
   display: flex;
@@ -6630,7 +6646,7 @@ select.avatars__input option:checked {
   }
 
   .viewmenu {
-    top: 172px;
+    top: calc(var(--compass-size) + 52px);
     right: var(--compass-right);
   }
 
@@ -6648,7 +6664,7 @@ select.avatars__input option:checked {
 /* Below this the panels are full-width and the corners are free again. */
 @media (max-width: 1100px) {
   .viewmenu {
-    top: 136px;
+    top: calc(var(--compass-size) + 52px);
     bottom: auto;
   }
 }
@@ -12851,8 +12867,7 @@ a.feed__act { text-decoration: none; }
    center, above the instrument stack (102) and below modals (300); the
    stack moves down by the panel's height while the tour runs. */
 :root[style*="--demo-coach-h"] .instruments { top: calc(20px + var(--demo-coach-h)); }
-:root[style*="--demo-coach-c"] .compass-3d { top: calc(20px + var(--demo-coach-c)); }
-:root[style*="--demo-coach-c"] .planechip { top: calc(26px + var(--compass-size) + var(--demo-coach-c)); }
+:root[style*="--demo-coach-c"] .compassdock { top: calc(20px + var(--demo-coach-c)); }
 :root[style*="--demo-coach-c"] .viewmenu { top: calc(52px + var(--compass-size) + var(--demo-coach-c)); }
 .demo {
   position: fixed;
@@ -14115,8 +14130,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .touchops,
 .walkside,
 .orbsquare.walklook,
-.compass-3d:not(.compass-3d--bench),
-.planechip,
+.compassdock,
 .viewmenu,
 .touchhint,
 .spectate {
@@ -14136,8 +14150,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   .deploybar,
   .touchops,
   .orbsquare.walklook,
-  .compass-3d:not(.compass-3d--bench),
-  .planechip,
+  .compassdock,
   .viewmenu,
   .touchhint,
   .spectate,

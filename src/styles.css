@@ -840,7 +840,11 @@ body {
   --instruments-left: 8px;
   --compass-right: 12px;
   --compass-size: 84px;
-  --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px);
+  /* D-SPACE | I-SPACE chip under the compass, and where the view menu starts below it (hud/PlaneChip.tsx). */
+  --planechip-h: 36px;
+  --planechip-w: 120px;
+  --viewmenu-top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) + 6px);
+  --compass-reserve: calc(var(--compass-right) + max(var(--compass-size), var(--planechip-w)) + 8px);
   /* The stack's left edge on the page: its inset, or the safe area where that is wider. */
   --instruments-x: max(var(--instruments-left), env(safe-area-inset-left, 0px));
 }
@@ -6113,6 +6117,7 @@ select.avatars__input option:checked {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  align-items: flex-end;
   pointer-events: none;
 }
 .compassdock .compass-3d:not(.compass-3d--bench) {
@@ -6124,30 +6129,33 @@ select.avatars__input option:checked {
 }
 .planechip {
   flex: none;
-  height: 26px;
+  align-self: flex-end;
+  width: max(100%, var(--planechip-w));
+  height: var(--planechip-h);
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 1px;
   padding: 1px;
   pointer-events: auto;
   background: rgba(0, 229, 255, 0.45);
-  clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
 }
 .planechip__cell {
   min-width: 0;
-  padding: 0;
+  padding: 0 9px;
   border: 0;
   background: rgba(6, 14, 22, 0.82);
   color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
   font: inherit;
-  font-size: 8.5px;
+  font-size: 11px;
   font-weight: bold;
   letter-spacing: 0.02em;
   white-space: nowrap;
   cursor: pointer;
   touch-action: none;
 }
+.planechip__cell:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
 .planechip__cell.is-on {
   background: var(--accent, #00e5ff);
   color: #04141c;
@@ -6169,7 +6177,7 @@ select.avatars__input option:checked {
 
 .viewmenu {
   position: fixed;
-  top: calc(var(--compass-size) + 52px);
+  top: var(--viewmenu-top);
   right: 12px;
   z-index: 101;
   display: flex;
@@ -6180,7 +6188,17 @@ select.avatars__input option:checked {
   background: rgba(6, 14, 22, 0.9);
   border: 1px solid var(--border, #1d3547);
   backdrop-filter: blur(10px);
-  touch-action: none;
+  touch-action: pan-y;
+  /* Never longer than the screen under the chip: it scrolls inside instead (a phone on its side). */
+  max-height: calc(100dvh - var(--viewmenu-top) - 8px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* A short screen: tighter keys and rows so the whole menu fits where it can. */
+@media (max-height: 500px) {
+  .viewmenu { gap: 4px; padding: 6px; }
+  .viewmenu__pad { grid-template-columns: repeat(3, 28px); grid-template-rows: repeat(3, 28px); gap: 2px; }
+  .viewmenu__op { height: 28px; }
 }
 
 .viewmenu__pad {
@@ -6646,7 +6664,7 @@ select.avatars__input option:checked {
   }
 
   .viewmenu {
-    top: calc(var(--compass-size) + 52px);
+    top: var(--viewmenu-top);
     right: var(--compass-right);
   }
 
@@ -6664,7 +6682,7 @@ select.avatars__input option:checked {
 /* Below this the panels are full-width and the corners are free again. */
 @media (max-width: 1100px) {
   .viewmenu {
-    top: calc(var(--compass-size) + 52px);
+    top: var(--viewmenu-top);
     bottom: auto;
   }
 }
@@ -12868,7 +12886,7 @@ a.feed__act { text-decoration: none; }
    stack moves down by the panel's height while the tour runs. */
 :root[style*="--demo-coach-h"] .instruments { top: calc(20px + var(--demo-coach-h)); }
 :root[style*="--demo-coach-c"] .compassdock { top: calc(20px + var(--demo-coach-c)); }
-:root[style*="--demo-coach-c"] .viewmenu { top: calc(52px + var(--compass-size) + var(--demo-coach-c)); }
+:root[style*="--demo-coach-c"] .viewmenu { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
 .demo {
   position: fixed;
   top: calc(8px + env(safe-area-inset-top, 0px));

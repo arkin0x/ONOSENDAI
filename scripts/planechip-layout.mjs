@@ -60,6 +60,7 @@ for (const size of SIZES) {
     if (gap < 2 || gap > 12) fail(`${label}: gap under compass ${gap}px`)
     if (Math.abs(r.chip.r - r.compass.r) > 1) fail(`${label}: right edge ${r.chip.r} vs compass ${r.compass.r}`)
     if (r.chip.r > size.w || r.chip.b > size.h) fail(`${label}: off screen`)
+    if (r.view && r.view.b > size.h) fail(`${label}: view menu bottom ${r.view.b} is off screen (${size.h})`)
     if (r.view && r.view.t - r.chip.b < 2) fail(`${label}: view menu ${r.view.t - r.chip.b}px under chip`)
     const fit = await page.evaluate(() => [...document.querySelectorAll('.planechip__cell')].every((c) => c.scrollWidth <= c.clientWidth))
     if (!fit) fail(`${label}: words do not fit their cells`)

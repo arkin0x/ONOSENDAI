@@ -17553,3 +17553,5 @@ div.bpt-tile__hit { cursor: default; }
 @media (hover: none), (pointer: coarse) {
   .terrainview .terrain-key--desktop { display: none; }
 }
+/* COLLAPSE ALL / EXPAND ALL: icon only, the height of FOLDER and SELECT beside it. */
+.sfold__foldall { width: 30px; padding: 0; }

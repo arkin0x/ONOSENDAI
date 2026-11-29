@@ -21,6 +21,16 @@
  * (so a 16-gibson piece steps by 16) and STAMP IT, a half-width pair as the
  * CREATE panel's buttons are.
  *
+ * Two heights (owner, 2026-11-29: "this panel needs to be most of the
+ * screen until something is selected or until it gains focus. i barely can
+ * see the list of shards to select"): with nothing chosen it opens FULL, up
+ * to the top bar, and the list has the room; a pick, or a tap or drag on the
+ * object, lowers it to rest, where the pick is one line (tap it for the list
+ * again) over the bar, SNAP and STAMP IT, and the object shows above. COPY or
+ * LINK is one line at the top at both heights. As a column (desktop, a phone
+ * held sideways) there is room for all of it, so the column shows the list
+ * and the bar together, as before.
+ *
  * The look: the rows are the Shard Feed's, an 80px chamfered picture beside
  * two lines; the two ways are a pair of chamfered tiles with a lit edge on
  * the one in use, after the mode switches of the sci-fi asset browsers and
@@ -31,7 +41,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Copy, Crosshair, Grid2x2Check, Link } from 'lucide-react'
+import { ChevronUp, Copy, Crosshair, Grid2x2Check, Link, Shapes } from 'lucide-react'
 import { fromPayload, toPayload, type Ref, type ShardModel } from 'sno-core/shards'
 import { Sheet } from './shell/Sheet'
 import { FullnessBar } from './FullnessBar'
@@ -61,7 +71,10 @@ const OBJECT_KIND = 33331
 const WAIT_MS = 5000
 const bytes = (s: ShardModel): number => new TextEncoder().encode(JSON.stringify(toPayload(withAuthoredConstrain(s)))).length
 
-/** The two ways, as their tiles say them. */
+/** The chosen shard's picture in the one-line pick at rest. */
+const CHIP_PX = 40
+
+/** The two ways, as their switch says them; the line is the switch's tooltip. */
 const FORMS: Array<{ form: StampForm; label: string; line: string; icon: typeof Copy }> = [
   { form: 'copy', label: 'COPY', line: 'Its points and faces, yours to edit', icon: Copy },
   { form: 'link', label: 'LINK', line: 'One object that follows the shard', icon: Link },
@@ -73,6 +86,17 @@ export function snapLabel(size: [number, number, number] | null, plane: 0 | 1 | 
   const axes = [0, 1, 2].filter((k) => k !== plane)
   const n = (t: number): string => { const g = t / 120; return Number.isInteger(g) ? String(g) : g.toFixed(1) }
   return axes.map((k) => (size[k] > 0 ? n(size[k]) : '1')).join(' × ')
+}
+
+/** What moves the sheet between FULL and rest: a pick, a tap or drag on the object, the pick's line tapped. */
+export type StampSheetMove = 'chose' | 'scene' | 'chip'
+
+/** FULL while nothing is chosen, when it opens. */
+export const stampSheetOpensFull = (chosen: boolean): boolean => !chosen
+
+/** Whether the sheet is FULL after a move: a pick or the object lowers it to rest; the pick's line raises it. */
+export function stampSheetFull(_full: boolean, move: StampSheetMove): boolean {
+  return move === 'chip'
 }
 
 export function StampLibrary({ onClose }: { onClose: () => void }): JSX.Element {
@@ -87,13 +111,23 @@ export function StampLibrary({ onClose }: { onClose: () => void }): JSX.Element 
   const level = useWorkshop((s) => s.level)
   const ledger = usePublished((s) => s.ledger)
   const [query, setQuery] = useState('')
-  const [reading, setReading] = useState<string | null>(null)
+  const [reading, setReading] = useState<ShardModel | null>(null)
+  const [full, setFull] = useState(() => stampSheetOpensFull(chosen !== null))
+  const move = (m: StampSheetMove): void => setFull((f) => stampSheetFull(f, m))
   const [problem, setProblem] = useState<string | null>(null)
   const [elsewhere, setElsewhere] = useState<ReturnType<typeof objectsOf> | null>(null)
   const [address, setAddress] = useState('')
   const [addressNote, setAddressNote] = useState<string | null>(null)
   const w = useWorkshop.getState
   useEscape('modal', true, onClose)
+
+  // A tap or drag on the object, while the list is up, is the object's turn: down to rest, so it shows.
+  useEffect(() => {
+    if (!full || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return
+    const onDown = (e: PointerEvent): void => { if ((e.target as Element | null)?.closest?.('.workshop__bench')) move('scene') }
+    document.addEventListener('pointerdown', onDown, true)
+    return () => document.removeEventListener('pointerdown', onDown, true)
+  }, [full])
 
   // Newest first, as every list of your shards (hud/ShardFolders).
   const library = useNewestFirst(shards, modelRef, modelEditedAt)
@@ -115,7 +149,8 @@ export function StampLibrary({ onClose }: { onClose: () => void }): JSX.Element 
   const asked = useRef(0)
   const choose = async (shard: ShardModel, ref: Ref, author: string | null, own: boolean): Promise<void> => {
     const ticket = ++asked.current
-    setReading(shard.id)
+    move('chose')
+    setReading(shard)
     setProblem(null)
     try {
       const prepared = await prepareStamp(shard, ref, author, own)
@@ -163,22 +198,35 @@ export function StampLibrary({ onClose }: { onClose: () => void }): JSX.Element 
   const size = chosen?.size && current ? stampSize(chosen.size, facing, current.unit) : null
   const isSelf = (s: ShardModel): boolean => s.id === current?.id
   const blocked = !chosen || !!projection?.why || reading !== null
-  const footWords = reading ? 'Reading what it places…' : !chosen ? 'Choose a shard to see what it adds.' : projection?.why ?? undefined
+  // The pick's line at rest: the shard being read, then the one chosen.
+  const shown = reading ?? chosen?.shard ?? null
+  const shownOwn = reading ? localIds.has(reading.id) : chosen?.local === true
+  // Nothing chosen, the bar keeps its own words: the pick's line above it already says CHOOSE A SHARD.
+  const footWords = reading ? 'Reading what it places…' : chosen ? projection?.why ?? undefined : undefined
 
   return (
-    <Sheet name="Choose what STAMP places" title="STAMP" sub={chosen ? chosen.name : undefined} onClose={onClose} tall className="stamplib-sheet">
-      <div className="stamplib">
+    <Sheet name="Choose what STAMP places" title="STAMP" sub={chosen ? chosen.name : undefined} onClose={onClose} tall full={full} onFull={setFull} className="stamplib-sheet">
+      <div className={`stamplib${full ? ' stamplib--full' : ' stamplib--rest'}`}>
         <div className="stamplib__forms" role="radiogroup" aria-label="How it is stamped">
           {FORMS.map((f) => {
             const on = form === f.form
             return (
-              <button key={f.form} role="radio" aria-checked={on} className={`stamplib__form${on ? ' is-on' : ''}`} onClick={() => w().setStampForm(f.form)}>
-                <span className="stamplib__form-head"><f.icon size={16} strokeWidth={2.25} aria-hidden /><b>{f.label}</b></span>
-                <span className="stamplib__form-line">{f.line}</span>
+              <button key={f.form} role="radio" aria-checked={on} className={`stamplib__form${on ? ' is-on' : ''}`} onClick={() => w().setStampForm(f.form)} title={f.line}>
+                <f.icon size={15} strokeWidth={2.25} aria-hidden /><b>{f.label}</b>
               </button>
             )
           })}
         </div>
+
+        {/* At rest: the pick in one line; a tap raises the list again. */}
+        <button className="stamplib__chip" onClick={() => move('chip')} title="Choose another shard" aria-label={shown ? `${shown.name}: choose another shard` : 'Choose a shard'}>
+          <Chamfer size={CHIP_PX} className="stamplib__chip-thumb">
+            {shown ? <ShardThumb shard={shown} size={CHIP_PX} own={shownOwn} /> : <Shapes size={18} strokeWidth={2} aria-hidden />}
+          </Chamfer>
+          <span className="stamplib__chip-name">{shown ? shown.name : 'CHOOSE A SHARD'}</span>
+          <span className="stamplib__chip-state">{reading ? 'READING' : ''}</span>
+          <ChevronUp size={16} strokeWidth={2.25} aria-hidden />
+        </button>
 
         {/* The one part that scrolls: the two ways above it and the bar below it never move. */}
         <div className="stamplib__scroll" ref={listScroll}>
@@ -199,7 +247,7 @@ export function StampLibrary({ onClose }: { onClose: () => void }): JSX.Element 
                   <span className="stamplib__name">{f.mark(s.name)}</span>
                   <span className="stamplib__meta">
                     <span>{s.vertices.length} points · {s.faces.length} faces{s.parts?.length ? ` · ${s.parts.length} placed` : ''}</span>
-                    <span className="stamplib__state">{reading === s.id ? 'READING' : state}</span>
+                    <span className="stamplib__state">{reading?.id === s.id ? 'READING' : state}</span>
                   </span>
                 </button>
                 {f.tool}
@@ -251,7 +299,7 @@ export function StampLibrary({ onClose }: { onClose: () => void }): JSX.Element 
               <span>SNAP: {snapOn ? snapLabel(size, plane) : 'GRID'}</span>
               <kbd className="ws__key" aria-hidden>G</kbd>
             </button>
-            <button className="stamplib__act stamplib__act--go" disabled={blocked} onClick={onClose} title={blocked ? footWords ?? '' : 'Tap the grid to stamp it where the ghost shows'}>
+            <button className="stamplib__act stamplib__act--go" disabled={blocked} onClick={onClose} title={!blocked ? 'Tap the grid to stamp it where the ghost shows' : !chosen && !reading ? 'Choose a shard first' : footWords ?? ''}>
               <Crosshair size={15} strokeWidth={2.25} aria-hidden />
               <span>STAMP IT</span>
             </button>

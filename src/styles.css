@@ -4558,6 +4558,25 @@ select.avatars__input option:checked {
   height: max(200px, calc(100dvh - var(--ws-bottom) - var(--ws-rail-end) - 8px));
   max-height: none;
 }
+/* A sheet of two heights (shell/Sheet `onFull`; the STAMP picker, owner
+   2026-11-29): at rest its own height (--ws-sheet-rest, in pixels, which the
+   bench frames the object above), and FULL up to the top bar, over the rail
+   and the view ball, so a list gets most of the screen. The one height
+   change eases, and not at all for reduced motion. */
+.ws__sheet.ws__sheet--snap {
+  height: calc(var(--ws-sheet-rest, 320) * 1px);
+  max-height: none;
+  transition: height 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ws__sheet.ws__sheet--snap.ws__sheet--full {
+  height: calc(100vh - var(--ws-bottom) - var(--ws-bottom-gap) - var(--ws-top-end) - 8px);
+  height: calc(100dvh - var(--ws-bottom) - var(--ws-bottom-gap) - var(--ws-top-end) - 8px);
+}
+@media (prefers-reduced-motion: reduce) { .ws__sheet.ws__sheet--snap { transition: none; } }
+/* FULL paints over the rail (5) and the view ball (6); the notices stay over it. */
+.workshop:has(.ws__sheet--full) .ws__bottom { z-index: 6; }
+.workshop:has(.ws__sheet--full) .ws__toast,
+.workshop:has(.ws__sheet--full) .ws__storage { z-index: 7; }
 /* A short screen (an iPhone SE with Safari's bars): the rail folds to two
    columns, UNDO beside REDO and the level's keys beside each other, so the
    sheets keep their room. */
@@ -4755,6 +4774,13 @@ select.avatars__input option:checked {
     border-radius: 14px;
   }
   .ws__sheet-grab { display: none; }
+  /* A column is one height: two heights are the phone's (shell/Sheet `onFull`), and STAMP's list and bar share the column. */
+  .ws__sheet.ws__sheet--snap,
+  .ws__sheet.ws__sheet--snap.ws__sheet--full { height: auto; transition: none; }
+  .workshop:has(.ws__sheet--full) .ws__bottom { z-index: 4; }
+  .stamplib .stamplib__chip { display: none; }
+  .stamplib.stamplib--full .stamplib__foot { display: flex; }
+  .stamplib.stamplib--rest .stamplib__scroll { flex: 1; margin-top: 0; padding-bottom: 4px; visibility: visible; }
   /* The palette in the column: eight to a row, as upright, not the wide window's sixteen. */
   .palettes.ws__sheet .palettes__grid { grid-template-columns: repeat(8, 1fr); }
 }
@@ -4821,6 +4847,13 @@ select.avatars__input option:checked {
     border-radius: 14px;
   }
   .ws__sheet-grab { display: none; }
+  /* A column is one height: two heights are the phone's (shell/Sheet `onFull`), and STAMP's list and bar share the column. */
+  .ws__sheet.ws__sheet--snap,
+  .ws__sheet.ws__sheet--snap.ws__sheet--full { height: auto; transition: none; }
+  .workshop:has(.ws__sheet--full) .ws__bottom { z-index: 4; }
+  .stamplib .stamplib__chip { display: none; }
+  .stamplib.stamplib--full .stamplib__foot { display: flex; }
+  .stamplib.stamplib--rest .stamplib__scroll { flex: 1; margin-top: 0; padding-bottom: 4px; visibility: visible; }
   .palettes.ws__sheet .palettes__grid { grid-template-columns: repeat(8, 1fr); }
 }
 
@@ -10200,6 +10233,7 @@ select.avatars__input option:checked {
  * fullness bar with what one stamp would add, then SNAP and STAMP IT. Words
  * are white with a dark shadow; the lit edge marks what is chosen. */
 /* The sheet's body does not scroll here: the list between the two ways and the bar does. */
+.stamplib-sheet { --ws-sheet-rest: 320; }
 .stamplib-sheet .ws__sheet-body { overflow: hidden; padding-bottom: 0; }
 .stamplib {
   --sl-cut: 10px;
@@ -10229,18 +10263,20 @@ select.avatars__input option:checked {
   flex: none;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  gap: 6px;
 }
+/* COPY or LINK: one line, a lit chamfered half for the one in use. */
 .stamplib__form {
   position: relative;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  min-height: 56px;
-  padding: 9px 12px 9px 14px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
   font-family: inherit;
-  text-align: left;
+  font-size: 12px;
+  letter-spacing: 0.16em;
   color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
   background: rgba(0, 229, 255, 0.07);
@@ -10268,10 +10304,41 @@ select.avatars__input option:checked {
 }
 .stamplib__form.is-on::before,
 .stamplib__form.is-on::after { background: var(--accent); }
-.stamplib__form-head { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; letter-spacing: 0.16em; }
-.stamplib__form-head b { font-weight: 700; }
-.stamplib__form.is-on .stamplib__form-head svg { color: var(--accent); filter: drop-shadow(0 0 4px rgba(0, 229, 255, 0.7)); }
-.stamplib__form-line { font-size: 10px; line-height: 1.25; letter-spacing: 0.02em; color: #fff; opacity: 0.85; }
+.stamplib__form b { font-weight: 700; }
+.stamplib__form svg { flex: none; }
+.stamplib__form.is-on svg { color: var(--accent); filter: drop-shadow(0 0 4px rgba(0, 229, 255, 0.7)); }
+
+/* At rest, the pick in one line: its picture, its name, and the way back up to the list. */
+.stamplib__chip {
+  flex: none;
+  display: grid;
+  grid-template-columns: var(--chamfer-size, 40px) minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 10px;
+  min-height: 54px;
+  padding: 6px 12px 6px 6px;
+  font-family: inherit;
+  text-align: left;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  background: linear-gradient(90deg, rgba(0, 229, 255, 0.14), rgba(0, 229, 255, 0.04));
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 229, 255, 0.4), inset 3px 0 0 var(--accent);
+  cursor: pointer;
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+}
+.stamplib__chip:hover { background: linear-gradient(90deg, rgba(0, 229, 255, 0.22), rgba(0, 229, 255, 0.08)); }
+.stamplib__chip .chamfer { --chamfer-cut: 8px; }
+.stamplib__chip .chamfer svg { color: var(--accent); }
+.stamplib__chip-name { font-size: 12px; letter-spacing: 0.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stamplib__chip-state { font-size: 9.5px; letter-spacing: 0.1em; color: var(--accent); }
+.stamplib__chip > svg { color: var(--accent); }
+
+/* FULL is the picker: the list takes the room, the pick's line and the bar wait for a pick.
+   At rest the list folds away (its place in it kept) and the pick's line and the bar show. */
+.stamplib--full .stamplib__chip,
+.stamplib--full .stamplib__foot { display: none; }
+.stamplib--rest .stamplib__scroll { flex: 0 0 0; margin-top: -10px; padding-bottom: 0; visibility: hidden; }
 
 .stamplib__list {
   list-style: none;

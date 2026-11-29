@@ -29,7 +29,7 @@
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { BufferGeometry, DoubleSide, Float32BufferAttribute, Group, Line, LineBasicMaterial, PerspectiveCamera, Vector3, Matrix4 } from 'three'
+import { BufferGeometry, DoubleSide, Float32BufferAttribute, Group, Line, LineBasicMaterial, Mesh, PerspectiveCamera, Vector3, Matrix4 } from 'three'
 import { markerEdges } from '../scene/avatarMarker'
 import { ACCENT, BG, WARN } from '../lib/palette'
 import { glowTexture } from '../lib/glow'
@@ -51,10 +51,10 @@ import { partMatrix } from 'sno-core/parts'
 import { OwnPartsContext, fetchRef, useResolved } from '../lib/parts'
 import { useBenchResolved } from '../store/heldSize'
 import { PartBadges } from './PartBadges'
-import { BASE_FAR, BASE_NEAR, MIN_DISTANCE, clipPlanes, fitDistance, gridReach, gridSphere, nextMaxDistance, reachFor, reachRadius, shardSphere, type Sphere } from './benchReach'
+import { BASE_FAR, BASE_NEAR, clipPlanes, fitDistance, gridReach, gridSphere, minDistanceFor, nextMaxDistance, nextMinDistance, reachFor, reachRadius, shardSphere, type Sphere } from './benchReach'
 import { useCyberspace } from '../store/useCyberspace'
 import { Hold, multiPress, noteGesture, noteMultiTouch, slopFor, tapSlop } from './deadZone'
-import { HandleDots, HandleHalos, HandleHits, PressMemory, dotCapacity, type Halo } from './handleDots'
+import { HandleDots, HandleHalos, HandleHits, PressMemory, dotCapacity, dotRadiusPx, perPixelAt1, type Halo } from './handleDots'
 import { keepPrograms } from '../lib/keepPrograms'
 import { useBeginner } from './beginner'
 import { BenchLookRig, BenchShard } from './benchLook'
@@ -230,19 +230,41 @@ function Ghost(): JSX.Element | null {
       </group>
     )
   }
-  if (tool === 'add') {
-    return (
-      <mesh position={UP(aim)} renderOrder={OVERLAY_ORDER}>
-        <sphereGeometry args={[0.1, 12, 12]} />
-        <meshBasicMaterial color={rgbToHex(color)} transparent opacity={0.5} toneMapped={false} depthWrite={false} />
-      </mesh>
-    )
-  }
+  if (tool === 'add') return <GhostDot at={UP(aim)} color={rgbToHex(color)} />
   if (!model) return null
   return (
     <group position={UP(landing(kind, size, facing, aim, extent, plane))}>
       <ShardMesh shard={model} ghost still />
     </group>
+  )
+}
+
+/**
+ * ADD's aim: the point the next tap makes, drawn faint where it lands. Sized
+ * on screen like a handle, a quarter of one division cell round between
+ * DOT_MIN_PX and GHOST_R (handleDots dotRadiusPx). It was a ball 0.1 units
+ * round in the world, twelve 1/120 cells, which close in at that division was
+ * a disc over half the screen hiding the very lines it snapped to (arkinox,
+ * 2026-11-29). Now at 1/120 it sits inside its own cell, and at a whole unit
+ * it is a little bigger than a selected point, so the aim reads as the aim.
+ */
+const GHOST_R = 8
+function GhostDot({ at, color }: { at: P3; color: string }): JSX.Element {
+  const ref = useRef<Mesh>(null)
+  const division = useWorkshop((s) => s.division)
+  useFrame((state) => {
+    const m = ref.current
+    if (!m) return
+    const cam = state.camera as PerspectiveCamera
+    // World units per CSS pixel where the aim is, then the radius that holds its pixels there.
+    const perPixel = Math.max(1e-5, cam.position.distanceTo(m.position) * perPixelAt1(cam.fov, fieldHeight(cam, state.size.height)))
+    m.scale.setScalar(perPixel * dotRadiusPx(1 / division / perPixel, GHOST_R))
+  })
+  return (
+    <mesh ref={ref} position={at} renderOrder={OVERLAY_ORDER} scale={1e-5}>
+      <sphereGeometry args={[1, 12, 12]} />
+      <meshBasicMaterial color={color} transparent opacity={0.5} toneMapped={false} depthWrite={false} />
+    </mesh>
   )
 }
 
@@ -256,7 +278,11 @@ function Ghost(): JSX.Element | null {
  * are looking at the whole shard and a screenful when you lean in to place two
  * points inside one gibson. Constant on screen, it is the same target at every
  * zoom, and zooming in spreads the points apart underneath it, which is what
- * makes close work possible.
+ * makes close work possible. These are the full sizes: where one division
+ * cell is small on screen (a fine division seen from afar) a dot shrinks to a
+ * quarter of the cell, down to DOT_MIN_PX, so the points beside it stay apart
+ * (handleDots dotRadiusPx). At a whole unit from the opening view nothing
+ * changes.
  */
 const DOT_R = 4.25
 const DOT_ON_R = 6
@@ -356,6 +382,8 @@ export function Handles(): JSX.Element | null {
     invalidate()
   }, [dots, halos, hits, groups, shard, chosen, pickedSet, invalidate])
   useLayoutEffect(() => { hits.radiusPx = hitRadiusFor(tool) }, [hits, tool])
+  const division = useWorkshop((s) => s.division)
+  useLayoutEffect(() => { dots.setCell(1 / division); invalidate() }, [dots, division, invalidate])
   useFrame((state) => {
     dots.update(state.camera as PerspectiveCamera, fieldHeight(state.camera as PerspectiveCamera, state.size.height))
     hits.heightPx = fieldHeight(state.camera as PerspectiveCamera, state.size.height)
@@ -934,7 +962,7 @@ function ViewDriver({ sphere }: { sphere: { current: Sphere | null } }): null {
       const dir = camera.position.clone().sub(controls.target)
       if (dir.lengthSq() === 0) dir.set(HOME[0], HOME[1], HOME[2])
       if (s) controls.target.set(s.center[0], s.center[1], s.center[2])
-      dir.setLength(Math.max(MIN_DISTANCE, fitDistance(s ? s.radius : reachRadius(null, controls.target), cam.fov, canvasAspect(size))))
+      dir.setLength(Math.max(minDistanceFor(useWorkshop.getState().division, cam.fov), fitDistance(s ? s.radius : reachRadius(null, controls.target), cam.fov, canvasAspect(size))))
       camera.position.copy(controls.target).add(dir)
       controls.update()
       return
@@ -1050,8 +1078,9 @@ function Reach({ sphere }: { sphere: { current: Sphere | null } }): null {
   const size = useThree((s) => s.size)
   const resolved = useResolved(shard ?? null)
   const camera = useThree((s) => s.camera) as PerspectiveCamera
-  const controls = useThree((s) => s.controls) as unknown as { target: Vector3; maxDistance: number } | null
+  const controls = useThree((s) => s.controls) as unknown as { target: Vector3; maxDistance: number; minDistance: number } | null
   const invalidate = useThree((s) => s.invalidate)
+  const division = useWorkshop((s) => s.division)
   const measured = useMemo(() => (shard ? shardSphere(shard, resolved) : null), [shard, resolved])
   useLayoutEffect(() => { sphere.current = measured; invalidate() }, [sphere, measured, invalidate])
   // The grid as well as the shard: GRID SIZE runs to 4,096, and an empty grid that size must fit too.
@@ -1067,6 +1096,8 @@ function Reach({ sphere }: { sphere: { current: Sphere | null } }): null {
     const g = reachRadius(grid, controls.target)
     const aspect = canvasAspect(size)
     controls.maxDistance = nextMaxDistance(Math.max(reachFor(r, camera.fov, aspect), gridReach(g, camera.fov, aspect)), distance)
+    // As close as the division needs: a 1/120 cell must be big enough to aim at (benchReach minDistanceFor).
+    controls.minDistance = nextMinDistance(minDistanceFor(division, camera.fov), distance)
     const { near, far } = clipPlanes(distance, Math.max(r, g))
     // Only on a real change: a still bench must not rebuild its projection every frame.
     if (Math.abs(near - camera.near) > camera.near * 0.05 || Math.abs(far - camera.far) > camera.far * 0.05) {
@@ -1295,10 +1326,13 @@ function BenchImpl(): JSX.Element {
           BOX on, where that drag is the box's and the view ball turns the
           view (decision 1 of the workshop redesign). Two fingers, or the right button, pan
           the view in the screen plane; pinch or the wheel dollies, in to 0.6 of a
-          gibson so a fifth-gibson step fills a good share of a phone's screen,
-          and out as far as the whole shard needs to fit, 60 at the least
-          (Reach sets maxDistance each frame). These are the controls' own bindings. */}
-      <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9} enableRotate={!(tool === 'select' && boxSelect)} minDistance={MIN_DISTANCE} dampingFactor={0.12} />
+          gibson so a fifth-gibson step fills a good share of a phone's screen
+          (nearer at the fine divisions, so twenty 1/120 cells fill the view:
+          benchReach minDistanceFor), and out as far as the whole shard needs to fit, 60 at the least
+          (Reach sets maxDistance and minDistance each frame, not a prop here: a
+          re-render would put a prop back and the controls would throw a camera
+          that came in close at 1/120 back out). These are the controls' own bindings. */}
+      <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9} enableRotate={!(tool === 'select' && boxSelect)} dampingFactor={0.12} />
       <Reach sphere={sphere} />
       <OrbitHold />
       <Marquee />

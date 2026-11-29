@@ -3,8 +3,9 @@
  * the selection by units of the selection itself"): the handles' middle is a
  * chip that switches the store's stepBySize, lit while on, printing the step
  * a move takes on X, Y and Z in grid units either way, with X printed on it;
- * the eye keeps its own middle; the chip's box never changes and clears the
- * knobs.
+ * the eye keeps its own middle; the chip's box never changes; it floats up
+ * and left of the point, never on it (owner, 2026-11-29), and goes to another
+ * corner near the view's edges or a knob.
  */
 
 import { readFileSync } from 'node:fs'
@@ -23,7 +24,7 @@ if (typeof localStorage === 'undefined') {
 }
 
 const { mount, textOf } = await import('../../test/elementRoot')
-const { MoveHandles, HANDLE_REACH_PX, stepLine } = await import('../shell/MoveHandles')
+const { MoveHandles, BYSIZE_GAP, BYSIZE_H, BYSIZE_W, bySizeBox, handleAt, stepLine } = await import('../shell/MoveHandles')
 const { useWorkshop } = await import('../../store/useWorkshop')
 const { newShard, TICKS_PER_UNIT } = await import('sno-core/shards')
 
@@ -94,27 +95,69 @@ describe('BY SIZE on the move handles', () => {
     expect(stepLine(() => TICKS_PER_UNIT / 2)).toBe('1/2 × 1/2 × 1/2')
   })
 
-  it('keeps one box on and off, a 44px target that clears every knob', () => {
+  it('keeps one box on and off, a 44px target placed by its top left corner', () => {
     const at = CSS.indexOf('\n.ws__handle-hub.ws__bysize {')
     expect(at).toBeGreaterThan(-1)
     const rule = CSS.slice(at, CSS.indexOf('}', at))
-    const px = (k: string): number => Number(new RegExp(`\\n  ${k}: (-?\\d+)px;`).exec(rule)?.[1])
-    expect(px('height')).toBe(44)
-    const w = px('width')
-    expect(px('left')).toBe(-w / 2)
-    expect(px('top')).toBe(-22)
+    const px = (k: string): number => Number(new RegExp(`\\n  ${k}: (-?\\d+)(px)?;`).exec(rule)?.[1])
+    expect(px('height')).toBe(BYSIZE_H)
+    expect(px('width')).toBe(BYSIZE_W)
+    expect(px('left')).toBe(0)
+    expect(px('top')).toBe(0)
     // The lit rule changes colors only.
     const lit = CSS.slice(CSS.indexOf('.ws__handle-hub.ws__bysize.is-on {'), CSS.indexOf('}', CSS.indexOf('.ws__handle-hub.ws__bysize.is-on {')))
     expect(lit).not.toMatch(/width|height|padding|left|top/)
-    // Its nearest corner to a knob's middle, along any direction, stays a knob's radius (22) away.
-    for (let deg = 0; deg < 360; deg += 1) {
-      const t = (deg * Math.PI) / 180
-      const kx = Math.cos(t) * HANDLE_REACH_PX
-      const ky = Math.sin(t) * HANDLE_REACH_PX
-      const nx = Math.max(-w / 2, Math.min(w / 2, kx))
-      const ny = Math.max(-22, Math.min(22, ky))
-      expect(Math.hypot(kx - nx, ky - ny)).toBeGreaterThan(22)
+  })
+
+  it('floats up and left of the point, its bottom right corner the gap away (owner, 2026-11-29)', () => {
+    const VIEW = { left: 0, top: 0, right: 1400, bottom: 900 }
+    // The shot's view: +X down left, +Y up, +Z end on, the point mid screen.
+    const f = { center: [700, 450] as [number, number], perUnit: [[-60, 40], [0, -90], [0, 0]] as [[number, number], [number, number], [number, number]] }
+    const [x, y] = bySizeBox(f, VIEW)
+    expect([x + BYSIZE_W, y + BYSIZE_H]).toEqual([700 - BYSIZE_GAP, 450 - BYSIZE_GAP])
+  })
+
+  /** Whether the chip at `box` hides the point (and a dot as large as any drawn, 8px round), or meets a knob or its line. */
+  function clash(box: [number, number], f: Parameters<typeof bySizeBox>[0]): boolean {
+    const [x, y] = box
+    const near = (p: [number, number], r: number): boolean => Math.hypot(p[0] - Math.max(x, Math.min(x + BYSIZE_W, p[0])), p[1] - Math.max(y, Math.min(y + BYSIZE_H, p[1]))) <= r
+    if (near(f.center, 8)) return true
+    for (const axis of [0, 1, 2] as const) {
+      const k = handleAt(f, axis)
+      if (!k) continue
+      if (near(k, 22)) return true
+      for (let t = 0; t <= 1; t += 1 / 64) if (near([f.center[0] + (k[0] - f.center[0]) * t, f.center[1] + (k[1] - f.center[1]) * t], 0)) return true
     }
+    return false
+  }
+
+  it('never hides the point, a knob or a handle line, however the axes turn', () => {
+    const VIEW = { left: 0, top: 0, right: 1400, bottom: 900 }
+    for (let a = 0; a < 360; a += 7) for (let b = 0; b < 360; b += 11) {
+      const r = (d: number): [number, number] => [Math.cos((d * Math.PI) / 180) * 80, Math.sin((d * Math.PI) / 180) * 80]
+      const f = { center: [700, 450] as [number, number], perUnit: [r(a), [0, -90], r(b)] as [[number, number], [number, number], [number, number]] }
+      expect(clash(bySizeBox(f, VIEW), f)).toBe(false)
+    }
+  })
+
+  it('goes to another corner at the view\'s edges, and stays inside what the sheets leave', () => {
+    const VIEW = { left: 0, top: 60, right: 1000, bottom: 700 }
+    const perUnit = [[-60, 40], [0, -90], [0, 0]] as [[number, number], [number, number], [number, number]]
+    const inside = ([x, y]: [number, number]): boolean => x >= VIEW.left && y >= VIEW.top && x + BYSIZE_W <= VIEW.right && y + BYSIZE_H <= VIEW.bottom
+    // Near the top left: below it, still clear.
+    const tl = { center: [40, 90] as [number, number], perUnit }
+    const a = bySizeBox(tl, VIEW)
+    expect(inside(a)).toBe(true)
+    expect(clash(a, tl)).toBe(false)
+    expect(a[1]).toBeGreaterThan(90)
+    // Near the right edge: to the left.
+    const r = { center: [990, 400] as [number, number], perUnit }
+    const b = bySizeBox(r, VIEW)
+    expect(inside(b)).toBe(true)
+    expect(b[0] + BYSIZE_W).toBeLessThanOrEqual(990)
+    // Off every corner (a point at the very edge): still inside the view.
+    const c = bySizeBox({ center: [2, 62] as [number, number], perUnit }, VIEW)
+    expect(inside(c)).toBe(true)
   })
 
   it('has no em dash in its source or its CSS', () => {

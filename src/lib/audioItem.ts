@@ -414,13 +414,25 @@ export function fadeAt(fade: number | undefined, at: Position, height: number): 
 }
 
 /**
- * The `fade-end` a deploy writes at its landing point: whole gibsons, never
- * clamped to the region, and absent when the hider left it to the default or
- * it is not past the full-volume sphere where the item lands (a reader would
- * read it as absent).
+ * The `fade-end` a deploy writes at its landing point, in whole gibsons,
+ * never clamped to the region: the hider's when it is past the full-volume
+ * sphere there; otherwise, placed on an exact gibson (`stepExp` 0, the STEP
+ * the placement snaps to, as an exponent), the default written out, the
+ * full-volume sphere plus one gibson, since that coordinate may read back as
+ * the centre of a larger cell (placedStepGibsons) and a reader would then
+ * give it a larger step than the ghost showed; and otherwise nothing, the
+ * reader's default being the very step placed at.
  */
-export function deployFadeEnd(fadeEnd: number | undefined, fade: number | undefined, at: Position, height: number): number | undefined {
-  if (fadeEnd === undefined) return undefined
-  const end = Math.ceil(fadeEnd)
-  return end > fadeRadius(fade, sourceLocal(at, height), height) ? end : undefined
+export function deployFadeEnd(fadeEnd: number | undefined, fade: number | undefined, at: Position, height: number, stepExp?: number): number | undefined {
+  const inner = fadeRadius(fade, sourceLocal(at, height), height)
+  if (fadeEnd !== undefined && Math.ceil(fadeEnd) > inner) return Math.ceil(fadeEnd)
+  if (stepExp !== undefined && Math.min(stepExp, height) <= 0) return Math.ceil(inner + 1)
+  return undefined
+}
+
+/** Both spheres of audio being placed, in gibsons, as the deploy will write them and a reader will read them: what the ghost and the deploy bar show. */
+export function placingSpheres(a: Pick<AudioItem, 'fade' | 'fadeEnd'>, at: Position, height: number, stepExp: number): { inner: number; outer: number } {
+  const fade = fadeAt(a.fade, at, height)
+  const inner = fadeRadius(fade, sourceLocal(at, height), height)
+  return { inner, outer: fadeEndRadius(deployFadeEnd(a.fadeEnd, fade, at, height, stepExp), inner, placedStepGibsons(at, height)) }
 }

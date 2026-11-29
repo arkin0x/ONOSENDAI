@@ -77,15 +77,17 @@ describe('hiding audio', () => {
     expect('sig' in d.inner).toBe(false)
     expect(d.inner.id).toBe(getEventHash(d.inner))
     expect(d.inner.tags).toContainEqual(['-'])
-    expect(audioItemOf(d.inner)).toEqual(audio)
-    expect(d.audio).toEqual(audio)
+    // Placed on an exact gibson (STEP 2^0), FADE END is written out as its default (lib/audioItem deployFadeEnd).
+    const written = { ...audio, fadeEnd: expect.any(Number) }
+    expect(audioItemOf(d.inner)).toEqual(written)
+    expect(d.audio).toEqual(written)
     // One signature: the envelope's.
     expect(sign.mock.calls.map((c) => c[0].kind)).toEqual([33330])
     sign.mockRestore()
 
     const w = S().worldItems().find((x) => x.key === d.eventId)!
     expect(w.type).toBe('audio')
-    expect(w.audio).toEqual(audio)
+    expect(w.audio).toEqual(written)
     expect(S().secretByEvent(d.eventId)?.audio?.title).toBe('Trickling water')
   })
 
@@ -142,16 +144,32 @@ describe('the FADE END stepper (owner, 2026-11-29: two spheres)', () => {
     expect(d.inner.tags.find((t) => t[0] === 'fade-end')?.[1]).toBe('1000')
   })
 
-  it('a fade end not past the inner sphere where it lands is left out, and AUTO writes none', async () => {
+  it('snapped to a cell, a fade end not past the inner sphere is left out and AUTO writes none; at an exact gibson the default is written', async () => {
+    const was = useCyberspace.getState()
+    useCyberspace.setState({ scaleExp: 3, buildStep: null, buildExact: false })
+    try {
+      S().startDeployAudio(audio)
+      S().setDeployFade(4)
+      useShards.setState({ deployHeight: 6, deployHeightAuto: false })
+      // At most the inner sphere where it lands (4, or less by a wall).
+      S().setDeployFadeEnd(Math.floor(pendingSphereRadius()))
+      await S().deploy()
+      const d = S().mine.find((x) => x.type === 'audio')!
+      expect(d.audio!.fadeEnd).toBeUndefined()
+      expect(d.inner.tags.some((t) => t[0] === 'fade-end')).toBe(false)
+    } finally {
+      useCyberspace.setState({ scaleExp: was.scaleExp, buildStep: was.buildStep, buildExact: was.buildExact })
+    }
+    S().cancelDeploy()
+    useShards.setState({ mine: [] })
     S().startDeployAudio(audio)
     S().setDeployFade(4)
     useShards.setState({ deployHeight: 6, deployHeightAuto: false })
-    // At most the inner sphere where it lands (4, or less by a wall).
-    S().setDeployFadeEnd(Math.floor(pendingSphereRadius()))
+    const shown = pendingFadeEndRadius()
     await S().deploy()
-    const d = S().mine.find((x) => x.type === 'audio')!
-    expect(d.audio!.fadeEnd).toBeUndefined()
-    expect(d.inner.tags.some((t) => t[0] === 'fade-end')).toBe(false)
+    const e = S().mine.find((x) => x.type === 'audio')!
+    expect(e.audio!.fadeEnd).toBe(shown)
+    expect(e.inner.tags.find((t) => t[0] === 'fade-end')?.[1]).toBe(String(shown))
   })
 })
 

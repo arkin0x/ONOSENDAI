@@ -99,7 +99,7 @@ export interface AudioSphere {
 
 /**
  * The spheres to draw: every sound among `items` on `plane`, where the notes
- * are drawn at this zoom (markShown), within reach, with a radius above zero.
+ * are drawn at this zoom (markShown), within reach, with a silent sphere above zero.
  */
 export function audioSpheres(items: readonly WorldItem[], plane: number, origin: Position, scaleExp: number, axes: ViewAxes, reach = REACH): AudioSphere[] {
   if (!markShown('note', scaleExp)) return []
@@ -111,7 +111,8 @@ export function audioSpheres(items: readonly WorldItem[], plane: number, origin:
     if (Math.hypot(...centre) > reach) continue
     const spheres = sourceSpheres(w.audio, w.at, w.height)
     const radius = spheres.inner / unit
-    if (radius > 0) out.push({ key: w.key, centre, radius, outer: spheres.outer / unit })
+    // FADE START may be 0 (no room for it) while FADE END still reaches out.
+    if (spheres.outer > 0) out.push({ key: w.key, centre, radius, outer: spheres.outer / unit })
   }
   return out
 }
@@ -153,7 +154,7 @@ export function AudioSpheres({ axes }: { axes: ViewAxes }): JSX.Element | null {
     <>
       {spheres.map((s) => (
         <group key={s.key} position={s.centre}>
-          <group scale={s.radius}><FadeRings opacity={WORLD_OPACITY} /></group>
+          {s.radius > 0 && <group scale={s.radius}><FadeRings opacity={WORLD_OPACITY} /></group>}
           <group scale={s.outer}><FadeRings opacity={WORLD_OPACITY * OUTER_OPACITY} /></group>
         </group>
       ))}

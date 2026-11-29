@@ -3,7 +3,7 @@
  * (arkinox, 2026-11-01). The radius is the one the ears use (fadeRadius), in
  * scene units at the zoom on screen, about where the note is drawn; only
  * sounds, only on the plane in view, only at the zooms the notes are drawn
- * at, and none with no room for a sphere.
+ * at; one with no room for FADE START still shows its FADE END.
  */
 import { describe, expect, it, vi } from 'vitest'
 
@@ -53,12 +53,14 @@ describe('the sound spheres', () => {
     expect(d.outer).toBe(40)
   })
 
-  it('leave out what is not a sound, a sound on the other plane, and one with no room', async () => {
+  it('leave out what is not a sound and a sound on the other plane; one with no room for FADE START still rings its FADE END', async () => {
     const { audioSpheres } = await import('../AudioSpheres')
     const note = { ...sound('note', 2), type: 'message', audio: undefined } as unknown as WorldItem
     const other = sound('ideaspace', 2, { plane: 1 } as Partial<WorldItem>)
-    const none = sound('zero', 0)
-    expect(audioSpheres([note, other, none], 0, ORIGIN, 0, FRONT)).toEqual([])
+    expect(audioSpheres([note, other], 0, ORIGIN, 0, FRONT)).toEqual([])
+    const [zero] = audioSpheres([sound('zero', 0)], 0, ORIGIN, 0, FRONT)
+    expect(zero.radius).toBe(0)
+    expect(zero.outer).toBe(2)
   })
 
   it('stand down past the zoom where the notes stop being drawn', async () => {

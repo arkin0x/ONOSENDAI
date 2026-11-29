@@ -42,10 +42,21 @@ export interface Heard {
   inSphere: boolean
 }
 
-/** The two spheres of a source, in gibsons: full volume inside `inner`, silent from `outer` out. */
+/** Each item's spheres, kept by its audio object, with what they were worked out from. */
+const spheresOf = new WeakMap<object, { at: Position; height: number; fade: number | undefined; fadeEnd: number | undefined; spheres: { inner: number; outer: number } }>()
+
+/**
+ * The two spheres of a source, in gibsons: full volume inside `inner`, silent
+ * from `outer` out. Kept per item (by its audio object), since the world asks
+ * for every source ten times a second and the step is read off the coordinate.
+ */
 export function sourceSpheres(a: Pick<AudioItem, 'fade' | 'fadeEnd'>, at: Position, height: number): { inner: number; outer: number } {
+  const c = spheresOf.get(a)
+  if (c && c.height === height && c.fade === a.fade && c.fadeEnd === a.fadeEnd && c.at.x === at.x && c.at.y === at.y && c.at.z === at.z) return c.spheres
   const inner = fadeRadius(a.fade, sourceLocal(at, height), height)
-  return { inner, outer: fadeEndRadius(a.fadeEnd, inner, placedStepGibsons(at, height)) }
+  const spheres = { inner, outer: fadeEndRadius(a.fadeEnd, inner, placedStepGibsons(at, height)) }
+  spheresOf.set(a, { at, height, fade: a.fade, fadeEnd: a.fadeEnd, spheres })
+  return spheres
 }
 
 /**

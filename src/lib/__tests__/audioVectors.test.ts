@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { getEventHash } from 'nostr-tools/pure'
-import { audioGain, audioItemOf, decryptAudioFile, fadeEndRadius, inscribedRadius, type Local } from '../audioItem'
+import { audioGain, audioItemOf, decryptAudioFile, fadeEndRadius, inscribedRadius, placedStepGibsons, type Local } from '../audioItem'
 import { sha256Hex } from '../blossom'
 import { hexToBytes } from '../events'
 import { innerAuthentic } from '../hidden'
@@ -177,6 +177,11 @@ const V = {
       }
     ],
     "no_fade_end": {
+      "coordinate": [
+        "1180591620717411303434",
+        "1180591620717411303440",
+        "1180591620717411303440"
+      ],
       "step": 1,
       "outer": 7,
       "samples": [
@@ -214,7 +219,76 @@ const V = {
         }
       ]
     }
-  }
+  },
+  "steps": [
+    {
+      "name": "an exact gibson: step 1",
+      "coordinate": [
+        "1180591620717411303434",
+        "1180591620717411303440",
+        "1180591620717411303440"
+      ],
+      "height": 5,
+      "k": 0,
+      "step": 1
+    },
+    {
+      "name": "snapped to cells of 8: step 8",
+      "coordinate": [
+        "1180591620717411303468",
+        "1180591620717411303444",
+        "1180591620717411303428"
+      ],
+      "height": 6,
+      "k": 3,
+      "step": 8
+    },
+    {
+      "name": "mixed axes, the centre of a cell of 8 on x and of 4 on y: step 1",
+      "coordinate": [
+        "1180591620717411303428",
+        "1180591620717411303426",
+        "1180591620717411303428"
+      ],
+      "height": 6,
+      "k": 0,
+      "step": 1
+    },
+    {
+      "name": "placed on an exact gibson that is also the centre of a cell of 4 on every axis: reads 4, larger than placed",
+      "coordinate": [
+        "1180591620717411303430",
+        "1180591620717411303426",
+        "1180591620717411303434"
+      ],
+      "height": 6,
+      "k": 2,
+      "step": 4,
+      "placed_k": 0
+    },
+    {
+      "name": "the centre of a cell of 64, at height 3: never past the height, step 1",
+      "coordinate": [
+        "1180591620717411303456",
+        "1180591620717411303456",
+        "1180591620717411303456"
+      ],
+      "height": 3,
+      "k": 0,
+      "step": 1
+    },
+    {
+      "name": "the same coordinate at height 6: step 64",
+      "coordinate": [
+        "1180591620717411303456",
+        "1180591620717411303456",
+        "1180591620717411303456"
+      ],
+      "height": 6,
+      "k": 6,
+      "step": 64
+    }
+  ]
 } as const
 
 describe('DECK-0007 vectors', () => {
@@ -256,8 +330,21 @@ describe('DECK-0007 vectors', () => {
     const R = fadeEndRadius(V.gain.fade_end, r, 1)
     expect(R).toBe(V.gain.outer)
     for (const s of V.gain.samples) expect(audioGain(src, s.listener as unknown as Local, r, R)).toBeCloseTo(s.gain, 12)
-    const D = fadeEndRadius(undefined, r, V.gain.no_fade_end.step)
+    // Without fade-end: the step read back from the coordinate the source would carry.
+    const step = placedStepGibsons(positionOf(V.gain.no_fade_end.coordinate), V.gain.region_height)
+    expect(step).toBe(V.gain.no_fade_end.step)
+    const D = fadeEndRadius(undefined, r, step)
     expect(D).toBe(V.gain.no_fade_end.outer)
     for (const s of V.gain.no_fade_end.samples) expect(audioGain(src, s.listener as unknown as Local, r, D)).toBeCloseTo(s.gain, 12)
   })
+
+  it('reads the step back from a coordinate as the vectors do (§4.1)', () => {
+    expect(V.steps.length).toBeGreaterThanOrEqual(6)
+    for (const c of V.steps) expect(placedStepGibsons(positionOf(c.coordinate), c.height)).toBe(c.step)
+  })
 })
+
+/** A vector's coordinate, decimal strings past 2^53, as a position. */
+function positionOf(c: readonly string[]): { x: bigint; y: bigint; z: bigint } {
+  return { x: BigInt(c[0]), y: BigInt(c[1]), z: BigInt(c[2]) }
+}

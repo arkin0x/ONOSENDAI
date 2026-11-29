@@ -94,7 +94,7 @@ import { roomOf } from '../lib/doors'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
-import { fadeEndMax, fadeEndRadius, fadeEndStep, fadeStep, inscribedRadius, placedStepGibsons, sourceLocal } from '../lib/audioItem'
+import { fadeEndMax, fadeEndStep, fadeStep, inscribedRadius, placingSpheres, sourceLocal } from '../lib/audioItem'
 import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, copyLinedUp, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards } from '../store/useShards'
 import { aimedPoint } from '../lib/chests'
 import { snapOffered } from '../lib/pose'
@@ -380,8 +380,6 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // would land, the distance to the region's nearest wall, so the FADE row
   // and the rings on the ghost never reach out of the hide region.
   const fadeRoom = useCyberspace((s) => inscribedRadius(sourceLocal(deployPoint(s.cursor, buildStepOf(s), height), height), 2 ** height))
-  // One step where it would land (lib/audioItem placedStepGibsons): the silent sphere's default distance past the full-volume one.
-  const landStep = useCyberspace((s) => placedStepGibsons(deployPoint(s.cursor, buildStepOf(s), height), height))
   // Hooks stay above the early return below. The controls take this region's
   // bag settings when the cursor's region changes (seedDeployBag decides).
   useEffect(() => {
@@ -691,11 +689,11 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
       {pending.type === 'audio' && (() => {
         const a = pending.audio
         const oneShot = a.autoplay && !a.loop
-        // What the deploy writes (lib/audioItem fadeAt): whole gibsons, never
-        // past the room; AUTO is half the room, written as nothing.
-        const r = a.fade === undefined ? fadeRoom / 2 : Math.max(0, Math.min(Math.floor(a.fade), Math.floor(fadeRoom)))
-        // The silent sphere as the deploy writes it and a reader reads it (deployFadeEnd, fadeEndRadius).
-        const end = fadeEndRadius(a.fadeEnd === undefined ? undefined : Math.ceil(a.fadeEnd), r, landStep)
+        // Both spheres as the deploy writes them and a reader reads them, the
+        // rings on the ghost too (lib/audioItem placingSpheres): FADE START in
+        // whole gibsons, never past the room, AUTO half the room; FADE END at
+        // the STEP placed at.
+        const { inner: r, outer: end } = placingSpheres(a, deployPoint(cursor, step, height), height, step)
         const endMin = Math.floor(r) + 1
         const endMax = fadeEndMax(height)
         // A FADE START at or past a chosen FADE END takes FADE END back to its default, one step past it.

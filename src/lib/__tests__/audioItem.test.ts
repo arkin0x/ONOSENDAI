@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AUDIO_KIND, audioFileName, fadeAt, fadeStep, audioGain, audioInnerTemplate, audioItemOf, decryptAudioFile, encryptAudioFile, fadeRadius,
   fetchableUrl, inscribedRadius, regionBase, sourceLocal, titleFromFileName, type AudioItem, type Local,
-  fadeEndRadius, fadeEndStep, fadeEndMax, placedStepGibsons, sphereTags,
+  fadeEndRadius, fadeEndStep, fadeEndMax, placedStepGibsons, sphereTags, deployFadeEnd, placingSpheres,
 } from '../audioItem'
 import { positionHex } from '../events'
 import { toneWav } from './audioFixture'
@@ -276,6 +276,33 @@ describe('reading and writing the outer sphere (fade-end)', () => {
       const ev = { ...t, tags: [...t.tags, ['fade-end', v]] }
       expect(audioItemOf(ev)!.fadeEnd).toBeUndefined()
     }
+  })
+})
+
+describe('FADE END while placing: the STEP placed at, not the step read back', () => {
+  const base = 1n << 70n
+  // An exact gibson that happens to be the centre of a cell of 4 on every axis.
+  const lucky = { x: base + 6n, y: base + 2n, z: base + 10n }
+  const plain = { x: base + 6n, y: base + 2n, z: base + 11n }
+
+  it('at STEP 2^0 the default is written out, so the ring does not jump with the cursor and readers hear what it showed', () => {
+    expect(placedStepGibsons(lucky, 6)).toBe(4)
+    expect(placedStepGibsons(plain, 6)).toBe(1)
+    expect(placingSpheres({ fade: 1 }, lucky, 6, 0)).toEqual({ inner: 1, outer: 2 })
+    expect(placingSpheres({ fade: 1 }, plain, 6, 0)).toEqual({ inner: 1, outer: 2 })
+    expect(deployFadeEnd(undefined, 1, lucky, 6, 0)).toBe(2)
+    // Whole gibsons, rounded up past an AUTO sphere.
+    expect(deployFadeEnd(undefined, undefined, plain, 6, 0)).toBe(Math.ceil(fadeRadius(undefined, sourceLocal(plain, 6), 6) + 1))
+  })
+
+  it('snapped to a cell, the default is left to the reader, who reads back that very step', () => {
+    const snapped = { x: base + 44n, y: base + 20n, z: base + 4n }
+    expect(deployFadeEnd(undefined, 2, snapped, 6, 3)).toBeUndefined()
+    expect(placingSpheres({ fade: 2 }, snapped, 6, 3)).toEqual({ inner: 2, outer: 10 })
+    // A chosen one past FADE START is written as chosen; one not past it falls back to the default.
+    expect(deployFadeEnd(30, 2, snapped, 6, 3)).toBe(30)
+    expect(deployFadeEnd(2, 2, snapped, 6, 3)).toBeUndefined()
+    expect(deployFadeEnd(2, 2, lucky, 6, 0)).toBe(3)
   })
 })
 

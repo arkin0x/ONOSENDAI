@@ -9,7 +9,8 @@
  * puts the camera inside it (arkinox, 2026-10-13); it defaults off, so a
  * walk shows what sticks out of you until you say otherwise. A fourth,
  * walkLookSphere, is the ball in the bottom right that WALK looks around with
- * (hud/WalkLookSphere.tsx; arkinox, 2026-10-23); it defaults on. A fifth,
+ * (hud/WalkLookSphere.tsx; arkinox, 2026-10-23); it was on by default and since
+ * 2026-11-29 is off for new devices (owner request), see walkLookSphereStored. A fifth,
  * headlamp, shades the world's shards as if lit from the camera
  * (scene/headlamp.ts; arkinox, 2026-10-23); it defaults on, and off draws
  * them unlit, exactly as before. A sixth, spatialAudio, draws each
@@ -54,7 +55,7 @@ export type SceneLayers = Record<SceneLayer, boolean>
 
 export const LAYERS_KEY = 'onosendai:layers'
 
-export const DEFAULT_LAYERS: SceneLayers = { dots: true, boxes: true, walkAvatarHidden: false, walkLookSphere: true, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true }
+export const DEFAULT_LAYERS: SceneLayers = { dots: true, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true }
 
 /**
  * Spatial Audio as stored: on only when the Spatial Audio switch itself was
@@ -71,6 +72,20 @@ export function spatialAudioStored(p: Partial<Record<string, unknown>> | null | 
   return p?.spatialAudio === true
 }
 
+/**
+ * The look sphere as stored. Every save writes every flag, so a stored blob
+ * always says what the player had. The sphere defaults off for a new device:
+ * no stored blob at all. A blob that has no walkLookSphere key is older than
+ * this setting's default change and belongs to an existing player, who keeps
+ * the sphere they have always had (on). An explicit true or false is honoured;
+ * anything else odd reads as on, as it always did. A drag on the scene looks
+ * either way, so off loses nothing.
+ */
+export function walkLookSphereStored(p: Partial<Record<string, unknown>> | null | undefined): boolean {
+  if (!p || !('walkLookSphere' in p)) return true
+  return p.walkLookSphere !== false
+}
+
 /** The stored choice, or the defaults when there is none or it cannot be read. */
 export function loadLayers(): SceneLayers {
   try {
@@ -83,8 +98,8 @@ export function loadLayers(): SceneLayers {
       boxes: p?.boxes !== false,
       // Off unless explicitly on.
       walkAvatarHidden: p?.walkAvatarHidden === true,
-      // On unless explicitly off, like the layers.
-      walkLookSphere: p?.walkLookSphere !== false,
+      // Off for a new device (no blob, handled above); an existing blob keeps it on unless off.
+      walkLookSphere: walkLookSphereStored(p),
       // On unless explicitly off, as the dots and boxes are.
       headlamp: p?.headlamp !== false,
       // Off unless explicitly on (spatialAudioStored).

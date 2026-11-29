@@ -164,7 +164,7 @@ export function ViewPanel(): JSX.Element {
       set: (v) => useLayers.getState().setLayer('walkAvatarHidden', v),
     },
     // The ball in the bottom right that WALK looks around with
-    // (hud/WalkLookSphere.tsx). On by default; a drag on the scene still looks.
+    // (hud/WalkLookSphere.tsx). Off for new devices; a drag on the scene still looks.
     {
       id: 'view-walk-look',
       title: 'Look sphere in WALK',

@@ -14413,17 +14413,18 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .nc-setting__opt.is-on { --cham-line: var(--accent); --cham-fill: var(--accent); color: #05070d; font-weight: 700; }
 
 
-/* BY SIZE (shell/MoveHandles.tsx; owner, 2026-11-23): the move handles' middle,
-   a chip where the held middle's dot was. 84 by 44, so its corners (47px out)
-   clear the knobs, whose edges stand 50px out (HANDLE_REACH_PX 72 less 22).
-   The top-left and bottom-right corners cut, drawn in two layers: the chip is
+/* BY SIZE (shell/MoveHandles.tsx; owner, 2026-11-23): the move handles' switch,
+   a chip floating beside the held middle (owner, 2026-11-29: up and left of
+   it, so the point it moves is not hidden under it), 84 by 44, moved to
+   another corner near the view's edges or a knob (bySizeBox). The top-left and bottom-right corners cut, drawn in two layers: the chip is
    the line, its ::before the fill, so the cut corners are outlined too. Off:
    dark, the held orange line, white words. On: the accent fill of every lit
    chip, dark words. The same size and the same two lines either way. */
 .ws__handle-hub.ws__bysize {
   --bysize-cut: 8px;
-  left: -42px;
-  top: -22px;
+  /* Placed by its top left corner beside the point, never on it (shell/MoveHandles bySizeBox). */
+  left: 0;
+  top: 0;
   width: 84px;
   height: 44px;
   padding: 0 4px;

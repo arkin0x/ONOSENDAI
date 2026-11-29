@@ -18,6 +18,15 @@ import type { Resolved } from '../lib/parts'
 export const MIN_REACH = 60
 /** How close the orbit may come to its target: a fifth-gibson step fills a good share of a phone. */
 export const MIN_DISTANCE = 0.6
+/**
+ * How many division cells the view holds top to bottom at the closest the
+ * orbit comes (arkinox, 2026-11-29: "if I want to make a small object, I can't
+ * zoom far enough in in the workshop to actually make use of the 120 division
+ * grid"). At 0.6 a 1/120 cell was a few pixels seen at a slant. Twenty cells
+ * to the view's height is a 1/120 cell about 40px tall on a desktop window
+ * seen straight on, and over 20px at the bench's usual slant.
+ */
+const CLOSE_CELLS = 20
 /** The camera's near and far planes as the bench opens. */
 export const BASE_NEAR = 0.05
 export const BASE_FAR = 200
@@ -25,6 +34,27 @@ export const BASE_FAR = 200
 const FIT_MARGIN = 1.15
 /** How much farther than a snug fit the wheel or a pinch may take you. */
 const REACH_ROOM = 1.5
+
+/**
+ * How close the orbit may come to its target at `division` cells a unit:
+ * close enough that CLOSE_CELLS of them fill the view's height, and never
+ * farther than MIN_DISTANCE, so the coarse divisions (a whole unit to 1/30)
+ * zoom exactly as they always did and only the fine ones let you nearer.
+ */
+export function minDistanceFor(division: number, fovDeg: number): number {
+  const cells = Math.max(1, division)
+  return Math.min(MIN_DISTANCE, CLOSE_CELLS / (cells * 2 * Math.tan((fovDeg * Math.PI) / 360)))
+}
+
+/**
+ * The orbit's min distance from the division's and how far off the camera is
+ * now: as nextMaxDistance, it never rises past the camera's own distance, or
+ * a coarser division chosen while close in would have the controls throw the
+ * camera back out. It goes out the rest of the way as you do.
+ */
+export function nextMinDistance(fit: number, distance: number): number {
+  return Math.min(fit, distance)
+}
 
 /** A sphere in render units round everything a shard draws. */
 export interface Sphere { center: [number, number, number]; radius: number }
@@ -128,11 +158,14 @@ export function nextMaxDistance(fit: number, distance: number): number {
  * whole of the shard behind it, and the near plane pulled out with the
  * distance so the depth buffer keeps its precision there (the faces of a
  * court seen from 200 units must not fight). Never nearer or shallower than
- * the bench opened with, so a small shard draws as it did.
+ * the bench opened with, so a small shard draws as it did. Close in at a
+ * fine division (minDistanceFor) the near plane comes in with the camera, a
+ * tenth of its distance, so what sits at the target is never cut away; from
+ * half a unit out it is the BASE_NEAR it always was.
  */
 export function clipPlanes(distance: number, reach: number): { near: number; far: number } {
   return {
-    near: Math.max(BASE_NEAR, distance * 0.002),
+    near: Math.max(Math.min(BASE_NEAR, distance * 0.1), distance * 0.002),
     far: Math.max(BASE_FAR, (distance + reach) * 1.5),
   }
 }

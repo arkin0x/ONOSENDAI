@@ -96,6 +96,7 @@ import { SyncWarning } from './hud/SyncWarning'
 import { RouteOverlay } from './hud/RouteOverlay'
 import { ViewMenu } from './hud/ViewMenu'
 import { Compass3D } from './scene/Compass3D'
+import { PlaneChip } from './hud/PlaneChip'
 import { PresenceChip } from './hud/PresenceChip'
 import { startPresence } from './store/usePresence'
 import { hydrateRoster } from './store/useRoster'
@@ -508,6 +509,8 @@ export default function App(): JSX.Element {
       <SpectateBar />
       {/* Hidden, never unmounted, while out of the way: each mount is a new WebGL context (scene/Compass3D). */}
       <Compass3D chunk={terrainOn} hidden={crowded || offerUp || deploying || !shows('compass')} onTap={() => setViewMenuOpen((open) => !open)} />
+      {/* D-SPACE | I-SPACE under the compass, out of the way with it (hud/PlaneChip). */}
+      <PlaneChip hidden={crowded || offerUp || deploying || !shows('compass')} />
       {/* Not while spectating: the spectate bar owns the bottom of the screen,
           and on a foldable's wide screen the folded CHAT chip sat on top of
           it. You cannot speak from someone else's head anyway. */}

@@ -344,6 +344,8 @@ export default function App(): JSX.Element {
   // instruments and the tutorial card step aside under it and come back when
   // it closes (terrain/TerrainView.tsx hides its own hotbar, PLACE and SURVEY).
   const bagOpen = useTerrain((s) => s.active && s.sheet)
+  // TERRAIN's compass has the chunk you are in at its centre, your cell a red dot in it (scene/Compass3D).
+  const terrainOn = useTerrain((s) => s.active)
   const crowded = menuCrowded || (isMobile && bagOpen)
   // The menu, the workshop or a game opening puts the bag away, so it never comes back over them.
   const workshopOpen = useWorkshop((s) => s.open)
@@ -505,7 +507,7 @@ export default function App(): JSX.Element {
       {showPanels && !offerUp && <CrashNote where="the menu"><Hud menuOpen={menuCrowded} /></CrashNote>}
       <SpectateBar />
       {/* Hidden, never unmounted, while out of the way: each mount is a new WebGL context (scene/Compass3D). */}
-      <Compass3D hidden={crowded || offerUp || deploying || !shows('compass')} onTap={() => setViewMenuOpen((open) => !open)} />
+      <Compass3D chunk={terrainOn} hidden={crowded || offerUp || deploying || !shows('compass')} onTap={() => setViewMenuOpen((open) => !open)} />
       {/* Not while spectating: the spectate bar owns the bottom of the screen,
           and on a foldable's wide screen the folded CHAT chip sat on top of
           it. You cannot speak from someone else's head anyway. */}

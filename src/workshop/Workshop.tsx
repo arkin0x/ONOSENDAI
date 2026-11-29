@@ -101,7 +101,10 @@ function useBenchInsets(root: React.RefObject<HTMLDivElement>, sheet: SheetKind 
       // The column is the sheet the CSS fixes to the side (styles.css, phase 5).
       const side = !!sheetEl && getComputedStyle(sheetEl).position === 'fixed'
       const guide = el.querySelector('.ws__guide')?.getBoundingClientRect().top
-      const edge = (!side && sheetBox ? sheetBox.top : guide) ?? strip
+      // A sheet of two heights (shell/Sheet `onFull`) frames against its resting height at both, so raising it to FULL never re-frames the object, nor does its height easing between the two.
+      const rest = sheetEl ? parseFloat(getComputedStyle(sheetEl).getPropertyValue('--ws-sheet-rest')) : NaN
+      const sheetTop = sheetBox && sheetEl?.classList.contains('ws__sheet--snap') && Number.isFinite(rest) ? sheetBox.bottom - rest : sheetBox?.top
+      const edge = (!side && sheetBox ? sheetTop : guide) ?? strip
       // SET EYE: a right inset as wide as WHAT YOU SEE's small picture, for
       // the whole time the eye is in hand, folded or not and BIGGER or not,
       // so the bench frames the eye clear of it and never re-frames meanwhile.

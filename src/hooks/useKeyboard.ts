@@ -159,7 +159,7 @@ function pageHidden(): void {
  */
 export function walkCancel(): void {
   const walk = useWalk.getState()
-  if (walk.behind > 0 || walk.open !== null || walk.falling || useCyberspace.getState().proof.status === 'computing') walk.stop()
+  if (walk.behind > 0 || walk.open !== null || walk.falling || walk.riding || useCyberspace.getState().proof.status === 'computing') walk.stop()
   else if (!inRing('walk')) leaveWalk()
 }
 

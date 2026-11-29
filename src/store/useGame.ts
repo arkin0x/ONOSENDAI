@@ -142,10 +142,10 @@ function snapshotView(): ViewSnapshot {
   return { view: s.view, scaleExp: s.scaleExp, cursor: { ...s.cursor }, anchor: { ...s.anchor }, anchorPlane: s.anchorPlane, walking: s.walking, focus: s.focus, focusReturnScale: s.focusReturnScale }
 }
 
-/** Whether WALK is still doing anything: a queued or open segment, a step in flight or a fall. */
+/** Whether WALK is still doing anything: a queued or open segment, a step in flight, a fall or a ride. */
 function walkBusy(): boolean {
   const w = useWalk.getState()
-  return w.queue.length > 0 || w.open !== null || w.running !== null || w.falling
+  return w.queue.length > 0 || w.open !== null || w.running !== null || w.falling || w.riding
 }
 
 /** The last game position on the record inside the bracket opened by `entry`: its newest `teleport` or `move` with a `C` (DECK-0002 §4), or null when there is none (you are at the entry point). */

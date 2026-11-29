@@ -23,6 +23,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { mount, settled, type Host, type Mounted } from '../../test/elementRoot'
 import { PLANE_WORDS, PlaneChip } from '../PlaneChip'
+import { ViewMenu } from '../ViewMenu'
 import { useCyberspace } from '../../store/useCyberspace'
 
 ;(globalThis as { window?: unknown }).window ??= globalThis
@@ -98,3 +99,18 @@ describe('the plane button', () => {
     for (const w of PLANE_WORDS) expect(w.length * (9 * 0.6 + 9 * 0.14)).toBeLessThan(84 - 8)
   })
 })
+
+describe('the view menu', () => {
+  it('has no plane button now that the one under the compass is always in view: BACK, TOP and SUN in one row', async () => {
+    const m = await mount(<ViewMenu onClose={() => {}} />)
+    const text = (h: Host): string => [h.props.children].flat().filter((c) => typeof c === 'string').join('')
+    const ops = m.all().filter((h) => typeof h.props.className === 'string' && (h.props.className as string).split(' ').includes('viewmenu__op'))
+    expect(ops.map(text)).toEqual(['BACK', 'TOP', 'SUN'])
+    expect(m.all().some((h) => /[DI]-SPACE/.test(text(h)))).toBe(false)
+    const rows = m.all().filter((h) => typeof h.props.className === 'string' && (h.props.className as string).split(' ').includes('viewmenu__row'))
+    expect(rows).toHaveLength(1)
+    expect(CSS).toContain('.viewmenu__row--three { grid-template-columns: repeat(3, 1fr); }')
+    await m.unmount()
+  })
+})
+

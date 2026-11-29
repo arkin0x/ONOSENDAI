@@ -4,7 +4,9 @@
  * These are the keys that change how you are looking rather than where you are:
  * Shift+WASD to snap the axes ninety degrees, Tab for the previous view, TOP for
  * top-down (a button only since Escape stopped doing it, arkinox 2026-10-01), C
- * for the canonical orientation facing the black sun, P for the plane. On a
+ * for the canonical orientation facing the black sun. The plane (P) is the
+ * button under the compass (hud/PlaneChip.tsx), always in view, so it has no
+ * seat here (owner, 2026-11-29). On a
  * phone they have no home, and they do not deserve permanent screen space
  * either, because you reach for them once and then navigate for a while.
  *
@@ -16,7 +18,6 @@
 
 import { Box, Earth } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
-import { togglePlaneNow, usePlaneToggle } from '../hooks/usePlaneToggle'
 import { viewCyberspace, viewEarth } from './HyperspacePanel'
 import type { RotateDirection } from '../lib/space'
 import { useEscape } from '../hooks/useEscape'
@@ -26,8 +27,6 @@ interface Props {
 }
 
 export function ViewMenu({ onClose }: Props): JSX.Element {
-  // The plane on show: yours at your head, the view's in a view (D-SPACE flips that one).
-  const { plane } = usePlaneToggle()
   const canGoBack = useCyberspace((s) => s.viewHistory.length > 0)
   // Mounted only while open, so it is a chip on the Escape stack for as long
   // as it lives (arkinox, 2026-10-01).
@@ -56,7 +55,7 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
         <button className="viewmenu__key viewmenu__key--down" onContextMenu={noCallout.onContextMenu} onPointerDown={press(rotate('up'))} aria-label="Rotate down">▼</button>
       </div>
 
-      <div className="viewmenu__row">
+      <div className="viewmenu__row viewmenu__row--three">
         <button
           className="viewmenu__op"
           disabled={!canGoBack}
@@ -66,16 +65,10 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
           className="viewmenu__op"
           onContextMenu={noCallout.onContextMenu} onPointerDown={press(() => useCyberspace.getState().resetView())}
         >TOP</button>
-      </div>
-      <div className="viewmenu__row">
         <button
           className="viewmenu__op"
           onContextMenu={noCallout.onContextMenu} onPointerDown={press(() => useCyberspace.getState().canonicalView())}
         >SUN</button>
-        <button
-          className="viewmenu__op"
-          onContextMenu={noCallout.onContextMenu} onPointerDown={press(togglePlaneNow)}
-        >{plane === 0 ? 'D-SPACE' : 'I-SPACE'}</button>
       </div>
 
       {/* EARTH replaces CLOSE: the menu already dismisses on a canvas tap

@@ -4,7 +4,8 @@
  * At 375x667, 390x844, 430x932 and 844x390 (and a desktop), in HOP and in TERRAIN (whose compass is larger), with the view
  * menu shut and open: the button sits directly under the compass, exactly its width (same left and right edges, a gap of
  * 2 to 12px), as tall as GRAVITY (24px), meets neither the compass, the view menu, the menu button nor the top-left stack,
- * stays on screen, its word fits, and a press flips the plane it names. Nothing reaches a relay: every socket is answered here. With SHOTS=<dir>, a screenshot of each size is saved there.
+ * stays on screen, its word fits, and a press flips the plane it names. The view menu has no plane button of its own and
+ * fits on screen under the button. Nothing reaches a relay: every socket is answered here. With SHOTS=<dir>, a screenshot of each size is saved there.
  *
  * Usage: start the dev server (npx vite --port 5391), then
  *   node scripts/planechip-layout.mjs [http://localhost:5391/]
@@ -70,6 +71,12 @@ for (const size of SIZES) {
     if (r.chip.r > size.w || r.chip.b > size.h) fail(`${label}: off screen`)
     if (r.view && r.view.b > size.h) fail(`${label}: view menu bottom ${r.view.b} is off screen (${size.h})`)
     if (r.view && r.view.t - r.chip.b < 2) fail(`${label}: view menu ${r.view.t - r.chip.b}px under chip`)
+    if (open) {
+      // No plane button in the view menu (the one under the compass replaces it), and the menu fits under --viewmenu-top.
+      const words = await page.evaluate(() => [...document.querySelectorAll('.viewmenu button')].map((b) => b.textContent.trim()))
+      if (words.some((w) => /[DI]-SPACE/.test(w))) fail(`${label}: a plane button in the view menu (${words.join(', ')})`)
+      if (r.view) console.log(`${label}: view menu ${(r.view.b - r.view.t).toFixed(0)}px tall, ${r.view.t.toFixed(0)} to ${r.view.b.toFixed(0)} of ${size.h}`)
+    }
     if (open) {
       // No menu row is covered by the HUD (the walk pad etc.): the topmost thing at each visible button's centre is the menu's own.
       const covered = await page.evaluate(() => {

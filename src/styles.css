@@ -6266,6 +6266,8 @@ select.avatars__input option:checked {
   grid-template-columns: 1fr 1fr;
   gap: 3px;
 }
+/* BACK, TOP and SUN in one row: the plane has its own button under the compass (hud/PlaneChip.tsx). */
+.viewmenu__row--three { grid-template-columns: repeat(3, 1fr); }
 
 .viewmenu__op {
   height: 30px;

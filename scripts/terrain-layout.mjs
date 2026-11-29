@@ -46,7 +46,7 @@ const SIZES = [
   { name: '700x900', w: 700, h: 900, touch: true },
   { name: '930x900', w: 930, h: 900, touch: true },
   // Tablets (owner, 2026-11-29: "chat button on top of inventory 1 at this media query"): from 1101px wide the menu's
-  // panels stand beside the scene and the bottom row is the scene's width; narrower, the menu covers the scene.
+  // panels sit beside the scene and the bottom row is the scene's width; narrower, the menu covers the scene.
   // 1211x973 is the owner's tablet.
   { name: '1000x832', w: 1000, h: 832, touch: true },
   { name: '1024x768', w: 1024, h: 768, touch: true },

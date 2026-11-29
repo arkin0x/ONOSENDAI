@@ -15773,10 +15773,10 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .terrain-hint { translate: var(--hud-skew) 0; }
 :root[data-hud-slide] :is(.terrain-tools, .terrain-hotbar, .terrain-hint) { transition: var(--hud-slide); }
 /* With the menu open beside the scene (a tablet on its side, a desktop) the bottom row is the scene's width, not the
-   screen's (owner, 2026-11-29: "chat button on top of inventory 1"): the hotbar stands centred in the run between CHAT
+   screen's (owner, 2026-11-29: "chat button on top of inventory 1"): the hotbar is centred in the run between CHAT
    (29px, its bubble alone, right of the menu button) and the commit block, a gap from each, rather than in the
    middle of the screen. Where that run is narrower than the row of ten (the scene under about 1340px wide less the two
-   columns), the hotbar stands as two rows of five, 34px slots, low enough to stay under the walk pad and the tools. */
+   columns), the hotbar becomes two rows of five, 34px slots, low enough to stay under the walk pad and the tools. */
 @media (min-width: 1101px) {
   .app:has(.hud__col) .terrain-hotbar {
     translate: calc(var(--hud-skew) + (var(--menu-left) + var(--menu-size) + var(--routeov-gap) + 29px - var(--controls-right) - var(--controls-width)) / 2) 0;

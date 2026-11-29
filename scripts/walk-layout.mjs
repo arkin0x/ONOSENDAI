@@ -23,7 +23,7 @@
  *
  * Nothing reaches a relay: every socket is answered here. With SHOTS=<dir>, screenshots at 390x844 and 844x390 (at rest
  * and with the stick held) and of each tablet with the menu open (TERRAIN at rest; the stick held where the panels
- * stand beside the scene); with VIDEO=<dir>, a short recording of the stick in use at both.
+ * sit beside the scene); with VIDEO=<dir>, a short recording of the stick in use at both.
  *
  * Usage: start the dev server (npx vite --port 5363), then
  *   node scripts/walk-layout.mjs [http://localhost:5363/]
@@ -240,7 +240,7 @@ for (const size of SIZES) {
 }
 
 // A tablet with the menu open (owner, 2026-11-29: "chat button on top of inventory 1 at this media query. also, the move
-// joystick doesnt work with the menu open - touch and drag only seems to look"). From 1101px wide the panels stand
+// joystick doesnt work with the menu open - touch and drag only seems to look"). From 1101px wide the panels sit
 // beside the scene: the stick's zone works there, inside the scene between the panels (8px or more past the left one,
 // short of the right one), clear of every control, and the live ring is drawn whole inside the scene; the controls
 // (CHAT and the hotbar among them) do not overlap; real touches walk with JUMP under a second finger; closing the menu

@@ -2136,7 +2136,8 @@ select.avatars__input option:checked {
 .deploybar__doorchip { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid #ff3b4e; border-radius: 3px; color: #ff8a95; font-size: 11px; }
 /* SEAL IN ROOM on a MOVE or EDIT: offered, not taken; dim until tapped. */
 .deploybar__doorchip--offer { width: 100%; background: none; border-style: dashed; border-color: rgba(255, 59, 78, 0.55); color: #ff8a95; opacity: 0.85; font: inherit; font-size: 11px; cursor: pointer; text-align: left; }
-.deploybar__doorchip-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The room's name whole, on a second line when it needs one, rather than cut to "Sealed…" (owner, 2026-11-29). */
+.deploybar__doorchip-name { flex: 1 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
 /* Four models on a phone-narrow bar: they wrap rather than clip. */
 .deploybar__row--model .deploybar__choices { flex-wrap: wrap; }
 .deploybar__doorchip-x { background: none; border: 0; color: inherit; cursor: pointer; font: inherit; padding: 0 4px; }
@@ -10842,19 +10843,69 @@ select.avatars__input option:checked {
 /* The h of hX keeps its case under the field label's capitals. */
 .view__hx { text-transform: none; }
 
-/* The action in the title row, beside CANCEL: compact, never wrapping, the
-   title giving way first (arkinox, 2026-10-01). */
-.deploybar__head { gap: 6px; }
-.deploybar__head .deploybar__deploy {
-  flex-shrink: 0;
+/* Two lines at the top (owner, 2026-11-29: "We need the name and the icon on
+   the first line, buttons on the second line"): the icon and the name, never
+   covered, ellipsized only when truly long; then the action, which takes the
+   line's width so a new word on it never moves anything, and CANCEL. What the
+   hide is doing is said in a toast (store/deployToast.ts), not on the button. */
+.deploybar__head { display: flex; flex-direction: column; gap: 8px; }
+.deploybar__titleline { gap: 6px; min-width: 0; }
+.deploybar__titleline .deploybar__title strong { color: var(--ok); }
+.deploybar__actions { gap: 6px; }
+.deploybar__actions .deploybar__deploy {
+  flex: 1 1 0;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   margin-top: 0;
-  height: 26px;
+  height: 28px;
   padding: 0 10px;
-  font-size: 8px;
-  letter-spacing: 0.14em;
+  font-size: 9px;
+  letter-spacing: 0.16em;
   border-radius: 5px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+.deploybar__actions .deploybar__cancel { flex: none; height: 28px; }
+/* While it hides: the same word and width, a spinner beside it. */
+.deploybar__spin { flex: none; animation: spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .deploybar__spin { animation: none; } }
+
+/* FADE START and FADE END (owner, 2026-11-29): nothing in the row moves when a
+   value changes. The label takes what the controls leave, the value has a
+   width fixed by the largest it can be at this height, AUTO always holds its
+   place (lit while the value is automatic), and the note under the row stays
+   one line. */
+.deploybar__row--fade .deploybar__label,
+.deploybar__row--fadeend .deploybar__label { flex: 1 1 0; min-width: 0; }
+.deploybar__row--fade .deploybar__btn,
+.deploybar__row--fadeend .deploybar__btn,
+.deploybar__row--fade .deploybar__toggle,
+.deploybar__row--fadeend .deploybar__toggle { flex: none; }
+.deploybar__typed {
+  flex: none;
+  box-sizing: content-box;
+  padding: 0 2px;
+  font-family: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-bottom: 1px dotted rgba(200, 245, 255, 0.35);
+  cursor: text;
+  -webkit-touch-callout: none;
+}
+input.deploybar__typed {
+  height: 22px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: rgba(6, 14, 22, 0.9);
+  outline: none;
+}
+.deploybar__hint--fade,
+.deploybar__hint--fadeend { flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 /* Steppers inside the scrolling bar let the browser pan: a scroll that starts
    on one stays a scroll (useRepeatable scrollSafe). */
 .deploybar__body .deploybar__btn { touch-action: pan-y; }
@@ -10989,6 +11040,14 @@ select.avatars__input option:checked {
   white-space: normal;
   max-width: 320px;
 }
+/* A hide that did not happen (store/deployToast.ts): a warning, on the Builder's chip. */
+.hyperbar--unhiddentoast .hyperbar__label,
+.toast__unhidden {
+  color: var(--warn);
+}
+/* A hide under way: the spinner turns (store/deployToast.ts). */
+.toast__spin { animation: spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .toast__spin { animation: none; } }
 /* Every button in a cell of one size, always in the same order, wrapping to
  * another row when the bar is narrow (arkinox, 2026-11-09: "sit nicely in
  * the same spot every time"). The cell is the longest label, MESSAGE, with

@@ -88,13 +88,13 @@
  * by hand below that, the row's tooltip says what will stand at the chest.
  */
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { DoorClosedLocked } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { DoorClosedLocked, LoaderCircle } from 'lucide-react'
 import { roomOf } from '../lib/doors'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
-import { fadeEndMax, fadeEndStep, fadeStep, inscribedRadius, placingSpheres, sourceLocal } from '../lib/audioItem'
+import { clampWhole, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
 import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, copyLinedUp, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards } from '../store/useShards'
 import { aimedPoint } from '../lib/chests'
 import { snapOffered } from '../lib/pose'
@@ -115,6 +115,7 @@ import { ratioOf, useExperience } from '../lib/experience'
 import { cloudKeyQuote, deployCeiling, deployRoute, localKeySeconds, needsAsk, regionKeyLadder, waitLabel } from '../lib/deployPlan'
 import { useEscape } from '../hooks/useEscape'
 import { useCover } from '../hooks/useCover'
+import { usePressGuard } from '../hooks/usePressGuard'
 import { fitCause, fitHeight, fitHeightAll, outsideAt, reachGibsons, type FitPoint } from '../lib/deployFit'
 import { seedDraftHeight } from '../lib/seeds/plant'
 import { seedSnapOffered } from '../lib/seeds/orientation'
@@ -333,8 +334,6 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const height = useShards((s) => s.deployHeight)
   const unit = useShards((s) => s.deployUnit)
   const status = useShards((s) => s.deployStatus)
-  const error = useShards((s) => s.deployError)
-  const note = useShards((s) => s.deployNote)
   const mining = useShards((s) => s.deployMining)
   const ask = useShards((s) => s.deployAsk)
   const live = useCyberspace((s) => s.live)
@@ -518,6 +517,11 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const placed = useShards((s) => (s.pending !== null && s.placedLast?.pending === s.pending ? s.placedLast : null))
   const here = useAtLastSpot()
 
+  // A click goes only to what was pressed (hooks/usePressGuard.ts): a stepper
+  // that moves the bar's layout under the finger never fires AUTO, SEAL IN
+  // ROOM or the scene behind with the same tap (owner, 2026-11-29).
+  usePressGuard('.deploybar', pending !== null)
+
   // On a copy lined up after a placement, Escape leaves BUILD mode, as it
   // did the moment a placement used to close the bar; CANCEL stays in it.
   useEscape('chip', pending !== null && !filling, () => {
@@ -562,35 +566,48 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // In a room both are said: why the height is the room's, and what that height leaves outside or cuts (review of #633).
   const roomTip = snap ? `The room\u2019s height: it joins the room. The \u00d7 leaves it out, at the height you chose${fitH !== null && fitH > height ? '. Larger than the room: its walls cut it' : ''}` : undefined
   const heightTip = [roomTip, fitTip].filter(Boolean).join('. ') || undefined
+  // The action, one short word (owner, 2026-11-29: "make the button just say
+  // HIDE"), the same while it works: LOCAL only when nothing will be published.
+  // The action said as it is (review of #1010): an EDIT of a shard says EDIT, never MOVE, and a blueprint card is left, not hidden.
+  const verb = placing ? (door ? 'PLACE DOOR' : 'PLACE CHEST') : intoChest ? 'PUT IN CHEST' : moving ? (pending.type === 'shard' ? 'EDIT' : 'MOVE') : pending.type === 'blueprint' ? 'LEAVE' : 'HIDE'
+  const stays = !placing && !intoChest && route !== 'cloud' && (moving ? !(live || movedPublished) : !(live && !cardsLocal))
+  const action = stays ? `${verb} (LOCAL)` : verb
 
   return (
     <div ref={coverRef} className={deployBarClass(pad)} role="dialog" aria-label={intoChest ? 'Aim shard for chest' : pending.type === 'shard' ? 'Deploy shard' : door ? 'Hide door' : `Hide ${pending.type}`}>
-      {/* The title row carries the action, left of CANCEL, so the rest of the
-          bar is free to scroll (arkinox, 2026-10-01). While HOSAKA's ask is up
-          it takes its own row below, since three buttons do not fit here. */}
-      <div className="deploybar__row deploybar__head">
-        <ItemIcon className="deploybar__eye" type={pending.type} coin={pending.type === 'message' && findCashuToken(pending.text) !== null} />
-        <span className="deploybar__title">
-          {title} <strong>{name}</strong>
-        </span>
-        {placed && <span className="deploybar__scope deploybar__again" aria-label={`${placed.count} placed`} title={`${placed.count} placed. Lined up again with the same settings for the next one`}>×{placed.count}</span>}
-        {!ask && (
-          <button
-            className="deploybar__deploy"
-            disabled={empty || working || here || !!lookRefusal || tooBig}
-            title={lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one stands here. Move, or change how it goes out, to place another' : localEst)}
-            onClick={() => { if (placing) useShards.getState().placeChest(); else void useShards.getState().deploy() }}
-            {...noCallout}
-          >
-            {placing ? <>{door ? 'PLACE DOOR' : 'PLACE CHEST'}<GoArrow /></> : empty ? `${pending.type.toUpperCase()} IS EMPTY` : here && !working ? 'PLACED HERE' : working ? (note ? `${note.toUpperCase()}…` : 'HIDING…') : intoChest ? 'PUT IN CHEST' : moving ? (route === 'cloud' ? 'MOVE VIA HOSAKA' : live || movedPublished ? 'MOVE & PUBLISH' : 'MOVE (LOCAL)') : route === 'cloud' ? 'HIDE VIA HOSAKA' : live && !cardsLocal ? 'HIDE & PUBLISH' : 'HIDE (LOCAL)'}
-          </button>
-        )}
-        {/* Once hiding, it finishes where it was placed: CANCEL would only pretend. */}
-        {/* Except while a seed's work is mining: nothing is signed yet, so CANCEL stops it (DECK-0008 §7). */}
-        <button className="deploybar__cancel" disabled={working && !mining} title={mining ? 'Stop mining; nothing is hidden' : working ? 'Already hiding; it finishes where you placed it' : placed ? 'Stop placing this one; Esc leaves build mode' : undefined} onClick={() => useShards.getState().cancelDeploy(true)}>CANCEL</button>
+      {/* Two lines on top, pinned, so the rest of the bar is free to scroll
+          (arkinox, 2026-10-01): the icon and the name, never covered, then
+          the action and CANCEL (owner, 2026-11-29: "We need the name and the
+          icon on the first line, buttons on the second line"). The action is
+          one short word at one width; what the hide is doing, and why it did
+          not happen, is said in the toast (store/deployToast.ts). While
+          HOSAKA's ask is up it takes its own row below, with its yes. */}
+      <div className="deploybar__head">
+        <div className="deploybar__row deploybar__titleline" title={name.trim() ? `${title} ${name}` : undefined}>
+          <ItemIcon className="deploybar__eye" type={pending.type} coin={pending.type === 'message' && findCashuToken(pending.text) !== null} />
+          <span className="deploybar__title">{name.trim() ? <strong>{name}</strong> : title}</span>
+          {placed && <span className="deploybar__scope deploybar__again" aria-label={`${placed.count} placed`} title={`${placed.count} placed. Lined up again with the same settings for the next one`}>×{placed.count}</span>}
+        </div>
+        <div className="deploybar__row deploybar__actions">
+          {!ask && (
+            <button
+              className="deploybar__deploy"
+              disabled={empty || working || here || !!lookRefusal || tooBig}
+              aria-busy={working || undefined}
+              title={lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one is here. Move, or change how it goes out, to place another' : route === 'cloud' ? 'Its key is computed by HOSAKA' : localEst)}
+              onClick={() => { if (placing) useShards.getState().placeChest(); else void useShards.getState().deploy() }}
+              {...noCallout}
+            >
+              {working && <LoaderCircle className="deploybar__spin" size={12} strokeWidth={2.5} aria-hidden />}
+              {placing ? <>{action}<GoArrow /></> : empty ? `${pending.type.toUpperCase()} IS EMPTY` : here && !working ? 'PLACED HERE' : action}
+            </button>
+          )}
+          {/* Once hiding, it finishes where it was placed: CANCEL would only pretend. */}
+          {/* Except while a seed's work is mining: nothing is signed yet, so CANCEL stops it (DECK-0008 §7). */}
+          <button className="deploybar__cancel" disabled={working && !mining} title={mining ? 'Stop mining; nothing is hidden' : working ? 'Already hiding; it finishes where you placed it' : placed ? 'Stop placing this one; Esc leaves build mode' : undefined} onClick={() => useShards.getState().cancelDeploy(true)}>CANCEL</button>
+        </div>
       </div>
 
-      {error && <div className="deploybar__row notice">{error}</div>}
       {cardsLocal && <div className="deploybar__row deploybar__fitnote bp-place__local" role="status">{CARDS_LOCAL_NOTE}</div>}
       {/* 4.3: the icon, the door's name, and an X that leaves this one placement out (R2). */}
       {sealing && (
@@ -681,68 +698,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
       {/* Hidden audio's two spheres (arkinox, 2026-10-23; owner, 2026-11-29):
           full volume inside FADE START, which for a one-shot is the trigger
           zone, then a fade to silence at FADE END. The ghost shows FADE START
-          as blue rings and FADE END as fainter ones. FADE START never reaches
-          past the nearest wall (the stepper stops there, and the deploy
-          clamps it to where it really lands); FADE END may reach past the
-          walls, so a sound near an edge or a corner still fills it, and is
-          always past FADE START. */}
-      {pending.type === 'audio' && (() => {
-        const a = pending.audio
-        const oneShot = a.autoplay && !a.loop
-        // Both spheres as the deploy writes them and a reader reads them, the
-        // rings on the ghost too (lib/audioItem placingSpheres): FADE START in
-        // whole gibsons, never past the room, AUTO half the room; FADE END at
-        // the STEP placed at.
-        const { inner: r, outer: end } = placingSpheres(a, deployPoint(cursor, step, height), height, step)
-        const endMin = Math.floor(r) + 1
-        const endMax = fadeEndMax(height)
-        // A FADE START at or past a chosen FADE END takes FADE END back to its default, one step past it.
-        const keepEnd = (inner: number | undefined): void => {
-          const s = useShards.getState()
-          const p = s.pending
-          if (p?.type !== 'audio' || p.audio.fadeEnd === undefined) return
-          if (p.audio.fadeEnd <= (inner ?? fadeRoom / 2)) s.setDeployFadeEnd(undefined)
-        }
-        const set = (dir: 1 | -1): void => {
-          const s = useShards.getState()
-          const p = s.pending
-          if (p?.type !== 'audio') return
-          const next = fadeStep(p.audio.fade ?? r, fadeRoom, dir)
-          if (next !== null) { s.setDeployFade(next); keepEnd(next) }
-        }
-        const setEnd = (dir: 1 | -1): void => {
-          const s = useShards.getState()
-          if (s.pending?.type !== 'audio') return
-          s.setDeployFadeEnd(fadeEndStep(end, endMin, endMax, dir))
-        }
-        const radius = (v: number): string => `${formatDistance(BigInt(Math.max(1, Math.round(v))))} radius`
-        return (
-          <>
-            <DeployRow
-              kind="fade"
-              label={oneShot ? 'TRIGGER ZONE' : 'FADE START'}
-              hintTitle={oneShot ? 'Entering this sphere starts it. Full volume inside' : 'Full volume inside this sphere'}
-              hint={`${r < 1 ? 'no room here' : radius(r)}${a.fade === undefined ? ' · auto' : ''}`}
-            >
-              <button className="deploybar__btn" {...bind(() => set(-1))} disabled={fadeRoom < 1 || r <= 1} aria-label="Smaller sphere">−</button>
-              <span className="deploybar__value">{r < 1 ? '0' : Math.round(r)}</span>
-              <button className="deploybar__btn" {...bind(() => set(1))} disabled={fadeRoom < 1 || r >= Math.floor(fadeRoom)} aria-label="Larger sphere">+</button>
-              {a.fade !== undefined && <button className="deploybar__toggle" onClick={() => { useShards.getState().setDeployFade(undefined); keepEnd(undefined) }} title="Half the way to the nearest wall" {...noCallout}>AUTO</button>}
-            </DeployRow>
-            <DeployRow
-              kind="fadeend"
-              label="FADE END"
-              hintTitle="Silent from this sphere out. It may reach past the region’s walls"
-              hint={`${radius(end)}${a.fadeEnd === undefined || Math.ceil(a.fadeEnd) <= r ? ' · auto' : ''}`}
-            >
-              <button className="deploybar__btn" {...bind(() => setEnd(-1))} disabled={end <= endMin} aria-label="Smaller fade end">−</button>
-              <span className="deploybar__value">{Math.round(end)}</span>
-              <button className="deploybar__btn" {...bind(() => setEnd(1))} disabled={end >= endMax} aria-label="Larger fade end">+</button>
-              {a.fadeEnd !== undefined && <button className="deploybar__toggle" onClick={() => useShards.getState().setDeployFadeEnd(undefined)} title="One step past FADE START" {...noCallout}>AUTO</button>}
-            </DeployRow>
-          </>
-        )
-      })()}
+          as blue rings and FADE END as fainter ones. Both step by one gibson
+          and take a typed number (FadeSteppers). */}
+      {pending.type === 'audio' && <FadeSteppers audio={pending.audio} height={height} fadeRoom={fadeRoom} cursor={cursor} step={step} bind={bind} />}
 
       {/* Someone else's object from the Shard Feed: a copy that stays exactly
           as placed and credits its author, or LIVE LINK, a reference to their
@@ -855,6 +813,173 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
       </div>
 
     </div>
+  )
+}
+
+/**
+ * Hidden audio's lined-up deploy as the steppers act on it, read fresh from
+ * the stores at each press, since a held stepper repeats one callback (`bind`):
+ * the item, both spheres as the deploy will write them (lib/audioItem
+ * placingSpheres), the room FADE START has where it lands, and the height.
+ */
+function audioNow(): { a: AudioItem; inner: number; outer: number; room: number; height: number } | null {
+  const s = useShards.getState()
+  if (s.pending?.type !== 'audio') return null
+  const cs = useCyberspace.getState()
+  const step = buildStepOf(cs)
+  const at = deployPoint(cs.cursor, step, s.deployHeight)
+  const { inner, outer } = placingSpheres(s.pending.audio, at, s.deployHeight, step)
+  return { a: s.pending.audio, inner, outer, room: inscribedRadius(sourceLocal(at, s.deployHeight), 2 ** s.deployHeight), height: s.deployHeight }
+}
+
+/**
+ * FADE START to `next` whole gibsons, held inside its range. FADE END as shown
+ * stays where it is: an automatic one is one step past FADE START and would
+ * follow it, so it is written out at the value on screen first (owner,
+ * 2026-11-29: "don't make them change the other's value").
+ */
+export function setFadeStart(next: (shown: number) => number): void {
+  const now = audioNow()
+  if (!now) return
+  const range = fadeStartRange(now.room, now.outer)
+  if (!range) return
+  const v = clampWhole(next(Math.round(now.inner)), range)
+  const s = useShards.getState()
+  if (!fadeEndChosen(now.a.fadeEnd, now.inner)) s.setDeployFadeEnd(Math.round(now.outer))
+  s.setDeployFade(v)
+}
+
+/**
+ * Whether FADE START's AUTO may be taken: the automatic sphere, half the way
+ * to the nearest wall, must stay short of FADE END as shown, or AUTO would
+ * push FADE END out to one step past it and a FADE END set by hand would be
+ * lost (review of #1010).
+ */
+export function fadeStartAutoFits(room: number, outer: number): boolean {
+  return Math.round(room / 2) + 1 <= Math.round(outer)
+}
+
+/**
+ * FADE START back to automatic, only where that leaves FADE END where it is
+ * (fadeStartAutoFits): an automatic FADE END is written out at the value on
+ * screen first, as setFadeStart does, so it does not follow.
+ */
+export function setFadeStartAuto(): void {
+  const now = audioNow()
+  if (!now || now.a.fade === undefined || !fadeStartAutoFits(now.room, now.outer)) return
+  const s = useShards.getState()
+  if (!fadeEndChosen(now.a.fadeEnd, now.inner)) s.setDeployFadeEnd(Math.round(now.outer))
+  s.setDeployFade(undefined)
+}
+
+/** FADE END to `next` whole gibsons, held inside its range; FADE START is never touched. */
+export function setFadeEnd(next: (shown: number) => number): void {
+  const now = audioNow()
+  if (!now) return
+  useShards.getState().setDeployFadeEnd(clampWhole(next(Math.round(now.outer)), fadeEndRange(now.inner, now.height)))
+}
+
+/**
+ * FADE START and FADE END (owner, 2026-11-29: "make it so I can independently
+ * adjust the fade start and fade end by units of 1. Make it so the fade end
+ * can't be decremented below the fade start and vice versa, but don't make
+ * them change the other's value"). Each tap is one gibson, a hold repeats,
+ * and a tap on the number types one in. FADE START stops one short of FADE
+ * END and at the room it has where it lands (it never reaches past the
+ * nearest wall, DECK-0007 §4.1); FADE END stops one past FADE START and at
+ * sixteen region sides, and may reach past the walls. AUTO is lit while a
+ * value is automatic (FADE START half the way to the nearest wall, FADE END
+ * one step past FADE START) and a tap on it goes back to that; nothing else
+ * changes a value set by hand. Nothing in the rows moves when a value
+ * changes (styles.css), so a press never shifts the bar under the finger.
+ */
+function FadeSteppers({ audio: a, height, fadeRoom, cursor, step, bind }: { audio: AudioItem; height: number; fadeRoom: number; cursor: Position; step: number; bind: ReturnType<typeof useRepeatable> }): JSX.Element {
+  const oneShot = a.autoplay && !a.loop
+  const { inner: r, outer: end } = placingSpheres(a, deployPoint(cursor, step, height), height, step)
+  const startRange = fadeStartRange(fadeRoom, end)
+  const endRange = fadeEndRange(r, height)
+  const shownStart = r < 1 ? 0 : Math.round(r)
+  const shownEnd = Math.round(end)
+  const startAuto = a.fade === undefined
+  const endAuto = !fadeEndChosen(a.fadeEnd, r)
+  // Each value as wide as the largest it can take, from what a press never
+  // changes, so the row never moves as the number grows: FADE START the room
+  // it has here, FADE END its stepper's top at this height.
+  const startDigits = String(Math.max(1, Math.floor(fadeRoom))).length
+  const endDigits = String(endRange.max).length
+  const radius = (v: number): string => `${formatDistance(BigInt(Math.max(1, Math.round(v))))} radius`
+  return (
+    <>
+      <DeployRow
+        kind="fade"
+        label={oneShot ? 'TRIGGER ZONE' : 'FADE START'}
+        hintTitle={oneShot ? 'Entering this sphere starts it. Full volume inside' : 'Full volume inside this sphere'}
+        hint={r < 1 ? 'no room here' : radius(r)}
+      >
+        <button className="deploybar__btn" {...bind(() => setFadeStart((v) => v - 1))} disabled={!startRange || shownStart <= startRange.min} aria-label="Smaller sphere">−</button>
+        <FadeValue value={shownStart} digits={startDigits} range={startRange} label={oneShot ? 'Trigger zone' : 'Fade start'} onCommit={(v) => setFadeStart(() => v)} />
+        <button className="deploybar__btn" {...bind(() => setFadeStart((v) => v + 1))} disabled={!startRange || shownStart >= startRange.max} aria-label="Larger sphere">+</button>
+        {/* Off while the automatic sphere would reach FADE END: AUTO never moves FADE END. */}
+        <button className={`deploybar__toggle ${startAuto ? 'is-on' : ''}`} aria-pressed={startAuto} disabled={!startAuto && !fadeStartAutoFits(fadeRoom, end)} onClick={() => { if (!startAuto) setFadeStartAuto() }} title={startAuto || fadeStartAutoFits(fadeRoom, end) ? 'Half the way to the nearest wall' : 'Half the way to the nearest wall: past FADE END here, so raise FADE END first'} {...noCallout}>AUTO</button>
+      </DeployRow>
+      <DeployRow
+        kind="fadeend"
+        label="FADE END"
+        hintTitle="Silent from this sphere out. It may reach past the region’s walls"
+        hint={radius(end)}
+      >
+        <button className="deploybar__btn" {...bind(() => setFadeEnd((v) => v - 1))} disabled={shownEnd <= endRange.min} aria-label="Smaller fade end">−</button>
+        <FadeValue value={shownEnd} digits={endDigits} range={endRange} label="Fade end" onCommit={(v) => setFadeEnd(() => v)} />
+        <button className="deploybar__btn" {...bind(() => setFadeEnd((v) => v + 1))} disabled={shownEnd >= endRange.max} aria-label="Larger fade end">+</button>
+        <button className={`deploybar__toggle ${endAuto ? 'is-on' : ''}`} aria-pressed={endAuto} onClick={() => { if (!endAuto) useShards.getState().setDeployFadeEnd(undefined) }} title="One step past FADE START" {...noCallout}>AUTO</button>
+      </DeployRow>
+    </>
+  )
+}
+
+/**
+ * A FADE value, tap to type (as GRID SIZE's in the workshop): any whole
+ * number, held inside `range` when it is committed with Enter or by leaving
+ * the field; Escape puts the field away. Its width is `digits` wide, typing or
+ * not, so nothing beside it moves.
+ */
+function FadeValue({ value, digits, range, label, onCommit }: { value: number; digits: number; range: WholeRange | null; label: string; onCommit: (v: number) => void }): JSX.Element {
+  const [typing, setTyping] = useState<string | null>(null)
+  // Escape can be followed by a blur while the field is removed, with the old text in its closure: that must not commit.
+  const cancelled = useRef(false)
+  const width = { width: `${digits + 0.5}ch` }
+  const commit = (): void => {
+    if (cancelled.current) return
+    const v = typing === null || !range ? null : typedWhole(typing, range)
+    setTyping(null)
+    if (v !== null && v !== value) onCommit(v)
+  }
+  if (typing === null) {
+    return (
+      <button className="deploybar__value deploybar__typed" style={width} disabled={!range} onClick={() => { cancelled.current = false; setTyping(String(value)) }} aria-label={`Type ${label.toLowerCase()}`} title={range ? `Tap to type, ${range.min} to ${range.max}` : undefined} {...noCallout}>
+        {value}
+      </button>
+    )
+  }
+  return (
+    <input
+      className="deploybar__value deploybar__typed"
+      style={width}
+      inputMode="numeric"
+      pattern="[0-9]*"
+      maxLength={digits}
+      autoFocus
+      aria-label={label}
+      placeholder={range ? `${range.min}-${range.max}` : undefined}
+      value={typing}
+      onChange={(e) => setTyping(e.target.value.replace(/[^\d]/g, ''))}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') { e.preventDefault(); commit() }
+        // Escape puts the field away and nothing else; stopPropagation keeps the bar open (useEscape).
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelled.current = true; setTyping(null) }
+      }}
+    />
   )
 }
 

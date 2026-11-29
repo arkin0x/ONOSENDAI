@@ -6,9 +6,9 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  AUDIO_KIND, audioFileName, fadeAt, fadeStep, audioGain, audioInnerTemplate, audioItemOf, decryptAudioFile, encryptAudioFile, fadeRadius,
+  AUDIO_KIND, audioFileName, fadeAt, audioGain, audioInnerTemplate, audioItemOf, decryptAudioFile, encryptAudioFile, fadeRadius,
   fetchableUrl, inscribedRadius, regionBase, sourceLocal, titleFromFileName, type AudioItem, type Local,
-  fadeEndRadius, fadeEndStep, fadeEndMax, placedStepGibsons, sphereTags, deployFadeEnd, placingSpheres,
+  fadeEndRadius, fadeEndMax, placedStepGibsons, fadeStartRange, fadeEndRange, clampWhole, typedWhole, fadeEndChosen, sphereTags, deployFadeEnd, placingSpheres,
 } from '../audioItem'
 import { positionHex } from '../events'
 import { toneWav } from './audioFixture'
@@ -306,31 +306,56 @@ describe('FADE END while placing: the STEP placed at, not the step read back', (
   })
 })
 
-describe('the FADE END stepper on the deploy bar', () => {
-  it('steps by powers of two, never under one past the inner sphere, never over its top', () => {
-    expect(fadeEndStep(9, 9, 1024, 1)).toBe(16)
-    expect(fadeEndStep(16, 9, 1024, 1)).toBe(32)
-    expect(fadeEndStep(16, 9, 1024, -1)).toBe(9)
-    expect(fadeEndStep(64, 9, 1024, -1)).toBe(32)
-    expect(fadeEndStep(1024, 9, 1024, 1)).toBe(1024)
-    expect(fadeEndStep(3, 8.5, 1024, -1)).toBe(9)
+describe('the FADE START and FADE END steppers on the deploy bar (owner, 2026-11-29: "adjustable by units of one")', () => {
+  it('FADE START runs from 1 to the room, and stops one short of FADE END as shown', () => {
+    expect(fadeStartRange(40, 1024)).toEqual({ min: 1, max: 40 })
+    expect(fadeStartRange(40.5, 1024)).toEqual({ min: 1, max: 40 })
+    // FADE END at 142: FADE START stops at 141, whatever the room.
+    expect(fadeStartRange(4000, 142)).toEqual({ min: 1, max: 141 })
+    // Shown rounded: an automatic FADE END of 8.75 reads 9, so FADE START stops at 8.
+    expect(fadeStartRange(4000, 8.75)).toEqual({ min: 1, max: 8 })
+    expect(fadeStartRange(0.5, 1024)).toBeNull()
+  })
+
+  it('FADE END runs from one past FADE START as shown to sixteen region sides', () => {
+    expect(fadeEndRange(64, 6)).toEqual({ min: 65, max: 1024 })
+    // An automatic FADE START of 7.45 reads 7: FADE END may come down to 8, still past the sphere.
+    expect(fadeEndRange(7.45, 6)).toEqual({ min: 8, max: 1024 })
+    expect(fadeEndRange(7.75, 6)).toEqual({ min: 9, max: 1024 })
+    expect(fadeEndRange(0, 0)).toEqual({ min: 1, max: 16 })
     // Past the region's side is allowed: the top is sixteen sides.
     expect(fadeEndMax(6)).toBe(1024)
   })
-})
 
-describe('the FADE stepper on the deploy bar (step 3)', () => {
-  it('steps by powers of two, never past the nearest wall, never under 1', () => {
-    expect(fadeStep(5, 40, 1)).toBe(8)
-    expect(fadeStep(8, 40, 1)).toBe(16)
-    expect(fadeStep(32, 40, 1)).toBe(40)
-    expect(fadeStep(40, 40.5, 1)).toBe(40)
-    expect(fadeStep(16, 40, -1)).toBe(8)
-    expect(fadeStep(9, 40, -1)).toBe(8)
-    expect(fadeStep(1, 40, -1)).toBe(1)
-    expect(fadeStep(3, 0.5, 1)).toBeNull()
+  it('one tap is one gibson, held inside the range: no powers of two', () => {
+    const end = fadeEndRange(128, 9)
+    expect(clampWhole(140 + 1, end)).toBe(141)
+    expect(clampWhole(129 - 1, end)).toBe(129)
+    expect(clampWhole(141 - 1, end)).toBe(140)
+    const start = fadeStartRange(4000, 142)!
+    expect(clampWhole(64 + 1, start)).toBe(65)
+    expect(clampWhole(141 + 1, start)).toBe(141)
+    expect(clampWhole(1 - 1, start)).toBe(1)
   })
 
+  it('a typed number is any whole number, held inside the range', () => {
+    const end = fadeEndRange(64, 9)
+    expect(typedWhole('300', end)).toBe(300)
+    expect(typedWhole('12', end)).toBe(65)
+    expect(typedWhole('99999', end)).toBe(8192)
+    expect(typedWhole(' 1 2 3 ', end)).toBe(123)
+    expect(typedWhole('', end)).toBeNull()
+  })
+
+  it('FADE END is chosen only when it is past FADE START', () => {
+    expect(fadeEndChosen(undefined, 4)).toBe(false)
+    expect(fadeEndChosen(4, 4)).toBe(false)
+    expect(fadeEndChosen(5, 4)).toBe(true)
+    expect(fadeEndChosen(4.2, 4)).toBe(true)
+  })
+})
+
+describe('the FADE START sphere a deploy writes', () => {
   it('a deploy writes it in whole gibsons, clamped to the room where it really lands', () => {
     const at = { x: (1n << 70n) + 10n, y: (1n << 70n) + 32n, z: (1n << 70n) + 32n }
     // 10 gibsons from the region's low x wall (10.5 from the gibson centre).

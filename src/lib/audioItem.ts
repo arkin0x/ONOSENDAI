@@ -365,41 +365,55 @@ export function audioGain(source: Local, listener: Local, radius: number, end: n
   return loudness ** LOUDNESS_TO_AMPLITUDE
 }
 
+/** A stepper's whole-gibson range, both ends included. */
+export interface WholeRange { min: number; max: number }
+
 /**
- * The fade sphere's next radius on the deploy bar's FADE stepper, in whole
- * gibsons: the next power of two up or down from where it is, never past
- * `max` (the distance to the region's nearest wall from where it lands, so
- * the sphere never pokes out of the hide region) and never under 1. Null
- * when there is no room for a sphere at all.
+ * FADE START's range on the deploy bar, in whole gibsons (owner, 2026-11-29:
+ * "These just need to be adjustable by units of one"): from 1 up to the
+ * room the sphere has where it lands (`room`, the distance to the region's
+ * nearest wall, DECK-0007 §4.1), and one short of FADE END as the bar shows
+ * it (`outer`), so the two never meet. Null when there is no room for a
+ * sphere at all.
  */
-export function fadeStep(current: number, max: number, dir: 1 | -1): number | null {
-  const top = Math.floor(max)
+export function fadeStartRange(room: number, outer: number): WholeRange | null {
+  const top = Math.floor(room)
   if (top < 1) return null
-  if (dir > 0) {
-    let p = 1
-    while (p <= current) p *= 2
-    return Math.min(p, top)
-  }
-  let p = 1
-  while (p * 2 < current) p *= 2
-  return Math.max(1, Math.min(p, top))
+  return { min: 1, max: Math.max(1, Math.min(top, Math.round(outer) - 1)) }
 }
 
 /**
- * The silent sphere's next radius on the deploy bar's FADE END stepper, in
- * whole gibsons: the next power of two up or down from where it is, never
- * under `min` (one past the full-volume sphere) and never over `max`.
+ * FADE END's range on the deploy bar, in whole gibsons: from one past FADE
+ * START as the bar shows it (`inner`, rounded, so always past the sphere
+ * itself) up to the stepper's top (fadeEndMax).
  */
-export function fadeEndStep(current: number, min: number, max: number, dir: 1 | -1): number {
-  const lo = Math.max(1, Math.ceil(min))
-  const hi = Math.max(lo, Math.floor(max))
-  let p = 1
-  if (dir > 0) {
-    while (p <= current) p *= 2
-  } else {
-    while (p * 2 < current) p *= 2
-  }
-  return Math.max(lo, Math.min(p, hi))
+export function fadeEndRange(inner: number, height: number): WholeRange {
+  const min = Math.round(inner) + 1
+  return { min, max: Math.max(min, fadeEndMax(height)) }
+}
+
+/** `v` rounded to a whole gibson and held inside `range`. */
+export function clampWhole(v: number, range: WholeRange): number {
+  return Math.max(range.min, Math.min(range.max, Math.round(v)))
+}
+
+/**
+ * A number typed into a FADE value: digits only, held inside `range`. Null
+ * for nothing typed, which changes nothing.
+ */
+export function typedWhole(text: string, range: WholeRange): number | null {
+  const digits = text.replace(/[^\d]/g, '')
+  if (digits === '') return null
+  return clampWhole(Number(digits), range)
+}
+
+/**
+ * Whether the hider chose FADE END: a `fadeEnd` past the full-volume sphere
+ * `inner` is theirs (deployFadeEnd); none, or one not past it, is the
+ * automatic one step past FADE START.
+ */
+export function fadeEndChosen(fadeEnd: number | undefined, inner: number): boolean {
+  return fadeEnd !== undefined && Math.ceil(fadeEnd) > inner
 }
 
 /** The FADE END stepper's top: sixteen region sides, so the sphere stays on screen. Not a rule of the spec. */

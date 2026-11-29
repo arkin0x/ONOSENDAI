@@ -5099,6 +5099,8 @@ export const useShards = create<ShardsState>((set, get) => {
       // thing: two signatures, and the item in the bag twice (found in
       // review, 2026-10-07).
       if (get().deployStatus === 'working') return
+      // Each press starts clean: the last refusal goes, so the same refusal again is said again (store/deployToast.ts, review of #1010).
+      if (get().deployError !== null) set({ deployStatus: 'idle', deployError: null })
       const cs = cyber()
       // The center of the build cursor's cell at the zoom you are building in
       // (or of the region, for a bag smaller than a cell), where the ghost

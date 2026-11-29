@@ -208,7 +208,7 @@ import { chainStopOf, onV1HopList, relayFreezeOf, respawnPointOf } from '../lib/
 import { moveStepOf } from '../lib/buildCursor'
 import { targetColor, type CyberTarget } from '../lib/targets'
 import { useSecrets } from './useSecrets'
-import { useToast } from './useToast'
+import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { useChainUi } from './useChainUi'
 import type { SelfCrypto } from '../lib/muteList'
 import { forgetUnsent, unsentOf } from '../lib/unsent'
@@ -1096,7 +1096,8 @@ export interface CyberspaceState {
   popView: () => void
   resetView: () => void
   canonicalView: () => void
-  togglePlane: () => void
+  /** `quiet`: a held switch says nothing (a key's repeat). */
+  togglePlane: (opts?: { quiet?: boolean }) => void
   /** Line up a plane for the next commit; the scene switches to it at once. */
   setPlane: (plane: Plane) => void
   applyProofMessage: (msg: ProofResponse) => void
@@ -4507,13 +4508,41 @@ const lanes = {
 export interface WalkLaneHooks { landed: () => void; failed: (message: string) => void; dropped: () => void }
 let laneHooks: WalkLaneHooks | null = null
 /**
- * Whether WALK holds a plane switch at your head now (store/useWalk.ts
- * registers it): true while steps it planned in the plane on screen are
- * still on their way or a fall is in the air.
+ * Why WALK holds a plane switch at your head now, in the words the switch
+ * shows, or null (store/useWalk.ts registers it): steps it planned in the
+ * plane on screen are still on their way, or a fall is in the air.
  */
-let planeGuard: (() => boolean) | null = null
-export function setPlaneGuard(guard: (() => boolean) | null): void {
+let planeGuard: (() => string | null) | null = null
+export function setPlaneGuard(guard: (() => string | null) | null): void {
   planeGuard = guard
+}
+
+/** What a held plane switch says (owner's voice: short). A fall in the air. */
+export const PLANE_WAITS_FALL = 'Lands first.'
+/** Walk steps on their way. */
+export const PLANE_WAITS_STEP = 'After this step.'
+/** A move's proof computing. */
+export const PLANE_WAITS_MOVE = 'After this move.'
+/** A route paused on a declined signature, its proof kept for RESUME. */
+export const PLANE_WAITS_SIGNATURE = 'Sign or cancel the waiting move first.'
+/** A HOSAKA movement job under way (a quote or a job, not a balance top-up). */
+export const PLANE_WAITS_HOSAKA = 'After the HOSAKA job.'
+
+/**
+ * Why the plane you have lined up at your head cannot switch now, or null.
+ * A proof is made for one plane: one computing, or one kept for RESUME after
+ * a declined signature, is signed in the plane it was made for, so the plane
+ * waits for it (a kept proof signed after a switch named the wrong plane). A
+ * HOSAKA job lands in its own plane, and a switch while it runs left the chip
+ * reading one plane and the scene showing the other. WALK's steps and falls
+ * land where they were planned (planeGuard).
+ */
+function planeSwitchHold(s: CyberspaceState): string | null {
+  if (s.proof.status === 'computing') return s.walking ? PLANE_WAITS_STEP : PLANE_WAITS_MOVE
+  if (s.plan?.awaiting) return PLANE_WAITS_SIGNATURE
+  // A movement job only (a quote or a job record): a balance top-up's invoice moves nothing.
+  if (s.cloud.status !== 'idle' && s.cloud.status !== 'error' && (s.cloud.job !== null || s.cloud.quote !== null)) return PLANE_WAITS_HOSAKA
+  return s.walking ? planeGuard?.() ?? null : null
 }
 
 export function setWalkLaneHooks(hooks: WalkLaneHooks | null): void {
@@ -6786,18 +6815,19 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // up at your head is untouched, and RETURN puts the scene back in it.
     if (focus?.drive && get().exploreIndex === null) { set({ anchorPlane: plane, focus: { ...focus, plane } }); return }
     // A switch is only ever for looking: nothing is signed or published, and
-    // the next move lands in the plane on screen (owner, 2026-11-29). WALK
-    // holds it while steps it has already planned in the plane on screen are
-    // still on their way, a fall among them, as a proof holds it above: they
-    // land where they were planned, and the plane on screen then matches.
-    if (get().walking && get().atHead() && planeGuard?.()) return
+    // the next move lands in the plane on screen (owner, 2026-11-29). It
+    // waits while a move made for the plane on screen is still on its way:
+    // WALK's steps and falls, a proof kept for RESUME, a HOSAKA job
+    // (planeSwitchHold). They land where they were made, and the plane on
+    // screen then matches.
+    if (get().atHead() && planeSwitchHold(get()) !== null) return
     const next: Partial<CyberspaceState> = { plane, proof: IDLE_PROOF }
     if (get().exploreIndex === null) next.anchorPlane = plane
     set(next)
   },
 
   // The plane on show flips: yours at your head, the view's in a view.
-  togglePlane: () => {
+  togglePlane: (opts) => {
     const s = get()
     // Watching someone, or in a chain's history, the switch shows the other
     // plane at the same spot and nothing else (owner, 2026-11-29: "why cant
@@ -6810,6 +6840,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // same.
     if (!s.focus?.drive && (s.spectate !== null || s.exploreIndex !== null)) {
       set({ anchorPlane: s.anchorPlane === 0 ? 1 : 0 })
+      return
+    }
+    // Held (a move on its way in the plane on screen): it says why, briefly, rather than doing nothing.
+    const held = s.focus?.drive ? (s.proof.status === 'computing' ? PLANE_WAITS_MOVE : null) : s.atHead() ? planeSwitchHold(s) : null
+    if (held) {
+      // Never over a toast that waits for a tap, and once per press, not per key repeat.
+      if (!opts?.quiet && !useToast.getState().toast?.sticky) useToast.getState().show({ label: 'PLANE', meta: held, mark: 'place', ms: BRIEF_TOAST_MS })
       return
     }
     const shown = s.atHead() ? s.plane : s.anchorPlane
@@ -7022,7 +7059,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     set({
       position: newPosition,
       headPlane: plane,
-      ...(following ? { anchor: newPosition, anchorPlane: plane } : {}),
+      // The plane lined up goes with the plane landed in: a HOSAKA proof lands
+      // in its job's plane, which the chip (the plane lined up) has to read.
+      ...(following ? { anchor: newPosition, anchorPlane: plane, plane } : {}),
       pendingTarget: null,
       proof: {
         status: 'done',
@@ -7449,8 +7488,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // where they were seen changes nothing on screen.
     const anchor = samePosition(get().anchor, to.position) ? get().anchor : { ...to.position }
     // A plane switched while watching (togglePlane) holds until they move: a
-    // fetch that brings nothing new keeps it, a new move shows their plane.
-    const moved = events.length !== prev.events.length || anchor !== get().anchor
+    // new head shows their plane; a fetch that only brings older events, or
+    // the same ones again, keeps it (counts said a refetch was a move).
+    const moved = (head?.id ?? null) !== (prev.actions[prev.actions.length - 1]?.id ?? null)
     set({
       spectate: {
         ...prev,

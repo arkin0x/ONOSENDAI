@@ -140,7 +140,7 @@ import { moveDirection, type MoveName } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
-import { AIM_CHANGED_MESSAGE, MAX_COMPUTE_HEIGHT, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace } from './useCyberspace'
+import { AIM_CHANGED_MESSAGE, MAX_COMPUTE_HEIGHT, PLANE_WAITS_FALL, PLANE_WAITS_STEP, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace } from './useCyberspace'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { standing, walkStep, type WalkStep } from './walkStep'
 import { planWalkMove, walkHeading, type Stepper, type WalkHeading } from '../lib/walkSlide'
@@ -1593,10 +1593,16 @@ useCyberspace.subscribe((s, prev) => {
  * on screen and your head's agree again, and the next step crosses.
  */
 export function planeHeld(): boolean {
-  const w = useWalk.getState()
-  return fall !== null || w.open !== null || w.queue.length > 0 || w.running !== null || w.handed > 0
+  return planeHeldWhy() !== null
 }
-setPlaneGuard(planeHeld)
+
+/** planeHeld, in the words the switch shows when it waits: a fall comes down first, steps land first. */
+export function planeHeldWhy(): string | null {
+  const w = useWalk.getState()
+  if (fall !== null) return PLANE_WAITS_FALL
+  return w.open !== null || w.queue.length > 0 || w.running !== null || w.handed > 0 ? PLANE_WAITS_STEP : null
+}
+setPlaneGuard(planeHeldWhy)
 
 /** Whether `ahead` events ahead (store/walkAhead.ts) shows the LOSING SYNC warning at all. */
 export function losingSync(ahead: number): boolean {

@@ -200,6 +200,10 @@ describe('what each form draws', () => {
     // A glow is drawn only on POINTS (DECK-0003 §1.16), which is never a box.
     expect(boxableShard(withGlow(cube('glow', 4, [1, 1, 1], { mode: 'points' }), { style: 'light', radius: 120, strength: 50 }))).toBe(false)
     expect(boxableShard({ ...cube('arch'), parts: [{ ref: 0, at: [0, 0, 0] }] } as unknown as ShardModel)).toBe(false)
+    // A portal surface draws the far end through its faces (DECK-0003 §1.19): never a box, flagged at the top or in `extra`.
+    expect(boxableShard(cube('window', 4, [1, 1, 1], { extra: { portal: true } } as Partial<ShardModel>))).toBe(false)
+    expect(boxableShard({ ...cube('window2'), portal: true } as unknown as ShardModel)).toBe(false)
+    expect(boxableShard(cube('notportal', 4, [1, 1, 1], { extra: { portal: 'yes' } } as Partial<ShardModel>))).toBe(true)
     expect(boxableShard(cube('spin', 4, [1, 1, 1], { extra: { anim: [['turn', 'y', 1, 20, 0]] } } as Partial<ShardModel>))).toBe(false)
   })
 

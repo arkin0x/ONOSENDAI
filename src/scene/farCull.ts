@@ -221,18 +221,29 @@ export function shardFaceColour(shard: ShardModel): [number, number, number] {
 }
 
 /**
+ * Whether a model is a portal surface (DECK-0003 §1.19): `portal` exactly
+ * true, at the top or in `extra`, as lib/portal.ts isPortal reads it once
+ * portals land. Read here directly so this holds whichever lands first.
+ */
+export function portalSurface(s: ShardModel): boolean {
+  const top = (s as { portal?: unknown }).portal
+  return (top !== undefined ? top : s.extra?.portal) === true
+}
+
+/**
  * Whether a shard may be drawn as a box when small: solid, with faces, fully
- * opaque, still, with no placed objects, no point size and no glow. A box is
- * a fair picture of a solid thing a few pixels across; it is not one of a
- * cloud of points, a see-through shard, a glow, or a whole arrangement of
- * placed objects, which keep their own form down to the dot.
+ * opaque, still, with no placed objects, no point size and no glow, and not a
+ * portal. A box is a fair picture of a solid thing a few pixels across; it is
+ * not one of a cloud of points, a see-through shard, a glow, a portal's
+ * window (its faces show the far end, never their colours), or a whole
+ * arrangement of placed objects, which keep their own form down to the dot.
  */
 const boxables = new WeakMap<ShardModel, boolean>()
 export function boxableShard(shard: ShardModel): boolean {
   let ok = boxables.get(shard)
   if (ok !== undefined) return ok
   const look = pointLookOf(shard)
-  ok = shard.mode === 'solid' && shard.faces.length > 0 && !(shard.parts?.length) && drawnOpacity(shard) === 1 && look.glow === undefined && look.pointSize === undefined && animOf(shard).length === 0
+  ok = shard.mode === 'solid' && shard.faces.length > 0 && !(shard.parts?.length) && !portalSurface(shard) && drawnOpacity(shard) === 1 && look.glow === undefined && look.pointSize === undefined && animOf(shard).length === 0
   boxables.set(shard, ok)
   return ok
 }

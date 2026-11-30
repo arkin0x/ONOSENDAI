@@ -40,6 +40,12 @@ export interface PlacedBuffers<S = unknown> {
   outline: BufferGeometry | null
   /** Only a lit draw has insides, so it is made the first time one asks. */
   inside: () => BufferGeometry
+  /**
+   * The vertex dots one per place (scene/stackedDots.ts), made the first time
+   * a world placement asks, so an object placed many times sends them once;
+   * null when no two corners share a place.
+   */
+  dots: () => BufferGeometry | null
   /** Every geometry made so far, to let go together. */
   geometries: () => BufferGeometry[]
 }

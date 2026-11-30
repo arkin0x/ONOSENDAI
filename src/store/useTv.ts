@@ -869,7 +869,8 @@ function beginShot(shot: Shot, now: number, id: number): void {
   useTv.setState({
     shot,
     played: 0,
-    tapeTime: shot.start,
+    // A shot opening on a BUILDING beat opens a second before its layer, so the layer's burst plays with the beat (store/useTvTerrain.ts), not at the cut.
+    tapeTime: shot.beats[0]?.stay ? shot.start - 1 : shot.start,
     scaleExp,
     // A shot that follows straight on keeps its camera: a new framing would be a cut.
     framing: ride ? WARP_FRAMING : continues ? { ...s.framing, from: s.framing.to } : terrain ? terrainFraming(shot.id) : shotFraming(shot.id),

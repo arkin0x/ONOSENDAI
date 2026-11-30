@@ -17,11 +17,12 @@
 
 import { getEventHash, verifyEvent, type VerifiedEvent } from 'nostr-tools/pure'
 import { request } from '../idb'
-import type { NostrEvent } from '../events'
+import { actionLink, hopProofForm, parseAction, type NostrEvent } from '../events'
+import { isSlim, slimOf } from '../slimEvent'
 import { carried, countRow, inTransaction } from './store'
 import { verdictOf, type ChainVerdict } from './chainVerdicts'
 import { CHAIN_RULES_EPOCH } from '../chainRulesEpoch'
-import { BUDGET_KEY, CHAINS, EMPTY_BUDGET, EVENTS, META, PARTED, eventOf, nip01Rank, rowOf, type BudgetTotals, type EventRow, type Nip01Flag } from './schema'
+import { BUDGET_KEY, CHAINS, EMPTY_BUDGET, EVENTS, META, PARTED, eventOf, nip01Rank, rowOf, utf8Bytes, type BudgetTotals, type EventRow, type Nip01Flag } from './schema'
 
 /** The small record of one identity's chain. */
 export interface ChainRecord {
@@ -68,6 +69,12 @@ export type ChainCommitResult =
   | { status: 'lost'; record: ChainRecord | null }
 
 const placesFrom = (pubkey: string, n: number): IDBKeyRange => IDBKeyRange.bound([pubkey, n], [pubkey, Infinity])
+/**
+ * The places a chain's record covers, and no further. A long commit writes its
+ * rows in batches before the record names them (commitInBatches): until then
+ * they sit past the record's length, and nothing that reads the chain sees them.
+ */
+export const placesBelow = (pubkey: string, length: number): IDBKeyRange => IDBKeyRange.bound([pubkey, 0], [pubkey, Math.max(0, length - 1)])
 
 /**
  * A row taking its place in a chain: the row that is here when there is one.
@@ -117,6 +124,10 @@ async function stripPlaces(events: IDBObjectStore, ids: string[]): Promise<void>
  * not only in the browser's cache, by then.
  */
 export async function commitChain(db: IDBDatabase, c: ChainCommit, now = Date.now()): Promise<ChainCommitResult> {
+  if (c.rows.length > BATCH_FROM_ROWS) {
+    const batched = await commitInBatches(db, c, now)
+    if (batched !== null) return batched
+  }
   const tx = db.transaction([EVENTS, CHAINS, META], 'readwrite', { durability: 'strict' })
   return inTransaction<ChainCommitResult>(tx, async () => {
     const events = tx.objectStore(EVENTS)
@@ -134,11 +145,11 @@ export async function commitChain(db: IDBDatabase, c: ChainCommit, now = Date.no
     if (wantsChange && !already) {
       const stay = new Set(c.rows.map((r) => r.event.id))
       // Everything from the first place that changes. With no record yet that is
-      // nothing, unless a move into rows was cut short before it switched.
-      if (!record || c.keep < record.length) {
-        const old = await request(events.index('byChain').getAllKeys(placesFrom(c.pubkey, record ? c.keep : 0))) as string[]
-        await stripPlaces(events, old.filter((id) => !stay.has(id)))
-      }
+      // nothing, unless a move into rows was cut short before it switched; past
+      // the record's length, only rows of a batched commit that did not finish
+      // (commitInBatches), which this commit's places replace.
+      const old = await request(events.index('byChain').getAllKeys(placesFrom(c.pubkey, record ? c.keep : 0))) as string[]
+      await stripPlaces(events, old.filter((id) => !stay.has(id)))
       for (let i = 0; i < c.rows.length; i++) {
         const had = await request(events.get(c.rows[i].event.id)) as EventRow | undefined
         const row = placed(had, c.rows[i], c.pubkey, c.keep + i, now)
@@ -169,6 +180,77 @@ export async function chainHead(db: IDBDatabase, pubkey: string): Promise<ChainR
   return (await request(os.get(pubkey)) as ChainRecord | undefined) ?? null
 }
 
+/** From this many rows, a commit that only adds to the chain is written in batches (commitInBatches). */
+export const BATCH_FROM_ROWS = 500
+/** How many rows one batch writes. */
+const COMMIT_BATCH = 200
+
+/**
+ * A long commit that only adds to the chain (2026-11-30: a fresh device taking
+ * in a 20,000-move chain from the relays was one transaction of about 165 MB,
+ * 23 s on a desktop and a minute in a private window; the worker was given up
+ * mid-write, and a reload then found nothing under the marker). Null when it is
+ * not one, and the single transaction runs as before.
+ *
+ * The rows go in batches of COMMIT_BATCH, each its own transaction, at the
+ * places they will hold, all past the record's length, where nothing that
+ * reads the chain looks (placesBelow). Each batch first checks that the record
+ * still names the head this commit extends, so a tab that moved meanwhile
+ * makes this commit `lost`, as it would the single transaction. A row already
+ * there as it should be is not written again, so a commit cut short by a
+ * reload, asked again, picks up where it stopped. Then one small strict
+ * transaction checks the head once more, checks that every place holds its row,
+ * and writes the record: from that moment, and not before, the chain reads the
+ * new rows. Either every row is the chain, or none is.
+ */
+async function commitInBatches(db: IDBDatabase, c: ChainCommit, now: number): Promise<ChainCommitResult | null> {
+  const first = await chainHead(db, c.pubkey)
+  if ((first?.length ?? 0) !== c.keep || (first?.headId ?? null) !== c.expectHead) return null
+  for (let i = 0; i < c.rows.length; i += COMMIT_BATCH) {
+    const tx = db.transaction([EVENTS, CHAINS, META], 'readwrite')
+    const lost = await inTransaction<ChainRecord | null | false>(tx, async () => {
+      const record = await request(tx.objectStore(CHAINS).get(c.pubkey)) as ChainRecord | undefined
+      if ((record?.headId ?? null) !== c.expectHead || (record?.length ?? 0) !== c.keep) return record ?? null
+      const events = tx.objectStore(EVENTS)
+      const meta = tx.objectStore(META)
+      const totals = await readBudget(meta)
+      let wrote = false
+      for (let k = i; k < Math.min(i + COMMIT_BATCH, c.rows.length); k++) {
+        const had = await request(events.get(c.rows[k].event.id)) as EventRow | undefined
+        const row = placed(had, c.rows[k], c.pubkey, c.keep + k, now)
+        if (had && JSON.stringify(row) === JSON.stringify(had)) continue
+        budgetFor(had, row, totals)
+        events.put(row)
+        wrote = true
+      }
+      if (wrote) meta.put({ key: BUDGET_KEY, value: totals })
+      return false
+    })
+    if (lost !== false) return { status: 'lost', record: lost }
+  }
+  const tx = db.transaction([EVENTS, CHAINS, META], 'readwrite', { durability: 'strict' })
+  return inTransaction<ChainCommitResult>(tx, async () => {
+    const events = tx.objectStore(EVENTS)
+    const chains = tx.objectStore(CHAINS)
+    const record = await request(chains.get(c.pubkey)) as ChainRecord | undefined
+    if ((record?.headId ?? null) !== c.expectHead || (record?.length ?? 0) !== c.keep) return { status: 'lost', record: record ?? null }
+    const ids = c.rows.map((r) => r.event.id)
+    const held = await request(events.index('byChain').getAllKeys(placesFrom(c.pubkey, c.keep))) as string[]
+    const stay = new Set(ids)
+    // Rows of an earlier attempt that this one does not hold: out of the chain.
+    await stripPlaces(events, held.filter((id) => !stay.has(id)))
+    const placedNow = await request(events.index('byChain').getAllKeys(IDBKeyRange.bound([c.pubkey, c.keep], [c.pubkey, c.keep + ids.length - 1]))) as string[]
+    for (let k = 0; k < ids.length; k++) if (placedNow[k] !== ids[k]) throw new Error(`a batched commit's row is not at its place: ${k}`)
+    for (const id of c.acks) {
+      const row = await request(events.get(id)) as EventRow | undefined
+      if (row && row.acked !== 1) events.put({ ...row, acked: 1 })
+    }
+    const generation = (record?.generation ?? 0) + 1
+    chains.put({ ...record, pubkey: c.pubkey, own: true, spawnId: c.spawnId, headId: c.headId, length: c.length, generation, savedAt: c.savedAt, held: c.held, stats: c.stats } satisfies ChainRecord)
+    return { status: 'ok', changed: true, repeated: false, generation }
+  })
+}
+
 /** A chain as read back. */
 export interface ChainRead {
   events: NostrEvent[]
@@ -194,7 +276,7 @@ export async function readChain(db: IDBDatabase, pubkey: string): Promise<ChainR
   const tx = db.transaction([CHAINS, EVENTS], 'readonly')
   const record = await request(tx.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
   if (!record) return null
-  const rows = await request(tx.objectStore(EVENTS).index('byChain').getAll(placesFrom(pubkey, 0))) as EventRow[]
+  const rows = await request(tx.objectStore(EVENTS).index('byChain').getAll(placesBelow(pubkey, record.length))) as EventRow[]
   if (rows.length !== record.length || rows[rows.length - 1]?.id !== record.headId) {
     throw new Error(`the rows of a chain do not match its record: ${rows.length} rows for ${record.length}`)
   }
@@ -404,6 +486,87 @@ export async function flagRows(db: IDBDatabase, checked: NostrEvent[]): Promise<
   }
 }
 
+/** How many rows one transaction of a diet rewrites. */
+const SLIM_BATCH = 200
+
+/** What a diet of a chain's rows did. */
+export interface SlimRun {
+  /** Rows written slim. */
+  slimmed: number
+  /** Rows left whole: not of this chain, not checked, not on a relay, slim already, or nothing to drop. */
+  kept: number
+  /** The first row that did not read back slim, which stopped the run; null when none. */
+  unread: string | null
+}
+
+/** BigInts as text and the `mp` left out, for comparing what the rules read of an action. */
+const ruleView = (v: unknown): string => JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? `${x}n` : k === 'mp' ? undefined : x))
+
+/**
+ * Whether the chain rules read `slim` exactly as they read `whole`: the same
+ * action, links and proof form, every field but the openings the same.
+ */
+function readsTheSame(whole: NostrEvent, slim: NostrEvent): boolean {
+  return ruleView(parseAction(whole)) === ruleView(parseAction(slim))
+    && ruleView(actionLink(whole)) === ruleView(actionLink(slim))
+    && hopProofForm(whole) === hopProofForm(slim)
+}
+
+/**
+ * Drop the openings of these rows of `pubkey`'s chain (lib/slimEvent.ts),
+ * the compact form a long chain is kept in (2026-11-30: the owner's 20,000
+ * moves were 140 MB of rows, read whole on every load).
+ *
+ * A row is slimmed only when all of these hold, in the transaction that
+ * writes it: it is a row of this chain; its signature was checked (NIP-01
+ * flag 1); a relay has it (acked), so the whole action is never only here;
+ * and it hashes to its id as it is, so the bytes slimmed are the bytes that
+ * were checked. The slim form is made and checked before anything is written:
+ * it names itself (isSlim), and the chain rules read it as they read the whole
+ * (readsTheSame). Each batch is one transaction, so a row is whole or slim,
+ * never between. Then every row written is read back, and one that does not
+ * read back slim stops the run and is named. Nothing is deleted: the row keeps
+ * its place, its flags and its verdict, which the rules reach the same way on
+ * both forms.
+ */
+export async function slimChainRows(db: IDBDatabase, pubkey: string, ids: string[]): Promise<SlimRun> {
+  const run: SlimRun = { slimmed: 0, kept: 0, unread: null }
+  for (let i = 0; i < ids.length; i += SLIM_BATCH) {
+    const batch = ids.slice(i, i + SLIM_BATCH)
+    const tx = db.transaction([EVENTS, META], 'readwrite')
+    const written = await inTransaction(tx, async () => {
+      const events = tx.objectStore(EVENTS)
+      const meta = tx.objectStore(META)
+      const totals = await readBudget(meta)
+      const out: string[] = []
+      for (const id of batch) {
+        const row = await request(events.get(id)) as EventRow | undefined
+        if (!row || row.chainOf !== pubkey || row.nip01 !== 1 || row.acked !== 1) { run.kept++; continue }
+        const whole = eventOf(row)
+        let sound = false
+        try { sound = getEventHash(whole) === row.id } catch { sound = false }
+        const slim = sound ? slimOf(whole) : whole
+        // A fresh copy, so the check reads the bytes, not a memo of them.
+        if (slim === whole || !isSlim({ ...slim, tags: slim.tags.map((t) => t.slice()) }) || !readsTheSame(whole, slim)) { run.kept++; continue }
+        const next: EventRow = { ...row, tags: slim.tags, bytes: utf8Bytes(eventOf(slim as EventRow)) }
+        budgetFor(row, next, totals)
+        events.put(next)
+        out.push(id)
+      }
+      if (out.length > 0) meta.put({ key: BUDGET_KEY, value: totals })
+      return out
+    })
+    const os = db.transaction(EVENTS, 'readonly').objectStore(EVENTS)
+    const back = await Promise.all(written.map((id) => request(os.get(id)) as Promise<EventRow | undefined>))
+    for (let k = 0; k < written.length; k++) {
+      const row = back[k]
+      if (!row || row.id !== written[k] || !isSlim(eventOf(row))) { run.unread = written[k]; return run }
+    }
+    run.slimmed += written.length
+  }
+  return run
+}
+
 /**
  * The trust boundary of the NIP-01 flag (onosendai/event-db-design.md, 3.4). A
  * row flagged 1 had its signature checked, and that Schnorr check is never run
@@ -427,8 +590,9 @@ export async function flagRows(db: IDBDatabase, checked: NostrEvent[]): Promise<
  * turn between them.
  */
 export async function checkChainRows(db: IDBDatabase, pubkey: string, opts: { verify: boolean } = { verify: true }): Promise<ChainCheck> {
-  const os = db.transaction(EVENTS, 'readonly').objectStore(EVENTS)
-  const rows = await request(os.index('byChain').getAll(placesFrom(pubkey, 0))) as EventRow[]
+  const tx = db.transaction([CHAINS, EVENTS], 'readonly')
+  const record = await request(tx.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
+  const rows = record ? await request(tx.objectStore(EVENTS).index('byChain').getAll(placesBelow(pubkey, record.length))) as EventRow[] : []
   const result: ChainCheck = { bad: [], signed: 0, rehashed: 0, unchecked: [] }
   let flips: NostrEvent[] = []
   let sinceTurn = 0
@@ -441,7 +605,9 @@ export async function checkChainRows(db: IDBDatabase, pubkey: string, opts: { ve
     } else {
       if (!opts.verify && ++sinceTurn >= REHASH_CHUNK) { sinceTurn = 0; await givePageATurn() }
       result.rehashed++
-      if (getEventHash(event) !== row.id) result.bad.push(row.id)
+      // A slim row (lib/slimEvent.ts) cannot hash to its id: its placeholder is
+      // the hash of the rest instead, so damage is caught as surely.
+      if (getEventHash(event) !== row.id && !isSlim(event)) result.bad.push(row.id)
     }
   }
   await flagRows(db, flips)

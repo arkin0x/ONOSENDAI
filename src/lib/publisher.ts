@@ -42,6 +42,7 @@ import { yieldTask } from './hopStage'
 import { meantToGoOut, newestEventOnRelays, noteStaleFormatStuck, retireStaleFormat, setMarkFlusher, signedOnThisPage, takeFreshHead, useCyberspace } from '../store/useCyberspace'
 import { staleHopFormat } from './staleFormat'
 import { movementBlocked, useVersionGate } from './versionGate'
+import { isSlim, keepWholeWhile } from './slimEvent'
 
 /** First retry after a refusal or a dead socket; doubles up to the cap. */
 const RETRY_MS = 4000
@@ -314,6 +315,9 @@ interface Pending { event: NostrEvent; since: number; missing: boolean; unanswer
 
 /** Events another relay took and the canonical relay has not been seen to hold. */
 const notOnCanonical = new Map<string, Pending>()
+// What may still be sent to the canonical relay is never kept compact (lib/slimEvent.ts):
+// a compact action cannot be sent.
+keepWholeWhile((id) => notOnCanonical.has(id))
 let canonicalHandle: ReturnType<typeof setTimeout> | null = null
 let canonicalBackoff = CANONICAL_RETRY_MS
 /** The check and re-send in progress, so a second call joins it rather than starting another. */
@@ -541,6 +545,13 @@ async function reconcileOnce(pubkey: string): Promise<void> {
     if (i > 0 && i % CANONICAL_REPORT_EVERY === 0) { savePending(pubkey); reportCanonicalLate() }
     const entry = toSend[i]
     if (!notOnCanonical.has(entry.event.id)) continue
+    // Kept compact on this device before the canonical relay was found to lack
+    // it: its openings are not here to send, and the relays that took it hold it whole.
+    if (isSlim(entry.event)) {
+      console.warn(`[publisher] ${entry.event.id.slice(0, 8)}… is kept compact here, so it cannot be sent to the canonical relay; the relays that took it hold it whole`)
+      notOnCanonical.delete(entry.event.id)
+      continue
+    }
     const result = await publishOnceTo(CANONICAL, entry.event).catch((err: unknown) => ({ ok: false as const, reason: String(err) }))
     if (switched()) return
     if (result.ok) { notOnCanonical.delete(entry.event.id); continue }

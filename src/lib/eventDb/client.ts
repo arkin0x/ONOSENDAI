@@ -26,7 +26,37 @@ const waiting = new Map<number, Waiting>()
 /** Calls made on the main thread run one at a time, in the order made, as the worker's do. */
 let hereQueue: Promise<unknown> = Promise.resolve()
 
+/**
+ * Calls that only read one small record, run at once rather than behind the
+ * queue, here and in the worker (workers/events.worker.ts): the look before a
+ * move (lib/chainStore.ts rowsHead) must not wait out a whole chain's commit.
+ */
+const UNQUEUED: ReadonlySet<string> = new Set(['chainHead'])
+
+/**
+ * The worker answers queued calls one at a time, in order, so a call's patience
+ * runs only while it is the one being answered: the oldest queued call has a
+ * timer, and the ones behind it start theirs when it answers. A call queued
+ * behind a whole chain's commit (two minutes' patience) is waiting its turn, not
+ * ignored, and must not give the worker up mid-commit (2026-11-30). A call that
+ * is not queued (UNQUEUED) has its own timer from the start.
+ */
+function armTimers(): void {
+  let headArmed = false
+  for (const w of [...waiting.values()].sort((a, b) => a.request.call - b.request.call)) {
+    if (UNQUEUED.has(w.request.op)) {
+      w.timer ??= setTimeout(() => giveUp('did not answer'), w.patienceMs)
+      continue
+    }
+    if (!headArmed) {
+      headArmed = true
+      w.timer ??= setTimeout(() => giveUp('did not answer'), w.patienceMs)
+    } else if (w.timer) { clearTimeout(w.timer); w.timer = null }
+  }
+}
+
 function runHere(request: EventDbRequest): Promise<EventDbResponse> {
+  if (UNQUEUED.has(request.op)) return answer(request)
   const next = hereQueue.then(() => answer(request))
   hereQueue = next
   return next
@@ -67,11 +97,12 @@ function started(): Worker | null {
         entry.settle(message.data)
       }
       // A worker answering is a worker alive: it runs one request at a time, so
-      // what waits behind a long one has only been waiting its turn.
-      for (const w2 of waiting.values()) {
-        if (w2.timer) clearTimeout(w2.timer)
-        w2.timer = setTimeout(() => giveUp('did not answer'), w2.patienceMs)
+      // what waits behind a long one has only been waiting its turn. The call
+      // now at the head of the queue starts its patience afresh.
+      if (entry && !UNQUEUED.has(entry.request.op)) {
+        for (const w2 of waiting.values()) if (w2.timer && !UNQUEUED.has(w2.request.op)) { clearTimeout(w2.timer); w2.timer = null }
       }
+      armTimers()
     }
     w.onerror = () => giveUp('failed')
     worker = w
@@ -88,8 +119,8 @@ export function callEventDb<K extends EventDbOp>(op: K, args: Parameters<EventDb
   return new Promise<EventDbResponse>((settle) => {
     const w = started()
     if (!w) { void runHere(request).then(settle); return }
-    const timer = setTimeout(() => giveUp('did not answer'), patienceMs)
-    waiting.set(request.call, { request, settle, timer, patienceMs })
+    waiting.set(request.call, { request, settle, timer: null, patienceMs })
+    armTimers()
     try {
       w.postMessage(request)
     } catch {

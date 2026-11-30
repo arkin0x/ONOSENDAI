@@ -20,7 +20,7 @@ import { request } from '../idb'
 import { buildChain, CHAIN_RULES_REVISION, firstBreak } from '../events'
 import { CHAINS, EVENTS, eventOf, type ChainFlag, type EventRow } from './schema'
 import { inTransaction } from './store'
-import type { ChainRecord } from './chainRows'
+import { placesBelow, type ChainRecord } from './chainRows'
 
 /** Where a chain's verdicts stand, on its record. */
 export interface ChainVerdict {
@@ -46,7 +46,6 @@ export interface VerdictRun {
 }
 
 const VERDICT_BATCH = 100
-const placesOf = (pubkey: string): IDBKeyRange => IDBKeyRange.bound([pubkey, 0], [pubkey, Infinity])
 
 /** What each action of a chain's rows reads as, by id. Pure, for the tests. */
 export function verdictsFor(pubkey: string, rows: EventRow[]): { flags: Map<string, ChainFlag>; validThrough: ChainVerdict['validThrough']; firstBreak: ChainVerdict['firstBreak'] } {
@@ -76,7 +75,7 @@ export async function markChainVerdicts(db: IDBDatabase, pubkey: string, epoch: 
   const record = await request(first.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
   if (!record) return { verdict: null, written: 0 }
   if (record.verdict?.epoch === epoch && record.verdict.rev === rev && record.verdict.headId === record.headId) return { verdict: record.verdict, written: 0 }
-  const rows = await request(first.objectStore(EVENTS).index('byChain').getAll(placesOf(pubkey))) as EventRow[]
+  const rows = await request(first.objectStore(EVENTS).index('byChain').getAll(placesBelow(pubkey, record.length))) as EventRow[]
   const { flags, validThrough, firstBreak: broke } = verdictsFor(pubkey, rows)
   const stale = rows.filter((r) => r.chain !== flags.get(r.id) || r.chainEpoch !== epoch || r.chainRev !== rev)
   for (let i = 0; i < stale.length; i += VERDICT_BATCH) {

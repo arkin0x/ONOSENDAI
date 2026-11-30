@@ -9,7 +9,7 @@ import { postNote } from './channel'
 import { probeStore } from './probe'
 import { markChainVerdicts } from './chainVerdicts'
 import { budget, byAddress, byAuthorKind, byKind, byTag, getRows, ingest, seenSince, type IngestItem } from './store'
-import { chainHead, checkChainRows, commitChain, flagRows, migrateChain, partedBranches, readChain, setAsideBranch, type ChainCommit, type ChainMigration, type ChainSource } from './chainRows'
+import { chainHead, checkChainRows, commitChain, flagRows, migrateChain, partedBranches, readChain, setAsideBranch, slimChainRows, type ChainCommit, type ChainMigration, type ChainSource } from './chainRows'
 
 /** Whether this runs in a worker (workers/events.worker.ts), and not on the page's main thread. */
 function inWorker(): boolean {
@@ -43,6 +43,7 @@ export const eventDbOps = {
   // Signatures are checked only in the event worker: on the main thread they go to the signature worker (lib/chainStore.ts checkRows).
   checkChainRows: (pubkey: string) => withEventDb((db) => checkChainRows(db, pubkey, { verify: inWorker() })),
   flagRows: (checked: NostrEvent[]) => withEventDb((db) => flagRows(db, checked)),
+  slimChainRows: (pubkey: string, ids: string[]) => withEventDb((db) => slimChainRows(db, pubkey, ids)),
   readChain: (pubkey: string) => withEventDb((db) => readChain(db, pubkey)),
   async migrateChain(by: string, m: ChainMigration) {
     const result = await withEventDb((db) => migrateChain(db, m))

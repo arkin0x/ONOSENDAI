@@ -17,16 +17,16 @@
  *
  * Nothing here can cost the chain in memory. A commit that fails leaves the
  * chain in hand where it is, and what has not landed is kept in a small
- * localStorage key, the actions not yet in the rows and nothing else, until a
+ * localStorage key, the actions not yet in the rows that no relay has either, until a
  * later commit takes them: a full disk, a private window that refuses
  * IndexedDB, a page closed with a write on its way. That key is not a copy of
  * the chain. It holds what no other store has, and only while that is so.
  */
 
-import { TAB_ID, callEventDb, eventDbAvailable, probeWhereItRuns } from './eventDb/client'
+import { TAB_ID, WORKER_PATIENCE_MS, callEventDb, eventDbAvailable, probeWhereItRuns } from './eventDb/client'
 import { PROBE_VERSION } from './eventDb/probe'
 import { checkVersion, useVersionGate } from './versionGate'
-import type { ChainCommit, ChainRead, ChainRecord, ChainSource, MigrationResult } from './eventDb/chainRows'
+import { BATCH_FROM_ROWS, type ChainCommit, type ChainRead, type ChainRecord, type ChainSource, type MigrationResult, type SlimRun } from './eventDb/chainRows'
 import type { Nip01Flag } from './eventDb/schema'
 import { CHAIN_ROWS_ON_WEBKIT, CHAIN_STORE_VERSION } from './chainStoreVersion'
 import { checkSignatures, sigCheckDeadlineMs } from './sigCheck'
@@ -35,6 +35,8 @@ import { laneNow, laneSince } from './walkLaneStats'
 
 /** The patience of a read: the same 3 s the old store's reads have (lib/chainDb.ts). */
 let readPatienceMs = 3_000
+/** How long a look before a move waits for this tab's own commit before it reads the record anyway (rowsHead). */
+const ownWaitMs = (): number => readPatienceMs / 3
 /** How long the publisher waits for an action to land before it goes on without knowing. */
 let landPatienceMs = 3_000
 /** How long an action that must land may wait before the person is told the store stopped answering. */
@@ -202,13 +204,22 @@ export function clearMarker(pubkey: string): void {
   try { localStorage.removeItem(markerKey(pubkey)) } catch { /* private mode */ }
 }
 
+/**
+ * The worker's patience for a whole chain's read. The read's own answer comes
+ * within readPatienceMs or late (onLate); this is only when the worker is given
+ * up, and a worker still reading a long chain written whole (140 MB for the
+ * owner's 20,000 moves before the compact form) is alive: given up at 30 s, the
+ * read started again on the main thread, and every call after it ran there too.
+ */
+const READ_CHAIN_PATIENCE_MS = 120_000
+
 /** What a read found. As with lib/chainDb.ts: `unreadable` and `timeout` are never "none". */
 export type RowsRead = ChainRead | null | 'unreadable' | 'timeout'
 
 /** The chain kept in rows for `pubkey`, in at most the read's patience; `onLate` is handed the real answer when that ran out. */
 export function readRows(pubkey: string, onLate?: (late: ChainRead | null | 'unreadable') => void): Promise<RowsRead> {
   const read: Promise<ChainRead | null | 'unreadable'> = rowsSettled(pubkey)
-    .then(() => callEventDb('readChain', [pubkey], 30_000))
+    .then(() => callEventDb('readChain', [pubkey], READ_CHAIN_PATIENCE_MS))
     .then((r) => { if (r) heldByVerdict(r); return r })
     .catch(() => 'unreadable' as const)
   return new Promise<RowsRead>((resolve) => {
@@ -241,7 +252,15 @@ export async function rowsHead(pubkey: string): Promise<ChainRecord | null | 'un
   const late = new Promise<'unreadable'>((resolve) => { timer = setTimeout(() => resolve('unreadable'), readPatienceMs) })
   const look = (async (): Promise<ChainRecord | null | 'unreadable'> => {
     try {
-      await rowsSettled(pubkey)
+      // This tab's own commit first, but not for long: a long one (a whole
+      // chain taken in from the relays, written in batches) must not leave
+      // the look blind and every move held behind it (2026-11-30: CHAIN HELD,
+      // "this device's store stopped answering", on a fresh device). Read
+      // between its batches, the record names this tab's last committed head
+      // when no other tab has moved: the commit in flight only extends it, and
+      // a tab that moved meanwhile makes that commit lost. Compared with
+      // committedHead as ever.
+      await Promise.race([rowsSettled(pubkey), new Promise((resolve) => setTimeout(resolve, ownWaitMs()))])
       return await callEventDb('chainHead', [pubkey])
     } catch { return 'unreadable' }
   })()
@@ -251,6 +270,11 @@ export async function rowsHead(pubkey: string): Promise<ChainRecord | null | 'un
     if (t) t.lookBlind = answer === 'late'
     return answer === 'late' ? 'unreadable' : answer
   } finally { clearTimeout(timer) }
+}
+
+/** How many actions the rows hold for `pubkey`, from the head record alone, for the chip (null when unknown). No side effect on a move's look (rowsHead). */
+export async function rowsLength(pubkey: string): Promise<number | null> {
+  try { return (await callEventDb('chainHead', [pubkey]))?.length ?? null } catch { return null }
 }
 
 /** Copy, read back, compare, switch (lib/eventDb/chainRows.ts). Never rejects: 'failed' leaves the old copies in charge. */
@@ -309,6 +333,43 @@ export function checkRowsInTime(pubkey: string, count: number): Promise<string[]
   })
 }
 
+/** The worker's patience for one part of a diet of a chain's rows (SLIM_CALL_ROWS rows). */
+const SLIM_PATIENCE_MS = 60_000
+/** How many rows one call of a diet asks for. */
+const SLIM_CALL_ROWS = 1_000
+
+/**
+ * Write these rows of `pubkey`'s chain in the compact form (lib/slimEvent.ts,
+ * lib/eventDb/chainRows.ts slimChainRows), in the background, after this tab's
+ * own writes. Never rejects: a diet that fails leaves the rows whole, which
+ * reads exactly as before, and a later diet (this page's next batch, or the
+ * next load's first) asks again.
+ */
+export async function slimRows(pubkey: string, ids: string[]): Promise<SlimRun | null> {
+  if (ids.length === 0) return null
+  const total: SlimRun = { slimmed: 0, kept: 0, unread: null }
+  try {
+    // In parts, each its own call: a move's commit is never queued behind a
+    // whole chain's diet, which matters most on the main thread (the worker
+    // given up), where the database runs one call at a time.
+    for (let i = 0; i < ids.length; i += SLIM_CALL_ROWS) {
+      await rowsSettled(pubkey)
+      const run = await callEventDb('slimChainRows', [pubkey, ids.slice(i, i + SLIM_CALL_ROWS)], SLIM_PATIENCE_MS)
+      total.slimmed += run.slimmed
+      total.kept += run.kept
+      if (run.unread) {
+        total.unread = run.unread
+        console.warn(`[chain] a row did not read back in its compact form (${run.unread.slice(0, 8)}…): the diet stopped there`)
+        break
+      }
+    }
+    return total
+  } catch (err) {
+    console.warn(`[chain] the chain's rows could not be made compact (${(err as { name?: string }).name ?? 'error'}): they stay whole`)
+    return total
+  }
+}
+
 /** Set a branch aside. A failure is said, and the branch's old copy (if any) stands. */
 export async function setAsideRows(pubkey: string, branch: ChainSource): Promise<void> {
   try { await callEventDb('setAsideBranch', [pubkey, branch]) } catch (err) { console.warn('[chain] a branch could not be set aside', err) }
@@ -328,6 +389,8 @@ export interface ChainWant {
   held: boolean
   stats: Record<string, unknown>
   savedAt: number
+  /** Run once this save's commit has landed: what waits for the rows to really hold the chain (the marker). */
+  onCommitted?: () => void
 }
 
 interface Track {
@@ -567,7 +630,7 @@ async function run(pubkey: string, t: Track): Promise<void> {
     const commit = commitFor(pubkey, t, w)
     const commitFrom = laneNow()
     try {
-      const result = await callEventDb('commitChain', [TAB_ID, commit])
+      const result = await callEventDb('commitChain', [TAB_ID, commit], commitPatienceMs(commit.rows.length))
       laneSince('commit', commitFrom)
       commitAnswered(pubkey, t)
       if (result.status === 'lost') {
@@ -594,6 +657,7 @@ async function run(pubkey: string, t: Track): Promise<void> {
       if (t.retry) { clearTimeout(t.retry); t.retry = null }
       for (const id of t.committedIds) { t.blind.delete(id); t.mustLand.delete(id) }
       clearTail(pubkey)
+      w.onCommitted?.()
       settleLanders(t, (id) => (t.committedIds.has(id) ? true : null))
     } catch (err) {
       // A full disk, or a database that will not answer. The chain in hand is
@@ -602,8 +666,8 @@ async function run(pubkey: string, t: Track): Promise<void> {
       commitAnswered(pubkey, t)
       const name = (err as { name?: string }).name
       console.warn(`[chain] a save could not be written (${name ?? 'error'}): the chain stays in this tab, and it is tried again`)
-      const notCommitted = (t.wanted ?? w).events.filter((e) => !t.committedIds.has(e.id))
-      writeTail(pubkey, notCommitted)
+      const behind = t.wanted ?? w
+      writeTail(pubkey, behind.events.filter((e) => !t.committedIds.has(e.id) && !behind.isPublished(e.id)))
       for (const id of t.landers.keys()) t.blind.add(id)
       settleLanders(t, () => true)
       if (!t.refusedSaid) { t.refusedSaid = true; refusedHandler?.(pubkey, name === 'QuotaExceededError') }
@@ -616,6 +680,19 @@ async function run(pubkey: string, t: Track): Promise<void> {
     }
   }
   t.latest = null
+}
+
+/**
+ * How long the worker is given for a commit of `rows` rows before it is given
+ * up (lib/eventDb/client.ts). A move is one row, and the usual patience; a
+ * whole chain adopted after a catch-up is every row in one transaction, and a
+ * worker still writing it is alive. Given up after the usual 10 s, it was
+ * terminated mid-write and the database ran on the main thread for the rest of
+ * the page, every later commit, read and check with it (2026-11-30: a 20,000
+ * move catch-up, then WALK steps of 6.8 s).
+ */
+export function commitPatienceMs(rows: number): number {
+  return rows > BATCH_FROM_ROWS ? Math.max(120_000, WORKER_PATIENCE_MS + rows * 6) : WORKER_PATIENCE_MS + rows * 6
 }
 
 /** Keep the chain as `w` says, in rows. Returns at once. */
@@ -720,8 +797,11 @@ export function flushRowsToTail(): void {
   for (const [pubkey, t] of tracks) {
     const w = t.latest ?? t.wanted
     if (!w) continue
-    const notCommitted = w.events.filter((e) => !t.committedIds.has(e.id))
-    if (notCommitted.length > 0) writeTail(pubkey, notCommitted)
+    // Only what no relay has: a whole chain taken in from the relays and not
+    // yet committed is about 150 MB, which the key always refused, and with it
+    // the unsent moves it was there for (2026-11-30). The relays hold the rest.
+    const unsent = w.events.filter((e) => !t.committedIds.has(e.id) && !w.isPublished(e.id))
+    if (unsent.length > 0) writeTail(pubkey, unsent)
   }
 }
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {

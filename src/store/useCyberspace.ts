@@ -1,5 +1,6 @@
 import { signerWaiting } from '../lib/authOpen'
 import { hopLanding, yieldTask } from '../lib/hopStage'
+import { laneNow, laneRecord, laneSince } from '../lib/walkLaneStats'
 import { flyLanding } from '../lib/viewFly'
 import { chainHolders } from '../lib/chainHolders'
 import { bigintBitLimit, movementCapabilityIssue, rideCapabilityIssue } from '../lib/proofCapability'
@@ -4479,6 +4480,9 @@ interface WalkLane {
   event: NostrEvent | null
   /** Its head confirmation and signature, once asked: done when it is signed (and landed, if its turn) or the lanes stopped. */
   signing: Promise<void> | null
+  /** When its proof was asked and when it came back proved (lib/walkLaneStats.ts laneNow: 0 unless a capture counts). */
+  askedAt: number
+  provedAt: number
 }
 
 /** The most steps down lanes at once; more wait in the walk's queue. */
@@ -6299,6 +6303,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         const refusal = laneRefusal() ?? (get().prevEventId !== lane.prevId ? headMovedWords(get().events, 'Re-aim from where you are now.') : null)
         if (refusal) { if (fail) failLanes(refusal, false); return }
         const epoch = lanes.epoch
+        laneSince('wait', lane.provedAt)
         landLane(lane)
         // The landing's own store change can stop the walk (its subscribers run inside set).
         if (epoch !== lanes.epoch) return
@@ -6334,9 +6339,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       lanes.confirming = new Promise<void>((r) => { done = r })
       let unconfirmed: Awaited<ReturnType<typeof confirmHead>>
       try {
+        const turnFrom = laneNow()
         await before
+        laneSince('turn', turnFrom)
         if (!live()) return
+        const lookFrom = laneNow()
         unconfirmed = await confirmHead(() => {})
+        laneSince('look', lookFrom)
       } finally {
         done()
       }
@@ -6350,12 +6359,14 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // which the steps after it name, would not be this event's.
       if (currentSigner.pubkey !== lane.by || withNoBroadcast(lane.template!, currentSigner.pubkey) !== lane.template) { failLanes(WALK_STEP_CHANGED_MESSAGE); return }
       let event: NostrEvent
+      const signFrom = laneNow()
       try {
         event = await get().signEvent(lane.template!)
       } catch (err) {
         if (live()) failLanes(signingFailed(err, currentSigner.kind))
         return
       }
+      laneSince('sign', signFrom)
       // A remote signer's answer arrives in its relay's message (a kind 24133
       // reply): the hop's own check and the landing (a store update, its
       // renders and the save) go in a task of their own, not inside it
@@ -6395,7 +6406,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     lanes.proving = true
     // What this device can check without a relay, as before any WALK step's
     // proof (headCheckedHere): the saved chain's signatures, another tab's move.
+    const checkedFrom = laneNow()
     const here = await headCheckedHere()
+    laneSince('check', checkedFrom)
     if (epoch !== lanes.epoch || !lanesAlive()) return
     if (here === STALE_CONFIRMATION) { lanes.proving = false; if (lanesAlive()) failLanes(HEAD_UNCONFIRMED_MESSAGE, false); return }
     if (here) { lanes.proving = false; failLanes(here); return }
@@ -6430,6 +6443,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     lanes.ownId = id
     lane.proofId = id
     lane.state = 'proving'
+    lane.askedAt = laneNow()
     set({ pendingTarget: { ...lane.to } })
     postProof({ id, mode: 'hop', from: lane.from, to: lane.to, plane: lanes.plane, prevEventId: lane.prevId!, maxComputeHeight: Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight()) })
   }
@@ -6448,6 +6462,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (!lane) return null
     const settled = Promise.resolve()
     if (!lanesAlive()) return settled
+    laneSince('proof', lane.askedAt)
+    if (msg.type === 'done' && lane.askedAt !== 0) laneRecord('proof:worker', msg.elapsedMs)
     lanes.proving = false
     // A walk never pays: a HOSAKA result is never a lane's to sign.
     if (msg.type === 'done' && msg.source === 'cloud') { failLanes(WALK_NEEDS_HOSAKA_MESSAGE, false); return settled }
@@ -6489,6 +6505,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     lane.createdAt = signed.created_at
     lane.msg = msg
     lane.state = 'proved'
+    lane.provedAt = laneNow()
     signLanes()
     void proveNext()
     return lane.signing ?? settled
@@ -6533,7 +6550,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     }
     lanes.list.push({
       from: { ...from }, to: { ...to }, still, state: 'waiting', proofId: null, prevId: null, prevCoordHex: null, prevCreatedAt: 0,
-      template: null, by: '', id: null, coordHex: null, createdAt: 0, msg: null, event: null, signing: null,
+      template: null, by: '', id: null, coordHex: null, createdAt: 0, msg: null, event: null, signing: null, askedAt: 0, provedAt: 0,
     })
     // Never inside the hand-off itself: a still lane could land at once, and
     // the walk counts this one as handed only once this returns.

@@ -272,6 +272,74 @@ describe('a load that does not finish', () => {
     expect((await records()).find((r) => r.id === list[0].id)?.json).toBe(JSON.stringify(list[0]))
   })
 
+  describe('a shard added under an id the library holds, then really worked on, is never dropped', () => {
+    /** piece-b as OPEN IN WORKSHOP or a TAKE brings it in: the published version, under its own id. */
+    const bring = (b: ShardModel): ShardModel => ({ ...b, name: 'piece-b as published', vertices: b.vertices.slice(0, 4) })
+    async function landsWithWork(when: 'after the give-up' | 'before the give-up', backup: 'with piece-b' | 'without piece-b'): Promise<void> {
+      const list = [shard('piece-a', 1), shard('piece-b', 2)]
+      await library(list)
+      mem.set(LOCAL_KEY, JSON.stringify(backup === 'with piece-b' ? list : [list[0]]))
+      let release: () => void = () => {}
+      const gate = new Promise<void>((r) => { release = r })
+      vi.doMock('../../lib/workshopDb', async (orig) => {
+        const real = await orig<typeof import('../../lib/workshopDb')>()
+        return { ...real, readAll: async (d: IDBDatabase) => { await gate; return real.readAll(d) } }
+      })
+      const t = await openTab()
+      const S = () => t.ws.useWorkshop.getState()
+      const work = (): void => {
+        expect(S().addShard(bring(list[1]), 'piece-b as published', list[1].id)?.id).toBe(list[1].id)
+        S().rename(list[1].id, 'piece-b REAL WORK')
+      }
+      if (when === 'before the give-up') {
+        const loading = t.ws.hydrateWorkshop()
+        work()
+        expect(await loading).toBe('unavailable')
+      } else {
+        expect(await t.ws.hydrateWorkshop()).toBe('unavailable')
+        work()
+      }
+      release()
+      await vi.waitFor(() => expect(t.st.storageMode()).toBe('indexeddb'), { timeout: 3000 })
+      const names = S().shards.map((m) => m.name)
+      expect(names).toContain('piece-b REAL WORK (unsaved edit)')
+      expect(S().shards.find((m) => m.id === list[1].id)?.name).toBe('piece-b')
+      expect(await S().saveNow()).toBe(true)
+      t.st.closeForTests()
+      vi.doUnmock('../../lib/workshopDb')
+      const rows = await records()
+      expect(rows.find((r) => r.id === list[1].id)?.json).toBe(JSON.stringify(list[1]))
+      expect(rows.filter((r) => (JSON.parse(r.json) as ShardModel).name === 'piece-b REAL WORK (unsaved edit)')).toHaveLength(1)
+    }
+    it('added after the give-up, renamed: a copy with the work', () => landsWithWork('after the give-up', 'without piece-b'))
+    it('added before the give-up (while loading), renamed, the backup without it: a copy with the work', () => landsWithWork('before the give-up', 'without piece-b'))
+    it('added before the give-up (while loading), renamed, the backup with it: a copy with the work', () => landsWithWork('before the give-up', 'with piece-b'))
+
+    it('added while loading and renamed, on a load that finishes in time: a copy with the work', async () => {
+      const list = [shard('piece-a', 1), shard('piece-b', 2)]
+      await library(list)
+      vi.doMock('../../lib/workshopDb', async (orig) => {
+        const real = await orig<typeof import('../../lib/workshopDb')>()
+        return { ...real, readAll: async (d: IDBDatabase) => { await new Promise((r) => setTimeout(r, 60)); return real.readAll(d) } }
+      })
+      const t = await openTab()
+      const S = () => t.ws.useWorkshop.getState()
+      const loading = t.ws.hydrateWorkshop()
+      expect(S().addShard(bring(list[1]), 'piece-b as published', list[1].id)?.id).toBe(list[1].id)
+      S().rename(list[1].id, 'piece-b REAL WORK')
+      // And one only brought in, never touched: dropped, the library's stays.
+      expect(S().addShard({ ...list[0], name: 'piece-a as published', vertices: list[0].vertices.slice(0, 3) }, 'piece-a as published', list[0].id)?.id).toBe(list[0].id)
+      expect(await loading).toBe('indexeddb')
+      expect(S().shards.map((m) => m.name).sort()).toEqual(['piece-a', 'piece-b', 'piece-b REAL WORK (unsaved edit)'])
+      expect(await S().saveNow()).toBe(true)
+      t.st.closeForTests()
+      vi.doUnmock('../../lib/workshopDb')
+      const rows = await records()
+      expect(rows).toHaveLength(3)
+      for (const s of list) expect(rows.find((r) => r.id === s.id)?.json).toBe(JSON.stringify(s))
+    })
+  })
+
   it('RECOVER SHARDS while a given-up read is out, and the read lands before RECOVER ends: read in at once, no reload', async () => {
     const list = [shard('piece-a', 1), shard('piece-b', 2)]
     await library(list)

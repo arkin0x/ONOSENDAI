@@ -169,6 +169,18 @@ const heard = { put: new Set<string>(), del: new Set<string>() }
 let offline = { message: UNAVAILABLE, reason: 'Workshop storage could not be opened' }
 /** The load was given up (loadTiming) and its read may still land: what other tabs commit meanwhile is kept for it. */
 let gaveUp = false
+/**
+ * Each shard added while the library was not in, as it was when added: a
+ * shard added under an id the library holds (OPEN IN WORKSHOP, a tutorial
+ * piece, a TAKE) and left as it came is a copy of one you keep, and dropped;
+ * one worked on since is kept beside it as a copy. Never dropped when it
+ * differs.
+ */
+const firstAdded = new Map<string, ShardModel>()
+/** A shard as stored, whatever its time. */
+const sameShard = (a: ShardModel, b: ShardModel): boolean => storedJson({ ...a, updatedAt: 0 }) === storedJson({ ...b, updatedAt: 0 })
+/** Said when work on a shard the library holds, done before it loaded, is kept beside it. */
+const EARLY_COPIES = `Edits made while your shards were loading are kept as copies marked${HELD_COPY_SUFFIX}.`
 /** What the list held when the load was given up (the backup copy), to tell a real edit made on it from a shard only touched. */
 let shownAtGiveUp = new Map<string, ShardModel>()
 /** The read's progress, for the line and the stall clock. */
@@ -275,9 +287,14 @@ function diff(list: readonly ShardModel[]): void {
   // when a write's look learns that saving is refused, they are what is held
   // (holdBack). writeLocal lets them go once written.
   const next = new Map<string, ShardModel>()
+  const adding = mode === 'pending' || lateRead()
   for (const s of list) {
     next.set(s.id, s)
-    if (handed.get(s.id) !== s) pending.set(s.id, s)
+    if (handed.get(s.id) !== s) {
+      pending.set(s.id, s)
+      // Added while the library is not in (or the read was given up): kept as first added, to tell later work on it (withPending, adoptLate).
+      if (adding && !handed.has(s.id) && !firstAdded.has(s.id)) firstAdded.set(s.id, s)
+    }
   }
   for (const id of handed.keys()) if (!next.has(id)) pending.set(id, null)
   handed = next
@@ -811,27 +828,49 @@ function parseRecord(r: ShardRecord): ShardModel | null {
  * of a shard you already keep: OPEN IN WORKSHOP on your own published object
  * (hud/stash.ts), the tutorial's pieces (tutorial/director.ts), a TAKE's
  * pieces. The library's copy may be newer than that one (edited here since it
- * was published), and it stays: the copy is dropped, never written over it.
+ * was published), and it stays: never written over. Left as it came
+ * (firstAdded), the added one is dropped; worked on since (a rename, an edit),
+ * it is kept beside the stored one as a copy marked HELD_COPY_SUFFIX.
  * The read now starts after the first frame (boot.tsx), so such a tap can
  * come before it lands.
  */
 function withPending(stored: ShardModel[]): ShardModel[] {
   let list = stored.slice()
-  const kept = new Set(stored.map((s) => s.id))
+  const kept = new Map(stored.map((s) => [s.id, s]))
   let dropped = 0
+  let copies = 0
   for (const [id, m] of [...pending]) {
-    if (kept.has(id)) { pending.delete(id); dropped++; continue }
+    const have = kept.get(id)
+    if (have) {
+      pending.delete(id)
+      if (m === null) { dropped++; continue }
+      // Left as it came, or the same as the stored one: nothing of yours to keep.
+      const first = firstAdded.get(id)
+      if ((first && sameShard(first, m)) || sameShard(have, m)) { dropped++; continue }
+      // Worked on since it was added: kept beside the stored one, never over it.
+      const copy = copyBeside(m)
+      list.push(copy)
+      pending.set(copy.id, copy)
+      copies++
+      continue
+    }
     if (m === null) { list = list.filter((s) => s.id !== id); continue }
     const at = list.findIndex((s) => s.id === id)
     if (at >= 0) list[at] = m
     else list.push(m)
   }
   if (dropped) console.warn(`[workshop] ${dropped} shard(s) added while the library was reading are already in it; the stored copies stay`)
+  if (copies) {
+    console.warn(`[workshop] ${copies} shard(s) added while the library was reading under ids it holds, and edited since, are kept as copies`)
+    host?.notice(EARLY_COPIES)
+  }
   return list
 }
 
 function become(next: ShardStorage, list: ShardModel[]): void {
   mode = next
+  // The library is in (or localStorage is): what was added before it has been dealt with. Kept while given up, for adoptLate.
+  if (next !== 'unavailable') firstAdded.clear()
   // "Still loading" was said; it is decided now (a line that follows says why, if anything is wrong).
   if (failure === LOADING_REASON) report(null, null)
   handed = new Map(list.map((s) => [s.id, s]))
@@ -1112,8 +1151,10 @@ async function decideNow(): Promise<ShardStorage> {
  * refused save held of it (HELD_KEY) goes, so restoreHeld cannot put it back:
  *
  *   a shard the library does not hold (made meanwhile)  added, and saved
- *   a shard it holds, added here (not on the old copy)   dropped: a copy of a shard you
- *                                                         keep, as withPending does
+ *   a shard it holds, added here (not on the old copy)   dropped when left as it came (a
+ *                                                         copy of a shard you keep, as
+ *                                                         withPending does); worked on
+ *                                                         since: a copy, as below
  *   a shard it holds, the same but for its time, or      dropped (nothing to keep)
  *     only touched on the old copy
  *   a shard it holds, changed here                       added beside it as a copy,
@@ -1127,8 +1168,7 @@ function adoptLate(stored: ShardModel[]): ShardStorage {
   const shown = shownAtGiveUp
   shownAtGiveUp = new Map()
   const byId = new Map(stored.map((s) => [s.id, s]))
-  // A shard as stored, whatever its time.
-  const same = (a: ShardModel, b: ShardModel): boolean => storedJson({ ...a, updatedAt: 0 }) === storedJson({ ...b, updatedAt: 0 })
+  const same = sameShard
   const extra: ShardModel[] = []
   let copies = 0
   let kept = 0
@@ -1142,16 +1182,22 @@ function adoptLate(stored: ShardModel[]): ShardStorage {
     if (m === null) { if (have) kept++; continue }
     if (!have) { extra.push(m); continue }
     const was = shown.get(id)
-    // Added while the read was out under an id the library holds (OPEN IN
-    // WORKSHOP, the tutorial's pieces, a TAKE): a copy of a shard you keep,
-    // and the library's stays, as withPending does.
-    if (!was) { dropped++; continue }
-    // Nothing to keep: the library's own, or the old copy only touched, not edited. A rename is an edit, and is kept.
-    if (same(have, m) || same(was, m)) continue
+    if (!was) {
+      // Added while the library was not in, under an id it holds (OPEN IN
+      // WORKSHOP, the tutorial's pieces, a TAKE). Left as it came: a copy of
+      // a shard you keep, and the library's stays, as withPending does.
+      // Worked on since: kept beside it, below.
+      const first = firstAdded.get(id)
+      if ((first && same(first, m)) || same(have, m)) { dropped++; continue }
+    } else if (same(have, m) || same(was, m)) {
+      // Nothing to keep: the library's own, or the old copy only touched, not edited. A rename is an edit, and is kept.
+      continue
+    }
     extra.push(copyBeside(m))
     copies++
   }
   pending.clear()
+  firstAdded.clear()
   dropHeld(handled)
   offline = { message: UNAVAILABLE, reason: 'Workshop storage could not be opened' }
   report(null, null)

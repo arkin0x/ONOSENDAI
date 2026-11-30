@@ -98,6 +98,8 @@ export interface StorageHost {
    * over the library's.
    */
   forget?: (ids: ReadonlySet<string>) => void
+  /** File a copy put back beside a shard (HELD_COPY_SUFFIX) in that shard's folder. Called before the copy joins the list. */
+  fileCopy?: (copy: string, source: string) => void
 }
 
 const FULL = 'Workshop storage is full. Your latest changes are only in this tab until there is room.'
@@ -304,6 +306,29 @@ function clearHeld(): void {
   try { session()?.removeItem(HELD_KEY) } catch { /* nothing to clear */ }
 }
 
+/** Take these ids out of what HELD_KEY holds: their held change has been dealt with (put back as a copy, or dropped). */
+function dropHeld(ids: Iterable<string>): void {
+  const stash = readHeld()
+  let changed = false
+  for (const id of ids) if (stash.delete(id)) changed = true
+  if (!changed) return
+  try {
+    const store = session()
+    if (!store) return
+    if (stash.size) store.setItem(HELD_KEY, JSON.stringify({ v: 1, shards: [...stash.values()] }))
+    else store.removeItem(HELD_KEY)
+  } catch (e) {
+    console.warn(`[workshop] could not update the changes held across a reload: ${describe(e)}`)
+  }
+}
+
+/** A change to a shard the library holds, put back beside it as a copy under a new id, filed in the shard's folder. */
+function copyBeside(m: ShardModel): ShardModel {
+  const copy = { ...m, id: uuid(), name: `${m.name.slice(0, 64 - HELD_COPY_SUFFIX.length)}${HELD_COPY_SUFFIX}` }
+  try { host?.fileCopy?.(copy.id, m.id) } catch (e) { console.warn(`[workshop] could not file the copy in its folder: ${describe(e)}`) }
+  return copy
+}
+
 /**
  * Saving is refused (a newer deploy's save gate): the changes in hand stay in
  * hand, and go into this tab's sessionStorage too, so a reload brings them
@@ -380,43 +405,41 @@ async function putBack(): Promise<void> {
     if (!host || (mode !== 'indexeddb' && mode !== 'local')) return
     const stash = readHeld()
     const list = host.shards()
-    if (savingBlocked()) {
-      // Still refused (the reload came back to an older build): the held
-      // changes go back on screen under their own ids, so the next edit is
-      // made on them, and are held again; nothing is written.
-      const next = list.slice()
-      for (const raw of stash.values()) {
-        const m = normalizeOne(raw)
-        if (!m) continue
-        const at = next.findIndex((s) => s.id === m.id)
-        if (at >= 0) next[at] = m
-        else next.push(m)
-      }
-      host.replace(next)
-      persist(next)
-      return
-    }
     const byId = new Map(list.map((s) => [s.id, s]))
     const contents = list.map((s) => [s, contentOf(s)] as const)
     const back: ShardModel[] = []
+    // Held changes to shards the list holds: dealt with here, as a copy or as nothing to keep.
+    const settled: string[] = []
     for (const raw of stash.values()) {
       const m = normalizeOne(raw)
       if (!m) continue
       const have = byId.get(m.id)
+      if (have) settled.push(m.id)
       if (have && (storedJson(have) === storedJson(m) || storedJson(have) === storedJson(raw))) continue
       const mContent = contentOf(m)
       if (have && contents.some(([s, c]) => putBackBefore(s, c, m, mContent))) continue
-      const restored = have ? { ...m, id: uuid(), name: `${m.name.slice(0, 64 - HELD_COPY_SUFFIX.length)}${HELD_COPY_SUFFIX}` } : m
+      // Never over the stored shard, refused or not: a change to a shard the library holds comes back beside it.
+      const restored = have ? copyBeside(m) : m
       back.push(restored)
       contents.push([restored, mContent])
     }
+    const next = back.length ? [...list, ...back] : list
     if (back.length) {
-      const next = [...list, ...back]
       host.replace(next)
-      persist(next)
       const names = back.slice(0, 3).map((s) => s.name).join(', ')
       host.notice(`Your unsaved changes from before the reload are back: ${names}${back.length > 3 ? ` and ${back.length - 3} more` : ''}.`)
     }
+    if (savingBlocked()) {
+      // Still refused (the reload came back to an older build): nothing is
+      // written. What came back is held again under its own id (a copy, or a
+      // shard the library does not have), so the next edit is made on it and
+      // the next reload brings it back once; the held change it replaced goes.
+      dropHeld(settled)
+      if (back.length) persist(next)
+      else holdBack()
+      return
+    }
+    if (back.length) persist(next)
     if (await saveNow()) clearHeld()
   } catch (e) {
     console.warn(`[workshop] could not put back the changes held across the reload: ${describe(e)}`)
@@ -871,9 +894,10 @@ function flagMoved(): void {
 async function move(d: IDBDatabase, raw: string | null): Promise<boolean> {
   const entries = raw === null ? [] : localEntries(raw)
   // A list that does not parse is carried as nothing, and left in
-  // localStorage exactly as it is: no build writes over it again.
-  const { expected } = await mergeLocal(d, entries ?? [], false)
-  const res = await verifyAndMark(d, expected, metaFor(raw, expected.size))
+  // localStorage exactly as it is: no build writes over it again. Each page
+  // read and each shard written is a step for the load's stall clock.
+  const { expected } = await mergeLocal(d, entries ?? [], false, step)
+  const res = await verifyAndMark(d, expected, metaFor(raw, expected.size), step)
   if (res.result === 'mismatch') {
     console.warn(`[workshop] the move did not verify (${res.bad.length} of ${expected.size} differ: ${res.bad.slice(0, 5).join(', ')}); staying on localStorage`)
     return false
@@ -890,7 +914,7 @@ async function move(d: IDBDatabase, raw: string | null): Promise<boolean> {
 async function rescue(d: IDBDatabase, raw: string, meta: MigratedMeta): Promise<void> {
   if (raw.length === meta.lsLength && fingerprint(raw) === meta.lsHash) return
   const entries = localEntries(raw)
-  const { written } = entries ? await mergeLocal(d, entries, true) : { written: [] as string[] }
+  const { written } = entries ? await mergeLocal(d, entries, true, step) : { written: [] as string[] }
   if (written.length) console.warn(`[workshop] carried in ${written.length} shard(s) written to localStorage after the move`)
   await noteReconciled(d, { ...meta, lsLength: raw.length, lsHash: fingerprint(raw) })
   announce(written, [])
@@ -970,7 +994,8 @@ async function decide(): Promise<ShardStorage> {
       offline = { message: NOT_LOADED, reason: 'Your shards have not loaded' }
       gaveUp = true
       const answer = withoutDatabase(new Error('the read stopped answering'), true)
-      shownAtGiveUp = new Map(handed)
+      // The backup's shards only: what was added before the give-up is in hand (pending), not shown from the backup.
+      shownAtGiveUp = new Map([...handed].filter(([id]) => !pending.has(id)))
       resolve(answer)
     }
     arm(loadTiming.stallMs)
@@ -1083,12 +1108,17 @@ async function decideNow(): Promise<ShardStorage> {
  * Nothing was saved while it was out (unavailable saves nothing), so nothing
  * newer was written from this tab; what other tabs committed meanwhile was
  * kept (lateRead) and is read in after. What this tab changed meanwhile, on
- * the copy it showed, is kept and never written over the library:
+ * the copy it showed, is kept and never written over the library, and what a
+ * refused save held of it (HELD_KEY) goes, so restoreHeld cannot put it back:
  *
  *   a shard the library does not hold (made meanwhile)  added, and saved
- *   a shard it holds, the same but for its time          dropped (nothing to keep)
+ *   a shard it holds, added here (not on the old copy)   dropped: a copy of a shard you
+ *                                                         keep, as withPending does
+ *   a shard it holds, the same but for its time, or      dropped (nothing to keep)
+ *     only touched on the old copy
  *   a shard it holds, changed here                       added beside it as a copy,
- *                                                         named with HELD_COPY_SUFFIX
+ *                                                         named with HELD_COPY_SUFFIX,
+ *                                                         in the shard's folder
  *   a shard it holds, deleted here                       stays: a delete made on an
  *                                                         old copy deletes nothing
  */
@@ -1102,18 +1132,27 @@ function adoptLate(stored: ShardModel[]): ShardStorage {
   const extra: ShardModel[] = []
   let copies = 0
   let kept = 0
+  let dropped = 0
+  // Every change to a shard the library holds is dealt with here; what a
+  // refused save held of it (holdBack, under the shard's own id) goes, or a
+  // later restoreHeld would put the old copy's edit back over the library's.
+  const handled = [...pending.keys()].filter((id) => byId.has(id))
   for (const [id, m] of pending) {
     const have = byId.get(id)
     if (m === null) { if (have) kept++; continue }
     if (!have) { extra.push(m); continue }
-    // Nothing to keep: the library's own, or the old copy only touched, not edited. A rename is an edit, and is kept.
-    if (same(have, m)) continue
     const was = shown.get(id)
-    if (was && same(was, m)) continue
-    extra.push({ ...m, id: uuid(), name: `${m.name.slice(0, 64 - HELD_COPY_SUFFIX.length)}${HELD_COPY_SUFFIX}` })
+    // Added while the read was out under an id the library holds (OPEN IN
+    // WORKSHOP, the tutorial's pieces, a TAKE): a copy of a shard you keep,
+    // and the library's stays, as withPending does.
+    if (!was) { dropped++; continue }
+    // Nothing to keep: the library's own, or the old copy only touched, not edited. A rename is an edit, and is kept.
+    if (same(have, m) || same(was, m)) continue
+    extra.push(copyBeside(m))
     copies++
   }
   pending.clear()
+  dropHeld(handled)
   offline = { message: UNAVAILABLE, reason: 'Workshop storage could not be opened' }
   report(null, null)
   // One replace, the library and what is kept beside it, so the shard on the
@@ -1124,7 +1163,7 @@ function adoptLate(stored: ShardModel[]): ShardStorage {
   host?.replace(next)
   host?.forget?.(new Set(byId.keys()))
   decided()
-  console.warn(`[workshop] the load landed after it was given up: ${stored.length} shard(s) taken in place${extra.length ? `, ${extra.length} change(s) made meanwhile kept (${copies} as copies)` : ''}${kept ? `, ${kept} delete(s) made on the old copy left undone` : ''}`)
+  console.warn(`[workshop] the load landed after it was given up: ${stored.length} shard(s) taken in place${extra.length ? `, ${extra.length} change(s) made meanwhile kept (${copies} as copies)` : ''}${kept ? `, ${kept} delete(s) made on the old copy left undone` : ''}${dropped ? `, ${dropped} shard(s) added under ids the library holds left to the library's copies` : ''}`)
   if (extra.length) persist(next)
   const said = [copies ? LATE_COPIES : '', kept ? LATE_KEPT : ''].filter(Boolean)
   if (said.length) host?.notice(`Your shards loaded. ${said.join(' ')}`)

@@ -2776,6 +2776,7 @@ attach({
     ...(s.currentId !== null && ids.has(s.currentId) ? { past: [], future: [], selection: [], facePick: [], selectedFaces: [], partSel: [] } : {}),
     ...(s.backStack.some((f) => ids.has(f.id)) ? { backStack: s.backStack.map((f) => (ids.has(f.id) ? { ...f, past: [], future: [] } : f)) } : {}),
   })),
+  fileCopy: (copy, source) => fileCopy(copy, source),
 })
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {

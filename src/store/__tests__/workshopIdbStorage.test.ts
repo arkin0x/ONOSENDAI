@@ -714,6 +714,25 @@ describe('the read after the first frame (boot.tsx, 2026-11-22)', () => {
     expect(again.ws.useWorkshop.getState().shards.map((s) => s.id)).toEqual(list.map((s) => s.id))
   })
 
+  it('the move and the after-move rescue step a page at a time, so a big first move never looks stalled', async () => {
+    const { openWorkshopDb, mergeLocal, verifyAndMark, localEntries, READ_PAGE } = await import('../../lib/workshopDb')
+    const list = Array.from({ length: 130 }, (_, i) => bigShard(`piece ${i}`, 1, i))
+    const d = await openWorkshopDb()
+    try {
+      let steps = 0
+      const { expected } = await mergeLocal(d, localEntries(JSON.stringify(list))!, false, () => { steps++ })
+      // One page of an empty store, the mark, and each of the 130 writes.
+      expect(steps).toBeGreaterThanOrEqual(1 + 1 + 130)
+      steps = 0
+      expect((await verifyAndMark(d, expected, { gen: 'g', at: Date.now(), count: 130, lsLength: 0, lsHash: 0 }, () => { steps++ })).result).toBe('marked')
+      // Read back a page at a time: 130 records over pages of READ_PAGE.
+      expect(steps).toBe(Math.ceil(131 / READ_PAGE))
+      steps = 0
+      await mergeLocal(d, localEntries(JSON.stringify([{ ...list[0], updatedAt: 1_900_000_000_000 }]))!, true, () => { steps++ })
+      expect(steps).toBeGreaterThanOrEqual(Math.ceil(131 / READ_PAGE) + 1)
+    } finally { d.close() }
+  })
+
   it('loads a library of 1,200 shards of kit sizes whole, in order, counting up as it reads', async () => {
     // The owner's phone, 2026-11-30: about 1,050 kit shards on top of his own. Synthetic shards of the same sizes.
     const sizes = [2, 4, 8, 16, 40, 85]

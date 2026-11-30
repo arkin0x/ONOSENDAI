@@ -95,12 +95,30 @@ await page.addInitScript(([pk, ns]) => {
     if (!last || last.w !== w) window.__chip.push({ t: performance.now(), w })
   }
   setInterval(look, 50)
+  // The event worker's calls, timed by op from post to answer (a slow disk, or a call queued behind a long one).
+  window.__db = { ops: {}, asked: new Map() }
+  const Native = window.Worker
+  window.Worker = class extends Native {
+    constructor(u, o) {
+      super(u, o)
+      if (!/events\.worker/.test(String(u))) return
+      const post = this.postMessage.bind(this)
+      this.postMessage = (req, ...rest) => { window.__db.asked.set(req?.call, { op: req?.op ?? '?', at: performance.now() }); post(req, ...rest) }
+      this.addEventListener('message', (e) => {
+        const a = window.__db.asked.get(e.data?.call)
+        if (!a) return
+        window.__db.asked.delete(e.data.call)
+        ;(window.__db.ops[a.op] = window.__db.ops[a.op] ?? []).push([Math.round(a.at), Math.round(performance.now() - a.at)])
+      })
+    }
+  }
 }, [key.pk, nsec])
 const cdp = await ctx.newCDPSession(page)
 await cdp.send('Performance.enable')
 const heap = async (gc = true) => { if (gc) { await cdp.send('HeapProfiler.enable'); await cdp.send('HeapProfiler.collectGarbage') } const h = await cdp.send('Runtime.getHeapUsage'); return Math.round(h.usedSize / 1048576) }
 const storage = () => page.evaluate(async () => { const e = await navigator.storage.estimate(); return { usageMB: Math.round(e.usage / 1048576), idbMB: e.usageDetails?.indexedDB ? Math.round(e.usageDetails.indexedDB / 1048576) : null } })
 const state = () => page.evaluate(() => { const s = window.__store?.getState(); return s ? { events: s.events.length, catchUp: s.chainCatchUp ? `${s.chainCatchUp.got}/${s.chainCatchUp.total}${s.chainCatchUp.stuck ? ' stuck' : ''}` : null, sync: s.chainSync?.status ?? null, me: s.identity.pubkey.slice(0, 8), live: s.live, self: s.selfCheck?.status === 'unknown' ? JSON.stringify(s.selfCheck.cause) : s.selfCheck?.status } : null })
+const dbOps = () => page.evaluate(() => { const o = {}; for (const [k, v] of Object.entries(window.__db?.ops ?? {})) o[k] = { n: v.length, maxMs: Math.max(...v.map((x) => x[1])), firstAt: v[0][0], medianMs: v.map((x) => x[1]).sort((a, b) => a - b)[Math.floor(v.length / 2)] }; return o }).catch(() => null)
 const metrics = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]))
 const result = { url, chain: evs.length, errors }
 
@@ -117,7 +135,7 @@ const measureLoad = async (label, how) => {
     await sleep(100)
   }
   const chip = await page.evaluate(() => window.__chip.map((c) => ({ t: Math.round(c.t), w: c.w })))
-  const out = { chainInHandMs: chainAtMs, settledMs: Date.now() - navAt, chip, firstChipMs: chip.find((c) => c.w)?.t ?? null }
+  const out = { chainInHandMs: chainAtMs, settledMs: Date.now() - navAt, chip, firstChipMs: chip.find((c) => c.w)?.t ?? null, marks: await page.evaluate(() => performance.getEntriesByType('mark').filter((m) => /onosendai/.test(m.name)).map((m) => `${Math.round(m.startTime)} ${m.name.replace('onosendai:', '')}`)), db: await dbOps() }
   await sleep(8000)
   out.heapMB = await heap()
   out.storage = await storage()
@@ -126,7 +144,12 @@ const measureLoad = async (label, how) => {
 }
 if (MODE === 'reload') {
   const result = { url, chain: evs.length, errors }
+  if (process.env.PROFILE) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start') }
   result.load1 = await measureLoad('load1', () => page.goto(url, { waitUntil: 'commit' }))
+  if (process.env.PROFILE) {
+    const { profile } = await cdp.send('Profiler.stop')
+    fs.writeFileSync(outFile.replace(/\.json$/, '-load1.cpuprofile'), JSON.stringify(profile))
+  }
   await sleep(15000)
   result.load2 = await measureLoad('load2', () => page.reload({ waitUntil: 'commit' }))
   result.walk = await walk('after load2')
@@ -162,6 +185,7 @@ log('after catchup', JSON.stringify(result.catchup))
 async function walk(label) {
   await page.evaluate(() => window.__walk.getState().enter())
   await sleep(1500)
+  await page.evaluate(() => { if (window.__db) window.__db.ops = {} })
   const m0 = await metrics()
   if (process.env.PROFILE) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start') }
   const r = await page.evaluate(async (n) => {
@@ -194,7 +218,7 @@ async function walk(label) {
     fs.writeFileSync(outFile.replace(/\.json$/, `-profile-${label.replace(/\W+/g, '-')}.cpuprofile`), JSON.stringify(profile))
   }
   const ok = r.filter((x) => x >= 0).sort((a, b) => a - b)
-  const out = { steps: r.length, landed: ok.length, medianMs: Math.round(ok[Math.floor(ok.length / 2)] ?? -1), p90Ms: Math.round(ok[Math.floor(ok.length * 0.9)] ?? -1), taskMsPerStep: Math.round(((m1.TaskDuration - m0.TaskDuration) * 1000) / Math.max(1, r.length)), heapMB: await heap(), top }
+  const out = { steps: r.length, landed: ok.length, medianMs: Math.round(ok[Math.floor(ok.length / 2)] ?? -1), p90Ms: Math.round(ok[Math.floor(ok.length * 0.9)] ?? -1), taskMsPerStep: Math.round(((m1.TaskDuration - m0.TaskDuration) * 1000) / Math.max(1, r.length)), heapMB: await heap(), db: await dbOps(), top }
   log('walk', label, JSON.stringify(out))
   return out
 }
@@ -212,7 +236,7 @@ for (let i = 0; i < 1800; i++) {
   await sleep(100)
 }
 const chip = await page.evaluate(() => window.__chip.map((c) => ({ t: Math.round(c.t), w: c.w })))
-result.reload = { chainInHandMs: chainAtMs, settledMs: Date.now() - navAt, chip, firstChipMs: chip.find((c) => c.w)?.t ?? null }
+result.reload = { chainInHandMs: chainAtMs, settledMs: Date.now() - navAt, chip, firstChipMs: chip.find((c) => c.w)?.t ?? null, marks: await page.evaluate(() => performance.getEntriesByType('mark').filter((m) => /onosendai/.test(m.name)).map((m) => `${Math.round(m.startTime)} ${m.name.replace('onosendai:', '')}`)), db: await dbOps() }
 await sleep(8000)
 result.reload.heapMB = await heap()
 result.reload.storage = await storage()

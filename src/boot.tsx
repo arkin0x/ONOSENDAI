@@ -78,7 +78,7 @@ const HYDRATE_WAIT_MS = 10_000
  * LOADING CHAIN (store/useCyberspace.ts chainLoad), so the page is never
  * black, nor the chip blank, while it comes.
  */
-const CHAIN_DRAW_WAIT_MS = 3_000
+const CHAIN_DRAW_WAIT_MS = 1_000
 /** The workshop's read starts at the first frame, or after this when no frame comes (a tab loaded hidden draws none). */
 const WORKSHOP_AFTER_MS = 1_500
 

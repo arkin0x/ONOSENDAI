@@ -377,7 +377,7 @@ describe("the game's walls follow each shard's field (lib/games/play.ts)", () =>
 describe("a chest's look is placed and cut as its own field says (DECK-0004 §3.6)", () => {
   it('a custom corner look is cut at its region\'s walls, an old one half a gibson outside them', () => {
     const at: Position = { x: (7n << 4n) + 1n, y: (3n << 4n) + 8n, z: (5n << 4n) + 4n }
-    const w = { key: 'chest', at, height: 4, plane: 1, author: 'b'.repeat(64) }
+    const w = { key: 'chest', at, height: 4, plane: 1 as const, author: 'b'.repeat(64) }
     for (const corner of [true, false]) {
       const closed = withOrigin({ ...newShard('Look'), mode: 'solid', vertices: [], faces: [] } as ShardModel, corner)
       const look = { name: 'custom', kind: 'chest', closed } as unknown as Look

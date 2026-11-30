@@ -531,6 +531,7 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['Space', 'jump (you climb a block one higher by walking into it)'],
       ['Click / Q', 'mine'],
       ['Right click / E', 'place'],
+      ['Wheel click', 'air placement on or off'],
       ['1 to 9', 'choose a block'],
       ['I', 'inventory'],
       ['G', 'survey the chunk here or ahead'],

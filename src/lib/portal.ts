@@ -65,10 +65,10 @@ export interface PortalTo {
   label: string
 }
 
-/** A coordinate as the tag writes it, or null: 64 hex, any case, read lowercase. */
+/** A coordinate as the tag writes it, or null: exactly 64 hex, any case, read lowercase; nothing around it (§3.6, sno-reference.py read_portal_tag). */
 export function readCoordHex(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
-  const hex = raw.trim().toLowerCase()
+  const hex = raw.toLowerCase()
   return /^[0-9a-f]{64}$/.test(hex) ? hex : null
 }
 
@@ -89,12 +89,18 @@ export function cutLabel(raw: string): string {
   return points.length <= PORTAL_LABEL_MAX ? raw : points.slice(0, PORTAL_LABEL_MAX).join('')
 }
 
-/** The first `portal` tag of an item, read (§3.6): a coordinate that is not one reads as no tag. */
+/**
+ * The first `portal` tag of an item, read as the spec's reference reads it
+ * (§3.6, sno-reference.py read_portal_tag): only the first, even malformed;
+ * a destination that is not exactly a coordinate reads as no tag; the label
+ * is cut to its first 32 code points as written, nothing folded or trimmed.
+ */
 export function readPortalTag(tags: readonly (readonly string[])[] | undefined): PortalTo | null {
   const t = tags?.find((x) => Array.isArray(x) && x[0] === PORTAL_TAG)
   if (!t) return null
   const hex = readCoordHex(t[1])
-  return hex ? portalTo(hex, typeof t[2] === 'string' ? t[2] : '') : null
+  if (!hex) return null
+  return { ...portalTo(hex), label: typeof t[2] === 'string' ? cutLabel(t[2]) : '' }
 }
 
 /** The tag a placement carries: the label only when there is one. */
@@ -119,6 +125,7 @@ export function withPortalTag(tags: readonly string[][], to: Pick<PortalTo, 'hex
  * place, so it is not a destination.
  */
 export function parseDestination(text: string): string | null {
+  // Typed or pasted, so the spaces around it go; a tag is read as written (readCoordHex).
   const t = text.trim()
   const m = /(?:^|\/)c\/([0-9a-f]+)\/?$/i.exec(t)
   return readCoordHex(m ? m[1] : t.replace(/^0x/i, ''))

@@ -122,10 +122,12 @@ export function PortalWindow({ shard, scale = 1, pose, clip }: { shard: ShardMod
     material.uniforms.uSpan.value = Math.max(geometry.boundingSphere?.radius ?? 1, 1e-6)
   }, [geometry, material])
   // Registered once its mesh is drawn: a geometry that fills later (a region cut, an edit) registers then.
+  // Only the world's windows: the bench's LOOK preview (no item) animates on its own canvas, and in the
+  // world's list it would keep the world's frames coming and be measured against the world's camera.
   useEffect(() => {
     const m = mesh.current
-    if (!m || empty) return
-    return registerWindow({ item: item || null, mesh: m, material })
+    if (!m || empty || !item) return
+    return registerWindow({ item, mesh: m, material })
   }, [item, material, empty])
   useFrame((state) => {
     material.uniforms.uTime.value = state.clock.elapsedTime

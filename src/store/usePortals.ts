@@ -284,7 +284,7 @@ export async function indexPortals(force = false): Promise<void> {
 export function walkIdle(): boolean {
   const wk = useWalk.getState()
   const cs = useCyberspace.getState()
-  return wk.queue.length === 0 && wk.open === null && wk.running === null && !wk.falling && !wk.riding && cs.proof.status !== 'computing' && cs.plan === null
+  return wk.queue.length === 0 && wk.open === null && wk.running === null && !wk.falling && !wk.riding && !moveInFlight(cs)
 }
 
 /** How often a wait looks again with no change to wake it (waitFor). */
@@ -304,9 +304,18 @@ function waitFor(done: () => boolean, ms: number): Promise<boolean> {
   })
 }
 
-/** A move on its way: a proof computing, a route running or being paid for, a HOSAKA job. */
+/**
+ * A move on its way: a proof computing, a route running, paused for a
+ * signature or being paid for, or a HOSAKA movement job. Not a route that
+ * failed or a HOSAKA error, which wait on screen until X and move nothing,
+ * and not a balance top-up's invoice (as useCyberspace planeSwitchHold reads
+ * HOSAKA): either would leave portals off for good after one failed route
+ * (review of #1013).
+ */
 export function moveInFlight(cs = useCyberspace.getState()): boolean {
-  return cs.proof.status === 'computing' || cs.plan !== null || cs.cloud.status !== 'idle'
+  if (cs.proof.status === 'computing') return true
+  if (cs.plan !== null && cs.plan.status !== 'failed') return true
+  return cs.cloud.status !== 'idle' && cs.cloud.status !== 'error' && (cs.cloud.job !== null || cs.cloud.quote !== null)
 }
 
 /** What WALK is re-entered with after a portal's hop, so the scene opens in WALK as it was left. Replaced in tests. */

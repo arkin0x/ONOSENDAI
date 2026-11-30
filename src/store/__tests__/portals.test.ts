@@ -44,7 +44,7 @@ import { useWalk } from '../useWalk'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { positionHex } from '../../lib/events'
 import { portalBoxes, portalTo, readPortalTag, withPortalTag } from '../../lib/portal'
-import { checkPortals, enterPortal, portalsAround, resetPortalWatch, setRewalk, usePortals, type WorldPortal } from '../usePortals'
+import { checkPortals, enterPortal, moveInFlight, portalsAround, resetPortalWatch, setRewalk, usePortals, walkIdle, type WorldPortal } from '../usePortals'
 import { draftDestination, portalDraftKey, seedPortalDraft, usePortalDraft } from '../portalDraft'
 import { makeReturnPortal } from '../../hud/PortalChip'
 import { pastedDestination } from '../../hud/PortalPlaceRow'
@@ -368,5 +368,62 @@ describe('review of #1013', () => {
     expect(pastedDestination('  ', had)).toBe(had)
     expect(pastedDestination('nope', had)).toBeNull()
     expect(pastedDestination(positionHex(padAt, 0), had)?.position).toEqual(padAt)
+  })
+})
+
+describe('re-review of #1013: what lingers on screen moves nothing', () => {
+  const stand = (): void => { landAt(off(padAt, 0n, 1n, 0n)); checkPortals() }
+  const cloudNow = (): ReturnType<typeof S>['cloud'] => S().cloud
+
+  it('after a route that failed (waiting for X), the pad still offers ENTER and ENTER hops', async () => {
+    useCyberspace.setState({ plan: { status: 'failed', message: 'no' } as never })
+    expect(moveInFlight()).toBe(false)
+    stand()
+    expect(usePortals.getState().offer?.key).toBe('p1')
+    const going = enterPortal()
+    await vi.waitFor(() => expect(posted.length).toBe(1))
+    expect(posted[0].to).toEqual(dest)
+    useCyberspace.setState({ position: { ...dest }, cursor: { ...dest }, proof: IDLE_PROOF, pendingTarget: null, plan: null })
+    await going
+    expect(usePortals.getState().returnOffer).not.toBeNull()
+  })
+
+  it('after a HOSAKA error (waiting for X), the same', async () => {
+    const was = cloudNow()
+    useCyberspace.setState({ cloud: { ...was, status: 'error', message: 'HOSAKA said no' } })
+    try {
+      expect(moveInFlight()).toBe(false)
+      stand()
+      expect(usePortals.getState().offer?.key).toBe('p1')
+      const going = enterPortal()
+      await vi.waitFor(() => expect(posted.length).toBe(1))
+      useCyberspace.setState({ position: { ...dest }, cursor: { ...dest }, proof: IDLE_PROOF, pendingTarget: null })
+      await going
+      expect(usePortals.getState().returnOffer).not.toBeNull()
+    } finally {
+      useCyberspace.setState({ cloud: was })
+    }
+  })
+
+  it('a balance top-up being paid blocks nothing; a HOSAKA movement job does', () => {
+    const was = cloudNow()
+    try {
+      useCyberspace.setState({ cloud: { ...was, status: 'awaiting_payment', job: null, quote: null } })
+      expect(moveInFlight()).toBe(false)
+      stand()
+      expect(usePortals.getState().offer?.key).toBe('p1')
+      useCyberspace.setState({ cloud: { ...was, status: 'computing', job: { id: 'j' } as never } })
+      expect(moveInFlight()).toBe(true)
+    } finally {
+      useCyberspace.setState({ cloud: was })
+    }
+  })
+
+  it("a failed walk route does not keep WALK from counting as settled", () => {
+    useCyberspace.setState({ plan: { status: 'failed', walk: true } as never })
+    expect(walkIdle()).toBe(true)
+    useCyberspace.setState({ plan: { status: 'running', walk: true } as never })
+    expect(walkIdle()).toBe(false)
+    useCyberspace.setState({ plan: null })
   })
 })

@@ -92,7 +92,8 @@ export function PortalRow(): JSX.Element {
           <button className={`workshop__mode ${on ? 'is-on' : ''}`} aria-pressed={on} title="The whole shard is a window to where it leads" onClick={() => w().setPortal(true)}>ON</button>
         </div>
       </div>
-      {on && <div className="ws__explain">Window: no floor. Frame it.</div>}
+      {/* Always in place, shown only with ON, so the switch never moves what is under it. */}
+      <div className="ws__explain" style={{ visibility: on ? 'visible' : 'hidden' }} aria-hidden={!on}>Window: no floor. Frame it.</div>
     </>
   )
 }

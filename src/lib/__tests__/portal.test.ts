@@ -219,3 +219,16 @@ describe('review of #1013', () => {
     expect(b.hi.z - b.lo.z).toBe(4n)
   })
 })
+
+describe('re-review of #1013: the tag read as the spec reference reads it', () => {
+  const hex = positionHex({ x: 5n, y: 6n, z: 7n }, 0)
+  it('no spaces around the destination; the label cut as written, nothing folded', () => {
+    expect(readPortalTag([['portal', ` ${hex}`]])).toBeNull()
+    expect(readPortalTag([['portal', `${hex} `]])).toBeNull()
+    expect(readPortalTag([['portal', hex, '  two  spaces ']])?.label).toBe('  two  spaces ')
+    expect(readPortalTag([['portal', 'nope'], ['portal', hex, 'later']])).toBeNull()
+    expect(readPortalTag([['portal', hex, '🌀'.repeat(40)]])?.label).toBe('🌀'.repeat(32))
+    // What is typed or pasted keeps its spaces trimmed.
+    expect(parseDestination(`  ${hex}  `)).toBe(hex)
+  })
+})

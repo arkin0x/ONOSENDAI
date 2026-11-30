@@ -164,8 +164,10 @@ function asOf(events: NostrEvent[], t: number): NostrEvent[] {
  * badge's best chain is bestChainLength). The current chain is the newest
  * spawn by the key itself, followed forward by `previous` links through
  * every event whose genesis names it, whatever its `A` (spec 8.7.3,
- * lib/events buildChain). The ticker's CHAIN OF n ACTIONS and the board are
- * this one function. A respawn starts it again from 1.
+ * lib/events buildChain). The board and the ticker's CHAIN OF n ACTIONS
+ * count by this rule without reading whole chains (lib/tv/chainTally,
+ * lib/tv/tickerChain), checked against this function. A respawn starts it
+ * again from 1.
  *
  * Only untagged actions count (spec §8.13): a tutorial's moves stay on the
  * chain and keep it valid, and the board counts what came after.

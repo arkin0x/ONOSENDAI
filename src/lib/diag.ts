@@ -22,6 +22,8 @@
 import { getPool, getSignerPool } from './relay'
 import { countVerifies } from './verifiedSigs'
 import { countTasks } from './taskStats'
+import { countLanes } from './walkLaneStats'
+import { useCalibration } from './calibration'
 import { modalUp } from '../hooks/useEscape'
 import { useCyberspace } from '../store/useCyberspace'
 import { useHyperspace } from '../store/useHyperspace'
@@ -282,6 +284,9 @@ export function startDiag(): void {
   // What ran after each IndexedDB answer and each yielded task, by database and store or by what yielded (lib/taskStats.ts).
   const tasks = countTasks()
   const task = new Ring<unknown[]>(LOAF_ROWS)
+  // Where each WALK step's time went on its way to the chain, by stage (lib/walkLaneStats.ts): counted only while the capture runs.
+  const lanes = countLanes()
+  const lane = new Ring<unknown[]>(LOAF_ROWS)
   const loafs = new LoafLedger()
   const loaf = new Ring<unknown[]>(LOAF_ROWS)
   observe('long-animation-frame', (e) => {
@@ -431,6 +436,8 @@ export function startDiag(): void {
     if (vr) verify.push(vr)
     const tr = taskRow(row.t as number, tasks.take())
     if (tr) task.push(tr)
+    const lr = taskRow(row.t as number, lanes.take())
+    if (lr) lane.push(lr)
     row.workersMade = workers.made; row.workersLive = workers.made - workers.ended
     row.timeouts = timers.timeouts; row.intervals = timers.intervals
     timers.timeouts = 0; timers.intervals = 0
@@ -537,6 +544,10 @@ export function startDiag(): void {
       taskColumns: TASK_COLUMNS,
       taskLabelColumns: TASK_LABEL_COLUMNS,
       task: task.all(),
+      // WALK's steps by stage, per window, the same row shape as `task` (lib/walkLaneStats.ts names the stages).
+      walk: lane.all(),
+      // What this machine's proofs were measured at (lib/calibration.ts): the hop ceiling and ms per axis by height.
+      calibration: { status: useCalibration.getState().status, hop: useCalibration.getState().hopHeight, ms: useCalibration.getState().cantorMsByHeight ?? null },
       events: events.all(),
     })
   }

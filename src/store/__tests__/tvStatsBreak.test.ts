@@ -45,6 +45,7 @@ import { resetStatsReadsForTest, setStatsSnapshotForTest, setTvAsk, setTvCount, 
 import { useProfiles } from '../useProfiles'
 import unlisted from '../../lib/__tests__/vectors/unlisted-v1-hops.json'
 import { asOfHour } from '../../lib/tv/cyberspaceStats'
+import { chainLength } from '../../lib/countingRules'
 import { setExplainerLineupForTest, useTvExplainer } from '../useTvExplainer'
 import { setBroadcastForTest } from '../../lib/tv/broadcast'
 import { BROADCAST_STATS_FIRST_MS, PROFILE_HOLD_MS, STATS_FIRST_MS, STATS_GAP_MS, STATS_HOUR_S, STATS_LOAD_DELAY_MS, STATS_ON_SITE, STATS_TAG } from '../../lib/tv/cyberspaceStats'
@@ -355,4 +356,30 @@ describe('who is an agent: a break holds for the profiles (review of #537)', () 
       if (board.kind === 'split') expect([board.humans!.now, board.agents!.now]).toEqual([3, 0])
     }
   }, 90_000)
+})
+
+describe('the ticker\'s CHAIN OF n ACTIONS in TV\'s engine (lib/tv/tickerChain)', () => {
+  // A key with a linked chain: its spawn, then hops naming it, each the one before.
+  const C = '3'.repeat(64)
+  const chain: NostrEvent[] = [spawnOf(C, T0)]
+  for (let i = 1; i <= 600; i++) {
+    const prev = chain[i - 1]
+    chain.push({ id: id(), pubkey: C, created_at: T0 + 100 + i * 2, kind: 3333, tags: [['A', 'hop'], ['e', chain[0].id, '', 'genesis'], ['e', prev.id, '', 'previous'], ['c', i === 1 ? C : at(2000n + BigInt(i - 1))], ['C', at(2000n + BigInt(i))], ['proof', 'a'.repeat(64)]], content: '', sig: '' })
+  }
+
+  it('on the site: counted with COUNT as of each shot, the board\'s number, and the chain never read whole', async () => {
+    setBroadcastForTest(false)
+    const relay = relayOver(chain)
+    setTvAsk(relay.ask)
+    setTvCount(relay.count)
+    useTv.getState().start()
+    await run(90_000)
+    const points = useTv.getState().chains[C]?.points ?? []
+    const counted = points.filter((p) => p.n !== null)
+    expect(counted.length).toBeGreaterThan(0)
+    for (const p of counted) expect(p.n).toBe(chainLength(chain, C, p.at))
+    // The old read (lib/tv/stats loadChainHistory): every kind 3333 of the key, by no tag and no limit. Never now.
+    const wholeChain = (f: Filter): boolean => f.kinds?.[0] === 3333 && (f.authors?.includes(C) ?? false) && !f['#e' as keyof Filter] && !f['#A' as keyof Filter] && f.limit === undefined
+    expect(asked.some(wholeChain)).toBe(false)
+  }, 60_000)
 })

@@ -152,8 +152,9 @@ export interface Meter {
 
 /**
  * Every question a count asks, metered and paced: at most IN_FLIGHT at a
- * time and QUESTIONS_PER_MIN a minute, and past COUNT_BUDGET counts or
- * EVENT_BUDGET events it throws BudgetSpent.
+ * time and QUESTIONS_PER_MIN a minute (or the budget's `perMin`: the
+ * ticker's, lib/tv/tickerChain, asks far fewer), and past COUNT_BUDGET counts
+ * or EVENT_BUDGET events it throws BudgetSpent.
  */
 export class Reader {
   readonly meter: Meter = { counts: 0, reads: 0, events: 0 }
@@ -164,7 +165,7 @@ export class Reader {
   constructor(
     private ask: Ask,
     private count: Count,
-    private budget = { counts: COUNT_BUDGET, events: EVENT_BUDGET },
+    private budget: { counts: number; events: number; perMin?: number } = { counts: COUNT_BUDGET, events: EVENT_BUDGET },
     private clockMs: () => number = () => Date.now(),
     private sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
   ) {}
@@ -175,7 +176,7 @@ export class Reader {
     for (;;) {
       const now = this.clockMs()
       while (this.sent.length && now - this.sent[0] >= 60_000) this.sent.shift()
-      if (this.sent.length < QUESTIONS_PER_MIN) { this.sent.push(now); return }
+      if (this.sent.length < (this.budget.perMin ?? QUESTIONS_PER_MIN)) { this.sent.push(now); return }
       await this.sleep(60_000 - (now - this.sent[0]))
     }
   }

@@ -33,7 +33,8 @@ import { Director, feedInOrder, pruneStays, shotOpensAt, JUMP_LINE_S, JUMP_S, JU
 import type { HintBox } from '../lib/hint'
 import { TapeReader, V2_EPOCH, randomStart, type Ask, TapeUnanswered } from '../lib/tv/tape'
 import { makeLayerNear } from '../lib/tv/terrainShot'
-import { loadCensus, loadChainHistory, type Census, type ChainHistory } from '../lib/tv/stats'
+import { loadCensus, type Census } from '../lib/tv/stats'
+import { TICKER_BUDGET, countChainAt, type ChainCounts } from '../lib/tv/tickerChain'
 import { MAX_SCALE_EXP, type Position } from '../lib/space'
 import { coordToXyz } from 'cyberspace-core'
 import { stopCoordExact } from '../lib/hyperspace/stops'
@@ -182,8 +183,8 @@ interface TvState {
   finds: TvFindLine[]
   /** The ticker's counts (lib/tv/stats.ts), once read. */
   census: Census | null
-  /** Each on-screen avatar's chain, for its length at tape time. */
-  chains: Record<string, ChainHistory>
+  /** Each on-screen avatar's chain length, counted as of the moments its shots opened (lib/tv/tickerChain). */
+  chains: Record<string, ChainCounts>
   /** The hint boxes of the bags the tape has shown, whose outlines stay in the world (TvLayer). */
   boxes: Array<{ id: string; hint: HintBox }>
   /** The hyperjump being ridden on screen, or null. */
@@ -310,6 +311,18 @@ let countedAt = -Infinity
 let tallies: TallyCache = newTallyCache()
 /** What the last count asked: counts, reads and events received. */
 let lastMeter: Meter | null = null
+/**
+ * The ticker's chain counts (lib/tv/tickerChain): its own reader, one an
+ * hour; what it read (heads and tails); and the version 1 hop list the stats
+ * loaded, when they count on this TV (null on the site, which does not load
+ * it), with the list its cache was judged with.
+ */
+let tickerReader: { hour: number; reader: Reader } | null = null
+let tickerTallies: TallyCache = newTallyCache()
+let tickerList: ReadonlySet<string> | null = null
+let tickerListUsed: ReadonlySet<string> | null = null
+/** The ticker's asks, one after another. */
+let tickerQueue: Promise<void> = Promise.resolve()
 /** The census being read, if one is: a tape's first shot and a count share it. */
 let censusLoad: Promise<Census> | null = null
 /** The tape whose first shot asked for the census and the next start, so each tape asks once. */
@@ -332,6 +345,8 @@ export function statsReadsForTest(): Meter | null {
 /** Forget what has been read and counted, for tests. */
 export function resetStatsReadsForTest(): void {
   tallies = newTallyCache()
+  tickerTallies = newTallyCache()
+  tickerReader = null
   lastMeter = null
   snapshot = null
   censusLoad = null
@@ -709,15 +724,37 @@ function react(shot: Shot): void {
   useTv.setState({ reactions: [...s.reactions, { pubkey: r.pubkey, at: r.at, content: r.content, on: r.on }].slice(-ARRIVALS_KEPT) })
 }
 
-/** The avatars whose chain has been asked for, this session. */
-const asked = new Set<string>()
+/** How many moments the ticker keeps per avatar. */
+const CHAIN_POINTS_KEPT = 8
 
-function needChain(pubkey: string, id: number): void {
-  if (useTv.getState().chains[pubkey] || asked.has(pubkey)) return
-  asked.add(pubkey)
-  loadChainHistory(pubkey, askWithin).then((c) => {
-    if (id === run) useTv.setState({ chains: { ...useTv.getState().chains, [pubkey]: c } })
-  }, () => { asked.delete(pubkey) })
+/**
+ * Count the avatar's chain as of `asOf` for the ticker's CHAIN OF n ACTIONS
+ * (lib/tv/tickerChain: COUNT and the chain's edges, never the whole chain).
+ * The moment is marked at once with no number, so no older count shows past
+ * it while this one is asked; a point after it (a tape that started later)
+ * is let go. The ticker's reader is one an hour, its budget TICKER_BUDGET;
+ * on the stream box the stats' list and their heads read for good are used,
+ * so the ticker and LONGEST CHAIN say one number.
+ */
+function needChain(pubkey: string, asOf: number, id: number): void {
+  const mark = (n: number | null, add: boolean): void => {
+    const was = useTv.getState().chains[pubkey]?.points ?? []
+    if (!add && !was.some((p) => p.at === asOf)) return
+    const points = [...was.filter((p) => p.at < asOf), { at: asOf, n }].slice(-CHAIN_POINTS_KEPT)
+    useTv.setState({ chains: { ...useTv.getState().chains, [pubkey]: { pubkey, points } } })
+  }
+  const waiting = (): boolean => useTv.getState().chains[pubkey]?.points.some((p) => p.at === asOf && p.n === null) ?? false
+  if (useTv.getState().chains[pubkey]?.points.some((p) => p.at === asOf)) return
+  mark(null, true)
+  // One at a time: two asks of one chain would read its kept head at once. One let go meanwhile (a later tape) is not asked.
+  tickerQueue = tickerQueue.then(async () => {
+    if (id !== run || !waiting()) return
+    const hour = Math.floor(Date.now() / 3_600_000)
+    if (!tickerReader || tickerReader.hour !== hour) tickerReader = { hour, reader: new Reader(askWithin, countWithin, TICKER_BUDGET) }
+    if (tickerList !== tickerListUsed) { tickerTallies = newTallyCache(); tickerListUsed = tickerList }
+    const n = await countChainAt(tickerReader.reader, tickerTallies, pubkey, asOf, { census: useTv.getState().census, list: tickerList, shared: tickerList ? tallies : null })
+    if (id === run) mark(n, false)
+  }).catch(() => { /* no relay answered: no line */ })
 }
 
 /**
@@ -855,8 +892,8 @@ function beginShot(shot: Shot, now: number, id: number): void {
   // On screen from here: a TERRAIN read-ahead still under way for it never prunes it now (store/useTvTerrain.ts).
   tvTerrainShotBegins(shot)
   dwell.onScreen(shot.pubkey, now)
+  needChain(shot.pubkey, shotOpensAt(shot), id)
   if (shot.item) { beginSegment(shot, now); return }
-  needChain(shot.pubkey, id)
   const s = useTv.getState()
   // A hyperjump's ride opens where the rider stood, in the tunnel (tick plays the rest).
   const ride = shot.prelude ? rideEnds(shot.beats[0]) : null
@@ -954,6 +991,7 @@ async function countBoards(id: number): Promise<void> {
     // it. If it does not load, or is empty (a core older than the census), count without it: an empty list would
     // wrongly cut every old chain.
     const listed = await loadV1HopList().catch(() => null)
+    if (listed?.size) tickerList = listed
     if (id !== run) return
     const reader = new Reader(askWithin, countWithin)
     try {
@@ -1368,7 +1406,6 @@ export const useTv = create<TvState>((set, get) => ({
     reader = null
     director = null
     queue = []
-    asked.clear()
     keyWorker?.close()
     keyWorker = null
     scanner = null

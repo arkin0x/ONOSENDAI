@@ -15,10 +15,6 @@ import { matchFilter, type Filter } from 'nostr-tools/filter'
 // real module, whose imports reach lib/references, which must find the mock, not the module being mocked.
 import { resolveReference } from '../references'
 import { query, queryAny, relaySet } from '../relay'
-import { parseAddress, resolveParts, type Placed } from 'sno-core/parts'
-import type { ShardModel } from 'sno-core/shards'
-import { openPiece, notePieceKey, primePiece, PIECE_KIND } from '../pieceKeys'
-import { bytesToHex } from '../events'
 import type { ResolveReference } from '../hidden'
 import type { NostrEvent } from '../events'
 import type { GameDef } from './types'
@@ -60,40 +56,4 @@ export function resolverOf(game: Source): ResolveReference {
     if (ref[0] === 'a') return newestAt(events, ref[1])
     return events.find((e) => e.id === ref[1]) ?? null
   }
-}
-
-/**
- * The objects a shard of the game's world places (DECK-0003 §1.10), resolved
- * from where the game's events come from, so its walls hold (lib/games/play.ts)
- * and the scene draws them without asking anyone else. Only the game key's
- * hidden objects, sealed with the key of the bag the shard was read from
- * (`bagKey`; §3.4, "Sealed parts"): the world is the game key's and nobody
- * else's (DECK-0002 §5.1), so a placement of anything else stays a placeholder.
- * Each object opened is put in the cache the scene draws placed objects from
- * (lib/pieceKeys.ts primePiece), with its key noted, as a bag item's are.
- */
-export async function placementsOf(game: Source & Pick<GameDef, 'pubkey'>, shard: ShardModel, bagKey: Uint8Array): Promise<Placed[]> {
-  if (!shard.parts?.length) return []
-  const keyHex = bytesToHex(bagKey)
-  return resolveParts(shard, async (ref) => {
-    if (ref[0] !== 'a') return null
-    const a = parseAddress(ref[1])
-    if (!a || a.kind !== PIECE_KIND || a.pubkey !== game.pubkey) return null
-    const ev = newestAt(await askGame(game, { kinds: [PIECE_KIND], authors: [game.pubkey], '#d': [a.d] }), ref[1])
-    const plain = ev ? await openPiece(ev, ref[1], [keyHex]) : null
-    if (plain === null) return null
-    let payload: unknown
-    try { payload = JSON.parse(plain) } catch { return null }
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
-    notePieceKey(ref[1], keyHex)
-    primePiece(ref[1], payload)
-    return payload
-  }, { author: game.pubkey })
-}
-
-/** How many placements of `placed`, at any depth, did not resolve: each a hole in the world. */
-export function unresolved(placed: readonly Placed[]): number {
-  let n = 0
-  for (const p of placed) n += (p.model ? 0 : 1) + unresolved(p.children)
-  return n
 }

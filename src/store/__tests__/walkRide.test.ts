@@ -75,7 +75,6 @@ import { readAnim } from '../../lib/anim'
 import { walkFacing } from '../../lib/walkEye'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
-import { inWalkerFrame } from './walkerFrame'
 
 /** Right +X, up +Y, toward the camera +Z. */
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
@@ -115,18 +114,12 @@ const LOWER: [V3, V3] = [[-10, -1, -10], [-1.5, 0, 10]]
 /** A pit floor well under the shaft, so nothing falls forever. */
 const PIT: [V3, V3] = [[-10, -31, -10], [10, -30, 10]]
 
-/**
- * The world holds exactly these shards, each with its origin `o` gibsons from
- * `start`. Every box above is written in the walker's frame (walkerFrame.ts):
- * a shard's origin is drawn at its gibson's low corner, so each shard is
- * moved half a gibson once, here, and its faces sit where the walker meets them.
- */
+/** The world holds exactly these shards, each with its origin `o` gibsons from `start`. */
 function world(start: Position, ...placed: Array<[ShardModel, V3]>): WorldItem[] {
   const plane = useCyberspace.getState().plane as WorldItem['plane']
-  const items: WorldItem[] = placed.map(([raw, o], n) => {
-    const shard = inWalkerFrame(raw)
-    return { key: `w${n}-${shard.id}`, type: 'shard', at: { x: start.x + BigInt(o[0]), y: start.y + BigInt(o[1]), z: start.z + BigInt(o[2]) }, plane, height: 84, mine: false, shard }
-  })
+  const items: WorldItem[] = placed.map(([shard, o], n) => ({
+    key: `w${n}-${shard.id}`, type: 'shard', at: { x: start.x + BigInt(o[0]), y: start.y + BigInt(o[1]), z: start.z + BigInt(o[2]) }, plane, height: 84, mine: false, shard,
+  }))
   useShards.setState({ worldItems: () => items })
   return items
 }

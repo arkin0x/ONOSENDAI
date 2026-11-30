@@ -92,7 +92,7 @@ import { useProfile } from '../hooks/useProfile'
 import { coinKind, HELD_OPACITY, heldBox, itemDrawAs, madeBy, markFadeLeft, MARK_FADE_MS, markShown, type MarkKind } from '../lib/worldMarks'
 import { useCashu } from '../hud/useCashu'
 import { TapTarget } from './TapTarget'
-import { FRAME_CENTRE, REGION_CUT_MARGIN, regionBox, type Box } from '../lib/clip'
+import { regionBox, type Box } from '../lib/clip'
 import { useItemModel } from '../hooks/useItemModel'
 import type { ItemAnimation, ItemModelRef } from '../lib/itemModel'
 import { ItemModelMark } from './ItemModel'
@@ -399,8 +399,7 @@ export function WorldMessages({ axes }: Props): JSX.Element | null {
         keypair: w.type === 'key' ? w.keyItem?.itemPubkey : undefined,
         // The SNO a key wears, and its region's walls about it (ItemModel).
         wears: w.type === 'key' && w.keyItem?.model ? { model: w.keyItem.model, animation: w.keyItem.animation ?? NO_MOTION } : undefined,
-        // About the item's point, its gibson's centre (DECK-0004 §2.5), where the model's centre is drawn.
-        region: w.type === 'key' && w.keyItem?.model ? regionBox(w.at, w.height, 0, axes, REGION_CUT_MARGIN, FRAME_CENTRE) : null,
+        region: w.type === 'key' && w.keyItem?.model ? regionBox(w.at, w.height, 0, axes) : null,
         text: w.type === 'message' ? w.text! : w.type === 'audio' ? w.audio!.title : w.type === 'blueprint' ? w.blueprint!.title : itemMarkText(w),
         blueprint: w.type === 'blueprint' ? w.blueprint : undefined,
         mine: w.mine,
@@ -562,7 +561,7 @@ export function ItemMark({ id, lineage, text, sub, who, at, opacity = 1, wears, 
   at: [number, number, number]
   opacity?: number
   wears?: ItemWears
-  /** The region's cut about the item, at its walls, gibsons, render frame (regionBox at unit 0). */
+  /** The region's cut about the item, half a gibson outside its walls, gibsons, render frame (regionBox at unit 0). */
   region?: Box | null
   axes?: ViewAxes
   /** The cube's edge in scene units, a size in the world (keyBoxSide); absent, a size on screen. */

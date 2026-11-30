@@ -41,8 +41,7 @@ import { parseHint } from '../../hint'
 import { gameLive } from '../flag'
 import { DOOR_AT, KEY_AT, KEY_BAG, KEY_ITEM_AT, TUTORIAL_DEV_PUBKEY, TUTORIAL_ENTRY, TUTORIAL_RELAY, tutorialGameFor } from '../tutorialGame'
 import { loadWorld } from '../world'
-import { buildDungeon, CORNER_OFFSET, KEY_NAME, objectD, piecesOf, rebuildForCorner, rebuiltKeyBag, unsignedWorld } from '../worldDeploy'
-import { bagList, worldKey } from '../world'
+import { buildDungeon, KEY_NAME, piecesOf, rebuiltKeyBag, unsignedWorld } from '../worldDeploy'
 import { doorKey, doorSecretWith, keyItemHeld, readKeyBag, readRoom } from '../keyDoor'
 import { regionBase } from '../../doors'
 import { regionKeyAt } from '../../shardCrypto'
@@ -222,83 +221,6 @@ describe('the world with a real key item and door, published over the LEGACY one
   it('refuses the DEV key and a secret that is not the game key\'s', async () => {
     const pieces = await piecesOf(source, TUTORIAL_DEV_PUBKEY, tutorialGameFor(pk))
     await expect(buildDungeon(tutorialGameFor(pk), asGame(generateSecretKey()), pieces, 1, 'references')).rejects.toThrow(/not the game key/)
-  })
-})
-
-describe('the world rebuilt for origins at a gibson\'s corner (ONOSENDAI #988): the room and the world bag, newer, the key kept', () => {
-  const ME = '34'.repeat(32)
-  /** The world with a door as it is up today: the LEGACY objects, then the key's model, key bag, room and world bag. */
-  async function publishToday(key: Uint8Array): Promise<{ live: ReturnType<typeof tutorialGameFor>; up: Awaited<ReturnType<typeof buildDungeon>>; signed: NostrEvent[] }> {
-    const live = tutorialGameFor(getPublicKey(key))
-    for (const f of await unsignedWorld(live, source, TUTORIAL_DEV_PUBKEY, 1_800_000_000)) published.push(nakSign(f.event, key))
-    const up = await buildDungeon(live, asGame(key), await piecesOf(source, TUTORIAL_DEV_PUBKEY, live), 1_800_000_100, 'references')
-    const signed = up.files.map((f) => nakSign(f.event, key))
-    published.push(...signed)
-    return { live, up, signed }
-  }
-  const today = (signed: NostrEvent[]) => ({ keyBag: signed[1], room: signed[2], world: signed[3] })
-
-  it('is two events, the room bag and the world bag, at the published addresses and newer; the door the same lock and secret', async () => {
-    const own = generateSecretKey()
-    const { live, up, signed } = await publishToday(own)
-    const r = await rebuildForCorner(live, asGame(own), await piecesOf(source, TUTORIAL_DEV_PUBKEY, live), today(signed), 1_800_000_500)
-    expect(r.files.map((f) => f.name)).toEqual(['03-room-bag-33330.json', '99-world-bag-33330.json'])
-    expect(r.files[0].event.tags.find((t) => t[0] === 'd')).toEqual(signed[2].tags.find((t) => t[0] === 'd'))
-    expect(r.files[1].event.tags.find((t) => t[0] === 'd')).toEqual(signed[3].tags.find((t) => t[0] === 'd'))
-    for (const f of r.files) expect(f.event.created_at).toBe(1_800_000_500)
-    expect(r.was.id).toBe(up.door.id)
-    expect(r.build.door.id).not.toBe(up.door.id)
-    // The same lock (the key item's public key); the seal's sender is fresh, as for every sealing.
-    expect(r.build.door.tags.find((t) => t[0] === 'lock')?.[1]).toBe(up.door.tags.find((t) => t[0] === 'lock')?.[1])
-    expect(r.build.door.tags.find((t) => t[0] === 'requires')?.[1]).toBe(`The ${KEY_NAME}`)
-    // The pieces by wrapper, each placing the object of 2026-11-13 at its place, back to its gibson's centre, with the game's relay hint.
-    const list = (await bagList(nakSign(r.files[1].event, own), worldKey(live).key))!
-    expect(list.filter((e) => Array.isArray(e))).toHaveLength(0)
-    const wrappers = list.filter((e) => !Array.isArray(e) && (e as NostrEvent).kind === 3330 && !(e as NostrEvent).tags.some((t) => t[0] === 'entry')).map((e) => JSON.parse((e as NostrEvent).content))
-    expect(wrappers).toHaveLength(11)
-    const v1Addresses = new Set(Array.from({ length: 15 }, (_, i) => `33331:${live.pubkey}:${objectD(live, i)}`))
-    for (const w of wrappers) {
-      expect(w.refs).toHaveLength(1)
-      expect(w.refs[0][2]).toBe(TUTORIAL_RELAY)
-      expect(v1Addresses.has(w.refs[0][1])).toBe(true)
-      // On the wire, 60 ticks up each of the piece's own axes (DECK-0003's frame; CORNER_OFFSET is sno-core's, Z negated).
-      expect(w.parts).toEqual([[0, 60, 60, 60, 0, 0, 0, 0]])
-      expect(CORNER_OFFSET).toEqual([60, 60, -60])
-    }
-  })
-
-  it('published, the world plays with the key every player already holds: the door opens with it, and the room is the same, with its tile', async () => {
-    const own = generateSecretKey()
-    const { live, signed } = await publishToday(own)
-    const before = await loadWorld(live)
-    const r = await rebuildForCorner(live, asGame(own), await piecesOf(source, TUTORIAL_DEV_PUBKEY, live), today(signed), 1_800_000_500)
-    for (const f of r.files) published.push(nakSign(f.event, own))
-    const after = await loadWorld(live)
-    expect(after.shards).toHaveLength(11)
-    expect(where(after)).toEqual(where(before))
-    expect(after.entry).toEqual(TUTORIAL_ENTRY)
-    expect(after.door?.eventId).toBe(r.build.door.id)
-    // Each piece's object came back, from the relays, through its wrapper.
-    for (const s of after.shards) expect(s.placed?.map((p) => p.model?.vertices.length ?? 0)[0]).toBeGreaterThan(0)
-    // The key bag was not touched: the key item a player took before opens the new door.
-    const keys = await readKeyBag(live)
-    const row = heldFromFind(ME, keys[0], 0)!
-    const secret = doorSecretWith(after.door!, doorKey(after.door!, { [row.id]: row }, ME)!)!
-    expect(secret).toBe(doorSecretWith(before.door!, doorKey(before.door!, { [row.id]: row }, ME)!))
-    const room = await readRoom(live, after.door!, secret)
-    expect(room.found).toBe(true)
-    expect(room.shards.map((s) => s.shard.name)).toEqual(['Maze Kit: aerocarnival checkered tile 4'])
-  })
-
-  it('refuses a rebuild not newer than what is up, a bag of another key, and bags given in the wrong places', async () => {
-    const own = generateSecretKey()
-    const { live, signed } = await publishToday(own)
-    const pieces = await piecesOf(source, TUTORIAL_DEV_PUBKEY, live)
-    await expect(rebuildForCorner(live, asGame(own), pieces, today(signed), 1_800_000_100)).rejects.toThrow(/newer/)
-    const other = nakSign(signed[3], generateSecretKey())
-    await expect(rebuildForCorner(live, asGame(own), pieces, { ...today(signed), world: other }, 1_800_000_500)).rejects.toThrow(/not the game key/)
-    await expect(rebuildForCorner(live, asGame(own), pieces, { keyBag: signed[3], room: signed[2], world: signed[1] }, 1_800_000_500)).rejects.toThrow(/key bag/)
-    await expect(rebuildForCorner(live, asGame(own), pieces, { ...today(signed), room: signed[1] }, 1_800_000_500)).rejects.toThrow(/room/)
   })
 })
 

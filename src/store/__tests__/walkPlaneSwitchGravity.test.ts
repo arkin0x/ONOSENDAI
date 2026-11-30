@@ -54,14 +54,13 @@ import { useCalibration } from '../../lib/calibration'
 import { withConstrain } from '../../lib/walkConstrain'
 import { canonicalQuaternion, type Position } from '../../lib/space'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
-import { inWalkerFrame } from './walkerFrame'
 
 type V3 = [number, number, number]
 const cs = () => useCyberspace.getState()
 const worldItemsOriginal = useShards.getState().worldItems
 let start: Position
 
-/** Closed boxes from `lo` to `hi`, in gibsons from the shard's origin, written in the walker's frame (walkerFrame.ts). */
+/** Closed boxes from `lo` to `hi`, in gibsons from the shard's origin. */
 function boxes(name: string, list: Array<[V3, V3]>): ShardModel {
   const vertices: ShardModel['vertices'] = []
   const faces: Array<[number, number, number]> = []
@@ -72,7 +71,7 @@ function boxes(name: string, list: Array<[V3, V3]>): ShardModel {
       faces.push([base + a, base + b, base + c], [base + a, base + c, base + d])
     }
   }
-  return inWalkerFrame(withConstrain({ ...newShard(name), mode: 'solid', vertices, faces }, 'all'))
+  return withConstrain({ ...newShard(name), mode: 'solid', vertices, faces }, 'all')
 }
 
 function place(items: WorldItem[]): void {

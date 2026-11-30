@@ -68,8 +68,7 @@ import { JUMP_HANG_S, JUMP_SPEED } from '../walkGravity'
 import { resetFluid, tickFluid } from '../walkFluid'
 import { useFluidWalk } from '../fluidSwitch'
 import { useCalibration } from '../../lib/calibration'
-import { withConstrain as constrainRaw, type Constrain } from '../../lib/walkConstrain'
-import { inWalkerFrame } from './walkerFrame'
+import { withConstrain, type Constrain } from '../../lib/walkConstrain'
 import { bounceOf } from '../../lib/walkBounce'
 import { resetSfx, sfx } from '../../lib/sfx'
 import { useSoundMutes } from '../useSoundMutes'
@@ -78,9 +77,6 @@ import { walkFacing } from '../../lib/walkEye'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
 import trampoline from '../../tutorial/pieces/trampoline-4.json'
-
-/** Every test shard's faces where the walker's frame puts them (walkerFrame.ts): written on the walker's gibson centres, as before 2026-11-28. */
-const withConstrain = ((s: ShardModel, c: Constrain) => inWalkerFrame(constrainRaw(s, c))) as typeof constrainRaw
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
 const LANDS_MS = JUMP_HANG_S * 1000

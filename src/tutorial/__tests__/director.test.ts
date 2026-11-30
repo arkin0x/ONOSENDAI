@@ -247,7 +247,7 @@ describe('the director', () => {
     // Found but not standing on the deck (a bounce flew through its region): not yet.
     useShards.setState({ discovered: { ...useShards.getState().discovered, [stage!.ids.finishChest]: {} as never } })
     expect(useTutorial.getState().done).toBe(false)
-    head(courseToWorld(layout!.frame, [0, 10, 26]))
+    head(courseToWorld(layout!.frame, [0, 10, 31]))
     expect(useTutorial.getState().done).toBe(true)
     useCyberspace.setState({ walking: false })
     go('finish')
@@ -715,12 +715,12 @@ describe('the director', () => {
     expect(useBuilder.getState().active).toBe(true)
     expect(useCyberspace.getState().scaleExp).toBe(0)
     expect(inPlot(layout!.frame, useCyberspace.getState().cursor)).toBe(true)
-    // On the dirt beside the avatar, never on it (feedback 2026-11-12, item 6): at the dirt's own height,
-    // the avatar's own now that a seed's bloom is drawn from its gibson's floor, the dirt's top (course.ts
-    // PLOT_SEED_U; owner, 2026-11-13: "the cursor needs to be 1g lower so the seed is in the dirt").
+    // In the dirt beside the avatar, never on it (feedback 2026-11-12, item 6): one gibson below
+    // where the avatar stands, so the seed sits in the dirt (owner, 2026-11-13: "the cursor needs to
+    // be 1g lower so the seed is in the dirt").
     const planted = useCyberspace.getState().cursor
     expect(planted).not.toEqual(stand)
-    expect(planted.y).toBe(stand.y)
+    expect(planted.y).toBe(stand.y - 1n)
     // To one side (the world's X here), so it is not right behind the avatar down the view's forward axis.
     expect(planted.z).toBe(stand.z)
     expect(planted.x - stand.x === 1n || planted.x - stand.x === -1n).toBe(true)

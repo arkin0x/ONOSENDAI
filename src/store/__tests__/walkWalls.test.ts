@@ -40,7 +40,6 @@ vi.mock('../../lib/contacts', () => ({ GENERAL_RELAYS: [], followsOf: (pk: strin
 import { newShard, type Ref, type ShardModel } from 'sno-core/shards'
 import { primeRef } from '../../lib/parts'
 import { withConstrain } from '../../lib/walkConstrain'
-import { inWalkerFrame } from './walkerFrame'
 import type { AxisName, Position } from '../../lib/space'
 import { jumpRise } from '../walkGravity'
 import { walkStep } from '../walkStep'
@@ -49,7 +48,6 @@ import { MAX_MODELS, type Placed } from 'sno-core/parts'
 import { setLocalAuthor } from '../../lib/carried'
 import { useShards } from '../useShards'
 import { toPayload } from 'sno-core/shards'
-
 
 const AXES: AxisName[] = ['x', 'y', 'z']
 const AT: Position = { x: 1n << 60n, y: 3n << 58n, z: 5n << 57n }
@@ -70,11 +68,7 @@ function slab(axis: AxisName, dir: 1 | -1, near: number, half = 2, unit = 0): Sh
   return withConstrain({ ...newShard('Slab'), unit, mode: 'solid', vertices: verts, faces }, 'all')
 }
 
-/**
- * A shard in the world, its faces where the walker's frame puts them (walkerFrame.ts): written on the
- * walker's gibson centres, as before 2026-11-28. Only the shard in the world moves; what it places moves with it.
- */
-const item = (shard: ShardModel, extra: Partial<WallItem> = {}): WallItem => ({ key: `k-${shard.id}-${Math.random()}`, at: { ...AT }, height: 84, plane: 1, shard: inWalkerFrame(shard), ...extra })
+const item = (shard: ShardModel, extra: Partial<WallItem> = {}): WallItem => ({ key: `k-${shard.id}-${Math.random()}`, at: { ...AT }, height: 84, plane: 1, shard, ...extra })
 
 function walk(from: Position, axis: AxisName, dir: 1 | -1, step: bigint, items: WallItem[], presses: number): Position {
   let at = { ...from }
@@ -202,31 +196,25 @@ describe('stepLimit', () => {
     expect(stepLimit(AT, 'y', -1, 1n, [off], true)).toMatchObject({ reach: 1n, by: null })
   })
 
-  it('asked to stand at units 20 to 30: a sheet and a slab\'s top hold you, and a slab\'s underside is met as without it', () => {
-    // From unit 3 up no face can lie in a walker's plane: a walker is half a gibson off its gibson's
-    // corner, where a shard's origin is drawn, and half a gibson is not a whole tick (walkerFrame.ts).
-    // A face built at the origin's height is half a gibson under the walker's point.
+  it('asked to stand at units 20 to 30: a sheet and a slab\'s top hold you, a slab\'s underside does not', () => {
     const sheet = (unit: number): ShardModel => withConstrain({ ...newShard('Sheet'), unit, mode: 'solid', vertices: [[-2, 0, -2], [2, 0, -2], [2, 0, 2], [-2, 0, 2]].map((p) => ({ p: p as [number, number, number], c: [1, 1, 1] as [number, number, number] })), faces: [[0, 1, 2], [0, 2, 3]] }, 'all')
     for (let unit = 20; unit <= 30; unit++) {
       clearWalls()
       const plate = item(sheet(unit))
       expect(stepLimit(AT, 'y', -1, 1n, [plate], true)).toMatchObject({ reach: 0n, by: plate })
-      // A slab whose top is at the origin's height (2 ticks thick, below you): held.
+      // A slab whose top is at your height (2 ticks thick, below you): held.
       const top = item(slab('y', -1, 0, 2, unit))
       expect(stepLimit(AT, 'y', -1, 1n, [top], true)).toMatchObject({ reach: 0n, by: top })
-      // A slab whose underside is at the origin's height reaches up past you: you are inside it, and
-      // its underside is a face like any other you would cross, as without `stand`.
+      // A slab whose underside is at your height (above you): you fall away, as without `stand`.
       const under = item(slab('y', 1, 0, 2, unit))
       expect(stepLimit(AT, 'y', -1, 1n, [under], true)).toEqual(stepLimit(AT, 'y', -1, 1n, [under]))
-      // A gibson lower, its underside is half a gibson over you: you fall away from it.
-      const below: Position = { ...AT, y: AT.y - 1n }
-      expect(stepLimit(below, 'y', -1, 1n, [under], true)).toMatchObject({ reach: 1n, by: null })
-      // With the sheet in the slab, the space above you is inside the slab: `stand` changes nothing.
-      expect(stepLimit(AT, 'y', -1, 1n, [plate, under], true)).toEqual(stepLimit(AT, 'y', -1, 1n, [plate, under]))
+      expect(stepLimit(AT, 'y', -1, 1n, [under], true)).toMatchObject({ reach: 1n, by: null })
+      // The sheet under the slab's underside: the space above you is inside the slab, so the sheet does not hold you either.
+      expect(stepLimit(AT, 'y', -1, 1n, [plate, under], true)).toMatchObject({ reach: 1n, by: null })
     }
   })
 
-  it('on a monument, a face half a gibson under the walker is met as without `stand`, and holds a fall', () => {
+  it('on a monument, the face in the walker\'s own plane lets it go as before, asked to stand or not', () => {
     for (const unit of [48, 52, 53, 56, 70]) {
       clearWalls()
       const w = item(slab('y', -1, 0, 2, unit))
@@ -234,9 +222,7 @@ describe('stepLimit', () => {
         expect(stepLimit(AT, 'y', -1, length, [w], true)).toEqual(stepLimit(AT, 'y', -1, length, [w]))
         expect(stepLimit(AT, 'y', 1, length, [w], true)).toEqual(stepLimit(AT, 'y', 1, length, [w]))
       }
-      // Its top is half a gibson under the walker's point, not in its plane, so a fall crosses it.
-      expect(stepLimit(AT, 'y', -1, 1n, [w], true)).toMatchObject({ reach: 0n, by: w })
-      expect(stepLimit(AT, 'y', 1, 1n, [w])).toMatchObject({ reach: 1n, by: null })
+      expect(stepLimit(AT, 'y', -1, 1n, [w], true)).toMatchObject({ reach: 1n, by: null })
     }
   })
 

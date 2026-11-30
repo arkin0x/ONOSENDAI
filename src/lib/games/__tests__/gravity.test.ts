@@ -13,7 +13,6 @@ import { jump, move, standing, tick, type Body } from '../gravity'
 import type { WorldShard } from '../play'
 import type { GameDef } from '../types'
 import type { Position } from '../../space'
-import { inWalkerFrame } from '../../../store/__tests__/walkerFrame'
 
 const base = { x: 1n << 20n, y: 1n << 20n, z: 1n << 20n }
 const game: Pick<GameDef, 'region'> = { region: { base, height: 6, plane: 1 } }
@@ -26,8 +25,7 @@ function box(lo: number[], hi: number[]): ShardModel {
   const faces = quads.flatMap(([a, b, c, d]) => [[a, b, c], [a, c, d]])
   const s = fromPayload({ v: 2, name: 'box', unit: 0, mode: 'solid', vertices, colors: vertices.map(() => 1), faces, constrain: 'all' }, `box-${lo}-${hi}`)
   if (!s) throw new Error('box')
-  // Its faces where the walker's frame puts them (store/__tests__/walkerFrame.ts): on the walker's gibson centres.
-  return inWalkerFrame(s)
+  return s
 }
 let n = 0
 const put = (at: Position, lo: number[], hi: number[]): WorldShard => ({ key: `w${n++}`, shard: box(lo, hi), at, height: 6 })

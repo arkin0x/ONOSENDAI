@@ -145,10 +145,8 @@ describe('a new lock (R10: "earlier openers lose the room from then on")', () =>
 describe('a walker inside a closed door (review of #532)', () => {
   const P = (dx: bigint, dy: bigint, dz: bigint): Position => ({ x: AT.x + dx, y: AT.y + dy, z: AT.z + dz })
   const SIX = [['x', 1], ['x', -1], ['y', 1], ['y', -1], ['z', 1], ['z', -1]] as const
-  // Strictly inside the DOOR slab: it spans x -1..1, y 0..3 and z 0.86..1.64 in cyberspace from the
-  // door's coordinate, drawn from its gibson's corner in its own frame, (x, y, z + 1) (DECK-0003
-  // §1.12, 2026-11-28), and a walker's point is at a gibson's centre: one and two gibsons up, one along z.
-  const INSIDE = [P(0n, 1n, 1n), P(0n, 2n, 1n)]
+  // Strictly inside the DOOR slab (x -1..1, y 0..3, z -0.14..0.64 in cyberspace): one and two gibsons up.
+  const INSIDE = [P(0n, 1n, 0n), P(0n, 2n, 0n)]
 
   it('was held on every side; now they step out every way but across the door', () => {
     for (const at of INSIDE) {
@@ -156,10 +154,10 @@ describe('a walker inside a closed door (review of #532)', () => {
       const before = SIX.map(([a, d]) => stepLimit(at, a, d, 5n, wallItems(1)).reach)
       expect(before.some((r) => r === 0n)).toBe(true)
       const after = Object.fromEntries(SIX.map(([a, d]) => [`${d > 0 ? '+' : '-'}${a}`, stepLimit(at, a, d, 5n, wallItemsAt(1, at)).reach]))
-      // Out the side they are on (the slab's middle is at z 1.25, under their point at 1.5), sideways, up and down.
-      expect(after).toMatchObject({ '+x': 5n, '-x': 5n, '+y': 5n, '-y': 5n, '+z': 5n })
+      // Out the side they are on (the slab's middle is at z 0.25), sideways, up and down.
+      expect(after).toMatchObject({ '+x': 5n, '-x': 5n, '+y': 5n, '-y': 5n, '-z': 5n })
       // Never through it.
-      expect(after['-z']).toBe(0n)
+      expect(after['+z']).toBe(0n)
     }
   })
 
@@ -178,18 +176,16 @@ describe('no way through a closed door with no frame (review of the ceremony)', 
     return at
   }
 
-  it('no step crosses the slab\u2019s middle anywhere on it, from in front or behind', () => {
-    // Every gibson whose centre is over the slab: x -1 and 0, y 0 to 2. No walker's point lies on its
-    // edges now (the slab is drawn from its gibson's corner), so these are all of them.
-    for (const y of [0n, 1n, 2n]) for (const x of [-1n, 0n]) {
-      // z 0 is in front of the slab (its point at 0.5), z 1 behind the middle (z 1.25), inside the slab.
-      expect(step(P(x, y, 0n), 'z', 1)).toBe(0n)
+  it('no step crosses the slab\u2019s middle anywhere on it, from in front or behind, its edges included', () => {
+    for (const y of [0n, 1n, 2n, 3n]) for (const x of [-1n, 0n, 1n]) {
+      // z 1 is in front of the middle (z 0.25), z 0 behind it, inside the slab.
       expect(step(P(x, y, 1n), 'z', -1)).toBe(0n)
+      expect(step(P(x, y, 0n), 'z', 1)).toBe(0n)
     }
   })
 
   it('beside, above and below it, you walk round it', () => {
-    for (const [x, y] of [[-2n, 1n], [1n, 1n], [0n, -1n], [0n, 3n]] as const) {
+    for (const [x, y] of [[-2n, 1n], [2n, 1n], [0n, -1n], [0n, 4n]] as const) {
       expect(step(P(x, y, 1n), 'z', -1)).toBe(1n)
       expect(step(P(x, y, 0n), 'z', 1)).toBe(1n)
     }
@@ -197,14 +193,14 @@ describe('no way through a closed door with no frame (review of the ceremony)', 
 
   it('in from the side or from above, held on the side you came in on', () => {
     for (const y of [1n, 2n]) {
-      // The reviewer's probe, at the slab's own depth (z 1): these walked the whole slab and out the far side.
-      expect(walk(P(4n, y, 1n), 'x', -1, 9).x).toBeGreaterThan(AT.x - 1n)
-      expect(walk(P(-4n, y, 1n), 'x', 1, 9).x).toBeLessThan(AT.x + 1n)
+      // The reviewer's probe: these walked the whole slab and out the far side.
+      expect(walk(P(4n, y, 0n), 'x', -1, 9).x).toBeGreaterThan(AT.x - 1n)
+      expect(walk(P(-4n, y, 0n), 'x', 1, 9).x).toBeLessThan(AT.x + 1n)
     }
-    expect(walk(P(0n, 6n, 1n), 'y', -1, 9).y).toBeGreaterThan(AT.y)
-    // Round its edge to in front of it, then into it: held at once.
-    const inside = walk(walk(P(3n, 1n, 0n), 'x', -1, 3), 'z', 1, 4)
-    expect(inside.z).toBe(AT.z)
+    expect(walk(P(0n, 6n, 0n), 'y', -1, 9).y).toBeGreaterThan(AT.y)
+    // Off the slab, round its edge and into it: then out the back, never the front.
+    const inside = walk(walk(P(3n, 1n, 1n), 'x', -1, 3), 'z', -1, 4)
+    expect(inside.z).toBe(AT.z + 1n)
   })
 })
 
@@ -220,7 +216,7 @@ describe('a door is a wall where it is drawn (review of #532)', () => {
 
 describe('a door written with look tags', () => {
   const TAGS = builtInLookTags('door', { unit: 0, turn: [0, 0, 0], constrain: 'all' })
-  const IN: Position = { x: AT.x, y: AT.y + 1n, z: AT.z + 1n }
+  const IN: Position = { x: AT.x, y: AT.y + 1n, z: AT.z }
   const SIX = [['x', 1], ['x', -1], ['y', 1], ['y', -1], ['z', 1], ['z', -1]] as const
 
   it('lets a walker inside it step out, as a door with no tags does (review of #543)', () => {
@@ -229,8 +225,8 @@ describe('a door written with look tags', () => {
     expect(items.map((w) => w.inside)).toEqual([true])
     const after = Object.fromEntries(SIX.map(([a, d]) => [`${d > 0 ? '+' : '-'}${a}`, stepLimit(IN, a, d, 5n, items).reach]))
     // Out the side they are on, sideways, up and down; never across it.
-    expect(after).toMatchObject({ '+x': 5n, '-x': 5n, '+y': 5n, '-y': 5n, '+z': 5n })
-    expect(after['-z']).toBe(0n)
+    expect(after).toMatchObject({ '+x': 5n, '-x': 5n, '+y': 5n, '-y': 5n, '-z': 5n })
+    expect(after['+z']).toBe(0n)
     // Without the walker's place it is a wall all round them: what the rule is for.
     expect(SIX.map(([a, d]) => stepLimit(IN, a, d, 5n, wallItems(1)).reach).some((r) => r === 0n)).toBe(true)
   })
@@ -241,10 +237,11 @@ describe('a door written with look tags', () => {
   })
 
   it('is cut at its region\u2019s walls, as it is drawn: past them a walker is held by nothing', () => {
-    // A height-1 bag: a 2-gibson region, and the door 3 tall in it, from the
-    // region's floor. It is drawn up to the region's top wall (lib/clip.ts,
-    // the region cut is the walls): a walker two up, in the next region, is
-    // held by nothing, nor three up.
+    // A height-1 bag: a 2-gibson region, and the door 3 tall in it, from half a
+    // gibson above the region's floor. It is drawn to half a gibson above the
+    // region (lib/clip.ts REGION_CUT_MARGIN), through the centre of the gibson
+    // two up, but WALK cuts its walls a hair short of that (WALK_CUT_MARGIN):
+    // a walker two up, in the next region, is held by nothing, nor three up.
     useShards.setState({ mine: [], discovered: { [DOOR]: { ...chest(DOOR, [['door', '1'], ...TAGS]), height: 1 } } })
     expect(wallItems(1)[0].uncut).toBe(false)
     for (const up of [2n, 3n]) {

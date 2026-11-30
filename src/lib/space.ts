@@ -221,9 +221,8 @@ export function placeCentre(
 }
 
 /**
- * Where a hidden item's mark (a message, a coin, a key) is drawn: its true
- * coordinate plus half a gibson, at every zoom. A shard's origin is drawn at
- * the coordinate itself (shardOrigin).
+ * Where a hidden item (a shard, a message, a coin) is drawn: its true
+ * coordinate plus half a gibson, at every zoom.
  *
  * A coordinate names a whole unit gibson, and the half puts the item at that
  * gibson's centre, which at 2^0 is exactly the cell centre items were always
@@ -247,50 +246,6 @@ export function itemCentre(
 }
 
 /**
- * The corner of a gibson that a hidden shard's origin is drawn at: the low
- * corner in the shard's own frame (DECK-0003 §1.12; owner's ruling,
- * 2026-11-28: "let's go with A"), the corner lowest along the shard's own X,
- * Y and Z.
- *
- * A SNO object's +Z is Cyberspace's -Z (DECK-0003 §2: version 2 points Z
- * toward the viewer, and Cyberspace's +Z is the way to the black sun), so in
- * Cyberspace's coordinates that corner is (x, y, z + 1): the gibson at
- * (x, y, z) runs from it toward the shard's own +X, +Y and +Z. A 1 by 1 by 1
- * workshop cube, built from its origin toward its own +X, +Y and +Z, hidden
- * at G therefore fills block cell G (DECK-0009 §2.1), exactly. From
- * (x, y, z) itself it would have filled the cell at z - 1.
- */
-export function shardOriginPoint(p: Position): Position {
-  return { ...p, z: p.z + 1n }
-}
-
-/**
- * Where a hidden shard's origin is drawn, in the render frame: its gibson's
- * low corner in its own frame (shardOriginPoint), at every zoom.
- *
- * A block spans G to G + 1, and a shard built on whole units now lines up
- * with it: a 1 by 1 by 1 workshop cube hidden at G fills block cell G
- * exactly, at every zoom. Drawn at the gibson's centre (itemCentre) it sat
- * half a gibson off the blocks on every axis, so no shard ever lined up with
- * the ground it was built on.
- *
- * Only an object placed by its origin is drawn here: a shard, a chest's or a
- * door's look (DECK-0004 §3.6, which is placed the way a shard is). Every mark
- * of a gibson keeps itemCentre: a message's box, a key's model (its centre on
- * the item's point, DECK-0004 §2.5), hidden audio's source, the tutorial's
- * target, the walker and its avatar.
- */
-export function shardOrigin(
-  p: Position, origin: Position, scaleExp: number, axes: ViewAxes,
-): [number, number, number] {
-  const q = shardOriginPoint(p)
-  // Adding zero folds the -0 a flipped axis makes of a zero offset.
-  return [axes.right, axes.up, axes.out].map(
-    (a) => cornerOffset(q[a.axis], origin[a.axis], scaleExp, a.dir) + 0,
-  ) as [number, number, number]
-}
-
-/**
  * The coordinate a deploy hides its item at: the centre of the cursor's cell
  * at the zoom you are building in, so the item lands where the ghost sat,
  * centred in the cursor cube (arkinox's option A, 2026-10-01).
@@ -304,11 +259,9 @@ export function shardOrigin(
  * the region the item is in, so then the block is the region itself. Either
  * way the block holds the cursor and sits inside both the cursor's cell and
  * the cursor's region, so the item stays in the region the deploy cage shows.
- * A shard's origin is drawn at its coordinate's low corner in its own frame
- * (shardOrigin), so from 2^1 up a shard lands with its origin on a lattice
- * point at the cell's centre (on Z, one gibson off it); at 2^0 the cell is
- * the one gibson, and a shard built from its origin on whole units fills it. A mark (a message, a key) is drawn at its gibson's centre
- * (itemCentre), half a gibson past the cell's centre.
+ * A coordinate is a whole gibson, so the item is drawn half a gibson past
+ * the exact centre (itemCentre): a quarter of a cell at 2^1, an eighth at
+ * 2^2, nothing visible above that.
  */
 export function deployPoint(cursor: Position, step: number, height: number): Position {
   const k = Math.max(0, Math.min(step, height))
@@ -430,22 +383,6 @@ export function cellOffset(
   // Number(step) overflows to Infinity past 2^1023, driving the shift to 0,
   // which is the right limit: a single gibson has no visible width there.
   const delta = cellDelta(value, origin, scaleExp) + 0.5 / Number(stepFor(scaleExp))
-  return dir === 1 ? delta - 0.5 : 0.5 - delta
-}
-
-/**
- * cellOffset without the half gibson: the screen offset, in cells, of the
- * lattice point at an absolute axis value, the low corner of its gibson along
- * that axis, where the avatar's aligned cell spans [-0.5, +0.5]
- * (shardOrigin). Mirrored along a flipped axis, as cellOffset is.
- */
-export function cornerOffset(
-  value: bigint,
-  origin: bigint,
-  scaleExp: number,
-  dir: number,
-): number {
-  const delta = cellDelta(value, origin, scaleExp)
   return dir === 1 ? delta - 0.5 : 0.5 - delta
 }
 

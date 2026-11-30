@@ -95,16 +95,15 @@ describe.each([[1, 1], [1, -1], [-1, 1], [-1, -1]] as const)('the course, facing
     const run = [...cellsAt(layout, items, 1, -6, 27), ...cellsAt(layout, items, 2, -6, 27)].sort((a, b) => a - b)
     const groups: number[][] = []
     for (const z of run) { const g = groups[groups.length - 1]; if (g && z === g[g.length - 1] + 1) g.push(z); else groups.push([z]) }
-    // The square's far cell, 23, is under the deck's near edge: a walker dropped there lands on the deck.
-    expect(groups.map((g) => [g[0], g[g.length - 1]])).toEqual([[-3, 4], [6, 9], [12, 15], [18, 22]])
+    expect(groups.map((g) => [g[0], g[g.length - 1]])).toEqual([[-3, 6], [8, 12], [15, 19], [22, 27]])
     const gaps = groups.slice(1).map((g, i) => g[0] - groups[i][groups[i].length - 1])
     expect(gaps).toEqual([2, 3, 3])
 
     // The trampoline: a walker on it stands at 2; the deck at 10, 8 above it.
-    expect(standAt(layout, items, 0, 21)).toBe(2)
-    const deck = cellsAt(layout, items, 10, 22, 32)
-    expect(deck[0]).toBe(23)
-    expect(deck[deck.length - 1]).toBe(28)
+    expect(standAt(layout, items, 0, 25)).toBe(2)
+    const deck = cellsAt(layout, items, 10, 26, 36)
+    expect(deck[0]).toBe(28)
+    expect(deck[deck.length - 1]).toBe(34)
     // Nothing a walker stands on without the trampoline is within 7 of the deck.
     for (const z of run) expect(10 - (standAt(layout, items, 0, z) ?? -99)).toBeGreaterThan(7)
     expect(10 - 2).toBeGreaterThan(7)
@@ -114,9 +113,9 @@ describe.each([[1, 1], [1, -1], [-1, 1], [-1, -1]] as const)('the course, facing
       const s = standAt(layout, items, 6, z)
       expect(s, `floor at x 6 z ${z}`).toBe(-2)
     }
-    for (const z of [5, 10, 11, 16, 17]) expect(standAt(layout, items, 0, z), `gap z ${z}`).toBe(-2)
+    for (const z of [7, 13, 14, 20, 21]) expect(standAt(layout, items, 0, z), `gap z ${z}`).toBe(-2)
 
-    // The dirt plot (A5): a walker stands on it at u 1, on its 5 by 5 cells, which count as on the plot.
+    // The dirt plot (A5): a walker stands on it at u 1, on its 4 by 4 cells, which count as on the plot.
     for (const f of [12, 16]) for (const r of [2, 6]) {
       const top = toWorld(layout.frame, f, r, 20)
       const fall = fallLimit(top, items, () => true)

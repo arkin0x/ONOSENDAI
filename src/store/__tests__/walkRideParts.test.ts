@@ -74,7 +74,6 @@ import { withAnim } from '../../lib/anim'
 import { walkFacing } from '../../lib/walkEye'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
-import { inWalkerFrame } from './walkerFrame'
 
 /** Right +X, up +Y, toward the camera +Z. */
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
@@ -145,19 +144,12 @@ const base = (): ShardModel => boxes('Landings', 'all', [UPPER, LOWER, PIT])
 /** The elevator as an assembly: its landings and its car, both parts, placed at its origin. */
 const elevatorAssembly = (): ShardModel => assembly('Lift assembly', [{ d: 'base', at: [0, 0, 0] }, { d: 'car', at: [0, 0, 0] }], { base: base(), car: car() })
 
-/**
- * The world holds exactly these shards, each with its origin `o` gibsons from
- * `start`. Every box and placement above is written in the walker's frame
- * (walkerFrame.ts): a shard's origin is drawn at its gibson's low corner, so
- * each shard in the world is moved half a gibson once, here, and the parts it
- * places move with it.
- */
+/** The world holds exactly these shards, each with its origin `o` gibsons from `start`. */
 function world(start: Position, ...placed: Array<[ShardModel, V3]>): Array<WorldItem & { shard: ShardModel }> {
   const plane = useCyberspace.getState().plane as WorldItem['plane']
-  const items: Array<WorldItem & { shard: ShardModel }> = placed.map(([raw, o], n) => {
-    const shard = inWalkerFrame(raw)
-    return { key: `w${n}-${shard.id}`, type: 'shard', at: { x: start.x + BigInt(o[0]), y: start.y + BigInt(o[1]), z: start.z + BigInt(o[2]) }, plane, height: 84, mine: false, shard }
-  })
+  const items: Array<WorldItem & { shard: ShardModel }> = placed.map(([shard, o], n) => ({
+    key: `w${n}-${shard.id}`, type: 'shard', at: { x: start.x + BigInt(o[0]), y: start.y + BigInt(o[1]), z: start.z + BigInt(o[2]) }, plane, height: 84, mine: false, shard,
+  }))
   useShards.setState({ worldItems: () => items })
   return items
 }
@@ -531,8 +523,7 @@ describe('riding a moving part', () => {
     const mid = rel(start)
     expect(mid[0]).toBe(0)
     expect(mid[1]).toBeGreaterThan(0)
-    // In the walker's frame, as world() sets every shard (walkerFrame.ts): one copy, so every read of the world is the same object.
-    const swapped = inWalkerFrame(make([{ d: 'base', at: [0, 0, 0] }, { d: 'slider', at: [2400, 0, 0] }, { d: 'car', at: [0, 0, 0] }]))
+    const swapped = make([{ d: 'base', at: [0, 0, 0] }, { d: 'slider', at: [2400, 0, 0] }, { d: 'car', at: [0, 0, 0] }])
     useShards.setState({ worldItems: () => [{ ...items[0], shard: swapped }] })
     frame()
     await settle()

@@ -16,20 +16,18 @@
  *   does not have. That is a `teleport` on the chain (DECK-0002 §4.1).
  * - A step never leaves the region.
  *
- * Walls are built from each shard's own faces and from the objects it places,
- * once resolved from the game's own world (WorldShard `placed`: the tutorial
- * dungeon's pieces stand in wrappers, lib/games/worldDeploy.ts cornerWrapper).
- * Known limit (review of #660): not the stand-on-Earth pose a dataspace shard
- * can carry. The tutorial dungeon has none (ideaspace). A game whose world uses
- * it needs placedPose here first, or its walls will not hold.
+ * Known limit (review of #660): walls are built from each shard's own faces,
+ * without the objects it places by reference and without the stand-on-Earth
+ * pose a dataspace shard can carry. The tutorial dungeon has neither (inline
+ * pieces, in ideaspace). A game whose world uses them needs walkWalls' part
+ * resolution and placedPose here first, or its walls will not hold.
  */
 
-import type { Placed } from 'sno-core/parts'
 import type { ShardModel } from 'sno-core/shards'
-import { FRAME_CENTRE, REGION_CUT_MARGIN, regionBox, type Box } from '../clip'
+import { WALK_CUT_MARGIN, regionBox, type Box } from '../clip'
 import { placedPose } from '../pose'
 import type { AxisName, Position, ViewAxes } from '../space'
-import { firstHit, walkerShift, wallMesh, type WallMesh } from '../walkConstrain'
+import { firstHit, wallMesh, type WallMesh } from '../walkConstrain'
 import type { GameDef, GamePad } from './types'
 
 /** One shard of the world, where it stands: an item of the game key's bag. */
@@ -39,12 +37,6 @@ export interface WorldShard {
   at: Position
   /** Its bag's height: it is cut to that region, as everywhere. */
   height: number
-  /**
-   * The objects it places, resolved (lib/games/source.ts placementsOf), whose
-   * walls hold as its own do: the tutorial dungeon's pieces stand in their
-   * wrappers (lib/games/worldDeploy.ts cornerWrapper). None when it places nothing.
-   */
-  placed?: readonly Placed[]
 }
 
 /** The frame the walls are measured in, walkWalls WALL_AXES: screen right +X, up +Y, out of the screen -Z. */
@@ -54,18 +46,14 @@ interface Walls { mesh: WallMesh; clip: Box }
 
 /** Each world shard's walls, built once per model. */
 const built = new WeakMap<ShardModel, Map<string, Walls>>()
-/** The same for a shard with its placements resolved: keyed by those, which are resolved once per world read. */
-const builtPlaced = new WeakMap<readonly Placed[], Map<string, Walls>>()
 
 function wallsOf(w: WorldShard): Walls {
-  const placed = w.placed?.length ? w.placed : null
-  let byPlace = placed ? builtPlaced.get(placed) : built.get(w.shard)
-  if (!byPlace) { byPlace = new Map(); if (placed) builtPlaced.set(placed, byPlace); else built.set(w.shard, byPlace) }
+  let byPlace = built.get(w.shard)
+  if (!byPlace) { byPlace = new Map(); built.set(w.shard, byPlace) }
   const k = `${w.at.x},${w.at.y},${w.at.z},${w.height}`
   let walls = byPlace.get(k)
   if (!walls) {
-    // Measured from the walker's point, the centre of the shard's gibson, as walkWalls builds them (walkerShift).
-    walls = { mesh: wallMesh(w.shard, placed ?? [], placedPose(WALL_AXES), walkerShift(w.shard.unit)), clip: regionBox(w.at, w.height, w.shard.unit, WALL_AXES, REGION_CUT_MARGIN, FRAME_CENTRE) }
+    walls = { mesh: wallMesh(w.shard, [], placedPose(WALL_AXES)), clip: regionBox(w.at, w.height, w.shard.unit, WALL_AXES, WALK_CUT_MARGIN) }
     byPlace.set(k, walls)
   }
   return walls
@@ -83,7 +71,7 @@ export function blocked(from: Position, axis: AxisName, dir: 1 | -1, world: read
     const { mesh, clip } = wallsOf(w)
     if (!mesh.min || !mesh.max) continue
     const g = 2 ** w.shard.unit
-    // In the shard's own model units from its gibson's centre (walkerShift), render frame (cyberspace Z flipped), as walkWalls stepLimit measures.
+    // In the shard's own model units from its origin, render frame (cyberspace Z flipped), as walkWalls stepLimit measures.
     const o: [number, number, number] = [Number(from.x - w.at.x) / g, Number(from.y - w.at.y) / g, -Number(from.z - w.at.z) / g]
     // Nothing of the shard within a gibson of the walker on the other two axes, or along the step: skipped before any triangle.
     const reach = 1 / g + TOLERANCE

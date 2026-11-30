@@ -5,10 +5,9 @@
  * WALK's walls (store/walkWalls.ts) are the faces of placed shards. Each
  * loaded chunk's blocks are given to it as shards of their own: one per 8 by
  * 8 by 8 cube that has a face, holding exactly the faces between a block and
- * open space (across cube and chunk borders too), as unit boxes on their
- * gibsons, each filling its cell as a block is drawn (DECK-0009 §2.1),
- * measured from where a shard's origin is drawn (space.ts shardOrigin).
- * Placed at the cube's corner at height 3, so WALK only ever asks the cubes a step can
+ * open space (across cube and chunk borders too), as unit boxes centred on
+ * their gibsons, the way WALK's walker stands on gibson points. Placed at
+ * the cube's corner at height 3, so WALK only ever asks the cubes a step can
  * reach (regionReached). A cube's shard is made again only when what it is
  * made from changed (its cells and the layer round it), so mining one block
  * remakes one cube or a few, and WALK builds only those walls again
@@ -52,14 +51,14 @@ function same(a: Uint8Array, b: Uint8Array): boolean {
   return true
 }
 
-/** A model coordinate as whole units and ticks (120 a unit). */
+/** A half-integer model coordinate as whole units and ticks (120 a unit). */
 function vertex(x: number, y: number, z: number): ShardVertex {
   const p: [number, number, number] = [Math.floor(x), Math.floor(y), Math.floor(z)]
   const t: [number, number, number] = [Math.round((x - p[0]) * 120), Math.round((y - p[1]) * 120), Math.round((z - p[2]) * 120)]
   return t.some((v) => v !== 0) ? { p, t, c: [1, 1, 1] } : { p, c: [1, 1, 1] }
 }
 
-/** The faces of one 8-cube of a chunk as a shard: two triangles per open face, unit boxes on the cells. */
+/** The faces of one 8-cube of a chunk as a shard: two triangles per open face, unit boxes centred on the cells. */
 function cubeShard(world: TerrainWorld, slot: ChunkSlot, cx: number, cy: number, cz: number): ShardModel | null {
   const blocks = slot.blocks
   if (!blocks) return null
@@ -76,10 +75,8 @@ function cubeShard(world: TerrainWorld, slot: ChunkSlot, cx: number, cy: number,
     if (!solid(blocks[lx | (lz << 5) | (ly << 10)])) continue
     const gx = ox + x, gy = oy + y, gz = oz + z
     const open = (dx: number, dy: number, dz: number): boolean => !solid(world.blockCs(gx + dx, gy + dy, gz + dz))
-    // Model coordinates from where the cube's origin is drawn, its corner cell's low corner in its own frame,
-    // (x, y, z + 1) in Cyberspace's axes (space.ts shardOriginPoint): the cell (x, y, z) spans x .. x + 1 and
-    // y .. y + 1 as its block does, and z - 1 .. z here, as a model's Z is held in Cyberspace's direction.
-    const x0 = x, x1 = x + 1, y0 = y, y1 = y + 1, z0 = z - 1, z1 = z
+    // Model coordinates from the cube's corner: the cell (x, y, z) spans x - 0.5 .. x + 0.5.
+    const x0 = x - 0.5, x1 = x + 0.5, y0 = y - 0.5, y1 = y + 0.5, z0 = z - 0.5, z1 = z + 0.5
     if (open(-1, 0, 0)) quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0])
     if (open(1, 0, 0)) quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1])
     if (open(0, -1, 0)) quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1])

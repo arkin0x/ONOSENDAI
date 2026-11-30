@@ -68,13 +68,9 @@ import { useWorkshop } from '../useWorkshop'
 import { padHold, walkPad, type PadKey } from '../../hud/TouchControls'
 import type { Position, ViewAxes } from '../../lib/space'
 import { newShard, type ShardModel } from 'sno-core/shards'
-import { withConstrain as constrainRaw, type Constrain } from '../../lib/walkConstrain'
-import { inWalkerFrame } from './walkerFrame'
+import { withConstrain } from '../../lib/walkConstrain'
 import { JUMP_SPEED, WALK_GRAVITY } from '../walkGravity'
 import type { WorldItem } from '../useShards'
-
-/** Every test shard's faces where the walker's frame puts them (walkerFrame.ts): written on the walker's gibson centres, as before 2026-11-28. */
-const withConstrain = ((s: ShardModel, c: Constrain) => inWalkerFrame(constrainRaw(s, c))) as typeof constrainRaw
 
 /** Right +X, up +Y, toward the camera +Z: level, as WALK's keys are. */
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }

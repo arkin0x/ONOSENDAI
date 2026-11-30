@@ -18,7 +18,7 @@ import { regionKeyAt } from '../../lib/shardCrypto'
 import { unbag } from '../../lib/hidden'
 import type { Position } from '../../lib/space'
 import { buildStage, pieceModel, type KeyAt } from '../stage'
-import { COURSE, courseToWorld, pieceToWorld, type CoursePart } from '../course'
+import { COURSE, courseToWorld } from '../course'
 import { regionBase, type Frame, type TutorialLayout } from '../layout'
 import flagCheckered from '../pieces/flag-checkered.json'
 
@@ -44,10 +44,7 @@ function courseBox(frame: Frame, shard: ShardModel, at: Position): Box {
   const box: Box = { x: [Infinity, -Infinity], y: [Infinity, -Infinity], z: [Infinity, -Infinity] }
   for (const v of shard.vertices) {
     const [mx, my, mz] = ticksOf(v).map((n) => n * g)
-    // Drawn from its gibson's corner in its own frame, (x, y, z + 1) (DECK-0003 §1.12), and measured
-    // from the centre of the course origin's gibson, where a walker's point is. A model is held with
-    // the wire's Z negated, in Cyberspace's direction, so its z adds.
-    const p = [(Number(at.x - o.x) + mx - 0.5) * frame.side, Number(at.y - o.y) + my - 0.5, (Number(at.z - o.z) + 1 + mz - 0.5) * frame.fwd]
+    const p = [(Number(at.x - o.x) + mx) * frame.side, Number(at.y - o.y) + my, (Number(at.z - o.z) - mz) * frame.fwd]
     for (const [i, k] of (['x', 'y', 'z'] as const).entries()) {
       box[k][0] = Math.min(box[k][0], p[i])
       box[k][1] = Math.max(box[k][1], p[i])
@@ -67,26 +64,26 @@ describe.each([[1, 1], [1, -1], [-1, 1], [-1, -1]] as const)('the finish flags, 
     const stage = await buildStage(generateSecretKey(), 'a'.repeat(64), layout, keyAt)
     const rk = regionKeyAt(layout.cover.base, layout.cover.height, 20)
     const found = await unbag(stage.bags[0], rk.key, undefined, { at: regionBase(layout.cover.base, layout.cover.height), plane: layout.plane }, layout.cover.height)
-    const shardAt = (part: CoursePart): ShardModel[] => found
-      .filter((h) => h.type === 'shard' && h.shard && same(h.at, pieceToWorld(frame, part)))
+    const shardAt = (p: readonly [number, number, number]): ShardModel[] => found
+      .filter((h) => h.type === 'shard' && h.shard && same(h.at, courseToWorld(frame, p)))
       .map((h) => h.shard!)
 
     // The wall's inner faces, from the wall shards the stager sealed.
     const wallBox = (piece: string, x: number): Box => {
       const part = COURSE.find((p) => p.piece === piece && p.at[0] === x)!
-      const [shard] = shardAt(part).filter((s) => s.name === 'Wall')
-      return courseBox(frame, shard, pieceToWorld(frame, part))
+      const [shard] = shardAt(part.at).filter((s) => s.name === 'Wall')
+      return courseBox(frame, shard, courseToWorld(frame, part.at))
     }
     const left = wallBox('wall-side', -4).x[1]
-    const right = wallBox('wall-side', 3).x[0]
+    const right = wallBox('wall-side', 4).x[0]
     const far = wallBox('wall-far', 0).z[0]
-    expect([left, right, far]).toEqual([-3.5, 2.5, 28.5])
+    expect([left, right, far]).toEqual([-3.5, 3.5, 34.5])
 
     expect(FLAGS).toHaveLength(2)
     for (const flag of FLAGS) {
-      const [shard] = shardAt(flag).filter((s) => s.name === 'Checkered flag')
+      const [shard] = shardAt(flag.at).filter((s) => s.name === 'Checkered flag')
       expect(shard, `a flag at course x ${flag.at[0]}`).toBeDefined()
-      const box = courseBox(frame, shard, pieceToWorld(frame, flag))
+      const box = courseBox(frame, shard, courseToWorld(frame, flag.at))
       const where = `flag at course x ${flag.at[0]}: x ${box.x.join(' to ')}, z ${box.z.join(' to ')}`
       expect(box.x[0], where).toBeGreaterThan(left)
       expect(box.x[1], where).toBeLessThan(right)

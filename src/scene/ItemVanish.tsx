@@ -4,8 +4,8 @@
  * has the timeline, store/useOpenCeremony who is playing).
  *
  * Its model and name fade over the blue box that stays (WorldMessages), the
- * model's own cut at its region kept (ItemModelMark, at the region's walls:
- * lib/clip.ts REGION_CUT_MARGIN), with the chest's
+ * model's own cut at its region kept (ItemModelMark, half a gibson outside
+ * the walls: lib/clip.ts REGION_CUT_MARGIN), with the chest's
  * gold glints round it (ChestCeremony Twinkles): points, so the scene's bloom
  * sees them, one draw call and no meshes, so nothing is asked of the budget.
  * The sparkles keep within that cut too. On the calm path (reduced motion)

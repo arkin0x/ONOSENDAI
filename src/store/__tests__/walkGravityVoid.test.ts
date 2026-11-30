@@ -64,11 +64,7 @@ import { useToast } from '../useToast'
 import { useWorkshop } from '../useWorkshop'
 import { AIR_REACH_SPEED, GRAVITY_KEY, HARD_GRAVITY_KEY, affordableAlongY, canStillLand, latestAt, loadGravity, loadHardGravity } from '../walkGravity'
 import { useCalibration } from '../../lib/calibration'
-import { withConstrain as constrainRaw, type Constrain } from '../../lib/walkConstrain'
-import { inWalkerFrame } from './walkerFrame'
-
-/** Every test shard's faces where the walker's frame puts them (walkerFrame.ts): written on the walker's gibson centres, as before 2026-11-28. */
-const withConstrain = ((s: ShardModel, c: Constrain) => inWalkerFrame(constrainRaw(s, c))) as typeof constrainRaw
+import { withConstrain, type Constrain } from '../../lib/walkConstrain'
 
 /** Right +X, up +Y, toward the camera +Z: 'away' walks -Z. Level, as GRAVITY keeps the keys. */
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }

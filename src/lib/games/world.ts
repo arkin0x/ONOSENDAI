@@ -14,7 +14,7 @@ import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { decryptForRegion } from '../shardCrypto'
 import { inRegion } from './play'
 import { regionKeyAt } from '../shardCrypto'
-import { askGame, placementsOf, resolverOf, unresolved } from './source'
+import { askGame, resolverOf } from './source'
 import { worldDoorOf } from './keyDoor'
 import type { Hidden } from '../hidden'
 import type { NostrEvent } from '../events'
@@ -131,14 +131,9 @@ export async function loadWorld(game: GameDef): Promise<World> {
   if (missing > 0) throw new Error(`${missing} piece${missing === 1 ? '' : 's'} of this game's world could not be read. Leave the game and try again in a minute.`)
   // Only what lies inside the region, in its plane: the world is drawn there and nowhere else (review of #667).
   const items = all.filter((it) => it.plane === plane && inRegion(game, it.at))
-  const shards: WorldShard[] = items.filter((it) => it.type === 'shard' && it.shard).map((it) => ({ key: it.eventId, shard: it.shard!, at: it.at, height: it.height }))
-  // What each shard places (the pieces in their wrappers), resolved now, so its walls hold from the first step; one that
-  // did not come back is the same hole in the world as a missing reference.
-  const holes = (await Promise.all(shards.map(async (w) => {
-    if (!w.shard.parts?.length) return 0
-    w.placed = await placementsOf(game, w.shard, key)
-    return unresolved(w.placed)
-  }))).reduce((a, b) => a + b, 0)
-  if (holes > 0) throw new Error(`${holes} piece${holes === 1 ? '' : 's'} of this game's world could not be read. Leave the game and try again in a minute.`)
-  return { shards, entry, door: worldDoorOf(game, items) }
+  return {
+    shards: items.filter((it) => it.type === 'shard' && it.shard).map((it) => ({ key: it.eventId, shard: it.shard!, at: it.at, height: it.height })),
+    entry,
+    door: worldDoorOf(game, items),
+  }
 }

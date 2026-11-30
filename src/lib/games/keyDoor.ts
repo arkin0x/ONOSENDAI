@@ -33,7 +33,7 @@ import { doorSecretWithKey, inRoom, regionBase, roomKey, roomLookupId } from '..
 import { drawnLook, lookOf } from '../looks'
 import { openerFor, type OpeningKey } from '../chests'
 import { holdsItem, inItems, openingKeys, type HeldItem } from '../inventory'
-import { askGame, placementsOf, resolverOf } from './source'
+import { askGame, resolverOf } from './source'
 import { inRegion, type WorldShard } from './play'
 import { legacyThings, worldNow, type Progress, type Things } from './progress'
 import type { GameDef } from './types'
@@ -125,9 +125,7 @@ export async function readRoom(game: Pick<GameDef, 'region' | 'world' | 'relayHi
   const items = await unbag(bag, key, resolverOf(game), { at: base, plane: door.plane }, h, undefined, { doorId: door.eventId })
   const shards = items
     .filter((it) => it.type === 'shard' && it.shard && it.plane === door.plane && inRegion(game, it.at))
-    .map((it): WorldShard => ({ key: it.eventId, shard: it.shard!, at: it.at, height: it.height }))
-  // What a shard of the room places, from the door signer's objects sealed with the room key, as the world's are (lib/games/world.ts).
-  await Promise.all(shards.map(async (w) => { if (w.shard.parts?.length) w.placed = await placementsOf({ ...game, pubkey: signer }, w.shard, key) }))
+    .map((it) => ({ key: it.eventId, shard: it.shard!, at: it.at, height: it.height }))
   return { shards, found: true }
 }
 

@@ -27,11 +27,9 @@ vi.mock('../../lib/contacts', () => ({ GENERAL_RELAYS: [], followsOf: async () =
 
 import { newShard, toPayload, type ShardModel } from 'sno-core/shards'
 import { withConstrain } from '../../lib/walkConstrain'
-import { inWalkerFrame } from './walkerFrame'
 import { setLocalAuthor } from '../../lib/carried'
 import type { AxisName, Position } from '../../lib/space'
 import { clearWalls, eyePlace, eyeReach, wallsBuilt, type WallItem } from '../walkWalls'
-
 
 const AXES: AxisName[] = ['x', 'y', 'z']
 const AT: Position = { x: 1n << 60n, y: 3n << 58n, z: 5n << 57n }
@@ -83,8 +81,7 @@ function ramp(): ShardModel {
 }
 
 let n = 0
-/** A shard in the world, its faces where the walker's frame puts them (walkerFrame.ts); what it places moves with it. */
-const item = (shard: ShardModel): WallItem => ({ key: `eye-${n++}`, at: { ...AT }, height: 84, plane: 1, shard: inWalkerFrame(shard) })
+const item = (shard: ShardModel): WallItem => ({ key: `eye-${n++}`, at: { ...AT }, height: 84, plane: 1, shard })
 
 /** Where the eye ends up, gibsons from the walker: the share times the eye. */
 function placed(eye: [number, number, number], items: WallItem[], lead: [number, number, number] = [0, 0, 0], up = { axis: 'y' as AxisName, dir: 1 as 1 | -1 }): number[] {

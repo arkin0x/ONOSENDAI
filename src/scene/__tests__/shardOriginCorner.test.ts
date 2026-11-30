@@ -12,13 +12,14 @@
  * at every zoom. These tests pin the new place, that the deploy ghost shows
  * it, that WALK's walls are exactly where the shard is drawn, that the
  * region cut is the region's walls (owner, 2026-11-28), that a moving
- * platform's walls (WALK rides, #1006) follow it from the same corner, and
+ * platform's walls (WALK rides, #1006), and a moving part's inside an
+ * assembly (#1012), follow it from the same corner, and
  * that the blocks' own walls did not move.
  */
 
 import { describe, expect, it } from 'vitest'
 import { Matrix4, Vector3 } from 'three'
-import { flatten, fromPayload, type ShardModel } from 'sno-core/shards'
+import { flatten, fromPayload, newShard, toPayload, type ShardModel } from 'sno-core/shards'
 import { placedPose } from '../../lib/pose'
 import { fieldMatrix } from '../TerrainLayer'
 import { placeShard } from '../WorldShards'
@@ -249,6 +250,44 @@ describe("a moving platform's walls are where it is drawn, from the same corner"
       // Where it was at the other stop, nothing holds a walker now.
       const other = t === T0 + 1 ? 16 : 0
       expect(stepLimit(off(0, other + 1, 0), 'y', -1, 1n, items, true).reach).toBe(1n)
+    }
+  })
+})
+
+describe("a moving part's walls inside an assembly are where it is drawn, from the assembly's corner", () => {
+  const AT: Position = { x: (1n << 60n) + 16n, y: (3n << 58n) + 16n, z: (5n << 57n) + 16n }
+  const off = (dx: number, dy: number, dz: number): Position => ({ x: AT.x + BigInt(dx), y: AT.y + BigInt(dy), z: AT.z + BigInt(dz) })
+  const LIFT = [['lift', 'y', 1920, 20, 1, 15, 0]]
+  const T0 = 1_800_000_000
+  const AX: AxisName[] = ['x', 'y', 'z']
+  const PK = 'a'.repeat(64)
+  const ADDR = `33331:${PK}:car`
+
+  it('a lifting unit cube placed at the origin of an assembly hidden at G holds a walker out of gibson G at the bottom stop and G + 16 at the top', async () => {
+    // An assembly that is nothing but the arrangement (DECK-0003 §1.9), carrying its one object, so nothing is fetched.
+    const car = withAnim(box([0, 0, 0], [1, 1, 1]), LIFT).shard
+    const asm = withConstrain({
+      ...newShard('Lift assembly'), mode: 'solid', vertices: [], faces: [], author: PK,
+      refs: [['a', ADDR]], parts: [{ ref: 0, at: [0, 0, 0], turn: [0, 0, 0], step: 0 }],
+      objects: { [ADDR]: toPayload({ ...car, author: PK }) },
+    } as ShardModel, 'off')
+    clearWalls()
+    setWallTime(T0)
+    const items: WallItem[] = [{ key: 'lift-asm', at: AT, height: 12, plane: 1, shard: asm }]
+    entryFor(items[0])
+    for (let n = 0; n < 20; n++) await new Promise((r) => setTimeout(r, 0))
+    expect(entryFor(items[0]).movers).toHaveLength(1)
+    for (const [t, y] of [[T0 + 1, 0], [T0 + 9, 16]] as const) {
+      setWallTime(t)
+      for (let a = 0; a < 3; a++) for (const d of [1, -1] as const) {
+        const n = [0, y, 0]; n[a] -= d
+        expect(stepLimit(off(n[0], n[1], n[2]), AX[a], d, 3n, items).reach).toBe(0n)
+        const along = AX[(a + 1) % 3]
+        expect(stepLimit(off(n[0], n[1], n[2]), along, 1, 1n, items).reach).toBe(1n)
+      }
+      expect(stepLimit(off(0, y + 1, 0), 'y', -1, 1n, items, true).reach).toBe(0n)
+      // Where it was at the other stop, nothing holds a walker now.
+      expect(stepLimit(off(0, 16 - y + 1, 0), 'y', -1, 1n, items, true).reach).toBe(1n)
     }
   })
 })

@@ -145,9 +145,9 @@ import { AIM_CHANGED_MESSAGE, MAX_COMPUTE_HEIGHT, PLANE_WAITS_FALL, PLANE_WAITS_
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { standing, walkStep, type WalkStep } from './walkStep'
 import { planWalkMove, walkHeading, type Stepper, type WalkHeading } from '../lib/walkSlide'
-import { anyBounce, floorPad, movesWalkers, movingNear, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallShift, wallsBuilt, warmWalls, type WallItem } from './walkWalls'
+import { anyBounce, carMotion, carOf, floorPad, movesWalkers, movingNear, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallShift, wallsBuilt, wallsMove, warmWalls, type WallItem } from './walkWalls'
 import { worldNow } from '../lib/worldClock'
-import { longestCycle, walkMotionOf } from '../lib/walkMotion'
+import { longestCycle } from '../lib/walkMotion'
 import { DOUBLE_JUMP_SPEED, JUMP_HEIGHT, JUMP_SPEED, WALK_GRAVITY, arcApex, arcHeight, arcPeak, arcSpeed, fallLimit, fallReach, jumpRise, launchSpeed, loadGravity, loadHardGravity, nothingCatches, canStillLand, reachedHeight, saveGravity, saveHardGravity, type FallLimit, type RescueBox } from './walkGravity'
 import { bounceStrength, launchHeight } from '../lib/walkBounce'
 import { sfx } from '../lib/sfx'
@@ -694,7 +694,8 @@ function closeOpen(): void {
 function wallChip(contact: WallContact): void {
   const by = contact.item
   // A wall you cannot see (opacity 0, or bare points) flashes its outline (store/wallHint.ts), judged by the face this stop met.
-  noteWallContact(by, performance.now(), contact.unseen)
+  // A moving part's outline is its host shard's, the one the world draws.
+  noteWallContact(by.host !== undefined ? { key: by.host, shard: by.shard } : by, performance.now(), contact.unseen)
   const shown = useToast.getState().toast
   if (!(shown?.label === 'WALL' && shown.meta === by.shard.name)) useToast.getState().show({ label: 'WALL', meta: by.shard.name, mark: 'walk', ms: BRIEF_TOAST_MS })
 }
@@ -946,7 +947,7 @@ function beginFall(from: Position, v0: number, top: bigint, bottom: bigint, land
   if (ride) endRide(from)
   const hadOpen = useWalk.getState().open !== null
   if (hadOpen) closeOpen()
-  fall = { down: g, anchor: { ...from }, waypoints: [], h0: heightOf(from, g), t0: nowMs(), v0, top, bottom, lands, peak: arcPeak(v0, Number(top)), topN: 0, bottomN: 0, base: 0, topSince: 0, air: null, items, plane, launch: null, doubled: false, unsure: false, rescue: null, rescuedAt: Number.NEGATIVE_INFINITY, moving: items.some(movesWalkers), gen: wallMotionGen() }
+  fall = { down: g, anchor: { ...from }, waypoints: [], h0: heightOf(from, g), t0: nowMs(), v0, top, bottom, lands, peak: arcPeak(v0, Number(top)), topN: 0, bottomN: 0, base: 0, topSince: 0, air: null, items, plane, launch: null, doubled: false, unsure: false, rescue: null, rescuedAt: Number.NEGATIVE_INFINITY, moving: items.some(wallsMove), gen: wallMotionGen() }
   syncFall(fall)
   walkFall.active = true
   walkFall.offset = 0
@@ -1405,7 +1406,10 @@ function dropFall(): void {
  * the moving object, you dont have to worry about publishing a movement
  * until you lose contact with the moving object. simple as that"). Under
  * GRAVITY, a walker on a face of an object that moves without turning
- * (lib/walkMotion.ts: `slide`, `orbit`, `lift`, `path`) goes where it goes:
+ * (lib/walkMotion.ts: `slide`, `orbit`, `lift`, `path`) goes where it goes,
+ * whether it is a shard placed on its own or a part of one, beside a still
+ * base (DECK-0003 §1.9; walkWalls WallItem `host`): the same rules hold for
+ * both, and the car is the moving part, never its host:
  *
  * | What happens | What the chain gets |
  * |---|---|
@@ -1560,10 +1564,10 @@ function onto(r: Ride, on: WallItem): void {
 
 /**
  * `at` moved by `d` gibsons along each axis, as far as the walls among
- * `items` let it go, up and down first when it rises, last when it sinks;
+ * `items` other than `car`'s own let it go, up and down first when it rises, last when it sinks;
  * `ceiling` when a face held the rise.
  */
-function carry(at: Position, d: Position, items: readonly WallItem[], g: AxisDirection): { to: Position; ceiling: boolean } {
+function carry(at: Position, d: Position, items: readonly WallItem[], g: AxisDirection, car: WallItem): { to: Position; ceiling: boolean } {
   const lift = upOf(g)
   const rising = d[lift.axis] * BigInt(lift.dir) > 0n
   const order: AxisName[] = rising ? [lift.axis, ...(['x', 'y', 'z'] as const).filter((a) => a !== lift.axis)] : [...(['x', 'y', 'z'] as const).filter((a) => a !== lift.axis), lift.axis]
@@ -1573,7 +1577,7 @@ function carry(at: Position, d: Position, items: readonly WallItem[], g: AxisDir
     const n = d[a] < 0n ? -d[a] : d[a]
     if (n === 0n) continue
     const sign: 1 | -1 = d[a] > 0n ? 1 : -1
-    const stop = stepLimit(p, a, sign, n, items)
+    const stop = stepLimit(p, a, sign, n, items, false, car)
     if (stop.reach > 0n) p = { ...p, [a]: p[a] + BigInt(sign) * stop.reach }
     if (a === lift.axis && rising && stop.reach < n) ceiling = true
   }
@@ -1600,7 +1604,7 @@ export function tickRide(t: number = rideClock.now()): boolean {
     const at = cs.cursor
     const items = wallItemsAt(cs.plane, at)
     // The object by its key in the walls now: a refresh of the world's shards hands a fresh copy of it.
-    const fresh = items.find((w) => w.key === r.item.key)
+    const fresh = carOf(items, r.item)
     if (fresh) r.item = fresh
     let to = at
     if (fresh) {
@@ -1611,7 +1615,7 @@ export function tickRide(t: number = rideClock.now()): boolean {
         if (r.held === null) {
           const d = { x: now.x - r.shift.x, y: now.y - r.shift.y, z: now.z - r.shift.z }
           // The object itself never holds its own rider; every other wall does.
-          const c = carry(at, d, items.filter((w) => w.key !== r.item.key), down)
+          const c = carry(at, d, items, down, r.item)
           to = c.to
           if (c.ceiling) r.held = t
         }
@@ -1625,8 +1629,8 @@ export function tickRide(t: number = rideClock.now()): boolean {
     if (takeWallWait()) return true
     if (!on) {
       // Held under a ceiling, with nothing still under you: wait for the object to come back, one cycle at most, and never past HELD_WAIT_MAX_S.
-      const motions = walkMotionOf(r.item.shard)
-      if (!onStill && r.held !== null && motions && t - r.held <= Math.min(longestCycle({ motions }), HELD_WAIT_MAX_S)) {
+      const motion = carMotion(r.item)
+      if (!onStill && r.held !== null && motion && t - r.held <= Math.min(longestCycle(motion), HELD_WAIT_MAX_S)) {
         if (!samePosition(to, at)) { carried(r, to, cs.plane); useCyberspace.setState({ cursor: { ...to } }) }
         return true
       }
@@ -1645,7 +1649,7 @@ export function tickRide(t: number = rideClock.now()): boolean {
       const over = raised(to, down, 1n)
       takeWallWait()
       const lift = upOf(down)
-      if (stepLimit(to, lift.axis, lift.dir, 1n, items.filter((w) => w.key !== r.item.key)).reach === 1n && standingOnMoving(over, items, down)?.key === r.item.key) to = over
+      if (stepLimit(to, lift.axis, lift.dir, 1n, items, false, r.item).reach === 1n && standingOnMoving(over, items, down)?.key === r.item.key) to = over
       if (takeWallWait()) { r.settle = true; return true }
     }
     if (!samePosition(to, at)) {
@@ -1681,11 +1685,11 @@ function fallMoved(f: Fall, now: number): boolean {
   const at = reachedPoint(f, now)
   const { rising } = arcAt(f, now)
   const lift = upOf(f.down)
-  const still = f.items.filter((w) => !movesWalkers(w))
   takeWallWait()
   for (let k = rising ? 1n : 0n; k <= CATCH_RISE; k++) {
     const p = raised(at, f.down, k)
-    if (k > 0n && stepLimit(at, lift.axis, lift.dir, k, still).reach < k) break
+    // Only still walls hold the catch: the moving ones, shards and parts, are what is being caught.
+    if (k > 0n && stepLimit(at, lift.axis, lift.dir, k, f.items, false, 'moving').reach < k) break
     if (standingOnMoving(p, f.items, f.down)) {
       if (takeWallWait()) return false
       endFall(p)

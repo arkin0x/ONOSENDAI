@@ -11733,6 +11733,14 @@ a.feed__act { text-decoration: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.zipimport__take {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
 .zipimport__error {
   font-size: 10px;
   color: var(--danger);

@@ -60,6 +60,8 @@ import { bounceOf, springboardOf, withBounce } from '../../lib/walkBounce'
 import { toPayload } from 'sno-core/shards'
 import { usePublished } from '../usePublished'
 import { NOT_SNO_OR_GLTF, looseName, routeImport, timing, useShardImport } from '../useShardImport'
+import { importPrint, lastImportOf, withoutImportMark } from '../../lib/importKeep'
+import { groupsOf, withGroups } from '../../lib/shardGroups'
 
 const sno = (name: string, x = 1): string => JSON.stringify({
   v: 2, name, unit: 0, mode: 'solid',
@@ -717,6 +719,161 @@ describe('the WALK setting (DECK-0003 §1.12)', () => {
   })
 })
 
+describe('UPDATE keeps your edits (arkinox, 2026-11-30: "I tweak things and would like to keep those tweaks")', () => {
+  // The fixture kit's rotunda: its address and its path in the zip, read from the first import.
+  let id = ''
+  let path = ''
+  const rotunda = () => mine().find((x) => x.id === id)!
+  /** The kit imported once, PUBLISH off, as he brings kits in. */
+  async function kitOnce(): Promise<void> {
+    await imp().openZip(kitZip())
+    ;({ id, path } = rowOf('rotunda'))
+    await imp().start()
+    imp().close()
+  }
+  /** The kit again with UPDATE, the rotunda in it as given. */
+  async function update(rot: string, publish = false): Promise<void> {
+    await imp().openZip(kitZip({ [path]: rot }))
+    imp().setDupMode('update')
+    imp().setPublish(publish)
+    await imp().start()
+  }
+  /** An edit on the bench, through the workshop's own action. */
+  function editOnBench(): void {
+    useWorkshop.getState().select(id)
+    useWorkshop.getState().setMode('points')
+  }
+
+  it('every import leaves its mark on the shard it made', async () => {
+    await kitOnce()
+    expect(lastImportOf(rotunda())).toMatchObject({ local: importPrint(rotunda()) })
+    expect(lastImportOf(rotunda())!.from).toBe(importPrint({ ...rotunda(), name: 'anything' }))
+  })
+
+  it('a piece as its last import left it is updated', async () => {
+    await kitOnce()
+    await update(sno('changed', 3))
+    expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'update' })
+    expect(rotunda().vertices[1].p).toEqual([3, 0, 0])
+    // Marked again: the next kit change updates it too.
+    imp().close()
+    await update(sno('changed again', 5))
+    expect(rowOf('rotunda').outcome).toBe('update')
+    expect(rotunda().vertices[1].p).toEqual([5, 0, 0])
+  })
+
+  it('the same import again is UP TO DATE and leaves the piece alone', async () => {
+    await kitOnce()
+    const before = rotunda()
+    await update(sno('rotunda', 2))
+    expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'current' })
+    expect(rotunda()).toBe(before)
+  })
+
+  it('an edited piece is kept; COPY brings the kit\'s version in beside it', async () => {
+    await kitOnce()
+    editOnBench()
+    const edited = rotunda()
+    await update(sno('changed', 3))
+    expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'kept', kept: 'edited' })
+    expect(rotunda()).toBe(edited)
+    expect(rotunda().mode).toBe('points')
+    await imp().take(rowOf('rotunda').key, 'copy')
+    expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'copy' })
+    const copy = mine().find((x) => x.name === 'rotunda copy')!
+    expect(copy.id).not.toBe(id)
+    expect(copy.vertices[1].p).toEqual([3, 0, 0])
+    expect(copy.mode).toBe('solid')
+    expect(lastImportOf(copy)).not.toBeNull()
+    // Yours is as you left it.
+    expect(rotunda()).toBe(edited)
+  })
+
+  it('an edited piece stays kept while the kit holds nothing new, and OVERWRITE replaces it when pressed', async () => {
+    await kitOnce()
+    editOnBench()
+    await update(sno('changed', 3))
+    imp().close()
+    // The same changed kit again: nothing new since the import it last took, so UP TO DATE, edits still there.
+    await update(sno('changed', 3))
+    expect(rowOf('rotunda').outcome).toBe('kept')
+    imp().close()
+    await update(sno('rotunda', 2))
+    expect(rowOf('rotunda').outcome).toBe('current')
+    expect(rotunda().mode).toBe('points')
+    imp().close()
+    await update(sno('changed', 3))
+    await imp().take(rowOf('rotunda').key, 'overwrite')
+    expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'update' })
+    expect(rotunda().mode).toBe('solid')
+    expect(rotunda().vertices[1].p).toEqual([3, 0, 0])
+    expect(mine()).toHaveLength(3)
+  })
+
+  it('groups alone are not edits: the update goes ahead and keeps them', async () => {
+    await kitOnce()
+    const grouped = [{ id: 'origin', name: 'origin', vertices: [0], faces: [], parts: [] }]
+    useWorkshop.setState({ shards: mine().map((s) => (s.id === id ? withGroups(s, grouped) : s)) })
+    await update(sno('changed', 3))
+    expect(rowOf('rotunda').outcome).toBe('update')
+    expect(groupsOf(rotunda())).toEqual(grouped)
+  })
+
+  it('a piece imported before edits were tracked is kept when the kit differs, and marked when it matches', async () => {
+    await kitOnce()
+    // As every piece imported before this shipped: no mark.
+    useWorkshop.setState({ shards: mine().map(withoutImportMark) })
+    expect(lastImportOf(rotunda())).toBeNull()
+    await update(sno('changed', 3))
+    expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'kept', kept: 'untracked' })
+    expect(rotunda().vertices[1].p).toEqual([2, 0, 0])
+    expect(lastImportOf(rotunda())).toBeNull()
+    imp().close()
+    // The kit it came from, unchanged: UP TO DATE, and marked now, so the next kit change updates it.
+    await update(sno('rotunda', 2))
+    expect(rowOf('rotunda').outcome).toBe('current')
+    expect(lastImportOf(rotunda())).not.toBeNull()
+    imp().close()
+    await update(sno('changed', 3))
+    expect(rowOf('rotunda').outcome).toBe('update')
+    expect(rotunda().vertices[1].p).toEqual([3, 0, 0])
+  })
+
+  it('PUBLISH never sends a kept piece, and the mark never reaches a payload or a relay', async () => {
+    await openPublishing(kitZip())
+    ;({ id, path } = rowOf('rotunda'))
+    await imp().start()
+    imp().close()
+    expect(sent().length).toBeGreaterThan(0)
+    for (const ev of sent()) expect(ev.content).not.toMatch(/lastImport/)
+    expect(JSON.stringify(toPayload(rotunda()))).not.toMatch(/lastImport/)
+    useWorkshop.getState().select(id)
+    expect(useWorkshop.getState().exportCurrent()).not.toMatch(/lastImport/)
+    editOnBench()
+    vi.mocked(publishMany).mockClear()
+    await update(sno('changed', 3), true)
+    expect(rowOf('rotunda').outcome).toBe('kept')
+    expect(sent().map(dOf)).not.toContain(id)
+    await imp().take(rowOf('rotunda').key, 'overwrite')
+    expect(sent().map(dOf)).toContain(id)
+    for (const ev of sent()) expect(ev.content).not.toMatch(/lastImport/)
+  })
+
+  it('a lone .json with UPDATE keeps your edits the same way', async () => {
+    const file = (x: number) => new File([sno('blue-thing', x)], 'blue-thing.json', { type: 'application/json' })
+    await imp().openFiles([file(1)])
+    await imp().start()
+    imp().close()
+    useWorkshop.getState().select('import/blue-thing')
+    useWorkshop.getState().setMode('points')
+    await imp().openFiles([file(4)])
+    imp().setDupMode('update')
+    await imp().start()
+    expect(rowOf('blue-thing')).toMatchObject({ run: 'done', outcome: 'kept', kept: 'edited' })
+    expect(mine().find((x) => x.id === 'import/blue-thing')!.mode).toBe('points')
+  })
+})
+
 describe('a .json picked or dropped without a zip (arkinox, 2026-11-09: "I cant import a blue chicken json file by itself")', () => {
   // His own blue chicken, as the zip in onosendai/sno/blue-chicken holds it.
   const CHICKEN = readFileSync(join(__dirname, '..', 'fixtures', 'blue-chicken.json'), 'utf8')
@@ -973,7 +1130,13 @@ describe('BOUNCE through a lone .json (the owner\'s hand-made test shards, maze-
 
     it('a valid bounce in the file wins, with the file\'s own springboard: never the bench\'s springboard beside it', async () => {
       const file = JSON.stringify({ ...JSON.parse(sno('changed', 3)), bounce: 6 })
-      const after = await benchThenUpdate((s) => withBounce(s, 12, true), file)
+      // The bench's bounce is an edit the file would undo: UPDATE keeps it (lib/importKeep.ts), and OVERWRITE is the press that takes the file.
+      const kept = await benchThenUpdate((s) => withBounce(s, 12, true), file)
+      expect(bounceOf(kept)).toBe(12)
+      expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'kept', kept: 'edited' })
+      await imp().take(rowOf('rotunda').key, 'overwrite')
+      expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'update' })
+      const after = mine().find((x) => x.id === id)!
       expect(bounceOf(after)).toBe(6)
       expect(springboardOf(after)).toBe(false)
       expect(sentOf(id).bounce).toBe(6)

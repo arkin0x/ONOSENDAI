@@ -58,7 +58,7 @@ import { IMPORT_BATCH, PUBLISH_MAX_RUN, PUBLISH_PAUSED, timing, useShardImport, 
 import { ZIP_MAX_SHARDS } from '../../lib/shardZip'
 import { groupsOf, withGroups, type ShardGroup } from '../../lib/shardGroups'
 import { ZipImport } from '../../workshop/ZipImport'
-import { mount, textOf } from '../../test/elementRoot'
+import { mount, settled, textOf } from '../../test/elementRoot'
 
 const ZERO = '0'.repeat(64)
 const sno = (name: string, x = 1): string => JSON.stringify({
@@ -142,7 +142,10 @@ describe('a zip of several kit folders', () => {
     imp().close()
     const before = mine().map((s) => s.id).sort()
     await importZip(zipOf({ ...ALPHA, ...BETA, 'beta-kit/hill.json': sno('hill', 7) }, 'ALL.zip'), { mode: 'update' })
-    expect(imp().rows.every((r) => r.outcome === 'update' && r.run === 'done')).toBe(true)
+    // The piece that changed is updated; every other one is UP TO DATE (lib/importKeep.ts).
+    expect(imp().rows.every((r) => r.run === 'done')).toBe(true)
+    expect(imp().rows.filter((r) => r.outcome === 'update').map((r) => r.id)).toEqual(['beta-kit/hill'])
+    expect(imp().rows.filter((r) => r.outcome !== 'update').every((r) => r.outcome === 'current')).toBe(true)
     expect(mine().map((s) => s.id).sort()).toEqual(before)
     expect(mine().find((s) => s.id === 'beta-kit/hill')!.vertices[1].p).toEqual([7, 0, 0])
   })
@@ -172,6 +175,32 @@ describe('a zip of several kit folders', () => {
     const m = await mount(<ZipImport />)
     expect(m.all().filter((h) => textOf(h) === 'Groups: 1 kept, 1 dropped')).not.toHaveLength(0)
     await m.unmount()
+  })
+
+  it('UPDATE says UP TO DATE and KEPT YOUR EDITS on its rows, and COPY on a kept row brings the kit\'s version in beside yours', async () => {
+    await importZip(zipOf(ALPHA, 'alpha-kit.zip'))
+    imp().close()
+    // An edit on the bench to the hall (lib/importKeep.ts: the mark rides along).
+    useWorkshop.getState().select('alpha-kit/room/hall')
+    useWorkshop.getState().setMode('points')
+    await importZip(zipOf({ ...ALPHA, 'alpha-kit/room/hall.json': sno('hall', 6) }, 'alpha-kit.zip'), { mode: 'update' })
+    const m = await mount(<ZipImport />)
+    expect(m.says('UP TO DATE')).toBe(true)
+    expect(m.says('KEPT YOUR EDITS')).toBe(true)
+    expect(m.says('Kit changed too.')).toBe(true)
+    expect(m.says('1 KEPT YOURS')).toBe(true)
+    expect(m.buttons('OVERWRITE')).toHaveLength(1)
+    // The row's COPY, not the COPY that answers a taken name above the list.
+    const copy = m.buttons(/^COPY$/).filter((b) => b.props.className === 'workshop__link')
+    expect(copy).toHaveLength(1)
+    ;(copy[0].props.onClick as () => void)()
+    await vi.waitFor(() => expect(imp().rows.find((r) => r.id === 'alpha-kit/room/hall')!.outcome).toBe('copy'))
+    await settled()
+    expect(m.says('COPIED')).toBe(true)
+    expect(m.buttons('OVERWRITE')).toHaveLength(0)
+    await m.unmount()
+    expect(mine().find((s) => s.id === 'alpha-kit/room/hall')!.mode).toBe('points')
+    expect(mine().find((s) => s.name === 'hall copy')!.vertices[1].p).toEqual([6, 0, 0])
   })
 
   it('publishes each piece to the address its kit alone publishes it to', async () => {

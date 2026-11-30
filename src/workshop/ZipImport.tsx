@@ -24,7 +24,7 @@ import { ModalClose } from '../hud/ui/ModalClose'
 const MODES: Array<{ mode: DupMode; label: string; help: string }> = [
   { mode: 'skip', label: 'SKIP', help: 'Leave out a piece you already have, and a file whose name one of your shards has' },
   { mode: 'copy', label: 'COPY', help: 'Bring it in beside the one you have, as "<name> copy"' },
-  { mode: 'update', label: 'UPDATE', help: 'Replace a piece imported from this kit before, at the same address, so every object placing it draws the new one. A shard of yours that only shares a name is never replaced.' },
+  { mode: 'update', label: 'UPDATE', help: 'Replace a piece imported from this kit before, at the same address, so every object placing it draws the new one. A piece you edited since is kept. A shard of yours that only shares a name is never replaced.' },
 ]
 
 const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB` : `${(n / 1048576).toFixed(1)} MB`)
@@ -35,7 +35,12 @@ function status(row: ImportRow, mode: DupMode, dup: Dup, needs: string | undefin
   if (row.read === 'reading') return { label: 'READING', tone: 'tag--sending' }
   if (row.read === 'error') return { label: 'ERROR', tone: 'tag--failed', title: row.error ?? undefined }
   if (row.run === 'working') return { label: 'WORKING', tone: 'tag--sending' }
-  if (row.run === 'done') return { label: row.outcome === 'update' ? 'UPDATED' : row.outcome === 'copy' ? 'COPIED' : 'DONE', tone: 'tag--live' }
+  if (row.run === 'done' && row.outcome === 'kept') {
+    return row.kept === 'edited'
+      ? { label: 'KEPT YOUR EDITS', tone: 'tag--sending', title: 'You edited it since its last import, so yours is kept.' }
+      : { label: 'KEPT YOURS', tone: 'tag--sending', title: 'Imported before edits were tracked, so yours is kept.' }
+  }
+  if (row.run === 'done') return { label: row.outcome === 'update' ? 'UPDATED' : row.outcome === 'copy' ? 'COPIED' : row.outcome === 'current' ? 'UP TO DATE' : 'DONE', tone: 'tag--live' }
   if (row.run === 'failed') return { label: 'FAILED', tone: 'tag--failed', title: row.failure ?? undefined }
   if (row.run === 'skipped') return { label: 'SKIPPED', tone: 'tag--local', title: row.failure ?? undefined }
   if (needs && row.run === 'idle' && row.picked) return { label: 'NEEDS', tone: 'tag--failed', title: `Places ${needs}, which is not coming in` }
@@ -51,14 +56,14 @@ function status(row: ImportRow, mode: DupMode, dup: Dup, needs: string | undefin
   return { label: 'NEW', tone: '' }
 }
 
-interface RowProps { r: ImportRow; dup: Dup; mode: DupMode; needs: string | undefined; noun: string; running: boolean; toggle: (key: string) => void }
+interface RowProps { r: ImportRow; dup: Dup; mode: DupMode; needs: string | undefined; noun: string; running: boolean; toggle: (key: string) => void; take: (key: string, how: 'copy' | 'overwrite') => Promise<void> }
 
 /**
  * One row of the list. Memoized: each step of a run changes one row, and a
  * list of 180 drawn again for every step cost more than the import's own
  * work on a slow tablet (a production build at 4x CPU, 2026-11-22).
  */
-const Row = memo(function Row({ r, dup, mode, needs, noun, running, toggle }: RowProps): JSX.Element {
+const Row = memo(function Row({ r, dup, mode, needs, noun, running, toggle, take }: RowProps): JSX.Element {
   const tag = status(r, mode, dup, needs, noun)
   const folder = r.folder.join('/')
   return (
@@ -72,6 +77,13 @@ const Row = memo(function Row({ r, dup, mode, needs, noun, running, toggle }: Ro
         </span>
         {(r.read === 'error' || r.run === 'failed') && <span className="zipimport__error">{r.read === 'error' ? r.error : r.failure}</span>}
         {r.groupsNote && <span className="zipimport__meta">{r.groupsNote}</span>}
+        {r.run === 'done' && r.outcome === 'kept' && (
+          <span className="zipimport__take">
+            <span className="zipimport__meta">{r.kept === 'edited' ? 'Kit changed too.' : 'Kit differs.'}</span>
+            <button className="workshop__link" disabled={running} title="Bring the kit's version in beside yours" aria-label={`Copy the kit's ${r.name} beside yours`} onClick={() => void take(r.key, 'copy')}>COPY</button>
+            <button className="workshop__link" disabled={running} title="Replace yours with the kit's version" aria-label={`Replace your ${r.name} with the kit's`} onClick={() => void take(r.key, 'overwrite')}>OVERWRITE</button>
+          </span>
+        )}
       </span>
       <span className={`tag ${tag.tone}`} title={tag.title}>{tag.label}</span>
     </li>
@@ -94,6 +106,7 @@ export function ZipImport(): JSX.Element | null {
   const todo = ready.filter((r) => r.picked && r.run !== 'done' && r.run !== 'skipped' && !(r.shardId === null && blocked.has(r.key)) && (r.shardId !== null || dupAction(s.dups[r.key] ?? null, s.dupMode).act !== 'skip'))
   const errors = s.rows.filter((r) => r.read === 'error').length
   const done = s.rows.filter((r) => r.run === 'done').length
+  const keptRows = s.rows.filter((r) => r.run === 'done' && r.outcome === 'kept').length
   const failed = s.rows.filter((r) => r.run === 'failed').length
   const reading = s.rows.filter((r) => r.read === 'waiting' || r.read === 'reading').length
   const allPicked = ready.length > 0 && ready.every((r) => r.picked || r.run === 'done')
@@ -109,7 +122,7 @@ export function ZipImport(): JSX.Element | null {
   else if (running && s.remote === 'checking') line = 'CHECKING YOUR RELAYS'
   // Rows in hand count: with PUBLISH off several are added while storage saves them (store/useShardImport UNSAVED_MAX).
   else if (running) line = `${publish ? 'PUBLISHING' : 'ADDING'} ${Math.min(done + failed + Math.max(1, s.rows.filter((r) => r.run === 'working').length), workTotal)} OF ${workTotal}`
-  else if (s.phase === 'done') line = `${done} DONE${failed ? ` · ${failed} FAILED` : ''}`
+  else if (s.phase === 'done') line = `${done} DONE${keptRows ? ` · ${keptRows} KEPT YOURS` : ''}${failed ? ` · ${failed} FAILED` : ''}`
   else line = [`${ready.length} SHARD${ready.length === 1 ? '' : 'S'}`, yours ? `${yours} ALREADY YOURS` : '', errors ? `${errors} ERROR${errors === 1 ? '' : 'S'}` : '', s.skipped.length ? `${s.skipped.length} SKIPPED` : '', publish && s.remote === 'unknown' ? 'RELAYS NOT CHECKED' : ''].filter(Boolean).join(' · ')
   const fraction = s.phase === 'reading' ? (s.rows.length - reading) / Math.max(1, s.rows.length) : running || s.phase === 'done' ? (done + failed) / Math.max(1, workTotal) : 0
 
@@ -149,7 +162,7 @@ export function ZipImport(): JSX.Element | null {
           </div>
         )}
         <ul className="zipimport__list">
-          {s.rows.map((r) => <Row key={r.key} r={r} dup={s.dups[r.key] ?? null} mode={s.dupMode} needs={blocked.get(r.key)} noun={s.noun} running={running} toggle={s.toggle} />)}
+          {s.rows.map((r) => <Row key={r.key} r={r} dup={s.dups[r.key] ?? null} mode={s.dupMode} needs={blocked.get(r.key)} noun={s.noun} running={running} toggle={s.toggle} take={s.take} />)}
         </ul>
         {s.skipped.length > 0 && (
           <div className="zipimport__skipped">
@@ -168,7 +181,9 @@ export function ZipImport(): JSX.Element | null {
           files and __MACOSX are skipped. A .json SNO object picked or dropped without a zip comes in the same way, as if
           it were alone in a zip named import.zip: its address is import/ and its name. A 3D file is fitted to a new shard&apos;s grid, as IMPORT fits one. If one of your
           shards has the name, or the address is already yours (here, or on your relays): SKIP leaves it out, COPY adds a copy, UPDATE replaces a piece
-          imported before at the same address, so everything placing it draws the new one. A shard that only shares a
+          imported before at the same address, so everything placing it draws the new one. A piece you edited since its
+          last import is kept as yours: COPY on its row brings the kit&apos;s version in beside it, OVERWRITE puts it in
+          its place. A piece the import holds nothing new for is UP TO DATE. A shard that only shares a
           name is never replaced. Kits in their own top folders, several in one zip, keep the addresses each
           kit&apos;s own zip gives them. With PUBLISH on, each shard is signed and sent as PUBLISH
           sends one, one after another, {PUBLISH_MAX_RUN} at most before it pauses for you to go on; a failed one can be tried again, and is sent to the same address, never twice.

@@ -91,31 +91,54 @@ export interface StorageHost {
   protect: () => string | null
   /** A line to show once. */
   notice: (message: string) => void
+  /**
+   * These shards were replaced by the library's own copies (a late load taken
+   * in place, adoptLate): what the bench holds of them from before (undo,
+   * redo, what is picked) is let go, so an undo never puts an old copy back
+   * over the library's.
+   */
+  forget?: (ids: ReadonlySet<string>) => void
+  /** File a copy put back beside a shard (HELD_COPY_SUFFIX) in that shard's folder. Called before the copy joins the list. */
+  fileCopy?: (copy: string, source: string) => void
 }
 
 const FULL = 'Workshop storage is full. Your latest changes are only in this tab until there is room.'
 const UNAVAILABLE = 'Your shards\' storage could not be opened, so saving is off for now and this is the copy kept in the older storage. Reload to try again.'
 const MOVED_ELSEWHERE = 'Your shards moved to new storage in another tab. Reload this tab to keep saving.'
 const LOST = 'This browser cleared the storage your shards were in. The copy kept before they moved is back; a tab still open with newer work puts it back when it next saves.'
-const LOADING = 'Your shards are still loading. Nothing is saved until they have.'
+/** The line while the library reads: LOADING SHARDS, then how far it has got once the count is known. */
+export const LOADING = 'LOADING SHARDS'
 const LOADING_REASON = 'Your shards are still loading'
+/** "LOADING SHARDS · 640 / 1,180". */
+export function loadingLine(done: number, total: number | null): string {
+  if (total === null) return LOADING
+  const n = (x: number): string => x.toLocaleString('en-US')
+  return `${LOADING} · ${n(Math.min(done, total))} / ${n(total)}`
+}
 const TORN = 'Your saved shard list could not be read, so saving is off to keep it exactly as it is.'
-const NOT_LOADED = 'Your shards did not load: their storage is not answering. They are not gone. Nothing is saved until they load. Close every other ONOSENDAI tab and window, then reload. RECOVER SHARDS in MENU looks for every copy.'
-const READABLE_NOW = 'Your shards can be read now. Reload to see them and keep saving.'
+const NOT_LOADED = 'Your shards did not load yet: their storage stopped answering. They are not gone. Nothing is saved until they load. If they do not appear, close every other ONOSENDAI tab and window, then reload.'
 const HELD_FAILED = 'A new version of ONOSENDAI changed how shards are saved, and your latest changes are too big to hold across a reload. Keep this tab open and copy the shard out before you reload.'
 const HELD_REASON = 'A new version changed how shards are saved'
 /** A copy put back beside the stored shard is named after it, with this. */
 export const HELD_COPY_SUFFIX = ' (unsaved edit)'
+/** A load that was given up on landed after all, and some changes made meanwhile were to shards it holds. */
+const LATE_COPIES = `Edits made before they did are kept as copies marked${HELD_COPY_SUFFIX}.`
+const LATE_KEPT = 'Shards deleted before they did are still here.'
 
 /**
  * The load's own clock (arkinox, 2026-11-22: "no shards show anymore" after
  * a stuck import). The app draws at HYDRATE_WAIT_MS whatever this read is
- * doing; past `slowMs` the workshop says the shards are still loading, and
- * past `giveUpMs` a read that has not finished is given up for this session:
- * the workshop says so, saves nothing, and never shows an unfinished read as
- * an empty library. In one object so a test can shorten it.
+ * doing; past `slowMs` the workshop shows how far the read has got
+ * (loadingLine). A read that goes `stallMs` without a step forward (the
+ * database opening, a record arriving) is given up for this session: the
+ * workshop says so, saves nothing, and never shows an unfinished read as an
+ * empty library. A read still moving is never given up, however long it takes
+ * (arkinox, 2026-11-30: a phone gave up a library of about 1,200 kit shards
+ * at the old fixed 25 s, though it was still reading). If one given up lands
+ * after all, it is taken in place (adoptLate): no reload. In one object so a
+ * test can shorten it.
  */
-export const loadTiming = { slowMs: 4_000, giveUpMs: 25_000 }
+export const loadTiming = { slowMs: 4_000, stallMs: 25_000 }
 
 let host: StorageHost | null = null
 let mode: ShardStorage = 'pending'
@@ -144,6 +167,24 @@ let gen = ''
 const heard = { put: new Set<string>(), del: new Set<string>() }
 /** Why nothing is saved while unavailable. */
 let offline = { message: UNAVAILABLE, reason: 'Workshop storage could not be opened' }
+/** The load was given up (loadTiming) and its read may still land: what other tabs commit meanwhile is kept for it. */
+let gaveUp = false
+/**
+ * Each shard added while the library was not in, as it was when added: a
+ * shard added under an id the library holds (OPEN IN WORKSHOP, a tutorial
+ * piece, a TAKE) and left as it came is a copy of one you keep, and dropped;
+ * one worked on since is kept beside it as a copy. Never dropped when it
+ * differs.
+ */
+const firstAdded = new Map<string, ShardModel>()
+/** A shard as stored, whatever its time. */
+const sameShard = (a: ShardModel, b: ShardModel): boolean => storedJson({ ...a, updatedAt: 0 }) === storedJson({ ...b, updatedAt: 0 })
+/** Said when work on a shard the library holds, done before it loaded, is kept beside it. */
+const EARLY_COPIES = `Edits made while your shards were loading are kept as copies marked${HELD_COPY_SUFFIX}.`
+/** What the list held when the load was given up (the backup copy), to tell a real edit made on it from a shard only touched. */
+let shownAtGiveUp = new Map<string, ShardModel>()
+/** The read's progress, for the line and the stall clock. */
+const progress = { done: 0, total: null as number | null, at: 0 }
 let decided: () => void = () => {}
 const ready = new Promise<void>((resolve) => { decided = resolve })
 
@@ -246,9 +287,14 @@ function diff(list: readonly ShardModel[]): void {
   // when a write's look learns that saving is refused, they are what is held
   // (holdBack). writeLocal lets them go once written.
   const next = new Map<string, ShardModel>()
+  const adding = mode === 'pending' || lateRead()
   for (const s of list) {
     next.set(s.id, s)
-    if (handed.get(s.id) !== s) pending.set(s.id, s)
+    if (handed.get(s.id) !== s) {
+      pending.set(s.id, s)
+      // Added while the library is not in (or the read was given up): kept as first added, to tell later work on it (withPending, adoptLate).
+      if (adding && !handed.has(s.id) && !firstAdded.has(s.id)) firstAdded.set(s.id, s)
+    }
   }
   for (const id of handed.keys()) if (!next.has(id)) pending.set(id, null)
   handed = next
@@ -275,6 +321,29 @@ function readHeld(): Map<string, Record<string, unknown>> {
 
 function clearHeld(): void {
   try { session()?.removeItem(HELD_KEY) } catch { /* nothing to clear */ }
+}
+
+/** Take these ids out of what HELD_KEY holds: their held change has been dealt with (put back as a copy, or dropped). */
+function dropHeld(ids: Iterable<string>): void {
+  const stash = readHeld()
+  let changed = false
+  for (const id of ids) if (stash.delete(id)) changed = true
+  if (!changed) return
+  try {
+    const store = session()
+    if (!store) return
+    if (stash.size) store.setItem(HELD_KEY, JSON.stringify({ v: 1, shards: [...stash.values()] }))
+    else store.removeItem(HELD_KEY)
+  } catch (e) {
+    console.warn(`[workshop] could not update the changes held across a reload: ${describe(e)}`)
+  }
+}
+
+/** A change to a shard the library holds, put back beside it as a copy under a new id, filed in the shard's folder. */
+function copyBeside(m: ShardModel): ShardModel {
+  const copy = { ...m, id: uuid(), name: `${m.name.slice(0, 64 - HELD_COPY_SUFFIX.length)}${HELD_COPY_SUFFIX}` }
+  try { host?.fileCopy?.(copy.id, m.id) } catch (e) { console.warn(`[workshop] could not file the copy in its folder: ${describe(e)}`) }
+  return copy
 }
 
 /**
@@ -353,43 +422,41 @@ async function putBack(): Promise<void> {
     if (!host || (mode !== 'indexeddb' && mode !== 'local')) return
     const stash = readHeld()
     const list = host.shards()
-    if (savingBlocked()) {
-      // Still refused (the reload came back to an older build): the held
-      // changes go back on screen under their own ids, so the next edit is
-      // made on them, and are held again; nothing is written.
-      const next = list.slice()
-      for (const raw of stash.values()) {
-        const m = normalizeOne(raw)
-        if (!m) continue
-        const at = next.findIndex((s) => s.id === m.id)
-        if (at >= 0) next[at] = m
-        else next.push(m)
-      }
-      host.replace(next)
-      persist(next)
-      return
-    }
     const byId = new Map(list.map((s) => [s.id, s]))
     const contents = list.map((s) => [s, contentOf(s)] as const)
     const back: ShardModel[] = []
+    // Held changes to shards the list holds: dealt with here, as a copy or as nothing to keep.
+    const settled: string[] = []
     for (const raw of stash.values()) {
       const m = normalizeOne(raw)
       if (!m) continue
       const have = byId.get(m.id)
+      if (have) settled.push(m.id)
       if (have && (storedJson(have) === storedJson(m) || storedJson(have) === storedJson(raw))) continue
       const mContent = contentOf(m)
       if (have && contents.some(([s, c]) => putBackBefore(s, c, m, mContent))) continue
-      const restored = have ? { ...m, id: uuid(), name: `${m.name.slice(0, 64 - HELD_COPY_SUFFIX.length)}${HELD_COPY_SUFFIX}` } : m
+      // Never over the stored shard, refused or not: a change to a shard the library holds comes back beside it.
+      const restored = have ? copyBeside(m) : m
       back.push(restored)
       contents.push([restored, mContent])
     }
+    const next = back.length ? [...list, ...back] : list
     if (back.length) {
-      const next = [...list, ...back]
       host.replace(next)
-      persist(next)
       const names = back.slice(0, 3).map((s) => s.name).join(', ')
       host.notice(`Your unsaved changes from before the reload are back: ${names}${back.length > 3 ? ` and ${back.length - 3} more` : ''}.`)
     }
+    if (savingBlocked()) {
+      // Still refused (the reload came back to an older build): nothing is
+      // written. What came back is held again under its own id (a copy, or a
+      // shard the library does not have), so the next edit is made on it and
+      // the next reload brings it back once; the held change it replaced goes.
+      dropHeld(settled)
+      if (back.length) persist(next)
+      else holdBack()
+      return
+    }
+    if (back.length) persist(next)
     if (await saveNow()) clearHeld()
   } catch (e) {
     console.warn(`[workshop] could not put back the changes held across the reload: ${describe(e)}`)
@@ -669,7 +736,7 @@ function listen(): void {
       // the shards' store: the tab that wrote could not commit again until
       // this one woke (arkinox, 2026-11-22, an import that stopped after four
       // shards on his tablet). It reads them once it is shown.
-      if (mode === 'pending' || hiddenNow()) {
+      if (mode === 'pending' || lateRead() || hiddenNow()) {
         // The latest word on an id wins: a delete and then a put of one id (the same kit imported again) is a put.
         for (const id of ids(data?.del)) { heard.del.add(id); heard.put.delete(id) }
         for (const id of ids(data?.put)) { heard.put.add(id); heard.del.delete(id) }
@@ -679,9 +746,19 @@ function listen(): void {
     }
   } catch { channel = null }
   try {
-    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (!hiddenNow() && mode !== 'pending') replayHeard() })
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (hiddenNow()) return
+        // Back from the background: time spent hidden or frozen is not a stall.
+        if (mode === 'pending') progress.at = Date.now()
+        else if (!lateRead()) replayHeard()
+      })
+    }
   } catch { /* no document */ }
 }
+
+/** Given up on, and the read may still land and be taken in place (adoptLate). */
+function lateRead(): boolean { return gaveUp && mode === 'unavailable' }
 
 function hiddenNow(): boolean {
   try { return typeof document !== 'undefined' && document.visibilityState === 'hidden' } catch { return false }
@@ -751,27 +828,49 @@ function parseRecord(r: ShardRecord): ShardModel | null {
  * of a shard you already keep: OPEN IN WORKSHOP on your own published object
  * (hud/stash.ts), the tutorial's pieces (tutorial/director.ts), a TAKE's
  * pieces. The library's copy may be newer than that one (edited here since it
- * was published), and it stays: the copy is dropped, never written over it.
+ * was published), and it stays: never written over. Left as it came
+ * (firstAdded), the added one is dropped; worked on since (a rename, an edit),
+ * it is kept beside the stored one as a copy marked HELD_COPY_SUFFIX.
  * The read now starts after the first frame (boot.tsx), so such a tap can
  * come before it lands.
  */
 function withPending(stored: ShardModel[]): ShardModel[] {
   let list = stored.slice()
-  const kept = new Set(stored.map((s) => s.id))
+  const kept = new Map(stored.map((s) => [s.id, s]))
   let dropped = 0
+  let copies = 0
   for (const [id, m] of [...pending]) {
-    if (kept.has(id)) { pending.delete(id); dropped++; continue }
+    const have = kept.get(id)
+    if (have) {
+      pending.delete(id)
+      if (m === null) { dropped++; continue }
+      // Left as it came, or the same as the stored one: nothing of yours to keep.
+      const first = firstAdded.get(id)
+      if ((first && sameShard(first, m)) || sameShard(have, m)) { dropped++; continue }
+      // Worked on since it was added: kept beside the stored one, never over it.
+      const copy = copyBeside(m)
+      list.push(copy)
+      pending.set(copy.id, copy)
+      copies++
+      continue
+    }
     if (m === null) { list = list.filter((s) => s.id !== id); continue }
     const at = list.findIndex((s) => s.id === id)
     if (at >= 0) list[at] = m
     else list.push(m)
   }
   if (dropped) console.warn(`[workshop] ${dropped} shard(s) added while the library was reading are already in it; the stored copies stay`)
+  if (copies) {
+    console.warn(`[workshop] ${copies} shard(s) added while the library was reading under ids it holds, and edited since, are kept as copies`)
+    host?.notice(EARLY_COPIES)
+  }
   return list
 }
 
 function become(next: ShardStorage, list: ShardModel[]): void {
   mode = next
+  // The library is in (or localStorage is): what was added before it has been dealt with. Kept while given up, for adoptLate.
+  if (next !== 'unavailable') firstAdded.clear()
   // "Still loading" was said; it is decided now (a line that follows says why, if anything is wrong).
   if (failure === LOADING_REASON) report(null, null)
   handed = new Map(list.map((s) => [s.id, s]))
@@ -834,9 +933,10 @@ function flagMoved(): void {
 async function move(d: IDBDatabase, raw: string | null): Promise<boolean> {
   const entries = raw === null ? [] : localEntries(raw)
   // A list that does not parse is carried as nothing, and left in
-  // localStorage exactly as it is: no build writes over it again.
-  const { expected } = await mergeLocal(d, entries ?? [], false)
-  const res = await verifyAndMark(d, expected, metaFor(raw, expected.size))
+  // localStorage exactly as it is: no build writes over it again. Each page
+  // read and each shard written is a step for the load's stall clock.
+  const { expected } = await mergeLocal(d, entries ?? [], false, step)
+  const res = await verifyAndMark(d, expected, metaFor(raw, expected.size), step)
   if (res.result === 'mismatch') {
     console.warn(`[workshop] the move did not verify (${res.bad.length} of ${expected.size} differ: ${res.bad.slice(0, 5).join(', ')}); staying on localStorage`)
     return false
@@ -853,7 +953,7 @@ async function move(d: IDBDatabase, raw: string | null): Promise<boolean> {
 async function rescue(d: IDBDatabase, raw: string, meta: MigratedMeta): Promise<void> {
   if (raw.length === meta.lsLength && fingerprint(raw) === meta.lsHash) return
   const entries = localEntries(raw)
-  const { written } = entries ? await mergeLocal(d, entries, true) : { written: [] as string[] }
+  const { written } = entries ? await mergeLocal(d, entries, true, step) : { written: [] as string[] }
   if (written.length) console.warn(`[workshop] carried in ${written.length} shard(s) written to localStorage after the move`)
   await noteReconciled(d, { ...meta, lsLength: raw.length, lsHash: fingerprint(raw) })
   announce(written, [])
@@ -907,26 +1007,63 @@ export function expectWorkshopRead(): void { readExpected = true }
 
 async function decide(): Promise<ShardStorage> {
   listen()
-  // Still pending at slowMs: said. Still pending at giveUpMs: given up for
-  // this session (unavailable), with the backup shown as before and nothing
-  // saved; a read that lands after that changes nothing but the line.
-  const slow = setTimeout(() => { if (mode === 'pending') report(LOADING, LOADING_REASON) }, loadTiming.slowMs)
-  let giveUp: ReturnType<typeof setTimeout> | undefined
+  progress.done = 0
+  progress.total = null
+  progress.at = Date.now()
+  // Still pending at slowMs: how far it has got is said, and kept up to date
+  // (step). Still pending with no step for stallMs: given up for this session
+  // (unavailable), with the backup shown as before and nothing saved; a read
+  // that lands after that is taken in place (adoptLate).
+  let slow = false
+  const slowTimer = setTimeout(() => { if (mode === 'pending') { slow = true; sayProgress(true) } }, loadTiming.slowMs)
+  let stallTimer: ReturnType<typeof setTimeout> | undefined
   // The answer at give-up, while the read itself may never finish.
-  const gaveUp = new Promise<ShardStorage>((resolve) => {
-    giveUp = setTimeout(() => {
+  const gaveUpAnswer = new Promise<ShardStorage>((resolve) => {
+    let due = 0
+    const arm = (ms: number): void => { due = Date.now() + ms; stallTimer = setTimeout(check, ms) }
+    const check = (): void => {
       if (mode !== 'pending') return
-      console.warn('[workshop] the load did not finish in time: saving is off this session')
+      // Hidden, or the timer itself ran late (the tab was frozen, as a phone
+      // does in the background): that time is not the read's, so the clock
+      // starts again rather than giving up a read that was moving.
+      if (hiddenNow() || Date.now() - due > 2_000) progress.at = Date.now()
+      const idle = Date.now() - progress.at
+      if (idle < loadTiming.stallMs) { arm(loadTiming.stallMs - idle); return }
+      console.warn(`[workshop] the load made no progress for ${Math.round(idle / 1000)} s (${progress.done} of ${progress.total ?? '?'} read): saving is off until it lands`)
       offline = { message: NOT_LOADED, reason: 'Your shards have not loaded' }
-      resolve(withoutDatabase(new Error('the read did not finish in time'), true))
-    }, loadTiming.giveUpMs)
+      gaveUp = true
+      const answer = withoutDatabase(new Error('the read stopped answering'), true)
+      // The backup's shards only: what was added before the give-up is in hand (pending), not shown from the backup.
+      shownAtGiveUp = new Map([...handed].filter(([id]) => !pending.has(id)))
+      resolve(answer)
+    }
+    arm(loadTiming.stallMs)
   })
+  sayingProgress = () => { if (slow) sayProgress(false) }
   try {
-    return await Promise.race([decideNow(), gaveUp])
+    return await Promise.race([decideNow(), gaveUpAnswer])
   } finally {
-    clearTimeout(slow)
-    clearTimeout(giveUp)
+    clearTimeout(slowTimer)
+    clearTimeout(stallTimer)
+    sayingProgress = () => {}
   }
+}
+
+/** The read moved: the stall clock starts again, and the line follows (at most a few times a second). */
+function step(done?: number, total?: number): void {
+  progress.at = Date.now()
+  if (total !== undefined) progress.total = total
+  if (done !== undefined) progress.done = done
+  sayingProgress()
+}
+let sayingProgress: () => void = () => {}
+let saidAt = 0
+function sayProgress(now: boolean): void {
+  if (mode !== 'pending') return
+  const t = Date.now()
+  if (!now && t - saidAt < 200 && progress.done !== progress.total) return
+  saidAt = t
+  report(loadingLine(progress.done, progress.total), LOADING_REASON)
 }
 
 async function decideNow(): Promise<ShardStorage> {
@@ -936,9 +1073,11 @@ async function decideNow(): Promise<ShardStorage> {
     // backup and is not written. A database that exists at all counts.
     return withoutDatabase(e, movedFlag() || (await databaseExists()) === true)
   }
+  step()
   let moved = false
   try {
     let meta = await readMigrated(d)
+    step()
     moved = !!meta
     const raw = readLocalRaw()
     if (!meta) {
@@ -960,25 +1099,38 @@ async function decideNow(): Promise<ShardStorage> {
     // The database this tab's list comes from: a later reopen is checked against it.
     gen = typeof meta.gen === 'string' ? meta.gen : ''
     if (!movedFlag()) flagMoved()
-    // Each page parsed as it lands (lib/workshopDb.ts readAll), so a big library is many short tasks, not one long one.
-    const parsedAs = new Map<ShardRecord, ShardModel | null>()
-    const { records, malformed } = await readAll(d, (page) => { for (const r of page) parsedAs.set(r, parseRecord(r)) })
+    step()
+    // Each page parsed as it lands (lib/workshopDb.ts readAll) and its JSON
+    // let go: a big library is many short tasks, is never held as text and as
+    // shards at once, and each page moves the line and the stall clock.
+    const parsed: Array<{ id: string; seq: number; m: ShardModel | null }> = []
+    const seen = new Set<string>()
+    let read = 0
+    const { records, malformed } = await readAll(d, (page) => {
+      for (const r of page) { parsed.push({ id: r.id, seq: r.seq, m: parseRecord(r) }); seen.add(r.id) }
+      read += page.length
+      step(read)
+    }, { keep: false, onTotal: (n) => step(0, n) })
+    // Whatever came back whole rather than page by page (a read that hands pages to no one) is parsed now.
+    for (const r of records) if (!seen.has(r.id)) parsed.push({ id: r.id, seq: r.seq, m: parseRecord(r) })
+    parsed.sort((a, b) => a.seq - b.seq || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     const stored: ShardModel[] = []
     skipped = malformed
     seqs.clear()
     nextSeq = 0
-    for (const r of records) {
+    for (const r of parsed) {
       nextSeq = Math.max(nextSeq, r.seq + 1)
-      const m = parsedAs.has(r) ? parsedAs.get(r)! : parseRecord(r)
       // One record that does not read is one shard skipped, and left in the database as it is.
-      if (!m) { skipped++; continue }
+      if (!r.m) { skipped++; continue }
       seqs.set(r.id, r.seq)
-      stored.push(m)
+      stored.push(r.m)
     }
     if (skipped) console.warn(`[workshop] ${skipped} stored shard(s) could not be read and were left as they are`)
-    // Given up on while reading (loadTiming): this session shows what it
-    // showed and saves nothing; a reload reads it.
-    if (mode !== 'pending') { if (mode === 'unavailable') { offline = { message: READABLE_NOW, reason: 'Reload to keep saving' }; report(offline.message, offline.reason) } return mode }
+    if (mode !== 'pending') {
+      // Given up on while reading (loadTiming), and it landed after all: taken in place.
+      if (lateRead()) return adoptLate(stored)
+      return mode
+    }
     become('indexeddb', withPending(stored))
     replayHeard()
     if (pending.size) void flush()
@@ -986,6 +1138,86 @@ async function decideNow(): Promise<ShardStorage> {
   } catch (e) {
     return withoutDatabase(e, moved || movedFlag())
   }
+}
+
+/**
+ * A read given up on (loadTiming) lands after all: the library it read
+ * becomes this tab's list, in place, and saving comes back on. No reload.
+ *
+ * Nothing was saved while it was out (unavailable saves nothing), so nothing
+ * newer was written from this tab; what other tabs committed meanwhile was
+ * kept (lateRead) and is read in after. What this tab changed meanwhile, on
+ * the copy it showed, is kept and never written over the library, and what a
+ * refused save held of it (HELD_KEY) goes, so restoreHeld cannot put it back:
+ *
+ *   a shard the library does not hold (made meanwhile)  added, and saved
+ *   a shard it holds, added here (not on the old copy)   dropped when left as it came (a
+ *                                                         copy of a shard you keep, as
+ *                                                         withPending does); worked on
+ *                                                         since: a copy, as below
+ *   a shard it holds, the same but for its time, or      dropped (nothing to keep)
+ *     only touched on the old copy
+ *   a shard it holds, changed here                       added beside it as a copy,
+ *                                                         named with HELD_COPY_SUFFIX,
+ *                                                         in the shard's folder
+ *   a shard it holds, deleted here                       stays: a delete made on an
+ *                                                         old copy deletes nothing
+ */
+function adoptLate(stored: ShardModel[]): ShardStorage {
+  gaveUp = false
+  const shown = shownAtGiveUp
+  shownAtGiveUp = new Map()
+  const byId = new Map(stored.map((s) => [s.id, s]))
+  const same = sameShard
+  const extra: ShardModel[] = []
+  let copies = 0
+  let kept = 0
+  let dropped = 0
+  // Every change to a shard the library holds is dealt with here; what a
+  // refused save held of it (holdBack, under the shard's own id) goes, or a
+  // later restoreHeld would put the old copy's edit back over the library's.
+  const handled = [...pending.keys()].filter((id) => byId.has(id))
+  for (const [id, m] of pending) {
+    const have = byId.get(id)
+    if (m === null) { if (have) kept++; continue }
+    if (!have) { extra.push(m); continue }
+    const was = shown.get(id)
+    if (!was) {
+      // Added while the library was not in, under an id it holds (OPEN IN
+      // WORKSHOP, the tutorial's pieces, a TAKE). Left as it came: a copy of
+      // a shard you keep, and the library's stays, as withPending does.
+      // Worked on since: kept beside it, below.
+      const first = firstAdded.get(id)
+      if ((first && same(first, m)) || same(have, m)) { dropped++; continue }
+    } else if (same(have, m) || same(was, m)) {
+      // Nothing to keep: the library's own, or the old copy only touched, not edited. A rename is an edit, and is kept.
+      continue
+    }
+    extra.push(copyBeside(m))
+    copies++
+  }
+  pending.clear()
+  firstAdded.clear()
+  dropHeld(handled)
+  offline = { message: UNAVAILABLE, reason: 'Workshop storage could not be opened' }
+  report(null, null)
+  // One replace, the library and what is kept beside it, so the shard on the
+  // bench stays on it; what is kept is a change from the library, and saved.
+  const next = [...stored, ...extra]
+  mode = 'indexeddb'
+  handed = new Map(stored.map((s) => [s.id, s]))
+  host?.replace(next)
+  host?.forget?.(new Set(byId.keys()))
+  decided()
+  console.warn(`[workshop] the load landed after it was given up: ${stored.length} shard(s) taken in place${extra.length ? `, ${extra.length} change(s) made meanwhile kept (${copies} as copies)` : ''}${kept ? `, ${kept} delete(s) made on the old copy left undone` : ''}${dropped ? `, ${dropped} shard(s) added under ids the library holds left to the library's copies` : ''}`)
+  if (extra.length) persist(next)
+  const said = [copies ? LATE_COPIES : '', kept ? LATE_KEPT : ''].filter(Boolean)
+  if (said.length) host?.notice(`Your shards loaded. ${said.join(' ')}`)
+  replayHeard()
+  if (pending.size) void flush()
+  // What a save gate held before a reload comes back now that the library is in (hydrateWorkshop's own try found it unloaded).
+  void restoreHeld()
+  return mode
 }
 
 /** What RECOVER SHARDS found: copies looked at, shards put back or brought up to date, and whether a reload is needed to see them. */
@@ -1056,7 +1288,18 @@ export async function recoverShards(): Promise<Recovery> {
       const { written } = await within(mergeLocal(d, wanted, true), RECOVER_WAIT_MS, 'did not answer')
       for (const id of written) { restored.add(id); held.add(id) }
     }
-    if (!live || !host) return { ok: true, copies, restored: restored.size, reload: true }
+    if (!live || !host) {
+      // The given-up read landed while this ran, and was taken in place
+      // (adoptLate) from a snapshot that may be older than these: read them in now.
+      if (mode === 'indexeddb' && host) {
+        if (restored.size) await refresh([...restored], [])
+        announce([...restored], [])
+        return { ok: true, copies, restored: restored.size, reload: false }
+      }
+      // Still out: when it lands, these are read in after it, as another tab's commit would be.
+      if (lateRead()) for (const id of restored) { heard.put.add(id); heard.del.delete(id) }
+      return { ok: true, copies, restored: restored.size, reload: true }
+    }
     // This tab's list takes what the database has and it lacks, or holds older.
     const have = new Set(host.shards().map((s) => s.id))
     const update = new Set([...[...held].filter((id) => !have.has(id)), ...restored])

@@ -2771,6 +2771,12 @@ attach({
   report: (message) => { if (useWorkshop.getState().storageError !== message) useWorkshop.setState({ storageError: message }) },
   protect: () => (useWorkshop.getState().open ? useWorkshop.getState().currentId : null),
   notice: (message) => useWorkshop.setState({ notice: message }),
+  // Every level of the way in too: BACK restores a level's own UNDO, which may hold the old copy.
+  forget: (ids) => useWorkshop.setState((s) => ({
+    ...(s.currentId !== null && ids.has(s.currentId) ? { past: [], future: [], selection: [], facePick: [], selectedFaces: [], partSel: [] } : {}),
+    ...(s.backStack.some((f) => ids.has(f.id)) ? { backStack: s.backStack.map((f) => (ids.has(f.id) ? { ...f, past: [], future: [] } : f)) } : {}),
+  })),
+  fileCopy: (copy, source) => fileCopy(copy, source),
 })
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {

@@ -701,10 +701,65 @@ describe('the read after the first frame (boot.tsx, 2026-11-22)', () => {
       expect(malformed).toBe(1)
       expect(pages.length).toBe(Math.ceil(98 / READ_PAGE))
       expect(pages.reduce((a, b) => a + b, 0)).toBe(97)
+      // The count comes first, malformed rows and all; and a read that keeps nothing hands every record to its pages only.
+      let total = -1
+      let handed = 0
+      const lean = await readAll(d, (page) => { handed += page.length }, { onTotal: (n) => { total = n }, keep: false })
+      expect(total).toBe(98)
+      expect(handed).toBe(97)
+      expect(lean.records).toEqual([])
+      expect(lean.malformed).toBe(1)
     } finally { d.close() }
     const again = await boot()
     expect(again.ws.useWorkshop.getState().shards.map((s) => s.id)).toEqual(list.map((s) => s.id))
   })
+
+  it('the move and the after-move rescue step a page at a time, so a big first move never looks stalled', async () => {
+    const { openWorkshopDb, mergeLocal, verifyAndMark, localEntries, READ_PAGE } = await import('../../lib/workshopDb')
+    const list = Array.from({ length: 130 }, (_, i) => bigShard(`piece ${i}`, 1, i))
+    const d = await openWorkshopDb()
+    try {
+      let steps = 0
+      const { expected } = await mergeLocal(d, localEntries(JSON.stringify(list))!, false, () => { steps++ })
+      // One page of an empty store, the mark, and each of the 130 writes.
+      expect(steps).toBeGreaterThanOrEqual(1 + 1 + 130)
+      steps = 0
+      expect((await verifyAndMark(d, expected, { gen: 'g', at: Date.now(), count: 130, lsLength: 0, lsHash: 0 }, () => { steps++ })).result).toBe('marked')
+      // Read back a page at a time: 130 records over pages of READ_PAGE.
+      expect(steps).toBe(Math.ceil(131 / READ_PAGE))
+      steps = 0
+      await mergeLocal(d, localEntries(JSON.stringify([{ ...list[0], updatedAt: 1_900_000_000_000 }]))!, true, () => { steps++ })
+      expect(steps).toBeGreaterThanOrEqual(Math.ceil(131 / READ_PAGE) + 1)
+    } finally { d.close() }
+  })
+
+  it('loads a library of 1,200 shards of kit sizes whole, in order, counting up as it reads', async () => {
+    // The owner's phone, 2026-11-30: about 1,050 kit shards on top of his own. Synthetic shards of the same sizes.
+    const sizes = [2, 4, 8, 16, 40, 85]
+    const list = Array.from({ length: 1200 }, (_, i) => bigShard(`kit piece ${i}`, sizes[i % sizes.length] / 4, i))
+    const { openWorkshopDb, commit, verifyAndMark } = await import('../../lib/workshopDb')
+    const d = await openWorkshopDb()
+    // Stored out of id order, so the list's order is the seq, not the key.
+    const recs = list.map((m, i) => ({ id: m.id, seq: i, updatedAt: m.updatedAt ?? 0, json: JSON.stringify(m) }))
+    await commit(d, recs.slice().reverse(), [])
+    expect((await verifyAndMark(d, new Map(), { gen: 'g1', at: Date.now(), count: list.length, lsLength: 0, lsHash: 0 })).result).toBe('marked')
+    d.close()
+    mem.set(MOVED_KEY, 'yes')
+    const t = await openTab()
+    t.st.loadTiming.slowMs = 0
+    const seen: Array<string | null> = []
+    t.ws.useWorkshop.subscribe((st) => seen.push(st.storageError))
+    expect(await t.ws.hydrateWorkshop()).toBe('indexeddb')
+    lastTab = t
+    expect(t.ws.useWorkshop.getState().shards.map((m) => m.id)).toEqual(list.map((m) => m.id))
+    expect(t.ws.useWorkshop.getState().storageError).toBeNull()
+    expect(t.st.skippedRecords()).toBe(0)
+    expect(seen).toContain('LOADING SHARDS · 1,200 / 1,200')
+    // Nothing was written: every record is as it was.
+    const rows = await records()
+    expect(rows).toHaveLength(1200)
+    rows.forEach((r, i) => expect(r.json).toBe(recs[i].json))
+  }, 120_000)
 
   it('OPEN WORKSHOP while the library is still reading opens on it once read, and makes no new model', async () => {
     const list = [bigShard('older', 2, 1), { ...bigShard('newest', 2, 2), updatedAt: 1_800_000_000_000 }]

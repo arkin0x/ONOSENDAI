@@ -165,7 +165,7 @@ let st = await state()
 if (st.live !== false || st.me !== key.pk.slice(0, 8)) { log('ABORT', JSON.stringify(st)); await shutdown(2) }
 let peak = 0
 const cu0 = Date.now()
-for (let i = 0; i < 900; i++) {
+for (let i = 0; i < (Number(process.env.CATCHUP_S) || 900); i++) {
   st = await state().catch((e) => ({ err: String(e).slice(0, 80) }))
   const h = await heap(false).catch(() => -1); peak = Math.max(peak, h)
   if (i % 10 === 0 || !st || st.err) log('catchup', JSON.stringify(st), 'heap', h)

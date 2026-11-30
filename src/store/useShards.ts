@@ -1830,6 +1830,13 @@ interface ShardsState {
   setDeployFade: (fade: number | undefined) => void
   /** The silent sphere's radius in gibsons for the audio being placed (DECK-0007 `fade-end`); undefined: the inner sphere plus one step. */
   setDeployFadeEnd: (fadeEnd: number | undefined) => void
+  /**
+   * Hidden audio's play settings, set on the deploy bar's START, REPEAT and
+   * WALK ONLY cards (owner ruling 2026-11-30: out of the compose modal, so
+   * they can be tried with the spheres on screen): AUTOPLAY, LOOP, the
+   * one-shot's EVERY ENTRY and WALK ONLY, edited in place as FADE is.
+   */
+  setDeployAudioPlay: (patch: Partial<Pick<AudioItem, 'autoplay' | 'loop' | 'retrigger' | 'walkOnly'>>) => void
   /** Hide a chest as the composer drafted it; its contents are signed (the aimed ones already are) and sealed when it is hidden. */
   startDeployChest: (draft: ChestDraft & { lock: ChestLock }) => void
   /** The hide bar's model row: what the chest being hidden wears. SCALE and WALK start from that model's own. */
@@ -1838,6 +1845,14 @@ interface ShardsState {
   deployLeaveOut: string[]
   /** Leave this placement out of one more room; null asks every room again. */
   setDeployLeaveOut: (room: string | null) => void
+  /**
+   * The deploy bar's ROOM card on OUTSIDE (owner ruling 2026-11-30): this one
+   * placement left out of the room `room` (its roomOf key), and, when that
+   * leaves it at the room's own height, one height above it, so it never
+   * lands in the public bag beside the door inside the room's region
+   * (DECK-0004 §3.7.4). setDeployLeaveOut alone keeps the height as it was.
+   */
+  chooseRoomOutside: (room: string, roomHeight: number) => void
   /**
    * The placement joining a room of yours on its own (autoRoomFor): that room,
    * and the height chosen before the room's took its place, which comes back
@@ -4367,6 +4382,13 @@ export const useShards = create<ShardsState>((set, get) => {
     deployError: null,
     deployLeaveOut: [],
     setDeployLeaveOut: (room) => set({ deployLeaveOut: room === null ? [] : get().deployLeaveOut.includes(room) ? get().deployLeaveOut : [...get().deployLeaveOut, room] }),
+    chooseRoomOutside: (room, roomHeight) => {
+      // Left out, the room lets go of the height at once (syncRoomSnap, on this store's own change).
+      get().setDeployLeaveOut(room)
+      if (get().deployHeight !== roomHeight) return
+      set({ deployHeightAuto: false })
+      get().setDeployHeight(roomHeight + 1)
+    },
     deployRoomSnap: null,
     deploySealMove: false,
     setDeploySealMove: (on) => set({ deploySealMove: on }),
@@ -4471,6 +4493,11 @@ export const useShards = create<ShardsState>((set, get) => {
       const { fade: _drop, ...rest } = p.audio
       void _drop
       edit({ pending: { ...p, audio: fade === undefined ? rest : { ...rest, fade } } })
+    },
+    setDeployAudioPlay: (patch) => {
+      const p = get().pending
+      if (p?.type !== 'audio' || get().deployStatus === 'working') return
+      edit({ pending: { ...p, audio: { ...p.audio, ...patch } } })
     },
     setDeployFadeEnd: (fadeEnd) => {
       const p = get().pending
@@ -6642,13 +6669,15 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
   ;(window as unknown as { __shards?: unknown }).__shards = useShards
 }
 
-// The X on the door-name chip leaves one placement out (R2): whatever is
+// OUTSIDE on the ROOM card leaves one placement out (R2): whatever is
 // lined up next asks again. A chest being placed and then filled is one placement,
 // and so is anything edited in place (`edit`: a fade, a look, a chest's spot):
 // a new FADE inside a room used to put the room back ON, and the room's height
 // over the one chosen (owner, 2026-11-29).
 useShards.subscribe((s, prev) => {
   if (s.pending === prev.pending || editingPending || (s.deployLeaveOut.length === 0 && !s.deploySealMove)) return
+  // The copy lined up again after a placement keeps IN ROOM or OUTSIDE as it was (the deploy cards, owner 2026-11-30).
+  if (s.pending !== null && s.pending === s.placedLast?.pending) return
   if (s.pending?.type === 'chest' && prev.pending?.type === 'chest') return
   useShards.setState({ deployLeaveOut: [], deploySealMove: false })
 })

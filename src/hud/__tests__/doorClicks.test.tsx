@@ -107,8 +107,15 @@ async function sealedDoor(): Promise<MyDeployment> {
   return S().mine.find((d) => d.chest?.door !== undefined)!
 }
 
+/** The ROOM card's IN ROOM or OUTSIDE choice. */
+function choice(bar: Awaited<ReturnType<typeof mount>>, words: 'IN ROOM' | 'OUTSIDE') {
+  const [b] = bar.buttons(words)
+  if (!b) throw new Error(`no ${words}`)
+  return b
+}
+
 describe('ADD on a door, by its buttons (4.8)', () => {
-  it('BUILD in its red cube; the next placement starts at its height, the chip names it, HIDE seals it behind it', async () => {
+  it('BUILD in its red cube; the next placement starts at its height, the ROOM card names it IN ROOM, HIDE seals it behind it', async () => {
     const door = await sealedDoor()
     expect(useBuilder.getState().active).toBe(false)
     // Away from it, so ADD is what brings the cursor back.
@@ -128,30 +135,52 @@ describe('ADD on a door, by its buttons (4.8)', () => {
     const bar = await mount(<DeployBar />)
     expect(S().deployHeight).toBe(HEIGHT)
     expect(bar.says('North Door')).toBe(true)
-    await bar.press(/^HIDE( \(LOCAL\))?$/)
+    expect(choice(bar, 'IN ROOM').props['aria-pressed']).toBe(true)
+    await bar.press(/^HIDE$/)
     await vi.waitFor(() => expect(S().mine.some((d) => d.text === 'behind it')).toBe(true))
     expect(S().mine.find((d) => d.text === 'behind it')?.room).toEqual({ doorId: door.eventId })
     await bar.unmount()
   })
 
-  it('the chip goes with the height, and its X leaves one placement out', async () => {
+  it('OUTSIDE leaves one placement out, one height above the room, so never in the bag beside the door (owner ruling 2026-11-30, DECK-0004 §3.7.4)', async () => {
     const door = await sealedDoor()
     S().startDeployMessage('left out')
     S().setDeployHeight(HEIGHT)
     const bar = await mount(<DeployBar />)
     expect(bar.says('North Door')).toBe(true)
-    await bar.press('×')
-    expect(bar.says('North Door')).toBe(false)
-    await bar.press(/^HIDE( \(LOCAL\))?$/)
+    await bar.press('OUTSIDE')
+    // The card stays, now on OUTSIDE: nothing in the bar moved.
+    expect(bar.says('North Door')).toBe(true)
+    expect(choice(bar, 'OUTSIDE').props['aria-pressed']).toBe(true)
+    expect(S().deployHeight).toBe(HEIGHT + 1)
+    await bar.press(/^HIDE$/)
     await vi.waitFor(() => expect(S().mine.some((d) => d.text === 'left out')).toBe(true))
     expect(S().mine.find((d) => d.text === 'left out')?.room).toBeUndefined()
-    expect(S().mine.find((d) => d.text === 'left out')?.lookupId).toBe(door.lookupId)
+    expect(S().mine.find((d) => d.text === 'left out')?.lookupId).not.toBe(door.lookupId)
+    expect(S().mine.find((d) => d.text === 'left out')?.height).toBe(HEIGHT + 1)
     await bar.unmount()
+    S().cancelDeploy()
+    // CANCEL ends it: the next placement asks again, IN ROOM.
+    expect(S().deployLeaveOut).toEqual([])
+  })
+
+  it('IN ROOM takes it back into the room, at the room\'s height', async () => {
+    await sealedDoor()
+    S().startDeployMessage('back in')
+    S().setDeployHeight(HEIGHT)
+    const bar = await mount(<DeployBar />)
+    await bar.press('OUTSIDE')
+    expect(S().deployHeight).toBe(HEIGHT + 1)
+    await bar.press('IN ROOM')
+    expect(choice(bar, 'IN ROOM').props['aria-pressed']).toBe(true)
+    expect(S().deployHeight).toBe(HEIGHT)
+    await bar.unmount()
+    S().cancelDeploy()
   })
 })
 
 describe('the chip while a door moves', () => {
-  it('names the room it stays in, and offers no X: a door moving stays in the bag that holds it (R7)', async () => {
+  it('names the room it stays in, and offers no choice: a door moving stays in the bag that holds it (R7)', async () => {
     await sealedDoor()
     S().startPlaceDoor()
     S().setDeployHeight(HEIGHT)
@@ -164,21 +193,22 @@ describe('the chip while a door moves', () => {
     S().startMoveChest(inner.eventId)
     const moving = await mount(<DeployBar />)
     expect(moving.says('North Door')).toBe(true)
-    expect(moving.says('×')).toBe(false)
+    expect(choice(moving, 'IN ROOM').props.disabled).toBe(true)
+    expect(choice(moving, 'OUTSIDE').props.disabled).toBe(true)
     await moving.unmount()
     S().cancelDeploy()
-    // The same chip on anything else still has its X. In both cubes, the innermost room takes it, whatever height.
+    // The same card on anything else can be flipped. In both cubes, the innermost room takes it, whatever height.
     S().startDeployMessage('not a door')
     S().setDeployHeight(HEIGHT)
     const other = await mount(<DeployBar />)
     expect(other.says('Inner Door')).toBe(true)
-    expect(other.says('×')).toBe(true)
+    expect(choice(other, 'OUTSIDE').props.disabled).toBeFalsy()
     await other.unmount()
   })
 })
 
-describe('SEAL IN ROOM on a MOVE (review of #633)', () => {
-  it('a MOVE in the room is offered the room, not taken; tapped, the room chip and its height; × keeps it out', async () => {
+describe('the ROOM card on a MOVE (review of #633)', () => {
+  it('a MOVE in the room starts OUTSIDE, not taken; IN ROOM takes the room and its height; OUTSIDE keeps it out', async () => {
     const away: Position = { ...CURSOR, x: CURSOR.x + (1n << 20n) }
     useCyberspace.setState({ cursor: away, anchor: away })
     S().startDeployMessage('to move')
@@ -191,15 +221,16 @@ describe('SEAL IN ROOM on a MOVE (review of #633)', () => {
     S().startMoveItem(row.eventId)
     const bar = await mount(<DeployBar />)
     expect(S().deployHeight).toBe(2)
-    expect(bar.says('SEAL IN ROOM · North Door')).toBe(true)
-    await bar.press('SEAL IN ROOM')
-    expect(S().deployHeight).toBe(HEIGHT)
-    expect(bar.says('SEAL IN ROOM')).toBe(false)
     expect(bar.says('North Door')).toBe(true)
-    await bar.press('×')
+    expect(choice(bar, 'OUTSIDE').props['aria-pressed']).toBe(true)
+    await bar.press('IN ROOM')
+    expect(S().deployHeight).toBe(HEIGHT)
+    expect(choice(bar, 'IN ROOM').props['aria-pressed']).toBe(true)
+    expect(bar.says('North Door')).toBe(true)
+    await bar.press('OUTSIDE')
     expect(S().deploySealMove).toBe(false)
     expect(S().deployHeight).toBe(2)
-    expect(bar.says('SEAL IN ROOM · North Door')).toBe(true)
+    expect(choice(bar, 'OUTSIDE').props['aria-pressed']).toBe(true)
     await bar.unmount()
     S().cancelDeploy()
   })

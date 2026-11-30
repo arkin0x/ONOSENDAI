@@ -11,6 +11,8 @@
 
 /* The house chamfer: every cut corner is drawn there (read its rule first). */
 @import './hud/ui/chamfer.css';
+/* The deploy cards' animations, each scoped to its own SVG (hud/deploy/cardArt.tsx). */
+@import './hud/deploy/cardArt.css';
 
 :root {
   --bg: #05070d;
@@ -2135,15 +2137,6 @@ select.avatars__input option:checked {
 .doorowner__view:hover .item__name, .doorowner__view:focus-visible .item__name { color: var(--accent); }
 .doorowner__height { flex: none; font-size: 9px; letter-spacing: 0.06em; color: var(--dim); }
 .doorowner__cut { flex: none; font-size: 9px; letter-spacing: 0.06em; color: var(--warn); }
-/* The door-name chip on the hide bar (4.3): the door what you place is sealed to, with its X. */
-.deploybar__doorchip { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid #ff3b4e; border-radius: 3px; color: #ff8a95; font-size: 11px; }
-/* SEAL IN ROOM on a MOVE or EDIT: offered, not taken; dim until tapped. */
-.deploybar__doorchip--offer { width: 100%; background: none; border-style: dashed; border-color: rgba(255, 59, 78, 0.55); color: #ff8a95; opacity: 0.85; font: inherit; font-size: 11px; cursor: pointer; text-align: left; }
-/* The room's name whole, on a second line when it needs one, rather than cut to "Sealed…" (owner, 2026-11-29). */
-.deploybar__doorchip-name { flex: 1 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
-/* Four models on a phone-narrow bar: they wrap rather than clip. */
-.deploybar__row--model .deploybar__choices { flex-wrap: wrap; }
-.deploybar__doorchip-x { background: none; border: 0; color: inherit; cursor: pointer; font: inherit; padding: 0 4px; }
 .secret__shard-meta { font-size: 10px; letter-spacing: 0.06em; color: var(--dim); }
 /* LOCAL or LIVE for the one who hid it, under the preview (PublishSwitch
    PublishRow; arkinox, 2026-10-29: "the owner should see it more
@@ -2800,284 +2793,6 @@ select.avatars__input option:checked {
   .nftcard__status--checking { animation: none; }
 }
 
-/* ---------- Deploy bar ----------
-
-/* ---------- Deploy bar ----------
- *
- * Up while you are placing a shard. Docked in the lower left exactly where the
- * route overlay docks, from the same corner numbers (arkinox, 2026-10-12: at
- * the top it covered the model being placed): its left edge on the menu
- * button's, its bottom a gap above that button, growing upward to 35% of the
- * screen. Its left, bottom, width cap and height cap are the route overlay's
- * own rules (see "Route overlay"). With the pad on screen its right edge stops
- * the same gap short of the controls (.deploybar--pad, also there); with the
- * pad closed it runs to the controls' gutter, here.
- */
-.deploybar {
-  position: fixed;
-  right: calc(var(--controls-right) + var(--hud-shift-l) + var(--hud-shift-r));
-  z-index: 101;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px 14px 14px;
-  border-radius: 10px;
-  color: var(--fg);
-  background: rgba(6, 14, 22, 0.9);
-  border: 1px solid rgba(82, 227, 159, 0.5);
-  box-shadow: 0 0 18px rgba(82, 227, 159, 0.18);
-  backdrop-filter: blur(10px);
-  font-size: 10px;
-}
-
-.deploybar__row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.deploybar__eye {
-  color: var(--ok);
-}
-
-/* CONSTRAIN MOVEMENT IN WALK MODE: a long label, so the row wraps and its three choices stay together. */
-.deploybar__row--constrain { flex-wrap: wrap; }
-.deploybar__choices { display: inline-flex; gap: 6px; }
-
-.deploybar__title {
-  flex: 1;
-  letter-spacing: 0.12em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.deploybar__title strong {
-  color: var(--ok);
-}
-
-.deploybar__cancel {
-  font-family: inherit;
-  font-size: 8px;
-  letter-spacing: 0.14em;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 5px;
-  color: var(--dim);
-  background: transparent;
-  border: 1px solid rgba(200, 245, 255, 0.25);
-  cursor: pointer;
-}
-
-.deploybar__label {
-  font-size: 8px;
-  letter-spacing: 0.14em;
-  color: var(--dim);
-}
-
-.deploybar__btn {
-  font-family: inherit;
-  font-size: 12px;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border-radius: 5px;
-  color: var(--fg);
-  background: rgba(6, 14, 22, 0.8);
-  border: 1px solid rgba(0, 229, 255, 0.25);
-  cursor: pointer;
-  touch-action: none;
-  -webkit-touch-callout: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.deploybar__btn:disabled {
-  opacity: 0.3;
-  cursor: default;
-}
-
-.deploybar__value {
-  font-size: 13px;
-  min-width: 22px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.deploybar__radius {
-  color: var(--ok);
-  letter-spacing: 0.06em;
-}
-
-.deploybar__warn {
-  display: block;
-  font-size: 9px;
-  line-height: 1.5;
-  color: var(--warn);
-}
-
-/* A bag discovery opens on its own, at SCAN_MAX_HEIGHT or less (DeployBar
-   ShallowWarn): the BAG chip's shape in the warning color, its explanation
-   the tooltip. */
-.deploybar__shallow {
-  align-self: flex-start;
-  padding: 1px 6px;
-  border: 1px solid currentColor;
-  border-radius: 3px;
-  font-size: 9px;
-  line-height: 1.5;
-  letter-spacing: 0.08em;
-  color: var(--warn);
-  cursor: help;
-}
-
-.deploybar__deploy {
-  margin-top: 2px;
-  font-family: inherit;
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  height: 38px;
-  border-radius: 8px;
-  color: #05070d;
-  background: var(--ok);
-  border: 1px solid var(--ok);
-  font-weight: 700;
-  cursor: pointer;
-  touch-action: none;
-}
-
-.deploybar__deploy:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-/*
- * The bar never covers the center of the screen, where the ghost shows what is
- * being hidden: it grows up from the bottom left to the route overlay's 35%
- * cap, which ends well below the middle on a phone, a wide tablet and a
- * desktop alike, so the separate phone and tablet caps it had at the top of
- * the screen (#263) are gone. The title and the deploy button are pinned and
- * the rows under them scroll inside the bar.
- */
-.deploybar {
-  padding-bottom: 12px;
-}
-/* A row's green note on its own line under the row's controls (DeployRow),
-   tucked up to the row it belongs to (arkinox, 2026-10-12). */
-.deploybar__hint {
-  margin-top: -3px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-.deploybar__head,
-.deploybar__foot {
-  flex-shrink: 0;
-}
-.deploybar__foot {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.deploybar__body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  /* Room for the scrollbar, and a fade at the bottom edge that says there is
-     more; the padding under the last row keeps it clear of the fade. */
-  padding-right: 4px;
-  margin-right: -4px;
-  padding-bottom: 12px;
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
-  scrollbar-width: thin;
-  scrollbar-color: rgba(0, 229, 255, 0.35) transparent;
-}
-
-/* The bag's settings: its scope, two switches and the riddle (DeployBar BagControls). */
-.deploybar__bag {
-  display: flex;
-  flex-direction: column;
-  margin-top: 4px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(0, 229, 255, 0.12);
-}
-.deploybar__scope {
-  align-self: flex-start;
-  padding: 1px 6px;
-  border: 1px solid currentColor;
-  border-radius: 3px;
-  font-size: 9px;
-  line-height: 1.5;
-  letter-spacing: 0.08em;
-  color: var(--ok);
-}
-/* The count of copies placed in a row, in the title row (useShards placedLast). */
-.deploybar__again {
-  align-self: center;
-  white-space: nowrap;
-}
-.deploybar__bag .ui-field {
-  margin: 8px 0 0;
-}
-/* The label bold, as arkinox wrote it; the hint under it plain. */
-.deploybar__bag .ui-field__label {
-  font-weight: 700;
-}
-.deploybar__bag .ui-field__hint {
-  font-size: 9px;
-}
-.deploybar__bag sup {
-  font-size: 0.78em;
-  line-height: 0;
-  vertical-align: super;
-}
-.deploybar__riddle {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
-}
-.deploybar__riddle .ui-field__text {
-  cursor: default;
-}
-/* The same field as the comments composer and the login inputs. */
-.deploybar__input {
-  width: 100%;
-  box-sizing: border-box;
-  resize: vertical;
-  min-height: 40px;
-  padding: 7px 9px;
-  border: 1px solid rgba(0, 229, 255, 0.25);
-  border-radius: 3px;
-  background: rgba(0, 0, 0, 0.35);
-  color: var(--fg);
-  font: inherit;
-  /* The same size as the client's other text inputs (.login__input), as
-     arkinox asked (2026-10-01); iOS Safari zooms on focus below 16px, as it
-     already does for those. */
-  font-size: 11px;
-}
-.deploybar__input:focus {
-  outline: none;
-  border-color: rgba(0, 229, 255, 0.5);
-}
-.deploybar__input::placeholder {
-  color: var(--dim);
-  opacity: 0.7;
-}
-.deploybar__count {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 9px;
-  color: var(--dim);
-  font-variant-numeric: tabular-nums;
-}
 
 .shards__row--deployed {
   display: grid;
@@ -5854,6 +5569,36 @@ select.avatars__input option:checked {
   font-size: 9px;
   letter-spacing: 0.1em;
 }
+/* ---------- Deploy bar: the cards (hud/DeployBar.tsx, hud/deploy/) ----------
+ *
+ * Up while something is being placed, docked in the route overlay's corner
+ * (the dock rules above). One fixed height in every mode, so nothing moves
+ * under a finger: the title line, the action row, the status line, the pager,
+ * then one card in view of a track that scroll-snaps one card at a time, the
+ * next card's edge showing at the right (owner, 2026-11-30). Every cut corner
+ * is the house chamfer (hud/ui/chamfer.css, class "chamfered"): its line runs
+ * along both cuts, and nothing here draws a border of its own. Phone first;
+ * from 900px wide the pager is a list of every card's name beside the card.
+ */
+.deploybar {
+  position: fixed;
+  right: calc(var(--controls-right) + var(--hud-shift-l) + var(--hud-shift-r));
+  z-index: 101;
+  box-sizing: border-box;
+  height: 294px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px;
+  overflow: hidden;
+  --chamfer: 14px;
+  --border-c: rgba(82, 227, 159, 0.55);
+  --fill: rgba(6, 14, 22, 0.93);
+  color: var(--fg);
+  backdrop-filter: blur(10px);
+  font-size: 10px;
+}
+
 /* The dock, shared with the deploy bar (arkinox, 2026-10-12): the same corner,
  * the same gaps, the same width and height caps. The deploy bar stops short of
  * the controls only while the pad is on screen (DeployBar deployBarClass);
@@ -5881,6 +5626,342 @@ select.avatars__input option:checked {
 .app:has(.hosaka-pulse) .routeov,
 .app:has(.hosaka-pulse) .deploybar {
   bottom: calc(var(--menu-bottom) + var(--menu-size) * (1 + 334 / 308) + 2 * var(--routeov-gap));
+}
+
+.deploybar__head { flex: none; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.deploybar__titleline { display: flex; align-items: center; gap: 7px; height: 20px; min-width: 0; }
+.deploybar__eye { flex: none; color: var(--ok); }
+.deploybar__title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; letter-spacing: 0.06em; color: #fff; text-shadow: 0 1px 2px #000; }
+.deploybar__title strong { font-weight: 700; color: #fff; }
+.deploybar__local,
+.deploybar__again {
+  flex: none;
+  padding: 2px 7px;
+  --chamfer: 5px;
+  --border-c: var(--accent);
+  --fill: rgba(6, 14, 22, 0.9);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.deploybar__again { --border-c: var(--ok); color: var(--ok); }
+.deploybar__actions { display: flex; gap: 6px; height: 34px; min-width: 0; }
+.deploybar__deploy {
+  flex: 1 1 0;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 0;
+  --chamfer: 8px;
+  --border-c: var(--ok);
+  --fill: var(--ok);
+  color: #05070d;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  touch-action: none;
+}
+.deploybar__deploy:disabled { --border-c: rgba(82, 227, 159, 0.4); --fill: rgba(82, 227, 159, 0.16); color: rgba(200, 245, 255, 0.5); cursor: default; }
+.deploybar__cancel {
+  flex: none;
+  width: 84px;
+  padding: 0;
+  border: 0;
+  --chamfer: 8px;
+  --border-c: rgba(200, 245, 255, 0.3);
+  --fill: rgba(6, 14, 22, 0.9);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  cursor: pointer;
+}
+.deploybar__cancel:disabled { opacity: 0.4; cursor: default; }
+.deploybar__decline { width: auto; padding: 0 12px; white-space: nowrap; }
+/* While it hides: the same word and width, a spinner beside it. */
+.deploybar__spin { flex: none; animation: spin 0.9s linear infinite; }
+
+/* The status line (hud/deploy/strip.ts): one line, always there. */
+.dstrip {
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  border: 0;
+  --chamfer: 6px;
+  --border-c: rgba(91, 125, 143, 0.6);
+  --fill: rgba(91, 125, 143, 0.08);
+  color: #fff;
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+}
+button.dstrip { cursor: pointer; }
+.dstrip svg { flex: none; }
+.dstrip__label { flex: none; font-size: 9px; font-weight: 700; letter-spacing: 0.14em; }
+.dstrip__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px #000; }
+.dstrip .go-arrow { margin-left: auto; flex: none; }
+.dstrip .payterms { margin: 0; font-size: 9px; line-height: 1; white-space: nowrap; color: #fff; }
+.dstrip--amber { --border-c: rgba(255, 176, 32, 0.7); --fill: rgba(255, 176, 32, 0.1); }
+.dstrip--amber svg, .dstrip--amber .dstrip__label { color: var(--warn); }
+.dstrip--red { --border-c: rgba(255, 59, 107, 0.8); --fill: rgba(255, 59, 107, 0.12); }
+.dstrip--red svg, .dstrip--red .dstrip__label { color: var(--danger); }
+.dstrip--room { --border-c: rgba(255, 59, 78, 0.8); --fill: rgba(255, 59, 78, 0.12); }
+.dstrip--room svg, .dstrip--room .dstrip__label { color: #ff8a95; }
+.dstrip--cyan { --border-c: rgba(0, 229, 255, 0.55); --fill: rgba(0, 229, 255, 0.07); }
+.dstrip--cyan svg, .dstrip--cyan .dstrip__label { color: var(--accent); }
+.dstrip--dim svg, .dstrip--dim .dstrip__label { color: #9fc3d3; }
+
+/* The cards (hud/deploy/DeployCards.tsx). */
+.dcards { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 7px; }
+.dcards__pager {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent);
+  mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent);
+  padding: 0 10px;
+}
+.dcards__pager::-webkit-scrollbar { display: none; }
+.dcards__tile {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  --chamfer: 5px;
+  --border-c: rgba(0, 229, 255, 0.28);
+  --fill: rgba(6, 14, 22, 0.9);
+  color: #9fc3d3;
+  font-family: inherit;
+  cursor: pointer;
+  -webkit-touch-callout: none;
+}
+.dcards__tile.is-on { --border-c: var(--accent); --fill: var(--accent); color: #05070d; }
+.dcards__tile.is-dim { opacity: 0.45; }
+.dcards__tile.is-room { --border-c: rgba(255, 59, 78, 0.75); color: #ff8a95; }
+.dcards__tile.is-room.is-on { --border-c: #ff3b4e; --fill: #ff3b4e; color: #fff; }
+.dcards__tile-name { display: none; }
+.dcards__dot { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
+.dcards__dot--red { background: var(--danger); }
+.dcards__sep { flex: none; display: flex; align-items: center; height: 22px; padding: 0 3px 0 6px; box-shadow: inset 1px 0 0 rgba(0, 229, 255, 0.25); font-size: 8px; letter-spacing: 0.16em; color: var(--dim); }
+.dcards__track {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+.dcards__track::-webkit-scrollbar { display: none; }
+.dcards__live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* One card: its animation, its name and place, its value, its foot; the controls along the bottom. */
+.dcard {
+  flex: 0 0 calc(100% - 14px);
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  display: grid;
+  grid-template-columns: var(--dcard-art, 64px) minmax(0, 1fr);
+  align-content: start;
+  column-gap: 10px;
+  padding: 9px 9px 56px;
+  overflow: hidden;
+  --chamfer: 11px;
+  --border-c: rgba(0, 229, 255, 0.45);
+  --fill: rgba(8, 19, 29, 0.96);
+}
+.dcard > :not(.dcard__art):not(.dcard__controls) { grid-column: 2; min-width: 0; }
+.dcard.is-room { --border-c: rgba(255, 59, 78, 0.75); }
+.dcard__art {
+  grid-column: 1;
+  grid-row: 1 / span 6;
+  width: var(--dcard-art, 64px);
+  height: var(--dcard-art, 64px);
+  display: grid;
+  place-items: center;
+  --chamfer: 8px;
+  --border-c: rgba(0, 229, 255, 0.5);
+  --fill: #061019;
+}
+.dcard.is-room .dcard__art { --border-c: rgba(255, 59, 78, 0.7); }
+.dcard__art .dcart { width: calc(100% - 6px); height: calc(100% - 6px); display: block; }
+.dcard__head { display: flex; align-items: baseline; gap: 6px; font-size: 10px; letter-spacing: 0.14em; color: #e6fbff; white-space: nowrap; }
+.dcard__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dcard__n { margin-left: auto; flex: none; font-size: 9px; letter-spacing: 0.06em; color: var(--dim); }
+.dcard__keys { display: none; }
+.dcard__value {
+  position: relative;
+  margin-top: 3px;
+  font-size: 26px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: 0 0 12px rgba(0, 229, 255, 0.35);
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.dcard__value sup { font-size: 0.55em; line-height: 0; vertical-align: super; }
+.dcard__value--word { margin-top: 5px; font-size: 15px; line-height: 1.2; letter-spacing: 0.05em; overflow: hidden; text-overflow: ellipsis; }
+.dcard__value--room { color: #ff8a95; text-shadow: 0 0 12px rgba(255, 59, 78, 0.4); }
+.dcard__tip {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 4;
+  padding: 5px 8px;
+  --chamfer: 6px;
+  --border-c: var(--accent);
+  --fill: rgba(4, 10, 16, 0.97);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: #fff;
+  text-shadow: none;
+  white-space: nowrap;
+}
+.dcard__foot {
+  margin-top: 4px;
+  min-height: 2.6em;
+  font-size: 8.5px;
+  line-height: 1.3;
+  letter-spacing: 0.08em;
+  color: var(--dim);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.dcard__foot sup { line-height: 0; }
+.dcard__foot--amber { color: var(--warn); }
+.dcard__foot--red { color: var(--danger); }
+.dcard__count { margin-left: 4px; color: #9fc3d3; font-variant-numeric: tabular-nums; }
+.dcard__meter {
+  margin-top: 6px;
+  height: 8px;
+  --chamfer: 3px;
+  --border-c: rgba(0, 229, 255, 0.45);
+  --fill: rgba(0, 0, 0, 0.5);
+}
+.dcard__meter > span { position: absolute; left: 1px; top: 1px; bottom: 1px; display: block; max-width: calc(100% - 2px); background: var(--ok); }
+.dcard__meter.is-full > span { background: var(--danger); }
+.dcard__controls { position: absolute; left: 9px; right: 9px; bottom: 9px; height: 38px; display: flex; gap: 5px; }
+.dcard__seg { flex: 1 1 auto; display: flex; gap: 5px; min-width: 0; }
+.dcard__btn {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 4px;
+  border: 0;
+  --chamfer: 7px;
+  --border-c: rgba(0, 229, 255, 0.4);
+  --fill: rgba(6, 14, 22, 0.9);
+  color: #fff;
+  font-family: inherit;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: pan-x;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.dcard__step { font-size: 20px; font-weight: 300; letter-spacing: 0; }
+.dcard__btn.is-small { font-size: 8.5px; letter-spacing: 0.04em; }
+.dcard__btn.is-on { --border-c: var(--accent); --fill: var(--accent); color: #05070d; font-weight: 700; }
+.dcard__btn.is-room { --border-c: rgba(255, 59, 78, 0.55); }
+.dcard__btn.is-room.is-on { --border-c: #ff3b4e; --fill: #ff3b4e; color: #fff; }
+.dcard__btn:disabled { opacity: 0.35; cursor: default; }
+.dcard__btn:focus-visible, .dcards__tile:focus-visible, .dstrip:focus-visible, .deploybar__deploy:focus-visible, .deploybar__cancel:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+.dcard__typed { padding: 0; border: 0; border-bottom: 1px dashed rgba(200, 245, 255, 0.5); background: none; color: inherit; font: inherit; cursor: text; -webkit-touch-callout: none; }
+input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 14, 22, 0.9); border-bottom: 1px solid var(--accent); outline: none; }
+.dcard__field {
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 38px;
+  padding: 10px;
+  border: 0;
+  resize: none;
+  --chamfer: 7px;
+  --border-c: rgba(0, 229, 255, 0.4);
+  --fill: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  outline: none;
+}
+.dcard__field:focus { --border-c: var(--accent); }
+.dcard__field::placeholder { color: var(--dim); opacity: 0.8; }
+.dcard.is-dim .dcard__art,
+.dcard.is-dim .dcard__value,
+.dcard.is-dim .dcard__controls { opacity: 0.42; }
+.dcards--locked .dcard__controls { opacity: 0.5; }
+
+/* From 900px wide: the bar beside the scene is wider, the status line beside
+   the name, and the pager a list of every card's name in two columns. */
+@media (min-width: 900px) {
+  .deploybar { max-width: 600px; height: 278px; }
+  .deploybar__head { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 7px 10px; }
+  .deploybar__titleline { grid-column: 1; grid-row: 1; max-width: 260px; }
+  .deploybar__head > .dstrip { grid-column: 2; grid-row: 1; }
+  .deploybar__actions { grid-column: 1 / -1; grid-row: 2; }
+  .dcards { display: grid; grid-template-columns: 212px minmax(0, 1fr); gap: 10px; }
+  .dcards__pager { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 20px; align-content: start; gap: 3px; height: auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 0; -webkit-mask-image: none; mask-image: none; }
+  .dcards__tile { width: auto; height: 20px; display: flex; align-items: center; justify-content: flex-start; gap: 6px; padding: 0 6px; font-size: 8.5px; letter-spacing: 0.06em; white-space: nowrap; overflow: hidden; }
+  .dcards__tile svg { flex: none; }
+  .dcards__tile-name { display: inline; overflow: hidden; text-overflow: ellipsis; }
+  .dcards__dot { top: 7px; right: 5px; }
+  .dcards__sep { grid-column: 1 / -1; height: 16px; padding: 4px 0 0 2px; box-shadow: inset 0 1px 0 rgba(0, 229, 255, 0.25); }
+  .dcard { --dcard-art: 96px; }
+  .dcard__keys { display: inline; }
+  .dcard__value { font-size: 30px; }
+  .dcard__value--word { font-size: 17px; }
+  .dcard__btn { font-size: 11px; }
+  .dcard__btn.is-small { font-size: 9.5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .deploybar__spin { animation: none; }
 }
 /* The summary drops under ROUTE rather than being cut off when the overlay is
  * phone narrow, and is cut off only past the full width. */
@@ -9819,41 +9900,6 @@ select.avatars__input option:checked {
 }
 .presence__close { margin-left: auto; font-size: 10px; color: var(--dim); }
 
-/* The deploy bar's estimate and its ask: the key's cost, and the yes. */
-.deploybar__est { font-size: 10px; color: var(--dim); }
-
-/* SNAP TO EARTH and FINE ROTATION read the way the publish switch reads: two
-   states, the live one lit, so there is never a doubt which one is on. */
-.deploybar__toggle {
-  font-family: var(--mono);
-  font-size: 8px;
-  letter-spacing: 0.14em;
-  padding: 4px 9px;
-  border-radius: 4px;
-  color: var(--dim);
-  background: transparent;
-  border: 1px solid var(--border);
-  cursor: pointer;
-  touch-action: none;
-  -webkit-touch-callout: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
-.deploybar__toggle.is-on { color: var(--bg); background: var(--accent); border-color: var(--accent); }
-.deploybar__ask { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: stretch; }
-.deploybar__ask .deploybar__deploy { min-width: 0; }
-.deploybar__decline {
-  padding: 0 16px;
-  font: inherit;
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  white-space: nowrap;
-  color: var(--fg);
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  cursor: pointer;
-}
 
 /* Nearby loot: what is decrypted where you stand. */
 /* NEARBY and VIEW MORE, side by side under the list; NEARBY alone takes the row. */
@@ -10432,10 +10478,6 @@ select.avatars__input option:checked {
 .palettes__row { flex: 1 0 100%; display: flex; align-items: center; gap: 6px; }
 .palettes__note { flex: 1 0 100%; margin: 0; font-size: 11px; line-height: 1.5; color: var(--dim); }
 
-/* The deploy bar's TURN row: three quarter-turn keys that read their angle, and RESET. */
-.deploybar__row--turn { flex-wrap: wrap; }
-.deploybar__turn { width: auto; padding: 0 8px; font-variant-numeric: tabular-nums; }
-.deploybar__turn.is-on { color: var(--accent); border-color: var(--accent); }
 
 /* Leaving a key that exists only on this device. */
 .login__note--warn { color: var(--warn); }
@@ -10873,76 +10915,6 @@ select.avatars__input option:checked {
 /* The h of hX keeps its case under the field label's capitals. */
 .view__hx { text-transform: none; }
 
-/* Two lines at the top (owner, 2026-11-29: "We need the name and the icon on
-   the first line, buttons on the second line"): the icon and the name, never
-   covered, ellipsized only when truly long; then the action, which takes the
-   line's width so a new word on it never moves anything, and CANCEL. What the
-   hide is doing is said in a toast (store/deployToast.ts), not on the button. */
-.deploybar__head { display: flex; flex-direction: column; gap: 8px; }
-.deploybar__titleline { gap: 6px; min-width: 0; }
-.deploybar__titleline .deploybar__title strong { color: var(--ok); }
-.deploybar__actions { gap: 6px; }
-.deploybar__actions .deploybar__deploy {
-  flex: 1 1 0;
-  min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  margin-top: 0;
-  height: 28px;
-  padding: 0 10px;
-  font-size: 9px;
-  letter-spacing: 0.16em;
-  border-radius: 5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.deploybar__actions .deploybar__cancel { flex: none; height: 28px; }
-/* While it hides: the same word and width, a spinner beside it. */
-.deploybar__spin { flex: none; animation: spin 0.9s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .deploybar__spin { animation: none; } }
-
-/* FADE START and FADE END (owner, 2026-11-29): nothing in the row moves when a
-   value changes. The label takes what the controls leave, the value has a
-   width fixed by the largest it can be at this height, AUTO always holds its
-   place (lit while the value is automatic), and the note under the row stays
-   one line. */
-.deploybar__row--fade .deploybar__label,
-.deploybar__row--fadeend .deploybar__label { flex: 1 1 0; min-width: 0; }
-.deploybar__row--fade .deploybar__btn,
-.deploybar__row--fadeend .deploybar__btn,
-.deploybar__row--fade .deploybar__toggle,
-.deploybar__row--fadeend .deploybar__toggle { flex: none; }
-.deploybar__typed {
-  flex: none;
-  box-sizing: content-box;
-  padding: 0 2px;
-  font-family: inherit;
-  color: inherit;
-  background: none;
-  border: 0;
-  border-bottom: 1px dotted rgba(200, 245, 255, 0.35);
-  cursor: text;
-  -webkit-touch-callout: none;
-}
-input.deploybar__typed {
-  height: 22px;
-  border: 1px solid var(--accent);
-  border-radius: 3px;
-  background: rgba(6, 14, 22, 0.9);
-  outline: none;
-}
-.deploybar__hint--fade,
-.deploybar__hint--fadeend { flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
-/* Steppers inside the scrolling bar let the browser pan: a scroll that starts
-   on one stays a scroll (useRepeatable scrollSafe). */
-.deploybar__body .deploybar__btn { touch-action: pan-y; }
-/* The height row's note that the height was chosen to hold the model, and
-   the warning when no region up to the ceiling can. */
-.deploybar__fitnote { font-size: 9px; line-height: 1.45; color: var(--warn); }
-.deploybar__ask, .deploybar > .notice { flex-shrink: 0; }
 
 /* ---------- BUILD mode (hud/BuildBar.tsx, store/useBuilder.ts) ----------
  * The free view's bar, grown to hold what the Builder needs: where the build
@@ -14068,7 +14040,7 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .payterms { margin: 6px 0 0; font-size: 9px; line-height: 12px; letter-spacing: 0.08em; color: var(--dim); }
 .payterms a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .payterms a:hover, .payterms a:focus-visible { color: var(--fg); }
-.shards__terms, .deploybar__terms { grid-column: 1 / -1; margin: 0; }
+.shards__terms { grid-column: 1 / -1; margin: 0; }
 .hyper__terms { margin-top: 6px; }
 /* Under the AUTO budget's field, with the budget's own room below it. */
 .cloud__budget-terms { margin: -6px 0 10px; }

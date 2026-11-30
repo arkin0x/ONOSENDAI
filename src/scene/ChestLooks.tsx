@@ -16,9 +16,10 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useFrame } from '@react-three/fiber'
 import type { Group } from 'three'
 import { ACCENT } from '../lib/palette'
-import { GRID_RADIUS, itemCentre, type ViewAxes } from '../lib/space'
+import { GRID_RADIUS, shardOrigin, type ViewAxes } from '../lib/space'
+import { originIsCorner } from '../lib/shardOrigin'
 import { drawnLook, lookFacing, lookOf, lookStand, onSealedLooks, sealedLooksVersion, swapsOnOpen, type Look } from '../lib/looks'
-import { regionBox } from '../lib/clip'
+import { shardRegionBox } from '../lib/clip'
 import type { ShardModel } from 'sno-core/shards'
 import { markShown } from '../lib/worldMarks'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -89,7 +90,8 @@ export function lookFrame(w: Pick<WorldItem, 'key' | 'at' | 'height' | 'plane' |
   const stand = lookStand(drawn, w.plane, w.at)
   const was = kept.get(w.key)
   const pose = stand ? placedPose(axes, stand) : undefined
-  const clip = regionBox(w.at, w.height, drawn.unit, stand ? axes : LOOK_FRAME)
+  // Cut as the look's own origin field says, as a hidden shard is (DECK-0003 §1.20, DECK-0004 §3.6).
+  const clip = shardRegionBox(w.at, w.height, drawn.unit, stand ? axes : LOOK_FRAME, originIsCorner(drawn))
   const steady = {
     clip: was?.clip && sameBox(was.clip, clip) ? was.clip : clip,
     pose: pose && was?.pose && samePose(was.pose, pose) ? was.pose : pose,
@@ -131,14 +133,17 @@ export function ChestLooks({ axes }: { axes: ViewAxes }): JSX.Element | null {
       if (w.type !== 'chest' || !w.chest || w.plane !== anchorPlane) continue
       const look = lookOf(w)
       if (!look) continue
-      const centre = itemCentre(w.at, origin, scaleExp, axes)
+      // A look is placed the way a shard is (DECK-0004 §3.6): its origin where its own origin field says,
+      // its gibson's centre, or its low corner for "corner" (DECK-0003 §1.20). A built-in look says nothing.
+      const isOpen = openedByHand(me, w.key, w.chest.lockPubkey)
+      const drawn = drawnLook(look, isOpen) ?? look.closed
+      const centre = shardOrigin(w.at, origin, scaleExp, axes, look.name === 'custom' && originIsCorner(drawn))
       if (Math.hypot(...centre) > reach) continue
       const inside = openedContents(opened, me, w.key, w.chest.lockPubkey)
       // What the mute list hides is not drawn coming out, as it is not listed (ItemRows ChestBlock).
       const shown = inside?.filter((e) => !hidesThing(muted, { authors: [w.author ?? '', e.event.pubkey], ids: [e.id] }, me))
       const loot = chestLoot({ look: look.kind, entries: shown, held: (e) => holdsEntry(items, e), itemsReady })
-      const isOpen = openedByHand(me, w.key, w.chest.lockPubkey)
-      const frame = lookFrame(w, look, drawnLook(look, isOpen) ?? look.closed, centre, scaleExp, axes, frames.current)
+      const frame = lookFrame(w, look, drawn, centre, scaleExp, axes, frames.current)
       out.push({ key: w.key, look, opened: isOpen, loot, text: itemMarkText(w), sub: author({ author: w.author ?? '', mine: w.mine }), centre, frame })
     }
     pruneLookFrames(frames.current, new Set(out.map((w) => w.key)))

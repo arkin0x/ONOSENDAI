@@ -60,12 +60,13 @@ import type { ShardModel } from 'sno-core/shards'
 import { you } from '../lib/carried'
 import { chargeByTrust, onFollows, readFollows, resetFollows, setFollows, trustedPlacement } from '../lib/trust'
 import { fetchSettled, resolvePartsShared } from '../lib/parts'
-import { WALK_CUT_MARGIN, regionBox, type Box } from '../lib/clip'
+import { FRAME_CENTRE, regionBox, walkCutMargin, type Box } from '../lib/clip'
+import { originIsCorner } from '../lib/shardOrigin'
 import { placedPose } from '../lib/pose'
 import type { AxisDirection, AxisName, Position, ViewAxes } from '../lib/space'
 import { WORLD_DOWN, upOf } from '../lib/walkDown'
 import { motionShift, ownOffset, shiftHolds, walkMotionOf, wallClock, type WallMotion } from '../lib/walkMotion'
-import { SKIP_MOVERS, SKIP_NONE, constrainOf, enclosed, firstHit, segmentHit, triangleClosest, triangleDistance, triangleNormal, trianglesNear, wallMesh, type WallMesh, type WallMover } from '../lib/walkConstrain'
+import { SKIP_MOVERS, SKIP_NONE, constrainOf, enclosed, firstHit, segmentHit, triangleClosest, triangleDistance, triangleNormal, trianglesNear, walkerShift, wallMesh, type WallMesh, type WallMover } from '../lib/walkConstrain'
 import type { Bounce } from '../lib/walkBounce'
 import { useShards, type WorldItem } from './useShards'
 import { useCyberspace } from './useCyberspace'
@@ -707,10 +708,15 @@ export function anyBounce(): boolean {
 
 function build(w: WallItem, placed: readonly Placed[], starved = false, first = false): Entry {
   const pose = placedPose(WALL_AXES, w.shard.up && w.plane === 0 ? { at: w.at, spin: w.shard.spin } : undefined)
-  const mesh = wallMesh(w.shard, placed, pose, { moving: true })
+  // Measured from the walker's point, the centre of the shard's gibson. A
+  // shard that says "origin": "corner" is drawn from its gibson's low corner
+  // (DECK-0003 §1.20), so its walls move half a gibson once, here
+  // (walkerShift), and stay exactly where it is drawn.
+  const corner = originIsCorner(w.shard)
+  const mesh = wallMesh(w.shard, placed, pose, corner ? walkerShift(w.shard.unit) : undefined, { moving: true })
   if (!bounceBuilt && (!!mesh.ownBounce || mesh.placements.some((p) => !!p.bounce))) bounceBuilt = true
   const missingAt = placed.some(function gone(p): boolean { return p.missing === 'unreachable' || p.children.some(gone) }) ? Date.now() : null
-  const clip = w.uncut ? NO_CUT : regionBox(w.at, w.height, w.shard.unit, WALL_AXES, WALK_CUT_MARGIN)
+  const clip = w.uncut ? NO_CUT : regionBox(w.at, w.height, w.shard.unit, WALL_AXES, walkCutMargin(corner), FRAME_CENTRE)
   const motions = walkMotionOf(w.shard)
   const motion: WallMotion | null = motions ? { motions, unit: w.shard.unit, pose: w.shard.up && w.plane === 0 ? pose : null } : null
   const e: Entry = { item: w, starved, first, walk: walkNo, shard: w.shard, missingAt, where: whereOf(w), mesh, clip, reach: reachOf(mesh, w.shard.unit), motion, shift: NO_SHIFT, place: { at: w.at, clip }, gen: 0, movers: moversOf(w, mesh) }
@@ -1174,7 +1180,7 @@ function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint
     if (others.some((a) => off[a] < lo[a] - pad || off[a] > hi[a] + pad)) continue
     const a0 = off[axis], a1 = off[axis] + BigInt(dir) * (length + pad)
     if ((a0 < lo[axis] - pad && a1 < lo[axis] - pad) || (a0 > hi[axis] + pad && a1 > hi[axis] + pad)) continue
-    // Then the triangles, in the shard's own model units from its origin.
+    // Then the triangles, in the shard's own model units from its gibson's centre (a "corner" shard's walls are moved there, walkerShift).
     const o: [number, number, number] = [Number(off.x) / g, Number(off.y) / g, -Number(off.z) / g]
     const s = (i === 2 ? -dir : dir) as 1 | -1
     // A step that would end within `tol` of a face meets it (tolerance).

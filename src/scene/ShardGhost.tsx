@@ -29,8 +29,10 @@
  * deployPoint, the centre of the cursor's cell at the zoom you build in, or
  * at the finer build STEP when one is set (or of the region, when the bag is
  * smaller than that cell), and WorldShards and
- * WorldMessages draw a hidden item at its true place (itemCentre). The ghost
- * is drawn at itemCentre of that same deployPoint and sealed by the one
+ * WorldMessages draw a hidden item at its true place (itemCentre; a shard or
+ * a look that says "origin": "corner" from its gibson's low corner,
+ * shardOrigin, DECK-0003 §1.20). The ghost is drawn the same way from that
+ * same deployPoint and sealed by the one
  * regionBox both use, so it is exactly what lands, centred in the cursor
  * cube, at every zoom (arkinox, 2026-10-01).
  *
@@ -49,7 +51,7 @@
 import { useFrame } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
 import { Group } from 'three'
-import { deployPoint, itemCentre, type ViewAxes } from '../lib/space'
+import { deployPoint, shardOrigin, type ViewAxes } from '../lib/space'
 import { buildPlane, buildStepOf } from '../lib/buildCursor'
 import { bearingOf, csDirection, frameOf, placedPose, snapOffered, type V3 } from '../lib/pose'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -58,7 +60,8 @@ import { seedDraftName } from '../store/plantSeed'
 import { seedSnapOffered, standArrows } from '../lib/seeds/orientation'
 import { SeedArrows } from './SeedArrows'
 import { ShardMesh } from './ShardMesh'
-import { regionBox } from '../lib/clip'
+import { shardRegionBox } from '../lib/clip'
+import { originIsCorner } from '../lib/shardOrigin'
 import { WorldLabel } from './WorldLabel'
 import { AudioSphereGhost } from './AudioSphereGhost'
 import { turnShard } from '../lib/turn'
@@ -102,7 +105,10 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
   // The cell it snaps to is the build STEP's, the zoom's unless a finer one is set.
   const step = useCyberspace(buildStepOf)
   const at = useMemo(() => deployPoint(cursor, step, deployHeight), [cursor, step, deployHeight])
-  const clip = useMemo(() => (shard ? regionBox(at, deployHeight, unit, axes) : undefined), [shard, at, deployHeight, unit, axes])
+  // A shard or a look lands where its own origin field says (DECK-0003 §1.20): from its gibson's centre, or
+  // from its low corner for "corner", which at 2^0 fills the cursor's cube as a block there would.
+  const corner = originIsCorner(shard)
+  const clip = useMemo(() => (shard ? shardRegionBox(at, deployHeight, unit, axes, corner) : undefined), [shard, at, deployHeight, unit, axes, corner])
 
   // Standing on the ground where it lands, if that is what is being deployed.
   // The build view's plane, where the deploy lands (lib/buildCursor.ts).
@@ -129,15 +135,17 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
   // the cursor moves, not every frame the camera turns.
   const frame = useMemo(() => (standing ? frameOf(at) : null), [standing, at])
 
-  // Where the item lands, live: itemCentre of the deploy point, read straight
-  // from the stores each frame like the cursor cube, not from a React commit.
+  // Where the item lands, live, from the deploy point, read straight from the
+  // stores each frame like the cursor cube, not from a React commit: a shard
+  // or a look by its origin (shardOrigin), a mark at its gibson's centre.
+  const drawsShard = !!shard && (pending?.type === 'shard' || pending?.type === 'chest')
   const landingAt = (): [number, number, number] => {
     const st = useCyberspace.getState()
     // A chest placed first (R18) stays where PLACE CHEST put it while its modal is filled.
     const pd = useShards.getState().pending
     const spot = pd?.type === 'chest' ? pd.spot : undefined
     const p = spot?.at ?? deployPoint(st.cursor, buildStepOf(st), useShards.getState().deployHeight)
-    return itemCentre(p, alignedOrigin(st.anchor, st.scaleExp), st.scaleExp, axes)
+    return shardOrigin(p, alignedOrigin(st.anchor, st.scaleExp), st.scaleExp, axes, drawsShard && corner)
   }
 
   // Ride the live cursor, like the cursor cube does, rather than a React commit.

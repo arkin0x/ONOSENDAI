@@ -838,7 +838,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
           toast (store/deployToast.ts). HOSAKA's ask takes the action's row. */}
       <div className="deploybar__head">
         <div className="deploybar__titleline" title={name.trim() ? `${title} ${name}` : undefined}>
-          <ItemIcon className="deploybar__eye" type={pending.type} coin={pending.type === 'message' && findCashuToken(pending.text) !== null} />
+          {/* A door wears the door, not the chest it is built on (the sealed-room audit). */}
+          {door ? <DoorClosedLocked className="deploybar__eye" size={14} strokeWidth={2.25} aria-hidden /> : <ItemIcon className="deploybar__eye" type={pending.type} coin={pending.type === 'message' && findCashuToken(pending.text) !== null} />}
           <span className="deploybar__title">{name.trim() ? <strong>{name}</strong> : title}</span>
           {stays && <span className="deploybar__local chamfered" title="Nothing is published: LOCAL">LOCAL</span>}
           {placed && <span className="deploybar__again chamfered" aria-label={`${placed.count} placed`} title={`${placed.count} placed. Lined up again with the same settings for the next one`}>×{placed.count}</span>}
@@ -1210,17 +1211,20 @@ export function bagCards({ height, bag, existing, claimable, room = false, meter
       <>
         <CardFoot title="Leave an optional hint for seekers to help them find this so they don't have to search all of cyberspace. Public: anyone can read it without finding this.">{room ? roomFoot : <>PUBLIC: READ WITHOUT FINDING IT <span className="dcard__count">{bag.riddle.length}/{MAX_RIDDLE_LENGTH}</span></>}</CardFoot>
         <CardControls>
-          <textarea
-            id="deploy-riddle"
-            className="dcard__field chamfered"
-            rows={1}
-            aria-label="Hint message"
-            maxLength={MAX_RIDDLE_LENGTH}
-            value={bag.riddle}
-            disabled={room}
-            onChange={(e) => set({ riddle: e.target.value })}
-            placeholder="A riddle, a landmark, a clue"
-          />
+          {/* A field draws no ::before, so the chamfered line is its frame's. */}
+          <div className="dcard__fieldframe chamfered">
+            <textarea
+              id="deploy-riddle"
+              className="dcard__field"
+              rows={1}
+              aria-label="Hint message"
+              maxLength={MAX_RIDDLE_LENGTH}
+              value={bag.riddle}
+              disabled={room}
+              onChange={(e) => set({ riddle: e.target.value })}
+              placeholder="A riddle, a landmark, a clue"
+            />
+          </div>
         </CardControls>
       </>
     ),

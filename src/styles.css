@@ -5687,6 +5687,8 @@ select.avatars__input option:checked {
 }
 .deploybar__cancel:disabled { opacity: 0.4; cursor: default; }
 .deploybar__decline { width: auto; padding: 0 12px; white-space: nowrap; }
+/* HOSAKA's yes carries its price and wait: tighter, so the whole of it fits. */
+.deploybar__ask .deploybar__deploy { font-size: 10px; letter-spacing: 0.06em; }
 /* While it hides: the same word and width, a spinner beside it. */
 .deploybar__spin { flex: none; animation: spin 0.9s linear infinite; }
 
@@ -5914,6 +5916,15 @@ button.dstrip { cursor: pointer; }
 .dcard__btn:focus-visible, .dcards__tile:focus-visible, .dstrip:focus-visible, .deploybar__deploy:focus-visible, .deploybar__cancel:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .dcard__typed { padding: 0; border: 0; border-bottom: 1px dashed rgba(200, 245, 255, 0.5); background: none; color: inherit; font: inherit; cursor: text; -webkit-touch-callout: none; }
 input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 14, 22, 0.9); border-bottom: 1px solid var(--accent); outline: none; }
+.dcard__fieldframe {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  --chamfer: 7px;
+  --border-c: rgba(0, 229, 255, 0.4);
+  --fill: rgba(0, 0, 0, 0.45);
+}
+.dcard__fieldframe:focus-within { --border-c: var(--accent); }
 .dcard__field {
   flex: 1 1 auto;
   min-width: 0;
@@ -5922,16 +5933,13 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   padding: 10px;
   border: 0;
   resize: none;
-  --chamfer: 7px;
-  --border-c: rgba(0, 229, 255, 0.4);
-  --fill: rgba(0, 0, 0, 0.45);
+  background: transparent;
   color: #fff;
   font-family: inherit;
   font-size: 12px;
   line-height: 18px;
   outline: none;
 }
-.dcard__field:focus { --border-c: var(--accent); }
 .dcard__field::placeholder { color: var(--dim); opacity: 0.8; }
 .dcard.is-dim .dcard__art,
 .dcard.is-dim .dcard__value,
@@ -5959,6 +5967,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   .dcard__value--word { font-size: 17px; }
   .dcard__btn { font-size: 11px; }
   .dcard__btn.is-small { font-size: 9.5px; }
+  .dcard__btn.dcard__step { font-size: 22px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .deploybar__spin { animation: none; }

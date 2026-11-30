@@ -37,12 +37,14 @@ for (const size of SIZES.filter((s) => !ONLY || s.name === ONLY)) {
   await page.waitForTimeout(500)
 
   // A small tower in the workshop, to deploy.
-  await page.evaluate(async () => {
+  const tower = await page.evaluate(async () => {
     const ws = (await import('/src/store/useWorkshop.ts')).useWorkshop
     const quad = (x0, y0, x1, y1, z, col, vs, fs) => { const i = vs.length; vs.push({ p: [x0, y0, z], c: col }, { p: [x1, y0, z], c: col }, { p: [x1, y1, z], c: col }, { p: [x0, y1, z], c: col }); fs.push([i, i + 1, i + 2], [i, i + 2, i + 3]) }
     const tv = [], tf = []
     for (let k = 0; k < 6; k++) { quad(-2, k * 2, 2, k * 2 + 2, 2, [0.1, 0.9, 1], tv, tf); quad(-2, k * 2, 2, k * 2 + 2, -2, [0.2, 1, 0.6], tv, tf) }
-    ws.setState({ shards: [{ id: 'tower', name: 'Signal tower', unit: 0, extent: 16, mode: 'solid', vertices: tv, faces: tf, up: false, spin: 0 }, ...ws.getState().shards] })
+    const t = { id: 'tower', name: 'Signal tower', unit: 0, extent: 16, mode: 'solid', vertices: tv, faces: tf, up: false, spin: 0 }
+    ws.setState({ shards: [t, ...ws.getState().shards] })
+    return t
   })
 
   const enterBuild = async () => {
@@ -71,8 +73,15 @@ for (const size of SIZES.filter((s) => !ONLY || s.name === ONLY)) {
     await page.screenshot({ path: `${OUT}/${mode}-${size.name}.png` })
     await bar.screenshot({ path: `${OUT}/bar-${mode}-${size.name}.png` })
   }
+  // The workshop's own load can land after ours: the tower is put back before each mode.
+  const ensureTower = async () => {
+    await page.evaluate(async (t) => {
+      const ws = (await import('/src/store/useWorkshop.ts')).useWorkshop
+      if (!ws.getState().shards.some((s) => s.id === 'tower')) ws.setState({ shards: [t, ...ws.getState().shards] })
+    }, tower)
+  }
   const run = async (mode, fn, card, after) => {
-    try { await enterBuild(); await page.evaluate(fn); await shoot(mode, card, after) } catch (e) { console.log(size.name, mode, 'failed', e.message) }
+    try { await ensureTower(); await enterBuild(); await page.evaluate(fn); await shoot(mode, card, after) } catch (e) { console.log(size.name, mode, 'failed', e.message) }
     await cancel()
   }
 

@@ -9,12 +9,12 @@
  */
 import inspector from 'node:inspector'
 import { describe, expect, it } from 'vitest'
-import { BoxGeometry, Group, Mesh, Scene } from 'three'
+import { BoxGeometry, Group, Mesh, Points, Scene } from 'three'
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { projScaleOf } from '../../lib/markerSize'
 import { FOV } from '../camera'
-import { FarCull, farCullEntry, setShard } from '../farCull'
-import { dotBuffers, writeDots } from '../FarShardDots'
+import { FarCull, TIER_BOX, TIER_DOT, TIER_FULL, TIER_LITE, farCullEntry, setShard } from '../farCull'
+import { boxBuffers, boxMaterial, dotBuffers, writeBoxes, writeDots } from '../FarShardDots'
 import { farCullUnits } from '../WorldShards'
 
 const PROJ = projScaleOf(1000, FOV)
@@ -40,7 +40,11 @@ function placed(cull: FarCull, scene: Scene, shard: ShardModel, x: number) {
   at.position.set(x, 0, 0)
   const group = new Group()
   const drawn = new Group()
-  drawn.add(new Mesh(new BoxGeometry(1, 1, 1)))
+  const g = new BoxGeometry(1, 1, 1)
+  // Its vertex dots, which the ladder hides below FULL.
+  const dots = new Points(g)
+  dots.userData.lodDetail = true
+  drawn.add(new Mesh(g), dots)
   group.add(drawn)
   at.add(group)
   scene.add(at)
@@ -94,5 +98,32 @@ describe('a frame', () => {
     // 5,000 frames: under 12 KB is under 3 bytes a frame, the profiler's own.
     expect(await allocatedKb(() => run(5000))).toBeLessThan(12)
   })
-})
 
+  it('allocates nothing on the ladder: 200 shards stepping through full, lite, box and dot, their boxes fading and written each frame', async () => {
+    const cull = new FarCull()
+    const scene = new Scene()
+    const list = Array.from({ length: 200 }, (_, i) => placed(cull, scene, cube(`l${i}`, 4), 0))
+    // Whole distances at about 100, 20, 5 and 0.5 px of radius: each a form of its own.
+    const r = farCullUnits(list[0].shard!)
+    const far = [100, 20, 5, 0.5].map((px) => Math.round((r * PROJ) / px))
+    let dots = dotBuffers(256)
+    let boxes = boxBuffers(256, boxMaterial())
+    let now = NOW
+    const run = (frames: number): void => {
+      for (let f = 0; f < frames; f++) {
+        // Each form held for 12 frames of 16 ms: long enough for a box to fade in whole and away again.
+        now += 16
+        const changed = cull.frame(eye(far[((now / 192) | 0) % 4]), PROJ, now)
+        dots = writeDots(cull, dots, changed)
+        boxes = writeBoxes(cull, boxes, cull.boxesChanged)
+      }
+    }
+    run(3000)
+    // Every form was reached.
+    const seen = new Set<number>()
+    for (let f = 0; f < 48; f++) { run(1); seen.add(list[0].tier) }
+    expect([...seen].sort()).toEqual([TIER_FULL, TIER_LITE, TIER_BOX, TIER_DOT])
+    await allocatedKb(() => run(500))
+    expect(await allocatedKb(() => run(5000))).toBeLessThan(12)
+  })
+})

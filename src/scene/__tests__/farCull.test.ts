@@ -13,7 +13,7 @@ import { SHARD_DECODE_MS } from '../../lib/decode'
 import { projScaleOf } from '../../lib/markerSize'
 import { setGuideBags } from '../../tutorial/guideBags'
 import { FOV } from '../camera'
-import { DOT_STEP_PX, FarCull, HIDE_BELOW_PX, SHOW_ABOVE_PX, farCullEntry, measureEntry, nextHidden, setShard, shardColour, type FarCullEntry } from '../farCull'
+import { DOT_STEP_PX, FarCull, HIDE_BELOW_PX, LITE_SHOW_PX, SHOW_ABOVE_PX, TIER_FULL, farCullEntry, measureEntry, nextHidden, setShard, shardColour, type FarCullEntry } from '../farCull'
 import { DISC_SIZE_LINE, FAR_SHARD_DOT, dotBuffers, dotMaterial, dotPx, writeDots } from '../FarShardDots'
 import { drawableShards, farCullUnits, type PlacedShardDraw } from '../WorldShards'
 
@@ -94,7 +94,8 @@ describe('hysteresis', () => {
   it('a shard at the line does not flicker as the camera eases in and out', () => {
     const cull = new FarCull()
     const scene = new Scene()
-    const e = placed(cull, scene, cube('a', 1))
+    // Lined, so it never takes the box rung (farLod.test.ts): this is the dot's line alone.
+    const e = placed(cull, scene, { ...cube('a', 1), mode: 'lines' })
     // Its reach is √3 units: radius √3 × PROJ / d pixels.
     const r = farCullUnits(e.shard!)
     const at = (px: number) => (r * PROJ) / px
@@ -429,14 +430,16 @@ describe('a hub zoomed out', () => {
     expect(cull.dotCount).toBeGreaterThan(180)
   })
 
-  it('at 2^0, up close, nothing changes: every shard in reach is drawn, and there are no dots', () => {
+  it('at 2^0, up close, nothing near changes: every shard large on screen is drawn in full, and there are no dots', () => {
     for (const d of [2, 30, 96]) {
-      const { scene, placed, cull } = hub(0, d)
+      const { placed, cull } = hub(0, d)
       expect(placed.length).toBeGreaterThan(0)
-      expect(cull.entries.every((e) => !e.hidden && e.group!.visible)).toBe(true)
       expect(cull.dotCount).toBe(0)
-      const parts = placed.filter((w) => w.shard.parts).length
-      expect(drawCalls(scene)).toBe(placed.length * 3 + parts)
+      // Large on screen: FULL, drawn. The far edge of the town is boxes and lite shards (farLod.test.ts).
+      const proj = projScaleOf(1080, FOV)
+      const large = cull.entries.filter((e) => (cull.radius(e) * proj) / Math.hypot(e.at!.position.x, e.at!.position.y, e.at!.position.z - d) > LITE_SHOW_PX)
+      expect(large.length).toBeGreaterThan(0)
+      expect(large.every((e) => e.tier === TIER_FULL && !e.hidden && e.group!.visible)).toBe(true)
     }
   })
 })

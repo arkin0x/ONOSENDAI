@@ -19,12 +19,14 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { BufferAttribute, BufferGeometry, DynamicDrawUsage, Vector2, type PerspectiveCamera, type Points, type WebGLRenderer } from 'three'
+import { BoxGeometry, BufferAttribute, BufferGeometry, DynamicDrawUsage, FrontSide, InstancedBufferAttribute, InstancedMesh, MeshBasicMaterial, Vector2, type Group, type PerspectiveCamera, type Points, type WebGLProgramParametersWithUniforms, type WebGLRenderer } from 'three'
 import { projScaleOf } from '../lib/markerSize'
 import { FOV } from './camera'
 import { createDiscMaterial, sizeDisc, withDiscColors, type DiscProfile } from './pointDisc'
-import { DOTS_ORDER } from './shardFaces'
-import { DOT_STEPS_MAX, DOT_STEPS_MIN, DOT_STEP_PX, dotSteps, farCull, type FarCull } from './farCull'
+import { DOTS_ORDER, basicFaceProps } from './shardFaces'
+import { SHARD_FACES_TONE_MAPPED } from './shardLight'
+import { patchHeadlamp } from './headlamp'
+import { BOX_FADE_STEPS, DOT_STEPS_MAX, DOT_STEPS_MIN, DOT_STEP_PX, dotSteps, farCull, type FarCull } from './farCull'
 
 /** A dot from as wide as the shard was when it was hidden to as wide as it is when shown again (twice each radius), at any distance. */
 export const FAR_SHARD_DOT: DiscProfile = { size: 0, minPx: DOT_STEPS_MIN * DOT_STEP_PX, maxPx: DOT_STEPS_MAX * DOT_STEP_PX, glow: 0.6 }
@@ -127,6 +129,112 @@ export function writeDots(cull: FarCull, buf: DotBuffers, changed: boolean): Dot
   return buf
 }
 
+/**
+ * The boxes' material: a world face's (opaque, bloom-blind, front faces only:
+ * a closed box needs no backs), shaded by the headlamp, with each instance's
+ * share (`aFade`, 0..1) dithered: a pixel is drawn where a fixed noise of its
+ * screen position is under the share, so a box half faded is every other
+ * pixel, needing no sort and no blend.
+ */
+export const BOX_FADE_LINE = 'if (vFade < 1.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= vFade) discard;'
+export function boxMaterial(): MeshBasicMaterial {
+  const m = new MeshBasicMaterial({ side: FrontSide, toneMapped: SHARD_FACES_TONE_MAPPED, ...basicFaceProps(1, { ghost: false, world: true }) })
+  m.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
+    patchHeadlamp(shader, true)
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aFade;\nvarying float vFade;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\n\tvFade = aFade;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vFade;')
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n\t${BOX_FADE_LINE}`)
+  }
+  m.customProgramCacheKey = () => 'far-boxes-1'
+  return m
+}
+
+/** The first number of boxes the buffers hold. */
+const FIRST_BOXES = 64
+
+/** The boxes' instanced mesh and the arrays under it, with room for `capacity` boxes. */
+export interface BoxBuffers {
+  mesh: InstancedMesh
+  /** Each box's matrix: a scale and a place, column-major. */
+  matrices: Float32Array
+  colors: Float32Array
+  /** Each box's share, 0..1 (BOX_FADE_STEPS steps). */
+  fades: Float32Array
+  capacity: number
+}
+
+export function boxBuffers(capacity: number, material: MeshBasicMaterial): BoxBuffers {
+  const geometry = new BoxGeometry(1, 1, 1)
+  const mesh = new InstancedMesh(geometry, material, capacity)
+  mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+  const matrices = mesh.instanceMatrix.array as Float32Array
+  const colors = new Float32Array(capacity * 3)
+  mesh.instanceColor = new InstancedBufferAttribute(colors, 3).setUsage(DynamicDrawUsage)
+  const fades = new Float32Array(capacity)
+  geometry.setAttribute('aFade', new InstancedBufferAttribute(fades, 1).setUsage(DynamicDrawUsage))
+  mesh.count = 0
+  mesh.frustumCulled = false
+  mesh.name = 'far-shard-boxes'
+  mesh.raycast = noRaycast
+  return { mesh, matrices, colors, fades, capacity }
+}
+
+/**
+ * The boxes for `cull`'s boxed shards written into `buf`: colours and count
+ * when the set changed (`changed`), places, sizes and shares always, each
+ * marked for upload only when something in it changed. Returns the buffers
+ * to draw: new ones (the old geometry disposed) when the set outgrew them.
+ */
+export function writeBoxes(cull: FarCull, buf: BoxBuffers, changed: boolean): BoxBuffers {
+  const list = cull.boxes
+  const n = cull.boxCount
+  if (n > buf.capacity) {
+    let capacity = buf.capacity
+    while (capacity < n) capacity *= 2
+    buf.mesh.geometry.dispose()
+    buf.mesh.dispose()
+    buf = boxBuffers(capacity, buf.mesh.material as MeshBasicMaterial)
+    changed = true
+  }
+  const m = buf.matrices
+  const fades = buf.fades
+  let moved = changed
+  let faded = changed
+  for (let i = 0; i < n; i++) {
+    const e = list[i]!
+    const p = e.at!.position
+    const k = e.scale
+    const sx = (e.bx1 - e.bx0) * k, sy = (e.by1 - e.by0) * k, sz = (e.bz1 - e.bz0) * k
+    const tx = p.x + ((e.bx0 + e.bx1) / 2) * k, ty = p.y + ((e.by0 + e.by1) / 2) * k, tz = p.z + ((e.bz0 + e.bz1) / 2) * k
+    const j = i * 16
+    if (m[j] !== Math.fround(sx) || m[j + 5] !== Math.fround(sy) || m[j + 10] !== Math.fround(sz) || m[j + 12] !== Math.fround(tx) || m[j + 13] !== Math.fround(ty) || m[j + 14] !== Math.fround(tz) || m[j + 15] !== 1) {
+      m[j] = sx; m[j + 1] = 0; m[j + 2] = 0; m[j + 3] = 0
+      m[j + 4] = 0; m[j + 5] = sy; m[j + 6] = 0; m[j + 7] = 0
+      m[j + 8] = 0; m[j + 9] = 0; m[j + 10] = sz; m[j + 11] = 0
+      m[j + 12] = tx; m[j + 13] = ty; m[j + 14] = tz; m[j + 15] = 1
+      moved = true
+    }
+    // Whole steps in the entry; the share is written as a float32 here only.
+    const share = e.fade / BOX_FADE_STEPS
+    if (fades[i] !== Math.fround(share)) { fades[i] = share; faded = true }
+  }
+  if (moved) buf.mesh.instanceMatrix.needsUpdate = true
+  if (faded) buf.mesh.geometry.getAttribute('aFade').needsUpdate = true
+  if (changed) {
+    const col = buf.colors
+    for (let i = 0; i < n; i++) {
+      const e = list[i]!
+      col[i * 3] = e.fr; col[i * 3 + 1] = e.fg; col[i * 3 + 2] = e.fb
+    }
+    buf.mesh.instanceColor!.needsUpdate = true
+    buf.mesh.count = n
+  }
+  return buf
+}
+
 /** A dot takes no taps: the shard it replaces is too small to aim at (TapTarget MIN_VISIBLE_PX). */
 function noRaycast(): void {}
 
@@ -135,6 +243,10 @@ export function FarShardDots(): JSX.Element {
   const buf = useRef<DotBuffers | null>(null)
   buf.current ??= dotBuffers(FIRST_CAPACITY)
   const material = useMemo(dotMaterial, [])
+  const boxHolder = useRef<Group>(null)
+  const boxMat = useMemo(boxMaterial, [])
+  const boxes = useRef<BoxBuffers | null>(null)
+  boxes.current ??= boxBuffers(FIRST_BOXES, boxMat)
   const fit = useMemo(() => (renderer: WebGLRenderer) => { sizeDisc(material, renderer.getPixelRatio(), renderer.getSize(canvasSize).y) }, [material])
 
   useFrame((state) => {
@@ -143,6 +255,16 @@ export function FarShardDots(): JSX.Element {
     const was = buf.current!
     const now = writeDots(farCull, was, changed)
     buf.current = now
+    const wasBoxes = boxes.current!
+    const nowBoxes = writeBoxes(farCull, wasBoxes, farCull.boxesChanged)
+    boxes.current = nowBoxes
+    const holder = boxHolder.current
+    if (holder && nowBoxes.mesh.parent !== holder) {
+      if (wasBoxes.mesh.parent) wasBoxes.mesh.parent.remove(wasBoxes.mesh)
+      holder.add(nowBoxes.mesh)
+    }
+    const anyBoxes = farCull.boxCount > 0
+    if (nowBoxes.mesh.visible !== anyBoxes) nowBoxes.mesh.visible = anyBoxes
     const p = points.current
     if (!p) return
     if (p.geometry !== now.geometry) p.geometry = now.geometry
@@ -151,8 +273,19 @@ export function FarShardDots(): JSX.Element {
   })
 
   // Gone: every shard shown again, and the buffers freed.
-  useEffect(() => () => { farCull.restore(); buf.current?.geometry.dispose() }, [])
+  useEffect(() => () => {
+    farCull.restore()
+    buf.current?.geometry.dispose()
+    const b = boxes.current
+    if (b) { b.mesh.removeFromParent(); b.mesh.geometry.dispose(); b.mesh.dispose() }
+  }, [])
   useEffect(() => () => material.dispose(), [material])
+  useEffect(() => () => boxMat.dispose(), [boxMat])
 
-  return <points ref={points} name="far-shard-dots" geometry={buf.current.geometry} material={material} visible={false} frustumCulled={false} renderOrder={DOTS_ORDER} raycast={noRaycast} onBeforeRender={fit} />
+  return (
+    <>
+      <points ref={points} name="far-shard-dots" geometry={buf.current.geometry} material={material} visible={false} frustumCulled={false} renderOrder={DOTS_ORDER} raycast={noRaycast} onBeforeRender={fit} />
+      <group ref={boxHolder} name="far-shard-boxes-holder" />
+    </>
+  )
 }

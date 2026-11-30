@@ -19,7 +19,8 @@ import { editingId, useShards, type WorldItem } from '../store/useShards'
 import { WALL_BREATH_SECONDS } from './Rooms'
 import { WalkContactHint } from './WalkContactHint'
 import { glowReachDoublings, pointLookOf } from '../lib/pointLook'
-import { farCull, farCullEntry, setShard, type FarCullEntry } from './farCull'
+import { farCull, farCullEntry, setForm, setShard, type FarCullEntry } from './farCull'
+import { FarLod } from './farLod'
 import { ShardMesh } from './ShardMesh'
 import { GHOST_OPACITY } from './shardFaces'
 import { regionBox, type Box } from '../lib/clip'
@@ -397,7 +398,10 @@ export function PlacedShard({ w, birth, moving = false, tappable = true, drawnRe
     <group ref={far.at} position={w.centre} visible={!hidden}>
       {/* Hidden and shown each frame by its size on screen (scene/farCull.ts), apart from the reach's own `visible` above. */}
       <group ref={far.group}>
-        <PlacedShardBody shardKey={w.key} shard={w.shard} trusted={trustedPlacement(w.container, w.author)} scale={w.scale} clip={w.clip} pose={w.pose} centre={told.current} birth={birth} moving={moving} tappable={tappable && !hidden && !passesTaps(w.key)} drawnRef={far.drawn} occludes={occludes && !hidden} />
+        {/* Its form in the cull, for what it draws to ask without a render (scene/farLod.ts). */}
+        <FarLod.Provider value={far.entry}>
+          <PlacedShardBody shardKey={w.key} shard={w.shard} trusted={trustedPlacement(w.container, w.author)} scale={w.scale} clip={w.clip} pose={w.pose} centre={told.current} birth={birth} moving={moving} tappable={tappable && !hidden && !passesTaps(w.key)} drawnRef={far.drawn} occludes={occludes && !hidden} />
+        </FarLod.Provider>
       </group>
     </group>
   )
@@ -406,10 +410,12 @@ export function PlacedShard({ w, birth, moving = false, tappable = true, drawnRe
 /**
  * A world shard's place in the size cull (scene/farCull.ts), while `on`: its
  * entry kept current with what it draws, at what scale, and whether it is
- * moving or being born. The refs go on its positioned group, the group the
- * cull hides, and what it draws (handed on to `drawnRef` as well).
+ * moving or being born, and the pose and cut its box is measured for. The
+ * refs go on its positioned group, the group the cull hides, and what it
+ * draws (handed on to `drawnRef` as well); `entry`, while `on`, is what
+ * FarLod hands down.
  */
-function useFarCull(on: boolean, w: PlacedShardDraw, moving: boolean, birth: number | undefined, drawnRef: ((g: Group | null) => void) | undefined): { at: (g: Group | null) => void; group: (g: Group | null) => void; drawn: (g: Group | null) => void } {
+function useFarCull(on: boolean, w: PlacedShardDraw, moving: boolean, birth: number | undefined, drawnRef: ((g: Group | null) => void) | undefined): { at: (g: Group | null) => void; group: (g: Group | null) => void; drawn: (g: Group | null) => void; entry: FarCullEntry | null } {
   const entry = useRef<FarCullEntry | null>(null)
   entry.current ??= farCullEntry(w.key)
   const e = entry.current
@@ -420,6 +426,7 @@ function useFarCull(on: boolean, w: PlacedShardDraw, moving: boolean, birth: num
     e.moving = moving
     e.birth = birth
     setShard(e, w.shard, farCullUnits(w.shard))
+    setForm(e, w.pose, w.clip)
   })
   useLayoutEffect(() => {
     if (!on) return
@@ -429,7 +436,7 @@ function useFarCull(on: boolean, w: PlacedShardDraw, moving: boolean, birth: num
   const at = useCallback((g: Group | null) => { e.at = g }, [e])
   const group = useCallback((g: Group | null) => { e.group = g }, [e])
   const drawn = useCallback((g: Group | null) => { e.drawn = g; drawnRef?.(g) }, [e, drawnRef])
-  return { at, group, drawn }
+  return { at, group, drawn, entry: on ? e : null }
 }
 
 /**

@@ -10,8 +10,12 @@
  *
  * - At 2^14 from HOP's farthest orbit the town is a few pixels: under 20 draw
  *   calls with the cull (one: the dots), against 400 without it.
- * - At 2^0 nothing changes: the same draw calls with the cull as without, and
- *   no dots.
+ * - At the middle zooms (owner, 2026-11-30: "at any zoom below that to 2^7 has
+ *   a noticeable slowdown when the block 101 city is in the viewport") the
+ *   ladder draws the town's specks as boxes in one draw and the rest without
+ *   their vertex dots: far fewer draw calls.
+ * - At 2^0 nothing near changes: every shard over LITE_SHOW_PX on screen is
+ *   drawn in full, dots and all, and nothing is a dot.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -34,7 +38,7 @@ import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import { canonicalQuaternion, viewAxes, type Position } from '../../lib/space'
 import { PlacedShard, drawableShards } from '../WorldShards'
 import { FarShardDots } from '../FarShardDots'
-import { farCull } from '../farCull'
+import { LITE_SHOW_PX, TIER_FULL, farCull } from '../farCull'
 
 const axes = viewAxes(canonicalQuaternion())
 const anchor: Position = { x: 1n << 60n, y: 1n << 60n, z: 1n << 60n }
@@ -70,11 +74,14 @@ function drawCalls(root: Object3D): number {
   return n
 }
 
+// Each hub mounts 200 shards and runs 16 frames a little apart, twice: longer than the default.
+vi.setConfig({ testTimeout: 60_000 })
+
 let r: R3fRoot | null = null
 afterEach(async () => { await r?.unmount(); r = null })
 
 /** The town at `scaleExp` with the camera `d` out on +z looking at the render origin, on a 1,080 px tall view; draw calls after a few frames. */
-async function hub(scaleExp: number, d: number, cull: boolean): Promise<{ draws: number; shards: number; dots: number }> {
+async function hub(scaleExp: number, d: number, cull: boolean): Promise<{ draws: number; shards: number; dots: number; boxes: number; nearNotFull: number; near: number }> {
   // HOP's reach at its farthest orbit (buildZoom.ts).
   const placed = drawableShards(town, anchor, 0, scaleExp, axes, 768)
   r = await r3fRoot({ width: 1920, height: 1080 })
@@ -86,8 +93,19 @@ async function hub(scaleExp: number, d: number, cull: boolean): Promise<{ draws:
   cam.position.set(0, 0, d)
   cam.lookAt(0, 0, 0)
   cam.updateProjectionMatrix()
-  for (let f = 0; f < 5; f++) await r.frame()
-  const out = { draws: drawCalls(r.state().scene), shards: placed.length, dots: farCull.dotCount }
+  // Long enough apart for a box to fade in whole (BOX_FADE_MS), and enough frames for every box to be measured (BOX_MEASURE_PER_FRAME).
+  for (let f = 0; f < 16; f++) { await r.frame(); await new Promise((done) => setTimeout(done, 30)) }
+  // The shards large on screen: each must be drawn in full, its dots shown.
+  const proj = 1080 / 2 / Math.tan((55 * Math.PI) / 360)
+  let near = 0, nearNotFull = 0
+  for (const e of farCull.entries) {
+    const p = e.at!.position
+    const px = (Math.max(e.ownUnits, e.measuredUnits) * e.scale * proj) / Math.hypot(p.x - cam.position.x, p.y - cam.position.y, p.z - cam.position.z)
+    if (px <= LITE_SHOW_PX) continue
+    near++
+    if (e.tier !== TIER_FULL || !e.detail || e.hidden) nearNotFull++
+  }
+  const out = { draws: drawCalls(r.state().scene), shards: placed.length, dots: farCull.dotCount, boxes: farCull.boxCount, near, nearNotFull }
   await r.unmount()
   r = null
   return out
@@ -103,13 +121,25 @@ describe('a 200-shard hub', () => {
     expect(withCull.dots).toBeGreaterThan(180)
   })
 
-  it('at 2^0, up close, nothing changes: the same draw calls, and no dots', async () => {
+  it('at the middle zooms: the specks one draw of boxes, the rest without their vertex dots', async () => {
+    for (const exp of [4, 7]) {
+      const without = await hub(exp, 96, false)
+      const withCull = await hub(exp, 96, true)
+      expect(withCull.boxes).toBeGreaterThan(0)
+      expect(withCull.draws).toBeLessThan(without.draws / 2)
+      expect(withCull.nearNotFull).toBe(0)
+    }
+  })
+
+  it('at 2^0, up close, nothing near changes: every shard large on screen drawn in full, and no dots', async () => {
     for (const d of [2, 30, 96]) {
       const without = await hub(0, d, false)
       const withCull = await hub(0, d, true)
       expect(withCull.shards).toBeGreaterThan(0)
       expect(withCull.dots).toBe(0)
-      expect(withCull.draws).toBe(without.draws)
+      expect(withCull.near).toBeGreaterThan(0)
+      expect(withCull.nearNotFull).toBe(0)
+      expect(withCull.draws).toBeLessThanOrEqual(without.draws)
     }
   })
 
@@ -117,5 +147,6 @@ describe('a 200-shard hub', () => {
     await hub(14, 96, true)
     expect(farCull.entries.length).toBe(0)
     expect(farCull.dotCount).toBe(0)
+    expect(farCull.boxCount).toBe(0)
   })
 })

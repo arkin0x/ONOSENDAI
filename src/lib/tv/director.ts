@@ -119,6 +119,30 @@ export interface Beat {
    * Only an accepted stay plays; any other is passed over.
    */
   accepted?: true
+  /**
+   * What an accepted stay's layer did, once worked out (store/useTvTerrain.ts
+   * describeStays), for the chiron and the survey card: a first survey, or
+   * mostly mining or building, with how many blocks it placed and took.
+   */
+  edit?: StayEdit
+}
+
+/** What a BUILDING beat's layer did (Beat `edit`). */
+export interface StayEdit {
+  kind: 'survey' | 'mine' | 'build'
+  placed: number
+  removed: number
+  /** A first survey's card: the ground as anyone can make it at that corner, never what is buried in it. */
+  survey?: SurveyFacts
+}
+
+/** A survey card's facts (lib/terrain/assay.ts GROUND_LOOK, the generator's K): the ground's name and signature rock, its hardness, when it was surveyed; a developed plot has no ground. */
+export interface SurveyFacts {
+  ground: string
+  rock: number | null
+  hardness: number | null
+  surveyed: number
+  developed: boolean
 }
 
 /** A block layer on the tape (kind 33339): its id, its author (the `p` tag, not the builder key that signed it), when, and its public lookup id. */
@@ -164,11 +188,25 @@ export type TapeItem =
   | { kind: 'avatar'; id: string; pubkey: string; at: number; event: NostrEvent }
   /** A reaction to a shard or a move: a line on the ticker, no screen time of its own, as an arrival. */
   | { kind: 'reaction'; id: string; pubkey: string; at: number; content: string; on: 'shard' | 'move' }
+  /**
+   * A blueprint record published (kind 33343, TERRAIN on TV only): its name,
+   * its box and what a finder sees of it (0 empty, null smoke, else a revealed
+   * block), never its prize.
+   */
+  | { kind: 'blueprint'; id: string; pubkey: string; at: number; title: string; size: readonly [number, number, number]; cells: ReadonlyArray<number | null> }
+  /**
+   * A first survey's card, over the TERRAIN shot while its BUILDING beat is
+   * on (scene/tvPainter.ts): never on the tape itself, only painted from the
+   * beat's `edit`.
+   */
+  | ({ kind: 'survey'; id: string; pubkey: string; at: number } & SurveyFacts)
 
 /** How long each kind of segment stays on screen, seconds. A comment's grows with its words. */
 export const BAG_S = 7
 export const OBJECT_S = 7
 export const AVATAR_S = 6
+export const BLUEPRINT_S = 7
+export const SURVEY_S = 6
 export const COMMENT_BASE_S = 4
 export const COMMENT_PER_CHAR_S = 0.05
 export const COMMENT_MAX_S = 16
@@ -179,6 +217,8 @@ export function itemLength(item: TapeItem): number {
   if (item.kind === 'bag') return BAG_S
   if (item.kind === 'object') return OBJECT_S
   if (item.kind === 'avatar') return AVATAR_S
+  if (item.kind === 'blueprint') return BLUEPRINT_S
+  if (item.kind === 'survey') return SURVEY_S
   if (item.kind === 'reaction') return 0
   const chars = Math.min(QUOTE_MAX + 1, item.text?.length ?? 64)
   return Math.min(COMMENT_MAX_S, COMMENT_BASE_S + chars * COMMENT_PER_CHAR_S)

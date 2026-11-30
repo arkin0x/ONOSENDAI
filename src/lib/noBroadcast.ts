@@ -43,12 +43,13 @@ export const NO_BROADCAST = 'no-broadcast'
 /**
  * The kinds the tutorial's events are tagged on: a movement action (3333), a
  * bag (33330), a public object (33331), an item listing (33340), a comment
- * (1111), a reaction (7) and a TERRAIN block layer (33339: signed by a
+ * (1111), a reaction (7), a TERRAIN block layer (33339: signed by a
  * builder key, not through signEvent, so store/terrainShare.ts signedLayerTags
- * adds it, for the layer's author). Literals, so this module imports nothing (the
+ * adds it, for the layer's author) and a blueprint record (33343: TV shows
+ * NEW BLUEPRINT for one). Literals, so this module imports nothing (the
  * store, the signers and the counting rules all use it).
  */
-export const TAGGED_KINDS: ReadonlySet<number> = new Set([3333, 33330, 33331, 33340, 1111, 7, 33339])
+export const TAGGED_KINDS: ReadonlySet<number> = new Set([3333, 33330, 33331, 33340, 1111, 7, 33339, 33343])
 
 /** Whether an event carries the no-broadcast tag: any tag whose first element is `no-broadcast` (spec §8.13). */
 export function noBroadcast(e: { tags: string[][] }): boolean {

@@ -27,6 +27,7 @@ import { AVATAR_KIND, avatarShard } from '../avatar'
 import { REACTION_KIND, parseReaction } from '../social'
 import type { Beat, LayerMark, TapeItem } from './director'
 import { LAYER_KIND, layerShape } from '../terrain/blockLayer'
+import { BLUEPRINT_RECORD_KIND, TITLE_MAX, readRecord } from '../blueprint/format'
 import { cleanText } from './text'
 import { noBroadcast } from '../noBroadcast'
 
@@ -153,6 +154,12 @@ export function itemOf(ev: NostrEvent): TapeItem | null {
     try { if (!fromPayload(JSON.parse(ev.content), `${ev.pubkey}:${d}`)) return null } catch { return null }
     return { kind: 'object', ...base, event: ev }
   }
+  if (ev.kind === BLUEPRINT_RECORD_KIND) {
+    // Checked as a reader checks it (DECK-0010 §5.4); its name and what a finder sees, never the prize.
+    const r = readRecord(ev as Parameters<typeof readRecord>[0])
+    if (!r) return null
+    return { kind: 'blueprint', ...base, title: cleanText(r.title, TITLE_MAX) || 'blueprint', size: [r.sheet.size.x, r.sheet.size.y, r.sheet.size.z], cells: r.cells }
+  }
   if (ev.kind === AVATAR_KIND) {
     // An empty avatar clears it: nothing to show.
     return avatarShard(ev) ? { kind: 'avatar', ...base, event: ev } : null
@@ -237,7 +244,8 @@ export class TapeReader {
    */
   constructor(from: number, private ask: Ask, private now: () => number = () => Math.floor(Date.now() / 1000), private withItems = true, private withLayers = false, private layerBudget = LAYER_ASKS_PER_MIN, private clockMs: () => number = () => Date.now()) {
     this.readTo = from
-    this.kinds = withItems ? [ACTION_KIND, HIDDEN_KIND, OBJECT_KIND, AVATAR_KIND] : [ACTION_KIND]
+    // Blueprint records only where TERRAIN plays on TV (its NEW BLUEPRINT card).
+    this.kinds = withItems ? [ACTION_KIND, HIDDEN_KIND, OBJECT_KIND, AVATAR_KIND, ...(withLayers ? [BLUEPRINT_RECORD_KIND] : [])] : [ACTION_KIND]
   }
 
   /** How many authors the tape remembers for its layer question (tests). */

@@ -85,6 +85,8 @@ export function segmentDoing(item: TapeItem): string {
   if (item.kind === 'object') return 'PUBLISHED AN OBJECT'
   if (item.kind === 'avatar') return 'NEW AVATAR'
   if (item.kind === 'reaction') return 'REACTED'
+  if (item.kind === 'blueprint') return 'MADE A BLUEPRINT'
+  if (item.kind === 'survey') return 'SURVEYED'
   return item.on === 'bag' ? 'COMMENTED ON A BAG' : 'COMMENTED ON A MOVE'
 }
 

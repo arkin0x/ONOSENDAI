@@ -1357,9 +1357,11 @@ let countSerial = 0
  * COUNT unsupported, or refused for want of AUTH). Never signs in: a count
  * is a cheap first look, and whoever asks falls back to a REQ, which does.
  * nostr-tools puts no deadline on a COUNT, so this does, and forgets the
- * request when it passes.
+ * request when it passes. `onSent` is told once the COUNT is queued on the
+ * socket: a REQ asked after that goes out behind it, so its answer cannot
+ * hold the count up (selfSync.ts startCount).
  */
-export async function countRelay(url: string, filter: Filter, maxWait = MAX_WAIT_MS): Promise<number | null> {
+export async function countRelay(url: string, filter: Filter, maxWait = MAX_WAIT_MS, onSent?: () => void): Promise<number | null> {
   const norm = normalizeURL(url)
   const deadline = Date.now() + maxWait
   const left = (): number => Math.max(0, deadline - Date.now())
@@ -1372,8 +1374,11 @@ export async function countRelay(url: string, filter: Filter, maxWait = MAX_WAIT
   const id = `count:onosendai:${++countSerial}`
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
+    const counting = relay.count([filter], { id })
+    // Queued on the socket now, ahead of anything asked after this returns (`onSent`).
+    onSent?.()
     const n = await Promise.race([
-      relay.count([filter], { id }),
+      counting,
       new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), left()) }),
     ])
     return typeof n === 'number' && Number.isFinite(n) ? n : null
@@ -1506,6 +1511,8 @@ interface AskOptions {
   /** While events keep coming, wait at least this long after each, up to `capAt` (ReadOptions.stream). */
   quietMs?: number
   capAt?: number
+  /** No deadline while the socket is receiving: ends only after silence (ReadOptions.untilSilent). */
+  untilSilent?: UntilSilent
   /**
    * Events another relay of the same question already sent, checked, by id
    * (queryRelays). One this relay sends again is taken from here, neither
@@ -1566,11 +1573,41 @@ const NO_ANSWER = 'no answer in time'
  * before they are merged: whoever keeps what a read brought by relay
  * (lib/ownBacklog.ts) hears it there.
  */
-export interface ReadOptions { evenHung?: boolean; offThread?: boolean; stream?: { quietMs: number; capMs: number }; graceMs?: number; written?: boolean; perRelay?: boolean; only?: string[]; onAnswers?: (answers: RelayAnswer[]) => void }
+/**
+ * `untilSilent`: no deadline and no cap while the relay's socket is still
+ * receiving. The question ends as no answer in time only once the socket
+ * has sent nothing at all for `silenceMs` (frameAge), or this question has
+ * had nothing of its own for `stallMs` while the socket carries other
+ * traffic (a REQ the relay dropped). For the pages of a long catch-up on a
+ * slow link (owner's chain, 2026-11-29): a page cut off by a deadline while
+ * it was still arriving went on downloading, unread, ahead of the next
+ * page, whose own wait then ran out behind it; every retry asked again and
+ * fed the same loop. `maxWait` still bounds the connect.
+ *
+ * Bounded all the same (review of #1008): a question whose filter names how
+ * many events it wants (`limit`, or its `ids`) ends once the relay has sent
+ * more than that and UNTIL_SILENT_SLACK besides, so a relay trickling events
+ * forever, or flooding forged ones, cannot hold it open; and with `endAt` it
+ * ends then whatever is still arriving. Either way what arrived is kept, and
+ * checked like any answer.
+ */
+export interface UntilSilent { silenceMs: number; stallMs: number; endAt?: number }
+
+/** How many events past what a filter asked for a relay may send before the question is ended (untilSilent). */
+export const UNTIL_SILENT_SLACK = 10
+
+/** The most distinct events a question asked of one relay should bring, from its filter: its `limit`, or how many `ids` it names. */
+function askedFor(filter: Filter | Filter[]): number | undefined {
+  if (Array.isArray(filter)) return undefined
+  if (typeof filter.limit === 'number') return filter.limit
+  return Array.isArray(filter.ids) ? filter.ids.length : undefined
+}
+
+export interface ReadOptions { evenHung?: boolean; offThread?: boolean; stream?: { quietMs: number; capMs: number }; untilSilent?: UntilSilent; graceMs?: number; written?: boolean; perRelay?: boolean; only?: string[]; onAnswers?: (answers: RelayAnswer[]) => void }
 
 /** `filter` may be several: one REQ, one EOSE, the union of their matches (NIP-01). */
 async function askOne(url: string, filter: Filter | Filter[], deadline: number, opts: AskOptions = {}): Promise<RelayAnswer> {
-  const { answerMs, onSent, stop, onEvent, deferChecks, quietMs, capAt, shared, decides } = opts
+  const { answerMs, onSent, stop, onEvent, deferChecks, quietMs, capAt, shared, decides, untilSilent } = opts
   const remaining = (): number => Math.max(0, deadline - Date.now())
   const late = (events: NostrEvent[] = []): RelayAnswer => ({ url, outcome: 'unreachable', reason: NO_ANSWER, events })
   if (stop?.aborted) return late()
@@ -1601,6 +1638,7 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
         ? { ...given, reason: AUTH_STALLED }
         : given
       clearTimeout(timer)
+      clearTimeout(silence)
       stop?.removeEventListener('abort', onStop)
       if (sub) {
         // close() does not clear nostr-tools' own EOSE timer; left running it
@@ -1630,7 +1668,21 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
       const want = Math.min(Date.now() + quietMs, capAt ?? Infinity)
       if (want > endsAt) arm(want - Date.now())
     }
-    if (answerMs === undefined) arm(remaining())
+    // `untilSilent`: no deadline; a look every so often at when the socket, and this question, last heard anything.
+    let silence: ReturnType<typeof setTimeout> | undefined
+    let ownAt = Date.now()
+    const asked = untilSilent ? askedFor(filter) : undefined
+    const most = asked === undefined ? Infinity : asked + UNTIL_SILENT_SLACK
+    const listen = (): void => {
+      if (!untilSilent || settled) return
+      const now = Date.now()
+      const socketAt = now - frameAge(url)
+      const heard = Math.max(ownAt, socketAt)
+      if (now - heard >= untilSilent.silenceMs || now - ownAt >= untilSilent.stallMs || (untilSilent.endAt !== undefined && now >= untilSilent.endAt)) { outOfTime(); return }
+      const next = Math.min(untilSilent.silenceMs - (now - heard), untilSilent.stallMs - (now - ownAt), untilSilent.endAt === undefined ? Infinity : untilSilent.endAt - now)
+      silence = setTimeout(listen, Math.max(50, Math.min(next, 1_000)))
+    }
+    if (untilSilent) { ownAt = Date.now(); listen() } else if (answerMs === undefined) arm(remaining())
     const open = (): void => {
       // False once this subscription is closed to sign in and ask again: its close is not the answer.
       let current = true
@@ -1639,8 +1691,11 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
         const take = (e: NostrEvent): void => {
           if (settled || events.has(e.id)) return
           events.set(e.id, e)
+          ownAt = Date.now()
           stretch()
           onEvent?.(e)
+          // More than it was asked for, and the slack besides: a relay that would never stop (untilSilent).
+          if (events.size > most) outOfTime()
         }
         sub = relay.subscribe(Array.isArray(filter) ? filter : [filter], {
           // nostr-tools reads the id before parsing: one another relay of
@@ -1704,7 +1759,7 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
           },
           eoseTimeout: NOSTR_TOOLS_EOSE_MS,
         }) as unknown as OpenSub
-        if (answerMs !== undefined && timer === undefined) arm(answerMs)
+        if (answerMs !== undefined && timer === undefined && !untilSilent) arm(answerMs)
         onSent?.()
       } catch (err) {
         finish({ url, outcome: 'unreachable', reason: err instanceof Error ? err.message : String(err), events: got() })
@@ -1750,7 +1805,7 @@ async function queryRelays(relays: string[], filter: Filter, maxWait = MAX_WAIT_
   // nothing has passed yet when it lands.
   const shared = new Map<string, NostrEvent>()
   const answers = await Promise.all(urls.map((url): Promise<RelayAnswer> => asked.includes(url)
-    ? signInWithin(url, signInMs).then((signedIn) => askOne(url, filter, deadlineFor(url, signedIn), { decides: !!(opts.perRelay || opts.written), deferChecks: opts.deferChecks, shared: opts.deferChecks || opts.written || opts.perRelay ? undefined : shared, stop: early.signal, ...(opts.stream ? { quietMs: opts.stream.quietMs, capAt: Date.now() + opts.stream.capMs } : {}) })).then((a) => {
+    ? signInWithin(url, signInMs).then((signedIn) => askOne(url, filter, deadlineFor(url, signedIn), { decides: !!(opts.perRelay || opts.written), deferChecks: opts.deferChecks, shared: opts.deferChecks || opts.written || opts.perRelay ? undefined : shared, stop: early.signal, ...(opts.stream ? { quietMs: opts.stream.quietMs, capAt: Date.now() + opts.stream.capMs } : {}), ...(opts.untilSilent ? { untilSilent: opts.untilSilent } : {}) })).then((a) => {
       if (opts.graceMs !== undefined && a.outcome === 'answered' && pinned.includes(url)) setTimeout(() => early.abort(), opts.graceMs)
       opts.onAnswer?.(a)
       return a
@@ -1794,7 +1849,7 @@ async function askChecked(relays: string[], filter: Filter, maxWait: number, opt
     answers = await queryRelays(relays, filter, maxWait, opts)
   } else {
     const checks = answerChecks<RelayAnswer>()
-    answers = await checks.kept(await queryRelays(relays, filter, maxWait, { evenHung: opts.evenHung, perRelay: opts.perRelay, written: opts.written, stream: opts.stream, deferChecks: true, onAnswer: checks.onAnswer }))
+    answers = await checks.kept(await queryRelays(relays, filter, maxWait, { evenHung: opts.evenHung, perRelay: opts.perRelay, written: opts.written, stream: opts.stream, untilSilent: opts.untilSilent, deferChecks: true, onAnswer: checks.onAnswer }))
   }
   opts.onAnswers?.(answers)
   return answers

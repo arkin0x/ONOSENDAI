@@ -86,6 +86,7 @@
  * | (F) a fresh JUMP press in the air: falling, after a jump, or in a bounce's arc | a double jump of 3 (DOUBLE_JUMP_HEIGHT) from where you are, never lowering the arc, once until the next landing (a bounce's included): nothing of its own, the arc just goes on; where it comes down is published as any fall's landing |
  * | Down, or a held Up off a floor | nothing: no flying |
  * | (E) a landing on a face with `bounce` (EXPERIMENTAL, lib/walkBounce.ts) | the landing's hop, only when it is somewhere new: one hop straight from the landing before it, however you steered in the air, while that hop is affordable (else the steer points, as (B)); the launch is the next arc of the same fall, so bouncing in place makes nothing. Down just before the landing absorbs it: it lands as (A) |
+ * | riding a moving object (an `anim` that moves without turning: the ride, below) | nothing while in contact; ONE hop from the boarding spot when contact ends |
  * | (E) a step up onto a fixed-height bounce pad, or any arrival onto a springboard (a level walk onto a flush pad included) | the walk segment closes there, a normal hop, and the launch is a jump from it: bouncing back onto the pad makes nothing more. A "reflect" pad does nothing on arrival, springboard or not: it fell from nowhere. Down just before absorbs it |
  *
  * NOTHING TO CATCH YOU (arkinox, 2026-11-22: "when you have gravity on, and
@@ -140,11 +141,13 @@ import { moveDirection, type MoveName } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
-import { MAX_COMPUTE_HEIGHT, checkWalkLanes, dropWalkLanes, samePosition, setWalkLaneHooks, useCyberspace } from './useCyberspace'
+import { AIM_CHANGED_MESSAGE, MAX_COMPUTE_HEIGHT, PLANE_WAITS_FALL, PLANE_WAITS_STEP, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace } from './useCyberspace'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { standing, walkStep, type WalkStep } from './walkStep'
 import { planWalkMove, walkHeading, type Stepper, type WalkHeading } from '../lib/walkSlide'
-import { anyBounce, floorPad, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallsBuilt, warmWalls, type WallItem } from './walkWalls'
+import { anyBounce, floorPad, movesWalkers, movingNear, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallShift, wallsBuilt, warmWalls, type WallItem } from './walkWalls'
+import { worldNow } from '../lib/worldClock'
+import { longestCycle, walkMotionOf } from '../lib/walkMotion'
 import { DOUBLE_JUMP_SPEED, JUMP_HEIGHT, JUMP_SPEED, WALK_GRAVITY, arcApex, arcHeight, arcPeak, arcSpeed, fallLimit, fallReach, jumpRise, launchSpeed, loadGravity, loadHardGravity, nothingCatches, canStillLand, reachedHeight, saveGravity, saveHardGravity, type FallLimit, type RescueBox } from './walkGravity'
 import { bounceStrength, launchHeight } from '../lib/walkBounce'
 import { sfx } from '../lib/sfx'
@@ -280,6 +283,8 @@ export interface WalkState {
   gravity: boolean
   /** A fall or a jump is in the air: its hops are made when it resolves. */
   falling: boolean
+  /** Riding a moving object (the ride, below): nothing is published until contact ends. */
+  riding: boolean
   /**
    * The pad mode WALK was entered from, and goes back to when it is left
    * (store/padMode.ts enterWalk and leaveWalk; arkinox, 2026-11-12). HOP
@@ -325,6 +330,9 @@ export interface WalkState {
   settle: () => void
 }
 
+/** Why WALK stopped when the plane on screen changed before a step was signed: nothing was sent. */
+export const WALK_AIM_CHANGED_MESSAGE = 'WALK stopped: the plane on screen changed before that step was signed, so it was not sent. Step again to walk on from here.'
+
 /** Something of the store's is still working on a move: a proof, a route, a cloud job. */
 function moveBusy(): boolean {
   const s = useCyberspace.getState()
@@ -340,6 +348,7 @@ export const useWalk = create<WalkState>((set, get) => ({
   gravity: loadGravity(),
   hardGravity: loadHardGravity(),
   falling: false,
+  riding: false,
   from: 'hop',
 
   setGravity: (on) => {
@@ -349,7 +358,8 @@ export const useWalk = create<WalkState>((set, get) => ({
     if (!useCyberspace.getState().walking) return
     useToast.getState().show({ label: 'GRAVITY', meta: on ? 'ON' : 'OFF', mark: 'walk', ms: BRIEF_TOAST_MS })
     // (D): the fall ends where it is, one hop there.
-    if (!on) { if (fall) endFall(reachedPoint(fall, nowMs())); return }
+    // Gravity off while riding: contact ends, one hop to where you are (the ride, below).
+    if (!on) { if (fall) endFall(reachedPoint(fall, nowMs())); else if (ride) endRide(useCyberspace.getState().cursor); return }
     refreshDown()
     fallIfAirborne()
   },
@@ -372,10 +382,15 @@ export const useWalk = create<WalkState>((set, get) => ({
     if (!useCyberspace.getState().atHead()) return
     const { position } = useCyberspace.getState()
     useCyberspace.setState({ walking: true, cursor: { ...position } })
+    // Moving walls where they are drawn now, before anything asks for a floor:
+    // outside WALK they stood still (tickRide), so a car that went away while
+    // you were out lets you fall instead of holding you where it was.
+    setWallTime(rideClock.now())
     // The shards' walls, and the objects they place, ready before the first step.
     warmWalls(useCyberspace.getState().plane, useCyberspace.getState().position)
     clearSettle()
     dropFall()
+    dropRide()
     dropWalkLanes()
     set({ queue: [], open: null, running: null, handed: 0, behind: 0, from: 'hop' })
     refreshDown()
@@ -395,8 +410,10 @@ export const useWalk = create<WalkState>((set, get) => ({
     // Whatever is held stops walking too (review of #651): a STOP, or a step
     // that did not land, is never walked on by a held key or pad key.
     holdReleaseAll()
-    // A fall not yet resolved has made nothing: it goes with the queue.
+    // A fall not yet resolved has made nothing: it goes with the queue. So
+    // does a ride: you are back where the chain has you, the boarding spot.
     dropFall()
+    dropRide()
     set({ queue: [], open: null, running: null, handed: 0, behind: 0 })
     // Whatever is in flight goes too: the lanes, a proof is killed, a route
     // abandoned, a cloud flow ended the way X ends it (cancel). What was
@@ -448,8 +465,8 @@ export const useWalk = create<WalkState>((set, get) => ({
       else downInAirAt = nowMs()
       return
     }
-    const { queue, open } = get()
-    const from = open?.end ?? queue[queue.length - 1] ?? cs.position
+    const { open } = get()
+    const from = walkFrom()
     // Under gravity Up is a jump, and Down does nothing: no flying (it only
     // keeps a springboard from launching you as you walk on, (E)).
     if (gravity && vertical) { if (rising) jump(from); else downInAirAt = nowMs(); return }
@@ -470,6 +487,13 @@ export const useWalk = create<WalkState>((set, get) => ({
     const next: Position = { ...move.to }
     const sign = move.along.dir
     const side = move.side
+    // Riding: a step on the moving object is no move of the chain's; a step off it ends the ride (rideStep).
+    if (ride) {
+      rideStep(next, items)
+      if (gravity) fallIfAirborne()
+      if (gravity && !fall && !ride) padLaunch(next, heightOf(next, g) > heightOf(from, g), items)
+      return
+    }
     // A segment is one heading: a step up or down a stair keeps it open, so
     // a flight is one hop (the same work per axis as its steps, in fewer
     // events). A diagonal heading is two axes, still one hop; a slide along a
@@ -554,8 +578,8 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
   if (fall) return airStep(fall, heading, true)
   const gravity = useWalk.getState().gravity
   const g = gravity ? down : WORLD_DOWN
-  const { queue, open } = useWalk.getState()
-  const from = open?.end ?? queue[queue.length - 1] ?? cs.position
+  const { open } = useWalk.getState()
+  const from = walkFrom()
   const items = wallItemsAt(cs.plane, from)
   takeWallWait()
   const stands = gravity ? (at: Position): boolean => standing(at, items, true, g) : undefined
@@ -569,6 +593,13 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
   if (probe) return { kind: 'moved', from, to: move.to }
   if (move.by) wallChip(move.by)
   const next: Position = { ...move.to }
+  // Riding: as a press's step (rideStep).
+  if (ride) {
+    rideStep(next, items)
+    if (gravity) fallIfAirborne()
+    if (gravity && !fall && !ride) padLaunch(next, heightOf(next, g) > heightOf(from, g), items)
+    return { kind: 'moved', from, to: next }
+  }
   const budget = open !== null && segmentAffordable(open.from, next, cs.plane)
   if (open && open.cells && budget && onLine(open.from, open.cells, next)) {
     setOpen({ ...open, end: next, cells: [...open.cells, next] })
@@ -715,6 +746,10 @@ interface Fall {
   rescue: { from: Position; items: WallItem[]; boxes: RescueBox[] } | null
   /** When the rescue was last asked (ms): every RESCUE_MS at most, unless the anchor moved. */
   rescuedAt: number
+  /** Its walls include a moving object (lib/walkMotion.ts): where it comes to rest is asked again whenever they move (fallMoved). */
+  moving: boolean
+  /** The walls' motion (walkWalls wallMotionGen) its rest was last asked at. */
+  gen: number
 }
 
 /** Keep a fall's numbers in step with its bigints. */
@@ -907,9 +942,11 @@ export function fallState(): Readonly<Fall> | null {
  */
 function beginFall(from: Position, v0: number, top: bigint, bottom: bigint, lands: boolean, items: WallItem[], plane: number, g: AxisDirection): void {
   clearSettle()
+  // Leaving a moving object (a jump, a step off, a launch): contact ends here, one hop to where the fall starts.
+  if (ride) endRide(from)
   const hadOpen = useWalk.getState().open !== null
   if (hadOpen) closeOpen()
-  fall = { down: g, anchor: { ...from }, waypoints: [], h0: heightOf(from, g), t0: nowMs(), v0, top, bottom, lands, peak: arcPeak(v0, Number(top)), topN: 0, bottomN: 0, base: 0, topSince: 0, air: null, items, plane, launch: null, doubled: false, unsure: false, rescue: null, rescuedAt: Number.NEGATIVE_INFINITY }
+  fall = { down: g, anchor: { ...from }, waypoints: [], h0: heightOf(from, g), t0: nowMs(), v0, top, bottom, lands, peak: arcPeak(v0, Number(top)), topN: 0, bottomN: 0, base: 0, topSince: 0, air: null, items, plane, launch: null, doubled: false, unsure: false, rescue: null, rescuedAt: Number.NEGATIVE_INFINITY, moving: items.some(movesWalkers), gen: wallMotionGen() }
   syncFall(fall)
   walkFall.active = true
   walkFall.offset = 0
@@ -924,7 +961,7 @@ function fallIfAirborne(): void {
   const cs = useCyberspace.getState()
   const walk = useWalk.getState()
   if (!cs.walking || fall || !walk.gravity) return
-  const from = walk.open?.end ?? walk.queue[walk.queue.length - 1] ?? cs.position
+  const from = walkFrom()
   const items = wallItemsAt(cs.plane, from)
   const g = down
   takeWallWait()
@@ -1046,6 +1083,8 @@ export function tickFall(now: number = nowMs()): boolean {
   const f = fall
   if (!f) return false
   meetCeiling(f, now)
+  // A moving object among its walls moved: it may have come up under the walker, or gone from under it.
+  if (f.moving && f.gen !== wallMotionGen() && fallMoved(f, now)) return true
   const t = Math.max(0, (now - f.t0) / 1000)
   const r = Math.min(arcHeight(f.v0, t), f.topN)
   if (f.unsure && now - f.rescuedAt >= RESCUE_MS) settleUnsure(f, now)
@@ -1358,6 +1397,309 @@ function dropFall(): void {
   if (useWalk.getState().falling) useWalk.setState({ falling: false })
 }
 
+// ---------------------------------------------------------------------------
+// RIDING: a moving object carries the walker (DECK-0003 §1.14 "Walkers").
+
+/**
+ * Riding a moving object (arkinox, 2026-11-29: "after you make contact with
+ * the moving object, you dont have to worry about publishing a movement
+ * until you lose contact with the moving object. simple as that"). Under
+ * GRAVITY, a walker on a face of an object that moves without turning
+ * (lib/walkMotion.ts: `slide`, `orbit`, `lift`, `path`) goes where it goes:
+ *
+ * | What happens | What the chain gets |
+ * |---|---|
+ * | contact: a step, a landing, or the object coming up under you | the segment that brought you closes there, a normal hop (the boarding spot) |
+ * | riding: the object moves, and steps that keep you on it | nothing: the cursor (and the eye) go with it, whole gibson by whole gibson, from the frame's walls (walkWalls setWallTime) |
+ * | contact ends: a step off, the object going from under you, a jump, a launch, gravity off, a turn of the view that changes down | ONE hop, from the boarding spot to where contact ended, proved and signed as any step; a fall that follows publishes its landing as any fall does |
+ * | a ride long enough that its one hop would cost more than the walk's segment budget (segmentAffordable) | the hop to the last point that was affordable goes now, and the ride goes on from there: one hop per segment budget, never one per gibson |
+ * | STOP, leaving WALK, an identity switch, another device moving you | the ride goes with the queue, as a fall in the air does: you are back on the chain's spot, where you boarded |
+ *
+ * A step on the object is planned against its walls where they are this
+ * frame, so you walk about on a moving floor as on a still one. A face of a
+ * still wall over you holds the carry where it is (a ceiling): the object
+ * goes on through you (DECK-0003 §1.14: motion never shuts a walker in), and
+ * you wait there, publishing nothing, until it comes back to you and carries
+ * you again; only if it has not come back within one cycle of its slowest
+ * motion, or HELD_WAIT_MAX_S, whichever is shorter, does contact end there,
+ * and you fall. A wall beside you that holds
+ * a sideways carry ends contact once the object is out from under you, as
+ * any edge. Your facing never turns with
+ * it, and leaving it keeps no speed (§1.14 note). Others see you where your
+ * last hop put you until the ride's hop lands, as during a fall.
+ */
+interface Ride {
+  /** The object carrying you. */
+  item: WallItem
+  /** Where its walls stood when it last carried you, whole gibsons from rest (walkWalls wallShift). */
+  shift: Position
+  /** Where the ride's hop starts: the boarding spot, or the last hop a long ride made. */
+  anchor: Position
+  /** The last point of the ride, which the hop from `anchor` could afford. */
+  last: Position
+  /**
+   * When a still face over you held the carry (Unix seconds), or null: the
+   * ride waits where it held you, publishing nothing, while the object goes
+   * on through you, and carries you again when it comes back to you; after
+   * one cycle of its slowest motion without it (HELD_WAIT_MAX_S at most),
+   * contact ends there.
+   */
+  held: number | null
+  /** Contact just began or came back (boarding, or the object back after a hold): whether you are on its face's own plane is asked at the next frame. */
+  settle: boolean
+}
+
+let ride: Ride | null = null
+
+/**
+ * The longest a ride held under a ceiling waits for its object to come back,
+ * seconds, however slow its cycle: past it, contact ends where you are.
+ */
+export const HELD_WAIT_MAX_S = 20
+
+/** The clock the ride and WALK's moving walls read, Unix seconds: the world clock (lib/worldClock.ts). Tests stand in their own. */
+export const rideClock = { now: (): number => worldNow() }
+
+/** The ride under way, for tests and the DEV handle: read only. */
+export function rideState(): Readonly<Ride> | null {
+  return ride
+}
+
+/** Where the walker is for the next step: riding, the cursor (the ride moves it); else the end of the walk. */
+function walkFrom(): Position {
+  const cs = useCyberspace.getState()
+  if (ride) return cs.cursor
+  const { open, queue } = useWalk.getState()
+  return open?.end ?? queue[queue.length - 1] ?? cs.position
+}
+
+/** The moving object you stand on at `at` (gravity `g`): the face under you is its; null for a still floor or none. */
+function standingOnMoving(at: Position, items: readonly WallItem[], g: AxisDirection): WallItem | null {
+  const under = stepLimit(at, g.axis, g.dir, 1n, items, g)
+  return under.reach === 0n && under.by !== null && movesWalkers(under.by) ? under.by : null
+}
+
+/** Contact: the segment that brought you closes at `at`, and the ride begins there. */
+function board(item: WallItem, at: Position): void {
+  clearSettle()
+  const hadOpen = useWalk.getState().open !== null
+  if (hadOpen) closeOpen()
+  ride = { item, shift: wallShift(item), anchor: { ...at }, last: { ...at }, held: null, settle: true }
+  useWalk.setState({ riding: true })
+  useCyberspace.setState({ cursor: { ...at } })
+  if (hadOpen) pump()
+}
+
+/** The ride moved you to `to`, still on a moving object: past the segment budget, the hop to the last affordable point goes now. */
+function carried(r: Ride, to: Position, plane: number): void {
+  if (samePosition(to, r.last)) return
+  if (!segmentAffordable(r.anchor, to, plane) && !samePosition(r.last, r.anchor)) {
+    const next = [...useWalk.getState().queue, { ...r.last }]
+    useWalk.setState({ queue: next, behind: next.length })
+    r.anchor = { ...r.last }
+    pump()
+  }
+  r.last = { ...to }
+}
+
+/**
+ * Contact ends at `final`: one hop there from where the ride's hop starts,
+ * queued after anything already queued, and proved now. None when it ends
+ * where it began.
+ */
+function endRide(final: Position): void {
+  const r = ride
+  if (!r) return
+  ride = null
+  useWalk.setState({ riding: false })
+  if (!samePosition(final, r.anchor)) {
+    const next = [...useWalk.getState().queue]
+    // Past the segment budget, as a long ride's hops are (carried): the last affordable point first.
+    if (!segmentAffordable(r.anchor, final, useCyberspace.getState().plane) && !samePosition(r.last, r.anchor) && !samePosition(r.last, final)) next.push({ ...r.last })
+    next.push({ ...final })
+    useWalk.setState({ queue: next, behind: next.length })
+  }
+  useCyberspace.setState({ cursor: { ...final } })
+  pump()
+}
+
+/** Forget a ride: it has made nothing (STOP, leaving WALK, a new WALK). */
+function dropRide(): void {
+  ride = null
+  if (useWalk.getState().riding) useWalk.setState({ riding: false })
+}
+
+/**
+ * A step (a press, or a fluid crossing) taken while riding, to `next`: on a
+ * moving object still, the ride goes on with nothing published (onto another
+ * moving object too: contact never broke); off it, contact ends there.
+ */
+function rideStep(next: Position, items: readonly WallItem[]): void {
+  const r = ride
+  if (!r) return
+  const cs = useCyberspace.getState()
+  takeWallWait()
+  const on = standingOnMoving(next, items, down)
+  takeWallWait()
+  if (!on) { endRide(next); return }
+  onto(r, on)
+  r.held = null
+  carried(r, next, cs.plane)
+  useCyberspace.setState({ cursor: { ...next } })
+}
+
+/**
+ * The ride is on `on` now (the face under you is its). The same object by
+ * key, a fresh copy from a refresh of the world's shards included, carries on
+ * as it was; another moving object is boarded from where its walls are.
+ */
+function onto(r: Ride, on: WallItem): void {
+  if (on.key !== r.item.key) r.shift = wallShift(on)
+  r.item = on
+}
+
+/**
+ * `at` moved by `d` gibsons along each axis, as far as the walls among
+ * `items` let it go, up and down first when it rises, last when it sinks;
+ * `ceiling` when a face held the rise.
+ */
+function carry(at: Position, d: Position, items: readonly WallItem[], g: AxisDirection): { to: Position; ceiling: boolean } {
+  const lift = upOf(g)
+  const rising = d[lift.axis] * BigInt(lift.dir) > 0n
+  const order: AxisName[] = rising ? [lift.axis, ...(['x', 'y', 'z'] as const).filter((a) => a !== lift.axis)] : [...(['x', 'y', 'z'] as const).filter((a) => a !== lift.axis), lift.axis]
+  let p = at
+  let ceiling = false
+  for (const a of order) {
+    const n = d[a] < 0n ? -d[a] : d[a]
+    if (n === 0n) continue
+    const sign: 1 | -1 = d[a] > 0n ? 1 : -1
+    const stop = stepLimit(p, a, sign, n, items)
+    if (stop.reach > 0n) p = { ...p, [a]: p[a] + BigInt(sign) * stop.reach }
+    if (a === lift.axis && rising && stop.reach < n) ceiling = true
+  }
+  return { to: p, ceiling }
+}
+
+/**
+ * One frame of the ride, at `t` Unix seconds (the world clock). Every
+ * moving shard's walls go to where the scene draws it now (walkWalls
+ * setWallTime), so a step, a fall and a ride in this frame all meet them
+ * there; then, riding, the walker goes with the object, and not riding,
+ * a walker on a moving object boards it. Called by the rig before fluid
+ * WALK and the fall take their frames (scene/Scene.tsx). True while riding.
+ */
+export function tickRide(t: number = rideClock.now()): boolean {
+  const cs = useCyberspace.getState()
+  // Outside WALK nothing of this is asked: no moving walls are moved, every frame.
+  if (!cs.walking) return ride !== null
+  setWallTime(t)
+  const walk = useWalk.getState()
+  if (!cs.atHead() || !walk.gravity || fall || againWhenBuilt) return ride !== null
+  const r = ride
+  if (r) {
+    const at = cs.cursor
+    const items = wallItemsAt(cs.plane, at)
+    // The object by its key in the walls now: a refresh of the world's shards hands a fresh copy of it.
+    const fresh = items.find((w) => w.key === r.item.key)
+    if (fresh) r.item = fresh
+    let to = at
+    if (fresh) {
+      takeWallWait()
+      const now = wallShift(fresh)
+      if (now.x !== r.shift.x || now.y !== r.shift.y || now.z !== r.shift.z) {
+        // Held under a ceiling: the object goes on through you, and you wait for it.
+        if (r.held === null) {
+          const d = { x: now.x - r.shift.x, y: now.y - r.shift.y, z: now.z - r.shift.z }
+          // The object itself never holds its own rider; every other wall does.
+          const c = carry(at, d, items.filter((w) => w.key !== r.item.key), down)
+          to = c.to
+          if (c.ceiling) r.held = t
+        }
+        r.shift = now
+      }
+      if (takeWallWait()) return true
+    }
+    takeWallWait()
+    const on = standingOnMoving(to, items, down)
+    const onStill = !on && standing(to, items, true, down)
+    if (takeWallWait()) return true
+    if (!on) {
+      // Held under a ceiling, with nothing still under you: wait for the object to come back, one cycle at most, and never past HELD_WAIT_MAX_S.
+      const motions = walkMotionOf(r.item.shard)
+      if (!onStill && r.held !== null && motions && t - r.held <= Math.min(longestCycle({ motions }), HELD_WAIT_MAX_S)) {
+        if (!samePosition(to, at)) { carried(r, to, cs.plane); useCyberspace.setState({ cursor: { ...to } }) }
+        return true
+      }
+      // Contact ended: the object went from under you, a wall held you as it went on, or it never came back.
+      endRide(to)
+      fallIfAirborne()
+      return false
+    }
+    onto(r, on)
+    if (r.held !== null) r.settle = true
+    r.held = null
+    // On its top face's own plane (it came to you from above, through you): up onto it, a gibson over its face, where a step puts you, when nothing holds you there.
+    // Asked only when contact began or came back, or the ride moved you: a frame at rest asks nothing more.
+    if (r.settle || !samePosition(to, at)) {
+      r.settle = false
+      const over = raised(to, down, 1n)
+      takeWallWait()
+      const lift = upOf(down)
+      if (stepLimit(to, lift.axis, lift.dir, 1n, items.filter((w) => w.key !== r.item.key)).reach === 1n && standingOnMoving(over, items, down)?.key === r.item.key) to = over
+      if (takeWallWait()) { r.settle = true; return true }
+    }
+    if (!samePosition(to, at)) {
+      carried(r, to, cs.plane)
+      useCyberspace.setState({ cursor: { ...to } })
+    }
+    return true
+  }
+  // Not riding: only near a moving shard's walls is anything asked.
+  const at = walkFrom()
+  if (!movingNear(at, cs.plane)) return false
+  const items = wallItemsAt(cs.plane, at)
+  takeWallWait()
+  const on = standingOnMoving(at, items, down)
+  if (takeWallWait() || !on) return false
+  board(on, at)
+  return true
+}
+
+/** How far above the walker a moving floor that passed it within a frame is still taken as caught under it, in gibsons. */
+const CATCH_RISE = 2n
+
+/**
+ * A fall whose walls include a moving object, when they moved (tickFall).
+ * Descending, a moving floor right under the walker lands it there (A); a
+ * moving floor that came up to it or past it within CATCH_RISE, with
+ * nothing still in between, lands it on top (a floor arriving from below).
+ * Otherwise where it comes to rest is asked again from where it is, since
+ * the floor it was falling to may have moved. True when it landed.
+ */
+function fallMoved(f: Fall, now: number): boolean {
+  f.gen = wallMotionGen()
+  const at = reachedPoint(f, now)
+  const { rising } = arcAt(f, now)
+  const lift = upOf(f.down)
+  const still = f.items.filter((w) => !movesWalkers(w))
+  takeWallWait()
+  for (let k = rising ? 1n : 0n; k <= CATCH_RISE; k++) {
+    const p = raised(at, f.down, k)
+    if (k > 0n && stepLimit(at, lift.axis, lift.dir, k, still).reach < k) break
+    if (standingOnMoving(p, f.items, f.down)) {
+      if (takeWallWait()) return false
+      endFall(p)
+      return true
+    }
+  }
+  const limit = limitAt(at, f.items, f.plane, f.down)
+  if (takeWallWait()) return false
+  f.bottom = heightOf(at, f.down) - f.h0 - limit.drop
+  f.lands = limit.lands
+  syncFall(f)
+  return false
+}
+
 /** The eye's fall (lib/walkEye.ts walkFallUp) runs up along the opposite of `g`. */
 function eyeAlong(g: AxisDirection): void {
   walkFallUp.axis = g.axis
@@ -1382,7 +1724,8 @@ function eyeAlong(g: AxisDirection): void {
 function turnGravity(): void {
   if (!useWalk.getState().gravity) return
   const f = fall
-  if (!f) { fallIfAirborne(); return }
+  // Riding: contact ends with the old down (one hop to where you are); the new down may board you again.
+  if (!f) { if (ride) endRide(useCyberspace.getState().cursor); fallIfAirborne(); return }
   const now = nowMs()
   const at = reachedPoint(f, now)
   const g = down
@@ -1465,12 +1808,17 @@ function pumpOnce(): void {
   if (walk.running) {
     if (moveBusy()) return
     const ran = walk.running
-    if (samePosition(cs.position, ran)) {
+    // Landed: at the step's cell, in the plane on screen, the one it was planned in.
+    if (samePosition(cs.position, ran) && cs.headPlane === cs.plane) {
       const rest = walk.queue.slice(1)
       useWalk.setState({ queue: rest, running: null, behind: rest.length })
       pumpAgain = true
       return
     }
+    // The plane on screen changed before it was signed (WALK holds a switch
+    // then, planeHeld, so this is a backstop): nothing was sent, and the walk
+    // says that, not that the step failed or that a cursor should be committed.
+    if (cs.proof.message === AIM_CHANGED_MESSAGE) { walk.stop(WALK_AIM_CHANGED_MESSAGE); return }
     // It ended without landing. A route paused on a declined signature, or
     // failed, keeps its own words; everything else left them on the proof.
     const message = cs.plan?.message ?? cs.proof.message ?? 'WALK stopped: that step did not land.'
@@ -1483,7 +1831,8 @@ function pumpOnce(): void {
     const target = w.queue[w.handed]
     if (!target) return
     // Already there with nothing down the lanes: nothing to prove (a step that undid the one before it lands on your head).
-    if (w.handed === 0 && !moveBusy() && samePosition(useCyberspace.getState().position, target)) {
+    // Only in the plane on screen: the same cell in the other plane is a move there, the next action after a switch.
+    if (w.handed === 0 && !moveBusy() && samePosition(useCyberspace.getState().position, target) && useCyberspace.getState().plane === useCyberspace.getState().headPlane) {
       const rest = w.queue.slice(1)
       useWalk.setState({ queue: rest, behind: rest.length })
       continue
@@ -1538,6 +1887,7 @@ useCyberspace.subscribe((s, prev) => {
     useCyberspace.setState({ walking: false })
     clearSettle()
     dropFall()
+    dropRide()
     useWalk.setState({ queue: [], open: null, running: null, handed: 0, behind: 0 })
     dropWalkLanes()
     if (moveBusy() || useCyberspace.getState().plan) useCyberspace.getState().cancelPlan()
@@ -1553,21 +1903,48 @@ useCyberspace.subscribe((s, prev) => {
   // Under gravity, down follows the view: a turn that changes it holds from now.
   if (turned) turnGravity()
   const w = useWalk.getState()
+  // A switch is only for looking (owner, 2026-11-29): nothing is queued. The
+  // next step lands in the plane on screen, so its walls are made ready now.
+  if (s.plane !== prev.plane) warmWalls(s.plane, s.position)
   // Your head moved mid-fall with none of the walk's own hops in flight:
   // another device's move, or a chain cut short. The fall's hops would start
   // from a place you never were, so it goes, with the walk, back to the head.
-  if (fall !== null && w.running === null && w.handed === 0 && !samePosition(s.position, prev.position)) {
+  if ((fall !== null || ride !== null) && w.running === null && w.handed === 0 && !samePosition(s.position, prev.position)) {
     w.stop()
     return
   }
   // Your head moved with nothing of the walk's queued: another device's move
   // folded in (the fold leaves a walk's cursor alone). The eye goes to it.
-  if (s.position !== prev.position && fall === null && w.queue.length === 0 && w.open === null && w.running === null && w.handed === 0 && !samePosition(s.cursor, s.position)) {
+  if (s.position !== prev.position && fall === null && ride === null && w.queue.length === 0 && w.open === null && w.running === null && w.handed === 0 && !samePosition(s.cursor, s.position)) {
     useCyberspace.setState({ cursor: { ...s.position } })
     return
   }
   pump()
 })
+
+/**
+ * Whether WALK holds a plane switch now (useCyberspace setPlaneGuard). A
+ * switch is only for looking, and the next step lands in the plane on screen,
+ * whose walls, floors and gravity WALK walks by. Steps already planned, an
+ * open segment, a queue, a step on its way, or a fall in the air, were
+ * planned on the plane on screen when they were made, and land there: a
+ * switch in the middle of them would leave a step landing in a plane other
+ * than the one on screen (a jump with P at its height did: the review of
+ * #997). So it waits until they are down, as a proof holds it. Then the plane
+ * on screen and your head's agree again, and the next step crosses.
+ */
+export function planeHeld(): boolean {
+  return planeHeldWhy() !== null
+}
+
+/** planeHeld, in the words the switch shows when it waits: a fall comes down first, steps land first. */
+export function planeHeldWhy(): string | null {
+  const w = useWalk.getState()
+  if (fall !== null) return PLANE_WAITS_FALL
+  if (ride !== null) return PLANE_WAITS_STEP
+  return w.open !== null || w.queue.length > 0 || w.running !== null || w.handed > 0 ? PLANE_WAITS_STEP : null
+}
+setPlaneGuard(planeHeldWhy)
 
 /** Whether `ahead` events ahead (store/walkAhead.ts) shows the LOSING SYNC warning at all. */
 export function losingSync(ahead: number): boolean {

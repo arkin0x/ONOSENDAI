@@ -27,6 +27,7 @@ import { CYBERSPACE_RELAY, dropRelays, frameAge, signInFailed, subscribeOne, una
 import { HELD_BACKOFF_MS } from './liveSub'
 import { PINNED_RELAYS, readRelays } from '../store/useRelays'
 import { actionLink, type NostrEvent } from './events'
+import { HEAD_LIMIT } from './chains'
 
 /**
  * A relay whose socket has sent nothing for this long is not current until it
@@ -103,7 +104,7 @@ export const ownWatchDeps = {
  * another chain dated before it (an older chain's: every action of a newer
  * chain is dated at or after that chain's spawn, so after this one's). Such
  * a move is never held. The relay that missed the respawn still hands back
- * the old chain's last move to every `limit: 1` (re)subscription (the
+ * the old chain's last moves to every (re)subscription (the
  * read-only old relay, after a respawn this page published elsewhere), and
  * held, it sent every move of the identity to the slow path for good. The
  * same second as the spawn is held, to be safe.
@@ -119,8 +120,10 @@ export function outsideChain(ev: NostrEvent, genesisId: string, spawnAt: number 
 const PENDING_MAX = 2048
 
 /**
- * What a (re)subscription asks for. `limit: 1` alone: the relay's newest
- * stored move, then every move it stores from then on whatever its
+ * What a (re)subscription asks for. `limit: HEAD_LIMIT` alone: the relay's
+ * newest stored moves (more than one: the head and its previous move can
+ * share a second, and one slot could hold the previous move, review of
+ * #1008), then every move it stores from then on whatever its
  * created_at (a move another device signed while LOCAL and publishes now).
  * With the second of the newest move already on the relays, also every
  * stored move from that second on, inclusive: a move of another device in the
@@ -130,7 +133,7 @@ const PENDING_MAX = 2048
  */
 function filtersFor(pubkey: string, since: number | undefined): Filter[] {
   const base = { kinds: [3333], authors: [pubkey] }
-  return since === undefined ? [{ ...base, limit: 1 }] : [{ ...base, limit: 1 }, { ...base, since, limit: SINCE_LIMIT }]
+  return since === undefined ? [{ ...base, limit: HEAD_LIMIT }] : [{ ...base, limit: HEAD_LIMIT }, { ...base, since, limit: SINCE_LIMIT }]
 }
 
 /**

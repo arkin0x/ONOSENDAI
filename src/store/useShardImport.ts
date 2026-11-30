@@ -2,7 +2,7 @@
  * useShardImport.ts - bulk import: one .zip dropped on the workshop, every
  * shard file in it one of your shards, published one at a time.
  *
- * arkinox, 2026-10-23: "i need to import every maze kit piece to the
+ * arkinox, 2026-10-23: "i need to import every kit piece to the
  * workshop ... upload a zip of shards/PLY?" Each file comes in by the door
  * one object comes in by, never a new one: a .json SNO payload as PASTE reads
  * it (shardFromText, DECK-0003 §1), a 3D file as IMPORT reads it
@@ -29,6 +29,12 @@
  * shard is published only once its write has committed.
  * A second zip waits until a run is over.
  *
+ * A zip may hold every kit, each in its own top folder, about a thousand
+ * shards (arkinox, 2026-11-28): files are read and shards added in batches
+ * (IMPORT_BATCH, SLICE_MS), the list taking each batch's changes at once, so
+ * a phone keeps painting; with PUBLISH on a run sends PUBLISH_MAX_RUN at
+ * most, then pauses for the rest.
+ *
  * A .json SNO object picked or dropped on its own (or with other files) comes
  * in the same way, as if it were the one file at the top of a zip named
  * LOOSE_ZIP (openFiles): the same naming, limits, review, SKIP/COPY/UPDATE and
@@ -43,7 +49,7 @@ import { mtlNames } from 'sno-core/obj'
 import { BUILT_IN } from 'sno-core/snoPalette'
 import { listZip, readEntry, ZipError, type ZipEntry } from '../lib/zipRead'
 import {
-  ZIP_MAX_BYTES, ZIP_MAX_ENTRIES, ZIP_MAX_ENTRY_BYTES, ZIP_MAX_TOTAL_BYTES, companionsFor, copyName, dupAction, findDups, isJsonFile, isZipFile, planZip,
+  ZIP_MAX_BYTES, ZIP_MAX_ENTRIES, ZIP_MAX_ENTRY_BYTES, ZIP_MAX_SHARDS, ZIP_MAX_TOTAL_BYTES, companionsFor, copyName, dupAction, findDups, isJsonFile, isUnknownFile, isZipFile, planZip,
   blockedRows, hasPlaceholders, offlinePicture, refTargets, resolveRefs, withoutPlaceholderHints,
   type Companion, type Dup, type DupMode, type PlannedRow, type SkippedFile, type ZipPlan,
 } from '../lib/shardZip'
@@ -89,8 +95,24 @@ export const timing = {
  * committed, and the run waits when this many are still unsaved.
  */
 export const UNSAVED_MAX = 32
-/** With PUBLISH off, how long the run works before it lets the page paint and hear STOP. */
+/** With PUBLISH off, and while files are read, how long the work goes on before it lets the page paint and hear STOP. */
 export const SLICE_MS = 50
+/**
+ * Files read, or shards added, before the page paints, however fast they
+ * go. Row changes wait and go to the list together at each breath, so a zip
+ * of a thousand redraws the list once a breath, not once or more a file
+ * (every kit in one zip, arkinox 2026-11-28).
+ */
+export const IMPORT_BATCH = 250
+/**
+ * Shards one run hands to your signer and sends with PUBLISH on: past this the run pauses
+ * and IMPORT (or RETRY) sends the rest. Each is one request to your signer,
+ * a gap apart; a zip was held to this many shards (ZIP_MAX_SHARDS) until
+ * 2026-11-28, so a signer never got more in one go than it does now.
+ */
+export const PUBLISH_MAX_RUN = 500
+/** What the run says when PUBLISH_MAX_RUN pauses it. */
+export const PUBLISH_PAUSED = `Paused after ${PUBLISH_MAX_RUN} sends. Press again for the rest.`
 /** What a row says when its save had not committed by the time the run ended: RETRY saves it. */
 export const NOT_SAVED = 'Not saved yet'
 /** What the run says when storage stops answering. */
@@ -137,8 +159,8 @@ export interface ShardImportState {
   publish: boolean
   /** Whether the workshop has folders to put shards in (lib/importFolders). */
   foldersOn: boolean
-  /** The kit every id here is under (lib/shardZip kitIds). */
-  kit: string
+  /** The kits the ids here are under (lib/shardZip kitIds): a zip's top folders, or its name. */
+  kits: string[]
   /** Ids of this zip that your relays already hold an object of yours at. */
   published: string[]
   /**
@@ -238,29 +260,58 @@ export type ImportRoute =
   | { to: 'mesh'; files: File[] }
   | { to: 'none'; error: string }
 
+/** A zip's first four bytes, "PK\x03\x04": a zip whatever it is called. */
+const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04]
+/** Whether these bytes, past any BOM and white space, start as a JSON object does. */
+function opensLikeJson(head: Uint8Array): boolean {
+  let i = head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0
+  while (i < head.length && (head[i] === 0x20 || head[i] === 0x09 || head[i] === 0x0a || head[i] === 0x0d)) i++
+  return head[i] === 0x7b
+}
+/** How far into a file import looks to tell what it is. */
+const SNIFF_BYTES = 256
+
 /**
- * Which door these files take. A zip goes alone to bulk import. Every .json
- * is read and sniffed: one that is neither an SNO object nor a glTF stops
- * them all with NOT_SNO_OR_GLTF; if any is an SNO object, every file goes to
- * bulk import (openFiles), as a zip of them would; otherwise they are 3D
- * files for IMPORT's reader, a glTF .json among them, as before.
+ * What a file import knows by neither name nor type holds, by its first
+ * bytes: a zip, a JSON object (an SNO object or a glTF, told apart by
+ * reading it), or something IMPORT's 3D reader will judge.
+ */
+async function sniff(f: File): Promise<'zip' | 'json' | null> {
+  let head: Uint8Array
+  try { head = new Uint8Array(await f.slice(0, SNIFF_BYTES).arrayBuffer()) } catch { return null }
+  if (ZIP_MAGIC.every((b, i) => head[i] === b)) return 'zip'
+  return opensLikeJson(head) ? 'json' : null
+}
+
+/**
+ * Which door these files take. The picker takes any file
+ * (lib/shardZip IMPORT_PICKER_ACCEPT), so each is known by its name, its
+ * type, or failing both its first bytes: a phone often labels a .json
+ * application/octet-stream or nothing, and may drop the extension. A zip
+ * goes alone to bulk import. Every .json is read and sniffed: one that is
+ * neither an SNO object nor a glTF stops them all with NOT_SNO_OR_GLTF; if
+ * any is an SNO object, every file goes to bulk import (openFiles), as a zip
+ * of them would; otherwise they are 3D files for IMPORT's reader, a glTF
+ * .json among them, as before. Every way out that is not a door says why.
  */
 export async function routeImport(files: File[]): Promise<ImportRoute> {
-  const zips = files.filter(isZipFile)
+  const sniffed = new Map<File, 'zip' | 'json' | null>()
+  for (const f of files.filter(isUnknownFile)) sniffed.set(f, await sniff(f))
+  const zips = files.filter((f) => isZipFile(f) || sniffed.get(f) === 'zip')
   if (zips.length) return zips.length > 1 || files.length > 1 ? { to: 'none', error: 'Import one zip at a time, on its own.' } : { to: 'zip', file: zips[0] }
   let sno = false
-  for (const f of files.filter(isJsonFile)) {
+  for (const f of files.filter((x) => isJsonFile(x) || sniffed.get(x) === 'json')) {
     const big = tooLarge([f])
-    if (big) return { to: 'none', error: big }
+    if (big) return { to: 'none', error: files.length > 1 ? `${f.name}: ${big}` : big }
     let kind: 'sno' | 'gltf' | null
-    try { kind = jsonKind(await f.text()) } catch { return { to: 'none', error: 'That file could not be opened.' } }
+    try { kind = jsonKind(await f.text()) } catch { return { to: 'none', error: files.length > 1 ? `${f.name} could not be opened.` : 'That file could not be opened.' } }
     if (!kind) return { to: 'none', error: files.length > 1 ? `${f.name}: ${NOT_SNO_OR_GLTF}` : NOT_SNO_OR_GLTF }
     if (kind === 'sno') sno = true
   }
   return sno ? { to: 'shards', files } : { to: 'mesh', files }
 }
 
-const blank = { open: false, fileName: '', noun: 'zip' as Noun, phase: 'opening' as Phase, error: null, rows: [], skipped: [], dups: {}, dupMode: 'skip' as DupMode, publish: false, foldersOn: false, kit: '', published: [] as string[], remote: 'idle' as const, checkedFor: '', ran: false, stopAsked: false, stall: null }
+const blank = { open: false, fileName: '', noun: 'zip' as Noun, phase: 'opening' as Phase, error: null, rows: [], skipped: [], dups: {}, dupMode: 'skip' as DupMode, publish: false, foldersOn: false, kits: [] as string[], published: [] as string[], remote: 'idle' as const, checkedFor: '', ran: false, stopAsked: false, stall: null }
 
 /** The ids of your shards, for what exists already (lib/shardZip blockedRows). */
 export function mineIds(): string[] {
@@ -273,9 +324,9 @@ function mine(): Array<{ id: string; name: string; folder: string[] | null }> {
   return useWorkshop.getState().shards.map((s) => ({ id: s.id, name: s.name, folder: api?.folderPathOf ? api.folderPathOf(s.id) : null }))
 }
 
-function dupsFor(rows: readonly ImportRow[], kit: string, published: readonly string[]): Record<string, Dup> {
+function dupsFor(rows: readonly ImportRow[], kits: readonly string[], published: readonly string[]): Record<string, Dup> {
   const api = folderApi()
-  return Object.fromEntries(findDups(rows.filter((r) => r.read !== 'error'), mine(), !!api?.folderPathOf, kit, new Set(published)))
+  return Object.fromEntries(findDups(rows.filter((r) => r.read !== 'error'), mine(), !!api?.folderPathOf, kits, new Set(published)))
 }
 
 /**
@@ -387,11 +438,36 @@ async function sendWithin(shard: ShardModel, stopped: Promise<void>): Promise<Se
 }
 
 export const useShardImport = create<ShardImportState>((set, get) => {
-  const patch = (key: string, change: Partial<ImportRow>): void =>
-    set({ rows: get().rows.map((r) => (r.key === key ? { ...r, ...change } : r)) })
-  const row = (key: string): ImportRow | undefined => get().rows.find((r) => r.key === key)
+  /**
+   * Row changes not in the list yet: they go in together, in one change,
+   * when the work next lets the page paint (or sooner, flush), so a list of
+   * a thousand is drawn once a breath rather than three times a row.
+   */
+  const pending = new Map<string, Partial<ImportRow>>()
+  let flushTimer: ReturnType<typeof setTimeout> | null = null
+  const flush = (): void => {
+    if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null }
+    if (!pending.size) return
+    const changes = new Map(pending)
+    pending.clear()
+    set({ rows: get().rows.map((r) => { const c = changes.get(r.key); return c ? { ...r, ...c } : r }) })
+  }
+  /** Changes of an import that was closed or replaced never reach the next one's rows (keys repeat between zips). */
+  const forget = (): void => {
+    if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null }
+    pending.clear()
+  }
+  const patch = (key: string, change: Partial<ImportRow>): void => {
+    pending.set(key, { ...pending.get(key), ...change })
+    flushTimer ??= setTimeout(flush, 0)
+  }
+  const row = (key: string): ImportRow | undefined => {
+    const r = get().rows.find((x) => x.key === key)
+    const c = pending.get(key)
+    return r && c ? { ...r, ...c } : r
+  }
   /** A row left out for a piece it places: a candidate again once the picks change. */
-  const unskip = (): void => set({ rows: get().rows.map((r) => (r.run === 'skipped' && r.failure?.startsWith('Places ') ? { ...r, run: 'idle', failure: null } : r)) })
+  const unskip = (): void => { flush(); set({ rows: get().rows.map((r) => (r.run === 'skipped' && r.failure?.startsWith('Places ') ? { ...r, run: 'idle', failure: null } : r)) }) }
 
   /** Ask your relays about the zip's addresses not already in your workshop, for the key signed in now. */
   const checkRelays = async (): Promise<Pick<ShardImportState, 'published' | 'remote' | 'checkedFor'>> => {
@@ -413,6 +489,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
 
   const run = async (): Promise<void> => {
     const g = generation
+    flush()
     // Checked for another key (an account switched while the list was open): ask again for this one.
     if (get().publish && useCyberspace.getState().identity.pubkey && get().checkedFor !== useCyberspace.getState().identity.pubkey) {
       set({ phase: 'running', ran: true, stall: null })
@@ -431,7 +508,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
     const mineRun = { stopped, stop }
     current = mineRun
     // Matched again now: what is yours may have changed since the list was read.
-    const dups = dupsFor(get().rows, get().kit, get().published)
+    const dups = dupsFor(get().rows, get().kits, get().published)
     // Kit-internal references point at the importer's own pieces (lib/shardZip resolveRefs),
     // and only at pieces that will exist: yours, published by you, or coming in now at their own id.
     const targets = refTargets(get().rows)
@@ -442,6 +519,8 @@ export const useShardImport = create<ShardImportState>((set, get) => {
     const pause = (ms: number): Promise<void> => Promise.race([sleep(ms), stopped])
     let inHand: string | null = null
     let sent = 0
+    /** Shards handed to the signer this run (PUBLISH_MAX_RUN). */
+    let asked = 0
     /** When STOP's grace runs out: the saves and the folders' filing share it. */
     let graceEnd: number | null = null
     /** When a save last settled, for what counts as storage gone silent. */
@@ -500,17 +579,22 @@ export const useShardImport = create<ShardImportState>((set, get) => {
       const folders = folderApi()
       const made = new Map<string, string | null>()
       let silent = 0
+      let inBatch = 0
       for (const { key } of get().rows) {
         if (halted() || refusedSave) break
         // Too many still unsaved: wait for storage before adding more.
         const waited = await waitSaves(false)
         if (g !== generation) return
         if (waited === 'silent') { set({ stall: STORAGE_SILENT }); break }
-        // A breath every SLICE_MS of work, whatever the rows do: the list paints and STOP is heard.
-        if (performance.now() - sliceFrom >= SLICE_MS) { await sleep(0); sliceFrom = performance.now(); if (g !== generation) return }
+        // A breath every SLICE_MS of work, or IMPORT_BATCH rows, whatever the rows do: the list paints and STOP is heard.
+        if (performance.now() - sliceFrom >= SLICE_MS || inBatch >= IMPORT_BATCH) { flush(); await sleep(0); sliceFrom = performance.now(); inBatch = 0; if (g !== generation) return }
         if (halted() || refusedSave) break
         const r = row(key)
         if (!r || !r.picked || r.read !== 'ok' || !r.shard || r.run === 'done' || r.run === 'skipped') continue
+        inBatch++
+        // Enough for one go of your signer: the rest waits for IMPORT (or RETRY), as it does after STOP.
+        // Only a row that would really be sent pauses the run: one the run skips or blocks needs no press.
+        if (publish && asked >= PUBLISH_MAX_RUN && (r.shardId !== null || (!blocked.has(key) && dupAction(dups[key] ?? null, mode).act !== 'skip'))) { set({ stall: PUBLISH_PAUSED }); break }
         inHand = key
         patch(key, { run: 'working', failure: null })
         // A key change mid-run would sign with one key what references name another.
@@ -569,6 +653,8 @@ export const useShardImport = create<ShardImportState>((set, get) => {
         if (!shard) { patch(key, { run: 'failed', failure: 'Gone from your shards' }); inHand = null; continue }
         // Sent already, this very version (a send that timed out here and landed anyway).
         if (publishState(usePublished.getState().ledger[shard.id], shardFingerprint(shard), me) === 'published') { patch(key, { run: 'done' }); inHand = null; continue }
+        asked++
+        flush()
         let outcome = await sendWithin(shard, stopped)
         // In the relay's own words: relay.onosendai.tech says "Rate limit exceeded for category: ...", not NIP-01's "rate-limited:".
         for (let tries = 1; !outcome.ok && isRateLimited(outcome.detail) && tries < RATE_TRIES; tries++) {
@@ -601,6 +687,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
         }
       } catch { /* the rows say what they can */ }
       endBulk()
+      if (g === generation) flush()
       if (current === mineRun) current = null
       // The folders' filing, saved before DONE shows; never waited on past a few seconds, nor past STOP's grace.
       try {
@@ -609,6 +696,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
       } catch { /* the filing is the folders store's to report */ }
       if (g === generation) {
         if (sent > 0) refreshFeed()
+        flush()
         set({ phase: 'done', stopAsked: false })
       }
     }
@@ -621,8 +709,17 @@ export const useShardImport = create<ShardImportState>((set, get) => {
     const rows: ImportRow[] = plan.rows.map((p) => ({
       ...p, read: p.error ? 'error' : 'waiting', shard: null, picture: null, note: null, picked: !p.error, run: 'idle', shardId: null, outcome: null, failure: null,
     }))
+    // Past the limit: refused whole, since a part of a kit would place pieces left behind.
+    if (plan.over > 0) {
+      zip = null
+      const n = plan.rows.length + plan.over
+      set({ error: `${noun === 'zip' ? 'That zip holds' : 'Those files hold'} ${n.toLocaleString('en-US')} shards. Import reads up to ${ZIP_MAX_SHARDS.toLocaleString('en-US')}.`, skipped: plan.skipped, phase: 'review' })
+      return
+    }
     if (rows.length === 0) set({ error: `No shard files in that ${noun}.` })
-    set({ rows, skipped: plan.skipped, kit: plan.kit, phase: 'reading' })
+    set({ rows, skipped: plan.skipped, kits: plan.kits, phase: 'reading' })
+    let sliceFrom = performance.now()
+    let inBatch = 0
     for (const { key } of rows) {
       if (g !== generation) return
       const r = row(key)
@@ -632,10 +729,17 @@ export const useShardImport = create<ShardImportState>((set, get) => {
       if (g !== generation) return
       if ('error' in res) patch(key, { read: 'error', error: res.error, picked: false })
       else patch(key, { read: 'ok', shard: res.shard, picture: res.picture, note: res.note })
-      // A breath between files, so the list paints as it fills.
-      await sleep(0)
+      // A breath every SLICE_MS, or IMPORT_BATCH files: the list paints as it fills, once a breath rather than once a file.
+      if (++inBatch >= IMPORT_BATCH || performance.now() - sliceFrom >= SLICE_MS) {
+        flush()
+        await sleep(0)
+        if (g !== generation) return
+        sliceFrom = performance.now()
+        inBatch = 0
+      }
     }
     if (g !== generation) return
+    flush()
     zip = null
     // What your relays already hold at these addresses (another device, or another kit with this folder name).
     const { published, remote, checkedFor } = await checkRelays()
@@ -645,7 +749,8 @@ export const useShardImport = create<ShardImportState>((set, get) => {
     const ok = get().rows.filter((r) => r.read === 'ok')
     const blocked = blockedRows(ok.map((r) => ({ key: r.key, id: r.id, refs: r.shard?.refs })), targets, new Set([...useWorkshop.getState().shards.map((x) => x.id), ...published]), new Set(ok.map((r) => r.id)))
     for (const [key, missing] of blocked) patch(key, { read: 'error', error: `Places ${missing}, not in this ${noun}`, picked: false })
-    set({ phase: 'review', published, remote, checkedFor, dups: dupsFor(get().rows, get().kit, published) })
+    flush()
+    set({ phase: 'review', published, remote, checkedFor, dups: dupsFor(get().rows, get().kits, published) })
   }
 
   return {
@@ -655,8 +760,9 @@ export const useShardImport = create<ShardImportState>((set, get) => {
       if (get().phase === 'running') return
       const g = ++generation
       zip = null
+      forget()
       // PUBLISH starts off on every import, whatever the last one used
-      // (arkinox, 2026-10-24: "I accidentally published part of the maze kit
+      // (arkinox, 2026-10-24: "I accidentally published part of the kit
       // because the import has 'publish' ON by default").
       set({ ...blank, open: true, fileName: file.name, foldersOn: !!folderApi() })
       if (file.size > ZIP_MAX_BYTES) { set({ error: `That zip is ${Math.round(file.size / 1048576)} MB. Import reads zips of up to ${ZIP_MAX_BYTES / 1048576} MB.`, phase: 'review' }); return }
@@ -678,6 +784,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
       if (get().phase === 'running') return
       const g = ++generation
       zip = null
+      forget()
       const files = [...list]
       set({ ...blank, open: true, noun: 'import', fileName: files.length === 1 ? files[0].name : `${files.length} files`, foldersOn: !!folderApi() })
       const waiting = notLoaded()
@@ -690,7 +797,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
       if (g !== generation) return
       // Each a file at the top of the zip, named for what it holds before the zip's plan reads the names (looseName).
       const entries: ZipEntry[] = files.map((f, index) => ({
-        index, name: looseName(f.name, isJsonFile(f) ? jsonKind(text.decode(loose[index])) : null), dir: false, method: 0, encrypted: false,
+        index, name: looseName(f.name, isJsonFile(f) || (isUnknownFile(f) && opensLikeJson(loose[index].subarray(0, SNIFF_BYTES))) ? jsonKind(text.decode(loose[index])) : null), dir: false, method: 0, encrypted: false,
         compressedSize: f.size, size: loose[index].length, offset: 0, crc: 0,
       }))
       const plan = planZip(entries, LOOSE_ZIP)
@@ -709,6 +816,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
 
     pickAll: (on) => {
       if (get().phase === 'running') return
+      flush()
       set({ rows: get().rows.map((r) => (r.read === 'error' || r.run === 'done' ? r : { ...r, picked: on })) })
       unskip()
     },
@@ -716,6 +824,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
     setDupMode: (mode) => {
       if (get().phase === 'running' || mode === get().dupMode) return
       // A row a name left out is a candidate again under the new answer.
+      flush()
       set({ dupMode: mode, rows: get().rows.map((r) => (r.run === 'skipped' ? { ...r, run: 'idle', failure: null } : r)) })
     },
     setPublish: (on) => { if (get().phase !== 'running') set({ publish: on }) },
@@ -738,6 +847,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
       if (get().phase !== 'done') return
       if (!(await maySave())) { set({ error: SAVE_BLOCKED_MESSAGE }); return }
       // Only what failed, and anything the stop left untouched.
+      flush()
       set({ rows: get().rows.map((r) => (r.run === 'failed' ? { ...r, run: 'idle', failure: null } : r)) })
       await run()
     },
@@ -746,6 +856,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
       if (get().phase === 'running') return
       generation++
       zip = null
+      forget()
       set({ ...blank })
     },
   }

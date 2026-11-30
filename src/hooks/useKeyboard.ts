@@ -159,7 +159,7 @@ function pageHidden(): void {
  */
 export function walkCancel(): void {
   const walk = useWalk.getState()
-  if (walk.behind > 0 || walk.open !== null || walk.falling || useCyberspace.getState().proof.status === 'computing') walk.stop()
+  if (walk.behind > 0 || walk.open !== null || walk.falling || walk.riding || useCyberspace.getState().proof.status === 'computing') walk.stop()
   else if (!inRing('walk')) leaveWalk()
 }
 
@@ -384,7 +384,8 @@ export function useKeyboard(): void {
 
       if (event.code === 'KeyP') {
         event.preventDefault()
-        store.togglePlane()
+        // A held P repeats: a held switch says why once, on the press.
+        store.togglePlane({ quiet: event.repeat })
         return
       }
 

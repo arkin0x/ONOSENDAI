@@ -162,7 +162,9 @@ describe('the draw order (review of #452)', () => {
     expect(bench).toMatch(/<lineBasicMaterial color=\{WARN\} toneMapped=\{false\} transparent \/>/)
     expect(bench).toMatch(/<primitive object=\{halos\.points\} renderOrder=\{OVERLAY_ORDER\} \/>/)
     expect(bench).toMatch(/l\.renderOrder = OVERLAY_ORDER/)
-    expect(bench).toMatch(/<mesh position=\{UP\(aim\)\} renderOrder=\{OVERLAY_ORDER\}>/)
+    // ADD's ghost is its own GhostDot since the fine grid (#999), sized on screen: still at the aim, still an overlay.
+    expect(bench).toMatch(/<GhostDot at=\{UP\(aim\)\}/)
+    expect(bench).toMatch(/<mesh ref=\{ref\} position=\{at\} renderOrder=\{OVERLAY_ORDER\}/)
   })
 
   it('every one of a shard\'s own materials carries its own share, never a ghost\'s or its parent\'s', () => {

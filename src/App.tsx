@@ -64,6 +64,7 @@ import { ToastChip } from './hud/ToastChip'
 import { SignerStuckChip, SignerUiHost } from './hud/SignerControls'
 import { TutorialToast } from './hud/TutorialToast'
 import { watchTutorialToast } from './tutorial/toast'
+import { watchDeployToast } from './store/deployToast'
 import { StarNickname } from './hud/StarNickname'
 import { StarredPlaceCard } from './hud/StarredPlaceCard'
 import { LootDetail } from './hud/LootDetail'
@@ -96,6 +97,7 @@ import { SyncWarning } from './hud/SyncWarning'
 import { RouteOverlay } from './hud/RouteOverlay'
 import { ViewMenu } from './hud/ViewMenu'
 import { Compass3D } from './scene/Compass3D'
+import { PlaneChip } from './hud/PlaneChip'
 import { PresenceChip } from './hud/PresenceChip'
 import { startPresence } from './store/usePresence'
 import { hydrateRoster } from './store/useRoster'
@@ -201,6 +203,8 @@ export default function App(): JSX.Element {
   useEffect(() => watchStartMode(), [])
   // The tutorial toast for a returning player who has not finished it (tutorial/toast.ts).
   useEffect(() => watchTutorialToast(), [])
+  // How a hide is going, in the toast rather than on the deploy bar's button (store/deployToast.ts).
+  useEffect(() => watchDeployToast(), [])
   // onosendai.tech/tv: Cyberspace TV (store/useTv.ts). Back off /tv turns
   // it off, Forward onto /tv turns it on, as loading that address would.
   useEffect(() => {
@@ -344,6 +348,8 @@ export default function App(): JSX.Element {
   // instruments and the tutorial card step aside under it and come back when
   // it closes (terrain/TerrainView.tsx hides its own hotbar, PLACE and SURVEY).
   const bagOpen = useTerrain((s) => s.active && s.sheet)
+  // TERRAIN's compass has the chunk you are in at its centre, your cell a red dot in it (scene/Compass3D).
+  const terrainOn = useTerrain((s) => s.active)
   const crowded = menuCrowded || (isMobile && bagOpen)
   // The menu, the workshop or a game opening puts the bag away, so it never comes back over them.
   const workshopOpen = useWorkshop((s) => s.open)
@@ -361,6 +367,8 @@ export default function App(): JSX.Element {
   // and modal host) on every WALK press and every landing (arkinox,
   // 2026-10-30: walking stuttered).
   const [offerUp, setOfferUp] = useState(false)
+  // The compass and the plane chip under it go out of the way together.
+  const compassHidden = crowded || offerUp || deploying || !shows('compass')
 
   // Escape closes the menu after any modal and before any chip (arkinox,
   // 2026-10-01: "ESC should exit modals, then exit menu, then close ui
@@ -502,10 +510,23 @@ export default function App(): JSX.Element {
           {foldOffered && <ChipFold phase={chipPhase} folded={chipsFolded} />}
         </div>
       )}
+      {/* While placing, the stack steps aside for the scene, all but its toast:
+          how the hide is going is said there, not on the bar's button (owner,
+          2026-11-29; store/deployToast.ts). */}
+      {!crowded && !secretOpen && !offerUp && deploying && (
+        <div className="instruments instruments--shown">
+          <ToastChip />
+        </div>
+      )}
       {showPanels && !offerUp && <CrashNote where="the menu"><Hud menuOpen={menuCrowded} /></CrashNote>}
       <SpectateBar />
       {/* Hidden, never unmounted, while out of the way: each mount is a new WebGL context (scene/Compass3D). */}
-      <Compass3D hidden={crowded || offerUp || deploying || !shows('compass')} onTap={() => setViewMenuOpen((open) => !open)} />
+      {/* The compass and, flowing directly under it, the plane chip (styles.css .compassdock). */}
+      <div className="compassdock">
+        <Compass3D chunk={terrainOn} hidden={compassHidden} onTap={() => setViewMenuOpen((open) => !open)} />
+        {/* D-SPACE | I-SPACE under the compass, out of the way with it (hud/PlaneChip). */}
+        <PlaneChip hidden={compassHidden} />
+      </div>
       {/* Not while spectating: the spectate bar owns the bottom of the screen,
           and on a foldable's wide screen the folded CHAT chip sat on top of
           it. You cannot speak from someone else's head anyway. */}

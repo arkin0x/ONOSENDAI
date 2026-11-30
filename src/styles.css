@@ -840,6 +840,10 @@ body {
   --instruments-left: 8px;
   --compass-right: 12px;
   --compass-size: 84px;
+  /* The plane button under the compass, GRAVITY's height and the compass's width, and where the view menu starts below
+     it (hud/PlaneChip.tsx). */
+  --planechip-h: var(--gravity-h);
+  --viewmenu-top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) + 6px);
   --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px);
   /* The stack's left edge on the page: its inset, or the safe area where that is wider. */
   --instruments-x: max(var(--instruments-left), env(safe-area-inset-left, 0px));
@@ -2132,7 +2136,8 @@ select.avatars__input option:checked {
 .deploybar__doorchip { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid #ff3b4e; border-radius: 3px; color: #ff8a95; font-size: 11px; }
 /* SEAL IN ROOM on a MOVE or EDIT: offered, not taken; dim until tapped. */
 .deploybar__doorchip--offer { width: 100%; background: none; border-style: dashed; border-color: rgba(255, 59, 78, 0.55); color: #ff8a95; opacity: 0.85; font: inherit; font-size: 11px; cursor: pointer; text-align: left; }
-.deploybar__doorchip-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The room's name whole, on a second line when it needs one, rather than cut to "Sealed…" (owner, 2026-11-29). */
+.deploybar__doorchip-name { flex: 1 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
 /* Four models on a phone-narrow bar: they wrap rather than clip. */
 .deploybar__row--model .deploybar__choices { flex-wrap: wrap; }
 .deploybar__doorchip-x { background: none; border: 0; color: inherit; cursor: pointer; font: inherit; padding: 0 4px; }
@@ -4553,6 +4558,25 @@ select.avatars__input option:checked {
   height: max(200px, calc(100dvh - var(--ws-bottom) - var(--ws-rail-end) - 8px));
   max-height: none;
 }
+/* A sheet of two heights (shell/Sheet `onFull`; the STAMP picker, owner
+   2026-11-29): at rest its own height (--ws-sheet-rest, in pixels, which the
+   bench frames the object above), and FULL up to the top bar, over the rail
+   and the view ball, so a list gets most of the screen. The one height
+   change eases, and not at all for reduced motion. */
+.ws__sheet.ws__sheet--snap {
+  height: calc(var(--ws-sheet-rest, 320) * 1px);
+  max-height: none;
+  transition: height 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ws__sheet.ws__sheet--snap.ws__sheet--full {
+  height: calc(100vh - var(--ws-bottom) - var(--ws-bottom-gap) - var(--ws-top-end) - 8px);
+  height: calc(100dvh - var(--ws-bottom) - var(--ws-bottom-gap) - var(--ws-top-end) - 8px);
+}
+@media (prefers-reduced-motion: reduce) { .ws__sheet.ws__sheet--snap { transition: none; } }
+/* FULL paints over the rail (5) and the view ball (6); the notices stay over it. */
+.workshop:has(.ws__sheet--full) .ws__bottom { z-index: 6; }
+.workshop:has(.ws__sheet--full) .ws__toast,
+.workshop:has(.ws__sheet--full) .ws__storage { z-index: 7; }
 /* A short screen (an iPhone SE with Safari's bars): the rail folds to two
    columns, UNDO beside REDO and the level's keys beside each other, so the
    sheets keep their room. */
@@ -4750,6 +4774,13 @@ select.avatars__input option:checked {
     border-radius: 14px;
   }
   .ws__sheet-grab { display: none; }
+  /* A column is one height: two heights are the phone's (shell/Sheet `onFull`), and STAMP's list and bar share the column. */
+  .ws__sheet.ws__sheet--snap,
+  .ws__sheet.ws__sheet--snap.ws__sheet--full { height: auto; transition: none; }
+  .workshop:has(.ws__sheet--full) .ws__bottom { z-index: 4; }
+  .stamplib .stamplib__chip { display: none; }
+  .stamplib.stamplib--full .stamplib__foot { display: flex; }
+  .stamplib.stamplib--rest .stamplib__scroll { flex: 1; margin-top: 0; padding-bottom: 4px; visibility: visible; }
   /* The palette in the column: eight to a row, as upright, not the wide window's sixteen. */
   .palettes.ws__sheet .palettes__grid { grid-template-columns: repeat(8, 1fr); }
 }
@@ -4816,6 +4847,14 @@ select.avatars__input option:checked {
     border-radius: 14px;
   }
   .ws__sheet-grab { display: none; }
+  /* The column is one height. It is too short for STAMP's list and bar
+     together, so it keeps the phone's two ways (the list while choosing, then
+     the pick's line and the bar) at that one height, and at rest scrolls if
+     the bar is taller than what is left. */
+  .ws__sheet.ws__sheet--snap,
+  .ws__sheet.ws__sheet--snap.ws__sheet--full { height: auto; transition: none; }
+  .workshop:has(.ws__sheet--full) .ws__bottom { z-index: 4; }
+  .stamplib-sheet .ws__sheet-body { overflow-y: auto; }
   .palettes.ws__sheet .palettes__grid { grid-template-columns: repeat(8, 1fr); }
 }
 
@@ -6100,6 +6139,84 @@ select.avatars__input option:checked {
   height: var(--compass-size);
 }
 
+/* The compass and the plane button (hud/PlaneChip.tsx) share one fixed dock: the compass
+ * keeps its own size and the button flows directly under it, as wide as the compass, so
+ * it follows the compass when that grows. The dock takes the compass's place and shifts. */
+.compassdock {
+  position: fixed;
+  top: 12px;
+  right: var(--compass-right);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-end;
+  pointer-events: none;
+}
+.compassdock .compass-3d:not(.compass-3d--bench) {
+  position: relative;
+  top: auto;
+  right: auto;
+  translate: none;
+  flex: none;
+}
+/* The plane button (owner, 2026-11-29: "the dspace/ispace toggle should be the exact width
+ * of the compass. the text is way too large. i imagine it like the gravity button. very
+ * thin. it should be purple for ideaspace active and blue for dataspace ... If both D
+ * space and I space don't fit on the same button as a left right toggle, then make it
+ * simply show the one that you're currently in. Pressing toggles it."). Both words at
+ * GRAVITY's 9px with its spacing need about 110px, more than the 84px compass, so it is
+ * one button naming the plane you are in, in the position panel's colour for it (.plane--0
+ * and .plane--1): DATASPACE's cyan, IDEASPACE's violet. GRAVITY's height, type, corner
+ * and ground. */
+.planechip {
+  flex: none;
+  align-self: flex-end;
+  width: var(--compass-size);
+  height: var(--planechip-h);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  pointer-events: auto;
+  font: inherit;
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+  color: var(--plane-c);
+  background: linear-gradient(rgba(var(--plane-rgb), 0.16), rgba(var(--plane-rgb), 0.16)), rgba(6, 14, 22, 0.72);
+  border: 1px solid rgba(var(--plane-rgb), 0.85);
+  border-radius: 9px;
+  backdrop-filter: blur(6px);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  cursor: pointer;
+  touch-action: none;
+}
+.planechip--0 { --plane-c: var(--accent, #00e5ff); --plane-rgb: 0, 229, 255; }
+.planechip--1 { --plane-c: #c07dff; --plane-rgb: 192, 125, 255; }
+.planechip:active { background: linear-gradient(rgba(var(--plane-rgb), 0.4), rgba(var(--plane-rgb), 0.4)), rgba(6, 14, 22, 0.72); }
+.planechip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+/* TERRAIN's compass is your chunk, a cube that fills it (scene/Compass3D;
+ * owner, 2026-11-29: "the new green cube is good but too small to be useful.
+ * maybe we should make the box much bigger"): 128px on a phone (84px in every
+ * other mode), 112px on a phone on its side, 160px on a desktop (120px). The
+ * size is the one variable everything at the top right is laid out by: the
+ * plane chip under it follows in the dock, and the two values worked out from
+ * it on :root are worked out again here, so the bars that stop short of the
+ * compass (the reserve) and the view menu under the chip follow too. */
+.app:has(.terrainview) {
+  --compass-size: 128px;
+  --viewmenu-top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) + 6px);
+  --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px);
+}
+@media (max-height: 520px) {
+  .app:has(.terrainview) { --compass-size: 112px; }
+}
+@media (min-width: 1101px) {
+  .app:has(.terrainview) { --compass-size: 160px; }
+}
+
 /* ---------- Summoned controls: view menu, hint chip ---------- */
 
 .compass-3d--tappable {
@@ -6114,9 +6231,10 @@ select.avatars__input option:checked {
 
 .viewmenu {
   position: fixed;
-  top: 104px;
+  top: var(--viewmenu-top);
   right: 12px;
-  z-index: 101;
+  /* Above the walk pad (103) and the controls beside it: an open menu takes the taps over its whole box. */
+  z-index: 110;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -6125,7 +6243,17 @@ select.avatars__input option:checked {
   background: rgba(6, 14, 22, 0.9);
   border: 1px solid var(--border, #1d3547);
   backdrop-filter: blur(10px);
-  touch-action: none;
+  touch-action: pan-y;
+  /* Never longer than the screen under the chip: it scrolls inside instead (a phone on its side). */
+  max-height: calc(100dvh - var(--viewmenu-top) - 8px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* A short screen: tighter keys and rows so the whole menu fits where it can. */
+@media (max-height: 500px) {
+  .viewmenu { gap: 4px; padding: 6px; }
+  .viewmenu__pad { grid-template-columns: repeat(3, 28px); grid-template-rows: repeat(3, 28px); gap: 2px; }
+  .viewmenu__op { height: 28px; }
 }
 
 .viewmenu__pad {
@@ -6173,6 +6301,8 @@ select.avatars__input option:checked {
   grid-template-columns: 1fr 1fr;
   gap: 3px;
 }
+/* BACK, TOP and SUN in one row: the plane has its own button under the compass (hud/PlaneChip.tsx). */
+.viewmenu__row--three { grid-template-columns: repeat(3, 1fr); }
 
 .viewmenu__op {
   height: 30px;
@@ -6591,7 +6721,7 @@ select.avatars__input option:checked {
   }
 
   .viewmenu {
-    top: 140px;
+    top: var(--viewmenu-top);
     right: var(--compass-right);
   }
 
@@ -6609,7 +6739,7 @@ select.avatars__input option:checked {
 /* Below this the panels are full-width and the corners are free again. */
 @media (max-width: 1100px) {
   .viewmenu {
-    top: 104px;
+    top: var(--viewmenu-top);
     bottom: auto;
   }
 }
@@ -6636,6 +6766,7 @@ select.avatars__input option:checked {
 .touchhint,
 .hamburger-menu,
 .compass-3d--tappable,
+.planechip,
 .viewmenu,
 .viewmenu__key,
 .viewmenu__op,
@@ -10103,6 +10234,7 @@ select.avatars__input option:checked {
  * fullness bar with what one stamp would add, then SNAP and STAMP IT. Words
  * are white with a dark shadow; the lit edge marks what is chosen. */
 /* The sheet's body does not scroll here: the list between the two ways and the bar does. */
+.stamplib-sheet { --ws-sheet-rest: 320; }
 .stamplib-sheet .ws__sheet-body { overflow: hidden; padding-bottom: 0; }
 .stamplib {
   --sl-cut: 10px;
@@ -10132,18 +10264,20 @@ select.avatars__input option:checked {
   flex: none;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  gap: 6px;
 }
+/* COPY or LINK: one line, a lit chamfered half for the one in use. */
 .stamplib__form {
   position: relative;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  min-height: 56px;
-  padding: 9px 12px 9px 14px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
   font-family: inherit;
-  text-align: left;
+  font-size: 12px;
+  letter-spacing: 0.16em;
   color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
   background: rgba(0, 229, 255, 0.07);
@@ -10171,10 +10305,41 @@ select.avatars__input option:checked {
 }
 .stamplib__form.is-on::before,
 .stamplib__form.is-on::after { background: var(--accent); }
-.stamplib__form-head { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; letter-spacing: 0.16em; }
-.stamplib__form-head b { font-weight: 700; }
-.stamplib__form.is-on .stamplib__form-head svg { color: var(--accent); filter: drop-shadow(0 0 4px rgba(0, 229, 255, 0.7)); }
-.stamplib__form-line { font-size: 10px; line-height: 1.25; letter-spacing: 0.02em; color: #fff; opacity: 0.85; }
+.stamplib__form b { font-weight: 700; }
+.stamplib__form svg { flex: none; }
+.stamplib__form.is-on svg { color: var(--accent); filter: drop-shadow(0 0 4px rgba(0, 229, 255, 0.7)); }
+
+/* At rest, the pick in one line: its picture, its name, and the way back up to the list. */
+.stamplib__chip {
+  flex: none;
+  display: grid;
+  grid-template-columns: var(--chamfer-size, 40px) minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 10px;
+  min-height: 54px;
+  padding: 6px 12px 6px 6px;
+  font-family: inherit;
+  text-align: left;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  background: linear-gradient(90deg, rgba(0, 229, 255, 0.14), rgba(0, 229, 255, 0.04));
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 229, 255, 0.4), inset 3px 0 0 var(--accent);
+  cursor: pointer;
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+}
+.stamplib__chip:hover { background: linear-gradient(90deg, rgba(0, 229, 255, 0.22), rgba(0, 229, 255, 0.08)); }
+.stamplib__chip .chamfer { --chamfer-cut: 8px; }
+.stamplib__chip .chamfer svg { color: var(--accent); }
+.stamplib__chip-name { font-size: 12px; letter-spacing: 0.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stamplib__chip-state { font-size: 9.5px; letter-spacing: 0.1em; color: var(--accent); }
+.stamplib__chip > svg { color: var(--accent); }
+
+/* FULL is the picker: the list takes the room, the pick's line and the bar wait for a pick.
+   At rest the list folds away (its place in it kept) and the pick's line and the bar show. */
+.stamplib--full .stamplib__chip,
+.stamplib--full .stamplib__foot { display: none; }
+.stamplib--rest .stamplib__scroll { flex: 0 0 0; margin-top: -10px; padding-bottom: 0; visibility: hidden; }
 
 .stamplib__list {
   list-style: none;
@@ -10746,19 +10911,69 @@ select.avatars__input option:checked {
 /* The h of hX keeps its case under the field label's capitals. */
 .view__hx { text-transform: none; }
 
-/* The action in the title row, beside CANCEL: compact, never wrapping, the
-   title giving way first (arkinox, 2026-10-01). */
-.deploybar__head { gap: 6px; }
-.deploybar__head .deploybar__deploy {
-  flex-shrink: 0;
+/* Two lines at the top (owner, 2026-11-29: "We need the name and the icon on
+   the first line, buttons on the second line"): the icon and the name, never
+   covered, ellipsized only when truly long; then the action, which takes the
+   line's width so a new word on it never moves anything, and CANCEL. What the
+   hide is doing is said in a toast (store/deployToast.ts), not on the button. */
+.deploybar__head { display: flex; flex-direction: column; gap: 8px; }
+.deploybar__titleline { gap: 6px; min-width: 0; }
+.deploybar__titleline .deploybar__title strong { color: var(--ok); }
+.deploybar__actions { gap: 6px; }
+.deploybar__actions .deploybar__deploy {
+  flex: 1 1 0;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   margin-top: 0;
-  height: 26px;
+  height: 28px;
   padding: 0 10px;
-  font-size: 8px;
-  letter-spacing: 0.14em;
+  font-size: 9px;
+  letter-spacing: 0.16em;
   border-radius: 5px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+.deploybar__actions .deploybar__cancel { flex: none; height: 28px; }
+/* While it hides: the same word and width, a spinner beside it. */
+.deploybar__spin { flex: none; animation: spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .deploybar__spin { animation: none; } }
+
+/* FADE START and FADE END (owner, 2026-11-29): nothing in the row moves when a
+   value changes. The label takes what the controls leave, the value has a
+   width fixed by the largest it can be at this height, AUTO always holds its
+   place (lit while the value is automatic), and the note under the row stays
+   one line. */
+.deploybar__row--fade .deploybar__label,
+.deploybar__row--fadeend .deploybar__label { flex: 1 1 0; min-width: 0; }
+.deploybar__row--fade .deploybar__btn,
+.deploybar__row--fadeend .deploybar__btn,
+.deploybar__row--fade .deploybar__toggle,
+.deploybar__row--fadeend .deploybar__toggle { flex: none; }
+.deploybar__typed {
+  flex: none;
+  box-sizing: content-box;
+  padding: 0 2px;
+  font-family: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-bottom: 1px dotted rgba(200, 245, 255, 0.35);
+  cursor: text;
+  -webkit-touch-callout: none;
+}
+input.deploybar__typed {
+  height: 22px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: rgba(6, 14, 22, 0.9);
+  outline: none;
+}
+.deploybar__hint--fade,
+.deploybar__hint--fadeend { flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 /* Steppers inside the scrolling bar let the browser pan: a scroll that starts
    on one stays a scroll (useRepeatable scrollSafe). */
 .deploybar__body .deploybar__btn { touch-action: pan-y; }
@@ -10893,6 +11108,14 @@ select.avatars__input option:checked {
   white-space: normal;
   max-width: 320px;
 }
+/* A hide that did not happen (store/deployToast.ts): a warning, on the Builder's chip. */
+.hyperbar--unhiddentoast .hyperbar__label,
+.toast__unhidden {
+  color: var(--warn);
+}
+/* A hide under way: the spinner turns (store/deployToast.ts). */
+.toast__spin { animation: spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .toast__spin { animation: none; } }
 /* Every button in a cell of one size, always in the same order, wrapping to
  * another row when the bar is narrow (arkinox, 2026-11-09: "sit nicely in
  * the same spot every time"). The cell is the longest label, MESSAGE, with
@@ -12158,13 +12381,27 @@ a.feed__act { text-decoration: none; }
  * (the menu button, CHAT, the walk pad's box and TERRAIN's tools all stand
  * over it), from just under the resting ring up past it. Half the screen
  * wide in WALK, at most 340px; in TERRAIN only up to the tools' column, so
- * a ring is never drawn under PLACE or SMASH. */
+ * a ring is never drawn under PLACE or SMASH.
+ *
+ * With the menu open on a wide screen (owner, 2026-11-29: "the move joystick
+ * doesnt work with the menu open") the zone slides inboard with the HUD
+ * (--hud-shift-l) and keeps to the scene between the panels: its left edge
+ * 8px past the left panel's (--stick-in: the panel's reach less the shift,
+ * plus 8px only while a panel reaches over; 0 with the menu closed), and in
+ * WALK at most half the scene's width, so it never takes a touch meant for a
+ * panel, the right cluster or the LOOK ball. Its height (owner, 2026-11-29:
+ * "the area that captures touch for the move joystick is too tall. can we
+ * dial it back a bit?"): about a quarter of the screen, 220px on a phone
+ * held upright, so a touch high on the left is the scene's; never under
+ * 150px, which keeps the resting ring (122px, 16px up from the zone's
+ * bottom in WALK) inside it on a phone on its side. */
 .walkstick {
+  --stick-in: calc(var(--hud-cover-l, 0px) - var(--hud-shift-l) + min(var(--hud-cover-l, 0px), 8px));
   position: fixed;
-  left: 0;
+  left: var(--stick-in);
   bottom: calc(var(--walkside-bottom) - 16px);
-  width: min(50vw, 340px);
-  height: min(46vh, 360px);
+  width: min(50vw, 340px, calc((100vw - var(--hud-shift-l) - var(--hud-shift-r)) / 2 - min(var(--hud-cover-l, 0px), 8px)));
+  height: clamp(150px, 26vh, 220px);
   z-index: 99;
   touch-action: none;
   user-select: none;
@@ -12173,7 +12410,7 @@ a.feed__act { text-decoration: none; }
 }
 .walkstick.is-terrain {
   bottom: var(--walkside-bottom);
-  width: calc(var(--walkpad-left) + var(--walkside-width) + 2px);
+  width: calc(var(--walkpad-left) + var(--walkside-width) + 2px - var(--stick-in));
 }
 .walkstick__base {
   position: absolute;
@@ -12811,7 +13048,8 @@ a.feed__act { text-decoration: none; }
    center, above the instrument stack (102) and below modals (300); the
    stack moves down by the panel's height while the tour runs. */
 :root[style*="--demo-coach-h"] .instruments { top: calc(20px + var(--demo-coach-h)); }
-:root[style*="--demo-coach-c"] .compass-3d { top: calc(20px + var(--demo-coach-c)); }
+:root[style*="--demo-coach-c"] .compassdock { top: calc(20px + var(--demo-coach-c)); }
+:root[style*="--demo-coach-c"] .viewmenu { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
 .demo {
   position: fixed;
   top: calc(8px + env(safe-area-inset-top, 0px));
@@ -14074,6 +14312,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .walkside,
 .orbsquare.walklook,
 .compass-3d:not(.compass-3d--bench),
+.compassdock,
 .viewmenu,
 .touchhint,
 .spectate {
@@ -14094,6 +14333,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   .touchops,
   .orbsquare.walklook,
   .compass-3d:not(.compass-3d--bench),
+  .compassdock,
   .viewmenu,
   .touchhint,
   .spectate,
@@ -14335,17 +14575,18 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .nc-setting__opt.is-on { --cham-line: var(--accent); --cham-fill: var(--accent); color: #05070d; font-weight: 700; }
 
 
-/* BY SIZE (shell/MoveHandles.tsx; owner, 2026-11-23): the move handles' middle,
-   a chip where the held middle's dot was. 84 by 44, so its corners (47px out)
-   clear the knobs, whose edges stand 50px out (HANDLE_REACH_PX 72 less 22).
-   The top-left and bottom-right corners cut, drawn in two layers: the chip is
+/* BY SIZE (shell/MoveHandles.tsx; owner, 2026-11-23): the move handles' switch,
+   a chip floating beside the held middle (owner, 2026-11-29: up and left of
+   it, so the point it moves is not hidden under it), 84 by 44, moved to
+   another corner near the view's edges or a knob (bySizeBox). The top-left and bottom-right corners cut, drawn in two layers: the chip is
    the line, its ::before the fill, so the cut corners are outlined too. Off:
    dark, the held orange line, white words. On: the accent fill of every lit
    chip, dark words. The same size and the same two lines either way. */
 .ws__handle-hub.ws__bysize {
   --bysize-cut: 8px;
-  left: -42px;
-  top: -22px;
+  /* Placed by its top left corner beside the point, never on it (shell/MoveHandles bySizeBox). */
+  left: 0;
+  top: 0;
   width: 84px;
   height: 44px;
   padding: 0 4px;
@@ -15684,6 +15925,34 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .terrain-hotbar,
 .terrain-hint { translate: var(--hud-skew) 0; }
 :root[data-hud-slide] :is(.terrain-tools, .terrain-hotbar, .terrain-hint) { transition: var(--hud-slide); }
+/* With the menu open beside the scene (a tablet on its side, a desktop) the bottom row is the scene's width, not the
+   screen's (owner, 2026-11-29: "chat button on top of inventory 1"): the hotbar is centred in the run between CHAT
+   (29px, its bubble alone, right of the menu button) and the commit block, a gap from each, rather than in the
+   middle of the screen. Where that run is narrower than the row of ten (the scene under about 1340px wide less the two
+   columns), the hotbar becomes two rows of five, 34px slots, low enough to stay under the walk pad and the tools. */
+@media (min-width: 1101px) {
+  .app:has(.hud__col) .terrain-hotbar {
+    translate: calc(var(--hud-skew) + (var(--menu-left) + var(--menu-size) + var(--routeov-gap) + 29px - var(--controls-right) - var(--controls-width)) / 2) 0;
+  }
+}
+@media (min-width: 1101px) and (min-height: 521px) {
+  /* The first visit's steps likewise: centred in the scene short of the LOOK ball, not in the screen, so on a narrow
+     scene (a tablet on its side, 1180px wide) the line never reaches the ball. */
+  .app:has(.hud__col) .terrainview .terrain-hint {
+    right: calc(var(--controls-right) + var(--terrain-orb) + var(--routeov-gap) + var(--hud-shift-l) + var(--hud-shift-r));
+    translate: var(--hud-shift-l) 0;
+  }
+}
+@media (min-width: 1101px) and (max-width: 1339px) {
+  .app:has(.hud__col) .terrain-hotbar {
+    --terrain-slot: 34px;
+    display: grid;
+    grid-template-columns: repeat(5, var(--terrain-slot));
+  }
+}
+@media (min-width: 1101px) and (max-width: 1339px) and (max-height: 520px) {
+  .app:has(.hud__col) .terrain-hotbar { --terrain-slot: 30px; }
+}
 
 /* TERRAIN on a phone held upright (owner, 2026-11-24: "On portrait, put the hot bar just below the left back right survey
    down jump buttons"): from the bottom, the bottom row (menu, CHAT, the commit block), then the hotbar across the screen,
@@ -15928,11 +16197,12 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 /* A message in a list: the folded letter with its seal, whole until read. */
 .letterthumb__paper { position: relative; display: block; }
 .letterthumb__paper > svg { display: block; overflow: visible; }
-.letterthumb__sheet { fill: rgba(200, 245, 255, 0.07); stroke: #c8f5ff; stroke-width: 3; }
-.letterthumb__fold { fill: none; stroke: #c8f5ff; stroke-width: 3; opacity: 0.7; }
+/* The world's letter (lib/hiddenLook): the paper #0b1824, its edge and its flap one outline, bright until read and steel after. */
+.letterthumb__sheet { fill: #0b1824; stroke: #c8f5ff; stroke-width: 3; }
+.letterthumb__fold { fill: none; stroke: #c8f5ff; stroke-width: 3; }
 .letterthumb__seal { position: absolute; left: 50%; top: 57%; transform: translate(-50%, -50%); }
-.letterthumb--read .letterthumb__sheet { fill: rgba(200, 245, 255, 0.04); stroke: #6f8d9a; }
-.letterthumb--read .letterthumb__fold { stroke: #6f8d9a; opacity: 0.55; }
+.letterthumb--read .letterthumb__sheet { stroke: #5b7d8f; }
+.letterthumb--read .letterthumb__fold { stroke: #5b7d8f; }
 
 /* The voice line: a large play button beside the waveform, which is the scrubber. */
 .voice { gap: 10px; }
@@ -17475,3 +17745,5 @@ div.bpt-tile__hit { cursor: default; }
 @media (hover: none), (pointer: coarse) {
   .terrainview .terrain-key--desktop { display: none; }
 }
+/* COLLAPSE ALL / EXPAND ALL: icon only, the height of FOLDER and SELECT beside it. */
+.sfold__foldall { width: 30px; padding: 0; }

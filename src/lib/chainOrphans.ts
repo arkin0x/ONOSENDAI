@@ -91,15 +91,21 @@ export function sortIncoming(incoming: readonly NostrEvent[], inHand: ReadonlySe
 }
 
 /**
- * The newest of `orphans` on the chain `genesisId`, if it is newer than the
- * head in hand (`headAt`, its created_at): where another device of yours
+ * The newest of `orphans` on the chain `genesisId` that none of the others
+ * names as its previous move, if it is newer than the head in hand
+ * (`headAt`, its created_at): where another device of yours
  * has got to, to show at once while the stretch before it is fetched.
  */
 export function newestOrphan(orphans: readonly NostrEvent[], genesisId: string, headAt: number): NostrEvent | null {
+  // By the chain's links first: a move another of them names as its previous
+  // is not the head, whatever its second or id (the head and its previous
+  // move can share a second: review of #1008).
+  const named = new Set<string>()
+  for (const ev of orphans) { const link = actionLink(ev); if (link && link.genesisId === genesisId) named.add(link.previousId) }
   let best: NostrEvent | null = null
   for (const ev of orphans) {
     const link = actionLink(ev)
-    if (!link || link.genesisId !== genesisId || ev.created_at < headAt) continue
+    if (!link || link.genesisId !== genesisId || ev.created_at < headAt || named.has(ev.id)) continue
     if (!best || ev.created_at > best.created_at || (ev.created_at === best.created_at && ev.id > best.id)) best = ev
   }
   return best

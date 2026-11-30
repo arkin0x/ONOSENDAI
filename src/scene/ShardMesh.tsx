@@ -15,7 +15,7 @@
  */
 
 import { isPortal } from '../lib/portal'
-import { PortalWindow } from './PortalWindow'
+import { PortalItem, PortalWindow } from './PortalWindow'
 import { Component, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import {
@@ -376,8 +376,21 @@ export class ShardBoundary extends Component<{ shard: unknown; children: ReactNo
 export function ShardMesh(props: Props): ReactNode {
   // A portal surface in the world (DECK-0003 §1.19): its own faces are a
   // window (PortalWindow), never its colours; what it places draws as usual.
-  if (props.world && !props.ghost && !props.onFaceClick && isPortal(props.shard)) return <ShardBoundary shard={props.shard}><PortalShard {...props} /></ShardBoundary>
+  // Only under a PortalItem (WorldShards, the bench's LOOK): an avatar, and
+  // every object it places, is never a portal.
+  if (drawsWindow(props, useContext(PortalItem) !== null)) return <ShardBoundary shard={props.shard}><PortalShard {...props} /></ShardBoundary>
   return <ShardBoundary shard={props.shard}><ShardMeshBody {...props} /></ShardBoundary>
+}
+
+/**
+ * Whether ShardMesh draws this shard's own faces as a portal window
+ * (DECK-0003 §1.19): a portal surface, in the world, not a ghost, not being
+ * picked by face, and drawn under a PortalItem (WorldShards, the bench's
+ * LOOK). An avatar has none, so neither it nor anything it places is ever a
+ * window.
+ */
+export function drawsWindow(props: Pick<Props, 'world' | 'ghost' | 'onFaceClick' | 'shard'>, underItem: boolean): boolean {
+  return underItem && !!props.world && !props.ghost && !props.onFaceClick && isPortal(props.shard)
 }
 
 /** A portal surface: the window from its own faces, and its placed objects (if any) drawn as any shard's. */
@@ -386,7 +399,7 @@ function PortalShard(props: Props): JSX.Element {
   const placesOnly = useMemo(() => ((shard.parts?.length ?? 0) > 0 ? { ...shard, vertices: [], faces: [], facecolors: undefined } : null), [shard])
   return (
     <>
-      <PortalWindow shard={shard} scale={props.scale} pose={props.pose} />
+      <PortalWindow shard={shard} scale={props.scale} pose={props.pose} clip={props.clip} />
       {placesOnly && <ShardMeshBody {...props} shard={placesOnly} />}
     </>
   )

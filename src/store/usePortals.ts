@@ -35,6 +35,8 @@ import type { Position } from '../lib/space'
 import { boxCentre, entered, gibsonsBetween, inBox, isPortal, portalBoxes, portalEta, portalTo, readPortalTag, type PortalBox, type PortalEta, type PortalTo } from '../lib/portal'
 import { MAX_COMPUTE_HEIGHT, samePosition, useCyberspace } from './useCyberspace'
 import { useShards, type WorldItem } from './useShards'
+import { SHARD_KIND } from '../lib/hidden'
+import { poseAt } from '../lib/pose'
 import { useWalk } from './useWalk'
 import { useBuilder } from './useBuilder'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
@@ -157,11 +159,19 @@ export function boxGap(p: Position, b: Pick<PortalBox, 'lo' | 'hi'>): bigint {
 export async function portalsAround(items: readonly WorldItem[], at: Position, plane: Plane): Promise<WorldPortal[]> {
   const out: WorldPortal[] = []
   for (const w of items) {
-    if (w.type !== 'shard' || !w.shard || w.plane !== plane || !within(w.at, at, WATCH_REACH)) continue
-    const to = readPortalTag(w.event?.tags)
+    if (w.type !== 'shard' || !w.shard || w.plane !== plane) continue
+    // Only a hidden shard's own item, kind 3330, says where it leads (DECK-0003 §3.6): never a
+    // public object a LIVE LINK places, whose tags are its author's and anyone's to read.
+    if (w.event?.kind !== SHARD_KIND) continue
+    const to = readPortalTag(w.event.tags)
     if (!to) continue
-    const boxes = (await localBoxes(w.shard, w.shard.author ?? w.author ?? null)).map((b) => shift(b, w.at))
-    if (boxes.length > 0) out.push({ key: w.key, at: w.at, plane: w.plane, to, boxes, mine: w.mine })
+    const author = w.shard.author ?? w.author ?? null
+    // A shard snapped to the Earth turns its windows with it (lib/portal.ts portalBoxes).
+    const boxes = w.shard.up && w.plane === 0
+      ? portalBoxes(w.shard, (await placedNow(w.shard, author)).placed, w.at, poseAt(w.at, w.shard.spin))
+      : (await localBoxes(w.shard, author)).map((b) => shift(b, w.at))
+    // Near by its windows, not its origin: a frame can place its window far from its own centre.
+    if (boxes.some((b) => boxGap(at, b) <= WATCH_REACH)) out.push({ key: w.key, at: w.at, plane: w.plane, to, boxes, mine: w.mine })
   }
   return out
 }
@@ -219,7 +229,8 @@ export function checkPortals(): void {
       const came = now || (w.walking && entered(from, w.at, b))
       if (now) inside.add(id)
       else inside.delete(id)
-      if (was || !came || s.entering) return
+      // Never while a move is on its way (an automatic route landing step by step), outside WALK.
+      if (was || !came || s.entering || (!w.walking && moveInFlight())) return
       offer = { key: p.key, to: p.to, from: { ...w.at }, fromPlane: w.plane, distance: gibsonsBetween(w.at, p.to.position), eta: etaTo(w.at, p.to) }
     })
     if (gap !== null && gap <= APPROACH && (nearGap === null || gap < nearGap)) {
@@ -276,16 +287,26 @@ export function walkIdle(): boolean {
   return wk.queue.length === 0 && wk.open === null && wk.running === null && !wk.falling && !wk.riding && cs.proof.status !== 'computing' && cs.plan === null
 }
 
+/** How often a wait looks again with no change to wake it (waitFor). */
+export const WAIT_LOOK_MS = 1_000
+
 function waitFor(done: () => boolean, ms: number): Promise<boolean> {
   if (done()) return Promise.resolve(true)
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | null = null
-    const stop = (ok: boolean): void => { if (timer !== null) clearTimeout(timer); unsubA(); unsubB(); resolve(ok) }
+    let finished = false
+    const stop = (ok: boolean): void => { if (finished) return; finished = true; if (timer !== null) clearTimeout(timer); clearInterval(beat); unsubA(); unsubB(); resolve(ok) }
     const look = (): void => { if (done()) stop(true) }
     const unsubA = useCyberspace.subscribe(look)
     const unsubB = useWalk.subscribe(look)
+    const beat = setInterval(look, WAIT_LOOK_MS)
     timer = setTimeout(() => stop(done()), ms)
   })
+}
+
+/** A move on its way: a proof computing, a route running or being paid for, a HOSAKA job. */
+export function moveInFlight(cs = useCyberspace.getState()): boolean {
+  return cs.proof.status === 'computing' || cs.plan !== null || cs.cloud.status !== 'idle'
 }
 
 /** What WALK is re-entered with after a portal's hop, so the scene opens in WALK as it was left. Replaced in tests. */
@@ -305,9 +326,16 @@ export async function enterPortal(): Promise<void> {
   if (!offer || s.entering) return
   const cs = useCyberspace.getState()
   if (!walkerNow(cs)) return
-  usePortals.setState({ entering: true })
   const wasWalking = cs.walking
+  // A move already on its way (an automatic route, a proof, a HOSAKA job) is never taken over.
+  if (!wasWalking && moveInFlight()) {
+    useToast.getState().show({ label: 'PORTAL', meta: 'A move is under way.', mark: 'place', ms: BRIEF_TOAST_MS })
+    return
+  }
+  usePortals.setState({ entering: true })
   const done = (patch: Partial<PortalsState> = {}): void => usePortals.setState({ entering: false, ...patch })
+  // A hop that does not land (refused, cancelled with X, a declined signature): WALK comes back as it was.
+  const giveUp = (): void => { done(); if (wasWalking) rewalk() }
   if (wasWalking) {
     useWalk.getState().settle()
     if (!(await waitFor(walkIdle, WALK_SETTLE_WAIT_MS))) {
@@ -318,23 +346,18 @@ export async function enterPortal(): Promise<void> {
     useWalk.getState().exit()
   }
   const to = offer.to
-  const started = Date.now()
   await useCyberspace.getState().hopTo(to.position, to.plane)
   const arrived = (): boolean => {
     const n = useCyberspace.getState()
     return samePosition(n.position, to.position) && n.headPlane === to.plane
   }
-  const stopped = (): boolean => {
-    const n = useCyberspace.getState()
-    if (n.proof.status === 'infeasible') return true
-    // Nothing on its way any more (refused, cancelled with X, a declined signature) and not there.
-    return Date.now() - started > 250 && n.proof.status !== 'computing' && n.plan === null && n.cloud.status === 'idle' && n.pendingTarget === null
-  }
+  // hopTo returns once COMMIT has started the move, or quietly when it did not
+  // (a plane switch held, a refusal): with nothing on its way, it is over.
+  if (!arrived() && !moveInFlight()) { giveUp(); return }
+  // Nothing on its way any more and not there; looked at on every change, and each second besides, so ENTER never sticks.
+  const stopped = (): boolean => useCyberspace.getState().proof.status === 'infeasible' || !moveInFlight()
   const ok = await waitFor(() => arrived() || stopped(), 24 * 60 * 60 * 1000)
-  if (!ok || !arrived()) {
-    done()
-    return
-  }
+  if (!ok || !arrived()) { giveUp(); return }
   const back = portalTo(positionHex(offer.from, offer.fromPlane))
   done({ offer: null, returnOffer: { to: back }, arrival: { at: { ...to.position }, plane: to.plane, t: Date.now() } })
   if (wasWalking) rewalk()

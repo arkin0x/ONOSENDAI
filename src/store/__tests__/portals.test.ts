@@ -47,6 +47,7 @@ import { portalBoxes, portalTo, readPortalTag, withPortalTag } from '../../lib/p
 import { checkPortals, enterPortal, portalsAround, resetPortalWatch, setRewalk, usePortals, type WorldPortal } from '../usePortals'
 import { draftDestination, portalDraftKey, seedPortalDraft, usePortalDraft } from '../portalDraft'
 import { makeReturnPortal } from '../../hud/PortalChip'
+import { pastedDestination } from '../../hud/PortalPlaceRow'
 import type { WorldItem } from '../useShards'
 import type { Position } from '../../lib/space'
 
@@ -286,5 +287,86 @@ describe('a way back: RETURN PORTAL, one way each', () => {
     const b = withPortalTag([['C', positionHex(dest, 0)], ['-']], { hex: positionHex(padAt, 0), label: 'Start' })
     expect(readPortalTag(a)?.hex).toBe(b[0][1])
     expect(readPortalTag(b)?.hex).toBe(a[0][1])
+  })
+})
+
+describe('review of #1013', () => {
+  const tags = [['C', 'c'], ['portal', positionHex({ x: 1n, y: 2n, z: 3n }, 0)]]
+  const item = (o: Partial<WorldItem>): WorldItem => ({
+    key: 'k', type: 'shard', at: { x: 100n, y: 100n, z: 100n }, plane: 0, height: 4, mine: true, shard: pad(),
+    event: { id: 'x', pubkey: 'y', kind: 3330, created_at: 0, content: '', sig: '', tags },
+    ...o,
+  }) as WorldItem
+
+  it('only a 3330 item says where a portal leads: a public object a LIVE LINK places does not', async () => {
+    const linked = item({ event: { id: 'x', pubkey: 'y', kind: 33331, created_at: 0, content: '', sig: '', tags } as never })
+    expect(await portalsAround([linked], { x: 100n, y: 100n, z: 100n }, 0)).toEqual([])
+  })
+
+  it('watched by how near its window is, not its origin', async () => {
+    // A frame whose window part sits 6000 gibsons off its own origin (unit 0).
+    const me = 'a'.repeat(64)
+    const addr = `33331:${me}:w`
+    const win = { v: 2, name: 'w', unit: 0, mode: 'solid', vertices: [[-2, 0, -2], [2, 0, -2], [2, 0, 2], [-2, 0, 2]], colors: [1, 1, 1, 1], faces: [[0, 1, 2], [0, 2, 3]], portal: true }
+    const frame = { ...fromPayload({ v: 2, name: 'f', unit: 0, mode: 'solid', vertices: [[0, 0, 0]], colors: [1], faces: [], refs: [['a', addr]], parts: [[0, 3000 * 120, 0, 0, 0, 0, 0, 0]], objects: { [addr]: win } }, 'f')!, author: me }
+    const far = item({ shard: frame, author: me })
+    // Standing by the window, 3000 from the origin: watched.
+    expect(await portalsAround([far], { x: 3100n, y: 101n, z: 100n }, 0)).toHaveLength(1)
+    // By the origin, 3000 from the window: watched too (within reach of the window).
+    expect(await portalsAround([far], { x: 100n, y: 100n, z: 100n }, 0)).toHaveLength(1)
+    // 5000 the other way: past the reach of the window, though within reach of the origin.
+    expect(await portalsAround([far], { x: 100n - 4090n, y: 100n, z: 100n }, 0)).toEqual([])
+  })
+
+  it('no ENTER offered while an automatic route is on its way, and ENTER never takes one over', async () => {
+    useCyberspace.setState({ plan: { status: 'running' } as never })
+    landAt(off(padAt, 0n, 1n, 0n))
+    checkPortals()
+    expect(usePortals.getState().offer).toBeNull()
+    usePortals.setState({ offer: { key: 'p1', to: portalTo(positionHex(dest, 0)), from: padAt, fromPlane: 0, distance: 1n, eta: { oneHop: true, seconds: 1 } } })
+    await enterPortal()
+    expect(posted).toEqual([])
+    expect(usePortals.getState().entering).toBe(false)
+    useCyberspace.setState({ plan: null })
+  })
+
+  it('a hop that returns without starting anything ends ENTER at once, and WALK comes back', async () => {
+    const rewalk = vi.fn()
+    setRewalk(rewalk)
+    landAt(off(padAt, 0n, 1n, 0n))
+    useCyberspace.setState({ walking: true })
+    checkPortals()
+    const real = S().hopTo
+    // As COMMIT does when a plane switch is held: back at once, nothing started.
+    useCyberspace.setState({ hopTo: async () => {} })
+    try {
+      await enterPortal()
+      expect(usePortals.getState().entering).toBe(false)
+      expect(rewalk).toHaveBeenCalledTimes(1)
+    } finally {
+      useCyberspace.setState({ hopTo: real })
+    }
+  })
+
+  it('a refused hop from WALK turns WALK back on', async () => {
+    const rewalk = vi.fn()
+    setRewalk(rewalk)
+    landAt(off(padAt, 0n, 1n, 0n))
+    useCyberspace.setState({ walking: true })
+    checkPortals()
+    const going = enterPortal()
+    await vi.waitFor(() => expect(posted.length).toBe(1))
+    useCyberspace.setState({ proof: { ...IDLE_PROOF, status: 'infeasible', message: 'no' }, pendingTarget: null })
+    await going
+    expect(rewalk).toHaveBeenCalledTimes(1)
+    expect(usePortals.getState().returnOffer).toBeNull()
+  })
+
+  it('an empty PASTE keeps the destination an EDIT brought; text that is no coordinate leads nowhere', () => {
+    const had = portalTo(positionHex(dest, 0), 'Deck')
+    expect(pastedDestination('', had)).toBe(had)
+    expect(pastedDestination('  ', had)).toBe(had)
+    expect(pastedDestination('nope', had)).toBeNull()
+    expect(pastedDestination(positionHex(padAt, 0), had)?.position).toEqual(padAt)
   })
 })

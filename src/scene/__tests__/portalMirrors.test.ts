@@ -5,9 +5,11 @@
  * frames kept coming only while a window is near and on screen.
  */
 
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Mesh, ShaderMaterial } from 'three'
-import { MIRROR, chooseLive, mirrorFrame, portalsAnimating, registerWindow, setNearOnScreen, type MirrorCandidate } from '../portalRegistry'
+import { MIRROR, chooseLive, mirrorFrame, pickLive, portalsAnimating, registerWindow, setNearOnScreen, type MirrorCandidate } from '../portalRegistry'
 
 const c = (id: number, distance: number, onScreen = true, farEndInScene = true): MirrorCandidate => ({ id, distance, onScreen, farEndInScene })
 
@@ -40,5 +42,39 @@ describe('frames for a moving shimmer', () => {
     setNearOnScreen(1)
     stop()
     expect(portalsAnimating()).toBe(false)
+  })
+})
+
+describe('review of #1013: a frame allocates nothing', () => {
+  it('pickLive writes the nearest into the list it is given, and reads only the first n', () => {
+    const out: number[] = [9, 9, 9]
+    const cands = [c(0, 30), c(1, 5), c(2, 12), c(3, 2)]
+    expect(pickLive(cands, 4, 2, out)).toBe(2)
+    expect(out).toEqual([3, 1])
+    expect(pickLive(cands, 2, 2, out)).toBe(2)
+    expect(out).toEqual([1, 0])
+    expect(pickLive(cands, 0, 2, out)).toBe(0)
+    expect(out).toEqual([])
+  })
+
+  it('the render loop puts every window back however it ends, and copies the camera without its children', () => {
+    const src = readFileSync(join(__dirname, '..', 'PortalMirrors.tsx'), 'utf8')
+    const loop = src.slice(src.indexOf('useFrame((state) => {'), src.indexOf('/**', src.indexOf('useFrame((state) => {')))
+    expect(loop).toContain('finally {')
+    expect(loop).toContain('cam.copy(camera, false)')
+    expect(loop).not.toMatch(/\[\.\.\.|\.map\(|\.filter\(|new Set\(|new Array/)
+  })
+})
+
+describe('review of #1013: an avatar is never a window', () => {
+  it('only under a PortalItem, which avatars never have', async () => {
+    const { drawsWindow } = await import('../ShardMesh')
+    const shard = { extra: { portal: true } } as never
+    expect(drawsWindow({ shard, world: true }, true)).toBe(true)
+    expect(drawsWindow({ shard, world: true }, false)).toBe(false)
+    expect(drawsWindow({ shard, world: true, ghost: true }, true)).toBe(false)
+    const avatar = readFileSync(join(__dirname, '..', 'AvatarShape.tsx'), 'utf8')
+    expect(avatar).not.toContain('PortalItem')
+    expect(readFileSync(join(__dirname, '..', 'WorldShards.tsx'), 'utf8')).toContain('<PortalItem.Provider value={shardKey}>')
   })
 })

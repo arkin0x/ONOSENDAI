@@ -84,13 +84,16 @@ export function PortalRow(): JSX.Element {
   const on = useWorkshop((s) => isPortal(s.current()))
   const w = useWorkshop.getState
   return (
-    <div className="workshop__row">
-      <span className="workshop__label">PORTAL</span>
-      <div className="workshop__modes" role="group" aria-label="Portal">
-        <button className={`workshop__mode ${!on ? 'is-on' : ''}`} aria-pressed={!on} title="An ordinary shard" onClick={() => w().setPortal(false)}>OFF</button>
-        <button className={`workshop__mode ${on ? 'is-on' : ''}`} aria-pressed={on} title="The whole shard is a window to where it leads" onClick={() => w().setPortal(true)}>ON</button>
+    <>
+      <div className="workshop__row">
+        <span className="workshop__label">PORTAL</span>
+        <div className="workshop__modes" role="group" aria-label="Portal">
+          <button className={`workshop__mode ${!on ? 'is-on' : ''}`} aria-pressed={!on} title="An ordinary shard" onClick={() => w().setPortal(false)}>OFF</button>
+          <button className={`workshop__mode ${on ? 'is-on' : ''}`} aria-pressed={on} title="The whole shard is a window to where it leads" onClick={() => w().setPortal(true)}>ON</button>
+        </div>
       </div>
-    </div>
+      {on && <div className="ws__explain">Window: no floor. Frame it.</div>}
+    </>
   )
 }
 

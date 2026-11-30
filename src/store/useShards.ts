@@ -33,7 +33,7 @@
  */
 
 import { draftDestination, placesPortal, portalDraftKey, usePortalDraft } from './portalDraft'
-import { withPortalTag } from '../lib/portal'
+import { readPortalTag, withPortalTag, type PortalTo } from '../lib/portal'
 import { findCashuToken } from '../lib/cashu'
 import { hasNftLink } from '../lib/nftLink'
 import { clampUnit, normalizeStored, toPayload } from 'sno-core/shards'
@@ -5254,8 +5254,10 @@ export const useShards = create<ShardsState>((set, get) => {
       let pieceObjects: NostrEvent[] = []
       let pieceAddrs: string[] = []
       let innerTemplate: EventTemplate | undefined
-      // A portal's placement carries its tag on the inline item (DECK-0003 §3.6).
-      let portalTagged = false
+      // A portal's placement carries its tag on the inline item (DECK-0003 §3.6):
+      // what the PORTAL row chose (null for NONE), or undefined when it is not this deploy's.
+      let portalChoice: PortalTo | null | undefined
+      const placePortal = (t: EventTemplate): EventTemplate => (portalChoice === undefined ? t : { ...t, tags: withPortalTag(t.tags as string[][], portalChoice) })
       // From the Shard Feed: the author's object, by reference (LIVE LINK) or
       // as a copy that credits it (DECK-0003 §3.2; ruling B1).
       const object = pending.type === 'shard' ? pending.object : undefined
@@ -5329,8 +5331,8 @@ export const useShards = create<ShardsState>((set, get) => {
         // `portal` tag (DECK-0003 §3.6), sealed in the bag; NONE writes none,
         // and an EDIT's old tag goes with it.
         if (!intoChest && innerTemplate && placesPortal(model) && usePortalDraft.getState().key === portalDraftKey(pending)) {
-          portalTagged = draftDestination() !== null
-          innerTemplate = { ...innerTemplate, tags: withPortalTag(innerTemplate.tags as string[][], draftDestination()) }
+          portalChoice = draftDestination()
+          innerTemplate = placePortal(innerTemplate)
         }
         // Hidden by reference, the shard is one sealed object of its own, held to
         // one event of BAG_SAFE_BYTES as signed, as every hidden object is: one
@@ -5582,7 +5584,8 @@ export const useShards = create<ShardsState>((set, get) => {
           }, placementId, false)
           if (plan.pieces.length > 0) {
             shard = plan.parent
-            innerTemplate = editedTemplate(shardInnerTemplate(shard, at, plane, createdAt), was.inner)
+            // The PORTAL row's choice again: the old version's tags came back with editedTemplate.
+            innerTemplate = placePortal(editedTemplate(shardInnerTemplate(shard, at, plane, createdAt), was.inner))
             pieces = plan.pieces
             pieceAddrs = plan.pieces.map((p) => p.address)
           }
@@ -5655,7 +5658,7 @@ export const useShards = create<ShardsState>((set, get) => {
         }
         // By reference the item would be a kind 33331 whose tags anyone reads:
         // a portal's destination stays sealed, so it goes inline or not at all.
-        if (portalTagged && (large || fitted)) throw new Error(PORTAL_INLINE_ONLY)
+        if ((large || fitted) && innerTemplate && readPortalTag(innerTemplate.tags)) throw new Error(PORTAL_INLINE_ONLY)
         // The object goes out first, so a published bag never names something
         // the relay does not have.
         let inner: NostrEvent

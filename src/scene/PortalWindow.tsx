@@ -17,9 +17,16 @@ import { useFrame } from '@react-three/fiber'
 import { BufferGeometry, DoubleSide, Float32BufferAttribute, ShaderMaterial, Vector2, type Mesh, type Texture } from 'three'
 import { flatten, type ShardModel } from 'sno-core/shards'
 import type { Pose } from '../lib/pose'
+import { boxContains, clipMesh, type Box } from '../lib/clip'
 import { registerWindow } from './portalRegistry'
 
-/** The hidden item a shard is drawn for, so its windows know their portal. Null outside the world. */
+/**
+ * The hidden item a shard is drawn for, so its windows know their portal; the
+ * empty string for a window with no item (the bench's LOOK). Null, the
+ * default, draws no windows at all: an avatar, a chest's look, loot and the
+ * rest are never portals (DECK-0003 §1.19: a reader ignores `portal` on an
+ * avatar), only what WorldShards draws and the bench previews.
+ */
 export const PortalItem = createContext<string | null>(null)
 
 const VERTEX = /* glsl */ `
@@ -92,19 +99,21 @@ export function setWindowView(m: ShaderMaterial, view: Texture | null): void {
   m.uniforms.uHasMap.value = view ? 1 : 0
 }
 
-/** A window's triangles, posed as the shard's own faces are drawn (sno-core flatten). */
-export function windowGeometry(shard: ShardModel, pose?: Pose): BufferGeometry {
+/** A window's triangles, posed as the shard's own faces are drawn (sno-core flatten), and cut at its region as they are (`clip`). */
+export function windowGeometry(shard: ShardModel, pose?: Pose, clip?: Box): BufferGeometry {
   const f = flatten(shard, pose)
+  const cut = clip && !boxContains(clip, f.positions) ? clipMesh(f, clip) : f
   const g = new BufferGeometry()
-  g.setAttribute('position', new Float32BufferAttribute(f.positions, 3))
-  g.setIndex(f.index)
+  g.setAttribute('position', new Float32BufferAttribute(cut.positions, 3))
+  g.setIndex(cut.index)
   g.computeBoundingSphere()
   return g
 }
 
-export function PortalWindow({ shard, scale = 1, pose }: { shard: ShardModel; scale?: number; pose?: Pose }): JSX.Element | null {
+export function PortalWindow({ shard, scale = 1, pose, clip }: { shard: ShardModel; scale?: number; pose?: Pose; clip?: Box }): JSX.Element | null {
   const item = useContext(PortalItem)
-  const geometry = useMemo(() => windowGeometry(shard, pose), [shard, pose])
+  const geometry = useMemo(() => windowGeometry(shard, pose, clip), [shard, pose, clip])
+  const empty = (geometry.index?.count ?? 0) === 0
   useEffect(() => () => geometry.dispose(), [geometry])
   const material = useMemo(windowMaterial, [])
   useEffect(() => () => material.dispose(), [material])
@@ -112,17 +121,18 @@ export function PortalWindow({ shard, scale = 1, pose }: { shard: ShardModel; sc
   useEffect(() => {
     material.uniforms.uSpan.value = Math.max(geometry.boundingSphere?.radius ?? 1, 1e-6)
   }, [geometry, material])
+  // Registered once its mesh is drawn: a geometry that fills later (a region cut, an edit) registers then.
   useEffect(() => {
     const m = mesh.current
-    if (!m) return
-    return registerWindow({ item, mesh: m, material })
-  }, [item, material])
+    if (!m || empty) return
+    return registerWindow({ item: item || null, mesh: m, material })
+  }, [item, material, empty])
   useFrame((state) => {
     material.uniforms.uTime.value = state.clock.elapsedTime
     const dpr = state.gl.getPixelRatio()
     ;(material.uniforms.uRes.value as Vector2).set(state.size.width * dpr, state.size.height * dpr)
   })
-  if ((geometry.index?.count ?? 0) === 0) return null
+  if (empty) return null
   return (
     <group scale={scale}>
       <mesh ref={mesh} name="portal-window" geometry={geometry} material={material} frustumCulled={false} renderOrder={5} />

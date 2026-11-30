@@ -15,12 +15,13 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Frustum, Matrix4, Mesh, PerspectiveCamera, RingGeometry, MeshBasicMaterial, Sphere, Vector3, WebGLRenderTarget, DoubleSide } from 'three'
+import { Frustum, Matrix4, Mesh, PerspectiveCamera, RingGeometry, MeshBasicMaterial, Sphere, WebGLRenderTarget, DoubleSide } from 'three'
 import type { ViewAxes } from '../lib/space'
 import { itemCentre } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { usePortals, ARRIVAL_MS, windowTop } from '../store/usePortals'
-import { MIRROR, chooseLive, mirrorFrame, setNearOnScreen, windowsNow, type MirrorCandidate } from './portalRegistry'
+import { MIRROR, mirrorFrame, pickLive, setNearOnScreen, windowsNow, type MirrorCandidate, type WindowEntry } from './portalRegistry'
+import type { WorldPortal } from '../store/usePortals'
 import { setWindowView } from './PortalWindow'
 import { WorldLabel } from './WorldLabel'
 
@@ -37,63 +38,69 @@ export function PortalMirrors({ axes }: { axes: ViewAxes }): JSX.Element {
   const targets = useMemo(() => Array.from({ length: max }, () => new WebGLRenderTarget(size, size)), [max, size])
   useEffect(() => () => { for (const t of targets) t.dispose() }, [targets])
   const cam = useMemo(() => new PerspectiveCamera(), [])
-  const scratch = useMemo(() => ({ frustum: new Frustum(), m: new Matrix4(), sphere: new Sphere(), v: new Vector3() }), [])
+  // Everything a frame needs, made once: a frame allocates nothing (review of #1013).
+  const scratch = useMemo(() => ({
+    frustum: new Frustum(), m: new Matrix4(), sphere: new Sphere(),
+    wins: [] as WindowEntry[], cands: [] as MirrorCandidate[], live: [] as number[], shown: [] as boolean[],
+    // Each window's offset to its far end, in render cells, worked out when the scene's origin, zoom, turn or portals change.
+    offsets: new WeakMap<WindowEntry, { key: unknown; off: [number, number, number] | null }>(),
+  }), [])
   const frame = useRef(0)
 
   useFrame((state) => {
-    const wins = [...windowsNow()]
+    const { wins, cands, live, shown, offsets } = scratch
+    wins.length = 0
+    for (const w of windowsNow()) wins.push(w)
     if (wins.length === 0) { setNearOnScreen(0); return }
     frame.current++
     const camera = state.camera as PerspectiveCamera
     const cs = useCyberspace.getState()
-    const origin = alignedOrigin(cs.anchor, cs.scaleExp)
     const portals = usePortals.getState().portals
     scratch.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     scratch.frustum.setFromProjectionMatrix(scratch.m)
-    const cands: MirrorCandidate[] = []
-    const offsets: Array<[number, number, number] | null> = []
     let near = 0
-    wins.forEach((w, id) => {
+    for (let id = 0; id < wins.length; id++) {
+      const w = wins[id]
       const g = w.mesh.geometry
       if (!g.boundingSphere) g.computeBoundingSphere()
       scratch.sphere.copy(g.boundingSphere!).applyMatrix4(w.mesh.matrixWorld)
       const onScreen = w.mesh.visible && scratch.frustum.intersectsSphere(scratch.sphere)
       const distance = Math.max(0, scratch.sphere.center.distanceTo(camera.position) - scratch.sphere.radius)
-      if (onScreen && distance <= MIRROR.nearCells) near++
-      const p = w.item ? portals.find((x) => x.key === w.item) : undefined
-      let offset: [number, number, number] | null = null
-      if (p && p.to.plane === cs.anchorPlane) {
-        const a = itemCentre(p.at, origin, cs.scaleExp, axes)
-        const b = itemCentre(p.to.position, origin, cs.scaleExp, axes)
-        if (Math.hypot(...b) <= MIRROR.destReachCells) offset = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
-      }
-      offsets.push(offset)
-      cands.push({ id, distance, onScreen, farEndInScene: offset !== null })
-    })
-    setNearOnScreen(near)
-    const live = new Set(chooseLive(cands, max))
-    wins.forEach((w, id) => { if (!live.has(id)) setWindowView(w.material, null) })
-    if (live.size === 0 || !mirrorFrame(frame.current)) return
-    // Drawn without any window, so a view never looks into itself.
-    const shown = wins.map((w) => w.mesh.visible)
-    for (const w of wins) w.mesh.visible = false
-    const was = gl.getRenderTarget()
-    let slot = 0
-    for (const id of live) {
-      const w = wins[id]
-      const off = offsets[id]!
-      cam.copy(camera)
-      cam.position.set(camera.position.x + off[0], camera.position.y + off[1], camera.position.z + off[2])
-      cam.quaternion.copy(camera.quaternion)
-      cam.updateMatrixWorld()
-      const target = targets[slot++]
-      gl.setRenderTarget(target)
-      gl.clear()
-      gl.render(state.scene, cam)
-      setWindowView(w.material, target.texture)
+      const close = onScreen && distance <= MIRROR.nearCells
+      if (close) near++
+      const c = cands[id] ?? (cands[id] = { id, distance: 0, onScreen: false, farEndInScene: false })
+      c.id = id
+      c.distance = distance
+      c.onScreen = onScreen
+      c.farEndInScene = close && farEnd(w, cs, portals, axes, offsets) !== null
     }
-    gl.setRenderTarget(was)
-    wins.forEach((w, i) => { w.mesh.visible = shown[i] })
+    setNearOnScreen(near)
+    // Nothing near and on screen: no view to draw, and nothing more to work out.
+    const count = near === 0 ? 0 : pickLive(cands, wins.length, max, live)
+    for (let id = 0; id < wins.length; id++) if (count === 0 || live.indexOf(id) < 0) setWindowView(wins[id].material, null)
+    if (count === 0 || !mirrorFrame(frame.current)) return
+    // Drawn without any window, so a view never looks into itself; put back whatever happens.
+    shown.length = 0
+    for (const w of wins) { shown.push(w.mesh.visible); w.mesh.visible = false }
+    const was = gl.getRenderTarget()
+    try {
+      for (let slot = 0; slot < count; slot++) {
+        const w = wins[live[slot]]
+        const off = offsets.get(w)!.off!
+        cam.copy(camera, false)
+        cam.position.set(camera.position.x + off[0], camera.position.y + off[1], camera.position.z + off[2])
+        cam.quaternion.copy(camera.quaternion)
+        cam.updateMatrixWorld()
+        const target = targets[slot]
+        gl.setRenderTarget(target)
+        gl.clear()
+        gl.render(state.scene, cam)
+        setWindowView(w.material, target.texture)
+      }
+    } finally {
+      gl.setRenderTarget(was)
+      for (let i = 0; i < wins.length; i++) wins[i].mesh.visible = shown[i]
+    }
   })
 
   return (
@@ -102,6 +109,28 @@ export function PortalMirrors({ axes }: { axes: ViewAxes }): JSX.Element {
       <ArrivalRing axes={axes} />
     </>
   )
+}
+
+/**
+ * A window's offset to its far end, in render cells, or null when the far end
+ * is not in the scene now (another plane, past the reach shards are drawn
+ * at, or no portal for it). Kept per window until the scene's origin, zoom,
+ * turn or the portals change, so a still frame works out nothing.
+ */
+function farEnd(w: WindowEntry, cs: ReturnType<typeof useCyberspace.getState>, portals: readonly WorldPortal[], axes: ViewAxes, kept: WeakMap<WindowEntry, { key: unknown; off: [number, number, number] | null }>): [number, number, number] | null {
+  const held = kept.get(w)
+  const key = held?.key as { anchor: unknown; scaleExp: number; plane: number; axes: ViewAxes; portals: unknown } | undefined
+  if (held && key && key.anchor === cs.anchor && key.scaleExp === cs.scaleExp && key.plane === cs.anchorPlane && key.axes === axes && key.portals === portals) return held.off
+  const p = w.item ? portals.find((x) => x.key === w.item) : undefined
+  let off: [number, number, number] | null = null
+  if (p && p.to.plane === cs.anchorPlane) {
+    const origin = alignedOrigin(cs.anchor, cs.scaleExp)
+    const a = itemCentre(p.at, origin, cs.scaleExp, axes)
+    const b = itemCentre(p.to.position, origin, cs.scaleExp, axes)
+    if (Math.hypot(b[0], b[1], b[2]) <= MIRROR.destReachCells) off = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+  }
+  kept.set(w, { key: { anchor: cs.anchor, scaleExp: cs.scaleExp, plane: cs.anchorPlane, axes, portals }, off })
+  return off
 }
 
 /** PORTAL · its name, over the window you are nearest, while you are near it. */

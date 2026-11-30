@@ -9261,6 +9261,10 @@ select.avatars__input option:checked {
 .portalbar__enter:hover,
 .portalbar__make:hover { background: linear-gradient(135deg, #a6f7ff 0%, #d0b2ff 100%); }
 .portalbar__close { flex: none; }
+/* The deploy bar's PORTAL rows keep one height whatever is chosen (hud/PortalPlaceRow.tsx). */
+.deploybar__portaldetail { min-height: 40px; flex-wrap: nowrap; overflow-x: auto; gap: 6px; }
+.deploybar__portaldetail .deploybar__toggle { flex: none; white-space: nowrap; }
+.deploybar__portalname .deploybar__input:disabled { opacity: 0.45; }
 /* The tutorial toast (hud/TutorialToast.tsx): its sentence reads as the
  * chip's words, not a dim aside; LATER is the quieter of its two buttons. */
 .tutorialtoast { gap: 8px; }

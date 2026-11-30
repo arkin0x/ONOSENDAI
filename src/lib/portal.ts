@@ -24,7 +24,8 @@
  */
 
 import { coordToXyz, estimateHopCost, type Plane } from 'cyberspace-core'
-import { ticksOf, toRender, type Ref, type ShardModel } from 'sno-core/shards'
+import { posed, ticksOf, toRender, type Ref, type ShardModel } from 'sno-core/shards'
+import type { Pose } from 'sno-core/pose'
 import { carriedTable, carriedModel, partMatrix, refKey, type Placed } from 'sno-core/parts'
 import { projectCantorMs } from './calibration'
 import type { Position } from './space'
@@ -77,9 +78,15 @@ export function portalTo(hex: string, label = ''): PortalTo {
   return { hex, position: { x, y, z }, plane, label: cleanLabel(label) }
 }
 
-/** A label as kept: spaces folded, trimmed, at most PORTAL_LABEL_MAX characters. */
+/** A label as kept: spaces folded, trimmed, at most PORTAL_LABEL_MAX Unicode code points (§3.6), so an emoji or a CJK name is never cut in half. */
 export function cleanLabel(raw: string): string {
-  return raw.replace(/\s+/g, ' ').trim().slice(0, PORTAL_LABEL_MAX).trim()
+  return cutLabel(raw.replace(/\s+/g, ' ').trim()).trim()
+}
+
+/** `raw` cut to PORTAL_LABEL_MAX code points, as typed (the NAME field), nothing else changed. */
+export function cutLabel(raw: string): string {
+  const points = [...raw]
+  return points.length <= PORTAL_LABEL_MAX ? raw : points.slice(0, PORTAL_LABEL_MAX).join('')
 }
 
 /** The first `portal` tag of an item, read (§3.6): a coordinate that is not one reads as no tag. */
@@ -191,12 +198,14 @@ function ownBounds(m: ShardModel): { min: V3; max: V3 } | null {
  * through its placements. Its box from its own vertices only (§1.19).
  *
  * The root's render frame is cyberspace's with Z flipped (sno-core toRender),
- * in model units of 2^unit gibsons each; the box is floored and
- * ceiled to whole gibsons, then grown one gibson each way along its
- * thinnest axis. A pose on the Earth (`up`) is not applied: such a
- * shard is at least 2^27 gibsons out, no window a walker meets.
+ * in model units of 2^unit gibsons each; the box is floored and ceiled to
+ * whole gibsons, then grown one gibson each way along its thinnest axis
+ * (a tie goes to X, then Y, then Z). `pose`, for a shard snapped to the
+ * Earth (`up`, dataspace, height 27 and up), is lib/pose.ts poseAt for its
+ * place and spin, which turns the payload's frame into cyberspace axes: each
+ * of the window's eight corners is turned by it before the box is taken.
  */
-export function portalBoxes(root: ShardModel, placed: readonly Placed[], at: Position): PortalBox[] {
+export function portalBoxes(root: ShardModel, placed: readonly Placed[], at: Position, pose?: Pose): PortalBox[] {
   const out: PortalBox[] = []
   const g = 2 ** root.unit
   const take = (m: ShardModel, matrix: M4): void => {
@@ -205,12 +214,16 @@ export function portalBoxes(root: ShardModel, placed: readonly Placed[], at: Pos
     const min: V3 = [Infinity, Infinity, Infinity]
     const max: V3 = [-Infinity, -Infinity, -Infinity]
     for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) {
-      const p = apply(matrix, [x, y, z])
+      const q = apply(matrix, [x, y, z])
+      // Render frame back to the payload's (Z flips), where a pose turns a shape (sno-core flatten);
+      // the pose then writes it in cyberspace axes, and without one the two frames are the same.
+      const m: V3 = [q[0], q[1], -q[2]]
+      const p = pose ? posed(m, pose) : m
       for (let k = 0; k < 3; k++) { if (p[k] < min[k]) min[k] = p[k]; if (p[k] > max[k]) max[k] = p[k] }
     }
-    // Render frame to cyberspace gibsons: Z flips.
-    const lo: V3 = [min[0] * g, min[1] * g, -max[2] * g]
-    const hi: V3 = [max[0] * g, max[1] * g, -min[2] * g]
+    // In cyberspace axes now: model units to gibsons.
+    const lo: V3 = [min[0] * g, min[1] * g, min[2] * g]
+    const hi: V3 = [max[0] * g, max[1] * g, max[2] * g]
     const size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]
     const k = size[0] <= size[1] && size[0] <= size[2] ? 0 : size[1] <= size[2] ? 1 : 2
     const f = (v: number, e: number): bigint => BigInt(Math.floor(v + 1e-9)) - BigInt(e)

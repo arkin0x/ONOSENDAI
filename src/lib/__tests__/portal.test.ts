@@ -11,7 +11,7 @@ import { resolveParts } from 'sno-core/parts'
 import { positionHex } from '../events'
 import { blocks } from '../walkConstrain'
 import {
-  containsPortal, entered, etaLabel, inBox, isPortal, parseDestination, passesThrough, portalBoxes, portalEta, portalTag,
+  cleanLabel, containsPortal, cutLabel, entered, etaLabel, inBox, isPortal, parseDestination, passesThrough, portalBoxes, portalEta, portalTag,
   portalTo, readPortalTag, withPortalFlag, withPortalTag,
 } from '../portal'
 import type { Position } from '../space'
@@ -191,5 +191,31 @@ describe('what ENTER says', () => {
     const to = portalTo(positionHex({ x: 1n, y: 2n, z: 3n }, 1), ' Home ')
     expect(to.plane).toBe(1)
     expect(to.label).toBe('Home')
+  })
+})
+
+describe('review of #1013', () => {
+  it('a label is cut by code points, never in half', () => {
+    const emoji = '🌀'.repeat(40)
+    expect([...cleanLabel(emoji)].length).toBe(32)
+    expect(cleanLabel(emoji)).toBe('🌀'.repeat(32))
+    expect(cutLabel('a'.repeat(31) + '🌀🌀')).toBe('a'.repeat(31) + '🌀')
+  })
+
+  it('the thinnest axis: a tie goes to X, then Y, then Z', () => {
+    const cube = model({ v: 2, name: 'cube', unit: 0, mode: 'solid', vertices: [[0, 0, 0], [2, 0, 0], [0, 2, 0], [0, 0, 2], [2, 2, 2]], colors: [1, 1, 1, 1, 1], faces: [[0, 1, 2]], portal: true })
+    expect(portalBoxes(cube, [], AT)[0].thin).toBe('x')
+    const slab = model({ v: 2, name: 'slab', unit: 0, mode: 'solid', vertices: [[0, 0, 0], [4, 0, 0], [0, 2, 0], [0, 0, 2]], colors: [1, 1, 1, 1], faces: [[0, 1, 2]], portal: true })
+    expect(portalBoxes(slab, [], AT)[0].thin).toBe('y')
+  })
+
+  it('a shard snapped to the Earth turns its window with its pose', () => {
+    const win = model(windowPayload())
+    expect(portalBoxes(win, [], AT)[0].thin).toBe('z')
+    // A quarter turn about Y: X and Z trade places.
+    const quarter = [0, 0, 1, 0, 1, 0, -1, 0, 0] as const
+    const [b] = portalBoxes(win, [], AT, quarter)
+    expect(b.thin).toBe('x')
+    expect(b.hi.z - b.lo.z).toBe(4n)
   })
 })

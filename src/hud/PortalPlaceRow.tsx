@@ -19,7 +19,7 @@ import { formatDistance } from 'sno-core/scale'
 import { DeployRow } from './DeployBar'
 import { noCallout } from '../hooks/useRepeatable'
 import { positionHex } from '../lib/events'
-import { cleanLabel, etaLabel, gibsonsBetween, parseDestination, portalEta, portalTo, readPortalTag, PORTAL_LABEL_MAX, type PortalTo } from '../lib/portal'
+import { cleanLabel, cutLabel, etaLabel, gibsonsBetween, parseDestination, portalEta, portalTo, readPortalTag, type PortalTo } from '../lib/portal'
 import { parseViewAt } from '../lib/viewAt'
 import { placeName } from '../lib/starred'
 import { useCalibration, recommendedHopHeight } from '../lib/calibration'
@@ -51,6 +51,17 @@ export function portalPicks(starred: ReadonlyArray<{ input: string; label: strin
     out.push({ name: `PORTAL · ${m.name}`, to: portalTo(hex, '') })
   }
   return out
+}
+
+/**
+ * What PASTE leads to as its field reads: the coordinate typed, none for text
+ * that is not one, and, for an empty field, what was already chosen (an EDIT's
+ * own destination is never cleared by opening PASTE).
+ */
+export function pastedDestination(text: string, had: PortalTo | null): PortalTo | null {
+  if (text.trim() === '') return had
+  const hex = parseDestination(text)
+  return hex ? portalTo(hex) : null
 }
 
 /** The destination line: where, how far and how long from `from`, or that it leads nowhere. */
@@ -91,7 +102,9 @@ export function PortalPlaceRow({ editTags }: { editTags?: readonly (readonly str
     else if (id === 'here') {
       const cs = useCyberspace.getState()
       set({ source: id, to: portalTo(positionHex(cs.position, cs.headPlane)) })
-    } else set({ source: id, to: id === 'paste' ? (parseDestination(pasted) ? portalTo(parseDestination(pasted)!) : null) : null })
+    } else if (id === 'paste') set({ source: id, to: pastedDestination(pasted, usePortalDraft.getState().to) })
+    // PICK keeps what is chosen until a place is tapped.
+    else set({ source: id })
   }
   const shown = source === 'return' ? [...SOURCES, { id: 'return' as const, label: 'RETURN', tip: 'Leads back where you came from' }] : SOURCES
   return (
@@ -103,38 +116,37 @@ export function PortalPlaceRow({ editTags }: { editTags?: readonly (readonly str
           ))}
         </span>
       </DeployRow>
-      {source === 'pick' && (
-        <div className="deploybar__row deploybar__portalpicks" role="group" aria-label="Pick a destination">
-          {picks.length === 0 ? <span className="deploybar__radius">No starred places yet</span> : picks.slice(0, 8).map((p) => (
+      {/* Two rows that are always there (no jump as the choice changes): what
+          the choice needs (PICK's places, PASTE's field, nothing for the rest),
+          then NAME, off until there is somewhere to lead. */}
+      <div className="deploybar__row deploybar__portaldetail" role="group" aria-label="Destination">
+        {source === 'pick' && (picks.length === 0
+          ? <span className="deploybar__radius">No starred places yet</span>
+          : picks.slice(0, 8).map((p) => (
             <button key={p.to.hex} className={`deploybar__toggle ${to?.hex === p.to.hex ? 'is-on' : ''}`} aria-pressed={to?.hex === p.to.hex} onClick={() => set({ to: p.to, label: label || cleanLabel(p.name.replace(/^PORTAL · /, '')) })} {...noCallout}>{p.name}</button>
-          ))}
-        </div>
-      )}
-      {source === 'paste' && (
-        <div className="deploybar__row deploybar__portalpaste">
+          )))}
+        {source === 'paste' && (
           <input
             className="deploybar__input"
             aria-label="Destination coordinate"
             placeholder="Coordinate or /C/ link"
             spellCheck={false}
             value={pasted || (to ? to.hex : '')}
-            onChange={(e) => { setPasted(e.target.value); const hex = parseDestination(e.target.value); set({ to: hex ? portalTo(hex) : null }) }}
+            onChange={(e) => { setPasted(e.target.value); set({ to: pastedDestination(e.target.value, usePortalDraft.getState().to) }) }}
           />
-        </div>
-      )}
-      {to && (
-        <div className="deploybar__row deploybar__portalname">
-          <span className="deploybar__label">NAME</span>
-          <input
-            className="deploybar__input"
-            aria-label="Portal name"
-            placeholder="Name"
-            maxLength={PORTAL_LABEL_MAX}
-            value={label}
-            onChange={(e) => set({ label: e.target.value.slice(0, PORTAL_LABEL_MAX) })}
-          />
-        </div>
-      )}
+        )}
+      </div>
+      <div className="deploybar__row deploybar__portalname">
+        <span className="deploybar__label">NAME</span>
+        <input
+          className="deploybar__input"
+          aria-label="Portal name"
+          placeholder="Name"
+          disabled={!to}
+          value={label}
+          onChange={(e) => set({ label: cutLabel(e.target.value) })}
+        />
+      </div>
     </>
   )
 }

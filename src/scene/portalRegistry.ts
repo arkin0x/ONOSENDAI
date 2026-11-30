@@ -74,13 +74,32 @@ export interface MirrorCandidate {
   farEndInScene: boolean
 }
 
-/** Which windows get a live view this frame: the nearest that qualify, at most `max`. Pure. */
+/**
+ * Which windows get a live view this frame: the nearest that qualify, at most
+ * `max`, nearest first, written into `out` (its length set to the count, which
+ * is returned). The first `n` of `cands` are read. Allocates nothing: it runs
+ * every frame (scene/PortalMirrors.tsx).
+ */
+export function pickLive(cands: readonly MirrorCandidate[], n: number, max: number, out: number[]): number {
+  out.length = 0
+  for (let k = 0; k < max; k++) {
+    let best = -1
+    for (let i = 0; i < n; i++) {
+      const c = cands[i]
+      if (!c.onScreen || !c.farEndInScene || c.distance > MIRROR.nearCells || out.indexOf(c.id) >= 0) continue
+      if (best < 0 || c.distance < cands[best].distance) best = i
+    }
+    if (best < 0) break
+    out.push(cands[best].id)
+  }
+  return out.length
+}
+
+/** pickLive into a fresh list: for tests and anything not run every frame. */
 export function chooseLive(cands: readonly MirrorCandidate[], max: number): number[] {
-  return cands
-    .filter((c) => c.onScreen && c.farEndInScene && c.distance <= MIRROR.nearCells)
-    .sort((a, b) => a.distance - b.distance)
-    .slice(0, Math.max(0, max))
-    .map((c) => c.id)
+  const out: number[] = []
+  pickLive(cands, cands.length, max, out)
+  return out
 }
 
 /** Whether this frame draws the live views (every MIRROR.every frames). */

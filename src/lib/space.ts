@@ -321,6 +321,28 @@ export function deployPoint(cursor: Position, step: number, height: number): Pos
 }
 
 /**
+ * The coordinate a deploy hides a "corner" shard at (DECK-0003 §1.20), so
+ * that a shard built on whole units at the build STEP's size fills the
+ * cursor's cube exactly, at every step: the block's low corner on X and Y,
+ * and its top gibson on Z, since the shard is drawn from (x, y, z + 1) and
+ * runs down Cyberspace's Z from there (its own +Z). A unit cube at unit k
+ * hidden here at step k spans the aligned block of 2^k gibsons that holds the
+ * cursor. At k = 0 it is the cursor's own coordinate, as deployPoint is. The
+ * block is the same one deployPoint centres in (the step, or the region when
+ * the bag is lower), so the item stays in the region the deploy cage shows.
+ */
+export function cornerDeployPoint(cursor: Position, step: number, height: number): Position {
+  const k = Math.max(0, Math.min(step, height))
+  if (k === 0) return { ...cursor }
+  return { x: alignTo(cursor.x, k), y: alignTo(cursor.y, k), z: alignTo(cursor.z, k) + (1n << BigInt(k)) - 1n }
+}
+
+/** Where a deploy hides a shard: cornerDeployPoint for a "corner" shard, deployPoint otherwise. */
+export function shardDeployPoint(cursor: Position, step: number, height: number, corner: boolean): Position {
+  return corner ? cornerDeployPoint(cursor, step, height) : deployPoint(cursor, step, height)
+}
+
+/**
  * The cell a placed item was snapped to: the largest k, up to its height,
  * whose deployPoint is the item's own point. Aiming EDIT at that step puts the
  * ghost exactly on the item before anything moves; 0 (every gibson) always

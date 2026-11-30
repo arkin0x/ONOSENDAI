@@ -51,7 +51,7 @@
 import { useFrame } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
 import { Group } from 'three'
-import { deployPoint, shardOrigin, type ViewAxes } from '../lib/space'
+import { shardDeployPoint, shardOrigin, type ViewAxes } from '../lib/space'
 import { buildPlane, buildStepOf } from '../lib/buildCursor'
 import { bearingOf, csDirection, frameOf, placedPose, snapOffered, type V3 } from '../lib/pose'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -64,7 +64,7 @@ import { shardRegionBox } from '../lib/clip'
 import { originIsCorner } from '../lib/shardOrigin'
 import { WorldLabel } from './WorldLabel'
 import { AudioSphereGhost } from './AudioSphereGhost'
-import { turnShard } from '../lib/turn'
+import { turnForDeploy } from '../lib/turn'
 import { GhostGlow } from './PointBillboards'
 import { softModel } from './softPick'
 import { HoloSchematic } from './HoloSchematic'
@@ -85,7 +85,8 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
   const model = shardModel ?? lookModel
   // What will land: the model turned by the deploy bar's TURN row, the same function the deploy uses.
   const deployTurn = useShards((s) => s.deployTurn)
-  const shard = useMemo(() => (model ? turnShard(model, deployTurn) : null), [model, deployTurn])
+  // A "corner" shard is moved back into the cursor's cell after the turn, exactly as the deploy moves it (lib/turn.ts turnForDeploy).
+  const shard = useMemo(() => (model ? turnForDeploy(model, deployTurn, originIsCorner(model)) : null), [model, deployTurn])
   // Only fog, glow or points: its glow drawn whatever the Settings switch says, and its outline over everything (softPick.tsx).
   const soft = useMemo(() => (shard ? softModel(shard) : false), [shard])
   const scaleExp = useCyberspace((s) => s.scaleExp)
@@ -104,7 +105,9 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
   const deployHeight = useShards((s) => s.deployHeight)
   // The cell it snaps to is the build STEP's, the zoom's unless a finer one is set.
   const step = useCyberspace(buildStepOf)
-  const at = useMemo(() => deployPoint(cursor, step, deployHeight), [cursor, step, deployHeight])
+  // A "corner" shard is hidden where it fills the cursor's cube at every step (lib/space.ts cornerDeployPoint), as the deploy hides it.
+  const cornerShard = pending?.type === 'shard' && originIsCorner(shardModel)
+  const at = useMemo(() => shardDeployPoint(cursor, step, deployHeight, cornerShard), [cursor, step, deployHeight, cornerShard])
   // A shard or a look lands where its own origin field says (DECK-0003 §1.20): from its gibson's centre, or
   // from its low corner for "corner", which at 2^0 fills the cursor's cube as a block there would.
   const corner = originIsCorner(shard)
@@ -144,7 +147,7 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
     // A chest placed first (R18) stays where PLACE CHEST put it while its modal is filled.
     const pd = useShards.getState().pending
     const spot = pd?.type === 'chest' ? pd.spot : undefined
-    const p = spot?.at ?? deployPoint(st.cursor, buildStepOf(st), useShards.getState().deployHeight)
+    const p = spot?.at ?? shardDeployPoint(st.cursor, buildStepOf(st), useShards.getState().deployHeight, cornerShard)
     return shardOrigin(p, alignedOrigin(st.anchor, st.scaleExp), st.scaleExp, axes, drawsShard && corner)
   }
 

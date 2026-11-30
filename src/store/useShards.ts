@@ -141,10 +141,11 @@ import { useCeremony } from './useCeremony'
 import { useToast } from './useToast'
 import type { ShardModel } from 'sno-core/shards'
 import type { Plane } from 'cyberspace-core'
-import { deployPoint, type Position } from '../lib/space'
+import { deployPoint, shardDeployPoint, type Position } from '../lib/space'
 import { buildCursorOf, buildPlane, buildStepOf } from '../lib/buildCursor'
 import type { NearbyReturn } from '../lib/nearbyReturn'
-import { turnShard, type Turns } from '../lib/turn'
+import { turnForDeploy, type Turns } from '../lib/turn'
+import { originIsCorner } from '../lib/shardOrigin'
 import { SECTOR_HINT, alignedBase, hintFits, type HintHeights } from '../lib/hint'
 import { hidesThing, type Muted } from '../lib/muteList'
 import { useMutes } from './useMutes'
@@ -609,6 +610,9 @@ export function feedWrapper(object: FeedObject, unit: number = object.shard.unit
     vertices: [], faces: [], up: false, spin: 0, updatedAt: 0,
     refs: [relay ? ['a', object.address, relay] : ['a', object.address]],
     parts: [{ ref: 0, at: [0, 0, 0], turn: [0, 0, 0], step: unit - object.shard.unit }],
+    // The look is drawn from where the object says it is drawn from (DECK-0003 §1.20): a placed part ignores its own field,
+    // so the wrapper carries it.
+    ...(originIsCorner(object.shard) ? { extra: { origin: 'corner' } } : {}),
   }
 }
 
@@ -1121,7 +1125,8 @@ export function copyLinedUp(s: { pending: DeployPending | null; placedLast: Plac
 export function atLastSpot(s: Pick<ShardsState, 'pending' | 'placedLast' | 'deployHeight' | 'deployUnit' | 'deployUp' | 'deploySpin' | 'deployTurn' | 'deployLink'>, cs: ReturnType<typeof useCyberspace.getState>): boolean {
   if (s.pending === null || s.placedLast?.pending !== s.pending) return false
   const { position, plane } = buildCursorOf(cs)
-  return s.placedLast.spot === spotOf(deployPoint(position, buildStepOf(cs), s.deployHeight), plane, s)
+  const corner = s.pending.type === 'shard' && originIsCorner(useShards.getState().pendingShard())
+  return s.placedLast.spot === spotOf(shardDeployPoint(position, buildStepOf(cs), s.deployHeight, corner), plane, s)
 }
 
 /** The name of what PLACE AGAIN would line up, or null when there is nothing to place again (a model since deleted). */
@@ -1551,7 +1556,8 @@ export function posedForDeploy(model: ShardModel, link: boolean, bar: Pick<Shard
   const up = bar.deployUp && snapOffered(plane, height)
   const spin = up ? wrapSpin(bar.deploySpin) : 0
   // The TURN row turns this copy by quarter turns (lib/turn.ts); the workshop's model is never touched.
-  const turned = turnShard(model, bar.deployTurn)
+  // A "corner" shard stays in the cursor's cell after the turn (lib/turn.ts turnForDeploy; DECK-0003 §1.20), as its ghost shows.
+  const turned = turnForDeploy(model, bar.deployTurn, originIsCorner(model))
   const shard = turned === model && model.unit === bar.deployUnit && model.up === up && model.spin === spin ? model : { ...turned, unit: bar.deployUnit, up, spin }
   // The WALK setting goes out like the size (DECK-0003 §1.12).
   return withConstrain(shard, bar.deployConstrain)
@@ -5115,7 +5121,8 @@ export const useShards = create<ShardsState>((set, get) => {
       const built = buildCursorOf(cs)
       const spotted = pending.type === 'chest' ? pending.spot : undefined
       const plane: Plane = spotted?.plane ?? built.plane
-      const at: Position = spotted?.at ?? deployPoint(built.position, buildStepOf(cs), deployHeight)
+      // A "corner" shard is hidden where it fills the cursor's cube (lib/space.ts cornerDeployPoint; DECK-0003 §1.20), where its ghost showed it.
+      const at: Position = spotted?.at ?? shardDeployPoint(built.position, buildStepOf(cs), deployHeight, pending.type === 'shard' && originIsCorner(get().pendingShard()))
       // A copy lined up again lands nowhere new until something changes: the
       // place, or how it goes out. Exactly on top of the last one it would be
       // a second, identical item, which is a second press or a held Space.

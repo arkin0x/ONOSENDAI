@@ -68,6 +68,16 @@ export interface PlacedLook {
   frame: LookFrame
 }
 
+/**
+ * Whether a look is drawn from its gibson's low corner (DECK-0003 §1.20, DECK-0004 §3.6): only a custom look whose
+ * model says "corner". A built-in look is drawn from the centre, uncut, whatever its model says. The one rule for
+ * where it is drawn (ChestLooks), where it is cut (lookFrame) and where WALK holds a walker at it (store/walkWalls.ts,
+ * where a built-in look is `uncut`).
+ */
+export function lookCorner(look: Pick<Look, 'name'>, drawn: ShardModel): boolean {
+  return look.name === 'custom' && originIsCorner(drawn)
+}
+
 /** A look's cut and stance as last handed to the scene, by key: kept while equal, so what keys on them holds still. */
 export type KeptLookFrames = Map<string, Pick<LookFrame, 'clip' | 'pose'>>
 
@@ -91,7 +101,7 @@ export function lookFrame(w: Pick<WorldItem, 'key' | 'at' | 'height' | 'plane' |
   const was = kept.get(w.key)
   const pose = stand ? placedPose(axes, stand) : undefined
   // Cut as the look's own origin field says, as a hidden shard is (DECK-0003 §1.20, DECK-0004 §3.6).
-  const clip = shardRegionBox(w.at, w.height, drawn.unit, stand ? axes : LOOK_FRAME, originIsCorner(drawn))
+  const clip = shardRegionBox(w.at, w.height, drawn.unit, stand ? axes : LOOK_FRAME, lookCorner(look, drawn))
   const steady = {
     clip: was?.clip && sameBox(was.clip, clip) ? was.clip : clip,
     pose: pose && was?.pose && samePose(was.pose, pose) ? was.pose : pose,
@@ -137,7 +147,7 @@ export function ChestLooks({ axes }: { axes: ViewAxes }): JSX.Element | null {
       // its gibson's centre, or its low corner for "corner" (DECK-0003 §1.20). A built-in look says nothing.
       const isOpen = openedByHand(me, w.key, w.chest.lockPubkey)
       const drawn = drawnLook(look, isOpen) ?? look.closed
-      const centre = shardOrigin(w.at, origin, scaleExp, axes, look.name === 'custom' && originIsCorner(drawn))
+      const centre = shardOrigin(w.at, origin, scaleExp, axes, lookCorner(look, drawn))
       if (Math.hypot(...centre) > reach) continue
       const inside = openedContents(opened, me, w.key, w.chest.lockPubkey)
       // What the mute list hides is not drawn coming out, as it is not listed (ItemRows ChestBlock).

@@ -24,10 +24,12 @@ import { flatten, fromPayload, newShard, toPayload, type ShardModel, type ShardV
 import { placedPose } from '../../lib/pose'
 import { fieldMatrix } from '../TerrainLayer'
 import { placeShard } from '../WorldShards'
-import { lookFrame } from '../ChestLooks'
+import { lookCorner, lookFrame } from '../ChestLooks'
 import { useCyberspace, alignedOrigin } from '../../store/useCyberspace'
 import { commitAnchor, commitScale } from '../../lib/renderFrame'
-import { cellCentre, deployPoint, itemCentre, shardOrigin, type AxisName, type Position, type ViewAxes } from '../../lib/space'
+import { alignTo, cellCentre, cornerDeployPoint, deployPoint, itemCentre, shardDeployPoint, shardOrigin, type AxisName, type Position, type ViewAxes } from '../../lib/space'
+import { cornerTurnShift, turnForDeploy, type Turns } from '../../lib/turn'
+import { ticksOf } from 'sno-core/shards'
 import { FRAME_CENTRE, REGION_CUT_MARGIN, WALK_CUT_MARGIN, regionBox, shardCut, shardRegionBox, walkCutMargin } from '../../lib/clip'
 import { ORIGIN_CORNER, originIsCorner, withOrigin } from '../../lib/shardOrigin'
 import { withConstrain } from '../../lib/walkConstrain'
@@ -385,5 +387,67 @@ describe("a chest's look is placed and cut as its own field says (DECK-0004 §3.
       expect(f.clip).toEqual(shardRegionBox(at, 4, 0, FLIPPED, corner))
       expect(f.clip!.min[0]).toBe(corner ? -1 : -2)
     }
+  })
+})
+
+describe('the deploy keeps a corner shard in the cursor\'s cube', () => {
+  /** A model's bounds in its own model frame (the wire's Z negated), in units. */
+  function bounds(s: ShardModel): [number[], number[]] {
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+    for (const v of s.vertices) { const t = ticksOf(v); for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], t[a] / 120); hi[a] = Math.max(hi[a], t[a] / 120) } }
+    return [lo, hi]
+  }
+
+  it('a turned corner cube is moved back onto its own cell, for every quarter turn about each axis and a mix', () => {
+    const turns: Turns[] = []
+    for (let axis = 0; axis < 3; axis++) for (let q = 1; q < 4; q++) { const t: Turns = [0, 0, 0]; t[axis] = q; turns.push(t) }
+    turns.push([1, 1, 0], [1, 2, 3], [3, 1, 2])
+    for (const t of turns) {
+      const out = turnForDeploy(cornerCube(), t, true)
+      // The cell from its origin along its own +X, +Y and +Z: [0, 1] x [0, 1] x [-1, 0] in this frame.
+      expect(bounds(out), `turn ${t}`).toEqual([[0, 0, -1], [1, 1, 0]])
+      // Whole units, so whole gibsons at any unit.
+      for (const c of cornerTurnShift(t)) expect(Number.isInteger(c)).toBe(true)
+    }
+  })
+
+  it('a turned shape keeps its turn: a 2 by 1 by 1 bar turned a quarter about Y lies along Z, starting in the cursor\'s cell', () => {
+    const bar = box([0, 0, 0], [2, 1, 1], true)
+    // In this frame, a quarter turn about Y takes +Z toward +X: the bar along X turns to lie along this frame's -Z.
+    expect(bounds(turnForDeploy(bar, [0, 1, 0], true))).toEqual([[0, 0, -2], [1, 1, 0]])
+  })
+
+  it('a centre shard is turned about its gibson\'s centre and never moved, and no turn is no change', () => {
+    const c = centreCube()
+    expect(bounds(turnForDeploy(c, [0, 1, 0], false))).toEqual(bounds(c))
+    const k = cornerCube()
+    expect(turnForDeploy(k, [0, 0, 0], true)).toBe(k)
+  })
+
+  for (const k of [0, 1, 3]) {
+    it(`at step ${k}, a unit cube at unit ${k} deployed from the corner fills the cursor's cube exactly, and the ghost is sealed where it lands`, () => {
+      const anchor: Position = { x: (5n << 40n) + 3n, y: (7n << 40n) + 9n, z: (9n << 40n) + 1n }
+      const cursor: Position = { x: anchor.x + 13n, y: anchor.y - 6n, z: anchor.z + 21n }
+      for (const axes of [AXES, FLIPPED]) {
+        const at = cornerDeployPoint(cursor, k, 6)
+        expect(shardDeployPoint(cursor, k, 6, true)).toEqual(at)
+        expect(shardDeployPoint(cursor, k, 6, false)).toEqual(deployPoint(cursor, k, 6))
+        // The hidden gibson is inside the cursor's block, so the region holds it.
+        for (const a of ['x', 'y', 'z'] as const) expect(alignTo(at[a], k)).toBe(alignTo(cursor[a], k))
+        const [lo, hi] = drawnBounds(cornerCube(k), at, anchor, k, axes)
+        const c = cellCentre(cursor, alignedOrigin(anchor, k), k, axes)
+        for (let i = 0; i < 3; i++) {
+          expect(lo[i]).toBeCloseTo(c[i] - 0.5, 9)
+          expect(hi[i]).toBeCloseTo(c[i] + 0.5, 9)
+        }
+      }
+    })
+  }
+
+  it('one rule for a look: only a custom look whose model says corner', () => {
+    const corner = withOrigin({ ...newShard('L'), mode: 'solid', vertices: [], faces: [] } as ShardModel, true)
+    expect(lookCorner({ name: 'custom' }, corner)).toBe(true)
+    expect(lookCorner({ name: 'treasure' }, corner)).toBe(false)
+    expect(lookCorner({ name: 'custom' }, withOrigin(corner, false))).toBe(false)
   })
 })

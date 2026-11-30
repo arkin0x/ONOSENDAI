@@ -712,7 +712,8 @@ function build(w: WallItem, placed: readonly Placed[], starved = false, first = 
   // shard that says "origin": "corner" is drawn from its gibson's low corner
   // (DECK-0003 §1.20), so its walls move half a gibson once, here
   // (walkerShift), and stay exactly where it is drawn.
-  const corner = originIsCorner(w.shard)
+  // A built-in look (uncut) is drawn from its gibson's centre whatever its model says, as ChestLooks draws it.
+  const corner = !w.uncut && originIsCorner(w.shard)
   const mesh = wallMesh(w.shard, placed, pose, corner ? walkerShift(w.shard.unit) : undefined, { moving: true })
   if (!bounceBuilt && (!!mesh.ownBounce || mesh.placements.some((p) => !!p.bounce))) bounceBuilt = true
   const missingAt = placed.some(function gone(p): boolean { return p.missing === 'unreachable' || p.children.some(gone) }) ? Date.now() : null

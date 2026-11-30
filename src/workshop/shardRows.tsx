@@ -117,8 +117,9 @@ export function BounceChip({ shard }: { shard: Pick<ShardModel, 'extra'> }): JSX
  * LINE UP WITH BLOCKS (DECK-0003 §1.20): whether the shard is drawn from its
  * gibson's low corner, where a block's corner is, or from its centre, as
  * every shard was before the field. On for a new shard; an existing one
- * shows what it says. Changes only where the shard lands from now on, never
- * one already hidden.
+ * shows what it says. A copy already hidden inline keeps its own payload and
+ * does not move, but a LIVE LINK hide follows the published object, and a
+ * shard edited in place and published again moves with it.
  */
 export function LineUpRow(): JSX.Element {
   const on = useWorkshop((s) => { const c = s.current(); return c ? originIsCorner(c) : true })

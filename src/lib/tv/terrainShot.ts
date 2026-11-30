@@ -28,6 +28,8 @@
 
 import { chunkInSpace, chunkOf, type ChunkBase } from '../terrain/coords'
 import { idFraction, type Beat, type Framing, type Shot } from './director'
+import { chunkRegionKeyOf } from './terrainReader'
+import type { Position } from '../space'
 
 /** The longest step, in gibsons on any axis, a TERRAIN move takes. */
 export const TERRAIN_STEP_GIBSONS = 16n
@@ -106,4 +108,31 @@ export function terrainFraming(id: string): Framing {
     sun: false,
     spin: idFraction(id, 5) < 0.5 ? 1 : -1,
   }
+}
+
+/** How many chunks' lookup ids makeLayerNear keeps. */
+export const LAYER_NEAR_KEPT = 1024
+
+/**
+ * The chunk round a place that a block layer's public lookup id names (the
+ * chunk the place is in or one of the 26 round it), or null (Director.addLayer, with
+ * the place the tape last showed the layer's author). The lookup id of a
+ * chunk is anyone's to work out from its corner (terrainReader.ts
+ * chunkRegionKeyOf, about 0.1 ms); the last LAYER_NEAR_KEPT are kept. Only
+ * ever asked of the avatar's public place: a layer never says where it is.
+ */
+export function makeLayerNear(): ((lookupId: string, position: Position, plane: number) => ChunkBase | null) & { kept: () => number } {
+  const ids = new Map<string, string>()
+  const idOf = (b: ChunkBase): string => {
+    const k = `${b.x.toString(16)}:${b.y.toString(16)}:${b.z.toString(16)}`
+    let id = ids.get(k)
+    if (id === undefined) {
+      id = chunkRegionKeyOf(b).lookupId
+      if (ids.size >= LAYER_NEAR_KEPT) ids.delete(ids.keys().next().value as string)
+    } else ids.delete(k)
+    ids.set(k, id)
+    return id
+  }
+  const near = (lookupId: string, position: Position, plane: number): ChunkBase | null => neighbourhood(chunkOf(position.x, position.y, position.z, plane), 1).find((b) => idOf(b) === lookupId) ?? null
+  return Object.assign(near, { kept: () => ids.size })
 }

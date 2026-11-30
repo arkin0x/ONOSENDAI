@@ -357,6 +357,7 @@ async function prepareShot(shot: Shot, r: TvTerrainReader, id: number): Promise<
   const far = distinct(beatBases.flatMap((b) => readRing(b, lit)))
   await r.prepare(distinct([...near, ...far]).slice(0, SHOT_READ_MAX))
   if (id !== run) return
+  acceptStays(shot, r)
   // Where it opens: meshed ahead, behind whatever is on screen now.
   const first = shot.beats[0]
   const at = terrainStep(first) ? first.from.position : first.action.position
@@ -369,6 +370,25 @@ async function prepareShot(shot: Shot, r: TvTerrainReader, id: number): Promise<
     if (lit) queueLight(r, a, shot.start, 10 + far1(b, centre))
   }
   pump()
+}
+
+/**
+ * Which of a TERRAIN shot's BUILDING beats play (lib/tv/director.ts Beat
+ * `stay`, `accepted`): those whose layer this reader counts in its chunk at
+ * its time. The tape read only the layer's tags; the reader is what checks
+ * it: its builder key valid for the author it names (§4.4, so a layer
+ * naming someone else is never theirs), no tagged move of the author's in
+ * its look-back or up to NB_SKEW_S after (lib/tv/terrainReader.ts), not by
+ * anyone the viewer muted, not one tagged itself. Anything it cannot say
+ * yet is not accepted: the beat is passed over (fail closed).
+ */
+export function acceptStays(shot: Shot, r: TvTerrainReader): void {
+  for (const b of shot.beats) {
+    if (!b.stay) continue
+    const a = b.stayChunk ? r.asOf(b.stayChunk, b.at) : null
+    if (a && a.layers.some((l) => l.id === b.id)) b.accepted = true
+    else delete b.accepted
+  }
 }
 
 /**

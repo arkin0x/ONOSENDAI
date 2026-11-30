@@ -39,6 +39,23 @@
  * - Between shots, dead air is skipped (ruled 2026-10-18), and each shot holds
  *   on its avatar HOLD_S after its last action, so a cut never lands on the
  *   tail of a move.
+ * - TERRAIN work is not dead air (the TERRAIN plan, step 5). Mining and
+ *   building publish no move, only block layers (kind 33339, a survey among
+ *   them), so a digger still for minutes was cut away. A layer by the
+ *   avatar's author, for a chunk round where the tape last showed the avatar
+ *   (`near`: its chunk and the 26 round it, by the layer's public lookup id),
+ *   is a beat of its own there (Beat `stay`, no move): it keeps the trip
+ *   open as a move would, or opens one. It is only a candidate here: the
+ *   tape reads a layer's tags and nothing else, so it plays (BUILDING) only
+ *   once the TV terrain reader has accepted that very layer (store/
+ *   useTvTerrain.ts, Beat `accepted`: its builder key valid for its author
+ *   by §4.4, no tagged move of the author's within the reader's look-back
+ *   or its NB_SKEW_S after) and the shot plays in the TERRAIN scene; until
+ *   then it is passed over, and a shot of nothing else is never on air.
+ *   Never after a stretch the author asked not to be broadcast (`hide`)
+ *   until a move shows them again, never where the tape has not shown the
+ *   avatar, and never placed by the layer itself: where it plays is only
+ *   ever the avatar's public place.
  *
  * Pure: the store (store/useTv.ts) feeds it events as the tape loads and
  * plays the shots it releases.
@@ -48,6 +65,7 @@ import type { ActionEvent, NostrEvent } from '../events'
 import type { HintBox } from '../hint'
 import type { ContentsCounts } from '../hidden'
 import type { Position } from '../space'
+import type { ChunkBase } from '../terrain/coords'
 
 /** Longest pause inside one trip; a longer one ends the shot. 30 s covers a hop's proof on a slow phone. */
 export const TRIP_GAP_S = 30
@@ -87,7 +105,35 @@ export interface Beat {
    * once the TV terrain reader has the chunk, before the shot plays.
    */
   terrain?: true
+  /**
+   * Not a move: a block layer its author published where the avatar was
+   * (Director.addLayer), a beat that lands where it already is. Its id is
+   * the layer's; its action is a step of no length from the avatar's last
+   * place; `stayChunk` the chunk the layer's lookup id names.
+   */
+  stay?: true
+  stayChunk?: ChunkBase
+  /**
+   * A `stay` the TV terrain reader accepted (store/useTvTerrain.ts): that
+   * layer counts in its chunk at its time, by every check the reader makes.
+   * Only an accepted stay plays; any other is passed over.
+   */
+  accepted?: true
 }
+
+/** A block layer on the tape (kind 33339): its id, its author (the `p` tag, not the builder key that signed it), when, and its public lookup id. */
+export interface LayerMark {
+  id: string
+  pubkey: string
+  at: number
+  lookupId: string
+}
+
+/** The chunk round a place that a layer's lookup id names, or null (the store's: lib/tv/terrainShot.ts makeLayerNear). */
+export type LayerNear = (lookupId: string, position: Position, plane: number) => ChunkBase | null
+
+/** How many authors' last shown beat the director keeps, for their layers. */
+export const SEEN_KEPT = 4096
 
 /**
  * Something on the tape other than a move: each is a shot of its own, a
@@ -197,6 +243,37 @@ export const JUMP_GIBSONS = 1n << 40n
 export class Director {
   private open = new Map<string, Beat[]>()
   private closed: Shot[] = []
+  /** Each author's last beat on the tape, lately seen last (SEEN_KEPT). */
+  private seen = new Map<string, Beat>()
+  /** Each author's last move left off the tape (asked not to be broadcast). */
+  private hiddenAt = new Map<string, number>()
+
+  /** `near` lets block layers play (addLayer); without it they never do. */
+  constructor(private opts: { near?: LayerNear } = {}) {}
+
+  /** A move of `pubkey`'s at `at` was left off the tape (spec §8.13): its layers wait for a move that shows it again. */
+  hide(pubkey: string, at: number): void {
+    this.hiddenAt.delete(pubkey)
+    this.hiddenAt.set(pubkey, at)
+    if (this.hiddenAt.size > SEEN_KEPT) this.hiddenAt.delete(this.hiddenAt.keys().next().value as string)
+  }
+
+  /**
+   * A block layer: a beat where its author's avatar was last shown, when it
+   * is for a chunk round there and nothing hidden came between. Returns
+   * whether it plays. Fed in signing order with the beats and the hidden moves.
+   */
+  addLayer(m: LayerMark): boolean {
+    const near = this.opts.near
+    const last = this.seen.get(m.pubkey)
+    if (!near || !last || m.at < last.at) return false
+    if ((this.hiddenAt.get(m.pubkey) ?? -Infinity) >= last.at) return false
+    const a = last.action
+    const chunk = near(m.lookupId, a.position, a.plane)
+    if (!chunk) return false
+    this.add(stayBeat(last, m, chunk))
+    return true
+  }
 
   /** A tape item: a shot of its own at once, nothing to wait for. */
   addItem(item: TapeItem): void {
@@ -204,6 +281,9 @@ export class Director {
   }
 
   add(b: Beat): void {
+    this.seen.delete(b.pubkey)
+    this.seen.set(b.pubkey, b)
+    if (this.seen.size > SEEN_KEPT) this.seen.delete(this.seen.keys().next().value as string)
     const run = this.open.get(b.pubkey)
     if (run) {
       const last = run[run.length - 1]
@@ -240,6 +320,35 @@ export class Director {
     while (this.closed.length > 0 && this.closed[0].start <= earliestOpen) ready.push(this.closed.shift()!)
     return ready
   }
+}
+
+/**
+ * Hand one window's moves, block layers and hidden moves to the director in
+ * signing order: a layer is a candidate where the moves before it left its
+ * author, and not after a hidden one (Director.addLayer, hide). In one
+ * second, a hidden move goes first, then the moves, then the layers, so a
+ * tagged move signed in the same second as a layer always stops it (ids
+ * break ties within each).
+ */
+export function feedInOrder(d: Director, beats: readonly Beat[], layers: readonly LayerMark[], hidden: ReadonlyArray<{ pubkey: string; at: number; id: string }>): void {
+  const all: Array<{ at: number; rank: number; id: string; run: () => void }> = [
+    ...hidden.map((h) => ({ at: h.at, rank: 0, id: h.id, run: () => d.hide(h.pubkey, h.at) })),
+    ...beats.map((b) => ({ at: b.at, rank: 1, id: b.id, run: () => d.add(b) })),
+    ...layers.map((l) => ({ at: l.at, rank: 2, id: l.id, run: () => { d.addLayer(l) } })),
+  ]
+  all.sort((x, y) => x.at - y.at || x.rank - y.rank || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
+  for (const e of all) e.run()
+}
+
+/** A layer as a beat: a step of no length from where `last` left its avatar. */
+export function stayBeat(last: Beat, m: LayerMark, chunk: ChunkBase): Beat {
+  const a = last.action
+  const action: ActionEvent = {
+    id: m.id, pubkey: m.pubkey, createdAt: m.at, type: 'hop', name: 'hop', role: 'base',
+    coordHex: a.coordHex, position: a.position, plane: a.plane, prevCoordHex: a.coordHex,
+    genesisId: a.genesisId, previousId: a.id, proofHash: null, sector: a.sector,
+  }
+  return { id: m.id, pubkey: m.pubkey, at: m.at, action, from: { position: a.position, plane: a.plane }, stay: true, stayChunk: chunk }
 }
 
 function byStart(a: Shot, b: Shot): number {

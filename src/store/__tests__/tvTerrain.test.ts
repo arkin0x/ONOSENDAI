@@ -37,7 +37,8 @@ import { LAYER_KIND, encodePlane, layerTags, plaintextJson } from '../../lib/ter
 import { encryptForRegion } from '../../lib/shardCrypto'
 import type { NostrEvent } from '../../lib/events'
 import { chunkRegionKeyOf, type TvTerrainDeps } from '../../lib/tv/terrainReader'
-import type { Beat, Shot } from '../../lib/tv/director'
+import { stayBeat, type Beat, type Shot } from '../../lib/tv/director'
+import { afterBeat, stayPlays } from '../useTv'
 import { MAX_DRAWN, TV_TERRAIN_ON_STREAM, setTvTerrainSearchForTest, tvTerrainOn, liveTvTerrainDepsForTest, readRing, tvRegionKeysHeld, tvTerrainReader, setTvTerrainDeps, startTvTerrain, stopTvTerrain, terrainOn, tvLighting, tvTerrainIdle, tvTerrainLightsKept, tvTerrainMeshesKept, tvTerrainTick, tvTerrainVoxels, useTvTerrain, type TvTerrainFrame } from '../useTvTerrain'
 import { setBroadcastForTest } from '../../lib/tv/broadcast'
 import { useLayers } from '../useLayers'
@@ -311,3 +312,66 @@ describe('the viewer\'s own field during TV', () => {
   })
 })
 
+
+describe('BUILDING beats play only for a layer the TV terrain reader accepted (lib/tv/director.ts Beat stay)', () => {
+  /** A layer by `signer` naming the avatar's key as author, for BASE at `t`: one block placed over the ground, no survey. */
+  async function editLayer(signer: Uint8Array, t: number): Promise<NostrEvent> {
+    const g = generate(BASE, null, 2).blocks
+    const values = g.slice()
+    for (let c = values.length - 1; c >= 0; c--) if (values[c] === 0) { values[c] = 1; break }
+    const plane = encodePlane(0, false, values, g, { revision: 2, surveyed: 1000 })
+    const { key, lookupId } = chunkRegionKeyOf(BASE)
+    return finalizeEvent({ kind: LAYER_KIND, created_at: t, tags: layerTags({ lookupId, author: pk, encrypted: await encryptForRegion(key, plaintextJson({ planes: [plane], cobuilders: [] })) }), content: '' }, signer) as unknown as NostrEvent
+  }
+
+  /** Read a walk and a BUILDING beat for `layer` ahead, as TV does, with `extra` events on the relay and these builder keys valid; resolves to the stay beat once read. */
+  async function readAhead(layer: NostrEvent, extra: NostrEvent[], valid: string[]): Promise<Beat> {
+    const m = mockDeps([await surveyLayer(BASE, 1000), layer, finalizeEvent({ kind: 3333, created_at: 990, tags: [['A', 'hop']], content: '' }, sk) as unknown as NostrEvent, ...extra])
+    setTvTerrainDeps({ ...m.deps, keyStatus: async (_a, keys) => new Map(keys.map((k) => [k, valid.includes(k) ? 'valid' as const : 'void' as const])) })
+    startTvTerrain()
+    const walkBeats = [beat(1100, 4, 5), beat(1101, 5, 6)]
+    const stay = stayBeat(walkBeats[1], { id: layer.id, pubkey: pk, at: layer.created_at, lookupId: chunkRegionKeyOf(BASE).lookupId }, BASE)
+    const shot = tripOf([...walkBeats, stay])
+    tvTerrainTick({ shot: null, tapeTime: null, avatars: {}, terrain: null }, [shot])
+    await until(() => shot.beats.slice(0, 2).every((b) => b.terrain) && tvTerrainIdle())
+    await settle(50)
+    return stay
+  }
+
+  it('a layer by a valid builder key of its author: accepted', async () => {
+    const second = generateSecretKey()
+    const stay = await readAhead(await editLayer(second, 1105), [], [builderPk, getPublicKey(second)])
+    expect(stay.accepted).toBe(true)
+  }, 30_000)
+
+  it('a layer naming the avatar as author, signed by a key the avatar never named (forged p): no beat', async () => {
+    const forger = generateSecretKey()
+    const stay = await readAhead(await editLayer(forger, 1105), [], [builderPk])
+    expect(stay.accepted).toBeUndefined()
+  }, 30_000)
+
+  it('a move tagged no-broadcast within the reader\'s skew after the layer: no beat', async () => {
+    const second = generateSecretKey()
+    const layer = await editLayer(second, 1105)
+    const tagged = finalizeEvent({ kind: 3333, created_at: 1105 + 60, tags: [['A', 'hop'], ['no-broadcast']], content: '' }, sk) as unknown as NostrEvent
+    const stay = await readAhead(layer, [tagged], [builderPk, getPublicKey(second)])
+    expect(stay.accepted).toBeUndefined()
+  }, 30_000)
+
+  it('plays only accepted, in the TERRAIN scene; the avatar keeps facing the way it last went', () => {
+    const walkBeats = [beat(1100, 4, 5), beat(1101, 5, 6)]
+    const stay = stayBeat(walkBeats[1], { id: 'e'.repeat(64), pubkey: pk, at: 1105, lookupId: 'x' }, BASE)
+    expect(stayPlays(stay, true)).toBe(false)
+    stay.accepted = true
+    expect(stayPlays(stay, false)).toBe(false)
+    expect(stayPlays(stay, true)).toBe(true)
+    const was = afterBeat(afterBeat(undefined, walkBeats[0], 0), walkBeats[1], 0)
+    expect(was.from).toEqual(walkBeats[0].action.position)
+    const after = afterBeat(was, stay, 0)
+    // Where it was, and the same move behind it: never a step of no length, which faces the black sun.
+    expect(after.position).toEqual(was.position)
+    expect(after.from).toEqual(was.from)
+    expect(after.path).toBe(was.path)
+    expect(after.at).toBe(1105)
+  })
+})

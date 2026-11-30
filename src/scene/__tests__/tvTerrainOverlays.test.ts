@@ -25,7 +25,9 @@ import type { Filter } from 'nostr-tools'
 import { TvPainter, chironDoing, stayLabel, surveyItem, type TvAssets, type TvPicture } from '../tvPainter'
 import type { Beat, Shot, StayEdit, TapeItem } from '../../lib/tv/director'
 import { TapeReader, itemOf } from '../../lib/tv/tape'
-import { BLUEPRINT_RECORD_KIND, PRIZE_MARK, sheetShape } from '../../lib/blueprint/format'
+import { BLUEPRINT_RECORD_KIND, PRIZE_MARK, RECORD_MAX_BYTES, recordRefusal, serializedLength, sheetShape } from '../../lib/blueprint/format'
+import { makeBlueprint, recordFits } from '../../lib/blueprint/make'
+import { holdBroadcastWhile, withNoBroadcast } from '../../lib/noBroadcast'
 import type { NostrEvent } from '../../lib/events'
 import type { RelayAnswer } from '../../lib/relayOutcome'
 
@@ -69,7 +71,10 @@ describe('the survey card', () => {
     expect(texts.some((t) => /^HARDNESS 12 OF 16 · \d+ [A-Z]{3} \d{4}$/.test(t))).toBe(true)
     const plot = paintTexts(trip([beat(100), stay(130, { kind: 'survey', placed: 0, removed: 0, survey: { ...facts, ground: 'Open', rock: null, hardness: null, developed: true } })]), 2)
     expect(plot).toContain('PLOT')
-    expect(plot.some((t) => t.startsWith('DEVELOPED · '))).toBe(true)
+    expect(plot).toContain('DEVELOPED')
+    expect(plot.some((t) => /^\d+ [A-Z]{3} \d{4}$/.test(t))).toBe(true)
+    // A plot has no ground to name.
+    expect(plot).not.toContain('OPEN')
   })
 })
 
@@ -82,6 +87,31 @@ function record(o: { tags?: string[][]; title?: string } = {}): NostrEvent {
     content: JSON.stringify(sheet), sig: '0'.repeat(128),
   }
 }
+
+describe('a blueprint sealed in the tutorial', () => {
+  it('carries the no-broadcast tag and still passes every reader check, its size measured with room for the tag', async () => {
+    const off = holdBroadcastWhile(() => true)
+    try {
+      const a = { size: [1, 1, 1] as [number, number, number], cells: Uint16Array.from([1]) }
+      const made = await makeBlueprint({ arrangement: a, shown: () => true, title: 'Lamp', prize: { type: 'sno', payload: { v: 2 } }, reveal: 'hidden', lock: 'standard' },
+        async (t) => ({ ...withNoBroadcast(t), id: 'f'.repeat(64), pubkey: 'b'.repeat(64), sig: 'c'.repeat(128) }))
+      if ('refused' in made) throw new Error(made.refused)
+      expect(made.record.tags.some((t) => t[0] === 'no-broadcast')).toBe(true)
+      expect(recordRefusal(made.record)).toBeNull()
+      // And TV never shows it.
+      expect(itemOf(made.record as unknown as NostrEvent)).toBeNull()
+    } finally { off() }
+  }, 60_000)
+
+  it('a template that fits only without the tag does not fit (recordFits keeps room for it)', () => {
+    const base = { kind: BLUEPRINT_RECORD_KIND, created_at: 1_790_000_000, tags: [['d', 'd'.repeat(64)]], content: '' }
+    const empty = serializedLength({ ...base, id: '0'.repeat(64), pubkey: '0'.repeat(64), sig: '0'.repeat(128) })
+    const justUnder = { ...base, content: 'x'.repeat(RECORD_MAX_BYTES - empty) }
+    expect(serializedLength({ ...justUnder, id: '0'.repeat(64), pubkey: '0'.repeat(64), sig: '0'.repeat(128) })).toBe(RECORD_MAX_BYTES)
+    expect(recordFits(justUnder)).toBe(false)
+    expect(recordFits({ ...base, content: 'x'.repeat(RECORD_MAX_BYTES - empty - 40) })).toBe(true)
+  })
+})
 
 describe('the NEW BLUEPRINT card', () => {
   it('a record reads as its name, box and what a finder sees; never one tagged no-broadcast or malformed, and never the prize', () => {

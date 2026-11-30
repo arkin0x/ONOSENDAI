@@ -503,7 +503,7 @@ async function prepareShot(shot: Shot, r: TvTerrainReader, id: number): Promise<
   await r.prepare(distinct([...near, ...far]).slice(0, SHOT_READ_MAX))
   if (id !== run) return
   acceptStays(shot, r)
-  void describeStays(shot, r, id)
+  void describeStays(shot, r, id).catch(() => { /* the chiron says BUILDING, and the next read-ahead tries again */ })
   // The candidates its reader did not accept taken out now, as beginShot will (store/useTv.ts), so where and when it opens is meshed as it will
   // open; never under a shot already playing, whose beats are being played by index.
   if (shot !== onScreenShot && !pruneStays(shot, (b) => b.accepted === true)) return
@@ -557,7 +557,9 @@ export async function describeStays(shot: Shot, r: TvTerrainReader, id: number):
     if (!b.stay || !b.accepted || b.edit || !b.stayChunk) continue
     const chunk = b.stayChunk
     const [before, after] = await Promise.all([r.blocksAsOf(chunk, b.at - 1), r.blocksAsOf(chunk, b.at)])
-    if (id !== run || !after) return
+    if (id !== run) return
+    // A chunk with nothing in it then: no blocks to count, the next beat may have some.
+    if (!after) continue
     const d = diffBlocks(before ?? new Uint8Array(after.length), after)
     const a = r.asOf(chunk, b.at)
     const layer = a?.layers.find((l) => l.id === b.id)

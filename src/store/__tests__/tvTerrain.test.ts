@@ -44,6 +44,7 @@ import { setBroadcastForTest } from '../../lib/tv/broadcast'
 import { useLayers } from '../useLayers'
 import { LIGHT_BYTES } from '../../lib/terrain/light'
 import { fieldVisible } from '../../scene/TerrainLayer'
+import { stayLabel } from '../../scene/tvPainter'
 
 const BASE: ChunkBase = { x: 0x468ace02468ace024680n, y: 0x13579bdf13579bdf13560n, z: 0x0abcdef0abcdef0abce0n, plane: 0 }
 const settle = (ms = 20): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -486,6 +487,30 @@ describe('TERRAIN edits on TV: a ghost before a layer reaches tape time, a burst
     expect(survey.edit!.survey).toMatchObject({ developed: false, surveyed: 1000 })
     expect(survey.edit!.survey!.hardness).toBeGreaterThanOrEqual(0)
     expect(survey.edit!.survey!.ground.length).toBeGreaterThan(0)
+  }, 30_000)
+
+  it('says MINING with the count when a layer takes more than it places', async () => {
+    const { shot: walk } = await setup()
+    const g = generate(BASE, null, 2).blocks
+    const values = g.slice()
+    const taken = new Set<number>()
+    for (let c = 0; c < values.length && taken.size < 5; c++) if (values[c] !== 0) { values[c] = 0; taken.add(c) }
+    const plane = encodePlane(0, false, values, g, { revision: 2, surveyed: 1000 }, taken)
+    const { key, lookupId } = chunkRegionKeyOf(BASE)
+    const miner = generateSecretKey()
+    const dig = finalizeEvent({ kind: LAYER_KIND, created_at: 1250, tags: layerTags({ lookupId, author: pk, encrypted: await encryptForRegion(key, plaintextJson({ planes: [plane], cobuilders: [] })) }), content: '' }, miner) as unknown as NostrEvent
+    // The relay has it, its builder key valid for the avatar: read again with it.
+    const m = mockDeps([await surveyLayer(BASE, 1000), dig, finalizeEvent({ kind: 3333, created_at: 990, tags: [['A', 'hop']], content: '' }, sk) as unknown as NostrEvent])
+    const valid = [builderPk, getPublicKey(miner)]
+    stopTvTerrain()
+    setTvTerrainDeps({ ...m.deps, keyStatus: async (_a, keys) => new Map(keys.map((k) => [k, valid.includes(k) ? 'valid' as const : 'void' as const])) })
+    startTvTerrain()
+    const mine = stayBeat(walk.beats[1], { id: dig.id, pubkey: pk, at: 1250, lookupId }, BASE)
+    const shot = tripOf([mine])
+    tvTerrainTick({ shot: null, tapeTime: null, avatars: {}, terrain: null }, [shot])
+    await until(() => mine.edit !== undefined)
+    expect(mine.edit).toMatchObject({ kind: 'mine', removed: 5, placed: 0 })
+    expect(stayLabel(mine)).toBe('MINING · 5 BLOCKS')
   }, 30_000)
 
   it('a shot opening on a BUILDING beat is meshed ahead as it opens, a second before its layer (shotOpensAt)', async () => {

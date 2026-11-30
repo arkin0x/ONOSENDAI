@@ -160,8 +160,13 @@ let override: Partial<TvTerrainDeps> | null = null
 /** This TV run's: set when it ends (liveDeps). */
 let life = { ended: false }
 let namedAt = new Map<string, number>()
-/** The shot on screen at the last tick: never pruned under it (prepareShot). */
+/** The shot on screen: never pruned under it (prepareShot). Set by store/useTv.ts as a shot begins, and by every tick. */
 let onScreenShot: Shot | null = null
+
+/** A shot came on screen (store/useTv.ts beginShot): from now on no read-ahead prunes it. */
+export function tvTerrainShotBegins(shot: Shot | null): void {
+  onScreenShot = shot
+}
 /** Shots read for, this tape. */
 const prepared = new Set<string>()
 /** Meshes by what went into them; null for a chunk with no face to draw. */

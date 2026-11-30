@@ -143,6 +143,18 @@ describe('the director\'s rule for ghosts (mayShow): as a BUILDING beat\'s', () 
     expect(d.mayShow('b', 300)).toBe(false)
   })
 
+  it('never fails open past its memory: with more hidden moves read ahead than it keeps, a time among the ones let go is not shown', () => {
+    const d = new Director()
+    d.add(mv('a', 100))
+    for (let i = 1; i <= HISTORY_KEPT + 6; i++) d.hide('a', 100 + i)
+    d.add(mv('a', 300))
+    // 103 was in a hidden stretch whose start it has let go: not shown.
+    expect(d.mayShow('a', 103)).toBe(false)
+    expect(d.mayShow('a', 100 + HISTORY_KEPT)).toBe(false)
+    // After the public move that ends the stretch: shown.
+    expect(d.mayShow('a', 300)).toBe(true)
+  })
+
   it('keeps at most HISTORY_KEPT times an author and SEEN_KEPT authors', () => {
     const d = new Director()
     for (let i = 0; i < HISTORY_KEPT + 10; i++) d.add(mv('a', 100 + i))

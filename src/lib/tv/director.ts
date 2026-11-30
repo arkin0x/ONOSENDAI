@@ -260,8 +260,13 @@ export class Director {
   private seen = new Map<string, Beat>()
   /** Each author's last move left off the tape (asked not to be broadcast). */
   private hiddenAt = new Map<string, number>()
-  /** Each author's recent shown beats and hidden moves, by time (HISTORY_KEPT each), for mayShow at a tape time behind the read edge. */
-  private history = new Map<string, { shown: number[]; hidden: number[] }>()
+  /**
+   * Each author's recent shown beats and hidden moves, by time (HISTORY_KEPT
+   * each), for mayShow at a tape time behind the read edge; and the newest
+   * hidden time let go, so a time before the kept ones is never taken for
+   * clear.
+   */
+  private history = new Map<string, { shown: number[]; hidden: number[]; hiddenDropped?: number }>()
 
   /**
    * Whether `pubkey`'s TERRAIN work may show at tape time `t` (its ghosts:
@@ -272,6 +277,8 @@ export class Director {
   mayShow(pubkey: string, t: number): boolean {
     const h = this.history.get(pubkey)
     if (!h) return false
+    // Before the oldest hidden move it still remembers, some let go may have come between: not shown (fail closed).
+    if (h.hiddenDropped !== undefined && (h.hidden.length === 0 || t < h.hidden[0])) return false
     let shown = -Infinity, hidden = -Infinity
     for (const x of h.shown) if (x <= t && x > shown) shown = x
     for (const x of h.hidden) if (x <= t && x > hidden) hidden = x
@@ -285,7 +292,10 @@ export class Director {
     this.history.set(pubkey, h)
     const list = h[kind]
     list.push(at)
-    if (list.length > HISTORY_KEPT) list.shift()
+    if (list.length > HISTORY_KEPT) {
+      const dropped = list.shift()!
+      if (kind === 'hidden') h.hiddenDropped = Math.max(dropped, h.hiddenDropped ?? -Infinity)
+    }
     if (this.history.size > SEEN_KEPT) this.history.delete(this.history.keys().next().value as string)
   }
 

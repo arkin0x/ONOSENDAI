@@ -63,7 +63,7 @@ import { withoutMuted } from '../lib/muteList'
 import { setTvOn } from './tvOn'
 import { TERRAIN_SCALE_EXP, isTerrainShot, terrainFraming, type TerrainCamera } from '../lib/tv/terrainShot'
 import { terrainCameraFor } from '../lib/tv/terrainCamera'
-import { newTapeTvTerrain, setTvGhostRule, startTvTerrain, stopTvTerrain, terrainOn, tvTerrainOn, tvTerrainTick } from './useTvTerrain'
+import { newTapeTvTerrain, setTvGhostRule, tvTerrainShotBegins, startTvTerrain, stopTvTerrain, terrainOn, tvTerrainOn, tvTerrainTick } from './useTvTerrain'
 
 /** Where an avatar stands on the tape, and since when. */
 export interface TvAvatar {
@@ -840,6 +840,8 @@ function beginShot(shot: Shot, now: number, id: number): void {
   // BUILDING candidates that cannot play (their layer not accepted, or not a TERRAIN shot) taken out, so they hold the trip on screen not a moment;
   // a shot of nothing else is never on air.
   if (shot.kind === 'trip' && !pruneStays(shot, (b) => stayPlays(b, isTerrainShot(shot)))) return
+  // On screen from here: a TERRAIN read-ahead still under way for it never prunes it now (store/useTvTerrain.ts).
+  tvTerrainShotBegins(shot)
   dwell.onScreen(shot.pubkey, now)
   if (shot.item) { beginSegment(shot, now); return }
   needChain(shot.pubkey, id)

@@ -471,6 +471,10 @@ describe('TERRAIN edits on TV: a ghost before a layer reaches tape time, a burst
     const stay = stayBeat(walk.beats[1], { id: edit.id, pubkey: pk, at: 1200, lookupId: chunkRegionKeyOf(BASE).lookupId }, BASE)
     const shot = tripOf([stay])
     expect(shotOpensAt(shot)).toBe(1199)
+    // Every mesh the walk made let go (TV terrain stopped and started again, the same relay): the opening's mesh can only come from this shot's own read-ahead.
+    stopTvTerrain()
+    startTvTerrain()
+    expect(tvTerrainMeshesKept()).toBe(0)
     tvTerrainTick({ shot: null, tapeTime: null, avatars: {}, terrain: null }, [shot])
     await until(() => shot.beats.every((b) => b.terrain) && tvTerrainIdle())
     await settle(50)

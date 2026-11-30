@@ -24,8 +24,8 @@ import { DAY_S, chainLength } from '../../countingRules'
 import { NO_BROADCAST } from '../../noBroadcast'
 import type { RelayAnswer } from '../../relayOutcome'
 import { loadCensus } from '../stats'
-import { HEAD_MAX, Reader, TAIL_EDGE_MAX, TAIL_K, newTallyCache, type Count } from '../chainTally'
-import { TICKER_BUDGET, TICKER_CHAINS_KEPT, chainLengthAt, countChainAt, currentSpawn } from '../tickerChain'
+import { HEAD_MAX, HEAD_WINDOW, Reader, TAIL_EDGE_MAX, TAIL_K, newTallyCache, type Count, type ReaderBudget } from '../chainTally'
+import { CHAIN_POINTS_KEPT, SITE_RECOUNT_S, SITE_TICKER_BUDGET, SITE_TICKER_CHAINS_KEPT, TICKER_BUDGET, TICKER_CHAINS_KEPT, answeredAt, askedAt, chainLengthAt, countChainAt, countDue, currentSpawn } from '../tickerChain'
 import { asOfHour, countByTally } from '../cyberspaceStats'
 
 const AS_OF = asOfHour(1_795_000_000)
@@ -65,7 +65,7 @@ function relay(events: NostrEvent[], counts = true) {
 
 const noWait = (): Promise<void> => Promise.resolve()
 /** A reader on a clock that a wait moves on, so the pace never holds a test still. */
-const reader = (r: ReturnType<typeof relay>, budget: { counts: number; events: number; perMin?: number } = TICKER_BUDGET) => {
+const reader = (r: ReturnType<typeof relay>, budget: ReaderBudget = TICKER_BUDGET) => {
   let clock = 0
   return new Reader(r.ask, r.count, budget, () => clock, async (ms) => { clock += ms })
 }
@@ -139,6 +139,24 @@ describe('CHAIN OF n ACTIONS for a 20,000-action chain, without reading it', () 
   }, 60_000)
 })
 
+describe('a gap among the newest moves, through the ticker', () => {
+  it('what follows the gap does not count: the full rule\'s number and the board\'s, the chain not read', async () => {
+    const pk = key()
+    const long = walk(pk, AS_OF - 6 * DAY_S, 3_000, 60)
+    // One move gone, five from the end: the four after it are cut off the chain.
+    const events = long.filter((_, i) => i !== long.length - 5)
+    const r = relay(events)
+    const census = await loadCensus(r.ask, null, AS_OF)
+    const before = r.sent.events
+    const n = await countChainAt(reader(r), newTallyCache(), pk, AS_OF, { census })
+    const board = await countByTally(new Reader(r.ask, r.count, undefined, () => 0, noWait), census, AS_OF, null, newTallyCache())
+    expect(n).toBe(chainLength(events, pk, AS_OF))
+    expect(n).toBe(long.length - 5)
+    expect(n).toBe(board.chain.get(pk))
+    expect(r.sent.events - before).toBeLessThan(events.length / 10)
+  }, 60_000)
+})
+
 describe('no COUNT, no number', () => {
   it('a relay that cannot COUNT: null, so no line, and nothing of the chain is read', async () => {
     const pk = key()
@@ -200,6 +218,69 @@ describe('the budget and pacing', () => {
     const rd = reader(r, { counts: 10_000, events: 10_000 })
     for (const pk of keys) expect(await countChainAt(rd, cache, pk, AS_OF)).toBe(4)
     expect(cache.chains.size).toBe(TICKER_CHAINS_KEPT)
+  })
+})
+
+describe('a strict budget, and the site\'s', () => {
+  it('a read that could bring more than is left is never sent; what was read never passes the budget', async () => {
+    const pk = key()
+    const long = walk(pk, AS_OF - 10 * DAY_S, 3_000, 60)
+    const r = relay(long)
+    const census = await loadCensus(r.ask, null, AS_OF)
+    const reqs = r.sent.reqs
+    const before = r.sent.events
+    // Room for one head window, not two.
+    const rd = reader(r, { counts: 100, events: HEAD_WINDOW + 10, strict: true, relays: 1 })
+    expect(await countChainAt(rd, newTallyCache(), pk, AS_OF, { census })).toBeNull()
+    expect(rd.meter.events).toBeLessThanOrEqual(HEAD_WINDOW + 10)
+    expect(r.sent.events - before).toBe(rd.meter.events)
+    // Two relays to answer: a window could bring twice its limit, so not even the first is sent.
+    const rd2 = reader(r, { counts: 100, events: HEAD_WINDOW + 10, strict: true, relays: 2 })
+    const reqs2 = r.sent.reqs
+    expect(await countChainAt(rd2, newTallyCache(), pk, AS_OF, { census })).toBeNull()
+    expect(rd2.meter.events).toBe(0)
+    expect(r.sent.reqs).toBe(reqs2)
+    expect(r.sent.reqs).toBeGreaterThan(reqs)
+  })
+
+  it('the ticker\'s budgets are strict; the site\'s is smaller, and keeps fewer chains', async () => {
+    expect(TICKER_BUDGET.strict && SITE_TICKER_BUDGET.strict).toBe(true)
+    expect(SITE_TICKER_BUDGET.counts).toBeLessThan(TICKER_BUDGET.counts)
+    expect(SITE_TICKER_BUDGET.events).toBeLessThan(TICKER_BUDGET.events)
+    const keys = Array.from({ length: SITE_TICKER_CHAINS_KEPT + 3 }, key)
+    const r = relay(keys.flatMap((pk, i) => walk(pk, AS_OF - DAY_S + i, 3)))
+    const cache = newTallyCache()
+    const rd = reader(r, { ...SITE_TICKER_BUDGET, counts: 10_000, events: 10_000 })
+    for (const pk of keys) expect(await countChainAt(rd, cache, pk, AS_OF, { keep: SITE_TICKER_CHAINS_KEPT })).toBe(4)
+    expect(cache.chains.size).toBe(SITE_TICKER_CHAINS_KEPT)
+    // A long chain's first count fits in the site's hour, with room for more.
+    const pk = key()
+    const r2 = relay(walk(pk, AS_OF - 10 * DAY_S, 5_000, 60))
+    const census = await loadCensus(r2.ask, null, AS_OF)
+    const site = reader(r2, SITE_TICKER_BUDGET)
+    expect(await countChainAt(site, newTallyCache(), pk, AS_OF, { census, keep: SITE_TICKER_CHAINS_KEPT })).toBe(5_001)
+    expect(site.meter.events).toBeLessThan(SITE_TICKER_BUDGET.events / 2)
+  })
+})
+
+describe('when a count is asked, and the moments kept', () => {
+  it('the stream box counts every new moment; the site only once the tape moved SITE_RECOUNT_S on', () => {
+    const pts = [{ at: 1_000, n: 7 }]
+    expect(countDue(pts, 1_000, false)).toBe(false)
+    expect(countDue(pts, 1_060, false)).toBe(true)
+    expect(countDue(pts, 1_060, true)).toBe(false)
+    expect(countDue(pts, 1_000 + SITE_RECOUNT_S, true)).toBe(true)
+    // A count from later on tape (a tape that started later) never stops one now.
+    expect(countDue(pts, 900, true)).toBe(true)
+  })
+
+  it('a count asked earlier on tape lets every later moment go; an answer for a moment let go is dropped', () => {
+    const pts = [{ at: 100, n: 5 }, { at: 200, n: 9 }, { at: 300, n: 12 }]
+    const next = askedAt(pts, 150)
+    expect(next).toEqual([{ at: 100, n: 5 }, { at: 150, n: null }])
+    expect(answeredAt(next, 150, 6)).toEqual([{ at: 100, n: 5 }, { at: 150, n: 6 }])
+    expect(answeredAt(next, 300, 12)).toBe(next)
+    expect(askedAt(Array.from({ length: 20 }, (_, i) => ({ at: i, n: i })), 100)).toHaveLength(CHAIN_POINTS_KEPT)
   })
 })
 

@@ -34,7 +34,7 @@ import type { HintBox } from '../lib/hint'
 import { TapeReader, V2_EPOCH, randomStart, type Ask, TapeUnanswered } from '../lib/tv/tape'
 import { makeLayerNear } from '../lib/tv/terrainShot'
 import { loadCensus, type Census } from '../lib/tv/stats'
-import { TICKER_BUDGET, countChainAt, type ChainCounts } from '../lib/tv/tickerChain'
+import { SITE_TICKER_BUDGET, SITE_TICKER_CHAINS_KEPT, TICKER_BUDGET, TICKER_CHAINS_KEPT, answeredAt, askedAt, countChainAt, countDue, type ChainCounts } from '../lib/tv/tickerChain'
 import { MAX_SCALE_EXP, type Position } from '../lib/space'
 import { coordToXyz } from 'cyberspace-core'
 import { stopCoordExact } from '../lib/hyperspace/stops'
@@ -317,7 +317,7 @@ let lastMeter: Meter | null = null
  * loaded, when they count on this TV (null on the site, which does not load
  * it), with the list its cache was judged with.
  */
-let tickerReader: { hour: number; reader: Reader } | null = null
+let tickerReader: { hour: number; site: boolean; reader: Reader } | null = null
 let tickerTallies: TallyCache = newTallyCache()
 let tickerList: ReadonlySet<string> | null = null
 let tickerListUsed: ReadonlySet<string> | null = null
@@ -724,37 +724,39 @@ function react(shot: Shot): void {
   useTv.setState({ reactions: [...s.reactions, { pubkey: r.pubkey, at: r.at, content: r.content, on: r.on }].slice(-ARRIVALS_KEPT) })
 }
 
-/** How many moments the ticker keeps per avatar. */
-const CHAIN_POINTS_KEPT = 8
-
 /**
  * Count the avatar's chain as of `asOf` for the ticker's CHAIN OF n ACTIONS
  * (lib/tv/tickerChain: COUNT and the chain's edges, never the whole chain).
  * The moment is marked at once with no number, so no older count shows past
  * it while this one is asked; a point after it (a tape that started later)
- * is let go. The ticker's reader is one an hour, its budget TICKER_BUDGET;
- * on the stream box the stats' list and their heads read for good are used,
- * so the ticker and LONGEST CHAIN say one number.
+ * is let go (askedAt). The ticker's reader is one an hour: on the stream box
+ * TICKER_BUDGET and a count every shot, with the stats' list and their heads
+ * read for good, so the ticker and LONGEST CHAIN say one number; on the site
+ * SITE_TICKER_BUDGET, SITE_TICKER_CHAINS_KEPT chains, and a count only once
+ * the tape has moved SITE_RECOUNT_S on (countDue).
  */
 function needChain(pubkey: string, asOf: number, id: number): void {
-  const mark = (n: number | null, add: boolean): void => {
-    const was = useTv.getState().chains[pubkey]?.points ?? []
-    if (!add && !was.some((p) => p.at === asOf)) return
-    const points = [...was.filter((p) => p.at < asOf), { at: asOf, n }].slice(-CHAIN_POINTS_KEPT)
-    useTv.setState({ chains: { ...useTv.getState().chains, [pubkey]: { pubkey, points } } })
-  }
-  const waiting = (): boolean => useTv.getState().chains[pubkey]?.points.some((p) => p.at === asOf && p.n === null) ?? false
-  if (useTv.getState().chains[pubkey]?.points.some((p) => p.at === asOf)) return
-  mark(null, true)
+  const site = !isBroadcast()
+  const points = (): ChainCounts['points'] => useTv.getState().chains[pubkey]?.points ?? []
+  const put = (next: ChainCounts['points']): void => useTv.setState({ chains: { ...useTv.getState().chains, [pubkey]: { pubkey, points: next } } })
+  if (!countDue(points(), asOf, site)) return
+  put(askedAt(points(), asOf))
+  const waiting = (): boolean => points().some((p) => p.at === asOf && p.n === null)
   // One at a time: two asks of one chain would read its kept head at once. One let go meanwhile (a later tape) is not asked.
   tickerQueue = tickerQueue.then(async () => {
     if (id !== run || !waiting()) return
     const hour = Math.floor(Date.now() / 3_600_000)
-    if (!tickerReader || tickerReader.hour !== hour) tickerReader = { hour, reader: new Reader(askWithin, countWithin, TICKER_BUDGET) }
+    if (!tickerReader || tickerReader.hour !== hour || tickerReader.site !== site) tickerReader = { hour, site, reader: new Reader(askWithin, countWithin, site ? SITE_TICKER_BUDGET : TICKER_BUDGET) }
     if (tickerList !== tickerListUsed) { tickerTallies = newTallyCache(); tickerListUsed = tickerList }
-    const n = await countChainAt(tickerReader.reader, tickerTallies, pubkey, asOf, { census: useTv.getState().census, list: tickerList, shared: tickerList ? tallies : null })
-    if (id === run) mark(n, false)
+    const n = await countChainAt(tickerReader.reader, tickerTallies, pubkey, asOf, { census: useTv.getState().census, list: tickerList, shared: tickerList ? tallies : null, keep: site ? SITE_TICKER_CHAINS_KEPT : TICKER_CHAINS_KEPT })
+    if (id === run) put(answeredAt(points(), asOf, n))
   }).catch(() => { /* no relay answered: no line */ })
+}
+
+/** Count an avatar's chain for the ticker as of `asOf`, as a shot opening does, for tests: resolves once it is counted (or skipped). */
+export function countChainForTest(pubkey: string, asOf: number): Promise<void> {
+  needChain(pubkey, asOf, run)
+  return tickerQueue
 }
 
 /**

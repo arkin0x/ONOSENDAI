@@ -10,7 +10,7 @@
  *   TERRAIN, and in and out of WALK keeps TERRAIN, every way out (the lit
  *   WALK, the dim mode button, X);
  * - a mode switched off never shows as the way back;
- * - where VIEW stands in the ring changes nothing;
+ * - where VIEW sits in the ring changes nothing;
  * - for every toggle, every default mode and every ring mode it is pressed
  *   from, with every mode on and with HOP off, the dim mode button's word is
  *   the mode its press goes to, and that is the mode the toggle was pressed
@@ -242,7 +242,7 @@ describe('a mode switched off never shows as the way back', () => {
   })
 })
 
-describe('where VIEW stands changes nothing', () => {
+describe('where VIEW sits changes nothing', () => {
   for (const order of [['walk', 'terrain', 'hop', 'view'], ['walk', 'terrain', 'view', 'hop'], ['walk', 'view', 'hop', 'terrain']] as ModeId[][]) {
     it(order.join(', '), () => {
       setList([...order, ...ALL.filter((m) => !order.includes(m))], ALL.filter((m) => !order.includes(m)))

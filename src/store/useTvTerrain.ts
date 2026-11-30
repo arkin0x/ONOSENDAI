@@ -54,7 +54,9 @@ import { TvTerrainReader, type ChunkAsOf, type TvTerrainDeps } from '../lib/tv/t
 import { beatChunk, flagTerrainBeats, isTerrainShot, mayBeTerrain, neighbourhood, terrainStep, type TerrainCamera } from '../lib/tv/terrainShot'
 import type { TvVoxels } from '../lib/tv/terrainCamera'
 import { BURST_MS, DROP_MS, GHOST_AHEAD_S, diffBlocks, ghostCells, type BlockDiff, type CellList } from '../lib/tv/terrainEdits'
-import { pruneStays, shotOpensAt, type Shot } from '../lib/tv/director'
+import { pruneStays, shotOpensAt, type Shot, type SurveyFacts } from '../lib/tv/director'
+import { GROUND_LOOK } from '../lib/terrain/assay'
+import { OPEN_GROUND, type GroundRevision } from '../lib/terrain/groundRevision'
 import type { Position } from '../lib/space'
 import { useMutes } from './useMutes'
 import { useLayers } from './useLayers'
@@ -501,6 +503,7 @@ async function prepareShot(shot: Shot, r: TvTerrainReader, id: number): Promise<
   await r.prepare(distinct([...near, ...far]).slice(0, SHOT_READ_MAX))
   if (id !== run) return
   acceptStays(shot, r)
+  void describeStays(shot, r, id)
   // The candidates its reader did not accept taken out now, as beginShot will (store/useTv.ts), so where and when it opens is meshed as it will
   // open; never under a shot already playing, whose beats are being played by index.
   if (shot !== onScreenShot && !pruneStays(shot, (b) => b.accepted === true)) return
@@ -536,6 +539,47 @@ export function acceptStays(shot: Shot, r: TvTerrainReader): void {
     const a = b.stayChunk ? r.asOf(b.stayChunk, b.at) : null
     if (a && a.layers.some((l) => l.id === b.id)) b.accepted = true
     else delete b.accepted
+  }
+}
+
+/**
+ * What each accepted BUILDING beat's layer did (lib/tv/director.ts Beat
+ * `edit`), for the chiron (SURVEYING, MINING · 37 BLOCKS, BUILDING · 12
+ * BLOCKS) and the survey card. Its blocks a second before and at its time
+ * (the reader's stackings, cached) say how many it placed and took; a plane
+ * it surveys first then (its survey date its own) is a survey, whose card
+ * says the ground as anyone can make it at that corner (its family and
+ * hardness from the blocks worker), or that it is a developed plot. Never
+ * what is buried, nor a count of any kind of block.
+ */
+export async function describeStays(shot: Shot, r: TvTerrainReader, id: number): Promise<void> {
+  for (const b of shot.beats) {
+    if (!b.stay || !b.accepted || b.edit || !b.stayChunk) continue
+    const chunk = b.stayChunk
+    const [before, after] = await Promise.all([r.blocksAsOf(chunk, b.at - 1), r.blocksAsOf(chunk, b.at)])
+    if (id !== run || !after) return
+    const d = diffBlocks(before ?? new Uint8Array(after.length), after)
+    const a = r.asOf(chunk, b.at)
+    const layer = a?.layers.find((l) => l.id === b.id)
+    const plane = layer?.planes.find((p) => p.plane === chunk.plane)
+    const first = !!(plane && plane.survey && plane.surveyed === layer!.createdAt)
+    let survey: SurveyFacts | undefined
+    if (first && a) {
+      const developed = a.baseRevision === OPEN_GROUND
+      let ground = 'Open', rock: number | null = null, hardness: number | null = null
+      if (!developed && a.baseRevision !== null && client) {
+        try {
+          const g = await client.generateChunk(chunk, a.baseRevision as GroundRevision)
+          const look = GROUND_LOOK[g.family]
+          ground = look?.name ?? g.family
+          rock = look?.rock ?? g.top
+          hardness = g.maxK
+        } catch { /* the card says what it knows */ }
+      }
+      if (id !== run) return
+      survey = { ground, rock, hardness, surveyed: plane!.surveyed, developed }
+    }
+    b.edit = { kind: first ? 'survey' : d.removedAll > d.placedAll ? 'mine' : 'build', placed: d.placedAll, removed: d.removedAll, ...(survey ? { survey } : {}) }
   }
 }
 

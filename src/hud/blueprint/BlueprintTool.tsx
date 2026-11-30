@@ -458,7 +458,9 @@ function SealStep(): JSX.Element {
           <b>{st.title.trim() || 'blueprint'}</b><br />
           <span className="bpt-sum__k">MATERIALS</span> {materialsWords(parts.reduce((n, p) => n + p.shown, 0), parts.reduce((n, p) => n + p.count - p.shown, 0))}<br />
           <span className="bpt-sum__k">CONSTRUCTION</span> {constructionWords(st.lock, st.lock === 'location' ? st.height : undefined)}<br />
-          <span className="bpt-sum__k">PRIZE</span> {prizeShort(st.reveal, st.showName)} ({st.prize?.name ?? 'no prize yet'}, seen only by you here)
+          <span className="bpt-sum__k">PRIZE</span> {prizeShort(st.reveal, st.showName)} ({st.prize?.name ?? 'no prize yet'}, seen only by you here)<br />
+          {/* Sealed and shared, its name and what finders see show on Cyberspace TV (the owner ruled A, 2026-11-28); never the prize. */}
+          <span className="bpt-sum__k">TV</span> Shown on Cyberspace TV.
         </span>
       </div>
       <button className="bpt-go bpt-go--seal" disabled={st.sealing} onClick={() => { void seal() }}><Stamp size={15} aria-hidden />{st.sealing ? 'SEALING' : 'SEAL'}</button>

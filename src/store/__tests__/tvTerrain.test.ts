@@ -466,6 +466,28 @@ describe('TERRAIN edits on TV: a ghost before a layer reaches tape time, a burst
     expect(tvTerrainEdits.ghosts.size).toBe(0)
   }, 30_000)
 
+  it('says what a BUILDING beat\'s layer did: one block placed (BUILDING), or a first survey with its ground (SURVEYING)', async () => {
+    const { shot: walk, edit } = await setup()
+    const lookupId = chunkRegionKeyOf(BASE).lookupId
+    const build = stayBeat(walk.beats[1], { id: edit.id, pubkey: pk, at: 1200, lookupId }, BASE)
+    const shot = tripOf([build])
+    tvTerrainTick({ shot: null, tapeTime: null, avatars: {}, terrain: null }, [shot])
+    await until(() => build.edit !== undefined)
+    expect(build.edit).toMatchObject({ kind: 'build', placed: 1, removed: 0 })
+    expect(build.edit!.survey).toBeUndefined()
+    // The survey by the avatar's first builder key at 1000: a first survey, its ground as the generator makes it.
+    const r = tvTerrainReader()!
+    const surveyId = r.asOf(BASE, 1000)!.layers.find((l) => l.createdAt === 1000)!.id
+    const survey = stayBeat(walk.beats[1], { id: surveyId, pubkey: pk, at: 1000, lookupId }, BASE)
+    const shot2 = tripOf([survey])
+    tvTerrainTick({ shot: null, tapeTime: null, avatars: {}, terrain: null }, [shot2])
+    await until(() => survey.edit !== undefined)
+    expect(survey.edit!.kind).toBe('survey')
+    expect(survey.edit!.survey).toMatchObject({ developed: false, surveyed: 1000 })
+    expect(survey.edit!.survey!.hardness).toBeGreaterThanOrEqual(0)
+    expect(survey.edit!.survey!.ground.length).toBeGreaterThan(0)
+  }, 30_000)
+
   it('a shot opening on a BUILDING beat is meshed ahead as it opens, a second before its layer (shotOpensAt)', async () => {
     const { shot: walk, edit } = await setup()
     const stay = stayBeat(walk.beats[1], { id: edit.id, pubkey: pk, at: 1200, lookupId: chunkRegionKeyOf(BASE).lookupId }, BASE)

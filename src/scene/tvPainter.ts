@@ -27,7 +27,8 @@
 import type { ShardModel } from 'sno-core/shards'
 import { actionLabel } from '../lib/events'
 import { bagsHiddenAt, chainLengthAt, countTo } from '../lib/tv/stats'
-import { itemLength, type Shot, type TapeItem } from '../lib/tv/director'
+import { itemLength, type Beat, type Shot, type TapeItem } from '../lib/tv/director'
+import { blockKind } from '../lib/terrain/blocks'
 import { CUT_MS, contentsWords, quoteOf, segmentDoing, typePace, TYPE_DELAY_S } from '../hud/TvSegments'
 import { findLines, placeable, shotProgress, type TvAvatar, type TvFindLine } from '../store/useTv'
 import { adFor, type AdScene, type AdTheme } from '../lib/tv/hosakaAd'
@@ -346,6 +347,35 @@ export function tickerItems(p: TvPicture, name: (pk: string) => string, release:
   return out
 }
 
+/** "37 BLOCKS", "1 BLOCK". */
+const blocks = (n: number): string => `${n.toLocaleString('en-US')} BLOCK${n === 1 ? '' : 'S'}`
+
+/**
+ * What a BUILDING beat says, by what its layer did (lib/tv/director.ts Beat
+ * `edit`): SURVEYING, MINING · 37 BLOCKS, BUILDING · 12 BLOCKS; BUILDING
+ * before that is known.
+ */
+export function stayLabel(b: Pick<Beat, 'edit'>): string {
+  const e = b.edit
+  if (!e) return 'BUILDING'
+  if (e.kind === 'survey') return 'SURVEYING'
+  if (e.kind === 'mine') return e.removed > 0 ? `MINING · ${blocks(e.removed)}` : 'MINING'
+  return e.placed > 0 ? `BUILDING · ${blocks(e.placed)}` : 'BUILDING'
+}
+
+/**
+ * The survey card over a TERRAIN shot (a pseudo tape item for the segment
+ * panel), while the BUILDING beat last played is a first survey that played
+ * (accepted, in the TERRAIN scene); null otherwise.
+ */
+export function surveyItem(p: Pick<TvPicture, 'shot' | 'played' | 'terrain'>): TapeItem | null {
+  const shot = p.shot
+  if (!shot || shot.item || p.played < 1 || !p.terrain || p.terrain.shot !== shot.id) return null
+  const b = shot.beats[p.played - 1]
+  const facts = b?.stay && b.accepted ? b.edit?.survey : undefined
+  return facts ? { kind: 'survey', id: `survey-${b.id}`, pubkey: b.pubkey, at: b.at, ...facts } : null
+}
+
 /**
  * What the chiron says the shot's avatar did. A BUILDING beat (lib/tv/
  * director.ts Beat `stay`) says BUILDING only where it played (store/useTv
@@ -361,8 +391,9 @@ export function chironDoing(shot: Shot, played: number, terrainShot = false): st
   const ride = shot.prelude ? shot.beats[0].action : null
   if (!last && ride?.fromHeight !== undefined && ride.toHeight !== undefined) return `HYPERJUMP · BLOCK ${ride.fromHeight} → BLOCK ${ride.toHeight}`
   const trip = shot.beats.length
-  // A block layer played where the avatar was (Beat stay, lib/tv/director.ts addLayer): TERRAIN work, not a move.
-  if (last) return `${last.stay ? 'BUILDING' : actionLabel(last.action)}${trip > 1 ? ` · ${n} OF ${trip}` : ''}`
+  // A block layer played where the avatar was (Beat stay, lib/tv/director.ts addLayer): TERRAIN work, not a move, said as what it did.
+  if (last?.stay) return stayLabel(last)
+  if (last) return `${actionLabel(last.action)}${trip > 1 ? ` · ${n} OF ${trip}` : ''}`
   return trip > 1 ? `${trip} ACTIONS COMING UP` : 'ABOUT TO MOVE'
 }
 
@@ -746,7 +777,8 @@ export class TvPainter {
     if (tag) colLeft = Math.min(colLeft, tag.left)
 
     // A segment's panel at the centre, or beside the clock.
-    const item = p.shot?.item
+    // A first survey's card rides the segment's panel over its TERRAIN shot.
+    const item = p.shot?.item ?? surveyItem(p) ?? undefined
     const inset = item !== undefined && !(item.kind === 'bag' && placeable(item.hint))
     const panel = inset && p.status === 'playing'
     // With the stream's larger text, a panel takes the minimap's corner while
@@ -1989,6 +2021,20 @@ export class TvPainter {
       const ox = sx + (stacked ? (pw - 2 * pad - stage) / 2 : 0)
       if (a.spin) ctx.drawImage(a.spin, ox, sy, stage, stage)
       this.caption(tx, ty + (narrow || stacked ? 0 : stage / 2 - 30 * s), textW, 'NEW LOOK', a.name(item.pubkey), null, s)
+    } else if (item.kind === 'blueprint') {
+      // What a finder sees, drawn once: the box's cells, smoke where hidden, the revealed blocks in their colours.
+      const ox = sx + (stacked ? (pw - 2 * pad - stage) / 2 : 0)
+      const pic = this.blueprintPicture(item)
+      if (pic) ctx.drawImage(pic, ox, sy, stage, stage)
+      this.caption(tx, ty + (narrow || stacked ? 0 : stage / 2 - 40 * s), textW, 'NEW BLUEPRINT', item.title.toUpperCase(), `${item.size[0]}×${item.size[1]}×${item.size[2]} · FROM ${a.name(item.pubkey)}`, s)
+    } else if (item.kind === 'survey') {
+      // A core of the ground's signature rock, stamped with the date.
+      const ox = sx + (stacked ? (pw - 2 * pad - stage) / 2 : 0)
+      this.surveyCore(item, ox, sy, stage, s)
+      const date = new Date(item.surveyed * 1000)
+      const day = `${date.getUTCDate()} ${['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][date.getUTCMonth()]} ${date.getUTCFullYear()}`
+      const note = item.developed ? `DEVELOPED · ${day}` : item.hardness !== null ? `HARDNESS ${item.hardness} OF 16 · ${day}` : day
+      this.caption(tx, ty + (narrow || stacked ? 0 : stage / 2 - 40 * s), textW, item.developed ? 'PLOT' : 'SURVEYED', item.ground.toUpperCase(), note, s)
     } else if (item.kind === 'comment') {
       // The commenter as a photograph: their avatar turning, else their picture.
       const ox = sx + (stacked ? (pw - 2 * pad - stage) / 2 : 0)
@@ -2104,6 +2150,63 @@ export class TvPainter {
    * key stamped on each side facing the viewer, the sides fading, outlines
    * kept. The same timing as the box in the world (TvBoxes).
    */
+  /** A blueprint's finder view as a small isometric picture, made once per blueprint and kept for its segment. */
+  private bpPicture: { id: string; canvas: HTMLCanvasElement } | null = null
+  private blueprintPicture(item: Extract<TapeItem, { kind: 'blueprint' }>): HTMLCanvasElement | null {
+    if (this.bpPicture?.id === item.id) return this.bpPicture.canvas
+    const N = 256
+    // No page to draw on (tests in Node): no picture, the words alone.
+    if (!this.bpPicture && typeof document === 'undefined') return null
+    const c = this.bpPicture?.canvas ?? document.createElement('canvas')
+    c.width = N; c.height = N
+    const g = c.getContext('2d')!
+    g.clearRect(0, 0, N, N)
+    const [sx, sy, sz] = item.size
+    const unit = N / (1.2 * (sx + sz) + 0.4 * sy + 1)
+    const ox = N / 2 + (sz - sx) * unit * 0.43, oy = N * 0.62 + sy * unit * 0.25
+    const at = (x: number, y: number, z: number): [number, number] => [ox + (x - z) * unit * 0.87, oy + (x + z) * unit * 0.5 - y * unit]
+    const face = (pts: Array<[number, number]>, fill: string): void => {
+      g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (const q of pts.slice(1)) g.lineTo(q[0], q[1]); g.closePath()
+      g.fillStyle = fill; g.fill(); g.strokeStyle = 'rgba(0, 0, 0, 0.35)'; g.lineWidth = 1; g.stroke()
+    }
+    const shade = (hex: string, k: number): string => {
+      const n = parseInt(hex.slice(1), 16)
+      return `rgb(${Math.round(((n >> 16) & 255) * k)}, ${Math.round(((n >> 8) & 255) * k)}, ${Math.round((n & 255) * k)})`
+    }
+    // Back to front: y up, then x + z.
+    for (let y = 0; y < sy; y++) for (let d = 0; d < sx + sz - 1; d++) for (let x = 0; x < sx; x++) {
+      const z = d - x
+      if (z < 0 || z >= sz) continue
+      const v = item.cells[x + sx * (z + sz * y)]
+      if (v === 0 || v === undefined) continue
+      const hex = v === null ? '#7d8790' : blockKind(v)?.color ?? '#808080'
+      const top = [at(x, y + 1, z), at(x + 1, y + 1, z), at(x + 1, y + 1, z + 1), at(x, y + 1, z + 1)]
+      const left = [at(x, y + 1, z + 1), at(x + 1, y + 1, z + 1), at(x + 1, y, z + 1), at(x, y, z + 1)]
+      const right = [at(x + 1, y + 1, z), at(x + 1, y + 1, z + 1), at(x + 1, y, z + 1), at(x + 1, y, z)]
+      g.globalAlpha = v === null ? 0.55 : 1
+      face(left, shade(hex, 0.7)); face(right, shade(hex, 0.85)); face(top, shade(hex, 1))
+    }
+    g.globalAlpha = 1
+    this.bpPicture = { id: item.id, canvas: c }
+    return c
+  }
+
+  /** A survey's core: bands of the ground's signature rock, darker with depth, under a stamp. */
+  private surveyCore(item: Extract<TapeItem, { kind: 'survey' }>, x: number, y: number, size: number, s: number): void {
+    const ctx = this.ctx
+    const hex = item.rock !== null ? blockKind(item.rock)?.color ?? '#946100' : '#5a6670'
+    const n = parseInt(hex.slice(1), 16)
+    const w = size * 0.42, cx = x + (size - w) / 2
+    for (let i = 0; i < 6; i++) {
+      const k = 1 - i * 0.12
+      ctx.fillStyle = `rgb(${Math.round(((n >> 16) & 255) * k)}, ${Math.round(((n >> 8) & 255) * k)}, ${Math.round((n & 255) * k)})`
+      ctx.fillRect(cx, y + (i * size) / 6, w, size / 6 - 2 * s)
+    }
+    ctx.strokeStyle = 'rgba(255, 190, 90, 0.85)'
+    ctx.lineWidth = 2 * s
+    ctx.strokeRect(cx - 3 * s, y - 3 * s, w + 6 * s, size + 2 * s)
+  }
+
   private cube(x: number, y: number, size: number, t: number, s: number): void {
     const ctx = this.ctx
     const turn = t * 0.7

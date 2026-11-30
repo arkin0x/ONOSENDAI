@@ -92,7 +92,7 @@ describe('withNoBroadcast (lib/noBroadcast)', () => {
       // A template already mined (NIP-13): a tag added now would void the work.
       const mined = template(3333, [['A', 'hop'], ['nonce', '12', '8']])
       expect(withNoBroadcast(mined)).toBe(mined)
-      expect([...TAGGED_KINDS].sort()).toEqual([1111, 3333, 33330, 33331, 33340, 7, 33339].sort())
+      expect([...TAGGED_KINDS].sort()).toEqual([1111, 3333, 33330, 33331, 33340, 7, 33339, 33343].sort())
     } finally { off() }
     expect(withNoBroadcast(PUBLIC[0])).toBe(PUBLIC[0])
   })

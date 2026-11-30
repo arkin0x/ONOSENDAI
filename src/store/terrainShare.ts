@@ -43,19 +43,33 @@
  * counted survey by rank, then by its `surveyed` date. Every plane this
  * device writes names its chunk's own revision (the slot's) and the date
  * of its first survey, carried forward; a layer started from the author's
- * other keys (§5.6) names the base revision among them.
+ * other keys (§5.6) names the author's own earliest claim among them.
+ *
+ * OPEN GROUND (DECK-0009 §3.10a, cyberspace #130). A plane with `ground` 0
+ * is developed: it is read, ranked and dated as a survey, and where it comes
+ * first the base is every cell empty. This release writes it too: a chunk
+ * this device developed (store/useTerrain.ts develop) is published as a
+ * diff over open ground, and the signing guard lets a NEW develop out only
+ * with the develop action's grant (the device's develop record:
+ * ShareHost.field developedAt). A develop an earlier build rewrote as a
+ * survey of the same date is published again as the develop, its cells
+ * explicit (§3.10a, "Shipping it"). A plane of this author's at a ground it
+ * does not implement is carried unchanged when the twin plane is written,
+ * and never rewritten: changes there are refused (planeLocked) and a publish
+ * that would rebuild it holds (NEWER_NEEDED).
  */
 
+import { withNoBroadcast } from '../lib/noBroadcast'
 import { create } from 'zustand'
 import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
 import { regionKeyAt, encryptForRegion } from '../lib/shardCrypto'
 import { reachDistance } from '../lib/terrain/world'
 import {
-  LAYER_KIND, LAYER_MAX_BYTES, COBUILDERS_MAX, baseRevision, carriedPlane, changesOf, countedLayers, emptiedPlaintext, freeTextWithinBounds, groundsNeeded, inHome, layerShape, layerTags,
-  nextPlaintext, ownRank, parsePlaintext, planeGroundRevision, plaintextJson, resolveStack, serializedBytes, startFrom, surveyedToWrite, surveysOf, withinRank,
-  type DecodedPlane, type GroundAt, type WriterView, type LayerPlaintext, type PlaneChanges, type StackLayer, type StackView,
+  LAYER_KIND, LAYER_MAX_BYTES, COBUILDERS_MAX, assertOpenGroundCarried, baseRevision, firstClaim, carriedPlane, changesOf, countedLayers, decodePlane, emptiedPlaintext, freeTextWithinBounds, groundsNeeded, inHome, layerShape, layerTags,
+  nextPlaintext, parsePlaintext, planeGround, planeWritable, plaintextJson, plaintextWritable, resolveStack, serializedBytes, startFrom, surveyedToWrite, surveysOf, withinRank,
+  type DecodedPlane, type DevelopGrant, type GroundAt, type LayerPlaintext, type PlaneChanges, type PlaneObject, type StackLayer, type StackView, type SurveyEntry,
 } from '../lib/terrain/blockLayer'
-import { readSurveyed, type GroundRevision } from '../lib/terrain/groundRevision'
+import { OPEN_GROUND, isBaseGround, isGroundRevision, readSurveyed, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { readLayer, type KeyStatus } from '../lib/terrain/layerReader'
 import { deviceKeys, ensureBuilderKey, namedKey, noteFound, onBuilderChange, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
 import { onActionSigned } from '../lib/terrain/builderTags'
@@ -141,8 +155,8 @@ export interface ShareSlot {
   key: string
   /** The generated ground, once generated: the chunk's own revision's (yours where you surveyed; the base you are shown where not). */
   generated: Uint8Array | null
-  /** The revision `generated` is (2 when not said). */
-  revision?: GroundRevision
+  /** The ground `generated` is (2 when not said): a revision, or open ground (0, every cell empty) where your claim is a develop. */
+  revision?: BaseGround
   /** Your own blocks: the ground with your layer and log over it; null where you have not surveyed. */
   own?: Uint8Array | null
 }
@@ -153,6 +167,11 @@ export interface ShareHost {
     owner: string; plane: number; db: IDBDatabase | null; slot: (key: string) => ShareSlot | null; surveyed: (key: string) => boolean
     /** When this device first surveyed a chunk (Unix seconds), if it did: the date its view and its first layer there both name. */
     surveyedAt?: (key: string) => number | undefined
+    /**
+     * When this device developed a chunk (Unix seconds), if it did: its develop record, which only the develop action and a first claim on a
+     * plot (§3.10a rule 2) write. The grant the signing guard needs for a new develop, and how a develop an earlier build rewrote is found.
+     */
+    developedAt?: (key: string) => number | undefined
   } | null
   /** Where you stand: the walk's gibson, else your head. */
   head: () => Position
@@ -163,14 +182,14 @@ export interface ShareHost {
   /** A chunk's drawn blocks changed: draw it again (and load it, when it is not). */
   redisplay: (key: string) => void
   /** Take these cells (cell to value) as your own in a chunk, kept on the device: another key's blocks a new key started from (§5.6). */
-  adopt: (key: string, cells: ReadonlyMap<number, number>) => Promise<void>
+  adopt: (owner: string, key: string, cells: ReadonlyMap<number, number>) => Promise<void>
   /**
    * Your blocks in a chunk move to another revision's ground, kept on the
    * device: a layer started from your other keys' layers (§5.6) named their
    * base revision. Cells you never changed take the new ground; `changed`
    * are the cells you changed, kept as they are.
    */
-  rebase: (key: string, revision: GroundRevision, surveyed: number, changed: ReadonlySet<number>) => Promise<void>
+  rebase: (owner: string, key: string, revision: BaseGround, surveyed: number, changed: ReadonlySet<number>) => Promise<void>
 }
 
 let host: ShareHost | null = null
@@ -246,8 +265,8 @@ interface ChunkView {
   lists: Map<string, readonly string[]>
   /** Whether the chunk is surveyed for you (§7.5): by your own layer, or someone else's counted one. */
   surveyed: boolean
-  /** The revision of the ground it shows where nobody changed a cell (§7.5), or null when not surveyed. */
-  baseRevision: GroundRevision | null
+  /** The revision of the ground it shows where nobody changed a cell (§7.5): open ground (0) where a develop comes first (§3.10a), or null when not surveyed. */
+  baseRevision: BaseGround | null
 }
 
 interface Session {
@@ -277,6 +296,23 @@ interface Session {
   closed: boolean
   /** Its identity is being switched away from while it was LIVE: what waits goes out first, signed by its builder key (identityLeaving). */
   leaving: boolean
+  /** Why each chunk's last publish held, until one goes out: the bag says it steadily, never "Sharing" between two retries. */
+  held: Map<string, string>
+  /** Chunks whose layers have been read from the relay at least once this session: DEVELOP waits for it (§3.10a rule 1). */
+  read: Set<string>
+  /**
+   * Your other keys' claims per chunk, on this session's plane, read from their plaintexts whatever the ground (one set aside still
+   * claims), with the key and event that made each; `ground` -1 for a layer of yours that could not be read yet (it may claim).
+   */
+  mineClaims: Map<string, MineClaim[]>
+}
+
+/** One of your other keys' claims at a chunk (Session.mineClaims). */
+interface MineClaim {
+  ground: number
+  surveyed: number
+  builder: string
+  id: string
 }
 
 let session: Session | null = null
@@ -314,6 +350,11 @@ const groundsReady = new Map<string, Uint8Array>()
 const keys = new Map<string, { key: Uint8Array; lookupId: string }>()
 let followsOf: { me: string; list: string[] } | null = null
 
+/** The follows as last read, the same object until they are read again (null before): a frame can ask whether they changed without allocating. */
+export function followsSnapshot(): { me: string; list: string[] } | null {
+  return followsOf
+}
+
 /** Whom `me` follows, as last read for the Stack (empty before the first read): blueprint prizes rank by it too (lib/blueprint/smashRun.ts). */
 export function followsKnown(me: string): ReadonlySet<string> {
   return new Set(followsOf && followsOf.me === me ? followsOf.list : [])
@@ -327,6 +368,7 @@ function sessionFor(): Session | null {
     session = {
       owner: f.owner, plane: f.plane, rows: new Map(), loading: new Map(), waiting: new Map(), others: new Map(), views: new Map(), seen: new Map(),
       crew: [], crewRead: null, gen: 0, republish: false, idle: null, retry: null, flushing: null, again: false, failed: null, readKey: '', closed: false, leaving: false,
+      held: new Map(), read: new Set(), mineClaims: new Map(),
     }
     // Another identity (or plane): its own Crew, read from the device, never the one before's.
     useShare.setState({ crew: [], crewOf: [] })
@@ -394,10 +436,11 @@ function groundOf(base: ChunkBase, revision: GroundRevision): Promise<Uint8Array
 }
 
 /** The grounds these plaintexts' planes are read against, and `extra` ones, at hand together. */
-async function groundsFor(base: ChunkBase, plaintexts: ReadonlyArray<LayerPlaintext | null>, extra: ReadonlyArray<[0 | 1, GroundRevision]> = []): Promise<GroundAt> {
+async function groundsFor(base: ChunkBase, plaintexts: ReadonlyArray<LayerPlaintext | null>, extra: ReadonlyArray<[0 | 1, BaseGround]> = []): Promise<GroundAt> {
   const want = new Map<string, [0 | 1, GroundRevision]>()
   for (const p of plaintexts) if (p) for (const [plane, r] of groundsNeeded(p)) want.set(`${plane}|${r}`, [plane, r])
-  for (const [plane, r] of extra) want.set(`${plane}|${r}`, [plane, r])
+  // Open ground is made by nobody: every cell empty (§3.10a).
+  for (const [plane, r] of extra) if (isGroundRevision(r)) want.set(`${plane}|${r}`, [plane, r])
   const got = new Map<string, Uint8Array>()
   for (const [k, [plane, r]] of want) got.set(k, await groundOf({ ...base, plane }, r))
   return (plane, r) => got.get(`${plane}|${r}`) ?? null
@@ -436,6 +479,27 @@ async function rowOf(s: Session, key: string): Promise<ShareRow> {
     s.loading.set(key, p)
   }
   return p
+}
+
+/**
+ * A chunk's row with what this device last published at its address read
+ * again from the device, right before a publish: another tab of this device
+ * (an earlier or a later build) may have published there since this one read
+ * it, and a publish built on the older version would undo that one. The
+ * newer of the two is kept (by created_at).
+ */
+async function freshRow(s: Session, key: string): Promise<ShareRow> {
+  const row = await rowOf(s, key)
+  const d = db()
+  if (!d) return row
+  try {
+    const got = await request(d.transaction([META], 'readonly').objectStore(META).get(pubKey(s.owner, key))) as { value?: Partial<PublishedRow> } | undefined
+    const pub = pickPublished(got?.value)
+    if (pub.plaintext === null || pub.createdAt <= row.createdAt) return row
+    const next: ShareRow = { ...(s.rows.get(key) ?? row), ...pub }
+    s.rows.set(key, next)
+    return next
+  } catch { return row }
 }
 
 function pickPublished(v: Partial<PublishedRow> | undefined): PublishedRow {
@@ -527,7 +591,7 @@ export function inCrew(pubkey: string): boolean {
 // Your view: the Stack, with this device's own blocks as your layer.
 
 /** This device's own blocks as a layer of yours: the cells it changed (from its revision's ground, or explicitly at it), newest of all of yours. */
-function ownLayer(me: string, own: Uint8Array, ground: Uint8Array, revision: GroundRevision, surveyed: number, plane: 0 | 1, explicit: ReadonlySet<number>, cobuilders: readonly string[], createdAt: number): StackLayer {
+function ownLayer(me: string, own: Uint8Array, ground: Uint8Array, revision: BaseGround, surveyed: number, plane: 0 | 1, explicit: ReadonlySet<number>, cobuilders: readonly string[], createdAt: number): StackLayer {
   const values = Int32Array.from(own)
   const changed: number[] = []
   for (let c = 0; c < CELLS; c++) if (own[c] !== ground[c] || explicit.has(c)) changed.push(c)
@@ -539,30 +603,38 @@ function ownLayer(me: string, own: Uint8Array, ground: Uint8Array, revision: Gro
  * What a chunk shows: the Stack over everyone's counted layers and this
  * device's own blocks (as yours), per cell the first candidate, else the
  * base: the ground at the base revision where the plane is surveyed (§7.5),
- * open space where not. `ground` is the chunk's ground at `revision` (your
- * own blocks' revision where you hold any); `groundAt` gives another
- * revision's when the base is another, and `missing` names it when it is
- * not at hand yet (`ground` stands in meanwhile). Also which layer each
- * cell shows.
+ * every cell empty where that is open ground (a develop came first,
+ * §3.10a), open space where not surveyed. `ground` is the chunk's ground at
+ * `revision` (your own blocks' revision where you hold any); `groundAt`
+ * gives another revision's when the base is another, and `missing` names it
+ * when it is not at hand yet (`ground` is drawn meanwhile). `ownLayer`, in
+ * place of `own`, is your published layer as it is, for a plane of yours
+ * this release does not rebuild (planeLocked). Also which layer each cell
+ * shows.
  */
 export function composeView(o: {
-  ground: Uint8Array; revision?: GroundRevision; groundAt?: (revision: GroundRevision) => Uint8Array | null; own: Uint8Array | null; ownSurveyed?: number
+  ground: Uint8Array; revision?: BaseGround; groundAt?: (revision: GroundRevision) => Uint8Array | null; own: Uint8Array | null; ownSurveyed?: number
   explicit: ReadonlySet<number>; others: readonly StackLayer[]; plane: 0 | 1; view: StackView; myCrew: readonly string[]; mutes: ReadonlySet<string>; now: number; ownAt?: number
-}): { blocks: Uint8Array; layers: StackLayer[]; from: Int32Array; surveyed: boolean; baseRevision: GroundRevision | null; missing: GroundRevision | null } {
+  ownLayer?: StackLayer | null
+}): { blocks: Uint8Array; layers: StackLayer[]; from: Int32Array; surveyed: boolean; baseRevision: BaseGround | null; missing: GroundRevision | null } {
   const revision = o.revision ?? 2
   const counted = countedLayers(o.others, o.view, o.mutes, o.now)
   // Your own blocks count as yours, never held back by the clock or the cap; dated as published (now while changes wait), so a newer layer of another device of yours wins as §7.3 says.
   const ownAt = o.ownAt ?? o.now
-  const layers = o.own && o.view.me ? [...counted, ownLayer(o.view.me, o.own, o.ground, revision, o.ownSurveyed ?? ownAt, o.plane, o.explicit, o.myCrew, ownAt)] : counted
+  const layers = o.ownLayer ? [...counted, o.ownLayer]
+    : o.own && o.view.me ? [...counted, ownLayer(o.view.me, o.own, o.ground, revision, o.ownSurveyed ?? ownAt, o.plane, o.explicit, o.myCrew, ownAt)] : counted
   const r = resolveStack(layers, o.plane, o.view)
-  const atBase = r.baseRevision === null || r.baseRevision === revision ? o.ground : o.groundAt?.(r.baseRevision) ?? null
+  // Open ground: every cell nobody changed is empty, and no ground is made for it (§3.10a).
+  const open = r.baseRevision === OPEN_GROUND
+  const want: GroundRevision | null = r.baseRevision === null || r.baseRevision === OPEN_GROUND ? null : r.baseRevision
+  const atBase = want === null || want === revision ? o.ground : o.groundAt?.(want) ?? null
   const base = atBase ?? o.ground
   const blocks = new Uint8Array(CELLS)
   for (let c = 0; c < CELLS; c++) {
     const v = r.values[c]
-    blocks[c] = v >= 0 ? Math.min(v, 255) : r.surveyed ? base[c] : 0
+    blocks[c] = v >= 0 ? Math.min(v, 255) : r.surveyed && !open ? base[c] : 0
   }
-  return { blocks, layers, from: r.from, surveyed: r.surveyed, baseRevision: r.baseRevision, missing: atBase ? null : r.baseRevision }
+  return { blocks, layers, from: r.from, surveyed: r.surveyed, baseRevision: r.baseRevision, missing: atBase ? null : want }
 }
 
 /** Whom a reader ranks where (§7): you, whom you follow, and who is home here. */
@@ -583,21 +655,53 @@ function ownSurveyedOf(s: Session, key: string, surveyedAt: number | undefined, 
   return publishedPlaneOf(s, key)?.surveyed ?? surveyedAt ?? now
 }
 
-/** What a session's published layer names for a chunk's plane, read once per version published (a layer can be 240 KB of text). */
-const planeMemo = new Map<string, { text: string; createdAt: number; at: { revision: GroundRevision; surveyed: number } | null }>()
+/**
+ * What a session's published layer holds for a chunk's plane, read once per
+ * version published (a layer can be 240 KB of text): the plaintext, the
+ * plane object, and what it names when it surveys at a revision this client
+ * makes (null for open ground or a ground set aside: publishedLockOf).
+ */
+const planeMemo = new Map<string, { text: string; createdAt: number; plain: LayerPlaintext | null; pl: PlaneObject | null; at: { revision: BaseGround; surveyed: number } | null }>()
 
-function publishedPlaneOf(s: Session, key: string): { revision: GroundRevision; surveyed: number } | null {
+function publishedOf(s: Session, key: string): { plain: LayerPlaintext | null; pl: PlaneObject | null; at: { revision: BaseGround; surveyed: number } | null } | null {
   const row = s.rows.get(key)
   if (!row?.plaintext) return null
   const k = `${s.owner}|${key}`
   const memo = planeMemo.get(k)
-  if (memo && memo.text === row.plaintext && memo.createdAt === row.createdAt) return memo.at
-  const pl = parsePlaintext(row.plaintext)?.planes.find((p) => p.plane === s.plane)
-  const r = pl ? planeGroundRevision(pl) : null
+  if (memo && memo.text === row.plaintext && memo.createdAt === row.createdAt) return memo
+  const plain = parsePlaintext(row.plaintext)
+  const pl = plain?.planes.find((p) => p.plane === s.plane) ?? null
+  const r = pl ? planeGround(pl) : null
   const at = pl && r !== null ? { revision: r, surveyed: readSurveyed(pl, row.createdAt) } : null
-  planeMemo.set(k, { text: row.plaintext, createdAt: row.createdAt, at })
+  const got = { text: row.plaintext, createdAt: row.createdAt, plain, pl, at }
+  planeMemo.set(k, got)
   while (planeMemo.size > 160) planeMemo.delete(planeMemo.keys().next().value as string)
-  return at
+  return got
+}
+
+function publishedPlaneOf(s: Session, key: string): { revision: BaseGround; surveyed: number } | null {
+  return publishedOf(s, key)?.at ?? null
+}
+
+/** Whether this device's published plane at a chunk is one this release may not rewrite (§3.10): at a ground it does not implement. */
+function publishedLockOf(s: Session, key: string): boolean {
+  const pl = publishedOf(s, key)?.pl
+  return !!pl && !planeWritable(pl)
+}
+
+/**
+ * Your published layer at a chunk as the Stack counts it, for a plane this
+ * release does not rebuild (publishedLockOf): nothing for a plane at a
+ * ground this client does not implement, which takes no part in the Stack
+ * (§3.10).
+ */
+function lockedOwnLayer(s: Session, key: string): StackLayer | null {
+  const got = publishedOf(s, key)
+  const row = s.rows.get(key)
+  if (!got?.pl || !got.plain || !row) return null
+  const d = decodePlane(got.pl, null, row.createdAt)
+  if (!d || d === 'aside') return null
+  return { id: row.eventId ?? '', author: s.owner, builder: row.builder ?? '', createdAt: row.createdAt, cobuilders: got.plain.cobuilders, planes: [d] }
 }
 
 /**
@@ -605,14 +709,17 @@ function publishedPlaneOf(s: Session, key: string): { revision: GroundRevision; 
  * `ground` is the chunk's ground at `revision` (your own blocks', where you
  * hold any), `surveyedAt` when you surveyed it here.
  */
-export function viewOf(key: string, ground: Uint8Array, own: Uint8Array | null, revision: GroundRevision = 2, surveyedAt?: number): Uint8Array {
+export function viewOf(key: string, ground: Uint8Array, own: Uint8Array | null, revision: BaseGround = 2, surveyedAt?: number): Uint8Array {
   const s = sessionFor()
   const base = parseChunkKey(key)
   if (!s || !base) return own ? own.slice() : ground.slice()
   const d = current()
   const now = Math.floor(d.now() / 1000)
+  // A plane of yours this release does not rebuild: your published layer as it is, never your blocks over a ground it does not name.
+  const locked = publishedLockOf(s, key)
   const v = composeView({
-    ground, revision, groundAt: (r) => groundsReady.get(groundKey(key, r)) ?? null, own, ownSurveyed: own ? ownSurveyedOf(s, key, surveyedAt, now) : undefined,
+    ground, revision, groundAt: (r) => groundsReady.get(groundKey(key, r)) ?? null, own: locked ? null : own, ownSurveyed: own && !locked ? ownSurveyedOf(s, key, surveyedAt, now) : undefined,
+    ownLayer: locked ? lockedOwnLayer(s, key) : null,
     explicit: new Set(s.rows.get(key)?.explicit ?? []), others: s.others.get(key)?.layers ?? [], plane: s.plane as 0 | 1,
     view: stackView(d.me() || null, base), myCrew: s.crew, mutes: d.muted(), now,
     ownAt: (() => { const r = s.rows.get(key); return r && !r.dirty && r.createdAt ? r.createdAt : now })(),
@@ -634,30 +741,70 @@ export function viewOf(key: string, ground: Uint8Array, own: Uint8Array | null, 
 
 /**
  * The base revision a chunk shows you (§7.5) as last drawn, your own blocks
- * counted; null when it is not surveyed for you or not drawn yet.
+ * counted: open ground (0) where a develop comes first (§3.10a); null when it
+ * is not surveyed for you or not drawn yet.
  */
-export function shownRevision(key: string): GroundRevision | null {
+export function shownRevision(key: string): BaseGround | null {
   return sessionFor()?.views.get(key)?.baseRevision ?? null
+}
+
+/**
+ * The counted surveys and develops of a chunk's plane in everyone else's
+ * layers (§7.5, §3.10a), as far as has been read: inside a home, only a home
+ * owner's.
+ */
+export function othersSurveys(key: string): SurveyEntry[] {
+  const s = sessionFor()
+  const base = parseChunkKey(key)
+  const others = s?.others.get(key)?.layers
+  if (!s || !base || !others?.length) return []
+  const d = current()
+  const view = stackView(d.me() || null, base)
+  return surveysOf(countedLayers(others, view, d.muted(), Math.floor(d.now() / 1000)), s.plane as 0 | 1, view)
 }
 
 /**
  * The base revision of a chunk by everyone else's counted layers alone
  * (§7.5): the revision a first survey of yours there takes (§3.10), and the
- * ground a chunk you never surveyed is drawn over. Null when nobody else
- * surveyed it, as far as has been read.
+ * ground a chunk you never surveyed is drawn over; open ground (0) where a
+ * develop of theirs comes first (§3.10a), where a first claim of yours is a
+ * develop (rule 2). Null when nobody else surveyed it, as far as has been
+ * read.
  */
-export function othersRevision(key: string): GroundRevision | null {
-  const s = sessionFor()
-  const base = parseChunkKey(key)
-  const others = s?.others.get(key)?.layers
-  if (!s || !base || !others?.length) return null
-  const d = current()
-  const view = stackView(d.me() || null, base)
-  return baseRevision(surveysOf(countedLayers(others, view, d.muted(), Math.floor(d.now() / 1000)), s.plane as 0 | 1, view))
+export function othersRevision(key: string): BaseGround | null {
+  return baseRevision(othersSurveys(key))
 }
 
+/**
+ * Whether your plane at a chunk is one this release must not change (§3.10):
+ * your published layer there names a ground this client does not implement.
+ * Your changes there are refused; a newer ONOSENDAI builds there.
+ */
+export function planeLocked(key: string): boolean {
+  const s = sessionFor()
+  return !!s && publishedLockOf(s, key)
+}
+
+/**
+ * When the survey or develop that decides a chunk's base for you was made
+ * (§7.5, §3.10a), in milliseconds, as last drawn, your own blocks counted:
+ * for a plot, the develop that opened it. Null when not surveyed for you or
+ * not drawn yet.
+ */
+export function baseClaimAt(key: string): number | null {
+  const s = sessionFor()
+  const v = s?.views.get(key)
+  const base = parseChunkKey(key)
+  if (!s || !v || !base) return null
+  const first = firstClaim(surveysOf(v.layers, s.plane as 0 | 1, stackView(current().me() || null, base)))
+  return first && first.surveyed > 0 ? first.surveyed * 1000 : null
+}
+
+/** Words for a change refused in a plane this release does not write (planeLocked, or a ground kept on this device it does not know). */
+export const NEWER_NEEDED = 'Update ONOSENDAI to build here.'
+
 /** What your published layer names for a chunk's plane, carried forward (§3.10): its revision and first survey's date; null before it surveyed there. */
-export function publishedPlane(key: string): { revision: GroundRevision; surveyed: number } | null {
+export function publishedPlane(key: string): { revision: BaseGround; surveyed: number } | null {
   const s = sessionFor()
   return s ? publishedPlaneOf(s, key) : null
 }
@@ -811,13 +958,19 @@ function say(s: Session | null): void {
     v = { state: 'saved', words: 'Saved on this device. LOCAL keeps your blocks here.' }
   } else if (!named) {
     v = { state: 'saved', words: 'Saved on this device. Shared after your next move.' }
-  } else if (s.failed) {
-    v = { state: 'saved', words: `Saved on this device. ${s.failed}` }
+  } else if (s.failed || heldWords(s)) {
+    v = { state: 'saved', words: `Saved on this device. ${s.failed ?? heldWords(s)}` }
   } else {
     v = { state: 'sharing', words: 'Sharing your blocks.' }
   }
   const was = useShare.getState()
   if (was.state !== v.state || was.words !== v.words) useShare.setState(v)
+}
+
+/** Why a chunk still waiting last held (Session.held), or null: the same words at every retry, never "Sharing" in between. */
+function heldWords(s: Session): string | null {
+  for (const [key, why] of s.held) if (s.waiting.get(key)) return why
+  return null
 }
 
 function near(): boolean {
@@ -1047,7 +1200,7 @@ function flushSession(s: Session, why: string, only?: string[]): Promise<void> {
       for (const key of list) {
         if (s.closed || !mayPublish(s)) break
         if (!s.waiting.get(key)) continue
-        await publishChunk(s, key).catch((err) => { s.failed = failWords(err) })
+        await publishChunk(s, key).then(() => { s.held.delete(key) }, (err) => { s.held.set(key, failWords(err)) })
       }
       if (s.republish && !s.closed && mayPublish(s)) await republishAll(s).catch((err) => { s.failed = failWords(err) })
       only = undefined
@@ -1071,11 +1224,31 @@ function failWords(err: unknown): string {
   return 'Sharing again soon.'
 }
 
-/** Sign a plaintext as a layer: sealed, tagged, and checked against the size guard and the free-text bounds. */
-async function signLayer(o: { plaintext: LayerPlaintext; author: string; base: ChunkBase; sec: string; createdAt: number }): Promise<NostrEvent> {
+/**
+ * Sign a plaintext as a layer: sealed, tagged, and checked against the size
+ * guard and the free-text bounds. `from` are the layers it was built from
+ * (the previous version, the author's other keys' layers): a developed
+ * plane in it must be one of theirs, or a new version of a develop one of
+ * them makes, or a new develop in `grants` (the develop action's own), or
+ * nothing is signed; and a claim never changes (§3.10a rule 3,
+ * assertOpenGroundCarried).
+ */
+/**
+ * A layer's tags as it is signed: §5.1's, and the no-broadcast tag while the
+ * tutorial holds its author's events from broadcast (lib/noBroadcast.ts,
+ * spec §8.13; readers ignore a tag they do not know, and Cyberspace TV
+ * never shows a tagged layer: lib/tv/terrainReader.ts, lib/tv/tape.ts).
+ * The author, not the builder key whose signature it carries, is who the tutorial runs for.
+ */
+export function signedLayerTags(o: { lookupId: string; author: string; encrypted: string }): string[][] {
+  return withNoBroadcast({ kind: LAYER_KIND, tags: layerTags(o) }, o.author).tags
+}
+
+async function signLayer(o: { plaintext: LayerPlaintext; author: string; base: ChunkBase; sec: string; createdAt: number; from: ReadonlyArray<LayerPlaintext | null>; grants?: readonly DevelopGrant[] }): Promise<NostrEvent> {
+  try { assertOpenGroundCarried(o.plaintext, o.from, o.grants) } catch { throw new Held(NEWER_NEEDED) }
   const { key, lookupId } = chunkRegionKey(o.base)
   const encrypted = await encryptForRegion(key, plaintextJson(o.plaintext))
-  const tags = layerTags({ lookupId, author: o.author, encrypted })
+  const tags = signedLayerTags({ lookupId, author: o.author, encrypted })
   const sk = Uint8Array.from(o.sec.match(/../g)!.map((h) => parseInt(h, 16)))
   // Signed through lib/signers.ts like every key this app holds; a block layer carries no client tag (lib/client.ts, §5.1).
   const ev = await localSigner(sk).signEvent({ kind: LAYER_KIND, created_at: o.createdAt, tags, content: LAYER_CONTENT })
@@ -1093,7 +1266,8 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   const k = namedKey(s.owner)
   if (!k || !k.named) throw new Held('Shared after your next move.')
   await host!.fold(key)
-  const row = await rowOf(s, key)
+  // As kept now, not as this tab last read it: another tab of this device may have published here since.
+  const row = await freshRow(s, key)
   const waitingAtStart = s.waiting.get(key) ?? 0
   const prev = row.plaintext ? parsePlaintext(row.plaintext) : null
   const explicit = new Set(row.explicit)
@@ -1101,31 +1275,80 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   let olds: OtherKey[] = []
   let newKey: { mine: Map<0 | 1, PlaneChanges>; groundAt: GroundAt } | null = null
   const plane = s.plane as 0 | 1
-  const revision = slot.revision ?? 2
+  const revision: BaseGround = slot.revision ?? 2
   const createdAt = Math.max(Math.floor(d.now() / 1000), row.createdAt + 1)
   // The plane names the chunk's own revision and its first survey's date, carried forward; a first survey's date is this version's (§5.4).
   // One date for your survey, in your own view and in the layer: when this device first surveyed it, never later than this version.
   const first = Math.min(createdAt, f.surveyedAt?.(key) ?? createdAt)
   const at = { revision, surveyed: surveyedToWrite(prev, plane, row.createdAt, first) }
+  // A plane this release cannot write (at a ground it does not implement) is never rebuilt (§3.10, §3.10a rule 3).
+  const was = prev?.planes.find((p) => p.plane === plane)
+  if (was && !planeWritable(was)) throw new Held(NEWER_NEEDED)
+  // This device's develop here, if it made one (§3.10a): the grant a new develop needs to be signed, and nothing else gives one.
+  const developed = f.developedAt?.(key)
+  const grants: DevelopGrant[] = revision === OPEN_GROUND && developed !== undefined ? [{ plane, surveyed: developed }] : []
+  // An earlier build of this app, holding this key in another tab, rewrote the develop as a survey of the same date (cyberspace #130's Note):
+  // the develop goes out again, every cell that survey changed written as an explicit value, so it stays a change over open ground.
+  const restore = revision === OPEN_GROUND && developed !== undefined && !!was?.survey && isGroundRevision(was.ground) && readSurveyed(was, row.createdAt) === developed
+  if (restore && prev) {
+    const groundAt = await groundsFor(slot.base, [prev])
+    for (const c of changesOf(prev, groundAt, row.createdAt).get(plane)?.cells.keys() ?? []) explicit.add(c)
+    at.surveyed = developed
+  }
+  // The same key and the author's claim (§3.10a rule 3: the earliest among all of the author's keys). Your other keys' layers are asked
+  // for, and waited on, only where open ground is involved (this plane, your published one, a restore, or another key's develop here);
+  // a conflict already known from the layers read round you (another key's claim on this plane differs from or predates yours) is
+  // settled from what was read, with no query and no wait; anything else publishes as before, never waiting on a key's status.
+  let others: OtherKey[] = []
+  let known: ClaimPart[] = []
   if (row.builder === k.pub) {
-    // The same key: this plane as the device holds it, the twin carried, the Crew. Nothing changed: nothing to publish.
-    plain = nextPlaintext(prev, plane, slot.own, slot.generated, at, s.crew, explicit, row.createdAt)
+    const mineHere = (s.mineClaims.get(key) ?? []).filter((c) => c.ground >= 0)
+    const zero = revision === OPEN_GROUND || (!!was?.survey && was.ground === OPEN_GROUND) || restore || mineHere.some((c) => c.ground === OPEN_GROUND)
+    if (zero) {
+      others = (await otherKeys(s, slot.base, k.pub)).filter((o) => o.valid)
+      if (others.some((o) => !plaintextWritable(o.plaintext))) throw new Held(NEWER_NEEDED)
+    } else {
+      const wasClaim = was?.survey ? { ground: was.ground ?? 2, surveyed: readSurveyed(was, row.createdAt) } : null
+      const conflict = mineHere.some((c) => !wasClaim || c.ground !== wasClaim.ground || c.surveyed < wasClaim.surveyed)
+      if (conflict) known = mineHere.filter((c) => isBaseGround(c.ground)).map((c) => ({ revision: c.ground as BaseGround, surveyed: c.surveyed, builder: c.builder, id: c.id }))
+    }
+  }
+  // The author's claim: when it is not the one this device holds (another tab of this key, or another device of yours, claimed first), your
+  // blocks move onto it (host.rebase: the cells you changed kept, written as explicit values where they now equal its ground) and the
+  // next version names it. A claim never changes; a layer that named another is published again naming the author's.
+  const claimAt = row.builder === k.pub && !restore ? authorsClaim(was, row, k.pub, [...others.map((o) => partOf(o, plane)).filter((p): p is ClaimPart => !!p), ...known]) : null
+  if (claimAt && claimAt.revision !== revision) {
+    const changed = new Set<number>()
+    for (let c = 0; c < CELLS; c++) if (slot.own[c] !== slot.generated[c] || explicit.has(c)) changed.add(c)
+    await host!.rebase(s.owner, key, claimAt.revision, claimAt.surveyed, changed)
+    if ((f.slot(key)?.revision ?? 2) !== claimAt.revision) throw new Held(CLAIM_MOVING)
+    return publishChunk(s, key)
+  }
+  if (claimAt) at.surveyed = claimAt.surveyed
+  const reclaim = restore || (!!was?.survey && claimAt !== null && (was.ground ?? 2) !== claimAt.revision)
+  if (row.builder === k.pub) {
+    // The same key: this plane as the device holds it, the twin carried (its ground kept as written), the Crew. Nothing changed: nothing to publish.
+    plain = nextPlaintext(prev, plane, slot.own, slot.generated, at, s.crew, explicit, row.createdAt, reclaim)
   } else {
     // A new key at this chunk (§5.6): the author's other keys' layers here first, then this device's changes over them.
+    // It holds until it can write every plane it starts from (§3.10): one at a ground this client does not implement is a later release's.
+    if (prev && !plaintextWritable(prev)) throw new Held(NEWER_NEEDED)
     olds = await otherKeys(s, slot.base, k.pub)
+    if (olds.some((o) => o.valid && !plaintextWritable(o.plaintext))) throw new Held(NEWER_NEEDED)
     const groundAt = await groundsFor(slot.base, [prev, ...olds.map((o) => o.plaintext)], [[plane, revision]])
     const mine = prev ? changesOf(prev, groundAt, row.createdAt) : new Map<0 | 1, PlaneChanges>()
     const here = new Map<number, number>()
     for (let c = 0; c < CELLS; c++) if (slot.own[c] !== slot.generated[c] || explicit.has(c)) here.set(c, slot.own[c])
     mine.set(plane, { survey: true, cells: here, revision, surveyed: at.surveyed })
-    plain = startFrom(olds.filter((o) => o.valid).map((o) => ({ changes: changesOf(o.plaintext, groundAt, o.createdAt), createdAt: o.createdAt, builder: o.builder, id: o.id })), mine, groundAt, s.crew, { builder: k.pub, id: '' }, writerView(s, slot.base))
+    plain = startFrom(olds.filter((o) => o.valid).map((o) => ({ changes: changesOf(o.plaintext, groundAt, o.createdAt), createdAt: o.createdAt, builder: o.builder, id: o.id })), mine, groundAt, s.crew, { builder: k.pub, id: '' })
     newKey = { mine, groundAt }
   }
   if (plain) {
-    const ev = await signLayer({ plaintext: plain, author: s.owner, base: slot.base, sec: k.sec, createdAt })
+    const ev = await signLayer({ plaintext: plain, author: s.owner, base: slot.base, sec: k.sec, createdAt, from: [prev, ...olds.map((o) => o.plaintext), ...others.map((o) => o.plaintext)], grants })
     const res = await pacedPublish(ev, () => mayPublish(s) && !s.closed)
     if (!res.ok) throw new Held('Sharing again soon.')
-    saveRow(s, key, { ...(s.rows.get(key) ?? row), plaintext: plaintextJson(plain), eventId: ev.id, builder: k.pub, createdAt, dirty: false })
+    // A restored develop's explicit cells are kept, so the next version says them too.
+    saveRow(s, key, { ...(s.rows.get(key) ?? row), plaintext: plaintextJson(plain), eventId: ev.id, builder: k.pub, createdAt, dirty: false, ...(restore ? { explicit: [...explicit] } : {}) })
     // The new layer named the base revision among your keys' layers (§5.6): your blocks here move to it, then take what the other keys held.
     if (newKey) await rebaseTo(s, key, plain, newKey.mine)
     // What the other keys held here is yours on this device now, in both planes, so the next version keeps it.
@@ -1140,22 +1363,36 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   s.failed = null
 }
 
+/** Said while your blocks at a chunk are being moved onto your first claim there and it has not finished: tried again soon. */
+export const CLAIM_MOVING = 'Moving your blocks to your first claim.'
+
+/** One claim on a plane among the author's keys: its ground, its date, and the key and event that made it. */
+interface ClaimPart {
+  revision: BaseGround
+  surveyed: number
+  builder: string
+  id: string
+}
+
+/** Another key's claim on a plane, from its layer read for §5.6, or null when it does not claim it at a ground this client reads. */
+function partOf(o: OtherKey, plane: 0 | 1): ClaimPart | null {
+  const pl = o.plaintext.planes.find((p) => p.plane === plane)
+  const g = pl?.survey ? planeGround(pl) : null
+  return pl && g !== null ? { revision: g, surveyed: readSurveyed(pl, o.createdAt), builder: o.builder, id: o.id } : null
+}
+
 /**
- * The rest of this writer's view of a chunk's plane (§5.6, §7.5), for a layer
- * started from its other keys: its own rank there and everyone else's counted
- * surveys, so that inside a home the layer names the home owner's base.
- * Known for the plane this session reads; null for the twin.
+ * The author's claim on a plane (§3.10a rule 3, §5.6 step 2's order): the
+ * earliest of this key's published claim (`was`, in a version of `row`) and
+ * the other keys' claims (`others`), by `surveyed`, then builder key, then
+ * event id. Null when none of them claims the plane.
  */
-function writerView(s: Session, base: ChunkBase): (plane: 0 | 1) => WriterView | null {
-  return (plane) => {
-    if (plane !== s.plane) return null
-    const at = { ...base, plane }
-    const d = current()
-    const view = stackView(s.owner, at)
-    const theirs = (s.others.get(chunkKey(at))?.layers ?? []).filter((l) => l.author !== s.owner)
-    const counted = countedLayers(theirs, view, d.muted(), Math.floor(d.now() / 1000))
-    return { author: s.owner, rank: ownRank(s.owner, view), others: surveysOf(counted, plane, view) }
-  }
+function authorsClaim(was: PlaneObject | undefined, row: PublishedRow, myKey: string, others: readonly ClaimPart[]): { revision: BaseGround; surveyed: number } | null {
+  const parts: ClaimPart[] = [...others]
+  const g = was?.survey ? planeGround(was) : null
+  if (was && g !== null) parts.push({ revision: g, surveyed: readSurveyed(was, row.createdAt), builder: myKey, id: row.eventId ?? '' })
+  parts.sort((a, b) => a.surveyed - b.surveyed || (a.builder < b.builder ? -1 : a.builder > b.builder ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  return parts[0] ? { revision: parts[0].revision, surveyed: parts[0].surveyed } : null
 }
 
 /**
@@ -1167,10 +1404,11 @@ function writerView(s: Session, base: ChunkBase): (plane: 0 | 1) => WriterView |
 async function rebaseTo(s: Session, key: string, plain: LayerPlaintext, mine: Map<0 | 1, PlaneChanges>): Promise<void> {
   const plane = s.plane as 0 | 1
   const pl = plain.planes.find((p) => p.plane === plane)
-  const r = pl ? planeGroundRevision(pl) : null
+  // A revision, or open ground: the author's claim may be a develop another device of theirs made (§3.10a rule 3).
+  const r = pl ? planeGround(pl) : null
   const was = mine.get(plane)
   if (!pl || r === null || !was || r === was.revision) return
-  await host?.rebase(key, r, readSurveyed(pl, Number.MAX_SAFE_INTEGER), new Set(was.cells.keys()))
+  await host?.rebase(s.owner, key, r, readSurveyed(pl, Number.MAX_SAFE_INTEGER), new Set(was.cells.keys()))
 }
 
 /**
@@ -1187,13 +1425,13 @@ async function carryIn(s: Session, base: ChunkBase, plain: LayerPlaintext, mine:
     if (cells.size === 0) continue
     const key = chunkKey({ ...base, plane })
     const row = s.rows.get(key) ?? (plane === s.plane ? await rowOf(s, key) : await storedRow(s, key))
-    const g = groundAt(plane, ch.revision)
+    const g = isGroundRevision(ch.revision) ? groundAt(plane, ch.revision) : ch.survey && ch.revision === OPEN_GROUND ? new Uint8Array(CELLS) : null
     const explicit = new Set(row.explicit)
     if (g) for (const [c, v] of cells) if (v === g[c]) explicit.add(c)
     const next: ShareRow = { ...row, carried: [...new Set([...row.carried, ...cells.keys()])], explicit: [...explicit] }
     if (plane === s.plane) {
       saveRow(s, key, { ...(s.rows.get(key) ?? next), carried: next.carried, explicit: next.explicit })
-      await host?.adopt(key, cells)
+      await host?.adopt(s.owner, key, cells)
     } else {
       const d = db()
       if (d) await putMany(d, META, [{ key: rowKey(s.owner, key), value: { dirty: next.dirty, explicit: next.explicit, carried: next.carried } }]).catch(() => undefined)
@@ -1212,7 +1450,7 @@ async function storedRow(s: Session, key: string): Promise<ShareRow> {
 }
 
 /** When a chunk loads: the cells carried in from your other keys (carryIn) become your own blocks, as last published. `ground` is the chunk's at `revision`. */
-export function applyCarried(key: string, own: Uint8Array, ground: Uint8Array, revision: GroundRevision = 2): void {
+export function applyCarried(key: string, own: Uint8Array, ground: Uint8Array, revision: BaseGround = 2): void {
   const s = sessionFor()
   const row = s?.rows.get(key)
   if (!s || !row?.plaintext || row.carried.length === 0) return
@@ -1272,7 +1510,7 @@ async function emptyOlds(s: Session, olds: OtherKey[], base: ChunkBase, createdA
     const held = deviceKeys(s.owner).find((r) => r.pub === o.builder && !r.retire)
     if (!held || !o.valid) continue
     // It keeps your Crew: the newest of your layers here may be this one (§8), and an empty list would drop every lift.
-    const ev = await signLayer({ plaintext: emptiedPlaintext(o.plaintext, s.crew, o.createdAt), author: s.owner, base, sec: held.sec, createdAt })
+    const ev = await signLayer({ plaintext: emptiedPlaintext(o.plaintext, s.crew, o.createdAt), author: s.owner, base, sec: held.sec, createdAt, from: [o.plaintext] })
     await pacedPublish(ev, () => mayPublish(s) && !s.closed).catch(() => undefined)
   }
 }
@@ -1313,14 +1551,17 @@ async function republishRow(s: Session, store: IDBDatabase, k: { pub: string; se
   let olds: OtherKey[] = []
   let newKey: { mine: Map<0 | 1, PlaneChanges>; groundAt: GroundAt } | null = null
   if (pub.builder !== k.pub) {
+    // A new key holds until it can write every plane it starts from (§3.10, §3.10a): one that develops is carried by a later release.
+    if (!plaintextWritable(prev)) throw new Held(NEWER_NEEDED)
     olds = await otherKeys(s, at, k.pub)
+    if (olds.some((o) => o.valid && !plaintextWritable(o.plaintext))) throw new Held(NEWER_NEEDED)
     const groundAt = await groundsFor(at, [prev, ...olds.map((o) => o.plaintext)])
     const mine = changesOf(prev, groundAt, pub.createdAt)
-    plain = startFrom(olds.filter((o) => o.valid).map((o) => ({ changes: changesOf(o.plaintext, groundAt, o.createdAt), createdAt: o.createdAt, builder: o.builder, id: o.id })), mine, groundAt, s.crew, { builder: k.pub, id: pub.eventId ?? '' }, writerView(s, at))
+    plain = startFrom(olds.filter((o) => o.valid).map((o) => ({ changes: changesOf(o.plaintext, groundAt, o.createdAt), createdAt: o.createdAt, builder: o.builder, id: o.id })), mine, groundAt, s.crew, { builder: k.pub, id: pub.eventId ?? '' })
     newKey = { mine, groundAt }
   }
   const createdAt = Math.max(Math.floor(d.now() / 1000), pub.createdAt + 1)
-  const ev = await signLayer({ plaintext: plain, author: s.owner, base: at, sec: k.sec, createdAt })
+  const ev = await signLayer({ plaintext: plain, author: s.owner, base: at, sec: k.sec, createdAt, from: [prev, ...olds.map((o) => o.plaintext)] })
   const res = await pacedPublish(ev, () => mayPublish(s) && !s.closed)
   if (!res.ok) throw new Held('Sharing again soon.')
   const next: PublishedRow = { plaintext: plaintextJson(plain), eventId: ev.id, builder: k.pub, createdAt }
@@ -1478,8 +1719,66 @@ export async function readChunks(bases: ChunkBase[]): Promise<void> {
     if (!was || ev.created_at > was.created_at || (ev.created_at === was.created_at && ev.id < was.id)) list.set(ev.pubkey, ev)
     s.seen.set(shape.lookupId, list)
   }
-  for (const [lookupId, base] of byLookup) await stackChunk(s, base, lookupId)
+  for (const [lookupId, base] of byLookup) {
+    await stackChunk(s, base, lookupId)
+    s.read.add(chunkKey(base))
+  }
   updateCrewOf(s)
+}
+
+/**
+ * Whether a chunk's layers, everyone's and your other keys', have been read
+ * from the relay this session (§3.10a rule 1: a writer reads them before it
+ * offers DEVELOP, and holds the offer until it has).
+ */
+export function chunkRead(key: string): boolean {
+  return sessionFor()?.read.has(key) ?? false
+}
+
+/**
+ * Your claims on a chunk's plane as far as this device knows them (§3.10a
+ * rules 1 and 3): what this device last published there, and your other
+ * keys' layers read from the relay, whether or not this client can read the
+ * plane (a ground it does not implement still claims). Each with its
+ * `ground` and `surveyed`.
+ */
+export function authorClaims(key: string): Array<{ ground: number; surveyed: number }> {
+  const s = sessionFor()
+  if (!s) return []
+  const out: Array<{ ground: number; surveyed: number }> = []
+  const row = s.rows.get(key)
+  const pl = publishedOf(s, key)?.pl
+  if (pl?.survey && row) out.push({ ground: pl.ground ?? 2, surveyed: readSurveyed(pl, row.createdAt) })
+  for (const c of s.mineClaims.get(key) ?? []) out.push({ ground: c.ground, surveyed: c.surveyed })
+  return out
+}
+
+/**
+ * Whether a counted layer at a chunk is by someone else whose home it is in
+ * (§7.2): then only that home owner's claims count there, and a develop of
+ * yours would count for nobody, so DEVELOP is not offered (§3.10a rule 1).
+ */
+export function homeOwnerHere(key: string): boolean {
+  const s = sessionFor()
+  const base = parseChunkKey(key)
+  const others = s?.others.get(key)?.layers
+  if (!s || !base || !others?.length) return false
+  const d = current()
+  const me = d.me() || null
+  return countedLayers(others, stackView(me, base), d.muted(), Math.floor(d.now() / 1000)).some((l) => l.author !== me && l.author !== s.owner && inHome(l.author, base))
+}
+
+/**
+ * Whether the develop this device made at a chunk (dated `developed`) was
+ * published again as a survey of the same date by an earlier build of this
+ * app (cyberspace #130's Note): the develop then goes out again
+ * (publishChunk, restore).
+ */
+export function rewrittenDevelop(key: string, developed: number): boolean {
+  const s = sessionFor()
+  const pl = s ? publishedOf(s, key)?.pl : null
+  const row = s?.rows.get(key)
+  return !!pl && !!row && pl.survey && isGroundRevision(pl.ground) && readSurveyed(pl, row.createdAt) === developed
 }
 
 /** Everyone else's valid layers in a chunk (§6), mutes removed; this device's own keys are left out (its blocks are drawn from the device). */
@@ -1506,6 +1805,7 @@ async function stackChunk(s: Session, base: ChunkBase, lookupId: string): Promis
   for (const [author, ks] of byAuthor) for (const [k, st] of await statusesOf(author, ks)) status.set(`${author}|${k}`, st)
   const { key: rkey } = chunkRegionKey(base)
   const layers: StackLayer[] = []
+  const claims: MineClaim[] = []
   for (const ev of list) {
     const shape = layerShape(ev)!
     if (!allowed.has(shape.author)) continue
@@ -1514,9 +1814,20 @@ async function stackChunk(s: Session, base: ChunkBase, lookupId: string): Promis
       ground: (plane, rev) => groundOf({ ...base, plane }, rev),
       keyStatus: async (author, builder) => status.get(`${author}|${builder}`) ?? 'unknown',
     }).catch(() => null)
-    if (r?.status === 'counted') layers.push(r.layer)
+    if (r?.status !== 'counted') {
+      // One of your other keys' layers here that cannot be read yet (its key not checked, or it does not open): it may claim the plane,
+      // so it counts as a claim for the offer rule, and DEVELOP is not offered (§3.10a rule 1, failing closed). A retired key's never does.
+      if (shape.author === s.owner && !(r?.status === 'dropped' && r.why === 'builder key not valid')) claims.push({ ground: -1, surveyed: ev.created_at, builder: ev.pubkey, id: ev.id })
+      continue
+    }
+    layers.push(r.layer)
+    // Your other keys' claims here, from the plaintext: a plane this client sets aside still claims (§3.10a rule 1).
+    const pl = shape.author === s.owner ? r.plaintext.planes.find((p) => p.plane === s.plane) : undefined
+    if (pl?.survey) claims.push({ ground: pl.ground ?? 2, surveyed: readSurveyed(pl, ev.created_at), builder: ev.pubkey, id: ev.id })
   }
   if (s.closed) return
+  if (claims.length) s.mineClaims.set(key, claims)
+  else s.mineClaims.delete(key)
   const before = s.others.get(key)
   const next: ChunkLayers = { layers }
   if (layers.length === 0) {

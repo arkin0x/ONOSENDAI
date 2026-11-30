@@ -49,7 +49,7 @@ import { WalkEyeRig } from './walkEyeRig'
 import { useAvatars } from '../store/useAvatars'
 import { tryEyeFor } from '../store/tryEye'
 import { clearWalkLook, lookRadPerPx, takeWalkLook, takeWalkLookRad, walkLookBy } from '../lib/walkLook'
-import { tickFall, useWalk, walkDown } from '../store/useWalk'
+import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
 import { STEP_UP_MAX } from '../store/walkStep'
 import { orbitOffset } from '../workshop/benchAxes'
@@ -1000,6 +1000,10 @@ function Rig(): JSX.Element {
     // (store/useWalk.ts): it can land, which moves the cursor read below.
     // Last, the walker drawn on the surface under it, wherever the fall and
     // the smooth position left it (groundFluid).
+    // First of all, the ride (store/useWalk.ts tickRide): the moving
+    // shards' walls go to where this frame draws them, and a walker riding
+    // one goes with it, before fluid WALK and the fall read either.
+    tickRide()
     tickFluid()
     tickFall()
     groundFluid()

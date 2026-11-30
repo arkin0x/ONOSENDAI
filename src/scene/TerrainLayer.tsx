@@ -75,6 +75,7 @@ import { usePrizePick } from '../store/usePrizePick'
 import { useAirPlace } from '../store/useAirPlace'
 import { airPlacing } from '../store/airSwitch'
 import { SurveyGlow } from './SurveyGlow'
+import { PlotOutline } from './PlotOutline'
 import { airCellInto, type Cell } from '../lib/terrain/airPlace'
 import { isQuarry, placeable } from '../lib/terrain/terrainDb'
 import { ITEM_ORANGE } from '../lib/blueprint/itemMark'
@@ -83,6 +84,7 @@ import { edgeSegments, outlineLines, outlineMaterial as sharedOutline, sizeOutli
 import { HeldLightDriver, eyeCell, type HeldFrame } from './heldLight'
 import { heldLightSource } from '../lib/terrain/heldLight'
 import { tvIsOn } from '../store/tvOn'
+import { lockSwallowedPress } from '../hooks/useMouseLock'
 
 /** Chunks meshing at once. */
 const MESH_IN_FLIGHT = 2
@@ -712,13 +714,20 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       </lineSegments>
       {/* The chunk a SURVEY hold will fill, lit while it is held, flashing as it completes. */}
       <SurveyGlow />
+      {/* Every developed plot near you keeps a blue outline (DECK-0009 §3.10a). */}
+      <PlotOutline />
     </group>
   )
 }
 
 /** A tap on the blocks means something while TERRAIN is on (it mines), or while a press is TERRAIN's alone. */
 function terrainClaims(): boolean {
-  return terrainInput.swallowTap || useTerrain.getState().active
+  return swallowed() || useTerrain.getState().active
+}
+
+/** A press TERRAIN took for its own, or one that freed or took the captured mouse in WALK (hooks/useMouseLock.ts): nothing in the scene hears it. */
+function swallowed(): boolean {
+  return terrainInput.swallowTap || lockSwallowedPress()
 }
 
 export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
@@ -732,7 +741,7 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       <QuarryFx axes={axes} />
       <SmashKick />
       {/* What the blocks hide takes no tap, in every mode; in TERRAIN a tap on them mines (TapOccluder.tsx). */}
-      <TapOccluder distance={(r) => (terrainInput.swallowTap ? 0 : blockOcclusion(terrainSession, axes, r))} claims={terrainClaims} />
+      <TapOccluder distance={(r) => (swallowed() ? 0 : blockOcclusion(terrainSession, axes, r))} claims={terrainClaims} />
     </>
   )
 }

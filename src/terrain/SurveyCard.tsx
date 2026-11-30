@@ -26,11 +26,16 @@
  * figures, and a kind mined out stays on the list at 0 until the card closes,
  * so nothing on it moves.
  *
+ * A plot (DECK-0009 §3.10a: a chunk developed instead of surveyed, its base
+ * open ground for you) has no ground type and no hardness: the card says
+ * "Ground: open (developed)", stamps it DEVELOPED, and lists only the blocks
+ * people placed there.
+ *
  * It closes by the shared ✕, a tap outside it or Esc (hud/modalStack.tsx).
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { Layers, Pickaxe, ScrollText } from 'lucide-react'
+import { LandPlot, Layers, Pickaxe, ScrollText } from 'lucide-react'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { Stacked, useModalStack } from '../hud/modalStack'
@@ -46,6 +51,10 @@ const count = (n: number): string => n.toLocaleString('en-US')
 export function tallyLine(mined: number, left: number): string {
   return `Mined: ${count(mined)} · Left: ${count(left)}`
 }
+
+/** A plot's ground, as the card says it (DECK-0009 §3.10a): a label and a value. */
+export const PLOT_LABEL = 'Ground:'
+export const PLOT_VALUE = 'open (developed)'
 
 /** The line under a kind's name: "2 visible · 5 buried", "all visible" or "all buried"; "none left" once it is all gone. */
 export function visibilityLine(visible: number, buried: number): string {
@@ -221,8 +230,9 @@ export function SurveyCard(): JSX.Element | null {
   const shown = !!key && !!got && got.key === key
   useModalStack(shown, closeSurveyCard)
   if (!shown) return null
-  const { card, at, revision } = got.card
+  const { card, at, revision, plot } = got.card
   const date = stampDate(at)
+  const stampWord = plot ? 'DEVELOPED' : 'SURVEYED'
   const h = card.hardness
   return (
     <Stacked>
@@ -237,15 +247,23 @@ export function SurveyCard(): JSX.Element | null {
             <Core strata={card.strata} />
             <div className="survey-card__facts">
               <div className="survey-card__ground">
-                {card.ground ? <Chamfer size={44}><Swatch id={card.ground.rock} size={30} /></Chamfer> : <Chamfer size={44}><Layers size={22} strokeWidth={1.75} aria-hidden /></Chamfer>}
-                <span className="survey-card__fact">
-                  <span className="survey-card__label">Ground type:</span>
-                  <span className="survey-card__value">{card.ground ? card.ground.name : 'Unknown'}</span>
-                </span>
+                {plot ? <Chamfer size={44}><LandPlot size={22} strokeWidth={1.75} aria-hidden /></Chamfer>
+                  : card.ground ? <Chamfer size={44}><Swatch id={card.ground.rock} size={30} /></Chamfer> : <Chamfer size={44}><Layers size={22} strokeWidth={1.75} aria-hidden /></Chamfer>}
+                {plot ? (
+                  <span className="survey-card__fact">
+                    <span className="survey-card__label">{PLOT_LABEL}</span>
+                    <span className="survey-card__value">{PLOT_VALUE}</span>
+                  </span>
+                ) : (
+                  <span className="survey-card__fact">
+                    <span className="survey-card__label">Ground type:</span>
+                    <span className="survey-card__value">{card.ground ? card.ground.name : 'Unknown'}</span>
+                  </span>
+                )}
               </div>
-              <span className="survey-card__stamp" aria-label={`Surveyed ${date}`}><span className="survey-card__stamp-word">SURVEYED</span><span className="survey-card__stamp-date">{date}</span></span>
+              <span className="survey-card__stamp" aria-label={`${plot ? 'Developed' : 'Surveyed'} ${date}`}><span className="survey-card__stamp-word">{stampWord}</span><span className="survey-card__stamp-date">{date}</span></span>
             </div>
-            <div className="survey-card__hardness">
+            {!plot && <div className="survey-card__hardness">
               <span className="survey-card__label">HARDNESS</span>
               {h ? (
                 <>
@@ -255,8 +273,8 @@ export function SurveyCard(): JSX.Element | null {
                   <span className="survey-card__value survey-card__value--num">{h.max}<small> / {HARDNESS_MAX}</small></span>
                 </>
               ) : <span className="survey-card__value">Not known</span>}
-            </div>
-            {h && <p className="survey-card__sub">{hardnessLine(h.max)}</p>}
+            </div>}
+            {!plot && h && <p className="survey-card__sub">{hardnessLine(h.max)}</p>}
 
             {card.notes.length > 0 && (
               <ul className="survey-card__notes">
@@ -273,7 +291,7 @@ export function SurveyCard(): JSX.Element | null {
             {card.common.length > 0
               ? <ul className="survey-card__list">{card.common.map((r) => <Row key={r.id} row={r} />)}</ul>
               : <p className="survey-card__empty">Open space.</p>}
-            <p className="survey-card__foot"><span>Survey material audit.</span><span>Ground revision {revision}</span></p>
+            <p className="survey-card__foot"><span>Survey material audit.</span><span>{plot ? 'Open ground' : `Ground revision ${revision}`}</span></p>
           </div>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { signerWaiting } from '../lib/authOpen'
 import { hopLanding, yieldTask } from '../lib/hopStage'
+import { laneNow, laneRecord, laneSince } from '../lib/walkLaneStats'
 import { flyLanding } from '../lib/viewFly'
 import { chainHolders } from '../lib/chainHolders'
 import { bigintBitLimit, movementCapabilityIssue, rideCapabilityIssue } from '../lib/proofCapability'
@@ -208,7 +209,7 @@ import { chainStopOf, onV1HopList, relayFreezeOf, respawnPointOf } from '../lib/
 import { moveStepOf } from '../lib/buildCursor'
 import { targetColor, type CyberTarget } from '../lib/targets'
 import { useSecrets } from './useSecrets'
-import { useToast } from './useToast'
+import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { useChainUi } from './useChainUi'
 import type { SelfCrypto } from '../lib/muteList'
 import { forgetUnsent, unsentOf } from '../lib/unsent'
@@ -382,7 +383,8 @@ function stoppedChainMessage(chain: ActionEvent[]): string | null {
 }
 
 /** What catching up with your other device is, as the HUD and a store action read it (lib/selfSync.ts). */
-export interface ChainCatchUp { pubkey: string; got: number; total: number | null; stuck: boolean; headId: string | null }
+/** `eta`: seconds left at the moves per second measured, rounded (lib/selfSync.ts catchUpEta), or null before there is a rate or a total. */
+export interface ChainCatchUp { pubkey: string; got: number; total: number | null; stuck: boolean; headId: string | null; eta?: number | null }
 
 /** Why a move waits while the stretch your other device published is fetched (chainCatchUp). */
 export const CATCHING_UP_MESSAGE = 'Catching up with your other device…'
@@ -1096,7 +1098,8 @@ export interface CyberspaceState {
   popView: () => void
   resetView: () => void
   canonicalView: () => void
-  togglePlane: () => void
+  /** `quiet`: a held switch says nothing (a key's repeat). */
+  togglePlane: (opts?: { quiet?: boolean }) => void
   /** Line up a plane for the next commit; the scene switches to it at once. */
   setPlane: (plane: Plane) => void
   applyProofMessage: (msg: ProofResponse) => void
@@ -4477,6 +4480,9 @@ interface WalkLane {
   event: NostrEvent | null
   /** Its head confirmation and signature, once asked: done when it is signed (and landed, if its turn) or the lanes stopped. */
   signing: Promise<void> | null
+  /** When its proof was asked and when it came back proved (lib/walkLaneStats.ts laneNow: 0 unless a capture counts). */
+  askedAt: number
+  provedAt: number
 }
 
 /** The most steps down lanes at once; more wait in the walk's queue. */
@@ -4506,6 +4512,44 @@ const lanes = {
 /** How the walk hears of its lanes (store/useWalk.ts): one landed, in order, or the walk has to stop with these words. */
 export interface WalkLaneHooks { landed: () => void; failed: (message: string) => void; dropped: () => void }
 let laneHooks: WalkLaneHooks | null = null
+/**
+ * Why WALK holds a plane switch at your head now, in the words the switch
+ * shows, or null (store/useWalk.ts registers it): steps it planned in the
+ * plane on screen are still on their way, or a fall is in the air.
+ */
+let planeGuard: (() => string | null) | null = null
+export function setPlaneGuard(guard: (() => string | null) | null): void {
+  planeGuard = guard
+}
+
+/** What a held plane switch says (owner's voice: short). A fall in the air. */
+export const PLANE_WAITS_FALL = 'Lands first.'
+/** Walk steps on their way. */
+export const PLANE_WAITS_STEP = 'After this step.'
+/** A move's proof computing. */
+export const PLANE_WAITS_MOVE = 'After this move.'
+/** A route paused on a declined signature, its proof kept for RESUME. */
+export const PLANE_WAITS_SIGNATURE = 'Sign or cancel the waiting move first.'
+/** A HOSAKA movement job under way (a quote or a job, not a balance top-up). */
+export const PLANE_WAITS_HOSAKA = 'After the HOSAKA job.'
+
+/**
+ * Why the plane you have lined up at your head cannot switch now, or null.
+ * A proof is made for one plane: one computing, or one kept for RESUME after
+ * a declined signature, is signed in the plane it was made for, so the plane
+ * waits for it (a kept proof signed after a switch named the wrong plane). A
+ * HOSAKA job lands in its own plane, and a switch while it runs left the chip
+ * reading one plane and the scene showing the other. WALK's steps and falls
+ * land where they were planned (planeGuard).
+ */
+function planeSwitchHold(s: CyberspaceState): string | null {
+  if (s.proof.status === 'computing') return s.walking ? PLANE_WAITS_STEP : PLANE_WAITS_MOVE
+  if (s.plan?.awaiting) return PLANE_WAITS_SIGNATURE
+  // A movement job only (a quote or a job record): a balance top-up's invoice moves nothing.
+  if (s.cloud.status !== 'idle' && s.cloud.status !== 'error' && (s.cloud.job !== null || s.cloud.quote !== null)) return PLANE_WAITS_HOSAKA
+  return s.walking ? planeGuard?.() ?? null : null
+}
+
 export function setWalkLaneHooks(hooks: WalkLaneHooks | null): void {
   laneHooks = hooks
 }
@@ -6259,6 +6303,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         const refusal = laneRefusal() ?? (get().prevEventId !== lane.prevId ? headMovedWords(get().events, 'Re-aim from where you are now.') : null)
         if (refusal) { if (fail) failLanes(refusal, false); return }
         const epoch = lanes.epoch
+        laneSince('wait', lane.provedAt)
         landLane(lane)
         // The landing's own store change can stop the walk (its subscribers run inside set).
         if (epoch !== lanes.epoch) return
@@ -6294,9 +6339,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       lanes.confirming = new Promise<void>((r) => { done = r })
       let unconfirmed: Awaited<ReturnType<typeof confirmHead>>
       try {
+        const turnFrom = laneNow()
         await before
+        laneSince('turn', turnFrom)
         if (!live()) return
+        const lookFrom = laneNow()
         unconfirmed = await confirmHead(() => {})
+        laneSince('look', lookFrom)
       } finally {
         done()
       }
@@ -6310,12 +6359,14 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // which the steps after it name, would not be this event's.
       if (currentSigner.pubkey !== lane.by || withNoBroadcast(lane.template!, currentSigner.pubkey) !== lane.template) { failLanes(WALK_STEP_CHANGED_MESSAGE); return }
       let event: NostrEvent
+      const signFrom = laneNow()
       try {
         event = await get().signEvent(lane.template!)
       } catch (err) {
         if (live()) failLanes(signingFailed(err, currentSigner.kind))
         return
       }
+      laneSince('sign', signFrom)
       // A remote signer's answer arrives in its relay's message (a kind 24133
       // reply): the hop's own check and the landing (a store update, its
       // renders and the save) go in a task of their own, not inside it
@@ -6355,7 +6406,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     lanes.proving = true
     // What this device can check without a relay, as before any WALK step's
     // proof (headCheckedHere): the saved chain's signatures, another tab's move.
+    const checkedFrom = laneNow()
     const here = await headCheckedHere()
+    laneSince('check', checkedFrom)
     if (epoch !== lanes.epoch || !lanesAlive()) return
     if (here === STALE_CONFIRMATION) { lanes.proving = false; if (lanesAlive()) failLanes(HEAD_UNCONFIRMED_MESSAGE, false); return }
     if (here) { lanes.proving = false; failLanes(here); return }
@@ -6390,6 +6443,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     lanes.ownId = id
     lane.proofId = id
     lane.state = 'proving'
+    lane.askedAt = laneNow()
     set({ pendingTarget: { ...lane.to } })
     postProof({ id, mode: 'hop', from: lane.from, to: lane.to, plane: lanes.plane, prevEventId: lane.prevId!, maxComputeHeight: Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight()) })
   }
@@ -6408,6 +6462,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (!lane) return null
     const settled = Promise.resolve()
     if (!lanesAlive()) return settled
+    laneSince('proof', lane.askedAt)
+    if (msg.type === 'done' && lane.askedAt !== 0) laneRecord('proof:worker', msg.elapsedMs)
     lanes.proving = false
     // A walk never pays: a HOSAKA result is never a lane's to sign.
     if (msg.type === 'done' && msg.source === 'cloud') { failLanes(WALK_NEEDS_HOSAKA_MESSAGE, false); return settled }
@@ -6449,6 +6505,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     lane.createdAt = signed.created_at
     lane.msg = msg
     lane.state = 'proved'
+    lane.provedAt = laneNow()
     signLanes()
     void proveNext()
     return lane.signing ?? settled
@@ -6473,7 +6530,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (!s.walking || !s.atHead() || s.events.length === 0 || !s.genesisId || laneRefusal() || s.plan !== null || s.cloud.status !== 'idle') return 'serial'
     if (!empty && s.plane !== lanes.plane) return 'serial'
     const from = empty ? s.position : lanes.list[lanes.list.length - 1].to
-    const still = samePosition(from, to)
+    // The same cell is no move only in the plane you are in: after a switch,
+    // a step back onto your own cell is a move to it in the plane on screen.
+    const still = samePosition(from, to) && (!empty || s.plane === s.headPlane)
     if (!still) {
       const ceiling = Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight())
       if (estimateHopCost(from.x, from.y, from.z, to.x, to.y, to.z, s.plane, ceiling).exceedsLimit) return 'serial'
@@ -6491,7 +6550,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     }
     lanes.list.push({
       from: { ...from }, to: { ...to }, still, state: 'waiting', proofId: null, prevId: null, prevCoordHex: null, prevCreatedAt: 0,
-      template: null, by: '', id: null, coordHex: null, createdAt: 0, msg: null, event: null, signing: null,
+      template: null, by: '', id: null, coordHex: null, createdAt: 0, msg: null, event: null, signing: null, askedAt: 0, provedAt: 0,
     })
     // Never inside the hand-off itself: a still lane could land at once, and
     // the walk counts this one as handed only once this returns.
@@ -6759,8 +6818,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // A plane flip mid-proof would desync the in-flight terrain K.
     if (get().proof.status === 'computing') return
     const focus = get().focus
-    // Someone else's plane is theirs; the terrain follows their chain. A
-    // driven view kept through a spectation (BUILD mode) is yours, and its
+    // Someone else's plane is theirs; the terrain follows their chain. (The
+    // switch a player presses while watching flips only the view: togglePlane.)
+    // A driven view kept through a spectation (BUILD mode) is yours, and its
     // plane is the one you build in.
     if (get().spectate && !focus?.drive) return
     if (get().plane === plane && get().anchorPlane === plane) return
@@ -6772,13 +6832,44 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // In a free view the flip is the view's alone: the plane you have lined
     // up at your head is untouched, and RETURN puts the scene back in it.
     if (focus?.drive && get().exploreIndex === null) { set({ anchorPlane: plane, focus: { ...focus, plane } }); return }
+    // A switch is only ever for looking: nothing is signed or published, and
+    // the next move lands in the plane on screen (owner, 2026-11-29). It
+    // waits while a move made for the plane on screen is still on its way:
+    // WALK's steps and falls, a proof kept for RESUME, a HOSAKA job
+    // (planeSwitchHold). They land where they were made, and the plane on
+    // screen then matches.
+    if (get().atHead() && planeSwitchHold(get()) !== null) return
     const next: Partial<CyberspaceState> = { plane, proof: IDLE_PROOF }
     if (get().exploreIndex === null) next.anchorPlane = plane
     set(next)
   },
 
   // The plane on show flips: yours at your head, the view's in a view.
-  togglePlane: () => { const shown = get().atHead() ? get().plane : get().anchorPlane; get().setPlane(shown === 0 ? 1 : 0) },
+  togglePlane: (opts) => {
+    const s = get()
+    // Watching someone, or in a chain's history, the switch shows the other
+    // plane at the same spot and nothing else (owner, 2026-11-29: "why cant
+    // we switch while watching someone or in their chain history? that may be
+    // useful"). Never your own lined-up plane, never a move. The view goes
+    // back to the action's own plane when history is scrubbed (explore), to
+    // the watched player's when they move (setSpectateChain), and to yours
+    // when the view is left (endSpectate, explore(null)). In history it used
+    // to set the plane RETURN comes back to, once, with the button reading the
+    // same.
+    if (!s.focus?.drive && (s.spectate !== null || s.exploreIndex !== null)) {
+      set({ anchorPlane: s.anchorPlane === 0 ? 1 : 0 })
+      return
+    }
+    // Held (a move on its way in the plane on screen): it says why, briefly, rather than doing nothing.
+    const held = s.focus?.drive ? (s.proof.status === 'computing' ? PLANE_WAITS_MOVE : null) : s.atHead() ? planeSwitchHold(s) : null
+    if (held) {
+      // Never over a toast that waits for a tap, and once per press, not per key repeat.
+      if (!opts?.quiet && !useToast.getState().toast?.sticky) useToast.getState().show({ label: 'PLANE', meta: held, mark: 'place', ms: BRIEF_TOAST_MS })
+      return
+    }
+    const shown = s.atHead() ? s.plane : s.anchorPlane
+    s.setPlane(shown === 0 ? 1 : 0)
+  },
 
   applyProofMessage: async (msg) => {
     // Stale responses from a cancelled commit must not overwrite fresh state.
@@ -6986,7 +7077,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     set({
       position: newPosition,
       headPlane: plane,
-      ...(following ? { anchor: newPosition, anchorPlane: plane } : {}),
+      // The plane lined up goes with the plane landed in: a HOSAKA proof lands
+      // in its job's plane, which the chip (the plane lined up) has to read.
+      ...(following ? { anchor: newPosition, anchorPlane: plane, plane } : {}),
       pendingTarget: null,
       proof: {
         status: 'done',
@@ -7314,7 +7407,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const placeOf = (i: number): { position: Position; plane: Plane } => get().focusStand(i) ?? chain[i]
     if (index === null || index >= last) {
       const a = placeOf(last)
-      set({ exploreIndex: null, anchor: a.position, anchorPlane: a.plane })
+      // Your own head shows the plane you have lined up there, as RETURN does,
+      // whatever plane history was switched to; a watched chain's head, theirs.
+      const own = get().spectate === null && get().focus === null
+      set({ exploreIndex: null, anchor: a.position, anchorPlane: own ? get().plane : a.plane })
       return
     }
     const i = Math.max(0, Math.floor(index))
@@ -7409,6 +7505,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // The same place kept as the same object, so a chain that agrees with
     // where they were seen changes nothing on screen.
     const anchor = samePosition(get().anchor, to.position) ? get().anchor : { ...to.position }
+    // A plane switched while watching (togglePlane) holds until they move: a
+    // new head shows their plane; a fetch that only brings older events, or
+    // the same ones again, keeps it (counts said a refetch was a move).
+    const moved = (head?.id ?? null) !== (prev.actions[prev.actions.length - 1]?.id ?? null)
     set({
       spectate: {
         ...prev,
@@ -7419,7 +7519,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       },
       exploreIndex: keep ? get().exploreIndex : null,
       anchor,
-      anchorPlane: to.plane,
+      anchorPlane: moved ? to.plane : get().anchorPlane,
     })
   },
 
@@ -7995,7 +8095,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       }
       return
     }
-    if (prev && prev.pubkey === next.pubkey && prev.got === next.got && prev.total === next.total && prev.stuck === next.stuck && prev.headId === next.headId) return
+    if (prev && prev.pubkey === next.pubkey && prev.got === next.got && prev.total === next.total && prev.stuck === next.stuck && prev.headId === next.headId && (prev.eta ?? null) === (next.eta ?? null)) return
     set({ chainCatchUp: next })
   },
 

@@ -52,6 +52,12 @@ export interface BlueprintCard {
    * prize is sealed until it is built, so it is absent there. 'tool' or 'item' marks an item blueprint (itemMark.ts).
    */
   prizeKind?: 'sno' | 'tool' | 'item'
+  /**
+   * A held card whose record reveals every block: whether those blocks were checked against its lookup (their key made
+   * in the worker, the prize never opened): true they are the blueprint's, false they are not (a record that lies),
+   * absent not checked yet (knownBuilds.ts). Only a checked card is a known build.
+   */
+  verified?: boolean
 }
 
 /** A record seen on this device, by lookup. */

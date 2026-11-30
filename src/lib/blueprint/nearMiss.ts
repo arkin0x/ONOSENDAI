@@ -38,7 +38,7 @@
  * - missing: the recipe's shape with a cell or two empty, the rest right.
  *   Wrong and missing together are at most wrongMax(recipe). A gap that
  *   splits the build leaves separate builds, each judged on its own, so
- *   every piece says COMPILES (coordinator's ruling on #982).
+ *   every piece is judged as its own build (coordinator's ruling on #982).
  *
  * The verdict is the build's, the same from every one of its blocks (owner,
  * 2026-11-28): an isolated build is judged by its arrangement, a touching one
@@ -354,7 +354,7 @@ export function missCause(m: NearMiss): MissCause {
   return m.missing ? 'missing' : m.wrong.length ? 'wrong' : m.turned ? 'turned' : m.touching === 'ground' ? 'ground' : 'block'
 }
 
-/** The preview's tail after BREAKS (or COMPILES) and the count. */
+/** The words of each cause (missLabel says a near miss's label; 'big' follows BREAKS and the count). */
 export const CAUSE_WORDS: Readonly<Record<MissCause, string>> = {
   missing: 'MISSING A BLOCK',
   wrong: 'WRONG BLOCK',
@@ -364,7 +364,7 @@ export const CAUSE_WORDS: Readonly<Record<MissCause, string>> = {
   big: 'TOO BIG FOR A BARE HAND',
 }
 
-/** A near miss's label by the cross, in the warning red, never COMPILES: "WRONG BLOCK", "2 WRONG BLOCKS", "MISSING A BLOCK". */
+/** A near miss's label by the cross, in the warning red: "WRONG BLOCK", "2 WRONG BLOCKS", "MISSING A BLOCK". */
 export function missLabel(m: NearMiss): string {
   const c = missCause(m)
   if (c === 'missing' && m.missing > 1) return `MISSING ${m.missing} BLOCKS`
@@ -372,8 +372,6 @@ export function missLabel(m: NearMiss): string {
   return CAUSE_WORDS[c]
 }
 
-/** What an exact game recipe that will yield says by the cross, in place of COMPILES: its prize. */
-export const PRIZE_LABEL: Readonly<Record<RecipeId, string>> = { compiler: 'COMPILER', quarry: 'QUARRY CHARGE' }
 
 /** The line after a bare-handed smash of a build too big for it. */
 export const TOO_BIG_LINE = 'Too big for bare hands: 3x3x3 at most. The Compiler takes 16x16x16.'

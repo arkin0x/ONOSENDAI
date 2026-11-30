@@ -6,7 +6,9 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { STICK_DEAD, STICK_RELEASE, STICK_SECTOR_HOLD, STICK_SLOW_SHARE, StickTracker, followCentre, knobAt, quantize8, stickPeriod, stickVector } from '../walkStick'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { STICK_DEAD, STICK_RELEASE, STICK_SECTOR_HOLD, STICK_SLOW_SHARE, StickTracker, followCentre, knobAt, quantize8, ringCentre, stickPeriod, stickVector } from '../walkStick'
 
 const R = 48
 
@@ -119,6 +121,35 @@ describe('past the ring the centre trails the finger (semi-dynamic)', () => {
   })
 })
 
+describe('the ring is drawn whole inside the scene (owner, 2026-11-29: the stick with the menu open)', () => {
+  // A 1211x973 tablet on its side with the menu open: the scene between the panels runs from 344 (the left panel's
+  // 336 and 8px) to 895 (the right panel's 316 from the right edge).
+  const scene = { left: 344, right: 895, top: 0, bottom: 973 }
+  const half = 60
+
+  it('a finger landing beside the left panel draws the ring past it, never over it', () => {
+    expect(ringCentre({ x: 350, y: 800 }, scene, half)).toEqual({ x: 404, y: 800 })
+  })
+
+  it('a thumb pulled toward the right panel keeps the ring clear of that one too', () => {
+    expect(ringCentre({ x: 880, y: 800 }, scene, half)).toEqual({ x: 835, y: 800 })
+  })
+
+  it('kept on screen top and bottom, and left where it lands in the open', () => {
+    expect(ringCentre({ x: 500, y: 960 }, scene, half)).toEqual({ x: 500, y: 913 })
+    expect(ringCentre({ x: 500, y: 10 }, scene, half)).toEqual({ x: 500, y: 60 })
+    expect(ringCentre({ x: 500, y: 700 }, scene, half)).toEqual({ x: 500, y: 700 })
+  })
+
+  it('with the menu closed the bounds are the screen, as before', () => {
+    expect(ringCentre({ x: 2, y: 600 }, { left: 0, right: 390, top: 0, bottom: 844 }, half)).toEqual({ x: 60, y: 600 })
+  })
+
+  it('a box too narrow for the ring puts it in the middle', () => {
+    expect(ringCentre({ x: 10, y: 400 }, { left: 0, right: 100, top: 0, bottom: 800 }, half)).toEqual({ x: 50, y: 400 })
+  })
+})
+
 describe('8 ways for the step WALK', () => {
   const at = (deg: number, mag = 1) => {
     const r = (deg * Math.PI) / 180
@@ -151,5 +182,14 @@ describe('8 ways for the step WALK', () => {
     expect(stickPeriod(0.5, 110)).toBeGreaterThan(110)
     expect(stickPeriod(0.5, 110)).toBeLessThan(110 / STICK_SLOW_SHARE)
     expect(stickPeriod(5, 110)).toBeCloseTo(110, 9)
+  })
+})
+
+describe('the stick is silent (owner, 2026-11-28: "the haptics on the move controls are distracting")', () => {
+  it('neither the stick nor its maths ever calls navigator.vibrate or the buzz gate', () => {
+    for (const f of ['src/hud/WalkStick.tsx', 'src/lib/walkStick.ts']) {
+      const code = readFileSync(resolve(process.cwd(), f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+      expect(code, f).not.toMatch(/vibrate|buzzGate|from '\.\.?\/lib\/buzz'|from '\.\/buzz'/)
+    }
   })
 })

@@ -21,11 +21,28 @@
  * at it. Revision 3 was read from #957 on while revision 2 was still
  * written; GROUND_WRITE_REVISION is 3 since, so new surveys find Glowcore
  * and Cinderrock. Reverting this one constant goes back to 2.
+ *
+ * Open ground (§3.10a, cyberspace #130): `ground: 0` on a surveyed plane
+ * develops it. Its base is every cell empty, and for §7.5 a develop is a
+ * survey whose ground is open ground, ranked and dated the same way. It is
+ * not a revision: nothing generates it. Release 1 (#985) read it and never
+ * wrote it (read before write); this release writes it too, only through
+ * DEVELOP, the explicit action on SURVEY's hold (store/useTerrain.ts develop),
+ * and a first claim on a plot you see developed (§3.10a rule 2).
  */
 
 import { isGroundRevision, type GroundRevision } from './generate'
 
 export { GROUND_REVISIONS, isGroundRevision, type GroundRevision } from './generate'
+
+/** Open ground (§3.10a): a developed plane's `ground`, every cell of its base empty. */
+export const OPEN_GROUND = 0
+
+/** What a claimed plane's base can be (§3.10a): a revision of the ground, or open ground. */
+export type BaseGround = GroundRevision | typeof OPEN_GROUND
+
+/** Whether a `ground` value is one this client reads as a base: 2, 3 or open ground. */
+export const isBaseGround = (v: unknown): v is BaseGround => v === OPEN_GROUND || isGroundRevision(v)
 
 /**
  * The revision a fresh chunk is surveyed at: one nobody has surveyed in this
@@ -56,7 +73,15 @@ export function readSurveyed(plane: { surveyed?: unknown }, createdAt: number): 
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= createdAt ? v : createdAt
 }
 
-/** A stored revision as this client reads it: anything but 2 or 3 (an old row with none) is 2, the only revision written before 3. */
-export function storedRevision(v: unknown): GroundRevision {
-  return isGroundRevision(v) ? v : 2
+/**
+ * A surveyed row's stored revision as this client reads it (§3.10a, "Shipping
+ * it"): 2 or 3 as stored; an old row with none (absent, or null) is 2, the
+ * only revision written before 3; and any other stored value is unknown,
+ * null: "do not draw, do not write", never read as a revision. Develops are
+ * never stored as a surveyed row (lib/terrain/terrainDb.ts keeps them in a
+ * place of their own, where earlier builds do not look).
+ */
+export function storedRevision(v: unknown): GroundRevision | null {
+  if (v === undefined || v === null) return 2
+  return isGroundRevision(v) ? v : null
 }

@@ -199,29 +199,37 @@ describe('the save gate in the workshop', { timeout: 60_000 }, () => {
     expect(again.ws.useWorkshop.getState().shards.filter((s) => s.name.endsWith('(unsaved edit)'))).toHaveLength(1)
   })
 
-  it('a reload that is still refused shows what is held, writes nothing, and a second edit builds on the first', async () => {
+  it('a reload that is still refused shows what is held as a copy beside the stored shard, writes nothing, and a second edit builds on the first', async () => {
     const { id } = await seeded()
     const stale = await boot()
     answer = newerSchema
     await stale.vg.checkVersion()
     stale.ws.useWorkshop.getState().rename(id, 'renamed while stale')
 
-    // The reload comes back to the same older build: still refused.
+    // The reload comes back to the same older build: still refused. The held
+    // edit is back, never over the stored shard: beside it, as a copy.
     const again = await boot()
     expect(again.vg.savingBlocked()).toBe(true)
-    expect(again.ws.useWorkshop.getState().shards.find((s) => s.id === id)?.name).toBe('renamed while stale')
+    expect(again.ws.useWorkshop.getState().shards.find((s) => s.id === id)?.name).toBe('ship')
+    const held = again.ws.useWorkshop.getState().shards.find((s) => s.name === 'renamed while stale (unsaved edit)')!
+    expect(held).toBeTruthy()
     expect((await records()).get(id)?.name).toBe('ship')
-    // A second edit, on the held shard: three vertices now, under the held name.
-    const held = again.ws.useWorkshop.getState().shards.find((s) => s.id === id)!
-    expect(await again.ws.useWorkshop.getState().replaceShard(id, { ...held, vertices: [...held.vertices, vertexAt([2, 0, 0], [0, 0, 1])] })).not.toBe('missing')
+    // A second edit, on the copy: three vertices now.
+    expect(await again.ws.useWorkshop.getState().replaceShard(held.id, { ...held, vertices: [...held.vertices, vertexAt([2, 0, 0], [0, 0, 1])] })).not.toBe('missing')
     expect((await records()).get(id)?.name).toBe('ship')
 
-    // Then the right build: both edits come back, as one copy.
+    // A third load, still refused: the copy comes back once, not a copy of the copy.
+    const third = await boot()
+    expect(third.ws.useWorkshop.getState().shards.filter((s) => s.name.includes('renamed while stale'))).toHaveLength(1)
+
+    // Then the right build: both edits come back, as one copy, and are saved.
     answer = sameSchema
     const { ws } = await boot()
-    const copy = ws.useWorkshop.getState().shards.find((s) => s.name === 'renamed while stale (unsaved edit)')
-    expect(copy?.vertices).toHaveLength(3)
+    const copies = ws.useWorkshop.getState().shards.filter((s) => s.name.includes('renamed while stale'))
+    expect(copies).toHaveLength(1)
+    expect(copies[0].vertices).toHaveLength(3)
     expect((await records()).get(id)?.name).toBe('ship')
+    expect((await records()).get(copies[0].id)?.vertices).toHaveLength(3)
     expect(session.mem.has(HELD_KEY)).toBe(false)
   })
 
@@ -326,6 +334,65 @@ describe('the save gate in the workshop', { timeout: 60_000 }, () => {
     expect(ws.useWorkshop.getState().storageError).toBeNull()
     // The same shard, not a copy: this build made the edit and saves it as its own.
     expect(ws.useWorkshop.getState().shards.filter((s) => s.name.includes('unsaved edit'))).toHaveLength(0)
+  })
+
+  it('a late read while saving is refused never puts the old copy\'s edit back over the library, even once the gate lifts', async () => {
+    // B stored with 12 vertices; the backup a given-up load shows holds an old copy of B with 6.
+    const verts = (n: number) => Array.from({ length: n }, (_, i) => vertexAt([i - 6, 0, 0], [0.5, 0.5, 0.5]))
+    answer = sameSchema
+    const first = await boot()
+    const B: ShardModel = { ...newShard('B'), id: 'test-kit/B', vertices: verts(12), updatedAt: 1_700_000_000_000 }
+    expect(first.ws.useWorkshop.getState().addShard(B, 'B', B.id)?.id).toBe(B.id)
+    expect(await first.ws.useWorkshop.getState().saveNow()).toBe(true)
+    first.st.closeForTests()
+    lastTab = null
+    local.mem.set('onosendai:shards', JSON.stringify([{ ...B, vertices: verts(6), updatedAt: 1_600_000_000_000 }]))
+
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => { release = r })
+    vi.doMock('../../lib/workshopDb', async (orig) => {
+      const real = await orig<typeof import('../../lib/workshopDb')>()
+      return { ...real, readAll: async (d: IDBDatabase) => { await gate; return real.readAll(d) } }
+    })
+    vi.resetModules()
+    const ws = await import('../useWorkshop')
+    const st = await import('../workshopStorage')
+    const vg = await import('../../lib/versionGate')
+    vg.resetVersionGateForTests(true)
+    openTabs.push({ ws, st, vg })
+    st.loadTiming.slowMs = 20
+    st.loadTiming.stallMs = 100
+    answer = newerSchema
+    await vg.checkVersion()
+    expect(vg.savingBlocked()).toBe(true)
+    expect(await ws.hydrateWorkshop()).toBe('unavailable')
+    expect(ws.useWorkshop.getState().shards.find((s) => s.id === B.id)?.vertices).toHaveLength(6)
+    // An edit on the old copy: refused, so held under B's own id.
+    ws.useWorkshop.getState().rename(B.id, 'B edited on the old copy')
+    expect(session.mem.get(HELD_KEY)).toContain(B.id)
+
+    // The late read lands while saving is still refused.
+    release()
+    await vi.waitFor(() => expect(st.storageMode()).toBe('indexeddb'), { timeout: 3000 })
+    await st.restoreHeld()
+    const S = () => ws.useWorkshop.getState()
+    expect(S().shards.find((s) => s.id === B.id)?.vertices).toHaveLength(12)
+    expect(S().shards.filter((s) => s.name === 'B edited on the old copy (unsaved edit)')).toHaveLength(1)
+    // What is held now is the copy, never B under its own id.
+    expect(JSON.parse(session.mem.get(HELD_KEY)!).shards.map((m: ShardModel) => m.id)).not.toContain(B.id)
+
+    // The gate lifts: what was held is saved, and B is still the library's.
+    answer = sameSchema
+    await vg.checkVersion()
+    expect(vg.savingBlocked()).toBe(false)
+    await vi.waitFor(() => expect(session.mem.has(HELD_KEY)).toBe(false), { timeout: 3000 })
+    expect(await S().saveNow()).toBe(true)
+    const rows = await records()
+    expect(rows.get(B.id)?.vertices).toHaveLength(12)
+    expect(rows.get(B.id)?.name).toBe('B')
+    expect([...rows.values()].filter((m) => m.name === 'B edited on the old copy (unsaved edit)')).toHaveLength(1)
+    expect(S().shards.find((s) => s.id === B.id)?.vertices).toHaveLength(12)
+    vi.doUnmock('../../lib/workshopDb')
   })
 
   it('no import starts while saving is refused', { timeout: 60_000 }, async () => {

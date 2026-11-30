@@ -217,6 +217,7 @@ export function miningRecordFor(me: string): MiningRecord {
 /** One thing done, as the code paths report it. */
 export type MiningEvent =
   | { type: 'survey'; chunk: string }
+  | { type: 'develop'; chunk: string }
   | { type: 'mine'; kind: number }
   | { type: 'place'; air: boolean }
   | { type: 'smash'; bare: boolean; blocks: number }
@@ -253,6 +254,8 @@ export function noteMining(ev: MiningEvent, who?: string): void {
       if (newChunk(me, local.salt, ev.chunk, D)) add('chunks')
       first.survey = Math.min(first.survey ?? nowS, nowS)
       break
+    // A develop is its own count (DECK-0009 §3.10a): never a survey, never a chunk surveyed.
+    case 'develop': add('develops'); break
     case 'mine':
       add('mined')
       if (ev.kind > 0 && ev.kind < 256) k[String(ev.kind)] = (k[String(ev.kind)] ?? 0) + 1

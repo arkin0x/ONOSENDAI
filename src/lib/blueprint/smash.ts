@@ -67,16 +67,16 @@ export const RESOLVE_AFTER_MS = 1200
 export const RING_MAX = 8
 /** The most prizes unsealed from one lookup (the spec's 4, raised at the owner's word; the ring shows RING_MAX). */
 export const PRIZES_MAX = 32
-/** The line a smash leaves when nothing was compiled: not a construction (touching something, or too big for the reach: design page 3). */
-export const MISS_LINE = 'Nothing compiled. The blocks are spent.'
-/** The line when a construction was compiled but no blueprint matches it (the preview said COMPILES: smashPreview.ts). */
-export const NO_MATCH_LINE = 'Compiled. No blueprint matches. The blocks are spent.'
+/** The line a smash leaves when nothing was compiled: not a construction (touching something, too big for the reach, or natural ground alone: design page 3); the preview said BREAKS. */
+export const MISS_LINE = 'Breaks. Nothing compiled.'
+/** The line when a construction was compiled but no blueprint matches it (the preview said UNKNOWN RESULT: smashPreview.ts). */
+export const NO_MATCH_LINE = 'Unknown result: no blueprint matches.'
 
 /** What a smash says when no relay answered and nothing on this device matched. */
-export const OFFLINE_LINE = 'No relay answered, so only blueprints on this device were checked. No blueprint matches. The blocks are spent.'
+export const OFFLINE_LINE = 'No relay answered. No match on this device.'
 
 /**
- * The line a smash that found no prize leaves: a construction was compiled (the preview said COMPILES), so it says no
+ * The line a smash that found no prize leaves: a construction was compiled (the preview said UNKNOWN RESULT), so it says no
  * blueprint matches, and why only this device was asked when no relay answered; anything else compiled nothing.
  */
 export function missLine(compiled: boolean, offline: boolean, unknown: boolean): string {
@@ -85,7 +85,7 @@ export function missLine(compiled: boolean, offline: boolean, unknown: boolean):
 }
 
 /** When it compiled into a prize this version cannot open. */
-export const UNKNOWN_LINE = 'It compiled into something this version cannot open yet.'
+export const UNKNOWN_LINE = 'Compiled into something this version cannot open.'
 
 /**
  * Whether a smash compiles what it gathered: a construction, in either hand (owner, 2026-11-28). The reach already
@@ -216,12 +216,19 @@ export function relayAsker(query: (filter: { kinds: number[]; '#d': string[]; li
  * is isolated, and the arrangement a lookup is made from) and, apart from it, what is deleted (`smash`, with `blocks`
  * its ids): the construction whole, or else only the connected blocks in the reach's box round the hit
  * (arrangement.ts smashCells). A bare hand reaches BARE_REACH.
+ *
+ * `natural` tells natural ground (TerrainWorld naturalCs). A group of natural ground alone, a floating island the
+ * ground was generated with, is no construction (owner, 2026-11-28: "a random island of blocks said it would
+ * compile"): nobody built it, so it has no arrangement and only breaks, as the reach's box round the hit
+ * (`naturalOnly`). A construction holds at least one block someone placed.
  */
-export function smashGroup(read: (x: number, y: number, z: number) => number, hit: Cell, bare = false): ReturnType<typeof gather> & { smash: Array<[number, number, number]>; blocks: Array<{ at: [number, number, number]; id: number }> } {
+export function smashGroup(read: (x: number, y: number, z: number) => number, hit: Cell, bare = false, natural?: (x: number, y: number, z: number) => boolean): ReturnType<typeof gather> & { smash: Array<[number, number, number]>; blocks: Array<{ at: [number, number, number]; id: number }>; naturalOnly: boolean } {
   const n = bare ? BARE_REACH : COMPILER_REACH
-  const g = gather(read, hit, n)
+  const gathered = gather(read, hit, n)
+  const naturalOnly = !!natural && gathered.arrangement !== null && gathered.cells.every(([x, y, z]) => natural(x, y, z))
+  const g = naturalOnly ? { ...gathered, arrangement: null } : gathered
   const smash = smashCells(read, hit, n, g)
-  return { ...g, smash, blocks: smash.map((at) => ({ at, id: read(at[0], at[1], at[2]) })) }
+  return { ...g, smash, blocks: smash.map((at) => ({ at, id: read(at[0], at[1], at[2]) })), naturalOnly }
 }
 
 /**

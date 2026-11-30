@@ -13,10 +13,13 @@
  * grey dust and one line.
  */
 
+import { useSmashPreview } from './smashPreview'
+import { knownNow } from '../../store/knownBuildsNow'
+import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { useTerrain, terrainSession, cellInReach, compilerInHand, fieldLoaded, OUT_OF_REACH } from '../../store/useTerrain'
 import { useSmashFx } from '../../store/useSmashFx'
-import { useBlueprints } from '../../store/useBlueprints'
+import { setVerifyBusy, useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
 import { useMutes } from '../../store/useMutes'
@@ -44,7 +47,7 @@ export { compilerInHand } from '../../store/useTerrain'
 export function holdSmash(): void {
   const s = terrainSession
   const hit = terrainCursor.hit
-  if (!s || !hit) { useTerrain.getState().say('Aim at a block to smash it.'); return }
+  if (!s || !hit) { useTerrain.getState().say('Aim at a block.'); return }
   if (!cellInReach(s, hit.cell)) { useTerrain.getState().say(OUT_OF_REACH); return }
   if (useSmashHold.getState().since !== null) return
   // A confirm is up: it is answered first.
@@ -63,7 +66,7 @@ export function holdSmash(): void {
       setTimeout(() => { void strike(target, b, { field, me }) }, SWING_MS)
     }
     // A recipe built wrong, or a smash that will not compile and would destroy placed rare materials, asks first (smashConfirm.ts).
-    const ask = terrainSession === field && smashAskingFor(me) ? smashAsk((x, y, z) => field.world.blockCs(x, y, z), target, b, naturalOf(field.world)) : null
+    const ask = terrainSession === field && smashAskingFor(me) ? smashAsk((x, y, z) => field.world.blockCs(x, y, z), target, b, naturalOf(field.world), knownNow()) : null
     if (!ask) { go(); return true }
     askBeforeSmash(ask, () => { startSwing(); go() })
     return false
@@ -121,16 +124,18 @@ export async function strike(target: readonly [number, number, number], bare: bo
   const s = terrainSession
   if (!s) return
   // Started in another field or as another identity: nothing is spent.
-  if (from && (from.field !== s || from.me !== useCyberspace.getState().identity.pubkey)) { useTerrain.getState().say('The smash stopped: you changed identity or place.'); return }
+  if (from && (from.field !== s || from.me !== useCyberspace.getState().identity.pubkey)) { useTerrain.getState().say('Smash stopped: identity or place changed.'); return }
   const read = (x: number, y: number, z: number): number => s.world.blockCs(x, y, z)
   // Who struck, as the impact lands.
   const owner0 = useCyberspace.getState().identity.pubkey
-  const g = smashGroup(read, target, bare)
-  if (!g.smash.length) { useTerrain.getState().say('Nothing there to smash.'); return }
+  const natural = naturalOf(s.world)
+  const g = smashGroup(read, target, bare, natural)
+  if (!g.smash.length) { useTerrain.getState().say('Nothing to smash.'); return }
   // A game recipe built wrong, read before its blocks go, so the line after says why when nothing came of it (nearMiss.ts).
-  const miss = nearMiss(read, target, naturalOf(s.world))
+  // A known build is never also a game recipe built wrong (smashPreview.ts).
+  const miss = knownName(g.arrangement, knownNow()) ? null : nearMiss(read, target, natural)
   // Bare-handed, an isolated build too long for the bare reach: said after (nearMiss.ts tooBigBare).
-  const tooBig = !miss && !compiles(g.arrangement) && tooBigBare(read, target, bare, g)
+  const tooBig = !miss && !compiles(g.arrangement) && !g.naturalOnly && tooBigBare(read, target, bare, g)
   // What goes is the smash set (a construction whole, else the reach's box round the hit), spent whether or not it
   // compiles (DECK-0010 §4.3); what compiles is the gather's arrangement.
   const refused = useTerrain.getState().clear(g.smash)
@@ -190,17 +195,17 @@ export async function strike(target: readonly [number, number, number], bare: bo
 // The lines a smash with no prize leaves live with the rules (smash.ts missLine).
 export { OFFLINE_LINE, UNKNOWN_LINE } from './smash'
 /** When the identity changed while a smash compiled: its prizes are not given to another (a change of place alone keeps them). */
-export const SWITCHED_LINE = 'The smash stopped: you changed identity.'
+export const SWITCHED_LINE = 'Smash stopped: identity changed.'
 /** When a waiting prize is not the identity's on screen, or its blocks have not loaded yet. */
-export const NOT_YOURS_LINE = 'This prize was found by another of your identities. Switch back to take it.'
+export const NOT_YOURS_LINE = 'Found by another of your identities. Switch back to take it.'
 /** When a waiting prize is the identity's on screen but TERRAIN still holds another's blocks. */
-export const NOT_LOADED_LINE = 'Your blocks are still loading. Try again in a moment.'
+export const NOT_LOADED_LINE = 'Your blocks are still loading.'
 
 /** When a tool was taken with no storage on this device: it lasts this visit only. */
-export const MEMORY_ONLY_LINE = 'Taken. This browser keeps no storage for TERRAIN, so it lasts until you close the page.'
+export const MEMORY_ONLY_LINE = 'Taken. No storage in this browser: gone when you close the page.'
 
 /** When more matched than one smash opens. */
-export const MORE_LINE = 'More may be waiting: this smash opened the first ones it found.'
+export const MORE_LINE = 'More may be waiting than one smash opens.'
 
 /** The ITEMS row of a SNO prize: the shard as its creator made it, from this blueprint (DECK-0010 §6.3). */
 function prizeEvent(prize: Extract<Prize, { type: 'sno' }>, record: RecordEvent | undefined, maker: string): NostrEvent {
@@ -229,11 +234,11 @@ export function takeToy(rowKey: string): boolean {
     const n = toolCount(toy.prize)
     useTerrain.getState().gainCharges(n)
     const inv = useTerrain.getState().inventory
-    useTerrain.getState().say(`${n} Quarry Charges: slot ${inv.hotbar.findIndex(isQuarry) + 1}. You have ${inv.charges ?? n}.`)
+    useTerrain.getState().say(`+${n} Quarry Charges: slot ${inv.hotbar.findIndex(isQuarry) + 1}.`)
   } else if (toy.prize.type === 'tool') {
     const had = useTerrain.getState().inventory.compiler === 'made'
     useTerrain.getState().gainCompiler()
-    useTerrain.getState().say(had ? 'You already have the Compiler.' : 'The Compiler is yours: slot 1.')
+    useTerrain.getState().say(had ? 'You already have the Compiler.' : 'The Compiler: slot 1.')
     if (!had) noteMining({ type: 'compiler' })
   } else {
     const event = prizeEvent(toy.prize, toy.record, toy.maker)
@@ -250,6 +255,12 @@ export function takeToy(rowKey: string): boolean {
   return true
 }
 
+// Background checks of held cards (store/useBlueprints.ts scheduleVerify) wait while a smash is aimed, held or swung, so
+// a smash's own key never waits behind one in the worker (review of #984).
+setVerifyBusy(() => {
+  const h = useSmashHold.getState()
+  return h.since !== null || (h.swingAt !== null && performance.now() - h.swingAt < SWING_MS + RESOLVE_AFTER_MS + 2000) || useSmashPreview.getState().state !== null
+})
 // A hold is for the hand it started with: choosing another slot lets go (a Compiler hold never finishes bare, or the other way round).
 // A confirm waiting for its answer goes the same way, with nothing spent.
 useTerrain.subscribe((t, prev) => { if (t.inventory.slot !== prev.inventory.slot || t.active !== prev.active) { cancelSmashHold(); dropSmashAsk() } })

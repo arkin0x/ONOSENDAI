@@ -18,6 +18,10 @@
  * is made. Depth tested, so the blocks in front hide it; it never blooms.
  * Hidden on release; held to the end, it flashes once and fades
  * (not with reduced motion, where it stays steady and never breathes).
+ * While DEVELOP is held (terrain/surveyHold.ts mode) it glows in a plot's
+ * blue, and a develop's flash is the bright one (owner, 2026-11-28: "the
+ * chunk flashes bright and now has a blue outline"; PlotOutline.tsx keeps
+ * the outline).
  */
 
 import { useEffect, useMemo, useRef } from 'react'
@@ -25,8 +29,8 @@ import { useFrame } from '@react-three/fiber'
 import { BoxGeometry, DoubleSide, MeshBasicMaterial, type Group } from 'three'
 import { terrainSession, type TerrainSession } from '../store/useTerrain'
 import { useReducedMotion } from '../hooks/useReducedMotion'
-import { SURVEY_HOLD_MS, useSurveyHold } from '../terrain/surveyHold'
-import { GLOW_COLOUR, advanceGlow, glowFraction, glowLook, type GlowLook } from '../terrain/surveyGlow'
+import { useSurveyHold } from '../terrain/surveyHold'
+import { GLOW_COLOUR, advanceGlow, glowColour, glowFraction, glowLook, type GlowLook } from '../terrain/surveyGlow'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { edgeSegments, outlineLines, outlineMaterial, sizeOutline } from './hiddenParts'
 import type { ChunkSlot } from '../lib/terrain/world'
@@ -43,7 +47,8 @@ const HALO_PX = 9
 
 /** The chunk's box, made once for every glow. */
 const GLOW_BOX = new BoxGeometry(CHUNK_SIDE + GLOW_PAD, CHUNK_SIDE + GLOW_PAD, CHUNK_SIDE + GLOW_PAD)
-const GLOW_EDGES = edgeSegments(GLOW_BOX)
+/** Its twelve edges, shared with a plot's outline (PlotOutline.tsx). */
+export const GLOW_EDGES = edgeSegments(GLOW_BOX)
 
 /** The glow's parts and materials, made once for a glow, moved and faded every frame. */
 export function makeSurveyGlow(): { faces: MeshBasicMaterial; edges: LineMaterial; halo: LineMaterial; edgeLines: LineSegments2; haloLines: LineSegments2 } {
@@ -83,6 +88,7 @@ export function SurveyGlow({ session = () => terrainSession }: SurveyGlowProps):
     parts.edgeLines.geometry.dispose(); parts.haloLines.geometry.dispose()
   }, [parts])
   const phase = useRef(0)
+  const tint = useRef(GLOW_COLOUR)
   const look = useRef<GlowLook>({ key: null, edge: 0, face: 0, halo: 0 })
   useFrame((state, delta) => {
     const g = group.current
@@ -90,12 +96,15 @@ export function SurveyGlow({ session = () => terrainSession }: SurveyGlowProps):
     const now = performance.now()
     const hold = useSurveyHold.getState()
     if (hold.since === null) phase.current = 0
-    else phase.current = advanceGlow(phase.current, Math.min(delta, 0.1) * 1000, glowFraction(hold, now, SURVEY_HOLD_MS))
+    else phase.current = advanceGlow(phase.current, Math.min(delta, 0.1) * 1000, glowFraction(hold, now, hold.ms))
     const l = glowLook(look.current, hold, now, phase.current, calm.current)
     const s = session()
     const slot = l.key && s ? slotOf(s, l.key) : null
     if (!slot) { g.visible = false; return }
     g.position.set(CHUNK_SIDE * slot.off[0] + CHUNK_SIDE / 2, CHUNK_SIDE * slot.off[1] + CHUNK_SIDE / 2, CHUNK_SIDE * slot.off[2] + CHUNK_SIDE / 2)
+    // DEVELOP's blue while it is held, a develop's bright flash, else mint: set only when it changes.
+    const colour = glowColour(hold)
+    if (tint.current !== colour) { tint.current = colour; parts.faces.color.set(colour); parts.edges.color.set(colour); parts.halo.color.set(colour) }
     parts.faces.opacity = l.face
     parts.edges.opacity = l.edge
     parts.halo.opacity = l.halo

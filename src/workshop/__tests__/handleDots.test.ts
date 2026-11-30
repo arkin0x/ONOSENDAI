@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Color, Group, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, Raycaster, Scene, SphereGeometry, Vector2, Vector3, type Intersection } from 'three'
-import { HandleDots, HandleHalos, HandleHits, PressMemory, dotCapacity, perPixelAt1, type Dot } from '../handleDots'
+import { DOT_MIN_PX, HandleDots, HandleHalos, HandleHits, PressMemory, dotCapacity, dotRadiusPx, perPixelAt1, type Dot } from '../handleDots'
 
 const NAVE_POINTS = 1731
 
@@ -89,6 +89,47 @@ describe('HandleDots', () => {
     const c = new Color()
     d.mesh.getColorAt(1, c)
     expect(c.equals(new Color('#00ff00'))).toBe(true)
+    d.dispose()
+  })
+
+  it('fits a dot inside its division cell on screen, clamped (arkinox, 2026-11-29)', () => {
+    // A quarter of the cell, never over its full size, never under DOT_MIN_PX.
+    expect(DOT_MIN_PX).toBe(3)
+    expect(dotRadiusPx(40, 8)).toBe(8)
+    expect(dotRadiusPx(24, 8)).toBe(6)
+    expect(dotRadiusPx(16, 8)).toBe(4)
+    expect(dotRadiusPx(2, 8)).toBe(DOT_MIN_PX)
+    expect(dotRadiusPx(0, 4.25)).toBe(DOT_MIN_PX)
+    expect(dotRadiusPx(Infinity, 4.25)).toBe(4.25)
+    // Wherever it is not at the floor, a dot sits inside its cell with room round it.
+    for (let cell = 12; cell < 200; cell += 1) expect(dotRadiusPx(cell, 8) * 2).toBeLessThan(cell)
+  })
+
+  it('shrinks the dots where a fine division is small on screen, and keeps their size at a whole unit', () => {
+    const d = new HandleDots(64)
+    d.set([{ at: [0, 0, 0], radiusPx: 4.25, color: '#00ff00' }])
+    const cam = camera()
+    const h = 1000
+    const radius = (): number => { const m = new Matrix4(); d.mesh.getMatrixAt(0, m); return new Vector3().setFromMatrixScale(m).x }
+    const perPx = cam.position.distanceTo(new Vector3()) * perPixelAt1(50, h)
+    d.update(cam, h)
+    const full = radius()
+    expect(full).toBeCloseTo(perPx * 4.25)
+    // A whole unit from the opening view: a cell is ~50px, the dot its full 4.25.
+    d.setCell(1)
+    expect(d.update(cam, h)).toBe(true)
+    expect(radius()).toBeCloseTo(full)
+    // 1/120 from the same place: a cell under a pixel, the dot at the floor.
+    d.setCell(1 / 120)
+    expect(d.update(cam, h)).toBe(true)
+    expect(radius()).toBeCloseTo(perPx * DOT_MIN_PX)
+    expect(d.update(cam, h)).toBe(false)
+    // In close at 1/120 the cell is large again and so is the dot, never past its full size.
+    cam.position.set(0.1, 0.1, 0.12)
+    d.update(cam, h)
+    const near = cam.position.length() * perPixelAt1(50, h)
+    expect(radius()).toBeCloseTo(near * dotRadiusPx(1 / 120 / near, 4.25))
+    expect(radius() / near).toBeLessThanOrEqual(4.25 + 1e-5)
     d.dispose()
   })
 

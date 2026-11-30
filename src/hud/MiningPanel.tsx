@@ -207,7 +207,7 @@ export function MiningPanel(): JSX.Element {
         {line.when && <span className="mining__sync-when">{line.when}</span>}
       </footer>
       {enabled && live && (status === 'error' || status === 'unsupported') && note && <p className="notice" role="status">{note}</p>}
-      <Explanation>Everything you do in TERRAIN, added up across your devices. Saved encrypted to you, so only you can read it. Counts and dates only, never where you were. SAVED CHUNKS are the chunks you starred on a survey card, with their cards, saved encrypted to you the same way.</Explanation>
+      <Explanation>Encrypted to you. Counts and dates only, never where you were. SAVED CHUNKS keep the chunks you starred, encrypted to you the same way.</Explanation>
     </section>
   )
 }

@@ -210,7 +210,7 @@ export function nearestPortToView(index: StopIndex, view: { x: bigint; y: bigint
   for (const run of neighborhood(index, viewCoord >> 1n, v, level)) {
     const base = v.map((c, a) => ((c >> BigInt(level)) << BigInt(level)) + BigInt(run.off[a]) * (1n << BigInt(level)))
     const min = cellMin2(v, base, level)
-    if (min <= bestD2) queue.push({ key: run.key, level, base, start: run.start, end: run.end, min })
+    if (min <= bestD2 && holdsPort(index, run.start, run.end)) queue.push({ key: run.key, level, base, start: run.start, end: run.end, min })
   }
   while (queue.length > 0) {
     // Nearest first; a few dozen cells at most, so a scan for the least is enough.
@@ -251,7 +251,7 @@ export function nearestPortToView(index: StopIndex, view: { x: bigint; y: bigint
       const min = cellMin2(v, base, bit)
       if (min > bestD2) continue
       const [start, end] = prefixRange(index, child, bit)
-      if (end > start) queue.push({ key: child, level: bit, base, start, end, min })
+      if (end > start && holdsPort(index, start, end)) queue.push({ key: child, level: bit, base, start, end, min })
     }
   }
   return { stop: stopAt(index, bestRow), at: bestAt, distance: isqrt(bestD2) }
@@ -265,6 +265,21 @@ interface SearchCell {
   start: number
   end: number
   min: bigint
+}
+
+/**
+ * Whether the sorted run [start, end) holds a port. The index files every
+ * landfall too (its key carries no plane), and they crowd the planet: a cell
+ * of landfalls alone is never worth splitting. Without this check a view at
+ * Earth's centre in ideaspace (EARTH, then I-SPACE) split its way down to
+ * every landfall on the planet, a frontier all at the same distance, and
+ * froze the page (arkinox, 2026-11-29). One byte per row, read until the
+ * first port, so a cell of ports answers at its first row.
+ */
+function holdsPort(index: StopIndex, start: number, end: number): boolean {
+  const perm = index.perm
+  for (let i = start; i < end; i++) if (kindIsPort(index, perm[i])) return true
+  return false
 }
 
 /** At or below this many rows a cell is read rather than split. */

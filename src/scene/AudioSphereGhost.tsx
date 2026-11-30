@@ -1,20 +1,21 @@
 /**
- * AudioSphereGhost.tsx: hidden audio's sphere on the placement ghost
- * (arkinox, 2026-10-23, step 3). Full volume inside it, fading to silence at
- * the walls of the region the deploy bar's green box shows; for a one-shot
- * it is the trigger zone. Three rings on the axes and one facing the camera,
- * the note's blue, following the ghost and resized every frame from the
- * stores: the FADE stepper, the height and the zoom (one scene unit is
- * 2^scaleExp gibsons, so the sphere stays the same size in gibsons). Never
- * past the region's nearest wall from where it lands (lib/audioItem
- * fadeRadius), which is where the deploy clamps it too. Explained in the
- * legend.
+ * AudioSphereGhost.tsx: hidden audio's two spheres on the placement ghost
+ * (arkinox, 2026-10-23, step 3; owner, 2026-11-29: two spheres). Full volume
+ * inside the inner one, which for a one-shot is the trigger zone, fading to
+ * silence at the outer one, drawn fainter. Three rings on the axes and one
+ * facing the camera, the note's blue, following the ghost and resized every
+ * frame from the stores: the FADE START and FADE END steppers, the height and
+ * the zoom (one scene unit is 2^scaleExp gibsons, so the spheres stay the
+ * same size in gibsons). The inner one never reaches past the region's
+ * nearest wall from where it lands (lib/audioItem fadeRadius), which is where
+ * the deploy clamps it too; the outer one may (fadeEndRadius). Explained in
+ * the legend.
  */
 
 import { useEffect, useMemo, useRef, type Ref } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BufferGeometry, Float32BufferAttribute, type Group } from 'three'
-import { fadeAt, fadeRadius, sourceLocal } from '../lib/audioItem'
+import { placingSpheres } from '../lib/audioItem'
 import { deployPoint } from '../lib/space'
 import { buildStepOf } from '../lib/buildCursor'
 import { useCyberspace } from '../store/useCyberspace'
@@ -39,16 +40,41 @@ function ring(a: 0 | 1 | 2, b: 0 | 1 | 2): BufferGeometry {
   return g
 }
 
-/** The sphere's radius in gibsons where the pending audio would land, or 0 when nothing is placed or there is no room. */
-export function pendingSphereRadius(): number {
-  const p = useShards.getState().pending
-  if (p?.type !== 'audio') return 0
-  const height = useShards.getState().deployHeight
-  const at = deployPoint(useCyberspace.getState().cursor, buildStepOf(useCyberspace.getState()), height)
-  // An explicit sphere as the deploy will write it (whole gibsons, clamped
-  // to the room: fadeAt); AUTO as every reader reads an item without one.
-  return p.audio.fade === undefined ? fadeRadius(undefined, sourceLocal(at, height), height) : fadeAt(p.audio.fade, at, height) ?? 0
+/** Both spheres where the pending audio would land, kept while what they are read from stays the same object, so a frame costs nothing. */
+let placing: { pending: unknown; cursor: unknown; step: number; height: number; radii: { inner: number; outer: number } } | null = null
+const NONE = { inner: 0, outer: 0 }
+
+/**
+ * Both spheres' radii in gibsons where the pending audio would land (0 when
+ * nothing is placed), as the deploy will write them and a reader will read
+ * them (lib/audioItem placingSpheres): an explicit FADE START whole and
+ * clamped to the room, AUTO as every reader reads an item without one; FADE
+ * END at the STEP placed at, so at 2^0 it does not jump as the cursor moves.
+ */
+export function pendingRadii(): { inner: number; outer: number } {
+  const { pending, deployHeight: height } = useShards.getState()
+  if (pending?.type !== 'audio') return NONE
+  const cs = useCyberspace.getState()
+  const step = buildStepOf(cs)
+  const c = placing
+  if (c && c.pending === pending && c.cursor === cs.cursor && c.step === step && c.height === height) return c.radii
+  const radii = placingSpheres(pending.audio, deployPoint(cs.cursor, step, height), height, step)
+  placing = { pending, cursor: cs.cursor, step, height, radii }
+  return radii
 }
+
+/** The full-volume sphere's radius in gibsons where the pending audio would land, or 0 when nothing is placed or there is no room. */
+export function pendingSphereRadius(): number {
+  return pendingRadii().inner
+}
+
+/** The silent sphere's radius in gibsons where the pending audio would land; 0 when nothing is placed. */
+export function pendingFadeEndRadius(): number {
+  return pendingRadii().outer
+}
+
+/** How much fainter the outer, silent sphere is drawn than the inner one. */
+export const OUTER_OPACITY = 0.4
 
 /**
  * A unit sphere drawn as rings, the note's blue: three on the axes and one
@@ -78,16 +104,28 @@ export function FadeRings({ group, opacity = 1 }: { group?: Ref<Group>; opacity?
   )
 }
 
+/** Put one sphere's group at the landing point, `radius` scene units across, hidden at 0. */
+function placeSphere(g: Group | null, at: readonly [number, number, number], radius: number): void {
+  if (!g) return
+  g.position.set(at[0], at[1], at[2])
+  g.visible = radius > 0
+  g.scale.setScalar(Math.max(1e-6, radius))
+}
+
 export function AudioSphereGhost({ landingAt }: { landingAt: () => [number, number, number] }): JSX.Element {
-  const group = useRef<Group>(null)
+  const inner = useRef<Group>(null)
+  const outer = useRef<Group>(null)
   useFrame(() => {
-    const g = group.current
-    if (!g) return
     const at = landingAt()
-    g.position.set(at[0], at[1], at[2])
-    const r = pendingSphereRadius() / 2 ** useCyberspace.getState().scaleExp
-    g.visible = r > 0
-    g.scale.setScalar(Math.max(1e-6, r))
+    const unit = 2 ** useCyberspace.getState().scaleExp
+    const radii = pendingRadii()
+    placeSphere(inner.current, at, radii.inner / unit)
+    placeSphere(outer.current, at, radii.outer / unit)
   })
-  return <FadeRings group={group} />
+  return (
+    <>
+      <FadeRings group={inner} />
+      <FadeRings group={outer} opacity={OUTER_OPACITY} />
+    </>
+  )
 }

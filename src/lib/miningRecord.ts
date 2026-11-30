@@ -88,6 +88,8 @@ export const COUNTERS = [
   'charges',
   /** Blocks a Quarry Charge's blast cleared. */
   'quarried',
+  /** Chunks developed (DECK-0009 §3.10a): open plots, never counted as surveys. */
+  'develops',
 ] as const
 export type Counter = (typeof COUNTERS)[number]
 

@@ -72,8 +72,9 @@ import { subdivide, subdivideNotice } from '../lib/subdivide'
 import { withCredit, type Credit } from 'sno-core/feed'
 import { newestFirst } from '../lib/shardFolders'
 import { carryKitMark } from '../lib/blueprint/prizeGuard'
+import { withImportMark, withoutImportMark } from '../lib/importKeep'
 import { attach, initialShards, persist, saveNow as saveStored, workshopReading } from './workshopStorage'
-import { addMembers, allHeld, canAdd, canRemove, cleanName, copyName, freeName, groupsOf, heldBy, heldState, hiddenSets, isEmpty, makeGroup, membersHeld, missing, nextName, remapGroups, removeMembers, withAppendedGroup, withGroups, withoutHidden, type RemapHint, type ShardGroup } from '../lib/shardGroups'
+import { addMembers, allHeld, canAdd, canRemove, carryGroups, cleanName, copyName, freeName, groupsOf, heldBy, heldState, hiddenSets, isEmpty, makeGroup, membersHeld, missing, nextName, remapGroups, removeMembers, withAppendedGroup, withGroups, withoutHidden, type RemapHint, type ShardGroup } from '../lib/shardGroups'
 
 /**
  * OPEN WORKSHOP asked while the library was still reading: opened once it has
@@ -819,7 +820,7 @@ export interface WorkshopState {
    * full: the shard is in the workshop for now, and gone on a reload); null
    * when `id` is taken.
    */
-  addShard: (model: ShardModel, name: string, id?: string) => { id: string; saved: Promise<boolean> } | null
+  addShard: (model: ShardModel, name: string, id?: string, from?: string) => { id: string; saved: Promise<boolean> } | null
   /** Write the shard list to storage again; resolves with whether every shard in it has committed. */
   saveNow: () => Promise<boolean>
   /**
@@ -828,9 +829,16 @@ export interface WorkshopState {
    * version to the same address and every object placing it follows. On the
    * bench, one UNDO brings the old version back. 'missing' when there is no
    * such shard, 'unsaved' when storage refused it. The list changes at once;
-   * the answer comes once the write has committed, or failed.
+   * the answer comes once the write has committed, or failed. The old
+   * shard's groups come along where the new geometry still holds them
+   * (lib/shardGroups.ts carryGroups); `groups` hears how many came and went.
+   * `from` (addShard's too), the import's fingerprint (lib/importKeep.ts
+   * importPrint), marks the shard as just made from it, so a later UPDATE
+   * can tell your edits from the kit's.
    */
-  replaceShard: (id: string, model: ShardModel) => Promise<'saved' | 'unsaved' | 'missing'>
+  replaceShard: (id: string, model: ShardModel, groups?: (n: { kept: number; dropped: number }) => void, from?: string) => Promise<'saved' | 'unsaved' | 'missing'>
+  /** Mark a shard as matching the import printed `from`, changing nothing else (an UPDATE that found it UP TO DATE). */
+  markImported: (id: string, from: string) => Promise<boolean>
   current: () => ShardModel | null
   /**
    * The shards a double-tap went into (enterPart), outermost first: each the
@@ -948,6 +956,46 @@ export function newestId(shards: ShardModel[], used: Readonly<Record<string, num
  */
 function save(shards: ShardModel[]): void {
   persist(kept(shards))
+}
+
+/**
+ * What an import's UPDATE makes of `old` (replaceShard): `old`'s id, name,
+ * credit and groups (as far as the new geometry holds them), everything
+ * drawn from `given`; the WALK word, and bounce with springboard, kept from
+ * `old` when the file says nothing of them. Pure: lib/importKeep.ts asks it
+ * whether an update would change anything.
+ */
+export function updatedShard(old: ShardModel, given: ShardModel): { next: ShardModel; kept: number; dropped: number } {
+  // An import's UPDATE: nobody signed it, so nothing it carries is trusted.
+  const model = noTable(given)
+  const { credit: _drop, ...drawn } = model as ShardModel & { credit?: unknown }
+  const kept = (old as ShardModel & { credit?: unknown }).credit
+  const { lastImport: _mark, ...bare } = drawn as ShardModel & { lastImport?: unknown }
+  void _drop; void _mark
+  const next = {
+    ...bare,
+    id: old.id,
+    name: old.name,
+    vertices: model.vertices.map(cloneVertex),
+    faces: model.faces.map((f) => [...f] as [number, number, number]),
+    updatedAt: Date.now(),
+    ...(kept !== undefined ? { credit: kept } : {}),
+  } as ShardModel
+  // A file that says nothing about WALK (a kit exported again from a 3D
+  // tool) keeps the word the bench's author chose: an OFF or ALL set here
+  // survives the update (DECK-0003 §1.12). A word in the file wins.
+  const chose = chosenConstrainOf(old)
+  const walled = chose && !chosenConstrainOf(next) ? withConstrain(next, chose) : next
+  // BOUNCE likewise (decided 2026-11-10 to match CONSTRAIN, review of #653; not an owner ruling): a file that
+  // reads as no bounce (absent or malformed) keeps the bench's, bounce
+  // and springboard as a pair. A valid bounce in the file wins, with the
+  // file's own springboard: never the file's bounce with the bench's
+  // springboard.
+  const benchBounce = bounceOf(old)
+  const walk = benchBounce !== 0 && bounceOf(walled) === 0 ? withBounce(walled, benchBounce, springboardOf(old)) : walled
+  // The groups the new geometry still holds come along; one it cannot find all of goes (lib/shardGroups.ts carryGroups).
+  const carried = carryGroups(old, walk)
+  return { next: withGroups(walk, carried.groups), kept: carried.groups.length, dropped: carried.dropped }
 }
 
 /** A copy's fingerprint: its whole payload, name included, so any change to it shows. */
@@ -1520,7 +1568,7 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
       const src = get().shards.find((s) => s.id === id)
       if (!src) return id
       // A duplicate is a shard of its own, stored: never a look copy (untouchedLookCopy).
-      const copy: ShardModel = { ...unmarked(src), id: uuid(), name: `${src.name} copy`, vertices: src.vertices.map(cloneVertex), faces: src.faces.map((f) => [...f] as [number, number, number]), updatedAt: Date.now() }
+      const copy: ShardModel = { ...withoutImportMark(unmarked(src)), id: uuid(), name: `${src.name} copy`, vertices: src.vertices.map(cloneVertex), faces: src.faces.map((f) => [...f] as [number, number, number]), updatedAt: Date.now() }
       // Beside its source, in the same folder; a source at the top keeps the copy there.
       // Filing is a nicety: a fault in it never costs the copy itself.
       try { fileCopy(copy.id, src.id) } catch (err) { console.warn('[workshop] could not file the copy in its folder', err) }
@@ -2552,11 +2600,12 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
       return copy.id
     },
 
-    addShard: (given, name, id) => {
+    addShard: (given, name, id, from) => {
       if (id !== undefined && get().shards.some((s) => s.id === id)) return null
       // An import (a file, a zip): nobody signed it, so nothing it carries is trusted.
-      const model = noTable(given)
-      const copy: ShardModel = { ...model, id: id ?? uuid(), name: name.slice(0, 64), vertices: model.vertices.map(cloneVertex), faces: model.faces.map((f) => [...f] as [number, number, number]), updatedAt: Date.now() }
+      const model = withoutImportMark(noTable(given))
+      const made: ShardModel = { ...model, id: id ?? uuid(), name: name.slice(0, 64), vertices: model.vertices.map(cloneVertex), faces: model.faces.map((f) => [...f] as [number, number, number]), updatedAt: Date.now() }
+      const copy = from === undefined ? made : withImportMark(made, from)
       const list = [...get().shards, copy]
       set({ shards: list })
       save(list)
@@ -2565,44 +2614,32 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
 
     saveNow: () => saveStored(),
 
-    replaceShard: (id, given) => {
-      // An import's UPDATE: nobody signed it, so nothing it carries is trusted.
-      const model = noTable(given)
+    replaceShard: (id, given, groups, from) => {
       const { shards, currentId, past } = get()
       const i = shards.findIndex((s) => s.id === id)
       if (i < 0) return Promise.resolve('missing')
       const old = shards[i]
-      const { credit: _drop, ...drawn } = model as ShardModel & { credit?: unknown }
-      const kept = (old as ShardModel & { credit?: unknown }).credit
-      const next = {
-        ...drawn,
-        id: old.id,
-        name: old.name,
-        vertices: model.vertices.map(cloneVertex),
-        faces: model.faces.map((f) => [...f] as [number, number, number]),
-        updatedAt: Date.now(),
-        ...(kept !== undefined ? { credit: kept } : {}),
-      } as ShardModel
-      // A file that says nothing about WALK (a kit exported again from a 3D
-      // tool) keeps the word the bench's author chose: an OFF or ALL set here
-      // survives the update (DECK-0003 §1.12). A word in the file wins.
-      const chose = chosenConstrainOf(old)
-      const walled = chose && !chosenConstrainOf(next) ? withConstrain(next, chose) : next
-      // BOUNCE likewise (decided 2026-11-10 to match CONSTRAIN, review of #653; not an owner ruling): a file that
-      // reads as no bounce (absent or malformed) keeps the bench's, bounce
-      // and springboard as a pair. A valid bounce in the file wins, with the
-      // file's own springboard: never the file's bounce with the bench's
-      // springboard.
-      const benchBounce = bounceOf(old)
-      const walk = benchBounce !== 0 && bounceOf(walled) === 0 ? withBounce(walled, benchBounce, springboardOf(old)) : walled
+      const made = updatedShard(old, given)
       const list = shards.slice()
-      // The groups were the old geometry's: the new one starts without (lib/shardGroups.ts).
-      list[i] = withGroups(walk, [])
+      list[i] = from === undefined ? made.next : withImportMark(made.next, from)
+      groups?.({ kept: made.kept, dropped: made.dropped })
       // On the bench it is an edit like any other: UNDO brings the old one back.
       if (id === currentId) set({ shards: list, past: [...past.slice(-(HISTORY - 1)), old], future: [], selection: [], partSel: [], selectedFaces: [], facePick: [] })
       else set({ shards: list })
       save(list)
       return saveStored().then((ok) => (ok ? 'saved' : 'unsaved'))
+    },
+
+    markImported: (id, from) => {
+      const { shards } = get()
+      const i = shards.findIndex((s) => s.id === id)
+      if (i < 0) return Promise.resolve(false)
+      // Bookkeeping, not an edit: updatedAt and UNDO are left as they are.
+      const list = shards.slice()
+      list[i] = withImportMark(shards[i], from)
+      set({ shards: list })
+      save(list)
+      return saveStored()
     },
 
     current: () => get().shards.find((s) => s.id === get().currentId) ?? null,
@@ -2771,6 +2808,12 @@ attach({
   report: (message) => { if (useWorkshop.getState().storageError !== message) useWorkshop.setState({ storageError: message }) },
   protect: () => (useWorkshop.getState().open ? useWorkshop.getState().currentId : null),
   notice: (message) => useWorkshop.setState({ notice: message }),
+  // Every level of the way in too: BACK restores a level's own UNDO, which may hold the old copy.
+  forget: (ids) => useWorkshop.setState((s) => ({
+    ...(s.currentId !== null && ids.has(s.currentId) ? { past: [], future: [], selection: [], facePick: [], selectedFaces: [], partSel: [] } : {}),
+    ...(s.backStack.some((f) => ids.has(f.id)) ? { backStack: s.backStack.map((f) => (ids.has(f.id) ? { ...f, past: [], future: [] } : f)) } : {}),
+  })),
+  fileCopy: (copy, source) => fileCopy(copy, source),
 })
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {

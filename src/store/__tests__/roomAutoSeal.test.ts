@@ -229,6 +229,26 @@ describe('the X, and leaving the room', () => {
     expect(row.lookupId).not.toBe(door.lookupId)
   })
 
+  it('changing hidden audio\u2019s FADE inside a room keeps the X, the height chosen and the bag settings (owner, 2026-11-29)', async () => {
+    const door = await sealDoor('Room', ROOM)
+    S().startDeployAudio(audio)
+    S().setDeployHeight(2)
+    S().setDeployLeaveOut(roomOf(positionOf(door), door.plane, ROOM))
+    S().setDeployBag({ riddle: 'kept riddle' })
+    expect(S().deployHeight).toBe(2)
+    expect(S().deployRoomSnap).toBeNull()
+    const before = { leaveOut: S().deployLeaveOut, bag: S().deployBag, up: S().deployUp, follow: S().deployFollow }
+    S().setDeployFade(1)
+    S().setDeployFade(undefined)
+    expect(S().deployLeaveOut).toEqual(before.leaveOut)
+    expect(S().deployRoomSnap).toBeNull()
+    expect(S().deployHeight).toBe(2)
+    expect(S().deployBag).toEqual(before.bag)
+    expect(S().deployUp).toBe(before.up)
+    expect(S().deployFollow).toBe(before.follow)
+    S().cancelDeploy()
+  })
+
   it('out of the room the chosen height comes back; in again, the room’s; the + and - set the chosen one meanwhile', async () => {
     await sealDoor('Room', ROOM)
     goTo(AWAY)

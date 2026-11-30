@@ -1,0 +1,148 @@
+/**
+ * ResourcesSection.tsx: RESOURCES in ITEMS, what you carry in TERRAIN (owner,
+ * 2026-11-30: "Can we add a resources section to the items panel in the menu
+ * that shows the blocks that you've mined in terrain mode? People are
+ * confused that there's two different inventories, and I think they're
+ * right").
+ *
+ * The same inventory TERRAIN's bag and hotbar draw (store/useTerrain.ts
+ * `inventory`), read here and never changed: the Compiler, the Quarry
+ * Charges, then every block kind you hold with its count, in the bag's order
+ * (by DECK id) and with the bag's swatches (terrain/Swatch.tsx). Placing stays
+ * in TERRAIN. A tap on a tile says what it is and where it is used, on one
+ * line kept under the well, so nothing moves.
+ *
+ * It follows the store, so a mine, a place, a compile or a synced record
+ * (store/inventorySync.ts, once it lands: it writes the same `inventory`)
+ * shows at once. It shows an identity's own inventory only: while the field
+ * on screen is another identity's, or this one's is still being read from the
+ * device (data per npub), the well holds blank slots and no counts. It reads
+ * this device's store and publishes nothing, so LOCAL is LOCAL.
+ *
+ * The look is the ITEMS grids' (ItemsGrid.tsx): a well with the house cut and
+ * small brackets on its square corners, tiles in the house chamfer
+ * (ui/Chamfer.tsx, which outlines the cut corners too), blank scanlined
+ * slots filling out the last row so the well keeps its shape. Inspiration:
+ * camaquer's Sci-Fi Inventory UI pack (slot grid, count in the slot's
+ * corner, scanlined empty slots), augmented-ui's clip-path borders (by hand,
+ * no dependency) and the stack count in a survival game's hotbar slot.
+ */
+
+import { useEffect, useMemo, useState } from 'react'
+import { Hammer, Pickaxe } from 'lucide-react'
+import quarryIcon from '../assets/quarry-charge.png'
+import { blockName } from '../lib/terrain/blocks'
+import type { Inventory } from '../lib/terrain/terrainDb'
+import { Swatch } from '../terrain/Swatch'
+import { useCyberspace } from '../store/useCyberspace'
+import { NO_CHARGES, fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
+import { Chamfer } from './ui/Chamfer'
+
+/** The section's title. */
+export const RESOURCES_LABEL = 'RESOURCES'
+/** Nothing carried yet. */
+export const NO_RESOURCES = 'No blocks yet. Mine in TERRAIN.'
+/** Tiles across the well; blank slots fill out the last row. */
+export const RESOURCE_COLUMNS = 8
+/** How often to look again while the field on screen is not yet this identity's own (it says nothing when it becomes so). */
+const OWN_POLL_MS = 300
+
+/** One tile: a block kind, the Compiler or the Quarry Charges. */
+export interface Resource {
+  key: string
+  /** The block's DECK id, or null for a tool. */
+  id: number | null
+  name: string
+  /** How many; null for the Compiler (one, kept for good). */
+  count: number | null
+  /** The line a tap shows. */
+  note: string
+  /** None left (the Quarry Charges at 0). */
+  out?: boolean
+}
+
+/** What a tap says of a block: its name, its count and where it is used. */
+export const blockNote = (name: string, n: number): string => `${name}: ${n}. Place in TERRAIN.`
+/** What a tap says of the Compiler. */
+export const COMPILER_NOTE = 'Compiler: hold SMASH in TERRAIN.'
+
+/** The tiles for an inventory, in TERRAIN's order: the Compiler, the Quarry Charges, then the blocks held by DECK id (the bag's). */
+export function resourcesOf(inv: Inventory): Resource[] {
+  const out: Resource[] = []
+  if (inv.compiler) out.push({ key: 'compiler', id: null, name: 'Compiler', count: null, note: COMPILER_NOTE })
+  if (inv.charges !== undefined) {
+    const n = inv.charges
+    out.push({ key: 'quarry', id: null, name: 'Quarry Charges', count: n, note: n > 0 ? `Quarry Charges: ${n}. Place in TERRAIN.` : NO_CHARGES, out: n === 0 })
+  }
+  const kinds = Object.entries(inv.counts).map(([id, n]) => [Number(id), n] as const).filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0])
+  for (const [id, n] of kinds) out.push({ key: `b${id}`, id, name: blockName(id), count: n, note: blockNote(blockName(id), n) })
+  return out
+}
+
+/**
+ * TERRAIN's inventory when it is this identity's own, read from the device;
+ * null while the field on screen is another identity's or still being read.
+ */
+export function useOwnTerrainInventory(): Inventory | null {
+  const inv = useTerrain((s) => s.inventory)
+  const me = useCyberspace((s) => s.identity.pubkey) || 'local'
+  const [, recheck] = useState(0)
+  const s = terrainSession
+  const own = !!s && s.owner === me && fieldLoaded(s)
+  // The field changes hands without a store change of its own (a failed read says nothing): look again until it is ours.
+  useEffect(() => {
+    if (own) return
+    const t = setInterval(() => recheck((n) => n + 1), OWN_POLL_MS)
+    return () => clearInterval(t)
+  }, [own])
+  return own ? inv : null
+}
+
+function ResourceTile({ r, on, onTap }: { r: Resource; on: boolean; onTap: (key: string) => void }): JSX.Element {
+  const label = r.count === null ? r.name : `${r.name}, ${r.count}`
+  return (
+    <button
+      type="button"
+      className={`items-tile items-res__tile${on ? ' is-on' : ''}${r.out ? ' is-out' : ''}`}
+      data-res={r.key}
+      onClick={() => onTap(r.key)}
+      aria-pressed={on}
+      aria-label={label}
+      title={label}
+    >
+      <Chamfer size={40}>
+        {r.id !== null
+          ? <Swatch id={r.id} />
+          : r.key === 'compiler'
+            ? <Hammer className="items-res__tool" size={18} strokeWidth={2} aria-hidden />
+            : <img className="items-res__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />}
+      </Chamfer>
+      {r.count !== null && <span className="items-res__count" aria-hidden="true">{r.count}</span>}
+    </button>
+  )
+}
+
+export function ResourcesSection(): JSX.Element {
+  const inv = useOwnTerrainInventory()
+  const list = useMemo(() => (inv ? resourcesOf(inv) : []), [inv])
+  const [picked, setPicked] = useState<string | null>(null)
+  // The picked tile's line follows its count; it goes when the tile does (all of a block placed).
+  const note = list.find((r) => r.key === picked)?.note ?? ''
+  const blanks = Math.max(RESOURCE_COLUMNS, Math.ceil(list.length / RESOURCE_COLUMNS) * RESOURCE_COLUMNS) - list.length
+  const empty = inv !== null && list.length === 0
+  return (
+    <div className="items-res" data-section="resources">
+      <h3 className="items-res__head"><Pickaxe size={12} strokeWidth={2.5} aria-hidden />{RESOURCES_LABEL}</h3>
+      <div className={`items-grid items-res__grid${empty ? ' is-empty' : ''}`} role="group" aria-label="What you carry in TERRAIN">
+        {list.map((r) => <ResourceTile key={r.key} r={r} on={r.key === picked} onTap={(k) => setPicked((p) => (p === k ? null : k))} />)}
+        {Array.from({ length: blanks }, (_, i) => (
+          <span key={`blank-${i}`} className="items-tile items-tile--blank" aria-hidden="true">
+            <Chamfer size={40}><span className="items-tile__scan" /></Chamfer>
+          </span>
+        ))}
+        {empty && <p className="items-grid__empty">{NO_RESOURCES}</p>}
+      </div>
+      <p className="items-res__note" aria-live="polite">{note}</p>
+    </div>
+  )
+}

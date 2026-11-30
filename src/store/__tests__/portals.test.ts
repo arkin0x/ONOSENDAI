@@ -310,7 +310,7 @@ describe('review of #1013', () => {
     const win = { v: 2, name: 'w', unit: 0, mode: 'solid', vertices: [[-2, 0, -2], [2, 0, -2], [2, 0, 2], [-2, 0, 2]], colors: [1, 1, 1, 1], faces: [[0, 1, 2], [0, 2, 3]], portal: true }
     const frame = { ...fromPayload({ v: 2, name: 'f', unit: 0, mode: 'solid', vertices: [[0, 0, 0]], colors: [1], faces: [], refs: [['a', addr]], parts: [[0, 3000 * 120, 0, 0, 0, 0, 0, 0]], objects: { [addr]: win } }, 'f')!, author: me }
     const far = item({ shard: frame, author: me })
-    // Standing by the window, 3000 from the origin: watched.
+    // By the window, 3000 from the origin: watched.
     expect(await portalsAround([far], { x: 3100n, y: 101n, z: 100n }, 0)).toHaveLength(1)
     // By the origin, 3000 from the window: watched too (within reach of the window).
     expect(await portalsAround([far], { x: 100n, y: 100n, z: 100n }, 0)).toHaveLength(1)

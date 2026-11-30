@@ -6,7 +6,7 @@
  * A layer is published in bursts (on leaving the chunk, after a pause, at so
  * many changes), so the tape knows when a burst went out, not when each
  * block was placed or mined. Until its publish is reached, the cells it
- * places stand in the world as a GHOST: see-through blocks, so a builder at
+ * places show in the world as a GHOST: see-through blocks, so a builder at
  * work is seen building. When tape time reaches it, the BURST plays: the
  * blocks it placed drop into their cells (DROP_MS), and as they land the
  * blocks it took shatter (SHATTER_MS); a mined-out box the size of a Quarry

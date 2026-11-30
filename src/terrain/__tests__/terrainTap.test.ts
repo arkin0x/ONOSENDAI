@@ -5,7 +5,9 @@
  * and unfolds them, as it always has.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { airPlacing, forgetAirSwitch, setAirPlacing } from '../../store/airSwitch'
+import { useAirPlace } from '../../store/useAirPlace'
 import { useTerrain } from '../../store/useTerrain'
 import { tapScene, usePad } from '../../store/usePad'
 import { terrainPointer } from '../TerrainView'
@@ -91,5 +93,42 @@ describe('a tap on a schematic in a menu (owner, 2026-11-28: "a block is missing
       stopB()
       useTerrain.setState({ active: false })
     }
+  })
+})
+
+describe('a wheel click on the scene (air placement)', () => {
+  const click = (on: EventTarget, type: string, button: number, pointerType = 'mouse'): Event => {
+    const e = new Event(type, { bubbles: true, cancelable: true })
+    Object.assign(e, { pointerId: 1, pointerType, button, clientX: 200, clientY: 400, movementX: 0, movementY: 0 })
+    on.dispatchEvent(e)
+    return e
+  }
+  beforeEach(() => { setAirPlacing(true); useAirPlace.setState({ ghost: 'off' }); useTerrain.setState({ sheet: false, message: null } as never) })
+  afterEach(() => { setAirPlacing(true); forgetAirSwitch(); useTerrain.setState({ active: false }) })
+
+  it('in TERRAIN flips air placing, never autoscrolls, and mines nothing', () => {
+    useTerrain.setState({ active: true })
+    const canvas = new FakeCanvas()
+    const stop = terrainPointer(canvas)
+    try {
+      expect(click(canvas, 'mousedown', 1).defaultPrevented).toBe(true)
+      click(canvas, 'pointerdown', 1)
+      expect(airPlacing()).toBe(false)
+      click(canvas, 'pointerdown', 1)
+      expect(airPlacing()).toBe(true)
+      expect(terrainInput.action).toBeNull()
+    } finally { stop() }
+  })
+
+  it('does nothing for touch, the other buttons, or a scroll', () => {
+    useTerrain.setState({ active: true })
+    const canvas = new FakeCanvas()
+    const stop = terrainPointer(canvas)
+    try {
+      click(canvas, 'pointerdown', 1, 'touch')
+      click(canvas, 'pointerdown', 2)
+      canvas.dispatchEvent(new Event('wheel', { bubbles: true, cancelable: true }))
+      expect(airPlacing()).toBe(true)
+    } finally { stop() }
   })
 })

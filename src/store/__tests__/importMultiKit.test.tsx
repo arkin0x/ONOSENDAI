@@ -189,7 +189,7 @@ describe('a zip of several kit folders', () => {
     expect(m.says('KEPT YOUR EDITS')).toBe(true)
     expect(m.says('Kit changed too.')).toBe(true)
     expect(m.says('1 KEPT YOURS')).toBe(true)
-    expect(m.buttons('OVERWRITE')).toHaveLength(1)
+    expect(m.buttons(/^OVERWRITE$/)).toHaveLength(1)
     // The row's COPY, not the COPY that answers a taken name above the list.
     const copy = m.buttons(/^COPY$/).filter((b) => b.props.className === 'workshop__link')
     expect(copy).toHaveLength(1)
@@ -197,10 +197,37 @@ describe('a zip of several kit folders', () => {
     await vi.waitFor(() => expect(imp().rows.find((r) => r.id === 'alpha-kit/room/hall')!.outcome).toBe('copy'))
     await settled()
     expect(m.says('COPIED')).toBe(true)
-    expect(m.buttons('OVERWRITE')).toHaveLength(0)
+    expect(m.buttons(/^OVERWRITE$/)).toHaveLength(0)
     await m.unmount()
     expect(mine().find((s) => s.id === 'alpha-kit/room/hall')!.mode).toBe('points')
     expect(mine().find((s) => s.name === 'hall copy')!.vertices[1].p).toEqual([6, 0, 0])
+  })
+
+  it('OVERWRITE n KEPT asks first, naming the count, and leaves an unticked row kept', async () => {
+    await importZip(zipOf(ALPHA, 'alpha-kit.zip'))
+    imp().close()
+    for (const id of ['alpha-kit/room/hall', 'alpha-kit/room/door']) {
+      useWorkshop.getState().select(id)
+      useWorkshop.getState().setMode('points')
+    }
+    await importZip(zipOf({ ...ALPHA, 'alpha-kit/room/hall.json': sno('hall', 6), 'alpha-kit/room/door.json': sno('door', 7) }, 'alpha-kit.zip'), { mode: 'update' })
+    const m = await mount(<ZipImport />)
+    await m.press('OVERWRITE 2 KEPT')
+    expect(m.says('Replace your edits on 2 pieces with the kit')).toBe(true)
+    await m.press('KEEP')
+    expect(m.says('Replace your edits')).toBe(false)
+    expect(mine().find((s) => s.id === 'alpha-kit/room/hall')!.mode).toBe('points')
+    imp().toggle(imp().rows.find((r) => r.id === 'alpha-kit/room/door')!.key)
+    await settled()
+    await m.press('OVERWRITE 1 KEPT')
+    expect(m.says('Replace your edits on 1 piece with the kit')).toBe(true)
+    await m.press(/^OVERWRITE 1$/)
+    await vi.waitFor(() => expect(imp().rows.find((r) => r.id === 'alpha-kit/room/hall')!.outcome).toBe('update'))
+    await settled()
+    await m.unmount()
+    expect(mine().find((s) => s.id === 'alpha-kit/room/hall')!.mode).toBe('solid')
+    expect(mine().find((s) => s.id === 'alpha-kit/room/door')!.mode).toBe('points')
+    expect(imp().rows.find((r) => r.id === 'alpha-kit/room/door')!.outcome).toBe('kept')
   })
 
   it('publishes each piece to the address its kit alone publishes it to', async () => {

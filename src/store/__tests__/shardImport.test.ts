@@ -59,7 +59,7 @@ import { wallMesh, withConstrain } from '../../lib/walkConstrain'
 import { bounceOf, springboardOf, withBounce } from '../../lib/walkBounce'
 import { toPayload } from 'sno-core/shards'
 import { usePublished } from '../usePublished'
-import { NOT_SNO_OR_GLTF, looseName, routeImport, timing, useShardImport } from '../useShardImport'
+import { NOT_SNO_OR_GLTF, keptPicked, looseName, routeImport, timing, useShardImport } from '../useShardImport'
 import { importPrint, lastImportOf, withoutImportMark } from '../../lib/importKeep'
 import { groupsOf, withGroups } from '../../lib/shardGroups'
 
@@ -837,6 +837,64 @@ describe('UPDATE keeps your edits (arkinox, 2026-11-30: "I tweak things and woul
     await update(sno('changed', 3))
     expect(rowOf('rotunda').outcome).toBe('update')
     expect(rotunda().vertices[1].p).toEqual([3, 0, 0])
+  })
+
+  it('a piece imported before edits were tracked is updated when its time sits in its kit\'s import batch, and kept when an edit stamped it alone', async () => {
+    const batchZip = (x: number): File => new File([zipSync(Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`batch-kit/b${i}.json`, strToU8(sno(`b${i}`, x + (i % 3)))])))], 'batch-kit.zip', { type: 'application/zip' })
+    await imp().openZip(batchZip(1))
+    await imp().start()
+    imp().close()
+    // As every piece imported before this shipped: no mark, times 400 ms apart from one import.
+    // b5 edited two hours later; b6 edited five minutes after the import (inside the window, but alone).
+    const t0 = 1_700_000_000_000
+    useWorkshop.setState({
+      shards: mine().map((s, i) => {
+        const bare = withoutImportMark(s)
+        if (s.id === 'batch-kit/b5') return { ...bare, mode: 'points' as const, updatedAt: t0 + 2 * 3_600_000 }
+        if (s.id === 'batch-kit/b6') return { ...bare, mode: 'points' as const, updatedAt: t0 + 5 * 60_000 }
+        return { ...bare, updatedAt: t0 + i * 400 }
+      }),
+    })
+    await imp().openZip(batchZip(4))
+    imp().setDupMode('update')
+    await imp().start()
+    const outcome = (id: string) => imp().rows.find((r) => r.id === id)!
+    expect(outcome('batch-kit/b5')).toMatchObject({ run: 'done', outcome: 'kept', kept: 'untracked' })
+    expect(outcome('batch-kit/b6')).toMatchObject({ run: 'done', outcome: 'kept', kept: 'untracked' })
+    expect(mine().find((s) => s.id === 'batch-kit/b5')!.mode).toBe('points')
+    const rest = imp().rows.filter((r) => r.id !== 'batch-kit/b5' && r.id !== 'batch-kit/b6')
+    expect(rest).toHaveLength(10)
+    for (const r of rest) {
+      expect(r.outcome).toBe('update')
+      const s = mine().find((x) => x.id === r.id)!
+      expect(s.vertices[1].p[0]).toBeGreaterThanOrEqual(4)
+      // Marked now: the next UPDATE knows it without its time.
+      expect(lastImportOf(s)).not.toBeNull()
+    }
+  })
+
+  it('OVERWRITE n KEPT replaces every kept row still ticked, and an unticked one stays kept', async () => {
+    const zip = (x: number): File => new File([zipSync(Object.fromEntries(['a', 'b', 'c', 'd'].map((n) => [`edit-kit/${n}.json`, strToU8(sno(n, x))])))], 'edit-kit.zip', { type: 'application/zip' })
+    await imp().openZip(zip(1))
+    await imp().start()
+    imp().close()
+    for (const id of ['edit-kit/a', 'edit-kit/b', 'edit-kit/c']) {
+      useWorkshop.getState().select(id)
+      useWorkshop.getState().setMode('points')
+    }
+    await imp().openZip(zip(5))
+    imp().setDupMode('update')
+    await imp().start()
+    const r = (id: string) => imp().rows.find((x) => x.id === id)!
+    expect(['a', 'b', 'c', 'd'].map((n) => r(`edit-kit/${n}`).outcome)).toEqual(['kept', 'kept', 'kept', 'update'])
+    expect(keptPicked(imp().rows)).toHaveLength(3)
+    imp().toggle(r('edit-kit/b').key)
+    expect(keptPicked(imp().rows)).toHaveLength(2)
+    await imp().overwriteKept()
+    expect(['a', 'b', 'c'].map((n) => r(`edit-kit/${n}`).outcome)).toEqual(['update', 'kept', 'update'])
+    const mode = (n: string) => mine().find((s) => s.id === `edit-kit/${n}`)!.mode
+    expect([mode('a'), mode('b'), mode('c')]).toEqual(['solid', 'points', 'solid'])
+    expect(keptPicked(imp().rows)).toHaveLength(0)
   })
 
   it('PUBLISH never sends a kept piece, and the mark never reaches a payload or a relay', async () => {

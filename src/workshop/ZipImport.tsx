@@ -17,7 +17,7 @@ import { Explanation } from '../hud/Explanation'
 import { ShardThumb } from '../hud/ShardThumb'
 import { useEscape } from '../hooks/useEscape'
 import { useCyberspace } from '../store/useCyberspace'
-import { PUBLISH_MAX_RUN, mineIds, plannedBlocks, useShardImport, type ImportRow } from '../store/useShardImport'
+import { PUBLISH_MAX_RUN, keptPicked, mineIds, plannedBlocks, useShardImport, type ImportRow } from '../store/useShardImport'
 import { dupAction, type Dup, type DupMode } from '../lib/shardZip'
 import { ModalClose } from '../hud/ui/ModalClose'
 
@@ -68,7 +68,7 @@ const Row = memo(function Row({ r, dup, mode, needs, noun, running, toggle, take
   const folder = r.folder.join('/')
   return (
     <li className={`zipimport__row ${r.picked ? '' : 'is-off'}`}>
-      <Checkbox aria-label={`Import ${r.path}`} checked={r.picked} disabled={running || r.read === 'error' || r.run === 'done'} onCheckedChange={() => toggle(r.key)} />
+      <Checkbox aria-label={`Import ${r.path}`} checked={r.picked} disabled={running || r.read === 'error' || (r.run === 'done' && r.outcome !== 'kept')} onCheckedChange={() => toggle(r.key)} />
       <span className="zipimport__thumb">{r.picture ? <ShardThumb shard={r.picture} size={40} /> : null}</span>
       <span className="zipimport__text">
         <span className="zipimport__name">{r.name}</span>
@@ -94,6 +94,8 @@ export function ZipImport(): JSX.Element | null {
   const s = useShardImport()
   const me = useCyberspace((c) => c.identity.pubkey)
   const [showSkipped, setShowSkipped] = useState(false)
+  /** OVERWRITE n KEPT pressed once: the second press, after the count and what it costs, does it. */
+  const [confirmKept, setConfirmKept] = useState(false)
   const running = s.phase === 'running'
   // Like the backdrop: a list that holds a run's results closes only by its button.
   useEscape('modal', s.open, () => { if (!running && !s.ran) s.close() })
@@ -107,6 +109,9 @@ export function ZipImport(): JSX.Element | null {
   const errors = s.rows.filter((r) => r.read === 'error').length
   const done = s.rows.filter((r) => r.run === 'done').length
   const keptRows = s.rows.filter((r) => r.run === 'done' && r.outcome === 'kept').length
+  // Kept rows still ticked: an unticked one stays kept.
+  const keptTicked = s.phase === 'done' ? keptPicked(s.rows).length : 0
+  const pieces = (n: number): string => `${n} piece${n === 1 ? '' : 's'}`
   const failed = s.rows.filter((r) => r.run === 'failed').length
   const reading = s.rows.filter((r) => r.read === 'waiting' || r.read === 'reading').length
   const allPicked = ready.length > 0 && ready.every((r) => r.picked || r.run === 'done')
@@ -164,6 +169,19 @@ export function ZipImport(): JSX.Element | null {
         <ul className="zipimport__list">
           {s.rows.map((r) => <Row key={r.key} r={r} dup={s.dups[r.key] ?? null} mode={s.dupMode} needs={blocked.get(r.key)} noun={s.noun} running={running} toggle={s.toggle} take={s.take} />)}
         </ul>
+        {keptTicked > 0 && (
+          <div className="zipimport__bulk">
+            {confirmKept ? (
+              <>
+                <span>Replace your edits on {pieces(keptTicked)} with the kit&apos;s?</span>
+                <button className="workshop__link" onClick={() => setConfirmKept(false)}>KEEP</button>
+                <button className="workshop__link zipimport__danger" onClick={() => { setConfirmKept(false); void s.overwriteKept() }}>OVERWRITE {keptTicked}</button>
+              </>
+            ) : (
+              <button className="workshop__link" title="Untick a row to keep it" onClick={() => setConfirmKept(true)}>OVERWRITE {keptTicked} KEPT</button>
+            )}
+          </div>
+        )}
         {s.skipped.length > 0 && (
           <div className="zipimport__skipped">
             <button className="workshop__link" aria-expanded={showSkipped} onClick={() => setShowSkipped((o) => !o)}>{s.skipped.length} SKIPPED {showSkipped ? '▴' : '▾'}</button>
@@ -183,7 +201,9 @@ export function ZipImport(): JSX.Element | null {
           shards has the name, or the address is already yours (here, or on your relays): SKIP leaves it out, COPY adds a copy, UPDATE replaces a piece
           imported before at the same address, so everything placing it draws the new one. A piece you edited since its
           last import is kept as yours: COPY on its row brings the kit&apos;s version in beside it, OVERWRITE puts it in
-          its place. A piece the import holds nothing new for is UP TO DATE. A shard that only shares a
+          its place, and OVERWRITE n KEPT does that for every kept row still ticked. A piece imported before edits
+          were tracked is taken as untouched when its time falls among a batch of its kit&apos;s pieces, and kept
+          otherwise. A piece the import holds nothing new for is UP TO DATE. A shard that only shares a
           name is never replaced. Kits in their own top folders, several in one zip, keep the addresses each
           kit&apos;s own zip gives them. With PUBLISH on, each shard is signed and sent as PUBLISH
           sends one, one after another, {PUBLISH_MAX_RUN} at most before it pauses for you to go on; a failed one can be tried again, and is sent to the same address, never twice.

@@ -11741,6 +11741,15 @@ a.feed__act { text-decoration: none; }
   font-size: 10px;
   letter-spacing: 0.08em;
 }
+.zipimport__bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+.zipimport__bulk .zipimport__danger { color: var(--danger); }
 .zipimport__error {
   font-size: 10px;
   color: var(--danger);

@@ -99,7 +99,7 @@ export const HARD_GRAVITY_HINT = 'Gravity will not turn off if there is nothing 
  */
 /** The Settings row for TERRAIN's confirm before a wasted smash. */
 export const SMASH_ASK_TITLE_ROW = 'Ask before a wasted smash'
-export const SMASH_ASK_HINT = 'In TERRAIN, asks first when a smash will not compile and would break rare blocks.'
+export const SMASH_ASK_HINT = 'Wrong recipes and placed rare blocks.'
 
 export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: readonly string[] }> = [
   { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio'] },
@@ -166,7 +166,7 @@ export function ViewPanel(): JSX.Element {
       set: (v) => useLayers.getState().setLayer('walkAvatarHidden', v),
     },
     // The ball in the bottom right that WALK looks around with
-    // (hud/WalkLookSphere.tsx). On by default; a drag on the scene still looks.
+    // (hud/WalkLookSphere.tsx). Off for new devices; a drag on the scene still looks.
     {
       id: 'view-walk-look',
       title: 'Look sphere in WALK',
@@ -367,8 +367,8 @@ export function ViewPanel(): JSX.Element {
         and up); a move that crosses a higher one costs more work. Region keys
         draws a green cage around each region you hold the key for. Spatial
         Audio shows each hidden sound you have found or placed, its box and
-        the blue rings around it: inside the rings it plays at full volume,
-        and it fades to silence at its region's walls. It is off unless you
+        the blue rings around it: inside the bright rings it plays at full
+        volume, and it fades to silence at the faint ones. It is off unless you
         turn it on, and shows while you place a sound in BUILD; a sound whose
         card you open, or that you VIEW, shows until you close it or look
         away. Either way every sound still plays.

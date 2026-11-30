@@ -12,7 +12,7 @@ import { createElement } from 'react'
 import { Color, Matrix4, Quaternion, Vector3, type InstancedBufferAttribute, type InstancedMesh, type InterleavedBufferAttribute, type Mesh, type Object3D } from 'three'
 import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
-import { LetterField, dropLetter, putLetter } from '../LetterField'
+import { FOLD_LINE_VERTS, LETTER_ASPECT, LETTER_T, LetterField, SEAL_CENTRE, SEAL_RADIUS, SHEET_ORDER, dropLetter, foldLinePoints, putLetter } from '../LetterField'
 import { ItemToken, cardOutline } from '../ItemToken'
 import { SoundMark } from '../SoundMark'
 import { atlasIndex } from '../glyphAtlas'
@@ -62,6 +62,51 @@ describe('the letter', () => {
     // The outline: one width for all, each letter in its state's colour.
     const lines = named<Mesh & { material: LineMaterial }>('letter-fold-lines')
     expect(lines.material.linewidth).toBe(OUTLINE_PX)
+  })
+
+  // Owner, 2026-11-29: "the letter doesnt have a flap. review the lookbook on this."
+  it('has its flap as the lookbook draws it: a fold from the left edge down to the seal and up to the top right, on both faces', () => {
+    const pts = foldLinePoints()
+    // The lookbook's coordinates (150 by 98, y down) in a letter 1 wide, centred, y up.
+    const mock = (x: number, y: number): [number, number] => [x / 150 - 0.5, LETTER_ASPECT / 2 - y / 150]
+    const want = [[mock(0, 12), mock(75, 58)], [mock(75, 58), mock(150, 0)]]
+    // The fold lies a hair off each face; every edge of the sheet lies on a face or between.
+    const flap: Array<{ a: [number, number]; b: [number, number]; z: number }> = []
+    for (let i = 0; i < pts.length; i += 6) {
+      if (Math.abs(pts[i + 2]) > LETTER_T / 2 + 1e-6) flap.push({ a: [pts[i], pts[i + 1]], b: [pts[i + 3], pts[i + 4]], z: pts[i + 2] })
+    }
+    expect(flap).toHaveLength(4)
+    for (const side of [1, -1]) {
+      const face = flap.filter((f) => Math.sign(f.z) === side)
+      expect(face).toHaveLength(2)
+      face.forEach((f, k) => {
+        expect(f.a[0]).toBeCloseTo(want[k][0][0], 6); expect(f.a[1]).toBeCloseTo(want[k][0][1], 6)
+        expect(f.b[0]).toBeCloseTo(want[k][1][0], 6); expect(f.b[1]).toBeCloseTo(want[k][1][1], 6)
+      })
+    }
+    // Its point lies under the seal, which covers it.
+    expect(Math.hypot(want[0][1][0] - SEAL_CENTRE[0], want[0][1][1] - SEAL_CENTRE[1])).toBeLessThan(SEAL_RADIUS)
+  })
+
+  it('draws the sheet before its lines, so the sheet never paints over the flap; the flap wears the outline’s colour', async () => {
+    putLetter({ key: 'l-unread', centre: [0, 0, 0], width: 1, colour: '#ffa35e', initial: atlasIndex('A'), broken: false })
+    putLetter({ key: 'l-read', centre: [3, 0, 0], width: 1, colour: '#ffa35e', initial: atlasIndex('A'), broken: true })
+    r = await r3fRoot()
+    await r.render(createElement(LetterField))
+    await r.frame()
+    const paper = named<InstancedMesh>('letter-paper')
+    const lines = named<Mesh>('letter-fold-lines')
+    // three sorts transparent things by render order before distance: a lower order is always drawn first.
+    expect(paper.renderOrder).toBe(SHEET_ORDER)
+    expect(paper.renderOrder).toBeLessThan(lines.renderOrder)
+    for (const name of ['letter-seal', 'letter-seal-broken', 'letter-initial']) expect(named<Mesh>(name).renderOrder).toBeGreaterThan(paper.renderOrder)
+    // Every vertex of a letter's outline, its flap's among them, in its state's colour.
+    const colours = (lines.geometry.getAttribute('instanceColorStart') as InterleavedBufferAttribute).data.array as Float32Array
+    const want = [new Color(OUTLINE_UNREAD), new Color(OUTLINE_READ)]
+    for (let l = 0; l < 2; l++) {
+      const last = ((l + 1) * FOLD_LINE_VERTS - 1) * 3
+      expect([colours[last], colours[last + 1], colours[last + 2]].map((v) => v.toFixed(4))).toEqual([want[l].r, want[l].g, want[l].b].map((v) => v.toFixed(4)))
+    }
   })
 })
 

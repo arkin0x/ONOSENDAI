@@ -24,21 +24,12 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { Plane, Vector3, type Group } from 'three'
 import { composeRender, motionPose, newPose, phaseAt, smoothstep, type Motion, type MotionPose } from '../lib/anim'
 import { noteMoving, readClock, type ClockReading } from '../lib/worldClock'
+import { reducedMotionNow } from '../lib/reducedMotion'
 import type { Box } from '../lib/clip'
 
-// ---- reduced motion, one listener for the whole page -------------------------
+// ---- reduced motion, one listener for the whole page (lib/reducedMotion.ts) ----
 
-let reducedQuery: MediaQueryList | null | undefined
-let reduced = false
-/** Whether the viewer prefers reduced motion, read each frame: one media query and one listener for the whole page. */
-export function reducedMotionNow(): boolean {
-  if (reducedQuery === undefined) {
-    try { reducedQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null } catch { reducedQuery = null }
-    reduced = reducedQuery?.matches ?? false
-    reducedQuery?.addEventListener?.('change', () => { reduced = reducedQuery?.matches ?? false })
-  }
-  return reduced
-}
+export { reducedMotionNow }
 
 // ---- who is moving, per canvas ---------------------------------------------------
 

@@ -18,7 +18,7 @@
 
 import { useEffect, useState, type CSSProperties } from 'react'
 import { useSmashHold } from './smashHold'
-import { SURVEY_HOLD_MS, useSurveyHold } from './surveyHold'
+import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, useSurveyHold } from './surveyHold'
 import { HOLD_ACTIONS, RING_C, RING_R, holdFraction, holdSecondsLeft, ringOffset, type HoldAction } from './holdProgress'
 
 /** A hold under way: which action, when it began, how long it lasts. */
@@ -35,7 +35,9 @@ export interface ActiveHold {
  */
 export const HOLDS: ReadonlyArray<{ action: HoldAction; useSince: () => number | null; useMs: () => number }> = [
   { action: HOLD_ACTIONS.smash, useSince: () => useSmashHold((s) => s.since), useMs: () => useSmashHold((s) => s.ms) },
-  { action: HOLD_ACTIONS.survey, useSince: () => useSurveyHold((s) => s.since), useMs: () => SURVEY_HOLD_MS },
+  // SURVEY's hold and DEVELOP's are one hold in two modes (surveyHold.ts): each ring shows while its mode is held, and a switch is a new ring.
+  { action: HOLD_ACTIONS.survey, useSince: () => useSurveyHold((s) => (s.mode === 'survey' ? s.since : null)), useMs: () => SURVEY_HOLD_MS },
+  { action: HOLD_ACTIONS.develop, useSince: () => useSurveyHold((s) => (s.mode === 'develop' ? s.since : null)), useMs: () => DEVELOP_HOLD_MS },
 ]
 
 /** The hold under way, or null. */

@@ -395,7 +395,7 @@ export function hotkeyMode(to: ModeId): boolean {
   // never drops a walk's unproved steps.
   if (cur === 'walk') {
     const walk = useWalk.getState()
-    if (walk.behind > 0 || walk.open !== null || walk.falling || cs.proof.status === 'computing') { walk.stop(); return false }
+    if (walk.behind > 0 || walk.open !== null || walk.falling || walk.riding || cs.proof.status === 'computing') { walk.stop(); return false }
   }
   // Into a mode other than HOP only at rest, as the pad offers it and N goes:
   // nothing being placed, no proof computing, and from HOP nothing lined up

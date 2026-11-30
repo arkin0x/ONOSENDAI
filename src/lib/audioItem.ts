@@ -15,8 +15,10 @@
  * tags NIP-17 gives an encrypted file message (`encryption-algorithm`,
  * `decryption-key`, `decryption-nonce`), so a client that knows either NIP
  * reads most of it. Ours are `title` (as keys and chests carry), the three
- * flags `autoplay`, `loop` and `walk`, `retrigger` for a one-shot, and
- * `fade`, the radius in gibsons of the full-volume sphere.
+ * flags `autoplay`, `loop` and `walk`, `retrigger` for a one-shot, `fade`,
+ * the radius in gibsons of the full-volume sphere, and `fade-end`, the radius
+ * in gibsons of the sphere where the sound reaches silence (owner,
+ * 2026-11-29: two spheres).
  *
  * The item is written as a rumor, never signed (DECK-0007 §3): kind 1063 is
  * a kind other clients show in a feed, so a signed copy lifted out of the bag
@@ -30,7 +32,7 @@
 
 import { positionHex, bytesToHex, hexToBytes, type EventTemplate, type NostrEvent } from './events'
 import type { Plane } from 'cyberspace-core'
-import type { Position } from './space'
+import { placedStep, type Position } from './space'
 
 /** NIP-94's file metadata event: what a hidden audio item is. */
 export const AUDIO_KIND = 1063
@@ -70,6 +72,8 @@ export interface AudioItem {
   retrigger: Retrigger
   /** Radius in gibsons of the full-volume sphere about the source; absent: half the way to the region's nearest wall. */
   fade?: number
+  /** Radius in gibsons of the silent sphere, where the fade reaches 0; absent: the full-volume sphere plus one step (fadeEndRadius). */
+  fadeEnd?: number
   /** Heard only in first person (WALK mode). */
   walkOnly: boolean
 }
@@ -153,6 +157,7 @@ export function audioItemOf(ev: Pick<NostrEvent, 'kind' | 'content' | 'tags'>): 
   if (!HEX_64.test(keyHex) || !HEX_24.test(nonceHex)) return null
   const ox = tagValue(tags, 'ox')?.trim().toLowerCase() ?? ''
   const fade = countOf(tagValue(tags, 'fade'))
+  const fadeEnd = countOf(tagValue(tags, 'fade-end'))
   const loop = has(tags, 'loop')
   return {
     title: (tagValue(tags, 'title') ?? '').trim().replace(/\s+/g, ' ').slice(0, MAX_AUDIO_TITLE) || 'audio',
@@ -169,6 +174,7 @@ export function audioItemOf(ev: Pick<NostrEvent, 'kind' | 'content' | 'tags'>): 
     // Only a one-shot has a trigger; anything but `auto` is the default, once.
     retrigger: !loop && tagValue(tags, 'retrigger') === 'auto' ? 'auto' : 'once',
     ...(fade !== undefined ? { fade } : {}),
+    ...(fadeEnd !== undefined ? { fadeEnd } : {}),
     walkOnly: has(tags, 'walk'),
   }
 }
@@ -176,7 +182,8 @@ export function audioItemOf(ev: Pick<NostrEvent, 'kind' | 'content' | 'tags'>): 
 /**
  * The inner audio event template (kind 1063), with NIP-70's `-`. Sealed as a
  * rumor (lib/hidden.ts rumorOf), never signed (DECK-0007 §3). `retrigger` is
- * written only on a one-shot, and `fade` only when the hider chose one.
+ * written only on a one-shot, and `fade` and `fade-end` only when the hider
+ * chose them.
  */
 export function audioInnerTemplate(a: AudioItem, at: Position, plane: Plane, createdAt: number): EventTemplate {
   const tags: string[][] = [
@@ -192,10 +199,18 @@ export function audioInnerTemplate(a: AudioItem, at: Position, plane: Plane, cre
   if (a.autoplay) tags.push(['autoplay'])
   if (a.loop) tags.push(['loop'])
   else tags.push(['retrigger', a.retrigger])
-  if (a.fade !== undefined) tags.push(['fade', String(Math.max(0, Math.floor(a.fade)))])
+  tags.push(...sphereTags(a))
   if (a.walkOnly) tags.push(['walk'])
   tags.push(['-'])
   return { kind: AUDIO_KIND, created_at: createdAt, content: a.about.trim().slice(0, MAX_AUDIO_ABOUT), tags }
+}
+
+/** The two spheres' tags, as an item writes them: each only when the hider chose it, in whole gibsons. Also what a MOVE writes again. */
+export function sphereTags(a: Pick<AudioItem, 'fade' | 'fadeEnd'>): string[][] {
+  const tags: string[][] = []
+  if (a.fade !== undefined) tags.push(['fade', String(Math.max(0, Math.floor(a.fade)))])
+  if (a.fadeEnd !== undefined) tags.push(['fade-end', String(Math.max(1, Math.ceil(a.fadeEnd)))])
+  return tags
 }
 
 /** The file's extension for a download, by its type. */
@@ -288,23 +303,12 @@ export function inscribedRadius(p: Local, side: number): number {
 /**
  * The full-volume sphere's radius (DECK-0007 §4.1): the hider's `fade`,
  * never past the region's nearest wall from the source; without one, half
- * the way to that wall, so the sound still fades toward it (D4: a smooth
- * fade to silence, in every direction). This is also a one-shot's trigger
- * zone (§5.2).
+ * the way to that wall. This is also a one-shot's trigger zone (§5.2). The
+ * fade runs from here out to the silent sphere (fadeEndRadius).
  */
 export function fadeRadius(fade: number | undefined, source: Local, height: number): number {
   const fits = inscribedRadius(source, 2 ** height)
   return fade === undefined ? fits / 2 : Math.min(Math.max(0, fade), fits)
-}
-
-/** How far from `from` along `dir` (not zero) to the region's walls: the ray's exit from the cube [0, side]^3. */
-function exitDistance(from: Local, dir: Local, side: number): number {
-  let t = Infinity
-  for (let i = 0; i < 3; i++) {
-    if (dir[i] > 0) t = Math.min(t, (side - from[i]) / dir[i])
-    else if (dir[i] < 0) t = Math.min(t, -from[i] / dir[i])
-  }
-  return t
 }
 
 /** Whether a point is inside the region, its walls included. */
@@ -313,47 +317,136 @@ export function insideRegion(p: Local, side: number): boolean {
 }
 
 /**
- * How loud the source is at the listener, 0 to 1 (DECK-0007 §4.2): full
- * inside the sphere of radius `radius`, silent at the region's walls and
- * beyond, and between, along the line from the source through the listener,
- * a smooth fall (smoothstep) from the sphere to the wall that line meets. So
- * the fade always ends exactly at the edge of the hide region, whatever its
- * shape seen from the source.
+ * One step where the item was placed, in gibsons: the cell its deploy snapped
+ * to (lib/space placedStep), read back from its own coordinate, so a reader
+ * finds the step the hider placed it at with no tag. 1 for a placement on an
+ * exact gibson.
  */
-export function audioGain(source: Local, listener: Local, side: number, radius: number): number {
-  if (!insideRegion(listener, side)) return 0
-  const dir: Local = [listener[0] - source[0], listener[1] - source[1], listener[2] - source[2]]
-  const d = Math.hypot(...dir)
-  if (d <= radius) return 1
-  const unit: Local = [dir[0] / d, dir[1] / d, dir[2] / d]
-  const edge = exitDistance(source, unit, side)
-  if (!(edge > radius)) return d < edge ? 1 : 0
-  const t = Math.min(1, Math.max(0, (d - radius) / (edge - radius)))
-  return 1 - t * t * (3 - 2 * t)
+export function placedStepGibsons(at: Position, height: number): number {
+  return 2 ** placedStep(at, height)
 }
 
 /**
- * The fade sphere's next radius on the deploy bar's FADE stepper, in whole
- * gibsons: the next power of two up or down from where it is, never past
- * `max` (the distance to the region's nearest wall from where it lands, so
- * the sphere never pokes out of the hide region) and never under 1. Null
- * when there is no room for a sphere at all.
+ * The silent sphere's radius (owner, 2026-11-29: "one for when the fade is
+ * zero ... always larger, default 1 step"): the hider's `fade-end` when it is
+ * larger than the full-volume sphere `radius`, and otherwise, an old item
+ * without one included, `radius` plus one step where the item was placed
+ * (placedStepGibsons). Never clamped to the region: the fade may reach past
+ * its walls.
  */
-export function fadeStep(current: number, max: number, dir: 1 | -1): number | null {
-  const top = Math.floor(max)
+export function fadeEndRadius(fadeEnd: number | undefined, radius: number, step: number): number {
+  return fadeEnd !== undefined && fadeEnd > radius ? fadeEnd : radius + Math.max(1, step)
+}
+
+/** Stevens' power law for loudness: perceived loudness goes as amplitude^0.6, so amplitude goes as loudness^(5/3). */
+const LOUDNESS_TO_AMPLITUDE = 5 / 3
+
+/**
+ * How loud the source is at the listener, as the amplitude a gain node takes,
+ * 0 to 1 (DECK-0007 §4.2): full inside the sphere of radius `radius`, silent
+ * at the sphere of radius `end` and beyond, and between, a fall that sounds
+ * even. With t the way from one sphere to the other, the perceived loudness
+ * follows a smoothstep down, 1 - t^2 (3 - 2t), so neither sphere has an
+ * audible edge, and the amplitude is that loudness to the 5/3 (Stevens' power
+ * law), so half way is half as loud, -10 dB. A plain smoothstep on the
+ * amplitude, the old curve, is -6 dB half way and -16 dB three quarters of
+ * the way: clearly heard almost to the end.
+ *
+ * The region does not cut it: whoever has opened the bag hears it wherever
+ * the spheres reach, past the region's walls too. Nobody else can, since the
+ * file opens only with the key inside the bag.
+ */
+export function audioGain(source: Local, listener: Local, radius: number, end: number): number {
+  const d = Math.hypot(listener[0] - source[0], listener[1] - source[1], listener[2] - source[2])
+  if (d <= radius) return 1
+  if (!(end > radius) || d >= end) return 0
+  const t = (d - radius) / (end - radius)
+  const loudness = 1 - t * t * (3 - 2 * t)
+  return loudness ** LOUDNESS_TO_AMPLITUDE
+}
+
+/** A stepper's whole-gibson range, both ends included. */
+export interface WholeRange { min: number; max: number }
+
+/**
+ * FADE START's range on the deploy bar, in whole gibsons (owner, 2026-11-29:
+ * "These just need to be adjustable by units of one"): from 1 up to the
+ * room the sphere has where it lands (`room`, the distance to the region's
+ * nearest wall, DECK-0007 §4.1), and one short of FADE END as the bar shows
+ * it (`outer`), so the two never meet. Null when there is no room for a
+ * sphere at all.
+ */
+export function fadeStartRange(room: number, outer: number): WholeRange | null {
+  const top = Math.floor(room)
   if (top < 1) return null
-  if (dir > 0) {
-    let p = 1
-    while (p <= current) p *= 2
-    return Math.min(p, top)
-  }
-  let p = 1
-  while (p * 2 < current) p *= 2
-  return Math.max(1, Math.min(p, top))
+  return { min: 1, max: Math.max(1, Math.min(top, Math.round(outer) - 1)) }
+}
+
+/**
+ * FADE END's range on the deploy bar, in whole gibsons: from one past FADE
+ * START as the bar shows it (`inner`, rounded, so always past the sphere
+ * itself) up to the stepper's top (fadeEndMax).
+ */
+export function fadeEndRange(inner: number, height: number): WholeRange {
+  const min = Math.round(inner) + 1
+  return { min, max: Math.max(min, fadeEndMax(height)) }
+}
+
+/** `v` rounded to a whole gibson and held inside `range`. */
+export function clampWhole(v: number, range: WholeRange): number {
+  return Math.max(range.min, Math.min(range.max, Math.round(v)))
+}
+
+/**
+ * A number typed into a FADE value: digits only, held inside `range`. Null
+ * for nothing typed, which changes nothing.
+ */
+export function typedWhole(text: string, range: WholeRange): number | null {
+  const digits = text.replace(/[^\d]/g, '')
+  if (digits === '') return null
+  return clampWhole(Number(digits), range)
+}
+
+/**
+ * Whether the hider chose FADE END: a `fadeEnd` past the full-volume sphere
+ * `inner` is theirs (deployFadeEnd); none, or one not past it, is the
+ * automatic one step past FADE START.
+ */
+export function fadeEndChosen(fadeEnd: number | undefined, inner: number): boolean {
+  return fadeEnd !== undefined && Math.ceil(fadeEnd) > inner
+}
+
+/** The FADE END stepper's top: sixteen region sides, so the sphere stays on screen. Not a rule of the spec. */
+export function fadeEndMax(height: number): number {
+  return 2 ** (height + 4)
 }
 
 /** The `fade` a deploy writes at its landing point: whole gibsons, clamped to the room it has there; absent stays absent. */
 export function fadeAt(fade: number | undefined, at: Position, height: number): number | undefined {
   if (fade === undefined) return undefined
   return Math.max(0, Math.min(Math.floor(fade), Math.floor(inscribedRadius(sourceLocal(at, height), 2 ** height))))
+}
+
+/**
+ * The `fade-end` a deploy writes at its landing point, in whole gibsons,
+ * never clamped to the region: the hider's when it is past the full-volume
+ * sphere there; otherwise, placed on an exact gibson (`stepExp` 0, the STEP
+ * the placement snaps to, as an exponent), the default written out, the
+ * full-volume sphere plus one gibson, since that coordinate may read back as
+ * the centre of a larger cell (placedStepGibsons) and a reader would then
+ * give it a larger step than the ghost showed; and otherwise nothing, the
+ * reader's default being the very step placed at.
+ */
+export function deployFadeEnd(fadeEnd: number | undefined, fade: number | undefined, at: Position, height: number, stepExp?: number): number | undefined {
+  const inner = fadeRadius(fade, sourceLocal(at, height), height)
+  if (fadeEnd !== undefined && Math.ceil(fadeEnd) > inner) return Math.ceil(fadeEnd)
+  if (stepExp !== undefined && Math.min(stepExp, height) <= 0) return Math.ceil(inner + 1)
+  return undefined
+}
+
+/** Both spheres of audio being placed, in gibsons, as the deploy will write them and a reader will read them: what the ghost and the deploy bar show. */
+export function placingSpheres(a: Pick<AudioItem, 'fade' | 'fadeEnd'>, at: Position, height: number, stepExp: number): { inner: number; outer: number } {
+  const fade = fadeAt(a.fade, at, height)
+  const inner = fadeRadius(fade, sourceLocal(at, height), height)
+  return { inner, outer: fadeEndRadius(deployFadeEnd(a.fadeEnd, fade, at, height, stepExp), inner, placedStepGibsons(at, height)) }
 }

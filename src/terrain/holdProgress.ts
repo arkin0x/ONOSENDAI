@@ -15,17 +15,21 @@
 /** A press-and-hold action, as the ring shows it. */
 export interface HoldAction {
   /** Which hold. */
-  id: 'smash' | 'survey'
+  id: 'smash' | 'survey' | 'develop'
   /** The word under the ring. */
   label: string
   /** The ring's colour. */
   colour: string
 }
 
-/** Every hold in TERRAIN: SMASH in the Compiler's orange, SURVEY in TERRAIN's mint. */
+/** A developed plot's blue (DECK-0009 §3.10a): DEVELOP's ring, its glow, and the outline a plot keeps (scene/PlotOutline.tsx). */
+export const DEVELOP_BLUE = '#4da3ff'
+
+/** Every hold in TERRAIN: SMASH in the Compiler's orange, SURVEY in TERRAIN's mint, DEVELOP in a plot's blue. */
 export const HOLD_ACTIONS: Readonly<Record<HoldAction['id'], HoldAction>> = {
   smash: { id: 'smash', label: 'SMASH', colour: '#ff9a3c' },
   survey: { id: 'survey', label: 'SURVEY', colour: '#7cffc4' },
+  develop: { id: 'develop', label: 'DEVELOP', colour: DEVELOP_BLUE },
 }
 
 /** The ring's radius and the length of its circle, in the ring's own units (a 48 unit box). */

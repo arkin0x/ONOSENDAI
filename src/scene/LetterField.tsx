@@ -469,6 +469,21 @@ export function capacityFor(n: number): number {
 /** Where the ring is drawn among the world's marks: after the shards' see-through faces and overlays. */
 export const RING_ORDER = 4
 
+/**
+ * Where the sheet is drawn: before every other transparent thing, the fold
+ * lines among them, as an opaque face would be. The sheet writes depth and
+ * the lines do not, so the lines must come after it. Left to three's sort,
+ * the two were ordered by the distance to their bounding spheres' centres,
+ * which change with the camera and the letters in view: the sheet came
+ * second as often as not, painted over every line inside its edge and halved
+ * the ones round it. The flap's fold lies wholly inside the edge, so it went
+ * altogether (owner, 2026-11-29: "the letter doesnt have a flap"; 2026-11-27:
+ * "the envelope flap disappears sometimes depending on my angle and
+ * distance"). Drawn first, the sheet hides the fold on the far face and
+ * shows the near one whole, as the lookbook draws it.
+ */
+export const SHEET_ORDER = -1
+
 export function LetterField(): JSX.Element | null {
   const v = useSyncExternalStore(subscribe, snapshot, snapshot)
   const list = useMemo(() => lettersDrawn(), [v])
@@ -736,7 +751,7 @@ function LetterMeshes({ list, capacity }: { list: LetterSpec[]; capacity: number
 
   return (
     <group name="letters">
-      <instancedMesh ref={paper} args={[PAPER_GEOMETRY, materials.paper, capacity]} frustumCulled={false} name="letter-paper" />
+      <instancedMesh ref={paper} args={[PAPER_GEOMETRY, materials.paper, capacity]} frustumCulled={false} renderOrder={SHEET_ORDER} name="letter-paper" />
       <primitive object={lineObject} />
       <instancedMesh ref={whole} args={[SEAL_GEOMETRY, materials.seal, capacity]} frustumCulled={false} name="letter-seal" />
       <instancedMesh ref={broken} args={[BROKEN_GEOMETRY, materials.seal, capacity]} frustumCulled={false} name="letter-seal-broken" />

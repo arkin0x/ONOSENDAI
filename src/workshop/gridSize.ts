@@ -31,3 +31,15 @@ export function stepExtent(extent: number, dir: 1 | -1): number {
   const next = dir > 0 ? (Math.floor(extent / step) + 1) * step : (Math.ceil(extent / step) - 1) * step
   return Math.max(MIN_EXTENT, Math.min(MAX_EXTENT, next))
 }
+
+/**
+ * A typed GRID SIZE (the number entry beside the steppers). Digits only; nothing typed is no
+ * answer. Past the top it holds at MAX_EXTENT; below `minExtent` (what the shard's points need)
+ * it is refused with a short line and the grid stays where it was.
+ */
+export function parseExtent(text: string, minExtent: number): { extent: number } | { refusal: string } | null {
+  if (!/^\d+$/.test(text.trim())) return null
+  const n = Number(text.trim())
+  if (n < minExtent) return { refusal: `The grid cannot be smaller than ${minExtent}: its points need that much room.` }
+  return { extent: Math.min(MAX_EXTENT, n) }
+}

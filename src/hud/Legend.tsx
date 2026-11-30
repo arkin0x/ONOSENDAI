@@ -96,7 +96,7 @@ const KEYS: Array<{ what: string; glyph: JSX.Element }> = [
     ),
   },
   {
-    what: 'Blue rings around a hidden sound, or one being placed: its full-volume sphere, and for a one-shot its trigger zone. It fades to silence at its region\'s walls. Spatial Audio in Settings shows the ones in the world',
+    what: 'Blue rings around a hidden sound, or one being placed: inside the bright ones it plays at full volume, and for a one-shot that is its trigger zone. It fades to silence at the faint ones. Spatial Audio in Settings shows the ones in the world',
     glyph: (
       <svg viewBox="0 0 20 20" aria-hidden="true">
         <g fill="none" stroke="#9fd0ff" strokeWidth="1.1">

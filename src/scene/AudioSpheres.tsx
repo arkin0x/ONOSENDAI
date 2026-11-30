@@ -1,16 +1,16 @@
 /**
- * AudioSpheres.tsx: each hidden sound's full-volume sphere, in the world
- * (arkinox, 2026-11-01: a VIEW switch for the audio fade spheres, on by
- * default). Inside the sphere the sound plays at full volume; past it, it
- * fades to silence at its region's walls (DECK-0007 §4.1, `fade`). The same
+ * AudioSpheres.tsx: each hidden sound's two spheres, in the world (arkinox,
+ * 2026-11-01: a VIEW switch for the audio fade spheres, on by default; owner,
+ * 2026-11-29: two spheres). Inside the inner sphere the sound plays at full
+ * volume; past it, it fades to silence at the outer one, drawn fainter
+ * (DECK-0007 §4.1, `fade` and `fade-end`). The same
  * blue rings as on audio being placed (AudioSphereGhost), quieter, around
  * every sound you can hear: the same list HiddenAudio plays from (useShards
  * heardAudio, AUTOPLAY on), so a sound kept in an opened chest, which is
  * heard at the chest but not drawn on its own, has its sphere too (review
  * of #584). The ones you found and the ones you hid, on the plane in view,
- * at the zooms the notes are drawn at. The radius is the one the ears use
- * (lib/audioWorld hearSource: lib/audioItem fadeRadius), in scene units at
- * the zoom on screen.
+ * at the zooms the notes are drawn at. The radii are the ones the ears use
+ * (lib/audioWorld sourceSpheres), in scene units at the zoom on screen.
  *
  * The Settings panel's "Spatial Audio" switch shows them (store/useLayers
  * spatialAudio; arkinox, 2026-11-22), off by default, and with them the
@@ -30,7 +30,7 @@
  */
 
 import { useMemo } from 'react'
-import { fadeRadius, sourceLocal } from '../lib/audioItem'
+import { sourceSpheres } from '../lib/audioWorld'
 import type { Plane } from 'cyberspace-core'
 import { GRID_RADIUS, itemCentre, type Position, type ViewAxes } from '../lib/space'
 import { markShown } from '../lib/worldMarks'
@@ -38,7 +38,7 @@ import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { useMutes } from '../store/useMutes'
 import { useShards, type DeployPending, type WorldItem } from '../store/useShards'
-import { FadeRings } from './AudioSphereGhost'
+import { FadeRings, OUTER_OPACITY } from './AudioSphereGhost'
 import { useDrawReach } from './buildZoom'
 
 /**
@@ -93,11 +93,13 @@ export interface AudioSphere {
   centre: [number, number, number]
   /** The full-volume radius in scene units (gibsons / 2^scaleExp). */
   radius: number
+  /** The silent radius in scene units, always past `radius`. */
+  outer: number
 }
 
 /**
  * The spheres to draw: every sound among `items` on `plane`, where the notes
- * are drawn at this zoom (markShown), within reach, with a radius above zero.
+ * are drawn at this zoom (markShown), within reach, with a silent sphere above zero.
  */
 export function audioSpheres(items: readonly WorldItem[], plane: number, origin: Position, scaleExp: number, axes: ViewAxes, reach = REACH): AudioSphere[] {
   if (!markShown('note', scaleExp)) return []
@@ -107,8 +109,10 @@ export function audioSpheres(items: readonly WorldItem[], plane: number, origin:
     if (w.type !== 'audio' || !w.audio || w.plane !== plane) continue
     const centre = itemCentre(w.at, origin, scaleExp, axes)
     if (Math.hypot(...centre) > reach) continue
-    const radius = fadeRadius(w.audio.fade, sourceLocal(w.at, w.height), w.height) / unit
-    if (radius > 0) out.push({ key: w.key, centre, radius })
+    const spheres = sourceSpheres(w.audio, w.at, w.height)
+    const radius = spheres.inner / unit
+    // FADE START may be 0 (no room for it) while FADE END still reaches out.
+    if (spheres.outer > 0) out.push({ key: w.key, centre, radius, outer: spheres.outer / unit })
   }
   return out
 }
@@ -149,8 +153,9 @@ export function AudioSpheres({ axes }: { axes: ViewAxes }): JSX.Element | null {
   return (
     <>
       {spheres.map((s) => (
-        <group key={s.key} position={s.centre} scale={s.radius}>
-          <FadeRings opacity={WORLD_OPACITY} />
+        <group key={s.key} position={s.centre}>
+          {s.radius > 0 && <group scale={s.radius}><FadeRings opacity={WORLD_OPACITY} /></group>}
+          <group scale={s.outer}><FadeRings opacity={WORLD_OPACITY * OUTER_OPACITY} /></group>
         </group>
       ))}
     </>

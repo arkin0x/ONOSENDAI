@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { MAX_EXTENT, newShard, TICKS_PER_UNIT, type ShardModel, type Ref } from 'sno-core/shards'
 import { refKey } from 'sno-core/parts'
 import type { Resolved } from '../../lib/parts'
-import { BASE_FAR, BASE_NEAR, MIN_REACH, clipPlanes, fitDistance, gridReach, gridSphere, nextMaxDistance, reachFor, reachRadius, shardSphere } from '../benchReach'
+import { BASE_FAR, BASE_NEAR, MIN_DISTANCE, MIN_REACH, clipPlanes, fitDistance, gridReach, gridSphere, minDistanceFor, nextMaxDistance, nextMinDistance, reachFor, reachRadius, shardSphere } from '../benchReach'
+import { DIVISIONS } from 'sno-core/shards'
 
 /** The bench's lens (Bench.tsx Canvas). */
 const FOV = 50
@@ -80,6 +81,60 @@ describe('nextMaxDistance (never yanks the camera)', () => {
     expect(nextMaxDistance(60, 250)).toBe(250)
     expect(nextMaxDistance(60, 120)).toBe(120)
     expect(nextMaxDistance(60, 40)).toBe(60)
+  })
+})
+
+/** How many CSS pixels one 1/`division` cell spans straight on, at `distance`, on a canvas `heightPx` tall. */
+function cellPx(division: number, distance: number, heightPx: number): number {
+  return heightPx / (division * 2 * distance * Math.tan((FOV * Math.PI) / 360))
+}
+
+describe('minDistanceFor (close enough for the division; arkinox, 2026-11-29)', () => {
+  it('keeps the 0.6 it always was at a whole unit and every coarse division', () => {
+    expect(MIN_DISTANCE).toBe(0.6)
+    for (const d of [1, 2, 3, 4, 5, 6, 8, 10, 12, 20, 24, 30]) expect(minDistanceFor(d, FOV)).toBe(MIN_DISTANCE)
+  })
+  it('comes nearer as the division gets finer, never farther', () => {
+    let last = Infinity
+    for (const d of DIVISIONS) {
+      const m = minDistanceFor(d, FOV)
+      expect(m).toBeLessThanOrEqual(last)
+      expect(m).toBeLessThanOrEqual(MIN_DISTANCE)
+      last = m
+    }
+    expect(minDistanceFor(120, FOV)).toBeLessThan(minDistanceFor(60, FOV))
+    expect(minDistanceFor(60, FOV)).toBeLessThan(minDistanceFor(40, FOV))
+    // Halve the cell, halve the distance.
+    expect(minDistanceFor(120, FOV) * 2).toBeCloseTo(minDistanceFor(60, FOV), 12)
+  })
+  it('lets a 1/120 cell span 20px and more at the closest, on a phone and on a desktop, even at a slant', () => {
+    const d = minDistanceFor(120, FOV)
+    // A phone held upright (its canvas about 700px tall) and a desktop window.
+    for (const h of [700, 850, 1080]) {
+      // Straight on, and at the bench's usual slant (about 40 degrees off the floor, the cell foreshortened by sin 40).
+      expect(cellPx(120, d, h)).toBeGreaterThan(30)
+      expect(cellPx(120, d, h) * Math.sin((40 * Math.PI) / 180)).toBeGreaterThan(20)
+    }
+    // At the old limit a 1/120 cell was under 15px straight on a desktop.
+    expect(cellPx(120, MIN_DISTANCE, 850)).toBeLessThan(15)
+  })
+  it('holds at the camera when a coarser division comes while close in, and follows it out', () => {
+    const fine = minDistanceFor(120, FOV)
+    expect(nextMinDistance(MIN_DISTANCE, fine)).toBe(fine)
+    expect(nextMinDistance(MIN_DISTANCE, 0.4)).toBe(0.4)
+    expect(nextMinDistance(MIN_DISTANCE, 18)).toBe(MIN_DISTANCE)
+    expect(nextMinDistance(fine, 18)).toBe(fine)
+  })
+  it('never cuts the target away with the near plane at the closest of any division', () => {
+    for (const d of DIVISIONS) {
+      const m = minDistanceFor(d, FOV)
+      const { near, far } = clipPlanes(m, 2)
+      // The near plane is well in front of the target: what sits there, a cell either side, is drawn.
+      expect(near).toBeLessThan(m / 2)
+      expect(near).toBeLessThan(m - Math.min(1 / d, m / 2) - 1e-9)
+      expect(near).toBeGreaterThan(0)
+      expect(far).toBe(BASE_FAR)
+    }
   })
 })
 

@@ -111,6 +111,8 @@ describe('counting', () => {
     const d = device()
     as(d)
     noteMining({ type: 'survey', chunk: 'chunk-1' })
+    // A develop is its own count, never a survey nor a chunk surveyed (DECK-0009 §3.10a).
+    noteMining({ type: 'develop', chunk: 'chunk-2' })
     noteMining({ type: 'mine', kind: 42 })
     noteMining({ type: 'mine', kind: 42 })
     noteMining({ type: 'mine', kind: 1 })
@@ -130,7 +132,7 @@ describe('counting', () => {
     addTerrainTime(30.6)
     addTerrainTime(0.6)
     const t = totalsOf(miningRecordFor(me))
-    expect(t.c).toEqual({ surveys: 1, chunks: 1, mined: 3, placed: 2, placedAir: 1, smashes: 2, smashBare: 1, smashCompiler: 1, smashed: 17, compiles: 1, prizes: 1, bpMade: 1, bpPlaced: 1, bpFound: 1, terrainSec: 31, charges: 2, quarried: 30 })
+    expect(t.c).toEqual({ surveys: 1, chunks: 1, mined: 3, placed: 2, placedAir: 1, smashes: 2, smashBare: 1, smashCompiler: 1, smashed: 17, compiles: 1, prizes: 1, bpMade: 1, bpPlaced: 1, bpFound: 1, terrainSec: 31, charges: 2, quarried: 30, develops: 1 })
     expect(t.k).toEqual({ 1: 1, 42: 2 })
     const rec = miningRecordFor(me)
     expect(rec.first.survey).toBeGreaterThan(0)

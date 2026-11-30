@@ -26,7 +26,8 @@ import { useWorkshop } from '../../store/useWorkshop'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useShardFolders } from '../../store/useShardFolders'
 import { bakeSource } from '../../lib/stampCopy'
-import { StampLibrary, snapLabel } from '../StampLibrary'
+import { StampLibrary, snapLabel, stampSheetFull, stampSheetOpensFull } from '../StampLibrary'
+import { sheetSwipe } from '../shell/Sheet'
 
 const PK = 'e'.repeat(64)
 const RED = toModel([200, 30, 40])
@@ -47,11 +48,50 @@ beforeEach(() => {
 })
 
 describe('StampLibrary', () => {
-  it('has COPY and LINK as a pair at the top, COPY lit by default', () => {
+  it('has COPY and LINK as a one-line pair at the top, COPY lit by default, the long words only in the tooltip', () => {
     const h = html()
     expect(h).toContain('role="radiogroup" aria-label="How it is stamped"')
-    expect(h).toMatch(/aria-checked="true" class="stamplib__form is-on"><span class="stamplib__form-head">.*?<b>COPY<\/b>/)
-    expect(h).toMatch(/aria-checked="false" class="stamplib__form"><span class="stamplib__form-head">.*?<b>LINK<\/b>/)
+    expect(h).toMatch(/aria-checked="true" class="stamplib__form is-on" title="Its points and faces, yours to edit"><svg[^]*?<b>COPY<\/b><\/button>/)
+    expect(h).toMatch(/aria-checked="false" class="stamplib__form" title="One object that follows the shard"><svg[^]*?<b>LINK<\/b><\/button>/)
+    expect(h).not.toContain('stamplib__form-line')
+  })
+
+  it('opens FULL while nothing is chosen, so the list has the room', () => {
+    const h = html()
+    expect(h).toContain('ws__sheet--snap ws__sheet--full')
+    expect(h).toContain('class="stamplib stamplib--full"')
+    expect(h).toContain('CHOOSE A SHARD')
+  })
+
+  it('opens at rest when a shard is already chosen, the pick in one line', () => {
+    const s = w().shards[0]
+    w().setStampObject({ ref: ['a', `33331:${PK}:${s.id}`], name: s.name, shard: s, local: true })
+    const h = html()
+    expect(h).toContain('ws__sheet--snap')
+    expect(h).not.toContain('ws__sheet--full')
+    expect(h).toContain('class="stamplib stamplib--rest"')
+    expect(h).toMatch(/class="stamplib__chip"[^>]*aria-label="Ridge: choose another shard"/)
+    expect(h).toContain('class="chamfer stamplib__chip-thumb" style="--chamfer-size:40px"')
+  })
+
+  it('lowers to rest on a pick or a tap on the object, and rises again from the pick\'s line', () => {
+    expect(stampSheetOpensFull(false)).toBe(true)
+    expect(stampSheetOpensFull(true)).toBe(false)
+    expect(stampSheetFull(true, 'chose')).toBe(false)
+    expect(stampSheetFull(true, 'scene')).toBe(false)
+    expect(stampSheetFull(false, 'scene')).toBe(false)
+    expect(stampSheetFull(false, 'chip')).toBe(true)
+    expect(stampSheetFull(true, 'chip')).toBe(true)
+  })
+
+  it('swipes a two-height sheet up to FULL, down to rest, and away only from rest', () => {
+    expect(sheetSwipe(true, false, 'up')).toBe('full')
+    expect(sheetSwipe(true, true, 'up')).toBe(null)
+    expect(sheetSwipe(true, true, 'down')).toBe('rest')
+    expect(sheetSwipe(true, false, 'down')).toBe('close')
+    // A sheet of one height is as it was: down puts it away, up does nothing.
+    expect(sheetSwipe(false, false, 'down')).toBe('close')
+    expect(sheetSwipe(false, false, 'up')).toBe(null)
   })
 
   it('lists the whole library with 80px chamfered pictures, as the Shard Feed does', () => {
@@ -73,7 +113,7 @@ describe('StampLibrary', () => {
     const h = html()
     expect(h).toContain('class="stamplib__foot"')
     expect(h).toContain('role="meter"')
-    expect(h).toContain('Choose a shard to see what it adds.')
+    expect(h).not.toContain('Choose a shard to see what it adds.')
     expect(h).toMatch(/SNAP: GRID<\/span><kbd class="ws__key" aria-hidden="true">G<\/kbd>/)
     expect(h).toMatch(/<button class="stamplib__act stamplib__act--go" disabled=""/)
   })
@@ -97,6 +137,7 @@ describe('StampLibrary', () => {
   it('has no em dash, and uses lucide icons rather than emoji', () => {
     const src = readFileSync(join(__dirname, '..', 'StampLibrary.tsx'), 'utf8')
     expect(src).not.toContain('—')
+    expect(src).not.toMatch(/\bstand(s|ing)?\b/i)
     expect(src).not.toMatch(/[\u{1F300}-\u{1FAFF}]/u)
     expect(src).toContain("from 'lucide-react'")
   })

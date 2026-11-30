@@ -13,18 +13,19 @@
  * its reach of 3 (owner, 2026-11-28; smash.ts compiles); a longer isolated
  * build says TOO BIG FOR A BARE HAND.
  *
- * A set that is one of the game's own recipes built wrong (nearMiss.ts:
- * touching the ground or a block, or turned the wrong way) says why in the
- * warning red: "BREAKS 5 · TOUCHING THE
- * GROUND" (owner's lost Glowcore, 2026-11-28). An isolated turned recipe
- * still compiles, in either hand, as the shape it is, so it says "COMPILES ·
- * TURNED THE WRONG WAY": it will be compiled, but it is not the recipe
- * (review of #969).
+ * The words (previewLabel, the owner's ruling of 2026-11-28): a build the
+ * player knows says "COMPILES: <name>" in mint (knownBuilds.ts); a game
+ * recipe built wrong (nearMiss.ts) says only what is wrong, in the warning
+ * red ("WRONG BLOCK", "MISSING A BLOCK", "TURNED", "NOT AIR GAPPED"); any
+ * other isolated build with a placed block says UNKNOWN RESULT in grey; the
+ * rest, a natural island included, BREAKS and the count. The same words from
+ * every block of a build.
  *
- * COMPILES means the set is a construction the smash will compile: its key is
- * made and its lookup checked. It never says whether a blueprint matches:
- * that takes the key (PBKDF2, 500,000 rounds) and the relay, and the Compiler
- * tells you nothing about prizes before a smash (smash.ts).
+ * "COMPILES: <name>" means the smash yields that build's prize: the build is
+ * known on this device, compared block for block (knownBuilds.ts). UNKNOWN
+ * RESULT says only that the set will be compiled: whether a blueprint the
+ * player never saw matches takes the key (PBKDF2, 500,000 rounds) and the
+ * relay, and nothing is said of it before a smash (DECK-0010 §4.4).
  *
  * The scene draws it (scene/SmashPreview.tsx) and the HUD prints its line
  * (terrain/TerrainView.tsx SmashPreviewLabel). Here are the rules, without
@@ -37,7 +38,8 @@
 import { create } from 'zustand'
 import type { Cell } from './arrangement'
 import { compiles, smashGroup } from './smash'
-import { CAUSE_WORDS, missCause, nearMiss, tooBigBare, type MissCause, type NearMiss } from './nearMiss'
+import { CAUSE_WORDS, missCause, missLabel, nearMiss, tooBigBare, type MissCause, type NearMiss } from './nearMiss'
+import { knownName, type KnownBuild } from './knownBuilds'
 
 /** What the smash would do with the set: compile it (a construction), or only break it. */
 export type PreviewState = 'compiles' | 'breaks'
@@ -48,6 +50,8 @@ export const PREVIEW_COMPILES = '#7cffc4'
 export const PREVIEW_BREAKS = '#f47000'
 /** The warning red (styles.css --danger): a game recipe built wrong, which only breaks. */
 export const PREVIEW_NEAR_MISS = '#ff3b6b'
+/** A neutral grey: a build of placed blocks the player does not know, compiled with an unknown result. */
+export const PREVIEW_UNKNOWN = '#a9b3bd'
 
 /** How long the aim rests on a new cell before the set is worked out again (a 31 by 31 by 31 gather with the Compiler). */
 export const PREVIEW_DEBOUNCE_MS = 80
@@ -67,6 +71,10 @@ export interface Preview {
   bare: boolean
   cells: Array<[number, number, number]>
   state: PreviewState
+  /** The name of the known build the set is, exactly (knownBuilds.ts: a game recipe, or a card the player made or holds), or null. */
+  known: string | null
+  /** The words by the cross (previewLabel), worked out once with the preview, never per frame. */
+  label: string
   /** A game recipe built wrong (nearMiss.ts); null otherwise. */
   miss: NearMiss | null
   /** Bare-handed, an isolated build longer than the bare reach of 3 (nearMiss.ts tooBigBare). */
@@ -97,19 +105,52 @@ export function inSet(p: Pick<Preview, 'hit' | 'keys'>, x: number, y: number, z:
 
 /**
  * What a smash at `hit` would do, by the smash's own function (smash.ts smashGroup); null when nothing is there.
- * `natural` tells natural ground (nearMiss.ts), for TOUCHING THE GROUND beside a build as well as under it.
+ * `natural` tells natural ground (nearMiss.ts): a natural formation alone is never a recipe built wrong.
  */
-export function smashPreview(read: (x: number, y: number, z: number) => number, hit: Cell, bare: boolean, natural?: (x: number, y: number, z: number) => boolean): Preview | null {
-  const g = smashGroup(read, hit, bare)
+export function smashPreview(read: (x: number, y: number, z: number) => number, hit: Cell, bare: boolean, natural?: (x: number, y: number, z: number) => boolean, known: ReadonlyArray<KnownBuild> = []): Preview | null {
+  const g = smashGroup(read, hit, bare, natural)
   if (!g.smash.length) return null
   // A construction compiles in either hand; the reach decided what was gathered (smash.ts compiles).
   const compiled = compiles(g.arrangement)
   const keys = new Set<number>()
   for (const c of g.smash) keys.add(packCell(c[0] - hit[0], c[1] - hit[1], c[2] - hit[2]))
+  // A known build is what it is: never also called a game recipe built wrong (review of #984).
+  const name = knownName(g.arrangement, known)
   // Built wrong: touching or in the wrong hand only breaks; turned may compile, as another shape (nearMiss.ts).
-  const miss = nearMiss(read, hit, natural)
-  const tooBig = !compiled && !miss && tooBigBare(read, hit, bare, g.arrangement)
-  return { hit: [hit[0], hit[1], hit[2]], bare, cells: g.smash, state: compiled ? 'compiles' : 'breaks', miss, tooBig, keys }
+  const miss = name ? null : nearMiss(read, hit, natural)
+  const tooBig = !compiled && !miss && !g.naturalOnly && tooBigBare(read, hit, bare, g)
+  const p = { hit: [hit[0], hit[1], hit[2]] as Cell, bare, cells: g.smash, state: (compiled ? 'compiles' : 'breaks') as PreviewState, known: name, miss, tooBig, keys, label: '' }
+  p.label = previewLabel(p)
+  return p
+}
+
+/** What a build of placed blocks the player does not know says by the cross (owner's words, 2026-11-28). */
+export const UNKNOWN_RESULT = 'UNKNOWN RESULT'
+
+/**
+ * The words by the cross (owner's ruling, 2026-11-28: "COMPILE means it is a known recipe you have or have made
+ * before, and it shows the name too. 'COMPILES: Item Name'. Otherwise, 'UNKNOWN RESULT' if its a built (not natural)
+ * island. BREAKS if the island or land is unbuilt (natural)."):
+ *
+ * - a known build (knownBuilds.ts) says COMPILES and its name, "COMPILES: The Quarry Charge";
+ * - a game recipe built wrong says only what is wrong ("WRONG BLOCK", "MISSING A BLOCK", "TURNED", "NOT AIR GAPPED");
+ * - any other isolated build with a placed block says UNKNOWN RESULT (a blueprint the player never saw may match it,
+ *   and nothing is said of that before the smash: DECK-0010 §4.4);
+ * - anything else, natural ground alone included, BREAKS and the count, with TOO BIG FOR A BARE HAND when that is why.
+ */
+export function previewLabel(p: Pick<Preview, 'state' | 'cells' | 'known' | 'miss' | 'tooBig'>): string {
+  if (p.known) return `COMPILES: ${p.known}`
+  if (p.miss) return missLabel(p.miss)
+  if (p.state === 'compiles') return UNKNOWN_RESULT
+  return previewLine(p.state, p.cells.length, p.tooBig ? 'big' : null)
+}
+
+/** The colour of a preview: mint for a known build, grey for an unknown result, red for a recipe built wrong or too big, orange for BREAKS. */
+export function previewColorOf(p: Pick<Preview, 'state' | 'known' | 'miss' | 'tooBig'>): string {
+  if (p.known) return PREVIEW_COMPILES
+  const cause = previewCause(p)
+  if (cause) return PREVIEW_NEAR_MISS
+  return p.state === 'compiles' ? PREVIEW_UNKNOWN : PREVIEW_BREAKS
 }
 
 /** Why the preview warns: a recipe built wrong, or a build too big for a bare hand; null when it does not. */
@@ -122,7 +163,7 @@ export function previewColor(state: PreviewState, cause: MissCause | null = null
   return cause ? PREVIEW_NEAR_MISS : state === 'compiles' ? PREVIEW_COMPILES : PREVIEW_BREAKS
 }
 
-/** The line by the cross: COMPILES, or BREAKS and how many blocks, and why a recipe built wrong will not make its prize. */
+/** The bare line for a state, COMPILES or BREAKS and how many blocks, with a cause's words: previewLabel says what the HUD shows. */
 export function previewLine(state: PreviewState, count: number, cause: MissCause | null = null): string {
   const head = state === 'compiles' ? 'COMPILES' : `BREAKS ${count}`
   return cause ? `${head} · ${CAUSE_WORDS[cause]}` : head
@@ -192,6 +233,8 @@ export interface PreviewAim {
   z: number
   bare: boolean
   version: number
+  /** The known builds the preview is worked out with (store/knownBuildsNow.ts): a new list works it out again. */
+  known?: object
 }
 
 /**
@@ -209,6 +252,7 @@ export class PreviewTracker {
   private doneX = 0; private doneY = 0; private doneZ = 0
   private doneBare = false
   private doneVersion = -1
+  private doneKnown: object | undefined = undefined
   private has = false
   private seenField: object | null = null
   private seenX = 0; private seenY = 0; private seenZ = 0
@@ -228,8 +272,15 @@ export class PreviewTracker {
   /** One frame's aim; returns what to show now (the preview, the old one while a new aim waits, or null). */
   step(aim: PreviewAim | null, now: number): Preview | null {
     if (!aim) { this.clear(); return null }
-    if (this.has && aim.field === this.doneField && aim.x === this.doneX && aim.y === this.doneY && aim.z === this.doneZ && aim.bare === this.doneBare && aim.version === this.doneVersion) {
+    if (this.has && aim.field === this.doneField && aim.x === this.doneX && aim.y === this.doneY && aim.z === this.doneZ && aim.bare === this.doneBare && aim.version === this.doneVersion && aim.known === this.doneKnown) {
       this.seenField = null
+      return this.current
+    }
+    // Only what is known changed (a card checked, a mute, another identity): worked out again at once, same aim.
+    if (this.has && aim.field === this.doneField && aim.x === this.doneX && aim.y === this.doneY && aim.z === this.doneZ && aim.bare === this.doneBare && aim.version === this.doneVersion) {
+      this.computed++
+      this.current = this.compute(aim)
+      this.doneKnown = aim.known
       return this.current
     }
     if (aim.field !== this.seenField || aim.x !== this.seenX || aim.y !== this.seenY || aim.z !== this.seenZ || aim.bare !== this.seenBare || aim.version !== this.seenVersion) {
@@ -240,7 +291,7 @@ export class PreviewTracker {
       this.computed++
       this.current = this.compute(aim)
       this.has = true
-      this.doneField = aim.field; this.doneX = aim.x; this.doneY = aim.y; this.doneZ = aim.z; this.doneBare = aim.bare; this.doneVersion = aim.version
+      this.doneField = aim.field; this.doneX = aim.x; this.doneY = aim.y; this.doneZ = aim.z; this.doneBare = aim.bare; this.doneVersion = aim.version; this.doneKnown = aim.known
       this.seenField = null
       return this.current
     }
@@ -257,16 +308,22 @@ export interface SmashPreviewShown {
   count: number
   /** Why a game recipe built wrong will not compile (nearMiss.ts), or null. */
   cause: MissCause | null
+  /** The words by the cross (previewLabel), or empty with nothing shown. */
+  label: string
+  /** The mark's colour (previewColorOf). */
+  color: string
 }
 
 /** The preview on screen, for the HUD's line: set by the scene only when it changes, never per frame. */
-export const useSmashPreview = create<SmashPreviewShown>(() => ({ state: null, count: 0, cause: null }))
+export const useSmashPreview = create<SmashPreviewShown>(() => ({ state: null, count: 0, cause: null, label: '', color: '' }))
 
 /** Tell the HUD what is shown, only when that changed. */
 export function showPreview(p: Preview | null): void {
   const state = p?.state ?? null
   const count = p?.cells.length ?? 0
   const cause = previewCause(p)
+  const label = p?.label ?? ''
+  const color = p ? previewColorOf(p) : ''
   const now = useSmashPreview.getState()
-  if (now.state !== state || now.count !== count || now.cause !== cause) useSmashPreview.setState({ state, count, cause })
+  if (now.state !== state || now.count !== count || now.cause !== cause || now.label !== label || now.color !== color) useSmashPreview.setState({ state, count, cause, label, color })
 }

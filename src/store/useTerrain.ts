@@ -16,7 +16,17 @@
  * ground revision it was first surveyed at (DECK-0009 §3.10, §7.5;
  * lib/terrain/groundRevision.ts), so its ground never shifts under a
  * build: groundFor gives any chunk's ground at the revision you see it at.
- * While LIVE, each chunk's changes are
+ * A chunk whose base is open ground (DECK-0009 §3.10a: a develop came first)
+ * draws every cell nobody changed empty, and mining there gives only blocks
+ * someone placed. DEVELOP (develop, the explicit action on SURVEY's hold)
+ * makes one where nothing is claimed, and a first claim on a plot you see
+ * developed develops it too (§3.10a rule 2). A develop is kept on this
+ * device where earlier builds do not look (lib/terrain/terrainDb.ts), and
+ * a claim never changes. In your own home, a chunk you have not claimed
+ * waits for your SURVEY or DEVELOP: nobody else's claim decides it once
+ * you build there, so nothing is claimed for you by a placed block. Changes
+ * in a plane of yours at a ground this build does not know are refused
+ * (lockedHere). While LIVE, each chunk's changes are
  * shared as this device's block layer, and other builders' layers near you
  * are read and stacked with yours (store/terrainShare.ts, DECK-0009 §5 to
  * §7, the Stack); LOCAL shares nothing.
@@ -50,7 +60,8 @@ import { RING, TerrainWorld, REACH, type Change, type ChunkSlot } from '../lib/t
 import { applyLayer, encodeLayer, isLayer, layerRevision, rebaseBlocks, type Layer } from '../lib/terrain/layer'
 import type { GroundFacts } from '../lib/terrain/assay'
 import { generateChunk } from '../lib/terrain/blocksClient'
-import { groundWriteRevision, type GroundRevision } from '../lib/terrain/groundRevision'
+import { OPEN_GROUND, groundWriteRevision, isGroundRevision, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
+import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
@@ -62,8 +73,9 @@ import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
 import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/airPlace'
 import {
-  addExplicit, applyCarried, connectShareHost, explicitCells, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, othersRevision, prepareChunk, publishedPlane, READ_RING, identityLeaving,
-  readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf,
+  addExplicit, applyCarried, connectShareHost, explicitCells, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, READ_RING, identityLeaving,
+  readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
+  authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop,
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
 import { quarryHooks } from './quarryHooks'
@@ -105,6 +117,8 @@ export interface TerrainSession {
   revisions: Map<string, ChunkSurvey>
   /** Chunks whose stored layer this build cannot read: drawn as the bare ground and never folded, so the layer is never overwritten. */
   unreadable: Set<string>
+  /** Chunks this identity claimed at a stored revision this build does not know (terrainDb.ts storedRevision): not drawn as yours, never written. */
+  unknown: Set<string>
   /** Chunks being read and generated. */
   building: Set<string>
   nextSeq: number
@@ -168,6 +182,14 @@ export interface TerrainState {
   from: PadMode
   /** SURVEY a chunk, by key. */
   survey: (key: string) => Promise<void>
+  /**
+   * DEVELOP a chunk, by key (DECK-0009 §3.10a): claim it on open ground, a
+   * flat plot with no generated rock, ore or rare blocks, to build on with
+   * blocks mined elsewhere. Only where it is offered (developOffered).
+   * `taken` runs once the offer has been asked again and holds, as the
+   * develop goes ahead (the bright flash waits for it).
+   */
+  develop: (key: string, taken?: () => void) => Promise<void>
   /** Mine the block a ray hit (cs offsets). True when it was mined. */
   mine: (hit: RayHit | null) => boolean
   /**
@@ -242,7 +264,7 @@ export function slotInReach(s: Pick<TerrainSession, 'world'>, key: string, head:
 }
 
 /** The plain words for PLACE with the charges chosen and none left. */
-export const NO_CHARGES = 'No Quarry Charges left: compile more from the Quarry Charge blueprint.'
+export const NO_CHARGES = 'No Quarry Charges left: compile more.'
 
 // Where a Quarry Charge is armed (store/quarryHooks.ts; store/useQuarry.ts sets it).
 export { quarryHooks } from './quarryHooks'
@@ -258,7 +280,7 @@ const nowSeconds = (): number => Math.floor(Date.now() / 1000)
  * ground (`layerGround`, at the layer's own revision) is read over that one,
  * and the cells it never changed take this one's (layer.ts rebaseBlocks).
  */
-function builtBlocks(s: TerrainSession, key: string, generated: Uint8Array, revision: GroundRevision, layerGround: Uint8Array | null = null): Uint8Array {
+function builtBlocks(s: TerrainSession, key: string, generated: Uint8Array, revision: BaseGround, layerGround: Uint8Array | null = null): Uint8Array {
   const layer = s.layers.get(key)
   const lr = layer ? layerRevision(layer) : null
   let applied: Uint8Array | null = null
@@ -289,9 +311,71 @@ function builtBlocks(s: TerrainSession, key: string, generated: Uint8Array, revi
  */
 function yieldOf(slot: ChunkSlot & { own: Uint8Array }, cell: number, shown: number): number {
   const yours = slot.own[cell]
-  // The common case first: a cell you changed, or a base at your own revision, gives your own block.
-  if (!slot.generated || yours !== slot.generated[cell] || shownRevision(slot.key) === (slot.revision ?? 2)) return yours
+  // The common case first: a cell you changed gives your own block.
+  if (!slot.generated || yours !== slot.generated[cell]) return yours
+  const base = shownRevision(slot.key)
+  // Open ground (DECK-0009 §3.10a rule 5): never a block of a generated ground, only one placed. The ground under your
+  // blocks is not what you see there, so a cell you never changed gives nothing; one you set explicitly is yours.
+  if (base === OPEN_GROUND) return explicitCells(slot.key).has(cell) ? yours : EMPTY
+  // A base at your own revision gives your own block.
+  if (base === (slot.revision ?? 2)) return yours
   return shownFromBase(slot.key, cell) && !explicitCells(slot.key).has(cell) ? shown : yours
+}
+
+/** The revision a chunk's ground is generated at for a base (§3.10a): open ground generates nothing, so under a plot the ground a survey would reveal now is made, never drawn (composeView draws the plot empty). */
+const generatorRevision = (r: BaseGround | null): GroundRevision => (isGroundRevision(r) ? r : groundWriteRevision())
+
+/**
+ * A chunk's ground at a base (§3.10a): the generator's at a revision, with
+ * what it said of it (for the survey card); open ground is every cell
+ * empty, made by nobody, with no facts.
+ */
+async function groundOfBase(base: ChunkBase, r: BaseGround): Promise<{ blocks: Uint8Array; facts: GroundFacts | null }> {
+  if (r === OPEN_GROUND) return { blocks: new Uint8Array(CELLS), facts: null }
+  const g = await generateChunk(base, r)
+  return { blocks: g.blocks, facts: typeof g.family === 'string' ? { family: g.family, maxK: g.maxK, meanK: g.meanK, top: g.top } : null }
+}
+
+/**
+ * Whether you may not change a chunk in this release (DECK-0009 §3.10), and
+ * so are told NEWER_NEEDED: your published plane there names a ground it
+ * does not implement, or this device kept your claim there at a revision it
+ * does not know (terrainDb.ts storedRevision: do not draw, do not write).
+ */
+export function lockedHere(s: TerrainSession, slot: ChunkSlot | null): boolean {
+  if (!slot) return false
+  return planeLocked(slot.key) || s.unknown.has(slot.key)
+}
+
+/** Whether a chunk is in your own home (§7.2): there only your claims count once you build, so nobody else's decides your first one (§3.10a rule 1). */
+function inOwnHome(s: TerrainSession, key: string): boolean {
+  const base = parseChunkKey(key)
+  return !!base && inHome(s.owner, base)
+}
+
+/**
+ * A chunk of your own home you have not claimed, though someone else did:
+ * it waits for your SURVEY or DEVELOP (§3.10a rule 1; release 1's
+ * follow-ups 5 and 8), never claimed for you by a placed block, so nothing
+ * appears round you that you did not choose.
+ */
+function homeWaiting(s: TerrainSession, slot: ChunkSlot): boolean {
+  return !slot.own && !s.surveyedKeys.has(slot.key) && inOwnHome(s, slot.key) && authorClaims(slot.key).length === 0
+}
+
+/**
+ * Whether DEVELOP is offered on a chunk (DECK-0009 §3.10a rule 1): its
+ * layers and your other keys' have been read; nothing you count claims it
+ * (in your own home, nobody else's claim is taken into account); you claim
+ * nothing there under any key, on this device or another, whatever its
+ * ground; and it is not in someone else's home who has built there.
+ */
+export function developOffered(key: string | null, s: TerrainSession | null = terrainSession): boolean {
+  if (!s || !key) return false
+  const slot = s.world.slotByKey(key)
+  if (!slot || !slot.inSpace || slot.own || s.surveyedKeys.has(key) || s.unknown.has(key) || s.building.has(key)) return false
+  if (!chunkRead(key) || homeOwnerHere(key)) return false
+  return mayDevelop({ view: othersSurveys(key), authorClaims: authorClaims(key), inOwnHome: inOwnHome(s, key) })
 }
 
 /**
@@ -307,21 +391,89 @@ function surveyShown(s: TerrainSession, slot: ChunkSlot | null): slot is ChunkSl
   if (!slot) return false
   if (slot.own) return true
   if (!slot.generated || !slot.inSpace || s.building.has(slot.key) || !surveyedForYou(slot.key)) return false
+  // In your own home, a chunk only others claimed waits for your own SURVEY or DEVELOP (homeWaiting).
+  if (homeWaiting(s, slot)) return false
+  // Your first claim takes the base you are shown (§3.10, §3.10a rule 2): a plot someone developed is developed in your layer too,
+  // over open ground; ground someone surveyed is surveyed at its revision. Kept from now on.
+  const open = othersRevision(slot.key) === OPEN_GROUND
+  const revision: BaseGround = open ? OPEN_GROUND : slot.revision ?? 2
+  const generated = open ? new Uint8Array(CELLS) : slot.generated
   s.surveyedKeys.add(slot.key)
-  // Your survey takes the revision it is surveyed at for you: the ground you are shown (§3.10), kept from now on.
-  const revision = slot.revision ?? 2
   const at: ChunkSurvey = s.revisions.get(slot.key) ?? { revision, surveyed: nowSeconds() }
   s.revisions.set(slot.key, at)
-  const own = builtBlocks(s, slot.key, slot.generated, revision)
-  applyCarried(slot.key, own, slot.generated, revision)
+  const own = builtBlocks(s, slot.key, generated, revision)
+  applyCarried(slot.key, own, generated, revision)
+  slot.generated = generated
+  slot.revision = revision
+  if (open) slot.ground = null
   slot.own = own
   if (s.db) keep(writeSurveyed(s.db, s.owner, slot.key, Date.now(), at))
   // The survey is shared like any change (DECK-0009 §3.1), with the change about to be made.
   noteChange(slot.key)
-  s.world.setBlocks(slot.key, slot.generated, viewOf(slot.key, slot.generated, own, revision, at.surveyed))
+  s.world.setBlocks(slot.key, generated, viewOf(slot.key, generated, own, revision, at.surveyed))
   s.version++
   return true
 }
+
+/**
+ * Claim a chunk, by key: SURVEY it (its generated ground revealed) or
+ * DEVELOP it (open ground, §3.10a), as `choice` says. Says why in plain
+ * words when it cannot. A first survey outside your own home takes the base
+ * others' claims give you (§3.10; a plot there is developed, rule 2); in
+ * your own home, nobody else's claim is taken into account (§3.10a rule 1;
+ * release 1's follow-up 8), so it is the newest revision. A develop only
+ * where it is offered (developOffered), asked again once your published
+ * layer here is read.
+ */
+async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () => void): Promise<void> {
+  const st = useTerrain.getState()
+  const s = terrainSession
+  if (!s || st.surveying.includes(key)) return
+  const slot = s.world.slotByKey(key)
+  if (!slot) return
+  if (!slot.inSpace) { st.say('That chunk is past the edge of cyberspace.'); return }
+  if (slot.own || s.building.has(key)) return
+  if (!slotInReach(s, key)) { st.say(OUT_OF_REACH); return }
+  // A plane this release cannot write is never claimed (§3.10): asked now, and again once what your published layer holds here is read.
+  if (lockedHere(s, slot)) { st.say(NEWER_NEEDED); return }
+  const develop = choice === 'develop'
+  if (develop && !developOffered(key, s)) { st.say(DEVELOP_TAKEN); return }
+  useTerrain.setState({ surveying: [...st.surveying, key] })
+  const had = s.revisions.get(key)
+  const first = firstClaimGround({ view: othersSurveys(key), authorClaims: [], inOwnHome: inOwnHome(s, key), choice, newest: groundWriteRevision() })
+  const at: ChunkSurvey = had ?? { revision: first ?? groundWriteRevision(), surveyed: nowSeconds() }
+  try {
+    await prepareChunk(key)
+    if (terrainSession !== s) return
+    if (lockedHere(s, slot)) { useTerrain.getState().say(NEWER_NEEDED); return }
+    if (develop && !developOffered(key, s)) { useTerrain.getState().say(DEVELOP_TAKEN); return }
+    taken?.()
+    s.surveyedKeys.add(key)
+    s.revisions.set(key, at)
+    await build(s, slot)
+    if (terrainSession !== s) return
+    // Kept on the device: a develop where no earlier build looks (terrainDb.ts writeSurveyed).
+    if (s.db) keep(writeSurveyed(s.db, s.owner, key, Date.now(), s.revisions.get(key) ?? at))
+    // A claim is shared like any change (DECK-0009 §3.1, §3.10a).
+    noteChange(key)
+    clearWalker(s, key)
+    // A develop is its own count: never a survey in the MINING numbers, nor the tour's "surveyed".
+    if (at.revision === OPEN_GROUND) noteMining({ type: 'develop', chunk: key }, s.owner)
+    else { count('surveyed'); noteMining({ type: 'survey', chunk: key }, s.owner) }
+    useTerrain.getState().say(at.revision === OPEN_GROUND ? DEVELOPED_WORDS : 'Terrain revealed from cyberspace\'s structure.')
+  } catch {
+    s.surveyedKeys.delete(key)
+    if (!had) s.revisions.delete(key)
+    useTerrain.getState().say(develop ? 'That chunk could not be developed. Try again.' : 'That chunk could not be surveyed. Try again.')
+  } finally {
+    useTerrain.setState({ surveying: useTerrain.getState().surveying.filter((k) => k !== key) })
+  }
+}
+
+/** Said once a chunk is developed: the plot is yours to build on. */
+export const DEVELOPED_WORDS = 'Developed.'
+/** Said when DEVELOP is asked where it is not offered (§3.10a rule 1). */
+export const DEVELOP_TAKEN = 'Only an unclaimed chunk can be developed.'
 
 export const useTerrain = create<TerrainState>((set, get) => ({
   from: 'hop',
@@ -374,38 +526,9 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     void syncTerrain()
   },
 
-  survey: async (key) => {
-    const s = terrainSession
-    if (!s || get().surveying.includes(key)) return
-    const slot = s.world.slotByKey(key)
-    if (!slot) return
-    if (!slot.inSpace) { get().say('That chunk is past the edge of cyberspace.'); return }
-    if (slot.own || s.building.has(key)) return
-    if (!slotInReach(s, key)) { get().say(OUT_OF_REACH); return }
-    set({ surveying: [...get().surveying, key] })
-    // A first survey takes the base revision others' surveys give you, else the revision this release writes (§3.10).
-    const had = s.revisions.get(key)
-    const at: ChunkSurvey = had ?? { revision: othersRevision(key) ?? groundWriteRevision(), surveyed: nowSeconds() }
-    try {
-      s.surveyedKeys.add(key)
-      s.revisions.set(key, at)
-      await build(s, slot)
-      if (terrainSession !== s) return
-      if (s.db) keep(writeSurveyed(s.db, s.owner, key, Date.now(), s.revisions.get(key) ?? at))
-      // A survey is shared like any change (DECK-0009 §3.1).
-      noteChange(key)
-      clearWalker(s, key)
-      count('surveyed')
-      noteMining({ type: 'survey', chunk: key }, s.owner)
-      get().say('Terrain revealed from cyberspace\'s structure.')
-    } catch {
-      s.surveyedKeys.delete(key)
-      if (!had) s.revisions.delete(key)
-      get().say('That chunk could not be surveyed. Try again.')
-    } finally {
-      set({ surveying: get().surveying.filter((k) => k !== key) })
-    }
-  },
+  survey: (key) => claimChunk(key, 'survey'),
+
+  develop: (key, taken) => claimChunk(key, 'develop', taken),
 
   mine: (hit) => {
     const s = terrainSession
@@ -416,7 +539,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (id <= EMPTY) return false
     // A chunk someone else surveyed is yours to build in at once (surveyShown); one nobody surveyed is never drawn.
     const at = s.world.locate(dx, dy, dz)
-    if (!surveyShown(s, at.slot)) { get().say('Survey this chunk before building in it.'); return false }
+    if (lockedHere(s, at.slot)) { get().say(NEWER_NEEDED); return false }
+    if (!surveyShown(s, at.slot)) { get().say('Survey this chunk first.'); return false }
     // What is yours in that cell: someone else's block mined is gone for you (and for whoever ranks you first), never carried; the base you were shown is.
     const yours = yieldOf(at.slot, at.cell, id)
     const change = s.world.setCs(dx, dy, dz, EMPTY)
@@ -454,9 +578,9 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (!hit && !airPlacing() && placeable(inv) !== null) hintAirOff(get().say)
       return false
     }
-    if (isCompiler(id)) { get().say('The Compiler is in your hand: choose a block to place.'); return false }
+    if (isCompiler(id)) { get().say('Choose a block to place.'); return false }
     if (isQuarry(id) && !((inv.charges ?? 0) > 0)) { get().say(NO_CHARGES); return false }
-    if (!isQuarry(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left: mine some first.` : 'Nothing to place: mine a block first.'); return false }
+    if (!isQuarry(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }
     const cell = target.cell
     const [dx, dy, dz] = cell
     if (target.kind === 'air') {
@@ -469,8 +593,9 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (isSolid(s.world.blockCs(dx, dy, dz))) return false
     const slot = s.world.slotAtCs(dx, dy, dz)
     // Never where you stand: the walk's own gibson. Asked first, so a refused place never surveys the chunk for you.
-    if (walkerAt(s, cell)) { get().say('You are standing there: step back to place it.'); return false }
-    if (!surveyShown(s, slot)) { get().say('Survey this chunk before building in it.'); return false }
+    if (walkerAt(s, cell)) { get().say('Step back to place it.'); return false }
+    if (lockedHere(s, slot)) { get().say(NEWER_NEEDED); return false }
+    if (!surveyShown(s, slot)) { get().say('Survey this chunk first.'); return false }
     if (isQuarry(id)) {
       // A charge is placed like a block but is not one: it arms where it stands and writes nothing until its blast (store/useQuarry.ts).
       if (quarryHooks.chargeAt?.(cell)) { get().say('A charge is already there.'); return false }
@@ -504,8 +629,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const at = slot ?? inv.slot
     if (at < 0 || at >= HOTBAR_SLOTS) return
     // Slot 1 holds the Compiler for good once it is made (owner, 2026-11-27), and the charges keep theirs.
-    if (isCompiler(inv.hotbar[at])) { get().say('Slot 1 holds the Compiler: choose another slot.'); return }
-    if (isQuarry(inv.hotbar[at])) { get().say(`Slot ${at + 1} holds the Quarry Charges: choose another slot.`); return }
+    if (isCompiler(inv.hotbar[at])) { get().say('Slot 1 holds the Compiler.'); return }
+    if (isQuarry(inv.hotbar[at])) { get().say(`Slot ${at + 1} holds the Quarry Charges.`); return }
     const hotbar = inv.hotbar.map((h) => (h === id ? 0 : h))
     hotbar[at] = id
     saveInventory({ ...inv, hotbar, slot: at })
@@ -532,7 +657,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       const id = s.world.blockCs(c[0], c[1], c[2])
       if (id <= EMPTY) continue
       const at = s.world.locate(c[0], c[1], c[2])
-      if (!surveyShown(s, at.slot)) continue
+      if (lockedHere(s, at.slot) || !surveyShown(s, at.slot)) continue
       // What is yours in that cell: someone else's block taken is gone for you, never carried; the base you were shown is.
       const yours = yieldOf(at.slot, at.cell, id)
       const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
@@ -550,7 +675,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (!s) return 'Nothing to clear here.'
     if (cells.some((c) => !cellInReach(s, c))) return OUT_OF_REACH
     const slots = new Set<ChunkSlot | null>(cells.map((c) => s.world.slotAtCs(c[0], c[1], c[2])))
-    for (const sl of slots) if (!surveyShown(s, sl)) return 'Survey this chunk before building in it.'
+    for (const sl of slots) if (lockedHere(s, sl)) return NEWER_NEEDED
+    for (const sl of slots) if (!surveyShown(s, sl)) return 'Survey this chunk first.'
     const changes: Change[] = []
     for (const [dx, dy, dz] of cells) {
       const change = s.world.setCs(dx, dy, dz, EMPTY)
@@ -599,9 +725,10 @@ export function airRefusal(s: TerrainSession, air: AirAim): string | null {
   if (problem) return problem
   if (!cellInReach(s, air.cell)) return OUT_OF_REACH
   const slot = s.world.slotAtCs(air.cell[0], air.cell[1], air.cell[2])
-  if (!slot) return 'Survey this chunk before building in it.'
+  if (!slot) return 'Survey this chunk first.'
+  if (lockedHere(s, slot)) return NEWER_NEEDED
   if (slot.own) return null
-  if (!slot.generated || !slot.inSpace || s.building.has(slot.key) || !surveyedForYou(slot.key)) return 'Survey this chunk before building in it.'
+  if (!slot.generated || !slot.inSpace || s.building.has(slot.key) || !surveyedForYou(slot.key)) return 'Survey this chunk first.'
   return null
 }
 
@@ -720,18 +847,22 @@ function advanceHint(from: number): void {
 }
 
 /**
- * The ground revision a chunk is built at here (DECK-0009 §3.10, §7.5).
- * Where you surveyed it: what your published layer names (carried forward),
- * else what this device kept from your first survey, else your layer's, else
- * 2 (every chunk surveyed before revision 3). Where you did not: the base
- * others' surveys give you, else the revision a fresh survey writes.
+ * The ground a chunk is built at here (DECK-0009 §3.10, §7.5, §3.10a).
+ * Where you claimed it: what your published layer names (carried forward),
+ * else what this device kept from your first claim, else your layer's, else
+ * 2 (every chunk surveyed before revision 3); but a develop this device made
+ * stays a develop where your published layer is an earlier build's survey
+ * of the same date (cyberspace #130's Note), and it is published again
+ * (build, rewrittenDevelop). Where you did not: the base others' surveys
+ * give you, else the revision a fresh survey writes.
  */
-function chunkRevision(s: TerrainSession, key: string): GroundRevision {
-  if (!s.surveyedKeys.has(key)) return othersRevision(key) ?? groundWriteRevision()
+function chunkRevision(s: TerrainSession, key: string): BaseGround {
+  if (!s.surveyedKeys.has(key) || s.unknown.has(key)) return generatorRevision(othersRevision(key))
   const kept = s.revisions.get(key)
   const layer = s.layers.get(key)
   const pub = publishedPlane(key)
-  const revision = pub?.revision ?? kept?.revision ?? (layer ? layerRevision(layer) : null) ?? 2
+  const restoring = kept?.revision === OPEN_GROUND && !!pub && pub.revision !== OPEN_GROUND && pub.surveyed === kept.surveyed
+  const revision = restoring ? OPEN_GROUND : pub?.revision ?? kept?.revision ?? (layer ? layerRevision(layer) : null) ?? 2
   if (!kept || kept.revision !== revision) {
     const at: ChunkSurvey = { revision, surveyed: pub?.surveyed ?? kept?.surveyed ?? nowSeconds() }
     s.revisions.set(key, at)
@@ -759,23 +890,30 @@ async function build(s: TerrainSession, slot: ChunkSlot): Promise<void> {
     await prepareChunk(slot.key)
     if (terrainSession !== s) return
     const revision = chunkRevision(s, slot.key)
-    const g = await generateChunk(slot.base, revision)
-    // A layer kept against the other revision's ground is read over that one.
-    const layer = s.surveyedKeys.has(slot.key) ? s.layers.get(slot.key) : undefined
+    // Open ground (§3.10a) is every cell empty, generated by nobody.
+    const g = await groundOfBase(slot.base, revision)
+    // Yours to draw where you claimed it at a ground this build knows (a claim kept at an unknown revision is not drawn as yours).
+    const mine = s.surveyedKeys.has(slot.key) && !s.unknown.has(slot.key)
+    // A layer kept against another ground is read over that one (a develop's over a survey an earlier build folded, and back).
+    const layer = mine ? s.layers.get(slot.key) : undefined
     const lr = layer ? layerRevision(layer) : null
-    const lg = lr !== null && lr !== revision ? (await generateChunk(slot.base, lr)).blocks : null
+    const lg = lr !== null && lr !== revision ? (await groundOfBase(slot.base, lr)).blocks : null
     if (terrainSession !== s || s.world.slotByKey(slot.key) !== slot) return
-    // Your own blocks where you surveyed, and everyone else's shared layers under them (store/terrainShare.ts).
-    const own = s.surveyedKeys.has(slot.key) ? builtBlocks(s, slot.key, g.blocks, revision, lg) : null
+    // Your own blocks where you claimed it, and everyone else's shared layers under them (store/terrainShare.ts).
+    const own = mine ? builtBlocks(s, slot.key, g.blocks, revision, lg) : null
     // Blocks a new key carried in from your other keys' layers (store/terrainShare.ts, DECK-0009 §5.6) are yours here.
     if (own) applyCarried(slot.key, own, g.blocks, revision)
     slot.own = own
-    // What the generator said of this ground at this revision (its type and hardness), for the survey card (lib/terrain/assay.ts).
-    slot.ground = typeof g.family === 'string' ? { family: g.family, maxK: g.maxK, meanK: g.meanK, top: g.top } : null
+    slot.generated = g.blocks
+    // What the generator said of this ground (its type and hardness), for the survey card (lib/terrain/assay.ts); a plot has none.
+    slot.ground = g.facts
     s.world.setBlocks(slot.key, g.blocks, viewOf(slot.key, g.blocks, own, revision, s.revisions.get(slot.key)?.surveyed))
     slot.revision = revision
     s.version++
     useTerrain.setState({ waiting: countWaiting(s) })
+    // A develop of yours an earlier build published again as a survey of the same date goes out again as the develop (§3.10a).
+    const kept = s.revisions.get(slot.key)
+    if (own && revision === OPEN_GROUND && kept?.revision === OPEN_GROUND && rewrittenDevelop(slot.key, kept.surveyed)) noteChange(slot.key)
   } finally {
     s.building.delete(slot.key)
   }
@@ -785,7 +923,7 @@ async function build(s: TerrainSession, slot: ChunkSlot): Promise<void> {
 function makeField(owner: string, plane: number, at: Position): TerrainSession {
   const world = new TerrainWorld(chunkOf(at.x, at.y, at.z, plane), CS_AXES)
   const s: TerrainSession = {
-    owner, plane, world, pending: new Map(), layers: new Map(), surveyedKeys: new Set(), revisions: new Map(), unreadable: new Set(), building: new Set(),
+    owner, plane, world, pending: new Map(), layers: new Map(), surveyedKeys: new Set(), revisions: new Map(), unreadable: new Set(), unknown: new Set(), building: new Set(),
     nextSeq: 1, db: null, version: 0, ready: Promise.resolve(), kept: 'loading',
   }
   s.ready = (async () => {
@@ -797,6 +935,7 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       if (terrainSession !== s) { db.close(); return }
       for (const k of kept.surveyed) s.surveyedKeys.add(k)
       for (const [k, at] of kept.revisions) s.revisions.set(k, at)
+      for (const k of kept.unknown) s.unknown.add(k)
       s.nextSeq = Math.max(s.nextSeq, kept.nextSeq)
       s.db = db
       await loadBuilder(db, owner).catch(() => undefined)
@@ -941,8 +1080,9 @@ export function surveyTarget(s: TerrainSession | null = terrainSession): string 
   if (!s) return null
   const w = offsetOf(s, headNow())
   const here = s.world.slotAtCs(w[0], w[1], w[2])
-  // Only chunks nobody has surveyed for you: one someone else surveyed is built in at once (surveyShown).
-  const open = (sl: ChunkSlot): boolean => sl.inSpace && !sl.own && !surveyedForYou(sl.key) && slotInReach(s, sl.key)
+  // Only chunks nobody has surveyed for you: one someone else surveyed is built in at once (surveyShown), except in your own
+  // home, where a chunk only others claimed waits for your SURVEY or DEVELOP (homeWaiting).
+  const open = (sl: ChunkSlot): boolean => sl.inSpace && !sl.own && !s.unknown.has(sl.key) && slotInReach(s, sl.key) && (!surveyedForYou(sl.key) || homeWaiting(s, sl))
   if (here && open(here)) return here.key
   const look = walkLookDirection()
   if (!look.valid) return null
@@ -966,6 +1106,8 @@ export function hereSurveyedBy(s: TerrainSession | null = terrainSession): 'you'
   const here = s.world.slotAtCs(w[0], w[1], w[2])
   if (!here || !here.inSpace) return null
   if (s.surveyedKeys.has(here.key)) return 'you'
+  // A chunk of your own home only others claimed waits for your own SURVEY (homeWaiting): unsurveyed for you, so the tour asks for one.
+  if (homeWaiting(s, here)) return null
   return surveyedForYou(here.key) ? 'someone' : null
 }
 
@@ -980,6 +1122,8 @@ export function cardChunkHere(s: TerrainSession | null = terrainSession): string
   const here = s.world.slotAtCs(w[0], w[1], w[2])
   // Its blocks stay drawn while it is built again (a reground at another revision): CARD stays with them (review of #956).
   if (!here || !here.inSpace || !here.blocks) return null
+  // A chunk of your own home only others claimed is SURVEY's (homeWaiting), not a card.
+  if (homeWaiting(s, here)) return null
   return s.surveyedKeys.has(here.key) || surveyedForYou(here.key) ? here.key : null
 }
 
@@ -1049,8 +1193,9 @@ function redisplay(key: string): void {
   const slot = s.world.slotByKey(key)
   if (!slot?.generated) { void syncTerrain(); return }
   if (!slot.own && !s.building.has(key)) {
+    // Open ground makes no ground: a plot is drawn empty over whatever ground the chunk holds (composeView).
     const want = othersRevision(key)
-    if (want !== null && want !== (slot.revision ?? 2)) { void reground(s, slot, want); return }
+    if (want !== null && want !== OPEN_GROUND && want !== (slot.revision ?? 2)) { void reground(s, slot, want); return }
   }
   s.world.setBlocks(key, slot.generated, viewOf(key, slot.generated, slot.own ?? null, slot.revision ?? 2, s.revisions.get(key)?.surveyed))
   s.version++
@@ -1078,9 +1223,10 @@ const keyOf = (chunk: string | ChunkBase): string => (typeof chunk === 'string' 
  * The ground revision you see a chunk at (DECK-0009 §3.10, §7.5): the base
  * it is drawn over; where you surveyed it, the revision it keeps; where
  * someone else did, the base their surveys give you; and where nobody did,
- * the revision a survey of yours would reveal now.
+ * the revision a survey of yours would reveal now. Open ground (0) where a
+ * develop comes first for you (§3.10a).
  */
-export function groundRevisionFor(chunk: string | ChunkBase, s: TerrainSession | null = terrainSession): GroundRevision {
+export function groundRevisionFor(chunk: string | ChunkBase, s: TerrainSession | null = terrainSession): BaseGround {
   const key = keyOf(chunk)
   const shown = shownRevision(key)
   if (shown !== null) return shown
@@ -1094,36 +1240,41 @@ export function groundRevisionFor(chunk: string | ChunkBase, s: TerrainSession |
  * a chunk, so nothing counts or draws a revision the chunk is not. A copy:
  * the caller may keep or change it. With it, what the generator said of that
  * ground (its type and terrain K, lib/terrain/assay.ts GroundFacts), for the
- * survey card.
+ * survey card. Open ground (§3.10a) is every cell empty, with no facts: a
+ * plot has no ground type and no hardness.
  */
-export async function groundFor(chunk: string | ChunkBase): Promise<{ revision: GroundRevision; blocks: Uint8Array; base: ChunkBase; facts: GroundFacts | null }> {
+export async function groundFor(chunk: string | ChunkBase): Promise<{ revision: BaseGround; blocks: Uint8Array; base: ChunkBase; facts: GroundFacts | null }> {
   const key = keyOf(chunk)
   const base = typeof chunk === 'string' ? parseChunkKey(chunk) : chunk
   if (!base) throw new Error(`not a chunk: ${key}`)
   const s = terrainSession
   const revision = groundRevisionFor(key, s)
+  if (revision === OPEN_GROUND) return { revision, blocks: new Uint8Array(CELLS), base, facts: null }
   const slot = s?.world.slotByKey(key)
   if (slot?.generated && (slot.revision ?? 2) === revision && slot.ground !== undefined) return { revision, blocks: slot.generated.slice(), base, facts: slot.ground }
   const g = await generateChunk(base, revision)
   return { revision, blocks: g.blocks, base, facts: typeof g.family === 'string' ? { family: g.family, maxK: g.maxK, meanK: g.meanK, top: g.top } : null }
 }
 
-connectShareHost({
+/** What the field hands store/terrainShare.ts (exported for tests: a rebase or adopt for another identity does nothing). */
+export const terrainShareHost: Parameters<typeof connectShareHost>[0] & object = {
   field: () => {
     const s = terrainSession
     return s ? {
       owner: s.owner, plane: s.plane, db: s.db, slot: (key) => s.world.slotByKey(key), surveyed: (key) => s.surveyedKeys.has(key),
       surveyedAt: (key) => (s.surveyedKeys.has(key) ? s.revisions.get(key)?.surveyed : undefined),
+      developedAt: (key) => { const r = s.revisions.get(key); return s.surveyedKeys.has(key) && r?.revision === OPEN_GROUND ? r.surveyed : undefined },
     } : null
   },
   head: headNow,
   active: () => useTerrain.getState().active,
   fold: async (key) => { const s = terrainSession; if (s) await foldKey(s, key) },
   redisplay,
-  adopt: async (key, cells) => {
+  adopt: async (owner, key, cells) => {
     const s = terrainSession
     const slot = s?.world.slotByKey(key)
-    if (!s || !slot?.generated || !slot.own) return
+    // Only the identity whose publish asked: a switch of identity mid-publish never touches another identity's blocks.
+    if (!s || s.owner !== owner || !slot?.generated || !slot.own) return
     // Another key's blocks a new key started from (store/terrainShare.ts, DECK-0009 §5.6): yours on this device now.
     for (const [c, v] of cells) slot.own[c] = Math.min(v, 255)
     for (const { change } of s.pending.get(key) ?? []) slot.own[change.cell] = change.id
@@ -1132,12 +1283,14 @@ connectShareHost({
     if (s.db) await foldChunk(s.db, s.owner, key, layer, [], Date.now()).catch(() => { /* kept in memory */ })
     redisplay(key)
   },
-  rebase: async (key, revision, surveyed, changed) => {
+  rebase: async (owner, key, revision, surveyed, changed) => {
     const s = terrainSession
     const slot = s?.world.slotByKey(key)
-    if (!s || !slot?.generated || !slot.own || (slot.revision ?? 2) === revision) return
-    const g = (await generateChunk(slot.base, revision)).blocks
-    if (terrainSession !== s || s.world.slotByKey(key) !== slot || !slot.own || !slot.generated) return
+    // Only the identity whose publish asked: a switch of identity mid-publish never touches another identity's blocks.
+    if (!s || s.owner !== owner || !slot?.generated || !slot.own || (slot.revision ?? 2) === revision) return
+    const g = (await groundOfBase(slot.base, revision)).blocks
+    if (terrainSession !== s || s.owner !== owner || s.world.slotByKey(key) !== slot || !slot.own || !slot.generated) return
+    slot.ground = revision === OPEN_GROUND ? null : undefined
     // Every cell you changed keeps its value (the ones named, and any other your blocks hold); the rest take the new ground.
     const was = slot.generated
     const explicit = explicitCells(key)
@@ -1159,7 +1312,8 @@ connectShareHost({
     if (s.db) await foldChunk(s.db, s.owner, key, layer, [], Date.now()).catch(() => { /* kept in memory */ })
     redisplay(key)
   },
-})
+}
+connectShareHost(terrainShareHost)
 
 // Development only: the field, for browser probes (never in a production build).
 if (import.meta.env.DEV && typeof window !== 'undefined') {

@@ -36,6 +36,7 @@ import { nextActionFor } from '../store/useOffer'
 import { ACCENT, BUILD, DANGER, SIDESTEP, WARN } from '../lib/palette'
 import { useBuilder } from '../store/useBuilder'
 import { useRegion } from '../store/useRegion'
+import { useShards } from '../store/useShards'
 import { cubeAt } from '../lib/buildCursor'
 import { cursorGlide } from '../lib/viewCamera'
 /** Paid legs: the cloud's warm gold, the color the HUD uses for HOSAKA. */
@@ -169,6 +170,11 @@ export function Cursor({ axes }: Props): JSX.Element | null {
   // Region mode draws its own box and a spinning glyph (scene/RegionSelectBox.tsx),
   // so the free view's cursor cube stands down for it.
   const regionActive = useRegion((s) => s.active)
+  // Placing something (the hide panel open): the cube's BUILD label is hidden,
+  // as the panel already gives the step and the label lay across what
+  // is being placed (owner, 2026-11-29: "the Name of the room we are in shows
+  // up on it over the message text too").
+  const placing = useShards((s) => s.pending !== null)
 
   // In history there is no move being lined up, so no tether and no target
   // cell. The scale label stays, riding the anchor instead of the cursor.
@@ -367,13 +373,13 @@ export function Cursor({ axes }: Props): JSX.Element | null {
       {/* The free view's own marker: the yellow cube on the cell you are
           looking at, which the pad moves with the view. In BUILD mode it is
           the build cursor: white, and labeled with the cell size it places
-          at, which is the zoom. */}
+          at, which is the zoom, except while something is being placed. */}
       {!home && atHead && !active && !regionActive && (
         <lineSegments ref={outline} name="cursor-cell" geometry={cellOutline} position={points.targetCell} frustumCulled={false} renderOrder={10}>
           <lineBasicMaterial color={building ? BUILD : WARN} toneMapped={false} transparent opacity={building ? 0.95 : 0.85} depthTest={false} />
         </lineSegments>
       )}
-      {building && atHead && (
+      {building && atHead && !placing && (
         <WorldLabel
           text={`BUILD · 2^${scaleExp}`}
           color={BUILD}

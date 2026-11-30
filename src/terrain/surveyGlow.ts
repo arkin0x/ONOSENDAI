@@ -11,7 +11,7 @@
  * fills, never chosen again here. Pure: nothing here reads a store or the clock.
  */
 
-import { holdFraction } from './holdProgress'
+import { DEVELOP_BLUE, holdFraction } from './holdProgress'
 
 /** TERRAIN's mint, the SURVEY hold's own colour (holdProgress.ts HOLD_ACTIONS). */
 export const GLOW_COLOUR = '#7cffc4'
@@ -31,6 +31,9 @@ export const GLOW_HALO_SHARE = 0.32
 /** The flash as a hold completes: this long, starting this bright, fading to nothing. */
 export const GLOW_FLASH_MS = 520
 export const GLOW_FLASH_FACE = 0.22
+/** A develop's flash (owner, 2026-11-28: "the chunk flashes bright"): longer and brighter, its faces near white. */
+export const GLOW_BRIGHT_MS = 900
+export const GLOW_BRIGHT_FACE = 0.6
 
 /** What the glow draws this frame. */
 export interface GlowLook {
@@ -45,7 +48,7 @@ export interface GlowLook {
 export interface GlowHold {
   since: number | null
   key: string | null
-  flash: { key: string; at: number } | null
+  flash: { key: string; at: number; bright?: boolean } | null
 }
 
 /** One breath's length at `fraction` of the hold. */
@@ -75,16 +78,26 @@ export function glowLook(out: GlowLook, hold: GlowHold, now: number, phase: numb
     out.halo = out.edge * GLOW_HALO_SHARE
     return out
   }
-  const f = hold.since === null && hold.flash && !reduced ? 1 - (now - hold.flash.at) / GLOW_FLASH_MS : 0
+  const bright = !!hold.flash?.bright
+  const f = hold.since === null && hold.flash && !reduced ? 1 - (now - hold.flash.at) / (bright ? GLOW_BRIGHT_MS : GLOW_FLASH_MS) : 0
   if (f > 0 && f <= 1 && hold.flash) {
     out.key = hold.flash.key
     out.edge = f
-    out.face = GLOW_FLASH_FACE * f
-    out.halo = f * 0.6
+    out.face = (bright ? GLOW_BRIGHT_FACE : GLOW_FLASH_FACE) * f
+    out.halo = bright ? f : f * 0.6
     return out
   }
   out.key = null; out.edge = 0; out.face = 0; out.halo = 0
   return out
+}
+
+/** A develop's flash colour: a pale, bright blue. */
+export const GLOW_BRIGHT_COLOUR = '#bfe0ff'
+
+/** The glow's colour this frame: DEVELOP's blue while DEVELOP is held, a pale bright blue for a develop's flash, else TERRAIN's mint. */
+export function glowColour(hold: GlowHold & { mode?: 'survey' | 'develop' }): string {
+  if (hold.since !== null) return hold.mode === 'develop' ? DEVELOP_BLUE : GLOW_COLOUR
+  return hold.flash?.bright ? GLOW_BRIGHT_COLOUR : GLOW_COLOUR
 }
 
 /** How far through the hold it is, for the breath's speed (holdProgress.ts holdFraction). */

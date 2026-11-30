@@ -71,6 +71,7 @@ const Row = memo(function Row({ r, dup, mode, needs, noun, running, toggle }: Ro
           {folder ? `${folder} · ` : ''}{size(r.size)}{r.shard ? ` · ${r.shard.vertices.length} v · ${r.shard.faces.length} f` : ''}
         </span>
         {(r.read === 'error' || r.run === 'failed') && <span className="zipimport__error">{r.read === 'error' ? r.error : r.failure}</span>}
+        {r.groupsNote && <span className="zipimport__meta">{r.groupsNote}</span>}
       </span>
       <span className={`tag ${tag.tone}`} title={tag.title}>{tag.label}</span>
     </li>

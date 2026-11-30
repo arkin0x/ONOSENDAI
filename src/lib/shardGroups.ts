@@ -10,7 +10,8 @@
  *
  * Editor data only. Groups live on the workshop's local copy of the shard
  * (`groups`, beside `paletteName`, another local field), so they ride along
- * with UNDO, REDO, a reload and DUPLICATE, and they are never on the wire:
+ * with UNDO, REDO, a reload, DUPLICATE and an import's UPDATE (as far as the
+ * new version still holds them, carryGroups), and they are never on the wire:
  * sno-core's toPayload writes only the fields DECK-0003 defines, so a group
  * never reaches a payload, a fingerprint or a relay. Publishing, COPY AS TEXT
  * and the Shard Feed see the shard exactly as they did before groups.
@@ -408,6 +409,77 @@ export function remapGroups(before: ShardModel, after: ShardModel, groups: reado
     if (!isEmpty(next)) out.push(next)
   }
   return out
+}
+
+/**
+ * Each index of `from` to the index in `to` with the same key, or -1. Only a
+ * key held once in each matches: one held twice in either (two points alike
+ * in place and colour, two faces alike in corners, winding and colour) cannot
+ * say which is which, so it matches nothing, and nor does a null key.
+ */
+function matchByKey(from: readonly (string | null)[], to: readonly (string | null)[]): number[] {
+  const once = (keys: readonly (string | null)[]): Map<string, number> => {
+    const at = new Map<string, number>()
+    keys.forEach((k, i) => { if (k !== null) at.set(k, at.has(k) ? -1 : i) })
+    return at
+  }
+  const a = once(from), b = once(to)
+  return from.map((k) => (k !== null && (a.get(k) ?? -1) >= 0 ? b.get(k) ?? -1 : -1))
+}
+
+/**
+ * The groups of `before` carried onto `after`, a shard drawn afresh from a
+ * file rather than edited (bulk import's UPDATE, useWorkshop replaceShard).
+ *
+ * remapGroups is not for this: it trusts that an edit keeps the order of what
+ * it leaves, which a file read again need not. So: the same points, faces
+ * and placed objects (each as below), in the same order, keep every group as
+ * it was. Otherwise each member is found again by what it is:
+ * a point by where it is and its colour; a face by its corners (as points),
+ * in their winding (a face turned over is another face) and its own colour;
+ * a placed object by the address it places, where it is, its turn and its
+ * step. Anything held twice in either version, alike in all of that, cannot
+ * say which is which, and is found nowhere; so is a placed object whose
+ * reference is missing. A group kept holds every member it held, each found;
+ * a group with any member not found goes, so no group ever holds what it did
+ * not. `dropped` counts the groups that went.
+ */
+export function carryGroups(before: ShardModel, after: ShardModel, groups: readonly ShardGroup[] = groupsOf(before)): { groups: ShardGroup[]; dropped: number } {
+  if (groups.length === 0) return { groups: [], dropped: 0 }
+  const vkeys = (s: ShardModel): string[] => s.vertices.map((v) => `${pointKey(ticksOf(v))}#${v.c.join(',')}`)
+  const fkeys = (s: ShardModel, keys: readonly string[]): string[] => {
+    const seams = s.facecolors && s.facecolors.length === s.faces.length ? s.facecolors : null
+    return s.faces.map((f, k) => {
+      const c = f.map((i) => keys[i] ?? '?')
+      // The winding kept, read from the least corner: the same face whichever corner a file lists first.
+      const r = c.indexOf([...c].sort()[0])
+      return `${[c[r], c[(r + 1) % 3], c[(r + 2) % 3]].join('|')}${seams ? `#${seams[k].join(',')}` : ''}`
+    })
+  }
+  // Only by the address it places: a part whose reference is missing cannot say what it is.
+  const pkeys = (s: ShardModel): (string | null)[] => (s.parts ?? []).map((p) => (s.refs?.[p.ref] ? partKey(s, p) : null))
+  const vb = vkeys(before), va = vkeys(after)
+  const fb = fkeys(before, vb), fa = fkeys(after, va)
+  const pb = pkeys(before), pa = pkeys(after)
+  const sameList = <T>(a: readonly T[], b: readonly T[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])
+  // Every point, face and placed object the same, in the same order: every index means what it meant.
+  const samePart = (i: number): boolean => pb[i] !== null ? pb[i] === pa[i] : pa[i] === null && partKey(before, before.parts![i]) === partKey(after, after.parts![i])
+  const sameCorners = before.faces.length === after.faces.length && before.faces.every((f, k) => f[0] === after.faces[k][0] && f[1] === after.faces[k][1] && f[2] === after.faces[k][2])
+  if (sameList(vb, va) && sameCorners && sameList(fb, fa) && pb.length === pa.length && pb.every((_, i) => samePart(i))) return { groups: [...groups], dropped: 0 }
+  const vto = matchByKey(vb, va)
+  const fto = matchByKey(fb, fa)
+  const pto = matchByKey(pb, pa)
+  const out: ShardGroup[] = []
+  for (const g of groups) {
+    const move = (list: readonly number[], to: readonly number[]): number[] | null => {
+      const next: number[] = []
+      for (const i of list) { const j = to[i] ?? -1; if (j < 0) return null; next.push(j) }
+      return [...new Set(next)].sort((a, b) => a - b)
+    }
+    const vertices = move(g.vertices, vto), faces = move(g.faces, fto), parts = move(g.parts, pto)
+    if (vertices && faces && parts) out.push({ ...g, vertices, faces, parts })
+  }
+  return { groups: out, dropped: groups.length - out.length }
 }
 
 /** What is in hand, as the store keeps it. */

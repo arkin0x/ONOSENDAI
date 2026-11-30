@@ -142,6 +142,8 @@ export interface ImportRow extends PlannedRow {
   outcome: 'new' | 'copy' | 'update' | null
   /** Why it failed or was skipped, short. */
   failure: string | null
+  /** An UPDATE that lost some of the shard's groups says so: "Groups: 2 kept, 1 dropped". */
+  groupsNote: string | null
 }
 
 export interface ShardImportState {
@@ -623,7 +625,8 @@ export const useShardImport = create<ShardImportState>((set, get) => {
           if (action.act === 'update') {
             // Gone since the list was matched: replaceShard would say 'missing'.
             if (!ws.shards.some((s) => s.id === action.id)) { patch(key, { run: 'failed', failure: 'Its namesake is gone' }); inHand = null; continue }
-            saved = ws.replaceShard(action.id, model).then((res) => res === 'saved')
+            // Groups are local to this workshop: one the new version cannot hold goes, and the row says so.
+            saved = ws.replaceShard(action.id, model, ({ kept, dropped }) => { if (dropped > 0) patch(key, { groupsNote: `Groups: ${kept} kept, ${dropped} dropped` }) }).then((res) => res === 'saved')
             id = action.id
           } else {
             const fresh = action.act === 'copy'
@@ -707,7 +710,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
     const noun = get().noun
     zip = { noun, read, entries: new Map(entries.map((e) => [String(e.index), e])), companions: plan.companions, budget: Math.max(0, ZIP_MAX_TOTAL_BYTES - plan.total) }
     const rows: ImportRow[] = plan.rows.map((p) => ({
-      ...p, read: p.error ? 'error' : 'waiting', shard: null, picture: null, note: null, picked: !p.error, run: 'idle', shardId: null, outcome: null, failure: null,
+      ...p, read: p.error ? 'error' : 'waiting', shard: null, picture: null, note: null, picked: !p.error, run: 'idle', shardId: null, outcome: null, failure: null, groupsNote: null,
     }))
     // Past the limit: refused whole, since a part of a kit would place pieces left behind.
     if (plan.over > 0) {

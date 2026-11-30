@@ -12,7 +12,7 @@ import { normalizeOne } from '../workshopStorage'
 import { useCyberspace } from '../useCyberspace'
 import { setLocalAuthor } from '../../lib/carried'
 import { midpoint } from '../../lib/subdivide'
-import { groupCounts, groupsOf, heldState, hiddenSets, hiddenView, saneGroups, withAppendedGroup, type ShardGroup } from '../../lib/shardGroups'
+import { carryGroups, groupCounts, groupsOf, heldState, hiddenSets, hiddenView, saneGroups, withAppendedGroup, withGroups, type ShardGroup } from '../../lib/shardGroups'
 
 const w = () => useWorkshop.getState()
 const cur = (): ShardModel => w().current()!
@@ -554,10 +554,125 @@ describe('groups are local editor data', () => {
     expect(cur()).not.toHaveProperty('groups')
   })
 
-  it('a bulk import UPDATE starts the new geometry without the old groups', async () => {
+})
+
+/** `s` drawn again as a file might draw it: only the points `keep` names, in that order, and its faces on them, last first, with no groups. */
+function redrawn(s: ShardModel, keep: readonly number[]): ShardModel {
+  const to = new Map(keep.map((i, k) => [i, k]))
+  const faces = s.faces.filter((f) => f.every((i) => to.has(i))).map((f) => f.map((i) => to.get(i)!) as [number, number, number]).reverse()
+  const { facecolors: _fc, ...rest } = withGroups(s, [])
+  void _fc
+  return { ...rest, vertices: keep.map((i) => ({ ...s.vertices[i] })), faces }
+}
+
+describe('a bulk import UPDATE (useWorkshop replaceShard)', () => {
+  const update = async (model: ShardModel): Promise<{ kept: number; dropped: number } | null> => {
+    let heard: { kept: number; dropped: number } | null = null
+    await w().replaceShard(cur().id, model, (n) => { heard = n })
+    return heard
+  }
+
+  it('the same geometry keeps every group as it was', async () => {
     twoBlocks()
-    const id = cur().id
-    await w().replaceShard(id, { ...cur(), vertices: cur().vertices.slice(0, 8), faces: [] })
-    expect(groups()).toHaveLength(0)
+    const had = groups()
+    const same = withGroups({ ...cur(), vertices: cur().vertices.map((v) => ({ ...v })), faces: cur().faces.map((f) => [...f] as [number, number, number]) }, [])
+    expect(await update(same)).toEqual({ kept: 2, dropped: 0 })
+    expect(groups()).toEqual(had)
+  })
+
+  it('changed geometry keeps a group found again by position, renumbered, and drops one it cannot find', async () => {
+    twoBlocks()
+    const before = cur()
+    const a = named('A')
+    const spotsA = spots(before, a)
+    // Block A alone, its points in reverse order after a new point, its faces reversed: B is gone.
+    const model = redrawn(before, [...a.vertices].reverse())
+    model.vertices = [{ p: [9, 9, 9], c: [0, 0, 0] }, ...model.vertices]
+    model.faces = model.faces.map((f) => f.map((i) => i + 1) as [number, number, number])
+    expect(await update(model)).toEqual({ kept: 1, dropped: 1 })
+    expect(groups().map((g) => g.name)).toEqual(['A'])
+    expect(named('A').id).toBe(a.id)
+    expect(named('A').vertices).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+    expect(spots(cur(), named('A'))).toEqual(spotsA)
+    // One UNDO brings the old version back, with both groups.
+    w().undo()
+    expect(groups().map((g) => g.name)).toEqual(['A', 'B'])
+  })
+
+  it('a group of faces holds the same faces after, never whatever is at its old indices', async () => {
+    twoBlocks()
+    w().selectVertex(null)
+    w().selectFace(0)
+    w().selectFace(1)
+    w().createGroup('Front')
+    w().selectFace(null)
+    const lastFace = cur().faces.length - 1
+    w().selectFace(lastFace)
+    w().createGroup('Last')
+    w().selectFace(null)
+    const before = cur()
+    const front = faceSpots(before, named('Front'))
+    // Every point kept in order, the faces reversed, and the last face (Last's) left out.
+    const model = redrawn(before, before.vertices.map((_, i) => i))
+    model.faces = model.faces.slice(1)
+    expect(await update(model)).toEqual({ kept: 3, dropped: 1 })
+    expect(groups().map((g) => g.name)).toEqual(['A', 'B', 'Front'])
+    expect(named('Front').faces).not.toEqual([0, 1])
+    expect(faceSpots(cur(), named('Front'))).toEqual(front)
+  })
+
+  it('a point stacked a different number of times cannot say which it is, so its group goes', () => {
+    const out = carryGroups(shard([at(0), at(1), at(1)]), shard([at(1), at(0)]), [pts('origin', [0]), pts('stack', [2])])
+    expect(out.groups).toEqual([pts('origin', [1])])
+    expect(out.dropped).toBe(1)
+  })
+})
+
+const RED: RGB = [1, 0, 0]
+const BLUE: RGB = [0, 0, 1]
+type RGB = [number, number, number]
+const at = (x: number, c: RGB = [0, 0, 0]) => ({ p: [x, 0, 0] as RGB, c })
+const shard = (vertices: ShardModel['vertices'], more: Partial<ShardModel> = {}): ShardModel => ({ id: 's', name: 's', unit: 0, mode: 'solid', faces: [], vertices, ...more }) as unknown as ShardModel
+const pts = (id: string, vertices: number[]): ShardGroup => ({ id, name: id, vertices, faces: [], parts: [] })
+const fcs = (id: string, faces: number[]): ShardGroup => ({ id, name: id, vertices: [], faces, parts: [] })
+const TRI = [at(0), { p: [0, 1, 0] as RGB, c: [0, 0, 0] as RGB }, { p: [0, 0, 1] as RGB, c: [0, 0, 0] as RGB }]
+
+describe('carryGroups: what is held twice never swaps groups', () => {
+  it('stacked points of different colours, listed the other way round, each keep their own group', () => {
+    const out = carryGroups(shard([at(1, RED), at(1, BLUE)]), shard([at(1, BLUE), at(1, RED)]), [pts('red', [0]), pts('blue', [1])])
+    expect(out).toEqual({ groups: [pts('red', [1]), pts('blue', [0])], dropped: 0 })
+  })
+
+  it('stacked points alike in place and colour cannot say which is which, even at the same count, so their groups go', () => {
+    const out = carryGroups(shard([at(0), at(1), at(1)]), shard([at(1), at(1), at(0), at(2)]), [pts('origin', [0]), pts('stack', [1])])
+    expect(out).toEqual({ groups: [pts('origin', [2])], dropped: 1 })
+  })
+
+  it('a front and back face pair, listed the other way round, each keep their own group', () => {
+    const out = carryGroups(shard(TRI, { faces: [[0, 1, 2], [0, 2, 1]] }), shard([...TRI, at(5)], { faces: [[0, 2, 1], [0, 1, 2]] }), [fcs('front', [0]), fcs('back', [1])])
+    expect(out).toEqual({ groups: [fcs('front', [1]), fcs('back', [0])], dropped: 0 })
+  })
+
+  it('a face listed from another corner is the same face; a face turned over is not, so its group goes', () => {
+    const before = shard(TRI, { faces: [[0, 1, 2]] })
+    expect(carryGroups(before, shard([at(5), ...TRI], { faces: [[2, 3, 1]] }), [fcs('f', [0])])).toEqual({ groups: [fcs('f', [0])], dropped: 0 })
+    expect(carryGroups(before, shard([at(5), ...TRI], { faces: [[1, 3, 2]] }), [fcs('f', [0])])).toEqual({ groups: [], dropped: 1 })
+  })
+
+  it('twin faces of different colours keep their own groups; twins alike in colour too lose theirs', () => {
+    const faces: ShardModel['faces'] = [[0, 1, 2], [0, 1, 2]]
+    const before = shard(TRI, { faces, facecolors: [RED, BLUE] })
+    const groups = [fcs('red', [0]), fcs('blue', [1])]
+    expect(carryGroups(before, shard([...TRI, at(5)], { faces, facecolors: [BLUE, RED] }), groups)).toEqual({ groups: [fcs('red', [1]), fcs('blue', [0])], dropped: 0 })
+    expect(carryGroups(shard(TRI, { faces, facecolors: [RED, RED] }), shard([...TRI, at(5)], { faces, facecolors: [RED, RED] }), groups)).toEqual({ groups: [], dropped: 2 })
+  })
+
+  it('a placed object is found by the address it places; one whose reference is missing is found nowhere', () => {
+    const part = (ref: number, x: number) => ({ ref, at: [x, 0, 0] as RGB, turn: [0, 0, 0] as RGB, step: 0 })
+    const obj = (id: string, parts: number[]): ShardGroup => ({ id, name: id, vertices: [], faces: [], parts })
+    const before = shard([], { refs: [['a', `33331:${PK}:x`], ['a', `33331:${PK}:y`]], parts: [part(0, 0), part(1, 0), part(5, 0)] })
+    // The refs listed the other way round, the parts not: the first part now places y.
+    const after = shard([], { refs: [['a', `33331:${PK}:y`], ['a', `33331:${PK}:x`]], parts: [part(0, 0), part(1, 0), part(5, 0)] })
+    expect(carryGroups(before, after, [obj('x', [0]), obj('y', [1]), obj('lost', [2])])).toEqual({ groups: [obj('x', [1]), obj('y', [0])], dropped: 1 })
   })
 })

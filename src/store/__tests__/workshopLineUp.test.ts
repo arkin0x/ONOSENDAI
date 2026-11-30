@@ -1,0 +1,95 @@
+/**
+ * workshopLineUp.test.ts - LINE UP WITH BLOCKS in the workshop (DECK-0003
+ * §1.20; owner's go, 2026-11-30, the additive corner origin).
+ *
+ * A new shard is made with `"origin": "corner"`, so what is built on whole
+ * units lands on the blocks. A shard that already exists keeps whatever it
+ * says: opening one written without the field and editing it never adds it,
+ * since that would move it half a gibson wherever it is hidden next.
+ * setLineUp switches the field, undoably, and DUPLICATE and the payload
+ * carry it. Nothing here reaches a relay (src/test/offlineRelay.ts).
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.hoisted(() => {
+  const m = new Map<string, string>()
+  ;(globalThis as { localStorage?: Storage }).localStorage = {
+    get length() { return m.size },
+    clear: () => m.clear(),
+    getItem: (k: string) => m.get(k) ?? null,
+    key: (i: number) => [...m.keys()][i] ?? null,
+    removeItem: (k: string) => { m.delete(k) },
+    setItem: (k: string, v: string) => { m.set(k, String(v)) },
+  }
+})
+
+vi.mock('../../lib/workers', () => ({
+  postProof: vi.fn(),
+  cancelProof: vi.fn(),
+  setProofHandler: vi.fn(),
+}))
+vi.mock('../../lib/relay', async (orig) => {
+  const mod = await orig<typeof import('../../lib/relay')>()
+  const { offlineRelay } = await import('../../test/offlineRelay')
+  return { ...mod, ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
+})
+
+import { newShard, toPayload, type ShardModel } from 'sno-core/shards'
+import { useWorkshop } from '../useWorkshop'
+import { originIsCorner } from '../../lib/shardOrigin'
+
+const ws = () => useWorkshop.getState()
+const bench = () => ws().current()!
+const wire = (s: ShardModel) => (toPayload(s) as { origin?: unknown }).origin
+
+/** A shard written before the field: three corners and a face, no `origin`. */
+function oldShard(): ShardModel {
+  return { ...newShard('Old'), mode: 'solid', vertices: [{ p: [0, 0, 0], c: [1, 1, 1] }, { p: [1, 0, 0], c: [1, 1, 1] }, { p: [0, 0, 1], c: [1, 1, 1] }], faces: [[0, 1, 2]] }
+}
+
+beforeEach(() => {
+  const s = oldShard()
+  useWorkshop.setState({ shards: [s], currentId: s.id, past: [], future: [], selection: [], partSel: [] })
+})
+
+describe('LINE UP WITH BLOCKS', () => {
+  it('a new shard is made lined up with blocks: it publishes "origin": "corner"', () => {
+    const id = ws().create('Fresh')
+    const made = ws().shards.find((s) => s.id === id)!
+    expect(originIsCorner(made)).toBe(true)
+    expect(wire(made)).toBe('corner')
+  })
+
+  it('a shard written without the field keeps it absent through an edit: it is drawn from its centre, as it always was', () => {
+    ws().setMode('lines')
+    expect(bench().mode).toBe('lines')
+    expect(originIsCorner(bench())).toBe(false)
+    expect(wire(bench())).toBeUndefined()
+  })
+
+  it('switches the field on and off, undoably, and pressing what it already is changes nothing', () => {
+    const before = ws().past.length
+    ws().setLineUp(false)
+    expect(ws().past.length).toBe(before)
+    ws().setLineUp(true)
+    expect(wire(bench())).toBe('corner')
+    expect(ws().past.length).toBe(before + 1)
+    ws().undo()
+    expect(wire(bench())).toBeUndefined()
+    ws().redo()
+    expect(wire(bench())).toBe('corner')
+    ws().setLineUp(false)
+    expect(wire(bench())).toBeUndefined()
+    // Only the field changes, never a point.
+    expect(bench().vertices).toEqual(oldShard().vertices)
+  })
+
+  it('DUPLICATE keeps what the shard says, either way', () => {
+    ws().setLineUp(true)
+    const on = ws().duplicate(bench().id)
+    expect(originIsCorner(ws().shards.find((s) => s.id === on)!)).toBe(true)
+    ws().setLineUp(false)
+    const off = ws().duplicate(bench().id)
+    expect(originIsCorner(ws().shards.find((s) => s.id === off)!)).toBe(false)
+  })
+})

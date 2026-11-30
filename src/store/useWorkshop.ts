@@ -582,9 +582,10 @@ export interface WorkshopState {
    * whole units fills whole blocks' cells; off takes the field away, and the
    * shard is drawn from its gibson's centre, as every shard was before the
    * field. A new shard starts on (create); an existing one keeps what it
-   * says. Only the field changes, never the points, so a shard already
-   * hidden is not moved by it: only what is hidden from now on. Undoable
-   * like MODE.
+   * says. Only the field changes, never the points. A copy already hidden
+   * inline keeps its own payload and does not move; a LIVE LINK hide follows
+   * the published object, and a placed shard edited in place and published
+   * again follows the edit, so those do move half a gibson. Undoable like MODE.
    */
   setLineUp: (on: boolean) => void
   /**
@@ -973,8 +974,8 @@ function save(shards: ShardModel[]): void {
 /**
  * What an import's UPDATE makes of `old` (replaceShard): `old`'s id, name,
  * credit and groups (as far as the new geometry holds them), everything
- * drawn from `given`; the WALK word, and bounce with springboard, kept from
- * `old` when the file says nothing of them. Pure: lib/importKeep.ts asks it
+ * drawn from `given`; the WALK word, bounce with springboard, and a "corner"
+ * origin kept from `old` when the file says nothing of them. Pure: lib/importKeep.ts asks it
  * whether an update would change anything.
  */
 export function updatedShard(old: ShardModel, given: ShardModel): { next: ShardModel; kept: number; dropped: number } {
@@ -1004,7 +1005,11 @@ export function updatedShard(old: ShardModel, given: ShardModel): { next: ShardM
   // file's own springboard: never the file's bounce with the bench's
   // springboard.
   const benchBounce = bounceOf(old)
-  const walk = benchBounce !== 0 && bounceOf(walled) === 0 ? withBounce(walled, benchBounce, springboardOf(old)) : walled
+  const bounced = benchBounce !== 0 && bounceOf(walled) === 0 ? withBounce(walled, benchBounce, springboardOf(old)) : walled
+  // The origin likewise (DECK-0003 §1.20): a file that says nothing of it (a 3D file, a kit exported again) keeps the
+  // bench's, so an update never moves where the shard lands; a file that says "corner" wins. Never the other way: a
+  // file without the field does not take the bench's corner away.
+  const walk = originIsCorner(old) && !originIsCorner(bounced) ? withOrigin(bounced, true) : bounced
   // The groups the new geometry still holds come along; one it cannot find all of goes (lib/shardGroups.ts carryGroups).
   const carried = carryGroups(old, walk)
   return { next: withGroups(walk, carried.groups), kept: carried.groups.length, dropped: carried.dropped }

@@ -11,8 +11,9 @@
  * workshop cube hidden at G sat half a gibson off block cell G on every axis,
  * at every zoom. These tests pin the new place, that the deploy ghost shows
  * it, that WALK's walls are exactly where the shard is drawn, that the
- * region cut is the region's walls (owner, 2026-11-28), and that the blocks'
- * own walls did not move.
+ * region cut is the region's walls (owner, 2026-11-28), that a moving
+ * platform's walls (WALK rides, #1006) follow it from the same corner, and
+ * that the blocks' own walls did not move.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -25,7 +26,9 @@ import { useCyberspace, alignedOrigin } from '../../store/useCyberspace'
 import { commitAnchor, commitScale } from '../../lib/renderFrame'
 import { cellCentre, deployPoint, itemCentre, shardOrigin, type AxisName, type Position, type ViewAxes } from '../../lib/space'
 import { withConstrain } from '../../lib/walkConstrain'
-import { clearWalls, entryFor, stepLimit, wallsBuilt, type WallItem } from '../../store/walkWalls'
+import { clearWalls, entryFor, setWallTime, stepLimit, wallsBuilt, type WallItem } from '../../store/walkWalls'
+import { withAnim } from '../../lib/anim'
+import { motionOffset, walkMotionOf } from '../../lib/walkMotion'
 import { TerrainWorld } from '../../lib/terrain/world'
 import { chunkWallItems } from '../../lib/terrain/walls'
 import { generate } from '../../lib/terrain/generate'
@@ -202,6 +205,51 @@ describe("WALK's walls are where the shard is drawn", () => {
     const past = await wallsOf(box([0, 0, 0], [3, 1, 1]), last, 4)
     const beyond = { ...last, x: last.x + 3n }
     expect(stepLimit(beyond, 'x', -1, 1n, past).reach).toBe(1n)
+  })
+})
+
+describe("a moving platform's walls are where it is drawn, from the same corner", () => {
+  const AT: Position = { x: (1n << 60n) + 16n, y: (3n << 58n) + 16n, z: (5n << 57n) + 16n }
+  const off = (dx: number, dy: number, dz: number): Position => ({ x: AT.x + BigInt(dx), y: AT.y + BigInt(dy), z: AT.z + BigInt(dz) })
+  /** The owner's elevator's lift (walkRide.test.ts): 16 gibsons up at unit 0, 15 s a cycle, 3 s at each stop. */
+  const LIFT = [['lift', 'y', 1920, 20, 1, 15, 0]]
+  /** A Unix second at the start of a cycle: the car at its bottom stop. */
+  const T0 = 1_800_000_000
+  const AX: AxisName[] = ['x', 'y', 'z']
+
+  it('a unit cube on a lift keeps a walker out of the gibson it is drawn over, at the bottom stop and at the top', async () => {
+    const car = withAnim(box([0, 0, 0], [1, 1, 1]), LIFT).shard
+    const motions = walkMotionOf(car)
+    expect(motions).not.toBeNull()
+    clearWalls()
+    setWallTime(T0)
+    const items: WallItem[] = [{ key: 'lift-car', at: AT, height: 12, plane: 1, shard: car }]
+    entryFor(items[0])
+    await wallsBuilt()
+    // At rest it is drawn exactly over gibson G (the cube tests above), and so are its walls.
+    const [restLo, restHi] = drawnBounds(car, AT, AT, 0, AXES)
+    for (const t of [T0 + 1, T0 + 9]) {
+      setWallTime(t)
+      // Where the scene draws it then: the rest bounds moved by the motion (AXES: render is cyberspace).
+      const o = motionOffset({ motions: motions!, unit: car.unit, pose: null }, t, false)
+      const lo = restLo.map((v, i) => v + o[i]), hi = restHi.map((v, i) => v + o[i])
+      // A whole gibson at each stop: 0 at the bottom, 16 at the top.
+      expect(o.map((v) => v + 0)).toEqual([0, t === T0 + 1 ? 0 : 16, 0])
+      for (let i = 0; i < 3; i++) expect(hi[i] - lo[i]).toBeCloseTo(1, 12)
+      const held = [0, 1, 2].map((i) => Math.round(lo[i] - restLo[i]))
+      // The gibson it is drawn over holds a walker out from every side; the gibsons round it do not.
+      for (let a = 0; a < 3; a++) for (const d of [1, -1] as const) {
+        const n = [...held]; n[a] -= d
+        expect(stepLimit(off(n[0], n[1], n[2]), AX[a], d, 3n, items).reach).toBe(0n)
+        const along = AX[(a + 1) % 3]
+        expect(stepLimit(off(n[0], n[1], n[2]), along, 1, 1n, items).reach).toBe(1n)
+      }
+      // A walker on it, in the gibson over it, is held from falling in.
+      expect(stepLimit(off(held[0], held[1] + 1, held[2]), 'y', -1, 1n, items, true).reach).toBe(0n)
+      // Where it was at the other stop, nothing holds a walker now.
+      const other = t === T0 + 1 ? 16 : 0
+      expect(stepLimit(off(0, other + 1, 0), 'y', -1, 1n, items, true).reach).toBe(1n)
+    }
   })
 })
 

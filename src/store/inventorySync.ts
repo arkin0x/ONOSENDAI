@@ -56,8 +56,15 @@
  *     asked every minute;
  *   - reads (never a signature) on load, when the field is ready, when the
  *     page comes back into view or focus, and when the bag opens, no more
- *     than once a READ_FLOOR_MS.
- * So six signatures an hour, plus one for each Compiler made or compile; a
+ *     than once a READ_FLOOR_MS; and LIVE: the record is watched (a
+ *     subscription), so another device's write is read SEEN_READ_MS after it
+ *     lands, with no focus or visibility change (owner's two-device test,
+ *     2026-11-30). This device's own write handed back is not read again.
+ *   - A KEY HELD ON THIS DEVICE (a generated or pasted nsec) needs no prompt to sign, a
+ *     prompt, so it writes LOCAL_QUIET_MS after a change and no sooner than
+ *     LOCAL_EVERY_MS after the last try: two devices open side by side agree
+ *     within seconds. The ten minutes below are for a bunker or an extension.
+ * So, for a bunker or an extension, six signatures an hour, plus one for each Compiler made or compile; a
  * write that loses a race to another device asks the signer again at most twice. One
  * encrypt only the first time ever (to wrap a new record key). A load costs
  * one decrypt, at its first read of a record.
@@ -101,6 +108,17 @@ export const OWN_QUIET_MS = 5_000
 export const OWN_FLOOR_MS = 60_000
 /** Reads (never writes) at most this often. */
 export const READ_FLOOR_MS = 60_000
+/**
+ * A key held on this device costs nothing to sign with (no prompt, no other device):
+ * a write waits only this long after a change, so another device open beside
+ * it sees the blocks within seconds (owner's two-device test of #972,
+ * 2026-11-30: mined on A, nothing on B while it was open),
+ */
+export const LOCAL_QUIET_MS = 5_000
+/** and no sooner than this after the last try. */
+export const LOCAL_EVERY_MS = 15_000
+/** Another device's write seen live: read this long after, so a burst of them is one read. */
+export const SEEN_READ_MS = 1_500
 /** The furthest past this device's clock an event is dated (as MINING's). */
 export const MAX_AHEAD_S = 60
 /** How long after a write it is read back, in case another device wrote over it. */
@@ -144,6 +162,10 @@ export interface InventoryDeps {
   verify: (ev: NostrEvent) => boolean
   /** When this identity made the Compiler, if MINING knows (unix seconds): the crafted date a migrated Compiler keeps. */
   crafted: (me: string) => number | undefined
+  /** The signer is a key held on this device: a signature costs nothing, so writes follow changes within seconds (LOCAL_QUIET_MS). */
+  cheap: () => boolean
+  /** A live subscription to the record (relay.ts subscribe): every event it hands over; returns its closer. */
+  watch: (filter: Filter, onEvent: (ev: NostrEvent) => void) => () => void
 }
 
 /** This identity's side, as kept on this device. */
@@ -202,6 +224,7 @@ export const useInventorySync = create<InventorySyncState>((set) => ({
     set({ enabled: on, status: on ? 'idle' : 'off', note: null })
     if (on) { failed.clear(); readAt = 0; nudgeInventory('read'); if (isDirty(deps.self())) schedule() }
     else cancelTimer()
+    watchInventory()
   },
 }))
 
@@ -331,8 +354,13 @@ export function isDirty(me: string, D: InventoryDeps = deps): boolean {
 function ownDue(l: InventoryLocal): boolean { return l.own > l.syncedOwn && l.own > l.ownTried }
 
 /** Too soon after the last try (by any tab of this device) for a throttled write. */
-function tooSoon(l: InventoryLocal, now: number): boolean {
-  return now - l.triedAt < (ownDue(l) ? OWN_FLOOR_MS : WRITE_EVERY_MS)
+function tooSoon(l: InventoryLocal, now: number, D: InventoryDeps = deps): boolean {
+  return now - l.triedAt < floorFor(l, D)
+}
+
+/** How long after the last try the next throttled write waits: seconds for a key held here, else a minute for the Compiler or charges, else ten. */
+function floorFor(l: InventoryLocal, D: InventoryDeps): number {
+  return D.cheap() ? LOCAL_EVERY_MS : ownDue(l) ? OWN_FLOOR_MS : WRITE_EVERY_MS
 }
 
 /** Whether the record says what the bag holds (migrated, and not waiting on the relay after a restore). */
@@ -414,7 +442,9 @@ export function loadedInventory(owner: string, kept: Inventory | null): Inventor
   const nowS = Math.floor(D.now() / 1000)
   const crafted = D.crafted(owner)
   if (own && (!l0.migrated || own.d === l0.device)) {
-    const entry: InventoryRecord = { devices: { [own.d]: { a: own.a, s: own.s, u: own.u } }, tools: kept.compiler === 'made' ? { compiler: Math.min(crafted ?? nowS, nowS) } : {} }
+    // An entry with nothing in it is none: kept as one, it differed from the relay's record and was written for nothing.
+    const counted = Object.keys(own.a).length + Object.keys(own.s).length > 0
+    const entry: InventoryRecord = { devices: counted ? { [own.d]: { a: own.a, s: own.s, u: own.u } } : {}, tools: kept.compiler === 'made' ? { compiler: Math.min(crafted ?? nowS, nowS) } : {} }
     void change(owner, (l) => {
       // The record already knows this device: the row's entry only brings back what a lost store missed.
       if (l.migrated) return l.device === own.d ? { ...l, rec: mergeRecords(l.rec, entry) } : l
@@ -485,6 +515,7 @@ async function readRemote(me: string, crypto: SelfNip44, D: InventoryDeps): Prom
   const ev = newestRecord(events.filter((e) => D.verify(e)), me)
   const out: RemoteRead = { rec: emptyRecord(), id: ev?.id ?? null, createdAt: ev?.created_at ?? 0, key: null, why: null, unsupported: false, trouble }
   if (!ev) return out
+  seenEvents.add(ev.id)
   const c = recordContent(ev.content)
   if (!c) return { ...out, why: NOT_OPENED }
   const keys = keysFor(me)
@@ -561,7 +592,7 @@ async function syncOnce(D: InventoryDeps, write: boolean, throttled: boolean): P
   if (!crypto.nip44Decrypt) return done('unsupported', NO_NIP44)
   if (write) {
     await refresh(me, D)
-    if (throttled && tooSoon(localFor(me, D), D.now())) write = false
+    if (throttled && tooSoon(localFor(me, D), D.now(), D)) write = false
   }
   useInventorySync.setState({ status: 'syncing' })
   const remote = await readRemote(me, crypto, D)
@@ -618,6 +649,8 @@ async function syncOnce(D: InventoryDeps, write: boolean, throttled: boolean): P
   if (again.trouble) return done('error', NOT_ANSWERED)
   if ((newestRecord(again.events.filter((e) => D.verify(e)), me)?.id ?? null) !== remote.id) return { wrote: false, raced: true }
   if (!mayWrite(D, me)) return none
+  // This device's own write, handed back by the live subscription, is not read again.
+  seenEvents.add(ev.id)
   const res = await D.publish(ev)
   if (!res.ok) return done('error', `Your inventory was not saved to the relay (${res.reason}).`)
   const syncedAt = D.now()
@@ -660,7 +693,9 @@ export function syncInventory(write = true, throttled = false): Promise<Outcome>
       if (verifyTimer) clearTimeout(verifyTimer)
       verifyTimer = setTimeout(() => { verifyTimer = null; void syncInventory(false) }, VERIFY_MS)
     }
-    if (isDirty(deps.self())) schedule(out.wrote ? 0 : RETRY_MS)
+    // A read alone (the bag opened, another device's write seen), or a write that kept losing races to another device's,
+    // tries again on the usual wait; only a failure (the relay, the signer) waits RETRY_MS.
+    if (isDirty(deps.self())) schedule(out.wrote ? 0 : write && !out.raced ? RETRY_MS : QUIET_MS)
     return out
   })
 }
@@ -683,9 +718,9 @@ export function schedule(wait = QUIET_MS): void {
   if (!me || !useInventorySync.getState().enabled || !D.live() || !isDirty(me, D)) return
   const now = D.now()
   const l = localFor(me, D)
-  const due = ownDue(l)
-    ? Math.max(now + Math.max(wait, OWN_QUIET_MS), l.triedAt + OWN_FLOOR_MS)
-    : Math.max(now + Math.max(wait, QUIET_MS), l.triedAt + WRITE_EVERY_MS)
+  // A key held here: a change's wait is the few seconds (a retry after a failure keeps its own longer one).
+  const after = D.cheap() ? (wait <= QUIET_MS ? LOCAL_QUIET_MS : wait) : Math.max(wait, ownDue(l) ? OWN_QUIET_MS : QUIET_MS)
+  const due = Math.max(now + after, l.triedAt + floorFor(l, D))
   if (timer && timerAt <= due) return
   cancelTimer()
   timerAt = due
@@ -705,7 +740,7 @@ export function nudgeInventory(why: 'hide' | 'read'): void {
   const now = D.now()
   if (why === 'hide') {
     const l = localFor(me, D, false)
-    if (l.real > l.syncedReal && now - l.triedAt >= (ownDue(l) ? OWN_FLOOR_MS : HIDE_FLOOR_MS)) { cancelTimer(); void syncInventory(true, true) }
+    if (l.real > l.syncedReal && now - l.triedAt >= floorFor(l, D)) { cancelTimer(); void syncInventory(true, true) }
     return
   }
   if (D.tutorial(me) || now - readAt < READ_FLOOR_MS) return
@@ -719,8 +754,54 @@ export function identityChanged(): void {
   readAt = 0
   useInventorySync.setState({ status: 'idle', note: null })
   flip()
+  watchInventory()
   schedule()
   nudgeInventory('read')
+}
+
+// -- live ---------------------------------------------------------------------------
+
+/** Record events already read or written this load: the subscription handing one back reads nothing. */
+const seenEvents = new Set<string>()
+/** The live subscription to the identity on screen's record, while syncing. */
+let watching: { me: string; close: () => void } | null = null
+let seenTimer: ReturnType<typeof setTimeout> | null = null
+
+function stopWatching(): void {
+  watching?.close()
+  watching = null
+  if (seenTimer) clearTimeout(seenTimer)
+  seenTimer = null
+}
+
+/**
+ * The record watched live while this device syncs (LIVE, the switch on, an
+ * identity): another device's write is read and merged within seconds, with
+ * no focus or visibility change needed (owner's test of #972, 2026-11-30:
+ * B, open the whole time, showed A's blocks only on waking from sleep).
+ * Reads cost no signature. Called on start, on a switch of identity, of LIVE
+ * and of the setting.
+ */
+export function watchInventory(): void {
+  const D = deps
+  const me = D.self()
+  const want = !!me && isPubkey(me) && D.live() && useInventorySync.getState().enabled
+  if (watching && (!want || watching.me !== me)) stopWatching()
+  if (!want || watching) return
+  const close = D.watch(FILTER(me), (ev) => {
+    if (!watching || watching.me !== me || D.self() !== me) return
+    if (seenEvents.has(ev.id) || ev.pubkey !== me || ev.kind !== INVENTORY_KIND) return
+    if (ev.tags.find((t) => t[0] === 'd')?.[1] !== INVENTORY_D || !D.verify(ev)) return
+    seenEvents.add(ev.id)
+    if (seenTimer) return
+    seenTimer = setTimeout(() => {
+      seenTimer = null
+      if (D.tutorial(me)) return
+      readAt = D.now()
+      void syncInventory(false)
+    }, SEEN_READ_MS)
+  })
+  watching = { me, close }
 }
 
 // -- deps -----------------------------------------------------------------------
@@ -760,6 +841,8 @@ const offline: InventoryDeps = {
   prefs: ls(),
   verify: (ev) => verifyEvent({ ...ev } as Parameters<typeof verifyEvent>[0]),
   crafted: () => undefined,
+  cheap: () => false,
+  watch: () => () => {},
 }
 
 let deps: InventoryDeps = offline
@@ -788,6 +871,8 @@ export function resetInventorySync(): void {
   verifyTimer = null
   readAt = 0
   queue = Promise.resolve()
+  stopWatching()
+  seenEvents.clear()
   useInventorySync.setState({ status: 'idle', note: null, flips: 0 })
 }
 

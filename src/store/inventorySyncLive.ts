@@ -5,11 +5,11 @@
  * writes (the page going hidden). Started once from App, beside MINING's.
  */
 
-import { CYBERSPACE_RELAY, publishMany, queryChecked, relaySet } from '../lib/relay'
+import { CYBERSPACE_RELAY, publishMany, queryChecked, relaySet, subscribe } from '../lib/relay'
 import { useCyberspace } from './useCyberspace'
 import { tutorialRunFor } from './useTutorial'
 import { miningRecordFor } from './miningStats'
-import { identityChanged, nudgeInventory, schedule, setInventoryDeps, type InventoryDeps } from './inventorySync'
+import { identityChanged, nudgeInventory, schedule, setInventoryDeps, watchInventory, type InventoryDeps } from './inventorySync'
 
 const sameRelay = (a: string, b: string): boolean => a.trim().toLowerCase().replace(/\/+$/, '') === b.trim().toLowerCase().replace(/\/+$/, '')
 /** A person may be reading the signer's prompt. */
@@ -37,13 +37,18 @@ export function startInventorySync(): void {
       return res
     },
     crafted: (me) => miningRecordFor(me).first.compiler,
+    // A key held here needs no prompt to sign: writes follow changes within seconds. A bunker or an extension keeps the ten minutes.
+    cheap: () => useCyberspace.getState().signerKind === 'local',
+    // Another device's write, as it lands (the relays' live registry reissues it after a drop or a return from the background).
+    watch: (filter, onEvent) => subscribe(filter, onEvent),
   }
   setInventoryDeps(deps)
 
   useCyberspace.subscribe((s, prev) => {
     if (s.identity.pubkey !== prev.identity.pubkey) identityChanged()
     // LIVE again: what LOCAL held back, and what the other devices did meanwhile.
-    else if (s.live && !prev.live) { schedule(); nudgeInventory('read') }
+    else if (s.live && !prev.live) { watchInventory(); schedule(); nudgeInventory('read') }
+    else if (!s.live && prev.live) watchInventory()
   })
 
   if (typeof document !== 'undefined') {
@@ -53,7 +58,8 @@ export function startInventorySync(): void {
     window.addEventListener('pagehide', () => nudgeInventory('hide'))
     window.addEventListener('focus', () => nudgeInventory('read'))
   }
-  // Anything left from the last visit, and the other devices' numbers.
+  // Anything left from the last visit, and the other devices' numbers, then theirs as they write.
+  watchInventory()
   schedule()
   nudgeInventory('read')
 }

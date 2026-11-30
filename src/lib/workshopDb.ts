@@ -106,6 +106,15 @@ export async function readMigrated(db: IDBDatabase): Promise<MigratedMeta | null
 /** How many records one request of readAll brings back. */
 export const READ_PAGE = 40
 
+export interface ReadOptions {
+  /** Records per request, and so per `onPage` call. */
+  pageSize?: number
+  /** How many records there are, known before the first page: the load shows it (workshopStorage loadingLine). */
+  onTotal?: (count: number) => void
+  /** False: the records are handed to `onPage` only and none are returned, so a big library is not held as text and as shards at once. */
+  keep?: boolean
+}
+
 /**
  * Every record, in seq order (ties by id). A record without an id string or a
  * json string is left out here and counted.
@@ -115,22 +124,25 @@ export const READ_PAGE = 40
  * shards (tens of megabytes of JSON) no longer arrives as one long block on
  * the page's thread, and the page draws between pages. `onPage` sees each
  * page's well-formed records as it lands (workshopStorage parses them there),
- * in key order, before the sort.
+ * in key order, before the sort. The count comes first, in the same
+ * transaction, for the load's progress line.
  */
-export async function readAll(db: IDBDatabase, onPage?: (records: ShardRecord[]) => void, pageSize = READ_PAGE): Promise<{ records: ShardRecord[]; malformed: number }> {
+export async function readAll(db: IDBDatabase, onPage?: (records: ShardRecord[]) => void, opts: ReadOptions | number = {}): Promise<{ records: ShardRecord[]; malformed: number }> {
+  const { pageSize = READ_PAGE, onTotal, keep = true } = typeof opts === 'number' ? { pageSize: opts } : opts
   const os = db.transaction(SHARDS_STORE, 'readonly').objectStore(SHARDS_STORE)
   const records: ShardRecord[] = []
   let malformed = 0
   let after: IDBValidKey | null = null
+  if (onTotal) onTotal(await request(os.count()))
   for (;;) {
-    // Asked inside the last page's answer, so the transaction is still active.
+    // Asked inside the last answer, so the transaction is still active.
     const rows = await request(os.getAll(after === null ? null : IDBKeyRange.lowerBound(after, true), pageSize)) as unknown[]
     const page: ShardRecord[] = []
     for (const r of rows) {
       if (isRecord(r)) page.push(r)
       else malformed++
     }
-    records.push(...page)
+    if (keep) records.push(...page)
     if (page.length) onPage?.(page)
     if (rows.length < pageSize) break
     // Every row has its key at `id` (the store's key path), well formed or not.
@@ -207,6 +219,27 @@ export function localEntries(raw: string): LocalEntry[] | null {
 }
 
 /**
+ * Every row of a store, a page at a time, inside a transaction the caller
+ * holds open: each next page is asked inside the last one's answer. `onStep`
+ * hears each page land (the load's stall clock: a big library read in one
+ * request said nothing for as long as it took).
+ */
+function pagedRows(os: IDBObjectStore, onStep: (() => void) | undefined, done: (rows: unknown[]) => void, pageSize = READ_PAGE): void {
+  const rows: unknown[] = []
+  const next = (after: IDBValidKey | null): void => {
+    const req = os.getAll(after === null ? null : IDBKeyRange.lowerBound(after, true), pageSize)
+    req.onsuccess = () => {
+      const page = req.result as unknown[]
+      for (const r of page) rows.push(r)
+      onStep?.()
+      if (page.length < pageSize) done(rows)
+      else next((page[page.length - 1] as { id: IDBValidKey }).id)
+    }
+  }
+  next(null)
+}
+
+/**
  * Carry localStorage's shards into the database, in ONE readwrite
  * transaction, and say what each id should now read back as.
  *
@@ -222,7 +255,7 @@ export function localEntries(raw: string): LocalEntry[] | null {
  * Returns the JSON each carried id is expected to hold afterwards (the
  * winner, whichever side it was), and which ids were written.
  */
-export function mergeLocal(db: IDBDatabase, entries: readonly LocalEntry[], moved: boolean): Promise<{ expected: Map<string, string>; written: string[] }> {
+export function mergeLocal(db: IDBDatabase, entries: readonly LocalEntry[], moved: boolean, onStep?: () => void): Promise<{ expected: Map<string, string>; written: string[] }> {
   return new Promise((resolve, reject) => {
     let tx: IDBTransaction
     try { tx = db.transaction([SHARDS_STORE, TOMBSTONES_STORE, META_STORE], 'readwrite', STRICT) } catch (e) { reject(e); return }
@@ -230,41 +263,45 @@ export function mergeLocal(db: IDBDatabase, entries: readonly LocalEntry[], move
     const tombs = tx.objectStore(TOMBSTONES_STORE)
     const expected = new Map<string, string>()
     const written: string[] = []
-    const allShards = shards.getAll()
-    const allTombs = tombs.getAll()
-    // Read inside this transaction: a tab that marked the move since this one
-    // looked makes this a rescue, with the database as the library, so a
-    // shard it deleted or edited meanwhile is not undone by this copy.
-    const mark = tx.objectStore(META_STORE).get(MIGRATED_KEY)
-    // Requests in one transaction answer in the order they were made: every read is in when the last answers.
-    mark.onsuccess = () => {
-      const marked = (mark.result as { value?: { at?: unknown } } | undefined)?.value
-      const asMoved = moved || (!!marked && typeof marked.at === 'number')
-      const have = new Map<string, ShardRecord>()
-      // seq for a shard new to the database: after everything already here, in the localStorage order.
-      let base = 0
-      for (const r of allShards.result as unknown[]) if (isRecord(r)) { have.set(r.id, r); base = Math.max(base, r.seq + 1) }
-      const deletedAt = new Map<string, number>()
-      for (const t of allTombs.result as Array<{ id?: unknown; at?: unknown }>) {
-        if (t && typeof t.id === 'string' && typeof t.at === 'number') deletedAt.set(t.id, t.at)
-      }
-      for (const e of entries) {
-        const h = have.get(e.id)
-        if (h) {
-          const takeLocal = e.updatedAt > h.updatedAt || (!asMoved && e.updatedAt === h.updatedAt && e.json !== h.json)
-          if (!takeLocal) { expected.set(e.id, h.json); continue }
-          shards.put({ id: e.id, seq: h.seq, updatedAt: e.updatedAt, json: e.json } satisfies ShardRecord)
-        } else {
-          const at = deletedAt.get(e.id)
-          // Deleted here after this version was written: the delete stands.
-          if (asMoved && at !== undefined && e.updatedAt <= at) continue
-          shards.put({ id: e.id, seq: base + e.index, updatedAt: e.updatedAt, json: e.json } satisfies ShardRecord)
-          if (at !== undefined) tombs.delete(e.id)
+    // Each write landing is a step too.
+    const step = (): void => { onStep?.() }
+    pagedRows(shards, onStep, (allShards) => {
+      const allTombs = tombs.getAll()
+      // Read inside this transaction: a tab that marked the move since this one
+      // looked makes this a rescue, with the database as the library, so a
+      // shard it deleted or edited meanwhile is not undone by this copy.
+      const mark = tx.objectStore(META_STORE).get(MIGRATED_KEY)
+      // Requests in one transaction answer in the order they were made: every read is in when the last answers.
+      mark.onsuccess = () => {
+        onStep?.()
+        const marked = (mark.result as { value?: { at?: unknown } } | undefined)?.value
+        const asMoved = moved || (!!marked && typeof marked.at === 'number')
+        const have = new Map<string, ShardRecord>()
+        // seq for a shard new to the database: after everything already here, in the localStorage order.
+        let base = 0
+        for (const r of allShards) if (isRecord(r)) { have.set(r.id, r); base = Math.max(base, r.seq + 1) }
+        const deletedAt = new Map<string, number>()
+        for (const t of allTombs.result as Array<{ id?: unknown; at?: unknown }>) {
+          if (t && typeof t.id === 'string' && typeof t.at === 'number') deletedAt.set(t.id, t.at)
         }
-        written.push(e.id)
-        expected.set(e.id, e.json)
+        for (const e of entries) {
+          const h = have.get(e.id)
+          if (h) {
+            const takeLocal = e.updatedAt > h.updatedAt || (!asMoved && e.updatedAt === h.updatedAt && e.json !== h.json)
+            if (!takeLocal) { expected.set(e.id, h.json); continue }
+            shards.put({ id: e.id, seq: h.seq, updatedAt: e.updatedAt, json: e.json } satisfies ShardRecord).onsuccess = step
+          } else {
+            const at = deletedAt.get(e.id)
+            // Deleted here after this version was written: the delete stands.
+            if (asMoved && at !== undefined && e.updatedAt <= at) continue
+            shards.put({ id: e.id, seq: base + e.index, updatedAt: e.updatedAt, json: e.json } satisfies ShardRecord).onsuccess = step
+            if (at !== undefined) tombs.delete(e.id)
+          }
+          written.push(e.id)
+          expected.set(e.id, e.json)
+        }
       }
-    }
+    })
     tx.oncomplete = () => resolve({ expected, written })
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'))
@@ -279,7 +316,7 @@ export function mergeLocal(db: IDBDatabase, entries: readonly LocalEntry[], move
  * 'mismatch' with what differed when any id is missing or different, and
  * then nothing is marked.
  */
-export function verifyAndMark(db: IDBDatabase, expected: ReadonlyMap<string, string>, meta: MigratedMeta): Promise<{ result: 'marked' | 'already' } | { result: 'mismatch'; bad: string[] }> {
+export function verifyAndMark(db: IDBDatabase, expected: ReadonlyMap<string, string>, meta: MigratedMeta, onStep?: () => void): Promise<{ result: 'marked' | 'already' } | { result: 'mismatch'; bad: string[] }> {
   return new Promise((resolve, reject) => {
     let tx: IDBTransaction
     try { tx = db.transaction([SHARDS_STORE, META_STORE], 'readwrite', STRICT) } catch (e) { reject(e); return }
@@ -290,15 +327,14 @@ export function verifyAndMark(db: IDBDatabase, expected: ReadonlyMap<string, str
     mark.onsuccess = () => {
       const had = mark.result as { value?: MigratedMeta } | undefined
       if (had?.value && typeof had.value.at === 'number') { out = { result: 'already' }; return }
-      const all = shards.getAll()
-      all.onsuccess = () => {
+      pagedRows(shards, onStep, (all) => {
         const got = new Map<string, string>()
-        for (const r of all.result as unknown[]) if (isRecord(r)) got.set(r.id, r.json)
+        for (const r of all) if (isRecord(r)) got.set(r.id, r.json)
         const bad = [...expected].filter(([id, json]) => got.get(id) !== json).map(([id]) => id)
         if (bad.length) { out = { result: 'mismatch', bad }; return }
         metas.put({ key: MIGRATED_KEY, value: meta })
         out = { result: 'marked' }
-      }
+      })
     }
     tx.oncomplete = () => resolve(out)
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB verify failed'))

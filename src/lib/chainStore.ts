@@ -31,6 +31,7 @@ import type { Nip01Flag } from './eventDb/schema'
 import { CHAIN_ROWS_ON_WEBKIT, CHAIN_STORE_VERSION } from './chainStoreVersion'
 import { checkSignatures, sigCheckDeadlineMs } from './sigCheck'
 import { rulesHeld, type NostrEvent } from './events'
+import { laneNow, laneSince } from './walkLaneStats'
 
 /** The patience of a read: the same 3 s the old store's reads have (lib/chainDb.ts). */
 let readPatienceMs = 3_000
@@ -564,8 +565,10 @@ async function run(pubkey: string, t: Track): Promise<void> {
     // is under way) still holds what lost: never written, whatever head it names.
     if (t.takingBack || markAfterLost(t, w.events)) continue
     const commit = commitFor(pubkey, t, w)
+    const commitFrom = laneNow()
     try {
       const result = await callEventDb('commitChain', [TAB_ID, commit])
+      laneSince('commit', commitFrom)
       commitAnswered(pubkey, t)
       if (result.status === 'lost') {
         // Nothing of this landed, and what waits behind it extends the same

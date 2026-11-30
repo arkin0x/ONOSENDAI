@@ -93,6 +93,8 @@ import { TouchControls } from './hud/TouchControls'
 import { RegionChip } from './hud/RegionChip'
 import { useRegion } from './store/useRegion'
 import { WalkLookSphere } from './hud/WalkLookSphere'
+import { WalkMouseLock } from './hud/WalkMouseLock'
+import { recaptureOnTap } from './hooks/useMouseLock'
 import { ViewFlyButtons } from './hud/ViewFlyButtons'
 import { ScanControls } from './hud/ScanControls'
 import { SyncWarning } from './hud/SyncWarning'
@@ -413,6 +415,8 @@ export default function App(): JSX.Element {
   const showPad = padOpen && !crowded
 
   const onSceneTap = useCallback(() => {
+    // WALK on a desktop: a tap on open scene takes the mouse again for looking (hooks/useMouseLock.ts), and folds nothing.
+    if (recaptureOnTap()) return
     // A tap while the view menu is up dismisses that first, so one gesture never
     // has two meanings.
     if (viewMenuOpen) { setViewMenuOpen(false); return }
@@ -581,6 +585,8 @@ export default function App(): JSX.Element {
       {/* TERRAIN's controls over the scene while it is on (store/useTerrain.ts); its blocks are drawn in the scene (scene/TerrainLayer.tsx). */}
       {/* Hidden under the open menu on a phone, as WALK's pad is (crowded); the carried block stays under everything. */}
       <TerrainView covered={menuCrowded} />
+      {/* WALK captures the mouse on a desktop, as TERRAIN does, with no cross: only a calm line that fades (WalkMouseLock.tsx). */}
+      <WalkMouseLock />
       {/* The one hidden canvas that draws every list's shard pictures, there only while it has some to draw. */}
       <ThumbHost />
       {/* Docked in the lower left, a gap short of the pad while the pad is on

@@ -56,6 +56,7 @@ import { useWorkshop } from '../useWorkshop'
 import { usePublished } from '../usePublished'
 import { IMPORT_BATCH, PUBLISH_MAX_RUN, PUBLISH_PAUSED, timing, useShardImport, type ShardImportState } from '../useShardImport'
 import { ZIP_MAX_SHARDS } from '../../lib/shardZip'
+import { groupsOf, withGroups, type ShardGroup } from '../../lib/shardGroups'
 import { ZipImport } from '../../workshop/ZipImport'
 import { mount, textOf } from '../../test/elementRoot'
 
@@ -144,6 +145,33 @@ describe('a zip of several kit folders', () => {
     expect(imp().rows.every((r) => r.outcome === 'update' && r.run === 'done')).toBe(true)
     expect(mine().map((s) => s.id).sort()).toEqual(before)
     expect(mine().find((s) => s.id === 'beta-kit/hill')!.vertices[1].p).toEqual([7, 0, 0])
+  })
+
+  it('UPDATE keeps the groups the new version still holds, and the row says when one is dropped', async () => {
+    await importZip(zipOf(ALPHA, 'alpha-kit.zip'))
+    imp().close()
+    // Local editor groups on hall: its tip (a point) and its base (a face).
+    const g = (id: string, m: Partial<ShardGroup>): ShardGroup => ({ id, name: id, vertices: [], faces: [], parts: [], ...m })
+    const grouped = [g('tip', { vertices: [3] }), g('base', { faces: [0] })]
+    useWorkshop.setState({ shards: mine().map((s) => (s.id === 'alpha-kit/room/hall' ? withGroups(s, grouped) : s)) })
+    const hall = () => mine().find((s) => s.id === 'alpha-kit/room/hall')!
+    const hallRow = () => imp().rows.find((r) => r.id === 'alpha-kit/room/hall')!
+
+    // The same hall again: both groups as they were, nothing said.
+    await importZip(zipOf(ALPHA, 'alpha-kit.zip'), { mode: 'update' })
+    expect(groupsOf(hall())).toEqual(grouped)
+    expect(hallRow().groupsNote).toBeNull()
+    imp().close()
+
+    // Its tip moved: the base face is still there, the tip is not.
+    const moved = JSON.stringify({ ...JSON.parse(sno('hall')), vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 5]] })
+    await importZip(zipOf({ ...ALPHA, 'alpha-kit/room/hall.json': moved }, 'alpha-kit.zip'), { mode: 'update' })
+    expect(hallRow()).toMatchObject({ run: 'done', outcome: 'update', groupsNote: 'Groups: 1 kept, 1 dropped' })
+    expect(groupsOf(hall())).toEqual([grouped[1]])
+    expect(imp().rows.filter((r) => r.groupsNote)).toHaveLength(1)
+    const m = await mount(<ZipImport />)
+    expect(m.all().filter((h) => textOf(h) === 'Groups: 1 kept, 1 dropped')).not.toHaveLength(0)
+    await m.unmount()
   })
 
   it('publishes each piece to the address its kit alone publishes it to', async () => {

@@ -17774,3 +17774,41 @@ div.bpt-tile__hit { cursor: default; }
 }
 /* COLLAPSE ALL / EXPAND ALL: icon only, the height of FOLDER and SELECT beside it. */
 .sfold__foldall { width: 30px; padding: 0; }
+
+/* WALK's captured mouse (hud/WalkMouseLock.tsx): no cross, no dot, only one calm line low in the middle that fades in
+   and out, its place always kept. White over the scene with a dark shadow, on a faint chamfered plate. */
+.walklock {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  top: calc(50% + 96px);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 5;
+}
+.walklock__hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px 5px 10px;
+  background: rgba(2, 5, 9, 0.42);
+  border: 1px solid rgba(124, 255, 196, 0.16);
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+  color: #fff;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-shadow: 0 1px 3px #000;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.7s ease, transform 0.7s ease;
+}
+.walklock__hint.is-shown {
+  opacity: 0.92;
+  transform: none;
+}
+.walklock__hint svg { flex: none; opacity: 0.8; }
+@media (prefers-reduced-motion: reduce) {
+  .walklock__hint { transition: opacity 0.3s linear; transform: none; }
+}

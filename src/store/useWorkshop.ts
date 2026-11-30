@@ -74,7 +74,7 @@ import { withCredit, type Credit } from 'sno-core/feed'
 import { newestFirst } from '../lib/shardFolders'
 import { carryKitMark } from '../lib/blueprint/prizeGuard'
 import { attach, initialShards, persist, saveNow as saveStored, workshopReading } from './workshopStorage'
-import { addMembers, allHeld, canAdd, canRemove, cleanName, copyName, freeName, groupsOf, heldBy, heldState, hiddenSets, isEmpty, makeGroup, membersHeld, missing, nextName, remapGroups, removeMembers, withAppendedGroup, withGroups, withoutHidden, type RemapHint, type ShardGroup } from '../lib/shardGroups'
+import { addMembers, allHeld, canAdd, canRemove, carryGroups, cleanName, copyName, freeName, groupsOf, heldBy, heldState, hiddenSets, isEmpty, makeGroup, membersHeld, missing, nextName, remapGroups, removeMembers, withAppendedGroup, withGroups, withoutHidden, type RemapHint, type ShardGroup } from '../lib/shardGroups'
 
 /**
  * OPEN WORKSHOP asked while the library was still reading: opened once it has
@@ -831,9 +831,11 @@ export interface WorkshopState {
    * version to the same address and every object placing it follows. On the
    * bench, one UNDO brings the old version back. 'missing' when there is no
    * such shard, 'unsaved' when storage refused it. The list changes at once;
-   * the answer comes once the write has committed, or failed.
+   * the answer comes once the write has committed, or failed. The old
+   * shard's groups come along where the new geometry still holds them
+   * (lib/shardGroups.ts carryGroups); `groups` hears how many came and went.
    */
-  replaceShard: (id: string, model: ShardModel) => Promise<'saved' | 'unsaved' | 'missing'>
+  replaceShard: (id: string, model: ShardModel, groups?: (n: { kept: number; dropped: number }) => void) => Promise<'saved' | 'unsaved' | 'missing'>
   current: () => ShardModel | null
   /**
    * The shards a double-tap went into (enterPart), outermost first: each the
@@ -2569,7 +2571,7 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
 
     saveNow: () => saveStored(),
 
-    replaceShard: (id, given) => {
+    replaceShard: (id, given, groups) => {
       // An import's UPDATE: nobody signed it, so nothing it carries is trusted.
       const model = noTable(given)
       const { shards, currentId, past } = get()
@@ -2600,8 +2602,10 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
       const benchBounce = bounceOf(old)
       const walk = benchBounce !== 0 && bounceOf(walled) === 0 ? withBounce(walled, benchBounce, springboardOf(old)) : walled
       const list = shards.slice()
-      // The groups were the old geometry's: the new one starts without (lib/shardGroups.ts).
-      list[i] = withGroups(walk, [])
+      // The groups the new geometry still holds come along; one it cannot find all of goes (lib/shardGroups.ts carryGroups).
+      const carried = carryGroups(old, walk)
+      list[i] = withGroups(walk, carried.groups)
+      groups?.({ kept: carried.groups.length, dropped: carried.dropped })
       // On the bench it is an edit like any other: UNDO brings the old one back.
       if (id === currentId) set({ shards: list, past: [...past.slice(-(HISTORY - 1)), old], future: [], selection: [], partSel: [], selectedFaces: [], facePick: [] })
       else set({ shards: list })
@@ -2775,6 +2779,12 @@ attach({
   report: (message) => { if (useWorkshop.getState().storageError !== message) useWorkshop.setState({ storageError: message }) },
   protect: () => (useWorkshop.getState().open ? useWorkshop.getState().currentId : null),
   notice: (message) => useWorkshop.setState({ notice: message }),
+  // Every level of the way in too: BACK restores a level's own UNDO, which may hold the old copy.
+  forget: (ids) => useWorkshop.setState((s) => ({
+    ...(s.currentId !== null && ids.has(s.currentId) ? { past: [], future: [], selection: [], facePick: [], selectedFaces: [], partSel: [] } : {}),
+    ...(s.backStack.some((f) => ids.has(f.id)) ? { backStack: s.backStack.map((f) => (ids.has(f.id) ? { ...f, past: [], future: [] } : f)) } : {}),
+  })),
+  fileCopy: (copy, source) => fileCopy(copy, source),
 })
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {

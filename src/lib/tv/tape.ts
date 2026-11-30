@@ -25,7 +25,9 @@ import { parseHint } from '../hint'
 import { COMMENT_KIND, PLACEHOLDER, parseComment } from '../comments'
 import { AVATAR_KIND, avatarShard } from '../avatar'
 import { REACTION_KIND, parseReaction } from '../social'
-import type { Beat, TapeItem } from './director'
+import type { Beat, LayerMark, TapeItem } from './director'
+import { LAYER_KIND, layerShape } from '../terrain/blockLayer'
+import { BLUEPRINT_RECORD_KIND, TITLE_MAX, readRecord } from '../blueprint/format'
 import { cleanText } from './text'
 import { noBroadcast } from '../noBroadcast'
 
@@ -152,6 +154,12 @@ export function itemOf(ev: NostrEvent): TapeItem | null {
     try { if (!fromPayload(JSON.parse(ev.content), `${ev.pubkey}:${d}`)) return null } catch { return null }
     return { kind: 'object', ...base, event: ev }
   }
+  if (ev.kind === BLUEPRINT_RECORD_KIND) {
+    // Checked as a reader checks it (DECK-0010 §5.4); its name and what a finder sees, never the prize.
+    const r = readRecord(ev as Parameters<typeof readRecord>[0])
+    if (!r) return null
+    return { kind: 'blueprint', ...base, title: cleanText(r.title, TITLE_MAX) || 'blueprint', size: [r.sheet.size.x, r.sheet.size.y, r.sheet.size.z], cells: r.cells }
+  }
   if (ev.kind === AVATAR_KIND) {
     // An empty avatar clears it: nothing to show.
     return avatarShard(ev) ? { kind: 'avatar', ...base, event: ev } : null
@@ -179,6 +187,29 @@ export function itemOf(ev: NostrEvent): TapeItem | null {
   return null
 }
 
+/**
+ * A block layer (kind 33339) as a mark for the director (Director.addLayer):
+ * its author is its `p` tag, never the builder key that signed it. Null for
+ * anything else, for a layer not shaped as §5.1 says, and for one tagged
+ * not to be broadcast. Only what its tags say: nothing is decrypted here.
+ */
+export function layerOf(ev: NostrEvent): LayerMark | null {
+  if (ev.kind !== LAYER_KIND || noBroadcast(ev)) return null
+  const shape = layerShape(ev)
+  if (!shape) return null
+  return { id: ev.id, pubkey: shape.author, at: ev.created_at, lookupId: shape.lookupId }
+}
+
+/** The most block layers asked for in one window; an answer this long, or cut off, gives none (TapeReader.layersIn). */
+export const LAYER_LIMIT = 50
+/** The shortest span a cut-off layer answer is asked again over, seconds, and the most layer questions one window asks. */
+export const LAYER_MIN_SPAN_S = 60
+export const LAYER_MAX_ASKS = 32
+/** The most layer questions the tape asks in a minute, across windows (the window's own first question included); past it, no layers (fail closed). */
+export const LAYER_ASKS_PER_MIN = 60
+/** How many authors the tape remembers for its layer question. */
+export const TAPE_AUTHORS_KEPT = 200
+
 /** Signing order, ties by id, so two readers of the same tape agree. */
 export function bySigning(a: { at: number; id: string }, b: { at: number; id: string }): number {
   return a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
@@ -203,10 +234,80 @@ export class TapeReader {
   /** The moves left off the tape so far, asked not to be broadcast (spec §8.13): a move shown whose previous is one of them is marked `afterHidden`. */
   private hiddenIds = new Set<string>()
 
-  /** `withItems` false reads moves only. */
-  constructor(from: number, private ask: Ask, private now: () => number = () => Math.floor(Date.now() / 1000), private withItems = true) {
+  /** The authors the tape has shown a move of, lately seen last (TAPE_AUTHORS_KEPT): only their block layers are asked for. */
+  private authors = new Map<string, true>()
+
+  /**
+   * `withItems` false reads moves only; `withLayers` reads block layers too
+   * (TERRAIN on TV: store/useTvTerrain.ts tvTerrainOn). `layerBudget` and
+   * `clockMs` bound the layer questions to so many a minute (tests).
+   */
+  constructor(from: number, private ask: Ask, private now: () => number = () => Math.floor(Date.now() / 1000), private withItems = true, private withLayers = false, private layerBudget = LAYER_ASKS_PER_MIN, private clockMs: () => number = () => Date.now()) {
     this.readTo = from
-    this.kinds = withItems ? [ACTION_KIND, HIDDEN_KIND, OBJECT_KIND, AVATAR_KIND] : [ACTION_KIND]
+    // Blueprint records only where TERRAIN plays on TV (its NEW BLUEPRINT card).
+    this.kinds = withItems ? [ACTION_KIND, HIDDEN_KIND, OBJECT_KIND, AVATAR_KIND, ...(withLayers ? [BLUEPRINT_RECORD_KIND] : [])] : [ACTION_KIND]
+  }
+
+  /** How many authors the tape remembers for its layer question (tests). */
+  authorsHeld(): number {
+    return this.authors.size
+  }
+
+  /**
+   * A window's block layers by authors the tape has shown a move of (this
+   * window's included), from the window's layer answer: a question of its
+   * own (at most LAYER_LIMIT), so a busy stretch of layers never halves the
+   * tape's windows. An answer that may be cut off is asked again, the layer
+   * question alone, over halves of its span (one at a time, down to
+   * LAYER_MIN_SPAN_S, at most LAYER_MAX_ASKS questions a window and
+   * LAYER_ASKS_PER_MIN a minute across windows): a long quiet window holds
+   * days of layers. A span still cut off at the smallest,
+   * or past the budget, gives no layers (fail closed: a layer left out is
+   * only a BUILDING beat not played, never a wrong one), and so does a
+   * layer question no relay answered: the window's moves play all the same.
+   *
+   * The question names no authors (`#p`): it is asked alongside the
+   * window's other questions, before the window's moves are known, since a
+   * question asked after them doubled every window's wait and held TV's
+   * picture between shots (tvDwell's slow-relay test, 300 ms allowed, 2.6 s
+   * measured). The authors are applied here instead.
+   */
+  private async layersOf(answers: RelayAnswer[] | null, since: number, until: number): Promise<LayerMark[]> {
+    if (!answers) return []
+    const events = await this.layerEvents(answers, since, until, { asks: LAYER_MAX_ASKS })
+    const out: LayerMark[] = []
+    for (const ev of events) {
+      const m = layerOf(ev)
+      if (m && this.authors.has(m.pubkey)) out.push(m)
+    }
+    return out.sort(bySigning)
+  }
+
+  /** A span's layer events from `answers` (or a new question when null), halved while cut off (layersOf); none where it cannot be read whole. */
+  private async layerEvents(answers: RelayAnswer[] | null, since: number, until: number, budget: { asks: number }): Promise<NostrEvent[]> {
+    let r: { events: NostrEvent[]; full: boolean }
+    if (!answers && !this.spendLayerAsk()) return []
+    try { r = readAnswers(answers ?? await this.ask({ kinds: [LAYER_KIND], since, until, limit: LAYER_LIMIT })) } catch { return [] }
+    if (!r.full && r.events.length < LAYER_LIMIT) return r.events
+    if (until - since + 1 < 2 * LAYER_MIN_SPAN_S || budget.asks < 2) return []
+    budget.asks -= 2
+    // One half, then the other: never more than one re-ask at a time, so a busy stretch never floods the relay.
+    const mid = Math.floor((since + until) / 2)
+    const a = await this.layerEvents(null, since, mid, budget)
+    const b = await this.layerEvents(null, mid + 1, until, budget)
+    return [...a, ...b]
+  }
+
+  /** When the layer questions of the last minute were asked (ms), across windows (LAYER_ASKS_PER_MIN). */
+  private layerAsked: number[] = []
+
+  /** Whether one more layer question fits this minute's budget; counted when it does. */
+  private spendLayerAsk(): boolean {
+    const now = this.clockMs()
+    while (this.layerAsked.length && now - this.layerAsked[0] >= 60_000) this.layerAsked.shift()
+    if (this.layerAsked.length >= this.layerBudget) return false
+    this.layerAsked.push(now)
+    return true
   }
 
   /** The next window's beats. Throws TapeUnanswered, without moving on, when no relay answered. */
@@ -218,19 +319,24 @@ export class TapeReader {
    * The next window: its moves as beats and its bags, objects and comments
    * as items, each in signing order. Two questions per window, the second
    * for comments on cyberspace's kinds only. Throws TapeUnanswered, without
-   * moving on, when no relay answered either.
+   * moving on, when no relay answered either. With layers read, its block
+   * layers as marks, and the moves it left off the tape (asked not to be
+   * broadcast) by who and when, so the director knows a layer published in
+   * such a stretch is not to be shown (Director.hide).
    */
-  async read(): Promise<{ beats: Beat[]; items: TapeItem[] }> {
-    if (this.caughtUp) return { beats: [], items: [] }
+  async read(): Promise<{ beats: Beat[]; items: TapeItem[]; layers: LayerMark[]; hidden: Array<{ pubkey: string; at: number; id: string }> }> {
+    if (this.caughtUp) return { beats: [], items: [], layers: [], hidden: [] }
     for (;;) {
       const since = this.readTo
       const now = this.now()
       const until = Math.min(now, since + this.span - 1)
-      if (until < since) { this.caughtUp = true; return { beats: [], items: [] } }
-      const [things, comments, reactions] = await Promise.all([
+      if (until < since) { this.caughtUp = true; return { beats: [], items: [], layers: [], hidden: [] } }
+      const [things, comments, reactions, layerAnswers] = await Promise.all([
         this.ask({ kinds: this.kinds, since, until, limit: WINDOW_LIMIT }),
         this.withItems ? this.ask({ kinds: [COMMENT_KIND], '#K': COMMENTED_KINDS, since, until, limit: WINDOW_LIMIT }) : Promise.resolve(null),
         this.withItems ? this.ask({ kinds: [REACTION_KIND], '#k': REACTED_KINDS, since, until, limit: WINDOW_LIMIT }) : Promise.resolve(null),
+        // A relay that fails only this question costs the window its layers, never its moves (layersOf).
+        this.withLayers && this.spendLayerAsk() ? this.ask({ kinds: [LAYER_KIND], since, until, limit: LAYER_LIMIT }).catch(() => null) : Promise.resolve(null),
       ])
       const a = readAnswers(things)
       const b = comments ? readAnswers(comments) : { events: [], full: false }
@@ -242,15 +348,13 @@ export class TapeReader {
         this.span = Math.max(MIN_WINDOW_S, Math.floor(this.span / 2))
         continue
       }
-      this.readTo = until + 1
-      if (until >= now) this.caughtUp = true
-      if (events.length < CAP_SUSPECT / 4) this.span = Math.min(MAX_WINDOW_S, this.span * 2)
       const beats: Beat[] = []
       const items: TapeItem[] = []
+      const hidden: Array<{ pubkey: string; at: number; id: string }> = []
       // Windows never overlap, so no event comes back twice. The tagged moves
       // first, so the move after a tagged stretch is known by its previous
       // link, whatever order the two were signed in within a second.
-      for (const ev of events) if (ev.kind === ACTION_KIND && noBroadcast(ev)) this.hiddenIds.add(ev.id)
+      for (const ev of events) if (ev.kind === ACTION_KIND && noBroadcast(ev)) { this.hiddenIds.add(ev.id); hidden.push({ pubkey: ev.pubkey, at: ev.created_at, id: ev.id }) }
       for (const ev of events) {
         if (ev.kind === ACTION_KIND && noBroadcast(ev)) continue
         const beat = beatOf(ev)
@@ -262,7 +366,17 @@ export class TapeReader {
         const item = this.withItems ? itemOf(ev) : null
         if (item) items.push(item)
       }
-      return { beats: beats.sort(bySigning), items: items.sort(bySigning) }
+      if (this.withLayers) for (const b of beats) {
+        this.authors.delete(b.pubkey)
+        this.authors.set(b.pubkey, true)
+        if (this.authors.size > TAPE_AUTHORS_KEPT) this.authors.delete(this.authors.keys().next().value as string)
+      }
+      // Read before the window counts as read. A layer question no relay answered gives no layers, never the window again (layersOf).
+      const layers = await this.layersOf(layerAnswers, since, until)
+      this.readTo = until + 1
+      if (until >= now) this.caughtUp = true
+      if (events.length < CAP_SUSPECT / 4) this.span = Math.min(MAX_WINDOW_S, this.span * 2)
+      return { beats: beats.sort(bySigning), items: items.sort(bySigning), layers, hidden: hidden.sort(bySigning) }
     }
   }
 }

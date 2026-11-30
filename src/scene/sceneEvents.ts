@@ -7,7 +7,7 @@ import { createPointerEvents, type EventManager } from '@react-three/fiber'
 
 /**
  * R3F's pointer, but at the screen's centre while the mouse is captured
- * (TERRAIN's look, terrain/TerrainView.tsx terrainMouseLock): a captured
+ * (TERRAIN's and WALK's look, hooks/useMouseLock.ts): a captured
  * mouse's events keep the place the pointer stood when it was captured, so
  * a click meant for the cross opened whatever shard stood under that old
  * place instead. At the centre a click is cast along the same ray as the

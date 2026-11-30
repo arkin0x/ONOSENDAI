@@ -33,15 +33,22 @@
  * (lib/turnEase.ts); a view turn snaps with the world. Cyberspace TV hands
  * its own turn from the tape (TvLayer), which eases the same way.
  *
+ * And its name sits over the top of what it wears (owner, 2026-11-30, of
+ * Cyberspace TV: "it's overlapping people with custom avatars taller than 1
+ * gibson"): the shard's box, measured once per model, projected through the
+ * drawn group each frame, the name a few pixels over its highest corner on
+ * screen (lib/avatarNameLabel.ts). The marker's name keeps its place; until
+ * a shard arrives the marker is what is drawn, so the name moves once.
+ *
  * In build mode it dims while it stands between the camera and the build
  * cursor, as a shard does, and a tap passes through it then (BuildOccluders;
  * arkinox, 2026-11-09). It registers only while the Builder is on: anywhere
  * else an avatar is never see-through (AvatarShape, DECK-0003 §3.3).
  */
 
-import { useEffect, useId, useLayoutEffect, useRef } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { Quaternion, type Group } from 'three'
+import { Quaternion, type Group, type Vector3 } from 'three'
 import { AvatarLerp, type Vec3 } from '../lib/avatarLerp'
 import { renderDirection, type Position } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
@@ -54,10 +61,11 @@ import { TurnEase } from '../lib/turnEase'
 import { useAvatarFace } from '../store/avatarFace'
 import { usePersonCard } from '../store/usePersonCard'
 import { AvatarShape } from './AvatarShape'
-import { useAvatarLift } from './avatarLift'
+import { liftOf, useAvatarDrawn } from './avatarLift'
+import { NAME_OVER_MARKER, avatarNamePoints } from '../lib/avatarNameLabel'
 import { useAvatarOccluder } from './BuildOccluders'
 import { TapTarget } from './TapTarget'
-import { WorldLabel } from './WorldLabel'
+import { WorldLabel, type LabelClear } from './WorldLabel'
 
 interface Props {
   pubkey: string
@@ -92,9 +100,18 @@ interface Props {
    * everywhere else, a glide is never touched by a zoom.
    */
   scaleExp?: number
+  /**
+   * Cyberspace TV's TERRAIN walker (lib/tv/terrainGlide.ts GroundGlide):
+   * moves the drawn point, glide included, up or down onto the ground under
+   * it each frame. Left out everywhere else.
+   */
+  rise?: { apply: (p: Vector3) => void }
 }
 
-export function OtherAvatar({ pubkey, color, center, position, place, turn, spawned = false, label, labelOpacity, tappable = true, size, keepShape = false, labelPx = 11, scaleExp }: Props): JSX.Element {
+/** A worn shape's name is measured from its origin, its feet (lib/avatarNameLabel.ts). */
+const ORIGIN: [number, number, number] = [0, 0, 0]
+
+export function OtherAvatar({ pubkey, color, center, position, place, turn, spawned = false, label, labelOpacity, tappable = true, size, keepShape = false, labelPx = 11, scaleExp, rise }: Props): JSX.Element {
   const drawn = useRef<Group>(null)
   const placed = useRef<Group>(null)
   const lerp = useRef(new AvatarLerp())
@@ -152,7 +169,13 @@ export function OtherAvatar({ pubkey, color, center, position, place, turn, spaw
   const plane = useCyberspace((st) => st.plane)
   const zoom = useCyberspace((st) => st.scaleExp)
   const dropTo = useRestDrop(tv ? null : position, plane, zoom)
-  const lift = useAvatarLift(pubkey, keepShape)
+  const drawnAs = useAvatarDrawn(pubkey, keepShape)
+  const lift = liftOf(drawnAs)
+  // A worn shape's name sits over the shape's own top on screen, its box
+  // measured once per model (lib/avatarNameLabel.ts); the marker's where it
+  // always was. The same object while the shard and its scale hold.
+  const namePoints = avatarNamePoints(drawnAs.shard, drawnAs.draw)
+  const nameClear = useMemo<LabelClear | undefined>(() => (namePoints ? { object: drawn, points: namePoints } : undefined), [namePoints])
   const dropAt = useRef<number | null>(null)
   // PATH or UPRIGHT, from the shape they wear (DECK-0003 §1.18).
   const face = useAvatarFace(pubkey)
@@ -179,6 +202,8 @@ export function OtherAvatar({ pubkey, color, center, position, place, turn, spaw
       g.position.y += up[1] * k
       g.position.z += up[2] * k
     }
+    // A TV TERRAIN walker keeps its feet on the blocks it crosses (lib/tv/terrainGlide.ts).
+    if (rise) rise.apply(g.position)
     if (size && drawn.current) drawn.current.scale.setScalar(Math.max(1e-4, size()))
   }
   // On every commit as well as every frame, so the group is never left at
@@ -222,7 +247,8 @@ export function OtherAvatar({ pubkey, color, center, position, place, turn, spaw
         <AvatarShape pubkey={pubkey} color={color} keepShape={keepShape} dim={dim} />
       </group>
       {tappable && <TapTarget measure={drawn} occluder={occluder} onTap={() => usePersonCard.getState().open(pubkey)} />}
-      <WorldLabel text={label} color={color} at={[0, tv ? 0.9 : 0.9 + REST_FLOOR - lift, 0]} align="center" px={labelPx} opacity={labelOpacity} />
+      {/* Keyed by which rule places it: WorldLabel lifts its text itself under `clear` and leaves it lifted when `clear` goes. */}
+      <WorldLabel key={nameClear ? 'shape' : 'marker'} text={label} color={color} at={nameClear ? ORIGIN : [0, tv ? NAME_OVER_MARKER : NAME_OVER_MARKER + REST_FLOOR - lift, 0]} clear={nameClear} align="center" px={labelPx} opacity={labelOpacity} />
     </group>
   )
 }

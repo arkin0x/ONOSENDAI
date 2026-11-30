@@ -35,7 +35,7 @@ import { useWalk } from '../store/useWalk'
 import { terrainCursor } from '../scene/TerrainLayer'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
 import { HoldRing } from './HoldRing'
-import { walkLookBy } from '../lib/walkLook'
+import { claimMouseLock, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture } from '../hooks/useMouseLock'
 import { topEscape } from '../hooks/useEscape'
 import { leaveTerrain } from '../store/padMode'
 import { useTutorial } from '../store/useTutorial'
@@ -428,71 +428,21 @@ function onScene(e: Event): HTMLCanvasElement | null {
 
 /**
  * The mouse captured for looking (owner, 2026-11-24: "Can we capture the
- * mouse when we enter terrain mode for proper mouse looking?"): on a desktop
- * pointer only, never on touch. Entering TERRAIN asks for the lock on the
- * scene's canvas; Esc frees it (the browser does that); a click on the scene
- * takes it again; leaving TERRAIN, the bag, or a menu or panel opening frees
- * it. A refused lock is no harm: the mouse drags to look as in WALK.
+ * mouse when we enter terrain mode for proper mouse looking?"), shared with
+ * WALK (hooks/useMouseLock.ts): on a desktop pointer only, never on touch.
+ * Entering TERRAIN asks for the lock on the scene's canvas; Esc frees it;
+ * a click on the scene takes it again; leaving TERRAIN, the bag, or a menu
+ * or panel opening frees it. A refused lock is no harm: the mouse drags to
+ * look as in WALK.
  */
-let lockWanted = false
-/** When the lock last went away, for Esc: the press that freed the mouse does not also leave TERRAIN. */
-let lockLostAt = -Infinity
-let hinted = false
-
-/** Whether this device's pointer is a mouse that can be captured. */
-export function canLockMouse(): boolean {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return false
-  if (!('requestPointerLock' in Element.prototype)) return false
-  return window.matchMedia?.('(pointer: fine) and (hover: hover)').matches === true
-}
-
-/** Whether the mouse is captured by the scene now. */
-export function mouseLocked(): boolean {
-  const el = typeof document !== 'undefined' ? document.pointerLockElement : null
-  return !!el && el.tagName === 'CANVAS'
-}
-
-/** The main scene's canvas, by its mark (scene/sceneCanvas.ts). */
-function sceneCanvas(): HTMLCanvasElement | null {
-  return document.querySelector<HTMLCanvasElement>(`canvas[data-scene="${SCENE_CANVAS}"]`)
-}
-
-function lockMouse(canvas: HTMLCanvasElement | null = sceneCanvas()): void {
-  if (!canvas || mouseLocked()) return
-  try {
-    const asked = canvas.requestPointerLock() as unknown
-    if (asked && typeof (asked as Promise<void>).catch === 'function') (asked as Promise<void>).catch(() => { /* refused: the mouse drags to look */ })
-  } catch { /* refused */ }
-}
-
-/** True when an Esc now is the one that just freed the mouse (TERRAIN stays). */
-export function escFreedMouse(now: number = performance.now()): boolean {
-  return now - lockLostAt < 400
-}
+export { canLockMouse, escFreedMouse, mouseLocked } from '../hooks/useMouseLock'
 
 /** Capture the mouse for TERRAIN's visit; returns what lets it go. */
 export function terrainMouseLock(): () => void {
-  if (!canLockMouse()) return () => {}
-  lockWanted = true
-  const change = (): void => {
-    if (mouseLocked()) {
-      if (!hinted) { hinted = true; useTerrain.getState().say('Esc to free the mouse') }
-    } else lockLostAt = performance.now()
-  }
-  document.addEventListener('pointerlockchange', change)
-  document.addEventListener('pointerlockerror', change)
-  lockMouse()
-  // A menu, a panel or the bag opening frees the mouse, so it can use them.
-  const watch = window.setInterval(() => {
-    if (mouseLocked() && (topEscape() !== null || useTerrain.getState().sheet || document.querySelector('[aria-modal="true"]'))) document.exitPointerLock()
-  }, 200)
-  return () => {
-    lockWanted = false
-    window.clearInterval(watch)
-    document.removeEventListener('pointerlockchange', change)
-    document.removeEventListener('pointerlockerror', change)
-    if (mouseLocked()) document.exitPointerLock()
-  }
+  return claimMouseLock({
+    busy: () => useTerrain.getState().sheet,
+    onLocked: (first) => { if (first) useTerrain.getState().say(LOCKED_HINT) },
+  })
 }
 
 /**
@@ -522,15 +472,15 @@ export function terrainPointer(on: EventTarget): () => void {
     }
     // Freed with Esc: a click on the scene captures the mouse again, and does nothing else.
     // R3F hears the same press below the window: it is swallowed there, so no shard under the pointer opens (scene/TapOccluder.tsx).
-    if (e.pointerType === 'mouse' && e.button === 0 && lockWanted) { terrainInput.swallowTap = true; lockMouse(c); return }
+    if (e.pointerType === 'mouse' && e.button === 0 && lockWanted() && !mouseLocked()) { terrainInput.swallowTap = true; recapture(c); return }
     if (e.pointerType === 'mouse' && e.button === 2) { terrainInput.action = { kind: 'place', at: ndc(c, e.clientX, e.clientY) }; return }
     if (e.pointerType === 'mouse' && e.button !== 0) return
     press = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0, t: performance.now(), canvas: c }
   }
   const move = (ev: Event): void => {
     const e = ev as PointerEvent
-    // Captured, the mouse looks, as a drag does in WALK, and the cross aims.
-    if (e.pointerType === 'mouse' && mouseLocked()) { walkLookBy(e.movementX ?? 0, e.movementY ?? 0); terrainInput.hover = null; return }
+    // Captured, the mouse looks (hooks/useMouseLock.ts, as a drag does in WALK), and the cross aims.
+    if (e.pointerType === 'mouse' && mouseLocked()) { terrainInput.hover = null; return }
     const c = onScene(e)
     if (e.pointerType === 'mouse') terrainInput.hover = c ? ndc(c, e.clientX, e.clientY) : null
     if (!press || press.id !== e.pointerId) return

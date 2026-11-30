@@ -29,7 +29,7 @@ import { loadV1HopList } from '../lib/v1HopList'
 import { useProfiles } from './useProfiles'
 import { isBroadcast, reloadBroadcast } from '../lib/tv/broadcast'
 import { Dwell, dwellLimits, onAir } from '../lib/tv/dwell'
-import { Director, feedInOrder, JUMP_LINE_S, JUMP_S, JUMP_WARP_S, MAX_SHOT_S, isJump, shotFraming, type Beat, type Framing, type Shot, type TapeItem } from '../lib/tv/director'
+import { Director, feedInOrder, pruneStays, shotOpensAt, JUMP_LINE_S, JUMP_S, JUMP_WARP_S, MAX_SHOT_S, isJump, shotFraming, type Beat, type Framing, type Shot, type TapeItem } from '../lib/tv/director'
 import type { HintBox } from '../lib/hint'
 import { TapeReader, V2_EPOCH, randomStart, type Ask, TapeUnanswered } from '../lib/tv/tape'
 import { makeLayerNear } from '../lib/tv/terrainShot'
@@ -63,7 +63,7 @@ import { withoutMuted } from '../lib/muteList'
 import { setTvOn } from './tvOn'
 import { TERRAIN_SCALE_EXP, isTerrainShot, terrainFraming, type TerrainCamera } from '../lib/tv/terrainShot'
 import { terrainCameraFor } from '../lib/tv/terrainCamera'
-import { newTapeTvTerrain, startTvTerrain, stopTvTerrain, terrainOn, tvTerrainOn, tvTerrainTick } from './useTvTerrain'
+import { newTapeTvTerrain, setTvGhostRule, tvTerrainShotBegins, startTvTerrain, stopTvTerrain, terrainOn, tvTerrainOn, tvTerrainTick } from './useTvTerrain'
 
 /** Where an avatar stands on the tape, and since when. */
 export interface TvAvatar {
@@ -272,6 +272,8 @@ let run = 0
 let tape = 0
 let reader: TapeReader | null = null
 let director: Director | null = null
+// TERRAIN's ghosts follow the rules its BUILDING beats keep: the tape's director says whose work may show at a tape time (store/useTvTerrain.ts).
+setTvGhostRule((author, t) => director?.mayShow(author, t) ?? false)
 let queue: Shot[] = []
 /** How long the pubkey on screen has held it, and who is resting (lib/tv/dwell). New each time TV comes on. */
 let dwell = new Dwell()
@@ -835,8 +837,11 @@ function beginSegment(shot: Shot, now: number): void {
 }
 
 function beginShot(shot: Shot, now: number, id: number): void {
-  // A shot of nothing but BUILDING beats that cannot play (no layer of them accepted, or not a TERRAIN shot) is never on air.
-  if (shot.kind === 'trip' && shot.beats.length > 0 && shot.beats.every((b) => b.stay && !stayPlays(b, isTerrainShot(shot)))) return
+  // BUILDING candidates that cannot play (their layer not accepted, or not a TERRAIN shot) taken out, so they hold the trip on screen not a moment;
+  // a shot of nothing else is never on air.
+  if (shot.kind === 'trip' && !pruneStays(shot, (b) => stayPlays(b, isTerrainShot(shot)))) return
+  // On screen from here: a TERRAIN read-ahead still under way for it never prunes it now (store/useTvTerrain.ts).
+  tvTerrainShotBegins(shot)
   dwell.onScreen(shot.pubkey, now)
   if (shot.item) { beginSegment(shot, now); return }
   needChain(shot.pubkey, id)
@@ -868,7 +873,8 @@ function beginShot(shot: Shot, now: number, id: number): void {
   useTv.setState({
     shot,
     played: 0,
-    tapeTime: shot.start,
+    // A shot opening on a BUILDING beat opens a second before its layer, so its burst plays with the beat (lib/tv/director.ts shotOpensAt).
+    tapeTime: shotOpensAt(shot),
     scaleExp,
     // A shot that follows straight on keeps its camera: a new framing would be a cut.
     framing: ride ? WARP_FRAMING : continues ? { ...s.framing, from: s.framing.to } : terrain ? terrainFraming(shot.id) : shotFraming(shot.id),

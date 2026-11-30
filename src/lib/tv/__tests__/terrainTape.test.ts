@@ -25,7 +25,7 @@ import { LAYER_KIND, layerTags } from '../../terrain/blockLayer'
 import { NO_BROADCAST } from '../../noBroadcast'
 import { chunkOf } from '../../terrain/coords'
 import { Director, SEEN_KEPT, TRIP_GAP_S, feedInOrder, type LayerMark } from '../director'
-import { LAYER_LIMIT, TAPE_AUTHORS_KEPT, TapeReader, layerOf } from '../tape'
+import { LAYER_LIMIT, LAYER_MAX_ASKS, TAPE_AUTHORS_KEPT, TapeReader, layerOf } from '../tape'
 import { holdBroadcastWhile } from '../../noBroadcast'
 import { signedLayerTags } from '../../../store/terrainShare'
 import { chunkRegionKeyOf } from '../terrainReader'
@@ -110,7 +110,7 @@ describe('layers on the tape', () => {
     expect(off.asked.some((f) => f.kinds?.includes(LAYER_KIND))).toBe(false)
   })
 
-  it('a window whose layer answer may be cut off gives no layers at all (fail closed)', async () => {
+  it('a span whose layer answer is still cut off at the smallest span gives no layers (fail closed)', async () => {
     const pk = key()
     const many = Array.from({ length: LAYER_LIMIT }, (_, i) => layer(pk, homeOf(pk), T + 3 + (i % 5)))
     const r = new TapeReader(T - 5, relay([...walk(pk, T, [T + 2]), ...many]).ask, () => T + 10, true, true)
@@ -119,6 +119,61 @@ describe('layers on the tape', () => {
     expect(got.layers).toHaveLength(0)
     const few = new TapeReader(T - 5, relay([...walk(pk, T, [T + 2]), ...many.slice(0, 3)]).ask, () => T + 10, true, true)
     expect((await few.read()).layers).toHaveLength(3)
+  })
+
+  it('a full layer answer is asked again, the layer question alone, over halves of its span: a long window\'s layers all come', async () => {
+    const pk = key()
+    // A layer every 20 s over most of the first window: more than one answer holds.
+    const spread = Array.from({ length: 80 }, (_, i) => layer(pk, homeOf(pk), T + 3 + 20 * i))
+    const r0 = relay([...walk(pk, T, [T + 2]), ...spread])
+    const r = new TapeReader(T - 5, r0.ask, () => T + 1700, true, true)
+    const got = await r.read()
+    expect(got.layers).toHaveLength(80)
+    const layerAsks = r0.asked.filter((f) => f.kinds?.includes(LAYER_KIND))
+    expect(layerAsks.length).toBeGreaterThan(1)
+    expect(layerAsks.length).toBeLessThanOrEqual(1 + LAYER_MAX_ASKS)
+    // Only the layer question was asked again: the moves once.
+    expect(r0.asked.filter((f) => f.kinds?.includes(3333))).toHaveLength(1)
+  })
+
+  it('re-asks one at a time, and never more than its budget a minute across windows (fail closed past it)', async () => {
+    const pk = key()
+    const spread = Array.from({ length: 80 }, (_, i) => layer(pk, homeOf(pk), T + 3 + 20 * i))
+    const base = relay([...walk(pk, T, [T + 2]), ...spread])
+    let open = 0, most = 0, layerAsks = 0
+    const ask = async (f: Filter): Promise<RelayAnswer[]> => {
+      const isLayer = !!f.kinds?.includes(LAYER_KIND)
+      if (isLayer) { layerAsks++; open++; most = Math.max(most, open) }
+      await new Promise((r) => setTimeout(r, 1))
+      const out = await base.ask(f)
+      if (isLayer) open--
+      return out
+    }
+    const got = await new TapeReader(T - 5, ask, () => T + 1700, true, true).read()
+    expect(got.layers).toHaveLength(80)
+    // The window's first question goes with the others; every re-ask after it alone.
+    expect(most).toBe(1)
+    // A budget of 2 a minute: the window's question and one re-ask (one half), then no layers for the other half (fail closed).
+    layerAsks = 0
+    const tight = new TapeReader(T - 5, ask, () => T + 1700, true, true, 2, () => 1_000)
+    const few = await tight.read()
+    expect(layerAsks).toBe(2)
+    expect(few.layers.length).toBeGreaterThan(0)
+    expect(few.layers.length).toBeLessThan(80)
+    expect(few.beats.length).toBeGreaterThan(0)
+  })
+
+  it('a relay failing only the layer question costs the window its layers, never its moves', async () => {
+    const pk = key()
+    const base = relay([...walk(pk, T, [T + 2]), layer(pk, homeOf(pk), T + 3)])
+    const failing = async (f: Filter): Promise<RelayAnswer[]> => (f.kinds?.includes(LAYER_KIND) ? [{ url: 'wss://relay.test', outcome: 'unreachable', reason: 'down', events: [] }] : base.ask(f))
+    const got = await new TapeReader(T - 5, failing, () => T + 10, true, true).read()
+    expect(got.beats.length).toBeGreaterThan(0)
+    expect(got.layers).toHaveLength(0)
+    const throwing = async (f: Filter): Promise<RelayAnswer[]> => { if (f.kinds?.includes(LAYER_KIND)) throw new Error('socket'); return base.ask(f) }
+    const got2 = await new TapeReader(T - 5, throwing, () => T + 10, true, true).read()
+    expect(got2.beats.length).toBeGreaterThan(0)
+    expect(got2.layers).toHaveLength(0)
   })
 
   it('the tape remembers at most TAPE_AUTHORS_KEPT authors', async () => {

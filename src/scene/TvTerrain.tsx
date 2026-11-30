@@ -9,7 +9,10 @@
  * with, at the zoom), placed again only when the anchor, the zoom or the
  * axes change. A material of TV's own, so what TV does to its blocks (the
  * ant-farm cutaway, scene/tvTerrainCamera.ts) never touches the viewer's
- * field. Block shading on the site's /tv as your own field has it (each
+ * field. Its edits too (scene/tvTerrainEditsFx.ts): a burst as a layer
+ * reaches tape time, placed blocks dropping in and taken ones shattering,
+ * and a ghost of the cells layers published soon after will place, each in
+ * its chunk's frame. Block shading on the site's /tv as your own field has it (each
  * chunk's light a texture on materials of its own, store/useTvTerrain.ts
  * tvLighting); none on the stream, where every chunk draws fully lit and
  * no light is worked out. Your own field (TerrainLayer) is not drawn
@@ -18,8 +21,10 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { BufferAttribute, BufferGeometry, Group, InterleavedBuffer, InterleavedBufferAttribute, Mesh, type Data3DTexture, type ShaderMaterial } from 'three'
-import { tvLighting, useTvTerrain, type DrawnChunk } from '../store/useTvTerrain'
+import { BufferAttribute, BufferGeometry, Group, InterleavedBuffer, InterleavedBufferAttribute, Mesh, type Data3DTexture, type Matrix4, type ShaderMaterial } from 'three'
+import { tvLighting, tvTerrainEdits, useTvTerrain, type DrawnChunk } from '../store/useTvTerrain'
+import { TvEditsFx } from './tvTerrainEditsFx'
+import type { ChunkBase } from '../lib/terrain/coords'
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { lightTexture, makeTerrainMaterial } from '../terrain/terrainMaterial'
@@ -43,6 +48,17 @@ export function TvTerrain({ axes }: { axes: ViewAxes }): JSX.Element {
   const built = useRef(new Map<string, Built>())
   const placedFor = useRef('')
   const drawnWas = useRef<DrawnChunk[] | null>(null)
+  // The edits: bursts as layers reach tape time, ghosts of the cells soon to be placed (scene/tvTerrainEditsFx.ts).
+  const fx = useMemo(() => new TvEditsFx(), [])
+  const fxDirty = useRef(false)
+  const fxPlace = useRef<{ axes: ViewAxes; zoom: number }>({ axes, zoom: 0 })
+  const placeFx = useMemo(() => (base: ChunkBase, out: Matrix4): void => { originMatrix(base, fxPlace.current.axes, fxPlace.current.zoom, out) }, [])
+
+  useEffect(() => {
+    const g = group.current
+    if (g) g.add(fx.group)
+    return () => { g?.remove(fx.group); fx.dispose() }
+  }, [fx])
 
   useEffect(() => () => {
     for (const b of built.current.values()) {
@@ -77,6 +93,7 @@ export function TvTerrain({ axes }: { axes: ViewAxes }): JSX.Element {
         added = true
       }
     }
+    if (fx.frame(tvTerrainEdits, performance.now())) fxDirty.current = true
     g.visible = built.current.size > 0 && zoom <= MAX_SCALE
     if (!g.visible) return
     const layers = useLayers.getState()
@@ -86,8 +103,12 @@ export function TvTerrain({ axes }: { axes: ViewAxes }): JSX.Element {
     const a = drawnAnchor()
     const place = `${a.x},${a.y},${a.z}|${zoom}|${axes.right.axis}${axes.right.dir}${axes.up.axis}${axes.up.dir}${axes.out.axis}${axes.out.dir}`
     const placeKey = `${place}|${shading}`
-    if (placeKey === placedFor.current && !added) return
+    if (placeKey === placedFor.current && !added && !fxDirty.current) return
+    fxDirty.current = false
     placedFor.current = placeKey
+    fxPlace.current.axes = axes
+    fxPlace.current.zoom = zoom
+    fx.place(placeFx, plane)
     for (const b of built.current.values()) {
       // A chunk with no light of its own is not drawn while shading is on (as the field holds one back until its light comes).
       const inPlane = b.chunk.base.plane === plane && (!shading || b.lit !== null)

@@ -182,8 +182,8 @@ export async function chainHead(db: IDBDatabase, pubkey: string): Promise<ChainR
 
 /** From this many rows, a commit that only adds to the chain is written in batches (commitInBatches). */
 export const BATCH_FROM_ROWS = 500
-/** How many rows one batch writes. */
-const COMMIT_BATCH = 200
+/** How many rows one batch writes: a compact row is about a kilobyte, so a batch is about a megabyte. */
+export const COMMIT_BATCH = 1_000
 
 /**
  * A long commit that only adds to the chain (2026-11-30: a fresh device taking
@@ -215,8 +215,11 @@ async function commitInBatches(db: IDBDatabase, c: ChainCommit, now: number): Pr
       const meta = tx.objectStore(META)
       const totals = await readBudget(meta)
       let wrote = false
-      for (let k = i; k < Math.min(i + COMMIT_BATCH, c.rows.length); k++) {
-        const had = await request(events.get(c.rows[k].event.id)) as EventRow | undefined
+      const end = Math.min(i + COMMIT_BATCH, c.rows.length)
+      // Every row's read asked at once: one round trip a batch, not one a row.
+      const hads = await Promise.all(c.rows.slice(i, end).map((r) => request(events.get(r.event.id)) as Promise<EventRow | undefined>))
+      for (let k = i; k < end; k++) {
+        const had = hads[k - i]
         const row = placed(had, c.rows[k], c.pubkey, c.keep + k, now)
         if (had && JSON.stringify(row) === JSON.stringify(had)) continue
         budgetFor(had, row, totals)
@@ -539,9 +542,10 @@ export async function slimChainRows(db: IDBDatabase, pubkey: string, ids: string
       const meta = tx.objectStore(META)
       const totals = await readBudget(meta)
       const out: string[] = []
-      for (const id of batch) {
-        const row = await request(events.get(id)) as EventRow | undefined
-        if (!row || row.chainOf !== pubkey || row.nip01 !== 1 || row.acked !== 1) { run.kept++; continue }
+      const rows = await Promise.all(batch.map((id) => request(events.get(id)) as Promise<EventRow | undefined>))
+      for (const row of rows) {
+        const id = row?.id
+        if (!row || !id || row.chainOf !== pubkey || row.nip01 !== 1 || row.acked !== 1) { run.kept++; continue }
         const whole = eventOf(row)
         let sound = false
         try { sound = getEventHash(whole) === row.id } catch { sound = false }

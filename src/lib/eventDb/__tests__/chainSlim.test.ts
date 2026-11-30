@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { closeEventDb, withEventDb } from '../connection'
-import { BATCH_FROM_ROWS, checkChainRows, commitChain, flagRows, migrateChain, readChain, slimChainRows, type ChainCommit } from '../chainRows'
+import { BATCH_FROM_ROWS, COMMIT_BATCH, checkChainRows, commitChain, flagRows, migrateChain, readChain, slimChainRows, type ChainCommit } from '../chainRows'
 import { markChainVerdicts, verdictOf } from '../chainVerdicts'
 import { getRows } from '../store'
 import { CHAIN_RULES_EPOCH } from '../../chainRulesEpoch'
@@ -145,7 +145,7 @@ describe('a long commit, in batches', () => {
   const commitOf = (events: NostrEvent[], keep: number, expectHead: string | null): ChainCommit => ({ pubkey: pk, expectHead, keep, rows: events.slice(keep).map((event) => ({ event, nip01: 1, acked: true })), acks: [], length: events.length, headId: events[events.length - 1].id, spawnId: events[0].id, savedAt: 1, held: false, stats: {} })
 
   it('a fresh device takes in a whole chain: it reads as one, every row at its place', async () => {
-    const chain = plain(BATCH_FROM_ROWS + 450)
+    const chain = plain(COMMIT_BATCH + 450)
     const r = await withEventDb((db) => commitChain(db, commitOf(chain, 0, null)))
     expect(r).toMatchObject({ status: 'ok', changed: true })
     expect((await withEventDb((db) => readChain(db, pk)))!.events.map((e) => e.id)).toEqual(chain.map((e) => e.id))
@@ -172,7 +172,7 @@ describe('a long commit, in batches', () => {
   it('another tab that moves while the batches go in makes the long commit lost, and its rows are never the chain', async () => {
     const chain = plain(5)
     await withEventDb((db) => commitChain(db, commitOf(chain, 0, null)))
-    const long = [...chain, ...plain(BATCH_FROM_ROWS + 100, 1_000)]
+    const long = [...chain, ...plain(Math.max(BATCH_FROM_ROWS, COMMIT_BATCH) + 100, 1_000)]
     const other = [...chain, ...plain(1, 5_000)]
     // The other tab's move lands between two of the long commit's batches.
     const proto = IDBDatabase.prototype as unknown as { transaction: (...x: unknown[]) => IDBTransaction }

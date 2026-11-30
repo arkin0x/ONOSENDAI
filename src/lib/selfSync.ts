@@ -52,7 +52,7 @@ import type { RelayAnswer } from './relayOutcome'
 import { requeueForCanonical } from './publisher'
 import { normalizeURL } from 'nostr-tools/utils'
 import { DEFAULT_RELAY, READ_FALLBACK_RELAY } from '../store/useRelays'
-import { newestOnRelays, signedOnThisPage, useCyberspace } from '../store/useCyberspace'
+import { chainReadyToDraw, newestOnRelays, signedOnThisPage, useCyberspace } from '../store/useCyberspace'
 
 let close: (() => void) | null = null
 let started = false
@@ -79,6 +79,14 @@ function knownEvents(pubkey: string): NostrEvent[] {
   return s.identity.pubkey === pubkey ? s.events : []
 }
 
+/** How long the self-check waits for this device's saved chain to be read before asking the relays anyway (check). */
+const SAVED_CHAIN_WAIT_MS = 15_000
+
+/** Resolves once this device's saved chain is in hand, or there is none to read (store chainReadyToDraw). */
+function savedChainRead(): Promise<unknown> {
+  try { return chainReadyToDraw() } catch { return Promise.resolve() }
+}
+
 /** navigator.onLine where there is a navigator; a test or a worker is taken as online. */
 function online(): boolean {
   return typeof navigator === 'undefined' || navigator.onLine !== false
@@ -100,6 +108,13 @@ async function check(pubkey: string): Promise<void> {
   const first = useCyberspace.getState().chainSync?.pubkey !== pubkey
   if (first) setSync(pubkey, 'checking')
   try {
+    // The chain this device saved first, when it is still being read: asked
+    // without it, the relays were asked for the whole chain again on every
+    // reload (20,000 moves paged back from the canonical relay, CATCHING UP
+    // 0 / 0 for half a minute, 2026-11-30). Bounded: a store that does not
+    // answer never holds the check.
+    await Promise.race([savedChainRead(), new Promise((resolve) => setTimeout(resolve, SAVED_CHAIN_WAIT_MS))])
+    if (useCyberspace.getState().identity.pubkey !== pubkey) return
     // What an earlier attempt fetched of a stretch another device published,
     // this page's and the rows' (lib/ownBacklog.ts): held as in hand, so only
     // what is still missing is asked for.

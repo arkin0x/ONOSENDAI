@@ -2033,8 +2033,9 @@ export class TvPainter {
       this.surveyCore(item, ox, sy, stage, s)
       const date = new Date(item.surveyed * 1000)
       const day = `${date.getUTCDate()} ${['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][date.getUTCMonth()]} ${date.getUTCFullYear()}`
-      const note = item.developed ? `DEVELOPED · ${day}` : item.hardness !== null ? `HARDNESS ${item.hardness} OF 16 · ${day}` : day
-      this.caption(tx, ty + (narrow || stacked ? 0 : stage / 2 - 40 * s), textW, item.developed ? 'PLOT' : 'SURVEYED', item.ground.toUpperCase(), note, s)
+      // A developed plot has no ground to name: PLOT, DEVELOPED and the date.
+      if (item.developed) this.caption(tx, ty + (narrow || stacked ? 0 : stage / 2 - 40 * s), textW, 'PLOT', 'DEVELOPED', day, s)
+      else this.caption(tx, ty + (narrow || stacked ? 0 : stage / 2 - 40 * s), textW, 'SURVEYED', item.ground.toUpperCase(), item.hardness !== null ? `HARDNESS ${item.hardness} OF 16 · ${day}` : day, s)
     } else if (item.kind === 'comment') {
       // The commenter as a photograph: their avatar turning, else their picture.
       const ox = sx + (stacked ? (pw - 2 * pad - stage) / 2 : 0)
@@ -2145,11 +2146,6 @@ export class TvPainter {
     }
   }
 
-  /**
-   * The sealed bag, standing for itself and nowhere: outlines, then sides, a
-   * key stamped on each side facing the viewer, the sides fading, outlines
-   * kept. The same timing as the box in the world (TvBoxes).
-   */
   /** A blueprint's finder view as a small isometric picture, made once per blueprint and kept for its segment. */
   private bpPicture: { id: string; canvas: HTMLCanvasElement } | null = null
   private blueprintPicture(item: Extract<TapeItem, { kind: 'blueprint' }>): HTMLCanvasElement | null {
@@ -2207,6 +2203,11 @@ export class TvPainter {
     ctx.strokeRect(cx - 3 * s, y - 3 * s, w + 6 * s, size + 2 * s)
   }
 
+  /**
+   * The sealed bag, by itself and nowhere: outlines, then sides, a
+   * key stamped on each side facing the viewer, the sides fading, outlines
+   * kept. The same timing as the box in the world (TvBoxes).
+   */
   private cube(x: number, y: number, size: number, t: number, s: number): void {
     const ctx = this.ctx
     const turn = t * 0.7

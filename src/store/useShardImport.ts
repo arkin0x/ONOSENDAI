@@ -74,6 +74,7 @@ import { bulkWrites, saveFailure, storageMode } from './workshopStorage'
 import { SAVE_BLOCKED_MESSAGE, maySave, savingBlocked } from '../lib/versionGate'
 import { refreshFeed, usePublished, type SendOutcome } from './usePublished'
 import { useCyberspace } from './useCyberspace'
+import { withOrigin } from '../lib/shardOrigin'
 
 /** The run's pace, in one object so a test can shorten it. */
 export const timing = {
@@ -441,7 +442,8 @@ async function readRow(row: ImportRow): Promise<{ shard: ShardModel; picture: Sh
     // A new shard's grid, as IMPORT fits a file into a new, empty shard.
     const res = await importBytes(files, { fit: importFitFor(GRID_HALF), unit: 0, palette: BUILT_IN, color: useWorkshop.getState().color })
     if (!res.ok) return { error: res.error }
-    shard = { ...res.shard, extent: Math.max(GRID_HALF, neededExtent(res.shard)) }
+    // A 3D file is a new object: it lines up with blocks, as NEW's does (DECK-0003 §1.20). An SNO payload keeps what it says.
+    shard = withOrigin({ ...res.shard, extent: Math.max(GRID_HALF, neededExtent(res.shard)) }, true)
     note = res.report.summary
   }
   // A kit's relay hint is never asked: not in review, not on import (resolveRefs drops it too).

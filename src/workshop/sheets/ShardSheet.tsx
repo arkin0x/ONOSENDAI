@@ -18,7 +18,7 @@ import { CONSTRAINS, CONSTRAIN_TIPS, authoredConstrainOf, withAuthoredConstrain 
 import { useCyberspace } from '../../store/useCyberspace'
 import { usePublished } from '../../store/usePublished'
 import { useWorkshop } from '../../store/useWorkshop'
-import { BounceChip, BounceRow, OpacityRow } from '../shardRows'
+import { BounceChip, BounceRow, LineUpRow, OpacityRow } from '../shardRows'
 import { PointGlowRows } from '../glowRows'
 import { FullnessBar } from '../FullnessBar'
 import { placedApart } from '../../lib/shardFullness'
@@ -167,6 +167,10 @@ export function ShardBody(): JSX.Element | null {
       {/* Whether walkers with GRAVITY on bounce off its top (lib/walkBounce.ts),
           beside CONSTRAIN, its closest sibling (arkinox, 2026-11-10). */}
       <BounceRow />
+      {/* Where its origin lands when it is hidden (DECK-0003 §1.20): on a
+          block's corner for a new shard, as an old one says otherwise
+          (owner, 2026-11-30). */}
+      <LineUpRow />
     </>
   )
 }

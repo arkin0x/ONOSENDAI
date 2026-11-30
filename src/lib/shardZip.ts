@@ -19,25 +19,37 @@
  */
 
 import { IMPORT_MAX_FILE_BYTES } from 'sno-core/mesh'
-import { IMPORT_ACCEPT } from 'sno-core/importFile'
 import type { ZipEntry } from './zipRead'
 
 /**
  * The types a zip is labelled with: the registered one, then the ones Windows,
- * older systems and some pickers give it. Listed beside `.zip` in case a
- * picker filters by type rather than by extension: none of the browsers we
- * read does today, so this is a guard, not a fix for a known picker.
+ * older systems and some pickers give it. A file with one of them is a zip
+ * whatever it is called (isZipFile).
  */
 export const ZIP_TYPES = ['application/zip', 'application/x-zip-compressed', 'application/x-zip', 'multipart/x-zip'] as const
 /**
- * IMPORT's picker: the 3D files one object comes in by, a .json (an SNO
- * object, or a glTF) by extension and by type so a phone's picker offers it,
- * and a zip by extension and by type.
+ * IMPORT's picker takes any file, and import tells what it is once picked
+ * (store/useShardImport routeImport). A phone's picker filters by type, and
+ * a .json a phone saved from a chat or a download is often labelled
+ * application/octet-stream or nothing at all, so a list of extensions and
+ * types left it greyed out and impossible to pick (arkinox, 2026-11-28: a
+ * single .sno.json "didn't import"). Whatever comes in is read only under
+ * the same limits as before: a zip by ZIP_MAX_BYTES and listZip's caps, a
+ * .json by IMPORT_MAX_FILE_BYTES, and a file that is neither is told why.
  */
-export const IMPORT_PICKER_ACCEPT = [IMPORT_ACCEPT, '.json', 'application/json', '.zip', ...ZIP_TYPES].join(',')
+export const IMPORT_PICKER_ACCEPT = '*/*'
 /** A .json by its name or its type: an SNO object or a glTF, which store/useShardImport routeImport tells apart. */
 export function isJsonFile(file: { name: string; type: string }): boolean {
   return /\.json$/i.test(file.name) || file.type === 'application/json'
+}
+/**
+ * A file import knows by neither its name nor its type: no extension, or one
+ * no reader here uses ("operative.sno", "shard.txt", a name a phone gave it).
+ * Import looks inside it before it gives up on it (routeImport).
+ */
+export function isUnknownFile(file: { name: string; type: string }): boolean {
+  const ext = extOf(file.name)
+  return !isJsonFile(file) && !isZipFile(file) && !([...MESH_EXT, ...COMPANION_EXT] as readonly string[]).includes(ext)
 }
 /** A zip by its name or by any type a zip is labelled with: bulk import, not one 3D file. */
 export function isZipFile(file: { name: string; type: string }): boolean {
@@ -47,9 +59,16 @@ export function isZipFile(file: { name: string; type: string }): boolean {
 /** The zip itself, before a byte of it is read. */
 export const ZIP_MAX_BYTES = 100 * 1024 * 1024
 /** Entries in its directory, folders and skipped files included. */
-export const ZIP_MAX_ENTRIES = 2000
-/** Shards one zip may bring. */
-export const ZIP_MAX_SHARDS = 500
+export const ZIP_MAX_ENTRIES = 10_000
+/**
+ * Shards one zip may bring. Every kit in one zip runs to about a thousand
+ * (one kit alone is past 500, which this was until 2026-11-28); what keeps a
+ * zip that size from freezing a phone is store/useShardImport reading and
+ * adding in batches, and the byte limits below still bound its memory. A zip
+ * past this is refused whole, with a line saying why, rather than brought
+ * in part (a part of a kit leaves references to pieces left behind).
+ */
+export const ZIP_MAX_SHARDS = 5000
 /** One entry, inflated: the same ceiling IMPORT puts on one file. */
 export const ZIP_MAX_ENTRY_BYTES = IMPORT_MAX_FILE_BYTES
 /** Everything the shards in one zip inflate to, together. */
@@ -87,14 +106,14 @@ export interface PlannedRow {
   path: string
   /**
    * The shard's id, and so its published `d`: its path in the zip without the
-   * extension, under the kit's folder ("maze-kit/forest/hall-straight"). The
+   * extension, under the kit's folder ("alpha-kit/forest/hall-straight"). The
    * same zip imported again names the same shards, so they are updated in
    * place rather than doubled. See kitIds.
    */
   id: string
   /** The file's name without its extension. */
   name: string
-  /** Folders from the zip's top, outermost first: ["maze-kit", "forest"]. */
+  /** Folders from the zip's top, outermost first: ["alpha-kit", "forest"]. */
   folder: string[]
   kind: RowKind
   /** Stated size, inflated, in bytes. */
@@ -116,8 +135,13 @@ export interface ZipPlan {
   companions: Record<string, Companion[]>
   /** What the rows without an error state they inflate to, together. */
   total: number
-  /** The kit: the first segment of every id. */
-  kit: string
+  /**
+   * The kits: each top folder when every shard sits under one (a zip of
+   * several kits), else the one name every id is under. See kitIds.
+   */
+  kits: string[]
+  /** Shard files past ZIP_MAX_SHARDS: the store refuses the zip when there are any. */
+  over: number
 }
 
 /** Characters no name keeps: C0 and C1 controls, and the bidi overrides and isolates that make text read as something else. */
@@ -182,6 +206,7 @@ export function planZip(entries: readonly ZipEntry[], zipName = 'kit.zip'): ZipP
   const companions: Record<string, Companion[]> = {}
   const companionPaths: Array<{ folder: string; path: string }> = []
   let total = 0
+  let over = 0
   for (const entry of entries) {
     if (entry.dir) continue
     const split = splitPath(entry.name)
@@ -199,10 +224,12 @@ export function planZip(entries: readonly ZipEntry[], zipName = 'kit.zip'): ZipP
       continue
     }
     const kind: RowKind | null = (SNO_EXT as readonly string[]).includes(ext) ? 'sno' : (MESH_EXT as readonly string[]).includes(ext) ? 'mesh' : null
-    if (!kind) { skipped.push({ path, reason: 'Not a shard file' }); continue }
-    const name = nameOf(split.file)
+    // A zip inside the zip is never opened: one zip, one level.
+    if (!kind) { skipped.push({ path, reason: ext === 'zip' ? 'A zip inside the zip' : 'Not a shard file' }); continue }
+    // operative.sno.json is the shard "operative": .sno says what the .json holds, it is not part of the name.
+    const name = nameOf(kind === 'sno' ? split.file.replace(/\.sno(?=\.json$)/i, '') : split.file)
     if (!name) { skipped.push({ path, reason: REASON.empty }); continue }
-    if (rows.length >= ZIP_MAX_SHARDS) { skipped.push({ path, reason: `Past ${ZIP_MAX_SHARDS} shards` }); continue }
+    if (rows.length >= ZIP_MAX_SHARDS) { over++; skipped.push({ path, reason: `Past ${ZIP_MAX_SHARDS.toLocaleString('en-US')} shards` }); continue }
     let error: string | null = null
     if (entry.encrypted) error = 'Encrypted'
     else if (entry.method !== 0 && entry.method !== 8) error = 'Compressed in a way import does not read'
@@ -216,8 +243,8 @@ export function planZip(entries: readonly ZipEntry[], zipName = 'kit.zip'): ZipP
   // beside it is listed as skipped.
   const users = new Set(rows.filter((r) => r.kind === 'mesh' && /\.(obj|gltf)$/i.test(r.path)).map((r) => r.folder.join('/')))
   for (const c of companionPaths) if (!users.has(c.folder)) skipped.push({ path: c.path, reason: 'Not a shard file' })
-  const kit = kitIds(rows, zipName)
-  return { rows, skipped, companions, total, kit }
+  const kits = kitIds(rows, zipName)
+  return { rows, skipped, companions, total, kits, over }
 }
 
 /** A path without its file's extension. */
@@ -226,22 +253,25 @@ const stem = (path: string): string => path.replace(/\.[^./]+$/, '')
 /**
  * Give each row its id. Every id is scoped to a kit, so it can never be the
  * id of an unrelated shard of yours (those are UUIDs): when every file sits
- * under one top folder, that folder is the kit and the id is the path without
- * its extension; otherwise the zip's own name, cleaned, goes in front. An id
- * with a colon would break the `kind:pubkey:d` address, so that row is an
- * error. The kit, for the caller.
+ * under a top folder, that folder is the kit and the id is the path without
+ * its extension; otherwise the zip's own name, cleaned, goes in front. A zip
+ * of several kits, each in its own top folder, so names each piece exactly
+ * as a zip of that kit alone does, and importing either updates the same
+ * shards (arkinox, 2026-11-28: every kit in one zip). An id with a colon
+ * would break the `kind:pubkey:d` address, so that row is an error. The
+ * kits, for the caller: the top folders, or the zip's name.
  */
-export function kitIds(rows: PlannedRow[], zipName: string): string {
+export function kitIds(rows: PlannedRow[], zipName: string): string[] {
   const tops = new Set(rows.map((r) => (r.folder.length ? r.folder[0] : '')))
-  const shared = tops.size === 1 && !tops.has('') ? [...tops][0] : null
-  // A browser saves a second download as "maze-kit (1).zip": the same kit.
+  const foldered = tops.size > 0 && !tops.has('')
+  // A browser saves a second download as "alpha-kit (1).zip": the same kit.
   const fromName = nameOf(zipName.replace(/\\/g, '/').split('/').pop() ?? zipName).replace(/\s*\(\d+\)$/, '').replace(/[:/]/g, '-')
-  const kit = shared ?? (fromName || 'kit')
+  const kit = fromName || 'kit'
   for (const r of rows) {
-    r.id = shared ? stem(r.path) : `${kit}/${stem(r.path)}`
+    r.id = foldered ? stem(r.path) : `${kit}/${stem(r.path)}`
     if (r.id.includes(':') && !r.error) r.error = 'A colon in its path'
   }
-  return kit
+  return foldered ? [...tops] : [kit]
 }
 
 /** The pubkey a kit writes in a reference to one of its own pieces: whoever imports it. */
@@ -396,15 +426,16 @@ export function dupKey(name: string, folder: readonly string[] | null, foldersOn
 
 /**
  * Each row's match: an earlier row with its id, then your shard with its id,
- * then your shards with its name. A piece of the same kit (its id under
- * `<kit>/`) is never a name match: a kit's forest and cistern halls are
- * meant to stand side by side. A row with an error matches nothing.
+ * then your shards with its name. A piece of one of the zip's kits (its id
+ * under `<kit>/`) is never a name match: a kit's forest and cistern halls
+ * are meant to be side by side. A row with an error matches nothing.
  */
-export function findDups(rows: readonly Pick<PlannedRow, 'key' | 'id' | 'name' | 'folder' | 'error'>[], mine: readonly MineShard[], foldersOn: boolean, kit: string, published: ReadonlySet<string> = new Set()): Map<string, Dup> {
+export function findDups(rows: readonly Pick<PlannedRow, 'key' | 'id' | 'name' | 'folder' | 'error'>[], mine: readonly MineShard[], foldersOn: boolean, kits: string | readonly string[], published: ReadonlySet<string> = new Set()): Map<string, Dup> {
   const ids = new Set(mine.map((s) => s.id))
+  const prefixes = (typeof kits === 'string' ? [kits] : kits).map((k) => `${k}/`)
   const byName = new Map<string, string[]>()
   for (const s of mine) {
-    if (s.id.startsWith(`${kit}/`)) continue
+    if (prefixes.some((p) => s.id.startsWith(p))) continue
     const k = dupKey(s.name, s.folder, foldersOn)
     byName.set(k, [...(byName.get(k) ?? []), s.id])
   }

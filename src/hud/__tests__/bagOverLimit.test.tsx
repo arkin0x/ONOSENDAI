@@ -47,7 +47,7 @@ import { BAG_SAFE_BYTES } from '../../lib/bagSize'
 import type { Position } from '../../lib/space'
 import { buildPlane } from '../../lib/buildCursor'
 import { deployPoint } from '../../lib/space'
-import { mount, type Host } from '../../test/elementRoot'
+import { mount, textOf, type Host } from '../../test/elementRoot'
 import { useBuilder } from '../../store/useBuilder'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
@@ -86,7 +86,7 @@ beforeEach(() => {
 })
 
 describe('a bag too full for the shard (owner, 2026-11-16)', () => {
-  it('HIDE & PUBLISH is off and the BAG row says to hide it at another height; at another height it is on again', async () => {
+  it('HIDE is off and the BAG row says to hide it at another height; at another height it is on again', async () => {
     const model = triangle()
     useWorkshop.setState({ shards: [model] })
     const row = fullBag()
@@ -99,7 +99,7 @@ describe('a bag too full for the shard (owner, 2026-11-16)', () => {
     expect(bar.says('TOO LARGE')).toBe(true)
     const button = deployButton(bar.all())
     expect(button).toBeDefined()
-    expect(bar.says('HIDE & PUBLISH')).toBe(true)
+    expect(textOf(button)).toBe('HIDE')
     expect(button.props.disabled).toBe(true)
     expect(bar.says(bagTooBigLine(true))).toBe(true)
     expect(button.props.title).toBe(bagTooBigLine(true))

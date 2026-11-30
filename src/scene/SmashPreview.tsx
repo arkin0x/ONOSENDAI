@@ -2,15 +2,17 @@
  * SmashPreview.tsx - the blocks a smash would take, pulsing before it happens
  * (lib/blueprint/smashPreview.ts has the rules: the set is smash.ts
  * smashGroup's own, mint when it compiles, the Compiler's orange when it only
- * breaks).
+ * breaks, the warning red when it is a game recipe built wrong: nearMiss.ts).
  *
  * Drawn inside TerrainLayer's Marks frame (the field's frame, a cell one unit
  * at any zoom), beside the block outline, as the set's outer
  * faces: one mesh and one draw for the whole set, never one per cell. Depth
  * tested, so blocks in front hide it, and it never blooms.
  *
- * Shown with the Compiler in hand while you aim at a block in reach, and with
- * either hand while a SMASH hold is under way (at the hold's own block). The
+ * The glow shows only while a SMASH hold is under way, with either hand (at
+ * the hold's own block); it fades in quickly and is gone on release, cancel or
+ * the swing. While aiming at a block in reach with the Compiler in hand only
+ * the label (COMPILES: <name>, UNKNOWN RESULT, BREAKS N) shows, and the faces are not built. The
  * set is worked out again only when the aimed cell, the hand or the blocks
  * change, once the aim has rested a moment (PreviewTracker); a frame only
  * moves the pulse, which quickens with the hold's charge, and stays still
@@ -29,7 +31,10 @@ import { modalUp } from '../hooks/useEscape'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useSmashHold } from '../terrain/smashHold'
 import { RESOLVE_AFTER_MS, SWING_MS } from '../lib/blueprint/smash'
-import { PreviewTracker, advancePhase, previewColor, pulseOpacity, outerFaces, showPreview, smashPreview, type Preview, type PreviewAim } from '../lib/blueprint/smashPreview'
+import { PreviewTracker, advancePhase, previewColorOf, pulseOpacity, outerFaces, showPreview, smashPreview, type Preview, type PreviewAim } from '../lib/blueprint/smashPreview'
+import type { KnownBuild } from '../lib/blueprint/knownBuilds'
+import { knownNow } from '../store/knownBuildsNow'
+import { naturalOf } from '../lib/blueprint/nearMiss'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { terrainCursor } from './TerrainLayer'
 
@@ -73,7 +78,7 @@ export function previewAim(out: PreviewAim, now: number, s: TerrainSession | nul
     if (bare || !hit || !reachable(s, hit.cell, inReach)) return null
     cell = hit.cell
   }
-  out.field = s; out.x = cell[0]; out.y = cell[1]; out.z = cell[2]; out.bare = bare; out.version = s.version
+  out.field = s; out.x = cell[0]; out.y = cell[1]; out.z = cell[2]; out.bare = bare; out.version = s.version; out.known = knownNow()
   return out
 }
 
@@ -82,6 +87,9 @@ function holdCharge(now: number): number {
   const h = useSmashHold.getState()
   return h.since === null || h.ms <= 0 ? 0 : Math.min(1, (now - h.since) / h.ms)
 }
+
+/** How long the glow takes to fade in once the hold starts, in milliseconds (none with reduced motion). */
+export const GLOW_FADE_IN_MS = 150
 
 export function SmashPreview(): JSX.Element {
   const reduced = useReducedMotion()
@@ -92,10 +100,11 @@ export function SmashPreview(): JSX.Element {
   const geometry = useRef<BufferGeometry | null>(null)
   const builtFor = useRef<Preview | null>(null)
   const phase = useRef(0)
+  const fade = useRef(-1) // when this hold's glow began, or -1 with none
   const aim = useRef<PreviewAim>({ field: {}, x: 0, y: 0, z: 0, bare: false, version: 0 })
   const tracker = useMemo(() => new PreviewTracker((a) => {
     const s = a.field as TerrainSession
-    return smashPreview((x, y, z) => s.world.blockCs(x, y, z), [a.x, a.y, a.z], a.bare)
+    return smashPreview((x, y, z) => s.world.blockCs(x, y, z), [a.x, a.y, a.z], a.bare, naturalOf(s.world), (a.known as KnownBuild[] | undefined) ?? knownNow())
   }), [])
   useEffect(() => () => {
     geometry.current?.dispose()
@@ -109,7 +118,9 @@ export function SmashPreview(): JSX.Element {
     const now = performance.now()
     const shown = tracker.step(previewAim(aim.current, now), now)
     showPreview(shown)
-    if (!shown) { m.visible = false; return }
+    // The glow waits for the hold: aiming shows only the label (the HUD line above).
+    const holding = useSmashHold.getState().since !== null
+    if (!shown || !holding) { fade.current = -1; m.visible = false; return }
     if (builtFor.current !== shown) {
       // A new set: its faces are built once, here, and the old one freed.
       builtFor.current = shown
@@ -119,10 +130,12 @@ export function SmashPreview(): JSX.Element {
       g.computeBoundingSphere()
       geometry.current = g
       m.geometry = g
-      material.color.set(previewColor(shown.state))
+      material.color.set(previewColorOf(shown))
     }
     phase.current = advancePhase(phase.current, Math.min(delta, 0.1) * 1000, holdCharge(now))
-    material.opacity = pulseOpacity(phase.current, calm.current)
+    if (fade.current < 0) fade.current = now
+    const level = calm.current ? 1 : Math.min(1, (now - fade.current) / GLOW_FADE_IN_MS)
+    material.opacity = pulseOpacity(phase.current, calm.current) * level
     m.visible = true
   })
   return <mesh ref={mesh} name="terrain-smash-preview" material={material} renderOrder={4} visible={false} frustumCulled={false} />

@@ -16,9 +16,17 @@ export const QUARRY_LOOKUP = 'e12e7f66a13349efa89ad831967ef367411d0c9831081b8d42
 /** What its prize is called. */
 export const QUARRY_NAME = 'Quarry Charges'
 /** What a game blueprint says where DEPLOY would be. */
-export const GAME_NO_DEPLOY = 'Everyone gets this one. Build it to make your Compiler.'
+export const GAME_NO_DEPLOY = 'Everyone gets this one. The Compiler can smash a 16x16x16 blueprint build with speed and style.'
 /** What the Quarry Charge's blueprint says there. */
-export const QUARRY_NO_DEPLOY = 'Everyone gets this one. Build it, then smash it with the Compiler for seven Quarry Charges.'
+export const QUARRY_NO_DEPLOY = 'Everyone gets this one. Quarry Charges loosen all blocks in a 7x7x7 area so you can easily collect them.'
+/** CONSTRUCTION on a game blueprint's card row (owner's wording, 2026-11-28), in place of "May be built anywhere". */
+export const GAME_CONSTRUCTION = 'Air gapped.'
+/** CONSTRUCTION on a game blueprint's examine sheet, after its label (owner's wording, 2026-11-28). */
+export const GAME_CONSTRUCTION_SHEET = 'air-gapped. Build must not touch any other blocks. Use Air Placement (under PLACE button).'
+/** Short, where the title block has room for a word or two. */
+export const GAME_CONSTRUCTION_SHORT = 'In the air'
+/** PRIZE on a game blueprint (owner's wording, 2026-11-28): the Compiler's is "The Compiler", the Quarry Charge's "7 Quarry Charges". */
+export const gamePrizeName = (cardId?: string): string => (cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : 'The Compiler')
 /** Whether a card is the game's own (never placed, never put in a chest). */
 export const isGameCard = (card: { source?: string }): boolean => card.source === 'game'
 /** What a game card says where DEPLOY would be: its own line. */

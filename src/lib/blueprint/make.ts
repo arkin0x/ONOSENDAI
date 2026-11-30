@@ -13,6 +13,7 @@
  * #52 (lib/blueprint/format.ts BLUEPRINT_RELAY_READY). LOCAL keeps it here.
  */
 
+import { NO_BROADCAST } from '../noBroadcast'
 import { keyOf } from './keyClient'
 import {
   RECORD_MAX_BYTES, plainText, recordRefusal, recordTemplate, serializedLength, sealPrize, sheetShape, toBase64, bytesFromCells,
@@ -31,9 +32,9 @@ export async function publishRecord(record: RecordEvent, live: boolean, send: (e
 
 /** What the toast says after sealing, for each way the record went. */
 export const SEALED_WORDS: Record<'sent' | 'kept' | 'failed', string> = {
-  sent: 'Sealed and published. It waits in ITEMS, BLUEPRINTS.',
-  kept: 'Sealed and kept on this device (LOCAL). It waits in ITEMS, BLUEPRINTS.',
-  failed: 'Sealed. No relay took it yet; it still travels in every card you place. It waits in ITEMS, BLUEPRINTS.',
+  sent: 'Sealed and published: ITEMS, BLUEPRINTS.',
+  kept: 'Sealed on this device (LOCAL): ITEMS, BLUEPRINTS.',
+  failed: 'Sealed. No relay took it yet: ITEMS, BLUEPRINTS.',
 }
 
 export interface MakeInput {
@@ -57,13 +58,24 @@ export interface MakeInput {
   prizeName?: string | null
 }
 
+/**
+ * Whether a record's template fits the size limit (§5.2) as it will be
+ * signed: with room kept for the no-broadcast tag the signer adds while the
+ * tutorial holds broadcast (lib/noBroadcast.ts withNoBroadcast), so a record
+ * that fits is never pushed over by it.
+ */
+export function recordFits(template: { kind: number; created_at: number; tags: string[][]; content: string }): boolean {
+  const tags = template.tags.some((t) => t[0] === NO_BROADCAST) ? template.tags : [...template.tags, [NO_BROADCAST]]
+  return serializedLength({ ...template, tags, id: '0'.repeat(64), pubkey: '0'.repeat(64), sig: '0'.repeat(128) }) <= RECORD_MAX_BYTES
+}
+
 /** Why a blueprint cannot be sealed as it is, in plain words, or null. */
 export function makeRefusal(m: Pick<MakeInput, 'arrangement' | 'reveal' | 'text' | 'views' | 'lock' | 'height' | 'regionKey'>): string | null {
   if (!m.arrangement.cells.some((id) => id > 0)) return 'Add at least one block.'
-  if (!connected(m.arrangement)) return 'Every block must touch the rest, at a face, an edge or a corner, or a smash would not take it all.'
+  if (!connected(m.arrangement)) return 'Every block must touch the rest.'
   if (m.reveal === 'description' && !m.text?.trim()) return 'Write a few words about the prize.'
   if ((m.reveal === 'silhouette' || m.reveal === 'render') && !Object.keys(m.views ?? {}).length) return 'Pick at least one view of the prize.'
-  if (m.lock === 'location' && (!m.height || !m.regionKey)) return 'The build must stand inside one region of the chosen size for a location lock.'
+  if (m.lock === 'location' && (!m.height || !m.regionKey)) return 'The build must fit inside one region.'
   return null
 }
 
@@ -83,7 +95,7 @@ export async function makeBlueprint(m: MakeInput, sign: (t: ReturnType<typeof re
   const sheet: Sheet = { ...sheetShape(m.arrangement, m.shown), lock: m.lock, ...(m.lock === 'location' ? { height: m.height } : {}), prize }
   const template = recordTemplate({ lookup, sheet, sealed, title: m.title, createdAt: Math.floor(Date.now() / 1000), noBroadcast: m.noBroadcast })
   // The size limit (§5.2), measured before asking the signer: pictures are what usually push it over.
-  if (serializedLength({ ...template, id: '0'.repeat(64), pubkey: '0'.repeat(64), sig: '0'.repeat(128) }) > RECORD_MAX_BYTES) return { refused: 'Too big to seal: choose fewer prize pictures, or a smaller prize.' }
+  if (!recordFits(template)) return { refused: 'Too big to seal: choose fewer prize pictures, or a smaller prize.' }
   const record = await sign(template)
   const bad = recordRefusal(record)
   if (bad) return { refused: `This blueprint could not be sealed (${bad}).` }

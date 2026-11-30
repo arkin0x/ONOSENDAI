@@ -840,6 +840,10 @@ body {
   --instruments-left: 8px;
   --compass-right: 12px;
   --compass-size: 84px;
+  /* The plane button under the compass, GRAVITY's height and the compass's width, and where the view menu starts below
+     it (hud/PlaneChip.tsx). */
+  --planechip-h: var(--gravity-h);
+  --viewmenu-top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) + 6px);
   --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px);
   /* The stack's left edge on the page: its inset, or the safe area where that is wider. */
   --instruments-x: max(var(--instruments-left), env(safe-area-inset-left, 0px));
@@ -2132,7 +2136,8 @@ select.avatars__input option:checked {
 .deploybar__doorchip { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid #ff3b4e; border-radius: 3px; color: #ff8a95; font-size: 11px; }
 /* SEAL IN ROOM on a MOVE or EDIT: offered, not taken; dim until tapped. */
 .deploybar__doorchip--offer { width: 100%; background: none; border-style: dashed; border-color: rgba(255, 59, 78, 0.55); color: #ff8a95; opacity: 0.85; font: inherit; font-size: 11px; cursor: pointer; text-align: left; }
-.deploybar__doorchip-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The room's name whole, on a second line when it needs one, rather than cut to "Sealed…" (owner, 2026-11-29). */
+.deploybar__doorchip-name { flex: 1 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
 /* Four models on a phone-narrow bar: they wrap rather than clip. */
 .deploybar__row--model .deploybar__choices { flex-wrap: wrap; }
 .deploybar__doorchip-x { background: none; border: 0; color: inherit; cursor: pointer; font: inherit; padding: 0 4px; }
@@ -4553,6 +4558,25 @@ select.avatars__input option:checked {
   height: max(200px, calc(100dvh - var(--ws-bottom) - var(--ws-rail-end) - 8px));
   max-height: none;
 }
+/* A sheet of two heights (shell/Sheet `onFull`; the STAMP picker, owner
+   2026-11-29): at rest its own height (--ws-sheet-rest, in pixels, which the
+   bench frames the object above), and FULL up to the top bar, over the rail
+   and the view ball, so a list gets most of the screen. The one height
+   change eases, and not at all for reduced motion. */
+.ws__sheet.ws__sheet--snap {
+  height: calc(var(--ws-sheet-rest, 320) * 1px);
+  max-height: none;
+  transition: height 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ws__sheet.ws__sheet--snap.ws__sheet--full {
+  height: calc(100vh - var(--ws-bottom) - var(--ws-bottom-gap) - var(--ws-top-end) - 8px);
+  height: calc(100dvh - var(--ws-bottom) - var(--ws-bottom-gap) - var(--ws-top-end) - 8px);
+}
+@media (prefers-reduced-motion: reduce) { .ws__sheet.ws__sheet--snap { transition: none; } }
+/* FULL paints over the rail (5) and the view ball (6); the notices stay over it. */
+.workshop:has(.ws__sheet--full) .ws__bottom { z-index: 6; }
+.workshop:has(.ws__sheet--full) .ws__toast,
+.workshop:has(.ws__sheet--full) .ws__storage { z-index: 7; }
 /* A short screen (an iPhone SE with Safari's bars): the rail folds to two
    columns, UNDO beside REDO and the level's keys beside each other, so the
    sheets keep their room. */
@@ -4750,6 +4774,13 @@ select.avatars__input option:checked {
     border-radius: 14px;
   }
   .ws__sheet-grab { display: none; }
+  /* A column is one height: two heights are the phone's (shell/Sheet `onFull`), and STAMP's list and bar share the column. */
+  .ws__sheet.ws__sheet--snap,
+  .ws__sheet.ws__sheet--snap.ws__sheet--full { height: auto; transition: none; }
+  .workshop:has(.ws__sheet--full) .ws__bottom { z-index: 4; }
+  .stamplib .stamplib__chip { display: none; }
+  .stamplib.stamplib--full .stamplib__foot { display: flex; }
+  .stamplib.stamplib--rest .stamplib__scroll { flex: 1; margin-top: 0; padding-bottom: 4px; visibility: visible; }
   /* The palette in the column: eight to a row, as upright, not the wide window's sixteen. */
   .palettes.ws__sheet .palettes__grid { grid-template-columns: repeat(8, 1fr); }
 }
@@ -4816,6 +4847,14 @@ select.avatars__input option:checked {
     border-radius: 14px;
   }
   .ws__sheet-grab { display: none; }
+  /* The column is one height. It is too short for STAMP's list and bar
+     together, so it keeps the phone's two ways (the list while choosing, then
+     the pick's line and the bar) at that one height, and at rest scrolls if
+     the bar is taller than what is left. */
+  .ws__sheet.ws__sheet--snap,
+  .ws__sheet.ws__sheet--snap.ws__sheet--full { height: auto; transition: none; }
+  .workshop:has(.ws__sheet--full) .ws__bottom { z-index: 4; }
+  .stamplib-sheet .ws__sheet-body { overflow-y: auto; }
   .palettes.ws__sheet .palettes__grid { grid-template-columns: repeat(8, 1fr); }
 }
 
@@ -4904,18 +4943,15 @@ select.avatars__input option:checked {
 .orbsquare.walklook {
   position: fixed;
   right: var(--controls-right);
-  /* The pad's own height (92px, lifted with it), clear of the commit block
-     under it, while JUMP and DOWN are not drawn. */
-  bottom: var(--walkside-bottom);
+  /* A gap above GRAVITY, JUMP and DOWN (.walkside), which are always drawn
+     with it in WALK (review of #654; owner, 2026-11-28). The HOSAKA mark
+     breathes in the other corner, over the menu button, so it never moves
+     the ball. */
+  /* Computed here, not on :root, so the TERRAIN lift and the chain strip's lift (set on .app) count. */
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--walkside-h) + var(--routeov-gap));
   z-index: 100;
   width: 112px;
   height: 112px;
-}
-/* With WALK's JUMP and DOWN drawn (.walkside, with the pad), a gap above
-   them (review of #654). The HOSAKA mark breathes in the other corner, over
-   the menu button, so it no longer moves the ball. */
-.app:has(.walkside) .orbsquare.walklook {
-  bottom: calc(var(--walkside-bottom) + var(--walkside-key) + var(--routeov-gap));
 }
 .orbsquare.walklook .benchorb--inside { padding-bottom: 10px; }
 @media (max-height: 520px) {
@@ -6103,6 +6139,84 @@ select.avatars__input option:checked {
   height: var(--compass-size);
 }
 
+/* The compass and the plane button (hud/PlaneChip.tsx) share one fixed dock: the compass
+ * keeps its own size and the button flows directly under it, as wide as the compass, so
+ * it follows the compass when that grows. The dock takes the compass's place and shifts. */
+.compassdock {
+  position: fixed;
+  top: 12px;
+  right: var(--compass-right);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-end;
+  pointer-events: none;
+}
+.compassdock .compass-3d:not(.compass-3d--bench) {
+  position: relative;
+  top: auto;
+  right: auto;
+  translate: none;
+  flex: none;
+}
+/* The plane button (owner, 2026-11-29: "the dspace/ispace toggle should be the exact width
+ * of the compass. the text is way too large. i imagine it like the gravity button. very
+ * thin. it should be purple for ideaspace active and blue for dataspace ... If both D
+ * space and I space don't fit on the same button as a left right toggle, then make it
+ * simply show the one that you're currently in. Pressing toggles it."). Both words at
+ * GRAVITY's 9px with its spacing need about 110px, more than the 84px compass, so it is
+ * one button naming the plane you are in, in the position panel's colour for it (.plane--0
+ * and .plane--1): DATASPACE's cyan, IDEASPACE's violet. GRAVITY's height, type, corner
+ * and ground. */
+.planechip {
+  flex: none;
+  align-self: flex-end;
+  width: var(--compass-size);
+  height: var(--planechip-h);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  pointer-events: auto;
+  font: inherit;
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+  color: var(--plane-c);
+  background: linear-gradient(rgba(var(--plane-rgb), 0.16), rgba(var(--plane-rgb), 0.16)), rgba(6, 14, 22, 0.72);
+  border: 1px solid rgba(var(--plane-rgb), 0.85);
+  border-radius: 9px;
+  backdrop-filter: blur(6px);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  cursor: pointer;
+  touch-action: none;
+}
+.planechip--0 { --plane-c: var(--accent, #00e5ff); --plane-rgb: 0, 229, 255; }
+.planechip--1 { --plane-c: #c07dff; --plane-rgb: 192, 125, 255; }
+.planechip:active { background: linear-gradient(rgba(var(--plane-rgb), 0.4), rgba(var(--plane-rgb), 0.4)), rgba(6, 14, 22, 0.72); }
+.planechip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+/* TERRAIN's compass is your chunk, a cube that fills it (scene/Compass3D;
+ * owner, 2026-11-29: "the new green cube is good but too small to be useful.
+ * maybe we should make the box much bigger"): 128px on a phone (84px in every
+ * other mode), 112px on a phone on its side, 160px on a desktop (120px). The
+ * size is the one variable everything at the top right is laid out by: the
+ * plane chip under it follows in the dock, and the two values worked out from
+ * it on :root are worked out again here, so the bars that stop short of the
+ * compass (the reserve) and the view menu under the chip follow too. */
+.app:has(.terrainview) {
+  --compass-size: 128px;
+  --viewmenu-top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) + 6px);
+  --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px);
+}
+@media (max-height: 520px) {
+  .app:has(.terrainview) { --compass-size: 112px; }
+}
+@media (min-width: 1101px) {
+  .app:has(.terrainview) { --compass-size: 160px; }
+}
+
 /* ---------- Summoned controls: view menu, hint chip ---------- */
 
 .compass-3d--tappable {
@@ -6117,9 +6231,10 @@ select.avatars__input option:checked {
 
 .viewmenu {
   position: fixed;
-  top: 104px;
+  top: var(--viewmenu-top);
   right: 12px;
-  z-index: 101;
+  /* Above the walk pad (103) and the controls beside it: an open menu takes the taps over its whole box. */
+  z-index: 110;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -6128,7 +6243,17 @@ select.avatars__input option:checked {
   background: rgba(6, 14, 22, 0.9);
   border: 1px solid var(--border, #1d3547);
   backdrop-filter: blur(10px);
-  touch-action: none;
+  touch-action: pan-y;
+  /* Never longer than the screen under the chip: it scrolls inside instead (a phone on its side). */
+  max-height: calc(100dvh - var(--viewmenu-top) - 8px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* A short screen: tighter keys and rows so the whole menu fits where it can. */
+@media (max-height: 500px) {
+  .viewmenu { gap: 4px; padding: 6px; }
+  .viewmenu__pad { grid-template-columns: repeat(3, 28px); grid-template-rows: repeat(3, 28px); gap: 2px; }
+  .viewmenu__op { height: 28px; }
 }
 
 .viewmenu__pad {
@@ -6176,6 +6301,8 @@ select.avatars__input option:checked {
   grid-template-columns: 1fr 1fr;
   gap: 3px;
 }
+/* BACK, TOP and SUN in one row: the plane has its own button under the compass (hud/PlaneChip.tsx). */
+.viewmenu__row--three { grid-template-columns: repeat(3, 1fr); }
 
 .viewmenu__op {
   height: 30px;
@@ -6594,7 +6721,7 @@ select.avatars__input option:checked {
   }
 
   .viewmenu {
-    top: 140px;
+    top: var(--viewmenu-top);
     right: var(--compass-right);
   }
 
@@ -6612,7 +6739,7 @@ select.avatars__input option:checked {
 /* Below this the panels are full-width and the corners are free again. */
 @media (max-width: 1100px) {
   .viewmenu {
-    top: 104px;
+    top: var(--viewmenu-top);
     bottom: auto;
   }
 }
@@ -6639,6 +6766,7 @@ select.avatars__input option:checked {
 .touchhint,
 .hamburger-menu,
 .compass-3d--tappable,
+.planechip,
 .viewmenu,
 .viewmenu__key,
 .viewmenu__op,
@@ -10106,6 +10234,7 @@ select.avatars__input option:checked {
  * fullness bar with what one stamp would add, then SNAP and STAMP IT. Words
  * are white with a dark shadow; the lit edge marks what is chosen. */
 /* The sheet's body does not scroll here: the list between the two ways and the bar does. */
+.stamplib-sheet { --ws-sheet-rest: 320; }
 .stamplib-sheet .ws__sheet-body { overflow: hidden; padding-bottom: 0; }
 .stamplib {
   --sl-cut: 10px;
@@ -10135,18 +10264,20 @@ select.avatars__input option:checked {
   flex: none;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  gap: 6px;
 }
+/* COPY or LINK: one line, a lit chamfered half for the one in use. */
 .stamplib__form {
   position: relative;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  min-height: 56px;
-  padding: 9px 12px 9px 14px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
   font-family: inherit;
-  text-align: left;
+  font-size: 12px;
+  letter-spacing: 0.16em;
   color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
   background: rgba(0, 229, 255, 0.07);
@@ -10174,10 +10305,41 @@ select.avatars__input option:checked {
 }
 .stamplib__form.is-on::before,
 .stamplib__form.is-on::after { background: var(--accent); }
-.stamplib__form-head { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; letter-spacing: 0.16em; }
-.stamplib__form-head b { font-weight: 700; }
-.stamplib__form.is-on .stamplib__form-head svg { color: var(--accent); filter: drop-shadow(0 0 4px rgba(0, 229, 255, 0.7)); }
-.stamplib__form-line { font-size: 10px; line-height: 1.25; letter-spacing: 0.02em; color: #fff; opacity: 0.85; }
+.stamplib__form b { font-weight: 700; }
+.stamplib__form svg { flex: none; }
+.stamplib__form.is-on svg { color: var(--accent); filter: drop-shadow(0 0 4px rgba(0, 229, 255, 0.7)); }
+
+/* At rest, the pick in one line: its picture, its name, and the way back up to the list. */
+.stamplib__chip {
+  flex: none;
+  display: grid;
+  grid-template-columns: var(--chamfer-size, 40px) minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 10px;
+  min-height: 54px;
+  padding: 6px 12px 6px 6px;
+  font-family: inherit;
+  text-align: left;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  background: linear-gradient(90deg, rgba(0, 229, 255, 0.14), rgba(0, 229, 255, 0.04));
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 229, 255, 0.4), inset 3px 0 0 var(--accent);
+  cursor: pointer;
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+}
+.stamplib__chip:hover { background: linear-gradient(90deg, rgba(0, 229, 255, 0.22), rgba(0, 229, 255, 0.08)); }
+.stamplib__chip .chamfer { --chamfer-cut: 8px; }
+.stamplib__chip .chamfer svg { color: var(--accent); }
+.stamplib__chip-name { font-size: 12px; letter-spacing: 0.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stamplib__chip-state { font-size: 9.5px; letter-spacing: 0.1em; color: var(--accent); }
+.stamplib__chip > svg { color: var(--accent); }
+
+/* FULL is the picker: the list takes the room, the pick's line and the bar wait for a pick.
+   At rest the list folds away (its place in it kept) and the pick's line and the bar show. */
+.stamplib--full .stamplib__chip,
+.stamplib--full .stamplib__foot { display: none; }
+.stamplib--rest .stamplib__scroll { flex: 0 0 0; margin-top: -10px; padding-bottom: 0; visibility: hidden; }
 
 .stamplib__list {
   list-style: none;
@@ -10749,19 +10911,69 @@ select.avatars__input option:checked {
 /* The h of hX keeps its case under the field label's capitals. */
 .view__hx { text-transform: none; }
 
-/* The action in the title row, beside CANCEL: compact, never wrapping, the
-   title giving way first (arkinox, 2026-10-01). */
-.deploybar__head { gap: 6px; }
-.deploybar__head .deploybar__deploy {
-  flex-shrink: 0;
+/* Two lines at the top (owner, 2026-11-29: "We need the name and the icon on
+   the first line, buttons on the second line"): the icon and the name, never
+   covered, ellipsized only when truly long; then the action, which takes the
+   line's width so a new word on it never moves anything, and CANCEL. What the
+   hide is doing is said in a toast (store/deployToast.ts), not on the button. */
+.deploybar__head { display: flex; flex-direction: column; gap: 8px; }
+.deploybar__titleline { gap: 6px; min-width: 0; }
+.deploybar__titleline .deploybar__title strong { color: var(--ok); }
+.deploybar__actions { gap: 6px; }
+.deploybar__actions .deploybar__deploy {
+  flex: 1 1 0;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   margin-top: 0;
-  height: 26px;
+  height: 28px;
   padding: 0 10px;
-  font-size: 8px;
-  letter-spacing: 0.14em;
+  font-size: 9px;
+  letter-spacing: 0.16em;
   border-radius: 5px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+.deploybar__actions .deploybar__cancel { flex: none; height: 28px; }
+/* While it hides: the same word and width, a spinner beside it. */
+.deploybar__spin { flex: none; animation: spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .deploybar__spin { animation: none; } }
+
+/* FADE START and FADE END (owner, 2026-11-29): nothing in the row moves when a
+   value changes. The label takes what the controls leave, the value has a
+   width fixed by the largest it can be at this height, AUTO always holds its
+   place (lit while the value is automatic), and the note under the row stays
+   one line. */
+.deploybar__row--fade .deploybar__label,
+.deploybar__row--fadeend .deploybar__label { flex: 1 1 0; min-width: 0; }
+.deploybar__row--fade .deploybar__btn,
+.deploybar__row--fadeend .deploybar__btn,
+.deploybar__row--fade .deploybar__toggle,
+.deploybar__row--fadeend .deploybar__toggle { flex: none; }
+.deploybar__typed {
+  flex: none;
+  box-sizing: content-box;
+  padding: 0 2px;
+  font-family: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-bottom: 1px dotted rgba(200, 245, 255, 0.35);
+  cursor: text;
+  -webkit-touch-callout: none;
+}
+input.deploybar__typed {
+  height: 22px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: rgba(6, 14, 22, 0.9);
+  outline: none;
+}
+.deploybar__hint--fade,
+.deploybar__hint--fadeend { flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 /* Steppers inside the scrolling bar let the browser pan: a scroll that starts
    on one stays a scroll (useRepeatable scrollSafe). */
 .deploybar__body .deploybar__btn { touch-action: pan-y; }
@@ -10896,6 +11108,14 @@ select.avatars__input option:checked {
   white-space: normal;
   max-width: 320px;
 }
+/* A hide that did not happen (store/deployToast.ts): a warning, on the Builder's chip. */
+.hyperbar--unhiddentoast .hyperbar__label,
+.toast__unhidden {
+  color: var(--warn);
+}
+/* A hide under way: the spinner turns (store/deployToast.ts). */
+.toast__spin { animation: spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .toast__spin { animation: none; } }
 /* Every button in a cell of one size, always in the same order, wrapping to
  * another row when the bar is narrow (arkinox, 2026-11-09: "sit nicely in
  * the same spot every time"). The cell is the longest label, MESSAGE, with
@@ -11513,6 +11733,25 @@ a.feed__act { text-decoration: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.zipimport__take {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  /* COPY and OVERWRITE far enough apart for a thumb. */
+  gap: 6px 24px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+.zipimport__bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+.zipimport__bulk .zipimport__danger,
+.zipimport__take .zipimport__danger { color: var(--danger); }
 .zipimport__error {
   font-size: 10px;
   color: var(--danger);
@@ -12130,120 +12369,336 @@ a.feed__act { text-decoration: none; }
   border-color: rgba(255, 59, 107, 0.4);
 }
 
-/* GRAVITY (store/useWalk.ts): a chip across the top of the WALK pad, lit
- * while gravity is on. Its own row, so no key a hand knows moves.
- *
- * WALK's own keys (TouchControls walkPad; arkinox, 2026-11-02): no scale.
- * FORWARD is one large key across the row FAR, up and NEAR held, taller than
- * the rest; BACKWARD stands where down was, under it, between the sides.
- * JUMP and DOWN have gone to their own row (.walkside; arkinox, 2026-11-10;
- * on the right since 2026-11-14), so the pad is those three rows and nothing more: anchored at
- * the bottom, the sides and BACK now stand where JUMP and DOWN stood. */
+/* WALK's left (owner, 2026-11-28; hud/WalkStick.tsx): the walk pad's box
+ * is the stick's resting place, one 122px square on the menu button's left
+ * edge, where GRAVITY, FORWARD, the sides and BACK stood. It takes no touch
+ * itself: the stick's zone under it (.walkstick) does, so a thumb landing
+ * on the resting ring, or anywhere round it, takes the stick. */
 .touchpad--mode-walk {
   /* On the left in WALK, on the menu button's left edge at the pad's own
      height, which clears the button (see "WALK's controls, mirrored"). */
   left: var(--walkpad-left);
   right: auto;
-  grid-template-rows: 22px 54px 38px;
-  grid-template-areas:
-    "gravity gravity  gravity"
-    "forward forward  forward"
-    "left    backward right";
+  display: block;
+  width: var(--walkside-width);
+  height: var(--walkside-width);
+  pointer-events: none;
 }
-.touchpad__key--forward,
-.touchpad__key--backward {
-  flex-direction: column;
-  gap: 2px;
-  color: var(--fg, #c8f5ff);
+.walkstick-slot { display: block; width: 100%; height: 100%; }
+
+/* The stick (hud/WalkStick.tsx), in WALK's red and TERRAIN's mint. Its
+ * ring is chamfered like the HUD's plates (an octagon, flat sides square to
+ * the screen), with a notch at each of the 8 ways the step WALK goes, a dot
+ * for the dead zone, and an arc on the rim that points the way it walks, as
+ * bright as the push. The knob is a small chamfered plate, glowing. */
+.walkstick,
+.walkstick-home { --stick-rgb: 255, 59, 107; }
+.walkstick.is-terrain,
+.walkstick-home.is-terrain { --stick-rgb: var(--terrain-mode-rgb); }
+
+/* The zone: invisible, the lower left of the scene, under every button
+ * (the menu button, CHAT, the walk pad's box and TERRAIN's tools all stand
+ * over it), from just under the resting ring up past it. Half the screen
+ * wide in WALK, at most 340px; in TERRAIN only up to the tools' column, so
+ * a ring is never drawn under PLACE or SMASH.
+ *
+ * With the menu open on a wide screen (owner, 2026-11-29: "the move joystick
+ * doesnt work with the menu open") the zone slides inboard with the HUD
+ * (--hud-shift-l) and keeps to the scene between the panels: its left edge
+ * 8px past the left panel's (--stick-in: the panel's reach less the shift,
+ * plus 8px only while a panel reaches over; 0 with the menu closed), and in
+ * WALK at most half the scene's width, so it never takes a touch meant for a
+ * panel, the right cluster or the LOOK ball. Its height (owner, 2026-11-29:
+ * "the area that captures touch for the move joystick is too tall. can we
+ * dial it back a bit?"): about a quarter of the screen, 220px on a phone
+ * held upright, so a touch high on the left is the scene's; never under
+ * 150px, which keeps the resting ring (122px, 16px up from the zone's
+ * bottom in WALK) inside it on a phone on its side. */
+.walkstick {
+  --stick-in: calc(var(--hud-cover-l, 0px) - var(--hud-shift-l) + min(var(--hud-cover-l, 0px), 8px));
+  position: fixed;
+  left: var(--stick-in);
+  bottom: calc(var(--walkside-bottom) - 16px);
+  width: min(50vw, 340px, calc((100vw - var(--hud-shift-l) - var(--hud-shift-r)) / 2 - min(var(--hud-cover-l, 0px), 8px)));
+  height: clamp(150px, 26vh, 220px);
+  z-index: 99;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
-.touchpad__key--forward { grid-area: forward; }
-.touchpad__key--backward { grid-area: backward; }
-.touchpad__key--backward .touchpad__sub { font-size: 6px; }
-.touchpad__key--jump {
-  grid-area: jump;
-  font-size: 10px;
-  letter-spacing: 0.18em;
+.walkstick.is-terrain {
+  bottom: var(--walkside-bottom);
+  width: calc(var(--walkpad-left) + var(--walkside-width) + 2px - var(--stick-in));
+}
+.walkstick__base {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 112px;
+  height: 112px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease-out;
+  will-change: transform, opacity;
+}
+.walkstick__base.is-on { opacity: 1; transition: opacity 120ms ease-out; }
+.walkstick__ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.walkstick__plate {
+  fill: rgba(6, 14, 22, 0.42);
+  stroke: rgba(var(--stick-rgb), 0.7);
+  stroke-width: 1.5;
+}
+.walkstick__track { fill: none; stroke: rgba(var(--stick-rgb), 0.22); stroke-width: 1; }
+.walkstick__notch { stroke: rgba(var(--stick-rgb), 0.45); stroke-width: 1.5; stroke-linecap: square; }
+.walkstick__notch.is-axis { stroke: rgba(255, 255, 255, 0.6); }
+.walkstick__dead { fill: none; stroke: rgba(255, 255, 255, 0.28); stroke-width: 1; stroke-dasharray: 2 2; }
+.walkstick__dir {
+  transform: rotate(var(--stick-a, 0rad));
+  opacity: var(--stick-m, 0);
+  transition: opacity 90ms linear;
+}
+.walkstick__dir path {
+  fill: none;
+  stroke: rgb(var(--stick-rgb));
+  stroke-width: 5;
+  stroke-linecap: butt;
+  filter: drop-shadow(0 0 4px rgba(var(--stick-rgb), 0.9));
+}
+.walkstick__knob {
+  position: absolute;
+  left: 32px;
+  top: 32px;
+  width: 48px;
+  height: 48px;
+  will-change: transform;
+}
+.walkstick__knobface {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 0 6px rgba(var(--stick-rgb), 0.65)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6));
+}
+.walkstick__knobface polygon {
+  fill: rgba(var(--stick-rgb), 0.34);
+  stroke: rgb(var(--stick-rgb));
+  stroke-width: 2;
+}
+.walkstick__knobface circle { fill: #fff; }
+
+/* At rest: the same ring, faint, where the walk pad stood, MOVE in white in
+ * it (as LOOK names its ball). Held, it steps back while the live ring
+ * shows where the thumb is. */
+.walkstick-home {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.55;
+  transition: opacity 220ms ease-out;
+}
+.walkstick-home.is-held { opacity: 0.12; transition: opacity 120ms ease-out; }
+.walkstick-home .walkstick__ring { width: 112px; height: 112px; inset: auto; }
+.walkstick-home .walkstick__dir { display: none; }
+.walkstick-home__word {
+  position: relative;
+  font-size: 9px;
   font-weight: 700;
+  letter-spacing: 0.22em;
+  padding-left: 0.22em;
+  color: #fff;
+  text-shadow: 0 0 3px #000, 0 1px 3px #000;
+}
+.walkstick-home:not(.walkstick-home--keys) .walkstick-home__word { margin-top: 50px; }
+/* A mouse or keys: W A S D as keycaps, chamfered, MOVE under them. */
+.walkstick-home--keys { flex-direction: column; gap: 8px; opacity: 0.9; }
+.walkstick-home__caps {
+  display: grid;
+  grid-template-columns: repeat(3, 28px);
+  grid-template-rows: 28px 28px;
+  gap: 4px;
+  grid-template-areas: ". w ." "a s d";
+}
+.walkstick-home__cap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 2px #000;
+  background: linear-gradient(rgba(var(--stick-rgb), 0.18), rgba(var(--stick-rgb), 0.18)), rgba(6, 14, 22, 0.72);
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+  box-shadow: inset 0 0 0 1px rgba(var(--stick-rgb), 0.55);
+}
+.walkstick-home__cap--w { grid-area: w; }
+.walkstick-home__cap--a { grid-area: a; }
+.walkstick-home__cap--s { grid-area: s; }
+.walkstick-home__cap--d { grid-area: d; }
+@media (prefers-reduced-motion: reduce) {
+  .walkstick__base,
+  .walkstick__base.is-on,
+  .walkstick__dir,
+  .walkstick-home,
+  .walkstick-home.is-held { transition: none; }
 }
 /* A WALK key that is off reads as off rather than as broken. (DOWN under
  * GRAVITY is on: it absorbs a bounce.) */
-.touchpad--mode-walk .touchpad__key:disabled,
 .walkside .touchpad__key:disabled { opacity: 0.35; cursor: default; }
 
 /* WALK's controls, mirrored (owner, 2026-11-14: "swap the left and right
  * WALK controls. Movement should be on the left, and look/jump should be on
- * the right"). JUMP and DOWN (TouchControls walkPad `side`; arkinox,
- * 2026-11-10) keep the two cells and the width they had as the pad's bottom
- * row and its height (the pad's 92px), now in the bottom right column on
- * the controls' right edge, over the commit block; the LOOK ball stands a
- * gap above them (.orbsquare.walklook). The row reads as the mirror of its
- * old place: JUMP on the outer edge, DOWN inboard.
+ * the right"): the stick's resting place on the left, on the menu button's
+ * left edge at 92px, above the button's top (68px on a phone, 60px on a
+ * desktop). While a HOSAKA job runs its mark breathes in that spot above the
+ * menu button, so the pad steps right of it, at the same height. Only WALK's
+ * pad moves: HOP, VIEW and BUILD keep theirs on the right, and the commit
+ * block (WALK, the mode, LOCAL and LIVE) stays under the right column in
+ * every mode.
  *
- * The walk pad takes their old place on the left, on the menu button's left
- * edge at the same 92px, above the button's top (68px on a phone, 60px on
- * a desktop).
- * While a HOSAKA job runs its mark breathes in that spot above the menu
- * button, so the pad steps right of it, at the same height, as JUMP and
- * DOWN did. Only WALK's pad moves: HOP, VIEW and BUILD keep theirs on the
- * right, and the commit block (WALK, the mode, LOCAL and LIVE) stays under
- * the right column in every mode. */
+ * The right (owner, 2026-11-28: "Gravity button can move to the right side
+ * above down/jump. Make the down and jump buttons slightly higher so there
+ * is space between them and the mode buttons ... make them larger and
+ * round, like a game controller, and angle them for comfort (down button
+ * slightly lower than jump)"; and after the phone test: "The gravity button
+ * should go directly above the mode buttons and then have a gap between it
+ * and the jump and down buttons"): in the controls' column (122px), from
+ * the bottom, GRAVITY across the column directly over the commit block (its
+ * own 4px gap), then a clear gap (--arc-gap, 24px), then JUMP and DOWN
+ * round on a right thumb's arc, JUMP (64px) higher and inboard, DOWN (52px)
+ * lower and outboard. The LOOK ball stands a gap above them (on a short
+ * screen beside them). */
 :root {
   --walkside-bottom: 92px;
-  --walkside-key: 38px;
   /* Three 38px cells and two 4px gaps, the pad's own width. */
   --walkside-width: 122px;
   /* The walk pad's left edge: the menu button's. */
   --walkpad-left: var(--menu-left);
+  --jump-size: 64px;
+  --down-size: 52px;
+  /* JUMP's bottom over DOWN's: the arc's rise. */
+  --jump-rise: 16px;
+  --gravity-h: 24px;
+  /* From the walk pad's bottom (8px over the commit block) to GRAVITY's: 4px over WALK, the mode and HOP, the block's own gap. */
+  --walkside-lift: -4px;
+  /* GRAVITY's top to JUMP and DOWN's lowest edge. */
+  --arc-gap: 24px;
+  --walkside-h: calc(var(--gravity-h) + var(--arc-gap) + var(--jump-rise) + var(--jump-size));
 }
 .app:has(.hosaka-pulse) {
   --walkpad-left: calc(var(--menu-left) + var(--menu-size) + var(--routeov-gap));
 }
 /* The pad lifted a row for the chain status strip (.touchpad.is-lifted,
-   116px): the row keeps level with the pad's bottom row, and the LOOK ball,
-   which stands on the same number, goes up with it (review of #654). */
+   116px): the right column keeps its gap over the taller commit block, and
+   the LOOK ball, which stands on the same number, goes up with it (review
+   of #654). */
 .app:has(.touchpad.is-lifted) {
   --walkside-bottom: 116px;
 }
 .walkside {
   position: fixed;
   right: var(--controls-right);
-  bottom: var(--walkside-bottom);
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift));
   z-index: 103;
-  display: grid;
-  grid-template-columns: repeat(3, var(--walkside-key));
-  grid-template-rows: var(--walkside-key);
-  gap: 4px;
-  grid-template-areas: "down jump jump";
+  width: var(--walkside-width);
+  height: var(--walkside-h);
   transition: bottom 160ms ease;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
 }
-.walkside .touchpad__key { touch-action: none; }
+.walkside .touchpad__key { position: absolute; touch-action: none; }
 .walkside .touchpad__key:not(:active) {
   background-image: linear-gradient(rgba(255, 59, 107, 0.18), rgba(255, 59, 107, 0.18));
   border-color: rgba(255, 59, 107, 0.4);
+}
+/* JUMP and DOWN: round face buttons, a dark plate with a ring in the mode's
+ * color, an inner ring and a soft glow; the icon over the word, white. */
+.walkside .touchpad__key--jump,
+.walkside .touchpad__key--down {
+  --face-rgb: 255, 59, 107;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 50%;
+  color: #fff;
+  border-width: 1.5px;
+  box-shadow: 0 0 10px rgba(var(--face-rgb), 0.28), inset 0 0 0 3px rgba(6, 14, 22, 0.55), inset 0 0 0 4px rgba(var(--face-rgb), 0.3);
+}
+.walkside .touchpad__key--jump:not(:active),
+.walkside .touchpad__key--down:not(:active) { border-color: rgba(var(--face-rgb), 0.75); }
+.walkside .touchpad__key--jump:active,
+.walkside .touchpad__key--down:active {
+  background: rgba(var(--face-rgb), 0.38);
+  border-color: rgb(var(--face-rgb));
+  box-shadow: 0 0 16px rgba(var(--face-rgb), 0.6), inset 0 0 0 3px rgba(6, 14, 22, 0.35), inset 0 0 0 4px rgba(var(--face-rgb), 0.6);
+}
+.walkside .touchpad__key--jump svg,
+.walkside .touchpad__key--down svg { filter: drop-shadow(0 1px 2px #000); }
+.walkside .touchpad__key--jump {
+  left: 0;
+  bottom: calc(var(--gravity-h) + var(--arc-gap) + var(--jump-rise));
+  width: var(--jump-size);
+  height: var(--jump-size);
+}
+.walkside .touchpad__key--down {
+  right: 0;
+  bottom: calc(var(--gravity-h) + var(--arc-gap));
+  width: var(--down-size);
+  height: var(--down-size);
+}
+.walkside .touchpad__sub {
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  padding-left: 0.14em;
+  opacity: 1;
+  text-shadow: 0 1px 2px #000;
+}
+/* SPACE and C on a desktop only: a phone has no keys. */
+.walkside .touchpad__key--jump .touchpad__keyhint,
+.walkside .touchpad__key--down .touchpad__keyhint { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .walkside .touchpad__key--jump .touchpad__keyhint,
+  .walkside .touchpad__key--down .touchpad__keyhint { display: block; bottom: 5px; }
 }
 /* From 641px wide the open chat stands at the bottom beside the menu button
    and the controls stay up beside it (store/usePad.ts CHAT_COVERS_PAD): it
    starts past the walk pad on the left instead of over it (stepped right of
    the HOSAKA mark with it). On the right it already stops short of the
-   controls' column, which JUMP, DOWN and the LOOK ball now share. */
+   controls' column, which GRAVITY, JUMP, DOWN and the LOOK ball share. */
 @media (min-width: 641px) {
   .app:has(.touchpad--mode-walk) .chatdock {
     left: calc(var(--walkpad-left) + var(--controls-width) + var(--routeov-gap) + var(--hud-mid));
   }
 }
+/* GRAVITY: a chip across the column directly over the commit block, lit
+ * while gravity is on, --arc-gap under JUMP and DOWN so a jump never grazes it. */
 .touchpad__key--gravity {
-  grid-area: gravity;
   font-size: 9px;
   letter-spacing: 0.14em;
   color: var(--dim, #7fa6bd);
 }
-.touchpad--mode-walk .touchpad__key--gravity.is-on:not(:active) {
+.walkside .touchpad__key--gravity {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--gravity-h);
+}
+.walkside .touchpad__key--gravity.is-on:not(:active) {
   color: #fff;
   background-image: linear-gradient(rgba(255, 59, 107, 0.55), rgba(255, 59, 107, 0.55));
   border-color: rgba(255, 120, 150, 0.9);
+}
+/* A short screen (a phone on its side) has no height for the LOOK ball over GRAVITY under the compass: it stands
+   beside the column, inboard of GRAVITY, its bottom over the middle of the screen, so TERRAIN's line and message
+   beside the cross (.terrain-smash-preview, .terrain-message) stay clear under it. */
+@media (max-height: 520px) {
+  .orbsquare.walklook {
+    right: calc(var(--controls-right) + var(--walkside-width) + var(--routeov-gap));
+    bottom: max(calc(50% + 18px), calc(var(--walkside-bottom) + var(--walkside-lift)));
+  }
 }
 
 /* BUILD: white, the build cursor's color (--build; lib/palette.ts BUILD), as
@@ -12612,7 +13067,8 @@ a.feed__act { text-decoration: none; }
    center, above the instrument stack (102) and below modals (300); the
    stack moves down by the panel's height while the tour runs. */
 :root[style*="--demo-coach-h"] .instruments { top: calc(20px + var(--demo-coach-h)); }
-:root[style*="--demo-coach-c"] .compass-3d { top: calc(20px + var(--demo-coach-c)); }
+:root[style*="--demo-coach-c"] .compassdock { top: calc(20px + var(--demo-coach-c)); }
+:root[style*="--demo-coach-c"] .viewmenu { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
 .demo {
   position: fixed;
   top: calc(8px + env(safe-area-inset-top, 0px));
@@ -13865,6 +14321,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .flyorbs,
 .chatdock__chip,
 .touchpad--mode-walk,
+.walkstick,
 .routeov,
 .deploybar {
   translate: var(--hud-shift-l) 0;
@@ -13874,6 +14331,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .walkside,
 .orbsquare.walklook,
 .compass-3d:not(.compass-3d--bench),
+.compassdock,
 .viewmenu,
 .touchhint,
 .spectate {
@@ -13894,6 +14352,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   .touchops,
   .orbsquare.walklook,
   .compass-3d:not(.compass-3d--bench),
+  .compassdock,
   .viewmenu,
   .touchhint,
   .spectate,
@@ -14135,17 +14594,18 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .nc-setting__opt.is-on { --cham-line: var(--accent); --cham-fill: var(--accent); color: #05070d; font-weight: 700; }
 
 
-/* BY SIZE (shell/MoveHandles.tsx; owner, 2026-11-23): the move handles' middle,
-   a chip where the held middle's dot was. 84 by 44, so its corners (47px out)
-   clear the knobs, whose edges stand 50px out (HANDLE_REACH_PX 72 less 22).
-   The top-left and bottom-right corners cut, drawn in two layers: the chip is
+/* BY SIZE (shell/MoveHandles.tsx; owner, 2026-11-23): the move handles' switch,
+   a chip floating beside the held middle (owner, 2026-11-29: up and left of
+   it, so the point it moves is not hidden under it), 84 by 44, moved to
+   another corner near the view's edges or a knob (bySizeBox). The top-left and bottom-right corners cut, drawn in two layers: the chip is
    the line, its ::before the fill, so the cut corners are outlined too. Off:
    dark, the held orange line, white words. On: the accent fill of every lit
    chip, dark words. The same size and the same two lines either way. */
 .ws__handle-hub.ws__bysize {
   --bysize-cut: 8px;
-  left: -42px;
-  top: -22px;
+  /* Placed by its top left corner beside the point, never on it (shell/MoveHandles bySizeBox). */
+  left: 0;
+  top: 0;
   width: 84px;
   height: 44px;
   padding: 0 4px;
@@ -14426,6 +14886,10 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   /* Level with the top of the walk pad, so PLACE and SURVEY beside it are always clear, the menu open or not. */
   .terrainview .terrain-hint { bottom: calc(var(--walkside-bottom) + 132px); }
 }
+/* On its side the LOOK ball stands inboard of the right column at that height: the steps end short of it. */
+@media (max-height: 520px) {
+  .terrainview .terrain-hint { right: calc(var(--controls-right) + var(--walkside-width) + var(--routeov-gap) + var(--terrain-orb) + 8px); }
+}
 @media (max-height: 520px) {
   .terrainview { --terrain-slot: 30px; }
 }
@@ -14631,6 +15095,10 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   text-shadow: 0 1px 3px #000, 0 0 2px #000;
   white-space: nowrap;
 }
+/* A smash that would waste recipe materials asks first (terrain/SmashConfirm.tsx). */
+.smash-ask__words { margin: 0 0 12px; color: #fff; }
+.smash-ask__dont { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--dim); }
+.smash-ask__dont label { cursor: pointer; }
 .terrain-smash-preview__mark {
   width: 7px;
   height: 7px;
@@ -14789,6 +15257,14 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   font-weight: 700;
   text-shadow: 0 1px 2px #000;
 }
+.terrain-slot__count.is-bump { animation: terrain-count-bump 280ms ease-out; }
+/* A count that grew (terrain/TerrainView.tsx SlotCount): up a little and mint, then back. */
+@keyframes terrain-count-bump {
+  35% { transform: translateY(-2px) scale(1.4); color: var(--terrain); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .terrain-slot__count.is-bump { animation: none; }
+}
 .terrain-slot--bag { --terrain-line: rgba(124, 255, 196, 0.55); color: var(--terrain); }
 .terrain-slot--bag .terrain-slot__num { color: #fff; }
 
@@ -14809,7 +15285,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
    the hotbar a slim row just over the LOOK ball and the walk pad. WALK's controls stay where they are. */
 .terrainview {
   --terrain-orb: 112px;
-  --terrain-orb-bottom: calc(var(--walkside-bottom) + var(--walkside-key) + var(--routeov-gap));
+  --terrain-orb-bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--walkside-h) + var(--routeov-gap));
 }
 @media (max-height: 520px) {
   .terrainview { --terrain-orb: 88px; }
@@ -15455,6 +15931,12 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   background: rgba(var(--terrain-mode-rgb), 0.3);
   border-color: var(--terrain-mode);
 }
+.app:has(.touchpad--terrain) .walkside :is(.touchpad__key--jump, .touchpad__key--down) { --face-rgb: var(--terrain-mode-rgb); }
+.app:has(.touchpad--terrain) .walkside .touchpad__key--gravity.is-on:not(:active) {
+  color: #05070d;
+  background-image: linear-gradient(rgba(var(--terrain-mode-rgb), 0.85), rgba(var(--terrain-mode-rgb), 0.85));
+  border-color: var(--terrain-mode);
+}
 
 /* TERRAIN's controls move with the HUD while the menu is open on a wide screen (see "The HUD's edges and the open
    menu"): PLACE and SURVEY with the walk pad they stand beside, the hotbar and the hint with the middle, as the chat does. */
@@ -15462,6 +15944,34 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .terrain-hotbar,
 .terrain-hint { translate: var(--hud-skew) 0; }
 :root[data-hud-slide] :is(.terrain-tools, .terrain-hotbar, .terrain-hint) { transition: var(--hud-slide); }
+/* With the menu open beside the scene (a tablet on its side, a desktop) the bottom row is the scene's width, not the
+   screen's (owner, 2026-11-29: "chat button on top of inventory 1"): the hotbar is centred in the run between CHAT
+   (29px, its bubble alone, right of the menu button) and the commit block, a gap from each, rather than in the
+   middle of the screen. Where that run is narrower than the row of ten (the scene under about 1340px wide less the two
+   columns), the hotbar becomes two rows of five, 34px slots, low enough to stay under the walk pad and the tools. */
+@media (min-width: 1101px) {
+  .app:has(.hud__col) .terrain-hotbar {
+    translate: calc(var(--hud-skew) + (var(--menu-left) + var(--menu-size) + var(--routeov-gap) + 29px - var(--controls-right) - var(--controls-width)) / 2) 0;
+  }
+}
+@media (min-width: 1101px) and (min-height: 521px) {
+  /* The first visit's steps likewise: centred in the scene short of the LOOK ball, not in the screen, so on a narrow
+     scene (a tablet on its side, 1180px wide) the line never reaches the ball. */
+  .app:has(.hud__col) .terrainview .terrain-hint {
+    right: calc(var(--controls-right) + var(--terrain-orb) + var(--routeov-gap) + var(--hud-shift-l) + var(--hud-shift-r));
+    translate: var(--hud-shift-l) 0;
+  }
+}
+@media (min-width: 1101px) and (max-width: 1339px) {
+  .app:has(.hud__col) .terrain-hotbar {
+    --terrain-slot: 34px;
+    display: grid;
+    grid-template-columns: repeat(5, var(--terrain-slot));
+  }
+}
+@media (min-width: 1101px) and (max-width: 1339px) and (max-height: 520px) {
+  .app:has(.hud__col) .terrain-hotbar { --terrain-slot: 30px; }
+}
 
 /* TERRAIN on a phone held upright (owner, 2026-11-24: "On portrait, put the hot bar just below the left back right survey
    down jump buttons"): from the bottom, the bottom row (menu, CHAT, the commit block), then the hotbar across the screen,
@@ -15472,6 +15982,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
     --terrain-row-slot: min(32px, calc((100vw - 32px - 27px) / 10));
     --terrain-lift: calc(var(--terrain-row-slot) + 8px);
     --walkside-bottom: calc(92px + var(--terrain-lift));
+    /* The hotbar row stands over the commit block here: GRAVITY stands directly over the hotbar, 4px over its top. */
+    --walkside-lift: 0px;
   }
   .app:has(.terrainview):has(.touchpad.is-lifted) { --walkside-bottom: calc(116px + var(--terrain-lift)); }
   .app:has(.terrainview) .touchpad { bottom: calc(92px + var(--terrain-lift)); }
@@ -15479,7 +15991,9 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   .terrainview { --terrain-slot: var(--terrain-row-slot); }
   /* The hotbar 4px under the lifted row, the row's own gap, where the row stood. */
   .terrainview .terrain-hotbar { bottom: calc(var(--walkside-bottom) - var(--terrain-lift) + 4px); }
-  .terrainview .terrain-hint { bottom: calc(var(--terrain-orb-bottom) + var(--terrain-orb) + 10px); }
+  /* Over the stick's resting place, short of the LOOK ball: GRAVITY, JUMP and DOWN lift the ball too high for the steps
+     to stand over it, under the cross's line and message. */
+  .terrainview .terrain-hint { bottom: calc(var(--walkside-bottom) + var(--walkside-width) + 10px); right: calc(var(--controls-right) + var(--terrain-orb) + 10px); }
 }
 
 /* The chosen hotbar slot, clearly green (owner, 2026-11-24: "can the selected item be more green - the bg doesnt quite
@@ -15509,6 +16023,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 .terrain-held__dip { width: 100%; height: 100%; transform-style: preserve-3d; }
 .terrain-held__dip.is-dipping { animation: terrain-held-dip 220ms ease-out; }
+/* The same dip under a second name, so the next starts again without the cube being made again (TerrainView HeldBlock). */
+.terrain-held__dip.is-dipping-b { animation: terrain-held-charge-dip 220ms ease-out; }
 @keyframes terrain-held-dip { 40% { transform: translateY(14px) rotate(-8deg); } }
 .terrain-held__cube {
   position: relative;
@@ -15524,7 +16040,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 @media (prefers-reduced-motion: reduce) {
   .terrain-held.is-walking .terrain-held__cube,
-  .terrain-held__dip.is-dipping { animation: none; }
+  .terrain-held__dip.is-dipping,
+  .terrain-held__dip.is-dipping-b { animation: none; }
 }
 .terrain-held__face {
   position: absolute;
@@ -15699,11 +16216,12 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 /* A message in a list: the folded letter with its seal, whole until read. */
 .letterthumb__paper { position: relative; display: block; }
 .letterthumb__paper > svg { display: block; overflow: visible; }
-.letterthumb__sheet { fill: rgba(200, 245, 255, 0.07); stroke: #c8f5ff; stroke-width: 3; }
-.letterthumb__fold { fill: none; stroke: #c8f5ff; stroke-width: 3; opacity: 0.7; }
+/* The world's letter (lib/hiddenLook): the paper #0b1824, its edge and its flap one outline, bright until read and steel after. */
+.letterthumb__sheet { fill: #0b1824; stroke: #c8f5ff; stroke-width: 3; }
+.letterthumb__fold { fill: none; stroke: #c8f5ff; stroke-width: 3; }
 .letterthumb__seal { position: absolute; left: 50%; top: 57%; transform: translate(-50%, -50%); }
-.letterthumb--read .letterthumb__sheet { fill: rgba(200, 245, 255, 0.04); stroke: #6f8d9a; }
-.letterthumb--read .letterthumb__fold { stroke: #6f8d9a; opacity: 0.55; }
+.letterthumb--read .letterthumb__sheet { stroke: #5b7d8f; }
+.letterthumb--read .letterthumb__fold { stroke: #5b7d8f; }
 
 /* The voice line: a large play button beside the waveform, which is the scrubber. */
 .voice { gap: 10px; }
@@ -16028,23 +16546,33 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .terrain-kind--quarry.is-out { color: rgba(255, 255, 255, 0.4); cursor: default; }
 .terrain-kind--quarry.is-out .chamfer { --chamfer-line: rgba(255, 255, 255, 0.2); }
 .terrain-sheet__grid--tools { margin-bottom: 10px; }
-/* The charge carried (terrain/HeldCharge.tsx): the Tri-Pack on a canvas the whole screen wide, under every control and
-   the menu, never taking a tap, as the held Compiler is; it breathes, and bobs with a walk, on the page's own motion. */
-.terrain-held-charge {
-  position: fixed;
-  inset: -16px;
-  z-index: 0;
-  overflow: hidden;
+/* The charge carried (terrain/HeldCharge.tsx): in the carried block's own box (.terrain-held, which places it, sizes it
+   and hides it), on a canvas VIEW_SHARE boxes across centred on that box, so the tilted Tri-Pack fills the block's
+   footprint. It sways with a walk and dips when one is placed on the block's own steps and timing, in 2D so the canvas
+   is never skewed; the two dip names take turns so a dip starts again without making the canvas again. */
+.terrain-held-charge__dip,
+.terrain-held-charge__sway { width: 100%; height: 100%; }
+.terrain-held-charge__dip.is-dip-a { animation: terrain-held-dip 220ms ease-out; }
+.terrain-held-charge__dip.is-dip-b { animation: terrain-held-charge-dip 220ms ease-out; }
+@keyframes terrain-held-charge-dip { 40% { transform: translateY(14px) rotate(-8deg); } }
+.terrain-held.is-walking .terrain-held-charge__sway { animation: terrain-held-charge-sway 900ms ease-in-out infinite alternate; }
+@keyframes terrain-held-charge-sway {
+  from { transform: translate(-3px, 0) rotate(0deg); }
+  to { transform: translate(3px, -5px) rotate(2deg); }
+}
+.terrain-held-charge__view {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 220%;
+  height: 220%;
+  transform: translate(-50%, -50%);
   pointer-events: none;
 }
-.terrain-held-charge__sway { width: 100%; height: 100%; animation: terrain-compiler-breathe 3.6s ease-in-out infinite alternate; }
-.terrain-held-charge.is-walking .terrain-held-charge__sway { animation: terrain-compiler-bob 460ms ease-in-out infinite alternate; }
 @media (prefers-reduced-motion: reduce) {
-  .terrain-held-charge .terrain-held-charge__sway { animation: none; }
-}
-body:has(.terrainview.is-folded) .terrain-held-charge { visibility: hidden; }
-@media (max-width: 1099px) {
-  body:has(.terrainview.is-bag) .terrain-held-charge { visibility: hidden; }
+  .terrain-held.is-walking .terrain-held-charge__sway,
+  .terrain-held-charge__dip.is-dip-a,
+  .terrain-held-charge__dip.is-dip-b { animation: none; }
 }
 /* The Tri-Pack's picture in the hotbar and the bag: its dark ground dropped into the slot's (screen), its light kept. */
 .terrain-slot__charge { width: 30px; height: 30px; margin: -4px 0 -2px; mix-blend-mode: screen; pointer-events: none; }
@@ -17146,7 +17674,6 @@ div.bpt-tile__hit { cursor: default; }
   color: var(--sv-ink);
 }
 /* What "visible" means, once over the lists: it never changes, so it never moves the card. */
-.survey-card__key { margin: 4px 0 0; font-size: 9px; line-height: 1.4; letter-spacing: 0.04em; color: var(--sv-dim); }
 .survey-card__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
 .survey-card__empty { margin: 0; font-size: 11px; color: var(--sv-dim); }
 
@@ -17297,3 +17824,76 @@ div.bpt-tile__hit { cursor: default; }
   .survey-stay__knob { transition: none; }
 }
 /* ===== end chunk edge ===== */
+
+/* ===== DEVELOP (DECK-0009 §3.10a; owner, 2026-11-28) ===== */
+/* While SURVEY is held on a chunk nobody claimed, SMASH fades away quickly and DEVELOP slides up out of SURVEY into its
+   place: the finger slides up onto it, and the hold becomes DEVELOP's 10 seconds. A plot's blue (holdProgress.ts
+   DEVELOP_BLUE). SMASH's slot keeps its place, so nothing else moves. */
+.terrain-tools__slot--smash { position: relative; }
+.terrain-tools__slot--smash > .terrain-act--smash { transition: opacity 150ms ease-out; }
+.terrain-tools__slot--smash.is-developing > .terrain-act--smash { opacity: 0; pointer-events: none; }
+.terrain-act--develop {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  --terrain-line: rgba(77, 163, 255, 0.75);
+  color: #b9dcff;
+  animation: terrain-develop-rise 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.terrain-act--develop.is-active { --terrain-line: #4da3ff; color: #fff; }
+.terrain-act--develop.is-active::before, .terrain-act--develop:active::before { background: rgba(77, 163, 255, 0.28); }
+.terrain-act--develop .terrain-act__bar { background: rgba(77, 163, 255, 0.2); }
+.terrain-act--develop .terrain-act__bar::after { background: #4da3ff; }
+.terrain-act--develop.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 10s) linear forwards; }
+@keyframes terrain-develop-rise {
+  from { transform: translateY(42px) scale(0.92); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .terrain-act--develop { animation: none; }
+  .terrain-tools__slot--smash > .terrain-act--smash { transition: none; }
+}
+/* A key only a keyboard uses (DEVELOP's Shift): shown on a desktop, never on a touch screen. */
+@media (hover: none), (pointer: coarse) {
+  .terrainview .terrain-key--desktop { display: none; }
+}
+/* COLLAPSE ALL / EXPAND ALL: icon only, the height of FOLDER and SELECT beside it. */
+.sfold__foldall { width: 30px; padding: 0; }
+
+/* WALK's captured mouse (hud/WalkMouseLock.tsx): no cross, no dot, only one calm line low in the middle that fades in
+   and out, its place always kept. White over the scene with a dark shadow, on a faint chamfered plate. */
+.walklock {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  top: calc(50% + 96px);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 5;
+}
+.walklock__hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px 5px 10px;
+  background: rgba(2, 5, 9, 0.42);
+  border: 1px solid rgba(124, 255, 196, 0.16);
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+  color: #fff;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-shadow: 0 1px 3px #000;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.7s ease, transform 0.7s ease;
+}
+.walklock__hint.is-shown {
+  opacity: 0.92;
+  transform: none;
+}
+.walklock__hint svg { flex: none; opacity: 0.8; }
+@media (prefers-reduced-motion: reduce) {
+  .walklock__hint { transition: opacity 0.3s linear; transform: none; }
+}

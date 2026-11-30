@@ -101,6 +101,7 @@ const ROWS: Array<[string, string, string]> = [
   ['view-hx-boxes', '<span class="view__hx">h</span>X boxes', 'The math barriers where moving costs increase.'],
   ['view-walk-avatar', 'Hide avatar in WALK', 'Walk without your own avatar around the camera.'],
   ['view-walk-look', 'Look sphere in WALK', 'A ball in the bottom right to drag and look around.'],
+  ['view-smash-ask', 'Ask before a wasted smash', 'Wrong recipes and placed rare blocks.'],
   ['view-walk-gravity', 'Gravity in WALK', 'Fall, land and jump.'],
   ['view-walk-gravity-hard', 'Hard Mode Gravity', 'Gravity will not turn off if there is nothing to catch your fall.'],
   ['view-walk-fluid', 'Fluid WALK', 'Hold to glide. Moves still land on whole gibsons.'],
@@ -120,7 +121,7 @@ const ROWS: Array<[string, string, string]> = [
 const GROUPS: Array<[string, string[]]> = [
   ['Protocol visualization', ['view-chain-trail', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio']],
   ['Movement', ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', 'view-walk-limits']],
-  ['Interface', ['view-walk-look']],
+  ['Interface', ['view-walk-look', 'view-smash-ask']],
   ['Effects', ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx']],
   ['Sync', ['view-hides-sync', 'view-mining-sync']],
 ]
@@ -156,14 +157,14 @@ describe('the Settings panel', () => {
 
     viewSwitch('view-terrain-dots').props.onCheckedChange(false)
     expect(useLayers.getState()).toMatchObject({ dots: false, boxes: true })
-    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toEqual({ dots: false, boxes: true, walkAvatarHidden: false, walkLookSphere: true, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true })
+    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toEqual({ dots: false, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true })
     expect(switchTag(view(), 'view-terrain-dots')).toContain('aria-checked="false"')
     expect(switchTag(view(), 'view-hx-boxes')).toContain('aria-checked="true"')
 
     viewSwitch('view-hx-boxes').props.onCheckedChange(false)
     viewSwitch('view-terrain-dots').props.onCheckedChange(true)
     expect(useLayers.getState()).toMatchObject({ dots: true, boxes: false })
-    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toEqual({ dots: true, boxes: false, walkAvatarHidden: false, walkLookSphere: true, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true })
+    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toEqual({ dots: true, boxes: false, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true })
     expect(viewSwitch('view-hx-boxes').props.checked).toBe(false)
 
     viewSwitch('view-hx-boxes').props.onCheckedChange(true)
@@ -181,15 +182,15 @@ describe('the Settings panel', () => {
     expect(useLayers.getState().walkAvatarHidden).toBe(false)
   })
 
-  it('Look sphere in WALK starts on and drives the layer store, remembered on this device', () => {
-    expect(useLayers.getState().walkLookSphere).toBe(true)
-    expect(switchTag(view(), 'view-walk-look')).toContain('aria-checked="true"')
-    viewSwitch('view-walk-look').props.onCheckedChange(false)
+  it('Look sphere in WALK starts off for a new device and drives the layer store, remembered on this device', () => {
     expect(useLayers.getState().walkLookSphere).toBe(false)
-    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toMatchObject({ walkLookSphere: false })
     expect(switchTag(view(), 'view-walk-look')).toContain('aria-checked="false"')
     viewSwitch('view-walk-look').props.onCheckedChange(true)
     expect(useLayers.getState().walkLookSphere).toBe(true)
+    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toMatchObject({ walkLookSphere: true })
+    expect(switchTag(view(), 'view-walk-look')).toContain('aria-checked="true"')
+    viewSwitch('view-walk-look').props.onCheckedChange(false)
+    expect(useLayers.getState().walkLookSphere).toBe(false)
   })
 
   it('Headlamp starts on and drives the layer store, remembered on this device', () => {

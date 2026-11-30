@@ -64,7 +64,8 @@ import { WALK_CUT_MARGIN, regionBox, type Box } from '../lib/clip'
 import { placedPose } from '../lib/pose'
 import type { AxisDirection, AxisName, Position, ViewAxes } from '../lib/space'
 import { WORLD_DOWN, upOf } from '../lib/walkDown'
-import { constrainOf, enclosed, firstHit, segmentHit, triangleClosest, triangleDistance, triangleNormal, trianglesNear, wallMesh, type WallMesh } from '../lib/walkConstrain'
+import { motionShift, ownOffset, shiftHolds, walkMotionOf, wallClock, type WallMotion } from '../lib/walkMotion'
+import { SKIP_MOVERS, SKIP_NONE, constrainOf, enclosed, firstHit, segmentHit, triangleClosest, triangleDistance, triangleNormal, trianglesNear, wallMesh, type WallMesh, type WallMover } from '../lib/walkConstrain'
 import type { Bounce } from '../lib/walkBounce'
 import { useShards, type WorldItem } from './useShards'
 import { useCyberspace } from './useCyberspace'
@@ -108,6 +109,14 @@ export type WallItem = Pick<WorldItem, 'key' | 'at' | 'height' | 'plane'> & Part
   closedRoom?: number
   /** A cube of the field's blocks (lib/terrain/walls.ts), not a placed shard. */
   terrain?: boolean
+  /**
+   * A part that moves inside the shard keyed `host` (DECK-0003 §1.9 parts;
+   * walkConstrain WallMover): what a step that meets that part's faces names
+   * (WallStop `by`), so a ride knows its car. Its key is the host's and the
+   * part's place in the host's tree. Never in a list of walls itself: its
+   * walls are its host's.
+   */
+  host?: string
 }
 
 /** No cut at all, for an uncut wall: wider than anything a wall mesh can reach. */
@@ -155,6 +164,305 @@ interface Entry {
   clip: Box
   /** The mesh's reach from the shard's coordinate, in whole gibsons, per cyberspace axis, or null for nothing. */
   reach: { lo: Position; hi: Position } | null
+  /** Its motion when it moves without turning (lib/walkMotion.ts): its walls are `mesh`, shifted by `shift`. Null for a still shard. */
+  motion: WallMotion | null
+  /** Where its walls stand now, the shift of its motion from its rest pose included (lib/walkMotion.ts), in whole gibsons. Zero for a still shard. */
+  shift: Position
+  /**
+   * Where every question measures it from now (placeOf): its origin, its
+   * coordinate plus `shift`, and its region cut seen from that origin (the
+   * region stays where it is in the world while the object moves through it,
+   * DECK-0003 §1.14). For a still shard, its coordinate and `clip`.
+   */
+  place: { at: Position; clip: Box }
+  /** The item it was last asked for and matched (entryFor): the same object again is the same place, with no key string made. */
+  seen?: WallItem
+  /** A stamp from motionGen, new whenever its walls move or are built (setWallTime): with its region, what motionKeyAt reads. 0 for a still shard. */
+  gen: number
+  /** The parts inside it that move without turning (walkConstrain WallMover), each moved to where it is drawn (setWallTime). Empty for none. */
+  movers: Mover[]
+}
+
+/**
+ * A moving part inside a shard, as WALK moves it: its placements in the
+ * shard's mesh are written where it is drawn now, in whole gibsons, as a
+ * moving shard's walls are (lib/walkMotion.ts). The shard's own triangles
+ * and its still parts stay where they are.
+ */
+interface Mover {
+  /** What a step that meets its faces names (WallItem `host`), and a ride rides. */
+  item: WallItem
+  /** Its walls' part of the mesh. */
+  m: WallMover
+  /**
+   * Where its walls are now, whole gibsons from rest in the world: what it is
+   * carried by (the shard's own shift, or the moving part that places it),
+   * plus its own motion rounded by itself (`own`), so it is always the same
+   * whole gibsons from what carries it as it is at rest. What a ride on it
+   * follows.
+   */
+  shift: Position
+  /** Its own motion now, rounded to whole gibsons by itself (lib/walkMotion.ts ownOffset). */
+  own: [number, number, number]
+  /** The shift of what carries it that `shift` was worked from: a new one (a new object) when that moved. */
+  base: Position
+  /** Each of its placements at rest: the translation of its frame, then its bounds (nine numbers each), in the shard's render frame, model units. */
+  rest: Float64Array
+  /** Where its walls are now, the bounds of its placements (render frame, model units): movingNear reads them. */
+  min: [number, number, number]
+  max: [number, number, number]
+}
+
+/** No movers: a shard with no moving parts. */
+const NO_MOVERS: Mover[] = []
+
+/** No shift: a still shard's. */
+const NO_SHIFT: Position = Object.freeze({ x: 0n, y: 0n, z: 0n }) as Position
+
+/**
+ * The entries that move (Entry `motion`), WALK's own and restDrop's: their
+ * shifts follow the clock at every setWallTime. One that is no longer kept
+ * by either is let go there.
+ */
+const moving = new Set<Entry>()
+
+/** Rises whenever a moving shard's walls move (setWallTime): what a cached answer about the ground was asked of. */
+let motionGen = 0
+
+/** Where `e`'s walls stand now: its origin and its region cut from there (Entry `place`). */
+function placeOf(e: Entry): { at: Position; clip: Box } {
+  return e.place
+}
+
+/** `e`'s place for `shift`, written in place (Entry `place`). */
+function shiftTo(e: Entry, shift: Position): void {
+  e.shift = shift
+  const at = e.item.at
+  e.place.at = { x: at.x + shift.x, y: at.y + shift.y, z: at.z + shift.z }
+  if (e.clip === NO_CUT) return
+  // The region stays in the world: from the moved origin it is the other way by the shift (render Z is cyberspace -Z).
+  const g = 2 ** e.shard.unit
+  const d = [Number(shift.x) / g, Number(shift.y) / g, -Number(shift.z) / g]
+  e.place.clip = { min: [e.clip.min[0] - d[0], e.clip.min[1] - d[1], e.clip.min[2] - d[2]], max: [e.clip.max[0] - d[0], e.clip.max[1] - d[1], e.clip.max[2] - d[2]] }
+}
+
+/** The moving parts of `w`, built with `mesh`: each one's placements at rest, kept to move them from. */
+function moversOf(w: WallItem, mesh: WallMesh): Mover[] {
+  const list = mesh.movers
+  if (!list?.length) return NO_MOVERS
+  return list.map((m): Mover => {
+    const rest = new Float64Array(m.placements.length * 9)
+    m.placements.forEach((n, q) => {
+      const p = mesh.placements[n]
+      rest.set([p.f[12], p.f[13], p.f[14], ...p.min, ...p.max], q * 9)
+    })
+    const item: WallItem = { key: `${w.key}#${m.key}`, at: w.at, height: w.height, plane: w.plane, author: w.author, mine: w.mine, shard: m.model, host: w.key }
+    return { item, m, shift: NO_SHIFT, own: [NaN, NaN, NaN], base: NO_SHIFT, rest, min: [0, 0, 0], max: [0, 0, 0] }
+  })
+}
+
+/**
+ * `v`'s walls written where its `shift` puts them: its placements' frames
+ * and bounds in place, from the shard's origin (which its own shift has
+ * already moved: Entry `place`), and its own bounds (Mover `min`, `max`).
+ */
+function moveMover(e: Entry, v: Mover): void {
+  // From the shard's origin, which carries the shard's own shift. Render Z is cyberspace -Z.
+  const g = 2 ** e.shard.unit
+  const dx = Number(v.shift.x - e.shift.x) / g, dy = Number(v.shift.y - e.shift.y) / g, dz = -Number(v.shift.z - e.shift.z) / g
+  const ps = e.mesh.placements, idx = v.m.placements, r = v.rest
+  v.min[0] = v.min[1] = v.min[2] = Infinity
+  v.max[0] = v.max[1] = v.max[2] = -Infinity
+  for (let q = 0; q < idx.length; q++) {
+    const p = ps[idx[q]], o = q * 9
+    p.f[12] = r[o] + dx; p.f[13] = r[o + 1] + dy; p.f[14] = r[o + 2] + dz
+    p.min[0] = r[o + 3] + dx; p.min[1] = r[o + 4] + dy; p.min[2] = r[o + 5] + dz
+    p.max[0] = r[o + 6] + dx; p.max[1] = r[o + 7] + dy; p.max[2] = r[o + 8] + dz
+    for (let k = 0; k < 3; k++) { if (p.min[k] < v.min[k]) v.min[k] = p.min[k]; if (p.max[k] > v.max[k]) v.max[k] = p.max[k] }
+  }
+}
+
+/** `e`'s mesh bounds and reach after its moving parts moved: what stays put, widened by where each part is now. */
+function fitMovers(e: Entry): void {
+  const mesh = e.mesh
+  if (!mesh.min || !mesh.max) return
+  const lo = mesh.stillMin, hi = mesh.stillMax
+  for (let k = 0; k < 3; k++) { mesh.min[k] = lo ? lo[k] : Infinity; mesh.max[k] = hi ? hi[k] : -Infinity }
+  for (let n = 0; n < e.movers.length; n++) {
+    const v = e.movers[n]
+    if (v.m.placements.length === 0) continue
+    for (let k = 0; k < 3; k++) { if (v.min[k] < mesh.min[k]) mesh.min[k] = v.min[k]; if (v.max[k] > mesh.max[k]) mesh.max[k] = v.max[k] }
+  }
+  e.reach = reachOf(mesh, e.shard.unit)
+}
+
+/**
+ * Every moving part of `e` moved to where it is drawn at `t` (setWallTime),
+ * after the shard's own shift (shiftTo): each one's shift is what carries it
+ * plus its own motion, rounded by itself, carried parts after the parts that
+ * carry them (walkConstrain lists a part's carrier first). True when any of
+ * them moved a gibson; asked without making anything otherwise, as a moving
+ * shard's shift is.
+ */
+function moveMovers(e: Entry, t: number, reduced?: boolean): boolean {
+  let moved = false
+  for (let n = 0; n < e.movers.length; n++) {
+    const v = e.movers[n]
+    const base = v.m.parent >= 0 ? e.movers[v.m.parent].shift : e.shift
+    const o = ownOffset(v.m.motion, t, reduced)
+    const x = Math.round(o[0]), y = Math.round(o[1]), z = Math.round(o[2])
+    if (base === v.base && x === v.own[0] && y === v.own[1] && z === v.own[2]) continue
+    v.base = base
+    v.own[0] = x; v.own[1] = y; v.own[2] = z
+    v.shift = { x: base.x + BigInt(x), y: base.y + BigInt(y), z: base.z + BigInt(z) }
+    moveMover(e, v)
+    moved = true
+  }
+  if (moved) fitMovers(e)
+  return moved
+}
+
+/**
+ * The moment WALK's walls stand at (lib/walkMotion.ts wallClock), Unix
+ * seconds: every moving shard's walls go to where it is drawn then, and so
+ * do the walls of every moving part inside a shard (Entry `movers`). Called
+ * once a frame while walking (store/useWalk.ts tickRide), and by tests. True
+ * when any of them moved.
+ */
+export function setWallTime(t: number, reduced?: boolean): boolean {
+  wallClock.t = t
+  let changed = false
+  for (const e of moving) {
+    if (entries.get(e.item.key) !== e && restEntries.get(e.item.key)?.e !== e) { moving.delete(e); continue }
+    // Asked without making anything: only a platform that moved a gibson allocates.
+    // The shard first: its moving parts are carried by it.
+    let moved = false
+    if (e.motion && !shiftHolds(e.motion, t, e.shift, reduced)) {
+      shiftTo(e, motionShift(e.motion, t, reduced))
+      moved = true
+    }
+    if (moveMovers(e, t, reduced)) moved = true
+    if (!moved) continue
+    e.gen = ++motionGen
+    changed = true
+  }
+  return changed
+}
+
+/** Rises whenever any moving shard's walls move: a fall among them asks again where it comes to rest (store/useWalk.ts). */
+export function wallMotionGen(): number {
+  return motionGen
+}
+
+/**
+ * The moves of the moving shards whose region holds `at` (DECK-0003 §1.12:
+ * a shard is drawn, and holds a walker, only inside its region), as one
+ * number that rises whenever any of them moves: a ground answer kept for a
+ * walker there (store/walkFluid.ts) is asked again only when a platform it
+ * could meet moved, not when one in another region did. 0 with none.
+ */
+export function motionKeyAt(at: Position, plane: number): number {
+  let k = 0
+  for (const e of moving) {
+    if (e.item.plane !== plane || !regionHolds(e.item, at)) continue
+    k += e.gen
+  }
+  return k
+}
+
+/** Whether `w`'s region (its cube at its height, plus the gibson either side the cut reaches) holds `at`; an uncut look holds everywhere. */
+function regionHolds(w: WallItem, at: Position): boolean {
+  if (w.uncut) return true
+  const h = BigInt(w.height)
+  for (const a of ['x', 'y', 'z'] as const) {
+    const base = (w.at[a] >> h) << h
+    if (at[a] < base - 1n || at[a] > base + (1n << h)) return false
+  }
+  return true
+}
+
+/**
+ * Whether a moving shard's walls (built already) come within `margin`
+ * gibsons of `at` in `plane`, where they stand now: the ride asks this every
+ * frame before it asks anything dearer (store/useWalk.ts tickRide).
+ */
+export function movingNear(at: Position, plane: number, margin = 2n): boolean {
+  for (const e of moving) {
+    if (e.item.plane !== plane || !e.reach) continue
+    const p = e.place.at, r = e.reach
+    const inReach = at.x >= p.x + r.lo.x - margin && at.x <= p.x + r.hi.x + margin && at.y >= p.y + r.lo.y - margin && at.y <= p.y + r.hi.y + margin && at.z >= p.z + r.lo.z - margin && at.z <= p.z + r.hi.z + margin
+    // A shard that moves whole moves all it places: its reach is its walls'.
+    if (e.motion) { if (inReach) return true; continue }
+    if (!inReach) continue
+    // Inside a still shard, only near one of its moving parts (a big course's
+    // still floor asks nothing more): its bounds where it is now, a gibson
+    // wider for the whole gibsons the reach is widened to.
+    const g = 2 ** e.shard.unit
+    const ox = Number(at.x - p.x) / g, oy = Number(at.y - p.y) / g, oz = -Number(at.z - p.z) / g
+    const pad = (Number(margin) + 1) / g
+    for (let n = 0; n < e.movers.length; n++) {
+      const v = e.movers[n]
+      if (v.m.placements.length === 0) continue
+      if (ox >= v.min[0] - pad && ox <= v.max[0] + pad && oy >= v.min[1] - pad && oy <= v.max[1] + pad && oz >= v.min[2] - pad && oz <= v.max[2] + pad) return true
+    }
+  }
+  return false
+}
+
+/**
+ * Whether WALK holds and carries a walker on `w` as it moves (lib/walkMotion.ts):
+ * it moves without turning, a shard placed in the world or a moving part
+ * inside one (WallItem `host`).
+ */
+export function movesWalkers(w: WallItem): boolean {
+  return w.host !== undefined || walkMotionOf(w.shard) !== null
+}
+
+/** Whether any of `w`'s walls move: it moves itself (movesWalkers), or a part it places does (as built so far). */
+export function wallsMove(w: WallItem): boolean {
+  return movesWalkers(w) || (entries.get(w.key)?.movers.length ?? 0) > 0
+}
+
+/** The moving part `w` names (WallItem `host`) in the walls built for its host now, or null when they have none by its key. */
+function moverOf(w: WallItem): Mover | null {
+  const e = w.host !== undefined ? entries.get(w.host) : undefined
+  if (!e) return null
+  for (let n = 0; n < e.movers.length; n++) if (e.movers[n].item.key === w.key) return e.movers[n]
+  return null
+}
+
+/**
+ * Where `w`'s walls are now, in whole gibsons from its rest pose (zero for
+ * a still shard), building them if they are not built for this copy of it.
+ * A moving part's (WallItem `host`): where its host's walls have it now.
+ */
+export function wallShift(w: WallItem): Position {
+  if (w.host !== undefined) return moverOf(w)?.shift ?? NO_SHIFT
+  // Built now if the list brought a fresh copy of it (a refresh of the world's shards): the ride goes on by its key.
+  return entryFor(w).shift
+}
+
+/**
+ * The moving object `car` among `items` now, by its key: a fresh copy from a
+ * refresh of the world's shards carries on as it was (store/useWalk.ts, the
+ * ride). A moving part is found in its host's walls, built for the copy of
+ * the host in `items`; null while those are on their way, or when the host
+ * or the part is gone.
+ */
+export function carOf(items: readonly WallItem[], car: WallItem): WallItem | null {
+  if (car.host === undefined) return items.find((w) => w.key === car.key) ?? null
+  const host = items.find((w) => w.key === car.host)
+  if (!host) return null
+  const e = entryFor(host)
+  if (e.first) return null
+  return moverOf(car)?.item ?? null
+}
+
+/** The motion of `car` (a moving shard, or a moving part with those that place it), or null for none. */
+export function carMotion(car: WallItem): WallMotion | null {
+  if (car.host !== undefined) return moverOf(car)?.m.motion ?? null
+  const motions = walkMotionOf(car.shard)
+  return motions ? { motions, unit: car.shard.unit, pose: null } : null
 }
 
 const entries = new Map<string, Entry>()
@@ -399,17 +707,32 @@ export function anyBounce(): boolean {
 
 function build(w: WallItem, placed: readonly Placed[], starved = false, first = false): Entry {
   const pose = placedPose(WALL_AXES, w.shard.up && w.plane === 0 ? { at: w.at, spin: w.shard.spin } : undefined)
-  const mesh = wallMesh(w.shard, placed, pose)
+  const mesh = wallMesh(w.shard, placed, pose, { moving: true })
   if (!bounceBuilt && (!!mesh.ownBounce || mesh.placements.some((p) => !!p.bounce))) bounceBuilt = true
   const missingAt = placed.some(function gone(p): boolean { return p.missing === 'unreachable' || p.children.some(gone) }) ? Date.now() : null
-  return { item: w, starved, first, walk: walkNo, shard: w.shard, missingAt, where: whereOf(w), mesh, clip: w.uncut ? NO_CUT : regionBox(w.at, w.height, w.shard.unit, WALL_AXES, WALK_CUT_MARGIN), reach: reachOf(mesh, w.shard.unit) }
+  const clip = w.uncut ? NO_CUT : regionBox(w.at, w.height, w.shard.unit, WALL_AXES, WALK_CUT_MARGIN)
+  const motions = walkMotionOf(w.shard)
+  const motion: WallMotion | null = motions ? { motions, unit: w.shard.unit, pose: w.shard.up && w.plane === 0 ? pose : null } : null
+  const e: Entry = { item: w, starved, first, walk: walkNo, shard: w.shard, missingAt, where: whereOf(w), mesh, clip, reach: reachOf(mesh, w.shard.unit), motion, shift: NO_SHIFT, place: { at: w.at, clip }, gen: 0, movers: moversOf(w, mesh) }
+  if (motion) shiftTo(e, motionShift(motion, wallClock.t))
+  // A shard that moves whole carries its moving parts: the slowest cycle of a ride on one counts its motion too (carMotion).
+  if (motion) for (const v of e.movers) if (v.m.parent < 0) v.m.motion.outer = motion
+  // Its moving parts where they are drawn now (each placed once: its `own` starts unknown).
+  moveMovers(e, wallClock.t)
+  if (motion || e.movers.length) {
+    e.gen = ++motionGen
+    moving.add(e)
+  }
+  return e
 }
 
 /** The walls of one placed shard, built now or kept from before; its parts follow when they resolve. */
 export function entryFor(w: WallItem): Entry {
   const held = entries.get(w.key)
   // A part a relay did not answer is asked for again after a while (lib/parts.ts does not keep a miss).
-  if (held && held.shard === w.shard && held.where === whereOf(w)) {
+  // The same item as last time is the same place: no key string made, a frame of WALK asks this often.
+  if (held && held.shard === w.shard && (held.seen === w || held.item === w || held.where === whereOf(w))) {
+    held.seen = w
     if (held.missingAt !== null && Date.now() - held.missingAt > RETRY_MS) { held.missingAt = null; resolveInto(w, held) }
     // Starved in an earlier WALK: built again with this WALK's budget.
     else if ((held.starved || held.nextWalk) && !held.pending && held.walk !== walkNo) { held.walk = walkNo; resolveInto(w, held) }
@@ -675,6 +998,7 @@ function later(fn: (idle?: IdleDeadline) => void): void {
 export function clearWalls(): void {
   entries.clear()
   restEntries.clear()
+  moving.clear()
   restBytes = 0
   bounceBuilt = false
   waited = false
@@ -685,7 +1009,14 @@ export function clearWalls(): void {
 }
 
 /** What firstHit says of the face it found, reused by every step (stepLimit). */
-const hitWho: { bounce: Bounce; springboard?: boolean; unseen?: boolean } = { bounce: 0, unseen: false }
+const hitWho: { bounce: Bounce; springboard?: boolean; unseen?: boolean; mover?: number } = { bounce: 0, unseen: false, mover: -1 }
+
+/**
+ * Walls a step is measured without (stepLimit `skip`): one moving object
+ * (a ride's car never holds its own rider), or every moving one, shards and
+ * parts alike ('moving').
+ */
+export type WallSkip = WallItem | 'moving' | null
 
 /** Why a step stopped short: the shard it met, and how far it may go. */
 export interface WallStop {
@@ -745,9 +1076,14 @@ function tolerance(e: Entry, g: number, length: bigint): number {
  * `stand` is true for gravity down cyberspace -Y, or the walker's own down
  * (lib/walkDown.ts): it is asked only of a step that goes that way, and
  * "above" is the opposite way. Any other step is measured as without it.
+ *
+ * With `skip`, the step is measured without one moving object, or without
+ * every moving one (WallSkip): a ride's car never holds its own rider, and a
+ * catch from below is held only by still walls (store/useWalk.ts). A moving
+ * part met is named as itself in `by` (WallItem `host`), not as its host.
  */
-export function stepLimit(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], stand: boolean | AxisDirection = false): WallStop {
-  const m = measureStep(from, axis, dir, length, items, stand)
+export function stepLimit(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], stand: boolean | AxisDirection = false, skip: WallSkip = null): WallStop {
+  const m = measureStep(from, axis, dir, length, items, stand, skip)
   // The last whole gibson at least `tol` short of the face: one short at a
   // fine zoom, further at a coarse one, where the measure is coarser too.
   if (m.wait) { waited = true; return { reach: 0n, by: null } }
@@ -785,7 +1121,7 @@ interface StepMeasure {
 }
 
 /** stepLimit's measure, before it is turned into whole gibsons. */
-function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], stand: boolean | AxisDirection): StepMeasure {
+function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], stand: boolean | AxisDirection, skip: WallSkip = null): StepMeasure {
   const keep = new Set<string>()
   let best: number | null = null
   /** Whether the face that stops the step belongs to an object no one can see, the shard itself or a part it places. */
@@ -797,6 +1133,8 @@ function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint
   let middle: WallStop | null = null
   /** The faces in the walker's own plane, held back until the space above it is known to be open. */
   const planes: Array<{ w: WallItem; tol: number; unseen: boolean }> = []
+  /** Whose a face firstHit just found is: the shard's, or the moving part's inside it (WallItem `host`). */
+  const owner = (w: WallItem, e: Entry): WallItem => (hitWho.mover !== undefined && hitWho.mover >= 0 ? e.movers[hitWho.mover]?.item ?? w : w)
   const i = axis === 'x' ? 0 : axis === 'y' ? 1 : 2
   const gravity = stand === true ? WORLD_DOWN : stand || null
   // GRAVITY's question: this step goes down.
@@ -812,6 +1150,13 @@ function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint
     // enter is started first, so one wait covers them all.
     if (e.first) { wait = true; continue }
     if (!e.reach) continue
+    // Measured without a moving object (WallSkip): a moving shard whole, a moving part's placements alone.
+    let skipPart = SKIP_NONE
+    if (skip !== null) {
+      if (skip === 'moving' ? e.motion !== null : skip.host === undefined && skip.key === w.key) continue
+      if (skip === 'moving') skipPart = SKIP_MOVERS
+      else if (skip.host === w.key) skipPart = e.movers.findIndex((v) => v.item.key === skip.key)
+    }
     if (w.inside) {
       const k = middleReach(e, w, from, i, dir, length)
       if (k !== null && (middle === null || k < middle.reach)) middle = { reach: k, by: w }
@@ -823,7 +1168,8 @@ function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint
     const tol = tolerance(e, g, length)
     const pad = BigInt(Math.ceil(tol))
     const lo = e.reach.lo, hi = e.reach.hi
-    const off = { x: from.x - w.at.x, y: from.y - w.at.y, z: from.z - w.at.z }
+    const { at: wat, clip } = placeOf(e)
+    const off = { x: from.x - wat.x, y: from.y - wat.y, z: from.z - wat.z }
     const others = (['x', 'y', 'z'] as const).filter((a) => a !== axis)
     if (others.some((a) => off[a] < lo[a] - pad || off[a] > hi[a] + pad)) continue
     const a0 = off[axis], a1 = off[axis] + BigInt(dir) * (length + pad)
@@ -844,17 +1190,17 @@ function measureStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint
       // Asked to stand (above): a face within a hair of your height, either
       // side, is in your own plane. It is held back, and the step is measured
       // past it, as if it were not there, until the space above you is known.
-      t = firstHit(e.mesh, o, i, s, maxT, -hair / g, e.clip, hitWho)
+      t = firstHit(e.mesh, o, i, s, maxT, -hair / g, clip, hitWho, skipPart)
       if (t !== null && t * g <= hair) {
-        planes.push({ w, tol, unseen: hitWho.unseen === true })
-        t = firstHit(e.mesh, o, i, s, maxT, hair / g, e.clip, hitWho)
+        planes.push({ w: owner(w, e), tol, unseen: hitWho.unseen === true })
+        t = firstHit(e.mesh, o, i, s, maxT, hair / g, clip, hitWho, skipPart)
       }
     } else {
-      t = firstHit(e.mesh, o, i, s, maxT, ON_FACE / g, e.clip, hitWho)
+      t = firstHit(e.mesh, o, i, s, maxT, ON_FACE / g, clip, hitWho, skipPart)
     }
     if (t === null) continue
     const gib = t * g
-    if (best === null || gib < best) { best = gib; bestTol = tol; by = w; bestUnseen = hitWho.unseen === true }
+    if (best === null || gib < best) { best = gib; bestTol = tol; by = owner(w, e); bestUnseen = hitWho.unseen === true }
   }
   // A face in your own plane holds you when the space a hair above you is open.
   if (planes.length > 0 && openAbove(from, items, { axis, dir: dir < 0 ? 1 : -1 })) { best = 0; bestTol = planes[0].tol; by = planes[0].w; bestUnseen = planes[0].unseen }
@@ -1008,7 +1354,8 @@ function eyeCore(from: Position, lead: readonly [number, number, number], eye: r
     const g = 2 ** w.shard.unit
     const tol = tolerance(e, g, 0n)
     // The line's box against the walls' box, in gibsons from the shard's coordinate.
-    const off = [Number(from.x - w.at.x) + lead[0], Number(from.y - w.at.y) + lead[1], Number(from.z - w.at.z) + lead[2]]
+    const { at: wat, clip } = placeOf(e)
+    const off = [Number(from.x - wat.x) + lead[0], Number(from.y - wat.y) + lead[1], Number(from.z - wat.z) + lead[2]]
     const r = e.reach
     const wlo = [Number(r.lo.x), Number(r.lo.y), Number(r.lo.z)], whi = [Number(r.hi.x), Number(r.hi.y), Number(r.hi.z)]
     const apartBy = (by: number): boolean => {
@@ -1037,7 +1384,7 @@ function eyeCore(from: Position, lead: readonly [number, number, number], eye: r
     const pad = (margin + extra + tol) / g
     const boxLo = [0, 1, 2].map((q) => Math.min(o[q], o[q] + d[q], o0[q]) - pad)
     const boxHi = [0, 1, 2].map((q) => Math.max(o[q], o[q] + d[q], o0[q]) + pad)
-    const tris = trianglesNear(e.mesh, boxLo, boxHi, e.clip)
+    const tris = trianglesNear(e.mesh, boxLo, boxHi, clip)
     if (tris.length === 0) continue
     const walker = new Float64Array(tris.length / 9)
     for (let n = 0; n < tris.length; n += 9) {
@@ -1051,7 +1398,7 @@ function eyeCore(from: Position, lead: readonly [number, number, number], eye: r
       if (Math.abs(nu) < EYE_FLOOR_MIN || !(leaves > 1e-9)) return 0
     }
     // The start inside a closed solid: the walker is against its underside or in it.
-    if (enclosed(e.mesh, o, e.clip)) return 0
+    if (enclosed(e.mesh, o, clip)) return 0
     // The walker's point as drawn must be on the gibson's own side of every face.
     const leadLen = Math.hypot(leadM[0], leadM[1], leadM[2])
     if (leadLen * g > tol && (stand !== false && stand !== 0 ? standPathHit(tris, o0, leadM, upM, tol / g, (stand === true ? 2 : stand) / g, 1 / g) : segmentHit(tris, o0, leadM, tol / (leadLen * g)) !== null)) return 0
@@ -1252,7 +1599,7 @@ export function groundUnder(from: Position, lead: readonly [number, number, numb
   for (let lift = 0; lift <= rise; lift++) {
     const h = h0 + lift + hair
     // The rise, straight up over `from`: a face over it holds this lift and every higher one.
-    if (lift > 0 && near.some((c) => firstHit(c.e.mesh, at(c, h0 + hair, 0), ui, si, lift / c.g, 0, c.e.clip) !== null)) return null
+    if (lift > 0 && near.some((c) => firstHit(c.e.mesh, at(c, h0 + hair, 0), ui, si, lift / c.g, 0, c.clip) !== null)) return null
     // The level way over to the drawn point, at that height.
     if (level > 0 && near.some((c) => {
       const o = at(c, h, 0)
@@ -1260,13 +1607,13 @@ export function groundUnder(from: Position, lead: readonly [number, number, numb
       const pad = hair / c.g
       const boxLo = [0, 1, 2].map((q) => Math.min(o[q], o[q] + d[q]) - pad)
       const boxHi = [0, 1, 2].map((q) => Math.max(o[q], o[q] + d[q]) + pad)
-      const tris = trianglesNear(c.e.mesh, boxLo, boxHi, c.e.clip)
+      const tris = trianglesNear(c.e.mesh, boxLo, boxHi, c.clip)
       return tris.length > 0 && segmentHit(tris, o, d, 0) !== null
     })) continue
     // Then straight down onto the first face.
     let best: number | null = null
     for (const c of near) {
-      const t = firstHit(c.e.mesh, at(c, h, 1), ui, -si as 1 | -1, (lift + hair + drop) / c.g, 0, c.e.clip)
+      const t = firstHit(c.e.mesh, at(c, h, 1), ui, -si as 1 | -1, (lift + hair + drop) / c.g, 0, c.clip)
       if (t !== null && (best === null || t * c.g < best)) best = t * c.g
     }
     return best === null ? null : h - best
@@ -1275,7 +1622,7 @@ export function groundUnder(from: Position, lead: readonly [number, number, numb
 }
 
 /** One shard near a ground question (groundNear): its walls, its unit's size in gibsons, and the walker's gibson from its coordinate (cyberspace gibsons). */
-interface GroundNear { e: Entry; g: number; off: [number, number, number] }
+interface GroundNear { e: Entry; g: number; off: [number, number, number]; clip: Box }
 
 /**
  * The shards whose walls come within the box `lo`..`hi` (cyberspace gibsons
@@ -1294,13 +1641,14 @@ function groundNear(from: Position, lo: readonly number[], hi: readonly number[]
     if (e.first) { if (out) out.pending = true; return null }
     if (!e.reach) continue
     const g = 2 ** w.shard.unit
-    const off: [number, number, number] = [Number(from.x - w.at.x), Number(from.y - w.at.y), Number(from.z - w.at.z)]
+    const { at: wat, clip } = placeOf(e)
+    const off: [number, number, number] = [Number(from.x - wat.x), Number(from.y - wat.y), Number(from.z - wat.z)]
     const r = e.reach
     const wlo = [Number(r.lo.x), Number(r.lo.y), Number(r.lo.z)], whi = [Number(r.hi.x), Number(r.hi.y), Number(r.hi.z)]
     let apart = false
     for (let q = 0; q < 3; q++) if (off[q] + hi[q] < wlo[q] - 1 || off[q] + lo[q] > whi[q] + 1) apart = true
     if (apart) continue
-    near.push({ e, g, off })
+    near.push({ e, g, off, clip })
     tol = Math.max(tol, tolerance(e, g, 0n))
   }
   return { near, tol }
@@ -1327,7 +1675,7 @@ function nearTriangles(near: readonly GroundNear[], lo: readonly number[], hi: r
   const out: Array<{ c: GroundNear; tris: Float64Array }> = []
   for (const c of near) {
     const a = nearPoint(c, lo), b = nearPoint(c, hi)
-    const tris = trianglesNear(c.e.mesh, [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.min(a[2], b[2])], [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.max(a[2], b[2])], c.e.clip)
+    const tris = trianglesNear(c.e.mesh, [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.min(a[2], b[2])], [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.max(a[2], b[2])], c.clip)
     if (tris.length > 0) out.push({ c, tris })
   }
   return out
@@ -1667,9 +2015,10 @@ export function floorPad(at: Position, items: readonly WallItem[], down: AxisDir
     const g = 2 ** w.shard.unit
     const tol = tolerance(e, g, 1n)
     const hair = tolerance(e, g, 0n)
-    const o: [number, number, number] = [Number(at.x - w.at.x) / g, Number(at.y - w.at.y) / g, -Number(at.z - w.at.z) / g]
+    const { at: wat, clip } = placeOf(e)
+    const o: [number, number, number] = [Number(at.x - wat.x) / g, Number(at.y - wat.y) / g, -Number(at.z - wat.z) / g]
     const who: { bounce: Bounce; springboard?: boolean } = { bounce: 0 }
-    const t = firstHit(e.mesh, o, i, s, (1 + tol) / g, (plane && hair < HAIR_MAX ? -hair : ON_FACE) / g, e.clip, who)
+    const t = firstHit(e.mesh, o, i, s, (1 + tol) / g, (plane && hair < HAIR_MAX ? -hair : ON_FACE) / g, clip, who)
     if (t === null) continue
     const gib = t * g
     // Nearest wins; only a pad flush with a floor beside or under it (a tie within float rounding) wins over the floor.
@@ -1760,11 +2109,12 @@ export function underSolid(from: Position, items: readonly WallItem[], down: Axi
     const g = 2 ** w.shard.unit
     const hair = tolerance(e, g, 0n)
     if (hair >= HAIR_MAX) continue
-    const off = { x: from.x - w.at.x, y: from.y - w.at.y, z: from.z - w.at.z }
+    const { at: wat, clip } = placeOf(e)
+    const off = { x: from.x - wat.x, y: from.y - wat.y, z: from.z - wat.z }
     const lo = e.reach.lo, hi = e.reach.hi
     if ((['x', 'y', 'z'] as const).some((a) => off[a] < lo[a] || off[a] > hi[a])) continue
     const o: [number, number, number] = [Number(off.x) / g, Number(off.y) / g, -Number(off.z) / g]
-    if (firstHit(e.mesh, o, i, s, hair / g, -hair / g, e.clip) !== null) { face = w; break }
+    if (firstHit(e.mesh, o, i, s, hair / g, -hair / g, clip) !== null) { face = w; break }
   }
   return face && !openAbove(from, items, up) ? face : null
 }
@@ -1787,13 +2137,14 @@ function openAbove(from: Position, items: readonly WallItem[], up: AxisDirection
     const g = 2 ** w.shard.unit
     const hair = tolerance(e, g, 0n)
     if (hair >= HAIR_MAX) continue
-    const off = { x: from.x - w.at.x, y: from.y - w.at.y, z: from.z - w.at.z }
+    const { at: wat, clip } = placeOf(e)
+    const off = { x: from.x - wat.x, y: from.y - wat.y, z: from.z - wat.z }
     const lo = e.reach.lo, hi = e.reach.hi
     if ((['x', 'y', 'z'] as const).some((a) => off[a] < lo[a] || off[a] > hi[a])) continue
     // A hair along `up`, in the walls' frame, before the unit: for -Y gravity exactly as it always was.
     const n = [Number(off.x), Number(off.y), -Number(off.z)]
     n[i] += s * hair
-    if (enclosed(e.mesh, [n[0] / g, n[1] / g, n[2] / g], e.clip)) return false
+    if (enclosed(e.mesh, [n[0] / g, n[1] / g, n[2] / g], clip)) return false
   }
   return true
 }
@@ -1945,7 +2296,9 @@ export function wallBoxes(items: readonly WallItem[], at: Position): { boxes: Ar
       continue
     }
     const r = e.reach
-    boxes.push({ lo: { x: w.at.x + r.lo.x, y: w.at.y + r.lo.y, z: w.at.z + r.lo.z }, hi: { x: w.at.x + r.hi.x, y: w.at.y + r.hi.y, z: w.at.z + r.hi.z } })
+    // Where its walls stand now: a moving shard's shifted (placeOf).
+    const wat = placeOf(e).at
+    boxes.push({ lo: { x: wat.x + r.lo.x, y: wat.y + r.lo.y, z: wat.z + r.lo.z }, hi: { x: wat.x + r.hi.x, y: wat.y + r.hi.y, z: wat.z + r.hi.z } })
   }
   return { boxes, pending }
 }

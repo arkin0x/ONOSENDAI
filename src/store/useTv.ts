@@ -29,9 +29,10 @@ import { loadV1HopList } from '../lib/v1HopList'
 import { useProfiles } from './useProfiles'
 import { isBroadcast, reloadBroadcast } from '../lib/tv/broadcast'
 import { Dwell, dwellLimits, onAir } from '../lib/tv/dwell'
-import { Director, JUMP_LINE_S, JUMP_S, JUMP_WARP_S, MAX_SHOT_S, isJump, shotFraming, type Beat, type Framing, type Shot, type TapeItem } from '../lib/tv/director'
+import { Director, feedInOrder, pruneStays, shotOpensAt, JUMP_LINE_S, JUMP_S, JUMP_WARP_S, MAX_SHOT_S, isJump, shotFraming, type Beat, type Framing, type Shot, type TapeItem } from '../lib/tv/director'
 import type { HintBox } from '../lib/hint'
 import { TapeReader, V2_EPOCH, randomStart, type Ask, TapeUnanswered } from '../lib/tv/tape'
+import { makeLayerNear } from '../lib/tv/terrainShot'
 import { loadCensus, loadChainHistory, type Census, type ChainHistory } from '../lib/tv/stats'
 import { MAX_SCALE_EXP, type Position } from '../lib/space'
 import { coordToXyz } from 'cyberspace-core'
@@ -60,6 +61,9 @@ import { FIT_CELLS, fitScale, scaleAt, zoomPlan, type ZoomStep } from '../lib/tv
 import { useMutes } from './useMutes'
 import { withoutMuted } from '../lib/muteList'
 import { setTvOn } from './tvOn'
+import { TERRAIN_SCALE_EXP, isTerrainShot, terrainFraming, type TerrainCamera } from '../lib/tv/terrainShot'
+import { terrainCameraFor } from '../lib/tv/terrainCamera'
+import { newTapeTvTerrain, setTvGhostRule, tvTerrainShotBegins, startTvTerrain, stopTvTerrain, terrainOn, tvTerrainOn, tvTerrainTick } from './useTvTerrain'
 
 /** Where an avatar stands on the tape, and since when. */
 export interface TvAvatar {
@@ -185,6 +189,12 @@ interface TvState {
   /** The hyperjump being ridden on screen, or null. */
   jump: TvJump | null
   /**
+   * The shot on screen plays as TERRAIN (lib/tv/terrainShot.ts): its camera,
+   * for the shot named. Read through store/useTvTerrain.ts terrainOn, which
+   * checks the shot is still the one on screen.
+   */
+  terrain: (TerrainCamera & { shot: string }) | null
+  /**
    * The commercial on screen (lib/tv/hosakaAd): which spot, since `at`
    * (performance.now()), or null. Nothing from the tape plays under it.
    */
@@ -225,6 +235,23 @@ export { FIT_CELLS, fitScale }
 const TRAIL_KEPT = 256
 
 /** An avatar's path after it steps to `position`: on from where it was in the same plane, else starting there. */
+/** Whether a BUILDING beat (lib/tv/director.ts Beat `stay`) plays: its layer accepted by the TV terrain reader, in a shot playing in the TERRAIN scene. */
+export function stayPlays(b: Beat, terrainShot: boolean): boolean {
+  return b.stay === true && b.accepted === true && terrainShot
+}
+
+/**
+ * Where a beat leaves its avatar. A BUILDING beat moves it nowhere, and
+ * keeps the move it last made (its `from`, so it faces the way it went;
+ * a step of no length would turn it to its rest, facing the black sun),
+ * its trail and its size.
+ */
+export function afterBeat(was: TvAvatar | undefined, b: Beat, now: number): TvAvatar {
+  if (b.stay && was) return { ...was, at: b.at }
+  const spawned = b.action.type === 'spawn'
+  return { position: b.action.position, plane: b.action.plane, at: b.at, from: !spawned && was && was.plane === b.action.plane ? was.position : undefined, born: spawned ? now : was?.born, path: spawned ? [b.action.position] : pathAfter(was, b.action.position, b.action.plane) }
+}
+
 export function pathAfter(was: TvAvatar | undefined, position: Position, plane: number): Position[] {
   if (!was?.path?.length || was.plane !== plane) return [position]
   const last = was.path[was.path.length - 1]
@@ -245,6 +272,8 @@ let run = 0
 let tape = 0
 let reader: TapeReader | null = null
 let director: Director | null = null
+// TERRAIN's ghosts follow the rules its BUILDING beats keep: the tape's director says whose work may show at a tape time (store/useTvTerrain.ts).
+setTvGhostRule((author, t) => director?.mayShow(author, t) ?? false)
 let queue: Shot[] = []
 /** How long the pubkey on screen has held it, and who is resting (lib/tv/dwell). New each time TV comes on. */
 let dwell = new Dwell()
@@ -597,13 +626,14 @@ async function readMore(id: number, t: number): Promise<void> {
   const current = (): boolean => live(id, t) && r === reader
   try {
     while (current() && dwell.playable(queue, performance.now()) < QUEUE_LOW && !r.caughtUp) {
-      const { beats, items } = await r.read()
+      const { beats, items, layers, hidden } = await r.read()
       if (!current()) return
       failures = 0
       // Nothing by someone blocked, or muted by its id, goes on air (store/useMutes).
       const muted = useMutes.getState().muted
       const me = useCyberspace.getState().identity.pubkey
-      for (const b of withoutMuted(beats, muted, me)) d.add(b)
+      // The moves, the block layers (TERRAIN work, lib/tv/director.ts addLayer) and the moves left off the tape, in signing order.
+      feedInOrder(d, withoutMuted(beats, muted, me), withoutMuted(layers, muted, me), hidden)
       for (const item of withoutMuted(items, muted, me)) d.addItem(item)
       queue.push(...d.release(r.readTo - 1))
     }
@@ -807,6 +837,11 @@ function beginSegment(shot: Shot, now: number): void {
 }
 
 function beginShot(shot: Shot, now: number, id: number): void {
+  // BUILDING candidates that cannot play (their layer not accepted, or not a TERRAIN shot) taken out, so they hold the trip on screen not a moment;
+  // a shot of nothing else is never on air.
+  if (shot.kind === 'trip' && !pruneStays(shot, (b) => stayPlays(b, isTerrainShot(shot)))) return
+  // On screen from here: a TERRAIN read-ahead still under way for it never prunes it now (store/useTvTerrain.ts).
+  tvTerrainShotBegins(shot)
   dwell.onScreen(shot.pubkey, now)
   if (shot.item) { beginSegment(shot, now); return }
   needChain(shot.pubkey, id)
@@ -814,9 +849,11 @@ function beginShot(shot: Shot, now: number, id: number): void {
   // A hyperjump's ride opens where the rider stood, in the tunnel (tick plays the rest).
   const ride = shot.prelude ? rideEnds(shot.beats[0]) : null
   const opening = ride ? shot.beats[0].from : shotOpening(shot)
+  // A TERRAIN shot (lib/tv/terrainShot.ts) plays at a block's zoom, close, with the blocks round its avatar drawn.
+  const terrain = ride === null && isTerrainShot(shot)
   // The zoom follows the moves (lib/tv/zoom.ts): it opens at the first span's.
-  zoom = zoomPlan(shot.beats, shot.offsets, shot.length, shot.prelude ?? 0)
-  const scaleExp = zoom[0]?.scaleExp ?? fitScale(shot.beats)
+  zoom = terrain ? [] : zoomPlan(shot.beats, shot.offsets, shot.length, shot.prelude ?? 0)
+  const scaleExp = terrain ? TERRAIN_SCALE_EXP : zoom[0]?.scaleExp ?? fitScale(shot.beats)
   const before = s.shot
   // Straight on from the shot before: the same avatar, picking up where it
   // stopped, at the same zoom. Anything else is a cut, with static. The zoom
@@ -829,16 +866,20 @@ function beginShot(shot: Shot, now: number, id: number): void {
   const was = s.avatars[shot.pubkey]
   // Only after a trip: a segment's author is not where its camera was (review of #371).
   const continues = ride === null && before !== null && before.kind === 'trip' && before.pubkey === shot.pubkey && was !== undefined &&
-    was.plane === opening.plane && cells(was.position, opening.position, scaleExp) <= 1 && scaleExp === s.scaleExp
+    was.plane === opening.plane && cells(was.position, opening.position, scaleExp) <= 1 && scaleExp === s.scaleExp &&
+    // Into or out of TERRAIN is a cut: its camera is its own.
+    terrainOn(s) === terrain
   const skipped = before && shot.start > before.end ? shot.start - before.end : 0
   useTv.setState({
     shot,
     played: 0,
-    tapeTime: shot.start,
+    // A shot opening on a BUILDING beat opens a second before its layer, so its burst plays with the beat (lib/tv/director.ts shotOpensAt).
+    tapeTime: shotOpensAt(shot),
     scaleExp,
     // A shot that follows straight on keeps its camera: a new framing would be a cut.
-    framing: ride ? WARP_FRAMING : continues ? { ...s.framing, from: s.framing.to } : shotFraming(shot.id),
+    framing: ride ? WARP_FRAMING : continues ? { ...s.framing, from: s.framing.to } : terrain ? terrainFraming(shot.id) : shotFraming(shot.id),
     jump: ride ? { phase: 'warp', ...ride } : null,
+    terrain: terrain ? { ...terrainCameraFor(shot, continues), shot: shot.id } : null,
     skipped: continues ? 0 : skipped,
     meanwhile: before !== null && !continues && shot.start < before.end,
     status: 'playing',
@@ -1029,6 +1070,8 @@ function tick(id: number): void {
     s = useTv.getState()
   }
   scanTick(s)
+  // TERRAIN: the blocks round the shots coming read ahead, and the chunks the TERRAIN shot on screen draws (store/useTvTerrain.ts).
+  tvTerrainTick(useTv.getState(), queue)
   // A block made while TV is on takes that person off the air at once:
   // their queued shots, the shot on screen, their avatar and their ticker
   // lines (review of #464, S6). Read every tick, since the tape was read
@@ -1107,13 +1150,14 @@ function tick(id: number): void {
   let played = s.played
   let avatars = s.avatars
   let tapeTime = s.tapeTime
+  const terrainShot = terrainOn(s)
   while (played < s.shot.beats.length && s.shot.offsets[played] <= elapsed) {
     const b = s.shot.beats[played]
-    const was = avatars[b.pubkey]
-    const spawned = b.action.type === 'spawn'
-    avatars = { ...avatars, [b.pubkey]: { position: b.action.position, plane: b.action.plane, at: b.at, from: !spawned && was && was.plane === b.action.plane ? was.position : undefined, born: spawned ? performance.now() : was?.born, path: spawned ? [b.action.position] : pathAfter(was, b.action.position, b.action.plane) } }
-    tapeTime = b.at
     played++
+    // A BUILDING beat plays only once the TV terrain reader accepted its layer, in the TERRAIN scene; any other is passed over.
+    if (b.stay && !stayPlays(b, terrainShot)) continue
+    avatars = { ...avatars, [b.pubkey]: afterBeat(avatars[b.pubkey], b, performance.now()) }
+    tapeTime = b.at
   }
   // The zoom, where the plan has it now (lib/tv/zoom.ts), re-anchored on the
   // avatar so it stays where render space is exact. In one power of two a
@@ -1161,7 +1205,9 @@ async function tune(id: number): Promise<void> {
   if (id !== run) return
   const t = ++tape
   reader = null
-  director = new Director()
+  // Block layers play only where TERRAIN plays on TV (store/useTvTerrain.ts tvTerrainOn): off on the stream until it is measured.
+  const terrain = tvTerrainOn()
+  director = new Director(terrain ? { near: makeLayerNear() } : {})
   queue = []
   retryAt = 0
   failures = 0
@@ -1174,7 +1220,8 @@ async function tune(id: number): Promise<void> {
   looked = null
   dwell.onScreen(null, performance.now())
   prepared.clear()
-  useTv.setState({ status: 'tuning', shot: null, played: 0, tapeTime: null, avatars: {}, arrivals: [], reactions: [], boxes: [], jump: null, ad: null, stats: null, skipped: 0, cutAt: performance.now(), found: {}, finds: [] })
+  newTapeTvTerrain()
+  useTv.setState({ status: 'tuning', shot: null, played: 0, tapeTime: null, avatars: {}, arrivals: [], reactions: [], boxes: [], jump: null, terrain: null, ad: null, stats: null, skipped: 0, cutAt: performance.now(), found: {}, finds: [] })
   let from = takeNextStart()
   for (let attempt = 0; from === null; attempt++) {
     try {
@@ -1193,7 +1240,7 @@ async function tune(id: number): Promise<void> {
   useTv.setState({ status: 'tuning' })
   // From a shot's length before the event, so the trip it belongs to is
   // seen from its start rather than joined in the middle.
-  reader = new TapeReader(Math.max(V2_EPOCH, from - MAX_SHOT_S), askTapeWithin)
+  reader = new TapeReader(Math.max(V2_EPOCH, from - MAX_SHOT_S), askTapeWithin, undefined, true, tvTerrainOn())
   void readMore(id, t)
 }
 
@@ -1247,6 +1294,7 @@ export const useTv = create<TvState>((set, get) => ({
   chains: {},
   boxes: [],
   jump: null,
+  terrain: null,
   ad: null,
   stats: null,
 
@@ -1262,6 +1310,8 @@ export const useTv = create<TvState>((set, get) => ({
     if (cs.spectate) stopSpectating()
     run++
     scanner = newScanner()
+    // TERRAIN's blocks round the avatars on tape: TV's own reader and worker (store/useTvTerrain.ts).
+    startTvTerrain()
     dwell = new Dwell(dwellLimits(isBroadcast()))
     set({ on: true })
     adDue = performance.now() + adEveryMs(isBroadcast())
@@ -1307,6 +1357,7 @@ export const useTv = create<TvState>((set, get) => ({
     keyWorker?.close()
     keyWorker = null
     scanner = null
+    stopTvTerrain()
     looked = null
     prepared.clear()
     keptBags.clear()
@@ -1314,7 +1365,7 @@ export const useTv = create<TvState>((set, get) => ({
     stopExplainers()
     stopMusic()
     stopWatching()
-    set({ on: false, shot: null, played: 0, tapeTime: null, avatars: {}, arrivals: [], reactions: [], found: {}, finds: [], chains: {}, boxes: [], jump: null, ad: null, stats: null, status: 'tuning' })
+    set({ on: false, shot: null, played: 0, tapeTime: null, avatars: {}, arrivals: [], reactions: [], found: {}, finds: [], chains: {}, boxes: [], jump: null, terrain: null, ad: null, stats: null, status: 'tuning' })
     // A tap on an avatar during TV is not a request for its card afterwards.
     usePersonCard.getState().close()
     const cs = useCyberspace.getState()

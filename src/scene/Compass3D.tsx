@@ -37,16 +37,43 @@
  * and is drawn dimmed through whatever is in front of it rather than hidden.
  * The workshop leaves it off: the bench is a shard's own frame, which a
  * placed shard can be turned out of, so a sun there would say something false.
+ *
+ * In TERRAIN the compass is your chunk (arkinox, 2026-11-29: "could the 3D
+ * compass in terrain mode have a green cube in the center ... inside the cube
+ * you see a small red dot indicating where you are in relation to the cube's
+ * volume"; then "the new green cube is good but too small to be useful. maybe
+ * we should make the box much bigger, ditch the arrows, put the letters
+ * directly on their respective faces, and make the black sun get bigger if it
+ * would go out of frame on the left or right of the box"). The cube is the
+ * chunk you are in (an aligned h5, 32 cubed: lib/terrain/coords.ts), in
+ * TERRAIN's mint, laid along the cyberspace axes, so it turns with the view. It fills most of the panel, which is
+ * larger in TERRAIN (styles.css). It is drawn as its mint edges alone, no
+ * fill (arkinox, 2026-11-29: "The faces should not be green. Just keep the
+ * green box outline"). There are no arrows: each axis label, the same X, Y
+ * and Z as every other mode's, sits at the centre of its + face ("keep the
+ * letters it had before centered in their faces"), always upright and at
+ * full strength, as before, near face or far. The red dot is your
+ * head's cell in that chunk (0 to 31 on each axis), small, dark-rimmed and
+ * inside the cube (the edges in front of it cross it), moved only when the
+ * cell changes. The sun keeps
+ * its bearing, out past the cube along +Z; where that would put it off the
+ * panel, it rests on the panel's edge instead, and off the left or right it
+ * grows the further out it would be (sunFrame), so its side still reads.
+ * Every other mode keeps the arrows, the labels and the white centre dot.
  */
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BufferGeometry, Color, Float32BufferAttribute, Quaternion, Vector3, type Group, type MeshBasicMaterial } from 'three'
+import { BackSide, BufferGeometry, Color, Float32BufferAttribute, Quaternion, Vector3, type Group, type Mesh, type MeshBasicMaterial } from 'three'
 import { useCyberspace } from '../store/useCyberspace'
 import { cameraPose } from '../lib/cameraPose'
-import type { AxisName, ViewAxes } from '../lib/space'
+import type { AxisName, Position, ViewAxes } from '../lib/space'
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
+import { outlineMaterial, sizeOutline } from './hiddenParts'
+import { N } from '../lib/terrain/coords'
 
-interface LabelPosition {
+export interface LabelPosition {
   axis: 'x' | 'y' | 'z'
   screen: { x: number; y: number }
 }
@@ -110,8 +137,38 @@ const SUN_DARK = '#06030c'
 const SUN_CORE = '#e8acff'
 const SUN_GLOW = '#d48cff'
 
+/**
+ * The chunk cube TERRAIN draws at the centre, in the compass's units: its
+ * half side. A corner swung square to the view lands about 0.9 of the way to
+ * the panel's edge, so the cube fills most of the panel from any side and
+ * never leaves it.
+ */
+const CHUNK_HALF = 0.9
+/** TERRAIN's mint (styles.css --terrain-mode). */
+const CHUNK_MINT = '#7cffc4'
+const CHUNK_EDGE_PX = 1.5
+const CHUNK_EDGE_OPACITY = 0.95
+/**
+ * The red dot: your cell in the chunk, inside the cube (arkinox, 2026-11-29:
+ * "why is the red dot on top of the green box line? is it just overpowering
+ * it?"). Smaller than it was, with a thin dark rim (DOT_RIM, its outer
+ * radius), and depth tested against the edges, which write depth: an edge in
+ * front of it crosses over it, one behind it passes behind.
+ */
+const DOT_RADIUS = CHUNK_HALF * 0.13
+const DOT_RIM = DOT_RADIUS * 1.3
+const DOT_RED = '#ff2d3c'
+const DOT_RIM_DARK = '#02060a'
+/**
+ * How far from the centre the dot's centre goes along an axis: the corner
+ * cells put it in the cube's corners, its rim just touching the faces from inside.
+ */
+const DOT_SPAN = CHUNK_HALF - DOT_RIM
+
+/** The axis colours, the arrows' and the labels' (styles.css .compass-label--x/y/z). */
+const AXIS_COLOR = { x: '#ff4444', y: '#44ff44', z: '#4488ff' } as const
 /** Local-frame direction that a cyberspace axis currently points along. */
-function localDir(axes: ViewAxes, axis: AxisName): Vector3 {
+export function localDir(axes: ViewAxes, axis: AxisName): Vector3 {
   const screen = [axes.right, axes.up, axes.out]
   const v = new Vector3()
   const comp: Array<'x' | 'y' | 'z'> = ['x', 'y', 'z']
@@ -121,18 +178,19 @@ function localDir(axes: ViewAxes, axis: AxisName): Vector3 {
 
 const UP = new Vector3(0, 1, 0)
 
+/** One arrow along `dir`: its shaft from the centre out to `length`, its head centred at `length`. */
 function Arrow({ dir, color, length }: { dir: Vector3; color: string; length: number }): JSX.Element {
   const q = useMemo(
     () => new Quaternion().setFromUnitVectors(UP, dir.clone().normalize()),
     [dir],
   )
   return (
-    <group quaternion={q}>
-      <mesh position={[0, length / 2, 0]}>
+    <group quaternion={q} name={`compass-arrow-${color}`}>
+      <mesh name="compass-shaft" position={[0, length / 2, 0]}>
         <cylinderGeometry args={[ARROW_THICKNESS, ARROW_THICKNESS, length, 8]} />
         <meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.3} />
       </mesh>
-      <mesh position={[0, length, 0]}>
+      <mesh name="compass-head" position={[0, length, 0]}>
         <coneGeometry args={[CONE_RADIUS, CONE_HEIGHT, 8]} />
         <meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.3} />
       </mesh>
@@ -141,6 +199,89 @@ function Arrow({ dir, color, length }: { dir: Vector3; color: string; length: nu
 }
 
 type Dirs = Record<'x' | 'y' | 'z', Vector3>
+
+/** Your cell in the chunk you are in, kept between store changes (seeHere). */
+export interface Here {
+  /** 0 to 31 on x, y and z: the offset of your cell from the chunk's low corner. NaN before the first look. */
+  cell: [number, number, number]
+  /** The position last looked at: the same one again is no change, read with no work at all. */
+  seen: Position | null
+}
+
+export function nowhere(): Here {
+  return { cell: [NaN, NaN, NaN], seen: null }
+}
+
+/**
+ * Brings `here` up to the cell `p` is in, within its chunk (an aligned h5,
+ * so the low five bits of each axis), and says whether that cell changed.
+ * The store hands out a new position only when you move, so the same one
+ * again returns at once, allocating nothing; a move works out the three
+ * offsets once.
+ */
+export function seeHere(here: Here, p: Position): boolean {
+  if (p === here.seen) return false
+  here.seen = p
+  const x = Number(p.x & 31n), y = Number(p.y & 31n), z = Number(p.z & 31n)
+  const c = here.cell
+  if (c[0] === x && c[1] === y && c[2] === z) return false
+  c[0] = x; c[1] = y; c[2] = z
+  return true
+}
+
+/** One offset (0 to 31) as a distance from the cube's centre along its axis: -DOT_SPAN to DOT_SPAN. */
+const along = (offset: number): number => ((offset / (N - 1)) * 2 - 1) * DOT_SPAN
+
+/**
+ * Where the dot goes for a cell (0 to 31 on each cyberspace axis), written
+ * to `out`: each offset carried along the direction its axis points in the
+ * compass (`dirs`, the same as the arrows), so offset 31 on X is out toward
+ * the +X face and 0 toward the face opposite. No allocation.
+ */
+export function dotAt(cell: readonly number[], dirs: Dirs, out: Vector3): Vector3 {
+  return out.set(0, 0, 0)
+    .addScaledVector(dirs.x, along(cell[0]))
+    .addScaledVector(dirs.y, along(cell[1]))
+    .addScaledVector(dirs.z, along(cell[2]))
+}
+
+/** The twelve edges of the chunk cube, six numbers each, for its outline. */
+function cubeEdges(h: number): Float32Array {
+  const out: number[] = []
+  for (const a of [-h, h]) for (const b of [-h, h]) {
+    out.push(-h, a, b, h, a, b) // along x
+    out.push(a, -h, b, a, h, b) // along y
+    out.push(a, b, -h, a, b, h) // along z
+  }
+  return new Float32Array(out)
+}
+
+/** The chunk cube's parts, made once per compass that shows it. */
+function makeChunkCube(): { edges: LineSegments2; dispose: () => void } {
+  const geometry = new LineSegmentsGeometry()
+  geometry.setPositions(cubeEdges(CHUNK_HALF))
+  const material = outlineMaterial({ color: CHUNK_MINT, opacity: CHUNK_EDGE_OPACITY, px: CHUNK_EDGE_PX })
+  // Written to depth, so the dot (drawn after, depth tested) passes behind an edge in front of it.
+  material.depthWrite = true
+  const edges = new LineSegments2(geometry, material)
+  edges.name = 'compass-chunk-edges'
+  edges.frustumCulled = false
+  edges.renderOrder = 1
+  return { edges, dispose: () => { geometry.dispose(); material.dispose() } }
+}
+
+/** The layout the tests check the chunk cube against. */
+export const CHUNK_LAYOUT = { half: CHUNK_HALF, dotRadius: DOT_RIM, dotSpan: DOT_SPAN } as const
+
+/**
+ * Where an axis label goes, in the compass's frame, written to `out`: out
+ * past its arrow in every other mode, at its + face's centre in TERRAIN.
+ */
+export function labelAt(dir: Vector3, chunk: boolean, arrowLength: number, out: Vector3): Vector3 {
+  return out.copy(dir).multiplyScalar(chunk ? CHUNK_HALF : arrowLength + LABEL_OFFSET)
+}
+
+const LABEL_AT = new Vector3()
 
 const INVERSE = new Quaternion()
 
@@ -188,6 +329,9 @@ export const SUN_WORDS: Record<SunBearing, string> = {
 
 const SUN_SEEN = new Vector3()
 
+/** The sun's distance off the view's line, in the camera's frame. Math.hypot boxes its arguments on every call (a heap allocation a drawn frame), so it is written out. */
+const lateralOf = (v: Vector3): number => Math.sqrt(v.x * v.x + v.y * v.y)
+
 /**
  * How far out along the Z arrow the sun stands, for a sun seen at `inView`
  * (sunInView): SUN_AT, or less where SUN_AT would put its centre more than
@@ -197,7 +341,7 @@ const SUN_SEEN = new Vector3()
  * solves directly. End on (no lateral) it never reaches the edge.
  */
 export function sunReach(inView: Vector3): number {
-  const lateral = Math.hypot(inView.x, inView.y)
+  const lateral = lateralOf(inView)
   const k = SUN_EDGE * HALF_FOV_TAN
   const denom = lateral + k * inView.z
   if (denom <= 0) return SUN_AT
@@ -217,13 +361,13 @@ export function sunScale(inView: Vector3, reach: number): number {
 
 /** How end on the sun is seen, 0 to 1: 1 dead end on, easing to 0 by a lateral of 0.5. */
 export function sunEndOn(inView: Vector3): number {
-  const t = Math.min(1, Math.hypot(inView.x, inView.y) / 0.5)
+  const t = Math.min(1, lateralOf(inView) / 0.5)
   return 1 - t * t * (3 - 2 * t)
 }
 
 /** How far from the centre, in the camera's normalised units (1 is the panel's edge), a point `reach` out along the axis lands. */
 export function sunOnScreen(inView: Vector3, reach: number): number {
-  return (reach * Math.hypot(inView.x, inView.y)) / ((CAMERA_DISTANCE - reach * inView.z) * HALF_FOV_TAN)
+  return (reach * lateralOf(inView)) / ((CAMERA_DISTANCE - reach * inView.z) * HALF_FOV_TAN)
 }
 
 /** The layout the tests check the sun against: where the arrowheads end, the labels and the sun stand, and the corona's radii. */
@@ -275,6 +419,85 @@ export function placeSun(parts: SunParts, sunDir: Vector3, pose: Quaternion): Su
 }
 
 /**
+ * TERRAIN's sun (arkinox, 2026-11-29: "make the black sun get bigger if it
+ * would go out of frame on the left or right of the box so you can still
+ * sense where it is even if you cant see the whole thing"). Its bearing is
+ * the one placeSun gives it, +Z_cs, but it lies TERRAIN_SUN_AT out along
+ * the axis, past the cube's corners, and is never pulled in toward the
+ * centre: where that puts it off the panel it rests on the edge instead,
+ * TERRAIN_SUN_EDGE of the way out. Off the left or the right it also grows,
+ * by TERRAIN_SUN_GROW for each panel half-width it would have been past the
+ * edge, up to TERRAIN_SUN_MAX; above and below it rests on the edge at its
+ * own size. It is drawn TERRAIN_SUN_SIZE larger than the plain compass's,
+ * to suit the larger cube, and keeps the plain compass's ring round the
+ * centre when it is seen end on.
+ */
+const TERRAIN_SUN_AT = 2.4
+const TERRAIN_SUN_EDGE = 0.84
+const TERRAIN_SUN_GROW = 2.6
+const TERRAIN_SUN_MAX = 2.4
+const TERRAIN_SUN_SIZE = 1.3
+
+/**
+ * Where TERRAIN's sun lands on the panel: x and y from -1 to 1 (the panel's
+ * edges, +y up), its depth from the camera, and how much it grows. A class,
+ * its fields doubles from the start, so writing a new place into one stores
+ * it where it is: an object literal of small integers had its fields boxed,
+ * a heap number for every write on every drawn frame.
+ */
+export class SunFrame { x = NaN; y = NaN; depth = NaN; grow = NaN }
+
+/**
+ * Where TERRAIN's sun lands for a sun seen at `inView` (sunInView) on a panel
+ * `aspect` wide for each unit tall, written to `out`: TERRAIN_SUN_AT out along
+ * the axis, projected; then held on the panel's edge (TERRAIN_SUN_EDGE) where
+ * it would land past it, growing with the distance past the left or right
+ * edge, capped. Continuous: at the edge the held place and the size are the
+ * free ones. No allocation.
+ */
+export function sunFrame(inView: Vector3, aspect: number, out: SunFrame): SunFrame {
+  const depth = CAMERA_DISTANCE - TERRAIN_SUN_AT * inView.z
+  const x = (TERRAIN_SUN_AT * inView.x) / (depth * HALF_FOV_TAN * aspect)
+  const y = (TERRAIN_SUN_AT * inView.y) / (depth * HALF_FOV_TAN)
+  const past = Math.abs(x) - TERRAIN_SUN_EDGE
+  out.x = Math.max(-TERRAIN_SUN_EDGE, Math.min(TERRAIN_SUN_EDGE, x))
+  out.y = Math.max(-TERRAIN_SUN_EDGE, Math.min(TERRAIN_SUN_EDGE, y))
+  out.depth = depth
+  out.grow = past > 0 ? Math.min(TERRAIN_SUN_MAX, 1 + TERRAIN_SUN_GROW * past) : 1
+  return out
+}
+
+/** The layout the tests check TERRAIN's sun against. */
+export const TERRAIN_SUN = { at: TERRAIN_SUN_AT, edge: TERRAIN_SUN_EDGE, grow: TERRAIN_SUN_GROW, max: TERRAIN_SUN_MAX, size: TERRAIN_SUN_SIZE } as const
+
+const FRAME = new SunFrame()
+
+/**
+ * placeSun for TERRAIN: the same bearing, dimming and ring round the centre,
+ * but placed where sunFrame lands it (at its own depth, so the size on screen
+ * holds as it swings) and grown as sunFrame says. Returns the bearing.
+ */
+export function placeTerrainSun(parts: SunParts, sunDir: Vector3, pose: Quaternion, aspect: number): SunBearing {
+  const seen = sunInView(sunDir, pose, SUN_SEEN)
+  // sunNearness, sunEndOn and sunOpacity written out, the same formulas: a helper the optimiser leaves out of line
+  // boxes the fraction it returns, a heap allocation on every drawn frame (seen on a loaded machine).
+  const t = Math.min(1, Math.max(0, (seen.z + 0.25) / 0.5))
+  const near = t * t * (3 - 2 * t)
+  const u = Math.min(1, Math.sqrt(seen.x * seen.x + seen.y * seen.y) / 0.5)
+  const endOn = 1 - u * u * (3 - 2 * u)
+  if (parts.group) {
+    const f = sunFrame(seen, aspect, FRAME)
+    // The point at panel (x, y), `depth` in front of the camera, which sits CAMERA_DISTANCE out along the view.
+    parts.group.position.set(f.x * f.depth * HALF_FOV_TAN * aspect, f.y * f.depth * HALF_FOV_TAN, CAMERA_DISTANCE - f.depth).applyQuaternion(pose)
+    parts.group.quaternion.copy(pose)
+    parts.group.scale.setScalar((f.depth / CAMERA_DISTANCE) * (1 + (SUN_RETICLE - 1) * endOn) * f.grow * TERRAIN_SUN_SIZE)
+  }
+  if (parts.disc) parts.disc.opacity = (SUN_FAR[0] + (SUN_NEAR[0] - SUN_FAR[0]) * near) * (seen.z > 0 ? 1 - endOn : 1)
+  if (parts.ring) { parts.ring.opacity = SUN_FAR[1] + (SUN_NEAR[1] - SUN_FAR[1]) * near; parts.ring.depthTest = seen.z >= 0 }
+  return sunBearing(seen)
+}
+
+/**
  * The corona as one flat ring whose glow fades in and out by vertex alpha
  * (SUN_CORONA): a bright core with a soft spread either side, the look the
  * scene's bloom gives the sun, drawn by one mesh with one opacity to dim.
@@ -320,18 +543,21 @@ export interface Drawn {
   buffer: [number, number]
   /** The labels are to be placed once more, from the camera as last drawn. */
   labelsDue: boolean
+  /** Something else it shows changed (TERRAIN's dot moved a cell): draw once more. */
+  again: boolean
 }
 
 /** Nothing drawn yet: the first frame is always drawn. */
 export function nothingDrawn(): Drawn {
-  return { pose: [NaN, NaN, NaN, NaN], dirs: null, size: [0, 0], buffer: [0, 0], labelsDue: false }
+  return { pose: [NaN, NaN, NaN, NaN], dirs: null, size: [0, 0], buffer: [0, 0], labelsDue: false, again: false }
 }
 
 /**
  * What this pass of the loop does, `drawn` brought up to date: 'draw' a frame
  * and place the labels, when a frame from these inputs would differ from the
  * last one drawn; 'labels' alone, in the pass after a drawn frame; otherwise
- * nothing. The pose is compared exactly, so a frame is skipped only when it
+ * nothing. `again` (the dot moved) draws once, whatever else held still.
+ * The pose is compared exactly, so a frame is skipped only when it
  * would be the same frame. The directions are compared by identity: they are
  * rebuilt whenever the view's axes change, and the workshop's are constant.
  *
@@ -343,6 +569,7 @@ export function nothingDrawn(): Drawn {
 export function compassStep(drawn: Drawn, pose: Quaternion, dirs: Dirs, width: number, height: number, bufferWidth: number, bufferHeight: number): 'draw' | 'labels' | null {
   const p = drawn.pose
   if (
+    !drawn.again &&
     p[0] === pose.x && p[1] === pose.y && p[2] === pose.z && p[3] === pose.w &&
     drawn.dirs === dirs &&
     drawn.size[0] === width && drawn.size[1] === height &&
@@ -353,6 +580,7 @@ export function compassStep(drawn: Drawn, pose: Quaternion, dirs: Dirs, width: n
     return 'labels'
   }
   p[0] = pose.x; p[1] = pose.y; p[2] = pose.z; p[3] = pose.w
+  drawn.again = false
   drawn.dirs = dirs
   drawn.size[0] = width; drawn.size[1] = height
   drawn.buffer[0] = bufferWidth; drawn.buffer[1] = bufferHeight
@@ -360,7 +588,10 @@ export function compassStep(drawn: Drawn, pose: Quaternion, dirs: Dirs, width: n
   return 'draw'
 }
 
-function CompassScene({ onLabelsUpdate, onSun, pose, given, sun }: { onLabelsUpdate: (labels: LabelPosition[]) => void; onSun: (bearing: SunBearing) => void; pose: Quaternion; given?: Dirs; sun: boolean }): JSX.Element {
+/** Where the dot finds you: the walk's gibson while walking, your head otherwise (store/useTerrain.ts headNow, the field's own rule). */
+const headOf = (s: { walking: boolean; cursor: Position; position: Position }): Position => (s.walking ? s.cursor : s.position)
+
+export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = false }: { onLabelsUpdate: (labels: LabelPosition[]) => void; onSun: (bearing: SunBearing) => void; pose: Quaternion; given?: Dirs; sun: boolean; chunk?: boolean }): JSX.Element {
   const view = useCyberspace((s) => s.view)
   const axes = useMemo(() => useCyberspace.getState().axes(), [view])
   const camera = useThree((s) => s.camera)
@@ -378,6 +609,25 @@ function CompassScene({ onLabelsUpdate, onSun, pose, given, sun }: { onLabelsUpd
   const corona = useMemo(() => (sun ? coronaGeometry() : null), [sun])
   useEffect(() => () => corona?.dispose(), [corona])
   const arrowLength = sun ? SUN_ARROW : ARROW_LENGTH
+  const cube = useMemo(() => (chunk ? makeChunkCube() : null), [chunk])
+  useEffect(() => () => cube?.dispose(), [cube])
+  // The labels' places, written over on each drawn frame and handed up: made once.
+  const labels = useRef<LabelPosition[]>(AXES.map((axis) => ({ axis, screen: { x: 0, y: 0 } })))
+  const dot = useRef<Mesh>(null)
+  const here = useRef(nowhere())
+  // Your cell, looked at on each store change and acted on only when it
+  // changes: a new cell asks for one more frame, which places the dot.
+  useEffect(() => {
+    // The cube came or went: one frame more shows it, whatever else held still.
+    drawn.current.again = true
+    if (!chunk) return
+    here.current = nowhere()
+    const look = (s: Parameters<typeof headOf>[0]): void => {
+      if (seeHere(here.current, headOf(s))) drawn.current.again = true
+    }
+    look(useCyberspace.getState())
+    return useCyberspace.subscribe(look)
+  }, [chunk])
   // A restored context starts blank: draw again.
   useEffect(() => {
     const canvas = gl.domElement
@@ -395,34 +645,58 @@ function CompassScene({ onLabelsUpdate, onSun, pose, given, sun }: { onLabelsUpd
     if (!step) return
     if (step === 'draw') {
       camera.quaternion.copy(pose)
-      camera.position.copy(new Vector3(0, 0, CAMERA_DISTANCE).applyQuaternion(pose))
-      if (sun) onSun(placeSun(sunParts.current, dirs.z, pose))
+      camera.position.set(0, 0, CAMERA_DISTANCE).applyQuaternion(pose)
+      if (sun) onSun(chunk ? placeTerrainSun(sunParts.current, dirs.z, pose, (size.width || 1) / (size.height || 1)) : placeSun(sunParts.current, dirs.z, pose))
+      if (cube) sizeOutline(cube.edges.material, size)
+      const d = dot.current
+      if (d) {
+        d.visible = !Number.isNaN(here.current.cell[0])
+        dotAt(here.current.cell, dirs, d.position)
+      }
     }
 
-    const labels: LabelPosition[] = (['x', 'y', 'z'] as const).map((axis) => {
-      const world = dirs[axis].clone().multiplyScalar(arrowLength + LABEL_OFFSET)
-      const projected = world.project(camera)
-      return {
-        axis,
-        screen: {
-          x: (projected.x * 0.5 + 0.5) * size.width,
-          y: (-projected.y * 0.5 + 0.5) * size.height,
-        },
-      }
-    })
-    onLabelsUpdate(labels)
+    for (const l of labels.current) {
+      const projected = labelAt(dirs[l.axis], chunk, arrowLength, LABEL_AT).project(camera)
+      l.screen.x = (projected.x * 0.5 + 0.5) * size.width
+      l.screen.y = (-projected.y * 0.5 + 0.5) * size.height
+    }
+    onLabelsUpdate(labels.current)
     if (step === 'draw') gl.render(scene, camera)
   }, 1)
 
   return (
     <group>
-      <Arrow dir={dirs.x} color="#ff4444" length={arrowLength} />
-      <Arrow dir={dirs.y} color="#44ff44" length={arrowLength} />
-      <Arrow dir={dirs.z} color="#4488ff" length={arrowLength} />
-      <mesh>
-        <sphereGeometry args={[0.12, 16, 16]} />
-        <meshStandardMaterial color="#ffffff" emissive="#ffffff" emissiveIntensity={0.2} />
-      </mesh>
+      {!chunk && (
+        <>
+          <Arrow dir={dirs.x} color={AXIS_COLOR.x} length={arrowLength} />
+          <Arrow dir={dirs.y} color={AXIS_COLOR.y} length={arrowLength} />
+          <Arrow dir={dirs.z} color={AXIS_COLOR.z} length={arrowLength} />
+        </>
+      )}
+      {cube ? (
+        // The chunk: its mint edges alone, no fill, writing depth. The cube
+        // is the same from any quarter turn, so it needs no turning of its
+        // own: the camera's pose turns it. The dot draws after the edges,
+        // depth tested, so it reads as inside: crossed by the edges in front
+        // of it, over the ones behind. Its rim is a larger dark ball seen from
+        // inside (its back faces), round the red.
+        <group name="compass-chunk">
+          <primitive object={cube.edges} />
+          <mesh ref={dot} name="compass-here" renderOrder={5} visible={false}>
+            <sphereGeometry args={[DOT_RADIUS, 16, 12]} />
+            <meshBasicMaterial color={DOT_RED} depthWrite={false} transparent toneMapped={false} />
+            <mesh name="compass-here-rim" renderOrder={4}>
+              <sphereGeometry args={[DOT_RIM, 16, 12]} />
+              <meshBasicMaterial color={DOT_RIM_DARK} side={BackSide} depthWrite={false} transparent opacity={0.85} toneMapped={false} />
+            </mesh>
+          </mesh>
+        </group>
+      ) : (
+        <mesh name="compass-centre">
+          <sphereGeometry args={[0.12, 16, 16]} />
+          <meshStandardMaterial color="#ffffff" emissive="#ffffff" emissiveIntensity={0.2} />
+        </mesh>
+      )}
       {sun && corona && (
         // Placed, turned and dimmed on each drawn frame (placeSun). Unlit and
         // untone-mapped, so the violet is the one authored. Front faces only:
@@ -447,8 +721,10 @@ function CompassScene({ onLabelsUpdate, onSun, pose, given, sun }: { onLabelsUpd
  * takes the compass out of its fixed spot so the corner can hold it. `sun`
  * draws the black sun out past the Z arrow: on by default, which is every mode that
  * shows the cyberspace axes, and off on the bench, where Z is not +Z_cs.
+ * `chunk` puts the chunk you are in at the centre, with your cell as a red
+ * dot in it: TERRAIN only (App.tsx), never the bench.
  */
-export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidden = false, sun = !bench }: { onTap?: () => void; pose?: Quaternion; dirs?: Dirs; bench?: boolean; hidden?: boolean; sun?: boolean } = {}): JSX.Element {
+export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidden = false, sun = !bench, chunk = false }: { onTap?: () => void; pose?: Quaternion; dirs?: Dirs; bench?: boolean; hidden?: boolean; sun?: boolean; chunk?: boolean } = {}): JSX.Element {
   // The labels follow the arrows every frame the camera turns, so they are
   // moved by hand rather than through state: as state, every frame of an
   // orbit re-rendered this component and, through its Canvas, the whole
@@ -470,6 +746,8 @@ export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidde
     sunSaid.current = bearing
     setSunWord(bearing)
   }, [])
+  // TERRAIN's chunk compass: never on the bench, which is a shard's own frame and has no chunk.
+  const terrain = chunk && !bench
   const viewLabel = sun && sunWord ? `View controls. ${SUN_WORDS[sunWord]}.` : 'View controls'
 
   /** Puts one label where the arrows last were, if its span is there. */
@@ -490,28 +768,27 @@ export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidde
     return { x: one('x'), y: one('y'), z: one('z') }
   }, [place])
 
+  // The scene hands the same three places over on each drawn frame, written
+  // over in place; they are copied here, in place too, so a turn allocates
+  // nothing, and a span moves only when its label moved half a pixel or more.
   const handleLabelsUpdate = useCallback((newLabels: LabelPosition[]) => {
     const prev = placed.current
-    if (
-      prev.length === newLabels.length &&
-      prev.every((p, i) =>
-        Math.abs(p.screen.x - newLabels[i].screen.x) < 0.5 &&
-        Math.abs(p.screen.y - newLabels[i].screen.y) < 0.5
-      )
-    ) {
-      return
-    }
-    placed.current = newLabels
     if (prev.length === 0) {
+      placed.current = newLabels.map((l) => ({ axis: l.axis, screen: { x: l.screen.x, y: l.screen.y } }))
       setShown(true)
       return
     }
-    for (const { axis } of newLabels) place(axis)
+    for (let i = 0; i < newLabels.length; i++) {
+      const p = prev[i], n = newLabels[i]
+      if (Math.abs(p.screen.x - n.screen.x) < 0.5 && Math.abs(p.screen.y - n.screen.y) < 0.5) continue
+      p.screen.x = n.screen.x; p.screen.y = n.screen.y
+      place(p.axis)
+    }
   }, [place])
 
   return (
     <div
-      className={`compass-3d${onTap ? ' compass-3d--tappable' : ''}${bench ? ' compass-3d--bench' : ''}${hidden ? ' compass-3d--hidden' : ''}`}
+      className={`compass-3d${onTap ? ' compass-3d--tappable' : ''}${bench ? ' compass-3d--bench' : ''}${terrain ? ' compass-3d--terrain' : ''}${hidden ? ' compass-3d--hidden' : ''}`}
       onPointerDown={onTap && !hidden ? (e) => { e.preventDefault(); e.stopPropagation(); onTap() } : undefined}
       role={onTap && !hidden ? 'button' : undefined}
       aria-label={onTap && !hidden ? viewLabel : undefined}
@@ -525,7 +802,7 @@ export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidde
       >
         <ambientLight intensity={0.6} />
         <pointLight position={[5, 5, 5]} intensity={0.8} />
-        <CompassScene onLabelsUpdate={handleLabelsUpdate} onSun={handleSun} pose={pose} given={dirs} sun={sun} />
+        <CompassScene onLabelsUpdate={handleLabelsUpdate} onSun={handleSun} pose={pose} given={dirs} sun={sun} chunk={terrain} />
       </Canvas>
       {shown && AXES.map((axis) => (
         <span key={axis} ref={attach[axis]} className={`compass-label compass-label--${axis}`}>

@@ -3,7 +3,7 @@
  * (arkinox, 2026-11-01). The radius is the one the ears use (fadeRadius), in
  * scene units at the zoom on screen, about where the note is drawn; only
  * sounds, only on the plane in view, only at the zooms the notes are drawn
- * at, and none with no room for a sphere.
+ * at; one with no room for FADE START still shows its FADE END.
  */
 import { describe, expect, it, vi } from 'vitest'
 
@@ -40,19 +40,27 @@ describe('the sound spheres', () => {
     expect(auto).toBeGreaterThan(0)
     const [a, b] = audioSpheres([sound('auto', undefined), sound('two', 2)], 0, ORIGIN, 0, FRONT)
     // Centred where the note is drawn (itemCentre, as WorldMessages places it).
-    expect(a).toEqual({ key: 'auto', centre: itemCentre(AT, ORIGIN, 0, FRONT), radius: auto })
+    // AT is the centre of a 2-gibson cell, so one step is 2 gibsons: the outer, silent sphere is 2 past the inner one.
+    expect(a).toEqual({ key: 'auto', centre: itemCentre(AT, ORIGIN, 0, FRONT), radius: auto, outer: auto + 2 })
     expect(b.radius).toBe(2)
-    // At 2^1 a scene unit is two gibsons: the same sphere is half as many units.
+    expect(b.outer).toBe(4)
+    // At 2^1 a scene unit is two gibsons: the same spheres are half as many units.
     const [c] = audioSpheres([sound('two', 2)], 0, ORIGIN, 1, FRONT)
     expect(c.radius).toBe(1)
+    expect(c.outer).toBe(2)
+    // A chosen fade-end, past the region's walls (16 gibsons a side), is drawn as chosen.
+    const [d] = audioSpheres([{ ...sound('wide', 2), audio: { title: 'wide', fade: 2, fadeEnd: 40 } } as unknown as WorldItem], 0, ORIGIN, 0, FRONT)
+    expect(d.outer).toBe(40)
   })
 
-  it('leave out what is not a sound, a sound on the other plane, and one with no room', async () => {
+  it('leave out what is not a sound and a sound on the other plane; one with no room for FADE START still rings its FADE END', async () => {
     const { audioSpheres } = await import('../AudioSpheres')
     const note = { ...sound('note', 2), type: 'message', audio: undefined } as unknown as WorldItem
     const other = sound('ideaspace', 2, { plane: 1 } as Partial<WorldItem>)
-    const none = sound('zero', 0)
-    expect(audioSpheres([note, other, none], 0, ORIGIN, 0, FRONT)).toEqual([])
+    expect(audioSpheres([note, other], 0, ORIGIN, 0, FRONT)).toEqual([])
+    const [zero] = audioSpheres([sound('zero', 0)], 0, ORIGIN, 0, FRONT)
+    expect(zero.radius).toBe(0)
+    expect(zero.outer).toBe(2)
   })
 
   it('stand down past the zoom where the notes stop being drawn', async () => {

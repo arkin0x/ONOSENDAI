@@ -64,7 +64,7 @@ function field(): TerrainSession {
   // A field by hand that never reads anything (its `ready` never settles, so following you stops there).
   return {
     owner: ownerNow(), plane: 0, world, pending: new Map(), layers: new Map(), surveyedKeys: new Set([a.key, c.key]), revisions: new Map([[a.key, { revision: 2, surveyed: 1 }], [c.key, { revision: 2, surveyed: 1 }]]),
-    unreadable: new Set(), building: new Set(), nextSeq: 0, db: null, version: 0, ready: new Promise<void>(() => {}),
+    unreadable: new Set(), unknown: new Set(), building: new Set(), nextSeq: 0, db: null, version: 0, ready: new Promise<void>(() => {}),
   } as unknown as TerrainSession
 }
 

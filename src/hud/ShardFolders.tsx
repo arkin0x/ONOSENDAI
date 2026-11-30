@@ -28,7 +28,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, ChevronRight, Folder as FolderIcon, FolderInput, FolderPlus, Pencil, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Folder as FolderIcon, FolderInput, FolderPlus, Pencil, X } from 'lucide-react'
 import { buildTree, canonical, contentsOf, flatFolders, newestFirst, parentOf, folderOf, isWithin, pathOf, type FolderNode, type FolderTree } from '../lib/shardFolders'
 import { useShardFolders } from '../store/useShardFolders'
 import { useEscape } from '../hooks/useEscape'
@@ -219,6 +219,19 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
     if (filtered) setSearchFolds({ key, open: { ...folds, [id]: open } })
     else f().setCollapsed(id, !open)
   }
+  // COLLAPSE ALL / EXPAND ALL: one button over the folders shown (the search's matches while
+  // it is on). Any folder drawn open makes it fold them all; otherwise it opens them all.
+  // The fold goes where each tap on a folder's head goes (stored, or the search's own).
+  const shown = (filtered ?? built).folders
+  const everyShown = (nodes: FolderNode<T>[]): string[] => nodes.flatMap((n) => [n.folder.id, ...everyShown(n.folders)])
+  // A nested folder is drawn only inside an open one, so the top ones decide.
+  const anyOpen = shown.some((n) => isOpen(n.folder.id))
+  const foldAll = (): void => {
+    const ids = everyShown(shown)
+    const open = !anyOpen
+    if (filtered) setSearchFolds({ key, open: Object.fromEntries(ids.map((id) => [id, open])) })
+    else for (const id of ids) if (!tree.collapsed[id] !== open) f().setCollapsed(id, !open)
+  }
   const mark = useMemo(() => (searching ? highlighter(key) : (text: string): ReactNode => text), [searching, key])
 
   // A picked shard that left the list is no longer picked.
@@ -349,6 +362,11 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
     <>
       <li className={`sfold__bar ${over === '' ? 'is-over' : ''}`} {...dropOn(null)} title={drag ? 'Drop here to take it out of its folder' : undefined}>
         <button className="sfold__btn" onClick={() => newFolder(null)}><FolderPlus size={12} strokeWidth={2.25} aria-hidden /> FOLDER</button>
+        {shown.length > 0 && (
+          <button className="sfold__btn sfold__foldall" onClick={foldAll} title={anyOpen ? 'Collapse all folders' : 'Expand all folders'} aria-label={anyOpen ? 'Collapse all folders' : 'Expand all folders'}>
+            {anyOpen ? <ChevronsDownUp size={13} strokeWidth={2.25} aria-hidden /> : <ChevronsUpDown size={13} strokeWidth={2.25} aria-hidden />}
+          </button>
+        )}
         {selecting ? (
           <>
             <button className="sfold__btn" disabled={pickedNow.length === 0} onClick={() => setMoving({ kind: 'shards', refs: pickedNow, label: `${pickedNow.length} shard${pickedNow.length === 1 ? '' : 's'}` })}>MOVE ({pickedNow.length})</button>

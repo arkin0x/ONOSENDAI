@@ -48,6 +48,27 @@ export function perPixelAt1(fovDeg: number, heightPx: number): number {
 const SEGMENTS = 12
 
 /**
+ * A dot's share of one division cell on screen, and the fewest pixels of
+ * radius it keeps (arkinox, 2026-11-29: "look at the ridiculously large vertex
+ * dot when I try to add a point on the 120 division grid ... it should scale
+ * appropriately to the division and zoom"). A dot a quarter of a cell round
+ * sits inside its cell with room on every side, so the snap points beside it
+ * stay apart on screen; three pixels is the least that still reads as a dot.
+ */
+export const DOT_CELL_SHARE = 0.25
+export const DOT_MIN_PX = 3
+
+/**
+ * A dot's radius in CSS pixels where one division cell spans `cellPx` on
+ * screen: a quarter of the cell, never more than `maxPx` (its full size) and
+ * never under DOT_MIN_PX. With no division to fit (an infinite cell), its full
+ * size. Pure.
+ */
+export function dotRadiusPx(cellPx: number, maxPx: number): number {
+  return Math.min(maxPx, Math.max(DOT_MIN_PX, DOT_CELL_SHARE * cellPx))
+}
+
+/**
  * A CSS colour, parsed once. The dots are rewritten on every change of the
  * selection, every point of them, and a box dragged over a shard changes it on
  * every move: 1,731 trips through three's colour parser each time, for the
@@ -76,6 +97,8 @@ export class HandleDots {
   private readonly lastEye = new Vector3(Number.NaN, 0, 0)
   private lastFov = Number.NaN
   private lastHeight = Number.NaN
+  /** One division cell in world units: a dot shrinks to fit it on screen (dotRadiusPx). Infinite: every dot at its full size. */
+  private cell = Number.POSITIVE_INFINITY
   private readonly geometry: SphereGeometry
   private readonly material: MeshBasicMaterial
 
@@ -113,6 +136,14 @@ export class HandleDots {
     this.dirty = true
   }
 
+  /** One division cell, in world units, that the dots fit inside on screen. Writes again only when it changes. */
+  setCell(world: number): void {
+    const cell = world > 0 ? world : Number.POSITIVE_INFINITY
+    if (cell === this.cell) return
+    this.cell = cell
+    this.dirty = true
+  }
+
   /**
    * Places and scales every dot for this camera and canvas height, if the
    * dots, where the camera stands, its field of view or the height changed
@@ -135,12 +166,14 @@ export class HandleDots {
     const out = this.mesh.instanceMatrix.array as Float32Array
     const spots = this.spots
     const ex = eye.x, ey = eye.y, ez = eye.z
+    const cell = this.cell
     for (let i = 0; i < n; i++) {
       const s4 = i * 4, m = i * 16
       const x = spots[s4], y = spots[s4 + 1], z = spots[s4 + 2]
       const dx = x - ex, dy = y - ey, dz = z - ez
-      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) * k
-      const r = (dist > 1e-5 ? dist : 1e-5) * spots[s4 + 3]
+      // World units per pixel at this dot, then its radius: its full pixels, or less where a division cell is small on screen.
+      const dist = Math.max(1e-5, Math.sqrt(dx * dx + dy * dy + dz * dz) * k)
+      const r = dist * dotRadiusPx(cell / dist, spots[s4 + 3])
       out[m] = r; out[m + 1] = 0; out[m + 2] = 0; out[m + 3] = 0
       out[m + 4] = 0; out[m + 5] = r; out[m + 6] = 0; out[m + 7] = 0
       out[m + 8] = 0; out[m + 9] = 0; out[m + 10] = r; out[m + 11] = 0

@@ -95,6 +95,7 @@ export function AudioUpload({ idPrefix, initial, submitLabel, onReady, onCancel 
     retrigger: everyEntry ? 'auto' : 'once',
     walkOnly,
     ...(initial?.fade !== undefined ? { fade: initial.fade } : {}),
+    ...(initial?.fadeEnd !== undefined ? { fadeEnd: initial.fadeEnd } : {}),
   })
 
   const submit = async (): Promise<void> => {

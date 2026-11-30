@@ -3,8 +3,9 @@
  * "survey button is overlapped with the chat panel").
  *
  * Opens TERRAIN in a browser at each size (930x900 is a tablet, or a phone
- * on its side, where CHAT drops its word to the bubble beside the hotbar), with the menu closed and (on a
- * wide screen, where the scene stays beside it) open, and checks that the
+ * on its side, where CHAT drops its word to the bubble beside the hotbar; 1000x832 to 1366x1024 and 820x1180 are tablets,
+ * 1211x973 the owner's), with the menu closed and open (from 1101px wide the scene stays beside it, and CHAT and the
+ * hotbar share the scene's width: owner, 2026-11-29, "chat button on top of inventory 1"), and checks that the
  * boxes of the hotbar, SURVEY (with its hold bar), PLACE, CHAT, the walk
  * pad, the menu button, JUMP and DOWN, the LOOK ball, the commit block, the
  * carried block, the first-visit hint, STAY IN THIS CHUNK's lock by CARD (switched on for the run; it stands in SURVEY's
@@ -20,6 +21,13 @@
  * hint among them), and the preview line in the same place with and without a hold. Nothing reaches a relay: every
  * socket is answered here. With SHOTS=<dir>, a screenshot of each phone with the bag open is saved there.
  *
+ * The stick (owner, 2026-11-28; hud/WalkStick.tsx): the walk pad's box (`pad`) is the stick's resting place, GRAVITY
+ * stands in the right cluster (`jump`, .walkside) under JUMP and DOWN, directly over the commit block (over the hotbar
+ * on a phone held upright, `gravity`), 24px or more under them (`order`), and on a touch screen the stick's zone
+ * (.walkstick, under every button by design) must reach none of TERRAIN's tools, the hotbar, the right cluster, the
+ * LOOK ball or the commit block, and its top edge must lie a quarter of the screen over its bottom (150px to 220px;
+ * owner, 2026-11-29: "the area that captures touch for the move joystick is too tall"). scripts/walk-layout.mjs checks the cluster's arc and its gap over the commit block.
+ *
  * Usage: start the dev server (npm run dev -- --port 5197), then
  *   node scripts/terrain-layout.mjs [http://localhost:5197/]
  * Exit 1 on any overlap.
@@ -28,6 +36,7 @@ import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 
 const URL = process.argv[2] ?? 'http://localhost:5197/'
+const ONLY = process.env.ONLY
 const SIZES = [
   { name: '375x667', w: 375, h: 667, touch: true },
   { name: '375 portrait', w: 375, h: 812, touch: true },
@@ -38,9 +47,18 @@ const SIZES = [
   { name: '700x500 mouse', w: 700, h: 500, touch: false },
   { name: '700x900', w: 700, h: 900, touch: true },
   { name: '930x900', w: 930, h: 900, touch: true },
+  // Tablets (owner, 2026-11-29: "chat button on top of inventory 1 at this media query"): from 1101px wide the menu's
+  // panels sit beside the scene and the bottom row is the scene's width; narrower, the menu covers the scene.
+  // 1211x973 is the owner's tablet.
+  { name: '1000x832', w: 1000, h: 832, touch: true },
+  { name: '1024x768', w: 1024, h: 768, touch: true },
+  { name: '1180x820', w: 1180, h: 820, touch: true },
+  { name: '1211x973', w: 1211, h: 973, touch: true },
+  { name: '1366x1024', w: 1366, h: 1024, touch: true },
+  { name: '820x1180', w: 820, h: 1180, touch: true },
   { name: '1366x662', w: 1366, h: 662, touch: false },
   { name: '1440x900', w: 1440, h: 900, touch: false },
-]
+].filter((z) => !ONLY || ONLY.split(',').includes(z.name))
 const BOXES = {
   hotbar: '.terrain-hotbar',
   survey: '.terrain-tools__slot--survey',
@@ -133,6 +151,12 @@ async function crossStack(page, label) {
 }
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+/**
+ * The LOOK ball is off on a new device since #1001 (store/useLayers.ts walkLookSphereStored): every run here but the
+ * last stores the layers an existing player has, the ball on, so the ball is measured with the rest. The last run is a
+ * new device (no layers stored) and checks the ball is absent.
+ */
+const LOOK_ON = true
 let bad = 0
 for (const size of SIZES) {
   for (const menu of [false, true]) {
@@ -141,7 +165,7 @@ for (const size of SIZES) {
     await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
     const page = await ctx.newPage()
     const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
-    await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+    await page.addInitScript(([pk, ns, look]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })); if (look) localStorage.setItem('onosendai:layers', JSON.stringify({ walkLookSphere: true })) } catch {} }, [pk, ns, LOOK_ON])
     await page.goto(URL)
     await page.waitForTimeout(9000)
     await page.keyboard.press('Escape')
@@ -154,7 +178,15 @@ for (const size of SIZES) {
     // The ghost block's distance stepper, shown in its kept slot (it shows while the ghost block is out: terrain/AirStepper.tsx).
     await page.addStyleTag({ content: '.terrainview:not(.is-covered):not(.is-folded):not(.is-bag) .terrain-tools__slot--air.is-off { visibility: visible !important; }' })
     await page.waitForTimeout(500)
-    if (menu) { await page.evaluate(() => document.querySelector('.hamburger-menu')?.click()); await page.waitForTimeout(1500) }
+    if (menu) {
+      await page.evaluate(() => document.querySelector('.hamburger-menu')?.click())
+      await page.waitForTimeout(1500)
+      // Beside the scene, the HUD's slide inboard over before anything is measured (a loaded machine is slow to mount the panels).
+      if (size.w >= 1101) {
+        await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--hud-cover-l') !== '', null, { timeout: 30000 }).catch(() => {})
+        await page.waitForTimeout(800)
+      }
+    }
     const box = (boxes) => Object.fromEntries(Object.entries(boxes).map(([k, sel]) => {
       const e = document.querySelector(sel)
       if (!e || getComputedStyle(e).visibility === 'hidden') return [k, null]
@@ -173,6 +205,44 @@ for (const size of SIZES) {
       else console.log(`${label0}: nothing of TERRAIN's over the menu`)
     }
     const label = `${size.name}${menu ? ', menu open' : ''}`
+    // CHAT and the hotbar never on each other, the menu open or not.
+    if (rects.chat && rects.hotbar && rects.chat.l < rects.hotbar.r && rects.hotbar.l < rects.chat.r && rects.chat.t < rects.hotbar.b && rects.hotbar.t < rects.chat.b) { bad++; console.log(`${label}: CHAT on the hotbar`) }
+    // The stick's zone (touch screens only): under the walk pad's box by design, clear of everything else it could take
+    // a touch from. With the menu open beside the scene (from 1101px wide) it works too, inside the scene between the
+    // panels (owner, 2026-11-29: "the move joystick doesnt work with the menu open"); narrower, the menu covers it.
+    if (size.touch && (!menu || size.w >= 1101)) {
+      const zone = await page.evaluate(`(${box.toString()})(${JSON.stringify({ zone: '.walkstick' })})`)
+      if (!zone.zone) { bad++; console.log(`${label}: no stick zone`) }
+      else {
+        const z = zone.zone
+        const under = ['hotbar', 'survey', 'place', 'smash', 'jump', 'look', 'commit', 'air', 'chat', 'menu'].filter((k) => rects[k] && z.l < rects[k].r && rects[k].l < z.r && z.t < rects[k].b && rects[k].t < z.b)
+        const cols = menu ? await page.evaluate(() => ['left', 'right'].map((side) => { const r = document.querySelector(`.hud__col--${side}`)?.getBoundingClientRect(); return r && r.width > 0 ? { l: r.left, r: r.right } : null })) : [null, null]
+        const outside = (cols[0] && z.l < cols[0].r + 8 - 0.5) || (cols[1] && z.r > cols[1].l)
+        // Its top edge (owner, 2026-11-29: "too tall"): a quarter of the screen over its bottom, 150px to 220px.
+        const tall = Math.min(220, Math.max(150, size.h * 0.26))
+        const top = Math.abs(z.b - z.t - tall) <= 1.5 && Math.abs(z.t - (z.b - tall)) <= 1.5
+        if (under.length) { bad++; console.log(`${label}: the stick zone reaches ${under.join(', ')}`) }
+        else if (outside) { bad++; console.log(`${label}: the stick zone ${Math.round(z.l)}-${Math.round(z.r)} not inside the scene ${Math.round(cols[0]?.r ?? 0)}-${Math.round(cols[1]?.l ?? size.w)}`) }
+        else if (!top) { bad++; console.log(`${label}: the stick zone ${(z.b - z.t).toFixed(1)}px tall with its top at ${z.t.toFixed(1)}px, not ${tall.toFixed(1)}px tall`) }
+        else console.log(`${label}: the stick zone clear, ${tall.toFixed(0)}px tall, its top at ${z.t.toFixed(0)}px${menu ? ` (inside the scene, ${Math.round(z.l)}-${Math.round(z.r)})` : ''}`)
+      }
+    } else if (size.touch && menu) {
+      const zone = await page.evaluate(() => !!document.querySelector('.walkstick'))
+      if (zone) { bad++; console.log(`${label}: a stick zone under the menu that covers the scene`) }
+    }
+    // The right column's order (owner, 2026-11-28: "The gravity button should go directly above the mode buttons and
+    // then have a gap between it and the jump and down buttons"): GRAVITY directly over whatever is under it, the arc 24px or more over GRAVITY.
+    if (!menu || size.w >= 1101) {
+      const o = await page.evaluate(`(${box.toString()})(${JSON.stringify({ g: '.walkside .touchpad__key--gravity', j: '.walkside .touchpad__key--jump', d: '.walkside .touchpad__key--down' })})`)
+      if (o.g && o.j && o.d && rects.commit) {
+        const hb = rects.hotbar
+        const under = hb && hb.t < rects.commit.t && hb.l < o.g.r && o.g.l < hb.r ? hb : rects.commit
+        const sit = under.t - o.g.b
+        const gap = o.g.t - Math.max(o.j.b, o.d.b)
+        if (sit < 2 || sit > 8 || gap < 24) { bad++; console.log(`${label}: ORDER GRAVITY ${sit.toFixed(1)}px over the ${under === hb ? 'hotbar' : 'commit block'}, JUMP and DOWN ${gap.toFixed(1)}px over GRAVITY`) }
+        else console.log(`${label}: order clear (GRAVITY ${sit.toFixed(0)}px over the ${under === hb ? 'hotbar' : 'commit block'}, the arc ${gap.toFixed(0)}px over it)`)
+      } else { bad++; console.log(`${label}: order not measured (no GRAVITY, JUMP or DOWN)`) }
+    }
     const missing = (menu && size.w < 1101 ? ['menu'] : ['hotbar', 'place', 'pad', 'menu', 'air', 'stay']).filter((k) => !rects[k])
     if (missing.length) { bad++; console.log(`${label}: missing ${missing.join(', ')}`) }
     const keys = Object.keys(rects).filter((k) => rects[k])
@@ -206,7 +276,7 @@ for (const size of SIZES.filter((z) => z.w <= 430 && z.h > z.w)) {
   await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
   const page = await ctx.newPage()
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
-  await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+  await page.addInitScript(([pk, ns, look]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })); if (look) localStorage.setItem('onosendai:layers', JSON.stringify({ walkLookSphere: true })) } catch {} }, [pk, ns, LOOK_ON])
   await page.goto(URL)
   await page.waitForTimeout(9000)
   await page.keyboard.press('Escape')
@@ -243,5 +313,31 @@ for (const size of SIZES.filter((z) => z.w <= 430 && z.h > z.w)) {
   if (gone.length) { bad++; console.log(`${size.name}: not back when the bag closed: ${gone.join(', ')}`) }
   await ctx.close()
 }
+// A new device (no layers stored): TERRAIN shows no LOOK ball; on a touch screen the stick's zone is still there.
+for (const size of SIZES.filter((z) => ['390x844', '844x390', '1440x900'].includes(z.name))) {
+  const ctx = await browser.newContext(size.touch ? { viewport: { width: size.w, height: size.h }, isMobile: true, hasTouch: true } : { viewport: { width: size.w, height: size.h } })
+  await ctx.route((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)/.test(u.toString()), (r) => r.abort())
+  await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
+  const page = await ctx.newPage()
+  const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
+  await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+  await page.goto(URL)
+  await page.waitForTimeout(9000)
+  await page.keyboard.press('Escape')
+  await page.evaluate(async () => { const pm = await import('/src/store/padMode.ts'); pm.enterTerrainMode() })
+  await page.waitForTimeout(3500)
+  const label = `${size.name}, a new device (LOOK ball off)`
+  const seen = await page.evaluate(() => ({
+    look: [...document.querySelectorAll('.orbsquare')].some((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && getComputedStyle(e).visibility !== 'hidden' }),
+    zone: !!document.querySelector('.walkstick'),
+    hotbar: !!document.querySelector('.terrain-hotbar'),
+  }))
+  if (!seen.hotbar) { bad++; console.log(`${label}: TERRAIN did not open`) }
+  else if (seen.look) { bad++; console.log(`${label}: a LOOK ball is showing`) }
+  else if (size.touch && !seen.zone) { bad++; console.log(`${label}: no stick zone`) }
+  else console.log(`${label}: no LOOK ball${size.touch ? ', the stick zone there' : ''}`)
+  await ctx.close()
+}
 await browser.close()
+console.log(bad ? `${bad} failure(s)` : 'all clear')
 process.exit(bad ? 1 : 0)

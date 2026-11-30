@@ -315,7 +315,13 @@ export interface WallPlacement {
  * with it by WALK (store/walkWalls.ts).
  */
 export interface WallMover {
-  /** Where it is in the shard's tree of parts: the index of each part on the way down, the shard's own first ("3", or "3.0" for the first part of its fourth). */
+  /**
+   * Where it is in the shard's tree of parts, and what it is: the index of
+   * each part on the way down, the shard's own first ("3", or "3.0" for the
+   * first part of its fourth), then the object it places ("@" and its
+   * reference). An edit that moves the parts about names it again only if
+   * the same object is still in that place.
+   */
   key: string
   /** The part's own model: what it is called, and what it looks like. */
   model: ShardModel
@@ -323,6 +329,8 @@ export interface WallMover {
   motion: WallMotion
   /** The placements of the mesh that move with it, by index: its own and those of the still objects it places. */
   placements: number[]
+  /** The moving part that places it (an index into `movers`, always an earlier one), or -1 for none. */
+  parent: number
 }
 
 /**
@@ -417,7 +425,7 @@ export function wallMesh(shard: ShardModel, placed: readonly Placed[], pose?: Po
         const motions = opts?.moving ? walkMotionOf(m) : null
         if (!motions) continue
         moves = movers.length
-        movers.push({ key: [...path, n].join('.'), model: m, motion: { motions, unit: shard.unit, pose: null, frame: Float64Array.from(f), ...(mover >= 0 ? { outer: movers[mover].motion } : {}) }, placements: [] })
+        movers.push({ key: `${[...path, n].join('.')}@${p.ref[1]}`, model: m, motion: { motions, unit: shard.unit, pose: null, frame: Float64Array.from(f), ...(mover >= 0 ? { outer: movers[mover].motion } : {}) }, placements: [], parent: mover })
       }
       if (blocks(m)) {
         const walls = wallsOf(m)

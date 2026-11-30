@@ -137,6 +137,19 @@ function addOffset(m: WallMotion, t: number, out: [number, number, number]): voi
   } else { out[0] += vx; out[1] += vy; out[2] += vz }
 }
 
+/**
+ * `m`'s own offset at `t` alone, without the moving objects that carry it
+ * (`outer`), in cyberspace gibsons, into `out` (by default the shared array).
+ * WALK rounds each level of a nest by itself and adds them (store/walkWalls.ts
+ * Mover), so a part and the part that carries it are always the same whole
+ * gibsons apart as they are at rest. Zero under reduced motion.
+ */
+export function ownOffset(m: WallMotion, t: number, reduced: boolean = reducedMotionNow(), out: [number, number, number] = offsetOut): [number, number, number] {
+  out[0] = 0; out[1] = 0; out[2] = 0
+  if (!reduced) addOffset(m, t, out)
+  return out
+}
+
 /** motionOffset in whole gibsons: the nearest gibson on each axis (the walls' shift). */
 export function motionShift(m: WallMotion, t: number, reduced?: boolean): Position {
   const o = motionOffset(m, t, reduced)

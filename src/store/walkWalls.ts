@@ -64,7 +64,7 @@ import { WALK_CUT_MARGIN, regionBox, type Box } from '../lib/clip'
 import { placedPose } from '../lib/pose'
 import type { AxisDirection, AxisName, Position, ViewAxes } from '../lib/space'
 import { WORLD_DOWN, upOf } from '../lib/walkDown'
-import { motionShift, shiftHolds, walkMotionOf, wallClock, type WallMotion } from '../lib/walkMotion'
+import { motionShift, ownOffset, shiftHolds, walkMotionOf, wallClock, type WallMotion } from '../lib/walkMotion'
 import { SKIP_MOVERS, SKIP_NONE, constrainOf, enclosed, firstHit, segmentHit, triangleClosest, triangleDistance, triangleNormal, trianglesNear, wallMesh, type WallMesh, type WallMover } from '../lib/walkConstrain'
 import type { Bounce } from '../lib/walkBounce'
 import { useShards, type WorldItem } from './useShards'
@@ -194,8 +194,18 @@ interface Mover {
   item: WallItem
   /** Its walls' part of the mesh. */
   m: WallMover
-  /** Where its walls are now, whole gibsons from rest. */
+  /**
+   * Where its walls are now, whole gibsons from rest in the world: what it is
+   * carried by (the shard's own shift, or the moving part that places it),
+   * plus its own motion rounded by itself (`own`), so it is always the same
+   * whole gibsons from what carries it as it is at rest. What a ride on it
+   * follows.
+   */
   shift: Position
+  /** Its own motion now, rounded to whole gibsons by itself (lib/walkMotion.ts ownOffset). */
+  own: [number, number, number]
+  /** The shift of what carries it that `shift` was worked from: a new one (a new object) when that moved. */
+  base: Position
   /** Each of its placements at rest: the translation of its frame, then its bounds (nine numbers each), in the shard's render frame, model units. */
   rest: Float64Array
   /** Where its walls are now, the bounds of its placements (render frame, model units): movingNear reads them. */
@@ -247,16 +257,19 @@ function moversOf(w: WallItem, mesh: WallMesh): Mover[] {
       rest.set([p.f[12], p.f[13], p.f[14], ...p.min, ...p.max], q * 9)
     })
     const item: WallItem = { key: `${w.key}#${m.key}`, at: w.at, height: w.height, plane: w.plane, author: w.author, mine: w.mine, shard: m.model, host: w.key }
-    return { item, m, shift: NO_SHIFT, rest, min: [0, 0, 0], max: [0, 0, 0] }
+    return { item, m, shift: NO_SHIFT, own: [NaN, NaN, NaN], base: NO_SHIFT, rest, min: [0, 0, 0], max: [0, 0, 0] }
   })
 }
 
-/** `v`'s walls moved to `shift` from rest: its placements' frames and bounds written in place, and its own bounds (Mover `min`, `max`). */
-function moveMover(e: Entry, v: Mover, shift: Position): void {
-  v.shift = shift
-  // Render Z is cyberspace -Z.
+/**
+ * `v`'s walls written where its `shift` puts them: its placements' frames
+ * and bounds in place, from the shard's origin (which its own shift has
+ * already moved: Entry `place`), and its own bounds (Mover `min`, `max`).
+ */
+function moveMover(e: Entry, v: Mover): void {
+  // From the shard's origin, which carries the shard's own shift. Render Z is cyberspace -Z.
   const g = 2 ** e.shard.unit
-  const dx = Number(shift.x) / g, dy = Number(shift.y) / g, dz = -Number(shift.z) / g
+  const dx = Number(v.shift.x - e.shift.x) / g, dy = Number(v.shift.y - e.shift.y) / g, dz = -Number(v.shift.z - e.shift.z) / g
   const ps = e.mesh.placements, idx = v.m.placements, r = v.rest
   v.min[0] = v.min[1] = v.min[2] = Infinity
   v.max[0] = v.max[1] = v.max[2] = -Infinity
@@ -284,16 +297,25 @@ function fitMovers(e: Entry): void {
 }
 
 /**
- * Every moving part of `e` moved to where it is drawn at `t` (setWallTime).
- * True when any of them moved a gibson; asked without making anything
- * otherwise, as a moving shard's shift is.
+ * Every moving part of `e` moved to where it is drawn at `t` (setWallTime),
+ * after the shard's own shift (shiftTo): each one's shift is what carries it
+ * plus its own motion, rounded by itself, carried parts after the parts that
+ * carry them (walkConstrain lists a part's carrier first). True when any of
+ * them moved a gibson; asked without making anything otherwise, as a moving
+ * shard's shift is.
  */
 function moveMovers(e: Entry, t: number, reduced?: boolean): boolean {
   let moved = false
   for (let n = 0; n < e.movers.length; n++) {
     const v = e.movers[n]
-    if (v.m.placements.length === 0 || shiftHolds(v.m.motion, t, v.shift, reduced)) continue
-    moveMover(e, v, motionShift(v.m.motion, t, reduced))
+    const base = v.m.parent >= 0 ? e.movers[v.m.parent].shift : e.shift
+    const o = ownOffset(v.m.motion, t, reduced)
+    const x = Math.round(o[0]), y = Math.round(o[1]), z = Math.round(o[2])
+    if (base === v.base && x === v.own[0] && y === v.own[1] && z === v.own[2]) continue
+    v.base = base
+    v.own[0] = x; v.own[1] = y; v.own[2] = z
+    v.shift = { x: base.x + BigInt(x), y: base.y + BigInt(y), z: base.z + BigInt(z) }
+    moveMover(e, v)
     moved = true
   }
   if (moved) fitMovers(e)
@@ -313,11 +335,13 @@ export function setWallTime(t: number, reduced?: boolean): boolean {
   for (const e of moving) {
     if (entries.get(e.item.key) !== e && restEntries.get(e.item.key)?.e !== e) { moving.delete(e); continue }
     // Asked without making anything: only a platform that moved a gibson allocates.
-    let moved = moveMovers(e, t, reduced)
+    // The shard first: its moving parts are carried by it.
+    let moved = false
     if (e.motion && !shiftHolds(e.motion, t, e.shift, reduced)) {
       shiftTo(e, motionShift(e.motion, t, reduced))
       moved = true
     }
+    if (moveMovers(e, t, reduced)) moved = true
     if (!moved) continue
     e.gen = ++motionGen
     changed = true
@@ -691,9 +715,10 @@ function build(w: WallItem, placed: readonly Placed[], starved = false, first = 
   const motion: WallMotion | null = motions ? { motions, unit: w.shard.unit, pose: w.shard.up && w.plane === 0 ? pose : null } : null
   const e: Entry = { item: w, starved, first, walk: walkNo, shard: w.shard, missingAt, where: whereOf(w), mesh, clip, reach: reachOf(mesh, w.shard.unit), motion, shift: NO_SHIFT, place: { at: w.at, clip }, gen: 0, movers: moversOf(w, mesh) }
   if (motion) shiftTo(e, motionShift(motion, wallClock.t))
-  // Its moving parts where they are drawn now: every one placed once, so its bounds are set.
-  for (const v of e.movers) moveMover(e, v, motionShift(v.m.motion, wallClock.t))
-  if (e.movers.length) fitMovers(e)
+  // A shard that moves whole carries its moving parts: the slowest cycle of a ride on one counts its motion too (carMotion).
+  if (motion) for (const v of e.movers) if (v.m.parent < 0) v.m.motion.outer = motion
+  // Its moving parts where they are drawn now (each placed once: its `own` starts unknown).
+  moveMovers(e, wallClock.t)
   if (motion || e.movers.length) {
     e.gen = ++motionGen
     moving.add(e)

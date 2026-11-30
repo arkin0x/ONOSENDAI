@@ -18,7 +18,12 @@
  * - a refresh of the world's shards mid-ride keeps carrying you;
  * - the host's own still walls still hold the carry (a roof);
  * - a part that turns holds no one; a still composite asks nothing far
- *   from its moving parts.
+ *   from its moving parts;
+ * - a part inside a shard that itself moves is carried by both;
+ * - a part of a shard placed upright on the Earth (a pose) moves as that
+ *   shard would move on its own;
+ * - another moving part holds the carry; an edit that reorders the parts
+ *   never makes the carry jump to another part.
  */
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -380,7 +385,7 @@ describe('riding a moving part', () => {
     await walk(items)
     frame()
     expect(rideState()).not.toBeNull()
-    expect(rideState()!.item.key).toBe(`${items[0].key}#0.1`)
+    expect(rideState()!.item.key).toBe(`${items[0].key}#0.1@${addr('car')}`)
     until(T0 + 7.6)
     expect(rel(start)).toEqual([0, 16, 0])
     expect(posted).toHaveLength(0)
@@ -423,13 +428,109 @@ describe('riding a moving part', () => {
     const items = world(start, [course, [0, -1, 0]])
     await built(items)
     const by = under(start)!
-    expect(by.key).toBe(`${items[0].key}#0.0`)
+    expect(by.key).toBe(`${items[0].key}#0.0@${addr('car')}`)
     // 1 s in: the slider at +4 (a quarter of its cycle), the lift still resting.
     setWallTime(T0 + 1)
     expect(wallShift(by)).toEqual({ x: 4n, y: 0n, z: 0n })
     // 7.5 s in: the slider an eighth short of two cycles (4 sin(-45 degrees), nearest -3), the lift at its top.
     setWallTime(T0 + 7.5)
     expect(wallShift(by)).toEqual({ x: -3n, y: 16n, z: 0n })
+  })
+
+  it('nested parts are rounded level by level: a carried part never sits a gibson off what carries it', async () => {
+    // The sled slides 4 on X, the car on it 2/3 of a gibson on X, in step.
+    // When the sled is 2.4 over (nearest 2) the car adds 0.4 (nearest 0):
+    // rounded together that is 3, a gibson off the sled it rides on.
+    const course = assembly('Nest', [{ d: 'sled', at: [0, 0, 0] }], {
+      sled: { shard: withAnim(boxes('Sled', 'all', [[[-3, -2, -3], [3, -1, 3]]]), [['slide', 'x', 480, 1, 4, 0]]).shard, parts: [{ d: 'car', at: [0, 0, 0] }] },
+      car: car([['slide', 'x', 80, 1, 4, 0]]),
+    })
+    const items = world(start, [course, [0, -1, 0]])
+    await built(items)
+    const [sled, inner] = entryFor(items[0]).movers.map((v) => v.item)
+    const t = T0 + (Math.asin(0.6) / (2 * Math.PI)) * 4
+    setWallTime(t)
+    expect(wallShift(sled)).toEqual({ x: 2n, y: 0n, z: 0n })
+    expect(wallShift(inner)).toEqual({ x: 2n, y: 0n, z: 0n })
+  })
+
+  it('a part of a shard placed upright on the Earth moves as that shard would move placed on its own', async () => {
+    // The same slider, once as a shard placed upright (a pose, plane 0), once as the only part of an upright assembly.
+    const motion = [['slide', 'x', 480, 1, 4, 0]]
+    const alone: ShardModel = { ...car(motion), up: true, spin: 30 }
+    const asm: ShardModel = { ...assembly('Upright', [{ d: 'car', at: [0, 0, 0] }], { car: car(motion) }), up: true, spin: 30 }
+    const at = { ...start }
+    const a: WallItem = { key: 'alone', at, plane: 0, height: 84, shard: alone }
+    const b: WallItem = { key: 'upright', at, plane: 0, height: 84, shard: asm }
+    await built([a, b])
+    const part = entryFor(b).movers[0].item
+    let turned = false
+    for (const dt of [0.3, 0.7, 1, 1.6, 2.5, 3.3]) {
+      setWallTime(T0 + dt)
+      const s = wallShift(a)
+      expect(wallShift(part)).toEqual(s)
+      // The pose turned it: it does not slide along cyberspace X alone.
+      if (s.y !== 0n || s.z !== 0n) turned = true
+    }
+    expect(turned).toBe(true)
+  })
+
+  it('a part inside a shard that itself moves: the rider is carried by both, and never dropped', async () => {
+    // The whole host slides 4 on X and back over 4 s; its car lifts 16 inside it.
+    const host = withAnim(assembly('Sliding lift', [{ d: 'car', at: [0, 0, 0] }], { car: car() }), [['slide', 'x', 480, 1, 4, 0]]).shard
+    const items = world(start, [host, [0, -1, 0]], [boxes('Pit', 'all', [[[-30, -31, -30], [30, -30, 30]]]), [0, -1, 0]])
+    await walk(items)
+    frame()
+    expect(rideState()?.item.host).toBe(items[0].key)
+    // A quarter cycle on: the host 4 over, the car still resting.
+    until(T0 + 1)
+    expect(rel(start)).toEqual([4, 0, 0])
+    expect(wallShift(rideState()!.item)).toEqual({ x: 4n, y: 0n, z: 0n })
+    // At the car's top: the host an eighth short of two cycles (nearest -3).
+    until(T0 + 7.5)
+    expect(rel(start)).toEqual([-3, 16, 0])
+    expect(rideState()).not.toBeNull()
+    expect(useWalk.getState().falling).toBe(false)
+    expect(posted).toHaveLength(0)
+  })
+
+  it('another moving part over the column holds the carry, and you wait under it', async () => {
+    // A wide slab 9 up that drifts a gibson on Z over a minute: it covers the car's column all the while.
+    const slab = withAnim(boxes('Slab', 'all', [[[-5, 9, -5], [5, 10, 5]]]), [['slide', 'z', 120, 1, 60, 0]]).shard
+    const asm = assembly('Lift under a slab', [{ d: 'base', at: [0, 0, 0] }, { d: 'car', at: [0, 0, 0] }, { d: 'slab', at: [0, 0, 0] }], { base: base(), car: car(), slab })
+    const items = world(start, [asm, [0, -1, 0]])
+    await walk(items)
+    frame()
+    until(T0 + 7.6)
+    expect(rel(start)).toEqual([0, 7, 0])
+    expect(rideState()?.item.shard.name).toBe('Car')
+    expect(useWalk.getState().falling).toBe(false)
+    until(T0 + 15.2)
+    expect(rel(start)).toEqual([0, 0, 0])
+    expect(rideState()).not.toBeNull()
+    expect(posted).toHaveLength(0)
+  })
+
+  it('an edit that reorders the parts mid-ride never moves the carry to another part', async () => {
+    // The car first and a slider far off second; the refreshed copy lists them the other way round.
+    const slider = withAnim(boxes('Far slider', 'all', [CAR]), [['slide', 'x', 480, 1, 4, 0]]).shard
+    const make = (order: Part[]): ShardModel => ({ ...assembly('Two movers', order, { base: base(), car: car(), slider }), id: 'two-movers' })
+    const first = make([{ d: 'base', at: [0, 0, 0] }, { d: 'car', at: [0, 0, 0] }, { d: 'slider', at: [2400, 0, 0] }])
+    const items = world(start, [first, [0, -1, 0]])
+    await walk(items)
+    frame()
+    until(T0 + 4.5)
+    const mid = rel(start)
+    expect(mid[0]).toBe(0)
+    expect(mid[1]).toBeGreaterThan(0)
+    const swapped = make([{ d: 'base', at: [0, 0, 0] }, { d: 'slider', at: [2400, 0, 0] }, { d: 'car', at: [0, 0, 0] }])
+    useShards.setState({ worldItems: () => [{ ...items[0], shard: swapped }] })
+    frame()
+    await settle()
+    until(T0 + 7.6)
+    expect(rel(start)).toEqual([0, 16, 0])
+    expect(rideState()?.item.shard.name).toBe('Car')
+    expect(posted).toHaveLength(0)
   })
 
   it('a refresh of the world\'s shards mid-ride keeps carrying you, nothing published', async () => {

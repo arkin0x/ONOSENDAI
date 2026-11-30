@@ -357,6 +357,25 @@ export function placedStep(at: Position, height: number): number {
 }
 
 /**
+ * placedStep for a "corner" shard or look (DECK-0003 §1.20): the largest k,
+ * up to its height, whose cornerDeployPoint is the item's own point, so that
+ * EDIT's ghost, snapped the corner way, sits exactly on the item before
+ * anything moves. 0 always does.
+ */
+export function placedCornerStep(at: Position, height: number): number {
+  for (let k = Math.max(0, height); k >= 1; k--) {
+    const p = cornerDeployPoint(at, k, height)
+    if (p.x === at.x && p.y === at.y && p.z === at.z) return k
+  }
+  return 0
+}
+
+/** placedStep or placedCornerStep, as the item says. */
+export function placedStepOf(at: Position, height: number, corner: boolean): number {
+  return corner ? placedCornerStep(at, height) : placedStep(at, height)
+}
+
+/**
  * The cursor's two places: the grid cell it aims at, and the point its
  * coordinate is.
  *

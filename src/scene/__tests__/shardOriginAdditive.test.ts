@@ -27,7 +27,7 @@ import { placeShard } from '../WorldShards'
 import { lookCorner, lookFrame } from '../ChestLooks'
 import { useCyberspace, alignedOrigin } from '../../store/useCyberspace'
 import { commitAnchor, commitScale } from '../../lib/renderFrame'
-import { alignTo, cellCentre, cornerDeployPoint, deployPoint, itemCentre, shardDeployPoint, shardOrigin, type AxisName, type Position, type ViewAxes } from '../../lib/space'
+import { alignTo, cellCentre, cornerDeployPoint, deployPoint, itemCentre, placedCornerStep, placedStep, placedStepOf, shardDeployPoint, shardOrigin, type AxisName, type Position, type ViewAxes } from '../../lib/space'
 import { cornerTurnShift, turnForDeploy, type Turns } from '../../lib/turn'
 import { ticksOf } from 'sno-core/shards'
 import { FRAME_CENTRE, REGION_CUT_MARGIN, WALK_CUT_MARGIN, regionBox, shardCut, shardRegionBox, walkCutMargin } from '../../lib/clip'
@@ -37,7 +37,7 @@ import { clearWalls, entryFor, setWallTime, stepLimit, wallsBuilt, type WallItem
 import { withAnim } from '../../lib/anim'
 import { motionOffset, walkMotionOf } from '../../lib/walkMotion'
 import { blocked } from '../../lib/games/play'
-import type { Look } from '../../lib/looks'
+import { posedLook, posedWrapper, type Look } from '../../lib/looks'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } } as ViewAxes
 /** The view frame WorldShards draws in by default: render Z is cyberspace -Z. */
@@ -449,5 +449,49 @@ describe('the deploy keeps a corner shard in the cursor\'s cube', () => {
     expect(lookCorner({ name: 'custom' }, corner)).toBe(true)
     expect(lookCorner({ name: 'treasure' }, corner)).toBe(false)
     expect(lookCorner({ name: 'custom' }, withOrigin(corner, false))).toBe(false)
+  })
+})
+
+describe('EDIT starts a corner shard\'s ghost exactly on it', () => {
+  it('the step is the largest whose corner snap is the item\'s own point, so PLACE moves nothing', () => {
+    const base = 1n << 40n
+    // The reviewer's case: a corner shard at (9, 9, 9) snaps nowhere coarser; the centre rule would say step 1, ghost at (8, 8, 9).
+    const odd = { x: base + 9n, y: base + 9n, z: base + 9n }
+    expect(placedStep(odd, 6)).toBe(1)
+    expect(placedCornerStep(odd, 6)).toBe(0)
+    expect(placedStepOf(odd, 6, true)).toBe(0)
+    expect(placedStepOf(odd, 6, false)).toBe(1)
+    for (const k of [0, 1, 2, 3]) {
+      const cursor = { x: base + 37n, y: base + 21n, z: base + 50n }
+      const at = cornerDeployPoint(cursor, k, 6)
+      const step = placedCornerStep(at, 6)
+      expect(step).toBeGreaterThanOrEqual(k)
+      expect(cornerDeployPoint(at, step, 6)).toEqual(at)
+    }
+  })
+})
+
+describe('a turned corner look lands where its ghost and the compose preview show it', () => {
+  /** A model's bounds in its own model frame, in units. */
+  function bounds(s: ShardModel): [number[], number[]] {
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+    for (const v of s.vertices) { const t = ticksOf(v); for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], t[a] / 120); hi[a] = Math.max(hi[a], t[a] / 120) } }
+    return [lo, hi]
+  }
+  it('a Y quarter turn: the posed look (the landing) equals turnForDeploy (the ghost and ChestCompose), in its own cell', () => {
+    const look = box([0, 0, 0], [2, 1, 1], true)
+    const landed = posedLook(look, { unit: 0, turn: [0, 1, 0], constrain: 'opaque' })
+    const shown = turnForDeploy(look, [0, 1, 0], true)
+    expect(landed.vertices).toEqual(shown.vertices)
+    expect(bounds(landed)).toEqual([[0, 0, -2], [1, 1, 0]])
+    // A look without the field turns about its centre, as before.
+    const old = box([-0.5, -0.5, -0.5], [0.5, 0.5, 0.5], false)
+    expect(bounds(posedLook(old, { unit: 0, turn: [0, 1, 0], constrain: 'opaque' }))).toEqual(bounds(old))
+  })
+  it('a feed wrapper that carries the field moves its placement by whole units, as the ghost does', () => {
+    const wrapper = withOrigin({ ...newShard('W'), mode: 'solid', vertices: [], faces: [], refs: [['a', `33331:${'a'.repeat(64)}:x`]], parts: [{ ref: 0, at: [0, 0, 0], turn: [0, 0, 0], step: 0 }] } as ShardModel, true)
+    const posed = posedWrapper(wrapper, { unit: 0, turn: [0, 1, 0] })
+    expect(posed.parts![0].at).toEqual(turnForDeploy(wrapper, [0, 1, 0], true).parts![0].at)
+    expect(posed.parts![0].at).toEqual([120, 0, 0])
   })
 })

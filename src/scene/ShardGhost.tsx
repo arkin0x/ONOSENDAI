@@ -106,7 +106,8 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
   // The cell it snaps to is the build STEP's, the zoom's unless a finer one is set.
   const step = useCyberspace(buildStepOf)
   // A "corner" shard is hidden where it fills the cursor's cube at every step (lib/space.ts cornerDeployPoint), as the deploy hides it.
-  const cornerShard = pending?.type === 'shard' && originIsCorner(shardModel)
+  // A chest or door whose custom look says corner snaps the same way (store/useShards.ts pendingCorner).
+  const cornerShard = (pending?.type === 'shard' || pending?.type === 'chest') && originIsCorner(model)
   const at = useMemo(() => shardDeployPoint(cursor, step, deployHeight, cornerShard), [cursor, step, deployHeight, cornerShard])
   // A shard or a look lands where its own origin field says (DECK-0003 §1.20): from its gibson's centre, or
   // from its low corner for "corner", which at 2^0 fills the cursor's cube as a block there would.

@@ -141,7 +141,7 @@ import { useCeremony } from './useCeremony'
 import { useToast } from './useToast'
 import type { ShardModel } from 'sno-core/shards'
 import type { Plane } from 'cyberspace-core'
-import { deployPoint, shardDeployPoint, type Position } from '../lib/space'
+import { shardDeployPoint, type Position } from '../lib/space'
 import { buildCursorOf, buildPlane, buildStepOf } from '../lib/buildCursor'
 import type { NearbyReturn } from '../lib/nearbyReturn'
 import { turnForDeploy, type Turns } from '../lib/turn'
@@ -1121,11 +1121,24 @@ export function copyLinedUp(s: { pending: DeployPending | null; placedLast: Plac
   return s.pending !== null && s.pending === s.placedLast?.pending && s.deployStatus !== 'working'
 }
 
+/**
+ * Whether what is lined up is drawn from its gibson's low corner (DECK-0003
+ * §1.20): a shard whose payload says "corner", or a chest or door whose look
+ * does (a built-in look never does). It is then hidden where it fills the
+ * cursor's cube (lib/space.ts cornerDeployPoint), as its ghost shows.
+ */
+export function pendingCorner(s: Pick<ShardsState, 'pending' | 'pendingShard'>): boolean {
+  const p = s.pending
+  if (p?.type === 'shard') return originIsCorner(s.pendingShard())
+  if (p?.type === 'chest' && p.look) return originIsCorner(lookModelOf(p.look))
+  return false
+}
+
 /** A copy lined up on the very spot, and with the very settings, the last one went out at: placing it is refused. */
 export function atLastSpot(s: Pick<ShardsState, 'pending' | 'placedLast' | 'deployHeight' | 'deployUnit' | 'deployUp' | 'deploySpin' | 'deployTurn' | 'deployLink'>, cs: ReturnType<typeof useCyberspace.getState>): boolean {
   if (s.pending === null || s.placedLast?.pending !== s.pending) return false
   const { position, plane } = buildCursorOf(cs)
-  const corner = s.pending.type === 'shard' && originIsCorner(useShards.getState().pendingShard())
+  const corner = pendingCorner(useShards.getState())
   return s.placedLast.spot === spotOf(shardDeployPoint(position, buildStepOf(cs), s.deployHeight, corner), plane, s)
 }
 
@@ -4508,7 +4521,8 @@ export const useShards = create<ShardsState>((set, get) => {
       get().syncRoomSnap()
       // Where it lands, fixed now: the deploy point of the build cursor at the bar's height (deploy, below).
       const { position, plane } = buildCursorOf(cyber())
-      edit({ pending: { ...p, spot: { at: deployPoint(position, buildStepOf(cyber()), get().deployHeight), plane } }, deployError: null })
+      // A custom look that says "corner" lands where it fills the cursor's cube, as a corner shard does (pendingCorner).
+      edit({ pending: { ...p, spot: { at: shardDeployPoint(position, buildStepOf(cyber()), get().deployHeight, pendingCorner(get())), plane } }, deployError: null })
     },
     unplaceChest: (draft) => {
       const p = get().pending
@@ -5122,7 +5136,7 @@ export const useShards = create<ShardsState>((set, get) => {
       const spotted = pending.type === 'chest' ? pending.spot : undefined
       const plane: Plane = spotted?.plane ?? built.plane
       // A "corner" shard is hidden where it fills the cursor's cube (lib/space.ts cornerDeployPoint; DECK-0003 §1.20), where its ghost showed it.
-      const at: Position = spotted?.at ?? shardDeployPoint(built.position, buildStepOf(cs), deployHeight, pending.type === 'shard' && originIsCorner(get().pendingShard()))
+      const at: Position = spotted?.at ?? shardDeployPoint(built.position, buildStepOf(cs), deployHeight, pendingCorner(get()))
       // A copy lined up again lands nowhere new until something changes: the
       // place, or how it goes out. Exactly on top of the last one it would be
       // a second, identical item, which is a second press or a held Space.

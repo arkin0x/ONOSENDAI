@@ -60,6 +60,13 @@ export interface Census {
   /** Each key's first v2 spawn (lib/countingRules arrivalTimes). */
   firstSpawn: Map<string, number>
   /**
+   * Every v2 spawn the relays hold (about 600 bytes each, 832 on 2026-11-30):
+   * who has a chain, each key's current one and its respawns, for the
+   * CYBERSPACE STATS boards (lib/tv/chainTally). Absent in a census made
+   * before they were kept.
+   */
+  spawns?: NostrEvent[]
+  /**
    * Spawns tagged no-broadcast (spec §8.13: a first arrival's tutorial) whose
    * key has not arrived yet, by id, with the key and when it was signed: it
    * arrives with its first untagged action on that chain, which the census
@@ -137,6 +144,7 @@ export async function loadCensus(ask: Ask, prev: Census | null = null, nowS: num
     objectRecords,
     deletions: byId(keep?.deletions ?? [], deletions.map(deletionOf).filter((d): d is Deletion => d !== null)),
     firstSpawn: first,
+    spawns: byId(keep?.spawns ?? [], spawns.filter(isV2Spawn)),
     heldSpawns: held,
     readAt: nowS,
     wholeAt: whole ? nowS : prev.wholeAt,

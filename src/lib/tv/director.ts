@@ -340,6 +340,24 @@ export function feedInOrder(d: Director, beats: readonly Beat[], layers: readonl
   for (const e of all) e.run()
 }
 
+/**
+ * A shot with the BUILDING candidates that will not play taken out (store/
+ * useTv.ts beginShot, as it comes on screen, with stayPlays): its beats,
+ * their times on screen, its end and length worked out again, so a layer
+ * passed over holds the trip on screen not a moment. In place; returns
+ * whether any beat is left (none: the shot is not played).
+ */
+export function pruneStays(shot: Shot, plays: (b: Beat) => boolean): boolean {
+  if (!shot.beats.some((b) => b.stay && !plays(b))) return shot.beats.length > 0
+  shot.beats = shot.beats.filter((b) => !b.stay || plays(b))
+  if (shot.beats.length === 0) return false
+  const prelude = shot.prelude ?? 0
+  shot.offsets = beatOffsets(shot.beats).map((o) => o + prelude)
+  shot.end = shot.beats[shot.beats.length - 1].at
+  shot.length = shot.offsets[shot.offsets.length - 1] + HOLD_S
+  return true
+}
+
 /** A layer as a beat: a step of no length from where `last` left its avatar. */
 export function stayBeat(last: Beat, m: LayerMark, chunk: ChunkBase): Beat {
   const a = last.action

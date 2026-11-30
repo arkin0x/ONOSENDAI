@@ -39,7 +39,7 @@ import type { NostrEvent } from '../../lib/events'
 import { chunkRegionKeyOf, type TvTerrainDeps } from '../../lib/tv/terrainReader'
 import { stayBeat, type Beat, type Shot } from '../../lib/tv/director'
 import { afterBeat, stayPlays } from '../useTv'
-import { MAX_DRAWN, TV_TERRAIN_ON_STREAM, setTvTerrainSearchForTest, tvTerrainOn, liveTvTerrainDepsForTest, readRing, tvRegionKeysHeld, tvTerrainReader, setTvTerrainDeps, startTvTerrain, stopTvTerrain, terrainOn, tvLighting, tvTerrainIdle, tvTerrainLightsKept, tvTerrainMeshesKept, tvTerrainTick, tvTerrainVoxels, useTvTerrain, type TvTerrainFrame } from '../useTvTerrain'
+import { MAX_DRAWN, TV_TERRAIN_ON_STREAM, setTvTerrainSearchForTest, tvTerrainOn, liveTvTerrainDepsForTest, readRing, tvRegionKeysHeld, tvTerrainReader, setTvTerrainDeps, startTvTerrain, stopTvTerrain, terrainOn, tvLighting, tvTerrainIdle, tvTerrainLightsKept, tvTerrainMeshesKept, tvTerrainEdits, tvTerrainTick, tvTerrainVoxels, useTvTerrain, type TvTerrainFrame } from '../useTvTerrain'
 import { setBroadcastForTest } from '../../lib/tv/broadcast'
 import { useLayers } from '../useLayers'
 import { LIGHT_BYTES } from '../../lib/terrain/light'
@@ -374,4 +374,49 @@ describe('BUILDING beats play only for a layer the TV terrain reader accepted (l
     expect(after.path).toBe(was.path)
     expect(after.at).toBe(1105)
   })
+})
+
+describe('TERRAIN edits on TV: a ghost before a layer reaches tape time, a burst when it does', () => {
+  it('ghosts the cell a layer published soon after will place; at its time, holds the old mesh, plays the burst, then shows the new one', async () => {
+    const second = generateSecretKey()
+    const g = generate(BASE, null, 2).blocks
+    const values = g.slice()
+    let cell = -1
+    for (let c = values.length - 1; c >= 0; c--) if (values[c] === 0) { values[c] = 3; cell = c; break }
+    const plane = encodePlane(0, false, values, g, { revision: 2, surveyed: 1000 })
+    const { key, lookupId } = chunkRegionKeyOf(BASE)
+    const edit = finalizeEvent({ kind: LAYER_KIND, created_at: 1200, tags: layerTags({ lookupId, author: pk, encrypted: await encryptForRegion(key, plaintextJson({ planes: [plane], cobuilders: [] })) }), content: '' }, second) as unknown as NostrEvent
+    const m = mockDeps([await surveyLayer(BASE, 1000), edit, finalizeEvent({ kind: 3333, created_at: 990, tags: [['A', 'hop']], content: '' }, sk) as unknown as NostrEvent])
+    const valid = [builderPk, getPublicKey(second)]
+    setTvTerrainDeps({ ...m.deps, keyStatus: async (_a, keys) => new Map(keys.map((k) => [k, valid.includes(k) ? 'valid' as const : 'void' as const])) })
+    startTvTerrain()
+    const shot = tripOf([beat(1100, 4, 5), beat(1101, 5, 6)])
+    tvTerrainTick({ shot: null, tapeTime: null, avatars: {}, terrain: null }, [shot])
+    await until(() => shot.beats.every((b) => b.terrain) && tvTerrainIdle())
+    const frame: TvTerrainFrame = { shot, tapeTime: 1101, avatars: { [pk]: { position: shot.beats[1].action.position, plane: 0 } }, terrain: { mode: 'orbit', shot: shot.id } }
+    await until(() => { tvTerrainTick(frame, []); return useTvTerrain.getState().drawn.length > 0 && tvTerrainIdle() && tvTerrainEdits.ghosts.size > 0 })
+    const ghost = tvTerrainEdits.ghosts.get(chunkKey(BASE))!
+    expect(ghost.cells.count).toBe(1)
+    expect([ghost.cells.cells[0], ghost.cells.cells[1]]).toEqual([cell, 3])
+    const before = useTvTerrain.getState().drawn[0]
+    // Tape time reaches the layer: the old mesh held while the burst plays, its placed block dropping in.
+    const at = { ...frame, tapeTime: 1201 }
+    await until(() => { tvTerrainTick(at, []); return tvTerrainEdits.bursts.length > 0 })
+    const burst = tvTerrainEdits.bursts[0]
+    expect(burst.diff.placedAll).toBe(1)
+    expect(burst.swapAt).toBeGreaterThan(burst.start)
+    expect(useTvTerrain.getState().drawn[0].meshKey).toBe(before.meshKey)
+    // The ghost is gone: the layer is no longer to come.
+    expect(tvTerrainEdits.ghosts.size).toBe(0)
+    // Once the block has landed, the new mesh.
+    await until(() => { tvTerrainTick(at, []); return useTvTerrain.getState().drawn[0]?.meshKey !== before.meshKey })
+    expect(performance.now()).toBeGreaterThanOrEqual(burst.swapAt)
+    // Back in time (a cut to earlier tape): no burst, the old blocks at once.
+    const bursts = tvTerrainEdits.bursts.length
+    await until(() => { tvTerrainTick({ ...frame, tapeTime: 1102 }, []); return useTvTerrain.getState().drawn[0]?.meshKey === before.meshKey })
+    expect(tvTerrainEdits.bursts.length).toBe(bursts)
+    stopTvTerrain()
+    expect(tvTerrainEdits.bursts).toHaveLength(0)
+    expect(tvTerrainEdits.ghosts.size).toBe(0)
+  }, 30_000)
 })

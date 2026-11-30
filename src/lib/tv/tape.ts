@@ -195,6 +195,9 @@ export function layerOf(ev: NostrEvent): LayerMark | null {
 
 /** The most block layers asked for in one window; an answer this long, or cut off, gives none (TapeReader.layersIn). */
 export const LAYER_LIMIT = 50
+/** The shortest span a cut-off layer answer is asked again over, seconds, and the most layer questions one window asks. */
+export const LAYER_MIN_SPAN_S = 60
+export const LAYER_MAX_ASKS = 32
 /** How many authors the tape remembers for its layer question. */
 export const TAPE_AUTHORS_KEPT = 200
 
@@ -240,9 +243,13 @@ export class TapeReader {
    * A window's block layers by authors the tape has shown a move of (this
    * window's included), from the window's layer answer: a question of its
    * own (at most LAYER_LIMIT), so a busy stretch of layers never halves the
-   * tape's windows. An answer that may be cut off gives no layers at all
-   * for the window (fail closed): a layer left out is only a BUILDING beat
-   * not played, never a wrong one.
+   * tape's windows. An answer that may be cut off is asked again, the layer
+   * question alone, over halves of its span (in parallel, down to
+   * LAYER_MIN_SPAN_S, at most LAYER_MAX_ASKS questions a window): a long
+   * quiet window holds days of layers. A span still cut off at the smallest,
+   * or past the budget, gives no layers (fail closed: a layer left out is
+   * only a BUILDING beat not played, never a wrong one), and so does a
+   * layer question no relay answered: the window's moves play all the same.
    *
    * The question names no authors (`#p`): it is asked alongside the
    * window's other questions, before the window's moves are known, since a
@@ -250,16 +257,27 @@ export class TapeReader {
    * picture between shots (tvDwell's slow-relay test, 300 ms allowed, 2.6 s
    * measured). The authors are applied here instead.
    */
-  private layersOf(answers: RelayAnswer[] | null): LayerMark[] {
+  private async layersOf(answers: RelayAnswer[] | null, since: number, until: number): Promise<LayerMark[]> {
     if (!answers) return []
-    const r = readAnswers(answers)
-    if (r.full || r.events.length >= LAYER_LIMIT) return []
+    const events = await this.layerEvents(answers, since, until, { asks: LAYER_MAX_ASKS })
     const out: LayerMark[] = []
-    for (const ev of r.events) {
+    for (const ev of events) {
       const m = layerOf(ev)
       if (m && this.authors.has(m.pubkey)) out.push(m)
     }
     return out.sort(bySigning)
+  }
+
+  /** A span's layer events from `answers` (or a new question when null), halved while cut off (layersOf); none where it cannot be read whole. */
+  private async layerEvents(answers: RelayAnswer[] | null, since: number, until: number, budget: { asks: number }): Promise<NostrEvent[]> {
+    let r: { events: NostrEvent[]; full: boolean }
+    try { r = readAnswers(answers ?? await this.ask({ kinds: [LAYER_KIND], since, until, limit: LAYER_LIMIT })) } catch { return [] }
+    if (!r.full && r.events.length < LAYER_LIMIT) return r.events
+    if (until - since + 1 < 2 * LAYER_MIN_SPAN_S || budget.asks < 2) return []
+    budget.asks -= 2
+    const mid = Math.floor((since + until) / 2)
+    const [a, b] = await Promise.all([this.layerEvents(null, since, mid, budget), this.layerEvents(null, mid + 1, until, budget)])
+    return [...a, ...b]
   }
 
   /** The next window's beats. Throws TapeUnanswered, without moving on, when no relay answered. */
@@ -287,7 +305,8 @@ export class TapeReader {
         this.ask({ kinds: this.kinds, since, until, limit: WINDOW_LIMIT }),
         this.withItems ? this.ask({ kinds: [COMMENT_KIND], '#K': COMMENTED_KINDS, since, until, limit: WINDOW_LIMIT }) : Promise.resolve(null),
         this.withItems ? this.ask({ kinds: [REACTION_KIND], '#k': REACTED_KINDS, since, until, limit: WINDOW_LIMIT }) : Promise.resolve(null),
-        this.withLayers ? this.ask({ kinds: [LAYER_KIND], since, until, limit: LAYER_LIMIT }) : Promise.resolve(null),
+        // A relay that fails only this question costs the window its layers, never its moves (layersOf).
+        this.withLayers ? this.ask({ kinds: [LAYER_KIND], since, until, limit: LAYER_LIMIT }).catch(() => null) : Promise.resolve(null),
       ])
       const a = readAnswers(things)
       const b = comments ? readAnswers(comments) : { events: [], full: false }
@@ -323,7 +342,7 @@ export class TapeReader {
         if (this.authors.size > TAPE_AUTHORS_KEPT) this.authors.delete(this.authors.keys().next().value as string)
       }
       // Read before the window counts as read: a layer question no relay answered asks the whole window again.
-      const layers = this.layersOf(layerAnswers)
+      const layers = await this.layersOf(layerAnswers, since, until)
       this.readTo = until + 1
       if (until >= now) this.caughtUp = true
       if (events.length < CAP_SUSPECT / 4) this.span = Math.min(MAX_WINDOW_S, this.span * 2)

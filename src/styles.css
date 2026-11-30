@@ -17028,13 +17028,10 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .bpt-tile { --c-cut: 8px; display: flex; flex-direction: column; align-items: stretch; padding: 8px 6px 6px; min-width: 0; }
 .bpt-tile.is-on { --c-line: #7cffc4; --c-fill: #082a24; }
 .bpt-tile__hit { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-div.bpt-tile__hit { cursor: default; }
 .bpt-tile__name { max-width: 100%; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bpt-tile__status { display: flex; align-items: flex-start; justify-content: center; gap: 3px; min-height: 3.9em; max-width: 100%; font-size: 9px; line-height: 1.3; color: rgba(255, 255, 255, 0.62); text-align: center; overflow: hidden; }
 .bpt-tile.is-on .bpt-tile__status { color: #7cffc4; letter-spacing: 0.1em; }
-.bpt-tile__act { display: flex; justify-content: center; height: 28px; margin-top: 4px; }
-.bpt-tile__act .bpt-mini { width: 100%; height: 28px; padding: 0 4px; font-size: 9px; }
-.bpt-tile.is-barred .bpt-tile__hit { opacity: 0.45; }
+.bpt-tile__note { display: block; font-size: 9px; letter-spacing: 0; color: rgba(255, 255, 255, 0.8); }
 
 /* The recipe reveal. */
 .bpt-reveal { display: flex; gap: 12px; align-items: flex-start; }

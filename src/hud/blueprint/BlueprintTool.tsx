@@ -40,7 +40,8 @@ import { withAuthoredConstrain } from '../../lib/walkConstrain'
 import { isKeyItem } from '../../lib/inventory'
 import { ModalClose } from '../ui/ModalClose'
 import { ItemThumb } from '../ItemThumb'
-import { BAR_WORDS, backfillKitPrints, includedPrizes, kitPieces, prizeBar, setIncluded, type GuardInput } from '../../lib/blueprint/prizeGuard'
+import { UNPUBLISHED_NOTE, publishedByMe } from '../../lib/blueprint/prizeGuard'
+import { chestModelOf } from '../../store/useShards'
 import { usePublished } from '../../store/usePublished'
 import { modelEditedAt, modelRef, useNewestFirst } from '../ShardFolders'
 import { useShardFolders } from '../../store/useShardFolders'
@@ -225,42 +226,22 @@ function ArrangementStep(): JSX.Element {
   )
 }
 
-/** The guard's view of this device: who you are, what you published, the kit pieces, what you included. */
-function guardNow(): GuardInput {
-  // Kit pieces marked before fingerprints were kept get theirs now, from the workshop's models.
-  backfillKitPrints(useWorkshop.getState().shards)
-  return { me: useCyberspace.getState().identity.pubkey, ledger: usePublished.getState().ledger, kit: kitPieces(), included: includedPrizes() }
-}
-
 /**
- * Whether a shard may be sealed as a prize: a workshop object by the whole
- * guard (lib/blueprint/prizeGuard.ts), a shard from ITEMS by its kit marks
- * only (it came to you from a bag or a chest, so it is out there already).
+ * One prize tile: an 80px chamfered thumbnail, its name and status under it
+ * in a slot of fixed height, so every tile lines up. The tile is itself the
+ * button: one tap makes it the prize. `note` shows under "Prize" once chosen
+ * (lib/blueprint/prizeGuard.ts UNPUBLISHED_NOTE), in the same slot.
  */
-export function prizeAllowed(shard: ShardModel, from: 'workshop' | 'items', g: GuardInput = guardNow()): boolean {
-  const bar = prizeBar(shard, g)
-  return from === 'workshop' ? bar === null : bar !== 'kit' && bar !== 'carries'
-}
-
-/**
- * One prize tile: an 80px chamfered thumbnail, its name and status under it,
- * and one action in a slot of fixed height, so every tile lines up. A tile
- * you can choose is itself the button (`choose`): one tap makes it the prize.
- */
-function PrizeTile({ shard, chosen, barred, status, action, choose }: { shard: ShardModel; chosen: boolean; barred: boolean; status: string; action?: { label: string; run: () => void } | null; choose?: () => void }): JSX.Element {
-  const body = (
-    <>
-      <ItemThumb type="shard" shard={shard} size={80} lazy />
-      <span className="bpt-tile__name">{shard.name || 'object'}</span>
-      <span className="bpt-tile__status">{chosen ? <><Check size={11} strokeWidth={2.5} aria-hidden />Prize</> : status}</span>
-    </>
-  )
+function PrizeTile({ shard, chosen, status, note, choose }: { shard: ShardModel; chosen: boolean; status: string; note?: string; choose: () => void }): JSX.Element {
   return (
-    <li className={`bpt-tile${chosen ? ' is-on' : ''}${barred ? ' is-barred' : ''}`}>
-      {choose
-        ? <button className="bpt-tile__hit" onClick={choose} aria-pressed={chosen} aria-label={`${shard.name || 'object'}: use as prize`}>{body}</button>
-        : <div className="bpt-tile__hit">{body}</div>}
-      <span className="bpt-tile__act">{action && <button className="bpt-mini" onClick={action.run}>{action.label}</button>}</span>
+    <li className={`bpt-tile${chosen ? ' is-on' : ''}`}>
+      <button className="bpt-tile__hit" onClick={choose} aria-pressed={chosen} aria-label={`${shard.name || 'object'}: use as prize`}>
+        <ItemThumb type="shard" shard={shard} size={80} lazy />
+        <span className="bpt-tile__name">{shard.name || 'object'}</span>
+        <span className="bpt-tile__status">
+          {chosen ? <span><Check size={11} strokeWidth={2.5} aria-hidden />Prize{note && <small className="bpt-tile__note">{note}</small>}</span> : status}
+        </span>
+      </button>
     </li>
   )
 }
@@ -273,15 +254,13 @@ function PrizeStep(): JSX.Element {
   const ledger = usePublished((s) => s.ledger)
   const tree = useShardFolders((s) => s.tree)
   const [folder, setFolder] = useState<string | null>(null)
-  const [included, setIncludedState] = useState(() => includedPrizes())
   useEffect(() => { if (useShardFolders.getState().storage === 'loading') void useShardFolders.getState().load() }, [])
   const loot = useMemo(() => Object.values(items).filter((i) => i.type === 'shard' && i.shard && !i.cleared && !i.archived && !isKeyItem(i)), [items])
-  const g: GuardInput = { me: useCyberspace.getState().identity.pubkey, ledger, kit: kitPieces(), included }
+  const me = useCyberspace((s) => s.identity.pubkey)
   // A read-only filter by the workshop's folders: no folder is made, renamed, moved or deleted here.
   const folders = useMemo(() => flatFolders(tree), [tree])
   const shown = folder ? newest.filter((s) => isWithin(tree, folderOf(tree, modelRef(s)), folder)) : newest
   const choose = (shard: ShardModel, from: 'workshop' | 'items'): void => st.set({ prize: { name: shard.name || 'object', shard, from }, title: st.title || '' })
-  const setInc = (id: string, on: boolean): void => { setIncluded(id, on); setIncludedState(includedPrizes()) }
   return (
     <div className="bpt-body">
       <h3 className="bpt-h">FROM THE WORKSHOP</h3>
@@ -296,34 +275,16 @@ function PrizeStep(): JSX.Element {
       {shown.length ? (
         <ul className="bpt-tiles">
           {shown.map((s) => {
-            const bar = prizeBar(s, g)
-            const chosen = st.prize?.shard === s
-            const published = g.ledger[s.id]?.pubkey === g.me
-            // One tap chooses: a published object by its tile, an unpublished one by USE AS PRIZE (included and chosen at once).
-            if (bar === 'kit' || bar === 'carries') return <PrizeTile key={s.id} shard={s} chosen={false} barred status={BAR_WORDS[bar]} action={null} />
-            if (published) return <PrizeTile key={s.id} shard={s} chosen={chosen} barred={false} status="Published" choose={() => choose(s, 'workshop')} />
-            return (
-              <PrizeTile
-                key={s.id}
-                shard={s}
-                chosen={chosen}
-                barred={false}
-                status="Not published"
-                action={chosen ? { label: 'LEAVE OUT', run: () => { setInc(s.id, false); st.set({ prize: null }) } } : { label: 'USE AS PRIZE', run: () => { setInc(s.id, true); choose(s, 'workshop') } }}
-              />
-            )
+            // Every object may be the prize, one tap (owner, 2026-11-30): one never published says so once chosen, and nothing more.
+            const published = publishedByMe(s, me, ledger)
+            return <PrizeTile key={s.id} shard={s} chosen={st.prize?.shard === s} status={published ? 'Published' : 'Not published'} note={published ? undefined : UNPUBLISHED_NOTE} choose={() => choose(s, 'workshop')} />
           })}
         </ul>
       ) : <p className="bpt-empty">{newest.length ? 'Nothing in this folder.' : 'No models yet. Make one in the workshop.'}</p>}
       <h3 className="bpt-h">FROM ITEMS</h3>
       {loot.length ? (
         <ul className="bpt-tiles">
-          {loot.map((i) => {
-            const ok = prizeAllowed(i.shard!, 'items', g)
-            const chosen = st.prize?.shard === i.shard
-            if (!ok) return <PrizeTile key={i.rowKey} shard={i.shard!} chosen={false} barred status={BAR_WORDS.kit} action={null} />
-            return <PrizeTile key={i.rowKey} shard={i.shard!} chosen={chosen} barred={false} status="From ITEMS" choose={() => choose(i.shard!, 'items')} />
-          })}
+          {loot.map((i) => <PrizeTile key={i.rowKey} shard={i.shard!} chosen={st.prize?.shard === i.shard} status="From ITEMS" choose={() => choose(i.shard!, 'items')} />)}
         </ul>
       ) : <p className="bpt-empty">No shards in ITEMS yet.</p>}
       <button className="bpt-go" disabled={!st.prize} onClick={() => st.setStep(2)}>NEXT <ArrowRight size={14} aria-hidden /></button>
@@ -416,8 +377,6 @@ function SealStep(): JSX.Element {
   const parts = partsList(st)
   const seal = async (): Promise<void> => {
     if (!st.prize || st.sealing) return
-    // Checked again as it is sealed: a kit piece never goes into a record, however it was picked.
-    if (!prizeAllowed(st.prize.shard, st.prize.from)) { st.set({ error: 'Kit pieces and unpublished pieces cannot be prizes.' }); return }
     st.set({ sealing: true, error: null })
     // The pictures are drawn now, with every piece the prize places, and kept in the record (DECK-0010 §5.3).
     const flat = st.reveal === 'silhouette' || st.reveal === 'render'
@@ -425,12 +384,14 @@ function SealStep(): JSX.Element {
     st.set({ sealing: false })
     if (flat && !Object.keys(views ?? {}).length) { st.set({ error: 'The prize pictures could not be drawn. Try again, or choose another view.' }); return }
     const regionKey = st.lock === 'location' && st.place ? lockRegionKey(st.place.lo, a.size, st.height) : null
+    // The pieces it places from your workshop go inside it, as a chest carries them, so a finder gets the whole object.
+    const whole = chestModelOf(st.prize.shard, useCyberspace.getState().identity.pubkey)
     const why = makeRefusal({ arrangement: a, reveal: st.reveal, text: st.text, views, lock: st.lock, height: st.height, regionKey })
     if (why) { st.set({ error: why }); return }
     st.set({ sealing: true, error: null })
     try {
       const made = await makeBlueprint({
-        arrangement: a, shown: (i) => shownCell(st, i), title: st.title, prize: { type: 'sno', payload: toPayload(withAuthoredConstrain(st.prize.shard)) as unknown as Record<string, unknown> },
+        arrangement: a, shown: (i) => shownCell(st, i), title: st.title, prize: { type: 'sno', payload: toPayload(withAuthoredConstrain(whole)) as unknown as Record<string, unknown> },
         reveal: st.reveal, text: st.text, views, lock: st.lock, height: st.height, regionKey, prizeName: st.showName ? st.prize.name : null,
       }, (t) => useCyberspace.getState().signEvent(t))
       if ('refused' in made) { st.set({ sealing: false, error: made.refused }); return }

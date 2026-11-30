@@ -1,0 +1,316 @@
+/**
+ * mouseLock.test.tsx - the captured mouse, shared by TERRAIN and WALK
+ * (hooks/useMouseLock.ts; owner, 2026-11-30: "Can we make WALK mode capture
+ * the mouse like Terrain mode?", and "no reticle in WALK mode").
+ *
+ * - a claim on a desktop asks for the lock on the scene's canvas; on touch
+ *   it does nothing;
+ * - captured, the mouse turns WALK's view as a drag does (lib/walkLook.ts);
+ * - a menu, a dialog or a mode's own panel opening frees it; nothing takes
+ *   it again until a click on the scene;
+ * - the last claim gone frees it a beat later; a claim handed from TERRAIN
+ *   to WALK in the same beat keeps it;
+ * - WALK (freeOnClick): a click while captured frees the mouse and is
+ *   swallowed; a mouse's tap on open scene takes it again, a finger's never;
+ * - WalkMouseLock claims while walking, steps aside for TERRAIN, lets go on
+ *   leaving WALK, draws no cross and no dot, and shows its calm line;
+ * - TERRAIN's claim goes through the same module, and its hint is said once;
+ * - the Esc that frees the mouse closes nothing (hooks/useKeyboard.ts).
+ */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createElement } from 'react'
+import { create } from 'zustand'
+
+vi.hoisted(() => {
+  ;(globalThis as { window?: unknown }).window ??= globalThis
+})
+
+// WALK's component reads these stores; small stand-ins keep the test off the app's whole graph.
+const stores = vi.hoisted(() => ({}) as Record<string, unknown>)
+vi.mock('../../store/useCyberspace', () => ({ useCyberspace: (stores.cs = create(() => ({ walking: false }))) }))
+vi.mock('../../store/useTerrain', () => ({ useTerrain: (stores.terrain = create(() => ({ active: false, sheet: false, say: vi.fn() }))) }))
+vi.mock('../../store/useTutorial', () => ({ useTutorial: (stores.tutorial = create(() => ({ active: false }))) }))
+vi.mock('../../store/useWorkshop', () => ({ useWorkshop: (stores.workshop = create(() => ({ open: false }))) }))
+vi.mock('../../store/useGame', () => ({ useGame: (stores.game = create(() => ({ session: null }))) }))
+
+import {
+  FREED_HINT, LOCKED_HINT, claimMouseLock, escFreedMouse, lockSwallowedPress, lockWanted, mouseLocked,
+  recapture, recaptureOnTap, resetMouseLockForTests, useMouseLock,
+} from '../useMouseLock'
+import { registerEscape } from '../useEscape'
+import { clearWalkLook, takeWalkLook } from '../../lib/walkLook'
+import { WalkMouseLock } from '../../hud/WalkMouseLock'
+import { mount, textOf, type Host, type Mounted } from '../../test/elementRoot'
+
+type Listener = (e: Event) => void
+class Bus {
+  private on = new Map<string, Set<Listener>>()
+  addEventListener(t: string, f: Listener): void { (this.on.get(t) ?? this.on.set(t, new Set()).get(t)!).add(f) }
+  removeEventListener(t: string, f: Listener): void { this.on.get(t)?.delete(f) }
+  fire(t: string, props: Record<string, unknown> = {}): void { const e = Object.assign(new Event(t), props); for (const f of [...(this.on.get(t) ?? [])]) f(e) }
+  count(t: string): number { return this.on.get(t)?.size ?? 0 }
+}
+
+let fine = true
+let refuse = false
+let modal = false
+const doc = Object.assign(new Bus(), {
+  pointerLockElement: null as unknown,
+  exitPointerLock: vi.fn(() => { if (!doc.pointerLockElement) return; doc.pointerLockElement = null; doc.fire('pointerlockchange') }),
+  querySelector: (sel: string): unknown => (sel.includes('aria-modal') ? (modal ? {} : null) : sel.includes('data-scene') ? canvas : null),
+})
+const canvas = {
+  tagName: 'CANVAS',
+  dataset: { scene: 'main' },
+  requestPointerLock: vi.fn(() => {
+    if (refuse) { doc.fire('pointerlockerror'); return }
+    doc.pointerLockElement = canvas
+    doc.fire('pointerlockchange')
+  }),
+}
+const win = new Bus()
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  fine = true
+  refuse = false
+  modal = false
+  doc.pointerLockElement = null
+  doc.exitPointerLock.mockClear()
+  canvas.requestPointerLock.mockClear()
+  vi.stubGlobal('document', doc)
+  vi.stubGlobal('Element', class { requestPointerLock(): void {} })
+  // The window: this realm's timers, with its own listeners and a desktop's (or a phone's) pointer.
+  const w = globalThis as unknown as Record<string, unknown>
+  w.matchMedia = () => ({ matches: fine })
+  w.addEventListener = win.addEventListener.bind(win)
+  w.removeEventListener = win.removeEventListener.bind(win)
+  resetMouseLockForTests()
+  clearWalkLook()
+  ;(stores.cs as { setState: (s: object) => void }).setState({ walking: false })
+  ;(stores.terrain as { setState: (s: object) => void }).setState({ active: false, sheet: false })
+  ;(stores.tutorial as { setState: (s: object) => void }).setState({ active: false })
+})
+afterEach(() => {
+  resetMouseLockForTests()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+const beat = (): Promise<void> => Promise.resolve()
+const press = (pointerType = 'mouse', button = 0): void => win.fire('pointerdown', { pointerType, button })
+
+describe('a claim', () => {
+  it('captures the mouse on the scene canvas on a desktop, and says so once', () => {
+    const onLocked = vi.fn()
+    claimMouseLock({ onLocked })
+    expect(canvas.requestPointerLock).toHaveBeenCalledTimes(1)
+    expect(mouseLocked()).toBe(true)
+    expect(useMouseLock.getState()).toEqual({ wanted: true, locked: true })
+    expect(onLocked).toHaveBeenCalledWith(true)
+    doc.exitPointerLock()
+    recapture()
+    expect(onLocked).toHaveBeenLastCalledWith(false)
+  })
+
+  it('does nothing on touch: the pad and LOOK stay as they are', () => {
+    fine = false
+    const release = claimMouseLock()
+    expect(canvas.requestPointerLock).not.toHaveBeenCalled()
+    expect(lockWanted()).toBe(false)
+    release()
+  })
+
+  it('a refused capture leaves the mouse free and still wanted, and is no loss for Esc', () => {
+    refuse = true
+    claimMouseLock()
+    expect(mouseLocked()).toBe(false)
+    expect(useMouseLock.getState()).toEqual({ wanted: true, locked: false })
+    expect(escFreedMouse()).toBe(false)
+  })
+
+  it('captured, the mouse turns the view as a drag on the scene does', () => {
+    claimMouseLock()
+    doc.fire('pointermove', { pointerType: 'mouse', movementX: 30, movementY: -6 })
+    const [dx, dy] = takeWalkLook(10)
+    expect(dx).toBeCloseTo(30)
+    expect(dy).toBeCloseTo(-6)
+    // Freed, a bare mouse turns nothing.
+    doc.exitPointerLock()
+    doc.fire('pointermove', { pointerType: 'mouse', movementX: 30, movementY: 0 })
+    expect(takeWalkLook(10)).toEqual([0, 0])
+  })
+
+  it('a menu, a dialog or the mode\'s own panel opening frees the mouse, and nothing takes it again by itself', () => {
+    let sheet = false
+    claimMouseLock({ busy: () => sheet })
+    const off = registerEscape('menu', () => {})
+    vi.advanceTimersByTime(250)
+    expect(mouseLocked()).toBe(false)
+    off()
+    vi.advanceTimersByTime(1000)
+    expect(mouseLocked()).toBe(false)
+    expect(canvas.requestPointerLock).toHaveBeenCalledTimes(1)
+    // A dialog over everything.
+    recapture()
+    modal = true
+    expect(recapture()).toBe(false)
+    vi.advanceTimersByTime(250)
+    expect(mouseLocked()).toBe(false)
+    modal = false
+    // The mode's own (TERRAIN's bag).
+    recapture()
+    expect(mouseLocked()).toBe(true)
+    sheet = true
+    vi.advanceTimersByTime(250)
+    expect(mouseLocked()).toBe(false)
+  })
+
+  it('lets go a beat after the last claim goes, and a claim handed over in the same beat keeps the lock', async () => {
+    const terrain = claimMouseLock()
+    terrain()
+    const walk = claimMouseLock()
+    await beat()
+    expect(mouseLocked()).toBe(true)
+    expect(doc.exitPointerLock).not.toHaveBeenCalled()
+    walk()
+    expect(mouseLocked()).toBe(true)
+    await beat()
+    expect(mouseLocked()).toBe(false)
+    expect(lockWanted()).toBe(false)
+    expect(useMouseLock.getState()).toEqual({ wanted: false, locked: false })
+    // Every listener is gone with it.
+    expect(doc.count('pointerlockchange') + doc.count('pointermove') + win.count('pointerdown')).toBe(0)
+  })
+
+  it('remembers the Esc that just freed the mouse, briefly', () => {
+    claimMouseLock()
+    expect(escFreedMouse()).toBe(false)
+    doc.exitPointerLock()
+    expect(escFreedMouse()).toBe(true)
+    expect(escFreedMouse(performance.now() + 1000)).toBe(false)
+  })
+})
+
+describe("WALK's click (no cross to aim with)", () => {
+  it('a click while captured frees the mouse and is swallowed; the next mouse tap on open scene takes it again', () => {
+    claimMouseLock({ freeOnClick: true })
+    expect(mouseLocked()).toBe(true)
+    press()
+    expect(mouseLocked()).toBe(false)
+    expect(lockSwallowedPress()).toBe(true)
+    // That same click's tap means nothing else: it neither folds the controls nor captures again.
+    expect(recaptureOnTap()).toBe(true)
+    expect(canvas.requestPointerLock).toHaveBeenCalledTimes(1)
+    // The next press, free: the scene's targets have it first; a tap on open scene captures.
+    press()
+    expect(lockSwallowedPress()).toBe(false)
+    expect(recaptureOnTap()).toBe(true)
+    expect(mouseLocked()).toBe(true)
+  })
+
+  it('a finger never captures, and a right click while captured does not free', () => {
+    claimMouseLock({ freeOnClick: true })
+    press('mouse', 2)
+    expect(mouseLocked()).toBe(true)
+    doc.exitPointerLock()
+    press('touch')
+    expect(recaptureOnTap()).toBe(false)
+    expect(mouseLocked()).toBe(false)
+  })
+
+  it("TERRAIN's claim is not WALK's: its clicks are its own (mine and place) and a tap does not capture through WALK's path", () => {
+    claimMouseLock({})
+    press()
+    expect(mouseLocked()).toBe(true)
+    expect(lockSwallowedPress()).toBe(false)
+    doc.exitPointerLock()
+    press()
+    expect(recaptureOnTap()).toBe(false)
+  })
+})
+
+/** The hint line on screen, if any. */
+function hintOf(m: Mounted): Host | null {
+  return m.all().find((h) => String(h.props.className ?? '').split(' ').includes('walklock__hint')) ?? null
+}
+/** Let React run what it scheduled, on the fake clock (elementRoot's settled waits on real timeouts). */
+const settled = async (): Promise<void> => { await vi.advanceTimersByTimeAsync(20) }
+async function run<T>(p: Promise<T>): Promise<T> { await vi.advanceTimersByTimeAsync(50); return p }
+
+describe('WalkMouseLock', () => {
+  const set = (store: unknown, s: object): void => (store as { setState: (s: object) => void }).setState(s)
+
+  it('claims the mouse while walking, steps aside for TERRAIN, and lets go on leaving WALK', async () => {
+    const m = await run(mount(createElement(WalkMouseLock)))
+    expect(canvas.requestPointerLock).not.toHaveBeenCalled()
+    set(stores.cs, { walking: true })
+    await settled()
+    expect(mouseLocked()).toBe(true)
+    expect(lockWanted()).toBe(true)
+    // TERRAIN on: WALK's claim steps aside (TERRAIN's own takes over in the app); here none is left, so it lets go.
+    set(stores.terrain, { active: true })
+    await settled()
+    expect(lockWanted()).toBe(false)
+    expect(mouseLocked()).toBe(false)
+    set(stores.terrain, { active: false })
+    await settled()
+    expect(lockWanted()).toBe(true)
+    set(stores.cs, { walking: false })
+    await settled()
+    expect(lockWanted()).toBe(false)
+    expect(mouseLocked()).toBe(false)
+    await run(m.unmount())
+  })
+
+  it('draws no cross and no dot: only the calm line, which fades', async () => {
+    set(stores.cs, { walking: true })
+    const m = await run(mount(createElement(WalkMouseLock)))
+    await settled()
+    const hint = hintOf(m)!
+    expect(hint).toBeTruthy()
+    expect(textOf(hint)).toContain(LOCKED_HINT)
+    expect(hint.props.className).toContain('is-shown')
+    expect(m.all().map((h) => String(h.props.className ?? '')).join(' ')).not.toMatch(/crosshair|reticle|dot/i)
+    vi.advanceTimersByTime(4000)
+    await settled()
+    expect(hintOf(m)!.props.className).not.toContain('is-shown')
+    // Freed with Esc: how to look again, for a moment.
+    doc.exitPointerLock()
+    await settled()
+    vi.advanceTimersByTime(300)
+    await settled()
+    expect(textOf(hintOf(m)!)).toContain(FREED_HINT)
+    expect(hintOf(m)!.props.className).toContain('is-shown')
+    await run(m.unmount())
+  })
+
+  it('leaves the mouse free while the tutorial runs', async () => {
+    set(stores.tutorial, { active: true })
+    set(stores.cs, { walking: true })
+    const m = await run(mount(createElement(WalkMouseLock)))
+    await settled()
+    expect(canvas.requestPointerLock).not.toHaveBeenCalled()
+    expect(recaptureOnTap()).toBe(false)
+    await run(m.unmount())
+  })
+})
+
+describe('both modes share it', () => {
+  const src = (p: string): string => readFileSync(resolve(__dirname, p), 'utf8')
+  it('TERRAIN and WALK claim through useMouseLock, and nothing else asks for the lock', () => {
+    expect(src('../../terrain/TerrainView.tsx')).toMatch(/claimMouseLock\(/)
+    expect(src('../../hud/WalkMouseLock.tsx')).toMatch(/useMouseLockClaim\(/)
+    expect(src('../../terrain/TerrainView.tsx')).not.toMatch(/requestPointerLock|pointerlockchange/)
+    expect(src('../../hud/WalkMouseLock.tsx')).not.toMatch(/requestPointerLock|pointerlockchange/)
+  })
+  it('the copy is terse, with no em dash', () => {
+    for (const s of [LOCKED_HINT, FREED_HINT]) {
+      expect(s).not.toMatch(/—/)
+      expect(s).not.toMatch(/\bstand(s|ing)?\b/i)
+      expect(s.split(' ').length).toBeLessThanOrEqual(5)
+    }
+  })
+})

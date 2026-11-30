@@ -127,6 +127,8 @@ export class TvEditsFx {
   private readonly burstBase: ShaderMaterial
   private readonly ghostMaterial: ShaderMaterial
   private readonly bursts = new Map<number, Shown & { end: number }>()
+  /** The same bursts as a list, walked each frame by index (a Map's iterator is made anew each time). */
+  private readonly burstList: Array<Shown & { end: number; id: number }> = []
   private readonly ghosts = new Map<string, Shown & { from: string }>()
   private seen = -1
   private readonly xyz: [number, number, number] = [0, 0, 0]
@@ -159,7 +161,9 @@ export class TvEditsFx {
       this.seen = edits.version
       for (const b of edits.bursts) {
         if (this.bursts.has(b.id) || now - b.start >= BURST_MS) continue
-        this.bursts.set(b.id, this.buildBurst(b))
+        const built = { ...this.buildBurst(b), id: b.id }
+        this.bursts.set(b.id, built)
+        this.burstList.push(built)
         added = true
       }
       for (const [key, g] of this.ghosts) {
@@ -174,10 +178,12 @@ export class TvEditsFx {
         added = true
       }
     }
-    for (const [id, b] of this.bursts) {
+    for (let i = this.burstList.length - 1; i >= 0; i--) {
+      const b = this.burstList[i]
       if (now < b.end) continue
       this.dropShown(b)
-      this.bursts.delete(id)
+      this.bursts.delete(b.id)
+      this.burstList.splice(i, 1)
     }
     return added
   }
@@ -195,6 +201,7 @@ export class TvEditsFx {
     for (const b of this.bursts.values()) this.dropShown(b)
     for (const g of this.ghosts.values()) this.dropShown(g)
     this.bursts.clear()
+    this.burstList.length = 0
     this.ghosts.clear()
     this.burstBase.dispose()
     this.ghostMaterial.dispose()

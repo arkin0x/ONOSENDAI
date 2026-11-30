@@ -14,6 +14,10 @@
  * Rig does, so a re-anchor is not a lurch. Your own orbit and zoom stand down
  * while TV is on; there is nothing to steer.
  *
+ * A TERRAIN shot (lib/tv/terrainShot.ts) has a camera of its own: a short
+ * orbit round to behind the avatar, then over its shoulder through the
+ * blocks, with the ant-farm cutaway (scene/tvTerrainCamera.ts).
+ *
  * Each avatar draws the line behind it of where the tape has shown it go
  * (TvTrail), as your own chain's trail is drawn outside TV. Always, whatever
  * the viewer's Chain trail switch says (owner's ruling, 2026-11-30): on TV
@@ -33,7 +37,7 @@ import { useAvatarFace } from '../store/avatarFace'
 import { committedAnchor, committedScale } from '../lib/renderFrame'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { broadcastScale } from '../lib/tv/broadcast'
-import { framingProgress, shownAvatars, useTv } from '../store/useTv'
+import { framingProgress, shotElapsed, shownAvatars, useTv } from '../store/useTv'
 import { useProfile } from '../hooks/useProfile'
 import { OtherAvatar } from './OtherAvatar'
 import { tvName } from '../lib/tv/text'
@@ -44,8 +48,12 @@ import { TvJump } from './TvJump'
 import { TvTrail } from './TvTrail'
 import { TvFinds } from './TvFinds'
 import { TvTerrain } from './TvTerrain'
-import { terrainOn } from '../store/useTvTerrain'
-import { TERRAIN_ORBIT_SPEED, terrainCameraDirection } from './tvTerrainCamera'
+import { terrainOn, tvTerrainVoxels } from '../store/useTvTerrain'
+import { terrainStep } from '../lib/tv/terrainShot'
+import { moveHeading } from '../lib/tv/terrainCamera'
+import type { Shot } from '../lib/tv/director'
+import { ORBIT_MIN_DISTANCE } from './camera'
+import { TERRAIN_ORBIT_SPEED, TvTerrainRig, terrainCameraDirection, type TerrainRigInput } from './tvTerrainCamera'
 
 const REACH = GRID_RADIUS * 8
 /** The orbit's turn, radians a second: a full circle in a little under two minutes. */
@@ -238,8 +246,19 @@ export function followStep(f: TvFollow, frame: TvFollowFrame, axes: ViewAxes, k:
   return step
 }
 
+const openingScratch = new Vector3()
+
+/** A TERRAIN shot's first move across the ground (from, to), where its establishing orbit ends behind; null when it has none. */
+export function openingMove(shot: Shot | null, axes: ViewAxes): [Position, Position] | null {
+  if (!shot) return null
+  for (const b of shot.beats) {
+    if (terrainStep(b) && moveHeading(b.from.position, b.action.position, axes, openingScratch)) return [b.from.position, b.action.position]
+  }
+  return null
+}
+
 function TvCamera({ axes }: { axes: ViewAxes }): null {
-  const controls = useThree((s) => s.controls) as unknown as { enabled: boolean; target: Vector3; object: { position: Vector3 }; update: () => void } | null
+  const controls = useThree((s) => s.controls) as unknown as { enabled: boolean; minDistance: number; target: Vector3; object: { position: Vector3 }; update: () => void } | null
   const follow = useRef<TvFollow>({ smooth: null, was: null })
   /** Where the camera stood and looked on the last frame drawn, for a held one. */
   const pose = useRef<{ position: Vector3; target: Vector3 } | null>(null)
@@ -251,12 +270,22 @@ function TvCamera({ axes }: { axes: ViewAxes }): null {
   const sunDir = useMemo(() => new Vector3(...renderDirection(axes, 'z')), [axes])
   const at = useMemo(() => new Vector3(), [])
   const subjectAt = useMemo(() => new Vector3(), [])
+  /** A TERRAIN shot's chase camera and cutaway (scene/tvTerrainCamera.ts). */
+  const rig = useMemo(() => new TvTerrainRig(), [])
+  const rigIn = useMemo<TerrainRigInput>(() => ({
+    cam: { mode: 'chase' }, elapsed: 0, progress: 0, framing: useTv.getState().framing, cut: true, smooth: new Vector3(), subject: new Vector3(),
+    avatar: undefined, drawn: useCyberspace.getState().anchor, scaleExp: 0, axes, voxels: tvTerrainVoxels, opening: null, seed: 0, dt: 0, now: 0,
+  }), [axes])
 
   useEffect(() => {
     if (!controls) return
     controls.enabled = false
-    return () => { controls.enabled = true }
-  }, [controls])
+    return () => {
+      controls.enabled = true
+      controls.minDistance = ORBIT_MIN_DISTANCE
+      rig.idle()
+    }
+  }, [controls, rig])
 
   useFrame((state, dt) => {
     const c = controls
@@ -271,10 +300,12 @@ function TvCamera({ axes }: { axes: ViewAxes }): null {
     // The push-in: from the framing's start distance to its end, eased out.
     const p = framingProgress()
     const wantDist = tv.framing.from + (tv.framing.to - tv.framing.from) * (1 - (1 - p) ** 2)
+    const drawn = committedAnchor() ?? s.anchor
+    const drawnExp = committedScale() ?? s.scaleExp
     const step = followStep(follow.current, {
       anchor: s.anchor,
-      drawn: committedAnchor() ?? s.anchor,
-      scaleExp: committedScale() ?? s.scaleExp,
+      drawn,
+      scaleExp: drawnExp,
       cutAt: tv.cutAt,
       live: s.cursorOffset(),
       subject: subject ? subject.getWorldPosition(subjectAt) : null,
@@ -290,6 +321,42 @@ function TvCamera({ axes }: { axes: ViewAxes }): null {
       return
     }
     const smooth = follow.current.smooth as Vector3
+    // A TERRAIN shot's chase (scene/tvTerrainCamera.ts): over the shoulder as
+    // space allows, first person on a stretch of a long run, the cutaway
+    // when blocks hide the avatar. Its arm can come closer than an orbit's
+    // shortest, so the controls' clamp steps back with it while it runs.
+    const terrainCam = terrainOn(tv) ? tv.terrain : null
+    if (terrainCam && terrainCam.mode === 'chase' && tv.shot) {
+      // One input object, filled in place: nothing made per frame.
+      const ri = rigIn
+      ri.cam = terrainCam
+      ri.elapsed = shotElapsed()
+      ri.progress = p
+      ri.framing = tv.framing
+      ri.cut = step === 'cut'
+      ri.smooth = smooth
+      ri.subject = subject ? subjectAt : smooth
+      ri.avatar = tv.avatars[tv.shot.pubkey]
+      ri.drawn = drawn
+      ri.scaleExp = drawnExp
+      ri.axes = axes
+      ri.opening = step === 'cut' ? openingMove(tv.shot, axes) : null
+      ri.seed = theta.current
+      ri.dt = dt
+      ri.now = performance.now()
+      rig.frame(ri)
+      c.minDistance = Math.min(ORBIT_MIN_DISTANCE, rig.arm * 0.5)
+      c.target.copy(rig.target)
+      c.object.position.copy(rig.eye)
+      c.update()
+      dist.current = rig.arm
+      pose.current ??= { position: new Vector3(), target: new Vector3() }
+      pose.current.position.copy(c.object.position)
+      pose.current.target.copy(c.target)
+      return
+    }
+    rig.idle()
+    if (c.minDistance !== ORBIT_MIN_DISTANCE) c.minDistance = ORBIT_MIN_DISTANCE
     if (step === 'cut') {
       dist.current = wantDist
       look.current = null
@@ -297,8 +364,8 @@ function TvCamera({ axes }: { axes: ViewAxes }): null {
     // A shot that follows straight on keeps its camera and eases to any change.
     const kc = 1 - Math.exp(-dt / TV_CAMERA_TAU)
     dist.current = (dist.current ?? wantDist) + (wantDist - (dist.current ?? wantDist)) * kc
-    // A TERRAIN shot has a camera of its own (scene/tvTerrainCamera.ts): the seam the chase camera plugs into.
-    const terrain = terrainOn(tv) ? tv.terrain : null
+    // A TERRAIN shot taken as an orbit throughout (scene/tvTerrainCamera.ts).
+    const terrain = terrainCam
     theta.current += dt * (terrain ? TERRAIN_ORBIT_SPEED : TV_ORBIT_SPEED) * tv.framing.spin
     if (terrain) terrainCameraDirection(terrain, tv.framing, theta.current, want)
     else framingDirection(tv.framing, theta.current, sunDir, want)

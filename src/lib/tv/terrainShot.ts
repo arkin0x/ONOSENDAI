@@ -21,9 +21,7 @@
  * The camera (owner, 2026-11-28, ruled A): an over-the-shoulder camera 1 to 6
  * blocks behind as space allows, first person as a variation on long runs,
  * and an "ant farm" cutaway that fades the blocks between the camera and the
- * player. Those come in a later change; for now a TERRAIN shot is a close
- * orbit (TerrainCamera 'orbit'), and the mode is the seam where the chase
- * camera plugs in (scene/tvTerrainCamera.ts).
+ * player (lib/tv/terrainCamera.ts, scene/tvTerrainCamera.ts).
  *
  * Pure: the store flags beats once the reader has their chunks.
  */
@@ -37,16 +35,8 @@ export const TERRAIN_STEP_GIBSONS = 16n
 /** The zoom a TERRAIN shot plays at: one block (a gibson) a cell. */
 export const TERRAIN_SCALE_EXP = 0
 
-/**
- * How the camera takes a TERRAIN shot. Only 'orbit' for now; the chase
- * camera ('chase', with 'first-person' on long runs) and the cutaway come
- * later (owner, 2026-11-28).
- */
-export type TerrainCameraMode = 'orbit'
-
-export interface TerrainCamera {
-  mode: TerrainCameraMode
-}
+/** How the camera takes a TERRAIN shot: lib/tv/terrainCamera.ts. */
+export type { TerrainCamera, TerrainCameraMode } from './terrainCamera'
 
 /** Whether a beat's step is a TERRAIN-sized one: in one plane, at most TERRAIN_STEP_GIBSONS on each axis, and not a jump or a spawn. */
 export function terrainStep(b: Beat): boolean {

@@ -29,9 +29,10 @@ import { loadV1HopList } from '../lib/v1HopList'
 import { useProfiles } from './useProfiles'
 import { isBroadcast, reloadBroadcast } from '../lib/tv/broadcast'
 import { Dwell, dwellLimits, onAir } from '../lib/tv/dwell'
-import { Director, JUMP_LINE_S, JUMP_S, JUMP_WARP_S, MAX_SHOT_S, isJump, shotFraming, type Beat, type Framing, type Shot, type TapeItem } from '../lib/tv/director'
+import { Director, feedInOrder, JUMP_LINE_S, JUMP_S, JUMP_WARP_S, MAX_SHOT_S, isJump, shotFraming, type Beat, type Framing, type Shot, type TapeItem } from '../lib/tv/director'
 import type { HintBox } from '../lib/hint'
 import { TapeReader, V2_EPOCH, randomStart, type Ask, TapeUnanswered } from '../lib/tv/tape'
+import { makeLayerNear } from '../lib/tv/terrainShot'
 import { loadCensus, loadChainHistory, type Census, type ChainHistory } from '../lib/tv/stats'
 import { MAX_SCALE_EXP, type Position } from '../lib/space'
 import { coordToXyz } from 'cyberspace-core'
@@ -62,7 +63,7 @@ import { withoutMuted } from '../lib/muteList'
 import { setTvOn } from './tvOn'
 import { TERRAIN_SCALE_EXP, isTerrainShot, terrainFraming, type TerrainCamera } from '../lib/tv/terrainShot'
 import { terrainCameraFor } from '../lib/tv/terrainCamera'
-import { newTapeTvTerrain, startTvTerrain, stopTvTerrain, terrainOn, tvTerrainTick } from './useTvTerrain'
+import { newTapeTvTerrain, startTvTerrain, stopTvTerrain, terrainOn, tvTerrainOn, tvTerrainTick } from './useTvTerrain'
 
 /** Where an avatar stands on the tape, and since when. */
 export interface TvAvatar {
@@ -606,13 +607,14 @@ async function readMore(id: number, t: number): Promise<void> {
   const current = (): boolean => live(id, t) && r === reader
   try {
     while (current() && dwell.playable(queue, performance.now()) < QUEUE_LOW && !r.caughtUp) {
-      const { beats, items } = await r.read()
+      const { beats, items, layers, hidden } = await r.read()
       if (!current()) return
       failures = 0
       // Nothing by someone blocked, or muted by its id, goes on air (store/useMutes).
       const muted = useMutes.getState().muted
       const me = useCyberspace.getState().identity.pubkey
-      for (const b of withoutMuted(beats, muted, me)) d.add(b)
+      // The moves, the block layers (TERRAIN work, lib/tv/director.ts addLayer) and the moves left off the tape, in signing order.
+      feedInOrder(d, withoutMuted(beats, muted, me), withoutMuted(layers, muted, me), hidden)
       for (const item of withoutMuted(items, muted, me)) d.addItem(item)
       queue.push(...d.release(r.readTo - 1))
     }
@@ -1177,7 +1179,9 @@ async function tune(id: number): Promise<void> {
   if (id !== run) return
   const t = ++tape
   reader = null
-  director = new Director()
+  // Block layers play only where TERRAIN plays on TV (store/useTvTerrain.ts tvTerrainOn): off on the stream until it is measured.
+  const terrain = tvTerrainOn()
+  director = new Director(terrain ? { near: makeLayerNear() } : {})
   queue = []
   retryAt = 0
   failures = 0
@@ -1210,7 +1214,7 @@ async function tune(id: number): Promise<void> {
   useTv.setState({ status: 'tuning' })
   // From a shot's length before the event, so the trip it belongs to is
   // seen from its start rather than joined in the middle.
-  reader = new TapeReader(Math.max(V2_EPOCH, from - MAX_SHOT_S), askTapeWithin)
+  reader = new TapeReader(Math.max(V2_EPOCH, from - MAX_SHOT_S), askTapeWithin, undefined, true, tvTerrainOn())
   void readMore(id, t)
 }
 

@@ -352,7 +352,8 @@ export function chironDoing(shot: Shot, played: number): string {
   const ride = shot.prelude ? shot.beats[0].action : null
   if (!last && ride?.fromHeight !== undefined && ride.toHeight !== undefined) return `HYPERJUMP · BLOCK ${ride.fromHeight} → BLOCK ${ride.toHeight}`
   const trip = shot.beats.length
-  if (last) return `${actionLabel(last.action)}${trip > 1 ? ` · ${played} OF ${trip}` : ''}`
+  // A block layer played where the avatar was (Beat stay, lib/tv/director.ts addLayer): TERRAIN work, not a move.
+  if (last) return `${last.stay ? 'BUILDING' : actionLabel(last.action)}${trip > 1 ? ` · ${played} OF ${trip}` : ''}`
   return trip > 1 ? `${trip} ACTIONS COMING UP` : 'ABOUT TO MOVE'
 }
 

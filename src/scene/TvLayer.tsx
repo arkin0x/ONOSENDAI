@@ -26,7 +26,7 @@
  * (PathTrail). So every viewer, and the stream, sees the same picture.
  */
 
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Vector3 } from 'three'
 import { GRID_RADIUS, originShift, placeCentre, renderDirection, type Position, type ViewAxes } from '../lib/space'
@@ -82,7 +82,10 @@ function TapeAvatar({ pubkey, centre, position, from, born, place, subject, scal
   const profile = useProfile(pubkey)
   // A TERRAIN shot's walker steps over the blocks it crosses rather than gliding through them (lib/tv/terrainGlide.ts).
   const glide = useMemo(() => new GroundGlide(), [])
-  glide.on = ground ? { position, from, plane, centre, axes, voxels: tvTerrainVoxels } : null
+  // What it rests on, handed over after the commit (a layout effect, before the next frame draws), never written during render.
+  useLayoutEffect(() => {
+    glide.on = ground ? { position, from, plane, centre, axes, voxels: tvTerrainVoxels } : null
+  }, [glide, ground, position, from, plane, centre, axes])
   const text = tvName(pubkey, profile?.name)
   // Facing the way it went, from where it was to where it is, as every
   // avatar does after a move (lib/facing.ts; arkinox, 2026-10-18: "when my
@@ -402,7 +405,7 @@ export function TvLayer({ axes }: { axes: ViewAxes }): JSX.Element {
   const anchorPlane = useCyberspace((s) => s.anchorPlane)
   const scaleExp = useCyberspace((s) => s.scaleExp)
   const lining = useTv((s) => s.jump?.phase === 'line')
-  // A TERRAIN shot on screen: its walker follows the ground (lib/tv/terrainGlide.ts).
+  // A TERRAIN shot on screen: its walker follows the ground (lib/tv/terrainGlide.ts), at a block's zoom only (blocks are a gibson a cell there).
   const terrainShot = useTv((s) => terrainOn(s))
   // A CYBERSPACE STATS break is a break like a spot: the same.
   const commercial = useTv((s) => s.ad !== null || s.stats !== null)
@@ -445,7 +448,7 @@ export function TvLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       {/* Trails always, never behind the Chain trail switch (see the top of this file). */}
       {near.map((p) => (p.a.path && p.a.path.length > 1 ? <TvTrail key={`trail-${p.pk}`} pubkey={p.pk} path={p.a.path} place={place} /> : null))}
       {near.map((p) => (
-        <TapeAvatar key={p.pk} pubkey={p.pk} centre={p.centre} position={p.a.position} from={p.a.from} born={p.a.born} place={place} subject={shot?.kind === 'trip' && p.pk === shot.pubkey} scaleExp={scaleExp} plane={p.a.plane} ground={terrainShot && shot?.kind === 'trip' && p.pk === shot.pubkey} axes={axes} />
+        <TapeAvatar key={p.pk} pubkey={p.pk} centre={p.centre} position={p.a.position} from={p.a.from} born={p.a.born} place={place} subject={shot?.kind === 'trip' && p.pk === shot.pubkey} scaleExp={scaleExp} plane={p.a.plane} ground={terrainShot && scaleExp === 0 && shot?.kind === 'trip' && p.pk === shot.pubkey} axes={axes} />
       ))}
     </>
   )

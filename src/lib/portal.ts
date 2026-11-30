@@ -193,7 +193,7 @@ function ownBounds(m: ShardModel): { min: V3; max: V3 } | null {
  * The root's render frame is cyberspace's with Z flipped (sno-core toRender),
  * in model units of 2^unit gibsons each; the box is floored and
  * ceiled to whole gibsons, then grown one gibson each way along its
- * thinnest axis. A pose standing on the Earth (`up`) is not applied: such a
+ * thinnest axis. A pose on the Earth (`up`) is not applied: such a
  * shard is at least 2^27 gibsons out, no window a walker meets.
  */
 export function portalBoxes(root: ShardModel, placed: readonly Placed[], at: Position): PortalBox[] {

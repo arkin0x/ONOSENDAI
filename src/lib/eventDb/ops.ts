@@ -55,6 +55,7 @@ export const eventDbOps = {
 }
 
 export type EventDbOps = typeof eventDbOps
+
 export type EventDbOp = keyof EventDbOps
 
 export interface EventDbRequest { call: number; op: EventDbOp; args: unknown[] }

@@ -8,6 +8,7 @@
  */
 
 import { answer, type EventDbOp, type EventDbOps, type EventDbRequest, type EventDbResponse } from './ops'
+import { laneOf } from './lanes'
 import { onNote, type EventDbNote } from './channel'
 
 /** Who this tab is, in the notes every committed write posts. */
@@ -23,42 +24,34 @@ let worker: Worker | null = null
 let here = typeof Worker === 'undefined'
 let calls = 0
 const waiting = new Map<number, Waiting>()
-/** Calls made on the main thread run one at a time, in the order made, as the worker's do. */
-let hereQueue: Promise<unknown> = Promise.resolve()
+/** Calls made on the main thread run one at a time per lane, in the order made, as the worker's do (lanes.ts). */
+const hereQueues: Record<'main' | 'background', Promise<unknown>> = { main: Promise.resolve(), background: Promise.resolve() }
 
 /**
- * Calls that only read one small record, run at once rather than behind the
- * queue, here and in the worker (workers/events.worker.ts): the look before a
- * move (lib/chainStore.ts rowsHead) must not wait out a whole chain's commit.
- */
-const UNQUEUED: ReadonlySet<string> = new Set(['chainHead'])
-
-/**
- * The worker answers queued calls one at a time, in order, so a call's patience
- * runs only while it is the one being answered: the oldest queued call has a
- * timer, and the ones behind it start theirs when it answers. A call queued
- * behind a whole chain's commit (two minutes' patience) is waiting its turn, not
- * ignored, and must not give the worker up mid-commit (2026-11-30). A call that
- * is not queued (UNQUEUED) has its own timer from the start.
+ * The worker answers each lane's calls one at a time, in order (lanes.ts),
+ * so a call's patience runs only while it is the one being answered in its
+ * lane: the oldest call of each lane has a timer, and the ones behind it start
+ * theirs when it answers. A call queued behind a whole chain's commit (two
+ * minutes' patience) is waiting its turn, not ignored, and must not give the
+ * worker up mid-commit (2026-11-30). A call of the `now` lane has its own timer
+ * from the start.
  */
 function armTimers(): void {
-  let headArmed = false
+  const armed = new Set<string>()
   for (const w of [...waiting.values()].sort((a, b) => a.request.call - b.request.call)) {
-    if (UNQUEUED.has(w.request.op)) {
-      w.timer ??= setTimeout(() => giveUp('did not answer'), w.patienceMs)
-      continue
-    }
-    if (!headArmed) {
-      headArmed = true
+    const lane = laneOf(w.request.op)
+    if (lane === 'now' || !armed.has(lane)) {
+      armed.add(lane)
       w.timer ??= setTimeout(() => giveUp('did not answer'), w.patienceMs)
     } else if (w.timer) { clearTimeout(w.timer); w.timer = null }
   }
 }
 
 function runHere(request: EventDbRequest): Promise<EventDbResponse> {
-  if (UNQUEUED.has(request.op)) return answer(request)
-  const next = hereQueue.then(() => answer(request))
-  hereQueue = next
+  const lane = laneOf(request.op)
+  if (lane === 'now') return answer(request)
+  const next = hereQueues[lane].then(() => answer(request))
+  hereQueues[lane] = next
   return next
 }
 
@@ -99,8 +92,9 @@ function started(): Worker | null {
       // A worker answering is a worker alive: it runs one request at a time, so
       // what waits behind a long one has only been waiting its turn. The call
       // now at the head of the queue starts its patience afresh.
-      if (entry && !UNQUEUED.has(entry.request.op)) {
-        for (const w2 of waiting.values()) if (w2.timer && !UNQUEUED.has(w2.request.op)) { clearTimeout(w2.timer); w2.timer = null }
+      if (entry && laneOf(entry.request.op) !== 'now') {
+        const lane = laneOf(entry.request.op)
+        for (const w2 of waiting.values()) if (w2.timer && laneOf(w2.request.op) === lane) { clearTimeout(w2.timer); w2.timer = null }
       }
       armTimers()
     }

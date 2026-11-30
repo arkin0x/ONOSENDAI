@@ -4399,7 +4399,11 @@ function derive(saved: PersistedChain): {
   const head = actions[actions.length - 1]
   const { position, plane, positionHistory } = standingOf(actions)
   const published: Record<string, PublishStatus> = {}
-  for (const e of saved.events) published[e.id] = saved.published.includes(e.id) ? 'ok' : 'queued'
+  // A Set: an array's includes for each event was a pass over the list per
+  // event, 400 million comparisons on a 20,000-move chain, 4.3 s of every load
+  // and every catch-up's adoption with nothing drawn (2026-11-30, profiled).
+  const ok = new Set(saved.published)
+  for (const e of saved.events) published[e.id] = ok.has(e.id) ? 'ok' : 'queued'
   return {
     events: saved.events,
     genesisId: actions[0].id,

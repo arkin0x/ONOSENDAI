@@ -144,14 +144,15 @@ const measureLoad = async (label, how) => {
 }
 if (MODE === 'reload') {
   const result = { url, chain: evs.length, errors }
-  if (process.env.PROFILE) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start') }
   result.load1 = await measureLoad('load1', () => page.goto(url, { waitUntil: 'commit' }))
+  await sleep(15000)
+  // PROFILE: the second load, from rows the first left settled.
+  if (process.env.PROFILE) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start') }
+  result.load2 = await measureLoad('load2', () => page.reload({ waitUntil: 'commit' }))
   if (process.env.PROFILE) {
     const { profile } = await cdp.send('Profiler.stop')
-    fs.writeFileSync(outFile.replace(/\.json$/, '-load1.cpuprofile'), JSON.stringify(profile))
+    fs.writeFileSync(outFile.replace(/\.json$/, '-load2.cpuprofile'), JSON.stringify(profile))
   }
-  await sleep(15000)
-  result.load2 = await measureLoad('load2', () => page.reload({ waitUntil: 'commit' }))
   result.walk = await walk('after load2')
   fs.writeFileSync(outFile, JSON.stringify(result, null, 1))
   log('done', outFile, 'errors', errors.length)
@@ -177,7 +178,14 @@ result.catchup = { s: Math.round((Date.now() - cu0) / 1000), state: st, peakHeap
 await sleep(8000)
 result.catchup.heapMB = await heap()
 result.catchup.storage = await storage()
-if (MODE === 'catchup') { await sleep(20000); fs.writeFileSync(outFile, JSON.stringify(result, null, 1)); log('done', outFile); await shutdown(0) }
+if (MODE === 'catchup') {
+  // Until the chain's first commit has answered (or two minutes), so the kept profile holds the rows.
+  const t = Date.now()
+  for (let i = 0; i < 240 && !(await page.evaluate(() => !!window.__db?.ops?.commitChain?.length).catch(() => false)); i++) await sleep(500)
+  result.catchup.firstCommitWaitMs = Date.now() - t
+  result.catchup.db = await dbOps()
+  await sleep(5000)
+  fs.writeFileSync(outFile, JSON.stringify(result, null, 1)); log('done', outFile); await shutdown(0) }
 result.catchup.committed = await page.evaluate(async () => { const m = await import('/src/lib/chainStore.ts'); const s = window.__store.getState(); return { ...m.committedHead(s.identity.pubkey), inHand: s.events.length, head: s.prevEventId } }).catch((e) => String(e))
 log('after catchup', JSON.stringify(result.catchup))
 

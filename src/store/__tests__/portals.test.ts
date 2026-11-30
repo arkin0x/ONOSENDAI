@@ -1,0 +1,290 @@
+/**
+ * portals.test.ts - entering a portal (store/usePortals.ts; DECK-0003 §1.19,
+ * §3.6): which portals are watched, stepping in versus passing beside, never
+ * while watching someone, in history or in a free VIEW, ENTER as an ordinary
+ * HOP through COMMIT (the proof is requested from the worker, mocked here,
+ * and nothing is signed until it comes back), and the RETURN PORTAL that
+ * arriving offers, which lines up the next portal placed to lead back.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+if (typeof localStorage === 'undefined') {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+  }
+}
+
+const posted: Array<{ mode: string; to: { x: bigint; y: bigint; z: bigint }; plane: number }> = []
+vi.mock('../../lib/relay', () => ({
+  publishMany: vi.fn(async () => ({ ok: true })),
+  query: vi.fn(async () => []),
+  queryAny: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+}))
+vi.mock('../../lib/chains', async (orig) => ({
+  ...(await orig() as object),
+  fetchChainEvents: vi.fn(async () => []),
+  confirmChainEvents: vi.fn(async () => []),
+}))
+vi.mock('../../lib/workers', async (orig) => ({
+  ...(await orig() as object),
+  postProof: (m: { mode: string; to: { x: bigint; y: bigint; z: bigint }; plane: number }) => { posted.push(m) },
+  cancelProof: () => {},
+}))
+vi.mock('../../hud/ShardThumb', () => ({ ShardThumb: () => null }))
+
+import { fromPayload, type ShardModel } from 'sno-core/shards'
+import { useCyberspace } from '../useCyberspace'
+import { useWalk } from '../useWalk'
+import { placeSpawn } from '../fixtures/placeSpawn'
+import { positionHex } from '../../lib/events'
+import { portalBoxes, portalTo, readPortalTag, withPortalTag } from '../../lib/portal'
+import { checkPortals, enterPortal, portalsAround, resetPortalWatch, setRewalk, usePortals, type WorldPortal } from '../usePortals'
+import { draftDestination, portalDraftKey, seedPortalDraft, usePortalDraft } from '../portalDraft'
+import { makeReturnPortal } from '../../hud/PortalChip'
+import type { WorldItem } from '../useShards'
+import type { Position } from '../../lib/space'
+
+const S = () => useCyberspace.getState()
+/** The proof at rest, as the store starts it. */
+const IDLE_PROOF = { ...useCyberspace.getState().proof, status: 'idle' as const, message: null }
+
+/** A flat pad, 2 gibsons each way, marked PORTAL. */
+function pad(): ShardModel {
+  const m = fromPayload({ v: 2, name: 'pad', unit: 0, mode: 'solid', vertices: [[-2, 0, -2], [2, 0, -2], [2, 0, 2], [-2, 0, 2]], colors: [1, 1, 1, 1], faces: [[0, 1, 2], [0, 2, 3]], portal: true }, 'pad')
+  return m!
+}
+
+/** The portal around a pad hidden at `at`, leading to `to`. */
+function portalAt(at: Position, to: Position, key = 'p1'): WorldPortal {
+  return { key, at, plane: 0, to: portalTo(positionHex(to, 0), 'Deck'), boxes: portalBoxes(pad(), [], at), mine: true }
+}
+
+const off = (p: Position, x: bigint, y: bigint, z: bigint): Position => ({ x: p.x + x, y: p.y + y, z: p.z + z })
+
+/** Put the head (and the cursor) at `p`, as a landing does. */
+function landAt(p: Position): void {
+  useCyberspace.setState({ position: { ...p }, cursor: { ...p }, anchor: { ...p } })
+}
+
+let home: Position
+let padAt: Position
+let dest: Position
+
+beforeEach(async () => {
+  posted.length = 0
+  await placeSpawn()
+  useWalk.getState().exit()
+  S().clearFocus()
+  useCyberspace.setState({ spectate: null, exploreIndex: null, proof: IDLE_PROOF, plan: null, plane: 0, headPlane: 0, anchorPlane: 0 })
+  resetPortalWatch()
+  home = { ...S().position }
+  padAt = off(home, 20n, 0n, 0n)
+  dest = off(home, 60n, 3n, 9n)
+  usePortals.setState({ portals: [portalAt(padAt, dest)] })
+  landAt(home)
+  checkPortals()
+})
+
+describe('which portals are watched', () => {
+  const items = (over: Partial<WorldItem>[]): WorldItem[] => over.map((o, i) => ({
+    key: `k${i}`, type: 'shard', at: { x: 100n, y: 100n, z: 100n }, plane: 0, height: 4, mine: true, shard: pad(),
+    event: { id: 'x', pubkey: 'y', kind: 3330, created_at: 0, content: '', sig: '', tags: [['C', 'c'], ['portal', positionHex({ x: 1n, y: 2n, z: 3n }, 0)]] },
+    ...o,
+  }) as WorldItem)
+
+  it('a hidden shard whose item names a destination, in your plane, near you', async () => {
+    const got = await portalsAround(items([{}]), { x: 110n, y: 100n, z: 100n }, 0)
+    expect(got).toHaveLength(1)
+    expect(got[0].to.position).toEqual({ x: 1n, y: 2n, z: 3n })
+    expect(got[0].boxes[0].thin).toBe('y')
+  })
+
+  it('not one with no portal tag (a window leading nowhere), in the other plane, or far off', async () => {
+    const noTag = { event: { id: 'x', pubkey: 'y', kind: 3330, created_at: 0, content: '', sig: '', tags: [['C', 'c']] } } as Partial<WorldItem>
+    expect(await portalsAround(items([noTag]), { x: 100n, y: 100n, z: 100n }, 0)).toEqual([])
+    expect(await portalsAround(items([{ plane: 1 }]), { x: 100n, y: 100n, z: 100n }, 0)).toEqual([])
+    expect(await portalsAround(items([{}]), { x: 100n + (1n << 20n), y: 100n, z: 100n }, 0)).toEqual([])
+  })
+})
+
+describe('stepping in, or passing beside', () => {
+  it('a HOP that lands on the pad offers ENTER, with the destination and distance', () => {
+    landAt(off(padAt, 0n, 1n, 0n))
+    checkPortals()
+    const o = usePortals.getState().offer
+    expect(o?.to.position).toEqual(dest)
+    expect(o?.to.label).toBe('Deck')
+    expect(o?.distance).toBeGreaterThan(0n)
+  })
+
+  it('a HOP that lands beside the pad offers nothing, and says its name on approach', () => {
+    landAt(off(padAt, 3n, 1n, 0n))
+    checkPortals()
+    expect(usePortals.getState().offer).toBeNull()
+    expect(usePortals.getState().near?.key).toBe('p1')
+  })
+
+  it('a WALK step that jumps across the pad counts; one along its edge does not', () => {
+    useCyberspace.setState({ walking: true, cursor: off(padAt, -8n, 1n, 3n) })
+    checkPortals()
+    useCyberspace.setState({ cursor: off(padAt, 8n, 1n, 3n) })
+    checkPortals()
+    expect(usePortals.getState().offer).toBeNull()
+    useCyberspace.setState({ cursor: off(padAt, -8n, 1n, 0n) })
+    checkPortals()
+    useCyberspace.setState({ cursor: off(padAt, 8n, 1n, 0n) })
+    checkPortals()
+    expect(usePortals.getState().offer?.key).toBe('p1')
+    useCyberspace.setState({ walking: false })
+  })
+
+  it('already inside when the portal was first known: nothing until you leave and come back', () => {
+    resetPortalWatch()
+    landAt(off(padAt, 0n, 1n, 0n))
+    usePortals.setState({ portals: [portalAt(padAt, dest)] })
+    checkPortals()
+    expect(usePortals.getState().offer).toBeNull()
+    landAt(off(padAt, 5n, 1n, 0n))
+    checkPortals()
+    landAt(off(padAt, 1n, 1n, 1n))
+    checkPortals()
+    expect(usePortals.getState().offer?.key).toBe('p1')
+  })
+
+  it('wandering off takes the offer away', () => {
+    landAt(off(padAt, 0n, 1n, 0n))
+    checkPortals()
+    expect(usePortals.getState().offer).not.toBeNull()
+    landAt(off(padAt, 30n, 1n, 0n))
+    checkPortals()
+    expect(usePortals.getState().offer).toBeNull()
+  })
+})
+
+describe('never while watching someone, in history or in a free VIEW', () => {
+  it('spectating', () => {
+    useCyberspace.setState({ spectate: { pubkey: 'b'.repeat(64) } as never })
+    landAt(off(padAt, 0n, 1n, 0n))
+    checkPortals()
+    expect(usePortals.getState().offer).toBeNull()
+    useCyberspace.setState({ spectate: null })
+  })
+
+  it('in your own history', () => {
+    useCyberspace.setState({ exploreIndex: 0 })
+    landAt(off(padAt, 0n, 1n, 0n))
+    checkPortals()
+    expect(usePortals.getState().offer).toBeNull()
+    useCyberspace.setState({ exploreIndex: null })
+  })
+
+  it('in a free VIEW, and an offer up when the view starts goes', () => {
+    landAt(off(padAt, 0n, 1n, 0n))
+    checkPortals()
+    expect(usePortals.getState().offer).not.toBeNull()
+    S().viewHere()
+    checkPortals()
+    expect(usePortals.getState().offer).toBeNull()
+    S().clearFocus()
+  })
+})
+
+describe('ENTER: an ordinary HOP through COMMIT', () => {
+  it('asks the worker for a hop proof to the destination, nothing signed yet, and on landing offers a RETURN PORTAL', async () => {
+    const at = off(padAt, 1n, 1n, 0n)
+    landAt(at)
+    checkPortals()
+    const events = S().events.length
+    const going = enterPortal()
+    await vi.waitFor(() => expect(posted.length).toBe(1))
+    expect(posted[0].mode).toBe('hop')
+    expect(posted[0].to).toEqual(dest)
+    expect(S().events.length).toBe(events)
+    expect(usePortals.getState().entering).toBe(true)
+    // The proof lands and the head is there (what finishProof does after the signature).
+    useCyberspace.setState({ position: { ...dest }, cursor: { ...dest }, proof: IDLE_PROOF, pendingTarget: null })
+    await going
+    const s = usePortals.getState()
+    expect(s.entering).toBe(false)
+    expect(s.offer).toBeNull()
+    expect(s.returnOffer?.to.hex).toBe(positionHex(at, 0))
+    expect(s.arrival?.at).toEqual(dest)
+  })
+
+  it('from WALK: WALK is left for the hop and comes back on landing', async () => {
+    const rewalk = vi.fn()
+    setRewalk(rewalk)
+    useCyberspace.setState({ walking: true, cursor: off(padAt, 0n, 1n, 0n) })
+    landAt(off(padAt, 0n, 1n, 0n))
+    useCyberspace.setState({ walking: true })
+    checkPortals()
+    expect(usePortals.getState().offer).not.toBeNull()
+    const going = enterPortal()
+    await vi.waitFor(() => expect(posted.length).toBe(1))
+    expect(S().walking).toBe(false)
+    useCyberspace.setState({ position: { ...dest }, cursor: { ...dest }, proof: IDLE_PROOF, pendingTarget: null })
+    await going
+    expect(rewalk).toHaveBeenCalledTimes(1)
+  })
+
+  it('a hop that is refused leaves no return offer', async () => {
+    landAt(off(padAt, 0n, 1n, 0n))
+    checkPortals()
+    const going = enterPortal()
+    await vi.waitFor(() => expect(posted.length).toBe(1))
+    useCyberspace.setState({ proof: { ...IDLE_PROOF, status: 'infeasible', message: 'no' }, pendingTarget: null })
+    await going
+    expect(usePortals.getState().entering).toBe(false)
+    expect(usePortals.getState().returnOffer).toBeNull()
+  })
+
+  it('arriving inside a portal at the far end does not offer it back', async () => {
+    const backPad = portalAt(off(dest, 0n, -1n, 0n), padAt, 'p2')
+    usePortals.setState({ portals: [portalAt(padAt, dest), backPad] })
+    landAt(off(padAt, 0n, 1n, 0n))
+    checkPortals()
+    const going = enterPortal()
+    await vi.waitFor(() => expect(posted.length).toBe(1))
+    useCyberspace.setState({ position: { ...dest }, cursor: { ...dest }, proof: IDLE_PROOF, pendingTarget: null })
+    checkPortals()
+    await going
+    checkPortals()
+    expect(usePortals.getState().offer).toBeNull()
+  })
+})
+
+describe('a way back: RETURN PORTAL, one way each', () => {
+  it('MAKE lines up the next portal placed to lead back; NONE and EDIT seed as they say', () => {
+    usePortals.setState({ returnOffer: { to: portalTo(positionHex(padAt, 0)) } })
+    makeReturnPortal()
+    expect(usePortals.getState().returnOffer).toBeNull()
+    const key = portalDraftKey({ type: 'shard', shardId: 'pad' })
+    seedPortalDraft(key)
+    expect(usePortalDraft.getState().source).toBe('return')
+    usePortalDraft.getState().set({ label: 'Start' })
+    expect(draftDestination()?.hex).toBe(positionHex(padAt, 0))
+    expect(draftDestination()?.label).toBe('Start')
+    // The same deploy keeps its draft; the next starts clean.
+    seedPortalDraft(key)
+    expect(usePortalDraft.getState().source).toBe('return')
+    seedPortalDraft(portalDraftKey({ type: 'shard', shardId: 'other' }))
+    expect(draftDestination()).toBeNull()
+    // An EDIT starts from the tag its item has.
+    const tags = withPortalTag([['C', 'c'], ['-']], { hex: positionHex(dest, 0), label: 'Deck' })
+    seedPortalDraft(portalDraftKey({ type: 'shard', shardId: 'e', edit: { eventId: 'e' } }), tags)
+    expect(draftDestination()?.position).toEqual(dest)
+  })
+
+  it('two portals that name each other by coordinate are a pair', () => {
+    const a = withPortalTag([['C', positionHex(padAt, 0)], ['-']], { hex: positionHex(dest, 0), label: 'Deck' })
+    const b = withPortalTag([['C', positionHex(dest, 0)], ['-']], { hex: positionHex(padAt, 0), label: 'Start' })
+    expect(readPortalTag(a)?.hex).toBe(b[0][1])
+    expect(readPortalTag(b)?.hex).toBe(a[0][1])
+  })
+})

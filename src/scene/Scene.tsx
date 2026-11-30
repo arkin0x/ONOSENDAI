@@ -97,6 +97,7 @@ import { SpawnMarker } from './SpawnMarker'
 import { TutorialBoxMark, TutorialTarget } from './TutorialTarget'
 import { TargetAvatars } from './TargetAvatars'
 import { PresenceAvatars } from './PresenceAvatars'
+import { PortalMirrors } from './PortalMirrors'
 import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
 import { PrizeToys } from './PrizeToys'
@@ -286,6 +287,8 @@ export function World(): JSX.Element {
       <TargetAvatars axes={axes} />
       <PresenceAvatars axes={axes} />
       <WorldShards axes={axes} />
+      {/* Portals: the live view through a window near you, the name as you come near, the ring where a portal lands you. */}
+      <PortalMirrors axes={axes} />
       {/* The blocks of the chunks you surveyed, in every mode, and TERRAIN's marks (TerrainLayer). */}
       <TerrainLayer axes={axes} />
       {/* What a smash compiled, waiting where the build stood (PrizeToys). */}

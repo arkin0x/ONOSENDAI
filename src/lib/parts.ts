@@ -174,6 +174,12 @@ export function fetchSettled(ref: Ref): Promise<unknown> {
   return Promise.resolve(settled.get(refKey(ref)) ?? null)
 }
 
+/** What fetchRef already holds for a reference, at once, or undefined: for a question that must not wait (lib/portal.ts containsPortal). */
+export function settledPayload(ref: Ref, ownFirst = false): unknown {
+  const mine = ownFirst ? localPayload(ref) : undefined
+  return mine !== undefined ? mine : settled.get(refKey(ref))
+}
+
 // Pieces opened with the keys of an identity that signed out are dropped (lib/pieceKeys.ts forgetPieceKeys).
 onPiecesForgotten((addresses) => { for (const a of addresses) forgetRef(['a', a]) })
 setPieceCache({ prime: (a, payload) => primeRef(['a', a], payload), drop: (a) => forgetRef(['a', a]) })

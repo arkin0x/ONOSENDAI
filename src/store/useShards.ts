@@ -32,6 +32,8 @@
  * sealed as it is.
  */
 
+import { draftDestination, placesPortal, portalDraftKey, usePortalDraft } from './portalDraft'
+import { withPortalTag } from '../lib/portal'
 import { findCashuToken } from '../lib/cashu'
 import { hasNftLink } from '../lib/nftLink'
 import { clampUnit, normalizeStored, toPayload } from 'sno-core/shards'
@@ -1534,6 +1536,9 @@ export function moneyAsSaved(settings: BagSettings, addsClaimable: boolean): Bag
 function holdsClaimable(items: readonly Pick<NostrEvent, 'kind' | 'content'>[]): boolean {
   return items.some((e) => e.kind === MESSAGE_KIND && claimableText(e.content))
 }
+
+/** Why a portal that would go by reference is refused (DECK-0003 §3.6: its tag stays sealed). */
+export const PORTAL_INLINE_ONLY = 'A portal is hidden inline and this bag cannot hold it inline. Place it in another region or at another height.'
 
 /** How long the upload of PLACE AGAIN's fresh audio copy waits on the signer: a person reads the prompt. */
 const AUDIO_SIGN_PATIENCE_MS = 60_000
@@ -5249,6 +5254,8 @@ export const useShards = create<ShardsState>((set, get) => {
       let pieceObjects: NostrEvent[] = []
       let pieceAddrs: string[] = []
       let innerTemplate: EventTemplate | undefined
+      // A portal's placement carries its tag on the inline item (DECK-0003 §3.6).
+      let portalTagged = false
       // From the Shard Feed: the author's object, by reference (LIVE LINK) or
       // as a copy that credits it (DECK-0003 §3.2; ruling B1).
       const object = pending.type === 'shard' ? pending.object : undefined
@@ -5318,6 +5325,13 @@ export const useShards = create<ShardsState>((set, get) => {
         }
         // Moved, it names the pieces it named (sealed again below when the key changes).
         if (was?.pieces) pieceAddrs = [...was.pieces]
+        // A build holding a portal surface: where it leads is the item's own
+        // `portal` tag (DECK-0003 §3.6), sealed in the bag; NONE writes none,
+        // and an EDIT's old tag goes with it.
+        if (!intoChest && innerTemplate && placesPortal(model) && usePortalDraft.getState().key === portalDraftKey(pending)) {
+          portalTagged = draftDestination() !== null
+          innerTemplate = { ...innerTemplate, tags: withPortalTag(innerTemplate.tags as string[][], draftDestination()) }
+        }
         // Hidden by reference, the shard is one sealed object of its own, held to
         // one event of BAG_SAFE_BYTES as signed, as every hidden object is: one
         // past it is refused here, in words, before any key is worked out or
@@ -5639,6 +5653,9 @@ export const useShards = create<ShardsState>((set, get) => {
             set({ deployNote: 'This bag is full: storing it by reference' })
           }
         }
+        // By reference the item would be a kind 33331 whose tags anyone reads:
+        // a portal's destination stays sealed, so it goes inline or not at all.
+        if (portalTagged && (large || fitted)) throw new Error(PORTAL_INLINE_ONLY)
         // The object goes out first, so a published bag never names something
         // the relay does not have.
         let inner: NostrEvent

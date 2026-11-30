@@ -1064,6 +1064,14 @@ export interface CyberspaceState {
    */
   walkTo: (target: Position, stillAimed: () => boolean) => Promise<void>
   /**
+   * A PORTAL's hop (store/usePortals.ts; DECK-0003 §3.6): the cursor to
+   * `target` in `plane`, and COMMIT, the whole route whatever the move mode,
+   * as AUTOMATIC runs it. Every check, proof, signature and HOSAKA quote is
+   * COMMIT's own: a portal saves the aiming, never the work. Only at your
+   * head, outside WALK (usePortals leaves WALK first).
+   */
+  hopTo: (target: Position, plane: Plane) => Promise<void>
+  /**
    * WALK's next queued step down the lanes (see `lanes`): proved ahead,
    * signed alongside the steps before it, landed in order. 'taken', 'full'
    * (ask again when one lands) or 'serial' (it goes by walkTo once the lanes
@@ -5953,7 +5961,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
    * share every check below; WALK differs only in what it aims at, what
    * counts as still aimed, and that it never asks HOSAKA for a quote.
    */
-  const commitToward = async (walk: { target: Position; stillAimed: () => boolean } | null): Promise<void> => {
+  const commitToward = async (walk: { target: Position; stillAimed: () => boolean } | null, whole = false): Promise<void> => {
     // Is a newer deploy requiring newer chain rules (lib/versionGate.ts)?
     // Asked now, alongside the head checks below, and waited for
     // before any proof is computed or any HOSAKA sats are spent; whyNoMove
@@ -6161,7 +6169,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // declined signature or a step that fails. A long walk is dozens of
     // identical presses otherwise, which is what this is for.
     // A WALK step is one press, so its route is the whole of it.
-    const target = walk || get().moveMode === 'auto' ? { ...cursor } : { ...step.to }
+    const target = walk || whole || get().moveMode === 'auto' ? { ...cursor } : { ...step.to }
     const one = planSummary(position, target, ceilings)
     const funded = one.cloudSteps === 0
     // WALK never pays on its own: a step HOSAKA would have to sell stops the
@@ -6650,6 +6658,14 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   commit: () => commitToward(null),
 
   walkTo: (target, stillAimed) => commitToward({ target, stillAimed }),
+
+  hopTo: async (target, plane) => {
+    if (get().walking || !get().atHead() || get().spectate !== null) return
+    if (get().plane !== plane) get().setPlane(plane)
+    if (get().plane !== plane) return
+    set({ cursor: { ...target } })
+    await commitToward(null, true)
+  },
 
   walkLane: (target) => walkLane(target),
 

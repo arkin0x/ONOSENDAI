@@ -14,6 +14,8 @@
  * with an ease-out, jittering less as they land. Decryption made visible.
  */
 
+import { isPortal } from '../lib/portal'
+import { PortalWindow } from './PortalWindow'
 import { Component, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import {
@@ -372,7 +374,22 @@ export class ShardBoundary extends Component<{ shard: unknown; children: ReactNo
 }
 
 export function ShardMesh(props: Props): ReactNode {
+  // A portal surface in the world (DECK-0003 §1.19): its own faces are a
+  // window (PortalWindow), never its colours; what it places draws as usual.
+  if (props.world && !props.ghost && !props.onFaceClick && isPortal(props.shard)) return <ShardBoundary shard={props.shard}><PortalShard {...props} /></ShardBoundary>
   return <ShardBoundary shard={props.shard}><ShardMeshBody {...props} /></ShardBoundary>
+}
+
+/** A portal surface: the window from its own faces, and its placed objects (if any) drawn as any shard's. */
+function PortalShard(props: Props): JSX.Element {
+  const { shard } = props
+  const placesOnly = useMemo(() => ((shard.parts?.length ?? 0) > 0 ? { ...shard, vertices: [], faces: [], facecolors: undefined } : null), [shard])
+  return (
+    <>
+      <PortalWindow shard={shard} scale={props.scale} pose={props.pose} />
+      {placesOnly && <ShardMeshBody {...props} shard={placesOnly} />}
+    </>
+  )
 }
 
 /**

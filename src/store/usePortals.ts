@@ -1,0 +1,377 @@
+/**
+ * usePortals.ts - entering a portal (owner, 2026-11-30, ruling B: "a
+ * teleporter pad or portal starts an ordinary paid HOP to its destination";
+ * DECK-0003 §1.19, §3.6).
+ *
+ * What it watches: the hidden shards around you whose item carries a
+ * `portal` tag, and the windows in each build (a shard marked PORTAL, itself
+ * or a part inside a frame), each as a box in whole gibsons (lib/portal.ts
+ * portalBoxes). The walker is your cursor in WALK, which is where each step
+ * shows you, and your head otherwise, so a HOP that lands in a window counts
+ * as stepping into it.
+ *
+ * | What happens | What it does |
+ * |---|---|
+ * | a WALK step comes into a window's box, or passes through it | offers ENTER (`offer`): the destination, its distance and the hop's time |
+ * | a HOP lands in a box | the same offer |
+ * | you were already in the box (the page loaded there, the portal was found while you were in it, or you just arrived through it) | nothing until you leave it and come back |
+ * | you move more than OFFER_KEEP gibsons from the window, or start watching someone, or look at history | the offer goes |
+ * | ENTER | the walk's steps land first (WALK waits for its queue), WALK is left, and an ordinary HOP to the destination is committed, the whole route as AUTOMATIC runs it (useCyberspace hopTo): every check, proof, signature and HOSAKA quote is COMMIT's own. On landing, WALK comes back if you were walking (its gravity waits for your first press) |
+ * | arriving | a faint ring where you landed, for you alone (`arrival`), and the offer to make a RETURN PORTAL here leading back (`returnOffer`), which nothing requires |
+ *
+ * Nothing here makes a signature, moves you or publishes anything by itself: ENTER is a
+ * press, and the hop is the HOP's. Watching someone (spectate), your own
+ * history, a free VIEW and BUILD never enter a portal.
+ */
+
+import { create } from 'zustand'
+import type { Plane } from 'cyberspace-core'
+import type { ShardModel } from 'sno-core/shards'
+import { resolveParts, type Placed } from 'sno-core/parts'
+import { settledPayload } from '../lib/parts'
+import { positionHex } from '../lib/events'
+import { useCalibration, recommendedHopHeight } from '../lib/calibration'
+import type { Position } from '../lib/space'
+import { boxCentre, entered, gibsonsBetween, inBox, isPortal, portalBoxes, portalEta, portalTo, readPortalTag, type PortalBox, type PortalEta, type PortalTo } from '../lib/portal'
+import { MAX_COMPUTE_HEIGHT, samePosition, useCyberspace } from './useCyberspace'
+import { useShards, type WorldItem } from './useShards'
+import { useWalk } from './useWalk'
+import { useBuilder } from './useBuilder'
+import { BRIEF_TOAST_MS, useToast } from './useToast'
+
+/** How far from you a portal is watched at all, in gibsons along any axis. */
+export const WATCH_REACH = 4096n
+
+/** How near a portal says its name on approach (`near`), in gibsons. */
+export const APPROACH = 24n
+
+/** How far you may wander from a window before its ENTER goes, in gibsons. */
+export const OFFER_KEEP = 8n
+
+/** How long ENTER waits for WALK's steps to land before it gives up, in ms. */
+export const WALK_SETTLE_WAIT_MS = 20_000
+
+/** How long the arrival ring shows, in ms. */
+export const ARRIVAL_MS = 2_400
+
+/** One portal around you: a hidden shard whose item names a destination, and its windows. */
+export interface WorldPortal {
+  key: string
+  at: Position
+  plane: Plane
+  to: PortalTo
+  boxes: PortalBox[]
+  mine: boolean
+}
+
+export interface PortalOffer {
+  key: string
+  to: PortalTo
+  /** Where you were when you entered: what RETURN leads back to. */
+  from: Position
+  fromPlane: Plane
+  distance: bigint
+  eta: PortalEta
+}
+
+export interface PortalNear {
+  key: string
+  to: PortalTo
+  distance: bigint
+  eta: PortalEta
+}
+
+interface PortalsState {
+  portals: WorldPortal[]
+  near: PortalNear | null
+  offer: PortalOffer | null
+  /** ENTER pressed and the hop not yet landed or stopped. */
+  entering: boolean
+  returnOffer: { to: PortalTo } | null
+  arrival: { at: Position; plane: Plane; t: number } | null
+  enter: () => Promise<void>
+  dismiss: () => void
+  dismissReturn: () => void
+}
+
+export const usePortals = create<PortalsState>((set) => ({
+  portals: [],
+  near: null,
+  offer: null,
+  entering: false,
+  returnOffer: null,
+  arrival: null,
+  enter: () => enterPortal(),
+  dismiss: () => set({ offer: null }),
+  dismissReturn: () => set({ returnOffer: null }),
+}))
+
+/** Window boxes kept per shard, measured from its origin (lib/portal.ts portalBoxes at 0). */
+const boxesOf = new WeakMap<ShardModel, PortalBox[]>()
+const ORIGIN: Position = { x: 0n, y: 0n, z: 0n }
+
+/** What a build's parts resolve to from what is in hand: carried, your own, or fetched already (the world draw fetches the rest). */
+async function placedNow(shard: ShardModel, author: string | null): Promise<{ placed: Placed[]; whole: boolean }> {
+  if (!shard.parts?.length) return { placed: [], whole: true }
+  const placed = await resolveParts(shard, (ref) => Promise.resolve(settledPayload(ref, true) ?? null), { author })
+  const whole = !placed.some(function gone(p): boolean { return p.missing === 'unreachable' || p.children.some(gone) })
+  return { placed, whole }
+}
+
+/** A shard's window boxes from its origin: kept once every part it places was in hand. */
+export async function localBoxes(shard: ShardModel, author: string | null): Promise<PortalBox[]> {
+  const kept = boxesOf.get(shard)
+  if (kept) return kept
+  if (!shard.parts?.length) {
+    const boxes = isPortal(shard) ? portalBoxes(shard, [], ORIGIN) : []
+    boxesOf.set(shard, boxes)
+    return boxes
+  }
+  const { placed, whole } = await placedNow(shard, author)
+  const boxes = portalBoxes(shard, placed, ORIGIN)
+  if (whole) boxesOf.set(shard, boxes)
+  return boxes
+}
+
+function shift(b: PortalBox, at: Position): PortalBox {
+  return { lo: { x: b.lo.x + at.x, y: b.lo.y + at.y, z: b.lo.z + at.z }, hi: { x: b.hi.x + at.x, y: b.hi.y + at.y, z: b.hi.z + at.z }, thin: b.thin }
+}
+
+/** Whether `a` is within `r` gibsons of `b` along every axis. */
+function within(a: Position, b: Position, r: bigint): boolean {
+  const d = (u: bigint, v: bigint): bigint => (u > v ? u - v : v - u)
+  return d(a.x, b.x) <= r && d(a.y, b.y) <= r && d(a.z, b.z) <= r
+}
+
+/** The gibsons from `p` to the nearest point of a box, along the worst axis. */
+export function boxGap(p: Position, b: Pick<PortalBox, 'lo' | 'hi'>): bigint {
+  let gap = 0n
+  for (const k of ['x', 'y', 'z'] as const) {
+    const g = p[k] < b.lo[k] ? b.lo[k] - p[k] : p[k] > b.hi[k] ? p[k] - b.hi[k] : 0n
+    if (g > gap) gap = g
+  }
+  return gap
+}
+
+/** The portals among the world's items around `at` in `plane`, with the windows each build holds. */
+export async function portalsAround(items: readonly WorldItem[], at: Position, plane: Plane): Promise<WorldPortal[]> {
+  const out: WorldPortal[] = []
+  for (const w of items) {
+    if (w.type !== 'shard' || !w.shard || w.plane !== plane || !within(w.at, at, WATCH_REACH)) continue
+    const to = readPortalTag(w.event?.tags)
+    if (!to) continue
+    const boxes = (await localBoxes(w.shard, w.shard.author ?? w.author ?? null)).map((b) => shift(b, w.at))
+    if (boxes.length > 0) out.push({ key: w.key, at: w.at, plane: w.plane, to, boxes, mine: w.mine })
+  }
+  return out
+}
+
+/** Where the walker is, and whether a portal may be entered from here at all. */
+export function walkerNow(cs = useCyberspace.getState()): { at: Position; plane: Plane; walking: boolean } | null {
+  if (!cs.atHead() || cs.spectate !== null || cs.exploreIndex !== null || cs.transit !== null) return null
+  if (cs.viewing() || useBuilder.getState().active) return null
+  return cs.walking ? { at: cs.cursor, plane: cs.plane, walking: true } : { at: cs.position, plane: cs.headPlane, walking: false }
+}
+
+/** The ids of the boxes the walker is inside, and of the boxes known: a box first known with the walker in it offers nothing. */
+const inside = new Set<string>()
+const known = new Set<string>()
+let prev: { at: Position; plane: Plane } | null = null
+
+function etaTo(from: Position, to: PortalTo): PortalEta {
+  return portalEta(from, to.position, to.plane, Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight()), useCalibration.getState().cantorMsByHeight)
+}
+
+/**
+ * One look at the walker against the portals (called on every change of
+ * where it is, and when the portals change). Exported for tests.
+ */
+export function checkPortals(): void {
+  const s = usePortals.getState()
+  const w = walkerNow()
+  if (!w) {
+    prev = null
+    if (s.offer || s.near) usePortals.setState({ offer: null, near: null })
+    return
+  }
+  const from = prev && prev.plane === w.plane ? prev.at : null
+  prev = { at: w.at, plane: w.plane }
+  let offer = s.offer
+  let near: PortalNear | null = null
+  let nearGap: bigint | null = null
+  const seen = new Set<string>()
+  for (const p of s.portals) {
+    if (p.plane !== w.plane) continue
+    let gap: bigint | null = null
+    p.boxes.forEach((b, i) => {
+      const id = `${p.key}#${i}`
+      seen.add(id)
+      const now = inBox(w.at, b)
+      const g = boxGap(w.at, b)
+      if (gap === null || g < gap) gap = g
+      if (!known.has(id)) {
+        known.add(id)
+        if (now) inside.add(id)
+        return
+      }
+      const was = inside.has(id)
+      // A WALK step that jumps clean across a thin window still went through it; a HOP is judged where it lands.
+      const came = now || (w.walking && entered(from, w.at, b))
+      if (now) inside.add(id)
+      else inside.delete(id)
+      if (was || !came || s.entering) return
+      offer = { key: p.key, to: p.to, from: { ...w.at }, fromPlane: w.plane, distance: gibsonsBetween(w.at, p.to.position), eta: etaTo(w.at, p.to) }
+    })
+    if (gap !== null && gap <= APPROACH && (nearGap === null || gap < nearGap)) {
+      nearGap = gap
+      near = { key: p.key, to: p.to, distance: gibsonsBetween(w.at, p.to.position), eta: etaTo(w.at, p.to) }
+    }
+  }
+  for (const id of [...known]) if (!seen.has(id)) { known.delete(id); inside.delete(id) }
+  // Wandered off: the offer goes.
+  if (offer && !s.entering) {
+    const p = s.portals.find((x) => x.key === offer!.key)
+    if (!p || p.plane !== w.plane || p.boxes.every((b) => boxGap(w.at, b) > OFFER_KEEP)) offer = null
+  }
+  if (offer !== s.offer || !sameNear(near, s.near)) usePortals.setState({ offer, near })
+}
+
+function sameNear(a: PortalNear | null, b: PortalNear | null): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.key === b.key && a.distance === b.distance && a.eta.seconds === b.eta.seconds
+}
+
+/** Forget what was inside and known (a new identity, tests). */
+export function resetPortalWatch(): void {
+  inside.clear()
+  known.clear()
+  prev = null
+  usePortals.setState({ portals: [], near: null, offer: null, entering: false, returnOffer: null, arrival: null })
+}
+
+let indexRun = 0
+let indexedAt: { at: Position; plane: Plane } | null = null
+let indexedItems: readonly WorldItem[] | null = null
+
+/** Build the portal index again (when the world's items change, or the walker has gone far). */
+export async function indexPortals(force = false): Promise<void> {
+  const w = walkerNow()
+  if (!w) return
+  const items = useShards.getState().worldItems()
+  if (!force && items === indexedItems && indexedAt && indexedAt.plane === w.plane && within(indexedAt.at, w.at, WATCH_REACH / 4n)) return
+  indexedItems = items
+  indexedAt = { at: { ...w.at }, plane: w.plane }
+  const run = ++indexRun
+  const portals = await portalsAround(items, w.at, w.plane)
+  if (run !== indexRun) return
+  usePortals.setState({ portals })
+  checkPortals()
+}
+
+/** Whether WALK has nothing left to land: no queue, no open segment, no fall or ride, nothing proving. */
+export function walkIdle(): boolean {
+  const wk = useWalk.getState()
+  const cs = useCyberspace.getState()
+  return wk.queue.length === 0 && wk.open === null && wk.running === null && !wk.falling && !wk.riding && cs.proof.status !== 'computing' && cs.plan === null
+}
+
+function waitFor(done: () => boolean, ms: number): Promise<boolean> {
+  if (done()) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const stop = (ok: boolean): void => { if (timer !== null) clearTimeout(timer); unsubA(); unsubB(); resolve(ok) }
+    const look = (): void => { if (done()) stop(true) }
+    const unsubA = useCyberspace.subscribe(look)
+    const unsubB = useWalk.subscribe(look)
+    timer = setTimeout(() => stop(done()), ms)
+  })
+}
+
+/** What WALK is re-entered with after a portal's hop, so the scene opens in WALK as it was left. Replaced in tests. */
+let rewalk: () => void = () => {
+  void import('./padMode').then((m) => m.enterWalk({ noFall: true }))
+}
+export function setRewalk(fn: () => void): void { rewalk = fn }
+
+/**
+ * ENTER: the offered portal's hop. Steps WALK still owes land first, then the
+ * ordinary commit goes to the destination (useCyberspace hopTo). Resolves
+ * when the hop lands or stops.
+ */
+export async function enterPortal(): Promise<void> {
+  const s = usePortals.getState()
+  const offer = s.offer
+  if (!offer || s.entering) return
+  const cs = useCyberspace.getState()
+  if (!walkerNow(cs)) return
+  usePortals.setState({ entering: true })
+  const wasWalking = cs.walking
+  const done = (patch: Partial<PortalsState> = {}): void => usePortals.setState({ entering: false, ...patch })
+  if (wasWalking) {
+    useWalk.getState().settle()
+    if (!(await waitFor(walkIdle, WALK_SETTLE_WAIT_MS))) {
+      useToast.getState().show({ label: 'PORTAL', meta: 'WALK is still landing its steps. Try again.', mark: 'walk', ms: BRIEF_TOAST_MS })
+      done()
+      return
+    }
+    useWalk.getState().exit()
+  }
+  const to = offer.to
+  const started = Date.now()
+  await useCyberspace.getState().hopTo(to.position, to.plane)
+  const arrived = (): boolean => {
+    const n = useCyberspace.getState()
+    return samePosition(n.position, to.position) && n.headPlane === to.plane
+  }
+  const stopped = (): boolean => {
+    const n = useCyberspace.getState()
+    if (n.proof.status === 'infeasible') return true
+    // Nothing on its way any more (refused, cancelled with X, a declined signature) and not there.
+    return Date.now() - started > 250 && n.proof.status !== 'computing' && n.plan === null && n.cloud.status === 'idle' && n.pendingTarget === null
+  }
+  const ok = await waitFor(() => arrived() || stopped(), 24 * 60 * 60 * 1000)
+  if (!ok || !arrived()) {
+    done()
+    return
+  }
+  const back = portalTo(positionHex(offer.from, offer.fromPlane))
+  done({ offer: null, returnOffer: { to: back }, arrival: { at: { ...to.position }, plane: to.plane, t: Date.now() } })
+  if (wasWalking) rewalk()
+}
+
+let watching: (() => void) | null = null
+
+/**
+ * Start watching (App, once): the walker against the portals, and the
+ * index as the world's items change. Returns what stops it.
+ */
+export function watchPortals(): () => void {
+  if (watching) return watching
+  let idx: ReturnType<typeof setTimeout> | null = null
+  const soon = (force = false): void => {
+    if (idx !== null) return
+    idx = setTimeout(() => { idx = null; void indexPortals(force) }, 150)
+  }
+  const unA = useCyberspace.subscribe((n, o) => {
+    if (n.identity.pubkey !== o.identity.pubkey) { resetPortalWatch(); soon(true); return }
+    if (n.cursor !== o.cursor || n.position !== o.position || n.plane !== o.plane || n.headPlane !== o.headPlane || n.walking !== o.walking || n.spectate !== o.spectate || n.exploreIndex !== o.exploreIndex || n.focus !== o.focus) {
+      checkPortals()
+      soon()
+    }
+  })
+  const unB = useShards.subscribe((n, o) => { if (n.mine !== o.mine || n.discovered !== o.discovered) soon(true) })
+  const unC = useBuilder.subscribe((n, o) => { if (n.active !== o.active) checkPortals() })
+  soon(true)
+  watching = () => { unA(); unB(); unC(); if (idx !== null) clearTimeout(idx); watching = null }
+  return watching
+}
+
+/** Just above the top of the window nearest the walker, along cyberspace +Y: where its name is drawn, clear of the window. */
+export function windowTop(p: Pick<WorldPortal, 'boxes'>, at: Position): Position {
+  let best = p.boxes[0]
+  let gap = boxGap(at, best)
+  for (const b of p.boxes) { const g = boxGap(at, b); if (g < gap) { gap = g; best = b } }
+  const c = boxCentre(best)
+  return { x: c.x, y: best.hi.y + 1n, z: c.z }
+}

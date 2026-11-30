@@ -125,6 +125,8 @@ import { SHALLOW_WARN, autoHeightMax, shallowBag, shallowExplain } from '../lib/
 import { CONSTRAINS, CONSTRAIN_TIPS } from '../lib/walkConstrain'
 import { GoArrow } from './ui/GoArrow'
 import { PayTerms } from './ui/PayTerms'
+import { PortalPlaceRow } from './PortalPlaceRow'
+import { placesPortal } from '../store/portalDraft'
 
 /**
  * The bar's classes. `pad` is whether the controls pad is on screen: with it,
@@ -440,6 +442,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     [metered, shard, up, spin, turn, unit, constrain, plane, height],
   )
   const planned = useMemo(() => (posed ? plannedShard(posed, me) : null), [posed, me])
+  // A build holding a portal surface, itself or a part (store/portalDraft.ts): the PORTAL row.
+  const portalHere = useMemo(() => pending?.type === 'shard' && !intoChest && !link && placesPortal(shard), [pending?.type, intoChest, link, shard])
   const sealingId = sealing?.eventId ?? null
   const bagRows = useMemo(
     () => (planned ? bagRowsFor(mine, { region, door: sealing, edit: editRow ?? undefined }) : []),
@@ -762,6 +766,10 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
           </span>
         </DeployRow>
       )}
+
+      {/* Where a portal leads (DECK-0003 §3.6): only for a build that holds a
+          portal surface, sealed in the bag as the item's `portal` tag. */}
+      {portalHere && <PortalPlaceRow editTags={editRow?.inner?.tags} />}
 
       {/* Standing on the ground, where there is ground: dataspace, and big
           enough that an orientation could ever be seen. */}

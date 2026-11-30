@@ -114,14 +114,14 @@ export function terrainFraming(id: string): Framing {
 export const LAYER_NEAR_KEPT = 1024
 
 /**
- * Whether a block layer's public lookup id names a chunk round a place: the
- * chunk the place is in or one of the 26 round it (Director.addLayer, with
+ * The chunk round a place that a block layer's public lookup id names (the
+ * chunk the place is in or one of the 26 round it), or null (Director.addLayer, with
  * the place the tape last showed the layer's author). The lookup id of a
  * chunk is anyone's to work out from its corner (terrainReader.ts
  * chunkRegionKeyOf, about 0.1 ms); the last LAYER_NEAR_KEPT are kept. Only
  * ever asked of the avatar's public place: a layer never says where it is.
  */
-export function makeLayerNear(): (lookupId: string, position: Position, plane: number) => boolean {
+export function makeLayerNear(): ((lookupId: string, position: Position, plane: number) => ChunkBase | null) & { kept: () => number } {
   const ids = new Map<string, string>()
   const idOf = (b: ChunkBase): string => {
     const k = `${b.x.toString(16)}:${b.y.toString(16)}:${b.z.toString(16)}`
@@ -133,5 +133,6 @@ export function makeLayerNear(): (lookupId: string, position: Position, plane: n
     ids.set(k, id)
     return id
   }
-  return (lookupId, position, plane) => neighbourhood(chunkOf(position.x, position.y, position.z, plane), 1).some((b) => idOf(b) === lookupId)
+  const near = (lookupId: string, position: Position, plane: number): ChunkBase | null => neighbourhood(chunkOf(position.x, position.y, position.z, plane), 1).find((b) => idOf(b) === lookupId) ?? null
+  return Object.assign(near, { kept: () => ids.size })
 }

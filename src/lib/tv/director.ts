@@ -44,12 +44,18 @@
  *   them), so a digger still for minutes was cut away. A layer by the
  *   avatar's author, for a chunk round where the tape last showed the avatar
  *   (`near`: its chunk and the 26 round it, by the layer's public lookup id),
- *   plays as a beat of its own there (Beat `stay`, no move): it keeps the
- *   trip open as a move would, or opens one, and its moment on tape is when
- *   the TERRAIN scene draws the blocks it changed. Never after a stretch the
- *   author asked not to be broadcast (`hide`) until a move shows them again,
- *   never where the tape has not shown the avatar, and never placed by the
- *   layer itself: where it plays is only ever the avatar's public place.
+ *   is a beat of its own there (Beat `stay`, no move): it keeps the trip
+ *   open as a move would, or opens one. It is only a candidate here: the
+ *   tape reads a layer's tags and nothing else, so it plays (BUILDING) only
+ *   once the TV terrain reader has accepted that very layer (store/
+ *   useTvTerrain.ts, Beat `accepted`: its builder key valid for its author
+ *   by §4.4, no tagged move of the author's within the reader's look-back
+ *   or its NB_SKEW_S after) and the shot plays in the TERRAIN scene; until
+ *   then it is passed over, and a shot of nothing else is never on air.
+ *   Never after a stretch the author asked not to be broadcast (`hide`)
+ *   until a move shows them again, never where the tape has not shown the
+ *   avatar, and never placed by the layer itself: where it plays is only
+ *   ever the avatar's public place.
  *
  * Pure: the store (store/useTv.ts) feeds it events as the tape loads and
  * plays the shots it releases.
@@ -59,6 +65,7 @@ import type { ActionEvent, NostrEvent } from '../events'
 import type { HintBox } from '../hint'
 import type { ContentsCounts } from '../hidden'
 import type { Position } from '../space'
+import type { ChunkBase } from '../terrain/coords'
 
 /** Longest pause inside one trip; a longer one ends the shot. 30 s covers a hop's proof on a slow phone. */
 export const TRIP_GAP_S = 30
@@ -100,11 +107,18 @@ export interface Beat {
   terrain?: true
   /**
    * Not a move: a block layer its author published where the avatar was
-   * (Director.addLayer), played as a beat that lands where it already is.
-   * Its id is the layer's; its action is a step of no length from the
-   * avatar's last place.
+   * (Director.addLayer), a beat that lands where it already is. Its id is
+   * the layer's; its action is a step of no length from the avatar's last
+   * place; `stayChunk` the chunk the layer's lookup id names.
    */
   stay?: true
+  stayChunk?: ChunkBase
+  /**
+   * A `stay` the TV terrain reader accepted (store/useTvTerrain.ts): that
+   * layer counts in its chunk at its time, by every check the reader makes.
+   * Only an accepted stay plays; any other is passed over.
+   */
+  accepted?: true
 }
 
 /** A block layer on the tape (kind 33339): its id, its author (the `p` tag, not the builder key that signed it), when, and its public lookup id. */
@@ -115,8 +129,8 @@ export interface LayerMark {
   lookupId: string
 }
 
-/** Whether a layer's lookup id names a chunk round a place (the store's: lib/tv/terrainShot.ts makeLayerNear). */
-export type LayerNear = (lookupId: string, position: Position, plane: number) => boolean
+/** The chunk round a place that a layer's lookup id names, or null (the store's: lib/tv/terrainShot.ts makeLayerNear). */
+export type LayerNear = (lookupId: string, position: Position, plane: number) => ChunkBase | null
 
 /** How many authors' last shown beat the director keeps, for their layers. */
 export const SEEN_KEPT = 4096
@@ -255,8 +269,9 @@ export class Director {
     if (!near || !last || m.at < last.at) return false
     if ((this.hiddenAt.get(m.pubkey) ?? -Infinity) >= last.at) return false
     const a = last.action
-    if (!near(m.lookupId, a.position, a.plane)) return false
-    this.add(stayBeat(last, m))
+    const chunk = near(m.lookupId, a.position, a.plane)
+    if (!chunk) return false
+    this.add(stayBeat(last, m, chunk))
     return true
   }
 
@@ -309,28 +324,31 @@ export class Director {
 
 /**
  * Hand one window's moves, block layers and hidden moves to the director in
- * signing order (ties by id): a layer plays where the moves before it left
- * its author, and not after a hidden one (Director.addLayer, hide).
+ * signing order: a layer is a candidate where the moves before it left its
+ * author, and not after a hidden one (Director.addLayer, hide). In one
+ * second, a hidden move goes first, then the moves, then the layers, so a
+ * tagged move signed in the same second as a layer always stops it (ids
+ * break ties within each).
  */
 export function feedInOrder(d: Director, beats: readonly Beat[], layers: readonly LayerMark[], hidden: ReadonlyArray<{ pubkey: string; at: number; id: string }>): void {
-  const all: Array<{ at: number; id: string; run: () => void }> = [
-    ...hidden.map((h) => ({ at: h.at, id: h.id, run: () => d.hide(h.pubkey, h.at) })),
-    ...beats.map((b) => ({ at: b.at, id: b.id, run: () => d.add(b) })),
-    ...layers.map((l) => ({ at: l.at, id: l.id, run: () => { d.addLayer(l) } })),
+  const all: Array<{ at: number; rank: number; id: string; run: () => void }> = [
+    ...hidden.map((h) => ({ at: h.at, rank: 0, id: h.id, run: () => d.hide(h.pubkey, h.at) })),
+    ...beats.map((b) => ({ at: b.at, rank: 1, id: b.id, run: () => d.add(b) })),
+    ...layers.map((l) => ({ at: l.at, rank: 2, id: l.id, run: () => { d.addLayer(l) } })),
   ]
-  all.sort((x, y) => x.at - y.at || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
+  all.sort((x, y) => x.at - y.at || x.rank - y.rank || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
   for (const e of all) e.run()
 }
 
 /** A layer as a beat: a step of no length from where `last` left its avatar. */
-export function stayBeat(last: Beat, m: LayerMark): Beat {
+export function stayBeat(last: Beat, m: LayerMark, chunk: ChunkBase): Beat {
   const a = last.action
   const action: ActionEvent = {
     id: m.id, pubkey: m.pubkey, createdAt: m.at, type: 'hop', name: 'hop', role: 'base',
     coordHex: a.coordHex, position: a.position, plane: a.plane, prevCoordHex: a.coordHex,
     genesisId: a.genesisId, previousId: a.id, proofHash: null, sector: a.sector,
   }
-  return { id: m.id, pubkey: m.pubkey, at: m.at, action, from: { position: a.position, plane: a.plane }, stay: true }
+  return { id: m.id, pubkey: m.pubkey, at: m.at, action, from: { position: a.position, plane: a.plane }, stay: true, stayChunk: chunk }
 }
 
 function byStart(a: Shot, b: Shot): number {

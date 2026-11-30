@@ -232,6 +232,8 @@ export interface TvPicture {
   stats?: { at: number; board: StatsBoard } | null
   /** What TV's scan just opened, newest last, for the ticker (store/useTv finds, findLines). */
   finds?: TvFindLine[]
+  /** The shot on screen plays in the TERRAIN scene, for the shot named (store/useTv `terrain`). */
+  terrain?: { shot: string } | null
 }
 
 /** What the painter needs from outside the store. */
@@ -344,16 +346,23 @@ export function tickerItems(p: TvPicture, name: (pk: string) => string, release:
   return out
 }
 
-/** What the chiron says the shot's avatar did. */
-export function chironDoing(shot: Shot, played: number): string {
+/**
+ * What the chiron says the shot's avatar did. A BUILDING beat (lib/tv/
+ * director.ts Beat `stay`) says BUILDING only where it played (store/useTv
+ * stayPlays: its layer accepted, the shot in the TERRAIN scene); one passed
+ * over says nothing, and the move before it speaks.
+ */
+export function chironDoing(shot: Shot, played: number, terrainShot = false): string {
   if (shot.item) return segmentDoing(shot.item)
-  const last = played > 0 ? shot.beats[played - 1] : null
+  let n = played
+  while (n > 0 && shot.beats[n - 1].stay && !(shot.beats[n - 1].accepted && terrainShot)) n--
+  const last = n > 0 ? shot.beats[n - 1] : null
   // A hyperjump's ride, before it lands: which blocks.
   const ride = shot.prelude ? shot.beats[0].action : null
   if (!last && ride?.fromHeight !== undefined && ride.toHeight !== undefined) return `HYPERJUMP · BLOCK ${ride.fromHeight} → BLOCK ${ride.toHeight}`
   const trip = shot.beats.length
   // A block layer played where the avatar was (Beat stay, lib/tv/director.ts addLayer): TERRAIN work, not a move.
-  if (last) return `${last.stay ? 'BUILDING' : actionLabel(last.action)}${trip > 1 ? ` · ${played} OF ${trip}` : ''}`
+  if (last) return `${last.stay ? 'BUILDING' : actionLabel(last.action)}${trip > 1 ? ` · ${n} OF ${trip}` : ''}`
   return trip > 1 ? `${trip} ACTIONS COMING UP` : 'ABOUT TO MOVE'
 }
 
@@ -1106,7 +1115,7 @@ export class TvPainter {
     if (tagW) this.agentTag(s, narrow, tx + ctx.measureText(name).width + 8 * s, pcy - 3 * s)
     ctx.fillStyle = ACCENT
     ctx.font = `${11 * s}px ${TV_FONT}`
-    ctx.fillText(fit(ctx, chironDoing(shot, p.played), textW), tx, pcy + 14 * s)
+    ctx.fillText(fit(ctx, chironDoing(shot, p.played, !!p.terrain && p.terrain.shot === shot.id), textW), tx, pcy + 14 * s)
     return y
   }
 

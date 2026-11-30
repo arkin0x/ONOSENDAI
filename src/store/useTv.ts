@@ -235,6 +235,23 @@ export { FIT_CELLS, fitScale }
 const TRAIL_KEPT = 256
 
 /** An avatar's path after it steps to `position`: on from where it was in the same plane, else starting there. */
+/** Whether a BUILDING beat (lib/tv/director.ts Beat `stay`) plays: its layer accepted by the TV terrain reader, in a shot playing in the TERRAIN scene. */
+export function stayPlays(b: Beat, terrainShot: boolean): boolean {
+  return b.stay === true && b.accepted === true && terrainShot
+}
+
+/**
+ * Where a beat leaves its avatar. A BUILDING beat moves it nowhere, and
+ * keeps the move it last made (its `from`, so it faces the way it went;
+ * a step of no length would turn it to its rest, facing the black sun),
+ * its trail and its size.
+ */
+export function afterBeat(was: TvAvatar | undefined, b: Beat, now: number): TvAvatar {
+  if (b.stay && was) return { ...was, at: b.at }
+  const spawned = b.action.type === 'spawn'
+  return { position: b.action.position, plane: b.action.plane, at: b.at, from: !spawned && was && was.plane === b.action.plane ? was.position : undefined, born: spawned ? now : was?.born, path: spawned ? [b.action.position] : pathAfter(was, b.action.position, b.action.plane) }
+}
+
 export function pathAfter(was: TvAvatar | undefined, position: Position, plane: number): Position[] {
   if (!was?.path?.length || was.plane !== plane) return [position]
   const last = was.path[was.path.length - 1]
@@ -818,6 +835,8 @@ function beginSegment(shot: Shot, now: number): void {
 }
 
 function beginShot(shot: Shot, now: number, id: number): void {
+  // A shot of nothing but BUILDING beats that cannot play (no layer of them accepted, or not a TERRAIN shot) is never on air.
+  if (shot.kind === 'trip' && shot.beats.length > 0 && shot.beats.every((b) => b.stay && !stayPlays(b, isTerrainShot(shot)))) return
   dwell.onScreen(shot.pubkey, now)
   if (shot.item) { beginSegment(shot, now); return }
   needChain(shot.pubkey, id)
@@ -1125,13 +1144,14 @@ function tick(id: number): void {
   let played = s.played
   let avatars = s.avatars
   let tapeTime = s.tapeTime
+  const terrainShot = terrainOn(s)
   while (played < s.shot.beats.length && s.shot.offsets[played] <= elapsed) {
     const b = s.shot.beats[played]
-    const was = avatars[b.pubkey]
-    const spawned = b.action.type === 'spawn'
-    avatars = { ...avatars, [b.pubkey]: { position: b.action.position, plane: b.action.plane, at: b.at, from: !spawned && was && was.plane === b.action.plane ? was.position : undefined, born: spawned ? performance.now() : was?.born, path: spawned ? [b.action.position] : pathAfter(was, b.action.position, b.action.plane) } }
-    tapeTime = b.at
     played++
+    // A BUILDING beat plays only once the TV terrain reader accepted its layer, in the TERRAIN scene; any other is passed over.
+    if (b.stay && !stayPlays(b, terrainShot)) continue
+    avatars = { ...avatars, [b.pubkey]: afterBeat(avatars[b.pubkey], b, performance.now()) }
+    tapeTime = b.at
   }
   // The zoom, where the plan has it now (lib/tv/zoom.ts), re-anchored on the
   // avatar so it stays where render space is exact. In one power of two a

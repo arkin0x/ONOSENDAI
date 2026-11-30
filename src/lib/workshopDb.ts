@@ -106,6 +106,15 @@ export async function readMigrated(db: IDBDatabase): Promise<MigratedMeta | null
 /** How many records one request of readAll brings back. */
 export const READ_PAGE = 40
 
+export interface ReadOptions {
+  /** Records per request, and so per `onPage` call. */
+  pageSize?: number
+  /** How many records there are, known before the first page: the load shows it (workshopStorage loadingLine). */
+  onTotal?: (count: number) => void
+  /** False: the records are handed to `onPage` only and none are returned, so a big library is not held as text and as shards at once. */
+  keep?: boolean
+}
+
 /**
  * Every record, in seq order (ties by id). A record without an id string or a
  * json string is left out here and counted.
@@ -115,22 +124,25 @@ export const READ_PAGE = 40
  * shards (tens of megabytes of JSON) no longer arrives as one long block on
  * the page's thread, and the page draws between pages. `onPage` sees each
  * page's well-formed records as it lands (workshopStorage parses them there),
- * in key order, before the sort.
+ * in key order, before the sort. The count comes first, in the same
+ * transaction, for the load's progress line.
  */
-export async function readAll(db: IDBDatabase, onPage?: (records: ShardRecord[]) => void, pageSize = READ_PAGE): Promise<{ records: ShardRecord[]; malformed: number }> {
+export async function readAll(db: IDBDatabase, onPage?: (records: ShardRecord[]) => void, opts: ReadOptions | number = {}): Promise<{ records: ShardRecord[]; malformed: number }> {
+  const { pageSize = READ_PAGE, onTotal, keep = true } = typeof opts === 'number' ? { pageSize: opts } : opts
   const os = db.transaction(SHARDS_STORE, 'readonly').objectStore(SHARDS_STORE)
   const records: ShardRecord[] = []
   let malformed = 0
   let after: IDBValidKey | null = null
+  if (onTotal) onTotal(await request(os.count()))
   for (;;) {
-    // Asked inside the last page's answer, so the transaction is still active.
+    // Asked inside the last answer, so the transaction is still active.
     const rows = await request(os.getAll(after === null ? null : IDBKeyRange.lowerBound(after, true), pageSize)) as unknown[]
     const page: ShardRecord[] = []
     for (const r of rows) {
       if (isRecord(r)) page.push(r)
       else malformed++
     }
-    records.push(...page)
+    if (keep) records.push(...page)
     if (page.length) onPage?.(page)
     if (rows.length < pageSize) break
     // Every row has its key at `id` (the store's key path), well formed or not.

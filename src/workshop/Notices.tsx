@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react'
 import { useWorkshop } from '../store/useWorkshop'
 import { SAVE_BLOCKED_MESSAGE } from '../lib/versionGate'
+import { LOADING } from '../store/workshopStorage'
 
 const TOAST_MS = 4000
 
@@ -32,5 +33,7 @@ export function StorageWarning(): JSX.Element | null {
   const error = useWorkshop((s) => s.storageError)
   // The red bar over the bench (SaveGateBar) already says it.
   if (!error || error === SAVE_BLOCKED_MESSAGE) return null
+  // The load's progress is news, not an alarm: read out politely, not at every step as an alert.
+  if (error.startsWith(LOADING)) return <div className="ws__storage" role="status">{error}</div>
   return <div className="ws__storage" role="alert">{error}</div>
 }

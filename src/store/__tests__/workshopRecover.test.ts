@@ -55,7 +55,7 @@ async function openTab(): Promise<Tab> {
   const ws = await import('../useWorkshop')
   const st = await import('../workshopStorage')
   st.loadTiming.slowMs = 20
-  st.loadTiming.giveUpMs = 150
+  st.loadTiming.stallMs = 150
   const t = { ws, st }
   openTabs.push(t)
   return t
@@ -118,7 +118,7 @@ describe('a load that does not finish', () => {
     const mode = await t.ws.hydrateWorkshop()
     expect(mode).toBe('unavailable')
     // Said while it waited, and said when it gave up.
-    expect(seen.some((m) => /still loading/.test(m ?? ''))).toBe(true)
+    expect(seen.some((m) => /^LOADING SHARDS/.test(m ?? ''))).toBe(true)
     expect(t.ws.useWorkshop.getState().storageError).toMatch(/did not load.*not gone/)
     // Nothing is written over the library from this session.
     t.ws.useWorkshop.getState().addShard(newShard('made meanwhile'), 'made meanwhile')
@@ -136,24 +136,164 @@ describe('a load that does not finish', () => {
     expect(again.ws.useWorkshop.getState().storageError).toBeNull()
   }, 30_000)
 
-  it('a read that lands after the give-up installs nothing and saves nothing: it says to reload', async () => {
+  it('a read that lands after the give-up is taken in place: no reload, saving back on, changes made meanwhile kept', async () => {
+    const list = [shard('piece-a', 1), shard('piece-b', 2), shard('piece-c', 3)]
+    await library(list)
+    // The backup a load shows when it gives up: an older copy of the library.
+    const older = { ...list[0], name: 'piece-a (old)', updatedAt: list[0].updatedAt - 1000 }
+    mem.set(LOCAL_KEY, JSON.stringify([older, list[1], list[2]]))
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => { release = r })
+    vi.doMock('../../lib/workshopDb', async (orig) => {
+      const real = await orig<typeof import('../../lib/workshopDb')>()
+      return { ...real, readAll: async (d: IDBDatabase) => { await gate; return real.readAll(d) } }
+    })
+    const t = await openTab()
+    const S = () => t.ws.useWorkshop.getState()
+    // A change before the give-up, and changes after it, on the copy shown.
+    S().addShard(newShard('made while loading'), 'made while loading')
+    expect(await t.ws.hydrateWorkshop()).toBe('unavailable')
+    expect(S().storageError).toMatch(/did not load.*not gone/)
+    S().addShard(newShard('made after'), 'made after')
+    S().rename(list[1].id, 'piece-b edited on the old copy')
+    S().remove(list[2].id)
+    // On the bench with an undo step from the old copy.
+    t.ws.useWorkshop.setState({ open: true, currentId: list[0].id, past: [older] })
+    expect(await S().saveNow()).toBe(false)
+    release()
+    await vi.waitFor(() => expect(t.st.storageMode()).toBe('indexeddb'), { timeout: 3000 })
+    expect(S().storageError).toBeNull()
+    const names = S().shards.map((s) => s.name)
+    // The library as stored, not the old copy: piece-a at its newest, piece-c not deleted by a delete made on the old copy.
+    expect(names).toEqual(expect.arrayContaining(['piece-a', 'piece-b', 'piece-c', 'made while loading', 'made after', 'piece-b edited on the old copy (unsaved edit)']))
+    expect(names).not.toContain('piece-a (old)')
+    expect(S().shards).toHaveLength(6)
+    expect(S().notice).toMatch(/kept as copies/)
+    // An undo can never put the old copy back over the library's.
+    expect(S().past).toEqual([])
+    expect(S().currentId).toBe(list[0].id)
+    expect(await S().saveNow()).toBe(true)
+    t.st.closeForTests()
+    vi.doUnmock('../../lib/workshopDb')
+    const rows = await records()
+    expect(rows).toHaveLength(6)
+    // Every stored shard is byte for byte what it was.
+    for (const s of list) expect(rows.find((r) => r.id === s.id)?.json).toBe(JSON.stringify(s))
+    const again = await boot()
+    expect(again.ws.useWorkshop.getState().shards.map((s) => s.name).sort()).toEqual(names.slice().sort())
+  })
+
+  it('a late read keeps the shard on the bench, lets go of the old copy\'s undo at every level, and a shard only touched makes no copy', async () => {
     const list = [shard('piece-a', 1), shard('piece-b', 2)]
+    await library(list)
+    const olderB = { ...list[1], vertices: list[1].vertices.slice(0, 6), updatedAt: list[1].updatedAt - 1000 }
+    mem.set(LOCAL_KEY, JSON.stringify([list[0], olderB]))
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => { release = r })
+    vi.doMock('../../lib/workshopDb', async (orig) => {
+      const real = await orig<typeof import('../../lib/workshopDb')>()
+      return { ...real, readAll: async (d: IDBDatabase) => { await gate; return real.readAll(d) } }
+    })
+    const t = await openTab()
+    const S = () => t.ws.useWorkshop.getState()
+    expect(await t.ws.hydrateWorkshop()).toBe('unavailable')
+    // Touched, not edited: the old copy of piece-b as a new object with the same content (a settle, an unmark).
+    const touched = S().shards.map((m) => (m.id === list[1].id ? { ...m } : m))
+    t.ws.useWorkshop.setState({ shards: touched })
+    t.st.persist(touched)
+    // A new shard on the bench, opened from piece-b, whose own level holds an undo step of the old copy.
+    const fresh = { ...newShard('made on the old copy'), id: 'fresh-one' }
+    expect(S().addShard(fresh, fresh.name, 'fresh-one')?.id).toBe('fresh-one')
+    t.ws.useWorkshop.setState({ open: true, currentId: 'fresh-one', backStack: [{ id: list[1].id, child: 'fresh-one', past: [olderB], future: [] }] })
+    release()
+    await vi.waitFor(() => expect(t.st.storageMode()).toBe('indexeddb'), { timeout: 3000 })
+    expect(S().currentId).toBe('fresh-one')
+    expect(S().backStack[0].past).toEqual([])
+    expect(S().shards.map((m) => m.name).sort()).toEqual(['made on the old copy', 'piece-a', 'piece-b'])
+    expect(S().shards.find((m) => m.id === list[1].id)?.vertices).toHaveLength(12)
+    expect(await S().saveNow()).toBe(true)
+    t.st.closeForTests()
+    vi.doUnmock('../../lib/workshopDb')
+    const rows = await records()
+    expect(rows.find((r) => r.id === list[1].id)?.json).toBe(JSON.stringify(list[1]))
+    expect(rows.map((r) => r.id)).toContain('fresh-one')
+  })
+
+  it('RECOVER SHARDS while a given-up read is out: what it puts back is read in once the read lands', async () => {
+    const list = [shard('piece-a', 1), shard('piece-b', 2)]
+    await library(list)
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => { release = r })
+    vi.doMock('../../lib/workshopDb', async (orig) => {
+      const real = await orig<typeof import('../../lib/workshopDb')>()
+      let first = true
+      // The load's read is a snapshot from before the recovery; only its answer is late. RECOVER's own read is not held.
+      return { ...real, readAll: async (d: IDBDatabase, ...rest: unknown[]) => { const res = await (real.readAll as (...a: unknown[]) => ReturnType<typeof real.readAll>)(d, ...rest); if (first) { first = false; await gate } return res } }
+    })
+    const t = await openTab()
+    expect(await t.ws.hydrateWorkshop()).toBe('unavailable')
+    const newerA = { ...list[0], name: 'piece-a recovered', updatedAt: Date.now() + 60_000 }
+    mem.set(LOCAL_KEY, JSON.stringify([newerA]))
+    expect(await t.st.recoverShards()).toEqual({ ok: true, copies: 1, restored: 1, reload: true })
+    release()
+    await vi.waitFor(() => expect(t.ws.useWorkshop.getState().shards.map((m) => m.name)).toContain('piece-a recovered'), { timeout: 3000 })
+    expect(t.st.storageMode()).toBe('indexeddb')
+  })
+
+  it('a read that is slow but moving is never given up', async () => {
+    const list = Array.from({ length: 12 }, (_, i) => shard(`piece-${i}`, i))
     await library(list)
     vi.doMock('../../lib/workshopDb', async (orig) => {
       const real = await orig<typeof import('../../lib/workshopDb')>()
-      return { ...real, readAll: async (d: IDBDatabase) => { await new Promise((r) => setTimeout(r, 400)); return real.readAll(d) } }
+      // Each record arrives 60 ms after the last: 720 ms in all, past the 150 ms stall clock, never 150 ms without one.
+      return {
+        ...real,
+        readAll: async (d: IDBDatabase, onPage?: (r: import('../../lib/workshopDb').ShardRecord[]) => void, opts?: import('../../lib/workshopDb').ReadOptions) => {
+          const { records, malformed } = await real.readAll(d)
+          ;(opts as { onTotal?: (n: number) => void } | undefined)?.onTotal?.(records.length)
+          for (const r of records) { await new Promise((res) => setTimeout(res, 60)); onPage?.([r]) }
+          return { records: [], malformed }
+        },
+      }
     })
     const t = await openTab()
-    // A change before the give-up, and one after it.
-    t.ws.useWorkshop.getState().addShard(newShard('made while loading'), 'made while loading')
-    expect(await t.ws.hydrateWorkshop()).toBe('unavailable')
-    t.ws.useWorkshop.getState().addShard(newShard('made after'), 'made after')
-    await vi.waitFor(() => expect(t.ws.useWorkshop.getState().storageError).toMatch(/can be read now.*Reload/), { timeout: 3000 })
-    expect(t.st.storageMode()).toBe('unavailable')
-    expect(await t.ws.useWorkshop.getState().saveNow()).toBe(false)
-    t.st.closeForTests()
+    const seen: Array<string | null> = []
+    t.ws.useWorkshop.subscribe((s) => seen.push(s.storageError))
+    expect(await t.ws.hydrateWorkshop()).toBe('indexeddb')
+    expect(t.ws.useWorkshop.getState().shards.map((s) => s.id)).toEqual(list.map((s) => s.id))
+    expect(t.ws.useWorkshop.getState().storageError).toBeNull()
+    expect(seen.some((m) => /did not load/.test(m ?? ''))).toBe(false)
+    // The line counts up as it reads.
+    expect(seen).toContain('LOADING SHARDS · 12 / 12')
+    expect(seen.some((m) => /^LOADING SHARDS · [1-9] \/ 12$/.test(m ?? ''))).toBe(true)
+  })
+
+  it('what another tab commits while a given-up read is out is read in once it lands', async () => {
+    const list = [shard('piece-a', 1), shard('piece-b', 2)]
+    await library(list)
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => { release = r })
+    vi.doMock('../../lib/workshopDb', async (orig) => {
+      const real = await orig<typeof import('../../lib/workshopDb')>()
+      // The read itself is done at once, a snapshot from before the other tab's commit; only its answer is late.
+      return { ...real, readAll: async (d: IDBDatabase, ...rest: unknown[]) => { const res = await (real.readAll as (...a: unknown[]) => ReturnType<typeof real.readAll>)(d, ...rest); await gate; return res } }
+    })
+    const slow = await openTab()
+    expect(await slow.ws.hydrateWorkshop()).toBe('unavailable')
     vi.doUnmock('../../lib/workshopDb')
-    expect((await records()).map((r) => r.id).sort()).toEqual(list.map((s) => s.id).sort())
+    // Another tab, loaded normally, adds a shard and edits one.
+    const other = await openTab()
+    expect(await other.ws.hydrateWorkshop()).toBe('indexeddb')
+    other.ws.useWorkshop.getState().addShard(shard('from the other tab', 9), 'from the other tab')
+    other.ws.useWorkshop.getState().rename(list[0].id, 'piece-a renamed elsewhere')
+    expect(await other.ws.useWorkshop.getState().saveNow()).toBe(true)
+    release()
+    await vi.waitFor(() => {
+      const names = slow.ws.useWorkshop.getState().shards.map((s) => s.name)
+      expect(names).toContain('from the other tab')
+      expect(names).toContain('piece-a renamed elsewhere')
+    }, { timeout: 3000 })
+    expect(slow.st.storageMode()).toBe('indexeddb')
   })
 
   it('RECOVER SHARDS waits for a load still reading', async () => {

@@ -1,0 +1,226 @@
+/**
+ * useMouseLock.ts - the mouse captured for looking, shared by TERRAIN and WALK.
+ *
+ * TERRAIN first (owner, 2026-11-24: "Can we capture the mouse when we enter
+ * terrain mode for proper mouse looking?"), then WALK (owner, 2026-11-30:
+ * "Can we make WALK mode capture the mouse like Terrain mode?"). On a desktop
+ * pointer only, never on touch, where the pad and LOOK stay as they are.
+ *
+ * A mode claims the mouse while it is on (claimMouseLock, or the hook). The
+ * claim asks for the lock on the scene's canvas at once; Esc frees it (the
+ * browser does that); a click on the scene takes it again; leaving the mode,
+ * or a menu, a panel, the chat or a dialog opening, frees it, and nothing
+ * takes it again by itself: the next click on the scene does. A refused lock
+ * is no harm: the mouse drags to look as it always has.
+ *
+ * Captured, the mouse turns the view exactly as a drag on the scene does
+ * (lib/walkLook.ts walkLookBy, the same gain), so both modes feel the same.
+ * What a click does while captured is the mode's own: TERRAIN mines and
+ * places at its cross (terrain/TerrainView.tsx terrainPointer); WALK has no
+ * cross (owner, 2026-11-30: "WALK is more experiential and peaceful, not a
+ * work mode like TERRAIN"), so a click there only frees the mouse, and the
+ * pointer is back to tap what it likes (freeOnClick).
+ *
+ * Only one mode claims at a time (TERRAIN rides WALK, and WALK's claim steps
+ * aside while TERRAIN's is on), so a switch between them hands the claim
+ * over: the lock is let go a beat after the last claim goes, and kept when
+ * another claim takes its place in the same beat.
+ */
+
+import { useEffect } from 'react'
+import { create } from 'zustand'
+import { topEscape } from './useEscape'
+import { walkLookBy } from '../lib/walkLook'
+import { SCENE_CANVAS } from '../scene/sceneCanvas'
+
+/** What TERRAIN says (once) and WALK shows (calmly) the first time the mouse is captured. */
+export const LOCKED_HINT = 'Esc to free the mouse'
+/** What WALK shows a moment after the mouse is freed, or when the capture was refused. */
+export const FREED_HINT = 'Click to look'
+
+/** A mode's claim on the mouse. */
+export interface MouseLockClaim {
+  /** True while something of the mode's own is open over the scene (TERRAIN's bag): the mouse is freed for it. */
+  busy?: () => boolean
+  /** Called when the mouse is captured; `first` is true only for the page's first capture. */
+  onLocked?: (first: boolean) => void
+  /** WALK: a click while captured frees the mouse and does nothing else; a tap on open scene (recaptureOnTap) takes it again. */
+  freeOnClick?: boolean
+}
+
+/** The lock as the HUD reads it: whether a claim wants the mouse, and whether it has it. */
+export const useMouseLock = create<{ wanted: boolean; locked: boolean }>(() => ({ wanted: false, locked: false }))
+
+const claims: MouseLockClaim[] = []
+/** When the lock last went away, for Esc: the press that freed the mouse does nothing else. */
+let lockLostAt = -Infinity
+let hinted = false
+/** The press that freed or took the mouse: nothing in the scene answers it (scene/TerrainLayer.tsx, App's scene tap). */
+let swallowed = false
+/** The last press's pointer: only a mouse's tap takes the mouse. */
+let lastPointer = ''
+let uninstall: (() => void) | null = null
+let releasing = false
+
+/** Whether this device's pointer is a mouse that can be captured. */
+export function canLockMouse(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false
+  if (typeof Element === 'undefined' || !('requestPointerLock' in Element.prototype)) return false
+  return window.matchMedia?.('(pointer: fine) and (hover: hover)').matches === true
+}
+
+/** Whether the mouse is captured by the scene now. */
+export function mouseLocked(): boolean {
+  const el = typeof document !== 'undefined' ? document.pointerLockElement : null
+  return !!el && el.tagName === 'CANVAS'
+}
+
+/** Whether a mode wants the mouse now. */
+export function lockWanted(): boolean {
+  return claims.length > 0
+}
+
+/** True when an Esc now is the one that just freed the mouse (the mode stays, nothing closes). */
+export function escFreedMouse(now: number = performance.now()): boolean {
+  return now - lockLostAt < 400
+}
+
+/** Whether the press now under way freed or took the mouse, so the scene leaves it alone. */
+export function lockSwallowedPress(): boolean {
+  return swallowed
+}
+
+/** Whether something is open over the scene that needs the pointer: a menu, a panel, the chat, a dialog, or a mode's own. */
+export function lockBusy(): boolean {
+  if (topEscape() !== null) return true
+  if (typeof document !== 'undefined' && document.querySelector?.('[aria-modal="true"]')) return true
+  return claims.some((c) => c.busy?.() === true)
+}
+
+/** The main scene's canvas, by its mark (scene/sceneCanvas.ts). */
+function sceneCanvas(): HTMLCanvasElement | null {
+  return document.querySelector<HTMLCanvasElement>(`canvas[data-scene="${SCENE_CANVAS}"]`)
+}
+
+/** Ask for the lock on the scene's canvas. A refusal leaves the mouse free. */
+export function lockMouse(canvas: HTMLCanvasElement | null = sceneCanvas()): void {
+  if (!canvas || mouseLocked()) return
+  try {
+    const asked = canvas.requestPointerLock() as unknown
+    if (asked && typeof (asked as Promise<void>).catch === 'function') (asked as Promise<void>).catch(() => { /* refused: the mouse drags to look */ })
+  } catch { /* refused */ }
+}
+
+/**
+ * Take the mouse again from a press on the scene's canvas `canvas`, when a
+ * mode wants it and nothing is open that needs the pointer. True when asked.
+ */
+export function recapture(canvas?: HTMLCanvasElement | null): boolean {
+  if (!lockWanted() || mouseLocked() || lockBusy()) return false
+  lockMouse(canvas ?? sceneCanvas())
+  return true
+}
+
+/**
+ * WALK's tap on open scene (App's scene tap, after the scene's own targets
+ * have had their say): with a mouse, it takes the mouse again instead of
+ * folding the controls. True when it did, so the tap means nothing else.
+ */
+export function recaptureOnTap(): boolean {
+  if (swallowed) return true
+  if (lastPointer !== 'mouse' || !claims.some((c) => c.freeOnClick)) return false
+  return recapture()
+}
+
+function install(): () => void {
+  const sync = (): void => { useMouseLock.setState({ wanted: claims.length > 0, locked: mouseLocked() }) }
+  const change = (): void => {
+    if (mouseLocked()) {
+      const first = !hinted
+      hinted = true
+      for (const c of [...claims]) c.onLocked?.(first)
+    } else lockLostAt = performance.now()
+    sync()
+  }
+  // Captured, the mouse looks as a drag on the scene does, in both modes.
+  const move = (ev: Event): void => {
+    const e = ev as PointerEvent
+    if (e.pointerType && e.pointerType !== 'mouse') return
+    if (mouseLocked()) walkLookBy(e.movementX ?? 0, e.movementY ?? 0)
+  }
+  // Every press starts unswallowed; in WALK a click while captured frees the mouse and is swallowed.
+  const down = (ev: Event): void => {
+    const e = ev as PointerEvent
+    swallowed = false
+    lastPointer = e.pointerType || 'mouse'
+    if (lastPointer === 'mouse' && e.button === 0 && mouseLocked() && claims.some((c) => c.freeOnClick)) {
+      swallowed = true
+      try { document.exitPointerLock() } catch { /* already free */ }
+    }
+  }
+  document.addEventListener('pointerlockchange', change)
+  document.addEventListener('pointerlockerror', change)
+  document.addEventListener('pointermove', move, true)
+  window.addEventListener('pointerdown', down, true)
+  // A menu, a panel, the chat, a dialog or the bag opening frees the mouse, so it can use them.
+  const watch = window.setInterval(() => {
+    if (mouseLocked() && lockBusy()) document.exitPointerLock()
+  }, 200)
+  return () => {
+    window.clearInterval(watch)
+    document.removeEventListener('pointerlockchange', change)
+    document.removeEventListener('pointerlockerror', change)
+    document.removeEventListener('pointermove', move, true)
+    window.removeEventListener('pointerdown', down, true)
+  }
+}
+
+/** Let go once no claim is left: a beat later, so a claim handed from one mode to the other keeps the lock. */
+function releaseSoon(): void {
+  if (releasing) return
+  releasing = true
+  queueMicrotask(() => {
+    releasing = false
+    if (claims.length > 0) return
+    uninstall?.()
+    uninstall = null
+    swallowed = false
+    useMouseLock.setState({ wanted: false, locked: false })
+    if (mouseLocked()) document.exitPointerLock()
+  })
+}
+
+/** Claim the mouse for a mode's visit; returns what lets it go. Does nothing on touch. */
+export function claimMouseLock(claim: MouseLockClaim = {}): () => void {
+  if (!canLockMouse()) return () => {}
+  claims.push(claim)
+  if (!uninstall) uninstall = install()
+  useMouseLock.setState({ wanted: true, locked: mouseLocked() })
+  if (!lockBusy()) lockMouse()
+  let done = false
+  return () => {
+    if (done) return
+    done = true
+    const i = claims.indexOf(claim)
+    if (i >= 0) claims.splice(i, 1)
+    releaseSoon()
+  }
+}
+
+/** Claim the mouse while `on`, for a component's life. Call it above any early return. */
+export function useMouseLockClaim(on: boolean, claim: MouseLockClaim): void {
+  useEffect(() => (on ? claimMouseLock(claim) : undefined), [on]) // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/** Tests only: forget every claim and flag. */
+export function resetMouseLockForTests(): void {
+  claims.length = 0
+  uninstall?.()
+  uninstall = null
+  releasing = false
+  lockLostAt = -Infinity
+  hinted = false
+  swallowed = false
+  lastPointer = ''
+  useMouseLock.setState({ wanted: false, locked: false })
+}

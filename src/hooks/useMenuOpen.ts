@@ -63,9 +63,9 @@ export const useMenuIsOpen = create<{ open: boolean; toggleable: boolean }>(() =
 
 /**
  * M: the menu open or shut, as the hamburger does (owner, 2026-11-24).
- * Opening it lets go of a captured mouse (TERRAIN's look on a desktop), so
- * the menu can be used at once; TERRAIN's own watch (terrain/TerrainView.tsx)
- * would let go within a beat anyway, and nothing here captures it again:
+ * Opening it lets go of a captured mouse (TERRAIN's and WALK's look on a
+ * desktop), so the menu can be used at once; the lock's own watch
+ * (hooks/useMouseLock.ts) would let go within a beat anyway, and nothing here captures it again:
  * the next click on the scene does. Nothing happens with no menu mounted.
  */
 export function toggleMenuOpen(): void {

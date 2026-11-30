@@ -54,6 +54,7 @@ export const useMouseLock = create<{ wanted: boolean; locked: boolean }>(() => (
 const claims: MouseLockClaim[] = []
 /** When the lock last went away, for Esc: the press that freed the mouse does nothing else. */
 let lockLostAt = -Infinity
+/** Whether the page's first capture has been said: shared by both modes, so the hint is said once, in whichever mode captures first. */
 let hinted = false
 /** The press that freed or took the mouse: nothing in the scene answers it (scene/TerrainLayer.tsx, App's scene tap). */
 let swallowed = false
@@ -134,14 +135,22 @@ export function recaptureOnTap(): boolean {
 
 function install(): () => void {
   const sync = (): void => { useMouseLock.setState({ wanted: claims.length > 0, locked: mouseLocked() }) }
+  // Whether the mouse was captured at the last change: only a capture that ends is a loss (Esc's window, escFreedMouse).
+  let held = mouseLocked()
   const change = (): void => {
     if (mouseLocked()) {
+      held = true
       const first = !hinted
       hinted = true
       for (const c of [...claims]) c.onLocked?.(first)
-    } else lockLostAt = performance.now()
+    } else if (held) {
+      held = false
+      lockLostAt = performance.now()
+    }
     sync()
   }
+  // A refused capture loses nothing: no Esc is swallowed for it.
+  const refused = (): void => { held = mouseLocked(); sync() }
   // Captured, the mouse looks as a drag on the scene does, in both modes.
   const move = (ev: Event): void => {
     const e = ev as PointerEvent
@@ -159,7 +168,7 @@ function install(): () => void {
     }
   }
   document.addEventListener('pointerlockchange', change)
-  document.addEventListener('pointerlockerror', change)
+  document.addEventListener('pointerlockerror', refused)
   document.addEventListener('pointermove', move, true)
   window.addEventListener('pointerdown', down, true)
   // A menu, a panel, the chat, a dialog or the bag opening frees the mouse, so it can use them.
@@ -169,7 +178,7 @@ function install(): () => void {
   return () => {
     window.clearInterval(watch)
     document.removeEventListener('pointerlockchange', change)
-    document.removeEventListener('pointerlockerror', change)
+    document.removeEventListener('pointerlockerror', refused)
     document.removeEventListener('pointermove', move, true)
     window.removeEventListener('pointerdown', down, true)
   }

@@ -123,11 +123,12 @@ describe('a claim', () => {
     release()
   })
 
-  it('a refused capture leaves the mouse free and still wanted', () => {
+  it('a refused capture leaves the mouse free and still wanted, and is no loss for Esc', () => {
     refuse = true
     claimMouseLock()
     expect(mouseLocked()).toBe(false)
     expect(useMouseLock.getState()).toEqual({ wanted: true, locked: false })
+    expect(escFreedMouse()).toBe(false)
   })
 
   it('captured, the mouse turns the view as a drag on the scene does', () => {
@@ -236,7 +237,7 @@ function hintOf(m: Mounted): Host | null {
   return m.all().find((h) => String(h.props.className ?? '').split(' ').includes('walklock__hint')) ?? null
 }
 /** Let React run what it scheduled, on the fake clock (elementRoot's settled waits on real timeouts). */
-const settled = (): Promise<void> => vi.advanceTimersByTimeAsync(20)
+const settled = async (): Promise<void> => { await vi.advanceTimersByTimeAsync(20) }
 async function run<T>(p: Promise<T>): Promise<T> { await vi.advanceTimersByTimeAsync(50); return p }
 
 describe('WalkMouseLock', () => {

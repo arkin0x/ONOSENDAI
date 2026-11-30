@@ -5,7 +5,7 @@
  * origin, and the import's fingerprint is taken without the field, so
  * re-importing an untouched kit changes nothing. Nothing reaches a relay.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => {
   const m = new Map<string, string>()

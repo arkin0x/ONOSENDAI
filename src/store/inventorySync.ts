@@ -60,8 +60,8 @@
  *     subscription), so another device's write is read SEEN_READ_MS after it
  *     lands, with no focus or visibility change (owner's two-device test,
  *     2026-11-30). This device's own write handed back is not read again.
- *   - A KEY HELD ON THIS DEVICE (a generated or pasted nsec) needs no prompt to sign, a
- *     prompt, so it writes LOCAL_QUIET_MS after a change and no sooner than
+ *   - A KEY HELD ON THIS DEVICE (a generated or pasted nsec) needs no prompt
+ *     to sign, so it writes LOCAL_QUIET_MS after a change and no sooner than
  *     LOCAL_EVERY_MS after the last try: two devices open side by side agree
  *     within seconds. The ten minutes below are for a bunker or an extension.
  * So, for a bunker or an extension, six signatures an hour, plus one for each Compiler made or compile; a

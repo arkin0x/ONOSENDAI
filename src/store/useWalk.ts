@@ -155,6 +155,7 @@ import { walkFacing, walkFall, walkFallUp } from '../lib/walkEye'
 import { heldNow, holdReleaseAll } from './walkHold'
 import { noteWallContact } from './wallHint'
 import { FLUID_EASE_FROM, FLUID_LINE_SLACK, onLine } from '../lib/fluidWalk'
+import { countingLanes, laneRecord } from '../lib/walkLaneStats'
 
 /**
  * The first count of events ahead (store/walkAhead.ts) at which the LOSING
@@ -1866,6 +1867,8 @@ setWalkLaneHooks({
   landed: () => {
     const w = useWalk.getState()
     const rest = w.queue.slice(1)
+    // The events still ahead as each step lands (store/walkAhead.ts, counted here: walkAhead imports this file), for ?diag=1 (lib/walkLaneStats.ts).
+    if (countingLanes()) laneRecord('ahead', rest.length + (w.open ? 1 : 0) + (fall ? fall.waypoints.length + 1 : 0))
     useWalk.setState({ queue: rest, handed: Math.max(0, w.handed - 1), behind: rest.length })
     pump()
   },

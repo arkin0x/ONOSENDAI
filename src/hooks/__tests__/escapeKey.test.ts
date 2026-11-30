@@ -51,3 +51,24 @@ describe('Escape from anywhere, a field included', () => {
     expect(closed).toBe(0)
   })
 })
+
+describe('the Esc that frees a captured mouse (hooks/useMouseLock.ts; WALK and TERRAIN)', () => {
+  it('only frees it: the chip or the chat behind stays open', () => {
+    let closed = 0
+    undo.push(registerEscape('chip', () => { closed++ }))
+    const was = (globalThis as { document?: unknown }).document
+    // Still captured as the key arrives.
+    ;(globalThis as { document?: unknown }).document = { pointerLockElement: { tagName: 'CANVAS' } }
+    try {
+      const e = key('Escape')
+      expect(escapeKey(e)).toBe(true)
+      expect(e.prevented).toBe(true)
+      expect(closed).toBe(0)
+    } finally {
+      ;(globalThis as { document?: unknown }).document = was
+    }
+    // Free, the next Esc closes the top layer as ever.
+    expect(escapeKey(key('Escape'))).toBe(true)
+    expect(closed).toBe(1)
+  })
+})

@@ -19,6 +19,7 @@
 
 import { useEffect } from 'react'
 import { escapeTop, modalUp } from './useEscape'
+import { escFreedMouse, mouseLocked } from './useMouseLock'
 import { useCyberspace } from '../store/useCyberspace'
 import { closeScrubber, useHyperspace } from '../store/useHyperspace'
 import { useTv } from '../store/useTv'
@@ -85,6 +86,8 @@ export function escapeKey(event: Pick<KeyboardEvent, 'code' | 'defaultPrevented'
   if (event.code !== 'Escape') return false
   if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return true
   event.preventDefault()
+  // The Esc that frees a captured mouse (hooks/useMouseLock.ts) only frees it: nothing closes with it.
+  if (mouseLocked() || escFreedMouse()) return true
   escapeTop()
   return true
 }

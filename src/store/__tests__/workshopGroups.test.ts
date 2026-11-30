@@ -622,13 +622,57 @@ describe('a bulk import UPDATE (useWorkshop replaceShard)', () => {
   })
 
   it('a point stacked a different number of times cannot say which it is, so its group goes', () => {
-    const at = (x: number) => ({ p: [x, 0, 0] as [number, number, number], c: [0, 0, 0] as [number, number, number] })
-    const base = { id: 's', name: 's', unit: 0, mode: 'solid', faces: [] } as unknown as ShardModel
-    const before = { ...base, vertices: [at(0), at(1), at(1)] } as ShardModel
-    const after = { ...base, vertices: [at(1), at(0)] } as ShardModel
-    const g = (id: string, vertices: number[]): ShardGroup => ({ id, name: id, vertices, faces: [], parts: [] })
-    const out = carryGroups(before, after, [g('origin', [0]), g('stack', [2])])
-    expect(out.groups).toEqual([g('origin', [1])])
+    const out = carryGroups(shard([at(0), at(1), at(1)]), shard([at(1), at(0)]), [pts('origin', [0]), pts('stack', [2])])
+    expect(out.groups).toEqual([pts('origin', [1])])
     expect(out.dropped).toBe(1)
+  })
+})
+
+const RED: RGB = [1, 0, 0]
+const BLUE: RGB = [0, 0, 1]
+type RGB = [number, number, number]
+const at = (x: number, c: RGB = [0, 0, 0]) => ({ p: [x, 0, 0] as RGB, c })
+const shard = (vertices: ShardModel['vertices'], more: Partial<ShardModel> = {}): ShardModel => ({ id: 's', name: 's', unit: 0, mode: 'solid', faces: [], vertices, ...more }) as unknown as ShardModel
+const pts = (id: string, vertices: number[]): ShardGroup => ({ id, name: id, vertices, faces: [], parts: [] })
+const fcs = (id: string, faces: number[]): ShardGroup => ({ id, name: id, vertices: [], faces, parts: [] })
+const TRI = [at(0), { p: [0, 1, 0] as RGB, c: [0, 0, 0] as RGB }, { p: [0, 0, 1] as RGB, c: [0, 0, 0] as RGB }]
+
+describe('carryGroups: what is held twice never swaps groups', () => {
+  it('stacked points of different colours, listed the other way round, each keep their own group', () => {
+    const out = carryGroups(shard([at(1, RED), at(1, BLUE)]), shard([at(1, BLUE), at(1, RED)]), [pts('red', [0]), pts('blue', [1])])
+    expect(out).toEqual({ groups: [pts('red', [1]), pts('blue', [0])], dropped: 0 })
+  })
+
+  it('stacked points alike in place and colour cannot say which is which, even at the same count, so their groups go', () => {
+    const out = carryGroups(shard([at(0), at(1), at(1)]), shard([at(1), at(1), at(0), at(2)]), [pts('origin', [0]), pts('stack', [1])])
+    expect(out).toEqual({ groups: [pts('origin', [2])], dropped: 1 })
+  })
+
+  it('a front and back face pair, listed the other way round, each keep their own group', () => {
+    const out = carryGroups(shard(TRI, { faces: [[0, 1, 2], [0, 2, 1]] }), shard([...TRI, at(5)], { faces: [[0, 2, 1], [0, 1, 2]] }), [fcs('front', [0]), fcs('back', [1])])
+    expect(out).toEqual({ groups: [fcs('front', [1]), fcs('back', [0])], dropped: 0 })
+  })
+
+  it('a face listed from another corner is the same face; a face turned over is not, so its group goes', () => {
+    const before = shard(TRI, { faces: [[0, 1, 2]] })
+    expect(carryGroups(before, shard([at(5), ...TRI], { faces: [[2, 3, 1]] }), [fcs('f', [0])])).toEqual({ groups: [fcs('f', [0])], dropped: 0 })
+    expect(carryGroups(before, shard([at(5), ...TRI], { faces: [[1, 3, 2]] }), [fcs('f', [0])])).toEqual({ groups: [], dropped: 1 })
+  })
+
+  it('twin faces of different colours keep their own groups; twins alike in colour too lose theirs', () => {
+    const faces: ShardModel['faces'] = [[0, 1, 2], [0, 1, 2]]
+    const before = shard(TRI, { faces, facecolors: [RED, BLUE] })
+    const groups = [fcs('red', [0]), fcs('blue', [1])]
+    expect(carryGroups(before, shard([...TRI, at(5)], { faces, facecolors: [BLUE, RED] }), groups)).toEqual({ groups: [fcs('red', [1]), fcs('blue', [0])], dropped: 0 })
+    expect(carryGroups(shard(TRI, { faces, facecolors: [RED, RED] }), shard([...TRI, at(5)], { faces, facecolors: [RED, RED] }), groups)).toEqual({ groups: [], dropped: 2 })
+  })
+
+  it('a placed object is found by the address it places; one whose reference is missing is found nowhere', () => {
+    const part = (ref: number, x: number) => ({ ref, at: [x, 0, 0] as RGB, turn: [0, 0, 0] as RGB, step: 0 })
+    const obj = (id: string, parts: number[]): ShardGroup => ({ id, name: id, vertices: [], faces: [], parts })
+    const before = shard([], { refs: [['a', `33331:${PK}:x`], ['a', `33331:${PK}:y`]], parts: [part(0, 0), part(1, 0), part(5, 0)] })
+    // The refs listed the other way round, the parts not: the first part now places y.
+    const after = shard([], { refs: [['a', `33331:${PK}:y`], ['a', `33331:${PK}:x`]], parts: [part(0, 0), part(1, 0), part(5, 0)] })
+    expect(carryGroups(before, after, [obj('x', [0]), obj('y', [1]), obj('lost', [2])])).toEqual({ groups: [obj('x', [1]), obj('y', [0])], dropped: 1 })
   })
 })

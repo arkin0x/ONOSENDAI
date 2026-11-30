@@ -412,23 +412,19 @@ export function remapGroups(before: ShardModel, after: ShardModel, groups: reado
 }
 
 /**
- * Each index of `from` to the index in `to` with the same key, or -1. A key
- * held the same number of times in both is matched in order (stacked points,
- * twin faces); a key held more or fewer times, or not at all, cannot say
- * which one is which, so it matches nothing.
+ * Each index of `from` to the index in `to` with the same key, or -1. Only a
+ * key held once in each matches: one held twice in either (two points alike
+ * in place and colour, two faces alike in corners, winding and colour) cannot
+ * say which is which, so it matches nothing, and nor does a null key.
  */
-function matchByKey(from: readonly string[], to: readonly string[]): number[] {
-  const at = new Map<string, number[]>()
-  to.forEach((k, j) => { const l = at.get(k); if (l) l.push(j); else at.set(k, [j]) })
-  const count = new Map<string, number>()
-  for (const k of from) count.set(k, (count.get(k) ?? 0) + 1)
-  const rank = new Map<string, number>()
-  return from.map((k) => {
-    const r = rank.get(k) ?? 0
-    rank.set(k, r + 1)
-    const there = at.get(k)
-    return there && there.length === count.get(k) ? there[r] : -1
-  })
+function matchByKey(from: readonly (string | null)[], to: readonly (string | null)[]): number[] {
+  const once = (keys: readonly (string | null)[]): Map<string, number> => {
+    const at = new Map<string, number>()
+    keys.forEach((k, i) => { if (k !== null) at.set(k, at.has(k) ? -1 : i) })
+    return at
+  }
+  const a = once(from), b = once(to)
+  return from.map((k) => (k !== null && (a.get(k) ?? -1) >= 0 ? b.get(k) ?? -1 : -1))
 }
 
 /**
@@ -436,27 +432,42 @@ function matchByKey(from: readonly string[], to: readonly string[]): number[] {
  * file rather than edited (bulk import's UPDATE, useWorkshop replaceShard).
  *
  * remapGroups is not for this: it trusts that an edit keeps the order of what
- * it leaves, which a file read again need not. So: the same points (by their
- * ticks), the same faces in the same order and the same placed objects keep
- * every group as it was. Otherwise each group is found again by position: a
- * point by where it is, a face by where its three corners are, a placed
- * object by what it places and how. A group kept holds every member it held,
- * each found; a group with any member not found goes, so no group ever holds
- * what it did not. `dropped` counts the groups that went.
+ * it leaves, which a file read again need not. So: the same points, faces
+ * and placed objects (each as below), in the same order, keep every group as
+ * it was. Otherwise each member is found again by what it is:
+ * a point by where it is and its colour; a face by its corners (as points),
+ * in their winding (a face turned over is another face) and its own colour;
+ * a placed object by the address it places, where it is, its turn and its
+ * step. Anything held twice in either version, alike in all of that, cannot
+ * say which is which, and is found nowhere; so is a placed object whose
+ * reference is missing. A group kept holds every member it held, each found;
+ * a group with any member not found goes, so no group ever holds what it did
+ * not. `dropped` counts the groups that went.
  */
 export function carryGroups(before: ShardModel, after: ShardModel, groups: readonly ShardGroup[] = groupsOf(before)): { groups: ShardGroup[]; dropped: number } {
   if (groups.length === 0) return { groups: [], dropped: 0 }
-  const vkeys = (s: ShardModel): string[] => s.vertices.map((v) => pointKey(ticksOf(v)))
-  const fkeys = (s: ShardModel, keys: readonly string[]): string[] => s.faces.map((f) => f.map((i) => keys[i] ?? '?').sort().join('|'))
-  const pkeys = (s: ShardModel): string[] => (s.parts ?? []).map((p) => partKey(s, p))
-  const vb = vkeys(before), va = vkeys(after), pb = pkeys(before), pa = pkeys(after)
-  const sameList = <T>(a: readonly T[], b: readonly T[], eq: (x: T, y: T) => boolean): boolean => a.length === b.length && a.every((x, i) => eq(x, b[i]))
-  const identical = sameList(vb, va, (x, y) => x === y)
-    && sameList(before.faces, after.faces, (x, y) => x[0] === y[0] && x[1] === y[1] && x[2] === y[2])
-    && sameList(pb, pa, (x, y) => x === y)
-  if (identical) return { groups: [...groups], dropped: 0 }
+  const vkeys = (s: ShardModel): string[] => s.vertices.map((v) => `${pointKey(ticksOf(v))}#${v.c.join(',')}`)
+  const fkeys = (s: ShardModel, keys: readonly string[]): string[] => {
+    const seams = s.facecolors && s.facecolors.length === s.faces.length ? s.facecolors : null
+    return s.faces.map((f, k) => {
+      const c = f.map((i) => keys[i] ?? '?')
+      // The winding kept, read from the least corner: the same face whichever corner a file lists first.
+      const r = c.indexOf([...c].sort()[0])
+      return `${[c[r], c[(r + 1) % 3], c[(r + 2) % 3]].join('|')}${seams ? `#${seams[k].join(',')}` : ''}`
+    })
+  }
+  // Only by the address it places: a part whose reference is missing cannot say what it is.
+  const pkeys = (s: ShardModel): (string | null)[] => (s.parts ?? []).map((p) => (s.refs?.[p.ref] ? partKey(s, p) : null))
+  const vb = vkeys(before), va = vkeys(after)
+  const fb = fkeys(before, vb), fa = fkeys(after, va)
+  const pb = pkeys(before), pa = pkeys(after)
+  const sameList = <T>(a: readonly T[], b: readonly T[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])
+  // Every point, face and placed object the same, in the same order: every index means what it meant.
+  const samePart = (i: number): boolean => pb[i] !== null ? pb[i] === pa[i] : pa[i] === null && partKey(before, before.parts![i]) === partKey(after, after.parts![i])
+  const sameCorners = before.faces.length === after.faces.length && before.faces.every((f, k) => f[0] === after.faces[k][0] && f[1] === after.faces[k][1] && f[2] === after.faces[k][2])
+  if (sameList(vb, va) && sameCorners && sameList(fb, fa) && pb.length === pa.length && pb.every((_, i) => samePart(i))) return { groups: [...groups], dropped: 0 }
   const vto = matchByKey(vb, va)
-  const fto = matchByKey(fkeys(before, vb), fkeys(after, va))
+  const fto = matchByKey(fb, fa)
   const pto = matchByKey(pb, pa)
   const out: ShardGroup[] = []
   for (const g of groups) {

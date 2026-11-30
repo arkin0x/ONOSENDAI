@@ -52,7 +52,8 @@ import { hexToBytes, type NostrEvent } from './events'
 import { ALGO, decryptForRegion } from './shardCrypto'
 import { verifyOnce } from './verifiedSigs'
 import { keepOwnTable } from './carried'
-import { turnDirection, turnShard, type Turns } from './turn'
+import { turnDirection, turnForDeploy, turnShard, type Turns } from './turn'
+import { originIsCorner } from './shardOrigin'
 import { chosenConstrainOf, withConstrain, type Constrain } from './walkConstrain'
 import chestClosed from './looks/chest.json'
 import chestOpen from './looks/chest-open.json'
@@ -695,7 +696,8 @@ export interface LookPose {
  * unit plus the step (DECK-0003 §1.10) and the wrapper's unit says nothing of it.
  */
 function posedShape(model: ShardModel, pose: Pick<LookPose, 'unit' | 'turn'>): ShardModel {
-  const turned = turnShard(model, pose.turn)
+  // A "corner" look is moved back into its cell after the turn, as a shard is (lib/turn.ts turnForDeploy): the ghost shows it so.
+  const turned = turnForDeploy(model, pose.turn, originIsCorner(model))
   const by = pose.unit - model.unit
   const parts = by !== 0 && turned.vertices.length === 0 && turned.parts ? turned.parts.map((p) => ({ ...p, step: p.step + by })) : turned.parts
   return { ...turned, ...(parts ? { parts } : {}), unit: pose.unit, up: false, spin: 0 }

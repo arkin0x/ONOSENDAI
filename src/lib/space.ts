@@ -246,6 +246,52 @@ export function itemCentre(
 }
 
 /**
+ * The corner of a gibson that a "corner" shard's origin is drawn at: the low
+ * corner in the shard's own frame (DECK-0003 §1.20), the corner lowest along
+ * the shard's own X, Y and Z.
+ *
+ * A SNO object's +Z is Cyberspace's -Z (DECK-0003 §2: version 2 points Z
+ * toward the viewer, and Cyberspace's +Z is the way to the black sun), so in
+ * Cyberspace's coordinates that corner is (x, y, z + 1): the gibson at
+ * (x, y, z) runs from it toward the shard's own +X, +Y and +Z. A 1 by 1 by 1
+ * workshop cube, built from its origin toward its own +X, +Y and +Z, hidden
+ * at G therefore fills block cell G (DECK-0009 §2.1), exactly. From
+ * (x, y, z) itself it would have filled the cell at z - 1.
+ */
+export function shardOriginPoint(p: Position): Position {
+  return { ...p, z: p.z + 1n }
+}
+
+/**
+ * Where a hidden shard's origin is drawn, in the render frame, at every
+ * zoom, chosen by the shard's own origin field (lib/shardOrigin.ts
+ * originIsCorner; DECK-0003 §1.20; owner, 2026-11-30, the additive design):
+ *
+ * - absent, or any word but "corner": its gibson's centre (itemCentre),
+ *   exactly where every shard was drawn before the field, so nothing already
+ *   hidden moves;
+ * - "corner": its gibson's low corner in its own frame (shardOriginPoint), so
+ *   a shard built on whole units lines up with the blocks: a 1 by 1 by 1
+ *   workshop cube hidden at G fills block cell G exactly.
+ *
+ * Only an object placed by its origin is drawn here: a shard, and a chest's
+ * or a door's look (DECK-0004 §3.6, which is placed the way a shard is).
+ * Every mark of a gibson keeps itemCentre: a message's box, a key's model
+ * (its centre on the item's point, DECK-0004 §2.5), hidden audio's source,
+ * the tutorial's target, the walker and its avatar.
+ */
+export function shardOrigin(
+  p: Position, origin: Position, scaleExp: number, axes: ViewAxes, corner: boolean,
+): [number, number, number] {
+  if (!corner) return itemCentre(p, origin, scaleExp, axes)
+  const q = shardOriginPoint(p)
+  // Adding zero folds the -0 a flipped axis makes of a zero offset.
+  return [axes.right, axes.up, axes.out].map(
+    (a) => cornerOffset(q[a.axis], origin[a.axis], scaleExp, a.dir) + 0,
+  ) as [number, number, number]
+}
+
+/**
  * The coordinate a deploy hides its item at: the centre of the cursor's cell
  * at the zoom you are building in, so the item lands where the ghost sat,
  * centred in the cursor cube (arkinox's option A, 2026-10-01).
@@ -275,6 +321,28 @@ export function deployPoint(cursor: Position, step: number, height: number): Pos
 }
 
 /**
+ * The coordinate a deploy hides a "corner" shard at (DECK-0003 §1.20), so
+ * that a shard built on whole units at the build STEP's size fills the
+ * cursor's cube exactly, at every step: the block's low corner on X and Y,
+ * and its top gibson on Z, since the shard is drawn from (x, y, z + 1) and
+ * runs down Cyberspace's Z from there (its own +Z). A unit cube at unit k
+ * hidden here at step k spans the aligned block of 2^k gibsons that holds the
+ * cursor. At k = 0 it is the cursor's own coordinate, as deployPoint is. The
+ * block is the same one deployPoint centres in (the step, or the region when
+ * the bag is lower), so the item stays in the region the deploy cage shows.
+ */
+export function cornerDeployPoint(cursor: Position, step: number, height: number): Position {
+  const k = Math.max(0, Math.min(step, height))
+  if (k === 0) return { ...cursor }
+  return { x: alignTo(cursor.x, k), y: alignTo(cursor.y, k), z: alignTo(cursor.z, k) + (1n << BigInt(k)) - 1n }
+}
+
+/** Where a deploy hides a shard: cornerDeployPoint for a "corner" shard, deployPoint otherwise. */
+export function shardDeployPoint(cursor: Position, step: number, height: number, corner: boolean): Position {
+  return corner ? cornerDeployPoint(cursor, step, height) : deployPoint(cursor, step, height)
+}
+
+/**
  * The cell a placed item was snapped to: the largest k, up to its height,
  * whose deployPoint is the item's own point. Aiming EDIT at that step puts the
  * ghost exactly on the item before anything moves; 0 (every gibson) always
@@ -286,6 +354,25 @@ export function placedStep(at: Position, height: number): number {
     if (p.x === at.x && p.y === at.y && p.z === at.z) return k
   }
   return 0
+}
+
+/**
+ * placedStep for a "corner" shard or look (DECK-0003 §1.20): the largest k,
+ * up to its height, whose cornerDeployPoint is the item's own point, so that
+ * EDIT's ghost, snapped the corner way, sits exactly on the item before
+ * anything moves. 0 always does.
+ */
+export function placedCornerStep(at: Position, height: number): number {
+  for (let k = Math.max(0, height); k >= 1; k--) {
+    const p = cornerDeployPoint(at, k, height)
+    if (p.x === at.x && p.y === at.y && p.z === at.z) return k
+  }
+  return 0
+}
+
+/** placedStep or placedCornerStep, as the item says. */
+export function placedStepOf(at: Position, height: number, corner: boolean): number {
+  return corner ? placedCornerStep(at, height) : placedStep(at, height)
 }
 
 /**
@@ -383,6 +470,22 @@ export function cellOffset(
   // Number(step) overflows to Infinity past 2^1023, driving the shift to 0,
   // which is the right limit: a single gibson has no visible width there.
   const delta = cellDelta(value, origin, scaleExp) + 0.5 / Number(stepFor(scaleExp))
+  return dir === 1 ? delta - 0.5 : 0.5 - delta
+}
+
+/**
+ * cellOffset without the half gibson: the screen offset, in cells, of the
+ * lattice point at an absolute axis value, the low corner of its gibson along
+ * that axis, where the avatar's aligned cell spans [-0.5, +0.5]
+ * (shardOrigin). Mirrored along a flipped axis, as cellOffset is.
+ */
+export function cornerOffset(
+  value: bigint,
+  origin: bigint,
+  scaleExp: number,
+  dir: number,
+): number {
+  const delta = cellDelta(value, origin, scaleExp)
   return dir === 1 ? delta - 0.5 : 0.5 - delta
 }
 

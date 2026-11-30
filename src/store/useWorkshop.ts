@@ -73,6 +73,7 @@ import { withCredit, type Credit } from 'sno-core/feed'
 import { newestFirst } from '../lib/shardFolders'
 import { carryKitMark } from '../lib/blueprint/prizeGuard'
 import { withImportMark, withoutImportMark } from '../lib/importKeep'
+import { originIsCorner, withOrigin } from '../lib/shardOrigin'
 import { attach, initialShards, persist, saveNow as saveStored, workshopReading } from './workshopStorage'
 import { addMembers, allHeld, canAdd, canRemove, carryGroups, cleanName, copyName, freeName, groupsOf, heldBy, heldState, hiddenSets, isEmpty, makeGroup, membersHeld, missing, nextName, remapGroups, removeMembers, withAppendedGroup, withGroups, withoutHidden, type RemapHint, type ShardGroup } from '../lib/shardGroups'
 
@@ -576,6 +577,18 @@ export interface WorkshopState {
    */
   setConstrain: (c: Constrain) => void
   /**
+   * LINE UP WITH BLOCKS (DECK-0003 §1.20): on writes `"origin": "corner"`,
+   * so the shard is drawn from its gibson's low corner and a shape built on
+   * whole units fills whole blocks' cells; off takes the field away, and the
+   * shard is drawn from its gibson's centre, as every shard was before the
+   * field. A new shard starts on (create); an existing one keeps what it
+   * says. Only the field changes, never the points. A copy already hidden
+   * inline keeps its own payload and does not move; a LIVE LINK hide follows
+   * the published object, and a placed shard edited in place and published
+   * again follows the edit, so those do move half a gibson. Undoable like MODE.
+   */
+  setLineUp: (on: boolean) => void
+  /**
    * Whether walkers with GRAVITY on bounce off the shard (lib/walkBounce.ts):
    * 0 for none, a whole number of gibsons from 1 to 24, or "reflect"; with a
    * fixed height, `springboard` launches on walk-on too. Written only as the
@@ -961,8 +974,8 @@ function save(shards: ShardModel[]): void {
 /**
  * What an import's UPDATE makes of `old` (replaceShard): `old`'s id, name,
  * credit and groups (as far as the new geometry holds them), everything
- * drawn from `given`; the WALK word, and bounce with springboard, kept from
- * `old` when the file says nothing of them. Pure: lib/importKeep.ts asks it
+ * drawn from `given`; the WALK word, bounce with springboard, and a "corner"
+ * origin kept from `old` when the file says nothing of them. Pure: lib/importKeep.ts asks it
  * whether an update would change anything.
  */
 export function updatedShard(old: ShardModel, given: ShardModel): { next: ShardModel; kept: number; dropped: number } {
@@ -992,7 +1005,11 @@ export function updatedShard(old: ShardModel, given: ShardModel): { next: ShardM
   // file's own springboard: never the file's bounce with the bench's
   // springboard.
   const benchBounce = bounceOf(old)
-  const walk = benchBounce !== 0 && bounceOf(walled) === 0 ? withBounce(walled, benchBounce, springboardOf(old)) : walled
+  const bounced = benchBounce !== 0 && bounceOf(walled) === 0 ? withBounce(walled, benchBounce, springboardOf(old)) : walled
+  // The origin likewise (DECK-0003 §1.20): a file that says nothing of it (a 3D file, a kit exported again) keeps the
+  // bench's, so an update never moves where the shard lands; a file that says "corner" wins. Never the other way: a
+  // file without the field does not take the bench's corner away.
+  const walk = originIsCorner(old) && !originIsCorner(bounced) ? withOrigin(bounced, true) : bounced
   // The groups the new geometry still holds come along; one it cannot find all of goes (lib/shardGroups.ts carryGroups).
   const carried = carryGroups(old, walk)
   return { next: withGroups(walk, carried.groups), kept: carried.groups.length, dropped: carried.dropped }
@@ -1545,7 +1562,8 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
     closeWorkshop: () => set({ open: false, eyeEdit: false, selection: [], partSel: [], selectedFaces: [], facePick: [], aim: null }),
 
     create: (name) => {
-      const s = newShard(name ?? `Object ${get().shards.length + 1}`)
+      // A new shard lines up with blocks (DECK-0003 §1.20): the field is the workshop's default, never a reader's.
+      const s = withOrigin(newShard(name ?? `Object ${get().shards.length + 1}`), true)
       const list = [...(leaveAll() ?? get().shards), s]
       set({ shards: list, backStack: [], currentId: s.id, selection: [], partSel: [], selectedFaces: [], facePick: [], past: [], future: [], notice: null })
       save(list)
@@ -1597,7 +1615,7 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
       let next = newestId(list)
       // Nothing left while the workshop is open: a new empty shard, as opening an empty workshop makes one.
       if (next === null && get().open) {
-        const s = newShard(`Object ${list.length + 1}`)
+        const s = withOrigin(newShard(`Object ${list.length + 1}`), true)
         list = [...list, s]
         next = s.id
       }
@@ -1631,6 +1649,8 @@ export const useWorkshop = create<WorkshopState>((set, get) => {
     },
     // Already so: no edit, so no undo step that changes nothing.
     setConstrain: (c) => edit((s) => (authoredConstrainOf(s) === c ? null : withConstrain(s, c))),
+    // Already so: no edit, so no undo step that changes nothing.
+    setLineUp: (on) => edit((s) => (originIsCorner(s) === on ? null : withOrigin(s, on))),
     // Already so: the same object back, so no edit and no empty undo step.
     setBounce: (b, springboard = false) => edit((s) => { const n = withBounce(s, b, springboard); return n === s ? null : n }),
     setAnim: (raw) => edit((s) => { const n = withAnim(s, raw).shard; return n === s ? null : n }),

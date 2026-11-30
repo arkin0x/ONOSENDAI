@@ -117,7 +117,9 @@ import { create } from 'zustand'
 import { samePosition, useCyberspace } from './useCyberspace'
 import { copyLinedUp, movable, movingId, placingCopy, positionOf, useShards, type DeployPending } from './useShards'
 import { useWorkshop } from './useWorkshop'
-import { deployPoint, placedStep } from '../lib/space'
+import { deployPoint, placedStep, placedStepOf } from '../lib/space'
+import { originIsCorner } from '../lib/shardOrigin'
+import { lookOf } from '../lib/looks'
 import { useHyperspace } from './useHyperspace'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { depName, useStash } from '../hud/stash'
@@ -555,7 +557,11 @@ export function movePlaced(eventId: string): void {
   const b = useBuilder.getState()
   if (b.active) b.exit({ handoff: true })
   const at = positionOf(d)
-  const step = placedStep(at, d.height)
+  // A "corner" shard, or a chest whose custom look says corner, was snapped the corner way (DECK-0003 §1.20): its
+  // step is the one whose corner snap is its own point, so EDIT's ghost starts exactly on it and PLACE moves nothing.
+  const look = d.type === 'chest' ? lookOf(d) : null
+  const corner = d.type === 'shard' ? originIsCorner(d.shard) : !!look && look.name === 'custom' && originIsCorner(look.closed)
+  const step = placedStepOf(at, d.height, corner)
   const zoom = Math.max(d.shard?.unit ?? 0, step)
   useCyberspace.getState().focusItem(at, d.plane, d.type === 'shard' ? d.shard?.name || 'shard' : depName(d), zoom)
   if (d.type === 'shard') shards.startEditShard(eventId)

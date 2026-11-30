@@ -20,7 +20,7 @@
  * - the shard is as that import left it: the new one comes in ('apply');
  * - the shard was edited since: it is kept ('kept'), and the row offers the
  *   kit's version as a copy beside it, or over it, on a press. An edit the
- *   update carries anyway (the WALK word, bounce and springboard, kept when
+ *   update carries anyway (the WALK word, bounce, springboard and origin, kept when
  *   the file says nothing of them) loses nothing, so the update goes ahead;
  * - a shard imported before marks existed: when updating it would change
  *   nothing it is UP TO DATE and gets its mark now; otherwise it is kept
@@ -37,6 +37,7 @@ import { normalizeStored, toPayload, type ShardModel } from 'sno-core/shards'
 import { fingerprint } from './published'
 import { CONSTRAIN_FIELD, chosenConstrainOf } from './walkConstrain'
 import { BOUNCE_FIELD, SPRINGBOARD_FIELD, bounceOf, springboardOf } from './walkBounce'
+import { ORIGIN_FIELD, originIsCorner } from './shardOrigin'
 
 /** What a shard last received from an import. */
 export interface ImportMark {
@@ -53,14 +54,14 @@ export interface ImportMark {
 type Marked = ShardModel & { lastImport?: ImportMark }
 
 /** The fields an UPDATE keeps from the bench when the file says nothing of them (store/useWorkshop replaceShard). */
-const CARRIED = [CONSTRAIN_FIELD, BOUNCE_FIELD, SPRINGBOARD_FIELD]
+const CARRIED = [CONSTRAIN_FIELD, BOUNCE_FIELD, SPRINGBOARD_FIELD, ORIGIN_FIELD]
 
 /** A shard's content fingerprint: its payload as stored, the name set aside. */
 export function importPrint(s: ShardModel): string {
   return fingerprint(JSON.stringify(toPayload(normalizeStored({ ...s, name: '' }))))
 }
 
-/** The same, without the WALK word, bounce and springboard. */
+/** The same, without the WALK word, bounce, springboard and origin. */
 export function corePrint(s: ShardModel): string {
   if (!s.extra) return importPrint(s)
   const extra = Object.fromEntries(Object.entries(s.extra).filter(([k]) => !CARRIED.includes(k)))
@@ -89,7 +90,7 @@ export function withoutImportMark<T extends ShardModel>(s: T): T {
 }
 
 const sameCarried = (a: ShardModel, b: ShardModel): boolean =>
-  chosenConstrainOf(a) === chosenConstrainOf(b) && bounceOf(a) === bounceOf(b) && springboardOf(a) === springboardOf(b)
+  chosenConstrainOf(a) === chosenConstrainOf(b) && bounceOf(a) === bounceOf(b) && springboardOf(a) === springboardOf(b) && originIsCorner(a) === originIsCorner(b)
 
 /**
  * What UPDATE does with `local` given an import printed `from` (importPrint

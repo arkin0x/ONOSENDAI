@@ -59,7 +59,9 @@ import { wallMesh, withConstrain } from '../../lib/walkConstrain'
 import { bounceOf, springboardOf, withBounce } from '../../lib/walkBounce'
 import { toPayload } from 'sno-core/shards'
 import { usePublished } from '../usePublished'
-import { NOT_SNO_OR_GLTF, looseName, routeImport, timing, useShardImport } from '../useShardImport'
+import { NOT_SNO_OR_GLTF, keptPicked, looseName, routeImport, timing, useShardImport } from '../useShardImport'
+import { importPrint, lastImportOf, withoutImportMark } from '../../lib/importKeep'
+import { groupsOf, withGroups } from '../../lib/shardGroups'
 
 const sno = (name: string, x = 1): string => JSON.stringify({
   v: 2, name, unit: 0, mode: 'solid',
@@ -717,6 +719,275 @@ describe('the WALK setting (DECK-0003 §1.12)', () => {
   })
 })
 
+describe('UPDATE keeps your edits (arkinox, 2026-11-30: "I tweak things and would like to keep those tweaks")', () => {
+  // The fixture kit's rotunda: its address and its path in the zip, read from the first import.
+  let id = ''
+  let path = ''
+  const rotunda = () => mine().find((x) => x.id === id)!
+  /** The kit imported once, PUBLISH off, as he brings kits in. */
+  async function kitOnce(): Promise<void> {
+    await imp().openZip(kitZip())
+    ;({ id, path } = rowOf('rotunda'))
+    await imp().start()
+    imp().close()
+  }
+  /** The kit again with UPDATE, the rotunda in it as given. */
+  async function update(rot: string, publish = false): Promise<void> {
+    await imp().openZip(kitZip({ [path]: rot }))
+    imp().setDupMode('update')
+    imp().setPublish(publish)
+    await imp().start()
+  }
+  /** An edit on the bench, through the workshop's own action. */
+  function editOnBench(): void {
+    useWorkshop.getState().select(id)
+    useWorkshop.getState().setMode('points')
+  }
+
+  it('every import leaves its mark on the shard it made', async () => {
+    await kitOnce()
+    expect(lastImportOf(rotunda())).toMatchObject({ local: importPrint(rotunda()) })
+    expect(lastImportOf(rotunda())!.from).toBe(importPrint({ ...rotunda(), name: 'anything' }))
+  })
+
+  it('a piece as its last import left it is updated', async () => {
+    await kitOnce()
+    await update(sno('changed', 3))
+    expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'update' })
+    expect(rotunda().vertices[1].p).toEqual([3, 0, 0])
+    // Marked again: the next kit change updates it too.
+    imp().close()
+    await update(sno('changed again', 5))
+    expect(rowOf('rotunda').outcome).toBe('update')
+    expect(rotunda().vertices[1].p).toEqual([5, 0, 0])
+  })
+
+  it('the same import again is UP TO DATE and leaves the piece alone', async () => {
+    await kitOnce()
+    const before = rotunda()
+    await update(sno('rotunda', 2))
+    expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'current' })
+    expect(rotunda()).toBe(before)
+  })
+
+  it('an edited piece is kept; COPY brings the kit\'s version in beside it', async () => {
+    await kitOnce()
+    editOnBench()
+    const edited = rotunda()
+    await update(sno('changed', 3))
+    expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'kept', kept: 'edited' })
+    expect(rotunda()).toBe(edited)
+    expect(rotunda().mode).toBe('points')
+    await imp().take(rowOf('rotunda').key, 'copy')
+    expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'copy' })
+    const copy = mine().find((x) => x.name === 'rotunda copy')!
+    expect(copy.id).not.toBe(id)
+    expect(copy.vertices[1].p).toEqual([3, 0, 0])
+    expect(copy.mode).toBe('solid')
+    expect(lastImportOf(copy)).not.toBeNull()
+    // Yours is as you left it.
+    expect(rotunda()).toBe(edited)
+  })
+
+  it('an edited piece stays kept while the kit holds nothing new, and OVERWRITE replaces it when pressed', async () => {
+    await kitOnce()
+    editOnBench()
+    await update(sno('changed', 3))
+    imp().close()
+    // The same changed kit again: nothing new since the import it last took, so UP TO DATE, edits still there.
+    await update(sno('changed', 3))
+    expect(rowOf('rotunda').outcome).toBe('kept')
+    imp().close()
+    await update(sno('rotunda', 2))
+    expect(rowOf('rotunda').outcome).toBe('current')
+    expect(rotunda().mode).toBe('points')
+    imp().close()
+    await update(sno('changed', 3))
+    await imp().take(rowOf('rotunda').key, 'overwrite')
+    expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'update' })
+    expect(rotunda().mode).toBe('solid')
+    expect(rotunda().vertices[1].p).toEqual([3, 0, 0])
+    expect(mine()).toHaveLength(3)
+  })
+
+  it('groups alone are not edits: the update goes ahead and keeps them', async () => {
+    await kitOnce()
+    const grouped = [{ id: 'origin', name: 'origin', vertices: [0], faces: [], parts: [] }]
+    useWorkshop.setState({ shards: mine().map((s) => (s.id === id ? withGroups(s, grouped) : s)) })
+    await update(sno('changed', 3))
+    expect(rowOf('rotunda').outcome).toBe('update')
+    expect(groupsOf(rotunda())).toEqual(grouped)
+  })
+
+  it('a piece imported before edits were tracked is kept when the kit differs, and marked when it matches', async () => {
+    await kitOnce()
+    // As every piece imported before this shipped: no mark.
+    useWorkshop.setState({ shards: mine().map(withoutImportMark) })
+    expect(lastImportOf(rotunda())).toBeNull()
+    await update(sno('changed', 3))
+    expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'kept', kept: 'untracked' })
+    expect(rotunda().vertices[1].p).toEqual([2, 0, 0])
+    expect(lastImportOf(rotunda())).toBeNull()
+    imp().close()
+    // The kit it came from, unchanged: UP TO DATE, and marked now, so the next kit change updates it.
+    await update(sno('rotunda', 2))
+    expect(rowOf('rotunda').outcome).toBe('current')
+    expect(lastImportOf(rotunda())).not.toBeNull()
+    imp().close()
+    await update(sno('changed', 3))
+    expect(rowOf('rotunda').outcome).toBe('update')
+    expect(rotunda().vertices[1].p).toEqual([3, 0, 0])
+  })
+
+  it('every older piece that differs from the kit is KEPT YOURS, whatever its time says, and OVERWRITE n KEPT clears them', async () => {
+    const batchZip = (x: number): File => new File([zipSync(Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`batch-kit/b${i}.json`, strToU8(sno(`b${i}`, x + (i % 3)))])))], 'batch-kit.zip', { type: 'application/zip' })
+    await imp().openZip(batchZip(1))
+    await imp().start()
+    imp().close()
+    // As every piece imported before this shipped: no mark, times 400 ms apart from one import, as untouched pieces would be.
+    const t0 = 1_700_000_000_000
+    useWorkshop.setState({ shards: mine().map((s, i) => ({ ...withoutImportMark(s), updatedAt: t0 + i * 400 })) })
+    await imp().openZip(batchZip(4))
+    imp().setDupMode('update')
+    await imp().start()
+    expect(imp().rows.every((r) => r.run === 'done' && r.outcome === 'kept' && r.kept === 'untracked')).toBe(true)
+    expect(mine().every((s) => s.vertices[1].p[0] < 4)).toBe(true)
+    expect(keptPicked(imp().rows)).toHaveLength(12)
+    await imp().overwriteKept()
+    expect(imp().rows.every((r) => r.outcome === 'update')).toBe(true)
+    for (const s of mine()) {
+      expect(s.vertices[1].p[0]).toBeGreaterThanOrEqual(4)
+      expect(lastImportOf(s)).not.toBeNull()
+    }
+  })
+
+  it('a press on one kept row runs that row alone: never a retry of another that failed or waits', async () => {
+    const zip = (x: number): File => new File([zipSync(Object.fromEntries(['a', 'b', 'c'].map((n) => [`edit-kit/${n}.json`, strToU8(sno(n, x))])))], 'edit-kit.zip', { type: 'application/zip' })
+    await imp().openZip(zip(1))
+    await imp().start()
+    imp().close()
+    useWorkshop.getState().select('edit-kit/a')
+    useWorkshop.getState().setMode('points')
+    await imp().openZip(zip(5))
+    imp().setDupMode('update')
+    await imp().start()
+    const r = (id: string) => imp().rows.find((x) => x.id === id)!
+    expect(r('edit-kit/a').outcome).toBe('kept')
+    // b as if it had failed, c as if it still waits.
+    useShardImport.setState({ rows: imp().rows.map((x) => (x.id === 'edit-kit/b' ? { ...x, run: 'failed' as const, failure: 'Stopped' } : x.id === 'edit-kit/c' ? { ...x, run: 'idle' as const, outcome: null } : x)) })
+    vi.mocked(publishMany).mockClear()
+    await imp().take(r('edit-kit/a').key, 'copy')
+    expect(r('edit-kit/a').outcome).toBe('copy')
+    expect(r('edit-kit/b')).toMatchObject({ run: 'failed', failure: 'Stopped' })
+    expect(r('edit-kit/c').run).toBe('idle')
+  })
+
+  it('rapid presses on a kept row start one run: the first press alone', async () => {
+    const zip = (x: number): File => new File([zipSync({ 'edit-kit/a.json': strToU8(sno('a', x)) })], 'edit-kit.zip', { type: 'application/zip' })
+    await imp().openZip(zip(1))
+    await imp().start()
+    imp().close()
+    useWorkshop.getState().select('edit-kit/a')
+    useWorkshop.getState().setMode('points')
+    await imp().openZip(zip(5))
+    imp().setDupMode('update')
+    await imp().start()
+    const key = rowOf('a').key
+    const replace = vi.spyOn(useWorkshop.getState(), 'replaceShard')
+    const add = vi.spyOn(useWorkshop.getState(), 'addShard')
+    // The first press wins; the taps after it while it starts do nothing.
+    await Promise.all([imp().take(key, 'copy'), imp().take(key, 'overwrite'), imp().take(key, 'copy'), imp().overwriteKept()])
+    expect(add).toHaveBeenCalledTimes(1)
+    expect(replace).not.toHaveBeenCalled()
+    expect(mine().filter((s) => s.name === 'a copy')).toHaveLength(1)
+    expect(mine().find((s) => s.id === 'edit-kit/a')!.mode).toBe('points')
+    expect(rowOf('a').outcome).toBe('copy')
+  })
+
+  it('a kept row\'s COPY goes in the folder you filed yours in, else in the kit\'s', async () => {
+    const createFolderPath = vi.fn((path: readonly string[]) => path.join('/'))
+    const assignToFolder = vi.fn()
+    let filed: Record<string, string[]> = {}
+    vi.mocked(folderApi).mockReturnValue({ createFolderPath, assignToFolder, folderPathOf: (id) => filed[id] ?? [] })
+    const zip = (x: number): File => new File([zipSync(Object.fromEntries(['a', 'b'].map((n) => [`edit-kit/set/${n}.json`, strToU8(sno(n, x))])))], 'edit-kit.zip', { type: 'application/zip' })
+    await imp().openZip(zip(1))
+    await imp().start()
+    imp().close()
+    filed = { 'edit-kit/set/a': ['mine', 'favourites'] }
+    for (const id of ['edit-kit/set/a', 'edit-kit/set/b']) {
+      useWorkshop.getState().select(id)
+      useWorkshop.getState().setMode('points')
+    }
+    await imp().openZip(zip(5))
+    imp().setDupMode('update')
+    await imp().start()
+    const r = (id: string) => imp().rows.find((x) => x.id === id)!
+    assignToFolder.mockClear()
+    await imp().take(r('edit-kit/set/a').key, 'copy')
+    await imp().take(r('edit-kit/set/b').key, 'copy')
+    expect(assignToFolder).toHaveBeenCalledWith(r('edit-kit/set/a').shardId, 'mine/favourites')
+    expect(assignToFolder).toHaveBeenCalledWith(r('edit-kit/set/b').shardId, 'edit-kit/set')
+  })
+
+  it('OVERWRITE n KEPT replaces every kept row still ticked, and an unticked one stays kept', async () => {
+    const zip = (x: number): File => new File([zipSync(Object.fromEntries(['a', 'b', 'c', 'd'].map((n) => [`edit-kit/${n}.json`, strToU8(sno(n, x))])))], 'edit-kit.zip', { type: 'application/zip' })
+    await imp().openZip(zip(1))
+    await imp().start()
+    imp().close()
+    for (const id of ['edit-kit/a', 'edit-kit/b', 'edit-kit/c']) {
+      useWorkshop.getState().select(id)
+      useWorkshop.getState().setMode('points')
+    }
+    await imp().openZip(zip(5))
+    imp().setDupMode('update')
+    await imp().start()
+    const r = (id: string) => imp().rows.find((x) => x.id === id)!
+    expect(['a', 'b', 'c', 'd'].map((n) => r(`edit-kit/${n}`).outcome)).toEqual(['kept', 'kept', 'kept', 'update'])
+    expect(keptPicked(imp().rows)).toHaveLength(3)
+    imp().toggle(r('edit-kit/b').key)
+    expect(keptPicked(imp().rows)).toHaveLength(2)
+    await imp().overwriteKept()
+    expect(['a', 'b', 'c'].map((n) => r(`edit-kit/${n}`).outcome)).toEqual(['update', 'kept', 'update'])
+    const mode = (n: string) => mine().find((s) => s.id === `edit-kit/${n}`)!.mode
+    expect([mode('a'), mode('b'), mode('c')]).toEqual(['solid', 'points', 'solid'])
+    expect(keptPicked(imp().rows)).toHaveLength(0)
+  })
+
+  it('PUBLISH never sends a kept piece, and the mark never reaches a payload or a relay', async () => {
+    await openPublishing(kitZip())
+    ;({ id, path } = rowOf('rotunda'))
+    await imp().start()
+    imp().close()
+    expect(sent().length).toBeGreaterThan(0)
+    for (const ev of sent()) expect(ev.content).not.toMatch(/lastImport/)
+    expect(JSON.stringify(toPayload(rotunda()))).not.toMatch(/lastImport/)
+    useWorkshop.getState().select(id)
+    expect(useWorkshop.getState().exportCurrent()).not.toMatch(/lastImport/)
+    editOnBench()
+    vi.mocked(publishMany).mockClear()
+    await update(sno('changed', 3), true)
+    expect(rowOf('rotunda').outcome).toBe('kept')
+    expect(sent().map(dOf)).not.toContain(id)
+    await imp().take(rowOf('rotunda').key, 'overwrite')
+    expect(sent().map(dOf)).toContain(id)
+    for (const ev of sent()) expect(ev.content).not.toMatch(/lastImport/)
+  })
+
+  it('a lone .json with UPDATE keeps your edits the same way', async () => {
+    const file = (x: number) => new File([sno('blue-thing', x)], 'blue-thing.json', { type: 'application/json' })
+    await imp().openFiles([file(1)])
+    await imp().start()
+    imp().close()
+    useWorkshop.getState().select('import/blue-thing')
+    useWorkshop.getState().setMode('points')
+    await imp().openFiles([file(4)])
+    imp().setDupMode('update')
+    await imp().start()
+    expect(rowOf('blue-thing')).toMatchObject({ run: 'done', outcome: 'kept', kept: 'edited' })
+    expect(mine().find((x) => x.id === 'import/blue-thing')!.mode).toBe('points')
+  })
+})
+
 describe('a .json picked or dropped without a zip (arkinox, 2026-11-09: "I cant import a blue chicken json file by itself")', () => {
   // His own blue chicken, as the zip in onosendai/sno/blue-chicken holds it.
   const CHICKEN = readFileSync(join(__dirname, '..', 'fixtures', 'blue-chicken.json'), 'utf8')
@@ -973,7 +1244,13 @@ describe('BOUNCE through a lone .json (the owner\'s hand-made test shards, maze-
 
     it('a valid bounce in the file wins, with the file\'s own springboard: never the bench\'s springboard beside it', async () => {
       const file = JSON.stringify({ ...JSON.parse(sno('changed', 3)), bounce: 6 })
-      const after = await benchThenUpdate((s) => withBounce(s, 12, true), file)
+      // The bench's bounce is an edit the file would undo: UPDATE keeps it (lib/importKeep.ts), and OVERWRITE is the press that takes the file.
+      const kept = await benchThenUpdate((s) => withBounce(s, 12, true), file)
+      expect(bounceOf(kept)).toBe(12)
+      expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'kept', kept: 'edited' })
+      await imp().take(rowOf('rotunda').key, 'overwrite')
+      expect(rowOf('rotunda')).toMatchObject({ run: 'done', outcome: 'update' })
+      const after = mine().find((x) => x.id === id)!
       expect(bounceOf(after)).toBe(6)
       expect(springboardOf(after)).toBe(false)
       expect(sentOf(id).bounce).toBe(6)

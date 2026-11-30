@@ -23,12 +23,10 @@
  *   update carries anyway (the WALK word, bounce and springboard, kept when
  *   the file says nothing of them) loses nothing, so the update goes ahead;
  * - a shard imported before marks existed: when updating it would change
- *   nothing it is UP TO DATE and gets its mark now. Otherwise its time says
- *   what it can (batchStamped): an import stamps every piece it brings in
- *   within moments of the others, and an edit stamps one piece later, alone.
- *   A piece whose time sits in a dense run of its kit's pieces is taken as
- *   untouched and updated (and marked); any other is kept, since nothing
- *   says whether it or the kit changed.
+ *   nothing it is UP TO DATE and gets its mark now; otherwise it is kept
+ *   (KEPT YOURS), since nothing says whether it or the kit changed. Its time
+ *   is no guide (an edit just after an import, a burst of edits): a wrong
+ *   keep costs one press (OVERWRITE n KEPT), a wrong update costs a tweak.
  *
  * The fingerprints are lib/published.ts `fingerprint` over the payload with
  * the name set aside (UPDATE keeps your name for a piece, and renaming is
@@ -90,39 +88,6 @@ export function withoutImportMark<T extends ShardModel>(s: T): T {
   return bare as T
 }
 
-/**
- * How a piece imported before marks existed is judged untouched by its time
- * (batchStamped). Conservative: a piece that misses any of these is kept.
- */
-export const BATCH = {
-  /** Other pieces of its kit within WINDOW_MS of its time, at least. */
-  minOthers: 10,
-  /** The run an import's batch is looked for in. */
-  windowMs: 10 * 60_000,
-  /** Its nearest other piece, at most this far away: pieces of one import come seconds apart. */
-  nearestMs: 60_000,
-}
-
-/**
- * Whether `at` (a piece's updatedAt) sits inside a batch of its kit's pieces
- * as one import stamped them: at least BATCH.minOthers of `others` (the
- * other pieces' updatedAt, the same kit) within BATCH.windowMs, and one of
- * them within BATCH.nearestMs. An edit stamps the piece later, alone, so it
- * falls outside. False when there is no time.
- */
-export function batchStamped(at: number | undefined, others: readonly number[]): boolean {
-  if (typeof at !== 'number' || !Number.isFinite(at)) return false
-  let near = 0
-  let nearest = Infinity
-  for (const t of others) {
-    if (typeof t !== 'number' || !Number.isFinite(t)) continue
-    const d = Math.abs(t - at)
-    if (d <= BATCH.windowMs) near++
-    if (d < nearest) nearest = d
-  }
-  return near >= BATCH.minOthers && nearest <= BATCH.nearestMs
-}
-
 const sameCarried = (a: ShardModel, b: ShardModel): boolean =>
   chosenConstrainOf(a) === chosenConstrainOf(b) && bounceOf(a) === bounceOf(b) && springboardOf(a) === springboardOf(b)
 
@@ -132,14 +97,13 @@ const sameCarried = (a: ShardModel, b: ShardModel): boolean =>
  * 'kept' (yours was edited since its last import; `tracked` false when it
  * was imported before marks existed, so it is not known which side changed).
  * `merged` is what replacing it would make (store/useWorkshop updatedShard),
- * asked for only when needed. `stamped`, for a shard with no mark: whether its
- * time sits in an import's batch (batchStamped), so it is taken as untouched.
+ * asked for only when needed.
  */
 export type UpdateVerdict = { act: 'current' | 'apply' } | { act: 'kept'; tracked: boolean }
 
-export function updateVerdict(local: ShardModel, from: string, merged: () => ShardModel, stamped: () => boolean = () => false): UpdateVerdict {
+export function updateVerdict(local: ShardModel, from: string, merged: () => ShardModel): UpdateVerdict {
   const mark = lastImportOf(local)
-  if (!mark) return importPrint(merged()) === importPrint(local) ? { act: 'current' } : stamped() ? { act: 'apply' } : { act: 'kept', tracked: false }
+  if (!mark) return importPrint(merged()) === importPrint(local) ? { act: 'current' } : { act: 'kept', tracked: false }
   if (from === mark.from) return { act: 'current' }
   if (importPrint(local) === mark.local) return { act: 'apply' }
   // Only what the update keeps from the bench changed: nothing is lost by it.

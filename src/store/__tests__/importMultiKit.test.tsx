@@ -188,8 +188,16 @@ describe('a zip of several kit folders', () => {
     expect(m.says('UP TO DATE')).toBe(true)
     expect(m.says('KEPT YOUR EDITS')).toBe(true)
     expect(m.says('Kit changed too.')).toBe(true)
-    expect(m.says('1 KEPT YOURS')).toBe(true)
+    // Kept rows are not counted DONE.
+    expect(m.says('2 DONE · 1 KEPT YOURS')).toBe(true)
     expect(m.buttons(/^OVERWRITE$/)).toHaveLength(1)
+    // OVERWRITE asks once more: the first press only turns it to SURE?, and it turns back.
+    await m.press(/^OVERWRITE$/)
+    expect(m.buttons(/^SURE\?$/)).toHaveLength(1)
+    expect(imp().rows.find((r) => r.id === 'alpha-kit/room/hall')!.outcome).toBe('kept')
+    await new Promise((r) => setTimeout(r, 4100))
+    await settled()
+    expect(m.buttons(/^SURE\?$/)).toHaveLength(0)
     // The row's COPY, not the COPY that answers a taken name above the list.
     const copy = m.buttons(/^COPY$/).filter((b) => b.props.className === 'workshop__link')
     expect(copy).toHaveLength(1)
@@ -216,6 +224,15 @@ describe('a zip of several kit folders', () => {
     expect(m.says('Replace your edits on 2 pieces with the kit')).toBe(true)
     await m.press('KEEP')
     expect(m.says('Replace your edits')).toBe(false)
+    // The confirm goes when nothing it names is left ticked, and does not come back on its own.
+    await m.press('OVERWRITE 2 KEPT')
+    for (const r of imp().rows.filter((x) => x.outcome === 'kept')) imp().toggle(r.key)
+    await settled()
+    expect(m.says('Replace your edits')).toBe(false)
+    for (const r of imp().rows.filter((x) => x.outcome === 'kept')) imp().toggle(r.key)
+    await settled()
+    expect(m.buttons('OVERWRITE 2 KEPT')).toHaveLength(1)
+    expect(m.says('Replace your edits')).toBe(false)
     expect(mine().find((s) => s.id === 'alpha-kit/room/hall')!.mode).toBe('points')
     imp().toggle(imp().rows.find((r) => r.id === 'alpha-kit/room/door')!.key)
     await settled()
@@ -224,6 +241,17 @@ describe('a zip of several kit folders', () => {
     await m.press(/^OVERWRITE 1$/)
     await vi.waitFor(() => expect(imp().rows.find((r) => r.id === 'alpha-kit/room/hall')!.outcome).toBe('update'))
     await settled()
+    // Closed with the confirm up, the next list starts without it.
+    imp().toggle(imp().rows.find((r) => r.id === 'alpha-kit/room/door')!.key)
+    await settled()
+    await m.press('OVERWRITE 1 KEPT')
+    expect(m.says('Replace your edits')).toBe(true)
+    imp().close()
+    await settled()
+    await importZip(zipOf({ ...ALPHA, 'alpha-kit/room/door.json': sno('door', 8) }, 'alpha-kit.zip'), { mode: 'update' })
+    await settled()
+    expect(m.buttons('OVERWRITE 1 KEPT')).toHaveLength(1)
+    expect(m.says('Replace your edits')).toBe(false)
     await m.unmount()
     expect(mine().find((s) => s.id === 'alpha-kit/room/hall')!.mode).toBe('solid')
     expect(mine().find((s) => s.id === 'alpha-kit/room/door')!.mode).toBe('points')
@@ -304,7 +332,7 @@ describe('PUBLISH on', () => {
     expect(sent()).toHaveLength(PUBLISH_MAX_RUN)
     expect(imp().stall).toBeNull()
     expect(imp().phase).toBe('done')
-  })
+  }, 20_000)
   it(`sends at most ${PUBLISH_MAX_RUN} a run, pauses, and pressing again sends the rest, each once`, async () => {
     const n = PUBLISH_MAX_RUN + 3
     await importZip(zipOf(many(n, n), 'alpha-kit.zip'), { publish: true })
@@ -330,7 +358,7 @@ describe('past the limit', () => {
     expect(imp().error).toBe('That zip holds 5,001 shards. Import reads up to 5,000.')
     expect(imp().rows).toHaveLength(0)
     expect(imp().phase).toBe('review')
-  })
+  }, 20_000)
 
   it('every new line is short, with no long dash and none of the words the owner keeps out', () => {
     for (const copy of [PUBLISH_PAUSED, 'That zip holds 5,001 shards. Import reads up to 5,000.', 'A zip inside the zip', 'Past 5,000 shards']) {

@@ -11737,7 +11737,8 @@ a.feed__act { text-decoration: none; }
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 12px;
+  /* COPY and OVERWRITE far enough apart for a thumb. */
+  gap: 6px 24px;
   font-size: 10px;
   letter-spacing: 0.08em;
 }
@@ -11749,7 +11750,8 @@ a.feed__act { text-decoration: none; }
   font-size: 10px;
   letter-spacing: 0.08em;
 }
-.zipimport__bulk .zipimport__danger { color: var(--danger); }
+.zipimport__bulk .zipimport__danger,
+.zipimport__take .zipimport__danger { color: var(--danger); }
 .zipimport__error {
   font-size: 10px;
   color: var(--danger);

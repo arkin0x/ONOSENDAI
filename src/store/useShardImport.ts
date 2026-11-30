@@ -65,7 +65,7 @@ import { importBytes, tooLarge } from '../lib/meshImport'
 import { shardRefusal } from '../lib/hidden'
 import { publishState, shardFingerprint } from '../lib/published'
 import { markKitPieces } from '../lib/blueprint/prizeGuard'
-import { batchStamped, importPrint, lastImportOf, updateVerdict } from '../lib/importKeep'
+import { importPrint, lastImportOf, updateVerdict } from '../lib/importKeep'
 import { queryEach } from '../lib/relay'
 import { isRateLimited } from '../lib/rateLimit'
 import { SNO_KIND } from 'sno-core/feed'
@@ -371,32 +371,6 @@ export function keptPicked(rows: readonly ImportRow[]): ImportRow[] {
   return rows.filter((r) => r.run === 'done' && r.outcome === 'kept' && r.picked)
 }
 
-/**
- * Each kit's pieces in your workshop, by the kit an id is under (its first
- * folder), with their times: what a piece imported before marks existed is
- * judged by (lib/importKeep.ts batchStamped). Taken once, as a run starts,
- * so pieces the run itself updates never count.
- */
-function kitTimes(shards: readonly ShardModel[]): Map<string, Array<{ id: string; at: number }>> {
-  const out = new Map<string, Array<{ id: string; at: number }>>()
-  for (const s of shards) {
-    const cut = s.id.indexOf('/')
-    if (cut <= 0 || typeof s.updatedAt !== 'number') continue
-    const kit = s.id.slice(0, cut)
-    const list = out.get(kit) ?? []
-    list.push({ id: s.id, at: s.updatedAt })
-    out.set(kit, list)
-  }
-  return out
-}
-
-/** Whether a shard's time sits in a batch of its kit's other pieces' (batchStamped). */
-function batchedPiece(times: Map<string, Array<{ id: string; at: number }>>, s: ShardModel): boolean {
-  const cut = s.id.indexOf('/')
-  if (cut <= 0) return false
-  return batchStamped(s.updatedAt, (times.get(s.id.slice(0, cut)) ?? []).filter((x) => x.id !== s.id).map((x) => x.at))
-}
-
 /** Addresses asked about per relay question. */
 const CHECK_CHUNK = 100
 
@@ -540,7 +514,8 @@ export const useShardImport = create<ShardImportState>((set, get) => {
     set({ stall: `${why}.` })
   }
 
-  const run = async (): Promise<void> => {
+  /** A run over the picked rows not yet done; with `only`, over those rows alone (a kept row's press, OVERWRITE n KEPT). */
+  const run = async (only?: ReadonlySet<string>): Promise<void> => {
     const g = generation
     flush()
     // Checked for another key (an account switched while the list was open): ask again for this one.
@@ -567,8 +542,6 @@ export const useShardImport = create<ShardImportState>((set, get) => {
     const targets = refTargets(get().rows)
     const blocked = plannedBlocks(get().rows, dups, mode, get().published, useWorkshop.getState().shards.map((x) => x.id))
     const remote = get().remote
-    // Each kit's times before anything changes: a piece with no mark is judged by them.
-    const times = kitTimes(useWorkshop.getState().shards)
     set({ phase: 'running', ran: true, stopAsked: false, stall: null, dups })
     const halted = (): boolean => g !== generation || get().stopAsked
     const pause = (ms: number): Promise<void> => Promise.race([sleep(ms), stopped])
@@ -636,6 +609,8 @@ export const useShardImport = create<ShardImportState>((set, get) => {
       let silent = 0
       let inBatch = 0
       for (const { key } of get().rows) {
+        // A press on kept rows runs those rows alone: never a retry of others that failed or wait.
+        if (only && !only.has(key)) continue
         if (halted() || refusedSave) break
         // Too many still unsaved: wait for storage before adding more.
         const waited = await waitSaves(false)
@@ -688,7 +663,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
             const local = ws.shards.find((s) => s.id === action.id)
             if (!local) { patch(key, { run: 'failed', failure: 'Its namesake is gone' }); inHand = null; continue }
             // Your edits since its last import are kept: only a shard as an import left it is replaced (arkinox, 2026-11-30). OVERWRITE is the press that says otherwise.
-            const verdict = r.take === 'overwrite' ? { act: 'apply' as const } : updateVerdict(local, from, () => updatedShard(local, model).next, () => batchedPiece(times, local))
+            const verdict = r.take === 'overwrite' ? { act: 'apply' as const } : updateVerdict(local, from, () => updatedShard(local, model).next)
             if (verdict.act === 'apply') {
               // Groups are local to this workshop: one the new version cannot hold goes, and the row says so.
               saved = ws.replaceShard(action.id, model, ({ kept, dropped }) => { if (dropped > 0) patch(key, { groupsNote: `Groups: ${kept} kept, ${dropped} dropped` }) }, from).then((res) => res === 'saved')
@@ -710,8 +685,10 @@ export const useShardImport = create<ShardImportState>((set, get) => {
             if (!added) { patch(key, { run: 'failed', failure: 'Its id is taken' }); inHand = null; continue }
             id = added.id
             saved = added.saved
-            // An update keeps the folder it is in; a new shard goes in its own.
-            placeInFolders(folders, [{ shardId: id, folder: r.folder }], made)
+            // An update keeps the folder it is in; a new shard goes in its own. A kept row's COPY goes beside yours
+            // when you filed yours in a folder, otherwise in the kit's.
+            const yours = r.take === 'copy' && dup?.in === 'same' && folders?.folderPathOf ? folders.folderPathOf(dup.id) : []
+            placeInFolders(folders, [{ shardId: id, folder: yours.length ? yours : r.folder }], made)
           }
           // A kept row keeps no shard of its own, so a press (take) later still decides afresh.
           patch(key, { shardId: outcome === 'kept' ? null : id, outcome, kept: keptWhy })
@@ -939,7 +916,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
       if (!(await maySave())) { set({ error: SAVE_BLOCKED_MESSAGE }); return }
       if (get().phase !== phase) return
       patch(key, { take: how, run: 'idle', picked: true, outcome: null, kept: null, failure: null, groupsNote: null })
-      await run()
+      await run(new Set([key]))
     },
 
     overwriteKept: async () => {
@@ -950,7 +927,7 @@ export const useShardImport = create<ShardImportState>((set, get) => {
       if (!(await maySave())) { set({ error: SAVE_BLOCKED_MESSAGE }); return }
       if (get().phase !== 'done') return
       for (const key of keys) patch(key, { take: 'overwrite', run: 'idle', outcome: null, kept: null, failure: null, groupsNote: null })
-      await run()
+      await run(new Set(keys))
     },
 
     close: () => {

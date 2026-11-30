@@ -9,7 +9,7 @@
  * reasons only; the rest is behind EXPLAIN.
  */
 
-import { memo, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Checkbox } from '../hud/ui/Checkbox'
 import { Field, Switch } from '../hud/ui/Switch'
@@ -28,6 +28,9 @@ const MODES: Array<{ mode: DupMode; label: string; help: string }> = [
 ]
 
 const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB` : `${(n / 1048576).toFixed(1)} MB`)
+
+/** How long a row's OVERWRITE waits for its second press (SURE?) before it turns back. */
+const SURE_MS = 4000
 
 /** The tag at a row's end: what is happening to it, or what will. */
 function status(row: ImportRow, mode: DupMode, dup: Dup, needs: string | undefined, noun: string): { label: string; tone: string; title?: string } {
@@ -66,6 +69,13 @@ interface RowProps { r: ImportRow; dup: Dup; mode: DupMode; needs: string | unde
 const Row = memo(function Row({ r, dup, mode, needs, noun, running, toggle, take }: RowProps): JSX.Element {
   const tag = status(r, mode, dup, needs, noun)
   const folder = r.folder.join('/')
+  // OVERWRITE asks once more (SURE?): your edits go. It turns back if not pressed again soon.
+  const [sure, setSure] = useState(false)
+  useEffect(() => {
+    if (!sure) return
+    const t = setTimeout(() => setSure(false), SURE_MS)
+    return () => clearTimeout(t)
+  }, [sure])
   return (
     <li className={`zipimport__row ${r.picked ? '' : 'is-off'}`}>
       <Checkbox aria-label={`Import ${r.path}`} checked={r.picked} disabled={running || r.read === 'error' || (r.run === 'done' && r.outcome !== 'kept')} onCheckedChange={() => toggle(r.key)} />
@@ -81,7 +91,7 @@ const Row = memo(function Row({ r, dup, mode, needs, noun, running, toggle, take
           <span className="zipimport__take">
             <span className="zipimport__meta">{r.kept === 'edited' ? 'Kit changed too.' : 'Kit differs.'}</span>
             <button className="workshop__link" disabled={running} title="Bring the kit's version in beside yours" aria-label={`Copy the kit's ${r.name} beside yours`} onClick={() => void take(r.key, 'copy')}>COPY</button>
-            <button className="workshop__link" disabled={running} title="Replace yours with the kit's version" aria-label={`Replace your ${r.name} with the kit's`} onClick={() => void take(r.key, 'overwrite')}>OVERWRITE</button>
+            <button className={`workshop__link ${sure ? 'zipimport__danger' : ''}`} disabled={running} title="Replace yours with the kit's version" aria-label={sure ? `Sure? Your edits to ${r.name} go` : `Replace your ${r.name} with the kit's`} onClick={() => { if (!sure) { setSure(true); return } setSure(false); void take(r.key, 'overwrite') }}>{sure ? 'SURE?' : 'OVERWRITE'}</button>
           </span>
         )}
       </span>
@@ -97,6 +107,11 @@ export function ZipImport(): JSX.Element | null {
   /** OVERWRITE n KEPT pressed once: the second press, after the count and what it costs, does it. */
   const [confirmKept, setConfirmKept] = useState(false)
   const running = s.phase === 'running'
+  // Kept rows still ticked (OVERWRITE n KEPT): an unticked one stays kept.
+  const keptTicked = s.open && s.phase === 'done' ? keptPicked(s.rows).length : 0
+  // The confirm never outlives what it names: none left ticked, the list closed, another import.
+  useEffect(() => { if (keptTicked === 0) setConfirmKept(false) }, [keptTicked])
+  useEffect(() => { setConfirmKept(false) }, [s.open, s.fileName])
   // Like the backdrop: a list that holds a run's results closes only by its button.
   useEscape('modal', s.open, () => { if (!running && !s.ran) s.close() })
   if (!s.open) return null
@@ -109,8 +124,6 @@ export function ZipImport(): JSX.Element | null {
   const errors = s.rows.filter((r) => r.read === 'error').length
   const done = s.rows.filter((r) => r.run === 'done').length
   const keptRows = s.rows.filter((r) => r.run === 'done' && r.outcome === 'kept').length
-  // Kept rows still ticked: an unticked one stays kept.
-  const keptTicked = s.phase === 'done' ? keptPicked(s.rows).length : 0
   const pieces = (n: number): string => `${n} piece${n === 1 ? '' : 's'}`
   const failed = s.rows.filter((r) => r.run === 'failed').length
   const reading = s.rows.filter((r) => r.read === 'waiting' || r.read === 'reading').length
@@ -127,7 +140,7 @@ export function ZipImport(): JSX.Element | null {
   else if (running && s.remote === 'checking') line = 'CHECKING YOUR RELAYS'
   // Rows in hand count: with PUBLISH off several are added while storage saves them (store/useShardImport UNSAVED_MAX).
   else if (running) line = `${publish ? 'PUBLISHING' : 'ADDING'} ${Math.min(done + failed + Math.max(1, s.rows.filter((r) => r.run === 'working').length), workTotal)} OF ${workTotal}`
-  else if (s.phase === 'done') line = `${done} DONE${keptRows ? ` · ${keptRows} KEPT YOURS` : ''}${failed ? ` · ${failed} FAILED` : ''}`
+  else if (s.phase === 'done') line = `${done - keptRows} DONE${keptRows ? ` · ${keptRows} KEPT YOURS` : ''}${failed ? ` · ${failed} FAILED` : ''}`
   else line = [`${ready.length} SHARD${ready.length === 1 ? '' : 'S'}`, yours ? `${yours} ALREADY YOURS` : '', errors ? `${errors} ERROR${errors === 1 ? '' : 'S'}` : '', s.skipped.length ? `${s.skipped.length} SKIPPED` : '', publish && s.remote === 'unknown' ? 'RELAYS NOT CHECKED' : ''].filter(Boolean).join(' · ')
   const fraction = s.phase === 'reading' ? (s.rows.length - reading) / Math.max(1, s.rows.length) : running || s.phase === 'done' ? (done + failed) / Math.max(1, workTotal) : 0
 

@@ -26,7 +26,7 @@
 
 import type { ShardModel } from 'sno-core/shards'
 import { actionLabel } from '../lib/events'
-import { bagsHiddenAt, chainLengthAt, countTo } from '../lib/tv/stats'
+import { bagsHiddenAt, countTo } from '../lib/tv/stats'
 import { itemLength, type Beat, type Shot, type TapeItem } from '../lib/tv/director'
 import { blockKind } from '../lib/terrain/blocks'
 import { CUT_MS, contentsWords, quoteOf, segmentDoing, typePace, TYPE_DELAY_S } from '../hud/TvSegments'
@@ -37,7 +37,8 @@ import { BOARD_WORDS, STATS_TAG, type StatsBoard } from '../lib/tv/cyberspaceSta
 import { paintStatsBoard, type BreakKit } from './tvStatsBreak'
 import { EXPLAINER_PIP_ENABLED } from '../lib/tv/explainer'
 import { watchingWords } from '../lib/tv/watching'
-import type { Census, ChainHistory } from '../lib/tv/stats'
+import type { Census } from '../lib/tv/stats'
+import { chainLengthAt, type ChainCounts } from '../lib/tv/tickerChain'
 import type { Position } from '../lib/space'
 import { trackDrawing, type DirtyRect, type DrawTracker } from './drawTracker'
 import { announceSceneAt, charsShown, type AnnouncePlan } from '../lib/tv/upgradeAnnounce'
@@ -223,7 +224,7 @@ export interface TvPicture {
   skipped: number
   meanwhile: boolean
   census: Census | null
-  chains: Record<string, ChainHistory>
+  chains: Record<string, ChainCounts>
   arrivals: Array<{ pubkey: string; at: number }>
   reactions: Array<{ pubkey: string; at: number; content: string; on: 'shard' | 'move' }>
   avatars: Record<string, TvAvatar>
@@ -329,9 +330,9 @@ export function tickerItems(p: TvPicture, name: (pk: string) => string, release:
   }
   if (shot) {
     const who = name(shot.pubkey)
-    const chain = p.chains[shot.pubkey]
-    // Zero when their spawn is not on the relays: no number is better than a wrong one.
-    const length = chain ? chainLengthAt(chain, t) : 0
+    // Counted as of the shot's first moment (lib/tv/tickerChain): no line while it is counted, when no relay could
+    // COUNT, or when their spawn is not on the relays. No number is better than a wrong one.
+    const length = chainLengthAt(p.chains[shot.pubkey], t)
     if (length > 0) out.push(`${who}: CHAIN OF ${length.toLocaleString()} ACTION${length === 1 ? '' : 'S'}`)
     if (p.census) {
       const bags = bagsHiddenAt(p.census, shot.pubkey, t)

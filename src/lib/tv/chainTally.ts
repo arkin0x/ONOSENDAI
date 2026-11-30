@@ -40,7 +40,10 @@
  * from before those rulings, which did go on past a break, broke within
  * their first rows (the 2026-09 proof change), which the head reads. Another
  * client, or a key's owner set on it, can still put junk in the middle; the
- * tests keep a note of it (chainTally.test.ts).
+ * tests keep a note of it (chainTally.test.ts). The same holds for a veteran
+ * who made HEAD_RUN untagged moves since TAG_EPOCH and only then ran the
+ * tutorial (the /tutorial route, any time): the head ended after those moves,
+ * so the tagged ones after them, in the unread middle, are counted.
  *
  * A head is read once for good only where it ends for good (a stop by the
  * rules, HEAD_MAX, or HEAD_RUN untagged rows and a hop). One that reached
@@ -635,11 +638,14 @@ export async function respawnsByTally(r: Reader, cache: TallyCache, spawnsByKey:
   const out = new Map<string, number>()
   await Promise.all([...spawnsByKey].filter(([, s]) => s.length > 1).map(async ([pk, spawns]) => {
     let n = 0
-    for (const s of spawns.slice(1)) {
+    for (const [i, s] of spawns.entries()) {
+      if (i === 0) continue
       const k = kept(cache, s).head
       // A valid hop once seen is for good; a head still short of one reads on, only what is new.
       const h = k.hop && k.end > 0 ? k : await readHead(r, k, asOf, list, null)
       if (h.hop) n++
+      // A respawn already followed by another, read to now: its chain was left behind, so a head still open is closed (no COUNTs every hour for it).
+      else if (i < spawns.length - 1 && !h.done) { h.done = true; h.events = [] }
     }
     if (n > 0) out.set(pk, n)
   }))

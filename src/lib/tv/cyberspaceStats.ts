@@ -261,7 +261,16 @@ export async function countStats(input: StatsInput, asOf: number, yieldEvery = 4
  * counts are kept.
  */
 export async function countByTally(reader: Reader, census: Census, asOf: number, list: ReadonlySet<string> | null, cache: TallyCache, offBoard: (pubkey: string) => boolean = () => false): Promise<StatsSnapshot> {
-  const spawns = spawnsByKey(await completeSpawns(reader, census.spawns ?? [], asOf), asOf)
+  // A census short of spawns is completed and kept so (not read again next hour); one that cannot be is counted as it is, and the log says so.
+  let all = census.spawns ?? []
+  try {
+    all = await completeSpawns(reader, all, asOf)
+    census.spawns = all
+  } catch (e) {
+    if (!(e instanceof NoCount) && !(e instanceof BudgetSpent)) throw e
+    console.warn(`CYBERSPACE STATS: spawns not checked this hour (${e.message})`)
+  }
+  const spawns = spawnsByKey(all, asOf)
   // Keys no ranking would show (agents, the blocked, as known now) take no place among LONGEST CHAIN's leaders.
   const current = new Map([...spawns].filter(([pk]) => !offBoard(pk)).map(([pk, s]) => [pk, s[s.length - 1]]))
   const missing: BoardId[] = []

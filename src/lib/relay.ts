@@ -11,7 +11,7 @@
  * is down is a normal condition, not an exception.
  */
 
-import { countAcross, newCountRecord } from './countAcross'
+import { countAcross, newCountRecord, type CountOutcome } from './countAcross'
 import { AbstractSimplePool } from 'nostr-tools/abstract-pool'
 import type { AbstractRelay } from 'nostr-tools/abstract-relay'
 import { RATE_LIMITED, TOO_BIG, isRateLimited } from './rateLimit'
@@ -1363,6 +1363,17 @@ let countSerial = 0
  * hold the count up (selfSync.ts startCount).
  */
 export async function countRelay(url: string, filter: Filter, maxWait = MAX_WAIT_MS, onSent?: () => void): Promise<number | null> {
+  const n = await countRelayWhy(url, filter, maxWait, onSent)
+  return typeof n === 'number' ? n : null
+}
+
+/**
+ * countRelay, saying why there is no number: `refused` when the relay closed
+ * the COUNT (CLOSED: unsupported, rate-limited, auth-required), `silent`
+ * when no socket opened or no answer came within `maxWait`. A relay that
+ * refuses still answers; lib/countAcross gives up only on silence.
+ */
+export async function countRelayWhy(url: string, filter: Filter, maxWait = MAX_WAIT_MS, onSent?: () => void): Promise<CountOutcome> {
   const norm = normalizeURL(url)
   const deadline = Date.now() + maxWait
   const left = (): number => Math.max(0, deadline - Date.now())
@@ -1370,7 +1381,7 @@ export async function countRelay(url: string, filter: Filter, maxWait = MAX_WAIT
   try {
     relay = await getPool().ensureRelay(norm, { connectionTimeout: Math.max(1_000, left()) })
   } catch {
-    return null
+    return 'silent'
   }
   const id = `count:onosendai:${++countSerial}`
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -1382,9 +1393,9 @@ export async function countRelay(url: string, filter: Filter, maxWait = MAX_WAIT
       counting,
       new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), left()) }),
     ])
-    return typeof n === 'number' && Number.isFinite(n) ? n : null
+    return typeof n === 'number' && Number.isFinite(n) ? n : 'silent'
   } catch {
-    return null
+    return 'refused'
   } finally {
     clearTimeout(timer)
     ;(relay as unknown as { openCountRequests?: Map<string, unknown> }).openCountRequests?.delete(id)
@@ -1403,7 +1414,7 @@ const countRecord = newCountRecord()
  * no COUNT on 2026-11-30, relay.onosendai.tech did).
  */
 export function countMost(filter: Filter, maxWait = MAX_WAIT_MS): Promise<number | null> {
-  return countAcross(readRelaySet().map((url) => normalizeURL(url)), (url) => countRelay(url, filter, maxWait), countRecord)
+  return countAcross(readRelaySet().map((url) => normalizeURL(url)), (url) => countRelayWhy(url, filter, maxWait), countRecord, { keep: [normalizeURL(CYBERSPACE_RELAY)] })
 }
 
 /**

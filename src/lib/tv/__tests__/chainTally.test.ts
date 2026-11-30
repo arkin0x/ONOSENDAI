@@ -24,7 +24,7 @@ import { NO_BROADCAST } from '../../noBroadcast'
 import type { RelayAnswer } from '../../relayOutcome'
 import { loadCensus } from '../stats'
 import { HEAD_MAX, Reader, TAG_EPOCH, TAIL_K, newTallyCache, type Count, type TallyCache } from '../chainTally'
-import { COUNT_GIVE_UP, COUNT_GRACE_MS, countAcross, newCountRecord } from '../../countAcross'
+import { COUNT_FORGET_MS, COUNT_GIVE_UP, COUNT_GRACE_MS, countAcross, newCountRecord, type CountOutcome } from '../../countAcross'
 import { asOfHour, boardFor, boardKeys, countByTally, countStats, rankRows, type StatsSnapshot } from '../cyberspaceStats'
 
 const AS_OF = asOfHour(1_795_000_000)
@@ -304,14 +304,14 @@ describe('a note: what the unread middle can do (the trade-off, lib/tv/chainTall
 describe('COUNT across relays (lib/countAcross, review of #1029)', () => {
   afterEach(() => { vi.useRealTimers() })
 
-  it('one relay that never answers COUNT costs the grace, not its deadline, and is let be after COUNT_GIVE_UP', async () => {
+  it('one relay that never answers COUNT costs the grace, not its deadline, is let be after COUNT_GIVE_UP silences, and asked again after COUNT_FORGET_MS', async () => {
     vi.useFakeTimers()
     const rec = newCountRecord()
     const asked: string[] = []
-    const one = (url: string): Promise<number | null> => {
+    const one = (url: string): Promise<CountOutcome> => {
       asked.push(url)
-      // The main relay answers at once; the other only gives up at the 8 s deadline.
-      return url === 'main' ? Promise.resolve(42) : new Promise((r) => setTimeout(() => r(null), 8_000))
+      // The main relay answers at once; the other is silent until the 8 s deadline.
+      return url === 'main' ? Promise.resolve(42) : new Promise((r) => setTimeout(() => r('silent'), 8_000))
     }
     for (let i = 0; i < COUNT_GIVE_UP; i++) {
       let got: number | null | undefined
@@ -324,24 +324,36 @@ describe('COUNT across relays (lib/countAcross, review of #1029)', () => {
     let got: number | null | undefined
     void countAcross(['main', 'silent'], one, rec).then((n) => { got = n })
     await vi.advanceTimersByTimeAsync(0)
-    // Not asked again this session, and the answer is in without waiting on it.
+    // Not asked meanwhile, and the answer is in without waiting on it.
     expect(asked).toEqual(['main'])
     expect(got).toBe(42)
+    await vi.advanceTimersByTimeAsync(COUNT_FORGET_MS)
+    asked.length = 0
+    void countAcross(['main', 'silent'], one, rec)
+    expect(asked).toEqual(['main', 'silent'])
   })
 
-  it('a relay that has answered before is always asked, whatever its failures (a rate limit is not a missing COUNT)', async () => {
+  it('refusals (a rate limit) never count toward giving up: 3 refusals, then answers, and the counts go on', async () => {
     const rec = newCountRecord()
-    let fail = false
-    const one = async (): Promise<number | null> => (fail ? null : 7)
-    expect(await countAcross(['main'], one, rec)).toBe(7)
-    fail = true
+    let refuse = 0
+    const one = async (): Promise<CountOutcome> => (refuse-- > 0 ? 'refused' : 7)
+    refuse = COUNT_GIVE_UP + 2
     for (let i = 0; i < COUNT_GIVE_UP + 2; i++) expect(await countAcross(['main'], one, rec)).toBeNull()
-    fail = false
     expect(await countAcross(['main'], one, rec)).toBe(7)
+    expect(await countAcross(['main'], one, rec)).toBe(7)
+  })
+
+  it('the canonical relay (`keep`) is asked whatever its silences', async () => {
+    const rec = newCountRecord()
+    let silent = true
+    const one = async (): Promise<CountOutcome> => (silent ? 'silent' : 5)
+    for (let i = 0; i < COUNT_GIVE_UP + 3; i++) expect(await countAcross(['canon'], one, rec, { keep: ['canon'] })).toBeNull()
+    silent = false
+    expect(await countAcross(['canon'], one, rec, { keep: ['canon'] })).toBe(5)
   })
 
   it('no relay that counts: null', async () => {
-    expect(await countAcross(['a', 'b'], async () => null, newCountRecord())).toBeNull()
+    expect(await countAcross(['a', 'b'], async () => 'silent', newCountRecord())).toBeNull()
   })
 })
 
@@ -354,5 +366,17 @@ describe('a census short of spawns (a paged read refused part way) is completed'
     const short = { ...census, spawns: census.spawns!.slice(0, 2) }
     const snap = await countByTally(new Reader(r.ask, r.count, undefined, () => 0, noWait), short, AS_OF, null, newTallyCache())
     expect(snap.chain.size).toBe(6)
+    // Kept in the census: the next hour does not read them again.
+    expect(short.spawns).toHaveLength(6)
+  })
+
+  it('a respawn left behind without a hop is closed once read to now: no COUNTs for it the next hour', async () => {
+    const pk = key()
+    const events = [...walk(pk, AS_OF - 10 * DAY_S, 3), ...walk(pk, AS_OF - 5 * DAY_S, 0), ...walk(pk, AS_OF - 2 * DAY_S, 4)]
+    const { cache, tally } = await both(events)
+    expect(tally.respawns.get(pk)).toBe(1)
+    const lonely = [...cache.chains.values()].find((k) => k.head.spawn.created_at === AS_OF - 5 * DAY_S)!
+    expect(lonely.head.done).toBe(true)
+    expect(lonely.head.hop).toBe(false)
   })
 })

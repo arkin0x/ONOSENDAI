@@ -106,7 +106,7 @@ export function placesPortal(shard: ShardModel | null | undefined): boolean {
 export function seedPortalDraft(key: string, editedTags?: readonly (readonly string[])[]): void {
   const s = usePortalDraft.getState()
   // RETURN's prefill first, whatever was set before: the same shard placed
-  // again has the same key, and its old destination must not stand in for
+  // again has the same key, and its old destination must not take the place of
   // the way back (owner's test, 2026-11-30: MAKE led where the first went).
   if (s.prefill) {
     usePortalDraft.setState({ key, to: s.prefill.to, label: s.prefill.label, source: 'return', prefill: null, selecting: null })

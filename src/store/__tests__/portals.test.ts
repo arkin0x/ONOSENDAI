@@ -372,13 +372,13 @@ describe('review of #1013', () => {
 })
 
 describe('re-review of #1013: what lingers on screen moves nothing', () => {
-  const stand = (): void => { landAt(off(padAt, 0n, 1n, 0n)); checkPortals() }
+  const onPad = (): void => { landAt(off(padAt, 0n, 1n, 0n)); checkPortals() }
   const cloudNow = (): ReturnType<typeof S>['cloud'] => S().cloud
 
   it('after a route that failed (waiting for X), the pad still offers ENTER and ENTER hops', async () => {
     useCyberspace.setState({ plan: { status: 'failed', message: 'no' } as never })
     expect(moveInFlight()).toBe(false)
-    stand()
+    onPad()
     expect(usePortals.getState().offer?.key).toBe('p1')
     const going = enterPortal()
     await vi.waitFor(() => expect(posted.length).toBe(1))
@@ -393,7 +393,7 @@ describe('re-review of #1013: what lingers on screen moves nothing', () => {
     useCyberspace.setState({ cloud: { ...was, status: 'error', message: 'HOSAKA said no' } })
     try {
       expect(moveInFlight()).toBe(false)
-      stand()
+      onPad()
       expect(usePortals.getState().offer?.key).toBe('p1')
       const going = enterPortal()
       await vi.waitFor(() => expect(posted.length).toBe(1))
@@ -410,7 +410,7 @@ describe('re-review of #1013: what lingers on screen moves nothing', () => {
     try {
       useCyberspace.setState({ cloud: { ...was, status: 'awaiting_payment', job: null, quote: null } })
       expect(moveInFlight()).toBe(false)
-      stand()
+      onPad()
       expect(usePortals.getState().offer?.key).toBe('p1')
       useCyberspace.setState({ cloud: { ...was, status: 'computing', job: { id: 'j' } as never } })
       expect(moveInFlight()).toBe(true)

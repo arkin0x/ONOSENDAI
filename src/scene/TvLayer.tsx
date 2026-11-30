@@ -51,7 +51,8 @@ import { TvTerrain } from './TvTerrain'
 import { terrainOn, tvTerrainVoxels } from '../store/useTvTerrain'
 import { terrainStep } from '../lib/tv/terrainShot'
 import { moveHeading } from '../lib/tv/terrainCamera'
-import type { Shot } from '../lib/tv/director'
+import { GroundGlide } from '../lib/tv/terrainGlide'
+import { idFraction, type Shot } from '../lib/tv/director'
 import { ORBIT_MIN_DISTANCE } from './camera'
 import { TERRAIN_ORBIT_SPEED, TvTerrainRig, terrainCameraDirection, type TerrainRigInput } from './tvTerrainCamera'
 
@@ -77,8 +78,11 @@ export function grownAt(born: number | undefined, now: number): number {
   return 1 - (1 - t) ** 3
 }
 
-function TapeAvatar({ pubkey, centre, position, from, born, place, subject, scaleExp }: { pubkey: string; centre: [number, number, number]; position: Position; from?: Position; born?: number; place: (p: Position) => [number, number, number]; subject: boolean; scaleExp: number }): JSX.Element {
+function TapeAvatar({ pubkey, centre, position, from, born, place, subject, scaleExp, plane, ground, axes }: { pubkey: string; centre: [number, number, number]; position: Position; from?: Position; born?: number; place: (p: Position) => [number, number, number]; subject: boolean; scaleExp: number; plane: number; ground: boolean; axes: ViewAxes }): JSX.Element {
   const profile = useProfile(pubkey)
+  // A TERRAIN shot's walker steps over the blocks it crosses rather than gliding through them (lib/tv/terrainGlide.ts).
+  const glide = useMemo(() => new GroundGlide(), [])
+  glide.on = ground ? { position, from, plane, centre, axes, voxels: tvTerrainVoxels } : null
   const text = tvName(pubkey, profile?.name)
   // Facing the way it went, from where it was to where it is, as every
   // avatar does after a move (lib/facing.ts; arkinox, 2026-10-18: "when my
@@ -106,7 +110,7 @@ function TapeAvatar({ pubkey, centre, position, from, born, place, subject, scal
   // Names half again the size of ONOSENDAI's 11 px (2026-10-19: "the name
   // label above the avatar is a little too small"): the tube's bend and a
   // phone's labelShrink both take some off.
-  return <OtherAvatar pubkey={pubkey} color={AVATAR_RED} center={centre} position={position} place={place} turn={turn} label={text} labelOpacity={subject ? 0.9 : 0.5} tappable={false} keepShape size={() => grownAt(born, performance.now())} labelPx={labelPx} scaleExp={scaleExp} />
+  return <OtherAvatar pubkey={pubkey} color={AVATAR_RED} center={centre} position={position} place={place} turn={turn} label={text} labelOpacity={subject ? 0.9 : 0.5} tappable={false} keepShape size={() => grownAt(born, performance.now())} labelPx={labelPx} scaleExp={scaleExp} rise={ground ? glide : undefined} />
 }
 
 /** The avatars' name labels on TV, CSS px before labelShrink. */
@@ -341,7 +345,8 @@ function TvCamera({ axes }: { axes: ViewAxes }): null {
       ri.scaleExp = drawnExp
       ri.axes = axes
       ri.opening = step === 'cut' ? openingMove(tv.shot, axes) : null
-      ri.seed = theta.current
+      // Where it opens with no move to go by: from the shot's id, so the same tape always opens the same way.
+      if (step === 'cut') ri.seed = idFraction(tv.shot.id, 6) * 2 * Math.PI
       ri.dt = dt
       ri.now = performance.now()
       rig.frame(ri)
@@ -397,6 +402,8 @@ export function TvLayer({ axes }: { axes: ViewAxes }): JSX.Element {
   const anchorPlane = useCyberspace((s) => s.anchorPlane)
   const scaleExp = useCyberspace((s) => s.scaleExp)
   const lining = useTv((s) => s.jump?.phase === 'line')
+  // A TERRAIN shot on screen: its walker follows the ground (lib/tv/terrainGlide.ts).
+  const terrainShot = useTv((s) => terrainOn(s))
   // A CYBERSPACE STATS break is a break like a spot: the same.
   const commercial = useTv((s) => s.ad !== null || s.stats !== null)
 
@@ -438,7 +445,7 @@ export function TvLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       {/* Trails always, never behind the Chain trail switch (see the top of this file). */}
       {near.map((p) => (p.a.path && p.a.path.length > 1 ? <TvTrail key={`trail-${p.pk}`} pubkey={p.pk} path={p.a.path} place={place} /> : null))}
       {near.map((p) => (
-        <TapeAvatar key={p.pk} pubkey={p.pk} centre={p.centre} position={p.a.position} from={p.a.from} born={p.a.born} place={place} subject={shot?.kind === 'trip' && p.pk === shot.pubkey} scaleExp={scaleExp} />
+        <TapeAvatar key={p.pk} pubkey={p.pk} centre={p.centre} position={p.a.position} from={p.a.from} born={p.a.born} place={place} subject={shot?.kind === 'trip' && p.pk === shot.pubkey} scaleExp={scaleExp} plane={p.a.plane} ground={terrainShot && shot?.kind === 'trip' && p.pk === shot.pubkey} axes={axes} />
       ))}
     </>
   )

@@ -160,8 +160,12 @@ function clearVoxels(): void {
   voxelSigs.fill(null)
 }
 
-/** Keep the camera's blocks for the 27 chunks round `centre` as of tape time `t` (each stacked once per signature, by the reader's cache). */
-function voxelsFor(r: TvTerrainReader, centre: ChunkBase, t: number): void {
+/**
+ * Keep the camera's blocks for the 27 chunks round `centre` as of tape time
+ * (each stacked once per signature, by the reader's cache). `asOf` is the
+ * drawing's own (drawFor's memo), so each chunk is worked out once a drawing.
+ */
+function voxelsFor(r: TvTerrainReader, centre: ChunkBase, t: number, asOf: (b: ChunkBase) => ChunkAsOf | null): void {
   const had = tvTerrainVoxels.corner
   if (!had || had.x !== centre.x - 32n || had.y !== centre.y - 32n || had.z !== centre.z - 32n || had.plane !== centre.plane) {
     clearVoxels()
@@ -174,7 +178,7 @@ function voxelsFor(r: TvTerrainReader, centre: ChunkBase, t: number): void {
     const i = cx + 3 * cy + 9 * cz
     const b: ChunkBase = { x: corner.x + 32n * BigInt(cx), y: corner.y + 32n * BigInt(cy), z: corner.z + 32n * BigInt(cz), plane: corner.plane }
     if (!chunkInSpace(b)) { cells[i] = null; voxelSigs[i] = '0'; continue }
-    const a = r.asOf(b, t)
+    const a = asOf(b)
     // Not read yet: open to the camera until it is.
     if (!a) continue
     if (!a.surveyed && !a.cells) { cells[i] = null; voxelSigs[i] = '0'; continue }
@@ -570,7 +574,16 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader): void {
   if (want === lastWant && muted === lastMuted) return
   lastWant = want
   lastMuted = muted
-  voxelsFor(r, centre, s.tapeTime)
+  // Each chunk as of tape time once a drawing (its counted layers are worked out on every asOf): the voxels and the meshes share it.
+  const t = s.tapeTime
+  const asOfs = new Map<string, ChunkAsOf | null>()
+  const asOfOnce = (b: ChunkBase): ChunkAsOf | null => {
+    const k = chunkKey(b)
+    let a = asOfs.get(k)
+    if (a === undefined) { a = r.asOf(b, t); asOfs.set(k, a) }
+    return a
+  }
+  voxelsFor(r, centre, t, asOfOnce)
   const next: DrawnChunk[] = []
   const unread: ChunkBase[] = []
   const ring = neighbourhood(centre, DRAW_RING)
@@ -579,7 +592,7 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader): void {
   r.pin(reads)
   for (const b of ring) {
     if (next.length >= MAX_DRAWN) break
-    const asOf = r.asOf(b, s.tapeTime)
+    const asOf = asOfOnce(b)
     if (!asOf) unread.push(b)
     if (!asOf || (!asOf.surveyed && !asOf.cells)) continue
     for (const n of readsOf(b, lit)) if (!r.has(n)) unread.push(n)

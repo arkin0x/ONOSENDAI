@@ -84,7 +84,7 @@ export interface TerrainRigInput {
   voxels: TvVoxels
   /** The shot's first move across the ground (from, to), for where the establishing orbit ends; null when it has none. */
   opening: readonly [Position, Position] | null
-  /** An angle to open on when the avatar has no heading yet (TvCamera's orbit angle). */
+  /** An angle to open on when the avatar has no heading yet: from the shot's id (TvLayer), read on a cut. */
   seed: number
   dt: number
   now: number
@@ -108,6 +108,8 @@ export class TvTerrainRig {
   private started = false
   private headingOf: { position: Position; from?: Position } | null = null
   private behind = 0
+  /** The first-person stretch (its start, seconds) that gave way to the chase this shot, or null. */
+  private firstGaveWay: number | null = null
   private readonly vf = newVoxelFrame()
   private vfKey: { position: Position | null; drawn: Position | null; axes: ViewAxes | null; corner: TvVoxels['corner']; scaleExp: number } = { position: null, drawn: null, axes: null, corner: null, scaleExp: NaN }
   private readonly want = new Vector3()
@@ -131,6 +133,7 @@ export class TvTerrainRig {
     if (i.cut || !this.started) {
       this.started = true
       this.fade.reset()
+      this.firstGaveWay = null
       // Opening behind the way it is about to go: the shot's first move across the ground, else its last move, else the seed.
       const first = i.opening
       if (!(first && moveHeading(first[0], first[1], i.axes, this.heading)) && !a?.from) this.heading.set(-Math.sin(i.seed), 0, -Math.cos(i.seed))
@@ -143,13 +146,16 @@ export class TvTerrainRig {
     // terrainPhase, read off the input (a number passed to a call is boxed).
     const fp = i.cam.firstPerson
     let phase: TerrainPhase = i.cam.mode === 'orbit' ? 'orbit' : i.cam.establish && i.elapsed < ESTABLISH_S ? 'establish' : fp && i.elapsed >= fp[0] && i.elapsed < fp[1] ? 'first' : 'chase'
-    // First person only where the way ahead is open.
-    if (phase === 'first' && this.vf.ok) {
+    // First person only where the way ahead is open; once it has given way
+    // to the chase in a stretch, the chase keeps the rest of that stretch, so
+    // a wall coming and going ahead never flips the camera back and forth.
+    if (phase === 'first' && fp && this.firstGaveWay === fp[0]) phase = 'chase'
+    if (phase === 'first' && fp && this.vf.ok) {
       this.rel.copy(i.subject).sub(this.vf.rc)
       RAY[0] = this.rel.x; RAY[1] = this.rel.y; RAY[2] = this.rel.z
       RAY[3] = this.heading.x; RAY[4] = 0; RAY[5] = this.heading.z; RAY[RAY_MAX] = FIRST_CLEAR
       cast(this.vf, i.voxels)
-      if (RAY[RAY_HIT] < FIRST_CLEAR) phase = 'chase'
+      if (RAY[RAY_HIT] < FIRST_CLEAR) { phase = 'chase'; this.firstGaveWay = fp[0] }
     }
     this.phase = phase
     let wantArm: number

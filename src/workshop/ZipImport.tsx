@@ -9,7 +9,7 @@
  * reasons only; the rest is behind EXPLAIN.
  */
 
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Checkbox } from '../hud/ui/Checkbox'
 import { Field, Switch } from '../hud/ui/Switch'
@@ -31,6 +31,8 @@ const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n /
 
 /** How long a row's OVERWRITE waits for its second press (SURE?) before it turns back. */
 const SURE_MS = 4000
+/** SURE? is armed only this long after OVERWRITE: the second tap of a double tap never confirms. */
+export const SURE_ARM_MS = 600
 
 /** The tag at a row's end: what is happening to it, or what will. */
 function status(row: ImportRow, mode: DupMode, dup: Dup, needs: string | undefined, noun: string): { label: string; tone: string; title?: string } {
@@ -71,6 +73,8 @@ const Row = memo(function Row({ r, dup, mode, needs, noun, running, toggle, take
   const folder = r.folder.join('/')
   // OVERWRITE asks once more (SURE?): your edits go. It turns back if not pressed again soon.
   const [sure, setSure] = useState(false)
+  /** When OVERWRITE was pressed: SURE? answers only SURE_ARM_MS after it. */
+  const armedAt = useRef(0)
   useEffect(() => {
     if (!sure) return
     const t = setTimeout(() => setSure(false), SURE_MS)
@@ -91,7 +95,19 @@ const Row = memo(function Row({ r, dup, mode, needs, noun, running, toggle, take
           <span className="zipimport__take">
             <span className="zipimport__meta">{r.kept === 'edited' ? 'Kit changed too.' : 'Kit differs.'}</span>
             <button className="workshop__link" disabled={running} title="Bring the kit's version in beside yours" aria-label={`Copy the kit's ${r.name} beside yours`} onClick={() => void take(r.key, 'copy')}>COPY</button>
-            <button className={`workshop__link ${sure ? 'zipimport__danger' : ''}`} disabled={running} title="Replace yours with the kit's version" aria-label={sure ? `Sure? Your edits to ${r.name} go` : `Replace your ${r.name} with the kit's`} onClick={() => { if (!sure) { setSure(true); return } setSure(false); void take(r.key, 'overwrite') }}>{sure ? 'SURE?' : 'OVERWRITE'}</button>
+            {sure ? (
+              <>
+                {/* KEEP takes OVERWRITE's place and SURE? sits past it, so a double tap lands on KEEP. */}
+                <button className="workshop__link" disabled={running} aria-label={`Keep your ${r.name}`} onClick={() => setSure(false)}>KEEP</button>
+                <button className="workshop__link zipimport__danger" disabled={running} title="Your edits go" aria-label={`Sure? Your edits to ${r.name} go`} onClick={() => {
+                  if (Date.now() - armedAt.current < SURE_ARM_MS) return
+                  setSure(false)
+                  void take(r.key, 'overwrite')
+                }}>SURE?</button>
+              </>
+            ) : (
+              <button className="workshop__link" disabled={running} title="Replace yours with the kit's version" aria-label={`Replace your ${r.name} with the kit's`} onClick={() => { armedAt.current = Date.now(); setSure(true) }}>OVERWRITE</button>
+            )}
           </span>
         )}
       </span>

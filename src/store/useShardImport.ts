@@ -221,6 +221,8 @@ type Noun = 'zip' | 'import'
 let generation = 0
 /** The open zip's reader, directory and companions, until every file has been read. */
 let zip: { noun: Noun; read: (entry: ZipEntry, cap: number) => Uint8Array; entries: Map<string, ZipEntry>; companions: Record<string, Companion[]>; budget: number } | null = null
+/** A kept row's press (take) or OVERWRITE n KEPT is starting or running: another waits for it to end. */
+let pressing = false
 /** The run going now, with what ends its waits when STOP is pressed. */
 let current: { stopped: Promise<void>; stop: () => void } | null = null
 
@@ -909,25 +911,33 @@ export const useShardImport = create<ShardImportState>((set, get) => {
     },
 
     take: async (key, how) => {
+      // One press at a time: taps while one is starting (maySave answers later) never start a second run of the row.
+      if (pressing) return
       const { phase } = get()
       if (phase !== 'review' && phase !== 'done') return
       const r = row(key)
       if (!r || r.outcome !== 'kept' || r.run !== 'done') return
-      if (!(await maySave())) { set({ error: SAVE_BLOCKED_MESSAGE }); return }
-      if (get().phase !== phase) return
-      patch(key, { take: how, run: 'idle', picked: true, outcome: null, kept: null, failure: null, groupsNote: null })
-      await run(new Set([key]))
+      pressing = true
+      try {
+        if (!(await maySave())) { set({ error: SAVE_BLOCKED_MESSAGE }); return }
+        if (get().phase !== phase) return
+        patch(key, { take: how, run: 'idle', picked: true, outcome: null, kept: null, failure: null, groupsNote: null })
+        await run(new Set([key]))
+      } finally { pressing = false }
     },
 
     overwriteKept: async () => {
-      if (get().phase !== 'done') return
+      if (pressing || get().phase !== 'done') return
       flush()
       const keys = keptPicked(get().rows).map((r) => r.key)
       if (!keys.length) return
-      if (!(await maySave())) { set({ error: SAVE_BLOCKED_MESSAGE }); return }
-      if (get().phase !== 'done') return
-      for (const key of keys) patch(key, { take: 'overwrite', run: 'idle', outcome: null, kept: null, failure: null, groupsNote: null })
-      await run(new Set(keys))
+      pressing = true
+      try {
+        if (!(await maySave())) { set({ error: SAVE_BLOCKED_MESSAGE }); return }
+        if (get().phase !== 'done') return
+        for (const key of keys) patch(key, { take: 'overwrite', run: 'idle', outcome: null, kept: null, failure: null, groupsNote: null })
+        await run(new Set(keys))
+      } finally { pressing = false }
     },
 
     close: () => {

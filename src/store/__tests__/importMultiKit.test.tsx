@@ -211,6 +211,32 @@ describe('a zip of several kit folders', () => {
     expect(mine().find((s) => s.name === 'hall copy')!.vertices[1].p).toEqual([6, 0, 0])
   })
 
+  it('a double tap on a row\'s OVERWRITE never confirms: SURE? answers only after a moment, away from where OVERWRITE was', async () => {
+    await importZip(zipOf(ALPHA, 'alpha-kit.zip'))
+    imp().close()
+    useWorkshop.getState().select('alpha-kit/room/hall')
+    useWorkshop.getState().setMode('points')
+    await importZip(zipOf({ ...ALPHA, 'alpha-kit/room/hall.json': sno('hall', 6) }, 'alpha-kit.zip'), { mode: 'update' })
+    const hall = () => imp().rows.find((r) => r.id === 'alpha-kit/room/hall')!
+    const m = await mount(<ZipImport />)
+    const first = Date.now()
+    await m.press(/^OVERWRITE$/)
+    // KEEP takes OVERWRITE's place; SURE? comes after it.
+    const take = m.all().find((h) => h.props.className === 'zipimport__take')!
+    expect(take.children.filter((c) => typeof c !== 'string' && c.type === 'button').map((c) => textOf(c))).toEqual(['COPY', 'KEEP', 'SURE?'])
+    // A second press 50 ms after the first: nothing happens.
+    await new Promise((r) => setTimeout(r, Math.max(0, first + 50 - Date.now())))
+    await m.press(/^SURE\?$/)
+    expect(hall().outcome).toBe('kept')
+    expect(m.buttons(/^SURE\?$/)).toHaveLength(1)
+    // At 800 ms it does.
+    await new Promise((r) => setTimeout(r, Math.max(0, first + 800 - Date.now())))
+    await m.press(/^SURE\?$/)
+    await vi.waitFor(() => expect(hall().outcome).toBe('update'))
+    await m.unmount()
+    expect(mine().find((s) => s.id === 'alpha-kit/room/hall')!.mode).toBe('solid')
+  })
+
   it('OVERWRITE n KEPT asks first, naming the count, and leaves an unticked row kept', async () => {
     await importZip(zipOf(ALPHA, 'alpha-kit.zip'))
     imp().close()

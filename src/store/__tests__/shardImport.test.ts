@@ -882,6 +882,28 @@ describe('UPDATE keeps your edits (arkinox, 2026-11-30: "I tweak things and woul
     expect(r('edit-kit/c').run).toBe('idle')
   })
 
+  it('rapid presses on a kept row start one run: the first press alone', async () => {
+    const zip = (x: number): File => new File([zipSync({ 'edit-kit/a.json': strToU8(sno('a', x)) })], 'edit-kit.zip', { type: 'application/zip' })
+    await imp().openZip(zip(1))
+    await imp().start()
+    imp().close()
+    useWorkshop.getState().select('edit-kit/a')
+    useWorkshop.getState().setMode('points')
+    await imp().openZip(zip(5))
+    imp().setDupMode('update')
+    await imp().start()
+    const key = rowOf('a').key
+    const replace = vi.spyOn(useWorkshop.getState(), 'replaceShard')
+    const add = vi.spyOn(useWorkshop.getState(), 'addShard')
+    // The first press wins; the taps after it while it starts do nothing.
+    await Promise.all([imp().take(key, 'copy'), imp().take(key, 'overwrite'), imp().take(key, 'copy'), imp().overwriteKept()])
+    expect(add).toHaveBeenCalledTimes(1)
+    expect(replace).not.toHaveBeenCalled()
+    expect(mine().filter((s) => s.name === 'a copy')).toHaveLength(1)
+    expect(mine().find((s) => s.id === 'edit-kit/a')!.mode).toBe('points')
+    expect(rowOf('a').outcome).toBe('copy')
+  })
+
   it('a kept row\'s COPY goes in the folder you filed yours in, else in the kit\'s', async () => {
     const createFolderPath = vi.fn((path: readonly string[]) => path.join('/'))
     const assignToFolder = vi.fn()

@@ -1391,6 +1391,18 @@ export async function countRelay(url: string, filter: Filter, maxWait = MAX_WAIT
 }
 
 /**
+ * NIP-45 across the relays a cyberspace read fans out to (readRelaySet): the
+ * most any of them counts, since each holds what it holds; null when none
+ * could count (CYBERSPACE STATS, lib/tv/chainTally: cyberspace.nostr1.com
+ * answered no COUNT on 2026-11-30, relay.onosendai.tech did).
+ */
+export async function countMost(filter: Filter, maxWait = MAX_WAIT_MS): Promise<number | null> {
+  const ns = await Promise.all(readRelaySet().map((url) => countRelay(url, filter, maxWait)))
+  const known = ns.filter((n): n is number => n !== null)
+  return known.length ? Math.max(...known) : null
+}
+
+/**
  * Send something that does not matter if it is lost: one try, to the
  * canonical relay only, over a socket that is already open and not waiting
  * on an AUTH. Never drops a socket, never retries, never asks the signer to

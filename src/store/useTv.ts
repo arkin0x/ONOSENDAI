@@ -15,16 +15,16 @@
  */
 
 import { create } from 'zustand'
-import { queryEach } from '../lib/relay'
+import { countMost, queryEach } from '../lib/relay'
 import { AD_IN_MS, adById, adEveryMs, adLength, nextAd } from '../lib/tv/hosakaAd'
 import { EXPLAINER_AD_GAP_MS } from '../lib/tv/explainer'
 import { explainerBusy, explainerDue, explainerEndedAt, explainerTick, startExplainers, stopExplainers } from './useTvExplainer'
 import { announceBusy, announceTick, listenForAnnouncements, startAnnouncements, stopAnnouncements, watchForSelfUpdate } from './useTvAnnounce'
 import {
-  BEATS, STATS_FORCED_MS, STATS_GAP_MS, STATS_LOAD_DELAY_MS, STATS_RETRY_MS, asOfHour, breakMayStart, countStats, forcedBoard, isAgentProfile, keysToKnow,
-  nextBoard, profilesSettled, readActions, statsEveryMs, statsFirstMs, statsLength, statsOn, type ActionStore, type BoardId, type StatsBoard, type StatsFilter, type StatsSnapshot,
+  BEATS, STATS_FORCED_MS, STATS_GAP_MS, STATS_LOAD_DELAY_MS, STATS_RETRY_MS, asOfHour, breakMayStart, countByTally, forcedBoard, isAgentProfile, keysToKnow,
+  nextBoard, profilesSettled, statsEveryMs, statsFirstMs, statsLength, statsOn, type BoardId, type StatsBoard, type StatsFilter, type StatsSnapshot,
 } from '../lib/tv/cyberspaceStats'
-import { arrivalTimes, dropUnlistedV1Hops } from '../lib/countingRules'
+import { Reader, newTallyCache, type Count, type Meter, type TallyCache } from '../lib/tv/chainTally'
 import { loadV1HopList } from '../lib/v1HopList'
 import { useProfiles } from './useProfiles'
 import { isBroadcast, reloadBroadcast } from '../lib/tv/broadcast'
@@ -306,8 +306,10 @@ let snapshot: StatsSnapshot | null = null
 let countingRun = -1
 /** When counting last began, this run (performance.now()): a count no relay answered is tried again STATS_RETRY_MS on, not every tick. */
 let countedAt = -Infinity
-/** The movement events read so far (lib/tv/cyberspaceStats readActions): a later count reads only what is new. Kept across runs. */
-let actionsKept: ActionStore | null = null
+/** What the counts read so far that stays true (lib/tv/chainTally TallyCache: chains' heads, tails and counts, probes). Kept across runs. */
+let tallies: TallyCache = newTallyCache()
+/** What the last count asked: counts, reads and events received. */
+let lastMeter: Meter | null = null
 /** The census being read, if one is: a tape's first shot and a count share it. */
 let censusLoad: Promise<Census> | null = null
 /** The tape whose first shot asked for the census and the next start, so each tape asks once. */
@@ -323,13 +325,14 @@ let statsTimer: ReturnType<typeof setTimeout> | null = null
 export function statsClockForTest(): { due: number; endedAt: number } {
   return { due: statsDue, endedAt: statsEndedAt }
 }
-/** What has been read so far, for tests: the movement events kept, and the census's read times. */
-export function statsReadsForTest(): { actions: number; readAt: number | null; wholeAt: number | null } {
-  return { actions: actionsKept?.byId.size ?? 0, readAt: actionsKept?.readAt ?? null, wholeAt: actionsKept?.wholeAt ?? null }
+/** What the last count asked, for tests: counts, reads and events received (null before one). */
+export function statsReadsForTest(): Meter | null {
+  return lastMeter
 }
 /** Forget what has been read and counted, for tests. */
 export function resetStatsReadsForTest(): void {
-  actionsKept = null
+  tallies = newTallyCache()
+  lastMeter = null
   snapshot = null
   censusLoad = null
   profilesAskedAt = -Infinity
@@ -443,6 +446,15 @@ export function cueBeats(beats: Beat[]): void {
 
 /** Swap the relay read, the tape's too, for tests. */
 export function setTvAsk(fn: Ask): void { ask = fn; askTape = fn }
+/** NIP-45 on the read relays, the most any counts (relay.ts countMost). */
+let count: Count = (f) => countMost(f)
+/** Swap the relay count, for tests. */
+export function setTvCount(fn: Count): void { count = fn }
+/** A count with the read's deadline: one that never comes back is no answer (null), never a hang. */
+const countWithin: Count = (f) => new Promise((resolve) => {
+  const late = setTimeout(() => resolve(null), READ_STUCK_MS)
+  count(f).then((n) => { clearTimeout(late); resolve(n) }, () => { clearTimeout(late); resolve(null) })
+})
 
 const askTapeWithin: Ask = (f) => askWithin(f, askTape)
 
@@ -922,8 +934,8 @@ function askProfiles(keys: string[]): void {
  * Count the boards, as of the hour it is now (lib/tv/cyberspaceStats), unless
  * this hour is already counted (TV off and on again counts nothing again).
  * The census is the one TV read when it came on, or what is new since; the
- * movement events are read whole once, then only what is new (readActions).
- * The profiles of everyone a board could name or count are asked for, and a
+ * rest is counted without reading whole chains (lib/tv/chainTally,
+ * countByTally), what earlier counts read kept (tallies). The profiles of everyone a board could name or count are asked for, and a
  * break holds for them (PROFILE_HOLD_MS). A read no relay answers leaves the
  * last counts as they were. Nothing at all where this TV does not count
  * (statsOn: the site, with STATS_ON_SITE off).
@@ -936,21 +948,23 @@ async function countBoards(id: number): Promise<void> {
   countingRun = id
   countedAt = performance.now()
   try {
-    const [census, kept] = await Promise.all([freshCensus(hour), readActions(askWithin, actionsKept, Math.floor(Date.now() / 1000))])
+    const census = await freshCensus(hour)
     if (id !== run) return
-    actionsKept = kept
     // Version 1 hops not on the list do not count. The list is loaded here, so only a TV that counts pays for
     // it. If it does not load, or is empty (a core older than the census), count without it: an empty list would
     // wrongly cut every old chain.
-    const all = [...kept.byId.values()]
     const listed = await loadV1HopList().catch(() => null)
     if (id !== run) return
-    const actions = listed?.size ? dropUnlistedV1Hops(all, listed) : all
-    const snap = await countStats({ actions, bags: census.bagRecords, objects: census.objectRecords, deletions: census.deletions, arrivals: arrivalTimes(actions), v1Hops: listed?.size ? listed : null }, hour)
-    if (id !== run) return
-    snapshot = snap
+    const reader = new Reader(askWithin, countWithin)
+    try {
+      const snap = await countByTally(reader, census, hour, listed?.size ? listed : null, tallies)
+      if (id !== run) return
+      snapshot = snap
+    } finally {
+      lastMeter = reader.meter
+    }
     profilesAskedAt = profilesAgainAt = performance.now()
-    askProfiles(keysToKnow(snap))
+    askProfiles(keysToKnow(snapshot!))
   } catch {
     // No relay answered: the last counts stand, and the next break asks again.
   } finally {

@@ -45,25 +45,25 @@
  * and a number.
  *
  * Phase 1 counts in the TV page (ruling D2) from what TV reads: the census
- * (lib/tv/stats loadCensus: spawns, bags, objects and their deletions), plus
- * every v2 movement event, which the chain rules need. Each is read whole
- * once, then only what is new since the last read (READ_OVERLAP_S back, for
- * events signed earlier than they were published), whole again once a day;
- * an hour already counted is not counted again (review of #537). Whether the
- * site's TV counts at all is one flag (STATS_ON_SITE, OFF since 2026-10-31);
- * the stream always does. StatsSnapshot is the seam a site page or the later
- * signed service (design 3.2) fills or reads instead.
+ * (lib/tv/stats loadCensus: spawns, bags, objects and their deletions, read
+ * whole once, then only what is new, whole again once a day), and, since
+ * 2026-11-30, counts the relays give and the edges of the chains that matter
+ * (lib/tv/chainTally, countByTally), never every movement event: those were
+ * read 25,000 at most, newest first, and every chain spawned before them
+ * counted 0. An hour already counted is not counted again (review of #537).
+ * Whether the site's TV counts at all is one flag (STATS_ON_SITE, OFF since
+ * 2026-10-31); the stream always does. StatsSnapshot is the seam a site page
+ * or the later signed service (design 3.2) fills or reads instead.
  */
 
 import type { NostrEvent } from '../events'
-import { ACTION_KIND } from '../events'
 import {
   WEEK_S, activeKeys, actionsByAuthor, arrivalsIn, bagsHidden, keyChains, objectsPublished,
   type BagRecord, type Deletion, type ObjectRecord,
 } from '../countingRules'
 import { EXPLAINER_AD_GAP_MS } from './explainer'
-import { V2_EPOCH, askAll, type Ask } from './tape'
-import { READ_OVERLAP_S, READ_WHOLE_S } from './stats'
+import type { Census } from './stats'
+import { NoCount, Reader, activeByTally, longestChains, respawnsByTally, spawnsByKey, type TallyCache } from './chainTally'
 import type { AdTheme } from './hosakaAd'
 
 /** The name on the break's tag and its stamp (arkinox, 2026-10-30). */
@@ -176,9 +176,16 @@ export interface StatsSnapshot {
   /** Keys with a valid action in (asOf - WEEK_S, asOf], and in the week before that. */
   active: string[]
   activeBefore: string[]
+  /** Boards that could not be counted this hour (no relay could COUNT): not shown, rather than shown wrong. */
+  missing?: BoardId[]
 }
 
-/** What the counting reads: every v2 movement event, the census's bags and objects, and their deletions. */
+/**
+ * What countStats counts from: every v2 movement event, the census's bags and
+ * objects, and their deletions. TV no longer reads every movement event
+ * (countByTally); countStats is the rule over events in hand, which the
+ * tests hold countByTally to.
+ */
 export interface StatsInput {
   actions: NostrEvent[]
   bags: BagRecord[]
@@ -240,37 +247,38 @@ export async function countStats(input: StatsInput, asOf: number, yieldEvery = 4
 }
 
 /**
- * The one read the census does not make: the v2 movement events, which the
- * chain rules need (ruling D2). From V2_EPOCH, never v1's history (review of
- * #537: unscoped, a read paged through thousands of v1 events); scoped by
- * time and not by `A`, because a chain is followed through every event
- * whatever its `A` (spec 8.9 rule 1), and leaving out a game's own actions
- * would cut chains short. `since` for a read of what is new. The bags,
- * objects and their deletions are the census's (lib/tv/stats loadCensus).
+ * Count everything, as of `asOf`, without reading whole chains
+ * (lib/tv/chainTally): LONGEST CHAIN from counts and each leading chain's
+ * edges, MOST RESPAWNS from each respawn's first rows, ACTIVE USERS from
+ * counts and each active key's newest actions, NEW ARRIVALS from the
+ * census's first spawns, the bags and objects from the census as before.
+ * `list` is the 5.13 list (null when it did not load, or empty: then a hop
+ * only it can judge is counted as it is). `cache` is what earlier counts
+ * read (kept across them); `reader` asks, metered and paced. A board that needs a COUNT no relay gave is
+ * `missing`; a spent budget or a read no relay answered throws, and the last
+ * counts are kept.
  */
-export async function loadStatsReads(ask: Ask, since: number = V2_EPOCH): Promise<{ actions: NostrEvent[] }> {
-  return { actions: await askAll(ask, { kinds: [ACTION_KIND], since: Math.max(V2_EPOCH, since) }) }
-}
-
-/** The movement events read so far, by id, and when they were read: a later read asks only for what is new. */
-export interface ActionStore {
-  byId: Map<string, NostrEvent>
-  /** When the last read was made, and the last whole one, unix s. */
-  readAt: number
-  wholeAt: number
-}
-
-/**
- * Read the movement events, whole the first time and once a READ_WHOLE_S,
- * otherwise only those since the last read less READ_OVERLAP_S, into `kept`
- * (a new store when null). Returns the store, every event in it.
- */
-export async function readActions(ask: Ask, kept: ActionStore | null, nowS: number): Promise<ActionStore> {
-  const whole = !kept || nowS - kept.wholeAt >= READ_WHOLE_S
-  const { actions } = await loadStatsReads(ask, whole ? V2_EPOCH : kept.readAt - READ_OVERLAP_S)
-  const byId = whole ? new Map<string, NostrEvent>() : new Map(kept.byId)
-  for (const e of actions) byId.set(e.id, e)
-  return { byId, readAt: nowS, wholeAt: whole ? nowS : kept.wholeAt }
+export async function countByTally(reader: Reader, census: Census, asOf: number, list: ReadonlySet<string> | null, cache: TallyCache): Promise<StatsSnapshot> {
+  const spawns = spawnsByKey(census.spawns ?? [], asOf)
+  const current = new Map([...spawns].map(([pk, s]) => [pk, s[s.length - 1]]))
+  const missing: BoardId[] = []
+  const unless = async <T>(id: BoardId, f: () => Promise<T>, none: T): Promise<T> => {
+    try { return await f() } catch (e) { if (e instanceof NoCount) { missing.push(id); return none } throw e }
+  }
+  const chain = await unless('longest-chain', () => longestChains(reader, cache, current, asOf, list), new Map<string, number>())
+  const respawns = await respawnsByTally(reader, cache, spawns, asOf, list)
+  const { active, activeBefore } = await unless('active-users', () => activeByTally(reader, cache, spawns, asOf), { active: [] as string[], activeBefore: [] as string[] })
+  return {
+    asOf,
+    chain,
+    respawns,
+    bags: bagsHidden(census.bagRecords, census.deletions, asOf),
+    objects: objectsPublished(census.objectRecords, census.deletions, asOf),
+    arrivals: new Map([...census.firstSpawn].filter(([, at]) => at <= asOf)),
+    active,
+    activeBefore,
+    ...(missing.length ? { missing } : {}),
+  }
 }
 
 /**
@@ -324,6 +332,7 @@ export function keysToKnow(snap: StatsSnapshot, depth = 3 * STATS_ROWS): string[
 
 /** One board from a snapshot, or null when it has nothing worth showing (a ranking under STATS_MIN_ROWS rows). */
 export function boardFor(id: BoardId, snap: StatsSnapshot, filter: StatsFilter): StatsBoard | null {
+  if (snap.missing?.includes(id)) return null
   const base = { id, ...BOARD_WORDS[id], asOf: snap.asOf }
   const ranking = (values: Map<string, number>): StatsBoard | null => {
     const rows = rankRows(values, snap.arrivals, filter)

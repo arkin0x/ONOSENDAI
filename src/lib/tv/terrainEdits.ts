@@ -16,7 +16,10 @@
  * Which layers ghost: those published after tape time by no more than
  * GHOST_AHEAD_S (the reader's own look-back, lib/tv/terrainReader.ts
  * NB_LOOKBACK_S), every one the reader counts (its builder key valid, no
- * no-broadcast stretch, nobody muted). Relays keep only an author's newest
+ * no-broadcast stretch, nobody muted), and only by an author a BUILDING beat
+ * of theirs could show then (store/useTvTerrain.ts ghost rule, lib/tv/
+ * director.ts mayShow: the tape has shown them, and no move of theirs left
+ * off the tape since). Relays keep only an author's newest
  * layer per chunk, so a later layer holds all of that author's cells there,
  * the old with the new: that is the ghost's honest meaning, cells whose time
  * the tape cannot tell, and why it is only a ghost.
@@ -27,6 +30,7 @@
 
 import { idx } from '../terrain/coords'
 import type { StackLayer } from '../terrain/blockLayer'
+import { NB_LOOKBACK_S } from './terrainReader'
 
 /** How long placed blocks take to drop into their cells, ms; the removed shatter as they land. */
 export const DROP_MS = 450
@@ -42,8 +46,8 @@ export const FRAGMENTS = 3
 export const BURST_CELLS = 256
 /** The most cells one chunk's ghost draws. */
 export const GHOST_CELLS = 512
-/** How far after tape time a layer's cells ghost, seconds (the reader's look-back). */
-export const GHOST_AHEAD_S = 15 * 60
+/** How far after tape time a layer's cells ghost, seconds: the reader's own look-back. */
+export const GHOST_AHEAD_S = NB_LOOKBACK_S
 /** A mined-out box this big or bigger, within BLAST_SPAN cells on every axis, plays as a Quarry blast. */
 export const BLAST_MIN = 120
 export const BLAST_SPAN = 9

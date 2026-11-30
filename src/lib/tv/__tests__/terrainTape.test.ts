@@ -136,6 +136,33 @@ describe('layers on the tape', () => {
     expect(r0.asked.filter((f) => f.kinds?.includes(3333))).toHaveLength(1)
   })
 
+  it('re-asks one at a time, and never more than its budget a minute across windows (fail closed past it)', async () => {
+    const pk = key()
+    const spread = Array.from({ length: 80 }, (_, i) => layer(pk, homeOf(pk), T + 3 + 20 * i))
+    const base = relay([...walk(pk, T, [T + 2]), ...spread])
+    let open = 0, most = 0, layerAsks = 0
+    const ask = async (f: Filter): Promise<RelayAnswer[]> => {
+      const isLayer = !!f.kinds?.includes(LAYER_KIND)
+      if (isLayer) { layerAsks++; open++; most = Math.max(most, open) }
+      await new Promise((r) => setTimeout(r, 1))
+      const out = await base.ask(f)
+      if (isLayer) open--
+      return out
+    }
+    const got = await new TapeReader(T - 5, ask, () => T + 1700, true, true).read()
+    expect(got.layers).toHaveLength(80)
+    // The window's first question goes with the others; every re-ask after it alone.
+    expect(most).toBe(1)
+    // A budget of 2 a minute: the window's question and one re-ask (one half), then no layers for the other half (fail closed).
+    layerAsks = 0
+    const tight = new TapeReader(T - 5, ask, () => T + 1700, true, true, 2, () => 1_000)
+    const few = await tight.read()
+    expect(layerAsks).toBe(2)
+    expect(few.layers.length).toBeGreaterThan(0)
+    expect(few.layers.length).toBeLessThan(80)
+    expect(few.beats.length).toBeGreaterThan(0)
+  })
+
   it('a relay failing only the layer question costs the window its layers, never its moves', async () => {
     const pk = key()
     const base = relay([...walk(pk, T, [T + 2]), layer(pk, homeOf(pk), T + 3)])

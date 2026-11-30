@@ -20,7 +20,8 @@ import { Vector3 } from 'three'
 import { BLAST_MIN, BURST_CELLS, BURST_MS, GHOST_AHEAD_S, GHOST_CELLS, cellOf, diffBlocks, ghostCells } from '../terrainEdits'
 import { CELLS } from '../../terrain/coords'
 import type { StackLayer } from '../../terrain/blockLayer'
-import { HOLD_S, pruneStays, type Beat, type Shot } from '../director'
+import { Director, HISTORY_KEPT, HOLD_S, SEEN_KEPT, pruneStays, type Beat, type Shot } from '../director'
+import { MAX_BURSTS } from '../../../store/useTvTerrain'
 import { TvEditsFx } from '../../../scene/tvTerrainEditsFx'
 
 const empty = (): Uint8Array => new Uint8Array(CELLS)
@@ -122,6 +123,55 @@ describe('the edits effect', () => {
   })
 })
 
+describe('the director\'s rule for ghosts (mayShow): as a BUILDING beat\'s', () => {
+  const P = { x: 1n, y: 2n, z: 3n }
+  const mv = (pk: string, at: number): Beat => ({ id: `${pk}${at}`.padEnd(64, '0'), pubkey: pk, at, action: { type: 'hop', position: P, plane: 0 } as never, from: { position: P, plane: 0 } })
+  it('only once the tape has shown a move, and not after a move left off the tape until a public one', () => {
+    const d = new Director()
+    expect(d.mayShow('a', 100)).toBe(false)
+    d.add(mv('a', 100))
+    expect(d.mayShow('a', 99)).toBe(false)
+    expect(d.mayShow('a', 100)).toBe(true)
+    d.hide('a', 150)
+    expect(d.mayShow('a', 140)).toBe(true)
+    expect(d.mayShow('a', 150)).toBe(false)
+    expect(d.mayShow('a', 199)).toBe(false)
+    d.add(mv('a', 200))
+    expect(d.mayShow('a', 200)).toBe(true)
+    // Behind the read edge, it still knows the hidden stretch.
+    expect(d.mayShow('a', 170)).toBe(false)
+    expect(d.mayShow('b', 300)).toBe(false)
+  })
+
+  it('keeps at most HISTORY_KEPT times an author and SEEN_KEPT authors', () => {
+    const d = new Director()
+    for (let i = 0; i < HISTORY_KEPT + 10; i++) d.add(mv('a', 100 + i))
+    const h = (d as unknown as { history: Map<string, { shown: number[] }> }).history
+    expect(h.get('a')!.shown).toHaveLength(HISTORY_KEPT)
+    for (let i = 0; i < SEEN_KEPT + 5; i++) d.add(mv(i.toString(16).padStart(8, '0'), 1))
+    expect(h.size).toBe(SEEN_KEPT)
+  })
+})
+
+describe('the effect\'s own bounds', () => {
+  const base = { x: 0n, y: 0n, z: 0n, plane: 0 }
+  it('lets a burst go as soon as the store drops it, and builds at most MAX_BURSTS', () => {
+    const fx = new TvEditsFx()
+    const before = empty(), after = empty()
+    after[cellOf(2, 2, 2)] = 4
+    const diff = diffBlocks(before, after)
+    const burst = (id: number) => ({ id, key: 'k' + id, base, diff, start: 1000, swapAt: 1450 })
+    const edits = { bursts: Array.from({ length: MAX_BURSTS + 3 }, (_, i) => burst(i + 1)), ghosts: new Map(), version: 1 }
+    fx.frame(edits, 1000)
+    expect(fx.counts().bursts).toBe(MAX_BURSTS)
+    edits.bursts = []
+    edits.version++
+    fx.frame(edits, 1001)
+    expect(fx.counts().bursts).toBe(0)
+    fx.dispose()
+  })
+})
+
 describe('pruneStays', () => {
   const P = { x: 1n, y: 2n, z: 3n }
   const b = (at: number, stay = false): Beat => ({ id: `${at}`.padStart(64, '0'), pubkey: 'p', at, action: { type: 'hop', position: P, plane: 0 } as never, from: { position: P, plane: 0 }, ...(stay ? { stay: true as const } : {}) })
@@ -137,6 +187,11 @@ describe('pruneStays', () => {
     expect(s.offsets).toHaveLength(2)
     const only = shot([b(200, true)])
     expect(pruneStays(only, () => false)).toBe(false)
+    // Its first beat taken out: it starts where its first beat now is.
+    const opens = shot([b(90, true), b(100), b(110)])
+    expect(pruneStays(opens, () => false)).toBe(true)
+    expect(opens.start).toBe(100)
+    expect(opens.beats[0].at).toBe(100)
     const kept = shot([b(100), b(130, true)])
     expect(pruneStays(kept, () => true)).toBe(true)
     expect(kept.beats).toHaveLength(2)

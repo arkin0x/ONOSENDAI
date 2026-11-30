@@ -54,7 +54,7 @@ import { TvTerrainReader, type ChunkAsOf, type TvTerrainDeps } from '../lib/tv/t
 import { beatChunk, flagTerrainBeats, isTerrainShot, mayBeTerrain, neighbourhood, terrainStep, type TerrainCamera } from '../lib/tv/terrainShot'
 import type { TvVoxels } from '../lib/tv/terrainCamera'
 import { BURST_MS, DROP_MS, GHOST_AHEAD_S, diffBlocks, ghostCells, type BlockDiff, type CellList } from '../lib/tv/terrainEdits'
-import type { Shot } from '../lib/tv/director'
+import { pruneStays, shotOpensAt, type Shot } from '../lib/tv/director'
 import type { Position } from '../lib/space'
 import { useMutes } from './useMutes'
 import { useLayers } from './useLayers'
@@ -160,6 +160,8 @@ let override: Partial<TvTerrainDeps> | null = null
 /** This TV run's: set when it ends (liveDeps). */
 let life = { ended: false }
 let namedAt = new Map<string, number>()
+/** The shot on screen at the last tick: never pruned under it (prepareShot). */
+let onScreenShot: Shot | null = null
 /** Shots read for, this tape. */
 const prepared = new Set<string>()
 /** Meshes by what went into them; null for a chunk with no face to draw. */
@@ -182,7 +184,25 @@ let burstId = 0
 const holds = new Map<string, { sig: string; until: number }>()
 const editTimers = new Set<ReturnType<typeof setTimeout>>()
 
+/** Bumped whenever the edits are cleared (a new tape, off TERRAIN, TV ended): any burst or ghost still being worked out for the old ones is dropped. */
+let editRun = 0
+/** The ghost each drawn chunk wants now (its `from`): a result worked out for anything else is dropped. */
+const ghostWanted = new Map<string, string>()
+/**
+ * Whose layers may ghost at a tape time: the tape's director decides, by the
+ * rules a BUILDING beat keeps (store/useTv.ts registers lib/tv/director.ts
+ * mayShow). None until it does.
+ */
+let ghostRule: ((author: string, t: number) => boolean) | null = null
+
+/** Set whose layers may ghost (store/useTv.ts); null: nobody's. */
+export function setTvGhostRule(rule: ((author: string, t: number) => boolean) | null): void {
+  ghostRule = rule
+}
+
 function clearEdits(): void {
+  editRun++
+  ghostWanted.clear()
   holds.clear()
   for (const tm of editTimers) clearTimeout(tm)
   editTimers.clear()
@@ -207,11 +227,11 @@ function redrawAt(at: number): void {
  * own blocks (only a neighbour's): the new mesh at once.
  */
 function startBurst(r: TvTerrainReader, old: DrawnChunk, sig: string, t: number): void {
-  const id = run
+  const id = editRun
   const key = old.key
   holds.set(key, { sig, until: Infinity })
   void Promise.all([r.blocksAsOf(old.base, old.t), r.blocksAsOf(old.base, t)]).then(([before, after]) => {
-    if (id !== run || holds.get(key)?.sig !== sig) return
+    if (id !== editRun || holds.get(key)?.sig !== sig) return
     const now = performance.now()
     const diff = before && after ? diffBlocks(before, after) : null
     const swapAt = diff && diff.placedAll > 0 ? now + DROP_MS : now
@@ -224,7 +244,7 @@ function startBurst(r: TvTerrainReader, old: DrawnChunk, sig: string, t: number)
     }
     redrawAt(swapAt)
   }, () => {
-    if (id !== run) return
+    if (id !== editRun) return
     holds.delete(key)
     editVersion++
   })
@@ -232,14 +252,20 @@ function startBurst(r: TvTerrainReader, old: DrawnChunk, sig: string, t: number)
 
 /** A drawn chunk's ghost as of tape time `t`, worked out again only when its blocks or its later layers change. */
 function ghostFor(r: TvTerrainReader, a: ChunkAsOf, t: number): void {
-  const soon = a.later.filter((l) => l.createdAt > t && l.createdAt <= t + GHOST_AHEAD_S)
+  const rule = ghostRule
+  const soon = rule ? a.later.filter((l) => l.createdAt > t && l.createdAt <= t + GHOST_AHEAD_S && rule(l.author, t)) : []
   const from = soon.length ? `${a.signature}|${soon.map((l) => l.id).sort().join(',')}` : ''
-  const had = tvTerrainEdits.ghosts.get(a.key)
-  if ((had?.from ?? '') === from) return
-  if (!from) { tvTerrainEdits.ghosts.delete(a.key); tvTerrainEdits.version++; return }
-  const id = run
+  if ((ghostWanted.get(a.key) ?? '') === from) return
+  ghostWanted.set(a.key, from)
+  if (!from) {
+    ghostWanted.delete(a.key)
+    if (tvTerrainEdits.ghosts.delete(a.key)) tvTerrainEdits.version++
+    return
+  }
+  const id = editRun
   void r.blocksAsOf(a.base, t).then((now) => {
-    if (id !== run || !now) return
+    // Only the ghost this chunk still wants: a slower answer for an older one is dropped.
+    if (id !== editRun || !now || ghostWanted.get(a.key) !== from) return
     const cells = ghostCells(soon, a.base.plane as 0 | 1, now, t)
     if (cells.count === 0) tvTerrainEdits.ghosts.delete(a.key)
     else tvTerrainEdits.ghosts.set(a.key, { key: a.key, base: a.base, cells, from })
@@ -422,6 +448,11 @@ export function tvTerrainLightsKept(): number {
   return lights.size
 }
 
+/** Whether the mesh made from `key` is kept (tests: lib/tv meshKeyOf). */
+export function tvTerrainHasMesh(key: string): boolean {
+  return meshes.has(key)
+}
+
 /** How many meshes are kept (tests). */
 export function tvTerrainMeshesKept(): number {
   return meshes.size
@@ -432,6 +463,7 @@ export function tvTerrainMeshesKept(): number {
  * TERRAIN shot on screen draws now.
  */
 export function tvTerrainTick(s: TvTerrainFrame, queue: readonly Shot[]): void {
+  onScreenShot = s.shot
   const r = reader
   if (!r) return
   for (const shot of [s.shot, ...queue.slice(0, TERRAIN_AHEAD)]) {
@@ -464,16 +496,21 @@ async function prepareShot(shot: Shot, r: TvTerrainReader, id: number): Promise<
   await r.prepare(distinct([...near, ...far]).slice(0, SHOT_READ_MAX))
   if (id !== run) return
   acceptStays(shot, r)
+  // The candidates its reader did not accept taken out now, as beginShot will (store/useTv.ts), so where and when it opens is meshed as it will
+  // open; never under a shot already playing, whose beats are being played by index.
+  if (shot !== onScreenShot && !pruneStays(shot, (b) => b.accepted === true)) return
   // Where it opens: meshed ahead, behind whatever is on screen now.
   const first = shot.beats[0]
   const at = terrainStep(first) ? first.from.position : first.action.position
   const plane = terrainStep(first) ? first.from.plane : first.action.plane
   const centre = chunkOf(at.x, at.y, at.z, plane)
+  // At the tape time it opens at, as beginShot opens it (lib/tv/director.ts shotOpensAt: a second early before a BUILDING beat).
+  const opensAt = shotOpensAt(shot)
   for (const b of neighbourhood(centre, DRAW_RING)) {
-    const a = r.asOf(b, shot.start)
+    const a = r.asOf(b, opensAt)
     if (!a || (!a.surveyed && !a.cells)) continue
-    queueMesh(r, a, shot.start, 10 + far1(b, centre))
-    if (lit) queueLight(r, a, shot.start, 10 + far1(b, centre))
+    queueMesh(r, a, opensAt, 10 + far1(b, centre))
+    if (lit) queueLight(r, a, opensAt, 10 + far1(b, centre))
   }
   pump()
 }
@@ -713,6 +750,7 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader): void {
   voxelsFor(r, centre, t, asOfOnce)
   const next: DrawnChunk[] = []
   const unread: ChunkBase[] = []
+  const ghosted = new Set<string>()
   const ring = neighbourhood(centre, DRAW_RING)
   // The drawn set and what its meshes and light read: never let go while it is drawn.
   const reads = distinct([...ring, ...ring.flatMap((b) => readsOf(b, lit))])
@@ -730,6 +768,7 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader): void {
     const light = lk === null ? null : lights.get(lk)
     const old = shown.get(key)
     ghostFor(r, asOf, t)
+    ghosted.add(key)
     // Lit, a chunk waits for its light too, so it never shows lit and then darkens.
     if (m !== undefined && light !== undefined) {
       // A change of its own blocks as tape time went on (a layer reached): played as a burst, the old mesh held until it is due.
@@ -748,9 +787,9 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader): void {
     // Being meshed or lit: the chunk as it was drawn until the new one is in.
     if (old) next.push(old)
   }
-  // Ghosts only for the chunks drawn.
-  const drawnKeys = new Set(ring.map(chunkKey))
-  for (const k of [...tvTerrainEdits.ghosts.keys()]) if (!drawnKeys.has(k)) { tvTerrainEdits.ghosts.delete(k); tvTerrainEdits.version++ }
+  // Ghosts only for the chunks drawn now: not one gone from the ring, nor one with nothing to draw as of tape time (muted, say).
+  for (const k of [...tvTerrainEdits.ghosts.keys()]) if (!ghosted.has(k)) { tvTerrainEdits.ghosts.delete(k); tvTerrainEdits.version++ }
+  for (const k of [...ghostWanted.keys()]) if (!ghosted.has(k)) ghostWanted.delete(k)
   // Not read (let go to make room, or never read ahead): read now; the drawing is worked out again when it lands.
   if (unread.length) void r.prepare(distinct(unread))
   const was = useTvTerrain.getState().drawn

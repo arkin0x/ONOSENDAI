@@ -134,6 +134,19 @@ export type LayerNear = (lookupId: string, position: Position, plane: number) =>
 
 /** How many authors' last shown beat the director keeps, for their layers. */
 export const SEEN_KEPT = 4096
+/** How many of each author's recent shown beats and hidden moves it keeps, for mayShow. */
+export const HISTORY_KEPT = 64
+
+/**
+ * The tape time a shot opens at: its first beat's, or a second before a
+ * BUILDING beat that opens it, so its layer's burst plays with the beat,
+ * not at the cut. The one place both the store's beginShot (store/useTv.ts)
+ * and the TERRAIN read-ahead that meshes the opening (store/useTvTerrain.ts
+ * prepareShot) take it from.
+ */
+export function shotOpensAt(shot: Pick<Shot, 'start' | 'beats'>): number {
+  return shot.beats[0]?.stay ? shot.start - 1 : shot.start
+}
 
 /**
  * Something on the tape other than a move: each is a shot of its own, a
@@ -247,12 +260,41 @@ export class Director {
   private seen = new Map<string, Beat>()
   /** Each author's last move left off the tape (asked not to be broadcast). */
   private hiddenAt = new Map<string, number>()
+  /** Each author's recent shown beats and hidden moves, by time (HISTORY_KEPT each), for mayShow at a tape time behind the read edge. */
+  private history = new Map<string, { shown: number[]; hidden: number[] }>()
+
+  /**
+   * Whether `pubkey`'s TERRAIN work may show at tape time `t` (its ghosts:
+   * store/useTvTerrain.ts), by the rules a BUILDING beat keeps: the tape has
+   * shown a move of theirs at or before `t`, and no move of theirs left off
+   * the tape since that one. What it no longer remembers does not show.
+   */
+  mayShow(pubkey: string, t: number): boolean {
+    const h = this.history.get(pubkey)
+    if (!h) return false
+    let shown = -Infinity, hidden = -Infinity
+    for (const x of h.shown) if (x <= t && x > shown) shown = x
+    for (const x of h.hidden) if (x <= t && x > hidden) hidden = x
+    return shown > -Infinity && hidden < shown
+  }
+
+  private remember(pubkey: string, at: number, kind: 'shown' | 'hidden'): void {
+    let h = this.history.get(pubkey)
+    if (h) this.history.delete(pubkey)
+    else h = { shown: [], hidden: [] }
+    this.history.set(pubkey, h)
+    const list = h[kind]
+    list.push(at)
+    if (list.length > HISTORY_KEPT) list.shift()
+    if (this.history.size > SEEN_KEPT) this.history.delete(this.history.keys().next().value as string)
+  }
 
   /** `near` lets block layers play (addLayer); without it they never do. */
   constructor(private opts: { near?: LayerNear } = {}) {}
 
   /** A move of `pubkey`'s at `at` was left off the tape (spec §8.13): its layers wait for a move that shows it again. */
   hide(pubkey: string, at: number): void {
+    this.remember(pubkey, at, 'hidden')
     this.hiddenAt.delete(pubkey)
     this.hiddenAt.set(pubkey, at)
     if (this.hiddenAt.size > SEEN_KEPT) this.hiddenAt.delete(this.hiddenAt.keys().next().value as string)
@@ -281,6 +323,7 @@ export class Director {
   }
 
   add(b: Beat): void {
+    if (!b.stay) this.remember(b.pubkey, b.at, 'shown')
     this.seen.delete(b.pubkey)
     this.seen.set(b.pubkey, b)
     if (this.seen.size > SEEN_KEPT) this.seen.delete(this.seen.keys().next().value as string)
@@ -353,6 +396,8 @@ export function pruneStays(shot: Shot, plays: (b: Beat) => boolean): boolean {
   if (shot.beats.length === 0) return false
   const prelude = shot.prelude ?? 0
   shot.offsets = beatOffsets(shot.beats).map((o) => o + prelude)
+  // It starts where its first beat now is: the same for every viewer, since what plays is decided by the same checks.
+  shot.start = shot.beats[0].at
   shot.end = shot.beats[shot.beats.length - 1].at
   shot.length = shot.offsets[shot.offsets.length - 1] + HOLD_S
   return true

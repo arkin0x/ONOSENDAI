@@ -26,7 +26,7 @@ import { BoxGeometry, CustomBlending, AddEquation, Group, InstancedBufferAttribu
 import { blockKind } from '../lib/terrain/blocks'
 import { BURST_MS, DROP_H, DROP_MS, FRAGMENTS, SHATTER_MS, cellXyz } from '../lib/tv/terrainEdits'
 import type { ChunkBase } from '../lib/terrain/coords'
-import type { TvBurst, TvGhost } from '../store/useTvTerrain'
+import { MAX_BURSTS, type TvBurst, type TvGhost } from '../store/useTvTerrain'
 
 const burstVertex = /* glsl */ `
 attribute vec3 aCell;
@@ -159,12 +159,26 @@ export class TvEditsFx {
     let added = false
     if (edits.version !== this.seen) {
       this.seen = edits.version
+      // A burst the store no longer holds (a new tape, off TERRAIN) is let go now, not at its end.
+      for (let i = this.burstList.length - 1; i >= 0; i--) {
+        const b = this.burstList[i]
+        if (edits.bursts.some((e) => e.id === b.id)) continue
+        this.dropShown(b)
+        this.bursts.delete(b.id)
+        this.burstList.splice(i, 1)
+      }
       for (const b of edits.bursts) {
         if (this.bursts.has(b.id) || now - b.start >= BURST_MS) continue
         const built = { ...this.buildBurst(b), id: b.id }
         this.bursts.set(b.id, built)
         this.burstList.push(built)
         added = true
+        // Never more than MAX_BURSTS built: the oldest goes first.
+        while (this.burstList.length > MAX_BURSTS) {
+          const old = this.burstList.shift()!
+          this.dropShown(old)
+          this.bursts.delete(old.id)
+        }
       }
       for (const [key, g] of this.ghosts) {
         const want = edits.ghosts.get(key)

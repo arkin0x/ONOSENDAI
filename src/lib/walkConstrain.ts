@@ -49,7 +49,7 @@ import type { Box } from './clip'
 import { renderPose, type Pose } from './pose'
 import { bounceOf, springboardOf, type Bounce } from './walkBounce'
 import { hasAnim } from './anim'
-import { walkMotionOf } from './walkMotion'
+import { walkMotionOf, type WallMotion } from './walkMotion'
 import { unseenObject } from './pointLook'
 
 /** What a shard asks of a walker. */
@@ -299,6 +299,30 @@ export interface WallPlacement {
   springboard?: boolean
   /** No one can see the placed object (lib/pointLook.ts unseenObject): a walker it stops is shown its outline. */
   unseen?: boolean
+  /**
+   * The moving part it moves with (WallMesh `movers`, by index): itself, or
+   * the nearest moving part that places it. Absent for one that stays where
+   * it is placed. WALK moves it there each frame (store/walkWalls.ts), by
+   * writing where it is into `f`, `min` and `max`.
+   */
+  mover?: number
+}
+
+/**
+ * A part that moves without turning (lib/walkMotion.ts), placed inside a
+ * shard (DECK-0003 §1.9): its walls and those of everything it places are
+ * placements of the shard's mesh, built where they are at rest, and moved
+ * with it by WALK (store/walkWalls.ts).
+ */
+export interface WallMover {
+  /** Where it is in the shard's tree of parts: the index of each part on the way down, the shard's own first ("3", or "3.0" for the first part of its fourth). */
+  key: string
+  /** The part's own model: what it is called, and what it looks like. */
+  model: ShardModel
+  /** Its motion, at the shard's unit, through its rest frame, with the moving parts that place it (lib/walkMotion.ts WallMotion). */
+  motion: WallMotion
+  /** The placements of the mesh that move with it, by index: its own and those of the still objects it places. */
+  placements: number[]
 }
 
 /**
@@ -331,6 +355,11 @@ export interface WallMesh {
   /** The bounds of every corner of every triangle, own and placed, or null for no triangles. */
   min: [number, number, number] | null
   max: [number, number, number] | null
+  /** The parts that move without turning (built only for WALK, `moving`), each with the placements that move with it. */
+  movers?: WallMover[]
+  /** The bounds of the triangles that never move with a part (its own, and still placements), or null for none: with `movers`, what WALK widens by where they are now. */
+  stillMin?: [number, number, number] | null
+  stillMax?: [number, number, number] | null
 }
 
 /**
@@ -346,9 +375,9 @@ export function wallMesh(shard: ShardModel, placed: readonly Placed[], pose?: Po
   let tris = new Float64Array(0)
   // An object with `anim` (lib/anim.ts) is drawn moving, and these walls
   // stand at its rest pose. WALK (`moving`) builds them for an object that
-  // moves without turning and asks them shifted to where it is now
-  // (lib/walkMotion.ts, store/walkWalls.ts); anything else that moves, and
-  // everything it places, stops no walker.
+  // moves without turning, shard or part, and asks them shifted to where it
+  // is now (lib/walkMotion.ts, store/walkWalls.ts; a part's as WallMover);
+  // anything else that moves, and everything it places, stops no walker.
   if (hasAnim(shard) && !(opts?.moving && walkMotionOf(shard))) return { tris, own: 0, ownWalls: null, ownBounce: 0, ownSpringboard: false, placements: [], min: null, max: null }
   const ownWalls = blocks(shard) ? wallsOf(shard) : null
   if (ownWalls) {
@@ -364,20 +393,36 @@ export function wallMesh(shard: ShardModel, placed: readonly Placed[], pose?: Po
       }
     }
   }
+  // The bounds of what never moves with a part: the shard's own triangles so far.
+  const stillMin: [number, number, number] = [min[0], min[1], min[2]]
+  const stillMax: [number, number, number] = [max[0], max[1], max[2]]
   const placements: WallPlacement[] = []
+  const movers: WallMover[] = []
+  /** Where the part being placed is in the tree (WallMover `key`), as indices. */
+  const path: number[] = []
   // Its parts, through the pose as a turn in the render frame (Placements' `turn`).
   const root = pose ? Array.from(renderPose(pose).elements) : IDENTITY
-  const place = (parent: ShardModel, list: readonly Placed[], frame: M4): void => {
-    for (const p of list) {
+  const place = (parent: ShardModel, list: readonly Placed[], frame: M4, mover: number): void => {
+    for (let n = 0; n < list.length; n++) {
+      const p = list[n]
       const m = p.model
       if (!m || m.unit + p.part.step < 0 || m.unit + p.part.step > MAX_UNIT) continue
-      // A placed object that moves carries what it places: none of it is a wall yet (see above).
-      if (hasAnim(m)) continue
       const f = mul(frame, partMatrix(p.part, parent.unit, m.unit))
+      // A placed object that moves carries what it places. WALK (`moving`)
+      // moves the walls of one that moves without turning, and of all it
+      // places, with it (WallMover); one that turns, and all it places, stops
+      // no walker (see above).
+      let moves = mover
+      if (hasAnim(m)) {
+        const motions = opts?.moving ? walkMotionOf(m) : null
+        if (!motions) continue
+        moves = movers.length
+        movers.push({ key: [...path, n].join('.'), model: m, motion: { motions, unit: shard.unit, pose: null, frame: Float64Array.from(f), ...(mover >= 0 ? { outer: movers[mover].motion } : {}) }, placements: [] })
+      }
       if (blocks(m)) {
         const walls = wallsOf(m)
         if (walls.tris.length) {
-          const at = { walls, f: Float64Array.from(f), min: [Infinity, Infinity, Infinity] as [number, number, number], max: [-Infinity, -Infinity, -Infinity] as [number, number, number], bounce: bounceOf(m), springboard: springboardOf(m), unseen: unseenObject(m) }
+          const at: WallPlacement = { walls, f: Float64Array.from(f), min: [Infinity, Infinity, Infinity] as [number, number, number], max: [-Infinity, -Infinity, -Infinity] as [number, number, number], bounce: bounceOf(m), springboard: springboardOf(m), unseen: unseenObject(m) }
           const c = walls.corners
           for (let u = 0; u < walls.used.length; u++) {
             const q = walls.used[u] * 3
@@ -394,15 +439,24 @@ export function wallMesh(shard: ShardModel, placed: readonly Placed[], pose?: Po
             if (z > at.max[2]) at.max[2] = z
           }
           for (let k = 0; k < 3; k++) { if (at.min[k] < min[k]) min[k] = at.min[k]; if (at.max[k] > max[k]) max[k] = at.max[k] }
+          if (moves >= 0) { at.mover = moves; movers[moves].placements.push(placements.length) }
+          else for (let k = 0; k < 3; k++) { if (at.min[k] < stillMin[k]) stillMin[k] = at.min[k]; if (at.max[k] > stillMax[k]) stillMax[k] = at.max[k] }
           placements.push(at)
         }
       }
-      if (p.children.length) place(m, p.children, f)
+      if (p.children.length) { path.push(n); place(m, p.children, f, moves); path.pop() }
     }
   }
-  place(shard, placed, root)
+  place(shard, placed, root, -1)
   const any = tris.length > 0 || placements.length > 0
-  return { tris, own: tris.length / 9, ownWalls, ownBounce: bounceOf(shard), ownSpringboard: springboardOf(shard), ownUnseen: unseenObject(shard), placements, min: any ? min : null, max: any ? max : null }
+  const mesh: WallMesh = { tris, own: tris.length / 9, ownWalls, ownBounce: bounceOf(shard), ownSpringboard: springboardOf(shard), ownUnseen: unseenObject(shard), placements, min: any ? min : null, max: any ? max : null }
+  if (movers.length) {
+    const still = stillMin[0] <= stillMax[0]
+    mesh.movers = movers
+    mesh.stillMin = still ? stillMin : null
+    mesh.stillMax = still ? stillMax : null
+  }
+  return mesh
 }
 
 /** Two faces this close along a step, as a share of its distance (at least one model unit), are flush: float rounding only. */
@@ -566,9 +620,13 @@ function gridNear(t: Float64Array, lo: readonly number[], hi: readonly number[])
  * written there (lib/walkBounce.ts): the shard's own for its own faces, a
  * placed object's for that object's, 0 when nothing is hit, and its
  * `springboard` beside it. Of two faces at the same distance, within float
- * rounding, one with a bounce is the one returned.
+ * rounding, one with a bounce is the one returned. With a `mover` field
+ * there, the moving part the face moves with is written too (WallPlacement
+ * `mover`), -1 for a face that stays put. `skip` leaves out every moving
+ * part (SKIP_MOVERS) or one by its index: a ride asks the walls around its
+ * car without the car (store/useWalk.ts).
  */
-export function firstHit(mesh: WallMesh, o: readonly [number, number, number], i: 0 | 1 | 2, s: 1 | -1, maxT: number, minT: number, clip?: Box, who?: { bounce: Bounce; springboard?: boolean; unseen?: boolean }): number | null {
+export function firstHit(mesh: WallMesh, o: readonly [number, number, number], i: 0 | 1 | 2, s: 1 | -1, maxT: number, minT: number, clip?: Box, who?: { bounce: Bounce; springboard?: boolean; unseen?: boolean; mover?: number }, skip: number = SKIP_NONE): number | null {
   const j = (i + 1) % 3, k = (i + 2) % 3
   const pj = o[j], pk = o[k], pi = o[i]
   let best: number | null = null
@@ -579,6 +637,8 @@ export function firstHit(mesh: WallMesh, o: readonly [number, number, number], i
   let ownerSpring = mesh.ownSpringboard ?? false
   let ownerUnseen = mesh.ownUnseen ?? false
   let bestUnseen = false
+  let ownerMover = -1
+  let bestMover = -1
   // One triangle: the cheap rejects, then the exact test.
   const test = (t: Float64Array, a: number, b: number, c: number, own: boolean): void => {
     const aj = t[a + j], ak = t[a + k], bj = t[b + j], bk = t[b + k], cj = t[c + j], ck = t[c + k]
@@ -613,6 +673,7 @@ export function firstHit(mesh: WallMesh, o: readonly [number, number, number], i
     bestBounce = owner
     bestSpring = ownerSpring
     bestUnseen = ownerUnseen
+    bestMover = ownerMover
   }
   const t = mesh.tris
   // Only the triangles near the step's line (TriGrid), in their own order: the same answer as all of them.
@@ -624,6 +685,8 @@ export function firstHit(mesh: WallMesh, o: readonly [number, number, number], i
   if (picked < 0) for (let n = 0; n < t.length; n += 9) test(t, n, n + 3, n + 6, true)
   else for (let q = 0; q < picked; q++) { const n = gridPick[q] * 9; test(t, n, n + 3, n + 6, true) }
   for (const p of mesh.placements) {
+    // A moving part asked about without itself (SKIP_MOVERS, or its own index).
+    if (skip !== SKIP_NONE && p.mover !== undefined && (skip === SKIP_MOVERS || p.mover === skip)) continue
     // The step's line beside the placement's bounds misses every one of its
     // triangles (each lies inside them); NEAR as the triangle test has it.
     if (pj < p.min[j] - NEAR || pj > p.max[j] + NEAR || pk < p.min[k] - NEAR || pk > p.max[k] + NEAR) continue
@@ -646,11 +709,21 @@ export function firstHit(mesh: WallMesh, o: readonly [number, number, number], i
     owner = p.bounce ?? 0
     ownerSpring = p.springboard ?? false
     ownerUnseen = p.unseen ?? false
+    ownerMover = p.mover ?? -1
     for (let n = 0; n < tris.length; n += 3) test(scratch, tris[n] * 3, tris[n + 1] * 3, tris[n + 2] * 3, false)
   }
-  if (who) { who.bounce = best === null ? 0 : bestBounce; who.springboard = best !== null && bestSpring; if ('unseen' in who) who.unseen = best !== null && bestUnseen }
+  if (who) {
+    who.bounce = best === null ? 0 : bestBounce; who.springboard = best !== null && bestSpring
+    if ('unseen' in who) who.unseen = best !== null && bestUnseen
+    if ('mover' in who) who.mover = best === null ? -1 : bestMover
+  }
   return best
 }
+
+/** firstHit's `skip`: every placement counts. */
+export const SKIP_NONE = -1
+/** firstHit's `skip`: no placement that moves with a part counts (WallPlacement `mover`); a mover's own index skips that one alone. */
+export const SKIP_MOVERS = -2
 
 /**
  * A ray mostly up, slanted so that on the lattice's axis-aligned shapes it

@@ -544,8 +544,15 @@ export async function askChainEvents(pubkey: string, knownSpawnId?: string, have
   // Every question below asked as a catch-up asks it (catchUpAsker), under the
   // name of the read it stands in for.
   const queryEach = catchUpAsker(pubkey, opts)
+  // With a deadline (the self-check's catch-up), the pages are bounded by it
+  // and CATCH_UP_MAX_PAGES, as fetchChainEvents bounds them, not by the 60
+  // questions of an ordinary read: a fresh device taking in a 20,000-move chain
+  // in pages of 150 to 400 ran out of questions short of the spawn, the check
+  // said "only part of this chain", and with no stretch kept for a fresh
+  // device nothing asked again (2026-11-30, measured: 61 pages, 28 of them 150).
+  const paging = opts.deadline === undefined ? undefined : { ask: (f: Filter) => queryEach(f, CHAIN_PAGE_MS, CHAIN_READ), deadline: opts.deadline, maxPages: opts.maxPages ?? CATCH_UP_MAX_PAGES }
   const read = (): ReturnType<typeof gatherChain<RelayAnswer[]>> => gatherChain((f) => queryEach(f, CHAIN_CHECK_MS, CHAIN_READ), mergeAnswers, combineAnswers, pubkey, knownSpawnId, have,
-    (answers, author) => answers.map((a) => ({ ...a, events: ownEvents(a.events, author) })))
+    (answers, author) => answers.map((a) => ({ ...a, events: ownEvents(a.events, author) })), undefined, undefined, paging)
   let { got, whole } = await read()
   // "No chain" signs a spawn, so an empty answer from a canonical relay that gates reads, and is not signed in, looks once more: one that challenges late has challenged by now.
   if (mergeAnswers(got).length === 0 && !got.some((a) => a.outcome === 'refused' && a.reason === AUTH_STALLED) && signInOwed(CYBERSPACE_RELAY)) {

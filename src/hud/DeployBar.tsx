@@ -126,7 +126,8 @@ import { CONSTRAINS, CONSTRAIN_TIPS } from '../lib/walkConstrain'
 import { GoArrow } from './ui/GoArrow'
 import { PayTerms } from './ui/PayTerms'
 import { PortalPlaceRow } from './PortalPlaceRow'
-import { placesPortal } from '../store/portalDraft'
+import { placesPortal, usePortalDraft } from '../store/portalDraft'
+import { cancelPortalSelect, confirmPortalSelect } from '../store/usePortals'
 
 /**
  * The bar's classes. `pad` is whether the controls pad is on screen: with it,
@@ -443,6 +444,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   )
   const planned = useMemo(() => (posed ? plannedShard(posed, me) : null), [posed, me])
   // A build holding a portal surface, itself or a part (store/portalDraft.ts): the PORTAL row.
+  // SELECT under way (store/portalDraft.ts): the cursor picks the portal's endpoint, HIDE is CONFIRM.
+  const selecting = usePortalDraft((s) => s.selecting !== null)
   const portalHere = useMemo(() => pending?.type === 'shard' && !intoChest && !link && placesPortal(shard), [pending?.type, intoChest, link, shard])
   const sealingId = sealing?.eventId ?? null
   const bagRows = useMemo(
@@ -530,7 +533,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // did the moment a placement used to close the bar; CANCEL stays in it.
   useEscape('chip', pending !== null && !filling, () => {
     const s = useShards.getState()
-    if (s.deployAsk) s.declineDeploy()
+    // SELECT picking a portal's endpoint: back to aiming the portal.
+    if (usePortalDraft.getState().selecting) cancelPortalSelect()
+    else if (s.deployAsk) s.declineDeploy()
     else if (copyLinedUp(s)) useBuilder.getState().exit()
     else s.cancelDeploy(true)
   })
@@ -596,19 +601,19 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
           {!ask && (
             <button
               className="deploybar__deploy"
-              disabled={empty || working || here || !!lookRefusal || tooBig}
+              disabled={selecting ? working : empty || working || here || !!lookRefusal || tooBig}
               aria-busy={working || undefined}
               title={lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one is here. Move, or change how it goes out, to place another' : route === 'cloud' ? 'Its key is computed by HOSAKA' : localEst)}
-              onClick={() => { if (placing) useShards.getState().placeChest(); else void useShards.getState().deploy() }}
+              onClick={() => { if (selecting) confirmPortalSelect(); else if (placing) useShards.getState().placeChest(); else void useShards.getState().deploy() }}
               {...noCallout}
             >
               {working && <LoaderCircle className="deploybar__spin" size={12} strokeWidth={2.5} aria-hidden />}
-              {placing ? <>{action}<GoArrow /></> : empty ? `${pending.type.toUpperCase()} IS EMPTY` : here && !working ? 'PLACED HERE' : action}
+              {selecting ? 'CONFIRM' : placing ? <>{action}<GoArrow /></> : empty ? `${pending.type.toUpperCase()} IS EMPTY` : here && !working ? 'PLACED HERE' : action}
             </button>
           )}
           {/* Once hiding, it finishes where it was placed: CANCEL would only pretend. */}
           {/* Except while a seed's work is mining: nothing is signed yet, so CANCEL stops it (DECK-0008 §7). */}
-          <button className="deploybar__cancel" disabled={working && !mining} title={mining ? 'Stop mining; nothing is hidden' : working ? 'Already hiding; it finishes where you placed it' : placed ? 'Stop placing this one; Esc leaves build mode' : undefined} onClick={() => useShards.getState().cancelDeploy(true)}>CANCEL</button>
+          <button className="deploybar__cancel" disabled={working && !mining} title={mining ? 'Stop mining; nothing is hidden' : working ? 'Already hiding; it finishes where you placed it' : placed ? 'Stop placing this one; Esc leaves build mode' : undefined} onClick={() => { if (usePortalDraft.getState().selecting) cancelPortalSelect(); else useShards.getState().cancelDeploy(true) }}>CANCEL</button>
         </div>
       </div>
 
@@ -648,6 +653,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
       {/* Everything under the title scrolls inside the bar, which stops at
           35% of the screen's height (styles.css, "Route overlay"). */}
       <div className="deploybar__body">
+      {/* While SELECT picks the endpoint, the rows read the cursor, which is not where the
+          portal goes: only the PORTAL row shows, following the cursor. */}
+      {selecting ? <PortalPlaceRow editTags={editRow?.inner?.tags} /> : <>
 
       {/* STEP: finer placement than the zoom, with the camera left where it
           is (arkinox, 2026-10-08). The small white box in the cube is the
@@ -818,6 +826,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
 
       {/* A room bag says nothing in public: no settings to choose (§3.7.2). */}
       {!intoChest && !sealing && <BagControls height={height} bag={bag} existing={existing?.count ?? 0} claimable={moneyRowShown(pending, existing)} />}
+      </>}
       </div>
 
     </div>

@@ -46,6 +46,7 @@
  * faint, one gibson, in the world's axes, with its title.
  */
 
+import { usePortalDraft } from '../store/portalDraft'
 import { useFrame } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
 import { Group } from 'three'
@@ -101,8 +102,11 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
   const deployHeight = useShards((s) => s.deployHeight)
   // The cell it snaps to is the build STEP's, the zoom's unless a finer one is set.
   const step = useCyberspace(buildStepOf)
-  const at = useMemo(() => deployPoint(cursor, step, deployHeight), [cursor, step, deployHeight])
-  const clip = useMemo(() => (shard ? regionBox(at, deployHeight, unit, axes) : undefined), [shard, at, deployHeight, unit, axes])
+  // A portal on SELECT stays where HIDE held it while the cursor picks its endpoint (store/portalDraft.ts).
+  const held = usePortalDraft((s) => s.selecting)
+  const at = useMemo(() => held?.at ?? deployPoint(cursor, step, deployHeight), [held, cursor, step, deployHeight])
+  const clipHeight = held?.height ?? deployHeight
+  const clip = useMemo(() => (shard ? regionBox(at, clipHeight, unit, axes) : undefined), [shard, at, clipHeight, unit, axes])
 
   // Standing on the ground where it lands, if that is what is being deployed.
   // The build view's plane, where the deploy lands (lib/buildCursor.ts).
@@ -136,7 +140,7 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
     // A chest placed first (R18) stays where PLACE CHEST put it while its modal is filled.
     const pd = useShards.getState().pending
     const spot = pd?.type === 'chest' ? pd.spot : undefined
-    const p = spot?.at ?? deployPoint(st.cursor, buildStepOf(st), useShards.getState().deployHeight)
+    const p = spot?.at ?? usePortalDraft.getState().selecting?.at ?? deployPoint(st.cursor, buildStepOf(st), useShards.getState().deployHeight)
     return itemCentre(p, alignedOrigin(st.anchor, st.scaleExp), st.scaleExp, axes)
   }
 

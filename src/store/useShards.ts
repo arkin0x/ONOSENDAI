@@ -32,7 +32,7 @@
  * sealed as it is.
  */
 
-import { draftDestination, placesPortal, portalDraftKey, usePortalDraft } from './portalDraft'
+import { beginSelect, draftDestination, placesPortal, portalDraftKey, selectWaits, usePortalDraft } from './portalDraft'
 import { readPortalTag, withPortalTag, type PortalTo } from '../lib/portal'
 import { findCashuToken } from '../lib/cashu'
 import { hasNftLink } from '../lib/nftLink'
@@ -5107,6 +5107,13 @@ export const useShards = create<ShardsState>((set, get) => {
       // Each press starts clean: the last refusal goes, so the same refusal again is said again (store/deployToast.ts, review of #1010).
       if (get().deployError !== null) set({ deployStatus: 'idle', deployError: null })
       const cs = cyber()
+      // A portal on SELECT (store/portalDraft.ts): HIDE holds it where it is
+      // aimed and the cursor goes on to pick its endpoint; CONFIRM comes back here.
+      if (pending.type === 'shard' && !pending.intoChest && selectWaits(portalDraftKey(pending), get().pendingShard())) {
+        const built = buildCursorOf(cs)
+        beginSelect({ at: deployPoint(built.position, buildStepOf(cs), deployHeight), plane: built.plane, cursor: { ...cs.cursor }, buildStep: cs.buildStep, height: deployHeight, heightAuto: get().deployHeightAuto })
+        return
+      }
       // The center of the build cursor's cell at the zoom you are building in
       // (or of the region, for a bag smaller than a cell), where the ghost
       // showed it: lib/space.ts deployPoint (arkinox, 2026-10-01). At 2^0 that

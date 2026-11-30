@@ -80,7 +80,7 @@ for (const size of SIZES.filter((s) => !process.env.ONLY || s.name === process.e
     const { objects: _o, ...wsFrame } = frame
     void _o
     ws.setState({ shards: [win, { ...wsFrame, author: undefined }, ...ws.getState().shards] })
-    return { A: [String(A.x), String(A.y), String(A.z)], plane }
+    return { A: [String(A.x), String(A.y), String(A.z)], plane, B: hex(B) }
   }, pk)
   console.log(size.name, 'portal A at', where.A.join(','))
 
@@ -119,7 +119,7 @@ for (const size of SIZES.filter((s) => !process.env.ONLY || s.name === process.e
   })
   console.log(size.name, 'portals state', JSON.stringify(state))
 
-  // Placing: the frame (which places the window) lined up in BUILD, its PORTAL row on HERE.
+  // Placing: the frame (which places the window) lined up in BUILD, on SELECT (the default).
   await page.keyboard.press('Escape')
   await land(0, 3, 14, 1)
   await page.evaluate(async () => {
@@ -127,19 +127,33 @@ for (const size of SIZES.filter((s) => !process.env.ONLY || s.name === process.e
     const sh = (await import('/src/store/useShards.ts')).useShards
     b.getState().enter('build')
     sh.getState().startDeployShard('portal-frame')
-    // The build cursor a way off, so HERE (your avatar) is somewhere else.
-    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
-    const c = cs.getState().cursor
-    cs.setState({ cursor: { x: c.x + 24n, y: c.y, z: c.z + 8n } })
   })
   await page.waitForTimeout(1500)
-  await page.getByRole('button', { name: 'PICK' }).click({ timeout: 3000 }).catch((e) => console.log('no PICK', e.message))
-  await page.getByRole('button', { name: 'HERE' }).click({ timeout: 3000 }).catch((e) => console.log('no HERE', e.message))
-  await page.getByLabel('Portal name').fill('Upper deck').catch(() => {})
-  await page.waitForTimeout(800)
   await page.locator('.deploybar__row--portal').scrollIntoViewIfNeeded().catch(() => {})
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: `${OUT}/select-ready-${size.name}.png` })
+  // HIDE holds the portal; the cursor goes off to the endpoint, the arrow following it.
+  await page.locator('.deploybar__deploy').click({ timeout: 3000 }).catch((e) => console.log('no HIDE', e.message))
+  await page.waitForTimeout(600)
+  await page.evaluate(async () => {
+    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+    const c = cs.getState().cursor
+    cs.setState({ cursor: { x: c.x + 10n, y: c.y + 4n, z: c.z - 22n } })
+  })
+  await page.waitForTimeout(1500)
+  await page.screenshot({ path: `${OUT}/select-arrow-${size.name}.png` })
+  const sel = await page.evaluate(async () => { const d = (await import('/src/store/portalDraft.ts')).usePortalDraft.getState(); return { source: d.source, selecting: !!d.selecting } })
+  console.log(size.name, 'select state', JSON.stringify(sel))
+  // CANCEL: back to aiming. PASTE and NAME, the tightened fields.
+  await page.locator('.deploybar__cancel').click({ timeout: 3000 }).catch((e) => console.log('no CANCEL', e.message))
   await page.waitForTimeout(500)
-  await page.screenshot({ path: `${OUT}/create-place-${size.name}.png` })
+  await page.getByRole('button', { name: 'PASTE' }).click({ timeout: 3000 }).catch((e) => console.log('no PASTE', e.message))
+  await page.getByLabel('Destination coordinate').fill(where.B).catch((e) => console.log('no paste field', e.message))
+  await page.getByLabel('Portal name').fill('Upper deck').catch(() => {})
+  await page.waitForTimeout(600)
+  await page.locator('.deploybar__row--portal').scrollIntoViewIfNeeded().catch(() => {})
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: `${OUT}/fields-${size.name}.png` })
   await page.evaluate(async () => {
     const sh = (await import('/src/store/useShards.ts')).useShards
     const b = (await import('/src/store/useBuilder.ts')).useBuilder

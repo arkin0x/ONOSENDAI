@@ -78,3 +78,16 @@ describe('review of #1013: an avatar is never a window', () => {
     expect(readFileSync(join(__dirname, '..', 'WorldShards.tsx'), 'utf8')).toContain('<PortalItem.Provider value={shardKey}>')
   })
 })
+
+describe('the owner\'s test of 2026-11-30: smooth sparkles', () => {
+  it('the shimmer moves on continuous time: no floor() or step() of time, and frames keep coming for any window on screen', () => {
+    const src = readFileSync(join(__dirname, '..', 'PortalWindow.tsx'), 'utf8')
+    const shader = src.slice(src.indexOf('const FRAGMENT'), src.indexOf('`', src.indexOf('const FRAGMENT') + 30) + 1)
+    expect(shader).not.toMatch(/floor\([^)]*uTime/)
+    expect(shader).not.toMatch(/step\([^)]*uTime/)
+    expect(shader).toContain('sin(uTime')
+    expect(src).toContain('material.uniforms.uTime.value = state.clock.elapsedTime')
+    const mirrors = readFileSync(join(__dirname, '..', 'PortalMirrors.tsx'), 'utf8')
+    expect(mirrors).toContain('setNearOnScreen(seen)')
+  })
+})

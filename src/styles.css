@@ -9261,10 +9261,36 @@ select.avatars__input option:checked {
 .portalbar__enter:hover,
 .portalbar__make:hover { background: linear-gradient(135deg, #a6f7ff 0%, #d0b2ff 100%); }
 .portalbar__close { flex: none; }
-/* The deploy bar's PORTAL rows keep one height whatever is chosen (hud/PortalPlaceRow.tsx). */
-.deploybar__portaldetail { min-height: 40px; flex-wrap: nowrap; overflow-x: auto; gap: 6px; }
+/* The deploy bar's PORTAL rows keep one height whatever is chosen
+   (hud/PortalPlaceRow.tsx), and their fields sit like the bar's toggles:
+   the same mono type, border and corner, one line, no padding of their own
+   to push the row about (owner, 2026-11-30: "janky text boxes with weird
+   padding"). */
+.deploybar__portaldetail { height: 26px; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; gap: 6px; scrollbar-width: none; }
+.deploybar__portaldetail::-webkit-scrollbar { display: none; }
 .deploybar__portaldetail .deploybar__toggle { flex: none; white-space: nowrap; }
-.deploybar__portalname .deploybar__input:disabled { opacity: 0.45; }
+.deploybar__portalname { height: 26px; }
+.deploybar__portalname .deploybar__label { flex: none; width: 52px; }
+.deploybar__portalfield {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  line-height: 22px;
+  color: var(--fg);
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  outline: none;
+}
+.deploybar__portalfield:focus { border-color: rgba(0, 229, 255, 0.5); }
+.deploybar__portalfield::placeholder { color: var(--dim); opacity: 0.7; }
+.deploybar__portalfield:disabled { opacity: 0.45; }
 /* The tutorial toast (hud/TutorialToast.tsx): its sentence reads as the
  * chip's words, not a dim aside; LATER is the quieter of its two buttons. */
 .tutorialtoast { gap: 8px; }

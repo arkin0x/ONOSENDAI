@@ -43,12 +43,12 @@ export function windowsNow(): ReadonlySet<WindowEntry> {
   return windows
 }
 
-/** How many windows were near and on screen at the last look (PortalMirrors). */
+/** How many windows were on screen at the last look, near or far (PortalMirrors): each one's shimmer moves every frame. */
 export function setNearOnScreen(n: number): void {
   nearOnScreen = n
 }
 
-/** Whether a window near and on screen needs every frame (its shimmer moves): scene/frameDriver.tsx viewBusy. */
+/** Whether a window on screen needs every frame (its shimmer moves on continuous time, never in steps): scene/frameDriver.tsx viewBusy. */
 export function portalsAnimating(): boolean {
   return windows.size > 0 && nearOnScreen > 0
 }

@@ -44,8 +44,9 @@ import { useWalk } from '../useWalk'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { positionHex } from '../../lib/events'
 import { portalBoxes, portalTo, readPortalTag, withPortalTag } from '../../lib/portal'
-import { checkPortals, enterPortal, moveInFlight, portalsAround, resetPortalWatch, setRewalk, usePortals, walkIdle, type WorldPortal } from '../usePortals'
-import { draftDestination, portalDraftKey, seedPortalDraft, usePortalDraft } from '../portalDraft'
+import { cancelPortalSelect, checkPortals, confirmPortalSelect, enterPortal, moveInFlight, portalsAround, resetPortalWatch, returnCovered, setRewalk, usePortals, walkIdle, type WorldPortal } from '../usePortals'
+import { beginSelect, draftDestination, portalDraftKey, seedPortalDraft, selectWaits, usePortalDraft } from '../portalDraft'
+import { useShards } from '../useShards'
 import { makeReturnPortal } from '../../hud/PortalChip'
 import { pastedDestination } from '../../hud/PortalPlaceRow'
 import type { WorldItem } from '../useShards'
@@ -214,7 +215,9 @@ describe('ENTER: an ordinary HOP through COMMIT', () => {
     const s = usePortals.getState()
     expect(s.entering).toBe(false)
     expect(s.offer).toBeNull()
-    expect(s.returnOffer?.to.hex).toBe(positionHex(at, 0))
+    // The way back leads to the portal you came through, where it is hidden, not where you stood in it.
+    expect(s.returnOffer?.to.hex).toBe(positionHex(padAt, 0))
+    expect(at).not.toEqual(padAt)
     expect(s.arrival?.at).toEqual(dest)
   })
 
@@ -262,7 +265,7 @@ describe('ENTER: an ordinary HOP through COMMIT', () => {
 
 describe('a way back: RETURN PORTAL, one way each', () => {
   it('MAKE lines up the next portal placed to lead back; NONE and EDIT seed as they say', () => {
-    usePortals.setState({ returnOffer: { to: portalTo(positionHex(padAt, 0)) } })
+    usePortals.setState({ returnOffer: { to: portalTo(positionHex(padAt, 0)), boxes: [], near: dest } })
     makeReturnPortal()
     expect(usePortals.getState().returnOffer).toBeNull()
     const key = portalDraftKey({ type: 'shard', shardId: 'pad' })
@@ -323,7 +326,7 @@ describe('review of #1013', () => {
     landAt(off(padAt, 0n, 1n, 0n))
     checkPortals()
     expect(usePortals.getState().offer).toBeNull()
-    usePortals.setState({ offer: { key: 'p1', to: portalTo(positionHex(dest, 0)), from: padAt, fromPlane: 0, distance: 1n, eta: { oneHop: true, seconds: 1 } } })
+    usePortals.setState({ offer: { key: 'p1', portal: { at: padAt, plane: 0, boxes: [] }, to: portalTo(positionHex(dest, 0)), from: padAt, fromPlane: 0, distance: 1n, eta: { oneHop: true, seconds: 1 } } })
     await enterPortal()
     expect(posted).toEqual([])
     expect(usePortals.getState().entering).toBe(false)
@@ -425,5 +428,85 @@ describe('re-review of #1013: what lingers on screen moves nothing', () => {
     useCyberspace.setState({ plan: { status: 'running', walk: true } as never })
     expect(walkIdle()).toBe(false)
     useCyberspace.setState({ plan: null })
+  })
+})
+
+describe('the owner\'s test of 2026-11-30', () => {
+  it('RETURN PORTAL leads to the portal you came through even when the same shard was placed before with another destination', () => {
+    const key = portalDraftKey({ type: 'shard', shardId: 'pad' })
+    // The first portal: the same shard, to an AVATAR destination.
+    seedPortalDraft(key)
+    usePortalDraft.getState().set({ source: 'avatar', to: portalTo(positionHex(dest, 0)) })
+    // Arrived through it; MAKE lines up the way back, and the same shard is placed again (the same key).
+    usePortals.setState({ returnOffer: { to: portalTo(positionHex(padAt, 0)), boxes: [], near: dest } })
+    makeReturnPortal()
+    seedPortalDraft(key)
+    expect(usePortalDraft.getState().source).toBe('return')
+    expect(draftDestination()?.hex).toBe(positionHex(padAt, 0))
+  })
+
+  it('RETURN PORTAL is offered only while no portal in the h12 region round you leads back to the one you came through', () => {
+    const origin = portalAt(padAt, dest, 'p1')
+    const back = { to: portalTo(positionHex(padAt, 0)), boxes: origin.boxes, near: dest }
+    // Nothing here leads back: offered.
+    expect(returnCovered(back, [origin], 0)).toBe(false)
+    // A portal beside where you arrived, leading into the origin portal's window: covered.
+    const ret = portalAt(off(dest, 2n, 0n, 0n), off(padAt, 0n, 1n, 0n), 'p2')
+    expect(returnCovered(back, [origin, ret], 0)).toBe(true)
+    // One leading a few gibsons off the origin portal still counts as leading back.
+    const nearBack = portalAt(off(dest, 2n, 0n, 0n), off(padAt, 10n, 0n, 0n), 'p3')
+    expect(returnCovered(back, [nearBack], 0)).toBe(true)
+    // One that leads somewhere else does not.
+    const elsewhere = portalAt(off(dest, 2n, 0n, 0n), off(padAt, 500n, 0n, 0n), 'p4')
+    expect(returnCovered(back, [elsewhere], 0)).toBe(false)
+    // One leading back but hidden outside the h12 region round you does not.
+    const far = portalAt(off(dest, 1n << 13n, 0n, 0n), padAt, 'p5')
+    expect(returnCovered(back, [far], 0)).toBe(false)
+    // Found after arriving: the offer goes at the next look.
+    landAt(dest)
+    usePortals.setState({ returnOffer: back, portals: [origin, ret] })
+    checkPortals()
+    expect(usePortals.getState().returnOffer).toBeNull()
+  })
+
+  it('SELECT is first and the default for a new portal; AVATAR is the avatar', () => {
+    seedPortalDraft(portalDraftKey({ type: 'shard', shardId: 'fresh' }))
+    expect(usePortalDraft.getState().source).toBe('select')
+    expect(draftDestination()).toBeNull()
+  })
+
+  it('SELECT: HIDE holds the portal, the cursor picks the endpoint, CONFIRM sets it at the cursor and puts the cursor back; CANCEL goes back to aiming', () => {
+    const key = portalDraftKey({ type: 'shard', shardId: 'sel' })
+    seedPortalDraft(key)
+    const aimed = { ...S().cursor }
+    // What HIDE does with SELECT on (useShards deploy): hold, sign nothing.
+    expect(selectWaits(key, pad())).toBe(true)
+    beginSelect({ at: aimed, plane: 0, cursor: aimed, buildStep: null, height: 6, heightAuto: false })
+    expect(selectWaits(key, pad())).toBe(false)
+    // The cursor goes off to the endpoint.
+    const end = off(aimed, 30n, 2n, -7n)
+    useCyberspace.setState({ cursor: { ...end }, scaleExp: 0, buildStep: null })
+    // CANCEL first: back where the portal was aimed, nothing chosen.
+    cancelPortalSelect()
+    expect(S().cursor).toEqual(aimed)
+    expect(usePortalDraft.getState().selecting).toBeNull()
+    expect(draftDestination()).toBeNull()
+    // Again, and CONFIRM: the endpoint is the cursor's cell, the cursor comes back, and the hide starts.
+    beginSelect({ at: aimed, plane: 0, cursor: aimed, buildStep: null, height: 6, heightAuto: false })
+    useCyberspace.setState({ cursor: { ...end } })
+    const real = useShards.getState().deploy
+    const deploy = vi.fn(async () => {})
+    useShards.setState({ deploy })
+    try {
+      confirmPortalSelect()
+      expect(draftDestination()?.position).toEqual(end)
+      expect(S().cursor).toEqual(aimed)
+      expect(useShards.getState().deployHeight).toBe(6)
+      expect(deploy).toHaveBeenCalledTimes(1)
+      // With an endpoint, HIDE hides (no second SELECT).
+      expect(selectWaits(key, pad())).toBe(false)
+    } finally {
+      useShards.setState({ deploy: real })
+    }
   })
 })

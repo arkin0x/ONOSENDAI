@@ -60,7 +60,16 @@ void main() {
   vec3 cyan = vec3(0.48, 0.95, 1.0);
   vec3 violet = vec3(0.72, 0.42, 1.0);
   vec3 col = mix(cyan, violet, smoothstep(0.2, 0.8, swirl));
-  float sparkle = step(0.988, hash(floor(p * 40.0) + floor(uTime * 5.0)));
+  // Sparkles on continuous time, never stepped (owner, 2026-11-30: "white pixels ... move in choppy
+  // steps"): one in a few cells holds a soft dot that drifts slowly upward and twinkles in and out
+  // on a sine of its own phase, so every frame moves it a little and nothing jumps.
+  vec2 q = p * 24.0 + vec2(0.0, uTime * 0.35);
+  vec2 cell = floor(q);
+  float seed = hash(cell);
+  float lit = step(0.86, seed);
+  float twinkle = pow(max(0.0, sin(uTime * (1.3 + 2.0 * fract(seed * 7.0)) + seed * 6.2831853)), 6.0);
+  float dotShape = smoothstep(0.28, 0.0, length(fract(q) - 0.5 - (vec2(hash(cell + 3.1), hash(cell + 7.7)) - 0.5) * 0.4));
+  float sparkle = lit * twinkle * dotShape;
   float ring = 0.5 + 0.5 * sin(r * 22.0 - uTime * 2.4);
   // Kept under the bloom's threshold but for the sparkles, so it reads as tinted glass, not glare.
   vec3 shimmer = col * (0.3 + 0.28 * grain + 0.14 * ring) + vec3(sparkle) * 0.9;

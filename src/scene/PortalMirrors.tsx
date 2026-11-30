@@ -24,6 +24,7 @@ import { MIRROR, mirrorFrame, pickLive, setNearOnScreen, windowsNow, type Mirror
 import type { WorldPortal } from '../store/usePortals'
 import { setWindowView } from './PortalWindow'
 import { WorldLabel } from './WorldLabel'
+import { PortalArrow } from './PortalArrow'
 
 /** A touch screen: the owner's phone gets the smaller budget. */
 function touch(): boolean {
@@ -59,6 +60,7 @@ export function PortalMirrors({ axes }: { axes: ViewAxes }): JSX.Element {
     scratch.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     scratch.frustum.setFromProjectionMatrix(scratch.m)
     let near = 0
+    let seen = 0
     for (let id = 0; id < wins.length; id++) {
       const w = wins[id]
       const g = w.mesh.geometry
@@ -67,6 +69,7 @@ export function PortalMirrors({ axes }: { axes: ViewAxes }): JSX.Element {
       const onScreen = w.mesh.visible && scratch.frustum.intersectsSphere(scratch.sphere)
       const distance = Math.max(0, scratch.sphere.center.distanceTo(camera.position) - scratch.sphere.radius)
       const close = onScreen && distance <= MIRROR.nearCells
+      if (onScreen) seen++
       if (close) near++
       const c = cands[id] ?? (cands[id] = { id, distance: 0, onScreen: false, farEndInScene: false })
       c.id = id
@@ -74,7 +77,8 @@ export function PortalMirrors({ axes }: { axes: ViewAxes }): JSX.Element {
       c.onScreen = onScreen
       c.farEndInScene = close && farEnd(w, cs, portals, axes, offsets) !== null
     }
-    setNearOnScreen(near)
+    // Every window on screen moves (its shimmer runs on continuous time): frames keep coming for it at any distance.
+    setNearOnScreen(seen)
     // Nothing near and on screen: no view to draw, and nothing more to work out.
     const count = near === 0 ? 0 : pickLive(cands, wins.length, max, live)
     for (let id = 0; id < wins.length; id++) if (count === 0 || live.indexOf(id) < 0) setWindowView(wins[id].material, null)
@@ -107,6 +111,8 @@ export function PortalMirrors({ axes }: { axes: ViewAxes }): JSX.Element {
     <>
       <PortalNameLabel axes={axes} />
       <ArrivalRing axes={axes} />
+      {/* SELECT: from the portal being placed to the cursor (scene/PortalArrow.tsx). */}
+      <PortalArrow axes={axes} />
     </>
   )
 }

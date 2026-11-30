@@ -39,6 +39,9 @@ import { SHARD_KIND } from '../lib/hidden'
 import { poseAt } from '../lib/pose'
 import { useWalk } from './useWalk'
 import { useBuilder } from './useBuilder'
+import { cancelSelect, confirmSelect, endPortalDraft, usePortalDraft, type PortalSelecting } from './portalDraft'
+import { buildCursorOf, buildPlane, buildStepOf } from '../lib/buildCursor'
+import { deployPoint, MAX_SCALE_EXP } from '../lib/space'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 
 /** How far from you a portal is watched at all, in gibsons along any axis. */
@@ -68,12 +71,40 @@ export interface WorldPortal {
 
 export interface PortalOffer {
   key: string
+  /** The portal itself: where its item is, and its windows. What a RETURN PORTAL leads back to. */
+  portal: { at: Position; plane: Plane; boxes: PortalBox[] }
   to: PortalTo
   /** Where you were when you entered: what RETURN leads back to. */
   from: Position
   fromPlane: Plane
   distance: bigint
   eta: PortalEta
+}
+
+export interface ReturnOffer {
+  to: PortalTo
+  boxes: PortalBox[]
+  near: Position
+}
+
+/** The height of the region round where you arrived in which a portal leading back makes RETURN PORTAL unneeded (owner, 2026-11-30). */
+export const RETURN_REGION = 12
+
+/** How near the portal you came through a destination must be to count as leading back to it, outside its windows, in gibsons. */
+export const RETURN_MATCH = 16n
+
+/**
+ * Whether a portal around where you arrived already leads back to the one you
+ * came through: one hidden in the same aligned 2^RETURN_REGION region as
+ * `ret.near`, in its plane, whose destination is in that portal's windows or
+ * within RETURN_MATCH gibsons of it, in its plane.
+ */
+export function returnCovered(ret: ReturnOffer, portals: readonly WorldPortal[], nearPlane: Plane): boolean {
+  const h = BigInt(RETURN_REGION)
+  const region = (p: Position): string => `${p.x >> h}:${p.y >> h}:${p.z >> h}`
+  const here = region(ret.near)
+  return portals.some((p) => p.plane === nearPlane && region(p.at) === here && p.to.plane === ret.to.plane
+    && (within(p.to.position, ret.to.position, RETURN_MATCH) || ret.boxes.some((b) => inBox(p.to.position, b))))
 }
 
 export interface PortalNear {
@@ -89,7 +120,13 @@ interface PortalsState {
   offer: PortalOffer | null
   /** ENTER pressed and the hop not yet landed or stopped. */
   entering: boolean
-  returnOffer: { to: PortalTo } | null
+  /**
+   * After arriving through a portal: the offer of a RETURN PORTAL here,
+   * leading to the portal you came through (`to`, its location; `boxes`, its
+   * windows), made while you were in the h12 region around `near`. Dropped
+   * once a portal in that region already leads back to it (returnCovered).
+   */
+  returnOffer: ReturnOffer | null
   arrival: { at: Position; plane: Plane; t: number } | null
   enter: () => Promise<void>
   dismiss: () => void
@@ -231,7 +268,7 @@ export function checkPortals(): void {
       else inside.delete(id)
       // Never while a move is on its way (an automatic route landing step by step), outside WALK.
       if (was || !came || s.entering || (!w.walking && moveInFlight())) return
-      offer = { key: p.key, to: p.to, from: { ...w.at }, fromPlane: w.plane, distance: gibsonsBetween(w.at, p.to.position), eta: etaTo(w.at, p.to) }
+      offer = { key: p.key, portal: { at: p.at, plane: p.plane, boxes: p.boxes }, to: p.to, from: { ...w.at }, fromPlane: w.plane, distance: gibsonsBetween(w.at, p.to.position), eta: etaTo(w.at, p.to) }
     })
     if (gap !== null && gap <= APPROACH && (nearGap === null || gap < nearGap)) {
       nearGap = gap
@@ -244,7 +281,9 @@ export function checkPortals(): void {
     const p = s.portals.find((x) => x.key === offer!.key)
     if (!p || p.plane !== w.plane || p.boxes.every((b) => boxGap(w.at, b) > OFFER_KEEP)) offer = null
   }
-  if (offer !== s.offer || !sameNear(near, s.near)) usePortals.setState({ offer, near })
+  // A portal found here that already leads back: RETURN PORTAL is not needed.
+  const ret = s.returnOffer && returnCovered(s.returnOffer, s.portals, w.plane) ? null : s.returnOffer
+  if (offer !== s.offer || !sameNear(near, s.near) || ret !== s.returnOffer) usePortals.setState({ offer, near, returnOffer: ret })
 }
 
 function sameNear(a: PortalNear | null, b: PortalNear | null): boolean {
@@ -367,8 +406,10 @@ export async function enterPortal(): Promise<void> {
   const stopped = (): boolean => useCyberspace.getState().proof.status === 'infeasible' || !moveInFlight()
   const ok = await waitFor(() => arrived() || stopped(), 24 * 60 * 60 * 1000)
   if (!ok || !arrived()) { giveUp(); return }
-  const back = portalTo(positionHex(offer.from, offer.fromPlane))
-  done({ offer: null, returnOffer: { to: back }, arrival: { at: { ...to.position }, plane: to.plane, t: Date.now() } })
+  // The way back leads to the portal you came through, where it is hidden (owner, 2026-11-30).
+  const back: ReturnOffer = { to: portalTo(positionHex(offer.portal.at, offer.portal.plane)), boxes: offer.portal.boxes, near: { ...to.position } }
+  const covered = returnCovered(back, usePortals.getState().portals, to.plane)
+  done({ offer: null, returnOffer: covered ? null : back, arrival: { at: { ...to.position }, plane: to.plane, t: Date.now() } })
   if (wasWalking) rewalk()
 }
 
@@ -392,7 +433,13 @@ export function watchPortals(): () => void {
       soon()
     }
   })
-  const unB = useShards.subscribe((n, o) => { if (n.mine !== o.mine || n.discovered !== o.discovered) soon(true) })
+  const unB = useShards.subscribe((n, o) => {
+    if (n.mine !== o.mine || n.discovered !== o.discovered) soon(true)
+    // The PORTAL row's draft lives as long as its deploy (store/portalDraft.ts): over, the next seeds afresh;
+    // placed on SELECT, the copy lined up after picks its own endpoint.
+    if (n.pending === null && o.pending !== null) endPortalDraft()
+    else if (n.deployStatus === 'done' && o.deployStatus !== 'done' && usePortalDraft.getState().source === 'select') usePortalDraft.setState({ to: null, selecting: null })
+  })
   const unC = useBuilder.subscribe((n, o) => { if (n.active !== o.active) checkPortals() })
   soon(true)
   watching = () => { unA(); unB(); unC(); if (idx !== null) clearTimeout(idx); watching = null }
@@ -406,4 +453,33 @@ export function windowTop(p: Pick<WorldPortal, 'boxes'>, at: Position): Position
   for (const b of p.boxes) { const g = boxGap(at, b); if (g < gap) { gap = g; best = b } }
   const c = boxCentre(best)
   return { x: c.x, y: best.hi.y + 1n, z: c.z }
+}
+
+/** Put back what SELECT held: the build cursor, its STEP and plane, and the height, as when HIDE was pressed. */
+function putBack(held: PortalSelecting): void {
+  const cs = useCyberspace.getState()
+  if (buildPlane(cs) !== held.plane) cs.setPlane(held.plane)
+  useCyberspace.setState({ cursor: { ...held.cursor }, buildStep: held.buildStep })
+  useShards.setState({ deployHeight: held.height, deployHeightAuto: held.heightAuto })
+}
+
+/**
+ * CONFIRM (the deploy bar's action during SELECT): the endpoint is the centre
+ * of the cursor's cell, in the plane the build view shows; the cursor goes
+ * back to where the portal was aimed, and the portal is hidden as HIDE hides
+ * anything, its tag leading there.
+ */
+export function confirmPortalSelect(): void {
+  const cs = useCyberspace.getState()
+  const built = buildCursorOf(cs)
+  const held = confirmSelect(deployPoint(built.position, buildStepOf(cs), MAX_SCALE_EXP), built.plane)
+  if (!held) return
+  putBack(held)
+  void useShards.getState().deploy()
+}
+
+/** CANCEL during SELECT: back to aiming the portal where it was. */
+export function cancelPortalSelect(): void {
+  const held = cancelSelect()
+  if (held) putBack(held)
 }

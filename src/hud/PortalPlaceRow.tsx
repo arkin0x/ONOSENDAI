@@ -4,9 +4,11 @@
  *
  * Shown only for a shard whose build holds a portal surface (the workshop's
  * PORTAL switch, on it or on a part it places). One row of choices, as
- * CONSTRAIN's: NONE, HERE (your avatar), PICK (a starred place, or one of
- * your portals), PASTE (a coordinate or a /C/ link), and RETURN when
- * arriving through a portal lined it up. Under it NAME, what ENTER calls the
+ * CONSTRAIN's: SELECT first and by default (HIDE holds the portal, the
+ * cursor picks the endpoint with a shimmering arrow to it, CONFIRM hides it),
+ * AVATAR (your avatar), PICK (a starred place, or one of your portals),
+ * PASTE (a coordinate or a /C/ link), NONE, and RETURN when arriving through
+ * a portal lined it up. Under it NAME, what ENTER calls the
  * destination, and one line saying where it leads, how far, and the hop's
  * time from the build cursor.
  *
@@ -25,7 +27,9 @@ import { placeName } from '../lib/starred'
 import { useCalibration, recommendedHopHeight } from '../lib/calibration'
 import { usePortalDraft, portalDraftKey, seedPortalDraft, type PortalSource } from '../store/portalDraft'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
-import { buildPlane } from '../lib/buildCursor'
+import { buildPlane, buildStepOf } from '../lib/buildCursor'
+import { deployPoint, MAX_SCALE_EXP } from '../lib/space'
+import { cancelPortalSelect } from '../store/usePortals'
 import { useShards, positionOf } from '../store/useShards'
 import { useStarred } from '../store/useStarred'
 
@@ -75,11 +79,15 @@ export function destinationLine(to: PortalTo | null, label: string, from: { x: b
 }
 
 const SOURCES: Array<{ id: PortalSource; label: string; tip: string }> = [
-  { id: 'none', label: 'NONE', tip: 'A window that leads nowhere' },
-  { id: 'here', label: 'HERE', tip: 'Leads to where your avatar is' },
+  { id: 'select', label: 'SELECT', tip: 'HIDE, then move the cursor to the endpoint and CONFIRM' },
+  { id: 'avatar', label: 'AVATAR', tip: 'Leads to where your avatar is' },
   { id: 'pick', label: 'PICK', tip: 'A starred place or one of your portals' },
   { id: 'paste', label: 'PASTE', tip: 'A coordinate or a /C/ link' },
+  { id: 'none', label: 'NONE', tip: 'A window that leads nowhere' },
 ]
+
+/** SELECT's line before HIDE: what comes next, in a few words. */
+export const SELECT_NEXT = 'Endpoint: cursor, after HIDE'
 
 export function PortalPlaceRow({ editTags }: { editTags?: readonly (readonly string[])[] }): JSX.Element {
   const pending = useShards((s) => s.pending)
@@ -87,6 +95,8 @@ export function PortalPlaceRow({ editTags }: { editTags?: readonly (readonly str
   useEffect(() => { seedPortalDraft(key, editTags) }, [key, editTags])
   const to = usePortalDraft((s) => s.to)
   const source = usePortalDraft((s) => s.source)
+  const selecting = usePortalDraft((s) => s.selecting)
+  const step = useCyberspace(buildStepOf)
   const label = usePortalDraft((s) => s.label)
   const starred = useStarred((s) => s.places)
   const mineRows = useShards((s) => s.mine)
@@ -95,11 +105,17 @@ export function PortalPlaceRow({ editTags }: { editTags?: readonly (readonly str
   const cantor = useCalibration((s) => s.cantorMsByHeight)
   const [pasted, setPasted] = useState('')
   const picks = useMemo(() => portalPicks(starred, mineRows.filter((m) => m.type === 'shard' && readPortalTag(m.inner?.tags)).map((m) => ({ eventId: m.eventId, at: positionOf(m), plane: m.plane, leadsTo: readPortalTag(m.inner?.tags), name: m.shard?.name ?? 'portal' }))), [starred, mineRows])
-  const eta = to ? portalEta(cursor, to.position, to.plane, Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight()), cantor) : null
+  // During SELECT the line follows the cursor: from where the portal is held to the centre of the cursor's cell.
+  const aimed = selecting ? portalTo(positionHex(deployPoint(cursor, step, MAX_SCALE_EXP), plane)) : to
+  const from = selecting ? selecting.at : cursor
+  const eta = aimed ? portalEta(from, aimed.position, aimed.plane, Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight()), cantor) : null
   const set = usePortalDraft.getState().set
   const choose = (id: PortalSource): void => {
+    // Another choice during SELECT puts the cursor back where the portal was aimed first.
+    if (id !== 'select' && usePortalDraft.getState().selecting) cancelPortalSelect()
     if (id === 'none') set({ source: id, to: null })
-    else if (id === 'here') {
+    else if (id === 'select') set({ source: id, to: null })
+    else if (id === 'avatar') {
       const cs = useCyberspace.getState()
       set({ source: id, to: portalTo(positionHex(cs.position, cs.headPlane)) })
     } else if (id === 'paste') set({ source: id, to: pastedDestination(pasted, usePortalDraft.getState().to) })
@@ -109,7 +125,7 @@ export function PortalPlaceRow({ editTags }: { editTags?: readonly (readonly str
   const shown = source === 'return' ? [...SOURCES, { id: 'return' as const, label: 'RETURN', tip: 'Leads back where you came from' }] : SOURCES
   return (
     <>
-      <DeployRow kind="portal" label="PORTAL" hint={destinationLine(to, label, cursor, eta ? etaLabel(eta.seconds) : null, !!eta && !eta.oneHop, plane)}>
+      <DeployRow kind="portal" label="PORTAL" hint={source === 'select' && !selecting && !to ? SELECT_NEXT : destinationLine(aimed, label, from, eta ? etaLabel(eta.seconds) : null, !!eta && !eta.oneHop, selecting ? selecting.plane : plane)}>
         <span className="deploybar__choices" role="group" aria-label="Where the portal leads">
           {shown.map((c) => (
             <button key={c.id} className={`deploybar__toggle ${source === c.id ? 'is-on' : ''}`} aria-pressed={source === c.id} title={c.tip} onClick={() => choose(c.id)} {...noCallout}>{c.label}</button>
@@ -127,7 +143,7 @@ export function PortalPlaceRow({ editTags }: { editTags?: readonly (readonly str
           )))}
         {source === 'paste' && (
           <input
-            className="deploybar__input"
+            className="deploybar__portalfield"
             aria-label="Destination coordinate"
             placeholder="Coordinate or /C/ link"
             spellCheck={false}
@@ -139,10 +155,10 @@ export function PortalPlaceRow({ editTags }: { editTags?: readonly (readonly str
       <div className="deploybar__row deploybar__portalname">
         <span className="deploybar__label">NAME</span>
         <input
-          className="deploybar__input"
+          className="deploybar__portalfield"
           aria-label="Portal name"
           placeholder="Name"
-          disabled={!to}
+          disabled={!to && source !== 'select'}
           value={label}
           onChange={(e) => set({ label: cutLabel(e.target.value) })}
         />

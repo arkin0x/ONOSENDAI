@@ -38,7 +38,7 @@ import { encryptForRegion } from '../../lib/shardCrypto'
 import type { NostrEvent } from '../../lib/events'
 import { chunkRegionKeyOf, type TvTerrainDeps } from '../../lib/tv/terrainReader'
 import type { Beat, Shot } from '../../lib/tv/director'
-import { MAX_DRAWN, TV_TERRAIN_ON_STREAM, setTvTerrainSearchForTest, tvTerrainOn, liveTvTerrainDepsForTest, readRing, tvRegionKeysHeld, tvTerrainReader, setTvTerrainDeps, startTvTerrain, stopTvTerrain, terrainOn, tvLighting, tvTerrainIdle, tvTerrainLightsKept, tvTerrainMeshesKept, tvTerrainTick, useTvTerrain, type TvTerrainFrame } from '../useTvTerrain'
+import { MAX_DRAWN, TV_TERRAIN_ON_STREAM, setTvTerrainSearchForTest, tvTerrainOn, liveTvTerrainDepsForTest, readRing, tvRegionKeysHeld, tvTerrainReader, setTvTerrainDeps, startTvTerrain, stopTvTerrain, terrainOn, tvLighting, tvTerrainIdle, tvTerrainLightsKept, tvTerrainMeshesKept, tvTerrainTick, tvTerrainVoxels, useTvTerrain, type TvTerrainFrame } from '../useTvTerrain'
 import { setBroadcastForTest } from '../../lib/tv/broadcast'
 import { useLayers } from '../useLayers'
 import { LIGHT_BYTES } from '../../lib/terrain/light'
@@ -193,6 +193,18 @@ describe('the TV terrain engine', () => {
     expect(tvRegionKeysHeld()).toBeGreaterThan(0)
     stopTvTerrain()
     expect(tvRegionKeysHeld()).toBe(0)
+  }, 30_000)
+
+  it('keeps the blocks round the avatar for TV\'s camera, and lets them go off TERRAIN', async () => {
+    const frame = await onScreen()
+    await until(() => { tvTerrainTick(frame, []); return tvTerrainVoxels.cells[13] instanceof Uint8Array })
+    expect(tvTerrainVoxels.corner).toEqual({ x: BASE.x - 32n, y: BASE.y - 32n, z: BASE.z - 32n, plane: 0 })
+    // The surveyed chunk's blocks; its unsurveyed neighbours hold nothing.
+    expect((tvTerrainVoxels.cells[13] as Uint8Array).some((b) => b !== 0)).toBe(true)
+    expect(tvTerrainVoxels.cells.filter((c) => c === null).length).toBe(26)
+    tvTerrainTick({ ...frame, terrain: null }, [])
+    expect(tvTerrainVoxels.corner).toBeNull()
+    expect(tvTerrainVoxels.cells.every((c) => c === undefined)).toBe(true)
   }, 30_000)
 
   it('reads nothing for a trip of long hops', async () => {

@@ -94,7 +94,8 @@ export interface FadeShared {
 
 const MARK = '// game occlusion fade'
 
-const DITHER_GLSL = /* glsl */ `
+/** The ordered 4x4 dither the cut-out throws pixels away by (TV's TERRAIN cutaway uses it too: terrain/terrainMaterial.ts). */
+export const DITHER_GLSL = /* glsl */ `
 float gfBayer2(vec2 a) { a = floor(a); return fract(a.x * 0.5 + mod(a.y, 2.0) * 0.75); }
 float gfBayer4(vec2 a) { return gfBayer2(0.5 * a) * 0.25 + gfBayer2(a); }
 `

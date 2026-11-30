@@ -52,6 +52,7 @@ import { chunkInSpace, chunkKey, chunkOf, type ChunkBase } from '../lib/terrain/
 import { isBroadcast } from '../lib/tv/broadcast'
 import { TvTerrainReader, type ChunkAsOf, type TvTerrainDeps } from '../lib/tv/terrainReader'
 import { beatChunk, flagTerrainBeats, isTerrainShot, mayBeTerrain, neighbourhood, terrainStep, type TerrainCamera } from '../lib/tv/terrainShot'
+import type { TvVoxels } from '../lib/tv/terrainCamera'
 import type { Shot } from '../lib/tv/director'
 import type { Position } from '../lib/space'
 import { useMutes } from './useMutes'
@@ -140,6 +141,52 @@ let meshVersion = 0
 let shown = new Map<string, DrawnChunk>()
 let lastWant = ''
 let lastMuted: unknown = null
+
+/**
+ * The blocks round the TERRAIN shot's avatar as of tape time, for TV's
+ * camera (lib/tv/terrainCamera.ts: how far back the chase arm goes, and
+ * whether the cutaway is needed): the 3 by 3 by 3 chunks drawn, by the same
+ * centre. A chunk whose blocks change on tape keeps its old ones here until
+ * the new are stacked. References to the reader's own stacked blocks, so it
+ * costs no copy; let go with what is drawn.
+ */
+export const tvTerrainVoxels: TvVoxels = { corner: null, cells: new Array<Uint8Array | null | undefined>(27).fill(undefined) }
+/** The signature of what each voxel chunk holds or is being stacked for ('0' for a chunk with nothing in it). */
+const voxelSigs: Array<string | null> = new Array<string | null>(27).fill(null)
+
+function clearVoxels(): void {
+  tvTerrainVoxels.corner = null
+  tvTerrainVoxels.cells.fill(undefined)
+  voxelSigs.fill(null)
+}
+
+/** Keep the camera's blocks for the 27 chunks round `centre` as of tape time `t` (each stacked once per signature, by the reader's cache). */
+function voxelsFor(r: TvTerrainReader, centre: ChunkBase, t: number): void {
+  const had = tvTerrainVoxels.corner
+  if (!had || had.x !== centre.x - 32n || had.y !== centre.y - 32n || had.z !== centre.z - 32n || had.plane !== centre.plane) {
+    clearVoxels()
+    tvTerrainVoxels.corner = { x: centre.x - 32n, y: centre.y - 32n, z: centre.z - 32n, plane: centre.plane }
+  }
+  const corner = tvTerrainVoxels.corner as NonNullable<TvVoxels['corner']>
+  const cells = tvTerrainVoxels.cells
+  const id = run
+  for (let cz = 0; cz < 3; cz++) for (let cy = 0; cy < 3; cy++) for (let cx = 0; cx < 3; cx++) {
+    const i = cx + 3 * cy + 9 * cz
+    const b: ChunkBase = { x: corner.x + 32n * BigInt(cx), y: corner.y + 32n * BigInt(cy), z: corner.z + 32n * BigInt(cz), plane: corner.plane }
+    if (!chunkInSpace(b)) { cells[i] = null; voxelSigs[i] = '0'; continue }
+    const a = r.asOf(b, t)
+    // Not read yet: open to the camera until it is.
+    if (!a) continue
+    if (!a.surveyed && !a.cells) { cells[i] = null; voxelSigs[i] = '0'; continue }
+    if (voxelSigs[i] === a.signature) continue
+    const sig = a.signature
+    voxelSigs[i] = sig
+    void r.blocksAsOf(b, t).then(
+      (blocks) => { if (id === run && tvTerrainVoxels.corner === corner && voxelSigs[i] === sig) cells[i] = blocks },
+      () => { if (voxelSigs[i] === sig) voxelSigs[i] = null },
+    )
+  }
+}
 
 /** For tests: replace what the reader talks to (null puts the real one back). Takes effect at the next start. */
 export function setTvTerrainDeps(next: Partial<TvTerrainDeps> | null): void {
@@ -239,6 +286,7 @@ export function newTapeTvTerrain(): void {
   run++
   shown = new Map()
   lastWant = ''
+  clearVoxels()
   // Nothing drawn now: nothing held back from eviction either.
   reader?.pin([])
   if (useTvTerrain.getState().drawn.length) useTvTerrain.setState({ drawn: [] })
@@ -506,9 +554,10 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader): void {
   const shot = s.shot
   const a = shot ? s.avatars[shot.pubkey] : undefined
   if (!terrainOn(s) || !shot || !a || s.tapeTime === null) {
-    if (shown.size || useTvTerrain.getState().drawn.length) {
+    if (shown.size || useTvTerrain.getState().drawn.length || tvTerrainVoxels.corner) {
       shown = new Map()
       lastWant = ''
+      clearVoxels()
       r.pin([])
       useTvTerrain.setState({ drawn: [] })
     }
@@ -521,6 +570,7 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader): void {
   if (want === lastWant && muted === lastMuted) return
   lastWant = want
   lastMuted = muted
+  voxelsFor(r, centre, s.tapeTime)
   const next: DrawnChunk[] = []
   const unread: ChunkBase[] = []
   const ring = neighbourhood(centre, DRAW_RING)

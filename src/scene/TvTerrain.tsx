@@ -8,7 +8,7 @@
  * (TerrainLayer originMatrix: against the anchor the scene was committed
  * with, at the zoom), placed again only when the anchor, the zoom or the
  * axes change. A material of TV's own, so what TV does to its blocks (the
- * cutaway to come, scene/tvTerrainCamera.ts) never touches the viewer's
+ * ant-farm cutaway, scene/tvTerrainCamera.ts) never touches the viewer's
  * field. Block shading on the site's /tv as your own field has it (each
  * chunk's light a texture on materials of its own, store/useTvTerrain.ts
  * tvLighting); none on the stream, where every chunk draws fully lit and
@@ -26,6 +26,7 @@ import { lightTexture, makeTerrainMaterial } from '../terrain/terrainMaterial'
 import { FLOATS_PER_VERTEX } from '../lib/terrain/mesh'
 import { MAX_SCALE, drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import type { ViewAxes } from '../lib/space'
+import { tvCutaway } from './tvTerrainCamera'
 
 interface Built { chunk: DrawnChunk; meshes: Mesh[]; lit: { tex: Data3DTexture; material: ShaderMaterial; clearMaterial: ShaderMaterial } | null }
 
@@ -36,7 +37,8 @@ function drop(b: Built, g: Group): void {
 
 export function TvTerrain({ axes }: { axes: ViewAxes }): JSX.Element {
   const group = useRef<Group>(null)
-  const made = useMemo(() => makeTerrainMaterial(), [])
+  // TV's own program: it wears the ant-farm cutaway its camera writes (scene/tvTerrainCamera.ts tvCutaway).
+  const made = useMemo(() => makeTerrainMaterial({ cutaway: tvCutaway }), [])
   /** What is in the scene, by chunk key. */
   const built = useRef(new Map<string, Built>())
   const placedFor = useRef('')

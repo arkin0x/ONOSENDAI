@@ -61,6 +61,7 @@ import { useMutes } from './useMutes'
 import { withoutMuted } from '../lib/muteList'
 import { setTvOn } from './tvOn'
 import { TERRAIN_SCALE_EXP, isTerrainShot, terrainFraming, type TerrainCamera } from '../lib/tv/terrainShot'
+import { terrainCameraFor } from '../lib/tv/terrainCamera'
 import { newTapeTvTerrain, startTvTerrain, stopTvTerrain, terrainOn, tvTerrainTick } from './useTvTerrain'
 
 /** Where an avatar stands on the tape, and since when. */
@@ -851,7 +852,7 @@ function beginShot(shot: Shot, now: number, id: number): void {
     // A shot that follows straight on keeps its camera: a new framing would be a cut.
     framing: ride ? WARP_FRAMING : continues ? { ...s.framing, from: s.framing.to } : terrain ? terrainFraming(shot.id) : shotFraming(shot.id),
     jump: ride ? { phase: 'warp', ...ride } : null,
-    terrain: terrain ? { mode: 'orbit', shot: shot.id } : null,
+    terrain: terrain ? { ...terrainCameraFor(shot, continues), shot: shot.id } : null,
     skipped: continues ? 0 : skipped,
     meanwhile: before !== null && !continues && shot.start < before.end,
     status: 'playing',

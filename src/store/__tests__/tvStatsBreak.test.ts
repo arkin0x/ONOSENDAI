@@ -41,11 +41,12 @@ import { matchFilter, type Filter } from 'nostr-tools'
 import type { RelayAnswer } from '../../lib/relayOutcome'
 import { positionHex, type NostrEvent } from '../../lib/events'
 import { V2_EPOCH } from '../../lib/tv/tape'
-import { resetStatsReadsForTest, setStatsSnapshotForTest, setTvAsk, setTvCount, statsClockForTest, statsReadsForTest, statsSnapshotForTest, useTv } from '../useTv'
+import { countChainForTest, resetStatsReadsForTest, setStatsSnapshotForTest, setTvAsk, setTvCount, statsClockForTest, statsReadsForTest, statsSnapshotForTest, useTv } from '../useTv'
 import { useProfiles } from '../useProfiles'
 import unlisted from '../../lib/__tests__/vectors/unlisted-v1-hops.json'
 import { asOfHour } from '../../lib/tv/cyberspaceStats'
 import { chainLength } from '../../lib/countingRules'
+import { SITE_RECOUNT_S, chainLengthAt } from '../../lib/tv/tickerChain'
 import { setExplainerLineupForTest, useTvExplainer } from '../useTvExplainer'
 import { setBroadcastForTest } from '../../lib/tv/broadcast'
 import { BROADCAST_STATS_FIRST_MS, PROFILE_HOLD_MS, STATS_FIRST_MS, STATS_GAP_MS, STATS_HOUR_S, STATS_LOAD_DELAY_MS, STATS_ON_SITE, STATS_TAG } from '../../lib/tv/cyberspaceStats'
@@ -161,7 +162,7 @@ beforeEach(async () => {
   setStatsSnapshotForTest(null)
   resetStatsReadsForTest()
   // The census is kept across runs of TV, as the counts are: each test starts with none.
-  useTv.setState({ census: null })
+  useTv.setState({ census: null, chains: {} })
   useProfiles.setState({ profiles: {} })
   setTvAsk(ask)
   setTvCount(count)
@@ -382,4 +383,40 @@ describe('the ticker\'s CHAIN OF n ACTIONS in TV\'s engine (lib/tv/tickerChain)'
     const wholeChain = (f: Filter): boolean => f.kinds?.[0] === 3333 && (f.authors?.includes(C) ?? false) && !f['#e' as keyof Filter] && !f['#A' as keyof Filter] && f.limit === undefined
     expect(asked.some(wholeChain)).toBe(false)
   }, 60_000)
+
+  it('a new tape that starts earlier lets the later numbers go: none shows past the moment it counts', async () => {
+    setBroadcastForTest(true)
+    const relay = relayOver(chain)
+    setTvAsk(relay.ask)
+    setTvCount(relay.count)
+    const late = chain[500].created_at
+    const early = chain[100].created_at
+    await countChainForTest(C, late)
+    expect(useTv.getState().chains[C].points).toEqual([{ at: late, n: chainLength(chain, C, late) }])
+    await countChainForTest(C, early)
+    expect(useTv.getState().chains[C].points).toEqual([{ at: early, n: chainLength(chain, C, early) }])
+    // The ticker at the later moment says the earlier count, true as of then, never the dropped later one.
+    expect(chainLengthAt(useTv.getState().chains[C], late)).toBe(chainLength(chain, C, early))
+  })
+
+  it('on the site an avatar is counted again only once the tape has moved SITE_RECOUNT_S on; the stream box every shot', async () => {
+    const relay = relayOver(chain)
+    setTvAsk(relay.ask)
+    setTvCount(relay.count)
+    const t = chain[100].created_at
+    const named = (): number => counted.filter((f) => (f as Record<string, unknown>)['#e'] !== undefined).length
+    setBroadcastForTest(false)
+    await countChainForTest(C, t)
+    const once = named()
+    expect(once).toBeGreaterThan(0)
+    await countChainForTest(C, t + 60)
+    expect(named()).toBe(once)
+    expect(useTv.getState().chains[C].points.map((p) => p.at)).toEqual([t])
+    await countChainForTest(C, t + SITE_RECOUNT_S)
+    expect(named()).toBeGreaterThan(once)
+    setBroadcastForTest(true)
+    const twice = named()
+    await countChainForTest(C, t + SITE_RECOUNT_S + 60)
+    expect(named()).toBeGreaterThan(twice)
+  })
 })

@@ -151,6 +151,22 @@ export interface Meter {
 }
 
 /**
+ * What a Reader may spend. A `strict` budget (the ticker's) is checked
+ * before a read is sent, not after: the most it can bring, its limit from
+ * every relay asked (`relays`, or as many as one read has been asked of),
+ * must fit in what is left, or it is not sent. A read with no limit is
+ * never sent on a strict budget.
+ */
+export interface ReaderBudget {
+  counts: number
+  events: number
+  perMin?: number
+  strict?: boolean
+  /** How many relays a read is expected to reach, for a strict budget: at least as many as one read has been asked of. */
+  relays?: number
+}
+
+/**
  * Every question a count asks, metered and paced: at most IN_FLIGHT at a
  * time and QUESTIONS_PER_MIN a minute (or the budget's `perMin`: the
  * ticker's, lib/tv/tickerChain, asks far fewer), and past COUNT_BUDGET counts
@@ -158,6 +174,8 @@ export interface Meter {
  */
 export class Reader {
   readonly meter: Meter = { counts: 0, reads: 0, events: 0 }
+  /** The most relays one read was asked of (every answer, a refusal or no socket too): each can send up to its limit. */
+  private fanout = 1
   private flying = 0
   private queue: Array<() => void> = []
   private sent: number[] = []
@@ -165,7 +183,7 @@ export class Reader {
   constructor(
     private ask: Ask,
     private count: Count,
-    private budget: { counts: number; events: number; perMin?: number } = { counts: COUNT_BUDGET, events: EVENT_BUDGET },
+    private budget: ReaderBudget = { counts: COUNT_BUDGET, events: EVENT_BUDGET },
     private clockMs: () => number = () => Date.now(),
     private sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
   ) {}
@@ -195,10 +213,15 @@ export class Reader {
 
   /** The events `filter` matches, and whether any relay's answer reached the filter's limit (and so may have left some out). */
   async req(filter: Filter): Promise<{ events: NostrEvent[]; full: boolean }> {
+    if (this.budget.strict) {
+      const most = (filter.limit ?? Infinity) * Math.max(this.fanout, this.budget.relays ?? 1)
+      if (this.meter.events + most > this.budget.events) throw new BudgetSpent('events')
+    }
     this.meter.reads++
     await this.slot()
     let answers
     try { answers = await this.ask(filter) } finally { this.done() }
+    this.fanout = Math.max(this.fanout, answers.length)
     this.meter.events += answers.reduce((n, a) => n + a.events.length, 0)
     if (this.meter.events > this.budget.events) throw new BudgetSpent('events')
     const { events, full } = readAnswers(answers)

@@ -40,8 +40,14 @@
  *
  * The four properties do not inherit (registered below), so a chamfer inside
  * a chamfer never picks up its parent's line; the ring reads its own
- * element's with an explicit inherit. A colour change eases when the element
- * says so: the ring copies the element's transition list.
+ * element's with an explicit inherit. Every element on the lists also gets
+ * the defaults again at no specificity, for a browser without @property
+ * (Safari 15.4 to 16.3), where they would inherit. A colour change eases when
+ * the element says so: the ring copies the element's transition list.
+ *
+ * The ring sits under the element's content (z-index -1 in the stacking
+ * context the clip makes): over the fill, under every word and child. A zero
+ * width line also gets a transparent colour, so nothing is drawn at all.
  */
 @property --chamfer { syntax: '<length-percentage>'; inherits: false; initial-value: 8px; }
 @property --border-w { syntax: '<length>'; inherits: false; initial-value: 1px; }
@@ -104,6 +110,11 @@
   .survey-card__tray,
   .walklock__hint
 ) {
+  /* The defaults again, so nothing is inherited where @property is missing. */
+  --chamfer: 8px;
+  --border-w: 1px;
+  --border-c: rgba(0, 229, 255, 0.45);
+  --fill: initial;
   position: relative;
   background: var(--fill);
   clip-path: polygon(var(--chamfer, 8px) 0, 100% 0, 100% calc(100% - var(--chamfer, 8px)), calc(100% - var(--chamfer, 8px)) 100%, 0 100%, 0 var(--chamfer, 8px));
@@ -173,7 +184,7 @@
   content: '';
   position: absolute;
   inset: 0;
-  z-index: 1;
+  z-index: -1;
   pointer-events: none;
   background: var(--border-c, rgba(0, 229, 255, 0.45));
   clip-path: polygon(evenodd,
@@ -210,5 +221,6 @@
   .survey-meter__cell,
   .terrain-crew-chip
 ) {
+  --chamfer: 8px;
   clip-path: polygon(var(--chamfer, 8px) 0, 100% 0, 100% calc(100% - var(--chamfer, 8px)), calc(100% - var(--chamfer, 8px)) 100%, 0 100%, 0 var(--chamfer, 8px));
 }

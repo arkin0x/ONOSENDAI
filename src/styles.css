@@ -4399,6 +4399,7 @@ select.avatars__input option:checked {
   cursor: pointer;
   --chamfer: 8px;
   --border-w: 0px;
+  --border-c: transparent;
 }
 /* An outline is cut off by the chamfer's clip: focus draws the line white instead. */
 .ws__tuttip-back:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
@@ -10363,7 +10364,8 @@ select.avatars__input option:checked {
   justify-content: center;
   gap: 7px;
   min-height: 44px;
-  padding: 0 10px;
+  /* The line is drawn inside the box: a pixel more padding keeps the words where the border had them. */
+  padding: 0 11px;
   font-family: inherit;
   font-size: 11px;
   letter-spacing: 0.12em;
@@ -16121,6 +16123,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   /* The house chamfer (hud/ui/chamfer.css): solid at rest, outlined while it plays. */
   --chamfer: 10px;
   --border-w: 0px;
+  --border-c: transparent;
 }
 .voice__play.is-on { color: var(--accent); background: rgba(0, 229, 255, 0.16); --border-w: 1px; --border-c: rgba(0, 229, 255, 0.7); }
 /* An outline is cut off by the clip: focus draws the line white instead. */

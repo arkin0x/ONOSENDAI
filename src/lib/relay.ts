@@ -11,6 +11,7 @@
  * is down is a normal condition, not an exception.
  */
 
+import { countAcross, newCountRecord } from './countAcross'
 import { AbstractSimplePool } from 'nostr-tools/abstract-pool'
 import type { AbstractRelay } from 'nostr-tools/abstract-relay'
 import { RATE_LIMITED, TOO_BIG, isRateLimited } from './rateLimit'
@@ -1390,16 +1391,19 @@ export async function countRelay(url: string, filter: Filter, maxWait = MAX_WAIT
   }
 }
 
+/** Which read relays answer COUNT, this session (lib/countAcross). */
+const countRecord = newCountRecord()
+
 /**
  * NIP-45 across the relays a cyberspace read fans out to (readRelaySet): the
- * most any of them counts, since each holds what it holds; null when none
- * could count (CYBERSPACE STATS, lib/tv/chainTally: cyberspace.nostr1.com
- * answered no COUNT on 2026-11-30, relay.onosendai.tech did).
+ * most any of them counts, since each holds what it holds, taken as the
+ * answers come (lib/countAcross: a short grace after the first, and a relay
+ * that never answers COUNT is let be for the session); null when none could
+ * count (CYBERSPACE STATS, lib/tv/chainTally: cyberspace.nostr1.com answered
+ * no COUNT on 2026-11-30, relay.onosendai.tech did).
  */
-export async function countMost(filter: Filter, maxWait = MAX_WAIT_MS): Promise<number | null> {
-  const ns = await Promise.all(readRelaySet().map((url) => countRelay(url, filter, maxWait)))
-  const known = ns.filter((n): n is number => n !== null)
-  return known.length ? Math.max(...known) : null
+export function countMost(filter: Filter, maxWait = MAX_WAIT_MS): Promise<number | null> {
+  return countAcross(readRelaySet().map((url) => normalizeURL(url)), (url) => countRelay(url, filter, maxWait), countRecord)
 }
 
 /**

@@ -957,7 +957,8 @@ async function countBoards(id: number): Promise<void> {
     if (id !== run) return
     const reader = new Reader(askWithin, countWithin)
     try {
-      const snap = await countByTally(reader, census, hour, listed?.size ? listed : null, tallies)
+      const off = statsFilter()
+      const snap = await countByTally(reader, census, hour, listed?.size ? listed : null, tallies, (pk) => off.isAgent(pk) || off.hidden!(pk))
       if (id !== run) return
       snapshot = snap
     } finally {

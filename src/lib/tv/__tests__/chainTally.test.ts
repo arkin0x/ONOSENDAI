@@ -5,7 +5,7 @@
  * counts are the full read's (countStats over every event), a chain spawned
  * before any window is ranked with its true count, and no chain is read whole.
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../relay', () => ({
   query: vi.fn(async () => { throw new Error('no network in tests') }),
@@ -23,7 +23,8 @@ import { DAY_S, arrivalTimes, bagRecord, dropUnlistedV1Hops, objectRecord, delet
 import { NO_BROADCAST } from '../../noBroadcast'
 import type { RelayAnswer } from '../../relayOutcome'
 import { loadCensus } from '../stats'
-import { HEAD_MAX, Reader, TAG_EPOCH, TAIL_K, newTallyCache, type Count } from '../chainTally'
+import { HEAD_MAX, Reader, TAG_EPOCH, TAIL_K, newTallyCache, type Count, type TallyCache } from '../chainTally'
+import { COUNT_GIVE_UP, COUNT_GRACE_MS, countAcross, newCountRecord } from '../../countAcross'
 import { asOfHour, boardFor, boardKeys, countByTally, countStats, rankRows, type StatsSnapshot } from '../cyberspaceStats'
 
 const AS_OF = asOfHour(1_795_000_000)
@@ -64,20 +65,22 @@ function relay(events: NostrEvent[], counts = true) {
 const noWait = (): Promise<void> => Promise.resolve()
 
 /** The boards from the relay (countByTally), and from every event at once (countStats), for the same hour. */
-async function both(events: NostrEvent[], opts: { counts?: boolean; list?: ReadonlySet<string> | null } = {}) {
-  const r = relay(events, opts.counts ?? true)
-  const census = await loadCensus(r.ask, null, AS_OF)
+async function both(events: NostrEvent[], opts: { counts?: boolean; list?: ReadonlySet<string> | null; asOf?: number; cache?: TallyCache; budget?: { counts: number; events: number } } = {}) {
+  const asOf = opts.asOf ?? AS_OF
+  // The relay as it was at the hour: nothing signed after it is there yet.
+  const r = relay(events.filter((e) => e.created_at <= asOf), opts.counts ?? true)
+  const census = await loadCensus(r.ask, null, asOf)
   const reads = { ...r.sent, ids: new Map(r.sent.ids) }
-  const reader = new Reader(r.ask, r.count, undefined, () => 0, noWait)
-  const cache = newTallyCache()
-  const tally = await countByTally(reader, census, AS_OF, opts.list ?? null, cache)
+  const reader = new Reader(r.ask, r.count, opts.budget, () => 0, noWait)
+  const cache = opts.cache ?? newTallyCache()
+  const tally = await countByTally(reader, census, asOf, opts.list ?? null, cache)
   const list = opts.list ?? null
   const actions = events.filter((e) => e.kind === 3333)
   const kept = list?.size ? dropUnlistedV1Hops(actions, list) : actions
   const bags = events.map(bagRecord).filter((b): b is BagRecord => b !== null)
   const objects = events.map(objectRecord).filter((o): o is ObjectRecord => o !== null)
   const deletions = events.map(deletionOf).filter((d): d is Deletion => d !== null)
-  const full = await countStats({ actions: kept, bags, objects, deletions, arrivals: arrivalTimes(kept), v1Hops: list }, AS_OF, 0)
+  const full = await countStats({ actions: kept, bags, objects, deletions, arrivals: arrivalTimes(kept), v1Hops: list }, asOf, 0)
   return { tally, full, reader, relay: r, census, cache, censusReads: reads }
 }
 
@@ -210,4 +213,146 @@ describe('privacy: the board\'s rules hold', () => {
     expect(boardKeys(board)).toHaveLength(5)
     expect(JSON.stringify(board)).not.toMatch(/"(c|C|S|X|Y|Z)"|coord|sector/i)
   }, 30_000)
+})
+
+/** `events` with every id made random (and every link to it), so ties within a second fall in no order of their own. */
+function shuffledIds(events: NostrEvent[]): NostrEvent[] {
+  const rand = (): string => Array.from({ length: 64 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('')
+  const ids = new Map(events.map((e) => [e.id, rand()]))
+  return events.map((e) => ({ ...e, id: ids.get(e.id)!, tags: e.tags.map((t) => (t[0] === 'e' && ids.has(t[1]) ? [t[0], ids.get(t[1])!, ...t.slice(2)] : t)) }))
+}
+
+describe('counted again as the hours go on (review of #1029: a head that reached the present is not done)', () => {
+  it('a chain that grows across two hours is counted right both times', async () => {
+    const pk = key()
+    // Spawned 30 minutes before the first hour, a move every 20 s for two hours: 90 moves by the first count, 270 by the second.
+    const events = walk(pk, AS_OF - 1800, 270, 20)
+    const first = await both(events)
+    expect(first.full.chain.get(pk)).toBe(91)
+    expect(first.tally.chain.get(pk)).toBe(91)
+    const second = await both(events, { asOf: AS_OF + 3600, cache: first.cache })
+    expect(second.full.chain.get(pk)).toBe(271)
+    expect(second.tally.chain.get(pk)).toBe(271)
+  }, 30_000)
+
+  it('a respawn first seen before its first hop counts once it hops', async () => {
+    const pk = key()
+    const home = coordToXyz(hexToCoord(pk))
+    const old = walk(pk, AS_OF - 10 * DAY_S, 5)
+    const again = walk(pk, AS_OF - 600, 0)[0]
+    const hop = hopEvent({ pubkey: pk, createdAt: AS_OF + 1200, genesisId: again.id, previousId: again.id, c: pk, to: { x: home.x + 1n, y: home.y, z: home.z }, plane: home.plane })
+    const events = [...old, again, hop]
+    const first = await both(events)
+    expect(first.full.respawns.get(pk)).toBeUndefined()
+    expect(first.tally.respawns.get(pk)).toBeUndefined()
+    const second = await both(events, { asOf: AS_OF + 3600, cache: first.cache })
+    expect(second.full.respawns.get(pk)).toBe(1)
+    expect(second.tally.respawns.get(pk)).toBe(1)
+  }, 30_000)
+
+  it('a tutorial player first seen early: the tagged moves after the first count are not counted either', async () => {
+    const pk = key()
+    // 100 tagged moves a minute apart from 50 minutes before the hour, then 150 untagged.
+    const events = walk(pk, AS_OF - 3000, 250, 60, (i) => i >= 1 && i <= 100)
+    const first = await both(events)
+    expect(first.tally.chain.get(pk)).toBe(first.full.chain.get(pk))
+    const second = await both(events, { asOf: AS_OF + 4 * 3600, cache: first.cache })
+    expect(second.full.chain.get(pk)).toBe(151)
+    expect(second.tally.chain.get(pk)).toBe(151)
+  }, 30_000)
+})
+
+describe('the tail\'s oldest second is read whole (review of #1029)', () => {
+  it('moves signed three to a second, ids in no order, make no gap at the tail\'s edge', async () => {
+    for (let run = 0; run < 5; run++) {
+      const pk = key()
+      // 1,000 moves, three to a second: the tail's 32nd newest (32 is no multiple of 3) has a predecessor in the same second.
+      const chain = walk(pk, AS_OF - 20 * DAY_S, 1000, 1)
+      const tied = shuffledIds(chain.map((e, i) => (i === 0 ? e : { ...e, created_at: chain[0].created_at + 1000 + Math.ceil(i / 3) })))
+      const { tally, full } = await both(tied)
+      expect(full.chain.get(pk)).toBe(1001)
+      expect(tally.chain.get(pk)).toBe(1001)
+    }
+  }, 60_000)
+})
+
+describe('the budget: one board at a time', () => {
+  it('a count that runs out of budget leaves that board out, says so, and counts the rest', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const keys = Array.from({ length: 4 }, key)
+    const events = keys.flatMap((pk, i) => walk(pk, AS_OF - 2 * DAY_S, 50 + i * 10, 300))
+    const { tally } = await both(events, { budget: { counts: 3, events: 5_000 } })
+    expect(tally.missing).toContain('longest-chain')
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('longest-chain not counted this hour'))
+    expect(tally.arrivals.size).toBe(4)
+    warn.mockRestore()
+  }, 30_000)
+})
+
+describe('a note: what the unread middle can do (the trade-off, lib/tv/chainTally header)', () => {
+  it('a junk event in the middle of a long chain is counted: the board takes the relay\'s count less what the edges show', async () => {
+    const pk = key()
+    const chain = walk(pk, AS_OF - 30 * DAY_S, 2000, 600)
+    // Names the spawn, links to nothing: no walk reaches it, but COUNT does. Mid-chain, so neither edge reads it.
+    const junk = { ...chain[1000], id: nextId(), tags: chain[1000].tags.map((t) => (t[0] === 'e' && t[3] === 'previous' ? ['e', '9'.repeat(64), '', 'previous'] : t)) }
+    const { tally, full } = await both([...chain, junk])
+    expect(full.chain.get(pk)).toBe(2001)
+    expect(tally.chain.get(pk)).toBe(2002)
+  }, 30_000)
+})
+
+describe('COUNT across relays (lib/countAcross, review of #1029)', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('one relay that never answers COUNT costs the grace, not its deadline, and is let be after COUNT_GIVE_UP', async () => {
+    vi.useFakeTimers()
+    const rec = newCountRecord()
+    const asked: string[] = []
+    const one = (url: string): Promise<number | null> => {
+      asked.push(url)
+      // The main relay answers at once; the other only gives up at the 8 s deadline.
+      return url === 'main' ? Promise.resolve(42) : new Promise((r) => setTimeout(() => r(null), 8_000))
+    }
+    for (let i = 0; i < COUNT_GIVE_UP; i++) {
+      let got: number | null | undefined
+      void countAcross(['main', 'silent'], one, rec).then((n) => { got = n })
+      await vi.advanceTimersByTimeAsync(COUNT_GRACE_MS)
+      expect(got).toBe(42)
+      await vi.advanceTimersByTimeAsync(8_000)
+    }
+    asked.length = 0
+    let got: number | null | undefined
+    void countAcross(['main', 'silent'], one, rec).then((n) => { got = n })
+    await vi.advanceTimersByTimeAsync(0)
+    // Not asked again this session, and the answer is in without waiting on it.
+    expect(asked).toEqual(['main'])
+    expect(got).toBe(42)
+  })
+
+  it('a relay that has answered before is always asked, whatever its failures (a rate limit is not a missing COUNT)', async () => {
+    const rec = newCountRecord()
+    let fail = false
+    const one = async (): Promise<number | null> => (fail ? null : 7)
+    expect(await countAcross(['main'], one, rec)).toBe(7)
+    fail = true
+    for (let i = 0; i < COUNT_GIVE_UP + 2; i++) expect(await countAcross(['main'], one, rec)).toBeNull()
+    fail = false
+    expect(await countAcross(['main'], one, rec)).toBe(7)
+  })
+
+  it('no relay that counts: null', async () => {
+    expect(await countAcross(['a', 'b'], async () => null, newCountRecord())).toBeNull()
+  })
+})
+
+describe('a census short of spawns (a paged read refused part way) is completed', () => {
+  it('the keys whose spawns it missed are still counted', async () => {
+    const keys = Array.from({ length: 6 }, key)
+    const events = keys.flatMap((pk, i) => walk(pk, AS_OF - (i + 2) * DAY_S, 20 + i, 300))
+    const r = relay(events)
+    const census = await loadCensus(r.ask, null, AS_OF)
+    const short = { ...census, spawns: census.spawns!.slice(0, 2) }
+    const snap = await countByTally(new Reader(r.ask, r.count, undefined, () => 0, noWait), short, AS_OF, null, newTallyCache())
+    expect(snap.chain.size).toBe(6)
+  })
 })

@@ -22,40 +22,52 @@
  * | MOST BAGS, MOST OBJECTS | the census, unchanged: bags and objects are addressable and few (hundreds), never near a read's cap |
  *
  * The trade-off (the middle of a long chain is not read): the count is the
- * relay's count, less what the edges show. A break, a fork, a gap or tagged
- * events in the middle of a long chain, past HEAD_MAX and before the newest
- * TAIL_K, would not be seen. Why that is rare: ONOSENDAI refuses every move
- * on a stopped chain (structural breaks since 2026-10-07, the relay's proof
- * rules since 2026-11-12, lib/chainStop.ts), so a stop is the newest action
- * of its chain, which the tail reads; the relay itself refuses a proof it
- * rejects at publish; tutorial events (the tagged ones) come where a key met
- * the tutorial: first on a new key's chain, and for a key that spawned
- * before it existed, after TAG_EPOCH, so the head reads its validity rows
- * from the spawn, skips to TAG_EPOCH, and reads on until HEAD_RUN untagged
- * rows follow the last tagged one; and the chains from before those
- * rulings, which did go on past a break, broke within their first rows (the
- * 2026-09 proof change), which the head reads.
+ * relay's count, less what the edges show. Plainly, what that misses: any
+ * event in the unread middle (past the head, before the newest TAIL_K) that
+ * names the spawn is counted, so junk there, a fork there, a gap there, an
+ * invalid move there or tagged rows there make the count too high. Nothing
+ * on the relay keeps such events out: relay.onosendai.tech does not refuse a
+ * bad proof (its region gate is for the speakeasies only), and the board
+ * never checked proofs anyway (lib/countingRules: "These rules check no
+ * proof"). Why it is rare in practice: ONOSENDAI refuses every move on a
+ * stopped chain (structural breaks since 2026-10-07, the relay's proof forms
+ * since 2026-11-12, lib/chainStop.ts), so from ONOSENDAI a stop is the newest
+ * action of its chain, which the tail reads; tutorial events (the tagged
+ * ones) come where a key met the tutorial: first on a new key's chain, and
+ * for a key that spawned before it existed, after TAG_EPOCH, so the head
+ * reads its validity rows from the spawn, skips to TAG_EPOCH, and reads on
+ * until HEAD_RUN untagged rows follow the last tagged one; and the chains
+ * from before those rulings, which did go on past a break, broke within
+ * their first rows (the 2026-09 proof change), which the head reads. Another
+ * client, or a key's owner set on it, can still put junk in the middle; the
+ * tests keep a note of it (chainTally.test.ts).
+ *
+ * A head is read once for good only where it ends for good (a stop by the
+ * rules, HEAD_MAX, or HEAD_RUN untagged rows and a hop). One that reached
+ * the present is kept open and read on, only what is new, when its chain's
+ * count grows (review of #1029).
  *
  * ACTIVE USERS checks validity only where a chain's head is read (the
  * leaders' and the respawns'): an untagged action counts unless such a head
  * shows its chain stopped before it. On the whole history, every key with an
- * untagged action in either week also had a valid one.
+ * untagged action in either week also had a valid one. Its cost grows with
+ * the keys active in the fortnight: COUNT halving asks about two questions
+ * per active key per halving (about 12 each with groups of 64), so about
+ * 800 for the 124 active on 2026-11-30, and a busier cyberspace asks more;
+ * past COUNT_BUDGET the board is left out that hour, and the log says so.
  *
  * Checked against the full read of relay.onosendai.tech's whole history
  * (36,222 v2 events) as of 2026-11-30 19:00 UTC: LONGEST CHAIN's top 8,
- * MOST RESPAWNS, ACTIVE USERS in both weeks and NEW ARRIVALS the same. That
- * count asked 1,629 COUNTs and read 3,383 events (about 26 MB, once: heads
- * are kept) in seven minutes at QUESTIONS_PER_MIN; the next, with nothing
- * new, asked about 1,050 COUNTs (most of them finding who was active) and
- * read 96 events (0.6 MB, the probes).
+ * MOST RESPAWNS, ACTIVE USERS in both weeks and NEW ARRIVALS the same.
  *
  * The work per count is bounded (Reader): COUNT_BUDGET counts and
  * EVENT_BUDGET events at most, QUESTIONS_PER_MIN questions a minute, a few
- * at a time; what is kept between counts (TallyCache: heads for good, tails
- * and counts while the chain is unchanged) is read once. A relay that
- * cannot COUNT is no answer: with none that can, LONGEST CHAIN and ACTIVE
- * USERS are not shown that hour (StatsSnapshot `missing`), rather than shown
- * wrong, and nothing is downloaded instead.
+ * at a time; what is kept between counts (TallyCache: heads, tails and
+ * counts) is not read again. A relay that cannot COUNT is no answer, and is
+ * let be for the session (lib/countAcross); with none that can, LONGEST
+ * CHAIN and ACTIVE USERS are not shown that hour (StatsSnapshot `missing`),
+ * rather than shown wrong, and nothing is downloaded instead. A board that
+ * runs out of budget is left out alone, and said in the log.
  *
  * Counts only, as every board: no coordinate, sector or place is read out of
  * any event here, and none is returned.
@@ -94,12 +106,19 @@ export const HEAD_WINDOW_PAGES = 4
 /** The head's first window, s, and its longest. */
 export const HEAD_FIRST_SPAN_S = 10 * 60
 export const HEAD_MAX_SPAN_S = 14 * 24 * 60 * 60
-/** How many of a chain's newest events are read for its tail. */
+/** How many of a chain's newest events are read for its tail, and the most read of its oldest second. */
 export const TAIL_K = 32
+export const TAIL_EDGE_MAX = 64
 /** Keys per COUNT question when the keys are first split up. */
 export const KEY_GROUP = 64
-/** How many keys LONGEST CHAIN finds the true count of: the rows and those a break could leave out (agents, the blocked, the unknown), as many as keysToKnow asks profiles for. */
-export const CHAIN_DEPTH = 15
+/**
+ * How many keys LONGEST CHAIN finds the true count of: its five rows and
+ * room for those a break leaves out. Agents and the blocked known when it
+ * counts take no place (countByTally `offBoard`); keys whose profile is not
+ * known by the break are left out then, so keysToKnow asks for every one of
+ * these, and fifteen spare rows refill theirs.
+ */
+export const CHAIN_DEPTH = 20
 /** How many older events a probe reads when a key's newest action in a week is tagged. */
 export const PROBE_PAGE = 32
 /** The most COUNTs that size one head window. */
@@ -215,7 +234,14 @@ export interface Head {
   /** The next window starts here, unix s; and its length. */
   readTo: number
   span: number
-  /** Read as far as it needs to be: a stop found, HEAD_RUN untagged rows past the last tagged one and a hop, all of the chain, or HEAD_MAX. */
+  /**
+   * Read as far as it ever needs to be: a stop found (not a gap at the
+   * present, which a late event can close), HEAD_RUN untagged rows past the
+   * last tagged one and a hop, or HEAD_MAX. A head that only reached the
+   * present (or every event COUNT knew of) is not done: the chain can go on,
+   * a respawn can make its first hop, a tutorial can tag more rows, and the
+   * next count reads on from `readTo` (review of #1029).
+   */
   done: boolean
   /** Rows on the walk from the spawn, and how many of them count by the rules (countsThrough: a fork counts none). */
   walk: number
@@ -254,6 +280,7 @@ export function newHead(spawn: NostrEvent): Head {
  * who spawned before the tutorial existed met it later on the chain).
  */
 export function judgeHead(h: Head, list: ReadonlySet<string> | null, all: boolean, tagsLater = true): void {
+  // `all` only says whether a walk short of the events in hand ends at a gap; it never ends the reading.
   const skip = h.skip
   // The rows from the spawn (before any skip), walked by the rules; those read since TAG_EPOCH past a skip, read for their tags only.
   let evs = [h.spawn, ...(skip ? h.events.filter((e) => e.created_at < skip.from) : h.events)]
@@ -276,10 +303,12 @@ export function judgeHead(h: Head, list: ReadonlySet<string> | null, all: boolea
   h.shown = shownCount(chain, end, tagged)
   h.tagged = chain.filter((a) => tagged.has(a.id)).length + after.filter(noBroadcast).length
   h.hop = goesOnToHop(chain, end, tagged)
-  h.stopped = forked || end < chain.length || (!skip && all && off > 0)
+  // A stop by the rules is for good; a gap with every event in hand ends the count for now only.
+  const ruled = forked || end < chain.length
+  h.stopped = ruled || (!skip && all && off > 0)
   h.counted = h.stopped ? new Set(chain.slice(0, end).map((a: ActionEvent) => a.id)) : null
   h.valid = off === 0 && run >= HEAD_RUN && h.hop
-  h.done = h.stopped || all || h.events.length >= HEAD_MAX || (h.valid && tagRun >= HEAD_RUN)
+  h.done = ruled || h.events.length >= HEAD_MAX || (h.valid && tagRun >= HEAD_RUN)
   if (h.done) h.events = []
 }
 
@@ -360,21 +389,35 @@ export interface Tail {
   asOf: number
 }
 
-/** The tail as of `asOf`: the newest TAIL_K, only what is new since `prev` asked for. */
+/**
+ * The tail as of `asOf`: the newest TAIL_K, only what is new since `prev`
+ * asked for, and then the whole of its oldest second. Moves are often signed
+ * several to a second (41% of tails, 2026-11-30), so a tail cut by count can
+ * hold a move without the one before it in that same second, which would
+ * read as a gap (review of #1029).
+ */
 export async function readTail(r: Reader, spawn: NostrEvent, asOf: number, prev: Tail | null): Promise<Tail> {
   const since = prev && prev.events.length ? prev.events[0].created_at : undefined
   const { events } = await r.req({ ...chainFilter(spawn), until: asOf, limit: TAIL_K, ...(since !== undefined ? { since } : {}) })
   const byId = new Map<string, NostrEvent>()
-  for (const e of [...(prev?.events ?? []), ...events]) if (e.pubkey === spawn.pubkey && isV2Action(e) && e.id !== spawn.id && e.created_at <= asOf) byId.set(e.id, e)
-  const newest = [...byId.values()].sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? 1 : -1)).slice(0, TAIL_K)
-  return { events: newest, asOf }
+  const mine = (e: NostrEvent): boolean => e.pubkey === spawn.pubkey && isV2Action(e) && e.id !== spawn.id && e.created_at <= asOf
+  for (const e of [...(prev?.events ?? []), ...events]) if (mine(e)) byId.set(e.id, e)
+  const newest = [...byId.values()].sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? 1 : -1))
+  if (newest.length < TAIL_K) return { events: newest, asOf }
+  const edge = newest[TAIL_K - 1].created_at
+  const { events: second } = await r.req({ ...chainFilter(spawn), since: edge, until: edge, limit: TAIL_EDGE_MAX })
+  for (const e of second) if (mine(e)) byId.set(e.id, e)
+  const kept = [...byId.values()].filter((e) => e.created_at >= edge).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? 1 : -1))
+  return { events: kept, asOf }
 }
 
 /**
  * What a tail says: `forked` when two of its events name the same previous
  * (a fork ends the whole chain); `cut`, the events the walk from the spawn
- * cannot reach (those after a gap: every run of linked events but the one
- * holding the oldest); and the untagged of the rest, by id.
+ * cannot reach (those after a gap: every run of linked events but those
+ * starting in the tail's oldest second, which is read whole, so a run
+ * starting there starts at the edge, never at a gap); and the tagged of the
+ * rest, by id.
  */
 export function judgeTail(events: NostrEvent[]): { forked: boolean; cut: Set<string>; tagged: Set<string> } {
   const ids = new Set(events.map((e) => e.id))
@@ -387,9 +430,11 @@ export function judgeTail(events: NostrEvent[]): { forked: boolean; cut: Set<str
     if (!ids.has(prev)) roots.push(e)
   }
   const forked = [...children.values()].some((c) => new Set(c).size > 1)
+  const edge = Math.min(...events.map((e) => e.created_at))
   roots.sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1))
+  const atEdge = roots.filter((e) => e.created_at === edge)
   const cut = new Set<string>()
-  for (const root of roots.slice(1)) {
+  for (const root of roots.filter((e) => !(atEdge.length ? atEdge.includes(e) : e === roots[0]))) {
     const stack = [root.id]
     while (stack.length) {
       const id = stack.pop()!
@@ -591,12 +636,46 @@ export async function respawnsByTally(r: Reader, cache: TallyCache, spawnsByKey:
   await Promise.all([...spawnsByKey].filter(([, s]) => s.length > 1).map(async ([pk, spawns]) => {
     let n = 0
     for (const s of spawns.slice(1)) {
-      const h = await readHead(r, kept(cache, s).head, asOf, list, null)
+      const k = kept(cache, s).head
+      // A valid hop once seen is for good; a head still short of one reads on, only what is new.
+      const h = k.hop && k.end > 0 ? k : await readHead(r, k, asOf, list, null)
       if (h.hop) n++
     }
     if (n > 0) out.set(pk, n)
   }))
   return out
+}
+
+/** The most spawns one page of readSpawns asks for. */
+export const SPAWN_PAGE = 500
+
+/**
+ * Every v2 spawn as of `asOf`, when the census holds fewer than COUNT says
+ * the relays do: the census's paged read ends early when a page is refused
+ * (relay.onosendai.tech refuses past its REQ rate limit) and another relay
+ * answers it empty, and a missing spawn is a missing key on every board.
+ * Spawns are small (about 600 bytes); read again, paged back, merged by id,
+ * and checked against the count once more (said in the log if still short).
+ */
+export async function completeSpawns(r: Reader, have: NostrEvent[], asOf: number): Promise<NostrEvent[]> {
+  const f: Filter = { kinds: [ACTION_KIND], '#A': ['spawn'], since: V2_EPOCH }
+  const want = await r.cnt({ ...f, until: asOf })
+  const byId = new Map(have.map((e) => [e.id, e]))
+  const held = (): number => [...byId.values()].filter((e) => e.created_at <= asOf).length
+  if (want === null || held() >= want) return have
+  for (let tries = 0; tries < 2 && held() < want; tries++) {
+    let until = asOf
+    for (let page = 0; page < 20; page++) {
+      const { events, full } = await r.req({ ...f, until, limit: SPAWN_PAGE })
+      for (const e of events) if (isV2Spawn(e)) byId.set(e.id, e)
+      if (!full || events.length === 0) break
+      const oldest = Math.min(...events.map((e) => e.created_at))
+      if (oldest === until) break
+      until = oldest
+    }
+  }
+  if (held() < want) console.warn(`CYBERSPACE STATS: ${held()} of ${want} spawns read; keys may be missing this hour`)
+  return [...byId.values()]
 }
 
 /** Each key's v2 spawns as of `asOf`, oldest first (ties by id), as lib/countingRules spawnsOf orders them. */

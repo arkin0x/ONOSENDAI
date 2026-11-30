@@ -63,7 +63,7 @@ import {
 } from '../countingRules'
 import { EXPLAINER_AD_GAP_MS } from './explainer'
 import type { Census } from './stats'
-import { NoCount, Reader, activeByTally, longestChains, respawnsByTally, spawnsByKey, type TallyCache } from './chainTally'
+import { BudgetSpent, CHAIN_DEPTH, NoCount, Reader, completeSpawns, activeByTally, longestChains, respawnsByTally, spawnsByKey, type TallyCache } from './chainTally'
 import type { AdTheme } from './hosakaAd'
 
 /** The name on the break's tag and its stamp (arkinox, 2026-10-30). */
@@ -254,19 +254,30 @@ export async function countStats(input: StatsInput, asOf: number, yieldEvery = 4
  * census's first spawns, the bags and objects from the census as before.
  * `list` is the 5.13 list (null when it did not load, or empty: then a hop
  * only it can judge is counted as it is). `cache` is what earlier counts
- * read (kept across them); `reader` asks, metered and paced. A board that needs a COUNT no relay gave is
+ * read (kept across them); `reader` asks, metered and paced. `offBoard`:
+ * keys no ranking shows, as known now (agents, the blocked), which LONGEST
+ * CHAIN does not spend its depth on. A board that needs a COUNT no relay gave is
  * `missing`; a spent budget or a read no relay answered throws, and the last
  * counts are kept.
  */
-export async function countByTally(reader: Reader, census: Census, asOf: number, list: ReadonlySet<string> | null, cache: TallyCache): Promise<StatsSnapshot> {
-  const spawns = spawnsByKey(census.spawns ?? [], asOf)
-  const current = new Map([...spawns].map(([pk, s]) => [pk, s[s.length - 1]]))
+export async function countByTally(reader: Reader, census: Census, asOf: number, list: ReadonlySet<string> | null, cache: TallyCache, offBoard: (pubkey: string) => boolean = () => false): Promise<StatsSnapshot> {
+  const spawns = spawnsByKey(await completeSpawns(reader, census.spawns ?? [], asOf), asOf)
+  // Keys no ranking would show (agents, the blocked, as known now) take no place among LONGEST CHAIN's leaders.
+  const current = new Map([...spawns].filter(([pk]) => !offBoard(pk)).map(([pk, s]) => [pk, s[s.length - 1]]))
   const missing: BoardId[] = []
+  // One board at a time: one that runs out of COUNTs (NoCount) or of budget (BudgetSpent) is left out, said in the log, and the others are still counted.
   const unless = async <T>(id: BoardId, f: () => Promise<T>, none: T): Promise<T> => {
-    try { return await f() } catch (e) { if (e instanceof NoCount) { missing.push(id); return none } throw e }
+    try {
+      return await f()
+    } catch (e) {
+      if (!(e instanceof NoCount) && !(e instanceof BudgetSpent)) throw e
+      missing.push(id)
+      console.warn(`CYBERSPACE STATS: ${id} not counted this hour (${e.message}; asked so far ${JSON.stringify(reader.meter)})`)
+      return none
+    }
   }
   const chain = await unless('longest-chain', () => longestChains(reader, cache, current, asOf, list), new Map<string, number>())
-  const respawns = await respawnsByTally(reader, cache, spawns, asOf, list)
+  const respawns = await unless('most-respawns', () => respawnsByTally(reader, cache, spawns, asOf, list), new Map<string, number>())
   const { active, activeBefore } = await unless('active-users', () => activeByTally(reader, cache, spawns, asOf), { active: [] as string[], activeBefore: [] as string[] })
   return {
     asOf,
@@ -326,8 +337,9 @@ export function rankRows(values: Map<string, number>, arrivals: Map<string, numb
 
 /** The keys a snapshot will name or count, for their profiles to be asked for before a break needs them. */
 export function keysToKnow(snap: StatsSnapshot, depth = 3 * STATS_ROWS): string[] {
-  const top = (m: Map<string, number>): string[] => [...m].sort((a, b) => b[1] - a[1]).slice(0, depth).map(([pk]) => pk)
-  return [...new Set([...top(snap.chain), ...top(snap.respawns), ...top(snap.bags), ...top(snap.objects), ...snap.active, ...snap.activeBefore])]
+  const top = (m: Map<string, number>, n = depth): string[] => [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([pk]) => pk)
+  // Every key LONGEST CHAIN counted (CHAIN_DEPTH of them): a key whose profile is unknown is off the ranking, and the next one fills its row.
+  return [...new Set([...top(snap.chain, Math.max(depth, CHAIN_DEPTH)), ...top(snap.respawns), ...top(snap.bags), ...top(snap.objects), ...snap.active, ...snap.activeBefore])]
 }
 
 /** One board from a snapshot, or null when it has nothing worth showing (a ranking under STATS_MIN_ROWS rows). */

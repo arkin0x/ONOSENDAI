@@ -35,7 +35,7 @@ import { Vector3 } from 'three'
 import { EMPTY, clear } from '../terrain/blocks'
 import { idx } from '../terrain/coords'
 import type { Position, ViewAxes } from '../space'
-import type { Shot } from './director'
+import { idFraction, type Shot } from './director'
 
 /** How long a TERRAIN shot's establishing orbit runs before the chase, seconds. */
 export const ESTABLISH_S = 2.6
@@ -107,12 +107,6 @@ export function terrainPhase(cam: TerrainCamera, elapsed: number): TerrainPhase 
   const fp = cam.firstPerson
   if (fp && elapsed >= fp[0] && elapsed < fp[1]) return 'first'
   return 'chase'
-}
-
-/** A number in [0, 1) from a hex id and a salt, the same every time (as director.ts frames a shot). */
-function idFraction(id: string, salt: number): number {
-  const n = parseInt(id.slice(salt * 8, salt * 8 + 8).padEnd(8, '0'), 16)
-  return Number.isFinite(n) ? n / 2 ** 32 : 0
 }
 
 /**
@@ -193,6 +187,16 @@ export function setVoxelFrame(f: VoxelFrame, v: TvVoxels, cell: Position, plane:
 
 /** Whether the cell `(i, j, k)` render cells from the avatar's hides the view. Outside the drawn chunks, or in one not read, it is open. */
 export function opaqueAt(f: VoxelFrame, v: TvVoxels, i: number, j: number, k: number): boolean {
+  const id = cellAt(f, v, i, j, k)
+  return id > 0 && OPAQUE[id] === 1
+}
+
+/**
+ * The block in the cell `(i, j, k)` render cells from the avatar's: its id
+ * (0 for open space, a chunk with nothing in it included), or -1 outside the
+ * drawn chunks or in one not read yet. A small integer, so nothing is boxed.
+ */
+export function cellAt(f: VoxelFrame, v: TvVoxels, i: number, j: number, k: number): number {
   let lx = f.base[0], ly = f.base[1], lz = f.base[2]
   // Each render axis's step on its own cyberspace axis (inline: no closure made per call).
   for (let a = 0; a < 3; a++) {
@@ -202,10 +206,11 @@ export function opaqueAt(f: VoxelFrame, v: TvVoxels, i: number, j: number, k: nu
     else if (cs === 1) ly += d
     else lz += d
   }
-  if (lx < 0 || lx >= 96 || ly < 0 || ly >= 96 || lz < 0 || lz >= 96) return false
+  if (lx < 0 || lx >= 96 || ly < 0 || ly >= 96 || lz < 0 || lz >= 96) return -1
   const blocks = v.cells[(lx >> 5) + 3 * (ly >> 5) + 9 * (lz >> 5)]
-  if (!blocks) return false
-  return OPAQUE[blocks[idx(lx & 31, ly & 31, lz & 31)]] === 1
+  if (blocks === undefined) return -1
+  if (blocks === null) return 0
+  return blocks[idx(lx & 31, ly & 31, lz & 31)]
 }
 
 /**

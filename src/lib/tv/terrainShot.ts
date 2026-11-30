@@ -27,7 +27,7 @@
  */
 
 import { chunkInSpace, chunkOf, type ChunkBase } from '../terrain/coords'
-import type { Beat, Framing, Shot } from './director'
+import { idFraction, type Beat, type Framing, type Shot } from './director'
 
 /** The longest step, in gibsons on any axis, a TERRAIN move takes. */
 export const TERRAIN_STEP_GIBSONS = 16n
@@ -89,12 +89,6 @@ export function flagTerrainBeats(beats: Beat[], surveyedAsOf: (base: ChunkBase, 
 export function isTerrainShot(shot: Shot): boolean {
   if (shot.kind !== 'trip' || !shot.beats.some((b) => b.terrain)) return false
   return shot.beats.every((b) => b.action.type === 'spawn' || terrainStep(b))
-}
-
-/** A number in [0, 1) from a hex id and a salt, the same every time (as director.ts frames a shot). */
-function idFraction(id: string, salt: number): number {
-  const n = parseInt(id.slice(salt * 8, salt * 8 + 8).padEnd(8, '0'), 16)
-  return Number.isFinite(n) ? n / 2 ** 32 : 0
 }
 
 /**

@@ -290,8 +290,12 @@ const FRAMINGS: Array<{ name: Framing['name']; share: number; distance: number }
 /** How much further out a shot starts than it ends: the push-in. */
 const PUSH = 1.3
 
-/** A number in [0, 1) from a hex id and a salt, the same every time. */
-function idFraction(id: string, salt: number): number {
+/**
+ * A number in [0, 1) from a hex id and a salt (which 8 hex digits it reads),
+ * the same every time: so the same tape always cuts, frames and films the
+ * same way. The one copy every TV module uses (terrainShot, terrainCamera).
+ */
+export function idFraction(id: string, salt: number): number {
   const hex = id.slice(salt * 8, salt * 8 + 8).padEnd(8, '0')
   const n = parseInt(hex, 16)
   return Number.isFinite(n) ? n / 2 ** 32 : 0

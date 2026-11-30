@@ -18,12 +18,13 @@
 import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three'
 import {
-  CHASE_FAR, CHASE_MIN, CUT_FADE_MS, CUT_HOLD_MS, CutawayFade, ESTABLISH_S, FIRST_MIN_SHOT_S, armLength, chaseDirection, march,
+  CHASE_FAR, CHASE_MIN, CUT_END, CUT_FLOOR, CUT_KEEP, CUT_RADIUS, CUT_SOFT, CUT_FADE_MS, CUT_HOLD_MS, CutawayFade, ESTABLISH_S, FIRST_MIN_SHOT_S, armLength, chaseDirection, march,
   moveHeading, newVoxelFrame, setVoxelFrame, sightBlocked, terrainCameraFor, terrainPhase, turnToward, type TvVoxels,
 } from '../terrainCamera'
 import { idx } from '../../terrain/coords'
 import type { Position, ViewAxes } from '../../space'
-import type { Framing } from '../director'
+import { idFraction, type Framing } from '../director'
+import { cutShare } from '../../../game/occlusion'
 import { TvTerrainRig, tvCutaway, type TerrainRigInput } from '../../../scene/tvTerrainCamera'
 import { makeTerrainMaterial } from '../../../terrain/terrainMaterial'
 
@@ -284,6 +285,53 @@ describe('the TERRAIN rig', () => {
     for (let dz = -3; dz <= 3; dz++) for (let dy = 0; dy <= 3; dy++) put(v, 2, dy, dz)
     run(rig, v, 4.1, 0.2, { cam })
     expect(rig.phase).toBe('chase')
+    // The wall gone again: the chase keeps the rest of that stretch, never flipping back.
+    for (let dz = -3; dz <= 3; dz++) for (let dy = 0; dy <= 3; dy++) put(v, 2, dy, dz, 0)
+    run(rig, v, 4.3, 1, { cam })
+    expect(rig.phase).toBe('chase')
+    // A new shot (a cut): first person again.
+    rig.frame(input(v, { cut: true, cam, elapsed: 5.3 }))
+    run(rig, v, 5.4, 0.5, { cam })
+    expect(rig.phase).toBe('first')
+  })
+
+  it('with no move to go by, it opens on the seed it is handed (TvLayer: from the shot id), the same every time', () => {
+    const v = emptyVoxels()
+    floor(v)
+    const open = (seed: number): Vector3 => {
+      const rig = new TvTerrainRig()
+      rig.frame(input(v, { cut: true, avatar: { position: CELL, plane: 0 }, seed, cam: { mode: 'chase', establish: false, firstPerson: null } }))
+      return rig.heading.clone()
+    }
+    expect(open(1.2).distanceTo(open(1.2))).toBe(0)
+    expect(open(1.2).distanceTo(open(2.9))).toBeGreaterThan(0.5)
+    expect(idFraction('ab'.repeat(32), 6)).toBe(idFraction('ab'.repeat(32), 6))
+  })
+})
+
+describe('the cutaway\'s floor rule (the game camera\'s cutShare, with TV\'s numbers)', () => {
+  // The avatar's centre at the origin, on a block whose top face is half a block down; the eye behind and above.
+  const target = new Vector3(0, 0, 0)
+  const eye = new Vector3(-3, 1.5, 0)
+  const end = eye.distanceTo(target) - CUT_END
+  const floorAt = target.y - CUT_FLOOR
+  const share = (p: Vector3): number => cutShare(p, eye, target, end, floorAt, 1, CUT_RADIUS, CUT_SOFT, CUT_KEEP)
+
+  it('never cuts the top of the block under its feet, nor anything below it', () => {
+    expect(share(new Vector3(-0.6, -0.5, 0))).toBe(0)
+    expect(share(new Vector3(-1.2, -0.5, 0.2))).toBe(0)
+    expect(share(new Vector3(-1, -1.5, 0))).toBe(0)
+  })
+
+  it('cuts a wall between the eye and the avatar above that, keeping a share of it', () => {
+    const s = share(new Vector3(-1.5, 0.6, 0))
+    expect(s).toBeGreaterThan(0)
+    expect(s).toBeLessThanOrEqual(1 - CUT_KEEP + 1e-9)
+  })
+
+  it('never cuts past the avatar, nor at the level off', () => {
+    expect(share(new Vector3(1, 0.2, 0))).toBe(0)
+    expect(cutShare(new Vector3(-1.5, 0.6, 0), eye, target, end, floorAt, 0)).toBe(0)
   })
 })
 

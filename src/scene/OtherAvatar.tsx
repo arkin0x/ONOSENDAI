@@ -48,7 +48,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { Quaternion, type Group } from 'three'
+import { Quaternion, type Group, type Vector3 } from 'three'
 import { AvatarLerp, type Vec3 } from '../lib/avatarLerp'
 import { renderDirection, type Position } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
@@ -100,12 +100,18 @@ interface Props {
    * everywhere else, a glide is never touched by a zoom.
    */
   scaleExp?: number
+  /**
+   * Cyberspace TV's TERRAIN walker (lib/tv/terrainGlide.ts GroundGlide):
+   * moves the drawn point, glide included, up or down onto the ground under
+   * it each frame. Left out everywhere else.
+   */
+  rise?: { apply: (p: Vector3) => void }
 }
 
 /** A worn shape's name is measured from its origin, its feet (lib/avatarNameLabel.ts). */
 const ORIGIN: [number, number, number] = [0, 0, 0]
 
-export function OtherAvatar({ pubkey, color, center, position, place, turn, spawned = false, label, labelOpacity, tappable = true, size, keepShape = false, labelPx = 11, scaleExp }: Props): JSX.Element {
+export function OtherAvatar({ pubkey, color, center, position, place, turn, spawned = false, label, labelOpacity, tappable = true, size, keepShape = false, labelPx = 11, scaleExp, rise }: Props): JSX.Element {
   const drawn = useRef<Group>(null)
   const placed = useRef<Group>(null)
   const lerp = useRef(new AvatarLerp())
@@ -196,6 +202,8 @@ export function OtherAvatar({ pubkey, color, center, position, place, turn, spaw
       g.position.y += up[1] * k
       g.position.z += up[2] * k
     }
+    // A TV TERRAIN walker keeps its feet on the blocks it crosses (lib/tv/terrainGlide.ts).
+    if (rise) rise.apply(g.position)
     if (size && drawn.current) drawn.current.scale.setScalar(Math.max(1e-4, size()))
   }
   // On every commit as well as every frame, so the group is never left at

@@ -98,7 +98,7 @@ describe('the PN merge', () => {
 })
 
 describe('the Compiler: grow-only, the earliest date', () => {
-  it('owned once any device recorded it; the earliest crafted date stands', () => {
+  it('owned once any device recorded it; the earliest crafted date is kept', () => {
     const a = withDelta(emptyRecord(), A, { add: {}, spend: {}, compiler: true }, T0 + 100)
     const b = withDelta(emptyRecord(), B, { add: {}, spend: {}, compiler: true }, T0 + 10)
     expect(mergeRecords(a, b).tools[COMPILER]).toBe(T0 + 10)
@@ -325,5 +325,34 @@ describe('folds by two devices (review of #972)', () => {
     expect(Object.keys(all.retired![F].ids).sort()).toEqual([X, Y].sort())
     expect(totalsOf(all)['3']).toBe(19)
     expect(isRetired(all, Z)).toBe(true)
+  })
+
+  it('one device under two folders (two folds signed at once, both read by a third device) is counted once, under the lowest folder', () => {
+    const base: InventoryRecord = { devices: { [X]: dev(5, T0), [Y]: dev(6, T0 + 1), [Z]: dev(7, now) }, tools: {} }
+    // F and G fold the same idlest device from the same base, neither seeing the other's.
+    const f = foldOne(base, F)
+    const g = foldOne(base, G)
+    expect(Object.keys(f.retired![F].ids)).toEqual([X])
+    expect(Object.keys(g.retired![G].ids)).toEqual([X])
+    for (const m of [mergeRecords(f, g), mergeRecords(g, f), mergeRecords(mergeRecords(f, g), f), mergeRecords(base, mergeRecords(g, f))]) {
+      expect(totalsOf(m)['3']).toBe(18)
+      expect(Object.keys(m.retired!)).toEqual([G])
+    }
+    // Read straight from an event holding both, and summed straight from such a record.
+    const both = validRecord({ v: 1, devices: { [Y]: dev(6, T0 + 1), [Z]: dev(7, now) }, tools: {}, retired: { ...f.retired, ...g.retired } })
+    expect(Object.keys(both.retired!)).toEqual([G])
+    expect(totalsOf(both)['3']).toBe(18)
+    expect(totalsOf({ devices: { [Y]: dev(6, T0 + 1), [Z]: dev(7, now) }, tools: {}, retired: { ...f.retired, ...g.retired } })['3']).toBe(18)
+  })
+
+  it('folders that only partly share devices: one fold, each number the larger of theirs (a little less, never twice)', () => {
+    const base: InventoryRecord = { devices: { [X]: dev(5, T0), [Y]: dev(6, T0 + 1), [Z]: dev(7, now) }, tools: {} }
+    // F folds X and Y; G folds only X.
+    const f = foldOne(foldOne(base, F), F)
+    const g = foldOne(base, G)
+    const m = mergeRecords(f, g)
+    expect(Object.keys(m.retired!)).toEqual([G])
+    expect(Object.keys(m.retired![G].ids).sort()).toEqual([X, Y].sort())
+    expect(totalsOf(m)['3']).toBe(18)
   })
 })

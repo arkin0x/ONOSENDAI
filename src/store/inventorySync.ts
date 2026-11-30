@@ -46,9 +46,9 @@
  * THE SIGNER'S COST. A remote signer (Amber on a tablet) asks for every
  * signature, and the inventory changes with every block mined, so:
  *   - a change marks the record dirty, and a dirty record is written at most
- *     once every WRITE_EVERY_MS (10 min), QUIET_MS after the last change;
+ *     once every WRITE_EVERY_MS (10 min), QUIET_MS after the first change;
  *   - the page going hidden or unloading writes when dirty, no sooner than
- *     HIDE_FLOOR_MS (10 min) after the last try;
+ *     WRITE_EVERY_MS (10 min) after the last try;
  *   - the Compiler made or Quarry Charges gained (rare, and what a player
  *     would miss most) writes sooner: OWN_QUIET_MS after, no sooner than
  *     OWN_FLOOR_MS (1 min) after the last try; a try that fails falls back to
@@ -100,8 +100,6 @@ export const WRITE_EVERY_MS = 10 * 60_000
 export const QUIET_MS = 20_000
 /** After a sync that did not write (the relay did not answer, a refusal), the next waits at least this long. */
 export const RETRY_MS = 2 * 60_000
-/** A write because the page was hidden waits at least this long after the last try. */
-export const HIDE_FLOOR_MS = WRITE_EVERY_MS
 /** The Compiler made or charges gained: written this long after, */
 export const OWN_QUIET_MS = 5_000
 /** and no sooner than this after the last try. */
@@ -540,7 +538,8 @@ async function readRemote(me: string, crypto: SelfNip44, D: InventoryDeps): Prom
   return out
 }
 
-type Outcome = { wrote: boolean; raced?: boolean }
+/** `readOnly`: only read, by asking or because the throttle turned a timer's write into a read; never a failure to retry. */
+type Outcome = { wrote: boolean; raced?: boolean; readOnly?: boolean }
 
 function mayWrite(D: InventoryDeps, me: string): boolean {
   return D.self() === me && D.live() && !D.tutorial(me) && !D.blind() && useInventorySync.getState().enabled
@@ -584,7 +583,11 @@ async function syncOnce(D: InventoryDeps, write: boolean, throttled: boolean): P
   const me = D.self()
   const none: Outcome = { wrote: false }
   if (!me || !isPubkey(me)) return none
-  const done = (status: InventorySyncStatus, note: string | null = null): Outcome => { useInventorySync.setState({ status, note }); return none }
+  const done = (status: InventorySyncStatus, note: string | null = null): Outcome => {
+    useInventorySync.setState({ status, note })
+    // `write` read when called: false once the throttle turned this into a read.
+    return !write && status !== 'error' ? { wrote: false, readOnly: true } : none
+  }
   if (!useInventorySync.getState().enabled) return done('off')
   if (!D.live()) return done('local')
   if (D.tutorial(me)) return done('idle')
@@ -695,7 +698,7 @@ export function syncInventory(write = true, throttled = false): Promise<Outcome>
     }
     // A read alone (the bag opened, another device's write seen), or a write that kept losing races to another device's,
     // tries again on the usual wait; only a failure (the relay, the signer) waits RETRY_MS.
-    if (isDirty(deps.self())) schedule(out.wrote ? 0 : write && !out.raced ? RETRY_MS : QUIET_MS)
+    if (isDirty(deps.self())) schedule(out.wrote ? 0 : write && !out.raced && !out.readOnly ? RETRY_MS : QUIET_MS)
     return out
   })
 }
@@ -729,8 +732,8 @@ export function schedule(wait = QUIET_MS): void {
 
 /**
  * The page is going (hidden or unloading): write now when dirty, no sooner
- * than HIDE_FLOOR_MS after the last try (OWN_FLOOR_MS for the Compiler or
- * charges). A read (on load, back in view or focus, the bag opened): fold in
+ * than the throttle's floor after the last try (floorFor: seconds for a key
+ * held here, OWN_FLOOR_MS for the Compiler or charges, else WRITE_EVERY_MS). A read (on load, back in view or focus, the bag opened): fold in
  * the other devices, no more than once a READ_FLOOR_MS; never a write.
  */
 export function nudgeInventory(why: 'hide' | 'read'): void {
@@ -877,13 +880,14 @@ export function resetInventorySync(): void {
 }
 
 /** The bag's quiet line: synced, kept here, or failed, and a few words on why. */
-export function inventorySyncLine(o: { me: string; enabled: boolean; live: boolean; status: InventorySyncStatus; syncedAt: number; note: string | null }): { synced: boolean; words: string; why: string } {
+export function inventorySyncLine(o: { me: string; enabled: boolean; live: boolean; status: InventorySyncStatus; syncedAt: number; note: string | null; cheap?: boolean }): { synced: boolean; words: string; why: string } {
   const here = 'Saved on this device only'
   if (!o.me || !isPubkey(o.me)) return { synced: false, words: here, why: 'Sign in to sync it.' }
   if (!o.enabled) return { synced: false, words: here, why: 'Sync is off in Settings.' }
   if (!o.live) return { synced: false, words: here, why: 'Switch to LIVE to sync.' }
   if (o.status === 'unsupported') return { synced: false, words: here, why: o.note ?? 'Your signer cannot encrypt it.' }
   if (o.status === 'error') return { synced: false, words: 'Sync failed', why: o.note ?? 'The relay did not take it this time.' }
-  if (o.syncedAt > 0) return { synced: true, words: 'Synced across your devices', why: `New changes save within ${WRITE_EVERY_MS / 60_000} min.` }
+  // A key held on this device writes within seconds; a bunker or an extension, within the ten minutes (THE SIGNER'S COST).
+  if (o.syncedAt > 0) return { synced: true, words: 'Synced across your devices', why: o.cheap ? 'New changes save within seconds.' : `New changes save within ${WRITE_EVERY_MS / 60_000} min.` }
   return { synced: false, words: here, why: 'Not synced yet.' }
 }

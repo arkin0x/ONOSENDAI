@@ -13,7 +13,7 @@ import { bytesToHex, hexToBytes, type NostrEvent } from '../../lib/events'
 import { CHARGE, COMPILER, INVENTORY_D, INVENTORY_KIND, decodeRecord, encodeRecord, newRecordKey, openRecord, recordContent, recordTemplate, sealRecord, totalsOf, type InventoryRecord } from '../../lib/inventoryRecord'
 import { carriedInto, emptyInventory, withCharges, withCompiler, type Inventory } from '../../lib/terrain/terrainDb'
 import {
-  HIDE_FLOOR_MS, OWN_FLOOR_MS, QUIET_MS, READ_FLOOR_MS, WRITE_EVERY_MS, inventoryRecordFor, inventorySyncLine, isDirty, loadedInventory, localFor, noteInventory, nudgeInventory,
+  OWN_FLOOR_MS, QUIET_MS, READ_FLOOR_MS, WRITE_EVERY_MS, inventoryRecordFor, inventorySyncLine, isDirty, loadedInventory, localFor, noteInventory, nudgeInventory,
   inventorySettled, onInventoryMerged, resetInventorySync, setInventoryDeps, syncInventory, syncedInventory, useInventorySync, type InventoryDeps,
 } from '../inventorySync'
 
@@ -361,7 +361,7 @@ describe('per identity', () => {
 })
 
 describe('the signer\'s cost', () => {
-  it('at most one write in ten minutes however much changes; hiding writes too, no sooner than HIDE_FLOOR_MS after the last try', async () => {
+  it('at most one write in ten minutes however much changes; hiding writes too, no sooner than WRITE_EVERY_MS after the last try', async () => {
     vi.useFakeTimers({ now: 1_790_000_000_000 })
     const d = device()
     await as(d)
@@ -378,7 +378,7 @@ describe('the signer\'s cost', () => {
     nudgeInventory('hide')
     await vi.advanceTimersByTimeAsync(1000)
     expect(d.signed).toBe(2)
-    await vi.advanceTimersByTimeAsync(HIDE_FLOOR_MS - 5 * 60_000)
+    await vi.advanceTimersByTimeAsync(WRITE_EVERY_MS - 5 * 60_000)
     nudgeInventory('hide')
     await vi.advanceTimersByTimeAsync(1000)
     expect(d.signed).toBe(3)
@@ -535,6 +535,9 @@ describe('the bag\'s line', () => {
   it('synced across your devices, saved on this device only, or sync failed', () => {
     const base = { me, enabled: true, live: true, status: 'synced' as const, syncedAt: 1, note: null }
     expect(inventorySyncLine(base).words).toBe('Synced across your devices')
+    // The tooltip: ten minutes for a bunker or an extension, seconds for a key held on the device.
+    expect(inventorySyncLine(base).why).toBe('New changes save within 10 min.')
+    expect(inventorySyncLine({ ...base, cheap: true }).why).toBe('New changes save within seconds.')
     expect(inventorySyncLine({ ...base, enabled: false }).words).toBe('Saved on this device only')
     expect(inventorySyncLine({ ...base, live: false }).words).toBe('Saved on this device only')
     expect(inventorySyncLine({ ...base, syncedAt: 0 }).words).toBe('Saved on this device only')
@@ -638,7 +641,7 @@ describe('two tabs on one device (review of #972)', () => {
     await syncInventory()
     catchUp(b, durable)
     b.inv = { ...a.inv }
-    await vi.advanceTimersByTimeAsync(HIDE_FLOOR_MS + 1000)
+    await vi.advanceTimersByTimeAsync(WRITE_EVERY_MS + 1000)
     // Tab B mines 3 and has not written; tab A, its copy older than that, mines 1 and goes hidden.
     await as(b, {}, false)
     mine(3, 3)

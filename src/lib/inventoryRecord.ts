@@ -32,7 +32,7 @@
  * nothing tries to: it is a game inventory, not money.
  *
  * TOOLS are grow-only: a tool is owned once any device recorded it, and the
- * earliest date stands (the Compiler's crafted date). Quarry Charges are an
+ * earliest date is kept (the Compiler's crafted date). Quarry Charges are an
  * item like the blocks (`charge`), gained 7 a compile and spent 1 a placing.
  *
  * ITEM NAMES. An item is named by a string, the same in `a` and `s`:
@@ -57,15 +57,20 @@
  * A fold reaches other devices only through the relay: it is written into
  * the event and never into this device's own copy, which takes it from the
  * relay like any other change. So every fold is made on top of every fold
- * already on the relay (a write reads first, and reads again after signing),
- * and two folders never fold the same device. A device that finds itself
+ * already on the relay (a write reads first, and reads again after signing).
+ * Two folders can still fold the same device: two writes signed in the same
+ * moment, the loser's event read by a third device before the winner's
+ * replaced it. Such folders are then one fold (oneFoldEach): kept under the
+ * lowest folder id, every id once, each number the larger of theirs, so a
+ * device two folders hold is counted once. Where their ids only partly
+ * overlap this counts a little less, never twice. A device that finds itself
  * folded takes a new id and starts it with what it had not yet written
  * (store/inventorySync.ts): it may count a little less, never twice.
  *
  * WHAT A NEWER CLIENT ADDS is carried through, never dropped: an item this
  * version does not know merges as a PN-counter like the rest, a tool by the
  * earlier date, and any other field (at the top or in a device's entry) is
- * kept as read, the copy just read standing over the one held.
+ * kept as read, the copy just read taking the place of the one held.
  */
 
 import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
@@ -166,11 +171,37 @@ function validRetired(o: unknown): Record<string, RetiredDevices> | undefined {
     const fold = validFold(f)
     if (fold) out[folder] = fold
   }
-  return Object.keys(out).length ? out : undefined
+  return Object.keys(out).length ? oneFoldEach(out) : undefined
 }
 
-/** Every folder's entry. */
-const foldsOf = (r: Pick<InventoryRecord, 'retired'>): RetiredDevices[] => Object.values(r.retired ?? {})
+/**
+ * Folders whose entries share a device as one fold (RETIRED DEVICES above):
+ * kept under the lowest folder id, every id once (its latest date), each
+ * number the larger of theirs. A fold holds its devices' numbers summed, so
+ * a device cannot be taken out of one alone; the larger number counts every
+ * device of the bigger fold, and a device two folders hold, once.
+ */
+export function oneFoldEach(retired: Record<string, RetiredDevices>): Record<string, RetiredDevices> {
+  const folders = Object.keys(retired).sort()
+  let groups: Array<{ key: string; fold: RetiredDevices }> = []
+  let shared = false
+  for (const folder of folders) {
+    const f = retired[folder]
+    const meets = groups.filter((g) => Object.keys(f.ids).some((id) => g.fold.ids[id] !== undefined))
+    if (!meets.length) { groups.push({ key: folder, fold: f }); continue }
+    shared = true
+    const fold = meets.reduce((acc, g) => ({ ids: maxCounts(acc.ids, g.fold.ids), a: maxCounts(acc.a, g.fold.a), s: maxCounts(acc.s, g.fold.s) }), f)
+    // The lowest folder id of them: groups are made in folder order, so the first met.
+    const key = meets[0].key
+    groups = groups.filter((g) => !meets.includes(g))
+    groups.push({ key, fold })
+  }
+  if (!shared) return retired
+  return Object.fromEntries(groups.sort((x, y) => (x.key < y.key ? -1 : 1)).map((g) => [g.key, g.fold]))
+}
+
+/** Every fold, a device two folders hold counted once (oneFoldEach). */
+const foldsOf = (r: Pick<InventoryRecord, 'retired'>): RetiredDevices[] => Object.values(r.retired ? oneFoldEach(r.retired) : {})
 
 /** `devices` without the ones any folder folded. */
 function withoutRetired(devices: Record<string, DeviceInventory>, retired: Record<string, RetiredDevices> | undefined): Record<string, DeviceInventory> {
@@ -190,7 +221,7 @@ export function mergeRetired(a: Record<string, RetiredDevices> | undefined, b: R
     const fb = b[folder]
     out[folder] = fa && fb ? { ids: maxCounts(fa.ids, fb.ids), a: maxCounts(fa.a, fb.a), s: maxCounts(fa.s, fb.s) } : (fa ?? fb)!
   }
-  return out
+  return oneFoldEach(out)
 }
 
 /** A device's entry as read, or null: one malformed number is dropped alone. */
@@ -245,7 +276,7 @@ export function mergeDevice(a: DeviceInventory, b: DeviceInventory): DeviceInven
   return out
 }
 
-/** Two records as one (see MERGING above). Nothing either holds is lost; of fields this version does not read, `b`'s stand. */
+/** Two records as one (see MERGING above). Nothing either holds is lost; of fields this version does not read, `b`'s are kept. */
 export function mergeRecords(a: InventoryRecord, b: InventoryRecord): InventoryRecord {
   const out = emptyRecord()
   for (const id of new Set([...Object.keys(a.devices), ...Object.keys(b.devices)])) {
@@ -431,7 +462,7 @@ export function heldAfter(next: Inventory, r: InventoryRecord, delta: InventoryD
 
 /** The record's text before sealing: its JSON, deflated, base64. */
 export function encodeRecord(r: InventoryRecord): string {
-  // Carried fields first, so this version's own always stand.
+  // Carried fields first, so this version's own always win.
   const devices = Object.fromEntries(Object.keys(r.devices).sort().map((id) => {
     const { x, ...d } = r.devices[id]
     return [id, { ...x, ...d }]

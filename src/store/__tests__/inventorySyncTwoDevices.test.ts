@@ -183,8 +183,27 @@ describe('two devices open at once converge, with no focus, visibility or bag', 
   })
 })
 
+describe('a timer\'s write the throttle turns into a read (review of #972)', () => {
+  it('another tab wrote a moment ago: the tab whose timer fired writes its own change on the usual floor, not two minutes on', async () => {
+    const shared = memStorage()
+    const t1 = await boot({ storage: shared })
+    const t2 = await boot({ storage: shared })
+    mine(t2, 3, 1)
+    await vi.advanceTimersByTimeAsync(1000)
+    // The other tab writes now (the device's tabs share the throttle's last try), and is closed before its read-back.
+    await t1.sync.syncInventory(true)
+    expect(relayTotals()).toEqual({ 3: 1 })
+    await shut(t1)
+    await vi.advanceTimersByTimeAsync(1000)
+    mine(t2, 3, 1)
+    // t2's timer fires inside the floor: only a read. Its change goes out on the floor (15 s after t1's try), well within 30 s.
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(relayTotals()).toEqual({ 3: 2 })
+  })
+})
+
 describe('the totals never climb on their own (owner, 2026-11-30)', () => {
-  it('50 rounds of reads and writes between two devices with nothing mined: the totals stay put', async () => {
+  it('50 rounds of reads and writes between two devices with nothing mined: the totals hold, and nothing is signed once they agree', async () => {
     const a = await boot()
     const b = await boot()
     mine(a, 3, 4)
@@ -192,6 +211,8 @@ describe('the totals never climb on their own (owner, 2026-11-30)', () => {
     place(b, 3)
     await vi.advanceTimersByTimeAsync(30_000)
     expect(a.inv.counts).toEqual({ 3: 9 })
+    expect(b.inv.counts).toEqual({ 3: 9 })
+    const signed = [a.signed, b.signed]
     for (let i = 0; i < 50; i++) {
       await a.sync.syncInventory(i % 2 === 0)
       await b.sync.syncInventory(i % 3 === 0)
@@ -204,6 +225,8 @@ describe('the totals never climb on their own (owner, 2026-11-30)', () => {
     expect(relayTotals()).toEqual({ 3: 9 })
     expect(totalsOf(a.sync.inventoryRecordFor(me))).toEqual({ 3: 9 })
     expect(totalsOf(b.sync.inventoryRecordFor(me))).toEqual({ 3: 9 })
+    // Agreed, nothing new: every round read, and none of them asked the signer.
+    expect([a.signed, b.signed]).toEqual(signed)
   })
 
   it('a device whose sync record is wiped five times, its TERRAIN row kept, never adds what it holds again', async () => {

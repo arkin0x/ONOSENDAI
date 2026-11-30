@@ -301,6 +301,8 @@ function Hotbar(): JSX.Element {
 function InventorySync(): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const live = useCyberspace((s) => s.live)
+  // A key held on this device writes within seconds, so the line says so (store/inventorySync.ts LOCAL_QUIET_MS).
+  const cheap = useCyberspace((s) => s.signerKind === 'local')
   useInventorySync((s) => s.flips)
   const enabled = useInventorySync((s) => s.enabled)
   const status = useInventorySync((s) => s.status)
@@ -308,7 +310,7 @@ function InventorySync(): JSX.Element {
   // The bag opened: what your other devices did, read in (never a write; at most once a minute).
   useEffect(() => { nudgeInventory('read') }, [])
   const syncedAt = /^[0-9a-f]{64}$/.test(me) ? inventoryLocalFor(me, undefined, false).syncedAt : 0
-  const line = inventorySyncLine({ me, enabled, live, status, syncedAt, note })
+  const line = inventorySyncLine({ me, enabled, live, status, syncedAt, note, cheap })
   const Icon = line.synced ? Cloud : CloudOff
   // Why it is not synced, as words a tap shows (a phone has no hover).
   const [asked, setAsked] = useState(false)

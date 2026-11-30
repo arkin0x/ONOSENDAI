@@ -59,6 +59,7 @@
  * that would rebuild it holds (NEWER_NEEDED).
  */
 
+import { withNoBroadcast } from '../lib/noBroadcast'
 import { create } from 'zustand'
 import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
 import { regionKeyAt, encryptForRegion } from '../lib/shardCrypto'
@@ -1232,11 +1233,22 @@ function failWords(err: unknown): string {
  * nothing is signed; and a claim never changes (§3.10a rule 3,
  * assertOpenGroundCarried).
  */
+/**
+ * A layer's tags as it is signed: §5.1's, and the no-broadcast tag while the
+ * tutorial holds its author's events from broadcast (lib/noBroadcast.ts,
+ * spec §8.13; readers ignore a tag they do not know, and Cyberspace TV
+ * never shows a tagged layer: lib/tv/terrainReader.ts, lib/tv/tape.ts).
+ * The author, not the builder key whose signature it carries, is who the tutorial runs for.
+ */
+export function signedLayerTags(o: { lookupId: string; author: string; encrypted: string }): string[][] {
+  return withNoBroadcast({ kind: LAYER_KIND, tags: layerTags(o) }, o.author).tags
+}
+
 async function signLayer(o: { plaintext: LayerPlaintext; author: string; base: ChunkBase; sec: string; createdAt: number; from: ReadonlyArray<LayerPlaintext | null>; grants?: readonly DevelopGrant[] }): Promise<NostrEvent> {
   try { assertOpenGroundCarried(o.plaintext, o.from, o.grants) } catch { throw new Held(NEWER_NEEDED) }
   const { key, lookupId } = chunkRegionKey(o.base)
   const encrypted = await encryptForRegion(key, plaintextJson(o.plaintext))
-  const tags = layerTags({ lookupId, author: o.author, encrypted })
+  const tags = signedLayerTags({ lookupId, author: o.author, encrypted })
   const sk = Uint8Array.from(o.sec.match(/../g)!.map((h) => parseInt(h, 16)))
   // Signed through lib/signers.ts like every key this app holds; a block layer carries no client tag (lib/client.ts, §5.1).
   const ev = await localSigner(sk).signEvent({ kind: LAYER_KIND, created_at: o.createdAt, tags, content: LAYER_CONTENT })

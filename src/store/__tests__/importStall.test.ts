@@ -21,6 +21,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { strToU8, zipSync } from 'fflate'
 import { newShard, toPayload, vertexAt, type ShardModel } from 'sno-core/shards'
+import { withImportMark } from '../../lib/importKeep'
 
 const LOCAL_KEY = 'onosendai:shards'
 const mem = new Map<string, string>()
@@ -67,10 +68,15 @@ async function boot(): Promise<Tab> {
 }
 
 const KIT = 'test-kit'
+/**
+ * A kit piece in the library as an earlier import left it (lib/importKeep.ts
+ * marks it), so UPDATE replaces it: these runs are about storage, and an
+ * edited piece would be kept instead.
+ */
 function piece(i: number, size = 12, at = 1_700_000_000_000 + i): ShardModel {
   const s = newShard(`piece-${i}`)
   const vertices = Array.from({ length: size }, (_, k) => vertexAt([((k + i) % 9) - 4, (k % 5) - 2, (i % 7) - 3], [0.5, 0.5, 0.5]))
-  return { ...s, id: `${KIT}/piece-${i}`, name: `piece-${i}`, mode: 'points', vertices, updatedAt: at }
+  return withImportMark({ ...s, id: `${KIT}/piece-${i}`, name: `piece-${i}`, mode: 'points', vertices, updatedAt: at }, 'an earlier import', at)
 }
 function filler(i: number): ShardModel {
   return { ...piece(10_000 + i), id: `filler-${i}`, name: `filler ${i}` }

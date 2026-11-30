@@ -37,12 +37,14 @@ import { LAYER_KIND, encodePlane, layerTags, plaintextJson } from '../../lib/ter
 import { encryptForRegion } from '../../lib/shardCrypto'
 import type { NostrEvent } from '../../lib/events'
 import { chunkRegionKeyOf, type TvTerrainDeps } from '../../lib/tv/terrainReader'
-import type { Beat, Shot } from '../../lib/tv/director'
-import { MAX_DRAWN, TV_TERRAIN_ON_STREAM, setTvTerrainSearchForTest, tvTerrainOn, liveTvTerrainDepsForTest, readRing, tvRegionKeysHeld, tvTerrainReader, setTvTerrainDeps, startTvTerrain, stopTvTerrain, terrainOn, tvLighting, tvTerrainIdle, tvTerrainLightsKept, tvTerrainMeshesKept, tvTerrainTick, useTvTerrain, type TvTerrainFrame } from '../useTvTerrain'
+import { shotOpensAt, stayBeat, type Beat, type Shot } from '../../lib/tv/director'
+import { afterBeat, stayPlays } from '../useTv'
+import { MAX_DRAWN, TV_TERRAIN_ON_STREAM, setTvTerrainSearchForTest, tvTerrainOn, liveTvTerrainDepsForTest, readRing, tvRegionKeysHeld, tvTerrainReader, setTvTerrainDeps, startTvTerrain, stopTvTerrain, terrainOn, tvLighting, tvTerrainIdle, tvTerrainLightsKept, tvTerrainMeshesKept, meshKeyOf, setTvGhostRule, tvTerrainEdits, tvTerrainHasMesh, tvTerrainTick, tvTerrainVoxels, useTvTerrain, type TvTerrainFrame } from '../useTvTerrain'
 import { setBroadcastForTest } from '../../lib/tv/broadcast'
 import { useLayers } from '../useLayers'
 import { LIGHT_BYTES } from '../../lib/terrain/light'
 import { fieldVisible } from '../../scene/TerrainLayer'
+import { stayLabel } from '../../scene/tvPainter'
 
 const BASE: ChunkBase = { x: 0x468ace02468ace024680n, y: 0x13579bdf13579bdf13560n, z: 0x0abcdef0abcdef0abce0n, plane: 0 }
 const settle = (ms = 20): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -195,6 +197,18 @@ describe('the TV terrain engine', () => {
     expect(tvRegionKeysHeld()).toBe(0)
   }, 30_000)
 
+  it('keeps the blocks round the avatar for TV\'s camera, and lets them go off TERRAIN', async () => {
+    const frame = await onScreen()
+    await until(() => { tvTerrainTick(frame, []); return tvTerrainVoxels.cells[13] instanceof Uint8Array })
+    expect(tvTerrainVoxels.corner).toEqual({ x: BASE.x - 32n, y: BASE.y - 32n, z: BASE.z - 32n, plane: 0 })
+    // The surveyed chunk's blocks; its unsurveyed neighbours hold nothing.
+    expect((tvTerrainVoxels.cells[13] as Uint8Array).some((b) => b !== 0)).toBe(true)
+    expect(tvTerrainVoxels.cells.filter((c) => c === null).length).toBe(26)
+    tvTerrainTick({ ...frame, terrain: null }, [])
+    expect(tvTerrainVoxels.corner).toBeNull()
+    expect(tvTerrainVoxels.cells.every((c) => c === undefined)).toBe(true)
+  }, 30_000)
+
   it('reads nothing for a trip of long hops', async () => {
     const m = mockDeps([])
     setTvTerrainDeps(m.deps)
@@ -299,3 +313,224 @@ describe('the viewer\'s own field during TV', () => {
   })
 })
 
+
+describe('BUILDING beats play only for a layer the TV terrain reader accepted (lib/tv/director.ts Beat stay)', () => {
+  /** A layer by `signer` naming the avatar's key as author, for BASE at `t`: one block placed over the ground, no survey. */
+  async function editLayer(signer: Uint8Array, t: number): Promise<NostrEvent> {
+    const g = generate(BASE, null, 2).blocks
+    const values = g.slice()
+    for (let c = values.length - 1; c >= 0; c--) if (values[c] === 0) { values[c] = 1; break }
+    const plane = encodePlane(0, false, values, g, { revision: 2, surveyed: 1000 })
+    const { key, lookupId } = chunkRegionKeyOf(BASE)
+    return finalizeEvent({ kind: LAYER_KIND, created_at: t, tags: layerTags({ lookupId, author: pk, encrypted: await encryptForRegion(key, plaintextJson({ planes: [plane], cobuilders: [] })) }), content: '' }, signer) as unknown as NostrEvent
+  }
+
+  /** Read a walk and a BUILDING beat for `layer` ahead, as TV does, with `extra` events on the relay and these builder keys valid; resolves to the stay beat once read. */
+  async function readAhead(layer: NostrEvent, extra: NostrEvent[], valid: string[]): Promise<Beat> {
+    const m = mockDeps([await surveyLayer(BASE, 1000), layer, finalizeEvent({ kind: 3333, created_at: 990, tags: [['A', 'hop']], content: '' }, sk) as unknown as NostrEvent, ...extra])
+    setTvTerrainDeps({ ...m.deps, keyStatus: async (_a, keys) => new Map(keys.map((k) => [k, valid.includes(k) ? 'valid' as const : 'void' as const])) })
+    startTvTerrain()
+    const walkBeats = [beat(1100, 4, 5), beat(1101, 5, 6)]
+    const stay = stayBeat(walkBeats[1], { id: layer.id, pubkey: pk, at: layer.created_at, lookupId: chunkRegionKeyOf(BASE).lookupId }, BASE)
+    const shot = tripOf([...walkBeats, stay])
+    tvTerrainTick({ shot: null, tapeTime: null, avatars: {}, terrain: null }, [shot])
+    await until(() => shot.beats.slice(0, 2).every((b) => b.terrain) && tvTerrainIdle())
+    await settle(50)
+    return stay
+  }
+
+  it('a layer by a valid builder key of its author: accepted', async () => {
+    const second = generateSecretKey()
+    const stay = await readAhead(await editLayer(second, 1105), [], [builderPk, getPublicKey(second)])
+    expect(stay.accepted).toBe(true)
+  }, 30_000)
+
+  it('a layer naming the avatar as author, signed by a key the avatar never named (forged p): no beat', async () => {
+    const forger = generateSecretKey()
+    const stay = await readAhead(await editLayer(forger, 1105), [], [builderPk])
+    expect(stay.accepted).toBeUndefined()
+  }, 30_000)
+
+  it('a move tagged no-broadcast within the reader\'s skew after the layer: no beat', async () => {
+    const second = generateSecretKey()
+    const layer = await editLayer(second, 1105)
+    const tagged = finalizeEvent({ kind: 3333, created_at: 1105 + 60, tags: [['A', 'hop'], ['no-broadcast']], content: '' }, sk) as unknown as NostrEvent
+    const stay = await readAhead(layer, [tagged], [builderPk, getPublicKey(second)])
+    expect(stay.accepted).toBeUndefined()
+  }, 30_000)
+
+  it('plays only accepted, in the TERRAIN scene; the avatar keeps facing the way it last went', () => {
+    const walkBeats = [beat(1100, 4, 5), beat(1101, 5, 6)]
+    const stay = stayBeat(walkBeats[1], { id: 'e'.repeat(64), pubkey: pk, at: 1105, lookupId: 'x' }, BASE)
+    expect(stayPlays(stay, true)).toBe(false)
+    stay.accepted = true
+    expect(stayPlays(stay, false)).toBe(false)
+    expect(stayPlays(stay, true)).toBe(true)
+    const was = afterBeat(afterBeat(undefined, walkBeats[0], 0), walkBeats[1], 0)
+    expect(was.from).toEqual(walkBeats[0].action.position)
+    const after = afterBeat(was, stay, 0)
+    // Where it was, and the same move behind it: never a step of no length, which faces the black sun.
+    expect(after.position).toEqual(was.position)
+    expect(after.from).toEqual(was.from)
+    expect(after.path).toBe(was.path)
+    expect(after.at).toBe(1105)
+  })
+})
+
+describe('TERRAIN edits on TV: a ghost before a layer reaches tape time, a burst when it does', () => {
+  afterEach(() => { setTvGhostRule(null) })
+
+  /** A walk over BASE and a layer by the avatar's second builder key at 1200 placing one block (tagged no-broadcast or not), read ahead; resolves once its shot's chunks are read. */
+  async function setup(o: { tags?: string[][]; muted?: Set<string> } = {}): Promise<{ shot: Shot; frame: TvTerrainFrame; cell: number; edit: NostrEvent }> {
+    const second = generateSecretKey()
+    const g = generate(BASE, null, 2).blocks
+    const values = g.slice()
+    let cell = -1
+    for (let c = values.length - 1; c >= 0; c--) if (values[c] === 0) { values[c] = 3; cell = c; break }
+    const plane = encodePlane(0, false, values, g, { revision: 2, surveyed: 1000 })
+    const { key, lookupId } = chunkRegionKeyOf(BASE)
+    const edit = finalizeEvent({ kind: LAYER_KIND, created_at: 1200, tags: [...layerTags({ lookupId, author: pk, encrypted: await encryptForRegion(key, plaintextJson({ planes: [plane], cobuilders: [] })) }), ...(o.tags ?? [])], content: '' }, second) as unknown as NostrEvent
+    const m = mockDeps([await surveyLayer(BASE, 1000), edit, finalizeEvent({ kind: 3333, created_at: 990, tags: [['A', 'hop']], content: '' }, sk) as unknown as NostrEvent])
+    const valid = [builderPk, getPublicKey(second)]
+    setTvTerrainDeps({ ...m.deps, ...(o.muted ? { muted: () => o.muted! } : {}), keyStatus: async (_a, keys) => new Map(keys.map((k) => [k, valid.includes(k) ? 'valid' as const : 'void' as const])) })
+    startTvTerrain()
+    const shot = tripOf([beat(1100, 4, 5), beat(1101, 5, 6)])
+    tvTerrainTick({ shot: null, tapeTime: null, avatars: {}, terrain: null }, [shot])
+    await until(() => shot.beats.every((b) => b.terrain) && tvTerrainIdle())
+    const frame: TvTerrainFrame = { shot, tapeTime: 1101, avatars: { [pk]: { position: shot.beats[1].action.position, plane: 0 } }, terrain: { mode: 'orbit', shot: shot.id } }
+    return { shot, frame, cell, edit }
+  }
+
+  /** Draw `frame` until it is drawn and nothing is left to do. */
+  async function drawn(frame: TvTerrainFrame): Promise<void> {
+    await until(() => { tvTerrainTick(frame, []); return useTvTerrain.getState().drawn.length > 0 && tvTerrainIdle() })
+    await settle(50)
+    tvTerrainTick({ ...frame, tapeTime: frame.tapeTime! + 0.5 }, [])
+    await settle(50)
+  }
+
+  it('ghosts the cell a layer published soon after will place; at its time, holds the old mesh, plays the burst, then shows the new one', async () => {
+    setTvGhostRule((author) => author === pk)
+    const { frame, cell } = await setup()
+    await until(() => { tvTerrainTick(frame, []); return useTvTerrain.getState().drawn.length > 0 && tvTerrainIdle() && tvTerrainEdits.ghosts.size > 0 })
+    const ghost = tvTerrainEdits.ghosts.get(chunkKey(BASE))!
+    expect(ghost.cells.count).toBe(1)
+    expect([ghost.cells.cells[0], ghost.cells.cells[1]]).toEqual([cell, 3])
+    const before = useTvTerrain.getState().drawn[0]
+    // Tape time reaches the layer: the old mesh held while the burst plays, its placed block dropping in.
+    const at = { ...frame, tapeTime: 1201 }
+    await until(() => { tvTerrainTick(at, []); return tvTerrainEdits.bursts.length > 0 })
+    const burst = tvTerrainEdits.bursts[0]
+    expect(burst.diff.placedAll).toBe(1)
+    expect(burst.swapAt).toBeGreaterThan(burst.start)
+    expect(useTvTerrain.getState().drawn[0].meshKey).toBe(before.meshKey)
+    // The ghost is gone: the layer is no longer to come.
+    expect(tvTerrainEdits.ghosts.size).toBe(0)
+    // Once the block has landed, the new mesh.
+    await until(() => { tvTerrainTick(at, []); return useTvTerrain.getState().drawn[0]?.meshKey !== before.meshKey })
+    expect(performance.now()).toBeGreaterThanOrEqual(burst.swapAt)
+    // Back in time (a cut to earlier tape): no burst, the old blocks at once.
+    const bursts = tvTerrainEdits.bursts.length
+    await until(() => { tvTerrainTick({ ...frame, tapeTime: 1102 }, []); return useTvTerrain.getState().drawn[0]?.meshKey === before.meshKey })
+    expect(tvTerrainEdits.bursts.length).toBe(bursts)
+    stopTvTerrain()
+    expect(tvTerrainEdits.bursts).toHaveLength(0)
+    expect(tvTerrainEdits.ghosts.size).toBe(0)
+  }, 30_000)
+
+  it('no ghost for an author the tape has not shown (or shown only before a move left off it): the director\'s rule', async () => {
+    setTvGhostRule(() => false)
+    const { frame } = await setup()
+    await drawn(frame)
+    expect(tvTerrainEdits.ghosts.size).toBe(0)
+    // And none with no rule at all.
+    setTvGhostRule(null)
+    tvTerrainTick({ ...frame, tapeTime: 1102 }, [])
+    await settle(50)
+    expect(tvTerrainEdits.ghosts.size).toBe(0)
+  }, 30_000)
+
+  it('no ghost for a layer tagged no-broadcast', async () => {
+    setTvGhostRule((author) => author === pk)
+    const { frame } = await setup({ tags: [['no-broadcast']] })
+    await drawn(frame)
+    expect(tvTerrainEdits.ghosts.size).toBe(0)
+  }, 30_000)
+
+  it('no ghost for an author the viewer muted (the reader leaves all their layers out)', async () => {
+    setTvGhostRule((author) => author === pk)
+    const muted = new Set<string>()
+    const { frame } = await setup({ muted })
+    await until(() => { tvTerrainTick(frame, []); return tvTerrainEdits.ghosts.size > 0 })
+    muted.add(pk)
+    await until(() => { tvTerrainTick({ ...frame, tapeTime: 1102 }, []); return tvTerrainEdits.ghosts.size === 0 })
+    expect(tvTerrainEdits.ghosts.size).toBe(0)
+  }, 30_000)
+
+  it('says what a BUILDING beat\'s layer did: one block placed (BUILDING), or a first survey with its ground (SURVEYING)', async () => {
+    const { shot: walk, edit } = await setup()
+    const lookupId = chunkRegionKeyOf(BASE).lookupId
+    const build = stayBeat(walk.beats[1], { id: edit.id, pubkey: pk, at: 1200, lookupId }, BASE)
+    const shot = tripOf([build])
+    tvTerrainTick({ shot: null, tapeTime: null, avatars: {}, terrain: null }, [shot])
+    await until(() => build.edit !== undefined)
+    expect(build.edit).toMatchObject({ kind: 'build', placed: 1, removed: 0 })
+    expect(build.edit!.survey).toBeUndefined()
+    // The survey by the avatar's first builder key at 1000: a first survey, its ground as the generator makes it.
+    const r = tvTerrainReader()!
+    const surveyId = r.asOf(BASE, 1000)!.layers.find((l) => l.createdAt === 1000)!.id
+    const survey = stayBeat(walk.beats[1], { id: surveyId, pubkey: pk, at: 1000, lookupId }, BASE)
+    const shot2 = tripOf([survey])
+    tvTerrainTick({ shot: null, tapeTime: null, avatars: {}, terrain: null }, [shot2])
+    await until(() => survey.edit !== undefined)
+    expect(survey.edit!.kind).toBe('survey')
+    expect(survey.edit!.survey).toMatchObject({ developed: false, surveyed: 1000 })
+    expect(survey.edit!.survey!.hardness).toBeGreaterThanOrEqual(0)
+    expect(survey.edit!.survey!.ground.length).toBeGreaterThan(0)
+  }, 30_000)
+
+  it('says MINING with the count when a layer takes more than it places', async () => {
+    const { shot: walk } = await setup()
+    const g = generate(BASE, null, 2).blocks
+    const values = g.slice()
+    const taken = new Set<number>()
+    for (let c = 0; c < values.length && taken.size < 5; c++) if (values[c] !== 0) { values[c] = 0; taken.add(c) }
+    const plane = encodePlane(0, false, values, g, { revision: 2, surveyed: 1000 }, taken)
+    const { key, lookupId } = chunkRegionKeyOf(BASE)
+    const miner = generateSecretKey()
+    const dig = finalizeEvent({ kind: LAYER_KIND, created_at: 1250, tags: layerTags({ lookupId, author: pk, encrypted: await encryptForRegion(key, plaintextJson({ planes: [plane], cobuilders: [] })) }), content: '' }, miner) as unknown as NostrEvent
+    // The relay has it, its builder key valid for the avatar: read again with it.
+    const m = mockDeps([await surveyLayer(BASE, 1000), dig, finalizeEvent({ kind: 3333, created_at: 990, tags: [['A', 'hop']], content: '' }, sk) as unknown as NostrEvent])
+    const valid = [builderPk, getPublicKey(miner)]
+    stopTvTerrain()
+    setTvTerrainDeps({ ...m.deps, keyStatus: async (_a, keys) => new Map(keys.map((k) => [k, valid.includes(k) ? 'valid' as const : 'void' as const])) })
+    startTvTerrain()
+    const mine = stayBeat(walk.beats[1], { id: dig.id, pubkey: pk, at: 1250, lookupId }, BASE)
+    const shot = tripOf([mine])
+    tvTerrainTick({ shot: null, tapeTime: null, avatars: {}, terrain: null }, [shot])
+    await until(() => mine.edit !== undefined)
+    expect(mine.edit).toMatchObject({ kind: 'mine', removed: 5, placed: 0 })
+    expect(stayLabel(mine)).toBe('MINING · 5 BLOCKS')
+  }, 30_000)
+
+  it('a shot opening on a BUILDING beat is meshed ahead as it opens, a second before its layer (shotOpensAt)', async () => {
+    const { shot: walk, edit } = await setup()
+    const stay = stayBeat(walk.beats[1], { id: edit.id, pubkey: pk, at: 1200, lookupId: chunkRegionKeyOf(BASE).lookupId }, BASE)
+    const shot = tripOf([stay])
+    expect(shotOpensAt(shot)).toBe(1199)
+    // Every mesh the walk made let go (TV terrain stopped and started again, the same relay): the opening's mesh can only come from this shot's own read-ahead.
+    stopTvTerrain()
+    startTvTerrain()
+    expect(tvTerrainMeshesKept()).toBe(0)
+    tvTerrainTick({ shot: null, tapeTime: null, avatars: {}, terrain: null }, [shot])
+    await until(() => shot.beats.every((b) => b.terrain) && tvTerrainIdle())
+    await settle(50)
+    expect(stay.accepted).toBe(true)
+    const r = tvTerrainReader()!
+    const opening = r.asOf(BASE, 1199)!
+    const atLayer = r.asOf(BASE, 1200)!
+    // The opening's blocks (before the layer) are meshed, not the layer's.
+    expect(opening.signature).not.toBe(atLayer.signature)
+    expect(tvTerrainHasMesh(meshKeyOf(r, opening, 1199))).toBe(true)
+  }, 30_000)
+})

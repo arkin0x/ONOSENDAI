@@ -84,6 +84,7 @@ import { edgeSegments, outlineLines, outlineMaterial as sharedOutline, sizeOutli
 import { HeldLightDriver, eyeCell, type HeldFrame } from './heldLight'
 import { heldLightSource } from '../lib/terrain/heldLight'
 import { tvIsOn } from '../store/tvOn'
+import { lockSwallowedPress } from '../hooks/useMouseLock'
 
 /** Chunks meshing at once. */
 const MESH_IN_FLIGHT = 2
@@ -721,7 +722,12 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
 
 /** A tap on the blocks means something while TERRAIN is on (it mines), or while a press is TERRAIN's alone. */
 function terrainClaims(): boolean {
-  return terrainInput.swallowTap || useTerrain.getState().active
+  return swallowed() || useTerrain.getState().active
+}
+
+/** A press TERRAIN took for its own, or one that freed or took the captured mouse in WALK (hooks/useMouseLock.ts): nothing in the scene hears it. */
+function swallowed(): boolean {
+  return terrainInput.swallowTap || lockSwallowedPress()
 }
 
 export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
@@ -735,7 +741,7 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       <QuarryFx axes={axes} />
       <SmashKick />
       {/* What the blocks hide takes no tap, in every mode; in TERRAIN a tap on them mines (TapOccluder.tsx). */}
-      <TapOccluder distance={(r) => (terrainInput.swallowTap ? 0 : blockOcclusion(terrainSession, axes, r))} claims={terrainClaims} />
+      <TapOccluder distance={(r) => (swallowed() ? 0 : blockOcclusion(terrainSession, axes, r))} claims={terrainClaims} />
     </>
   )
 }

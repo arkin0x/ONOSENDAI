@@ -31,6 +31,7 @@ import { ATLAS, CELL, PER_ROW, buildAtlas } from '../lib/terrain/tiles'
 import { BRIGHT_MAX, BRIGHT_SKY, LIGHT_SIDE } from '../lib/terrain/light'
 import { HELD_SIDE } from '../lib/terrain/heldLight'
 import { SHADE } from '../lib/terrain/mesh'
+import { DITHER_GLSL } from '../game/occlusion'
 
 /** Where the fog starts and is whole, in blocks from the eye. The box is 96 blocks across. */
 export const FOG_NEAR = 24
@@ -61,8 +62,14 @@ varying float vTile;
 varying float vShade;
 varying float vDist;
 varying vec3 vNormal;
+#ifdef TV_CUTAWAY
+varying vec3 vCutWorld;
+#endif
 void main() {
   vLocal = position;
+#ifdef TV_CUTAWAY
+  vCutWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+#endif
   vTile = tile;
   // Which way the face looks: -x, +x, -y, +y, -z, +z (lib/terrain/mesh.ts), its light by that, and its normal.
   int f = int(face + 0.5);
@@ -105,7 +112,35 @@ varying float vTile;
 varying float vShade;
 varying float vDist;
 varying vec3 vNormal;
+#ifdef TV_CUTAWAY
+// Cyberspace TV's ant-farm cutaway (lib/tv/terrainCamera.ts): the cut-out the game's camera uses (game/occlusion.ts cutShare), term for term.
+varying vec3 vCutWorld;
+uniform vec3 uCutEye;
+uniform vec3 uCutTarget;
+uniform float uCutRadius;
+uniform float uCutSoft;
+uniform float uCutKeep;
+/** Where the cut stops along the line (x), the height below which nothing is cut (y), and the level (z). */
+uniform vec3 uCutParams;
+${DITHER_GLSL}
+#endif
 void main() {
+#ifdef TV_CUTAWAY
+  if (uCutParams.z > 0.0) {
+    vec3 cutAb = uCutTarget - uCutEye;
+    float cutLen = max(length(cutAb), 1e-6);
+    vec3 cutP = vCutWorld - uCutEye;
+    float cutS = dot(cutP, cutAb) / cutLen;
+    float cutC = clamp(cutS, 0.0, cutLen) / cutLen;
+    float cutD = length(cutP - cutAb * cutC);
+    float cutR = max(uCutRadius * cutC, 1e-3);
+    float cut = uCutParams.z * (1.0 - uCutKeep)
+      * (1.0 - smoothstep(cutR * uCutSoft, cutR, cutD))
+      * (1.0 - smoothstep(uCutParams.x - 0.2, uCutParams.x, cutS))
+      * step(uCutParams.y, vCutWorld.y);
+    if (cut > 0.0 && gfBayer4(gl_FragCoord.xy) + 0.03125 < cut) discard;
+  }
+#endif
   vec3 n = abs(normalize(cross(dFdx(vLocal), dFdy(vLocal))));
   float t = floor(vTile + 0.5);
   // The two coordinates across the face: x and z on a top or bottom, the horizontal and -y on a side.
@@ -207,7 +242,29 @@ function fullLight(): Data3DTexture {
   return t
 }
 
-export function makeTerrainMaterial(): TerrainMaterial {
+/**
+ * Cyberspace TV's cutaway (lib/tv/terrainCamera.ts), as the shader reads it:
+ * the eye and the avatar, in the render frame; where the cut stops along the
+ * line (from the eye), the height below which nothing is cut and the level,
+ * 0 (off) to 1 (uCutParams); the cone's radius at the avatar, its soft edge
+ * and the share kept. One shared object: TV's camera writes it each frame.
+ */
+export interface CutawayUniforms {
+  uCutEye: { value: Vector3 }
+  uCutTarget: { value: Vector3 }
+  /** x: where the cut stops along the line, from the eye; y: the height below which nothing is cut; z: the level. One vector, so a frame's writes go into it in place. */
+  uCutParams: { value: Vector3 }
+  uCutRadius: { value: number }
+  uCutSoft: { value: number }
+  uCutKeep: { value: number }
+}
+
+/**
+ * The materials. With `cutaway` (Cyberspace TV's own, scene/TvTerrain.tsx),
+ * a program apart that wears the cutaway; without it (your own field), the
+ * program is as it always was.
+ */
+export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): TerrainMaterial {
   const atlas = new DataTexture(buildAtlas(), ATLAS, ATLAS, RGBAFormat)
   atlas.magFilter = NearestFilter
   atlas.minFilter = LinearMipmapLinearFilter
@@ -229,6 +286,10 @@ export function makeTerrainMaterial(): TerrainMaterial {
       eyeReach: { value: EYE_LAMP.reach },
     },
   })
+  if (opts.cutaway) {
+    material.defines = { ...material.defines, TV_CUTAWAY: '' }
+    Object.assign(material.uniforms, opts.cutaway)
+  }
   material.uniforms.seeThrough = { value: 0 }
   material.uniforms.light = { value: full }
   const none = noLight()

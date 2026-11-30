@@ -14,9 +14,12 @@
  * Rig does, so a re-anchor is not a lurch. Your own orbit and zoom stand down
  * while TV is on; there is nothing to steer.
  *
- * With the Chain trail switch on, each avatar draws the line behind it of
- * where the tape has shown it go (TvTrail), as your own chain's trail is
- * drawn outside TV.
+ * Each avatar draws the line behind it of where the tape has shown it go
+ * (TvTrail), as your own chain's trail is drawn outside TV. Always, whatever
+ * the viewer's Chain trail switch says (owner's ruling, 2026-11-30): on TV
+ * the trails are the tape's own paths, part of what is being shown, and the
+ * switch is about your own trail in the field, which still follows it
+ * (PathTrail). So every viewer, and the stream, sees the same picture.
  */
 
 import { useEffect, useMemo, useRef } from 'react'
@@ -329,7 +332,6 @@ export function TvLayer({ axes }: { axes: ViewAxes }): JSX.Element {
   const lining = useTv((s) => s.jump?.phase === 'line')
   // A CYBERSPACE STATS break is a break like a spot: the same.
   const commercial = useTv((s) => s.ad !== null || s.stats !== null)
-  const showTrail = useCyberspace((s) => s.showTrail)
 
   const place = useMemo(() => {
     const origin = alignedOrigin(anchor, scaleExp)
@@ -366,7 +368,8 @@ export function TvLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       {/* Each avatar's spawn point, where it is in range (SpawnMarker culls
           itself): where a chain begins (arkinox, 2026-10-18). */}
       {near.map((p) => <SpawnMarker key={`spawn-${p.pk}`} pubkey={p.pk} axes={axes} />)}
-      {showTrail && near.map((p) => (p.a.path && p.a.path.length > 1 ? <TvTrail key={`trail-${p.pk}`} pubkey={p.pk} path={p.a.path} place={place} /> : null))}
+      {/* Trails always, never behind the Chain trail switch (see the top of this file). */}
+      {near.map((p) => (p.a.path && p.a.path.length > 1 ? <TvTrail key={`trail-${p.pk}`} pubkey={p.pk} path={p.a.path} place={place} /> : null))}
       {near.map((p) => (
         <TapeAvatar key={p.pk} pubkey={p.pk} centre={p.centre} position={p.a.position} from={p.a.from} born={p.a.born} place={place} subject={shot?.kind === 'trip' && p.pk === shot.pubkey} scaleExp={scaleExp} />
       ))}

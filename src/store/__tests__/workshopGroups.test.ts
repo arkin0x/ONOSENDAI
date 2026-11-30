@@ -12,7 +12,7 @@ import { normalizeOne } from '../workshopStorage'
 import { useCyberspace } from '../useCyberspace'
 import { setLocalAuthor } from '../../lib/carried'
 import { midpoint } from '../../lib/subdivide'
-import { groupCounts, groupsOf, heldState, hiddenSets, hiddenView, saneGroups, withAppendedGroup, type ShardGroup } from '../../lib/shardGroups'
+import { carryGroups, groupCounts, groupsOf, heldState, hiddenSets, hiddenView, saneGroups, withAppendedGroup, withGroups, type ShardGroup } from '../../lib/shardGroups'
 
 const w = () => useWorkshop.getState()
 const cur = (): ShardModel => w().current()!
@@ -554,10 +554,81 @@ describe('groups are local editor data', () => {
     expect(cur()).not.toHaveProperty('groups')
   })
 
-  it('a bulk import UPDATE starts the new geometry without the old groups', async () => {
+})
+
+/** `s` drawn again as a file might draw it: only the points `keep` names, in that order, and its faces on them, last first, with no groups. */
+function redrawn(s: ShardModel, keep: readonly number[]): ShardModel {
+  const to = new Map(keep.map((i, k) => [i, k]))
+  const faces = s.faces.filter((f) => f.every((i) => to.has(i))).map((f) => f.map((i) => to.get(i)!) as [number, number, number]).reverse()
+  const { facecolors: _fc, ...rest } = withGroups(s, [])
+  void _fc
+  return { ...rest, vertices: keep.map((i) => ({ ...s.vertices[i] })), faces }
+}
+
+describe('a bulk import UPDATE (useWorkshop replaceShard)', () => {
+  const update = async (model: ShardModel): Promise<{ kept: number; dropped: number } | null> => {
+    let heard: { kept: number; dropped: number } | null = null
+    await w().replaceShard(cur().id, model, (n) => { heard = n })
+    return heard
+  }
+
+  it('the same geometry keeps every group as it was', async () => {
     twoBlocks()
-    const id = cur().id
-    await w().replaceShard(id, { ...cur(), vertices: cur().vertices.slice(0, 8), faces: [] })
-    expect(groups()).toHaveLength(0)
+    const had = groups()
+    const same = withGroups({ ...cur(), vertices: cur().vertices.map((v) => ({ ...v })), faces: cur().faces.map((f) => [...f] as [number, number, number]) }, [])
+    expect(await update(same)).toEqual({ kept: 2, dropped: 0 })
+    expect(groups()).toEqual(had)
+  })
+
+  it('changed geometry keeps a group found again by position, renumbered, and drops one it cannot find', async () => {
+    twoBlocks()
+    const before = cur()
+    const a = named('A')
+    const spotsA = spots(before, a)
+    // Block A alone, its points in reverse order after a new point, its faces reversed: B is gone.
+    const model = redrawn(before, [...a.vertices].reverse())
+    model.vertices = [{ p: [9, 9, 9], c: [0, 0, 0] }, ...model.vertices]
+    model.faces = model.faces.map((f) => f.map((i) => i + 1) as [number, number, number])
+    expect(await update(model)).toEqual({ kept: 1, dropped: 1 })
+    expect(groups().map((g) => g.name)).toEqual(['A'])
+    expect(named('A').id).toBe(a.id)
+    expect(named('A').vertices).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+    expect(spots(cur(), named('A'))).toEqual(spotsA)
+    // One UNDO brings the old version back, with both groups.
+    w().undo()
+    expect(groups().map((g) => g.name)).toEqual(['A', 'B'])
+  })
+
+  it('a group of faces holds the same faces after, never whatever is at its old indices', async () => {
+    twoBlocks()
+    w().selectVertex(null)
+    w().selectFace(0)
+    w().selectFace(1)
+    w().createGroup('Front')
+    w().selectFace(null)
+    const lastFace = cur().faces.length - 1
+    w().selectFace(lastFace)
+    w().createGroup('Last')
+    w().selectFace(null)
+    const before = cur()
+    const front = faceSpots(before, named('Front'))
+    // Every point kept in order, the faces reversed, and the last face (Last's) left out.
+    const model = redrawn(before, before.vertices.map((_, i) => i))
+    model.faces = model.faces.slice(1)
+    expect(await update(model)).toEqual({ kept: 3, dropped: 1 })
+    expect(groups().map((g) => g.name)).toEqual(['A', 'B', 'Front'])
+    expect(named('Front').faces).not.toEqual([0, 1])
+    expect(faceSpots(cur(), named('Front'))).toEqual(front)
+  })
+
+  it('a point stacked a different number of times cannot say which it is, so its group goes', () => {
+    const at = (x: number) => ({ p: [x, 0, 0] as [number, number, number], c: [0, 0, 0] as [number, number, number] })
+    const base = { id: 's', name: 's', unit: 0, mode: 'solid', faces: [] } as unknown as ShardModel
+    const before = { ...base, vertices: [at(0), at(1), at(1)] } as ShardModel
+    const after = { ...base, vertices: [at(1), at(0)] } as ShardModel
+    const g = (id: string, vertices: number[]): ShardGroup => ({ id, name: id, vertices, faces: [], parts: [] })
+    const out = carryGroups(before, after, [g('origin', [0]), g('stack', [2])])
+    expect(out.groups).toEqual([g('origin', [1])])
+    expect(out.dropped).toBe(1)
   })
 })

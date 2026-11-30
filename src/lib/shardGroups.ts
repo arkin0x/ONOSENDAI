@@ -10,7 +10,8 @@
  *
  * Editor data only. Groups live on the workshop's local copy of the shard
  * (`groups`, beside `paletteName`, another local field), so they ride along
- * with UNDO, REDO, a reload and DUPLICATE, and they are never on the wire:
+ * with UNDO, REDO, a reload, DUPLICATE and an import's UPDATE (as far as the
+ * new version still holds them, carryGroups), and they are never on the wire:
  * sno-core's toPayload writes only the fields DECK-0003 defines, so a group
  * never reaches a payload, a fingerprint or a relay. Publishing, COPY AS TEXT
  * and the Shard Feed see the shard exactly as they did before groups.
@@ -408,6 +409,66 @@ export function remapGroups(before: ShardModel, after: ShardModel, groups: reado
     if (!isEmpty(next)) out.push(next)
   }
   return out
+}
+
+/**
+ * Each index of `from` to the index in `to` with the same key, or -1. A key
+ * held the same number of times in both is matched in order (stacked points,
+ * twin faces); a key held more or fewer times, or not at all, cannot say
+ * which one is which, so it matches nothing.
+ */
+function matchByKey(from: readonly string[], to: readonly string[]): number[] {
+  const at = new Map<string, number[]>()
+  to.forEach((k, j) => { const l = at.get(k); if (l) l.push(j); else at.set(k, [j]) })
+  const count = new Map<string, number>()
+  for (const k of from) count.set(k, (count.get(k) ?? 0) + 1)
+  const rank = new Map<string, number>()
+  return from.map((k) => {
+    const r = rank.get(k) ?? 0
+    rank.set(k, r + 1)
+    const there = at.get(k)
+    return there && there.length === count.get(k) ? there[r] : -1
+  })
+}
+
+/**
+ * The groups of `before` carried onto `after`, a shard drawn afresh from a
+ * file rather than edited (bulk import's UPDATE, useWorkshop replaceShard).
+ *
+ * remapGroups is not for this: it trusts that an edit keeps the order of what
+ * it leaves, which a file read again need not. So: the same points (by their
+ * ticks), the same faces in the same order and the same placed objects keep
+ * every group as it was. Otherwise each group is found again by position: a
+ * point by where it is, a face by where its three corners are, a placed
+ * object by what it places and how. A group kept holds every member it held,
+ * each found; a group with any member not found goes, so no group ever holds
+ * what it did not. `dropped` counts the groups that went.
+ */
+export function carryGroups(before: ShardModel, after: ShardModel, groups: readonly ShardGroup[] = groupsOf(before)): { groups: ShardGroup[]; dropped: number } {
+  if (groups.length === 0) return { groups: [], dropped: 0 }
+  const vkeys = (s: ShardModel): string[] => s.vertices.map((v) => pointKey(ticksOf(v)))
+  const fkeys = (s: ShardModel, keys: readonly string[]): string[] => s.faces.map((f) => f.map((i) => keys[i] ?? '?').sort().join('|'))
+  const pkeys = (s: ShardModel): string[] => (s.parts ?? []).map((p) => partKey(s, p))
+  const vb = vkeys(before), va = vkeys(after), pb = pkeys(before), pa = pkeys(after)
+  const sameList = <T>(a: readonly T[], b: readonly T[], eq: (x: T, y: T) => boolean): boolean => a.length === b.length && a.every((x, i) => eq(x, b[i]))
+  const identical = sameList(vb, va, (x, y) => x === y)
+    && sameList(before.faces, after.faces, (x, y) => x[0] === y[0] && x[1] === y[1] && x[2] === y[2])
+    && sameList(pb, pa, (x, y) => x === y)
+  if (identical) return { groups: [...groups], dropped: 0 }
+  const vto = matchByKey(vb, va)
+  const fto = matchByKey(fkeys(before, vb), fkeys(after, va))
+  const pto = matchByKey(pb, pa)
+  const out: ShardGroup[] = []
+  for (const g of groups) {
+    const move = (list: readonly number[], to: readonly number[]): number[] | null => {
+      const next: number[] = []
+      for (const i of list) { const j = to[i] ?? -1; if (j < 0) return null; next.push(j) }
+      return [...new Set(next)].sort((a, b) => a - b)
+    }
+    const vertices = move(g.vertices, vto), faces = move(g.faces, fto), parts = move(g.parts, pto)
+    if (vertices && faces && parts) out.push({ ...g, vertices, faces, parts })
+  }
+  return { groups: out, dropped: groups.length - out.length }
 }
 
 /** What is in hand, as the store keeps it. */

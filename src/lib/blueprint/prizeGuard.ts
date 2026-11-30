@@ -24,14 +24,21 @@
  * gives (DECK-0010 §5, lib/blueprint/make.ts sealPrize), so only a finder
  * ever reads it. The pieces a prize places from your workshop go inside it
  * at SEAL (store/useShards.ts chestModelOf, as a chest carries them), so a
- * finder gets the whole object.
+ * finder gets the whole object; a placed piece of yours that is neither
+ * here nor published gets a note at SEAL (MISSING_NOTE), and SEAL goes ahead.
  */
 
 import type { ShardModel } from 'sno-core/shards'
 import type { Ledger } from '../published'
 
-/** The note on a picked prize never published under the identity on screen. */
-export const UNPUBLISHED_NOTE = 'Unpublished. Finders get a copy.'
+/** The note on a picked prize never published under the identity on screen, as its tile shows it: a line each, so the tile never grows. */
+export const UNPUBLISHED_LINES = ['Unpublished.', 'Finders get a copy.'] as const
+
+/** The same note as one sentence pair, for a screen reader and for tests. */
+export const UNPUBLISHED_NOTE = UNPUBLISHED_LINES.join(' ')
+
+/** At SEAL, when the prize places a piece of yours that is neither in the workshop nor published (store/useShards.ts prizeModelOf): it seals anyway. */
+export const MISSING_NOTE = 'A piece is missing. Finders get the rest.'
 
 /** Whether `shard` was published under `me` (the publish ledger, lib/published.ts). */
 export function publishedByMe(shard: Pick<ShardModel, 'id'>, me: string, ledger: Ledger): boolean {

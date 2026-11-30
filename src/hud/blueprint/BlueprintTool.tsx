@@ -40,8 +40,9 @@ import { withAuthoredConstrain } from '../../lib/walkConstrain'
 import { isKeyItem } from '../../lib/inventory'
 import { ModalClose } from '../ui/ModalClose'
 import { ItemThumb } from '../ItemThumb'
-import { UNPUBLISHED_NOTE, publishedByMe } from '../../lib/blueprint/prizeGuard'
-import { chestModelOf } from '../../store/useShards'
+import { MISSING_NOTE, UNPUBLISHED_LINES, publishedByMe } from '../../lib/blueprint/prizeGuard'
+import { prizeModelOf } from '../../store/useShards'
+import { shardRefusal } from '../../lib/hidden'
 import { usePublished } from '../../store/usePublished'
 import { modelEditedAt, modelRef, useNewestFirst } from '../ShardFolders'
 import { useShardFolders } from '../../store/useShardFolders'
@@ -228,18 +229,23 @@ function ArrangementStep(): JSX.Element {
 
 /**
  * One prize tile: an 80px chamfered thumbnail, its name and status under it
- * in a slot of fixed height, so every tile lines up. The tile is itself the
- * button: one tap makes it the prize. `note` shows under "Prize" once chosen
- * (lib/blueprint/prizeGuard.ts UNPUBLISHED_NOTE), in the same slot.
+ * in a slot of fixed height (styles.css .bpt-tile__status), so every tile
+ * lines up and choosing one never grows it. The tile is itself the button:
+ * one tap makes it the prize. `note` shows under "Prize" once chosen, a line
+ * each (lib/blueprint/prizeGuard.ts UNPUBLISHED_LINES), and is read out with
+ * the tile's name whether chosen or not.
  */
-function PrizeTile({ shard, chosen, status, note, choose }: { shard: ShardModel; chosen: boolean; status: string; note?: string; choose: () => void }): JSX.Element {
+function PrizeTile({ shard, chosen, status, note, choose }: { shard: ShardModel; chosen: boolean; status: string; note?: readonly string[]; choose: () => void }): JSX.Element {
+  const name = shard.name || 'object'
   return (
     <li className={`bpt-tile${chosen ? ' is-on' : ''}`}>
-      <button className="bpt-tile__hit" onClick={choose} aria-pressed={chosen} aria-label={`${shard.name || 'object'}: use as prize`}>
+      <button className="bpt-tile__hit" onClick={choose} aria-pressed={chosen} aria-label={note ? `${name}: use as prize. ${note.join(' ')}` : `${name}: use as prize`}>
         <ItemThumb type="shard" shard={shard} size={80} lazy />
-        <span className="bpt-tile__name">{shard.name || 'object'}</span>
+        <span className="bpt-tile__name">{name}</span>
         <span className="bpt-tile__status">
-          {chosen ? <span><Check size={11} strokeWidth={2.5} aria-hidden />Prize{note && <small className="bpt-tile__note">{note}</small>}</span> : status}
+          {chosen
+            ? <><span className="bpt-tile__line"><Check size={11} strokeWidth={2.5} aria-hidden />Prize</span>{note?.map((line) => <span key={line} className="bpt-tile__note">{line}</span>)}</>
+            : status}
         </span>
       </button>
     </li>
@@ -277,7 +283,7 @@ function PrizeStep(): JSX.Element {
           {shown.map((s) => {
             // Every object may be the prize, one tap (owner, 2026-11-30): one never published says so once chosen, and nothing more.
             const published = publishedByMe(s, me, ledger)
-            return <PrizeTile key={s.id} shard={s} chosen={st.prize?.shard === s} status={published ? 'Published' : 'Not published'} note={published ? undefined : UNPUBLISHED_NOTE} choose={() => choose(s, 'workshop')} />
+            return <PrizeTile key={s.id} shard={s} chosen={st.prize?.shard === s} status={published ? 'Published' : 'Not published'} note={published ? undefined : UNPUBLISHED_LINES} choose={() => choose(s, 'workshop')} />
           })}
         </ul>
       ) : <p className="bpt-empty">{newest.length ? 'Nothing in this folder.' : 'No models yet. Make one in the workshop.'}</p>}
@@ -375,8 +381,17 @@ function SealStep(): JSX.Element {
   const st = useBlueprintTool()
   const a = st.arrangement!
   const parts = partsList(st)
+  const me = useCyberspace((s) => s.identity.pubkey)
+  // Placed pieces it can neither carry nor point finders to: said before SEAL, calmly; it seals anyway.
+  const missing = useMemo(() => { try { return st.prize ? prizeModelOf(st.prize.shard, me).missing : 0 } catch { return 0 } }, [st.prize, me])
   const seal = async (): Promise<void> => {
     if (!st.prize || st.sealing) return
+    // The pieces it places from your workshop go inside it, as a chest carries them, so a finder gets the whole object;
+    // then the format's own check, as a chest's (useShards chestShardRefusal). The record's size is make.ts's.
+    let whole: ShardModel
+    try { whole = prizeModelOf(st.prize.shard, useCyberspace.getState().identity.pubkey).model } catch { st.set({ error: 'The prize could not be packed with its pieces. Try again.' }); return }
+    const bad = shardRefusal(whole)
+    if (bad) { st.set({ error: bad }); return }
     st.set({ sealing: true, error: null })
     // The pictures are drawn now, with every piece the prize places, and kept in the record (DECK-0010 §5.3).
     const flat = st.reveal === 'silhouette' || st.reveal === 'render'
@@ -384,8 +399,6 @@ function SealStep(): JSX.Element {
     st.set({ sealing: false })
     if (flat && !Object.keys(views ?? {}).length) { st.set({ error: 'The prize pictures could not be drawn. Try again, or choose another view.' }); return }
     const regionKey = st.lock === 'location' && st.place ? lockRegionKey(st.place.lo, a.size, st.height) : null
-    // The pieces it places from your workshop go inside it, as a chest carries them, so a finder gets the whole object.
-    const whole = chestModelOf(st.prize.shard, useCyberspace.getState().identity.pubkey)
     const why = makeRefusal({ arrangement: a, reveal: st.reveal, text: st.text, views, lock: st.lock, height: st.height, regionKey })
     if (why) { st.set({ error: why }); return }
     st.set({ sealing: true, error: null })
@@ -424,6 +437,7 @@ function SealStep(): JSX.Element {
           <span className="bpt-sum__k">TV</span> Can show on Cyberspace TV.
         </span>
       </div>
+      {missing > 0 && <p className="bpt-note">{MISSING_NOTE}</p>}
       <button className="bpt-go bpt-go--seal" disabled={st.sealing} onClick={() => { void seal() }}><Stamp size={15} aria-hidden />{st.sealing ? 'SEALING' : 'SEAL'}</button>
     </div>
   )

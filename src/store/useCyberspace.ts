@@ -392,7 +392,7 @@ export interface ChainCatchUp { pubkey: string; got: number; total: number | nul
 /** Why a move waits while the stretch your other device published is fetched (chainCatchUp). */
 export const CATCHING_UP_MESSAGE = 'Catching up with another device…'
 /** The same, once retries have brought nothing for a while (chainCatchUp `stuck`). */
-export const CATCH_UP_STUCK_MESSAGE = "Your other device's newest moves could not all be fetched yet, so nothing is signed until they are. It tries again when you come back to this tab, when the network returns, or when you tap CHECK AGAIN."
+export const CATCH_UP_STUCK_MESSAGE = "Another device's newest moves could not all be fetched yet, so nothing is signed until they are. It tries again when you come back to this tab, when the network returns, or when you tap CHECK AGAIN."
 
 /** Why no move is signed now because the catch-up is out for the identity in use, or null. */
 function catchUpMessage(): string | null {
@@ -2034,7 +2034,7 @@ function rowsDownRefusal(pubkey: string, events: NostrEvent[]): string | null {
 }
 
 /** Said while a move that lost to another tab's is being taken back. */
-export const TAKING_BACK_MESSAGE = 'Another tab of yours moved first. Your chain is being read again before you can move.'
+export const TAKING_BACK_MESSAGE = 'Another tab of yours moved first. The chain is being read again before you can move.'
 /** Said when a move that lost to another tab's may already be on the relays. */
 export const CHAIN_HELD_MESSAGE = 'Another tab of yours moved first while this tab was sending. Your chain may have forked. Nothing more goes out from this tab. Reload to see what the relays hold.'
 
@@ -3164,7 +3164,7 @@ function takeBackLost(pubkey: string, attempt: number): void {
     if (attempt === 0) {
       console.warn('[chain] another tab moved first, and the chain could not be read back yet: nothing is signed or sent until it is')
       useCyberspace.setState({ proof: { ...IDLE_PROOF, status: 'infeasible', message: TAKING_BACK_MESSAGE } })
-      useToast.getState().show({ label: 'CHAIN HELD', meta: 'Another tab moved first. Reading your chain again. Reload if this stays.', mark: 'block', sticky: true, reload: true })
+      useToast.getState().show({ label: 'CHAIN HELD', meta: 'Another tab moved first. Reading the chain again. Reload if this stays.', mark: 'block', sticky: true, reload: true })
     }
     setTimeout(() => takeBackLost(pubkey, attempt + 1), Math.min(TAKE_BACK_RETRY_MS * 2 ** attempt, TAKE_BACK_MAX_MS))
   })
@@ -3356,7 +3356,7 @@ async function confirmHead(retrying: () => void): Promise<string | null | typeof
 }
 
 /** Said while a move waits for the page's first look at the relays (chainSyncSettled). */
-export const CHAIN_SYNC_MESSAGE = 'Checking your chain on the relays.'
+export const CHAIN_SYNC_MESSAGE = 'Comparing the chain with the relays.'
 /**
  * The longest a move waits for the page's own look at the relays. That look
  * pages through as much of the chain as is new, and a relay that hangs costs

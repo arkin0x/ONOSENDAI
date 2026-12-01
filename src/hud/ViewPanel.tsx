@@ -30,7 +30,7 @@
  * the cursor or the chain.
  *
  * Optimize chain (store/walkLimits.ts; the Chain sync limit of 2026-11-18,
- * named "Pause fluid walk when your chain falls behind" on 2026-11-22 and
+ * named "Pause fluid walk when the chain falls behind" on 2026-11-22 and
  * Optimize chain later that day) is the one row that changes what WALK does
  * far ahead of your chain: on, fluid WALK switches itself off 21 moves ahead
  * and back on at 15 (store/fluidSwitch.ts); off, it never does. While fluid is
@@ -73,10 +73,10 @@ interface ViewRow {
 export const WALK_LIMITS_TITLE = 'Optimize chain'
 
 /** The sync limit's line: what it does and why ("explain that this reduces new chain events to help your chain catch up"). */
-export const WALK_LIMITS_HINT = 'Pauses fluid walk when your chain falls behind. Walking without fluid makes fewer new chain events, so your chain catches up.'
+export const WALK_LIMITS_HINT = 'Pauses fluid walk when the chain falls behind. Walking without fluid makes fewer new chain events, so the chain catches up.'
 
 /** The Fluid WALK row's line while it is paused for the chain. */
-export const FLUID_PAUSED_HINT = 'Paused while your chain catches up.'
+export const FLUID_PAUSED_HINT = 'Paused while the chain catches up.'
 
 /** The Spatial Audio row, in the owner's words (arkinox, 2026-11-22): the title and its gray line, where he wrote a dash between them. */
 export const SPATIAL_AUDIO_TITLE = 'Spatial Audio'

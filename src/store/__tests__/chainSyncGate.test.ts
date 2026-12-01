@@ -87,7 +87,7 @@ describe('a move pressed during the first look at the relays', () => {
     expect(relay.asked).toBe(0)
     expect(posted).toEqual([])
     expect(S().proof.message).toBe(CHAIN_SYNC_MESSAGE)
-    expect(S().proof.message).toBe('Checking your chain on the relays.')
+    expect(S().proof.message).toBe('Comparing the chain with the relays.')
     useCyberspace.setState({ chainSync: { pubkey: me, status: 'done' } })
     await pressed
     expect(relay.asked).toBe(1)

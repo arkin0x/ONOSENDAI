@@ -51,7 +51,7 @@ describe('checkChainRows on the main thread (the event worker given up)', () => 
     expect(await flagged(chain[0].id)).toBe(0)
     await withEventDb((db) => flagRows(db, chain))
     expect(await flagged(chain[0].id)).toBe(1)
-    expect(await withEventDb((db) => checkChainRows(db, pk, { verify: false }))).toEqual({ bad: [], signed: 0, rehashed: 3, unchecked: [] })
+    expect(await withEventDb((db) => checkChainRows(db, pk, { verify: false }))).toEqual({ bad: [], signed: 0, rehashed: 3, unchecked: [], needsWhole: [] })
   })
 
   it('recomputes ids in chunks, with the page given turns between them', async () => {
@@ -114,9 +114,9 @@ describe('checkChainRows', () => {
   it('checks each unflagged row once and flags it; the next check only rehashes', async () => {
     const chain = [action(1), action(2), action(3)]
     await migrate(chain)
-    expect(await check()).toEqual({ bad: [], signed: 3, rehashed: 0, unchecked: [] })
+    expect(await check()).toEqual({ bad: [], signed: 3, rehashed: 0, unchecked: [], needsWhole: [] })
     expect(await flagged(chain[0].id)).toBe(1)
-    expect(await check()).toEqual({ bad: [], signed: 0, rehashed: 3, unchecked: [] })
+    expect(await check()).toEqual({ bad: [], signed: 0, rehashed: 3, unchecked: [], needsWhole: [] })
   })
 
   it('a flagged row whose bytes changed is reported by its id, and nothing checks its signature', async () => {
@@ -130,14 +130,14 @@ describe('checkChainRows', () => {
       g.onsuccess = () => os.put({ ...g.result, content: 'rot' })
       tx.oncomplete = () => resolve()
     }))
-    expect(await check()).toEqual({ bad: [chain[1].id], signed: 0, rehashed: 2, unchecked: [] })
+    expect(await check()).toEqual({ bad: [chain[1].id], signed: 0, rehashed: 2, unchecked: [], needsWhole: [] })
   })
 
   it('a forged row is reported and never flagged', async () => {
     const chain = [action(1), action(2)]
     const forged = { ...chain[1], sig: 'f'.repeat(128) }
     await migrate([chain[0], forged])
-    expect(await check()).toEqual({ bad: [chain[1].id], signed: 1, rehashed: 0, unchecked: [] })
+    expect(await check()).toEqual({ bad: [chain[1].id], signed: 1, rehashed: 0, unchecked: [], needsWhole: [] })
     expect(await flagged(chain[1].id)).toBe(0)
   })
 
@@ -146,7 +146,7 @@ describe('checkChainRows', () => {
     const unsigned = { ...signed, sig: '' }
     const c: ChainCommit = { pubkey: pk, expectHead: null, keep: 0, rows: [{ event: unsigned, nip01: 2, acked: false }], acks: [], length: 1, headId: signed.id, spawnId: signed.id, savedAt: 1, held: false, stats: {} }
     await withEventDb((db) => commitChain(db, c))
-    expect(await check()).toEqual({ bad: [], signed: 0, rehashed: 1, unchecked: [] })
+    expect(await check()).toEqual({ bad: [], signed: 0, rehashed: 1, unchecked: [], needsWhole: [] })
     expect(await flagged(signed.id)).toBe(2)
   })
 
@@ -165,6 +165,6 @@ describe('checkChainRows', () => {
   }, 20_000)
 
   it('no chain: nothing to check', async () => {
-    expect(await check()).toEqual({ bad: [], signed: 0, rehashed: 0, unchecked: [] })
+    expect(await check()).toEqual({ bad: [], signed: 0, rehashed: 0, unchecked: [], needsWhole: [] })
   })
 })

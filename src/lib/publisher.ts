@@ -42,6 +42,8 @@ import { yieldTask } from './hopStage'
 import { meantToGoOut, newestEventOnRelays, noteStaleFormatStuck, retireStaleFormat, setMarkFlusher, signedOnThisPage, takeFreshHead, useCyberspace } from '../store/useCyberspace'
 import { staleHopFormat } from './staleFormat'
 import { movementBlocked, useVersionGate } from './versionGate'
+import { isSlim, keepWholeWhile } from './slimEvent'
+import { noteCanonicalHolds } from './canonicalHeld'
 
 /** First retry after a refusal or a dead socket; doubles up to the cap. */
 const RETRY_MS = 4000
@@ -204,6 +206,9 @@ async function pump(): Promise<void> {
   // is never sent, the player is told once, and this chain's queue waits
   // (nothing else does; other publishing goes out by its own paths).
   if (staleHopFormat(next)) { if (retireStaleFormat() === null) noteStaleFormatStuck(next); return }
+  // Never a compact action (lib/slimEvent.ts): it cannot hash to its id, and only
+  // an action the canonical relay holds is ever made compact. One here is a bug.
+  if (isSlim(next)) { console.error(`[publisher] refused to send ${next.id.slice(0, 8)}…: it is kept compact, which only an action the canonical relay holds may be`); return }
 
   // An action goes out only once it has landed on this device, because that
   // is where two tabs that signed from one head find out which of them won.
@@ -239,6 +244,8 @@ async function pump(): Promise<void> {
     void (result.all ?? Promise.resolve(result)).then((all) => {
       const accepted = all.ok ? all.accepted ?? result.accepted : result.accepted
       if (accepted && !accepted.includes(CANONICAL)) awaitCanonical(next)
+      // The canonical relay took it: the one evidence that lets it be kept compact later (lib/canonicalHeld.ts).
+      else if (accepted) noteCanonicalHolds([next])
       if (accepted) noteChainHolders(next.pubkey, accepted)
     })
     backoff = RETRY_MS
@@ -314,6 +321,17 @@ interface Pending { event: NostrEvent; since: number; missing: boolean; unanswer
 
 /** Events another relay took and the canonical relay has not been seen to hold. */
 const notOnCanonical = new Map<string, Pending>()
+/**
+ * Saved entries a load could not match yet, by identity: the chain was not in
+ * hand when restorePending ran (the first draw comes before it). Kept, written
+ * back with the set, and matched again once the chain is here (review of
+ * #1033, M1: they used to be dropped, and never sent).
+ */
+const unmatched = new Map<string, Map<string, number | [number, 1]>>()
+// What may still be sent to the canonical relay is never kept compact
+// (lib/slimEvent.ts): a compact action cannot be sent. Saved entries not yet
+// matched count too, so a load never compacts what it is about to send.
+keepWholeWhile((id) => notOnCanonical.has(id) || (unmatched.get(useCyberspace.getState().identity.pubkey)?.has(id) ?? false))
 let canonicalHandle: ReturnType<typeof setTimeout> | null = null
 let canonicalBackoff = CANONICAL_RETRY_MS
 /** The check and re-send in progress, so a second call joins it rather than starting another. */
@@ -332,6 +350,7 @@ const pendingKeyFor = (pubkey: string): string => `onosendai:canonical-pending:$
 
 function savePending(pubkey: string): void {
   const entries: Record<string, number | [number, 1]> = {}
+  for (const [id, value] of unmatched.get(pubkey) ?? []) entries[id] = value
   for (const [id, { event, since, missing }] of notOnCanonical) if (event.pubkey === pubkey) entries[id] = missing ? [since, 1] : since
   try {
     if (Object.keys(entries).length === 0) localStorage.removeItem(pendingKeyFor(pubkey))
@@ -345,13 +364,18 @@ function restorePending(): void {
   let saved: Record<string, unknown> = {}
   try { saved = JSON.parse(localStorage.getItem(pendingKeyFor(s.identity.pubkey)) ?? '{}') as Record<string, unknown> } catch { saved = {} }
   const byId = new Map(s.events.map((e) => [e.id, e]))
+  const waiting = new Map<string, number | [number, 1]>()
   for (const [id, value] of Object.entries(saved)) {
-    const event = byId.get(id)
-    if (!event || notOnCanonical.has(id)) continue
+    if (notOnCanonical.has(id)) continue
     const since = Array.isArray(value) ? Number(value[0]) : Number(value)
     if (!Number.isFinite(since)) continue
+    const event = byId.get(id)
+    // Not in hand yet: kept for when the chain is (matchPending).
+    if (!event) { waiting.set(id, Array.isArray(value) && value[1] === 1 ? [since, 1] : since); continue }
     notOnCanonical.set(id, { event, since, missing: Array.isArray(value) && value[1] === 1, unanswered: 0 })
   }
+  if (waiting.size > 0) unmatched.set(s.identity.pubkey, waiting)
+  else unmatched.delete(s.identity.pubkey)
   reportCanonicalLate()
   scheduleCanonical()
 }
@@ -483,6 +507,8 @@ export function reconcileCanonical(): Promise<void> {
 
 async function reconcileOnce(pubkey: string): Promise<void> {
   const switched = (): boolean => useCyberspace.getState().identity.pubkey !== pubkey
+  // No chain in hand yet (a load still reading it): nothing to send, and nothing to judge it by.
+  if (useCyberspace.getState().events.length === 0) return
   // An event no longer on this device's chain (a respawn, another chain
   // kept) is not worth sending; another identity's is still in its own
   // storage, for when that identity is back.
@@ -505,13 +531,14 @@ async function reconcileOnce(pubkey: string): Promise<void> {
     if (switched()) return
     // Exactly the batch: a relay that ignored the ids would count more, and is not believed.
     if (counted === batch.length) {
+      noteCanonicalHolds(batch.map((id) => notOnCanonical.get(id)?.event).filter((e): e is NostrEvent => !!e))
       for (const id of batch) notOnCanonical.delete(id)
       continue
     }
     const answer = await askRelay(CANONICAL, filter, () => {}, { maxWait: CANONICAL_CHECK_MS }).catch(() => null)
     if (switched()) return
     // What came back is held, however the answer ended.
-    for (const e of answer?.events ?? []) if (notOnCanonical.has(e.id) && sameEvent(e)) notOnCanonical.delete(e.id)
+    for (const e of answer?.events ?? []) if (notOnCanonical.has(e.id) && sameEvent(e)) { noteCanonicalHolds([e]); notOnCanonical.delete(e.id) }
     const rest = batch.filter((id) => notOnCanonical.has(id))
     if (answer?.outcome === 'answered') {
       for (const id of rest) { const entry = notOnCanonical.get(id)!; entry.missing = true; entry.unanswered = 0 }
@@ -541,9 +568,16 @@ async function reconcileOnce(pubkey: string): Promise<void> {
     if (i > 0 && i % CANONICAL_REPORT_EVERY === 0) { savePending(pubkey); reportCanonicalLate() }
     const entry = toSend[i]
     if (!notOnCanonical.has(entry.event.id)) continue
+    // Kept compact on this device before the canonical relay was found to lack
+    // it: its openings are not here to send, and the relays that took it hold it whole.
+    if (isSlim(entry.event)) {
+      console.warn(`[publisher] ${entry.event.id.slice(0, 8)}… is kept compact here, so it cannot be sent to the canonical relay; the relays that took it hold it whole`)
+      notOnCanonical.delete(entry.event.id)
+      continue
+    }
     const result = await publishOnceTo(CANONICAL, entry.event).catch((err: unknown) => ({ ok: false as const, reason: String(err) }))
     if (switched()) return
-    if (result.ok) { notOnCanonical.delete(entry.event.id); continue }
+    if (result.ok) { noteCanonicalHolds([entry.event]); notOnCanonical.delete(entry.event.id); continue }
     if (!REFUSED_FOR_GOOD.test(result.reason) && !TOO_BIG.test(result.reason)) return
     // Not on the relay, and it says it will not take it: counted, and the rest go on.
     entry.missing = true
@@ -592,6 +626,8 @@ export function startPublisher(): void {
   useCyberspace.subscribe((s, prev) => {
     // Another identity: its own set, and its own count on the strip.
     if (s.identity.pubkey !== prev.identity.pubkey) { restorePending(); backlogChecked = null; lastFailed = false }
+    // The chain is in hand now, or grew: saved entries a load could not match are matched.
+    else if (s.events !== prev.events && unmatched.has(s.identity.pubkey) && s.events.length > 0 && (prev.events.length === 0 || s.events.length - prev.events.length > 1)) restorePending()
     // Every change is offered to the gate first, because the thing that opens
     // it, a new head signed here, arrives as an ordinary store update.
     const releases = s.prevEventId !== prev.prevEventId && headReleases(s)

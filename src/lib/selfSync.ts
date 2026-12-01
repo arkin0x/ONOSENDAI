@@ -52,7 +52,10 @@ import type { RelayAnswer } from './relayOutcome'
 import { requeueForCanonical } from './publisher'
 import { normalizeURL } from 'nostr-tools/utils'
 import { DEFAULT_RELAY, READ_FALLBACK_RELAY } from '../store/useRelays'
-import { newestOnRelays, signedOnThisPage, useCyberspace } from '../store/useCyberspace'
+import { compactAnswers, isSlim } from './slimEvent'
+import { CANONICAL_URL, noteCanonicalAnswers } from './canonicalHeld'
+import { compactionKnownAllowed } from './chainStore'
+import { chainReadyToDraw, newestOnRelays, signedOnThisPage, useCyberspace } from '../store/useCyberspace'
 
 let close: (() => void) | null = null
 let started = false
@@ -79,6 +82,14 @@ function knownEvents(pubkey: string): NostrEvent[] {
   return s.identity.pubkey === pubkey ? s.events : []
 }
 
+/** How long the self-check waits for this device's saved chain to be read before asking the relays anyway (check). */
+const SAVED_CHAIN_WAIT_MS = 15_000
+
+/** Resolves once this device's saved chain is in hand, or there is none to read (store chainReadyToDraw). */
+function savedChainRead(): Promise<unknown> {
+  try { return chainReadyToDraw() } catch { return Promise.resolve() }
+}
+
 /** navigator.onLine where there is a navigator; a test or a worker is taken as online. */
 function online(): boolean {
   return typeof navigator === 'undefined' || navigator.onLine !== false
@@ -100,6 +111,13 @@ async function check(pubkey: string): Promise<void> {
   const first = useCyberspace.getState().chainSync?.pubkey !== pubkey
   if (first) setSync(pubkey, 'checking')
   try {
+    // The chain this device saved first, when it is still being read: asked
+    // without it, the relays were asked for the whole chain again on every
+    // reload (20,000 moves paged back from the canonical relay, CATCHING UP
+    // 0 / 0 for half a minute, 2026-11-30). Bounded: a store that does not
+    // answer never holds the check.
+    await Promise.race([savedChainRead(), new Promise((resolve) => setTimeout(resolve, SAVED_CHAIN_WAIT_MS))])
+    if (useCyberspace.getState().identity.pubkey !== pubkey) return
     // What an earlier attempt fetched of a stretch another device published,
     // this page's and the rows' (lib/ownBacklog.ts): held as in hand, so only
     // what is still missing is asked for.
@@ -112,8 +130,11 @@ async function check(pubkey: string): Promise<void> {
     if (useCyberspace.getState().identity.pubkey !== pubkey) return
     if (resumed.length > 0) void longBacklog(pubkey)
     const known = knownEvents(pubkey)
+    const pages = pageCompactor(pubkey)
+    const hear = heard(pubkey)
     const answers = await askChainEvents(pubkey, genesis, resumed.length > 0 ? known.concat(resumed) : known, {
-      onAnswers: heard(pubkey),
+      onAnswers: (a) => { pages.seen(a); hear(a) },
+      onPageAnswers: pages.compact,
       onPaging: () => longBacklog(pubkey),
       deadline: Date.now() + CATCH_UP_DEADLINE_MS,
       // A retry, or pages kept already: the newest page is in hand, so each relay is asked for its head alone.
@@ -224,8 +245,11 @@ export function catchUp(reason: CatchUpReason = 'focus'): void {
     .then((resumed) => {
       if (resumed.length > 0) void longBacklog(pubkey)
       const known = knownEvents(pubkey)
+      const pages = pageCompactor(pubkey)
+      const hear = heard(pubkey)
       return fetchChainEvents(pubkey, genesis, resumed.length > 0 ? known.concat(resumed) : known, since, {
-        onAnswers: heard(pubkey),
+        onAnswers: (a) => { pages.seen(a); hear(a) },
+        onPageAnswers: pages.compact,
         onPaging: () => longBacklog(pubkey),
         deadline: Date.now() + CATCH_UP_DEADLINE_MS,
         // A retry, or pages kept already: the newest page is in hand, so each relay is asked for its head alone.
@@ -458,6 +482,34 @@ function closeBacklog(pubkey: string): void {
   if (s.chainCatchUp?.pubkey === pubkey) s.setChainCatchUp(null)
 }
 
+/** How many of a stretch's newest moves stay whole (store/useCyberspace.ts FULL_TAIL). */
+const PAGE_FULL_TAIL = 64
+
+/**
+ * A catch-up's pages, compact as they land (lib/slimEvent.ts compactAnswers;
+ * review of #1033, F7): the canonical relay's answers only, which it holds by
+ * sending, while the compaction switch is on and the chain is kept in rows.
+ * The newest PAGE_FULL_TAIL moves of the attempt stay whole, the first
+ * question's included, which on a retry asks for the head alone (F-e).
+ * `seen` takes every answer, the first question's too; `compact` a page's,
+ * before `seen` does.
+ */
+function pageCompactor(pubkey: string): { seen: (answers: RelayAnswer[]) => void; compact: (answers: RelayAnswer[]) => void } {
+  const seen = new Set<string>()
+  const own = (answers: RelayAnswer[]): NostrEvent[] => answers.flatMap((a) => (a.outcome === 'answered' ? a.events : [])).filter((e) => e.pubkey === pubkey)
+  return {
+    seen: (answers) => { for (const e of own(answers)) seen.add(e.id) },
+    compact: (answers) => {
+      noteCanonicalAnswers(answers)
+      if (useCyberspace.getState().identity.pubkey !== pubkey || !compactionKnownAllowed()) return
+      const fresh = [...new Map(own(answers).filter((e) => !seen.has(e.id)).map((e) => [e.id, e])).values()]
+      const room = Math.max(0, PAGE_FULL_TAIL - seen.size)
+      const keepWhole = new Set(fresh.sort((a, b) => b.created_at - a.created_at).slice(0, room).map((e) => e.id))
+      compactAnswers(answers, pubkey, CANONICAL_URL, normalizeURL, keepWhole)
+    },
+  }
+}
+
 /** Each relay's checked answer, as it lands: kept (lib/ownBacklog.ts), counted and shown. */
 function heard(pubkey: string): (answers: RelayAnswer[]) => void {
   return (answers) => {
@@ -556,7 +608,15 @@ function requeueMissingOnCanonical(pubkey: string, answers: RelayAnswer[]): void
   const theirs = newestSpawn(answer.events, pubkey)
   if (ours && theirs && theirs.id !== ours.id && theirs.created_at > ours.created_at) return
   const held = new Set(answer.events.map((e) => e.id))
-  const missing = s.events.filter((e) => s.published[e.id] === 'ok' && !held.has(e.id))
+  // Whole copies for the send: the relays' answers first, then the chain in
+  // hand, and never a compact one (lib/slimEvent.ts), which cannot be sent and
+  // is only made of what the canonical relay holds (review of #1033, M1).
+  const whole = new Map<string, NostrEvent>()
+  for (const a of answers) for (const e of a.events) if (!isSlim(e)) whole.set(e.id, e)
+  const missing = s.events
+    .filter((e) => s.published[e.id] === 'ok' && !held.has(e.id))
+    .map((e) => whole.get(e.id) ?? e)
+    .filter((e) => !isSlim(e))
   if (missing.length > 0) requeueForCanonical(missing)
 }
 

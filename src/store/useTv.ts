@@ -31,7 +31,7 @@ import { isBroadcast, reloadBroadcast } from '../lib/tv/broadcast'
 import { Dwell, dwellLimits, onAir } from '../lib/tv/dwell'
 import { Director, feedInOrder, pruneStays, shotOpensAt, JUMP_LINE_S, JUMP_S, JUMP_WARP_S, MAX_SHOT_S, isJump, shotFraming, type Beat, type Framing, type Shot, type TapeItem } from '../lib/tv/director'
 import type { HintBox } from '../lib/hint'
-import { TapeReader, V2_EPOCH, parseStartFloor, randomStart, type Ask, TapeUnanswered } from '../lib/tv/tape'
+import { TapeReader, V2_EPOCH, newestStart, parseStartFloor, randomStart, type Ask, TapeUnanswered } from '../lib/tv/tape'
 import { makeLayerNear } from '../lib/tv/terrainShot'
 import { loadCensus, type Census } from '../lib/tv/stats'
 import { SITE_TICKER_BUDGET, SITE_TICKER_CHAINS_KEPT, TICKER_BUDGET, TICKER_CHAINS_KEPT, answeredAt, askedAt, countChainAt, countDue, type ChainCounts } from '../lib/tv/tickerChain'
@@ -1300,6 +1300,11 @@ async function tune(id: number): Promise<void> {
     }
   }
   if (!live(id, t)) return
+  // A floor (/tv?start=) can leave a stretch too quiet to pick from: play the newest move rather than say NO SIGNAL.
+  if (from === null && startFloor() > V2_EPOCH) {
+    try { from = await newestStart(askTapeWithin) } catch { /* no relay answered: NO SIGNAL, as before */ }
+    if (!live(id, t)) return
+  }
   if (from === null) { useTv.setState({ status: 'no-signal' }); return }
   useTv.setState({ status: 'tuning' })
   // From a shot's length before the event, so the trip it belongs to is

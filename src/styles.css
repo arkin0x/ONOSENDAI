@@ -6033,7 +6033,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 /* A desktop that is short as well as wide keeps its two-column pager, with shorter rows. */
 @media (min-width: 900px) and (max-height: 794px) {
-  .dcards__pager { grid-auto-rows: 17px; gap: 2px; }
+  .dcards__pager { height: auto; grid-auto-rows: 17px; gap: 2px; }
   .dcards__tile { height: 17px; margin: 0; }
   .dcards__face { width: 100%; height: 17px; }
   .dcard { --dcard-art: 56px; }

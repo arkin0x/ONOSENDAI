@@ -25,7 +25,10 @@ import { hopEvent, nextId } from '../../__tests__/chainFixtures'
 import { DAY_S, WEEK_S, arrivalTimes, keyChains, type BagRecord } from '../../countingRules'
 import { loadV1HopList } from '../../v1HopList'
 import ownerChain from '../../__tests__/vectors/owner-chain-e8ed3798-through-2026-09-04.json'
-import { READ_OVERLAP_S, bagsHiddenAt, chainLengthAt, loadCensus } from '../stats'
+import { READ_OVERLAP_S, bagsHiddenAt, loadCensus } from '../stats'
+import { Reader, newTallyCache } from '../chainTally'
+import { countChainAt } from '../tickerChain'
+import { matchFilter } from 'nostr-tools'
 import { V2_EPOCH } from '../tape'
 import {
   AGENTS_FUN_FACT, BEATS, BOARD_ORDER, STATS_GAP_MS, STATS_MIN_ROWS, STATS_TAG, asOfHour, asOfWords, boardFor, breakMayStart, countStats, forcedBoard,
@@ -97,14 +100,22 @@ describe('the counts (countStats), as of the hour', () => {
   it('LONGEST CHAIN and the ticker\'s CHAIN OF n ACTIONS are one number, fork, gap and respawn alike', async () => {
     const w = world()
     const snap = await countStats(w.input, AS_OF, 0)
+    // A relay holding the world as of the hour, answering REQ and COUNT.
+    const held = w.input.actions.filter((e) => e.created_at <= AS_OF).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? 1 : -1))
+    const reader = new Reader(
+      async (f) => [{ url: 'wss://relay.test', outcome: 'answered' as const, events: held.filter((e) => matchFilter(f, e as never)).slice(0, Math.min(f.limit ?? 500, 500)) }],
+      async (f) => held.filter((e) => matchFilter(f, e as never)).length,
+      undefined, () => 0, async () => {},
+    )
+    const cache = newTallyCache()
+    const ticker = async (pk: string): Promise<number> => (await countChainAt(reader, cache, pk, AS_OF)) ?? -1
     for (const pk of [ARKINOX, w.agent, w.p1, w.p2, w.p3, w.forker, w.gapper, w.phoenix, w.fresh]) {
-      // The ticker reads a key's own actions (lib/tv/stats loadChainHistory) and counts as of the tape's moment.
-      const history = { pubkey: pk, events: w.input.actions.filter((e) => e.pubkey === pk) }
-      expect(chainLengthAt(history, AS_OF), pk.slice(0, 8)).toBe(snap.chain.get(pk) ?? 0)
+      // The ticker counts a key's current chain as of the tape's moment (lib/tv/tickerChain): COUNT and the edges.
+      expect(await ticker(pk), pk.slice(0, 8)).toBe(snap.chain.get(pk) ?? 0)
     }
     const board = boardFor('longest-chain', snap, nobody)!
     expect(board.kind).toBe('ranking')
-    if (board.kind === 'ranking') for (const r of board.rows) expect(chainLengthAt({ pubkey: r.pubkey, events: w.input.actions.filter((e) => e.pubkey === r.pubkey) }, AS_OF)).toBe(r.value)
+    if (board.kind === 'ranking') for (const r of board.rows) expect(await ticker(r.pubkey)).toBe(r.value)
   })
 })
 

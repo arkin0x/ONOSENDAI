@@ -34,6 +34,7 @@ import { TAB_ID, callEventDb } from './eventDb/client'
 import type { IngestItem } from './eventDb/store'
 import { rowsWanted } from './chainStore'
 import { checkedElsewhere } from './verifiedSigs'
+import { isSlim } from './slimEvent'
 import { countRelay, CYBERSPACE_RELAY } from './relay'
 
 const KIND = 3333
@@ -129,6 +130,8 @@ export async function resumeBacklog(pubkey: string, genesisId: string, since: nu
         if (m.has(ev.id) || inHand.has(ev.id) || !onChain(ev, pubkey, genesisId)) continue
         let sound = false
         try { sound = getEventHash(ev) === ev.id } catch { sound = false }
+        // A compact row (lib/slimEvent.ts), from this device's own store: sound as slimmed.
+        if (!sound) sound = isSlim(ev)
         if (!sound) continue
         // Its signature was checked when it was kept (the row's flag).
         checkedElsewhere(ev)

@@ -39,6 +39,18 @@ vi.mock('../../lib/workers', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/workers')>()
   return { ...actual, postProof: vi.fn(), cancelProof: vi.fn() }
 })
+/** The canonical relay, as the audit and the publisher's re-sends reach it: what it lacks, and what was sent to it. */
+const canon = vi.hoisted(() => ({ lacks: new Set<string>(), sent: [] as Array<{ id: string; slim: boolean }> }))
+vi.mock('../../lib/relay', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/relay')>()
+  const { isSlim } = await import('../../lib/slimEvent')
+  return {
+    ...actual,
+    countRelay: async (_url: string, f: { ids?: string[] }) => (f.ids ?? []).filter((id) => !canon.lacks.has(id)).length,
+    askRelay: async () => ({ url: actual.CYBERSPACE_RELAY, outcome: 'answered', events: [] }),
+    publishOnceTo: async (_url: string, e: NostrEvent) => { canon.sent.push({ id: e.id, slim: isSlim(e) }); return { ok: true } },
+  }
+})
 vi.mock('../../lib/chains', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/chains')>()
   return { ...actual, fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async () => []) }
@@ -106,7 +118,9 @@ beforeEach(async () => {
   localStorage.setItem('onosendai:live', '0')
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   // The deploy says yes, so a chain moves into rows (lib/chainStore.ts deployAllowsMove).
-  vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ build: 'deployed', minChainEpoch: 2, chainStore: 2 }) }))
+  canon.lacks.clear()
+  canon.sent.length = 0
+  vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ build: 'deployed', minChainEpoch: 2, chainStore: 2, chainCompact: 1 }) }))
 })
 afterEach(async () => {
   // A check a load started (its signatures, its flags) ends in this test's database, not the next test's.
@@ -131,15 +145,22 @@ async function seed(events: NostrEvent[]): Promise<void> {
 const rowsOf = async (): Promise<Array<{ id: string; tags: string[][]; nip01: number; chainOf?: string; bytes: number }>> => (await flags()) as unknown as Array<{ id: string; tags: string[][]; nip01: number; chainOf?: string; bytes: number }>
 
 /** A chain moved to rows, checked and flagged, then dieted and its rows written compact. */
-async function dieted(n: number): Promise<NostrEvent[]> {
+/** The diet as its timer runs it, with the canonical relay's audit (a COUNT here) let finish, and once more after. */
+async function diet(store: Awaited<ReturnType<typeof load>>): Promise<void> {
+  await store.dietNow()
+  await (await import('../../lib/canonicalHeld')).auditCanonical(pk, [])
+  await store.dietNow()
+}
+
+async function dieted(n: number, lacking = 0): Promise<NostrEvent[]> {
   const chain = chainOf(n)
   await seed(chain)
   await settled(await load())
   performance.clearMarks()
   const second = await load()
   await settled(second)
-  second.dietNow()
-  await vi.waitFor(async () => expect((await rowsOf()).filter((r) => r.chainOf === pk && isSlim(r as unknown as NostrEvent)).length).toBe(n - 1 - 64), { timeout: 10_000 })
+  await diet(second)
+  await vi.waitFor(async () => expect((await rowsOf()).filter((r) => r.chainOf === pk && isSlim(r as unknown as NostrEvent)).length).toBe(n - 1 - 64 - lacking), { timeout: 10_000 })
   return chain
 }
 
@@ -151,7 +172,7 @@ describe('the chain diet', () => {
     performance.clearMarks()
     const second = await load()
     await settled(second)
-    second.dietNow()
+    await diet(second)
     const events = second.useCyberspace.getState().events
     expect(events.map((e) => e.id)).toEqual(chain.map((e) => e.id))
     // The spawn has no openings; the newest 64 stay whole.
@@ -251,5 +272,128 @@ describe('the chain diet', () => {
     expect(loadingWords(20_028)).toBe('LOADING CHAIN · 20,028')
     expect(loadingWords(null)).toBe('LOADING CHAIN')
     vi.doUnmock('../../lib/chainStore')
+  })
+})
+
+describe('compact only what the canonical relay holds (review of #1033, M1)', () => {
+  it('a move only another relay took stays whole in the tab and in its rows, through a reload', { timeout: 30_000 }, async () => {
+    const chain = chainOf(100)
+    canon.lacks.add(chain[10].id)
+    await dieted(100, 1)
+    const rows = (await rowsOf()).filter((r) => r.chainOf === pk)
+    expect(isSlim(rows.find((r) => r.id === chain[10].id) as unknown as NostrEvent)).toBe(false)
+    expect(isSlim(rows.find((r) => r.id === chain[11].id) as unknown as NostrEvent)).toBe(true)
+    performance.clearMarks()
+    const third = await load()
+    await settled(third)
+    await diet(third)
+    const e10 = third.useCyberspace.getState().events.find((e) => e.id === chain[10].id)!
+    expect(isSlim(e10)).toBe(false)
+  })
+
+  it('a catch-up adopts compact only what the canonical relay is known to hold', { timeout: 30_000 }, async () => {
+    const chain = chainOf(100)
+    const s = await load()
+    const held = await import('../../lib/canonicalHeld')
+    held.noteCanonicalHolds(chain.filter((_, i) => i !== 10), false)
+    // A catch-up's events come checked by the pool.
+    const { verifiedSymbol } = await import('nostr-tools/pure')
+    const copies = chain.map((e) => { const c = JSON.parse(JSON.stringify(e)) as NostrEvent; (c as unknown as Record<symbol, boolean>)[verifiedSymbol] = true; return c })
+    s.useCyberspace.getState().applySelfCheck(pk, { status: 'found', events: copies })
+    const events = s.useCyberspace.getState().events
+    expect(events).toHaveLength(100)
+    expect(isSlim(events[10])).toBe(false)
+    expect(isSlim(events[11])).toBe(true)
+    expect(events.slice(100 - 64).every((e) => !isSlim(e))).toBe(true)
+  })
+
+  it('moves a reload owes the canonical relay stay whole, though the chain comes after the publisher, and are sent to it whole', { timeout: 40_000 }, async () => {
+    const chain = await dieted(100)
+    // Owed from before the reload, though the rows say the canonical relay held it once.
+    const owed = chain[12]
+    localStorage.setItem(`onosendai:canonical-pending:${pk}`, JSON.stringify({ [owed.id]: [1, 1] }))
+    canon.lacks.add(owed.id)
+    performance.clearMarks()
+    vi.resetModules()
+    const store = await import('../useCyberspace')
+    loaded.push(store)
+    // The publisher starts before the chain is in hand, as at a load.
+    const pub = await import('../../lib/publisher')
+    pub.startPublisher()
+    await store.savedChainLoaded()
+    store.useCyberspace.setState({ selfCheck: { pubkey: pk, status: 'none' } })
+    await settled(store)
+    await diet(store)
+    const inHand = store.useCyberspace.getState().events.find((e) => e.id === owed.id)!
+    // Compact already from the earlier page (its row said held), it cannot be sent: so it must never be compacted while owed.
+    const { wantedWhole } = await import('../../lib/slimEvent')
+    expect(wantedWhole(owed.id)).toBe(true)
+    await pub.reconcileCanonical()
+    const sent = canon.sent.filter((x) => x.id === owed.id)
+    if (isSlim(inHand)) expect(sent).toEqual([])
+    else expect(sent).toEqual([{ id: owed.id, slim: false }])
+  })
+
+  it('a move owed before it was ever compacted is kept whole and sent whole', { timeout: 40_000 }, async () => {
+    const chain = chainOf(100)
+    const owed = chain[12]
+    canon.lacks.add(owed.id)
+    await seed(chain)
+    localStorage.setItem(`onosendai:canonical-pending:${pk}`, JSON.stringify({ [owed.id]: [1, 1] }))
+    await settled(await load())
+    performance.clearMarks()
+    vi.resetModules()
+    const store = await import('../useCyberspace')
+    loaded.push(store)
+    const pub = await import('../../lib/publisher')
+    pub.startPublisher()
+    await store.savedChainLoaded()
+    store.useCyberspace.setState({ selfCheck: { pubkey: pk, status: 'none' } })
+    await settled(store)
+    await diet(store)
+    expect(isSlim(store.useCyberspace.getState().events.find((e) => e.id === owed.id)!)).toBe(false)
+    await pub.reconcileCanonical()
+    expect(canon.sent.filter((x) => x.id === owed.id)).toEqual([{ id: owed.id, slim: false }])
+  })
+})
+
+describe('switched off, or an older build of this line (review of #1033, M2)', () => {
+  it('the rows switched off with compact rows and an unsent move: nothing is cut, the move is kept, across two loads', { timeout: 40_000 }, async () => {
+    const chain = await dieted(80)
+    performance.clearMarks()
+    const third = await load()
+    await settled(third)
+    const S = third.useCyberspace.getState
+    third.useCyberspace.setState({ pendingTarget: { ...S().position, x: S().position.x + 1n } })
+    await S().applyProofMessage({ type: 'done', id: 0, mode: 'hop', elapsedMs: 1, ...provedHop(S()), terrainK: 8, lca: { x: 1, y: 0, z: 0 }, totalOps: 1, prevEventId: S().prevEventId })
+    const move = S().prevEventId
+    expect(S().published[move]).not.toBe('ok')
+    const { chainRowsSettled } = await import('../../lib/chainStore')
+    await chainRowsSettled()
+    // The deploy's kill switch, remembered across loads (lib/chainStore.ts).
+    localStorage.setItem('onosendai:chain-store-off', '1')
+    vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ build: 'deployed', minChainEpoch: 2, chainStore: 1 }) }))
+    for (let i = 0; i < 2; i++) {
+      performance.clearMarks()
+      const off = await load()
+      await settled(off)
+      const s = off.useCyberspace.getState()
+      expect(s.events.map((e) => e.id)).toEqual([...chain.map((e) => e.id), move])
+      expect(s.proof.message ?? '').not.toMatch(/failed the signature check|set aside/)
+    }
+  })
+
+  it('the compaction switch off: nothing more is compacted, and what is compact still reads', { timeout: 40_000 }, async () => {
+    const chain = await dieted(100)
+    vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ build: 'deployed', minChainEpoch: 2, chainStore: 2, chainCompact: 0 }) }))
+    performance.clearMarks()
+    const third = await load()
+    await settled(third)
+    // Grown by a stretch a relay took: due, but the switch is off.
+    const before = (await rowsOf()).filter((r) => isSlim(r as unknown as NostrEvent)).length
+    await diet(third)
+    expect((await rowsOf()).filter((r) => isSlim(r as unknown as NostrEvent)).length).toBe(before)
+    expect(third.useCyberspace.getState().events.map((e) => e.id)).toEqual(chain.map((e) => e.id))
+    expect(localStorage.getItem('onosendai:chain-compact-off')).not.toBeNull()
   })
 })

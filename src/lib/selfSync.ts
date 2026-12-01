@@ -52,6 +52,9 @@ import type { RelayAnswer } from './relayOutcome'
 import { requeueForCanonical } from './publisher'
 import { normalizeURL } from 'nostr-tools/utils'
 import { DEFAULT_RELAY, READ_FALLBACK_RELAY } from '../store/useRelays'
+import { compactAnswers, isSlim } from './slimEvent'
+import { CANONICAL_URL, noteCanonicalAnswers } from './canonicalHeld'
+import { compactionKnownAllowed } from './chainStore'
 import { chainReadyToDraw, newestOnRelays, signedOnThisPage, useCyberspace } from '../store/useCyberspace'
 
 let close: (() => void) | null = null
@@ -129,6 +132,7 @@ async function check(pubkey: string): Promise<void> {
     const known = knownEvents(pubkey)
     const answers = await askChainEvents(pubkey, genesis, resumed.length > 0 ? known.concat(resumed) : known, {
       onAnswers: heard(pubkey),
+      onPageAnswers: compactPages(pubkey),
       onPaging: () => longBacklog(pubkey),
       deadline: Date.now() + CATCH_UP_DEADLINE_MS,
       // A retry, or pages kept already: the newest page is in hand, so each relay is asked for its head alone.
@@ -241,6 +245,7 @@ export function catchUp(reason: CatchUpReason = 'focus'): void {
       const known = knownEvents(pubkey)
       return fetchChainEvents(pubkey, genesis, resumed.length > 0 ? known.concat(resumed) : known, since, {
         onAnswers: heard(pubkey),
+        onPageAnswers: compactPages(pubkey),
         onPaging: () => longBacklog(pubkey),
         deadline: Date.now() + CATCH_UP_DEADLINE_MS,
         // A retry, or pages kept already: the newest page is in hand, so each relay is asked for its head alone.
@@ -473,6 +478,20 @@ function closeBacklog(pubkey: string): void {
   if (s.chainCatchUp?.pubkey === pubkey) s.setChainCatchUp(null)
 }
 
+/**
+ * A catch-up's pages, compact as they land (lib/slimEvent.ts compactAnswers;
+ * review of #1033, F7): the canonical relay's answers only, which it holds by
+ * sending, while the compaction switch is on and the chain is kept in rows.
+ * Never the first question's answer, which holds the newest moves.
+ */
+function compactPages(pubkey: string): (answers: RelayAnswer[]) => void {
+  return (answers) => {
+    noteCanonicalAnswers(answers)
+    if (useCyberspace.getState().identity.pubkey !== pubkey || !compactionKnownAllowed()) return
+    compactAnswers(answers, pubkey, CANONICAL_URL, normalizeURL)
+  }
+}
+
 /** Each relay's checked answer, as it lands: kept (lib/ownBacklog.ts), counted and shown. */
 function heard(pubkey: string): (answers: RelayAnswer[]) => void {
   return (answers) => {
@@ -571,7 +590,15 @@ function requeueMissingOnCanonical(pubkey: string, answers: RelayAnswer[]): void
   const theirs = newestSpawn(answer.events, pubkey)
   if (ours && theirs && theirs.id !== ours.id && theirs.created_at > ours.created_at) return
   const held = new Set(answer.events.map((e) => e.id))
-  const missing = s.events.filter((e) => s.published[e.id] === 'ok' && !held.has(e.id))
+  // Whole copies for the send: the relays' answers first, then the chain in
+  // hand, and never a compact one (lib/slimEvent.ts), which cannot be sent and
+  // is only made of what the canonical relay holds (review of #1033, M1).
+  const whole = new Map<string, NostrEvent>()
+  for (const a of answers) for (const e of a.events) if (!isSlim(e)) whole.set(e.id, e)
+  const missing = s.events
+    .filter((e) => s.published[e.id] === 'ok' && !held.has(e.id))
+    .map((e) => whole.get(e.id) ?? e)
+    .filter((e) => !isSlim(e))
   if (missing.length > 0) requeueForCanonical(missing)
 }
 

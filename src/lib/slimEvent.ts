@@ -28,7 +28,7 @@
 
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
-import { verifiedSymbol } from 'nostr-tools/pure'
+import { getEventHash, verifiedSymbol } from 'nostr-tools/pure'
 import type { NostrEvent } from './events'
 
 /** An `mp` shorter than this is kept as it is: the placeholder would save nothing. */
@@ -129,7 +129,7 @@ export function slimmedChain(events: NostrEvent[], onRelay: (id: string) => bool
   const ids: string[] = []
   for (let i = 0; i < events.length - fullTail; i++) {
     const e = events[i]
-    if (!onRelay(e.id) || !checked(e)) continue
+    if (!onRelay(e.id) || !checked(e) || !soundId(e)) continue
     const slim = slimOf(e)
     if (slim === e) continue
     out ??= events.slice()
@@ -151,6 +151,48 @@ export function keepWholeWhile(wanted: (id: string) => boolean): void {
 export function wantedWhole(id: string): boolean {
   for (const w of wholeWanted) if (w(id)) return true
   return false
+}
+
+const sound = new WeakSet<NostrEvent>()
+
+/**
+ * Whether these very bytes hash to the event's id: an object verifyEvent (or a
+ * worker's check, lib/verifiedSigs.ts checkedElsewhere) marked, or one hashed
+ * here, once. A signature remembered by id and signature alone (a store's memo)
+ * says nothing about another copy's bytes, and a compact copy keeps no way back
+ * to them, so nothing is compacted on that alone (review of #1033, F2).
+ */
+export function soundId(e: NostrEvent): boolean {
+  if ((e as unknown as Record<symbol, unknown>)[verifiedSymbol] === true || sound.has(e)) return true
+  let ok = false
+  try { ok = getEventHash(e) === e.id } catch { ok = false }
+  if (ok) sound.add(e)
+  return ok
+}
+
+/**
+ * The page answers of a catch-up made compact as they land (review of #1033,
+ * F7: the whole stretch was held whole until it was adopted, about 850 MB of
+ * heap at its peak on a phone's 20,000 moves). Only `pubkey`'s actions in the
+ * canonical relay's answers, which it holds by sending them, and only ones the
+ * pool checked (marked); replaced in place, so the catch-up holds the compact
+ * copies from here on. The caller asks the compaction switch first.
+ */
+export function compactAnswers(answers: Array<{ url: string; outcome: string; events: NostrEvent[] }>, pubkey: string, canonicalUrl: string, normalize: (url: string) => string): number {
+  let n = 0
+  for (const a of answers) {
+    if (a.outcome !== 'answered') continue
+    let url: string
+    try { url = normalize(a.url) } catch { continue }
+    if (url !== canonicalUrl) continue
+    for (let i = 0; i < a.events.length; i++) {
+      const e = a.events[i]
+      if (e.pubkey !== pubkey || (e as unknown as Record<symbol, unknown>)[verifiedSymbol] !== true) continue
+      const slim = slimOf(e)
+      if (slim !== e) { a.events[i] = slim; n++ }
+    }
+  }
+  return n
 }
 
 /** About how many bytes an event's JSON takes: what the probes and the tests count. */

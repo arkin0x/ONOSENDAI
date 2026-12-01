@@ -104,12 +104,13 @@ import {
 import { confirmChainEvents } from '../lib/chains'
 import { chainDbAvailable, chainWritePause, readStoredChain, setAsideChains, setAsideStoredChain, writeStoredChain, type StoredChain } from '../lib/chainDb'
 import { CHAIN_RULES_EPOCH } from '../lib/chainRulesEpoch'
-import { chainHeld, chainLost, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, markVerdicts, markerValue, migrateToRows, noteCommitted, onChainLost, onChainRefused, onChainResave, onChainStuck, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAsideRows, slimRows, setMarker, storeTrial, storeWorksHere, tailOnSave, takingBack, tookBack, turnRowsOff, vouch, writeTail } from '../lib/chainStore'
+import { chainHeld, chainLost, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, markVerdicts, markerValue, migrateToRows, noteCommitted, onChainLost, onChainRefused, onChainResave, onChainStuck, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, setMarker, storeTrial, storeWorksHere, tailOnSave, takingBack, tookBack, turnRowsOff, vouch, writeTail } from '../lib/chainStore'
 import { eventDbAvailable } from '../lib/eventDb/client'
 import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
 import { checkedElsewhere, signedHere } from '../lib/verifiedSigs'
-import { isSlim, slimmedChain, wantedWhole } from '../lib/slimEvent'
+import { isSlim, slimOf, slimmedChain, wantedWhole } from '../lib/slimEvent'
+import { auditCanonical, canonicalHolds, noteCanonicalHolds } from '../lib/canonicalHeld'
 import {
   firstMove,
   foldHeldConflict,
@@ -1762,6 +1763,19 @@ function authentic(e: NostrEvent): boolean {
   return true
 }
 
+/**
+ * authentic, for an action read back from this device's own stores. A compact
+ * action (lib/slimEvent.ts) cannot hash to its id; one is only ever made here
+ * after its signature was checked and the canonical relay was known to hold it,
+ * so from this device's own store it is trusted as a flagged row is
+ * (lib/eventDb/chainRows.ts checkChainRows). A damaged one is not compact, and
+ * is checked in full and fails. Never for anything a relay sent: anyone can
+ * make a compact-shaped event.
+ */
+function authenticStored(e: NostrEvent): boolean {
+  return isSlim(e) || authentic(e)
+}
+
 /** The memo key of an event's signature check. */
 const sigKey = (e: NostrEvent): string => `${e.id}:${e.sig}`
 
@@ -1825,7 +1839,7 @@ type LoadedChain = PersistedChain & { unchecked: NostrEvent[] }
  */
 function chainFrom(pubkey: string, data: Partial<PersistedChain> | StoredChain, later: boolean): LoadedChain | null {
   if (!Array.isArray(data.events) || data.events.length === 0) return null
-  const events = authenticStretch(pubkey, data.events, later ? () => true : authentic)
+  const events = authenticStretch(pubkey, data.events, later ? () => true : authenticStored)
   if (!events) return null
   return {
     version: 2,
@@ -3445,6 +3459,14 @@ let sigCheck: { pubkey: string; done: Promise<string | null> } | null = null
  * Chain actions wait for it (signaturesChecked).
  */
 function startSignatureCheck(pubkey: string, unchecked: NostrEvent[]): void {
+  // Compact actions come only from this device's own stores, here as in
+  // authentic: trusted, never handed to the signature check, which would call
+  // them forged and cut the chain there with every move after it, unsent ones
+  // too (review of #1033, M2: the rows switched off, or a build on version 1).
+  if (unchecked.some((e) => isSlim(e))) {
+    for (const e of unchecked) if (isSlim(e)) verifiedSigs.add(sigKey(e))
+    unchecked = unchecked.filter((e) => !isSlim(e))
+  }
   // A check of this identity's chain already running (the load's, when
   // IndexedDB then brings more of the chain) goes on, and chain actions wait
   // for both.
@@ -3726,6 +3748,10 @@ async function hydrateFromRows(pubkey: string, entry: { pubkey: string; dirty: b
   }
   const read = await readRows(pubkey, (late) => {
     if (late === 'unreadable' || late === null) endLoad(pubkey)
+    // A late answer for a load given up (another identity, or a load begun again
+    // since): this one says nothing more, so its LOADING CHAIN goes with it,
+    // unless a load of the same identity is under way and says its own.
+    if (ticket !== hydrateTicket && hydration?.pubkey !== pubkey) endLoad(pubkey)
     if (ticket !== hydrateTicket || late === 'unreadable' || late === null) return
     if (useCyberspace.getState().identity.pubkey !== pubkey) return
     takeRows(pubkey, late, startedAt)
@@ -3867,6 +3893,8 @@ function takeRows(pubkey: string, read: ChainRead, blindSince: number | null): b
   vouch(pubkey)
   rowsWiped.delete(pubkey)
   noteCommitted(pubkey, read.events.map((e) => e.id), read.published)
+  // What the rows say the canonical relay holds (lib/canonicalHeld.ts): already written there.
+  if (read.canonical?.length) { const ids = new Set(read.canonical); noteCanonicalHolds(read.events.filter((e) => ids.has(e.id)), false) }
   startRowsCheck(pubkey, read)
   markedHead.set(pubkey, read.headId)
   if (!rowsMarked(pubkey)) setMarker(pubkey, storedMark(pubkey))
@@ -4166,7 +4194,8 @@ function cutInauthentic(pubkey: string, badKeys: Set<string>): string | null {
   // Every action set aside counts: the ones that failed, and the ones after
   // them that the cut takes off with them (review of #242).
   const removed = s.events.length - events.length
-  for (const e of s.events) if (!events.includes(e)) setAside.add(e.id)
+  const kept = new Set(events)
+  for (const e of s.events) if (!kept.has(e)) setAside.add(e.id)
   const words = removed === 1
     ? 'One saved action failed the signature check and was set aside. Your chain continues from the action before it.'
     : `${removed} saved actions were set aside, from the first one that failed the signature check on. Your chain continues from the action before them.`
@@ -8072,7 +8101,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // A catch-up's stretch goes into the chain, and its rows, already compact
     // (runDiet): the relays sent it and the pool checked it, so it is never
     // held or written whole only to be slimmed a moment later.
-    if (rowsWanted() && inRows(me)) d.events = slimmedChain(d.events, (id) => d.published[id] === 'ok' && !wantedWhole(id), (e) => verifiedSigs.has(sigKey(e)), FULL_TAIL).events
+    if (compactionKnownAllowed() && inRows(me)) d.events = slimmedChain(d.events, (id) => d.published[id] === 'ok' && !wantedWhole(id) && canonicalHolds(id), (e) => verifiedSigs.has(sigKey(e)), FULL_TAIL).events
     const following = cur.atHead()
     // What this fold cost and what it brought. Dropped actions are this
     // device's own work the fold left out of the chain (a newer spawn took
@@ -9222,6 +9251,8 @@ retireStaleFormat()
 const FULL_TAIL = 64
 const DIET_BATCH = 256
 const DIET_IDLE_MS = 2_000
+/** The most actions one audit asks the canonical relay about (lib/canonicalHeld.ts auditCanonical). */
+const AUDIT_MAX = 5_000
 let dietTimer: ReturnType<typeof setTimeout> | null = null
 const dieted = new Set<string>()
 
@@ -9239,6 +9270,8 @@ let persistAsked = false
 function askToKeepStorage(): void {
   if (persistAsked) return
   persistAsked = true
+  // Firefox asks the person with a prompt; Chromium and Safari answer on their own. No prompt for this.
+  if (typeof navigator !== 'undefined' && /Firefox\//.test(navigator.userAgent ?? '')) return
   try {
     const storage = typeof navigator === 'undefined' ? undefined : navigator.storage
     if (!storage?.persist || !storage.persisted) return
@@ -9252,15 +9285,43 @@ function dietSoon(): void {
   if (dietTimer === null) dietTimer = setTimeout(runDiet, DIET_IDLE_MS)
 }
 
-function runDiet(): void {
+let dieting: Promise<void> | null = null
+
+function runDiet(): Promise<void> {
   dietTimer = null
-  const s = useCyberspace.getState()
+  if (dieting) { dietSoon(); return dieting }
+  dieting = dietOnce().finally(() => { dieting = null })
+  return dieting
+}
+
+/** Whether the diet may not touch `pubkey`'s chain now: a load, a check, a fold or a choice under way. */
+function dietWaits(pubkey: string, s: CyberspaceState): boolean {
+  return hydration?.pubkey === pubkey || sigCheck?.pubkey === pubkey || !!s.chainConflict || s.held || takingBack(pubkey) || chainHeld(pubkey) || rowsDown.has(pubkey)
+}
+
+async function dietOnce(): Promise<void> {
+  let s = useCyberspace.getState()
   const pubkey = s.identity.pubkey
   // Only a chain kept in rows: the old stores (WebKit) hold every action whole and check them all again on a load.
   if (!rowsWanted() || !inRows(pubkey) || s.events[0]?.pubkey !== pubkey) return
   if (s.events.length >= PERSIST_FROM) askToKeepStorage()
-  if (hydration?.pubkey === pubkey || sigCheck?.pubkey === pubkey || s.chainConflict || s.held || takingBack(pubkey) || chainHeld(pubkey) || rowsDown.has(pubkey)) { dietSoon(); return }
-  const { events, ids } = slimmedChain(s.events, (id) => s.published[id] === 'ok' && !wantedWhole(id), (e) => verifiedSigs.has(sigKey(e)), FULL_TAIL)
+  if (dietWaits(pubkey, s)) { dietSoon(); return }
+  if (!await compactionAllowed()) return
+  s = useCyberspace.getState()
+  if (s.identity.pubkey !== pubkey || s.events[0]?.pubkey !== pubkey) return
+  if (dietWaits(pubkey, s)) { dietSoon(); return }
+  // Due: a relay took it, nothing here may still send it, this page checked
+  // it, and the canonical relay is known to hold it (lib/canonicalHeld.ts).
+  const sent = (id: string): boolean => s.published[id] === 'ok' && !wantedWhole(id)
+  const checked = (e: NostrEvent): boolean => verifiedSigs.has(sigKey(e))
+  const { events, ids } = slimmedChain(s.events, (id) => sent(id) && canonicalHolds(id), checked, FULL_TAIL)
+  // Due but for the canonical relay's word: asked by COUNT, and the diet comes back for what it holds.
+  const unproven: string[] = []
+  for (let i = 0; i < s.events.length - FULL_TAIL && unproven.length < AUDIT_MAX; i++) {
+    const e = s.events[i]
+    if (sent(e.id) && !canonicalHolds(e.id) && checked(e) && slimOf(e) !== e) unproven.push(e.id)
+  }
+  if (unproven.length >= (dieted.has(pubkey) ? DIET_BATCH : 1)) void auditCanonical(pubkey, unproven).then((n) => { if (n > 0) dietSoon() })
   if (ids.length === 0 || (ids.length < DIET_BATCH && dieted.has(pubkey))) return
   dieted.add(pubkey)
   // The chain's parse, as it was, with the openings it no longer holds let go:
@@ -9280,9 +9341,9 @@ useCyberspace.subscribe((s, prev) => {
 })
 
 /** For tests: the diet now, as its timer would run it. */
-export function dietNow(): void {
+export function dietNow(): Promise<void> {
   if (dietTimer !== null) { clearTimeout(dietTimer); dietTimer = null }
-  runDiet()
+  return runDiet()
 }
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {

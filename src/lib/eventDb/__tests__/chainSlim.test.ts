@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { closeEventDb, withEventDb } from '../connection'
-import { BATCH_FROM_ROWS, COMMIT_BATCH, checkChainRows, commitChain, flagRows, migrateChain, readChain, slimChainRows, type ChainCommit } from '../chainRows'
+import { BATCH_FROM_ROWS, COMMIT_BATCH, checkChainRows, commitChain, flagRows, markSeen, migrateChain, readChain, slimChainRows, type ChainCommit } from '../chainRows'
 import { markChainVerdicts, verdictOf } from '../chainVerdicts'
 import { getRows } from '../store'
 import { CHAIN_RULES_EPOCH } from '../../chainRulesEpoch'
@@ -35,12 +35,15 @@ function chainOf(n: number): NostrEvent[] {
   return out
 }
 
+const CANON = 'wss://relay.onosendai.tech/'
 const ruleView = (v: unknown): string => JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? `${x}n` : k === 'mp' ? undefined : x))
 
 /** A chain in rows, every row flagged checked, the ones in `acked` taken by a relay. */
 async function seeded(chain: NostrEvent[], acked: (i: number) => boolean = () => true): Promise<void> {
   await withEventDb((db) => migrateChain(db, { pubkey: pk, source: { events: chain, published: chain.filter((_, i) => acked(i)).map((e) => e.id), stats: {}, held: false, savedAt: 1 }, parted: [], from: ['test'] }))
   await withEventDb((db) => flagRows(db, chain))
+  // The canonical relay holds every one (lib/canonicalHeld.ts): the evidence compaction needs.
+  await withEventDb((db) => markSeen(db, pk, chain.map((e) => e.id), CANON))
 }
 
 beforeEach(() => {
@@ -53,7 +56,7 @@ describe('slimChainRows', () => {
     const chain = chainOf(30)
     await seeded(chain)
     const before = await withEventDb((db) => getRows(db, chain.map((e) => e.id)))
-    const run = await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id)))
+    const run = await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id), CANON))
     // The spawn has no openings to drop.
     expect(run).toEqual({ slimmed: 29, kept: 1, unread: null })
     const read = await withEventDb((db) => readChain(db, pk))
@@ -66,28 +69,31 @@ describe('slimChainRows', () => {
     // Flags, place and relay mark kept.
     for (const r of after) { expect(r.nip01).toBe(1); expect(r.acked).toBe(1); expect(r.chainOf).toBe(pk) }
     // The load's check: no row bad, a slim row trusted as a flagged one is.
-    expect((await withEventDb((db) => checkChainRows(db, pk))).bad).toEqual([])
+    expect((await withEventDb((db) => checkChainRows(db, pk, { verify: true, canonical: CANON }))).bad).toEqual([])
     // A second diet finds nothing to do.
-    expect((await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id)))).slimmed).toBe(0)
+    expect((await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id), CANON))).slimmed).toBe(0)
   })
 
-  it('leaves whole a row no relay has, a row not checked, and a row of another chain', async () => {
-    const chain = chainOf(8)
+  it('leaves whole a row no relay has, a row not checked, a row the canonical relay is not known to hold, and a row of another chain', async () => {
+    const chain = chainOf(9)
     await withEventDb((db) => migrateChain(db, { pubkey: pk, source: { events: chain, published: chain.filter((_, i) => i !== 3).map((e) => e.id), stats: {}, held: false, savedAt: 1 }, parted: [], from: ['test'] }))
     await withEventDb((db) => flagRows(db, chain.filter((_, i) => i !== 5)))
-    const run = await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id)))
+    // Another relay took action 7, and the canonical relay is not known to hold it.
+    await withEventDb((db) => markSeen(db, pk, chain.filter((_, i) => i !== 7).map((e) => e.id), CANON))
+    const run = await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id), CANON))
     expect(run.slimmed).toBe(5)
     const rows = await withEventDb((db) => getRows(db, chain.map((e) => e.id)))
     expect(isSlim(rows[3])).toBe(false)
     expect(isSlim(rows[5])).toBe(false)
+    expect(isSlim(rows[7])).toBe(false)
     const other = getPublicKey(generateSecretKey())
-    expect((await withEventDb((db) => slimChainRows(db, other, chain.map((e) => e.id)))).slimmed).toBe(0)
+    expect((await withEventDb((db) => slimChainRows(db, other, chain.map((e) => e.id), CANON))).slimmed).toBe(0)
   })
 
   it('a row damaged after it was slimmed is cut by the load\'s check, as a damaged whole row is', async () => {
     const chain = chainOf(6)
     await seeded(chain)
-    await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id)))
+    await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id), CANON))
     await withEventDb((db) => new Promise<void>((resolve) => {
       const tx = db.transaction('events', 'readwrite')
       const os = tx.objectStore('events')
@@ -95,13 +101,29 @@ describe('slimChainRows', () => {
       g.onsuccess = () => { os.put({ ...g.result, created_at: g.result.created_at + 1 }) }
       tx.oncomplete = () => resolve()
     }))
-    expect((await withEventDb((db) => checkChainRows(db, pk))).bad).toEqual([chain[3].id])
+    expect((await withEventDb((db) => checkChainRows(db, pk, { verify: true, canonical: CANON }))).bad).toEqual([chain[3].id])
+  })
+
+  it('a compact row the canonical relay is not noted to hold, or no relay took, is refused: none is ever made so', async () => {
+    const chain = chainOf(5)
+    await seeded(chain)
+    await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id), CANON))
+    await withEventDb((db) => new Promise<void>((resolve) => {
+      const tx = db.transaction('events', 'readwrite')
+      const os = tx.objectStore('events')
+      const a = os.get(chain[2].id)
+      a.onsuccess = () => { os.put({ ...a.result, seen: [] }) }
+      const b = os.get(chain[3].id)
+      b.onsuccess = () => { const { acked: _a, ...rest } = b.result; void _a; os.put(rest) }
+      tx.oncomplete = () => resolve()
+    }))
+    expect((await withEventDb((db) => checkChainRows(db, pk, { verify: true, canonical: CANON }))).bad.sort()).toEqual([chain[2].id, chain[3].id].sort())
   })
 
   it('a slim row never flagged checked is refused: it cannot be checked from its bytes', async () => {
     const chain = chainOf(4)
     await seeded(chain)
-    await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id)))
+    await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id), CANON))
     await withEventDb((db) => new Promise<void>((resolve) => {
       const tx = db.transaction('events', 'readwrite')
       const os = tx.objectStore('events')
@@ -109,14 +131,14 @@ describe('slimChainRows', () => {
       g.onsuccess = () => { os.put({ ...g.result, nip01: 0 }) }
       tx.oncomplete = () => resolve()
     }))
-    expect((await withEventDb((db) => checkChainRows(db, pk))).bad).toEqual([chain[2].id])
+    expect((await withEventDb((db) => checkChainRows(db, pk, { verify: true, canonical: CANON }))).bad).toEqual([chain[2].id])
   })
 
   it('keeps the rows\' structural verdicts: the rules reach the same ones on the compact form', async () => {
     const chain = chainOf(10)
     await seeded(chain)
     await withEventDb((db) => markChainVerdicts(db, pk, CHAIN_RULES_EPOCH))
-    await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id)))
+    await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id), CANON))
     const rows = await withEventDb((db) => getRows(db, chain.map((e) => e.id)))
     for (const r of rows) expect(verdictOf(r, CHAIN_RULES_EPOCH)).toBe(1)
     expect((await withEventDb((db) => readChain(db, pk)))!.ruled).toHaveLength(10)
@@ -125,7 +147,7 @@ describe('slimChainRows', () => {
   it('a move committed on top of compact rows is one whole row, and the chain reads on', async () => {
     const chain = chainOf(6)
     await seeded(chain)
-    await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id)))
+    await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id), CANON))
     const next = finalizeEvent(hopTemplate({
       createdAt: 2_000, genesisId: chain[0].id, previousId: chain[5].id,
       prevCoordHex: positionHex(at(5), home.plane), to: at(6), plane: home.plane, proofHash: hex(64, 99), mn: hex(16, 99), mp: hex(8_192, 99),
@@ -135,7 +157,7 @@ describe('slimChainRows', () => {
     const read = await withEventDb((db) => readChain(db, pk))
     expect(JSON.parse(JSON.stringify(read!.events[6]))).toEqual(JSON.parse(JSON.stringify(next)))
     expect(buildChain(read!.events, pk).map((a) => a.id)).toEqual([...chain, next].map((e) => e.id))
-    expect((await withEventDb((db) => checkChainRows(db, pk))).bad).toEqual([])
+    expect((await withEventDb((db) => checkChainRows(db, pk, { verify: true, canonical: CANON }))).bad).toEqual([])
   })
 })
 
@@ -162,7 +184,7 @@ describe('a long commit, in batches', () => {
       tx.oncomplete = () => resolve()
     }))
     expect((await withEventDb((db) => readChain(db, pk)))!.events).toHaveLength(10)
-    expect((await withEventDb((db) => checkChainRows(db, pk))).bad).toEqual([])
+    expect((await withEventDb((db) => checkChainRows(db, pk, { verify: true, canonical: CANON }))).bad).toEqual([])
     // A move on top: its place replaces the stray one, and the chain reads on.
     const next = [...chain, ...plain(1, 200)]
     expect((await withEventDb((db) => commitChain(db, commitOf(next, 10, chain[9].id)))).status).toBe('ok')
@@ -192,6 +214,6 @@ describe('a long commit, in batches', () => {
       expect(r.status).toBe('lost')
     } finally { proto.transaction = real }
     expect((await withEventDb((db) => readChain(db, pk)))!.events.map((e) => e.id)).toEqual(other.map((e) => e.id))
-    expect((await withEventDb((db) => checkChainRows(db, pk))).bad).toEqual([])
+    expect((await withEventDb((db) => checkChainRows(db, pk, { verify: true, canonical: CANON }))).bad).toEqual([])
   }, 60_000)
 })

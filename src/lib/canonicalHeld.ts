@@ -1,0 +1,128 @@
+/**
+ * canonicalHeld.ts - which of your chain's actions the canonical relay is known
+ * to hold (review of #1033, M1).
+ *
+ * An action is kept compact (lib/slimEvent.ts) only on positive evidence that
+ * the canonical relay has it whole. Any relay's OK marks an action published,
+ * and that is not enough: the canonical relay is where every other device
+ * looks, and an action it lacks is sent to it again (lib/publisher.ts), which
+ * a compact action can never be.
+ *
+ * | Evidence | Where it is noted |
+ * |---|---|
+ * | the canonical relay said OK to a send, or a check found it there | lib/publisher.ts |
+ * | the canonical relay sent the action in an answer (a catch-up, the self-check, a head check) | noteCanonicalAnswers, from lib/chains.ts and lib/selfSync.ts |
+ * | a COUNT of the action's id at the canonical relay came back whole | auditCanonical |
+ * | an earlier page noted it in the action's row (`seen`) | readChain's `canonical`, taken in by the store |
+ *
+ * What this page learns goes to the rows' `seen` (markSeen), so the next page
+ * knows it too. Nothing here ever says the canonical relay lacks something:
+ * no evidence only keeps an action whole.
+ */
+
+import { normalizeURL } from 'nostr-tools/utils'
+import { DEFAULT_RELAY } from '../store/useRelays'
+import type { RelayAnswer } from './relayOutcome'
+import type { NostrEvent } from './events'
+import { callEventDb } from './eventDb/client'
+
+/** The canonical relay, as rows and answers name it. */
+export const CANONICAL_URL = normalizeURL(DEFAULT_RELAY)
+
+const held = new Set<string>()
+/** Noted here and not yet written to the rows' `seen`, by author. */
+const unwritten = new Map<string, Set<string>>()
+let writeTimer: ReturnType<typeof setTimeout> | null = null
+/** How long notes gather before they go to the rows. */
+const WRITE_AFTER_MS = 5_000
+
+/** Whether the canonical relay is known to hold this action whole. */
+export function canonicalHolds(id: string): boolean {
+  return held.has(id)
+}
+
+/** The canonical relay holds these: noted, and written to their rows soon (markSeen). */
+export function noteCanonicalHolds(events: ReadonlyArray<Pick<NostrEvent, 'id' | 'pubkey'>>, write = true): void {
+  for (const e of events) {
+    if (held.has(e.id)) continue
+    held.add(e.id)
+    if (!write) continue
+    let set = unwritten.get(e.pubkey)
+    if (!set) { set = new Set(); unwritten.set(e.pubkey, set) }
+    set.add(e.id)
+  }
+  if (write && unwritten.size > 0 && writeTimer === null) writeTimer = setTimeout(flushCanonicalNotes, WRITE_AFTER_MS)
+}
+
+/** Every action the canonical relay sent in these answers (it holds what it sends). */
+export function noteCanonicalAnswers(answers: readonly RelayAnswer[]): void {
+  for (const a of answers) {
+    if (a.outcome !== 'answered' || a.events.length === 0) continue
+    let url: string
+    try { url = normalizeURL(a.url) } catch { continue }
+    if (url === CANONICAL_URL) noteCanonicalHolds(a.events)
+  }
+}
+
+/** Write what was noted to the rows (a row not there yet is left alone). Never rejects. */
+export async function flushCanonicalNotes(): Promise<void> {
+  if (writeTimer !== null) { clearTimeout(writeTimer); writeTimer = null }
+  const batches = [...unwritten]
+  unwritten.clear()
+  for (const [pubkey, ids] of batches) {
+    try { await callEventDb('markSeen', [pubkey, [...ids], CANONICAL_URL]) } catch { /* the next page learns it again */ }
+  }
+}
+
+/** How many ids one COUNT asks about; a relay answers at most 500 to a filter. */
+const AUDIT_BATCH = 250
+/** The most COUNTs one audit sends: a batch the relay does not hold whole is split, down to one id, within it. */
+const AUDIT_MAX_ASKS = 300
+let auditing: Promise<number> | null = null
+
+/**
+ * Ask the canonical relay, by COUNT, whether it holds these actions (an old
+ * stretch whose evidence no row kept): a batch whose count comes back whole is
+ * held, one that does not is split in two and asked again, down to one id,
+ * within AUDIT_MAX_ASKS COUNTs.
+ * One audit at a time per page; resolves to how many were found held. Never
+ * rejects: no answer is no evidence.
+ */
+export function auditCanonical(pubkey: string, ids: string[], count?: (ids: string[]) => Promise<number | null>): Promise<number> {
+  if (auditing) return auditing
+  const ask = count ?? (async (batch: string[]): Promise<number | null> => {
+    const { countRelay, CYBERSPACE_RELAY } = await import('./relay')
+    return countRelay(CYBERSPACE_RELAY, { ids: batch, authors: [pubkey], kinds: [3333] }, 8_000)
+  })
+  const run = (async (): Promise<number> => {
+    let found = 0
+    const queue: string[][] = []
+    const todo = ids.filter((id) => !held.has(id))
+    for (let i = 0; i < todo.length; i += AUDIT_BATCH) queue.push(todo.slice(i, i + AUDIT_BATCH))
+    let asks = 0
+    while (queue.length > 0 && asks++ < AUDIT_MAX_ASKS) {
+      const batch = queue.shift()!
+      let n: number | null = null
+      try { n = await ask(batch) } catch { n = null }
+      if (n === null) return found
+      if (n === batch.length) {
+        noteCanonicalHolds(batch.map((id) => ({ id, pubkey })))
+        found += batch.length
+      } else if (batch.length > 1 && n > 0) {
+        const half = Math.ceil(batch.length / 2)
+        queue.unshift(batch.slice(0, half), batch.slice(half))
+      }
+    }
+    return found
+  })()
+  auditing = run.finally(() => { auditing = null })
+  return auditing
+}
+
+/** For tests. */
+export function resetCanonicalHeld(): void {
+  held.clear()
+  unwritten.clear()
+  if (writeTimer !== null) { clearTimeout(writeTimer); writeTimer = null }
+  auditing = null
+}

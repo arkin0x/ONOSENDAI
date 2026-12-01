@@ -35,6 +35,7 @@ import { CYBERSPACE_RELAY, signInOwed, authPending, dropRelays, query, queryEach
 import { normalizeURL } from 'nostr-tools/utils'
 import { PARTIAL_CHAIN_REASON, mergeAnswers, type RelayAnswer, AUTH_STALLED } from './relayOutcome'
 import { chainHolders, noteHoldersFrom } from './chainHolders'
+import { noteCanonicalAnswers } from './canonicalHeld'
 import { isReadFallbackRelay } from '../store/useRelays'
 
 export { PARTIAL_CHAIN_REASON }
@@ -145,6 +146,12 @@ export const MAX_CHAIN_PAGES = 60
 export interface ChainPageOptions {
   /** Each relay's checked answer, as it lands, the first question's included. */
   onAnswers?: (answers: RelayAnswer[]) => void
+  /**
+   * Each relay's checked answer to a page (`until`), before onAnswers: never
+   * the first question's, which holds the newest moves. The answer may be
+   * changed in place (selfSync.ts compacts the canonical relay's pages).
+   */
+  onPageAnswers?: (answers: RelayAnswer[]) => void
   /** When this attempt stops asking for more pages (ms since the epoch); a hole left then is a hole. */
   deadline?: number
   maxPages?: number
@@ -500,7 +507,7 @@ function catchUpAsker(pubkey: string, opts: ChainPageOptions): (f: Filter, maxWa
     }
     if (opts.deadline !== undefined && Date.now() >= opts.deadline) return []
     if (!paging) { paging = true; await within(opts.onPaging?.(), PAGING_WAIT_MS) }
-    const read2: ReadOptions = { perRelay: true, offThread: true, onAnswers: opts.onAnswers }
+    const read2: ReadOptions = { perRelay: true, offThread: true, onAnswers: (answers) => { opts.onPageAnswers?.(answers); opts.onAnswers?.(answers) } }
     const from = source ?? pageSource(pubkey, first)
     if (f.ids) {
       const answers = await queryEach(f, CHAIN_PAGE_MS, { ...read2, untilSilent: silent(FIRST_SILENT), only: pageRelays(pubkey, first) })
@@ -562,6 +569,7 @@ export async function askChainEvents(pubkey: string, knownSpawnId?: string, have
   // Every relay that sent back one of the chain's events holds it, and a
   // move's confirmation waits for it from now on (chainHolders.ts).
   noteHoldersFrom(pubkey, got)
+  noteCanonicalAnswers(got)
   // A hole left in the chain is not an answer to "what is this chain": the
   // self-check reads it as unknown, so a first move holds rather than
   // continuing from a head that is not the head (chainHold.ts).
@@ -658,6 +666,7 @@ export async function confirmChainEvents(
     const { got, whole } = await gatherChain(settledAsk, mergeAnswers, combineAnswers, pubkey, knownSpawnId, have,
       (answers, author) => answers.map((a) => ({ ...a, events: ownEvents(a.events, author) })), opts.since, settledAsk)
     noteHoldersFrom(pubkey, got)
+    noteCanonicalAnswers(got)
     if (!whole) return null
     const merged = mergeAnswers(got)
     if (got.some((a) => a.url === canonical && a.outcome === 'answered')) return merged

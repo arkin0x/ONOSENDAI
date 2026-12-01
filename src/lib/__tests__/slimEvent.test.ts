@@ -6,10 +6,11 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+import { finalizeEvent, generateSecretKey, getPublicKey, verifiedSymbol } from 'nostr-tools/pure'
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { buildChain, hopProofForm, hopTemplate, parseAction, positionHex, spawnTemplate, type NostrEvent } from '../events'
-import { eventBytes, isSlim, slimmedChain, slimOf, SLIM_MIN_CHARS } from '../slimEvent'
+import { compactAnswers, eventBytes, isSlim, slimmedChain, slimOf, SLIM_MIN_CHARS } from '../slimEvent'
+import { auditCanonical, canonicalHolds, resetCanonicalHeld } from '../canonicalHeld'
 import { verifyOnce } from '../verifiedSigs'
 
 const sk = generateSecretKey()
@@ -130,16 +131,28 @@ describe('slimmedChain', () => {
   })
 })
 
+describe('soundId (review of #1033, F2)', () => {
+  it('nothing is compacted on a remembered signature alone: a copy whose bytes do not hash to its id stays whole', () => {
+    const chain = chainOf(70)
+    // A stored copy (no page's mark on it) with other openings under the same id and signature.
+    const forged = chain.map((e, i) => (i === 3 ? { ...copy(e), tags: e.tags.map((t) => (t[0] === 'mp' ? ['mp', hex(8_192, 999)] : t)) } : e))
+    const { events } = slimmedChain(forged, () => true, () => true, 64)
+    expect(events[3]).toBe(forged[3])
+    expect(isSlim(events[4])).toBe(true)
+  })
+})
+
 describe('memory per action, bounded', () => {
   /** An unsigned chain of real-sized hops: memory does not care about signatures. One openings string shared, so the test itself stays light; each action counts it in full. */
   function bulk(n: number): NostrEvent[] {
     const out: NostrEvent[] = []
     const openings = hex(8_192, 6)
     for (let k = 0; k < n; k++) {
-      out.push({
+      // Checked by the pool, as a relay's events are: compaction asks for that (soundId).
+      out.push(Object.assign({
         id: hex(64, k), pubkey: pk, created_at: 1_000 + k, kind: 3333, content: '', sig: hex(128, k + 1),
         tags: [['A', 'hop'], ['e', hex(64, 1), '', 'genesis'], ['e', hex(64, k + 2), '', 'previous'], ['c', hex(64, k + 3)], ['C', hex(64, k + 4)], ['proof', hex(64, k + 5)], ['mn', hex(16, k)], ['mp', openings], ['X', '1'], ['Y', '2'], ['Z', '3'], ['S', '1-2-3']],
-      })
+      }, { [verifiedSymbol]: true }) as NostrEvent)
     }
     return out
   }
@@ -154,4 +167,38 @@ describe('memory per action, bounded', () => {
       expect(slim / n).toBeLessThan(1_200)
     }, 120_000)
   }
+})
+
+describe('a catch-up page made compact as it lands (review of #1033, F7)', () => {
+  it('only the canonical relay\'s answer, only this identity\'s checked actions, in place', () => {
+    const chain = chainOf(5)
+    const canonical = { url: 'wss://relay.onosendai.tech', outcome: 'answered', events: chain.slice(1) }
+    const other = { url: 'wss://other.test', outcome: 'answered', events: chain.slice(1).map((e) => e) }
+    const unchecked = { url: 'wss://relay.onosendai.tech', outcome: 'answered', events: chain.slice(1).map(copy) }
+    const n = compactAnswers([canonical, other, unchecked], pk, 'wss://relay.onosendai.tech/', (u) => (u.endsWith('/') ? u : `${u}/`))
+    expect(n).toBe(4)
+    expect(canonical.events.every((e) => isSlim(e))).toBe(true)
+    expect(other.events.some((e) => isSlim(e))).toBe(false)
+    expect(unchecked.events.some((e) => isSlim(e))).toBe(false)
+  })
+})
+
+describe('auditCanonical (review of #1033, M1)', () => {
+  it('a COUNT that comes back whole is evidence; a short one is split down to the action the relay lacks', async () => {
+    resetCanonicalHeld()
+    const ids = Array.from({ length: 300 }, (_, i) => hex(64, i + 7))
+    const lacks = new Set([ids[17], ids[250]])
+    let asks = 0
+    const found = await auditCanonical(pk, ids, async (batch) => { asks++; return batch.filter((id) => !lacks.has(id)).length })
+    expect(found).toBe(298)
+    expect(canonicalHolds(ids[17])).toBe(false)
+    expect(canonicalHolds(ids[250])).toBe(false)
+    expect(canonicalHolds(ids[18])).toBe(true)
+    expect(asks).toBeLessThan(40)
+    resetCanonicalHeld()
+    // No answer is no evidence.
+    expect(await auditCanonical(pk, ids, async () => null)).toBe(0)
+    expect(canonicalHolds(ids[0])).toBe(false)
+    resetCanonicalHeld()
+  })
 })

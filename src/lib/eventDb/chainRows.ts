@@ -267,6 +267,8 @@ export interface ChainRead {
    * again (lib/events.ts rulesHeld). Absent from an older worker's answer.
    */
   ruled?: string[]
+  /** Ids whose row says the relay named in the read holds it (`seen`): the canonical relay's evidence (lib/canonicalHeld.ts). */
+  canonical?: string[]
   stats: Record<string, unknown>
   held: boolean
   savedAt: number
@@ -275,7 +277,7 @@ export interface ChainRead {
 }
 
 /** One identity's chain in order, or null when none is kept. Throws when the rows and the record disagree, which a commit cannot leave. */
-export async function readChain(db: IDBDatabase, pubkey: string): Promise<ChainRead | null> {
+export async function readChain(db: IDBDatabase, pubkey: string, canonical?: string): Promise<ChainRead | null> {
   const tx = db.transaction([CHAINS, EVENTS], 'readonly')
   const record = await request(tx.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
   if (!record) return null
@@ -286,12 +288,14 @@ export async function readChain(db: IDBDatabase, pubkey: string): Promise<ChainR
   const published: string[] = []
   const checked: string[] = []
   const ruled: string[] = []
+  const held: string[] = []
   for (const r of rows) {
+    if (canonical && r.seen?.includes(canonical)) held.push(r.id)
     if (r.acked === 1) published.push(r.id)
     if (r.nip01 === 1) checked.push(r.id)
     if (verdictOf(r, CHAIN_RULES_EPOCH) === 1) ruled.push(r.id)
   }
-  return { events: rows.map(eventOf), published, checked, ruled, stats: record.stats, held: record.held, savedAt: record.savedAt, generation: record.generation, headId: record.headId }
+  return { events: rows.map(eventOf), published, checked, ruled, canonical: held, stats: record.stats, held: record.held, savedAt: record.savedAt, generation: record.generation, headId: record.headId }
 }
 
 /** A branch of this device set aside: never written over, read by nothing that reads the chain. */
@@ -523,7 +527,9 @@ function readsTheSame(whole: NostrEvent, slim: NostrEvent): boolean {
  * A row is slimmed only when all of these hold, in the transaction that
  * writes it: it is a row of this chain; its signature was checked (NIP-01
  * flag 1); a relay has it (acked), so the whole action is never only here;
- * and it hashes to its id as it is, so the bytes slimmed are the bytes that
+ * the canonical relay is known to hold it (its `seen` names it: markSeen,
+ * lib/canonicalHeld.ts), so it can always be had whole again and never needs
+ * sending from here; and it hashes to its id as it is, so the bytes slimmed are the bytes that
  * were checked. The slim form is made and checked before anything is written:
  * it names itself (isSlim), and the chain rules read it as they read the whole
  * (readsTheSame). Each batch is one transaction, so a row is whole or slim,
@@ -532,7 +538,7 @@ function readsTheSame(whole: NostrEvent, slim: NostrEvent): boolean {
  * its place, its flags and its verdict, which the rules reach the same way on
  * both forms.
  */
-export async function slimChainRows(db: IDBDatabase, pubkey: string, ids: string[]): Promise<SlimRun> {
+export async function slimChainRows(db: IDBDatabase, pubkey: string, ids: string[], canonical: string): Promise<SlimRun> {
   const run: SlimRun = { slimmed: 0, kept: 0, unread: null }
   for (let i = 0; i < ids.length; i += SLIM_BATCH) {
     const batch = ids.slice(i, i + SLIM_BATCH)
@@ -545,7 +551,7 @@ export async function slimChainRows(db: IDBDatabase, pubkey: string, ids: string
       const rows = await Promise.all(batch.map((id) => request(events.get(id)) as Promise<EventRow | undefined>))
       for (const row of rows) {
         const id = row?.id
-        if (!row || !id || row.chainOf !== pubkey || row.nip01 !== 1 || row.acked !== 1) { run.kept++; continue }
+        if (!row || !id || row.chainOf !== pubkey || row.nip01 !== 1 || row.acked !== 1 || !row.seen?.includes(canonical)) { run.kept++; continue }
         const whole = eventOf(row)
         let sound = false
         try { sound = getEventHash(whole) === row.id } catch { sound = false }
@@ -572,6 +578,31 @@ export async function slimChainRows(db: IDBDatabase, pubkey: string, ids: string
 }
 
 /**
+ * Note in these rows of `pubkey`'s that `relay` holds them (their `seen`): the
+ * canonical relay's evidence, so the next page knows it too (lib/canonicalHeld.ts).
+ * A row not there yet is left alone. Never removes a relay.
+ */
+export async function markSeen(db: IDBDatabase, pubkey: string, ids: string[], relay: string): Promise<number> {
+  let marked = 0
+  for (let i = 0; i < ids.length; i += SLIM_BATCH) {
+    const batch = ids.slice(i, i + SLIM_BATCH)
+    const tx = db.transaction(EVENTS, 'readwrite')
+    marked += await inTransaction(tx, async () => {
+      const events = tx.objectStore(EVENTS)
+      const rows = await Promise.all(batch.map((id) => request(events.get(id)) as Promise<EventRow | undefined>))
+      let n = 0
+      for (const row of rows) {
+        if (!row || row.pubkey !== pubkey || row.seen?.includes(relay)) continue
+        events.put({ ...row, seen: [...(row.seen ?? []), relay] })
+        n++
+      }
+      return n
+    })
+  }
+  return marked
+}
+
+/**
  * The trust boundary of the NIP-01 flag (onosendai/event-db-design.md, 3.4). A
  * row flagged 1 had its signature checked, and that Schnorr check is never run
  * again. Its id is still recomputed on every load, because that costs
@@ -593,7 +624,7 @@ export async function slimChainRows(db: IDBDatabase, pubkey: string, ids: string
  * signature worker, and ids are recomputed in chunks, with the page given a
  * turn between them.
  */
-export async function checkChainRows(db: IDBDatabase, pubkey: string, opts: { verify: boolean } = { verify: true }): Promise<ChainCheck> {
+export async function checkChainRows(db: IDBDatabase, pubkey: string, opts: { verify: boolean; canonical?: string } = { verify: true }): Promise<ChainCheck> {
   const tx = db.transaction([CHAINS, EVENTS], 'readonly')
   const record = await request(tx.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
   const rows = record ? await request(tx.objectStore(EVENTS).index('byChain').getAll(placesBelow(pubkey, record.length))) as EventRow[] : []
@@ -611,7 +642,10 @@ export async function checkChainRows(db: IDBDatabase, pubkey: string, opts: { ve
       result.rehashed++
       // A slim row (lib/slimEvent.ts) cannot hash to its id: its placeholder is
       // the hash of the rest instead, so damage is caught as surely.
-      if (getEventHash(event) !== row.id && !isSlim(event)) result.bad.push(row.id)
+      if (getEventHash(event) === row.id) continue
+      // Compact only once a relay took it and the canonical relay is known to
+      // hold it (slimChainRows): a compact row without both was never made here.
+      if (!isSlim(event) || row.acked !== 1 || (opts.canonical !== undefined && !row.seen?.includes(opts.canonical))) result.bad.push(row.id)
     }
   }
   await flagRows(db, flips)

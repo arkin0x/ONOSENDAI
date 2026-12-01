@@ -328,6 +328,7 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     await bar.press('OUTSIDE')
     const outside = (): Host | undefined => bar.buttons('OUTSIDE')[0]
     expect(outside()?.props['aria-pressed']).toBe(true)
+    // The height chosen before the room (HEIGHT) is not the room's (HEIGHT + 2): it comes back as it was, not one up.
     expect(S().deployHeight).toBe(HEIGHT)
     S().setDeployBag({ riddle: 'kept' })
     await tap(bar, 'Larger fade end')
@@ -342,6 +343,18 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     S().cancelDeploy()
   })
 })
+
+/** Press the button saying `words` inside the group labelled `group`. */
+async function pressIn(bar: Mounted, group: string, words: string): Promise<void> {
+  const g = bar.all().find((h) => h.props['aria-label'] === group)
+  if (!g) throw new Error(`no group ${group}`)
+  const find = (h: Host | string): Host | undefined => typeof h === 'string' ? undefined : h.type === 'button' && textOf(h) === words ? h : h.children.map(find).find(Boolean)
+  const b = find(g)
+  if (!b) throw new Error(`no ${words} in ${group}`)
+  if (b.props.disabled) throw new Error(`${words} in ${group} is disabled`)
+  ;(b.props.onClick as () => void)()
+  await new Promise((r) => setTimeout(r, 5))
+}
 
 describe('START, REPEAT and WALK ONLY on the deploy bar (owner ruling 2026-11-30)', () => {
   it('set the item\'s play settings in place, and EVERY ENTRY only for something that starts by itself', async () => {
@@ -360,12 +373,57 @@ describe('START, REPEAT and WALK ONLY on the deploy bar (owner ruling 2026-11-30
     expect(bar.buttons('EVERY ENTRY')[0]?.props.disabled).toBe(true)
     await bar.press('LOOP')
     expect(pendingAudio().loop).toBe(true)
-    const walkOn = bar.all().find((h) => h.type === 'button' && textOf(h) === 'ON' && bar.all().some((g) => g.props['aria-label'] === 'Walk only'))
-    expect(walkOn).toBeDefined()
-    S().setDeployAudioPlay({ walkOnly: true })
+    // WALK ONLY by its own buttons.
+    await pressIn(bar, 'Walk only', 'ON')
     expect(pendingAudio().walkOnly).toBe(true)
+    await pressIn(bar, 'Walk only', 'OFF')
+    expect(pendingAudio().walkOnly).toBe(false)
     // The spheres are untouched by any of it.
     expect(pendingAudio().fade).toBeUndefined()
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+})
+
+describe('the cards, reviewed (#1030)', () => {
+  it('REPEAT goes back to ONCE when START becomes ON TAP from EVERY ENTRY; LOOP is kept', async () => {
+    S().startDeployAudio({ ...audio, autoplay: true, loop: false, retrigger: 'auto' })
+    S().setDeployHeight(HEIGHT)
+    const bar = await mount(<DeployBar />)
+    await pressIn(bar, 'Start', 'ON TAP')
+    expect(pendingAudio()).toMatchObject({ autoplay: false, loop: false, retrigger: 'once' })
+    await pressIn(bar, 'Start', 'BY ITSELF')
+    await pressIn(bar, 'Repeat', 'LOOP')
+    await pressIn(bar, 'Start', 'ON TAP')
+    expect(pendingAudio()).toMatchObject({ autoplay: false, loop: true })
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
+  it('a tap on the choice already lit does nothing at all', async () => {
+    S().startDeployAudio({ ...audio, autoplay: true, loop: true })
+    S().setDeployHeight(HEIGHT)
+    const bar = await mount(<DeployBar />)
+    const before = S().pending
+    await pressIn(bar, 'Repeat', 'LOOP')
+    await pressIn(bar, 'Start', 'BY ITSELF')
+    expect(S().pending).toBe(before)
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
+  it('while it hides, the cards are disabled and a stepper changes nothing', async () => {
+    S().startDeployAudio({ ...audio, fade: 1 })
+    S().setDeployHeight(HEIGHT)
+    useShards.setState({ deployStatus: 'working' })
+    const bar = await mount(<DeployBar />)
+    const deck = bar.all().find((h) => h.type === 'fieldset')
+    expect(deck?.props.disabled).toBe(true)
+    const b = stepper(bar, 'Larger sphere')
+    ;(b.props.onPointerDown as (e: unknown) => void)({ clientX: 0, clientY: 0, stopPropagation: () => undefined, preventDefault: () => undefined })
+    ;(b.props.onPointerUp as () => void)()
+    expect(pendingAudio().fade).toBe(1)
+    useShards.setState({ deployStatus: 'idle' })
     await bar.unmount()
     S().cancelDeploy()
   })

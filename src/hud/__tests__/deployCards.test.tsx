@@ -57,6 +57,10 @@ describe('the status line', () => {
     expect(stripFor({ ...QUIET, lookRefusal: 'too large to wear' })).toMatchObject({ tone: 'red', go: 'model' })
   })
 
+  it('left OUTSIDE a room at its own height with nowhere else to go: says so, in red, and points at ROOM', () => {
+    expect(stripFor({ ...QUIET, outsideStuck: 'Vault' })).toMatchObject({ tone: 'red', label: 'BESIDE THE DOOR', go: 'room' })
+  })
+
   it('the rest, in order: placed here, for a chest, kept on this device, comments left, cut off', () => {
     expect(stripFor({ ...QUIET, placedHere: true, chestName: 'Cache' }).label).toBe('PLACED HERE')
     expect(stripFor({ ...QUIET, chestName: 'Cache', cardsLocal: { note: 'n' } })).toMatchObject({ label: 'FOR CHEST', text: 'Cache' })
@@ -114,7 +118,8 @@ describe('the bar\'s size and look', () => {
     const section = rule('.deploybar') + CSS.slice(from, CSS.indexOf('@media (prefers-reduced-motion: reduce) {\n  .deploybar__spin', from))
     expect(section.length).toBeGreaterThan(5000)
     expect(section).not.toMatch(/\bborder:\s*1px|border-radius:(?!\s*50%)|clip-path:\s*polygon|outline:\s*1px/)
-    expect(BAR.match(/className="deploybar__deploy chamfered"/g)?.length).toBe(2)
+    expect(BAR).toContain('className="deploybar__deploy chamfered"')
+    expect(BAR).toContain('className="deploybar__deploy deploybar__decline chamfered"')
   })
 
   it('animates only the card in view, and holds still under reduced motion', () => {
@@ -128,3 +133,4 @@ describe('the bar\'s size and look', () => {
     for (const C of Object.values(CARD_ART)) expect(renderToStaticMarkup(<C />)).toMatch(/^<svg class="dcart dcart--[a-z-]+" viewBox="0 0 96 96"/)
   })
 })
+

@@ -148,10 +148,23 @@ describe('ADD on a door, by its buttons (4.8)', () => {
     S().setDeployHeight(HEIGHT)
     const bar = await mount(<DeployBar />)
     expect(bar.says('North Door')).toBe(true)
+    // The status line, through the bar: who can find it.
+    expect(bar.says('whoever opens North Door')).toBe(true)
     await bar.press('OUTSIDE')
     // The card stays, now on OUTSIDE: nothing in the bar moved.
     expect(bar.says('North Door')).toBe(true)
+    expect(bar.says('whoever opens North Door')).toBe(false)
+    expect(bar.says('anyone viewing here')).toBe(true)
     expect(choice(bar, 'OUTSIDE').props['aria-pressed']).toBe(true)
+    expect(S().deployHeight).toBe(HEIGHT + 1)
+    // − steps over the room's own height, and + brings it back over it (review of #1030).
+    const lower = bar.all().find((h) => h.props['aria-label'] === 'Lower height')!
+    ;(lower.props.onPointerDown as (e: unknown) => void)({ clientX: 0, clientY: 0, stopPropagation: () => undefined, preventDefault: () => undefined })
+    ;(lower.props.onPointerUp as () => void)()
+    expect(S().deployHeight).toBe(HEIGHT - 1)
+    const higher = bar.all().find((h) => h.props['aria-label'] === 'Higher height')!
+    ;(higher.props.onPointerDown as (e: unknown) => void)({ clientX: 0, clientY: 0, stopPropagation: () => undefined, preventDefault: () => undefined })
+    ;(higher.props.onPointerUp as () => void)()
     expect(S().deployHeight).toBe(HEIGHT + 1)
     await bar.press(/^HIDE$/)
     await vi.waitFor(() => expect(S().mine.some((d) => d.text === 'left out')).toBe(true))
@@ -162,6 +175,24 @@ describe('ADD on a door, by its buttons (4.8)', () => {
     S().cancelDeploy()
     // CANCEL ends it: the next placement asks again, IN ROOM.
     expect(S().deployLeaveOut).toEqual([])
+  })
+
+  it('OUTSIDE at the device\'s height limit goes one height down instead (review of #1030)', async () => {
+    await sealedDoor()
+    const ceiling = S().deployCeiling
+    useShards.setState({ deployCeiling: () => HEIGHT })
+    try {
+      S().startDeployMessage('at the limit')
+      S().setDeployHeight(HEIGHT)
+      const bar = await mount(<DeployBar />)
+      await bar.press('OUTSIDE')
+      expect(S().deployHeight).toBe(HEIGHT - 1)
+      expect(bar.says('anyone viewing here')).toBe(true)
+      await bar.unmount()
+    } finally {
+      useShards.setState({ deployCeiling: ceiling })
+      S().cancelDeploy()
+    }
   })
 
   it('IN ROOM takes it back into the room, at the room\'s height', async () => {
@@ -195,6 +226,10 @@ describe('the chip while a door moves', () => {
     expect(moving.says('North Door')).toBe(true)
     expect(choice(moving, 'IN ROOM').props.disabled).toBe(true)
     expect(choice(moving, 'OUTSIDE').props.disabled).toBe(true)
+    // Its height is shown, with its key's cost, but not stepped: a door keeps its height (review of #1030).
+    expect(moving.all().find((h) => h.props['aria-label'] === 'Lower height')?.props.disabled).toBe(true)
+    expect(moving.all().find((h) => h.props['aria-label'] === 'Higher height')?.props.disabled).toBe(true)
+    expect(moving.says('A DOOR KEEPS ITS HEIGHT') || moving.says('HOSAKA')).toBe(true)
     await moving.unmount()
     S().cancelDeploy()
     // The same card on anything else can be flipped. In both cubes, the innermost room takes it, whatever height.

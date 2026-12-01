@@ -15,7 +15,7 @@ if (typeof localStorage === 'undefined') {
   }
 }
 
-import { useShards, type DeployPending, type PlacedLast } from '../useShards'
+import { outsideHeight, useShards, type DeployPending, type PlacedLast } from '../useShards'
 
 const ROOM = '0:6:0:0:0'
 const S = () => useShards.getState()
@@ -39,5 +39,13 @@ describe('the ROOM card\'s choice', () => {
     expect(S().deployLeaveOut).toEqual([ROOM])
     useShards.setState({ pending: { type: 'message', text: 'two' } })
     expect(S().deployLeaveOut).toEqual([])
+  })
+})
+
+describe('OUTSIDE\'s height (owner ruling 2026-11-30, review of #1030)', () => {
+  it('one up; one down at the device\'s limit; none only when neither is a height', () => {
+    expect(outsideHeight(6, 20)).toBe(7)
+    expect(outsideHeight(6, 6)).toBe(5)
+    expect(outsideHeight(0, 0)).toBeNull()
   })
 })

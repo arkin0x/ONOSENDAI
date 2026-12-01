@@ -78,7 +78,7 @@ export function flipTo(index: number, by: number, count: number): number {
 export function DeployCards({ cards, locked = false, jump = null }: { cards: DeployCardSpec[]; locked?: boolean; jump?: { id: string; n: number } | null }): JSX.Element {
   const [current, setCurrent] = useState(cards[0]?.id ?? '')
   const last = useRef(0)
-  const track = useRef<HTMLDivElement | null>(null)
+  const track = useRef<HTMLFieldSetElement | null>(null)
   const root = useRef<HTMLDivElement | null>(null)
   const pager = useRef<HTMLDivElement | null>(null)
   const ids = cards.map((c) => c.id)
@@ -96,8 +96,11 @@ export function DeployCards({ cards, locked = false, jump = null }: { cards: Dep
     return first.offsetWidth + gap
   }
 
+  // The cards as of this render, for the listeners attached once below (the wheel keeps its sum across renders).
+  const cardsRef = useRef(cards)
+  cardsRef.current = cards
   const goTo = useCallback((i: number, smooth = true) => {
-    const id = cards[i]?.id
+    const id = cardsRef.current[i]?.id
     if (!id) return
     setCurrent(id)
     last.current = i
@@ -108,7 +111,7 @@ export function DeployCards({ cards, locked = false, jump = null }: { cards: Dep
     const p = pager.current
     const tile = isEl(p) ? p.querySelector<HTMLElement>(`[data-card="${id}"]`) : null
     tile?.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: smooth && !reducedMotion() ? 'smooth' : 'auto' })
-  }, [cards])
+  }, [])
 
   useEffect(() => {
     if (!jump) return
@@ -158,11 +161,11 @@ export function DeployCards({ cards, locked = false, jump = null }: { cards: Dep
       const by = sum > 0 ? 1 : -1
       sum = 0
       restUntil = now + WHEEL_REST_MS
-      goTo(flipTo(last.current, by, cards.length))
+      goTo(flipTo(last.current, by, cardsRef.current.length))
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
-  }, [goTo, cards.length])
+  }, [goTo])
 
   // PageUp and PageDown flip while something is lined up, wherever focus is (but a field).
   useEffect(() => {
@@ -170,12 +173,14 @@ export function DeployCards({ cards, locked = false, jump = null }: { cards: Dep
     const onKey = (e: KeyboardEvent): void => {
       if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return
       if (e.code !== 'PageUp' && e.code !== 'PageDown') return
+      // A modal over the bar keeps its own keys.
+      if (typeof document !== 'undefined' && document.querySelector?.('[aria-modal="true"], .modal')) return
       e.preventDefault()
-      goTo(flipTo(last.current, e.code === 'PageDown' ? 1 : -1, cards.length))
+      goTo(flipTo(last.current, e.code === 'PageDown' ? 1 : -1, cardsRef.current.length))
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [goTo, cards.length])
+  }, [goTo])
 
   // The arrows, with focus inside the bar: the bar's, not the build cursor's.
   const onKeyDown = (e: ReactKeyboardEvent): void => {
@@ -204,9 +209,10 @@ export function DeployCards({ cards, locked = false, jump = null }: { cards: Dep
           <PagerTile key={c.id} card={c} on={i === index} first={!!c.group && (i === 0 || cards[i - 1].group !== c.group)} onPick={() => goTo(i)} />
         ))}
       </div>
-      <div ref={track} className="dcards__track" onScroll={onScroll} onFocus={onFocus}>
+      {/* While it hides, every control on the cards is disabled (a fieldset does that for all of them); they still flip. */}
+      <fieldset ref={track} className="dcards__track" disabled={locked} onScroll={onScroll} onFocus={onFocus}>
         {cards.map((c, i) => <Card key={c.id} card={c} i={i} n={cards.length} current={i === index} />)}
-      </div>
+      </fieldset>
       <span className="dcards__live" aria-live="polite">{live.current}</span>
     </div>
   )
@@ -224,13 +230,16 @@ function PagerTile({ card, on, first, onPick }: { card: DeployCardSpec; on: bool
         aria-label={card.label}
         title={card.label}
         data-card={card.id}
-        className={`dcards__tile chamfered${on ? ' is-on' : ''}${card.dim ? ' is-dim' : ''}${card.room ? ' is-room' : ''}`}
+        className={`dcards__tile${on ? ' is-on' : ''}${card.dim ? ' is-dim' : ''}${card.room ? ' is-room' : ''}`}
         onClick={onPick}
         {...noCallout}
       >
-        <Icon size={14} strokeWidth={2} aria-hidden />
-        <span className="dcards__tile-name">{card.label}</span>
-        {card.warn && <i className={`dcards__dot dcards__dot--${card.warn}`} aria-hidden="true" />}
+        {/* The tile a finger hits is 40px tall; its face is the chamfered square inside. */}
+        <span className="dcards__face chamfered">
+          <Icon size={14} strokeWidth={2} aria-hidden />
+          <span className="dcards__tile-name">{card.label}</span>
+          {card.warn && <i className={`dcards__dot dcards__dot--${card.warn}`} aria-hidden="true" />}
+        </span>
       </button>
     </>
   )
@@ -298,8 +307,12 @@ export function CardControls({ children, label }: { children: ReactNode; label?:
   return <div className="dcard__controls" role={label ? 'group' : undefined} aria-label={label}>{children}</div>
 }
 
-/** One choice of a segmented control: lit while it is the one in use. */
-export function Choice({ on, onPick, children, title, disabled, room = false, small = false, label }: { on: boolean; onPick: () => void; children: ReactNode; title?: string; disabled?: boolean; room?: boolean; small?: boolean; label?: string }): JSX.Element {
+/**
+ * One choice of a segmented control: lit while it is the one in use. A tap on
+ * the lit one does nothing (picking what is already picked has no side
+ * effect, review of #1030), unless it is a `toggle` (ORBIT), which a tap turns off.
+ */
+export function Choice({ on, onPick, children, title, disabled, room = false, small = false, label, toggle = false }: { on: boolean; onPick: () => void; children: ReactNode; title?: string; disabled?: boolean; room?: boolean; small?: boolean; label?: string; toggle?: boolean }): JSX.Element {
   return (
     <button
       type="button"
@@ -308,7 +321,7 @@ export function Choice({ on, onPick, children, title, disabled, room = false, sm
       aria-label={label}
       title={title}
       disabled={disabled}
-      onClick={onPick}
+      onClick={() => { if (!on || toggle) onPick() }}
       {...noCallout}
     >{children}</button>
   )

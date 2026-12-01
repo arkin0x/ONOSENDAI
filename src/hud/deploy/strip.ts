@@ -39,6 +39,8 @@ export interface StripInput {
   placedHere: boolean
   /** Sealing into a room of yours: its door's name. */
   roomName: string | null
+  /** Left OUTSIDE a room but still at its height, with no other height to go to (the device's limit both ways): the room's name. */
+  outsideStuck?: string | null
   /** Aimed into a chest: its name. */
   chestName: string | null
   /** A blueprint card, or a chest with one, kept on this device. */
@@ -60,6 +62,7 @@ export function stripFor(o: StripInput): Strip {
   if (o.lookRefusal) return { tone: 'red', icon: 'alert', label: 'MODEL TOO BIG', text: '', title: o.lookRefusal, go: 'model' }
   if (o.objectRefusal) return { tone: 'red', icon: 'alert', label: 'TOO BIG', text: 'split it into parts', title: o.objectRefusal }
   if (o.bagRefusal) return { tone: 'red', icon: 'alert', label: 'BAG FULL', text: o.roomName ? 'try OUTSIDE' : 'try another height', title: `${o.bagRefusal.line} ${o.bagRefusal.detail}`.trim(), go: o.roomName ? 'room' : 'height' }
+  if (o.outsideStuck) return { tone: 'red', icon: 'door', label: 'BESIDE THE DOOR', text: 'no other height here', title: `At ${o.outsideStuck}'s own height, outside it, this lands in the public bag beside the door. This device has no other height to hide it at here.`, go: 'room' }
   if (o.roomName) return { tone: 'room', icon: 'door', label: 'FOUND BY', text: `whoever opens ${o.roomName}`, title: 'Sealed to this door: only whoever opens it finds this', go: 'room' }
   if (o.placedHere) return { tone: 'dim', icon: 'pin', label: 'PLACED HERE', text: 'move to place another', title: 'The last one is here. Move, or change how it goes out, to place another' }
   if (o.chestName !== null) return { tone: 'cyan', icon: 'chest', label: 'FOR CHEST', text: o.chestName, title: `Signs it here, at this size and pose, for the chest "${o.chestName}". Nothing is published until the chest is hidden.` }

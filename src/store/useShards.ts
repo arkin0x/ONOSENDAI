@@ -930,6 +930,18 @@ export function hereInRoom(mine: readonly MyDeployment[], door: MyDeployment): M
 }
 
 /** The height the hide bar's HIDE AT HEIGHT was set to: the one a room's height stands in for while the placement joins that room. */
+/**
+ * Where a placement left OUTSIDE a room goes when it would be at the room's
+ * own height, inside the room's region, which is the public bag beside the
+ * door (DECK-0004 §3.7.4; owner ruling 2026-11-30): one height up, or one
+ * down at the device's `ceiling`, or null when neither can be.
+ */
+export function outsideHeight(roomHeight: number, ceiling: number): number | null {
+  if (roomHeight + 1 <= ceiling) return roomHeight + 1
+  if (roomHeight - 1 >= 0) return roomHeight - 1
+  return null
+}
+
 export function chosenHeight(s: Pick<ShardsState, 'deployHeight' | 'deployRoomSnap'>): number {
   return s.deployRoomSnap?.chosen ?? s.deployHeight
 }
@@ -1859,7 +1871,7 @@ interface ShardsState {
    * when the cursor leaves the room or the X leaves it out. Null when none.
    */
   deployRoomSnap: { room: string; chosen: number; kept: { up: boolean; follow: boolean; hint: BagSettings['hint'] } } | null
-  /** SEAL IN ROOM on a MOVE or EDIT: the thing moved joins the room under it, as a new placement would. Off until asked; every new deploy starts it off. */
+  /** IN ROOM on the ROOM card for a MOVE or EDIT (once SEAL IN ROOM): the thing moved joins the room under it, as a new placement would. Off until asked; every new deploy starts it off. */
   deploySealMove: boolean
   setDeploySealMove: (on: boolean) => void
   /** Join the room under the placement, or leave it, as autoRoomFor says now. Called on every change it depends on; safe to call again. */
@@ -4386,8 +4398,11 @@ export const useShards = create<ShardsState>((set, get) => {
       // Left out, the room lets go of the height at once (syncRoomSnap, on this store's own change).
       get().setDeployLeaveOut(room)
       if (get().deployHeight !== roomHeight) return
+      // One up, or one down at the device's limit; neither, and the status line says so (DeployBar).
+      const off = outsideHeight(roomHeight, get().deployCeiling())
+      if (off === null) return
       set({ deployHeightAuto: false })
-      get().setDeployHeight(roomHeight + 1)
+      get().setDeployHeight(off)
     },
     deployRoomSnap: null,
     deploySealMove: false,
@@ -4497,7 +4512,10 @@ export const useShards = create<ShardsState>((set, get) => {
     setDeployAudioPlay: (patch) => {
       const p = get().pending
       if (p?.type !== 'audio' || get().deployStatus === 'working') return
-      edit({ pending: { ...p, audio: { ...p.audio, ...patch } } })
+      const audio = { ...p.audio, ...patch }
+      // EVERY ENTRY is a one-shot's trigger: something started by a tap has none, so REPEAT goes back to ONCE.
+      if (!audio.autoplay && !audio.loop && audio.retrigger === 'auto') audio.retrigger = 'once'
+      edit({ pending: { ...p, audio } })
     },
     setDeployFadeEnd: (fadeEnd) => {
       const p = get().pending
@@ -5197,7 +5215,7 @@ export const useShards = create<ShardsState>((set, get) => {
       // Which door's room this lands in, at exactly that door's height (R1). X left it out (R2).
       const into = sealingDoor(get(), cs.identity.pubkey, at, plane, deployHeight)
       if (into && !into.secret) {
-        set({ deployStatus: 'error', deployError: `${into.name} stands here, and this device does not know its secret. OPEN it first, or leave this one out with the ×.` })
+        set({ deployStatus: 'error', deployError: `${into.name} is here, and this device does not know its secret. OPEN it first, or choose OUTSIDE on the ROOM card.` })
         return
       }
       // The room's key as this device already holds it: no key work, nothing bought (review of #633).

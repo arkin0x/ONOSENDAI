@@ -111,7 +111,7 @@ import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
 import { clampWhole, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
-import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, copyLinedUp, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards } from '../store/useShards'
+import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, outsideHeight, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, copyLinedUp, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards } from '../store/useShards'
 import { aimedPoint } from '../lib/chests'
 import { snapOffered } from '../lib/pose'
 import { MAX_RIDDLE_LENGTH } from '../lib/hidden'
@@ -166,20 +166,60 @@ export const PAST_HEIGHT_LINE = `Past height ${SCAN_MAX_HEIGHT}, discovery will 
 /** The lucide icon for each status line (deploy/strip.ts). */
 const STRIP_ICONS: Record<StripIcon, LucideIcon> = { alert: TriangleAlert, door: DoorClosedLocked, users: Users, eye: Eye, device: Cpu, chest: Archive, comments: MessageSquareText, cut: Scissors, pin: MapPin }
 
-/** The status line: one line, always there. With `go`, a tap flips to the card that fixes it. */
+/**
+ * The status line: one line, always there, a button whose words are read out
+ * as they change. With `go`, a tap flips to the card that fixes it; without,
+ * a tap shows the whole sentence for a moment (a phone has no tooltips).
+ */
 export function StatusLine({ strip, onGo }: { strip: Strip; onGo?: (card: string) => void }): JSX.Element {
   const Icon = STRIP_ICONS[strip.icon]
-  const inner = (
-    <>
-      <Icon size={13} strokeWidth={2.25} aria-hidden />
-      <b className="dstrip__label">{strip.label}</b>
-      {strip.text && <span className="dstrip__text">{strip.text}</span>}
-      {strip.go && onGo && <GoArrow />}
-    </>
+  const [told, setTold] = useState(false)
+  const timer = useRef<number | undefined>(undefined)
+  useEffect(() => () => { if (timer.current) window.clearTimeout(timer.current) }, [])
+  const tap = (): void => {
+    if (strip.go && onGo) { onGo(strip.go); return }
+    if (!strip.title) return
+    setTold(true)
+    if (timer.current) window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setTold(false), 4000)
+  }
+  return (
+    <div className="dstrip__wrap">
+      {/* The button is a finger's 40px tall; the line it shows is 22px. */}
+      <button type="button" className="dstrip__hit" aria-label={`${strip.label} ${strip.text}`.trim()} onClick={tap} {...noCallout}>
+        <span className={`dstrip dstrip--${strip.tone} chamfered`} title={strip.title}>
+          <Icon size={13} strokeWidth={2.25} aria-hidden />
+          <span className="dstrip__words" aria-live="polite">
+            <b className="dstrip__label">{strip.label}</b>
+            {strip.text && <span className="dstrip__text"> {strip.text}</span>}
+          </span>
+          {strip.go && onGo && <GoArrow />}
+        </span>
+      </button>
+      {told && strip.title && <span className="dstrip__told chamfered" role="note">{strip.title}</span>}
+    </div>
   )
-  return strip.go && onGo
-    ? <button type="button" className={`dstrip dstrip--${strip.tone} chamfered`} title={strip.title} role="status" onClick={() => onGo(strip.go!)} {...noCallout}>{inner}</button>
-    : <div className={`dstrip dstrip--${strip.tone} chamfered`} title={strip.title} role="status">{inner}</div>
+}
+
+/** How long HOSAKA's yes ignores taps after it appears, so a double tap on HIDE never pays (review of #1030). */
+export const ASK_ARM_MS = 600
+
+/** HOSAKA's ask: NOT NOW where HIDE was, then the yes with its price and wait, armed only after ASK_ARM_MS. */
+export function AskRow({ ask }: { ask: { sats: number | null; seconds: number | null } }): JSX.Element {
+  const shownAt = useRef(Date.now())
+  return (
+    <div className="deploybar__actions deploybar__ask">
+      <button className="deploybar__deploy deploybar__decline chamfered" onClick={() => useShards.getState().declineDeploy()} {...noCallout}>NOT NOW</button>
+      <button
+        className="deploybar__cancel deploybar__yes chamfered"
+        onClick={() => { if (Date.now() - shownAt.current >= ASK_ARM_MS) useShards.getState().confirmDeploy() }}
+        {...noCallout}
+      >
+        <span>{ask.sats !== null ? `${ask.sats} SATS` : 'VIA HOSAKA'}</span>
+        {ask.seconds !== null && <small>{waitLabel(ask.seconds).toUpperCase()}</small>}
+      </button>
+    </div>
+  )
 }
 
 /**
@@ -381,7 +421,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const hopLimit = useCalibration((s) => s.hopHeight)
   // Scroll-safe: the bar scrolls on a phone, and a scroll that starts on a
   // stepper must stay a scroll (arkinox, 2026-10-01).
-  const bind = useRepeatable({ scrollSafe: true })
+  // While it hides, nothing on the cards changes what goes out: a held stepper stops (the cards are disabled too).
+  const bindRaw = useRepeatable({ scrollSafe: true })
+  const bind = (action: () => void): ReturnType<typeof bindRaw> => bindRaw(() => { if (useShards.getState().deployStatus !== 'working') action() })
   const bag = useShards((s) => s.deployBag)
   const mine = useShards((s) => s.mine)
   // What a chest wears (the model row), and that model, for the fit and the size limit.
@@ -477,7 +519,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   }, [planned, bagRows, height, bag, me, sealingId, editRow, plane])
   // Too big for its bag even with entries moved out: the deploy would refuse it, so the button is off and the BAG row says what to do.
   const tooBig = !!meter?.refusal || !!meter?.objectRefusal
-  // A MOVE or EDIT keeps its own bag (review of #633): a room under it is offered, SEAL IN ROOM, never taken on its own.
+  // A MOVE or EDIT keeps its own bag (review of #633): a room under it is offered (the ROOM card on OUTSIDE), never taken on its own.
   const offer = useMemo(
     () => (pending && moving && !sealMove ? autoRoomFor({ mine, pending, deployLeaveOut: leaveOut, deployDoorHeight: chosenRoom, deployHeight: height, deployRoomSnap: snap, deploySealMove: true }, me, cursor, plane) : null),
     [pending, moving, sealMove, mine, leaveOut, chosenRoom, height, snap, me, cursor, plane],
@@ -520,12 +562,26 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     () => autoFitHeight({ shard, wearsLook: !!lookModel, fitShape, unit, cursor, step, aimed: aimed.points, seedFit, autoMax }),
     [shard, lookModel, fitShape, unit, cursor, step, autoMax, aimed, seedFit],
   )
+  // A room of yours under the cursor that this placement is left OUTSIDE of:
+  // its own height there is the public bag beside its door (DECK-0004
+  // §3.7.4), so nothing here ever lands on it (owner ruling 2026-11-30).
+  const leftOutOf = !sealing ? (moving ? offer : roomUnder) : null
+  const avoid = leftOutOf?.height ?? null
   useEffect(() => {
     // Once placed, its height is fixed with its place, whatever the cursor does while the modal is filled.
     if (!heightAuto || !fitting || filling) return
     const want = fitH ?? autoMax
-    if (want !== useShards.getState().deployHeight) useShards.getState().setDeployHeight(want)
-  }, [heightAuto, fitting, fitH, autoMax, filling])
+    const to = avoid !== null && want === avoid ? outsideHeight(avoid, ceiling) ?? want : want
+    if (to !== useShards.getState().deployHeight) useShards.getState().setDeployHeight(to)
+  }, [heightAuto, fitting, fitH, autoMax, filling, avoid, ceiling])
+  // A MOVE or EDIT starts OUTSIDE: at the room's own height it goes one up too (one down at the limit).
+  useEffect(() => {
+    if (!moving || avoid === null || height !== avoid) return
+    const off = outsideHeight(avoid, ceiling)
+    if (off === null) return
+    useShards.setState({ deployHeightAuto: false })
+    useShards.getState().setDeployHeight(off)
+  }, [moving, avoid, height, ceiling])
   const fitModel = shard ?? (aimed.points.length === 0 ? fitShape : null)
   // ADD on a door (4.8): what is placed next starts at the door's height, set by hand from then on.
   const into = useShards((s) => s.deployInto)
@@ -610,6 +666,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     bagRefusal: meter?.refusal ? { line: bagTooBigLine(bagRows.length > 0, sealingId !== null), detail: meter.refusal } : null,
     placedHere: here && !working,
     roomName: sealing?.name ?? null,
+    outsideStuck: avoid !== null && height === avoid && leftOutOf ? leftOutOf.name : null,
     chestName: intoChest ? chestName ?? '' : null,
     cardsLocal: cardsLocal ? { note: CARDS_LOCAL_NOTE } : null,
     leftRegion: moving && movedRegion !== null && region !== movedRegion,
@@ -620,6 +677,14 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     pastTitle: PAST_HEIGHT_LINE,
   })
 
+  // A dot on the pager tile of the card that fixes what the status line warns of (and on BAG and MODEL for their refusals).
+  const warnFor = (id: string): 'red' | 'amber' | null => {
+    if (id === 'bag' && (meter?.refusal || meter?.objectRefusal)) return 'red'
+    if (id === 'model' && lookRefusal) return 'red'
+    if (strip.go === id && (strip.tone === 'red' || strip.tone === 'amber')) return strip.tone
+    return null
+  }
+
   // ---- The cards, most used first, the bag's last (the approved design, owner 2026-11-30). ----
   const st = useShards.getState
   const room = sealing ?? (moving ? offer : roomUnder)
@@ -627,7 +692,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // A door moving stays in the bag that holds it (R7): its room is shown, not chosen.
   const roomFixed = door && moving
   const roomCard: DeployCardSpec | null = room && !intoChest ? {
-    id: 'room', label: 'ROOM', icon: DoorClosedLocked, art: roomIn ? 'room-in' : 'room-out', room: true,
+    id: 'room', label: 'ROOM', icon: DoorClosedLocked, art: roomIn ? 'room-in' : 'room-out', room: true, warn: warnFor('room'),
     body: (
       <>
         <CardValue small room>{room.name}</CardValue>
@@ -660,22 +725,35 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // is held, so a captured `height` would set the same number again and again.
   const heightFoot = route !== 'local'
     ? (quote ? `HOSAKA · ${quote.sats} SATS · ${quote.seconds !== null ? waitLabel(quote.seconds).toUpperCase() : 'TIME UNKNOWN'}${willAsk ? ' · ASKS FIRST' : cloudMode === 'auto' ? ' · AUTO' : ''}` : 'HOSAKA · PRICE NOT KNOWN YET')
-    : snap ? 'THE ROOM’S HEIGHT' : fit.auto && fit.height !== null && fit.cause === 'contents' && height > 0 ? 'RAISED TO HOLD WHAT IS INSIDE' : height === 0 ? 'THIS EXACT GIBSON' : localSeconds !== null ? `THIS DEVICE · ${waitLabel(localSeconds).toUpperCase()}` : 'THIS DEVICE'
+    : snap ? 'THE ROOM’S HEIGHT' : door && moving ? 'A DOOR KEEPS ITS HEIGHT' : fit.auto && fit.height !== null && fit.cause === 'contents' && height > 0 ? 'RAISED TO HOLD WHAT IS INSIDE' : height === 0 ? 'THIS EXACT GIBSON' : localSeconds !== null ? `THIS DEVICE · ${waitLabel(localSeconds).toUpperCase()}` : 'THIS DEVICE'
   const heightTitle = route !== 'local'
     ? (quote ? `Computed by HOSAKA, ${quote.seconds !== null ? waitLabel(quote.seconds) : 'time unknown'} · ${quote.sats} sats from your balance${willAsk ? ', asked first' : cloudMode === 'auto' ? ', without asking (AUTO)' : ''}.` : `Computed by HOSAKA; its price for 2^${height} is not known yet.`)
     : localEst
-  const heightCard: DeployCardSpec | null = !intoChest && !(door && moving) ? {
-    id: 'height', label: 'HEIGHT', icon: Scan, art: 'height', dim: !!snap, warn: tooBig && !sealing ? 'red' : strip.go === 'height' && strip.tone === 'amber' ? 'amber' : null,
+  // In a room the room's height holds; a door moving keeps its own (R7): either way, shown with its key's price, not stepped.
+  const heightFixed = !!snap || (door && moving)
+  const lowest = door ? 1 : 0
+  const skip = (h: number, by: number): number => (avoid !== null && h === avoid ? h + by : h)
+  const highest = skip(ceiling, -1)
+  const stepHeight = (by: number): void => {
+    const s = st()
+    const next = skip(s.deployHeight + by, by)
+    if (next < lowest || next > ceiling) return
+    useShards.setState({ deployHeightAuto: false })
+    s.setDeployHeight(next)
+  }
+  const heightCard: DeployCardSpec | null = !intoChest ? {
+    id: 'height', label: 'HEIGHT', icon: Scan, art: 'height', dim: !!snap, warn: warnFor('height'),
     body: (
       <>
         <CardValue tip={height === 0 ? 'this exact gibson' : `found within ${formatCellSize(height)}`}>{height}</CardValue>
         <CardFoot title={[heightTip, heightTitle].filter(Boolean).join('. ') || undefined}>{heightFoot}</CardFoot>
         <CardControls>
           {/* In a room, the room's height holds: OUTSIDE on the ROOM card gives the steppers back. */}
-          <button className="dcard__btn dcard__step chamfered" {...bind(() => { useShards.setState({ deployHeightAuto: false }); st().setDeployHeight(st().deployHeight - 1) })} disabled={!!snap || height <= (door ? 1 : 0)} aria-label="Lower height">−</button>
-          <button className="dcard__btn dcard__step chamfered" {...bind(() => { useShards.setState({ deployHeightAuto: false }); st().setDeployHeight(st().deployHeight + 1) })} disabled={!!snap || height >= ceiling} aria-label="Higher height">+</button>
+          {/* OUTSIDE a room, its own height is stepped over (DECK-0004 §3.7.4). */}
+          <button className="dcard__btn dcard__step chamfered" {...bind(() => stepHeight(-1))} disabled={heightFixed || height <= lowest} aria-label="Lower height">−</button>
+          <button className="dcard__btn dcard__step chamfered" {...bind(() => stepHeight(1))} disabled={heightFixed || height >= highest} aria-label="Higher height">+</button>
           {/* Back to the height that holds the whole model, and following it again: only by this tap. */}
-          <Choice small on={heightAuto && fitting} disabled={!fitting || !!snap} title={fitting ? 'The smallest height that holds it, following the cursor and the scale' : 'Nothing to fit: the height is yours'} onPick={() => useShards.setState({ deployHeightAuto: true })}>AUTO</Choice>
+          <Choice small on={heightAuto && fitting} disabled={!fitting || heightFixed} title={fitting ? 'The smallest height that holds it, following the cursor and the scale' : 'Nothing to fit: the height is yours'} onPick={() => useShards.setState({ deployHeightAuto: true })}>AUTO</Choice>
         </CardControls>
       </>
     ),
@@ -706,7 +784,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   } : null
 
   const lookCard: DeployCardSpec | null = pending.type === 'chest' && look ? {
-    id: 'model', label: 'MODEL', icon: Shapes, art: 'model', warn: lookRefusal ? 'red' : null,
+    id: 'model', label: 'MODEL', icon: Shapes, art: 'model', warn: warnFor('model'),
     body: <LookRow choices={door ? DOOR_LOOKS : CHEST_LOOKS} look={look} refusal={lookRefusal} size={lookSize} />,
   } : null
 
@@ -803,7 +881,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         <CardControls>
           <button className="dcard__btn dcard__step chamfered" {...bind(() => st().setDeploySpin(st().deploySpin - 1))} disabled={!up || follow} aria-label="Turn counterclockwise">−</button>
           <button className="dcard__btn dcard__step chamfered" {...bind(() => st().setDeploySpin(st().deploySpin + 1))} disabled={!up || follow} aria-label="Turn clockwise">+</button>
-          <Choice small on={follow} disabled={!up} title="Orbit the view to aim it" onPick={() => st().setDeployFollow(!st().deployFollow)}>ORBIT</Choice>
+          <Choice small toggle on={follow} disabled={!up} title="Orbit the view to aim it" onPick={() => st().setDeployFollow(!st().deployFollow)}>ORBIT</Choice>
         </CardControls>
       </>
     ),
@@ -817,7 +895,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     : door && !moving
       ? [roomCard, roomSizeCard, lookCard, stepCard, heightCard, scaleCard, turnCard, walkCard]
       : door && moving
-        ? [roomCard, stepCard, lookCard, scaleCard, turnCard, walkCard]
+        ? [roomCard, stepCard, lookCard, heightCard, scaleCard, turnCard, walkCard]
         : pending.type === 'chest'
           ? [roomCard, lookCard, stepCard, heightCard, scaleCard, turnCard, walkCard]
           : pending.type === 'shard'
@@ -861,16 +939,13 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             <button className="deploybar__cancel chamfered" disabled={working && !mining} title={mining ? 'Stop mining; nothing is hidden' : working ? 'Already hiding; it finishes where you placed it' : placed ? 'Stop placing this one; Esc leaves build mode' : undefined} onClick={() => st().cancelDeploy(true)}>CANCEL</button>
           </div>
         ) : (
-          // The ask takes the button's place: the same green, now the yes, with the price and the wait on it.
-          <div className="deploybar__actions deploybar__ask">
-            <button className="deploybar__deploy chamfered" onClick={() => st().confirmDeploy()} {...noCallout}>
-              {ask.sats !== null ? `${ask.sats} SATS` : 'HIDE VIA HOSAKA'}{ask.seconds !== null ? ` · ${waitLabel(ask.seconds).toUpperCase()}` : ''}
-            </button>
-            <button className="deploybar__cancel deploybar__decline chamfered" onClick={() => st().declineDeploy()} {...noCallout}>NOT NOW</button>
-          </div>
+          // The ask: NOT NOW where HIDE was, so a second tap on HIDE never pays;
+          // the yes, with its price and wait, beside it, and deaf for a moment
+          // after it appears (review of #1030).
+          <AskRow ask={ask} />
         )}
         {ask
-          ? <div className="dstrip dstrip--cyan chamfered" role="status"><Cloud size={13} strokeWidth={2.25} aria-hidden /><b className="dstrip__label">HOSAKA</b><PayTerms className="deploybar__terms" /></div>
+          ? <div className="dstrip__wrap"><div className="dstrip dstrip--cyan chamfered" role="status"><Cloud size={13} strokeWidth={2.25} aria-hidden /><b className="dstrip__label">HOSAKA</b><PayTerms className="deploybar__terms" /></div></div>
           : <StatusLine strip={strip} onGo={(id) => setJump({ id, n: (jump?.n ?? 0) + 1 })} />}
       </div>
       <DeployCards cards={cards} locked={working} jump={jump} />

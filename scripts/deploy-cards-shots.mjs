@@ -15,14 +15,21 @@ import { mkdirSync } from 'node:fs'
 const URL = process.argv[2] ?? 'http://localhost:5288/'
 const OUT = process.argv[3] ?? 'deploy-cards-shots'
 mkdirSync(OUT, { recursive: true })
+// The owner's phone, phones with Safari's toolbars showing (what is left visible),
+// the iPhone SE, and laptops: the bar takes what the dock allows (35% of the height).
 const SIZES = [
   { name: '412x915', w: 412, h: 915, touch: true },
+  { name: '390x664', w: 390, h: 664, touch: true, short: true },
+  { name: '375x667', w: 375, h: 667, touch: true, short: true },
+  { name: '1366x650', w: 1366, h: 650, touch: false, short: true },
   { name: '1280x800', w: 1280, h: 800, touch: false },
 ]
+// On the short screens, the modes with the most in a card.
+const SHORT = new Set(['shard', 'shard-bag', 'message-riddle', 'door', 'audio', 'hosaka', 'aim', 'room-in', 'room-out'])
 const ONLY = process.env.ONLY ?? null
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
-for (const size of SIZES.filter((s) => !ONLY || s.name === ONLY)) {
+for (const size of SIZES.filter((s) => !ONLY || ONLY.split(',').includes(s.name))) {
   const ctx = await browser.newContext(size.touch ? { viewport: { width: size.w, height: size.h }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: size.w, height: size.h } })
   await ctx.route((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
@@ -69,7 +76,19 @@ for (const size of SIZES.filter((s) => !ONLY || s.name === ONLY)) {
     const bar = page.locator('.deploybar').first()
     if (!(await bar.count())) { console.log(size.name, mode, 'NO BAR'); return }
     const box = await bar.boundingBox()
-    console.log(size.name, mode, 'bar', Math.round(box.width), 'x', Math.round(box.height))
+    // Nothing on the card in view covers anything: its controls start below its name, value and foot, and inside the card.
+    const fit = await page.evaluate(() => {
+      const card = document.querySelector('.dcard.is-current')
+      if (!card) return 'no card'
+      const r = (q) => card.querySelector(q)?.getBoundingClientRect()
+      const cardBox = card.getBoundingClientRect()
+      const c = r('.dcard__controls') ?? { top: cardBox.bottom, bottom: cardBox.bottom }
+      const above = ['.dcard__head', '.dcard__value', '.dcard__foot', '.dcard__art'].map(r).filter(Boolean)
+      const overlap = above.some((b) => b.bottom > c.top + 0.5)
+      const clipped = c.bottom > cardBox.bottom + 0.5
+      return overlap ? 'OVERLAP' : clipped ? 'CLIPPED' : 'ok'
+    })
+    console.log(size.name, mode, 'bar', Math.round(box.width), 'x', Math.round(box.height), 'card', fit)
     await page.screenshot({ path: `${OUT}/${mode}-${size.name}.png` })
     await bar.screenshot({ path: `${OUT}/bar-${mode}-${size.name}.png` })
   }
@@ -81,6 +100,8 @@ for (const size of SIZES.filter((s) => !ONLY || s.name === ONLY)) {
     }, tower)
   }
   const run = async (mode, fn, card, after) => {
+    if (size.short && !SHORT.has(mode)) return
+    if (process.env.MODES && !process.env.MODES.split(',').includes(mode)) return
     try { await ensureTower(); await enterBuild(); await page.evaluate(fn); await shoot(mode, card, after) } catch (e) { console.log(size.name, mode, 'failed', e.message) }
     await cancel()
   }

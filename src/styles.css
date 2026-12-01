@@ -5646,7 +5646,7 @@ select.avatars__input option:checked {
   white-space: nowrap;
 }
 .deploybar__again { --border-c: var(--ok); color: var(--ok); }
-.deploybar__actions { display: flex; gap: 6px; height: 34px; min-width: 0; }
+.deploybar__actions { display: flex; gap: 6px; height: 40px; min-width: 0; }
 .deploybar__deploy {
   flex: 1 1 0;
   min-width: 0;
@@ -5686,13 +5686,36 @@ select.avatars__input option:checked {
   cursor: pointer;
 }
 .deploybar__cancel:disabled { opacity: 0.4; cursor: default; }
-.deploybar__decline { width: auto; padding: 0 12px; white-space: nowrap; }
-/* HOSAKA's yes carries its price and wait: tighter, so the whole of it fits. */
-.deploybar__ask .deploybar__deploy { font-size: 10px; letter-spacing: 0.06em; }
+.deploybar__deploy.deploybar__decline { --border-c: rgba(200, 245, 255, 0.3); --fill: rgba(6, 14, 22, 0.9); color: var(--fg); font-weight: 400; font-size: 10px; letter-spacing: 0.16em; }
+/* HOSAKA's yes, beside NOT NOW (never where HIDE was): green, its price and wait whole. */
+.deploybar__cancel.deploybar__yes { width: auto; flex: 1 1 0; min-width: 0; padding: 0 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; --border-c: var(--ok); --fill: var(--ok); color: #05070d; font-weight: 800; font-size: 11px; letter-spacing: 0.08em; white-space: nowrap; overflow: hidden; }
+/* The price on one line, the wait under it, so the whole of both fits the half width. */
+.deploybar__yes small { font-size: 8px; font-weight: 700; letter-spacing: 0.1em; opacity: 0.8; }
 /* While it hides: the same word and width, a spinner beside it. */
 .deploybar__spin { flex: none; animation: spin 0.9s linear infinite; }
 
 /* The status line (hud/deploy/strip.ts): one line, always there. */
+.dstrip__wrap { flex: none; position: relative; height: 22px; }
+/* A finger's 40px round the 22px line: the button reaches 9px past it each way, the line it shows is 22px. */
+.dstrip__hit { position: absolute; left: 0; right: 0; top: -9px; bottom: -9px; display: flex; align-items: center; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; -webkit-touch-callout: none; }
+.dstrip__wrap > .dstrip { position: absolute; left: 0; right: 0; top: 0; }
+.dstrip__words { min-width: 0; display: flex; gap: 7px; overflow: hidden; }
+.dstrip__told {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 5;
+  padding: 7px 9px;
+  --chamfer: 6px;
+  --border-c: var(--accent);
+  --fill: rgba(4, 10, 16, 0.97);
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  color: #fff;
+  white-space: normal;
+}
 .dstrip {
   flex: none;
   box-sizing: border-box;
@@ -5714,7 +5737,6 @@ select.avatars__input option:checked {
   white-space: nowrap;
   overflow: hidden;
 }
-button.dstrip { cursor: pointer; }
 .dstrip svg { flex: none; }
 .dstrip__label { flex: none; font-size: 9px; font-weight: 700; letter-spacing: 0.14em; }
 .dstrip__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px #000; }
@@ -5736,7 +5758,7 @@ button.dstrip { cursor: pointer; }
   flex: none;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 0;
   height: 28px;
   overflow-x: auto;
   overflow-y: hidden;
@@ -5746,26 +5768,35 @@ button.dstrip { cursor: pointer; }
   padding: 0 10px;
 }
 .dcards__pager::-webkit-scrollbar { display: none; }
+/* A finger's 40px: the tile reaches 6px above and below the 28px row, its chamfered face the 28px square inside. */
 .dcards__tile {
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 40px;
+  margin: -6px 0;
   display: grid;
   place-items: center;
   padding: 0;
   border: 0;
-  --chamfer: 5px;
-  --border-c: rgba(0, 229, 255, 0.28);
-  --fill: rgba(6, 14, 22, 0.9);
+  background: none;
   color: #9fc3d3;
   font-family: inherit;
   cursor: pointer;
   -webkit-touch-callout: none;
 }
-.dcards__tile.is-on { --border-c: var(--accent); --fill: var(--accent); color: #05070d; }
-.dcards__tile.is-dim { opacity: 0.45; }
-.dcards__tile.is-room { --border-c: rgba(255, 59, 78, 0.75); color: #ff8a95; }
-.dcards__tile.is-room.is-on { --border-c: #ff3b4e; --fill: #ff3b4e; color: #fff; }
+.dcards__face {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  --chamfer: 5px;
+  --border-c: rgba(0, 229, 255, 0.28);
+  --fill: rgba(6, 14, 22, 0.9);
+}
+.dcards__tile.is-on .dcards__face { --border-c: var(--accent); --fill: var(--accent); color: #05070d; }
+.dcards__tile.is-dim .dcards__face { opacity: 0.45; }
+.dcards__tile.is-room .dcards__face { --border-c: rgba(255, 59, 78, 0.75); color: #ff8a95; }
+.dcards__tile.is-room.is-on .dcards__face { --border-c: #ff3b4e; --fill: #ff3b4e; color: #fff; }
 .dcards__tile-name { display: none; }
 .dcards__dot { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
 .dcards__dot--red { background: var(--danger); }
@@ -5773,6 +5804,10 @@ button.dstrip { cursor: pointer; }
 .dcards__track {
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
   display: flex;
   gap: 6px;
   overflow-x: auto;
@@ -5795,9 +5830,10 @@ button.dstrip { cursor: pointer; }
   scroll-snap-stop: always;
   display: grid;
   grid-template-columns: var(--dcard-art, 64px) minmax(0, 1fr);
-  align-content: start;
-  column-gap: 10px;
-  padding: 9px 9px 56px;
+  /* Name, value, meter, foot, a spring, then the controls: rows, so nothing ever covers anything. */
+  grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
+  column-gap: var(--dcard-gap, 10px);
+  padding: var(--dcard-pad, 9px);
   overflow: hidden;
   --chamfer: 11px;
   --border-c: rgba(0, 229, 255, 0.45);
@@ -5807,7 +5843,7 @@ button.dstrip { cursor: pointer; }
 .dcard.is-room { --border-c: rgba(255, 59, 78, 0.75); }
 .dcard__art {
   grid-column: 1;
-  grid-row: 1 / span 6;
+  grid-row: 1 / 6;
   width: var(--dcard-art, 64px);
   height: var(--dcard-art, 64px);
   display: grid;
@@ -5882,7 +5918,7 @@ button.dstrip { cursor: pointer; }
 }
 .dcard__meter > span { position: absolute; left: 1px; top: 1px; bottom: 1px; display: block; max-width: calc(100% - 2px); background: var(--ok); }
 .dcard__meter.is-full > span { background: var(--danger); }
-.dcard__controls { position: absolute; left: 9px; right: 9px; bottom: 9px; height: 38px; display: flex; gap: 5px; }
+.dcard__controls { grid-column: 1 / -1; grid-row: 6; height: 40px; margin-top: var(--dcard-pad, 9px); display: flex; gap: 5px; min-width: 0; }
 .dcard__seg { flex: 1 1 auto; display: flex; gap: 5px; min-width: 0; }
 .dcard__btn {
   flex: 1 1 0;
@@ -5929,8 +5965,8 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   flex: 1 1 auto;
   min-width: 0;
   box-sizing: border-box;
-  height: 38px;
-  padding: 10px;
+  height: 40px;
+  padding: 11px 10px;
   border: 0;
   resize: none;
   background: transparent;
@@ -5956,8 +5992,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   .deploybar__actions { grid-column: 1 / -1; grid-row: 2; }
   .dcards { display: grid; grid-template-columns: 212px minmax(0, 1fr); gap: 10px; }
   .dcards__pager { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 20px; align-content: start; gap: 3px; height: auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 0; -webkit-mask-image: none; mask-image: none; }
-  .dcards__tile { width: auto; height: 20px; display: flex; align-items: center; justify-content: flex-start; gap: 6px; padding: 0 6px; font-size: 8.5px; letter-spacing: 0.06em; white-space: nowrap; overflow: hidden; }
-  .dcards__tile svg { flex: none; }
+  .dcards__tile { width: auto; height: 20px; margin: 0; display: block; font-size: 8.5px; letter-spacing: 0.06em; }
+  .dcards__face { width: 100%; height: 20px; box-sizing: border-box; display: flex; align-items: center; justify-content: flex-start; gap: 6px; padding: 0 6px; white-space: nowrap; overflow: hidden; }
+  .dcards__face svg { flex: none; }
   .dcards__tile-name { display: inline; overflow: hidden; text-overflow: ellipsis; }
   .dcards__dot { top: 7px; right: 5px; }
   .dcards__sep { grid-column: 1 / -1; height: 16px; padding: 4px 0 0 2px; box-shadow: inset 0 1px 0 rgba(0, 229, 255, 0.25); }
@@ -5968,6 +6005,38 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   .dcard__btn { font-size: 11px; }
   .dcard__btn.is-small { font-size: 9.5px; }
   .dcard__btn.dcard__step { font-size: 22px; }
+}
+
+/* Short screens (owner's review of #1030: a phone with Safari's toolbars shows
+   660 to 750px; a laptop 650 to 770px). The dock caps the bar at 35% of what
+   is visible, under the 294px (278px) it wants, so the bar takes what the dock
+   allows and everything inside shrinks to fit it, the 40px targets kept:
+   a smaller animation, less padding, the name and status lines tighter. */
+@media (max-width: 899px) and (max-height: 839px), (min-width: 900px) and (max-height: 794px) {
+  .deploybar { height: 35dvh; gap: 4px; padding: 6px 7px; --chamfer: 11px; }
+  .deploybar__head { gap: 4px; }
+  .deploybar__titleline { height: 18px; }
+  .deploybar__title { font-size: 11px; }
+  .dstrip, .dstrip__wrap { height: 20px; }
+  .dcards { gap: 4px; }
+  .dcards__pager { height: 26px; }
+  .dcards__tile { height: 38px; margin: -6px 0; }
+  .dcards__face { width: 26px; height: 26px; }
+  .dcard { --dcard-art: 36px; --dcard-pad: 5px; --dcard-gap: 8px; }
+  .dcard__art { --chamfer: 6px; }
+  .dcard__head { font-size: 9px; }
+  .dcard__value { font-size: 20px; margin-top: 1px; }
+  .dcard__value--word { font-size: 13px; margin-top: 2px; }
+  .dcard__foot { min-height: 0; margin-top: 1px; -webkit-line-clamp: 1; line-clamp: 1; }
+  /* The bytes and the form say it; the meter is the first thing to go. */
+  .dcard__meter { display: none; }
+}
+/* A desktop that is short as well as wide keeps its two-column pager, with shorter rows. */
+@media (min-width: 900px) and (max-height: 794px) {
+  .dcards__pager { grid-auto-rows: 17px; gap: 2px; }
+  .dcards__tile { height: 17px; margin: 0; }
+  .dcards__face { width: 100%; height: 17px; }
+  .dcard { --dcard-art: 56px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .deploybar__spin { animation: none; }

@@ -25,7 +25,7 @@ import { makeTerrainMaterial } from '../../terrain/terrainMaterial'
 /** A blend as plain factors: [src, dst] for alpha. */
 type AlphaBlend = { blendSrcAlpha: number; blendDstAlpha: number }
 
-function factor(f: number, srcA: number, dstA: number): number {
+function factor(f: number, srcA: number): number {
   if (f === ZeroFactor) return 0
   if (f === OneFactor) return 1
   if (f === SrcAlphaFactor) return srcA
@@ -35,7 +35,7 @@ function factor(f: number, srcA: number, dstA: number): number {
 
 /** The alpha a texel holds after a fragment of alpha `srcA` is blended over `dstA` (AddEquation). */
 function alphaAfter(b: AlphaBlend, srcA: number, dstA: number): number {
-  return srcA * factor(b.blendSrcAlpha, srcA, dstA) + dstA * factor(b.blendDstAlpha, srcA, dstA)
+  return srcA * factor(b.blendSrcAlpha, srcA) + dstA * factor(b.blendDstAlpha, srcA)
 }
 
 /** three's NormalBlending for a material that is not premultiplied: alpha is One, OneMinusSrcAlpha. */

@@ -59,12 +59,12 @@
  */
 
 import type { Filter } from 'nostr-tools/filter'
-import { regionKeyAt } from '../shardCrypto'
+import { decryptForRegion, regionKeyAt } from '../shardCrypto'
 import { noBroadcast } from '../noBroadcast'
 import { ACTION_KIND, type NostrEvent } from '../events'
 import { CELLS, chunkKey, type ChunkBase } from '../terrain/coords'
 import {
-  LAYER_KIND, LAYER_MAX_BYTES, baseRevision, countedLayers, freeTextWithinBounds, inHome, layerShape, resolveStack, serializedBytes, surveysOf,
+  LAYER_KIND, LAYER_MAX_BYTES, baseRevision, countedLayers, freeTextWithinBounds, inHome, layerShape, parsePlaintext, resolveStack, serializedBytes, surveysOf,
   type StackLayer, type StackView,
 } from '../terrain/blockLayer'
 import { readLayer, type KeyStatus } from '../terrain/layerReader'
@@ -123,6 +123,8 @@ export const NB_LOOKBACK_S = 15 * 60
  * the layer too.
  */
 export const NB_SKEW_S = 2 * 60
+/** No date a layer gives is taken as a hint before v2 began (lib/tv/tape.ts V2_EPOCH; repeated here, as tape.ts imports this module's neighbours). */
+const V2_EPOCH_S = 1787455607
 /** Builder keys whose first use (the hint keyStatus looks from) one reader keeps. */
 export const TV_FIRST_USE_KEPT = 4096
 /** Region keys kept by one reader: one a chunk, 32 bytes and a lookup id. */
@@ -384,10 +386,8 @@ export class TvTerrainReader {
     const d = this.deps
     const cheap = new Map<string, NostrEvent[]>()
     for (const [lookupId, list] of seen) cheap.set(lookupId, [...list.values()].filter((ev) => d.verify(ev) && serializedBytes(ev) <= LAYER_MAX_BYTES && freeTextWithinBounds(ev)))
-    for (const list of cheap.values()) for (const ev of list) {
-      const was = this.firstUse.get(ev.pubkey)
-      if (was === undefined || ev.created_at < was) touch(this.firstUse, ev.pubkey, ev.created_at)
-    }
+    for (const [lookupId, list] of cheap) for (const ev of list) await this.noteFirstUse(ev, byLookup.get(lookupId)!)
+    this.alive()
     trim(this.firstUse, TV_FIRST_USE_KEPT)
     // The no-broadcast verdicts of the whole batch, asked once per author.
     await this.judgeBroadcast([...cheap.values()].flat())
@@ -403,6 +403,33 @@ export class TvTerrainReader {
       this.evictChunks(k)
     }
     this.version++
+  }
+
+  /**
+   * The earliest time a layer says its builder key was in use, kept as the
+   * key's hint (TvTerrainDeps keyStatus): its own `created_at`, or a plane's
+   * first survey (`surveyed`), which is earlier. A layer keeps only its
+   * newest version, so its `created_at` can be days after the key was named,
+   * thousands of the author's actions later; a survey's date stays where the
+   * build began. Opened only for a key whose status is not known yet. A
+   * date is only where to look: the key counts only on a naming the author
+   * signed (lib/terrain/builderStatus.ts).
+   */
+  private async noteFirstUse(ev: NostrEvent, base: ChunkBase): Promise<void> {
+    let at = ev.created_at
+    const author = layerShape(ev)?.author
+    const st = author ? this.statuses.get(`${author}|${ev.pubkey}`) : undefined
+    if (!st || st.s === 'unknown') {
+      const enc = layerShape(ev)?.encrypted
+      const text = enc ? await decryptForRegion(this.regionKey(base).key, enc).catch(() => null) : null
+      const plain = text ? parsePlaintext(text) : null
+      for (const pl of plain?.planes ?? []) {
+        const s1 = (pl as { survey?: unknown; surveyed?: unknown }).surveyed
+        if ((pl as { survey?: unknown }).survey === true && Number.isInteger(s1) && (s1 as number) >= V2_EPOCH_S && (s1 as number) < at) at = s1 as number
+      }
+    }
+    const was = this.firstUse.get(ev.pubkey)
+    if (was === undefined || at < was) touch(this.firstUse, ev.pubkey, at)
   }
 
   /** Let the least lately used chunks go past the caps, never a pinned one or the one just read. */

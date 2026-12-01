@@ -60,22 +60,36 @@
         if (!w.WebGL2RenderingContext) lacks.push('3D graphics (WebGL 2)');
         var ap = Array.prototype;
         if (typeof Object.hasOwn !== 'function' || typeof ap.at !== 'function' || typeof ap.findLast !== 'function' || typeof w.structuredClone !== 'function') lacks.push('a recent web engine (Safari 15.4 or newer)');
+        // iPadOS 13 and later says Macintosh, so this covers every iPad too.
         var apple = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent);
 
         function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
-        function show(title, lines, detail, reload) {
+        function show(title, lines, detail, reload, plain) {
           var draw = function () {
             var root = d.getElementById('root');
             // Only over the wordmark: once the app has drawn (boot.tsx), it says what went wrong itself.
             if (!root || w.__onosendaiDrawn) return;
             var html = '<div class="cannot-run" role="alert"><img src="/logo.png" alt="ONOSENDAI" width="1969" height="354"><h1>' + esc(title) + '</h1>';
             for (var i = 0; i < lines.length; i++) html += '<p>' + esc(lines[i]) + '</p>';
-            html += '<ul><li>iPhone or iPad: iOS or iPadOS 15.4 or newer. Every browser there runs on Safari, so the iOS version is what counts. Settings, General, Software Update.</li><li>Computer or Android: a current Chrome, Firefox, Edge or Safari.</li></ul>';
+            if (!plain) html += '<ul><li>iPhone or iPad: iOS or iPadOS 15.4 or newer. Every browser there runs on Safari, so the iOS version is what counts. Settings, General, Software Update.</li><li>Computer or Android: a current Chrome, Firefox, Edge or Safari.</li></ul>';
             if (detail) html += '<p class="cannot-run__detail">' + esc(detail) + '</p>';
             if (reload) html += '<button type="button" onclick="location.reload()">RELOAD</button>';
             root.innerHTML = html + '</div>';
           };
           if (d.getElementById('root')) draw(); else d.addEventListener('DOMContentLoaded', draw);
+        }
+
+        // Apple devices are held at the door until they work (arkinox, 2026-12-01: the tutorial's chest never appears on the latest iPhone or macOS).
+        // ?apple=1 lets this device in for testing and remembers it; ?apple=0 forgets it (src/lib/preflight.ts).
+        var pass = null, m = /[?&]apple=([01])/.exec((w.location && w.location.search) || '');
+        try {
+          if (m) w.localStorage.setItem('onosendai.appleTest', m[1]);
+          pass = w.localStorage.getItem('onosendai.appleTest');
+        } catch (e) { pass = m && m[1]; }
+        if (apple && pass !== '1') {
+          w.__onosendaiUnsupported = ['Apple'];
+          show('Apple compatibility is coming', ['Please use any other device.'], null, false, true);
+          return;
         }
 
         if (lacks.length) {

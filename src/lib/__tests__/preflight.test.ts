@@ -33,7 +33,17 @@ interface Page {
 }
 
 /** Runs the preflight in a page of its own. `strip` runs first, in that page, to take away what an older browser lacks. */
-function run({ webgl2 = true, strip = '', drawn = false, parsed = true, ua = 'Mozilla/5.0 (iPad; CPU OS 15_8 like Mac OS X)' } = {}) {
+const IPAD = 'Mozilla/5.0 (iPad; CPU OS 15_8 like Mac OS X)'
+const ANDROID = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36'
+
+/** A localStorage of its own per page; `null` is a browser that throws on it (a private window, blocked site data). */
+function storage(init: Record<string, string> | null) {
+  if (init === null) return { getItem: () => { throw new Error('SecurityError') }, setItem: () => { throw new Error('SecurityError') } }
+  const m = new Map(Object.entries(init))
+  return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, String(v)) }, map: m }
+}
+
+function run({ webgl2 = true, strip = '', drawn = false, parsed = true, ua = ANDROID, search = '', stored = {} as Record<string, string> | null } = {}) {
   const listeners: Record<string, Array<(e?: unknown) => void>> = {}
   const timers: Array<() => void> = []
   const root = { innerHTML: WORDMARK }
@@ -42,6 +52,8 @@ function run({ webgl2 = true, strip = '', drawn = false, parsed = true, ua = 'Mo
   const docListeners: Record<string, Array<() => void>> = {}
   const page: Record<string, unknown> = {
     navigator: { userAgent: ua },
+    location: { search },
+    localStorage: storage(stored),
     document: {
       getElementById: (id: string) => (id === 'root' && rootThere ? root : null),
       addEventListener: (type: string, fn: () => void) => { (docListeners[type] ??= []).push(fn) },
@@ -61,7 +73,7 @@ function run({ webgl2 = true, strip = '', drawn = false, parsed = true, ua = 'Mo
     for (const fn of listeners[type] ?? []) fn(e)
   }
   const elapse = (): void => { for (const fn of timers.splice(0)) fn() }
-  return { page: page as Page, root, fire, elapse }
+  return { page: page as Page, root, fire, elapse, store: page.localStorage as ReturnType<typeof storage> }
 }
 
 describe('the preflight', () => {
@@ -82,7 +94,7 @@ describe('the preflight', () => {
   })
 
   it('says in words that a browser without WebGL 2 cannot run it, and what can', () => {
-    const { page, root } = run({ webgl2: false })
+    const { page, root } = run({ webgl2: false, ua: IPAD, search: '?apple=1' })
     expect(page.__onosendaiUnsupported).toEqual(['3D graphics (WebGL 2)'])
     expect(root.innerHTML).toMatch(/class="cannot-run"/)
     expect(root.innerHTML).toMatch(/can’t run in this browser/)
@@ -91,6 +103,36 @@ describe('the preflight', () => {
     // An Apple device without WebGL 2 may be in Lockdown Mode.
     expect(root.innerHTML).toMatch(/Lockdown Mode/)
     expect(root.innerHTML).not.toMatch(/RELOAD/)
+  })
+
+  it('holds every Apple device at the door: iPhone, iPad (which says Macintosh) and Mac', () => {
+    for (const ua of [
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+      IPAD,
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15',
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    ]) {
+      const { page, root } = run({ ua })
+      expect(page.__onosendaiUnsupported, ua).toEqual(['Apple'])
+      expect(root.innerHTML, ua).toMatch(/class="cannot-run"/)
+      expect(root.innerHTML, ua).toMatch(/Apple compatibility is coming/)
+      expect(root.innerHTML, ua).toMatch(/Please use any other device\./)
+      expect(root.innerHTML, ua).not.toMatch(/iOS or iPadOS 15\.4/)
+      expect(root.innerHTML, ua).not.toMatch(/RELOAD/)
+    }
+  })
+
+  it('lets an Apple device in with ?apple=1, remembers it, and ?apple=0 forgets it', () => {
+    const opened = run({ ua: IPAD, search: '?apple=1' })
+    expect(opened.page.__onosendaiUnsupported).toBeUndefined()
+    expect(opened.root.innerHTML).toBe(WORDMARK)
+    expect(opened.store.map!.get('onosendai.appleTest')).toBe('1')
+
+    expect(run({ ua: IPAD, stored: { 'onosendai.appleTest': '1' } }).page.__onosendaiUnsupported).toBeUndefined()
+    expect(run({ ua: IPAD, search: '?x=2&apple=0', stored: { 'onosendai.appleTest': '1' } }).page.__onosendaiUnsupported).toEqual(['Apple'])
+    // No storage at all (a private window): ?apple=1 still lets this load in, and without it the door holds.
+    expect(run({ ua: IPAD, search: '?apple=1', stored: null }).page.__onosendaiUnsupported).toBeUndefined()
+    expect(run({ ua: IPAD, stored: null }).page.__onosendaiUnsupported).toEqual(['Apple'])
   })
 
   it('run in the head before #root exists, it puts its page in once the document is parsed', () => {

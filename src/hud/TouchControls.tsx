@@ -93,7 +93,7 @@ import { moveUnderWay } from '../lib/buildCursor'
 import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { onAvatar, useBuilder } from '../store/useBuilder'
-import { buildHeld, commitSettling, cycleMode, goBack, leaveWalk, padMode, pressSecond, recall, type PadMode } from '../store/padMode'
+import { buildHeld, commitSettling, cycleMode, goBack, leaveWalk, padMode, pressSecond, recall, wayBack, type PadMode } from '../store/padMode'
 import { DEFAULT_MODES, modeInfo, nextInRing, useEffectiveModes, useModeRoles, useModes } from '../store/modeOrder'
 import { useCover } from '../hooks/useCover'
 import { ForwardArrow3D, ReverseArrow3D } from './ui/FlyArrows'
@@ -290,7 +290,7 @@ export function TouchControls(): JSX.Element {
   // Steps pressed in WALK and not yet proven, queued or still being walked:
   // STOP has something to stop.
   const behind = useWalk((s) => s.behind + (s.open ? 1 : 0) + (s.falling ? 1 : 0) + (s.riding ? 1 : 0))
-  // The mode WALK was entered from: the dim mode button names it, and goes back to it.
+  // The mode WALK was entered from: the dim mode button names it (wayBack), and goes back to it.
   const walkFrom = useWalk((s) => s.from)
   // GRAVITY in WALK (store/useWalk.ts): JUMP jumps, DOWN absorbs a bounce.
   const gravity = useWalk((s) => s.gravity)
@@ -365,14 +365,11 @@ export function TouchControls(): JSX.Element {
   // and asked for by name): the mode button is the way back, dim, naming
   // where it goes (padMode backOf), as it has been in WALK.
   const visiting = !roles.ring.includes(ringMode)
-  // padMode backOf's rule, from what this render already reads (no store read during render).
+  // padMode backOf's rule (wayBack), from what this render already reads (no store read during render):
+  // the word on the dim button is always where its press, X, EXIT and Esc go.
   const back = useModes((s) => s.back)
   const lastRing = useModes((s) => s.lastRing)
-  const backMode: PadMode = terrainOn ? (terrainFrom === 'terrain' ? roles.start : terrainFrom)
-    : mode === 'walk' ? walkFrom
-    : back && back !== mode && roles.ring.includes(back) ? back
-    : lastRing && lastRing !== mode && roles.ring.includes(lastRing) ? lastRing
-    : roles.start
+  const backMode: PadMode = wayBack(ringMode, { walkFrom, terrainFrom, back, lastRing, roles })
   // The button names the one action the next commit takes: COMMIT for a hop
   // to the cursor, HOP TO BOUNDARY or SIDESTEP for a step of the way, OFFLOAD
   // in blue when the step is HOSAKA's (pressing it brings up the card;
@@ -587,10 +584,10 @@ export function TouchControls(): JSX.Element {
             className={`touchops__cancel touchops__walk ${walking && !terrainOn ? 'is-on' : 'is-dim'}${veil('pad.recall')}`}
             aria-pressed={walking && !terrainOn}
             title={walking
-              ? `Walking: every press is a step, proved behind you. Keys: W forward, S back, A and D sideways, Space or R jump, C or F down. Press to go back to ${MODE_WORD[walkFrom]} (X)`
+              ? `Walking: every press is a step, proved behind you. Keys: W forward, S back, A and D sideways, Space or R jump, C or F down. Press to go back to ${MODE_WORD[backMode]} (X)`
               : walkHeld ? 'Place or cancel what is lined up first'
               : 'Walk: first person, every press a step'}
-            aria-label={walking ? `Walking. Press to go back to ${MODE_WORD[walkFrom]}` : 'Walk: first person, every press a step'}
+            aria-label={walking ? `Walking. Press to go back to ${MODE_WORD[backMode]}` : 'Walk: first person, every press a step'}
             disabled={walkHeld}
             {...noCallout}
             onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (walkHeld) return; pressSecond() }}

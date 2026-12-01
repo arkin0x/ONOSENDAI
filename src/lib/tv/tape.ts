@@ -400,3 +400,29 @@ export async function randomStart(first: number, ask: Ask, now = Math.floor(Date
   }
   return null
 }
+
+/** The address argument that sets the earliest a tape can start: /tv?start=2026112818. */
+export const START_PARAM = 'start'
+
+/**
+ * The earliest second an address lets a tape start at (/tv?start=YYYYMMDDHH,
+ * UTC, the hour on a 24-hour clock; the hour may be left off for midnight), or
+ * null for none, for one that does not read as a real hour, and for one in the
+ * future. Every tape's random start is then picked from that hour on, rather
+ * than from V2_EPOCH, so recent things (TERRAIN's blocks) can be watched
+ * without waiting for the dice. One before V2_EPOCH is V2_EPOCH.
+ */
+export function parseStartFloor(search: string, now = Math.floor(Date.now() / 1000)): number | null {
+  let v: string | null
+  try { v = new URLSearchParams(search).get(START_PARAM) } catch { return null }
+  const m = v === null ? null : /^(\d{4})(\d{2})(\d{2})(\d{2})?$/.exec(v.trim())
+  if (!m) return null
+  const [y, mo, d, h] = [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 0 : Number(m[4])]
+  const ms = Date.UTC(y, mo - 1, d, h)
+  const back = new Date(ms)
+  // Date.UTC rolls a 31 November or an hour 24 over into the next day: not a real hour.
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d || back.getUTCHours() !== h) return null
+  const t = Math.floor(ms / 1000)
+  if (t > now) return null
+  return Math.max(V2_EPOCH, t)
+}

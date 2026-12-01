@@ -31,7 +31,7 @@ import { isBroadcast, reloadBroadcast } from '../lib/tv/broadcast'
 import { Dwell, dwellLimits, onAir } from '../lib/tv/dwell'
 import { Director, feedInOrder, pruneStays, shotOpensAt, JUMP_LINE_S, JUMP_S, JUMP_WARP_S, MAX_SHOT_S, isJump, shotFraming, type Beat, type Framing, type Shot, type TapeItem } from '../lib/tv/director'
 import type { HintBox } from '../lib/hint'
-import { TapeReader, V2_EPOCH, randomStart, type Ask, TapeUnanswered } from '../lib/tv/tape'
+import { TapeReader, V2_EPOCH, parseStartFloor, randomStart, type Ask, TapeUnanswered } from '../lib/tv/tape'
 import { makeLayerNear } from '../lib/tv/terrainShot'
 import { loadCensus, type Census } from '../lib/tv/stats'
 import { SITE_TICKER_BUDGET, SITE_TICKER_CHAINS_KEPT, TICKER_BUDGET, TICKER_CHAINS_KEPT, answeredAt, askedAt, countChainAt, countDue, type ChainCounts } from '../lib/tv/tickerChain'
@@ -1235,13 +1235,22 @@ function tick(id: number): void {
 /** Where the next tape starts, picked ahead (pickNextStart): kept on the device, so a return visit plays at once. */
 export const NEXT_START_KEY = 'onosendai:tvNextStart'
 
-/** The start picked ahead, used once: null when there is none (or no storage, or it is not a v2 second gone by), and a new random start is asked for. */
-export function takeNextStart(): number | null {
+/** The start picked ahead, used once: null when there is none (or no storage, or it is not a second gone by since the floor: V2_EPOCH, or the address's start), and a new random start is asked for. */
+export function takeNextStart(floor: number = startFloor()): number | null {
   try {
     const t = Number(localStorage.getItem(NEXT_START_KEY))
     localStorage.removeItem(NEXT_START_KEY)
-    return Number.isInteger(t) && t >= V2_EPOCH && t <= Date.now() / 1000 ? t : null
+    return Number.isInteger(t) && t >= floor && t <= Date.now() / 1000 ? t : null
   } catch { return null }
+}
+
+/**
+ * The earliest a tape may start: the address's /tv?start=YYYYMMDDHH (UTC) when
+ * it gives one (lib/tv/tape.ts parseStartFloor), else V2_EPOCH. Read each
+ * time, so every tape on the page keeps to it, not just the first.
+ */
+export function startFloor(search: string = typeof location === 'undefined' ? '' : location.search): number {
+  return parseStartFloor(search) ?? V2_EPOCH
 }
 
 /**
@@ -1250,7 +1259,7 @@ export function takeNextStart(): number | null {
  * relay answers leaves none, and the next tape asks as before.
  */
 function pickNextStart(): void {
-  randomStart(V2_EPOCH, askTapeWithin).then((t) => {
+  randomStart(startFloor(), askTapeWithin).then((t) => {
     try { if (t !== null) localStorage.setItem(NEXT_START_KEY, String(t)) } catch { /* no storage: asked for when needed */ }
   }, () => {})
 }
@@ -1280,7 +1289,7 @@ async function tune(id: number): Promise<void> {
   let from = takeNextStart()
   for (let attempt = 0; from === null; attempt++) {
     try {
-      from = await randomStart(V2_EPOCH, askTapeWithin)
+      from = await randomStart(startFloor(), askTapeWithin)
       if (from === null) break
     } catch {
       // No relay answered: try again, and say so after a few.

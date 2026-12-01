@@ -11,7 +11,7 @@
  * - autoLabel and chunkName: what a saved chunk is called, your note or its
  *   best finds ("Glowcore ×2, Cinderrock ×40").
  * - whereIs: how far, which way and how high a saved chunk is from where you
- *   stand. The way is told as if you face the sun: the black sun stands at +Z
+ *   are. The way is told as if you face the sun: the black sun sits at +Z
  *   (CYBERSPACE_V2 §11.2, scene/BlackSun.tsx), and the axes are left-handed, so
  *   facing it +X is on your right. The arrow is a compass with the sun at the
  *   top: 0 degrees toward the sun, 90 to the right.
@@ -155,9 +155,9 @@ const big = (a: bigint, b: bigint): bigint => (a > b ? a : b)
 
 /** How far, which way and how high a saved chunk is. */
 export interface Where {
-  /** The chunk is in the plane you stand in. */
+  /** The chunk is in the plane you are in. */
   samePlane: boolean
-  /** You stand in it. */
+  /** You are in it. */
   inside: boolean
   /** How many chunks away: the largest of the three axes' chunk steps. */
   chunks: bigint

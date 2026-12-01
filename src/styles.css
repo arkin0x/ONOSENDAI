@@ -17907,7 +17907,7 @@ div.bpt-tile__hit { cursor: default; }
 .saved-act--go { --cham-line: var(--sv-gold); --cham-fill: linear-gradient(90deg, #3a2a08, #1c1406); color: #fff1c2; grid-column: 1 / -1; }
 .saved-act--remove { --cham-line: rgba(255, 92, 92, 0.6); color: #ff9a9a; }
 
-/* CARD's small gold star while you stand in a chunk you starred (terrain/TerrainView.tsx). */
+/* CARD's small gold star while you are in a chunk you starred (terrain/TerrainView.tsx). */
 .terrain-act__star { position: absolute; top: 3px; left: 9px; color: #ffcf4a; filter: drop-shadow(0 0 3px rgba(255, 207, 74, 0.8)); pointer-events: none; }
 
 /* ===== DEVELOP (DECK-0009 §3.10a; owner, 2026-11-28) ===== */

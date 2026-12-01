@@ -3,17 +3,17 @@
  * 2026-11-28: "I don't want to lose track of myself while I'm navigating
  * around and forget what chunk had the glowcore"; store/starredChunks.ts).
  *
- * - THE OUTLINES. A saved chunk within NEAR_CHUNKS of the chunk you stand in
- *   shows its twelve edges faintly in gold. The one you stand in is lit
+ * - THE OUTLINES. A saved chunk within NEAR_CHUNKS of the chunk you are in
+ *   shows its twelve edges faintly in gold. The one you are in is lit
  *   brighter, with a stronger glow, and the one being guided to
  *   breathes. The visual language is SurveyGlow's (the chunk's edges as one
  *   screen-space line, a wide faint line under it for the glow, a hair
  *   outside the chunk so it never fights the blocks on its border), in the
  *   saved chunk's gold instead of the SURVEY hold's mint. No filled faces:
- *   standing inside, even a 2% gold face over the black sky reads as an olive
+ *   from inside, even a 2% gold face over the black sky reads as an olive
  *   wash once it is brought to the screen's colours (seen in the screenshots).
  * - THE BEACON (SET WAYPOINT). A tall light pillar of gold rising from the
- *   middle of the chunk's floor, a five-pointed star at its top, standing in
+ *   middle of the chunk's floor, a five-pointed star at its top, upright in
  *   the world so the way to it reads from far off. Drawn like a distant
  *   marker: past BEACON_FAR render units it is brought in along its own line
  *   of sight and scaled down to match, so it keeps its true size on screen,
@@ -155,7 +155,7 @@ function makeParts(): { slots: Slot[]; beacon: Group; core: ShaderMaterial; glow
 }
 
 /**
- * Where the beacon stands this frame, and its scale, written into `out`:
+ * Where the beacon is this frame, and its scale, written into `out`:
  * `at` is the chunk's floor in render space, `eye` the camera. Brought in to
  * BEACON_FAR along the line of sight (and scaled to match) when further, then
  * held at least BEACON_MIN_SHARE of its distance tall. `unit` is one block in

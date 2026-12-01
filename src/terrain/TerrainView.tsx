@@ -818,7 +818,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const capturing = useBlueprintTool((s) => s.capturing)
   // CARD in SURVEY's slot: standing in a surveyed chunk, while no survey is held or under way (those show SURVEY's own state).
   const showCard = !!card && !holding && !surveying
-  // A small gold star on CARD while the chunk you stand in is one you starred (store/starredChunks.ts).
+  // A small gold star on CARD while the chunk you are in is one you starred (store/starredChunks.ts).
   const starredHere = useStarredChunks((s) => !!card && s.keys.has(card))
   // A SURVEY or SMASH hold the fold hides would never hear its finger lift: it ends there.
   useEffect(() => { if (folded) { stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() } }, [folded])

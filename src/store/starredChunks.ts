@@ -362,7 +362,7 @@ export function unstarChunk(key: string): StarEntry | null {
   edit(true, (rec, now) => {
     const e = { ...rec.e }
     delete e[key]
-    // Past the entry as stored (another tab may have renamed it since), so the tombstone stands.
+    // Past the entry as stored (another tab may have renamed it since), so the tombstone wins.
     return { e, x: { ...rec.x, [key]: Math.max(now, (rec.e[key]?.t ?? was.t) + 1, rec.x[key] ?? 0) } }
   })
   useStarredChunks.setState({ removed: { entry: was, until: deps.now() + UNDO_MS } })
@@ -383,7 +383,7 @@ export function undoRemove(): boolean {
   })
 }
 
-/** Forget the UNDO once its time is up (the list calls this; nothing is lost, the removal stands). */
+/** Forget the UNDO once its time is up (the list calls this; nothing is lost, the removal holds). */
 export function expireUndo(now = deps.now()): void {
   const r = useStarredChunks.getState().removed
   if (r && now >= r.until) useStarredChunks.setState({ removed: null })
@@ -548,7 +548,7 @@ async function syncLocked(D: StarredDeps, me: string, write: boolean, floor: boo
   // Behind by fresh snapshots alone: they wait for a real change. Only reading: what is new waits for the write.
   if (local.real <= local.syncedReal) return done('synced')
   if (!write || !mayWrite(D, me)) return done('idle')
-  // Another tab tried within the window: its write stands for both, and this one waits.
+  // Another tab tried within the window: its write counts for both, and this one waits.
   if (floor && stored.triedAt > 0 && D.now() - stored.triedAt < WRITE_EVERY_MS) return done('idle')
   if (remote.createdAt < local.wroteAt && nowS - local.wroteAt < STALE_PATIENCE_S) return done('error', STALE)
   // Always one event: whatever does not fit is left out of this write and kept on the device (fitRecord).

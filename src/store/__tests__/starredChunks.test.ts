@@ -160,7 +160,7 @@ describe('starring', () => {
     expect(() => planRecord(localFor(me).rec)).not.toThrow()
   })
 
-  it('UNDO goes when its time is up, and the removal stands', () => {
+  it('UNDO goes when its time is up, and the removal holds', () => {
     vi.useFakeTimers({ now: 1_795_800_000_000 })
     as(device(), { live: () => false })
     starChunk(K(1), snap())

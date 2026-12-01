@@ -78,7 +78,7 @@ beforeEach(() => {
   resetSurveyCards()
   resetStarredChunks()
   setStarredDeps({ self: () => ME, live: () => false, storage: null, prefs: null })
-  // You stand in the middle of the base chunk, facing the sun, in dataspace.
+  // You are in the middle of the base chunk, facing the sun, in dataspace.
   const head = { x: BASE.x + 16n, y: BASE.y + 16n, z: BASE.z + 16n }
   useCyberspace.setState({ walking: false, position: head, cursor: head, headPlane: 0, plane: 0, anchorPlane: 0 })
   useTerrain.setState({ active: true, loading: false, sheet: false, surveying: [], inventory: emptyInventory() })

@@ -1,7 +1,7 @@
 /**
  * starredChunksLive.ts: store/starredChunks.ts wired to the app: the relays,
  * the signer, the tutorial and the page going hidden, and the watch on where
- * you stand. Started once from App.
+ * you are. Started once from App.
  *
  * WHERE YOU STAND. Each time your head (WALK's cursor while walking, else your
  * chain's position) crosses into another chunk:

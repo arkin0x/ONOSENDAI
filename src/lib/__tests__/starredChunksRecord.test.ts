@@ -35,7 +35,7 @@ describe('merging', () => {
     expect(mergeRecords(rec([e]), rec([], [[key(1), 150]])).x[key(1)]).toBe(150)
     expect(mergeRecords(rec([e]), rec([], [[key(1), 50]])).e[key(1)]).toEqual(e)
     expect(mergeRecords(rec([e]), rec([], [[key(1), 100]])).e[key(1)]).toEqual(e)
-    // Starred again after the removal: the new star stands.
+    // Starred again after the removal: the new star holds.
     expect(mergeRecords(rec([entry(1, 200)]), rec([], [[key(1), 150]])).e[key(1)]?.a).toBe(200)
   })
 

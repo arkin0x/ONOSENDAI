@@ -6,7 +6,7 @@
  * the screen's edge. At a phone's size and a desktop's.
  *
  * Opens TERRAIN in LOCAL (nothing is synced), lays a floor under you with two
- * Glowcore and some Cinderrock in the chunk you stand in, marks it surveyed,
+ * Glowcore and some Cinderrock in the chunk you are in, marks it surveyed,
  * and stars a few more chunks round you with made-up cards. Nothing reaches a
  * relay: every socket is answered here and every other host is blocked.
  *
@@ -49,7 +49,7 @@ for (const size of SIZES) {
     pm.enterTerrainMode()
   })
   await page.waitForTimeout(4000)
-  // The chunk you stand in: a floor under your feet, two Glowcore and forty Cinderrock in it, surveyed. Others round you starred.
+  // The chunk you are in: a floor under your feet, two Glowcore and forty Cinderrock in it, surveyed. Others round you starred.
   const seeded = await page.evaluate(async () => {
     const t = await import('/src/store/useTerrain.ts')
     const sc = await import('/src/store/starredChunks.ts')
@@ -70,7 +70,7 @@ for (const size of SIZES) {
     const b = here.blocks
     const lx = hx - 32 * here.off[0], ly = hy - 32 * here.off[1], lz = hz - 32 * here.off[2]
     const set = (x, y, z, id) => { if (x >= 0 && x < 32 && y >= 0 && y < 32 && z >= 0 && z < 32) b[x | (z << 5) | (y << 10)] = id }
-    // On the floor in view ahead, kept inside the chunk whatever gibson you stand on.
+    // On the floor in view ahead, kept inside the chunk whatever gibson you are on.
     const fy = Math.max(0, Math.min(31, ly - 2)), fx = Math.max(2, Math.min(29, lx)), fz = Math.max(0, Math.min(25, lz))
     set(fx + 1, fy, fz + 4, 42); set(fx - 2, fy, fz + 6, 42)
     let n = 0

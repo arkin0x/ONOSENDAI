@@ -30,7 +30,7 @@
  * this chunk so that I can find it later"): the star in the head saves the
  * chunk, with this card as it is now, to your saved chunks (MINING's SAVED
  * CHUNKS, store/starredChunks.ts); tapped again it comes off, with an UNDO.
- * The line under the head says where the chunk stands with you, always one
+ * The line under the head says where the chunk is with you, always one
  * line high whatever it says: a card with a rare find (Glowcore, Cinderrock
  * and the rare band) asks you to star it, and the star glows until you do.
  * While a saved chunk's card is open, what it counts is kept with the star.

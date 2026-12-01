@@ -312,7 +312,7 @@ export function SavedChunks(): JSX.Element | null {
   useModalStack(open, () => (useSavedChunksUi.getState().view ? backToList() : closeSavedChunks()))
   // Open: read the other devices' list (never a write), at most once a minute.
   useEffect(() => { if (open) nudgeStarred('panel') }, [open])
-  // UNDO goes once its time is up; the removal stands.
+  // UNDO goes once its time is up; the removal holds.
   useEffect(() => {
     if (!removed) return
     const t = setTimeout(() => expireUndo(), Math.max(0, removed.until - Date.now()))

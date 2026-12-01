@@ -26,7 +26,7 @@
  * MERGING. Merge, never replace (mergeRecords), as the hidden list does: a
  * chunk taken off your list leaves a tombstone `{ c, t }`, so another device's
  * older copy does not bring it back; the newer of an entry and a tombstone
- * stands, and an entry wins a tie. An entry's time (`t`) is when it was last
+ * wins, and an entry wins a tie. An entry's time (`t`) is when it was last
  * starred, restored or renamed, never when its card was counted again, so a
  * visit on a device that has not heard of a removal yet never brings the chunk
  * back. Inside an entry each part is its own: the note by when it was written
@@ -82,7 +82,7 @@ export interface StarEntry {
   c: string
   /** When it was starred, unix seconds. */
   a: number
-  /** When it was last starred, restored or renamed, unix seconds (never a fresh snapshot): the newer of an entry and a tombstone stands. */
+  /** When it was last starred, restored or renamed, unix seconds (never a fresh snapshot): the newer of an entry and a tombstone wins. */
   t: number
   /** Your note for it, when you wrote one. */
   n?: string

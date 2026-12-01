@@ -247,7 +247,7 @@ describe('the chain diet', () => {
     expect(store.useCyberspace.getState().events.map((e) => e.id)).toEqual(chain.map((e) => e.id))
   })
 
-  it('the chip says LOADING CHAIN from the first moment of a load, then VERIFYING CHAIN, then the usual chip', { timeout: 30_000 }, async () => {
+  it('the chip says LOADING SAVED CHAIN from the first moment of a load, then CHECKING SIGNATURES, then the usual chip', { timeout: 30_000 }, async () => {
     await dieted(80)
     performance.clearMarks()
     vi.resetModules()
@@ -281,8 +281,8 @@ describe('the chain diet', () => {
     expect(said).toContain('checking:80')
     expect(phases[phases.length - 1]).toBe('none')
     expect(chips).toContain('verifying')
-    expect(loadingWords(20_028)).toBe('LOADING CHAIN · 20,028')
-    expect(loadingWords(null)).toBe('LOADING CHAIN')
+    expect(loadingWords(20_028)).toBe('LOADING SAVED CHAIN · 20,028')
+    expect(loadingWords(null)).toBe('LOADING SAVED CHAIN')
     vi.doUnmock('../../lib/chainStore')
   })
 })

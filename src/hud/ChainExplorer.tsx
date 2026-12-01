@@ -130,11 +130,11 @@ function keptHere(events: CyberspaceState['events'], published: CyberspaceState[
  *
  * | State | Chip |
  * |---|---|
- * | this device's saved chain is being read, an older copy drawn meanwhile (store chainLoad `reading`) | LOADING CHAIN · n |
- * | this device's saved chain is being checked as it comes in (store chainLoad `checking`) | VERIFYING CHAIN |
+ * | this device's saved chain is being read, an older copy drawn meanwhile (store chainLoad `reading`) | LOADING SAVED CHAIN · n |
+ * | this device's saved chain is being checked as it comes in (store chainLoad `checking`) | CHECKING SIGNATURES |
  * | a stretch another device of yours published is being fetched (store chainCatchUp) | CATCHING UP got / total · 2 MIN LEFT (got alone when the relay could not count; the time once a rate is measured) |
  * | the same, after retries that brought nothing | CHAIN NOT CHECKED |
- * | the page's first look at the relays is out | CHECKING YOUR CHAIN |
+ * | the page's first look at the relays is out | COMPARING WITH RELAYS |
  * | the relays could not be asked | CHAIN NOT CHECKED |
  * | LOCAL, moves kept on this device | LOCAL: n KEPT HERE |
  * | LIVE, moves unsent and the release gate shut (made LOCAL before the flip, read back on a load or a switch) | n KEPT HERE: PUBLISH (a tap publishes them) |
@@ -161,10 +161,10 @@ export function chainChipState(s: Pick<CyberspaceState, 'identity' | 'chainSync'
 /**
  * The chip while this device's saved chain is read, before any of it is in
  * hand (owner, 2026-11-30: a reload showed no chip for almost a minute):
- * LOADING CHAIN, and how long it is once the head record has said.
+ * LOADING SAVED CHAIN, and how long it is once the head record has said.
  */
 export function loadingWords(total: number | null): string {
-  return total === null ? 'LOADING CHAIN' : `LOADING CHAIN · ${total.toLocaleString('en-US')}`
+  return total === null ? 'LOADING SAVED CHAIN' : `LOADING SAVED CHAIN · ${total.toLocaleString('en-US')}`
 }
 
 /**
@@ -322,7 +322,7 @@ function ChainExplorerChip(): JSX.Element {
             className="chip explorer__toggle explorer__toggle--syncing"
             {...noCallout}
             onPointerDown={pressChip}
-            label="Loading your chain from this device. A move waits until it is here and checked."
+            label="Loading the saved chain from this device. A move waits until it is here and checked."
             words={loadingWords(loading < 0 ? null : loading)}
           />
         </div>
@@ -375,7 +375,7 @@ function ChainExplorerChip(): JSX.Element {
           className="chip explorer__toggle explorer__toggle--syncing"
           {...noCallout}
           onPointerDown={pressChip}
-          label={`Catching up with your other device: ${catchingUpLabel(chipState)}. A move waits until this is done.`}
+          label={`Catching up with another device: ${catchingUpLabel(chipState)}. A move waits until this is done.`}
           words={['CATCHING UP ', catchingUpWords(chipState)]}
         />
       ) : own && chipState.startsWith('loading:') ? (
@@ -384,7 +384,7 @@ function ChainExplorerChip(): JSX.Element {
           className="chip explorer__toggle explorer__toggle--syncing"
           {...noCallout}
           onPointerDown={pressChip}
-          label="Loading your chain from this device. A move waits until it is here and checked."
+          label="Loading the saved chain from this device. A move waits until it is here and checked."
           words={loadingWords(chipState.length > 8 ? Number(chipState.slice(8)) : null)}
         />
       ) : own && chipState === 'verifying' ? (
@@ -393,8 +393,8 @@ function ChainExplorerChip(): JSX.Element {
           className="chip explorer__toggle explorer__toggle--syncing"
           {...noCallout}
           onPointerDown={pressChip}
-          label="Checking the chain this device saved. A move waits until this is done."
-          words="VERIFYING CHAIN"
+          label="Checking the saved chain's signatures. A move waits until this is done."
+          words="CHECKING SIGNATURES"
         />
       ) : own && chipState === 'checking' ? (
         <AheadChip
@@ -402,8 +402,8 @@ function ChainExplorerChip(): JSX.Element {
           className="chip explorer__toggle explorer__toggle--syncing"
           {...noCallout}
           onPointerDown={pressChip}
-          label="Checking your chain on the relays. A move waits until this is done."
-          words="CHECKING YOUR CHAIN"
+          label="Comparing the chain with the relays. A move waits until this is done."
+          words="COMPARING WITH RELAYS"
         />
       ) : own && chipState === 'unchecked' ? (
         <AheadChip

@@ -243,6 +243,25 @@ describe('the HYPERSPACE chip', () => {
     await compare(['RIDE'])
   })
 
+  it('BOARD from the chip keeps the overlay open at the same block', async () => {
+    await offLine()
+    // Scrubbing to a block owns a hyperspace view; boarding ends that view, which used to close the overlay.
+    useHyperspace.setState({ scrubHeight: 105, viewOwned: true })
+    spyStore()
+    const m = await mount(createElement(LineScrubber))
+    expect(m.buttons('BOARD')).toHaveLength(1)
+    // Past the opening guard, with the overlay's own clock.
+    await new Promise((r) => setTimeout(r, OPEN_GUARD_MS + 50))
+    await tapChip(m, 'BOARD')
+    expect(calls).toEqual(['board'])
+    expect(useHyperspace.getState().scrubHeight).toBe(105)
+    expect(m.says('BLOCK 105')).toBe(true)
+    expect(m.buttons('BOARD')).toHaveLength(1)
+    expect(m.buttons(/^RIDE$/)).toHaveLength(1)
+    await m.unmount()
+    useHyperspace.setState({ scrubHeight: null, viewOwned: false })
+  })
+
   it('spectating: no BOARD and no ride on the chip', async () => {
     await offLine()
     useHyperspace.setState({ scrubHeight: 105 })

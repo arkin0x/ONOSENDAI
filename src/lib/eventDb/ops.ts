@@ -9,7 +9,7 @@ import { postNote } from './channel'
 import { probeStore } from './probe'
 import { markChainVerdicts } from './chainVerdicts'
 import { budget, byAddress, byAuthorKind, byKind, byTag, getRows, ingest, seenSince, type IngestItem } from './store'
-import { chainHead, checkChainRows, commitChain, flagRows, migrateChain, partedBranches, readChain, setAsideBranch, type ChainCommit, type ChainMigration, type ChainSource } from './chainRows'
+import { chainHead, checkChainRows, commitChain, flagRows, migrateChain, partedBranches, readChain, setAsideBranch, slimChainRows, markSeen, rehydrateRows, type ChainCommit, type ChainMigration, type ChainSource } from './chainRows'
 
 /** Whether this runs in a worker (workers/events.worker.ts), and not on the page's main thread. */
 function inWorker(): boolean {
@@ -41,9 +41,12 @@ export const eventDbOps = {
   },
   chainHead: (pubkey: string) => withEventDb((db) => chainHead(db, pubkey)),
   // Signatures are checked only in the event worker: on the main thread they go to the signature worker (lib/chainStore.ts checkRows).
-  checkChainRows: (pubkey: string) => withEventDb((db) => checkChainRows(db, pubkey, { verify: inWorker() })),
+  checkChainRows: (pubkey: string, canonical?: string) => withEventDb((db) => checkChainRows(db, pubkey, { verify: inWorker(), canonical })),
   flagRows: (checked: NostrEvent[]) => withEventDb((db) => flagRows(db, checked)),
-  readChain: (pubkey: string) => withEventDb((db) => readChain(db, pubkey)),
+  slimChainRows: (pubkey: string, ids: string[], canonical: string) => withEventDb((db) => slimChainRows(db, pubkey, ids, canonical)),
+  markSeen: (pubkey: string, ids: string[], relay: string) => withEventDb((db) => markSeen(db, pubkey, ids, relay)),
+  rehydrateRows: (pubkey: string, whole: NostrEvent[]) => withEventDb((db) => rehydrateRows(db, pubkey, whole)),
+  readChain: (pubkey: string, canonical?: string) => withEventDb((db) => readChain(db, pubkey, canonical)),
   async migrateChain(by: string, m: ChainMigration) {
     const result = await withEventDb((db) => migrateChain(db, m))
     if (result.status === 'switched') postNote({ kind: 'chain', by, pubkey: m.pubkey, headId: result.headId, generation: 1, length: result.rows })
@@ -54,6 +57,7 @@ export const eventDbOps = {
 }
 
 export type EventDbOps = typeof eventDbOps
+
 export type EventDbOp = keyof EventDbOps
 
 export interface EventDbRequest { call: number; op: EventDbOp; args: unknown[] }

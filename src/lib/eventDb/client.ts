@@ -8,6 +8,7 @@
  */
 
 import { answer, type EventDbOp, type EventDbOps, type EventDbRequest, type EventDbResponse } from './ops'
+import { laneOf } from './lanes'
 import { onNote, type EventDbNote } from './channel'
 
 /** Who this tab is, in the notes every committed write posts. */
@@ -23,12 +24,41 @@ let worker: Worker | null = null
 let here = typeof Worker === 'undefined'
 let calls = 0
 const waiting = new Map<number, Waiting>()
-/** Calls made on the main thread run one at a time, in the order made, as the worker's do. */
-let hereQueue: Promise<unknown> = Promise.resolve()
+/** Calls made on the main thread run one at a time per lane, in the order made, as the worker's do (lanes.ts). */
+const hereQueues: Record<'main' | 'background', Promise<unknown>> = { main: Promise.resolve(), background: Promise.resolve() }
+
+/**
+ * The worker answers each lane's calls one at a time, in order (lanes.ts),
+ * so a call's patience runs only while it is the one being answered in its
+ * lane: the oldest call of each lane has a timer, and the ones behind it start
+ * theirs when it answers. A call queued behind a whole chain's commit (two
+ * minutes' patience) is waiting its turn, not ignored, and must not give the
+ * worker up mid-commit (2026-11-30). A call of the `now` lane has its own timer
+ * from the start.
+ */
+function armTimers(): void {
+  const armed = new Set<string>()
+  const queued = [...waiting.values()].sort((a, b) => a.request.call - b.request.call)
+  // The main lane's call being answered, when it is a long one (a whole chain's
+  // commit, two minutes): the worker is busy with it, not gone, and a look or a
+  // background pass answered slowly meanwhile must not give it up mid-commit
+  // (review of #1033). Their patience is at least the long call's.
+  const mainHead = queued.find((w) => laneOf(w.request.op) === 'main')
+  const floor = mainHead?.patienceMs ?? 0
+  for (const w of queued) {
+    const lane = laneOf(w.request.op)
+    if (lane === 'now' || !armed.has(lane)) {
+      armed.add(lane)
+      w.timer ??= setTimeout(() => giveUp('did not answer'), lane === 'main' ? w.patienceMs : Math.max(w.patienceMs, floor))
+    } else if (w.timer) { clearTimeout(w.timer); w.timer = null }
+  }
+}
 
 function runHere(request: EventDbRequest): Promise<EventDbResponse> {
-  const next = hereQueue.then(() => answer(request))
-  hereQueue = next
+  const lane = laneOf(request.op)
+  if (lane === 'now') return answer(request)
+  const next = hereQueues[lane].then(() => answer(request))
+  hereQueues[lane] = next
   return next
 }
 
@@ -67,11 +97,13 @@ function started(): Worker | null {
         entry.settle(message.data)
       }
       // A worker answering is a worker alive: it runs one request at a time, so
-      // what waits behind a long one has only been waiting its turn.
-      for (const w2 of waiting.values()) {
-        if (w2.timer) clearTimeout(w2.timer)
-        w2.timer = setTimeout(() => giveUp('did not answer'), w2.patienceMs)
+      // what waits behind a long one has only been waiting its turn. The call
+      // now at the head of the queue starts its patience afresh.
+      if (entry && laneOf(entry.request.op) !== 'now') {
+        const lane = laneOf(entry.request.op)
+        for (const w2 of waiting.values()) if (w2.timer && laneOf(w2.request.op) === lane) { clearTimeout(w2.timer); w2.timer = null }
       }
+      armTimers()
     }
     w.onerror = () => giveUp('failed')
     worker = w
@@ -88,8 +120,8 @@ export function callEventDb<K extends EventDbOp>(op: K, args: Parameters<EventDb
   return new Promise<EventDbResponse>((settle) => {
     const w = started()
     if (!w) { void runHere(request).then(settle); return }
-    const timer = setTimeout(() => giveUp('did not answer'), patienceMs)
-    waiting.set(request.call, { request, settle, timer, patienceMs })
+    waiting.set(request.call, { request, settle, timer: null, patienceMs })
+    armTimers()
     try {
       w.postMessage(request)
     } catch {

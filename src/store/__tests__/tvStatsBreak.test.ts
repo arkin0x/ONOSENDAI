@@ -37,14 +37,16 @@ vi.mock('../../lib/v1HopList', async (original) => {
   return { loadV1HopList: () => (v1List.load ?? real.loadV1HopList)() }
 })
 
-import type { Filter } from 'nostr-tools'
+import { matchFilter, type Filter } from 'nostr-tools'
 import type { RelayAnswer } from '../../lib/relayOutcome'
 import { positionHex, type NostrEvent } from '../../lib/events'
 import { V2_EPOCH } from '../../lib/tv/tape'
-import { resetStatsReadsForTest, setStatsSnapshotForTest, setTvAsk, statsClockForTest, statsReadsForTest, statsSnapshotForTest, useTv } from '../useTv'
+import { countChainForTest, resetStatsReadsForTest, setStatsSnapshotForTest, setTvAsk, setTvCount, statsClockForTest, statsReadsForTest, statsSnapshotForTest, useTv } from '../useTv'
 import { useProfiles } from '../useProfiles'
 import unlisted from '../../lib/__tests__/vectors/unlisted-v1-hops.json'
 import { asOfHour } from '../../lib/tv/cyberspaceStats'
+import { chainLength } from '../../lib/countingRules'
+import { SITE_RECOUNT_S, chainLengthAt } from '../../lib/tv/tickerChain'
 import { setExplainerLineupForTest, useTvExplainer } from '../useTvExplainer'
 import { setBroadcastForTest } from '../../lib/tv/broadcast'
 import { BROADCAST_STATS_FIRST_MS, PROFILE_HOLD_MS, STATS_FIRST_MS, STATS_GAP_MS, STATS_HOUR_S, STATS_LOAD_DELAY_MS, STATS_ON_SITE, STATS_TAG } from '../../lib/tv/cyberspaceStats'
@@ -61,13 +63,21 @@ const hop = (pubkey: string, t: number, from: bigint, to: bigint): NostrEvent =>
 const tape: NostrEvent[] = [spawnOf(A, T0), ...Array.from({ length: 4000 }, (_, i) => hop(B, T0 + 100 + i * 2, 1000n + BigInt(i), 1001n + BigInt(i)))]
 
 const asked: Filter[] = []
-async function ask(f: Filter): Promise<RelayAnswer[]> {
-  asked.push(f)
-  return [{ url: 'wss://relay.test', outcome: 'answered', events: tape
-    .filter((e) => (!f.kinds || f.kinds.includes(e.kind)) && (f.since === undefined || e.created_at >= f.since) && (f.until === undefined || e.created_at <= f.until) && (!f.authors || f.authors.includes(e.pubkey)))
-    .sort((a, b) => b.created_at - a.created_at)
-    .slice(0, f.limit ?? Infinity) }]
+/** The relay over `events`: REQ newest first (NIP-01, tags included), and NIP-45 COUNT, each question kept. */
+function relayOver(events: NostrEvent[]) {
+  const sorted = [...events].sort((a, b) => b.created_at - a.created_at)
+  return {
+    ask: async (f: Filter): Promise<RelayAnswer[]> => {
+      asked.push(f)
+      return [{ url: 'wss://relay.test', outcome: 'answered', events: sorted.filter((e) => matchFilter(f, e as never)).slice(0, f.limit ?? Infinity) }]
+    },
+    count: async (f: Filter): Promise<number> => { counted.push(f); return sorted.filter((e) => matchFilter(f, e as never)).length },
+  }
 }
+const counted: Filter[] = []
+const { ask, count } = relayOver(tape)
+/** The old whole read of the movement events: every kind 3333 from V2_EPOCH, by no author and no tag. */
+const wholeRead = (f: Filter): boolean => f.kinds?.[0] === 3333 && !f.authors && !f['#A' as keyof Filter] && !f['#e' as keyof Filter] && f.since === V2_EPOCH && f.until === undefined
 
 /** The explainer's video and its bytes, at the clock's pace (as store/__tests__/tv.test.ts stubs them); any other fetch fails: no network. */
 async function stubExplainerMedia(): Promise<string> {
@@ -147,13 +157,15 @@ beforeEach(async () => {
   let calls = 0
   vi.spyOn(Math, 'random').mockImplementation(() => (calls++ % 2 === 0 ? 0 : 0.999))
   asked.length = 0
+  counted.length = 0
   published.length = 0
   setStatsSnapshotForTest(null)
   resetStatsReadsForTest()
   // The census is kept across runs of TV, as the counts are: each test starts with none.
-  useTv.setState({ census: null })
+  useTv.setState({ census: null, chains: {} })
   useProfiles.setState({ profiles: {} })
   setTvAsk(ask)
+  setTvCount(count)
   // The boards play only on the stream (STATS_ON_SITE OFF): every test is the stream unless it says the site.
   setBroadcastForTest(true)
   const hash = await stubExplainerMedia()
@@ -178,9 +190,10 @@ describe('the CYBERSPACE STATS break in TV\'s engine', () => {
     // The spots still play: only the boards are gone.
     expect(spans.filter((s) => s.kind === 'ad').length).toBeGreaterThanOrEqual(1)
     expect(statsClockForTest().due).toBe(Infinity)
-    // No whole read of the movement events from V2_EPOCH (the counting read): the tape's own reads always carry an until.
-    expect(asked.some((f) => f.kinds?.[0] === 3333 && !f.authors && f.since === V2_EPOCH && f.until === undefined && !f['#A' as keyof Filter])).toBe(false)
-    expect(statsReadsForTest().actions).toBe(0)
+    // No count's reads at all: no COUNT, no whole read of the movement events.
+    expect(asked.some(wholeRead)).toBe(false)
+    expect(counted).toEqual([])
+    expect(statsReadsForTest()).toBeNull()
     // The census TV reads when it comes on (its marquee), once: never again for the hour's counts.
     expect(asked.filter((f) => f.kinds?.[0] === 33330).length).toBeLessThanOrEqual(1)
   }, 60_000)
@@ -190,7 +203,7 @@ describe('the CYBERSPACE STATS break in TV\'s engine', () => {
     vi.stubGlobal('window', { location: { pathname: '/tv', search: '?stats=new-arrivals' }, setTimeout, clearTimeout, addEventListener: () => {}, removeEventListener: () => {} })
     const { spans } = await watch(STATS_LOAD_DELAY_MS + 60_000)
     expect(spans.filter((s) => s.kind === 'stats')).toEqual([])
-    expect(statsReadsForTest().actions).toBe(0)
+    expect(statsReadsForTest()).toBeNull()
   }, 60_000)
 
   it('on the stream: first after BROADCAST_STATS_FIRST_MS, then in turn, clear of every spot and explainer, the tape still under it', async () => {
@@ -210,7 +223,7 @@ describe('the CYBERSPACE STATS break in TV\'s engine', () => {
 
   // Genuinely slow: TV runs a whole simulated stats break over the 4000-hop tape, a frame every 100 ms, about 2.5 s in a
   // parallel run; past 5 s under load such a test stopped part way, TV still on, and the next test counted what it left.
-  it('counts from one read of the movement events and the scoped deletions, stamped on the hour; publishes nothing', { timeout: 20_000 }, async () => {
+  it('counts from COUNTs and the scoped deletions, never every movement event, stamped on the hour; publishes nothing', { timeout: 20_000 }, async () => {
     let board: { asOf: number; title: string } | null = null
     const off = useTv.subscribe((s) => { if (s.stats && !board) board = s.stats.board })
     useTv.getState().start()
@@ -219,8 +232,10 @@ describe('the CYBERSPACE STATS break in TV\'s engine', () => {
     expect(board).not.toBeNull()
     expect(board!.asOf % STATS_HOUR_S).toBe(0)
     expect(board!.title).not.toContain(STATS_TAG)
-    // From V2_EPOCH (never v1 history), not by A.
-    expect(asked.some((f) => f.kinds?.length === 1 && f.kinds[0] === 3333 && !f.authors && !f['#A' as keyof Filter] && f.since === V2_EPOCH)).toBe(true)
+    // Never the old whole read (lib/tv/chainTally): counts, and the census's spawns.
+    expect(asked.some(wholeRead)).toBe(false)
+    expect(counted.length).toBeGreaterThan(0)
+    expect(statsReadsForTest()!.counts).toBe(counted.length)
     expect(asked.some((f) => f.kinds?.[0] === 5 && (f as Record<string, unknown>)['#k'] !== undefined)).toBe(true)
     expect(asked.some((f) => f.kinds?.[0] === 5 && (f as Record<string, unknown>)['#k'] === undefined)).toBe(false)
     expect(published.filter((e) => (e as { kind?: number }).kind !== 23334)).toEqual([])
@@ -244,18 +259,16 @@ describe('the CYBERSPACE STATS break in TV\'s engine', () => {
     vi.stubGlobal('window', { location: { pathname: '/tv', search: '?broadcast=1', replace: () => {} }, setTimeout, clearTimeout, addEventListener: () => {}, removeEventListener: () => {} })
     useTv.getState().start()
     await run(BROADCAST_STATS_FIRST_MS + 30_000)
-    // A whole read's first page: from V2_EPOCH with no until (the tape's random start always has one).
-    const whole = asked.filter((f) => f.kinds?.[0] === 3333 && !f.authors && f.since === V2_EPOCH && f.until === undefined && !f['#A' as keyof Filter]).length
+    const counts = counted.length
     const censusBags = asked.filter((f) => f.kinds?.[0] === 33330).length
-    expect(whole).toBeGreaterThan(0)
-    // Every distinct event of the tape (its ids repeat where the padding meets: f, ff, fff...).
-    expect(statsReadsForTest().actions).toBe(new Set(tape.map((e) => e.id)).size)
+    expect(counts).toBeGreaterThan(0)
+    expect(asked.some(wholeRead)).toBe(false)
     // Only the census TV read when it came on: counting did not read it again.
     expect(censusBags).toBe(1)
     useTv.getState().stop()
     useTv.getState().start()
     await run(BROADCAST_STATS_FIRST_MS + 30_000)
-    expect(asked.filter((f) => f.kinds?.[0] === 3333 && !f.authors && f.since === V2_EPOCH && f.until === undefined && !f['#A' as keyof Filter]).length).toBe(whole)
+    expect(counted.length).toBe(counts)
     expect(asked.filter((f) => f.kinds?.[0] === 33330).length).toBe(censusBags)
   }, 60_000)
 })
@@ -265,11 +278,9 @@ describe('version 1 hops not on the list do not count on the boards', () => {
   const pk = unlisted[0].pubkey
   async function chainCounted(load: () => Promise<ReadonlySet<string>>): Promise<number | undefined> {
     v1List.load = load
-    setTvAsk(async (f) => {
-      const [answer] = await ask(f)
-      const more = (unlisted as NostrEvent[]).filter((e) => (!f.kinds || f.kinds.includes(e.kind)) && (f.since === undefined || e.created_at >= f.since) && (f.until === undefined || e.created_at <= f.until))
-      return [{ ...answer, events: [...answer.events, ...more] } as RelayAnswer]
-    })
+    const both = relayOver([...tape, ...(unlisted as NostrEvent[])])
+    setTvAsk(both.ask)
+    setTvCount(both.count)
     useTv.getState().start()
     await run(BROADCAST_STATS_FIRST_MS + 60_000)
     v1List.load = null
@@ -346,4 +357,66 @@ describe('who is an agent: a break holds for the profiles (review of #537)', () 
       if (board.kind === 'split') expect([board.humans!.now, board.agents!.now]).toEqual([3, 0])
     }
   }, 90_000)
+})
+
+describe('the ticker\'s CHAIN OF n ACTIONS in TV\'s engine (lib/tv/tickerChain)', () => {
+  // A key with a linked chain: its spawn, then hops naming it, each the one before.
+  const C = '3'.repeat(64)
+  const chain: NostrEvent[] = [spawnOf(C, T0)]
+  for (let i = 1; i <= 600; i++) {
+    const prev = chain[i - 1]
+    chain.push({ id: id(), pubkey: C, created_at: T0 + 100 + i * 2, kind: 3333, tags: [['A', 'hop'], ['e', chain[0].id, '', 'genesis'], ['e', prev.id, '', 'previous'], ['c', i === 1 ? C : at(2000n + BigInt(i - 1))], ['C', at(2000n + BigInt(i))], ['proof', 'a'.repeat(64)]], content: '', sig: '' })
+  }
+
+  it('on the site: counted with COUNT as of each shot, the board\'s number, and the chain never read whole', async () => {
+    setBroadcastForTest(false)
+    const relay = relayOver(chain)
+    setTvAsk(relay.ask)
+    setTvCount(relay.count)
+    useTv.getState().start()
+    await run(90_000)
+    const points = useTv.getState().chains[C]?.points ?? []
+    const counted = points.filter((p) => p.n !== null)
+    expect(counted.length).toBeGreaterThan(0)
+    for (const p of counted) expect(p.n).toBe(chainLength(chain, C, p.at))
+    // The old read (lib/tv/stats loadChainHistory): every kind 3333 of the key, by no tag and no limit. Never now.
+    const wholeChain = (f: Filter): boolean => f.kinds?.[0] === 3333 && (f.authors?.includes(C) ?? false) && !f['#e' as keyof Filter] && !f['#A' as keyof Filter] && f.limit === undefined
+    expect(asked.some(wholeChain)).toBe(false)
+  }, 60_000)
+
+  it('a new tape that starts earlier lets the later numbers go: none shows past the moment it counts', async () => {
+    setBroadcastForTest(true)
+    const relay = relayOver(chain)
+    setTvAsk(relay.ask)
+    setTvCount(relay.count)
+    const late = chain[500].created_at
+    const early = chain[100].created_at
+    await countChainForTest(C, late)
+    expect(useTv.getState().chains[C].points).toEqual([{ at: late, n: chainLength(chain, C, late) }])
+    await countChainForTest(C, early)
+    expect(useTv.getState().chains[C].points).toEqual([{ at: early, n: chainLength(chain, C, early) }])
+    // The ticker at the later moment says the earlier count, true as of then, never the dropped later one.
+    expect(chainLengthAt(useTv.getState().chains[C], late)).toBe(chainLength(chain, C, early))
+  })
+
+  it('on the site an avatar is counted again only once the tape has moved SITE_RECOUNT_S on; the stream box every shot', async () => {
+    const relay = relayOver(chain)
+    setTvAsk(relay.ask)
+    setTvCount(relay.count)
+    const t = chain[100].created_at
+    const named = (): number => counted.filter((f) => (f as Record<string, unknown>)['#e'] !== undefined).length
+    setBroadcastForTest(false)
+    await countChainForTest(C, t)
+    const once = named()
+    expect(once).toBeGreaterThan(0)
+    await countChainForTest(C, t + 60)
+    expect(named()).toBe(once)
+    expect(useTv.getState().chains[C].points.map((p) => p.at)).toEqual([t])
+    await countChainForTest(C, t + SITE_RECOUNT_S)
+    expect(named()).toBeGreaterThan(once)
+    setBroadcastForTest(true)
+    const twice = named()
+    await countChainForTest(C, t + SITE_RECOUNT_S + 60)
+    expect(named()).toBeGreaterThan(twice)
+  })
 })

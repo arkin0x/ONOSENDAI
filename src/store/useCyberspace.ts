@@ -104,11 +104,14 @@ import {
 import { confirmChainEvents } from '../lib/chains'
 import { chainDbAvailable, chainWritePause, readStoredChain, setAsideChains, setAsideStoredChain, writeStoredChain, type StoredChain } from '../lib/chainDb'
 import { CHAIN_RULES_EPOCH } from '../lib/chainRulesEpoch'
-import { chainHeld, chainLost, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, markVerdicts, markerValue, migrateToRows, noteCommitted, onChainLost, onChainRefused, onChainResave, onChainStuck, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsMarked, rowsWanted, saveRows, setAsideRows, setMarker, storeTrial, storeWorksHere, tailOnSave, takingBack, tookBack, turnRowsOff, vouch, writeTail } from '../lib/chainStore'
+import { chainHeld, chainLost, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, markVerdicts, markerValue, migrateToRows, noteCommitted, onChainLost, onChainRefused, onChainResave, onChainStuck, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takingBack, tookBack, turnRowsOff, vouch, writeTail } from '../lib/chainStore'
 import { eventDbAvailable } from '../lib/eventDb/client'
 import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
 import { checkedElsewhere, signedHere } from '../lib/verifiedSigs'
+import { isSlim, slimOf, slimmedChain, wantedWhole } from '../lib/slimEvent'
+import type { RelayAnswer } from '../lib/relayOutcome'
+import { auditCanonical, canonicalHolds, noteCanonicalHolds, setCanonicalWritable } from '../lib/canonicalHeld'
 import {
   firstMove,
   foldHeldConflict,
@@ -384,12 +387,13 @@ function stoppedChainMessage(chain: ActionEvent[]): string | null {
 
 /** What catching up with your other device is, as the HUD and a store action read it (lib/selfSync.ts). */
 /** `eta`: seconds left at the moves per second measured, rounded (lib/selfSync.ts catchUpEta), or null before there is a rate or a total. */
+export interface ChainLoad { pubkey: string; phase: 'reading' | 'checking'; total: number | null }
 export interface ChainCatchUp { pubkey: string; got: number; total: number | null; stuck: boolean; headId: string | null; eta?: number | null }
 
 /** Why a move waits while the stretch your other device published is fetched (chainCatchUp). */
-export const CATCHING_UP_MESSAGE = 'Catching up with your other device…'
+export const CATCHING_UP_MESSAGE = 'Catching up with another device…'
 /** The same, once retries have brought nothing for a while (chainCatchUp `stuck`). */
-export const CATCH_UP_STUCK_MESSAGE = "Your other device's newest moves could not all be fetched yet, so nothing is signed until they are. It tries again when you come back to this tab, when the network returns, or when you tap CHECK AGAIN."
+export const CATCH_UP_STUCK_MESSAGE = "Another device's newest moves could not all be fetched yet, so nothing is signed until they are. It tries again when you come back to this tab, when the network returns, or when you tap CHECK AGAIN."
 
 /** Why no move is signed now because the catch-up is out for the identity in use, or null. */
 function catchUpMessage(): string | null {
@@ -888,6 +892,15 @@ export interface CyberspaceState {
    * 2026-11-27, "show the position at once, keep signing until it's caught up".
    */
   chainCatchUp: ChainCatchUp | null
+  /**
+   * This device's saved chain on its way into the tab (owner, 2026-11-30: "when
+   * I reload, there is no chain chip for almost a minute and it doesn't
+   * indicate what is happening"). `reading` while its rows are read, with
+   * `total` once the head record has said how many there are; `checking`
+   * while they are checked (startRowsCheck), with the chain in hand. Null once
+   * the check is done, and for an identity whose chain is not in rows.
+   */
+  chainLoad: ChainLoad | null
   /**
    * The chain is HELD: it was started by a first move the relays could not
    * vouch for, so it stays on this device whatever LIVE says (arkinox,
@@ -1751,6 +1764,19 @@ function authentic(e: NostrEvent): boolean {
   return true
 }
 
+/**
+ * authentic, for an action read back from this device's own stores. A compact
+ * action (lib/slimEvent.ts) cannot hash to its id; one is only ever made here
+ * after its signature was checked and the canonical relay was known to hold it,
+ * so from this device's own store it is trusted as a flagged row is
+ * (lib/eventDb/chainRows.ts checkChainRows). A damaged one is not compact, and
+ * is checked in full and fails. Never for anything a relay sent: anyone can
+ * make a compact-shaped event.
+ */
+function authenticStored(e: NostrEvent): boolean {
+  return isSlim(e) || authentic(e)
+}
+
 /** The memo key of an event's signature check. */
 const sigKey = (e: NostrEvent): string => `${e.id}:${e.sig}`
 
@@ -1814,7 +1840,7 @@ type LoadedChain = PersistedChain & { unchecked: NostrEvent[] }
  */
 function chainFrom(pubkey: string, data: Partial<PersistedChain> | StoredChain, later: boolean): LoadedChain | null {
   if (!Array.isArray(data.events) || data.events.length === 0) return null
-  const events = authenticStretch(pubkey, data.events, later ? () => true : authentic)
+  const events = authenticStretch(pubkey, data.events, later ? () => true : authenticStored)
   if (!events) return null
   return {
     version: 2,
@@ -1923,10 +1949,15 @@ function saveChain(events: NostrEvent[], published: Record<string, PublishStatus
   // One row per new action, off the main thread, and no copy of the chain
   // anywhere else (lib/chainStore.ts): the old stores stay as they are.
   if (rowsWanted() && inRows(pubkey)) {
-    // The marker says a chain is in rows, so it goes up with the first action.
-    if (!rowsMarked(pubkey)) setMarker(pubkey, storedMark(pubkey))
+    // The marker says a chain is in rows, so it goes up once the first commit
+    // has landed, not before: a marker over rows that never landed reads on the
+    // next load as a database cleared under it (SAVED CHAIN CLEARED). A whole
+    // chain adopted after a catch-up is one long commit, and a reload during it
+    // used to leave exactly that (2026-11-30). Unmarked, that load reads the
+    // rows anyway, and the relays bring back what did not land.
+    const marked = rowsMarked(pubkey)
     tailOnSave(pubkey, () => events.filter((e) => published[e.id] !== 'ok'))
-    saveRows(pubkey, { events, isPublished: (id) => published[id] === 'ok', nip01Of: (e) => (verifiedSigs.has(sigKey(e)) ? 1 : 0), held: held ?? heldNow(pubkey), stats: { ...stats }, savedAt })
+    saveRows(pubkey, { events, isPublished: (id) => published[id] === 'ok', nip01Of: (e) => (verifiedSigs.has(sigKey(e)) ? 1 : 0), canonicalHeld: canonicalHolds, held: held ?? heldNow(pubkey), stats: { ...stats }, savedAt, ...(marked ? {} : { onCommitted: () => { if (!rowsMarked(pubkey)) setMarker(pubkey, storedMark(pubkey)); if (events.length >= PERSIST_FROM) askToKeepStorage() } }) })
     markForOldTabs(pubkey, events)
     return
   }
@@ -2004,7 +2035,7 @@ function rowsDownRefusal(pubkey: string, events: NostrEvent[]): string | null {
 }
 
 /** Said while a move that lost to another tab's is being taken back. */
-export const TAKING_BACK_MESSAGE = 'Another tab of yours moved first. Your chain is being read again before you can move.'
+export const TAKING_BACK_MESSAGE = 'Another tab of yours moved first. The chain is being read again before you can move.'
 /** Said when a move that lost to another tab's may already be on the relays. */
 export const CHAIN_HELD_MESSAGE = 'Another tab of yours moved first while this tab was sending. Your chain may have forked. Nothing more goes out from this tab. Reload to see what the relays hold.'
 
@@ -3134,7 +3165,7 @@ function takeBackLost(pubkey: string, attempt: number): void {
     if (attempt === 0) {
       console.warn('[chain] another tab moved first, and the chain could not be read back yet: nothing is signed or sent until it is')
       useCyberspace.setState({ proof: { ...IDLE_PROOF, status: 'infeasible', message: TAKING_BACK_MESSAGE } })
-      useToast.getState().show({ label: 'CHAIN HELD', meta: 'Another tab moved first. Reading your chain again. Reload if this stays.', mark: 'block', sticky: true, reload: true })
+      useToast.getState().show({ label: 'CHAIN HELD', meta: 'Another tab moved first. Reading the chain again. Reload if this stays.', mark: 'block', sticky: true, reload: true })
     }
     setTimeout(() => takeBackLost(pubkey, attempt + 1), Math.min(TAKE_BACK_RETRY_MS * 2 ** attempt, TAKE_BACK_MAX_MS))
   })
@@ -3242,7 +3273,7 @@ export function standingHead(pubkey: string): 'holds' | 'quiet' | 'ask' {
   if (!relays) return 'ask'
   const s = useCyberspace.getState()
   if (s.identity.pubkey !== pubkey || s.held || s.chainConflict) return 'ask'
-  // The page's first look at the chain (CHECKING YOUR CHAIN) has answered:
+  // The page's first look at the chain (COMPARING WITH RELAYS) has answered:
   // until then, or while it could not, the move asks the relays itself.
   if (s.chainSync?.pubkey !== pubkey || s.chainSync.status !== 'done') return 'ask'
   const events = s.events
@@ -3262,7 +3293,7 @@ async function confirmHead(retrying: () => void): Promise<string | null | typeof
   // once, before any wait, and again after one.
   const catching = catchUpMessage()
   if (catching) return catching
-  // The page's own look at the relays is still out (CHECKING YOUR CHAIN):
+  // The page's own look at the relays is still out (COMPARING WITH RELAYS):
   // this move waits for it, so it starts from what it brings rather than
   // racing it, and then checks here and asks the relays as always below.
   // First, so another tab's move made during the wait is still read.
@@ -3326,7 +3357,7 @@ async function confirmHead(retrying: () => void): Promise<string | null | typeof
 }
 
 /** Said while a move waits for the page's first look at the relays (chainSyncSettled). */
-export const CHAIN_SYNC_MESSAGE = 'Checking your chain on the relays.'
+export const CHAIN_SYNC_MESSAGE = 'Comparing the chain with the relays.'
 /**
  * The longest a move waits for the page's own look at the relays. That look
  * pages through as much of the chain as is new, and a relay that hangs costs
@@ -3429,6 +3460,14 @@ let sigCheck: { pubkey: string; done: Promise<string | null> } | null = null
  * Chain actions wait for it (signaturesChecked).
  */
 function startSignatureCheck(pubkey: string, unchecked: NostrEvent[]): void {
+  // Compact actions come only from this device's own stores, here as in
+  // authentic: trusted, never handed to the signature check, which would call
+  // them forged and cut the chain there with every move after it, unsent ones
+  // too (review of #1033, M2: the rows switched off, or a build on version 1).
+  if (unchecked.some((e) => isSlim(e))) {
+    for (const e of unchecked) if (isSlim(e)) verifiedSigs.add(sigKey(e))
+    unchecked = unchecked.filter((e) => !isSlim(e))
+  }
   // A check of this identity's chain already running (the load's, when
   // IndexedDB then brings more of the chain) goes on, and chain actions wait
   // for both.
@@ -3498,7 +3537,8 @@ function startRowsCheck(pubkey: string, read: ChainRead): void {
   // The check that needs no database, on the deadline: a row already flagged has only its id recomputed there.
   const flagged = new Set(read.checked)
   const known = events.filter((e) => flagged.has(e.id)).map((e) => `${e.id}:${e.sig}`)
-  const own = checkRowsInTime(pubkey, events.length).then((bad) => new Set(bad), () => checkSignatures(events, undefined, known)).then((bad) => {
+  noteLoad(pubkey, 'checking', events.length)
+  const own = checkRowsInTime(pubkey, events.length).then((bad) => new Set(bad), () => checkRowsHere(pubkey, events, flagged, known)).then((bad) => {
     const badKeys = new Set(events.filter((e) => bad.has(e.id)).map(sigKey))
     for (const e of events) {
       if (bad.has(e.id)) continue
@@ -3509,12 +3549,92 @@ function startRowsCheck(pubkey: string, read: ChainRead): void {
   })
   entry.done = (running ? Promise.all([running, own]).then(([a, b]) => a ?? b) : own).then((cut) => {
     if (sigCheck === entry) sigCheck = null
+    endLoad(pubkey)
     mark('onosendai:chain-verified')
+    // Compact rows the check found missing a mark: put back whole, never cut (review of #1033, N1).
+    void repairCompact(pubkey, takeNeedsWhole(pubkey))
     // Only over signatures that held: a verdict is about authentic events (a cut has already changed the chain).
     void markVerdicts(pubkey, CHAIN_RULES_EPOCH)
     return cut
   })
   sigCheck = entry
+}
+
+/**
+ * The check of a chain's rows that needs no database (startRowsCheck, when the
+ * worker's check fails or runs out of time). A compact row (lib/slimEvent.ts)
+ * can never hash to its id, so it is not handed to the signature check, which
+ * would call it forged: it holds when its row is flagged checked and it is
+ * sound as slimmed, the same trust a flagged row's recomputed id gets
+ * (lib/eventDb/chainRows.ts checkChainRows). These events came from this
+ * device's own rows; nothing a relay sent is ever read this way.
+ */
+async function checkRowsHere(pubkey: string, events: NostrEvent[], flagged: ReadonlySet<string>, known: readonly string[]): Promise<Set<string>> {
+  const slim = events.filter((e) => isSlim(e))
+  const bad = await checkSignatures(slim.length === 0 ? events : events.filter((e) => !isSlim(e)), undefined, known)
+  // An unflagged compact row is a bookkeeping miss, never a cut: asked for whole (repairCompact; review of #1033, N1).
+  const unflagged = slim.filter((e) => !flagged.has(e.id)).map((e) => e.id)
+  if (unflagged.length > 0) void repairCompact(pubkey, unflagged)
+  return bad
+}
+
+/** A repair of compact actions under way, per identity: one at a time. */
+const repairing = new Set<string>()
+
+/**
+ * Put compact actions of `pubkey`'s chain back whole, from the relays: ones
+ * whose row lacked a mark a compact row should carry (a bookkeeping miss,
+ * never damage: review of #1033, N1), or every compact one while compaction is
+ * off (F-c). Whole copies come checked from the relays, by id; the rows and
+ * the chain in hand take them in place. One not found stays compact, read as
+ * before, and is asked for again on a later load. Never cuts anything.
+ */
+async function repairCompact(pubkey: string, ids: string[]): Promise<number> {
+  if (ids.length === 0 || repairing.has(pubkey)) return 0
+  repairing.add(pubkey)
+  try {
+    const { queryEach } = await import('../lib/relay')
+    const whole: NostrEvent[] = []
+    /** The ids some relay answered for: only those can be said to be lacking. */
+    const asked = new Set<string>()
+    for (let i = 0; i < ids.length; i += 250) {
+      const part = ids.slice(i, i + 250)
+      const answers = await queryEach({ ids: part, authors: [pubkey], kinds: [ACTION_KIND] }).catch(() => [] as RelayAnswer[])
+      // No relay answered (offline, every socket down): nothing learned, nothing marked lacking.
+      if (!answers.some((a) => a.outcome === 'answered')) continue
+      for (const id of part) asked.add(id)
+      for (const a of answers) for (const e of a.events) if (!isSlim(e) && e.pubkey === pubkey) whole.push(e)
+    }
+    const got = new Set(whole.map((e) => e.id))
+    for (const id of asked) {
+      if (got.has(id)) { unfound.delete(id); continue }
+      const wait = Math.min((unfound.get(id)?.wait ?? UNFOUND_FIRST_MS / 2) * 2, UNFOUND_MAX_MS)
+      unfound.set(id, { at: Date.now() + wait, wait })
+    }
+    if (whole.length === 0) return 0
+    const done = new Set(await rehydrate(pubkey, whole))
+    const byId = new Map(whole.filter((e) => done.has(e.id)).map((e) => [e.id, e]))
+    const s = useCyberspace.getState()
+    if (s.identity.pubkey === pubkey && byId.size > 0) {
+      for (const e of byId.values()) verifiedSigs.add(sigKey(e))
+      const events = s.events.map((e) => (isSlim(e) ? byId.get(e.id) ?? e : e))
+      if (events.some((e, i) => e !== s.events[i])) useCyberspace.setState({ events })
+    }
+    return byId.size
+  } finally { repairing.delete(pubkey) }
+}
+
+/** The chip's word for a chain on its way in (CyberspaceState chainLoad), for the identity in hand only. */
+function noteLoad(pubkey: string, phase: ChainLoad['phase'], total: number | null): void {
+  const s = useCyberspace.getState()
+  if (s.identity.pubkey !== pubkey) return
+  const was = s.chainLoad?.pubkey === pubkey ? s.chainLoad : null
+  if (was && was.phase === phase && was.total === (total ?? was.total)) return
+  useCyberspace.setState({ chainLoad: { pubkey, phase, total: total ?? was?.total ?? null } })
+}
+
+function endLoad(pubkey: string): void {
+  if (useCyberspace.getState().chainLoad?.pubkey === pubkey) useCyberspace.setState({ chainLoad: null })
 }
 
 /**
@@ -3671,13 +3791,25 @@ async function hydrateFromRows(pubkey: string, entry: { pubkey: string; dirty: b
     await takeRowsBack(pubkey, entry, ticket, startedAt)
     return
   }
+  // The chip says the chain is coming from the first moment (owner, 2026-11-30),
+  // with how long it is once the head record answers, which costs a millisecond.
+  if (rowsMarked(pubkey)) {
+    noteLoad(pubkey, 'reading', null)
+    void rowsLength(pubkey).then((n) => { if (n !== null && useCyberspace.getState().chainLoad?.phase === 'reading') noteLoad(pubkey, 'reading', n) })
+  }
   const read = await readRows(pubkey, (late) => {
+    if (late === 'unreadable' || late === null) endLoad(pubkey)
+    // A late answer for a load given up (another identity, or a load begun again
+    // since): this one says nothing more, so its LOADING SAVED CHAIN goes with it,
+    // unless a load of the same identity is under way and says its own.
+    if (ticket !== hydrateTicket && hydration?.pubkey !== pubkey) endLoad(pubkey)
     if (ticket !== hydrateTicket || late === 'unreadable' || late === null) return
     if (useCyberspace.getState().identity.pubkey !== pubkey) return
     takeRows(pubkey, late, startedAt)
     const s = useCyberspace.getState()
     if (s.events[0]?.pubkey === pubkey) saveChain(s.events, s.published, s.chain, s.held)
   })
+  if (read !== 'timeout' && (read === null || read === 'unreadable')) endLoad(pubkey)
   if (hydration !== entry || ticket !== hydrateTicket) return
   if (useCyberspace.getState().identity.pubkey !== pubkey) return
   if (read === 'timeout' || read === 'unreadable') {
@@ -3812,6 +3944,8 @@ function takeRows(pubkey: string, read: ChainRead, blindSince: number | null): b
   vouch(pubkey)
   rowsWiped.delete(pubkey)
   noteCommitted(pubkey, read.events.map((e) => e.id), read.published)
+  // What the rows say the canonical relay holds (lib/canonicalHeld.ts): already written there.
+  if (read.canonical?.length) { const ids = new Set(read.canonical); noteCanonicalHolds(read.events.filter((e) => ids.has(e.id)), false) }
   startRowsCheck(pubkey, read)
   markedHead.set(pubkey, read.headId)
   if (!rowsMarked(pubkey)) setMarker(pubkey, storedMark(pubkey))
@@ -4111,7 +4245,8 @@ function cutInauthentic(pubkey: string, badKeys: Set<string>): string | null {
   // Every action set aside counts: the ones that failed, and the ones after
   // them that the cut takes off with them (review of #242).
   const removed = s.events.length - events.length
-  for (const e of s.events) if (!events.includes(e)) setAside.add(e.id)
+  const kept = new Set(events)
+  for (const e of s.events) if (!kept.has(e)) setAside.add(e.id)
   const words = removed === 1
     ? 'One saved action failed the signature check and was set aside. Your chain continues from the action before it.'
     : `${removed} saved actions were set aside, from the first one that failed the signature check on. Your chain continues from the action before them.`
@@ -4344,7 +4479,11 @@ function derive(saved: PersistedChain): {
   const head = actions[actions.length - 1]
   const { position, plane, positionHistory } = standingOf(actions)
   const published: Record<string, PublishStatus> = {}
-  for (const e of saved.events) published[e.id] = saved.published.includes(e.id) ? 'ok' : 'queued'
+  // A Set: an array's includes for each event was a pass over the list per
+  // event, 400 million comparisons on a 20,000-move chain, 4.3 s of every load
+  // and every catch-up's adoption with nothing drawn (2026-11-30, profiled).
+  const ok = new Set(saved.published)
+  for (const e of saved.events) published[e.id] = ok.has(e.id) ? 'ok' : 'queued'
   return {
     events: saved.events,
     genesisId: actions[0].id,
@@ -5914,6 +6053,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       selfCheck: { pubkey: signer.pubkey, status: 'checking' },
       chainSync: null,
       chainCatchUp: null,
+      chainLoad: null,
       chainConflict: null,
       forkNotice: null,
       // LIVE or LOCAL is the identity's own: a new one is LIVE, never LOCAL
@@ -6589,6 +6729,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   selfCheck: { pubkey: pubkeyHex, status: 'checking' },
   chainSync: null,
   chainCatchUp: null,
+  chainLoad: null,
   chainConflict: null,
   publishRequest: 0,
   signerKind: currentSigner.kind,
@@ -8008,6 +8149,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       stats: statsFromChain(chainEvents, cur.chain),
     }
     const d = derive(saved)
+    // A catch-up's stretch goes into the chain, and its rows, already compact
+    // (runDiet): the relays sent it and the pool checked it, so it is never
+    // held or written whole only to be slimmed a moment later.
+    if (compactionKnownAllowed() && inRows(me)) d.events = slimmedChain(d.events, (id) => d.published[id] === 'ok' && !wantedWhole(id) && canonicalHolds(id), (e) => verifiedSigs.has(sigKey(e)), FULL_TAIL).events
     const following = cur.atHead()
     // What this fold cost and what it brought. Dropped actions are this
     // device's own work the fold left out of the chain (a newer spawn took
@@ -9137,6 +9282,180 @@ useCyberspace.subscribe((s, prev) => {
   if (s.events !== prev.events || s.published !== prev.published) retireStaleFormat()
 })
 retireStaleFormat()
+
+/**
+ * The chain's diet (lib/slimEvent.ts; owner, 2026-11-30: "the tab literally
+ * crashed trying to walk ... I think my 20k event chain is too heavy"). Every
+ * action of the chain in hand that this page has checked and a relay holds,
+ * all but the newest FULL_TAIL, is kept slim: in the tab, and then in its rows
+ * (lib/chainStore.ts slimRows), so the next load reads the compact form. A
+ * slim action is never sent (only an action a relay has is slimmed) and never
+ * checked again from its bytes; it reads to every chain rule as it did whole.
+ *
+ * | When | What |
+ * |---|---|
+ * | the chain or its publish marks changed, and DIET_IDLE_MS passed | the actions now due are counted |
+ * | the first time for an identity on this page, any are due | they are all slimmed: a load of a whole chain, or a catch-up |
+ * | later, DIET_BATCH or more are due | they are slimmed, a few hundred steps at a time |
+ * | the load is still reading or checking, a fold is waiting, or a choice is pending | it waits and asks again |
+ */
+const FULL_TAIL = 64
+const DIET_BATCH = 256
+const DIET_IDLE_MS = 2_000
+/** The most actions one audit asks the canonical relay about (lib/canonicalHeld.ts auditCanonical). */
+const AUDIT_MAX = 5_000
+/** With compaction off, how many compact actions one pass puts back whole, and how often (dietOnce). */
+const UNCOMPACT_BATCH = 500
+const UNCOMPACT_EVERY_MS = 60_000
+let unCompactAt = 0
+/** The next pass of the rewrite while compaction is off (unCompactSoon). */
+let unCompactTimer: ReturnType<typeof setTimeout> | null = null
+let unCompactWakeups = false
+
+/**
+ * With compaction off, put compact actions back whole, a stretch at a time
+ * (repairCompact), and plan the next pass for the earliest moment one is due:
+ * the pass's own pace, or the first backoff of what the relays lacked, even
+ * when nothing is due now. Waits while the tab is hidden or offline, and goes
+ * on when it is shown or back online.
+ */
+function unCompactSoon(pubkey: string): void {
+  if (unCompactTimer !== null) { clearTimeout(unCompactTimer); unCompactTimer = null }
+  if (!unCompactWakeups && typeof window !== 'undefined' && typeof document !== 'undefined') {
+    unCompactWakeups = true
+    window.addEventListener('online', () => dietSoon())
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') dietSoon() })
+  }
+  const away = (typeof document !== 'undefined' && document.visibilityState === 'hidden') || (typeof navigator !== 'undefined' && navigator.onLine === false)
+  if (away) return
+  const now = Date.now()
+  const compact = useCyberspace.getState().events.filter((e) => isSlim(e))
+  if (compact.length === 0) return
+  if (now >= unCompactAt) {
+    const due = compact.filter((e) => !((unfound.get(e.id)?.at ?? 0) > now)).slice(0, UNCOMPACT_BATCH).map((e) => e.id)
+    if (due.length > 0) {
+      unCompactAt = now + UNCOMPACT_EVERY_MS
+      void repairCompact(pubkey, due)
+    }
+  }
+  // The earliest moment anything is due again: this pace, or a backoff ending.
+  let soonest = Infinity
+  for (const e of compact) { const at = unfound.get(e.id)?.at ?? now; if (at < soonest) soonest = at }
+  const next = Math.max(unCompactAt, soonest)
+  unCompactTimer = setTimeout(() => { unCompactTimer = null; dietSoon() }, Math.max(1_000, next - now))
+}
+
+/** Compact actions the relays did not have when asked for whole, and when each is asked again (repairCompact). */
+const unfound = new Map<string, { at: number; wait: number }>()
+const UNFOUND_FIRST_MS = 5 * 60_000
+const UNFOUND_MAX_MS = 6 * 60 * 60_000
+let dietTimer: ReturnType<typeof setTimeout> | null = null
+const dieted = new Set<string>()
+
+/** From this many actions, the browser is asked to keep this site's storage (askToKeepStorage). */
+const PERSIST_FROM = 1_000
+let persistAsked = false
+
+/**
+ * Ask the browser not to clear this site's storage on its own when the disk
+ * runs low (navigator.storage.persist): a long chain is then not lost to an
+ * eviction (owner, 2026-11-30: "SAVED CHAIN CLEARED"). Once per page, only
+ * for a chain this long; the answer is the browser's, and either way nothing
+ * changes here. Chromium answers on its own, by how the site is used.
+ */
+function askToKeepStorage(): void {
+  if (persistAsked) return
+  persistAsked = true
+  // Firefox asks the person with a prompt; Chromium and Safari answer on their own. No prompt for this.
+  if (typeof navigator !== 'undefined' && /Firefox\//.test(navigator.userAgent ?? '')) return
+  try {
+    const storage = typeof navigator === 'undefined' ? undefined : navigator.storage
+    if (!storage?.persist || !storage.persisted) return
+    void storage.persisted().then((kept) => (kept ? true : storage.persist())).then((kept) => {
+      if (!kept) console.warn('[chain] the browser did not promise to keep this site\'s storage: it may clear it when the disk runs low')
+    }).catch(() => { /* not offered here */ })
+  } catch { /* not offered here */ }
+}
+
+function dietSoon(): void {
+  if (dietTimer === null) dietTimer = setTimeout(runDiet, DIET_IDLE_MS)
+}
+
+let dieting: Promise<void> | null = null
+
+function runDiet(): Promise<void> {
+  dietTimer = null
+  if (dieting) { dietSoon(); return dieting }
+  dieting = dietOnce().finally(() => { dieting = null })
+  return dieting
+}
+
+/** Whether the diet may not touch `pubkey`'s chain now: a load, a check, a fold or a choice under way. */
+function dietWaits(pubkey: string, s: CyberspaceState): boolean {
+  return hydration?.pubkey === pubkey || sigCheck?.pubkey === pubkey || !!s.chainConflict || s.held || takingBack(pubkey) || chainHeld(pubkey) || rowsDown.has(pubkey)
+}
+
+async function dietOnce(): Promise<void> {
+  let s = useCyberspace.getState()
+  const pubkey = s.identity.pubkey
+  // Only a chain kept in rows: the old stores (WebKit) hold every action whole and check them all again on a load.
+  if (!rowsWanted() || !inRows(pubkey) || s.events[0]?.pubkey !== pubkey) return
+  if (s.events.length >= PERSIST_FROM) askToKeepStorage()
+  if (dietWaits(pubkey, s)) { dietSoon(); return }
+  if (!await compactionAllowed()) {
+    // Off: compact actions in the chain (an earlier test of it) go back whole from the relays,
+    // a stretch at a time, so a later revert finds nothing it cannot read (review of #1033, F-c).
+    // What the relays lacked last time waits its turn (unfound), so it never blocks the rest; and it comes round
+    // again by itself, not only when the chain changes.
+    unCompactSoon(pubkey)
+    return
+  }
+  s = useCyberspace.getState()
+  if (s.identity.pubkey !== pubkey || s.events[0]?.pubkey !== pubkey) return
+  if (dietWaits(pubkey, s)) { dietSoon(); return }
+  // Due: a relay took it, nothing here may still send it, this page checked
+  // it, and the canonical relay is known to hold it (lib/canonicalHeld.ts).
+  const sent = (id: string): boolean => s.published[id] === 'ok' && !wantedWhole(id)
+  const checked = (e: NostrEvent): boolean => verifiedSigs.has(sigKey(e))
+  const { events, ids } = slimmedChain(s.events, (id) => sent(id) && canonicalHolds(id), checked, FULL_TAIL)
+  // Due but for the canonical relay's word: asked by COUNT, and the diet comes back for what it holds.
+  const unproven: string[] = []
+  for (let i = 0; i < s.events.length - FULL_TAIL && unproven.length < AUDIT_MAX; i++) {
+    const e = s.events[i]
+    if (sent(e.id) && !canonicalHolds(e.id) && checked(e) && slimOf(e) !== e) unproven.push(e.id)
+  }
+  if (unproven.length >= (dieted.has(pubkey) ? DIET_BATCH : 1)) void auditCanonical(pubkey, unproven).then((n) => { if (n > 0) dietSoon() })
+  if (ids.length === 0 || (ids.length < DIET_BATCH && dieted.has(pubkey))) return
+  dieted.add(pubkey)
+  // The chain's parse, as it was, with the openings it no longer holds let go:
+  // the rules read every slim action as they read it whole (slimEvent.ts).
+  if (actionsFor && actionsFor.events === s.events) {
+    const slimMp = new Map<string, string | undefined>()
+    for (const e of events) if (isSlim(e)) slimMp.set(e.id, e.tags.find((t) => t[0] === 'mp')?.[1])
+    builtAlready.set(events, actionsFor.actions.map((a) => ('mp' in a && slimMp.has(a.id) ? { ...a, mp: slimMp.get(a.id) } : a)))
+  }
+  if (coveredFor === pubkey) for (const e of events) if (coveredByRows.has(e.id) && isSlim(e)) coveredByRows.set(e.id, e)
+  useCyberspace.setState({ events })
+  void slimRows(pubkey, ids)
+}
+
+useCyberspace.subscribe((s, prev) => {
+  if (s.events !== prev.events || s.published !== prev.published) dietSoon()
+})
+
+// The canonical relay's marks go to rows only once the chain is in them, with a commit landed (lib/canonicalHeld.ts).
+setCanonicalWritable((pubkey) => (!rowsWanted() ? 'drop' : inRows(pubkey) && committedHead(pubkey).length > 0 ? 'write' : 'wait'))
+
+/** For tests: how many compact actions wait in the rewrite's backoff because the relays answered without them. */
+export function unfoundCount(): number {
+  return unfound.size
+}
+
+/** For tests: the diet now, as its timer would run it. */
+export function dietNow(): Promise<void> {
+  if (dietTimer !== null) { clearTimeout(dietTimer); dietTimer = null }
+  return runDiet()
+}
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {
   // Lets the browser harness read and drive real state instead of inferring it

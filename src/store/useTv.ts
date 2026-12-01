@@ -15,25 +15,26 @@
  */
 
 import { create } from 'zustand'
-import { queryEach } from '../lib/relay'
+import { countMost, queryEach } from '../lib/relay'
 import { AD_IN_MS, adById, adEveryMs, adLength, nextAd } from '../lib/tv/hosakaAd'
 import { EXPLAINER_AD_GAP_MS } from '../lib/tv/explainer'
 import { explainerBusy, explainerDue, explainerEndedAt, explainerTick, startExplainers, stopExplainers } from './useTvExplainer'
 import { announceBusy, announceTick, listenForAnnouncements, startAnnouncements, stopAnnouncements, watchForSelfUpdate } from './useTvAnnounce'
 import {
-  BEATS, STATS_FORCED_MS, STATS_GAP_MS, STATS_LOAD_DELAY_MS, STATS_RETRY_MS, asOfHour, breakMayStart, countStats, forcedBoard, isAgentProfile, keysToKnow,
-  nextBoard, profilesSettled, readActions, statsEveryMs, statsFirstMs, statsLength, statsOn, type ActionStore, type BoardId, type StatsBoard, type StatsFilter, type StatsSnapshot,
+  BEATS, STATS_FORCED_MS, STATS_GAP_MS, STATS_LOAD_DELAY_MS, STATS_RETRY_MS, asOfHour, breakMayStart, countByTally, forcedBoard, isAgentProfile, keysToKnow,
+  nextBoard, profilesSettled, statsEveryMs, statsFirstMs, statsLength, statsOn, type BoardId, type StatsBoard, type StatsFilter, type StatsSnapshot,
 } from '../lib/tv/cyberspaceStats'
-import { arrivalTimes, dropUnlistedV1Hops } from '../lib/countingRules'
+import { Reader, newTallyCache, type Count, type Meter, type TallyCache } from '../lib/tv/chainTally'
 import { loadV1HopList } from '../lib/v1HopList'
 import { useProfiles } from './useProfiles'
 import { isBroadcast, reloadBroadcast } from '../lib/tv/broadcast'
 import { Dwell, dwellLimits, onAir } from '../lib/tv/dwell'
 import { Director, feedInOrder, pruneStays, shotOpensAt, JUMP_LINE_S, JUMP_S, JUMP_WARP_S, MAX_SHOT_S, isJump, shotFraming, type Beat, type Framing, type Shot, type TapeItem } from '../lib/tv/director'
 import type { HintBox } from '../lib/hint'
-import { TapeReader, V2_EPOCH, randomStart, type Ask, TapeUnanswered } from '../lib/tv/tape'
+import { TapeReader, V2_EPOCH, newestStart, parseStartFloor, randomStart, type Ask, TapeUnanswered } from '../lib/tv/tape'
 import { makeLayerNear } from '../lib/tv/terrainShot'
-import { loadCensus, loadChainHistory, type Census, type ChainHistory } from '../lib/tv/stats'
+import { loadCensus, type Census } from '../lib/tv/stats'
+import { SITE_TICKER_BUDGET, SITE_TICKER_CHAINS_KEPT, TICKER_BUDGET, TICKER_CHAINS_KEPT, answeredAt, askedAt, countChainAt, countDue, type ChainCounts } from '../lib/tv/tickerChain'
 import { MAX_SCALE_EXP, type Position } from '../lib/space'
 import { coordToXyz } from 'cyberspace-core'
 import { stopCoordExact } from '../lib/hyperspace/stops'
@@ -182,8 +183,8 @@ interface TvState {
   finds: TvFindLine[]
   /** The ticker's counts (lib/tv/stats.ts), once read. */
   census: Census | null
-  /** Each on-screen avatar's chain, for its length at tape time. */
-  chains: Record<string, ChainHistory>
+  /** Each on-screen avatar's chain length, counted as of the moments its shots opened (lib/tv/tickerChain). */
+  chains: Record<string, ChainCounts>
   /** The hint boxes of the bags the tape has shown, whose outlines stay in the world (TvLayer). */
   boxes: Array<{ id: string; hint: HintBox }>
   /** The hyperjump being ridden on screen, or null. */
@@ -306,8 +307,22 @@ let snapshot: StatsSnapshot | null = null
 let countingRun = -1
 /** When counting last began, this run (performance.now()): a count no relay answered is tried again STATS_RETRY_MS on, not every tick. */
 let countedAt = -Infinity
-/** The movement events read so far (lib/tv/cyberspaceStats readActions): a later count reads only what is new. Kept across runs. */
-let actionsKept: ActionStore | null = null
+/** What the counts read so far that stays true (lib/tv/chainTally TallyCache: chains' heads, tails and counts, probes). Kept across runs. */
+let tallies: TallyCache = newTallyCache()
+/** What the last count asked: counts, reads and events received. */
+let lastMeter: Meter | null = null
+/**
+ * The ticker's chain counts (lib/tv/tickerChain): its own reader, one an
+ * hour; what it read (heads and tails); and the version 1 hop list the stats
+ * loaded, when they count on this TV (null on the site, which does not load
+ * it), with the list its cache was judged with.
+ */
+let tickerReader: { hour: number; site: boolean; reader: Reader } | null = null
+let tickerTallies: TallyCache = newTallyCache()
+let tickerList: ReadonlySet<string> | null = null
+let tickerListUsed: ReadonlySet<string> | null = null
+/** The ticker's asks, one after another. */
+let tickerQueue: Promise<void> = Promise.resolve()
 /** The census being read, if one is: a tape's first shot and a count share it. */
 let censusLoad: Promise<Census> | null = null
 /** The tape whose first shot asked for the census and the next start, so each tape asks once. */
@@ -323,13 +338,16 @@ let statsTimer: ReturnType<typeof setTimeout> | null = null
 export function statsClockForTest(): { due: number; endedAt: number } {
   return { due: statsDue, endedAt: statsEndedAt }
 }
-/** What has been read so far, for tests: the movement events kept, and the census's read times. */
-export function statsReadsForTest(): { actions: number; readAt: number | null; wholeAt: number | null } {
-  return { actions: actionsKept?.byId.size ?? 0, readAt: actionsKept?.readAt ?? null, wholeAt: actionsKept?.wholeAt ?? null }
+/** What the last count asked, for tests: counts, reads and events received (null before one). */
+export function statsReadsForTest(): Meter | null {
+  return lastMeter
 }
 /** Forget what has been read and counted, for tests. */
 export function resetStatsReadsForTest(): void {
-  actionsKept = null
+  tallies = newTallyCache()
+  tickerTallies = newTallyCache()
+  tickerReader = null
+  lastMeter = null
   snapshot = null
   censusLoad = null
   profilesAskedAt = -Infinity
@@ -443,6 +461,15 @@ export function cueBeats(beats: Beat[]): void {
 
 /** Swap the relay read, the tape's too, for tests. */
 export function setTvAsk(fn: Ask): void { ask = fn; askTape = fn }
+/** NIP-45 on the read relays, the most any counts (relay.ts countMost). */
+let count: Count = (f) => countMost(f)
+/** Swap the relay count, for tests. */
+export function setTvCount(fn: Count): void { count = fn }
+/** A count with the read's deadline: one that never comes back is no answer (null), never a hang. */
+const countWithin: Count = (f) => new Promise((resolve) => {
+  const late = setTimeout(() => resolve(null), READ_STUCK_MS)
+  count(f).then((n) => { clearTimeout(late); resolve(n) }, () => { clearTimeout(late); resolve(null) })
+})
 
 const askTapeWithin: Ask = (f) => askWithin(f, askTape)
 
@@ -697,15 +724,39 @@ function react(shot: Shot): void {
   useTv.setState({ reactions: [...s.reactions, { pubkey: r.pubkey, at: r.at, content: r.content, on: r.on }].slice(-ARRIVALS_KEPT) })
 }
 
-/** The avatars whose chain has been asked for, this session. */
-const asked = new Set<string>()
+/**
+ * Count the avatar's chain as of `asOf` for the ticker's CHAIN OF n ACTIONS
+ * (lib/tv/tickerChain: COUNT and the chain's edges, never the whole chain).
+ * The moment is marked at once with no number, so no older count shows past
+ * it while this one is asked; a point after it (a tape that started later)
+ * is let go (askedAt). The ticker's reader is one an hour: on the stream box
+ * TICKER_BUDGET and a count every shot, with the stats' list and their heads
+ * read for good, so the ticker and LONGEST CHAIN say one number; on the site
+ * SITE_TICKER_BUDGET, SITE_TICKER_CHAINS_KEPT chains, and a count only once
+ * the tape has moved SITE_RECOUNT_S on (countDue).
+ */
+function needChain(pubkey: string, asOf: number, id: number): void {
+  const site = !isBroadcast()
+  const points = (): ChainCounts['points'] => useTv.getState().chains[pubkey]?.points ?? []
+  const put = (next: ChainCounts['points']): void => useTv.setState({ chains: { ...useTv.getState().chains, [pubkey]: { pubkey, points: next } } })
+  if (!countDue(points(), asOf, site)) return
+  put(askedAt(points(), asOf))
+  const waiting = (): boolean => points().some((p) => p.at === asOf && p.n === null)
+  // One at a time: two asks of one chain would read its kept head at once. One let go meanwhile (a later tape) is not asked.
+  tickerQueue = tickerQueue.then(async () => {
+    if (id !== run || !waiting()) return
+    const hour = Math.floor(Date.now() / 3_600_000)
+    if (!tickerReader || tickerReader.hour !== hour || tickerReader.site !== site) tickerReader = { hour, site, reader: new Reader(askWithin, countWithin, site ? SITE_TICKER_BUDGET : TICKER_BUDGET) }
+    if (tickerList !== tickerListUsed) { tickerTallies = newTallyCache(); tickerListUsed = tickerList }
+    const n = await countChainAt(tickerReader.reader, tickerTallies, pubkey, asOf, { census: useTv.getState().census, list: tickerList, shared: tickerList ? tallies : null, keep: site ? SITE_TICKER_CHAINS_KEPT : TICKER_CHAINS_KEPT })
+    if (id === run) put(answeredAt(points(), asOf, n))
+  }).catch(() => { /* no relay answered: no line */ })
+}
 
-function needChain(pubkey: string, id: number): void {
-  if (useTv.getState().chains[pubkey] || asked.has(pubkey)) return
-  asked.add(pubkey)
-  loadChainHistory(pubkey, askWithin).then((c) => {
-    if (id === run) useTv.setState({ chains: { ...useTv.getState().chains, [pubkey]: c } })
-  }, () => { asked.delete(pubkey) })
+/** Count an avatar's chain for the ticker as of `asOf`, as a shot opening does, for tests: resolves once it is counted (or skipped). */
+export function countChainForTest(pubkey: string, asOf: number): Promise<void> {
+  needChain(pubkey, asOf, run)
+  return tickerQueue
 }
 
 /**
@@ -843,8 +894,8 @@ function beginShot(shot: Shot, now: number, id: number): void {
   // On screen from here: a TERRAIN read-ahead still under way for it never prunes it now (store/useTvTerrain.ts).
   tvTerrainShotBegins(shot)
   dwell.onScreen(shot.pubkey, now)
+  needChain(shot.pubkey, shotOpensAt(shot), id)
   if (shot.item) { beginSegment(shot, now); return }
-  needChain(shot.pubkey, id)
   const s = useTv.getState()
   // A hyperjump's ride opens where the rider stood, in the tunnel (tick plays the rest).
   const ride = shot.prelude ? rideEnds(shot.beats[0]) : null
@@ -922,8 +973,8 @@ function askProfiles(keys: string[]): void {
  * Count the boards, as of the hour it is now (lib/tv/cyberspaceStats), unless
  * this hour is already counted (TV off and on again counts nothing again).
  * The census is the one TV read when it came on, or what is new since; the
- * movement events are read whole once, then only what is new (readActions).
- * The profiles of everyone a board could name or count are asked for, and a
+ * rest is counted without reading whole chains (lib/tv/chainTally,
+ * countByTally), what earlier counts read kept (tallies). The profiles of everyone a board could name or count are asked for, and a
  * break holds for them (PROFILE_HOLD_MS). A read no relay answers leaves the
  * last counts as they were. Nothing at all where this TV does not count
  * (statsOn: the site, with STATS_ON_SITE off).
@@ -936,21 +987,25 @@ async function countBoards(id: number): Promise<void> {
   countingRun = id
   countedAt = performance.now()
   try {
-    const [census, kept] = await Promise.all([freshCensus(hour), readActions(askWithin, actionsKept, Math.floor(Date.now() / 1000))])
+    const census = await freshCensus(hour)
     if (id !== run) return
-    actionsKept = kept
     // Version 1 hops not on the list do not count. The list is loaded here, so only a TV that counts pays for
     // it. If it does not load, or is empty (a core older than the census), count without it: an empty list would
     // wrongly cut every old chain.
-    const all = [...kept.byId.values()]
     const listed = await loadV1HopList().catch(() => null)
+    if (listed?.size) tickerList = listed
     if (id !== run) return
-    const actions = listed?.size ? dropUnlistedV1Hops(all, listed) : all
-    const snap = await countStats({ actions, bags: census.bagRecords, objects: census.objectRecords, deletions: census.deletions, arrivals: arrivalTimes(actions), v1Hops: listed?.size ? listed : null }, hour)
-    if (id !== run) return
-    snapshot = snap
+    const reader = new Reader(askWithin, countWithin)
+    try {
+      const off = statsFilter()
+      const snap = await countByTally(reader, census, hour, listed?.size ? listed : null, tallies, (pk) => off.isAgent(pk) || off.hidden!(pk))
+      if (id !== run) return
+      snapshot = snap
+    } finally {
+      lastMeter = reader.meter
+    }
     profilesAskedAt = profilesAgainAt = performance.now()
-    askProfiles(keysToKnow(snap))
+    askProfiles(keysToKnow(snapshot!))
   } catch {
     // No relay answered: the last counts stand, and the next break asks again.
   } finally {
@@ -1180,13 +1235,22 @@ function tick(id: number): void {
 /** Where the next tape starts, picked ahead (pickNextStart): kept on the device, so a return visit plays at once. */
 export const NEXT_START_KEY = 'onosendai:tvNextStart'
 
-/** The start picked ahead, used once: null when there is none (or no storage, or it is not a v2 second gone by), and a new random start is asked for. */
-export function takeNextStart(): number | null {
+/** The start picked ahead, used once: null when there is none (or no storage, or it is not a second gone by since the floor: V2_EPOCH, or the address's start), and a new random start is asked for. */
+export function takeNextStart(floor: number = startFloor()): number | null {
   try {
     const t = Number(localStorage.getItem(NEXT_START_KEY))
     localStorage.removeItem(NEXT_START_KEY)
-    return Number.isInteger(t) && t >= V2_EPOCH && t <= Date.now() / 1000 ? t : null
+    return Number.isInteger(t) && t >= floor && t <= Date.now() / 1000 ? t : null
   } catch { return null }
+}
+
+/**
+ * The earliest a tape may start: the address's /tv?start=YYYYMMDDHH (UTC) when
+ * it gives one (lib/tv/tape.ts parseStartFloor), else V2_EPOCH. Read each
+ * time, so every tape on the page keeps to it, not just the first.
+ */
+export function startFloor(search: string = typeof location === 'undefined' ? '' : location.search): number {
+  return parseStartFloor(search) ?? V2_EPOCH
 }
 
 /**
@@ -1195,7 +1259,7 @@ export function takeNextStart(): number | null {
  * relay answers leaves none, and the next tape asks as before.
  */
 function pickNextStart(): void {
-  randomStart(V2_EPOCH, askTapeWithin).then((t) => {
+  randomStart(startFloor(), askTapeWithin).then((t) => {
     try { if (t !== null) localStorage.setItem(NEXT_START_KEY, String(t)) } catch { /* no storage: asked for when needed */ }
   }, () => {})
 }
@@ -1225,7 +1289,7 @@ async function tune(id: number): Promise<void> {
   let from = takeNextStart()
   for (let attempt = 0; from === null; attempt++) {
     try {
-      from = await randomStart(V2_EPOCH, askTapeWithin)
+      from = await randomStart(startFloor(), askTapeWithin)
       if (from === null) break
     } catch {
       // No relay answered: try again, and say so after a few.
@@ -1236,6 +1300,11 @@ async function tune(id: number): Promise<void> {
     }
   }
   if (!live(id, t)) return
+  // A floor (/tv?start=) can leave a stretch too quiet to pick from: play the newest move rather than say NO SIGNAL.
+  if (from === null && startFloor() > V2_EPOCH) {
+    try { from = await newestStart(askTapeWithin) } catch { /* no relay answered: NO SIGNAL, as before */ }
+    if (!live(id, t)) return
+  }
   if (from === null) { useTv.setState({ status: 'no-signal' }); return }
   useTv.setState({ status: 'tuning' })
   // From a shot's length before the event, so the trip it belongs to is
@@ -1353,7 +1422,6 @@ export const useTv = create<TvState>((set, get) => ({
     reader = null
     director = null
     queue = []
-    asked.clear()
     keyWorker?.close()
     keyWorker = null
     scanner = null

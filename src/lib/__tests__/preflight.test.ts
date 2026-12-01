@@ -168,6 +168,7 @@ describe('the preflight', () => {
       ['?apple=0', {}, '/C/abc?apple=1#h'],
       ['?x=2&apple=0', {}, '/C/abc?x=2&apple=1#h'],
       ['?apple=0&x=2', {}, '/C/abc?x=2&apple=1#h'],
+      ['?x=2&apple=0&y=3', {}, '/C/abc?x=2&y=3&apple=1#h'],
       ['', null, '/C/abc?apple=1#h'],
       ['?x=2', 'getter', '/C/abc?x=2&apple=1#h'],
     ]
@@ -177,6 +178,8 @@ describe('the preflight', () => {
       held.page.onosendaiLoadAnyway!()
       expect(held.nav.href, search).toBe(href)
       expect(held.nav.reloads, search).toBe(0)
+      // The address it goes to lets the device in, storage or not.
+      expect(run({ ua: IPAD, search: href.slice(href.indexOf('?'), href.indexOf('#')), stored }).page.__onosendaiUnsupported, href).toBeUndefined()
     }
   })
 

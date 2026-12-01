@@ -1,0 +1,288 @@
+/**
+ * modesWayBack.test.tsx - the pad's way back names where it goes, and goes
+ * there (store/padMode.ts wayBack, hud/TouchControls.tsx; owner, 2026-11-30:
+ * "in MODES, WALK is my toggle, TERRAIN is my default, and HOP is the third
+ * active ... Switching to WALK during TERRAIN replaces TERRAIN with HOP ...
+ * If I turn off HOP and move VIEW to the third position, going into WALK
+ * still puts HOP into my default slot, not VIEW").
+ *
+ * - TERRAIN the default mode and WALK the toggle: the pad starts WALK and
+ *   TERRAIN, and in and out of WALK keeps TERRAIN, every way out (the lit
+ *   WALK, the dim mode button, X);
+ * - a mode switched off never shows as the way back;
+ * - where VIEW sits in the ring changes nothing;
+ * - for every toggle, every default mode and every ring mode it is pressed
+ *   from, with every mode on and with HOP off, the dim mode button's word is
+ *   the mode its press goes to, and that is the mode the toggle was pressed
+ *   from.
+ */
+
+import 'fake-indexeddb/auto'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
+import { renderToString } from 'react-dom/server'
+
+vi.hoisted(() => {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+  }
+  ;(globalThis as { WebSocket?: unknown }).WebSocket = class {
+    static OPEN = 1
+    readyState = 0
+    onopen = null; onclose = null; onerror = null; onmessage = null
+    send(): void {}
+    close(): void {}
+    addEventListener(): void {}
+    removeEventListener(): void {}
+  }
+  ;(globalThis as { window?: unknown }).window ??= globalThis
+})
+vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+vi.mock('../../lib/relay', async (orig) => ({
+  ...(await orig() as object),
+  publishMany: vi.fn(async () => ({ ok: true })),
+  query: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+}))
+vi.mock('../../lib/chains', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/chains')>()),
+  fetchChainEvents: vi.fn(async () => []),
+  confirmChainEvents: vi.fn(async () => []),
+  watchAuthor: vi.fn(() => () => {}),
+}))
+// A server render reads a zustand store's initial state; here each hook reads the live state.
+vi.mock('zustand', async (importOriginal) => {
+  const real = await importOriginal<typeof import('zustand')>()
+  const live = (init: Parameters<typeof real.create>[0]) => {
+    const hook = real.create(init)
+    return Object.assign((sel: (s: unknown) => unknown = (x) => x) => sel(hook.getState()), hook)
+  }
+  return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
+})
+
+import { TouchControls } from '../TouchControls'
+import { useCyberspace } from '../../store/useCyberspace'
+import { useBuilder } from '../../store/useBuilder'
+import { useScan } from '../../store/useScan'
+import { useWalk } from '../../store/useWalk'
+import { useShards } from '../../store/useShards'
+import { useTerrain } from '../../store/useTerrain'
+import { backOf, currentPadMode, enterWalk, switchMode, watchLastRing, type PadMode } from '../../store/padMode'
+import { modeRoles, resetModes, setModeOn, updateModes, useModes, type ModeId, type ModeSettings } from '../../store/modeOrder'
+import { walkCancel } from '../../hooks/useKeyboard'
+import { placeSpawn } from '../../store/fixtures/placeSpawn'
+
+const S = () => useCyberspace.getState()
+
+type El = ReactElement<Record<string, unknown> & { className?: string; children?: ReactNode }>
+
+/** Every element the pad draws, its hooks run inside a render. */
+function pad(): El[] {
+  let out: ReactNode = null
+  renderToString(createElement(() => { out = TouchControls(); return null }))
+  const all: El[] = []
+  const walk = (n: ReactNode): void => {
+    if (Array.isArray(n)) { n.forEach(walk); return }
+    if (!isValidElement(n)) return
+    all.push(n as El)
+    walk((n as El).props.children)
+  }
+  walk(out)
+  return all
+}
+const has = (el: El, cls: string): boolean => (el.props.className ?? '').split(' ').includes(cls)
+const press = (b: El): void => { (b.props.onPointerDown as (e: unknown) => void)({ preventDefault: () => {}, stopPropagation: () => {} }) }
+const ALL: readonly ModeId[] = ['hop', 'walk', 'terrain', 'view', 'build', 'scan']
+
+/** The commit slot's mode button: its mode, and whether it is lit. */
+function modeButton(): { el: El; mode: ModeId; lit: boolean } {
+  const el = pad().find((x) => x.type === 'button' && has(x, 'touchops__commit') && String(x.key ?? '').startsWith('mode-'))
+  if (!el) throw new Error('no mode button')
+  const mode = ALL.find((m) => has(el, `is-${m}`))
+  if (!mode) throw new Error(`no mode on ${el.props.className}`)
+  return { el, mode, lit: has(el, 'is-on') }
+}
+
+/** RECALL's slot holding the toggle (WALK's own button, or another mode's). */
+function toggleButton(): El {
+  const el = pad().find((x) => x.type === 'button' && (has(x, 'touchops__walk') || has(x, 'touchops__second')))
+  if (!el) throw new Error('no toggle button')
+  return el
+}
+
+/** Every title the pad's buttons carry. */
+const titles = (): string[] => pad().filter((x) => x.type === 'button').map((x) => String(x.props.title ?? ''))
+
+/** Keep a list: the toggle slot's mode, then the ring, the default mode first. */
+function setList(order: ModeId[], off: ModeId[] = []): void {
+  updateModes((): ModeSettings => {
+    let s: ModeSettings = { order, off: [] }
+    for (const id of off) s = setModeOn(s, id, false)
+    return s
+  })
+}
+
+let stopRing: () => void = () => {}
+
+beforeEach(async () => {
+  stopRing()
+  if (useTerrain.getState().active) await useTerrain.getState().exit()
+  useWalk.getState().setGravity(false)
+  useShards.setState({ pending: null, placedLast: null, deployStatus: 'idle' })
+  useWalk.getState().exit()
+  useBuilder.getState().exit()
+  useScan.getState().exit()
+  S().clearFocus()
+  await placeSpawn()
+  S().cancel()
+  useCyberspace.setState({ scaleExp: 0 })
+  resetModes()
+  useModes.setState({ back: null, lastRing: null })
+  useTerrain.setState({ from: 'hop' })
+  stopRing = watchLastRing()
+  expect(currentPadMode()).toBe('hop')
+})
+
+describe('the owner\'s list: WALK the toggle, TERRAIN the default mode, HOP third, the rest off', () => {
+  beforeEach(() => {
+    setList(['walk', 'terrain', 'hop', 'view', 'build', 'scan'], ['view', 'build', 'scan'])
+    // The app starts in the default mode (store/startMode.ts applyStartMode).
+    switchMode(modeRoles().start)
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('the pad shows WALK and TERRAIN', () => {
+    expect(has(toggleButton(), 'touchops__walk')).toBe(true)
+    const m = modeButton()
+    expect(m).toMatchObject({ mode: 'terrain', lit: true })
+  })
+
+  it('in and out of WALK by the toggle keeps TERRAIN, every time', () => {
+    for (let k = 0; k < 3; k++) {
+      press(toggleButton())
+      expect(currentPadMode()).toBe('walk')
+      // The dim mode button names TERRAIN, never HOP.
+      expect(modeButton()).toMatchObject({ mode: 'terrain', lit: false })
+      expect(titles().some((t) => /go back to HOP/.test(t))).toBe(false)
+      expect(titles()).toContain('Leave WALK and go back to TERRAIN')
+      press(toggleButton())
+      expect(currentPadMode()).toBe('terrain')
+      expect(modeButton()).toMatchObject({ mode: 'terrain', lit: true })
+    }
+  })
+
+  it('out of WALK by the dim mode button, by X and by Y\'s enterWalk: TERRAIN each time', () => {
+    press(toggleButton())
+    press(modeButton().el)
+    expect(currentPadMode()).toBe('terrain')
+    enterWalk()
+    expect(currentPadMode()).toBe('walk')
+    expect(backOf()).toBe('terrain')
+    walkCancel()
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('TERRAIN keeps its own way back across the walk', () => {
+    expect(useTerrain.getState().from).toBe('hop')
+    press(toggleButton())
+    press(toggleButton())
+    expect(useTerrain.getState().from).toBe('hop')
+  })
+
+  it('from HOP (the ring\'s next) WALK goes back to HOP, where it was pressed', () => {
+    press(modeButton().el)
+    expect(currentPadMode()).toBe('hop')
+    press(toggleButton())
+    expect(modeButton()).toMatchObject({ mode: 'hop', lit: false })
+    press(toggleButton())
+    expect(currentPadMode()).toBe('hop')
+    // The ring goes on to TERRAIN, the default mode.
+    press(modeButton().el)
+    expect(currentPadMode()).toBe('terrain')
+  })
+})
+
+describe('a mode switched off never shows as the way back', () => {
+  it('HOP off, VIEW third: WALK from TERRAIN names TERRAIN and goes back to it', () => {
+    setList(['walk', 'terrain', 'view', 'hop', 'build', 'scan'], ['hop', 'build', 'scan'])
+    switchMode('terrain')
+    press(toggleButton())
+    expect(currentPadMode()).toBe('walk')
+    expect(modeButton()).toMatchObject({ mode: 'terrain', lit: false })
+    expect(titles().some((t) => /HOP/.test(t))).toBe(false)
+    press(toggleButton())
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('WALK entered from a mode switched off (by its key) names a mode that is on, and goes there', () => {
+    setList(['walk', 'terrain', 'view', 'hop', 'build', 'scan'], ['hop', 'build', 'scan'])
+    switchMode('build')
+    expect(currentPadMode()).toBe('build')
+    enterWalk()
+    expect(useWalk.getState().from).toBe('build')
+    const m = modeButton()
+    expect(['terrain', 'view']).toContain(m.mode)
+    press(m.el)
+    expect(currentPadMode()).toBe(m.mode)
+  })
+
+  it('TERRAIN switched off and opened by T from a mode switched off: the way back is on', () => {
+    setList(['walk', 'view', 'terrain', 'hop', 'build', 'scan'], ['terrain', 'hop', 'build', 'scan'])
+    switchMode('build')
+    switchMode('terrain')
+    expect(currentPadMode()).toBe('terrain')
+    const m = modeButton()
+    expect(m).toMatchObject({ mode: 'view', lit: false })
+    press(m.el)
+    expect(currentPadMode()).toBe('view')
+  })
+})
+
+describe('where VIEW sits changes nothing', () => {
+  for (const order of [['walk', 'terrain', 'hop', 'view'], ['walk', 'terrain', 'view', 'hop'], ['walk', 'view', 'hop', 'terrain']] as ModeId[][]) {
+    it(order.join(', '), () => {
+      setList([...order, ...ALL.filter((m) => !order.includes(m))], ALL.filter((m) => !order.includes(m)))
+      switchMode('terrain')
+      press(toggleButton())
+      expect(modeButton()).toMatchObject({ mode: 'terrain', lit: false })
+      press(toggleButton())
+      expect(currentPadMode()).toBe('terrain')
+    })
+  }
+})
+
+describe('the word is the press: every toggle, every default mode, every ring mode pressed from', () => {
+  for (const hopOff of [false, true]) {
+    for (const toggle of ALL) {
+      for (const start of ALL.filter((m) => m !== toggle)) {
+        if (hopOff && (toggle === 'hop' || start === 'hop')) continue
+        const rest = ALL.filter((m) => m !== toggle && m !== start)
+        const off: ModeId[] = hopOff ? ['hop'] : []
+        const ring = [start, ...rest].filter((m) => !off.includes(m))
+        it(`${toggle.toUpperCase()} the toggle, ${start.toUpperCase()} the default mode${hopOff ? ', HOP off' : ''}`, () => {
+          setList([toggle, start, ...rest], off)
+          expect(modeRoles()).toMatchObject({ start, second: toggle })
+          for (const at of ring) {
+            for (const out of ['dim', 'toggle'] as const) {
+              switchMode(at)
+              expect(currentPadMode()).toBe(at)
+              press(toggleButton())
+              expect(currentPadMode()).toBe(toggle)
+              const m = modeButton()
+              expect(m.lit).toBe(false)
+              expect(off).not.toContain(m.mode)
+              // The word is the mode the toggle was pressed from.
+              expect(m.mode).toBe(at)
+              press(out === 'dim' ? m.el : toggleButton())
+              expect(currentPadMode() as PadMode).toBe(m.mode)
+            }
+          }
+        })
+      }
+    }
+  }
+})

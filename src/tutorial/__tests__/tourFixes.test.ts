@@ -292,8 +292,10 @@ describe('copy and buttons', () => {
   })
 
   it('chamfered buttons keep every edge outlined, the diagonals too', () => {
-    expect(CSS).toContain('.cham-btn::before {')
-    expect(CSS).toContain('--in-cut: calc(var(--cham-cut) - var(--cham-line-w) * 0.5858);')
+    // The house chamfer draws the line round both cuts (hud/ui/chamfer.css; its guard is hud/ui/__tests__/chamferGuard.test.ts).
+    const utility = readFileSync(new URL('../../hud/ui/chamfer.css', import.meta.url), 'utf8')
+    expect(utility).toMatch(/:where\([^)]*\.cham-btn,/)
+    expect(CSS).toContain('--border-c: var(--cham-line);')
     expect(readFileSync(new URL('../../hud/NewcomerSetting.tsx', import.meta.url), 'utf8')).toContain('cham-btn nc-setting__opt')
   })
 

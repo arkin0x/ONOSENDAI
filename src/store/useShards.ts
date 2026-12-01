@@ -929,12 +929,12 @@ export function hereInRoom(mine: readonly MyDeployment[], door: MyDeployment): M
   return mine.filter((m) => (!m.room || around.has(m.room.doorId)) && inItsBag(m) && !m.putBack && m.eventId !== door.eventId && m.chest?.door === undefined && m.plane === door.plane && inRoom(at, h, positionOf(m)))
 }
 
-/** The height the hide bar's HIDE AT HEIGHT was set to: the one a room's height stands in for while the placement joins that room. */
 /**
  * Where a placement left OUTSIDE a room goes when it would be at the room's
  * own height, inside the room's region, which is the public bag beside the
  * door (DECK-0004 §3.7.4; owner ruling 2026-11-30): one height up, or one
- * down at the device's `ceiling`, or null when neither can be.
+ * down at `ceiling` (the device's limit for a tap, discovery's reach for the
+ * automatic height), or null when neither can be.
  */
 export function outsideHeight(roomHeight: number, ceiling: number): number | null {
   if (roomHeight + 1 <= ceiling) return roomHeight + 1
@@ -942,6 +942,7 @@ export function outsideHeight(roomHeight: number, ceiling: number): number | nul
   return null
 }
 
+/** The height the hide bar's HEIGHT was set to: the one a room's height is used in place of while the placement joins that room. */
 export function chosenHeight(s: Pick<ShardsState, 'deployHeight' | 'deployRoomSnap'>): number {
   return s.deployRoomSnap?.chosen ?? s.deployHeight
 }
@@ -4512,10 +4513,8 @@ export const useShards = create<ShardsState>((set, get) => {
     setDeployAudioPlay: (patch) => {
       const p = get().pending
       if (p?.type !== 'audio' || get().deployStatus === 'working') return
-      const audio = { ...p.audio, ...patch }
-      // EVERY ENTRY is a one-shot's trigger: something started by a tap has none, so REPEAT goes back to ONCE.
-      if (!audio.autoplay && !audio.loop && audio.retrigger === 'auto') audio.retrigger = 'once'
-      edit({ pending: { ...p, audio } })
+      // One setting at a time: nothing here moves another (the bar disables a choice that cannot go with the rest).
+      edit({ pending: { ...p, audio: { ...p.audio, ...patch } } })
     },
     setDeployFadeEnd: (fadeEnd) => {
       const p = get().pending

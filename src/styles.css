@@ -5622,7 +5622,7 @@ select.avatars__input option:checked {
 .routeov--scroll { pointer-events: auto; }
 /* The HOSAKA mark breathes in the same spot over the menu button while a job
  * computes (HosakaPulse.tsx, the menu button's width at the logo's 308:334
- * aspect). While it is mounted the overlay stands a gap above it. */
+ * aspect). While it is mounted the overlay sits a gap above it. */
 .app:has(.hosaka-pulse) .routeov,
 .app:has(.hosaka-pulse) .deploybar {
   bottom: calc(var(--menu-bottom) + var(--menu-size) * (1 + 334 / 308) + 2 * var(--routeov-gap));

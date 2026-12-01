@@ -368,6 +368,9 @@ describe('START, REPEAT and WALK ONLY on the deploy bar (owner ruling 2026-11-30
     expect(bar.says('TRIGGER ZONE')).toBe(true)
     await bar.press('EVERY ENTRY')
     expect(pendingAudio()).toMatchObject({ loop: false, retrigger: 'auto' })
+    // ON TAP waits for ONCE or LOOP (nothing changes REPEAT for you).
+    expect(bar.buttons('ON TAP')[0]?.props.disabled).toBe(true)
+    await bar.press('ONCE')
     await bar.press('ON TAP')
     expect(pendingAudio().autoplay).toBe(false)
     expect(bar.buttons('EVERY ENTRY')[0]?.props.disabled).toBe(true)
@@ -386,10 +389,20 @@ describe('START, REPEAT and WALK ONLY on the deploy bar (owner ruling 2026-11-30
 })
 
 describe('the cards, reviewed (#1030)', () => {
-  it('REPEAT goes back to ONCE when START becomes ON TAP from EVERY ENTRY; LOOP is kept', async () => {
+  it('nothing changes REPEAT for you: with EVERY ENTRY, ON TAP is off with its reason until ONCE or LOOP is picked (owner\'s rule; review of #1030)', async () => {
     S().startDeployAudio({ ...audio, autoplay: true, loop: false, retrigger: 'auto' })
     S().setDeployHeight(HEIGHT)
     const bar = await mount(<DeployBar />)
+    const g = bar.all().find((h) => h.props['aria-label'] === 'Start')!
+    const find = (h: Host | string): Host | undefined => typeof h === 'string' ? undefined : h.type === 'button' && textOf(h) === 'ON TAP' ? h : h.children.map(find).find(Boolean)
+    const onTap = find(g)!
+    expect(onTap.props.disabled).toBe(true)
+    expect(onTap.props.title).toBe('Only with ONCE or LOOP')
+    // Asked directly, the store moves nothing else either.
+    S().setDeployAudioPlay({ autoplay: false })
+    expect(pendingAudio()).toMatchObject({ autoplay: false, loop: false, retrigger: 'auto' })
+    S().setDeployAudioPlay({ autoplay: true })
+    await pressIn(bar, 'Repeat', 'ONCE')
     await pressIn(bar, 'Start', 'ON TAP')
     expect(pendingAudio()).toMatchObject({ autoplay: false, loop: false, retrigger: 'once' })
     await pressIn(bar, 'Start', 'BY ITSELF')

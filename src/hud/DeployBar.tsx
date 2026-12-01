@@ -1,5 +1,5 @@
 /**
- * DeployBar.tsx — placing a shard, or anything else, in the world.
+ * DeployBar.tsx: placing a shard, or anything else, in the world.
  *
  * While this is up you are aiming, not moving: a deploy happens in BUILD mode
  * (store/useBuilder.ts), so the build cursor picks the spot (WASD, the pad,
@@ -86,7 +86,7 @@
  * A shard aimed into a chest (useShards `intoChest`, arkinox 2026-10-10) is
  * the same bar with the chest's cards gone: STEP, SCALE, TURN, WALK and the
  * snap are the shard's and stay; the height and the bag belong to the chest
- * that will hold it, and go. PUT IN CHEST signs the shard where it stands and
+ * that will hold it, and go. PUT IN CHEST signs the shard where it is and
  * hands the chest back to its composer; nothing is hidden or published. The
  * height still runs underneath, fitted automatically, because the shard's
  * point is the center of its cell at that height exactly as a hide's would be.
@@ -142,6 +142,7 @@ import { GoArrow } from './ui/GoArrow'
 import { PayTerms } from './ui/PayTerms'
 import { CardControls, CardFoot, CardValue, Choice, DeployCards, type DeployCardSpec } from './deploy/DeployCards'
 import { stripFor, type Strip, type StripIcon } from './deploy/strip'
+import { useAskArmed } from './deploy/askGuard'
 
 /**
  * The bar's classes. `pad` is whether the controls pad is on screen: with it,
@@ -201,18 +202,15 @@ export function StatusLine({ strip, onGo }: { strip: Strip; onGo?: (card: string
   )
 }
 
-/** How long HOSAKA's yes ignores taps after it appears, so a double tap on HIDE never pays (review of #1030). */
-export const ASK_ARM_MS = 600
-
 /** HOSAKA's ask: NOT NOW where HIDE was, then the yes with its price and wait, armed only after ASK_ARM_MS. */
 export function AskRow({ ask }: { ask: { sats: number | null; seconds: number | null } }): JSX.Element {
-  const shownAt = useRef(Date.now())
+  const armed = useAskArmed(true)
   return (
     <div className="deploybar__actions deploybar__ask">
       <button className="deploybar__deploy deploybar__decline chamfered" onClick={() => useShards.getState().declineDeploy()} {...noCallout}>NOT NOW</button>
       <button
         className="deploybar__cancel deploybar__yes chamfered"
-        onClick={() => { if (Date.now() - shownAt.current >= ASK_ARM_MS) useShards.getState().confirmDeploy() }}
+        onClick={() => { if (armed()) useShards.getState().confirmDeploy() }}
         {...noCallout}
       >
         <span>{ask.sats !== null ? `${ask.sats} SATS` : 'VIA HOSAKA'}</span>
@@ -266,7 +264,7 @@ export function useAtLastSpot(): boolean {
 
 /**
  * What a look's height fits: the model it wears. A FEED look is a wrapper with
- * nothing of its own to reach with, so the object it places stands for it.
+ * nothing of its own to reach with, so the object it places is measured instead.
  */
 export function lookFitShape(look: LookChoice | null, model: ShardModel | null): ShardModel | null {
   return look?.from === 'feed' ? look.object.shard : model
@@ -390,7 +388,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     const id = movingId(s.pending)
     return !!id && !!s.mine.find((m) => m.eventId === id)?.published
   })
-  // A shard being aimed into a chest: signed where it stands, not hidden.
+  // A shard being aimed into a chest: signed where it is, not hidden.
   const intoChest = useShards((s) => s.pending?.type === 'shard' && !!s.pending.intoChest)
   const chestName = useShards((s) => (s.pending?.type === 'shard' ? s.pending.intoChest?.draft.name ?? null : null))
   const height = useShards((s) => s.deployHeight)
@@ -532,7 +530,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   )
   // A tap on the status line flips to the card that fixes it (DeployCards `jump`).
   const [jump, setJump] = useState<{ id: string; n: number } | null>(null)
-  // A chest with shards aimed inside: where each stands, with its reach, in
+  // A chest with shards aimed inside: where each is, with its reach, in
   // the plane the chest is being placed in. One aimed in the other plane can
   // never be inside the chest's region and is counted among the outside.
   const aimed = useMemo(() => {
@@ -571,9 +569,10 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     // Once placed, its height is fixed with its place, whatever the cursor does while the modal is filled.
     if (!heightAuto || !fitting || filling) return
     const want = fitH ?? autoMax
-    const to = avoid !== null && want === avoid ? outsideHeight(avoid, ceiling) ?? want : want
+    // Never past discovery's reach (autoMax, owner 2026-11-14): a room at 12 sends it to 11, not 13.
+    const to = avoid !== null && want === avoid ? outsideHeight(avoid, autoMax) ?? want : want
     if (to !== useShards.getState().deployHeight) useShards.getState().setDeployHeight(to)
-  }, [heightAuto, fitting, fitH, autoMax, filling, avoid, ceiling])
+  }, [heightAuto, fitting, fitH, autoMax, filling, avoid])
   // A MOVE or EDIT starts OUTSIDE: at the room's own height it goes one up too (one down at the limit).
   useEffect(() => {
     if (!moving || avoid === null || height !== avoid) return
@@ -592,7 +591,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     useShards.getState().setDeployHeight(into)
   }, [lined, into])
   const fit: { auto: boolean; height: number | null; cause: 'size' | 'edge' | 'contents' } = { auto: heightAuto && fitting, height: fitH, cause: fitModel ? fitCause(fitModel, unit, fitH, autoMax) : seedFit !== null ? 'size' : 'contents' }
-  // Aimed contents the region at this height does not hold: they stand at the chest when it opens (revealedIn).
+  // Aimed contents the region at this height does not hold: they are left at the chest when it opens (revealedIn).
   const outside = aimed.points.length + aimed.elsewhere === 0 ? 0 : outsideAt(deployPoint(cursor, step, height), height, aimed.points) + aimed.elsewhere
   // STEP changes only the build cursor: in BUILD mode, its view drivable, not
   // at your head, and not while hiding (store/buildStep.ts stepOpen).
@@ -733,7 +732,6 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const heightFixed = !!snap || (door && moving)
   const lowest = door ? 1 : 0
   const skip = (h: number, by: number): number => (avoid !== null && h === avoid ? h + by : h)
-  const highest = skip(ceiling, -1)
   const stepHeight = (by: number): void => {
     const s = st()
     const next = skip(s.deployHeight + by, by)
@@ -750,8 +748,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         <CardControls>
           {/* In a room, the room's height holds: OUTSIDE on the ROOM card gives the steppers back. */}
           {/* OUTSIDE a room, its own height is stepped over (DECK-0004 §3.7.4). */}
-          <button className="dcard__btn dcard__step chamfered" {...bind(() => stepHeight(-1))} disabled={heightFixed || height <= lowest} aria-label="Lower height">−</button>
-          <button className="dcard__btn dcard__step chamfered" {...bind(() => stepHeight(1))} disabled={heightFixed || height >= highest} aria-label="Higher height">+</button>
+          <button className="dcard__btn dcard__step chamfered" {...bind(() => stepHeight(-1))} disabled={heightFixed || skip(height - 1, -1) < lowest} aria-label="Lower height">−</button>
+          <button className="dcard__btn dcard__step chamfered" {...bind(() => stepHeight(1))} disabled={heightFixed || skip(height + 1, 1) > ceiling} aria-label="Higher height">+</button>
           {/* Back to the height that holds the whole model, and following it again: only by this tap. */}
           <Choice small on={heightAuto && fitting} disabled={!fitting || heightFixed} title={fitting ? 'The smallest height that holds it, following the cursor and the scale' : 'Nothing to fit: the height is yours'} onPick={() => useShards.setState({ deployHeightAuto: true })}>AUTO</Choice>
         </CardControls>
@@ -1096,7 +1094,8 @@ function fadeCards({ audio: a, height, fadeRoom, cursor, step, bind }: { audio: 
           <CardFoot title={a.autoplay ? 'Plays by itself where it is heard' : 'Plays only when tapped on its card'}>{a.autoplay ? 'WHERE IT IS HEARD' : 'FROM ITS CARD'}</CardFoot>
           <CardControls label="Start">
             <Choice on={a.autoplay} onPick={() => set({ autoplay: true })}>BY ITSELF</Choice>
-            <Choice on={!a.autoplay} onPick={() => set({ autoplay: false })}>ON TAP</Choice>
+            {/* EVERY ENTRY is started by walking in: never by a tap. Nothing changes REPEAT for you; ON TAP waits for ONCE or LOOP. */}
+            <Choice on={!a.autoplay} disabled={a.autoplay && repeat === 'EVERY ENTRY'} title={a.autoplay && repeat === 'EVERY ENTRY' ? 'Only with ONCE or LOOP' : undefined} onPick={() => set({ autoplay: false })}>ON TAP</Choice>
           </CardControls>
         </>
       ),

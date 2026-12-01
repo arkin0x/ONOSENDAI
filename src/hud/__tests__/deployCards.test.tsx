@@ -100,6 +100,19 @@ describe('the cards in the bar', () => {
   })
 })
 
+describe('the room\'s height and HOSAKA\'s yes (review of #1030, round 2)', () => {
+  it('the automatic height steps off the room\'s height within discovery\'s reach, never past it; a tap may go past', () => {
+    expect(BAR).toContain('outsideHeight(avoid, autoMax)')
+    expect(BAR).toContain('outsideHeight(avoid, ceiling)')
+  })
+
+  it('HOSAKA\'s yes is deaf for a moment on the bar and in the chest composer alike', () => {
+    const chest = readFileSync(join(SRC, 'hud', 'ChestCompose.tsx'), 'utf8')
+    expect(BAR).toContain('if (armed()) useShards.getState().confirmDeploy()')
+    expect(chest).toContain('if (askArmed()) useShards.getState().confirmDeploy()')
+  })
+})
+
 describe('the bar\'s size and look', () => {
   /** The declarations of the first rule whose selector list is exactly `selector`. */
   const rule = (selector: string): string => {

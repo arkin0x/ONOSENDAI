@@ -71,6 +71,7 @@ import { creditOf, useWorkshop } from '../store/useWorkshop'
 import { composeVerdict, SETTLE_MS, useCashu } from './useCashu'
 import { useSettled } from './useSettled'
 import { AudioUpload } from './AudioCompose'
+import { useAskArmed } from './deploy/askGuard'
 import { audioInnerTemplate } from '../lib/audioItem'
 import { useStash } from './stash'
 import { lockOfHex } from '../lib/locks'
@@ -434,6 +435,8 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
   const deployNote = useShards((s) => s.deployNote)
   const deployError = useShards((s) => s.deployError)
   const ask = useShards((s) => s.deployAsk)
+  // HOSAKA's yes takes the place of a button just tapped: deaf for a moment, so a double tap never pays (review of #1030).
+  const askArmed = useAskArmed(ask !== null)
   const working = deployStatus === 'working' || saving
   const seal = (): void => {
     if (!ready || !lock) return
@@ -636,7 +639,7 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
       {editing && status && lostKeys && <button className="chest__act" onClick={() => { useShards.getState().archiveLost(); setStatus('ARCHIVED') }} title="File the key away in ITEMS under ARCHIVED, then seal again">ARCHIVE</button>}
       {!editing && ask ? (
         <div className="shards__actions">
-          <button className="avatars__go" onClick={() => useShards.getState().confirmDeploy()}>{ask.sats !== null ? `${ask.sats} SATS` : 'SEAL VIA HOSAKA'}</button>
+          <button className="avatars__go" onClick={() => { if (askArmed()) useShards.getState().confirmDeploy() }}>{ask.sats !== null ? `${ask.sats} SATS` : 'SEAL VIA HOSAKA'}</button>
           <button className="avatars__go" onClick={() => useShards.getState().declineDeploy()}>NOT NOW</button>
           <PayTerms className="shards__terms" />
         </div>

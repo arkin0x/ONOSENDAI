@@ -390,7 +390,7 @@ export interface ChainLoad { pubkey: string; phase: 'reading' | 'checking'; tota
 export interface ChainCatchUp { pubkey: string; got: number; total: number | null; stuck: boolean; headId: string | null; eta?: number | null }
 
 /** Why a move waits while the stretch your other device published is fetched (chainCatchUp). */
-export const CATCHING_UP_MESSAGE = 'Catching up with your other device…'
+export const CATCHING_UP_MESSAGE = 'Catching up with another device…'
 /** The same, once retries have brought nothing for a while (chainCatchUp `stuck`). */
 export const CATCH_UP_STUCK_MESSAGE = "Your other device's newest moves could not all be fetched yet, so nothing is signed until they are. It tries again when you come back to this tab, when the network returns, or when you tap CHECK AGAIN."
 
@@ -3272,7 +3272,7 @@ export function standingHead(pubkey: string): 'holds' | 'quiet' | 'ask' {
   if (!relays) return 'ask'
   const s = useCyberspace.getState()
   if (s.identity.pubkey !== pubkey || s.held || s.chainConflict) return 'ask'
-  // The page's first look at the chain (CHECKING YOUR CHAIN) has answered:
+  // The page's first look at the chain (COMPARING WITH RELAYS) has answered:
   // until then, or while it could not, the move asks the relays itself.
   if (s.chainSync?.pubkey !== pubkey || s.chainSync.status !== 'done') return 'ask'
   const events = s.events
@@ -3292,7 +3292,7 @@ async function confirmHead(retrying: () => void): Promise<string | null | typeof
   // once, before any wait, and again after one.
   const catching = catchUpMessage()
   if (catching) return catching
-  // The page's own look at the relays is still out (CHECKING YOUR CHAIN):
+  // The page's own look at the relays is still out (COMPARING WITH RELAYS):
   // this move waits for it, so it starts from what it brings rather than
   // racing it, and then checks here and asks the relays as always below.
   // First, so another tab's move made during the wait is still read.
@@ -3793,7 +3793,7 @@ async function hydrateFromRows(pubkey: string, entry: { pubkey: string; dirty: b
   const read = await readRows(pubkey, (late) => {
     if (late === 'unreadable' || late === null) endLoad(pubkey)
     // A late answer for a load given up (another identity, or a load begun again
-    // since): this one says nothing more, so its LOADING CHAIN goes with it,
+    // since): this one says nothing more, so its LOADING SAVED CHAIN goes with it,
     // unless a load of the same identity is under way and says its own.
     if (ticket !== hydrateTicket && hydration?.pubkey !== pubkey) endLoad(pubkey)
     if (ticket !== hydrateTicket || late === 'unreadable' || late === null) return

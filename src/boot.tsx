@@ -75,7 +75,7 @@ const HYDRATE_WAIT_MS = 10_000
  * The chain's own part of that wait. A long chain's first read can take far
  * longer (2026-11-30: about a minute for the owner's 20,000 moves, before
  * they were kept compact), and past this the app draws with the chip saying
- * LOADING CHAIN (store/useCyberspace.ts chainLoad), so the page is never
+ * LOADING SAVED CHAIN (store/useCyberspace.ts chainLoad), so the page is never
  * black, nor the chip blank, while it comes.
  */
 const CHAIN_DRAW_WAIT_MS = 1_000

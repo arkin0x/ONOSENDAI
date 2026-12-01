@@ -11,7 +11,7 @@
  * - a live move whose previous move this device missed dropped on the
  *   floor instead of the gap being asked for;
  * - a catch-up per focus event, or per step: REQ churn (#844, #846);
- * - the HUD left on CHECKING YOUR CHAIN, or never told the relays were silent.
+ * - the HUD left on COMPARING WITH RELAYS, or never told the relays were silent.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'

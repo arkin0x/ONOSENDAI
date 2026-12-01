@@ -15,7 +15,8 @@
  * wide faint line under it for the glow, and the faces faintly filled, a
  * hair outside the chunk so they never fight the blocks on its border. A
  * frame only moves it, sets three opacities and the breath's phase: nothing
- * is made. Depth tested, so the blocks in front hide it; it never blooms.
+ * is made. Depth tested, so the blocks in front hide it; it never blooms,
+ * its lines not even over the hX wall grid (shardFaces.ts CRISP_LINE_BLEND).
  * Hidden on release; held to the end, it flashes once and fades
  * (not with reduced motion, where it stays steady and never breathes).
  * While DEVELOP is held (terrain/surveyHold.ts mode) it glows in a plot's
@@ -31,7 +32,7 @@ import { terrainSession, type TerrainSession } from '../store/useTerrain'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useSurveyHold } from '../terrain/surveyHold'
 import { GLOW_COLOUR, advanceGlow, glowColour, glowFraction, glowLook, type GlowLook } from '../terrain/surveyGlow'
-import { NO_BLOOM_BLEND } from './shardFaces'
+import { CRISP_LINE_BLEND, CRISP_LINE_ORDER, NO_BLOOM_BLEND } from './shardFaces'
 import { edgeSegments, outlineLines, outlineMaterial, sizeOutline } from './hiddenParts'
 import type { ChunkSlot } from '../lib/terrain/world'
 import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
@@ -57,8 +58,8 @@ export function makeSurveyGlow(): { faces: MeshBasicMaterial; edges: LineMateria
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, ...NO_BLOOM_BLEND,
   })
   // Both sides: the field's frame can be mirrored (an axis running -1), which turns a screen-space line's quads round.
-  const edges = Object.assign(outlineMaterial({ color: GLOW_COLOUR, opacity: 0, px: EDGE_PX }), NO_BLOOM_BLEND, { side: DoubleSide })
-  const halo = Object.assign(outlineMaterial({ color: GLOW_COLOUR, opacity: 0, px: HALO_PX }), NO_BLOOM_BLEND, { side: DoubleSide })
+  const edges = Object.assign(outlineMaterial({ color: GLOW_COLOUR, opacity: 0, px: EDGE_PX }), CRISP_LINE_BLEND, { side: DoubleSide })
+  const halo = Object.assign(outlineMaterial({ color: GLOW_COLOUR, opacity: 0, px: HALO_PX }), CRISP_LINE_BLEND, { side: DoubleSide })
   return { faces, edges, halo, edgeLines: outlineLines(GLOW_EDGES, edges), haloLines: outlineLines(GLOW_EDGES, halo) }
 }
 
@@ -115,8 +116,8 @@ export function SurveyGlow({ session = () => terrainSession }: SurveyGlowProps):
   return (
     <group ref={group} name="terrain-survey-glow" visible={false}>
       <mesh geometry={GLOW_BOX} material={parts.faces} renderOrder={3} raycast={() => {}} />
-      <primitive object={parts.haloLines} renderOrder={4} />
-      <primitive object={parts.edgeLines} renderOrder={5} />
+      <primitive object={parts.haloLines} renderOrder={CRISP_LINE_ORDER + 0.25} />
+      <primitive object={parts.edgeLines} renderOrder={CRISP_LINE_ORDER + 0.5} />
     </group>
   )
 }

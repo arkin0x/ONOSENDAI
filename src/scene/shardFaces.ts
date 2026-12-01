@@ -52,7 +52,10 @@
 
 import {
   AddEquation,
+  AdditiveBlending,
   CustomBlending,
+  EqualStencilFunc,
+  NotEqualStencilFunc,
   OneFactor,
   OneMinusSrcAlphaFactor,
   ReplaceStencilOp,
@@ -74,8 +77,8 @@ import { drawnOpacity, type ShardModel } from 'sno-core/shards'
  */
 export const FACE_TAG_STENCIL = 1
 
-/** The stencil mark, written wherever a face draws. */
-const STENCIL_MARK = { stencilWrite: true, stencilRef: FACE_TAG_STENCIL, stencilZPass: ReplaceStencilOp } as const
+/** The stencil mark, written wherever a face draws. TERRAIN's rock leaves it too (terrain/terrainMaterial.ts). */
+export const STENCIL_MARK = { stencilWrite: true, stencilRef: FACE_TAG_STENCIL, stencilZPass: ReplaceStencilOp } as const
 
 /**
  * Colour written opaque, alpha written as 0: the tag. (Blending needs the
@@ -101,6 +104,53 @@ export const TAG_BLEND = {
  */
 export const NO_BLOOM_BLEND = {
   blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+} as const
+
+/**
+ * A crisp line that never blooms, whatever was drawn under it: colour blended
+ * over what is behind, alpha written as 0, so every texel it covers leaves as
+ * a tag (worldBloom.tsx), shown at its colour and passed by the bloom.
+ *
+ * NO_BLOOM_BLEND keeps the alpha under it, which is only a tag when nothing
+ * wrote alpha there first. The breathing hX wall grid (Rooms.tsx) does, with
+ * ordinary blending, and TERRAIN's chunk edges lie on its lines (a chunk is
+ * an aligned h5 box): under a grid line the edge kept the grid's faint alpha,
+ * bloomed at its full colour, and on a canvas whose compositor clamps colour
+ * to alpha (arkinox's) showed only as bright as that alpha. So the edges
+ * vanished as the grid breathed out and wore a webbed glow as it breathed in
+ * (owner, 2026-12-01). Drawn after the walls (CRISP_LINE_ORDER) so they never
+ * write over it again.
+ */
+export const CRISP_LINE_BLEND = {
+  blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: ZeroFactor,
+} as const
+
+/**
+ * Where crisp lines draw: after the hX walls (Rooms.tsx WALL_RENDER_ORDER, 10).
+ * A plot's outline takes this, a glow band CRISP_LINE_ORDER + 0.25 and every
+ * other line CRISP_LINE_ORDER + 0.5, so a chunk's survey glow still draws over
+ * a plot's outline and an edge over its own glow band, as before.
+ */
+export const CRISP_LINE_ORDER = 11
+
+/**
+ * An additive glow (a halo sprite) split by the face stencil, as ClipWalls'
+ * OFF_FACES and OVER_FACES split a wall: drawn twice, once each.
+ *
+ * Off the faces it is three's AdditiveBlending, exactly as it always was. Over
+ * a tagged face (a shard's, or TERRAIN's rock) it adds its colour and keeps
+ * the alpha under it, so the face keeps its tag. Plain additive blending adds
+ * a little alpha there, which erases the tag: the rock behind a prize's halo
+ * or a starred place's glow then bloomed, and on a compositor that clamps
+ * colour to alpha it showed nearly black, a blotchy black ring with holes
+ * where the halo's alpha rounded to nothing (owner, 2026-12-01).
+ */
+export const ADDITIVE_OFF_FACES = {
+  blending: AdditiveBlending, stencilWrite: true, stencilRef: FACE_TAG_STENCIL, stencilFunc: NotEqualStencilFunc,
+} as const
+export const ADDITIVE_OVER_FACES = {
+  blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+  stencilWrite: true, stencilRef: FACE_TAG_STENCIL, stencilFunc: EqualStencilFunc,
 } as const
 
 /** A see-through face in the world: blended colour, the alpha under it kept, the stencil marked. */

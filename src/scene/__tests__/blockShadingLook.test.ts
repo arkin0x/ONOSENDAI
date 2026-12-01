@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { OneFactor, ZeroFactor } from 'three'
+import { ZeroFactor } from 'three'
 import { makeOutlineMaterial, OUTLINE_PULL } from '../TerrainLayer'
 import { AO_DARK, EYE_GLIMMER, EYE_LAMP, LIGHT_FLOOR, makeTerrainMaterial } from '../../terrain/terrainMaterial'
 
@@ -49,9 +49,9 @@ describe('the targeted block\'s outline', () => {
     const m = makeOutlineMaterial('#ffffff')
     expect(m.depthTest).toBe(true)
     expect(m.depthWrite).toBe(false)
-    // The bloom's tag: alpha left as it was (NO_BLOOM_BLEND).
+    // The bloom's tag: alpha written as 0, even over the hX wall grid (CRISP_LINE_BLEND).
     expect(m.blendSrcAlpha).toBe(ZeroFactor)
-    expect(m.blendDstAlpha).toBe(OneFactor)
+    expect(m.blendDstAlpha).toBe(ZeroFactor)
     m.dispose()
   })
 

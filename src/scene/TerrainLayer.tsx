@@ -60,7 +60,7 @@ import { blockKind, solid as isSolid } from '../lib/terrain/blocks'
 import { lightTables, shadedColumns } from '../lib/terrain/light'
 import { terrainInput } from '../terrain/terrainInput'
 import { lightTexture, makeTerrainMaterial } from '../terrain/terrainMaterial'
-import { NO_BLOOM_BLEND } from './shardFaces'
+import { CRISP_LINE_BLEND, CRISP_LINE_ORDER, NO_BLOOM_BLEND } from './shardFaces'
 import { alignedOrigin } from '../store/useCyberspace'
 import type { Position, ViewAxes } from '../lib/space'
 import { committedAnchor, committedScale } from '../lib/renderFrame'
@@ -488,10 +488,10 @@ export const OUTLINE_PULL = 0.03
  * block's far edges) hide what is behind them, each vertex drawn
  * OUTLINE_PULL blocks toward the eye (in blocks at any zoom: the field's
  * scale) as a polygon offset would (lines take none).
- * Never blooms.
+ * Never blooms, even over the hX wall grid (shardFaces.ts CRISP_LINE_BLEND).
  */
 export function makeOutlineMaterial(color: string): LineBasicMaterial {
-  const m = new LineBasicMaterial({ color, transparent: true, opacity: 0.6, depthTest: true, depthWrite: false, ...NO_BLOOM_BLEND })
+  const m = new LineBasicMaterial({ color, transparent: true, opacity: 0.6, depthTest: true, depthWrite: false, ...CRISP_LINE_BLEND })
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
   float pullBlocks = ${OUTLINE_PULL.toFixed(3)} * length(modelViewMatrix[0].xyz);
@@ -574,7 +574,7 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const fill = new MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: GHOST_FILL, depthWrite: false, ...NO_BLOOM_BLEND })
     fill.toneMapped = false
     // Both sides: the field's frame can be mirrored (an axis running -1), which turns a screen-space line's quads round.
-    const line = Object.assign(sharedOutline({ color: GHOST_LINE, opacity: 0.9 }), NO_BLOOM_BLEND, { side: DoubleSide })
+    const line = Object.assign(sharedOutline({ color: GHOST_LINE, opacity: 0.9 }), CRISP_LINE_BLEND, { side: DoubleSide })
     return { fill, line, lines: outlineLines(GHOST_EDGES, line) }
   }, [])
   useEffect(() => () => { ghost.fill.dispose(); ghost.line.dispose(); ghost.lines.geometry.dispose() }, [ghost])
@@ -695,23 +695,23 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
   return (
     <group ref={frame} name="terrain-marks" visible={false} matrixAutoUpdate={false}>
       {/* The targeted block: a thin plain outline that never blooms (owner, 2026-11-24: "get rid of the block preview glow"). */}
-      <lineSegments ref={outline} geometry={CURSOR_EDGES} renderOrder={5} material={outlineMaterial} />
+      <lineSegments ref={outline} geometry={CURSOR_EDGES} renderOrder={CRISP_LINE_ORDER + 0.5} material={outlineMaterial} />
       {/* What a smash there would take, pulsing (SmashPreview.tsx): the Compiler in hand, or any hand while SMASH is held. */}
       <SmashPreview />
       {/* The ghost at arm's length: the block in hand, see through, where PLACE puts it in open air. */}
       <group ref={ghostGroup} visible={false}>
         <mesh geometry={GHOST_BOX} material={ghost.fill} renderOrder={4} raycast={() => {}} />
-        <primitive object={ghost.lines} renderOrder={5} />
+        <primitive object={ghost.lines} renderOrder={CRISP_LINE_ORDER + 0.5} />
       </group>
       <group ref={reachGroup}>
         {Array.from({ length: 8 }, (_, i) => (
-          <lineSegments key={i} geometry={UNIT_EDGES} scale={32} visible={false}>
-            <lineBasicMaterial color="#7cffc4" transparent opacity={0.18} {...NO_BLOOM_BLEND} />
+          <lineSegments key={i} geometry={UNIT_EDGES} scale={32} visible={false} renderOrder={CRISP_LINE_ORDER + 0.5}>
+            <lineBasicMaterial color="#7cffc4" transparent opacity={0.18} {...CRISP_LINE_BLEND} />
           </lineSegments>
         ))}
       </group>
-      <lineSegments ref={survey} geometry={UNIT_EDGES} scale={32} visible={false}>
-        <lineBasicMaterial color="#7cffc4" transparent opacity={0.5} {...NO_BLOOM_BLEND} />
+      <lineSegments ref={survey} geometry={UNIT_EDGES} scale={32} visible={false} renderOrder={CRISP_LINE_ORDER + 0.5}>
+        <lineBasicMaterial color="#7cffc4" transparent opacity={0.5} {...CRISP_LINE_BLEND} />
       </lineSegments>
       {/* The chunk a SURVEY hold will fill, lit while it is held, flashing as it completes. */}
       <SurveyGlow />

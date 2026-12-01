@@ -25,7 +25,7 @@
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Billboard } from '@react-three/drei'
-import { AdditiveBlending, BufferGeometry, CanvasTexture, Float32BufferAttribute, Shape, ShapeGeometry, type Group, type Mesh, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
+import { BufferGeometry, CanvasTexture, Float32BufferAttribute, Shape, ShapeGeometry, type Group, type Mesh, type MeshBasicMaterial, type PerspectiveCamera } from 'three'
 import { GRID_RADIUS, type ViewAxes } from '../lib/space'
 import { placedStars, sceneLabel } from '../lib/starred'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -34,6 +34,7 @@ import { WorldLabel } from './WorldLabel'
 import { TapTarget } from './TapTarget'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useDrawReach } from './buildZoom'
+import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES } from './shardFaces'
 
 /** The reach the hidden messages are drawn to, in cells. The pin reads it
  * to know whether a star stands under it (EarthPin.tsx starNamesPin). */
@@ -108,7 +109,9 @@ function phaseOf(key: string): number {
 
 function StarMark({ at, phase, still }: { at: [number, number, number]; phase: number; still: boolean }): JSX.Element {
   const group = useRef<Group>(null)
+  // The glow, twice: over open space and over rock or a face, split by the stencil (shardFaces.ts ADDITIVE_OFF_FACES).
   const glow = useRef<Mesh>(null)
+  const glowOver = useRef<Mesh>(null)
   const geo = sharedGeometry()
 
   useFrame((state) => {
@@ -119,8 +122,8 @@ function StarMark({ at, phase, still }: { at: [number, number, number]; phase: n
     const t = state.clock.elapsedTime
     const pulse = still ? 1 : 1 + 0.07 * Math.sin(t * 2.2 + phase)
     g.scale.setScalar(Math.max(1e-5, cam.position.distanceTo(g.position) * perPixel * STAR_PX * pulse))
-    const halo = glow.current
-    if (halo) {
+    for (const halo of [glow.current, glowOver.current]) {
+      if (!halo) continue
       const m = halo.material as MeshBasicMaterial
       m.opacity = still ? GLOW_REST : GLOW_BASE + GLOW_SWING * (0.5 + 0.5 * Math.sin(t * 1.6 + phase * 1.7))
       halo.rotation.z = still ? 0 : 0.12 * Math.sin(t * 0.9 + phase)
@@ -131,10 +134,16 @@ function StarMark({ at, phase, still }: { at: [number, number, number]; phase: n
     <group ref={group} position={at}>
       <Billboard>
         {geo.glow && (
-          <mesh ref={glow} scale={GLOW} renderOrder={1}>
-            <planeGeometry args={[1, 1]} />
-            <meshBasicMaterial map={geo.glow} transparent opacity={GLOW_REST} blending={AdditiveBlending} depthWrite={false} toneMapped={false} />
-          </mesh>
+          <>
+            <mesh ref={glow} scale={GLOW} renderOrder={1}>
+              <planeGeometry args={[1, 1]} />
+              <meshBasicMaterial map={geo.glow} transparent opacity={GLOW_REST} depthWrite={false} toneMapped={false} {...ADDITIVE_OFF_FACES} />
+            </mesh>
+            <mesh ref={glowOver} scale={GLOW} renderOrder={1}>
+              <planeGeometry args={[1, 1]} />
+              <meshBasicMaterial map={geo.glow} transparent opacity={GLOW_REST} depthWrite={false} toneMapped={false} {...ADDITIVE_OVER_FACES} />
+            </mesh>
+          </>
         )}
         <mesh geometry={geo.fill} renderOrder={2}>
           <meshBasicMaterial color={STAR_YELLOW} transparent opacity={0.95} depthWrite={false} toneMapped={false} />

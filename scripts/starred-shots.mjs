@@ -142,7 +142,7 @@ for (const size of SIZES) {
   await page.evaluate(async (key) => { (await import('/src/terrain/savedChunksUi.ts')).openSavedChunks(key) }, seeded.far)
   await page.waitForTimeout(1000)
   const view = await page.evaluate(() => document.querySelector('.saved-where')?.textContent ?? '')
-  if (!/chunks/.test(view) || !/Facing the sun/.test(view)) fail(size, `view: "${view}"`)
+  if (!/chunks/.test(view) || /Facing the sun/.test(view)) fail(size, `view: "${view}"`)
   await page.screenshot({ path: `${OUT}/chunk-view-${size.w}x${size.h}.png` })
   await page.evaluate(() => document.querySelector('.saved-card .survey-card__body')?.scrollTo(0, 9999))
   await page.waitForTimeout(400)

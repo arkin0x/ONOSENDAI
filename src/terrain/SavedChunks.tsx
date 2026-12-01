@@ -10,14 +10,19 @@
  * height: its best find's block, its name (your note, else its finds:
  * "Glowcore ×2, Cinderrock ×40"), its finds or ground under that, the date you
  * starred it, and on the right an arrow and how many chunks away it is, the
- * arrow on a compass with the sun at the top (facing the sun, left-handed: +Z
- * ahead, +X on your right). The chunk being guided to wears a gold beacon.
+ * arrow on a compass with the way you look at the top: ahead points up, to
+ * your right points right. It follows the live camera (scene/Scene.tsx
+ * CameraShare, lib/cameraPose.ts), so turning the view turns the arrows
+ * with nothing else moved (owner, 2026-12-01: the arrow "seems to be
+ * assuming I'm facing the black sun and doesnt account for where im
+ * actually looking"). The chunk being guided to wears a gold beacon.
  * A row just removed stays where it was, as one line with UNDO, for a while.
  *
  * THE VIEW, a tap on a row. Where it is: the distance in chunks and gibsons,
- * the way facing the sun, the height above or below you, and a small top-down
- * locator with the sun at the top, you in the middle and the chunk as a gold
- * star (at the rim, pointing out, when it is further than the map). Then the
+ * the way from where you look, the height above or below you, and a small
+ * top-down locator with the way you look at the top, you in the middle, the
+ * chunk as a gold star (at the rim, pointing out, when it is further than
+ * the map) and the black sun on the rim where it lies. Then the
  * actions, half-width pairs as the CREATE panel's:
  *   - NAVIGATE plans the trip there with GOAL (store/useGoal.ts planTo), as
  *     GOAL beside the star does: nothing is signed or paid by planning, and
@@ -44,7 +49,7 @@
  * with their waypoint beams), in the card's own copper and gold.
  */
 
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { ChevronLeft, Check, Crosshair, MapPin, Navigation, Navigation2, Pencil, RadioTower, ScrollText, Star, Trash2, Undo2, X } from 'lucide-react'
 import type { Plane } from 'cyberspace-core'
 import { ModalClose } from '../hud/ui/ModalClose'
@@ -60,8 +65,10 @@ import { MAX_NOTE, type StarEntry } from '../lib/starredChunksRecord'
 import { parseChunkKey } from '../lib/terrain/coords'
 import { HARDNESS_MAX, AVERAGE_HARDNESS } from '../lib/terrain/assay'
 import {
-  autoLabel, cardOfSnapshot, chunkCentre, chunkName, chunkWords, gibsonWords, groundOf, locatorPoint, savedDate, topFinds, whereIs, type Where,
+  autoLabel, cardOfSnapshot, chunkCentre, chunkName, chunkWords, gibsonWords, groundOf, locatorPoint, rimPoint, savedDate, sunBearing, topFinds, whereIs, type Facing, type Where,
 } from '../lib/terrain/starredChunk'
+import { viewHeading } from '../lib/direction'
+import { cameraPose } from '../lib/cameraPose'
 import { stampDate } from './surveyCard'
 import { Core, Row, Section, tallyLine } from './SurveyCard'
 import { Swatch } from './Swatch'
@@ -93,13 +100,44 @@ function rowSwatch(e: StarEntry): number | null {
 }
 
 function Arrow({ w, size = 16 }: { w: Where | null; size?: number }): JSX.Element {
-  // No way on the level (inside, the other plane, straight above or below): a pin, never an arrow pointing at the sun.
-  const flat = !w || !w.samePlane || w.inside || (w.dx === 0n && w.dz === 0n)
+  // No way on the level (inside, the other plane, straight above or below): a pin, never an arrow pointing nowhere.
+  const flat = !w || !w.samePlane || w.inside || !(w.level > 0)
   return (
     <span className={`saved-arrow${flat ? ' is-flat' : ''}`} style={{ '--deg': `${flat ? 0 : w!.deg}deg` } as CSSProperties} aria-hidden>
       {flat ? <MapPin size={size} strokeWidth={2} /> : <Navigation2 size={size} strokeWidth={2} fill="currentColor" />}
     </span>
   )
+}
+
+/** A turn of the view smaller than this (its cosine) leaves the arrows as they are: about a degree. */
+const TURN_COS = Math.cos(Math.PI / 180)
+
+/**
+ * The view the ways are told from: its axes, and the live camera's heading on
+ * the level, looked at every animation frame while `on` (SAVED CHUNKS open)
+ * and handed on only when it has turned a degree or more, so a still view
+ * renders nothing and a turning one turns the arrows with it.
+ */
+export function useFacing(on: boolean): Facing {
+  const view = useCyberspace((s) => s.view)
+  const axes = useMemo(() => useCyberspace.getState().axes(), [view])
+  const [heading, setHeading] = useState(() => viewHeading(cameraPose))
+  useEffect(() => {
+    if (!on || typeof requestAnimationFrame === 'undefined') return
+    let last = viewHeading(cameraPose)
+    setHeading(last)
+    let raf = 0
+    const tick = (): void => {
+      raf = requestAnimationFrame(tick)
+      const h = viewHeading(cameraPose)
+      if (!h || (last && h[0] * last[0] + h[1] * last[1] >= TURN_COS)) return
+      last = h
+      setHeading(h)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [on])
+  return useMemo(() => ({ axes, heading }), [axes, heading])
 }
 
 /** Where your head is, and its plane: WALK's cursor while walking, else your chain's position. */
@@ -146,13 +184,18 @@ function RemovedRow({ e }: { e: StarEntry }): JSX.Element {
 }
 
 /**
- * The locator: a top-down map with the sun at the top, you in the middle, the
- * chunk as a gold star; rings at half and the whole of its span, in chunks.
+ * The locator: a top-down map with the way you look at the top, you in the
+ * middle, the chunk as a gold star, the black sun on the rim where it lies
+ * (none when it is straight above or below you); rings at half and the whole
+ * of its span, in chunks.
  */
-export function Locator({ w, size = 132 }: { w: Where; size?: number }): JSX.Element {
+export function Locator({ w, sun, size = 132 }: { w: Where; sun: number | null; size?: number }): JSX.Element {
   const r = size / 2
   const rim = r - 14
   const p = locatorPoint(w)
+  const sp = sun === null ? null : rimPoint(sun)
+  const sunX = sp ? r + sp.x * (rim + 7) : 0, sunY = sp ? r + sp.y * (rim + 7) : 0
+  const sunLeft = !!sp && (sp.x > 0.5 || (sp.y > 0.5 && sp.x >= -0.3))
   const sx = r + p.x * rim, sy = r + p.y * rim
   const star = (cx: number, cy: number, o: number, i: number): string => Array.from({ length: 10 }, (_, k) => {
     const a = (Math.PI / 5) * k - Math.PI / 2
@@ -160,14 +203,19 @@ export function Locator({ w, size = 132 }: { w: Where; size?: number }): JSX.Ele
     return `${(cx + rr * Math.cos(a)).toFixed(1)},${(cy + rr * Math.sin(a)).toFixed(1)}`
   }).join(' ')
   return (
-    <svg className="saved-locator" width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`Map from above with the sun at the top: the chunk is ${w.inside ? 'where you are' : w.way.toLowerCase()}, ${chunkWords(w.chunks)} away`}>
+    <svg className="saved-locator" width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`Map from above, the way you look at the top: the chunk is ${w.inside ? 'where you are' : w.way.toLowerCase()}, ${chunkWords(w.chunks)} away`}>
       <circle cx={r} cy={r} r={rim} className="saved-locator__rim" />
       <circle cx={r} cy={r} r={rim / 2} className="saved-locator__ring" />
       <line x1={r} y1={r - rim} x2={r} y2={r + rim} className="saved-locator__axis" />
       <line x1={r - rim} y1={r} x2={r + rim} y2={r} className="saved-locator__axis" />
-      {/* The black sun, at +Z: the top of the map. */}
-      <circle cx={r} cy={7} r={4.5} className="saved-locator__sun" />
-      <text x={r + 9} y={10} className="saved-locator__label">SUN</text>
+      {/* The black sun (+Z) on the rim, where it lies from the way you look. */}
+      {sp && (
+        <>
+          <circle cx={sunX} cy={sunY} r={4.5} className="saved-locator__sun" />
+          {/* Its word beside it: to its left on the right of the map and at its foot (where the span sits, bottom right), else to its right; never off the edge. */}
+          <text x={sunX + (sunLeft ? -8 : 8)} y={sunY + 3} textAnchor={sunLeft ? 'end' : 'start'} className="saved-locator__label">SUN</text>
+        </>
+      )}
       <text x={size - 4} y={size - 4} textAnchor="end" className="saved-locator__label">{chunkWords(BigInt(p.span))}</text>
       {/* You. */}
       <circle cx={r} cy={r} r={3.5} className="saved-locator__you" />
@@ -177,11 +225,11 @@ export function Locator({ w, size = 132 }: { w: Where; size?: number }): JSX.Ele
   )
 }
 
-function WhereItIs({ w, plane }: { w: Where | null; plane: number }): JSX.Element {
+function WhereItIs({ w, plane, sun }: { w: Where | null; plane: number; sun: number | null }): JSX.Element {
   if (!w) return <p className="saved-where__words">Not a chunk this build reads.</p>
   return (
     <div className="saved-where">
-      <Locator w={w} />
+      <Locator w={w} sun={sun} />
       <div className="saved-where__facts">
         {!w.samePlane ? (
           <>
@@ -199,7 +247,6 @@ function WhereItIs({ w, plane }: { w: Where | null; plane: number }): JSX.Elemen
             <span className="saved-where__line saved-where__line--num">{gibsonWords(w.gibsons)}</span>
             <span className="saved-where__line saved-where__way"><Arrow w={w} size={14} />{w.way}</span>
             <span className="saved-where__line">{w.height}</span>
-            <span className="saved-where__hint">Facing the sun</span>
           </>
         )}
       </div>
@@ -207,7 +254,7 @@ function WhereItIs({ w, plane }: { w: Where | null; plane: number }): JSX.Elemen
   )
 }
 
-function ChunkView({ e, w, plane, guide }: { e: StarEntry; w: Where | null; plane: number; guide: ChunkGuide | null }): JSX.Element {
+function ChunkView({ e, w, plane, guide, sun }: { e: StarEntry; w: Where | null; plane: number; guide: ChunkGuide | null; sun: number | null }): JSX.Element {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(e.n ?? '')
   const name = chunkName(e)
@@ -252,7 +299,7 @@ function ChunkView({ e, w, plane, guide }: { e: StarEntry; w: Where | null; plan
         )}
       </div>
       <h3 className="survey-card__section"><span>WHERE IT IS</span><span className="survey-card__rule" aria-hidden /></h3>
-      <WhereItIs w={w} plane={plane} />
+      <WhereItIs w={w} plane={plane} sun={sun} />
       <div className="saved-actions" role="group" aria-label="Go there">
         <button type="button" className="cham-btn saved-act saved-act--go" onClick={navigate}><Navigation size={14} strokeWidth={2.25} aria-hidden />NAVIGATE</button>
         <button type="button" className={`cham-btn saved-act${on?.waypoint ? ' is-on' : ''}`} aria-pressed={!!on?.waypoint} onClick={() => setWaypoint(e.c, !on?.waypoint)}><RadioTower size={14} strokeWidth={2.25} aria-hidden />{on?.waypoint ? 'WAYPOINT ON' : 'SET WAYPOINT'}</button>
@@ -308,6 +355,8 @@ export function SavedChunks(): JSX.Element | null {
   const guide = useStarredChunks((s) => s.guide)
   const removed = useStarredChunks((s) => s.removed)
   const { head, plane } = useHead()
+  // The ways are told from where the camera looks, live while open.
+  const facing = useFacing(open)
   // Esc from a chunk's view goes back to the list; from the list, it closes.
   useModalStack(open, () => (useSavedChunksUi.getState().view ? backToList() : closeSavedChunks()))
   // Open: read the other devices' list (never a write), at most once a minute.
@@ -344,14 +393,14 @@ export function SavedChunks(): JSX.Element | null {
           </div>
           <div className="survey-card__body">
             {viewed ? (
-              <ChunkView key={viewed.c} e={viewed} w={whereIs(head, plane, viewed.c)} plane={plane} guide={guide} />
+              <ChunkView key={viewed.c} e={viewed} w={whereIs(head, plane, viewed.c, facing)} plane={plane} guide={guide} sun={sunBearing(facing)} />
             ) : rows.length === 0 ? (
               <p className="saved-empty">No saved chunks yet. Open a chunk's survey card and tap its star to keep it here.</p>
             ) : (
               <ul className="saved-list">
                 {rows.map(({ e, gone }) => gone
                   ? <RemovedRow key={e.c} e={e} />
-                  : <ListRow key={e.c} e={e} w={whereIs(head, plane, e.c)} guide={guide} onOpen={() => useSavedChunksUi.setState({ view: e.c })} />)}
+                  : <ListRow key={e.c} e={e} w={whereIs(head, plane, e.c, facing)} guide={guide} onOpen={() => useSavedChunksUi.setState({ view: e.c })} />)}
               </ul>
             )}
           </div>

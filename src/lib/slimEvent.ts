@@ -176,9 +176,10 @@ export function soundId(e: NostrEvent): boolean {
  * heap at its peak on a phone's 20,000 moves). Only `pubkey`'s actions in the
  * canonical relay's answers, which it holds by sending them, and only ones the
  * pool checked (marked); replaced in place, so the catch-up holds the compact
- * copies from here on. The caller asks the compaction switch first.
+ * copies from here on. `keepWhole`: ids left whole (the newest of the stretch).
+ * The caller asks the compaction switch first.
  */
-export function compactAnswers(answers: Array<{ url: string; outcome: string; events: NostrEvent[] }>, pubkey: string, canonicalUrl: string, normalize: (url: string) => string): number {
+export function compactAnswers(answers: Array<{ url: string; outcome: string; events: NostrEvent[] }>, pubkey: string, canonicalUrl: string, normalize: (url: string) => string, keepWhole: ReadonlySet<string> = new Set()): number {
   let n = 0
   for (const a of answers) {
     if (a.outcome !== 'answered') continue
@@ -187,7 +188,7 @@ export function compactAnswers(answers: Array<{ url: string; outcome: string; ev
     if (url !== canonicalUrl) continue
     for (let i = 0; i < a.events.length; i++) {
       const e = a.events[i]
-      if (e.pubkey !== pubkey || (e as unknown as Record<symbol, unknown>)[verifiedSymbol] !== true) continue
+      if (e.pubkey !== pubkey || keepWhole.has(e.id) || (e as unknown as Record<symbol, unknown>)[verifiedSymbol] !== true) continue
       const slim = slimOf(e)
       if (slim !== e) { a.events[i] = slim; n++ }
     }

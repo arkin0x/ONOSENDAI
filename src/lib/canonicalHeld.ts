@@ -64,14 +64,31 @@ export function noteCanonicalAnswers(answers: readonly RelayAnswer[]): void {
   }
 }
 
-/** Write what was noted to the rows (a row not there yet is left alone). Never rejects. */
+/** How many flushes a note waits for its row (a catch-up not adopted yet) before it is let go; the commit marks a row it writes anyway. */
+const NOTE_TRIES = 40
+const tries = new Map<string, number>()
+
+/**
+ * Write what was noted to the rows. A note whose row is not there yet (a
+ * catch-up's moves, before they are adopted) is kept and tried again, and the
+ * commit that writes the row marks it too (lib/chainStore.ts commitFor):
+ * dropped, it left compact rows with no mark (review of #1033, N1). Never rejects.
+ */
 export async function flushCanonicalNotes(): Promise<void> {
   if (writeTimer !== null) { clearTimeout(writeTimer); writeTimer = null }
   const batches = [...unwritten]
   unwritten.clear()
   for (const [pubkey, ids] of batches) {
-    try { await callEventDb('markSeen', [pubkey, [...ids], CANONICAL_URL]) } catch { /* the next page learns it again */ }
+    let missing: string[] = []
+    try { missing = (await callEventDb('markSeen', [pubkey, [...ids], CANONICAL_URL])).missing } catch { missing = [...ids] }
+    for (const id of ids) if (!missing.includes(id)) tries.delete(id)
+    const keep = missing.filter((id) => { const n = (tries.get(id) ?? 0) + 1; tries.set(id, n); if (n > NOTE_TRIES) tries.delete(id); return n <= NOTE_TRIES })
+    if (keep.length === 0) continue
+    let set = unwritten.get(pubkey)
+    if (!set) { set = new Set(); unwritten.set(pubkey, set) }
+    for (const id of keep) set.add(id)
   }
+  if (unwritten.size > 0 && writeTimer === null) writeTimer = setTimeout(flushCanonicalNotes, WRITE_AFTER_MS)
 }
 
 /** How many ids one COUNT asks about; a relay answers at most 500 to a filter. */
@@ -79,6 +96,13 @@ const AUDIT_BATCH = 250
 /** The most COUNTs one audit sends: a batch the relay does not hold whole is split, down to one id, within it. */
 const AUDIT_MAX_ASKS = 300
 let auditing: Promise<number> | null = null
+/** Ids the canonical relay was found to lack, and when each may be asked again: a diet does not ask about them every pass (review of #1033, F-a). */
+const lacking = new Map<string, { at: number; wait: number }>()
+const LACKING_FIRST_MS = 60_000
+const LACKING_MAX_MS = 30 * 60_000
+/** No answer to an audit: none is asked again before this. */
+let auditQuietUntil = 0
+const AUDIT_QUIET_MS = 60_000
 
 /**
  * Ask the canonical relay, by COUNT, whether it holds these actions (an old
@@ -96,21 +120,30 @@ export function auditCanonical(pubkey: string, ids: string[], count?: (ids: stri
   })
   const run = (async (): Promise<number> => {
     let found = 0
+    const now = Date.now()
+    if (now < auditQuietUntil) return 0
     const queue: string[][] = []
-    const todo = ids.filter((id) => !held.has(id))
+    const todo = ids.filter((id) => !held.has(id) && !(lacking.has(id) && now < lacking.get(id)!.at))
     for (let i = 0; i < todo.length; i += AUDIT_BATCH) queue.push(todo.slice(i, i + AUDIT_BATCH))
     let asks = 0
     while (queue.length > 0 && asks++ < AUDIT_MAX_ASKS) {
       const batch = queue.shift()!
       let n: number | null = null
       try { n = await ask(batch) } catch { n = null }
-      if (n === null) return found
+      if (n === null) { auditQuietUntil = Date.now() + AUDIT_QUIET_MS; return found }
       if (n === batch.length) {
         noteCanonicalHolds(batch.map((id) => ({ id, pubkey })))
         found += batch.length
+        for (const id of batch) lacking.delete(id)
       } else if (batch.length > 1 && n > 0) {
         const half = Math.ceil(batch.length / 2)
         queue.unshift(batch.slice(0, half), batch.slice(half))
+      } else {
+        // None of the batch, or the one id: lacking, asked again later and later.
+        for (const id of batch) {
+          const wait = Math.min((lacking.get(id)?.wait ?? LACKING_FIRST_MS / 2) * 2, LACKING_MAX_MS)
+          lacking.set(id, { at: Date.now() + wait, wait })
+        }
       }
     }
     return found
@@ -123,6 +156,9 @@ export function auditCanonical(pubkey: string, ids: string[], count?: (ids: stri
 export function resetCanonicalHeld(): void {
   held.clear()
   unwritten.clear()
+  tries.clear()
+  lacking.clear()
+  auditQuietUntil = 0
   if (writeTimer !== null) { clearTimeout(writeTimer); writeTimer = null }
   auditing = null
 }

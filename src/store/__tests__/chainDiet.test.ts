@@ -40,7 +40,7 @@ vi.mock('../../lib/workers', async (importOriginal) => {
   return { ...actual, postProof: vi.fn(), cancelProof: vi.fn() }
 })
 /** The canonical relay, as the audit and the publisher's re-sends reach it: what it lacks, and what was sent to it. */
-const canon = vi.hoisted(() => ({ lacks: new Set<string>(), sent: [] as Array<{ id: string; slim: boolean }> }))
+const canon = vi.hoisted(() => ({ lacks: new Set<string>(), sent: [] as Array<{ id: string; slim: boolean }>, whole: new Map<string, NostrEvent>() }))
 vi.mock('../../lib/relay', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/relay')>()
   const { isSlim } = await import('../../lib/slimEvent')
@@ -49,6 +49,8 @@ vi.mock('../../lib/relay', async (importOriginal) => {
     countRelay: async (_url: string, f: { ids?: string[] }) => (f.ids ?? []).filter((id) => !canon.lacks.has(id)).length,
     askRelay: async () => ({ url: actual.CYBERSPACE_RELAY, outcome: 'answered', events: [] }),
     publishOnceTo: async (_url: string, e: NostrEvent) => { canon.sent.push({ id: e.id, slim: isSlim(e) }); return { ok: true } },
+    // A read by id: the whole copies the relays hold (repairCompact).
+    query: async (f: { ids?: string[] }) => (f.ids ?? []).map((id) => canon.whole.get(id)).filter((e): e is NostrEvent => !!e).map((e) => JSON.parse(JSON.stringify(e)) as NostrEvent),
   }
 })
 vi.mock('../../lib/chains', async (importOriginal) => {
@@ -120,6 +122,9 @@ beforeEach(async () => {
   // The deploy says yes, so a chain moves into rows (lib/chainStore.ts deployAllowsMove).
   canon.lacks.clear()
   canon.sent.length = 0
+  canon.whole.clear()
+  // CHAIN_COMPACT ships 0: these tests turn compaction on as the owner's preview test does (?compact=1).
+  localStorage.setItem('onosendai:chain-compact-force', '1')
   vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ build: 'deployed', minChainEpoch: 2, chainStore: 2, chainCompact: 1 }) }))
 })
 afterEach(async () => {
@@ -383,17 +388,69 @@ describe('switched off, or an older build of this line (review of #1033, M2)', (
     }
   })
 
-  it('the compaction switch off: nothing more is compacted, and what is compact still reads', { timeout: 40_000 }, async () => {
+  it('the compaction switch off: nothing more is compacted, what is compact still reads, and goes back whole from the relays (F-c)', { timeout: 40_000 }, async () => {
     const chain = await dieted(100)
+    localStorage.removeItem('onosendai:chain-compact-force')
     vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ build: 'deployed', minChainEpoch: 2, chainStore: 2, chainCompact: 0 }) }))
+    for (const e of chain) canon.whole.set(e.id, e)
     performance.clearMarks()
     const third = await load()
     await settled(third)
-    // Grown by a stretch a relay took: due, but the switch is off.
-    const before = (await rowsOf()).filter((r) => isSlim(r as unknown as NostrEvent)).length
-    await diet(third)
-    expect((await rowsOf()).filter((r) => isSlim(r as unknown as NostrEvent)).length).toBe(before)
     expect(third.useCyberspace.getState().events.map((e) => e.id)).toEqual(chain.map((e) => e.id))
-    expect(localStorage.getItem('onosendai:chain-compact-off')).not.toBeNull()
+    await third.dietNow()
+    await vi.waitFor(async () => expect((await rowsOf()).filter((r) => isSlim(r as unknown as NostrEvent)).length).toBe(0), { timeout: 10_000 })
+    await vi.waitFor(() => expect(third.useCyberspace.getState().events.some((e) => isSlim(e))).toBe(false), { timeout: 10_000 })
+  })
+})
+
+describe('a fresh device catches up, compact, then reloads (review of #1033, N1)', () => {
+  it('keeps every action and the moves made after: the canonical relay\'s mark lands with each row', { timeout: 60_000 }, async () => {
+    const chain = chainOf(150)
+    for (const e of chain) canon.whole.set(e.id, e)
+    const a = await load()
+    const held = await import('../../lib/canonicalHeld')
+    const { verifiedSymbol } = await import('nostr-tools/pure')
+    const copies = chain.map((e) => { const c = JSON.parse(JSON.stringify(e)) as NostrEvent; (c as unknown as Record<symbol, boolean>)[verifiedSymbol] = true; return c })
+    // The catch-up's answers came from the canonical relay: noted before any row exists, as the pages note them.
+    held.noteCanonicalHolds(copies)
+    a.useCyberspace.getState().applySelfCheck(pk, { status: 'found', events: copies })
+    expect(a.useCyberspace.getState().events.filter((e) => isSlim(e)).length).toBeGreaterThan(0)
+    const { chainRowsSettled } = await import('../../lib/chainStore')
+    await chainRowsSettled()
+    // A move after the adoption: unsent (LOCAL), whole.
+    const S = a.useCyberspace.getState
+    await settled(a)
+    a.useCyberspace.setState({ pendingTarget: { ...S().position, x: S().position.x + 1n } })
+    await S().applyProofMessage({ type: 'done', id: 0, mode: 'hop', elapsedMs: 1, ...provedHop(S()), terrainK: 8, lca: { x: 1, y: 0, z: 0 }, totalOps: 1, prevEventId: S().prevEventId })
+    const move = S().prevEventId
+    await chainRowsSettled()
+    const rows = (await rowsOf()).filter((r) => r.chainOf === pk)
+    for (const r of rows) if (isSlim(r as unknown as NostrEvent)) expect((r as unknown as { seen: string[] }).seen).toContain('wss://relay.onosendai.tech/')
+    performance.clearMarks()
+    const b = await load()
+    await settled(b)
+    const s = b.useCyberspace.getState()
+    expect(s.events.map((e) => e.id)).toEqual([...chain.map((e) => e.id), move])
+    expect(s.proof.message ?? '').not.toMatch(/set aside|failed the signature check/)
+  })
+
+  it('a compact row that lost its mark is never cut: the load keeps it and puts it back whole', { timeout: 60_000 }, async () => {
+    const chain = await dieted(100)
+    for (const e of chain) canon.whole.set(e.id, e)
+    const { withEventDb, closeEventDb } = await import('../../lib/eventDb/connection')
+    await withEventDb((db) => new Promise<void>((resolve) => {
+      const tx = db.transaction('events', 'readwrite')
+      const os = tx.objectStore('events')
+      const g = os.get(chain[5].id)
+      g.onsuccess = () => os.put({ ...g.result, seen: [] })
+      tx.oncomplete = () => resolve()
+    }))
+    closeEventDb()
+    performance.clearMarks()
+    const after = await load()
+    await settled(after)
+    expect(after.useCyberspace.getState().events.map((e) => e.id)).toEqual(chain.map((e) => e.id))
+    await vi.waitFor(() => expect(isSlim(after.useCyberspace.getState().events[5])).toBe(false), { timeout: 10_000 })
+    await vi.waitFor(async () => expect(isSlim((await rowsOf()).find((r) => r.id === chain[5].id) as unknown as NostrEvent)).toBe(false), { timeout: 10_000 })
   })
 })

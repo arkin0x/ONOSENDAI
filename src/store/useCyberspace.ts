@@ -104,7 +104,7 @@ import {
 import { confirmChainEvents } from '../lib/chains'
 import { chainDbAvailable, chainWritePause, readStoredChain, setAsideChains, setAsideStoredChain, writeStoredChain, type StoredChain } from '../lib/chainDb'
 import { CHAIN_RULES_EPOCH } from '../lib/chainRulesEpoch'
-import { chainHeld, chainLost, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, markVerdicts, markerValue, migrateToRows, noteCommitted, onChainLost, onChainRefused, onChainResave, onChainStuck, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, setMarker, storeTrial, storeWorksHere, tailOnSave, takingBack, tookBack, turnRowsOff, vouch, writeTail } from '../lib/chainStore'
+import { chainHeld, chainLost, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, markVerdicts, markerValue, migrateToRows, noteCommitted, onChainLost, onChainRefused, onChainResave, onChainStuck, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takingBack, tookBack, turnRowsOff, vouch, writeTail } from '../lib/chainStore'
 import { eventDbAvailable } from '../lib/eventDb/client'
 import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
@@ -1956,7 +1956,7 @@ function saveChain(events: NostrEvent[], published: Record<string, PublishStatus
     // rows anyway, and the relays bring back what did not land.
     const marked = rowsMarked(pubkey)
     tailOnSave(pubkey, () => events.filter((e) => published[e.id] !== 'ok'))
-    saveRows(pubkey, { events, isPublished: (id) => published[id] === 'ok', nip01Of: (e) => (verifiedSigs.has(sigKey(e)) ? 1 : 0), held: held ?? heldNow(pubkey), stats: { ...stats }, savedAt, ...(marked ? {} : { onCommitted: () => { if (!rowsMarked(pubkey)) setMarker(pubkey, storedMark(pubkey)); if (events.length >= PERSIST_FROM) askToKeepStorage() } }) })
+    saveRows(pubkey, { events, isPublished: (id) => published[id] === 'ok', nip01Of: (e) => (verifiedSigs.has(sigKey(e)) ? 1 : 0), canonicalHeld: canonicalHolds, held: held ?? heldNow(pubkey), stats: { ...stats }, savedAt, ...(marked ? {} : { onCommitted: () => { if (!rowsMarked(pubkey)) setMarker(pubkey, storedMark(pubkey)); if (events.length >= PERSIST_FROM) askToKeepStorage() } }) })
     markForOldTabs(pubkey, events)
     return
   }
@@ -3537,7 +3537,7 @@ function startRowsCheck(pubkey: string, read: ChainRead): void {
   const flagged = new Set(read.checked)
   const known = events.filter((e) => flagged.has(e.id)).map((e) => `${e.id}:${e.sig}`)
   noteLoad(pubkey, 'checking', events.length)
-  const own = checkRowsInTime(pubkey, events.length).then((bad) => new Set(bad), () => checkRowsHere(events, flagged, known)).then((bad) => {
+  const own = checkRowsInTime(pubkey, events.length).then((bad) => new Set(bad), () => checkRowsHere(pubkey, events, flagged, known)).then((bad) => {
     const badKeys = new Set(events.filter((e) => bad.has(e.id)).map(sigKey))
     for (const e of events) {
       if (bad.has(e.id)) continue
@@ -3550,6 +3550,8 @@ function startRowsCheck(pubkey: string, read: ChainRead): void {
     if (sigCheck === entry) sigCheck = null
     endLoad(pubkey)
     mark('onosendai:chain-verified')
+    // Compact rows the check found missing a mark: put back whole, never cut (review of #1033, N1).
+    void repairCompact(pubkey, takeNeedsWhole(pubkey))
     // Only over signatures that held: a verdict is about authentic events (a cut has already changed the chain).
     void markVerdicts(pubkey, CHAIN_RULES_EPOCH)
     return cut
@@ -3566,11 +3568,47 @@ function startRowsCheck(pubkey: string, read: ChainRead): void {
  * (lib/eventDb/chainRows.ts checkChainRows). These events came from this
  * device's own rows; nothing a relay sent is ever read this way.
  */
-async function checkRowsHere(events: NostrEvent[], flagged: ReadonlySet<string>, known: readonly string[]): Promise<Set<string>> {
+async function checkRowsHere(pubkey: string, events: NostrEvent[], flagged: ReadonlySet<string>, known: readonly string[]): Promise<Set<string>> {
   const slim = events.filter((e) => isSlim(e))
   const bad = await checkSignatures(slim.length === 0 ? events : events.filter((e) => !isSlim(e)), undefined, known)
-  for (const e of slim) if (!flagged.has(e.id)) bad.add(e.id)
+  // An unflagged compact row is a bookkeeping miss, never a cut: asked for whole (repairCompact; review of #1033, N1).
+  const unflagged = slim.filter((e) => !flagged.has(e.id)).map((e) => e.id)
+  if (unflagged.length > 0) void repairCompact(pubkey, unflagged)
   return bad
+}
+
+/** A repair of compact actions under way, per identity: one at a time. */
+const repairing = new Set<string>()
+
+/**
+ * Put compact actions of `pubkey`'s chain back whole, from the relays: ones
+ * whose row lacked a mark a compact row should carry (a bookkeeping miss,
+ * never damage: review of #1033, N1), or every compact one while compaction is
+ * off (F-c). Whole copies come checked from the relays, by id; the rows and
+ * the chain in hand take them in place. One not found stays compact, read as
+ * before, and is asked for again on a later load. Never cuts anything.
+ */
+async function repairCompact(pubkey: string, ids: string[]): Promise<number> {
+  if (ids.length === 0 || repairing.has(pubkey)) return 0
+  repairing.add(pubkey)
+  try {
+    const { query } = await import('../lib/relay')
+    const whole: NostrEvent[] = []
+    for (let i = 0; i < ids.length; i += 250) {
+      const got = await query({ ids: ids.slice(i, i + 250), authors: [pubkey], kinds: [ACTION_KIND] }).catch(() => [] as NostrEvent[])
+      for (const e of got) if (!isSlim(e) && e.pubkey === pubkey) whole.push(e)
+    }
+    if (whole.length === 0) return 0
+    const done = new Set(await rehydrate(pubkey, whole))
+    const byId = new Map(whole.filter((e) => done.has(e.id)).map((e) => [e.id, e]))
+    const s = useCyberspace.getState()
+    if (s.identity.pubkey === pubkey && byId.size > 0) {
+      for (const e of byId.values()) verifiedSigs.add(sigKey(e))
+      const events = s.events.map((e) => (isSlim(e) ? byId.get(e.id) ?? e : e))
+      if (events.some((e, i) => e !== s.events[i])) useCyberspace.setState({ events })
+    }
+    return byId.size
+  } finally { repairing.delete(pubkey) }
 }
 
 /** The chip's word for a chain on its way in (CyberspaceState chainLoad), for the identity in hand only. */
@@ -9253,6 +9291,10 @@ const DIET_BATCH = 256
 const DIET_IDLE_MS = 2_000
 /** The most actions one audit asks the canonical relay about (lib/canonicalHeld.ts auditCanonical). */
 const AUDIT_MAX = 5_000
+/** With compaction off, how many compact actions one pass puts back whole, and how often (dietOnce). */
+const UNCOMPACT_BATCH = 500
+const UNCOMPACT_EVERY_MS = 60_000
+let unCompactAt = 0
 let dietTimer: ReturnType<typeof setTimeout> | null = null
 const dieted = new Set<string>()
 
@@ -9306,7 +9348,15 @@ async function dietOnce(): Promise<void> {
   if (!rowsWanted() || !inRows(pubkey) || s.events[0]?.pubkey !== pubkey) return
   if (s.events.length >= PERSIST_FROM) askToKeepStorage()
   if (dietWaits(pubkey, s)) { dietSoon(); return }
-  if (!await compactionAllowed()) return
+  if (!await compactionAllowed()) {
+    // Off: compact actions in the chain (an earlier test of it) go back whole from the relays,
+    // a stretch at a time, so a later revert finds nothing it cannot read (review of #1033, F-c).
+    if (Date.now() >= unCompactAt) {
+      const compact = useCyberspace.getState().events.filter((e) => isSlim(e)).slice(0, UNCOMPACT_BATCH).map((e) => e.id)
+      if (compact.length > 0) { unCompactAt = Date.now() + UNCOMPACT_EVERY_MS; void repairCompact(pubkey, compact).then((n) => { if (n > 0) dietSoon() }) }
+    }
+    return
+  }
   s = useCyberspace.getState()
   if (s.identity.pubkey !== pubkey || s.events[0]?.pubkey !== pubkey) return
   if (dietWaits(pubkey, s)) { dietSoon(); return }

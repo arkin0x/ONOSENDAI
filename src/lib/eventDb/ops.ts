@@ -9,7 +9,7 @@ import { postNote } from './channel'
 import { probeStore } from './probe'
 import { markChainVerdicts } from './chainVerdicts'
 import { budget, byAddress, byAuthorKind, byKind, byTag, getRows, ingest, seenSince, type IngestItem } from './store'
-import { chainHead, checkChainRows, commitChain, flagRows, migrateChain, partedBranches, readChain, setAsideBranch, slimChainRows, markSeen, type ChainCommit, type ChainMigration, type ChainSource } from './chainRows'
+import { chainHead, checkChainRows, commitChain, flagRows, migrateChain, partedBranches, readChain, setAsideBranch, slimChainRows, markSeen, rehydrateRows, type ChainCommit, type ChainMigration, type ChainSource } from './chainRows'
 
 /** Whether this runs in a worker (workers/events.worker.ts), and not on the page's main thread. */
 function inWorker(): boolean {
@@ -45,6 +45,7 @@ export const eventDbOps = {
   flagRows: (checked: NostrEvent[]) => withEventDb((db) => flagRows(db, checked)),
   slimChainRows: (pubkey: string, ids: string[], canonical: string) => withEventDb((db) => slimChainRows(db, pubkey, ids, canonical)),
   markSeen: (pubkey: string, ids: string[], relay: string) => withEventDb((db) => markSeen(db, pubkey, ids, relay)),
+  rehydrateRows: (pubkey: string, whole: NostrEvent[]) => withEventDb((db) => rehydrateRows(db, pubkey, whole)),
   readChain: (pubkey: string, canonical?: string) => withEventDb((db) => readChain(db, pubkey, canonical)),
   async migrateChain(by: string, m: ChainMigration) {
     const result = await withEventDb((db) => migrateChain(db, m))

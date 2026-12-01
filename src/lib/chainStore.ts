@@ -174,14 +174,44 @@ useVersionGate.subscribe((s, prev) => {
  * compact already stays readable.
  */
 export async function compactionAllowed(): Promise<boolean> {
-  if (CHAIN_COMPACT !== 1 || compactOff || !rowsWanted()) return false
+  if (!rowsWanted()) return false
+  if (compactionForced()) return true
+  if (CHAIN_COMPACT !== 1 || compactOff) return false
   await checkVersion({ maxAgeMs: 60_000, timeoutMs: deployPatienceMs }).catch(() => null)
   return !compactOff && useVersionGate.getState().deployed?.chainCompact === 1
 }
 
 /** compactionAllowed as last known, without asking the deploy: for a decision that cannot wait (an adoption). */
 export function compactionKnownAllowed(): boolean {
-  return CHAIN_COMPACT === 1 && !compactOff && rowsWanted() && useVersionGate.getState().deployed?.chainCompact === 1
+  if (!rowsWanted()) return false
+  return compactionForced() || (CHAIN_COMPACT === 1 && !compactOff && useVersionGate.getState().deployed?.chainCompact === 1)
+}
+
+const FORCE_KEY = 'onosendai:chain-compact-force'
+/** The hosts where the compaction switch is the deploy's alone: ?compact=1 is never honored there. */
+const PRODUCTION_HOSTS: ReadonlySet<string> = new Set(['onosendai.tech', 'www.onosendai.tech'])
+
+/** ?compact=1 turns compaction on for this browser on a preview or a local build, whatever the deploy says; ?compact=0 turns that off again. */
+function forceFromUrl(): void {
+  try {
+    const asked = new URLSearchParams(location.search).get('compact')
+    if (asked === '1') localStorage.setItem(FORCE_KEY, '1')
+    else if (asked === '0') localStorage.removeItem(FORCE_KEY)
+  } catch { /* no location, or no storage: nothing forced */ }
+}
+forceFromUrl()
+
+/**
+ * Whether compaction is forced on for this browser (?compact=1): for the
+ * owner's test of it on a preview build with his real account, before the
+ * deploy turns it on for everyone (lib/chainCompactVersion.ts). Never on the
+ * production hosts, whatever is stored.
+ */
+export function compactionForced(): boolean {
+  try {
+    if (typeof location !== 'undefined' && PRODUCTION_HOSTS.has(location.hostname)) return false
+    return localStorage.getItem(FORCE_KEY) !== null
+  } catch { return false }
 }
 
 /**
@@ -335,11 +365,31 @@ const CHECK_PATIENCE_MS = 180_000
 export async function checkRows(pubkey: string): Promise<string[]> {
   await rowsSettled(pubkey)
   const found = await callEventDb('checkChainRows', [pubkey, CANONICAL_URL], CHECK_PATIENCE_MS)
+  if (found.needsWhole?.length) needsWholeFound.set(pubkey, found.needsWhole)
   if (found.unchecked.length === 0) return found.bad
   const forged = await checkSignatures(found.unchecked)
   const good = found.unchecked.filter((e) => !forged.has(e.id))
   if (good.length > 0) await callEventDb('flagRows', [good]).catch(() => { /* raised by the next check */ })
   return [...found.bad, ...forged]
+}
+
+/** Compact rows the last check found missing a mark, by identity (ChainCheck needsWhole): taken by the store, which asks for them whole. */
+const needsWholeFound = new Map<string, string[]>()
+
+/** The compact rows of `pubkey` the last rows check found missing a mark, once. */
+export function takeNeedsWhole(pubkey: string): string[] {
+  const ids = needsWholeFound.get(pubkey) ?? []
+  needsWholeFound.delete(pubkey)
+  return ids
+}
+
+/** Put these whole copies over `pubkey`'s compact rows (lib/eventDb/chainRows.ts rehydrateRows). Never rejects. */
+export async function rehydrate(pubkey: string, whole: NostrEvent[]): Promise<string[]> {
+  if (whole.length === 0) return []
+  try {
+    await rowsSettled(pubkey)
+    return await callEventDb('rehydrateRows', [pubkey, whole], SLIM_PATIENCE_MS)
+  } catch { return [] }
 }
 
 /** Bring the chain's verdict flags up to date, in the worker, in the background (lib/eventDb/chainVerdicts.ts). Never rejects: a verdict not written reads as not checked. */
@@ -428,6 +478,8 @@ export interface ChainWant {
   savedAt: number
   /** Run once this save's commit has landed: what waits for the rows to really hold the chain (the marker). */
   onCommitted?: () => void
+  /** Whether the canonical relay is known to hold this action: its row is marked so as it is written (lib/canonicalHeld.ts). */
+  canonicalHeld?: (id: string) => boolean
 }
 
 interface Track {
@@ -637,7 +689,10 @@ export function commitFor(pubkey: string, t: Pick<Track, 'committed' | 'acked'>,
     pubkey,
     expectHead: t.committed[t.committed.length - 1] ?? null,
     keep,
-    rows: w.events.slice(keep).map((event) => ({ event, nip01: w.nip01Of(event), acked: w.isPublished(event.id) })),
+    // The canonical relay's mark goes on with the row (lib/canonicalHeld.ts): a
+    // compact row needs it, and a note made before the row existed has nowhere
+    // else to land (review of #1033, N1).
+    rows: w.events.slice(keep).map((event) => ({ event, nip01: w.nip01Of(event), acked: w.isPublished(event.id), ...(w.canonicalHeld?.(event.id) ? { seen: CANONICAL_URL } : {}) })),
     acks,
     length: w.events.length,
     headId: w.events[w.events.length - 1].id,

@@ -79,11 +79,13 @@ page.on('crash', () => log('PAGE CRASHED'))
 page.on('framenavigated', (f) => { if (f === page.mainFrame()) log('navigated', f.url().slice(0, 80)) })
 page.on('pageerror', (e) => errors.push(e.message.slice(0, 300)))
 page.on('console', (m) => { const t = m.text(); if ((process.env.VERBOSE && (m.type() === 'error' || m.type() === 'warning') && !/GL Driver|Failed to load resource|WebGL/.test(t)) || /\[chain\]|\[events\]|QuotaExceeded|out of memory/i.test(t)) log('console:', t.slice(0, 240)) })
-await page.addInitScript(([pk, ns]) => {
+await page.addInitScript(([pk, ns, force]) => {
   try {
     localStorage.setItem('onosendai:live', '0')
     localStorage.setItem('onosendai:tutorial', 'off')
     localStorage.setItem('onosendai:fluidWalk', 'off')
+    // FORCE_COMPACT: compaction forced on for this browser, as ?compact=1 does on a preview (lib/chainStore.ts compactionForced).
+    if (force) localStorage.setItem('onosendai:chain-compact-force', '1')
     localStorage.setItem('onosendai:nsec', ns)
     localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns }))
   } catch {}
@@ -112,7 +114,7 @@ await page.addInitScript(([pk, ns]) => {
       })
     }
   }
-}, [key.pk, nsec])
+}, [key.pk, nsec, !!process.env.FORCE_COMPACT])
 const cdp = await ctx.newCDPSession(page)
 await cdp.send('Performance.enable')
 const heap = async (gc = true) => { if (gc) { await cdp.send('HeapProfiler.enable'); await cdp.send('HeapProfiler.collectGarbage') } const h = await cdp.send('Runtime.getHeapUsage'); return Math.round(h.usedSize / 1048576) }
@@ -145,6 +147,21 @@ const measureLoad = async (label, how) => {
 if (MODE === 'reload') {
   const result = { url, chain: evs.length, errors }
   result.load1 = await measureLoad('load1', () => page.goto(url, { waitUntil: 'commit' }))
+  // WATCH_COMPACT: how long until the chain in hand is compact (an mp tag of 64 characters is the placeholder), from load1's start.
+  if (process.env.WATCH_COMPACT) {
+    const t = Date.now()
+    const compact = () => page.evaluate(() => (window.__store?.getState().events ?? []).filter((e) => e.tags.some((x) => x[0] === 'mp' && x[1].length === 64)).length).catch(() => -1)
+    let first = null
+    let n = 0
+    for (let i = 0; i < 300; i++) {
+      n = await compact()
+      if (n > 0 && first === null) first = Date.now() - t
+      if (n >= evs.length - 65) break
+      await sleep(2000)
+    }
+    result.compaction = { firstCompactAfterLoad1Ms: first, allCompactAfterLoad1Ms: n >= evs.length - 65 ? Date.now() - t : null, compactInHand: n, heapMB: await heap(), storage: await storage(), db: await dbOps() }
+    log('compaction', JSON.stringify(result.compaction))
+  }
   await sleep(15000)
   // PROFILE: the second load, from rows the first left settled.
   if (process.env.PROFILE) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start') }

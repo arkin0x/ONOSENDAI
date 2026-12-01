@@ -130,9 +130,11 @@ async function check(pubkey: string): Promise<void> {
     if (useCyberspace.getState().identity.pubkey !== pubkey) return
     if (resumed.length > 0) void longBacklog(pubkey)
     const known = knownEvents(pubkey)
+    const pages = pageCompactor(pubkey)
+    const hear = heard(pubkey)
     const answers = await askChainEvents(pubkey, genesis, resumed.length > 0 ? known.concat(resumed) : known, {
-      onAnswers: heard(pubkey),
-      onPageAnswers: compactPages(pubkey),
+      onAnswers: (a) => { pages.seen(a); hear(a) },
+      onPageAnswers: pages.compact,
       onPaging: () => longBacklog(pubkey),
       deadline: Date.now() + CATCH_UP_DEADLINE_MS,
       // A retry, or pages kept already: the newest page is in hand, so each relay is asked for its head alone.
@@ -243,9 +245,11 @@ export function catchUp(reason: CatchUpReason = 'focus'): void {
     .then((resumed) => {
       if (resumed.length > 0) void longBacklog(pubkey)
       const known = knownEvents(pubkey)
+      const pages = pageCompactor(pubkey)
+      const hear = heard(pubkey)
       return fetchChainEvents(pubkey, genesis, resumed.length > 0 ? known.concat(resumed) : known, since, {
-        onAnswers: heard(pubkey),
-        onPageAnswers: compactPages(pubkey),
+        onAnswers: (a) => { pages.seen(a); hear(a) },
+        onPageAnswers: pages.compact,
         onPaging: () => longBacklog(pubkey),
         deadline: Date.now() + CATCH_UP_DEADLINE_MS,
         // A retry, or pages kept already: the newest page is in hand, so each relay is asked for its head alone.
@@ -478,17 +482,31 @@ function closeBacklog(pubkey: string): void {
   if (s.chainCatchUp?.pubkey === pubkey) s.setChainCatchUp(null)
 }
 
+/** How many of a stretch's newest moves stay whole (store/useCyberspace.ts FULL_TAIL). */
+const PAGE_FULL_TAIL = 64
+
 /**
  * A catch-up's pages, compact as they land (lib/slimEvent.ts compactAnswers;
  * review of #1033, F7): the canonical relay's answers only, which it holds by
  * sending, while the compaction switch is on and the chain is kept in rows.
- * Never the first question's answer, which holds the newest moves.
+ * The newest PAGE_FULL_TAIL moves of the attempt stay whole, the first
+ * question's included, which on a retry asks for the head alone (F-e).
+ * `seen` takes every answer, the first question's too; `compact` a page's,
+ * before `seen` does.
  */
-function compactPages(pubkey: string): (answers: RelayAnswer[]) => void {
-  return (answers) => {
-    noteCanonicalAnswers(answers)
-    if (useCyberspace.getState().identity.pubkey !== pubkey || !compactionKnownAllowed()) return
-    compactAnswers(answers, pubkey, CANONICAL_URL, normalizeURL)
+function pageCompactor(pubkey: string): { seen: (answers: RelayAnswer[]) => void; compact: (answers: RelayAnswer[]) => void } {
+  const seen = new Set<string>()
+  const own = (answers: RelayAnswer[]): NostrEvent[] => answers.flatMap((a) => (a.outcome === 'answered' ? a.events : [])).filter((e) => e.pubkey === pubkey)
+  return {
+    seen: (answers) => { for (const e of own(answers)) seen.add(e.id) },
+    compact: (answers) => {
+      noteCanonicalAnswers(answers)
+      if (useCyberspace.getState().identity.pubkey !== pubkey || !compactionKnownAllowed()) return
+      const fresh = [...new Map(own(answers).filter((e) => !seen.has(e.id)).map((e) => [e.id, e])).values()]
+      const room = Math.max(0, PAGE_FULL_TAIL - seen.size)
+      const keepWhole = new Set(fresh.sort((a, b) => b.created_at - a.created_at).slice(0, room).map((e) => e.id))
+      compactAnswers(answers, pubkey, CANONICAL_URL, normalizeURL, keepWhole)
+    },
   }
 }
 

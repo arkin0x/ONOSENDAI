@@ -41,8 +41,12 @@ export interface ChainRecord {
   verdict?: ChainVerdict
 }
 
-/** One action as a commit or a copy hands it in. */
-export interface ChainRowIn { event: NostrEvent; nip01: Nip01Flag; acked: boolean }
+/**
+ * One action as a commit or a copy hands it in. `seen`: a relay known to hold
+ * it, written to the row with it (the canonical relay's mark, which a compact
+ * row needs: lib/canonicalHeld.ts).
+ */
+export interface ChainRowIn { event: NostrEvent; nip01: Nip01Flag; acked: boolean; seen?: string }
 
 export interface ChainCommit {
   pubkey: string
@@ -91,6 +95,7 @@ function placed(had: EventRow | undefined, r: ChainRowIn, pubkey: string, n: num
   else row = had
   row = { ...row, pin: 1 }
   if (r.acked) row.acked = 1
+  if (r.seen && !row.seen?.includes(r.seen)) row.seen = [...(row.seen ?? []), r.seen]
   if (n === undefined) { delete row.chainOf; delete row.chainN } else { row.chainOf = pubkey; row.chainN = n }
   return row
 }
@@ -334,7 +339,11 @@ async function copyBatch(db: IDBDatabase, pubkey: string, rows: Array<ChainRowIn
 
 const asRows = (s: ChainSource): ChainRowIn[] => {
   const ok = new Set(s.published)
-  return s.events.map((event) => ({ event, nip01: 0, acked: ok.has(event.id) }))
+  // A compact action (lib/slimEvent.ts) cannot be checked from its bytes: it
+  // comes only from this device's own stores, which trusted it (store
+  // authenticStored), and keeps that trust here (review of #1033, F-b). What it
+  // lacks (its relay marks) makes it a row that needs a whole copy, never a cut.
+  return s.events.map((event) => ({ event, nip01: isSlim(event) ? 1 : 0, acked: ok.has(event.id) }))
 }
 
 /** A row reads back exactly as the old store held it. */
@@ -470,6 +479,14 @@ export interface ChainCheck {
    * signature worker (lib/sigCheck.ts) and raises their flags (flagRows).
    */
   unchecked: NostrEvent[]
+  /**
+   * Compact rows (lib/slimEvent.ts) sound as slimmed but missing a mark a
+   * compact row should carry (its flag, the relay's acknowledgement, the
+   * canonical relay's evidence): a bookkeeping miss, never damage. They are
+   * not cut: the store asks the canonical relay, or a relay, for them whole
+   * (review of #1033, N1).
+   */
+  needsWhole: string[]
 }
 
 /**
@@ -582,8 +599,9 @@ export async function slimChainRows(db: IDBDatabase, pubkey: string, ids: string
  * canonical relay's evidence, so the next page knows it too (lib/canonicalHeld.ts).
  * A row not there yet is left alone. Never removes a relay.
  */
-export async function markSeen(db: IDBDatabase, pubkey: string, ids: string[], relay: string): Promise<number> {
+export async function markSeen(db: IDBDatabase, pubkey: string, ids: string[], relay: string): Promise<{ marked: number; missing: string[] }> {
   let marked = 0
+  const missing: string[] = []
   for (let i = 0; i < ids.length; i += SLIM_BATCH) {
     const batch = ids.slice(i, i + SLIM_BATCH)
     const tx = db.transaction(EVENTS, 'readwrite')
@@ -591,15 +609,53 @@ export async function markSeen(db: IDBDatabase, pubkey: string, ids: string[], r
       const events = tx.objectStore(EVENTS)
       const rows = await Promise.all(batch.map((id) => request(events.get(id)) as Promise<EventRow | undefined>))
       let n = 0
-      for (const row of rows) {
-        if (!row || row.pubkey !== pubkey || row.seen?.includes(relay)) continue
+      for (let k = 0; k < rows.length; k++) {
+        const row = rows[k]
+        // No row yet (a catch-up not adopted yet): the caller keeps it to mark later (review of #1033, N1).
+        if (!row) { missing.push(batch[k]); continue }
+        if (row.pubkey !== pubkey || row.seen?.includes(relay)) continue
         events.put({ ...row, seen: [...(row.seen ?? []), relay] })
         n++
       }
       return n
     })
   }
-  return marked
+  return { marked, missing }
+}
+
+/**
+ * Put whole copies over compact rows of `pubkey`'s chain (lib/slimEvent.ts):
+ * an action whose compact row lacked a mark (ChainCheck needsWhole), or every
+ * compact row while compaction is off (review of #1033, N1 and F-c). Only a
+ * copy that hashes to its id, over a row of that id that is compact; the
+ * row's place, flags and marks are kept. Returns the ids written whole.
+ */
+export async function rehydrateRows(db: IDBDatabase, pubkey: string, whole: NostrEvent[]): Promise<string[]> {
+  const done: string[] = []
+  for (let i = 0; i < whole.length; i += SLIM_BATCH) {
+    const batch = whole.slice(i, i + SLIM_BATCH).filter((e) => {
+      try { return e.pubkey === pubkey && getEventHash(e) === e.id } catch { return false }
+    })
+    const tx = db.transaction([EVENTS, META], 'readwrite')
+    done.push(...await inTransaction(tx, async () => {
+      const events = tx.objectStore(EVENTS)
+      const meta = tx.objectStore(META)
+      const totals = await readBudget(meta)
+      const rows = await Promise.all(batch.map((e) => request(events.get(e.id)) as Promise<EventRow | undefined>))
+      const out: string[] = []
+      for (let k = 0; k < batch.length; k++) {
+        const row = rows[k]
+        if (!row || !isSlim(eventOf(row))) continue
+        const next: EventRow = { ...row, tags: batch[k].tags, bytes: utf8Bytes(eventOf(batch[k] as EventRow)) }
+        budgetFor(row, next, totals)
+        events.put(next)
+        out.push(row.id)
+      }
+      if (out.length > 0) meta.put({ key: BUDGET_KEY, value: totals })
+      return out
+    }))
+  }
+  return done
 }
 
 /**
@@ -628,11 +684,18 @@ export async function checkChainRows(db: IDBDatabase, pubkey: string, opts: { ve
   const tx = db.transaction([CHAINS, EVENTS], 'readonly')
   const record = await request(tx.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
   const rows = record ? await request(tx.objectStore(EVENTS).index('byChain').getAll(placesBelow(pubkey, record.length))) as EventRow[] : []
-  const result: ChainCheck = { bad: [], signed: 0, rehashed: 0, unchecked: [] }
+  const result: ChainCheck = { bad: [], signed: 0, rehashed: 0, unchecked: [], needsWhole: [] }
   let flips: NostrEvent[] = []
   let sinceTurn = 0
   for (const row of rows) {
     const event = eventOf(row)
+    // A compact row is never checked from its bytes and never cut for a missing
+    // mark: sound as slimmed, it is this device's own and only lacks bookkeeping.
+    if (isSlim(event)) {
+      result.rehashed++
+      if (row.nip01 !== 1 || row.acked !== 1 || (opts.canonical !== undefined && !row.seen?.includes(opts.canonical))) result.needsWhole.push(row.id)
+      continue
+    }
     if (row.nip01 === 0) {
       if (!opts.verify) { result.unchecked.push(event); continue }
       if (verifyEvent(event as VerifiedEvent)) { result.signed++; flips.push(event) } else result.bad.push(row.id)
@@ -640,12 +703,8 @@ export async function checkChainRows(db: IDBDatabase, pubkey: string, opts: { ve
     } else {
       if (!opts.verify && ++sinceTurn >= REHASH_CHUNK) { sinceTurn = 0; await givePageATurn() }
       result.rehashed++
-      // A slim row (lib/slimEvent.ts) cannot hash to its id: its placeholder is
-      // the hash of the rest instead, so damage is caught as surely.
-      if (getEventHash(event) === row.id) continue
-      // Compact only once a relay took it and the canonical relay is known to
-      // hold it (slimChainRows): a compact row without both was never made here.
-      if (!isSlim(event) || row.acked !== 1 || (opts.canonical !== undefined && !row.seen?.includes(opts.canonical))) result.bad.push(row.id)
+      // Damaged: neither its id nor, as a compact row, its placeholder holds.
+      if (getEventHash(event) !== row.id) result.bad.push(row.id)
     }
   }
   await flagRows(db, flips)

@@ -74,8 +74,13 @@ import { OPEN_GROUND, type BaseGround, type GroundRevision } from '../terrain/gr
 export interface TvTerrainDeps {
   /** Read from the canonical relay alone; throws when it could not be heard (never taken for "none"). */
   query: (filter: Filter) => Promise<NostrEvent[]>
-  /** What an author's movement actions say of some of their builder keys (lib/terrain/builderStatus.ts). */
-  keyStatus: (author: string, keys: string[]) => Promise<Map<string, KeyStatus>>
+  /**
+   * What an author's movement actions say of some of their builder keys
+   * (lib/terrain/builderStatus.ts), with where each was in use (`hints`: the
+   * earliest layer this reader has seen it sign, unix s), so the naming is
+   * looked for there first.
+   */
+  keyStatus: (author: string, keys: string[], hints?: ReadonlyMap<string, number>) => Promise<Map<string, KeyStatus>>
   /** A chunk's generated ground at a revision (the blocks worker's generateChunk). */
   ground: (base: ChunkBase, revision: GroundRevision) => Promise<Uint8Array>
   verify: (ev: NostrEvent) => boolean
@@ -118,6 +123,8 @@ export const NB_LOOKBACK_S = 15 * 60
  * the layer too.
  */
 export const NB_SKEW_S = 2 * 60
+/** Builder keys whose first use (the hint keyStatus looks from) one reader keeps. */
+export const TV_FIRST_USE_KEPT = 4096
 /** Region keys kept by one reader: one a chunk, 32 bytes and a lookup id. */
 export const TV_KEYS_KEPT = 512
 
@@ -247,6 +254,8 @@ export class TvTerrainReader {
   private failedAt = new Map<string, number>()
   private inFlight = new Map<string, Promise<void>>()
   private statuses = new Map<string, { s: KeyStatus; at: number }>()
+  /** The earliest `created_at` among the layers each builder key signed, as read (the hint keyStatus looks from). */
+  private firstUse = new Map<string, number>()
   /** Layers by event id: shown (true) or in a no-broadcast stretch (false). */
   private broadcastable = new Map<string, boolean>()
   private blocks = new Map<string, { xyz: string; p: Promise<Uint8Array | null> }>()
@@ -265,6 +274,7 @@ export class TvTerrainReader {
     this.failedAt.clear()
     this.inFlight.clear()
     this.statuses.clear()
+    this.firstUse.clear()
     this.broadcastable.clear()
     this.blocks.clear()
     this.grounds.clear()
@@ -374,6 +384,11 @@ export class TvTerrainReader {
     const d = this.deps
     const cheap = new Map<string, NostrEvent[]>()
     for (const [lookupId, list] of seen) cheap.set(lookupId, [...list.values()].filter((ev) => d.verify(ev) && serializedBytes(ev) <= LAYER_MAX_BYTES && freeTextWithinBounds(ev)))
+    for (const list of cheap.values()) for (const ev of list) {
+      const was = this.firstUse.get(ev.pubkey)
+      if (was === undefined || ev.created_at < was) touch(this.firstUse, ev.pubkey, ev.created_at)
+    }
+    trim(this.firstUse, TV_FIRST_USE_KEPT)
     // The no-broadcast verdicts of the whole batch, asked once per author.
     await this.judgeBroadcast([...cheap.values()].flat())
     for (const [lookupId, base] of byLookup) {
@@ -503,7 +518,9 @@ export class TvTerrainReader {
     if (ask.length) {
       this.alive()
       let got: Map<string, KeyStatus>
-      try { got = await this.deps.keyStatus(author, ask) } catch { got = new Map() }
+      const hints = new Map<string, number>()
+      for (const k of ask) { const t = this.firstUse.get(k); if (t !== undefined) hints.set(k, t) }
+      try { got = await this.deps.keyStatus(author, ask, hints) } catch { got = new Map() }
       this.alive()
       for (const k of ask) {
         const st = got.get(k) ?? 'unknown'

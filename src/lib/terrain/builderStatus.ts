@@ -18,10 +18,17 @@ export const NAMING_PAGE = 500
 export type AskRelay = (filter: Filter) => Promise<{ events: NostrEvent[]; trouble: unknown }>
 
 /**
- * Retirements first, then the author's movement actions, newest first, until
- * each key's newest naming is found or there are none left. A key never
- * named is void; a read that fails, or a history longer than the pages read,
- * leaves it unknown (asked again later).
+ * Retirements first; then, for a key with a hint (KeyStatusMore), the
+ * author's actions just before where the key was in use; then the author's
+ * movement actions, newest first, until each key's newest naming is found or
+ * there are none left. A key never named is void; a read that fails, or a
+ * history longer than the pages read, leaves it unknown (asked again later).
+ *
+ * The hint is there because the pages from the newest end: the owner's key
+ * named on 2026-11-25 lay 19,446 actions back a week later, past the 10,000
+ * the pages read, so none of its 80 layers counted on Cyberspace TV and no
+ * TERRAIN shot of those builds ever played (2026-12-02). From the hint the
+ * naming was 441 actions back: one or two pages.
  *
  * The retirements are asked with two `#R` filters, one for the keys and one
  * for `all`, never one filter holding both (§4.3 writes them as one): the
@@ -38,7 +45,29 @@ export type AskRelay = (filter: Filter) => Promise<{ events: NostrEvent[]; troub
  * movement actions are read once, not on every check. Namings found here are
  * added to it.
  */
-export async function keyStatusOn(ask: AskRelay, author: string, keys: string[], verify: (e: NostrEvent) => boolean, named?: Map<string, number>): Promise<Map<string, KeyStatus>> {
+/** Pages read back from a key's hint (KeyStatusMore `hints`), and their size: a naming close before the key's first layer is found in one or two. */
+export const HINT_PAGES = 4
+export const HINT_PAGE = 250
+/** How far after its hint a key's naming is still looked for (s): a writer may name a key just after it first builds (§4.2). */
+export const HINT_AFTER_S = 10 * 60
+
+/** What a caller knows besides the keys, and what it is told back. */
+export interface KeyStatusMore {
+  /**
+   * Where to look first, per key: a time it was in use (unix s), such as the
+   * earliest `created_at` among the layers it signed that the caller has
+   * seen. A device names its key before it publishes a layer with it
+   * (ONOSENDAI holds its layers until the naming is on the relay), so the
+   * naming is just before that. The author's actions are read back from
+   * there first. Only where to look: a key is valid only on a naming found
+   * there, by the author's own signature, and the retirements (§4.4).
+   */
+  hints?: ReadonlyMap<string, number>
+  /** Filled with the keys left unknown because the author's history runs past the pages read (not a failed read): asking again soon finds nothing new. */
+  exhausted?: Set<string>
+}
+
+export async function keyStatusOn(ask: AskRelay, author: string, keys: string[], verify: (e: NostrEvent) => boolean, named?: Map<string, number>, more: KeyStatusMore = {}): Promise<Map<string, KeyStatus>> {
   const out = new Map<string, KeyStatus>()
   const own = (es: NostrEvent[]): NostrEvent[] => es.filter((e) => e.pubkey === author && e.kind === ACTION && verify(e))
   const hex = keys.filter((k) => /^[0-9a-f]{64}$/.test(k))
@@ -58,6 +87,39 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     if (at !== undefined && (lastAll === null || at > lastAll)) { out.set(k, 'valid'); return false }
     return true
   })
+  // Where a hint says the key was in use: the actions just before it, read
+  // back a few pages. A naming found there makes the key valid when it is
+  // later than every `all` retirement (all of which are in hand, by the R
+  // index); one found before an `all` says nothing about a later naming, so
+  // that key is left to the pages from the newest below. Two lists, so an
+  // old naming found here never stands in for the newest one there.
+  const hints = more.hints
+  if (hints && left.length) {
+    const near: NostrEvent[] = [...retirements]
+    const nearIds = new Set(near.map((e) => e.id))
+    const order = left.filter((k) => hints.has(k)).sort((a, b) => hints.get(b)! - hints.get(a)!)
+    for (const k of order) {
+      if (!left.includes(k)) continue
+      let until = hints.get(k)! + HINT_AFTER_S
+      for (let page = 0; page < HINT_PAGES && left.includes(k); page++) {
+        const got = await ask({ kinds: [ACTION], authors: [author], limit: HINT_PAGE, until })
+        if (got.trouble) return out
+        const fresh = got.events.filter((e) => !nearIds.has(e.id))
+        for (const e of fresh) nearIds.add(e.id)
+        near.push(...own(fresh))
+        left = left.filter((k2) => {
+          if (!near.some((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k2))) return true
+          if (!builderKeyValid(k2, near)) return true
+          const at = Math.max(...near.filter((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k2)).map((e) => e.created_at))
+          named?.set(`${author}|${k2}`, Math.max(named.get(`${author}|${k2}`) ?? 0, at))
+          out.set(k2, 'valid')
+          return false
+        })
+        if (fresh.length === 0) break
+        until = Math.min(...got.events.map((e) => e.created_at))
+      }
+    }
+  }
   let until: number | undefined
   const ids = new Set(seen.map((e) => e.id))
   for (let page = 0; page < NAMING_PAGES && left.length; page++) {
@@ -79,5 +141,7 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     if (fresh.length === 0) { for (const k of left) out.set(k, 'void'); return out }
     until = Math.min(...got.events.map((e) => e.created_at))
   }
+  // Past the pages with keys still not found: unknown, and a read again now would read the same pages.
+  for (const k of left) more.exhausted?.add(k)
   return out
 }

@@ -110,6 +110,7 @@ import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
 import { checkedElsewhere, signedHere } from '../lib/verifiedSigs'
 import { isSlim, slimOf, slimmedChain, wantedWhole } from '../lib/slimEvent'
+import type { RelayAnswer } from '../lib/relayOutcome'
 import { auditCanonical, canonicalHolds, noteCanonicalHolds, setCanonicalWritable } from '../lib/canonicalHeld'
 import {
   firstMove,
@@ -3592,14 +3593,20 @@ async function repairCompact(pubkey: string, ids: string[]): Promise<number> {
   if (ids.length === 0 || repairing.has(pubkey)) return 0
   repairing.add(pubkey)
   try {
-    const { query } = await import('../lib/relay')
+    const { queryEach } = await import('../lib/relay')
     const whole: NostrEvent[] = []
+    /** The ids some relay answered for: only those can be said to be lacking. */
+    const asked = new Set<string>()
     for (let i = 0; i < ids.length; i += 250) {
-      const got = await query({ ids: ids.slice(i, i + 250), authors: [pubkey], kinds: [ACTION_KIND] }).catch(() => [] as NostrEvent[])
-      for (const e of got) if (!isSlim(e) && e.pubkey === pubkey) whole.push(e)
+      const part = ids.slice(i, i + 250)
+      const answers = await queryEach({ ids: part, authors: [pubkey], kinds: [ACTION_KIND] }).catch(() => [] as RelayAnswer[])
+      // No relay answered (offline, every socket down): nothing learned, nothing marked lacking.
+      if (!answers.some((a) => a.outcome === 'answered')) continue
+      for (const id of part) asked.add(id)
+      for (const a of answers) for (const e of a.events) if (!isSlim(e) && e.pubkey === pubkey) whole.push(e)
     }
     const got = new Set(whole.map((e) => e.id))
-    for (const id of ids) {
+    for (const id of asked) {
       if (got.has(id)) { unfound.delete(id); continue }
       const wait = Math.min((unfound.get(id)?.wait ?? UNFOUND_FIRST_MS / 2) * 2, UNFOUND_MAX_MS)
       unfound.set(id, { at: Date.now() + wait, wait })
@@ -9301,6 +9308,43 @@ const AUDIT_MAX = 5_000
 const UNCOMPACT_BATCH = 500
 const UNCOMPACT_EVERY_MS = 60_000
 let unCompactAt = 0
+/** The next pass of the rewrite while compaction is off (unCompactSoon). */
+let unCompactTimer: ReturnType<typeof setTimeout> | null = null
+let unCompactWakeups = false
+
+/**
+ * With compaction off, put compact actions back whole, a stretch at a time
+ * (repairCompact), and plan the next pass for the earliest moment one is due:
+ * the pass's own pace, or the first backoff of what the relays lacked, even
+ * when nothing is due now. Waits while the tab is hidden or offline, and goes
+ * on when it is shown or back online.
+ */
+function unCompactSoon(pubkey: string): void {
+  if (unCompactTimer !== null) { clearTimeout(unCompactTimer); unCompactTimer = null }
+  if (!unCompactWakeups && typeof window !== 'undefined' && typeof document !== 'undefined') {
+    unCompactWakeups = true
+    window.addEventListener('online', () => dietSoon())
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') dietSoon() })
+  }
+  const away = (typeof document !== 'undefined' && document.visibilityState === 'hidden') || (typeof navigator !== 'undefined' && navigator.onLine === false)
+  if (away) return
+  const now = Date.now()
+  const compact = useCyberspace.getState().events.filter((e) => isSlim(e))
+  if (compact.length === 0) return
+  if (now >= unCompactAt) {
+    const due = compact.filter((e) => !((unfound.get(e.id)?.at ?? 0) > now)).slice(0, UNCOMPACT_BATCH).map((e) => e.id)
+    if (due.length > 0) {
+      unCompactAt = now + UNCOMPACT_EVERY_MS
+      void repairCompact(pubkey, due)
+    }
+  }
+  // The earliest moment anything is due again: this pace, or a backoff ending.
+  let soonest = Infinity
+  for (const e of compact) { const at = unfound.get(e.id)?.at ?? now; if (at < soonest) soonest = at }
+  const next = Math.max(unCompactAt, soonest)
+  unCompactTimer = setTimeout(() => { unCompactTimer = null; dietSoon() }, Math.max(1_000, next - now))
+}
+
 /** Compact actions the relays did not have when asked for whole, and when each is asked again (repairCompact). */
 const unfound = new Map<string, { at: number; wait: number }>()
 const UNFOUND_FIRST_MS = 5 * 60_000
@@ -9363,15 +9407,7 @@ async function dietOnce(): Promise<void> {
     // a stretch at a time, so a later revert finds nothing it cannot read (review of #1033, F-c).
     // What the relays lacked last time waits its turn (unfound), so it never blocks the rest; and it comes round
     // again by itself, not only when the chain changes.
-    if (Date.now() >= unCompactAt) {
-      const now = Date.now()
-      const compact = useCyberspace.getState().events.filter((e) => isSlim(e) && !((unfound.get(e.id)?.at ?? 0) > now)).slice(0, UNCOMPACT_BATCH).map((e) => e.id)
-      if (compact.length > 0) {
-        unCompactAt = now + UNCOMPACT_EVERY_MS
-        void repairCompact(pubkey, compact)
-        setTimeout(dietSoon, UNCOMPACT_EVERY_MS)
-      }
-    }
+    unCompactSoon(pubkey)
     return
   }
   s = useCyberspace.getState()
@@ -9408,7 +9444,12 @@ useCyberspace.subscribe((s, prev) => {
 })
 
 // The canonical relay's marks go to rows only once the chain is in them, with a commit landed (lib/canonicalHeld.ts).
-setCanonicalWritable((pubkey) => rowsWanted() && inRows(pubkey) && committedHead(pubkey).length > 0)
+setCanonicalWritable((pubkey) => (!rowsWanted() ? 'drop' : inRows(pubkey) && committedHead(pubkey).length > 0 ? 'write' : 'wait'))
+
+/** For tests: how many compact actions wait in the rewrite's backoff because the relays answered without them. */
+export function unfoundCount(): number {
+  return unfound.size
+}
 
 /** For tests: the diet now, as its timer would run it. */
 export function dietNow(): Promise<void> {

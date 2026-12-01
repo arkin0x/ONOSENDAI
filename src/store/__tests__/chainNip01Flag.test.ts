@@ -260,9 +260,10 @@ describe('the NIP-01 flag', () => {
     let reads = 0
     schnorr.n = 0
     const second = (async () => {
-      // The chain's read itself goes through; the check's read of the same index does not.
+      // The chain's read itself goes through; the check's read of the same index, which comes after it, does not.
+      let byChain = 0
       proto.getAll = function (this: IDBIndex, ...x: unknown[]) {
-        if (this.name === 'byChain' && this.objectStore.transaction.objectStoreNames.length === 1) { reads++; throw new DOMException('gone', 'InvalidStateError') }
+        if (this.name === 'byChain' && ++byChain > 1) { reads++; throw new DOMException('gone', 'InvalidStateError') }
         return real.apply(this, x)
       }
       const s = await load()

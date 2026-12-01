@@ -267,6 +267,23 @@ describe('the order calls run in', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it('a look or a background pass is not given up while a long commit is being answered (review of #1033)', async () => {
+    vi.useFakeTimers()
+    try {
+      FakeWorker.behaviour = 'quiet'
+      const { c } = await heldClient()
+      void c.callEventDb('commitChain', ['tab', {} as never], 1_000).catch(() => null)
+      void c.callEventDb('chainHead', ['pk'], 100).catch(() => null)
+      void c.callEventDb('markChainVerdicts', ['pk', 1], 100).catch(() => null)
+      const w = FakeWorker.made[0]
+      await vi.advanceTimersByTimeAsync(500)
+      expect(w.terminated).toBe(false)
+      // Past the commit's own patience, a worker that answers nothing is given up as ever.
+      await vi.advanceTimersByTimeAsync(700)
+      expect(w.terminated).toBe(true)
+    } finally { vi.useRealTimers() }
+  })
+
   it('a worker that stops answering is still given up', async () => {
     vi.useFakeTimers()
     try {

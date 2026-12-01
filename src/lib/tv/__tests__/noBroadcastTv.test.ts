@@ -15,7 +15,7 @@ import { buildChain, positionHex, spawnTemplate, type NostrEvent } from '../../e
 import type { RelayAnswer } from '../../relayOutcome'
 import { hopEvent, nextId } from '../../__tests__/chainFixtures'
 import {
-  activeIn, arrivalTimes, bagRecord, bagsHidden, bestChainLength, chainIndex, chainLength, chainLengthIndexed, keyChains, objectRecord, objectsPublished,
+  activeIn, arrivalTimes, bagRecord, bagsHidden, bestChainLength, chainLength, keyChains, objectRecord, objectsPublished,
   respawnCount, validPrefixLength, type BagRecord, type ObjectRecord,
 } from '../../countingRules'
 import { TapeReader, beatOf, itemOf } from '../tape'
@@ -135,9 +135,7 @@ describe('TV\'s numbers leave tagged events out (lib/countingRules)', () => {
     expect(bestChainLength(chain, pk)).toBe(4)
     expect(keyChains(chain, pk).chainLength).toBe(4)
     expect(keyChains(chain, pk, Infinity, null).chainLength).toBe(4)
-    // As of each moment, as the ticker asks.
-    const index = chainIndex(chain, pk)
-    for (let t = T - 1; t <= T + 7; t++) expect(chainLengthIndexed(index, chain, t), `t ${t}`).toBe(chainLength(chain, pk, t))
+    // As of a moment mid-chain, as the ticker asks (lib/tv/tickerChain counts by this rule).
     expect(chainLength(chain, pk, T + 3)).toBe(2)
     // Untagged, the same chain counts every action.
     const plain = chain.map((e) => ({ ...e, tags: e.tags.filter((t) => t[0] !== NO_BROADCAST) }))

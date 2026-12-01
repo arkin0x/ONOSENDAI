@@ -93,6 +93,7 @@ import { BackupTrouble, RelayTrouble } from './RelayTrouble'
 import { Stacked, leaveModals, useModalStack } from './modalStack'
 import { BLUEPRINTS_ICON, BLUEPRINTS_LABEL, BlueprintsModal, useBlueprintsModal } from './blueprint/BlueprintsModal'
 import { BlueprintsGrid } from './blueprint/BlueprintsGrid'
+import { ResourcesSection } from './ResourcesSection'
 import { useBlueprints } from '../store/useBlueprints'
 
 /** How a held item came to be held, in a word for the row. */
@@ -816,10 +817,12 @@ export function InventoryPanel(): JSX.Element {
         <ItemsGrid kind="keys" items={keys} empty={NO_KEY_ITEMS} onOpen={openTile} onMore={() => useItemsModal.setState({ open: 'keys', focus: null })} />
         <BlueprintsGrid />
       </div>
+      {/* RESOURCES: what you carry in TERRAIN, read-only here (owner, 2026-11-30: "People are confused that there's two different inventories"). */}
+      <ResourcesSection />
       {open && <ItemsModal key={open} kind={open} />}
       {blueprintsOpen && <BlueprintsModal />}
       {card && <HeldKeyCard item={card} onClose={() => setCard(null)} />}
-      <Explanation>Key items open doors and chests. Other loot is everything you've taken from chests. Blueprints: build one and smash it for its prize.</Explanation>
+      <Explanation>Key items open doors and chests. Other loot is everything you've taken from chests. Blueprints: build one and smash it for its prize. Resources are your TERRAIN blocks and tools.</Explanation>
     </section>
   )
 }

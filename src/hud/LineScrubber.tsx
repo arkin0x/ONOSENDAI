@@ -18,6 +18,9 @@
  * # beside the rail takes a block number typed in and goes straight to it
  * (arkinox, 2026-09-28): at this length, scrubbing to one exact block is
  * guesswork.
+ *
+ * BOARD and the ride buttons sit at its foot (ChipRide.tsx; arkinox,
+ * 2026-11-30), so a ride is picked, boarded and started from the chip.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -30,6 +33,7 @@ import { findStation } from '../lib/hyperspace/station'
 import { formatLatLon, viewStop } from './HyperspacePanel'
 import { useEscape } from '../hooks/useEscape'
 import { clearRideDestination, setRideDestination } from '../store/destination'
+import { ChipRide } from './ChipRide'
 
 /**
  * The whole percent the chip shows, floored and held at 99. Multiplied before
@@ -281,6 +285,8 @@ export function LineScrubber(): JSX.Element {
             <DestinationButton destination={destination} height={stop ? scrubHeight : null} />
             </div>
           </div>
+          {/* BOARD and the ride buttons, under SET DESTINATION, so the menu need not open to ride (arkinox, 2026-11-30). */}
+          <ChipRide />
           </>)}
         </div>
       )}

@@ -163,7 +163,7 @@ useVersionGate.subscribe((s, prev) => {
     if (yes) localStorage.removeItem(COMPACT_OFF_KEY)
     else localStorage.setItem(COMPACT_OFF_KEY, String(s.deployed.chainCompact ?? 'absent'))
   } catch { /* private mode: it holds for this page */ }
-  if (!yes && !compactOff) console.warn('[chain] the deploy turned compaction off: nothing more is kept compact on this page')
+  if (!yes && !compactOff && !compactionForced()) console.warn('[chain] the deploy turned compaction off: nothing more is kept compact on this page')
   compactOff = !yes
 })
 

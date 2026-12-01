@@ -127,9 +127,12 @@ export function ResourcesSection(): JSX.Element {
   const list = useMemo(() => (inv ? resourcesOf(inv) : []), [inv])
   const [picked, setPicked] = useState<string | null>(null)
   // The picked tile's line follows its count; it goes when the tile does (all of a block placed).
-  const note = list.find((r) => r.key === picked)?.note ?? ''
   const blanks = Math.max(RESOURCE_COLUMNS, Math.ceil(list.length / RESOURCE_COLUMNS) * RESOURCE_COLUMNS) - list.length
+  // Nothing at all: the line over the blank slots, as the grids above say theirs. Tools but no blocks (a Compiler made or
+  // granted): the same line in the slot under the well, so it never covers a tile.
   const empty = inv !== null && list.length === 0
+  const noBlocks = inv !== null && !list.some((r) => r.id !== null)
+  const note = list.find((r) => r.key === picked)?.note ?? (noBlocks && !empty ? NO_RESOURCES : '')
   return (
     <div className="items-res" data-section="resources">
       <h3 className="items-res__head"><Pickaxe size={12} strokeWidth={2.5} aria-hidden />{RESOURCES_LABEL}</h3>

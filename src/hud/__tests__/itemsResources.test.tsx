@@ -145,6 +145,23 @@ describe('nothing held', () => {
     expect(blanksIn(m.all())).toBe(RESOURCE_COLUMNS - 1)
     await m.unmount()
   })
+
+  it('with tools but no blocks, says it under the well, never over a tile', async () => {
+    useTerrain.setState({ inventory: holding({}, (i) => withCompiler(i)) })
+    const m = await mount(createElement(ResourcesSection))
+    expect(tiles(m.all()).map((h) => h.props['data-res'])).toEqual(['compiler'])
+    expect(m.all().some((h) => String(h.props.className ?? '') === 'items-grid__empty')).toBe(false)
+    expect(noteOf(m.all())).toBe(NO_RESOURCES)
+    // A tile picked says its own line; a block mined, the line goes.
+    ;(tileFor(m.all(), 'compiler')!.props.onClick as () => void)()
+    await settled()
+    expect(noteOf(m.all())).toBe(COMPILER_NOTE)
+    ;(tileFor(m.all(), 'compiler')!.props.onClick as () => void)()
+    useTerrain.setState({ inventory: holding({ 1: 1 }, (i) => withCompiler(i)) })
+    await settled()
+    expect(noteOf(m.all())).toBe('')
+    await m.unmount()
+  })
 })
 
 describe('whose inventory', () => {

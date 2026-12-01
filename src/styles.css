@@ -13949,7 +13949,7 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 /* RESOURCES under the ITEMS grids (ResourcesSection.tsx; owner, 2026-11-30):
    what you carry in TERRAIN, in the same well and tiles, eight across, the
    last row filled out with blank slots so the well keeps its shape. The
-   count sits in the tile's corner, white over a dark shadow; the picked
+   count sits by the cut corner, never over its outline, white; the picked
    tile's frame goes TERRAIN mint and its line shows in a slot kept under
    the well, so nothing moves. Its tiles use the house chamfer (.chamfer),
    which outlines the cut corners too. */
@@ -13974,8 +13974,8 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .items-res__tile.is-out .items-res__charge { filter: grayscale(1) brightness(0.7); opacity: 0.45; }
 .items-res__count {
   position: absolute;
-  right: 2px;
-  bottom: 0;
+  right: 8px;  /* clear of the 7px cut, so the outline on the diagonal stays whole */
+  bottom: 1px;
   font-size: 10px;
   font-weight: 700;
   line-height: 12px;

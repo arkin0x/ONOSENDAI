@@ -7855,6 +7855,67 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   cursor: default;
 }
 
+/* BOARD and the ride buttons on the HYPERSPACE chip (hud/ChipRide.tsx):
+   one row in fixed thirds. BOARD keeps the left third in every state; RIDE
+   takes the rest, or RIDE HERE and RIDE VIA HOSAKA a third each, label over
+   price, so nothing moves when HOSAKA answers. */
+.chipride {
+  display: flex;
+  flex-direction: column;
+}
+
+.chipride__row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.chipride__row:not(.is-priced) .hyper__btn--ride {
+  grid-column: 2 / 4;
+}
+
+.chipride .hyper__btn {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 6px;
+  font-size: 8px;
+  letter-spacing: 0.12em;
+}
+
+.chipride .hyper__choicebtn {
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-areas: 'icon label' 'meta meta';
+  justify-content: center;
+  align-content: center;
+  align-items: center;
+  column-gap: 4px;
+  row-gap: 2px;
+  text-align: center;
+}
+
+.chipride .hyper__choicebtn svg { grid-area: icon; }
+.chipride .hyper__choicelabel { grid-area: label; }
+.chipride .hyper__choicemeta { grid-area: meta; font-size: 7px; }
+
+/* The pay terms keep their line while HOSAKA is asked, shown with the price. */
+.chipride__terms .hyper__terms {
+  margin-top: 4px;
+  font-size: 8px;
+}
+
+.chipride__terms.is-waiting {
+  visibility: hidden;
+}
+
+.chipride__why .hyper__why,
+.chipride__why .notice {
+  margin: 5px 0 0;
+  font-size: 8px;
+  line-height: 1.4;
+}
+
 /* Panel groupings and actions. */
 .hyper__group {
   margin-top: 12px;

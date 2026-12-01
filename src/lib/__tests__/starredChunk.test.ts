@@ -2,14 +2,18 @@
  * starredChunk.test.ts: a saved chunk's words and numbers (owner,
  * 2026-11-28): its name from its finds, the survey card's prompt for a rare
  * find, its card kept and drawn again, and where it is from you: chunks and
- * gibsons, the way facing the sun (left-handed: +Z ahead, +X on your right),
- * the height, and its place on the locator.
+ * gibsons, the way (facing the sun without a view, left-handed: +Z ahead,
+ * +X on your right; from where the live camera looks with one, at any yaw
+ * and pitch), the height, and its place on the locator.
  */
 
 import { describe, expect, it } from 'vitest'
 import {
-  autoLabel, cardOfSnapshot, chunkCentre, chunkKeyAt, chunkName, promptLine, snapshotOf, wayWords, whereIs, locatorPoint, topFinds,
+  autoLabel, cardOfSnapshot, chunkCentre, chunkKeyAt, chunkName, promptLine, snapshotOf, wayWords, whereIs, locatorPoint, topFinds, sunBearing, type Facing,
 } from '../terrain/starredChunk'
+import { Euler, Quaternion } from 'three'
+import { viewHeading } from '../direction'
+import { canonicalQuaternion, viewAxes } from '../space'
 import { chunkKey, parseChunkKey } from '../terrain/coords'
 import { surveyCard, assayBlocks } from '../terrain/assay'
 import { CELLS, idx } from '../terrain/coords'
@@ -24,9 +28,73 @@ describe('where it is', () => {
     expect(whereIs(head, 0, key(0, 0, 3))).toMatchObject({ way: 'Ahead', deg: 0, chunks: 3n, gibsons: 96n })
     expect(whereIs(head, 0, key(2, 0, 0))).toMatchObject({ way: 'To the right', deg: 90, chunks: 2n })
     expect(whereIs(head, 0, key(-2, 0, 0))).toMatchObject({ way: 'To the left', deg: 270 })
-    expect(whereIs(head, 0, key(0, 0, -1))).toMatchObject({ way: 'Behind', deg: 180 })
+    expect(whereIs(head, 0, key(0, 0, -1))).toMatchObject({ way: 'Behind you', deg: 180 })
     expect(whereIs(head, 0, key(3, 0, 3))).toMatchObject({ way: 'Ahead and to the right', deg: 45 })
-    expect(whereIs(head, 0, key(-3, 0, -3))).toMatchObject({ way: 'Behind and to the left', deg: 225 })
+    expect(whereIs(head, 0, key(-3, 0, -3))).toMatchObject({ way: 'Behind you to the left', deg: 225 })
+  })
+
+  // The live camera (owner, 2026-12-01: the arrow "seems to be assuming I'm facing the black sun and doesnt account for where im actually looking").
+  describe('from where the camera looks', () => {
+    const axes = viewAxes(canonicalQuaternion())
+    /** The view facing the sun turned by `yaw` degrees (positive turns left, as three's Y turn) and pitched by `pitch` degrees (positive looks up). */
+    const facing = (yaw: number, pitch = 0): Facing => {
+      const q = new Quaternion().setFromEuler(new Euler((pitch * Math.PI) / 180, (yaw * Math.PI) / 180, 0, 'YXZ'))
+      return { axes, heading: viewHeading(q) }
+    }
+
+    it('at rest it reads as facing the sun', () => {
+      expect(whereIs(head, 0, key(0, 0, 3), facing(0))).toMatchObject({ way: 'Ahead', deg: 0 })
+      expect(whereIs(head, 0, key(2, 0, 0), facing(0))).toMatchObject({ way: 'To the right', deg: 90 })
+      expect(whereIs(head, 0, key(0, 0, -2), facing(0))).toMatchObject({ way: 'Behind you', deg: 180 })
+      expect(whereIs(head, 0, key(-2, 0, 0), facing(0))).toMatchObject({ way: 'To the left', deg: 270 })
+    })
+
+    it('turned away from the sun, the sun\'s side is behind you and what was behind is ahead', () => {
+      expect(whereIs(head, 0, key(0, 0, 3), facing(180))).toMatchObject({ way: 'Behind you', deg: 180 })
+      expect(whereIs(head, 0, key(0, 0, -3), facing(180))).toMatchObject({ way: 'Ahead', deg: 0 })
+      expect(whereIs(head, 0, key(2, 0, 0), facing(180))).toMatchObject({ way: 'To the left', deg: 270 })
+      expect(whereIs(head, 0, key(-2, 0, 0), facing(180))).toMatchObject({ way: 'To the right', deg: 90 })
+    })
+
+    it('turned a quarter left or right, front, back, left and right follow the turn', () => {
+      // A quarter to the left: the sun (+Z) is on your right, +X is behind you.
+      expect(whereIs(head, 0, key(0, 0, 3), facing(90))).toMatchObject({ way: 'To the right', deg: 90 })
+      expect(whereIs(head, 0, key(2, 0, 0), facing(90))).toMatchObject({ way: 'Behind you', deg: 180 })
+      expect(whereIs(head, 0, key(-2, 0, 0), facing(90))).toMatchObject({ way: 'Ahead', deg: 0 })
+      expect(whereIs(head, 0, key(0, 0, -2), facing(90))).toMatchObject({ way: 'To the left', deg: 270 })
+      // A quarter to the right: +X ahead, the sun on your left, -Z on your right.
+      expect(whereIs(head, 0, key(2, 0, 0), facing(-90))).toMatchObject({ way: 'Ahead', deg: 0 })
+      expect(whereIs(head, 0, key(0, 0, 3), facing(-90))).toMatchObject({ way: 'To the left', deg: 270 })
+      expect(whereIs(head, 0, key(-3, 0, -3), facing(-90))).toMatchObject({ way: 'Behind you to the right', deg: 135 })
+    })
+
+    it('looking up or down (pitch, up to straight down) never changes the way on the level', () => {
+      for (const pitch of [-90, -60, -20, 30, 75, 90]) {
+        expect(whereIs(head, 0, key(0, 0, -3), facing(180, pitch))).toMatchObject({ way: 'Ahead', deg: 0 })
+        expect(whereIs(head, 0, key(0, 0, 3), facing(180, pitch))).toMatchObject({ way: 'Behind you', deg: 180 })
+        expect(whereIs(head, 0, key(3, 0, 3), facing(-45, pitch))).toMatchObject({ way: 'Ahead', deg: 0 })
+      }
+    })
+
+    it('the height is along the view\'s up, and straight above you has no way on the level', () => {
+      expect(whereIs(head, 0, key(0, 2, 1), facing(180))).toMatchObject({ height: '64 gibsons above you' })
+      const above = whereIs(head, 0, key(0, 2, 0), facing(30))!
+      expect(above.level).toBe(0)
+      expect(above.way).toBe('Straight up or down')
+      // A view turned so cyberspace +Z is up: the height is along Z.
+      const zUp = { right: { axis: 'x', dir: 1 }, up: { axis: 'z', dir: 1 }, out: { axis: 'y', dir: 1 } } as const
+      expect(whereIs(head, 0, key(1, 0, 2), { axes: zUp, heading: [0, -1] })?.height).toBe('64 gibsons above you')
+    })
+
+    it('the locator turns with you: ahead is up the map, and the sun moves round its rim', () => {
+      const behind = locatorPoint(whereIs(head, 0, key(0, 0, 1), facing(180))!)
+      expect(behind.y).toBeGreaterThan(0)
+      expect(behind.x).toBeCloseTo(0)
+      expect(sunBearing(facing(0))).toBeCloseTo(0)
+      expect(sunBearing(facing(180))).toBeCloseTo(180)
+      expect(sunBearing(facing(90))).toBeCloseTo(90)
+      expect(sunBearing()).toBe(0)
+    })
   })
 
   it('says the height above or below you, and the largest axis gap as the gibsons', () => {

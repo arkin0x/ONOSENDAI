@@ -17831,9 +17831,9 @@ div.bpt-tile__hit { cursor: default; }
   cursor: pointer;
 }
 /* The way to it: an arrow on a compass with the sun at the top. */
-.saved-arrow { display: inline-grid; place-items: center; color: var(--sv-gold); transform: rotate(var(--deg, 0deg)); transition: transform 0.25s ease; }
+/* No transition: the arrow follows the live camera, and an eased turn from 350 to 10 degrees would spin the long way round. */
+.saved-arrow { display: inline-grid; place-items: center; color: var(--sv-gold); transform: rotate(var(--deg, 0deg)); }
 .saved-arrow.is-flat { color: var(--sv-dim); }
-@media (prefers-reduced-motion: reduce) { .saved-arrow { transition: none; } }
 
 /* One chunk's view. */
 .saved-view__name { display: flex; align-items: center; gap: 7px; height: 36px; color: #ffe9b0; font-size: 15px; font-weight: 700; }
@@ -17869,7 +17869,6 @@ div.bpt-tile__hit { cursor: default; }
 .saved-where__line { font-size: 11.5px; color: var(--sv-ink); }
 .saved-where__line--num { font-variant-numeric: tabular-nums; color: var(--sv-amber); }
 .saved-where__way { display: inline-flex; align-items: center; gap: 6px; }
-.saved-where__hint { font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--sv-dim); }
 .saved-where__words { font-size: 11px; color: var(--sv-dim); }
 /* The locator: a radar inset in the card's copper, the sun at the top, the chunk a gold star. */
 .saved-locator { flex: none; display: block; background: radial-gradient(circle at 50% 50%, rgba(255, 181, 71, 0.09), rgba(0, 0, 0, 0.35) 70%); --chamfer: 10px; }

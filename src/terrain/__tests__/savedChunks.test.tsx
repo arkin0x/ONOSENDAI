@@ -9,7 +9,8 @@
  * - the survey card's star: the rare-find prompt, star and unstar with UNDO,
  *   one fixed line whatever it says, its card kept with the star;
  * - MINING's SAVED CHUNKS button and the list: name, finds, date, distance;
- * - a chunk's view: where it is (left-handed, facing the sun), NAVIGATE
+ * - the arrows from where the live camera looks, turning with it alone;
+ * - a chunk's view: where it is, NAVIGATE
  *   planning GOAL, SET WAYPOINT and HUD TARGET on and off, RENAME, REMOVE with
  *   UNDO in its place;
  * - the HUD TARGET in the target list, in gold, in its own plane only.
@@ -51,6 +52,8 @@ import { STAR_GOLD } from '../../lib/terrain/starredChunk'
 import { resetStarredChunks, setStarredDeps, starChunk, renameChunk, useStarredChunks, localFor } from '../../store/starredChunks'
 import { useTargets } from '../../hooks/useTargets'
 import type { ChunkSnapshot } from '../../lib/starredChunksRecord'
+import { cameraPose } from '../../lib/cameraPose'
+import { Euler, Vector3 } from 'three'
 
 const ME = 'a'.repeat(64)
 const BASE: ChunkBase = { x: 0x1234567890abcdef12340n, y: 0xfedcba0987654321fed80n, z: 0x0f0f0f0f0f0f0f0f0f0e0n, plane: 0 }
@@ -187,7 +190,7 @@ describe('SAVED CHUNKS', () => {
     }
   })
 
-  it('lists each saved chunk with its name, finds, date and distance; the arrow turns with the sun at the top', async () => {
+  it('lists each saved chunk with its name, finds, date and distance; the arrow at rest reads as facing the sun', async () => {
     starChunk(at(0, 0, 3), snap())
     starChunk(at(2, 0, 0), snap(0))
     renameChunk(at(2, 0, 0), 'Cinder ridge')
@@ -208,6 +211,45 @@ describe('SAVED CHUNKS', () => {
     }
   })
 
+  it('the arrows follow the live camera: turned away from the sun, its chunk is behind you; the camera turning alone turns them', async () => {
+    starChunk(at(0, 0, 3), snap())
+    starChunk(at(2, 0, 0), snap(0))
+    const g = globalThis as { requestAnimationFrame?: unknown; cancelAnimationFrame?: unknown }
+    const real = { raf: g.requestAnimationFrame, cancel: g.cancelAnimationFrame }
+    const frames: Array<(t: number) => void> = []
+    g.requestAnimationFrame = (cb: (t: number) => void): number => frames.push(cb)
+    g.cancelAnimationFrame = (): void => {}
+    const Y = new Vector3(0, 1, 0)
+    // The camera turned round: the black sun behind you.
+    cameraPose.setFromAxisAngle(Y, Math.PI)
+    openSavedChunks()
+    const m = await mount(createElement(SavedChunks))
+    const arrows = (): string[] => find(m, 'saved-arrow').map((h) => (h.props.style as Record<string, string>)['--deg']).sort()
+    const frame = async (): Promise<void> => { for (const cb of frames.splice(0)) cb(0); await new Promise((r) => setTimeout(r, 5)) }
+    try {
+      await frame()
+      // The sun's chunk (+Z) behind you; +X on your left.
+      expect(arrows()).toEqual(['180deg', '270deg'])
+      // Only the camera turns, a quarter to the right of facing the sun: +X ahead, the sun's chunk on your left.
+      cameraPose.setFromAxisAngle(Y, -Math.PI / 2)
+      await frame()
+      expect(arrows()).toEqual(['0deg', '270deg'])
+      // A turn under a degree draws nothing new.
+      cameraPose.setFromAxisAngle(Y, -Math.PI / 2 - 0.01)
+      await frame()
+      expect(arrows()).toEqual(['0deg', '270deg'])
+      // Looking straight down keeps the heading.
+      cameraPose.setFromEuler(new Euler(-Math.PI / 2, -Math.PI / 2, 0, 'YXZ'))
+      await frame()
+      expect(arrows()).toEqual(['0deg', '270deg'])
+    } finally {
+      await m.unmount()
+      cameraPose.identity()
+      g.requestAnimationFrame = real.raf
+      g.cancelAnimationFrame = real.cancel
+    }
+  })
+
   it('a chunk\'s view: where it is, NAVIGATE plans GOAL there, WAYPOINT and HUD TARGET each toggle, REMOVE leaves UNDO in its place', async () => {
     const key = at(1, 2, 3)
     starChunk(key, snap())
@@ -220,7 +262,7 @@ describe('SAVED CHUNKS', () => {
       expect(m.says('96 gibsons')).toBe(true)
       expect(m.says('Ahead')).toBe(true)
       expect(m.says('64 gibsons above you')).toBe(true)
-      expect(m.says('Facing the sun')).toBe(true)
+      expect(m.says('Facing the sun')).toBe(false)
       expect(m.all().some((h) => h.type === 'svg' && cls(h).includes('saved-locator'))).toBe(true)
       // The saved card, in the field card's parts.
       expect(m.says('STARRED')).toBe(true)

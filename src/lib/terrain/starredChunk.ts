@@ -11,10 +11,15 @@
  * - autoLabel and chunkName: what a saved chunk is called, your note or its
  *   best finds ("Glowcore ×2, Cinderrock ×40").
  * - whereIs: how far, which way and how high a saved chunk is from where you
- *   are. The way is told as if you face the sun: the black sun sits at +Z
- *   (CYBERSPACE_V2 §11.2, scene/BlackSun.tsx), and the axes are left-handed, so
- *   facing it +X is on your right. The arrow is a compass with the sun at the
- *   top: 0 degrees toward the sun, 90 to the right.
+ *   are. The way is told from where you look (owner, 2026-12-01: "the 'behind
+ *   you' arrow totally doesnt work - it seems to be assuming I'm facing the
+ *   black sun and doesnt account for where im actually looking"): given the
+ *   view (`Facing`: its axes and the live camera's heading on the level,
+ *   lib/direction.ts viewHeading), the arrow is a compass with the way you
+ *   look at the top, 0 degrees ahead and 90 to your right, and the height is
+ *   along the view's up. Without one it is told as if you faced the sun: the
+ *   black sun sits at +Z (CYBERSPACE_V2 §11.2, scene/BlackSun.tsx), and the
+ *   axes are left-handed, so facing it +X is on your right.
  *
  * Pure: nothing here reads a store or the clock.
  */
@@ -23,7 +28,8 @@ import { blockName } from './blocks'
 import { COMMON, GROUND_LOOK, PRIZED, type CardRow, type SurveyCardData } from './assay'
 import { N, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from './coords'
 import { MAX_ROWS, type ChunkSnapshot, type SnapRow, type StarEntry } from '../starredChunksRecord'
-import type { Position } from '../space'
+import type { AxisName, Position, ViewAxes } from '../space'
+import { levelBearing } from '../direction'
 
 /** A saved chunk's gold: its star, its beacon, its outline and its HUD marker. */
 export const STAR_GOLD = '#ffcf4a'
@@ -167,9 +173,11 @@ export interface Where {
   dx: bigint
   dy: bigint
   dz: bigint
-  /** The arrow on a compass with the sun at the top: 0 toward the sun (+Z), 90 to its right (+X), clockwise. */
+  /** The arrow on a compass with the way you look at the top (the sun without a Facing): 0 ahead, 90 to your right, clockwise. */
   deg: number
-  /** The way, facing the sun: "Ahead and to the right". */
+  /** How far it is on the level (across your up), gibsons; 0 when it is straight above or below you. */
+  level: number
+  /** The way from where you look: "Ahead and to the right", "Behind you". */
   way: string
   /** The height: "12 gibsons above you", "Level with you". */
   height: string
@@ -178,19 +186,70 @@ export interface Where {
 /** Nearer than this share of the level distance off an axis counts as straight along it. */
 const SIDE = 0.38
 
+/**
+ * The way on the level from how far to your right and ahead of you it is
+ * (any units, only their proportion counts): the compass arrow, 0 ahead and
+ * 90 to your right, and the words, as lib/direction.ts says them.
+ */
+export function wayOf(right: number, ahead: number): { deg: number; way: string } {
+  const len = Math.hypot(right, ahead)
+  if (!(len > 0)) return { deg: 0, way: 'Straight up or down' }
+  const x = right / len, z = ahead / len
+  const deg = Math.round(((Math.atan2(x, z) * 180) / Math.PI + 360) % 360) % 360
+  const side = x > SIDE ? 'right' : x < -SIDE ? 'left' : null
+  const fore = z > SIDE ? 'ahead' : z < -SIDE ? 'behind' : null
+  const way = fore === 'ahead'
+    ? (side ? `Ahead and to the ${side}` : 'Ahead')
+    : fore === 'behind'
+      ? (side ? `Behind you to the ${side}` : 'Behind you')
+      : `To the ${side === 'right' ? 'right' : 'left'}`
+  return { deg, way }
+}
+
 /** The way on the level, facing the sun, from the offsets along +X (right) and +Z (toward the sun). */
 export function wayWords(dx: bigint, dz: bigint): { deg: number; way: string } {
   const m = big(abs(dx), abs(dz))
   if (m === 0n) return { deg: 0, way: 'Straight up or down' }
   // Proportions survive the narrowing: each axis as a millionth of the larger.
-  const x = Number((dx * 1_000_000n) / m) / 1_000_000
-  const z = Number((dz * 1_000_000n) / m) / 1_000_000
-  const deg = Math.round(((Math.atan2(x, z) * 180) / Math.PI + 360) % 360) % 360
-  const len = Math.hypot(x, z)
-  const side = x / len > SIDE ? 'to the right' : x / len < -SIDE ? 'to the left' : null
-  const fore = z / len > SIDE ? 'Ahead' : z / len < -SIDE ? 'Behind' : null
-  const way = fore && side ? `${fore} and ${side}` : fore ?? (side === 'to the right' ? 'To the right' : 'To the left')
-  return { deg, way }
+  return wayOf(Number((dx * 1_000_000n) / m) / 1_000_000, Number((dz * 1_000_000n) / m) / 1_000_000)
+}
+
+/** The camera's heading at rest, looking down render -Z. */
+const REST_HEADING: readonly [number, number] = [0, -1]
+
+/**
+ * The view a saved chunk's way is told from: the view's axes (which
+ * cyberspace axis is right, up and out on screen) and the live camera's
+ * heading on the level in render space (lib/direction.ts viewHeading), or
+ * null when it cannot be told.
+ */
+export interface Facing {
+  axes: ViewAxes
+  heading: readonly [number, number] | null
+}
+
+/**
+ * A cyberspace offset in render space (right, up, out: the mapping the scene
+ * draws with, lib/space.ts pointCentre), each axis a share of the largest so
+ * a long way off keeps its proportions.
+ */
+export function renderOffset(d: Readonly<Record<AxisName, bigint>>, axes: ViewAxes): [number, number, number] {
+  const m = big(big(abs(d.x), abs(d.y)), abs(d.z))
+  if (m === 0n) return [0, 0, 0]
+  const part = (a: { axis: AxisName; dir: 1 | -1 }): number => (Number((d[a.axis] * 1_000_000n) / m) / 1_000_000) * a.dir
+  return [part(axes.right), part(axes.up), part(axes.out)]
+}
+
+/**
+ * Where the black sun (the direction +Z, everywhere the same) is on the
+ * compass from where you look, 0 ahead and 90 to your right; null when it is
+ * straight above or below you. Without a
+ * Facing the compass is the sun's own, so 0.
+ */
+export function sunBearing(facing?: Facing): number | null {
+  if (!facing) return 0
+  const b = levelBearing(renderOffset({ x: 0n, y: 0n, z: 1n }, facing.axes), facing.heading ?? REST_HEADING)
+  return b ? b.deg : null
 }
 
 /** "1 gibson", "96 gibsons". */
@@ -205,9 +264,11 @@ export function chunkWords(n: bigint): string {
 
 /**
  * How far, which way and how high the chunk `key` is from `head` in
- * `headPlane`; null when the key is not a chunk.
+ * `headPlane`; null when the key is not a chunk. With `facing`, the way is
+ * told from where the camera looks and the height is along the view's up;
+ * without it, as if you faced the sun with +Y up.
  */
-export function whereIs(head: Position, headPlane: number, key: string): Where | null {
+export function whereIs(head: Position, headPlane: number, key: string, facing?: Facing): Where | null {
   const c = parseChunkKey(key)
   if (!c) return null
   const centre = chunkCentre(c)
@@ -217,29 +278,50 @@ export function whereIs(head: Position, headPlane: number, key: string): Where |
   const chunks = big(big(abs((c.x - here.x) >> shift), abs((c.y - here.y) >> shift)), abs((c.z - here.z) >> shift))
   const samePlane = c.plane === headPlane
   const inside = samePlane && chunks === 0n
-  const { deg, way } = wayWords(dx, dz)
+  const gibsons = big(big(abs(dx), abs(dy)), abs(dz))
+  let deg: number, way: string, up: bigint, level: number
+  if (facing) {
+    const d = { x: dx, y: dy, z: dz }
+    up = d[facing.axes.up.axis] * BigInt(facing.axes.up.dir)
+    const r = renderOffset(d, facing.axes)
+    // The level length, from the render offset's shares and the largest gap they are shares of.
+    level = Math.hypot(r[0], r[2]) * Number(gibsons)
+    // A heading that cannot be told (the camera on its side, looking straight up or down) reads as render -Z, the camera's rest.
+    const b = levelBearing(r, facing.heading ?? REST_HEADING)
+    ;({ deg, way } = b ? wayOf(b.right, b.ahead) : { deg: 0, way: 'Straight up or down' })
+    if (!b) level = 0
+  } else {
+    up = dy
+    ;({ deg, way } = wayWords(dx, dz))
+    level = Math.hypot(Number(dx), Number(dz))
+  }
   // Inside the chunk a gibson's height off its centre says nothing: you are there.
-  const height = inside ? 'You are in it' : dy > 0n ? `${gibsonWords(dy)} above you` : dy < 0n ? `${gibsonWords(-dy)} below you` : 'Level with you'
-  return { samePlane, inside, chunks, gibsons: big(big(abs(dx), abs(dy)), abs(dz)), dx, dy, dz, deg, way: inside ? 'You are in it' : way, height }
+  const height = inside ? 'You are in it' : up > 0n ? `${gibsonWords(up)} above you` : up < 0n ? `${gibsonWords(-up)} below you` : 'Level with you'
+  return { samePlane, inside, chunks, gibsons, dx, dy, dz, deg, level, way: inside ? 'You are in it' : way, height }
 }
 
 /**
- * The saved chunk on the locator, a small top-down map with the sun at the
- * top and you in the middle: its place as a share of the map's radius (x to
- * the right, y down the screen, so +Z is up), and whether it is past the
- * map's edge (drawn at the rim, pointing out). The map spans `span` chunks
- * from you to its rim: the chunk's own distance, rounded up to 2, 4, 8 ...
- * so a near chunk is drawn near and a far one at the rim.
+ * The saved chunk on the locator, a small top-down map with the way you look
+ * at the top (Where's compass) and you in the middle: its place as a share
+ * of the map's radius (x to the right, y down the screen, so ahead is up),
+ * and whether it is past the map's edge (drawn at the rim, pointing out).
+ * The map spans `span` chunks from you to its rim: the chunk's own distance,
+ * rounded up to 2, 4, 8 ... so a near chunk is drawn near and a far one at
+ * the rim.
  */
-export function locatorPoint(w: Pick<Where, 'dx' | 'dz' | 'chunks'>, maxSpan = 16): { x: number; y: number; span: number; past: boolean } {
+export function locatorPoint(w: Pick<Where, 'deg' | 'level' | 'chunks'>, maxSpan = 16): { x: number; y: number; span: number; past: boolean } {
   let span = 2
   while (BigInt(span) < w.chunks && span < maxSpan) span *= 2
-  const r = BigInt(span * N)
-  const m = big(abs(w.dx), abs(w.dz))
-  const past = m > r
-  const scale = past ? m : r
-  if (scale === 0n) return { x: 0, y: 0, span, past: false }
-  const x = Number((w.dx * 1_000_000n) / scale) / 1_000_000
-  const z = Number((w.dz * 1_000_000n) / scale) / 1_000_000
-  return { x, y: -z, span, past }
+  const r = span * N
+  if (!(w.level > 0)) return { x: 0, y: 0, span, past: false }
+  const past = w.level > r
+  const share = past ? 1 : w.level / r
+  const a = (w.deg * Math.PI) / 180
+  return { x: share * Math.sin(a), y: -share * Math.cos(a), span, past }
+}
+
+/** A point on the locator's rim at compass bearing `deg` (0 at the top, clockwise), as shares of its radius. */
+export function rimPoint(deg: number): { x: number; y: number } {
+  const a = (deg * Math.PI) / 180
+  return { x: Math.sin(a), y: -Math.cos(a) }
 }

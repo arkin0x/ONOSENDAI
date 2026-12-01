@@ -139,6 +139,11 @@ export function useDiscovery(): void {
         heights.set(msg.key.lookupId, msg.key.height)
         return
       }
+      // One height this browser could not compute: the scan goes on with the rest.
+      if (msg.type === 'skip') {
+        console.warn(`[discovery] no key at height ${msg.height}:`, msg.message)
+        return
+      }
       if (msg.type === 'error') {
         // A scan that dies took SCANNING with it; leaving the tag lit forever
         // said the machine was still looking when it had stopped.

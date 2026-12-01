@@ -38,11 +38,18 @@ const hereQueues: Record<'main' | 'background', Promise<unknown>> = { main: Prom
  */
 function armTimers(): void {
   const armed = new Set<string>()
-  for (const w of [...waiting.values()].sort((a, b) => a.request.call - b.request.call)) {
+  const queued = [...waiting.values()].sort((a, b) => a.request.call - b.request.call)
+  // The main lane's call being answered, when it is a long one (a whole chain's
+  // commit, two minutes): the worker is busy with it, not gone, and a look or a
+  // background pass answered slowly meanwhile must not give it up mid-commit
+  // (review of #1033). Their patience is at least the long call's.
+  const mainHead = queued.find((w) => laneOf(w.request.op) === 'main')
+  const floor = mainHead?.patienceMs ?? 0
+  for (const w of queued) {
     const lane = laneOf(w.request.op)
     if (lane === 'now' || !armed.has(lane)) {
       armed.add(lane)
-      w.timer ??= setTimeout(() => giveUp('did not answer'), w.patienceMs)
+      w.timer ??= setTimeout(() => giveUp('did not answer'), lane === 'main' ? w.patienceMs : Math.max(w.patienceMs, floor))
     } else if (w.timer) { clearTimeout(w.timer); w.timer = null }
   }
 }

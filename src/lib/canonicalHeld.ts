@@ -79,16 +79,49 @@ export async function flushCanonicalNotes(): Promise<void> {
   const batches = [...unwritten]
   unwritten.clear()
   for (const [pubkey, ids] of batches) {
-    let missing: string[] = []
-    try { missing = (await callEventDb('markSeen', [pubkey, [...ids], CANONICAL_URL])).missing } catch { missing = [...ids] }
-    for (const id of ids) if (!missing.includes(id)) tries.delete(id)
-    const keep = missing.filter((id) => { const n = (tries.get(id) ?? 0) + 1; tries.set(id, n); if (n > NOTE_TRIES) tries.delete(id); return n <= NOTE_TRIES })
-    if (keep.length === 0) continue
-    let set = unwritten.get(pubkey)
-    if (!set) { set = new Set(); unwritten.set(pubkey, set) }
-    for (const id of keep) set.add(id)
+    // The chain not in rows yet (a fresh device mid catch-up): nothing to mark,
+    // and the commit writes each row's mark as it writes the row. Kept, not
+    // counted as a try.
+    if (!writable(pubkey)) { keepPending(pubkey, ids); continue }
+    const all = [...ids]
+    const missing = new Set<string>()
+    for (let i = 0; i < all.length; i += MARK_CALL_IDS) {
+      const part = all.slice(i, i + MARK_CALL_IDS)
+      try {
+        for (const id of (await callEventDb('markSeen', [pubkey, part, CANONICAL_URL], MARK_PATIENCE_MS)).missing) missing.add(id)
+      } catch { for (const id of part) missing.add(id) }
+    }
+    const keep: string[] = []
+    for (const id of all) {
+      if (!missing.has(id)) { tries.delete(id); continue }
+      const n = (tries.get(id) ?? 0) + 1
+      if (n > NOTE_TRIES) { tries.delete(id); continue }
+      tries.set(id, n)
+      keep.push(id)
+    }
+    keepPending(pubkey, keep)
   }
   if (unwritten.size > 0 && writeTimer === null) writeTimer = setTimeout(flushCanonicalNotes, WRITE_AFTER_MS)
+}
+
+/** How many ids one markSeen call writes, and its patience: a long list never holds the worker in one call. */
+const MARK_CALL_IDS = 1_000
+const MARK_PATIENCE_MS = 30_000
+
+function keepPending(pubkey: string, ids: Iterable<string>): void {
+  let set = unwritten.get(pubkey)
+  for (const id of ids) {
+    if (!set) { set = new Set(); unwritten.set(pubkey, set) }
+    set.add(id)
+  }
+}
+
+/** Whether `pubkey`'s chain is in rows on this page, so marks can be written (set by the store: setCanonicalWritable). */
+let writable: (pubkey: string) => boolean = () => true
+
+/** The store says when a chain's rows can take marks: in rows, with a commit landed. */
+export function setCanonicalWritable(test: (pubkey: string) => boolean): void {
+  writable = test
 }
 
 /** How many ids one COUNT asks about; a relay answers at most 500 to a filter. */
@@ -152,8 +185,16 @@ export function auditCanonical(pubkey: string, ids: string[], count?: (ids: stri
   return auditing
 }
 
+/** For tests: how many notes wait to be written, and how many of them have been tried. */
+export function pendingNotes(): { waiting: number; tried: number } {
+  let waiting = 0
+  for (const set of unwritten.values()) waiting += set.size
+  return { waiting, tried: tries.size }
+}
+
 /** For tests. */
 export function resetCanonicalHeld(): void {
+  writable = () => true
   held.clear()
   unwritten.clear()
   tries.clear()

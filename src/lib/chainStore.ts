@@ -30,8 +30,10 @@ import { BATCH_FROM_ROWS, type ChainCommit, type ChainRead, type ChainRecord, ty
 import type { Nip01Flag } from './eventDb/schema'
 import { CHAIN_ROWS_ON_WEBKIT, CHAIN_STORE_VERSION } from './chainStoreVersion'
 import { CHAIN_COMPACT } from './chainCompactVersion'
+import { previewHost } from './blueprint/devGrant'
 import { checkSignatures, sigCheckDeadlineMs } from './sigCheck'
 import { CANONICAL_URL, flushCanonicalNotes } from './canonicalHeld'
+import { eventBytes } from './slimEvent'
 import { rulesHeld, type NostrEvent } from './events'
 import { laneNow, laneSince } from './walkLaneStats'
 
@@ -188,11 +190,15 @@ export function compactionKnownAllowed(): boolean {
 }
 
 const FORCE_KEY = 'onosendai:chain-compact-force'
-/** The hosts where the compaction switch is the deploy's alone: ?compact=1 is never honored there. */
-const PRODUCTION_HOSTS: ReadonlySet<string> = new Set(['onosendai.tech', 'www.onosendai.tech'])
 
-/** ?compact=1 turns compaction on for this browser on a preview or a local build, whatever the deploy says; ?compact=0 turns that off again. */
+/**
+ * ?compact=1 turns compaction on for this browser on a preview or a local
+ * build, whatever the deploy says; ?compact=0 turns that off again. Only on a
+ * preview host (lib/blueprint/devGrant.ts previewHost: a Vercel preview, a
+ * local or dev build), so the flag is never even stored anywhere else.
+ */
 function forceFromUrl(): void {
+  if (!previewHost()) return
   try {
     const asked = new URLSearchParams(location.search).get('compact')
     if (asked === '1') localStorage.setItem(FORCE_KEY, '1')
@@ -204,14 +210,12 @@ forceFromUrl()
 /**
  * Whether compaction is forced on for this browser (?compact=1): for the
  * owner's test of it on a preview build with his real account, before the
- * deploy turns it on for everyone (lib/chainCompactVersion.ts). Never on the
- * production hosts, whatever is stored.
+ * deploy turns it on for everyone (lib/chainCompactVersion.ts). Only on a
+ * preview host (previewHost), whatever is stored.
  */
 export function compactionForced(): boolean {
-  try {
-    if (typeof location !== 'undefined' && PRODUCTION_HOSTS.has(location.hostname)) return false
-    return localStorage.getItem(FORCE_KEY) !== null
-  } catch { return false }
+  if (!previewHost()) return false
+  try { return localStorage.getItem(FORCE_KEY) !== null } catch { return false }
 }
 
 /**
@@ -758,7 +762,7 @@ async function run(pubkey: string, t: Track): Promise<void> {
       commitAnswered(pubkey, t)
       const name = (err as { name?: string }).name
       console.warn(`[chain] a save could not be written (${name ?? 'error'}): the chain stays in this tab, and it is tried again`)
-      writeTail(pubkey, tailOf(t, t.wanted ?? w))
+      writeTailOf(pubkey, t, t.wanted ?? w)
       for (const id of t.landers.keys()) t.blind.add(id)
       settleLanders(t, () => true)
       if (!t.refusedSaid) { t.refusedSaid = true; refusedHandler?.(pubkey, name === 'QuotaExceededError') }
@@ -849,31 +853,36 @@ export function chainLanded(pubkey: string, id: string): Promise<boolean> {
   })
 }
 
-/** Up to this many actions not committed go to the spare key whole; past it, only those no relay has (tailOf). */
-const TAIL_WHOLE_MAX = 200
+/** About as much as one localStorage key takes (browsers allow some 5 million characters a site): larger is never even serialized. */
+const TAIL_TRY_CHARS = 4_500_000
 
 /**
- * What the spare key keeps of a save not committed: every action of it while
- * they are few (a small chain then has its published head offline too), and
- * past TAIL_WHOLE_MAX only what no relay has. A whole chain taken in from the
- * relays and not yet committed is about 150 MB, which the key always refused,
- * and with it the unsent moves it was there for (2026-11-30); the relays hold
- * the rest.
+ * Keep in the spare key what a save not committed holds: every action of it
+ * first (a small chain then has its published head offline too), and, when
+ * that is too big to try or localStorage refuses it, only what no relay has.
+ * A whole chain taken in from the relays and not yet committed is about
+ * 150 MB, which the key always refused, and with it the unsent moves it was
+ * there for (2026-11-30); the relays hold the rest. True when something kept.
  */
-function tailOf(t: Pick<Track, 'committedIds'>, w: ChainWant): NostrEvent[] {
+function writeTailOf(pubkey: string, t: Pick<Track, 'committedIds'>, w: ChainWant): boolean {
   const notCommitted = w.events.filter((e) => !t.committedIds.has(e.id))
-  return notCommitted.length <= TAIL_WHOLE_MAX ? notCommitted : notCommitted.filter((e) => !w.isPublished(e.id))
+  if (notCommitted.length === 0) return false
+  let chars = 0
+  for (const e of notCommitted) { chars += eventBytes(e); if (chars > TAIL_TRY_CHARS) break }
+  if (chars <= TAIL_TRY_CHARS && writeTail(pubkey, notCommitted)) return true
+  return writeTail(pubkey, notCommitted.filter((e) => !w.isPublished(e.id)))
 }
 
-/** Actions no store has yet, in one small key, while that is so. */
-export function writeTail(pubkey: string, events: NostrEvent[]): void {
+/** Actions no store has yet, in one small key, while that is so. False when localStorage refused them. */
+export function writeTail(pubkey: string, events: NostrEvent[]): boolean {
   // An action that lost is never kept to come back on a load.
   const lost = tracks.get(pubkey)?.lost
   const keep = lost && lost.size > 0 ? events.filter((e) => !lost.has(e?.id)) : events
   try {
     if (keep.length === 0) localStorage.removeItem(tailKey(pubkey))
     else localStorage.setItem(tailKey(pubkey), JSON.stringify(keep))
-  } catch { /* localStorage is full too: the chain stays in this tab, and the toast has said so */ }
+    return true
+  } catch { return false /* localStorage is full too: the chain stays in this tab, and the toast has said so */ }
 }
 
 export function clearTail(pubkey: string): void {
@@ -904,8 +913,7 @@ export function flushRowsToTail(): void {
   for (const [pubkey, t] of tracks) {
     const w = t.latest ?? t.wanted
     if (!w) continue
-    const tail = tailOf(t, w)
-    if (tail.length > 0) writeTail(pubkey, tail)
+    writeTailOf(pubkey, t, w)
   }
 }
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {

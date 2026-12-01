@@ -10,7 +10,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey, verifiedSymbol } from '
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { buildChain, hopProofForm, hopTemplate, parseAction, positionHex, spawnTemplate, type NostrEvent } from '../events'
 import { compactAnswers, eventBytes, isSlim, slimmedChain, slimOf, SLIM_MIN_CHARS } from '../slimEvent'
-import { auditCanonical, canonicalHolds, resetCanonicalHeld } from '../canonicalHeld'
+import { auditCanonical, canonicalHolds, flushCanonicalNotes, noteCanonicalHolds, pendingNotes, resetCanonicalHeld, setCanonicalWritable } from '../canonicalHeld'
 import { verifyOnce } from '../verifiedSigs'
 
 const sk = generateSecretKey()
@@ -199,6 +199,25 @@ describe('auditCanonical (review of #1033, M1)', () => {
     // No answer is no evidence.
     expect(await auditCanonical(pk, ids, async () => null)).toBe(0)
     expect(canonicalHolds(ids[0])).toBe(false)
+    resetCanonicalHeld()
+  })
+})
+
+describe('writing the canonical relay\'s marks (review of #1033, round 3)', () => {
+  it('a chain not in rows yet keeps its notes untried; 20,000 notes flush in about a tenth of a second (the old loop took 4.9 s)', async () => {
+    resetCanonicalHeld()
+    const ids = Array.from({ length: 20_000 }, (_, i) => ({ id: hex(64, i + 11), pubkey: pk }))
+    setCanonicalWritable(() => false)
+    noteCanonicalHolds(ids)
+    await flushCanonicalNotes()
+    expect(pendingNotes()).toEqual({ waiting: 20_000, tried: 0 })
+    // In rows now; no database here, so every write is refused and every note kept to try again: the bookkeeping is what is timed.
+    setCanonicalWritable(() => true)
+    const t0 = performance.now()
+    await flushCanonicalNotes()
+    const ms = performance.now() - t0
+    expect(pendingNotes()).toEqual({ waiting: 20_000, tried: 20_000 })
+    expect(ms).toBeLessThan(150)
     resetCanonicalHeld()
   })
 })

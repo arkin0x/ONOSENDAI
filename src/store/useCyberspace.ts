@@ -110,7 +110,7 @@ import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
 import { checkedElsewhere, signedHere } from '../lib/verifiedSigs'
 import { isSlim, slimOf, slimmedChain, wantedWhole } from '../lib/slimEvent'
-import { auditCanonical, canonicalHolds, noteCanonicalHolds } from '../lib/canonicalHeld'
+import { auditCanonical, canonicalHolds, noteCanonicalHolds, setCanonicalWritable } from '../lib/canonicalHeld'
 import {
   firstMove,
   foldHeldConflict,
@@ -3597,6 +3597,12 @@ async function repairCompact(pubkey: string, ids: string[]): Promise<number> {
     for (let i = 0; i < ids.length; i += 250) {
       const got = await query({ ids: ids.slice(i, i + 250), authors: [pubkey], kinds: [ACTION_KIND] }).catch(() => [] as NostrEvent[])
       for (const e of got) if (!isSlim(e) && e.pubkey === pubkey) whole.push(e)
+    }
+    const got = new Set(whole.map((e) => e.id))
+    for (const id of ids) {
+      if (got.has(id)) { unfound.delete(id); continue }
+      const wait = Math.min((unfound.get(id)?.wait ?? UNFOUND_FIRST_MS / 2) * 2, UNFOUND_MAX_MS)
+      unfound.set(id, { at: Date.now() + wait, wait })
     }
     if (whole.length === 0) return 0
     const done = new Set(await rehydrate(pubkey, whole))
@@ -9295,6 +9301,10 @@ const AUDIT_MAX = 5_000
 const UNCOMPACT_BATCH = 500
 const UNCOMPACT_EVERY_MS = 60_000
 let unCompactAt = 0
+/** Compact actions the relays did not have when asked for whole, and when each is asked again (repairCompact). */
+const unfound = new Map<string, { at: number; wait: number }>()
+const UNFOUND_FIRST_MS = 5 * 60_000
+const UNFOUND_MAX_MS = 6 * 60 * 60_000
 let dietTimer: ReturnType<typeof setTimeout> | null = null
 const dieted = new Set<string>()
 
@@ -9351,9 +9361,16 @@ async function dietOnce(): Promise<void> {
   if (!await compactionAllowed()) {
     // Off: compact actions in the chain (an earlier test of it) go back whole from the relays,
     // a stretch at a time, so a later revert finds nothing it cannot read (review of #1033, F-c).
+    // What the relays lacked last time waits its turn (unfound), so it never blocks the rest; and it comes round
+    // again by itself, not only when the chain changes.
     if (Date.now() >= unCompactAt) {
-      const compact = useCyberspace.getState().events.filter((e) => isSlim(e)).slice(0, UNCOMPACT_BATCH).map((e) => e.id)
-      if (compact.length > 0) { unCompactAt = Date.now() + UNCOMPACT_EVERY_MS; void repairCompact(pubkey, compact).then((n) => { if (n > 0) dietSoon() }) }
+      const now = Date.now()
+      const compact = useCyberspace.getState().events.filter((e) => isSlim(e) && !((unfound.get(e.id)?.at ?? 0) > now)).slice(0, UNCOMPACT_BATCH).map((e) => e.id)
+      if (compact.length > 0) {
+        unCompactAt = now + UNCOMPACT_EVERY_MS
+        void repairCompact(pubkey, compact)
+        setTimeout(dietSoon, UNCOMPACT_EVERY_MS)
+      }
     }
     return
   }
@@ -9389,6 +9406,9 @@ async function dietOnce(): Promise<void> {
 useCyberspace.subscribe((s, prev) => {
   if (s.events !== prev.events || s.published !== prev.published) dietSoon()
 })
+
+// The canonical relay's marks go to rows only once the chain is in them, with a commit landed (lib/canonicalHeld.ts).
+setCanonicalWritable((pubkey) => rowsWanted() && inRows(pubkey) && committedHead(pubkey).length > 0)
 
 /** For tests: the diet now, as its timer would run it. */
 export function dietNow(): Promise<void> {

@@ -123,7 +123,8 @@ beforeEach(async () => {
   canon.lacks.clear()
   canon.sent.length = 0
   canon.whole.clear()
-  // CHAIN_COMPACT ships 0: these tests turn compaction on as the owner's preview test does (?compact=1).
+  // CHAIN_COMPACT ships 0: these tests turn compaction on as the owner's preview test does (?compact=1), on a local host.
+  vi.stubGlobal('location', { hostname: 'localhost', search: '', pathname: '/', href: 'http://localhost/', origin: 'http://localhost', hash: '' })
   localStorage.setItem('onosendai:chain-compact-force', '1')
   vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ build: 'deployed', minChainEpoch: 2, chainStore: 2, chainCompact: 1 }) }))
 })
@@ -404,8 +405,8 @@ describe('switched off, or an older build of this line (review of #1033, M2)', (
 })
 
 describe('a fresh device catches up, compact, then reloads (review of #1033, N1)', () => {
-  it('keeps every action and the moves made after: the canonical relay\'s mark lands with each row', { timeout: 60_000 }, async () => {
-    const chain = chainOf(150)
+  for (const n of [150, 520]) it(`keeps every action of ${n} and the move made after: the canonical relay's mark lands with each row${n > 500 ? ', in a batched commit' : ''}`, { timeout: 120_000 }, async () => {
+    const chain = chainOf(n)
     for (const e of chain) canon.whole.set(e.id, e)
     const a = await load()
     const held = await import('../../lib/canonicalHeld')
@@ -414,7 +415,8 @@ describe('a fresh device catches up, compact, then reloads (review of #1033, N1)
     // The catch-up's answers came from the canonical relay: noted before any row exists, as the pages note them.
     held.noteCanonicalHolds(copies)
     a.useCyberspace.getState().applySelfCheck(pk, { status: 'found', events: copies })
-    expect(a.useCyberspace.getState().events.filter((e) => isSlim(e)).length).toBeGreaterThan(0)
+    // Every action but the spawn and the newest 64.
+    expect(a.useCyberspace.getState().events.filter((e) => isSlim(e)).length).toBe(n - 1 - 64)
     const { chainRowsSettled } = await import('../../lib/chainStore')
     await chainRowsSettled()
     // A move after the adoption: unsent (LOCAL), whole.
@@ -425,7 +427,9 @@ describe('a fresh device catches up, compact, then reloads (review of #1033, N1)
     const move = S().prevEventId
     await chainRowsSettled()
     const rows = (await rowsOf()).filter((r) => r.chainOf === pk)
-    for (const r of rows) if (isSlim(r as unknown as NostrEvent)) expect((r as unknown as { seen: string[] }).seen).toContain('wss://relay.onosendai.tech/')
+    const compactRows = rows.filter((r) => isSlim(r as unknown as NostrEvent))
+    expect(compactRows).toHaveLength(n - 1 - 64)
+    for (const r of compactRows) expect((r as unknown as { seen: string[] }).seen).toContain('wss://relay.onosendai.tech/')
     performance.clearMarks()
     const b = await load()
     await settled(b)

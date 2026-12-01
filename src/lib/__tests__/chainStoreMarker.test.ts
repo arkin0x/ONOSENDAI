@@ -11,6 +11,8 @@ import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+/** The spare key's quota, in characters: past it localStorage refuses a value, as a full one does. */
+const quota = vi.hoisted(() => ({ max: Infinity }))
 vi.hoisted(() => {
   const m = new Map<string, string>()
   ;(globalThis as { localStorage?: Storage }).localStorage = {
@@ -19,7 +21,7 @@ vi.hoisted(() => {
     getItem: (k: string) => m.get(k) ?? null,
     key: (i: number) => [...m.keys()][i] ?? null,
     removeItem: (k: string) => { m.delete(k) },
-    setItem: (k: string, v: string) => { m.set(k, String(v)) },
+    setItem: (k: string, v: string) => { if (String(v).length > quota.max) throw new DOMException('full', 'QuotaExceededError'); m.set(k, String(v)) },
   }
 })
 
@@ -96,16 +98,40 @@ describe('a move while the first whole-chain commit runs', () => {
 })
 
 describe('the spare key', () => {
-  it('past 200 actions not committed, it keeps only what no relay has: a whole chain from the relays is too big for it', async () => {
+  it('the whole save first; refused, only what no relay has: a whole chain from the relays is too big for it', async () => {
     const cs = await import('../chainStore')
     hang.on = true
+    quota.max = 10_000
     try {
       const evs = Array.from({ length: 301 }, (_, i) => action(i))
       cs.noteCommitted(pk, [], [])
       cs.saveRows(pk, { events: evs, isPublished: (id: string) => id !== evs[300].id, nip01Of: () => 1 as const, held: false, stats: {}, savedAt: 1 })
       cs.flushRowsToTail()
       expect(cs.readTail(pk).map((e) => e.id)).toEqual([evs[300].id])
-    } finally { hang.on = false }
+      // With room, the whole save goes, the published actions too.
+      quota.max = Infinity
+      cs.flushRowsToTail()
+      expect(cs.readTail(pk)).toHaveLength(301)
+    } finally { hang.on = false; quota.max = Infinity }
+  })
+})
+
+describe('?compact=1, the owner\'s preview test', () => {
+  it('is honored on a preview or local host, and never even stored on the production host', async () => {
+    localStorage.removeItem('onosendai:chain-compact-force')
+    vi.stubGlobal('location', { hostname: 'onosendai.tech', search: '?compact=1' })
+    try {
+      const prod = await import('../chainStore')
+      expect(localStorage.getItem('onosendai:chain-compact-force')).toBeNull()
+      localStorage.setItem('onosendai:chain-compact-force', '1')
+      expect(prod.compactionForced()).toBe(false)
+      localStorage.removeItem('onosendai:chain-compact-force')
+      vi.resetModules()
+      vi.stubGlobal('location', { hostname: 'localhost', search: '?compact=1' })
+      const local = await import('../chainStore')
+      expect(localStorage.getItem('onosendai:chain-compact-force')).toBe('1')
+      expect(local.compactionForced()).toBe(true)
+    } finally { vi.unstubAllGlobals(); localStorage.removeItem('onosendai:chain-compact-force') }
   })
 })
 

@@ -12,7 +12,7 @@
  * Shipped 0 (#1033): every build from here reads compact rows and the deploy
  * turns compaction on later, in a one-line change, once the owner has tried it
  * on a preview with his real account (?compact=1 forces it on for one browser,
- * never on the production hosts: lib/chainStore.ts compactionForced). While it
+ * on a preview host only: lib/chainStore.ts compactionForced). While it
  * is off, compact rows found in a chain are put back whole from the relays
  * (store/useCyberspace.ts dietOnce), so a revert stays safe after a test.
  *

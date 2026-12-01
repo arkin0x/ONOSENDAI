@@ -44,6 +44,8 @@ export function canonicalHolds(id: string): boolean {
 /** The canonical relay holds these: noted, and written to their rows soon (markSeen). */
 export function noteCanonicalHolds(events: ReadonlyArray<Pick<NostrEvent, 'id' | 'pubkey'>>, write = true): void {
   for (const e of events) {
+    // A chain this page never keeps in rows (WebKit on the old stores, the rows off by the deploy) is never compacted: nothing to note.
+    if (writable(e.pubkey) === 'drop') continue
     if (held.has(e.id)) continue
     held.add(e.id)
     if (!write) continue
@@ -81,8 +83,10 @@ export async function flushCanonicalNotes(): Promise<void> {
   for (const [pubkey, ids] of batches) {
     // The chain not in rows yet (a fresh device mid catch-up): nothing to mark,
     // and the commit writes each row's mark as it writes the row. Kept, not
-    // counted as a try.
-    if (!writable(pubkey)) { keepPending(pubkey, ids); continue }
+    // counted as a try. A chain that never will be in rows on this page: let go.
+    const can = writable(pubkey)
+    if (can === 'drop') { for (const id of ids) tries.delete(id); continue }
+    if (can === 'wait') { keepPending(pubkey, ids); continue }
     const all = [...ids]
     const missing = new Set<string>()
     for (let i = 0; i < all.length; i += MARK_CALL_IDS) {
@@ -116,11 +120,17 @@ function keepPending(pubkey: string, ids: Iterable<string>): void {
   }
 }
 
-/** Whether `pubkey`'s chain is in rows on this page, so marks can be written (set by the store: setCanonicalWritable). */
-let writable: (pubkey: string) => boolean = () => true
+/**
+ * Whether `pubkey`'s rows can take marks on this page (set by the store:
+ * setCanonicalWritable): `write`, in rows with a commit landed; `wait`, on its
+ * way into rows; `drop`, never in rows on this page (WebKit on the old stores,
+ * the rows off by the deploy), so nothing is noted or kept for it.
+ */
+export type CanonicalWritable = 'write' | 'wait' | 'drop'
+let writable: (pubkey: string) => CanonicalWritable = () => 'write'
 
-/** The store says when a chain's rows can take marks: in rows, with a commit landed. */
-export function setCanonicalWritable(test: (pubkey: string) => boolean): void {
+/** The store says when a chain's rows can take marks. */
+export function setCanonicalWritable(test: (pubkey: string) => CanonicalWritable): void {
   writable = test
 }
 
@@ -194,7 +204,7 @@ export function pendingNotes(): { waiting: number; tried: number } {
 
 /** For tests. */
 export function resetCanonicalHeld(): void {
-  writable = () => true
+  writable = () => 'write'
   held.clear()
   unwritten.clear()
   tries.clear()

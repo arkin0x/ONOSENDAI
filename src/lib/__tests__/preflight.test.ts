@@ -51,16 +51,19 @@ function platformOf(ua: string): string {
   return 'Linux armv8l'
 }
 
-function run({ webgl2 = true, strip = '', drawn = false, parsed = true, ua = ANDROID, platform = undefined as string | undefined, search = '', stored = {} as Record<string, string> | null | 'getter' } = {}) {
+function run({ webgl2 = true, strip = '', drawn = false, parsed = true, ua = ANDROID, platform = undefined as string | undefined, touch = undefined as number | undefined, search = '', stored = {} as Record<string, string> | null | 'getter' } = {}) {
   const listeners: Record<string, Array<(e?: unknown) => void>> = {}
   const timers: Array<() => void> = []
   const root = { innerHTML: WORDMARK }
   // `parsed` false: the script runs in the head, as it does in a browser, before #root exists.
   let rootThere = parsed
   const docListeners: Record<string, Array<() => void>> = {}
+  // Where LOAD ANYWAY sends the page: a reload, or a new address.
+  const nav = { search, pathname: '/C/abc', hash: '#h', reloads: 0, href: '', reload() { nav.reloads++ } }
   const page: Record<string, unknown> = {
-    navigator: { userAgent: ua, platform: platform ?? platformOf(ua) },
-    location: { search },
+    // A phone or tablet reports touch points; a Mac reports none.
+    navigator: { userAgent: ua, platform: platform ?? platformOf(ua), maxTouchPoints: touch ?? (/iPhone|iPad|Android/.test(ua) ? 5 : 0) },
+    location: nav,
     document: {
       getElementById: (id: string) => (id === 'root' && rootThere ? root : null),
       addEventListener: (type: string, fn: () => void) => { (docListeners[type] ??= []).push(fn) },
@@ -84,7 +87,7 @@ function run({ webgl2 = true, strip = '', drawn = false, parsed = true, ua = AND
     for (const fn of listeners[type] ?? []) fn(e)
   }
   const elapse = (): void => { for (const fn of timers.splice(0)) fn() }
-  return { page: page as Page, root, fire, elapse, store }
+  return { page: page as Page & { onosendaiLoadAnyway?: () => void }, root, fire, elapse, store, nav }
 }
 
 describe('the preflight', () => {
@@ -121,7 +124,9 @@ describe('the preflight', () => {
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
       IPAD,
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15',
-      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7; rv:133.0) Gecko/20100101 Firefox/133.0',
+      // Chrome on an iPhone is CriOS: Safari underneath.
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1',
     ]) {
       const { page, root } = run({ ua })
       expect(page.__onosendaiUnsupported, ua).toEqual(['Apple'])
@@ -130,6 +135,48 @@ describe('the preflight', () => {
       expect(root.innerHTML, ua).toMatch(/Please use any other device\./)
       expect(root.innerHTML, ua).not.toMatch(/iOS or iPadOS 15\.4/)
       expect(root.innerHTML, ua).not.toMatch(/RELOAD/)
+      expect(root.innerHTML, ua).toMatch(/<button type="button" onclick="onosendaiLoadAnyway\(\)">LOAD ANYWAY<\/button>/)
+    }
+  })
+
+  it('lets Chrome on a Mac in, and the browsers built on it, but not an iPad that says it is one', () => {
+    for (const ua of [
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.2903.70',
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 OPR/115.0.0.0',
+    ]) {
+      const { page, root } = run({ ua })
+      expect(page.__onosendaiUnsupported, ua).toBeUndefined()
+      expect(root.innerHTML, ua).toBe(WORDMARK)
+    }
+    const ipad = run({ ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', touch: 5 })
+    expect(ipad.page.__onosendaiUnsupported).toEqual(['Apple'])
+  })
+
+  it('LOAD ANYWAY lets the device in for good: it remembers and reloads', () => {
+    const held = run({ ua: IPAD })
+    held.page.onosendaiLoadAnyway!()
+    expect(held.store?.map?.get('onosendai.appleTest')).toBe('1')
+    expect(held.nav.reloads).toBe(1)
+    expect(held.nav.href).toBe('')
+    // The next load, as the reload makes it, goes in.
+    expect(run({ ua: IPAD, stored: { 'onosendai.appleTest': '1' } }).page.__onosendaiUnsupported).toBeUndefined()
+  })
+
+  it('LOAD ANYWAY goes in through ?apple=1 when the page was opened with ?apple=0 or the browser keeps nothing', () => {
+    const cases: Array<[string, Record<string, string> | null | 'getter', string]> = [
+      ['?apple=0', {}, '/C/abc?apple=1#h'],
+      ['?x=2&apple=0', {}, '/C/abc?x=2&apple=1#h'],
+      ['?apple=0&x=2', {}, '/C/abc?x=2&apple=1#h'],
+      ['', null, '/C/abc?apple=1#h'],
+      ['?x=2', 'getter', '/C/abc?x=2&apple=1#h'],
+    ]
+    for (const [search, stored, href] of cases) {
+      const held = run({ ua: IPAD, search, stored })
+      expect(held.page.__onosendaiUnsupported, search).toEqual(['Apple'])
+      held.page.onosendaiLoadAnyway!()
+      expect(held.nav.href, search).toBe(href)
+      expect(held.nav.reloads, search).toBe(0)
     }
   })
 

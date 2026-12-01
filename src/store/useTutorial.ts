@@ -37,7 +37,7 @@
  */
 
 import { create } from 'zustand'
-import { TUTORIAL_SCRIPT } from '../tutorial/script'
+import { RETIRED_STEPS, TUTORIAL_SCRIPT } from '../tutorial/script'
 import type { TutorialScript, TutorialStep, TutorialWait } from '../tutorial/types'
 import type { DemoAction } from '../demo/types'
 import { applyTutorialRoute, arrivalModeAsked, isTutorialPath, landedPath, readProgress, takeTutorialAsk, tutorialAsked, tutorialOn, writeProgress, type TutorialAnchor, type TutorialProgress } from '../tutorial/gate'
@@ -314,8 +314,8 @@ interface TutorialState {
   /** A choice on a modal step (TutorialChoice): its registered run first, if any, then its branch step or the end. */
   choose: (choiceId: string) => void
   /**
-   * Straight to the step `id` of the run going, as a route's own part says
-   * (the TERRAIN route back to its first step while TERRAIN is shut, and on
+   * Straight to the step `id` of the run going, as a step's own part says
+   * (the blocks steps back to their first while TERRAIN is shut, and on
    * to where it was once it opens: tutorial/terrainRoute.ts). Nothing is
    * checked off on the way.
    */
@@ -460,9 +460,11 @@ export const useTutorial = create<TutorialState>((set, get) => {
       const anchor = opts.restart ? hereAnchor() : opts.at ? readProgress(pubkey)?.anchor ?? null : null
       if (opts.restart) writeProgress(pubkey, null)
       const steps = get().script.steps
+      // A step a saved run names that is gone (the moon blossom's, the old SURVEY AND BUILD route's) picks up where it now would.
+      if (opts.at && !steps.some((st) => st.id === opts.at) && RETIRED_STEPS[opts.at]) opts = { ...opts, at: RETIRED_STEPS[opts.at] }
       // A route resumes at its first step: what a later one stood on (the
       // stop picked, the Earth view) is not kept across a reload.
-      // A step that says it `resumes` (the TERRAIN route's: tutorial/terrainRoute.ts) is picked up on itself.
+      // A step that says it `resumes` (the blocks steps: tutorial/terrainRoute.ts) is picked up on itself.
       const resumeAt = opts.at ? (steps.find((st) => st.id === opts.at)?.resumes ? opts.at : routeHead(steps, opts.at)) : undefined
       const at = resumeAt ? steps.findIndex((s) => s.id === resumeAt) : 0
       // A first arrival starts clutter-free: the menu shut (feedback item
@@ -499,6 +501,9 @@ export const useTutorial = create<TutorialState>((set, get) => {
         return
       }
       if (step?.onNext) runTutorialEffect(step.onNext)
+      // SKIP on a step that says where a skip goes (the hop to the dig chunk) passes the steps between.
+      const skipTo = step?.skipTo && step.wait && !s.done ? s.script.steps.findIndex((st) => st.id === step.skipTo) : -1
+      if (skipTo >= 0) { enter(skipTo, s.index); return }
       let i = s.index + 1
       while (i < s.script.steps.length && s.script.steps[i].branch) i++
       if (i < s.script.steps.length) enter(i, s.index)

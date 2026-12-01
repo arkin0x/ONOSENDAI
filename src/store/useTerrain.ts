@@ -167,7 +167,7 @@ export interface TerrainState {
   waiting: number
   /**
    * How many times this page has seen each of these done (the tutorial's
-   * TERRAIN route waits on them: tutorial/terrainRoute.ts): a chunk
+   * blocks steps wait on them: tutorial/terrainRoute.ts): a chunk
    * surveyed, a block mined, one placed, a hotbar slot picked.
    */
   tally: { surveyed: number; mined: number; placed: number; picked: number }
@@ -424,10 +424,31 @@ function surveyShown(s: TerrainSession, slot: ChunkSlot | null): slot is ChunkSl
  * where it is offered (developOffered), asked again once your published
  * layer here is read.
  */
+/**
+ * What may refuse a survey or develop of a chunk, by key, with the words why:
+ * the tutorial keeps its course's chunks unsurveyed while it runs
+ * (tutorial/terrainRoute.ts). A guard that throws refuses nothing.
+ */
+type ClaimGuard = (key: string) => string | null
+let claimGuard: ClaimGuard = () => null
+
+/** Set what may refuse a claim (tutorial/terrainRoute.ts). Returns what puts the one before back. */
+export function guardClaims(guard: ClaimGuard): () => void {
+  const before = claimGuard
+  claimGuard = guard
+  return () => { if (claimGuard === guard) claimGuard = before }
+}
+
+function claimRefused(key: string): string | null {
+  try { return claimGuard(key) } catch { return null }
+}
+
 async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () => void): Promise<void> {
   const st = useTerrain.getState()
   const s = terrainSession
   if (!s || st.surveying.includes(key)) return
+  const refused = claimRefused(key)
+  if (refused) { st.say(refused); return }
   const slot = s.world.slotByKey(key)
   if (!slot) return
   if (!slot.inSpace) { st.say('That chunk is past the edge of cyberspace.'); return }

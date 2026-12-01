@@ -4,8 +4,7 @@
  *
  * The DNA is the owner's event template exactly as the owner published it
  * under their own npub (tutorial/moon-blossom-v2-event.json, kind 3350, the
- * free caps 2,048 / 2,048 / 32: 16 bits a seed). Its bud picture beside it
- * (public/tutorial/bud.png) is the tree on day 3.
+ * free caps 2,048 / 2,048 / 32: 16 bits a seed).
  *
  * Every new tutorial seed names that published event, as every seed of a
  * DNA SEED lists names the owner's event once it is set
@@ -13,15 +12,14 @@
  * event id. Were it empty, the player's SEED would sign a copy of the DNA
  * under their own key instead.
  *
- * The SEED composer offers the DNAs it lists and PASTE, not this tree, so the
- * plant step lines the seed up itself, through the same deploy SEED's PLANT
- * starts (tutorialSeedDraft, tutorial/director.ts), and the player plants it
- * with HIDE. Nothing in the Seeds client is changed.
+ * Until 2026-12-01 the tutorial had the player plant it on a dirt plot. The
+ * owner swapped that step for the blocks steps (tutorial/terrainRoute.ts);
+ * the DNA is still in the welcome chest, the player's to plant with SEED.
  */
 
-import { BASE_CAPS, capsFromTags, type Caps } from 'sno-core/seeds'
+import { BASE_CAPS, capsFromTags } from 'sno-core/seeds'
 import type { OriginalDna } from '../lib/seeds/originalDnas'
-import { readDnaText, type SeedDraft } from '../lib/seeds/plant'
+import { readDnaText } from '../lib/seeds/plant'
 import type { NostrEvent } from '../lib/events'
 import moonBlossom from './moon-blossom-v2-event.json'
 import moonBlossomPublished from './moon-blossom-v2-published.json'
@@ -46,10 +44,7 @@ export const TUTORIAL_DNA_ID = '75156b56dda84154f42581a097dd14691c60550088cafa9a
 /**
  * The owner's published event itself, signed, as the relays hold it
  * (moon-blossom-v2-published.json; its id is TUTORIAL_DNA_ID). It ships with
- * the app and is staged in the welcome chest (tutorial/stage.ts); the plant
- * step plants the copy the player took from there, noted on this device
- * (lib/seeds/seedSources dnaResolver, which checks its signature) before
- * resolving the id, so no relay is needed for it.
+ * the app and is staged in the welcome chest (tutorial/stage.ts).
  */
 export const TUTORIAL_DNA_EVENT: NostrEvent = moonBlossomPublished
 
@@ -57,16 +52,3 @@ export const TUTORIAL_DNA_EVENT: NostrEvent = moonBlossomPublished
 export function tutorialDnaId(id: string = TUTORIAL_DNA_ID): string | null {
   return /^[0-9a-f]{64}$/.test(id) ? id : null
 }
-
-/**
- * The seed the plant step lines up: the tutorial tree at scale 0, at the
- * owner's event and its own size limit once it is published (`owned`, the
- * caps the resolver read from it), otherwise at the DNA's own caps, for the
- * player's SEED to sign a copy of, as SEED's PLANT does (hud/SeedCompose).
- */
-export function tutorialSeedDraft(id: string | null = tutorialDnaId(), owned?: Caps): SeedDraft {
-  return { text: TUTORIAL_DNA.text, caps: id && owned ? owned : TUTORIAL_DNA.caps, scale: 0, title: '', ...(id ? { dnaId: id } : {}) }
-}
-
-/** Its picture as it starts to bud (day 3), for the step after planting. */
-export const TUTORIAL_BUD_PICTURE = '/tutorial/bud.png'

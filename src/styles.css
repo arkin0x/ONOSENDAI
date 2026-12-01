@@ -7717,6 +7717,76 @@ select.avatars__input option:checked {
   cursor: default;
 }
 
+/* BOARD and the ride buttons on the HYPERSPACE chip (hud/ChipRide.tsx):
+   one row. BOARD keeps the narrower left column in every state; RIDE takes
+   the rest, or RIDE HERE and RIDE VIA HOSAKA a column each, label over
+   price, so nothing moves when HOSAKA answers. The panel's 9px type
+   throughout, the price included, so it reads on a phone; BOARD's column
+   is the narrow one because its words are the shortest. */
+.chipride {
+  display: flex;
+  flex-direction: column;
+}
+
+.chipride__row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.1fr) minmax(0, 1.1fr);
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.chipride__row:not(.is-priced) .hyper__btn--ride {
+  grid-column: 2 / 4;
+}
+
+.chipride .hyper__btn {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 5px;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  line-height: 1.25;
+}
+
+.chipride .hyper__choicebtn {
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-areas: 'icon label' 'meta meta';
+  justify-content: center;
+  align-content: center;
+  align-items: center;
+  column-gap: 4px;
+  row-gap: 2px;
+  text-align: center;
+}
+
+.chipride .hyper__choicebtn svg { grid-area: icon; }
+.chipride .hyper__choicelabel { grid-area: label; }
+.chipride .hyper__choicemeta { grid-area: meta; font-size: 9px; letter-spacing: 0.06em; max-width: 100%; }
+
+/* A narrow phone: tighter letters, never a smaller size, so RIDE VIA HOSAKA still fits its column. */
+@media (max-width: 400px) {
+  .chipride .hyper__btn { padding: 0 3px; letter-spacing: 0.04em; }
+  .chipride .hyper__choicemeta { letter-spacing: 0.02em; }
+}
+
+/* The pay terms keep their line while HOSAKA is asked, shown with the price. */
+.chipride__terms .hyper__terms {
+  margin-top: 4px;
+  font-size: 9px;
+}
+
+.chipride__terms.is-waiting {
+  visibility: hidden;
+}
+
+.chipride__why .hyper__why,
+.chipride__why .notice {
+  margin: 5px 0 0;
+  font-size: 9px;
+  line-height: 1.4;
+}
+
 /* Panel groupings and actions. */
 .hyper__group {
   margin-top: 12px;
@@ -13945,6 +14015,57 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
   color: #fff;
   text-shadow: 0 1px 2px #000, 0 0 4px #000, 0 0 8px rgba(0, 0, 0, 0.8);
   pointer-events: none;
+}
+/* RESOURCES under the ITEMS grids (ResourcesSection.tsx; owner, 2026-11-30):
+   what you carry in TERRAIN, in the same well and tiles, eight across, the
+   last row filled out with blank slots so the well keeps its shape. The
+   count sits by the cut corner, never over its outline, white; the picked
+   tile's frame goes TERRAIN mint and its line shows in a slot kept under
+   the well, so nothing moves. Its tiles use the house chamfer (.chamfer),
+   which outlines the cut corners too. */
+.items-res { --terrain: #7cffc4; margin: 0 0 4px; }  /* TERRAIN mint, as .terrainview has it */
+.items-res__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 6px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  color: #fff;
+  text-shadow: 0 1px 2px #000;
+}
+.items-res__head > svg { color: var(--terrain); flex: none; }
+.items-res__grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.items-res__tile > .chamfer { --chamfer-cut: 7px; }
+.items-res__tile .terrain-swatch { width: 58% !important; height: 58% !important; }
+.items-res__tool { color: var(--terrain); width: 50%; height: 50%; }
+.items-res__charge { width: 82%; height: 82%; mix-blend-mode: screen; pointer-events: none; }
+.items-res__tile.is-out .items-res__charge { filter: grayscale(1) brightness(0.7); opacity: 0.45; }
+.items-res__count {
+  position: absolute;
+  right: 8px;  /* clear of the 7px cut, so the outline on the diagonal stays whole */
+  bottom: 1px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 12px;
+  color: #fff;
+  text-shadow: 0 1px 2px #000, 0 0 4px #000, 0 0 6px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+}
+.items-res__tile.is-out .items-res__count { color: rgba(255, 255, 255, 0.55); }
+.items-res__tile.is-on > .chamfer { --chamfer-line: var(--terrain); }
+.items-res__tile.is-on { filter: drop-shadow(0 0 4px rgba(124, 255, 196, 0.55)); }
+.items-res__note {
+  min-height: 16px;
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: #fff;
+  text-shadow: 0 1px 2px #000;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* In a list: NEW on a row that was new when the list opened, and the row a tile was tapped for, lit a moment. */
 .held__chips > .items-new__chip { color: #05070d; background: var(--game); border-color: var(--game); font-weight: 700; }

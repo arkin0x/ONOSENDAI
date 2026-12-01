@@ -9,9 +9,10 @@
  *
  * v2 is small enough to hold whole (census 2026-10-18: 648 spawns, 82 bags,
  * 73 objects, the longest chain 703 actions), so the counts are kept as lists
- * of times and counted by binary search: three questions when TV starts, and
- * one per avatar the first time it is on screen, for its chain, each paged
- * back in time while a relay's answer may have been capped (tape.ts askAll).
+ * of times and counted by binary search: a few questions when TV starts,
+ * each paged back in time while a relay's answer may have been capped
+ * (tape.ts askAll). The avatar on screen's chain is counted, not read
+ * (lib/tv/tickerChain).
  *
  * Bags and objects are addressable: relays keep only each one's newest
  * version, so a bag counts from when it was last changed, not from when it
@@ -21,7 +22,7 @@
 
 import { ACTION_KIND, type NostrEvent } from '../events'
 import { HIDDEN_KIND, OBJECT_KIND } from '../hidden'
-import { DELETION_KIND, newestPerAddress, arrivalTimes, bagRecord, bagsHidden, chainIndex, chainLengthIndexed, deletionOf, isV2Action, isV2Spawn, objectRecord, type BagRecord, type ChainIndex, type Deletion, type ObjectRecord } from '../countingRules'
+import { DELETION_KIND, newestPerAddress, arrivalTimes, bagRecord, bagsHidden, deletionOf, isV2Spawn, objectRecord, type BagRecord, type Deletion, type ObjectRecord } from '../countingRules'
 import type { Filter } from 'nostr-tools'
 import { V2_EPOCH, askAll, type Ask } from './tape'
 import { noBroadcast } from '../noBroadcast'
@@ -59,6 +60,13 @@ export interface Census {
   deletions: Deletion[]
   /** Each key's first v2 spawn (lib/countingRules arrivalTimes). */
   firstSpawn: Map<string, number>
+  /**
+   * Every v2 spawn the relays hold (about 600 bytes each, 832 on 2026-11-30):
+   * who has a chain, each key's current one and its respawns, for the
+   * CYBERSPACE STATS boards (lib/tv/chainTally). Absent in a census made
+   * before they were kept.
+   */
+  spawns?: NostrEvent[]
   /**
    * Spawns tagged no-broadcast (spec §8.13: a first arrival's tutorial) whose
    * key has not arrived yet, by id, with the key and when it was signed: it
@@ -137,6 +145,7 @@ export async function loadCensus(ask: Ask, prev: Census | null = null, nowS: num
     objectRecords,
     deletions: byId(keep?.deletions ?? [], deletions.map(deletionOf).filter((d): d is Deletion => d !== null)),
     firstSpawn: first,
+    spawns: byId(keep?.spawns ?? [], spawns.filter(isV2Spawn)),
     heldSpawns: held,
     readAt: nowS,
     wholeAt: whole ? nowS : prev.wholeAt,
@@ -160,43 +169,4 @@ export function bagsHiddenAt(c: Census, pubkey: string, t: number): number {
     lastBags.set(c, last)
   }
   return last.by.get(pubkey) ?? 0
-}
-
-/**
- * An identity's v2 actions, as the ticker's CHAIN OF n ACTIONS counts them:
- * every one it signed, read once the first time it is on screen, so its
- * chain length at any moment on tape is one rule away (chainLengthAt).
- */
-export interface ChainHistory {
-  pubkey: string
-  events: NostrEvent[]
-  /** Its chains, each walked once (lib/countingRules chainIndex): made as it loads, never in a paint. */
-  index?: ChainIndex
-}
-
-export async function loadChainHistory(pubkey: string, ask: Ask): Promise<ChainHistory> {
-  const events = (await askAll(ask, { kinds: [ACTION_KIND], authors: [pubkey] })).filter((e) => e.pubkey === pubkey && isV2Action(e))
-  return { pubkey, events, index: chainIndex(events, pubkey) }
-}
-
-/** The last answer per history, for the marquee, which asks again each time round at the same moment on tape. */
-const lastLength = new WeakMap<ChainHistory, { t: number; n: number }>()
-
-/**
- * The valid actions on the chain standing at `t`: LONGEST CHAIN's rule
- * (lib/countingRules chainLength), the rule of the CYBERSPACE STATS board too.
- * They can still disagree: the board leaves out version 1 hops not on the list
- * (dropUnlistedV1Hops) and the ticker does not, because that would make every
- * TV viewer fetch the list. The chain is followed by its `previous` links, not
- * counted by time: a fork counts nothing and a gap ends it (until
- * 2026-10-30 this counted every action signed since the latest spawn). From
- * the history's index, a binary search: the marquee asks in a paint frame.
- */
-export function chainLengthAt(c: ChainHistory, t: number): number {
-  const last = lastLength.get(c)
-  if (last && last.t === t) return last.n
-  c.index ??= chainIndex(c.events, c.pubkey)
-  const n = chainLengthIndexed(c.index, c.events, t)
-  lastLength.set(c, { t, n })
-  return n
 }

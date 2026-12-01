@@ -35,6 +35,7 @@ import { CYBERSPACE_RELAY, signInOwed, authPending, dropRelays, query, queryEach
 import { normalizeURL } from 'nostr-tools/utils'
 import { PARTIAL_CHAIN_REASON, mergeAnswers, type RelayAnswer, AUTH_STALLED } from './relayOutcome'
 import { chainHolders, noteHoldersFrom } from './chainHolders'
+import { noteCanonicalAnswers } from './canonicalHeld'
 import { isReadFallbackRelay } from '../store/useRelays'
 
 export { PARTIAL_CHAIN_REASON }
@@ -145,6 +146,12 @@ export const MAX_CHAIN_PAGES = 60
 export interface ChainPageOptions {
   /** Each relay's checked answer, as it lands, the first question's included. */
   onAnswers?: (answers: RelayAnswer[]) => void
+  /**
+   * Each relay's checked answer to a page (`until`), before onAnswers: never
+   * the first question's, which holds the newest moves. The answer may be
+   * changed in place (selfSync.ts compacts the canonical relay's pages).
+   */
+  onPageAnswers?: (answers: RelayAnswer[]) => void
   /** When this attempt stops asking for more pages (ms since the epoch); a hole left then is a hole. */
   deadline?: number
   maxPages?: number
@@ -500,7 +507,7 @@ function catchUpAsker(pubkey: string, opts: ChainPageOptions): (f: Filter, maxWa
     }
     if (opts.deadline !== undefined && Date.now() >= opts.deadline) return []
     if (!paging) { paging = true; await within(opts.onPaging?.(), PAGING_WAIT_MS) }
-    const read2: ReadOptions = { perRelay: true, offThread: true, onAnswers: opts.onAnswers }
+    const read2: ReadOptions = { perRelay: true, offThread: true, onAnswers: (answers) => { opts.onPageAnswers?.(answers); opts.onAnswers?.(answers) } }
     const from = source ?? pageSource(pubkey, first)
     if (f.ids) {
       const answers = await queryEach(f, CHAIN_PAGE_MS, { ...read2, untilSilent: silent(FIRST_SILENT), only: pageRelays(pubkey, first) })
@@ -544,8 +551,15 @@ export async function askChainEvents(pubkey: string, knownSpawnId?: string, have
   // Every question below asked as a catch-up asks it (catchUpAsker), under the
   // name of the read it stands in for.
   const queryEach = catchUpAsker(pubkey, opts)
+  // With a deadline (the self-check's catch-up), the pages are bounded by it
+  // and CATCH_UP_MAX_PAGES, as fetchChainEvents bounds them, not by the 60
+  // questions of an ordinary read: a fresh device taking in a 20,000-move chain
+  // in pages of 150 to 400 ran out of questions short of the spawn, the check
+  // said "only part of this chain", and with no stretch kept for a fresh
+  // device nothing asked again (2026-11-30, measured: 61 pages, 28 of them 150).
+  const paging = opts.deadline === undefined ? undefined : { ask: (f: Filter) => queryEach(f, CHAIN_PAGE_MS, CHAIN_READ), deadline: opts.deadline, maxPages: opts.maxPages ?? CATCH_UP_MAX_PAGES }
   const read = (): ReturnType<typeof gatherChain<RelayAnswer[]>> => gatherChain((f) => queryEach(f, CHAIN_CHECK_MS, CHAIN_READ), mergeAnswers, combineAnswers, pubkey, knownSpawnId, have,
-    (answers, author) => answers.map((a) => ({ ...a, events: ownEvents(a.events, author) })))
+    (answers, author) => answers.map((a) => ({ ...a, events: ownEvents(a.events, author) })), undefined, undefined, paging)
   let { got, whole } = await read()
   // "No chain" signs a spawn, so an empty answer from a canonical relay that gates reads, and is not signed in, looks once more: one that challenges late has challenged by now.
   if (mergeAnswers(got).length === 0 && !got.some((a) => a.outcome === 'refused' && a.reason === AUTH_STALLED) && signInOwed(CYBERSPACE_RELAY)) {
@@ -555,6 +569,7 @@ export async function askChainEvents(pubkey: string, knownSpawnId?: string, have
   // Every relay that sent back one of the chain's events holds it, and a
   // move's confirmation waits for it from now on (chainHolders.ts).
   noteHoldersFrom(pubkey, got)
+  noteCanonicalAnswers(got)
   // A hole left in the chain is not an answer to "what is this chain": the
   // self-check reads it as unknown, so a first move holds rather than
   // continuing from a head that is not the head (chainHold.ts).
@@ -651,6 +666,7 @@ export async function confirmChainEvents(
     const { got, whole } = await gatherChain(settledAsk, mergeAnswers, combineAnswers, pubkey, knownSpawnId, have,
       (answers, author) => answers.map((a) => ({ ...a, events: ownEvents(a.events, author) })), opts.since, settledAsk)
     noteHoldersFrom(pubkey, got)
+    noteCanonicalAnswers(got)
     if (!whole) return null
     const merged = mergeAnswers(got)
     if (got.some((a) => a.url === canonical && a.outcome === 'answered')) return merged

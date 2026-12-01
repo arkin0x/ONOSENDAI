@@ -53,7 +53,7 @@ import { regionAtOriginalSize, useRegion } from './useRegion'
 import { landFly } from '../lib/viewFly'
 import { buildPlane, placedCursor } from '../lib/buildCursor'
 import { SCAN_FOCUS_LABEL, scanBuying, useScan } from './useScan'
-import { customModesApply, effectiveModes, terrainTaught, modeInfo, modeRoles, nextInRing, useModes, type ModeId } from './modeOrder'
+import { customModesApply, effectiveModes, terrainTaught, modeInfo, modeRoles, nextInRing, useModes, type ModeId, type ModeRoles } from './modeOrder'
 import { refuseTerrain, terrainRefusal, useTerrain } from './useTerrain'
 
 export type PadMode = 'hop' | 'view' | 'walk' | 'build' | 'scan' | 'terrain'
@@ -259,20 +259,52 @@ export function switchMode(to: PadMode, opts?: { noFall?: boolean }): void {
   fromHop(to)
 }
 
+/** What the way back is worked out from: the stores' memories and the list's roles (wayBack). */
+export interface WayBackFacts {
+  /** The mode WALK was entered from (useWalk `from`). */
+  walkFrom: ModeId
+  /** The mode TERRAIN was entered from (useTerrain `from`). */
+  terrainFrom: ModeId
+  /** The mode the second button was pressed from (useModes `back`). */
+  back: ModeId | null
+  /** The last ring mode the pad was in (useModes `lastRing`). */
+  lastRing: ModeId | null
+  roles: ModeRoles
+}
+
 /**
- * Where the dim mode button goes back to from a mode not in the ring: WALK's
- * own `from` (enterWalk), else the mode the second button was pressed from,
- * else the last ring mode the pad was in, else the default mode.
+ * Where the way back from `current` goes, the one rule the dim mode button's
+ * word and every way out (goBack, leaveWalk, leaveTerrain) follow, so the
+ * word and the press never disagree (owner, 2026-11-30: TERRAIN the default
+ * mode, WALK entered from it named HOP and went back to HOP).
+ *
+ * WALK goes back to the mode it was entered from, TERRAIN to the one it was
+ * entered from, any other mode to the one the second button was pressed
+ * from. A way back must be a mode the list has on: in the ring, or the
+ * second button's own mode. One switched off (or never there) is passed
+ * over for the last ring mode the pad was in, then the first ring mode that
+ * is not `current`, the default mode first. A mode switched off in MODES
+ * never shows on the pad as a way back.
+ */
+export function wayBack(current: PadMode, f: WayBackFacts): ModeId {
+  const { ring, second, start } = f.roles
+  const open = (m: ModeId | null): m is ModeId => m !== null && m !== current && (ring.includes(m) || m === second)
+  const first = current === 'walk' ? f.walkFrom
+    : current === 'terrain' ? f.terrainFrom
+    // The second button's way back is a ring mode it was pressed from (pressSecond).
+    : f.back && ring.includes(f.back) ? f.back : null
+  if (open(first)) return first
+  if (f.lastRing && f.lastRing !== current && ring.includes(f.lastRing)) return f.lastRing
+  return ring.find((m) => m !== current) ?? start
+}
+
+/**
+ * Where the dim mode button goes back to from a mode not in the ring, and
+ * where EXIT, X or Esc leave WALK or TERRAIN for (wayBack, from the stores).
  */
 export function backOf(current: PadMode = currentPadMode()): ModeId {
-  if (current === 'walk') return useWalk.getState().from
-  if (current === 'terrain') { const from = useTerrain.getState().from; if (from !== 'terrain') return from }
-  const { start, ring } = modeRoles()
   const { back, lastRing } = useModes.getState()
-  // Only a mode still in the ring: one switched off since is no way back.
-  if (back && back !== current && ring.includes(back)) return back
-  if (lastRing && lastRing !== current && ring.includes(lastRing)) return lastRing
-  return start
+  return wayBack(current, { walkFrom: useWalk.getState().from, terrainFrom: useTerrain.getState().from, back, lastRing, roles: modeRoles() })
 }
 
 /** Whether `mode` is in the ring the pad follows now. */
@@ -422,8 +454,14 @@ export function enterWalk(opts?: { noFall?: boolean }): void {
   if (from === 'walk') return
   const cs = useCyberspace.getState()
   if (cs.spectate !== null || cs.exploreIndex !== null || cs.transit !== null) return
-  // From TERRAIN (which walks under WALK): TERRAIN ends first, and WALK goes back to HOP.
-  if (from === 'terrain') { if (!toHop('terrain')) return; useWalk.getState().enter(opts); return }
+  // From TERRAIN (which walks under WALK): TERRAIN ends first, and WALK goes back to TERRAIN, as it goes
+  // back to any mode it was entered from (owner, 2026-11-30: it went back to HOP, which was not even on).
+  if (from === 'terrain') {
+    if (!toHop('terrain')) return
+    useWalk.getState().enter(opts)
+    if (useCyberspace.getState().walking) useWalk.setState({ from })
+    return
+  }
   if (from === 'build') {
     if (buildHeld()) return
     buildToHop()
@@ -440,18 +478,20 @@ let leaves = 0
 export const walkLeaves = (): number => leaves
 
 /**
- * Out of WALK, back to the mode it was entered from: the walk ends as leaving
- * WALK always has (steps not yet proved are dropped, what was signed stays),
- * then VIEW, BUILD or SCAN comes back on at your avatar.
+ * Out of WALK, back to the mode it was entered from (backOf, the mode the
+ * dim mode button names): the walk ends as leaving WALK always has (steps
+ * not yet proved are dropped, what was signed stays), then VIEW, BUILD,
+ * SCAN or TERRAIN comes back on at your avatar. TERRAIN keeps its own way
+ * back from before the walk.
  */
 export function leaveWalk(): void {
   leaves++
-  const { from } = useWalk.getState()
+  const back = backOf('walk')
+  const terrainFrom = useTerrain.getState().from
   useWalk.getState().exit()
   if (useCyberspace.getState().walking) return
-  if (from === 'view') useCyberspace.getState().viewHere()
-  else if (from === 'build') useBuilder.getState().enter('build')
-  else if (from === 'scan') useScan.getState().enter()
+  if (back === 'terrain') openTerrain(terrainFrom === 'walk' || terrainFrom === 'terrain' ? 'hop' : terrainFrom)
+  else if (back !== 'hop') fromHop(back)
 }
 
 /**
@@ -548,7 +588,8 @@ let enteringTerrain = false
  * from VIEW, BUILD or SCAN that mode opens again at your avatar.
  */
 export function leaveTerrain(): void {
-  const back = useTerrain.getState().from
+  // The mode the dim mode button names (backOf): where TERRAIN was entered from, while the list has it on.
+  const back = backOf('terrain')
   if (back === 'walk') { void useTerrain.getState().exit({ keepWalking: true }); return }
   if (!toHop('terrain')) return
   if (back !== 'hop' && back !== 'terrain') fromHop(back)

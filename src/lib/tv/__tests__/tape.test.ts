@@ -187,7 +187,8 @@ describe('randomStart', () => {
 
   it('gives up on an empty tape', async () => {
     expect(await randomStart(0, relay([]).ask, 1000, () => 0.5)).toBeNull()
-  })})
+  })
+})
 
 describe('newestStart (a floor too quiet to pick from)', () => {
   it('starts on the newest move', async () => {

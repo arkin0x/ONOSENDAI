@@ -192,9 +192,12 @@ function camera(p: V3): V3 {
   return [p[0] + e[0], p[1] + e[1], p[2] + e[2]]
 }
 
-const key = (code: string) => ({ code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, preventDefault: () => {} })
-function down(code: string): void { walkKeyDown(key(code)) }
-function up(code: string): void { walkKeyUp(code) }
+/** Shift held, as the browser marks every key event while it is down. */
+let shiftHeld = false
+const isShift = (code: string): boolean => code === 'ShiftLeft' || code === 'ShiftRight'
+const key = (code: string) => ({ code, ctrlKey: false, shiftKey: shiftHeld || isShift(code), altKey: false, metaKey: false, preventDefault: () => {} })
+function down(code: string): void { if (isShift(code)) shiftHeld = true; walkKeyDown(key(code)) }
+function up(code: string): void { if (isShift(code)) shiftHeld = false; walkKeyUp(code, shiftHeld) }
 
 /** Facing `deg` degrees right of -Z, level. */
 function face(deg: number): void {
@@ -226,6 +229,7 @@ async function landAll(): Promise<void> {
 
 beforeEach(async () => {
   posted.length = 0
+  shiftHeld = false
   landedSoFar = 0
   vi.spyOn(performance, 'now').mockImplementation(() => clock)
   walkKeysReleased()
@@ -626,8 +630,9 @@ describe('under GRAVITY the feet fall onto ground that drops away, at gravity\'s
 
 
   /** Hold W (+X) from the start, every frame `ms`, until the drawn x passes `until`: the drawn feet, frame by frame. */
-  async function run(until: number, ms = 16): Promise<Array<{ t: number; x: number; y: number }>> {
+  async function run(until: number, ms = 16, running = false): Promise<Array<{ t: number; x: number; y: number }>> {
     const out: Array<{ t: number; x: number; y: number }> = []
+    if (running) down('ShiftLeft')
     down('KeyW')
     for (let k = 0; k < 2000 && drawn()[0] < until; k++) {
       frame(ms)
@@ -636,6 +641,7 @@ describe('under GRAVITY the feet fall onto ground that drops away, at gravity\'s
       out.push({ t: clock, x: p[0], y: p[1] })
     }
     up('KeyW')
+    if (running) up('ShiftLeft')
     for (let k = 0; k < 40; k++) { frame(ms); await keepUp() }
     return out
   }
@@ -673,17 +679,23 @@ describe('under GRAVITY the feet fall onto ground that drops away, at gravity\'s
     function LOE(p: typeof path, i: number): number { return LOW - p[i].y }
   })
 
-  for (const [name, ms] of [['60 fps', 16], ['30 fps', 33], ['24 fps', 42]] as const) {
-    it(`a dip a gibson across and a gibson deep is crossed at walking speed with little drop, ${name}; every step published stands outside the floor`, async () => {
+  // How far the feet may go into the dip, in gibsons, by frame time: running
+  // (12.5 a second, the walk until 2026-12-01) and walking (9.5), which is
+  // over the dip a third longer and so falls further into it at gravity's pace.
+  const DIP = { run: { 16: 0.25, 33: 0.4, 42: 0.5 }, walk: { 16: 0.5, 33: 0.4, 42: 0.6 } } as const
+  for (const [name, ms] of [['60 fps', 16], ['30 fps', 33], ['24 fps', 42]] as const) for (const pace of ['run', 'walk'] as const) {
+    it(`a dip a gibson across and a gibson deep is crossed at a ${pace} with little drop, ${name}; every step published stands outside the floor`, async () => {
       // The dip is the gibson at x 3 (2.5 to 3.5).
       const { shard, surface } = floorWith(2.5, 3.5)
       world(start, shard, [0, 0, 0])
       await walk(true)
-      const path = await run(8, ms)
+      const path = await run(8, ms, pace === 'run')
       expect(drawn()[0]).toBeGreaterThan(8)
       const lowest = Math.min(...path.filter((f) => f.x > 2 && f.x < 4).map((f) => f.y))
-      // It barely goes in: about a fifth of a gibson at 60 fps, a third at 30, under half at 24 (before, it sank the whole gibson at once).
-      expect(lowest).toBeGreaterThan(LOW - (ms > 40 ? 0.5 : ms > 20 ? 0.4 : 0.25))
+      // It barely goes in. Running: about a fifth of a gibson at 60 fps, a
+      // third at 30, under half at 24. Walking, measured 0.42 at 60 fps, 0.33
+      // at 30 and 0.53 at 24 (before the feet followed gravity, it sank the whole gibson at once).
+      expect(lowest).toBeGreaterThan(LOW - DIP[pace][ms])
       // Never under any surface.
       for (const f of path) expect(f.y).toBeGreaterThanOrEqual(surface(f.x) - 1e-6)
       await landAll()

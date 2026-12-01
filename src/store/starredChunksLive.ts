@@ -3,7 +3,7 @@
  * the signer, the tutorial and the page going hidden, and the watch on where
  * you are. Started once from App.
  *
- * WHERE YOU STAND. Each time your head (WALK's cursor while walking, else your
+ * WHERE YOU ARE. Each time your head (WALK's cursor while walking, else your
  * chain's position) crosses into another chunk:
  *   - arriving in the chunk being guided to ends the guide, with a toast
  *     ("You're in your starred chunk"): the beacon and the marker have done

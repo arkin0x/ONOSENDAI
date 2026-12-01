@@ -7718,9 +7718,11 @@ select.avatars__input option:checked {
 }
 
 /* BOARD and the ride buttons on the HYPERSPACE chip (hud/ChipRide.tsx):
-   one row in fixed thirds. BOARD keeps the left third in every state; RIDE
-   takes the rest, or RIDE HERE and RIDE VIA HOSAKA a third each, label over
-   price, so nothing moves when HOSAKA answers. */
+   one row. BOARD keeps the narrower left column in every state; RIDE takes
+   the rest, or RIDE HERE and RIDE VIA HOSAKA a column each, label over
+   price, so nothing moves when HOSAKA answers. The panel's 9px type
+   throughout, the price included, so it reads on a phone; BOARD's column
+   is the narrow one because its words are the shortest. */
 .chipride {
   display: flex;
   flex-direction: column;
@@ -7728,7 +7730,7 @@ select.avatars__input option:checked {
 
 .chipride__row {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.1fr) minmax(0, 1.1fr);
   gap: 6px;
   margin-top: 4px;
 }
@@ -7740,9 +7742,10 @@ select.avatars__input option:checked {
 .chipride .hyper__btn {
   height: 36px;
   min-height: 36px;
-  padding: 0 6px;
-  font-size: 8px;
-  letter-spacing: 0.12em;
+  padding: 0 5px;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  line-height: 1.25;
 }
 
 .chipride .hyper__choicebtn {
@@ -7759,12 +7762,12 @@ select.avatars__input option:checked {
 
 .chipride .hyper__choicebtn svg { grid-area: icon; }
 .chipride .hyper__choicelabel { grid-area: label; }
-.chipride .hyper__choicemeta { grid-area: meta; font-size: 7px; }
+.chipride .hyper__choicemeta { grid-area: meta; font-size: 9px; letter-spacing: 0.06em; max-width: 100%; }
 
 /* The pay terms keep their line while HOSAKA is asked, shown with the price. */
 .chipride__terms .hyper__terms {
   margin-top: 4px;
-  font-size: 8px;
+  font-size: 9px;
 }
 
 .chipride__terms.is-waiting {
@@ -7774,7 +7777,7 @@ select.avatars__input option:checked {
 .chipride__why .hyper__why,
 .chipride__why .notice {
   margin: 5px 0 0;
-  font-size: 8px;
+  font-size: 9px;
   line-height: 1.4;
 }
 

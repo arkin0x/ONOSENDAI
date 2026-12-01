@@ -161,7 +161,7 @@ function ArrivalRing({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const anchorPlane = useCyberspace((s) => s.anchorPlane)
   const scaleExp = useCyberspace((s) => s.scaleExp)
   const geometry = useMemo(() => new RingGeometry(0.8, 1, 48), [])
-  const material = useMemo(() => new MeshBasicMaterial({ color: '#7af3ff', transparent: true, depthWrite: false, side: DoubleSide, toneMapped: false }), [])
+  const material = useMemo(() => new MeshBasicMaterial({ color: '#7af3ff', transparent: true, depthWrite: false, side: DoubleSide, forceSinglePass: true, toneMapped: false }), [])
   useEffect(() => () => { geometry.dispose(); material.dispose() }, [geometry, material])
   const mesh = useRef<Mesh>(null)
   useFrame(() => {

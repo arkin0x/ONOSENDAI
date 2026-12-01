@@ -9281,7 +9281,8 @@ select.avatars__input option:checked {
 .goalbar__clear { display: inline-flex; align-items: center; }
 
 /* PORTAL (hud/PortalChip.tsx): the chip keeps one height in every state;
-   ENTER is the big press, cut at two corners like the item frames. */
+   ENTER is the big press, cut at two corners with the house chamfer
+   (hud/ui/chamfer.css draws its line along the cuts too). */
 .portalbar { gap: 8px; min-height: 46px; box-sizing: border-box; }
 .portalbar .hyperbar__label { color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); }
 .portalbar .hyperbar__meta { color: #e8f8ff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); }
@@ -9297,7 +9298,8 @@ select.avatars__input option:checked {
   background: linear-gradient(135deg, #7af3ff 0%, #b98cff 100%);
   border: 0;
   border-radius: 0;
-  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  --chamfer: 8px;
+  --border-c: rgba(236, 252, 255, 0.95);
 }
 .portalbar__enter:hover,
 .portalbar__make:hover { background: linear-gradient(135deg, #a6f7ff 0%, #d0b2ff 100%); }

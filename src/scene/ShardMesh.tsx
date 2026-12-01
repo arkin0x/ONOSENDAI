@@ -417,12 +417,19 @@ export class ShardBoundary extends Component<{ shard: unknown; children: ReactNo
 }
 
 export function ShardMesh(props: Props): ReactNode {
-  // A portal surface in the world (DECK-0003 §1.20): its own faces are a
-  // window (PortalWindow), never its colours; what it places draws as usual.
-  // Only under a PortalItem (WorldShards, the bench's LOOK): an avatar, and
-  // every object it places, is never a portal.
-  if (drawsWindow(props, useContext(PortalItem) !== null)) return <ShardBoundary shard={props.shard}><PortalShard {...props} /></ShardBoundary>
   return <ShardBoundary shard={props.shard}><ShardMeshBody {...props} /></ShardBoundary>
+}
+
+/**
+ * One shard drawn, inside its ShardBoundary. A portal surface in the world
+ * (DECK-0003 §1.20): its own faces are a window (PortalWindow), never its
+ * colours; what it places draws as usual. Only under a PortalItem
+ * (WorldShards, the bench's LOOK): an avatar, and every object it places, is
+ * never a portal.
+ */
+export function ShardMeshBody(props: Props): JSX.Element | null {
+  if (drawsWindow(props, useContext(PortalItem) !== null)) return <PortalShard {...props} />
+  return <ShardMeshDraw {...props} />
 }
 
 /**
@@ -443,7 +450,7 @@ function PortalShard(props: Props): JSX.Element {
   return (
     <>
       <PortalWindow shard={shard} scale={props.scale} pose={props.pose} clip={props.clip} />
-      {placesOnly && <ShardMeshBody {...props} shard={placesOnly} />}
+      {placesOnly && <ShardMeshDraw {...props} shard={placesOnly} />}
     </>
   )
 }
@@ -503,7 +510,7 @@ function segmentsGeometry(seg: Float32Array): BufferGeometry {
   return g
 }
 
-export function ShardMeshBody({ shard: given, scale = 1, ghost = false, noBloom = false, edges = false, softOutline = false, birth, dissolve, onFaceClick, world = false, headlamp = world, lit = false, clip: regionClip, clipPlanes: givenPlanes, pose, nested, placed = false, onPartClick, selectedParts, cull = false, ignoreOpacity = false, dim = 1, budget, still = false }: Props): JSX.Element | null {
+function ShardMeshDraw({ shard: given, scale = 1, ghost = false, noBloom = false, edges = false, softOutline = false, birth, dissolve, onFaceClick, world = false, headlamp = world, lit = false, clip: regionClip, clipPlanes: givenPlanes, pose, nested, placed = false, onPartClick, selectedParts, cull = false, ignoreOpacity = false, dim = 1, budget, still = false }: Props): JSX.Element | null {
   // Its own motion on the world clock (lib/anim.ts, scene/animMotion.ts): a
   // group above everything it draws, its placed objects included (a parent's
   // motion carries what it places). A moving object is cut at its region

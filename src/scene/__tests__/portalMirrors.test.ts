@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Mesh, ShaderMaterial } from 'three'
+import { drawsWindow } from '../ShardMesh'
 import { MIRROR, chooseLive, mirrorFrame, pickLive, portalsAnimating, registerWindow, setNearOnScreen, type MirrorCandidate } from '../portalRegistry'
 
 const c = (id: number, distance: number, onScreen = true, farEndInScene = true): MirrorCandidate => ({ id, distance, onScreen, farEndInScene })
@@ -67,8 +68,7 @@ describe('review of #1013: a frame allocates nothing', () => {
 })
 
 describe('review of #1013: an avatar is never a window', () => {
-  it('only under a PortalItem, which avatars never have', async () => {
-    const { drawsWindow } = await import('../ShardMesh')
+  it('only under a PortalItem, which avatars never have', () => {
     const shard = { extra: { portal: true } } as never
     expect(drawsWindow({ shard, world: true }, true)).toBe(true)
     expect(drawsWindow({ shard, world: true }, false)).toBe(false)

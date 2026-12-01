@@ -7,6 +7,11 @@
  * The quote is public and unsigned, so asking costs no signer prompt and no
  * sats. Every change of ride asks again; an answer for a ride no longer on
  * screen is dropped.
+ *
+ * The menu's panel and the HYPERSPACE chip ask for the same ride at once
+ * when both are open: they share one request (sharedQuote), and an answer
+ * stays good for QUOTE_FRESH_MS, so opening the second shows the price
+ * at once instead of asking HOSAKA again.
  */
 
 import { useEffect, useMemo, useState } from 'react'
@@ -20,6 +25,67 @@ export type RideQuoteState =
   | { status: 'ready'; offer: RideOffer }
   /** HOSAKA was asked and did not answer with a price it would sell at. */
   | { status: 'unavailable' }
+
+/** How long an answered quote is reused for the same ride, in milliseconds. */
+export const QUOTE_FRESH_MS = 30_000
+
+interface SharedQuote {
+  /** The offer, or null for no price HOSAKA would sell at. */
+  promise: Promise<RideOffer | null>
+  /** Set once answered: when, for QUOTE_FRESH_MS. */
+  answeredAt: number | null
+  /** Hooks waiting on it; the last one leaving an unanswered request aborts it. */
+  users: number
+  abort: AbortController
+}
+
+const quotes = new Map<string, SharedQuote>()
+
+/**
+ * One request per ride for every hook asking: joins one in flight, reuses a
+ * fresh answer, asks otherwise. Returns the answer and what leaves it. A
+ * failure is not kept, so the next ask tries again.
+ */
+export function sharedQuote(apiUrl: string, fromHeight: number, toHeight: number, now = Date.now()): { promise: Promise<RideOffer | null>; leave: () => void } {
+  const key = `${apiUrl}|${fromHeight}|${toHeight}`
+  let q = quotes.get(key)
+  if (q && q.answeredAt !== null && now - q.answeredAt > QUOTE_FRESH_MS) {
+    quotes.delete(key)
+    q = undefined
+  }
+  if (!q) {
+    const abort = new AbortController()
+    const entry: SharedQuote = { promise: Promise.resolve(null), answeredAt: null, users: 0, abort }
+    entry.promise = cloudClient(apiUrl).rideQuote(fromHeight, toHeight, abort.signal)
+      .then((raw) => {
+        entry.answeredAt = Date.now()
+        return rideOfferOf(raw, fromHeight, toHeight)
+      })
+      .catch((err) => {
+        if (quotes.get(key) === entry) quotes.delete(key)
+        throw err
+      })
+    // Nobody may be listening by the time it fails (all left): never an unhandled rejection.
+    entry.promise.catch(() => {})
+    quotes.set(key, entry)
+    q = entry
+  }
+  const held = q
+  held.users += 1
+  let left = false
+  return {
+    promise: held.promise,
+    leave: () => {
+      if (left) return
+      left = true
+      held.users -= 1
+      if (held.users === 0 && held.answeredAt === null) {
+        held.abort.abort()
+        if (quotes.get(key) === held) quotes.delete(key)
+      }
+    },
+  }
+}
 
 export function useRideQuote(fromHeight: number | null, toHeight: number | null): RideQuoteState {
   const provider = useCyberspace((s) => s.cloud.provider)
@@ -36,16 +102,16 @@ export function useRideQuote(fromHeight: number | null, toHeight: number | null)
       setState({ status: 'hidden' })
       return
     }
-    const abort = new AbortController()
+    let gone = false
     setState({ status: 'loading' })
-    cloudClient(apiUrl).rideQuote(fromHeight, toHeight, abort.signal)
-      .then((raw) => {
-        if (abort.signal.aborted) return
-        const offer = rideOfferOf(raw, fromHeight, toHeight)
+    const ask = sharedQuote(apiUrl, fromHeight, toHeight)
+    ask.promise
+      .then((offer) => {
+        if (gone) return
         setState(offer ? { status: 'ready', offer } : { status: 'unavailable' })
       })
-      .catch(() => { if (!abort.signal.aborted) setState({ status: 'unavailable' }) })
-    return () => abort.abort()
+      .catch(() => { if (!gone) setState({ status: 'unavailable' }) })
+    return () => { gone = true; ask.leave() }
   }, [offered, apiUrl, fromHeight, toHeight])
 
   return state

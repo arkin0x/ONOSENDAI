@@ -65,6 +65,7 @@ import { SCENE_CANVAS } from '../scene/sceneCanvas'
 import { SmashConfirm } from './SmashConfirm'
 import { useAirPlace } from '../store/useAirPlace'
 import { AirStepper } from './AirStepper'
+import { toggleAirPlacing } from '../store/airSwitch'
 import { Swatch } from './Swatch'
 import { SurveyCard } from './SurveyCard'
 import { autoOpenSurveyCard, openSurveyCard } from './surveyCard'
@@ -466,6 +467,14 @@ export function terrainPointer(on: EventTarget): () => void {
     terrainInput.swallowTap = false
     const c = onScene(e)
     if (!c || useTerrain.getState().sheet) return
+    // The wheel pressed (owner: "clicking the mouse wheel should toggle off/on air placement"), captured or not: the number
+    // under PLACE flips, and where it is hidden (no ghost belongs) a short word says so. Scrolling is a wheel event, not this.
+    if (e.pointerType === 'mouse' && e.button === 1) {
+      e.preventDefault()
+      const on = toggleAirPlacing()
+      if (useAirPlace.getState().ghost === 'off') useTerrain.getState().say(on ? 'AIR PLACEMENT ON' : 'AIR PLACEMENT OFF')
+      return
+    }
     // The mouse captured (terrainMouseLock): a click mines and a right click places at the cross.
     if (e.pointerType === 'mouse' && mouseLocked()) {
       if (e.button === 0) terrainInput.action = { kind: 'mine', at: null }
@@ -497,6 +506,10 @@ export function terrainPointer(on: EventTarget): () => void {
     end()
   }
   const menu = (e: Event): void => { if (onScene(e)) e.preventDefault() }
+  // The wheel's press starts the browser's autoscroll on mousedown: stopped there.
+  const mid = (ev: Event): void => { if ((ev as MouseEvent).button === 1 && onScene(ev)) ev.preventDefault() }
+  on.addEventListener('mousedown', mid, true)
+  on.addEventListener('auxclick', mid, true)
   on.addEventListener('pointerdown', down, true)
   on.addEventListener('pointermove', move, true)
   on.addEventListener('pointerup', up, true)
@@ -506,6 +519,8 @@ export function terrainPointer(on: EventTarget): () => void {
     end()
     // Leaving TERRAIN never leaves a press swallowed.
     terrainInput.swallowTap = false
+    on.removeEventListener('mousedown', mid, true)
+    on.removeEventListener('auxclick', mid, true)
     on.removeEventListener('pointerdown', down, true)
     on.removeEventListener('pointermove', move, true)
     on.removeEventListener('pointerup', up, true)

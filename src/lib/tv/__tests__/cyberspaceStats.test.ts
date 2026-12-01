@@ -25,11 +25,14 @@ import { hopEvent, nextId } from '../../__tests__/chainFixtures'
 import { DAY_S, WEEK_S, arrivalTimes, keyChains, type BagRecord } from '../../countingRules'
 import { loadV1HopList } from '../../v1HopList'
 import ownerChain from '../../__tests__/vectors/owner-chain-e8ed3798-through-2026-09-04.json'
-import { READ_OVERLAP_S, READ_WHOLE_S, bagsHiddenAt, chainLengthAt, loadCensus } from '../stats'
+import { READ_OVERLAP_S, bagsHiddenAt, loadCensus } from '../stats'
+import { Reader, newTallyCache } from '../chainTally'
+import { countChainAt } from '../tickerChain'
+import { matchFilter } from 'nostr-tools'
 import { V2_EPOCH } from '../tape'
 import {
   AGENTS_FUN_FACT, BEATS, BOARD_ORDER, STATS_GAP_MS, STATS_MIN_ROWS, STATS_TAG, asOfHour, asOfWords, boardFor, breakMayStart, countStats, forcedBoard,
-  PROFILE_HOLD_MS, STATS_ON_SITE, isAgentProfile, loadStatsReads, nextBoard, profilesSettled, rankRows, readActions, statsOn, statNumber, statsEveryMs, statsFirstMs, statsLength, type StatsBoard, type StatsFilter, type StatsSnapshot,
+  PROFILE_HOLD_MS, STATS_ON_SITE, isAgentProfile, nextBoard, profilesSettled, rankRows, statsOn, statNumber, statsEveryMs, statsFirstMs, statsLength, type StatsBoard, type StatsFilter, type StatsSnapshot,
 } from '../cyberspaceStats'
 import { AD_EVERY_MS, BROADCAST_AD_EVERY_MS, AD_IN_MS } from '../hosakaAd'
 import { EXPLAINER_AD_GAP_MS } from '../explainer'
@@ -97,14 +100,22 @@ describe('the counts (countStats), as of the hour', () => {
   it('LONGEST CHAIN and the ticker\'s CHAIN OF n ACTIONS are one number, fork, gap and respawn alike', async () => {
     const w = world()
     const snap = await countStats(w.input, AS_OF, 0)
+    // A relay holding the world as of the hour, answering REQ and COUNT.
+    const held = w.input.actions.filter((e) => e.created_at <= AS_OF).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? 1 : -1))
+    const reader = new Reader(
+      async (f) => [{ url: 'wss://relay.test', outcome: 'answered' as const, events: held.filter((e) => matchFilter(f, e as never)).slice(0, Math.min(f.limit ?? 500, 500)) }],
+      async (f) => held.filter((e) => matchFilter(f, e as never)).length,
+      undefined, () => 0, async () => {},
+    )
+    const cache = newTallyCache()
+    const ticker = async (pk: string): Promise<number> => (await countChainAt(reader, cache, pk, AS_OF)) ?? -1
     for (const pk of [ARKINOX, w.agent, w.p1, w.p2, w.p3, w.forker, w.gapper, w.phoenix, w.fresh]) {
-      // The ticker reads a key's own actions (lib/tv/stats loadChainHistory) and counts as of the tape's moment.
-      const history = { pubkey: pk, events: w.input.actions.filter((e) => e.pubkey === pk) }
-      expect(chainLengthAt(history, AS_OF), pk.slice(0, 8)).toBe(snap.chain.get(pk) ?? 0)
+      // The ticker counts a key's current chain as of the tape's moment (lib/tv/tickerChain): COUNT and the edges.
+      expect(await ticker(pk), pk.slice(0, 8)).toBe(snap.chain.get(pk) ?? 0)
     }
     const board = boardFor('longest-chain', snap, nobody)!
     expect(board.kind).toBe('ranking')
-    if (board.kind === 'ranking') for (const r of board.rows) expect(chainLengthAt({ pubkey: r.pubkey, events: w.input.actions.filter((e) => e.pubkey === r.pubkey) }, AS_OF)).toBe(r.value)
+    if (board.kind === 'ranking') for (const r of board.rows) expect(await ticker(r.pubkey)).toBe(r.value)
   })
 })
 
@@ -326,20 +337,18 @@ describe('the break\'s clock (breakMayStart)', () => {
 })
 
 describe('the reads', () => {
-  it('ask for the v2 movement events from V2_EPOCH, never v1 history, and not by A; the census asks for the deletions scoped by k', async () => {
+  it('the census asks for the deletions scoped by k, and keeps every v2 spawn (lib/tv/chainTally reads chains from them)', async () => {
     const asked: unknown[] = []
-    const ask = async (f: unknown) => { asked.push(f); return [{ url: 'wss://relay.test', outcome: 'answered' as const, events: [] }] }
-    expect(await loadStatsReads(ask as never)).toEqual({ actions: [] })
-    expect(asked).toContainEqual(expect.objectContaining({ kinds: [3333], since: V2_EPOCH }))
-    // Not scoped by A: a chain follows every event whatever its A (spec 8.9 rule 1); a game's own actions left out would cut it short.
-    expect(asked.some((f) => (f as Record<string, unknown>)['#A'] !== undefined)).toBe(false)
-    // A since before V2_EPOCH is V2_EPOCH.
-    await loadStatsReads(ask as never, 5)
-    expect(asked[asked.length - 1]).toEqual(expect.objectContaining({ since: V2_EPOCH }))
-    await loadCensus(ask as never)
+    const pk = key()
+    const spawn = walk(pk, AS_OF - DAY_S, 0)[0]
+    const ask = async (f: unknown) => { asked.push(f); return [{ url: 'wss://relay.test', outcome: 'answered' as const, events: (f as { kinds: number[] }).kinds[0] === 3333 ? [spawn] : [] }] }
+    const census = await loadCensus(ask as never)
     expect(asked).toContainEqual(expect.objectContaining({ kinds: [5], '#k': ['33330', '33331'] }))
     // Never a bare kind 5 read.
     expect(asked.filter((f) => (f as { kinds: number[] }).kinds[0] === 5 && !(f as Record<string, unknown>)['#k'])).toEqual([])
+    // The only movement read is the spawns, from V2_EPOCH: never every movement event.
+    expect(asked.filter((f) => (f as { kinds: number[] }).kinds[0] === 3333)).toEqual([expect.objectContaining({ '#A': ['spawn'], since: V2_EPOCH })])
+    expect(census.spawns).toEqual([spawn])
     expect(WEEK_S).toBe(7 * DAY_S)
   })
 
@@ -357,25 +366,6 @@ describe('the reads', () => {
 
 describe('reading only what is new (review of #537)', () => {
   const answer = (events: NostrEvent[]) => [{ url: 'wss://relay.test', outcome: 'answered' as const, events }]
-
-  it('the movement events: whole the first time, then since the last read less a day, merged; whole again after a day', async () => {
-    const pk = key()
-    const old = walk(pk, AS_OF - 3 * DAY_S, 2)
-    const fresh = walk(pk, AS_OF + 600, 1)
-    const asked: Array<Record<string, unknown>> = []
-    let serve = old
-    const ask = async (f: Record<string, unknown>) => { asked.push(f); return answer(serve.filter((e) => e.created_at >= (f.since as number))) }
-    const first = await readActions(ask as never, null, AS_OF)
-    expect(asked[0].since).toBe(V2_EPOCH)
-    expect(first.byId.size).toBe(3)
-    serve = [...old, ...fresh]
-    const second = await readActions(ask as never, first, AS_OF + 3600)
-    expect(asked[1].since).toBe(AS_OF - READ_OVERLAP_S)
-    expect(second.byId.size).toBe(5)
-    expect(second.wholeAt).toBe(AS_OF)
-    await readActions(ask as never, second, AS_OF + READ_WHOLE_S)
-    expect(asked[2].since).toBe(V2_EPOCH)
-  })
 
   it('the census: whole the first time, then only what is new, merged by id', async () => {
     const pk = key()

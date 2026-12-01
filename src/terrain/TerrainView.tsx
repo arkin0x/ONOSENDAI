@@ -68,7 +68,7 @@ import { AirStepper } from './AirStepper'
 import { toggleAirPlacing } from '../store/airSwitch'
 import { Swatch } from './Swatch'
 import { SurveyCard } from './SurveyCard'
-import { autoOpenSurveyCard, openSurveyCard } from './surveyCard'
+import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, useSurveyCard } from './surveyCard'
 import { useStarredChunks } from '../store/starredChunks'
 
 /** A press held this long without moving places (a long press). */
@@ -734,7 +734,9 @@ export function abandonCard(): void {
 /**
  * TERRAIN's own keys, heard on `on` (the window, in capture) ahead of the rest:
  * the tools, T and Esc; G is a hold (surveyHold.ts), its repeats ignored and its
- * release before the end a cancel. H is not TERRAIN's: it goes to HOP, as everywhere
+ * release before the end a cancel. With the FIELD SURVEY card open, G closes it
+ * (owner, 2026-12-01: "I want G to close the Field Survey if it's open"): the
+ * tap that opened it closes it, and nothing is surveyed behind it. H is not TERRAIN's: it goes to HOP, as everywhere
  * (hooks/useKeyboard.ts). Returns what stops them.
  */
 export function terrainKeys(on: EventTarget): () => void {
@@ -751,6 +753,8 @@ export function terrainKeys(on: EventTarget): () => void {
     if (st.sheet) return
     const slot = slotKey(e.code)
     if (slot !== null) { take(); st.selectSlot(slot); return }
+    // G with the card open closes it; a repeat (G still held from the survey that opened it) does nothing.
+    if (e.code === 'KeyG' && useSurveyCard.getState().open !== null) { take(); if (!e.repeat) closeSurveyCard(); return }
     if (e.code === 'KeyG') { take(); if (!e.repeat) { if (cardChunkHere() && st.surveying.length === 0 && useSurveyHold.getState().since === null) pressCard(); else holdSurvey() } return }
     // G held where DEVELOP is offered: Shift switches the hold to DEVELOP while it is down (the finger's slide up), and back on its release.
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && useSurveyHold.getState().since !== null && useSurveyHold.getState().offer && !useTutorial.getState().active) { take(); if (!e.repeat) switchSurveyHold('develop'); return }

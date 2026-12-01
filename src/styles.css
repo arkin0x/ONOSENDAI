@@ -17795,12 +17795,14 @@ div.bpt-tile__hit { cursor: default; }
   font: inherit;
   text-align: left;
   background: linear-gradient(90deg, rgba(255, 181, 71, 0.08), rgba(255, 181, 71, 0.02));
-  border: 1px solid rgba(211, 154, 60, 0.28);
-  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  border: 0;
+  /* The house chamfer (hud/ui/chamfer.css): the line runs along both cut corners too. */
+  --chamfer: 8px;
+  --border-c: rgba(211, 154, 60, 0.28);
   cursor: pointer;
 }
-.saved-row:hover, .saved-row:focus-visible { border-color: rgba(255, 207, 74, 0.6); background: linear-gradient(90deg, rgba(255, 207, 74, 0.14), rgba(255, 181, 71, 0.03)); }
-.saved-row.is-guided { border-color: var(--sv-gold); box-shadow: inset 2px 0 0 var(--sv-gold); }
+.saved-row:hover, .saved-row:focus-visible { --border-c: rgba(255, 207, 74, 0.6); background: linear-gradient(90deg, rgba(255, 207, 74, 0.14), rgba(255, 181, 71, 0.03)); }
+.saved-row.is-guided { --border-c: var(--sv-gold); box-shadow: inset 2px 0 0 var(--sv-gold); }
 .saved-row__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .saved-row__name { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 12.5px; font-weight: 700; color: #ffe9b0; }
 .saved-row__name > svg { flex: none; color: var(--sv-gold); }
@@ -17810,7 +17812,7 @@ div.bpt-tile__hit { cursor: default; }
 .saved-row__date { font-size: 9px; letter-spacing: 0.06em; opacity: 0.85; }
 .saved-row__where { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 64px; }
 .saved-row__dist { font-size: 10px; font-variant-numeric: tabular-nums; color: var(--sv-ink); white-space: nowrap; }
-.saved-row--removed { grid-template-columns: minmax(0, 1fr) auto; cursor: default; padding-left: 14px; border-style: dashed; background: rgba(0, 0, 0, 0.18); }
+.saved-row--removed { grid-template-columns: minmax(0, 1fr) auto; cursor: default; padding-left: 14px; --border-c: rgba(211, 154, 60, 0.18); background: rgba(0, 0, 0, 0.18); }
 .saved-row__removed-words { font-size: 11px; color: var(--sv-dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .saved-undo {
   --cham-cut: 6px;
@@ -17870,7 +17872,7 @@ div.bpt-tile__hit { cursor: default; }
 .saved-where__hint { font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--sv-dim); }
 .saved-where__words { font-size: 11px; color: var(--sv-dim); }
 /* The locator: a radar inset in the card's copper, the sun at the top, the chunk a gold star. */
-.saved-locator { flex: none; display: block; background: radial-gradient(circle at 50% 50%, rgba(255, 181, 71, 0.09), rgba(0, 0, 0, 0.35) 70%); clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); }
+.saved-locator { flex: none; display: block; background: radial-gradient(circle at 50% 50%, rgba(255, 181, 71, 0.09), rgba(0, 0, 0, 0.35) 70%); --chamfer: 10px; }
 .saved-locator__rim { fill: none; stroke: rgba(211, 154, 60, 0.55); stroke-width: 1; }
 .saved-locator__ring { fill: none; stroke: rgba(211, 154, 60, 0.25); stroke-width: 1; stroke-dasharray: 2 3; }
 .saved-locator__axis { stroke: rgba(211, 154, 60, 0.16); stroke-width: 1; }

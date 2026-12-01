@@ -306,7 +306,7 @@ export function SurveyCard(): JSX.Element | null {
             >
               <Star size={15} strokeWidth={2.25} aria-hidden fill={starred ? 'currentColor' : 'none'} />
             </button>
-            <ModalClose onClose={closeSurveyCard} title="Close (Esc)" />
+            <ModalClose onClose={closeSurveyCard} title="Close (G or Esc)" />
           </div>
           <StarLine chunk={key} rare={rare} starred={starred} removed={removed} />
           <div className="survey-card__body">

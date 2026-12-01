@@ -534,7 +534,7 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['Wheel click', 'air placement on or off'],
       ['1 to 9', 'choose a block'],
       ['I', 'inventory'],
-      ['G', 'survey the chunk here or ahead'],
+      ['G', 'survey the chunk here or ahead; open or close its survey card'],
       ['T / Esc', 'back to the mode you came from'],
     ],
     hint: 'TERRAIN walks the blocks of the chunks you surveyed: every step goes to your chain, as in WALK. Mine and place within 16 blocks of your avatar.',

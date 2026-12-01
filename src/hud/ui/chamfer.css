@@ -108,6 +108,7 @@
   .mining__tile,
   .survey-card,
   .survey-card__tray,
+  .saved-row,
   .walklock__hint
 ) {
   /* The defaults again, so nothing is inherited where @property is missing. */
@@ -172,6 +173,7 @@
   .mining__tile,
   .survey-card,
   .survey-card__tray,
+  .saved-row,
   .walklock__hint
 )::before {
   --chamfer: inherit;
@@ -219,7 +221,8 @@
   .item-chip,
   .mining__mode,
   .survey-meter__cell,
-  .terrain-crew-chip
+  .terrain-crew-chip,
+  .saved-locator
 ) {
   --chamfer: 8px;
   clip-path: polygon(var(--chamfer, 8px) 0, 100% 0, 100% calc(100% - var(--chamfer, 8px)), calc(100% - var(--chamfer, 8px)) 100%, 0 100%, 0 var(--chamfer, 8px));

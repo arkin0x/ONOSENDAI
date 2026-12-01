@@ -12,7 +12,7 @@
  * same gates, prices and HOSAKA invoice, and the same words when a press
  * is refused. The menu keeps its buttons.
  *
- * Fixed places, so nothing moves under a finger: BOARD holds the left third
+ * Fixed places, so nothing moves under a finger: BOARD holds the left column
  * in every state (BOARDED once you are on the line), and the rest of the
  * row is RIDE, or RIDE HERE and RIDE VIA HOSAKA once HOSAKA is asked. The
  * pay terms keep their line while HOSAKA is asked and show with the price.
@@ -26,6 +26,7 @@ import { useRef } from 'react'
 import type { MouseEvent } from 'react'
 import { useHyperspace } from '../store/useHyperspace'
 import { PayTerms } from './ui/PayTerms'
+import { say } from '../newcomer/names'
 import { BoardButton, boardFromAnywhere, RideButton, RideHereButton, RideHosakaButton, RideReasons, useRideControls } from './HyperspacePanel'
 
 /** How long after the controls appear a press on them is ignored, in milliseconds. */
@@ -72,7 +73,7 @@ export function ChipRide({ guardMs = OPEN_GUARD_MS, now = () => performance.now(
       <hr className="linescrub__hr" />
       <div className={`chipride__row ${priced ? 'is-priced' : ''}`}>
         {c.onLine
-          ? <button className="hyper__btn hyper__btn--board" disabled>BOARDED</button>
+          ? <button className="hyper__btn hyper__btn--board" disabled>{say('BOARDED', c.plain)}</button>
           : <BoardButton c={c} onBoard={boardKeepingOverlay} />}
         {priced ? (
           <>

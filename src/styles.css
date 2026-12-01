@@ -7764,6 +7764,12 @@ select.avatars__input option:checked {
 .chipride .hyper__choicelabel { grid-area: label; }
 .chipride .hyper__choicemeta { grid-area: meta; font-size: 9px; letter-spacing: 0.06em; max-width: 100%; }
 
+/* A narrow phone: tighter letters, never a smaller size, so RIDE VIA HOSAKA still fits its column. */
+@media (max-width: 400px) {
+  .chipride .hyper__btn { padding: 0 3px; letter-spacing: 0.04em; }
+  .chipride .hyper__choicemeta { letter-spacing: 0.02em; }
+}
+
 /* The pay terms keep their line while HOSAKA is asked, shown with the price. */
 .chipride__terms .hyper__terms {
   margin-top: 4px;

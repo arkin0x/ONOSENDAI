@@ -46,6 +46,12 @@ cd ../cyberspace-cli-js && npm install && npm run build
 
 ## Browsers
 
+**For now, Apple devices are held at the door.** Every iPhone, iPad and Mac
+sees "Apple compatibility is coming. Please use any other device." until the
+app works there (2026-12-01). To test on Apple hardware, open any page with
+`?apple=1`; the device remembers it, and `?apple=0` undoes it
+(`src/lib/preflight.ts`). What follows holds once they are let back in.
+
 The oldest browser ONOSENDAI supports is **Safari 15.4**, so the minimum
 for iPhone and iPad is **iOS / iPadOS 15.4**. On iPhone and iPad every
 browser (Safari, Brave, Chrome, Firefox) runs on Apple's WebKit, so the

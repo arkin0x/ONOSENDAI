@@ -81,7 +81,8 @@ export const CHAIN_RULES_EPOCH = 2
  * Read by vite.config.ts at build time, like the rest of this file. The deploy's
  * own chain store, which every running build obeys (lib/chainStore.ts).
  */
-import { CHAIN_COMPACT, CHAIN_STORE_VERSION } from './chainStoreVersion'
+import { CHAIN_STORE_VERSION } from './chainStoreVersion'
+import { CHAIN_COMPACT } from './chainCompactVersion'
 import { WORKSHOP_SCHEMA } from './workshopSchema'
 
 /** Where every deploy serves its version file, from the site root. */

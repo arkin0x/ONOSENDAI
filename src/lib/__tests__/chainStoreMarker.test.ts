@@ -88,9 +88,23 @@ describe('a move while the first whole-chain commit runs', () => {
       expect(await cs.chainLanded(pk, evs[40].id)).toBe(true)
       await new Promise((r) => setTimeout(r, 600))
       expect(said).toEqual([])
-      // The spare key holds the unsent move alone, never the chain the relays already have.
+      // A small save not committed goes to the spare key whole, the unsent move with it.
       cs.flushRowsToTail()
-      expect(cs.readTail(pk).map((e) => e.id)).toEqual([evs[40].id])
+      expect(cs.readTail(pk).map((e) => e.id)).toEqual(evs.map((e) => e.id))
+    } finally { hang.on = false }
+  })
+})
+
+describe('the spare key', () => {
+  it('past 200 actions not committed, it keeps only what no relay has: a whole chain from the relays is too big for it', async () => {
+    const cs = await import('../chainStore')
+    hang.on = true
+    try {
+      const evs = Array.from({ length: 301 }, (_, i) => action(i))
+      cs.noteCommitted(pk, [], [])
+      cs.saveRows(pk, { events: evs, isPublished: (id: string) => id !== evs[300].id, nip01Of: () => 1 as const, held: false, stats: {}, savedAt: 1 })
+      cs.flushRowsToTail()
+      expect(cs.readTail(pk).map((e) => e.id)).toEqual([evs[300].id])
     } finally { hang.on = false }
   })
 })

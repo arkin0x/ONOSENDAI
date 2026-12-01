@@ -133,7 +133,8 @@ describe('where it is used', () => {
     expect(chains).toMatch(/gatherChain\(\(f\) => query\(f, \{ \.\.\.CHAIN_READ, offThread: true, onAnswers: opts\.onAnswers \}\)/)
     // A catch-up's every question on both paths (chains.ts catchUpAsker): the first, the pages, a missing event by id.
     expect(chains).toMatch(/firstQuestion\(f, maxWait, \{ \.\.\.read, offThread: true, untilSilent: silent\(FIRST_SILENT\), onAnswers: opts\.onAnswers \}/)
-    expect(chains).toMatch(/const read2: ReadOptions = \{ perRelay: true, offThread: true, onAnswers: opts\.onAnswers \}/)
+    // A page's answers go to onPageAnswers first (selfSync.ts compacts the canonical relay's), then onAnswers.
+    expect(chains).toMatch(/const read2: ReadOptions = \{ perRelay: true, offThread: true, onAnswers: \(answers\) => \{ opts\.onPageAnswers\?\.\(answers\); opts\.onAnswers\?\.\(answers\) \} \}/)
     expect(chains.match(/offThread: true/g)).toHaveLength(3)
   })
   it('the pool checks everything else as it lands', () => {

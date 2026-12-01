@@ -28,7 +28,8 @@ import { PROBE_VERSION } from './eventDb/probe'
 import { checkVersion, useVersionGate } from './versionGate'
 import { BATCH_FROM_ROWS, type ChainCommit, type ChainRead, type ChainRecord, type ChainSource, type MigrationResult, type SlimRun } from './eventDb/chainRows'
 import type { Nip01Flag } from './eventDb/schema'
-import { CHAIN_COMPACT, CHAIN_ROWS_ON_WEBKIT, CHAIN_STORE_VERSION } from './chainStoreVersion'
+import { CHAIN_ROWS_ON_WEBKIT, CHAIN_STORE_VERSION } from './chainStoreVersion'
+import { CHAIN_COMPACT } from './chainCompactVersion'
 import { checkSignatures, sigCheckDeadlineMs } from './sigCheck'
 import { CANONICAL_URL, flushCanonicalNotes } from './canonicalHeld'
 import { rulesHeld, type NostrEvent } from './events'
@@ -154,7 +155,7 @@ const COMPACT_OFF_KEY = 'onosendai:chain-compact-off'
 /** Compaction is off on this page: the deploy said so, now or on an earlier load (compactionAllowed). */
 let compactOff = ((): boolean => { try { return localStorage.getItem(COMPACT_OFF_KEY) !== null } catch { return false } })()
 
-/** The compaction switch, as the deploy's version file says it (lib/chainStoreVersion.ts CHAIN_COMPACT). */
+/** The compaction switch, as the deploy's version file says it (lib/chainCompactVersion.ts CHAIN_COMPACT). */
 useVersionGate.subscribe((s, prev) => {
   if (!s.deployed || s.deployed === prev.deployed) return
   const yes = s.deployed.chainCompact === 1

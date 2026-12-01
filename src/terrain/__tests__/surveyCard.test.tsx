@@ -8,6 +8,9 @@
  * - A tap on CARD (or G) opens the card at once; held past a tap with a chunk
  *   ahead open to survey, it becomes SURVEY's hold for that chunk, and letting
  *   go before the end cancels it; held with none ahead, it opens the card.
+ * - G with the card open closes it (owner, 2026-12-01: "I want G to close the
+ *   Field Survey if it's open"), wherever you are, and surveys nothing behind
+ *   it; a repeat of a G held from before it opened leaves it open.
  * - The card shows the ground, the hardness, the stamp's date, the recipe
  *   line for a Glowcore here, each kind with how many are visible and how
  *   many buried ("2 visible · 5 buried", "all visible", "all buried"), and
@@ -53,7 +56,7 @@ vi.mock('../../store/useTerrain', async (orig) => {
 
 import { createElement } from 'react'
 import { mount, textOf, type Host, type Mounted } from '../../test/elementRoot'
-import { TerrainView, LONG_PRESS_MS, pressCard, releaseCard, abandonCard } from '../TerrainView'
+import { TerrainView, LONG_PRESS_MS, pressCard, releaseCard, abandonCard, terrainKeys } from '../TerrainView'
 import { CORE_CAPTION, SurveyCard, tallyLine, visibilityLine } from '../SurveyCard'
 import { setTerrainSession, terrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -211,6 +214,54 @@ describe('SURVEY\'s slot', () => {
     abandonCard()
     expect(releaseCard()).toBe(false)
     expect(useSurveyCard.getState().open).toBeNull()
+  })
+
+  it('G opens the card and G closes it; a held G\'s repeats leave it open; with the card open G never surveys', async () => {
+    const press = (on: EventTarget, type: 'keydown' | 'keyup', repeat = false): void => {
+      const e = new Event(type, { cancelable: true })
+      Object.assign(e, { code: 'KeyG', repeat, metaKey: false, ctrlKey: false, altKey: false })
+      on.dispatchEvent(e)
+    }
+    const real = useTerrain.getState().survey
+    const survey = vi.fn(async () => {})
+    useTerrain.setState({ survey })
+    const on = new EventTarget()
+    const stop = terrainKeys(on)
+    try {
+      aim.card = 'here'
+      aim.target = 'ahead'
+      // A tap of G opens the card as it lifts.
+      press(on, 'keydown')
+      press(on, 'keyup')
+      expect(useSurveyCard.getState().open).toBe('here')
+      // A repeat (G held on from before the card opened) leaves it open.
+      press(on, 'keydown', true)
+      expect(useSurveyCard.getState().open).toBe('here')
+      // The next G closes it, and its lift opens nothing again.
+      press(on, 'keydown')
+      expect(useSurveyCard.getState().open).toBeNull()
+      press(on, 'keyup')
+      expect(useSurveyCard.getState().open).toBeNull()
+      // A card opened anywhere else (a survey that completed, ground open to survey all round): G closes it and no survey hold starts behind it.
+      aim.card = null
+      openSurveyCard('far')
+      press(on, 'keydown')
+      expect(useSurveyCard.getState().open).toBeNull()
+      expect(useSurveyHold.getState().since).toBeNull()
+      await wait(LONG_PRESS_MS + 40)
+      press(on, 'keyup')
+      expect(useSurveyHold.getState().since).toBeNull()
+      expect(useSurveyCard.getState().open).toBeNull()
+      expect(survey).not.toHaveBeenCalled()
+      // With the card closed, G is SURVEY's hold again.
+      press(on, 'keydown')
+      expect(useSurveyHold.getState().since).not.toBeNull()
+      press(on, 'keyup')
+      expect(useSurveyHold.getState().since).toBeNull()
+    } finally {
+      stop()
+      useTerrain.setState({ survey: real })
+    }
   })
 })
 

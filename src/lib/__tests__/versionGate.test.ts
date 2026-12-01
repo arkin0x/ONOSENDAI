@@ -59,7 +59,7 @@ afterEach(() => {
 
 describe('the version file', () => {
   it('is the build id and the epoch this build requires', () => {
-    expect(versionFileOf('abc123')).toEqual({ build: 'abc123', minChainEpoch: CHAIN_RULES_EPOCH, chainStore: 2, minWorkshopSchema: WORKSHOP_SCHEMA, chainCompact: 0 })
+    expect(versionFileOf('abc123')).toEqual({ build: 'abc123', minChainEpoch: CHAIN_RULES_EPOCH, chainStore: 2, minWorkshopSchema: WORKSHOP_SCHEMA, chainCompact: 1 })
     // The compaction switch reads back; anything but a whole number is no word.
     expect(parseVersionFile({ build: 'abc', minChainEpoch: 2, chainCompact: 0 })).toEqual({ build: 'abc', minChainEpoch: 2, chainCompact: 0 })
     expect(parseVersionFile({ build: 'abc', minChainEpoch: 2, chainCompact: 'on' })).toEqual({ build: 'abc', minChainEpoch: 2 })

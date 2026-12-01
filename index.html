@@ -81,12 +81,14 @@
 
         // Apple devices are held at the door until they work (arkinox, 2026-12-01: the tutorial's chest never appears on the latest iPhone or macOS).
         // ?apple=1 lets this device in for testing and remembers it; ?apple=0 forgets it (src/lib/preflight.ts).
-        var pass = null, m = /[?&]apple=([01])/.exec((w.location && w.location.search) || '');
+        // A Macintosh that is not on a Mac (Firefox for Android's desktop site says Macintosh, on Linux) is let in.
+        var held = apple && (!/Macintosh/.test(navigator.userAgent) || !navigator.platform || /Mac|iP/.test(navigator.platform));
+        var pass = null, m = /[?&]apple=([01])(?:&|$)/.exec((w.location && w.location.search) || '');
         try {
           if (m) w.localStorage.setItem('onosendai.appleTest', m[1]);
           pass = w.localStorage.getItem('onosendai.appleTest');
         } catch (e) { pass = m && m[1]; }
-        if (apple && pass !== '1') {
+        if (held && pass !== '1') {
           w.__onosendaiUnsupported = ['Apple'];
           show('Apple compatibility is coming', ['Please use any other device.'], null, false, true);
           return;

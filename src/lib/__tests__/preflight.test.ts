@@ -43,7 +43,15 @@ function storage(init: Record<string, string> | null) {
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, String(v)) }, map: m }
 }
 
-function run({ webgl2 = true, strip = '', drawn = false, parsed = true, ua = ANDROID, search = '', stored = {} as Record<string, string> | null } = {}) {
+/** What navigator.platform says on the device that sends `ua`. */
+function platformOf(ua: string): string {
+  if (/iPhone/.test(ua)) return 'iPhone'
+  if (/iPad|Macintosh/.test(ua)) return 'MacIntel'
+  if (/Windows/.test(ua)) return 'Win32'
+  return 'Linux armv8l'
+}
+
+function run({ webgl2 = true, strip = '', drawn = false, parsed = true, ua = ANDROID, platform = undefined as string | undefined, search = '', stored = {} as Record<string, string> | null | 'getter' } = {}) {
   const listeners: Record<string, Array<(e?: unknown) => void>> = {}
   const timers: Array<() => void> = []
   const root = { innerHTML: WORDMARK }
@@ -51,9 +59,8 @@ function run({ webgl2 = true, strip = '', drawn = false, parsed = true, ua = AND
   let rootThere = parsed
   const docListeners: Record<string, Array<() => void>> = {}
   const page: Record<string, unknown> = {
-    navigator: { userAgent: ua },
+    navigator: { userAgent: ua, platform: platform ?? platformOf(ua) },
     location: { search },
-    localStorage: storage(stored),
     document: {
       getElementById: (id: string) => (id === 'root' && rootThere ? root : null),
       addEventListener: (type: string, fn: () => void) => { (docListeners[type] ??= []).push(fn) },
@@ -61,6 +68,10 @@ function run({ webgl2 = true, strip = '', drawn = false, parsed = true, ua = AND
     addEventListener: (type: string, fn: (e?: unknown) => void) => { (listeners[type] ??= []).push(fn) },
     setTimeout: (fn: () => void) => { timers.push(fn) },
   }
+  // 'getter': a browser where even reading localStorage throws.
+  const store = stored === 'getter' ? null : storage(stored)
+  if (store) page.localStorage = store
+  else Object.defineProperty(page, 'localStorage', { get() { throw new Error('SecurityError') } })
   if (drawn) page.__onosendaiDrawn = true
   if (webgl2) page.WebGL2RenderingContext = function WebGL2RenderingContext() {}
   page.window = page
@@ -73,7 +84,7 @@ function run({ webgl2 = true, strip = '', drawn = false, parsed = true, ua = AND
     for (const fn of listeners[type] ?? []) fn(e)
   }
   const elapse = (): void => { for (const fn of timers.splice(0)) fn() }
-  return { page: page as Page, root, fire, elapse, store: page.localStorage as ReturnType<typeof storage> }
+  return { page: page as Page, root, fire, elapse, store }
 }
 
 describe('the preflight', () => {
@@ -126,13 +137,42 @@ describe('the preflight', () => {
     const opened = run({ ua: IPAD, search: '?apple=1' })
     expect(opened.page.__onosendaiUnsupported).toBeUndefined()
     expect(opened.root.innerHTML).toBe(WORDMARK)
-    expect(opened.store.map!.get('onosendai.appleTest')).toBe('1')
+    expect(opened.store?.map?.get('onosendai.appleTest')).toBe('1')
 
     expect(run({ ua: IPAD, stored: { 'onosendai.appleTest': '1' } }).page.__onosendaiUnsupported).toBeUndefined()
     expect(run({ ua: IPAD, search: '?x=2&apple=0', stored: { 'onosendai.appleTest': '1' } }).page.__onosendaiUnsupported).toEqual(['Apple'])
     // No storage at all (a private window): ?apple=1 still lets this load in, and without it the door holds.
     expect(run({ ua: IPAD, search: '?apple=1', stored: null }).page.__onosendaiUnsupported).toBeUndefined()
     expect(run({ ua: IPAD, stored: null }).page.__onosendaiUnsupported).toEqual(['Apple'])
+    expect(run({ ua: IPAD, search: '?apple=0', stored: null }).page.__onosendaiUnsupported).toEqual(['Apple'])
+    expect(run({ ua: IPAD, search: '?apple=1', stored: 'getter' }).page.__onosendaiUnsupported).toBeUndefined()
+    expect(run({ ua: IPAD, stored: 'getter' }).page.__onosendaiUnsupported).toEqual(['Apple'])
+    // Only apple=1 itself: not pineapple=1, not apple=10.
+    expect(run({ ua: IPAD, search: '?pineapple=1' }).page.__onosendaiUnsupported).toEqual(['Apple'])
+    expect(run({ ua: IPAD, search: '?apple=10' }).page.__onosendaiUnsupported).toEqual(['Apple'])
+  })
+
+  it('lets every other device in: Windows, Linux, ChromeOS, Android, and Android asking for the desktop site', () => {
+    for (const [ua, platform] of [
+      ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', undefined],
+      ['Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0', 'Linux x86_64'],
+      ['Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'Linux x86_64'],
+      [ANDROID, undefined],
+      // Firefox for Android's desktop site says Macintosh, but its platform is still Linux.
+      ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0', 'Linux armv8l'],
+    ] as const) {
+      const { page, root } = run({ ua, platform })
+      expect(page.__onosendaiUnsupported, ua).toBeUndefined()
+      expect(root.innerHTML, ua).toBe(WORDMARK)
+    }
+  })
+
+  it('run in the head before #root exists, it holds an Apple device once the document is parsed', () => {
+    const { page, root, fire } = run({ ua: IPAD, parsed: false })
+    expect(page.__onosendaiUnsupported).toEqual(['Apple'])
+    expect(root.innerHTML).toBe(WORDMARK)
+    fire('DOMContentLoaded')
+    expect(root.innerHTML).toMatch(/Apple compatibility is coming/)
   })
 
   it('run in the head before #root exists, it puts its page in once the document is parsed', () => {
@@ -145,7 +185,7 @@ describe('the preflight', () => {
 
   it('turns away Safari before 15.4 by what it lacks, not by its name', () => {
     for (const strip of ['delete Object.hasOwn;', 'delete Array.prototype.at;', 'delete Array.prototype.findLast;', 'delete window.structuredClone;']) {
-      const { page, root } = run({ strip })
+      const { page, root } = run({ strip, ua: IPAD, search: '?apple=1' })
       expect(page.__onosendaiUnsupported, strip).toEqual(['a recent web engine (Safari 15.4 or newer)'])
       expect(root.innerHTML, strip).toMatch(/class="cannot-run"/)
       expect(root.innerHTML, strip).not.toMatch(/Lockdown/)

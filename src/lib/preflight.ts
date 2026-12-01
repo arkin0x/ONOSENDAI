@@ -26,9 +26,12 @@
  * coming. Please use any other device." and nothing starts (arkinox,
  * 2026-12-01: the latest iPhone and macOS are equally broken; the tutorial's
  * chest never appears). iPadOS 13 and later reports Macintosh, so the one
- * check covers iPads. For testing on Apple hardware, open any page with
+ * check covers iPads; a Macintosh whose navigator.platform is not a Mac
+ * (Firefox for Android's desktop site, on Linux) is let in. For testing on Apple hardware, open any page with
  * ?apple=1: the device is let in and remembers it (localStorage
- * onosendai.appleTest); ?apple=0 puts it back behind the door. Remove this
+ * onosendai.appleTest, a dot and not the colon of the keys kvStore moves to
+ * IndexedDB, so it stays where this script can read it); ?apple=0 puts it
+ * back behind the door. Remove this
  * block once Apple works.
  *
  * Then the watch. If the app's first script never runs (a script the browser

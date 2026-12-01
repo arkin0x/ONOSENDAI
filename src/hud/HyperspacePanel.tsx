@@ -420,8 +420,14 @@ function hosakaRideLabel(status: string, progress: number | null, submitting: bo
 
 const kindLabel = (stop: Stop): string => (stop.kind === 'port' ? 'PORT' : 'LANDFALL')
 
-export function HyperspacePanel(): JSX.Element {
-  const building = useHyperspace((s) => s.field.building)
+/**
+ * Everything BOARD and the ride buttons decide from: one hook, read by the
+ * Hyperspace panel and by the HYPERSPACE chip's controls (arkinox,
+ * 2026-11-30: "copy the BOARD and the 2 ride buttons into the hyperspace
+ * chip"), so the two places can never disagree on when a button is lit, what
+ * a ride costs or which way is highlighted.
+ */
+export function useRideControls() {
   const sync = useHyperspace((s) => s.sync)
   const indexVersion = useHyperspace((s) => s.indexVersion)
   const destination = useHyperspace((s) => s.destination)
@@ -468,7 +474,6 @@ export function HyperspacePanel(): JSX.Element {
   const hosakaJob = cloud.job?.action === 'ride' ? cloud.job : null
   const cloudBusy = cloud.status !== 'idle' && cloud.status !== 'error'
   const hosakaRiding = hosakaPlanning || (hosakaJob !== null && cloudBusy)
-  const now = useNow(hosakaRiding ? 1000 : 0)
 
   // The pool's measured throughput prices a ride in wall-clock time before
   // you commit to it. Calibrated once, on every worker the ride uses; until
@@ -481,19 +486,6 @@ export function HyperspacePanel(): JSX.Element {
     calibrate().then((b) => { if (alive) setBench(b) }).catch(() => {})
     return () => { alive = false }
   }, [])
-
-  // Your station, live: from the same findStation the ride uses, so the
-  // panel can never promise one block and depart from another. §4.1 distance
-  // is the height of the smallest aligned cube holding both points, which
-  // ties routinely far from the line; §4.2 breaks ties to the lowest height,
-  // and a plain sort-order nearest can land on a different member of the tie.
-  // indexVersion is the store's signal that stops arrived, because the index
-  // itself is a mutable structure, not state.
-  const nearest = useMemo(() => {
-    const here = xyzToCoord(position.x, position.y, position.z, plane)
-    const asOf = useHyperspace.getState().tipHeight
-    return findStation(getStopIndex(), here, asOf ?? Number.MAX_SAFE_INTEGER)
-  }, [position, plane, indexVersion])
 
   // The cost estimate for the chosen destination, from the same findStation
   // call the ride itself will make, so the number you approve is the number
@@ -530,10 +522,164 @@ export function HyperspacePanel(): JSX.Element {
   // The highlighted choice follows the cloud profile; it is only a highlight.
   const best = rideChoice(profile, localMs === null ? null : localMs / 1000, offer, PAYMENT_SECONDS, rideIssue === null)
   const rideDisabled = inGame || !onLine || destination === null || zeroRide !== null || !ready || !ownChain || rideIssue !== null
+  const boardDisabled = inGame || !ownChain || !ready || destination === null || boarding
   // Why RIDE VIA HOSAKA is dark although the price is shown.
   const hosakaHeld = cloudBusy || cloud.job !== null
     ? 'Another HOSAKA job is in progress or kept in the Cloud compute panel'
     : null
+
+  return {
+    sync, ready, destination, ownChain, line, noMove, inGame, atStop, onLine,
+    progress, rideError, hosakaPlanning, boarding, tapPicks, plain, cloud,
+    hosakaJob, cloudBusy, hosakaRiding, estimate, zeroRide, rideIssue, localMs,
+    quote, offer, best, rideDisabled, boardDisabled, hosakaHeld,
+  }
+}
+
+/** What useRideControls reads, handed to the buttons and reason lines it lights. */
+export type RideControls = ReturnType<typeof useRideControls>
+
+/** BOARD, in the panel and on the chip: the same press, the same gate (boardFromAnywhere). */
+export function BoardButton({ c, label, onBoard = boardFromAnywhere }: { c: RideControls; label?: string; onBoard?: () => Promise<void> }): JSX.Element {
+  return (
+    <button
+      className="hyper__btn hyper__btn--board"
+      disabled={c.boardDisabled}
+      onClick={() => void onBoard()}
+    >{label ?? say(c.boarding ? 'BOARDING' : 'BOARD', c.plain)}</button>
+  )
+}
+
+/** RIDE, the one way to ride while HOSAKA has not priced the ride. */
+export function RideButton({ c, held = false }: { c: RideControls; held?: boolean }): JSX.Element {
+  return (
+    <button
+      className="hyper__btn hyper__btn--ride"
+      disabled={c.rideDisabled || held}
+      onClick={() => void startRide()}
+    >RIDE</button>
+  )
+}
+
+/** RIDE HERE: the proof computed on this device, free, with its wait. */
+export function RideHereButton({ c, held = false }: { c: RideControls; held?: boolean }): JSX.Element {
+  return (
+    <button
+      className={`hyper__btn hyper__choicebtn hyper__choicebtn--here ${c.best === 'local' ? 'hyper__btn--ride' : ''}`}
+      title={c.rideIssue ?? "Compute the ride's proof on this device. Free; it resumes if interrupted"}
+      disabled={c.rideDisabled || held}
+      onClick={() => void startRide()}
+    >
+      <Cpu size={12} strokeWidth={2.25} aria-hidden />
+      <span className="hyper__choicelabel">RIDE HERE</span>
+      <span className="hyper__choicemeta">FREE{c.localMs !== null ? ` · ${formatDuration(c.localMs).toUpperCase()}` : ''}</span>
+    </button>
+  )
+}
+
+/**
+ * RIDE VIA HOSAKA at the price on it (startHosakaRide). Without a price yet
+ * (the chip keeps its place while HOSAKA is asked) it is dark and says why.
+ */
+export function RideHosakaButton({ c, held = false }: { c: RideControls; held?: boolean }): JSX.Element {
+  const offer = c.offer
+  return (
+    <button
+      className={`hyper__btn hyper__choicebtn ${offer !== null && c.best === 'hosaka' ? 'hyper__btn--ride' : ''}`}
+      title={c.rideIssue ?? c.hosakaHeld ?? 'HOSAKA computes the proof; this device checks it before signing. You pay the price shown, by invoice or from your HOSAKA balance'}
+      disabled={offer === null || c.rideDisabled || c.hosakaHeld !== null || held}
+      onClick={() => { if (offer !== null) void startHosakaRide(offer) }}
+    >
+      <Cloud size={12} strokeWidth={2.25} aria-hidden />
+      <span className="hyper__choicelabel">RIDE VIA HOSAKA</span>
+      <span className="hyper__choicemeta">
+        {offer !== null
+          ? <>{satsLabel(offer.costMsats).toUpperCase()}{offer.estSeconds !== null ? ` · ${formatDuration(offer.estSeconds * 1000).toUpperCase()}` : ''}</>
+          : c.quote.status === 'loading' ? 'ASKING' : 'UNAVAILABLE'}
+      </span>
+    </button>
+  )
+}
+
+/**
+ * Why BOARD or RIDE is dark, and what the last press said: shared by the
+ * panel and the chip. `compact` is the chip's, inside the Hyperspace overlay
+ * already: no PICK ONE to open it, and the destination is set right above.
+ */
+export function RideReasons({ c, compact = false }: { c: RideControls; compact?: boolean }): JSX.Element {
+  const { inGame, noMove, progress, rideIssue, zeroRide, onLine, ready, sync, destination, tapPicks, ownChain, atStop, line, rideError, hosakaRiding, cloud } = c
+  return (
+    <>
+      {/* A dead button that never says why reads as broken. One line names
+          the gate that is actually holding BOARD shut; the answer is never
+          proof of work, because boarding itself costs none. */}
+      {inGame && progress === null && (noMove === VERSION_BLOCKED_MESSAGE
+        ? <p className="hyper__why">NEW VERSION: RELOAD TO BOARD OR RIDE</p>
+        : noMove === GAME_HOLDS_MESSAGE
+        ? <p className="hyper__why">A GAME HOLDS YOUR AVATAR: LEAVE THE GAME IN THE CLIENT YOU ENTERED IT WITH, OR RESPAWN, TO BOARD OR RIDE</p>
+        : noMove === IN_GAME_HERE_MESSAGE
+        ? <p className="hyper__why">IN A GAME: EXIT GAME TO BOARD OR RIDE</p>
+        : (
+          <p className="hyper__why">
+            {noMove === RELAY_STOPPED_MESSAGE ? 'YOUR CHAIN STOPS' : 'YOUR CHAIN IS BROKEN'}: NOTHING MOVES UNTIL YOU RESPAWN
+            <button className="tag tag--tap hyper__whybtn" onClick={() => useChainUi.getState().setBrokenView('notice')}>WHY</button>
+          </p>
+        ))}
+      {!inGame && rideIssue && progress === null && <p className="notice" role="status">{rideIssue}</p>}
+      {!inGame && zeroRide && progress === null && <p className="notice">{zeroRide}</p>}
+      {/* Every gate that holds BOARD dark says so (new-user feedback, 2026-11-21:
+          "The board button was never available, so I couldn't ride"). A
+          destination missing used to say nothing at all. */}
+      {!inGame && !onLine && progress === null && (
+        !ready ? (
+          <p className="hyper__why">{boardLoadingLine(sync)}</p>
+        ) : destination === null ? (
+          compact ? (
+            <p className="hyper__why">{BOARD_SET_DESTINATION}</p>
+          ) : (
+            <p className="hyper__why">
+              {tapPicks > 0 ? BOARD_TAP_A_STOP : BOARD_NEEDS_DESTINATION}
+              {/* The tour's Earth view again, to tap a stop on; and, everywhere, the overlay's list with SET DESTINATION, for when taps miss. */}
+              {tapPicks > 0 && <button className="tag tag--tap hyper__whybtn" onClick={() => runTutorialEffect('view-earth')}>SHOW EARTH</button>}
+              <button className="tag tag--tap hyper__whybtn" onClick={openOverlayToPick}>PICK ONE</button>
+            </p>
+          )
+        ) : !ownChain ? (
+          <p className="hyper__why">BOARD STARTS FROM YOUR OWN CHAIN: STOP SPECTATING OR LEAVE HISTORY FIRST</p>
+        ) : null
+      )}
+      {atStop && progress === null && (
+        <p className="hyper__why">ON THE LINE AT BLOCK {line!.fromHeight}: PICK A BLOCK AND RIDE, OR HOP TO LEAVE</p>
+      )}
+      {sync.error && <p className="notice">{sync.error}</p>}
+      {rideError && <p className="notice">{rideError}</p>}
+      {!hosakaRiding && cloud.rideError && <p className="notice">{cloud.rideError}</p>}
+    </>
+  )
+}
+
+export function HyperspacePanel(): JSX.Element {
+  const c = useRideControls()
+  const { sync, destination, estimate, plain, cloud, hosakaJob, cloudBusy, hosakaPlanning, hosakaRiding, progress, onLine, offer, quote, localMs, rideIssue } = c
+  const building = useHyperspace((s) => s.field.building)
+  const indexVersion = useHyperspace((s) => s.indexVersion)
+  const position = useCyberspace((s) => s.position)
+  const plane = useCyberspace((s) => s.headPlane)
+  const ready = c.ready
+  const now = useNow(hosakaRiding ? 1000 : 0)
+
+  // Your station, live: from the same findStation the ride uses, so the
+  // panel can never promise one block and depart from another. §4.1 distance
+  // is the height of the smallest aligned cube holding both points, which
+  // ties routinely far from the line; §4.2 breaks ties to the lowest height,
+  // and a plain sort-order nearest can land on a different member of the tie.
+  // indexVersion is the store's signal that stops arrived, because the index
+  // itself is a mutable structure, not state.
+  const nearest = useMemo(() => {
+    const here = xyzToCoord(position.x, position.y, position.z, plane)
+    const asOf = useHyperspace.getState().tipHeight
+    return findStation(getStopIndex(), here, asOf ?? Number.MAX_SAFE_INTEGER)
+  }, [position, plane, indexVersion])
 
   const destStop = destination !== null ? getStopByHeight(destination) : undefined
   // DRAWING while the stop field is still chipping its rebuild out across
@@ -714,11 +860,7 @@ export function HyperspacePanel(): JSX.Element {
               enter-hyperspace there is a needless event, and the panel used to
               demand one. */}
           {!onLine && (
-            <button
-              className="hyper__btn hyper__btn--board"
-              disabled={inGame || !ownChain || !ready || destination === null || boarding}
-              onClick={() => void boardFromAnywhere()}
-            >{say(boarding ? 'BOARDING' : 'BOARD', plain)}</button>
+            <BoardButton c={c} />
           )}
           {hosakaRiding ? (
             <>
@@ -735,11 +877,7 @@ export function HyperspacePanel(): JSX.Element {
           ) : progress !== null ? (
             <button className="hyper__btn hyper__btn--abort" onClick={abortRide}>ABORT</button>
           ) : offer === null ? (
-            <button
-              className="hyper__btn hyper__btn--ride"
-              disabled={rideDisabled}
-              onClick={() => void startRide()}
-            >RIDE</button>
+            <RideButton c={c} />
           ) : null}
         </div>
       )}
@@ -748,73 +886,14 @@ export function HyperspacePanel(): JSX.Element {
       {offer !== null && progress === null && !hosakaRiding && (
         <>
         <div className="hyper__choice">
-          <button
-            className={`hyper__btn hyper__choicebtn hyper__choicebtn--here ${best === 'local' ? 'hyper__btn--ride' : ''}`}
-            title={rideIssue ?? "Compute the ride's proof on this device. Free; it resumes if interrupted"}
-            disabled={rideDisabled}
-            onClick={() => void startRide()}
-          >
-            <Cpu size={12} strokeWidth={2.25} aria-hidden />
-            <span className="hyper__choicelabel">RIDE HERE</span>
-            <span className="hyper__choicemeta">FREE{localMs !== null ? ` · ${formatDuration(localMs).toUpperCase()}` : ''}</span>
-          </button>
-          <button
-            className={`hyper__btn hyper__choicebtn ${best === 'hosaka' ? 'hyper__btn--ride' : ''}`}
-            title={rideIssue ?? hosakaHeld ?? 'HOSAKA computes the proof; this device checks it before signing. You pay the price shown, by invoice or from your HOSAKA balance'}
-            disabled={rideDisabled || hosakaHeld !== null}
-            onClick={() => void startHosakaRide(offer)}
-          >
-            <Cloud size={12} strokeWidth={2.25} aria-hidden />
-            <span className="hyper__choicelabel">RIDE VIA HOSAKA</span>
-            <span className="hyper__choicemeta">
-              {satsLabel(offer.costMsats).toUpperCase()}{offer.estSeconds !== null ? ` · ${formatDuration(offer.estSeconds * 1000).toUpperCase()}` : ''}
-            </span>
-          </button>
+          <RideHereButton c={c} />
+          <RideHosakaButton c={c} />
         </div>
         {/* Under the two, with them: it comes and goes with the price, never on its own. */}
         <PayTerms className="hyper__terms" />
         </>
       )}
-      {/* A dead button that never says why reads as broken. One line names
-          the gate that is actually holding BOARD shut; the answer is never
-          proof of work, because boarding itself costs none. */}
-      {inGame && progress === null && (noMove === VERSION_BLOCKED_MESSAGE
-        ? <p className="hyper__why">NEW VERSION: RELOAD TO BOARD OR RIDE</p>
-        : noMove === GAME_HOLDS_MESSAGE
-        ? <p className="hyper__why">A GAME HOLDS YOUR AVATAR: LEAVE THE GAME IN THE CLIENT YOU ENTERED IT WITH, OR RESPAWN, TO BOARD OR RIDE</p>
-        : noMove === IN_GAME_HERE_MESSAGE
-        ? <p className="hyper__why">IN A GAME: EXIT GAME TO BOARD OR RIDE</p>
-        : (
-          <p className="hyper__why">
-            {noMove === RELAY_STOPPED_MESSAGE ? 'YOUR CHAIN STOPS' : 'YOUR CHAIN IS BROKEN'}: NOTHING MOVES UNTIL YOU RESPAWN
-            <button className="tag tag--tap hyper__whybtn" onClick={() => useChainUi.getState().setBrokenView('notice')}>WHY</button>
-          </p>
-        ))}
-      {!inGame && rideIssue && progress === null && <p className="notice" role="status">{rideIssue}</p>}
-      {!inGame && zeroRide && progress === null && <p className="notice">{zeroRide}</p>}
-      {/* Every gate that holds BOARD dark says so (new-user feedback, 2026-11-21:
-          "The board button was never available, so I couldn't ride"). A
-          destination missing used to say nothing at all. */}
-      {!inGame && !onLine && progress === null && (
-        !ready ? (
-          <p className="hyper__why">{boardLoadingLine(sync)}</p>
-        ) : destination === null ? (
-          <p className="hyper__why">
-            {tapPicks > 0 ? BOARD_TAP_A_STOP : BOARD_NEEDS_DESTINATION}
-            {/* The tour's Earth view again, to tap a stop on; and, everywhere, the overlay's list with SET DESTINATION, for when taps miss. */}
-            {tapPicks > 0 && <button className="tag tag--tap hyper__whybtn" onClick={() => runTutorialEffect('view-earth')}>SHOW EARTH</button>}
-            <button className="tag tag--tap hyper__whybtn" onClick={openOverlayToPick}>PICK ONE</button>
-          </p>
-        ) : !ownChain ? (
-          <p className="hyper__why">BOARD STARTS FROM YOUR OWN CHAIN: STOP SPECTATING OR LEAVE HISTORY FIRST</p>
-        ) : null
-      )}
-      {atStop && progress === null && (
-        <p className="hyper__why">ON THE LINE AT BLOCK {line!.fromHeight}: PICK A BLOCK AND RIDE, OR HOP TO LEAVE</p>
-      )}
-      {sync.error && <p className="notice">{sync.error}</p>}
-      {rideError && <p className="notice">{rideError}</p>}
-      {!hosakaRiding && cloud.rideError && <p className="notice">{cloud.rideError}</p>}
+      <RideReasons c={c} />
 
       <Explanation>
         Each block in the bitcoin blockchain is a railway station in cyberspace.
@@ -839,6 +918,8 @@ const stopTapListeners = new Set<(height: number) => void>()
 export const BOARD_TAP_A_STOP = 'PICK A STOP FIRST: TAP A GLOWING DOT ON EARTH'
 /** What BOARD says while no destination is set anywhere else: a tap only views a stop there (arkinox, 2026-11-11), so the overlay's SET DESTINATION is the way. */
 export const BOARD_NEEDS_DESTINATION = 'BOARD NEEDS A DESTINATION: PICK A STOP, THEN SET DESTINATION'
+/** The same, on the chip: the Hyperspace overlay is already open, with SET DESTINATION right above. */
+export const BOARD_SET_DESTINATION = 'SET A DESTINATION ABOVE TO BOARD'
 
 /** What BOARD says while the stops are still loading, with how far along. Pure. */
 export function boardLoadingLine(sync: { status: string; loaded: number; total: number }): string {

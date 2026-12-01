@@ -132,6 +132,16 @@ describe('catching up past the relay cap of 500 per REQ', () => {
     })
   }
 
+  it('a fresh device takes in a chain longer than 60 pages: the self-check pages it whole within its deadline', { timeout: 60_000 }, async () => {
+    // 30,000 moves are 75 pages of 400: past the 60 questions of an ordinary read (2026-11-30).
+    const all = chainOf(30_000, 10)
+    relay.events = all
+    const answers = await askChainEvents(pk, undefined, [], { deadline: Date.now() + 60_000 })
+    const verdict = decideSelfCheck(answers, DEFAULT_RELAY, true)
+    expect(verdict.status).toBe('found')
+    if (verdict.status === 'found') expect(headOf(verdict.events)).toBe(all[all.length - 1].id)
+  })
+
   it('a load with nothing saved yet (the chain still being read from IndexedDB) pages the whole 2,625 actions', async () => {
     const all = chainOf(2625, 2167)
     relay.events = all

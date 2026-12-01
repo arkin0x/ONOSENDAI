@@ -130,7 +130,7 @@ function CrewChip(): JSX.Element | null {
   const keys = finePointer()
   return (
     <div className="terrain-crew-chip" role="group" aria-label={`Build with ${name}?`}
-      style={{ position: 'absolute', left: '50%', top: 'calc(50% - 96px)', transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', gap: 8, padding: '6px 6px 6px 12px', background: 'rgba(0,0,0,0.55)', color: '#fff', textShadow: '0 1px 2px #000', fontSize: 13, pointerEvents: 'auto', clipPath: 'polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px)' }}>
+      style={{ position: 'absolute', left: '50%', top: 'calc(50% - 96px)', transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', gap: 8, padding: '6px 6px 6px 12px', background: 'rgba(0,0,0,0.55)', color: '#fff', textShadow: '0 1px 2px #000', fontSize: 13, pointerEvents: 'auto' }}>
       <UserPlus size={14} strokeWidth={2.25} aria-hidden />
       <span>Build with {name}?</span>
       <button type="button" className="terrain-key" style={{ cursor: 'pointer', background: 'transparent' }} onClick={() => { void addCrew(who); done() }} aria-keyshortcuts="Enter">ADD{keys ? ' (ENTER)' : ''}</button>

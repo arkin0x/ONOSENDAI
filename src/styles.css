@@ -9,6 +9,9 @@
    (vite.config.ts build.target), -webkit-backdrop-filter among them. :has()
    and dvh are Safari 15.4, so neither needs one. */
 
+/* The house chamfer: every cut corner is drawn there (read its rule first). */
+@import './hud/ui/chamfer.css';
+
 :root {
   --bg: #05070d;
   --fg: #c8f5ff;
@@ -4371,12 +4374,12 @@ select.avatars__input option:checked {
   gap: 8px;
   max-width: 480px;
   margin: 0 auto;
-  padding: 10px 12px;
+  /* The line is the house chamfer's (hud/ui/chamfer.css), drawn inside the box: a pixel more padding keeps the words where the border had them. */
+  padding: 11px 13px;
   background: rgba(6, 14, 22, 0.95);
-  border: 1px solid var(--accent);
-  box-shadow: 0 0 18px rgba(0, 229, 255, 0.22);
-  /* The house chamfer: top-left and bottom-right corners cut. */
-  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  border: 0;
+  --chamfer: 10px;
+  --border-c: var(--accent);
 }
 .ws__tuttip-icon { color: var(--accent); vertical-align: -2px; margin-right: 6px; }
 .ws__tuttip-text { margin: 0; min-height: calc(4 * 1.45em); font-size: 12px; line-height: 1.45; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
@@ -4394,9 +4397,12 @@ select.avatars__input option:checked {
   background: var(--accent);
   border: 0;
   cursor: pointer;
-  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  --chamfer: 8px;
+  --border-w: 0px;
+  --border-c: transparent;
 }
-.ws__tuttip-back:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+/* An outline is cut off by the chamfer's clip: focus draws the line white instead. */
+.ws__tuttip-back:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 /* While it is up, the workshop's notices and the unsaved-changes warning stand below it, never under it. */
 .workshop:has(.ws__tuttip) .ws__toast { top: calc(var(--ws-top-end) + 10px + 118px); }
 .workshop:has(.ws__tuttip) .ws__storage { top: calc(var(--ws-top-end) + 10px + 172px); }
@@ -6393,22 +6399,16 @@ select.avatars__input option:checked {
   letter-spacing: 0.02em;
   color: #fff;
   text-shadow: 0 0 1px #000, 0 0 2px rgba(0, 0, 0, 0.95), 0 1px 3px rgba(0, 0, 0, 0.9);
-  background: var(--fluidnote-line);
-  clip-path: polygon(var(--fluidnote-cut) 0, 100% 0, 100% calc(100% - var(--fluidnote-cut)), calc(100% - var(--fluidnote-cut)) 100%, 0 100%, 0 var(--fluidnote-cut));
+  /* The house chamfer (hud/ui/chamfer.css): the fill over the line's colour, as the two layers had it. */
+  --chamfer: var(--fluidnote-cut);
+  --border-c: var(--fluidnote-line);
+  --fluidnote-fill: linear-gradient(90deg, rgba(40, 26, 4, 0.92), rgba(6, 14, 22, 0.86));
+  background: var(--fluidnote-fill), linear-gradient(var(--fluidnote-line), var(--fluidnote-line));
   pointer-events: none;
   opacity: 0;
   transition: opacity 320ms ease;
 }
-.fluidnote::before {
-  content: '';
-  position: absolute;
-  inset: 1px;
-  z-index: -1;
-  background: linear-gradient(90deg, rgba(40, 26, 4, 0.92), rgba(6, 14, 22, 0.86));
-  clip-path: polygon(calc(var(--fluidnote-cut) - 0.6px) 0, 100% 0, 100% calc(100% - var(--fluidnote-cut) + 0.6px), calc(100% - var(--fluidnote-cut) + 0.6px) 100%, 0 100%, 0 calc(var(--fluidnote-cut) - 0.6px));
-}
-.fluidnote.is-resumed { --fluidnote-line: rgba(0, 229, 255, 0.7); }
-.fluidnote.is-resumed::before { background: linear-gradient(90deg, rgba(0, 40, 48, 0.92), rgba(6, 14, 22, 0.86)); }
+.fluidnote.is-resumed { --fluidnote-line: rgba(0, 229, 255, 0.7); --fluidnote-fill: linear-gradient(90deg, rgba(0, 40, 48, 0.92), rgba(6, 14, 22, 0.86)); }
 .fluidnote.is-on { opacity: 1; animation: fluidnote-in 320ms ease; }
 @keyframes fluidnote-in { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
@@ -7235,15 +7235,15 @@ select.avatars__input option:checked {
   background:
     linear-gradient(90deg, rgba(0, 229, 255, 0.08), rgba(0, 229, 255, 0.02) 70%),
     rgba(200, 245, 255, 0.03);
-  box-shadow: inset 0 0 0 1px rgba(0, 229, 255, 0.16);
-  clip-path: polygon(var(--held-cut) 0, 100% 0, 100% calc(100% - var(--held-cut)), calc(100% - var(--held-cut)) 100%, 0 100%, 0 var(--held-cut));
+  --chamfer: var(--held-cut);
+  --border-c: rgba(0, 229, 255, 0.16);
   color: #fff;
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
-.login__held-row::before {
+.login__held-row::after {
   content: '';
   position: absolute;
   left: 0;
@@ -7254,10 +7254,10 @@ select.avatars__input option:checked {
   transition: background 120ms ease;
 }
 
-.login__held-row:hover::before,
-.login__held-row:focus-visible::before { background: var(--accent); }
+.login__held-row:hover::after,
+.login__held-row:focus-visible::after { background: var(--accent); }
 .login__held-row:hover,
-.login__held-row:focus-visible { box-shadow: inset 0 0 0 1px rgba(0, 229, 255, 0.45); outline: none; }
+.login__held-row:focus-visible { --border-c: rgba(0, 229, 255, 0.45); outline: none; }
 .login__held-row:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .login__held-text {
@@ -7299,41 +7299,20 @@ select.avatars__input option:checked {
 }
 
 /* The card's top-left and bottom-right corners cut, as the item thumbnails'
- * (ui/Chamfer.tsx), each cut drawn as a line in the border's colour. */
+ * (the house chamfer, hud/ui/chamfer.css), every edge one line, both cuts too. */
 .modal__card.keylock {
   --keylock-cut: 16px;
+  --chamfer: var(--keylock-cut);
+  --border-c: rgba(0, 229, 255, 0.55);
   position: relative;
+  /* The line is drawn inside the box: a pixel more padding keeps everything where the border had it. */
+  border: 0;
+  padding: 19px 19px 17px;
   border-radius: 0;
-  border-color: rgba(0, 229, 255, 0.55);
   background:
     linear-gradient(180deg, rgba(0, 229, 255, 0.07), transparent 90px),
     rgba(6, 14, 22, 0.98);
-  clip-path: polygon(var(--keylock-cut) 0, 100% 0, 100% calc(100% - var(--keylock-cut)), calc(100% - var(--keylock-cut)) 100%, 0 100%, 0 var(--keylock-cut));
   box-shadow: inset 0 0 24px rgba(0, 229, 255, 0.06);
-}
-
-.modal__card.keylock::before,
-.modal__card.keylock::after {
-  content: '';
-  position: absolute;
-  width: calc(var(--keylock-cut) * 1.42);
-  height: 1px;
-  background: rgba(0, 229, 255, 0.75);
-  pointer-events: none;
-}
-
-.modal__card.keylock::before {
-  top: 0;
-  left: 0;
-  transform-origin: 0 0;
-  transform: translate(0, var(--keylock-cut)) rotate(-45deg);
-}
-
-.modal__card.keylock::after {
-  right: 0;
-  bottom: 0;
-  transform-origin: 100% 100%;
-  transform: translate(0, calc(var(--keylock-cut) * -1)) rotate(-45deg);
 }
 
 .keylock__title {
@@ -8715,19 +8694,11 @@ select.avatars__input option:checked {
 .fullbar__track {
   position: relative;
   height: 12px;
-  /* The frame's line: the inner box below covers all but a hairline, cut corners included (as ui/Chamfer.tsx). */
-  background: var(--fb);
-  clip-path: polygon(var(--fb-cut) 0, 100% 0, 100% calc(100% - var(--fb-cut)), calc(100% - var(--fb-cut)) 100%, 0 100%, 0 var(--fb-cut));
-  overflow: hidden;
-}
-.fullbar__track::before {
-  --in-cut: calc(var(--fb-cut) - 0.5858px);
-  content: "";
-  position: absolute;
-  inset: 1px;
+  /* The frame's line, cut corners included: the house chamfer (hud/ui/chamfer.css). */
+  --chamfer: var(--fb-cut);
+  --border-c: var(--fb);
   background: linear-gradient(var(--fb-dim), var(--fb-dim)), #04090f;
-  clip-path: polygon(var(--in-cut) 0, 100% 0, 100% calc(100% - var(--in-cut)), calc(100% - var(--in-cut)) 100%, 0 100%, 0 var(--in-cut));
-  pointer-events: none;
+  overflow: hidden;
 }
 /* The fill runs inside the frame: its share of the inner width, so full is full. */
 .fullbar__fill {
@@ -10353,28 +10324,16 @@ select.avatars__input option:checked {
   background: rgba(0, 229, 255, 0.07);
   border: 0;
   cursor: pointer;
-  clip-path: polygon(var(--sl-cut) 0, 100% 0, 100% calc(100% - var(--sl-cut)), calc(100% - var(--sl-cut)) 100%, 0 100%, 0 var(--sl-cut));
-  box-shadow: inset 0 0 0 1px rgba(0, 229, 255, 0.35);
+  /* The house chamfer (hud/ui/chamfer.css): every edge outlined, the cut corners too. */
+  --chamfer: var(--sl-cut);
+  --border-c: rgba(0, 229, 255, 0.35);
 }
-/* The cut corners outlined too: a hairline laid along each cut. */
-.stamplib__form::before,
-.stamplib__form::after {
-  content: "";
-  position: absolute;
-  width: calc(var(--sl-cut) * 1.4142);
-  height: 1px;
-  background: rgba(0, 229, 255, 0.35);
-  pointer-events: none;
-}
-.stamplib__form::before { top: 0; left: 0; transform-origin: 0 0; transform: translate(0, var(--sl-cut)) rotate(-45deg); }
-.stamplib__form::after { right: 0; bottom: 0; transform-origin: 100% 100%; transform: translate(0, calc(0px - var(--sl-cut))) rotate(-45deg); }
 .stamplib__form:hover { background: rgba(0, 229, 255, 0.14); }
 .stamplib__form.is-on {
   background: linear-gradient(135deg, rgba(0, 229, 255, 0.32), rgba(0, 229, 255, 0.12));
-  box-shadow: inset 0 0 0 1px var(--accent), inset 3px 0 0 var(--accent), 0 0 14px rgba(0, 229, 255, 0.25);
+  --border-c: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent), 0 0 14px rgba(0, 229, 255, 0.25);
 }
-.stamplib__form.is-on::before,
-.stamplib__form.is-on::after { background: var(--accent); }
 .stamplib__form b { font-weight: 700; }
 .stamplib__form svg { flex: none; }
 .stamplib__form.is-on svg { color: var(--accent); filter: drop-shadow(0 0 4px rgba(0, 229, 255, 0.7)); }
@@ -10394,9 +10353,10 @@ select.avatars__input option:checked {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
   background: linear-gradient(90deg, rgba(0, 229, 255, 0.14), rgba(0, 229, 255, 0.04));
   border: 0;
-  box-shadow: inset 0 0 0 1px rgba(0, 229, 255, 0.4), inset 3px 0 0 var(--accent);
+  --chamfer: 8px;
+  --border-c: rgba(0, 229, 255, 0.4);
+  box-shadow: inset 3px 0 0 var(--accent);
   cursor: pointer;
-  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
 }
 .stamplib__chip:hover { background: linear-gradient(90deg, rgba(0, 229, 255, 0.22), rgba(0, 229, 255, 0.08)); }
 .stamplib__chip .chamfer { --chamfer-cut: 8px; }
@@ -10474,22 +10434,24 @@ select.avatars__input option:checked {
   justify-content: center;
   gap: 7px;
   min-height: 44px;
-  padding: 0 10px;
+  /* The line is drawn inside the box: a pixel more padding keeps the words where the border had them. */
+  padding: 0 11px;
   font-family: inherit;
   font-size: 11px;
   letter-spacing: 0.12em;
   color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
   background: rgba(0, 229, 255, 0.07);
-  border: 1px solid rgba(0, 229, 255, 0.4);
+  border: 0;
+  --chamfer: 8px;
+  --border-c: rgba(0, 229, 255, 0.4);
   cursor: pointer;
   white-space: nowrap;
-  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
 }
 .stamplib__act:hover { background: rgba(0, 229, 255, 0.16); }
-.stamplib__act.is-on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.stamplib__act.is-on { --border-w: 2px; --border-c: var(--accent); }
 .stamplib__act.is-on svg { color: var(--accent); }
-.stamplib__act--go { color: #04090f; text-shadow: none; font-weight: 700; background: var(--accent); border-color: var(--accent); }
+.stamplib__act--go { color: #04090f; text-shadow: none; font-weight: 700; background: var(--accent); --border-c: var(--accent); }
 .stamplib__act--go:hover { background: #5ff0ff; }
 .stamplib__act:disabled { opacity: 0.4; cursor: default; }
 .stamplib__act .ws__key { top: 4px; right: 10px; }
@@ -12089,16 +12051,10 @@ a.feed__act { text-decoration: none; }
   padding: 8px 10px 9px 12px;
   color: #fff;
   text-shadow: 0 0 1px #000, 0 0 2px rgba(0, 0, 0, 0.95), 0 1px 3px rgba(0, 0, 0, 0.9);
-  background: var(--agentupd-line);
-  clip-path: polygon(var(--agentupd-cut) 0, 100% 0, 100% calc(100% - var(--agentupd-cut)), calc(100% - var(--agentupd-cut)) 100%, 0 100%, 0 var(--agentupd-cut));
-}
-.agentupd::before {
-  content: '';
-  position: absolute;
-  inset: 1px;
-  z-index: -1;
-  background: var(--agentupd-fill);
-  clip-path: polygon(calc(var(--agentupd-cut) - 0.6px) 0, 100% 0, 100% calc(100% - var(--agentupd-cut) + 0.6px), calc(100% - var(--agentupd-cut) + 0.6px) 100%, 0 100%, 0 calc(var(--agentupd-cut) - 0.6px));
+  /* The house chamfer (hud/ui/chamfer.css): the fill over the line's colour, as the two layers had it. */
+  --chamfer: var(--agentupd-cut);
+  --border-c: var(--agentupd-line);
+  background: var(--agentupd-fill), linear-gradient(var(--agentupd-line), var(--agentupd-line));
 }
 .agentupd--must {
   --agentupd-line: rgba(255, 59, 107, 0.9);
@@ -12150,20 +12106,13 @@ a.feed__act { text-decoration: none; }
   letter-spacing: 0.12em;
   color: #fff;
   text-shadow: inherit;
-  background: var(--act-line);
+  --chamfer: 6px;
+  --border-c: var(--act-line);
+  background: var(--act-fill);
   border: 0;
   border-radius: 0;
-  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
   cursor: pointer;
   white-space: nowrap;
-}
-.agentupd__act::before {
-  content: '';
-  position: absolute;
-  inset: 1px;
-  z-index: -1;
-  background: var(--act-fill);
-  clip-path: polygon(5.6px 0, 100% 0, 100% calc(100% - 5.6px), calc(100% - 5.6px) 100%, 0 100%, 0 5.6px);
 }
 .agentupd__act:hover { --act-fill: rgba(0, 60, 74, 0.96); }
 .agentupd--must .agentupd__act { --act-line: rgba(255, 59, 107, 0.7); --act-fill: rgba(52, 6, 20, 0.96); }
@@ -12600,8 +12549,9 @@ a.feed__act { text-decoration: none; }
   color: #fff;
   text-shadow: 0 1px 2px #000;
   background: linear-gradient(rgba(var(--stick-rgb), 0.18), rgba(var(--stick-rgb), 0.18)), rgba(6, 14, 22, 0.72);
-  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
-  box-shadow: inset 0 0 0 1px rgba(var(--stick-rgb), 0.55);
+  /* The house chamfer (hud/ui/chamfer.css): the line runs along both cuts too. */
+  --chamfer: 5px;
+  --border-c: rgba(var(--stick-rgb), 0.55);
 }
 .walkstick-home__cap--w { grid-area: w; }
 .walkstick-home__cap--a { grid-area: a; }
@@ -13915,7 +13865,8 @@ html.tv-broadcast body { overflow: hidden; }
   background:
     linear-gradient(180deg, rgba(0, 229, 255, 0.07), rgba(0, 229, 255, 0.015) 70%),
     rgba(2, 6, 10, 0.55);
-  clip-path: polygon(var(--well-cut) 0, 100% 0, 100% calc(100% - var(--well-cut)), calc(100% - var(--well-cut)) 100%, 0 100%, 0 var(--well-cut));
+  /* The house chamfer's cut, no line (hud/ui/chamfer.css). */
+  --chamfer: var(--well-cut);
 }
 /* The brackets: top right and bottom left, the corners the cut leaves square. */
 .items-grid::before, .items-grid::after {
@@ -14107,32 +14058,30 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 /* A picture's frame with its top-left and bottom-right corners cut at 45
    degrees (ui/Chamfer.tsx; owner, 2026-11-15: "the pictures should maybe
    have a border ... corners cut (chamfered) to give it a cyberpunk vibe").
-   The outer box is the line, the inner one the fill, inset by the line's
-   width with its cut moved in by (2 - sqrt 2) of that width, so the cut
-   corners are outlined as thick as the straight sides. */
+   The house chamfer (hud/ui/chamfer.css) draws the line round every edge,
+   the cuts too; the picture sits in .chamfer__in, a line's width in and cut
+   to the inner shape, which holds the fill, so a translucent line shows the
+   scene behind it and never the fill. */
 .chamfer {
   --chamfer-cut: 14px;
   --chamfer-line-w: 1px;
   --chamfer-line: rgba(0, 229, 255, 0.45);
   --chamfer-fill: #04090f;
+  --chamfer: var(--chamfer-cut);
+  --border-w: var(--chamfer-line-w);
+  --border-c: var(--chamfer-line);
   position: relative;
   flex: none;
   display: block;
   width: var(--chamfer-size, 80px);
   height: var(--chamfer-size, 80px);
-  background: var(--chamfer-line);
-  clip-path: polygon(var(--chamfer-cut) 0, 100% 0, 100% calc(100% - var(--chamfer-cut)), calc(100% - var(--chamfer-cut)) 100%, 0 100%, 0 var(--chamfer-cut));
+  background: none;
 }
 .chamfer__in {
-  --in-cut: calc(var(--chamfer-cut) - var(--chamfer-line-w) * 0.5858);
-  position: absolute;
-  inset: var(--chamfer-line-w);
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
   background: var(--chamfer-fill);
-  clip-path: polygon(var(--in-cut) 0, 100% 0, 100% calc(100% - var(--in-cut)), calc(100% - var(--in-cut)) 100%, 0 100%, 0 var(--in-cut));
 }
 /* A shard's picture inside it fills it: no box of its own. */
 .chamfer__in > .shardthumb { width: 100% !important; height: 100% !important; border-radius: 0; background: none; }
@@ -14328,8 +14277,9 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   flex-direction: column;
   gap: 6px;
   margin: -4px 0 10px;
-  padding: 7px 9px 8px;
-  border-left: 2px solid rgba(0, 229, 255, 0.55);
+  /* The left rail is an inset shadow, not a border (hud/ui/chamfer.css: no border under a clip-path). */
+  padding: 7px 9px 8px 11px;
+  box-shadow: inset 2px 0 0 rgba(0, 229, 255, 0.55);
   background: linear-gradient(90deg, rgba(0, 229, 255, 0.08), rgba(0, 229, 255, 0) 80%);
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%);
 }
@@ -14504,16 +14454,12 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   width: 22px;
   height: 22px;
   color: var(--pf);
-  background: var(--pf);
-  clip-path: polygon(var(--pf-cut) 0, 100% 0, 100% calc(100% - var(--pf-cut)), calc(100% - var(--pf-cut)) 100%, 0 100%, 0 var(--pf-cut));
+  /* The house chamfer (hud/ui/chamfer.css): the ink over the line's colour, as the two layers had it. */
+  --chamfer: var(--pf-cut);
+  --border-w: 1.5px;
+  --border-c: var(--pf);
+  background: linear-gradient(rgba(5, 7, 13, 0.9), rgba(5, 7, 13, 0.9)), var(--pf);
   filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.9));
-}
-.partform::before {
-  content: '';
-  position: absolute;
-  inset: 1.5px;
-  background: rgba(5, 7, 13, 0.9);
-  clip-path: polygon(calc(var(--pf-cut) - 0.6px) 0, 100% 0, 100% calc(100% - var(--pf-cut) + 0.6px), calc(100% - var(--pf-cut) + 0.6px) 100%, 0 100%, 0 calc(var(--pf-cut) - 0.6px));
 }
 .partform > svg {
   position: relative;
@@ -14641,31 +14587,21 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   padding: 0 4px;
 }
 
-/* A hand-cut chamfered button (top-left and bottom-right corners cut, the
- * item-picture corners; owner, 2026-11-15): the button is the line's colour,
- * clipped; its ::before is the fill, a line's width in, with its cut moved
- * in by the line's width times (2 - sqrt 2) so the diagonal edges are as
- * thick as the straight ones (as .chamfer__in). The content stands over the
- * fill. Every edge keeps its outline, the two diagonals too, lit or not. */
+/* A chamfered button (top-left and bottom-right corners cut, the
+ * item-picture corners; owner, 2026-11-15): the house chamfer
+ * (hud/ui/chamfer.css) under this button's names. Every edge keeps its
+ * outline, the two diagonals too, lit or not. */
 .cham-btn {
   --cham-cut: 8px;
   --cham-line-w: 1px;
   --cham-line: rgba(0, 229, 255, 0.4);
   --cham-fill: #04090f;
+  --chamfer: var(--cham-cut);
+  --border-w: var(--cham-line-w);
+  --border-c: var(--cham-line);
   position: relative;
-  isolation: isolate;
   border: 0;
-  background: var(--cham-line);
-  clip-path: polygon(var(--cham-cut) 0, 100% 0, 100% calc(100% - var(--cham-cut)), calc(100% - var(--cham-cut)) 100%, 0 100%, 0 var(--cham-cut));
-}
-.cham-btn::before {
-  --in-cut: calc(var(--cham-cut) - var(--cham-line-w) * 0.5858);
-  content: '';
-  position: absolute;
-  inset: var(--cham-line-w);
-  z-index: -1;
   background: var(--cham-fill);
-  clip-path: polygon(var(--in-cut) 0, 100% 0, 100% calc(100% - var(--in-cut)), calc(100% - var(--in-cut)) 100%, 0 100%, 0 var(--in-cut));
 }
 
 /* The tour's short trips (hud/EarthTrips.tsx): one row per trip, a fixed
@@ -14739,28 +14675,21 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   font-family: inherit;
   color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
-  background: rgba(255, 176, 32, 0.85);
+  /* The house chamfer (hud/ui/chamfer.css): the fill over the line's colour, as the two layers had it. */
+  --chamfer: var(--bysize-cut);
+  --border-w: 2px;
+  --border-c: rgba(255, 176, 32, 0.85);
+  background: linear-gradient(rgba(6, 14, 22, 0.88), rgba(6, 14, 22, 0.88)), linear-gradient(var(--border-c), var(--border-c));
   border: 0;
   border-radius: 0;
-  clip-path: polygon(var(--bysize-cut) 0, 100% 0, 100% calc(100% - var(--bysize-cut)), calc(100% - var(--bysize-cut)) 100%, 0 100%, 0 var(--bysize-cut));
   pointer-events: auto;
   touch-action: manipulation;
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
 }
-.ws__handle-hub.ws__bysize::before {
-  --in-cut: calc(var(--bysize-cut) - 1.17px);
-  content: '';
-  position: absolute;
-  inset: 2px;
-  z-index: -1;
-  background: rgba(6, 14, 22, 0.88);
-  clip-path: polygon(var(--in-cut) 0, 100% 0, 100% calc(100% - var(--in-cut)), calc(100% - var(--in-cut)) 100%, 0 100%, 0 var(--in-cut));
-}
-.ws__handle-hub.ws__bysize.is-on { color: var(--ws-ink); text-shadow: none; background: var(--accent); }
-.ws__handle-hub.ws__bysize.is-on::before { background: var(--accent); }
-.ws__handle-hub.ws__bysize:focus-visible { outline: none; background: #fff; }
+.ws__handle-hub.ws__bysize.is-on { color: var(--ws-ink); text-shadow: none; --border-c: var(--accent); background: var(--accent); }
+.ws__handle-hub.ws__bysize:focus-visible { outline: none; --border-c: #fff; }
 .ws__bysize-top { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; white-space: nowrap; }
 .ws__bysize-top > svg { flex: none; }
 .ws__bysize-top b { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; }
@@ -14773,32 +14702,18 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 
 /* ---------- GROUPS (workshop/sheets/GroupsSheet.tsx, shell/Rail.tsx GroupsKey; owner, 2026-11-23) ----------
  *
- * ws-cut: the house chamfer for outlined controls (augmented-ui's look,
- * drawn by hand, no dependency): the top-left and bottom-right corners cut.
- * The element's own background is the line, a layer under its content the
- * fill, inset by the line's width with its cut moved in by (2 - sqrt 2) of
- * that width (ui/Chamfer's math), so the cut corners are outlined as thick as
- * the straight sides, which a clip-path over a border cannot do. */
+ * ws-cut: the workshop's names for the house chamfer (hud/ui/chamfer.css,
+ * augmented-ui's look drawn by hand, no dependency): the top-left and
+ * bottom-right corners cut, every edge outlined, the cut corners too. */
 .ws-cut {
   --cut: 7px;
   --cut-line: rgba(0, 229, 255, 0.28);
-  /* Opaque: the line is the whole box behind it. */
   --cut-fill: #06101a;
+  --chamfer: var(--cut);
+  --border-c: var(--cut-line);
   position: relative;
-  isolation: isolate;
   border: 0;
-  background: var(--cut-line);
-  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
-}
-.ws-cut::before {
-  --in-cut: calc(var(--cut) - 0.5858px);
-  content: '';
-  position: absolute;
-  inset: 1px;
-  z-index: -1;
   background: var(--cut-fill);
-  clip-path: polygon(var(--in-cut) 0, 100% 0, 100% calc(100% - var(--in-cut)), calc(100% - var(--in-cut)) 100%, 0 100%, 0 var(--in-cut));
-  pointer-events: none;
 }
 /* A clip-path cuts an outline off: focus brightens the line instead. */
 .ws-cut:focus-visible { outline: none; --cut-line: #fff; }
@@ -14908,21 +14823,15 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   display: grid;
   place-items: center;
   color: var(--ws-ink);
-  background: rgba(0, 229, 255, 0.45);
-  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+  /* The house chamfer (hud/ui/chamfer.css). */
+  --chamfer: 4px;
+  --border-w: 1.5px;
+  --border-c: rgba(0, 229, 255, 0.45);
+  background: linear-gradient(rgba(6, 14, 22, 0.96), rgba(6, 14, 22, 0.96)), linear-gradient(var(--border-c), var(--border-c));
   position: relative;
 }
-.ws__groups-mark::before {
-  content: '';
-  position: absolute;
-  inset: 1.5px;
-  background: rgba(6, 14, 22, 0.96);
-  clip-path: polygon(3px 0, 100% 0, 100% calc(100% - 3px), calc(100% - 3px) 100%, 0 100%, 0 3px);
-}
-.ws__groups-mark[data-held='some'] { background: var(--warn); }
-.ws__groups-mark[data-held='some']::before { background: linear-gradient(135deg, rgba(6, 14, 22, 0.96) 0 50%, var(--warn) 50% 100%); }
-.ws__groups-mark[data-held='all'] { background: var(--warn); }
-.ws__groups-mark[data-held='all']::before { display: none; }
+.ws__groups-mark[data-held='some'] { --border-c: var(--warn); background: linear-gradient(135deg, rgba(6, 14, 22, 0.96) 0 50%, var(--warn) 50% 100%); }
+.ws__groups-mark[data-held='all'] { --border-c: var(--warn); background: var(--warn); }
 .ws__groups-mark > svg { position: relative; }
 .ws__groups-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .ws__groups-name { font-size: 12px; line-height: 1.2; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -15028,8 +14937,11 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   color: #fff;
   opacity: 0.85;
 }
-/* A chamfered frame drawn by hand: the line is the outer box, the fill an inner one inset by the line's width. */
-.terrain-frame,
+/* TERRAIN's chamfered frames: the house chamfer (hud/ui/chamfer.css), the line round every edge and both cuts, the
+   face (--terrain-face, the fill unless a state lights it) over the line's colour, as the two layers had it. The line
+   and the face are registered colours, so a pulse eases. */
+@property --terrain-line { syntax: '<color>'; inherits: true; initial-value: rgba(124, 255, 196, 0.55); }
+@property --terrain-face { syntax: '<color>'; inherits: false; initial-value: rgba(4, 10, 14, 0.82); }
 .terrain-bar__title,
 .terrain-bar__exit,
 .terrain-survey__btn,
@@ -15037,39 +14949,21 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .terrain-act,
 .terrain-slot,
 .terrain-sheet__card {
+  --terrain-face: var(--terrain-fill);
+  --chamfer: var(--terrain-cut);
+  --border-c: var(--terrain-line);
   position: relative;
-  isolation: isolate;
   border: 0;
-  background: var(--terrain-line);
-  clip-path: polygon(var(--terrain-cut) 0, 100% 0, 100% calc(100% - var(--terrain-cut)), calc(100% - var(--terrain-cut)) 100%, 0 100%, 0 var(--terrain-cut));
-}
-.terrain-bar__title::before,
-.terrain-bar__exit::before,
-.terrain-survey__btn::before,
-.terrain-hint__box::before,
-.terrain-act::before,
-
-.terrain-slot::before,
-.terrain-sheet__card::before {
-  content: "";
-  position: absolute;
-  inset: 1px;
-  z-index: -1;
-  background: var(--terrain-fill);
-  clip-path: polygon(calc(var(--terrain-cut) - 0.6px) 0, 100% 0, 100% calc(100% - var(--terrain-cut) + 0.6px), calc(100% - var(--terrain-cut) + 0.6px) 100%, 0 100%, 0 calc(var(--terrain-cut) - 0.6px));
+  background: linear-gradient(var(--terrain-face), var(--terrain-face)), linear-gradient(var(--terrain-line), var(--terrain-line));
 }
 
 /* A tour step pointing at a chamfered control (the tutorial's TERRAIN route, tutorial/terrainRoute.ts): the
    clip-path cuts off the usual ring (.demo-pulse's box-shadow), so the frame's line and fill pulse cyan instead. */
 .terrain-act.demo-pulse,
-.terrain-slot.demo-pulse { animation: terrain-pulse-line 1.4s ease-out infinite; }
-.terrain-act.demo-pulse::before,
-.terrain-slot.demo-pulse::before { animation: terrain-pulse-fill 1.4s ease-out infinite; }
-@keyframes terrain-pulse-line { 0%, 100% { background: var(--terrain-line); } 25% { background: rgb(0, 229, 255); } }
-@keyframes terrain-pulse-fill { 0%, 100% { background: var(--terrain-fill); } 25% { background: rgba(0, 120, 140, 0.9); } }
+.terrain-slot.demo-pulse { animation: terrain-pulse 1.4s ease-out infinite; }
+@keyframes terrain-pulse { 25% { --terrain-line: rgb(0, 229, 255); --terrain-face: rgba(0, 120, 140, 0.9); } }
 @media (prefers-reduced-motion: reduce) {
-  .terrain-act.demo-pulse, .terrain-slot.demo-pulse { animation: none; box-shadow: none; background: rgb(0, 229, 255); }
-  .terrain-act.demo-pulse::before, .terrain-slot.demo-pulse::before { animation: none; }
+  .terrain-act.demo-pulse, .terrain-slot.demo-pulse { animation: none; box-shadow: none; --terrain-line: rgb(0, 229, 255); }
 }
 
 /* Centred at the top, clear of the instrument chips on the left and the compass on the right. */
@@ -15117,7 +15011,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   letter-spacing: 0.1em;
   cursor: pointer;
 }
-.terrain-bar__exit:hover::before { background: rgba(124, 255, 196, 0.16); }
+.terrain-bar__exit:hover { --terrain-face: rgba(124, 255, 196, 0.16); }
 
 /* The first visit's steps and SURVEY: each in a slot of its own, so the bar and the scene never move when they come and go. */
 .terrain-hint {
@@ -15224,7 +15118,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   width: 7px;
   height: 7px;
   flex: none;
-  clip-path: polygon(2px 0, 100% 0, 100% calc(100% - 2px), calc(100% - 2px) 100%, 0 100%, 0 2px);
+  --chamfer: 2px;
   box-shadow: 0 0 3px #000;
 }
 .terrain-message {
@@ -15317,7 +15211,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   white-space: nowrap;
   background: rgba(2, 5, 9, 0.55);
   box-shadow: inset 0 -1px 0 var(--hold-colour);
-  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+  --chamfer: 4px;
   color: #fff;
   font-size: 11px;
   font-weight: 700;
@@ -15396,7 +15290,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   background-color: var(--sw-face);
   background-size: 100% 100%;
   image-rendering: pixelated;
-  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+  --chamfer: 4px;
 }
 .terrain-swatch--glow { filter: drop-shadow(0 0 4px var(--sw-edge)); }
 .terrain-slot .terrain-swatch { width: calc(var(--terrain-slot) * 0.56) !important; height: calc(var(--terrain-slot) * 0.56) !important; }
@@ -15464,7 +15358,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .terrain-act--survey.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 5s) linear forwards; }
 @keyframes terrain-hold { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .terrain-act--survey { --terrain-line: var(--terrain); color: var(--terrain); }
-.terrain-act:active::before { background: rgba(124, 255, 196, 0.22); }
+.terrain-act:active { --terrain-face: rgba(124, 255, 196, 0.22); }
 .terrain-act .terrain-key { margin-left: 2px; }
 
 /* The inventory: a sheet over the scene, the shared ✕ on its title line. */
@@ -15575,24 +15469,15 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   clip-path: polygon(0 0, 100% 0, calc(100% - 3px) 100%, 0 100%);
 }
 .crew__head { display: flex; align-items: center; gap: 9px; }
-/* The section's mark: a small chamfered square, mint line, its icon in mint. */
+/* The section's mark: a small chamfered square, mint line, its icon in mint. Every frame here is the house chamfer
+   (hud/ui/chamfer.css): --cut the cut, the line round every edge and both cuts. */
 .crew__badge,
 .crew-btn,
 .crew-group,
 .crew-search {
   --cut: 6px;
+  --chamfer: var(--cut);
   position: relative;
-  isolation: isolate;
-  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
-}
-.crew__badge::before,
-.crew-btn::before,
-.crew-group::before {
-  content: '';
-  position: absolute;
-  inset: 1px;
-  z-index: -1;
-  clip-path: polygon(calc(var(--cut) - 0.6px) 0, 100% 0, 100% calc(100% - var(--cut) + 0.6px), calc(100% - var(--cut) + 0.6px) 100%, 0 100%, 0 calc(var(--cut) - 0.6px));
 }
 .crew__badge {
   display: inline-flex;
@@ -15602,9 +15487,9 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   width: 26px;
   height: 26px;
   color: var(--terrain);
-  background: var(--terrain-line);
+  --border-c: var(--terrain-line);
+  background: #0a1d19;
 }
-.crew__badge::before { background: #0a1d19; }
 .crew__title { flex: 1; margin: 0; font-size: 12px; letter-spacing: 0.16em; color: var(--terrain); }
 .crew__what { margin: 8px 0 12px; font-size: 12px; line-height: 1.45; color: #fff; }
 
@@ -15620,7 +15505,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   padding: 0 9px;
   border: 0;
   border-radius: 0;
-  background: var(--line);
+  --border-c: var(--line);
+  background: var(--fill);
   color: var(--terrain);
   font: inherit;
   font-size: 8px;
@@ -15629,7 +15515,6 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.crew-btn::before { background: var(--fill); }
 .crew-btn:hover { --fill: #0d2823; }
 .crew-btn:active { --fill: #12382f; }
 .crew-btn:focus-visible { outline: none; --line: #fff; }
@@ -15648,9 +15533,9 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .crew-group {
   --cut: 10px;
   margin-top: 12px;
-  background: rgba(124, 255, 196, 0.3);
+  --border-c: rgba(124, 255, 196, 0.3);
+  background: #050c10;
 }
-.crew-group::before { background: #050c10; }
 .crew-group__head {
   position: relative;
   display: flex;
@@ -15685,7 +15570,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   font-weight: 700;
   color: #fff;
   background: rgba(124, 255, 196, 0.16);
-  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+  --chamfer: 4px;
 }
 .crew-list { list-style: none; margin: 0; padding: 0; }
 /* One person: every row 56px, the side slot one width, so nothing moves when a button turns into a mark. */
@@ -15724,7 +15609,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   letter-spacing: 0.14em;
   color: var(--terrain);
   background: rgba(124, 255, 196, 0.13);
-  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+  --chamfer: 4px;
 }
 .crew-added { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 26px; padding: 0 4px; font-size: 8px; letter-spacing: 0.14em; color: var(--terrain); }
 .crew-empty { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 12px 12px 13px 14px; font-size: 12px; line-height: 1.5; color: #fff; }
@@ -15751,11 +15636,10 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .crew-layer__card--confirm { width: min(380px, 100%); }
 .crew-layer__sub { margin: 8px 0 0; font-size: 12px; line-height: 1.45; color: #fff; }
 .crew-layer__status { flex: none; min-height: 16px; margin: 6px 0 0; font-size: 11px; line-height: 16px; color: #fff; }
-.crew-search { --cut: 8px; flex: none; display: flex; align-items: center; margin-top: 12px; background: rgba(124, 255, 196, 0.4); }
-.crew-search:focus-within { background: var(--terrain); }
+.crew-search { --cut: 8px; flex: none; display: flex; align-items: center; margin-top: 12px; --border-c: rgba(124, 255, 196, 0.4); background: #050c10; }
+.crew-search:focus-within { --border-c: var(--terrain); }
 .crew-search__icon { position: absolute; left: 11px; z-index: 1; color: var(--terrain); pointer-events: none; }
 .crew-search__input {
-  --in-cut: calc(8px - 0.6px);
   width: 100%;
   height: 34px;
   margin: 1px;
@@ -15763,11 +15647,10 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   border: 0;
   border-radius: 0;
   outline: none;
-  background: #050c10;
+  background: transparent;
   color: #fff;
   font: inherit;
   font-size: 12px;
-  clip-path: polygon(var(--in-cut) 0, 100% 0, 100% calc(100% - var(--in-cut)), calc(100% - var(--in-cut)) 100%, 0 100%, 0 var(--in-cut));
 }
 .crew-search__input::placeholder { color: #fff; opacity: 0.5; }
 .crew-search__clear {
@@ -15837,20 +15720,15 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   column-gap: 6px;
   height: var(--modes-row-h);
   padding: 0 6px 0 2px;
-  background: var(--cham-line);
-  clip-path: polygon(var(--cham-cut) 0, 100% 0, 100% calc(100% - var(--cham-cut)), calc(100% - var(--cham-cut)) 100%, 0 100%, 0 var(--cham-cut));
-  transition: background-color 160ms ease, transform 160ms ease;
-}
-.modes__row::before {
-  --in-cut: calc(var(--cham-cut) - var(--cham-line-w) * 0.5858);
-  content: '';
-  position: absolute;
-  inset: var(--cham-line-w);
-  z-index: -1;
+  /* The house chamfer (hud/ui/chamfer.css): the fill over the line's colour, as the two layers had it. */
+  --chamfer: var(--cham-cut);
+  --border-w: var(--cham-line-w);
+  --border-c: var(--cham-line);
   background:
     linear-gradient(90deg, rgba(var(--mode-rgb), 0.12), rgba(var(--mode-rgb), 0) 46%),
-    var(--cham-fill);
-  clip-path: polygon(var(--in-cut) 0, 100% 0, 100% calc(100% - var(--in-cut)), calc(100% - var(--in-cut)) 100%, 0 100%, 0 var(--in-cut));
+    linear-gradient(var(--cham-fill), var(--cham-fill)),
+    linear-gradient(var(--cham-line), var(--cham-line));
+  transition: background-color 160ms ease, transform 160ms ease;
 }
 .modes__row.is-hop { --mode-color: var(--accent, #00e5ff); --mode-rgb: 0, 229, 255; }
 .modes__row.is-walk { --mode-color: var(--danger, #ff3b6b); --mode-rgb: 255, 59, 107; }
@@ -15901,8 +15779,9 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   position: relative;
   width: 34px;
   height: 34px;
-  background: rgba(var(--mode-rgb), 0.55);
-  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  --chamfer: 8px;
+  --border-c: rgba(var(--mode-rgb), 0.55);
+  background: linear-gradient(rgba(4, 9, 15, 0.94), rgba(4, 9, 15, 0.94)), linear-gradient(var(--border-c), var(--border-c));
 }
 .modes__icon-in {
   position: absolute;
@@ -15911,8 +15790,6 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   align-items: center;
   justify-content: center;
   color: var(--mode-color);
-  background: rgba(4, 9, 15, 0.94);
-  clip-path: polygon(7.4px 0, 100% 0, 100% calc(100% - 7.4px), calc(100% - 7.4px) 100%, 0 100%, 0 7.4px);
 }
 .modes__text {
   display: flex;
@@ -16120,7 +15997,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* The chosen hotbar slot, clearly green (owner, 2026-11-24: "can the selected item be more green - the bg doesnt quite
    change enough"): mint laid over the slot's ground at about a third, a brighter mint edge, the number in mint. */
 .terrain-slot.is-on { --terrain-line: #b8ffe1; }
-.terrain-slot.is-on::before { background: linear-gradient(rgba(124, 255, 196, 0.36), rgba(124, 255, 196, 0.36)), var(--terrain-fill); }
+.terrain-slot.is-on { background: linear-gradient(rgba(124, 255, 196, 0.36), rgba(124, 255, 196, 0.36)), linear-gradient(var(--terrain-face), var(--terrain-face)), linear-gradient(var(--terrain-line), var(--terrain-line)); }
 .terrain-slot.is-on .terrain-slot__num { color: var(--terrain); opacity: 1; font-weight: 700; }
 
 /* The chosen block, carried (terrain/TerrainView.tsx HeldBlock): a tilted cube of its tiles, held in the right hand,
@@ -16364,10 +16241,14 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   background: var(--accent);
   border: 0;
   cursor: pointer;
-  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  /* The house chamfer (hud/ui/chamfer.css): solid at rest, outlined while it plays. */
+  --chamfer: 10px;
+  --border-w: 0px;
+  --border-c: transparent;
 }
-.voice__play.is-on { color: var(--accent); background: rgba(0, 229, 255, 0.16); box-shadow: inset 0 0 0 1px rgba(0, 229, 255, 0.7); }
-.voice__play:focus-visible { outline: 1px solid #fff; outline-offset: 2px; }
+.voice__play.is-on { color: var(--accent); background: rgba(0, 229, 255, 0.16); --border-w: 1px; --border-c: rgba(0, 229, 255, 0.7); }
+/* An outline is cut off by the clip: focus draws the line white instead. */
+.voice__play:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .voice__track { min-width: 0; }
 .wave { position: relative; display: flex; align-items: center; height: 64px; touch-action: none; cursor: pointer; outline: none; }
 .wave:focus-visible { box-shadow: 0 0 0 1px rgba(0, 229, 255, 0.6); }
@@ -16652,7 +16533,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .terrain-act--smash .terrain-act__bar { background: rgba(255, 154, 60, 0.2); }
 .terrain-act--smash .terrain-act__bar::after { background: linear-gradient(90deg, #ff5a1a, #ffd27a, #fff); }
 .terrain-act--smash.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 3s) linear forwards; }
-.terrain-act--smash:active::before { background: rgba(255, 154, 60, 0.2); }
+.terrain-act--smash:active { --terrain-face: rgba(255, 154, 60, 0.2); }
 /* The Compiler's slot: always slot 1 once made, an orange line, the hammer drawn in it. */
 .terrain-slot--compiler { --terrain-line: rgba(255, 154, 60, 0.75); color: #ffb36b; }
 .terrain-slot--compiler.is-on { --terrain-line: #ff9a3c; }
@@ -16740,20 +16621,14 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   gap: 8px;
   max-width: 100%;
   padding: 6px 8px 6px 12px;
-  background: var(--terrain-line);
-  clip-path: polygon(var(--terrain-cut) 0, 100% 0, 100% calc(100% - var(--terrain-cut)), calc(100% - var(--terrain-cut)) 100%, 0 100%, 0 var(--terrain-cut));
+  /* The house chamfer (hud/ui/chamfer.css), as TERRAIN's frames. */
+  --chamfer: var(--terrain-cut);
+  --border-c: var(--terrain-line);
+  background: linear-gradient(var(--terrain-fill), var(--terrain-fill)), linear-gradient(var(--terrain-line), var(--terrain-line));
   color: #fff;
   font-size: 11px;
   text-shadow: 0 1px 2px #000;
   pointer-events: auto;
-}
-.prize-strip::before {
-  content: "";
-  position: absolute;
-  inset: 1px;
-  z-index: -1;
-  background: var(--terrain-fill);
-  clip-path: polygon(calc(var(--terrain-cut) - 0.6px) 0, 100% 0, 100% calc(100% - var(--terrain-cut) + 0.6px), calc(100% - var(--terrain-cut) + 0.6px) 100%, 0 100%, 0 calc(var(--terrain-cut) - 0.6px));
 }
 .prize-strip > svg { color: #ffc27a; flex: none; }
 .prize-strip__count { white-space: nowrap; letter-spacing: 0.06em; }
@@ -16850,36 +16725,24 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .items-kinds__name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .items-kinds__count { font-size: 0.85em; opacity: 0.75; }
 .items-kinds__dot { display: none; }
-/* The blueprint cards' chamfer, drawn the house way (ui/Chamfer.tsx .chamfer): the outer box is the line, a layer
-   inset by the line's width is the fill, its cut moved in by (2 - sqrt 2) of that width, so the two cut corners
-   (top left, bottom right) are outlined as thick as the straight sides. A border under a clip-path loses its
-   diagonals (owner, 2026-11-27: "top left and bottom right corners are missing the outline"). */
+/* The blueprint cards' chamfer: the house chamfer (hud/ui/chamfer.css), so the two cut corners (top left, bottom
+   right) are outlined as thick as the straight sides. A border under a clip-path loses its diagonals (owner,
+   2026-11-27: "top left and bottom right corners are missing the outline"). */
 .bpt .bpt-card,
 .prize-modal .prize-card,
 .bp-ex__card {
   --bp-cut: 14px;
   --bp-line-w: 1px;
+  --chamfer: var(--bp-cut);
+  --border-w: var(--bp-line-w);
+  --border-c: var(--bp-line);
   position: relative;
-  isolation: isolate;
-  background: var(--bp-line);
+  background: var(--bp-fill);
   border: 0;
   border-radius: 0;
   box-shadow: none;
-  clip-path: polygon(var(--bp-cut) 0, 100% 0, 100% calc(100% - var(--bp-cut)), calc(100% - var(--bp-cut)) 100%, 0 100%, 0 var(--bp-cut));
 }
 .bp-ex__card { --bp-cut: 16px; }
-.bpt .bpt-card::before,
-.prize-modal .prize-card::before,
-.bp-ex__card::before {
-  --bp-in-cut: calc(var(--bp-cut) - var(--bp-line-w) * 0.5858);
-  content: '';
-  position: absolute;
-  inset: var(--bp-line-w);
-  z-index: -1;
-  background: var(--bp-fill);
-  clip-path: polygon(var(--bp-in-cut) 0, 100% 0, 100% calc(100% - var(--bp-in-cut)), calc(100% - var(--bp-in-cut)) 100%, 0 100%, 0 var(--bp-in-cut));
-  pointer-events: none;
-}
 /* ===== end blueprints (bp-core) ===== */
 /* ===== blueprints: ITEMS column (bp-items) ===== */
 /* ITEMS' third button and well, BLUEPRINTS (blueprint/BlueprintsGrid.tsx,
@@ -17018,7 +16881,11 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   gap: 8px;
   border: 0;
   border-radius: 0;
-  background: var(--bl-line);
+  /* The house chamfer (hud/ui/chamfer.css). */
+  --chamfer: var(--bl-cut);
+  --border-c: var(--bl-line);
+  background: var(--bl-fill);
+  transition: background 0.15s;
   color: #eaf6ff;
   font-family: var(--mono);
   font-weight: 700;
@@ -17026,21 +16893,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   text-shadow: inherit;
   cursor: pointer;
   touch-action: manipulation;
-  clip-path: polygon(var(--bl-cut) 0, 100% 0, 100% calc(100% - var(--bl-cut)), calc(100% - var(--bl-cut)) 100%, 0 100%, 0 var(--bl-cut));
-}
-.bp-land__create::before,
-.bp-land__go::before {
-  --bl-in: calc(var(--bl-cut) - 0.5858px);
-  content: '';
-  position: absolute;
-  inset: 1px;
-  z-index: -1;
-  background: var(--bl-fill);
-  clip-path: polygon(var(--bl-in) 0, 100% 0, 100% calc(100% - var(--bl-in)), calc(100% - var(--bl-in)) 100%, 0 100%, 0 var(--bl-in));
-  transition: background 0.15s;
 }
 .bp-land__create { width: 100%; min-height: 52px; font-size: 14px; --bl-cut: 14px; --bl-fill: linear-gradient(180deg, #0b3a55, #062033); box-shadow: 0 0 18px rgba(0, 229, 255, 0.18); }
-.bp-land__create:hover::before, .bp-land__create:focus-visible::before { background: linear-gradient(180deg, #0f4c6e, #08304a); }
+.bp-land__create:hover, .bp-land__create:focus-visible { --bl-fill: linear-gradient(180deg, #0f4c6e, #08304a); }
 .bp-land__empty { margin: 0; font-size: 12px; line-height: 1.45; color: rgba(234, 246, 255, 0.86); text-align: center; }
 /* The tiles: as many columns as fit, never narrower than a thumbnail and its words. */
 .bp-land__grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
@@ -17068,7 +16923,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .bp-land__name { max-width: 100%; margin-top: 4px; font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bp-land__by { max-width: 100%; font-size: 10px; color: rgba(234, 246, 255, 0.78); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bp-land__go { width: 100%; min-height: 36px; margin-top: 4px; font-size: 11px; }
-.bp-land__go:hover::before, .bp-land__go:focus-visible::before { background: #0b3a55; }
+.bp-land__go:hover, .bp-land__go:focus-visible { --bl-fill: #0b3a55; }
 .bp-land__chest { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: 100%; min-height: 30px; padding: 0 6px; font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; color: rgba(234, 246, 255, 0.86); text-shadow: inherit; background: rgba(2, 10, 24, 0.9); border: 1px solid rgba(120, 200, 255, 0.35); border-radius: 3px; cursor: pointer; touch-action: manipulation; white-space: nowrap; }
 .bp-land__chest:hover, .bp-land__chest:focus-visible { border-color: var(--accent, #00e5ff); color: #fff; }
 /* Why it could not start: over the top of the tile, so nothing under it moves. */
@@ -17113,24 +16968,15 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   --c-cut: 6px;
   --c-line: rgba(143, 233, 255, 0.35);
   --c-fill: #071a33;
-  position: relative;
-  isolation: isolate;
   border: 0;
   border-radius: 0;
-  background: var(--c-line);
-  clip-path: polygon(var(--c-cut) 0, 100% 0, 100% calc(100% - var(--c-cut)), calc(100% - var(--c-cut)) 100%, 0 100%, 0 var(--c-cut));
+  /* The house chamfer (hud/ui/chamfer.css). */
+  --chamfer: var(--c-cut);
+  --border-c: var(--c-line);
+  position: relative;
+  background: var(--c-fill);
   color: #fff;
   font: inherit;
-}
-.bpt-step::before, .bpt-choice::before, .bpt-pal::before, .bpt-mini::before, .bpt-go::before, .bpt-eye::before, .bpt-seg button::before, .bpt-chip::before, .bpt-tile::before {
-  --c-in: calc(var(--c-cut) - 0.5858px);
-  content: '';
-  position: absolute;
-  inset: 1px;
-  z-index: -1;
-  background: var(--c-fill);
-  clip-path: polygon(var(--c-in) 0, 100% 0, 100% calc(100% - var(--c-in)), calc(100% - var(--c-in)) 100%, 0 100%, 0 var(--c-in));
-  pointer-events: none;
 }
 .bpt-step.is-on, .bpt-pal.is-on, .bpt-seg button.is-on, .bpt-chip.is-on { --c-line: var(--bp-ink); --c-fill: #0c2c4c; }
 .bpt-pal.is-on { --c-line: #ffc27a; }
@@ -17268,7 +17114,7 @@ div.bpt-tile__hit { cursor: default; }
 .bpt-sum__k { font-size: 9px; letter-spacing: 0.12em; color: var(--bp-ink); }
 /* Item blueprints and item prizes (lib/blueprint/itemMark.ts): an orange chamfered tab with a hammer on the thumbnail's
    top-right, an orange outline in lists, and an ITEM chip by a title. --item is the Compiler's orange. */
-.item-chip { flex: none; display: inline-flex; align-items: center; padding: 2px 6px; font-size: 9px; font-weight: 700; letter-spacing: 0.14em; color: #120600; background: var(--item, #f47000); clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px); }
+.item-chip { flex: none; display: inline-flex; align-items: center; padding: 2px 6px; font-size: 9px; font-weight: 700; letter-spacing: 0.14em; color: #120600; background: var(--item, #f47000); --chamfer: 4px; }
 .prize-row__thumb { position: relative; flex: none; display: inline-block; line-height: 0; }
 .item-tab { position: absolute; top: 0; right: 0; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; color: #120600; background: var(--item, #f47000); clip-path: polygon(0 0, 100% 0, 100% 100%, 6px 100%, 0 calc(100% - 6px)); }
 .prize-row.is-item .prize-row__thumb { outline: 1px solid var(--item, #f47000); outline-offset: 1px; }
@@ -17335,18 +17181,12 @@ div.bpt-tile__hit { cursor: default; }
   align-items: stretch;
   width: var(--tool-w, 86px);
   height: 100%;
-  background: var(--air-line);
-  clip-path: polygon(var(--terrain-cut) 0, 100% 0, 100% calc(100% - var(--terrain-cut)), calc(100% - var(--terrain-cut)) 100%, 0 100%, 0 var(--terrain-cut));
+  /* The house chamfer (hud/ui/chamfer.css), as TERRAIN's frames. */
+  --chamfer: var(--terrain-cut);
+  --border-c: var(--air-line);
+  background: linear-gradient(var(--terrain-fill), var(--terrain-fill)), linear-gradient(var(--air-line), var(--air-line));
   color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
-}
-.terrain-air::before {
-  content: "";
-  position: absolute;
-  inset: 1px;
-  z-index: -1;
-  background: var(--terrain-fill);
-  clip-path: polygon(calc(var(--terrain-cut) - 0.6px) 0, 100% 0, 100% calc(100% - var(--terrain-cut) + 0.6px), calc(100% - var(--terrain-cut) + 0.6px) 100%, 0 100%, 0 calc(var(--terrain-cut) - 0.6px));
 }
 /* Where it cannot go: the ghost's dim red, on the line too. */
 .terrain-air.is-bad { --air-line: rgba(200, 100, 100, 0.75); }
@@ -17459,21 +17299,10 @@ div.bpt-tile__hit { cursor: default; }
   min-height: 52px;
   padding: 7px 8px 6px;
   background: linear-gradient(160deg, rgba(0, 229, 255, 0.10), rgba(0, 229, 255, 0.025) 60%), rgba(4, 10, 16, 0.6);
-  box-shadow: inset 0 0 0 1px rgba(0, 229, 255, 0.28);
-  clip-path: polygon(var(--mt-cut) 0, 100% 0, 100% calc(100% - var(--mt-cut)), calc(100% - var(--mt-cut)) 100%, 0 100%, 0 var(--mt-cut));
+  /* The house chamfer (hud/ui/chamfer.css): every edge outlined, the cut corners too. */
+  --chamfer: var(--mt-cut);
+  --border-c: rgba(0, 229, 255, 0.28);
 }
-/* The cut corners, outlined: a short diagonal stroke on each. */
-.mining__tile::before,
-.mining__tile::after {
-  content: '';
-  position: absolute;
-  width: calc(var(--mt-cut) * 1.42);
-  height: 1px;
-  background: rgba(0, 229, 255, 0.28); /* the same colour and weight as the tile's border */
-  transform-origin: 0 0;
-}
-.mining__tile::before { left: 0; top: var(--mt-cut); transform: rotate(-45deg); }
-.mining__tile::after { right: 0; bottom: var(--mt-cut); transform: rotate(-45deg); transform-origin: 100% 100%; }
 .mining__grid--pairs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .mining__tile--wide { grid-column: span 2; }
 .mining__num {
@@ -17536,7 +17365,7 @@ div.bpt-tile__hit { cursor: default; }
   padding: 1px 5px;
   font-size: 9px;
   letter-spacing: 0.14em;
-  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+  --chamfer: 4px;
 }
 .mining__mode--live { color: #021015; background: var(--accent); }
 .mining__mode--local { color: #1a1000; background: var(--warn); }
@@ -17568,21 +17397,15 @@ div.bpt-tile__hit { cursor: default; }
   padding: 14px 16px 12px;
   color: var(--sv-ink);
   font-family: var(--mono);
-  background: var(--sv-line);
-  clip-path: polygon(var(--sv-cut) 0, 100% 0, 100% calc(100% - var(--sv-cut)), calc(100% - var(--sv-cut)) 100%, 0 100%, 0 var(--sv-cut));
-}
-/* The paper: earth-dark, contour lines in copper and a notebook's faint rules. */
-.survey-card::before {
-  content: "";
-  position: absolute;
-  inset: 1px;
-  z-index: -1;
+  /* The house chamfer (hud/ui/chamfer.css). */
+  --chamfer: var(--sv-cut);
+  --border-c: var(--sv-line);
+  /* The paper: earth-dark, contour lines in copper and a notebook's faint rules. */
   background:
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='440' height='520' viewBox='0 0 440 520' fill='none' stroke='%23c8703a' stroke-width='1'%3E%3Cg opacity='0.16'%3E%3Cpath d='M330 92c38-6 70 16 66 44s-44 38-78 30-46-30-36-48 18-22 48-26z'/%3E%3Cpath d='M326 62c58-10 104 22 100 70s-66 64-116 52-70-48-54-80 26-34 70-42z'/%3E%3Cpath d='M320 30c78-14 140 28 134 96s-90 92-158 74-94-66-72-110 36-48 96-60z'/%3E%3Cpath d='M312 -4c98-18 178 36 168 124s-116 120-200 96-118-86-90-142 46-60 122-78z'/%3E%3Cpath d='M72 402c30 0 52 18 46 38s-34 26-58 20-32-22-24-36 14-22 36-22z'/%3E%3Cpath d='M70 372c48-2 84 26 76 64s-56 46-94 36-54-38-40-66 22-32 58-34z'/%3E%3Cpath d='M66 340c66-4 116 36 106 90s-78 66-130 52-74-54-54-94 30-46 78-48z'/%3E%3Cpath d='M60 306c86-6 150 46 136 116s-102 86-168 68-94-70-68-122 40-58 100-62z'/%3E%3C/g%3E%3C/svg%3E") right top / 440px auto no-repeat,
     repeating-linear-gradient(180deg, transparent 0 27px, rgba(211, 154, 60, 0.05) 27px 28px),
     radial-gradient(120% 80% at 0% 0%, #2a1c10 0%, transparent 60%),
     linear-gradient(180deg, var(--sv-paper), var(--sv-paper-deep));
-  clip-path: polygon(calc(var(--sv-cut) - 0.6px) 0, 100% 0, 100% calc(100% - var(--sv-cut) + 0.6px), calc(100% - var(--sv-cut) + 0.6px) 100%, 0 100%, 0 calc(var(--sv-cut) - 0.6px));
 }
 .survey-card__head {
   display: flex;
@@ -17614,8 +17437,10 @@ div.bpt-tile__hit { cursor: default; }
 .survey-card__tray {
   padding: 8px 8px 5px;
   background: linear-gradient(180deg, #0c0804, #150e08);
-  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7), inset 0 0 0 1px rgba(211, 154, 60, 0.22);
-  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7);
+  /* The house chamfer (hud/ui/chamfer.css): the recess's rim round both cuts too. */
+  --chamfer: 6px;
+  --border-c: rgba(211, 154, 60, 0.22);
 }
 .survey-card__core {
   position: relative;
@@ -17674,7 +17499,7 @@ div.bpt-tile__hit { cursor: default; }
 }
 .survey-card__readout.is-active { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--sv-amber); }
 .survey-card__readout-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.survey-card__readout .terrain-swatch { clip-path: polygon(3px 0, 100% 0, 100% calc(100% - 3px), calc(100% - 3px) 100%, 0 100%, 0 3px); }
+.survey-card__readout .terrain-swatch { --chamfer: 3px; }
 .survey-card__readout-open {
   flex: none;
   width: 12px;
@@ -17741,7 +17566,7 @@ div.bpt-tile__hit { cursor: default; }
   position: relative;
   flex: 1 1 0;
   background: rgba(211, 154, 60, 0.13);
-  clip-path: polygon(2px 0, 100% 0, 100% calc(100% - 2px), calc(100% - 2px) 100%, 0 100%, 0 2px);
+  --chamfer: 2px;
 }
 .survey-meter__cell.is-on { background: var(--sv-copper); }
 .survey-meter__cell.is-on:nth-child(n + 6) { background: #e08a3a; }
@@ -17851,7 +17676,7 @@ div.bpt-tile__hit { cursor: default; }
 
 /* CARD in SURVEY's slot: the field card's amber, so it reads as another thing than the mint SURVEY hold. */
 .terrain-act--survey.is-card { --terrain-line: var(--sv-btn, #ffb547); color: var(--sv-btn, #ffb547); }
-.terrain-act--survey.is-card:active::before { background: rgba(255, 181, 71, 0.22); }
+.terrain-act--survey.is-card:active { --terrain-face: rgba(255, 181, 71, 0.22); }
 
 /* Starred chunks (owner, 2026-11-28: "save and star this chunk so that I can find it later"). The survey card's star in
    its head, the one-line star line under it, MINING's SAVED CHUNKS button, and the SAVED CHUNKS modal in the field card's
@@ -18099,7 +17924,7 @@ div.bpt-tile__hit { cursor: default; }
   animation: terrain-develop-rise 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 .terrain-act--develop.is-active { --terrain-line: #4da3ff; color: #fff; }
-.terrain-act--develop.is-active::before, .terrain-act--develop:active::before { background: rgba(77, 163, 255, 0.28); }
+.terrain-act--develop.is-active, .terrain-act--develop:active { --terrain-face: rgba(77, 163, 255, 0.28); }
 .terrain-act--develop .terrain-act__bar { background: rgba(77, 163, 255, 0.2); }
 .terrain-act--develop .terrain-act__bar::after { background: #4da3ff; }
 .terrain-act--develop.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 10s) linear forwards; }
@@ -18134,10 +17959,11 @@ div.bpt-tile__hit { cursor: default; }
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 5px 12px 5px 10px;
+  /* The house chamfer (hud/ui/chamfer.css), its line inside the box: a pixel more padding keeps the words in place. */
+  padding: 6px 13px 6px 11px;
   background: rgba(2, 5, 9, 0.42);
-  border: 1px solid rgba(124, 255, 196, 0.16);
-  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+  --chamfer: 6px;
+  --border-c: rgba(124, 255, 196, 0.16);
   color: #fff;
   font-size: 11px;
   letter-spacing: 0.14em;

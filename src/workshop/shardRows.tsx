@@ -77,7 +77,7 @@ export function BounceRow(): JSX.Element {
  * workshop - then the whole shard is a see-through object, and you'd likely
  * import it as a sub-shard so you could put a non see-through frame around
  * it"): OFF or ON, as BOUNCE's buttons. ON writes `portal: true` (DECK-0003
- * §1.19): its faces draw as a window and never stop a walker. Where it leads
+ * §1.20): its faces draw as a window and never stop a walker. Where it leads
  * is set when it is placed (the deploy bar's PORTAL row), never here.
  */
 export function PortalRow(): JSX.Element {

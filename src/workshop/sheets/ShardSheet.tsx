@@ -167,7 +167,7 @@ export function ShardBody(): JSX.Element | null {
       {/* Whether walkers with GRAVITY on bounce off its top (lib/walkBounce.ts),
           beside CONSTRAIN, its closest sibling (arkinox, 2026-11-10). */}
       <BounceRow />
-      {/* A window that leads where its placement says (DECK-0003 §1.19):
+      {/* A window that leads where its placement says (DECK-0003 §1.20):
           frame it by placing it inside another shard. */}
       <PortalRow />
     </>

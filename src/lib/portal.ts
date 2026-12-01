@@ -3,7 +3,7 @@
  * "a teleporter pad or portal starts an ordinary paid HOP to its
  * destination"). Pure: nothing here reads a store or the window.
  *
- * Two halves, as DECK-0003 §1.19 and §3.6 write them:
+ * Two halves, as DECK-0003 §1.20 and §3.6 write them:
  *
  * | What | Where | Says |
  * |---|---|---|
@@ -16,7 +16,7 @@
  * each other's coordinate are a pair. Entering one offers a normal HOP (or a
  * route) to its destination: the work is paid as any move's.
  *
- * The box a walker enters (§1.19): the window's own vertices where it is
+ * The box a walker enters (§1.20): the window's own vertices where it is
  * drawn, as a box along the cyberspace axes in whole gibsons, grown by one
  * gibson each way along its thinnest axis. A walker one gibson above a flat
  * pad is in it; one walking past the pad's edge is not; a step that jumps
@@ -30,7 +30,7 @@ import { carriedTable, carriedModel, partMatrix, refKey, type Placed } from 'sno
 import { projectCantorMs } from './calibration'
 import type { Position } from './space'
 
-/** The payload field (DECK-0003 §1.19). */
+/** The payload field (DECK-0003 §1.20). */
 export const PORTAL_FIELD = 'portal'
 
 /** The placement tag (DECK-0003 §3.6). */
@@ -39,7 +39,7 @@ export const PORTAL_TAG = 'portal'
 /** The longest label kept (§3.6). */
 export const PORTAL_LABEL_MAX = 32
 
-/** Whether a model is a portal surface: `portal` exactly `true` (§1.19 rule 22). */
+/** Whether a model is a portal surface: `portal` exactly `true` (§1.20 rule 23). */
 export function isPortal(s: Pick<ShardModel, 'extra'> | null | undefined): boolean {
   if (!s) return false
   const top = (s as { portal?: unknown }).portal
@@ -202,7 +202,7 @@ function ownBounds(m: ShardModel): { min: V3; max: V3 } | null {
  * Every portal window of a build placed with its origin at `at` (the hidden
  * item's coordinate): the root itself when it is one, and every portal among
  * the objects it places (`placed`, as sno-core resolveParts gives them), each
- * through its placements. Its box from its own vertices only (§1.19).
+ * through its placements. Its box from its own vertices only (§1.20).
  *
  * The root's render frame is cyberspace's with Z flipped (sno-core toRender),
  * in model units of 2^unit gibsons each; the box is floored and ceiled to
@@ -282,7 +282,7 @@ export function passesThrough(a: Position, b: Position, box: Pick<PortalBox, 'lo
   return true
 }
 
-/** Whether a walker that went from `prev` to `cur` entered the box: inside now, or passed through it (§1.19). */
+/** Whether a walker that went from `prev` to `cur` entered the box: inside now, or passed through it (§1.20). */
 export function entered(prev: Position | null, cur: Position, box: Pick<PortalBox, 'lo' | 'hi'>): boolean {
   if (inBox(cur, box)) return true
   return prev !== null && passesThrough(prev, cur, box)

@@ -151,7 +151,7 @@ export const ZERO_OPACITY_STOPS_WALKERS = true
 
 /** Whether this object's own faces stop a walker. `zeroStops`: ZERO_OPACITY_STOPS_WALKERS, a parameter so a test can flip it. */
 export function blocks(s: Pick<ShardModel, 'mode' | 'opacity' | 'extra'>, zeroStops: boolean = ZERO_OPACITY_STOPS_WALKERS): boolean {
-  // A portal's window is never a wall, whatever its `constrain` (DECK-0003 §1.19): it could never be entered.
+  // A portal's window is never a wall, whatever its `constrain` (DECK-0003 §1.20): it could never be entered.
   if (isPortal(s)) return false
   if (!zeroStops && readOpacity(s.opacity) === 0) return false
   const c = constrainOf(s)

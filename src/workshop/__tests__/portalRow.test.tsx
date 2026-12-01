@@ -2,7 +2,7 @@
  * portalRow.test.tsx - the workshop's PORTAL switch (owner, 2026-11-30: "a
  * way to designate a shard as a portal in the workshop"): in the SHARD
  * sheet after BOUNCE, OFF or ON, writing `portal: true` into the payload
- * (DECK-0003 §1.19) and nothing for OFF; and the deploy bar's PORTAL row
+ * (DECK-0003 §1.20) and nothing for OFF; and the deploy bar's PORTAL row
  * then shows for a build that holds such a shard, itself or as a part.
  */
 import { readFileSync } from 'node:fs'

@@ -417,7 +417,7 @@ export class ShardBoundary extends Component<{ shard: unknown; children: ReactNo
 }
 
 export function ShardMesh(props: Props): ReactNode {
-  // A portal surface in the world (DECK-0003 §1.19): its own faces are a
+  // A portal surface in the world (DECK-0003 §1.20): its own faces are a
   // window (PortalWindow), never its colours; what it places draws as usual.
   // Only under a PortalItem (WorldShards, the bench's LOOK): an avatar, and
   // every object it places, is never a portal.
@@ -427,7 +427,7 @@ export function ShardMesh(props: Props): ReactNode {
 
 /**
  * Whether ShardMesh draws this shard's own faces as a portal window
- * (DECK-0003 §1.19): a portal surface, in the world, not a ghost, not being
+ * (DECK-0003 §1.20): a portal surface, in the world, not a ghost, not being
  * picked by face, and drawn under a PortalItem (WorldShards, the bench's
  * LOOK). An avatar has none, so neither it nor anything it places is ever a
  * window.

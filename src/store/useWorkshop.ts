@@ -584,7 +584,7 @@ export interface WorkshopState {
    * is ever stored. Undoable like MODE.
    */
   setBounce: (b: Bounce, springboard?: boolean) => void
-  /** PORTAL (DECK-0003 §1.19): the whole shard a window, see-through to where its placement leads. */
+  /** PORTAL (DECK-0003 §1.20): the whole shard a window, see-through to where its placement leads. */
   setPortal: (on: boolean) => void
   /**
    * The shard's `anim` (lib/anim.ts): `raw` read as a reader reads it and

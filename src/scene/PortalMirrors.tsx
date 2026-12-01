@@ -1,5 +1,5 @@
 /**
- * PortalMirrors.tsx - what portals add to the scene (DECK-0003 §1.19, §3.6):
+ * PortalMirrors.tsx - what portals add to the scene (DECK-0003 §1.20, §3.6):
  *
  * - the live view through a window: the scene drawn again, small and every
  *   third frame, from a camera at the far end that keeps your offset from

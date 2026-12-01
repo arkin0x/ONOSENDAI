@@ -1,7 +1,7 @@
 /**
  * usePortals.ts - entering a portal (owner, 2026-11-30, ruling B: "a
  * teleporter pad or portal starts an ordinary paid HOP to its destination";
- * DECK-0003 §1.19, §3.6).
+ * DECK-0003 §1.20, §3.6).
  *
  * What it watches: the hidden shards around you whose item carries a
  * `portal` tag, and the windows in each build (a shard marked PORTAL, itself

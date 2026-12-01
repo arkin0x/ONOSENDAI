@@ -1,5 +1,5 @@
 /**
- * PortalWindow.tsx - a portal surface drawn as a window (DECK-0003 §1.19).
+ * PortalWindow.tsx - a portal surface drawn as a window (DECK-0003 §1.20).
  *
  * A shard marked PORTAL in the workshop draws its own faces with this
  * instead of their colours, in the world: alone, or as a part inside a frame
@@ -24,7 +24,7 @@ import { registerWindow } from './portalRegistry'
  * The hidden item a shard is drawn for, so its windows know their portal; the
  * empty string for a window with no item (the bench's LOOK). Null, the
  * default, draws no windows at all: an avatar, a chest's look, loot and the
- * rest are never portals (DECK-0003 §1.19: a reader ignores `portal` on an
+ * rest are never portals (DECK-0003 §1.20: a reader ignores `portal` on an
  * avatar), only what WorldShards draws and the bench previews.
  */
 export const PortalItem = createContext<string | null>(null)

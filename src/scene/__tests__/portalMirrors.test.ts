@@ -1,6 +1,6 @@
 /**
  * portalMirrors.test.ts - the live view's budget (scene/portalRegistry.ts;
- * DECK-0003 §1.19): at most one or two at a time, the nearest on screen
+ * DECK-0003 §1.20): at most one or two at a time, the nearest on screen
  * within reach, only with the far end in the scene, every third frame, and
  * frames kept coming only while a window is near and on screen.
  */

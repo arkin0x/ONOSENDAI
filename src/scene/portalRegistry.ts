@@ -3,7 +3,7 @@
  * and the budget for their live views (scene/PortalMirrors.tsx).
  *
  * A live view is a second picture of the world, so it is rationed for the
- * owner's phone (DECK-0003 §1.19, the view through the window):
+ * owner's phone (DECK-0003 §1.20, the view through the window):
  *
  * | Rule | Value |
  * |---|---|

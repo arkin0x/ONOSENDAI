@@ -1,5 +1,5 @@
 /**
- * portals.test.ts - entering a portal (store/usePortals.ts; DECK-0003 §1.19,
+ * portals.test.ts - entering a portal (store/usePortals.ts; DECK-0003 §1.20,
  * §3.6): which portals are watched, stepping in versus passing beside, never
  * while watching someone, in history or in a free VIEW, ENTER as an ordinary
  * HOP through COMMIT (the proof is requested from the worker, mocked here,

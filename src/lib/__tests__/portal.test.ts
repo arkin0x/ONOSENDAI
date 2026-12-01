@@ -1,5 +1,5 @@
 /**
- * portal.test.ts - PORTALS' pure half (lib/portal.ts; DECK-0003 §1.19, §3.6):
+ * portal.test.ts - PORTALS' pure half (lib/portal.ts; DECK-0003 §1.20, §3.6):
  * the surface flag, the placement tag, the destination typed or pasted, a
  * build holding a portal as a part, each window's box, and entering one
  * (stepping onto a pad, through a ring, or past them).
@@ -61,7 +61,7 @@ function framed(turnY = 90): ShardModel {
 const AT: Position = { x: 1000n, y: 500n, z: 2000n }
 const P = (x: bigint, y: bigint, z: bigint): Position => ({ x: AT.x + x, y: AT.y + y, z: AT.z + z })
 
-describe('the surface flag (§1.19)', () => {
+describe('the surface flag (§1.20)', () => {
   it('is exactly true, read from the payload, and kept through a write', () => {
     expect(isPortal(model(padPayload()))).toBe(true)
     expect(isPortal(model(padPayload(2, false)))).toBe(false)
@@ -127,7 +127,7 @@ describe('a build holding a portal', () => {
   })
 })
 
-describe('the box a walker enters (§1.19)', () => {
+describe('the box a walker enters (§1.20)', () => {
   it('a flat pad: one gibson above its face is in, beside its edge is not', () => {
     const [box] = portalBoxes(model(padPayload()), [], AT)
     expect(box.thin).toBe('y')

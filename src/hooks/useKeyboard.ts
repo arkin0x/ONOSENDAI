@@ -12,9 +12,10 @@
  * W or S with A or D held steps diagonally, 45 degrees to that side. Shift
  * held runs (store/walkHold.ts setRunKey; owner, 2026-12-01: "remap SHIFT so
  * that it actually makes you run. SHIFT's current function of re-orienting
- * the world doesn't need a keyboard shortcut"): in WALK and TERRAIN Shift
- * with W A S D no longer turns the view 90 degrees; the compass's view menu
- * (hud/ViewMenu.tsx) still does. A held
+ * the world doesn't need a keyboard shortcut"), in WALK and TERRAIN alike,
+ * GRAVITY on or off. Shift with W A S D no longer turns the world 90 degrees
+ * in any mode: the arrow keys do outside WALK and TERRAIN (ROTATE_ARROWS),
+ * and the compass's ROT arrows (hud/ViewMenu.tsx) everywhere. A held
  * key walks from the press on (store/walkHold.ts): the keyboard's own
  * repeats, which came after a pause, are ignored. They are answered before anything else, so in WALK Space never
  * commits, scrolls or presses a focused button. Z switches WALK's GRAVITY
@@ -62,12 +63,28 @@ const MOVE_KEYS: Record<string, MoveName> = {
   KeyF: 'toward',
 }
 
-const ROTATE_KEYS: Record<string, RotateDirection> = {
-  KeyW: 'up',
-  KeyS: 'down',
-  KeyA: 'left',
-  KeyD: 'right',
+/**
+ * The arrow keys turn the world 90 degrees, as the compass's ROT arrows do
+ * (hud/ViewMenu.tsx, which reads this table): each key is the arrow drawn
+ * on the pad, and fires the same rotation. It was Shift with W A S D until
+ * Shift became WALK's run (owner, 2026-12-01: "SHIFT's current function of
+ * re-orienting the world doesn't need a keyboard shortcut"). Not in WALK or
+ * TERRAIN, where the world's down is GRAVITY's (store/useWalk.ts
+ * refreshDown) and an arrow pressed to walk must never tip it: there the
+ * compass's ROT arrows turn it.
+ */
+export const ROTATE_ARROWS: Record<string, RotateDirection> = {
+  ArrowUp: 'down',
+  ArrowLeft: 'right',
+  ArrowRight: 'left',
+  ArrowDown: 'up',
 }
+
+/**
+ * Where an arrow key belongs to what has focus (a slider, a list, a menu,
+ * a dialog), never to the world's turn.
+ */
+const ARROW_OWNERS = 'select, [role="slider"], [role="listbox"], [role="menu"], [role="menubar"], [role="tablist"], [role="radiogroup"], [role="dialog"], [role="grid"], [role="tree"]'
 
 /**
  * Whether the menu covers the scene (a phone with the panels open). The
@@ -190,18 +207,9 @@ export function flyKeyUp(dir: 1 | -1): void {
   if (f.key === dir) f.setKey(0)
 }
 
-/**
- * The rotate keys (W A S D) held now. Shift flies the view back in VIEW, but
- * Shift with W A S D rotates it; while a rotate key is down Shift does not
- * fly, so steering the view by rotation never also drifts it backward
- * (review, 2026-11-11).
- */
-const rotateHeld = new Set<string>()
-
-/** The window lost focus: no keyup will come for a held Space or Shift, or a held rotate key. */
+/** The window lost focus: no keyup will come for a held Space or Shift. */
 function flyKeysReleased(): void {
   useViewFly.getState().setKey(0)
-  rotateHeld.clear()
 }
 
 export function useKeyboard(): void {
@@ -455,29 +463,27 @@ export function useKeyboard(): void {
         return
       }
 
-      // Which rotate keys are held, so Shift can fly only when none is.
-      if (ROTATE_KEYS[event.code]) rotateHeld.add(event.code)
-
       // In VIEW, Shift flies the view backward while held (arkinox, 2026-11-11),
-      // as the Back button does. Not while a rotate key is down: Shift with
-      // W A S D rotates (below), and a rotate must not also drift the view back.
-      if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight') && flies && rotateHeld.size === 0) {
+      // as the Back button does.
+      if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight') && flies) {
         event.preventDefault()
         useViewFly.getState().setKey(-1)
         return
       }
 
-      if (event.shiftKey) {
-        const rotation = ROTATE_KEYS[event.code]
-        if (!rotation) return
+      // The arrows turn the world 90 degrees, as the compass's ROT arrows do;
+      // not in WALK or TERRAIN (ROTATE_ARROWS), and not from a control that
+      // steps with them. A held arrow turns once.
+      const rotation = ROTATE_ARROWS[event.code]
+      if (rotation) {
+        if (store.walking || event.defaultPrevented || (event.target as HTMLElement | null)?.closest?.(ARROW_OWNERS)) return
         event.preventDefault()
-        // Starting a rotate ends any backward fly Shift had begun, so you steer
-        // by rotation without the view sliding back under you.
-        useViewFly.getState().setKey(0)
-        store.rotate(rotation)
+        if (!event.repeat) store.rotate(rotation)
         return
       }
 
+      // Shift is VIEW's fly back and WALK's run: with W A S D it no longer
+      // turns the world (the arrows do), and the letters go on as themselves.
       const screenDir = MOVE_KEYS[event.code]
       if (!screenDir) return
       event.preventDefault()
@@ -489,7 +495,6 @@ export function useKeyboard(): void {
     const onKeyUp = (event: KeyboardEvent) => {
       walkKeyUp(event.code, event.shiftKey)
       walkMetaRelease(event)
-      if (ROTATE_KEYS[event.code]) rotateHeld.delete(event.code)
       // Space or Shift let go: VIEW's fly from that key stops.
       if (event.code === 'Space') flyKeyUp(1)
       if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') flyKeyUp(-1)

@@ -79,10 +79,9 @@ describe('Space and Shift fly the view in VIEW', () => {
     // SCAN rides VIEW's view and does not fly (store/useScan.ts): `flies` is canFly outside SCAN.
     expect(src).toMatch(/const flies = canFly\(store, building\) && !scanning/)
     expect(src).toMatch(/if \(flies\) \{ useViewFly\.getState\(\)\.setKey\(1\); return \}/)
-    // Shift flies back in a free view, but not while a rotate key is held.
-    expect(src).toMatch(/ShiftLeft' \|\| event\.code === 'ShiftRight'\) && flies && rotateHeld\.size === 0\) \{\s*event\.preventDefault\(\)\s*useViewFly\.getState\(\)\.setKey\(-1\)/)
-    // A rotate ends any backward fly, so steering by rotation does not drift.
-    expect(src).toMatch(/if \(event\.shiftKey\) \{[\s\S]*?useViewFly\.getState\(\)\.setKey\(0\)\s*store\.rotate\(rotation\)/)
+    // Shift flies back in a free view. Shift with W A S D no longer turns the world (the arrows do, owner 2026-12-01).
+    expect(src).toMatch(/ShiftLeft' \|\| event\.code === 'ShiftRight'\) && flies\) \{\s*event\.preventDefault\(\)\s*useViewFly\.getState\(\)\.setKey\(-1\)/)
+    expect(src).not.toMatch(/if \(event\.shiftKey\) \{/)
     // R and F just move the cursor, no fly branch.
     expect(src).toMatch(/if \(event\.code === 'KeyR' \|\| event\.code === 'KeyF'\) \{[\s\S]*?store\.moveCursor\(moveDirection\(axes, MOVE_KEYS\[event\.code\]\)\)/)
     expect(src).not.toMatch(/canFly\(store, building\)\) \{\s*useViewFly\.getState\(\)\.setKey\(event\.code === 'KeyR'/)

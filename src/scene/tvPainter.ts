@@ -917,9 +917,11 @@ export class TvPainter {
    * at the video's top left, where ADVERTISEMENT stands over a spot. The
    * stream, which has no sound to tap for, shows none.
    *
-   * On the upright stream the video is the frame's width with room above and
+   * On the upright stream a wide video is the frame's width with room above and
    * below it, so the captions go under it, in that room, larger and on up to
-   * PORTRAIT_CAPTION_LINES lines, rather than over the video's foot.
+   * PORTRAIT_CAPTION_LINES lines, rather than over the video's foot. A
+   * portrait cut fills the frame, leaving no room: its captions go over its
+   * foot.
    */
   private explainerParts(ex: TvExplainer, muted: boolean, W: number, scale: number, s: number, narrow: boolean, MX: number, MY: number, floor: number, portrait = false): void {
     const ctx = this.ctx
@@ -958,7 +960,10 @@ export class TvPainter {
       ctx.fillStyle = 'rgba(242, 251, 255, 0.9)'
       ctx.fillText(label, x + 7 * s, y + 12.5 * s)
     }
-    if (ex.caption && portrait) {
+    // Under the video only where there is a line's room under it: a portrait cut (lib/tv/explainer portraitFiles)
+    // fills the tall frame, and its captions go over its foot as the wide frame's do.
+    const under = (ex.video.y + ex.video.h) * scale + 16 * s + PORTRAIT_CAPTION_PX * s
+    if (ex.caption && portrait && under <= floor - 12 * s) {
       ctx.globalAlpha = clamp01((ex.mix - 0.8) / 0.2)
       const size = PORTRAIT_CAPTION_PX * s
       ctx.font = `700 ${size}px ${TV_FONT}`

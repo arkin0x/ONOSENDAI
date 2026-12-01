@@ -6,9 +6,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const music = vi.hoisted(() => ({ duckedOn: 0, duckedOff: 0, volume: 0.8, muted: false, listeners: [] as Array<(s: { volume: number; muted: boolean }, p: { volume: number; muted: boolean }) => void> }))
+const music = vi.hoisted(() => ({ duckedOn: 0, duckedOff: 0, held: [] as boolean[], volume: 0.8, muted: false, listeners: [] as Array<(s: { volume: number; muted: boolean }, p: { volume: number; muted: boolean }) => void> }))
 vi.mock('../useTvMusic', () => ({
   duckMusicForExplainer: (on: boolean) => { if (on) music.duckedOn++; else music.duckedOff++ },
+  holdMusicForAd: (on: boolean) => { music.held.push(on) },
   useTvMusic: {
     getState: () => ({ volume: music.volume, muted: music.muted }),
     subscribe: (fn: (s: { volume: number; muted: boolean }, p: { volume: number; muted: boolean }) => void) => { music.listeners.push(fn); return () => { music.listeners = music.listeners.filter((l) => l !== fn) } },
@@ -106,7 +107,7 @@ beforeEach(() => {
   FakeVideo.canPlay = () => 'probably'
   FakeVideo.ready = true
   FakeVideo.refuse = 'none'
-  Object.assign(music, { duckedOn: 0, duckedOff: 0, volume: 0.8, muted: false, listeners: [] })
+  Object.assign(music, { duckedOn: 0, duckedOff: 0, held: [], volume: 0.8, muted: false, listeners: [] })
   fetched = []
   fetchBody = () => new Response(bytes as BodyInit)
   vi.stubGlobal('document', { createElement: () => new FakeVideo() })
@@ -539,5 +540,117 @@ describe('Cyberspace TV explainers', () => {
     expect(explainerCaption()).toBe('Hello')
     video().currentTime = 2
     expect(explainerCaption()).toBe('There')
+  })
+})
+
+describe('a spot with its own music, and a portrait cut (arkinox, 2026-11-27: the Compiler commercial)', () => {
+  const WIDE = new TextEncoder().encode('the wide cut')
+  const TALL = new TextEncoder().encode('the tall cut')
+  const hashOf = (b: Uint8Array): string => bytesToHex(sha256(b))
+  const spot = (over: Partial<Explainer> = {}): Explainer => ({
+    id: '3-spot', title: 'SPOT', duration: 30, holdMusic: true,
+    files: [{ url: `https://b.example/${hashOf(WIDE)}.mp4`, type: 'video/mp4; codecs="avc1.640028, mp4a.40.2"' }],
+    portraitFiles: [{ url: `https://b.example/${hashOf(TALL)}.mp4`, type: 'video/mp4; codecs="avc1.640028, mp4a.40.2"' }],
+    ...over,
+  })
+  beforeEach(() => {
+    fetchBody = (url) => new Response((url.includes(hashOf(TALL)) ? TALL : WIDE) as BodyInit)
+  })
+
+  it('steps TV\'s music out while it plays, never ducks it, and gives it back once when it ends', async () => {
+    setExplainerLineupForTest([spot()])
+    startExplainers(performance.now(), '')
+    await run(EXPLAINER_FIRST_MS + 1000)
+    expect(phase()).toBe('in')
+    expect(music.held).toEqual([true])
+    expect(music.duckedOn).toBe(0)
+    await run(EXPLAINER_IN_MS + 5000)
+    video().ended = true
+    await run(100)
+    expect(phase()).toBe('out')
+    expect(music.held).toEqual([true, false])
+    await run(EXPLAINER_OUT_MS + 200)
+    expect(phase()).toBeNull()
+    expect(music.held).toEqual([true, false])
+    expect(music.duckedOff).toBe(0)
+  })
+
+  it('gives the music back when it fails on screen, and when TV goes off under it', async () => {
+    setExplainerLineupForTest([spot()])
+    startExplainers(performance.now(), '')
+    await run(EXPLAINER_FIRST_MS + 2000)
+    video().error = { code: 3 }
+    await run(100)
+    expect(phase()).toBe('out')
+    expect(music.held).toEqual([true, false])
+    music.held = []
+    startExplainers(performance.now(), '?explainer=3-spot')
+    await run(EXPLAINER_FORCED_MS + 1000)
+    expect(phase()).not.toBeNull()
+    expect(music.held).toEqual([true])
+    stopExplainers()
+    expect(music.held).toEqual([true, false])
+    stopExplainers()
+    expect(music.held).toEqual([true, false])
+  })
+
+  it('a spot that never gets on screen never touches the music', async () => {
+    fetchBody = () => new Response(new TextEncoder().encode('swapped') as BodyInit)
+    setExplainerLineupForTest([spot()])
+    startExplainers(performance.now(), '')
+    await run(EXPLAINER_FIRST_MS + 2000)
+    expect(phase()).toBeNull()
+    expect(music.held).toEqual([])
+  })
+
+  it('plays the wide cut on the wide stream and on the site in a wide window', async () => {
+    setExplainerLineupForTest([spot()])
+    setBroadcastForTest(true, 'normal', 'landscape')
+    startExplainers(performance.now(), '')
+    await run(EXPLAINER_FIRST_MS + 1000)
+    expect(fetched).toEqual([spot().files[0].url])
+    stopExplainers()
+    fetched = []
+    setBroadcastForTest(false)
+    vi.stubGlobal('window', { innerWidth: 1280, innerHeight: 720 })
+    startExplainers(performance.now(), '')
+    await run(EXPLAINER_FIRST_MS + 1000)
+    expect(fetched).toEqual([spot().files[0].url])
+  })
+
+  it('plays the portrait cut on the upright stream and on the site held upright', async () => {
+    setExplainerLineupForTest([spot()])
+    setBroadcastForTest(true, 'large', 'portrait')
+    startExplainers(performance.now(), '')
+    await run(EXPLAINER_FIRST_MS + 1000)
+    expect(fetched).toEqual([spot().portraitFiles![0].url])
+    expect(phase()).toBe('in')
+    stopExplainers()
+    fetched = []
+    setBroadcastForTest(false)
+    vi.stubGlobal('window', { innerWidth: 390, innerHeight: 844 })
+    startExplainers(performance.now(), '')
+    await run(EXPLAINER_FIRST_MS + 1000)
+    expect(fetched).toEqual([spot().portraitFiles![0].url])
+  })
+
+  it('falls back to the wide cut when the portrait cut fails its hash', async () => {
+    fetchBody = (url) => new Response((url.includes(hashOf(TALL)) ? new TextEncoder().encode('swapped') : WIDE) as BodyInit)
+    setExplainerLineupForTest([spot()])
+    setBroadcastForTest(true, 'large', 'portrait')
+    startExplainers(performance.now(), '')
+    await run(EXPLAINER_FIRST_MS + 1500)
+    expect(fetched).toEqual([spot().portraitFiles![0].url, spot().files[0].url])
+    expect(phase()).toBe('in')
+  })
+
+  it('an entry with neither is as before: wide files, the music ducked', async () => {
+    setExplainerLineupForTest([one('1-a')])
+    setBroadcastForTest(true, 'large', 'portrait')
+    startExplainers(performance.now(), '')
+    await run(EXPLAINER_FIRST_MS + 1000)
+    expect(phase()).toBe('in')
+    expect(music.duckedOn).toBe(1)
+    expect(music.held).toEqual([])
   })
 })

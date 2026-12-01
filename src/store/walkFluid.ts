@@ -9,7 +9,7 @@
  * | Part | What happens |
  * |---|---|
  * | input | what is held (store/walkHold.ts heldNow, its level push analog by heldLevel so the phone's stick goes as far and as fast as it is pushed), or a tap's short nudge, is the way to go: forward and the sides along the way you face, laid flat across gravity; with gravity off, forward and back go along the whole look (pitch included; the stick's forward too), the sides stay level, and JUMP and DOWN push up and down |
- * | speed | it picks up toward FLUID_MAX_SPEED, and slows to a stop when let go; the parked slowdown (store/walkLimits.ts SYNC_SLOWDOWN_ON, off since 2026-11-22) would ease the cap from 15 events ahead of the chain (store/walkAhead.ts eventsAhead, lib/fluidWalk.ts syncSpeedFactor) |
+ * | speed | it picks up toward FLUID_WALK_SPEED, or FLUID_RUN_SPEED while it runs (SHIFT, or the stick at its edge: store/walkHold.ts runHeld), the cap easing between the two over RUN_EASE_S; it slows to a stop when let go; the parked slowdown (store/walkLimits.ts SYNC_SLOWDOWN_ON, off since 2026-11-22) would ease the cap from 15 events ahead of the chain (store/walkAhead.ts eventsAhead, lib/fluidWalk.ts syncSpeedFactor) |
  * | the fluid pause | 21 events ahead of the chain fluid WALK switches itself off and the walk goes on as the step WALK; at 15 or fewer it comes back on (store/fluidSwitch.ts fluidPauseCheck, checked here whenever the count can change) |
  * | the anchor | when the smooth position passes half a step from its gibson's middle, the walk takes one legal step there (store/useWalk.ts fluidCross): a straight step, or a diagonal near a corner; the step goes to the chain as a press's would, so the chain only ever sees whole gibsons |
  * | walls | a step a wall holds keeps the smooth position in its gibson, FLUID_WALL_REACH from the middle at most (and FLUID_FACE_GAP short of a nearer face), and stops its speed that way only: the rest goes on, which is sliding along the wall |
@@ -24,8 +24,8 @@
 
 import { type AxisDirection, type AxisName, type Position, stepFor } from '../lib/space'
 import {
-  AXES, FLUID_ACCEL, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, FLUID_DECEL, FLUID_EDGE_REACH, FLUID_FACE_GAP, FLUID_MAX_SPEED,
-  FLUID_WALL_REACH, accelerate, dueCrossing, len, wishOf, zero, type Vec,
+  AXES, FLUID_ACCEL, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, FLUID_DECEL, FLUID_EDGE_REACH, FLUID_FACE_GAP, FLUID_RUN_SPEED,
+  FLUID_WALL_REACH, accelerate, capFor, dueCrossing, easeRun, len, wishOf, zero, type Vec,
 } from '../lib/fluidWalk'
 import { moveDirection } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
@@ -34,7 +34,7 @@ import { WORLD_DOWN, heightOf, raised, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
 import { fluidCross, fallState, setWalkerMoving, useWalk, walkDown } from './useWalk'
 import { clearFluidPause, fluidNudge, fluidOn, fluidPauseCheck, useFluidWalk } from './fluidSwitch'
-import { heldLevel, heldNow } from './walkHold'
+import { heldLevel, heldNow, runHeld } from './walkHold'
 import { aheadOfState, eventsAhead } from './walkAhead'
 import { walkLimitsOn, walkSpeedFactor } from './walkLimits'
 import { useLayers } from './useLayers'
@@ -73,6 +73,8 @@ interface Held { limit: number; at: number; edge: boolean }
 const st = {
   /** Velocity, steps per second, by cyberspace axis. */
   v: zero(),
+  /** The run's share of the speed cap, 0 walking to 1 running, eased (lib/fluidWalk.ts easeRun, capFor). */
+  run: 0,
   /** The smooth position, in steps from the anchor's middle. */
   frac: zero(),
   /** The eye's glide onto a new anchor (and a stair's rise), in steps: decays to nothing. */
@@ -146,6 +148,7 @@ export function resetFluid(): void {
   resetFoot()
   walkRise.offset = 0
   st.v = zero()
+  st.run = 0
   st.frac = zero()
   st.glide = zero()
   st.anchor = null
@@ -258,11 +261,12 @@ export function tickFluid(now: number = performance.now()): boolean {
 /**
  * How fast the drawn feet may come down onto a lower surface, in steps a
  * second: a tenth faster than walking down the steepest slope the stair
- * step-up climbs (STEP_UP_MAX a step at FLUID_MAX_SPEED: 25 at 12.5 steps a
- * second, so 27.5), so a slope is followed exactly and only a ledge's drop is
- * eased, over a few frames. It was 20 at the old 9.09 steps a second.
+ * step-up climbs (STEP_UP_MAX a step at FLUID_RUN_SPEED, the top speed: 25 at
+ * 12.5 steps a second, so 27.5), so a slope is followed exactly, at a run or
+ * a walk, and only a ledge's drop is eased, over a few frames. It was 20 at
+ * the old 9.09 steps a second.
  */
-export const FOOT_DROP_SPEED = Number(STEP_UP_MAX) * FLUID_MAX_SPEED * 1.1
+export const FOOT_DROP_SPEED = Number(STEP_UP_MAX) * FLUID_RUN_SPEED * 1.1
 
 /**
  * Under GRAVITY, the most the ground may drop away under the feet and still
@@ -290,7 +294,7 @@ export const FOOT_FOLLOW_MAX = 0.75
  * in steps a second: a rise faster than this in a frame is a riser, and the
  * camera climbs the rest of it over GLIDE_TAU_S (lib/walkEye.ts walkRise).
  * It is about the camera, not the walk, so it stays 20 (what FOOT_DROP_SPEED
- * was at 9.09 steps a second) whatever FLUID_MAX_SPEED is: a riser never
+ * was at 9.09 steps a second) whatever FLUID_RUN_SPEED is: a riser never
  * lifts the camera more than a third of a gibson in a 60 fps frame. The
  * steepest slope walked at full speed (25 a second at 12.5) eases by its
  * last fifth, never below the feet (scene/Scene.tsx keeps EYE_ROOM).
@@ -785,7 +789,9 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
   // FLUID_EASE_FROM to its slowest at FLUID_HOLD_AT; off (as now), and with
   // the sync limit off in Settings, it is 1.
   const factor = walkSpeedFactor(eventsAhead())
-  const max = FLUID_MAX_SPEED * factor
+  // SHIFT or the stick's edge: the cap eases up to the run and back down, never a snap.
+  st.run = easeRun(st.run, runHeld(), dt)
+  const max = capFor(st.run) * factor
   if (falling) accelerate(st.v, wish, max, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, dt)
   else accelerate(st.v, wish, max, FLUID_ACCEL, FLUID_DECEL, dt)
   if (gravity) st.v[g.axis] = 0

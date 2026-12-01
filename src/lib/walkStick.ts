@@ -19,6 +19,7 @@
  * | follow | a thumb past the ring drags the centre behind it, so reversing is instant | nipplejs `follow`, Joystick Pack "Dynamic", Godot FOLLOWING |
  * | 8 ways | the step WALK takes whole gibsons: the nearest of 8 directions, held a little past its edge (STICK_SECTOR_HOLD) so it never flickers between two | the keys' own diagonals (lib/walkKeys.ts) |
  * | pace | in the step WALK a light push steps slowly, a full push at the keys' pace (WALK_HOLD_MS) | |
+ * | run | the outer STICK_RUN_FROM to 1 of the push (the last 15%, the ring's edge and past it) runs, as SHIFT does on a keyboard; the push below it is the walk, rescaled so the walk's full speed comes just before the run (owner, 2026-12-01: "remap SHIFT so that it actually makes you run") | analog sticks' walk-to-run zone |
  *
  * Forward is up the screen, right is right; store/walkHold.ts turns that
  * into the way you face (lib/walkSlide.ts for the steps, store/walkFluid.ts
@@ -41,6 +42,24 @@ export const STICK_SECTOR_HOLD = (7 * Math.PI) / 180
 
 /** The slowest step pace, as a share of the keys' pace, for a push just past the dead zone: about three steps a second. */
 export const STICK_SLOW_SHARE = 0.35
+
+/**
+ * Where the run starts, as a share of the push: from here to the ring's edge
+ * (and past it) the stick runs (store/walkHold.ts runHeld), as SHIFT does.
+ * No new button: a thumb pushed all the way out is the run.
+ */
+export const STICK_RUN_FROM = 0.85
+
+/** The walk's share of its full speed for a push `mag` (0..1): rising from 0 to 1 by STICK_RUN_FROM, and 1 from there on, where the run takes over. */
+export function stickWalkShare(mag: number): number {
+  if (!(mag > 0)) return 0
+  return Math.min(1, mag / STICK_RUN_FROM)
+}
+
+/** Whether a push `mag` (0..1) is in the run zone: STICK_RUN_FROM or more. */
+export function stickRuns(mag: number): boolean {
+  return mag >= STICK_RUN_FROM
+}
 
 /** A stick reading: forward (up the screen) and right, each -1..1, inside the unit circle, and the push 0..1. */
 export interface StickVec { fwd: number; strafe: number; mag: number }

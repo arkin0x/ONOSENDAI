@@ -9,7 +9,12 @@
  * WALK has its own keys, first-person style (lib/walkKeys.ts): W forward,
  * S back, A and D sideways, Space or R up, C or F down, every press a step
  * (Space and C up and down as you see the world, R and F by where you look);
- * W or S with A or D held steps diagonally, 45 degrees to that side. A held
+ * W or S with A or D held steps diagonally, 45 degrees to that side. Shift
+ * held runs (store/walkHold.ts setRunKey; owner, 2026-12-01: "remap SHIFT so
+ * that it actually makes you run. SHIFT's current function of re-orienting
+ * the world doesn't need a keyboard shortcut"): in WALK and TERRAIN Shift
+ * with W A S D no longer turns the view 90 degrees; the compass's view menu
+ * (hud/ViewMenu.tsx) still does. A held
  * key walks from the press on (store/walkHold.ts): the keyboard's own
  * repeats, which came after a pause, are ignored. They are answered before anything else, so in WALK Space never
  * commits, scrolls or presses a focused button. Z switches WALK's GRAVITY
@@ -34,7 +39,7 @@ import type { RotateDirection } from '../lib/space'
 import { stepBuild } from '../store/buildStep'
 import { useWalk } from '../store/useWalk'
 import { viewVerticalKey, walkHeldDir, walkMove } from '../lib/walkKeys'
-import { holdEnd, holdReleaseAll, holdStart } from '../store/walkHold'
+import { holdEnd, holdReleaseAll, holdStart, setRunKey } from '../store/walkHold'
 import { addWalkInputCloser, setWalkMenuCovering, walkMenuCovering } from '../store/walkInput'
 import { canFly, useViewFly } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
@@ -92,13 +97,21 @@ export function escapeKey(event: Pick<KeyboardEvent, 'code' | 'defaultPrevented'
   return true
 }
 
+/** Whether `code` is either Shift key. */
+const isShift = (code: string): boolean => code === 'ShiftLeft' || code === 'ShiftRight'
+
 /**
  * WALK's own keys (lib/walkKeys.ts), answered before anything else: true
  * when the key was one of them. Only while walking, with the scene not
  * covered and the workshop shut, so the bench keeps its own Z (undo).
+ * Shift is the run (store/walkHold.ts setRunKey), read from every key
+ * going down, so a Shift let go unheard (a lost keyup) ends at the next key.
  */
 export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey' | 'preventDefault'> & { repeat?: boolean }): boolean {
   if (!useCyberspace.getState().walking || walkMenuCovering() || useWorkshop.getState().open || useGame.getState().session) return false
+  setRunKey(event.shiftKey || isShift(event.code))
+  // Shift itself: the run, and nothing else (never VIEW's fly back or a turn of the view).
+  if (isShift(event.code)) { event.preventDefault(); return true }
   const step = walkMove(event)
   if (step) {
     event.preventDefault()
@@ -112,9 +125,9 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
   // Space is WALK's up even when it is not a step (a modifier held):
   // never a commit, a scroll or a press of whatever has focus.
   if (event.code === 'Space') { event.preventDefault(); return true }
-  // GRAVITY on or off. A modifier makes it something else (Ctrl+Z); a
-  // held Z switches it once, not once per repeat.
-  if (event.code === 'KeyZ' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+  // GRAVITY on or off, running or not. A modifier makes it something else
+  // (Ctrl+Z); a held Z switches it once, not once per repeat.
+  if (event.code === 'KeyZ' && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault()
     if (event.repeat) return true
     const walk = useWalk.getState()
@@ -124,9 +137,14 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
   return false
 }
 
-/** A key let go: it stops walking, and is no longer held into a diagonal (store/walkHold.ts). */
-export function walkKeyUp(code: string): void {
+/**
+ * A key let go: it stops walking, and is no longer held into a diagonal
+ * (store/walkHold.ts). Shift let go, or any key let go without Shift held,
+ * ends the run.
+ */
+export function walkKeyUp(code: string, shiftKey = false): void {
   holdEnd(`key:${code}`)
+  if (isShift(code) || !shiftKey) setRunKey(false)
 }
 
 /**
@@ -469,7 +487,7 @@ export function useKeyboard(): void {
     }
 
     const onKeyUp = (event: KeyboardEvent) => {
-      walkKeyUp(event.code)
+      walkKeyUp(event.code, event.shiftKey)
       walkMetaRelease(event)
       if (ROTATE_KEYS[event.code]) rotateHeld.delete(event.code)
       // Space or Shift let go: VIEW's fly from that key stops.

@@ -54,10 +54,10 @@
 import { useCyberspace } from './useCyberspace'
 import { useWalk } from './useWalk'
 import { walkInputOpen } from './walkInput'
-import { fluidNudge, fluidOn, noteNudge } from './fluidSwitch'
+import { fluidNudge, fluidOn, noteNudge, useFluidWalk } from './fluidSwitch'
 import { FLUID_NUDGE_MS } from '../lib/fluidWalk'
 import type { HeldDir } from '../lib/walkKeys'
-import { stickPeriod, type Dir8 } from '../lib/walkStick'
+import { stickPeriod, stickRuns, stickWalkShare, type Dir8 } from '../lib/walkStick'
 
 export type { HeldDir }
 
@@ -68,6 +68,13 @@ export type { HeldDir }
  */
 export const WALK_HOLD_MS = 110
 
+/**
+ * The step WALK's beat while running (runHeld), in ms: 12.5 presses a
+ * second, fluid WALK's run (lib/fluidWalk.ts FLUID_RUN_SPEED). Not while
+ * fluid WALK is paused for the chain to catch up (store/fluidSwitch.ts):
+ * then the step WALK keeps WALK_HOLD_MS, so the queue drains.
+ */
+export const WALK_RUN_MS = 80
 
 /** What is held now, by source: `key:KeyW` for a key, `pad:jump` for a pad key, STICK_SOURCE for the stick. */
 const held = new Map<string, HeldDir>()
@@ -88,6 +95,32 @@ const stick = { fwd: 0, strafe: 0, mag: 0 }
 
 const sign = (n: number): -1 | 0 | 1 => (n > 0 ? 1 : n < 0 ? -1 : 0)
 
+/** SHIFT held (hooks/useKeyboard.ts walkKeyDown and walkKeyUp): the run. Let go with everything else (holdReleaseAll). */
+let runKey = false
+
+/**
+ * SHIFT down or up in WALK or TERRAIN (owner, 2026-12-01: "remap SHIFT so
+ * that it actually makes you run"). Down while the step WALK is holding a
+ * direction, the next beat comes at the run's pace if that is sooner.
+ */
+export function setRunKey(on: boolean): void {
+  if (runKey === on) return
+  runKey = on
+  if (on && timer !== null) {
+    const due = lastBeat + period()
+    if (due < nextAt) schedule(due - Date.now())
+  }
+}
+
+/**
+ * Whether the walk runs now: SHIFT held, or the stick pushed into its run
+ * zone (lib/walkStick.ts STICK_RUN_FROM). Fluid WALK eases its speed cap up
+ * to the run (store/walkFluid.ts); the step WALK beats at WALK_RUN_MS.
+ */
+export function runHeld(): boolean {
+  return runKey || (held.has(STICK_SOURCE) && stickRuns(stick.mag))
+}
+
 /**
  * Everything held, combined: opposite directions cancel. The vertical is
  * the view's (`view`, lib/walkKeys.ts) when Space, C or the pad's JUMP or
@@ -105,16 +138,18 @@ export function heldNow(): HeldDir {
 
 /**
  * The level push of everything held, analog: the keys and pad keys as
- * heldNow combines them (each -1, 0 or 1), plus the stick's reading as it
- * is, so fluid WALK (store/walkFluid.ts) goes the stick's way at the
- * stick's speed. The keys alone give exactly what heldNow gives.
+ * heldNow combines them (each -1, 0 or 1), plus the stick's reading, so
+ * fluid WALK (store/walkFluid.ts) goes the stick's way at the stick's
+ * speed. The stick's push is its walk share (lib/walkStick.ts
+ * stickWalkShare): full by STICK_RUN_FROM, past which it runs (runHeld).
+ * The keys alone give exactly what heldNow gives.
  */
 export function heldLevel(): { fwd: number; strafe: number } {
   let fwd = 0
   let strafe = 0
   for (const [source, d] of held) if (source !== STICK_SOURCE) { fwd += d.fwd; strafe += d.strafe }
-  const on = held.has(STICK_SOURCE)
-  return { fwd: sign(fwd) + (on ? stick.fwd : 0), strafe: sign(strafe) + (on ? stick.strafe : 0) }
+  const k = held.has(STICK_SOURCE) && stick.mag > 0 ? stickWalkShare(stick.mag) / stick.mag : 0
+  return { fwd: sign(fwd) + stick.fwd * k, strafe: sign(strafe) + stick.strafe * k }
 }
 
 /** Whether anything is held. */
@@ -161,15 +196,18 @@ function beat(): void {
 }
 
 /**
- * The loop's beat now, in ms: WALK_HOLD_MS, except while the stick alone
- * walks the level (no level key or pad key held with it), when it is the
- * stick's pace for its push (lib/walkStick.ts stickPeriod): a light push
- * steps slowly, a full push at the keys' pace.
+ * The loop's beat now, in ms: WALK_HOLD_MS, or WALK_RUN_MS running
+ * (runHeld; not while fluid WALK is paused for the chain), except while the
+ * stick alone walks the level (no level key or pad key held with it) short
+ * of its run zone, when it is the stick's pace for its push
+ * (lib/walkStick.ts stickPeriod, of its walk share): a light push steps
+ * slowly, a push near the run zone at the keys' pace.
  */
 function period(): number {
-  if (!held.has(STICK_SOURCE)) return WALK_HOLD_MS
-  for (const [source, d] of held) if (source !== STICK_SOURCE && (d.fwd !== 0 || d.strafe !== 0)) return WALK_HOLD_MS
-  return stickPeriod(stick.mag, WALK_HOLD_MS)
+  const pace = runHeld() && !useFluidWalk.getState().paused ? WALK_RUN_MS : WALK_HOLD_MS
+  if (!held.has(STICK_SOURCE)) return pace
+  for (const [source, d] of held) if (source !== STICK_SOURCE && (d.fwd !== 0 || d.strafe !== 0)) return pace
+  return pace === WALK_RUN_MS ? pace : stickPeriod(stickWalkShare(stick.mag), WALK_HOLD_MS)
 }
 
 function schedule(delay: number): void {
@@ -294,6 +332,8 @@ export function holdEndAll(prefix: string): void {
 export function holdReleaseAll(): void {
   held.clear()
   stopLoop()
+  // SHIFT too: no keyup may come for it (a lost focus, Cmd), and the next key down says again whether it is held.
+  runKey = false
   // Everything let go (a STOP, WALK ending or beginning): the next push is a fresh one, a step at once.
   lastStickStep = -Infinity
   // A tap's push goes too (fluid WALK): a STOP, a step that did not land or leaving WALK is never nudged on.

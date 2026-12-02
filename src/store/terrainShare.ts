@@ -1703,9 +1703,16 @@ export function readNear(force = false): Promise<void> {
   keepReading()
   const at = host.head()
   // The same chunks while you stay in the one you stand in: nothing to work out on every step.
-  const rk = chunkKey(chunkOf(at.x, at.y, at.z, s.plane))
+  const c = chunkOf(at.x, at.y, at.z, s.plane)
+  const rk = chunkKey(c)
   if (!force && rk === s.readKey) return reading ?? Promise.resolve()
-  const bases = chunksAround(at, s.plane)
+  // The chunk you stand in first, then out from it: the ground under you is stacked and drawn first.
+  const away = (b: ChunkBase): number => Math.max(
+    Math.abs(Number((b.x - c.x) / 32n)),
+    Math.abs(Number((b.y - c.y) / 32n)),
+    Math.abs(Number((b.z - c.z) / 32n)),
+  )
+  const bases = chunksAround(at, s.plane).sort((a, b) => away(a) - away(b))
   const now = current().now()
   if (!force && now - lastRead < READ_GAP_MS) {
     trailing ??= setTimeout(() => { trailing = null; void readNear() }, READ_GAP_MS)
@@ -1732,8 +1739,12 @@ export async function readChunks(bases: ChunkBase[]): Promise<void> {
   for (const b of bases) byLookup.set(chunkRegionKey(b).lookupId, b)
   // In batches: the relay sends at most 500 events for one filter, so a busy ring asked at once would lose its older layers.
   const ids = [...byLookup.keys()]
+  const batches: string[][] = []
+  for (let i = 0; i < ids.length; i += READ_BATCH) batches.push(ids.slice(i, i + READ_BATCH))
+  // A few batches at a time, not one after another (two waits for the relay, not five), and never more at once than
+  // RELAY_AT_ONCE: the relay closes a client's oldest subscription past its cap, which may be one of the app's own.
   const events: NostrEvent[] = []
-  for (let i = 0; i < ids.length; i += READ_BATCH) events.push(...await d.query({ kinds: [LAYER_KIND], '#d': ids.slice(i, i + READ_BATCH) }))
+  await inParallel(batches, RELAY_AT_ONCE, async (b) => { events.push(...await d.query({ kinds: [LAYER_KIND], '#d': b })) })
   for (const ev of events) {
     const shape = layerShape(ev)
     if (!shape || !byLookup.has(shape.lookupId)) continue
@@ -1742,11 +1753,67 @@ export async function readChunks(bases: ChunkBase[]): Promise<void> {
     if (!was || ev.created_at > was.created_at || (ev.created_at === was.created_at && ev.id < was.id)) list.set(ev.pubkey, ev)
     s.seen.set(shape.lookupId, list)
   }
+  // Every builder key here asked after together (each author's keys in one lookup, a few authors at a time), before
+  // any chunk is stacked: a chunk three people built in never waits for three lookups one after another, nor the next
+  // chunk for its own.
+  // Each with where the key was first in use among all the chunks read (firstUseHints), as stackChunk asks: a status
+  // asked here without it would be kept as unknown, and a naming found only near first use never found.
+  const keysOf = new Map<string, Set<string>>()
+  const reads: HintChunk[] = []
+  for (const [lookupId, base] of byLookup) {
+    const { list, byAuthor } = candidates(s, base, lookupId)
+    reads.push({ list, rkey: chunkRegionKey(base).key, opens: { n: 0 } })
+    for (const [author, ks] of byAuthor) {
+      const set = keysOf.get(author) ?? new Set<string>()
+      for (const k of ks) set.add(k)
+      keysOf.set(author, set)
+    }
+  }
+  await inParallel([...keysOf], RELAY_AT_ONCE, ([author, ks]) => statusesOf(author, [...ks], firstUseHints(author, reads)))
   for (const [lookupId, base] of byLookup) {
     await stackChunk(s, base, lookupId)
     s.read.add(chunkKey(base))
   }
   updateCrewOf(s)
+}
+
+/**
+ * How many asks of the relay a read has out at once (layer batches, then builder-key lookups): it used to be one.
+ * The canonical relay keeps at most 10 subscriptions per client and closes the oldest past that, and the app holds
+ * others of its own on the same connection.
+ */
+export const RELAY_AT_ONCE = 3
+
+/** A chunk's layers being read, its region key, and how many of them have been opened for a first use. */
+interface HintChunk { list: readonly NostrEvent[]; rkey: Uint8Array; opens: { n: number } }
+
+/**
+ * Where an author's builder keys were in use, for their status (ShareDeps keyStatus `hints`): each key's earliest
+ * layer among `chunks`, opened with its chunk's key for its survey date (lib/terrain/builderStatus.ts layerFirstUse).
+ * Each chunk opens at most FIRST_USE_OPENS, its dates past that read from created_at: a flood of layers under
+ * throwaway keys opens a few, never all. Worked out only for the keys asked (statusesOf).
+ */
+function firstUseHints(author: string, chunks: readonly HintChunk[]): (keys: string[]) => Promise<Map<string, number>> {
+  return async (ks) => {
+    const out = new Map<string, number>()
+    for (const k of ks) {
+      let first: NostrEvent | null = null
+      let from: HintChunk | null = null
+      for (const c of chunks) for (const ev of c.list) {
+        if (ev.pubkey === k && layerShape(ev)!.author === author && (!first || ev.created_at < first.created_at)) { first = ev; from = c }
+      }
+      if (!first || !from) continue
+      out.set(k, from.opens.n++ < FIRST_USE_OPENS ? await layerFirstUse(first, from.rkey) : first.created_at)
+    }
+    return out
+  }
+}
+
+/** Run `f` over `items`, at most `n` at a time. */
+async function inParallel<T>(items: readonly T[], n: number, f: (item: T) => Promise<unknown>): Promise<void> {
+  let next = 0
+  const lane = async (): Promise<void> => { while (next < items.length) await f(items[next++]) }
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, lane))
 }
 
 /**
@@ -1804,10 +1871,12 @@ export function rewrittenDevelop(key: string, developed: number): boolean {
   return !!pl && !!row && pl.survey && isGroundRevision(pl.ground) && readSurveyed(pl, row.createdAt) === developed
 }
 
-/** Everyone else's valid layers in a chunk (§6), mutes removed; this device's own keys are left out (its blocks are drawn from the device). */
-async function stackChunk(s: Session, base: ChunkBase, lookupId: string): Promise<void> {
+/**
+ * The layers of a chunk that §6's cheap checks keep (authentic, tags, limits), mutes removed, no more authors than
+ * the Stack can count, this device's own keys left out; and each author's builder keys among them, to ask after.
+ */
+function candidates(s: Session, base: ChunkBase, lookupId: string): { list: NostrEvent[]; allowed: Set<string>; byAuthor: Map<string, string[]> } {
   const d = current()
-  const key = chunkKey(base)
   const mine = new Set(deviceKeys(s.owner).map((k) => k.pub))
   const muted = d.muted()
   // The cheap checks of §6 first (authentic, tags, limits), mutes removed, and no more authors than the Stack can count,
@@ -1824,30 +1893,53 @@ async function stackChunk(s: Session, base: ChunkBase, lookupId: string): Promis
     if (!allowed.has(shape.author)) continue
     byAuthor.set(shape.author, [...(byAuthor.get(shape.author) ?? []), ev.pubkey])
   }
+  return { list, allowed, byAuthor }
+}
+
+/** A layer as last read, counted: what it draws, and the claim it makes for your other keys (§3.10a rule 1). */
+interface Decoded { layer: StackLayer; claim: MineClaim | null }
+
+/**
+ * Each chunk's layers as last read and counted, by event id. A layer event is the same every time it is read (its
+ * id is the hash of all it says, and its chunk's key and grounds are fixed), so while its builder key stays valid it
+ * reads the same: the read every READ_EVERY_MS, and on every chunk crossed, opens only what is new. Its key's
+ * status is asked every time, so a retirement still voids it at once. Holds only what the chunk's view holds.
+ */
+const decodedOf = new WeakMap<Session, Map<string, Map<string, Decoded>>>()
+
+/** Everyone else's valid layers in a chunk (§6), mutes removed; this device's own keys are left out (its blocks are drawn from the device). */
+async function stackChunk(s: Session, base: ChunkBase, lookupId: string): Promise<void> {
+  const d = current()
+  const key = chunkKey(base)
+  const { list, allowed, byAuthor } = candidates(s, base, lookupId)
   const { key: rkey } = chunkRegionKey(base)
-  // Where a key to be asked was in use: its earliest layer here, opened for its survey date (a few a chunk at most).
-  let opens = 0
-  const hintsFor = (author: string) => async (ks: string[]): Promise<Map<string, number>> => {
-    const out = new Map<string, number>()
-    for (const k of ks) {
-      let first: NostrEvent | null = null
-      for (const ev of list) if (ev.pubkey === k && layerShape(ev)!.author === author && (!first || ev.created_at < first.created_at)) first = ev
-      if (!first) continue
-      out.set(k, opens++ < FIRST_USE_OPENS ? await layerFirstUse(first, rkey) : first.created_at)
-    }
-    return out
-  }
+  const here: HintChunk[] = [{ list, rkey, opens: { n: 0 } }]
   const status = new Map<string, KeyStatus>()
-  for (const [author, ks] of byAuthor) for (const [k, st] of await statusesOf(author, ks, hintsFor(author))) status.set(`${author}|${k}`, st)
+  for (const [author, ks] of byAuthor) for (const [k, st] of await statusesOf(author, ks, firstUseHints(author, here))) status.set(`${author}|${k}`, st)
+  const memo = decodedOf.get(s) ?? new Map<string, Map<string, Decoded>>()
+  decodedOf.set(s, memo)
+  const had = memo.get(key)
+  const kept = new Map<string, Decoded>()
   const layers: StackLayer[] = []
   const claims: MineClaim[] = []
   for (const ev of list) {
     const shape = layerShape(ev)!
     if (!allowed.has(shape.author)) continue
+    const st = status.get(`${shape.author}|${ev.pubkey}`) ?? 'unknown'
+    const again = st === 'valid' ? had?.get(ev.id) : undefined
+    // A key not known for now (the relay did not answer): its layer does not count this time, as ever, but what it
+    // read is kept for when the key is known again.
+    if (st === 'unknown' && had?.has(ev.id)) kept.set(ev.id, had.get(ev.id)!)
+    if (again) {
+      kept.set(ev.id, again)
+      layers.push(again.layer)
+      if (again.claim) claims.push(again.claim)
+      continue
+    }
     const r = await readLayer(ev, {
       verify: d.verify, key: rkey, lookupId,
       ground: (plane, rev) => groundOf({ ...base, plane }, rev),
-      keyStatus: async (author, builder) => status.get(`${author}|${builder}`) ?? 'unknown',
+      keyStatus: async () => st,
     }).catch(() => null)
     if (r?.status !== 'counted') {
       // One of your other keys' layers here that cannot be read yet (its key not checked, or it does not open): it may claim the plane,
@@ -1858,9 +1950,13 @@ async function stackChunk(s: Session, base: ChunkBase, lookupId: string): Promis
     layers.push(r.layer)
     // Your other keys' claims here, from the plaintext: a plane this client sets aside still claims (§3.10a rule 1).
     const pl = shape.author === s.owner ? r.plaintext.planes.find((p) => p.plane === s.plane) : undefined
-    if (pl?.survey) claims.push({ ground: pl.ground ?? 2, surveyed: readSurveyed(pl, ev.created_at), builder: ev.pubkey, id: ev.id })
+    const claim = pl?.survey ? { ground: pl.ground ?? 2, surveyed: readSurveyed(pl, ev.created_at), builder: ev.pubkey, id: ev.id } : null
+    if (claim) claims.push(claim)
+    kept.set(ev.id, { layer: r.layer, claim })
   }
   if (s.closed) return
+  if (kept.size) memo.set(key, kept)
+  else memo.delete(key)
   if (claims.length) s.mineClaims.set(key, claims)
   else s.mineClaims.delete(key)
   const before = s.others.get(key)

@@ -812,13 +812,19 @@ describe('two identities: A publishes, B reads and draws in every mode', () => {
     resetShare()
     sceneDraws(true)
     const hinted: Array<ReadonlyMap<string, number> | undefined> = []
+    const asked: Array<{ author: string; keys: string[]; hints: ReadonlyMap<string, number> | undefined }> = []
     const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify })
-    setShareDeps({ keyStatus: (author, keys, hints) => { hinted.push(hints); return checks.status(ask, author, keys, hints) } })
+    setShareDeps({ keyStatus: (author, keys, hints) => { hinted.push(hints); asked.push({ author, keys, hints }); return checks.status(ask, author, keys, hints) } })
     await bArrives()
     expect(sharedKeys().has(here)).toBe(true)
     for (const m of mined) expect(blockAt(m)).toBe(EMPTY)
     expect(blockAt(rock)).not.toBe(EMPTY)
     expect(hinted.some((h) => h !== undefined && h.size > 0)).toBe(true)
+    // Every ask after A's key carried where it was first used, the read's first ask for all the chunks round you
+    // (readChunks, before any is stacked) as much as a chunk's own: one asked without would be kept as unknown.
+    const ofA = asked.filter((c) => c.author === a)
+    expect(ofA.length).toBeGreaterThan(0)
+    for (const c of ofA) for (const k of c.keys) expect(c.hints?.has(k)).toBe(true)
   })
 
   it('in HOP, WALK and TERRAIN, LIVE: A\'s holes and A\'s surveyed ground show for B, and B walks on them', async () => {

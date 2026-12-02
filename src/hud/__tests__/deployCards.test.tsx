@@ -85,7 +85,8 @@ describe('the cards in the bar', () => {
     // A portal build's PORTAL and PORTAL NAME after the four and ROOM (hud/deploy/portalCards.tsx; none for any other shard).
     // Known when the deck opens, there; arriving later (a part that makes it a portal), at the end of the item cards (§3.3).
     expect(BAR).toContain('? [turnCard, scaleCard, heightCard, stepCard, roomCard, ...(portalFirst ? portalCards : []), linkCard, walkCard, earthCard, spinCard, ...(portalFirst ? [] : portalCards)]')
-    expect(BAR).toContain('? [heightCard, stepCard, roomCard, ...audioCards]')
+    // Audio opens on FADE START then FADE END, before the four (owner, 2026-12-02).
+    expect(BAR).toContain('? [...audioLead, heightCard, stepCard, roomCard, ...audioRest]')
     expect(BAR).toContain('? [turnCard, heightCard, stepCard, roomCard, earthCard, spinCard]')
     expect(BAR).toContain(': [heightCard, stepCard, roomCard]')
   })

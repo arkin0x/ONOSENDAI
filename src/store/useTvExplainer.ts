@@ -29,7 +29,7 @@ import {
   EXPLAINER_AD_GAP_MS, EXPLAINER_EVERY_MS, EXPLAINER_FAIL_OUT_MS, EXPLAINER_FIRST_MS, EXPLAINER_FORCED_MS, EXPLAINER_IN_MS,
   EXPLAINER_LOAD_MS, EXPLAINER_MAX_BYTES, EXPLAINER_OUT_MS, EXPLAINER_RETRY_MS, EXPLAINER_STALL_MS,
   cueAt, fileHash, filesFor, forcedExplainer, guardMs, nextExplainer, parseVtt, uprightFrame,
-  type Cue, type Explainer, type ExplainerPhase,
+  type Cue, type Explainer, type ExplainerFile, type ExplainerPhase,
 } from '../lib/tv/explainer'
 import { EXPLAINERS } from '../lib/tv/explainerLineup'
 import { duckMusicForExplainer, holdMusicForAd, useTvMusic } from './useTvMusic'

@@ -306,6 +306,8 @@ export function useKeyboard(): void {
       }
 
       if (event.code === 'Tab') {
+        // Inside the deploy bar Tab walks its controls, bringing each card into view (hud/deploy/DeployCards.tsx).
+        if ((event.target as HTMLElement | null)?.closest?.('.deploybar')) return
         event.preventDefault()
         store.popView()
         return

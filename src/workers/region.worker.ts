@@ -27,24 +27,46 @@ export interface RegionKeyOut {
   keyHex: string
 }
 
+/**
+ * `skip`: one height could not be computed (this browser's BigInt limit, a
+ * height past maxComputeHeight); the others still come, then `done`. `error`:
+ * the request itself could not be read, and nothing more comes for it.
+ */
 export type RegionResponse =
   | { type: 'key'; id: number; key: RegionKeyOut }
+  | { type: 'skip'; id: number; height: number; message: string }
   | { type: 'done'; id: number }
   | { type: 'error'; id: number; message: string }
 
-self.onmessage = (event: MessageEvent<RegionRequest>) => {
-  const { id, x, y, z, heights, maxComputeHeight } = event.data
-  const pos = { x: BigInt(x), y: BigInt(y), z: BigInt(z) }
+const words = (err: unknown): string => err instanceof Error ? err.message : String(err)
+
+/**
+ * Answer one request: a `key` for every height, lowest first, so the near,
+ * cheap radii resolve while the wider, dearer ones grind; a `skip` for a
+ * height that fails, never ending the rest (on Safari and Firefox height 12
+ * once threw and took the whole scan with it, the tutorial's chest included);
+ * then `done`.
+ */
+export function answer(req: RegionRequest, post: (msg: RegionResponse) => void): void {
+  const { id, x, y, z, heights, maxComputeHeight } = req
+  let pos: { x: bigint; y: bigint; z: bigint }
   try {
-    // Low heights first: the near, cheap radii resolve immediately while the
-    // wider, dearer ones are still grinding.
-    for (const h of [...heights].sort((a, b) => a - b)) {
-      const rk = regionKeyAt(pos, h, maxComputeHeight)
-      const msg: RegionResponse = { type: 'key', id, key: { height: h, lookupId: rk.lookupId, keyHex: bytesToHex(rk.key) } }
-      self.postMessage(msg)
-    }
-    self.postMessage({ type: 'done', id } satisfies RegionResponse)
+    pos = { x: BigInt(x), y: BigInt(y), z: BigInt(z) }
   } catch (err) {
-    self.postMessage({ type: 'error', id, message: err instanceof Error ? err.message : String(err) } satisfies RegionResponse)
+    post({ type: 'error', id, message: words(err) })
+    return
   }
+  for (const h of [...heights].sort((a, b) => a - b)) {
+    let msg: RegionResponse
+    try {
+      const rk = regionKeyAt(pos, h, maxComputeHeight)
+      msg = { type: 'key', id, key: { height: h, lookupId: rk.lookupId, keyHex: bytesToHex(rk.key) } }
+    } catch (err) {
+      msg = { type: 'skip', id, height: h, message: words(err) }
+    }
+    post(msg)
+  }
+  post({ type: 'done', id })
 }
+
+self.onmessage = (event: MessageEvent<RegionRequest>) => answer(event.data, (msg) => self.postMessage(msg))

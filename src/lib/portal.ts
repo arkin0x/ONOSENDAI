@@ -143,21 +143,33 @@ const MAX_DEPTH = 4
  * counts as no portal.
  */
 export function containsPortal(model: ShardModel, lookup: ModelLookup = () => null, author: string | null = model.author ?? null): boolean {
+  return portalIn(model, lookup, author) === true
+}
+
+/**
+ * containsPortal, saying also when it cannot know: true for a portal surface
+ * found, false when every object the build places was in hand and none is
+ * one, null when none was found but some object was not in hand.
+ */
+export function portalIn(model: ShardModel, lookup: ModelLookup = () => null, author: string | null = model.author ?? null): boolean | null {
   const table = carriedTable(model, author)
   const seen = new Set<string>()
+  let unknown = false
   const walk = (m: ShardModel, depth: number): boolean => {
     if (isPortal(m)) return true
+    // Past the deepest a reader follows, nothing is drawn: no window there.
     if (depth >= MAX_DEPTH || !m.refs || !m.parts?.length) return false
     for (const ref of m.refs) {
       const key = refKey(ref)
       if (seen.has(key)) continue
       seen.add(key)
       const child = (ref[0] === 'a' ? carriedModel(table, ref[1]) : null) ?? lookup(ref) ?? null
-      if (child && walk(child, depth + 1)) return true
+      if (!child) unknown = true
+      else if (walk(child, depth + 1)) return true
     }
     return false
   }
-  return walk(model, 0)
+  return walk(model, 0) ? true : unknown ? null : false
 }
 
 /** A portal window in the world: its box in whole gibsons, along the cyberspace axes. */

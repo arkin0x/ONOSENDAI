@@ -30,9 +30,10 @@ import { fromPayload } from 'sno-core/shards'
 import { parseAddress } from 'sno-core/parts'
 import { settledPayload } from '../lib/parts'
 import type { Plane } from 'cyberspace-core'
-import { containsPortal, portalTo, readPortalTag, type PortalTo } from '../lib/portal'
+import { containsPortal, portalIn, portalTo, readPortalTag, type PortalTo } from '../lib/portal'
 import { positionHex } from '../lib/events'
-import type { Position } from '../lib/space'
+import { deployPoint, MAX_SCALE_EXP, type Position } from '../lib/space'
+import { buildCursorOf, buildStepOf, type BuildCursorSource } from '../lib/buildCursor'
 import { useWorkshop } from './useWorkshop'
 
 export type PortalSource = 'select' | 'avatar' | 'pick' | 'paste' | 'none' | 'return'
@@ -60,6 +61,15 @@ interface PortalDraftState {
   prefill: { to: PortalTo; label: string } | null
   /** SELECT under way, or null. */
   selecting: PortalSelecting | null
+  /**
+   * Where CONFIRM's hide lands: the point and plane the portal was held at
+   * when HIDE was pressed, whatever a zoom did to the cursor meanwhile. Kept
+   * for a retry after a refusal or a price to accept; gone once the cursor
+   * moves, another choice is made, or the deploy ends.
+   */
+  spot: { at: Position; plane: Plane } | null
+  /** RETURN as lined up for this deploy: its toggle stays in the row for the whole deploy, so it can be chosen again. */
+  returnTo: { to: PortalTo; label: string } | null
   set: (patch: Partial<Pick<PortalDraftState, 'to' | 'source' | 'label'>>) => void
 }
 
@@ -70,8 +80,11 @@ export const usePortalDraft = create<PortalDraftState>((set) => ({
   label: '',
   prefill: null,
   selecting: null,
-  // Another choice ends a SELECT under way (its cursor stays where it went).
-  set: (patch) => set(patch.source && patch.source !== 'select' ? { ...patch, selecting: null } : patch),
+  spot: null,
+  returnTo: null,
+  // Another choice ends a SELECT under way (its cursor stays where it went), and
+  // a new destination is no longer CONFIRM's: the portal goes where the ghost now is.
+  set: (patch) => set({ ...patch, ...(patch.source && patch.source !== 'select' ? { selecting: null } : {}), ...(patch.source !== undefined || patch.to !== undefined ? { spot: null } : {}) }),
 }))
 
 /**
@@ -98,6 +111,11 @@ export function placesPortal(shard: ShardModel | null | undefined): boolean {
   return !!shard && containsPortal(shard, portalLookup)
 }
 
+/** Whether a build is known to hold no portal surface: every object it places in hand, none a portal. */
+export function holdsNoPortal(shard: ShardModel): boolean {
+  return portalIn(shard, portalLookup) === false
+}
+
 /**
  * Start the draft for a deploy, once per deploy (`key`): from RETURN's
  * prefill when one is lined up, else from the tag of the item an EDIT moves,
@@ -109,17 +127,46 @@ export function seedPortalDraft(key: string, editedTags?: readonly (readonly str
   // again has the same key, and its old destination must not take the place of
   // the way back (owner's test, 2026-11-30: MAKE led where the first went).
   if (s.prefill) {
-    usePortalDraft.setState({ key, to: s.prefill.to, label: s.prefill.label, source: 'return', prefill: null, selecting: null })
+    usePortalDraft.setState({ key, to: s.prefill.to, label: s.prefill.label, source: 'return', prefill: null, selecting: null, spot: null, returnTo: s.prefill })
     return
   }
   if (s.key === key) return
   const had = readPortalTag(editedTags)
-  usePortalDraft.setState({ key, to: had, label: had?.label ?? '', source: had ? 'paste' : 'select', selecting: null })
+  usePortalDraft.setState({ key, to: had, label: had?.label ?? '', source: had ? 'paste' : 'select', selecting: null, spot: null, returnTo: null })
 }
 
 /** A deploy ended (placed or cancelled): the next one seeds afresh, even of the same shard. */
 export function endPortalDraft(): void {
-  usePortalDraft.setState({ key: null, selecting: null })
+  usePortalDraft.setState({ key: null, selecting: null, spot: null, returnTo: null })
+}
+
+/**
+ * A portal placed and its copy lined up after it: placed on SELECT, the copy
+ * picks its own endpoint and starts with no name.
+ */
+export function portalPlaced(): void {
+  const s = usePortalDraft.getState()
+  if (s.source === 'select') usePortalDraft.setState({ to: null, label: '', selecting: null, spot: null })
+  else if (s.spot) usePortalDraft.setState({ spot: null })
+}
+
+/** RETURN lined up and not yet placed is forgotten (BUILD ended, another identity). */
+export function dropPortalPrefill(): void {
+  if (usePortalDraft.getState().prefill) usePortalDraft.setState({ prefill: null })
+}
+
+/** The endpoint SELECT would CONFIRM now: the centre of the cursor's cell, in the plane the build view shows. */
+export function selectEndpoint(cs: BuildCursorSource & { scaleExp: number; buildStep: number | null; buildExact?: boolean }): { point: Position; plane: Plane } {
+  const built = buildCursorOf(cs)
+  return { point: deployPoint(built.position, buildStepOf(cs), MAX_SCALE_EXP), plane: built.plane }
+}
+
+/** Whether CONFIRM now would make a portal lead to itself: the cursor's cell is the one the portal is held in. */
+export function leadsToItself(cs: BuildCursorSource & { scaleExp: number; buildStep: number | null; buildExact?: boolean }, held: Pick<PortalSelecting, 'at' | 'plane'>): boolean {
+  const end = selectEndpoint(cs)
+  if (end.plane !== held.plane) return false
+  const home = deployPoint(held.at, buildStepOf(cs), MAX_SCALE_EXP)
+  return home.x === end.point.x && home.y === end.point.y && home.z === end.point.z
 }
 
 /**
@@ -133,7 +180,7 @@ export function selectWaits(key: string, shard: ShardModel | null | undefined): 
 
 /** HIDE with SELECT: hold the portal where it is aimed; the cursor now picks its endpoint. */
 export function beginSelect(held: PortalSelecting): void {
-  usePortalDraft.setState({ selecting: { ...held, at: { ...held.at }, cursor: { ...held.cursor } } })
+  usePortalDraft.setState({ selecting: { ...held, at: { ...held.at }, cursor: { ...held.cursor } }, spot: null })
 }
 
 /**
@@ -151,7 +198,7 @@ export function confirmSelect(point: Position, plane: Plane): PortalSelecting | 
 /** CANCEL during SELECT: back to aiming the portal. Returns what was held, for the caller to put back. */
 export function cancelSelect(): PortalSelecting | null {
   const held = usePortalDraft.getState().selecting
-  if (held) usePortalDraft.setState({ selecting: null })
+  if (held) usePortalDraft.setState({ selecting: null, spot: null })
   return held
 }
 

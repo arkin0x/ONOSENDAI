@@ -11,7 +11,7 @@ import { resolveParts } from 'sno-core/parts'
 import { positionHex } from '../events'
 import { blocks } from '../walkConstrain'
 import {
-  cleanLabel, containsPortal, cutLabel, entered, etaLabel, inBox, isPortal, parseDestination, passesThrough, portalBoxes, portalEta, portalTag,
+  cleanLabel, containsPortal, portalIn, cutLabel, entered, etaLabel, inBox, isPortal, parseDestination, passesThrough, portalBoxes, portalEta, portalTag,
   portalTo, readPortalTag, withPortalFlag, withPortalTag,
 } from '../portal'
 import type { Position } from '../space'
@@ -124,6 +124,14 @@ describe('a build holding a portal', () => {
     expect(containsPortal(byRef)).toBe(false)
     expect(containsPortal(byRef, () => model(windowPayload()))).toBe(true)
     expect(containsPortal(model(padPayload(2, false)))).toBe(false)
+  })
+
+  it('says when it cannot know: a part not in hand is neither a portal nor not one', () => {
+    const byRef = model({ v: 2, name: 'f', unit: 0, mode: 'solid', vertices: [[0, 0, 0]], colors: [1], faces: [], refs: [['a', `33331:${ME}:w2`]], parts: [[0, 0, 0, 0, 0, 0, 0, 0]] })
+    expect(portalIn(byRef)).toBeNull()
+    expect(portalIn(byRef, () => model(windowPayload()))).toBe(true)
+    expect(portalIn(byRef, () => model(padPayload(2, false)))).toBe(false)
+    expect(portalIn(model(padPayload(2, false)))).toBe(false)
   })
 })
 

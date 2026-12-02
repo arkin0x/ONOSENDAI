@@ -44,8 +44,10 @@ import { useWalk } from '../useWalk'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { positionHex } from '../../lib/events'
 import { portalBoxes, portalTo, readPortalTag, withPortalTag } from '../../lib/portal'
-import { cancelPortalSelect, checkPortals, confirmPortalSelect, enterPortal, moveInFlight, portalsAround, resetPortalWatch, returnCovered, setRewalk, usePortals, walkIdle, type WorldPortal } from '../usePortals'
-import { beginSelect, draftDestination, portalDraftKey, seedPortalDraft, selectWaits, usePortalDraft } from '../portalDraft'
+import { cancelPortalSelect, checkPortals, confirmPortalSelect, enterPortal, moveInFlight, portalsAround, resetPortalWatch, returnCovered, setRewalk, usePortals, walkIdle, watchPortals, type WorldPortal } from '../usePortals'
+import { beginSelect, draftDestination, endPortalDraft, leadsToItself, portalDraftKey, seedPortalDraft, selectWaits, usePortalDraft } from '../portalDraft'
+import { useBuilder } from '../useBuilder'
+import { deployPoint } from '../../lib/space'
 import { useShards } from '../useShards'
 import { makeReturnPortal } from '../../hud/PortalChip'
 import { pastedDestination } from '../../hud/PortalPlaceRow'
@@ -212,6 +214,8 @@ describe('ENTER: an ordinary HOP through COMMIT', () => {
     // The proof lands and the head is there (what finishProof does after the signature).
     useCyberspace.setState({ position: { ...dest }, cursor: { ...dest }, proof: IDLE_PROOF, pendingTarget: null })
     await going
+    // RETURN PORTAL waits for the portals round the arrival to be indexed (review of #1013).
+    await vi.waitFor(() => expect(usePortals.getState().returnOffer).not.toBeNull())
     const s = usePortals.getState()
     expect(s.entering).toBe(false)
     expect(s.offer).toBeNull()
@@ -265,7 +269,7 @@ describe('ENTER: an ordinary HOP through COMMIT', () => {
 
 describe('a way back: RETURN PORTAL, one way each', () => {
   it('MAKE lines up the next portal placed to lead back; NONE and EDIT seed as they say', () => {
-    usePortals.setState({ returnOffer: { to: portalTo(positionHex(padAt, 0)), boxes: [], near: dest } })
+    usePortals.setState({ returnOffer: { to: portalTo(positionHex(padAt, 0)), boxes: [], near: dest, nearPlane: 0 } })
     makeReturnPortal()
     expect(usePortals.getState().returnOffer).toBeNull()
     const key = portalDraftKey({ type: 'shard', shardId: 'pad' })
@@ -388,7 +392,7 @@ describe('re-review of #1013: what lingers on screen moves nothing', () => {
     expect(posted[0].to).toEqual(dest)
     useCyberspace.setState({ position: { ...dest }, cursor: { ...dest }, proof: IDLE_PROOF, pendingTarget: null, plan: null })
     await going
-    expect(usePortals.getState().returnOffer).not.toBeNull()
+    await vi.waitFor(() => expect(usePortals.getState().returnOffer).not.toBeNull())
   })
 
   it('after a HOSAKA error (waiting for X), the same', async () => {
@@ -402,7 +406,7 @@ describe('re-review of #1013: what lingers on screen moves nothing', () => {
       await vi.waitFor(() => expect(posted.length).toBe(1))
       useCyberspace.setState({ position: { ...dest }, cursor: { ...dest }, proof: IDLE_PROOF, pendingTarget: null })
       await going
-      expect(usePortals.getState().returnOffer).not.toBeNull()
+      await vi.waitFor(() => expect(usePortals.getState().returnOffer).not.toBeNull())
     } finally {
       useCyberspace.setState({ cloud: was })
     }
@@ -438,7 +442,7 @@ describe('the owner\'s test of 2026-11-30', () => {
     seedPortalDraft(key)
     usePortalDraft.getState().set({ source: 'avatar', to: portalTo(positionHex(dest, 0)) })
     // Arrived through it; MAKE lines up the way back, and the same shard is placed again (the same key).
-    usePortals.setState({ returnOffer: { to: portalTo(positionHex(padAt, 0)), boxes: [], near: dest } })
+    usePortals.setState({ returnOffer: { to: portalTo(positionHex(padAt, 0)), boxes: [], near: dest, nearPlane: 0 } })
     makeReturnPortal()
     seedPortalDraft(key)
     expect(usePortalDraft.getState().source).toBe('return')
@@ -447,21 +451,21 @@ describe('the owner\'s test of 2026-11-30', () => {
 
   it('RETURN PORTAL is offered only while no portal in the h12 region round you leads back to the one you came through', () => {
     const origin = portalAt(padAt, dest, 'p1')
-    const back = { to: portalTo(positionHex(padAt, 0)), boxes: origin.boxes, near: dest }
+    const back = { to: portalTo(positionHex(padAt, 0)), boxes: origin.boxes, near: dest, nearPlane: 0 as const }
     // Nothing here leads back: offered.
-    expect(returnCovered(back, [origin], 0)).toBe(false)
+    expect(returnCovered(back, [origin])).toBe(false)
     // A portal beside where you arrived, leading into the origin portal's window: covered.
     const ret = portalAt(off(dest, 2n, 0n, 0n), off(padAt, 0n, 1n, 0n), 'p2')
-    expect(returnCovered(back, [origin, ret], 0)).toBe(true)
+    expect(returnCovered(back, [origin, ret])).toBe(true)
     // One leading a few gibsons off the origin portal still counts as leading back.
     const nearBack = portalAt(off(dest, 2n, 0n, 0n), off(padAt, 10n, 0n, 0n), 'p3')
-    expect(returnCovered(back, [nearBack], 0)).toBe(true)
+    expect(returnCovered(back, [nearBack])).toBe(true)
     // One that leads somewhere else does not.
     const elsewhere = portalAt(off(dest, 2n, 0n, 0n), off(padAt, 500n, 0n, 0n), 'p4')
-    expect(returnCovered(back, [elsewhere], 0)).toBe(false)
+    expect(returnCovered(back, [elsewhere])).toBe(false)
     // One leading back but hidden outside the h12 region round you does not.
     const far = portalAt(off(dest, 1n << 13n, 0n, 0n), padAt, 'p5')
-    expect(returnCovered(back, [far], 0)).toBe(false)
+    expect(returnCovered(back, [far])).toBe(false)
     // Found after arriving: the offer goes at the next look.
     landAt(dest)
     usePortals.setState({ returnOffer: back, portals: [origin, ret] })
@@ -475,7 +479,7 @@ describe('the owner\'s test of 2026-11-30', () => {
     expect(draftDestination()).toBeNull()
   })
 
-  it('SELECT: HIDE holds the portal, the cursor picks the endpoint, CONFIRM sets it at the cursor and puts the cursor back; CANCEL goes back to aiming', () => {
+  it('SELECT: HIDE holds the portal, the cursor picks the endpoint, CONFIRM is the deploy; CANCEL goes back to aiming', () => {
     const key = portalDraftKey({ type: 'shard', shardId: 'sel' })
     seedPortalDraft(key)
     const aimed = { ...S().cursor }
@@ -491,7 +495,8 @@ describe('the owner\'s test of 2026-11-30', () => {
     expect(S().cursor).toEqual(aimed)
     expect(usePortalDraft.getState().selecting).toBeNull()
     expect(draftDestination()).toBeNull()
-    // Again, and CONFIRM: the endpoint is the cursor's cell, the cursor comes back, and the hide starts.
+    // Again, and CONFIRM: the deploy does the rest, whichever control pressed it
+    // (portalDeploy.test.ts follows it to the signed item).
     beginSelect({ at: aimed, plane: 0, cursor: aimed, buildStep: null, height: 6, heightAuto: false })
     useCyberspace.setState({ cursor: { ...end } })
     const real = useShards.getState().deploy
@@ -499,14 +504,89 @@ describe('the owner\'s test of 2026-11-30', () => {
     useShards.setState({ deploy })
     try {
       confirmPortalSelect()
-      expect(draftDestination()?.position).toEqual(end)
-      expect(S().cursor).toEqual(aimed)
-      expect(useShards.getState().deployHeight).toBe(6)
       expect(deploy).toHaveBeenCalledTimes(1)
-      // With an endpoint, HIDE hides (no second SELECT).
-      expect(selectWaits(key, pad())).toBe(false)
+      // Outside SELECT it presses nothing.
+      usePortalDraft.setState({ selecting: null })
+      confirmPortalSelect()
+      expect(deploy).toHaveBeenCalledTimes(1)
     } finally {
       useShards.setState({ deploy: real })
     }
+  })
+})
+
+describe('review of #1013, second pass', () => {
+  /** A hidden portal item in the world at `at`, leading to `to`. */
+  const worldPortal = (at: Position, to: Position, key: string): WorldItem => ({
+    key, type: 'shard', at, plane: 0, height: 4, mine: false, shard: pad(),
+    event: { id: key, pubkey: 'y', kind: 3330, created_at: 0, content: '', sig: '', tags: [['C', positionHex(at, 0)], ['portal', positionHex(to, 0)]] },
+  }) as WorldItem
+
+  it('RETURN PORTAL waits for the portals round the arrival, and is never offered where one already leads back', async () => {
+    const real = useShards.getState().worldItems
+    // Round the destination, a portal of someone's leading back into the pad you came through.
+    const items = [worldPortal(off(dest, 3n, 0n, 0n), off(padAt, 0n, 1n, 0n), 'back')]
+    useShards.setState({ worldItems: () => items })
+    try {
+      landAt(off(padAt, 0n, 1n, 0n))
+      checkPortals()
+      const going = enterPortal()
+      await vi.waitFor(() => expect(posted.length).toBe(1))
+      useCyberspace.setState({ position: { ...dest }, cursor: { ...dest }, proof: IDLE_PROOF, pendingTarget: null })
+      await going
+      // Not offered against the portals round where you left.
+      expect(usePortals.getState().returnOffer).toBeNull()
+      await vi.waitFor(() => expect(usePortals.getState().portals.map((p) => p.key)).toContain('back'))
+      expect(usePortals.getState().returnOffer).toBeNull()
+    } finally {
+      useShards.setState({ worldItems: real })
+    }
+  })
+
+  it('RETURN PORTAL is judged in the plane you arrived in, wherever the walker is now', () => {
+    const origin = portalAt(padAt, dest, 'p1')
+    const back = { to: portalTo(positionHex(padAt, 0)), boxes: origin.boxes, near: dest, nearPlane: 1 as const }
+    const ret = portalAt(off(dest, 2n, 0n, 0n), off(padAt, 0n, 1n, 0n), 'p2')
+    // The portal leading back is in plane 0; you arrived in plane 1: not covered.
+    expect(returnCovered(back, [ret])).toBe(false)
+    expect(returnCovered({ ...back, nearPlane: 0 }, [ret])).toBe(true)
+  })
+
+  it('a RETURN lined up and never placed goes when BUILD ends, and on reset (a new identity)', () => {
+    const stop = watchPortals()
+    try {
+      usePortals.setState({ returnOffer: { to: portalTo(positionHex(padAt, 0)), boxes: [], near: dest, nearPlane: 0 } })
+      makeReturnPortal()
+      expect(usePortalDraft.getState().prefill).not.toBeNull()
+      useBuilder.getState().exit()
+      expect(usePortalDraft.getState().prefill).toBeNull()
+      usePortalDraft.setState({ prefill: { to: portalTo(positionHex(padAt, 0)), label: '' } })
+      resetPortalWatch()
+      expect(usePortalDraft.getState().prefill).toBeNull()
+    } finally {
+      stop()
+      useBuilder.getState().exit()
+    }
+  })
+
+  it('RETURN stays a choice for the whole deploy once lined up', () => {
+    usePortalDraft.setState({ prefill: { to: portalTo(positionHex(padAt, 0)), label: 'Start' } })
+    const key = portalDraftKey({ type: 'shard', shardId: 'r' })
+    seedPortalDraft(key)
+    expect(usePortalDraft.getState().returnTo?.label).toBe('Start')
+    usePortalDraft.getState().set({ source: 'avatar', to: portalTo(positionHex(dest, 0)) })
+    seedPortalDraft(key)
+    expect(usePortalDraft.getState().returnTo).not.toBeNull()
+    endPortalDraft()
+    expect(usePortalDraft.getState().returnTo).toBeNull()
+  })
+
+  it('CONFIRM is off while the cursor is in the cell the portal is held in', () => {
+    const at = { ...S().cursor }
+    useCyberspace.setState({ scaleExp: 3, buildStep: null, buildExact: false })
+    const held = { at: deployPoint(at, 3, 6), plane: 0 as const }
+    expect(leadsToItself(S(), held)).toBe(true)
+    useCyberspace.setState({ cursor: off(at, 8n, 0n, 0n) })
+    expect(leadsToItself(S(), held)).toBe(false)
   })
 })

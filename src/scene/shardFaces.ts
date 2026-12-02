@@ -108,6 +108,25 @@ export const NO_BLOOM_BLEND = {
 } as const
 
 /**
+ * A line that never blooms whatever lies under it: its colour blended over
+ * what is behind, as NO_BLOOM_BLEND, and the alpha there written as 0, the
+ * tag, so the bloom passes it by and the last effect shows it at its colour
+ * (worldBloom.tsx). NO_BLOOM_BLEND keeps the alpha under it, and a room's
+ * outline often lies exactly on a glowing line: the lattice boxes of the
+ * heights just above the zoom (Rooms.tsx) are drawn as ordinary lines, which
+ * write alpha, and a room of one of those heights is one of those boxes. A
+ * visitor's room outline (RoomOutline.tsx) drawn with NO_BLOOM_BLEND there
+ * bloomed as a soft red halo all along it; drawn so it is crisp (probe of
+ * 2026-12-02, the same frame both ways). The lattice line under it gives up
+ * its own glow along the red line while the red shows, which is the point.
+ * Over a shard's face the face keeps its tag. Multisampling can leave a
+ * sample at the line's edge with the lattice's alpha; it showed no halo.
+ */
+export const CRISP_LINE_BLEND = {
+  blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: ZeroFactor,
+} as const
+
+/**
  * An additive glow (a halo sprite) split by the face stencil, as ClipWalls'
  * OFF_FACES and OVER_FACES split a wall: drawn twice, once each.
  *

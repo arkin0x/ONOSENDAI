@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import type { Filter } from 'nostr-tools/filter'
-import { DEEP_UNKNOWN_MS, HINT_PAGE, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, NEAR_KEYS_MAX, keyStatusOn, type AskRelay } from '../terrain/builderStatus'
+import { DEEP_UNKNOWN_MS, type AuthorWalk, HINT_PAGE, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, NEAR_KEYS_MAX, keyStatusOn, type AskRelay } from '../terrain/builderStatus'
 import type { NostrEvent } from '../events'
 
 const HEX = /^[0-9a-f]{64}$/
@@ -27,6 +27,7 @@ function canonicalLike(held: NostrEvent[], asked: Filter[] = []): AskRelay {
       if (f.kinds && !f.kinds.includes(e.kind)) return false
       if (f.authors && !f.authors.includes(e.pubkey)) return false
       if (f.until !== undefined && e.created_at > f.until) return false
+      if (f.since !== undefined && e.created_at < f.since) return false
       for (const [k, v] of Object.entries(f)) {
         if (!/^#[a-zA-Z]$/.test(k)) continue
         const vs = v as string[]
@@ -285,6 +286,50 @@ describe('the in-game viewer: the pages from the newest, then near first use (20
     expect(asked.filter((f) => f.kinds?.[0] === 33339)).toHaveLength(NEAR_KEYS_MAX)
     expect(keys.filter((k) => got.get(k) === 'valid')).toHaveLength(NEAR_KEYS_MAX)
     expect(exhausted.size).toBe(3)
+  })
+
+  it('a second key of the same author: the pages kept are brought up to date, not read again', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const k2 = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    held.push(fake(author, at(200), [['builder', k2]]), layer(k2, at(210)))
+    const walks = new Map<string, AuthorWalk>()
+    let asked: Filter[] = []
+    expect((await keyStatusOn(canonicalLike(held, asked), author, [k], yes, undefined, { walks, nearFirstUse: 'after' })).get(k)).toBe('valid')
+    expect(asked.filter((f) => f.limit === NAMING_PAGE)).toHaveLength(NAMING_PAGES)
+    expect(walks.get(author)?.pages).toBe(NAMING_PAGES)
+    // A key named since: found in what is new.
+    const k3 = getPublicKey(generateSecretKey())
+    held.push(fake(author, at(10_600), [['builder', k3]]))
+    asked = []
+    const got = await keyStatusOn(canonicalLike(held, asked), author, [k2, k3], yes, undefined, { walks, nearFirstUse: 'after' })
+    expect(got.get(k3)).toBe('valid')
+    expect(got.get(k2)).toBe('valid')
+    // Only what is new (since the newest second kept), and near k2's first use: never the pages from the newest again.
+    expect(asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined)).toHaveLength(0)
+    expect(asked.filter((f) => f.limit === NAMING_PAGE).length).toBeLessThanOrEqual(2)
+  })
+
+  it('pages kept that stopped early are read on from where they stopped, and reaching the start voids a key never named', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const k = getPublicKey(generateSecretKey())
+    const k2 = getPublicKey(generateSecretKey())
+    // 1,200 moves; k named at move 1,100 (the first page), k2 at move 300 (the second), nothing names k4.
+    const held: NostrEvent[] = []
+    for (let i = 1; i <= 1_200; i++) held.push(fake(author, at(i), i === 1_100 ? [['builder', k]] : i === 300 ? [['builder', k2]] : []))
+    const walks = new Map<string, AuthorWalk>()
+    let asked: Filter[] = []
+    expect((await keyStatusOn(canonicalLike(held, asked), author, [k], yes, undefined, { walks })).get(k)).toBe('valid')
+    expect(walks.get(author)?.pages).toBe(1)
+    asked = []
+    expect((await keyStatusOn(canonicalLike(held, asked), author, [k2], yes, undefined, { walks })).get(k2)).toBe('valid')
+    // From where the first stopped: the 2nd page, which holds k2's naming; not the 1st again.
+    const deep = asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined)
+    expect(deep).toHaveLength(1)
+    expect(deep[0].until).toBe(at(701))
+    const k4 = getPublicKey(generateSecretKey())
+    expect((await keyStatusOn(canonicalLike(held), author, [k4], yes, undefined, { walks })).get(k4)).toBe('void')
+    expect(walks.get(author)?.start).toBe(true)
   })
 
   it('KeyChecks: the naming is kept for ten minutes, then the pages are read again; a key past every read is not asked again for ten minutes', async () => {

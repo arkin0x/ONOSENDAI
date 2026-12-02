@@ -90,6 +90,24 @@ export interface KeyStatusMore {
   nearFirstUse?: 'before' | 'after'
   /** Filled with the keys left unknown because the author's history runs past the pages read (not a failed read): asking again soon finds nothing new. */
   exhausted?: Set<string>
+  /** The pages from the newest read for each author before, by author: brought up to date and read on from here, and kept here again (KeyChecks). */
+  walks?: Map<string, AuthorWalk>
+}
+
+/** What the pages from the newest read of one author, kept between checks. */
+export interface AuthorWalk {
+  /** The author's own actions read that name or retire a key (all a check needs of them). */
+  tagged: NostrEvent[]
+  /** The newest second read (null before any page). */
+  newest: number | null
+  /** The oldest second read: every action of the author after it has been read (null before any page). */
+  floor: number | null
+  /** The ids read at the floor second (a page may end inside it). */
+  floorIds: string[]
+  /** Pages read back from the newest, NAMING_PAGES at most. */
+  pages: number
+  /** The author's first action was reached: a key not named in `tagged` never was. */
+  start: boolean
 }
 
 /**
@@ -141,7 +159,6 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     if (r.trouble) return out
     retirements.push(...own(r.events))
   }
-  const seen: NostrEvent[] = [...retirements]
   let lastAll: number | null = null
   for (const e of retirements) if (e.tags.some((t) => t[0] === 'builder-retire' && t[1] === 'all')) lastAll = Math.max(lastAll ?? 0, e.created_at)
   let left = keys.filter((k) => {
@@ -203,32 +220,74 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   if (more.nearFirstUse === 'before' && left.length) {
     if (!await lookNear(retirements, validOn)) return out
   }
-  let until: number | undefined
-  /** The oldest second the pages from the newest reached (they hold every action after it). */
-  let floor: number | null = null
-  const ids = new Set(seen.map((e) => e.id))
-  for (let page = 0; page < NAMING_PAGES && left.length; page++) {
-    const got = await ask({ kinds: [ACTION], authors: [author], limit: NAMING_PAGE, ...(until !== undefined ? { until } : {}) })
-    if (got.trouble) return out
-    // A page may end inside a second: the next asks from that second again, and what was seen is skipped.
-    const fresh = got.events.filter((e) => !ids.has(e.id))
-    for (const e of fresh) ids.add(e.id)
-    seen.push(...own(fresh))
-    // Newest first: the first naming found is a key's newest. A key retired
-    // by name (here without its R tag) is void whenever it was named.
+  // The pages from the newest. A walk kept from an earlier check of this
+  // author (`walks`) is brought up to date first, from its newest action
+  // forward, and then read on from where it stopped: a second key of the
+  // same author costs a small page, not the whole walk again (each page of
+  // the owner's actions is about 4 MB; 2026-12-02).
+  const tagged = (e: NostrEvent): boolean => e.tags.some((t) => t[0] === 'builder' || t[0] === 'builder-retire')
+  const kept = more.walks?.get(author)
+  let walk: AuthorWalk = kept ? { ...kept, tagged: [...kept.tagged], floorIds: [...kept.floorIds] } : { tagged: [], newest: null, floor: null, floorIds: [], pages: 0, start: false }
+  const keep = (events: NostrEvent[]): void => {
+    const have = new Set(walk.tagged.map((e) => e.id))
+    for (const e of own(events)) if (tagged(e) && !have.has(e.id)) { walk.tagged.push(e); have.add(e.id) }
+  }
+  /** Decide the keys a naming or a retirement by name in hand decides: newest naming first, as read. */
+  const decide = (): void => {
+    const inHand = [...retirements, ...walk.tagged]
     left = left.filter((k) => {
-      if (seen.some((e) => e.tags.some((t) => t[0] === 'builder-retire' && t[1] === k))) { out.set(k, 'void'); return false }
-      const namings = seen.filter((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k))
+      // A key retired by name (here without its R tag) is void whenever it was named.
+      if (walk.tagged.some((e) => e.tags.some((t) => t[0] === 'builder-retire' && t[1] === k))) { out.set(k, 'void'); return false }
+      const namings = walk.tagged.filter((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k))
       if (namings.length === 0) return true
       named?.set(`${author}|${k}`, Math.max(...namings.map((e) => e.created_at)))
-      out.set(k, builderKeyValid(k, seen) ? 'valid' : 'void')
+      out.set(k, builderKeyValid(k, inHand) ? 'valid' : 'void')
       return false
     })
-    // Nothing new: there are no more actions, so a key not named by now never was.
-    if (fresh.length === 0) { for (const k of left) out.set(k, 'void'); return out }
-    until = Math.min(...got.events.map((e) => e.created_at))
-    floor = until
   }
+  if (kept && walk.newest !== null && left.length) {
+    // What the author did since: newest first, down to the walk's newest second.
+    let until: number | undefined
+    let caught = false
+    let newest = walk.newest
+    const ids = new Set<string>()
+    for (let page = 0; page < NAMING_PAGES; page++) {
+      const got = await ask({ kinds: [ACTION], authors: [author], limit: NAMING_PAGE, since: walk.newest, ...(until !== undefined ? { until } : {}) })
+      if (got.trouble) return out
+      const fresh = got.events.filter((e) => !ids.has(e.id))
+      for (const e of fresh) ids.add(e.id)
+      keep(fresh)
+      if (fresh.length === 0) { caught = true; break }
+      newest = Math.max(newest, ...got.events.map((e) => e.created_at))
+      until = Math.min(...got.events.map((e) => e.created_at))
+    }
+    // More since than the pages hold: what was kept no longer joins up with now; read afresh.
+    if (!caught) walk = { tagged: [], newest: null, floor: null, floorIds: [], pages: 0, start: false }
+    else walk.newest = newest
+  }
+  decide()
+  while (left.length && !walk.start && walk.pages < NAMING_PAGES) {
+    const got = await ask({ kinds: [ACTION], authors: [author], limit: NAMING_PAGE, ...(walk.floor !== null ? { until: walk.floor } : {}) })
+    if (got.trouble) return out
+    // A page may end inside a second: the next asks from that second again, and what was seen there is skipped.
+    const atFloor = new Set(walk.floorIds)
+    const fresh = got.events.filter((e) => !atFloor.has(e.id))
+    keep(fresh)
+    walk.pages++
+    // Nothing new: there are no more actions, so a key not named by now never was.
+    if (fresh.length === 0) { walk.start = true; break }
+    const newest = Math.max(...got.events.map((e) => e.created_at))
+    walk.newest = walk.newest === null ? newest : Math.max(walk.newest, newest)
+    const floor = Math.min(...got.events.map((e) => e.created_at))
+    walk.floorIds = [...(floor === walk.floor ? walk.floorIds : []), ...got.events.filter((e) => e.created_at === floor).map((e) => e.id)]
+    walk.floor = floor
+    decide()
+  }
+  more.walks?.set(author, walk)
+  if (walk.start) { for (const k of left) out.set(k, 'void'); return out }
+  const seen: NostrEvent[] = [...retirements, ...walk.tagged]
+  /** The oldest second the pages from the newest reached (they hold every action after it). */
+  const floor = walk.floor
   // In-game: the keys the pages could not reach, looked for near first use
   // and judged with everything the pages held. Their newest naming is older
   // than the pages (none was in them), so a naming found there is valid when
@@ -286,15 +345,19 @@ export const IN_GAME_KEY_CHECKS = { nearFirstUse: 'after', forgetNamedMs: 10 * 6
 
 /**
  * keyStatusOn with what one viewer remembers between checks: each key's
- * newest naming found (`named`), and the keys whose naming lay past every
+ * newest naming found (`named`), each author's pages from the newest
+ * (`walks`, so another key of the same author is checked from what was read
+ * plus what is new), and the keys whose naming lay past every
  * page read, not read for again for DEEP_UNKNOWN_MS (reported unknown
  * meanwhile). `forgetNamedMs`: let the namings go this often, so the pages
  * from the newest are read again for a retirement written without its R
- * tag (the in-game viewer); never when left out (TV).
+ * tag (the in-game viewer); never when left out (TV). The pages kept go
+ * with them.
  */
 export class KeyChecks {
   private named = new Map<string, number>()
   private deepUnknown = new Map<string, number>()
+  private walks = new Map<string, AuthorWalk>()
   private namedSince: number
 
   constructor(private o: { verify: (e: NostrEvent) => boolean; nearFirstUse: 'before' | 'after'; forgetNamedMs?: number; now?: () => number }) {
@@ -308,7 +371,7 @@ export class KeyChecks {
   /** Some of an author's keys' status, asked through `ask`, with where each was in use (`hints`, unix s). */
   async status(ask: AskRelay, author: string, keys: string[], hints?: ReadonlyMap<string, number>): Promise<Map<string, KeyStatus>> {
     const now = this.now()
-    if (this.o.forgetNamedMs !== undefined && now - this.namedSince > this.o.forgetNamedMs) { this.named.clear(); this.namedSince = now }
+    if (this.o.forgetNamedMs !== undefined && now - this.namedSince > this.o.forgetNamedMs) { this.named.clear(); this.walks.clear(); this.namedSince = now }
     const out = new Map<string, KeyStatus>()
     const ask1 = keys.filter((k) => {
       const at = this.deepUnknown.get(`${author}|${k}`)
@@ -317,9 +380,10 @@ export class KeyChecks {
     })
     if (ask1.length === 0) return out
     const exhausted = new Set<string>()
-    for (const [k, st] of await keyStatusOn(ask, author, ask1, this.o.verify, this.named, { hints, exhausted, nearFirstUse: this.o.nearFirstUse })) out.set(k, st)
+    for (const [k, st] of await keyStatusOn(ask, author, ask1, this.o.verify, this.named, { hints, exhausted, nearFirstUse: this.o.nearFirstUse, walks: this.walks })) out.set(k, st)
     for (const k of exhausted) this.deepUnknown.set(`${author}|${k}`, now)
     while (this.named.size > 2000) this.named.delete(this.named.keys().next().value as string)
+    while (this.walks.size > 200) this.walks.delete(this.walks.keys().next().value as string)
     while (this.deepUnknown.size > 2000) this.deepUnknown.delete(this.deepUnknown.keys().next().value as string)
     return out
   }

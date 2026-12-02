@@ -208,7 +208,7 @@ const hop = async (key) => {
 
 await context('boot-idle-key', null, { how: 'key' })
 if (mint) {
-  const steps = ['welcome', 'box', 'open', 'take', 'to-plot', 'plant', 'bud', 'inventory', 'to-course', 'walk', 'gravity', 'run', 'finish', 'workshop', 'choice', 'earth', 'earth-look', 'earth-pick', 'earth-board', 'earth-ride', 'agents', 'friend', 'build-place', 'straylight', 'straylight-identity', 'straylight-open', 'terrain-open', 'terrain-survey', 'terrain-mine', 'terrain-pick', 'terrain-place', 'terrain-build', 'terrain-done', 'done']
+  const steps = ['welcome', 'box', 'open', 'take', 'inventory', 'to-chunk', 'open-terrain', 'survey', 'mine', 'place-blocks', 'back-to-course', 'to-course', 'walk', 'gravity', 'run', 'finish', 'workshop', 'choice', 'earth', 'earth-look', 'earth-pick', 'earth-board', 'earth-ride', 'agents', 'friend', 'build-place', 'straylight', 'straylight-identity', 'straylight-open', 'done']
   console.log('tutorial active', await run(`return (await m('/src/store/useTutorial.ts')).useTutorial.getState().active`))
   for (const id of steps) {
     await context(`tutorial-${id}`, async () => {

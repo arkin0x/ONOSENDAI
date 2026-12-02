@@ -84,8 +84,6 @@ const sk = generateSecretKey()
 await page.addInitScript(([pk, ns, fluid, commitLag]) => {
   try {
     localStorage.setItem('onosendai:live', '0')
-    // UA=safari says Mac: let it past the Apple door (index.html preflight).
-    localStorage.setItem('onosendai.appleTest', '1')
     localStorage.setItem('onosendai:tutorial', 'off')
     localStorage.setItem('onosendai:fluidWalk', fluid)
     localStorage.setItem('onosendai:nsec', ns)

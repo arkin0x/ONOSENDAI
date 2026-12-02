@@ -97,6 +97,7 @@ function Outline({ room, axes, faint, startedAt }: { room: OpenRoom; axes: ViewA
   useFrame(() => {
     const m = material.current
     if (!m) return
+    if (import.meta.env.DEV) (window as unknown as { __roomLine?: unknown }).__roomLine = m
     m.opacity = alphaAt(now())
     m.visible = m.opacity > 0
   })

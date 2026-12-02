@@ -392,6 +392,32 @@ describe('the ROOM card on a MOVE of something sealed in the room (owner, 2026-1
     S().cancelDeploy()
   })
 
+  it('a CLOSEd room inside an open one: out and back puts it in its own room, never the one around it', async () => {
+    const door = await sealedDoor(HEIGHT, 'North Door')
+    await sealedDoor(HEIGHT + 1, 'Outer Door')
+    S().startDeployMessage('closed inner')
+    await settled()
+    await S().deploy()
+    S().cancelDeploy()
+    await closeDoor({ eventId: door.eventId, inner: door.inner, keyHex: door.keyHex, bagId: door.bagId, lookupId: door.lookupId, author: me(), at: positionOf(door), plane: door.plane, height: door.height, createdAt: door.createdAt, type: 'chest', chest: door.chest })
+    const row = S().mine.find((d) => d.text === 'closed inner')!
+    expect(row.room?.doorId).toBe(door.eventId)
+    S().startMoveItem(row.eventId)
+    const bar = await mount(<DeployBar />)
+    await bar.press('SEALED IN ROOM')
+    expect(choice(bar, 'NOT SEALED - OUTSIDE')).toBeTruthy()
+    expect(S().deployHeight).toBe(HEIGHT + 2)
+    expect(bar.says('North Door')).toBe(true)
+    expect(bar.says('Outer Door')).toBe(false)
+    await bar.press('NOT SEALED - OUTSIDE')
+    expect(choice(bar, 'SEALED IN ROOM')).toBeTruthy()
+    expect(S().deployHeight).toBe(HEIGHT)
+    expect(S().deployRoomSnap).toBeNull()
+    expect(bar.says('North Door')).toBe(true)
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
   it('a MOVE left alone keeps its room, as before', async () => {
     const door = await sealedDoor()
     S().startDeployMessage('stays')

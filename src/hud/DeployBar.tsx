@@ -590,16 +590,20 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // The room of yours under the cursor, whether this placement goes IN ROOM or
   // OUTSIDE it: the ROOM card's (owner rulings 2026-11-30), for a MOVE or EDIT
   // too, a room it was taken out of included, so the card stays to put it back.
-  const roomUnder = useMemo(() => {
-    if (!pending) return null
-    const under = autoRoomFor({ mine, pending, deployLeaveOut: [], deployDoorHeight: chosenRoom, deployHeight: height, deployRoomSnap: snap, deploySealMove: true }, me, cursor, plane)
-    if (under) return under
-    // A MOVE taken out of a room you have closed: that room still, so the card stays to put it back.
+  // A MOVE or EDIT of something sealed in a room of yours: that room's door, while its room holds the cursor.
+  const movedFrom = useMemo(() => {
     const id = movingId(pending)
     const from = id ? mine.find((m) => m.eventId === id)?.room?.doorId : undefined
     const door = from ? ownDoors(mine, me).find((d) => d.eventId === from) : undefined
     return door && door.plane === plane && inRoom(door.at, door.height, cursor) ? door : null
-  }, [pending, mine, chosenRoom, height, snap, me, cursor, plane])
+  }, [pending, mine, me, plane, cursor])
+  const roomUnder = useMemo(() => {
+    if (!pending) return null
+    const under = autoRoomFor({ mine, pending, deployLeaveOut: [], deployDoorHeight: chosenRoom, deployHeight: height, deployRoomSnap: snap, deploySealMove: true }, me, cursor, plane)
+    // Its own room, even one you have closed (autoRoomFor skips it, and may name
+    // a room around it), so the card stays to put it back.
+    return movedFrom && (!under || movedFrom.height < under.height) ? movedFrom : under
+  }, [pending, mine, chosenRoom, height, snap, me, cursor, plane, movedFrom])
   // A tap on the status line flips to the card that fixes it (DeployCards `jump`).
   const [jump, setJump] = useState<{ id: string; n: number } | null>(null)
   // A chest with shards aimed inside: where each is, with its reach, in
@@ -800,13 +804,17 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
               if (!roomIn) {
                 st().setDeployLeaveOut(null)
                 if (!moving) return
-                // A MOVE or EDIT is sealed in only when asked; one taken out of this room goes back in.
-                st().setDeploySealMove(true)
-                // A room you have CLOSEd takes nothing on its own (autoRoomFor): its height, by hand.
-                if (!st().deployRoomSnap && st().deployHeight !== room.height) {
-                  useShards.setState({ deployHeightAuto: false })
-                  st().setDeployHeight(room.height)
+                if (movedFrom && roomOf(movedFrom.at, movedFrom.plane, movedFrom.height) === key) {
+                  // Back into the room it was taken out of: its own bag again, at the room's height, as it
+                  // started (closed or not, and never the room around it).
+                  if (st().deployHeight !== room.height) {
+                    useShards.setState({ deployHeightAuto: false })
+                    st().setDeployHeight(room.height)
+                  }
+                  return
                 }
+                // From outside, a MOVE or EDIT is sealed in only when asked.
+                st().setDeploySealMove(true)
                 return
               }
               // A MOVE or EDIT asked in is let go; one that already lives in this room is

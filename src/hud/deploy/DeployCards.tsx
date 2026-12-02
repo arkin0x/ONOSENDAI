@@ -311,13 +311,15 @@ export function CardControls({ children, label }: { children: ReactNode; label?:
  * One choice of a segmented control: lit while it is the one in use. A tap on
  * the lit one does nothing (picking what is already picked has no side
  * effect, review of #1030), unless it is a `toggle` (ORBIT), which a tap turns off.
+ * `stateWords`: its words name the state it is in (the ROOM card's switch), so it
+ * carries no aria-pressed: "NOT SEALED - OUTSIDE, not pressed" would read twice negative.
  */
-export function Choice({ on, onPick, children, title, disabled, room = false, small = false, label, toggle = false }: { on: boolean; onPick: () => void; children: ReactNode; title?: string; disabled?: boolean; room?: boolean; small?: boolean; label?: string; toggle?: boolean }): JSX.Element {
+export function Choice({ on, onPick, children, title, disabled, room = false, small = false, label, toggle = false, stateWords = false }: { on: boolean; onPick: () => void; children: ReactNode; title?: string; disabled?: boolean; room?: boolean; small?: boolean; label?: string; toggle?: boolean; stateWords?: boolean }): JSX.Element {
   return (
     <button
       type="button"
       className={`dcard__btn dcard__choice chamfered${on ? ' is-on' : ''}${room ? ' is-room' : ''}${small ? ' is-small' : ''}`}
-      aria-pressed={on}
+      aria-pressed={stateWords ? undefined : on}
       aria-label={label}
       title={title}
       disabled={disabled}

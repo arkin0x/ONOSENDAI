@@ -45,6 +45,7 @@ import { create } from 'zustand'
 import { CYBERSPACE_RELAY, queryAnyChecked } from '../lib/relay'
 import { verifyOnce } from '../lib/verifiedSigs'
 import { keyStatusOn } from '../lib/terrain/builderStatus'
+import type { KeyStatus } from '../lib/terrain/layerReader'
 import { makeBlocksClient, type BlocksClient } from '../lib/terrain/makeBlocksClient'
 import { borderSlab, type Borders, type ChunkMesh } from '../lib/terrain/mesh'
 import { FOOT, aroundIndex, lightTables, shadedColumns } from '../lib/terrain/light'
@@ -162,6 +163,10 @@ let override: Partial<TvTerrainDeps> | null = null
 /** This TV run's: set when it ends (liveDeps). */
 let life = { ended: false }
 let namedAt = new Map<string, number>()
+/** Builder keys left unknown because the author's history ran past the pages read, by `${author}|${key}`, and when (ms). */
+let deepUnknown = new Map<string, number>()
+/** How long such a key is not read for again (ms): its pages are megabytes, and reading them again soon finds the same. */
+export const DEEP_UNKNOWN_MS = 10 * 60_000
 /** The shot on screen: never pruned under it (prepareShot). Set by store/useTv.ts as a shot begins, and by every tick. */
 let onScreenShot: Shot | null = null
 
@@ -354,9 +359,21 @@ function liveDeps(life: { ended: boolean }): TvTerrainDeps {
       if (r.trouble) throw new Error(`canonical relay: ${String(r.trouble)}`)
       return r.events
     },
-    keyStatus: async (author, keys) => {
-      const out = await keyStatusOn(ask, author, keys, verifyOnce, namedAt)
+    keyStatus: async (author, keys, hints) => {
+      // A key whose naming lay past every page read is not read for again for a while: the same pages would come back (each a few MB).
+      const now = Date.now()
+      const out = new Map<string, KeyStatus>()
+      const ask1 = keys.filter((k) => {
+        const at = deepUnknown.get(`${author}|${k}`)
+        if (at !== undefined && now - at < DEEP_UNKNOWN_MS) { out.set(k, 'unknown'); return false }
+        return true
+      })
+      if (ask1.length === 0) return out
+      const exhausted = new Set<string>()
+      for (const [k, st] of await keyStatusOn(ask, author, ask1, verifyOnce, namedAt, { hints, exhausted, nearFirstUse: true })) out.set(k, st)
+      for (const k of exhausted) deepUnknown.set(`${author}|${k}`, now)
       while (namedAt.size > 2000) namedAt.delete(namedAt.keys().next().value as string)
+      while (deepUnknown.size > 2000) deepUnknown.delete(deepUnknown.keys().next().value as string)
       return out
     },
     ground: async (base, revision) => {
@@ -415,6 +432,7 @@ export function stopTvTerrain(): void {
   reader?.end()
   reader = null
   namedAt = new Map()
+  deepUnknown = new Map()
   meshes.clear()
   lights.clear()
   newTapeTvTerrain()
@@ -423,6 +441,7 @@ export function stopTvTerrain(): void {
 /** A new tape: nothing of the last one's shots drawn or read for (what was read stays, as the bag scan's does). */
 export function newTapeTvTerrain(): void {
   prepared.clear()
+  preparedDone.clear()
   jobs.clear()
   running = 0
   run++
@@ -473,11 +492,7 @@ export function tvTerrainTick(s: TvTerrainFrame, queue: readonly Shot[]): void {
   onScreenShot = s.shot
   const r = reader
   if (!r) return
-  for (const shot of [s.shot, ...queue.slice(0, TERRAIN_AHEAD)]) {
-    if (!shot || prepared.has(shot.id) || !mayBeTerrain(shot)) continue
-    prepared.add(shot.id)
-    void prepareShot(shot, r, run)
-  }
+  for (const shot of [s.shot, ...queue.slice(0, TERRAIN_AHEAD)]) if (shot) tvTerrainPrepare(shot)
   drawFor(s, r)
   pump()
 }
@@ -489,8 +504,33 @@ function distinct(bases: Iterable<ChunkBase>): ChunkBase[] {
   return [...out.values()]
 }
 
-/** Read a shot's chunks, flag its beats, and for a TERRAIN shot read round them and mesh where it opens. */
+/** Shots whose read-ahead has finished, this tape (tvTerrainShotReady). */
+const preparedDone = new Set<string>()
+
+/**
+ * Whether a shot's TERRAIN read-ahead is done (its beats flagged, and a
+ * TERRAIN shot's opening chunks read), or has nothing to do: TV holds a
+ * tape's first shot on TUNING until it is (store/useTv.ts), since a shot
+ * begins as TERRAIN or not and its flags come from these reads.
+ */
+export function tvTerrainShotReady(shot: Shot): boolean {
+  return !reader || !mayBeTerrain(shot) || preparedDone.has(shot.id)
+}
+
+/** Start a shot's read-ahead, once a tape (tvTerrainTick for the next few; store/useTv.ts for a tape's first shot wherever it is queued). */
+export function tvTerrainPrepare(shot: Shot): void {
+  const r = reader
+  if (!r || prepared.has(shot.id) || !mayBeTerrain(shot)) return
+  prepared.add(shot.id)
+  void prepareShot(shot, r, run)
+}
+
 async function prepareShot(shot: Shot, r: TvTerrainReader, id: number): Promise<void> {
+  try { await prepareShotNow(shot, r, id) } finally { if (id === run) preparedDone.add(shot.id) }
+}
+
+/** Read a shot's chunks, flag its beats, and for a TERRAIN shot read round them and mesh where it opens. */
+async function prepareShotNow(shot: Shot, r: TvTerrainReader, id: number): Promise<void> {
   const beatBases = distinct(shot.beats.filter(terrainStep).map(beatChunk))
   await r.prepare(beatBases)
   if (id !== run) return

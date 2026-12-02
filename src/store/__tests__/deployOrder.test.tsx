@@ -39,8 +39,9 @@ import { OBJECT_KIND } from '../../lib/hidden'
 import { EMPTY_TREE, buildTree, newestFirst } from '../../lib/shardFolders'
 import { modelEditedAt, modelRef } from '../../hud/ShardFolders'
 import { PlaceObjectPicker } from '../../hud/PlaceObjectPicker'
-import { useStash } from '../../hud/stash'
+import { donePlacing, useStash } from '../../hud/stash'
 import { useCyberspace } from '../useCyberspace'
+import { useBuilder } from '../useBuilder'
 import { useShardFolders } from '../useShardFolders'
 import { useShards } from '../useShards'
 import { newestId, useWorkshop } from '../useWorkshop'
@@ -72,6 +73,7 @@ function placeRows(): string[] {
   // A server render reads each store's initial state (as hud/__tests__/shardFoldersList does).
   Object.assign(useWorkshop.getInitialState(), useWorkshop.getState())
   Object.assign(useShardFolders.getInitialState(), useShardFolders.getState())
+  Object.assign(useStash.getInitialState(), useStash.getState())
   const html = renderToStaticMarkup(<ul><PlaceObjectPicker /></ul>)
   return [...html.matchAll(/class="objpick__name">([^<]*)</g)].map((m) => m[1])
 }
@@ -125,6 +127,23 @@ describe('a deploy that goes through', () => {
     S().startDeployShard('C')
     await S().deploy()
     expect(placeRows()).toEqual(['C', 'B', 'A', 'D'])
+  })
+
+  it('back from a pick by DONE, MINE keeps the order it was picked from (owner, 2026-12-02)', async () => {
+    // BUILD on and off the avatar, where a placement lines a copy up again (useBuilder).
+    useBuilder.setState({ active: true, via: 'build', leftAvatar: true })
+    useStash.getState().openModels()
+    useStash.getState().deployModel('C', ['B', 'C', 'A', 'D'])
+    await S().deploy()
+    donePlacing()
+    expect(useStash.getState().models).toBe(true)
+    expect(placeRows()).toEqual(['B', 'C', 'A', 'D'])
+    // A fresh PLACE OBJECT sorts afresh: C, just placed, first.
+    useStash.getState().close()
+    useStash.getState().openModels()
+    expect(placeRows()).toEqual(['C', 'B', 'A', 'D'])
+    useStash.getState().close()
+    useBuilder.setState({ active: false, via: null, leftAvatar: false })
   })
 
   it('moves every shard a chest hid', async () => {

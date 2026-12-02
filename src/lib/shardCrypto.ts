@@ -16,9 +16,11 @@
  * this shares with the CLI so the two interoperate.
  */
 
-import { deriveRegionKeys, deriveRegionN } from 'cyberspace-core'
+import { alignedBase, computeSubtreeCantor, deriveRegionKeys, deriveRegionN, sha256 } from 'cyberspace-core'
 import { bytesToHex } from './events'
 import type { Position } from './space'
+import { bigintBitLimit, cantorTreeBits, pairBits } from './proofCapability'
+import { cantorPairWide, toWide, wideToBytesBE } from './wideCantor'
 
 /** The algorithm string in the `encrypted` tag; the CLI rejects any other. */
 export const ALGO = 'aes-256-gcm'
@@ -31,16 +33,43 @@ export interface DeployedPayload {
 }
 
 export interface RegionKey {
-  regionN: bigint
+  /** region_n itself, when this browser can hold it as one number (regionKeyAt): absent where it was paired in pieces. */
+  regionN?: bigint
   key: Uint8Array
   lookupId: string
 }
 
-/** The region key at a coordinate and height (spec §7.2, §7.4). */
-export function regionKeyAt(pos: Position, height: number, maxComputeHeight: number): RegionKey {
-  const regionN = deriveRegionN(pos.x, pos.y, pos.z, height, maxComputeHeight)
-  const { locationDecryptionKey, lookupIdHex } = deriveRegionKeys(regionN)
-  return { regionN, key: locationDecryptionKey, lookupId: lookupIdHex }
+/**
+ * Whether region_n at this height fits in one BigInt under `limit` bits: the
+ * three axis roots, then the two pairings that join them, each counted with
+ * the product it makes before halving (lib/proofCapability.ts cantorTreeBits).
+ * Chrome's limit is 2^30 bits; Safari's and Firefox's 2^20, which height 12,
+ * the top of every discovery scan, exceeds.
+ */
+export function regionFitsNatively(height: number, limit: number = bigintBitLimit()): boolean {
+  if (!Number.isFinite(limit)) return true
+  const axis = cantorTreeBits(height)
+  return pairBits(pairBits(axis, axis), axis) <= limit
+}
+
+/**
+ * The region key at a coordinate and height (spec §7.2, §7.4). Where
+ * region_n is too big for this browser's BigInts (Safari and Firefox at
+ * height 12 and 13: regionFitsNatively), the axis roots are computed as
+ * always and the two pairings that join them are done in pieces
+ * (lib/wideCantor.ts), which gives the same key. Past height 13 an axis root
+ * alone is too big there, and this throws, as it always did.
+ */
+export function regionKeyAt(pos: Position, height: number, maxComputeHeight: number, limit: number = bigintBitLimit()): RegionKey {
+  if (regionFitsNatively(height, limit)) {
+    const regionN = deriveRegionN(pos.x, pos.y, pos.z, height, maxComputeHeight)
+    const { locationDecryptionKey, lookupIdHex } = deriveRegionKeys(regionN)
+    return { regionN, key: locationDecryptionKey, lookupId: lookupIdHex }
+  }
+  if (cantorTreeBits(height) > limit) throw new Error(`This browser cannot compute a region key at height ${height} (BigInt limit): use Chrome.`)
+  const [rx, ry, rz] = [pos.x, pos.y, pos.z].map((v) => toWide(computeSubtreeCantor(alignedBase(v, height), height, maxComputeHeight)))
+  const key = sha256(wideToBytesBE(cantorPairWide(cantorPairWide(rx, ry), rz)))
+  return { key, lookupId: bytesToHex(sha256(key)) }
 }
 
 function b64encode(bytes: Uint8Array): string {

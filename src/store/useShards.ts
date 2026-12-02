@@ -2058,9 +2058,11 @@ interface ShardsState {
   /**
    * Stand the deploy down. `asked` is CANCEL (or Escape) itself, as opposed to
    * BUILD mode ending under it: only then does a deploy from the workshop go
-   * back to the workshop.
+   * back to the workshop. `workshop` sends it back to the workshop on that
+   * model in the same write (DONE on a copy, hud/stash.ts donePlacing, whose
+   * copy no longer says where it came from).
    */
-  cancelDeploy: (asked?: boolean) => void
+  cancelDeploy: (asked?: boolean, workshop?: string) => void
   /** Hide the pending thing at the cursor. `confirmed` is the yes to a HOSAKA ask. */
   deploy: (confirmed?: boolean) => Promise<void>
   /**
@@ -5206,7 +5208,7 @@ export const useShards = create<ShardsState>((set, get) => {
       const cs = cyber()
       return deployCeiling({ localMax: localKeyCeiling(), cloudMode: cs.cloudPrefs.mode, cloudCap: cs.cloud.limits?.max_hop_height ?? null })
     },
-    cancelDeploy: (asked = false) => {
+    cancelDeploy: (asked = false, workshop) => {
       // Working, it is not stopped, except while it waits on the bag lock having signed nothing (review of #599).
       // Or while it mines a seed's work, which has signed nothing yet either (DECK-0008 §7).
       const mining = isMining(get().pending)
@@ -5218,7 +5220,7 @@ export const useShards = create<ShardsState>((set, get) => {
       const { pending } = get()
       const chestBack = pending?.type === 'shard' && pending.intoChest ? pending.intoChest.draft : null
       // From the workshop, CANCEL goes back to the workshop (useBuilder).
-      const workshopBack = asked && pending?.type === 'shard' && pending.from === 'workshop' ? pending.shardId : null
+      const workshopBack = workshop ?? (asked && pending?.type === 'shard' && pending.from === 'workshop' ? pending.shardId : null)
       set({ pending: null, deployStatus: 'idle', deployError: null, deployNote: null, deployMining: false, deployAsk: null, chestBack, ...(workshopBack ? { workshopBack } : {}) })
     },
     confirmDeploy: () => { set({ deployAsk: null }); void get().deploy(true) },
@@ -5351,7 +5353,7 @@ export const useShards = create<ShardsState>((set, get) => {
       // Which door's room this lands in, at exactly that door's height (R1). X left it out (R2).
       const into = sealingDoor(get(), cs.identity.pubkey, at, plane, deployHeight)
       if (into && !into.secret) {
-        set({ deployStatus: 'error', deployError: `${into.name} is here, and this device does not know its secret. OPEN it first, or choose OUTSIDE on the ROOM card.` })
+        set({ deployStatus: 'error', deployError: `${into.name} is here, and this device does not know its secret. OPEN it first, or tap SEALED IN ROOM on the ROOM card to leave it outside.` })
         return
       }
       // The room's key as this device already holds it: no key work, nothing bought (review of #633).

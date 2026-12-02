@@ -106,7 +106,27 @@ describe('something lying a little above the ground is climbed onto, never walke
   it('a log with something low over its top: not climbed in under that either, held', () => {
     // Log top 0.8, a slab's underside 1.6: on the log there is 0.8 of room.
     const items = [item(boxes('Ground', 'all', [GROUND])), item(boxes('Log', 'all', [[[-10, 0.4, 2], [10, 0.8, 3]]])), item(boxes('Slab', 'all', [[[-10, 1.6, 2], [10, 3, 3]]]))]
-    expect(off(walkStepG(rel(0, 0, 1), 'z', 1, 1n, items).to)).toEqual([0, 0, 1])
+    const held = walkStepG(rel(0, 0, 1), 'z', 1, 1n, items)
+    expect(off(held.to)).toEqual([0, 0, 1])
+    // The WALL chip names what left no room: the slab, not the log climbed.
+    expect(held.by?.key).toBe(items[2].key)
+  })
+
+  it('already under something wide and low (flown in, then gravity on): walks on under it and out, never trapped', () => {
+    const table = item(boxes('Table', 'all', [[[-3, 1.2, -3], [3, 1.6, 3]]]))
+    const items = [item(boxes('Ground', 'all', [GROUND])), table]
+    for (const [axis, dir] of [['x', 1], ['x', -1], ['z', 1], ['z', -1]] as const) {
+      const to = off(walkStepG(rel(0, 0, 0), axis, dir, 8n, items).to)
+      expect(to[axis === 'x' ? 0 : 2]).toBe(8 * dir)
+    }
+  })
+
+  it('with gravity along another axis (down is -x), the log is climbed the same way', () => {
+    // The same log turned: ground under -x, the log's underside 0.46 over it.
+    const items = [item(boxes('Ground', 'all', [[[-2, -10, -10], [-0.06, 10, 10]]])), item(boxes('Log', 'all', [[[0.4, -10, 2], [0.8, 10, 3]]]))]
+    const down = { axis: 'x', dir: -1 } as const
+    expect(standing(rel(0, 0, 1), items, true, down)).toBe(true)
+    expect(off(walkStep(rel(0, 0, 1), 'z', 1, 1n, items, true, down).to)).toEqual([1, 0, 2])
   })
 
   it('with gravity off you fly at your height, in under the log as before', () => {

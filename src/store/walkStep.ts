@@ -121,7 +121,7 @@ const ROOM_SLACK = 1e-3
  * ground under `at` (both within two gibsons); null when there is room, or
  * nothing over it, or no ground under it.
  */
-export function lowOver(at: Position, items: readonly WallItem[], down: AxisDirection): WallItem | null {
+function lowOver(at: Position, items: readonly WallItem[], down: AxisDirection): WallItem | null {
   const rise = upOf(down)
   const over = faceDistance(at, rise.axis, rise.dir, items, 2n)
   if (over === null || over >= BODY_ROOM) return null

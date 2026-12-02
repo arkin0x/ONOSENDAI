@@ -42,7 +42,7 @@
  * signed while LOCAL are read from here before any relay.
  */
 
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Fetched, MAX_PLACED, parseAddress, refKey, resolveParts, type Placed } from 'sno-core/parts'
 import { authorOf } from './carried'
 import { giveReads, meter, onReadsBack, readsLeft, type Metered, type ReadPool } from './readPools'
@@ -60,6 +60,27 @@ const FETCH_WAIT_MS = 5000
 const cache = new Map<string, Promise<unknown>>()
 /** What fetchRef has already been answered for, by reference key: for fetchSettled. */
 const settled = new Map<string, unknown>()
+
+/** How many times `settled` gained an answer, or your own objects changed: what usePartsSettled follows. */
+let settledVersion = 0
+const settledListeners = new Set<() => void>()
+function settledChanged(): void {
+  settledVersion++
+  for (const l of settledListeners) l()
+}
+function onSettled(listener: () => void): () => void {
+  settledListeners.add(listener)
+  return () => { settledListeners.delete(listener) }
+}
+
+/**
+ * A number that changes whenever an object a build places arrives (a relay
+ * answered, your own changed here): for a view that asks settledPayload and
+ * must ask again (hud/DeployBar.tsx, whether the build holds a portal).
+ */
+export function usePartsSettled(): number {
+  return useSyncExternalStore(onSettled, () => settledVersion, () => settledVersion)
+}
 
 /**
  * Your own object at an address, from this browser rather than a relay: its
@@ -89,6 +110,7 @@ function localPayload(ref: Ref): unknown | undefined {
 export function localObjectsChanged(keys: ReadonlySet<string>): void {
   if (keys.size === 0) return
   for (const l of localListeners) l(keys)
+  settledChanged()
 }
 
 /** Hear of localObjectsChanged; the return stops it. */
@@ -158,7 +180,7 @@ export function fetchRef(ref: Ref): Promise<unknown> {
   void got.then((p) => {
     if (cache.get(key) !== got) return
     if (p == null) cache.delete(key)
-    else settled.set(key, p)
+    else { settled.set(key, p); settledChanged() }
   }, () => { if (cache.get(key) === got) cache.delete(key) })
   return got
 }
@@ -174,6 +196,12 @@ export function fetchSettled(ref: Ref): Promise<unknown> {
   return Promise.resolve(settled.get(refKey(ref)) ?? null)
 }
 
+/** What fetchRef already holds for a reference, at once, or undefined: for a question that must not wait (lib/portal.ts containsPortal). */
+export function settledPayload(ref: Ref, ownFirst = false): unknown {
+  const mine = ownFirst ? localPayload(ref) : undefined
+  return mine !== undefined ? mine : settled.get(refKey(ref))
+}
+
 // Pieces opened with the keys of an identity that signed out are dropped (lib/pieceKeys.ts forgetPieceKeys).
 onPiecesForgotten((addresses) => { for (const a of addresses) forgetRef(['a', a]) })
 setPieceCache({ prime: (a, payload) => primeRef(['a', a], payload), drop: (a) => forgetRef(['a', a]) })
@@ -182,7 +210,7 @@ setPieceCache({ prime: (a, payload) => primeRef(['a', a], payload), drop: (a) =>
 export function primeRef(ref: Ref, payload: unknown): void {
   const got = Promise.resolve(payload)
   cache.set(refKey(ref), got)
-  void got.then((p) => { if (p != null && cache.get(refKey(ref)) === got) settled.set(refKey(ref), p) })
+  void got.then((p) => { if (p != null && cache.get(refKey(ref)) === got) { settled.set(refKey(ref), p); settledChanged() } })
 }
 
 /**

@@ -586,7 +586,7 @@ export function enterTerrainMode(): boolean {
   const from = currentPadMode()
   if (from === 'terrain') return true
   // Newcomers, the tour, /demo and TV keep to the teaching list, which has TERRAIN off: not by its key or button either,
-  // except on a tour step that teaches it (the TERRAIN route, tutorial/terrainRoute.ts).
+  // except on a tour step that teaches it (the blocks steps, tutorial/terrainRoute.ts).
   if (!customModesApply() && !terrainTaught()) return false
   const why = terrainRefusal()
   if (why) { refuseTerrain(why); return false }

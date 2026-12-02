@@ -32,6 +32,8 @@
  * sealed as it is.
  */
 
+import { beginSelect, confirmSelect, draftDestination, holdsNoPortal, leadsToItself, pasteRefused, placesPortal, portalDraftKey, selectEndpoint, selectWaits, usePortalDraft, type PortalSelecting } from './portalDraft'
+import { readPortalTag, withPortalTag, type PortalTo } from '../lib/portal'
 import { findCashuToken } from '../lib/cashu'
 import { hasNftLink } from '../lib/nftLink'
 import { clampUnit, normalizeStored, toPayload } from 'sno-core/shards'
@@ -1573,6 +1575,61 @@ export function moneyAsSaved(settings: BagSettings, addsClaimable: boolean): Bag
 /** Whether any of these items is a message holding a cashu token or an NFT claim link. */
 function holdsClaimable(items: readonly Pick<NostrEvent, 'kind' | 'content'>[]): boolean {
   return items.some((e) => e.kind === MESSAGE_KIND && claimableText(e.content))
+}
+
+/** Why a portal that would go by reference is refused (DECK-0003 §3.6: its tag stays sealed). */
+export const PORTAL_INLINE_ONLY = 'A portal is hidden inline and this bag cannot hold it inline. Place it in another region or at another height.'
+
+/** Why a portal too big to go inline anywhere is refused, before any key is worked out or bought. */
+export const PORTAL_TOO_BIG = 'A portal is hidden inline, and this one is too big to go inline in any bag. Make it smaller, or move part of it into its own shard. Nothing was sent.'
+
+/** Why CONFIRM stops when the build view could not go back to the portal's plane. */
+export const PORTAL_PLANE_BACK = 'Could not go back to the plane the portal is aimed in. Nothing was hidden.'
+
+/**
+ * Whether a shard placed as it stands would go by reference (DECK-0003 §3.2):
+ * a large one, or a move of one hidden that way. A LIVE LINK is always a reference of its own kind.
+ */
+export function goesByReference(shard: ShardModel, was: { ref?: unknown } | undefined): boolean {
+  return was ? !!was.ref : wantsReference(shard)
+}
+
+/**
+ * Whether a portal's SELECT is under way (store/portalDraft.ts). False while
+ * the stores are still loading: portalDraft and this module import each other,
+ * and the cursor and identity subscriptions can run before it is in.
+ */
+function selectingNow(): boolean {
+  try {
+    return !!usePortalDraft.getState().selecting
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The model a shard deploy sends, of the one it lines up (pendingShard): a copy
+ * from the Shard Feed carries only what you signed (lib/carried.ts
+ * signedTableOnly), as the deploy writes it; a LIVE LINK, an EDIT and your
+ * own builds go as they are. What SELECT and the portal size check measure.
+ */
+export function sentModel(model: ShardModel | null, pending: DeployPending | null, link: boolean, me: string | null): ShardModel | null {
+  if (!model || pending?.type !== 'shard' || !pending.object || pending.edit || link) return model
+  return signedTableOnly(model, me)
+}
+
+/**
+ * Put back what SELECT held (store/portalDraft.ts): the build view's plane,
+ * the build cursor and its STEP, and the height, as when HIDE was pressed.
+ * False, with nothing changed, when the plane could not be switched back.
+ */
+export function putBackSelect(held: PortalSelecting): boolean {
+  const cs = useCyberspace.getState()
+  if (buildPlane(cs) !== held.plane) cs.setPlane(held.plane)
+  if (buildPlane(useCyberspace.getState()) !== held.plane) return false
+  useCyberspace.setState({ cursor: { ...held.cursor }, buildStep: held.buildStep })
+  useShards.setState({ deployHeight: held.height, deployHeightAuto: held.heightAuto })
+  return true
 }
 
 /** How long the upload of PLACE AGAIN's fresh audio copy waits on the signer: a person reads the prompt. */
@@ -5073,6 +5130,11 @@ export const useShards = create<ShardsState>((set, get) => {
       set({ deployBag: { ...get().deployBag, ...patch }, ...('hint' in patch ? { deployHintHeld: null } : {}) })
     },
     seedDeployBag: (bag) => {
+      // SELECT under way: the cursor is out picking a portal's endpoint, and the
+      // portal still goes into the bag it was held in. Another bag's riddle and
+      // switches never come in on the way, and edits made before HIDE stay
+      // (review of #1013, round 3).
+      if (selectingNow()) return
       const from = get().deployBagFrom
       if ((bag?.region ?? null) === (from?.region ?? null)) return
       // Leaving your bag's region for one with no bag: back to the defaults,
@@ -5098,6 +5160,10 @@ export const useShards = create<ShardsState>((set, get) => {
       const s = get()
       // Hiding, the height is the one it went out at, whatever the cursor does.
       if (s.deployStatus === 'working') return
+      // SELECT under way: the cursor is out picking a portal's endpoint, and the
+      // portal still goes where HIDE held it. A room of yours crossed on the way
+      // changes neither its height nor its pose and hint (review of #1013, round 4).
+      if (selectingNow()) return
       const snap = s.deployRoomSnap
       if (!s.pending) {
         if (snap) set(leaveRoom(snap))
@@ -5162,7 +5228,24 @@ export const useShards = create<ShardsState>((set, get) => {
 
     deploy: async (confirmed = false) => {
       // The room under the placement, joined now, whatever the subscriptions saw last.
-      get().syncRoomSnap()
+      // During SELECT the cursor is at the endpoint, not the portal: CONFIRM below puts it back first.
+      if (!selectingNow()) get().syncRoomSnap()
+      // SELECT under way (store/portalDraft.ts): this press is CONFIRM, whichever
+      // control made it (HIDE, Space, the pad's PLACE). The endpoint is set, the
+      // cursor, plane and height go back to where the portal was aimed, and the
+      // portal is hidden where HIDE held it. Nothing is signed before this.
+      if (usePortalDraft.getState().selecting && get().pending && get().deployStatus !== 'working') {
+        const held = usePortalDraft.getState().selecting!
+        const cs = cyber()
+        // A portal never leads to itself: CONFIRM waits for the cursor to move off it.
+        if (leadsToItself(cs, held)) return
+        const end = selectEndpoint(cs)
+        if (!putBackSelect(held)) { set({ deployStatus: 'error', deployError: PORTAL_PLANE_BACK }); return }
+        confirmSelect(end.point, end.plane)
+        usePortalDraft.setState({ spot: { at: { ...held.at }, plane: held.plane } })
+        // Back where the portal was held: the room there, as HIDE saw it.
+        get().syncRoomSnap()
+      }
       const { pending, deployHeight, deployUnit, deployUp, deploySpin, deployTurn, deployConstrain, deployBag, deployBagFrom, deployLink } = get()
       // What PLACE AGAIN starts from: the height chosen, which a room's stands in for while it holds the placement.
       const chosen = chosenHeight(get())
@@ -5175,6 +5258,30 @@ export const useShards = create<ShardsState>((set, get) => {
       // Each press starts clean: the last refusal goes, so the same refusal again is said again (store/deployToast.ts, review of #1010).
       if (get().deployError !== null) set({ deployStatus: 'idle', deployError: null })
       const cs = cyber()
+      // A portal on SELECT (store/portalDraft.ts): HIDE holds it where it is
+      // aimed and the cursor goes on to pick its endpoint; CONFIRM comes back here.
+      // Never for a LIVE LINK: the author's object goes by reference, and no tag of yours goes with it.
+      // Measured as the deploy sends it: a feed copy carries only what you signed (sentModel).
+      const sending = pending.type === 'shard' ? sentModel(get().pendingShard(), pending, deployLink, cs.identity.pubkey || null) : null
+      const portalGoes = pending.type === 'shard' && !pending.intoChest && !(pending.object && deployLink)
+      // PASTE holding text that is not a coordinate: nothing goes until it is fixed (the status line says NOT A COORDINATE).
+      // Only where the portal's tag is written: a LIVE LINK or a shard into a chest has no PORTAL card, and goes.
+      if (portalGoes && pasteRefused(portalDraftKey(pending)) && placesPortal(sending)) return
+      if (portalGoes && pending.type === 'shard' && selectWaits(portalDraftKey(pending), sending)) {
+        // One too big to go inline anywhere is refused now, not after its endpoint is picked (PORTAL_TOO_BIG, below).
+        const editRow = pending.edit ? get().mine.find((d) => d.eventId === pending.edit?.eventId) : undefined
+        const model = sending
+        if (model && goesByReference(posedForDeploy(model, false, { deployUp, deploySpin, deployTurn, deployUnit, deployConstrain }, buildCursorOf(cs).plane, deployHeight), editRow)) {
+          set({ deployStatus: 'error', deployError: PORTAL_TOO_BIG })
+          return
+        }
+        // A copy lined up again on the very spot of the last one waits for a move
+        // (PLACED HERE, below), before SELECT, not silently after its endpoint is picked.
+        if (atLastSpot(get(), cs)) return
+        const built = buildCursorOf(cs)
+        beginSelect({ at: deployPoint(built.position, buildStepOf(cs), deployHeight), plane: built.plane, cursor: { ...cs.cursor }, buildStep: cs.buildStep, height: deployHeight, heightAuto: get().deployHeightAuto })
+        return
+      }
       // The center of the build cursor's cell at the zoom you are building in
       // (or of the region, for a bag smaller than a cell), where the ghost
       // showed it: lib/space.ts deployPoint (arkinox, 2026-10-01). At 2^0 that
@@ -5185,8 +5292,11 @@ export const useShards = create<ShardsState>((set, get) => {
       // (lib/buildCursor.ts buildStepOf, arkinox 2026-10-08).
       // A chest placed first (R18) lands where PLACE CHEST fixed it, whatever
       // the cursor did while its modal was filled.
+      // A portal CONFIRMed lands where HIDE held it, whatever a zoom did to the
+      // cursor while its endpoint was picked (portalDraft `spot`).
       const built = buildCursorOf(cs)
-      const spotted = pending.type === 'chest' ? pending.spot : undefined
+      const portalHeld = usePortalDraft.getState()
+      const spotted = pending.type === 'chest' ? pending.spot : pending.type === 'shard' && portalHeld.spot && portalHeld.key === portalDraftKey(pending) ? portalHeld.spot : undefined
       const plane: Plane = spotted?.plane ?? built.plane
       const at: Position = spotted?.at ?? deployPoint(built.position, buildStepOf(cs), deployHeight)
       // A copy lined up again lands nowhere new until something changes: the
@@ -5322,6 +5432,10 @@ export const useShards = create<ShardsState>((set, get) => {
       let pieceObjects: NostrEvent[] = []
       let pieceAddrs: string[] = []
       let innerTemplate: EventTemplate | undefined
+      // A portal's placement carries its tag on the inline item (DECK-0003 §3.6):
+      // what the PORTAL row chose (null for NONE), or undefined when it is not this deploy's.
+      let portalChoice: PortalTo | null | undefined
+      const placePortal = (t: EventTemplate): EventTemplate => (portalChoice === undefined ? t : { ...t, tags: withPortalTag(t.tags as string[][], portalChoice) })
       // From the Shard Feed: the author's object, by reference (LIVE LINK) or
       // as a copy that credits it (DECK-0003 §3.2; ruling B1).
       const object = pending.type === 'shard' ? pending.object : undefined
@@ -5391,6 +5505,21 @@ export const useShards = create<ShardsState>((set, get) => {
         }
         // Moved, it names the pieces it named (sealed again below when the key changes).
         if (was?.pieces) pieceAddrs = [...was.pieces]
+        // A build holding a portal surface: where it leads is the item's own
+        // `portal` tag (DECK-0003 §3.6), sealed in the bag; NONE writes none,
+        // and an EDIT's old tag goes with it.
+        // A LIVE LINK writes none: its object is the author's, by reference.
+        // A move of a build that no longer holds a portal drops the tag it carried.
+        if (!intoChest && !link && innerTemplate && placesPortal(model) && usePortalDraft.getState().key === portalDraftKey(pending)) portalChoice = draftDestination()
+        else if (was && innerTemplate && readPortalTag(innerTemplate.tags) && holdsNoPortal(model)) portalChoice = null
+        if (portalChoice !== undefined && innerTemplate) innerTemplate = placePortal(innerTemplate)
+        // A portal goes inline, its destination sealed: one too big for that
+        // is refused now, before any key is worked out or bought. One that
+        // only this bag cannot hold inline is refused once the bag is read (below).
+        if (!link && innerTemplate && readPortalTag(innerTemplate.tags) && goesByReference(shard, was)) {
+          set({ deployStatus: 'error', deployError: PORTAL_TOO_BIG })
+          return
+        }
         // Hidden by reference, the shard is one sealed object of its own, held to
         // one event of BAG_SAFE_BYTES as signed, as every hidden object is: one
         // past it is refused here, in words, before any key is worked out or
@@ -5641,7 +5770,8 @@ export const useShards = create<ShardsState>((set, get) => {
           }, placementId, false)
           if (plan.pieces.length > 0) {
             shard = plan.parent
-            innerTemplate = editedTemplate(shardInnerTemplate(shard, at, plane, createdAt), was.inner)
+            // The PORTAL row's choice again: the old version's tags came back with editedTemplate.
+            innerTemplate = placePortal(editedTemplate(shardInnerTemplate(shard, at, plane, createdAt), was.inner))
             pieces = plan.pieces
             pieceAddrs = plan.pieces.map((p) => p.address)
           }
@@ -5694,7 +5824,7 @@ export const useShards = create<ShardsState>((set, get) => {
         // A large shard is hidden by reference (spec §7.6, DECK-0003 §3.2): it
         // becomes its own kind 33331 object sealed with the same key, and the
         // bag carries only a tag naming it. A move of one reseals it under its own `d`.
-        const large = pending.type === 'shard' && !!shard && !link && (was ? !!was.ref : wantsReference(shard))
+        const large = pending.type === 'shard' && !!shard && !link && goesByReference(shard, was)
         let objectD = large ? (was?.ref ? dOf(was.inner) : placementId()) : ''
         // A shard small enough to go inline goes by reference too when the bag
         // would not hold it inline (lib/bagFit.ts). Measured here, before
@@ -5712,6 +5842,10 @@ export const useShards = create<ShardsState>((set, get) => {
             set({ deployNote: 'This bag is full: storing it by reference' })
           }
         }
+        // By reference the item would be a kind 33331 whose tags anyone reads:
+        // a portal's destination stays sealed, so it goes inline or not at all.
+        // One too big for that was refused before the key (PORTAL_TOO_BIG).
+        if ((large || fitted) && innerTemplate && readPortalTag(innerTemplate.tags)) throw new Error(large ? PORTAL_TOO_BIG : PORTAL_INLINE_ONLY)
         // The object goes out first, so a published bag never names something
         // the relay does not have.
         let inner: NostrEvent

@@ -129,7 +129,7 @@ export const TEACHING_MODES: ModeSettings = { order: DEFAULT_MODE_ORDER, off: ['
 
 /**
  * The teaching list while a tour step lets TERRAIN through (TutorialStep
- * `allows`: the TERRAIN route, tutorial/terrainRoute.ts): every mode on, so
+ * `allows`: the blocks steps, tutorial/terrainRoute.ts): every mode on, so
  * T, the mode button and the build bar's TERRAIN all open it.
  */
 export const TERRAIN_TEACHING_MODES: ModeSettings = { order: DEFAULT_MODE_ORDER, off: [] }

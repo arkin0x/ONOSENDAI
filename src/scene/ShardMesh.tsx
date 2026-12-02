@@ -14,6 +14,8 @@
  * with an ease-out, jittering less as they land. Decryption made visible.
  */
 
+import { isPortal } from '../lib/portal'
+import { PortalItem, PortalWindow } from './PortalWindow'
 import { Component, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import {
@@ -419,6 +421,41 @@ export function ShardMesh(props: Props): ReactNode {
 }
 
 /**
+ * One shard drawn, inside its ShardBoundary. A portal surface in the world
+ * (DECK-0003 §1.20): its own faces are a window (PortalWindow), never its
+ * colours; what it places draws as usual. Only under a PortalItem
+ * (WorldShards, the bench's LOOK): an avatar, and every object it places, is
+ * never a portal.
+ */
+export function ShardMeshBody(props: Props): JSX.Element | null {
+  if (drawsWindow(props, useContext(PortalItem) !== null)) return <PortalShard {...props} />
+  return <ShardMeshDraw {...props} />
+}
+
+/**
+ * Whether ShardMesh draws this shard's own faces as a portal window
+ * (DECK-0003 §1.20): a portal surface, in the world, not a ghost, not being
+ * picked by face, and drawn under a PortalItem (WorldShards, the bench's
+ * LOOK). An avatar has none, so neither it nor anything it places is ever a
+ * window.
+ */
+export function drawsWindow(props: Pick<Props, 'world' | 'ghost' | 'onFaceClick' | 'shard'>, underItem: boolean): boolean {
+  return underItem && !!props.world && !props.ghost && !props.onFaceClick && isPortal(props.shard)
+}
+
+/** A portal surface: the window from its own faces, and its placed objects (if any) drawn as any shard's. */
+function PortalShard(props: Props): JSX.Element {
+  const { shard } = props
+  const placesOnly = useMemo(() => ((shard.parts?.length ?? 0) > 0 ? { ...shard, vertices: [], faces: [], facecolors: undefined } : null), [shard])
+  return (
+    <>
+      <PortalWindow shard={shard} scale={props.scale} pose={props.pose} clip={props.clip} />
+      {placesOnly && <ShardMeshDraw {...props} shard={placesOnly} />}
+    </>
+  )
+}
+
+/**
  * The placing ghost's edges in the world (owner, 2026-11-16: "can we reduce
  * the glowiness in build mode? its hard to line up what we are placing"): the
  * BUILD cursor's white, thin and see-through, drawn without bloom, at every
@@ -473,7 +510,7 @@ function segmentsGeometry(seg: Float32Array): BufferGeometry {
   return g
 }
 
-export function ShardMeshBody({ shard: given, scale = 1, ghost = false, noBloom = false, edges = false, softOutline = false, birth, dissolve, onFaceClick, world = false, headlamp = world, lit = false, clip: regionClip, clipPlanes: givenPlanes, pose, nested, placed = false, onPartClick, selectedParts, cull = false, ignoreOpacity = false, dim = 1, budget, still = false }: Props): JSX.Element | null {
+function ShardMeshDraw({ shard: given, scale = 1, ghost = false, noBloom = false, edges = false, softOutline = false, birth, dissolve, onFaceClick, world = false, headlamp = world, lit = false, clip: regionClip, clipPlanes: givenPlanes, pose, nested, placed = false, onPartClick, selectedParts, cull = false, ignoreOpacity = false, dim = 1, budget, still = false }: Props): JSX.Element | null {
   // Its own motion on the world clock (lib/anim.ts, scene/animMotion.ts): a
   // group above everything it draws, its placed objects included (a parent's
   // motion carries what it places). A moving object is cut at its region

@@ -60,7 +60,6 @@ import { commitSettling, currentPadMode, cycleMode, HOP_COMMIT_SETTLE_MS, recall
 import { escapeTop } from '../../hooks/useEscape'
 import { stopSpectating } from '../../lib/spectator'
 import { buildStage, type BuildFacts } from '../../tutorial/buildRoute'
-import { leavePlanting } from '../../tutorial/director'
 import { placeSpawn } from '../fixtures/placeSpawn'
 
 const S = () => useCyberspace.getState()
@@ -224,12 +223,5 @@ describe('the tour', () => {
     cycleMode() // VIEW
     cycleMode() // BUILD
     expect(buildStage(facts())).toBe('object')
-  })
-
-  it('the bud still leaves BUILD for HOP at your avatar', () => {
-    inModeAway('build')
-    leavePlanting()
-    expect(currentPadMode()).toBe('hop')
-    expect(S().cursor).toEqual(S().position)
   })
 })

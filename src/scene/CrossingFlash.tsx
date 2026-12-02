@@ -26,6 +26,12 @@
  * of you: the box already lit round your proven head fades out where it is,
  * over the same beat as the outline there (lib/walkGhost.ts GHOST_FADE_MS;
  * arkinox, 2026-10-13).
+ *
+ * Behind Settings > Chain settling, off by default (owner, 2026-12-02;
+ * store/chainSettleSwitch.ts). Off, the box is not mounted at all, so no
+ * landing builds one and no frame runs for it; on, it is exactly as before.
+ * Turned on, it starts from where you stand then: the move it missed is not
+ * flashed late.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -38,6 +44,7 @@ import { committedAnchor } from '../lib/renderFrame'
 import { boxEdges, coveringBox } from '../lib/covering'
 import { boundaryColor } from '../lib/palette'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
+import { useChainSettleShown } from '../store/chainSettleSwitch'
 
 /** Seconds the flash takes to fade out. */
 const DURATION = 1.4
@@ -87,7 +94,14 @@ function buildFlash(
   }
 }
 
+/** The flash, only while Settings > Chain settling is on (store/chainSettleSwitch.ts). */
 export function CrossingFlash({ axes }: Props): JSX.Element | null {
+  const on = useChainSettleShown()
+  return on ? <CrossingFlashBox axes={axes} /> : null
+}
+
+/** The flash itself: mounted only while the setting is on. */
+export function CrossingFlashBox({ axes }: Props): JSX.Element | null {
   const position = useCyberspace((s) => s.position)
   const scaleExp = useCyberspace((s) => s.scaleExp)
 

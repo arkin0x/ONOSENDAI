@@ -59,7 +59,7 @@
  * that would rebuild it holds (NEWER_NEEDED).
  */
 
-import { withNoBroadcast } from '../lib/noBroadcast'
+import { NO_BROADCAST, holdingBroadcast, withNoBroadcast } from '../lib/noBroadcast'
 import { create } from 'zustand'
 import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
 import { regionKeyAt, encryptForRegion } from '../lib/shardCrypto'
@@ -306,6 +306,13 @@ interface Session {
   leaving: boolean
   /** Why each chunk's last publish held, until one goes out: the bag says it steadily, never "Sharing" between two retries. */
   held: Map<string, string>
+  /**
+   * Chunks changed while the tutorial held this identity's events from
+   * broadcast: their next layer carries the tag too, even when it goes out
+   * after the card is gone (a layer waits for 15 seconds idle, a retry, or
+   * a newcomer's builder key to be named).
+   */
+  heldBack: Set<string>
   /** Chunks whose layers have been read from the relay at least once this session: DEVELOP waits for it (§3.10a rule 1). */
   read: Set<string>
   /**
@@ -376,7 +383,7 @@ function sessionFor(): Session | null {
     session = {
       owner: f.owner, plane: f.plane, rows: new Map(), loading: new Map(), waiting: new Map(), others: new Map(), views: new Map(), seen: new Map(),
       crew: [], crewRead: null, gen: 0, republish: false, idle: null, retry: null, flushing: null, again: false, failed: null, readKey: '', closed: false, leaving: false,
-      held: new Map(), read: new Set(), mineClaims: new Map(),
+      held: new Map(), heldBack: new Set(), read: new Set(), mineClaims: new Map(),
     }
     // Another identity (or plane): its own Crew, read from the device, never the one before's.
     useShare.setState({ crew: [], crewOf: [] })
@@ -1026,6 +1033,8 @@ export function noteChange(key: string, change?: CellChange): void {
 export function noteChanges(key: string, changes: ReadonlyArray<CellChange | undefined>): void {
   const s = sessionFor()
   if (!s || !changes.length) return
+  // Made while the tutorial holds this identity's events: the layer that carries it is held too, whenever it goes out.
+  if (holdingBroadcast(s.owner)) s.heldBack.add(key)
   void rowOf(s, key).then(() => {
     if (s.closed) return
     s.waiting.set(key, (s.waiting.get(key) ?? 0) + changes.length)
@@ -1247,16 +1256,18 @@ function failWords(err: unknown): string {
  * spec §8.13; readers ignore a tag they do not know, and Cyberspace TV
  * never shows a tagged layer: lib/tv/terrainReader.ts, lib/tv/tape.ts).
  * The author, not the builder key whose signature it carries, is who the tutorial runs for.
+ * `held`: changes in it were made while the tutorial held them (Session.heldBack), so it is tagged whenever it is signed.
  */
-export function signedLayerTags(o: { lookupId: string; author: string; encrypted: string }): string[][] {
-  return withNoBroadcast({ kind: LAYER_KIND, tags: layerTags(o) }, o.author).tags
+export function signedLayerTags(o: { lookupId: string; author: string; encrypted: string; held?: boolean }): string[][] {
+  const tags = withNoBroadcast({ kind: LAYER_KIND, tags: layerTags(o) }, o.author).tags
+  return o.held && !tags.some((t) => t[0] === NO_BROADCAST) ? [...tags, [NO_BROADCAST]] : tags
 }
 
-async function signLayer(o: { plaintext: LayerPlaintext; author: string; base: ChunkBase; sec: string; createdAt: number; from: ReadonlyArray<LayerPlaintext | null>; grants?: readonly DevelopGrant[] }): Promise<NostrEvent> {
+async function signLayer(o: { plaintext: LayerPlaintext; author: string; base: ChunkBase; sec: string; createdAt: number; from: ReadonlyArray<LayerPlaintext | null>; grants?: readonly DevelopGrant[]; held?: boolean }): Promise<NostrEvent> {
   try { assertOpenGroundCarried(o.plaintext, o.from, o.grants) } catch { throw new Held(NEWER_NEEDED) }
   const { key, lookupId } = chunkRegionKey(o.base)
   const encrypted = await encryptForRegion(key, plaintextJson(o.plaintext))
-  const tags = signedLayerTags({ lookupId, author: o.author, encrypted })
+  const tags = signedLayerTags({ lookupId, author: o.author, encrypted, held: o.held })
   const sk = Uint8Array.from(o.sec.match(/../g)!.map((h) => parseInt(h, 16)))
   // Signed through lib/signers.ts like every key this app holds; a block layer carries no client tag (lib/client.ts, §5.1).
   const ev = await localSigner(sk).signEvent({ kind: LAYER_KIND, created_at: o.createdAt, tags, content: LAYER_CONTENT })
@@ -1352,7 +1363,7 @@ async function publishChunk(s: Session, key: string): Promise<void> {
     newKey = { mine, groundAt }
   }
   if (plain) {
-    const ev = await signLayer({ plaintext: plain, author: s.owner, base: slot.base, sec: k.sec, createdAt, from: [prev, ...olds.map((o) => o.plaintext), ...others.map((o) => o.plaintext)], grants })
+    const ev = await signLayer({ plaintext: plain, author: s.owner, base: slot.base, sec: k.sec, createdAt, from: [prev, ...olds.map((o) => o.plaintext), ...others.map((o) => o.plaintext)], grants, held: s.heldBack.has(key) })
     const res = await pacedPublish(ev, () => mayPublish(s) && !s.closed)
     if (!res.ok) throw new Held('Sharing again soon.')
     // A restored develop's explicit cells are kept, so the next version says them too.
@@ -1367,7 +1378,7 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   }
   // Changes made while it went out still wait.
   const left = (s.waiting.get(key) ?? 0) - waitingAtStart
-  if (left > 0) { s.waiting.set(key, left); saveRow(s, key, { ...s.rows.get(key)!, dirty: true }) } else s.waiting.delete(key)
+  if (left > 0) { s.waiting.set(key, left); saveRow(s, key, { ...s.rows.get(key)!, dirty: true }) } else { s.waiting.delete(key); s.heldBack.delete(key) }
   s.failed = null
 }
 

@@ -21,9 +21,13 @@
  *   platform where it has moved to;
  * - STOP and leaving WALK drop the ride as they drop a fall: back to the
  *   boarding spot, nothing queued, and a WALK begun again boards again;
+ * - STOP mid-ride and a switch to VIEW mid-ride cancel the ride (arkinox,
+ *   2026-12-02): back on the boarding spot, nothing of the ride published,
+ *   its held waypoints included, and the steps that brought you there land;
  * - an object that turns still stops no walker;
  * - the signer's cost of riding: no event a minute while the ride's hop
- *   stays within the walk's segment budget, and past it one per budget.
+ *   stays within the walk's segment budget, and past it one waypoint per
+ *   budget, held until contact ends.
  */
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -74,7 +78,9 @@ import { carriesWalkers, motionOffset, motionShift } from '../../lib/walkMotion'
 import { readAnim } from '../../lib/anim'
 import { walkFacing } from '../../lib/walkEye'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
-import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
+import { walkCancel, walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
+import { currentPadMode, hotkeyMode, leaveWalk, switchMode } from '../padMode'
+import { eventsAhead } from '../walkAhead'
 
 /** Right +X, up +Y, toward the camera +Z. */
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
@@ -435,35 +441,235 @@ describe('step WALK', () => {
     await vi.waitFor(() => expect(posted).toHaveLength(1))
   })
 
-  it('past the segment budget, a long ride publishes one hop per budget, never one per gibson', () => {
+  it('past the segment budget, a long ride holds one waypoint per budget, publishes none until contact ends, then all in order', async () => {
     // A machine so slow a hop may only cross a 16-aligned block: the 16-gibson rise cannot be one hop everywhere.
     ceiling.hopHeight = 7
     shaft(start)
     walk()
     frame()
-    until(T0 + 60.2)
-    const q = useWalk.getState().queue
-    const hops = [start, ...q]
     const plane = useCyberspace.getState().plane
-    // Every hop the ride made is within the budget, or one gibson across a grid boundary no hop can cross cheaply
-    // (a step there costs the same), and there are few of them: about two a cycle here, never one a gibson.
-    for (let n = 1; n < hops.length; n++) {
-      const d = hops[n].y - hops[n - 1].y
-      expect(segmentAffordable(hops[n - 1], hops[n], plane) || d === 1n || d === -1n).toBe(true)
+    // Up to the top stop: waypoints held on this device, nothing queued, nothing proved.
+    until(T0 + 7.6)
+    const held = rideState()!.hops
+    expect(held.length).toBeGreaterThan(0)
+    expect(useWalk.getState().queue).toEqual([])
+    expect(posted).toHaveLength(0)
+    // They count as events ahead (LOSING SYNC, fluid's pause), as a fall's mid-air hops do, and the store says so for the HUD.
+    expect(eventsAhead()).toBe(held.length)
+    expect(useWalk.getState().rideHops).toBe(held.length)
+    // Every waypoint is within the budget of the one before it, or one gibson across a grid boundary no hop can cross cheaply.
+    const path = [start, ...held]
+    for (let n = 1; n < path.length; n++) {
+      const d = path[n].y - path[n - 1].y
+      expect(segmentAffordable(path[n - 1], path[n], plane) || d === 1n || d === -1n).toBe(true)
     }
-    expect(q.length).toBeGreaterThan(0)
-    expect(q.length).toBeLessThanOrEqual(4 * 2 * 2)
-    // Stepping off at the next top stop: the final hop is split by the budget too.
+    // Riding on, four cycles: back within reach of the boarding spot each time it comes down, so the waypoints never pile up.
+    until(T0 + 60.2)
+    expect(rideState()!.hops.length).toBeLessThanOrEqual(2)
+    expect(posted).toHaveLength(0)
+    // Stepping off at the next top stop: the waypoints, then the step off, queued in order and proved from the boarding spot.
     until(T0 + 67.6)
     useWalk.getState().press('right')
     useWalk.getState().press('right')
     expect(rideState()).toBeNull()
     const all = [start, ...useWalk.getState().queue]
+    expect(all.length).toBeGreaterThan(2)
     expect(all[all.length - 1]).toEqual({ ...start, x: start.x + 2n, y: start.y + 16n })
     for (let n = 1; n < all.length; n++) {
       const step = (['x', 'y', 'z'] as const).reduce((m, a) => { const d = all[n][a] - all[n - 1][a]; return d < 0n ? (m > -d ? m : -d) : (m > d ? m : d) }, 0n)
       expect(segmentAffordable(all[n - 1], all[n], plane) || step === 1n).toBe(true)
     }
+    await vi.waitFor(() => expect(posted.length).toBeGreaterThan(0))
+    expect(posted[0].from).toEqual(start)
+  })
+})
+
+describe('STOP and VIEW mid-ride (arkinox, 2026-12-02: "if you press stop, you should return to your pre ride position")', () => {
+  it('STOP (X) mid-ride: back on the boarding spot, still in WALK, nothing published', () => {
+    shaft(start)
+    walk()
+    frame()
+    until(T0 + 6)
+    expect(rel(start)[1]).toBeGreaterThan(0)
+    walkCancel()
+    expect(rideState()).toBeNull()
+    expect(useWalk.getState().riding).toBe(false)
+    expect(useCyberspace.getState().walking).toBe(true)
+    expect(useCyberspace.getState().cursor).toEqual(start)
+    expect(useWalk.getState().queue).toEqual([])
+    // The car goes on up without you, and nothing is ever published for the ride.
+    until(T0 + 9)
+    expect(useCyberspace.getState().cursor).toEqual(start)
+    expect(posted).toHaveLength(0)
+  })
+
+  it('STOP mid-ride on a long ride: the held waypoints go too, nothing published', () => {
+    ceiling.hopHeight = 7
+    shaft(start)
+    walk()
+    frame()
+    until(T0 + 7.6)
+    expect(rideState()!.hops.length).toBeGreaterThan(0)
+    useWalk.getState().stopPressed()
+    expect(rideState()).toBeNull()
+    expect(useCyberspace.getState().cursor).toEqual(start)
+    expect(useWalk.getState().queue).toEqual([])
+    expect(eventsAhead()).toBe(0)
+    frames(500)
+    expect(posted).toHaveLength(0)
+  })
+
+  it('STOP mid-ride while the step onto the car is still landing: back on the boarding spot, and that step lands', async () => {
+    shaft(start)
+    walk()
+    frame()
+    // Ride up and step onto the upper landing; that hop lands.
+    until(T0 + 7.6)
+    useWalk.getState().press('right')
+    useWalk.getState().press('right')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    await useCyberspace.getState().applyProofMessage(done(posted[0]))
+    const landing = { ...start, x: start.x + 2n, y: start.y + 16n }
+    // Next top stop: a step back onto the car (contact), not yet proved, and the car starts down.
+    until(T0 + 15 + 7.6)
+    useWalk.getState().press('left')
+    frame()
+    expect(rideState()).not.toBeNull()
+    const boarded = { ...landing, x: landing.x - 1n }
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    until(T0 + 15 + 12)
+    expect(rel(start)[1]).toBeLessThan(16)
+    useWalk.getState().stopPressed()
+    // Back on the boarding spot, the step that brought you there still queued.
+    expect(rideState()).toBeNull()
+    expect(useCyberspace.getState().cursor).toEqual(boarded)
+    expect(useWalk.getState().queue).toEqual([boarded])
+    expect(useWalk.getState().behind).toBe(1)
+    await useCyberspace.getState().applyProofMessage(done(posted[1]))
+    expect(useCyberspace.getState().position).toEqual(boarded)
+    await vi.waitFor(() => expect(useWalk.getState().queue).toEqual([]))
+    expect(posted).toHaveLength(2)
+  })
+
+  it('V mid-ride is a STOP, then VIEW: your chain on the boarding spot, nothing published', () => {
+    shaft(start)
+    walk()
+    frame()
+    until(T0 + 6)
+    expect(rideState()).not.toBeNull()
+    expect(hotkeyMode('view')).toBe(true)
+    expect(currentPadMode()).toBe('view')
+    expect(useCyberspace.getState().walking).toBe(false)
+    expect(rideState()).toBeNull()
+    expect(useCyberspace.getState().position).toEqual(start)
+    frames(500)
+    expect(posted).toHaveLength(0)
+  })
+
+  it('the pad\'s way out mid-ride (the dim mode button) is a STOP too: back on the boarding spot, out of WALK, nothing published', () => {
+    shaft(start)
+    walk()
+    frame()
+    until(T0 + 6)
+    useWalk.setState({ from: 'view' })
+    leaveWalk()
+    expect(useCyberspace.getState().walking).toBe(false)
+    expect(currentPadMode()).toBe('view')
+    expect(rideState()).toBeNull()
+    expect(useCyberspace.getState().position).toEqual(start)
+    expect(posted).toHaveLength(0)
+  })
+
+  it('V mid-ride while the step onto the car is still landing: the ride is cancelled and WALK stays for that press, so the step lands; the next V leaves', async () => {
+    shaft(start)
+    walk()
+    frame()
+    until(T0 + 7.6)
+    useWalk.getState().press('right')
+    useWalk.getState().press('right')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    await useCyberspace.getState().applyProofMessage(done(posted[0]))
+    const boarded = { ...start, x: start.x + 1n, y: start.y + 16n }
+    until(T0 + 15 + 7.6)
+    useWalk.getState().press('left')
+    frame()
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    until(T0 + 15 + 12)
+    expect(hotkeyMode('view')).toBe(false)
+    expect(currentPadMode()).toBe('walk')
+    expect(rideState()).toBeNull()
+    expect(useCyberspace.getState().cursor).toEqual(boarded)
+    await useCyberspace.getState().applyProofMessage(done(posted[1]))
+    await vi.waitFor(() => expect(useWalk.getState().behind).toBe(0))
+    expect(useCyberspace.getState().position).toEqual(boarded)
+    expect(hotkeyMode('view')).toBe(true)
+    expect(currentPadMode()).toBe('view')
+    expect(useCyberspace.getState().position).toEqual(boarded)
+    expect(posted).toHaveLength(2)
+  })
+
+  it('the tab closed mid-ride on a long ride (WALK ends with the page): nothing was published, so the chain has you on the boarding spot', () => {
+    ceiling.hopHeight = 7
+    shaft(start)
+    walk()
+    frame()
+    until(T0 + 7.6)
+    expect(rideState()!.hops.length).toBeGreaterThan(0)
+    // The tab closes: what WALK holds goes with the page.
+    useWalk.getState().exit()
+    expect(useCyberspace.getState().position).toEqual(start)
+    expect(posted).toHaveLength(0)
+  })
+
+  it('back down within reach of an earlier waypoint: the ones after it are forgotten, and the rest stay as they were', () => {
+    ceiling.hopHeight = 7
+    shaft(start)
+    walk()
+    frame()
+    until(T0 + 7.6)
+    const top = rideState()!.hops.map((p) => ({ ...p }))
+    expect(top.length).toBeGreaterThan(0)
+    // Down the next cycle: what is held is always the first n of what was held at the top, and shrinks as the car comes back.
+    let least = top.length
+    while (worldT < T0 + 15.2) {
+      frame(50)
+      const now = rideState()!.hops
+      expect(now).toEqual(top.slice(0, now.length))
+      least = Math.min(least, now.length)
+    }
+    expect(least).toBe(0)
+    expect(useWalk.getState().rideHops).toBe(0)
+    expect(posted).toHaveLength(0)
+  })
+
+  it('a mode switch through the ring\'s way (out of WALK to HOP) mid-ride is a STOP too', () => {
+    shaft(start)
+    walk()
+    frame()
+    until(T0 + 6)
+    switchMode('hop')
+    expect(useCyberspace.getState().walking).toBe(false)
+    expect(rideState()).toBeNull()
+    expect(useCyberspace.getState().position).toEqual(start)
+    expect(useCyberspace.getState().cursor).toEqual(start)
+    expect(posted).toHaveLength(0)
+  })
+
+  it('stepping off normally still publishes the one hop from the boarding spot', async () => {
+    shaft(start)
+    walk()
+    frame()
+    until(T0 + 7.6)
+    useWalk.getState().press('right')
+    useWalk.getState().press('right')
+    const off = { ...start, x: start.x + 2n, y: start.y + 16n }
+    expect(rideState()).toBeNull()
+    expect(useWalk.getState().queue).toEqual([off])
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    expect(posted[0].from).toEqual(start)
+    expect(posted[0].to).toEqual(off)
+    await useCyberspace.getState().applyProofMessage(done(posted[0]))
+    expect(useCyberspace.getState().position).toEqual(off)
   })
 })
 

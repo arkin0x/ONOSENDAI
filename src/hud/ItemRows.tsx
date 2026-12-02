@@ -47,6 +47,7 @@ import { useCeremony } from '../store/useCeremony'
 import { isDoor, lookOf } from '../lib/looks'
 import { doorSecretWithKey, doorSecretWithSigner } from '../lib/doors'
 import { closeDoor, doorAsFound, doorSecret, fillRoom, ownOpenOwed, openDoorNow, reopenClosedDoor } from '../store/rooms'
+import { breatheDoorRoom } from '../store/useRoomOutline'
 import { useToast } from '../store/useToast'
 import { closedByMe } from '../store/closedDoors'
 import { hiddenDecided, hiddenVersion, onHiddenChange, storageMode } from '../store/hiddenStorage'
@@ -343,6 +344,8 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
     // modal", WALK passes at once): remembered, the card yielding, the slab going.
     openDoorNow(at, secret)
     celebrateOpen({ me, chestId: id, kind: 'door', first, calm: prefersReducedMotion() })
+    // Its room's outline breathes once, so you see where the room is (owner, 2026-12-02).
+    breatheDoorRoom(at)
     // Then the room: what is behind it settles out of static where it stands
     // (door A), the first time only.
     await enterTheRoom(at, secret, first ? (items) => useCeremony.getState().mark(items) : undefined)
@@ -369,6 +372,7 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
     const secret = reopenClosedDoor(at)
     if (!secret) return
     celebrateReopen({ me, chestId: id })
+    breatheDoorRoom(at)
     await enterTheRoom(at, secret)
   }
 

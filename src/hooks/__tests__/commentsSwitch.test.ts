@@ -18,7 +18,9 @@ let pending: Array<() => void> = []
 let dirty = false
 const flags = vi.hoisted(() => ({ inRender: false }))
 const same = (a?: unknown[], b?: unknown[]): boolean => !!a && !!b && a.length === b.length && a.every((d, n) => d === b[n])
-vi.mock('react', () => ({
+// The real module under the hooks this test drives: the store chain reaches createContext (lib/parts.ts via store/portalDraft.ts).
+vi.mock('react', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react')>()),
   useState: (init: unknown) => {
     const k = si++
     slots[k] ??= { value: typeof init === 'function' ? (init as () => unknown)() : init }

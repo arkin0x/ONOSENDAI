@@ -44,6 +44,7 @@ import { scanBuying, scanSpace, useScan } from '../store/useScan'
 import { useTerrain } from '../store/useTerrain'
 import { enterTerrainMode } from '../store/padMode'
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
+import { showRoomHere } from '../store/useRoomOutline'
 
 // Cyberspace TV is watching only: WALK's input is closed while it is on (store/walkInput.ts).
 addWalkInputCloser(() => useTv.getState().on)
@@ -155,14 +156,18 @@ function pageHidden(): void {
 
 /**
  * X in WALK: stop the steps still to prove (a fall still in the air is some),
- * or with none, back to the mode WALK came from (padMode `leaveWalk`). When
+ * or with none, back to the mode WALK came from (padMode `leaveWalk`).
+ * Riding, X cancels the ride: back where you got on, nothing of it
+ * published, the steps that brought you there still landing (useWalk
+ * stopPressed). When
  * MODES puts WALK in the mode button's ring (store/modeOrder.ts), WALK came
  * from nowhere to go back to: X stops, and otherwise stays in WALK, as RECALL
  * at home stays in its mode.
  */
 export function walkCancel(): void {
   const walk = useWalk.getState()
-  if (walk.behind > 0 || walk.open !== null || walk.falling || walk.riding || useCyberspace.getState().proof.status === 'computing') walk.stop()
+  // Mid-ride, STOP cancels the ride: back on the boarding spot (useWalk stopPressed).
+  if (walk.behind > 0 || walk.open !== null || walk.falling || walk.riding || useCyberspace.getState().proof.status === 'computing') walk.stopPressed()
   else if (!inRing('walk')) leaveWalk()
 }
 
@@ -238,6 +243,14 @@ export function useKeyboard(): void {
       if (event.code === 'KeyU' && !event.shiftKey) {
         event.preventDefault()
         if (!event.repeat && chipsFoldOffered() && !modalUp()) toggleChipsFolded()
+        return
+      }
+
+      // O: the outline of the room you stand in breathes once more, as SHOW
+      // on the ROOM chip (hud/RoomChip.tsx), wherever the chip is offered: not
+      // in BUILD or region mode, nor over a dialog; nothing outside a room you opened.
+      if (event.code === 'KeyO' && !event.shiftKey && !useBuilder.getState().active && !useRegion.getState().active && !modalUp()) {
+        if (!event.repeat && showRoomHere()) event.preventDefault()
         return
       }
 

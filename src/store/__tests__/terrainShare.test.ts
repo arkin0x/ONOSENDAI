@@ -52,6 +52,7 @@ import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { nip19 } from 'nostr-tools'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
+import { NO_BROADCAST, holdBroadcastWhile } from '../../lib/noBroadcast'
 import { setTerrainSession, surveyTarget, terrainSession, useTerrain } from '../useTerrain'
 import {
   AIM_COLORS, BATCH_NEAR, LAYER_CONTENT, RATE_BACKOFF_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
@@ -388,6 +389,28 @@ describe('the cadence (DECK-0009 §5.7)', () => {
     await T().exit()
     await settle(300)
     expect(published).toHaveLength(1)
+  })
+
+  it('blocks changed while the tutorial holds your events go out tagged, even when the layer goes after the hold ends; the next one does not', async () => {
+    await named()
+    const off = holdBroadcastWhile((signer) => signer === me())
+    await surveyHere()
+    mineSome(2)
+    await settle(50)
+    off()
+    // The card is gone before the layer goes (15 seconds idle, a retry, a key to be named): the layer is held all the same.
+    await T().exit()
+    await settle(300)
+    expect(published).toHaveLength(1)
+    expect(published[0].tags).toContainEqual([NO_BROADCAST])
+    // Changes made after the run: an ordinary layer.
+    await T().enter()
+    await settle(100)
+    mineSome(1)
+    await T().exit()
+    await settle(300)
+    expect(published).toHaveLength(2)
+    expect(published[1].tags.some((t) => t[0] === NO_BROADCAST)).toBe(false)
   })
 })
 

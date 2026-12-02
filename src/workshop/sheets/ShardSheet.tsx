@@ -18,7 +18,7 @@ import { CONSTRAINS, CONSTRAIN_TIPS, authoredConstrainOf, withAuthoredConstrain 
 import { useCyberspace } from '../../store/useCyberspace'
 import { usePublished } from '../../store/usePublished'
 import { useWorkshop } from '../../store/useWorkshop'
-import { BounceChip, BounceRow, OpacityRow } from '../shardRows'
+import { BounceChip, BounceRow, PortalRow, OpacityRow } from '../shardRows'
 import { PointGlowRows } from '../glowRows'
 import { FullnessBar } from '../FullnessBar'
 import { placedApart } from '../../lib/shardFullness'
@@ -167,6 +167,9 @@ export function ShardBody(): JSX.Element | null {
       {/* Whether walkers with GRAVITY on bounce off its top (lib/walkBounce.ts),
           beside CONSTRAIN, its closest sibling (arkinox, 2026-11-10). */}
       <BounceRow />
+      {/* A window that leads where its placement says (DECK-0003 §1.20):
+          frame it by placing it inside another shard. */}
+      <PortalRow />
     </>
   )
 }

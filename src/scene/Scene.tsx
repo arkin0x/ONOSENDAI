@@ -97,6 +97,7 @@ import { SpawnMarker } from './SpawnMarker'
 import { TutorialBoxMark, TutorialTarget } from './TutorialTarget'
 import { TargetAvatars } from './TargetAvatars'
 import { PresenceAvatars } from './PresenceAvatars'
+import { PortalMirrors } from './PortalMirrors'
 import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
 import { PrizeToys } from './PrizeToys'
@@ -112,6 +113,7 @@ import { ShardGhost } from './ShardGhost'
 import { DeployRegionBox } from './DeployRegionBox'
 import { ScanRegionBox } from './ScanRegionBox'
 import { DoorRooms } from './DoorRooms'
+import { RoomOutline } from './RoomOutline'
 import { StepBox } from './StepBox'
 import { ChatRoomBox } from './ChatRoomBox'
 import { TargetProjector } from './TargetProjector'
@@ -287,6 +289,8 @@ export function World(): JSX.Element {
       <TargetAvatars axes={axes} />
       <PresenceAvatars axes={axes} />
       <WorldShards axes={axes} />
+      {/* Portals: the live view through a window near you, the name as you come near, the ring where a portal lands you. */}
+      <PortalMirrors axes={axes} />
       {/* The blocks of the chunks you surveyed, in every mode, and TERRAIN's marks (TerrainLayer). */}
       <TerrainLayer axes={axes} />
       {/* What a smash compiled, waiting where the build stood (PrizeToys). */}
@@ -307,6 +311,8 @@ export function World(): JSX.Element {
       {/* SCAN mode's purple cube at the cursor (store/useScan.ts). */}
       <ScanRegionBox axes={axes} />
       <DoorRooms axes={axes} />
+      {/* A room you opened: one breath as its door opens or on SHOW, faint in VIEW while you stand in it. */}
+      <RoomOutline axes={axes} />
       <StepBox axes={axes} />
       <ChatRoomBox axes={axes} />
       <SecretRegions axes={axes} />

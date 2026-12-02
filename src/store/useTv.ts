@@ -65,7 +65,7 @@ import { withoutMuted } from '../lib/muteList'
 import { setTvOn } from './tvOn'
 import { TERRAIN_SCALE_EXP, isTerrainShot, terrainFraming, type TerrainCamera } from '../lib/tv/terrainShot'
 import { terrainCameraFor } from '../lib/tv/terrainCamera'
-import { newTapeTvTerrain, setTvGhostRule, tvTerrainShotBegins, startTvTerrain, stopTvTerrain, terrainOn, tvTerrainOn, tvTerrainTick } from './useTvTerrain'
+import { newTapeTvTerrain, setTvGhostRule, tvTerrainShotBegins, tvTerrainShotReady, startTvTerrain, stopTvTerrain, terrainOn, tvTerrainOn, tvTerrainTick } from './useTvTerrain'
 
 /** Where an avatar stands on the tape, and since when. */
 export interface TvAvatar {
@@ -587,6 +587,28 @@ function shotPlaces(shot: Shot): ScanPlace[] {
  * here under one), and nothing during a hyperjump's line, which shows only
  * its two blocks.
  */
+/** Shots whose bags have been asked about and opened (the scan's prepare landed), this tape. */
+const scanned = new Set<string>()
+/** How long a tape's first shot may wait on TUNING for its bags and its TERRAIN chunks (ms). */
+export const TUNE_HOLD_MS = 10_000
+/** When the first shot of this tape began to wait, or null. */
+let holdSince: number | null = null
+
+/**
+ * Whether a tape's first shot may begin: its bags opened (the scan) and its
+ * TERRAIN read-ahead done (store/useTvTerrain.ts tvTerrainShotReady), or
+ * TUNE_HOLD_MS gone. Later shots are read ahead while the one before plays;
+ * the first had nothing before it, so it began with its shards still out
+ * (the owner's "wandering around an empty place") and its TERRAIN flags not
+ * yet in, and so never as TERRAIN.
+ */
+function firstShotReady(shot: Shot, now: number): boolean {
+  if (holdSince === null) holdSince = now
+  if (now - holdSince >= TUNE_HOLD_MS) return true
+  const bagsIn = !scanner || shot.item !== undefined || shot.beats.length === 0 || scanned.has(shot.id)
+  return bagsIn && tvTerrainShotReady(shot)
+}
+
 function scanTick(s: TvState): void {
   const sc = scanner
   if (!sc || sealedSegment(s.shot)) return
@@ -596,7 +618,8 @@ function scanTick(s: TvState): void {
   for (const shot of [s.shot, ...queue.slice(0, SCAN_AHEAD)]) {
     if (!shot || shot.item || shot.beats.length === 0 || prepared.has(shot.id)) continue
     prepared.add(shot.id)
-    void sc.prepare(shotPlaces(shot))
+    const id = shot.id
+    void sc.prepare(shotPlaces(shot)).finally(() => { if (scanner === sc) scanned.add(id) })
   }
   if (s.tapeTime === null || s.jump?.phase === 'line') return
   const plane = useCyberspace.getState().anchorPlane
@@ -1189,6 +1212,8 @@ function tick(id: number): void {
     // ticker. A resting pubkey's shots are passed over (lib/tv/dwell), or,
     // with no one else queued, play on while the tape is read for someone.
     const pick = dwell.pick(queue, now)
+    // A tape's first shot waits on TUNING for what it shows (firstShotReady).
+    if ('play' in pick && s.status === 'tuning' && !firstShotReady(queue[pick.play], now)) return
     const taken = queue.splice(0, 'play' in pick ? pick.play + 1 : queue.length)
     const next = 'play' in pick ? taken.pop() : undefined
     for (const q of taken) { if (q.kind === 'arrival') arrive(q); else if (q.kind === 'reaction') react(q) }
@@ -1313,6 +1338,8 @@ async function tune(id: number): Promise<void> {
   looked = null
   dwell.onScreen(null, performance.now())
   prepared.clear()
+  scanned.clear()
+  holdSince = null
   newTapeTvTerrain()
   useTv.setState({ status: 'tuning', shot: null, played: 0, tapeTime: null, avatars: {}, arrivals: [], reactions: [], boxes: [], jump: null, terrain: null, ad: null, stats: null, skipped: 0, cutAt: performance.now(), found: {}, finds: [] })
   let from = takeNextStart()
@@ -1459,6 +1486,8 @@ export const useTv = create<TvState>((set, get) => ({
     stopTvTerrain()
     looked = null
     prepared.clear()
+    scanned.clear()
+    holdSince = null
     keptBags.clear()
     stopAnnouncements()
     stopExplainers()

@@ -18,7 +18,7 @@
  *
  * Usage: start a dev server (`npx vite --port 5184`), then
  *   PLAYWRIGHT_BROWSERS_PATH=/data/claude/ms-playwright \
- *   node scripts/tv-live-probe.mjs http://127.0.0.1:5184 '/tv?broadcast=1&tvTerrain=1&start=2026112818' <out dir> [seconds=180] [phone|desktop]
+ *   [START=<unix s>] node scripts/tv-live-probe.mjs http://127.0.0.1:5184 '/tv?broadcast=1&tvTerrain=1&start=2026112818' <out dir> [seconds=180] [phone|desktop]
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -96,9 +96,13 @@ await ctx.routeWebSocket(/.*/, (ws) => {
   })
 })
 const page = await ctx.newPage()
-await page.addInitScript(() => {
-  try { localStorage.setItem('onosendai:live', '0') } catch {}
-})
+// START=<unix s>: the tape starts there (store/useTv.ts takeNextStart), so two runs play the same stretch.
+await page.addInitScript((start) => {
+  try {
+    localStorage.setItem('onosendai:live', '0')
+    if (start) localStorage.setItem('onosendai:tvNextStart', start)
+  } catch {}
+}, process.env.START ?? '')
 const errors = []
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
 page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text().slice(0, 300)}`) })
@@ -106,6 +110,8 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.
 await page.goto(base + route, { waitUntil: 'domcontentloaded' })
 const end = Date.now() + seconds * 1000
 let lastShot = null
+let shotShots = 0
+const terrainShot = new Set()
 while (Date.now() < end) {
   let row
   try {
@@ -135,7 +141,13 @@ while (Date.now() < end) {
     })
   } catch (e) { row = { err: String(e).slice(0, 200) } }
   row.t = ms()
-  if (row.shot && row.shot.id !== lastShot) { lastShot = row.shot.id; row.newShot = true }
+  if (row.shot && row.shot.id !== lastShot) { lastShot = row.shot.id; row.newShot = true; shotShots = 0 }
+  // A picture a few seconds into each shot, and once a TERRAIN shot draws blocks.
+  if (row.shot && shotShots < 2 && ((shotShots === 0 && row.played >= 3) || (row.terrainOn && row.drawn > 0 && !terrainShot.has(row.shot.id)))) {
+    if (row.terrainOn && row.drawn > 0) terrainShot.add(row.shot.id)
+    shotShots++
+    await page.screenshot({ path: path.join(out, `t${String(Math.round(row.t / 1000)).padStart(4, '0')}-${row.shot.id}${row.terrainOn ? '-terrain' : ''}.png`) }).catch(() => {})
+  }
   tl.write(JSON.stringify(row) + '\n')
   await page.waitForTimeout(POLL_MS)
 }

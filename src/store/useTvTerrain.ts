@@ -441,6 +441,7 @@ export function stopTvTerrain(): void {
 /** A new tape: nothing of the last one's shots drawn or read for (what was read stays, as the bag scan's does). */
 export function newTapeTvTerrain(): void {
   prepared.clear()
+  preparedDone.clear()
   jobs.clear()
   running = 0
   run++
@@ -508,7 +509,24 @@ function distinct(bases: Iterable<ChunkBase>): ChunkBase[] {
 }
 
 /** Read a shot's chunks, flag its beats, and for a TERRAIN shot read round them and mesh where it opens. */
+/** Shots whose read-ahead has finished, this tape (tvTerrainShotReady). */
+const preparedDone = new Set<string>()
+
+/**
+ * Whether a shot's TERRAIN read-ahead is done (its beats flagged, and a
+ * TERRAIN shot's opening chunks read), or has nothing to do: TV holds a
+ * tape's first shot on TUNING until it is (store/useTv.ts), since a shot
+ * begins as TERRAIN or not and its flags come from these reads.
+ */
+export function tvTerrainShotReady(shot: Shot): boolean {
+  return !reader || !mayBeTerrain(shot) || preparedDone.has(shot.id)
+}
+
 async function prepareShot(shot: Shot, r: TvTerrainReader, id: number): Promise<void> {
+  try { await prepareShotNow(shot, r, id) } finally { if (id === run) preparedDone.add(shot.id) }
+}
+
+async function prepareShotNow(shot: Shot, r: TvTerrainReader, id: number): Promise<void> {
   const beatBases = distinct(shot.beats.filter(terrainStep).map(beatChunk))
   await r.prepare(beatBases)
   if (id !== run) return

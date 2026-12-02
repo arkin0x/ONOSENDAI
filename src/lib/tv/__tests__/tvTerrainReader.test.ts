@@ -32,7 +32,7 @@ import { encryptForRegion, regionKeyAt } from '../../shardCrypto'
 import { NO_BROADCAST } from '../../noBroadcast'
 import type { NostrEvent } from '../../events'
 import type { KeyStatus } from '../../terrain/layerReader'
-import { NB_LOOKBACK_S, TV_READ_AGAIN_MS, TV_RELAY_CAP, TvTerrainReader, chunkRegionKeyOf, cutOff, layerBytes, layersAsOf, tvStackView, type TvTerrainDeps } from '../terrainReader'
+import { NB_LOOKBACK_S, NB_WINDOW_PAGES, TV_READ_AGAIN_MS, TV_RELAY_CAP, TvTerrainReader, chunkRegionKeyOf, cutOff, layerBytes, layersAsOf, tvStackView, type TvTerrainDeps } from '../terrainReader'
 import { flagTerrainBeats, isTerrainShot, neighbourhood, terrainStep, TERRAIN_STEP_GIBSONS } from '../terrainShot'
 import type { Beat, Shot } from '../director'
 
@@ -405,17 +405,46 @@ describe('the relay\'s 500-event cap', () => {
     expect(reader.asOf(other, T + 2 * day)!.layers.map((l) => l.id)).toEqual([L2.id])
   }, 60_000)
 
-  it('leaves a layer undecided when even its own window is cut off', async () => {
+  it('leaves a layer undecided when its window cannot be read whole (a full page from one second)', async () => {
     const a = who()
     const T = 1_790_000_000
     const L = await layerOf(a, { createdAt: T })
-    const moves = Array.from({ length: TV_RELAY_CAP }, (_, i) => moveOf(a, T - 1 - (i % 800)))
+    const moves = Array.from({ length: TV_RELAY_CAP + 1 }, () => moveOf(a, T - 1))
     const r = relay([L, ...moves])
     r.valid.add(a.builderPk)
     const reader = new TvTerrainReader(r.deps)
     await reader.prepare([BASE])
     expect(reader.surveyedAsOf(BASE, T + 10)).toBe(false)
   }, 60_000)
+
+  it('reads a busy walker\'s window whole, page by page (701 moves for the owner on 2026-12-01), and decides', async () => {
+    const a = who(), b = who()
+    const T = 1_790_000_000
+    const A = await layerOf(a, { createdAt: T, set: [[airCells[0], 8]] })
+    const B = await layerOf(b, { createdAt: T, survey: false, set: [[airCells[1], 9]] })
+    // 700 untagged moves in A's window; B's has a tagged one far back in its window, under 600 newer ones.
+    const moves = [...Array.from({ length: 700 }, (_, i) => moveOf(a, T + 100 - i)), moveOf(b, T - 850, true), ...Array.from({ length: 600 }, (_, i) => moveOf(b, T + 100 - i))]
+    const r = relay([A, B, ...moves])
+    r.valid.add(a.builderPk).add(b.builderPk)
+    const reader = new TvTerrainReader(r.deps)
+    await reader.prepare([BASE])
+    expect(reader.asOf(BASE, T + 10)!.layers.map((l) => l.author)).toEqual([a.pk])
+    // Paged with until, never more than NB_WINDOW_PAGES a window.
+    expect(r.asked.filter((f) => f.kinds?.[0] === 3333 && f.authors?.[0] === a.pk).length).toBeLessThanOrEqual(NB_WINDOW_PAGES)
+  }, 120_000)
+
+  it('asks one window for a building session\'s layers, not one each', async () => {
+    const a = who()
+    const T = 1_790_000_000
+    const chunks = [0, 1, 2, 3].map((i) => ({ ...BASE, x: BASE.x + 32n * BigInt(i) }))
+    const layers = await Promise.all(chunks.map((base, i) => layerOf(a, { createdAt: T + 120 * i, base })))
+    const r = relay([...layers, moveOf(a, T - 10), moveOf(a, T + 200)])
+    r.valid.add(a.builderPk)
+    const reader = new TvTerrainReader(r.deps)
+    await reader.prepare(chunks)
+    for (const c of chunks) expect(reader.surveyedAsOf(c, T + 1000)).toBe(true)
+    expect(r.asked.filter((f) => f.kinds?.[0] === 3333)).toHaveLength(1)
+  })
 
   it('asks a batch that may be cut off again in halves, and keeps a single chunk that still is as partial', async () => {
     const a = who()

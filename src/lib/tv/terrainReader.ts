@@ -127,6 +127,10 @@ export const NB_SKEW_S = 2 * 60
 const V2_EPOCH_S = 1787455607
 /** Builder keys whose first use (the hint keyStatus looks from) one reader keeps. */
 export const TV_FIRST_USE_KEPT = 4096
+/** Pages of an author's actions read for one no-broadcast window, at most (TV_RELAY_CAP each). */
+export const NB_WINDOW_PAGES = 4
+/** The longest span (s) of layers whose windows are merged into one question: a building session. */
+export const NB_GROUP_MAX_S = 30 * 60
 /** Region keys kept by one reader: one a chunk, 32 bytes and a lookup id. */
 export const TV_KEYS_KEPT = 512
 
@@ -475,17 +479,20 @@ export class TvTerrainReader {
   /**
    * Judge whether layers may be shown on TV (spec §8.13: not published during
    * the tutorial), into `broadcastable`. A layer is hidden when ANY movement
-   * action fetched for it carries the tag. Per author, one question for the
-   * actions in each layer's window: the NB_LOOKBACK_S before its publish to
-   * NB_SKEW_S after it (clocks differ, so a tagged action dated just after
-   * the publish hides it too).
-   * When that answer may be cut off (it filled the limit asked), it is not
-   * trusted: each layer is asked about with its own window, the
-   * same window, and a window that is cut off too leaves
-   * the layer undecided. A layer with no action in its window (a long build
-   * held still) is judged by the newest few before its publish. No action at
-   * all, or no answer, leaves it undecided (left out, the chunk read again
-   * later).
+   * action of its author in its window carries the tag: the NB_LOOKBACK_S
+   * before its publish to NB_SKEW_S after it (clocks differ, so a tagged
+   * action dated just after the publish hides it too).
+   *
+   * Per author, the windows that overlap are merged (a building session's
+   * layers, NB_GROUP_MAX_S at most) and asked as one, paged back while an
+   * answer fills the relay's limit (windowOf): a busy walker's 17 minutes
+   * ran past 500 actions (701 for the owner on 2026-12-01), and one cut-off
+   * answer used to leave the layer undecided for good, asked again every
+   * read. A merged window that cannot be read whole is asked layer by
+   * layer; one that still cannot leaves its layer undecided. A layer with no
+   * action in its window (a long build held still) is judged by the newest
+   * few before its publish. No action at all, or no answer, leaves it
+   * undecided (left out, the chunk read again later).
    */
   private async judgeBroadcast(events: NostrEvent[]): Promise<void> {
     const byAuthor = new Map<string, NostrEvent[]>()
@@ -507,27 +514,48 @@ export class TvTerrainReader {
         return null
       }
     }
+    /** Every action of `author` from `since` to `until`, paged back NB_WINDOW_PAGES at most; null when it cannot be read whole. */
+    const windowOf = async (author: string, since: number, until: number): Promise<NostrEvent[] | null> => {
+      const seen = new Map<string, NostrEvent>()
+      let top = until
+      for (let page = 0; page < NB_WINDOW_PAGES; page++) {
+        const f = { kinds: [ACTION_KIND], authors: [author], since, until: top, limit: TV_RELAY_CAP }
+        const got = await tryAsk(f)
+        if (got === null) return null
+        let fresh = 0
+        for (const e of got) if (!seen.has(e.id)) { seen.set(e.id, e); fresh++ }
+        if (!cutOff(got, f.limit)) return own(author, [...seen.values()])
+        // A whole page from one second: no filter reaches past it.
+        if (fresh === 0) return null
+        // `until` keeps its own second: what was left of it comes in the next page.
+        top = Math.min(...got.map((e) => e.created_at))
+      }
+      return null
+    }
     const inWindow = (ev: NostrEvent) => (m: NostrEvent): boolean => m.created_at <= ev.created_at + NB_SKEW_S && m.created_at >= ev.created_at - NB_LOOKBACK_S
+    const judge = async (author: string, ev: NostrEvent, moves: NostrEvent[]): Promise<void> => {
+      const near = moves.filter(inWindow(ev))
+      if (near.length) { decide(ev, near); return }
+      const last = await tryAsk({ kinds: [ACTION_KIND], authors: [author], until: ev.created_at + NB_SKEW_S, limit: 5 })
+      if (last) decide(ev, own(author, last).filter((m) => m.created_at <= ev.created_at + NB_SKEW_S))
+    }
     for (const [author, layers] of byAuthor) {
-      const since = Math.min(...layers.map((l) => l.created_at)) - NB_LOOKBACK_S
-      const until = Math.max(...layers.map((l) => l.created_at)) + NB_SKEW_S
-      const batch = { kinds: [ACTION_KIND], authors: [author], since, until, limit: TV_RELAY_CAP }
-      const moves = await tryAsk(batch)
-      if (moves === null) continue
-      const trusted = cutOff(moves, batch.limit) ? null : own(author, moves)
-      for (const ev of layers) {
-        let near: NostrEvent[]
-        if (trusted) near = trusted.filter(inWindow(ev))
-        else {
-          // Cut off: this layer's own window, asked whole or not at all.
-          const own1 = { kinds: [ACTION_KIND], authors: [author], since: ev.created_at - NB_LOOKBACK_S, until: ev.created_at + NB_SKEW_S, limit: TV_RELAY_CAP }
-          const got = await tryAsk(own1)
-          if (got === null || cutOff(got, own1.limit)) continue
-          near = own(author, got).filter(inWindow(ev))
+      const groups: NostrEvent[][] = []
+      for (const ev of [...layers].sort((a, b) => a.created_at - b.created_at)) {
+        const g = groups[groups.length - 1]
+        const overlaps = g && ev.created_at - NB_LOOKBACK_S <= g[g.length - 1].created_at + NB_SKEW_S && ev.created_at - g[0].created_at <= NB_GROUP_MAX_S
+        if (overlaps) g.push(ev)
+        else groups.push([ev])
+      }
+      for (const g of groups) {
+        const moves = await windowOf(author, g[0].created_at - NB_LOOKBACK_S, g[g.length - 1].created_at + NB_SKEW_S)
+        if (moves !== null) { for (const ev of g) await judge(author, ev, moves); continue }
+        if (g.length === 1) continue
+        // The merged window could not be read whole: each layer's own, read whole or not at all.
+        for (const ev of g) {
+          const own1 = await windowOf(author, ev.created_at - NB_LOOKBACK_S, ev.created_at + NB_SKEW_S)
+          if (own1 !== null) await judge(author, ev, own1)
         }
-        if (near.length) { decide(ev, near); continue }
-        const last = await tryAsk({ kinds: [ACTION_KIND], authors: [author], until: ev.created_at + NB_SKEW_S, limit: 5 })
-        if (last) decide(ev, own(author, last).filter((m) => m.created_at <= ev.created_at + NB_SKEW_S))
       }
     }
   }

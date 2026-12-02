@@ -44,8 +44,7 @@
 import { create } from 'zustand'
 import { CYBERSPACE_RELAY, queryAnyChecked } from '../lib/relay'
 import { verifyOnce } from '../lib/verifiedSigs'
-import { keyStatusOn } from '../lib/terrain/builderStatus'
-import type { KeyStatus } from '../lib/terrain/layerReader'
+import { KeyChecks } from '../lib/terrain/builderStatus'
 import { makeBlocksClient, type BlocksClient } from '../lib/terrain/makeBlocksClient'
 import { borderSlab, type Borders, type ChunkMesh } from '../lib/terrain/mesh'
 import { FOOT, aroundIndex, lightTables, shadedColumns } from '../lib/terrain/light'
@@ -162,11 +161,9 @@ let client: BlocksClient | null = null
 let override: Partial<TvTerrainDeps> | null = null
 /** This TV run's: set when it ends (liveDeps). */
 let life = { ended: false }
-let namedAt = new Map<string, number>()
-/** Builder keys left unknown because the author's history ran past the pages read, by `${author}|${key}`, and when (ms). */
-let deepUnknown = new Map<string, number>()
-/** How long such a key is not read for again (ms): its pages are megabytes, and reading them again soon finds the same. */
-export const DEEP_UNKNOWN_MS = 10 * 60_000
+/** Builder keys' namings found, and the keys past every page read (lib/terrain/builderStatus.ts KeyChecks), for one TV run. */
+const tvKeyChecks = (): KeyChecks => new KeyChecks({ verify: verifyOnce, nearFirstUse: 'before' })
+let keyChecks = tvKeyChecks()
 /** The shot on screen: never pruned under it (prepareShot). Set by store/useTv.ts as a shot begins, and by every tick. */
 let onScreenShot: Shot | null = null
 
@@ -359,23 +356,8 @@ function liveDeps(life: { ended: boolean }): TvTerrainDeps {
       if (r.trouble) throw new Error(`canonical relay: ${String(r.trouble)}`)
       return r.events
     },
-    keyStatus: async (author, keys, hints) => {
-      // A key whose naming lay past every page read is not read for again for a while: the same pages would come back (each a few MB).
-      const now = Date.now()
-      const out = new Map<string, KeyStatus>()
-      const ask1 = keys.filter((k) => {
-        const at = deepUnknown.get(`${author}|${k}`)
-        if (at !== undefined && now - at < DEEP_UNKNOWN_MS) { out.set(k, 'unknown'); return false }
-        return true
-      })
-      if (ask1.length === 0) return out
-      const exhausted = new Set<string>()
-      for (const [k, st] of await keyStatusOn(ask, author, ask1, verifyOnce, namedAt, { hints, exhausted, nearFirstUse: true })) out.set(k, st)
-      for (const k of exhausted) deepUnknown.set(`${author}|${k}`, now)
-      while (namedAt.size > 2000) namedAt.delete(namedAt.keys().next().value as string)
-      while (deepUnknown.size > 2000) deepUnknown.delete(deepUnknown.keys().next().value as string)
-      return out
-    },
+    // A key whose naming lay past every page read is not read for again for a while (DEEP_UNKNOWN_MS): the same pages would come back.
+    keyStatus: (author, keys, hints) => keyChecks.status(ask, author, keys, hints),
     ground: async (base, revision) => {
       if (!client) throw new Error('TV ended')
       return (await client.generateChunk(base, revision)).blocks
@@ -431,8 +413,7 @@ export function stopTvTerrain(): void {
   // Its region keys go with it, and anything it still has under way stops asking relays.
   reader?.end()
   reader = null
-  namedAt = new Map()
-  deepUnknown = new Map()
+  keyChecks = tvKeyChecks()
   meshes.clear()
   lights.clear()
   newTapeTvTerrain()

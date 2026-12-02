@@ -58,7 +58,7 @@ import {
   removeCrew, resetShare, retireDeviceKey, sceneDraws, setShareDeps, shownRevision, useShare,
 } from '../terrainShare'
 import { groundFor, groundRevisionFor } from '../useTerrain'
-import { explicitCells } from '../terrainShare'
+import { explicitCells, sharedKeys } from '../terrainShare'
 import { setGroundWriteRevisionForTests } from '../../lib/terrain/groundRevision'
 import { SURVEYED, foldChunk, openTerrainDb, readOwner } from '../../lib/terrain/terrainDb'
 import { encodeLayer } from '../../lib/terrain/layer'
@@ -70,7 +70,7 @@ import { chunkKey, chunkOf, type ChunkBase } from '../../lib/terrain/coords'
 import { generate, type GroundRevision } from '../../lib/terrain/generate'
 import { EMPTY, kindId } from '../../lib/terrain/blocks'
 import { readLayer, type KeyStatus } from '../../lib/terrain/layerReader'
-import { keyStatusOn } from '../../lib/terrain/builderStatus'
+import { IN_GAME_KEY_CHECKS, KeyChecks, keyStatusOn } from '../../lib/terrain/builderStatus'
 import { wallItems } from '../walkWalls'
 import { LAYER_KIND, builderKeyValid, encodePlane, inHome, resolveStack, expandRuns, freeTextWithinBounds, layerTags, nextPlaintext, parsePlaintext, plaintextJson } from '../../lib/terrain/blockLayer'
 import { encryptForRegion, decryptForRegion } from '../../lib/shardCrypto'
@@ -773,6 +773,30 @@ describe('two identities: A publishes, B reads and draws in every mode', () => {
     const o = s.world.origin
     return s.world.blockCs(Number(p[0] - o.x), Number(p[1] - o.y), Number(p[2] - o.z))
   }
+
+  it('a builder with a long history (named more than 10,000 moves back, as the owner on 2026-12-02): B sees A\'s builds in the game', async () => {
+    const { a, mined, rock } = await aPublishes()
+    const spawn = held.find((e) => e.kind === 3333 && e.pubkey === a && e.tags.some((t) => t[0] === 'builder'))!
+    // 10,500 more moves after the naming (unsigned stand-ins: signing them would take the suite minutes; they name nothing).
+    for (let i = 1; i <= 10_500; i++) held.push({ id: `f${i.toString(16).padStart(63, '0')}`, pubkey: a, kind: 3333, created_at: spawn.created_at + i, tags: [['A', 'hop']], content: '', sig: '' } as unknown as NostrEvent)
+    const verify = (e: NostrEvent): boolean => verifyEvent(e as never)
+    // As the game asked before: the pages from the newest only. The naming is past them, so A's key stays unknown and A's chunk is not drawn.
+    const here = chunkKey(chunkOf(PLACE.x, PLACE.y, PLACE.z, 0))
+    setShareDeps({ keyStatus: (author, keys) => keyStatusOn(ask, author, keys, verify) })
+    await bArrives()
+    expect(sharedKeys().has(here)).toBe(false)
+    // As the game asks now (store/terrainShareLive.ts): near the key's first use too, with the hints the read gives.
+    resetShare()
+    sceneDraws(true)
+    const hinted: Array<ReadonlyMap<string, number> | undefined> = []
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify })
+    setShareDeps({ keyStatus: (author, keys, hints) => { hinted.push(hints); return checks.status(ask, author, keys, hints) } })
+    await bArrives()
+    expect(sharedKeys().has(here)).toBe(true)
+    for (const m of mined) expect(blockAt(m)).toBe(EMPTY)
+    expect(blockAt(rock)).not.toBe(EMPTY)
+    expect(hinted.some((h) => h !== undefined && h.size > 0)).toBe(true)
+  })
 
   it('in HOP, WALK and TERRAIN, LIVE: A\'s holes and A\'s surveyed ground show for B, and B walks on them', async () => {
     const { mined, rock, beside } = await aPublishes()

@@ -155,7 +155,10 @@ function pageHidden(): void {
 
 /**
  * X in WALK: stop the steps still to prove (a fall still in the air is some),
- * or with none, back to the mode WALK came from (padMode `leaveWalk`). When
+ * or with none, back to the mode WALK came from (padMode `leaveWalk`).
+ * Riding, X cancels the ride: back where you got on, nothing of it
+ * published, the steps that brought you there still landing (useWalk
+ * stopPressed). When
  * MODES puts WALK in the mode button's ring (store/modeOrder.ts), WALK came
  * from nowhere to go back to: X stops, and otherwise stays in WALK, as RECALL
  * at home stays in its mode.

@@ -286,6 +286,8 @@ export interface WalkState {
   falling: boolean
   /** Riding a moving object (the ride, below): nothing is published until contact ends. */
   riding: boolean
+  /** A long ride's waypoints held until contact ends (the ride, below): events ahead (store/walkAhead.ts). */
+  rideHops: number
   /**
    * The pad mode WALK was entered from, and goes back to when it is left
    * (store/padMode.ts enterWalk and leaveWalk; arkinox, 2026-11-12). HOP
@@ -356,6 +358,7 @@ export const useWalk = create<WalkState>((set, get) => ({
   hardGravity: loadHardGravity(),
   falling: false,
   riding: false,
+  rideHops: 0,
   from: 'hop',
 
   setGravity: (on) => {
@@ -413,6 +416,8 @@ export const useWalk = create<WalkState>((set, get) => ({
 
   stop: (message = null) => {
     const cs = useCyberspace.getState()
+    // A press waiting for walls on their way (waitedForWalls) is never made after a STOP.
+    forgetWaitingMove()
     clearSettle()
     // Whatever is held stops walking too (review of #651): a STOP, or a step
     // that did not land, is never walked on by a held key or pad key.
@@ -1429,8 +1434,13 @@ function dropFall(): void {
  * | contact ends: a step off, the object going from under you, a jump, a launch, gravity off, a turn of the view that changes down | ONE hop, from the boarding spot to where contact ended, proved and signed as any step; a fall that follows publishes its landing as any fall does |
  * | a ride long enough that its one hop would cost more than the walk's segment budget (segmentAffordable) | nothing yet: the last point that was affordable is held as a waypoint on this device, and the ride goes on from there (one waypoint per segment budget, never one per gibson; a ride back within reach of an earlier waypoint forgets the ones after it). Contact ending publishes them in order, then the hop to where it ended |
  * | STOP (X, the pad's STOP) | the ride is cancelled (arkinox, 2026-12-02: "if you press stop, you should return to your pre ride position"): nothing for it is published, and you are back on the boarding spot. The steps that brought you there go on and land; a second STOP stops them as any STOP does |
- * | leaving WALK the pad's way, by a mode key or by the mode button's ring (arkinox, 2026-12-02: "if you switch to VIEW, that should be like pressing stop") | a STOP first (store/padMode.ts rideOff): back on the boarding spot, and WALK goes on to the mode asked for, unless the steps that brought you there are still landing (then WALK stays for that press, as a mode key leaves a walk with steps to prove) |
- * | closing the tab, an identity switch, another device moving you, anything else that ends WALK | the ride goes with the queue, as a fall in the air does: nothing of it was published, so you are back on the chain's spot, where you boarded |
+ * | leaving WALK or TERRAIN for another mode: the pad's way, a mode key, the mode button's ring (arkinox, 2026-12-02: "if you switch to VIEW, that should be like pressing stop") | a STOP first (store/padMode.ts rideOff): back on the boarding spot, and the switch goes on, unless the steps that brought you there are still landing: then WALK stays for that press so they can land, and the next press leaves as it always does |
+ * | closing the tab, BUILD, an identity switch, another device moving you, anything else that ends WALK | the ride goes with the queue, as a fall in the air does: nothing of it was published, so you are back on the chain's spot (the boarding spot once the steps there have landed) |
+ *
+ * After a STOP you stand where you boarded, where the object was then: with
+ * it gone on, nothing holds you there until your next press (which falls,
+ * as off any edge) or the object comes back to you and carries you again,
+ * as after a reload mid-ride.
  *
  * A step on the object is planned against its walls where they are this
  * frame, so you walk about on a moving floor as on a still one. A face of a
@@ -1533,6 +1543,7 @@ function carried(r: Ride, to: Position, plane: number): void {
     r.anchor = { ...r.last }
   }
   r.last = { ...to }
+  if (ride === r && useWalk.getState().rideHops !== r.hops.length) useWalk.setState({ rideHops: r.hops.length })
 }
 
 /**
@@ -1544,7 +1555,7 @@ function endRide(final: Position): void {
   const r = ride
   if (!r) return
   ride = null
-  useWalk.setState({ riding: false })
+  useWalk.setState({ riding: false, rideHops: 0 })
   // Past the segment budget, as a long ride's waypoints are: the last affordable point first.
   carried(r, final, useCyberspace.getState().plane)
   if (r.hops.length > 0 || !samePosition(final, r.anchor)) {
@@ -1559,7 +1570,7 @@ function endRide(final: Position): void {
 /** Forget a ride: it has made nothing (STOP, leaving WALK, a new WALK). */
 function dropRide(): void {
   ride = null
-  if (useWalk.getState().riding) useWalk.setState({ riding: false })
+  if (useWalk.getState().riding || useWalk.getState().rideHops !== 0) useWalk.setState({ riding: false, rideHops: 0 })
 }
 
 /**
@@ -1570,6 +1581,8 @@ function dropRide(): void {
  */
 function cancelRide(): boolean {
   if (!ride) return false
+  // A press waiting for walls on their way is never made from the boarding spot.
+  forgetWaitingMove()
   clearSettle()
   // Whatever is held stops walking too, as for any STOP (review of #651).
   holdReleaseAll()
@@ -1912,7 +1925,7 @@ setWalkLaneHooks({
     const w = useWalk.getState()
     const rest = w.queue.slice(1)
     // The events still ahead as each step lands (store/walkAhead.ts, counted here: walkAhead imports this file), for ?diag=1 (lib/walkLaneStats.ts).
-    if (countingLanes()) laneRecord('ahead', rest.length + (w.open ? 1 : 0) + (fall ? fall.waypoints.length + 1 : 0))
+    if (countingLanes()) laneRecord('ahead', rest.length + (w.open ? 1 : 0) + (fall ? fall.waypoints.length + 1 : 0) + w.rideHops)
     useWalk.setState({ queue: rest, handed: Math.max(0, w.handed - 1), behind: rest.length })
     pump()
   },

@@ -192,11 +192,12 @@ export function commitSettling(now: number = Date.now()): boolean {
 
 /** Out of `from` to HOP at your head. False when it could not (a deploy lined up in BUILD). */
 function toHop(from: PadMode): boolean {
+  // Mid-ride, out of WALK or TERRAIN (which walks under WALK) is a STOP first (rideOff).
+  if ((from === 'walk' || from === 'terrain') && !rideOff()) return false
   if (from !== 'hop') hopAt = Date.now()
   switch (from) {
     case 'hop': return true
     case 'walk':
-      if (!rideOff()) return false
       leaves++
       useWalk.getState().exit()
       return !useCyberspace.getState().walking
@@ -323,8 +324,8 @@ export function cycleMode(): void {
   const cur = currentPadMode()
   const s = effectiveModes()
   if (!inRing(cur)) { goBack(); return }
-  // WALK in the ring, mid-ride: a STOP first (rideOff), once, before the ring is tried mode by mode.
-  if (cur === 'walk' && !rideOff()) return
+  // WALK or TERRAIN in the ring, mid-ride: a STOP first (rideOff), once, before the ring is tried mode by mode.
+  if ((cur === 'walk' || cur === 'terrain') && !rideOff()) return
   // A mode that will not open here (WALK while spectating, in history or in
   // transit) is passed over for the one after it, so the ring never sticks.
   let next = nextInRing(s, cur)
@@ -485,8 +486,9 @@ export function enterWalk(opts?: { noFall?: boolean }): void {
  * spot (useWalk stopPressed). True when the way out may go on: no ride, or
  * a ride cancelled with nothing else of the walk left to land. While the
  * steps that brought you to the boarding spot are still landing, WALK
- * stays for this press, so leaving never drops them (a second press leaves,
- * as it does with any steps to prove).
+ * stays for this press so they can land; the next press leaves as it would
+ * have without a ride (a mode key stops steps still to prove first, the
+ * pad's way out drops them).
  */
 export function rideOff(): boolean {
   const walk = useWalk.getState()

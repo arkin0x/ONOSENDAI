@@ -23,7 +23,7 @@
  * it goes; every turn faster than the proofs adds one.
  */
 
-import { fallState, rideState, useWalk, type WalkState } from './useWalk'
+import { fallState, useWalk, type WalkState } from './useWalk'
 
 /** The events ahead from the walk's parts (see the table above). */
 export function aheadOf(behind: number, open: boolean, fallHops: number | null, rideHops = 0): number {
@@ -49,7 +49,7 @@ export function useAheadSelect<T>(pick: (ahead: number) => T): T {
 }
 
 /** The events ahead from the walk store's state, for a selector: a number, so a store change that leaves it alone renders nothing. */
-export function aheadOfState(s: Pick<WalkState, 'behind' | 'open'>): number {
+export function aheadOfState(s: Pick<WalkState, 'behind' | 'open' | 'rideHops'>): number {
   const f = fallState()
-  return aheadOf(s.behind, s.open !== null, f ? f.waypoints.length : null, rideState()?.hops.length ?? 0)
+  return aheadOf(s.behind, s.open !== null, f ? f.waypoints.length : null, s.rideHops)
 }

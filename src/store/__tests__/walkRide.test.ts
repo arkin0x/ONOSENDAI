@@ -79,7 +79,7 @@ import { readAnim } from '../../lib/anim'
 import { walkFacing } from '../../lib/walkEye'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
 import { walkCancel, walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
-import { currentPadMode, hotkeyMode, leaveWalk } from '../padMode'
+import { currentPadMode, hotkeyMode, leaveWalk, switchMode } from '../padMode'
 import { eventsAhead } from '../walkAhead'
 
 /** Right +X, up +Y, toward the camera +Z. */
@@ -454,8 +454,9 @@ describe('step WALK', () => {
     expect(held.length).toBeGreaterThan(0)
     expect(useWalk.getState().queue).toEqual([])
     expect(posted).toHaveLength(0)
-    // They count as events ahead (LOSING SYNC, fluid's pause), as a fall's mid-air hops do.
+    // They count as events ahead (LOSING SYNC, fluid's pause), as a fall's mid-air hops do, and the store says so for the HUD.
     expect(eventsAhead()).toBe(held.length)
+    expect(useWalk.getState().rideHops).toBe(held.length)
     // Every waypoint is within the budget of the one before it, or one gibson across a grid boundary no hop can cross cheaply.
     const path = [start, ...held]
     for (let n = 1; n < path.length; n++) {
@@ -607,7 +608,7 @@ describe('STOP and VIEW mid-ride (arkinox, 2026-12-02: "if you press stop, you s
     expect(posted).toHaveLength(2)
   })
 
-  it('reload mid-ride on a long ride: nothing was published, so the chain has you on the boarding spot', () => {
+  it('the tab closed mid-ride on a long ride (WALK ends with the page): nothing was published, so the chain has you on the boarding spot', () => {
     ceiling.hopHeight = 7
     shaft(start)
     walk()
@@ -617,6 +618,40 @@ describe('STOP and VIEW mid-ride (arkinox, 2026-12-02: "if you press stop, you s
     // The tab closes: what WALK holds goes with the page.
     useWalk.getState().exit()
     expect(useCyberspace.getState().position).toEqual(start)
+    expect(posted).toHaveLength(0)
+  })
+
+  it('back down within reach of an earlier waypoint: the ones after it are forgotten, and the rest stay as they were', () => {
+    ceiling.hopHeight = 7
+    shaft(start)
+    walk()
+    frame()
+    until(T0 + 7.6)
+    const top = rideState()!.hops.map((p) => ({ ...p }))
+    expect(top.length).toBeGreaterThan(0)
+    // Down the next cycle: what is held is always the first n of what was held at the top, and shrinks as the car comes back.
+    let least = top.length
+    while (worldT < T0 + 15.2) {
+      frame(50)
+      const now = rideState()!.hops
+      expect(now).toEqual(top.slice(0, now.length))
+      least = Math.min(least, now.length)
+    }
+    expect(least).toBe(0)
+    expect(useWalk.getState().rideHops).toBe(0)
+    expect(posted).toHaveLength(0)
+  })
+
+  it('a mode switch through the ring\'s way (out of WALK to HOP) mid-ride is a STOP too', () => {
+    shaft(start)
+    walk()
+    frame()
+    until(T0 + 6)
+    switchMode('hop')
+    expect(useCyberspace.getState().walking).toBe(false)
+    expect(rideState()).toBeNull()
+    expect(useCyberspace.getState().position).toEqual(start)
+    expect(useCyberspace.getState().cursor).toEqual(start)
     expect(posted).toHaveLength(0)
   })
 

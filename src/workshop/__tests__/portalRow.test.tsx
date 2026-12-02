@@ -2,8 +2,8 @@
  * portalRow.test.tsx - the workshop's PORTAL switch (owner, 2026-11-30: "a
  * way to designate a shard as a portal in the workshop"): in the SHARD
  * sheet after BOUNCE, OFF or ON, writing `portal: true` into the payload
- * (DECK-0003 §1.20) and nothing for OFF; and the deploy bar's PORTAL row
- * then shows for a build that holds such a shard, itself or as a part.
+ * (DECK-0003 §1.20) and nothing for OFF; and the deploy bar's PORTAL cards
+ * then show for a build that holds such a shard, itself or as a part.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -63,7 +63,7 @@ describe('PORTAL in the SHARD sheet', () => {
 })
 
 describe('placing a build that holds a portal', () => {
-  it('the PORTAL row is for the window itself, and for a frame that places it from the workshop', () => {
+  it('the PORTAL cards are for the window itself, and for a frame that places it from the workshop', () => {
     useWorkshop.getState().setPortal(true)
     const portal = useWorkshop.getState().current()!
     expect(placesPortal(portal)).toBe(true)

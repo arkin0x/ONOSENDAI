@@ -50,7 +50,7 @@ import { useBuilder } from '../useBuilder'
 import { deployPoint } from '../../lib/space'
 import { useShards } from '../useShards'
 import { makeReturnPortal } from '../../hud/PortalChip'
-import { pastedDestination } from '../../hud/PortalPlaceRow'
+import { pastedDestination } from '../../hud/deploy/portalCards'
 import type { WorldItem } from '../useShards'
 import type { Position } from '../../lib/space'
 

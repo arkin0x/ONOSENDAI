@@ -28,7 +28,8 @@ import { create } from 'zustand'
 import type { Ref, ShardModel } from 'sno-core/shards'
 import { fromPayload } from 'sno-core/shards'
 import { parseAddress } from 'sno-core/parts'
-import { settledPayload } from '../lib/parts'
+import { settledPayload, usePartsSettled } from '../lib/parts'
+import { useMemo } from 'react'
 import type { Plane } from 'cyberspace-core'
 import { containsPortal, portalIn, portalTo, readPortalTag, type PortalTo } from '../lib/portal'
 import { positionHex } from '../lib/events'
@@ -109,6 +110,18 @@ export function portalLookup(ref: Ref): ShardModel | null {
 /** Whether a shard being placed holds a portal surface anywhere in its build. */
 export function placesPortal(shard: ShardModel | null | undefined): boolean {
   return !!shard && containsPortal(shard, portalLookup)
+}
+
+/**
+ * placesPortal for a view: asked again as the objects a build places arrive
+ * (a relay's answer, your own changed here, your workshop), so a part that
+ * makes it a portal is seen once it is in hand (the deploy bar's PORTAL cards).
+ */
+export function usePlacesPortal(shard: ShardModel | null | undefined, asked: boolean): boolean {
+  const settled = usePartsSettled()
+  const models = useWorkshop((w) => w.shards)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => asked && placesPortal(shard), [asked, shard, settled, models])
 }
 
 /** Whether a build is known to hold no portal surface: every object it places in hand, none a portal. */

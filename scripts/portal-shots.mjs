@@ -1,6 +1,6 @@
 /**
  * portal-shots.mjs: PORTALS (store/usePortals.ts, scene/PortalWindow.tsx,
- * scene/PortalMirrors.tsx, hud/PortalChip.tsx, hud/PortalPlaceRow.tsx).
+ * scene/PortalMirrors.tsx, hud/PortalChip.tsx, hud/deploy/portalCards.tsx).
  *
  * Builds a pair of portals in this browser only (a frame placing a window
  * marked PORTAL, found as if discovered), with a few pillars by the far end,

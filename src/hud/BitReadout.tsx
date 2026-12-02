@@ -16,8 +16,8 @@
  * away the one readout that explains what the space costs.
  *
  * Columns follow the screen axes, so the first column is the one W and D drive,
- * but each is labelled with its cyberspace letter because Shift+WASD reshuffles
- * that order. Whether those columns sit side by side or stack is a question of
+ * but each is labelled with its cyberspace letter because turning the world (the
+ * arrow keys, the compass's ROT arrows) reshuffles that order. Whether those columns sit side by side or stack is a question of
  * room, so the stylesheet owns it; the markup is the same either way.
  *
  * Its own heading is the button that folds it away, the way tapping the compass

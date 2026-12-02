@@ -9,7 +9,13 @@
  * WALK has its own keys, first-person style (lib/walkKeys.ts): W forward,
  * S back, A and D sideways, Space or R up, C or F down, every press a step
  * (Space and C up and down as you see the world, R and F by where you look);
- * W or S with A or D held steps diagonally, 45 degrees to that side. A held
+ * W or S with A or D held steps diagonally, 45 degrees to that side. Shift
+ * held runs (store/walkHold.ts setRunKey; owner, 2026-12-01: "remap SHIFT so
+ * that it actually makes you run. SHIFT's current function of re-orienting
+ * the world doesn't need a keyboard shortcut"), in WALK and TERRAIN alike,
+ * GRAVITY on or off. Shift with W A S D no longer turns the world 90 degrees
+ * in any mode: the arrow keys do outside WALK and TERRAIN (lib/rotateKeys.ts),
+ * and the compass's ROT arrows (hud/ViewMenu.tsx) everywhere. A held
  * key walks from the press on (store/walkHold.ts): the keyboard's own
  * repeats, which came after a pause, are ignored. They are answered before anything else, so in WALK Space never
  * commits, scrolls or presses a focused button. Z switches WALK's GRAVITY
@@ -25,16 +31,17 @@ import { closeScrubber, useHyperspace } from '../store/useHyperspace'
 import { useTv } from '../store/useTv'
 import { useWorkshop } from '../store/useWorkshop'
 import { useGame } from '../store/useGame'
+import { useDemo } from '../store/useDemo'
 import { useShards } from '../store/useShards'
 import { stepChain, useBuilder, walkChain } from '../store/useBuilder'
 import { useChat } from '../store/useChat'
 import { nextAction, useOffer } from '../store/useOffer'
 import { moveDirection, type MoveName } from '../lib/moves'
-import type { RotateDirection } from '../lib/space'
+import { ARROW_OWNERS, ROTATE_ARROWS, inScroller } from '../lib/rotateKeys'
 import { stepBuild } from '../store/buildStep'
 import { useWalk } from '../store/useWalk'
 import { viewVerticalKey, walkHeldDir, walkMove } from '../lib/walkKeys'
-import { holdEnd, holdReleaseAll, holdStart } from '../store/walkHold'
+import { holdEnd, holdReleaseAll, holdStart, setRunKey } from '../store/walkHold'
 import { addWalkInputCloser, setWalkMenuCovering, walkMenuCovering } from '../store/walkInput'
 import { canFly, useViewFly } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
@@ -57,11 +64,11 @@ const MOVE_KEYS: Record<string, MoveName> = {
   KeyF: 'toward',
 }
 
-const ROTATE_KEYS: Record<string, RotateDirection> = {
-  KeyW: 'up',
-  KeyS: 'down',
-  KeyA: 'left',
-  KeyD: 'right',
+/** What the pointer last pressed: a press inside a panel that scrolls leaves the arrows to it (lib/rotateKeys.ts inScroller). */
+let lastPress: Element | null = null
+const notePress = (e: Event): void => {
+  const t = e.target as Element | null
+  lastPress = t && typeof t.closest === 'function' ? t : null
 }
 
 /**
@@ -92,13 +99,22 @@ export function escapeKey(event: Pick<KeyboardEvent, 'code' | 'defaultPrevented'
   return true
 }
 
+/** Whether `code` is either Shift key. */
+const isShift = (code: string): boolean => code === 'ShiftLeft' || code === 'ShiftRight'
+
 /**
  * WALK's own keys (lib/walkKeys.ts), answered before anything else: true
  * when the key was one of them. Only while walking, with the scene not
  * covered and the workshop shut, so the bench keeps its own Z (undo).
+ * Shift is the run (store/walkHold.ts setRunKey), read from every key
+ * going down, so a Shift let go unheard (a lost keyup) ends at the next key.
  */
 export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey' | 'preventDefault'> & { repeat?: boolean }): boolean {
   if (!useCyberspace.getState().walking || walkMenuCovering() || useWorkshop.getState().open || useGame.getState().session) return false
+  // Not with Cmd: that lets everything go (walkMetaRelease), the run too.
+  if (!event.metaKey) setRunKey(event.shiftKey || isShift(event.code))
+  // Shift itself: the run, and nothing else (never VIEW's fly back or a turn of the view).
+  if (isShift(event.code)) { event.preventDefault(); return true }
   const step = walkMove(event)
   if (step) {
     event.preventDefault()
@@ -112,9 +128,9 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
   // Space is WALK's up even when it is not a step (a modifier held):
   // never a commit, a scroll or a press of whatever has focus.
   if (event.code === 'Space') { event.preventDefault(); return true }
-  // GRAVITY on or off. A modifier makes it something else (Ctrl+Z); a
-  // held Z switches it once, not once per repeat.
-  if (event.code === 'KeyZ' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+  // GRAVITY on or off, running or not. A modifier makes it something else
+  // (Ctrl+Z); a held Z switches it once, not once per repeat.
+  if (event.code === 'KeyZ' && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault()
     if (event.repeat) return true
     const walk = useWalk.getState()
@@ -124,9 +140,14 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
   return false
 }
 
-/** A key let go: it stops walking, and is no longer held into a diagonal (store/walkHold.ts). */
-export function walkKeyUp(code: string): void {
+/**
+ * A key let go: it stops walking, and is no longer held into a diagonal
+ * (store/walkHold.ts). Shift let go, or any key let go without Shift held,
+ * ends the run.
+ */
+export function walkKeyUp(code: string, shiftKey = false): void {
   holdEnd(`key:${code}`)
+  if (isShift(code) || !shiftKey) setRunKey(false)
 }
 
 /**
@@ -172,18 +193,9 @@ export function flyKeyUp(dir: 1 | -1): void {
   if (f.key === dir) f.setKey(0)
 }
 
-/**
- * The rotate keys (W A S D) held now. Shift flies the view back in VIEW, but
- * Shift with W A S D rotates it; while a rotate key is down Shift does not
- * fly, so steering the view by rotation never also drifts it backward
- * (review, 2026-11-11).
- */
-const rotateHeld = new Set<string>()
-
-/** The window lost focus: no keyup will come for a held Space or Shift, or a held rotate key. */
+/** The window lost focus: no keyup will come for a held Space or Shift. */
 function flyKeysReleased(): void {
   useViewFly.getState().setKey(0)
-  rotateHeld.clear()
 }
 
 export function useKeyboard(): void {
@@ -439,29 +451,31 @@ export function useKeyboard(): void {
         return
       }
 
-      // Which rotate keys are held, so Shift can fly only when none is.
-      if (ROTATE_KEYS[event.code]) rotateHeld.add(event.code)
-
       // In VIEW, Shift flies the view backward while held (arkinox, 2026-11-11),
-      // as the Back button does. Not while a rotate key is down: Shift with
-      // W A S D rotates (below), and a rotate must not also drift the view back.
-      if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight') && flies && rotateHeld.size === 0) {
+      // as the Back button does.
+      if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight') && flies) {
         event.preventDefault()
         useViewFly.getState().setKey(-1)
         return
       }
 
-      if (event.shiftKey) {
-        const rotation = ROTATE_KEYS[event.code]
-        if (!rotation) return
+      // The arrows turn the world 90 degrees, as the compass's ROT arrows do
+      // (lib/rotateKeys.ts); not in WALK or TERRAIN, not in the /demo tour
+      // (a presenter's clicker sends arrows), not from a control that steps
+      // with them, and not after a press in a panel they scroll. A held
+      // arrow turns once.
+      const rotation = ROTATE_ARROWS[event.code]
+      if (rotation) {
+        if (store.walking || useDemo.getState().active || event.defaultPrevented) return
+        const target = event.target as HTMLElement | null
+        if (target?.closest?.(ARROW_OWNERS) || lastPress?.closest?.(ARROW_OWNERS) || inScroller(lastPress)) return
         event.preventDefault()
-        // Starting a rotate ends any backward fly Shift had begun, so you steer
-        // by rotation without the view sliding back under you.
-        useViewFly.getState().setKey(0)
-        store.rotate(rotation)
+        if (!event.repeat) store.rotate(rotation)
         return
       }
 
+      // Shift is VIEW's fly back and WALK's run: with W A S D it no longer
+      // turns the world (the arrows do), and the letters go on as themselves.
       const screenDir = MOVE_KEYS[event.code]
       if (!screenDir) return
       event.preventDefault()
@@ -471,9 +485,8 @@ export function useKeyboard(): void {
     }
 
     const onKeyUp = (event: KeyboardEvent) => {
-      walkKeyUp(event.code)
+      walkKeyUp(event.code, event.shiftKey)
       walkMetaRelease(event)
-      if (ROTATE_KEYS[event.code]) rotateHeld.delete(event.code)
       // Space or Shift let go: VIEW's fly from that key stops.
       if (event.code === 'Space') flyKeyUp(1)
       if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') flyKeyUp(-1)
@@ -483,6 +496,7 @@ export function useKeyboard(): void {
     }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('pointerdown', notePress, { capture: true, passive: true })
     window.addEventListener('blur', walkKeysReleased)
     window.addEventListener('blur', flyKeysReleased)
     // A page hidden (a tab switch, a phone's home button) sends no keyup.
@@ -493,6 +507,8 @@ export function useKeyboard(): void {
       window.removeEventListener('blur', flyKeysReleased)
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('pointerdown', notePress, { capture: true })
+      lastPress = null
       window.removeEventListener('blur', walkKeysReleased)
     }
   }, [])

@@ -138,7 +138,7 @@ for (const size of SIZES.filter((s) => !ONLY || ONLY.split(',').includes(s.name)
   await run('deep', async () => { const sh = (await import('/src/store/useShards.ts')).useShards; sh.getState().startDeployShard('tower'); sh.setState({ deployHeightAuto: false }); sh.getState().setDeployHeight(22) }, 'height')
   await run('working', async () => { const sh = (await import('/src/store/useShards.ts')).useShards; sh.getState().startDeployShard('tower'); sh.setState({ deployStatus: 'working', deployNote: 'sealing the bag' }) }, 'height')
 
-  // A door of our own (LOCAL), then a message inside its room: IN ROOM, then OUTSIDE.
+  // A door of our own (LOCAL), then a message inside its room: SEALED IN ROOM, then NOT SEALED - OUTSIDE.
   try {
     await enterBuild()
     await page.evaluate(async () => {
@@ -157,7 +157,7 @@ for (const size of SIZES.filter((s) => !ONLY || ONLY.split(',').includes(s.name)
   } catch (e) { console.log(size.name, 'door seal failed', e.message) }
   await run('room-in', async () => { const sh = (await import('/src/store/useShards.ts')).useShards; sh.getState().startDeployMessage('For whoever gets in'); sh.getState().setDeployHeight(6) })
   await run('room-out', async () => { const sh = (await import('/src/store/useShards.ts')).useShards; sh.getState().startDeployMessage('For whoever gets in'); sh.getState().setDeployHeight(6) }, null, async () => {
-    const b = [...document.querySelectorAll('.deploybar button')].find((x) => x.textContent?.includes('OUTSIDE'))
+    const b = [...document.querySelectorAll('.deploybar button')].find((x) => x.textContent?.includes('SEALED IN ROOM'))
     b?.click()
   })
   await run('room-bag', async () => { const sh = (await import('/src/store/useShards.ts')).useShards; sh.getState().startDeployMessage('For whoever gets in'); sh.getState().setDeployHeight(6) }, 'contents')

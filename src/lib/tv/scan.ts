@@ -119,7 +119,14 @@ export interface ScanDeps {
   batch: number
   /** The most regions remembered; past it the oldest go, with their bags, and are asked about again if TV comes back. */
   maxCells?: number
+  /** The first wait before a failed question is asked again (ms): SCAN_RETRY_MS. */
+  retryMs?: number
 }
+
+/** A failed question is asked again after this (ms), doubling to SCAN_RETRY_MAX_MS, at most SCAN_RETRIES times in a row. */
+export const SCAN_RETRY_MS = 2_000
+export const SCAN_RETRY_MAX_MS = 30_000
+export const SCAN_RETRIES = 6
 
 /** How many regions a scanner remembers by default: hours of TV, a few megabytes. */
 export const SCAN_MAX_CELLS = 20_000
@@ -142,6 +149,10 @@ export class TvScanner {
   questions = 0
   /** How many prepares are under way: work still to land. */
   busy = 0
+  /** Failed questions in a row, by lookup id; the retries waiting; whether TV ended. */
+  private readonly failures = new Map<string, number>()
+  private readonly timers = new Set<ReturnType<typeof setTimeout>>()
+  private stopped = false
 
   constructor(private readonly deps: ScanDeps) {}
 
@@ -177,16 +188,31 @@ export class TvScanner {
         if (key && !this.asked.has(key.lookupId)) fresh.set(key.lookupId, key)
       }
     }
-    const ids = [...fresh.keys()]
+    await this.askAbout(fresh)
+    this.trim()
+  }
+
+  /**
+   * Ask about these regions (each once), and open what comes back. A
+   * question that fails (the relay that holds the bags did not answer) is
+   * asked again on its own a little later (retryLater), not only when
+   * another shot stands there: by then the stretch it was for has played.
+   */
+  private async askAbout(fresh: Map<string, ScanKey>): Promise<void> {
+    const ids = [...fresh.keys()].filter((id) => !this.asked.has(id))
     for (const id of ids) this.asked.add(id)
     for (let i = 0; i < ids.length; i += this.deps.batch) {
+      // TV ended (stop): the rest are not asked.
+      if (this.stopped) return
       const chunk = ids.slice(i, i + this.deps.batch)
       let events: NostrEvent[]
       this.questions++
       try { events = await this.deps.query(chunk) } catch {
         for (const id of chunk) this.asked.delete(id)
+        this.retryLater(chunk.map((id) => fresh.get(id)!))
         continue
       }
+      for (const id of chunk) this.failures.delete(id)
       let opened = false
       for (const bag of newestPerAddress(events)) {
         const id = lookupOf(bag)
@@ -202,7 +228,29 @@ export class TvScanner {
       }
       if (opened) this.version++
     }
-    this.trim()
+  }
+
+  /** Ask about regions whose question failed again, after SCAN_RETRY_MS, doubling to SCAN_RETRY_MAX_MS, SCAN_RETRIES times at most. */
+  private retryLater(keys: ScanKey[]): void {
+    if (this.stopped) return
+    const tries = Math.max(0, ...keys.map((k) => this.failures.get(k.lookupId) ?? 0)) + 1
+    for (const k of keys) this.failures.set(k.lookupId, tries)
+    if (tries > SCAN_RETRIES) return
+    const base = this.deps.retryMs ?? SCAN_RETRY_MS
+    const timer = setTimeout(() => {
+      this.timers.delete(timer)
+      if (this.stopped) return
+      this.busy++
+      void this.askAbout(new Map(keys.map((k) => [k.lookupId, k]))).finally(() => { this.busy-- })
+    }, Math.min(base * 2 ** (tries - 1), SCAN_RETRY_MAX_MS))
+    this.timers.add(timer)
+  }
+
+  /** TV ended: no question is asked again. */
+  stop(): void {
+    this.stopped = true
+    for (const t of this.timers) clearTimeout(t)
+    this.timers.clear()
   }
 
   /** How many regions it remembers now, for tests. */
@@ -216,6 +264,7 @@ export class TvScanner {
       this.cells.delete(cell)
       this.deriving.delete(cell)
       this.asked.delete(key.lookupId)
+      this.failures.delete(key.lookupId)
       this.bags.delete(key.lookupId)
     }
   }

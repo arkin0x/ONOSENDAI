@@ -20,6 +20,11 @@
  *             server is a mirror (not cdn.nostrcheck.me, which serves a
  *             re-encoded file under the original hash: it would be skipped).
  *   captions  a WebVTT file's link, optional, painted on the tube
+ *   portraitFiles  optional: a tall cut of the same spot, in the same form as
+ *             files, tried first where TV is upright (the upright stream, or
+ *             the site in a window taller than wide); the wide files after it
+ *   holdMusic optional: true for a spot with its own music, so TV's music
+ *             stops while it plays instead of ducking under it
  *
  * For example:
  *   {

@@ -21,7 +21,6 @@
  * filters its list by name. The search is kept when the tab changes.
  */
 
-import { useState } from 'react'
 import type { ShardModel } from 'sno-core/shards'
 import { useWorkshop } from '../store/useWorkshop'
 import { useBuilder } from '../store/useBuilder'
@@ -55,9 +54,14 @@ export function openWorkshopFromPicker(): void {
 }
 
 export function PlaceObjectPicker(): JSX.Element {
-  // The tab last picked from, so a cancelled deploy comes back to it; else MINE, or FEED with no models.
-  const [source, setSource] = useState<SourceId>(() => useStash.getState().pickTab ?? defaultSource(useWorkshop.getState().shards))
-  const [query, setQuery] = useState('')
+  // The tab, the search and the folds it tapped are the stash's (hud/stash.ts),
+  // so CANCEL and DONE bring the modal back as it was left; the tab is the
+  // one last picked from, else MINE, or FEED with no models.
+  const picked = useStash((s) => s.pickTab)
+  const source: SourceId = picked ?? defaultSource(useWorkshop.getState().shards)
+  const setSource = useStash.getState().setPickTab
+  const query = useStash((s) => s.pickQuery)
+  const setQuery = useStash.getState().setPickQuery
   const hasModels = useWorkshop((s) => s.shards.length > 0)
   return (
     <div className="objpick__body">
@@ -69,7 +73,7 @@ export function PlaceObjectPicker(): JSX.Element {
       {source === 'mine' && <ModelsSource toFeed={() => setSource('feed')} query={query} />}
       {source === 'feed' && (
         <>
-          <FeedList onPick={(o) => useStash.getState().deployObject(o)} query={query} />
+          <FeedList onPick={(o) => useStash.getState().deployObject(o)} query={query} scrollName="place-object-feed" />
           <Explanation>
             <ul className="objpick__explain">
               <li>A pick goes out as a copy: it stays exactly as you placed it.</li>
@@ -99,6 +103,7 @@ function ModelsSource({ toFeed, query }: { toFeed: () => void; query: string }):
   // Back where it was scrolled to after a deploy is canceled or placed, as the workshop's MENU is.
   const foldersRead = useShardFolders((s) => s.storage !== 'loading')
   const listScroll = useScrollMemory('place-object-mine', foldersRead)
+  const folds = useStash((s) => s.pickFolds)
   if (list.length === 0) {
     return (
       <div className="objpick__empty">
@@ -112,9 +117,9 @@ function ModelsSource({ toFeed, query }: { toFeed: () => void; query: string }):
   }
   return (
     <>
-      <p className="login__note">Choose one of your models. You aim and place it next; CANCEL before placing brings you back here.</p>
+      <p className="login__note">Choose one of your models. You aim and place it next; CANCEL or DONE brings you back here.</p>
       <ul className="objpick__list" ref={listScroll}>
-        <ShardFolders items={list} refOf={modelRef} nameOf={modelName} query={query} row={(s, f) => {
+        <ShardFolders items={list} refOf={modelRef} nameOf={modelName} query={query} keptFolds={{ folds, set: useStash.getState().setPickFolds }} row={(s, f) => {
           const empty = s.vertices.length === 0 && (s.parts?.length ?? 0) === 0
           return (
             <li key={s.id} {...f.drag}>

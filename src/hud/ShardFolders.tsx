@@ -36,7 +36,7 @@ import { ConfirmModal } from './ConfirmModal'
 import { Field, Switch } from './ui/Switch'
 import { ModalClose } from './ui/ModalClose'
 import { Highlight, highlighter } from './ui/SearchField'
-import { filterTree, searchKey } from '../lib/shardSearch'
+import { NO_FOLDS, filterTree, searchKey, type SearchFolds } from '../lib/shardSearch'
 
 /** The drag payload's type, so a file dragged onto the workshop is never read as a shard. */
 const DRAG_TYPE = 'application/x-onosendai-folder-item'
@@ -85,6 +85,12 @@ interface Props<T> {
    * never touched, so clearing it puts every folder back as it was.
    */
   query?: string
+  /**
+   * The folds tapped while a search is on, kept by the caller rather than
+   * here, so they outlive the list (PLACE OBJECT, hud/stash.ts `pickFolds`).
+   * Without it they are the list's own, dropped when it unmounts.
+   */
+  keptFolds?: { folds: SearchFolds; set: (folds: SearchFolds) => void }
 }
 
 /** How a list deletes its shards, for DELETE CONTENTS. Local only: nothing is retracted. */
@@ -189,7 +195,7 @@ export function moveTo(moving: Moving, to: string | null): void {
   else useShardFolders.getState().moveFolder(moving.id, to)
 }
 
-export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, query = '' }: Props<T>): JSX.Element {
+export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, query = '', keptFolds }: Props<T>): JSX.Element {
   const tree = useShardFolders((s) => s.tree)
   // The device's folders, the same whoever is signed in (store/useShardFolders.ts).
   useEffect(() => {
@@ -212,7 +218,9 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
   const key = searchKey(query)
   const searching = key !== ''
   const filtered = useMemo(() => (searching ? filterTree(built, key, nameOf, renaming) : null), [searching, built, key, nameOf, renaming])
-  const [searchFolds, setSearchFolds] = useState<{ key: string; open: Record<string, boolean> }>({ key: '', open: {} })
+  const [ownFolds, setOwnFolds] = useState<SearchFolds>(NO_FOLDS)
+  const searchFolds = keptFolds?.folds ?? ownFolds
+  const setSearchFolds = keptFolds?.set ?? setOwnFolds
   const folds = searchFolds.key === key ? searchFolds.open : {}
   const isOpen = (id: string): boolean => (filtered ? folds[id] ?? filtered.open.has(id) : !tree.collapsed[id])
   const setOpen = (id: string, open: boolean): void => {

@@ -129,6 +129,7 @@ import { useCalibration } from '../lib/calibration'
 import { ratioOf, useExperience } from '../lib/experience'
 import { cloudKeyQuote, deployCeiling, deployRoute, localKeySeconds, needsAsk, regionKeyLadder, waitLabel } from '../lib/deployPlan'
 import { useEscape } from '../hooks/useEscape'
+import { donePlacing, useStash, type DoneTo } from './stash'
 import { useCover } from '../hooks/useCover'
 import { usePressGuard } from '../hooks/usePressGuard'
 import { fitCause, fitHeight, fitHeightAll, outsideAt, reachGibsons, type FitPoint } from '../lib/deployFit'
@@ -200,6 +201,21 @@ export function StatusLine({ strip, onGo }: { strip: Strip; onGo?: (card: string
       {told && strip.title && <span className="dstrip__told chamfered" role="note">{strip.title}</span>}
     </div>
   )
+}
+
+/**
+ * The second button's word: DONE once a copy is lined up after a placement
+ * (useShards `placedLast`, the state the ×N count shows), CANCEL before, and
+ * CANCEL while a seed's copy mines, since that press stops the mining.
+ */
+export function cancelLabel(placed: boolean, mining: boolean): 'DONE' | 'CANCEL' {
+  return placed && !mining ? 'DONE' : 'CANCEL'
+}
+
+/** DONE's tooltip: where it goes back to. */
+export function doneTitle(back: DoneTo | null): string {
+  const to = back === null ? 'Stop placing copies' : back.to === 'models' ? 'Back to Place an object' : back.to === 'feed' ? 'Back to the Shard Feed' : 'Back to the workshop'
+  return `${to}. Esc does the same`
 }
 
 /** HOSAKA's ask: NOT NOW where HIDE was, then the yes with its price and wait, armed only after ASK_ARM_MS. */
@@ -607,12 +623,15 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // ROOM or the scene behind with the same tap (owner, 2026-11-29).
   usePressGuard('.deploybar', pending !== null)
 
-  // On a copy lined up after a placement, Escape leaves BUILD mode, as it
-  // did the moment a placement used to close the bar; CANCEL stays in it.
+  // Where DONE goes back to (hud/stash.ts `doneTo`), for its tooltip.
+  const doneTo = useStash((s) => s.doneTo)
+
+  // Escape is the second button: CANCEL, or on a copy lined up after a
+  // placement DONE, back where the deploy came from (owner, 2026-12-02).
   useEscape('chip', pending !== null && !filling, () => {
     const s = useShards.getState()
     if (s.deployAsk) s.declineDeploy()
-    else if (copyLinedUp(s)) useBuilder.getState().exit()
+    else if (copyLinedUp(s)) donePlacing()
     else s.cancelDeploy(true)
   })
 
@@ -933,8 +952,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
               {working && <LoaderCircle className="deploybar__spin" size={12} strokeWidth={2.5} aria-hidden />}
               {placing ? <>{verb}<GoArrow /></> : empty ? `${pending.type.toUpperCase()} IS EMPTY` : here && !working ? 'PLACED HERE' : verb}
             </button>
-            {/* Once hiding, it finishes where it was placed: CANCEL would only pretend. Except while a seed's work is mining (DECK-0008 §7). */}
-            <button className="deploybar__cancel chamfered" disabled={working && !mining} title={mining ? 'Stop mining; nothing is hidden' : working ? 'Already hiding; it finishes where you placed it' : placed ? 'Stop placing this one; Esc leaves build mode' : undefined} onClick={() => st().cancelDeploy(true)}>CANCEL</button>
+            {/* Once hiding, it finishes where it was placed: CANCEL would only pretend. Except while a seed's work is mining (DECK-0008 §7).
+                After a placement it is DONE (owner, 2026-12-02), at the same width: back where the deploy came from. */}
+            <button className="deploybar__cancel chamfered" disabled={working && !mining} title={mining ? 'Stop mining; nothing is hidden' : working ? 'Already hiding; it finishes where you placed it' : placed ? doneTitle(doneTo) : undefined} onClick={() => { if (placed && !working) donePlacing(); else st().cancelDeploy(true) }}>{cancelLabel(placed !== null, mining)}</button>
           </div>
         ) : (
           // The ask: NOT NOW where HIDE was, so a second tap on HIDE never pays;

@@ -21,6 +21,7 @@ import type { FeedObject } from 'sno-core/feed'
 import { useWorkshop } from '../store/useWorkshop'
 import { usePublished } from '../store/usePublished'
 import { ownObjectCredit } from '../lib/published'
+import { NO_FOLDS, type SearchFolds } from '../lib/shardSearch'
 
 export interface Bag {
   lookupId: string
@@ -136,6 +137,25 @@ interface StashModals {
   returnToChest: boolean
   /** The PLACE OBJECT tab last picked from, so a cancelled deploy comes back to it. */
   pickTab: 'mine' | 'feed' | null
+  /**
+   * PLACE OBJECT's search and the folders tapped open or shut while it was
+   * on (hud/ShardFolders `searchFolds`), kept here rather than in the modal,
+   * which unmounts while the deploy is up: CANCEL and DONE bring the modal
+   * back as it was left (owner, 2026-12-02). A fresh PLACE OBJECT clears them.
+   */
+  pickQuery: string
+  pickFolds: SearchFolds
+  /**
+   * Where DONE goes (owner, 2026-12-02: "change the Cancel button to Done.
+   * When you hit Done, it should return to the Place an object modal and
+   * retain your search and filtered results"): where CANCEL went before the
+   * first placement. Set when that placement lines a copy up, dropped when
+   * the copy ends any other way (leaving BUILD mode, EDIT, the mode ending).
+   */
+  doneTo: DoneTo | null
+  setPickTab: (tab: 'mine' | 'feed') => void
+  setPickQuery: (query: string) => void
+  setPickFolds: (folds: SearchFolds) => void
   /** DEPLOY AN INSTANCE from the SHARD FEED window: the object lined up, the window back on a cancel. */
   useFromFeed: (object: FeedObject) => void
   /** AIM on a shard in the chest composer: the composer closes, the shard is lined up, the composer comes back after. */
@@ -162,6 +182,9 @@ interface StashModals {
   deployObject: (object: FeedObject) => void
 }
 
+/** Where DONE goes: PLACE OBJECT, the SHARD FEED window, the workshop on the model, or nowhere (the bar only closes). */
+export type DoneTo = { to: 'models' } | { to: 'feed' } | { to: 'workshop'; shardId: string }
+
 /** Every modal closed: what each open sets before opening its own. */
 const NONE_OPEN = { models: false, bags: false, bag: null, message: false, key: false, chest: false, chestEdit: null, audio: false, seed: false, feed: false }
 
@@ -181,7 +204,13 @@ export const useStash = create<StashModals>((set) => ({
   returnToFeed: false,
   returnToChest: false,
   pickTab: null,
-  openModels: () => set({ ...NONE_OPEN, models: true }),
+  pickQuery: '',
+  pickFolds: NO_FOLDS,
+  doneTo: null,
+  setPickTab: (pickTab) => set({ pickTab }),
+  setPickQuery: (pickQuery) => set({ pickQuery }),
+  setPickFolds: (pickFolds) => set({ pickFolds }),
+  openModels: () => set({ ...NONE_OPEN, models: true, pickQuery: '', pickFolds: NO_FOLDS }),
   openBags: () => set({ ...NONE_OPEN, bags: true }),
   openBag: (lookupId) => set({ ...NONE_OPEN, bag: lookupId }),
   openMessage: () => set({ ...NONE_OPEN, message: true }),
@@ -209,12 +238,31 @@ export const useStash = create<StashModals>((set) => ({
   },
 }))
 
+/**
+ * DONE on a copy lined up after a placement (DeployBar, and Esc): the copy
+ * stands down and you are back where the deploy came from (`doneTo`): PLACE
+ * OBJECT with its tab, search, folders and scroll as you left them, the
+ * SHARD FEED window, or the workshop on the model. From anywhere else (ITEMS,
+ * a composer, AGAIN) the bar only closes, and BUILD mode stays on.
+ */
+export function donePlacing(): void {
+  const back = useStash.getState().doneTo
+  useShards.getState().cancelDeploy()
+  // Still lined up: a hide running, which finishes where it was placed.
+  if (useShards.getState().pending !== null || !back) return
+  if (back.to === 'models') useStash.setState({ ...NONE_OPEN, models: true })
+  else if (back.to === 'feed') useStash.setState({ ...NONE_OPEN, feed: true })
+  // As CANCEL on a DEPLOY from the workshop: the mode the deploy turned on ends, and the bench opens on the model (useBuilder).
+  else useShards.setState({ workshopBack: back.shardId })
+}
+
 // A deploy that ends without placing anything, started from the Models
 // modal, returns to it; one that places, or any other ending, forgets. An
 // aim into a chest returns to the composer either way: it placed nothing
 // in the world, and the chest is still to be hidden.
-// A placement lined up again (useShards `placedLast`) has placed: it forgets
-// too, so a CANCEL on the copy does not bring the modal back.
+// A placement lined up again (useShards `placedLast`) has placed: the return
+// becomes DONE's (`doneTo`), so only DONE brings the modal back, never
+// leaving BUILD mode or the mode ending under the copy.
 // A chest placed first (R18): PLACE CHEST opens its modal, and the modal
 // goes when the chest is no longer being filled (sealed and hidden, MOVE
 // back to the bar, or canceled).
@@ -228,9 +276,18 @@ useShards.subscribe((s, prev) => {
 
 useShards.subscribe((s, prev) => {
   if (s.pending !== null && s.deployStatus === 'done' && prev.deployStatus !== 'done') {
-    useStash.setState({ returnToModels: false, returnToFeed: false })
+    const st = useStash.getState()
+    // The first placement says where the deploy came from; the copies after it keep that.
+    const from = prev.pending
+    const doneTo: DoneTo | null = st.returnToModels ? { to: 'models' }
+      : st.returnToFeed ? { to: 'feed' }
+        : from?.type === 'shard' && from.from === 'workshop' ? { to: 'workshop', shardId: from.shardId }
+          : st.doneTo
+    useStash.setState({ returnToModels: false, returnToFeed: false, doneTo })
     return
   }
+  // The copy ended, or something else was lined up in its place: DONE has nowhere to go back to.
+  if (s.pending !== prev.pending && (s.pending === null || s.pending !== s.placedLast?.pending) && useStash.getState().doneTo !== null) useStash.setState({ doneTo: null })
   if (prev.pending === null || s.pending !== null) return
   const { returnToModels, returnToFeed, returnToChest } = useStash.getState()
   if (returnToChest) { useStash.setState({ ...NONE_OPEN, returnToChest: false, chest: true }); return }

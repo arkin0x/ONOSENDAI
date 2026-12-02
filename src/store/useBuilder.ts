@@ -337,8 +337,8 @@ export const useBuilder = create<BuilderState>((set, get) => ({
   exit: (opts) => {
     if (!get().active) return
     // A copy lined up after a placement is not a deploy to wait on: leaving
-    // stands it down, so B, Esc and EXIT end the mode right after a
-    // placement as they always did.
+    // stands it down, so B and EXIT end the mode right after a placement as
+    // they always did (Esc is DONE there, hud/stash.ts donePlacing).
     if (copyLinedUp(useShards.getState())) useShards.getState().cancelDeploy()
     if (!get().active || useShards.getState().pending) return
     const scrub = get().scrub

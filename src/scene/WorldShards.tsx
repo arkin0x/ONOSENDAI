@@ -22,6 +22,7 @@ import { glowReachDoublings, pointLookOf } from '../lib/pointLook'
 import { farCull, farCullEntry, setForm, setShard, type FarCullEntry } from './farCull'
 import { FarLod } from './farLod'
 import { ShardMesh } from './ShardMesh'
+import { PortalItem } from './PortalWindow'
 import { GHOST_OPACITY } from './shardFaces'
 import { regionBox, type Box } from '../lib/clip'
 import { placedPose, type Pose } from '../lib/pose'
@@ -497,7 +498,10 @@ const PlacedShardBody = memo(function PlacedShardBody({ shardKey, shard, trusted
       <group ref={setDrawn}>
         {/* Moving a shard that is only points, fog or glow: its glow always drawn and its box outlined over everything, as the placing ghost's (softPick.tsx). */}
         <GhostGlow always={moving && softMoving}>
-          <ShardMesh shard={shard} scale={scale} birth={birth} world ghost={moving} noBloom={moving} softOutline={moving} clip={clip} pose={pose} budget={budget} dim={moving ? 1 : dim} />
+          {/* Its portal windows, at any depth, know which item they were drawn for (scene/PortalWindow.tsx). */}
+          <PortalItem.Provider value={shardKey}>
+            <ShardMesh shard={shard} scale={scale} birth={birth} world ghost={moving} noBloom={moving} softOutline={moving} clip={clip} pose={pose} budget={budget} dim={moving ? 1 : dim} />
+          </PortalItem.Provider>
         </GhostGlow>
       </group>
       {/* A wall you cannot see, outlined for a moment after it stopped your walk (store/wallHint.ts). */}

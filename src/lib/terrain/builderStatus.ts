@@ -4,7 +4,8 @@
  * relay so tests hand it a relay that behaves like the real one.
  */
 
-import { builderKeyValid } from './blockLayer'
+import { builderKeyValid, layerShape, parsePlaintext } from './blockLayer'
+import { decryptForRegion } from '../shardCrypto'
 import type { KeyStatus } from './layerReader'
 import type { Filter } from 'nostr-tools/filter'
 import type { NostrEvent } from '../events'
@@ -24,6 +25,29 @@ export const HINT_PAGES = 4
 export const HINT_PAGE = 250
 /** How far after its hint a key's naming is still looked for (s): a writer may name a key just after it first builds (§4.2). */
 export const HINT_AFTER_S = 10 * 60
+
+/**
+ * Keys looked for near their first use in one check at most: each costs a
+ * question for its layers and a few pages of the author's actions. An
+ * author has a key a device, so a few; layers under many throwaway keys
+ * that name an author cost no more than this. The rest are left unknown.
+ */
+export const NEAR_KEYS_MAX = 8
+
+/**
+ * In the game ('after'), pages of HINT_PAGE read back from a key's earliest
+ * point (its oldest layer on the relay, or the caller's hint when earlier).
+ * A layer keeps only its newest version, so a key's oldest layer drifts later
+ * every time its chunks are built again: on 2026-12-02 the owner's key with
+ * 82 layers had its oldest 2,650 of his moves after its naming, and the
+ * survey dates of its chunks lay 439 to 10,456 moves after it, so the four
+ * pages a hint gets found it from one chunk of 82. From the oldest layer,
+ * 20 pages (5,000 moves) find it from every chunk.
+ */
+export const NEAR_FAR_PAGES = 20
+
+/** Pages read near first use in one check at most, across all the author's keys (8 throwaway keys never cost more than this). */
+export const NEAR_PAGES_MAX = 40
 
 /** Pages of a key's own layers read to find its oldest (each layer is one chunk; most keys have far fewer). */
 export const LAYER_PAGES = 3
@@ -69,33 +93,65 @@ export interface KeyStatusMore {
   hints?: ReadonlyMap<string, number>
   /**
    * Look for each key's naming where it was first used (its oldest layer,
-   * and `hints`) before the pages from the newest. See keyStatusOn for what
-   * this gives up. Off by default.
+   * and `hints`), as well as in the pages from the newest. Off by default.
+   * - 'before' (Cyberspace TV): before the pages from the newest; a key
+   *   named there is valid on the retirements the R index gives, and the
+   *   pages are not read for it.
+   * - 'after' (the in-game viewer): only for keys the pages from the newest
+   *   could not reach, and judged with everything those pages hold, so a
+   *   retirement written there without its R tag still counts. Read further
+   *   back from a key's earliest point (NEAR_FAR_PAGES), within one budget
+   *   a check (NEAR_PAGES_MAX).
+   * See keyStatusOn for what each gives up.
    */
-  nearFirstUse?: boolean
+  nearFirstUse?: 'before' | 'after'
   /** Filled with the keys left unknown because the author's history runs past the pages read (not a failed read): asking again soon finds nothing new. */
   exhausted?: Set<string>
+  /** The pages from the newest read for each author before, by author: brought up to date and read on from here, and kept here again (KeyChecks). */
+  walks?: Map<string, AuthorWalk>
+}
+
+/** What the pages from the newest read of one author, kept between checks. */
+export interface AuthorWalk {
+  /** The author's own actions read that name or retire a key (all a check needs of them). */
+  tagged: NostrEvent[]
+  /** The newest second read (null before any page). */
+  newest: number | null
+  /** The oldest second read: every action of the author after it has been read (null before any page). */
+  floor: number | null
+  /** The ids read at the floor second (a page may end inside it). */
+  floorIds: string[]
+  /** Pages read back from the newest, NAMING_PAGES at most. */
+  pages: number
+  /** The author's first action was reached: a key not named in `tagged` never was. */
+  start: boolean
 }
 
 /**
- * Retirements first; then the author's actions just before where the key
- * was in use, when the caller asks for it (KeyStatusMore `nearFirstUse`:
- * the key's oldest layer on the relay, and the caller's hints); then the
- * author's movement actions, newest first, until each key's newest naming is found or
- * there are none left. A key never named is void; a read that fails, or a
+ * Retirements first; then the author's movement actions, newest first, until
+ * each key's newest naming is found or there are none left; and, when the
+ * caller asks for it (KeyStatusMore `nearFirstUse`), the author's actions
+ * just before where the key was in use (its oldest layer on the relay, and
+ * the caller's hints). A key never named is void; a read that fails, or a
  * history longer than the pages read, leaves it unknown (asked again later).
  *
- * The hint is there because the pages from the newest end: the owner's key
- * named on 2026-11-25 lay 19,446 actions back a week later, past the 10,000
- * the pages read, so none of its 80 layers counted on Cyberspace TV and no
- * TERRAIN shot of those builds ever played (2026-12-02). From the key's
- * oldest layer the naming was 441 actions back: one or two pages.
+ * Near first use is there because the pages from the newest end: the
+ * owner's key named on 2026-11-25 lay 19,446 actions back a week later, past
+ * the 10,000 the pages read, so none of its 80 layers counted, on Cyberspace
+ * TV or in the game (2026-12-02). From the earliest survey date among its
+ * layers the naming was 439 actions back: one or two pages. From the key's
+ * oldest layer it was 2,650 back, which is why the game reads further from
+ * there (NEAR_FAR_PAGES).
  *
- * Only on request, as a key found named there is valid on the retirements
- * the R index gives: one retired without its R tag (against §4.3) is found
- * only in the pages from the newest, and the in-game viewer still reads
- * those (store/terrainShareLive.ts asks again every ten minutes for that
- * reason). Cyberspace TV asks for it: without it, it showed no one's builds.
+ * 'before' (TV) looks there first and takes a naming found there on the
+ * retirements the R index gives: one retired without its R tag (against
+ * §4.3) is then missed. 'after' (the in-game viewer) reads the pages from
+ * the newest first, as it always did, and looks near first use only for the
+ * keys they could not reach. A naming found there is judged with everything
+ * the pages held: a retirement without its R tag among the newest 10,000
+ * actions still voids the key. Only one in the stretch between the two
+ * reads is missed. store/terrainShareLive.ts forgets namings every ten
+ * minutes, so the pages are read again for such a retirement.
  *
  * The retirements are asked with two `#R` filters, one for the keys and one
  * for `all`, never one filter holding both (§4.3 writes them as one): the
@@ -122,7 +178,6 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     if (r.trouble) return out
     retirements.push(...own(r.events))
   }
-  const seen: NostrEvent[] = [...retirements]
   let lastAll: number | null = null
   for (const e of retirements) if (e.tags.some((t) => t[0] === 'builder-retire' && t[1] === 'all')) lastAll = Math.max(lastAll ?? 0, e.created_at)
   let left = keys.filter((k) => {
@@ -131,72 +186,250 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     if (at !== undefined && (lastAll === null || at > lastAll)) { out.set(k, 'valid'); return false }
     return true
   })
-  // Where the key was in use: the actions just before it, read back a few
-  // pages. First from its oldest layer on the relay (a key's layers are found
-  // by its own pubkey, one small question), then from the caller's hint. A
-  // naming found there makes the key valid when it is later than every `all`
-  // retirement (all of which are in hand, by the R index); one found before
-  // an `all` says nothing about a later naming, so that key is left to the
-  // pages from the newest below. Two lists, so an old naming found here
-  // never stands in for the newest one there.
-  if (more.nearFirstUse && left.length) {
-    const near: NostrEvent[] = [...retirements]
+  // Where each key was in use: the author's actions just before it, read
+  // back a few pages, first from the key's oldest layer on the relay (found
+  // by its own pubkey, one small question), then from the caller's hint.
+  // `from` is what is in hand already (judged with what is read here);
+  // `decide` says what a naming found there makes of the key: true when
+  // decided (out and `named` set), false to read on, 'stop' to leave it
+  // unknown and read no further for it (older actions cannot change it).
+  // False when the relay could not answer. `done` is filled with the keys
+  // whose read ran to its end (or was stopped): asking again soon reads the
+  // same. A key left out by NEAR_KEYS_MAX or by the budget is not in it.
+  const lookNear = async (from: NostrEvent[], decide: (k: string, near: NostrEvent[]) => boolean | 'stop', done: Set<string>): Promise<boolean> => {
+    const near: NostrEvent[] = [...from]
     const nearIds = new Set(near.map((e) => e.id))
     const points = new Map<string, number[]>()
-    for (const k of left) {
+    const stopped = new Set<string>()
+    const reading = (k: string): boolean => left.includes(k) && !stopped.has(k)
+    // TV looks near first use for every key, as it did before the game did (#1054); the game for NEAR_KEYS_MAX.
+    for (const k of more.nearFirstUse === 'after' ? left.slice(0, NEAR_KEYS_MAX) : [...left]) {
       // A key that is not 64-hex signs no layer, and the relay may refuse it as an author.
       const oldest = hex.includes(k) ? await oldestLayerOf(ask, k) : null
-      if (oldest === 'trouble') return out
+      if (oldest === 'trouble') return false
       const hint = more.hints?.get(k)
       // The earlier first: it is the nearer the naming.
       points.set(k, [...new Set([oldest, hint].filter((t): t is number => typeof t === 'number'))].sort((a, b) => a - b))
     }
-    for (const k of [...left]) {
-      for (const point of points.get(k) ?? []) {
-        if (!left.includes(k)) break
+    // In the game the earliest point is read further back (NEAR_FAR_PAGES), and every page counts against one budget.
+    let spent = 0
+    const budget = (): boolean => more.nearFirstUse !== 'after' || spent < NEAR_PAGES_MAX
+    for (const [k, list] of points) {
+      let cut = false
+      for (const [i, point] of list.entries()) {
+        if (!reading(k)) break
         let until = point + HINT_AFTER_S
-        for (let page = 0; page < HINT_PAGES && left.includes(k); page++) {
+        const pages = more.nearFirstUse === 'after' && i === 0 ? NEAR_FAR_PAGES : HINT_PAGES
+        for (let page = 0; page < pages && reading(k); page++) {
+          if (!budget()) { cut = true; break }
+          spent++
           const got = await ask({ kinds: [ACTION], authors: [author], limit: HINT_PAGE, until })
-          if (got.trouble) return out
+          if (got.trouble) return false
           const fresh = got.events.filter((e) => !nearIds.has(e.id))
           for (const e of fresh) nearIds.add(e.id)
           near.push(...own(fresh))
           left = left.filter((k2) => {
-            const namings = near.filter((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k2))
-            if (namings.length === 0 || !builderKeyValid(k2, near)) return true
-            const at = Math.max(...namings.map((e) => e.created_at))
-            named?.set(`${author}|${k2}`, Math.max(named.get(`${author}|${k2}`) ?? 0, at))
-            out.set(k2, 'valid')
-            return false
+            if (!points.has(k2) || stopped.has(k2) || !near.some((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k2))) return true
+            const d = decide(k2, near)
+            if (d === 'stop') stopped.add(k2)
+            return d !== true
           })
-          if (fresh.length === 0) break
+          // Nothing new. In the game, a full page of actions read already for another key is read past, not taken
+          // for the start of the author's history (#1054's rule, kept for TV): only a short page ends the read.
+          if (fresh.length === 0 && (more.nearFirstUse !== 'after' || got.events.length < HINT_PAGE)) break
           until = Math.min(...got.events.map((e) => e.created_at))
         }
+        if (cut) break
       }
+      if (!cut) done.add(k)
     }
+    return true
   }
-  let until: number | undefined
-  const ids = new Set(seen.map((e) => e.id))
-  for (let page = 0; page < NAMING_PAGES && left.length; page++) {
-    const got = await ask({ kinds: [ACTION], authors: [author], limit: NAMING_PAGE, ...(until !== undefined ? { until } : {}) })
-    if (got.trouble) return out
-    // A page may end inside a second: the next asks from that second again, and what was seen is skipped.
-    const fresh = got.events.filter((e) => !ids.has(e.id))
-    for (const e of fresh) ids.add(e.id)
-    seen.push(...own(fresh))
-    // Newest first: the first naming found is a key's newest.
+  /** A key named in `events` after every `all` there: valid, and its newest naming kept. */
+  const validOn = (k: string, events: NostrEvent[]): boolean => {
+    if (!builderKeyValid(k, events)) return false
+    const at = Math.max(...events.filter((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k)).map((e) => e.created_at))
+    named?.set(`${author}|${k}`, Math.max(named.get(`${author}|${k}`) ?? 0, at))
+    out.set(k, 'valid')
+    return true
+  }
+  // TV: a naming found near first use makes the key valid when it is later
+  // than every `all` retirement (all of which are in hand, by the R index);
+  // one found before an `all` says nothing about a later naming, so that key
+  // is left to the pages from the newest below. Two lists, so an old naming
+  // found here never stands in for the newest one there.
+  if (more.nearFirstUse === 'before' && left.length) {
+    if (!await lookNear(retirements, validOn, new Set())) return out
+  }
+  // The pages from the newest. A walk kept from an earlier check of this
+  // author (`walks`) is brought up to date first, from its newest action
+  // forward, and then read on from where it stopped: a second key of the
+  // same author costs a small page, not the whole walk again (each page of
+  // the owner's actions is about 4 MB; 2026-12-02).
+  const tagged = (e: NostrEvent): boolean => e.tags.some((t) => t[0] === 'builder' || t[0] === 'builder-retire')
+  const kept = more.walks?.get(author)
+  let walk: AuthorWalk = kept ? { ...kept, tagged: [...kept.tagged], floorIds: [...kept.floorIds] } : { tagged: [], newest: null, floor: null, floorIds: [], pages: 0, start: false }
+  const keep = (events: NostrEvent[]): void => {
+    const have = new Set(walk.tagged.map((e) => e.id))
+    for (const e of own(events)) if (tagged(e) && !have.has(e.id)) { walk.tagged.push(e); have.add(e.id) }
+  }
+  /** Decide the keys a naming or a retirement by name in hand decides: newest naming first, as read. */
+  const decide = (): void => {
+    const inHand = [...retirements, ...walk.tagged]
     left = left.filter((k) => {
-      const namings = seen.filter((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k))
+      // A key retired by name (here without its R tag) is void whenever it was named.
+      if (walk.tagged.some((e) => e.tags.some((t) => t[0] === 'builder-retire' && t[1] === k))) { out.set(k, 'void'); return false }
+      const namings = walk.tagged.filter((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k))
       if (namings.length === 0) return true
       named?.set(`${author}|${k}`, Math.max(...namings.map((e) => e.created_at)))
-      out.set(k, builderKeyValid(k, seen) ? 'valid' : 'void')
+      out.set(k, builderKeyValid(k, inHand) ? 'valid' : 'void')
       return false
     })
-    // Nothing new: there are no more actions, so a key not named by now never was.
-    if (fresh.length === 0) { for (const k of left) out.set(k, 'void'); return out }
-    until = Math.min(...got.events.map((e) => e.created_at))
   }
-  // Past the pages with keys still not found: unknown, and a read again now would read the same pages.
+  if (kept && walk.newest !== null && left.length) {
+    // What the author did since: newest first, down to the walk's newest second.
+    let until: number | undefined
+    let caught = false
+    let newest = walk.newest
+    const ids = new Set<string>()
+    for (let page = 0; page < NAMING_PAGES; page++) {
+      const got = await ask({ kinds: [ACTION], authors: [author], limit: NAMING_PAGE, since: walk.newest, ...(until !== undefined ? { until } : {}) })
+      if (got.trouble) return out
+      const fresh = got.events.filter((e) => !ids.has(e.id))
+      for (const e of fresh) ids.add(e.id)
+      keep(fresh)
+      if (fresh.length === 0) { caught = true; break }
+      newest = Math.max(newest, ...got.events.map((e) => e.created_at))
+      until = Math.min(...got.events.map((e) => e.created_at))
+    }
+    // More since than the pages hold: what was kept no longer joins up with now; read afresh.
+    if (!caught) walk = { tagged: [], newest: null, floor: null, floorIds: [], pages: 0, start: false }
+    else walk.newest = newest
+  }
+  decide()
+  while (left.length && !walk.start && walk.pages < NAMING_PAGES) {
+    const got = await ask({ kinds: [ACTION], authors: [author], limit: NAMING_PAGE, ...(walk.floor !== null ? { until: walk.floor } : {}) })
+    if (got.trouble) return out
+    // A page may end inside a second: the next asks from that second again, and what was seen there is skipped.
+    const atFloor = new Set(walk.floorIds)
+    const fresh = got.events.filter((e) => !atFloor.has(e.id))
+    keep(fresh)
+    walk.pages++
+    // Nothing new: there are no more actions, so a key not named by now never was.
+    if (fresh.length === 0) { walk.start = true; break }
+    const newest = Math.max(...got.events.map((e) => e.created_at))
+    walk.newest = walk.newest === null ? newest : Math.max(walk.newest, newest)
+    const floor = Math.min(...got.events.map((e) => e.created_at))
+    walk.floorIds = [...(floor === walk.floor ? walk.floorIds : []), ...got.events.filter((e) => e.created_at === floor).map((e) => e.id)]
+    walk.floor = floor
+    decide()
+  }
+  more.walks?.set(author, walk)
+  if (walk.start) { for (const k of left) out.set(k, 'void'); return out }
+  const seen: NostrEvent[] = [...retirements, ...walk.tagged]
+  /** The oldest second the pages from the newest reached (they hold every action after it). */
+  const floor = walk.floor
+  // In-game: the keys the pages could not reach, looked for near first use
+  // and judged with everything the pages held. Their newest naming is older
+  // than the pages (none was in them), so a naming found there is valid when
+  // it is later than every `all` read. When an `all` came after it inside
+  // the pages, the key is void: a naming after that `all` would be in the
+  // pages too. When the `all` lies older than the pages, a later naming may
+  // be in the stretch between the two reads, so the key stays unknown.
+  if (more.nearFirstUse === 'after' && left.length && floor !== null) {
+    const pagesFloor = floor
+    const nearDone = new Set<string>()
+    const decided = await lookNear(seen, (k, near) => {
+      if (validOn(k, near)) return true
+      if (near.some((e) => e.tags.some((t) => t[0] === 'builder-retire' && t[1] === k))) { out.set(k, 'void'); return true }
+      let lastAll: number | null = null
+      for (const e of near) if (e.tags.some((t) => t[0] === 'builder-retire' && t[1] === 'all')) lastAll = Math.max(lastAll ?? 0, e.created_at)
+      if (lastAll !== null && lastAll > pagesFloor) { out.set(k, 'void'); return true }
+      // Named before an `all`, which lies older than the pages: older actions cannot make it valid. Unknown; read no further.
+      return lastAll !== null ? 'stop' : false
+    }, nearDone)
+    if (!decided) return out
+    // Keys near first use did not read to the end (NEAR_KEYS_MAX, the budget) are free to be asked again at once.
+    left = left.filter((k) => nearDone.has(k))
+  }
+  // Past the pages (and near first use) with keys still not found: unknown, and a read again now would read the same pages.
   for (const k of left) more.exhausted?.add(k)
   return out
+}
+
+/** No date a layer gives is taken as a hint before v2 began (lib/tv/tape.ts V2_EPOCH; repeated here, as tape.ts imports this module's neighbours). */
+const V2_EPOCH_S = 1787455607
+
+/**
+ * The earliest time a layer says its builder key was in use, a hint for
+ * keyStatusOn (KeyStatusMore `hints`): its own `created_at`, or a plane's
+ * first survey (`surveyed`) when that is earlier. A layer keeps only its
+ * newest version, so its `created_at` can be days after the key was named,
+ * thousands of the author's actions later; a survey's date stays where the
+ * build began. Opens the layer with its chunk's region key (`regionKey`);
+ * one that does not open gives its `created_at`. Only where to look: the key
+ * counts only on a naming the author signed.
+ */
+export async function layerFirstUse(ev: NostrEvent, regionKey: Uint8Array): Promise<number> {
+  let at = ev.created_at
+  const enc = layerShape(ev)?.encrypted
+  const text = enc ? await decryptForRegion(regionKey, enc).catch(() => null) : null
+  const plain = text ? parsePlaintext(text) : null
+  for (const pl of plain?.planes ?? []) {
+    const s1 = (pl as { surveyed?: unknown }).surveyed
+    if ((pl as { survey?: unknown }).survey === true && Number.isInteger(s1) && (s1 as number) >= V2_EPOCH_S && (s1 as number) < at) at = s1 as number
+  }
+  return at
+}
+
+/** How long a key left unknown past the pages is not read for again (ms): its pages are megabytes, and reading them again soon finds the same. */
+export const DEEP_UNKNOWN_MS = 10 * 60_000
+
+/** How the in-game viewer checks keys (store/terrainShareLive.ts): near first use after the pages, and the namings let go every ten minutes. */
+export const IN_GAME_KEY_CHECKS = { nearFirstUse: 'after', forgetNamedMs: 10 * 60_000 } as const
+
+/**
+ * keyStatusOn with what one viewer remembers between checks: each key's
+ * newest naming found (`named`), each author's pages from the newest
+ * (`walks`, so another key of the same author is checked from what was read
+ * plus what is new), and the keys whose naming lay past every
+ * page read, not read for again for DEEP_UNKNOWN_MS (reported unknown
+ * meanwhile). `forgetNamedMs`: let the namings go this often, so the pages
+ * from the newest are read again for a retirement written without its R
+ * tag (the in-game viewer); never when left out (TV). The pages kept go
+ * with them.
+ */
+export class KeyChecks {
+  private named = new Map<string, number>()
+  private deepUnknown = new Map<string, number>()
+  private walks = new Map<string, AuthorWalk>()
+  private namedSince: number
+
+  constructor(private o: { verify: (e: NostrEvent) => boolean; nearFirstUse: 'before' | 'after'; forgetNamedMs?: number; now?: () => number }) {
+    this.namedSince = this.now()
+  }
+
+  private now(): number {
+    return this.o.now ? this.o.now() : Date.now()
+  }
+
+  /** Some of an author's keys' status, asked through `ask`, with where each was in use (`hints`, unix s). */
+  async status(ask: AskRelay, author: string, keys: string[], hints?: ReadonlyMap<string, number>): Promise<Map<string, KeyStatus>> {
+    const now = this.now()
+    if (this.o.forgetNamedMs !== undefined && now - this.namedSince > this.o.forgetNamedMs) { this.named.clear(); this.walks.clear(); this.namedSince = now }
+    const out = new Map<string, KeyStatus>()
+    const ask1 = keys.filter((k) => {
+      const at = this.deepUnknown.get(`${author}|${k}`)
+      if (at !== undefined && now - at < DEEP_UNKNOWN_MS) { out.set(k, 'unknown'); return false }
+      return true
+    })
+    if (ask1.length === 0) return out
+    const exhausted = new Set<string>()
+    for (const [k, st] of await keyStatusOn(ask, author, ask1, this.o.verify, this.named, { hints, exhausted, nearFirstUse: this.o.nearFirstUse, walks: this.walks })) out.set(k, st)
+    for (const k of exhausted) this.deepUnknown.set(`${author}|${k}`, now)
+    while (this.named.size > 2000) this.named.delete(this.named.keys().next().value as string)
+    while (this.walks.size > 200) this.walks.delete(this.walks.keys().next().value as string)
+    while (this.deepUnknown.size > 2000) this.deepUnknown.delete(this.deepUnknown.keys().next().value as string)
+    return out
+  }
 }

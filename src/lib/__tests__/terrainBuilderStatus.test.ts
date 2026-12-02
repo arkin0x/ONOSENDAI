@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import type { Filter } from 'nostr-tools/filter'
-import { keyStatusOn, type AskRelay } from '../terrain/builderStatus'
+import { DEEP_UNKNOWN_MS, type AuthorWalk, HINT_PAGE, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, NEAR_FAR_PAGES, NEAR_KEYS_MAX, NEAR_PAGES_MAX, keyStatusOn, type AskRelay } from '../terrain/builderStatus'
 import type { NostrEvent } from '../events'
 
 const HEX = /^[0-9a-f]{64}$/
@@ -27,6 +27,7 @@ function canonicalLike(held: NostrEvent[], asked: Filter[] = []): AskRelay {
       if (f.kinds && !f.kinds.includes(e.kind)) return false
       if (f.authors && !f.authors.includes(e.pubkey)) return false
       if (f.until !== undefined && e.created_at > f.until) return false
+      if (f.since !== undefined && e.created_at < f.since) return false
       for (const [k, v] of Object.entries(f)) {
         if (!/^#[a-zA-Z]$/.test(k)) continue
         const vs = v as string[]
@@ -135,7 +136,7 @@ describe('a key named further back than the pages read (the owner, 2026-12-02)',
     const asked: Filter[] = []
     const named = new Map<string, number>()
     const exhausted = new Set<string>()
-    const got = await keyStatusOn(canonicalLike(held, asked), author, [k], yes, named, { hints: new Map([[k, 1_795_588_663 + 441 * 30]]), exhausted, nearFirstUse: true })
+    const got = await keyStatusOn(canonicalLike(held, asked), author, [k], yes, named, { hints: new Map([[k, 1_795_588_663 + 441 * 30]]), exhausted, nearFirstUse: 'before' })
     expect(got.get(k)).toBe('valid')
     expect(exhausted.size).toBe(0)
     expect(named.get(`${author}|${k}`)).toBe(1_795_588_663)
@@ -150,7 +151,7 @@ describe('a key named further back than the pages read (the owner, 2026-12-02)',
     const layer = (at: number): NostrEvent => ({ id: (++n).toString(16).padStart(64, '0'), pubkey: k, kind: 33339, created_at: at, tags: [], content: '', sig: '' }) as unknown as NostrEvent
     const { author, held } = longHistory(k, [layer(1_795_588_663 + 441 * 30), layer(1_795_588_663 + 10_000 * 30)])
     const asked: Filter[] = []
-    const got = await keyStatusOn(canonicalLike(held, asked), author, [k], yes, undefined, { nearFirstUse: true })
+    const got = await keyStatusOn(canonicalLike(held, asked), author, [k], yes, undefined, { nearFirstUse: 'before' })
     expect(got.get(k)).toBe('valid')
     expect(asked.filter((f) => f.limit === 500)).toHaveLength(0)
     expect(asked.some((f) => f.kinds?.[0] === 33339 && f.authors?.[0] === k)).toBe(true)
@@ -162,7 +163,7 @@ describe('a key named further back than the pages read (the owner, 2026-12-02)',
     // Retired everything after the naming, and never named k again.
     held.push(fake(author, 1_795_588_663 + 100 * 30 + 1, [['builder-retire', 'all'], ['R', 'all']]))
     const exhausted = new Set<string>()
-    const got = await keyStatusOn(canonicalLike(held), author, [k], yes, undefined, { hints: new Map([[k, 1_795_588_700]]), exhausted, nearFirstUse: true })
+    const got = await keyStatusOn(canonicalLike(held), author, [k], yes, undefined, { hints: new Map([[k, 1_795_588_700]]), exhausted, nearFirstUse: 'before' })
     // Not valid on the hint; the history runs past the pages, so not known (never 'valid'), and read to the end of them.
     expect(got.get(k)).toBeUndefined()
     expect([...exhausted]).toEqual([k])
@@ -172,7 +173,7 @@ describe('a key named further back than the pages read (the owner, 2026-12-02)',
     const k = getPublicKey(generateSecretKey())
     const { author, held } = longHistory(k)
     held.push(fake(author, 1_796_000_000, [['builder-retire', k], ['R', k]]))
-    const got = await keyStatusOn(canonicalLike(held), author, [k], yes, undefined, { hints: new Map([[k, 1_795_588_700]]), nearFirstUse: true })
+    const got = await keyStatusOn(canonicalLike(held), author, [k], yes, undefined, { hints: new Map([[k, 1_795_588_700]]), nearFirstUse: 'before' })
     expect(got.get(k)).toBe('void')
   })
 
@@ -188,6 +189,296 @@ describe('a key named further back than the pages read (the owner, 2026-12-02)',
     expect((await keyStatusOn(canonicalLike([...held, layer], asked), author, [k], yes, undefined, { hints: new Map([[k, T0 + 30]]) })).get(k)).toBe('void')
     expect(asked.some((f) => f.kinds?.[0] === 33339)).toBe(false)
     // Asked (TV): the naming near first use is taken on the R index alone, and this retirement is not seen. TV's trade (builderStatus.ts).
-    expect((await keyStatusOn(canonicalLike([...held, layer]), author, [k], yes, undefined, { hints: new Map([[k, T0 + 30]]), nearFirstUse: true })).get(k)).toBe('valid')
+    expect((await keyStatusOn(canonicalLike([...held, layer]), author, [k], yes, undefined, { hints: new Map([[k, T0 + 30]]), nearFirstUse: 'before' })).get(k)).toBe('valid')
+  })
+})
+
+describe('the in-game viewer: the pages from the newest, then near first use (2026-12-02)', () => {
+  let n = 1_000_000
+  const fake = (author: string, at: number, tags: string[][] = []): NostrEvent => ({ id: (++n).toString(16).padStart(64, '0'), pubkey: author, kind: 3333, created_at: at, tags: [['A', 'hop'], ...tags], content: '', sig: '' }) as unknown as NostrEvent
+  const layer = (k: string, at: number): NostrEvent => ({ id: (++n).toString(16).padStart(64, '0'), pubkey: k, kind: 33339, created_at: at, tags: [], content: '', sig: '' }) as unknown as NostrEvent
+  const yes = (): boolean => true
+  const T0 = 1_795_588_663
+  const at = (i: number): number => T0 + i * 30
+
+  /** An author who named `k` at T0, then moved 10,500 times (the pages from the newest reach 10,000); the key's oldest layer 441 moves after the naming. */
+  function longHistory(k: string): { author: string; held: NostrEvent[] } {
+    const author = getPublicKey(generateSecretKey())
+    const held = [fake(author, T0 - 5), fake(author, T0, [['builder', k]]), layer(k, at(441)), layer(k, at(10_000))]
+    for (let i = 1; i <= 10_500; i++) held.push(fake(author, at(i)))
+    return { author, held }
+  }
+
+  it('the limit: as it was in the game (pages only), the naming past 10,000 moves leaves the key unknown, so none of its builds count', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    const exhausted = new Set<string>()
+    const got = await keyStatusOn(canonicalLike(held), author, [k], yes, undefined, { exhausted })
+    expect(got.get(k)).toBeUndefined()
+    expect([...exhausted]).toEqual([k])
+  })
+
+  it('valid: every page from the newest is still read, then the naming is found near the key\'s oldest layer', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    const asked: Filter[] = []
+    const named = new Map<string, number>()
+    const exhausted = new Set<string>()
+    const got = await keyStatusOn(canonicalLike(held, asked), author, [k], yes, named, { exhausted, nearFirstUse: 'after' })
+    expect(got.get(k)).toBe('valid')
+    expect(exhausted.size).toBe(0)
+    expect(named.get(`${author}|${k}`)).toBe(T0)
+    expect(asked.filter((f) => f.limit === NAMING_PAGE)).toHaveLength(NAMING_PAGES)
+    expect(asked.filter((f) => f.limit === HINT_PAGE).length).toBeLessThanOrEqual(2)
+  })
+
+  it('a short history: decided by the pages, nothing near first use is asked', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const author = getPublicKey(generateSecretKey())
+    const held = [fake(author, T0, [['builder', k]]), layer(k, at(2))]
+    for (let i = 1; i <= 300; i++) held.push(fake(author, at(i)))
+    const asked: Filter[] = []
+    expect((await keyStatusOn(canonicalLike(held, asked), author, [k], yes, undefined, { nearFirstUse: 'after' })).get(k)).toBe('valid')
+    expect(asked.some((f) => f.kinds?.[0] === 33339 || f.limit === HINT_PAGE)).toBe(false)
+  })
+
+  it('void: a retirement by name without its R tag, among the newest pages, still counts', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    held.push(fake(author, at(10_400) + 1, [['builder-retire', k]]))
+    const asked: Filter[] = []
+    expect((await keyStatusOn(canonicalLike(held, asked), author, [k], yes, undefined, { nearFirstUse: 'after' })).get(k)).toBe('void')
+    // Decided in the pages: nothing near first use is asked.
+    expect(asked.some((f) => f.kinds?.[0] === 33339 || f.limit === HINT_PAGE)).toBe(false)
+    // TV takes the naming on the R index alone and misses it (its trade, builderStatus.ts).
+    expect((await keyStatusOn(canonicalLike(held), author, [k], yes, undefined, { nearFirstUse: 'before' })).get(k)).toBe('valid')
+  })
+
+  it('void: an `all` without its R tag among the newest pages, after the naming (a later naming would be in the pages too)', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    held.push(fake(author, at(10_400) + 1, [['builder-retire', 'all']]))
+    const exhausted = new Set<string>()
+    expect((await keyStatusOn(canonicalLike(held), author, [k], yes, undefined, { exhausted, nearFirstUse: 'after' })).get(k)).toBe('void')
+    expect(exhausted.size).toBe(0)
+  })
+
+  it('unknown: an `all` older than the pages but after the naming found (a later naming may lie between the two reads)', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    held.push(fake(author, at(100) + 1, [['builder-retire', 'all'], ['R', 'all']]))
+    // 3,000 moves before the naming: older actions cannot make the key valid, so they are not read.
+    for (let i = 1; i <= 3_000; i++) held.push(fake(author, T0 - 10 - i * 30))
+    const asked: Filter[] = []
+    const exhausted = new Set<string>()
+    expect((await keyStatusOn(canonicalLike(held, asked), author, [k], yes, undefined, { exhausted, nearFirstUse: 'after' })).get(k)).toBeUndefined()
+    expect([...exhausted]).toEqual([k])
+    // The naming lies in the second page back from the oldest layer: no page after it is read.
+    expect(asked.filter((f) => f.limit === HINT_PAGE).length).toBeLessThanOrEqual(2)
+  })
+
+  it('void: a retirement by name without its R tag next to the naming, found near first use', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    held.push(fake(author, at(50) + 1, [['builder-retire', k]]))
+    expect((await keyStatusOn(canonicalLike(held), author, [k], yes, undefined, { nearFirstUse: 'after' })).get(k)).toBe('void')
+  })
+
+  it('valid: the key\'s oldest layer 2,650 moves after its naming, as the owner\'s key with 82 layers on 2026-12-02 (its chunks rebuilt since)', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const author = getPublicKey(generateSecretKey())
+    const held = [fake(author, T0 - 5), fake(author, T0, [['builder', k]]), layer(k, at(2_650)), layer(k, at(9_000))]
+    for (let i = 1; i <= 10_500; i++) held.push(fake(author, at(i)))
+    const asked: Filter[] = []
+    const exhausted = new Set<string>()
+    // A chunk's own hint (its survey date) thousands of moves after the naming too: the oldest layer is the earliest point.
+    const got = await keyStatusOn(canonicalLike(held, asked), author, [k], yes, undefined, { hints: new Map([[k, at(7_000)]]), exhausted, nearFirstUse: 'after' })
+    expect(got.get(k)).toBe('valid')
+    expect(exhausted.size).toBe(0)
+    // Read back from the oldest layer, more than the four pages a hint gets, never more than NEAR_FAR_PAGES.
+    const near = asked.filter((f) => f.limit === HINT_PAGE)
+    expect(near.length).toBeGreaterThan(4)
+    expect(near.length).toBeLessThanOrEqual(NEAR_FAR_PAGES)
+    // TV reads only four pages from each point and stays unknown here (it gets the survey dates of every layer it shows).
+    expect((await keyStatusOn(canonicalLike(held), author, [k], yes, undefined, { hints: new Map([[k, at(7_000)]]), nearFirstUse: 'before' })).get(k)).toBeUndefined()
+  })
+
+  it(`near first use reads ${NEAR_PAGES_MAX} pages a check at most, across every key of the author (layers under throwaway keys never named)`, async () => {
+    const keys = Array.from({ length: NEAR_KEYS_MAX }, () => getPublicKey(generateSecretKey()))
+    const author = getPublicKey(generateSecretKey())
+    const held: NostrEvent[] = []
+    for (let i = 1; i <= 16_000; i++) held.push(fake(author, at(i)))
+    for (const [j, k] of keys.entries()) held.push(layer(k, at(15_000 - j * 1_500)))
+    const asked: Filter[] = []
+    const exhausted = new Set<string>()
+    const got = await keyStatusOn(canonicalLike(held, asked), author, keys, yes, undefined, { exhausted, nearFirstUse: 'after' })
+    expect(keys.every((k) => got.get(k) === undefined)).toBe(true)
+    expect(asked.filter((f) => f.limit === HINT_PAGE)).toHaveLength(NEAR_PAGES_MAX)
+    // Only the two keys read to their end are benched; the six the budget left out are free to be asked again.
+    expect([...exhausted].sort()).toEqual(keys.slice(0, 2).sort())
+  })
+
+  it('a key whose read starts inside another key\'s is read on past it, not stopped at the first page read already', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const a = getPublicKey(generateSecretKey())
+    const b = getPublicKey(generateSecretKey())
+    const held: NostrEvent[] = []
+    for (let i = 1; i <= 16_000; i++) held.push(fake(author, at(i), i === 3_500 ? [['builder', b]] : []))
+    // a never named, its read covers moves 9,000 back to 4,000; b's starts inside that and its naming lies below it.
+    held.push(layer(a, at(9_000)), layer(b, at(8_000)))
+    const exhausted = new Set<string>()
+    const got = await keyStatusOn(canonicalLike(held), author, [a, b], yes, undefined, { exhausted, nearFirstUse: 'after' })
+    expect(got.get(b)).toBe('valid')
+    expect([...exhausted]).toEqual([a])
+  })
+
+  it('throwaway keys that eat the budget never bench the real key: it is free, and found on the next check', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const real = getPublicKey(generateSecretKey())
+    const junk = [getPublicKey(generateSecretKey()), getPublicKey(generateSecretKey())]
+    const held: NostrEvent[] = [fake(author, T0, [['builder', real]]), layer(real, at(2_650))]
+    for (let i = 1; i <= 16_000; i++) held.push(fake(author, at(i)))
+    // Two layers claiming the author under keys never named, dated apart, listed before the real key.
+    held.push(layer(junk[0], at(15_000)), layer(junk[1], at(9_000)))
+    const keys = [...junk, real]
+    const exhausted = new Set<string>()
+    const got = await keyStatusOn(canonicalLike(held), author, keys, yes, undefined, { exhausted, nearFirstUse: 'after' })
+    expect(got.get(real)).toBeUndefined()
+    expect(exhausted.has(real)).toBe(false)
+    expect([...exhausted].sort()).toEqual([...junk].sort())
+    // Through KeyChecks: the throwaways are benched, so the next check spends the budget on the real key.
+    let now = 1_000_000
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now })
+    expect((await checks.status(canonicalLike(held), author, keys)).get(real)).toBeUndefined()
+    now += 30_000
+    const again = await checks.status(canonicalLike(held), author, keys)
+    expect(again.get(real)).toBe('valid')
+    expect(junk.map((k) => again.get(k))).toEqual(['unknown', 'unknown'])
+  })
+
+  it(`at most ${NEAR_KEYS_MAX} keys a check are looked for near first use; the rest stay unknown`, async () => {
+    const keys = Array.from({ length: NEAR_KEYS_MAX + 3 }, () => getPublicKey(generateSecretKey()))
+    const { author, held } = longHistory(keys[0])
+    for (const k of keys.slice(1)) held.push(fake(author, T0 + 1, [['builder', k]]), layer(k, at(441)))
+    const asked: Filter[] = []
+    const exhausted = new Set<string>()
+    const got = await keyStatusOn(canonicalLike(held, asked), author, keys, yes, undefined, { exhausted, nearFirstUse: 'after' })
+    expect(asked.filter((f) => f.kinds?.[0] === 33339)).toHaveLength(NEAR_KEYS_MAX)
+    expect(keys.filter((k) => got.get(k) === 'valid')).toHaveLength(NEAR_KEYS_MAX)
+    // The three left out were never looked for: not benched, so the next check looks for them.
+    expect(exhausted.size).toBe(0)
+    const rest = keys.filter((k) => got.get(k) !== 'valid')
+    expect(rest).toHaveLength(3)
+    const next = await keyStatusOn(canonicalLike(held), author, rest, yes, undefined, { nearFirstUse: 'after' })
+    expect(rest.every((k) => next.get(k) === 'valid')).toBe(true)
+  })
+
+  it(`TV looks near first use for every key, past ${NEAR_KEYS_MAX} (as #1054 did)`, async () => {
+    const keys = Array.from({ length: NEAR_KEYS_MAX + 3 }, () => getPublicKey(generateSecretKey()))
+    const { author, held } = longHistory(keys[0])
+    for (const k of keys.slice(1)) held.push(fake(author, T0 + 1, [['builder', k]]), layer(k, at(441)))
+    const asked: Filter[] = []
+    const got = await keyStatusOn(canonicalLike(held, asked), author, keys, yes, undefined, { nearFirstUse: 'before' })
+    expect(asked.filter((f) => f.kinds?.[0] === 33339)).toHaveLength(NEAR_KEYS_MAX + 3)
+    expect(keys.every((k) => got.get(k) === 'valid')).toBe(true)
+  })
+
+  it('a forged naming near first use counts for nothing: a bad signature, or signed by someone else', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    // No real naming: only forged ones, where only near first use would find them.
+    const real = held.findIndex((e) => e.tags.some((t) => t[0] === 'builder'))
+    held.splice(real, 1)
+    const badSig = fake(author, T0, [['builder', k]])
+    const exhausted = new Set<string>()
+    const notBad = (e: NostrEvent): boolean => e.id !== badSig.id
+    expect((await keyStatusOn(canonicalLike([...held, badSig]), author, [k], notBad, undefined, { exhausted, nearFirstUse: 'after' })).get(k)).toBeUndefined()
+    expect([...exhausted]).toEqual([k])
+    // Signed by another pubkey, and handed back by a relay that does not keep to `authors`.
+    const other = fake(getPublicKey(generateSecretKey()), T0, [['builder', k]])
+    const loose: AskRelay = async (f) => {
+      const r = await canonicalLike(held)(f)
+      // Into the reads near first use only (the pages from the newest are not what is tested here).
+      return f.kinds?.[0] === 3333 && f.limit === HINT_PAGE ? { ...r, events: [...r.events, other] } : r
+    }
+    expect((await keyStatusOn(loose, author, [k], yes, undefined, { nearFirstUse: 'after' })).get(k)).toBeUndefined()
+  })
+
+  it('a second key of the same author: the pages kept are brought up to date, not read again', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const k2 = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    held.push(fake(author, at(200), [['builder', k2]]), layer(k2, at(210)))
+    const walks = new Map<string, AuthorWalk>()
+    let asked: Filter[] = []
+    expect((await keyStatusOn(canonicalLike(held, asked), author, [k], yes, undefined, { walks, nearFirstUse: 'after' })).get(k)).toBe('valid')
+    expect(asked.filter((f) => f.limit === NAMING_PAGE)).toHaveLength(NAMING_PAGES)
+    expect(walks.get(author)?.pages).toBe(NAMING_PAGES)
+    // A key named since: found in what is new.
+    const k3 = getPublicKey(generateSecretKey())
+    held.push(fake(author, at(10_600), [['builder', k3]]))
+    asked = []
+    const got = await keyStatusOn(canonicalLike(held, asked), author, [k2, k3], yes, undefined, { walks, nearFirstUse: 'after' })
+    expect(got.get(k3)).toBe('valid')
+    expect(got.get(k2)).toBe('valid')
+    // Only what is new (since the newest second kept), and near k2's first use: never the pages from the newest again.
+    expect(asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined)).toHaveLength(0)
+    expect(asked.filter((f) => f.limit === NAMING_PAGE).length).toBeLessThanOrEqual(2)
+  })
+
+  it('pages kept that stopped early are read on from where they stopped, and reaching the start voids a key never named', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const k = getPublicKey(generateSecretKey())
+    const k2 = getPublicKey(generateSecretKey())
+    // 1,200 moves; k named at move 1,100 (the first page), k2 at move 300 (the second), nothing names k4.
+    const held: NostrEvent[] = []
+    for (let i = 1; i <= 1_200; i++) held.push(fake(author, at(i), i === 1_100 ? [['builder', k]] : i === 300 ? [['builder', k2]] : []))
+    const walks = new Map<string, AuthorWalk>()
+    let asked: Filter[] = []
+    expect((await keyStatusOn(canonicalLike(held, asked), author, [k], yes, undefined, { walks })).get(k)).toBe('valid')
+    expect(walks.get(author)?.pages).toBe(1)
+    asked = []
+    expect((await keyStatusOn(canonicalLike(held, asked), author, [k2], yes, undefined, { walks })).get(k2)).toBe('valid')
+    // From where the first stopped: the 2nd page, which holds k2's naming; not the 1st again.
+    const deep = asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined)
+    expect(deep).toHaveLength(1)
+    expect(deep[0].until).toBe(at(701))
+    const k4 = getPublicKey(generateSecretKey())
+    expect((await keyStatusOn(canonicalLike(held), author, [k4], yes, undefined, { walks })).get(k4)).toBe('void')
+    expect(walks.get(author)?.start).toBe(true)
+  })
+
+  it('KeyChecks: the naming is kept for ten minutes, then the pages are read again; a key past every read is not asked again for ten minutes', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    let now = 1_000_000
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now })
+    let asked: Filter[] = []
+    expect((await checks.status(canonicalLike(held, asked), author, [k])).get(k)).toBe('valid')
+    expect(asked.filter((f) => f.limit === NAMING_PAGE)).toHaveLength(NAMING_PAGES)
+    // A minute later: the retirements only.
+    now += 60_000
+    asked = []
+    expect((await checks.status(canonicalLike(held, asked), author, [k])).get(k)).toBe('valid')
+    expect(asked.every((f) => (f as Record<string, unknown>)['#R'] !== undefined)).toBe(true)
+    // Past ten minutes: the pages again, so a retirement written since without its R tag is found.
+    held.push(fake(author, at(10_500) + 1, [['builder-retire', k]]))
+    now += IN_GAME_KEY_CHECKS.forgetNamedMs + 1
+    expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('void')
+    // A key whose naming is nowhere near its layers: unknown, and not read for again for ten minutes.
+    const k2 = getPublicKey(generateSecretKey())
+    const lost = longHistory(k2)
+    const far = lost.held.filter((e) => !(e.kind === 33339))
+    asked = []
+    // Not known (a caller reads a key it is not told about as unknown).
+    expect((await checks.status(canonicalLike(far, asked), lost.author, [k2])).get(k2)).toBeUndefined()
+    expect(asked.length).toBeGreaterThan(0)
+    now += 60_000
+    asked = []
+    expect((await checks.status(canonicalLike(far, asked), lost.author, [k2])).get(k2)).toBe('unknown')
+    expect(asked).toHaveLength(0)
+    now += DEEP_UNKNOWN_MS
+    expect((await checks.status(canonicalLike(far, asked), lost.author, [k2])).get(k2)).toBeUndefined()
+    expect(asked.length).toBeGreaterThan(0)
   })
 })

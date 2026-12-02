@@ -54,6 +54,8 @@ import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { DEVELOPED_WORDS, DEVELOP_TAKEN, cardChunkHere, developOffered, hereSurveyedBy, setTerrainSession, surveyTarget, terrainSession, terrainShareHost, useTerrain } from '../useTerrain'
 import { miningRecordFor } from '../miningStats'
+import { INVENTORY_PREFIX, resetInventorySync } from '../inventorySync'
+import { resetKvForTests } from '../../lib/kvStore'
 import {
   CLAIM_MOVING, HOLD_OTHER_KEYS, NEWER_NEEDED, chunkRead, chunkRegionKey, composeView, confirmTags, flush, planeLocked, prepareChunk, readChunks, resetShare, sceneDraws, setShareDeps, shownRevision, surveyedForYou, useShare,
 } from '../terrainShare'
@@ -110,6 +112,10 @@ beforeEach(async () => {
   setTerrainSession(null)
   useTerrain.setState({ active: false, loading: false })
   ;(globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory()
+  // The synced inventory (store/inventorySync.ts) is the last test's: each test is a new load on a new device.
+  resetKvForTests()
+  resetInventorySync()
+  localStorage.removeItem(INVENTORY_PREFIX + me())
   resetShare()
   sceneDraws(true)
   forgetBuilderRecords()

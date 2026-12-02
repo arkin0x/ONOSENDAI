@@ -53,6 +53,7 @@ import { useWalk } from '../store/useWalk'
 import { useFluidWalk } from '../store/fluidSwitch'
 import { useHidesSync } from '../store/hidesSync'
 import { useMiningStats } from '../store/miningStats'
+import { useInventorySync } from '../store/inventorySync'
 import { useStarredChunks } from '../store/starredChunks'
 import { setSfxOn, useSfxOn } from '../store/sfxSwitch'
 import { setChainSettleShown, useChainSettleShown } from '../store/chainSettleSwitch'
@@ -111,7 +112,7 @@ export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: r
   { id: 'movement', title: 'Movement', rows: ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', WALK_LIMITS_ROW] },
   { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask'] },
   { id: 'effects', title: 'Effects', rows: ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx'] },
-  { id: 'sync', title: 'Sync', rows: ['view-hides-sync', 'view-mining-sync', 'view-starred-sync'] },
+  { id: 'sync', title: 'Sync', rows: ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync', 'view-starred-sync'] },
 ]
 
 export function ViewPanel(): JSX.Element {
@@ -134,6 +135,7 @@ export function ViewPanel(): JSX.Element {
   const hidesStatus = useHidesSync((s) => s.status)
   const hidesNote = useHidesSync((s) => s.note)
   const miningSync = useMiningStats((s) => s.enabled)
+  const inventorySync = useInventorySync((s) => s.enabled)
   const starredSync = useStarredChunks((s) => s.enabled)
   const starredStatus = useStarredChunks((s) => s.status)
   const starredNote = useStarredChunks((s) => s.note)
@@ -335,6 +337,16 @@ export function ViewPanel(): JSX.Element {
       hint: 'Your MINING stats on every device signed in as you.',
       on: miningSync,
       set: (v) => useMiningStats.getState().setEnabled(v),
+    },
+    // Your TERRAIN inventory, saved to the relay encrypted to you, so every
+    // device signed in as you holds the same (store/inventorySync.ts; owner,
+    // 2026-11-28). On by default; off keeps it on this device.
+    {
+      id: 'view-inventory-sync',
+      title: 'Sync inventory',
+      hint: 'Your TERRAIN blocks, Compiler and Quarry Charges on every device signed in as you.',
+      on: inventorySync,
+      set: (v) => useInventorySync.getState().setEnabled(v),
     },
     // The chunks you starred on a survey card, saved to the relay encrypted to
     // you, so every device signed in as you lists them (store/starredChunks.ts;

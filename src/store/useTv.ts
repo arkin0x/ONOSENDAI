@@ -65,7 +65,7 @@ import { withoutMuted } from '../lib/muteList'
 import { setTvOn } from './tvOn'
 import { TERRAIN_SCALE_EXP, isTerrainShot, terrainFraming, type TerrainCamera } from '../lib/tv/terrainShot'
 import { terrainCameraFor } from '../lib/tv/terrainCamera'
-import { newTapeTvTerrain, setTvGhostRule, tvTerrainShotBegins, tvTerrainShotReady, startTvTerrain, stopTvTerrain, terrainOn, tvTerrainOn, tvTerrainTick } from './useTvTerrain'
+import { newTapeTvTerrain, setTvGhostRule, tvTerrainShotBegins, tvTerrainPrepare, tvTerrainShotReady, startTvTerrain, stopTvTerrain, terrainOn, tvTerrainOn, tvTerrainTick } from './useTvTerrain'
 
 /** Where an avatar stands on the tape, and since when. */
 export interface TvAvatar {
@@ -557,7 +557,9 @@ function newScanner(): TvScanner {
 async function askBags(ids: string[]): Promise<NostrEvent[]> {
   let whole = true
   const ask: RescanAsk = async (some, opts) => {
-    const answers = await askRelays(some, opts)
+    // A throw is no answer either (askAll counts it as every relay unreachable).
+    let answers: Awaited<ReturnType<RescanAsk>>
+    try { answers = await askRelays(some, opts) } catch (e) { whole = false; throw e }
     if (!canonicalAnswered(answers)) whole = false
     return answers
   }
@@ -580,13 +582,6 @@ function shotPlaces(shot: Shot): ScanPlace[] {
   return [first, ...shot.beats.map((b) => ({ position: b.action.position, plane: b.action.plane }))]
 }
 
-/**
- * The scan, from the engine's tick: the next shots' places handed over
- * ahead, then a look at what is open where the avatars on screen stand,
- * as of the moment on tape. Never during a commercial (tick does not get
- * here under one), and nothing during a hyperjump's line, which shows only
- * its two blocks.
- */
 /** Shots whose bags have been asked about and opened (the scan's prepare landed), this tape. */
 const scanned = new Set<string>()
 /** How long a tape's first shot may wait on TUNING for its bags and its TERRAIN chunks (ms). */
@@ -605,22 +600,37 @@ let holdSince: number | null = null
 function firstShotReady(shot: Shot, now: number): boolean {
   if (holdSince === null) holdSince = now
   if (now - holdSince >= TUNE_HOLD_MS) return true
+  // Its reads asked for now, if the read-ahead has not (ticker lines and a
+  // resting pubkey's shots ahead of it in the queue can put it past
+  // SCAN_AHEAD and TERRAIN_AHEAD).
+  if (scanner) scanAhead(scanner, shot)
+  tvTerrainPrepare(shot)
   const bagsIn = !scanner || shot.item !== undefined || shot.beats.length === 0 || scanned.has(shot.id)
   return bagsIn && tvTerrainShotReady(shot)
 }
 
+/** Hand a shot's places to the scanner, once a tape; `scanned` once its bags are asked about and opened. */
+function scanAhead(sc: TvScanner, shot: Shot): void {
+  if (shot.item || shot.beats.length === 0 || prepared.has(shot.id)) return
+  prepared.add(shot.id)
+  const id = shot.id
+  void sc.prepare(shotPlaces(shot)).finally(() => { if (scanner === sc) scanned.add(id) })
+}
+
+/**
+ * The scan, from the engine's tick: the next shots' places handed over
+ * ahead, then a look at what is open where the avatars on screen stand,
+ * as of the moment on tape. Never during a commercial (tick does not get
+ * here under one), and nothing during a hyperjump's line, which shows only
+ * its two blocks.
+ */
 function scanTick(s: TvState): void {
   const sc = scanner
   if (!sc || sealedSegment(s.shot)) return
   // One prepare a shot, the one on screen first: the worker derives in the
   // order asked, and each shot's bags are asked for as soon as its own keys
   // are in, not after every queued shot's.
-  for (const shot of [s.shot, ...queue.slice(0, SCAN_AHEAD)]) {
-    if (!shot || shot.item || shot.beats.length === 0 || prepared.has(shot.id)) continue
-    prepared.add(shot.id)
-    const id = shot.id
-    void sc.prepare(shotPlaces(shot)).finally(() => { if (scanner === sc) scanned.add(id) })
-  }
+  for (const shot of [s.shot, ...queue.slice(0, SCAN_AHEAD)]) if (shot) scanAhead(sc, shot)
   if (s.tapeTime === null || s.jump?.phase === 'line') return
   const plane = useCyberspace.getState().anchorPlane
   if (looked && looked.scanner === sc && looked.avatars === s.avatars && looked.tapeTime === s.tapeTime && looked.version === sc.version && looked.plane === plane) return

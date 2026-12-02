@@ -202,6 +202,8 @@ export class TvScanner {
     const ids = [...fresh.keys()].filter((id) => !this.asked.has(id))
     for (const id of ids) this.asked.add(id)
     for (let i = 0; i < ids.length; i += this.deps.batch) {
+      // TV ended (stop): the rest are not asked.
+      if (this.stopped) return
       const chunk = ids.slice(i, i + this.deps.batch)
       let events: NostrEvent[]
       this.questions++

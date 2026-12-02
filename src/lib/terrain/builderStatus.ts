@@ -19,35 +19,6 @@ export const NAMING_PAGE = 500
 /** One relay's answer: its events, or the trouble that kept it from answering. */
 export type AskRelay = (filter: Filter) => Promise<{ events: NostrEvent[]; trouble: unknown }>
 
-/**
- * Retirements first; then the author's actions just before where the key
- * was in use (its oldest layer on the relay, and the caller's hint,
- * KeyStatusMore); then the author's
- * movement actions, newest first, until each key's newest naming is found or
- * there are none left. A key never named is void; a read that fails, or a
- * history longer than the pages read, leaves it unknown (asked again later).
- *
- * The hint is there because the pages from the newest end: the owner's key
- * named on 2026-11-25 lay 19,446 actions back a week later, past the 10,000
- * the pages read, so none of its 80 layers counted on Cyberspace TV and no
- * TERRAIN shot of those builds ever played (2026-12-02). From the key's
- * oldest layer the naming was 441 actions back: one or two pages.
- *
- * The retirements are asked with two `#R` filters, one for the keys and one
- * for `all`, never one filter holding both (§4.3 writes them as one): the
- * canonical relay keeps a 64-hex tag value as 32 bytes and a short word as
- * text, and one filter mixing the two is refused ("could not query events")
- * when a key comes first (and may not match the keys when `all` does).
- * Refused, every key stayed unknown, so no one else's layer was ever drawn
- * (2026-11-25).
- */
-/**
- * `named` holds when each key's newest naming was found before, by
- * `${author}|${key}` (a naming never changes once on the relay): a key named
- * after every `all` is valid on the retirements alone, so its author's
- * movement actions are read once, not on every check. Namings found here are
- * added to it.
- */
 /** Pages read back from a key's hint (KeyStatusMore `hints`), and their size: a naming close before the key's first layer is found in one or two. */
 export const HINT_PAGES = 4
 export const HINT_PAGE = 250
@@ -56,13 +27,17 @@ export const HINT_AFTER_S = 10 * 60
 
 /** Pages of a key's own layers read to find its oldest (each layer is one chunk; most keys have far fewer). */
 export const LAYER_PAGES = 3
-export const LAYER_PAGE = 200
+export const LAYER_PAGE = 100
 
 /**
  * When a builder key's oldest layer on the relay was published (unix s),
  * null when it has none there, 'trouble' when the relay could not say. A
- * layer is signed by the key itself, so this is one question by `authors`,
- * a few hundred KB at most for a busy key.
+ * layer is signed by the key itself, so this is one question by `authors`.
+ * Layers are a few KB each as built (the owner's 144 came to under 1 MB), so
+ * a page is small; at the most (LAYER_MAX_BYTES each, lib/terrain/blockLayer)
+ * a page could be 24 MB, which is why it is read only for keys not yet named
+ * and, on TV, not again for ten minutes when it finds nothing
+ * (store/useTvTerrain.ts DEEP_UNKNOWN_MS).
  */
 async function oldestLayerOf(ask: AskRelay, k: string): Promise<number | null | 'trouble'> {
   let oldest: number | null = null
@@ -92,10 +67,50 @@ export interface KeyStatusMore {
    * there, by the author's own signature, and the retirements (§4.4).
    */
   hints?: ReadonlyMap<string, number>
+  /**
+   * Look for each key's naming where it was first used (its oldest layer,
+   * and `hints`) before the pages from the newest. See keyStatusOn for what
+   * this gives up. Off by default.
+   */
+  nearFirstUse?: boolean
   /** Filled with the keys left unknown because the author's history runs past the pages read (not a failed read): asking again soon finds nothing new. */
   exhausted?: Set<string>
 }
 
+/**
+ * Retirements first; then the author's actions just before where the key
+ * was in use, when the caller asks for it (KeyStatusMore `nearFirstUse`:
+ * the key's oldest layer on the relay, and the caller's hints); then the
+ * author's movement actions, newest first, until each key's newest naming is found or
+ * there are none left. A key never named is void; a read that fails, or a
+ * history longer than the pages read, leaves it unknown (asked again later).
+ *
+ * The hint is there because the pages from the newest end: the owner's key
+ * named on 2026-11-25 lay 19,446 actions back a week later, past the 10,000
+ * the pages read, so none of its 80 layers counted on Cyberspace TV and no
+ * TERRAIN shot of those builds ever played (2026-12-02). From the key's
+ * oldest layer the naming was 441 actions back: one or two pages.
+ *
+ * Only on request, as a key found named there is valid on the retirements
+ * the R index gives: one retired without its R tag (against §4.3) is found
+ * only in the pages from the newest, and the in-game viewer still reads
+ * those (store/terrainShareLive.ts asks again every ten minutes for that
+ * reason). Cyberspace TV asks for it: without it, it showed no one's builds.
+ *
+ * The retirements are asked with two `#R` filters, one for the keys and one
+ * for `all`, never one filter holding both (§4.3 writes them as one): the
+ * canonical relay keeps a 64-hex tag value as 32 bytes and a short word as
+ * text, and one filter mixing the two is refused ("could not query events")
+ * when a key comes first (and may not match the keys when `all` does).
+ * Refused, every key stayed unknown, so no one else's layer was ever drawn
+ * (2026-11-25).
+ *
+ * `named` holds when each key's newest naming was found before, by
+ * `${author}|${key}` (a naming never changes once on the relay): a key named
+ * after every `all` is valid on the retirements alone, so its author's
+ * movement actions are read once, not on every check. Namings found here are
+ * added to it.
+ */
 export async function keyStatusOn(ask: AskRelay, author: string, keys: string[], verify: (e: NostrEvent) => boolean, named?: Map<string, number>, more: KeyStatusMore = {}): Promise<Map<string, KeyStatus>> {
   const out = new Map<string, KeyStatus>()
   const own = (es: NostrEvent[]): NostrEvent[] => es.filter((e) => e.pubkey === author && e.kind === ACTION && verify(e))
@@ -124,15 +139,17 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   // an `all` says nothing about a later naming, so that key is left to the
   // pages from the newest below. Two lists, so an old naming found here
   // never stands in for the newest one there.
-  if (left.length) {
+  if (more.nearFirstUse && left.length) {
     const near: NostrEvent[] = [...retirements]
     const nearIds = new Set(near.map((e) => e.id))
     const points = new Map<string, number[]>()
     for (const k of left) {
-      const oldest = await oldestLayerOf(ask, k)
+      // A key that is not 64-hex signs no layer, and the relay may refuse it as an author.
+      const oldest = hex.includes(k) ? await oldestLayerOf(ask, k) : null
       if (oldest === 'trouble') return out
       const hint = more.hints?.get(k)
-      points.set(k, [...new Set([oldest, hint].filter((t): t is number => typeof t === 'number'))])
+      // The earlier first: it is the nearer the naming.
+      points.set(k, [...new Set([oldest, hint].filter((t): t is number => typeof t === 'number'))].sort((a, b) => a - b))
     }
     for (const k of [...left]) {
       for (const point of points.get(k) ?? []) {

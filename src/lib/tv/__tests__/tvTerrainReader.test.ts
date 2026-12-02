@@ -446,6 +446,24 @@ describe('the relay\'s 500-event cap', () => {
     expect(r.asked.filter((f) => f.kinds?.[0] === 3333)).toHaveLength(1)
   })
 
+  it('a relay that does not answer a session\'s window is not asked again for each of its layers', async () => {
+    const a = who()
+    const T = 1_790_000_000
+    const chunks = [0, 1, 2, 3].map((i) => ({ ...BASE, x: BASE.x + 32n * BigInt(i) }))
+    const layers = await Promise.all(chunks.map((base, i) => layerOf(a, { createdAt: T + 120 * i, base })))
+    const r = relay([...layers, moveOf(a, T - 10)])
+    r.valid.add(a.builderPk)
+    let windows = 0
+    const reader = new TvTerrainReader({ ...r.deps, query: async (f) => {
+      if (f.kinds?.[0] === 3333 && f.since !== undefined) { windows++; throw new Error('not heard') }
+      return r.deps.query(f)
+    } })
+    await reader.prepare(chunks)
+    // Undecided (left out), and one question, not one a layer.
+    for (const c of chunks) expect(reader.surveyedAsOf(c, T + 1000)).toBe(false)
+    expect(windows).toBe(1)
+  })
+
   it('asks a batch that may be cut off again in halves, and keeps a single chunk that still is as partial', async () => {
     const a = who()
     const r = relay([await layerOf(a, { createdAt: 1000 }), moveOf(a, 900)])

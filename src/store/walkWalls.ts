@@ -1120,11 +1120,19 @@ export function stepLimit(from: Position, axis: AxisName, dir: 1 | -1, length: b
 }
 
 /**
- * A level step never ends in a slit narrower than the walker (two faces
- * closer together across it than 2 x WALKER_HALF_WIDTH): the width's side
- * lines can start inside a thin wall and pass behind it, so where they land
- * is asked too, and the step ends a gibson short until it is clear. A few
- * gibsons short at most; past that it does not go at all.
+ * Across a level step, a space narrower than this is a slit, not a way: a
+ * quarter of a gibson, twice the walker's width. Hedges built of modules
+ * leave gaps of 0.1 to about 0.2 between them, whose faces are 0.05 to 0.1
+ * from the walker's point; no way anyone means to walk is this narrow.
+ */
+export const SLIT_WIDTH = 0.25
+
+/**
+ * A level step never ends in a slit (two faces closer together across it
+ * than SLIT_WIDTH): the width's side lines can start inside a thin wall and
+ * pass behind it, or pass between two faces wider apart than the walker, so
+ * where the step lands is asked too, and it ends a gibson short until that
+ * is clear. A few gibsons short at most; past that it does not go at all.
  */
 function outOfSlits(from: Position, axis: AxisName, dir: 1 | -1, stop: WallStop, items: readonly WallItem[], up: AxisName): WallStop {
   const side: AxisName = axis !== 'x' && up !== 'x' ? 'x' : axis !== 'y' && up !== 'y' ? 'y' : 'z'
@@ -1133,7 +1141,7 @@ function outOfSlits(from: Position, axis: AxisName, dir: 1 | -1, stop: WallStop,
     const at: Position = { ...from, [axis]: from[axis] + BigInt(dir) * reach }
     const a = faceDistance(at, side, 1, items)
     const b = a === null ? null : faceDistance(at, side, -1, items)
-    if (a === null || b === null || a + b >= 2 * WALKER_HALF_WIDTH) return reach === stop.reach ? stop : { reach, by: null }
+    if (a === null || b === null || a + b >= SLIT_WIDTH) return reach === stop.reach ? stop : { reach, by: null }
     reach -= 1n
   }
   return { reach: 0n, by: null }

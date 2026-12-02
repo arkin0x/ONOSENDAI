@@ -51,7 +51,7 @@ import { useCyberspace } from '../useCyberspace'
 import { tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
-import { WALKER_HALF_WIDTH, clearWalls, faceDistance, stepLimit, wallItemsAt, wallsBuilt, type WallItem } from '../walkWalls'
+import { SLIT_WIDTH, WALKER_HALF_WIDTH, clearWalls, faceDistance, stepLimit, wallItemsAt, wallsBuilt, type WallItem } from '../walkWalls'
 import { walkStep } from '../walkStep'
 import { fluidState, resetFluid, tickFluid } from '../walkFluid'
 import { useFluidWalk } from '../fluidSwitch'
@@ -184,7 +184,13 @@ describe('hedge modules, step by step (store/walkWalls.ts stepLimit, store/walkS
     expect(walkStep(at([2, 0, 0]), 'z', -1, 1n, slit, false).to).toEqual(at([2, 0, 0]))
     // A long step stops at its mouth, a gibson short of the first slit gibson.
     expect(stepLimit(at([2, 0, 2]), 'z', -1, 3n, slit, false, null, 'y').reach).toBe(2n)
-    // Walls 0.3 apart are a passage the walker fits: it walks in.
+    // Walls 0.2 apart are still a slit (SLIT_WIDTH): the walker fits, but no one means to walk there.
+    clearWalls()
+    const narrow = thin(0.2)
+    await built(narrow)
+    expect(stepLimit(at([2, 0, 0]), 'z', -1, 1n, narrow, false, null, 'y').reach).toBe(0n)
+    // Walls 0.3 apart are a way: it walks in.
+    expect(SLIT_WIDTH).toBeLessThan(0.3)
     clearWalls()
     const wide = thin(0.3)
     await built(wide)

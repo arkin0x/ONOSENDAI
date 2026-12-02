@@ -22,25 +22,6 @@
  * composerKnowsWebGL2). A context that still fails to open later (memory,
  * too many tabs) is the app's to say: hud/CrashNote around the 3D view.
  *
- * Before both, Apple: any iPhone, iPad or Mac gets "Apple compatibility is
- * coming. Please use any other device." and nothing starts (arkinox,
- * 2026-12-01: the latest iPhone and macOS are equally broken; the tutorial's
- * chest never appears). iPadOS 13 and later reports Macintosh, so the one
- * check covers iPads; a Macintosh whose navigator.platform is not a Mac
- * (Firefox for Android's desktop site, on Linux) is let in. Chrome on a Mac
- * works (arkinox, 2026-12-01), so it is let in too, with every browser built
- * on it (Edge, Brave, Opera, Arc), by the Chrome/ in its user agent; an iPad
- * never says Chrome/ (Chrome there is CriOS), and a Mac reports no touch
- * points, which keeps out an iPad that pretends. The page has a LOAD ANYWAY
- * button that lets the device in for good, as ?apple=1 does (it reloads, or
- * goes to ?apple=1 when the page was opened with ?apple=0 or the browser
- * keeps nothing). For testing on Apple hardware, open any page with
- * ?apple=1: the device is let in and remembers it (localStorage
- * onosendai.appleTest, a dot and not the colon of the keys kvStore moves to
- * IndexedDB, so it stays where this script can read it); ?apple=0 puts it
- * back behind the door. Remove this
- * block once Apple works.
- *
  * Then the watch. If the app's first script never runs (a script the browser
  * cannot read, a chunk that never arrives), the page says the app could not
  * start, with the reason and RELOAD, instead of the wordmark forever.

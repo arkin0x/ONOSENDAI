@@ -18,7 +18,7 @@ import { makeBlocksClient, type GroundAnswer } from './makeBlocksClient'
 
 const field = makeBlocksClient()
 
-/** How many grounds are kept: the field's 5 by 5 by 5 at two revisions fits, about 32 KB each. */
+/** How many grounds are kept, about 32 KB each (5 MB): the field's 5 by 5 by 5 at one revision, and room for a second revision of some. */
 export const GROUNDS_KEPT = 160
 
 /**

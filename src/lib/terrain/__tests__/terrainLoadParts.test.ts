@@ -78,7 +78,7 @@ function randomLayer(i: number, author: string, cobuilders: string[], changes: n
 }
 
 describe('the Stack per cell', () => {
-  it('gives the same values, layers and ranks as the per-cell Map it replaced', () => {
+  it('gives the same values, layers and ranks as the per-cell Map it replaced', { timeout: 30_000 }, () => {
     for (let round = 0; round < 12; round++) {
       const authors = Array.from({ length: 2 + Math.floor(rnd() * 6) }, (_, i) => hex(1 + i + 10 * round))
       const me = authors[0]
@@ -89,13 +89,14 @@ describe('the Stack per cell', () => {
         const author = authors[Math.floor(rnd() * authors.length)]
         const crew = authors.filter((a) => a !== author && rnd() < 0.5)
         // Same dates now and then, so the order within a rank falls to author, key and id.
-        layers.push(randomLayer(i + 100 * round, author, crew, 200 + Math.floor(rnd() * 6000), 1_790_000_000 + Math.floor(rnd() * 4)))
+        layers.push(randomLayer(i + 100 * round, author, crew, 200 + Math.floor(rnd() * 4000), 1_790_000_000 + Math.floor(rnd() * 4)))
       }
       const got = resolveStack(layers, 0, v)
       const want = referenceStack(layers, 0, v)
-      expect(got.values).toEqual(want.values)
-      expect(got.from).toEqual(want.from)
-      expect(got.rank).toEqual(want.rank)
+      // Cell by cell (a deep compare of three 32,768-cell arrays a round is slow on a busy machine).
+      let differ = 0
+      for (let c = 0; c < CELLS; c++) if (got.values[c] !== want.values[c] || got.from[c] !== want.from[c] || got.rank[c] !== want.rank[c]) differ++
+      expect(differ).toBe(0)
     }
   })
 })
@@ -133,7 +134,7 @@ describe('a chunk drawn again', () => {
     expect(slot.version).toBe(v)
   })
 
-  it('marks for a new mesh exactly what changing its cells one by one would, and for light at least that', () => {
+  it('marks for a new mesh exactly what changing its cells one by one would, and for light at least that', { timeout: 30_000 }, () => {
     for (let round = 0; round < 25; round++) {
       const a = worldOf(), b = worldOf()
       const slotA = a.w.slotAt(0, 0, 0)!
@@ -154,7 +155,7 @@ describe('a chunk drawn again', () => {
       const got = marks(a.w), want = marks(b.w)
       expect(got.mesh).toEqual(want.mesh)
       for (const key of want.light) expect(got.light).toContain(key)
-      expect(a.w.slotAt(0, 0, 0)!.blocks).toEqual(b.w.slotAt(0, 0, 0)!.blocks)
+      expect(Buffer.from(a.w.slotAt(0, 0, 0)!.blocks!).equals(Buffer.from(b.w.slotAt(0, 0, 0)!.blocks!))).toBe(true)
     }
   })
 

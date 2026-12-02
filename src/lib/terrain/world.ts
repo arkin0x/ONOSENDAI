@@ -253,8 +253,6 @@ export class TerrainWorld {
     const slot = this.slotByKey(key)
     if (!slot || blocks.length !== CELLS) return
     const was = slot.blocks
-    // Another ground under the same blocks still counts as a change for whatever keeps the chunk by its version.
-    const reground = slot.generated !== generated
     slot.generated = generated
     slot.blocks = blocks
     slot.surveyed = true
@@ -276,7 +274,8 @@ export class TerrainWorld {
       if (z < z0) z0 = z
       if (z > z1) z1 = z
     }
-    if (x1 < 0) { if (reground) slot.version++; return }
+    // The version follows the blocks alone: what keeps the ground as well keys on the revision or the ground itself.
+    if (x1 < 0) return
     slot.version++
     slot.dirty = true
     // A neighbour's faces change only where a changed cell is on the wall they share (NEIGHBOURS' order: -x +x -y +y -z +z).

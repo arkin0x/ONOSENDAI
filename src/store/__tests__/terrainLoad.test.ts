@@ -62,7 +62,7 @@ import { nip19 } from 'nostr-tools'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
-import { chunkRegionKey, readNear, resetShare, sceneDraws, setShareDeps } from '../terrainShare'
+import { chunkRegionKey, chunksAround, readChunks, resetShare, sceneDraws, setShareDeps } from '../terrainShare'
 import { chunkKey, chunkOf, type ChunkBase } from '../../lib/terrain/coords'
 import { generate, type GroundRevision } from '../../lib/terrain/generate'
 import { EMPTY } from '../../lib/terrain/blocks'
@@ -82,6 +82,9 @@ const me = (): string => useCyberspace.getState().identity.pubkey
 
 /** The mock relay: answers after RELAY_MS, as a relay a continent away does. */
 const RELAY_MS = 60
+/** The relay's delay now (raised to time the read again: a delay this long leaves no room for a busy machine's jitter). */
+let relayMs = RELAY_MS
+const SLOW_MS = 400
 /** A builder key's status takes longer: the author's movement actions are paged through (lib/terrain/builderStatus.ts). */
 const STATUS_MS = 250
 let held: NostrEvent[] = []
@@ -165,6 +168,7 @@ beforeEach(async () => {
   asked = 0
   made.n = 0
   opened.n = 0
+  relayMs = RELAY_MS
   Object.assign(flight, { query: 0, queryPeak: 0, status: 0, statusPeak: 0 })
   statusAsks.clear()
   useWalk.setState({ gravity: false })
@@ -176,7 +180,7 @@ beforeEach(async () => {
     query: async (f) => {
       asked++
       if (f.kinds?.includes(LAYER_KIND)) flight.queryPeak = Math.max(flight.queryPeak, ++flight.query)
-      await settle(RELAY_MS)
+      await settle(relayMs)
       if (f.kinds?.includes(LAYER_KIND)) flight.query--
       return held.filter((e) => matches(f, e))
     },
@@ -198,7 +202,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
-  sceneDraws(false)
+  resetShare()
 })
 
 describe('loading a field round heavily changed chunks', () => {
@@ -264,11 +268,16 @@ describe('loading a field round heavily changed chunks', () => {
       expect(s.world.slotByKey(chunkKey(t.base))!.blocks).toEqual(want2)
     }
 
-    // The read every 12 seconds (and on every chunk crossed): the same layers, read again.
+    // The read every 12 seconds (and on every chunk crossed): the same layers, read again. The timed reads stop first
+    // (no scene draws), and any read still out ends, so this one is timed alone.
+    sceneDraws(false)
+    await settle(600)
     const m0 = made.n, o0 = opened.n, a0 = asked, sets0 = [...setCalls.values()].reduce((a, b) => a + b, 0), meshes0 = loop.meshes, lights0 = loop.lights
+    relayMs = SLOW_MS
     const t1 = performance.now()
-    await readNear(true)
+    await readChunks(chunksAround(HEAD, 0))
     const reread = performance.now() - t1
+    relayMs = RELAY_MS
     const rereadSets = [...setCalls.values()].reduce((a, b) => a + b, 0) - sets0
     for (const t of theirs) expect(s.world.slotByKey(chunkKey(t.base))!.blocks).toBeTruthy()
 
@@ -291,8 +300,9 @@ describe('loading a field round heavily changed chunks', () => {
     expect(opened.n - o0).toBe(0)
     expect(made.n - m0).toBe(0)
     expect(rereadSets).toBe(0)
-    // And so it takes about one wait for the relay. Asked one batch after another, as before, it could never take less
-    // than five (the ring's 125 chunks are five batches): the bound leaves room for a busy machine.
-    expect(reread).toBeLessThan(5 * RELAY_MS)
+    // And so it takes two waits for the relay (the ring's 125 chunks are five batches, three at a time). Asked one batch
+    // after another, as before, it could never take less than five: the bound leaves 800 ms for a busy machine.
+    expect(reread).toBeGreaterThanOrEqual(2 * SLOW_MS - 20)
+    expect(reread).toBeLessThan(4 * SLOW_MS)
   })
 })

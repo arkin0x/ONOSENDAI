@@ -1691,12 +1691,16 @@ export function readNear(force = false): Promise<void> {
   keepReading()
   const at = host.head()
   // The same chunks while you stay in the one you stand in: nothing to work out on every step.
-  const rk = chunkKey(chunkOf(at.x, at.y, at.z, s.plane))
+  const c = chunkOf(at.x, at.y, at.z, s.plane)
+  const rk = chunkKey(c)
   if (!force && rk === s.readKey) return reading ?? Promise.resolve()
   // The chunk you stand in first, then out from it: the ground under you is stacked and drawn first.
-  const c = chunkOf(at.x, at.y, at.z, s.plane)
-  const away = (b: ChunkBase): bigint => { const m = (v: bigint): bigint => (v < 0n ? -v : v); const dx = m(b.x - c.x), dy = m(b.y - c.y), dz = m(b.z - c.z); return dx > dy ? (dx > dz ? dx : dz) : (dy > dz ? dy : dz) }
-  const bases = chunksAround(at, s.plane).sort((a, b) => (away(a) < away(b) ? -1 : away(a) > away(b) ? 1 : 0))
+  const away = (b: ChunkBase): number => Math.max(
+    Math.abs(Number((b.x - c.x) / 32n)),
+    Math.abs(Number((b.y - c.y) / 32n)),
+    Math.abs(Number((b.z - c.z) / 32n)),
+  )
+  const bases = chunksAround(at, s.plane).sort((a, b) => away(a) - away(b))
   const now = current().now()
   if (!force && now - lastRead < READ_GAP_MS) {
     trailing ??= setTimeout(() => { trailing = null; void readNear() }, READ_GAP_MS)
@@ -1723,10 +1727,12 @@ export async function readChunks(bases: ChunkBase[]): Promise<void> {
   for (const b of bases) byLookup.set(chunkRegionKey(b).lookupId, b)
   // In batches: the relay sends at most 500 events for one filter, so a busy ring asked at once would lose its older layers.
   const ids = [...byLookup.keys()]
-  const asks: Array<Promise<NostrEvent[]>> = []
-  for (let i = 0; i < ids.length; i += READ_BATCH) asks.push(d.query({ kinds: [LAYER_KIND], '#d': ids.slice(i, i + READ_BATCH) }))
-  // The batches asked together, not one after another: one wait for the relay, not five.
-  const events = (await Promise.all(asks)).flat()
+  const batches: string[][] = []
+  for (let i = 0; i < ids.length; i += READ_BATCH) batches.push(ids.slice(i, i + READ_BATCH))
+  // A few batches at a time, not one after another (two waits for the relay, not five), and never more at once than
+  // RELAY_AT_ONCE: the relay closes a client's oldest subscription past its cap, which may be one of the app's own.
+  const events: NostrEvent[] = []
+  await inParallel(batches, RELAY_AT_ONCE, async (b) => { events.push(...await d.query({ kinds: [LAYER_KIND], '#d': b })) })
   for (const ev of events) {
     const shape = layerShape(ev)
     if (!shape || !byLookup.has(shape.lookupId)) continue
@@ -1735,15 +1741,16 @@ export async function readChunks(bases: ChunkBase[]): Promise<void> {
     if (!was || ev.created_at > was.created_at || (ev.created_at === was.created_at && ev.id < was.id)) list.set(ev.pubkey, ev)
     s.seen.set(shape.lookupId, list)
   }
-  // Every builder key here asked after at once (each author's keys together), before any chunk is stacked: a chunk
-  // three people built in never waits for three lookups one after another, nor the next chunk for its own.
+  // Every builder key here asked after together (each author's keys in one lookup, a few authors at a time), before
+  // any chunk is stacked: a chunk three people built in never waits for three lookups one after another, nor the next
+  // chunk for its own.
   const keysOf = new Map<string, Set<string>>()
   for (const [lookupId, base] of byLookup) for (const [author, ks] of candidates(s, base, lookupId).byAuthor) {
     const set = keysOf.get(author) ?? new Set<string>()
     for (const k of ks) set.add(k)
     keysOf.set(author, set)
   }
-  await inParallel([...keysOf], STATUS_LOOKUPS, ([author, ks]) => statusesOf(author, [...ks]))
+  await inParallel([...keysOf], RELAY_AT_ONCE, ([author, ks]) => statusesOf(author, [...ks]))
   for (const [lookupId, base] of byLookup) {
     await stackChunk(s, base, lookupId)
     s.read.add(chunkKey(base))
@@ -1751,8 +1758,12 @@ export async function readChunks(bases: ChunkBase[]): Promise<void> {
   updateCrewOf(s)
 }
 
-/** How many authors' builder keys are asked after at a time. */
-export const STATUS_LOOKUPS = 6
+/**
+ * How many asks of the relay a read has out at once (layer batches, then builder-key lookups): it used to be one.
+ * The canonical relay keeps at most 10 subscriptions per client and closes the oldest past that, and the app holds
+ * others of its own on the same connection.
+ */
+export const RELAY_AT_ONCE = 3
 
 /** Run `f` over `items`, at most `n` at a time. */
 async function inParallel<T>(items: readonly T[], n: number, f: (item: T) => Promise<unknown>): Promise<void> {
@@ -1871,6 +1882,9 @@ async function stackChunk(s: Session, base: ChunkBase, lookupId: string): Promis
     if (!allowed.has(shape.author)) continue
     const st = status.get(`${shape.author}|${ev.pubkey}`) ?? 'unknown'
     const again = st === 'valid' ? had?.get(ev.id) : undefined
+    // A key not known for now (the relay did not answer): its layer does not count this time, as ever, but what it
+    // read is kept for when the key is known again.
+    if (st === 'unknown' && had?.has(ev.id)) kept.set(ev.id, had.get(ev.id)!)
     if (again) {
       kept.set(ev.id, again)
       layers.push(again.layer)

@@ -75,6 +75,16 @@ describe('the deploy cards\' order', () => {
     expect(opensOn()).toBe('turn')
   })
 
+  it('audio: FADE START, FADE END, then HEIGHT, STEP, then the rest of the audio cards', () => {
+    useShards.getState().startDeployAudio({
+      title: 'Drip', about: '', url: 'https://blossom.test/' + 'ab'.repeat(32), mime: 'audio/mpeg', hash: 'ab'.repeat(32),
+      originalHash: 'cd'.repeat(32), size: 2048, keyHex: 'ef'.repeat(32), nonceHex: '01'.repeat(12), autoplay: true, loop: true, retrigger: 'once', walkOnly: false,
+    })
+    expect(order().slice(0, 4)).toEqual(['fade', 'fadeend', 'height', 'step'])
+    expect(order()).toContain('start')
+    expect(opensOn()).toBe('fade')
+  })
+
   it('a message: HEIGHT, STEP, then the bag', () => {
     useShards.getState().startDeployMessage('order test')
     expect(order()).toEqual(['height', 'step', ...BAG])
@@ -88,7 +98,9 @@ describe('the deploy cards\' order', () => {
     const lists = [...block.matchAll(/^\s*(?:const ordered[^=]*= intoChest\s*)?[?:] \[(.*)\]\s*$/gm)].map((m) => m[1].split(',').map((x) => x.trim()))
     expect(lists.length).toBe(8)
     // Every entry counts, spreads too (the PORTAL and audio cards), so nothing can slip in ahead of the four.
-    for (const l of lists) {
+    // Audio alone opens on its fade cards (owner, 2026-12-02): they come off the front first.
+    for (const all of lists) {
+      const l = all[0] === '...audioLead' ? all.slice(1) : all
       const four = lead.filter((c) => l.includes(c))
       expect(four.length, l.join(' ')).toBeGreaterThan(0)
       expect(l.slice(0, four.length), l.join(' ')).toEqual(four)

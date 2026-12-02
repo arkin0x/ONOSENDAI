@@ -71,6 +71,14 @@ wireLocalObjects()
  * change made meanwhile kept.
  */
 const HYDRATE_WAIT_MS = 10_000
+/**
+ * The chain's own part of that wait. A long chain's first read can take far
+ * longer (2026-11-30: about a minute for the owner's 20,000 moves, before
+ * they were kept compact), and past this the app draws with the chip saying
+ * LOADING SAVED CHAIN (store/useCyberspace.ts chainLoad), so the page is never
+ * black, nor the chip blank, while it comes.
+ */
+const CHAIN_DRAW_WAIT_MS = 1_000
 /** The workshop's read starts at the first frame, or after this when no frame comes (a tab loaded hidden draws none). */
 const WORKSHOP_AFTER_MS = 1_500
 
@@ -110,7 +118,7 @@ function boot(): void {
   setTimeout(draw, HYDRATE_WAIT_MS)
   void Promise.allSettled([
     hydrateHidden().finally(() => markBoot('hidden')),
-    chainReadyToDraw().finally(() => markBoot('chain')),
+    Promise.race([chainReadyToDraw().finally(() => markBoot('chain')), new Promise<void>((resolve) => setTimeout(resolve, CHAIN_DRAW_WAIT_MS))]),
     ...(isWorkshopPath(location.pathname) ? [readWorkshop()] : []),
   ]).then(draw, draw)
 }

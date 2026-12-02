@@ -2,7 +2,7 @@
  * ownCatchUp.test.ts - a device far behind your other device catches up
  * without freezing, keeps what it fetched, shows where you are at once, and
  * makes no move until it is caught up (owner's tablet, 2026-11-27: about
- * 3,800 moves made on the phone; the tablet sat on CHECKING YOUR CHAIN, then
+ * 3,800 moves made on the phone; the tablet sat on COMPARING WITH RELAYS, then
  * CHAIN NOT CHECKED after a force-close).
  *
  * What would go wrong silently:

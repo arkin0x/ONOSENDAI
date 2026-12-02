@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import type { Filter } from 'nostr-tools'
 import type { NostrEvent } from '../../events'
 import type { RelayAnswer } from '../../relayOutcome'
-import { CAP_SUSPECT, FIRST_WINDOW_S, TapeReader, TapeUnanswered, askAll, beatOf, itemOf, randomStart } from '../tape'
+import { CAP_SUSPECT, FIRST_WINDOW_S, TapeReader, TapeUnanswered, V2_EPOCH, askAll, beatOf, itemOf, newestStart, parseStartFloor, randomStart } from '../tape'
 import { PLACEHOLDER } from '../../comments'
 import { avatarTemplate } from '../../avatar'
 import { newShard, toPayload } from 'sno-core/shards'
@@ -187,5 +187,36 @@ describe('randomStart', () => {
 
   it('gives up on an empty tape', async () => {
     expect(await randomStart(0, relay([]).ask, 1000, () => 0.5)).toBeNull()
+  })
+})
+
+describe('newestStart (a floor too quiet to pick from)', () => {
+  it('starts on the newest move', async () => {
+    expect(await newestStart(relay([spawn(500), spawn(700), spawn(600)]).ask, 1000)).toBe(700)
+  })
+  it('none on an empty tape', async () => {
+    expect(await newestStart(relay([]).ask, 1000)).toBeNull()
+  })
+})
+
+describe('parseStartFloor (/tv?start=YYYYMMDDHH, UTC)', () => {
+  const NOW = Date.UTC(2026, 11, 2, 0) / 1000
+  it('reads a date and a 24-hour hour as UTC', () => {
+    expect(parseStartFloor('?start=2026112818', NOW)).toBe(Date.UTC(2026, 10, 28, 18) / 1000)
+    expect(parseStartFloor('?broadcast=1&tvTerrain=1&start=2026120100', NOW)).toBe(Date.UTC(2026, 11, 1, 0) / 1000)
+    expect(parseStartFloor('?start=2026113023', NOW)).toBe(Date.UTC(2026, 10, 30, 23) / 1000)
+  })
+  it('takes a date alone as its midnight', () => {
+    expect(parseStartFloor('?start=20261128', NOW)).toBe(Date.UTC(2026, 10, 28) / 1000)
+  })
+  it('an hour still to come is this hour', () => {
+    expect(parseStartFloor('?start=2026120218', NOW + 1800)).toBe(NOW)
+  })
+  it('none, junk and an hour that is not real give none', () => {
+    for (const q of ['', '?start=', '?start=abc', '?start=2026-11-28', '?start=202611281', '?start=2026113124', '?start=2026113118', '?start=2026022918', '?start=20261128180'])
+      expect(parseStartFloor(q, NOW)).toBeNull()
+  })
+  it('one before v2 is V2_EPOCH', () => {
+    expect(parseStartFloor('?start=2026010100', NOW)).toBe(V2_EPOCH)
   })
 })

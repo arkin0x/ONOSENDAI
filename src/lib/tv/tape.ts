@@ -388,7 +388,8 @@ export const START_LOOK_S = 6 * 60 * 60
  * Where a tape starts: a random event (ruled 2026-10-18), found by picking a
  * random moment between `first` and now, reading the events after it, and
  * taking one of those at random. A random moment alone would usually land in
- * dead air. A few tries, then the earliest event after the last moment tried.
+ * dead air. A few tries, then null (newestStart is the fallback when a floor
+ * leaves only a short, quiet stretch).
  */
 export async function randomStart(first: number, ask: Ask, now = Math.floor(Date.now() / 1000), rand: () => number = Math.random): Promise<number | null> {
   for (let tries = 0; tries < 6; tries++) {
@@ -399,4 +400,42 @@ export async function randomStart(first: number, ask: Ask, now = Math.floor(Date
     return events[Math.floor(rand() * events.length)].created_at
   }
   return null
+}
+
+/** The address argument that sets the earliest a tape can start: /tv?start=2026112818. */
+export const START_PARAM = 'start'
+
+/**
+ * The earliest second an address lets a tape start at (/tv?start=YYYYMMDDHH,
+ * UTC, the hour on a 24-hour clock; the hour may be left off for midnight), or
+ * null for none and for one that does not read as a real hour. Every tape's
+ * random start is then picked from that hour on, rather than from V2_EPOCH, so
+ * recent things (TERRAIN's blocks) can be watched without waiting for the dice
+ * (the reader still opens a shot's length before the picked move, so a trip is
+ * seen from its start). One before V2_EPOCH is V2_EPOCH; one in the future is
+ * the current hour.
+ */
+export function parseStartFloor(search: string, now = Math.floor(Date.now() / 1000)): number | null {
+  let v: string | null
+  try { v = new URLSearchParams(search).get(START_PARAM) } catch { return null }
+  const m = v === null ? null : /^(\d{4})(\d{2})(\d{2})(\d{2})?$/.exec(v.trim())
+  if (!m) return null
+  const [y, mo, d, h] = [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 0 : Number(m[4])]
+  const ms = Date.UTC(y, mo - 1, d, h)
+  const back = new Date(ms)
+  // Date.UTC rolls a 31 November or an hour 24 over into the next day: not a real hour.
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d || back.getUTCHours() !== h) return null
+  // An hour still to come (a local hour typed ahead of UTC) is this hour.
+  const t = Math.min(Math.floor(ms / 1000), now - (now % 3600))
+  return Math.max(V2_EPOCH, t)
+}
+
+/**
+ * The newest move on the tape, for a tape whose floor (/tv?start=) leaves a
+ * stretch too quiet for randomStart: the latest thing that happened rather
+ * than NO SIGNAL. Null when the relays hold none.
+ */
+export async function newestStart(ask: Ask, now = Math.floor(Date.now() / 1000)): Promise<number | null> {
+  const beats = readAnswers(await ask({ kinds: [ACTION_KIND], until: now, limit: WINDOW_LIMIT })).events.filter((e) => beatOf(e) !== null)
+  return beats.length === 0 ? null : Math.max(...beats.map((e) => e.created_at))
 }

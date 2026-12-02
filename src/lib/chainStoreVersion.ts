@@ -34,3 +34,10 @@ export const CHAIN_STORE_VERSION: 1 | 2 = 2
  * the app with ?chainstore=trial and saying yes on screen (lib/chainStore.ts).
  */
 export const CHAIN_ROWS_ON_WEBKIT: boolean = false
+
+/**
+ * The compact form's switch, and why it is a switch and never a revert, is
+ * lib/chainCompactVersion.ts (CHAIN_COMPACT). NEVER REVERT the compact form's
+ * code (#1033): a build from before it cannot read a compact row, and would cut
+ * the chain at the first one, unsent moves after it too. Switch it off there.
+ */

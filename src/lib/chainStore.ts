@@ -17,24 +17,30 @@
  *
  * Nothing here can cost the chain in memory. A commit that fails leaves the
  * chain in hand where it is, and what has not landed is kept in a small
- * localStorage key, the actions not yet in the rows and nothing else, until a
+ * localStorage key, the actions not yet in the rows that no relay has either, until a
  * later commit takes them: a full disk, a private window that refuses
  * IndexedDB, a page closed with a write on its way. That key is not a copy of
  * the chain. It holds what no other store has, and only while that is so.
  */
 
-import { TAB_ID, callEventDb, eventDbAvailable, probeWhereItRuns } from './eventDb/client'
+import { TAB_ID, WORKER_PATIENCE_MS, callEventDb, eventDbAvailable, probeWhereItRuns } from './eventDb/client'
 import { PROBE_VERSION } from './eventDb/probe'
 import { checkVersion, useVersionGate } from './versionGate'
-import type { ChainCommit, ChainRead, ChainRecord, ChainSource, MigrationResult } from './eventDb/chainRows'
+import { BATCH_FROM_ROWS, type ChainCommit, type ChainRead, type ChainRecord, type ChainSource, type MigrationResult, type SlimRun } from './eventDb/chainRows'
 import type { Nip01Flag } from './eventDb/schema'
 import { CHAIN_ROWS_ON_WEBKIT, CHAIN_STORE_VERSION } from './chainStoreVersion'
+import { CHAIN_COMPACT } from './chainCompactVersion'
+import { previewHost } from './blueprint/devGrant'
 import { checkSignatures, sigCheckDeadlineMs } from './sigCheck'
+import { CANONICAL_URL, flushCanonicalNotes } from './canonicalHeld'
+import { eventBytes } from './slimEvent'
 import { rulesHeld, type NostrEvent } from './events'
 import { laneNow, laneSince } from './walkLaneStats'
 
 /** The patience of a read: the same 3 s the old store's reads have (lib/chainDb.ts). */
 let readPatienceMs = 3_000
+/** How long a look before a move waits for this tab's own commit before it reads the record anyway (rowsHead). */
+const ownWaitMs = (): number => readPatienceMs / 3
 /** How long the publisher waits for an action to land before it goes on without knowing. */
 let landPatienceMs = 3_000
 /** How long an action that must land may wait before the person is told the store stopped answering. */
@@ -147,6 +153,71 @@ useVersionGate.subscribe((s, prev) => {
   }
 })
 
+const COMPACT_OFF_KEY = 'onosendai:chain-compact-off'
+/** Compaction is off on this page: the deploy said so, now or on an earlier load (compactionAllowed). */
+let compactOff = ((): boolean => { try { return localStorage.getItem(COMPACT_OFF_KEY) !== null } catch { return false } })()
+
+/** The compaction switch, as the deploy's version file says it (lib/chainCompactVersion.ts CHAIN_COMPACT). */
+useVersionGate.subscribe((s, prev) => {
+  if (!s.deployed || s.deployed === prev.deployed) return
+  const yes = s.deployed.chainCompact === 1
+  try {
+    if (yes) localStorage.removeItem(COMPACT_OFF_KEY)
+    else localStorage.setItem(COMPACT_OFF_KEY, String(s.deployed.chainCompact ?? 'absent'))
+  } catch { /* private mode: it holds for this page */ }
+  if (!yes && !compactOff && !compactionForced()) console.warn('[chain] the deploy turned compaction off: nothing more is kept compact on this page')
+  compactOff = !yes
+})
+
+/**
+ * Whether checked actions may be kept compact now (lib/slimEvent.ts): this
+ * build does it, the chain is in rows, and the deploy said yes (asked within
+ * the last minute; no answer is no). Off, nothing more is compacted, and what is
+ * compact already stays readable.
+ */
+export async function compactionAllowed(): Promise<boolean> {
+  if (!rowsWanted()) return false
+  if (compactionForced()) return true
+  if (CHAIN_COMPACT !== 1 || compactOff) return false
+  await checkVersion({ maxAgeMs: 60_000, timeoutMs: deployPatienceMs }).catch(() => null)
+  return !compactOff && useVersionGate.getState().deployed?.chainCompact === 1
+}
+
+/** compactionAllowed as last known, without asking the deploy: for a decision that cannot wait (an adoption). */
+export function compactionKnownAllowed(): boolean {
+  if (!rowsWanted()) return false
+  return compactionForced() || (CHAIN_COMPACT === 1 && !compactOff && useVersionGate.getState().deployed?.chainCompact === 1)
+}
+
+const FORCE_KEY = 'onosendai:chain-compact-force'
+
+/**
+ * ?compact=1 turns compaction on for this browser on a preview or a local
+ * build, whatever the deploy says; ?compact=0 turns that off again. Only on a
+ * preview host (lib/blueprint/devGrant.ts previewHost: a Vercel preview, a
+ * local or dev build), so the flag is never even stored anywhere else.
+ */
+function forceFromUrl(): void {
+  if (!previewHost()) return
+  try {
+    const asked = new URLSearchParams(location.search).get('compact')
+    if (asked === '1') localStorage.setItem(FORCE_KEY, '1')
+    else if (asked === '0') localStorage.removeItem(FORCE_KEY)
+  } catch { /* no location, or no storage: nothing forced */ }
+}
+forceFromUrl()
+
+/**
+ * Whether compaction is forced on for this browser (?compact=1): for the
+ * owner's test of it on a preview build with his real account, before the
+ * deploy turns it on for everyone (lib/chainCompactVersion.ts). Only on a
+ * preview host (previewHost), whatever is stored.
+ */
+export function compactionForced(): boolean {
+  if (!previewHost()) return false
+  try { return localStorage.getItem(FORCE_KEY) !== null } catch { return false }
+}
+
 /**
  * Whether a chain may be moved into rows now. Only on a yes from the deploy: no
  * answer (offline, a slow link) leaves the chain where it is until a later load,
@@ -202,13 +273,22 @@ export function clearMarker(pubkey: string): void {
   try { localStorage.removeItem(markerKey(pubkey)) } catch { /* private mode */ }
 }
 
+/**
+ * The worker's patience for a whole chain's read. The read's own answer comes
+ * within readPatienceMs or late (onLate); this is only when the worker is given
+ * up, and a worker still reading a long chain written whole (140 MB for the
+ * owner's 20,000 moves before the compact form) is alive: given up at 30 s, the
+ * read started again on the main thread, and every call after it ran there too.
+ */
+const READ_CHAIN_PATIENCE_MS = 120_000
+
 /** What a read found. As with lib/chainDb.ts: `unreadable` and `timeout` are never "none". */
 export type RowsRead = ChainRead | null | 'unreadable' | 'timeout'
 
 /** The chain kept in rows for `pubkey`, in at most the read's patience; `onLate` is handed the real answer when that ran out. */
 export function readRows(pubkey: string, onLate?: (late: ChainRead | null | 'unreadable') => void): Promise<RowsRead> {
   const read: Promise<ChainRead | null | 'unreadable'> = rowsSettled(pubkey)
-    .then(() => callEventDb('readChain', [pubkey], 30_000))
+    .then(() => callEventDb('readChain', [pubkey, CANONICAL_URL], READ_CHAIN_PATIENCE_MS))
     .then((r) => { if (r) heldByVerdict(r); return r })
     .catch(() => 'unreadable' as const)
   return new Promise<RowsRead>((resolve) => {
@@ -241,7 +321,15 @@ export async function rowsHead(pubkey: string): Promise<ChainRecord | null | 'un
   const late = new Promise<'unreadable'>((resolve) => { timer = setTimeout(() => resolve('unreadable'), readPatienceMs) })
   const look = (async (): Promise<ChainRecord | null | 'unreadable'> => {
     try {
-      await rowsSettled(pubkey)
+      // This tab's own commit first, but not for long: a long one (a whole
+      // chain taken in from the relays, written in batches) must not leave
+      // the look blind and every move held behind it (2026-11-30: CHAIN HELD,
+      // "this device's store stopped answering", on a fresh device). Read
+      // between its batches, the record names this tab's last committed head
+      // when no other tab has moved: the commit in flight only extends it, and
+      // a tab that moved meanwhile makes that commit lost. Compared with
+      // committedHead as ever.
+      await Promise.race([rowsSettled(pubkey), new Promise((resolve) => setTimeout(resolve, ownWaitMs()))])
       return await callEventDb('chainHead', [pubkey])
     } catch { return 'unreadable' }
   })()
@@ -251,6 +339,11 @@ export async function rowsHead(pubkey: string): Promise<ChainRecord | null | 'un
     if (t) t.lookBlind = answer === 'late'
     return answer === 'late' ? 'unreadable' : answer
   } finally { clearTimeout(timer) }
+}
+
+/** How many actions the rows hold for `pubkey`, from the head record alone, for the chip (null when unknown). No side effect on a move's look (rowsHead). */
+export async function rowsLength(pubkey: string): Promise<number | null> {
+  try { return (await callEventDb('chainHead', [pubkey]))?.length ?? null } catch { return null }
 }
 
 /** Copy, read back, compare, switch (lib/eventDb/chainRows.ts). Never rejects: 'failed' leaves the old copies in charge. */
@@ -275,12 +368,32 @@ const CHECK_PATIENCE_MS = 180_000
  */
 export async function checkRows(pubkey: string): Promise<string[]> {
   await rowsSettled(pubkey)
-  const found = await callEventDb('checkChainRows', [pubkey], CHECK_PATIENCE_MS)
+  const found = await callEventDb('checkChainRows', [pubkey, CANONICAL_URL], CHECK_PATIENCE_MS)
+  if (found.needsWhole?.length) needsWholeFound.set(pubkey, found.needsWhole)
   if (found.unchecked.length === 0) return found.bad
   const forged = await checkSignatures(found.unchecked)
   const good = found.unchecked.filter((e) => !forged.has(e.id))
   if (good.length > 0) await callEventDb('flagRows', [good]).catch(() => { /* raised by the next check */ })
   return [...found.bad, ...forged]
+}
+
+/** Compact rows the last check found missing a mark, by identity (ChainCheck needsWhole): taken by the store, which asks for them whole. */
+const needsWholeFound = new Map<string, string[]>()
+
+/** The compact rows of `pubkey` the last rows check found missing a mark, once. */
+export function takeNeedsWhole(pubkey: string): string[] {
+  const ids = needsWholeFound.get(pubkey) ?? []
+  needsWholeFound.delete(pubkey)
+  return ids
+}
+
+/** Put these whole copies over `pubkey`'s compact rows (lib/eventDb/chainRows.ts rehydrateRows). Never rejects. */
+export async function rehydrate(pubkey: string, whole: NostrEvent[]): Promise<string[]> {
+  if (whole.length === 0) return []
+  try {
+    await rowsSettled(pubkey)
+    return await callEventDb('rehydrateRows', [pubkey, whole], SLIM_PATIENCE_MS)
+  } catch { return [] }
 }
 
 /** Bring the chain's verdict flags up to date, in the worker, in the background (lib/eventDb/chainVerdicts.ts). Never rejects: a verdict not written reads as not checked. */
@@ -309,6 +422,45 @@ export function checkRowsInTime(pubkey: string, count: number): Promise<string[]
   })
 }
 
+/** The worker's patience for one part of a diet of a chain's rows (SLIM_CALL_ROWS rows). */
+const SLIM_PATIENCE_MS = 60_000
+/** How many rows one call of a diet asks for. */
+const SLIM_CALL_ROWS = 1_000
+
+/**
+ * Write these rows of `pubkey`'s chain in the compact form (lib/slimEvent.ts,
+ * lib/eventDb/chainRows.ts slimChainRows), in the background, after this tab's
+ * own writes. Never rejects: a diet that fails leaves the rows whole, which
+ * reads exactly as before, and a later diet (this page's next batch, or the
+ * next load's first) asks again.
+ */
+export async function slimRows(pubkey: string, ids: string[]): Promise<SlimRun | null> {
+  if (ids.length === 0) return null
+  const total: SlimRun = { slimmed: 0, kept: 0, unread: null }
+  try {
+    // The canonical relay's evidence first: a row is compacted only when its `seen` names it.
+    await flushCanonicalNotes()
+    // In parts, each its own call: a move's commit is never queued behind a
+    // whole chain's diet, which matters most on the main thread (the worker
+    // given up), where the database runs one call at a time.
+    for (let i = 0; i < ids.length; i += SLIM_CALL_ROWS) {
+      await rowsSettled(pubkey)
+      const run = await callEventDb('slimChainRows', [pubkey, ids.slice(i, i + SLIM_CALL_ROWS), CANONICAL_URL], SLIM_PATIENCE_MS)
+      total.slimmed += run.slimmed
+      total.kept += run.kept
+      if (run.unread) {
+        total.unread = run.unread
+        console.warn(`[chain] a row did not read back in its compact form (${run.unread.slice(0, 8)}…): the diet stopped there`)
+        break
+      }
+    }
+    return total
+  } catch (err) {
+    console.warn(`[chain] the chain's rows could not be made compact (${(err as { name?: string }).name ?? 'error'}): they stay whole`)
+    return total
+  }
+}
+
 /** Set a branch aside. A failure is said, and the branch's old copy (if any) stands. */
 export async function setAsideRows(pubkey: string, branch: ChainSource): Promise<void> {
   try { await callEventDb('setAsideBranch', [pubkey, branch]) } catch (err) { console.warn('[chain] a branch could not be set aside', err) }
@@ -328,6 +480,10 @@ export interface ChainWant {
   held: boolean
   stats: Record<string, unknown>
   savedAt: number
+  /** Run once this save's commit has landed: what waits for the rows to really hold the chain (the marker). */
+  onCommitted?: () => void
+  /** Whether the canonical relay is known to hold this action: its row is marked so as it is written (lib/canonicalHeld.ts). */
+  canonicalHeld?: (id: string) => boolean
 }
 
 interface Track {
@@ -537,7 +693,10 @@ export function commitFor(pubkey: string, t: Pick<Track, 'committed' | 'acked'>,
     pubkey,
     expectHead: t.committed[t.committed.length - 1] ?? null,
     keep,
-    rows: w.events.slice(keep).map((event) => ({ event, nip01: w.nip01Of(event), acked: w.isPublished(event.id) })),
+    // The canonical relay's mark goes on with the row (lib/canonicalHeld.ts): a
+    // compact row needs it, and a note made before the row existed has nowhere
+    // else to land (review of #1033, N1).
+    rows: w.events.slice(keep).map((event) => ({ event, nip01: w.nip01Of(event), acked: w.isPublished(event.id), ...(w.canonicalHeld?.(event.id) ? { seen: CANONICAL_URL } : {}) })),
     acks,
     length: w.events.length,
     headId: w.events[w.events.length - 1].id,
@@ -567,7 +726,7 @@ async function run(pubkey: string, t: Track): Promise<void> {
     const commit = commitFor(pubkey, t, w)
     const commitFrom = laneNow()
     try {
-      const result = await callEventDb('commitChain', [TAB_ID, commit])
+      const result = await callEventDb('commitChain', [TAB_ID, commit], commitPatienceMs(commit.rows.length))
       laneSince('commit', commitFrom)
       commitAnswered(pubkey, t)
       if (result.status === 'lost') {
@@ -594,6 +753,7 @@ async function run(pubkey: string, t: Track): Promise<void> {
       if (t.retry) { clearTimeout(t.retry); t.retry = null }
       for (const id of t.committedIds) { t.blind.delete(id); t.mustLand.delete(id) }
       clearTail(pubkey)
+      w.onCommitted?.()
       settleLanders(t, (id) => (t.committedIds.has(id) ? true : null))
     } catch (err) {
       // A full disk, or a database that will not answer. The chain in hand is
@@ -602,8 +762,7 @@ async function run(pubkey: string, t: Track): Promise<void> {
       commitAnswered(pubkey, t)
       const name = (err as { name?: string }).name
       console.warn(`[chain] a save could not be written (${name ?? 'error'}): the chain stays in this tab, and it is tried again`)
-      const notCommitted = (t.wanted ?? w).events.filter((e) => !t.committedIds.has(e.id))
-      writeTail(pubkey, notCommitted)
+      writeTailOf(pubkey, t, t.wanted ?? w)
       for (const id of t.landers.keys()) t.blind.add(id)
       settleLanders(t, () => true)
       if (!t.refusedSaid) { t.refusedSaid = true; refusedHandler?.(pubkey, name === 'QuotaExceededError') }
@@ -616,6 +775,19 @@ async function run(pubkey: string, t: Track): Promise<void> {
     }
   }
   t.latest = null
+}
+
+/**
+ * How long the worker is given for a commit of `rows` rows before it is given
+ * up (lib/eventDb/client.ts). A move is one row, and the usual patience; a
+ * whole chain adopted after a catch-up is every row in one transaction, and a
+ * worker still writing it is alive. Given up after the usual 10 s, it was
+ * terminated mid-write and the database ran on the main thread for the rest of
+ * the page, every later commit, read and check with it (2026-11-30: a 20,000
+ * move catch-up, then WALK steps of 6.8 s).
+ */
+export function commitPatienceMs(rows: number): number {
+  return rows > BATCH_FROM_ROWS ? Math.max(120_000, WORKER_PATIENCE_MS + rows * 6) : WORKER_PATIENCE_MS + rows * 6
 }
 
 /** Keep the chain as `w` says, in rows. Returns at once. */
@@ -681,15 +853,36 @@ export function chainLanded(pubkey: string, id: string): Promise<boolean> {
   })
 }
 
-/** Actions no store has yet, in one small key, while that is so. */
-export function writeTail(pubkey: string, events: NostrEvent[]): void {
+/** About as much as one localStorage key takes (browsers allow some 5 million characters a site): larger is never even serialized. */
+const TAIL_TRY_CHARS = 4_500_000
+
+/**
+ * Keep in the spare key what a save not committed holds: every action of it
+ * first (a small chain then has its published head offline too), and, when
+ * that is too big to try or localStorage refuses it, only what no relay has.
+ * A whole chain taken in from the relays and not yet committed is about
+ * 150 MB, which the key always refused, and with it the unsent moves it was
+ * there for (2026-11-30); the relays hold the rest. True when something kept.
+ */
+function writeTailOf(pubkey: string, t: Pick<Track, 'committedIds'>, w: ChainWant): boolean {
+  const notCommitted = w.events.filter((e) => !t.committedIds.has(e.id))
+  if (notCommitted.length === 0) return false
+  let chars = 0
+  for (const e of notCommitted) { chars += eventBytes(e); if (chars > TAIL_TRY_CHARS) break }
+  if (chars <= TAIL_TRY_CHARS && writeTail(pubkey, notCommitted)) return true
+  return writeTail(pubkey, notCommitted.filter((e) => !w.isPublished(e.id)))
+}
+
+/** Actions no store has yet, in one small key, while that is so. False when localStorage refused them. */
+export function writeTail(pubkey: string, events: NostrEvent[]): boolean {
   // An action that lost is never kept to come back on a load.
   const lost = tracks.get(pubkey)?.lost
   const keep = lost && lost.size > 0 ? events.filter((e) => !lost.has(e?.id)) : events
   try {
     if (keep.length === 0) localStorage.removeItem(tailKey(pubkey))
     else localStorage.setItem(tailKey(pubkey), JSON.stringify(keep))
-  } catch { /* localStorage is full too: the chain stays in this tab, and the toast has said so */ }
+    return true
+  } catch { return false /* localStorage is full too: the chain stays in this tab, and the toast has said so */ }
 }
 
 export function clearTail(pubkey: string): void {
@@ -720,8 +913,7 @@ export function flushRowsToTail(): void {
   for (const [pubkey, t] of tracks) {
     const w = t.latest ?? t.wanted
     if (!w) continue
-    const notCommitted = w.events.filter((e) => !t.committedIds.has(e.id))
-    if (notCommitted.length > 0) writeTail(pubkey, notCommitted)
+    writeTailOf(pubkey, t, w)
   }
 }
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {

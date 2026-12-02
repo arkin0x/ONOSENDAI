@@ -526,12 +526,13 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const portalTagged = usePortalDraft((s) => s.source === 'select' || s.to !== null)
   const portalTooBig = portalHere && portalTagged && !!posed && goesByReference(posed, editRow ?? undefined)
   const portalCards = usePortalCards({ on: portalHere, editTags: editRow?.inner?.tags, tooBig: portalTooBig })
-  const pasteBad = usePortalDraft((s) => s.source === 'paste' && s.pasteBad)
+  const deployKey = portalDraftKey(pending)
+  // PASTE holding text that is not a coordinate, for this deploy, and only while the PORTAL card is there to fix it (not under LIVE LINK).
+  const pasteBad = usePortalDraft((s) => s.key === deployKey && s.source === 'paste' && s.pasteBad) && portalHere
   // The PORTAL cards come first when the deck opens with them. When a part that
   // makes the build a portal arrives later, they join at the end of the item
   // cards instead, so no card moves under you (deploy-redesign PROPOSAL §3.3).
   const portalOpen = useRef<{ key: string; first: boolean }>({ key: '', first: false })
-  const deployKey = portalDraftKey(pending)
   if (portalOpen.current.key !== deployKey) portalOpen.current = { key: deployKey, first: portalHere }
   const portalFirst = portalOpen.current.first
   const sealingId = sealing?.eventId ?? null

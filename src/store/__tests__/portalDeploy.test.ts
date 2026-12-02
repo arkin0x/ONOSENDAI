@@ -246,6 +246,22 @@ describe('what SELECT and the size check measure', () => {
   })
 })
 
+describe('SELECT across a room of yours', () => {
+  it('the room the cursor crosses changes neither the height nor the pose and hint the portal goes with', async () => {
+    lineUp(portalShard())
+    await D().deploy()
+    expect(usePortalDraft.getState().selecting).not.toBeNull()
+    // As if HIDE was pressed in a room of yours: the snap the room left.
+    const snap = { room: 'held-room', chosen: 6, kept: { up: true, follow: false, hint: null } }
+    useShards.setState({ deployRoomSnap: snap })
+    // Picking the endpoint: the cursor moves, and the store hears it (the cursor subscription calls syncRoomSnap).
+    useCyberspace.setState({ cursor: { x: SPOT.x + 9000n, y: SPOT.y, z: SPOT.z } })
+    D().syncRoomSnap()
+    expect(D().deployRoomSnap).toBe(snap)
+    expect(D().deployHeight).toBe(4)
+  })
+})
+
 describe('SELECT across a region with a bag of yours', () => {
   /** What the deploy bar does as the cursor moves: seed the controls from your bag in the cursor's region (DeployBar). */
   const barFollows = (): void => {
@@ -306,6 +322,25 @@ describe('what a portal may not be', () => {
     } finally {
       un()
     }
+  })
+
+  it('a LIVE LINK with junk left in PASTE still goes: it has no PORTAL card to fix it', async () => {
+    const shard = portalShard()
+    lineUp(shard)
+    useShards.setState({ pending: { type: 'shard', shardId: 'feed', object: { address: `33331:${'f'.repeat(64)}:d`, shard, pubkey: 'f'.repeat(64) } as never }, deployLink: false })
+    seedPortalDraft(portalDraftKey(D().pending))
+    usePortalDraft.getState().set({ source: 'paste', to: null })
+    usePortalDraft.setState({ pasteBad: true })
+    // As a copy, the junk holds it.
+    await D().deploy()
+    expect(D().deployStatus).toBe('idle')
+    expect(signs).toBe(0)
+    // LIVE LINK on: the author's object by reference, no tag of yours, and it goes.
+    useShards.setState({ deployLink: true })
+    await D().deploy()
+    // Past the PASTE refusal and on into the deploy (this stand-in feed object has no event to link, so it ends there).
+    expect(D().deployStatus).not.toBe('idle')
+    expect(usePortalDraft.getState().selecting).toBeNull()
   })
 
   it('a LIVE LINK never starts SELECT and writes no tag', async () => {

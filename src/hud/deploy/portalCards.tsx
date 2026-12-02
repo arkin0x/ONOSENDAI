@@ -138,7 +138,7 @@ export function usePortalCards({ on, editTags, tooBig = false }: { on: boolean; 
   // What the portal led to when PASTE opened: an emptied field leads there again.
   const pasteBase = useRef<PortalTo | null>(null)
   // A new deploy starts on the choices, with nothing typed.
-  useEffect(() => { setPasting(false); setPicking(false); setPasted('') }, [key])
+  useEffect(() => { setPasting(false); setPicking(false); setPasted(''); pasteBase.current = usePortalDraft.getState().source === 'paste' ? usePortalDraft.getState().to : null }, [key])
   if (!on) return []
 
   // During SELECT the line follows the cursor: from where the portal is held to the centre of the cursor's cell.
@@ -164,7 +164,8 @@ export function usePortalCards({ on, editTags, tooBig = false }: { on: boolean; 
       set({ source: id, to: portalTo(positionHex(cs.position, cs.headPlane)) })
     } else if (id === 'paste') {
       const had = usePortalDraft.getState().to
-      if (!pasting) pasteBase.current = had
+      // Opened again after BACK, PASTE still answers to what the portal led to before the first PASTE.
+      if (usePortalDraft.getState().source !== 'paste') pasteBase.current = had
       set({ source: id })
       // The field opens on what was typed before, else on where the portal leads now.
       typed(pasted !== '' ? pasted : had?.hex ?? '')

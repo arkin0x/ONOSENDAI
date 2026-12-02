@@ -137,6 +137,8 @@ describe('PASTE', () => {
     const QUIET: StripInput = { lookRefusal: null, objectRefusal: null, bagRefusal: null, placedHere: false, roomName: null, chestName: null, cardsLocal: null, leftRegion: false, cut: null, outside: null, shallow: true, shallowTitle: 'shallow', pastTitle: 'past' }
     expect(stripFor({ ...QUIET, portalPasteBad: true })).toMatchObject({ tone: 'red', label: 'NOT A COORDINATE', go: 'portal' })
     expect(BAR).toContain('|| portalTooBig || pasteBad}')
+    // Only this deploy's draft, and only while the PORTAL card is there to fix it (never under LIVE LINK).
+    expect(BAR).toContain("usePortalDraft((s) => s.key === deployKey && s.source === 'paste' && s.pasteBad) && portalHere")
   })
 
   it('the field can be emptied: it stays empty, and leads where it did before PASTE', async () => {
@@ -148,6 +150,21 @@ describe('PASTE', () => {
       await type(field(m.all())!, '')
       expect(field(m.all())!.props.value).toBe('')
       expect(usePortalDraft.getState()).toMatchObject({ pasteBad: false })
+      expect(usePortalDraft.getState().to?.hex).toBe(positionHex(there, 0))
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  it('junk, BACK, PASTE again: an emptied field still leads where the portal led before the first PASTE', async () => {
+    usePortalDraft.getState().set({ source: 'avatar', to: portalTo(positionHex(there, 0)) })
+    const m = await portalCard()
+    try {
+      await m.press('PASTE')
+      await type(field(m.all())!, 'junk')
+      await m.press('BACK')
+      await m.press('PASTE')
+      await type(field(m.all())!, '')
       expect(usePortalDraft.getState().to?.hex).toBe(positionHex(there, 0))
     } finally {
       await m.unmount()

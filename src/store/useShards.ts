@@ -1595,10 +1595,18 @@ export function goesByReference(shard: ShardModel, was: { ref?: unknown } | unde
 }
 
 /**
- * Put back what SELECT held (store/portalDraft.ts): the build view's plane,
- * the build cursor and its STEP, and the height, as when HIDE was pressed.
- * False, with nothing changed, when the plane could not be switched back.
+ * Whether a portal's SELECT is under way (store/portalDraft.ts). False while
+ * the stores are still loading: portalDraft and this module import each other,
+ * and the cursor and identity subscriptions can run before it is in.
  */
+function selectingNow(): boolean {
+  try {
+    return !!usePortalDraft.getState().selecting
+  } catch {
+    return false
+  }
+}
+
 /**
  * The model a shard deploy sends, of the one it lines up (pendingShard): a copy
  * from the Shard Feed carries only what you signed (lib/carried.ts
@@ -1610,6 +1618,11 @@ export function sentModel(model: ShardModel | null, pending: DeployPending | nul
   return signedTableOnly(model, me)
 }
 
+/**
+ * Put back what SELECT held (store/portalDraft.ts): the build view's plane,
+ * the build cursor and its STEP, and the height, as when HIDE was pressed.
+ * False, with nothing changed, when the plane could not be switched back.
+ */
 export function putBackSelect(held: PortalSelecting): boolean {
   const cs = useCyberspace.getState()
   if (buildPlane(cs) !== held.plane) cs.setPlane(held.plane)
@@ -5119,7 +5132,7 @@ export const useShards = create<ShardsState>((set, get) => {
       // portal still goes into the bag it was held in. Another bag's riddle and
       // switches never come in on the way, and edits made before HIDE stay
       // (review of #1013, round 3).
-      if (usePortalDraft.getState().selecting) return
+      if (selectingNow()) return
       const from = get().deployBagFrom
       if ((bag?.region ?? null) === (from?.region ?? null)) return
       // Leaving your bag's region for one with no bag: back to the defaults,
@@ -5145,6 +5158,10 @@ export const useShards = create<ShardsState>((set, get) => {
       const s = get()
       // Hiding, the height is the one it went out at, whatever the cursor does.
       if (s.deployStatus === 'working') return
+      // SELECT under way: the cursor is out picking a portal's endpoint, and the
+      // portal still goes where HIDE held it. A room of yours crossed on the way
+      // changes neither its height nor its pose and hint (review of #1013, round 4).
+      if (selectingNow()) return
       const snap = s.deployRoomSnap
       if (!s.pending) {
         if (snap) set(leaveRoom(snap))
@@ -5209,7 +5226,8 @@ export const useShards = create<ShardsState>((set, get) => {
 
     deploy: async (confirmed = false) => {
       // The room under the placement, joined now, whatever the subscriptions saw last.
-      get().syncRoomSnap()
+      // During SELECT the cursor is at the endpoint, not the portal: CONFIRM below puts it back first.
+      if (!selectingNow()) get().syncRoomSnap()
       // SELECT under way (store/portalDraft.ts): this press is CONFIRM, whichever
       // control made it (HIDE, Space, the pad's PLACE). The endpoint is set, the
       // cursor, plane and height go back to where the portal was aimed, and the
@@ -5223,6 +5241,8 @@ export const useShards = create<ShardsState>((set, get) => {
         if (!putBackSelect(held)) { set({ deployStatus: 'error', deployError: PORTAL_PLANE_BACK }); return }
         confirmSelect(end.point, end.plane)
         usePortalDraft.setState({ spot: { at: { ...held.at }, plane: held.plane } })
+        // Back where the portal was held: the room there, as HIDE saw it.
+        get().syncRoomSnap()
       }
       const { pending, deployHeight, deployUnit, deployUp, deploySpin, deployTurn, deployConstrain, deployBag, deployBagFrom, deployLink } = get()
       // What PLACE AGAIN starts from: the height chosen, which a room's stands in for while it holds the placement.
@@ -5239,11 +5259,13 @@ export const useShards = create<ShardsState>((set, get) => {
       // A portal on SELECT (store/portalDraft.ts): HIDE holds it where it is
       // aimed and the cursor goes on to pick its endpoint; CONFIRM comes back here.
       // Never for a LIVE LINK: the author's object goes by reference, and no tag of yours goes with it.
-      // PASTE holding text that is not a coordinate: nothing goes until it is fixed (the status line says NOT A COORDINATE).
-      if (pending.type === 'shard' && pasteRefused(portalDraftKey(pending))) return
       // Measured as the deploy sends it: a feed copy carries only what you signed (sentModel).
       const sending = pending.type === 'shard' ? sentModel(get().pendingShard(), pending, deployLink, cs.identity.pubkey || null) : null
-      if (pending.type === 'shard' && !pending.intoChest && !(pending.object && deployLink) && selectWaits(portalDraftKey(pending), sending)) {
+      const portalGoes = pending.type === 'shard' && !pending.intoChest && !(pending.object && deployLink)
+      // PASTE holding text that is not a coordinate: nothing goes until it is fixed (the status line says NOT A COORDINATE).
+      // Only where the portal's tag is written: a LIVE LINK or a shard into a chest has no PORTAL card, and goes.
+      if (portalGoes && pasteRefused(portalDraftKey(pending)) && placesPortal(sending)) return
+      if (portalGoes && pending.type === 'shard' && selectWaits(portalDraftKey(pending), sending)) {
         // One too big to go inline anywhere is refused now, not after its endpoint is picked (PORTAL_TOO_BIG, below).
         const editRow = pending.edit ? get().mine.find((d) => d.eventId === pending.edit?.eventId) : undefined
         const model = sending

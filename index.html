@@ -60,59 +60,29 @@
         if (!w.WebGL2RenderingContext) lacks.push('3D graphics (WebGL 2)');
         var ap = Array.prototype;
         if (typeof Object.hasOwn !== 'function' || typeof ap.at !== 'function' || typeof ap.findLast !== 'function' || typeof w.structuredClone !== 'function') lacks.push('a recent web engine (Safari 15.4 or newer)');
-        // iPadOS 13 and later says Macintosh, so this covers every iPad too.
         var apple = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent);
 
         function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
-        // button: the page's one button as HTML, or none.
-        function show(title, lines, detail, button, plain) {
+        function show(title, lines, detail, reload) {
           var draw = function () {
             var root = d.getElementById('root');
             // Only over the wordmark: once the app has drawn (boot.tsx), it says what went wrong itself.
             if (!root || w.__onosendaiDrawn) return;
             var html = '<div class="cannot-run" role="alert"><img src="/logo.png" alt="ONOSENDAI" width="1969" height="354"><h1>' + esc(title) + '</h1>';
             for (var i = 0; i < lines.length; i++) html += '<p>' + esc(lines[i]) + '</p>';
-            if (!plain) html += '<ul><li>iPhone or iPad: iOS or iPadOS 15.4 or newer. Every browser there runs on Safari, so the iOS version is what counts. Settings, General, Software Update.</li><li>Computer or Android: a current Chrome, Firefox, Edge or Safari.</li></ul>';
+            html += '<ul><li>iPhone or iPad: iOS or iPadOS 15.4 or newer. Every browser there runs on Safari, so the iOS version is what counts. Settings, General, Software Update.</li><li>Computer or Android: a current Chrome, Firefox, Edge or Safari.</li></ul>';
             if (detail) html += '<p class="cannot-run__detail">' + esc(detail) + '</p>';
-            if (button) html += button;
+            if (reload) html += '<button type="button" onclick="location.reload()">RELOAD</button>';
             root.innerHTML = html + '</div>';
           };
           if (d.getElementById('root')) draw(); else d.addEventListener('DOMContentLoaded', draw);
-        }
-
-        // Apple devices are held at the door until they work (arkinox, 2026-12-01: the tutorial's chest never appears on the latest iPhone or macOS).
-        // ?apple=1 lets this device in for testing and remembers it; ?apple=0 forgets it (src/lib/preflight.ts).
-        // A Macintosh that is not on a Mac (Firefox for Android's desktop site says Macintosh, on Linux) is let in.
-        // So is Chrome on a Mac, which works (arkinox, 2026-12-01), and every browser built on it (Edge, Brave, Opera, Arc: all say Chrome/).
-        // An iPad never says Chrome/ (Chrome there is CriOS), and a Mac has no touch screen: maxTouchPoints keeps an iPad that pretends out.
-        var ua = navigator.userAgent, mac = /Macintosh/.test(ua);
-        var macChrome = mac && /Chrome\//.test(ua) && !(navigator.maxTouchPoints > 1);
-        var held = apple && !macChrome && (!mac || !navigator.platform || /Mac|iP/.test(navigator.platform));
-        var pass = null, m = /[?&]apple=([01])(?:&|$)/.exec((w.location && w.location.search) || '');
-        try {
-          if (m) w.localStorage.setItem('onosendai.appleTest', m[1]);
-          pass = w.localStorage.getItem('onosendai.appleTest');
-        } catch (e) { pass = m && m[1]; }
-        // LOAD ANYWAY: in for good on this device, as ?apple=1 would. A page opened with ?apple=0, or a browser that keeps nothing, goes in through ?apple=1 itself.
-        w.onosendaiLoadAnyway = function () {
-          var l = w.location;
-          try {
-            if (!m) { w.localStorage.setItem('onosendai.appleTest', '1'); l.reload(); return; }
-          } catch (e) { /* storage refused: the address carries it */ }
-          var q = l.search.replace(/([?&])apple=[01](&|$)/, function (all, a, b) { return b ? a : ''; });
-          l.href = l.pathname + (q ? q + '&' : '?') + 'apple=1' + l.hash;
-        };
-        if (held && pass !== '1') {
-          w.__onosendaiUnsupported = ['Apple'];
-          show('Apple compatibility is coming', ['Please use any other device.'], null, '<button type="button" onclick="onosendaiLoadAnyway()">LOAD ANYWAY</button>', true);
-          return;
         }
 
         if (lacks.length) {
           w.__onosendaiUnsupported = lacks;
           var lines = ['This browser is missing ' + lacks.join(' and ') + '.'];
           if (apple && !w.WebGL2RenderingContext) lines.push('If Lockdown Mode is on, it turns 3D graphics off: exclude this site from it in Settings, Privacy & Security, Lockdown Mode.');
-          show('ONOSENDAI can’t run in this browser', lines, navigator.userAgent, '');
+          show('ONOSENDAI can’t run in this browser', lines, navigator.userAgent, false);
           return;
         }
 
@@ -123,7 +93,7 @@
           first = (e && (e.message || (e.error && e.error.message))) || (t && (t.src || t.href) ? 'could not load ' + (t.src || t.href) : null);
         }, true);
         w.onosendaiCannotStart = function (reason) {
-          show('ONOSENDAI couldn’t start', ['Something stopped it loading. Try RELOAD. If it happens again, send the line below to the team.'], (reason || first || 'unknown') + ' | ' + navigator.userAgent, '<button type="button" onclick="location.reload()">RELOAD</button>');
+          show('ONOSENDAI couldn’t start', ['Something stopped it loading. Try RELOAD. If it happens again, send the line below to the team.'], (reason || first || 'unknown') + ' | ' + navigator.userAgent, true);
         };
         w.addEventListener('load', function () {
           setTimeout(function () { if (!w.__onosendaiRan) w.onosendaiCannotStart(first || 'its first script never ran'); }, 3000);

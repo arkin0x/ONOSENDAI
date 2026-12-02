@@ -95,7 +95,9 @@ export async function makeBlueprint(m: MakeInput, sign: (t: ReturnType<typeof re
   const sheet: Sheet = { ...sheetShape(m.arrangement, m.shown), lock: m.lock, ...(m.lock === 'location' ? { height: m.height } : {}), prize }
   const template = recordTemplate({ lookup, sheet, sealed, title: m.title, createdAt: Math.floor(Date.now() / 1000), noBroadcast: m.noBroadcast })
   // The size limit (§5.2), measured before asking the signer: pictures are what usually push it over.
-  if (!recordFits(template)) return { refused: 'Too big to seal: choose fewer prize pictures, or a smaller prize.' }
+  // A prize carrying the pieces it places says so: those pieces are often what made it big.
+  const carries = m.prize.type === 'sno' && typeof m.prize.payload.objects === 'object' && m.prize.payload.objects !== null && Object.keys(m.prize.payload.objects).length > 0
+  if (!recordFits(template)) return { refused: carries ? 'Too big to seal with its pieces: choose fewer prize pictures, or a smaller prize.' : 'Too big to seal: choose fewer prize pictures, or a smaller prize.' }
   const record = await sign(template)
   const bad = recordRefusal(record)
   if (bad) return { refused: `This blueprint could not be sealed (${bad}).` }

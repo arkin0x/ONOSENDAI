@@ -86,7 +86,7 @@ beforeEach(() => {
 })
 
 describe('a bag too full for the shard (owner, 2026-11-16)', () => {
-  it('HIDE is off and the BAG row says to hide it at another height; at another height it is on again', async () => {
+  it('HIDE is off and the status line says to hide it at another height; at another height it is on again', async () => {
     const model = triangle()
     useWorkshop.setState({ shards: [model] })
     const row = fullBag()
@@ -101,7 +101,11 @@ describe('a bag too full for the shard (owner, 2026-11-16)', () => {
     expect(button).toBeDefined()
     expect(textOf(button)).toBe('HIDE')
     expect(button.props.disabled).toBe(true)
-    expect(bar.says(bagTooBigLine(true))).toBe(true)
+    // The status line says what to do, the whole sentence its tooltip; a tap on it flips to HEIGHT.
+    expect(bar.says('BAG FULL')).toBe(true)
+    expect(bar.says('try another height')).toBe(true)
+    const line = bar.all().find((h) => String(h.props.className ?? '').includes('dstrip--red'))
+    expect(String(line?.props.title)).toContain(bagTooBigLine(true))
     expect(button.props.title).toBe(bagTooBigLine(true))
     // The owner's voice: no em dashes.
     expect(bagTooBigLine(true)).not.toContain('—')
@@ -112,7 +116,7 @@ describe('a bag too full for the shard (owner, 2026-11-16)', () => {
     S().setDeployHeight(H + 1)
     const other = await mount(<DeployBar />)
     expect(other.says('TOO LARGE')).toBe(false)
-    expect(other.says(bagTooBigLine(true))).toBe(false)
+    expect(other.says('BAG FULL')).toBe(false)
     expect(deployButton(other.all()).props.disabled).toBe(false)
     await other.unmount()
   })

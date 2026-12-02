@@ -27,8 +27,8 @@
  */
 
 import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react'
-import { StickTracker, ringCentre, stickRuns, type StickBounds, type StickState } from '../lib/walkStick'
-import { stickHold } from '../store/walkHold'
+import { StickTracker, ringCentre, type StickBounds, type StickState } from '../lib/walkStick'
+import { stickHold, stickRunsNow } from '../store/walkHold'
 import { fluidOn } from '../store/fluidSwitch'
 import { noCallout } from '../hooks/useRepeatable'
 
@@ -154,7 +154,7 @@ export function WalkStickZone({ terrain, onHeld, veil = '' }: { terrain: boolean
     b.style.setProperty('--stick-a', `${angle}rad`)
     b.style.setProperty('--stick-m', `${s.dir ? 0.35 + 0.65 * s.vec.mag : 0}`)
     // Pushed into its edge: the run (store/walkHold.ts runHeld), and the ring's outline and arc go white to say so.
-    b.classList.toggle('is-run', s.dir !== null && stickRuns(s.vec.mag))
+    b.classList.toggle('is-run', s.dir !== null && stickRunsNow())
     b.classList.add('is-on')
   }
 

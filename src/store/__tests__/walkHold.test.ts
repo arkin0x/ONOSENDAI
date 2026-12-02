@@ -55,7 +55,7 @@ vi.mock('../../lib/relay', async (orig) => {
 import { useCyberspace } from '../useCyberspace'
 import { WALK_SETTLE_MS, fallState, tickFall, useWalk } from '../useWalk'
 import { STICK_SOURCE, WALK_HOLD_MS, WALK_RUN_MS, heldLevel, heldNow, holding, runHeld, stickHold } from '../walkHold'
-import { STICK_RUN_FROM, StickTracker, stickPeriod, stickRuns, stickWalkShare } from '../../lib/walkStick'
+import { STICK_RUN_FROM, STICK_RUN_HOLD, StickTracker, stickPeriod, stickRuns, stickWalkShare } from '../../lib/walkStick'
 import { walkHeldDir } from '../../lib/walkKeys'
 import type { MoveName } from '../../lib/moves'
 import { useShards } from '../useShards'
@@ -406,6 +406,26 @@ describe('the stick (hud/WalkStick.tsx; owner, 2026-11-28)', () => {
     expect(moved(start)[2]).toBe(at - 9)
     g.lift()
     expect(runHeld()).toBe(false)
+  })
+
+  it('the run begins at STICK_RUN_FROM and ends only under STICK_RUN_HOLD: a thumb on the edge never flickers', () => {
+    walk()
+    face(0)
+    const f = finger()
+    const at = (share: number) => f.to(0, -(0.12 * R + share * (R - 0.12 * R)))
+    at(STICK_RUN_FROM - 0.02)
+    expect(runHeld()).toBe(false)
+    at(STICK_RUN_FROM + 0.01)
+    expect(runHeld()).toBe(true)
+    at(STICK_RUN_FROM - 0.02)
+    expect(runHeld()).toBe(true)
+    at(STICK_RUN_HOLD + 0.01)
+    expect(runHeld()).toBe(true)
+    at(STICK_RUN_HOLD - 0.02)
+    expect(runHeld()).toBe(false)
+    at(STICK_RUN_FROM - 0.02)
+    expect(runHeld()).toBe(false)
+    f.lift()
   })
 
   it('the nearest of 8 ways, the way you face: up-right is the diagonal, as W and D held', () => {

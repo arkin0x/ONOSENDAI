@@ -13,7 +13,7 @@
  * | Moment | What happens |
  * |---|---|
  * | a direction goes down | one press at once, and the loop restarts from now |
- * | held | one press every WALK_HOLD_MS, the pad's old repeat, as fast as a quick tap-tap-tap: no pause first |
+ * | held | one press every WALK_HOLD_MS, the pad's old repeat, as fast as a quick tap-tap-tap: no pause first; every WALK_RUN_MS running (runHeld: Shift, or the stick at its edge) |
  * | let go | the source goes; with none left, the loop stops, and nothing more is pressed |
  * | the keyboard's own repeats | ignored (hooks/useKeyboard.ts): the loop is the repeat |
  * | WALK ends or begins, a STOP, the window loses focus or the page is hidden, Meta (Cmd) goes down or up | everything held is let go: macOS sends no keyup for a key let go while Cmd is down, so it would walk on forever |
@@ -118,7 +118,15 @@ export function setRunKey(on: boolean): void {
  * to the run (store/walkFluid.ts); the step WALK beats at WALK_RUN_MS.
  */
 export function runHeld(): boolean {
-  return runKey || (held.has(STICK_SOURCE) && stickRuns(stick.mag))
+  return runKey || stickRunsNow()
+}
+
+/** The stick pushed into its run zone, kept past its edge a little (lib/walkStick.ts STICK_RUN_HOLD): stickHold sets it. */
+let stickRunning = false
+
+/** Whether the stick runs now (hud/WalkStick.tsx whitens its ring while it does). */
+export function stickRunsNow(): boolean {
+  return held.has(STICK_SOURCE) && stickRunning
 }
 
 /**
@@ -237,7 +245,7 @@ function stopLoop(): void {
 
 /**
  * `source` goes down holding `dir`: one press at once, then one every
- * WALK_HOLD_MS while anything is held. Down again without a let go (a lost
+ * WALK_HOLD_MS (WALK_RUN_MS running, period) while anything is held. Down again without a let go (a lost
  * keyup) is a fresh press, as a tap is. Pressed with the input closed
  * (store/walkInput.ts; for a key, a focused text field closes it too),
  * nothing. The press is what everything held makes
@@ -285,12 +293,14 @@ export function holdStart(source: string, dir: HeldDir): void {
 export function stickHold(vec: { fwd: number; strafe: number; mag: number }, dir: Dir8 | null): void {
   if (!dir) {
     stick.fwd = 0; stick.strafe = 0; stick.mag = 0
+    stickRunning = false
     if (held.has(STICK_SOURCE)) holdEnd(STICK_SOURCE)
     return
   }
   const was = held.has(STICK_SOURCE)
   if (!was && !walkInputOpen()) return
   stick.fwd = vec.fwd; stick.strafe = vec.strafe; stick.mag = vec.mag
+  stickRunning = stickRuns(vec.mag, was && stickRunning)
   const d: HeldDir = { fwd: dir.fwd, strafe: dir.strafe, vert: 0 }
   held.set(STICK_SOURCE, d)
   if (!was) {
@@ -334,6 +344,7 @@ export function holdReleaseAll(): void {
   stopLoop()
   // SHIFT too: no keyup may come for it (a lost focus, Cmd), and the next key down says again whether it is held.
   runKey = false
+  stickRunning = false
   // Everything let go (a STOP, WALK ending or beginning): the next push is a fresh one, a step at once.
   lastStickStep = -Infinity
   // A tap's push goes too (fluid WALK): a STOP, a step that did not land or leaving WALK is never nudged on.

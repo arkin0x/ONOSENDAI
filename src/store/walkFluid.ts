@@ -278,7 +278,9 @@ export const FOOT_DROP_SPEED = Number(STEP_UP_MAX) * FLUID_RUN_SPEED * 1.1
  * on (arkinox, 2026-11-24: "Can we make it so if you fall, it falls with
  * gravity speed? Right now, if I walk over a 1 block dip, my avatar sticks
  * to the bottom of the dip almost instantly and it feels unnatural"): a dip
- * a gibson across at walking speed is crossed with little or no drop.
+ * a gibson across is crossed with little drop: about a fifth of a gibson at
+ * a run (12.5 a second, 60 fps), about two fifths at a walk (9.5), which is
+ * over it longer (store/__tests__/walkGround.test.ts).
  */
 export const FOOT_SNAP = 0.5
 
@@ -296,7 +298,7 @@ export const FOOT_FOLLOW_MAX = 0.75
  * It is about the camera, not the walk, so it stays 20 (what FOOT_DROP_SPEED
  * was at 9.09 steps a second) whatever FLUID_RUN_SPEED is: a riser never
  * lifts the camera more than a third of a gibson in a 60 fps frame. The
- * steepest slope walked at full speed (25 a second at 12.5) eases by its
+ * steepest slope at a run (25 a second at 12.5) eases by its
  * last fifth, never below the feet (scene/Scene.tsx keeps EYE_ROOM).
  */
 export const RISE_FOLLOW_SPEED = 20
@@ -789,8 +791,11 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
   // FLUID_EASE_FROM to its slowest at FLUID_HOLD_AT; off (as now), and with
   // the sync limit off in Settings, it is 1.
   const factor = walkSpeedFactor(eventsAhead())
-  // SHIFT or the stick's edge: the cap eases up to the run and back down, never a snap.
-  st.run = easeRun(st.run, runHeld(), dt)
+  // SHIFT or the stick's edge: the cap eases up to the run and back down,
+  // never a snap. Only on the ground: a running jump keeps its speed to the
+  // landing, whatever is let go in the air (and a run begun in the air
+  // begins as it lands).
+  if (!falling) st.run = easeRun(st.run, runHeld(), dt)
   const max = capFor(st.run) * factor
   if (falling) accelerate(st.v, wish, max, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, dt)
   else accelerate(st.v, wish, max, FLUID_ACCEL, FLUID_DECEL, dt)

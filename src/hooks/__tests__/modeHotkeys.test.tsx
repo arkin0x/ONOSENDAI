@@ -74,7 +74,7 @@ import { MODES, resetModes, setModeOn, updateModes, useModes } from '../../store
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { chipsFolded, setChipsFolded } from '../../store/chipsFold'
 import { registerEscape } from '../useEscape'
-import { ROTATE_ARROWS } from '../useKeyboard'
+import { ROTATE_ARROWS } from '../../lib/rotateKeys'
 import { rotateView } from '../../lib/space'
 
 const S = () => useCyberspace.getState()
@@ -468,6 +468,29 @@ describe('the arrows turn the world', () => {
     press('KeyW', target, { shiftKey: true })
     expect(S().view.equals(view)).toBe(true)
     expect(S().cursor).not.toEqual(cursor)
+  })
+
+  it('not in the /demo tour, after a press in a panel they scroll, or over a modal', () => {
+    const view = S().view.clone()
+    useDemo.setState({ active: true })
+    press('ArrowLeft')
+    expect(S().view.equals(view)).toBe(true)
+    useDemo.setState({ active: false })
+    // A press on a panel's text that scrolls: the focus stays on the page, and the arrows scroll the panel.
+    const panel = { closest: () => null, parentElement: null, scrollHeight: 900, clientHeight: 300 }
+    const text = { closest: () => null, parentElement: panel, scrollHeight: 20, clientHeight: 20 }
+    vi.stubGlobal('getComputedStyle', (e: object) => ({ overflowY: e === panel ? 'auto' : 'visible' }))
+    for (const f of listeners.get('pointerdown') ?? []) f({ target: text })
+    press('ArrowLeft', { tagName: 'BODY', closest: () => null })
+    expect(S().view.equals(view)).toBe(true)
+    // Then a press on the scene: the arrows turn the world again.
+    for (const f of listeners.get('pointerdown') ?? []) f({ target: { tagName: 'CANVAS' } })
+    press('ArrowLeft')
+    expect(S().view.equals(view)).toBe(false)
+    press('Tab')
+    // A modal's focus: its own.
+    press('ArrowLeft', { tagName: 'BUTTON', closest: (sel: string) => (sel.includes('[aria-modal="true"]') ? {} : null) })
+    expect(S().view.equals(view)).toBe(true)
   })
 
   it('not in WALK, where the view is GRAVITY\'s down, and not from a control that steps with the arrows', () => {

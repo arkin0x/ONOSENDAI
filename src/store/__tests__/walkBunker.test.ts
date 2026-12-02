@@ -217,6 +217,8 @@ async function walkWith(signMs: number, jitter: number, drive: (ms: number) => v
   await wallsBuilt()
   face(0)
   // Shift held: the run, WALK's top speed (owner, 2026-12-01), the most events a second a walk makes.
+  // At a walk (9.5 a second) a 300 ms bunker keeps up with one signature out
+  // at a time, so the walk would not show several out at once.
   walkKeyDown({ ...key('ShiftLeft'), shiftKey: true })
   walkKeyDown({ ...key('KeyW'), shiftKey: true })
   const t0 = clock

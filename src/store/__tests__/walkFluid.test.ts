@@ -552,6 +552,28 @@ describe('speed (arkinox, 2026-11-18: "my walk speed seems slow ... maybe faster
     up('KeyW')
   })
 
+  it('a running jump keeps its speed to the landing when Shift is let go in the air', async () => {
+    world(start, [boxes('Floor', 'all', [[[-200, -1, -200], [200, 0, 200]]]), [0, -1, 0]])
+    walk(true)
+    await wallsBuilt()
+    down('ShiftLeft')
+    down('KeyW')
+    frames(800)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_RUN_SPEED, 6)
+    down('Space'); up('Space')
+    frames(32)
+    expect(fallState()).not.toBeNull()
+    up('ShiftLeft')
+    frames(200)
+    expect(fallState()).not.toBeNull()
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_RUN_SPEED, 6)
+    // Landed, the run eases back to the walk.
+    for (let t = 0; t < 3000 && fallState(); t += 16) frame(16)
+    frames(800)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_WALK_SPEED, 6)
+    up('KeyW')
+  })
+
   it('gravity off (flying), Shift runs as well', () => {
     walk(false)
     down('ShiftLeft')
@@ -641,6 +663,32 @@ describe('speed (arkinox, 2026-11-18: "my walk speed seems slow ... maybe faster
       face(0)
     }
   })
+
+  it('the step WALK switched off by hand, Shift held (every WALK_RUN_MS, no fluid pause behind it), with phone proof times stays under the slowdown', async () => {
+    useFluidWalk.setState({ on: false, paused: false })
+    let jumps = -1
+    const walks: Array<[string, (ms: number) => void]> = [
+      ['straight on', () => {}],
+      ['turning 120 degrees a second', (ms) => face((ms / 1000) * 120)],
+      ['zigzag, 45 degrees each way every 0.4 s', (ms) => face(Math.floor(ms / 400) % 2 ? 45 : -45)],
+      ['a running jump every 1.2 s', (ms) => { const k = Math.floor(ms / 1200); if (k !== jumps) { jumps = k; down('Space'); up('Space') } }],
+    ]
+    for (const [name, drive] of walks) {
+      jumps = -1
+      const most = await aheadWithProofs((req) => phoneProofMs(req, 300), drive, true)
+      ;(await import('node:fs')).appendFileSync('/data/projects/onosendai-scratch/walkrun/stepRun.txt', `${name} ${most}\n`)
+      expect(most, name).toBeLessThan(FLUID_EASE_FROM)
+      walkKeysReleased()
+      useWalk.getState().exit()
+      posted.length = 0
+      await useCyberspace.getState().respawn()
+      useCyberspace.getState().cancel()
+      start = { ...useCyberspace.getState().position }
+      resetFluid()
+      face(0)
+    }
+    useFluidWalk.setState({ on: true, paused: false })
+  }, 60000)
 
   it('the step WALK makes fewer events a minute than fluid WALK on a walk that turns (arkinox, 2026-11-22: "you publish less actions when fluid-walk is off because you take more linear paths"), so the fluid pause drains the queue', async () => {
     let jumps = -1
@@ -1155,7 +1203,7 @@ describe('a slow device (frames longer than WALK_SETTLE_MS)', () => {
     }
   })
 
-  it.each([['walking', false], ['running', true]])('with proofs landing 2 s late, %s: at most 5 events ahead (11 before the fix), the walker never goes back, and the walk ends on the chain', async (_name, run) => {
+  it.each([['walking', false], ['running', true]])('with proofs landing 2 s late, %s: at most 4 events ahead walking and 5 running (11 before the fix), the walker never goes back, and the walk ends on the chain', async (_name, run) => {
     // Wide enough for both walks at FLUID_RUN_SPEED: off its edge the walker falls.
     world(start, [boxes('Floor', 'all', [[[-80, -1, -80], [80, 0, 80]]]), [0, -1, 0]])
     walk(true)
@@ -1194,7 +1242,7 @@ describe('a slow device (frames longer than WALK_SETTLE_MS)', () => {
     // was 11 before the fix). How many corners depends on where the
     // crossings fall: measured 4 walking and 5 running (the run eases in
     // from the walk); at 12.5 from the start it was 3 at 86 degrees and 4 at 80.
-    expect(maxAhead).toBeLessThanOrEqual(5)
+    expect(maxAhead).toBeLessThanOrEqual(run ? 5 : 4)
     expect(useCyberspace.getState().proof.status).not.toBe('infeasible')
     expect(useCyberspace.getState().cursor).toEqual(useCyberspace.getState().position)
   })

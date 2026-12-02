@@ -18,8 +18,8 @@
  * | the ring | the knob is drawn inside it; past it the push stays 1 | every stick library |
  * | follow | a thumb past the ring drags the centre behind it, so reversing is instant | nipplejs `follow`, Joystick Pack "Dynamic", Godot FOLLOWING |
  * | 8 ways | the step WALK takes whole gibsons: the nearest of 8 directions, held a little past its edge (STICK_SECTOR_HOLD) so it never flickers between two | the keys' own diagonals (lib/walkKeys.ts) |
- * | pace | in the step WALK a light push steps slowly, a full push at the keys' pace (WALK_HOLD_MS) | |
- * | run | the outer STICK_RUN_FROM to 1 of the push (the last 15%, the ring's edge and past it) runs, as SHIFT does on a keyboard; the push below it is the walk, rescaled so the walk's full speed comes just before the run (owner, 2026-12-01: "remap SHIFT so that it actually makes you run") | analog sticks' walk-to-run zone |
+ * | pace | in the step WALK a light push steps slowly, a push up to the run zone at the keys' pace (WALK_HOLD_MS), and the run zone at the run's (WALK_RUN_MS) | |
+ * | run | the outer STICK_RUN_FROM to 1 of the push (the last 15%, the ring's edge and past it) runs, as SHIFT does on a keyboard, and goes on down to STICK_RUN_HOLD so it never flickers; the push below it is the walk, rescaled so the walk's full speed comes just before the run (owner, 2026-12-01: "remap SHIFT so that it actually makes you run") | analog sticks' walk-to-run zone |
  *
  * Forward is up the screen, right is right; store/walkHold.ts turns that
  * into the way you face (lib/walkSlide.ts for the steps, store/walkFluid.ts
@@ -56,9 +56,16 @@ export function stickWalkShare(mag: number): number {
   return Math.min(1, mag / STICK_RUN_FROM)
 }
 
-/** Whether a push `mag` (0..1) is in the run zone: STICK_RUN_FROM or more. */
-export function stickRuns(mag: number): boolean {
-  return mag >= STICK_RUN_FROM
+/**
+ * Where a run, once begun, ends, as a share of the push: a little inside
+ * STICK_RUN_FROM, so a thumb resting on the zone's edge never flickers
+ * between a walk and a run (as STICK_SECTOR_HOLD keeps a direction).
+ */
+export const STICK_RUN_HOLD = 0.8
+
+/** Whether a push `mag` (0..1) runs: STICK_RUN_FROM or more to begin, STICK_RUN_HOLD or more to go on (`was`, running already). */
+export function stickRuns(mag: number, was = false): boolean {
+  return mag >= (was ? STICK_RUN_HOLD : STICK_RUN_FROM)
 }
 
 /** A stick reading: forward (up the screen) and right, each -1..1, inside the unit circle, and the push 0..1. */

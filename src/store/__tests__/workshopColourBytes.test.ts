@@ -461,9 +461,11 @@ describe('the conversion, at its edges', () => {
     await boot()
     expect(mem.get(FAILED_KEY)!.split(':')[1]).toBe('2')
     // Seven hours after that: still inside the day, so not tried (the count stays).
-    mem.set(FAILED_KEY, `${Date.now() - 7 * 60 * 60_000}:2`)
+    const inside = `${Date.now() - 7 * 60 * 60_000}:2`
+    mem.set(FAILED_KEY, inside)
     await boot()
-    expect(mem.get(FAILED_KEY)).toBe(`${Number(mem.get(FAILED_KEY)!.split(':')[0])}:2`)
+    expect(mem.get(FAILED_KEY)).toBe(inside)
+    expect(await coloursMark()).toBeNull()
     // A passing failure past the wait: not counted, not said, tried next load.
     mem.delete(FAILED_KEY)
     refuse = 'closed'

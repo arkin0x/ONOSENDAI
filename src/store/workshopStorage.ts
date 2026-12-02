@@ -174,8 +174,16 @@ function writeColoursFailed(v: { at: number; count: number } | null): void {
   } catch { /* localStorage says it */ }
 }
 
-/** A failure that a later try would likely meet again: no room, or a conversion that did not read back the same. */
-const lasting = (e: unknown): boolean => isQuota(e) || (e as { mismatch?: unknown } | null)?.mismatch === true
+/**
+ * A failure that a later try would likely meet again: everything but the
+ * connection closed under it (another tab's upgrade, the browser). Some
+ * browsers say a full disk at commit as UnknownError rather than
+ * QuotaExceededError, so the rule names what passes, not what lasts.
+ */
+const lasting = (e: unknown): boolean => {
+  const name = (e as { name?: unknown } | null)?.name
+  return name !== 'InvalidStateError' && name !== 'TransactionInactiveError'
+}
 const TORN = 'Your saved shard list could not be read, so saving is off to keep it exactly as it is.'
 const NOT_LOADED = 'Your shards did not load yet: their storage stopped answering. They are not gone. Nothing is saved until they load. If they do not appear, close every other ONOSENDAI tab and window, then reload.'
 const HELD_FAILED = 'A new version of ONOSENDAI changed how shards are saved, and your latest changes are too big to hold across a reload. Keep this tab open and copy the shard out before you reload.'
@@ -1225,7 +1233,7 @@ async function smallerColours(d: IDBDatabase): Promise<void> {
     sayingProgress()
     const t0 = Date.now()
     const res = await convertColours(d, (done, total) => step(done, total))
-    if (res.result === 'mismatch') throw Object.assign(new Error(`${res.bad.length} shard(s) did not read back the same (${res.bad.slice(0, 5).join(', ')})`), { mismatch: true })
+    if (res.result === 'mismatch') throw new Error(`${res.bad.length} shard(s) did not read back the same (${res.bad.slice(0, 5).join(', ')})`)
     if (res.result === 'done') console.info(`[workshop] colours stored as bytes: ${res.meta.converted} of ${res.meta.count} shard(s) converted in ${Date.now() - t0} ms; the earlier copy is kept`)
     if (failed.at) writeColoursFailed(null)
   } catch (e) {

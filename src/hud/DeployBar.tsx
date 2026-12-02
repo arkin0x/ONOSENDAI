@@ -1010,10 +1010,13 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   } : null
 
   const audioCards = pending.type === 'audio' ? fadeCards({ audio: pending.audio, height, fadeRoom, cursor, step, bind }) : []
+  const audioLead = audioCards.filter((c) => c.id === 'fade' || c.id === 'fadeend')
+  const audioRest = audioCards.filter((c) => c.id !== 'fade' && c.id !== 'fadeend')
   const bagCardList = intoChest ? [] : bagCards({ height, bag, existing: existing?.count ?? 0, claimable: moneyRowShown(pending, existing), room: sealing !== null, meter, others: bagRows.length > 0 })
 
   // TURN, SCALE, HEIGHT, STEP lead every mode, in that order, whichever of them it has (owner, 2026-12-02: "rotation
   // needs to be first. i use it the most. rotation, scale, height, step"); the rest keep their order after them.
+  // Audio alone opens on how far it carries, FADE START (TRIGGER ZONE for a one-shot) then FADE END, before the four (owner, 2026-12-02).
   const ordered: Array<DeployCardSpec | null> = intoChest
     ? [turnCard, scaleCard, stepCard, walkCard, earthCard, spinCard]
     : door && !moving
@@ -1026,7 +1029,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             // A portal build's PORTAL and PORTAL NAME cards after the four and ROOM (PR #1013); arriving later, at the end of the item cards (portalFirst).
             ? [turnCard, scaleCard, heightCard, stepCard, roomCard, ...(portalFirst ? portalCards : []), linkCard, walkCard, earthCard, spinCard, ...(portalFirst ? [] : portalCards)]
             : pending.type === 'audio'
-              ? [heightCard, stepCard, roomCard, ...audioCards]
+              ? [...audioLead, heightCard, stepCard, roomCard, ...audioRest]
               : pending.type === 'seed'
                 ? [turnCard, heightCard, stepCard, roomCard, earthCard, spinCard]
                 : [heightCard, stepCard, roomCard]

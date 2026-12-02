@@ -44,6 +44,7 @@ import { scanBuying, scanSpace, useScan } from '../store/useScan'
 import { useTerrain } from '../store/useTerrain'
 import { enterTerrainMode } from '../store/padMode'
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
+import { showRoomHere } from '../store/useRoomOutline'
 
 // Cyberspace TV is watching only: WALK's input is closed while it is on (store/walkInput.ts).
 addWalkInputCloser(() => useTv.getState().on)
@@ -242,6 +243,14 @@ export function useKeyboard(): void {
       if (event.code === 'KeyU' && !event.shiftKey) {
         event.preventDefault()
         if (!event.repeat && chipsFoldOffered() && !modalUp()) toggleChipsFolded()
+        return
+      }
+
+      // O: the outline of the room you stand in breathes once more, as SHOW
+      // on the ROOM chip (hud/RoomChip.tsx), wherever the chip is offered: not
+      // in BUILD or region mode, nor over a dialog; nothing outside a room you opened.
+      if (event.code === 'KeyO' && !event.shiftKey && !useBuilder.getState().active && !useRegion.getState().active && !modalUp()) {
+        if (!event.repeat && showRoomHere()) event.preventDefault()
         return
       }
 

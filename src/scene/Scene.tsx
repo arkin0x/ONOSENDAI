@@ -113,6 +113,7 @@ import { ShardGhost } from './ShardGhost'
 import { DeployRegionBox } from './DeployRegionBox'
 import { ScanRegionBox } from './ScanRegionBox'
 import { DoorRooms } from './DoorRooms'
+import { RoomOutline } from './RoomOutline'
 import { StepBox } from './StepBox'
 import { ChatRoomBox } from './ChatRoomBox'
 import { TargetProjector } from './TargetProjector'
@@ -310,6 +311,8 @@ export function World(): JSX.Element {
       {/* SCAN mode's purple cube at the cursor (store/useScan.ts). */}
       <ScanRegionBox axes={axes} />
       <DoorRooms axes={axes} />
+      {/* A room you opened: one breath as its door opens or on SHOW, faint in VIEW while you stand in it. */}
+      <RoomOutline axes={axes} />
       <StepBox axes={axes} />
       <ChatRoomBox axes={axes} />
       <SecretRegions axes={axes} />

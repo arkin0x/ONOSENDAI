@@ -9463,6 +9463,59 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .portalbar__enter:hover,
 .portalbar__make:hover { background: linear-gradient(135deg, #a6f7ff 0%, #d0b2ff 100%); }
 .portalbar__close { flex: none; }
+/* ROOM (hud/RoomChip.tsx): one line and one height, the house chamfer in the
+   red of a lock (scene/DoorRooms ROOM_RED), white words over the scene. SHOW
+   is the press, its O printed the pad's way where there is a keyboard. */
+.roombar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 5px 5px 5px 11px;
+  color: #fff;
+  background: rgba(6, 14, 22, 0.82);
+  backdrop-filter: blur(8px);
+  --chamfer: 8px;
+  --border-c: rgba(255, 59, 78, 0.6);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  max-width: calc(100vw - var(--instruments-left) - var(--compass-reserve) - var(--hud-shift-l) - var(--hud-shift-r));
+}
+.roombar__mark { flex: none; color: #ff6b7a; filter: drop-shadow(0 0 3px rgba(255, 59, 78, 0.7)); }
+.roombar__label {
+  min-width: 0;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+.roombar__show {
+  flex: none;
+  height: 30px;
+  min-width: 62px;
+  padding: 0 12px;
+  font-family: inherit;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: #fff;
+  background: rgba(255, 59, 78, 0.22);
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+  --chamfer: 6px;
+  --border-c: rgba(255, 128, 140, 0.85);
+}
+.roombar__show:hover { background: rgba(255, 59, 78, 0.38); }
+.roombar__show:focus-visible { outline: none; --border-c: #fff; }
+.roombar__show .roombar__key { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .roombar__show { padding-bottom: 5px; }
+  .roombar__show .roombar__key { display: block; bottom: 3px; }
+}
 /* The PORTAL cards (hud/deploy/portalCards.tsx): the foot is one line, cut
    with an ellipsis (its title has it whole); a one-line field sits in the
    controls row as HINT MESSAGE's does; BACK beside PASTE's field keeps its width. */

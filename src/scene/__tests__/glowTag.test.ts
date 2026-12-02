@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AdditiveBlending, EqualStencilFunc, NotEqualStencilFunc, OneFactor, OneMinusSrcAlphaFactor, ReplaceStencilOp, SrcAlphaFactor, ZeroFactor,
 } from 'three'
-import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES, FACE_TAG_STENCIL, STENCIL_MARK } from '../shardFaces'
+import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES, CRISP_LINE_BLEND, FACE_TAG_STENCIL, NO_BLOOM_BLEND, STENCIL_MARK } from '../shardFaces'
 import { gridMaterial } from '../Rooms'
 import { makeTerrainMaterial } from '../../terrain/terrainMaterial'
 
@@ -93,5 +93,16 @@ describe('a glow over rock', () => {
     }
     chunk.material.dispose(); chunk.clearMaterial.dispose()
     m.dispose()
+  })
+})
+
+describe('a crisp line over a texel that is not tagged', () => {
+  it('NO_BLOOM_BLEND keeps a faint alpha under it, which blooms the line at its colour; CRISP_LINE_BLEND writes the tag (a visitor\'s room outline, 2026-12-02)', () => {
+    for (const under of [0.02, 0.4, 1]) {
+      expect(alphaAfter(NO_BLOOM_BLEND, 0.9, under)).toBe(under)
+      for (const a of [0.05, 0.22, 0.9]) expect(alphaAfter(CRISP_LINE_BLEND, a, under)).toBe(0)
+    }
+    // Its colour is blended over what is behind, as any see-through line.
+    expect([CRISP_LINE_BLEND.blendSrc, CRISP_LINE_BLEND.blendDst]).toEqual([SrcAlphaFactor, OneMinusSrcAlphaFactor])
   })
 })

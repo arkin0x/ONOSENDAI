@@ -111,7 +111,9 @@
   .saved-row,
   .walklock__hint,
   .portalbar__enter,
-  .portalbar__make
+  .portalbar__make,
+  .roombar,
+  .roombar__show
 ) {
   /* The defaults again, so nothing is inherited where @property is missing. */
   --chamfer: 8px;
@@ -178,7 +180,9 @@
   .saved-row,
   .walklock__hint,
   .portalbar__enter,
-  .portalbar__make
+  .portalbar__make,
+  .roombar,
+  .roombar__show
 )::before {
   --chamfer: inherit;
   --border-w: inherit;

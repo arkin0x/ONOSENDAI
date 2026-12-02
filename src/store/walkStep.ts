@@ -108,7 +108,7 @@ export function standing(at: Position, items: readonly WallItem[], gravity = fal
  * over it. The walker is a point, so a level step went in under anything
  * whose underside was over that point: a fallen log or a rock lying a
  * little above the ground. The eye was then inside it, or pulled down under
- * it (arkinox, 2026-12-02: "spots on the landscape kit where I still fall
+ * it (arkinox, 2026-12-02: "spots where I still fall
  * into the surface oddly"). A way a gibson and a half tall still walks.
  */
 export const BODY_ROOM = 1.5

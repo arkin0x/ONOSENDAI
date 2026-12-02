@@ -1,7 +1,7 @@
 /**
  * walkBodyRoom.test.ts - a walker never walks in under something lying a
  * little above the ground (store/walkStep.ts BODY_ROOM; arkinox,
- * 2026-12-02: "spots on the landscape kit where I still fall into the
+ * 2026-12-02: "spots where I still fall into the
  * surface oddly"). The walker is a point, so a level step went in under a
  * fallen log or a rock whose underside was over that point, and the eye,
  * more than a gibson up, was inside it or pulled down to the ground. Now

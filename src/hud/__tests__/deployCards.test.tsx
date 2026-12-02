@@ -104,8 +104,8 @@ describe('the cards in the bar', () => {
 
 describe('the room\'s height and HOSAKA\'s yes (review of #1030, round 2)', () => {
   it('the automatic height steps off the room\'s height within discovery\'s reach, never past it; a tap may go past', () => {
-    expect(BAR).toContain('outsideHeight(avoid, autoMax)')
-    expect(BAR).toContain('outsideHeight(avoid, ceiling)')
+    expect(BAR).toContain('clearOf(want, avoid, autoMax)')
+    expect(BAR).toContain('clearOf(height, avoid, ceiling)')
   })
 
   it('HOSAKA\'s yes is deaf for a moment on the bar and in the chest composer alike', () => {

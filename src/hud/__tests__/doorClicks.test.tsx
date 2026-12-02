@@ -67,8 +67,9 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
 import { resetOpenedChests } from '../../store/useOpenedChests'
 import { positionOf, useShards, type MyDeployment } from '../../store/useShards'
-import { enterRoom } from '../../store/rooms'
-import { DeployBar } from '../DeployBar'
+import { closeDoor, enterRoom } from '../../store/rooms'
+import { resetClosedDoors } from '../../store/closedDoors'
+import { DeployBar, clearOf } from '../DeployBar'
 import { ChestContents } from '../ItemRows'
 import { SecretModal } from '../SecretModal'
 import { useStash } from '../stash'
@@ -87,7 +88,8 @@ beforeEach(() => {
   localStorage.removeItem('onosendai:chests-opened')
   resetDoorSecrets()
   resetOpenedChests()
-  useShards.setState({ mine: [], deleted: {}, deletedBags: {}, discovered: {}, pending: null, deployHeight: 0, deployUnit: 0, deployTurn: [0, 0, 0], deployStatus: 'idle', deployError: null, selectedSecret: null, deployLeaveOut: [], deployRoomSnap: null, deployInto: null, placedLast: null })
+  resetClosedDoors()
+  useShards.setState({ mine: [], deleted: {}, deletedBags: {}, discovered: {}, pending: null, deployHeight: 0, deployUnit: 0, deployTurn: [0, 0, 0], deployStatus: 'idle', deployError: null, selectedSecret: null, deployLeaveOut: [], deployRoomSnap: null, deployInto: null, placedLast: null, deploySealMove: false })
   useBuilder.getState().exit()
   useStash.getState().close()
   useInventory.setState({ owner: me(), items: {}, storage: 'memory' })
@@ -96,16 +98,16 @@ beforeEach(() => {
 })
 
 /** A door of yours, sealed as SEAL A DOOR does, BUILD then left, so ADD is what brings it back. */
-async function sealedDoor(): Promise<MyDeployment> {
+async function sealedDoor(height = HEIGHT, name = 'North Door'): Promise<MyDeployment> {
   const lock = forgeKey('Silver Key')
   S().startPlaceDoor()
-  S().setDeployHeight(HEIGHT)
+  S().setDeployHeight(height)
   S().placeChest()
-  await S().sealPlacedChest({ name: 'North Door', lock: { pubkey: lock.itemPubkey, label: 'Silver Key' }, requires: 'the Silver Key', contents: [] })
+  await S().sealPlacedChest({ name, lock: { pubkey: lock.itemPubkey, label: 'Silver Key' }, requires: 'the Silver Key', contents: [] })
   expect(S().deployError).toBeNull()
   useBuilder.getState().exit()
   useShards.setState({ deployInto: null })
-  return S().mine.find((d) => d.chest?.door !== undefined)!
+  return S().mine.find((d) => d.chest?.door !== undefined && d.chest.name === name)!
 }
 
 /** The ROOM card's switch, which reads its state: SEALED IN ROOM (lit) or NOT SEALED - OUTSIDE (owner's words, 2026-12-02). */
@@ -321,6 +323,75 @@ describe('the ROOM card on a MOVE of something sealed in the room (owner, 2026-1
     expect(S().mine.some((d) => d.room?.doorId === door.eventId && d.text === 'in the room')).toBe(false)
   })
 
+  it('out, in, out again stays out: set back to the room height by hand, it is stepped over, not sealed in', async () => {
+    await sealedDoor()
+    S().startDeployMessage('sticks out')
+    await settled()
+    await S().deploy()
+    S().cancelDeploy()
+    const row = S().mine.find((d) => d.text === 'sticks out')!
+    S().startMoveItem(row.eventId)
+    const bar = await mount(<DeployBar />)
+    await bar.press('SEALED IN ROOM')
+    await bar.press('NOT SEALED - OUTSIDE')
+    await bar.press('SEALED IN ROOM')
+    expect(S().deployHeight).toBe(HEIGHT + 1)
+    S().setDeployHeight(HEIGHT)
+    await settled()
+    expect(S().deployHeight).toBe(HEIGHT + 1)
+    expect(choice(bar, 'NOT SEALED - OUTSIDE')).toBeTruthy()
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
+  it('out of a room inside another: past the outer room height too, never beside the outer door', async () => {
+    await sealedDoor(HEIGHT, 'North Door')
+    const outer = await sealedDoor(HEIGHT + 1, 'Outer Door')
+    expect(inRoom(positionOf(outer), HEIGHT + 1, CURSOR)).toBe(true)
+    S().startDeployMessage('nested')
+    await settled()
+    expect(S().deployHeight).toBe(HEIGHT)
+    await S().deploy()
+    S().cancelDeploy()
+    const row = S().mine.find((d) => d.text === 'nested')!
+    expect(row.room?.doorId).not.toBe(outer.eventId)
+    S().startMoveItem(row.eventId)
+    const bar = await mount(<DeployBar />)
+    await bar.press('SEALED IN ROOM')
+    expect(choice(bar, 'NOT SEALED - OUTSIDE')).toBeTruthy()
+    expect(S().deployHeight).toBe(HEIGHT + 2)
+    await bar.unmount()
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    const moved = S().mine.find((d) => d.text === 'nested')!
+    expect(moved.room).toBeUndefined()
+    expect(moved.height).toBe(HEIGHT + 2)
+  })
+
+  it('out of a room you have CLOSEd: the card stays, to put it back', async () => {
+    const door = await sealedDoor()
+    S().startDeployMessage('closed in')
+    await settled()
+    await S().deploy()
+    S().cancelDeploy()
+    await closeDoor({ eventId: door.eventId, inner: door.inner, keyHex: door.keyHex, bagId: door.bagId, lookupId: door.lookupId, author: me(), at: positionOf(door), plane: door.plane, height: door.height, createdAt: door.createdAt, type: 'chest', chest: door.chest })
+    const row = S().mine.find((d) => d.text === 'closed in')!
+    S().startMoveItem(row.eventId)
+    const bar = await mount(<DeployBar />)
+    expect(choice(bar, 'SEALED IN ROOM')).toBeTruthy()
+    await bar.press('SEALED IN ROOM')
+    expect(choice(bar, 'NOT SEALED - OUTSIDE')).toBeTruthy()
+    expect(S().deployHeight).toBe(HEIGHT + 1)
+    S().setDeployHeight(HEIGHT)
+    await settled()
+    expect(S().deployHeight).toBe(HEIGHT + 1)
+    await bar.press('NOT SEALED - OUTSIDE')
+    expect(choice(bar, 'SEALED IN ROOM')).toBeTruthy()
+    expect(S().deployHeight).toBe(HEIGHT)
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
   it('a MOVE left alone keeps its room, as before', async () => {
     const door = await sealedDoor()
     S().startDeployMessage('stays')
@@ -415,5 +486,14 @@ describe('a door inside a chest never opens its room (§3.7.1)', () => {
     const found: Hidden = { eventId: d.door.id, inner: d.door, keyHex: bytesToHex(new Uint8Array(32).fill(1)), bagId: 'f'.repeat(64), lookupId: 'e'.repeat(64), author: HIDER, at, plane: 1, height: HEIGHT, createdAt: T, type: 'chest', chest: chestItemOf(d.door)!, chestId: d.chest.id }
     await expect(enterRoom(found, d.secret)).rejects.toThrow(/inside a chest/)
     noRoom(d.lookupId, d.secret, d.door.id)
+  })
+})
+
+describe('clearOf: the height a placement left OUTSIDE goes to', () => {
+  it('up past every room height around it, down at the limit, null when boxed in', () => {
+    expect(clearOf(3, new Set([4, 5]), 12)).toBe(3)
+    expect(clearOf(4, new Set([4, 5]), 12)).toBe(6)
+    expect(clearOf(11, new Set([11, 12]), 12)).toBe(10)
+    expect(clearOf(0, new Set([0]), 0)).toBeNull()
   })
 })

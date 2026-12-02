@@ -118,7 +118,7 @@ export const SELECT_STRIP = { label: 'ENDPOINT', text: 'move the cursor, then CO
  * The PORTAL and PORTAL NAME cards, for a deploy whose build holds a portal
  * (`on`); none otherwise. A hook: call it on every render of the bar.
  */
-export function usePortalCards({ on, editTags }: { on: boolean; editTags?: readonly (readonly string[])[] }): DeployCardSpec[] {
+export function usePortalCards({ on, editTags, tooBig = false }: { on: boolean; editTags?: readonly (readonly string[])[]; tooBig?: boolean }): DeployCardSpec[] {
   const pending = useShards((s) => s.pending)
   const key = portalDraftKey(pending as never)
   useEffect(() => { if (on) seedPortalDraft(key, editTags) }, [on, key, editTags])
@@ -127,6 +127,7 @@ export function usePortalCards({ on, editTags }: { on: boolean; editTags?: reado
   const selecting = usePortalDraft((s) => s.selecting)
   const returnTo = usePortalDraft((s) => s.returnTo)
   const label = usePortalDraft((s) => s.label)
+  const pasteBad = usePortalDraft((s) => s.source === 'paste' && s.pasteBad)
   const step = useCyberspace(buildStepOf)
   const cursor = useCyberspace((s) => s.cursor)
   const plane = useCyberspace(buildPlane)
@@ -134,6 +135,8 @@ export function usePortalCards({ on, editTags }: { on: boolean; editTags?: reado
   const [pasted, setPasted] = useState('')
   const [pasting, setPasting] = useState(false)
   const [picking, setPicking] = useState(false)
+  // What the portal led to when PASTE opened: an emptied field leads there again.
+  const pasteBase = useRef<PortalTo | null>(null)
   // A new deploy starts on the choices, with nothing typed.
   useEffect(() => { setPasting(false); setPicking(false); setPasted('') }, [key])
   if (!on) return []
@@ -145,15 +148,26 @@ export function usePortalCards({ on, editTags }: { on: boolean; editTags?: reado
   const etaText = eta ? etaLabel(eta.seconds) : null
   const fromPlane = selecting ? selecting.plane : plane
   const set = usePortalDraft.getState().set
+  // PASTE's field as typed: where it leads, and whether it is a coordinate at all (pasteBad).
+  const typed = (text: string): void => {
+    setPasted(text)
+    set({ to: pastedDestination(text, pasteBase.current) })
+    usePortalDraft.setState({ pasteBad: text.trim() !== '' && parseDestination(text) === null })
+  }
   const choose = (id: PortalSource): void => {
     // Another choice during SELECT puts the cursor back where the portal was aimed first.
-    if (id !== 'select' && usePortalDraft.getState().selecting) cancelPortalSelect()
+    // PICK only once a place is picked (its sheet, below): closed with none, SELECT goes on.
+    if (id !== 'select' && id !== 'pick' && usePortalDraft.getState().selecting) cancelPortalSelect()
     if (id === 'select') set({ source: id, to: null })
     else if (id === 'avatar') {
       const cs = useCyberspace.getState()
       set({ source: id, to: portalTo(positionHex(cs.position, cs.headPlane)) })
     } else if (id === 'paste') {
-      set({ source: id, to: pastedDestination(pasted, usePortalDraft.getState().to) })
+      const had = usePortalDraft.getState().to
+      if (!pasting) pasteBase.current = had
+      set({ source: id })
+      // The field opens on what was typed before, else on where the portal leads now.
+      typed(pasted !== '' ? pasted : had?.hex ?? '')
       setPasting(true)
     } else if (id === 'pick') setPicking(true)
     // RETURN again, after trying another choice: the way back as it was lined up.
@@ -167,7 +181,7 @@ export function usePortalCards({ on, editTags }: { on: boolean; editTags?: reado
   const named = !!to || source === 'select'
 
   const portalCard: DeployCardSpec = {
-    id: 'portal', label: 'PORTAL', icon: Navigation, art: 'portal',
+    id: 'portal', label: 'PORTAL', icon: Navigation, art: 'portal', warn: tooBig || pasteBad ? 'red' : null,
     body: (
       <>
         <CardValue small tip={aimed ? aimed.hex : undefined}>{value}</CardValue>
@@ -181,8 +195,9 @@ export function usePortalCards({ on, editTags }: { on: boolean; editTags?: reado
                 placeholder="Coordinate or /C/ link"
                 spellCheck={false}
                 autoFocus
-                value={pasted || (to ? to.hex : '')}
-                onChange={(e) => { setPasted(e.target.value); set({ to: pastedDestination(e.target.value, usePortalDraft.getState().to) }) }}
+                value={pasted}
+                aria-invalid={pasteBad}
+                onChange={(e) => typed(e.target.value)}
               />
             </div>
             <button type="button" className="dcard__btn dcard__choice dcard__back chamfered is-small" aria-label="Back to the choices" title="Back to the choices" onClick={() => setPasting(false)} {...noCallout}><ArrowLeft size={12} strokeWidth={2.25} aria-hidden /> BACK</button>
@@ -207,7 +222,7 @@ export function usePortalCards({ on, editTags }: { on: boolean; editTags?: reado
     body: (
       <>
         <CardValue small>{cleanLabel(label) || 'NO NAME'}</CardValue>
-        <CardFoot>WHAT ENTER CALLS IT</CardFoot>
+        <CardFoot>{named ? 'WHAT ENTER CALLS IT' : 'NEEDS A DESTINATION'}</CardFoot>
         <CardControls>
           <div className="dcard__fieldframe chamfered">
             <input

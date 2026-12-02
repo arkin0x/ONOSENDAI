@@ -71,6 +71,12 @@ interface PortalDraftState {
   spot: { at: Position; plane: Plane } | null
   /** RETURN as lined up for this deploy: its toggle stays in the row for the whole deploy, so it can be chosen again. */
   returnTo: { to: PortalTo; label: string } | null
+  /**
+   * PASTE's field holds text that is not a coordinate: HIDE is off and the
+   * status line says NOT A COORDINATE, so a typo never hides a portal that
+   * leads nowhere. Gone with another choice or a new deploy.
+   */
+  pasteBad: boolean
   set: (patch: Partial<Pick<PortalDraftState, 'to' | 'source' | 'label'>>) => void
 }
 
@@ -83,9 +89,10 @@ export const usePortalDraft = create<PortalDraftState>((set) => ({
   selecting: null,
   spot: null,
   returnTo: null,
+  pasteBad: false,
   // Another choice ends a SELECT under way (its cursor stays where it went), and
   // a new destination is no longer CONFIRM's: the portal goes where the ghost now is.
-  set: (patch) => set({ ...patch, ...(patch.source && patch.source !== 'select' ? { selecting: null } : {}), ...(patch.source !== undefined || patch.to !== undefined ? { spot: null } : {}) }),
+  set: (patch) => set({ ...patch, ...(patch.source && patch.source !== 'select' ? { selecting: null } : {}), ...(patch.source !== undefined || patch.to !== undefined ? { spot: null } : {}), ...(patch.source && patch.source !== 'paste' ? { pasteBad: false } : {}) }),
 }))
 
 /**
@@ -140,17 +147,17 @@ export function seedPortalDraft(key: string, editedTags?: readonly (readonly str
   // again has the same key, and its old destination must not take the place of
   // the way back (owner's test, 2026-11-30: MAKE led where the first went).
   if (s.prefill) {
-    usePortalDraft.setState({ key, to: s.prefill.to, label: s.prefill.label, source: 'return', prefill: null, selecting: null, spot: null, returnTo: s.prefill })
+    usePortalDraft.setState({ key, to: s.prefill.to, label: s.prefill.label, source: 'return', prefill: null, selecting: null, spot: null, returnTo: s.prefill, pasteBad: false })
     return
   }
   if (s.key === key) return
   const had = readPortalTag(editedTags)
-  usePortalDraft.setState({ key, to: had, label: had?.label ?? '', source: had ? 'paste' : 'select', selecting: null, spot: null, returnTo: null })
+  usePortalDraft.setState({ key, to: had, label: had?.label ?? '', source: had ? 'paste' : 'select', selecting: null, spot: null, returnTo: null, pasteBad: false })
 }
 
 /** A deploy ended (placed or cancelled): the next one seeds afresh, even of the same shard. */
 export function endPortalDraft(): void {
-  usePortalDraft.setState({ key: null, selecting: null, spot: null, returnTo: null })
+  usePortalDraft.setState({ key: null, selecting: null, spot: null, returnTo: null, pasteBad: false })
 }
 
 /**
@@ -213,6 +220,12 @@ export function cancelSelect(): PortalSelecting | null {
   const held = usePortalDraft.getState().selecting
   if (held) usePortalDraft.setState({ selecting: null, spot: null })
   return held
+}
+
+/** Whether this deploy's PASTE field holds text that is not a coordinate (`pasteBad`): nothing is hidden until it is fixed. */
+export function pasteRefused(key: string): boolean {
+  const s = usePortalDraft.getState()
+  return s.key === key && s.source === 'paste' && s.pasteBad
 }
 
 /** The destination a deploy writes, with its label, or null for none. */

@@ -32,7 +32,7 @@
  * sealed as it is.
  */
 
-import { beginSelect, confirmSelect, draftDestination, holdsNoPortal, leadsToItself, placesPortal, portalDraftKey, selectEndpoint, selectWaits, usePortalDraft, type PortalSelecting } from './portalDraft'
+import { beginSelect, confirmSelect, draftDestination, holdsNoPortal, leadsToItself, pasteRefused, placesPortal, portalDraftKey, selectEndpoint, selectWaits, usePortalDraft, type PortalSelecting } from './portalDraft'
 import { readPortalTag, withPortalTag, type PortalTo } from '../lib/portal'
 import { findCashuToken } from '../lib/cashu'
 import { hasNftLink } from '../lib/nftLink'
@@ -1599,6 +1599,17 @@ export function goesByReference(shard: ShardModel, was: { ref?: unknown } | unde
  * the build cursor and its STEP, and the height, as when HIDE was pressed.
  * False, with nothing changed, when the plane could not be switched back.
  */
+/**
+ * The model a shard deploy sends, of the one it lines up (pendingShard): a copy
+ * from the Shard Feed carries only what you signed (lib/carried.ts
+ * signedTableOnly), as the deploy writes it; a LIVE LINK, an EDIT and your
+ * own builds go as they are. What SELECT and the portal size check measure.
+ */
+export function sentModel(model: ShardModel | null, pending: DeployPending | null, link: boolean, me: string | null): ShardModel | null {
+  if (!model || pending?.type !== 'shard' || !pending.object || pending.edit || link) return model
+  return signedTableOnly(model, me)
+}
+
 export function putBackSelect(held: PortalSelecting): boolean {
   const cs = useCyberspace.getState()
   if (buildPlane(cs) !== held.plane) cs.setPlane(held.plane)
@@ -5228,14 +5239,21 @@ export const useShards = create<ShardsState>((set, get) => {
       // A portal on SELECT (store/portalDraft.ts): HIDE holds it where it is
       // aimed and the cursor goes on to pick its endpoint; CONFIRM comes back here.
       // Never for a LIVE LINK: the author's object goes by reference, and no tag of yours goes with it.
-      if (pending.type === 'shard' && !pending.intoChest && !(pending.object && deployLink) && selectWaits(portalDraftKey(pending), get().pendingShard())) {
+      // PASTE holding text that is not a coordinate: nothing goes until it is fixed (the status line says NOT A COORDINATE).
+      if (pending.type === 'shard' && pasteRefused(portalDraftKey(pending))) return
+      // Measured as the deploy sends it: a feed copy carries only what you signed (sentModel).
+      const sending = pending.type === 'shard' ? sentModel(get().pendingShard(), pending, deployLink, cs.identity.pubkey || null) : null
+      if (pending.type === 'shard' && !pending.intoChest && !(pending.object && deployLink) && selectWaits(portalDraftKey(pending), sending)) {
         // One too big to go inline anywhere is refused now, not after its endpoint is picked (PORTAL_TOO_BIG, below).
         const editRow = pending.edit ? get().mine.find((d) => d.eventId === pending.edit?.eventId) : undefined
-        const model = get().pendingShard()
+        const model = sending
         if (model && goesByReference(posedForDeploy(model, false, { deployUp, deploySpin, deployTurn, deployUnit, deployConstrain }, buildCursorOf(cs).plane, deployHeight), editRow)) {
           set({ deployStatus: 'error', deployError: PORTAL_TOO_BIG })
           return
         }
+        // A copy lined up again on the very spot of the last one waits for a move
+        // (PLACED HERE, below), before SELECT, not silently after its endpoint is picked.
+        if (atLastSpot(get(), cs)) return
         const built = buildCursorOf(cs)
         beginSelect({ at: deployPoint(built.position, buildStepOf(cs), deployHeight), plane: built.plane, cursor: { ...cs.cursor }, buildStep: cs.buildStep, height: deployHeight, heightAuto: get().deployHeightAuto })
         return

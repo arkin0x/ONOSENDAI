@@ -43,7 +43,6 @@ export function windowsNow(): ReadonlySet<WindowEntry> {
   return windows
 }
 
-/** How many windows were on screen at the last look, near or far (PortalMirrors): each one's shimmer moves every frame. */
 /**
  * What is drawn for you alone and never into a window's live view: SELECT's
  * arrow, the arrival ring. Hidden while a view is drawn, put back after.
@@ -62,6 +61,7 @@ export function shownInScene(o: Object3D): boolean {
   return true
 }
 
+/** How many windows were on screen at the last look, near or far (PortalMirrors): each one's shimmer moves every frame. */
 export function setNearOnScreen(n: number): void {
   nearOnScreen = n
 }

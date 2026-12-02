@@ -11,7 +11,10 @@
  *   bag's riddle and switches into the portal's bag;
  * - the copy lined up after a portal placed on SELECT picks its own endpoint
  *   and starts with no name;
- * - a portal too big to go inline anywhere is refused before any key work;
+ * - a copy on the very spot of the last one waits for a move before SELECT;
+ * - PASTE text that is not a coordinate hides nothing;
+ * - a portal too big to go inline anywhere is refused before any key work,
+ *   measured as the deploy sends it;
  * - a move of a build that no longer holds a portal drops the tag it carried.
  */
 
@@ -42,7 +45,7 @@ vi.mock('../../lib/relay', () => ({
 
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { useCyberspace } from '../useCyberspace'
-import { PORTAL_TOO_BIG, ownBagIn, regionOf, useShards } from '../useShards'
+import { PORTAL_TOO_BIG, atLastSpot, ownBagIn, regionOf, sentModel, useShards } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { useBuilder } from '../useBuilder'
 import { portalDraftKey, seedPortalDraft, usePortalDraft } from '../portalDraft'
@@ -88,7 +91,7 @@ beforeEach(() => {
   sent.length = 0
   signs = 0
   useShards.setState({ mine: [], deleted: {}, discovered: {}, pending: null, deployHeight: 0, deployUnit: 0, deployStatus: 'idle', deployError: null, placedLast: null })
-  usePortalDraft.setState({ key: null, to: null, source: 'select', label: '', prefill: null, selecting: null, spot: null, returnTo: null })
+  usePortalDraft.setState({ key: null, to: null, source: 'select', label: '', prefill: null, selecting: null, spot: null, returnTo: null, pasteBad: false })
   useBuilder.getState().exit()
   S().clearFocus()
   useCyberspace.setState({ live: true, position: SPOT, anchor: SPOT, cursor: SPOT, scaleExp: 3, buildStep: null, buildSettle: null, buildExact: false, spectate: null, exploreIndex: null, transit: null, plane: 0, anchorPlane: 0, headPlane: 0 })
@@ -187,6 +190,59 @@ describe('HIDE, SELECT, CONFIRM: the portal tag on the signed item', () => {
     } finally {
       stop()
     }
+  })
+})
+
+describe('the copy, and PASTE', () => {
+  it('a copy on the very spot of the last one: PLACED HERE before SELECT, not a silent CONFIRM after it', async () => {
+    const stop = watchPortals()
+    try {
+      lineUp(portalShard())
+      await D().deploy()
+      useCyberspace.setState({ cursor: { x: SPOT.x + 500n, y: SPOT.y, z: SPOT.z } })
+      await D().deploy()
+      expect(D().deployStatus).toBe('done')
+      // The cursor is back where the portal was placed, and the copy is lined up there.
+      expect(S().cursor).toEqual(SPOT)
+      expect(atLastSpot(D(), S())).toBe(true)
+      const before = signs
+      await D().deploy()
+      expect(usePortalDraft.getState().selecting).toBeNull()
+      expect(signs).toBe(before)
+      // A move, and SELECT starts.
+      useCyberspace.setState({ cursor: { x: SPOT.x + 4096n, y: SPOT.y, z: SPOT.z } })
+      await D().deploy()
+      expect(usePortalDraft.getState().selecting).not.toBeNull()
+    } finally {
+      stop()
+    }
+  })
+
+  it('PASTE holding text that is not a coordinate: Space or the pad hides nothing', async () => {
+    lineUp(portalShard())
+    usePortalDraft.getState().set({ source: 'paste', to: null })
+    usePortalDraft.setState({ pasteBad: true })
+    await D().deploy()
+    expect(D().deployStatus).toBe('idle')
+    expect(signs).toBe(0)
+    expect(sent).toEqual([])
+    // Fixed: it goes.
+    usePortalDraft.setState({ pasteBad: false, to: portalTo(positionHex({ x: 1n, y: 2n, z: 3n }, 0)) })
+    await D().deploy()
+    expect(D().deployStatus).toBe('done')
+  })
+})
+
+describe('what SELECT and the size check measure', () => {
+  it('a feed copy as the deploy sends it: only what you signed; a LIVE LINK and an EDIT as they are', () => {
+    const theirs = { ...newShard('Gate'), author: 'f'.repeat(64), objects: { ['a'.repeat(64)]: {} } } as unknown as ShardModel
+    const feed = { type: 'shard', shardId: 'feed', object: { address: `33331:${'f'.repeat(64)}:d`, shard: theirs, pubkey: 'f'.repeat(64) } } as never
+    const copy = sentModel(theirs, feed, false, 'e'.repeat(64))
+    expect(copy).not.toBe(theirs)
+    expect(copy && 'objects' in copy).toBe(false)
+    expect(sentModel(theirs, feed, true, 'e'.repeat(64))).toBe(theirs)
+    expect(sentModel(theirs, { type: 'shard', shardId: 'x', edit: { eventId: '1' } } as never, false, 'e'.repeat(64))).toBe(theirs)
+    expect(sentModel(theirs, { type: 'shard', shardId: 'x' } as never, false, 'e'.repeat(64))).toBe(theirs)
   })
 })
 

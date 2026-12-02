@@ -33,6 +33,8 @@ export interface StripInput {
   selecting?: boolean
   /** A portal too big to go inline in any bag: the deploy's own words (useShards PORTAL_TOO_BIG). */
   portalTooBig?: string | null
+  /** A portal's PASTE field holds text that is not a coordinate (store/portalDraft.ts pasteBad). */
+  portalPasteBad?: boolean
   /** A custom look over the size limit (the look's own refusal). */
   lookRefusal: string | null
   /** The shard itself too big to hide whole. */
@@ -64,6 +66,7 @@ export interface StripInput {
 /** The status line for this placement. */
 export function stripFor(o: StripInput): Strip {
   if (o.selecting) return { tone: 'cyan', icon: 'pin', label: 'ENDPOINT', text: 'move the cursor, then CONFIRM', title: 'The portal stays where HIDE held it. Move the cursor to where it leads and press CONFIRM; CANCEL goes back to aiming it.', go: 'portal' }
+  if (o.portalPasteBad) return { tone: 'red', icon: 'alert', label: 'NOT A COORDINATE', text: '', title: 'Paste a coordinate (its 64 hex) or a /C/ link, or pick another destination. Nothing is hidden until then.', go: 'portal' }
   if (o.portalTooBig) return { tone: 'red', icon: 'alert', label: 'TOO BIG', text: 'a portal goes inline', title: o.portalTooBig, go: 'portal' }
   if (o.lookRefusal) return { tone: 'red', icon: 'alert', label: 'MODEL TOO BIG', text: '', title: o.lookRefusal, go: 'model' }
   if (o.objectRefusal) return { tone: 'red', icon: 'alert', label: 'TOO BIG', text: 'split it into parts', title: o.objectRefusal }

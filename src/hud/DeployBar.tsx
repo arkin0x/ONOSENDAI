@@ -111,8 +111,8 @@ import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
 import { clampWhole, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
-import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, outsideHeight, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, copyLinedUp, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG } from '../store/useShards'
-import { leadsToItself, usePlacesPortal, usePortalDraft } from '../store/portalDraft'
+import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, outsideHeight, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, copyLinedUp, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel } from '../store/useShards'
+import { leadsToItself, portalDraftKey, usePlacesPortal, usePortalDraft } from '../store/portalDraft'
 import { cancelPortalSelect, confirmPortalSelect } from '../store/usePortals'
 import { usePortalCards } from './deploy/portalCards'
 import { aimedPoint } from '../lib/chests'
@@ -508,9 +508,11 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // entry once per pose (its payload and hash are the costly part), the bag's
   // rows once per target bag (a region, or a room), and the measure from those.
   const metered = !!shard && !intoChest && !link && pending?.type === 'shard'
+  // The model as the deploy sends it: a feed copy carries only what you signed (useShards sentModel).
+  const sent = useMemo(() => sentModel(shard, pending, link, me || null), [shard, pending, link, me])
   const posed = useMemo(
-    () => (metered && shard ? posedForDeploy(shard, false, { deployUp: up, deploySpin: spin, deployTurn: turn, deployUnit: unit, deployConstrain: constrain }, plane, height) : null),
-    [metered, shard, up, spin, turn, unit, constrain, plane, height],
+    () => (metered && sent ? posedForDeploy(sent, false, { deployUp: up, deploySpin: spin, deployTurn: turn, deployUnit: unit, deployConstrain: constrain }, plane, height) : null),
+    [metered, sent, up, spin, turn, unit, constrain, plane, height],
   )
   const planned = useMemo(() => (posed ? plannedShard(posed, me) : null), [posed, me])
   // A build holding a portal surface, itself or a part (store/portalDraft.ts): the PORTAL and PORTAL NAME cards (deploy/portalCards.tsx).
@@ -519,11 +521,19 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // A portal never leads to itself: CONFIRM is off while the cursor is in the cell the portal is held in.
   const selfLoop = useCyberspace((s) => { const held = usePortalDraft.getState().selecting; return held ? leadsToItself(s, held) : false })
   // Asked again as the objects a build places arrive (a relay's answer, your workshop), so a part that makes it a portal brings the cards.
-  const portalHere = usePlacesPortal(shard, pending?.type === 'shard' && !intoChest && !(fromFeed && link))
+  const portalHere = usePlacesPortal(sent, pending?.type === 'shard' && !intoChest && !(fromFeed && link))
   // A portal goes inline, its destination sealed (DECK-0003 §3.6): one too big to go inline in any bag is refused before the first press.
   const portalTagged = usePortalDraft((s) => s.source === 'select' || s.to !== null)
   const portalTooBig = portalHere && portalTagged && !!posed && goesByReference(posed, editRow ?? undefined)
-  const portalCards = usePortalCards({ on: portalHere, editTags: editRow?.inner?.tags })
+  const portalCards = usePortalCards({ on: portalHere, editTags: editRow?.inner?.tags, tooBig: portalTooBig })
+  const pasteBad = usePortalDraft((s) => s.source === 'paste' && s.pasteBad)
+  // The PORTAL cards come first when the deck opens with them. When a part that
+  // makes the build a portal arrives later, they join at the end of the item
+  // cards instead, so no card moves under you (deploy-redesign PROPOSAL §3.3).
+  const portalOpen = useRef<{ key: string; first: boolean }>({ key: '', first: false })
+  const deployKey = portalDraftKey(pending)
+  if (portalOpen.current.key !== deployKey) portalOpen.current = { key: deployKey, first: portalHere }
+  const portalFirst = portalOpen.current.first
   const sealingId = sealing?.eventId ?? null
   const bagRows = useMemo(
     () => (planned ? bagRowsFor(mine, { region, door: sealing, edit: editRow ?? undefined }) : []),
@@ -685,6 +695,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // ---- The status line (deploy/strip.ts). ----
   const strip = stripFor({
     selecting,
+    portalPasteBad: pasteBad,
     portalTooBig: portalTooBig ? PORTAL_TOO_BIG : null,
     lookRefusal,
     objectRefusal: meter?.objectRefusal ?? null,
@@ -923,8 +934,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         : pending.type === 'chest'
           ? [roomCard, lookCard, stepCard, heightCard, scaleCard, turnCard, walkCard]
           : pending.type === 'shard'
-            // A portal build's PORTAL and PORTAL NAME cards first: the bar opens on PORTAL (PR #1013).
-            ? [roomCard, ...portalCards, linkCard, stepCard, scaleCard, turnCard, heightCard, walkCard, earthCard, spinCard]
+            // A portal build's PORTAL and PORTAL NAME cards first: the bar opens on PORTAL (PR #1013); arriving later, at the end of the item cards (portalFirst).
+            ? [roomCard, ...(portalFirst ? portalCards : []), linkCard, stepCard, scaleCard, turnCard, heightCard, walkCard, earthCard, spinCard, ...(portalFirst ? [] : portalCards)]
             : pending.type === 'audio'
               ? [roomCard, ...audioCards, stepCard, heightCard]
               : pending.type === 'seed'
@@ -951,9 +962,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
           <div className="deploybar__actions">
             <button
               className="deploybar__deploy chamfered"
-              disabled={selecting ? working || selfLoop : empty || working || here || !!lookRefusal || tooBig || portalTooBig}
+              disabled={selecting ? working || selfLoop : empty || working || here || !!lookRefusal || tooBig || portalTooBig || pasteBad}
               aria-busy={working || undefined}
-              title={selecting ? (selfLoop ? 'Move the cursor off the portal to pick where it leads' : 'Lead the portal here') : portalTooBig ? PORTAL_TOO_BIG : lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one is here. Move, or change how it goes out, to place another' : route === 'cloud' ? 'Its key is computed by HOSAKA' : localEst)}
+              title={selecting ? (selfLoop ? 'Move the cursor off the portal to pick where it leads' : 'Lead the portal here') : pasteBad ? 'Not a coordinate: paste its 64 hex or a /C/ link' : portalTooBig ? PORTAL_TOO_BIG : lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one is here. Move, or change how it goes out, to place another' : route === 'cloud' ? 'Its key is computed by HOSAKA' : localEst)}
               onClick={() => { if (selecting) confirmPortalSelect(); else if (placing) st().placeChest(); else void st().deploy() }}
               {...noCallout}
             >

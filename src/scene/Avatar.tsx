@@ -56,13 +56,17 @@
  * the store (lib/walkGhost.ts), not from React, so a landing cannot draw
  * one frame of it at the new head before a re-render hides it.
  *
+ * The outline is behind Settings > Chain settling, off by default (owner,
+ * 2026-12-02; store/chainSettleSwitch.ts). Off, it is not mounted and its
+ * frame work is skipped; on, it is exactly as above.
+ *
  * In build mode it dims while it stands between the camera and the build
  * cursor, as shards and other avatars do, and a tap passes through it then
  * (BuildOccluders; arkinox, 2026-11-09). Only while the Builder is on: an
  * avatar is otherwise never see-through (AvatarShape, DECK-0003 §3.3).
  */
 
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Group, Material, Vector3, type Quaternion } from 'three'
 import { facingTurn, headingPair } from '../lib/facing'
@@ -82,6 +86,7 @@ import { avatarInBuild } from '../lib/buildCursor'
 import { usePersonCard } from '../store/usePersonCard'
 import { useAvatarFace } from '../store/avatarFace'
 import { useLayers } from '../store/useLayers'
+import { useChainSettleShown } from '../store/chainSettleSwitch'
 import { AvatarShape } from './AvatarShape'
 import { useAvatarLift } from './avatarLift'
 import { useAvatarOccluder } from './BuildOccluders'
@@ -105,6 +110,10 @@ export function Avatar(): JSX.Element | null {
   // with it on nothing of you is drawn around it.
   const hiddenInWalk = useLayers((s) => s.walkAvatarHidden)
   const ghost = useRef(new WalkGhost())
+  // Settings > Chain settling: the outline is drawn only while it is on.
+  const settleShown = useChainSettleShown()
+  // Turned off, the outline forgets where it stood, so turned on again it starts fresh at the proven head.
+  useEffect(() => { if (!settleShown) ghost.current.reset() }, [settleShown])
   // What is drawn, measured for the tap (TapTarget), as OtherAvatar does.
   const drawn = useRef<Group>(null)
   // Looking at a shard means the origin is that shard, not you: drawing your
@@ -264,7 +273,7 @@ export function Avatar(): JSX.Element | null {
 
   return (
     <>
-    {walking && (
+    {walking && settleShown && (
       <group ref={proven} visible={false}>
         <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={10} depthTest={false} outline />
       </group>

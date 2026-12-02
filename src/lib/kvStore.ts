@@ -122,6 +122,8 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:starred-chunks:',
   // TERRAIN's "Don't ask again" for a smash that would waste recipe materials, per player (lib/blueprint/smashConfirm.ts).
   'onosendai:smash-ask-off:',
+  // Settings > Chain settling per player (store/chainSettleSwitch.ts): on or off, off when unset.
+  'onosendai:chain-settle:',
 ]
 
 /**

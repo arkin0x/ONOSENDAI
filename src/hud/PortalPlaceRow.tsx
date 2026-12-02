@@ -96,6 +96,7 @@ export function PortalPlaceRow({ editTags }: { editTags?: readonly (readonly str
   const to = usePortalDraft((s) => s.to)
   const source = usePortalDraft((s) => s.source)
   const selecting = usePortalDraft((s) => s.selecting)
+  const returnTo = usePortalDraft((s) => s.returnTo)
   const step = useCyberspace(buildStepOf)
   const label = usePortalDraft((s) => s.label)
   const starred = useStarred((s) => s.places)
@@ -115,6 +116,8 @@ export function PortalPlaceRow({ editTags }: { editTags?: readonly (readonly str
     if (id !== 'select' && usePortalDraft.getState().selecting) cancelPortalSelect()
     if (id === 'none') set({ source: id, to: null })
     else if (id === 'select') set({ source: id, to: null })
+    // RETURN again, after trying another choice: the way back as it was lined up.
+    else if (id === 'return') { const r = usePortalDraft.getState().returnTo; if (r) set({ source: id, to: r.to, label: label || r.label }) }
     else if (id === 'avatar') {
       const cs = useCyberspace.getState()
       set({ source: id, to: portalTo(positionHex(cs.position, cs.headPlane)) })
@@ -122,10 +125,12 @@ export function PortalPlaceRow({ editTags }: { editTags?: readonly (readonly str
     // PICK keeps what is chosen until a place is tapped.
     else set({ source: id })
   }
-  const shown = source === 'return' ? [...SOURCES, { id: 'return' as const, label: 'RETURN', tip: 'Leads back where you came from' }] : SOURCES
+  // RETURN, once lined up, stays for the whole deploy: it can be chosen again, and the row never changes width.
+  const shown = returnTo ? [...SOURCES, { id: 'return' as const, label: 'RETURN', tip: 'Leads back where you came from' }] : SOURCES
+  const hint = source === 'select' && !selecting && !to ? SELECT_NEXT : destinationLine(aimed, label, from, eta ? etaLabel(eta.seconds) : null, !!eta && !eta.oneHop, selecting ? selecting.plane : plane)
   return (
     <>
-      <DeployRow kind="portal" label="PORTAL" hint={source === 'select' && !selecting && !to ? SELECT_NEXT : destinationLine(aimed, label, from, eta ? etaLabel(eta.seconds) : null, !!eta && !eta.oneHop, selecting ? selecting.plane : plane)}>
+      <DeployRow kind="portal" label="PORTAL" hint={hint} hintTitle={hint}>
         <span className="deploybar__choices" role="group" aria-label="Where the portal leads">
           {shown.map((c) => (
             <button key={c.id} className={`deploybar__toggle ${source === c.id ? 'is-on' : ''}`} aria-pressed={source === c.id} title={c.tip} onClick={() => choose(c.id)} {...noCallout}>{c.label}</button>

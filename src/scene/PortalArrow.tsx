@@ -15,6 +15,7 @@ import { buildStepOf } from '../lib/buildCursor'
 import { deployPoint, itemCentre, MAX_SCALE_EXP, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { usePortalDraft } from '../store/portalDraft'
+import { keepOutOfViews } from './portalRegistry'
 
 const VERTEX = /* glsl */ `
 varying vec2 vUv;
@@ -67,6 +68,8 @@ export function PortalArrow({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const shaft = useRef<Mesh>(null)
   const head = useRef<Mesh>(null)
   const tmp = useMemo(() => ({ a: new Vector3(), b: new Vector3(), d: new Vector3(), up: new Vector3(0, 1, 0), q: new Quaternion() }), [])
+  // Yours alone: never drawn into a window's live view (scene/PortalMirrors.tsx).
+  useEffect(() => (on && group.current ? keepOutOfViews(group.current) : undefined), [on])
 
   useFrame((state) => {
     const held = usePortalDraft.getState().selecting

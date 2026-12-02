@@ -9314,17 +9314,29 @@ select.avatars__input option:checked {
 .deploybar__portaldetail .deploybar__toggle { flex: none; white-space: nowrap; }
 .deploybar__portalname { height: 26px; }
 .deploybar__portalname .deploybar__label { flex: none; width: 52px; }
+/* The choices fit a 375px bar with RETURN among them (six toggles): tighter
+   spacing than the bar's other rows, and never past the bar's edge. The
+   line under them stays one line, cut with an ellipsis (its title has it
+   whole), as FADE's note does. */
+.deploybar__row--portal .deploybar__label { flex: none; }
+.deploybar__row--portal .deploybar__choices { flex: 0 1 auto; min-width: 0; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.deploybar__row--portal .deploybar__choices::-webkit-scrollbar { display: none; }
+.deploybar__row--portal .deploybar__toggle { flex: none; padding: 0 6px; letter-spacing: 0.08em; }
+.deploybar__hint--portal { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+/* Toggles and fields in the PORTAL rows: one type size, one height. */
+.deploybar__row--portal .deploybar__toggle,
+.deploybar__portaldetail .deploybar__toggle { box-sizing: border-box; height: 20px; padding-top: 0; padding-bottom: 0; line-height: 18px; }
 .deploybar__portalfield {
   flex: 1;
   min-width: 0;
-  height: 24px;
+  height: 20px;
   box-sizing: border-box;
   margin: 0;
-  padding: 0 8px;
+  padding: 0 9px;
   font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  line-height: 22px;
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  line-height: 18px;
   color: var(--fg);
   background: rgba(0, 0, 0, 0.35);
   border: 1px solid var(--border);

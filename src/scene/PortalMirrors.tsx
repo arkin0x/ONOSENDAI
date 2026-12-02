@@ -20,7 +20,7 @@ import type { ViewAxes } from '../lib/space'
 import { itemCentre } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { usePortals, ARRIVAL_MS, windowTop } from '../store/usePortals'
-import { MIRROR, mirrorFrame, pickLive, setNearOnScreen, windowsNow, type MirrorCandidate, type WindowEntry } from './portalRegistry'
+import { keepOutOfViews, MIRROR, mirrorFrame, ownOnly, pickLive, setNearOnScreen, shownInScene, windowsNow, type MirrorCandidate, type WindowEntry } from './portalRegistry'
 import type { WorldPortal } from '../store/usePortals'
 import { setWindowView } from './PortalWindow'
 import { WorldLabel } from './WorldLabel'
@@ -42,14 +42,14 @@ export function PortalMirrors({ axes }: { axes: ViewAxes }): JSX.Element {
   // Everything a frame needs, made once: a frame allocates nothing (review of #1013).
   const scratch = useMemo(() => ({
     frustum: new Frustum(), m: new Matrix4(), sphere: new Sphere(),
-    wins: [] as WindowEntry[], cands: [] as MirrorCandidate[], live: [] as number[], shown: [] as boolean[],
+    wins: [] as WindowEntry[], cands: [] as MirrorCandidate[], live: [] as number[], shown: [] as boolean[], own: [] as boolean[],
     // Each window's offset to its far end, in render cells, worked out when the scene's origin, zoom, turn or portals change.
     offsets: new WeakMap<WindowEntry, { key: unknown; off: [number, number, number] | null }>(),
   }), [])
   const frame = useRef(0)
 
   useFrame((state) => {
-    const { wins, cands, live, shown, offsets } = scratch
+    const { wins, cands, live, shown, own, offsets } = scratch
     wins.length = 0
     for (const w of windowsNow()) wins.push(w)
     if (wins.length === 0) { setNearOnScreen(0); return }
@@ -66,7 +66,8 @@ export function PortalMirrors({ axes }: { axes: ViewAxes }): JSX.Element {
       const g = w.mesh.geometry
       if (!g.boundingSphere) g.computeBoundingSphere()
       scratch.sphere.copy(g.boundingSphere!).applyMatrix4(w.mesh.matrixWorld)
-      const onScreen = w.mesh.visible && scratch.frustum.intersectsSphere(scratch.sphere)
+      // A window in a hidden group (far culled, a shard not drawn) is not on screen, whatever its own flag says.
+      const onScreen = shownInScene(w.mesh) && scratch.frustum.intersectsSphere(scratch.sphere)
       const distance = Math.max(0, scratch.sphere.center.distanceTo(camera.position) - scratch.sphere.radius)
       const close = onScreen && distance <= MIRROR.nearCells
       if (onScreen) seen++
@@ -83,9 +84,12 @@ export function PortalMirrors({ axes }: { axes: ViewAxes }): JSX.Element {
     const count = near === 0 ? 0 : pickLive(cands, wins.length, max, live)
     for (let id = 0; id < wins.length; id++) if (count === 0 || live.indexOf(id) < 0) setWindowView(wins[id].material, null)
     if (count === 0 || !mirrorFrame(frame.current)) return
-    // Drawn without any window, so a view never looks into itself; put back whatever happens.
+    // Drawn without any window, so a view never looks into itself, and without
+    // what is drawn for you alone (SELECT's arrow, the arrival ring); put back whatever happens.
     shown.length = 0
     for (const w of wins) { shown.push(w.mesh.visible); w.mesh.visible = false }
+    own.length = 0
+    for (let i = 0; i < ownOnly.length; i++) { own.push(ownOnly[i].visible); ownOnly[i].visible = false }
     const was = gl.getRenderTarget()
     try {
       for (let slot = 0; slot < count; slot++) {
@@ -104,6 +108,7 @@ export function PortalMirrors({ axes }: { axes: ViewAxes }): JSX.Element {
     } finally {
       gl.setRenderTarget(was)
       for (let i = 0; i < wins.length; i++) wins[i].mesh.visible = shown[i]
+      for (let i = 0; i < own.length && i < ownOnly.length; i++) ownOnly[i].visible = own[i]
     }
   })
 
@@ -164,6 +169,9 @@ function ArrivalRing({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const material = useMemo(() => new MeshBasicMaterial({ color: '#7af3ff', transparent: true, depthWrite: false, side: DoubleSide, forceSinglePass: true, toneMapped: false }), [])
   useEffect(() => () => { geometry.dispose(); material.dispose() }, [geometry, material])
   const mesh = useRef<Mesh>(null)
+  const shown = !!arrival && arrival.plane === anchorPlane && Date.now() - arrival.t <= ARRIVAL_MS
+  // Yours alone: never drawn into a window's live view.
+  useEffect(() => (shown && mesh.current ? keepOutOfViews(mesh.current) : undefined), [shown])
   useFrame(() => {
     const m = mesh.current
     if (!m || !arrival) return
@@ -174,7 +182,7 @@ function ArrivalRing({ axes }: { axes: ViewAxes }): JSX.Element | null {
     m.scale.set(s, s, s)
     material.opacity = 0.6 * (1 - t)
   })
-  if (!arrival || arrival.plane !== anchorPlane || Date.now() - arrival.t > ARRIVAL_MS) return null
+  if (!shown) return null
   const at = itemCentre(arrival.at, alignedOrigin(anchor, scaleExp), scaleExp, axes)
   return <mesh ref={mesh} geometry={geometry} material={material} position={at} rotation={[-Math.PI / 2, 0, 0]} frustumCulled={false} />
 }

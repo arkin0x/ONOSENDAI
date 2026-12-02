@@ -18,7 +18,7 @@
  * or opened for a view, and a far end not yet found shows the shimmer.
  */
 
-import type { Mesh, ShaderMaterial } from 'three'
+import type { Mesh, Object3D, ShaderMaterial } from 'three'
 
 export interface WindowEntry {
   /** The hidden item the window was drawn for, or null (not in the world). */
@@ -44,6 +44,24 @@ export function windowsNow(): ReadonlySet<WindowEntry> {
 }
 
 /** How many windows were on screen at the last look, near or far (PortalMirrors): each one's shimmer moves every frame. */
+/**
+ * What is drawn for you alone and never into a window's live view: SELECT's
+ * arrow, the arrival ring. Hidden while a view is drawn, put back after.
+ */
+export const ownOnly: Object3D[] = []
+
+/** Keep an object out of every live view while it is drawn; the return lets it in again. */
+export function keepOutOfViews(o: Object3D): () => void {
+  ownOnly.push(o)
+  return () => { const i = ownOnly.indexOf(o); if (i >= 0) ownOnly.splice(i, 1) }
+}
+
+/** Whether an object is drawn at all: it and every group above it visible (farCull and WorldShards hide groups). */
+export function shownInScene(o: Object3D): boolean {
+  for (let n: Object3D | null = o; n; n = n.parent) if (!n.visible) return false
+  return true
+}
+
 export function setNearOnScreen(n: number): void {
   nearOnScreen = n
 }

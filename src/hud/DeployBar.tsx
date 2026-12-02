@@ -95,7 +95,8 @@ import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
 import { clampWhole, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
-import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, copyLinedUp, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards } from '../store/useShards'
+import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, copyLinedUp, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG } from '../store/useShards'
+import { useWorkshop } from '../store/useWorkshop'
 import { aimedPoint } from '../lib/chests'
 import { snapOffered } from '../lib/pose'
 import { MAX_RIDDLE_LENGTH } from '../lib/hidden'
@@ -126,7 +127,8 @@ import { CONSTRAINS, CONSTRAIN_TIPS } from '../lib/walkConstrain'
 import { GoArrow } from './ui/GoArrow'
 import { PayTerms } from './ui/PayTerms'
 import { PortalPlaceRow } from './PortalPlaceRow'
-import { placesPortal, usePortalDraft } from '../store/portalDraft'
+import { leadsToItself, placesPortal, usePortalDraft } from '../store/portalDraft'
+import { usePartsSettled } from '../lib/parts'
 import { cancelPortalSelect, confirmPortalSelect } from '../store/usePortals'
 
 /**
@@ -446,7 +448,19 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // A build holding a portal surface, itself or a part (store/portalDraft.ts): the PORTAL row.
   // SELECT under way (store/portalDraft.ts): the cursor picks the portal's endpoint, HIDE is CONFIRM.
   const selecting = usePortalDraft((s) => s.selecting !== null)
-  const portalHere = useMemo(() => pending?.type === 'shard' && !intoChest && !link && placesPortal(shard), [pending?.type, intoChest, link, shard])
+  // A portal never leads to itself: CONFIRM is off while the cursor is in the cell the portal is held in.
+  const selfLoop = useCyberspace((s) => { const held = usePortalDraft.getState().selecting; return held ? leadsToItself(s, held) : false })
+  // Asked again as the objects a build places arrive (a relay's answer, your workshop), so a part that makes it a portal shows the row.
+  const partsSettled = usePartsSettled()
+  const workshopShards = useWorkshop((s) => s.shards)
+  const portalHere = useMemo(
+    () => pending?.type === 'shard' && !intoChest && !(fromFeed && link) && placesPortal(shard),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pending?.type, intoChest, fromFeed, link, shard, partsSettled, workshopShards],
+  )
+  // A portal goes inline, its destination sealed (DECK-0003 §3.6): one too big to go inline in any bag is refused before the first press.
+  const portalTagged = usePortalDraft((s) => s.source === 'select' || s.to !== null)
+  const portalTooBig = portalHere && portalTagged && !!posed && goesByReference(posed, editRow ?? undefined)
   const sealingId = sealing?.eventId ?? null
   const bagRows = useMemo(
     () => (planned ? bagRowsFor(mine, { region, door: sealing, edit: editRow ?? undefined }) : []),
@@ -601,9 +615,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
           {!ask && (
             <button
               className="deploybar__deploy"
-              disabled={selecting ? working : empty || working || here || !!lookRefusal || tooBig}
+              disabled={selecting ? working || selfLoop : empty || working || here || !!lookRefusal || tooBig || portalTooBig}
               aria-busy={working || undefined}
-              title={lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one is here. Move, or change how it goes out, to place another' : route === 'cloud' ? 'Its key is computed by HOSAKA' : localEst)}
+              title={selecting ? (selfLoop ? 'Move the cursor off the portal to pick where it leads' : 'Lead the portal here') : portalTooBig ? PORTAL_TOO_BIG : lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one is here. Move, or change how it goes out, to place another' : route === 'cloud' ? 'Its key is computed by HOSAKA' : localEst)}
               onClick={() => { if (selecting) confirmPortalSelect(); else if (placing) useShards.getState().placeChest(); else void useShards.getState().deploy() }}
               {...noCallout}
             >

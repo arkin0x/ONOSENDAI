@@ -7,20 +7,22 @@
  * (hud/RoomChip.tsx, hooks/useKeyboard.ts). A new breath replaces the one
  * before, from its start. scene/RoomOutline.tsx draws it.
  *
- * The room you are in is worked out from what the world already draws as
- * open (store/useOpenedChests openedByHand, scene/ChestLooks): every door
- * found or hidden here, open for this identity, as rooms, then the innermost
- * one holding your avatar. CLOSE takes a room away with its door.
+ * The room you are in is worked out from what the world draws, as the world
+ * draws it open (useShards worldItems, useOpenedChests openedByHand, as
+ * scene/ChestLooks does): one version of each door, mutes and the /demo
+ * tour's authors applied, every door open for this identity as a room, then
+ * the innermost one holding your avatar. CLOSE takes a room away with its door.
  */
 
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import type { Hidden } from '../lib/hidden'
+import type { DoorLike } from '../lib/roomOutline'
 import { openRooms, roomHere, roomOfDoor, type OpenRoom } from '../lib/roomOutline'
-import { doorAsFound } from './rooms'
 import { useCyberspace } from './useCyberspace'
 import { openedByHand, useOpenedChests } from './useOpenedChests'
-import { useShards } from './useShards'
+import { useMutes } from './useMutes'
+import { useShards, type WorldItem } from './useShards'
 
 export interface Breath {
   room: OpenRoom
@@ -38,9 +40,12 @@ export const useRoomOutline = create<RoomOutlineState>(() => ({ breath: null }))
 
 const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
+/** Never reused, so a breath is never taken for one already over (scene/RoomOutline). */
+let seq = 0
+
 /** Breathe a room's outline once, from now. */
 export function breatheRoom(room: OpenRoom, at: number = now()): void {
-  useRoomOutline.setState((s) => ({ breath: { room, startedAt: at, seq: (s.breath?.seq ?? 0) + 1 } }))
+  useRoomOutline.setState({ breath: { room, startedAt: at, seq: ++seq } })
 }
 
 /** A door just opened: its room breathes. Nothing for a chest. */
@@ -49,22 +54,14 @@ export function breatheDoorRoom(door: Hidden, at?: number): void {
   if (room) breatheRoom(room, at)
 }
 
-/** Every door this device holds, found or hidden by you, as the world reads it. */
-function allDoors(): Hidden[] {
-  const s = useShards.getState()
-  const out = new Map<string, Hidden>()
-  for (const h of Object.values(s.discovered)) out.set(h.eventId, h)
-  for (const d of s.mine) {
-    if (!d.chest || out.has(d.eventId)) continue
-    const h = doorAsFound(d.eventId)
-    if (h) out.set(h.eventId, h)
-  }
-  return [...out.values()]
+/** A door as the world draws it, as a room is read (WorldItem's key is the door's id). */
+function doorOf(w: WorldItem): DoorLike {
+  return { eventId: w.key, at: w.at, plane: w.plane, inner: w.event as Hidden['inner'], chestId: w.chestId, chest: w.chest, type: w.type }
 }
 
 /** The rooms open to `me` now. */
 export function openRoomsNow(me: string): OpenRoom[] {
-  return openRooms(allDoors(), (d) => !!d.chest && openedByHand(me, d.eventId, d.chest.lockPubkey))
+  return openRooms(useShards.getState().worldItems().map(doorOf), (d) => !!d.chest && openedByHand(me, d.eventId, d.chest.lockPubkey))
 }
 
 /** The room your avatar stands in now, or null. */
@@ -86,12 +83,15 @@ export function useRoomHere(): OpenRoom | null {
   const me = useCyberspace((s) => s.identity.pubkey)
   const position = useCyberspace((s) => s.position)
   const plane = useCyberspace((s) => s.headPlane)
+  // What worldItems is built from (useShards), so the rooms follow what the world draws.
   const discovered = useShards((s) => s.discovered)
   const mine = useShards((s) => s.mine)
+  const curated = useShards((s) => s.curated)
+  const muted = useMutes((s) => s.muted)
   // A fresh record on every open, close and store change (useOpenedChests).
   const opened = useOpenedChests((s) => s.opened)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const rooms = useMemo(() => openRoomsNow(me), [me, discovered, mine, opened])
+  const rooms = useMemo(() => openRoomsNow(me), [me, discovered, mine, curated, muted, opened])
   const here = useMemo(() => roomHere(rooms, position, plane), [rooms, position, plane])
   // The same room as one object while you move about inside it.
   const key = here?.key ?? null

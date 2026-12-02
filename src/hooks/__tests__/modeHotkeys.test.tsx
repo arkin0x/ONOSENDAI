@@ -71,6 +71,10 @@ import { MODES, resetModes, setModeOn, updateModes, useModes } from '../../store
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { chipsFolded, setChipsFolded } from '../../store/chipsFold'
 import { registerEscape } from '../useEscape'
+import { useRegion } from '../../store/useRegion'
+import { useRoomOutline } from '../../store/useRoomOutline'
+import { rememberOpened, resetOpenedChests } from '../../store/useOpenedChests'
+import type { Hidden } from '../../lib/hidden'
 
 const S = () => useCyberspace.getState()
 
@@ -438,5 +442,47 @@ describe('U', () => {
     const src = readFileSync(resolve(__dirname, '../useKeyboard.ts'), 'utf8')
     expect(src.match(/'KeyU'/g)?.length ?? 0).toBe(1)
     expect(readFileSync(resolve(__dirname, '../../lib/walkKeys.ts'), 'utf8').includes('KeyU')).toBe(false)
+  })
+})
+
+describe('O', () => {
+  /** A door of someone else's at your avatar, its room of height 3 opened by you. */
+  function openRoomHere(): void {
+    const id = 'd'.repeat(64)
+    const signer = 'ab'.repeat(32)
+    const lock = 'cd'.repeat(32)
+    const door = { eventId: id, inner: { id, pubkey: signer, kind: 1, created_at: 1, content: '', tags: [['door', '3']] }, bagId: 'f'.repeat(64), lookupId: 'e'.repeat(64), author: signer, at: S().position, plane: S().headPlane, height: 3, createdAt: 1, type: 'chest', chest: { name: 'Vault', lockPubkey: lock } } as unknown as Hidden
+    useShards.setState({ discovered: { [id]: door } })
+    rememberOpened(S().identity.pubkey, id, lock, [])
+  }
+
+  beforeEach(() => {
+    localStorage.removeItem('onosendai:chests-opened')
+    resetOpenedChests()
+    useRoomOutline.setState({ breath: null })
+    useRegion.setState({ active: false })
+    useShards.setState({ discovered: {} })
+  })
+
+  it('breathes the outline of the room you stand in, as SHOW does', () => {
+    openRoomHere()
+    press('KeyO')
+    expect(useRoomOutline.getState().breath?.room.name).toBe('Vault')
+    const first = useRoomOutline.getState().breath!.seq
+    press('KeyO')
+    expect(useRoomOutline.getState().breath!.seq).toBe(first + 1)
+  })
+
+  it('does nothing outside a room you opened, in BUILD, or in region mode, where the chip is not offered', () => {
+    press('KeyO')
+    expect(useRoomOutline.getState().breath).toBeNull()
+    openRoomHere()
+    useBuilder.getState().enter('build')
+    press('KeyO')
+    expect(useRoomOutline.getState().breath).toBeNull()
+    useBuilder.getState().exit()
+    useRegion.setState({ active: true })
+    press('KeyO')
+    expect(useRoomOutline.getState().breath).toBeNull()
   })
 })

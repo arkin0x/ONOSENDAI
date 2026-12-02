@@ -15,7 +15,9 @@
  * (shardFaces.ts CRISP_LINE_BLEND).
  *
  * "The room you are in" is the innermost opened room holding your avatar
- * (the chain head) in its plane. Rooms of one signer, height and region are
+ * (the chain head) in its plane, among the doors the world draws (useShards
+ * worldItems: one version of each, mutes and the /demo tour's authors
+ * applied). Rooms of one signer, height and region are
  * one room (§3.7.5, lib/doors.ts roomKeyOf), however many doors lead in.
  */
 
@@ -63,8 +65,11 @@ export function outlineAlpha(breathMs: number | null, faint: boolean): number {
   return Math.max(b, faint ? VIEW_FAINT : 0)
 }
 
+/** What a room is read from: a door as found or hidden (Hidden), or as the world draws it (useShards WorldItem, by its id). */
+export type DoorLike = Pick<Hidden, 'eventId' | 'at' | 'plane' | 'inner' | 'chestId' | 'chest' | 'type'>
+
 /** A door as a room: null for a chest, a malformed door, or a door found inside a chest (which opens no room, §3.7.1). */
-export function roomOfDoor(door: Pick<Hidden, 'eventId' | 'at' | 'plane' | 'inner' | 'chestId' | 'chest'>): OpenRoom | null {
+export function roomOfDoor(door: Omit<DoorLike, 'type'>): OpenRoom | null {
   if (door.chestId) return null
   const h = doorHeightOf(door.inner?.tags)
   if (typeof h !== 'number') return null
@@ -77,7 +82,7 @@ export function roomOfDoor(door: Pick<Hidden, 'eventId' | 'at' | 'plane' | 'inne
  * The rooms behind `doors` that are open (`isOpen`), one per room: the
  * first named door of a room names it.
  */
-export function openRooms(doors: Iterable<Hidden>, isOpen: (door: Hidden) => boolean): OpenRoom[] {
+export function openRooms(doors: Iterable<DoorLike>, isOpen: (door: DoorLike) => boolean): OpenRoom[] {
   const rooms = new Map<string, OpenRoom>()
   for (const d of doors) {
     if (d.type !== 'chest' || !d.chest) continue

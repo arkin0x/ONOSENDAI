@@ -27,7 +27,7 @@ export function RoomChip(): JSX.Element | null {
   if (!room || building || regionOn) return null
   const label = roomChipLabel(room)
   return (
-    <div className="roombar" role="status">
+    <div className="roombar" role="group" aria-label={label}>
       <DoorOpen className="roombar__mark" size={15} strokeWidth={2.25} aria-hidden />
       <span className="roombar__label" title={label}>{label}</span>
       <button type="button" className="roombar__show" onClick={() => { showRoomHere() }} title="Show the room's outline (O)">

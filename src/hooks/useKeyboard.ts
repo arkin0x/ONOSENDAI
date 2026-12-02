@@ -247,9 +247,9 @@ export function useKeyboard(): void {
       }
 
       // O: the outline of the room you stand in breathes once more, as SHOW
-      // on the ROOM chip (hud/RoomChip.tsx). Not in BUILD, where your rooms
-      // already show; nothing at all outside a room you opened.
-      if (event.code === 'KeyO' && !event.shiftKey && !useBuilder.getState().active) {
+      // on the ROOM chip (hud/RoomChip.tsx), wherever the chip is offered: not
+      // in BUILD or region mode, nor over a dialog; nothing outside a room you opened.
+      if (event.code === 'KeyO' && !event.shiftKey && !useBuilder.getState().active && !useRegion.getState().active && !modalUp()) {
         if (!event.repeat && showRoomHere()) event.preventDefault()
         return
       }

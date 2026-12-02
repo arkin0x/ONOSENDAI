@@ -50,10 +50,11 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
 import { resetOpenedChests } from '../../store/useOpenedChests'
 import { breatheRoom, useRoomOutline } from '../../store/useRoomOutline'
+import { useRegion } from '../../store/useRegion'
 import { useShards } from '../../store/useShards'
 import { useToast } from '../../store/useToast'
 import { setDrawnLooks } from '../../store/useOpenCeremony'
-import { RoomOutline } from '../../scene/RoomOutline'
+import { RoomOutline, drawnByBuilder } from '../../scene/RoomOutline'
 import { RoomChip } from '../RoomChip'
 import { SecretModal } from '../SecretModal'
 
@@ -64,16 +65,16 @@ const AWAY: Position = { x: AT.x + 64n, y: AT.y, z: AT.z }
 const T = 1_800_000_000
 const me = (): string => useCyberspace.getState().identity.pubkey
 
-async function door(): Promise<Hidden> {
+async function door(height = 3): Promise<Hidden> {
   const lock = forgeKey('Silver Key')
   const held = finalizeEvent({ kind: 3340, created_at: T, content: '', tags: [] }, hider) as NostrEvent
   useInventory.getState().holdForged(held, lock, { lookupId: 'e'.repeat(64), bagId: 'f'.repeat(64), at: { x: '0', y: '0', z: '0' }, plane: 1, height: 3 })
   const sealed = sealEntries(roomEntries(newDoorSecret()) as BagEntry[], lock.itemPubkey)
   const t = chestInnerTemplate({ name: 'North Door', lockPubkey: lock.itemPubkey, senderPubkey: sealed.senderPubkey, requires: '', payload: sealed.payload }, AT, 1, T)
-  t.tags.splice(t.tags.length - 1, 0, ['door', '3'])
+  t.tags.splice(t.tags.length - 1, 0, ['door', String(height)])
   const event = finalizeEvent(t, hider) as NostrEvent
-  const bagKey = (await regionKeyOffThread(AT, 3, 20)).key
-  return { eventId: event.id, inner: event, keyHex: bytesToHex(bagKey), bagId: 'f'.repeat(64), lookupId: 'e'.repeat(64), author: event.pubkey, at: AT, plane: 1, height: 3, createdAt: T, type: 'chest', chest: chestItemOf(event)! }
+  const bagKey = (await regionKeyOffThread(AT, height, 20)).key
+  return { eventId: event.id, inner: event, keyHex: bytesToHex(bagKey), bagId: 'f'.repeat(64), lookupId: 'e'.repeat(64), author: event.pubkey, at: AT, plane: 1, height, createdAt: T, type: 'chest', chest: chestItemOf(event)! }
 }
 
 /** OPEN on the door's card, as a tap does. */
@@ -99,6 +100,7 @@ beforeEach(() => {
   useToast.getState().dismiss()
   useRoomOutline.setState({ breath: null })
   useBuilder.setState({ active: false })
+  useRegion.setState({ active: false })
   useCyberspace.setState({ focus: null, exploreIndex: null, scaleExp: 0 })
   useInventory.setState({ owner: me(), items: {}, storage: 'memory' })
   useShards.setState({ mine: [], discovered: {}, deleted: {}, selectedSecret: null, curated: null })
@@ -114,6 +116,18 @@ describe('OPEN on a door', () => {
     expect(b?.room.key).toBe(roomKeyOf(found))
     expect(b?.room.height).toBe(3)
     expect(b!.startedAt).toBeGreaterThanOrEqual(before)
+  })
+})
+
+describe('OPEN after CLOSE', () => {
+  it('breathes the room again', async () => {
+    const found = await door()
+    await openIt(found)
+    await closeDoor(found)
+    await settled()
+    useRoomOutline.setState({ breath: null })
+    await openIt(found)
+    expect(useRoomOutline.getState().breath?.room.key).toBe(roomKeyOf(found))
   })
 })
 
@@ -153,6 +167,16 @@ describe('the ROOM chip', () => {
     await settled()
     expect(chip2.says('ROOM')).toBe(false)
     await chip2.unmount()
+  })
+
+  it('stands down in region mode, as the rest of the stack does', async () => {
+    const found = await door()
+    await openIt(found)
+    standAt(AT)
+    useRegion.setState({ active: true })
+    const chip = await mount(<RoomChip />)
+    expect(chip.says('ROOM')).toBe(false)
+    await chip.unmount()
   })
 
   it('stands down in BUILD, where your own rooms show', async () => {
@@ -201,6 +225,48 @@ describe('the outline in the scene', () => {
     await r.render(<RoomOutline axes={axes()} />)
     await r.frame()
     expect(outlines(r.state().scene)).toHaveLength(0)
+    await r.unmount()
+  })
+
+  it('a room too big to draw whole: the outline clipped about you, and a frame on each face it was cut at, coming and going with it', async () => {
+    const found = await door(6)
+    await openIt(found)
+    standAt(AT)
+    const room = useRoomOutline.getState().breath!.room
+    breatheRoom(room, performance.now() - BREATH_MS / 2)
+    const r = await r3fRoot()
+    await r.render(<RoomOutline axes={axes()} />)
+    // Two frames: the frames read the outline's share from the frame before.
+    await r.frame()
+    await r.frame()
+    const lines = outlines(r.state().scene)
+    // The outline and at least one cut face's frame (64 cells across, 25 drawn).
+    expect(lines.length).toBeGreaterThan(1)
+    const frames = lines.slice(1)
+    expect(frames.every((m) => m.opacity > 0)).toBe(true)
+    // Kept out of the bloom.
+    expect(frames.every((m) => m.blendDstAlpha !== null)).toBe(true)
+    breatheRoom(room, performance.now() - BREATH_MS - 50)
+    await r.render(<RoomOutline axes={axes()} />)
+    await vi.waitFor(async () => {
+      await r.frame()
+      expect(outlines(r.state().scene)).toHaveLength(0)
+    })
+    await r.unmount()
+  })
+
+  it('in BUILD: your own rooms are DoorRooms\' to draw; anyone else\'s still breathes', async () => {
+    expect(drawnByBuilder({ key: `${me()}:1:3:0:0:0` }, me(), true)).toBe(true)
+    expect(drawnByBuilder({ key: `${me()}:1:3:0:0:0` }, me(), false)).toBe(false)
+    const found = await door()
+    await openIt(found)
+    expect(drawnByBuilder(useRoomOutline.getState().breath!.room, me(), true)).toBe(false)
+    useBuilder.setState({ active: true })
+    breatheRoom(useRoomOutline.getState().breath!.room, performance.now() - BREATH_MS / 2)
+    const r = await r3fRoot()
+    await r.render(<RoomOutline axes={axes()} />)
+    await r.frame()
+    expect(outlines(r.state().scene).length).toBeGreaterThan(0)
     await r.unmount()
   })
 

@@ -40,7 +40,8 @@ import { useCyberspace } from '../useCyberspace'
 import { useShards } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { placeSpawn } from '../fixtures/placeSpawn'
-import { attachScrollMemory, forgetScrollMemory, scrollKey } from '../../lib/scrollMemory'
+import { attachScrollMemory, forgetScrollMemory, recallScroll, rememberScroll, scrollKey } from '../../lib/scrollMemory'
+import { heldOrder } from '../../hud/ShardFolders'
 
 /** A scrolling list as a browser has it: scrollTop clamps to what the rows laid out so far reach. */
 class Box {
@@ -205,6 +206,44 @@ describe('the list comes back where it was scrolled to', () => {
   })
 })
 
+describe('the list keeps its order on the way back', () => {
+  it('MINE comes back in the order it was picked from, though the placement made its model the newest', async () => {
+    const tee = bench()
+    pickerLeft()
+    const order = ['m1', tee.id, 'm2']
+    P().deployModel(tee.id, order)
+    await S().deploy()
+    donePlacing()
+    expect(P().pickOrder).toEqual(order)
+    // A fresh PLACE OBJECT sorts afresh.
+    P().close()
+    P().openModels()
+    expect(P().pickOrder).toBeNull()
+  })
+
+  it('heldOrder: the held order, anything new first', () => {
+    const m = (id: string) => ({ id })
+    const ref = (x: { id: string }) => x.id
+    expect(heldOrder([m('b'), m('a'), m('new'), m('c')], ['a', 'b', 'c', 'gone'], ref).map(ref)).toEqual(['new', 'a', 'b', 'c'])
+  })
+
+  it('a fresh PLACE OBJECT after a search starts its lists at the top', () => {
+    const me = C().identity.pubkey
+    rememberScroll(scrollKey('place-object-mine', me), 900)
+    rememberScroll(scrollKey('place-object-feed', me), 500)
+    pickerLeft()
+    P().close()
+    P().openModels()
+    expect(recallScroll(scrollKey('place-object-mine', me))).toBe(0)
+    expect(recallScroll(scrollKey('place-object-feed', me))).toBe(0)
+    // Without a search, the place is kept, as it always was.
+    rememberScroll(scrollKey('place-object-mine', me), 700)
+    P().close()
+    P().openModels()
+    expect(recallScroll(scrollKey('place-object-mine', me))).toBe(700)
+  })
+})
+
 describe('DONE from the other ways in', () => {
   it('the SHARD FEED window: back to the window', async () => {
     const tee = bench()
@@ -223,7 +262,13 @@ describe('DONE from the other ways in', () => {
     S().startDeployShard(tee.id, 'workshop')
     await S().deploy()
     expect(P().doneTo).toEqual({ to: 'workshop', shardId: tee.id })
+    // Nothing ever sees the deploy over with the workshop still shut (the tutorial's workshop step reads that, review of this PR).
+    const seen: boolean[] = []
+    const off = useShards.subscribe((s, prev) => { if (s.pending === null && prev.pending !== null) seen.push(useWorkshop.getState().open) })
     donePlacing()
+    off()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.every(Boolean)).toBe(true)
     expect(S().pending).toBeNull()
     expect(useWorkshop.getState().open).toBe(true)
     expect(useWorkshop.getState().currentId).toBe(tee.id)

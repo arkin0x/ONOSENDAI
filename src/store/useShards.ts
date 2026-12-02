@@ -2001,9 +2001,11 @@ interface ShardsState {
   /**
    * Stand the deploy down. `asked` is CANCEL (or Escape) itself, as opposed to
    * BUILD mode ending under it: only then does a deploy from the workshop go
-   * back to the workshop.
+   * back to the workshop. `workshop` sends it back to the workshop on that
+   * model in the same write (DONE on a copy, hud/stash.ts donePlacing, whose
+   * copy no longer says where it came from).
    */
-  cancelDeploy: (asked?: boolean) => void
+  cancelDeploy: (asked?: boolean, workshop?: string) => void
   /** Hide the pending thing at the cursor. `confirmed` is the yes to a HOSAKA ask. */
   deploy: (confirmed?: boolean) => Promise<void>
   /**
@@ -5140,7 +5142,7 @@ export const useShards = create<ShardsState>((set, get) => {
       const cs = cyber()
       return deployCeiling({ localMax: localKeyCeiling(), cloudMode: cs.cloudPrefs.mode, cloudCap: cs.cloud.limits?.max_hop_height ?? null })
     },
-    cancelDeploy: (asked = false) => {
+    cancelDeploy: (asked = false, workshop) => {
       // Working, it is not stopped, except while it waits on the bag lock having signed nothing (review of #599).
       // Or while it mines a seed's work, which has signed nothing yet either (DECK-0008 §7).
       const mining = isMining(get().pending)
@@ -5152,7 +5154,7 @@ export const useShards = create<ShardsState>((set, get) => {
       const { pending } = get()
       const chestBack = pending?.type === 'shard' && pending.intoChest ? pending.intoChest.draft : null
       // From the workshop, CANCEL goes back to the workshop (useBuilder).
-      const workshopBack = asked && pending?.type === 'shard' && pending.from === 'workshop' ? pending.shardId : null
+      const workshopBack = workshop ?? (asked && pending?.type === 'shard' && pending.from === 'workshop' ? pending.shardId : null)
       set({ pending: null, deployStatus: 'idle', deployError: null, deployNote: null, deployMining: false, deployAsk: null, chestBack, ...(workshopBack ? { workshopBack } : {}) })
     },
     confirmDeploy: () => { set({ deployAsk: null }); void get().deploy(true) },

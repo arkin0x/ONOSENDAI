@@ -21,6 +21,7 @@
  * filters its list by name. The search is kept when the tab changes.
  */
 
+import { useState } from 'react'
 import type { ShardModel } from 'sno-core/shards'
 import { useWorkshop } from '../store/useWorkshop'
 import { useBuilder } from '../store/useBuilder'
@@ -58,7 +59,9 @@ export function PlaceObjectPicker(): JSX.Element {
   // so CANCEL and DONE bring the modal back as it was left; the tab is the
   // one last picked from, else MINE, or FEED with no models.
   const picked = useStash((s) => s.pickTab)
-  const source: SourceId = picked ?? defaultSource(useWorkshop.getState().shards)
+  // With no tab kept, the one it opened on, not one that changes under you as models load.
+  const [opened] = useState<SourceId>(() => defaultSource(useWorkshop.getState().shards))
+  const source: SourceId = picked ?? opened
   const setSource = useStash.getState().setPickTab
   const query = useStash((s) => s.pickQuery)
   const setQuery = useStash.getState().setPickQuery
@@ -99,7 +102,9 @@ export function PlaceObjectPicker(): JSX.Element {
 
 function ModelsSource({ toFeed, query }: { toFeed: () => void; query: string }): JSX.Element {
   const shards = useWorkshop((s) => s.shards)
-  const list: ShardModel[] = useNewestFirst(shards, modelRef, modelEditedAt)
+  // On the way back from a pick, the order it was picked from (hud/stash.ts `pickOrder`).
+  const held = useStash((s) => s.pickOrder)
+  const list: ShardModel[] = useNewestFirst(shards, modelRef, modelEditedAt, held)
   // Back where it was scrolled to after a deploy is canceled or placed, as the workshop's MENU is.
   const foldersRead = useShardFolders((s) => s.storage !== 'loading')
   const listScroll = useScrollMemory('place-object-mine', foldersRead)
@@ -123,7 +128,7 @@ function ModelsSource({ toFeed, query }: { toFeed: () => void; query: string }):
           const empty = s.vertices.length === 0 && (s.parts?.length ?? 0) === 0
           return (
             <li key={s.id} {...f.drag}>
-              <button className="objpick__row" disabled={empty} onClick={() => useStash.getState().deployModel(s.id)} title={empty ? 'Nothing in it to place yet' : `Place "${s.name}"`}>
+              <button className="objpick__row" disabled={empty} onClick={() => useStash.getState().deployModel(s.id, list.map(modelRef))} title={empty ? 'Nothing in it to place yet' : `Place "${s.name}"`}>
                 <ShardThumb shard={s} />
                 <span className="objpick__name">{f.mark(s.name)}</span>
                 <span className="objpick__meta">{empty ? 'EMPTY' : `${s.vertices.length} v · ${s.faces.length} f${s.parts?.length ? ` · ${s.parts.length} obj` : ''}`}</span>

@@ -149,7 +149,9 @@ export function FeedList({ onPick, onOpen, actions, query = '', scrollName }: { 
   const end = useRef<HTMLLIElement>(null)
   // The list's own scroll box: the root every observer here measures against.
   const [list, setList] = useState<HTMLUListElement | null>(null)
-  const remember = useScrollMemory(scrollName ?? '', !loading)
+  // Ready once a read has started and finished: before the first, nothing is drawn yet.
+  const read = useFeed((s) => s.started && !s.loading)
+  const remember = useScrollMemory(scrollName ?? '', read)
   const listRef = useCallback((el: HTMLUListElement | null) => { setList(el); if (scrollName) remember(el) }, [remember, scrollName])
 
   // The first page on first sight; the feed is kept after that (useFeed).

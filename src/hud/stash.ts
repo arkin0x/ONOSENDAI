@@ -22,6 +22,10 @@ import { useWorkshop } from '../store/useWorkshop'
 import { usePublished } from '../store/usePublished'
 import { ownObjectCredit } from '../lib/published'
 import { NO_FOLDS, type SearchFolds } from '../lib/shardSearch'
+import { rememberScroll, scrollKey } from '../lib/scrollMemory'
+
+/** PLACE OBJECT's two lists, as hooks/useScrollMemory names them (PlaceObjectPicker). */
+export const PICK_LISTS = ['place-object-mine', 'place-object-feed'] as const
 
 export interface Bag {
   lookupId: string
@@ -135,7 +139,7 @@ interface StashModals {
    * signed or canceled alike, with the draft (useBuilder `itemDraft`).
    */
   returnToChest: boolean
-  /** The PLACE OBJECT tab last picked from, so a cancelled deploy comes back to it. */
+  /** The PLACE OBJECT tab last shown, so a cancelled deploy comes back to it. */
   pickTab: 'mine' | 'feed' | null
   /**
    * PLACE OBJECT's search and the folders tapped open or shut while it was
@@ -145,6 +149,13 @@ interface StashModals {
    */
   pickQuery: string
   pickFolds: SearchFolds
+  /**
+   * MINE's order when a model was picked from it. A placement moves its model
+   * to the top of the newest-first list (hud/ShardFolders useNewestFirst), so
+   * on the way back the list keeps this order instead, and every row is where
+   * it was scrolled to. A fresh PLACE OBJECT sorts afresh.
+   */
+  pickOrder: readonly string[] | null
   /**
    * Where DONE goes (owner, 2026-12-02: "change the Cancel button to Done.
    * When you hit Done, it should return to the Place an object modal and
@@ -176,8 +187,8 @@ interface StashModals {
   /** Browse the Shard Feed. */
   openFeed: () => void
   close: () => void
-  /** Start deploying a model from the Models modal. */
-  deployModel: (id: string) => void
+  /** Start deploying a model from the Models modal; `order` is the list as it stood (`pickOrder`). */
+  deployModel: (id: string, order?: readonly string[]) => void
   /** Line up an object from the Shard Feed at the build cursor, as a copy. */
   deployObject: (object: FeedObject) => void
 }
@@ -206,11 +217,20 @@ export const useStash = create<StashModals>((set) => ({
   pickTab: null,
   pickQuery: '',
   pickFolds: NO_FOLDS,
+  pickOrder: null,
   doneTo: null,
   setPickTab: (pickTab) => set({ pickTab }),
   setPickQuery: (pickQuery) => set({ pickQuery }),
   setPickFolds: (pickFolds) => set({ pickFolds }),
-  openModels: () => set({ ...NONE_OPEN, models: true, pickQuery: '', pickFolds: NO_FOLDS }),
+  openModels: () => set((s) => {
+    // A fresh PLACE OBJECT has no search: the place kept in the searched list
+    // would land anywhere in the whole one, so it starts at the top.
+    if (s.pickQuery !== '') {
+      const me = useCyberspace.getState().identity.pubkey
+      for (const list of PICK_LISTS) rememberScroll(scrollKey(list, me), 0)
+    }
+    return { ...NONE_OPEN, models: true, pickQuery: '', pickFolds: NO_FOLDS, pickOrder: null }
+  }),
   openBags: () => set({ ...NONE_OPEN, bags: true }),
   openBag: (lookupId) => set({ ...NONE_OPEN, bag: lookupId }),
   openMessage: () => set({ ...NONE_OPEN, message: true }),
@@ -220,8 +240,8 @@ export const useStash = create<StashModals>((set) => ({
   openSeed: () => set({ ...NONE_OPEN, seed: true }),
   openFeed: () => set({ ...NONE_OPEN, feed: true }),
   close: () => set(NONE_OPEN),
-  deployModel: (id) => {
-    set({ models: false, returnToModels: true, pickTab: 'mine' })
+  deployModel: (id, order) => {
+    set({ models: false, returnToModels: true, pickTab: 'mine', ...(order ? { pickOrder: order } : {}) })
     useShards.getState().startDeployShard(id)
   },
   deployObject: (object) => {
@@ -247,13 +267,14 @@ export const useStash = create<StashModals>((set) => ({
  */
 export function donePlacing(): void {
   const back = useStash.getState().doneTo
-  useShards.getState().cancelDeploy()
+  // As CANCEL on a DEPLOY from the workshop: in the same write the mode the
+  // deploy turned on ends and the bench opens on the model (useBuilder), so
+  // nothing reads the deploy as over with the workshop shut in between.
+  useShards.getState().cancelDeploy(false, back?.to === 'workshop' ? back.shardId : undefined)
   // Still lined up: a hide running, which finishes where it was placed.
   if (useShards.getState().pending !== null || !back) return
   if (back.to === 'models') useStash.setState({ ...NONE_OPEN, models: true })
   else if (back.to === 'feed') useStash.setState({ ...NONE_OPEN, feed: true })
-  // As CANCEL on a DEPLOY from the workshop: the mode the deploy turned on ends, and the bench opens on the model (useBuilder).
-  else useShards.setState({ workshopBack: back.shardId })
 }
 
 // A deploy that ends without placing anything, started from the Models
@@ -279,9 +300,9 @@ useShards.subscribe((s, prev) => {
     const st = useStash.getState()
     // The first placement says where the deploy came from; the copies after it keep that.
     const from = prev.pending
-    const doneTo: DoneTo | null = st.returnToModels ? { to: 'models' }
-      : st.returnToFeed ? { to: 'feed' }
-        : from?.type === 'shard' && from.from === 'workshop' ? { to: 'workshop', shardId: from.shardId }
+    const doneTo: DoneTo | null = from?.type === 'shard' && from.from === 'workshop' ? { to: 'workshop', shardId: from.shardId }
+      : st.returnToModels ? { to: 'models' }
+        : st.returnToFeed ? { to: 'feed' }
           : st.doneTo
     useStash.setState({ returnToModels: false, returnToFeed: false, doneTo })
     return

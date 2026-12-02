@@ -141,12 +141,27 @@ export function newestFirstKey<T>(items: readonly T[], refOf: (item: T) => strin
  * Workshop.tsx, for seconds of blocked main thread, though neither a shard
  * nor a folder had changed).
  */
-export function useNewestFirst<T>(items: readonly T[], refOf: (item: T) => string, editedAt: (item: T) => number): T[] {
+export function useNewestFirst<T>(items: readonly T[], refOf: (item: T) => string, editedAt: (item: T) => number, held: readonly string[] | null = null): T[] {
   const used = useShardFolders((s) => s.tree.used)
-  const prev = useRef<{ key: string; result: T[] } | null>(null)
+  const prev = useRef<{ key: string; held: readonly string[] | null; result: T[] } | null>(null)
   const key = newestFirstKey(items, refOf, editedAt, used)
-  if (!prev.current || prev.current.key !== key) prev.current = { key, result: newestFirst(items, refOf, editedAt, used) }
+  if (!prev.current || prev.current.key !== key || prev.current.held !== held) {
+    const newest = newestFirst(items, refOf, editedAt, used)
+    prev.current = { key, held, result: held ? heldOrder(newest, held, refOf) : newest }
+  }
   return prev.current.result
+}
+
+/**
+ * `items` in the order `order` names them (`held` above: PLACE OBJECT on the
+ * way back from a pick, hud/stash.ts `pickOrder`); any not in it, a model
+ * made since, go first as they came. One named there and since gone is not drawn.
+ */
+export function heldOrder<T>(items: readonly T[], order: readonly string[], refOf: (item: T) => string): T[] {
+  const at = new Map(order.map((r, i) => [r, i]))
+  const fresh = items.filter((s) => !at.has(refOf(s)))
+  const kept = items.filter((s) => at.has(refOf(s))).sort((a, b) => at.get(refOf(a))! - at.get(refOf(b))!)
+  return [...fresh, ...kept]
 }
 
 /** Whether there is a mouse to drag with: phones get the tool alone, so a long press stays a press. */

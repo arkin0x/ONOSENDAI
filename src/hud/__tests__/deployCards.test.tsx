@@ -82,7 +82,9 @@ describe('the cards in the bar', () => {
   it('each mode\'s order, most used first, as the proposal\'s table has it', () => {
     expect(BAR).toContain('? [stepCard, scaleCard, turnCard, walkCard, earthCard, spinCard]')
     expect(BAR).toContain('? [roomCard, roomSizeCard, lookCard, stepCard, heightCard, scaleCard, turnCard, walkCard]')
-    expect(BAR).toContain('? [roomCard, linkCard, stepCard, scaleCard, turnCard, heightCard, walkCard, earthCard, spinCard]')
+    // A portal build's PORTAL and PORTAL NAME first (hud/deploy/portalCards.tsx; none for any other shard).
+    // Known when the deck opens, first; arriving later (a part that makes it a portal), at the end of the item cards (§3.3).
+    expect(BAR).toContain('? [roomCard, ...(portalFirst ? portalCards : []), linkCard, stepCard, scaleCard, turnCard, heightCard, walkCard, earthCard, spinCard, ...(portalFirst ? [] : portalCards)]')
     expect(BAR).toContain('? [roomCard, ...audioCards, stepCard, heightCard]')
     expect(BAR).toContain('? [roomCard, stepCard, turnCard, heightCard, earthCard, spinCard]')
     expect(BAR).toContain(': [roomCard, stepCard, heightCard]')

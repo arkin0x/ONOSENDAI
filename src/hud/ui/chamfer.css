@@ -109,7 +109,9 @@
   .survey-card,
   .survey-card__tray,
   .saved-row,
-  .walklock__hint
+  .walklock__hint,
+  .portalbar__enter,
+  .portalbar__make
 ) {
   /* The defaults again, so nothing is inherited where @property is missing. */
   --chamfer: 8px;
@@ -174,7 +176,9 @@
   .survey-card,
   .survey-card__tray,
   .saved-row,
-  .walklock__hint
+  .walklock__hint,
+  .portalbar__enter,
+  .portalbar__make
 )::before {
   --chamfer: inherit;
   --border-w: inherit;

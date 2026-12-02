@@ -104,14 +104,14 @@ export function standing(at: Position, items: readonly WallItem[], gravity = fal
 
 /**
  * The least room, in gibsons, a walker needs between the ground it stands
- * on and a face over it. The walker is a point, so a level step went in
- * under anything whose underside was over that point: a fallen log or a
- * rock lying a little above the ground. The eye, more than a gibson up,
- * was then inside it, or pulled down to the ground under it (arkinox,
- * 2026-12-02: "spots on the landscape kit where I still fall into the
- * surface oddly"). A tunnel a gibson tall still walks.
+ * on and a face over it: the eye's height (the Ship's is 1.33) and a little
+ * over it. The walker is a point, so a level step went in under anything
+ * whose underside was over that point: a fallen log or a rock lying a
+ * little above the ground. The eye was then inside it, or pulled down under
+ * it (arkinox, 2026-12-02: "spots on the landscape kit where I still fall
+ * into the surface oddly"). A way a gibson and a half tall still walks.
  */
-export const BODY_ROOM = 1
+export const BODY_ROOM = 1.5
 
 /** How far under BODY_ROOM still counts as it: a whole-gibson tunnel's faces, measured, can be a hair closer. */
 const ROOM_SLACK = 1e-3
@@ -121,7 +121,7 @@ const ROOM_SLACK = 1e-3
  * ground under `at` (both within two gibsons); null when there is room, or
  * nothing over it, or no ground under it.
  */
-function lowOver(at: Position, items: readonly WallItem[], down: AxisDirection): WallItem | null {
+export function lowOver(at: Position, items: readonly WallItem[], down: AxisDirection): WallItem | null {
   const rise = upOf(down)
   const over = faceDistance(at, rise.axis, rise.dir, items, 2n)
   if (over === null || over >= BODY_ROOM) return null

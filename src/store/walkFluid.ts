@@ -40,7 +40,7 @@ import { walkLimitsOn, walkSpeedFactor } from './walkLimits'
 import { useLayers } from './useLayers'
 import { walkInputOpen } from './walkInput'
 import { FOOT_SLOPE, REST_FLOOR, clearShare, faceDistance, footGround, groundUnder, restDrop, steepGround, wallItemsAt, motionKeyAt, type WallItem } from './walkWalls'
-import { STEP_DOWN_MAX, STEP_UP_MAX } from './walkStep'
+import { STEP_DOWN_MAX, STEP_UP_MAX, lowOver } from './walkStep'
 import { WALK_GRAVITY } from './walkGravity'
 
 /** How long the eye takes to glide onto a new anchor, in seconds (the time constant): about a third of a second to settle. */
@@ -902,8 +902,15 @@ function wallLimit(d: AxisDirection, length: bigint): number {
   const from = fall && walkFall.active ? raised(cs.cursor, fall.down, BigInt(Math.round(walkFall.offset))) : cs.cursor
   // Measured with the walker's width, as its steps are (store/walkWalls.ts WALKER_HALF_WIDTH): the smooth position stops at the face the step would.
   const up = upOf(useWalk.getState().gravity ? walkDown() : WORLD_DOWN)
-  const face = faceDistance(from, d.axis, d.dir, items, length, up)
+  let face = faceDistance(from, d.axis, d.dir, items, length, up)
   const n = Number(length)
+  // Under GRAVITY, a gibson ahead too low to stand in (walkStep BODY_ROOM: a
+  // log or a rock lying a little above the ground) holds the smooth position
+  // at its edge, as a face there would: the step is asked at the edge and
+  // lifts onto it, and the walker never glides in under it.
+  if (useWalk.getState().gravity && !(fall && walkFall.active) && (face === null || face > n / 2)) {
+    if (lowOver({ ...from, [d.axis]: from[d.axis] + BigInt(d.dir) * length }, items, walkDown())) face = n / 2
+  }
   // The face is measured from the anchor, where the eye is at the middle.
   if (face === null) return FLUID_WALL_REACH
   return Math.max(0, Math.min(FLUID_WALL_REACH, (face - FLUID_FACE_GAP) / n))

@@ -89,11 +89,17 @@ describe('something lying a little above the ground is climbed onto, never walke
     expect(held.by?.key).toBe(rock.key)
   })
 
-  it('a tunnel a gibson tall still walks, and so does an overhang over a gibson up', () => {
-    const tunnel = [item(boxes('Floor', 'all', [[[-10, -2, -10], [10, -0.5, 10]]])), item(boxes('Roof', 'all', [[[-10, 0.5, 2], [10, 2, 6]]]))]
+  it('a log high enough over a sloping ground that the point fits, but not the eye: held all the same', () => {
+    // Ground 0.85 under the walker, the underside 0.58 over it: 1.43 between them, less than BODY_ROOM.
+    const items = [item(boxes('Ground', 'all', [[[-10, -2, -10], [10, -0.85, 10]]])), item(boxes('Log', 'all', [[[-10, 0.58, 2], [10, 3.5, 3]]]))]
+    expect(off(walkStepG(rel(0, 0, 1), 'z', 1, 1n, items).to)).toEqual([0, 0, 1])
+  })
+
+  it('a way a gibson and a half tall still walks, and so does an overhang higher than that', () => {
+    const tunnel = [item(boxes('Floor', 'all', [[[-10, -2, -10], [10, -0.5, 10]]])), item(boxes('Roof', 'all', [[[-10, 1, 2], [10, 3, 6]]]))]
     expect(off(walkStepG(rel(0, 0, 0), 'z', 1, 8n, tunnel).to)).toEqual([0, 0, 8])
     clearWalls()
-    const overhang = [item(boxes('Ground', 'all', [GROUND])), item(boxes('Overhang', 'all', [[[-10, 1.2, 2], [10, 3, 6]]]))]
+    const overhang = [item(boxes('Ground', 'all', [GROUND])), item(boxes('Overhang', 'all', [[[-10, 1.6, 2], [10, 3, 6]]]))]
     expect(off(walkStepG(rel(0, 0, 0), 'z', 1, 8n, overhang).to)).toEqual([0, 0, 8])
   })
 

@@ -191,13 +191,19 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   // by its own pubkey, one small question), then from the caller's hint.
   // `from` is what is in hand already (judged with what is read here);
   // `decide` says what a naming found there makes of the key: true when
-  // decided (out and `named` set), false to leave it. False when the relay
-  // could not answer.
-  const lookNear = async (from: NostrEvent[], decide: (k: string, near: NostrEvent[]) => boolean): Promise<boolean> => {
+  // decided (out and `named` set), false to read on, 'stop' to leave it
+  // unknown and read no further for it (older actions cannot change it).
+  // False when the relay could not answer. `done` is filled with the keys
+  // whose read ran to its end (or was stopped): asking again soon reads the
+  // same. A key left out by NEAR_KEYS_MAX or by the budget is not in it.
+  const lookNear = async (from: NostrEvent[], decide: (k: string, near: NostrEvent[]) => boolean | 'stop', done: Set<string>): Promise<boolean> => {
     const near: NostrEvent[] = [...from]
     const nearIds = new Set(near.map((e) => e.id))
     const points = new Map<string, number[]>()
-    for (const k of left.slice(0, NEAR_KEYS_MAX)) {
+    const stopped = new Set<string>()
+    const reading = (k: string): boolean => left.includes(k) && !stopped.has(k)
+    // TV looks near first use for every key, as it did before the game did (#1054); the game for NEAR_KEYS_MAX.
+    for (const k of more.nearFirstUse === 'after' ? left.slice(0, NEAR_KEYS_MAX) : [...left]) {
       // A key that is not 64-hex signs no layer, and the relay may refuse it as an author.
       const oldest = hex.includes(k) ? await oldestLayerOf(ask, k) : null
       if (oldest === 'trouble') return false
@@ -207,23 +213,35 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     }
     // In the game the earliest point is read further back (NEAR_FAR_PAGES), and every page counts against one budget.
     let spent = 0
+    const budget = (): boolean => more.nearFirstUse !== 'after' || spent < NEAR_PAGES_MAX
     for (const [k, list] of points) {
+      let cut = false
       for (const [i, point] of list.entries()) {
-        if (!left.includes(k)) break
+        if (!reading(k)) break
         let until = point + HINT_AFTER_S
         const pages = more.nearFirstUse === 'after' && i === 0 ? NEAR_FAR_PAGES : HINT_PAGES
-        for (let page = 0; page < pages && left.includes(k) && (more.nearFirstUse !== 'after' || spent < NEAR_PAGES_MAX); page++) {
+        for (let page = 0; page < pages && reading(k); page++) {
+          if (!budget()) { cut = true; break }
           spent++
           const got = await ask({ kinds: [ACTION], authors: [author], limit: HINT_PAGE, until })
           if (got.trouble) return false
           const fresh = got.events.filter((e) => !nearIds.has(e.id))
           for (const e of fresh) nearIds.add(e.id)
           near.push(...own(fresh))
-          left = left.filter((k2) => !points.has(k2) || !near.some((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k2)) || !decide(k2, near))
-          if (fresh.length === 0) break
+          left = left.filter((k2) => {
+            if (!points.has(k2) || stopped.has(k2) || !near.some((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k2))) return true
+            const d = decide(k2, near)
+            if (d === 'stop') stopped.add(k2)
+            return d !== true
+          })
+          // Nothing new. In the game, a full page of actions read already for another key is read past, not taken
+          // for the start of the author's history (#1054's rule, kept for TV): only a short page ends the read.
+          if (fresh.length === 0 && (more.nearFirstUse !== 'after' || got.events.length < HINT_PAGE)) break
           until = Math.min(...got.events.map((e) => e.created_at))
         }
+        if (cut) break
       }
+      if (!cut) done.add(k)
     }
     return true
   }
@@ -241,7 +259,7 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   // is left to the pages from the newest below. Two lists, so an old naming
   // found here never stands in for the newest one there.
   if (more.nearFirstUse === 'before' && left.length) {
-    if (!await lookNear(retirements, validOn)) return out
+    if (!await lookNear(retirements, validOn, new Set())) return out
   }
   // The pages from the newest. A walk kept from an earlier check of this
   // author (`walks`) is brought up to date first, from its newest action
@@ -320,15 +338,19 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   // be in the stretch between the two reads, so the key stays unknown.
   if (more.nearFirstUse === 'after' && left.length && floor !== null) {
     const pagesFloor = floor
+    const nearDone = new Set<string>()
     const decided = await lookNear(seen, (k, near) => {
       if (validOn(k, near)) return true
       if (near.some((e) => e.tags.some((t) => t[0] === 'builder-retire' && t[1] === k))) { out.set(k, 'void'); return true }
       let lastAll: number | null = null
       for (const e of near) if (e.tags.some((t) => t[0] === 'builder-retire' && t[1] === 'all')) lastAll = Math.max(lastAll ?? 0, e.created_at)
       if (lastAll !== null && lastAll > pagesFloor) { out.set(k, 'void'); return true }
-      return false
-    })
+      // Named before an `all`, which lies older than the pages: older actions cannot make it valid. Unknown; read no further.
+      return lastAll !== null ? 'stop' : false
+    }, nearDone)
     if (!decided) return out
+    // Keys near first use did not read to the end (NEAR_KEYS_MAX, the budget) are free to be asked again at once.
+    left = left.filter((k) => nearDone.has(k))
   }
   // Past the pages (and near first use) with keys still not found: unknown, and a read again now would read the same pages.
   for (const k of left) more.exhausted?.add(k)

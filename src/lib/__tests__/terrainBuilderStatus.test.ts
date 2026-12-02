@@ -267,9 +267,14 @@ describe('the in-game viewer: the pages from the newest, then near first use (20
     const k = getPublicKey(generateSecretKey())
     const { author, held } = longHistory(k)
     held.push(fake(author, at(100) + 1, [['builder-retire', 'all'], ['R', 'all']]))
+    // 3,000 moves before the naming: older actions cannot make the key valid, so they are not read.
+    for (let i = 1; i <= 3_000; i++) held.push(fake(author, T0 - 10 - i * 30))
+    const asked: Filter[] = []
     const exhausted = new Set<string>()
-    expect((await keyStatusOn(canonicalLike(held), author, [k], yes, undefined, { exhausted, nearFirstUse: 'after' })).get(k)).toBeUndefined()
+    expect((await keyStatusOn(canonicalLike(held, asked), author, [k], yes, undefined, { exhausted, nearFirstUse: 'after' })).get(k)).toBeUndefined()
     expect([...exhausted]).toEqual([k])
+    // The naming lies in the second page back from the oldest layer: no page after it is read.
+    expect(asked.filter((f) => f.limit === HINT_PAGE).length).toBeLessThanOrEqual(2)
   })
 
   it('void: a retirement by name without its R tag next to the naming, found near first use', async () => {
@@ -308,8 +313,47 @@ describe('the in-game viewer: the pages from the newest, then near first use (20
     const exhausted = new Set<string>()
     const got = await keyStatusOn(canonicalLike(held, asked), author, keys, yes, undefined, { exhausted, nearFirstUse: 'after' })
     expect(keys.every((k) => got.get(k) === undefined)).toBe(true)
-    expect(exhausted.size).toBe(NEAR_KEYS_MAX)
     expect(asked.filter((f) => f.limit === HINT_PAGE)).toHaveLength(NEAR_PAGES_MAX)
+    // Only the two keys read to their end are benched; the six the budget left out are free to be asked again.
+    expect([...exhausted].sort()).toEqual(keys.slice(0, 2).sort())
+  })
+
+  it('a key whose read starts inside another key\'s is read on past it, not stopped at the first page read already', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const a = getPublicKey(generateSecretKey())
+    const b = getPublicKey(generateSecretKey())
+    const held: NostrEvent[] = []
+    for (let i = 1; i <= 16_000; i++) held.push(fake(author, at(i), i === 3_500 ? [['builder', b]] : []))
+    // a never named, its read covers moves 9,000 back to 4,000; b's starts inside that and its naming lies below it.
+    held.push(layer(a, at(9_000)), layer(b, at(8_000)))
+    const exhausted = new Set<string>()
+    const got = await keyStatusOn(canonicalLike(held), author, [a, b], yes, undefined, { exhausted, nearFirstUse: 'after' })
+    expect(got.get(b)).toBe('valid')
+    expect([...exhausted]).toEqual([a])
+  })
+
+  it('throwaway keys that eat the budget never bench the real key: it is free, and found on the next check', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const real = getPublicKey(generateSecretKey())
+    const junk = [getPublicKey(generateSecretKey()), getPublicKey(generateSecretKey())]
+    const held: NostrEvent[] = [fake(author, T0, [['builder', real]]), layer(real, at(2_650))]
+    for (let i = 1; i <= 16_000; i++) held.push(fake(author, at(i)))
+    // Two layers claiming the author under keys never named, dated apart, listed before the real key.
+    held.push(layer(junk[0], at(15_000)), layer(junk[1], at(9_000)))
+    const keys = [...junk, real]
+    const exhausted = new Set<string>()
+    const got = await keyStatusOn(canonicalLike(held), author, keys, yes, undefined, { exhausted, nearFirstUse: 'after' })
+    expect(got.get(real)).toBeUndefined()
+    expect(exhausted.has(real)).toBe(false)
+    expect([...exhausted].sort()).toEqual([...junk].sort())
+    // Through KeyChecks: the throwaways are benched, so the next check spends the budget on the real key.
+    let now = 1_000_000
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now })
+    expect((await checks.status(canonicalLike(held), author, keys)).get(real)).toBeUndefined()
+    now += 30_000
+    const again = await checks.status(canonicalLike(held), author, keys)
+    expect(again.get(real)).toBe('valid')
+    expect(junk.map((k) => again.get(k))).toEqual(['unknown', 'unknown'])
   })
 
   it(`at most ${NEAR_KEYS_MAX} keys a check are looked for near first use; the rest stay unknown`, async () => {
@@ -321,7 +365,43 @@ describe('the in-game viewer: the pages from the newest, then near first use (20
     const got = await keyStatusOn(canonicalLike(held, asked), author, keys, yes, undefined, { exhausted, nearFirstUse: 'after' })
     expect(asked.filter((f) => f.kinds?.[0] === 33339)).toHaveLength(NEAR_KEYS_MAX)
     expect(keys.filter((k) => got.get(k) === 'valid')).toHaveLength(NEAR_KEYS_MAX)
-    expect(exhausted.size).toBe(3)
+    // The three left out were never looked for: not benched, so the next check looks for them.
+    expect(exhausted.size).toBe(0)
+    const rest = keys.filter((k) => got.get(k) !== 'valid')
+    expect(rest).toHaveLength(3)
+    const next = await keyStatusOn(canonicalLike(held), author, rest, yes, undefined, { nearFirstUse: 'after' })
+    expect(rest.every((k) => next.get(k) === 'valid')).toBe(true)
+  })
+
+  it(`TV looks near first use for every key, past ${NEAR_KEYS_MAX} (as #1054 did)`, async () => {
+    const keys = Array.from({ length: NEAR_KEYS_MAX + 3 }, () => getPublicKey(generateSecretKey()))
+    const { author, held } = longHistory(keys[0])
+    for (const k of keys.slice(1)) held.push(fake(author, T0 + 1, [['builder', k]]), layer(k, at(441)))
+    const asked: Filter[] = []
+    const got = await keyStatusOn(canonicalLike(held, asked), author, keys, yes, undefined, { nearFirstUse: 'before' })
+    expect(asked.filter((f) => f.kinds?.[0] === 33339)).toHaveLength(NEAR_KEYS_MAX + 3)
+    expect(keys.every((k) => got.get(k) === 'valid')).toBe(true)
+  })
+
+  it('a forged naming near first use counts for nothing: a bad signature, or signed by someone else', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    // No real naming: only forged ones, where only near first use would find them.
+    const real = held.findIndex((e) => e.tags.some((t) => t[0] === 'builder'))
+    held.splice(real, 1)
+    const badSig = fake(author, T0, [['builder', k]])
+    const exhausted = new Set<string>()
+    const notBad = (e: NostrEvent): boolean => e.id !== badSig.id
+    expect((await keyStatusOn(canonicalLike([...held, badSig]), author, [k], notBad, undefined, { exhausted, nearFirstUse: 'after' })).get(k)).toBeUndefined()
+    expect([...exhausted]).toEqual([k])
+    // Signed by another pubkey, and handed back by a relay that does not keep to `authors`.
+    const other = fake(getPublicKey(generateSecretKey()), T0, [['builder', k]])
+    const loose: AskRelay = async (f) => {
+      const r = await canonicalLike(held)(f)
+      // Into the reads near first use only (the pages from the newest are not what is tested here).
+      return f.kinds?.[0] === 3333 && f.limit === HINT_PAGE ? { ...r, events: [...r.events, other] } : r
+    }
+    expect((await keyStatusOn(loose, author, [k], yes, undefined, { nearFirstUse: 'after' })).get(k)).toBeUndefined()
   })
 
   it('a second key of the same author: the pages kept are brought up to date, not read again', async () => {

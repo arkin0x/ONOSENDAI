@@ -1,0 +1,104 @@
+/**
+ * walkBodyRoom.test.ts - a walker never walks in under something lying a
+ * little above the ground (store/walkStep.ts BODY_ROOM; arkinox,
+ * 2026-12-02: "spots on the landscape kit where I still fall into the
+ * surface oddly"). The walker is a point, so a level step went in under a
+ * fallen log or a rock whose underside was over that point, and the eye,
+ * more than a gibson up, was inside it or pulled down to the ground. Now
+ * under GRAVITY such a place is held as a face is: climbed onto when it can
+ * be, else not entered. A tunnel a gibson tall and an overhang over a
+ * gibson up still walk, and with gravity off you fly in under anything, as
+ * before. The shapes are boxes made here: no kit piece is a fixture.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.hoisted(() => {
+  const m = new Map<string, string>()
+  ;(globalThis as { localStorage?: Storage }).localStorage = {
+    get length() { return m.size },
+    clear: () => m.clear(),
+    getItem: (k: string) => m.get(k) ?? null,
+    key: (i: number) => [...m.keys()][i] ?? null,
+    removeItem: (k: string) => { m.delete(k) },
+    setItem: (k: string, v: string) => { m.set(k, String(v)) },
+  }
+})
+
+import { newShard, type ShardModel } from 'sno-core/shards'
+import { withConstrain, type Constrain } from '../../lib/walkConstrain'
+import type { AxisName, Position } from '../../lib/space'
+import { clearWalls, stepLimit, type WallItem } from '../walkWalls'
+import { standing, walkStep } from '../walkStep'
+
+/** The shards' origin, in the middle of a region so no clip cuts them. */
+const AT: Position = { x: (1n << 50n) + (1n << 39n), y: (1n << 50n) + (1n << 39n), z: (1n << 50n) + (1n << 39n) }
+const rel = (x: number, y: number, z: number): Position => ({ x: AT.x + BigInt(x), y: AT.y + BigInt(y), z: AT.z + BigInt(z) })
+const off = (p: Position): [number, number, number] => [Number(p.x - AT.x), Number(p.y - AT.y), Number(p.z - AT.z)]
+
+type V3 = [number, number, number]
+
+/** A closed box from `lo` to `hi` in gibsons from its origin (multiples of 1/120), at unit 0. Model axes are cyberspace axes. */
+function boxes(name: string, c: Constrain, list: Array<[V3, V3]>, extra: Partial<ShardModel> = {}): ShardModel {
+  const vertices: ShardModel['vertices'] = []
+  const faces: Array<[number, number, number]> = []
+  for (const [lo, hi] of list) {
+    const base = vertices.length
+    for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) {
+      const t = [x, y, z].map((v) => Math.round(v * 120))
+      const p = t.map((v) => Math.floor(v / 120)) as V3
+      const r = t.map((v, n) => v - p[n] * 120) as V3
+      vertices.push(r.some((v) => v !== 0) ? { p, t: r, c: [1, 1, 1] } : { p, c: [1, 1, 1] })
+    }
+    // Corner index: x*4 + y*2 + z.
+    for (const [a, b, cc, d] of [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]) {
+      faces.push([base + a, base + b, base + cc], [base + a, base + cc, base + d])
+    }
+  }
+  return withConstrain({ ...newShard(name), mode: 'solid', vertices, faces, ...extra }, c)
+}
+
+let n = 0
+const item = (shard: ShardModel, at: Position = AT): WallItem => ({ key: `k${n++}`, at: { ...at }, height: 84, plane: 1, shard })
+
+/** Ground whose top is 0.06 under the walker's line (y 0), as a landscape's often is. */
+const GROUND: [V3, V3] = [[-10, -2, -10], [10, -0.06, 10]]
+const walkStepG = (from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[]) => walkStep(from, axis, dir, length, items, true)
+
+beforeEach(() => clearWalls())
+
+describe('something lying a little above the ground is climbed onto, never walked in under', () => {
+  it('a log whose underside is 0.46 over the ground: the step goes up onto it', () => {
+    const log = item(boxes('Log', 'all', [[[-10, 0.4, 2], [10, 0.8, 3]]]))
+    const items = [item(boxes('Ground', 'all', [GROUND])), log]
+    expect(standing(rel(0, 0, 1), items, true)).toBe(true)
+    // Measured along the walker's line alone the way is clear: it passes under the log.
+    expect(stepLimit(rel(0, 0, 1), 'z', 1, 1n, items).reach).toBe(1n)
+    // The press climbs onto it instead, and stands on its top.
+    const on = walkStepG(rel(0, 0, 1), 'z', 1, 1n, items)
+    expect(off(on.to)).toEqual([0, 1, 2])
+    expect(standing(on.to, items, true)).toBe(true)
+    // And down off its far side, onto the ground again.
+    expect(off(walkStepG(rel(0, 0, 1), 'z', 1, 3n, items).to)).toEqual([0, 0, 4])
+  })
+
+  it('a rock whose underside is 0.46 over the ground and too tall to climb: held, the rock named', () => {
+    const rock = item(boxes('Rock', 'all', [[[-10, 0.4, 2], [10, 3.5, 3]]]))
+    const items = [item(boxes('Ground', 'all', [GROUND])), rock]
+    const held = walkStepG(rel(0, 0, 1), 'z', 1, 1n, items)
+    expect(off(held.to)).toEqual([0, 0, 1])
+    expect(held.by?.key).toBe(rock.key)
+  })
+
+  it('a tunnel a gibson tall still walks, and so does an overhang over a gibson up', () => {
+    const tunnel = [item(boxes('Floor', 'all', [[[-10, -2, -10], [10, -0.5, 10]]])), item(boxes('Roof', 'all', [[[-10, 0.5, 2], [10, 2, 6]]]))]
+    expect(off(walkStepG(rel(0, 0, 0), 'z', 1, 8n, tunnel).to)).toEqual([0, 0, 8])
+    clearWalls()
+    const overhang = [item(boxes('Ground', 'all', [GROUND])), item(boxes('Overhang', 'all', [[[-10, 1.2, 2], [10, 3, 6]]]))]
+    expect(off(walkStepG(rel(0, 0, 0), 'z', 1, 8n, overhang).to)).toEqual([0, 0, 8])
+  })
+
+  it('with gravity off you fly at your height, in under the log as before', () => {
+    const items = [item(boxes('Ground', 'all', [GROUND])), item(boxes('Log', 'all', [[[-10, 0.4, 2], [10, 0.8, 3]]]))]
+    expect(off(walkStep(rel(0, 0, 1), 'z', 1, 3n, items, false).to)).toEqual([0, 0, 4])
+  })
+})

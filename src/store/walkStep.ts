@@ -21,6 +21,7 @@
  * | the way ahead is clear | the same step as before |
  * | a blocking face is in the way | the same step lifted by 1 gibson, else by 2: the lift must be clear (headroom), the step at the lifted height must be clear, and you must stand where it lands (on top of what was in the way); the smallest lift whose step is clear is taken |
  * | no lift up to 2 works | the step stops short, as before: a wall, a riser of 3 or more, a ceiling in the way, or a parapet or a rail with nothing to stand on beyond it |
+ * | the way ahead is clear, but where it lands has less than BODY_ROOM between the ground and a face over it (a log or a rock lying a little above the ground) | it is held as a blocking face is: lifted onto it, else stopped short, never walked in under it |
  * | after the step a blocking floor is 1 or 2 gibsons further down than standing height | it settles onto it, so you are standing again |
  * | no blocking floor within that | you stay at your height, as before |
  *
@@ -66,7 +67,7 @@
 
 import { clampAxis, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, raised, upOf } from '../lib/walkDown'
-import { stepLimit, underSolid, type WallItem } from './walkWalls'
+import { faceDistance, stepLimit, underSolid, type WallItem } from './walkWalls'
 
 /** The highest a press lifts you over what is in its way, in gibsons: the Maze Kit's stairs need 2. */
 export const STEP_UP_MAX = 2n
@@ -99,6 +100,34 @@ function stopOf(to: Position, wall: { by: WallItem | null; unseen?: boolean }): 
 export function standing(at: Position, items: readonly WallItem[], gravity = false, down: AxisDirection = WORLD_DOWN): boolean {
   const under = stepLimit(at, down.axis, down.dir, 1n, items, gravity && down)
   return under.reach === 0n && under.by !== null
+}
+
+/**
+ * The least room, in gibsons, a walker needs between the ground it stands
+ * on and a face over it. The walker is a point, so a level step went in
+ * under anything whose underside was over that point: a fallen log or a
+ * rock lying a little above the ground. The eye, more than a gibson up,
+ * was then inside it, or pulled down to the ground under it (arkinox,
+ * 2026-12-02: "spots on the landscape kit where I still fall into the
+ * surface oddly"). A tunnel a gibson tall still walks.
+ */
+export const BODY_ROOM = 1
+
+/** How far under BODY_ROOM still counts as it: a whole-gibson tunnel's faces, measured, can be a hair closer. */
+const ROOM_SLACK = 1e-3
+
+/**
+ * The face over `at` when there is less than BODY_ROOM between it and the
+ * ground under `at` (both within two gibsons); null when there is room, or
+ * nothing over it, or no ground under it.
+ */
+function lowOver(at: Position, items: readonly WallItem[], down: AxisDirection): WallItem | null {
+  const rise = upOf(down)
+  const over = faceDistance(at, rise.axis, rise.dir, items, 2n)
+  if (over === null || over >= BODY_ROOM) return null
+  const under = faceDistance(at, down.axis, down.dir, items, 2n)
+  if (under === null || over + under >= BODY_ROOM - ROOM_SLACK) return null
+  return stepLimit(at, rise.axis, rise.dir, 2n, items).by
 }
 
 /** `at` moved `n` gibsons along `axis` in direction `dir`. */
@@ -163,7 +192,12 @@ export function walkStep(from: Position, axis: AxisName, dir: 1 | -1, length: bi
   }
   let at = from
   for (let n = 0n; n < length; n++) {
-    const ahead = stepLimit(at, axis, dir, 1n, items, false, null, upOf(down))
+    let ahead = stepLimit(at, axis, dir, 1n, items, false, null, upOf(down))
+    // Clear ahead, but too low to stand in (BODY_ROOM): held as by a face, so lifted onto it or stopped.
+    if (ahead.reach === 1n) {
+      const low = lowOver(settled(moved(at, axis, dir, 1n), items, down).at, items, down)
+      if (low) ahead = { reach: 0n, by: low }
+    }
     const lift = ahead.reach === 1n ? null : lifted(at, axis, dir, items, down)
     const next = lift ? lift.on : moved(at, axis, dir, 1n)
     // Held: the press stops on the last gibson it reached.

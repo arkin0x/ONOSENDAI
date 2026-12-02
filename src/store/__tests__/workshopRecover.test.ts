@@ -71,7 +71,7 @@ async function boot(): Promise<Tab> {
 
 function shard(name: string, seed: number, at = 1_700_000_000_000 + seed): ShardModel {
   const s = newShard(name)
-  const vertices = Array.from({ length: 12 }, (_, i) => vertexAt([((i + seed) % 9) - 4, (i % 5) - 2, seed % 7 - 3], [0.5, 0.5, 0.5]))
+  const vertices = Array.from({ length: 12 }, (_, i) => vertexAt([((i + seed) % 9) - 4, (i % 5) - 2, seed % 7 - 3], [128 / 255, 128 / 255, 128 / 255]))
   return { ...s, id: `test-kit/${name}`, vertices, updatedAt: at }
 }
 

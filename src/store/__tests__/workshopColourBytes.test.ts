@@ -20,7 +20,7 @@ import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { newShard, vertexAt, type ShardModel } from 'sno-core/shards'
-import { coloursFromBytes, coloursToBytes, fromByte, snapped, toByte } from '../../lib/workshopColours'
+import { coloursFromBytes, coloursToBytes, fromByte, parseStored, snapped, toByte } from '../../lib/workshopColours'
 import { versionFileOf } from '../../lib/chainRulesEpoch'
 import { savesBlockedBy } from '../../lib/versionGate'
 import { WORKSHOP_SCHEMA } from '../../lib/workshopSchema'
@@ -114,14 +114,15 @@ async function seedOld(list: unknown[], extra: OldRecord[] = []): Promise<OldRec
   return all
 }
 
+type Row = { id: unknown } & Record<string, unknown>
 /** Every row of a store, as stored. */
-async function rows(store: string): Promise<Array<Record<string, unknown>>> {
+async function rows(store: string): Promise<Row[]> {
   const { openWorkshopDb } = await import('../../lib/workshopDb')
   const d = await openWorkshopDb()
   try {
     return await new Promise((resolve, reject) => {
       const q = d.transaction(store, 'readonly').objectStore(store).getAll()
-      q.onsuccess = () => resolve(q.result as Array<Record<string, unknown>>)
+      q.onsuccess = () => resolve(q.result as Row[])
       q.onerror = () => reject(q.error)
     })
   } finally { d.close() }
@@ -174,6 +175,10 @@ describe('colours as bytes, and back', () => {
     for (const v of b.vertices) for (const c of v.c) expect(Number.isInteger(c)).toBe(true)
     for (const f of b.facecolors!) for (const c of f) expect(Number.isInteger(c)).toBe(true)
     expect(coloursFromBytes(b)).toEqual(m)
+    // The read's own path (decoded in place after the parse) gives the same, bit for bit.
+    expect(parseStored(JSON.stringify(b), 'bytes')).toEqual(JSON.parse(JSON.stringify(m)))
+    // A record without the mark is floats, read as they are.
+    expect(parseStored(JSON.stringify(m), undefined)).toEqual(JSON.parse(JSON.stringify(m)))
   })
 })
 
@@ -213,7 +218,7 @@ describe('the conversion of a library an older build left', () => {
     // Every colour here is on a step: the library reads exactly as the float records did.
     shards.forEach((s, i) => expect(s).toEqual(st.normalizeOne(JSON.parse(old[i].json))))
     // The backup is every record as it was, byte for byte.
-    expect(sortById(await rows('shardsSchema2'))).toEqual(sortById(old as unknown as Array<Record<string, unknown>>))
+    expect(sortById(await rows('shardsSchema2'))).toEqual(sortById(old as unknown as Row[]))
     // The library is all bytes, with seq and updatedAt as they were.
     const now = sortById(await rows('shards'))
     for (const [i, r] of now.entries()) {
@@ -235,6 +240,9 @@ describe('the conversion of a library an older build left', () => {
     const { ws, st } = await boot()
     const got = ws.useWorkshop.getState().shards[0]
     expect(got).toEqual(expectedAfter(st, kit))
+    // Worked out here too, apart from any helper: each colour is round(x * 255) / 255.
+    got.vertices.forEach((v, i) => expect(v.c).toEqual(kit.vertices[i].c.map((x) => Math.round(x * 255) / 255)))
+    got.facecolors!.forEach((c, i) => expect(c).toEqual(kit.facecolors![i].map((x) => Math.round(x * 255) / 255)))
     for (const [i, v] of got.vertices.entries()) {
       expect(v.p).toEqual(kit.vertices[i].p)
       v.c.forEach((x, k) => expect(Math.abs(x - kit.vertices[i].c[k])).toBeLessThanOrEqual(0.5 / 255 + 1e-12))
@@ -253,7 +261,7 @@ describe('the conversion of a library an older build left', () => {
     const now = await rows('shards')
     expect(now.find((r) => r.id === 'zz-broken')).toEqual(broken)
     expect(now.find((r) => r.id === already.id)).toEqual(old[2])
-    expect(sortById(await rows('shardsSchema2'))).toEqual(sortById(old as unknown as Array<Record<string, unknown>>))
+    expect(sortById(await rows('shardsSchema2'))).toEqual(sortById(old as unknown as Row[]))
     expect(await coloursMark()).toMatchObject({ count: 3, converted: 1, asIs: 1 })
   })
 
@@ -269,10 +277,10 @@ describe('the conversion of a library an older build left', () => {
     const t = await boot()
     expect(t.st.storageMode()).toBe('indexeddb')
     // Nothing changed: every record exactly as the older build left it, no backup, no mark.
-    expect(sortById(await rows('shards'))).toEqual(sortById(old as unknown as Array<Record<string, unknown>>))
+    expect(sortById(await rows('shards'))).toEqual(sortById(old as unknown as Row[]))
     expect(await rows('shardsSchema2')).toEqual([])
     expect(await coloursMark()).toBeNull()
-    expect(Number(mem.get(FAILED_KEY))).toBeGreaterThan(0)
+    expect(Number(mem.get(FAILED_KEY)!.split(':')[0])).toBeGreaterThan(0)
     expect(t.notices.some((n) => n.includes('did not finish'))).toBe(true)
     // The library reads as it did, and an edit saves (in bytes, marked, beside the float records).
     const shards = t.ws.useWorkshop.getState().shards
@@ -312,7 +320,7 @@ describe('the conversion of a library an older build left', () => {
       }
     })
     const t = await boot()
-    expect(sortById(await rows('shards'))).toEqual(sortById(old as unknown as Array<Record<string, unknown>>))
+    expect(sortById(await rows('shards'))).toEqual(sortById(old as unknown as Row[]))
     expect(await rows('shardsSchema2')).toEqual([])
     expect(await coloursMark()).toBeNull()
     expect(t.notices.some((n) => n.includes('did not finish'))).toBe(true)
@@ -328,13 +336,13 @@ describe('the conversion of a library an older build left', () => {
     let pages = 0
     await expect(convertColours(d, () => { if (++pages === 3) throw new Error('the page went away') })).rejects.toThrow()
     d.close()
-    expect(sortById(await rows('shards'))).toEqual(sortById(old as unknown as Array<Record<string, unknown>>))
+    expect(sortById(await rows('shards'))).toEqual(sortById(old as unknown as Row[]))
     expect(await rows('shardsSchema2')).toEqual([])
     expect(await coloursMark()).toBeNull()
     const { ws, st } = await boot()
     expect(await coloursMark()).toMatchObject({ count: 100, converted: 100 })
     ws.useWorkshop.getState().shards.forEach((s, i) => expect(s).toEqual(st.normalizeOne(JSON.parse(old[i].json))))
-    expect(sortById(await rows('shardsSchema2'))).toEqual(sortById(old as unknown as Array<Record<string, unknown>>))
+    expect(sortById(await rows('shardsSchema2'))).toEqual(sortById(old as unknown as Row[]))
   })
 
   it('two tabs loading at once: converted once, both read the same library', async () => {
@@ -348,7 +356,7 @@ describe('the conversion of a library an older build left', () => {
     expect(a.ws.useWorkshop.getState().shards).toEqual(b.ws.useWorkshop.getState().shards)
     a.ws.useWorkshop.getState().shards.forEach((s, i) => expect(s).toEqual(a.st.normalizeOne(JSON.parse(old[i].json))))
     expect(await coloursMark()).toMatchObject({ count: 50, converted: 50 })
-    expect(sortById(await rows('shardsSchema2'))).toEqual(sortById(old as unknown as Array<Record<string, unknown>>))
+    expect(sortById(await rows('shardsSchema2'))).toEqual(sortById(old as unknown as Row[]))
   })
 
   it('a shard an older build wrote to localStorage after the move is carried in as bytes', async () => {
@@ -362,6 +370,150 @@ describe('the conversion of a library an older build left', () => {
     const r = (await rows('shards')).find((x) => x.id === newer.id)!
     expect(r.colours).toBe('bytes')
     expect(JSON.parse(r.json as string).vertices[0].c).toEqual(newer.vertices[0].c.map((x) => Math.round(x * 255)))
+  })
+})
+
+describe('the conversion, at its edges', () => {
+  it('a failure at commit, after the mark was put, changes nothing', async () => {
+    const list = Array.from({ length: 8 }, (_, i) => painted(`piece ${i}`, i))
+    const old = await seedOld(list)
+    // The browser refuses the whole transaction as it commits (a real QuotaExceededError arrives this way, not from put()).
+    const put = IDBObjectStore.prototype.put
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+      const req = put.apply(this, args)
+      if (this.name === 'meta' && (args[0] as { key?: unknown }).key === 'colours') {
+        const tx = this.transaction
+        req.addEventListener('success', () => { try { tx.abort() } catch { /* over */ } })
+      }
+      return req
+    })
+    const t = await boot()
+    spy.mockRestore()
+    expect(t.st.storageMode()).toBe('indexeddb')
+    expect(sortById(await rows('shards'))).toEqual(sortById(old as unknown as Row[]))
+    expect(await rows('shardsSchema2')).toEqual([])
+    expect(await coloursMark()).toBeNull()
+    t.ws.useWorkshop.getState().shards.forEach((s, i) => expect(s).toEqual(t.st.normalizeOne(JSON.parse(old[i].json))))
+  })
+
+  it('a reload during the check pass leaves the database as it was, and the next load converts it all', async () => {
+    const list = Array.from({ length: 100 }, (_, i) => painted(`piece ${i}`, i))
+    const old = await seedOld(list)
+    const { openWorkshopDb, convertColours } = await import('../../lib/workshopDb')
+    const d = await openWorkshopDb()
+    // Past the first pass (100 of 200 steps), mid-check: the page goes away.
+    await expect(convertColours(d, (done, total) => { if (done > total / 2 && done < total) throw new Error('the page went away') })).rejects.toThrow()
+    d.close()
+    expect(sortById(await rows('shards'))).toEqual(sortById(old as unknown as Row[]))
+    expect(await rows('shardsSchema2')).toEqual([])
+    expect(await coloursMark()).toBeNull()
+    await boot()
+    expect(await coloursMark()).toMatchObject({ count: 100, converted: 100 })
+  })
+
+  it('a channel that is not a number (NaN saved as null) is carried as it is', async () => {
+    const m = painted('with a hole', 4)
+    const raw = JSON.parse(JSON.stringify(m)) as { vertices: Array<{ c: unknown[] }>; facecolors: unknown[][] }
+    raw.vertices[2].c[1] = null
+    raw.facecolors[3][0] = null
+    await seedOld([raw])
+    const { ws, st } = await boot()
+    expect(await coloursMark()).toMatchObject({ converted: 1 })
+    const got = ws.useWorkshop.getState().shards[0]
+    expect(got).toEqual(st.normalizeOne(snapped(raw)))
+    expect(got.vertices[2].c[1]).toBeNull()
+  })
+
+  it('a record in a form this build does not know is skipped, never read as floats, and left exactly as it is', async () => {
+    const strange = { id: 'zz-later', seq: 5, updatedAt: 0, json: JSON.stringify(painted('later form', 5)), colours: 'packed' }
+    await seedOld([painted('a', 1)], [strange as unknown as OldRecord])
+    const { ws, st } = await boot()
+    expect(ws.useWorkshop.getState().shards.map((s) => s.name)).toEqual(['a'])
+    expect(st.skippedRecords()).toBe(1)
+    expect((await rows('shards')).find((r) => r.id === 'zz-later')).toEqual(strange)
+    expect(await coloursMark()).toMatchObject({ count: 2, converted: 1, asIs: 1 })
+  })
+
+  it('a shard off the steps, carried in from localStorage after the move, is stored rounded', async () => {
+    await seedOld([painted('a', 1)])
+    await boot()
+    const kit = { ...painted('kit', 6, true), updatedAt: 1_900_000_000_000 }
+    mem.set('onosendai:shards', JSON.stringify([kit]))
+    const { ws } = await boot()
+    const got = ws.useWorkshop.getState().shards.find((s) => s.id === kit.id)!
+    got.vertices.forEach((v, i) => expect(v.c).toEqual(kit.vertices[i].c.map((x) => Math.round(x * 255) / 255)))
+    expect((await rows('shards')).find((r) => r.id === kit.id)!.colours).toBe('bytes')
+  })
+
+  it('a failure that will come again waits longer each time; a passing one is tried again at once, unsaid', async () => {
+    await seedOld([painted('a', 1)])
+    const put = IDBObjectStore.prototype.put
+    let refuse: 'quota' | 'closed' | null = 'quota'
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+      if (this.name === 'shardsSchema2' && refuse) throw new DOMException('no', refuse === 'quota' ? 'QuotaExceededError' : 'InvalidStateError')
+      return put.apply(this, args)
+    })
+    await boot()
+    const first = mem.get(FAILED_KEY)!
+    expect(first.split(':')[1]).toBe('1')
+    // Seven hours on (past the first wait of six): tried, fails again, now waits a day.
+    mem.set(FAILED_KEY, `${Date.now() - 7 * 60 * 60_000}:1`)
+    await boot()
+    expect(mem.get(FAILED_KEY)!.split(':')[1]).toBe('2')
+    // Seven hours after that: still inside the day, so not tried (the count stays).
+    mem.set(FAILED_KEY, `${Date.now() - 7 * 60 * 60_000}:2`)
+    await boot()
+    expect(mem.get(FAILED_KEY)).toBe(`${Number(mem.get(FAILED_KEY)!.split(':')[0])}:2`)
+    // A passing failure past the wait: not counted, not said, tried next load.
+    mem.delete(FAILED_KEY)
+    refuse = 'closed'
+    const t = await boot()
+    expect(mem.has(FAILED_KEY)).toBe(false)
+    expect(t.notices).toEqual([])
+    refuse = null
+    await boot()
+    expect(await coloursMark()).toMatchObject({ converted: 1 })
+  })
+
+  it('with localStorage full, the wait is kept in a cookie', async () => {
+    await seedOld([painted('a', 1)])
+    const jar = new Map<string, string>()
+    vi.stubGlobal('document', {
+      get cookie() { return [...jar].map(([k, v]) => `${k}=${v}`).join('; ') },
+      set cookie(text: string) {
+        const [pair, ...attrs] = text.split(';')
+        const [k, v] = pair.split('=')
+        if (attrs.some((a) => a.trim() === 'max-age=0')) jar.delete(k.trim())
+        else jar.set(k.trim(), v)
+      },
+      visibilityState: 'visible',
+      addEventListener: () => {},
+    })
+    const setItem = localStorage.setItem
+    vi.spyOn(localStorage, 'setItem').mockImplementation((k: string, v: string) => {
+      if (k === FAILED_KEY) throw new DOMException('full', 'QuotaExceededError')
+      setItem(k, v)
+    })
+    const put = IDBObjectStore.prototype.put
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+      if (this.name === 'shardsSchema2') throw new DOMException('full', 'QuotaExceededError')
+      return put.apply(this, args)
+    })
+    await boot()
+    expect(mem.has(FAILED_KEY)).toBe(false)
+    expect(jar.get('onosendai_colours_failed')).toMatch(/^\d+:1$/)
+    // Within the wait: not tried again, though localStorage says nothing.
+    spy.mockRestore()
+    await boot()
+    expect(await coloursMark()).toBeNull()
+    vi.unstubAllGlobals()
+  })
+
+  it('says how far the conversion has got as a share', async () => {
+    const { shrinkingLine, SHRINKING } = await import('../workshopStorage')
+    expect(shrinkingLine(0, null)).toBe(SHRINKING)
+    expect(shrinkingLine(1181, 2362)).toBe(`${SHRINKING} · 50%`)
+    expect(shrinkingLine(2362, 2362)).toBe(`${SHRINKING} · 100%`)
   })
 })
 

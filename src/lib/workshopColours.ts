@@ -69,10 +69,33 @@ export function coloursFromBytes<T>(m: T): T { return mapColours(m, fromByte) }
 export const BYTES = 'bytes' as const
 export type StoredColours = typeof BYTES
 
-/** A record's JSON, parsed, with its colours as the model holds them. Throws when the JSON does not parse. */
+/**
+ * Bytes back to 0..1 inside an object nothing else holds (one JSON.parse just
+ * made): no copy of every vertex, which on a kit library is hundreds of
+ * thousands of objects made only to be dropped.
+ */
+function fromBytesInPlace(m: unknown): void {
+  const x = m as { vertices?: unknown; facecolors?: unknown } | null
+  if (!x || typeof x !== 'object') return
+  const each = (c: unknown): void => {
+    if (!Array.isArray(c)) return
+    for (let i = 0; i < c.length; i++) if (typeof c[i] === 'number') c[i] = c[i] / 255
+  }
+  if (Array.isArray(x.vertices)) for (const v of x.vertices) if (v && typeof v === 'object') each((v as { c?: unknown }).c)
+  if (Array.isArray(x.facecolors)) for (const c of x.facecolors) each(c)
+}
+
+/**
+ * A record's JSON, parsed, with its colours as the model holds them. Throws
+ * when the JSON does not parse, and when the record names a form this build
+ * does not know: read as floats, a later form would be misread and could be
+ * saved back wrong, so it is one shard skipped and left as it is.
+ */
 export function parseStored(json: string, colours: unknown): unknown {
+  if (colours !== undefined && colours !== BYTES) throw new Error(`stored colours in a form this build does not know: ${String(colours)}`)
   const raw = JSON.parse(json) as unknown
-  return colours === BYTES ? coloursFromBytes(raw) : raw
+  if (colours === BYTES) fromBytesInPlace(raw)
+  return raw
 }
 
 /**

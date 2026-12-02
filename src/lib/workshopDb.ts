@@ -33,7 +33,9 @@
  *
  * Nothing here knows about zustand; store/workshopStorage.ts owns when to
  * read and write. Nothing here ever deletes a record except commit(), which
- * deletes exactly the ids it is handed.
+ * deletes exactly the ids it is handed, and convertColours(), which empties
+ * the backup store before filling it, only while no conversion has ever
+ * landed (so it holds nothing the shards do not).
  */
 
 import { getMeta, openDatabase, request, META_STORE } from './idb'
@@ -457,7 +459,9 @@ export function convertColours(db: IDBDatabase, onStep?: (done: number, total: n
           const rows = req.result as unknown[]
           for (const r of rows) {
             backup.put(r)
-            if (!isRecord(r) || r.colours === BYTES) { asIs += isRecord(r) ? 0 : 1; continue }
+            // Bytes already: nothing to do. Not a record, or a form this build does not know: left exactly as it is.
+            if (isRecord(r) && r.colours === BYTES) continue
+            if (!isRecord(r) || r.colours !== undefined) { asIs++; continue }
             let raw: unknown
             try { raw = JSON.parse(r.json) } catch { asIs++; continue }
             shards.put({ ...r, json: JSON.stringify(coloursToBytes(raw)), colours: BYTES } satisfies ShardRecord)
@@ -527,7 +531,7 @@ export function convertColours(db: IDBDatabase, onStep?: (done: number, total: n
  * with `snapped`, worked out on its own.
  */
 function sameRecordAfter(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
-  if (!isRecord(b) || b.colours === BYTES) return JSON.stringify(a) === JSON.stringify(b)
+  if (!isRecord(b) || b.colours !== undefined) return JSON.stringify(a) === JSON.stringify(b)
   let was: unknown
   try { was = JSON.parse(b.json) } catch { return JSON.stringify(a) === JSON.stringify(b) }
   if (!isRecord(a) || a.colours !== BYTES || !sameOutside(a as unknown as Record<string, unknown>, b as unknown as Record<string, unknown>)) return false

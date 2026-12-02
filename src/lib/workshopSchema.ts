@@ -22,6 +22,13 @@
  * | 2 | GRID SIZE up to 4,096 units (DECK-0003 §1.8); a vertex past 64 units is stored with an explicit `t` | #555 |
  * | 3 | Colours stored as whole numbers 0..255 in IndexedDB, the record marked `colours: 'bytes'` (lib/workshopColours.ts); the workshop database at version 2, which a build before this cannot open | workshop-colour-ints |
  *
+ * Schema 3 is one way: a deploy after it must never go back to a build
+ * before it. A device that ran a schema 3 build holds the workshop database at version
+ * 2, which an older build cannot open: it would show only the copy kept in
+ * localStorage from before the move (old, and partial for a big library) with
+ * saving off. Nothing is lost, but the workshop looks emptied until a build
+ * of schema 3 or later is deployed again. Fix forward.
+ *
  * A PR that changes how a shard is stored or published, so that a build
  * before it would read the new form wrongly, bumps this by one in the same
  * PR. Nothing else does.

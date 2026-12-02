@@ -131,11 +131,51 @@ export function loadingLine(done: number, total: number | null, label: string = 
   const n = (x: number): string => x.toLocaleString('en-US')
   return `${label} · ${n(Math.min(done, total))} / ${n(total)}`
 }
-/** localStorage: when converting the colours last failed here (smallerColours). */
+/** "MAKING YOUR SHARDS SMALLER TO LOAD FASTER · 40%". */
+export function shrinkingLine(done: number, total: number | null): string {
+  if (!total) return SHRINKING
+  return `${SHRINKING} · ${Math.min(100, Math.floor((done * 100) / total))}%`
+}
+/**
+ * When converting the colours last failed here, and how many times in a row
+ * (smallerColours): "<ms>:<count>". In localStorage and in a cookie, as the
+ * move's flag is (MOVED_KEY): a localStorage full with the frozen backup list
+ * has no room even for this, and then only the cookie remembers.
+ */
 export const COLOURS_FAILED_KEY = 'onosendai:workshop:coloursFailed'
-/** After a failed conversion, loads go on without trying again for this long: a library that does not fit twice costs a phone a long load each time. */
-export const COLOURS_RETRY_MS = 6 * 60 * 60_000
-const COLOURS_FAILED = 'Your shards are all here and saving works. Making them smaller to load faster did not finish on this device; it tries again later.'
+export const COLOURS_FAILED_COOKIE = 'onosendai_colours_failed'
+/**
+ * After a conversion that failed for a reason that will likely come again (no
+ * room, or a check that did not match), loads go on without trying for this
+ * long, longer each time it fails again: each try costs a phone a long load.
+ */
+export const COLOURS_RETRY_MS = [6 * 60 * 60_000, 24 * 60 * 60_000, 7 * 24 * 60 * 60_000]
+const COLOURS_FAILED = 'Your shards are all here. Making them smaller to load faster did not finish on this device; it tries again later.'
+
+function readColoursFailed(): { at: number; count: number } {
+  const parse = (v: string | null | undefined): { at: number; count: number } => {
+    const [at, count] = String(v ?? '').split(':').map(Number)
+    return { at: Number.isFinite(at) ? at : 0, count: Number.isInteger(count) && count > 0 ? count : at ? 1 : 0 }
+  }
+  let a = { at: 0, count: 0 }
+  let b = { at: 0, count: 0 }
+  try { a = parse(localStorage.getItem(COLOURS_FAILED_KEY)) } catch { /* the cookie may say */ }
+  try {
+    if (typeof document !== 'undefined') b = parse(document.cookie.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${COLOURS_FAILED_COOKIE}=`))?.slice(COLOURS_FAILED_COOKIE.length + 1))
+  } catch { /* no cookie */ }
+  return a.at >= b.at ? a : b
+}
+
+function writeColoursFailed(v: { at: number; count: number } | null): void {
+  const text = v ? `${v.at}:${v.count}` : null
+  try { if (text) localStorage.setItem(COLOURS_FAILED_KEY, text); else localStorage.removeItem(COLOURS_FAILED_KEY) } catch { /* the cookie says it */ }
+  try {
+    if (typeof document !== 'undefined') document.cookie = text ? `${COLOURS_FAILED_COOKIE}=${text}; max-age=${60 * 60 * 24 * 30}; path=/; SameSite=Lax` : `${COLOURS_FAILED_COOKIE}=; max-age=0; path=/; SameSite=Lax`
+  } catch { /* localStorage says it */ }
+}
+
+/** A failure that a later try would likely meet again: no room, or a conversion that did not read back the same. */
+const lasting = (e: unknown): boolean => isQuota(e) || (e as { mismatch?: unknown } | null)?.mismatch === true
 const TORN = 'Your saved shard list could not be read, so saving is off to keep it exactly as it is.'
 const NOT_LOADED = 'Your shards did not load yet: their storage stopped answering. They are not gone. Nothing is saved until they load. If they do not appear, close every other ONOSENDAI tab and window, then reload.'
 const HELD_FAILED = 'A new version of ONOSENDAI changed how shards are saved, and your latest changes are too big to hold across a reload. Keep this tab open and copy the shard out before you reload.'
@@ -1087,7 +1127,8 @@ function sayProgress(now: boolean): void {
   const t = Date.now()
   if (!now && t - saidAt < 200 && progress.done !== progress.total) return
   saidAt = t
-  report(loadingLine(progress.done, progress.total, progress.label), LOADING_REASON)
+  // The conversion says how far it has got as a share: it reads the library twice (convertColours), and "2,362 of 2,362" for 1,181 shards would only puzzle.
+  report(progress.label === SHRINKING ? shrinkingLine(progress.done, progress.total) : loadingLine(progress.done, progress.total), LOADING_REASON)
 }
 
 async function decideNow(): Promise<ShardStorage> {
@@ -1176,21 +1217,25 @@ async function decideNow(): Promise<ShardStorage> {
 async function smallerColours(d: IDBDatabase): Promise<void> {
   try {
     if (await readColoursMark(d)) return
-    let failedAt = 0
-    try { failedAt = Number(localStorage.getItem(COLOURS_FAILED_KEY) ?? 0) || 0 } catch { /* no localStorage: try */ }
-    if (failedAt && Date.now() - failedAt < COLOURS_RETRY_MS && Date.now() >= failedAt) return
+    const failed = readColoursFailed()
+    const wait = COLOURS_RETRY_MS[Math.min(Math.max(failed.count, 1), COLOURS_RETRY_MS.length) - 1]
+    if (failed.at && Date.now() >= failed.at && Date.now() - failed.at < wait) return
     progress.label = SHRINKING
     progress.total = null
     sayingProgress()
     const t0 = Date.now()
     const res = await convertColours(d, (done, total) => step(done, total))
-    if (res.result === 'mismatch') throw new Error(`${res.bad.length} shard(s) did not read back the same (${res.bad.slice(0, 5).join(', ')})`)
+    if (res.result === 'mismatch') throw Object.assign(new Error(`${res.bad.length} shard(s) did not read back the same (${res.bad.slice(0, 5).join(', ')})`), { mismatch: true })
     if (res.result === 'done') console.info(`[workshop] colours stored as bytes: ${res.meta.converted} of ${res.meta.count} shard(s) converted in ${Date.now() - t0} ms; the earlier copy is kept`)
-    try { localStorage.removeItem(COLOURS_FAILED_KEY) } catch { /* nothing to clear */ }
+    if (failed.at) writeColoursFailed(null)
   } catch (e) {
     console.warn(`[workshop] the colours could not be made bytes; nothing was changed: ${describe(e)}`)
-    try { localStorage.setItem(COLOURS_FAILED_KEY, String(Date.now())) } catch { /* tried again next load */ }
-    host?.notice(COLOURS_FAILED)
+    // A passing failure (the connection closed under it, a tab that closed) is tried again on the next load, unsaid.
+    if (lasting(e)) {
+      const before = readColoursFailed()
+      writeColoursFailed({ at: Date.now(), count: before.count + 1 })
+      host?.notice(COLOURS_FAILED)
+    }
   } finally {
     progress.label = LOADING
     progress.total = null

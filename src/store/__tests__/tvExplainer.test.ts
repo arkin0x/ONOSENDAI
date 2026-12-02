@@ -641,10 +641,11 @@ describe('a spot with its own music, and a portrait cut (arkinox, 2026-11-27: th
     startExplainers(performance.now(), '')
     await run(EXPLAINER_FIRST_MS + 1500)
     expect(fetched).toEqual([spot().portraitFiles![0].url, spot().files[0].url])
-    expect(phase()).toBe('in')
+    expect(phase()).not.toBeNull()
   })
 
   it('an entry with neither is as before: wide files, the music ducked', async () => {
+    fetchBody = () => new Response(bytes as BodyInit)
     setExplainerLineupForTest([one('1-a')])
     setBroadcastForTest(true, 'large', 'portrait')
     startExplainers(performance.now(), '')

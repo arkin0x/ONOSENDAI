@@ -25,8 +25,9 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { AdditiveBlending, BoxGeometry, EdgesGeometry, type Group, type Mesh, type MeshBasicMaterial, type Quaternion } from 'three'
+import { BoxGeometry, EdgesGeometry, type Group, type Mesh, type MeshBasicMaterial, type Quaternion } from 'three'
 import { OFF_FACES, OVER_FACES } from './ClipWalls'
+import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES } from './shardFaces'
 
 /** The ring, the beam and the cube's outline: spring green, apart from every colour already on the course. */
 export const TARGET_GREEN = '#2bff88'
@@ -99,8 +100,9 @@ export function GreenTargetBox({ centre, scale, turn, side, guiding, name }: Gre
             <meshBasicMaterial color={TARGET_GREEN} toneMapped={false} transparent opacity={0.9} depthWrite={false} />
           </mesh>
           {/* The beam and the ping, translucent, each twice split by the stencil (ClipWalls OFF_FACES / OVER_FACES):
-              over a shard face the face keeps its alpha tag, so the bloom never blows the course's slabs out behind them. */}
-          {[{ ...OFF_FACES, blending: AdditiveBlending }, OVER_FACES].map((split, i) => (
+              over a shard face or rock the face keeps its alpha tag, so the bloom never blows the course's slabs out behind them.
+              The beam is light: added off the faces and over them alike (shardFaces.ts ADDITIVE_OFF_FACES / ADDITIVE_OVER_FACES). */}
+          {[ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES].map((split, i) => (
             <mesh key={`beam-${i}`} position={[0, side / 2 + beam.length / 2, 0]} raycast={noRaycast}>
               <cylinderGeometry args={[beam.radius, beam.radius, beam.length, 12, 1, true]} />
               <meshBasicMaterial color={TARGET_GREEN} toneMapped={false} transparent opacity={0.6} depthWrite={false} {...split} />

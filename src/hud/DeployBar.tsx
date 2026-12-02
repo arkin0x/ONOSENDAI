@@ -98,7 +98,7 @@
  * hand below that, the status line says what will be left at the chest.
  *
  * A ROOM of yours under the cursor is a card of its own, first, in the room's
- * red: IN ROOM | OUTSIDE (owner rulings 2026-11-30). OUTSIDE at the room's own
+ * red: SEALED IN ROOM | NOT SEALED - OUTSIDE (owner rulings 2026-11-30; the words, owner 2026-12-02). OUTSIDE at the room's own
  * height moves one height up (useShards chooseRoomOutside), so nothing left
  * out lands in the public bag beside the door (DECK-0004 §3.7.4). A MOVE or
  * EDIT starts OUTSIDE (it keeps its own bag, review of #633).
@@ -335,7 +335,7 @@ export function LookRow({ choices, look, refusal, size = null }: { choices: read
  * height the door sets, so the way out is the room chip's ×.
  */
 export function bagTooBigLine(others: boolean, room = false): string {
-  if (room) return 'This room is too full for it. Leave it out of the room: OUTSIDE on the ROOM card.'
+  if (room) return 'This room is too full for it. Tap SEALED IN ROOM on the ROOM card to leave it outside.'
   return others ? 'This bag is too full for it. Hide it at another height.' : 'Too big for one bag. Hide part of it, and hide the rest at another height.'
 }
 
@@ -669,7 +669,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         ? 'Raised because it sits across a region edge; move it to hide lower'
         : undefined)
   // In a room both are said: why the height is the room's, and what that height leaves outside or cuts (review of #633).
-  const roomTip = snap ? `The room’s height: it joins the room. OUTSIDE on the ROOM card leaves it out${fitH !== null && fitH > height ? '. Larger than the room: its walls cut it' : ''}` : undefined
+  const roomTip = snap ? `The room’s height: it joins the room. A tap on SEALED IN ROOM on the ROOM card leaves it out${fitH !== null && fitH > height ? '. Larger than the room: its walls cut it' : ''}` : undefined
   const heightTip = [roomTip, fitTip].filter(Boolean).join('. ') || undefined
   // The action, one short word (owner, 2026-11-29: "make the button just say
   // HIDE"), the same while it works. An EDIT of a shard says EDIT, never MOVE,
@@ -717,8 +717,21 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         <CardValue small room>{room.name}</CardValue>
         <CardFoot>{roomIn ? 'SEALED BEHIND THE DOOR' : `BESIDE THE DOOR · AT HEIGHT ${height}`}</CardFoot>
         <CardControls label="In the room or outside it">
-          <Choice room on={roomIn} disabled={roomFixed} title={roomFixed ? 'A door moving stays in the bag that holds it' : 'Sealed in the room: only whoever opens the door finds it'} onPick={() => { if (moving) st().setDeploySealMove(true); else st().setDeployLeaveOut(null) }}><DoorClosedLocked size={12} strokeWidth={2.25} aria-hidden /> IN ROOM</Choice>
-          <Choice room on={!roomIn} disabled={roomFixed} title={roomFixed ? 'A door moving stays in the bag that holds it' : 'Beside the door, in the ordinary bag: anyone viewing here can find it'} onPick={() => { if (moving) st().setDeploySealMove(false); else st().chooseRoomOutside(roomOf(room.at, room.plane, room.height), room.height) }}><Users size={12} strokeWidth={2.25} aria-hidden /> OUTSIDE</Choice>
+          {/* One switch, the width of the card, that reads the state it is in (owner's words, 2026-12-02): the two
+              longer names side by side would not fit a phone's card, and a 40px target is kept. A tap flips it. */}
+          <Choice
+            room
+            toggle
+            stateWords
+            on={roomIn}
+            disabled={roomFixed}
+            title={roomFixed ? 'A door moving stays in the bag that holds it' : roomIn ? 'Sealed in the room: only whoever opens the door finds it. Tap to leave it outside' : 'Beside the door, in the ordinary bag: anyone viewing here can find it. Tap to seal it in the room'}
+            onPick={() => {
+              if (roomIn) { if (moving) st().setDeploySealMove(false); else st().chooseRoomOutside(roomOf(room.at, room.plane, room.height), room.height) }
+              else if (moving) st().setDeploySealMove(true)
+              else st().setDeployLeaveOut(null)
+            }}
+          >{roomIn ? <><DoorClosedLocked size={12} strokeWidth={2.25} aria-hidden /> SEALED IN ROOM</> : <><Users size={12} strokeWidth={2.25} aria-hidden /> NOT SEALED - OUTSIDE</>}</Choice>
         </CardControls>
       </>
     ),

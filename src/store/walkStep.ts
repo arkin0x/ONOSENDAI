@@ -126,7 +126,7 @@ function lifted(at: Position, axis: AxisName, dir: 1 | -1, items: readonly WallI
     if (clampAxis(up[rise.axis]) !== up[rise.axis]) return { on: null, lid: null }
     // Headroom: a face over you holds this lift and every higher one.
     if (stepLimit(at, rise.axis, rise.dir, lift, items).reach !== lift) return { on: null, lid: null }
-    if (stepLimit(up, axis, dir, 1n, items).reach !== 1n) continue
+    if (stepLimit(up, axis, dir, 1n, items, false, null, rise).reach !== 1n) continue
     const on = moved(up, axis, dir, 1n)
     return { on: standing(on, items, true, down) ? on : null, lid: null }
   }
@@ -158,12 +158,12 @@ function settled(at: Position, items: readonly WallItem[], down: AxisDirection):
  */
 export function walkStep(from: Position, axis: AxisName, dir: 1 | -1, length: bigint, items: readonly WallItem[], gravity = false, down: AxisDirection = WORLD_DOWN): WalkStep {
   if (!gravity || axis === down.axis || length > STEP_SUBSTEP_MAX || !standing(from, items, true, down)) {
-    const wall = stepLimit(from, axis, dir, length, items)
+    const wall = stepLimit(from, axis, dir, length, items, false, null, upOf(down))
     return stopOf(moved(from, axis, dir, wall.reach), wall)
   }
   let at = from
   for (let n = 0n; n < length; n++) {
-    const ahead = stepLimit(at, axis, dir, 1n, items)
+    const ahead = stepLimit(at, axis, dir, 1n, items, false, null, upOf(down))
     const lift = ahead.reach === 1n ? null : lifted(at, axis, dir, items, down)
     const next = lift ? lift.on : moved(at, axis, dir, 1n)
     // Held: the press stops on the last gibson it reached.

@@ -22,6 +22,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { strToU8, zipSync } from 'fflate'
 import { newShard, vertexAt, type ShardModel } from 'sno-core/shards'
+import { coloursToBytes } from '../../lib/workshopColours'
 
 const LOCAL_KEY = 'onosendai:shards'
 const MOVED_KEY = 'onosendai:shards:moved'
@@ -104,7 +105,7 @@ function seedLocal(list: unknown[]): string {
   return raw
 }
 
-async function records(): Promise<Array<{ id: string; json: string; seq: number }>> {
+async function records(): Promise<Array<{ id: string; json: string; seq: number; colours?: string }>> {
   const { openWorkshopDb, readAll } = await import('../../lib/workshopDb')
   const d = await openWorkshopDb()
   try { return (await readAll(d)).records } finally { d.close() }
@@ -143,10 +144,11 @@ describe('the move from localStorage', () => {
     const { ws, st } = await boot()
     expect(st.storageMode()).toBe('indexeddb')
     expect(ws.useWorkshop.getState().shards.map((s) => s.id)).toEqual(list.map((s) => s.id))
-    // Every record is the JSON localStorage held for that shard, in its order.
+    // Every record is the JSON localStorage held for that shard, its colours as bytes (schema 3), in its order.
     const rows = await records()
     expect(rows.map((r) => r.id)).toEqual(list.map((s) => s.id))
-    rows.forEach((r, i) => expect(r.json).toBe(JSON.stringify(list[i])))
+    rows.forEach((r, i) => expect(r.json).toBe(JSON.stringify(coloursToBytes(list[i]))))
+    rows.forEach((r) => expect(r.colours).toBe('bytes'))
     expect(mem.get(LOCAL_KEY)).toBe(raw)
     // A full localStorage has no room even for the small flag: the database's own mark is the record.
     expect(mem.has(MOVED_KEY)).toBe(false)
@@ -740,7 +742,7 @@ describe('the read after the first frame (boot.tsx, 2026-11-22)', () => {
     const { openWorkshopDb, commit, verifyAndMark } = await import('../../lib/workshopDb')
     const d = await openWorkshopDb()
     // Stored out of id order, so the list's order is the seq, not the key.
-    const recs = list.map((m, i) => ({ id: m.id, seq: i, updatedAt: m.updatedAt ?? 0, json: JSON.stringify(m) }))
+    const recs = list.map((m, i) => ({ id: m.id, seq: i, updatedAt: m.updatedAt ?? 0, json: JSON.stringify(coloursToBytes(m)), colours: 'bytes' as const }))
     await commit(d, recs.slice().reverse(), [])
     expect((await verifyAndMark(d, new Map(), { gen: 'g1', at: Date.now(), count: list.length, lsLength: 0, lsHash: 0 })).result).toBe('marked')
     d.close()

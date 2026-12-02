@@ -91,7 +91,9 @@ async function boot(): Promise<Tab> {
 async function records(): Promise<Map<string, ShardModel>> {
   const { openWorkshopDb, readAll } = await import('../../lib/workshopDb')
   const d = await openWorkshopDb()
-  try { return new Map((await readAll(d)).records.map((r) => [r.id, JSON.parse(r.json) as ShardModel])) } finally { d.close() }
+  const { parseStored } = await import('../../lib/workshopColours')
+  // Colours as the model holds them: stored as bytes since schema 3.
+  try { return new Map((await readAll(d)).records.map((r) => [r.id, parseStored(r.json, r.colours) as ShardModel])) } finally { d.close() }
 }
 
 /** A shard past 64 units, the kind #555 made possible and an older bundle shrank. */

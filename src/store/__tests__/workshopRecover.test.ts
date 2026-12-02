@@ -75,10 +75,12 @@ function shard(name: string, seed: number, at = 1_700_000_000_000 + seed): Shard
   return { ...s, id: `test-kit/${name}`, vertices, updatedAt: at }
 }
 
+/** Every record, its JSON with the colours as the model holds them (stored as bytes since schema 3, lib/workshopColours.ts): every colour here is on a 1/255 step, so this is the JSON that was saved. */
 async function records(): Promise<Array<{ id: string; json: string }>> {
   const { openWorkshopDb, readAll } = await vi.importActual<typeof import('../../lib/workshopDb')>('../../lib/workshopDb')
+  const { parseStored } = await vi.importActual<typeof import('../../lib/workshopColours')>('../../lib/workshopColours')
   const d = await openWorkshopDb()
-  try { return (await readAll(d)).records } finally { d.close() }
+  try { return (await readAll(d)).records.map((r) => ({ ...r, json: JSON.stringify(parseStored(r.json, r.colours)) })) } finally { d.close() }
 }
 
 /** A library in the database, as a load leaves it: moved and marked. */

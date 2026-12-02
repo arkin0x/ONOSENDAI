@@ -20,6 +20,7 @@
  * |---|---|---|
  * | 1 | GRID SIZE up to 64 units; an older sno-core reads every stored model the same | before #555 |
  * | 2 | GRID SIZE up to 4,096 units (DECK-0003 §1.8); a vertex past 64 units is stored with an explicit `t` | #555 |
+ * | 3 | Colours stored as whole numbers 0..255 in IndexedDB, the record marked `colours: 'bytes'` (lib/workshopColours.ts); the workshop database at version 2, which a build before this cannot open | workshop-colour-ints |
  *
  * A PR that changes how a shard is stored or published, so that a build
  * before it would read the new form wrongly, bumps this by one in the same
@@ -31,4 +32,4 @@
  *
  * Read by vite.config.ts at build time, so nothing here may touch the browser.
  */
-export const WORKSHOP_SCHEMA = 2
+export const WORKSHOP_SCHEMA = 3

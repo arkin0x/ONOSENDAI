@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { NostrEvent } from '../../events'
 import type { Hidden } from '../../hidden'
 import type { Position } from '../../space'
-import { TvScanner, bagAsOf, cellOf, coversSubject, newestPerAddress, scanHeights, tvShows, type ScanDeps } from '../scan'
+import { SCAN_RETRIES, TvScanner, bagAsOf, cellOf, coversSubject, newestPerAddress, scanHeights, tvShows, type ScanDeps } from '../scan'
 
 const P = (x: bigint): Position => ({ x, y: 4n, z: 4n })
 const bag = (d: string, created_at: number, pubkey = 'a'.repeat(64), id = `${d}-${created_at}`): NostrEvent =>
@@ -142,5 +142,45 @@ describe('coversSubject', () => {
   it('is true for something the avatar stands inside, or the camera does', () => {
     expect(coversSubject(eye, subject, 0.5, [0, 0, 0], 4)).toBe(true)
     expect(coversSubject(eye, subject, 0.5, [0, 0, 10], 2)).toBe(true)
+  })
+})
+
+describe('a bag question that fails (the canonical relay busy past its deadline)', () => {
+  it('is asked again on its own shortly, and what it holds is shown then', async () => {
+    vi.useFakeTimers()
+    try {
+      let fail = 2
+      const d = deps({ query: vi.fn(async (ids: string[]) => { if (fail-- > 0) throw new Error('The canonical relay did not answer.'); return [bag(ids[0], 100)] }) as never })
+      const s = new TvScanner(d)
+      await s.prepare([{ position: P(1000n), plane: 0 }])
+      expect(s.at(P(1000n), 200)).toHaveLength(0)
+      expect(d.query).toHaveBeenCalledTimes(1)
+      // No other shot stands there: the scanner asks again by itself, 2 s, then 4 s on.
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(d.query).toHaveBeenCalledTimes(2)
+      expect(s.at(P(1000n), 200)).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(d.query).toHaveBeenCalledTimes(3)
+      expect(s.at(P(1000n), 200)).toHaveLength(1)
+      expect(s.busy).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('stops asking again once TV ends, and gives up after SCAN_RETRIES failures in a row', async () => {
+    vi.useFakeTimers()
+    try {
+      const d = deps({ query: vi.fn(async () => { throw new Error('down') }) as never })
+      const s = new TvScanner(d)
+      await s.prepare([{ position: P(1000n), plane: 0 }])
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      // The first question and SCAN_RETRIES more.
+      expect(d.query).toHaveBeenCalledTimes(1 + SCAN_RETRIES)
+      const d2 = deps({ query: vi.fn(async () => { throw new Error('down') }) as never })
+      const s2 = new TvScanner(d2)
+      await s2.prepare([{ position: P(1000n), plane: 0 }])
+      s2.stop()
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(d2.query).toHaveBeenCalledTimes(1)
+    } finally { vi.useRealTimers() }
   })
 })

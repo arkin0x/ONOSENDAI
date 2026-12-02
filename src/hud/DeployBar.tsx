@@ -21,8 +21,10 @@
  *     card a setting with its own small animation (deploy/cardArt.tsx), its
  *     name, its raw value (press and hold it for the size in real units), a
  *     word or two at its foot and its controls.
- * Which cards each mode shows, and in what order (most used first, the bag's
- * last), is the approved design's table, built in DeployBarOpen.
+ * Which cards each mode shows is the approved design's table, built in
+ * DeployBarOpen. The order is most used first: TURN, SCALE, HEIGHT, STEP lead
+ * every mode that has them (owner, 2026-12-02), then the mode's other cards in
+ * the table's order, and the bag's last.
  * What hides how is unchanged; only how the bar shows it is new.
  *
  * The one real choice is the height, which is the discovery radius (spec
@@ -84,7 +86,7 @@
  * placed, stays clear on every screen (arkinox, 2026-10-12).
  *
  * A shard aimed into a chest (useShards `intoChest`, arkinox 2026-10-10) is
- * the same bar with the chest's cards gone: STEP, SCALE, TURN, WALK and the
+ * the same bar with the chest's cards gone: TURN, SCALE, STEP, WALK and the
  * snap are the shard's and stay; the height and the bag belong to the chest
  * that will hold it, and go. PUT IN CHEST signs the shard where it is and
  * hands the chest back to its composer; nothing is hidden or published. The
@@ -97,8 +99,8 @@
  * aimed shard, each with its reach, is where the height starts. Lowered by
  * hand below that, the status line says what will be left at the chest.
  *
- * A ROOM of yours under the cursor is a card of its own, first, in the room's
- * red: IN ROOM | OUTSIDE (owner rulings 2026-11-30). OUTSIDE at the room's own
+ * A ROOM of yours under the cursor is a card of its own, right after
+ * whichever of TURN, SCALE, HEIGHT and STEP the mode has, in the room's red: SEALED IN ROOM | NOT SEALED - OUTSIDE (owner rulings 2026-11-30; the words, owner 2026-12-02). OUTSIDE at the room's own
  * height moves one height up (useShards chooseRoomOutside), so nothing left
  * out lands in the public bag beside the door (DECK-0004 §3.7.4). A MOVE or
  * EDIT starts OUTSIDE (it keeps its own bag, review of #633).
@@ -111,7 +113,10 @@ import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
 import { clampWhole, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
-import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, outsideHeight, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, copyLinedUp, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards } from '../store/useShards'
+import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, outsideHeight, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel } from '../store/useShards'
+import { leadsToItself, portalDraftKey, usePlacesPortal, usePortalDraft } from '../store/portalDraft'
+import { cancelPortalSelect, confirmPortalSelect } from '../store/usePortals'
+import { usePortalCards } from './deploy/portalCards'
 import { aimedPoint } from '../lib/chests'
 import { snapOffered } from '../lib/pose'
 import { MAX_RIDDLE_LENGTH } from '../lib/hidden'
@@ -129,6 +134,7 @@ import { useCalibration } from '../lib/calibration'
 import { ratioOf, useExperience } from '../lib/experience'
 import { cloudKeyQuote, deployCeiling, deployRoute, localKeySeconds, needsAsk, regionKeyLadder, waitLabel } from '../lib/deployPlan'
 import { useEscape } from '../hooks/useEscape'
+import { donePlacing, useStash, type DoneTo } from './stash'
 import { useCover } from '../hooks/useCover'
 import { usePressGuard } from '../hooks/usePressGuard'
 import { fitCause, fitHeight, fitHeightAll, outsideAt, reachGibsons, type FitPoint } from '../lib/deployFit'
@@ -200,6 +206,21 @@ export function StatusLine({ strip, onGo }: { strip: Strip; onGo?: (card: string
       {told && strip.title && <span className="dstrip__told chamfered" role="note">{strip.title}</span>}
     </div>
   )
+}
+
+/**
+ * The second button's word: DONE once a copy is lined up after a placement
+ * (useShards `placedLast`, the state the ×N count shows), CANCEL before, and
+ * CANCEL while a seed's copy mines, since that press stops the mining.
+ */
+export function cancelLabel(placed: boolean, mining: boolean): 'DONE' | 'CANCEL' {
+  return placed && !mining ? 'DONE' : 'CANCEL'
+}
+
+/** DONE's tooltip: where it goes back to. */
+export function doneTitle(back: DoneTo | null): string {
+  const to = back === null ? 'Stop placing copies' : back.to === 'models' ? 'Back to Place an object' : back.to === 'feed' ? 'Back to the Shard Feed' : 'Back to the workshop'
+  return `${to}. Esc does the same`
 }
 
 /** HOSAKA's ask: NOT NOW where HIDE was, then the yes with its price and wait, armed only after ASK_ARM_MS. */
@@ -319,7 +340,7 @@ export function LookRow({ choices, look, refusal, size = null }: { choices: read
  * height the door sets, so the way out is the room chip's ×.
  */
 export function bagTooBigLine(others: boolean, room = false): string {
-  if (room) return 'This room is too full for it. Leave it out of the room: OUTSIDE on the ROOM card.'
+  if (room) return 'This room is too full for it. Tap SEALED IN ROOM on the ROOM card to leave it outside.'
   return others ? 'This bag is too full for it. Hide it at another height.' : 'Too big for one bag. Hide part of it, and hide the rest at another height.'
 }
 
@@ -402,8 +423,15 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const cloudCap = useCyberspace((s) => s.cloud.limits?.max_hop_height ?? null)
   // A hide's key is a region key: priced from the provider's region key ladder when it has one.
   const ladder = useCyberspace((s) => regionKeyLadder(s.cloud.provider))
+  // SELECT under way (store/portalDraft.ts): the cursor is out picking the
+  // portal's endpoint, but the portal goes where HIDE held it. Everything the
+  // bar reads from the place (its region and bag, a room, the plane) stays
+  // there, so crossing a region with a bag of yours never seeds that bag's
+  // riddle and switches into the portal's (review of #1013, round 3).
+  const held = usePortalDraft((s) => s.selecting)
   // The plane the build cursor is in: the build view's (lib/buildCursor.ts).
-  const plane = useCyberspace(buildPlane)
+  const aimedPlane = useCyberspace(buildPlane)
+  const plane = held?.plane ?? aimedPlane
   const up = useShards((s) => s.deployUp)
   const spin = useShards((s) => s.deploySpin)
   const turn = useShards((s) => s.deployTurn)
@@ -435,12 +463,12 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   }, [look, unit, turn, constrain])
   // The region the deploy would land in, as a string, so the bar re-renders
   // when the cursor crosses into another region and not on every step.
-  const region = useCyberspace((s) => regionOf(deployPoint(s.cursor, buildStepOf(s), height), buildPlane(s), height))
+  const region = useCyberspace((s) => (held ? regionOf(held.at, held.plane, height) : regionOf(deployPoint(s.cursor, buildStepOf(s), height), buildPlane(s), height)))
   const existing = useMemo(() => ownBagIn(mine, region), [mine, region])
   // Hidden audio's sphere (DECK-0007 §4.1): how far it may reach where it
   // would land, the distance to the region's nearest wall, so the FADE row
   // and the rings on the ghost never reach out of the hide region.
-  const fadeRoom = useCyberspace((s) => inscribedRadius(sourceLocal(deployPoint(s.cursor, buildStepOf(s), height), height), 2 ** height))
+  const fadeRoom = useCyberspace((s) => inscribedRadius(sourceLocal(held ? held.at : deployPoint(s.cursor, buildStepOf(s), height), height), 2 ** height))
   // Hooks stay above the early return below. The controls take this region's
   // bag settings when the cursor's region changes (seedDeployBag decides).
   useEffect(() => {
@@ -463,7 +491,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // height is still automatic: a new deploy starts there, and it follows the
   // cursor, zoom and scale until + or - is pressed (arkinox, 2026-10-01).
   const heightAuto = useShards((s) => s.deployHeightAuto)
-  const cursor = useCyberspace((s) => s.cursor)
+  const liveCursor = useCyberspace((s) => s.cursor)
+  const cursor = held?.cursor ?? liveCursor
   const scaleExp = useCyberspace((s) => s.scaleExp)
   // The cell the placement snaps to (store/buildStep.ts): the zoom until STEP
   // is lowered, 2^0 once a zoom holds the placement on the cursor itself.
@@ -483,8 +512,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const doorHeight = placedDoorHeight({ deployHeight: height, deployDoorHeight: chosenRoom, deployRoomSnap: snap })
   const sealMove = useShards((s) => s.deploySealMove)
   const sealing = useMemo(
-    () => (pending ? sealingDoor({ mine, pending, deployLeaveOut: leaveOut, deployDoorHeight: chosenRoom, deployRoomSnap: snap, deploySealMove: sealMove }, me, deployPoint(cursor, step, height), plane, height) : null),
-    [pending, mine, leaveOut, chosenRoom, snap, sealMove, me, cursor, step, height, plane],
+    () => (pending ? sealingDoor({ mine, pending, deployLeaveOut: leaveOut, deployDoorHeight: chosenRoom, deployRoomSnap: snap, deploySealMove: sealMove }, me, held ? held.at : deployPoint(cursor, step, height), plane, height) : null),
+    [pending, mine, leaveOut, chosenRoom, snap, sealMove, me, cursor, step, height, plane, held],
   )
   // The bag this shard goes into, as this device knows it, with the shard in
   // the form it would go out in: by reference when it is large, or when the
@@ -497,11 +526,34 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // entry once per pose (its payload and hash are the costly part), the bag's
   // rows once per target bag (a region, or a room), and the measure from those.
   const metered = !!shard && !intoChest && !link && pending?.type === 'shard'
+  // The model as the deploy sends it: a feed copy carries only what you signed (useShards sentModel).
+  const sent = useMemo(() => sentModel(shard, pending, link, me || null), [shard, pending, link, me])
   const posed = useMemo(
-    () => (metered && shard ? posedForDeploy(shard, false, { deployUp: up, deploySpin: spin, deployTurn: turn, deployUnit: unit, deployConstrain: constrain }, plane, height) : null),
-    [metered, shard, up, spin, turn, unit, constrain, plane, height],
+    () => (metered && sent ? posedForDeploy(sent, false, { deployUp: up, deploySpin: spin, deployTurn: turn, deployUnit: unit, deployConstrain: constrain }, plane, height) : null),
+    [metered, sent, up, spin, turn, unit, constrain, plane, height],
   )
   const planned = useMemo(() => (posed ? plannedShard(posed, me) : null), [posed, me])
+  // A build holding a portal surface, itself or a part (store/portalDraft.ts): the PORTAL and PORTAL NAME cards (deploy/portalCards.tsx).
+  // SELECT under way: the cursor picks the portal's endpoint, HIDE is CONFIRM, and the deck shows the PORTAL card alone.
+  const selecting = held !== null
+  // A portal never leads to itself: CONFIRM is off while the cursor is in the cell the portal is held in.
+  const selfLoop = useCyberspace((s) => { const held = usePortalDraft.getState().selecting; return held ? leadsToItself(s, held) : false })
+  // Asked again as the objects a build places arrive (a relay's answer, your workshop), so a part that makes it a portal brings the cards.
+  const portalHere = usePlacesPortal(sent, pending?.type === 'shard' && !intoChest && !(fromFeed && link))
+  // A portal goes inline, its destination sealed (DECK-0003 §3.6): one too big to go inline in any bag is refused before the first press.
+  const portalTagged = usePortalDraft((s) => s.source === 'select' || s.to !== null)
+  const portalTooBig = portalHere && portalTagged && !!posed && goesByReference(posed, editRow ?? undefined)
+  const portalCards = usePortalCards({ on: portalHere, editTags: editRow?.inner?.tags, tooBig: portalTooBig })
+  const deployKey = portalDraftKey(pending)
+  // PASTE holding text that is not a coordinate, for this deploy, and only while the PORTAL card is there to fix it (not under LIVE LINK).
+  const pasteBad = usePortalDraft((s) => s.key === deployKey && s.source === 'paste' && s.pasteBad) && portalHere
+  // The PORTAL cards come after TURN, SCALE, HEIGHT, STEP and ROOM when the deck
+  // opens with them. When a part that makes the build a portal arrives later,
+  // they join at the end of the item cards instead, so no card moves under you
+  // (deploy-redesign PROPOSAL §3.3).
+  const portalOpen = useRef<{ key: string; first: boolean }>({ key: '', first: false })
+  if (portalOpen.current.key !== deployKey) portalOpen.current = { key: deployKey, first: portalHere }
+  const portalFirst = portalOpen.current.first
   const sealingId = sealing?.eventId ?? null
   const bagRows = useMemo(
     () => (planned ? bagRowsFor(mine, { region, door: sealing, edit: editRow ?? undefined }) : []),
@@ -512,9 +564,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const meter: BagMeter | null = useMemo(() => {
     if (!planned) return null
     const s = useCyberspace.getState()
-    const place = bagRows[0] ? { at: positionOf(bagRows[0]), plane: bagRows[0].plane } : { at: deployPoint(s.cursor, buildStepOf(s), height), plane }
+    const place = bagRows[0] ? { at: positionOf(bagRows[0]), plane: bagRows[0].plane } : { at: held ? held.at : deployPoint(s.cursor, buildStepOf(s), height), plane }
     return deployBagMeter(bagRows, planned, { height, settings: bag, owner: me, room: sealingId !== null, place, edit: editRow ?? undefined })
-  }, [planned, bagRows, height, bag, me, sealingId, editRow, plane])
+  }, [planned, bagRows, height, bag, me, sealingId, editRow, plane, held])
   // Too big for its bag even with entries moved out: the deploy would refuse it, so the button is off and the BAG row says what to do.
   const tooBig = !!meter?.refusal || !!meter?.objectRefusal
   // A MOVE or EDIT keeps its own bag (review of #633): a room under it is offered (the ROOM card on OUTSIDE), never taken on its own.
@@ -607,12 +659,18 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // ROOM or the scene behind with the same tap (owner, 2026-11-29).
   usePressGuard('.deploybar', pending !== null)
 
-  // On a copy lined up after a placement, Escape leaves BUILD mode, as it
-  // did the moment a placement used to close the bar; CANCEL stays in it.
+  // Where DONE goes back to (hud/stash.ts `doneTo`), for its tooltip.
+  const doneTo = useStash((s) => s.doneTo)
+
+  // Escape is the second button: CANCEL, or on a copy lined up after a
+  // placement DONE, back where the deploy came from (owner, 2026-12-02).
   useEscape('chip', pending !== null && !filling, () => {
     const s = useShards.getState()
-    if (s.deployAsk) s.declineDeploy()
-    else if (copyLinedUp(s)) useBuilder.getState().exit()
+    // SELECT picking a portal's endpoint: back to aiming the portal.
+    if (usePortalDraft.getState().selecting) cancelPortalSelect()
+    else if (s.deployAsk) s.declineDeploy()
+    // A copy, its next placement waiting on the bag lock included (what CANCEL may still stop): DONE.
+    else if (s.pending !== null && s.placedLast?.pending === s.pending) donePlacing()
     else s.cancelDeploy(true)
   })
 
@@ -649,7 +707,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         ? 'Raised because it sits across a region edge; move it to hide lower'
         : undefined)
   // In a room both are said: why the height is the room's, and what that height leaves outside or cuts (review of #633).
-  const roomTip = snap ? `The room’s height: it joins the room. OUTSIDE on the ROOM card leaves it out${fitH !== null && fitH > height ? '. Larger than the room: its walls cut it' : ''}` : undefined
+  const roomTip = snap ? `The room’s height: it joins the room. A tap on SEALED IN ROOM on the ROOM card leaves it out${fitH !== null && fitH > height ? '. Larger than the room: its walls cut it' : ''}` : undefined
   const heightTip = [roomTip, fitTip].filter(Boolean).join('. ') || undefined
   // The action, one short word (owner, 2026-11-29: "make the button just say
   // HIDE"), the same while it works. An EDIT of a shard says EDIT, never MOVE,
@@ -660,6 +718,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
 
   // ---- The status line (deploy/strip.ts). ----
   const strip = stripFor({
+    selecting,
+    portalPasteBad: pasteBad,
+    portalTooBig: portalTooBig ? PORTAL_TOO_BIG : null,
     lookRefusal,
     objectRefusal: meter?.objectRefusal ?? null,
     bagRefusal: meter?.refusal ? { line: bagTooBigLine(bagRows.length > 0, sealingId !== null), detail: meter.refusal } : null,
@@ -684,7 +745,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     return null
   }
 
-  // ---- The cards, most used first, the bag's last (the approved design, owner 2026-11-30). ----
+  // ---- The cards, most used first (TURN, SCALE, HEIGHT, STEP, owner 2026-12-02), the bag's last (the approved design, owner 2026-11-30). ----
   const st = useShards.getState
   const room = sealing ?? (moving ? offer : roomUnder)
   const roomIn = sealing !== null
@@ -697,8 +758,21 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         <CardValue small room>{room.name}</CardValue>
         <CardFoot>{roomIn ? 'SEALED BEHIND THE DOOR' : `BESIDE THE DOOR · AT HEIGHT ${height}`}</CardFoot>
         <CardControls label="In the room or outside it">
-          <Choice room on={roomIn} disabled={roomFixed} title={roomFixed ? 'A door moving stays in the bag that holds it' : 'Sealed in the room: only whoever opens the door finds it'} onPick={() => { if (moving) st().setDeploySealMove(true); else st().setDeployLeaveOut(null) }}><DoorClosedLocked size={12} strokeWidth={2.25} aria-hidden /> IN ROOM</Choice>
-          <Choice room on={!roomIn} disabled={roomFixed} title={roomFixed ? 'A door moving stays in the bag that holds it' : 'Beside the door, in the ordinary bag: anyone viewing here can find it'} onPick={() => { if (moving) st().setDeploySealMove(false); else st().chooseRoomOutside(roomOf(room.at, room.plane, room.height), room.height) }}><Users size={12} strokeWidth={2.25} aria-hidden /> OUTSIDE</Choice>
+          {/* One switch, the width of the card, that reads the state it is in (owner's words, 2026-12-02): the two
+              longer names side by side would not fit a phone's card, and a 40px target is kept. A tap flips it. */}
+          <Choice
+            room
+            toggle
+            stateWords
+            on={roomIn}
+            disabled={roomFixed}
+            title={roomFixed ? 'A door moving stays in the bag that holds it' : roomIn ? 'Sealed in the room: only whoever opens the door finds it. Tap to leave it outside' : 'Beside the door, in the ordinary bag: anyone viewing here can find it. Tap to seal it in the room'}
+            onPick={() => {
+              if (roomIn) { if (moving) st().setDeploySealMove(false); else st().chooseRoomOutside(roomOf(room.at, room.plane, room.height), room.height) }
+              else if (moving) st().setDeploySealMove(true)
+              else st().setDeployLeaveOut(null)
+            }}
+          >{roomIn ? <><DoorClosedLocked size={12} strokeWidth={2.25} aria-hidden /> SEALED IN ROOM</> : <><Users size={12} strokeWidth={2.25} aria-hidden /> NOT SEALED - OUTSIDE</>}</Choice>
         </CardControls>
       </>
     ),
@@ -888,23 +962,26 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const audioCards = pending.type === 'audio' ? fadeCards({ audio: pending.audio, height, fadeRoom, cursor, step, bind }) : []
   const bagCardList = intoChest ? [] : bagCards({ height, bag, existing: existing?.count ?? 0, claimable: moneyRowShown(pending, existing), room: sealing !== null, meter, others: bagRows.length > 0 })
 
+  // TURN, SCALE, HEIGHT, STEP lead every mode, in that order, whichever of them it has (owner, 2026-12-02: "rotation
+  // needs to be first. i use it the most. rotation, scale, height, step"); the rest keep their order after them.
   const ordered: Array<DeployCardSpec | null> = intoChest
-    ? [stepCard, scaleCard, turnCard, walkCard, earthCard, spinCard]
+    ? [turnCard, scaleCard, stepCard, walkCard, earthCard, spinCard]
     : door && !moving
-      ? [roomCard, roomSizeCard, lookCard, stepCard, heightCard, scaleCard, turnCard, walkCard]
+      ? [turnCard, scaleCard, heightCard, stepCard, roomCard, roomSizeCard, lookCard, walkCard]
       : door && moving
-        ? [roomCard, stepCard, lookCard, heightCard, scaleCard, turnCard, walkCard]
+        ? [turnCard, scaleCard, heightCard, stepCard, roomCard, lookCard, walkCard]
         : pending.type === 'chest'
-          ? [roomCard, lookCard, stepCard, heightCard, scaleCard, turnCard, walkCard]
+          ? [turnCard, scaleCard, heightCard, stepCard, roomCard, lookCard, walkCard]
           : pending.type === 'shard'
-            // A portal build's PORTAL and PORTAL NAME cards go first, after LIVE LINK (PR #1013).
-            ? [roomCard, linkCard, stepCard, scaleCard, turnCard, heightCard, walkCard, earthCard, spinCard]
+            // A portal build's PORTAL and PORTAL NAME cards after the four and ROOM (PR #1013); arriving later, at the end of the item cards (portalFirst).
+            ? [turnCard, scaleCard, heightCard, stepCard, roomCard, ...(portalFirst ? portalCards : []), linkCard, walkCard, earthCard, spinCard, ...(portalFirst ? [] : portalCards)]
             : pending.type === 'audio'
-              ? [roomCard, ...audioCards, stepCard, heightCard]
+              ? [heightCard, stepCard, roomCard, ...audioCards]
               : pending.type === 'seed'
-                ? [roomCard, stepCard, turnCard, heightCard, earthCard, spinCard]
-                : [roomCard, stepCard, heightCard]
-  const cards = [...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
+                ? [turnCard, heightCard, stepCard, roomCard, earthCard, spinCard]
+                : [heightCard, stepCard, roomCard]
+  // While SELECT picks the endpoint, the other cards read the cursor, which is not where the portal goes: PORTAL alone.
+  const cards = selecting && portalCards.length > 0 ? [portalCards[0]] : [...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
 
   return (
     <div ref={coverRef} className={`${deployBarClass(pad)} chamfered`} role="dialog" aria-label={intoChest ? 'Aim shard for chest' : pending.type === 'shard' ? 'Deploy shard' : door ? 'Hide door' : `Hide ${pending.type}`}>
@@ -924,17 +1001,18 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
           <div className="deploybar__actions">
             <button
               className="deploybar__deploy chamfered"
-              disabled={empty || working || here || !!lookRefusal || tooBig}
+              disabled={selecting ? working || selfLoop : empty || working || here || !!lookRefusal || tooBig || portalTooBig || pasteBad}
               aria-busy={working || undefined}
-              title={lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one is here. Move, or change how it goes out, to place another' : route === 'cloud' ? 'Its key is computed by HOSAKA' : localEst)}
-              onClick={() => { if (placing) st().placeChest(); else void st().deploy() }}
+              title={selecting ? (selfLoop ? 'Move the cursor off the portal to pick where it leads' : 'Lead the portal here') : pasteBad ? 'Not a coordinate: paste its 64 hex or a /C/ link' : portalTooBig ? PORTAL_TOO_BIG : lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one is here. Move, or change how it goes out, to place another' : route === 'cloud' ? 'Its key is computed by HOSAKA' : localEst)}
+              onClick={() => { if (selecting) confirmPortalSelect(); else if (placing) st().placeChest(); else void st().deploy() }}
               {...noCallout}
             >
               {working && <LoaderCircle className="deploybar__spin" size={12} strokeWidth={2.5} aria-hidden />}
-              {placing ? <>{verb}<GoArrow /></> : empty ? `${pending.type.toUpperCase()} IS EMPTY` : here && !working ? 'PLACED HERE' : verb}
+              {selecting ? 'CONFIRM' : placing ? <>{verb}<GoArrow /></> : empty ? `${pending.type.toUpperCase()} IS EMPTY` : here && !working ? 'PLACED HERE' : verb}
             </button>
-            {/* Once hiding, it finishes where it was placed: CANCEL would only pretend. Except while a seed's work is mining (DECK-0008 §7). */}
-            <button className="deploybar__cancel chamfered" disabled={working && !mining} title={mining ? 'Stop mining; nothing is hidden' : working ? 'Already hiding; it finishes where you placed it' : placed ? 'Stop placing this one; Esc leaves build mode' : undefined} onClick={() => st().cancelDeploy(true)}>CANCEL</button>
+            {/* Once hiding, it finishes where it was placed: CANCEL would only pretend. Except while a seed's work is mining (DECK-0008 §7).
+                After a placement it is DONE (owner, 2026-12-02), at the same width: back where the deploy came from. */}
+            <button className="deploybar__cancel chamfered" disabled={working && !mining} title={selecting ? 'Back to aiming the portal' : mining ? 'Stop mining; nothing is hidden' : working ? 'Already hiding; it finishes where you placed it' : placed ? doneTitle(doneTo) : undefined} onClick={() => { if (usePortalDraft.getState().selecting) cancelPortalSelect(); else if (placed && !working) donePlacing(); else st().cancelDeploy(true) }}>{selecting ? 'CANCEL' : cancelLabel(placed !== null, mining)}</button>
           </div>
         ) : (
           // The ask: NOT NOW where HIDE was, so a second tap on HIDE never pays;

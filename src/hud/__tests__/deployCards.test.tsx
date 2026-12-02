@@ -50,7 +50,7 @@ describe('the status line', () => {
 
   it('red wins: the bag, the shard and the look refused, each naming the card that fixes it', () => {
     const bag = stripFor({ ...QUIET, roomName: 'Vault', bagRefusal: { line: 'This room is too full for it.', detail: '262,000 of 240,000 bytes' } })
-    expect(bag).toMatchObject({ tone: 'red', label: 'BAG FULL', text: 'try OUTSIDE', go: 'room' })
+    expect(bag).toMatchObject({ tone: 'red', label: 'BAG FULL', text: 'leave it outside', go: 'room' })
     expect(bag.title).toContain('This room is too full for it.')
     expect(stripFor({ ...QUIET, bagRefusal: { line: 'x', detail: '' } })).toMatchObject({ go: 'height', text: 'try another height' })
     expect(stripFor({ ...QUIET, objectRefusal: 'Too big to hide whole: 1 of 2 bytes.' })).toMatchObject({ tone: 'red', label: 'TOO BIG' })
@@ -79,13 +79,15 @@ describe('the status line', () => {
 })
 
 describe('the cards in the bar', () => {
-  it('each mode\'s order, most used first, as the proposal\'s table has it', () => {
-    expect(BAR).toContain('? [stepCard, scaleCard, turnCard, walkCard, earthCard, spinCard]')
-    expect(BAR).toContain('? [roomCard, roomSizeCard, lookCard, stepCard, heightCard, scaleCard, turnCard, walkCard]')
-    expect(BAR).toContain('? [roomCard, linkCard, stepCard, scaleCard, turnCard, heightCard, walkCard, earthCard, spinCard]')
-    expect(BAR).toContain('? [roomCard, ...audioCards, stepCard, heightCard]')
-    expect(BAR).toContain('? [roomCard, stepCard, turnCard, heightCard, earthCard, spinCard]')
-    expect(BAR).toContain(': [roomCard, stepCard, heightCard]')
+  it('each mode\'s order, most used first: TURN, SCALE, HEIGHT, STEP lead (owner, 2026-12-02), then the proposal\'s table', () => {
+    expect(BAR).toContain('? [turnCard, scaleCard, stepCard, walkCard, earthCard, spinCard]')
+    expect(BAR).toContain('? [turnCard, scaleCard, heightCard, stepCard, roomCard, roomSizeCard, lookCard, walkCard]')
+    // A portal build's PORTAL and PORTAL NAME after the four and ROOM (hud/deploy/portalCards.tsx; none for any other shard).
+    // Known when the deck opens, there; arriving later (a part that makes it a portal), at the end of the item cards (§3.3).
+    expect(BAR).toContain('? [turnCard, scaleCard, heightCard, stepCard, roomCard, ...(portalFirst ? portalCards : []), linkCard, walkCard, earthCard, spinCard, ...(portalFirst ? [] : portalCards)]')
+    expect(BAR).toContain('? [heightCard, stepCard, roomCard, ...audioCards]')
+    expect(BAR).toContain('? [turnCard, heightCard, stepCard, roomCard, earthCard, spinCard]')
+    expect(BAR).toContain(': [heightCard, stepCard, roomCard]')
   })
 
   it('every card names an animation that exists', () => {

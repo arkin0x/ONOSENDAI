@@ -27,6 +27,7 @@
 
 import { ClampToEdgeWrapping, Color, CustomBlending, Data3DTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, OneFactor, OneMinusSrcAlphaFactor, RGBAFormat, ShaderMaterial, SrcAlphaFactor, UnsignedByteType, Vector3, ZeroFactor } from 'three'
 import { BG } from '../lib/palette'
+import { STENCIL_MARK } from '../scene/shardFaces'
 import { ATLAS, CELL, PER_ROW, buildAtlas } from '../lib/terrain/tiles'
 import { BRIGHT_MAX, BRIGHT_SKY, LIGHT_SIDE } from '../lib/terrain/light'
 import { HELD_SIDE } from '../lib/terrain/heldLight'
@@ -286,6 +287,11 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       eyeReach: { value: EYE_LAMP.reach },
     },
   })
+  // Rock is a face to the bloom (tagged with alpha 0, or alpha 1 where it
+  // glows), so it leaves the face stencil mark as a shard's face does: a glow
+  // drawn over it then keeps whatever alpha it wrote (shardFaces.ts
+  // ADDITIVE_OVER_FACES). Its clones (each chunk's, the see-through pass) copy it.
+  Object.assign(material, STENCIL_MARK)
   if (opts.cutaway) {
     material.defines = { ...material.defines, TV_CUTAWAY: '' }
     Object.assign(material.uniforms, opts.cutaway)

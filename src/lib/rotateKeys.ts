@@ -21,9 +21,10 @@ export const ROTATE_ARROWS: Readonly<Record<string, RotateDirection>> = {
 
 /**
  * Where an arrow key belongs to what has focus or what was last pressed (a
- * slider, a list, a menu, a modal), never to the world's turn.
+ * slider, a list, a menu, a modal, the deploy bar's cards), never to the
+ * world's turn.
  */
-export const ARROW_OWNERS = 'select, [role="slider"], [role="listbox"], [role="menu"], [role="menubar"], [role="tablist"], [role="radiogroup"], [aria-modal="true"], [role="grid"], [role="tree"]'
+export const ARROW_OWNERS = 'select, [role="slider"], [role="listbox"], [role="menu"], [role="menubar"], [role="tablist"], [role="radiogroup"], [aria-modal="true"], [role="grid"], [role="tree"], .deploybar'
 
 /** The fewest pixels of overflow that make a box something the arrows scroll. */
 const SCROLL_SLACK = 1

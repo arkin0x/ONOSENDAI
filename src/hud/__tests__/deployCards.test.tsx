@@ -50,7 +50,7 @@ describe('the status line', () => {
 
   it('red wins: the bag, the shard and the look refused, each naming the card that fixes it', () => {
     const bag = stripFor({ ...QUIET, roomName: 'Vault', bagRefusal: { line: 'This room is too full for it.', detail: '262,000 of 240,000 bytes' } })
-    expect(bag).toMatchObject({ tone: 'red', label: 'BAG FULL', text: 'try OUTSIDE', go: 'room' })
+    expect(bag).toMatchObject({ tone: 'red', label: 'BAG FULL', text: 'try NOT SEALED - OUTSIDE', go: 'room' })
     expect(bag.title).toContain('This room is too full for it.')
     expect(stripFor({ ...QUIET, bagRefusal: { line: 'x', detail: '' } })).toMatchObject({ go: 'height', text: 'try another height' })
     expect(stripFor({ ...QUIET, objectRefusal: 'Too big to hide whole: 1 of 2 bytes.' })).toMatchObject({ tone: 'red', label: 'TOO BIG' })

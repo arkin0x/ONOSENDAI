@@ -5241,7 +5241,7 @@ export const useShards = create<ShardsState>((set, get) => {
       // Which door's room this lands in, at exactly that door's height (R1). X left it out (R2).
       const into = sealingDoor(get(), cs.identity.pubkey, at, plane, deployHeight)
       if (into && !into.secret) {
-        set({ deployStatus: 'error', deployError: `${into.name} is here, and this device does not know its secret. OPEN it first, or choose OUTSIDE on the ROOM card.` })
+        set({ deployStatus: 'error', deployError: `${into.name} is here, and this device does not know its secret. OPEN it first, or choose NOT SEALED - OUTSIDE on the ROOM card.` })
         return
       }
       // The room's key as this device already holds it: no key work, nothing bought (review of #633).

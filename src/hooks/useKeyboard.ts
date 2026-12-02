@@ -162,7 +162,8 @@ function pageHidden(): void {
  */
 export function walkCancel(): void {
   const walk = useWalk.getState()
-  if (walk.behind > 0 || walk.open !== null || walk.falling || walk.riding || useCyberspace.getState().proof.status === 'computing') walk.stop()
+  // Mid-ride, STOP cancels the ride: back on the boarding spot (useWalk stopPressed).
+  if (walk.behind > 0 || walk.open !== null || walk.falling || walk.riding || useCyberspace.getState().proof.status === 'computing') walk.stopPressed()
   else if (!inRing('walk')) leaveWalk()
 }
 

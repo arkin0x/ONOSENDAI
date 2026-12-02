@@ -625,7 +625,8 @@ export function TouchControls(): JSX.Element {
           onPointerDown={(e) => {
             e.preventDefault(); e.stopPropagation()
             if (walking) {
-              if (computing || behind > 0) useWalk.getState().stop()
+              // Mid-ride, STOP cancels the ride: back on the boarding spot (useWalk stopPressed).
+              if (computing || behind > 0) useWalk.getState().stopPressed()
               // WALK in the ring (MODES) has nowhere to go back to: RECALL at home stays.
               else if (!roles.ring.includes('walk')) leaveWalk()
               return

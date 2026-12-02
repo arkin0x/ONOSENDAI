@@ -122,7 +122,7 @@ export function arrivalCell(layout: Pick<TutorialLayout, 'frame' | 'spawn'>, fro
 }
 
 /** The world box a frame's footprint covers, lowest and highest gibson, inclusive. */
-function footprintBounds(frame: Frame): { lo: Position; hi: Position } {
+export function footprintBounds(frame: Frame): { lo: Position; hi: Position } {
   const a = toWorld(frame, FOOTPRINT.f[0], FOOTPRINT.r[0], FOOTPRINT.u[0])
   const b = toWorld(frame, FOOTPRINT.f[1] - 1, FOOTPRINT.r[1] - 1, FOOTPRINT.u[1] - 1)
   const lo = { x: a.x < b.x ? a.x : b.x, y: a.y < b.y ? a.y : b.y, z: a.z < b.z ? a.z : b.z }
@@ -174,4 +174,65 @@ export function tutorialLayout(spawn: Position, plane: Plane): TutorialLayout {
   // Unreachable (see the header), but never nothing: the plainest layout in the largest cover.
   const frame: Frame = { fwd: 1, side: 1, boxBase: { x: own.x, y: own.y, z: own.z + cube } }
   return { plane, spawn, frame, cover: { height: COVER_MAX, base: regionBase(spawn, COVER_MAX) } }
+}
+
+/** A TERRAIN chunk's height: an aligned 32-gibson cube (lib/terrain/coords.ts). */
+export const CHUNK_HEIGHT = 5
+/** How far into the dig chunk from its face nearest the box the player lands, in gibsons. */
+export const DIG_INSET = 3
+
+/** The dig chunk: where the TERRAIN steps send the player, and where they land in it. */
+export interface DigChunk {
+  /** The chunk's aligned base (its lowest corner), in the world. */
+  base: Position
+  /** Where the hop there lands: DIG_INSET in from the face nearest the box, level with the box where the chunk allows. */
+  stand: Position
+}
+
+/** Whether the aligned chunk at `base` shares a gibson with the tutorial's footprint, where its staged pieces stand. */
+export function holdsTutorial(frame: Frame, base: Position): boolean {
+  const { lo, hi } = footprintBounds(frame)
+  const top = (1n << BigInt(CHUNK_HEIGHT)) - 1n
+  for (const k of ['x', 'y', 'z'] as const) if (base[k] + top < lo[k] || base[k] > hi[k]) return false
+  return true
+}
+
+/**
+ * The dig chunk (owner, 2026-12-01: "hopping out a chunk and surveying and
+ * mining a few blocks"): the TERRAIN chunk nearest the green box that holds
+ * none of the tutorial's footprint, so a survey there never fills the course
+ * with rock, and lies inside the covering region, so the hop there and back
+ * stays as short as the tutorial's other hops. Chunks level with the box are
+ * preferred (a chunk up or down counts four times its distance). Pure: the
+ * same layout always gives the same chunk. Null only when no chunk within
+ * three of the spawn's fits, which the footprint's size rules out (it spans
+ * at most three chunks to the side and two up, in a cover four or more
+ * chunks wide).
+ */
+export function digChunk(layout: TutorialLayout): DigChunk | null {
+  const size = 1n << BigInt(CHUNK_HEIGHT)
+  const home = regionBase(layout.spawn, CHUNK_HEIGHT)
+  const mid = toWorld(layout.frame, 4, 4, 4)
+  let best: { base: Position; score: bigint } | null = null
+  for (const dy of [0, 1, -1, 2, -2, 3, -3]) for (const dz of [0, 1, -1, 2, -2, 3, -3]) for (const dx of [0, 1, -1, 2, -2, 3, -3]) {
+    const base = { x: home.x + BigInt(dx) * size, y: home.y + BigInt(dy) * size, z: home.z + BigInt(dz) * size }
+    if (!inside(base, { x: base.x + size - 1n, y: base.y + size - 1n, z: base.z + size - 1n }, layout.cover.base, layout.cover.height)) continue
+    if (holdsTutorial(layout.frame, base)) continue
+    const d = (k: 'x' | 'y' | 'z'): bigint => base[k] + size / 2n - mid[k]
+    const score = d('x') * d('x') + 4n * d('y') * d('y') + d('z') * d('z')
+    if (best === null || score < best.score) best = { base, score }
+  }
+  if (!best) return null
+  const { base } = best
+  const near = (k: 'x' | 'y' | 'z'): bigint => {
+    const lo = base[k] + BigInt(DIG_INSET)
+    const hi = base[k] + size - 1n - BigInt(DIG_INSET)
+    return mid[k] < lo ? lo : mid[k] > hi ? hi : mid[k]
+  }
+  return { base, stand: { x: near('x'), y: near('y'), z: near('z') } }
+}
+
+/** Whether a world point lies in the dig chunk. */
+export function inDigChunk(dig: DigChunk, p: Position): boolean {
+  return inRegion(p, dig.base, CHUNK_HEIGHT)
 }

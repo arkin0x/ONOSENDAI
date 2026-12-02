@@ -960,14 +960,13 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   } : null
 
   const audioCards = pending.type === 'audio' ? fadeCards({ audio: pending.audio, height, fadeRoom, cursor, step, bind }) : []
-  // Audio opens on how far it carries: FADE START (TRIGGER ZONE for a one-shot), then FADE END, before the four (owner, 2026-12-02).
   const audioLead = audioCards.filter((c) => c.id === 'fade' || c.id === 'fadeend')
   const audioRest = audioCards.filter((c) => c.id !== 'fade' && c.id !== 'fadeend')
   const bagCardList = intoChest ? [] : bagCards({ height, bag, existing: existing?.count ?? 0, claimable: moneyRowShown(pending, existing), room: sealing !== null, meter, others: bagRows.length > 0 })
 
   // TURN, SCALE, HEIGHT, STEP lead every mode, in that order, whichever of them it has (owner, 2026-12-02: "rotation
   // needs to be first. i use it the most. rotation, scale, height, step"); the rest keep their order after them.
-  // Audio alone opens on FADE START and FADE END, then the four (owner, 2026-12-02).
+  // Audio alone opens on how far it carries, FADE START (TRIGGER ZONE for a one-shot) then FADE END, before the four (owner, 2026-12-02).
   const ordered: Array<DeployCardSpec | null> = intoChest
     ? [turnCard, scaleCard, stepCard, walkCard, earthCard, spinCard]
     : door && !moving

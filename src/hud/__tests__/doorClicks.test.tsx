@@ -111,6 +111,8 @@ async function sealedDoor(): Promise<MyDeployment> {
 function choice(bar: Awaited<ReturnType<typeof mount>>, words: 'SEALED IN ROOM' | 'NOT SEALED - OUTSIDE') {
   const [b] = bar.buttons(words)
   if (!b) throw new Error(`no ${words}`)
+  // The one switch reads these words, and no other room choice is on the card.
+  if (roomSwitch(bar) !== b) throw new Error(`${words} is not the room switch`)
   return b
 }
 
@@ -142,7 +144,7 @@ describe('ADD on a door, by its buttons (4.8)', () => {
     const bar = await mount(<DeployBar />)
     expect(S().deployHeight).toBe(HEIGHT)
     expect(bar.says('North Door')).toBe(true)
-    expect(choice(bar, 'SEALED IN ROOM').props['aria-pressed']).toBe(true)
+    expect(choice(bar, 'SEALED IN ROOM')).toBeTruthy()
     await bar.press(/^HIDE$/)
     await vi.waitFor(() => expect(S().mine.some((d) => d.text === 'behind it')).toBe(true))
     expect(S().mine.find((d) => d.text === 'behind it')?.room).toEqual({ doorId: door.eventId })
@@ -162,7 +164,7 @@ describe('ADD on a door, by its buttons (4.8)', () => {
     expect(bar.says('North Door')).toBe(true)
     expect(bar.says('whoever opens North Door')).toBe(false)
     expect(bar.says('anyone viewing here')).toBe(true)
-    expect(choice(bar, 'NOT SEALED - OUTSIDE').props['aria-pressed']).toBe(false)
+    expect(choice(bar, 'NOT SEALED - OUTSIDE')).toBeTruthy()
     expect(S().deployHeight).toBe(HEIGHT + 1)
     // − steps over the room's own height, and + brings it back over it (review of #1030).
     const lower = bar.all().find((h) => h.props['aria-label'] === 'Lower height')!
@@ -210,7 +212,7 @@ describe('ADD on a door, by its buttons (4.8)', () => {
     await bar.press('SEALED IN ROOM')
     expect(S().deployHeight).toBe(HEIGHT + 1)
     await bar.press('NOT SEALED - OUTSIDE')
-    expect(choice(bar, 'SEALED IN ROOM').props['aria-pressed']).toBe(true)
+    expect(choice(bar, 'SEALED IN ROOM')).toBeTruthy()
     expect(S().deployHeight).toBe(HEIGHT)
     await bar.unmount()
     S().cancelDeploy()
@@ -263,15 +265,15 @@ describe('the ROOM card on a MOVE (review of #633)', () => {
     const bar = await mount(<DeployBar />)
     expect(S().deployHeight).toBe(2)
     expect(bar.says('North Door')).toBe(true)
-    expect(choice(bar, 'NOT SEALED - OUTSIDE').props['aria-pressed']).toBe(false)
+    expect(choice(bar, 'NOT SEALED - OUTSIDE')).toBeTruthy()
     await bar.press('NOT SEALED - OUTSIDE')
     expect(S().deployHeight).toBe(HEIGHT)
-    expect(choice(bar, 'SEALED IN ROOM').props['aria-pressed']).toBe(true)
+    expect(choice(bar, 'SEALED IN ROOM')).toBeTruthy()
     expect(bar.says('North Door')).toBe(true)
     await bar.press('SEALED IN ROOM')
     expect(S().deploySealMove).toBe(false)
     expect(S().deployHeight).toBe(2)
-    expect(choice(bar, 'NOT SEALED - OUTSIDE').props['aria-pressed']).toBe(false)
+    expect(choice(bar, 'NOT SEALED - OUTSIDE')).toBeTruthy()
     await bar.unmount()
     S().cancelDeploy()
   })

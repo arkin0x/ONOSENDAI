@@ -328,7 +328,7 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     // The ROOM card's switch reads its state: a tap on SEALED IN ROOM leaves it outside.
     await bar.press('SEALED IN ROOM')
     const outside = (): Host | undefined => bar.buttons('NOT SEALED - OUTSIDE')[0]
-    expect(outside()?.props['aria-pressed']).toBe(false)
+    expect(outside()).toBeTruthy()
     // The height chosen before the room (HEIGHT) is not the room's (HEIGHT + 2): it comes back as it was, not one up.
     expect(S().deployHeight).toBe(HEIGHT)
     S().setDeployBag({ riddle: 'kept' })
@@ -336,7 +336,7 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     await tap(bar, 'Larger sphere')
     expect(pendingAudio().fade).toBe(2)
     expect(pendingAudio().fadeEnd).toBe(3)
-    expect(outside()?.props['aria-pressed']).toBe(false)
+    expect(outside()).toBeTruthy()
     expect(S().deployRoomSnap).toBeNull()
     expect(S().deployHeight).toBe(HEIGHT)
     expect(S().deployBag.riddle).toBe('kept')

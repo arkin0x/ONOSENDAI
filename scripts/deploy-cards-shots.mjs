@@ -138,7 +138,7 @@ for (const size of SIZES.filter((s) => !ONLY || ONLY.split(',').includes(s.name)
   await run('deep', async () => { const sh = (await import('/src/store/useShards.ts')).useShards; sh.getState().startDeployShard('tower'); sh.setState({ deployHeightAuto: false }); sh.getState().setDeployHeight(22) }, 'height')
   await run('working', async () => { const sh = (await import('/src/store/useShards.ts')).useShards; sh.getState().startDeployShard('tower'); sh.setState({ deployStatus: 'working', deployNote: 'sealing the bag' }) }, 'height')
 
-  // A door of our own (LOCAL), then a message inside its room: IN ROOM, then OUTSIDE.
+  // A door of our own (LOCAL), then a message inside its room: SEALED IN ROOM, then NOT SEALED - OUTSIDE.
   try {
     await enterBuild()
     await page.evaluate(async () => {

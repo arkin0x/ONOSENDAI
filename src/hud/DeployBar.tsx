@@ -319,7 +319,7 @@ export function LookRow({ choices, look, refusal, size = null }: { choices: read
  * height the door sets, so the way out is the room chip's ×.
  */
 export function bagTooBigLine(others: boolean, room = false): string {
-  if (room) return 'This room is too full for it. Leave it out of the room: NOT SEALED - OUTSIDE on the ROOM card.'
+  if (room) return 'This room is too full for it. Tap SEALED IN ROOM on the ROOM card to leave it outside.'
   return others ? 'This bag is too full for it. Hide it at another height.' : 'Too big for one bag. Hide part of it, and hide the rest at another height.'
 }
 
@@ -649,7 +649,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         ? 'Raised because it sits across a region edge; move it to hide lower'
         : undefined)
   // In a room both are said: why the height is the room's, and what that height leaves outside or cuts (review of #633).
-  const roomTip = snap ? `The room’s height: it joins the room. NOT SEALED - OUTSIDE on the ROOM card leaves it out${fitH !== null && fitH > height ? '. Larger than the room: its walls cut it' : ''}` : undefined
+  const roomTip = snap ? `The room’s height: it joins the room. A tap on SEALED IN ROOM on the ROOM card leaves it out${fitH !== null && fitH > height ? '. Larger than the room: its walls cut it' : ''}` : undefined
   const heightTip = [roomTip, fitTip].filter(Boolean).join('. ') || undefined
   // The action, one short word (owner, 2026-11-29: "make the button just say
   // HIDE"), the same while it works. An EDIT of a shard says EDIT, never MOVE,
@@ -701,8 +701,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
               longer names side by side would not fit a phone's card, and a 40px target is kept. A tap flips it. */}
           <Choice
             room
-            small
             toggle
+            stateWords
             on={roomIn}
             disabled={roomFixed}
             title={roomFixed ? 'A door moving stays in the bag that holds it' : roomIn ? 'Sealed in the room: only whoever opens the door finds it. Tap to leave it outside' : 'Beside the door, in the ordinary bag: anyone viewing here can find it. Tap to seal it in the room'}

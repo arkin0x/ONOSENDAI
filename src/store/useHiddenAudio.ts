@@ -84,6 +84,8 @@ interface Voice {
   trackId?: string
   /** Where its panner was last told it is (lib/audioPlace sendSource); a world voice's. */
   placed?: Sent
+  /** The level its gain was last eased toward: the same level is not scheduled again (setWorldGain). */
+  aimed?: number
 }
 
 const voices = new Map<string, Voice>()
@@ -134,8 +136,10 @@ function voiceLevel(key: string, v: Voice): number {
 
 function applyMute(key: string, v: Voice): void {
   const ctx = audioContext()
-  if (v.node && ctx) v.node.gain.gain.setTargetAtTime(voiceLevel(key, v), ctx.currentTime, 0.08)
-  else if (v.el && !v.node) v.el.muted = trackSilenced(v.trackId)
+  if (v.node && ctx) {
+    v.aimed = voiceLevel(key, v)
+    v.node.gain.gain.setTargetAtTime(v.aimed, ctx.currentTime, 0.08)
+  } else if (v.el && !v.node) v.el.muted = trackSilenced(v.trackId)
 }
 
 /** A voice's first level, set at once rather than eased from full: a muted one never sounds for a moment. */
@@ -771,8 +775,13 @@ export function setWorldGain(itemKey: string, gain: number): void {
   const v = voices.get(key)
   const ctx = audioContext()
   if (!v?.node || !ctx) return
-  // Times its mute: a muted track keeps its fade, unheard (applyMute).
-  v.node.gain.gain.setTargetAtTime(voiceLevel(key, v), ctx.currentTime, 0.08)
+  // Times its mute: a muted track keeps its fade, unheard (applyMute). Asked
+  // ten times a second (scene/HiddenAudio); scheduled only when the level
+  // changed, so a steady sound leaves its gain with nothing to work out.
+  const level = voiceLevel(key, v)
+  if (v.aimed !== undefined && Math.abs(level - v.aimed) < 1e-4) return
+  v.aimed = level
+  v.node.gain.gain.setTargetAtTime(level, ctx.currentTime, 0.08)
 }
 
 /** How loud a world voice was last asked to be, or null when it has none (tests and the browser check). */

@@ -33,7 +33,7 @@ import type { AudioItem } from '../../lib/audioItem'
 import { sha256Hex } from '../../lib/blossom'
 import { forgetAudioContext } from '../../lib/audioContext'
 import { toneWav } from '../../lib/__tests__/audioFixture'
-import { moveListener, placeWorld, startWorld, stopAllAudio, useHiddenAudio, worldKey, audioListener } from '../useHiddenAudio'
+import { moveListener, placeWorld, setWorldGain, startWorld, stopAllAudio, useHiddenAudio, worldKey, audioListener } from '../useHiddenAudio'
 
 /** Any Web Audio node or param: every property is another, every call returns another, numbers are 0. */
 function anything(): unknown {
@@ -64,7 +64,7 @@ function param(): { value: number } {
   } as { value: number }
 }
 
-const PLACED = ['positionX', 'positionY', 'positionZ', 'forwardX', 'forwardY', 'forwardZ', 'upX', 'upY', 'upZ', 'orientationX', 'orientationY', 'orientationZ']
+const PLACED = ['gain', 'positionX', 'positionY', 'positionZ', 'forwardX', 'forwardY', 'forwardZ', 'upX', 'upY', 'upZ', 'orientationX', 'orientationY', 'orientationZ']
 /** A node whose placing parameters record (param); everything else is anything(). */
 function recorded(): Record<string, { value: number }> {
   const params: Record<string, { value: number }> = {}
@@ -195,5 +195,24 @@ describe('the ears and a source are told only what changed, never by ramps', () 
     expect(log.sets - placed).toBe(1)
     expect(pan.positionZ.value).toBe(7)
     expect(log.scheduled).toBe(0)
+  })
+  it('a world source\'s level, asked ten times a second, is eased toward a new level only when it changed', async () => {
+    const gains: Array<{ value: number }> = []
+    const made = FakeContext.prototype.createGain
+    FakeContext.prototype.createGain = function (): unknown { const g = recorded(); gains.push(g.gain); return g }
+    try {
+      await startWorld('t2', shortAudio)
+      await flush()
+      const start = log.scheduled
+      setWorldGain('t2', 0.5)
+      const once = log.scheduled
+      expect(once - start).toBe(1)
+      for (let n = 0; n < 30; n++) setWorldGain('t2', 0.5)
+      expect(log.scheduled).toBe(once)
+      setWorldGain('t2', 0.6)
+      expect(log.scheduled - once).toBe(1)
+    } finally {
+      FakeContext.prototype.createGain = made
+    }
   })
 })

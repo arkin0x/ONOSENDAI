@@ -321,8 +321,9 @@ async function runDevice(device) {
     if (!await dep.count()) return 'no DEPLOY AN INSTANCE in the feed'
     await dep.first().click(); await sleep(1500)
     await closeMenu()
-    const place = page.locator('button', { hasText: 'HIDE (LOCAL)' })
-    if (!await place.count()) return 'no HIDE (LOCAL) on the deploy bar after DEPLOY AN INSTANCE'
+    // The deploy bar's action says HIDE; LOCAL is a tag on its title line (the deploy cards).
+    const place = page.locator('.deploybar__deploy', { hasText: /^HIDE$/ })
+    if (!await place.count()) return 'no HIDE on the deploy bar after DEPLOY AN INSTANCE'
     await place.first().click()
     if (!await waitFor(async () => (await shardsHere()) > before, 90_000, 500)) return 'the shard was not placed'
     await sleep(1500)
@@ -364,8 +365,9 @@ async function runDevice(device) {
     await submit.first().click(); await sleep(2000)
     // PLACE ITEM lines the item up in BUILD mode; PLACE at the build cursor hides it (LOCAL).
     await closeMenu()
-    const place = page.locator('button', { hasText: 'HIDE (LOCAL)' })
-    if (!await place.count()) return 'no HIDE (LOCAL) on the deploy bar after PLACE ITEM'
+    // The deploy bar's action says HIDE; LOCAL is a tag on its title line (the deploy cards).
+    const place = page.locator('.deploybar__deploy', { hasText: /^HIDE$/ })
+    if (!await place.count()) return 'no HIDE on the deploy bar after PLACE ITEM'
     await place.first().click(); await sleep(6000)
     await openMenu()
     const pub = page.locator('button', { hasText: /^PUBLISH$/ })

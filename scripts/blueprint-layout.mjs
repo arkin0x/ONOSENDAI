@@ -12,13 +12,16 @@
  *   the page, nothing wider than the screen;
  * - the prize step: no folder-edit control is there; tiles never overlap each
  *   other; inside a tile the thumbnail, name, status line and action stack
- *   without overlapping; the folder chips never overlap.
+ *   without overlapping; the folder chips never overlap; choosing an
+ *   unpublished tile (its two-line note under "Prize") grows no tile, and
+ *   its status lines stay whole inside the status slot (review of #1027).
  * Nothing reaches a relay: every non-localhost request is refused, LOCAL is
  * set before load. With SHOTS=<dir>, a screenshot of each step at each size
  * is saved there.
  *
  * Usage: start the dev server (npx vite --port 5291), then
  *   node scripts/blueprint-layout.mjs [http://localhost:5291/]
+ * ONLY=<text> runs just the sizes whose name holds it (ONLY=412).
  * Exit 1 on any problem.
  */
 import { chromium } from 'playwright'
@@ -28,6 +31,8 @@ const SIZES = [
   { name: '375 dpr1', w: 375, h: 812, dpr: 1, touch: true },
   { name: '375 dpr2', w: 375, h: 812, dpr: 2, touch: true },
   { name: '375 dpr3', w: 375, h: 812, dpr: 3, touch: true },
+  // A common Android width: three prize tiles to a row.
+  { name: '412 dpr2', w: 412, h: 915, dpr: 2, touch: true },
   { name: '430 dpr3', w: 430, h: 932, dpr: 3, touch: true },
   { name: '1024x768 dpr1', w: 1024, h: 768, dpr: 1, touch: false },
   { name: '1440 dpr1', w: 1440, h: 900, dpr: 1, touch: false },
@@ -41,7 +46,7 @@ const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=sw
 
 const overlap = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5
 
-for (const size of SIZES) {
+for (const size of SIZES.filter((s) => !process.env.ONLY || s.name.includes(process.env.ONLY))) {
   const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, deviceScaleFactor: size.dpr, hasTouch: size.touch, isMobile: size.touch })
   await ctx.route('**/*', (r) => (/^https?:\/\/(localhost|127\.0\.0\.1)/.test(r.request().url()) || /^(data|blob):/.test(r.request().url()) ? r.continue() : r.abort()))
   await ctx.addInitScript(() => { try { localStorage.setItem('onosendai:live', '0') } catch {} })
@@ -126,7 +131,7 @@ for (const size of SIZES) {
   const prize = await page.evaluate(() => {
     const r = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, top: b.top, right: b.right, bottom: b.bottom } }
     const words = [...document.querySelectorAll('.bpt button')].map((b) => b.textContent.trim())
-    const tiles = [...document.querySelectorAll('.bpt-tile')].map((t) => ({ box: r(t), parts: ['.itemthumb, .chamfer', '.bpt-tile__name', '.bpt-tile__status', '.bpt-tile__act'].map((s) => t.querySelector(s)).filter(Boolean).map(r) }))
+    const tiles = [...document.querySelectorAll('.bpt-tile')].map((t) => ({ box: r(t), parts: ['.itemthumb, .chamfer', '.bpt-tile__name', '.bpt-tile__status'].map((s) => t.querySelector(s)).filter(Boolean).map(r) }))
     const chips = [...document.querySelectorAll('.bpt-chip')].map(r)
     return { words, tiles, chips, folderUi: document.querySelectorAll('.bpt .shardfolders, .bpt .folders, .bpt [class*="folder__"]').length }
   })
@@ -139,6 +144,28 @@ for (const size of SIZES) {
     for (const part of p) if (part.left < prize.tiles[i].box.left - 0.5 || part.right > prize.tiles[i].box.right + 0.5) problems.push(`${size.name}: tile ${i} has a part outside it`)
   }
   for (let i = 0; i < prize.chips.length; i++) for (let j = i + 1; j < prize.chips.length; j++) if (overlap(prize.chips[i], prize.chips[j])) problems.push(`${size.name}: chips ${i} and ${j} overlap`)
+  // Choosing an unpublished tile (none here is published) grows no tile: its note fits the fixed status slot (review of #1027).
+  const heights = () => page.evaluate(() => [...document.querySelectorAll('.bpt-tile')].map((t) => t.getBoundingClientRect().height))
+  const before = await heights()
+  const columns = new Set(prize.tiles.filter((t) => Math.abs(t.box.top - prize.tiles[0].box.top) < 1).map((t) => Math.round(t.box.left))).size
+  // The narrowest tile: the long name's, in the first row.
+  await page.locator('.bpt-tile__hit').nth(1).click()
+  await page.waitForTimeout(400)
+  const after = await heights()
+  const picked = await page.evaluate(() => {
+    const t = document.querySelector('.bpt-tile.is-on')
+    const slot = t?.querySelector('.bpt-tile__status')?.getBoundingClientRect()
+    const lines = [...(t?.querySelectorAll('.bpt-tile__line, .bpt-tile__note') ?? [])].map((e) => ({ text: e.textContent, r: e.getBoundingClientRect(), cut: e.scrollWidth > e.clientWidth + 0.5 }))
+    return { slot: slot && { top: slot.top, bottom: slot.bottom }, lines: lines.map((l) => ({ text: l.text, top: l.r.top, bottom: l.r.bottom, cut: l.cut })) }
+  })
+  if (before.length !== after.length || before.some((h, i) => Math.abs(h - after[i]) > 0.5)) problems.push(`${size.name}: choosing an unpublished tile changed tile heights (${before.join(',')} -> ${after.join(',')})`)
+  if (picked.lines.length !== 3) problems.push(`${size.name}: the chosen tile shows ${picked.lines.length} status lines, not Prize and the two-line note`)
+  for (const l of picked.lines) {
+    if (!picked.slot || l.top < picked.slot.top - 0.5 || l.bottom > picked.slot.bottom + 0.5) problems.push(`${size.name}: "${l.text}" spills out of the status slot`)
+    if (l.cut) problems.push(`${size.name}: "${l.text}" is cut short`)
+  }
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/layout-${size.w}-dpr${size.dpr}-prize-picked.png` })
+  console.log(`${size.name}: ${columns} tile columns; tile heights ${before[0]} before and ${after[0]} after choosing`)
   // The other steps, for the eye.
   if (SHOTS) {
     await page.evaluate(async () => { const T = (await import('/src/store/useBlueprintTool.ts')).useBlueprintTool; const W = (await import('/src/store/useWorkshop.ts')).useWorkshop; const s = W.getState().shards[0]; T.getState().set({ prize: { name: s.name, shard: s, from: 'workshop' } }); T.getState().setStep(2) })

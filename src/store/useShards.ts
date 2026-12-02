@@ -417,6 +417,33 @@ export function chestModelOf(model: ShardModel, me: string | null | undefined): 
 }
 
 /**
+ * A blueprint's prize as SEAL writes it: carried as a chest carries it
+ * (chestModelOf), and how many pieces under your key it still places that it
+ * neither carries nor you published (no workshop shard to carry, no public
+ * object to fetch). A finder gets the rest; the tool says so and seals anyway.
+ * A ref with a relay hint is a live link, and anyone else's object is theirs:
+ * neither is counted.
+ */
+export function prizeModelOf(model: ShardModel, me: string | null | undefined): { model: ShardModel; missing: number } {
+  const carried = chestModelOf(model, me)
+  if (!me) return { model: carried, missing: 0 }
+  const ledger = loadLedger()
+  const table = (carried.objects ?? {}) as Record<string, unknown>
+  const holders: unknown[] = [carried.refs, ...Object.values(table).map((p) => (p && typeof p === 'object' ? (p as { refs?: unknown }).refs : undefined))]
+  const gone = new Set<string>()
+  for (const refs of holders) {
+    if (!Array.isArray(refs)) continue
+    for (const r of refs) {
+      if (!Array.isArray(r) || r[0] !== 'a' || typeof r[1] !== 'string' || (typeof r[2] === 'string' && r[2].length > 0)) continue
+      if (Object.prototype.hasOwnProperty.call(table, r[1])) continue
+      const a = parseAddress(r[1])
+      if (a && a.kind === OBJECT_KIND && a.pubkey === me && ledger[a.d]?.pubkey !== me) gone.add(r[1])
+    }
+  }
+  return { model: carried, missing: gone.size }
+}
+
+/**
  * Why a shard cannot go in a chest as it carries its pieces, or null: the
  * format refuses it, or, carried inline, it is too large for one event (a
  * split build exists because its whole was too big for one).

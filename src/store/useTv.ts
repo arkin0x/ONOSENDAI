@@ -1211,7 +1211,7 @@ function tick(id: number): void {
       lastAd = spot.id
       // The music plays on under the spot (2026-10-20: "setto of basspistol
       // says we don't have to mute the music while my hosaka ad plays").
-      // holdMusicForAd is kept for a spot's own music, if one is ever made.
+      // holdMusicForAd is for a spot's own music (an explainer's holdMusic).
       useTv.setState({ ad: { at: now, id: spot.id }, shot: null, jump: null, played: 0, cutAt: now })
       dwell.onScreen(null, now)
       return

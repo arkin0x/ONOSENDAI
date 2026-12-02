@@ -254,7 +254,7 @@ describe('the script', () => {
   })
 
   it('glows COMMIT alone, never the mode button beside it, and opens CONTROLS for it (items 5 and 14)', () => {
-    for (const id of ['box', 'to-plot']) {
+    for (const id of ['box', 'to-chunk', 'back-to-course']) {
       const step = TUTORIAL_SCRIPT.steps.find((s) => s.id === id)!
       expect(step.scene?.highlight, id).toBe('.touchops__commit:not(.is-hop):not(.is-view):not(.is-walk):not(.is-build):not(.is-scan)')
       expect(step.scene?.pad, id).toBe(true)
@@ -270,7 +270,7 @@ describe('the script', () => {
     for (const cell of ['away', 'up', 'toward', 'left', 'right', 'down']) expect(PAD_ARROWS.split(', ')).toContain(`.touchpad__key--${cell}`)
     expect(course.caption).toMatch(/CONTROLS[\s\S]*target/)
     expect(course.hint).toMatch(/arrows[\s\S]*COMMIT/)
-    // Every step that says to tap COMMIT glows it (owner, 2026-11-13: the planting step's did not),
+    // Every step that says to tap COMMIT glows it (owner, 2026-11-13: the old planting step's did not),
     // in any case; the course step glows it once the cursor is on the target (above).
     for (const s of TUTORIAL_SCRIPT.steps) {
       if (s.id === 'to-course') continue

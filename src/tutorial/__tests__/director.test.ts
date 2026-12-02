@@ -426,9 +426,9 @@ describe('the director', () => {
     useTutorial.getState().start({ at: 'inventory' })
     expect(menu.calls).toEqual([true])
     useTutorial.getState().back()
+    expect(useTutorial.getState().script.steps[useTutorial.getState().index].id).toBe('take')
     expect(menu.calls).toEqual([true])
-    useTutorial.getState().next()
-    expect(useTutorial.getState().script.steps[useTutorial.getState().index].id).toBe('inventory')
+    useTutorial.getState().goTo('inventory')
     expect(menu.calls).toEqual([true, true])
     useTutorial.getState().next()
     expect(menu.calls).toEqual([true, true, false])
@@ -459,17 +459,6 @@ describe('the director', () => {
     useCyberspace.setState({ position: stand })
     expect(useTutorial.getState().done).toBe(true)
     useCyberspace.setState({ events: [] })
-  })
-
-  it('SKIP on the hop out passes every blocks card, to the way back', () => {
-    useTutorial.getState().start({ restart: true })
-    useTutorial.getState().start({ at: 'to-chunk' })
-    expect(useTutorial.getState().done).toBe(false)
-    useTutorial.getState().next()
-    expect(useTutorial.getState().script.steps[useTutorial.getState().index].id).toBe('back-to-course')
-    // BACK from there is the last blocks card, which needs TERRAIN: it sends the player to the card that opens it.
-    useTutorial.getState().back()
-    return vi.waitFor(() => { expect(useTutorial.getState().script.steps[useTutorial.getState().index].id).toBe('open-terrain') })
   })
 
   it('waits on a workshop already open, and on a shard DEPLOY lined up to place, before the next card comes', async () => {

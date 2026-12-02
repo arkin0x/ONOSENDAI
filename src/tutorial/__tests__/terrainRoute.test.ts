@@ -240,6 +240,17 @@ describe('each card is done by the real thing', () => {
 })
 
 describe('skip, back, resume', () => {
+  it('SKIP on the hop out passes every blocks card, to the way back; BACK from there brings the tools out first', async () => {
+    tut().start({ at: 'to-chunk' })
+    expect(tut().done).toBe(false)
+    tut().next()
+    expect(stepId()).toBe('back-to-course')
+    tut().back()
+    await settle(0)
+    expect(stepId()).toBe('open-terrain')
+    expect(terrainRouteMemory().returnTo).toBe('place-blocks')
+  })
+
   it('the first card cannot be skipped (every later one needs the tools); BACK goes to the hop out and puts them away', async () => {
     atTools()
     tut().next()
@@ -307,9 +318,11 @@ describe('the course stays clear of rock', () => {
     // The tutorial laid out just behind the head, so the head's chunk holds the box.
     const layout = [8n, -8n, 0n].map((dz) => tutorialLayout({ ...HEAD, z: HEAD.z - dz }, 0)).find((l) => holdsTutorial(l.frame, chunkOf(HEAD.x, HEAD.y, HEAD.z, 0)))!
     expect(layout).toBeDefined()
-    useTutorialStage.setState({ layout })
     await toolsOut()
     await terrainSession!.ready
+    // Set after the run's own staging (the director lays it out at the identity's spawn) has settled.
+    await settle(300)
+    useTutorialStage.setState({ layout })
     const before = T().tally.surveyed
     await T().survey(headKey())
     expect(T().tally.surveyed).toBe(before)

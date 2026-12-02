@@ -956,7 +956,20 @@ export function hereInRoom(mine: readonly MyDeployment[], door: MyDeployment): M
   return mine.filter((m) => (!m.room || around.has(m.room.doorId)) && inItsBag(m) && !m.putBack && m.eventId !== door.eventId && m.chest?.door === undefined && m.plane === door.plane && inRoom(at, h, positionOf(m)))
 }
 
-/** The height the hide bar's HIDE AT HEIGHT was set to: the one a room's height stands in for while the placement joins that room. */
+/**
+ * Where a placement left OUTSIDE a room goes when it would be at the room's
+ * own height, inside the room's region, which is the public bag beside the
+ * door (DECK-0004 §3.7.4; owner ruling 2026-11-30): one height up, or one
+ * down at `ceiling` (the device's limit for a tap, discovery's reach for the
+ * automatic height), or null when neither can be.
+ */
+export function outsideHeight(roomHeight: number, ceiling: number): number | null {
+  if (roomHeight + 1 <= ceiling) return roomHeight + 1
+  if (roomHeight - 1 >= 0) return roomHeight - 1
+  return null
+}
+
+/** The height the hide bar's HEIGHT was set to: the one a room's height is used in place of while the placement joins that room. */
 export function chosenHeight(s: Pick<ShardsState, 'deployHeight' | 'deployRoomSnap'>): number {
   return s.deployRoomSnap?.chosen ?? s.deployHeight
 }
@@ -1857,6 +1870,13 @@ interface ShardsState {
   setDeployFade: (fade: number | undefined) => void
   /** The silent sphere's radius in gibsons for the audio being placed (DECK-0007 `fade-end`); undefined: the inner sphere plus one step. */
   setDeployFadeEnd: (fadeEnd: number | undefined) => void
+  /**
+   * Hidden audio's play settings, set on the deploy bar's START, REPEAT and
+   * WALK ONLY cards (owner ruling 2026-11-30: out of the compose modal, so
+   * they can be tried with the spheres on screen): AUTOPLAY, LOOP, the
+   * one-shot's EVERY ENTRY and WALK ONLY, edited in place as FADE is.
+   */
+  setDeployAudioPlay: (patch: Partial<Pick<AudioItem, 'autoplay' | 'loop' | 'retrigger' | 'walkOnly'>>) => void
   /** Hide a chest as the composer drafted it; its contents are signed (the aimed ones already are) and sealed when it is hidden. */
   startDeployChest: (draft: ChestDraft & { lock: ChestLock }) => void
   /** The hide bar's model row: what the chest being hidden wears. SCALE and WALK start from that model's own. */
@@ -1866,12 +1886,20 @@ interface ShardsState {
   /** Leave this placement out of one more room; null asks every room again. */
   setDeployLeaveOut: (room: string | null) => void
   /**
+   * The deploy bar's ROOM card on OUTSIDE (owner ruling 2026-11-30): this one
+   * placement left out of the room `room` (its roomOf key), and, when that
+   * leaves it at the room's own height, one height above it, so it never
+   * lands in the public bag beside the door inside the room's region
+   * (DECK-0004 §3.7.4). setDeployLeaveOut alone keeps the height as it was.
+   */
+  chooseRoomOutside: (room: string, roomHeight: number) => void
+  /**
    * The placement joining a room of yours on its own (autoRoomFor): that room,
    * and the height chosen before the room's took its place, which comes back
    * when the cursor leaves the room or the X leaves it out. Null when none.
    */
   deployRoomSnap: { room: string; chosen: number; kept: { up: boolean; follow: boolean; hint: BagSettings['hint'] } } | null
-  /** SEAL IN ROOM on a MOVE or EDIT: the thing moved joins the room under it, as a new placement would. Off until asked; every new deploy starts it off. */
+  /** IN ROOM on the ROOM card for a MOVE or EDIT (once SEAL IN ROOM): the thing moved joins the room under it, as a new placement would. Off until asked; every new deploy starts it off. */
   deploySealMove: boolean
   setDeploySealMove: (on: boolean) => void
   /** Join the room under the placement, or leave it, as autoRoomFor says now. Called on every change it depends on; safe to call again. */
@@ -4394,6 +4422,16 @@ export const useShards = create<ShardsState>((set, get) => {
     deployError: null,
     deployLeaveOut: [],
     setDeployLeaveOut: (room) => set({ deployLeaveOut: room === null ? [] : get().deployLeaveOut.includes(room) ? get().deployLeaveOut : [...get().deployLeaveOut, room] }),
+    chooseRoomOutside: (room, roomHeight) => {
+      // Left out, the room lets go of the height at once (syncRoomSnap, on this store's own change).
+      get().setDeployLeaveOut(room)
+      if (get().deployHeight !== roomHeight) return
+      // One up, or one down at the device's limit; neither, and the status line says so (DeployBar).
+      const off = outsideHeight(roomHeight, get().deployCeiling())
+      if (off === null) return
+      set({ deployHeightAuto: false })
+      get().setDeployHeight(off)
+    },
     deployRoomSnap: null,
     deploySealMove: false,
     setDeploySealMove: (on) => set({ deploySealMove: on }),
@@ -4498,6 +4536,12 @@ export const useShards = create<ShardsState>((set, get) => {
       const { fade: _drop, ...rest } = p.audio
       void _drop
       edit({ pending: { ...p, audio: fade === undefined ? rest : { ...rest, fade } } })
+    },
+    setDeployAudioPlay: (patch) => {
+      const p = get().pending
+      if (p?.type !== 'audio' || get().deployStatus === 'working') return
+      // One setting at a time: nothing here moves another (the bar disables a choice that cannot go with the rest).
+      edit({ pending: { ...p, audio: { ...p.audio, ...patch } } })
     },
     setDeployFadeEnd: (fadeEnd) => {
       const p = get().pending
@@ -5197,7 +5241,7 @@ export const useShards = create<ShardsState>((set, get) => {
       // Which door's room this lands in, at exactly that door's height (R1). X left it out (R2).
       const into = sealingDoor(get(), cs.identity.pubkey, at, plane, deployHeight)
       if (into && !into.secret) {
-        set({ deployStatus: 'error', deployError: `${into.name} stands here, and this device does not know its secret. OPEN it first, or leave this one out with the ×.` })
+        set({ deployStatus: 'error', deployError: `${into.name} is here, and this device does not know its secret. OPEN it first, or choose OUTSIDE on the ROOM card.` })
         return
       }
       // The room's key as this device already holds it: no key work, nothing bought (review of #633).
@@ -6669,13 +6713,15 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
   ;(window as unknown as { __shards?: unknown }).__shards = useShards
 }
 
-// The X on the door-name chip leaves one placement out (R2): whatever is
+// OUTSIDE on the ROOM card leaves one placement out (R2): whatever is
 // lined up next asks again. A chest being placed and then filled is one placement,
 // and so is anything edited in place (`edit`: a fade, a look, a chest's spot):
 // a new FADE inside a room used to put the room back ON, and the room's height
 // over the one chosen (owner, 2026-11-29).
 useShards.subscribe((s, prev) => {
   if (s.pending === prev.pending || editingPending || (s.deployLeaveOut.length === 0 && !s.deploySealMove)) return
+  // The copy lined up again after a placement keeps IN ROOM or OUTSIDE as it was (the deploy cards, owner 2026-11-30).
+  if (s.pending !== null && s.pending === s.placedLast?.pending) return
   if (s.pending?.type === 'chest' && prev.pending?.type === 'chest') return
   useShards.setState({ deployLeaveOut: [], deploySealMove: false })
 })

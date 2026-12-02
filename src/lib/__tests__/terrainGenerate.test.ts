@@ -73,7 +73,7 @@ describe('DECK-0009 test vectors', () => {
       const seed = surveySeed(b)
       expect(hex(seed)).toBe(c.survey_seed)
       // The seed is never the region key (DECK §3.2).
-      expect(hex(seed)).not.toBe(hex(deriveRegionKeys(regionKeyAt(b, 5, 5).regionN).locationDecryptionKey))
+      expect(hex(seed)).not.toBe(hex(deriveRegionKeys(regionKeyAt(b, 5, 5).regionN!).locationDecryptionKey))
       expect(hex(fineStream(b).slice(0, 32))).toBe(c.stream_head)
       const g = generate(b)
       expect(g.family).toBe(c.family)

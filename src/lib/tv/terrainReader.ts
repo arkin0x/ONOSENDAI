@@ -59,15 +59,16 @@
  */
 
 import type { Filter } from 'nostr-tools/filter'
-import { decryptForRegion, regionKeyAt } from '../shardCrypto'
+import { regionKeyAt } from '../shardCrypto'
 import { noBroadcast } from '../noBroadcast'
 import { ACTION_KIND, type NostrEvent } from '../events'
 import { CELLS, chunkKey, type ChunkBase } from '../terrain/coords'
 import {
-  LAYER_KIND, LAYER_MAX_BYTES, baseRevision, countedLayers, freeTextWithinBounds, inHome, layerShape, parsePlaintext, resolveStack, serializedBytes, surveysOf,
+  LAYER_KIND, LAYER_MAX_BYTES, baseRevision, countedLayers, freeTextWithinBounds, inHome, layerShape, resolveStack, serializedBytes, surveysOf,
   type StackLayer, type StackView,
 } from '../terrain/blockLayer'
 import { readLayer, type KeyStatus } from '../terrain/layerReader'
+import { layerFirstUse } from '../terrain/builderStatus'
 import { OPEN_GROUND, type BaseGround, type GroundRevision } from '../terrain/groundRevision'
 
 /** What the reader talks to: the canonical relay, the builder keys' status, the ground, and whom the viewer blocked. */
@@ -123,8 +124,6 @@ export const NB_LOOKBACK_S = 15 * 60
  * the layer too.
  */
 export const NB_SKEW_S = 2 * 60
-/** No date a layer gives is taken as a hint before v2 began (lib/tv/tape.ts V2_EPOCH; repeated here, as tape.ts imports this module's neighbours). */
-const V2_EPOCH_S = 1787455607
 /** Builder keys whose first use (the hint keyStatus looks from) one reader keeps. */
 export const TV_FIRST_USE_KEPT = 4096
 /** Layers opened for their survey dates in one batch at most (noteFirstUse). */
@@ -443,13 +442,7 @@ export class TvTerrainReader {
     const open = mayOpen && (!st || st.s === 'unknown') && (openedAt === undefined || ev.created_at < openedAt)
     if (open) {
       touch(this.firstUseOpened, ev.pubkey, ev.created_at)
-      const enc = layerShape(ev)?.encrypted
-      const text = enc ? await decryptForRegion(this.regionKey(base).key, enc).catch(() => null) : null
-      const plain = text ? parsePlaintext(text) : null
-      for (const pl of plain?.planes ?? []) {
-        const s1 = (pl as { survey?: unknown; surveyed?: unknown }).surveyed
-        if ((pl as { survey?: unknown }).survey === true && Number.isInteger(s1) && (s1 as number) >= V2_EPOCH_S && (s1 as number) < at) at = s1 as number
-      }
+      at = await layerFirstUse(ev, this.regionKey(base).key)
     }
     const was = this.firstUse.get(ev.pubkey)
     if (was === undefined || at < was) touch(this.firstUse, ev.pubkey, at)

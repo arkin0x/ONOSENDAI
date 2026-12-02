@@ -85,7 +85,8 @@ describe('the cards in the bar', () => {
     // A portal build's PORTAL and PORTAL NAME after the four and ROOM (hud/deploy/portalCards.tsx; none for any other shard).
     // Known when the deck opens, there; arriving later (a part that makes it a portal), at the end of the item cards (§3.3).
     expect(BAR).toContain('? [turnCard, scaleCard, heightCard, stepCard, roomCard, ...(portalFirst ? portalCards : []), linkCard, walkCard, earthCard, spinCard, ...(portalFirst ? [] : portalCards)]')
-    expect(BAR).toContain('? [heightCard, stepCard, roomCard, ...audioCards]')
+    // Audio opens on FADE START then FADE END, before the four (owner, 2026-12-02).
+    expect(BAR).toContain('? [...audioLead, heightCard, stepCard, roomCard, ...audioRest]')
     expect(BAR).toContain('? [turnCard, heightCard, stepCard, roomCard, earthCard, spinCard]')
     expect(BAR).toContain(': [heightCard, stepCard, roomCard]')
   })
@@ -104,8 +105,8 @@ describe('the cards in the bar', () => {
 
 describe('the room\'s height and HOSAKA\'s yes (review of #1030, round 2)', () => {
   it('the automatic height steps off the room\'s height within discovery\'s reach, never past it; a tap may go past', () => {
-    expect(BAR).toContain('outsideHeight(avoid, autoMax)')
-    expect(BAR).toContain('outsideHeight(avoid, ceiling)')
+    expect(BAR).toContain('clearOf(want, avoid, autoMax)')
+    expect(BAR).toContain('clearOf(height, avoid, ceiling)')
   })
 
   it('HOSAKA\'s yes is deaf for a moment on the bar and in the chest composer alike', () => {

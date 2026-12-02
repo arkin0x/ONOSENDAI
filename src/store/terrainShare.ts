@@ -71,6 +71,7 @@ import {
 } from '../lib/terrain/blockLayer'
 import { OPEN_GROUND, isBaseGround, isGroundRevision, readSurveyed, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { readLayer, type KeyStatus } from '../lib/terrain/layerReader'
+import { layerFirstUse } from '../lib/terrain/builderStatus'
 import { deviceKeys, ensureBuilderKey, namedKey, noteFound, onBuilderChange, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
 import { onActionSigned } from '../lib/terrain/builderTags'
 import { putMany, request } from '../lib/idb'
@@ -101,6 +102,8 @@ export const LAYER_CONTENT = ''
 export const STATUS_FRESH_MS = 60_000
 /** How long a key whose status could not be read waits before it is asked again (ms). */
 export const UNKNOWN_FRESH_MS = 30_000
+/** Layers opened for their survey dates in one chunk's read at most (stackChunk, a builder key's first use): a flood of layers under throwaway keys opens a few, never all. */
+export const FIRST_USE_OPENS = 8
 
 // ---------------------------------------------------------------------------------------------------------------
 // What this module needs from the world, swapped out in tests.
@@ -114,8 +117,13 @@ export interface ShareDeps {
   publish: (ev: NostrEvent) => Promise<{ ok: boolean; reason?: string }>
   /** Read from the canonical relay alone. */
   query: (filter: Filter) => Promise<NostrEvent[]>
-  /** What an author's movement actions say of some of their builder keys (named, retired, unnamed; unknown when they cannot be read). */
-  keyStatus: (author: string, keys: string[]) => Promise<Map<string, KeyStatus>>
+  /**
+   * What an author's movement actions say of some of their builder keys
+   * (named, retired, unnamed; unknown when they cannot be read), with where
+   * each was in use (`hints`, unix s: lib/terrain/builderStatus.ts
+   * layerFirstUse), so a naming too far back for the pages is found.
+   */
+  keyStatus: (author: string, keys: string[], hints?: ReadonlyMap<string, number>) => Promise<Map<string, KeyStatus>>
   /** A chunk's ground at a revision (DECK-0009 §3.10). */
   ground: (base: ChunkBase, revision: GroundRevision) => Promise<Uint8Array>
   muted: () => ReadonlySet<string>
@@ -1646,8 +1654,12 @@ export function chunksAround(at: Position, plane: number, ring = READ_RING): Chu
   return out
 }
 
-/** Builder keys' status, read from the relay at most once a minute per key; a read that fails knows nothing yet. */
-async function statusesOf(author: string, list: string[]): Promise<Map<string, KeyStatus>> {
+/**
+ * Builder keys' status, read from the relay at most once a minute per key; a
+ * read that fails knows nothing yet. `hintsFor` gives where the keys to be
+ * asked were in use (ShareDeps keyStatus `hints`), worked out only for those.
+ */
+async function statusesOf(author: string, list: string[], hintsFor?: (keys: string[]) => Promise<Map<string, number>>): Promise<Map<string, KeyStatus>> {
   const out = new Map<string, KeyStatus>()
   const now = current().now()
   const ask: string[] = []
@@ -1658,7 +1670,7 @@ async function statusesOf(author: string, list: string[]): Promise<Map<string, K
   }
   if (ask.length) {
     let got: Map<string, KeyStatus>
-    try { got = await current().keyStatus(author, ask) } catch { got = new Map() }
+    try { got = await current().keyStatus(author, ask, hintsFor ? await hintsFor(ask) : undefined) } catch { got = new Map() }
     for (const k of ask) {
       const st = got.get(k) ?? 'unknown'
       out.set(k, st)
@@ -1744,13 +1756,20 @@ export async function readChunks(bases: ChunkBase[]): Promise<void> {
   // Every builder key here asked after together (each author's keys in one lookup, a few authors at a time), before
   // any chunk is stacked: a chunk three people built in never waits for three lookups one after another, nor the next
   // chunk for its own.
+  // Each with where the key was first in use among all the chunks read (firstUseHints), as stackChunk asks: a status
+  // asked here without it would be kept as unknown, and a naming found only near first use never found.
   const keysOf = new Map<string, Set<string>>()
-  for (const [lookupId, base] of byLookup) for (const [author, ks] of candidates(s, base, lookupId).byAuthor) {
-    const set = keysOf.get(author) ?? new Set<string>()
-    for (const k of ks) set.add(k)
-    keysOf.set(author, set)
+  const reads: HintChunk[] = []
+  for (const [lookupId, base] of byLookup) {
+    const { list, byAuthor } = candidates(s, base, lookupId)
+    reads.push({ list, rkey: chunkRegionKey(base).key, opens: { n: 0 } })
+    for (const [author, ks] of byAuthor) {
+      const set = keysOf.get(author) ?? new Set<string>()
+      for (const k of ks) set.add(k)
+      keysOf.set(author, set)
+    }
   }
-  await inParallel([...keysOf], RELAY_AT_ONCE, ([author, ks]) => statusesOf(author, [...ks]))
+  await inParallel([...keysOf], RELAY_AT_ONCE, ([author, ks]) => statusesOf(author, [...ks], firstUseHints(author, reads)))
   for (const [lookupId, base] of byLookup) {
     await stackChunk(s, base, lookupId)
     s.read.add(chunkKey(base))
@@ -1764,6 +1783,31 @@ export async function readChunks(bases: ChunkBase[]): Promise<void> {
  * others of its own on the same connection.
  */
 export const RELAY_AT_ONCE = 3
+
+/** A chunk's layers being read, its region key, and how many of them have been opened for a first use. */
+interface HintChunk { list: readonly NostrEvent[]; rkey: Uint8Array; opens: { n: number } }
+
+/**
+ * Where an author's builder keys were in use, for their status (ShareDeps keyStatus `hints`): each key's earliest
+ * layer among `chunks`, opened with its chunk's key for its survey date (lib/terrain/builderStatus.ts layerFirstUse).
+ * Each chunk opens at most FIRST_USE_OPENS, its dates past that read from created_at: a flood of layers under
+ * throwaway keys opens a few, never all. Worked out only for the keys asked (statusesOf).
+ */
+function firstUseHints(author: string, chunks: readonly HintChunk[]): (keys: string[]) => Promise<Map<string, number>> {
+  return async (ks) => {
+    const out = new Map<string, number>()
+    for (const k of ks) {
+      let first: NostrEvent | null = null
+      let from: HintChunk | null = null
+      for (const c of chunks) for (const ev of c.list) {
+        if (ev.pubkey === k && layerShape(ev)!.author === author && (!first || ev.created_at < first.created_at)) { first = ev; from = c }
+      }
+      if (!first || !from) continue
+      out.set(k, from.opens.n++ < FIRST_USE_OPENS ? await layerFirstUse(first, from.rkey) : first.created_at)
+    }
+    return out
+  }
+}
 
 /** Run `f` over `items`, at most `n` at a time. */
 async function inParallel<T>(items: readonly T[], n: number, f: (item: T) => Promise<unknown>): Promise<void> {
@@ -1868,9 +1912,10 @@ async function stackChunk(s: Session, base: ChunkBase, lookupId: string): Promis
   const d = current()
   const key = chunkKey(base)
   const { list, allowed, byAuthor } = candidates(s, base, lookupId)
-  const status = new Map<string, KeyStatus>()
-  for (const [author, ks] of byAuthor) for (const [k, st] of await statusesOf(author, ks)) status.set(`${author}|${k}`, st)
   const { key: rkey } = chunkRegionKey(base)
+  const here: HintChunk[] = [{ list, rkey, opens: { n: 0 } }]
+  const status = new Map<string, KeyStatus>()
+  for (const [author, ks] of byAuthor) for (const [k, st] of await statusesOf(author, ks, firstUseHints(author, here))) status.set(`${author}|${k}`, st)
   const memo = decodedOf.get(s) ?? new Map<string, Map<string, Decoded>>()
   decodedOf.set(s, memo)
   const had = memo.get(key)

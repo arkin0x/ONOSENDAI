@@ -103,17 +103,19 @@
  * whichever of TURN, SCALE, HEIGHT and STEP the mode has, in the room's red: SEALED IN ROOM | NOT SEALED - OUTSIDE (owner rulings 2026-11-30; the words, owner 2026-12-02). OUTSIDE at the room's own
  * height moves one height up (useShards chooseRoomOutside), so nothing left
  * out lands in the public bag beside the door (DECK-0004 §3.7.4). A MOVE or
- * EDIT starts OUTSIDE (it keeps its own bag, review of #633).
+ * EDIT keeps its own bag (review of #633): from outside it starts OUTSIDE,
+ * and one already sealed in the room starts SEALED IN ROOM, where a tap
+ * takes it out (owner, 2026-12-02: a move may leave its room).
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, AudioWaveform, Blocks, Cloud, Coins, Compass, Cpu, DoorClosedLocked, Eye, Footprints, Globe, Grid3x3, Hash, Link, LoaderCircle, MapPin, Maximize2, MessageSquareText, Move, Package, Play, Repeat, RotateCcw, Rotate3d, Scaling, Scan, Scissors, Shapes, TriangleAlert, Users, Volume2, type LucideIcon } from 'lucide-react'
-import { roomOf } from '../lib/doors'
+import { inRoom, roomOf } from '../lib/doors'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
 import { clampWhole, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
-import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, outsideHeight, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel } from '../store/useShards'
+import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, ownDoors, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel } from '../store/useShards'
 import { leadsToItself, portalDraftKey, usePlacesPortal, usePortalDraft } from '../store/portalDraft'
 import { cancelPortalSelect, confirmPortalSelect } from '../store/usePortals'
 import { usePortalCards } from './deploy/portalCards'
@@ -149,6 +151,22 @@ import { PayTerms } from './ui/PayTerms'
 import { CardControls, CardFoot, CardValue, Choice, DeployCards, type DeployCardSpec } from './deploy/DeployCards'
 import { stripFor, type Strip, type StripIcon } from './deploy/strip'
 import { useAskArmed } from './deploy/askGuard'
+
+/**
+ * Where a placement left OUTSIDE goes from `h` when `h` is a room's own height
+ * (`avoid`, rooms holding the point): up past every such height, or down past
+ * them when up would pass `ceiling`, as outsideHeight does for one room; `h`
+ * when it is no room's height; null when neither way is free.
+ */
+export function clearOf(h: number, avoid: ReadonlySet<number>, ceiling: number): number | null {
+  if (!avoid.has(h)) return h
+  let up = h
+  while (avoid.has(up)) up++
+  if (up <= ceiling) return up
+  let down = h
+  while (avoid.has(down)) down--
+  return down >= 0 ? down : null
+}
 
 /**
  * The bar's classes. `pad` is whether the controls pad is on screen: with it,
@@ -569,17 +587,23 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   }, [planned, bagRows, height, bag, me, sealingId, editRow, plane, held])
   // Too big for its bag even with entries moved out: the deploy would refuse it, so the button is off and the BAG row says what to do.
   const tooBig = !!meter?.refusal || !!meter?.objectRefusal
-  // A MOVE or EDIT keeps its own bag (review of #633): a room under it is offered (the ROOM card on OUTSIDE), never taken on its own.
-  const offer = useMemo(
-    () => (pending && moving && !sealMove ? autoRoomFor({ mine, pending, deployLeaveOut: leaveOut, deployDoorHeight: chosenRoom, deployHeight: height, deployRoomSnap: snap, deploySealMove: true }, me, cursor, plane) : null),
-    [pending, moving, sealMove, mine, leaveOut, chosenRoom, height, snap, me, cursor, plane],
-  )
   // The room of yours under the cursor, whether this placement goes IN ROOM or
-  // OUTSIDE it: the ROOM card's (owner rulings 2026-11-30). For a MOVE or EDIT it is the offer.
-  const roomUnder = useMemo(
-    () => (pending ? autoRoomFor({ mine, pending, deployLeaveOut: [], deployDoorHeight: chosenRoom, deployHeight: height, deployRoomSnap: snap, deploySealMove: true }, me, cursor, plane) : null),
-    [pending, mine, chosenRoom, height, snap, me, cursor, plane],
-  )
+  // OUTSIDE it: the ROOM card's (owner rulings 2026-11-30), for a MOVE or EDIT
+  // too, a room it was taken out of included, so the card stays to put it back.
+  // A MOVE or EDIT of something sealed in a room of yours: that room's door, while its room holds the cursor.
+  const movedFrom = useMemo(() => {
+    const id = movingId(pending)
+    const from = id ? mine.find((m) => m.eventId === id)?.room?.doorId : undefined
+    const door = from ? ownDoors(mine, me).find((d) => d.eventId === from) : undefined
+    return door && door.plane === plane && inRoom(door.at, door.height, cursor) ? door : null
+  }, [pending, mine, me, plane, cursor])
+  const roomUnder = useMemo(() => {
+    if (!pending) return null
+    const under = autoRoomFor({ mine, pending, deployLeaveOut: [], deployDoorHeight: chosenRoom, deployHeight: height, deployRoomSnap: snap, deploySealMove: true }, me, cursor, plane)
+    // Its own room, even one you have closed (autoRoomFor skips it, and may name
+    // a room around it), so the card stays to put it back.
+    return movedFrom && (!under || movedFrom.height < under.height) ? movedFrom : under
+  }, [pending, mine, chosenRoom, height, snap, me, cursor, plane, movedFrom])
   // A tap on the status line flips to the card that fixes it (DeployCards `jump`).
   const [jump, setJump] = useState<{ id: string; n: number } | null>(null)
   // A chest with shards aimed inside: where each is, with its reach, in
@@ -615,20 +639,28 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // A room of yours under the cursor that this placement is left OUTSIDE of:
   // its own height there is the public bag beside its door (DECK-0004
   // §3.7.4), so nothing here ever lands on it (owner ruling 2026-11-30).
-  const leftOutOf = !sealing ? (moving ? offer : roomUnder) : null
-  const avoid = leftOutOf?.height ?? null
+  // Rooms of yours around it are stepped over too: left out of a room inside
+  // another, the outer room's height is the bag beside the outer door.
+  const leftOutOf = !sealing ? roomUnder : null
+  const avoidKey = useMemo(() => {
+    if (!leftOutOf) return ''
+    const hs = ownDoors(mine, me).filter((d) => d.plane === plane && d.height >= leftOutOf.height && inRoom(d.at, d.height, cursor)).map((d) => d.height)
+    return [...new Set([leftOutOf.height, ...hs])].sort((a, b) => a - b).join(',')
+  }, [leftOutOf, mine, me, plane, cursor])
+  const avoid = useMemo(() => new Set(avoidKey ? avoidKey.split(',').map(Number) : []), [avoidKey])
   useEffect(() => {
     // Once placed, its height is fixed with its place, whatever the cursor does while the modal is filled.
     if (!heightAuto || !fitting || filling) return
     const want = fitH ?? autoMax
     // Never past discovery's reach (autoMax, owner 2026-11-14): a room at 12 sends it to 11, not 13.
-    const to = avoid !== null && want === avoid ? outsideHeight(avoid, autoMax) ?? want : want
+    const to = clearOf(want, avoid, autoMax) ?? want
     if (to !== useShards.getState().deployHeight) useShards.getState().setDeployHeight(to)
   }, [heightAuto, fitting, fitH, autoMax, filling, avoid])
-  // A MOVE or EDIT starts OUTSIDE: at the room's own height it goes one up too (one down at the limit).
+  // A MOVE or EDIT left OUTSIDE (from outside the room, or taken out of it): at
+  // a room's own height it goes up past it too (down at the limit).
   useEffect(() => {
-    if (!moving || avoid === null || height !== avoid) return
-    const off = outsideHeight(avoid, ceiling)
+    if (!moving || !avoid.has(height)) return
+    const off = clearOf(height, avoid, ceiling)
     if (off === null) return
     useShards.setState({ deployHeightAuto: false })
     useShards.getState().setDeployHeight(off)
@@ -726,7 +758,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     bagRefusal: meter?.refusal ? { line: bagTooBigLine(bagRows.length > 0, sealingId !== null), detail: meter.refusal } : null,
     placedHere: here && !working,
     roomName: sealing?.name ?? null,
-    outsideStuck: avoid !== null && height === avoid && leftOutOf ? leftOutOf.name : null,
+    outsideStuck: leftOutOf && avoid.has(height) ? (height === leftOutOf.height ? leftOutOf.name : ownDoors(mine, me).find((d) => d.plane === plane && d.height === height && inRoom(d.at, d.height, cursor))?.name ?? leftOutOf.name) : null,
     chestName: intoChest ? chestName ?? '' : null,
     cardsLocal: cardsLocal ? { note: CARDS_LOCAL_NOTE } : null,
     leftRegion: moving && movedRegion !== null && region !== movedRegion,
@@ -747,7 +779,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
 
   // ---- The cards, most used first (TURN, SCALE, HEIGHT, STEP, owner 2026-12-02), the bag's last (the approved design, owner 2026-11-30). ----
   const st = useShards.getState
-  const room = sealing ?? (moving ? offer : roomUnder)
+  const room = sealing ?? roomUnder
   const roomIn = sealing !== null
   // A door moving stays in the bag that holds it (R7): its room is shown, not chosen.
   const roomFixed = door && moving
@@ -768,9 +800,27 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             disabled={roomFixed}
             title={roomFixed ? 'A door moving stays in the bag that holds it' : roomIn ? 'Sealed in the room: only whoever opens the door finds it. Tap to leave it outside' : 'Beside the door, in the ordinary bag: anyone viewing here can find it. Tap to seal it in the room'}
             onPick={() => {
-              if (roomIn) { if (moving) st().setDeploySealMove(false); else st().chooseRoomOutside(roomOf(room.at, room.plane, room.height), room.height) }
-              else if (moving) st().setDeploySealMove(true)
-              else st().setDeployLeaveOut(null)
+              const key = roomOf(room.at, room.plane, room.height)
+              if (!roomIn) {
+                st().setDeployLeaveOut(null)
+                if (!moving) return
+                if (movedFrom && roomOf(movedFrom.at, movedFrom.plane, movedFrom.height) === key) {
+                  // Back into the room it was taken out of: its own bag again, at the room's height, as it
+                  // started (closed or not, and never the room around it).
+                  if (st().deployHeight !== room.height) {
+                    useShards.setState({ deployHeightAuto: false })
+                    st().setDeployHeight(room.height)
+                  }
+                  return
+                }
+                // From outside, a MOVE or EDIT is sealed in only when asked.
+                st().setDeploySealMove(true)
+                return
+              }
+              // A MOVE or EDIT asked in is let go; one that already lives in this room is
+              // left out of it, one height up, as any placement is (owner, 2026-12-02: a move may leave its room).
+              if (moving) st().setDeploySealMove(false)
+              st().chooseRoomOutside(key, room.height)
             }}
           >{roomIn ? <><DoorClosedLocked size={12} strokeWidth={2.25} aria-hidden /> SEALED IN ROOM</> : <><Users size={12} strokeWidth={2.25} aria-hidden /> NOT SEALED - OUTSIDE</>}</Choice>
         </CardControls>
@@ -805,7 +855,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // In a room the room's height holds; a door moving keeps its own (R7): either way, shown with its key's price, not stepped.
   const heightFixed = !!snap || (door && moving)
   const lowest = door ? 1 : 0
-  const skip = (h: number, by: number): number => (avoid !== null && h === avoid ? h + by : h)
+  const skip = (h: number, by: number): number => { while (avoid.has(h)) h += by; return h }
   const stepHeight = (by: number): void => {
     const s = st()
     const next = skip(s.deployHeight + by, by)
@@ -960,10 +1010,13 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   } : null
 
   const audioCards = pending.type === 'audio' ? fadeCards({ audio: pending.audio, height, fadeRoom, cursor, step, bind }) : []
+  const audioLead = audioCards.filter((c) => c.id === 'fade' || c.id === 'fadeend')
+  const audioRest = audioCards.filter((c) => c.id !== 'fade' && c.id !== 'fadeend')
   const bagCardList = intoChest ? [] : bagCards({ height, bag, existing: existing?.count ?? 0, claimable: moneyRowShown(pending, existing), room: sealing !== null, meter, others: bagRows.length > 0 })
 
   // TURN, SCALE, HEIGHT, STEP lead every mode, in that order, whichever of them it has (owner, 2026-12-02: "rotation
   // needs to be first. i use it the most. rotation, scale, height, step"); the rest keep their order after them.
+  // Audio alone opens on how far it carries, FADE START (TRIGGER ZONE for a one-shot) then FADE END, before the four (owner, 2026-12-02).
   const ordered: Array<DeployCardSpec | null> = intoChest
     ? [turnCard, scaleCard, stepCard, walkCard, earthCard, spinCard]
     : door && !moving
@@ -976,7 +1029,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             // A portal build's PORTAL and PORTAL NAME cards after the four and ROOM (PR #1013); arriving later, at the end of the item cards (portalFirst).
             ? [turnCard, scaleCard, heightCard, stepCard, roomCard, ...(portalFirst ? portalCards : []), linkCard, walkCard, earthCard, spinCard, ...(portalFirst ? [] : portalCards)]
             : pending.type === 'audio'
-              ? [heightCard, stepCard, roomCard, ...audioCards]
+              ? [...audioLead, heightCard, stepCard, roomCard, ...audioRest]
               : pending.type === 'seed'
                 ? [turnCard, heightCard, stepCard, roomCard, earthCard, spinCard]
                 : [heightCard, stepCard, roomCard]

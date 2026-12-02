@@ -34,6 +34,21 @@ export const HINT_AFTER_S = 10 * 60
  */
 export const NEAR_KEYS_MAX = 8
 
+/**
+ * In the game ('after'), pages of HINT_PAGE read back from a key's earliest
+ * point (its oldest layer on the relay, or the caller's hint when earlier).
+ * A layer keeps only its newest version, so a key's oldest layer drifts later
+ * every time its chunks are built again: on 2026-12-02 the owner's key with
+ * 82 layers had its oldest 2,650 of his moves after its naming, and the
+ * survey dates of its chunks lay 439 to 10,456 moves after it, so the four
+ * pages a hint gets found it from one chunk of 82. From the oldest layer,
+ * 20 pages (5,000 moves) find it from every chunk.
+ */
+export const NEAR_FAR_PAGES = 20
+
+/** Pages read near first use in one check at most, across all the author's keys (8 throwaway keys never cost more than this). */
+export const NEAR_PAGES_MAX = 40
+
 /** Pages of a key's own layers read to find its oldest (each layer is one chunk; most keys have far fewer). */
 export const LAYER_PAGES = 3
 export const LAYER_PAGE = 100
@@ -84,7 +99,9 @@ export interface KeyStatusMore {
    *   pages are not read for it.
    * - 'after' (the in-game viewer): only for keys the pages from the newest
    *   could not reach, and judged with everything those pages hold, so a
-   *   retirement written there without its R tag still counts.
+   *   retirement written there without its R tag still counts. Read further
+   *   back from a key's earliest point (NEAR_FAR_PAGES), within one budget
+   *   a check (NEAR_PAGES_MAX).
    * See keyStatusOn for what each gives up.
    */
   nearFirstUse?: 'before' | 'after'
@@ -121,8 +138,10 @@ export interface AuthorWalk {
  * Near first use is there because the pages from the newest end: the
  * owner's key named on 2026-11-25 lay 19,446 actions back a week later, past
  * the 10,000 the pages read, so none of its 80 layers counted, on Cyberspace
- * TV or in the game (2026-12-02). From the key's oldest layer the naming was
- * 441 actions back: one or two pages.
+ * TV or in the game (2026-12-02). From the earliest survey date among its
+ * layers the naming was 439 actions back: one or two pages. From the key's
+ * oldest layer it was 2,650 back, which is why the game reads further from
+ * there (NEAR_FAR_PAGES).
  *
  * 'before' (TV) looks there first and takes a naming found there on the
  * retirements the R index gives: one retired without its R tag (against
@@ -186,11 +205,15 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
       // The earlier first: it is the nearer the naming.
       points.set(k, [...new Set([oldest, hint].filter((t): t is number => typeof t === 'number'))].sort((a, b) => a - b))
     }
+    // In the game the earliest point is read further back (NEAR_FAR_PAGES), and every page counts against one budget.
+    let spent = 0
     for (const [k, list] of points) {
-      for (const point of list) {
+      for (const [i, point] of list.entries()) {
         if (!left.includes(k)) break
         let until = point + HINT_AFTER_S
-        for (let page = 0; page < HINT_PAGES && left.includes(k); page++) {
+        const pages = more.nearFirstUse === 'after' && i === 0 ? NEAR_FAR_PAGES : HINT_PAGES
+        for (let page = 0; page < pages && left.includes(k) && (more.nearFirstUse !== 'after' || spent < NEAR_PAGES_MAX); page++) {
+          spent++
           const got = await ask({ kinds: [ACTION], authors: [author], limit: HINT_PAGE, until })
           if (got.trouble) return false
           const fresh = got.events.filter((e) => !nearIds.has(e.id))

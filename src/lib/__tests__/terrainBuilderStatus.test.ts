@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import type { Filter } from 'nostr-tools/filter'
-import { DEEP_UNKNOWN_MS, type AuthorWalk, HINT_PAGE, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, NEAR_KEYS_MAX, keyStatusOn, type AskRelay } from '../terrain/builderStatus'
+import { DEEP_UNKNOWN_MS, type AuthorWalk, HINT_PAGE, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, NEAR_FAR_PAGES, NEAR_KEYS_MAX, NEAR_PAGES_MAX, keyStatusOn, type AskRelay } from '../terrain/builderStatus'
 import type { NostrEvent } from '../events'
 
 const HEX = /^[0-9a-f]{64}$/
@@ -246,7 +246,10 @@ describe('the in-game viewer: the pages from the newest, then near first use (20
     const k = getPublicKey(generateSecretKey())
     const { author, held } = longHistory(k)
     held.push(fake(author, at(10_400) + 1, [['builder-retire', k]]))
-    expect((await keyStatusOn(canonicalLike(held), author, [k], yes, undefined, { nearFirstUse: 'after' })).get(k)).toBe('void')
+    const asked: Filter[] = []
+    expect((await keyStatusOn(canonicalLike(held, asked), author, [k], yes, undefined, { nearFirstUse: 'after' })).get(k)).toBe('void')
+    // Decided in the pages: nothing near first use is asked.
+    expect(asked.some((f) => f.kinds?.[0] === 33339 || f.limit === HINT_PAGE)).toBe(false)
     // TV takes the naming on the R index alone and misses it (its trade, builderStatus.ts).
     expect((await keyStatusOn(canonicalLike(held), author, [k], yes, undefined, { nearFirstUse: 'before' })).get(k)).toBe('valid')
   })
@@ -274,6 +277,39 @@ describe('the in-game viewer: the pages from the newest, then near first use (20
     const { author, held } = longHistory(k)
     held.push(fake(author, at(50) + 1, [['builder-retire', k]]))
     expect((await keyStatusOn(canonicalLike(held), author, [k], yes, undefined, { nearFirstUse: 'after' })).get(k)).toBe('void')
+  })
+
+  it('valid: the key\'s oldest layer 2,650 moves after its naming, as the owner\'s key with 82 layers on 2026-12-02 (its chunks rebuilt since)', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const author = getPublicKey(generateSecretKey())
+    const held = [fake(author, T0 - 5), fake(author, T0, [['builder', k]]), layer(k, at(2_650)), layer(k, at(9_000))]
+    for (let i = 1; i <= 10_500; i++) held.push(fake(author, at(i)))
+    const asked: Filter[] = []
+    const exhausted = new Set<string>()
+    // A chunk's own hint (its survey date) thousands of moves after the naming too: the oldest layer is the earliest point.
+    const got = await keyStatusOn(canonicalLike(held, asked), author, [k], yes, undefined, { hints: new Map([[k, at(7_000)]]), exhausted, nearFirstUse: 'after' })
+    expect(got.get(k)).toBe('valid')
+    expect(exhausted.size).toBe(0)
+    // Read back from the oldest layer, more than the four pages a hint gets, never more than NEAR_FAR_PAGES.
+    const near = asked.filter((f) => f.limit === HINT_PAGE)
+    expect(near.length).toBeGreaterThan(4)
+    expect(near.length).toBeLessThanOrEqual(NEAR_FAR_PAGES)
+    // TV reads only four pages from each point and stays unknown here (it gets the survey dates of every layer it shows).
+    expect((await keyStatusOn(canonicalLike(held), author, [k], yes, undefined, { hints: new Map([[k, at(7_000)]]), nearFirstUse: 'before' })).get(k)).toBeUndefined()
+  })
+
+  it(`near first use reads ${NEAR_PAGES_MAX} pages a check at most, across every key of the author (layers under throwaway keys never named)`, async () => {
+    const keys = Array.from({ length: NEAR_KEYS_MAX }, () => getPublicKey(generateSecretKey()))
+    const author = getPublicKey(generateSecretKey())
+    const held: NostrEvent[] = []
+    for (let i = 1; i <= 16_000; i++) held.push(fake(author, at(i)))
+    for (const [j, k] of keys.entries()) held.push(layer(k, at(15_000 - j * 1_500)))
+    const asked: Filter[] = []
+    const exhausted = new Set<string>()
+    const got = await keyStatusOn(canonicalLike(held, asked), author, keys, yes, undefined, { exhausted, nearFirstUse: 'after' })
+    expect(keys.every((k) => got.get(k) === undefined)).toBe(true)
+    expect(exhausted.size).toBe(NEAR_KEYS_MAX)
+    expect(asked.filter((f) => f.limit === HINT_PAGE)).toHaveLength(NEAR_PAGES_MAX)
   })
 
   it(`at most ${NEAR_KEYS_MAX} keys a check are looked for near first use; the rest stay unknown`, async () => {

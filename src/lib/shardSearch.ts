@@ -81,3 +81,9 @@ export function filterTree<T>(
   const folders = built.folders.map((n) => walk(n, false)).filter((k) => k !== null).map((k) => k!.node)
   return { folders, items: built.items.filter(hit), open }
 }
+
+/** Folders a search has tapped open or shut, by the search they were tapped under (hud/ShardFolders). */
+export interface SearchFolds { key: string; open: Record<string, boolean> }
+
+/** No search, no folds tapped under one. */
+export const NO_FOLDS: SearchFolds = { key: '', open: {} }

@@ -66,7 +66,7 @@
  * avatar is otherwise never see-through (AvatarShape, DECK-0003 §3.3).
  */
 
-import { useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Group, Material, Vector3, type Quaternion } from 'three'
 import { facingTurn, headingPair } from '../lib/facing'
@@ -112,6 +112,8 @@ export function Avatar(): JSX.Element | null {
   const ghost = useRef(new WalkGhost())
   // Settings > Chain settling: the outline is drawn only while it is on.
   const settleShown = useChainSettleShown()
+  // Turned off, the outline forgets where it stood, so turned on again it starts fresh at the proven head.
+  useEffect(() => { if (!settleShown) ghost.current.reset() }, [settleShown])
   // What is drawn, measured for the tap (TapTarget), as OtherAvatar does.
   const drawn = useRef<Group>(null)
   // Looking at a shard means the origin is that shard, not you: drawing your
@@ -227,9 +229,6 @@ export function Avatar(): JSX.Element | null {
             if (m) { m.transparent = true; m.opacity = GHOST_OPACITY * shown.fade * gate }
           })
         }
-      } else {
-        // Not drawn (Settings > Chain settling off): nothing to work out, and turned on it starts fresh at the proven head.
-        ghost.current.reset()
       }
     } else {
       ghost.current.reset()

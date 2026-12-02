@@ -5,7 +5,7 @@
  * chain trail toggle, not buttons. Each on its own row, each with a title and
  * short subtitle in gray", then moved together into a View panel).
  *
- * Fifteen Field rows with a Switch each, in five groups under subheadings
+ * Twenty Field rows with a Switch each, in five groups under subheadings
  * with a rule between them (arkinox, 2026-11-22): Protocol visualization
  * (Chain trail, Chain settling, Terrain dots, hX boxes, Region keys, Spatial Audio), Movement
  * (Gravity in WALK, Hard Mode Gravity, Fluid WALK, Optimize chain), Interface
@@ -109,7 +109,7 @@ const ROWS: Array<[string, string, string]> = [
   ['view-walk-fluid', 'Fluid WALK', 'Hold to glide. Moves still land on whole gibsons.'],
   ['view-walk-limits', 'Optimize chain', WALK_LIMITS_HINT],
   ['view-chain-trail', 'Chain trail', 'The red line of your movement history.'],
-  ['view-chain-settle', 'Chain settling', 'An outline where your chain is and a box around each move as it lands.'],
+  ['view-chain-settle', 'Chain settling', 'An outline and a box as each move lands on your chain.'],
   ['view-region-keys', 'Region keys', 'Green cages on the regions you hold keys for.'],
   ['view-headlamp', 'Headlamp', 'Light shards and nearby blocks from your view.'],
   ['view-spatial-audio', 'Spatial Audio', 'See spatial audio sources and fade perimeters.'],
@@ -352,7 +352,7 @@ describe('the Settings panel', () => {
   })
 
   it('Chain settling starts off for everyone, turns on and off, and is kept for each identity on its own (owner, 2026-12-02)', () => {
-    expect([CHAIN_SETTLE_TITLE, CHAIN_SETTLE_HINT]).toEqual(['Chain settling', 'An outline where your chain is and a box around each move as it lands.'])
+    expect([CHAIN_SETTLE_TITLE, CHAIN_SETTLE_HINT]).toEqual(['Chain settling', 'An outline and a box as each move lands on your chain.'])
     const me = useCyberspace.getState().identity
     const other = { pubkey: 'c4'.repeat(32), npub: 'npub-other' }
     expect(movesToKv(CHAIN_SETTLE_PREFIX + me.pubkey)).toBe(true)

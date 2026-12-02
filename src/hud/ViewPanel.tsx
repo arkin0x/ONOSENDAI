@@ -10,8 +10,8 @@
  * owner's order (arkinox, 2026-11-22: "let's group the settings in the
  * Settings panel with subheadings and HRs"; SETTINGS_GROUPS below):
  * Protocol visualization (chain trail, chain settling, terrain dots, hX
- * boxes, region keys, spatial audio), Movement (gravity, hard mode gravity, fluid walk, optimize
- * chain), Interface (look sphere), Effects (headlamp, glow, hide avatar,
+ * boxes, region keys, spatial audio), Movement (gravity, hard mode
+ * gravity, fluid walk, optimize chain), Interface (look sphere), Effects (headlamp, glow, hide avatar,
  * sound effects) and Sync (sync hidden list). Interface also holds the
  * screen's two ways, SHOW EVERYTHING and NEWCOMER VIEW
  * (hud/NewcomerSetting.tsx); in the newcomer view only Interface shows. Each row is a title and a gray line under it, in
@@ -90,7 +90,7 @@ export const SFX_HINT = 'Short game sounds, like the boing when you bounce.'
 
 /** The Chain settling row (owner, 2026-12-02): the outline and boxes drawn as your moves land on your chain, off by default. */
 export const CHAIN_SETTLE_TITLE = 'Chain settling'
-export const CHAIN_SETTLE_HINT = 'An outline where your chain is and a box around each move as it lands.'
+export const CHAIN_SETTLE_HINT = 'An outline and a box as each move lands on your chain.'
 
 /** Hard Mode Gravity's row, in the owner's words (arkinox, 2026-11-22): his dash parts the title from its line. */
 export const HARD_GRAVITY_TITLE = 'Hard Mode Gravity'
@@ -380,7 +380,7 @@ export function ViewPanel(): JSX.Element {
         or your cursor, or changes a proof or your chain. Chain trail draws
         your movement history as a red line. Chain settling shows your moves
         landing on your chain: while you walk ahead of it, a faint outline of
-        you stands where your chain really is, and each move that lands lights
+        you stands where your chain is, and each move that lands lights
         the box its proof covered. It is off unless you turn it on, and kept
         for each identity you sign in as. Terrain dots color each cell by
         its terrain K, how much work a hop there has to compute, from navy for

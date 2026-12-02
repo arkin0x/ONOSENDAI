@@ -676,7 +676,8 @@ describe('speed (arkinox, 2026-11-18: "my walk speed seems slow ... maybe faster
     for (const [name, drive] of walks) {
       jumps = -1
       const most = await aheadWithProofs((req) => phoneProofMs(req, 300), drive, true)
-      ;(await import('node:fs')).appendFileSync('/data/projects/onosendai-scratch/walkrun/stepRun.txt', `${name} ${most}\n`)
+      // Measured 1, 2, 2 and 4: the step WALK walks straight lines between corners.
+      expect(most, name).toBeLessThanOrEqual(6)
       expect(most, name).toBeLessThan(FLUID_EASE_FROM)
       walkKeysReleased()
       useWalk.getState().exit()

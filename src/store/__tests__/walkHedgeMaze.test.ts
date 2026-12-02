@@ -58,7 +58,7 @@ import { useFluidWalk } from '../fluidSwitch'
 import { walkFacing } from '../../lib/walkEye'
 import { useCalibration } from '../../lib/calibration'
 import { withConstrain } from '../../lib/walkConstrain'
-import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
+import { canonicalQuaternion, type AxisDirection, type Position, type ViewAxes } from '../../lib/space'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
 
 type V3 = [number, number, number]
@@ -124,6 +124,8 @@ function corridors(): Array<[ShardModel, V3]> {
 }
 
 const AT: Position = { x: 1n << 40n, y: 1n << 40n, z: 1n << 40n }
+/** The walker's up, as walkStep passes it with gravity along -Y. */
+const UP: AxisDirection = { axis: 'y', dir: 1 }
 const at = (o: V3, from: Position = AT): Position => ({ x: from.x + BigInt(o[0]), y: from.y + BigInt(o[1]), z: from.z + BigInt(o[2]) })
 const wallItem = ([shard, o]: [ShardModel, V3], n: number): WallItem => ({ key: `h${n}-${shard.id}`, at: at(o), height: 84, plane: 1, shard })
 
@@ -149,14 +151,14 @@ describe('hedge modules, step by step (store/walkWalls.ts stepLimit, store/walkS
     const items = corridors().map(wallItem)
     await built(items)
     for (const y of [0, 1, 2, 3]) for (const z of [-1, -2, -3, -6]) {
-      expect(stepLimit(at([1, y, z]), 'x', 1, 1n, items, false, null, 'y').reach).toBe(0n)
-      expect(stepLimit(at([-1, y, z]), 'x', -1, 1n, items, false, null, 'y').reach).toBe(0n)
-      expect(stepLimit(at([3, y, z]), 'x', -1, 1n, items, false, null, 'y').reach).toBe(0n)
+      expect(stepLimit(at([1, y, z]), 'x', 1, 1n, items, false, null, UP).reach).toBe(0n)
+      expect(stepLimit(at([-1, y, z]), 'x', -1, 1n, items, false, null, UP).reach).toBe(0n)
+      expect(stepLimit(at([3, y, z]), 'x', -1, 1n, items, false, null, UP).reach).toBe(0n)
     }
     // A press is that step, with gravity off and on.
     expect(walkStep(at([1, 0, -2]), 'x', 1, 1n, items, false).to).toEqual(at([1, 0, -2]))
     // The gap between back-to-back hedges is not entered from its open end either (the maze's edge, z 2 at x 2).
-    expect(stepLimit(at([2, 0, 2]), 'z', -1, 1n, items, false, null, 'y').reach).toBe(0n)
+    expect(stepLimit(at([2, 0, 2]), 'z', -1, 1n, items, false, null, UP).reach).toBe(0n)
   })
 
   it('the width narrows nothing else: the corridor\'s side line walks the whole maze, past both joints', async () => {
@@ -180,28 +182,40 @@ describe('hedge modules, step by step (store/walkWalls.ts stepLimit, store/walkS
     const slit = thin(0.1)
     await built(slit)
     expect(stepLimit(at([2, 0, 0]), 'z', -1, 1n, slit).reach).toBe(1n)
-    expect(stepLimit(at([2, 0, 0]), 'z', -1, 1n, slit, false, null, 'y').reach).toBe(0n)
+    expect(stepLimit(at([2, 0, 0]), 'z', -1, 1n, slit, false, null, UP).reach).toBe(0n)
     expect(walkStep(at([2, 0, 0]), 'z', -1, 1n, slit, false).to).toEqual(at([2, 0, 0]))
-    // A long step stops at its mouth, a gibson short of the first slit gibson.
-    expect(stepLimit(at([2, 0, 2]), 'z', -1, 3n, slit, false, null, 'y').reach).toBe(2n)
+    // A long step stops at its mouth, a gibson short of the first slit gibson, held by the slit's wall.
+    expect(stepLimit(at([2, 0, 2]), 'z', -1, 3n, slit, false, null, UP).reach).toBe(2n)
+    expect(stepLimit(at([2, 0, 2]), 'z', -1, 3n, slit, false, null, UP).by?.key).toBe(slit[1].key)
+    // A coarse step whose landing is past the slit's far end (z -3) stops at the mouth too.
+    expect(stepLimit(at([2, 0, 3]), 'z', -1, 8n, slit, false, null, UP).reach).toBe(3n)
+    // A walker already in the slit (come down into it) walks out along it, as it always did.
+    expect(stepLimit(at([2, 0, -2]), 'z', 1, 3n, slit, false, null, UP).reach).toBe(3n)
     // Walls 0.2 apart are still a slit (SLIT_WIDTH): the walker fits, but no one means to walk there.
     clearWalls()
     const narrow = thin(0.2)
     await built(narrow)
-    expect(stepLimit(at([2, 0, 0]), 'z', -1, 1n, narrow, false, null, 'y').reach).toBe(0n)
+    expect(stepLimit(at([2, 0, 0]), 'z', -1, 1n, narrow, false, null, UP).reach).toBe(0n)
     // Walls 0.3 apart are a way: it walks in.
     expect(SLIT_WIDTH).toBeLessThan(0.3)
     clearWalls()
     const wide = thin(0.3)
     await built(wide)
-    expect(stepLimit(at([2, 0, 0]), 'z', -1, 2n, wide, false, null, 'y').reach).toBe(2n)
+    expect(stepLimit(at([2, 0, 0]), 'z', -1, 2n, wide, false, null, UP).reach).toBe(2n)
+  })
+
+  it('a walker already standing in the gap between two hedges walks out of its open end', async () => {
+    const items = corridors().map(wallItem)
+    await built(items)
+    // The gap at x 2 is open at z 1.95: from its middle, out along it.
+    expect(stepLimit(at([2, 0, 0]), 'z', 1, 2n, items, false, null, UP).reach).toBe(2n)
   })
 
   it('a step along the walker\'s up is measured along its line alone, as before', async () => {
     const items = corridors().map(wallItem)
     await built(items)
     // Standing in the gap (as a walker who came down into it before): up and down along it are not held by the width.
-    expect(stepLimit(at([2, 0, -2]), 'y', 1, 2n, items, false, null, 'y').reach).toBe(2n)
+    expect(stepLimit(at([2, 0, -2]), 'y', 1, 2n, items, false, null, UP).reach).toBe(2n)
   })
 
   it('corners, crossings, tees, dead ends and blocks: no level step anywhere in a 3 by 3 maze lands in a slit between hedges', async () => {
@@ -223,11 +237,11 @@ describe('hedge modules, step by step (store/walkWalls.ts stepLimit, store/walkS
       for (const [axis, dir] of [['x', 1], ['x', -1], ['z', 1], ['z', -1]] as const) {
         const to = { ...from, [axis]: from[axis] + BigInt(dir) }
         if (!slit(to)) {
-          if (stepLimit(from, axis, dir, 1n, items, false, null, 'y').reach === 1n) open++
+          if (stepLimit(from, axis, dir, 1n, items, false, null, UP).reach === 1n) open++
           continue
         }
         if (stepLimit(from, axis, dir, 1n, items).reach === 1n) alone++
-        if (stepLimit(from, axis, dir, 1n, items, false, null, 'y').reach === 1n) wide++
+        if (stepLimit(from, axis, dir, 1n, items, false, null, UP).reach === 1n) wide++
       }
     }
     // Measured along the line alone, steps went into a slit; with the width, none does, and the open floor still walks.
@@ -324,8 +338,60 @@ describe('fluid WALK in the hedge maze (store/walkFluid.ts)', () => {
         expect(furthest).toBe(-8)
         // Wherever it stopped, the hedge is still beside it.
         const cs = useCyberspace.getState()
-        expect(stepLimit(cs.cursor, 'x', side, 1n, wallItemsAt(cs.plane, cs.cursor), false, null, 'y').reach).toBe(0n)
+        expect(stepLimit(cs.cursor, 'x', side, 1n, wallItemsAt(cs.plane, cs.cursor), false, null, UP).reach).toBe(0n)
       })
     }
   }
 })
+
+/** One face with no thickness, 80 gibsons each way, its height `y(x, z)` (cyberspace axes, gibsons from its origin), holding a walker. */
+function surface(name: string, y: (x: number, z: number) => number, cut: number[] = []): ShardModel {
+  const xs = [-40, ...cut, 40]
+  const vertices: ShardModel['vertices'] = []
+  const faces: Array<[number, number, number]> = []
+  const put = (x: number, z: number): number => {
+    const t = [x, y(x, z), z].map((v) => Math.round(v * 120))
+    const p = t.map((v) => Math.floor(v / 120)) as V3
+    const r = t.map((v, n) => v - p[n] * 120) as V3
+    vertices.push(r.some((v) => v !== 0) ? { p, t: r, c: [1, 1, 1] } : { p, c: [1, 1, 1] })
+    return vertices.length - 1
+  }
+  // Strips along z (cyberspace), cut along x where `cut` says: a crease is an edge.
+  const zs = [-40, ...cut, 40]
+  for (let a = 0; a + 1 < xs.length; a++) for (let b = 0; b + 1 < zs.length; b++) {
+    const p00 = put(xs[a], zs[b]), p10 = put(xs[a + 1], zs[b]), p11 = put(xs[a + 1], zs[b + 1]), p01 = put(xs[a], zs[b + 1])
+    faces.push([p00, p10, p11], [p00, p11, p01])
+  }
+  return withConstrain({ ...newShard(name), mode: 'solid', vertices, faces }, 'all')
+}
+
+describe('ground sloping across a level step never holds it (review of the walker\'s width)', () => {
+  beforeEach(() => clearWalls())
+
+  it('a hill tilted both ways: every lane walks its 20 steps, up and down, under gravity', async () => {
+    const tilt = (x: number, z: number): number => 0.37 * x + 0.53 * z
+    const items = [wallItem([surface('Hill', tilt), [0, 0, 0]], 0)]
+    await built(items)
+    for (const [axis, dir] of [['x', 1], ['x', -1], ['z', 1], ['z', -1]] as const) {
+      for (const lane of [-9, -5, -1, 0, 3, 7, 8, 11, 13]) {
+        const x0 = axis === 'x' ? -dir * 10 : lane, z0 = axis === 'z' ? -dir * 10 : lane
+        let p = at([x0, Math.floor(tilt(x0, z0)) + 1, z0])
+        for (let n = 0; n < 20; n++) p = walkStep(p, axis, dir, 1n, items, true).to
+        expect(Number(p[axis] - at([x0, 0, z0])[axis])).toBe(dir * 20)
+      }
+    }
+  })
+
+  it('along the crease of a valley, the walker just over it, at every steepness', async () => {
+    for (const steep of [0.25, 0.5, 1]) {
+      clearWalls()
+      const v = (_x: number, z: number): number => -0.05 + steep * Math.abs(z)
+      const items = [wallItem([surface(`Valley ${steep}`, v, [0]), [0, 0, 0]], 0)]
+      await built(items)
+      let p = at([-10, 0, 0])
+      for (let n = 0; n < 20; n++) p = walkStep(p, 'x', 1, 1n, items, true).to
+      expect(p).toEqual(at([10, 0, 0]))
+    }
+  })
+})
+

@@ -901,7 +901,7 @@ function wallLimit(d: AxisDirection, length: bigint): number {
   // In the air, measured at the height the eye is at, not where the hop began.
   const from = fall && walkFall.active ? raised(cs.cursor, fall.down, BigInt(Math.round(walkFall.offset))) : cs.cursor
   // Measured with the walker's width, as its steps are (store/walkWalls.ts WALKER_HALF_WIDTH): the smooth position stops at the face the step would.
-  const up = (useWalk.getState().gravity ? walkDown() : WORLD_DOWN).axis
+  const up = upOf(useWalk.getState().gravity ? walkDown() : WORLD_DOWN)
   const face = faceDistance(from, d.axis, d.dir, items, length, up)
   const n = Number(length)
   // The face is measured from the anchor, where the eye is at the middle.

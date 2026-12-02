@@ -10,7 +10,8 @@
  * THREE.PositionalAudio placed at the item in the scene, its distance
  * fading turned off (rolloff 0), because how loud it is comes from the
  * region's fade (lib/audioWorld), set on its gain. The listener is three's
- * AudioListener, moved to the camera every frame (scene/HiddenAudio).
+ * AudioListener, put where the camera is (scene/HiddenAudio), told only what
+ * moved and never by ramps (lib/audioPlace).
  *
  * A voice the browser will not let play waits (phase `waiting`): the
  * context is still held back, or (Safari, iOS above all) the element may
@@ -26,7 +27,8 @@
  */
 
 import { create } from 'zustand'
-import { Audio as ThreeAudio, AudioContext as ThreeAudioContext, AudioListener, PositionalAudio, type Camera } from 'three'
+import { Audio as ThreeAudio, AudioContext as ThreeAudioContext, AudioListener, PositionalAudio, Vector3, type Camera } from 'three'
+import { sendListener, sendSource, sentRecord, type ListenerLike, type PannerLike, type Sent } from '../lib/audioPlace'
 import { openAudio } from '../lib/audioFile'
 import { audioFileName, type AudioItem } from '../lib/audioItem'
 import { audioContext, audioRunning, onAudioContext, resumeAudio, setAudioSession, wantSound } from '../lib/audioContext'
@@ -80,6 +82,8 @@ interface Voice {
   pause: () => void
   /** What NOW PLAYING mutes it by (AudioEntry trackId). */
   trackId?: string
+  /** Where its panner was last told it is (lib/audioPlace sendSource); a world voice's. */
+  placed?: Sent
 }
 
 const voices = new Map<string, Voice>()
@@ -296,13 +300,24 @@ export function audioListener(): AudioListener | null {
   return listener
 }
 
-/** Put the ears where the camera is, facing where it faces: every frame (scene/HiddenAudio). */
+/** What the ears were last told (lib/audioPlace), for the listener made with it. */
+let heard: { of: AudioListener; sent: Sent } | null = null
+const fwd = new Vector3()
+const upward = new Vector3()
+
+/**
+ * Put the ears where the camera is, facing where it faces: asked every frame
+ * (scene/HiddenAudio), sent only when it moved, as plain values, never three's
+ * per-frame ramps (lib/audioPlace, why).
+ */
 export function moveListener(camera: Camera): void {
   const l = listener
   if (!l) return
-  l.position.copy(camera.position)
-  l.quaternion.copy(camera.quaternion)
-  l.updateMatrixWorld(true)
+  if (heard?.of !== l) heard = { of: l, sent: sentRecord(9) }
+  fwd.set(0, 0, -1).applyQuaternion(camera.quaternion)
+  upward.set(0, 1, 0).applyQuaternion(camera.quaternion)
+  const p = camera.position
+  sendListener(l.context.listener as unknown as ListenerLike, heard.sent, [p.x, p.y, p.z], [fwd.x, fwd.y, fwd.z], [upward.x, upward.y, upward.z])
 }
 
 function release(key: string): void {
@@ -769,8 +784,11 @@ export function worldGainOf(itemKey: string): number | null {
 export function placeWorld(itemKey: string, at: readonly [number, number, number]): void {
   const v = voices.get(worldKey(itemKey))
   if (!v?.node) return
-  v.node.position.set(at[0], at[1], at[2])
-  v.node.updateMatrixWorld(true)
+  // Sent only when it moved, as plain values (lib/audioPlace): never three's per-frame ramps.
+  const panner = (v.node as { panner?: PannerNode }).panner
+  if (!panner) return
+  v.placed ??= sentRecord(3)
+  sendSource(panner as unknown as PannerLike, v.placed, at)
 }
 
 /** Stop an item sounding in the world. */

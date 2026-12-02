@@ -5,8 +5,9 @@
  * 2026-11-30).
  *
  * Only for a shard whose build holds a portal surface (the workshop's PORTAL
- * switch, on it or on a part it places). The two cards come right after
- * TURN, SCALE, HEIGHT and STEP (owner, 2026-12-02: rotation first).
+ * switch, on it or on a part it places). The two cards come after TURN,
+ * SCALE, HEIGHT, STEP and ROOM (owner, 2026-12-02: rotation first) when the
+ * deck opens with them; arriving later, at the end of the item cards.
  *
  * | Card | Value | Controls | Foot |
  * |---|---|---|---|

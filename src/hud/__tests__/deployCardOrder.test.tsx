@@ -46,6 +46,13 @@ function order(): string[] {
   return [...html.matchAll(/data-card="([a-z]+)"/g)].map((m) => m[1])
 }
 
+/** The card the bar opens on: its pager tile is the selected one. */
+function opensOn(): string | undefined {
+  for (const store of [useShards, useCyberspace] as const) Object.assign(store.getInitialState(), store.getState())
+  const html = renderToStaticMarkup(<DeployBar />)
+  return html.match(/<button[^>]*aria-selected="true"[^>]*data-card="([a-z]+)"/)?.[1]
+}
+
 const BAG = ['bag', 'heighthint', 'sectorhint', 'contents', 'riddle']
 
 beforeEach(() => {
@@ -59,11 +66,13 @@ describe('the deploy cards\' order', () => {
     useWorkshop.setState({ shards: [model] })
     useShards.getState().startDeployShard(model.id)
     expect(order()).toEqual(['turn', 'scale', 'height', 'step', 'walk', ...BAG])
+    expect(opensOn()).toBe('turn')
   })
 
   it('a seed: TURN, HEIGHT, STEP (it has no SCALE)', () => {
     useShards.getState().startDeploySeed({ text: ORIGINAL_DNAS[5].text, caps: BASE_CAPS, scale: 0, title: '' })
     expect(order().slice(0, 3)).toEqual(['turn', 'height', 'step'])
+    expect(opensOn()).toBe('turn')
   })
 
   it('a message: HEIGHT, STEP, then the bag', () => {
@@ -76,10 +85,12 @@ describe('the deploy cards\' order', () => {
     const lead = ['turnCard', 'scaleCard', 'heightCard', 'stepCard']
     const bar = readFileSync(join(__dirname, '..', 'DeployBar.tsx'), 'utf8')
     const block = bar.slice(bar.indexOf('const ordered: Array<DeployCardSpec | null>'), bar.indexOf('// While SELECT picks the endpoint'))
-    const lists = [...block.matchAll(/^\s*(?:const ordered[^=]*= intoChest\s*)?[?:] \[(.*)\]\s*$/gm)].map((m) => m[1].split(',').map((x) => x.trim()).filter((x) => /^[a-z][A-Za-z]*Card$/.test(x)))
+    const lists = [...block.matchAll(/^\s*(?:const ordered[^=]*= intoChest\s*)?[?:] \[(.*)\]\s*$/gm)].map((m) => m[1].split(',').map((x) => x.trim()))
     expect(lists.length).toBe(8)
+    // Every entry counts, spreads too (the PORTAL and audio cards), so nothing can slip in ahead of the four.
     for (const l of lists) {
       const four = lead.filter((c) => l.includes(c))
+      expect(four.length, l.join(' ')).toBeGreaterThan(0)
       expect(l.slice(0, four.length), l.join(' ')).toEqual(four)
     }
   })

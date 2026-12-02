@@ -86,7 +86,7 @@
  * placed, stays clear on every screen (arkinox, 2026-10-12).
  *
  * A shard aimed into a chest (useShards `intoChest`, arkinox 2026-10-10) is
- * the same bar with the chest's cards gone: STEP, SCALE, TURN, WALK and the
+ * the same bar with the chest's cards gone: TURN, SCALE, STEP, WALK and the
  * snap are the shard's and stay; the height and the bag belong to the chest
  * that will hold it, and go. PUT IN CHEST signs the shard where it is and
  * hands the chest back to its composer; nothing is hidden or published. The
@@ -99,8 +99,8 @@
  * aimed shard, each with its reach, is where the height starts. Lowered by
  * hand below that, the status line says what will be left at the chest.
  *
- * A ROOM of yours under the cursor is a card of its own, right after TURN,
- * SCALE, HEIGHT and STEP, in the room's red: SEALED IN ROOM | NOT SEALED - OUTSIDE (owner rulings 2026-11-30; the words, owner 2026-12-02). OUTSIDE at the room's own
+ * A ROOM of yours under the cursor is a card of its own, right after
+ * whichever of TURN, SCALE, HEIGHT and STEP the mode has, in the room's red: SEALED IN ROOM | NOT SEALED - OUTSIDE (owner rulings 2026-11-30; the words, owner 2026-12-02). OUTSIDE at the room's own
  * height moves one height up (useShards chooseRoomOutside), so nothing left
  * out lands in the public bag beside the door (DECK-0004 §3.7.4). A MOVE or
  * EDIT starts OUTSIDE (it keeps its own bag, review of #633).
@@ -547,7 +547,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const deployKey = portalDraftKey(pending)
   // PASTE holding text that is not a coordinate, for this deploy, and only while the PORTAL card is there to fix it (not under LIVE LINK).
   const pasteBad = usePortalDraft((s) => s.key === deployKey && s.source === 'paste' && s.pasteBad) && portalHere
-  // The PORTAL cards come right after TURN, SCALE, HEIGHT and STEP when the deck
+  // The PORTAL cards come after TURN, SCALE, HEIGHT, STEP and ROOM when the deck
   // opens with them. When a part that makes the build a portal arrives later,
   // they join at the end of the item cards instead, so no card moves under you
   // (deploy-redesign PROPOSAL §3.3).
@@ -973,7 +973,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         : pending.type === 'chest'
           ? [turnCard, scaleCard, heightCard, stepCard, roomCard, lookCard, walkCard]
           : pending.type === 'shard'
-            // A portal build's PORTAL and PORTAL NAME cards right after the four (PR #1013); arriving later, at the end of the item cards (portalFirst).
+            // A portal build's PORTAL and PORTAL NAME cards after the four and ROOM (PR #1013); arriving later, at the end of the item cards (portalFirst).
             ? [turnCard, scaleCard, heightCard, stepCard, roomCard, ...(portalFirst ? portalCards : []), linkCard, walkCard, earthCard, spinCard, ...(portalFirst ? [] : portalCards)]
             : pending.type === 'audio'
               ? [heightCard, stepCard, roomCard, ...audioCards]

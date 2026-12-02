@@ -64,7 +64,6 @@ import { folderApi, placeInFolders } from '../lib/importFolders'
 import { importBytes, tooLarge } from '../lib/meshImport'
 import { shardRefusal } from '../lib/hidden'
 import { publishState, shardFingerprint } from '../lib/published'
-import { markKitPieces } from '../lib/blueprint/prizeGuard'
 import { importPrint, lastImportOf, updateVerdict } from '../lib/importKeep'
 import { queryEach } from '../lib/relay'
 import { isRateLimited } from '../lib/rateLimit'
@@ -694,8 +693,6 @@ export const useShardImport = create<ShardImportState>((set, get) => {
           }
           // A kept row keeps no shard of its own, so a press (take) later still decides afresh.
           patch(key, { shardId: outcome === 'kept' ? null : id, outcome, kept: keptWhy })
-          // A zip brought in with PUBLISH off is a kit: its pieces never become a blueprint's prize (lib/blueprint/prizeGuard.ts).
-          if (get().noun === 'zip' && !publish) markKitPieces([{ ...model, id }], { later: true })
           const settled = track(key, saved, !publish || unsent)
           // PUBLISH off (or nothing to send): on to the next shard while this one is written (the
           // loop's top lets the page paint every SLICE_MS, not every shard).

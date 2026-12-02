@@ -14,7 +14,9 @@
  * with an ease-out, jittering less as they land. Decryption made visible.
  */
 
-import { Component, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { isPortal } from '../lib/portal'
+import { PortalItem, PortalWindow } from './PortalWindow'
+import { Component, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import {
   FrontSide,
@@ -54,6 +56,9 @@ import { AnimClock, AnimGroups, clipWalls } from './animMotion'
 import { benchFaintDots, drawPlan, haloFade, pointLookOf } from '../lib/pointLook'
 import { GlowHalos, GlowTrust, PointCores, useGlowAllowed } from './PointBillboards'
 import { PickVolume, SoftOutline, pickRadius, softPicked } from './softPick'
+import { FarLod } from './farLod'
+import { lodSleeps } from './farCull'
+import { stackedDots } from './stackedDots'
 
 export { FACE_TAG_STENCIL } from './shardFaces'
 
@@ -324,8 +329,46 @@ function outlineGeometry(posAttr: BufferAttribute, colAttr: BufferAttribute, fac
   return settleBounds(g)
 }
 
+/**
+ * A shard's vertex dots one per place, each telling the disc shader how many
+ * it is in place of (scene/stackedDots.ts), from the corners' final positions
+ * and colours; null when no two share a place (the corners' own geometry is
+ * drawn).
+ */
+export function stackedDotsGeometry(positions: ArrayLike<number>, colors: ArrayLike<number>): BufferGeometry | null {
+  const stacked = stackedDots(positions, colors)
+  if (!stacked) return null
+  const g = new BufferGeometry()
+  const col = new BufferAttribute(stacked.colors, 3)
+  g.setAttribute('position', new BufferAttribute(stacked.positions, 3))
+  g.setAttribute('color', col)
+  g.setAttribute('aStack', new BufferAttribute(stacked.stacks, 1))
+  return settleBounds(withDiscColors(g, col))
+}
+
+/** Whether a shard found at `birth` (performance.now(), or none) has finished decoding in at `now`. */
+export function decodedAt(birth: number | undefined, now: number): boolean {
+  return birth === undefined || now - birth >= SHARD_DECODE_MS
+}
+
+/**
+ * Whether the shard has finished decoding in, rendering again the moment it
+ * does. A find's birth is kept for the session (useCeremony `births`), so
+ * `birth` alone would say "decoding" for as long as the page is open.
+ */
+function useDecoded(birth: number | undefined): boolean {
+  const [, rerender] = useState(0)
+  const decoded = decodedAt(birth, performance.now())
+  useEffect(() => {
+    if (decoded || birth === undefined) return
+    const t = setTimeout(() => rerender((n) => n + 1), Math.max(0, birth + SHARD_DECODE_MS - performance.now()) + 1)
+    return () => clearTimeout(t)
+  }, [birth, decoded])
+  return decoded
+}
+
 /** One object's buffers, for all its placements (placedBuffers.ts): no decode writes to them, so no second copy of any array. */
-function buildPlaced(model: ShardModel): PlacedBuffers<ShardModel> {
+export function buildPlaced(model: ShardModel): PlacedBuffers<ShardModel> {
   const { positions, colors, index, faces, drawn } = shardGeometry(expandFaceColors(model))
   const posAttr = new BufferAttribute(positions, 3)
   const colAttr = new BufferAttribute(colors, 3)
@@ -333,11 +376,13 @@ function buildPlaced(model: ShardModel): PlacedBuffers<ShardModel> {
   const indexed = indexedGeometry(posAttr, colAttr, index, positions)
   const outline = outlineGeometry(posAttr, colAttr, faces)
   let inside: BufferGeometry | null = null
+  let dots: BufferGeometry | null | undefined
   // The model as given, which its placements hold anyway: the expansion goes once the buffers are made.
   return {
     shard: model, positions, colors, index, faces, drawn, plain, indexed, outline,
     inside: () => (inside ??= insideGeometry(posAttr, colAttr, index, positions)),
-    geometries: () => [plain, indexed, ...(outline ? [outline] : []), ...(inside ? [inside] : [])],
+    dots: () => (dots === undefined ? (dots = stackedDotsGeometry(positions, colors)) : dots),
+    geometries: () => [plain, indexed, ...(outline ? [outline] : []), ...(inside ? [inside] : []), ...(dots ? [dots] : [])],
   }
 }
 
@@ -373,6 +418,41 @@ export class ShardBoundary extends Component<{ shard: unknown; children: ReactNo
 
 export function ShardMesh(props: Props): ReactNode {
   return <ShardBoundary shard={props.shard}><ShardMeshBody {...props} /></ShardBoundary>
+}
+
+/**
+ * One shard drawn, inside its ShardBoundary. A portal surface in the world
+ * (DECK-0003 §1.20): its own faces are a window (PortalWindow), never its
+ * colours; what it places draws as usual. Only under a PortalItem
+ * (WorldShards, the bench's LOOK): an avatar, and every object it places, is
+ * never a portal.
+ */
+export function ShardMeshBody(props: Props): JSX.Element | null {
+  if (drawsWindow(props, useContext(PortalItem) !== null)) return <PortalShard {...props} />
+  return <ShardMeshDraw {...props} />
+}
+
+/**
+ * Whether ShardMesh draws this shard's own faces as a portal window
+ * (DECK-0003 §1.20): a portal surface, in the world, not a ghost, not being
+ * picked by face, and drawn under a PortalItem (WorldShards, the bench's
+ * LOOK). An avatar has none, so neither it nor anything it places is ever a
+ * window.
+ */
+export function drawsWindow(props: Pick<Props, 'world' | 'ghost' | 'onFaceClick' | 'shard'>, underItem: boolean): boolean {
+  return underItem && !!props.world && !props.ghost && !props.onFaceClick && isPortal(props.shard)
+}
+
+/** A portal surface: the window from its own faces, and its placed objects (if any) drawn as any shard's. */
+function PortalShard(props: Props): JSX.Element {
+  const { shard } = props
+  const placesOnly = useMemo(() => ((shard.parts?.length ?? 0) > 0 ? { ...shard, vertices: [], faces: [], facecolors: undefined } : null), [shard])
+  return (
+    <>
+      <PortalWindow shard={shard} scale={props.scale} pose={props.pose} clip={props.clip} />
+      {placesOnly && <ShardMeshDraw {...props} shard={placesOnly} />}
+    </>
+  )
 }
 
 /**
@@ -430,7 +510,7 @@ function segmentsGeometry(seg: Float32Array): BufferGeometry {
   return g
 }
 
-export function ShardMeshBody({ shard: given, scale = 1, ghost = false, noBloom = false, edges = false, softOutline = false, birth, dissolve, onFaceClick, world = false, headlamp = world, lit = false, clip: regionClip, clipPlanes: givenPlanes, pose, nested, placed = false, onPartClick, selectedParts, cull = false, ignoreOpacity = false, dim = 1, budget, still = false }: Props): JSX.Element | null {
+function ShardMeshDraw({ shard: given, scale = 1, ghost = false, noBloom = false, edges = false, softOutline = false, birth, dissolve, onFaceClick, world = false, headlamp = world, lit = false, clip: regionClip, clipPlanes: givenPlanes, pose, nested, placed = false, onPartClick, selectedParts, cull = false, ignoreOpacity = false, dim = 1, budget, still = false }: Props): JSX.Element | null {
   // Its own motion on the world clock (lib/anim.ts, scene/animMotion.ts): a
   // group above everything it draws, its placed objects included (a parent's
   // motion carries what it places). A moving object is cut at its region
@@ -576,6 +656,18 @@ export function ShardMeshBody({ shard: given, scale = 1, ghost = false, noBloom 
   }, [wantsBillboards, given.vertices, given.facecolors, clip, pose])
   useEffect(() => () => { ownPoints?.dispose() }, [ownPoints])
   const pointsPlain = ownPoints ?? plain
+  // A world shard's vertex dots, one per place rather than one per face
+  // corner there (scene/stackedDots.ts): a face with its own colour has
+  // corners of its own, and six dots on one spot cost six. Once it has
+  // decoded in (a find's birth stays set all session), never while it
+  // decodes away, whose motion is written into the corners' own buffer, and
+  // never for a ghost (the placing ghost is cut again at every cursor step).
+  // A placement sharing its object's buffers shares these too.
+  const decoded = useDecoded(birth)
+  const mergeDots = world && !ghost && decoded && dissolve === undefined && plan.points === 'disc'
+  const ownDots = useMemo(() => (mergeDots && !shared ? stackedDotsGeometry(positions, colors) : null), [mergeDots, shared, positions, colors])
+  useEffect(() => () => { ownDots?.dispose() }, [ownDots])
+  const dotsGeometry = mergeDots ? (shared ? shared.dots() : ownDots) : null
   // Nothing solid to tap, only points, fog or glow (scene/softPick.tsx): in
   // the world, a pick volume that is raycast and never drawn; while placing,
   // its outline over everything. The outline reads the glow whatever the
@@ -716,8 +808,16 @@ export function ShardMeshBody({ shard: given, scale = 1, ghost = false, noBloom 
 
   const done = useRef(false)
   const frame = useRef(0)
+  // A world shard's form in the size cull (scene/farLod.ts): below FULL its
+  // vertex dots are not drawn, so they are neither sized nor shown. A POINTS
+  // shard's points are its shape and stay at every form but the dot and box.
+  const lod = useContext(FarLod)
+  const dotsAreDetail = given.mode !== 'points'
 
   useFrame((state) => {
+    // Nothing of its own to size while its points are not drawn. Never while
+    // it decodes in or away: the decode below runs until it is done.
+    if ((birth === undefined || done.current) && dissolve === undefined && lodSleeps(lod, dotsAreDetail)) return
     // The disc is sized in pixels, so it needs the canvas it is drawn on.
     sizeDisc(pointMaterial, state.gl.getPixelRatio(), state.size.height)
     if (faintMaterial) sizeDisc(faintMaterial, state.gl.getPixelRatio(), state.size.height)
@@ -826,7 +926,8 @@ export function ShardMeshBody({ shard: given, scale = 1, ghost = false, noBloom 
       {plan.lines && !outline && given.vertices.length > 1 && <primitive object={line} />}
       {/* The client's own points, as always, unless a POINT SIZE says otherwise (always absent under SOLID and LINES). */}
       {plan.points === 'disc' && (given.mode === 'points' || given.mode === 'solid' || given.mode === 'lines') && (
-        <points geometry={plain} material={pointMaterial} frustumCulled={false} renderOrder={DOTS_ORDER} userData-softPick={softTaps} />
+        // Under a solid or lined shard the dots are detail: not drawn below FULL (scene/farCull.ts LITE), which the cull keeps between renders.
+        <points geometry={dotsGeometry ?? plain} material={pointMaterial} frustumCulled={false} renderOrder={DOTS_ORDER} userData-softPick={softTaps} userData-lodDetail={dotsAreDetail} visible={!dotsAreDetail || lod === null || lod.detail} />
       )}
       {/* At a POINT SIZE: billboards, since a GPU caps a GL point's size. 0 draws no points. Sized in model
           units, carried by the model's own scale, so the canvas's dot scale (scene/dotScale.ts, LOOK) never applies. */}

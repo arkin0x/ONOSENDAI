@@ -192,6 +192,8 @@ export function commitSettling(now: number = Date.now()): boolean {
 
 /** Out of `from` to HOP at your head. False when it could not (a deploy lined up in BUILD). */
 function toHop(from: PadMode): boolean {
+  // Mid-ride, out of WALK or TERRAIN (which walks under WALK) is a STOP first (rideOff).
+  if ((from === 'walk' || from === 'terrain') && !rideOff()) return false
   if (from !== 'hop') hopAt = Date.now()
   switch (from) {
     case 'hop': return true
@@ -322,6 +324,8 @@ export function cycleMode(): void {
   const cur = currentPadMode()
   const s = effectiveModes()
   if (!inRing(cur)) { goBack(); return }
+  // WALK or TERRAIN in the ring, mid-ride: a STOP first (rideOff), once, before the ring is tried mode by mode.
+  if ((cur === 'walk' || cur === 'terrain') && !rideOff()) return
   // A mode that will not open here (WALK while spectating, in history or in
   // transit) is passed over for the one after it, so the ring never sticks.
   let next = nextInRing(s, cur)
@@ -426,8 +430,10 @@ export function hotkeyMode(to: ModeId): boolean {
   // are stopped by the first press, and the second leaves; a slip of a key
   // never drops a walk's unproved steps.
   if (cur === 'walk') {
+    // Mid-ride, the switch is a STOP first, and goes on when nothing else of the walk is left to land (rideOff).
+    if (!rideOff()) return false
     const walk = useWalk.getState()
-    if (walk.behind > 0 || walk.open !== null || walk.falling || walk.riding || cs.proof.status === 'computing') { walk.stop(); return false }
+    if (walk.behind > 0 || walk.open !== null || walk.falling || cs.proof.status === 'computing') { walk.stop(); return false }
   }
   // Into a mode other than HOP only at rest, as the pad offers it and N goes:
   // nothing being placed, no proof computing, and from HOP nothing lined up
@@ -473,6 +479,25 @@ export function enterWalk(opts?: { noFall?: boolean }): void {
   if (useCyberspace.getState().walking) useWalk.setState({ from })
 }
 
+/**
+ * Leaving WALK mid-ride is a STOP first (arkinox, 2026-12-02: "if you
+ * switch to VIEW, that should be like pressing stop"): the ride is
+ * cancelled, nothing of it published, and you are back on the boarding
+ * spot (useWalk stopPressed). True when the way out may go on: no ride, or
+ * a ride cancelled with nothing else of the walk left to land. While the
+ * steps that brought you to the boarding spot are still landing, WALK
+ * stays for this press so they can land; the next press leaves as it would
+ * have without a ride (a mode key stops steps still to prove first, the
+ * pad's way out drops them).
+ */
+export function rideOff(): boolean {
+  const walk = useWalk.getState()
+  if (!walk.riding) return true
+  walk.stopPressed()
+  const w = useWalk.getState()
+  return w.behind === 0 && w.open === null && w.running === null && !w.falling && useCyberspace.getState().proof.status !== 'computing'
+}
+
 /** How many times WALK has been left the pad's way (leaveWalk), so SET EYE's TRY WALK can tell that from any other end (store/tryEye.ts). */
 let leaves = 0
 export const walkLeaves = (): number => leaves
@@ -485,6 +510,7 @@ export const walkLeaves = (): number => leaves
  * back from before the walk.
  */
 export function leaveWalk(): void {
+  if (!rideOff()) return
   leaves++
   const back = backOf('walk')
   const terrainFrom = useTerrain.getState().from
@@ -560,7 +586,7 @@ export function enterTerrainMode(): boolean {
   const from = currentPadMode()
   if (from === 'terrain') return true
   // Newcomers, the tour, /demo and TV keep to the teaching list, which has TERRAIN off: not by its key or button either,
-  // except on a tour step that teaches it (the TERRAIN route, tutorial/terrainRoute.ts).
+  // except on a tour step that teaches it (the blocks steps, tutorial/terrainRoute.ts).
   if (!customModesApply() && !terrainTaught()) return false
   const why = terrainRefusal()
   if (why) { refuseTerrain(why); return false }

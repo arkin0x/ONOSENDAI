@@ -18,16 +18,19 @@
  *   your Crew (CrewPanel.tsx). The bag lists no keys: each is printed on its
  *   own button (owner, 2026-11-25: "get rid of the control hints on the
  *   inventory bag modal").
- * - T or Esc goes back to the mode you came from; the mode button goes on
- *   round the ring.
+ * - The prize strip's TAKE ALL (K) and the RECORD strip's RECORD (R) and
+ *   BACK (T), in the hint's slot: each has a key, so a captured mouse never
+ *   has to be freed to use them.
+ * - T or Esc goes back to the mode you came from (to the blueprint tool
+ *   while recording one); the mode button goes on round the ring.
  *
  * The owner's taste: white text with a dark shadow over the scene, no
  * jargon, no layout jumps (every slot kept), lucide icons, chamfered frames,
  * key hints, the shared ✕, colons in copy.
  */
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Radar, ScrollText } from 'lucide-react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Radar, ScrollText, Star } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import quarryIcon from '../assets/quarry-charge.png'
 import { HINT_DONE, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, terrainSession, useTerrain } from '../store/useTerrain'
@@ -58,7 +61,8 @@ import { useSmashHold } from './smashHold'
 import { cancelSmashHold, holdSmash } from '../lib/blueprint/smashRun'
 import { useSmashFx } from '../store/useSmashFx'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS } from '../lib/blueprint/smash'
-import { PrizeCard, PrizeFlights, PrizePicker, PrizeStrip, usePrizesHere } from './PrizePanel'
+import { PrizeCard, PrizeFlights, PrizePicker, PrizeStrip, takeAllByKey, TAKE_ALL_CODE, usePrizesHere } from './PrizePanel'
+import { Key } from './TerrainKey'
 import { useBlueprintTool } from '../store/useBlueprintTool'
 import { recordAtCursor } from '../lib/blueprint/capture'
 import { previewColor, previewLine, useSmashPreview } from '../lib/blueprint/smashPreview'
@@ -70,7 +74,12 @@ import { AirStepper } from './AirStepper'
 import { toggleAirPlacing } from '../store/airSwitch'
 import { Swatch } from './Swatch'
 import { SurveyCard } from './SurveyCard'
-import { autoOpenSurveyCard, openSurveyCard } from './surveyCard'
+import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, useSurveyCard } from './surveyCard'
+import { useStarredChunks } from '../store/starredChunks'
+import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
+
+/** Space then G within this many ms, Space still down, is the G + Space chord (terrainKeys). */
+export const CHORD_MS = 250
 
 /** A press held this long without moving places (a long press). */
 export const LONG_PRESS_MS = 420
@@ -181,11 +190,6 @@ export function terrainWheel(on: EventTarget): () => void {
   }
   on.addEventListener('wheel', wheel, { passive: true })
   return () => on.removeEventListener('wheel', wheel)
-}
-
-function Key({ children, desktop = false }: { children: ReactNode; desktop?: boolean }): JSX.Element {
-  // `desktop`: a key only a keyboard has a use for, hidden on a touch screen (styles.css .terrain-key--desktop).
-  return <kbd className={`terrain-key${desktop ? ' terrain-key--desktop' : ''}`}>{children}</kbd>
 }
 
 /** The carried block's dip, ms (styles.css terrain-held-dip). */
@@ -767,13 +771,50 @@ export function abandonCard(): void {
   if (press.surveying) cancelSurveyHold()
 }
 
+/** The RECORD strip's BACK: recording ends, the blueprint tool opens again, and TERRAIN is left. */
+export function recordBack(): void {
+  useBlueprintTool.getState().set({ capturing: false, open: true })
+  leaveTerrain()
+}
+
+/** T or Esc leaving TERRAIN: BACK to the blueprint tool while recording one (the strip prints T), else back to the mode you came from. */
+function leaveOrBack(): void {
+  if (useBlueprintTool.getState().capturing) recordBack()
+  else leaveTerrain()
+}
+
 /**
  * TERRAIN's own keys, heard on `on` (the window, in capture) ahead of the rest:
- * the tools, T and Esc; G is a hold (surveyHold.ts), its repeats ignored and its
- * release before the end a cancel. H is not TERRAIN's: it goes to HOP, as everywhere
+ * the tools, K (the prize strip's TAKE ALL, while it shows), T and Esc (BACK to
+ * the blueprint tool while one is being recorded, as the RECORD strip's BACK);
+ * G is a hold (surveyHold.ts), its repeats ignored and its
+ * release before the end a cancel. With the FIELD SURVEY card open, G closes it
+ * (owner, 2026-12-01: "I want G to close the Field Survey if it's open"): the
+ * tap that opened it closes it, and nothing is surveyed behind it. H is not TERRAIN's: it goes to HOP, as everywhere
  * (hooks/useKeyboard.ts). Returns what stops them.
+ *
+ * G + Space opens SAVED CHUNKS, or closes it when it is open (owner,
+ * 2026-12-01: "G + Spacebar should open the Saved Chunks modal"). G held,
+ * then Space: the Space is never a jump, and what that G began (its CARD
+ * press, the survey hold it started) is undone as if it was never pressed,
+ * its lift doing nothing; a survey already under way goes on. Space, then G
+ * within CHORD_MS while Space is still down, is the same chord: that G
+ * never surveys (the jump the Space made has happened). With SAVED CHUNKS
+ * open, G only waits for its Space and never surveys behind the modal.
  */
 export function terrainKeys(on: EventTarget): () => void {
+  // The chord's state: G down and not yet up; this G's lift is to do nothing; a survey hold was under way before this G; Space down, and when.
+  let gHeld = false
+  let gQuiet = false
+  let gHoldBefore = false
+  let spaceHeld = false
+  let spaceAt = -Infinity
+  /** G + Space: SAVED CHUNKS opens or closes; with `undo`, what this G began is undone (its CARD press, a survey hold it started). */
+  const chord = (undo: boolean): void => {
+    gQuiet = true
+    if (undo) { abandonCard(); if (!gHoldBefore) cancelSurveyHold() }
+    toggleSavedChunks()
+  }
   const down = (ev: Event): void => {
     const e = ev as KeyboardEvent
     if (e.metaKey || e.ctrlKey || e.altKey) return
@@ -781,13 +822,35 @@ export function terrainKeys(on: EventTarget): () => void {
     if (target?.closest?.('input, textarea, [contenteditable="true"]')) return
     const st = useTerrain.getState()
     const take = (): void => { e.preventDefault(); e.stopImmediatePropagation() }
-    if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer()) st.setSheet(false) } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveTerrain() } return }
-    if (e.code === 'KeyT') { take(); if (!e.repeat) leaveTerrain(); return }
+    if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer()) st.setSheet(false) } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveOrBack() } return }
+    if (e.code === 'KeyT') { take(); if (!e.repeat) leaveOrBack(); return }
     if (e.code === 'KeyI') { take(); if (!e.repeat) st.setSheet(!st.sheet); return }
     if (st.sheet) return
     const slot = slotKey(e.code)
     if (slot !== null) { take(); st.selectSlot(slot); return }
-    if (e.code === 'KeyG') { take(); if (!e.repeat) { if (cardChunkHere() && st.surveying.length === 0 && useSurveyHold.getState().since === null) pressCard(); else holdSurvey() } return }
+    // K: the prize strip's TAKE ALL, while it shows (PrizePanel.tsx takeAllByKey); otherwise left alone.
+    if (e.code === TAKE_ALL_CODE && !e.repeat && takeAllByKey()) { take(); return }
+    // Space with G held: SAVED CHUNKS, never a jump (its repeats taken too). Otherwise noted, and left to WALK's jump.
+    if (e.code === 'Space') {
+      if (gHeld) { take(); if (!e.repeat) chord(true); return }
+      if (!e.repeat) { spaceHeld = true; spaceAt = performance.now() }
+    }
+    if (e.code === 'KeyG') {
+      take()
+      // Repeats (G held on) do nothing, whatever it began.
+      if (e.repeat) return
+      gHeld = true
+      gQuiet = false
+      // Space a moment ago and still down: the chord the other way round. This G begins nothing.
+      if (spaceHeld && performance.now() - spaceAt <= CHORD_MS) { chord(false); return }
+      // SAVED CHUNKS open: G waits for its Space, and never surveys or opens a card behind the modal.
+      if (useSavedChunksUi.getState().open) { gQuiet = true; return }
+      // The card open: G closes it.
+      if (useSurveyCard.getState().open !== null) { closeSurveyCard(); return }
+      gHoldBefore = useSurveyHold.getState().since !== null
+      if (cardChunkHere() && st.surveying.length === 0 && !gHoldBefore) pressCard(); else holdSurvey()
+      return
+    }
     // G held where DEVELOP is offered: Shift switches the hold to DEVELOP while it is down (the finger's slide up), and back on its release.
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && useSurveyHold.getState().since !== null && useSurveyHold.getState().offer && !useTutorial.getState().active) { take(); if (!e.repeat) switchSurveyHold('develop'); return }
     if (e.code === 'KeyF') { take(); if (!e.repeat) holdSmash(); return }
@@ -798,11 +861,18 @@ export function terrainKeys(on: EventTarget): () => void {
   // G held: letting it up before the bar fills cancels the survey.
   const up = (ev: Event): void => {
     const code = (ev as KeyboardEvent).code
-    if (code === 'KeyG' && !releaseCard()) cancelSurveyHold()
+    if (code === 'Space') spaceHeld = false
+    if (code === 'KeyG') {
+      const quiet = gQuiet
+      gHeld = false
+      gQuiet = false
+      // After the chord the lift does nothing: no card opens, and a survey already under way goes on.
+      if (!quiet && !releaseCard()) cancelSurveyHold()
+    }
     if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
     if (code === 'KeyF') cancelSmashHold()
   }
-  const blur = (): void => { stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() }
+  const blur = (): void => { gHeld = false; gQuiet = false; spaceHeld = false; stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() }
   on.addEventListener('keydown', down, true)
   on.addEventListener('keyup', up, true)
   const win = typeof window !== 'undefined' ? window : null
@@ -850,9 +920,11 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const capturing = useBlueprintTool((s) => s.capturing)
   // CARD in SURVEY's slot: standing in a surveyed chunk, while no survey is held or under way (those show SURVEY's own state).
   const showCard = !!card && !holding && !surveying
+  // A small gold star on CARD while the chunk you are in is one you starred (store/starredChunks.ts).
+  const starredHere = useStarredChunks((s) => !!card && s.keys.has(card))
   // A SURVEY or SMASH hold the fold hides would never hear its finger lift: it ends there.
   useEffect(() => { if (folded) { stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() } }, [folded])
-  // A tour run guides TERRAIN itself (tutorial/terrainRoute.ts): its own three steps wait until after, their slot kept.
+  // A tour run guides TERRAIN itself (the blocks steps, tutorial/terrainRoute.ts): its own three steps wait until after, their slot kept.
   const touring = useTutorial((s) => s.active)
 
   // TERRAIN's own keys, ahead of the rest (capture): the tools, T and Esc. WALK's keys go on to WALK (hooks/useKeyboard.ts).
@@ -887,7 +959,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           <span className="prize-strip prize-strip--record" role="group" aria-label="Record a blueprint">
             <span className="prize-strip__count">Aim at an air gapped build</span>
             <button className="prize-strip__btn prize-strip__btn--go" onClick={recordAtCursor}>RECORD<Key>R</Key></button>
-            <button className="prize-strip__btn" onClick={() => { useBlueprintTool.getState().set({ capturing: false, open: true }); leaveTerrain() }}>BACK</button>
+            <button className="prize-strip__btn" onClick={recordBack} aria-keyshortcuts="T" title="Back to the blueprint tool (T)">BACK<Key desktop>T</Key></button>
           </span>
         ) : here.length > 0 ? <PrizeStrip here={here} /> : !loading && hint < HINT_DONE && !touring && (
           <span className="terrain-hint__box"><span className="terrain-hint__step">{hint + 1} of 3</span>{HINT_STEPS[hint]}</span>
@@ -978,6 +1050,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
               {showCard ? <ScrollText size={15} strokeWidth={2.25} aria-hidden data-icon="card" /> : <Radar size={15} strokeWidth={2.25} aria-hidden data-icon="survey" />}
               {surveying ? '...' : holding && !developing ? 'Surveying' : showCard ? 'CARD' : 'SURVEY'}<Key>G</Key>
               <span className="terrain-act__bar" aria-hidden />
+              {showCard && starredHere && <Star className="terrain-act__star" size={11} strokeWidth={2.25} fill="currentColor" aria-label="A chunk you starred" />}
             </button>
           )}
         </span>

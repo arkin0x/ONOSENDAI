@@ -18,6 +18,7 @@ import { PublicShardModal, SecretModal } from './hud/SecretModal'
 import { FocusBar } from './hud/FocusBar'
 import { BuildBar } from './hud/BuildBar'
 import { ChipFold, useChipFoldPhase } from './hud/ChipFold'
+import { RoomChip } from './hud/RoomChip'
 import { setChipsFolded, useChipsFolded, useChipsFoldOffered } from './store/chipsFold'
 import { watchNearbyOpen } from './store/nearbyNew'
 import { useReducedMotion } from './hooks/useReducedMotion'
@@ -31,6 +32,8 @@ import { GoalChip } from './hud/GoalChip'
 import { watchNearbyReturn } from './lib/nearbyReturn'
 import { watchDoorReturn } from './lib/doorReturn'
 import { startCoordRoute, watchCoordRouteHistory } from './store/useCoordRoute'
+import { watchPortals } from './store/usePortals'
+import { PortalChip } from './hud/PortalChip'
 import { DemoCoach } from './hud/DemoCoach'
 import { TutorialCoach } from './hud/TutorialCoach'
 import { useTutorial, watchFirstArrival } from './store/useTutorial'
@@ -122,6 +125,8 @@ import { startMutes } from './store/useMutes'
 import { startHidesSync } from './store/hidesSyncLive'
 import { startMiningStats } from './store/miningStatsLive'
 import { startInventorySync } from './store/inventorySyncLive'
+import { startStarredChunks } from './store/starredChunksLive'
+import { SavedChunks } from './terrain/SavedChunks'
 import { watchBlockedSpectation } from './lib/spectator'
 import { startTracker } from './lib/tracker'
 import { useCyberspace } from './store/useCyberspace'
@@ -161,7 +166,7 @@ export default function App(): JSX.Element {
   useProofListener()
   // The chain drains to the relay from here on, whenever Live is on, and the
   // targets' positions are kept current.
-  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startInventorySync(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); startCompilerGrant(); void useShardFolders.getState().load(); void useFound.getState().load(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
+  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startInventorySync(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); startCompilerGrant(); void useShardFolders.getState().load(); void useFound.getState().load(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
   // onosendai.tech/C/<hex>: a place or a region to open on, and Back and
   // Forward over the ones the View box opens (store/useCoordRoute.ts).
   useEffect(() => {
@@ -208,6 +213,8 @@ export default function App(): JSX.Element {
   useEffect(() => watchTutorialToast(), [])
   // How a hide is going, in the toast rather than on the deploy bar's button (store/deployToast.ts).
   useEffect(() => watchDeployToast(), [])
+  // Portals around you: ENTER when you step into one (store/usePortals.ts).
+  useEffect(() => watchPortals(), [])
   // onosendai.tech/tv: Cyberspace TV (store/useTv.ts). Back off /tv turns
   // it off, Forward onto /tv turns it on, as loading that address would.
   useEffect(() => {
@@ -483,6 +490,10 @@ export default function App(): JSX.Element {
               <GameChip />
               {/* The trip GOAL planned, until it is cleared (useGoal.ts). */}
               <GoalChip />
+              {/* A portal near you, its ENTER, or the RETURN PORTAL offer after arriving (store/usePortals.ts). */}
+              <PortalChip />
+              {/* The room you stand in, if you opened it: SHOW breathes its outline again (hud/RoomChip.tsx). */}
+              <RoomChip />
               {/* BUILD mode keeps the stack to what building needs (arkinox,
                   2026-10-08): the line and XOR BITS step aside and come back
                   on exit. Region mode does the same (arkinox, 2026-11-11). */}
@@ -602,6 +613,8 @@ export default function App(): JSX.Element {
         <LootDetail />
         <NearbyLootModal />
         <StarredPlaceCard />
+        {/* MINING's SAVED CHUNKS: the chunks you starred, each one's card and where it is (terrain/SavedChunks.tsx). */}
+        <SavedChunks />
         <PersonModal />
         {/* Last, so a profile opened from any card above sits over it. */}
         <ProfileView />

@@ -1,0 +1,184 @@
+/**
+ * portal-shots.mjs: PORTALS (store/usePortals.ts, scene/PortalWindow.tsx,
+ * scene/PortalMirrors.tsx, hud/PortalChip.tsx, hud/deploy/portalCards.tsx).
+ *
+ * Builds a pair of portals in this browser only (a frame placing a window
+ * marked PORTAL, found as if discovered), with a few pillars by the far end,
+ * and shoots at a phone's size and a desktop's: the workshop's PORTAL
+ * switch, the deploy bar's PORTAL row, a portal on approach (its name and
+ * the live view of the far end), and ENTER once you step in. LOCAL, a fresh
+ * key, every socket answered here and every other host blocked: nothing is
+ * signed for a relay or published.
+ *
+ * Usage: start the dev server (npx vite --port 5251), then
+ *   node scripts/portal-shots.mjs [http://localhost:5251/] [out dir]
+ */
+import { chromium } from 'playwright'
+import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
+import { mkdirSync } from 'node:fs'
+
+const URL = process.argv[2] ?? 'http://localhost:5251/'
+const OUT = process.argv[3] ?? 'portal-shots'
+mkdirSync(OUT, { recursive: true })
+const SIZES = [
+  { name: '412x915', w: 412, h: 915, touch: true },
+  { name: '1280x800', w: 1280, h: 800, touch: false },
+]
+
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+for (const size of SIZES.filter((s) => !process.env.ONLY || s.name === process.env.ONLY)) {
+  const ctx = await browser.newContext(size.touch ? { viewport: { width: size.w, height: size.h }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: size.w, height: size.h } })
+  await ctx.route((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)/.test(u.toString()), (r) => r.abort())
+  await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
+  const page = await ctx.newPage()
+  page.on('pageerror', (e) => console.log(`${size.name} page error: ${e.message}`))
+  const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
+  await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+  await page.goto(URL)
+  await page.waitForTimeout(9000)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'LATER' }).click({ timeout: 2000 }).catch(() => {})
+  await page.waitForTimeout(500)
+
+  // The world: portal A, its pair B 40 gibsons on, pillars past B.
+  const where = await page.evaluate(async (pk) => {
+    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+    const sh = (await import('/src/store/useShards.ts')).useShards
+    const ws = (await import('/src/store/useWorkshop.ts')).useWorkshop
+    const ev = await import('/src/lib/events.ts')
+    const head = cs.getState().position
+    const plane = cs.getState().headPlane
+    const base = { x: (head.x >> 12n) << 12n, y: (head.y >> 12n) << 12n, z: (head.z >> 12n) << 12n }
+    const A = { x: base.x + 2048n, y: base.y + 2048n, z: base.z + 2048n }
+    const B = { x: A.x, y: A.y, z: A.z - 40n }
+    // Look along -Z, away from the black sun: B is ahead of A.
+    cs.getState().rotate('left'); cs.getState().rotate('left')
+    const hex = (p) => ev.positionHex(p, plane)
+    const quad = (x0, y0, x1, y1, z, col, vs, fs) => { const i = vs.length; vs.push({ p: [x0, y0, z], c: col }, { p: [x1, y0, z], c: col }, { p: [x1, y1, z], c: col }, { p: [x0, y1, z], c: col }); fs.push([i, i + 1, i + 2], [i, i + 2, i + 3]) }
+    // The window: a 6 x 6 square, marked PORTAL.
+    const wv = [], wf = []
+    quad(-3, 1, 3, 7, 0, [1, 1, 1], wv, wf)
+    const win = { id: 'portal-window', name: 'Portal window', unit: 0, extent: 8, mode: 'solid', vertices: wv, faces: wf, up: false, spin: 0, extra: { portal: true }, author: pk }
+    const winPayload = { v: 2, name: 'Portal window', unit: 0, mode: 'solid', vertices: wv.map((v) => v.p), colors: wv.map(() => 15), faces: wf, portal: true }
+    // The frame: four bars round it, solid magenta, placing the window.
+    const fv = [], ff = [], mag = [1, 0.2, 0.75]
+    quad(-4, 0, -3, 8, 0, mag, fv, ff); quad(3, 0, 4, 8, 0, mag, fv, ff); quad(-3, 0, 3, 1, 0, mag, fv, ff); quad(-3, 7, 3, 8, 0, mag, fv, ff)
+    const addr = `33331:${pk}:portal-window`
+    const frame = { id: 'portal-frame', name: 'Portal frame', unit: 0, extent: 8, mode: 'solid', vertices: fv, faces: ff, up: false, spin: 0, refs: [['a', addr]], parts: [{ ref: 0, at: [0, 0, 0], turn: [0, 0, 0], step: 0 }], objects: { [addr]: winPayload }, author: pk }
+    // Pillars past B, so its view has something to show.
+    const pv = [], pf = []
+    const cols = [[0.1, 1, 0.5], [1, 0.8, 0.1], [0.3, 0.6, 1], [1, 0.3, 0.2]]
+    ;[[-6, -10], [6, -14], [-2, -22], [3, -30]].forEach(([x, z], k) => { quad(x - 1, 0, x + 1, 9, z, cols[k], pv, pf) })
+    const pillars = { id: 'pillars', name: 'Pillars', unit: 0, extent: 32, mode: 'solid', vertices: pv, faces: pf, up: false, spin: 0, author: pk }
+    const item = (id, at, shard, tags) => ({ eventId: id, type: 'shard', at, plane, height: 12, author: pk, shard, bagId: 'bag-' + id, lookupId: 'look-' + id, createdAt: 1, inner: { id, pubkey: pk, kind: 3330, created_at: 1, content: '', tags: [['C', hex(at)], ...tags, ['-']] } })
+    sh.setState({ discovered: {
+      a: item('a', A, frame, [['portal', hex(B), 'Upper deck']]),
+      b: item('b', B, frame, [['portal', hex(A), 'Start']]),
+      p: item('p', B, pillars, []),
+    } })
+    // The workshop's copies, for the PORTAL switch and the deploy bar's row.
+    const { objects: _o, ...wsFrame } = frame
+    void _o
+    ws.setState({ shards: [win, { ...wsFrame, author: undefined }, ...ws.getState().shards] })
+    return { A: [String(A.x), String(A.y), String(A.z)], plane, B: hex(B) }
+  }, pk)
+  console.log(size.name, 'portal A at', where.A.join(','))
+
+  const land = async (dx, dy, dz, scale = 0) => {
+    await page.evaluate(async ([dx, dy, dz, scale, A, PL]) => {
+      const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+      const p = { x: BigInt(A[0]) + BigInt(dx), y: BigInt(A[1]) + BigInt(dy), z: BigInt(A[2]) + BigInt(dz) }
+      cs.setState({ position: p, cursor: { ...p }, anchor: { ...p }, scaleExp: scale, plane: PL, anchorPlane: PL, headPlane: PL })
+    }, [dx, dy, dz, scale, where.A, where.plane])
+    await page.waitForTimeout(3500)
+    await page.getByRole('button', { name: 'LATER' }).click({ timeout: 800 }).catch(() => {})
+    await page.waitForTimeout(400)
+  }
+
+  // On approach: 10 gibsons in front of A.
+  await land(-5, 2, 14, 0)
+  await page.screenshot({ path: `${OUT}/approach-${size.name}.png` })
+  // The live view, closer.
+  await land(-2, 3, 9, 0)
+  await page.screenshot({ path: `${OUT}/mirror-${size.name}.png` })
+  // Stepped in: ENTER.
+  await land(-6, 3, 4, 0)
+  await land(0, 3, 0, 0)
+  await page.screenshot({ path: `${OUT}/enter-${size.name}.png` })
+  const state = await page.evaluate(async () => {
+    const m = await import('/src/store/usePortals.ts')
+    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
+    const sh = (await import('/src/store/useShards.ts')).useShards.getState()
+    const w = m.walkerNow()
+    const items = sh.worldItems()
+    const around = w ? await m.portalsAround(items, w.at, w.plane) : []
+    const before = m.usePortals.getState().portals.length
+    await m.indexPortals(true)
+    const p = m.usePortals.getState()
+    return { before, walker: !!w, atHead: cs.atHead(), viewing: cs.viewing(), spectate: !!cs.spectate, explore: cs.exploreIndex, transit: !!cs.transit, items: items.length, tagged: items.filter((i) => i.event?.tags?.some((t) => t[0] === 'portal')).length, around: around.length, boxes: around.map((x) => x.boxes.length), portals: p.portals.length, near: !!p.near, offer: p.offer?.to.label ?? null }
+  })
+  console.log(size.name, 'portals state', JSON.stringify(state))
+
+  // Placing: the frame (which places the window) lined up in BUILD, on SELECT (the default).
+  await page.keyboard.press('Escape')
+  await land(0, 3, 14, 1)
+  await page.evaluate(async () => {
+    const b = (await import('/src/store/useBuilder.ts')).useBuilder
+    const sh = (await import('/src/store/useShards.ts')).useShards
+    b.getState().enter('build')
+    sh.getState().startDeployShard('portal-frame')
+  })
+  await page.waitForTimeout(1500)
+  await page.locator('.deploybar__row--portal').scrollIntoViewIfNeeded().catch(() => {})
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: `${OUT}/select-ready-${size.name}.png` })
+  // HIDE holds the portal; the cursor goes off to the endpoint, the arrow following it.
+  await page.locator('.deploybar__deploy').click({ timeout: 3000 }).catch((e) => console.log('no HIDE', e.message))
+  await page.waitForTimeout(600)
+  await page.evaluate(async () => {
+    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+    const c = cs.getState().cursor
+    cs.setState({ cursor: { x: c.x + 10n, y: c.y + 4n, z: c.z - 22n } })
+  })
+  await page.waitForTimeout(1500)
+  await page.screenshot({ path: `${OUT}/select-arrow-${size.name}.png` })
+  const sel = await page.evaluate(async () => { const d = (await import('/src/store/portalDraft.ts')).usePortalDraft.getState(); return { source: d.source, selecting: !!d.selecting } })
+  console.log(size.name, 'select state', JSON.stringify(sel))
+  // CANCEL: back to aiming. PASTE and NAME, the tightened fields.
+  await page.locator('.deploybar__cancel').click({ timeout: 3000 }).catch((e) => console.log('no CANCEL', e.message))
+  await page.waitForTimeout(500)
+  await page.getByRole('button', { name: 'PASTE' }).click({ timeout: 3000 }).catch((e) => console.log('no PASTE', e.message))
+  await page.getByLabel('Destination coordinate').fill(where.B).catch((e) => console.log('no paste field', e.message))
+  await page.getByLabel('Portal name').fill('Upper deck').catch(() => {})
+  await page.waitForTimeout(600)
+  await page.locator('.deploybar__row--portal').scrollIntoViewIfNeeded().catch(() => {})
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: `${OUT}/fields-${size.name}.png` })
+  await page.evaluate(async () => {
+    const sh = (await import('/src/store/useShards.ts')).useShards
+    const b = (await import('/src/store/useBuilder.ts')).useBuilder
+    sh.getState().cancelDeploy?.()
+    b.getState().exit()
+  })
+  await page.waitForTimeout(800)
+
+  // The workshop's PORTAL switch on the window shard.
+  await page.evaluate(async () => { (await import('/src/store/useWorkshop.ts')).useWorkshop.getState().openWorkshop() })
+  await page.waitForTimeout(3000)
+  // The shard on the bench becomes the window: a 6 x 6 square, then PORTAL ON.
+  await page.evaluate(async () => {
+    const ws = (await import('/src/store/useWorkshop.ts')).useWorkshop
+    const wv = [[-3, 1], [3, 1], [3, 7], [-3, 7]].map(([x, y]) => ({ p: [x, y, 0], c: [1, 1, 1] }))
+    const id = ws.getState().currentId
+    ws.setState({ shards: ws.getState().shards.map((s) => (s.id === id ? { ...s, name: 'Portal window', mode: 'solid', vertices: wv, faces: [[0, 1, 2], [0, 2, 3]] } : s)) })
+    ws.getState().setPortal(true)
+  })
+  await page.waitForTimeout(3000)
+  await page.getByRole('button', { name: /^SHARD$/ }).first().click({ timeout: 3000 }).catch((e) => console.log('no SHARD area', e.message))
+  await page.waitForTimeout(1000)
+  await page.getByRole('group', { name: 'Portal' }).scrollIntoViewIfNeeded().catch((e) => console.log('no Portal row', e.message))
+  await page.waitForTimeout(600)
+  await page.screenshot({ path: `${OUT}/create-workshop-${size.name}.png` })
+  await ctx.close()
+}
+await browser.close()

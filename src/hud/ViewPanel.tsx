@@ -9,9 +9,9 @@
  * The rows sit under five subheadings with a thin rule between them, in the
  * owner's order (arkinox, 2026-11-22: "let's group the settings in the
  * Settings panel with subheadings and HRs"; SETTINGS_GROUPS below):
- * Protocol visualization (chain trail, terrain dots, hX boxes, region keys,
- * spatial audio), Movement (gravity, hard mode gravity, fluid walk, optimize
- * chain), Interface (look sphere), Effects (headlamp, glow, hide avatar,
+ * Protocol visualization (chain trail, chain settling, terrain dots, hX
+ * boxes, region keys, spatial audio), Movement (gravity, hard mode
+ * gravity, fluid walk, optimize chain), Interface (look sphere), Effects (headlamp, glow, hide avatar,
  * sound effects) and Sync (sync hidden list). Interface also holds the
  * screen's two ways, SHOW EVERYTHING and NEWCOMER VIEW
  * (hud/NewcomerSetting.tsx); in the newcomer view only Interface shows. Each row is a title and a gray line under it, in
@@ -30,7 +30,7 @@
  * the cursor or the chain.
  *
  * Optimize chain (store/walkLimits.ts; the Chain sync limit of 2026-11-18,
- * named "Pause fluid walk when your chain falls behind" on 2026-11-22 and
+ * named "Pause fluid walk when the chain falls behind" on 2026-11-22 and
  * Optimize chain later that day) is the one row that changes what WALK does
  * far ahead of your chain: on, fluid WALK switches itself off 21 moves ahead
  * and back on at 15 (store/fluidSwitch.ts); off, it never does. While fluid is
@@ -54,7 +54,9 @@ import { useFluidWalk } from '../store/fluidSwitch'
 import { useHidesSync } from '../store/hidesSync'
 import { useMiningStats } from '../store/miningStats'
 import { useInventorySync } from '../store/inventorySync'
+import { useStarredChunks } from '../store/starredChunks'
 import { setSfxOn, useSfxOn } from '../store/sfxSwitch'
+import { setChainSettleShown, useChainSettleShown } from '../store/chainSettleSwitch'
 import { setSmashAsking, useSmashAsking } from '../lib/blueprint/smashConfirm'
 import { Field, Switch } from './ui/Switch'
 import { Explanation } from './Explanation'
@@ -74,10 +76,10 @@ interface ViewRow {
 export const WALK_LIMITS_TITLE = 'Optimize chain'
 
 /** The sync limit's line: what it does and why ("explain that this reduces new chain events to help your chain catch up"). */
-export const WALK_LIMITS_HINT = 'Pauses fluid walk when your chain falls behind. Walking without fluid makes fewer new chain events, so your chain catches up.'
+export const WALK_LIMITS_HINT = 'Pauses fluid walk when the chain falls behind. Walking without fluid makes fewer new chain events, so the chain catches up.'
 
 /** The Fluid WALK row's line while it is paused for the chain. */
-export const FLUID_PAUSED_HINT = 'Paused while your chain catches up.'
+export const FLUID_PAUSED_HINT = 'Paused while the chain catches up.'
 
 /** The Spatial Audio row, in the owner's words (arkinox, 2026-11-22): the title and its gray line, where he wrote a dash between them. */
 export const SPATIAL_AUDIO_TITLE = 'Spatial Audio'
@@ -86,6 +88,10 @@ export const SPATIAL_AUDIO_HINT = 'See spatial audio sources and fade perimeters
 /** The Sound effects row (owner, 2026-11-24): every sound through lib/sfx.ts obeys it. */
 export const SFX_TITLE = 'Sound effects'
 export const SFX_HINT = 'Short game sounds, like the boing when you bounce.'
+
+/** The Chain settling row (owner, 2026-12-02): the outline and boxes drawn as your moves land on your chain, off by default. */
+export const CHAIN_SETTLE_TITLE = 'Chain settling'
+export const CHAIN_SETTLE_HINT = 'An outline and a box as each move lands on your chain.'
 
 /** Hard Mode Gravity's row, in the owner's words (arkinox, 2026-11-22): his dash parts the title from its line. */
 export const HARD_GRAVITY_TITLE = 'Hard Mode Gravity'
@@ -102,11 +108,11 @@ export const SMASH_ASK_TITLE_ROW = 'Ask before a wasted smash'
 export const SMASH_ASK_HINT = 'Wrong recipes and placed rare blocks.'
 
 export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: readonly string[] }> = [
-  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio'] },
+  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio'] },
   { id: 'movement', title: 'Movement', rows: ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', WALK_LIMITS_ROW] },
   { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask'] },
   { id: 'effects', title: 'Effects', rows: ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx'] },
-  { id: 'sync', title: 'Sync', rows: ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync'] },
+  { id: 'sync', title: 'Sync', rows: ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync', 'view-starred-sync'] },
 ]
 
 export function ViewPanel(): JSX.Element {
@@ -130,7 +136,11 @@ export function ViewPanel(): JSX.Element {
   const hidesNote = useHidesSync((s) => s.note)
   const miningSync = useMiningStats((s) => s.enabled)
   const inventorySync = useInventorySync((s) => s.enabled)
+  const starredSync = useStarredChunks((s) => s.enabled)
+  const starredStatus = useStarredChunks((s) => s.status)
+  const starredNote = useStarredChunks((s) => s.note)
   const sfxOn = useSfxOn()
+  const chainSettle = useChainSettleShown()
   const smashAsk = useSmashAsking()
   // The newcomer view shows Interface only: the screen's two ways and the look sphere (newcomer/reveal.ts).
   const plain = useNewcomerView()
@@ -224,6 +234,17 @@ export function ViewPanel(): JSX.Element {
       hint: 'The red line of your movement history.',
       on: showTrail,
       set: (v) => useCyberspace.getState().setShowTrail(v),
+    },
+    // The outline of you at your chain's proven head while WALK runs ahead,
+    // and the box lit round each move as it lands (scene/Avatar.tsx,
+    // scene/CrossingFlash.tsx). Off by default (owner, 2026-12-02), kept per
+    // identity in IndexedDB (store/chainSettleSwitch.ts); drawing only.
+    {
+      id: 'view-chain-settle',
+      title: CHAIN_SETTLE_TITLE,
+      hint: CHAIN_SETTLE_HINT,
+      on: chainSettle,
+      set: (v) => setChainSettleShown(v),
     },
     // Off by default (arkinox, 2026-11-12); a saved ON is kept (useCyberspace loadShowSecrets).
     {
@@ -327,6 +348,16 @@ export function ViewPanel(): JSX.Element {
       on: inventorySync,
       set: (v) => useInventorySync.getState().setEnabled(v),
     },
+    // The chunks you starred on a survey card, saved to the relay encrypted to
+    // you, so every device signed in as you lists them (store/starredChunks.ts;
+    // owner, 2026-11-28). On by default; off keeps them on this device.
+    {
+      id: 'view-starred-sync',
+      title: 'Sync starred chunks',
+      hint: starredSync && (starredStatus === 'unsupported' || starredStatus === 'error') && starredNote ? starredNote : 'Your saved chunks on every device signed in as you.',
+      on: starredSync,
+      set: (v) => useStarredChunks.getState().setEnabled(v),
+    },
   ]
 
   const byId = new Map(rows.map((r) => [r.id, r]))
@@ -359,7 +390,11 @@ export function ViewPanel(): JSX.Element {
         device. Protocol visualization draws what the protocol is doing around
         you. It changes only what this device draws: nothing there moves you
         or your cursor, or changes a proof or your chain. Chain trail draws
-        your movement history as a red line. Terrain dots color each cell by
+        your movement history as a red line. Chain settling shows your moves
+        landing on your chain: while you walk ahead of it, a faint outline of
+        you stands where your chain is, and each move that lands lights
+        the box its proof covered. It is off unless you turn it on, and kept
+        for each identity you sign in as. Terrain dots color each cell by
         its terrain K, how much work a hop there has to compute, from navy for
         the least through teal, green and amber to hot pink for the most;
         turning them off also stops the terrain scan. hX boxes are the nested
@@ -406,6 +441,9 @@ export function ViewPanel(): JSX.Element {
         can open what is in it. Nothing is saved while you are LOCAL. If your
         signer cannot encrypt for you (it has no NIP-44), the list stays on
         this device. Turn it off to keep the list on this device only.
+        Sync mining stats and Sync starred chunks save your MINING numbers and
+        the chunks you starred the same way, encrypted so only you can read
+        them; where a starred chunk is never leaves the sealed record.
       </Explanation>
     </section>
   )

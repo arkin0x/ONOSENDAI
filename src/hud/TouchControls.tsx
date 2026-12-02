@@ -84,6 +84,7 @@ import { moveDirection, type MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
 import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
 import { useShards } from '../store/useShards'
+import { leadsToItself, usePortalDraft } from '../store/portalDraft'
 import { useAtLastSpot } from './DeployBar'
 import { ACTION_LABEL, useNextAction, useOffer } from '../store/useOffer'
 import { useUiHints } from '../store/useUiHints'
@@ -252,6 +253,9 @@ export function TouchControls(): JSX.Element {
   const deploying = useShards((s) => s.pending !== null)
   // A copy on the spot the last one landed on: PLACE is refused there.
   const placedHere = useAtLastSpot()
+  // A portal's SELECT (store/portalDraft.ts): PLACE is CONFIRM, off while the cursor is on the portal itself.
+  const selecting = usePortalDraft((s) => s.selecting !== null)
+  const selfLoop = useCyberspace((s) => { const held = usePortalDraft.getState().selecting; return held ? leadsToItself(s, held) : false })
   const bind = useRepeatable()
   // Open only while going LOCAL to LIVE. The switch itself is not moved until
   // the confirm, so a cancel, a tap on the backdrop, or the component going
@@ -292,6 +296,8 @@ export function TouchControls(): JSX.Element {
   const behind = useWalk((s) => s.behind + (s.open ? 1 : 0) + (s.falling ? 1 : 0) + (s.riding ? 1 : 0))
   // The mode WALK was entered from: the dim mode button names it (wayBack), and goes back to it.
   const walkFrom = useWalk((s) => s.from)
+  // Riding a moving object: STOP goes back to where you got on (store/useWalk.ts stopPressed).
+  const riding = useWalk((s) => s.riding)
   // GRAVITY in WALK (store/useWalk.ts): JUMP jumps, DOWN absorbs a bounce.
   const gravity = useWalk((s) => s.gravity)
   // A finger on a touch screen: the stick; a mouse or keys: W A S D printed in its place (hooks/useFingerInput.ts).
@@ -612,7 +618,8 @@ export function TouchControls(): JSX.Element {
         ) : <button
           key="cancel"
           className={`touchops__cancel${veil('pad.recall')}`}
-          title={walking ? 'Stop the walk where the chain is now (X)'
+          title={walking && riding ? 'Stop the ride and go back to where you got on (X)'
+            : walking ? 'Stop the walk where the chain is now (X)'
             : computing ? 'Cancel proof (X)'
             : !resting && scanning && scanBuying() ? 'Recall the cursor and the view to your avatar, still in SCAN. HOSAKA keeps scanning (X)'
             : !resting ? 'Cancel the route or the HOSAKA job (X)'
@@ -625,7 +632,8 @@ export function TouchControls(): JSX.Element {
           onPointerDown={(e) => {
             e.preventDefault(); e.stopPropagation()
             if (walking) {
-              if (computing || behind > 0) useWalk.getState().stop()
+              // Mid-ride, STOP cancels the ride: back on the boarding spot (useWalk stopPressed).
+              if (computing || behind > 0) useWalk.getState().stopPressed()
               // WALK in the ring (MODES) has nowhere to go back to: RECALL at home stays.
               else if (!roles.ring.includes('walk')) leaveWalk()
               return
@@ -653,8 +661,8 @@ export function TouchControls(): JSX.Element {
         <button
           key="commit"
           className={`touchops__commit ${deploying ? 'is-armed' : computing ? 'is-busy' : tooFar ? 'is-too-far' : offload ? 'is-offload' : armed ? 'is-armed' : ''}${veil('pad.go')}`}
-          disabled={(!deploying && !armed && !computing) || tooFar || (deploying && placedHere)}
-          title={deploying ? (placedHere ? 'The last one stands here. Move to place another' : 'Place shard here') : tooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace' : offload ? 'This step needs HOSAKA: see the offer (Space)' : action === 'hop-to-boundary' ? 'Hop to the boundary on the way (Space)' : action === 'sidestep' ? 'Sidestep one gibson through the boundary (Space)' : 'Commit hop (Space)'}
+          disabled={(!deploying && !armed && !computing) || tooFar || (deploying && (selecting ? selfLoop : placedHere))}
+          title={deploying && selecting ? (selfLoop ? 'Move the cursor off the portal to pick where it leads' : 'Lead the portal here') : deploying ? (placedHere ? 'The last one stands here. Move to place another' : 'Place shard here') : tooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace' : offload ? 'This step needs HOSAKA: see the offer (Space)' : action === 'hop-to-boundary' ? 'Hop to the boundary on the way (Space)' : action === 'sidestep' ? 'Sidestep one gibson through the boundary (Space)' : 'Commit hop (Space)'}
           {...noCallout}
           onPointerDown={(e) => {
             e.preventDefault(); e.stopPropagation()
@@ -666,7 +674,7 @@ export function TouchControls(): JSX.Element {
             else useCyberspace.getState().commit()
           }}
         >
-          {deploying ? (placedHere ? 'PLACED' : 'PLACE') : computing ? busyLabel(proof) : withKey(say(action ? ACTION_LABEL[action] : 'COMMIT', plain), 'SPACE')}
+          {deploying ? (selecting ? 'CONFIRM' : placedHere ? 'PLACED' : 'PLACE') : computing ? busyLabel(proof) : withKey(say(action ? ACTION_LABEL[action] : 'COMMIT', plain), 'SPACE')}
         </button>
         )}
         {/* Whether a commit leaves the device. Under COMMIT because that is the

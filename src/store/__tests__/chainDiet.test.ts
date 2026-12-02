@@ -40,7 +40,7 @@ vi.mock('../../lib/workers', async (importOriginal) => {
   return { ...actual, postProof: vi.fn(), cancelProof: vi.fn() }
 })
 /** The canonical relay, as the audit and the publisher's re-sends reach it: what it lacks, and what was sent to it. */
-const canon = vi.hoisted(() => ({ lacks: new Set<string>(), sent: [] as Array<{ id: string; slim: boolean }>, whole: new Map<string, NostrEvent>() }))
+const canon = vi.hoisted(() => ({ lacks: new Set<string>(), sent: [] as Array<{ id: string; slim: boolean }>, whole: new Map<string, NostrEvent>(), offline: false, asks: 0 }))
 vi.mock('../../lib/relay', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/relay')>()
   const { isSlim } = await import('../../lib/slimEvent')
@@ -49,8 +49,12 @@ vi.mock('../../lib/relay', async (importOriginal) => {
     countRelay: async (_url: string, f: { ids?: string[] }) => (f.ids ?? []).filter((id) => !canon.lacks.has(id)).length,
     askRelay: async () => ({ url: actual.CYBERSPACE_RELAY, outcome: 'answered', events: [] }),
     publishOnceTo: async (_url: string, e: NostrEvent) => { canon.sent.push({ id: e.id, slim: isSlim(e) }); return { ok: true } },
-    // A read by id: the whole copies the relays hold (repairCompact).
-    query: async (f: { ids?: string[] }) => (f.ids ?? []).map((id) => canon.whole.get(id)).filter((e): e is NostrEvent => !!e).map((e) => JSON.parse(JSON.stringify(e)) as NostrEvent),
+    // A read by id: the whole copies the relays hold (repairCompact), or no relay answering at all (offline).
+    queryEach: async (f: { ids?: string[] }) => {
+      canon.asks++
+      if (canon.offline) return [{ url: actual.CYBERSPACE_RELAY, outcome: 'unreachable', reason: 'offline', events: [] }]
+      return [{ url: actual.CYBERSPACE_RELAY, outcome: 'answered', events: (f.ids ?? []).map((id) => canon.whole.get(id)).filter((e): e is NostrEvent => !!e).map((e) => JSON.parse(JSON.stringify(e)) as NostrEvent) }]
+    },
   }
 })
 vi.mock('../../lib/chains', async (importOriginal) => {
@@ -123,6 +127,8 @@ beforeEach(async () => {
   canon.lacks.clear()
   canon.sent.length = 0
   canon.whole.clear()
+  canon.offline = false
+  canon.asks = 0
   // CHAIN_COMPACT ships 0: these tests turn compaction on as the owner's preview test does (?compact=1), on a local host.
   vi.stubGlobal('location', { hostname: 'localhost', search: '', pathname: '/', href: 'http://localhost/', origin: 'http://localhost', hash: '' })
   localStorage.setItem('onosendai:chain-compact-force', '1')
@@ -241,7 +247,7 @@ describe('the chain diet', () => {
     expect(store.useCyberspace.getState().events.map((e) => e.id)).toEqual(chain.map((e) => e.id))
   })
 
-  it('the chip says LOADING CHAIN from the first moment of a load, then VERIFYING CHAIN, then the usual chip', { timeout: 30_000 }, async () => {
+  it('the chip says LOADING SAVED CHAIN from the first moment of a load, then CHECKING SIGNATURES, then the usual chip', { timeout: 30_000 }, async () => {
     await dieted(80)
     performance.clearMarks()
     vi.resetModules()
@@ -275,8 +281,8 @@ describe('the chain diet', () => {
     expect(said).toContain('checking:80')
     expect(phases[phases.length - 1]).toBe('none')
     expect(chips).toContain('verifying')
-    expect(loadingWords(20_028)).toBe('LOADING CHAIN · 20,028')
-    expect(loadingWords(null)).toBe('LOADING CHAIN')
+    expect(loadingWords(20_028)).toBe('LOADING SAVED CHAIN · 20,028')
+    expect(loadingWords(null)).toBe('LOADING SAVED CHAIN')
     vi.doUnmock('../../lib/chainStore')
   })
 })
@@ -387,6 +393,22 @@ describe('switched off, or an older build of this line (review of #1033, M2)', (
       expect(s.events.map((e) => e.id)).toEqual([...chain.map((e) => e.id), move])
       expect(s.proof.message ?? '').not.toMatch(/failed the signature check|set aside/)
     }
+  })
+
+  it('the compaction switch off while offline: nothing is rewritten, and nothing is taken as lacking at the relays', { timeout: 40_000 }, async () => {
+    const chain = await dieted(100)
+    localStorage.removeItem('onosendai:chain-compact-force')
+    vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ build: 'deployed', minChainEpoch: 2, chainStore: 2, chainCompact: 0 }) }))
+    canon.offline = true
+    performance.clearMarks()
+    const third = await load()
+    await settled(third)
+    await third.dietNow()
+    await vi.waitFor(() => expect(canon.asks).toBeGreaterThan(0), { timeout: 10_000 })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(third.unfoundCount()).toBe(0)
+    expect(third.useCyberspace.getState().events.filter((e) => isSlim(e)).length).toBe(100 - 1 - 64)
+    expect(third.useCyberspace.getState().events.map((e) => e.id)).toEqual(chain.map((e) => e.id))
   })
 
   it('the compaction switch off: nothing more is compacted, what is compact still reads, and goes back whole from the relays (F-c)', { timeout: 40_000 }, async () => {

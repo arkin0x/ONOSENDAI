@@ -43,7 +43,7 @@
  */
 
 import { sha256 } from '@noble/hashes/sha2.js'
-import { regionKeyAt } from '../shardCrypto'
+import { deriveRegionN } from 'cyberspace-core'
 import { CELLS, fastCoordBytes, idx, type ChunkBase } from './coords'
 
 /** The ground revisions this client makes (DECK-0009 §3.10): 2 (frozen) and 3. */
@@ -218,8 +218,7 @@ export function bytesBEMin(n: bigint): Uint8Array {
 
 /** §3.2 The survey seed: SURVEY computes the chunk's h5 region root for this. */
 export function surveySeed(base: ChunkBase): Uint8Array {
-  const { regionN } = regionKeyAt(base, 5, 5)
-  const n = bytesBEMin(regionN)
+  const n = bytesBEMin(deriveRegionN(base.x, base.y, base.z, 5, 5))
   const msg = new Uint8Array(SURVEY_DOMAIN.length + 1 + n.length)
   msg.set(SURVEY_DOMAIN, 0)
   msg[SURVEY_DOMAIN.length] = base.plane & 1

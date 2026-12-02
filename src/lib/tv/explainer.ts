@@ -59,6 +59,39 @@ export interface Explainer {
   files: ExplainerFile[]
   /** A WebVTT file's link, optional. */
   captions?: string
+  /**
+   * The same video cut for an upright frame (9:16), in the order to try,
+   * optional: played instead of `files` where TV is upright (uprightFrame),
+   * `files` tried after them. The same length and the same captions.
+   */
+  portraitFiles?: ExplainerFile[]
+  /**
+   * TV's own music steps out while it plays and comes back after, rather
+   * than ducking under it: for a spot with music of its own (arkinox,
+   * 2026-11-27, the Compiler commercial: pause TV's music while it plays).
+   */
+  holdMusic?: boolean
+}
+
+/**
+ * The files to try for `ex`, best first: on an upright frame its portrait
+ * cut first, then the wide one; elsewhere only the wide one. Each cut is
+ * sorted on its own by what the browser can play (playableFiles), so a
+ * portrait file the browser only "maybe" plays still comes before the wide cut.
+ */
+export function filesFor(ex: Pick<Explainer, 'files' | 'portraitFiles'>, upright: boolean, canPlay: (type: string) => string = () => 'probably'): ExplainerFile[] {
+  const wide = playableFiles(ex.files, canPlay)
+  return upright && ex.portraitFiles?.length ? [...playableFiles(ex.portraitFiles, canPlay), ...wide] : wide
+}
+
+/**
+ * Whether TV's frame is upright: the upright stream (lib/tv/broadcast
+ * isPortraitBroadcast), or the site in a window taller than it is wide (a
+ * phone held upright). Read when an explainer is got ready.
+ */
+export function uprightFrame(portraitStream: boolean, broadcast: boolean, width: number, height: number): boolean {
+  if (broadcast) return portraitStream
+  return Number.isFinite(width) && Number.isFinite(height) && height > width
 }
 
 /** How often, ms of TV on: one every ten minutes. */

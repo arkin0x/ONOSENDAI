@@ -2,15 +2,17 @@
  * AudioCompose.tsx: hiding an audio file (DECK-0007, arkinox's rulings of
  * 2026-10-23), before aiming it.
  *
- * Pick a file, name it, say how it is heard (AUTOPLAY, LOOP, for a one-shot
- * EVERY ENTRY, and WALK ONLY), and pick the Blossom server it goes to, the
+ * Pick a file, name it, and pick the Blossom server it goes to, the
  * same picker the profile's pictures use (BlossomServer). PLACE AUDIO
  * encrypts the file here with a fresh key, uploads the ciphertext, and hands
  * the item to the deploy (useShards `startDeployAudio`), which seals it into
  * the bag at the build cursor. The key never leaves the bag.
  *
- * AudioUpload is the form itself, also used inside the chest composer to put
- * audio in a chest (`submitLabel` ADD). A kept draft (BUILD mode ended under
+ * How it is heard (AUTOPLAY, LOOP, for a one-shot EVERY ENTRY, and WALK
+ * ONLY) is the deploy bar's START, REPEAT and WALK ONLY cards (owner ruling
+ * 2026-11-30). AudioUpload is the form itself, also used inside the chest
+ * composer to put audio in a chest (`submitLabel` ADD), where there is no
+ * deploy bar, so it asks how it is heard itself (`playChoices`). A kept draft (BUILD mode ended under
  * a deploy) comes back already uploaded, so it is not uploaded twice.
  */
 
@@ -45,9 +47,17 @@ function sizeLabel(bytes: number): string {
 /** The hider's choices, before the file is known. */
 const DEFAULTS = { autoplay: true, loop: true, retrigger: 'once' as const, walkOnly: false }
 
-export function AudioUpload({ idPrefix, initial, submitLabel, onReady, onCancel }: {
+export function AudioUpload({ idPrefix, initial, submitLabel, onReady, onCancel, playChoices = true }: {
   /** Prefixes the controls' ids, so two forms on one page never share one. */
   idPrefix: string
+  /**
+   * Whether AUTOPLAY, LOOP, EVERY ENTRY and WALK ONLY are chosen here. PLACE
+   * AUDIO leaves them to the deploy bar's START, REPEAT and WALK ONLY cards,
+   * where they can be tried with the spheres on screen (owner ruling
+   * 2026-11-30); audio added to a chest has no deploy bar, so it keeps them.
+   * Off, the item goes out with them as they were (a kept draft's) or the defaults.
+   */
+  playChoices?: boolean
   /** An item already uploaded (a kept draft): its choices can change, its file cannot. */
   initial?: AudioItem
   submitLabel: ReactNode
@@ -147,6 +157,7 @@ export function AudioUpload({ idPrefix, initial, submitLabel, onReady, onCancel 
       </div>
       <input className="avatars__input" value={title} onChange={(e) => setTitle(e.target.value.slice(0, MAX_AUDIO_TITLE))} placeholder="Name it" maxLength={MAX_AUDIO_TITLE} aria-label="Audio name" disabled={busy} />
 
+      {playChoices && <>
       <Field id={`${idPrefix}-autoplay`} label="Autoplay" hint="Plays by itself where it is heard">
         <Switch id={`${idPrefix}-autoplay`} checked={autoplay} onCheckedChange={setAutoplay} disabled={busy} />
       </Field>
@@ -161,6 +172,7 @@ export function AudioUpload({ idPrefix, initial, submitLabel, onReady, onCancel 
       <Field id={`${idPrefix}-walk`} label="Walk only" hint="Can only be heard while in First Person (WALK mode)">
         <Switch id={`${idPrefix}-walk`} checked={walkOnly} onCheckedChange={setWalkOnly} disabled={busy} />
       </Field>
+      </>}
 
       {!uploaded && <BlossomServerPicker id={`${idPrefix}-server`} choice={blossom} disabled={busy} label="Upload to (encrypted)" />}
 
@@ -185,7 +197,7 @@ export function placeAudioOpts(audio: Pick<AudioItem, 'hash'>, server: string | 
   return { ...(where ? { server: where } : {}), reseal: same && !!kept?.reseal }
 }
 
-/** PLACE AUDIO: the form, then the deploy at the build cursor. `onDone` runs on CANCEL and once it is handed over. */
+/** PLACE AUDIO: the form, then the deploy at the build cursor, where its play settings are cards. `onDone` runs on CANCEL and once it is handed over. */
 export function AudioCompose({ onDone }: { onDone: () => void }): JSX.Element {
   // A kept draft, read in the initializer and taken in an effect, as the
   // other composers do (React may run an initializer twice).
@@ -202,6 +214,7 @@ export function AudioCompose({ onDone }: { onDone: () => void }): JSX.Element {
       idPrefix="audio"
       initial={initial}
       submitLabel={<>PLACE AUDIO<GoArrow /></>}
+      playChoices={false}
       onReady={(audio, server) => { useShards.getState().startDeployAudio(audio, placeAudioOpts(audio, server, kept)); onDone() }}
       onCancel={onDone}
     />

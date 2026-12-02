@@ -34,6 +34,7 @@ import { sha256Hex } from '../../lib/blossom'
 import { forgetAudioContext } from '../../lib/audioContext'
 import { toneWav } from '../../lib/__tests__/audioFixture'
 import { moveListener, placeWorld, setWorldGain, startWorld, stopAllAudio, useHiddenAudio, worldKey, audioListener } from '../useHiddenAudio'
+import { useSoundMutes } from '../useSoundMutes'
 
 /** Any Web Audio node or param: every property is another, every call returns another, numbers are 0. */
 function anything(): unknown {
@@ -46,13 +47,13 @@ function anything(): unknown {
   return p
 }
 
-/** Every value set on a recorded parameter, and every value scheduled on one. */
-const log = { sets: 0, scheduled: 0 }
+/** Every value set on a recorded parameter, every value scheduled on one, and the last value scheduled. */
+const log = { sets: 0, scheduled: 0, target: NaN }
 
 /** An AudioParam that records: its value, how often it is set, and anything scheduled on it. */
 function param(): { value: number } {
   let v = 0
-  const schedule = (): unknown => { log.scheduled++; return anything() }
+  const schedule = (x: number): unknown => { log.scheduled++; log.target = x; return anything() }
   return {
     get value() { return v },
     set value(x: number) { v = x; log.sets++ },
@@ -154,6 +155,8 @@ function camera(at: [number, number, number], yawDeg: number): PerspectiveCamera
   return c
 }
 
+// The listener is made once for the module (useHiddenAudio audioListener), as in the app, where the
+// context is never forgotten: every test here shares the first one's stand-in context, on purpose.
 describe('the ears and a source are told only what changed, never by ramps', () => {
   it('the listener: placed and facing as the camera, then nothing sent while it stands still, and only its facing while it turns', () => {
     const l = audioListener()
@@ -214,5 +217,55 @@ describe('the ears and a source are told only what changed, never by ramps', () 
     } finally {
       FakeContext.prototype.createGain = made
     }
+  })
+
+  it('a mute after a level that was not sent again still silences, and unmuting brings the level back', async () => {
+    useSoundMutes.setState({ ready: true, master: false })
+    const made = FakeContext.prototype.createGain
+    FakeContext.prototype.createGain = function (): unknown { return recorded() }
+    try {
+      await startWorld('t3', shortAudio)
+      await flush()
+      setWorldGain('t3', 0.5)
+      expect(log.target).toBe(0.5)
+      // MUTE ALL: eased to silence.
+      let n = log.scheduled
+      useSoundMutes.setState({ master: true })
+      expect(log.scheduled).toBe(n + 1)
+      expect(log.target).toBe(0)
+      // The same level asked again while muted: nothing to send.
+      n = log.scheduled
+      for (let k = 0; k < 10; k++) setWorldGain('t3', 0.5)
+      expect(log.scheduled).toBe(n)
+      // Unmuted: back to the level it was asked for.
+      useSoundMutes.setState({ master: false })
+      expect(log.scheduled).toBe(n + 1)
+      expect(log.target).toBe(0.5)
+      n = log.scheduled
+      setWorldGain('t3', 0.5)
+      expect(log.scheduled).toBe(n)
+    } finally {
+      FakeContext.prototype.createGain = made
+    }
+  })
+
+  it('looking up and down: up is the camera\'s own, at every tilt', () => {
+    const l = audioListener()!
+    const ears = (l.context as unknown as FakeContext).listener
+    const c = new PerspectiveCamera()
+    c.quaternion.setFromEuler(new Euler((-89 * Math.PI) / 180, 0, 0))
+    moveListener(c)
+    // Looking almost straight down: forward is down, up leans forward (-Z).
+    expect(ears.forwardY.value).toBeCloseTo(-Math.sin((89 * Math.PI) / 180), 6)
+    expect(ears.upZ.value).toBeCloseTo(-Math.sin((89 * Math.PI) / 180), 6)
+    expect(ears.upY.value).toBeCloseTo(Math.cos((89 * Math.PI) / 180), 6)
+  })
+
+  it('a source placed by the scene before its voice is made starts at its place, never at the origin', async () => {
+    placeWorld('t4', [7, 8, 9])
+    await startWorld('t4', shortAudio)
+    await flush()
+    const pan = panners[panners.length - 1]
+    expect([pan.positionX.value, pan.positionY.value, pan.positionZ.value]).toEqual([7, 8, 9])
   })
 })

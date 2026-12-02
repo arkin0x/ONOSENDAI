@@ -360,7 +360,7 @@ export function stopVoice(key: string): void {
   sessions.set(key, (sessions.get(key) ?? 0) + 1)
   subjects.delete(key)
   startAt.delete(key)
-  if (key.startsWith('world:')) pendingGain.delete(key)
+  if (key.startsWith('world:')) { pendingGain.delete(key); pendingPlace.delete(key) }
   release(key)
   setEntry(key, null)
 }
@@ -560,7 +560,7 @@ export async function startWorld(itemKey: string, audio: AudioItem, onStarted?: 
         failures.delete(itemKey)
         if (!started) { started = true; onStarted?.() }
       }
-      voices.set(key, { node, play, pause: () => { if (node.isPlaying) node.pause() }, trackId })
+      voices.set(key, { node, play, pause: () => { if (node.isPlaying) node.pause() }, trackId, placed: placedAt(key, node) })
       if (audioRunning()) play()
       else waitForTap(key)
       return
@@ -581,7 +581,7 @@ export async function startWorld(itemKey: string, audio: AudioItem, onStarted?: 
     }
     const entry = { title: audio.title, mode: 'world' as const, itemKey, trackId }
     const play = playerOf(key, mine, el, entry, true, onStarted, (err) => worldFailure(itemKey, err))
-    voices.set(key, { el, url, node, play, pause: () => el.pause(), trackId })
+    voices.set(key, { el, url, node, play, pause: () => el.pause(), trackId, placed: placedAt(key, node) })
     if (audioRunning()) play()
     else waitForTap(key)
   } catch (err) {
@@ -789,9 +789,30 @@ export function worldGainOf(itemKey: string): number | null {
   return pendingGain.get(worldKey(itemKey)) ?? null
 }
 
-/** Where a world voice is in the scene. */
+/**
+ * Where each world voice was last placed, kept from before it exists (as
+ * pendingGain is): a voice is placed as it is made, so a short loop that
+ * starts at once never sounds from the scene's origin for a frame.
+ */
+const pendingPlace = new Map<string, readonly [number, number, number]>()
+
+/** A new world voice's panner, sent its place if the scene has given one (pendingPlace); its record for sendSource. */
+function placedAt(key: string, node: PositionalAudio): Sent {
+  const sent = sentRecord(3)
+  const at = pendingPlace.get(key)
+  if (at) sendSource(node.panner as unknown as PannerLike, sent, at)
+  return sent
+}
+
+/**
+ * Where a world voice is in the scene. Only its position is sent: the
+ * panner's orientation stays the browser's default, which nothing hears,
+ * since no source has a directional cone (a cone would need it sent).
+ */
 export function placeWorld(itemKey: string, at: readonly [number, number, number]): void {
-  const v = voices.get(worldKey(itemKey))
+  const key = worldKey(itemKey)
+  pendingPlace.set(key, at)
+  const v = voices.get(key)
   if (!v?.node) return
   // Sent only when it moved, as plain values (lib/audioPlace): never three's per-frame ramps.
   const panner = (v.node as { panner?: PannerNode }).panner

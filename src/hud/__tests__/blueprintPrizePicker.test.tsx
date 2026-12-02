@@ -238,7 +238,7 @@ describe('the prize step', () => {
     await m.press(/^GateNot published$/)
     await toSeal()
     pressSeal(m)
-    await vi.waitFor(() => expect(useBlueprintTool.getState().error).toMatch(/Too big to seal: choose fewer prize pictures, or a smaller prize/), { timeout: 30_000 })
+    await vi.waitFor(() => expect(useBlueprintTool.getState().error).toMatch(/Too big to seal with its pieces: choose fewer prize pictures, or a smaller prize/), { timeout: 30_000 })
     expect(useBlueprints.getState().cards).toHaveLength(0)
     await m.unmount()
   }, 60_000)

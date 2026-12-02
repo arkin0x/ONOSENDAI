@@ -389,7 +389,7 @@ function SealStep(): JSX.Element {
     // The pieces it places from your workshop go inside it, as a chest carries them, so a finder gets the whole object;
     // then the format's own check, as a chest's (useShards chestShardRefusal). The record's size is make.ts's.
     let whole: ShardModel
-    try { whole = prizeModelOf(st.prize.shard, useCyberspace.getState().identity.pubkey).model } catch { st.set({ error: 'The prize could not be packed with its pieces. Try again.' }); return }
+    try { whole = prizeModelOf(st.prize.shard, useCyberspace.getState().identity.pubkey).model } catch { st.set({ error: 'The prize could not be packed with its pieces.' }); return }
     const bad = shardRefusal(whole)
     if (bad) { st.set({ error: bad }); return }
     st.set({ sealing: true, error: null })

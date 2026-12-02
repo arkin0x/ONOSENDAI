@@ -264,6 +264,8 @@ export class TvTerrainReader {
   private statuses = new Map<string, { s: KeyStatus; at: number }>()
   /** The earliest `created_at` among the layers each builder key signed, as read (the hint keyStatus looks from). */
   private firstUse = new Map<string, number>()
+  /** The `created_at` of the layer opened for each key's first use (noteFirstUse). */
+  private firstUseOpened = new Map<string, number>()
   /** Layers by event id: shown (true) or in a no-broadcast stretch (false). */
   private broadcastable = new Map<string, boolean>()
   private blocks = new Map<string, { xyz: string; p: Promise<Uint8Array | null> }>()
@@ -283,6 +285,7 @@ export class TvTerrainReader {
     this.inFlight.clear()
     this.statuses.clear()
     this.firstUse.clear()
+    this.firstUseOpened.clear()
     this.broadcastable.clear()
     this.blocks.clear()
     this.grounds.clear()
@@ -402,6 +405,7 @@ export class TvTerrainReader {
     for (const { ev, base } of earliest.values()) if (await this.noteFirstUse(ev, base, opens < TV_FIRST_USE_OPENS)) opens++
     this.alive()
     trim(this.firstUse, TV_FIRST_USE_KEPT)
+    trim(this.firstUseOpened, TV_FIRST_USE_KEPT)
     // The no-broadcast verdicts of the whole batch, asked once per author.
     await this.judgeBroadcast([...cheap.values()].flat())
     for (const [lookupId, base] of byLookup) {
@@ -431,15 +435,14 @@ export class TvTerrainReader {
    * signed (lib/terrain/builderStatus.ts).
    */
   private async noteFirstUse(ev: NostrEvent, base: ChunkBase, mayOpen: boolean): Promise<boolean> {
-    const was = this.firstUse.get(ev.pubkey)
-    // Nothing earlier than what is kept: no news, and nothing to open.
-    if (was !== undefined && ev.created_at >= was) return false
     let at = ev.created_at
-    let opened = false
     const author = layerShape(ev)?.author
     const st = author ? this.statuses.get(`${author}|${ev.pubkey}`) : undefined
-    if (mayOpen && (!st || st.s === 'unknown')) {
-      opened = true
+    // Opened once a key, unless an earlier layer of it comes: a key past this batch's opens is opened in a later one.
+    const openedAt = this.firstUseOpened.get(ev.pubkey)
+    const open = mayOpen && (!st || st.s === 'unknown') && (openedAt === undefined || ev.created_at < openedAt)
+    if (open) {
+      touch(this.firstUseOpened, ev.pubkey, ev.created_at)
       const enc = layerShape(ev)?.encrypted
       const text = enc ? await decryptForRegion(this.regionKey(base).key, enc).catch(() => null) : null
       const plain = text ? parsePlaintext(text) : null
@@ -448,8 +451,9 @@ export class TvTerrainReader {
         if ((pl as { survey?: unknown }).survey === true && Number.isInteger(s1) && (s1 as number) >= V2_EPOCH_S && (s1 as number) < at) at = s1 as number
       }
     }
-    touch(this.firstUse, ev.pubkey, at)
-    return opened
+    const was = this.firstUse.get(ev.pubkey)
+    if (was === undefined || at < was) touch(this.firstUse, ev.pubkey, at)
+    return open
   }
 
   /** Let the least lately used chunks go past the caps, never a pinned one or the one just read. */

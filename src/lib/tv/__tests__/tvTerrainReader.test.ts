@@ -32,7 +32,7 @@ import { encryptForRegion, regionKeyAt } from '../../shardCrypto'
 import { NO_BROADCAST } from '../../noBroadcast'
 import type { NostrEvent } from '../../events'
 import type { KeyStatus } from '../../terrain/layerReader'
-import { NB_LOOKBACK_S, NB_WINDOW_PAGES, TV_READ_AGAIN_MS, TV_RELAY_CAP, TvTerrainReader, chunkRegionKeyOf, cutOff, layerBytes, layersAsOf, tvStackView, type TvTerrainDeps } from '../terrainReader'
+import { NB_LOOKBACK_S, NB_WINDOW_PAGES, TV_FIRST_USE_OPENS, TV_READ_AGAIN_MS, TV_RELAY_CAP, TV_UNKNOWN_FRESH_MS, TvTerrainReader, chunkRegionKeyOf, cutOff, layerBytes, layersAsOf, tvStackView, type TvTerrainDeps } from '../terrainReader'
 import { flagTerrainBeats, isTerrainShot, neighbourhood, terrainStep, TERRAIN_STEP_GIBSONS } from '../terrainShot'
 import type { Beat, Shot } from '../director'
 
@@ -549,6 +549,24 @@ describe('where a builder key was in use (the hint keyStatus looks from)', () =>
     expect(hinted[0]?.get(a.builderPk)).toBe(1_795_588_700)
     expect(reader.asOf(BASE, 1_795_906_100)!.layers.map((l) => l.id)).toEqual([L.id])
   })
+
+  it('opens TV_FIRST_USE_OPENS layers a batch at most, and a key it had no room for in a later read', async () => {
+    const authors = Array.from({ length: TV_FIRST_USE_OPENS + 1 }, () => who())
+    const layers = await Promise.all(authors.map((a) => layerOf(a, { createdAt: 1_795_906_028, surveyed: 1_795_588_700, set: [[airCells[0], 8]] })))
+    const r = relay([...layers, ...authors.map((a) => moveOf(a, 1_795_906_000))])
+    let now = 1_800_000_000_000
+    const hinted = new Map<string, number>()
+    const reader = new TvTerrainReader({ ...r.deps, now: () => now, keyStatus: async (_author, keys, hints) => {
+      for (const [k, t] of hints ?? []) hinted.set(k, t)
+      return new Map(keys.map((k): [string, KeyStatus] => [k, 'unknown']))
+    } })
+    await reader.prepare([BASE])
+    expect([...hinted.values()].filter((t) => t === 1_795_588_700)).toHaveLength(TV_FIRST_USE_OPENS)
+    // Read again once the unknown statuses are due: the one left out is opened now.
+    now += Math.max(TV_READ_AGAIN_MS, TV_UNKNOWN_FRESH_MS)
+    await reader.prepare([BASE])
+    for (const a of authors) expect(hinted.get(a.builderPk)).toBe(1_795_588_700)
+  }, 60_000)
 
   it('takes the newest version\'s date where no plane says an earlier survey', async () => {
     const a = who()

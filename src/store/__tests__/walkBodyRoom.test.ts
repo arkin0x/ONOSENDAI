@@ -6,9 +6,9 @@
  * fallen log or a rock whose underside was over that point, and the eye,
  * more than a gibson up, was inside it or pulled down to the ground. Now
  * under GRAVITY such a place is held as a face is: climbed onto when it can
- * be, else not entered. A tunnel a gibson tall and an overhang over a
- * gibson up still walk, and with gravity off you fly in under anything, as
- * before. The shapes are boxes made here: no kit piece is a fixture.
+ * be, else not entered. A way a gibson and a half tall and an overhang
+ * higher than that still walk, and with gravity off you fly in under
+ * anything, as before. The shapes are boxes made here: no kit piece is a fixture.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -132,5 +132,62 @@ describe('something lying a little above the ground is climbed onto, never walke
   it('with gravity off you fly at your height, in under the log as before', () => {
     const items = [item(boxes('Ground', 'all', [GROUND])), item(boxes('Log', 'all', [[[-10, 0.4, 2], [10, 0.8, 3]]]))]
     expect(off(walkStep(rel(0, 0, 1), 'z', 1, 3n, items, false).to)).toEqual([0, 0, 4])
+  })
+
+  it('ground whose top is on a whole gibson, the walker standing on it: the room is counted from there, the log climbed', () => {
+    // Thick ground, its top in the walker's own plane and its bottom out of reach.
+    const thick: [V3, V3] = [[-10, -3, -10], [10, 0, 10]]
+    const items = [item(boxes('Ground', 'all', [thick])), item(boxes('Log', 'all', [[[-10, 0.4, 2], [10, 0.8, 3]]]))]
+    expect(standing(rel(0, 0, 1), items, true)).toBe(true)
+    expect(off(walkStepG(rel(0, 0, 1), 'z', 1, 1n, items).to)).toEqual([0, 1, 2])
+    clearWalls()
+    // A slab whose bottom is 1.2 down: measured past its top, the room would look like 1.6.
+    const slab = [item(boxes('Slab', 'all', [[[-10, -1.2, -10], [10, 0, 10]]])), item(boxes('Rock', 'all', [[[-10, 0.4, 2], [10, 3.5, 3]]]))]
+    const held = walkStepG(rel(0, 0, 1), 'z', 1, 1n, slab)
+    expect(off(held.to)).toEqual([0, 0, 1])
+    expect(held.by?.key).toBe(slab[1].key)
+    clearWalls()
+    // And a way a gibson and a half tall over such ground still walks.
+    const tunnel = [item(boxes('Floor', 'all', [thick])), item(boxes('Roof', 'all', [[[-10, 1.5, 2], [10, 3, 6]]]))]
+    expect(off(walkStepG(rel(0, 0, 0), 'z', 1, 8n, tunnel).to)).toEqual([0, 0, 8])
+  })
+
+  it('already under a low roof while the floor rises toward the way out (room 1.35, 1.25, 1.15): walks out all the same', () => {
+    const items = [
+      item(boxes('Floor', 'all', [[[-10, -2, -10], [10, -0.26, 0.5]], [[-10, -2, 0.5], [10, -0.16, 1.5]], [[-10, -2, 1.5], [10, -0.06, 10]]])),
+      item(boxes('Roof', 'all', [[[-10, 1.09, -10], [10, 3, 3.5]]])),
+    ]
+    expect(off(walkStepG(rel(0, 0, 0), 'z', 1, 6n, items).to)).toEqual([0, 0, 6])
+    // Out from under it, the low way back in is held again.
+    expect(off(walkStepG(rel(0, 0, 6), 'z', -1, 6n, items).to)).toEqual([0, 0, 4])
+  })
+
+  it('fallen into a crack a gibson wide between undercut boulders: walks out under them, never held on every side', () => {
+    // A shaft at x 0..1, z 0..1 among boulders 0.4 over the ground; the three
+    // pieces over the walker's corner are a little higher (0.5), so every
+    // step from it goes in under less room than it has.
+    const cell = (x0: number, z0: number, x1: number, z1: number, under: number): [V3, V3] => [[x0, under, z0], [x1, 4, z1]]
+    const items = [
+      item(boxes('Ground', 'all', [GROUND])),
+      item(boxes('Boulders', 'all', [
+        cell(-6, -6, -1, 7, 0.4), cell(2, -6, 7, 7, 0.4), cell(-1, -6, 2, -1, 0.4), cell(-1, 2, 2, 7, 0.4),
+        cell(-1, -1, 0, 0, 0.5), cell(0, -1, 1, 0, 0.5), cell(-1, 0, 0, 1, 0.5),
+        cell(1, -1, 2, 0, 0.4), cell(1, 0, 2, 1, 0.4), cell(-1, 1, 0, 2, 0.4), cell(0, 1, 1, 2, 0.4), cell(1, 1, 2, 2, 0.4),
+      ])),
+    ]
+    expect(standing(rel(0, 0, 0), items, true)).toBe(true)
+    for (const [axis, dir] of [['x', 1], ['x', -1], ['z', 1], ['z', -1]] as const) {
+      const to = off(walkStepG(rel(0, 0, 0), axis, dir, 1n, items).to)
+      expect(to[axis === 'x' ? 0 : 2]).toBe(dir)
+    }
+  })
+
+  it('a refusal that names an object no one can see over the log says so, so its outline can flash', () => {
+    const ghost = item(boxes('Ghost', 'all', [[[-10, 1.6, 2], [10, 3, 3]]], { opacity: 0 }))
+    const items = [item(boxes('Ground', 'all', [GROUND])), item(boxes('Log', 'all', [[[-10, 0.4, 2], [10, 0.8, 3]]])), ghost]
+    const held = walkStepG(rel(0, 0, 1), 'z', 1, 1n, items)
+    expect(off(held.to)).toEqual([0, 0, 1])
+    expect(held.by?.key).toBe(ghost.key)
+    expect(held.unseen).toBe(true)
   })
 })

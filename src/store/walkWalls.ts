@@ -1189,11 +1189,14 @@ function slitAt(at: Position, axis: AxisName, items: readonly WallItem[], up: Ax
  * near, when a door slab holds the walker, or when a wall is still on its
  * way. The smooth position stops FLUID_FACE_GAP short of it, so the eye
  * never goes into a face nearer than its gibson's edge. With `up`, measured
- * with the walker's width, as stepLimit's level step is. A question only: it
- * moves nothing and never makes a step wait.
+ * with the walker's width, as stepLimit's level step is. With `stand` (the
+ * walker's gravity, asked going down it), a floor in the walker's own plane
+ * with open space above it is met at 0, as stepLimit's `stand` meets it,
+ * rather than measured past. A question only: it moves nothing and never
+ * makes a step wait.
  */
-export function faceDistance(from: Position, axis: AxisName, dir: 1 | -1, items: readonly WallItem[], length = 1n, up: AxisDirection | null = null): number | null {
-  const m = measureStep(from, axis, dir, length, items, false, null, up)
+export function faceDistance(from: Position, axis: AxisName, dir: 1 | -1, items: readonly WallItem[], length = 1n, up: AxisDirection | null = null, stand: AxisDirection | false = false): number | null {
+  const m = measureStep(from, axis, dir, length, items, stand, null, up)
   if (m.wait || m.middle) return null
   return m.best
 }

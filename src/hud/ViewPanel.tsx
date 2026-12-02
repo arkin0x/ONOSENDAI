@@ -9,8 +9,8 @@
  * The rows sit under five subheadings with a thin rule between them, in the
  * owner's order (arkinox, 2026-11-22: "let's group the settings in the
  * Settings panel with subheadings and HRs"; SETTINGS_GROUPS below):
- * Protocol visualization (chain trail, terrain dots, hX boxes, region keys,
- * spatial audio), Movement (gravity, hard mode gravity, fluid walk, optimize
+ * Protocol visualization (chain trail, chain settling, terrain dots, hX
+ * boxes, region keys, spatial audio), Movement (gravity, hard mode gravity, fluid walk, optimize
  * chain), Interface (look sphere), Effects (headlamp, glow, hide avatar,
  * sound effects) and Sync (sync hidden list). Interface also holds the
  * screen's two ways, SHOW EVERYTHING and NEWCOMER VIEW
@@ -55,6 +55,7 @@ import { useHidesSync } from '../store/hidesSync'
 import { useMiningStats } from '../store/miningStats'
 import { useStarredChunks } from '../store/starredChunks'
 import { setSfxOn, useSfxOn } from '../store/sfxSwitch'
+import { setChainSettleShown, useChainSettleShown } from '../store/chainSettleSwitch'
 import { setSmashAsking, useSmashAsking } from '../lib/blueprint/smashConfirm'
 import { Field, Switch } from './ui/Switch'
 import { Explanation } from './Explanation'
@@ -87,6 +88,10 @@ export const SPATIAL_AUDIO_HINT = 'See spatial audio sources and fade perimeters
 export const SFX_TITLE = 'Sound effects'
 export const SFX_HINT = 'Short game sounds, like the boing when you bounce.'
 
+/** The Chain settling row (owner, 2026-12-02): the outline and boxes drawn as your moves land on your chain, off by default. */
+export const CHAIN_SETTLE_TITLE = 'Chain settling'
+export const CHAIN_SETTLE_HINT = 'An outline where your chain is and a box around each move as it lands.'
+
 /** Hard Mode Gravity's row, in the owner's words (arkinox, 2026-11-22): his dash parts the title from its line. */
 export const HARD_GRAVITY_TITLE = 'Hard Mode Gravity'
 export const HARD_GRAVITY_HINT = 'Gravity will not turn off if there is nothing to catch your fall.'
@@ -102,7 +107,7 @@ export const SMASH_ASK_TITLE_ROW = 'Ask before a wasted smash'
 export const SMASH_ASK_HINT = 'Wrong recipes and placed rare blocks.'
 
 export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: readonly string[] }> = [
-  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio'] },
+  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio'] },
   { id: 'movement', title: 'Movement', rows: ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', WALK_LIMITS_ROW] },
   { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask'] },
   { id: 'effects', title: 'Effects', rows: ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx'] },
@@ -133,6 +138,7 @@ export function ViewPanel(): JSX.Element {
   const starredStatus = useStarredChunks((s) => s.status)
   const starredNote = useStarredChunks((s) => s.note)
   const sfxOn = useSfxOn()
+  const chainSettle = useChainSettleShown()
   const smashAsk = useSmashAsking()
   // The newcomer view shows Interface only: the screen's two ways and the look sphere (newcomer/reveal.ts).
   const plain = useNewcomerView()
@@ -226,6 +232,17 @@ export function ViewPanel(): JSX.Element {
       hint: 'The red line of your movement history.',
       on: showTrail,
       set: (v) => useCyberspace.getState().setShowTrail(v),
+    },
+    // The outline of you at your chain's proven head while WALK runs ahead,
+    // and the box lit round each move as it lands (scene/Avatar.tsx,
+    // scene/CrossingFlash.tsx). Off by default (owner, 2026-12-02), kept per
+    // identity in IndexedDB (store/chainSettleSwitch.ts); drawing only.
+    {
+      id: 'view-chain-settle',
+      title: CHAIN_SETTLE_TITLE,
+      hint: CHAIN_SETTLE_HINT,
+      on: chainSettle,
+      set: (v) => setChainSettleShown(v),
     },
     // Off by default (arkinox, 2026-11-12); a saved ON is kept (useCyberspace loadShowSecrets).
     {
@@ -361,7 +378,11 @@ export function ViewPanel(): JSX.Element {
         device. Protocol visualization draws what the protocol is doing around
         you. It changes only what this device draws: nothing there moves you
         or your cursor, or changes a proof or your chain. Chain trail draws
-        your movement history as a red line. Terrain dots color each cell by
+        your movement history as a red line. Chain settling shows your moves
+        landing on your chain: while you walk ahead of it, a faint outline of
+        you stands where your chain really is, and each move that lands lights
+        the box its proof covered. It is off unless you turn it on, and kept
+        for each identity you sign in as. Terrain dots color each cell by
         its terrain K, how much work a hop there has to compute, from navy for
         the least through teal, green and amber to hot pink for the most;
         turning them off also stops the terrain scan. hX boxes are the nested

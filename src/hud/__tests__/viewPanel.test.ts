@@ -7,7 +7,7 @@
  *
  * Fifteen Field rows with a Switch each, in five groups under subheadings
  * with a rule between them (arkinox, 2026-11-22): Protocol visualization
- * (Chain trail, Terrain dots, hX boxes, Region keys, Spatial Audio), Movement
+ * (Chain trail, Chain settling, Terrain dots, hX boxes, Region keys, Spatial Audio), Movement
  * (Gravity in WALK, Hard Mode Gravity, Fluid WALK, Optimize chain), Interface
  * (Look sphere in WALK), Effects (Headlamp, Glow, Hide avatar in WALK, Sound
  * effects, kept per identity in IndexedDB; owner, 2026-11-24) and
@@ -64,6 +64,8 @@ import { HARD_GRAVITY_HINT, HARD_GRAVITY_TITLE, SPATIAL_AUDIO_HINT, SPATIAL_AUDI
 import { FLUID_KEY, useFluidWalk } from '../../store/fluidSwitch'
 import { SFX_PREFIX, forgetSfxSwitch, sfxOn } from '../../store/sfxSwitch'
 import { kvGet, movesToKv } from '../../lib/kvStore'
+import { CHAIN_SETTLE_PREFIX, chainSettleShown, forgetChainSettleSwitch } from '../../store/chainSettleSwitch'
+import { CHAIN_SETTLE_HINT, CHAIN_SETTLE_TITLE } from '../ViewPanel'
 
 type SwitchEl = ReactElement<{ id: string; checked: boolean; onCheckedChange: (v: boolean) => void }>
 
@@ -107,6 +109,7 @@ const ROWS: Array<[string, string, string]> = [
   ['view-walk-fluid', 'Fluid WALK', 'Hold to glide. Moves still land on whole gibsons.'],
   ['view-walk-limits', 'Optimize chain', WALK_LIMITS_HINT],
   ['view-chain-trail', 'Chain trail', 'The red line of your movement history.'],
+  ['view-chain-settle', 'Chain settling', 'An outline where your chain is and a box around each move as it lands.'],
   ['view-region-keys', 'Region keys', 'Green cages on the regions you hold keys for.'],
   ['view-headlamp', 'Headlamp', 'Light shards and nearby blocks from your view.'],
   ['view-spatial-audio', 'Spatial Audio', 'See spatial audio sources and fade perimeters.'],
@@ -120,7 +123,7 @@ const ROWS: Array<[string, string, string]> = [
 
 /** The owner's groups (arkinox, 2026-11-22; Hide avatar moved to Effects the same day): [subheading, switch ids in order]. */
 const GROUPS: Array<[string, string[]]> = [
-  ['Protocol visualization', ['view-chain-trail', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio']],
+  ['Protocol visualization', ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio']],
   ['Movement', ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', 'view-walk-limits']],
   ['Interface', ['view-walk-look', 'view-smash-ask']],
   ['Effects', ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx']],
@@ -346,6 +349,33 @@ describe('the Settings panel', () => {
     viewSwitch('view-sfx').props.onCheckedChange(true)
     expect(sfxOn()).toBe(true)
     expect(kvGet(SFX_PREFIX + me.pubkey)).toBe('1')
+  })
+
+  it('Chain settling starts off for everyone, turns on and off, and is kept for each identity on its own (owner, 2026-12-02)', () => {
+    expect([CHAIN_SETTLE_TITLE, CHAIN_SETTLE_HINT]).toEqual(['Chain settling', 'An outline where your chain is and a box around each move as it lands.'])
+    const me = useCyberspace.getState().identity
+    const other = { pubkey: 'c4'.repeat(32), npub: 'npub-other' }
+    expect(movesToKv(CHAIN_SETTLE_PREFIX + me.pubkey)).toBe(true)
+    expect(chainSettleShown()).toBe(false)
+    expect(switchTag(view(), 'view-chain-settle')).toContain('aria-checked="false"')
+    viewSwitch('view-chain-settle').props.onCheckedChange(true)
+    expect(chainSettleShown()).toBe(true)
+    expect(kvGet(CHAIN_SETTLE_PREFIX + me.pubkey)).toBe('1')
+    expect(switchTag(view(), 'view-chain-settle')).toContain('aria-checked="true"')
+    // Another identity has its own switch, off by default; switching back finds yours as you left it.
+    useCyberspace.setState({ identity: other })
+    try {
+      expect(switchTag(view(), 'view-chain-settle')).toContain('aria-checked="false"')
+      expect(kvGet(CHAIN_SETTLE_PREFIX + other.pubkey)).toBeNull()
+    } finally {
+      useCyberspace.setState({ identity: me })
+    }
+    // Read again from storage, as a fresh load does.
+    forgetChainSettleSwitch()
+    expect(switchTag(view(), 'view-chain-settle')).toContain('aria-checked="true"')
+    viewSwitch('view-chain-settle').props.onCheckedChange(false)
+    expect(chainSettleShown()).toBe(false)
+    expect(kvGet(CHAIN_SETTLE_PREFIX + me.pubkey)).toBe('0')
   })
 
   it('touches no other flag: each switch changes only its own', () => {

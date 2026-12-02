@@ -75,10 +75,13 @@ export interface Explainer {
 
 /**
  * The files to try for `ex`, best first: on an upright frame its portrait
- * cut first, then the wide one; elsewhere only the wide one.
+ * cut first, then the wide one; elsewhere only the wide one. Each cut is
+ * sorted on its own by what the browser can play (playableFiles), so a
+ * portrait file the browser only "maybe" plays still comes before the wide cut.
  */
-export function filesFor(ex: Pick<Explainer, 'files' | 'portraitFiles'>, upright: boolean): ExplainerFile[] {
-  return upright && ex.portraitFiles?.length ? [...ex.portraitFiles, ...ex.files] : ex.files
+export function filesFor(ex: Pick<Explainer, 'files' | 'portraitFiles'>, upright: boolean, canPlay: (type: string) => string = () => 'probably'): ExplainerFile[] {
+  const wide = playableFiles(ex.files, canPlay)
+  return upright && ex.portraitFiles?.length ? [...playableFiles(ex.portraitFiles, canPlay), ...wide] : wide
 }
 
 /**

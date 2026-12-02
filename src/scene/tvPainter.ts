@@ -962,17 +962,18 @@ export class TvPainter {
     }
     // Under the video only where there is a line's room under it: a portrait cut (lib/tv/explainer portraitFiles)
     // fills the tall frame, and its captions go over its foot as the wide frame's do.
-    const under = (ex.video.y + ex.video.h) * scale + 16 * s + PORTRAIT_CAPTION_PX * s
-    if (ex.caption && portrait && under <= floor - 12 * s) {
+    const pSize = PORTRAIT_CAPTION_PX * s
+    const first = (ex.video.y + ex.video.h) * scale + 16 * s + pSize
+    const linesUnder = Math.floor((floor - 12 * s - first + pSize * 1.02) / (pSize * 1.3))
+    if (ex.caption && portrait && linesUnder >= 1) {
       ctx.globalAlpha = clamp01((ex.mix - 0.8) / 0.2)
-      const size = PORTRAIT_CAPTION_PX * s
+      const size = pSize
       ctx.font = `700 ${size}px ${TV_FONT}`
       ctx.textAlign = 'center'
       const lineH = size * 1.3
       const lines = wrap(ctx, ex.caption, W - 2 * MX - 16 * s)
       // Under the video, and above the marquee's band: as many lines as fit there, the last cut with an ellipsis.
-      const first = (ex.video.y + ex.video.h) * scale + 16 * s + size
-      const room = Math.max(1, Math.min(PORTRAIT_CAPTION_LINES, Math.floor((floor - 12 * s - first + size * 1.02) / lineH)))
+      const room = Math.min(PORTRAIT_CAPTION_LINES, linesUnder)
       const shown = lines.length > room ? [...lines.slice(0, room - 1), fit(ctx, `${lines.slice(room - 1).join(' ')}`, W - 2 * MX - 16 * s)] : lines
       shown.forEach((line, i) => {
         const base = first + i * lineH
@@ -985,11 +986,12 @@ export class TvPainter {
     } else if (ex.caption) {
       // In as the video comes up, as they always were.
       ctx.globalAlpha = clamp01((ex.mix - 0.8) / 0.2)
-      const size = (narrow ? 13 : 18) * s
+      // On the upright stream (a portrait cut's foot) at the upright size, as under a wide one.
+      const size = portrait ? pSize : (narrow ? 13 : 18) * s
       ctx.font = `700 ${size}px ${TV_FONT}`
       ctx.textAlign = 'center'
       const cx = (ex.video.x + ex.video.w / 2) * scale
-      const lines = wrap(ctx, ex.caption, Math.min(ex.video.w * scale, W) * 0.84).slice(0, 3)
+      const lines = wrap(ctx, ex.caption, Math.min(ex.video.w * scale, W) * 0.84).slice(0, portrait ? PORTRAIT_CAPTION_LINES : 3)
       const lineH = size * 1.3
       const bottom = Math.min((ex.video.y + ex.video.h) * scale - 12 * s, floor - 12 * s)
       lines.forEach((line, i) => {

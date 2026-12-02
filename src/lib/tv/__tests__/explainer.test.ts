@@ -220,6 +220,13 @@ describe('a portrait cut (arkinox, 2026-11-27: the Compiler commercial)', () => 
     expect(filesFor({ files: [wide], portraitFiles: [] }, true)).toEqual([wide])
   })
 
+  it('sorts each cut on its own: a "maybe" portrait file still comes before a "probably" wide one', () => {
+    const webm = { url: 'https://b.example/tall.webm', type: 'video/webm' }
+    const can = (t: string): string => (t === 'video/webm' ? 'maybe' : t === 'video/mp4' ? 'probably' : '')
+    expect(filesFor({ files: [wide], portraitFiles: [webm, tall] }, true, can)).toEqual([tall, webm, wide])
+    expect(filesFor({ files: [wide, { url: 'x', type: 'video/x' }] }, false, can)).toEqual([wide])
+  })
+
   it('TV is upright on the upright stream, or on the site in a window taller than wide', () => {
     expect(uprightFrame(true, true, 720, 1280)).toBe(true)
     expect(uprightFrame(false, true, 1920, 1080)).toBe(false)

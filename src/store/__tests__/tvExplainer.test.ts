@@ -572,7 +572,46 @@ describe('a spot with its own music, and a portrait cut (arkinox, 2026-11-27: th
     await run(EXPLAINER_OUT_MS + 200)
     expect(phase()).toBeNull()
     expect(music.held).toEqual([true, false])
-    expect(music.duckedOff).toBe(0)
+    // Unducked too on the way out, which does nothing unless something ducked it meanwhile.
+    expect(music.duckedOff).toBe(1)
+  })
+
+  it('brings the music back to full when an announcement ducked it during the spot (review of #1047)', async () => {
+    setExplainerLineupForTest([spot()])
+    startExplainers(performance.now(), '')
+    await run(EXPLAINER_FIRST_MS + EXPLAINER_IN_MS + 2000)
+    // An upgrade announcement ducks the music and leaves it to the explainer to bring back (useTvAnnounce).
+    music.duckedOn++
+    video().ended = true
+    await run(EXPLAINER_OUT_MS + 300)
+    expect(music.held).toEqual([true, false])
+    expect(music.duckedOff).toBe(1)
+  })
+
+  it('on the site held upright, a portrait cut too slow to load blocks only itself: the wide cut still plays sideways (review of #1047)', async () => {
+    FakeVideo.ready = false
+    setExplainerLineupForTest([spot()])
+    vi.stubGlobal('window', { innerWidth: 390, innerHeight: 844 })
+    startExplainers(performance.now(), '')
+    await run(EXPLAINER_FIRST_MS + EXPLAINER_LOAD_MS + 1000)
+    expect(fetched).toEqual([spot().portraitFiles![0].url])
+    stopExplainers()
+    fetched = []
+    vi.stubGlobal('window', { innerWidth: 1280, innerHeight: 720 })
+    startExplainers(performance.now(), '')
+    await run(EXPLAINER_FIRST_MS + 1000)
+    expect(fetched).toEqual([spot().files[0].url])
+  })
+
+  it('tries the portrait cut first even when the browser is surer of the wide one (review of #1047)', async () => {
+    FakeVideo.canPlay = (t) => (t.includes('webm') ? 'maybe' : 'probably')
+    const tall = { url: `https://b.example/${hashOf(TALL)}.webm`, type: 'video/webm; codecs="vp9, opus"' }
+    fetchBody = (url) => new Response((url.includes(hashOf(TALL)) ? TALL : WIDE) as BodyInit)
+    setExplainerLineupForTest([spot({ portraitFiles: [tall] })])
+    setBroadcastForTest(true, 'large', 'portrait')
+    startExplainers(performance.now(), '')
+    await run(EXPLAINER_FIRST_MS + 1000)
+    expect(fetched).toEqual([tall.url])
   })
 
   it('gives the music back when it fails on screen, and when TV goes off under it', async () => {

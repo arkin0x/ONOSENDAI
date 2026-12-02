@@ -28,7 +28,7 @@ import { bytesToHex } from '../lib/events'
 import {
   EXPLAINER_AD_GAP_MS, EXPLAINER_EVERY_MS, EXPLAINER_FAIL_OUT_MS, EXPLAINER_FIRST_MS, EXPLAINER_FORCED_MS, EXPLAINER_IN_MS,
   EXPLAINER_LOAD_MS, EXPLAINER_MAX_BYTES, EXPLAINER_OUT_MS, EXPLAINER_RETRY_MS, EXPLAINER_STALL_MS,
-  cueAt, fileHash, filesFor, forcedExplainer, guardMs, nextExplainer, parseVtt, playableFiles, uprightFrame,
+  cueAt, fileHash, filesFor, forcedExplainer, guardMs, nextExplainer, parseVtt, uprightFrame,
   type Cue, type Explainer, type ExplainerPhase,
 } from '../lib/tv/explainer'
 import { EXPLAINERS } from '../lib/tv/explainerLineup'
@@ -71,6 +71,8 @@ interface Pending {
   /** The video would not load: given up on at the next tick. */
   failed: boolean
   abort: AbortController | null
+  /** The files load has fetched so far (a portrait cut, a wide one): the ones a too-slow load blocks. */
+  tried: ExplainerFile[] | null
 }
 
 let lineup: Explainer[] = EXPLAINERS
@@ -112,9 +114,14 @@ function quietMusic(ex: Explainer): void {
   duckMusicForExplainer(true)
 }
 
-/** The music back, as it was before the one on screen. */
+/**
+ * The music back, as it was before the one on screen. Always unducked too, even
+ * after a hold: an upgrade announcement during the spot ducks the music and
+ * leaves it to the explainer to bring back (useTvAnnounce), and unducking
+ * music that is not ducked does nothing.
+ */
 function musicBack(): void {
-  if (musicHeld) { musicHeld = false; holdMusicForAd(false); return }
+  if (musicHeld) { musicHeld = false; holdMusicForAd(false) }
   duckMusicForExplainer(false)
 }
 
@@ -193,7 +200,7 @@ export function explainerTick(now: number, tv: TvSide): void {
   if (!ex) return
   forced = null
   last = ex.id
-  pending = { ex, began: now, readyAt: null, failed: false, abort: null }
+  pending = { ex, began: now, readyAt: null, failed: false, abort: null, tried: null }
   void load(pending, gen)
 }
 
@@ -204,7 +211,7 @@ function getReady(p: Pending, now: number): void {
     // Too slow to come on this connection: on the site, not tried again this
     // visit, so a phone on a slow link does not fetch most of it every few
     // minutes for nothing. The stream tries again (review of #471, round 2).
-    if (!isBroadcast()) for (const f of p.ex.files) unplayable.add(f.url)
+    if (!isBroadcast()) for (const f of p.tried ?? p.ex.files) unplayable.add(f.url)
     skip(now)
     return
   }
@@ -484,13 +491,15 @@ async function load(p: Pending, mine: number): Promise<void> {
   // Only a file with a hash plays: the one in the lineup, byte for byte, or none.
   // Where TV is upright, the portrait cut first (lib/tv/explainer filesFor).
   const upright = uprightFrame(isPortraitBroadcast(), isBroadcast(), typeof window !== 'undefined' ? window.innerWidth : NaN, typeof window !== 'undefined' ? window.innerHeight : NaN)
-  const files = playableFiles(filesFor(p.ex, upright), (t) => v.canPlayType(t)).filter((f) => fileHash(f) !== null && !unplayable.has(f.url))
+  const files = filesFor(p.ex, upright, (t) => v.canPlayType(t)).filter((f) => fileHash(f) !== null && !unplayable.has(f.url))
+  p.tried = []
   cues = []
   const token = {}
   captionsFor = token
   if (p.ex.captions && files.length > 0) void loadCaptions(p.ex.captions, signal, token)
   for (const f of files) {
     let arrived = false
+    p.tried.push(f)
     try {
       const bytes = await fetchBytes(f.url, signal)
       arrived = true

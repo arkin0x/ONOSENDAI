@@ -287,8 +287,9 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       eyeReach: { value: EYE_LAMP.reach },
     },
   })
-  // Rock is a tagged face (alpha 0), so it leaves the face stencil mark as a
-  // shard's face does: a glow drawn over it then keeps its tag (shardFaces.ts
+  // Rock is a face to the bloom (tagged with alpha 0, or alpha 1 where it
+  // glows), so it leaves the face stencil mark as a shard's face does: a glow
+  // drawn over it then keeps whatever alpha it wrote (shardFaces.ts
   // ADDITIVE_OVER_FACES). Its clones (each chunk's, the see-through pass) copy it.
   Object.assign(material, STENCIL_MARK)
   if (opts.cutaway) {

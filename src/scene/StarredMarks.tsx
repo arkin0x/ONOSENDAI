@@ -107,6 +107,13 @@ function phaseOf(key: string): number {
   return ((h >>> 0) % 628) / 100
 }
 
+/** One half of a star's glow: its opacity and its slow turn this frame. */
+function setGlow(halo: Mesh | null, opacity: number, turn: number): void {
+  if (!halo) return
+  ;(halo.material as MeshBasicMaterial).opacity = opacity
+  halo.rotation.z = turn
+}
+
 function StarMark({ at, phase, still }: { at: [number, number, number]; phase: number; still: boolean }): JSX.Element {
   const group = useRef<Group>(null)
   // The glow, twice: over open space and over rock or a face, split by the stencil (shardFaces.ts ADDITIVE_OFF_FACES).
@@ -122,12 +129,10 @@ function StarMark({ at, phase, still }: { at: [number, number, number]; phase: n
     const t = state.clock.elapsedTime
     const pulse = still ? 1 : 1 + 0.07 * Math.sin(t * 2.2 + phase)
     g.scale.setScalar(Math.max(1e-5, cam.position.distanceTo(g.position) * perPixel * STAR_PX * pulse))
-    for (const halo of [glow.current, glowOver.current]) {
-      if (!halo) continue
-      const m = halo.material as MeshBasicMaterial
-      m.opacity = still ? GLOW_REST : GLOW_BASE + GLOW_SWING * (0.5 + 0.5 * Math.sin(t * 1.6 + phase * 1.7))
-      halo.rotation.z = still ? 0 : 0.12 * Math.sin(t * 0.9 + phase)
-    }
+    const opacity = still ? GLOW_REST : GLOW_BASE + GLOW_SWING * (0.5 + 0.5 * Math.sin(t * 1.6 + phase * 1.7))
+    const turn = still ? 0 : 0.12 * Math.sin(t * 0.9 + phase)
+    setGlow(glow.current, opacity, turn)
+    setGlow(glowOver.current, opacity, turn)
   })
 
   return (

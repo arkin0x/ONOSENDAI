@@ -15,16 +15,14 @@ import { describe, expect, it } from 'vitest'
 import {
   AdditiveBlending, EqualStencilFunc, NotEqualStencilFunc, OneFactor, OneMinusSrcAlphaFactor, ReplaceStencilOp, SrcAlphaFactor, ZeroFactor,
 } from 'three'
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES, FACE_TAG_STENCIL, NO_BLOOM_BLEND, STENCIL_MARK } from '../shardFaces'
+import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES, FACE_TAG_STENCIL, STENCIL_MARK } from '../shardFaces'
+import { gridMaterial } from '../Rooms'
 import { makeTerrainMaterial } from '../../terrain/terrainMaterial'
 
 /** A blend as plain factors: [src, dst] for alpha. */
-type AlphaBlend = { blendSrcAlpha: number; blendDstAlpha: number }
+type AlphaBlend = { blendSrcAlpha: number | null; blendDstAlpha: number | null }
 
-function factor(f: number, srcA: number): number {
+function factor(f: number | null, srcA: number): number {
   if (f === ZeroFactor) return 0
   if (f === OneFactor) return 1
   if (f === SrcAlphaFactor) return srcA
@@ -52,19 +50,11 @@ describe('a tag under the hX wall grid', () => {
     expect(afterGrid).toBeLessThan(0.01)
   })
 
-  it('survives a wall drawn as the deploy box\'s and a door room\'s are: the alpha under it kept', () => {
-    for (const under of [0, 0.4, 1]) expect(alphaAfter(NO_BLOOM_BLEND, 0.12, under)).toBe(under)
-    // Every sample of a texel keeps its own alpha, so a line covering only part of it keeps its tag too.
-    expect(NO_BLOOM_BLEND.blendSrc).toBe(SrcAlphaFactor)
-    expect(NO_BLOOM_BLEND.blendDst).toBe(OneMinusSrcAlphaFactor)
-  })
-
-  it('every grid in the world is drawn so', () => {
-    const here = dirname(fileURLToPath(import.meta.url))
-    for (const file of ['Rooms.tsx', 'DeployRegionBox.tsx', 'DoorRooms.tsx']) {
-      const src = readFileSync(join(here, '..', file), 'utf8')
-      expect(src, file).toContain('Object.assign(gridMaterial(), NO_BLOOM_BLEND)')
-    }
+  it('survives every grid: gridMaterial keeps the alpha under it and still tints the colour', () => {
+    const grid = gridMaterial()
+    for (const under of [0, 0.4, 1]) expect(alphaAfter(grid, 0.12, under)).toBe(under)
+    expect([grid.blendSrc, grid.blendDst]).toEqual([SrcAlphaFactor, OneMinusSrcAlphaFactor])
+    grid.dispose()
   })
 })
 

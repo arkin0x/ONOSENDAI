@@ -216,9 +216,21 @@ export function tickWallClock(): void {
  * the new one compiled it again, a shader link on the main thread at every
  * step of a walk, which is what the walk's hitch at each landing measured
  * as (2026-10-13).
+ *
+ * Every grid is kept out of the bloom (shardFaces.ts NO_BLOOM_BLEND): its
+ * lines tint what is behind them and write no alpha. Blended ordinarily, each
+ * line wrote its faint breathing alpha over what was behind it and erased the
+ * bloom's tag there. TERRAIN's chunk edges lie on the WALK walls' lines (a
+ * chunk is an aligned h5 box), so an edge kept only that faint alpha: a
+ * compositor that clamps colour to alpha (arkinox's) drew it dark as the wall
+ * breathed out, and the bloom read it as light as the wall breathed in, a
+ * webbed glow round the grid's lines (owner, 2026-12-01). Rock and shard faces
+ * behind a wall lost their tag the same way, and a deploy box's grid washed a
+ * castle courtyard white-green (owner, 2026-11-16), which is why the deploy
+ * box and door rooms already drew their grids so.
  */
 export function gridMaterial(): ShaderMaterial {
-  return new ShaderMaterial({
+  return Object.assign(new ShaderMaterial({
     vertexShader: GRID_VERTEX,
     fragmentShader: GRID_FRAGMENT,
     uniforms: {
@@ -235,7 +247,7 @@ export function gridMaterial(): ShaderMaterial {
     // One pass, not three's back-then-front pair (see ShardMesh).
     forceSinglePass: true,
     toneMapped: false,
-  })
+  }), NO_BLOOM_BLEND)
 }
 
 /** A wall's numbers for its box: its ramp color, ceiling and grid pitch. */
@@ -405,16 +417,7 @@ export function Rooms({ axes }: Props): JSX.Element {
   // WALK's walls: one material per level slot, made when the walk starts and
   // disposed when it ends. A landing re-anchors the boxes and rewrites their
   // numbers in place below; nothing is built or compiled per step.
-  // Kept out of the bloom (shardFaces.ts NO_BLOOM_BLEND), as the deploy box's
-  // and a door room's grids are: blended ordinarily, every line wrote its
-  // faint breathing alpha over what was behind it and erased the bloom's tag
-  // there. TERRAIN's chunk edges lie on these lines (a chunk is an aligned h5
-  // box), so an edge kept only that faint alpha: a compositor that clamps
-  // colour to alpha (arkinox's) drew it dark as the wall breathed out, and the
-  // bloom read it as light as the wall breathed in, a webbed glow round the
-  // grid's lines (owner, 2026-12-01). Rock and shard faces behind a wall lost
-  // their tag the same way. Now the lines tint what is behind and glow nowhere.
-  const materials = useMemo(() => (walking ? LEVELS.map(() => Object.assign(gridMaterial(), NO_BLOOM_BLEND)) : []), [walking])
+  const materials = useMemo(() => (walking ? LEVELS.map(() => gridMaterial()) : []), [walking])
   useEffect(() => () => { for (const m of materials) m.dispose() }, [materials])
   const wallMeshes = useRef<Array<Mesh | null>>([])
   useLayoutEffect(() => {

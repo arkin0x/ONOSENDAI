@@ -175,7 +175,8 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
     g.visible = e >= 0 || start === -Infinity
     if (spin.current && !calm) spin.current.rotation.y = now / 1000 * 0.9 + index
     const glowOpacity = (calm ? 0.45 : 0.4 + 0.15 * Math.sin(now / 500 + index)) * (calm ? rise : 1) + (calm ? 0 : 0.6 * Math.max(0, 1 - e / 400) * (e > 0 ? 1 : 0))
-    for (const h of [halo.current, haloOver.current]) if (h) (h.material as SpriteMaterial).opacity = glowOpacity
+    if (halo.current) (halo.current.material as SpriteMaterial).opacity = glowOpacity
+    if (haloOver.current) (haloOver.current.material as SpriteMaterial).opacity = glowOpacity
     looks.set(toy.rowKey, { colour, name: label })
   })
   useEffect(() => () => { spots.delete(toy.rowKey); looks.delete(toy.rowKey); born.delete(toy.rowKey); bornAt.delete(toy.rowKey) }, [toy.rowKey])

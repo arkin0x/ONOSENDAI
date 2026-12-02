@@ -7,8 +7,9 @@
  *
  * Opaque faces in the world write their colour with alpha 0, a tag the bloom
  * is blind to (worldBloom.tsx WorldBloom), and mark the stencil so overlays can
- * keep that tag (CoveringBox, ClipWalls OVER_FACES). Nothing about them
- * changes here.
+ * keep that tag (CoveringBox, ClipWalls OVER_FACES). TERRAIN's rock does both
+ * too (terrainMaterial.ts), so "a face" below means a shard's face or rock.
+ * Nothing about them changes here.
  *
  * A see-through face (its object's opacity under 100) is blended over what is
  * behind it, and four things make that safe:

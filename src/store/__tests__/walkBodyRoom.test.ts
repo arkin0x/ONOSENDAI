@@ -103,6 +103,12 @@ describe('something lying a little above the ground is climbed onto, never walke
     expect(off(walkStepG(rel(0, 0, 0), 'z', 1, 8n, overhang).to)).toEqual([0, 0, 8])
   })
 
+  it('a log with something low over its top: not climbed in under that either, held', () => {
+    // Log top 0.8, a slab's underside 1.6: on the log there is 0.8 of room.
+    const items = [item(boxes('Ground', 'all', [GROUND])), item(boxes('Log', 'all', [[[-10, 0.4, 2], [10, 0.8, 3]]])), item(boxes('Slab', 'all', [[[-10, 1.6, 2], [10, 3, 3]]]))]
+    expect(off(walkStepG(rel(0, 0, 1), 'z', 1, 1n, items).to)).toEqual([0, 0, 1])
+  })
+
   it('with gravity off you fly at your height, in under the log as before', () => {
     const items = [item(boxes('Ground', 'all', [GROUND])), item(boxes('Log', 'all', [[[-10, 0.4, 2], [10, 0.8, 3]]]))]
     expect(off(walkStep(rel(0, 0, 1), 'z', 1, 3n, items, false).to)).toEqual([0, 0, 4])

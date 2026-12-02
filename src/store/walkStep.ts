@@ -157,7 +157,8 @@ function lifted(at: Position, axis: AxisName, dir: 1 | -1, items: readonly WallI
     if (stepLimit(at, rise.axis, rise.dir, lift, items).reach !== lift) return { on: null, lid: null }
     if (stepLimit(up, axis, dir, 1n, items, false, null, rise).reach !== 1n) continue
     const on = moved(up, axis, dir, 1n)
-    return { on: standing(on, items, true, down) ? on : null, lid: null }
+    // Standing where it lands, with room to stand in (BODY_ROOM): never lifted in under something either.
+    return { on: standing(on, items, true, down) && !lowOver(on, items, down) ? on : null, lid: null }
   }
   return { on: null, lid: null }
 }

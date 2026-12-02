@@ -296,6 +296,8 @@ export function TouchControls(): JSX.Element {
   const behind = useWalk((s) => s.behind + (s.open ? 1 : 0) + (s.falling ? 1 : 0) + (s.riding ? 1 : 0))
   // The mode WALK was entered from: the dim mode button names it (wayBack), and goes back to it.
   const walkFrom = useWalk((s) => s.from)
+  // Riding a moving object: STOP goes back to where you got on (store/useWalk.ts stopPressed).
+  const riding = useWalk((s) => s.riding)
   // GRAVITY in WALK (store/useWalk.ts): JUMP jumps, DOWN absorbs a bounce.
   const gravity = useWalk((s) => s.gravity)
   // A finger on a touch screen: the stick; a mouse or keys: W A S D printed in its place (hooks/useFingerInput.ts).
@@ -616,7 +618,8 @@ export function TouchControls(): JSX.Element {
         ) : <button
           key="cancel"
           className={`touchops__cancel${veil('pad.recall')}`}
-          title={walking ? 'Stop the walk where the chain is now (X)'
+          title={walking && riding ? 'Stop the ride and go back to where you got on (X)'
+            : walking ? 'Stop the walk where the chain is now (X)'
             : computing ? 'Cancel proof (X)'
             : !resting && scanning && scanBuying() ? 'Recall the cursor and the view to your avatar, still in SCAN. HOSAKA keeps scanning (X)'
             : !resting ? 'Cancel the route or the HOSAKA job (X)'
@@ -629,7 +632,8 @@ export function TouchControls(): JSX.Element {
           onPointerDown={(e) => {
             e.preventDefault(); e.stopPropagation()
             if (walking) {
-              if (computing || behind > 0) useWalk.getState().stop()
+              // Mid-ride, STOP cancels the ride: back on the boarding spot (useWalk stopPressed).
+              if (computing || behind > 0) useWalk.getState().stopPressed()
               // WALK in the ring (MODES) has nowhere to go back to: RECALL at home stays.
               else if (!roles.ring.includes('walk')) leaveWalk()
               return

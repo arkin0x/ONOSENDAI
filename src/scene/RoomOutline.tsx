@@ -10,9 +10,9 @@
  * Drawn as DoorRooms draws a room: the region's twelve edges in the red of a
  * lock, clipped to the view about the point that stands in it (the cursor,
  * else your avatar, else the door) when it is too big to draw whole. Crisp:
- * the line blends as the build grids do (shardFaces.ts NO_BLOOM_BLEND), its
- * colour over what is behind and no alpha of its own, so the bloom never
- * takes it and a face under it keeps its tag (#1050). It fades right at the
+ * its colour over what is behind and the alpha there written as the tag
+ * (shardFaces.ts CRISP_LINE_BLEND), so the bloom never takes it, whatever
+ * lies under it, and a face under it keeps its tag (#1050). It fades right at the
  * eye as the world's lines do (nearFade.ts). The breath is the material's
  * opacity, written each frame: no re-render, and nothing drawn at all once
  * it is over.
@@ -29,7 +29,7 @@ import { useRoomHere, useRoomOutline } from '../store/useRoomOutline'
 import { drawnRegion } from './DeployRegionBox'
 import { ROOM_RED } from './DoorRooms'
 import { NEAR_FADE_LINES } from './nearFade'
-import { NO_BLOOM_BLEND } from './shardFaces'
+import { CRISP_LINE_BLEND } from './shardFaces'
 import { useDrawReach } from './buildZoom'
 
 /** The widest a room is drawn, in cells, as DoorRooms draws one. */
@@ -97,7 +97,6 @@ function Outline({ room, axes, faint, startedAt }: { room: OpenRoom; axes: ViewA
   useFrame(() => {
     const m = material.current
     if (!m) return
-    if (import.meta.env.DEV) (window as unknown as { __roomLine?: unknown }).__roomLine = m
     m.opacity = alphaAt(now())
     m.visible = m.opacity > 0
   })
@@ -113,7 +112,7 @@ function Outline({ room, axes, faint, startedAt }: { room: OpenRoom; axes: ViewA
         opacity={alphaAt(now())}
         depthTest={false}
         depthWrite={false}
-        {...NO_BLOOM_BLEND}
+        {...CRISP_LINE_BLEND}
         {...NEAR_FADE_LINES}
       />
     </lineSegments>

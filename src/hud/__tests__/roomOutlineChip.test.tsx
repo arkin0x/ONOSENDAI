@@ -34,7 +34,7 @@ vi.mock('../../lib/relay', () => ({
 }))
 
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
-import { OneFactor, ZeroFactor, type LineBasicMaterial, type LineSegments, type Object3D } from 'three'
+import { ZeroFactor, type LineBasicMaterial, type LineSegments, type Object3D } from 'three'
 import { bytesToHex, type NostrEvent } from '../../lib/events'
 import { forgeKey, sealEntries } from '../../lib/chests'
 import { chestInnerTemplate, chestItemOf, type BagEntry, type Hidden } from '../../lib/hidden'
@@ -191,8 +191,9 @@ describe('the outline in the scene', () => {
     const [m] = outlines(r.state().scene)
     expect(m.opacity).toBeCloseTo(VIEW_FAINT, 6)
     expect(m.visible).toBe(true)
+    // The alpha under it written as the tag, whatever was there: never bloomed.
     expect(m.blendSrcAlpha).toBe(ZeroFactor)
-    expect(m.blendDstAlpha).toBe(OneFactor)
+    expect(m.blendDstAlpha).toBe(ZeroFactor)
     expect(m.toneMapped).toBe(false)
     // Stepping out of the room: gone.
     standAt(AWAY)

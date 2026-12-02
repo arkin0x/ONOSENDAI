@@ -108,6 +108,22 @@ export const NO_BLOOM_BLEND = {
 } as const
 
 /**
+ * A line that never blooms whatever lies under it: its colour blended over
+ * what is behind, as NO_BLOOM_BLEND, and the alpha there written as 0, the
+ * tag, so the bloom passes it by and the last effect shows it at its colour
+ * (worldBloom.tsx). NO_BLOOM_BLEND keeps the alpha under it, and in the
+ * world the empty sky is not always alpha 0: a visitor's room outline
+ * (RoomOutline.tsx) drawn so bloomed as a soft red halo all along it, and
+ * drawn so it is crisp (probe of 2026-12-02, the same frame both ways).
+ * Whatever glowed under the line's own pixels glows no more there: a line
+ * a pixel wide, so nothing to see. Not for a line that lies exactly on a
+ * grid line (#1050: the samples it misses keep the grid's alpha).
+ */
+export const CRISP_LINE_BLEND = {
+  blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: ZeroFactor,
+} as const
+
+/**
  * An additive glow (a halo sprite) split by the face stencil, as ClipWalls'
  * OFF_FACES and OVER_FACES split a wall: drawn twice, once each.
  *

@@ -11,8 +11,8 @@
  *
  * Before this a visitor never saw a room's extent: only its owner did, in
  * BUILD (scene/DoorRooms.tsx). The outline is crisp, with no bloom (his
- * ruling on the door-open breath), so it is drawn as the build grids are
- * (shardFaces.ts NO_BLOOM_BLEND).
+ * ruling on the door-open breath), so it writes the bloom's tag
+ * (shardFaces.ts CRISP_LINE_BLEND).
  *
  * "The room you are in" is the innermost opened room holding your avatar
  * (the chain head) in its plane. Rooms of one signer, height and region are

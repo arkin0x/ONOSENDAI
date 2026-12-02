@@ -501,7 +501,7 @@ export const useTutorial = create<TutorialState>((set, get) => {
         return
       }
       if (step?.onNext) runTutorialEffect(step.onNext)
-      // SKIP on a step that says where a skip goes (the hop to the dig chunk) passes the steps between.
+      // SKIP on a step that says where a skip goes (the hop to the dig chunk, the block tools) passes the steps between.
       const skipTo = step?.skipTo && step.wait && !s.done ? s.script.steps.findIndex((st) => st.id === step.skipTo) : -1
       if (skipTo >= 0) { enter(skipTo, s.index); return }
       let i = s.index + 1

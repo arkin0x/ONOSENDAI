@@ -415,21 +415,12 @@ function surveyShown(s: TerrainSession, slot: ChunkSlot | null): slot is ChunkSl
 }
 
 /**
- * Claim a chunk, by key: SURVEY it (its generated ground revealed) or
- * DEVELOP it (open ground, §3.10a), as `choice` says. Says why in plain
- * words when it cannot. A first survey outside your own home takes the base
- * others' claims give you (§3.10; a plot there is developed, rule 2); in
- * your own home, nobody else's claim is taken into account (§3.10a rule 1;
- * release 1's follow-up 8), so it is the newest revision. A develop only
- * where it is offered (developOffered), asked again once your published
- * layer here is read.
- */
-/**
  * What may refuse a survey or develop of a chunk, by key, with the words why:
- * the tutorial keeps its course's chunks unsurveyed while it runs
+ * the tutorial keeps its course's chunks unsurveyed while it runs, and
+ * asks for a survey, not a develop, on its blocks cards
  * (tutorial/terrainRoute.ts). A guard that throws refuses nothing.
  */
-type ClaimGuard = (key: string) => string | null
+type ClaimGuard = (key: string, choice: 'survey' | 'develop') => string | null
 let claimGuard: ClaimGuard = () => null
 
 /** Set what may refuse a claim (tutorial/terrainRoute.ts). Returns what puts the one before back. */
@@ -439,15 +430,25 @@ export function guardClaims(guard: ClaimGuard): () => void {
   return () => { if (claimGuard === guard) claimGuard = before }
 }
 
-function claimRefused(key: string): string | null {
-  try { return claimGuard(key) } catch { return null }
+function claimRefused(key: string, choice: 'survey' | 'develop'): string | null {
+  try { return claimGuard(key, choice) } catch { return null }
 }
 
+/**
+ * Claim a chunk, by key: SURVEY it (its generated ground revealed) or
+ * DEVELOP it (open ground, §3.10a), as `choice` says. Says why in plain
+ * words when it cannot. A first survey outside your own home takes the base
+ * others' claims give you (§3.10; a plot there is developed, rule 2); in
+ * your own home, nobody else's claim is taken into account (§3.10a rule 1;
+ * release 1's follow-up 8), so it is the newest revision. A develop only
+ * where it is offered (developOffered), asked again once your published
+ * layer here is read.
+ */
 async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () => void): Promise<void> {
   const st = useTerrain.getState()
   const s = terrainSession
   if (!s || st.surveying.includes(key)) return
-  const refused = claimRefused(key)
+  const refused = claimRefused(key, choice)
   if (refused) { st.say(refused); return }
   const slot = s.world.slotByKey(key)
   if (!slot) return

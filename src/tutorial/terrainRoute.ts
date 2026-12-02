@@ -43,9 +43,12 @@ import { onTutorialLifecycle, registerTutorialEffect, registerTutorialWatcher, t
 import { guardClaims, hereSurveyedBy, terrainSession, useTerrain } from '../store/useTerrain'
 import { enterTerrainMode, leaveTerrain } from '../store/padMode'
 import { parseChunkKey } from '../lib/terrain/coords'
-import { OPEN_TERRAIN, TERRAIN_BLOCKS } from './script'
+import { useCyberspace } from '../store/useCyberspace'
+import { useWalk } from '../store/useWalk'
+import { loadGravity } from '../store/walkGravity'
+import { OPEN_TERRAIN, TERRAIN_BLOCKS, TO_CHUNK } from './script'
 import type { TutorialStep } from './types'
-import { holdsTutorial } from './layout'
+import { digChunk, holdsTutorial, inDigChunk } from './layout'
 import { useTutorialStage } from './director'
 
 /** How many blocks the mine and place cards ask for. */
@@ -64,7 +67,9 @@ export const minedNote = (n: number): string => `${n} of ${BLOCKS} mined.`
 export const placedNote = (n: number): string => `${n} of ${BLOCKS} placed.`
 
 /** Said by the block tools when a survey would cover the course (guardClaims). */
-export const COURSE_CHUNK = 'The tutorial course is in this chunk. Survey the one you hopped to.'
+export const COURSE_CHUNK = 'The tutorial course is in this chunk. Hop to another chunk to survey.'
+/** Said for a DEVELOP while the blocks cards are up: open ground has nothing to mine. */
+export const SURVEY_INSTEAD = 'Hold SURVEY instead: the next cards need blocks to mine.'
 
 /** The card to come back to once TERRAIN opens (a reload, or TERRAIN shut mid-way), by id. */
 let returnTo: string | null = null
@@ -118,6 +123,8 @@ registerTutorialWatcher('terrain-survey', (onDone) => {
   const before = tally().surveyed
   let fired = false
   let stopped = false
+  /** A look at what TERRAIN kept, under way: one at a time, however often the timer asks. */
+  let looking = false
   const fire = (by: 'you' | 'someone' | null): void => {
     if (fired || stopped) return
     fired = true
@@ -130,8 +137,10 @@ registerTutorialWatcher('terrain-survey', (onDone) => {
     if (t.tally.surveyed > before) { fire(null); return }
     if (!t.active || t.loading || t.surveying.length > 0) return
     const s = terrainSession
-    if (!s) return
+    if (!s || looking) return
+    looking = true
     void s.ready.then(() => {
+      looking = false
       if (fired || stopped || terrainSession !== s) return
       const now = useTerrain.getState()
       if (!now.active || now.surveying.length > 0) return
@@ -181,9 +190,29 @@ function stepAfter(id: string): string | null {
   return at >= 0 && at + 1 < steps.length ? steps[at + 1].id : null
 }
 
-/** The first card: on to where the run was once TERRAIN opens. */
+/**
+ * Whether the player is known to stand outside the dig chunk (BACK from the
+ * way back, a walk out of it): the cards would dig by the course, where the
+ * guard refuses a survey. Not known (no layout yet, the chain not read) is
+ * not away.
+ */
+function awayFromDig(): boolean {
+  const layout = useTutorialStage.getState().layout
+  const dig = layout ? digChunk(layout) : null
+  const cs = useCyberspace.getState()
+  if (!layout || !dig || cs.events.length === 0) return false
+  return cs.headPlane !== layout.plane || !inDigChunk(dig, cs.position)
+}
+
+/** Back to the hop out, keeping where the cards were (returnTo): it comes back there once the tools are out again. */
+function hopBack(still: () => boolean): void {
+  queueMicrotask(() => { if (still()) useTutorial.getState().goTo(TO_CHUNK.id) })
+}
+
+/** The first card: on to where the run was once TERRAIN opens; the hop out first when away from the dig chunk. */
 registerTutorialEffect('terrain-open-step', () => {
   const { still } = stepUp()
+  if (awayFromDig()) { hopBack(still); return }
   const onward = (): void => {
     if (!returnTo || !useTerrain.getState().active || !still()) return
     const to = returnTo
@@ -206,7 +235,14 @@ registerTutorialEffect('terrain-step', () => {
   const back = (): void => {
     if (useTerrain.getState().active || !still() || !id) return
     const now = useTutorial.getState()
-    returnTo = now.done && step?.wait ? stepAfter(id) ?? id : id
+    const to = now.done && step?.wait ? stepAfter(id) ?? id : id
+    // Done in the moment before, and the next card is not a blocks card: straight on, no tools to bring out first.
+    if (to !== id && !inTerrainRoute(now.script.steps.find((st) => st.id === to))) {
+      queueMicrotask(() => { if (still()) useTutorial.getState().goTo(to) })
+      return
+    }
+    returnTo = to
+    if (awayFromDig()) { hopBack(still); return }
     queueMicrotask(() => { if (still()) useTutorial.getState().goTo(OPEN_TERRAIN.id) })
   }
   back()
@@ -259,17 +295,38 @@ useTutorial.subscribe((s, prev) => {
   const was = prev.active ? prev.script.steps[prev.index] : undefined
   const now = s.active ? s.script.steps[s.index] : undefined
   if (was === now) return
-  if (!inTerrainRoute(now)) { returnTo = null; alreadyBy = null }
+  // The hop out, sent to from a card (awayFromDig), keeps where the cards were.
+  if (!inTerrainRoute(now) && !(now?.id === TO_CHUNK.id && inTerrainRoute(was))) { returnTo = null; alreadyBy = null }
   if (s.active && inTerrainRoute(was) && !inTerrainRoute(now) && useTerrain.getState().active) leaveTerrain()
+  holdGravity(inTerrainRoute(now))
 })
+
+/**
+ * Gravity off on the cards, without touching the device's choice: the dig
+ * chunk has no ground until it is surveyed, so WALK there would fall (and
+ * switch gravity off with a toast, or fall for good in Hard Mode). Off the
+ * cards, it is the device's choice again (store/walkGravity.ts), which the
+ * player may have changed meanwhile.
+ */
+let gravityHeld = false
+function holdGravity(on: boolean): void {
+  if (on && !gravityHeld && useWalk.getState().gravity) {
+    gravityHeld = true
+    useWalk.setState({ gravity: false })
+  } else if (!on && gravityHeld) {
+    gravityHeld = false
+    if (!useWalk.getState().gravity && loadGravity()) useWalk.setState({ gravity: true })
+  }
+}
 
 /**
  * No survey or develop of a chunk that holds the tutorial's footprint while
  * the run is up for the identity on screen: rock there would bury the course
  * and wall the run in. Anywhere else is the player's.
  */
-guardClaims((key) => {
+guardClaims((key, choice) => {
   if (!tutorialRunFor()) return null
+  if (choice === 'develop' && inTerrainRoute(useTutorial.getState().script.steps[useTutorial.getState().index])) return SURVEY_INSTEAD
   const layout = useTutorialStage.getState().layout
   const c = parseChunkKey(key)
   if (!layout || !c || c.plane !== layout.plane) return null

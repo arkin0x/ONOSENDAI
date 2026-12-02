@@ -42,9 +42,10 @@ import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { readProgress, setTutorialSwitch } from '../gate'
 import { TUTORIAL_SCRIPT } from '../script'
-import { ALREADY_NOTE, BLOCKS, COURSE_CHUNK, OUT_OF_BLOCKS, PICK_A_BLOCK, minedNote, placedNote, terrainRouteMemory } from '../terrainRoute'
+import { ALREADY_NOTE, BLOCKS, COURSE_CHUNK, OUT_OF_BLOCKS, PICK_A_BLOCK, SURVEY_INSTEAD, minedNote, placedNote, terrainRouteMemory } from '../terrainRoute'
 import { useTutorialStage } from '../director'
-import { holdsTutorial, tutorialLayout } from '../layout'
+import { digChunk, holdsTutorial, inDigChunk, tutorialLayout } from '../layout'
+import { loadGravity, saveGravity } from '../../store/walkGravity'
 import type { Position } from '../../lib/space'
 import { NO_BROADCAST, noBroadcast, withNoBroadcast } from '../../lib/noBroadcast'
 import { signedLayerTags } from '../../store/terrainShare'
@@ -110,6 +111,7 @@ beforeEach(async () => {
   useWalk.setState({ gravity: false })
   useTutorial.setState({ script: TUTORIAL_SCRIPT, doneChoices: [] })
   useTutorialStage.setState({ stage: null, layout: null, error: null })
+  useCyberspace.setState({ events: [] })
   useNewcomer.setState({ pubkey: null, record: { seen: [] } })
   setTutorialSwitch(true)
   as(A)
@@ -253,15 +255,72 @@ describe('skip, back, resume', () => {
     expect(terrainRouteMemory().returnTo).toBe('place-blocks')
   })
 
-  it('the first card cannot be skipped (every later one needs the tools); BACK goes to the hop out and puts them away', async () => {
+  it('SKIP on the block tools passes every blocks card (they may not open: never a wall); BACK goes to the hop out and puts them away', async () => {
     atTools()
     tut().next()
-    expect(stepId()).toBe('open-terrain')
+    expect(stepId()).toBe('back-to-course')
+    atTools()
     runTutorialEffect('open-terrain')
     await settle(60)
     tut().back()
     expect(stepId()).toBe('to-chunk')
     expect(T().active).toBe(false)
+  })
+
+  it('away from the dig chunk, a card sends the hop out first, then comes back to where it was', async () => {
+    tut().start({ at: 'to-chunk' })
+    await settle(300)
+    // A layout whose dig chunk the head is not in, and the chain read (the player's whereabouts known).
+    const layout = tutorialLayout({ ...HEAD, x: HEAD.x - 4096n }, 0)
+    const dig = digChunk(layout)!
+    expect(inDigChunk(dig, HEAD)).toBe(false)
+    useTutorialStage.setState({ layout })
+    useCyberspace.setState({ events: [{ id: 'x' } as never], headPlane: 0 })
+    // SKIP on the hop, then BACK from the way back: the place card, the tools shut, and the player by the course.
+    tut().next()
+    expect(stepId()).toBe('back-to-course')
+    tut().back()
+    await settle(0)
+    expect(stepId()).toBe('to-chunk')
+    expect(terrainRouteMemory().returnTo).toBe('place-blocks')
+    // The hop out lands: the tools card, then the place card again.
+    useCyberspace.setState({ position: { ...dig.stand }, cursor: { ...dig.stand } })
+    await settle(ADVANCE_MS + 100)
+    expect(stepId()).toBe('open-terrain')
+    expect(terrainRouteMemory().returnTo).toBe('place-blocks')
+    runTutorialEffect('open-terrain')
+    await settle(60)
+    expect(stepId()).toBe('place-blocks')
+  })
+
+  it('a develop on the cards asks for a survey: open ground has nothing to mine', async () => {
+    await toolsOut()
+    await terrainSession!.ready
+    await settle(300)
+    const before = T().tally.surveyed
+    await T().develop(headKey())
+    expect(T().message).toBe(SURVEY_INSTEAD)
+    expect(T().tally.surveyed).toBe(before)
+    expect(tut().done).toBe(false)
+  })
+
+  it('gravity is off on the cards, and the device\'s choice comes back after them, untouched', async () => {
+    saveGravity(true)
+    useWalk.setState({ gravity: true })
+    try {
+      atTools()
+      expect(useWalk.getState().gravity).toBe(false)
+      expect(loadGravity()).toBe(true)
+      tut().goTo('survey')
+      expect(useWalk.getState().gravity).toBe(false)
+      tut().goTo('back-to-course')
+      expect(useWalk.getState().gravity).toBe(true)
+      // Ended on a card: back too.
+      atTools()
+      expect(useWalk.getState().gravity).toBe(false)
+      tut().end('skipped')
+      expect(useWalk.getState().gravity).toBe(true)
+    } finally { saveGravity(false); useWalk.setState({ gravity: false }) }
   })
 
   it('SKIP passes a card still waiting, and the ✕ ends the run', async () => {
@@ -299,6 +358,16 @@ describe('skip, back, resume', () => {
     await settle(0)
     expect(stepId()).toBe('open-terrain')
     expect(terrainRouteMemory().returnTo).toBe('mine')
+  })
+
+  it('the tools put away in the moment after the last card was done goes straight on to the way back', async () => {
+    await toolsOut()
+    tut().goTo('place-blocks')
+    useTutorial.setState({ done: true })
+    await T().exit()
+    await settle(0)
+    expect(stepId()).toBe('back-to-course')
+    expect(terrainRouteMemory().returnTo).toBe(null)
   })
 
   it('the tools put away mid-way go back to bringing them out, and on to the same card', async () => {

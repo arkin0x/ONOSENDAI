@@ -213,12 +213,10 @@ export function digChunk(layout: TutorialLayout): DigChunk | null {
   const size = 1n << BigInt(CHUNK_HEIGHT)
   const home = regionBase(layout.spawn, CHUNK_HEIGHT)
   const mid = toWorld(layout.frame, 4, 4, 4)
-  const coverTop = 1n << BigInt(layout.cover.height)
   let best: { base: Position; score: bigint } | null = null
   for (const dy of [0, 1, -1, 2, -2, 3, -3]) for (const dz of [0, 1, -1, 2, -2, 3, -3]) for (const dx of [0, 1, -1, 2, -2, 3, -3]) {
     const base = { x: home.x + BigInt(dx) * size, y: home.y + BigInt(dy) * size, z: home.z + BigInt(dz) * size }
     if (!inside(base, { x: base.x + size - 1n, y: base.y + size - 1n, z: base.z + size - 1n }, layout.cover.base, layout.cover.height)) continue
-    if (base.x < layout.cover.base.x || base.x + size > layout.cover.base.x + coverTop) continue
     if (holdsTutorial(layout.frame, base)) continue
     const d = (k: 'x' | 'y' | 'z'): bigint => base[k] + size / 2n - mid[k]
     const score = d('x') * d('x') + 4n * d('y') * d('y') + d('z') * d('z')

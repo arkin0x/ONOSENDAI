@@ -113,7 +113,7 @@ export const TO_CHUNK: TutorialStep = {
 export const OPEN_TERRAIN: TutorialStep = {
   id: 'open-terrain',
   title: 'Block tools',
-  caption: 'Get your block tools out. You walk with them, too.',
+  caption: 'Get your block tools out. You can still walk while you hold them.',
   captionDone: 'Ready to dig.',
   hint: 'Tap BLOCK TOOLS (T).',
   action: { label: 'BLOCK TOOLS (T)', effect: 'open-terrain' },
@@ -121,8 +121,9 @@ export const OPEN_TERRAIN: TutorialStep = {
   // Opening them goes back to where the cards were, after a reload or a T mid-way.
   effect: 'terrain-open-step',
   wait: 'terrain-open',
-  // No SKIP: every later card needs the tools out. BACK and SKIP on the hop pass them all; the ✕ closes the tutorial.
-  gate: true,
+  // SKIP passes every blocks card, as on the hop: each later one needs the tools out, and they may not open
+  // (something lined up to place, a ride, a look at the scene), so this card is never a wall.
+  skipTo: 'back-to-course',
   allows: ['terrain'],
 }
 

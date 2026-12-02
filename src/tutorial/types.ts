@@ -105,7 +105,8 @@ export interface TutorialStep {
   /**
    * SKIP on this step, while its wait is still to do, goes to the step with
    * this id, passing the ones between: the hop to the dig chunk, whose blocks
-   * cards make no sense anywhere else (tutorial/script.ts TO_CHUNK).
+   * cards make no sense anywhere else, and the block tools, which every later
+   * blocks card needs (tutorial/script.ts TO_CHUNK, OPEN_TERRAIN).
    */
   skipTo?: string
   /**

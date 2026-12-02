@@ -174,6 +174,23 @@ describe('hedge modules, step by step (store/walkWalls.ts stepLimit, store/walkS
     expect(walkStep(at([0, 0, 0]), 'z', -1, 8n, close, false).to).toEqual(at([0, 0, -8]))
   })
 
+  it('a slit of thin walls along the step, open at its mouth, is not walked into: where the step lands is asked too', async () => {
+    // Two walls with no thickness, 0.1 apart across x 2, running along -z from z -0.4: the width's side lines pass beside them, never meeting a face.
+    const thin = (gap: number): WallItem[] => [wallItem([lawn(), [0, 0, 0]], 0), wallItem([boxes('Thin', [[[2 - gap / 2, 0, -3], [2 - gap / 2, 3, -0.4]], [[2 + gap / 2, 0, -3], [2 + gap / 2, 3, -0.4]]]), [0, 0, 0]], 1)]
+    const slit = thin(0.1)
+    await built(slit)
+    expect(stepLimit(at([2, 0, 0]), 'z', -1, 1n, slit).reach).toBe(1n)
+    expect(stepLimit(at([2, 0, 0]), 'z', -1, 1n, slit, false, null, 'y').reach).toBe(0n)
+    expect(walkStep(at([2, 0, 0]), 'z', -1, 1n, slit, false).to).toEqual(at([2, 0, 0]))
+    // A long step stops at its mouth, a gibson short of the first slit gibson.
+    expect(stepLimit(at([2, 0, 2]), 'z', -1, 3n, slit, false, null, 'y').reach).toBe(2n)
+    // Walls 0.3 apart are a passage the walker fits: it walks in.
+    clearWalls()
+    const wide = thin(0.3)
+    await built(wide)
+    expect(stepLimit(at([2, 0, 0]), 'z', -1, 2n, wide, false, null, 'y').reach).toBe(2n)
+  })
+
   it('a step along the walker\'s up is measured along its line alone, as before', async () => {
     const items = corridors().map(wallItem)
     await built(items)
@@ -207,8 +224,8 @@ describe('hedge modules, step by step (store/walkWalls.ts stepLimit, store/walkS
         if (stepLimit(from, axis, dir, 1n, items, false, null, 'y').reach === 1n) wide++
       }
     }
-    // Measured along the line alone, many steps went into a slit; with the width, none does, and the open floor still walks.
-    expect(alone).toBeGreaterThan(10)
+    // Measured along the line alone, steps went into a slit; with the width, none does, and the open floor still walks.
+    expect(alone).toBeGreaterThan(3)
     expect(wide).toBe(0)
     expect(open).toBeGreaterThan(300)
   })

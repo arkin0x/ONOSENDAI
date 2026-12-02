@@ -1115,7 +1115,28 @@ export function stepLimit(from: Position, axis: AxisName, dir: 1 | -1, length: b
     const k = Math.max(0, Math.ceil(m.best - m.bestTol) - 1)
     stop = { reach: BigInt(k) < length ? BigInt(k) : length, by: m.by, ...(m.by ? { unseen: m.bestUnseen } : {}) }
   }
-  return m.middle && m.middle.reach < stop.reach ? m.middle : stop
+  const out = m.middle && m.middle.reach < stop.reach ? m.middle : stop
+  return up !== null && up !== axis && out.reach > 0n ? outOfSlits(from, axis, dir, out, items, up) : out
+}
+
+/**
+ * A level step never ends in a slit narrower than the walker (two faces
+ * closer together across it than 2 x WALKER_HALF_WIDTH): the width's side
+ * lines can start inside a thin wall and pass behind it, so where they land
+ * is asked too, and the step ends a gibson short until it is clear. A few
+ * gibsons short at most; past that it does not go at all.
+ */
+function outOfSlits(from: Position, axis: AxisName, dir: 1 | -1, stop: WallStop, items: readonly WallItem[], up: AxisName): WallStop {
+  const side: AxisName = axis !== 'x' && up !== 'x' ? 'x' : axis !== 'y' && up !== 'y' ? 'y' : 'z'
+  let reach = stop.reach
+  for (let n = 0; n < 4 && reach > 0n; n++) {
+    const at: Position = { ...from, [axis]: from[axis] + BigInt(dir) * reach }
+    const a = faceDistance(at, side, 1, items)
+    const b = a === null ? null : faceDistance(at, side, -1, items)
+    if (a === null || b === null || a + b >= 2 * WALKER_HALF_WIDTH) return reach === stop.reach ? stop : { reach, by: null }
+    reach -= 1n
+  }
+  return { reach: 0n, by: null }
 }
 
 /**

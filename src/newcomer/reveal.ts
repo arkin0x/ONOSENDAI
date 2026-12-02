@@ -41,8 +41,8 @@ export type RevealAt = string
 export const REVEAL: Readonly<Record<RevealId, RevealAt>> = {
   // The green box: one button to press.
   'pad.go': 'box',
-  // The course: the player moves the cursor themselves, and can bring it back.
-  'pad.arrows': 'to-course',
+  // The blocks steps walk with the tools (the stick in TERRAIN), before the course, where the player moves the cursor themselves and can bring it back.
+  'pad.arrows': 'open-terrain',
   'pad.recall': 'to-course',
   compass: 'to-course',
   'pad.gravity': 'gravity',

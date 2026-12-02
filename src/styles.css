@@ -15041,7 +15041,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   background: linear-gradient(var(--terrain-face), var(--terrain-face)), linear-gradient(var(--terrain-line), var(--terrain-line));
 }
 
-/* A tour step pointing at a chamfered control (the tutorial's TERRAIN route, tutorial/terrainRoute.ts): the
+/* A tour step pointing at a chamfered control (the tutorial's blocks steps, tutorial/terrainRoute.ts): the
    clip-path cuts off the usual ring (.demo-pulse's box-shadow), so the frame's line and fill pulse cyan instead. */
 .terrain-act.demo-pulse,
 .terrain-slot.demo-pulse { animation: terrain-pulse 1.4s ease-out infinite; }

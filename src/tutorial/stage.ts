@@ -269,9 +269,11 @@ export async function buildStage(secret: Uint8Array, player: string, layout: Tut
   // The tutorial tree's DNA beside it, the owner's published event placed
   // unchanged, as DECK-0008 §8.1 asks of another author's DNA carried in a
   // bag or chest (there, the one holding seeds planted from it; this chest
-  // carries it for the seed the player plants next, which §8.1 does not
-  // describe and nothing forbids): the player TAKEs it, and the plant step
-  // plants it from ITEMS (tutorial feedback 2026-11-12, item 8).
+  // carries it for a seed the player may plant, which §8.1 does not
+  // describe and nothing forbids): the player TAKEs it into ITEMS (tutorial
+  // feedback 2026-11-12, item 8). The run no longer plants it (owner,
+  // 2026-12-01: the blocks steps took the moon blossom's place); it stays
+  // in the chest, so the stage, and every saved one, is unchanged.
   const contents: BagEntry[] = [trophy, message, welcome, TUTORIAL_DNA_EVENT]
   const chest = await chestOf(STAGE_TEXT.chestName, boxKey.key, chestAt, contents)
 
@@ -284,9 +286,10 @@ export async function buildStage(secret: Uint8Array, player: string, layout: Tut
 
   const blueBox = await sign(shardInnerTemplate(boxModel(), boxMiddle, plane, createdAt))
   const course = await Promise.all(COURSE.map((part, i) => sign(shardInnerTemplate(courseModel(part, frame, `tutorial-course-${i}`), courseToWorld(frame, part.at), plane, createdAt))))
-  // The dirt plot (A5). The tutorial tree's DNA is in the welcome chest as
-  // the owner signed it, never re-signed by the guide, since a DNA's id names
-  // its signer; a seed names that event (TUTORIAL_DNA_ID).
+  // The dirt plot (A5), where the way back from the dig chunk lands. The
+  // tutorial tree's DNA is in the welcome chest as the owner signed it, never
+  // re-signed by the guide, since a DNA's id names its signer; a seed names
+  // that event (TUTORIAL_DNA_ID).
   const plot = await sign(shardInnerTemplate(pieceModel(PLOT, 'tutorial-plot'), toWorld(frame, PLOT_AT.f, PLOT_AT.r, PLOT_AT.u), plane, createdAt))
 
   const bags = await Promise.all([

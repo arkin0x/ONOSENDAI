@@ -222,15 +222,15 @@ export const useStash = create<StashModals>((set) => ({
   setPickTab: (pickTab) => set({ pickTab }),
   setPickQuery: (pickQuery) => set({ pickQuery }),
   setPickFolds: (pickFolds) => set({ pickFolds }),
-  openModels: () => set((s) => {
+  openModels: () => {
     // A fresh PLACE OBJECT has no search: the place kept in the searched list
     // would land anywhere in the whole one, so it starts at the top.
-    if (s.pickQuery !== '') {
+    if (useStash.getState().pickQuery !== '') {
       const me = useCyberspace.getState().identity.pubkey
       for (const list of PICK_LISTS) rememberScroll(scrollKey(list, me), 0)
     }
-    return { ...NONE_OPEN, models: true, pickQuery: '', pickFolds: NO_FOLDS, pickOrder: null }
-  }),
+    set({ ...NONE_OPEN, models: true, pickQuery: '', pickFolds: NO_FOLDS, pickOrder: null })
+  },
   openBags: () => set({ ...NONE_OPEN, bags: true }),
   openBag: (lookupId) => set({ ...NONE_OPEN, bag: lookupId }),
   openMessage: () => set({ ...NONE_OPEN, message: true }),

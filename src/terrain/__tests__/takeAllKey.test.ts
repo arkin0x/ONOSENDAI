@@ -39,6 +39,9 @@ import { useQuarry } from '../../store/useQuarry'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useBlueprintTool } from '../../store/useBlueprintTool'
 import { registerEscape } from '../../hooks/useEscape'
+import { setWalkMenuCovering } from '../../store/walkInput'
+import { useSmashHold } from '../smashHold'
+import { useSurveyHold } from '../surveyHold'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { prizesHereNow, PrizeStrip, TAKE_ALL_CODE } from '../PrizePanel'
 import { recordBack, terrainKeys } from '../TerrainView'
@@ -93,7 +96,15 @@ beforeEach(async () => {
   passed = []
   on.addEventListener('keydown', (e) => { passed.push((e as KeyboardEvent).code) })
 })
-afterEach(() => { stop() })
+/** A page with nothing in it but what `modal` says: the node test has no DOM, and Esc and the modal check ask the document. */
+function fakeDocument(modal = false): () => void {
+  const g = globalThis as { document?: unknown }
+  const was = g.document
+  g.document = { pointerLockElement: null, querySelector: (sel: string) => (modal && sel.includes('aria-modal') ? {} : null) }
+  return () => { g.document = was }
+}
+
+afterEach(() => { stop(); setWalkMenuCovering(false); useSmashHold.setState({ since: null }); useSurveyHold.setState({ since: null }) })
 
 describe('K: TAKE ALL from the keyboard', () => {
   it('takes every prize here, once, and nothing else hears the key', async () => {
@@ -107,7 +118,8 @@ describe('K: TAKE ALL from the keyboard', () => {
     expect(useBlueprints.getState().toys).toHaveLength(0)
     expect(T().inventory.charges).toBe(charges + 6)
     // Held on, its repeats take nothing more, and pass.
-    key(on, TAKE_ALL_CODE, true)
+    expect(key(on, TAKE_ALL_CODE, true).defaultPrevented).toBe(false)
+    expect(passed).toEqual([TAKE_ALL_CODE])
     expect(T().inventory.charges).toBe(charges + 6)
   })
 
@@ -127,22 +139,38 @@ describe('K: TAKE ALL from the keyboard', () => {
     expect(passed).toEqual([TAKE_ALL_CODE])
   })
 
-  it('does nothing while a blueprint is being recorded, the bag is open or a modal is up', async () => {
+  it('does nothing while the strip is not there to press, or something covers the scene', async () => {
     await openSurveyed()
     useBlueprints.setState({ owner: A, loadedFor: A, toys: [charge(1)] })
+    const refused = (): void => {
+      expect(key(on, TAKE_ALL_CODE).defaultPrevented).toBe(false)
+      expect(useBlueprints.getState().toys).toHaveLength(1)
+    }
     // RECORD holds the strip's slot.
     useBlueprintTool.setState({ capturing: true })
-    expect(key(on, TAKE_ALL_CODE).defaultPrevented).toBe(false)
+    refused()
     useBlueprintTool.setState({ capturing: false })
+    // A SMASH or SURVEY hold hides the strip under its ring.
+    useSmashHold.setState({ since: 1 })
+    refused()
+    useSmashHold.setState({ since: null })
+    useSurveyHold.setState({ since: 1 })
+    refused()
+    useSurveyHold.setState({ since: null })
     // The bag open: TERRAIN's keys stop at I and the slots.
     useTerrain.setState({ sheet: true })
-    key(on, TAKE_ALL_CODE)
+    refused()
     useTerrain.setState({ sheet: false })
-    // A modal (a prize's card, the picker) over the scene.
+    // A phone's menu over the scene.
+    setWalkMenuCovering(true)
+    refused()
+    setWalkMenuCovering(false)
+    // A modal (a prize's card, the picker) over the scene: on the Escape stack, or any dialog marked aria-modal.
     const off = registerEscape('modal', () => {})
-    expect(key(on, TAKE_ALL_CODE).defaultPrevented).toBe(false)
+    refused()
     off()
-    expect(useBlueprints.getState().toys).toHaveLength(1)
+    const undo = fakeDocument(true)
+    try { refused() } finally { undo() }
     // All clear: now it takes.
     expect(key(on, TAKE_ALL_CODE).defaultPrevented).toBe(true)
     expect(useBlueprints.getState().toys).toHaveLength(0)
@@ -180,10 +208,32 @@ describe('T and Esc while recording a blueprint: BACK', () => {
     expect(leaveTerrain).toHaveBeenCalledTimes(1)
   })
 
-  it('BACK on the strip is the same act', () => {
+  it('Esc, with the mouse free and nothing open, is BACK too', () => {
+    useBlueprintTool.setState({ capturing: true, open: false })
+    const undo = fakeDocument()
+    try {
+      const e = key(on, 'Escape')
+      expect(e.defaultPrevented).toBe(true)
+    } finally { undo() }
+    expect(useBlueprintTool.getState()).toMatchObject({ capturing: false, open: true })
+    expect(leaveTerrain).toHaveBeenCalledTimes(1)
+  })
+
+  it('recordBack, the strip BACK button\'s act, ends the recording, opens the tool and leaves', () => {
     useBlueprintTool.setState({ capturing: true, open: false })
     recordBack()
     expect(useBlueprintTool.getState()).toMatchObject({ capturing: false, open: true })
     expect(leaveTerrain).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('leaving TERRAIN another way ends a recording', () => {
+  it('the mode button or the ring (useTerrain exit) leaves no RECORD strip for the next visit', async () => {
+    await openSurveyed()
+    useBlueprintTool.setState({ capturing: true, open: false })
+    await T().exit()
+    expect(useBlueprintTool.getState().capturing).toBe(false)
+    // Nothing reopens: only BACK, T or Esc go back to the tool.
+    expect(useBlueprintTool.getState().open).toBe(false)
   })
 })

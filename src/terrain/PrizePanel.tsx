@@ -15,7 +15,8 @@
  * without Esc first. K is free in WALK and TERRAIN (E places, F smashes, R
  * records, G surveys, Enter answers the Crew chip). It answers only while
  * the strip would show: prizes here, no blueprint being recorded (RECORD
- * holds the slot), no modal, bag or covering menu over the scene.
+ * holds the slot), no SMASH or SURVEY hold (the strip hides under its
+ * ring), no modal, bag or covering menu over the scene.
  */
 
 import { ITEM_ORANGE, isItemPrize } from '../lib/blueprint/itemMark'
@@ -39,6 +40,8 @@ import { Key } from './TerrainKey'
 import { modalUp } from '../hooks/useEscape'
 import { walkMenuCovering } from '../store/walkInput'
 import { useBlueprintTool } from '../store/useBlueprintTool'
+import { useSmashHold } from './smashHold'
+import { useSurveyHold } from './surveyHold'
 import { ItemThumb } from '../hud/ItemThumb'
 import { CardSpin } from '../scene/CardSpin'
 import { Stacked, useModalStack } from '../hud/modalStack'
@@ -69,11 +72,13 @@ export function prizesHereNow(): ToyRow[] {
 
 /**
  * K: TAKE ALL, as the strip's button, while the strip would show (no
- * blueprint being recorded, prizes here) and nothing covers the scene (a
- * modal, the bag, a phone's menu). True when it took them.
+ * blueprint being recorded, no SMASH or SURVEY hold, which hides the strip,
+ * prizes here) and nothing covers the scene (a modal, the bag, a phone's
+ * menu). True when it took them.
  */
 export function takeAllByKey(): boolean {
   if (useBlueprintTool.getState().capturing || useTerrain.getState().sheet || walkMenuCovering() || modalUp()) return false
+  if (useSmashHold.getState().since !== null || useSurveyHold.getState().since !== null) return false
   if (typeof document !== 'undefined' && document.querySelector?.('[aria-modal="true"]')) return false
   const here = prizesHereNow()
   if (here.length === 0) return false

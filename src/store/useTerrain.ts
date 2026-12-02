@@ -51,6 +51,7 @@ import { useCyberspace } from './useCyberspace'
 import { airPlacing, hintAirOff } from './airSwitch'
 import { useShards } from './useShards'
 import { useWalk } from './useWalk'
+import { useBlueprintTool } from './useBlueprintTool'
 import { walkLookDirection } from './walkFluid'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { setTerrainWalls } from './walkWalls'
@@ -509,6 +510,9 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const s = terrainSession
     // All at once, before anything waits: the pad is out of TERRAIN and WALK the moment this is called (store/padMode.ts toHop).
     set({ active: false, loading: false, sheet: false, message: null, surveying: [] })
+    // Left by any way but BACK (the mode button, the ring), a blueprint recording ends too: the next visit is an
+    // ordinary one, with no RECORD strip, and T and Esc leave as ever (terrain/TerrainView.tsx leaveOrBack).
+    if (useBlueprintTool.getState().capturing) useBlueprintTool.getState().set({ capturing: false })
     clearTimeout(messageTimer)
     if (opts?.keepWalking) zoomBefore = null
     else {

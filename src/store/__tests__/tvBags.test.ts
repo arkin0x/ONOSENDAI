@@ -24,6 +24,8 @@ if (typeof localStorage === 'undefined') {
 }
 
 const published: unknown[] = []
+/** Lookup ids whose next question the canonical relay leaves unanswered (busy past its deadline), while another relay answers empty at once. */
+const canonicalSilent = new Set<string>()
 /** The bags the relay holds: only each one's newest version, as relays keep them. */
 const bags: Array<{ kind: number; tags: string[][] }> = []
 const asked: string[][] = []
@@ -35,11 +37,17 @@ vi.mock('../../lib/relay', () => ({
   queryEach: vi.fn(async (f: { kinds?: number[]; '#d'?: string[]; limit?: number }) => {
     if (!f['#d']) return []
     asked.push(f['#d'])
+    if (f['#d'].some((d) => canonicalSilent.has(d))) {
+      for (const d of f['#d']) canonicalSilent.delete(d)
+      return [{ url: 'wss://relay.test', outcome: 'unreachable', reason: 'no answer in time', events: [] }, { url: 'wss://other.test', outcome: 'answered', events: [] }]
+    }
     const events = bags.filter((b) => f.kinds?.includes(b.kind) && f['#d']!.includes(b.tags.find((t) => t[0] === 'd')?.[1] ?? '')).slice(0, f.limit ?? Infinity)
     return [{ url: 'wss://relay.test', outcome: 'answered', events }]
   }),
   queryAny: vi.fn(async () => []),
   relaySet: () => ['wss://relay.test'],
+  // The canonical relay is the test's: a bag question it leaves unanswered is asked again.
+  CYBERSPACE_RELAY: 'wss://relay.test',
   subscribe: vi.fn(() => () => {}),
 }))
 
@@ -131,6 +139,7 @@ let addDiscovered: ReturnType<typeof vi.spyOn>
 let kept: Array<{ outer: NostrEvent; watched: boolean }>
 
 beforeEach(() => {
+  canonicalSilent.clear()
   bags.length = 0
   asked.length = 0
   kept = []
@@ -181,6 +190,19 @@ describe('TV opens bags where its avatars stand', () => {
     await run(9000)
     expect(heights.length).toBeGreaterThan(0)
     expect(Math.max(...heights)).toBe(SCAN_MAX_HEIGHT)
+  })
+
+  it('asks again when the canonical relay did not answer (another relay\'s quick empty answer never stands for it), and shows the shard then', async () => {
+    const shard = shardIn()
+    bags.push(await seal(2, T0, [shard]))
+    const rk = regionKeyAt(place, 2, 20)
+    canonicalSilent.add(rk.lookupId)
+    useTv.getState().start()
+    await run(9000)
+    expect(Object.keys(useTv.getState().found)).toEqual([shard.id])
+    // The region with the bag was asked about twice: once unanswered, once again by the scan on its own.
+    expect(canonicalSilent.size).toBe(0)
+    expect(asked.filter((ids) => ids.includes(rk.lookupId)).length).toBe(2)
   })
 
   it('shows a shard and adds it, but holds no key and keeps no bag it shows only part of', async () => {

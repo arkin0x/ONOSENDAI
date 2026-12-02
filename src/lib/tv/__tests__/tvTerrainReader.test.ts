@@ -487,3 +487,29 @@ describe('privacy: only public data', () => {
     }
   })
 })
+
+describe('where a builder key was in use (the hint keyStatus looks from)', () => {
+  it('hands keyStatus the earliest survey date its layers carry, not the date of their newest version', async () => {
+    const a = who()
+    // Surveyed on day one, edited a week later: the relay keeps only the edit's version.
+    const L = await layerOf(a, { createdAt: 1_795_906_028, surveyed: 1_795_588_700, set: [[airCells[0], 8]] })
+    const r = relay([L, moveOf(a, 1_795_906_000)])
+    const hinted: Array<ReadonlyMap<string, number> | undefined> = []
+    r.deps.keyStatus = async (_author, keys, hints) => { hinted.push(hints); return new Map(keys.map((k): [string, KeyStatus] => [k, 'valid'])) }
+    const reader = new TvTerrainReader(r.deps)
+    await reader.prepare([BASE])
+    expect(hinted).toHaveLength(1)
+    expect(hinted[0]?.get(a.builderPk)).toBe(1_795_588_700)
+    expect(reader.asOf(BASE, 1_795_906_100)!.layers.map((l) => l.id)).toEqual([L.id])
+  })
+
+  it('takes the newest version\'s date where no plane says an earlier survey', async () => {
+    const a = who()
+    const L = await layerOf(a, { createdAt: 1_795_906_028, survey: false, set: [[airCells[0], 8]] })
+    const r = relay([L, moveOf(a, 1_795_906_000)])
+    const hinted: Array<ReadonlyMap<string, number> | undefined> = []
+    r.deps.keyStatus = async (_author, keys, hints) => { hinted.push(hints); return new Map(keys.map((k): [string, KeyStatus] => [k, 'valid'])) }
+    await new TvTerrainReader(r.deps).prepare([BASE])
+    expect(hinted[0]?.get(a.builderPk)).toBe(1_795_906_028)
+  })
+})

@@ -10,6 +10,8 @@ import type { Filter } from 'nostr-tools/filter'
 import type { NostrEvent } from '../events'
 
 const ACTION = 3333
+/** The block layer's kind (lib/terrain/blockLayer.ts LAYER_KIND; a literal, as ACTION is). */
+const LAYER = 33339
 /** Pages of an author's movement actions read to find where a key is named. */
 export const NAMING_PAGES = 20
 export const NAMING_PAGE = 500
@@ -18,8 +20,9 @@ export const NAMING_PAGE = 500
 export type AskRelay = (filter: Filter) => Promise<{ events: NostrEvent[]; trouble: unknown }>
 
 /**
- * Retirements first; then, for a key with a hint (KeyStatusMore), the
- * author's actions just before where the key was in use; then the author's
+ * Retirements first; then the author's actions just before where the key
+ * was in use (its oldest layer on the relay, and the caller's hint,
+ * KeyStatusMore); then the author's
  * movement actions, newest first, until each key's newest naming is found or
  * there are none left. A key never named is void; a read that fails, or a
  * history longer than the pages read, leaves it unknown (asked again later).
@@ -27,8 +30,8 @@ export type AskRelay = (filter: Filter) => Promise<{ events: NostrEvent[]; troub
  * The hint is there because the pages from the newest end: the owner's key
  * named on 2026-11-25 lay 19,446 actions back a week later, past the 10,000
  * the pages read, so none of its 80 layers counted on Cyberspace TV and no
- * TERRAIN shot of those builds ever played (2026-12-02). From the hint the
- * naming was 441 actions back: one or two pages.
+ * TERRAIN shot of those builds ever played (2026-12-02). From the key's
+ * oldest layer the naming was 441 actions back: one or two pages.
  *
  * The retirements are asked with two `#R` filters, one for the keys and one
  * for `all`, never one filter holding both (§4.3 writes them as one): the
@@ -50,6 +53,32 @@ export const HINT_PAGES = 4
 export const HINT_PAGE = 250
 /** How far after its hint a key's naming is still looked for (s): a writer may name a key just after it first builds (§4.2). */
 export const HINT_AFTER_S = 10 * 60
+
+/** Pages of a key's own layers read to find its oldest (each layer is one chunk; most keys have far fewer). */
+export const LAYER_PAGES = 3
+export const LAYER_PAGE = 200
+
+/**
+ * When a builder key's oldest layer on the relay was published (unix s),
+ * null when it has none there, 'trouble' when the relay could not say. A
+ * layer is signed by the key itself, so this is one question by `authors`,
+ * a few hundred KB at most for a busy key.
+ */
+async function oldestLayerOf(ask: AskRelay, k: string): Promise<number | null | 'trouble'> {
+  let oldest: number | null = null
+  let until: number | undefined
+  for (let page = 0; page < LAYER_PAGES; page++) {
+    const got = await ask({ kinds: [LAYER], authors: [k], limit: LAYER_PAGE, ...(until !== undefined ? { until } : {}) })
+    if (got.trouble) return oldest ?? 'trouble'
+    const mine = got.events.filter((e) => e.pubkey === k && e.kind === LAYER)
+    if (mine.length === 0) break
+    const m = Math.min(...mine.map((e) => e.created_at))
+    oldest = oldest === null ? m : Math.min(oldest, m)
+    if (got.events.length < LAYER_PAGE) break
+    until = m - 1
+  }
+  return oldest
+}
 
 /** What a caller knows besides the keys, and what it is told back. */
 export interface KeyStatusMore {
@@ -87,36 +116,45 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     if (at !== undefined && (lastAll === null || at > lastAll)) { out.set(k, 'valid'); return false }
     return true
   })
-  // Where a hint says the key was in use: the actions just before it, read
-  // back a few pages. A naming found there makes the key valid when it is
-  // later than every `all` retirement (all of which are in hand, by the R
-  // index); one found before an `all` says nothing about a later naming, so
-  // that key is left to the pages from the newest below. Two lists, so an
-  // old naming found here never stands in for the newest one there.
-  const hints = more.hints
-  if (hints && left.length) {
+  // Where the key was in use: the actions just before it, read back a few
+  // pages. First from its oldest layer on the relay (a key's layers are found
+  // by its own pubkey, one small question), then from the caller's hint. A
+  // naming found there makes the key valid when it is later than every `all`
+  // retirement (all of which are in hand, by the R index); one found before
+  // an `all` says nothing about a later naming, so that key is left to the
+  // pages from the newest below. Two lists, so an old naming found here
+  // never stands in for the newest one there.
+  if (left.length) {
     const near: NostrEvent[] = [...retirements]
     const nearIds = new Set(near.map((e) => e.id))
-    const order = left.filter((k) => hints.has(k)).sort((a, b) => hints.get(b)! - hints.get(a)!)
-    for (const k of order) {
-      if (!left.includes(k)) continue
-      let until = hints.get(k)! + HINT_AFTER_S
-      for (let page = 0; page < HINT_PAGES && left.includes(k); page++) {
-        const got = await ask({ kinds: [ACTION], authors: [author], limit: HINT_PAGE, until })
-        if (got.trouble) return out
-        const fresh = got.events.filter((e) => !nearIds.has(e.id))
-        for (const e of fresh) nearIds.add(e.id)
-        near.push(...own(fresh))
-        left = left.filter((k2) => {
-          if (!near.some((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k2))) return true
-          if (!builderKeyValid(k2, near)) return true
-          const at = Math.max(...near.filter((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k2)).map((e) => e.created_at))
-          named?.set(`${author}|${k2}`, Math.max(named.get(`${author}|${k2}`) ?? 0, at))
-          out.set(k2, 'valid')
-          return false
-        })
-        if (fresh.length === 0) break
-        until = Math.min(...got.events.map((e) => e.created_at))
+    const points = new Map<string, number[]>()
+    for (const k of left) {
+      const oldest = await oldestLayerOf(ask, k)
+      if (oldest === 'trouble') return out
+      const hint = more.hints?.get(k)
+      points.set(k, [...new Set([oldest, hint].filter((t): t is number => typeof t === 'number'))])
+    }
+    for (const k of [...left]) {
+      for (const point of points.get(k) ?? []) {
+        if (!left.includes(k)) break
+        let until = point + HINT_AFTER_S
+        for (let page = 0; page < HINT_PAGES && left.includes(k); page++) {
+          const got = await ask({ kinds: [ACTION], authors: [author], limit: HINT_PAGE, until })
+          if (got.trouble) return out
+          const fresh = got.events.filter((e) => !nearIds.has(e.id))
+          for (const e of fresh) nearIds.add(e.id)
+          near.push(...own(fresh))
+          left = left.filter((k2) => {
+            const namings = near.filter((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k2))
+            if (namings.length === 0 || !builderKeyValid(k2, near)) return true
+            const at = Math.max(...namings.map((e) => e.created_at))
+            named?.set(`${author}|${k2}`, Math.max(named.get(`${author}|${k2}`) ?? 0, at))
+            out.set(k2, 'valid')
+            return false
+          })
+          if (fresh.length === 0) break
+          until = Math.min(...got.events.map((e) => e.created_at))
+        }
       }
     }
   }

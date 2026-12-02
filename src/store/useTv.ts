@@ -15,7 +15,8 @@
  */
 
 import { create } from 'zustand'
-import { countMost, queryEach } from '../lib/relay'
+import { CYBERSPACE_RELAY, countMost, queryEach } from '../lib/relay'
+import { normalizeURL } from 'nostr-tools/utils'
 import { AD_IN_MS, adById, adEveryMs, adLength, nextAd } from '../lib/tv/hosakaAd'
 import { EXPLAINER_AD_GAP_MS } from '../lib/tv/explainer'
 import { explainerBusy, explainerDue, explainerEndedAt, explainerTick, startExplainers, stopExplainers } from './useTvExplainer'
@@ -323,6 +324,16 @@ let tickerList: ReadonlySet<string> | null = null
 let tickerListUsed: ReadonlySet<string> | null = null
 /** The ticker's asks, one after another. */
 let tickerQueue: Promise<void> = Promise.resolve()
+/** The ticker's census is owed, and waits for the scan to have nothing under way (censusWhenIdle). */
+let censusWanted = false
+
+/** Read the census owed once the scan of the shots on screen and queued has landed: their bags first, the census's megabytes after. */
+function censusWhenIdle(): void {
+  if (!censusWanted || tvScanBusy()) return
+  censusWanted = false
+  if (!useTv.getState().census) freshCensus(0).catch(() => {})
+}
+
 /** The census being read, if one is: a tape's first shot and a count share it. */
 let censusLoad: Promise<Census> | null = null
 /** The tape whose first shot asked for the census and the next start, so each tape asks once. */
@@ -350,6 +361,7 @@ export function resetStatsReadsForTest(): void {
   lastMeter = null
   snapshot = null
   censusLoad = null
+  censusWanted = false
   profilesAskedAt = -Infinity
   profilesAgainAt = -Infinity
 }
@@ -534,21 +546,32 @@ function newScanner(): TvScanner {
  * The bags under these lookup ids, as RESCAN asks: with a limit, and an
  * answer that may be a relay's silent cap (strfry's 500) asked again in
  * halves and paged back (lib/secrets/rescan askAll), so no bag is dropped.
- * When no relay answered at all it throws, so the scan asks again later
- * rather than taking silence for an empty region.
+ * When the canonical relay did not answer every question it was asked, it
+ * throws, so the scan asks again shortly (lib/tv/scan.ts) rather than taking
+ * silence for an empty region. The canonical relay holds what everyone
+ * places; another relay's quick empty answer used to stand for it while it
+ * was still busy sending the census (8 s and out), and the region was never
+ * asked about again: the shards of a whole stretch of a shot never came
+ * (owner, 2026-12-01).
  */
 async function askBags(ids: string[]): Promise<NostrEvent[]> {
-  let answered = false
+  let whole = true
   const ask: RescanAsk = async (some, opts) => {
     const answers = await askRelays(some, opts)
-    if (answers.some((a) => a.outcome === 'answered')) answered = true
+    if (!canonicalAnswered(answers)) whole = false
     return answers
   }
   const got = await askAll(ids, ask)
-  if (!answered) throw new Error('No relay answered.')
+  if (!whole) throw new Error('The canonical relay did not answer.')
   // A bag its publisher asked not to be broadcast (spec §8.13: a tutorial's
   // seed) is never opened on TV, wherever an avatar stands.
   return got.events.filter((e) => !noBroadcast(e))
+}
+
+/** Whether the canonical relay answered among these (a question it was not asked counts as answered: nothing was owed). */
+export function canonicalAnswered(answers: ReadonlyArray<{ url: string; outcome: string }>): boolean {
+  const canon = normalizeURL(CYBERSPACE_RELAY)
+  return answers.every((a) => normalizeURL(a.url) !== canon || a.outcome === 'answered')
 }
 
 /** Where a shot puts an avatar on screen: where it opens (where a ride boards), then every action's place. */
@@ -567,13 +590,14 @@ function shotPlaces(shot: Shot): ScanPlace[] {
 function scanTick(s: TvState): void {
   const sc = scanner
   if (!sc || sealedSegment(s.shot)) return
-  const places: ScanPlace[] = []
+  // One prepare a shot, the one on screen first: the worker derives in the
+  // order asked, and each shot's bags are asked for as soon as its own keys
+  // are in, not after every queued shot's.
   for (const shot of [s.shot, ...queue.slice(0, SCAN_AHEAD)]) {
     if (!shot || shot.item || shot.beats.length === 0 || prepared.has(shot.id)) continue
     prepared.add(shot.id)
-    places.push(...shotPlaces(shot))
+    void sc.prepare(shotPlaces(shot))
   }
-  if (places.length > 0) void sc.prepare(places)
   if (s.tapeTime === null || s.jump?.phase === 'line') return
   const plane = useCyberspace.getState().anchorPlane
   if (looked && looked.scanner === sc && looked.avatars === s.avatars && looked.tapeTime === s.tapeTime && looked.version === sc.version && looked.plane === plane) return
@@ -1125,6 +1149,7 @@ function tick(id: number): void {
     s = useTv.getState()
   }
   scanTick(s)
+  censusWhenIdle()
   // TERRAIN: the blocks round the shots coming read ahead, and the chunks the TERRAIN shot on screen draws (store/useTvTerrain.ts).
   tvTerrainTick(useTv.getState(), queue)
   // A block made while TV is on takes that person off the air at once:
@@ -1179,7 +1204,11 @@ function tick(id: number): void {
         censusTape = t
         pickNextStart()
         listenForAnnouncements()
-        if (!useTv.getState().census) freshCensus(0).catch(() => {})
+        // The census once the scan has nothing under way (censusWhenIdle):
+        // megabytes on the canonical relay's one socket, read while the
+        // first shot's bags were asked for, held those answers past their
+        // 8 s and the shards never came (measured 2026-12-02).
+        if (!useTv.getState().census) censusWanted = true
       }
       return
     }
@@ -1422,6 +1451,8 @@ export const useTv = create<TvState>((set, get) => ({
     reader = null
     director = null
     queue = []
+    scanner?.stop()
+    censusWanted = false
     keyWorker?.close()
     keyWorker = null
     scanner = null

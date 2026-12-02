@@ -21,8 +21,10 @@
  *     card a setting with its own small animation (deploy/cardArt.tsx), its
  *     name, its raw value (press and hold it for the size in real units), a
  *     word or two at its foot and its controls.
- * Which cards each mode shows, and in what order (most used first, the bag's
- * last), is the approved design's table, built in DeployBarOpen.
+ * Which cards each mode shows is the approved design's table, built in
+ * DeployBarOpen. The order is most used first: TURN, SCALE, HEIGHT, STEP lead
+ * every mode that has them (owner, 2026-12-02), then the mode's other cards in
+ * the table's order, and the bag's last.
  * What hides how is unchanged; only how the bar shows it is new.
  *
  * The one real choice is the height, which is the discovery radius (spec
@@ -97,8 +99,8 @@
  * aimed shard, each with its reach, is where the height starts. Lowered by
  * hand below that, the status line says what will be left at the chest.
  *
- * A ROOM of yours under the cursor is a card of its own, first, in the room's
- * red: SEALED IN ROOM | NOT SEALED - OUTSIDE (owner rulings 2026-11-30; the words, owner 2026-12-02). OUTSIDE at the room's own
+ * A ROOM of yours under the cursor is a card of its own, right after TURN,
+ * SCALE, HEIGHT and STEP, in the room's red: SEALED IN ROOM | NOT SEALED - OUTSIDE (owner rulings 2026-11-30; the words, owner 2026-12-02). OUTSIDE at the room's own
  * height moves one height up (useShards chooseRoomOutside), so nothing left
  * out lands in the public bag beside the door (DECK-0004 §3.7.4). A MOVE or
  * EDIT starts OUTSIDE (it keeps its own bag, review of #633).
@@ -545,9 +547,10 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const deployKey = portalDraftKey(pending)
   // PASTE holding text that is not a coordinate, for this deploy, and only while the PORTAL card is there to fix it (not under LIVE LINK).
   const pasteBad = usePortalDraft((s) => s.key === deployKey && s.source === 'paste' && s.pasteBad) && portalHere
-  // The PORTAL cards come first when the deck opens with them. When a part that
-  // makes the build a portal arrives later, they join at the end of the item
-  // cards instead, so no card moves under you (deploy-redesign PROPOSAL §3.3).
+  // The PORTAL cards come right after TURN, SCALE, HEIGHT and STEP when the deck
+  // opens with them. When a part that makes the build a portal arrives later,
+  // they join at the end of the item cards instead, so no card moves under you
+  // (deploy-redesign PROPOSAL §3.3).
   const portalOpen = useRef<{ key: string; first: boolean }>({ key: '', first: false })
   if (portalOpen.current.key !== deployKey) portalOpen.current = { key: deployKey, first: portalHere }
   const portalFirst = portalOpen.current.first
@@ -742,7 +745,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     return null
   }
 
-  // ---- The cards, most used first, the bag's last (the approved design, owner 2026-11-30). ----
+  // ---- The cards, most used first (TURN, SCALE, HEIGHT, STEP, owner 2026-12-02), the bag's last (the approved design, owner 2026-11-30). ----
   const st = useShards.getState
   const room = sealing ?? (moving ? offer : roomUnder)
   const roomIn = sealing !== null
@@ -959,22 +962,24 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const audioCards = pending.type === 'audio' ? fadeCards({ audio: pending.audio, height, fadeRoom, cursor, step, bind }) : []
   const bagCardList = intoChest ? [] : bagCards({ height, bag, existing: existing?.count ?? 0, claimable: moneyRowShown(pending, existing), room: sealing !== null, meter, others: bagRows.length > 0 })
 
+  // TURN, SCALE, HEIGHT, STEP lead every mode, in that order, whichever of them it has (owner, 2026-12-02: "rotation
+  // needs to be first. i use it the most. rotation, scale, height, step"); the rest keep their order after them.
   const ordered: Array<DeployCardSpec | null> = intoChest
-    ? [stepCard, scaleCard, turnCard, walkCard, earthCard, spinCard]
+    ? [turnCard, scaleCard, stepCard, walkCard, earthCard, spinCard]
     : door && !moving
-      ? [roomCard, roomSizeCard, lookCard, stepCard, heightCard, scaleCard, turnCard, walkCard]
+      ? [turnCard, scaleCard, heightCard, stepCard, roomCard, roomSizeCard, lookCard, walkCard]
       : door && moving
-        ? [roomCard, stepCard, lookCard, heightCard, scaleCard, turnCard, walkCard]
+        ? [turnCard, scaleCard, heightCard, stepCard, roomCard, lookCard, walkCard]
         : pending.type === 'chest'
-          ? [roomCard, lookCard, stepCard, heightCard, scaleCard, turnCard, walkCard]
+          ? [turnCard, scaleCard, heightCard, stepCard, roomCard, lookCard, walkCard]
           : pending.type === 'shard'
-            // A portal build's PORTAL and PORTAL NAME cards first: the bar opens on PORTAL (PR #1013); arriving later, at the end of the item cards (portalFirst).
-            ? [roomCard, ...(portalFirst ? portalCards : []), linkCard, stepCard, scaleCard, turnCard, heightCard, walkCard, earthCard, spinCard, ...(portalFirst ? [] : portalCards)]
+            // A portal build's PORTAL and PORTAL NAME cards right after the four (PR #1013); arriving later, at the end of the item cards (portalFirst).
+            ? [turnCard, scaleCard, heightCard, stepCard, roomCard, ...(portalFirst ? portalCards : []), linkCard, walkCard, earthCard, spinCard, ...(portalFirst ? [] : portalCards)]
             : pending.type === 'audio'
-              ? [roomCard, ...audioCards, stepCard, heightCard]
+              ? [heightCard, stepCard, roomCard, ...audioCards]
               : pending.type === 'seed'
-                ? [roomCard, stepCard, turnCard, heightCard, earthCard, spinCard]
-                : [roomCard, stepCard, heightCard]
+                ? [turnCard, heightCard, stepCard, roomCard, earthCard, spinCard]
+                : [heightCard, stepCard, roomCard]
   // While SELECT picks the endpoint, the other cards read the cursor, which is not where the portal goes: PORTAL alone.
   const cards = selecting && portalCards.length > 0 ? [portalCards[0]] : [...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
 

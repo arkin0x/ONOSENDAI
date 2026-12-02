@@ -178,7 +178,7 @@ describe('hedge modules, step by step (store/walkWalls.ts stepLimit, store/walkS
 
   it('a slit of thin walls along the step, open at its mouth, is not walked into: where the step lands is asked too', async () => {
     // Two walls with no thickness, 0.1 apart across x 2, running along -z from z -0.4: the width's side lines pass beside them, never meeting a face.
-    const thin = (gap: number): WallItem[] => [wallItem([lawn(), [0, 0, 0]], 0), wallItem([boxes('Thin', [[[2 - gap / 2, 0, -3], [2 - gap / 2, 3, -0.4]], [[2 + gap / 2, 0, -3], [2 + gap / 2, 3, -0.4]]]), [0, 0, 0]], 1)]
+    const thin = (gap: number, top = 3): WallItem[] => [wallItem([lawn(), [0, 0, 0]], 0), wallItem([boxes('Thin', [[[2 - gap / 2, 0, -3], [2 - gap / 2, top, -0.4]], [[2 + gap / 2, 0, -3], [2 + gap / 2, top, -0.4]]]), [0, 0, 0]], 1)]
     const slit = thin(0.1)
     await built(slit)
     expect(stepLimit(at([2, 0, 0]), 'z', -1, 1n, slit).reach).toBe(1n)
@@ -196,6 +196,11 @@ describe('hedge modules, step by step (store/walkWalls.ts stepLimit, store/walkS
     const narrow = thin(0.2)
     await built(narrow)
     expect(stepLimit(at([2, 0, 0]), 'z', -1, 1n, narrow, false, null, UP).reach).toBe(0n)
+    // The same walls only half a gibson tall are a crack in the ground, open a gibson higher: no slit, it walks in.
+    clearWalls()
+    const crack = thin(0.1, 0.5)
+    await built(crack)
+    expect(stepLimit(at([2, 0, 0]), 'z', -1, 2n, crack, false, null, UP).reach).toBe(2n)
     // Walls 0.3 apart are a way: it walks in.
     expect(SLIT_WIDTH).toBeLessThan(0.3)
     clearWalls()
@@ -391,6 +396,8 @@ describe('ground sloping across a level step never holds it (review of the walke
       let p = at([-10, 0, 0])
       for (let n = 0; n < 20; n++) p = walkStep(p, 'x', 1, 1n, items, true).to
       expect(p).toEqual(at([10, 0, 0]))
+      // Gravity off, one long level step along it.
+      expect(stepLimit(at([-10, 0, 0]), 'x', 1, 20n, items, false, null, UP).reach).toBe(20n)
     }
   })
 })

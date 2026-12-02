@@ -37,11 +37,24 @@ vi.mock('../../lib/relay', () => ({
   relaySet: () => ['wss://relay.test'],
 }))
 
+/** Every layer opened (decrypted), counted: a layer read again unchanged need not be opened again. */
+const opened = { n: 0 }
+vi.mock('../../lib/shardCrypto', async (orig) => {
+  const real = await orig<typeof import('../../lib/shardCrypto')>()
+  return { ...real, decryptForRegion: (...a: Parameters<typeof real.decryptForRegion>) => { opened.n++; return real.decryptForRegion(...a) } }
+})
+
 /** Every ground the field's blocks client makes, counted (the worker's most costly job). */
 const made = { n: 0 }
-vi.mock('../../lib/terrain/blocksClient', async (orig) => {
-  const real = await orig<typeof import('../../lib/terrain/blocksClient')>()
-  return { ...real, generateChunk: (...a: Parameters<typeof real.generateChunk>) => { made.n++; return real.generateChunk(...a) } }
+vi.mock('../../lib/terrain/makeBlocksClient', async (orig) => {
+  const real = await orig<typeof import('../../lib/terrain/makeBlocksClient')>()
+  return {
+    ...real,
+    makeBlocksClient: () => {
+      const c = real.makeBlocksClient()
+      return { ...c, generateChunk: (...a: Parameters<typeof c.generateChunk>) => { made.n++; return c.generateChunk(...a) } }
+    },
+  }
 })
 
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
@@ -73,6 +86,9 @@ const RELAY_MS = 60
 const STATUS_MS = 250
 let held: NostrEvent[] = []
 let asked = 0
+/** Relay asks in flight now and at most, for layers and for builder keys, and each author's key lookups. */
+const flight = { query: 0, queryPeak: 0, status: 0, statusPeak: 0 }
+const statusAsks = new Map<string, number>()
 
 function matches(f: Filter, e: NostrEvent): boolean {
   if (f.ids && !f.ids.includes(e.id)) return false
@@ -148,14 +164,29 @@ beforeEach(async () => {
   held = []
   asked = 0
   made.n = 0
+  opened.n = 0
+  Object.assign(flight, { query: 0, queryPeak: 0, status: 0, statusPeak: 0 })
+  statusAsks.clear()
   useWalk.setState({ gravity: false })
   await useCyberspace.getState().useNsec(nip19.nsecEncode(generateSecretKey()))
   useCyberspace.setState({ events: [], signerKind: 'local' })
   setShareDeps({
     live: () => false,
     publish: async () => ({ ok: true }),
-    query: async (f) => { asked++; await settle(RELAY_MS); return held.filter((e) => matches(f, e)) },
-    keyStatus: async (author, keys) => { asked++; await settle(STATUS_MS); return new Map<string, KeyStatus>(keys.map((k) => [k, builderKeyValid(k, held.filter((e) => e.pubkey === author && e.kind === 3333)) ? 'valid' : 'void'])) },
+    query: async (f) => {
+      asked++
+      if (f.kinds?.includes(LAYER_KIND)) flight.queryPeak = Math.max(flight.queryPeak, ++flight.query)
+      await settle(RELAY_MS)
+      if (f.kinds?.includes(LAYER_KIND)) flight.query--
+      return held.filter((e) => matches(f, e))
+    },
+    keyStatus: async (author, keys) => {
+      asked++
+      statusAsks.set(author, (statusAsks.get(author) ?? 0) + 1)
+      flight.statusPeak = Math.max(flight.statusPeak, ++flight.status)
+      await settle(STATUS_MS)
+      flight.status--
+      return new Map<string, KeyStatus>(keys.map((k) => [k, builderKeyValid(k, held.filter((e) => e.pubkey === author && e.kind === 3333)) ? 'valid' : 'void'])) },
     // As the live deps do (store/terrainShareLive.ts): the field's blocks client.
     ground: (b, r) => generateChunk(b, r).then((g) => g.blocks),
     muted: () => new Set(),
@@ -234,7 +265,7 @@ describe('loading a field round heavily changed chunks', () => {
     }
 
     // The read every 12 seconds (and on every chunk crossed): the same layers, read again.
-    const m0 = made.n, a0 = asked, sets0 = [...setCalls.values()].reduce((a, b) => a + b, 0), meshes0 = loop.meshes, lights0 = loop.lights
+    const m0 = made.n, o0 = opened.n, a0 = asked, sets0 = [...setCalls.values()].reduce((a, b) => a + b, 0), meshes0 = loop.meshes, lights0 = loop.lights
     const t1 = performance.now()
     await readNear(true)
     const reread = performance.now() - t1
@@ -243,7 +274,25 @@ describe('loading a field round heavily changed chunks', () => {
 
     loop.stop()
     spy.mockRestore()
-    const line = `[terrain load ${CHANGES}] drawn by ${drawnAt.toFixed(0)} ms; grounds made ${m0}; chunks set ${sets0}; meshes ${meshes0}; lights ${lights0}; relay asks ${a0}; read again in ${reread.toFixed(0)} ms, grounds made ${made.n - m0}, chunks set ${rereadSets}, relay asks ${asked - a0}`
+    const line = `[terrain load ${CHANGES}] drawn by ${drawnAt.toFixed(0)} ms; grounds made ${m0}; chunks set ${sets0}; meshes ${meshes0}; lights ${lights0}; relay asks ${a0}; read again in ${reread.toFixed(0)} ms, layers opened ${opened.n - o0}, grounds made ${made.n - m0}, chunks set ${rereadSets}, relay asks ${asked - a0}`
     if (process.env.TERRAIN_LOAD_OUT) appendFileSync(process.env.TERRAIN_LOAD_OUT, `${line}\n`)
+
+    // The work it took. Each chunk's ground made once, though the field and the shared layers' reader both need it
+    // (it was made twice: 21 for these 11 chunks); each chunk set once.
+    expect(m0).toBe(want.length)
+    expect(sets0).toBe(want.length)
+    // Every builder's key asked after once, several at a time, never one after another chunk by chunk; the layers'
+    // batches asked together.
+    expect([...statusAsks.values()].every((n) => n === 1)).toBe(true)
+    expect(statusAsks.size).toBe(pool.length)
+    expect(flight.statusPeak).toBeGreaterThan(1)
+    expect(flight.queryPeak).toBeGreaterThan(1)
+    // Read again with nothing new: no layer opened, no ground made, nothing set, so nothing meshed or lit again.
+    expect(opened.n - o0).toBe(0)
+    expect(made.n - m0).toBe(0)
+    expect(rereadSets).toBe(0)
+    // And so it takes about one wait for the relay. Asked one batch after another, as before, it could never take less
+    // than five (the ring's 125 chunks are five batches): the bound leaves room for a busy machine.
+    expect(reread).toBeLessThan(5 * RELAY_MS)
   })
 })

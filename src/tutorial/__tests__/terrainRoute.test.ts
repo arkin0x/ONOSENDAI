@@ -131,7 +131,8 @@ describe('the cards', () => {
     expect(stepOf('to-chunk').allows).toBeUndefined()
     expect(stepOf('back-to-course').allows).toBeUndefined()
     expect(stepOf('to-chunk').skipTo).toBe('back-to-course')
-    expect(stepOf('open-terrain').gate).toBe(true)
+    expect(stepOf('open-terrain').skipTo).toBe('back-to-course')
+    expect(stepOf('open-terrain').gate).toBeUndefined()
   })
 
   it('print every key beside its button, name actions not modes, and say no em dash', () => {

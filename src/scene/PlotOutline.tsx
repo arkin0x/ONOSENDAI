@@ -30,7 +30,7 @@ import { shownRevision } from '../store/terrainShare'
 import { DEVELOP_BLUE } from '../terrain/holdProgress'
 import { PLOT_OUTLINES_MAX, plotsToOutline } from '../terrain/plotOutline'
 import { TerrainWorld } from '../lib/terrain/world'
-import { CRISP_LINE_BLEND, CRISP_LINE_ORDER, NO_BLOOM_BLEND } from './shardFaces'
+import { NO_BLOOM_BLEND } from './shardFaces'
 import { outlineMaterial, sizeOutline } from './hiddenParts'
 import { CHUNK_SIDE, GLOW_EDGES } from './SurveyGlow'
 
@@ -44,14 +44,13 @@ const LOOK_EVERY_MS = 400
 export function makePlotOutlines(): { geometry: LineSegmentsGeometry; material: ReturnType<typeof outlineMaterial>; lines: LineSegments2[] } {
   const geometry = new LineSegmentsGeometry()
   geometry.setPositions(GLOW_EDGES)
-  // Crisp over the hX wall grid too (shardFaces.ts CRISP_LINE_BLEND).
-  const material = Object.assign(outlineMaterial({ color: DEVELOP_BLUE, opacity: PLOT_OPACITY, px: PLOT_PX }), CRISP_LINE_BLEND, { side: DoubleSide })
+  const material = Object.assign(outlineMaterial({ color: DEVELOP_BLUE, opacity: PLOT_OPACITY, px: PLOT_PX }), NO_BLOOM_BLEND, { side: DoubleSide })
   const lines = Array.from({ length: PLOT_OUTLINES_MAX }, () => {
     const l = new LineSegments2(geometry, material)
     l.frustumCulled = false
     l.raycast = () => {}
     l.visible = false
-    l.renderOrder = CRISP_LINE_ORDER
+    l.renderOrder = 3
     return l
   })
   return { geometry, material, lines }

@@ -28,8 +28,7 @@
  * makes nothing new. The field's frame (TerrainLayer.tsx fieldMatrix) is
  * worked out again only when the anchor, the zoom or the field changes; the
  * chunks near you are looked for four times a second, not every frame.
- * Nothing here blooms (NO_BLOOM_BLEND; the outlines CRISP_LINE_BLEND, so not
- * even over the hX wall grid).
+ * Nothing here blooms (NO_BLOOM_BLEND).
  */
 
 import { useEffect, useMemo, useRef } from 'react'
@@ -46,7 +45,7 @@ import { useReducedMotion } from '../hooks/useReducedMotion'
 import { parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
 import { STAR_GOLD } from '../lib/terrain/starredChunk'
 import type { ViewAxes } from '../lib/space'
-import { CRISP_LINE_BLEND, CRISP_LINE_ORDER, NO_BLOOM_BLEND } from './shardFaces'
+import { NO_BLOOM_BLEND } from './shardFaces'
 import { edgeSegments, outlineLines, outlineMaterial, sizeOutline } from './hiddenParts'
 import { drawnAnchor, drawnScale, fieldMatrix } from './TerrainLayer'
 
@@ -124,12 +123,12 @@ interface Slot {
 function makeParts(): { slots: Slot[]; beacon: Group; core: ShaderMaterial; glow: ShaderMaterial; starMat: MeshBasicMaterial; star: Mesh; geos: Array<{ dispose: () => void }> } {
 
   const slots: Slot[] = Array.from({ length: POOL }, () => {
-    const edges = Object.assign(outlineMaterial({ color: STAR_GOLD, opacity: 0, px: 2 }), CRISP_LINE_BLEND, { side: DoubleSide })
-    const halo = Object.assign(outlineMaterial({ color: STAR_GOLD, opacity: 0, px: 8 }), CRISP_LINE_BLEND, { side: DoubleSide })
+    const edges = Object.assign(outlineMaterial({ color: STAR_GOLD, opacity: 0, px: 2 }), NO_BLOOM_BLEND, { side: DoubleSide })
+    const halo = Object.assign(outlineMaterial({ color: STAR_GOLD, opacity: 0, px: 8 }), NO_BLOOM_BLEND, { side: DoubleSide })
     const edgeLines = outlineLines(EDGES, edges)
     const haloLines = outlineLines(EDGES, halo)
-    haloLines.renderOrder = CRISP_LINE_ORDER + 0.25
-    edgeLines.renderOrder = CRISP_LINE_ORDER + 0.5
+    haloLines.renderOrder = 4
+    edgeLines.renderOrder = 5
     const group = new Group()
     group.visible = false
     group.add(haloLines, edgeLines)

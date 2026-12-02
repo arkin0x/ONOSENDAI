@@ -5,21 +5,20 @@
  * glow, a cut-off glow round a starred place).
  *
  * A texel's alpha after a blend is worked out here as GL does it, so the
- * story reads as numbers: the wall grid's ordinary blend leaves a faint alpha
- * on a tagged edge (the edge then blooms, and a compositor that clamps colour
- * to alpha shows it only that bright); a crisp line drawn after the walls
- * puts the tag back; a glow over rock keeps the rock's tag.
+ * story reads as numbers: the wall grid's ordinary blend left a faint alpha
+ * on a tagged edge (the edge then bloomed, and a compositor that clamps colour
+ * to alpha showed it only that bright); a grid that keeps the alpha under it
+ * leaves the tag alone; a glow over rock keeps the rock's tag.
  */
 
 import { describe, expect, it } from 'vitest'
 import {
-  AdditiveBlending, CustomBlending, EqualStencilFunc, NotEqualStencilFunc, OneFactor, OneMinusSrcAlphaFactor, ReplaceStencilOp, SrcAlphaFactor, ZeroFactor,
+  AdditiveBlending, EqualStencilFunc, NotEqualStencilFunc, OneFactor, OneMinusSrcAlphaFactor, ReplaceStencilOp, SrcAlphaFactor, ZeroFactor,
 } from 'three'
-import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES, CRISP_LINE_BLEND, CRISP_LINE_ORDER, FACE_TAG_STENCIL, STENCIL_MARK } from '../shardFaces'
-import { WALL_RENDER_ORDER } from '../Rooms'
-import { makeOutlineMaterial } from '../TerrainLayer'
-import { makeSurveyGlow } from '../SurveyGlow'
-import { makePlotOutlines } from '../PlotOutline'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES, FACE_TAG_STENCIL, NO_BLOOM_BLEND, STENCIL_MARK } from '../shardFaces'
 import { makeTerrainMaterial } from '../../terrain/terrainMaterial'
 
 /** A blend as plain factors: [src, dst] for alpha. */
@@ -44,7 +43,7 @@ const NORMAL_ALPHA: AlphaBlend = { blendSrcAlpha: OneFactor, blendDstAlpha: OneM
 const ADDITIVE_ALPHA: AlphaBlend = { blendSrcAlpha: SrcAlphaFactor, blendDstAlpha: OneFactor }
 
 describe('a tag under the hX wall grid', () => {
-  it('was erased by the grid: a faint alpha that both blooms and clamps the edge dark', () => {
+  it('was erased by the grid\'s ordinary blend: a faint alpha that both blooms and clamps the edge dark', () => {
     // A chunk edge over the empty background: a tag.
     const tagged = 0
     // A grid line breathing low lies on it (Rooms.tsx: opacity 0.12 x breath x line).
@@ -53,31 +52,19 @@ describe('a tag under the hX wall grid', () => {
     expect(afterGrid).toBeLessThan(0.01)
   })
 
-  it('is put back by a crisp line drawn after the walls', () => {
-    const afterGrid = alphaAfter(NORMAL_ALPHA, 0.12 * 0.05, 0)
-    expect(alphaAfter(CRISP_LINE_BLEND, 0.18, afterGrid)).toBe(0)
-    expect(alphaAfter(CRISP_LINE_BLEND, 0.9, 1)).toBe(0)
-    expect(CRISP_LINE_BLEND.blending).toBe(CustomBlending)
-    // Colour is still blended over what is behind.
-    expect(CRISP_LINE_BLEND.blendSrc).toBe(SrcAlphaFactor)
-    expect(CRISP_LINE_BLEND.blendDst).toBe(OneMinusSrcAlphaFactor)
-    expect(CRISP_LINE_ORDER).toBeGreaterThan(WALL_RENDER_ORDER)
+  it('survives a wall drawn as the deploy box\'s and a door room\'s are: the alpha under it kept', () => {
+    for (const under of [0, 0.4, 1]) expect(alphaAfter(NO_BLOOM_BLEND, 0.12, under)).toBe(under)
+    // Every sample of a texel keeps its own alpha, so a line covering only part of it keeps its tag too.
+    expect(NO_BLOOM_BLEND.blendSrc).toBe(SrcAlphaFactor)
+    expect(NO_BLOOM_BLEND.blendDst).toBe(OneMinusSrcAlphaFactor)
   })
 
-  it('every TERRAIN outline is crisp and drawn after the walls', () => {
-    const cursor = makeOutlineMaterial('#ffffff')
-    expect(cursor.blendDstAlpha).toBe(ZeroFactor)
-    cursor.dispose()
-    const glow = makeSurveyGlow()
-    for (const m of [glow.edges, glow.halo]) {
-      expect(m.blendSrcAlpha).toBe(ZeroFactor)
-      expect(m.blendDstAlpha).toBe(ZeroFactor)
+  it('every grid in the world is drawn so', () => {
+    const here = dirname(fileURLToPath(import.meta.url))
+    for (const file of ['Rooms.tsx', 'DeployRegionBox.tsx', 'DoorRooms.tsx']) {
+      const src = readFileSync(join(here, '..', file), 'utf8')
+      expect(src, file).toContain('Object.assign(gridMaterial(), NO_BLOOM_BLEND)')
     }
-    glow.faces.dispose(); glow.edges.dispose(); glow.halo.dispose()
-    const plots = makePlotOutlines()
-    expect(plots.material.blendDstAlpha).toBe(ZeroFactor)
-    for (const l of plots.lines) expect(l.renderOrder).toBeGreaterThan(WALL_RENDER_ORDER)
-    plots.material.dispose(); plots.geometry.dispose()
   })
 })
 

@@ -46,6 +46,8 @@ import { ALREADY_NOTE, BLOCKS, COURSE_CHUNK, OUT_OF_BLOCKS, PICK_A_BLOCK, minedN
 import { useTutorialStage } from '../director'
 import { holdsTutorial, tutorialLayout } from '../layout'
 import type { Position } from '../../lib/space'
+import { NO_BROADCAST, noBroadcast, withNoBroadcast } from '../../lib/noBroadcast'
+import { signedLayerTags } from '../../store/terrainShare'
 
 const HEAD = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
 const CARDS = ['open-terrain', 'survey', 'mine', 'place-blocks']
@@ -332,6 +334,20 @@ describe('the course stays clear of rock', () => {
     tut().pause()
     await T().survey(headKey())
     expect(T().tally.surveyed).toBe(before + 1)
+  })
+
+  it('every block layer and move signed on the cards carries the no-broadcast tag; after the run, none does', async () => {
+    const tagged = (): boolean => signedLayerTags({ lookupId: 'a'.repeat(64), author: A, encrypted: 'AAAA' }).some((t) => t[0] === NO_BROADCAST)
+    const move = (): boolean => noBroadcast(withNoBroadcast({ kind: 3333, tags: [] }, A))
+    for (const id of ['to-chunk', ...CARDS, 'back-to-course']) {
+      tut().start({ at: id })
+      expect(stepId()).toBe(id)
+      expect(tagged(), id).toBe(true)
+      expect(move(), id).toBe(true)
+    }
+    tut().end('skipped')
+    expect(tagged()).toBe(false)
+    expect(move()).toBe(false)
   })
 })
 

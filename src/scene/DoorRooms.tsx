@@ -93,7 +93,7 @@ const NO_FACE = new MeshBasicMaterial({ visible: false })
  */
 const gridPool: ShaderMaterial[] = []
 export const roomGridPool = {
-  // Kept out of the bloom, as the green box's grid is (DeployRegionBox): a grid line over a face never washes it.
+  // Kept out of the bloom, as every grid is (Rooms.tsx gridMaterial): a grid line over a face never washes it.
   take(): ShaderMaterial { return gridPool.pop() ?? gridMaterial() },
   /** Mark a taken material in use again: StrictMode's second mount follows a give. */
   hold(m: ShaderMaterial): void { const i = gridPool.indexOf(m); if (i >= 0) gridPool.splice(i, 1) },

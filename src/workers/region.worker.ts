@@ -47,7 +47,7 @@ const words = (err: unknown): string => err instanceof Error ? err.message : Str
  * once threw and took the whole scan with it, the tutorial's chest included);
  * then `done`.
  */
-export function answer(req: RegionRequest, post: (msg: RegionResponse) => void, keyAt: typeof regionKeyAt = regionKeyAt): void {
+export function answer(req: RegionRequest, post: (msg: RegionResponse) => void): void {
   const { id, x, y, z, heights, maxComputeHeight } = req
   let pos: { x: bigint; y: bigint; z: bigint }
   try {
@@ -59,7 +59,7 @@ export function answer(req: RegionRequest, post: (msg: RegionResponse) => void, 
   for (const h of [...heights].sort((a, b) => a - b)) {
     let msg: RegionResponse
     try {
-      const rk = keyAt(pos, h, maxComputeHeight)
+      const rk = regionKeyAt(pos, h, maxComputeHeight)
       msg = { type: 'key', id, key: { height: h, lookupId: rk.lookupId, keyHex: bytesToHex(rk.key) } }
     } catch (err) {
       msg = { type: 'skip', id, height: h, message: words(err) }

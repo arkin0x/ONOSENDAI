@@ -25,6 +25,12 @@ const big = (bits: number, seed: number): bigint => {
 }
 
 describe('wide numbers', () => {
+  // Node has no 2^20 cap, so nothing else here would notice a limb too big for Safari.
+  it('keeps every limb product and its sums well under the 2^20-bit cap, in whole bytes', () => {
+    expect(2 * LIMB_BITS + 64).toBeLessThanOrEqual(FIREFOX_BIGINT_BITS)
+    expect(LIMB_BITS % 8).toBe(0)
+  })
+
   const cases: bigint[] = [
     0n, 1n, 2n, (1n << L) - 1n, 1n << L, (1n << L) + 1n,
     // A zero limb in the middle, and zero bytes leading a lower limb.

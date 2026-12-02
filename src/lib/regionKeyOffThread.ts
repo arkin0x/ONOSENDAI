@@ -66,6 +66,7 @@ export function regionKeyWorker(): RegionKeyWorker {
           const msg = e.data
           if (msg.id !== id) return
           if (msg.type === 'key') found.push(msg.key)
+          // A `skip` (a height this browser cannot compute) is left out on purpose: asked again, it fails the same way.
           if (msg.type === 'error') { end(); reject(new Error(msg.message)) }
           if (msg.type === 'done') { end(); resolve(found) }
         }

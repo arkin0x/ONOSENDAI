@@ -44,7 +44,7 @@ export interface RegionKey {
  * three axis roots, then the two pairings that join them, each counted with
  * the product it makes before halving (lib/proofCapability.ts cantorTreeBits).
  * Chrome's limit is 2^30 bits; Safari's and Firefox's 2^20, which height 12,
- * the top of every discovery scan, passes.
+ * the top of every discovery scan, exceeds.
  */
 export function regionFitsNatively(height: number, limit: number = bigintBitLimit()): boolean {
   if (!Number.isFinite(limit)) return true
@@ -66,7 +66,6 @@ export function regionKeyAt(pos: Position, height: number, maxComputeHeight: num
     const { locationDecryptionKey, lookupIdHex } = deriveRegionKeys(regionN)
     return { regionN, key: locationDecryptionKey, lookupId: lookupIdHex }
   }
-  if (height < 0) throw new Error('height must be >= 0')
   if (cantorTreeBits(height) > limit) throw new Error(`This browser cannot compute a region key at height ${height} (BigInt limit): use Chrome.`)
   const [rx, ry, rz] = [pos.x, pos.y, pos.z].map((v) => toWide(computeSubtreeCantor(alignedBase(v, height), height, maxComputeHeight)))
   const key = sha256(wideToBytesBE(cantorPairWide(cantorPairWide(rx, ry), rz)))

@@ -103,7 +103,9 @@
  * whichever of TURN, SCALE, HEIGHT and STEP the mode has, in the room's red: SEALED IN ROOM | NOT SEALED - OUTSIDE (owner rulings 2026-11-30; the words, owner 2026-12-02). OUTSIDE at the room's own
  * height moves one height up (useShards chooseRoomOutside), so nothing left
  * out lands in the public bag beside the door (DECK-0004 §3.7.4). A MOVE or
- * EDIT starts OUTSIDE (it keeps its own bag, review of #633).
+ * EDIT keeps its own bag (review of #633): from outside it starts OUTSIDE,
+ * and one already sealed in the room starts SEALED IN ROOM, where a tap
+ * takes it out (owner, 2026-12-02: a move may leave its room).
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -569,13 +571,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   }, [planned, bagRows, height, bag, me, sealingId, editRow, plane, held])
   // Too big for its bag even with entries moved out: the deploy would refuse it, so the button is off and the BAG row says what to do.
   const tooBig = !!meter?.refusal || !!meter?.objectRefusal
-  // A MOVE or EDIT keeps its own bag (review of #633): a room under it is offered (the ROOM card on OUTSIDE), never taken on its own.
-  const offer = useMemo(
-    () => (pending && moving && !sealMove ? autoRoomFor({ mine, pending, deployLeaveOut: leaveOut, deployDoorHeight: chosenRoom, deployHeight: height, deployRoomSnap: snap, deploySealMove: true }, me, cursor, plane) : null),
-    [pending, moving, sealMove, mine, leaveOut, chosenRoom, height, snap, me, cursor, plane],
-  )
   // The room of yours under the cursor, whether this placement goes IN ROOM or
-  // OUTSIDE it: the ROOM card's (owner rulings 2026-11-30). For a MOVE or EDIT it is the offer.
+  // OUTSIDE it: the ROOM card's (owner rulings 2026-11-30), for a MOVE or EDIT
+  // too, a room it was taken out of included, so the card stays to put it back.
   const roomUnder = useMemo(
     () => (pending ? autoRoomFor({ mine, pending, deployLeaveOut: [], deployDoorHeight: chosenRoom, deployHeight: height, deployRoomSnap: snap, deploySealMove: true }, me, cursor, plane) : null),
     [pending, mine, chosenRoom, height, snap, me, cursor, plane],
@@ -615,7 +613,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // A room of yours under the cursor that this placement is left OUTSIDE of:
   // its own height there is the public bag beside its door (DECK-0004
   // §3.7.4), so nothing here ever lands on it (owner ruling 2026-11-30).
-  const leftOutOf = !sealing ? (moving ? offer : roomUnder) : null
+  const leftOutOf = !sealing ? roomUnder : null
   const avoid = leftOutOf?.height ?? null
   useEffect(() => {
     // Once placed, its height is fixed with its place, whatever the cursor does while the modal is filled.
@@ -747,7 +745,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
 
   // ---- The cards, most used first (TURN, SCALE, HEIGHT, STEP, owner 2026-12-02), the bag's last (the approved design, owner 2026-11-30). ----
   const st = useShards.getState
-  const room = sealing ?? (moving ? offer : roomUnder)
+  const room = sealing ?? roomUnder
   const roomIn = sealing !== null
   // A door moving stays in the bag that holds it (R7): its room is shown, not chosen.
   const roomFixed = door && moving
@@ -768,9 +766,21 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             disabled={roomFixed}
             title={roomFixed ? 'A door moving stays in the bag that holds it' : roomIn ? 'Sealed in the room: only whoever opens the door finds it. Tap to leave it outside' : 'Beside the door, in the ordinary bag: anyone viewing here can find it. Tap to seal it in the room'}
             onPick={() => {
-              if (roomIn) { if (moving) st().setDeploySealMove(false); else st().chooseRoomOutside(roomOf(room.at, room.plane, room.height), room.height) }
-              else if (moving) st().setDeploySealMove(true)
-              else st().setDeployLeaveOut(null)
+              const key = roomOf(room.at, room.plane, room.height)
+              if (!roomIn) {
+                // A MOVE or EDIT is sealed in only when asked; one taken out of this room goes back in.
+                if (moving) st().setDeploySealMove(true)
+                st().setDeployLeaveOut(null)
+                return
+              }
+              if (!moving) { st().chooseRoomOutside(key, room.height); return }
+              // Sealed in only because it was asked: unasked, it keeps its own bag.
+              st().setDeploySealMove(false)
+              // Still in: it already lives in this room, at the room's height. OUTSIDE takes it
+              // out, one height up, as it does any placement (owner, 2026-12-02: a move may leave its room).
+              const s = st()
+              const into = sealingDoor(s, me, held ? held.at : deployPoint(cursor, step, s.deployHeight), plane, s.deployHeight)
+              if (into && roomOf(into.at, into.plane, into.height) === key) st().chooseRoomOutside(key, room.height)
             }}
           >{roomIn ? <><DoorClosedLocked size={12} strokeWidth={2.25} aria-hidden /> SEALED IN ROOM</> : <><Users size={12} strokeWidth={2.25} aria-hidden /> NOT SEALED - OUTSIDE</>}</Choice>
         </CardControls>

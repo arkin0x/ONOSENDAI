@@ -40,7 +40,8 @@ vi.mock('../../lib/relay', () => {
     // The reads that tell a refusal from nothing: this relay always answers.
     queryChecked: vi.fn(async (f: Parameters<typeof answer>[0]) => ({ events: await answer(f), trouble: null })),
     queryAnyChecked: vi.fn(async (_r: string[], f: Parameters<typeof answer>[0]) => ({ events: await answer(f), trouble: null })),
-    queryEach: vi.fn(async () => []),
+    // A move's check that its item still stands in its bag: this relay answers.
+    queryEach: vi.fn(async (f: Parameters<typeof answer>[0]) => [{ url: 'wss://relay.test', outcome: 'answered', events: await answer(f) }]),
     relaySet: () => ['wss://relay.test'],
     // The backup relay's sign-in line (RelayTrouble BackupTrouble): signed in.
     onAuthChange: () => () => {},
@@ -276,6 +277,64 @@ describe('the ROOM card on a MOVE (review of #633)', () => {
     expect(choice(bar, 'NOT SEALED - OUTSIDE')).toBeTruthy()
     await bar.unmount()
     S().cancelDeploy()
+  })
+})
+
+describe('the ROOM card on a MOVE of something sealed in the room (owner, 2026-12-02: a move may leave its room)', () => {
+  it('starts SEALED IN ROOM; a tap takes it out, one height up, and the move goes out there; a tap back puts it in again', async () => {
+    const door = await sealedDoor()
+    S().startDeployMessage('in the room')
+    await settled()
+    expect(S().deployHeight).toBe(HEIGHT)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    S().cancelDeploy()
+    const row = S().mine.find((d) => d.text === 'in the room')!
+    expect(row.room?.doorId).toBe(door.eventId)
+    expect(row.height).toBe(HEIGHT)
+
+    S().startMoveItem(row.eventId)
+    const bar = await mount(<DeployBar />)
+    expect(S().deployHeight).toBe(HEIGHT)
+    expect(choice(bar, 'SEALED IN ROOM')).toBeTruthy()
+    // Before 2026-12-02 this tap did nothing: the switch stayed SEALED IN ROOM.
+    await bar.press('SEALED IN ROOM')
+    expect(choice(bar, 'NOT SEALED - OUTSIDE')).toBeTruthy()
+    expect(bar.says('North Door')).toBe(true)
+    expect(S().deployHeight).toBe(HEIGHT + 1)
+    // And back in: the room and its height again.
+    await bar.press('NOT SEALED - OUTSIDE')
+    expect(choice(bar, 'SEALED IN ROOM')).toBeTruthy()
+    expect(S().deployHeight).toBe(HEIGHT)
+    // Out once more, and the move goes out there.
+    await bar.press('SEALED IN ROOM')
+    expect(choice(bar, 'NOT SEALED - OUTSIDE')).toBeTruthy()
+    expect(S().deployHeight).toBe(HEIGHT + 1)
+    await bar.unmount()
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    const moved = S().mine.find((d) => d.text === 'in the room')!
+    expect(moved.room).toBeUndefined()
+    expect(moved.height).toBe(HEIGHT + 1)
+    // Nothing of it is left behind the door.
+    expect(S().mine.filter((d) => d.text === 'in the room')).toHaveLength(1)
+    expect(S().mine.some((d) => d.room?.doorId === door.eventId && d.text === 'in the room')).toBe(false)
+  })
+
+  it('a MOVE left alone keeps its room, as before', async () => {
+    const door = await sealedDoor()
+    S().startDeployMessage('stays')
+    await settled()
+    await S().deploy()
+    S().cancelDeploy()
+    const row = S().mine.find((d) => d.text === 'stays')!
+    S().startMoveItem(row.eventId)
+    const bar = await mount(<DeployBar />)
+    expect(choice(bar, 'SEALED IN ROOM')).toBeTruthy()
+    await bar.unmount()
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    expect(S().mine.find((d) => d.text === 'stays')?.room?.doorId).toBe(door.eventId)
   })
 })
 

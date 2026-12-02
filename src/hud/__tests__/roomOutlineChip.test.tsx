@@ -34,7 +34,7 @@ vi.mock('../../lib/relay', () => ({
 }))
 
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
-import { ZeroFactor, type LineBasicMaterial, type LineSegments, type Object3D } from 'three'
+import { OneFactor, ZeroFactor, type LineBasicMaterial, type LineSegments, type Object3D } from 'three'
 import { bytesToHex, type NostrEvent } from '../../lib/events'
 import { forgeKey, sealEntries } from '../../lib/chests'
 import { chestInnerTemplate, chestItemOf, type BagEntry, type Hidden } from '../../lib/hidden'
@@ -219,6 +219,7 @@ describe('the outline in the scene', () => {
     expect(m.blendSrcAlpha).toBe(ZeroFactor)
     expect(m.blendDstAlpha).toBe(ZeroFactor)
     expect(m.toneMapped).toBe(false)
+    // Still: a faint line, no breathing frames (here a whole room, so none anyway).
     // Stepping out of the room: gone.
     standAt(AWAY)
     useCyberspace.setState({ focus: { position: AWAY, plane: 1, label: 'HERE', view: true, drive: true } })
@@ -245,7 +246,7 @@ describe('the outline in the scene', () => {
     const frames = lines.slice(1)
     expect(frames.every((m) => m.opacity > 0)).toBe(true)
     // Kept out of the bloom.
-    expect(frames.every((m) => m.blendDstAlpha !== null)).toBe(true)
+    expect(frames.every((m) => m.blendDstAlpha === OneFactor && m.blendSrcAlpha === ZeroFactor)).toBe(true)
     breatheRoom(room, performance.now() - BREATH_MS - 50)
     await r.render(<RoomOutline axes={axes()} />)
     await vi.waitFor(async () => {

@@ -12,7 +12,7 @@
  * else your avatar, else the door) when it is too big to draw whole, and each
  * face it was cut at a frame breathing outward (ClipWalls), so a big room
  * never reads as a small whole cube (arkinox, 2026-11-08). The frames come
- * and go with the outline.
+ * and go with a breath; the faint VIEW line is still, with no frames.
  *
  * Crisp: its colour over what is behind and the alpha there written as the
  * tag (shardFaces.ts CRISP_LINE_BLEND), so the bloom never takes it, even
@@ -26,7 +26,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BoxGeometry, EdgesGeometry, type LineBasicMaterial } from 'three'
 import type { Position, ViewAxes } from '../lib/space'
-import { BREATH_MS, BREATH_PEAK, outlineAlpha, standsIn, type OpenRoom } from '../lib/roomOutline'
+import { BREATH_MS, BREATH_PEAK, breathAlpha, outlineAlpha, standsIn, type OpenRoom } from '../lib/roomOutline'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
 import { useRoomHere, useRoomOutline } from '../store/useRoomOutline'
@@ -97,7 +97,7 @@ function Outline({ room, axes, faint, startedAt }: { room: OpenRoom; axes: ViewA
   const head = useCyberspace((s) => s.position)
   const reach = useDrawReach((s) => Math.max(REACH, s.reach))
   const material = useRef<LineBasicMaterial>(null)
-  // The frames' share of their own peak: the outline's opacity over the breath's peak.
+  // The frames' share of their own peak: the breath's opacity over its peak.
   const share = useRef(0)
 
   const box = useMemo(() => {
@@ -113,8 +113,10 @@ function Outline({ room, axes, faint, startedAt }: { room: OpenRoom; axes: ViewA
 
   const alphaAt = (t: number): number => outlineAlpha(startedAt === null ? null : t - startedAt, faint)
   useFrame(() => {
-    const a = alphaAt(now())
-    share.current = a / BREATH_PEAK
+    const t = now()
+    const a = alphaAt(t)
+    // The frames breathe with a breath only: the faint VIEW line is still (owner, 2026-12-02).
+    share.current = startedAt === null ? 0 : breathAlpha(t - startedAt) / BREATH_PEAK
     const m = material.current
     if (!m) return
     m.opacity = a

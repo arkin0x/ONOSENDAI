@@ -405,8 +405,15 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const cloudCap = useCyberspace((s) => s.cloud.limits?.max_hop_height ?? null)
   // A hide's key is a region key: priced from the provider's region key ladder when it has one.
   const ladder = useCyberspace((s) => regionKeyLadder(s.cloud.provider))
+  // SELECT under way (store/portalDraft.ts): the cursor is out picking the
+  // portal's endpoint, but the portal goes where HIDE held it. Everything the
+  // bar reads from the place (its region and bag, a room, the plane) stays
+  // there, so crossing a region with a bag of yours never seeds that bag's
+  // riddle and switches into the portal's (review of #1013, round 3).
+  const held = usePortalDraft((s) => s.selecting)
   // The plane the build cursor is in: the build view's (lib/buildCursor.ts).
-  const plane = useCyberspace(buildPlane)
+  const aimedPlane = useCyberspace(buildPlane)
+  const plane = held?.plane ?? aimedPlane
   const up = useShards((s) => s.deployUp)
   const spin = useShards((s) => s.deploySpin)
   const turn = useShards((s) => s.deployTurn)
@@ -438,12 +445,12 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   }, [look, unit, turn, constrain])
   // The region the deploy would land in, as a string, so the bar re-renders
   // when the cursor crosses into another region and not on every step.
-  const region = useCyberspace((s) => regionOf(deployPoint(s.cursor, buildStepOf(s), height), buildPlane(s), height))
+  const region = useCyberspace((s) => (held ? regionOf(held.at, held.plane, height) : regionOf(deployPoint(s.cursor, buildStepOf(s), height), buildPlane(s), height)))
   const existing = useMemo(() => ownBagIn(mine, region), [mine, region])
   // Hidden audio's sphere (DECK-0007 §4.1): how far it may reach where it
   // would land, the distance to the region's nearest wall, so the FADE row
   // and the rings on the ghost never reach out of the hide region.
-  const fadeRoom = useCyberspace((s) => inscribedRadius(sourceLocal(deployPoint(s.cursor, buildStepOf(s), height), height), 2 ** height))
+  const fadeRoom = useCyberspace((s) => inscribedRadius(sourceLocal(held ? held.at : deployPoint(s.cursor, buildStepOf(s), height), height), 2 ** height))
   // Hooks stay above the early return below. The controls take this region's
   // bag settings when the cursor's region changes (seedDeployBag decides).
   useEffect(() => {
@@ -466,7 +473,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // height is still automatic: a new deploy starts there, and it follows the
   // cursor, zoom and scale until + or - is pressed (arkinox, 2026-10-01).
   const heightAuto = useShards((s) => s.deployHeightAuto)
-  const cursor = useCyberspace((s) => s.cursor)
+  const liveCursor = useCyberspace((s) => s.cursor)
+  const cursor = held?.cursor ?? liveCursor
   const scaleExp = useCyberspace((s) => s.scaleExp)
   // The cell the placement snaps to (store/buildStep.ts): the zoom until STEP
   // is lowered, 2^0 once a zoom holds the placement on the cursor itself.
@@ -486,8 +494,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const doorHeight = placedDoorHeight({ deployHeight: height, deployDoorHeight: chosenRoom, deployRoomSnap: snap })
   const sealMove = useShards((s) => s.deploySealMove)
   const sealing = useMemo(
-    () => (pending ? sealingDoor({ mine, pending, deployLeaveOut: leaveOut, deployDoorHeight: chosenRoom, deployRoomSnap: snap, deploySealMove: sealMove }, me, deployPoint(cursor, step, height), plane, height) : null),
-    [pending, mine, leaveOut, chosenRoom, snap, sealMove, me, cursor, step, height, plane],
+    () => (pending ? sealingDoor({ mine, pending, deployLeaveOut: leaveOut, deployDoorHeight: chosenRoom, deployRoomSnap: snap, deploySealMove: sealMove }, me, held ? held.at : deployPoint(cursor, step, height), plane, height) : null),
+    [pending, mine, leaveOut, chosenRoom, snap, sealMove, me, cursor, step, height, plane, held],
   )
   // The bag this shard goes into, as this device knows it, with the shard in
   // the form it would go out in: by reference when it is large, or when the
@@ -507,7 +515,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const planned = useMemo(() => (posed ? plannedShard(posed, me) : null), [posed, me])
   // A build holding a portal surface, itself or a part (store/portalDraft.ts): the PORTAL and PORTAL NAME cards (deploy/portalCards.tsx).
   // SELECT under way: the cursor picks the portal's endpoint, HIDE is CONFIRM, and the deck shows the PORTAL card alone.
-  const selecting = usePortalDraft((s) => s.selecting !== null)
+  const selecting = held !== null
   // A portal never leads to itself: CONFIRM is off while the cursor is in the cell the portal is held in.
   const selfLoop = useCyberspace((s) => { const held = usePortalDraft.getState().selecting; return held ? leadsToItself(s, held) : false })
   // Asked again as the objects a build places arrive (a relay's answer, your workshop), so a part that makes it a portal brings the cards.
@@ -526,9 +534,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const meter: BagMeter | null = useMemo(() => {
     if (!planned) return null
     const s = useCyberspace.getState()
-    const place = bagRows[0] ? { at: positionOf(bagRows[0]), plane: bagRows[0].plane } : { at: deployPoint(s.cursor, buildStepOf(s), height), plane }
+    const place = bagRows[0] ? { at: positionOf(bagRows[0]), plane: bagRows[0].plane } : { at: held ? held.at : deployPoint(s.cursor, buildStepOf(s), height), plane }
     return deployBagMeter(bagRows, planned, { height, settings: bag, owner: me, room: sealingId !== null, place, edit: editRow ?? undefined })
-  }, [planned, bagRows, height, bag, me, sealingId, editRow, plane])
+  }, [planned, bagRows, height, bag, me, sealingId, editRow, plane, held])
   // Too big for its bag even with entries moved out: the deploy would refuse it, so the button is off and the BAG row says what to do.
   const tooBig = !!meter?.refusal || !!meter?.objectRefusal
   // A MOVE or EDIT keeps its own bag (review of #633): a room under it is offered (the ROOM card on OUTSIDE), never taken on its own.

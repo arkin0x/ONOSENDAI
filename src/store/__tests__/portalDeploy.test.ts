@@ -7,6 +7,8 @@
  * - Space and the pad's PLACE call the deploy itself, so during SELECT they
  *   confirm as CONFIRM does, and never hide the portal with no destination;
  * - a zoom while the endpoint is picked does not move where the portal lands;
+ * - the endpoint picked in a region with a bag of yours never brings that
+ *   bag's riddle and switches into the portal's bag;
  * - the copy lined up after a portal placed on SELECT picks its own endpoint
  *   and starts with no name;
  * - a portal too big to go inline anywhere is refused before any key work;
@@ -40,7 +42,7 @@ vi.mock('../../lib/relay', () => ({
 
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { useCyberspace } from '../useCyberspace'
-import { PORTAL_TOO_BIG, useShards } from '../useShards'
+import { PORTAL_TOO_BIG, ownBagIn, regionOf, useShards } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { useBuilder } from '../useBuilder'
 import { portalDraftKey, seedPortalDraft, usePortalDraft } from '../portalDraft'
@@ -185,6 +187,47 @@ describe('HIDE, SELECT, CONFIRM: the portal tag on the signed item', () => {
     } finally {
       stop()
     }
+  })
+})
+
+describe('SELECT across a region with a bag of yours', () => {
+  /** What the deploy bar does as the cursor moves: seed the controls from your bag in the cursor's region (DeployBar). */
+  const barFollows = (): void => {
+    const cs = S()
+    const h = D().deployHeight
+    D().seedDeployBag(ownBagIn(D().mine, regionOf(deployPoint(cs.cursor, buildStepOf(cs), h), cs.plane, h)))
+  }
+
+  it('the portal goes into its own bag with the riddle and switches set before HIDE', async () => {
+    const OTHER: Position = { x: SPOT.x + (1n << 24n), y: SPOT.y, z: SPOT.z }
+    // A bag of yours over there, with a riddle, no H and its contents said.
+    useCyberspace.setState({ cursor: OTHER })
+    D().startDeployMessage('elsewhere')
+    D().setDeployHeight(4)
+    barFollows()
+    D().setDeployBag({ riddle: 'theirs', heightTag: false, contents: true })
+    await D().deploy()
+    expect(D().deployStatus).toBe('done')
+    expect(lastBag().content).toBe('theirs')
+    useShards.setState({ pending: null, deployStatus: 'idle', placedLast: null })
+    // The portal, here, its bag's controls set before HIDE.
+    useCyberspace.setState({ cursor: SPOT })
+    lineUp(portalShard())
+    barFollows()
+    D().setDeployBag({ riddle: 'ours', heightTag: true, contents: false })
+    await D().deploy()
+    expect(usePortalDraft.getState().selecting).not.toBeNull()
+    // The endpoint is picked inside that other bag's region, and the bar follows the cursor there.
+    useCyberspace.setState({ cursor: OTHER })
+    barFollows()
+    expect(D().deployBag).toMatchObject({ riddle: 'ours', heightTag: true, contents: false })
+    await D().deploy()
+    expect(D().deployStatus).toBe('done')
+    expect(readPortalTag(D().mine.find((d) => d.inner.kind === SHARD_KIND)?.inner.tags)?.hex).toBe(positionHex(deployPoint(OTHER, 3, MAX_SCALE_EXP), 0))
+    const bag = lastBag()
+    expect(bag.content).toBe('ours')
+    expect(bag.tags.some((t) => t[0] === 'H')).toBe(true)
+    expect(bag.tags.some((t) => t[0] === 'contents')).toBe(false)
   })
 })
 

@@ -5104,6 +5104,11 @@ export const useShards = create<ShardsState>((set, get) => {
       set({ deployBag: { ...get().deployBag, ...patch }, ...('hint' in patch ? { deployHintHeld: null } : {}) })
     },
     seedDeployBag: (bag) => {
+      // SELECT under way: the cursor is out picking a portal's endpoint, and the
+      // portal still goes into the bag it was held in. Another bag's riddle and
+      // switches never come in on the way, and edits made before HIDE stay
+      // (review of #1013, round 3).
+      if (usePortalDraft.getState().selecting) return
       const from = get().deployBagFrom
       if ((bag?.region ?? null) === (from?.region ?? null)) return
       // Leaving your bag's region for one with no bag: back to the defaults,

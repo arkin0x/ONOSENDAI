@@ -281,7 +281,7 @@ export function ChatDock(): JSX.Element {
     const chatChip = (
       <button
         ref={chipAndGuard}
-        className={`chip chatdock__chip${tight ? ' is-tight' : ''}`}
+        className={`chip chatdock__chip chamfered${tight ? ' is-tight' : ''}`}
         onPointerDown={(e) => chipPress.press(e.timeStamp)}
         onClick={(e) => { if (chipPress.real(e.detail, e.timeStamp)) useChat.setState({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: false }) }}
         aria-label={mentionsUnread > 0 ? `Open chat, ${mentionsUnread} ${mentionsUnread === 1 ? 'line tags' : 'lines tag'} you` : unread > 0 ? `Open chat, ${unread} new` : 'Open chat'}

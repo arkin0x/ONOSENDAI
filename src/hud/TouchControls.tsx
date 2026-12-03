@@ -381,8 +381,10 @@ export function TouchControls(): JSX.Element {
   // The pointer that last pressed NUDGE (and toggled it), so that press's own click is not a second toggle.
   const nudgePressId = useRef<number | null>(null)
   useEffect(() => { if (!viewTouch) shutNudge() }, [viewTouch])
-  // The row's buttons wear the house chamfer there, as MAIN's row does.
-  const cham = viewTouch ? ' chamfered' : ''
+  // The row's buttons wear the house chamfer there, as MAIN's row does; and in VIEW with a mouse or keys too (owner,
+  // 2026-12-03: the VIEW pad, its row, the fly buttons and the menu corner on the HUD plate, styles.css "hud-style-3").
+  const plated = viewTouch || (viewing && !building)
+  const cham = plated ? ' chamfered' : ''
   // Any VIEW whose VIEW again goes to MAIN (owner, 2026-12-03: "pressing VIEW again always returns to MAIN"), opened from
   // MAIN or reached another way (a saved place); SCAN is a visor of VIEW's (PROPOSAL-v2.md 2.2), so a VIEW stays one with
   // SCAN on. A newcomer's VIEW on the teaching list keeps its mode button.
@@ -501,7 +503,7 @@ export function TouchControls(): JSX.Element {
     <button
       key={b.cell}
       className={
-        `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}${b.tone ? ` is-${b.tone}` : ''}` +
+        `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}${b.tone ? ` is-${b.tone}` : ''}${plated && !walking ? ' chamfered' : ''}` +
         // Emptied rather than removed: the cell keeps its place in the
         // grid, so the scale keys and the readout stay exactly where the
         // hand already knows to find them.
@@ -554,6 +556,7 @@ export function TouchControls(): JSX.Element {
       aria-pressed
       title="View. Press to go back to MAIN (V or Tab)"
       aria-label="View. Press to go back to MAIN"
+      data-key="V"
       {...noCallout}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
     >{say('VIEW', plain)}</button>
@@ -589,7 +592,7 @@ export function TouchControls(): JSX.Element {
       onPointerUp={() => releaseHopHold()}
       onPointerCancel={() => releaseHopHold()}
       onLostPointerCapture={() => releaseHopHold()}
-    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span><span className="touchops__hop-sub" aria-hidden>HOLD</span></>}</button>
+    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span><span className="touchops__hop-sub" aria-hidden>HOLD<span className="touchops__hop-key"> SPACE</span></span></>}</button>
   ) : null
 
   // WALK's JUMP and DOWN (DOWN doubles as GRAVITY), on the right over the
@@ -639,7 +642,7 @@ export function TouchControls(): JSX.Element {
                 (useRegion toggleRegion; owner, 2026-11-13). */}
             {viewing && !building && !scanning && (
               <button
-                className={`touchpad__key touchpad__key--region${regionActive ? ' is-on' : ''}${veil('pad.modes')}`}
+                className={`touchpad__key touchpad__key--region${plated ? ' chamfered' : ''}${regionActive ? ' is-on' : ''}${veil('pad.modes')}`}
                 title="Region: pick a region for a private speakeasy"
                 aria-label="Region selector"
                 aria-pressed={regionActive}
@@ -649,10 +652,10 @@ export function TouchControls(): JSX.Element {
                 <Scan size={16} strokeWidth={2.25} aria-hidden />
               </button>
             )}
-            <button className={`touchpad__key touchpad__key--earth${veil('pad.jumps')}`} title="Zoom to Earth's scale (2^52)" aria-label="Zoom to 2^52" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); const s = useCyberspace.getState(); s.adjustScale(EARTH_SCALE_EXP - s.scaleExp) }}>
+            <button className={`touchpad__key touchpad__key--earth${plated ? ' chamfered' : ''}${veil('pad.jumps')}`} title="Zoom to Earth's scale (2^52)" aria-label="Zoom to 2^52" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); const s = useCyberspace.getState(); s.adjustScale(EARTH_SCALE_EXP - s.scaleExp) }}>
               <Globe size={16} strokeWidth={2.25} aria-hidden />
             </button>
-            <button className={`touchpad__key touchpad__key--cube${veil('pad.jumps')}`} title="Zoom all the way out (2^84)" aria-label="Zoom out to 2^84" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useCyberspace.getState().adjustScale(MAX_SCALE_EXP) }}>
+            <button className={`touchpad__key touchpad__key--cube${plated ? ' chamfered' : ''}${veil('pad.jumps')}`} title="Zoom all the way out (2^84)" aria-label="Zoom out to 2^84" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useCyberspace.getState().adjustScale(MAX_SCALE_EXP) }}>
               <Box size={16} strokeWidth={2.25} aria-hidden />
             </button>
           </>
@@ -665,7 +668,7 @@ export function TouchControls(): JSX.Element {
             where it always also lived, so nothing is lost to the reset.
             Not in WALK, where JUMP has its cell (walkPad). */}
         {!walking && <button
-          className={`touchpad__hub${veil('pad.zoom')}`}
+          className={`touchpad__hub${plated ? ' chamfered' : ''}${veil('pad.zoom')}`}
           aria-label={`Scale 2^${scaleExp}. Tap to reset scale to 2^0.`}
           title="Reset scale to 2^0"
           {...noCallout}
@@ -795,6 +798,7 @@ export function TouchControls(): JSX.Element {
             : regionActive ? 'Recall the cursor to where region mode started; there already, end region mode and recall it home, still in VIEW'
             : scanning ? 'Recall the cursor and the view to your avatar, still in SCAN (X)'
             : viewing ? 'Recall the cursor and the view to your avatar, still in VIEW (X)' : 'Recall cursor (X)'}
+          {...(plated && !plain ? { 'data-key': 'X' } : {})}
           {...noCallout}
           onPointerDown={(e) => {
             e.preventDefault(); e.stopPropagation()

@@ -81,19 +81,18 @@ export function ViewFlyButtons(): JSX.Element | null {
 
   return (
     <div className="flyorbs" role="group" aria-label="Fly the view">
+      {/* On the HUD plate, VIEW's yellow line (owner, 2026-12-03), each with its key on it as the pad's keys have
+          theirs. Forward has none yet: Space is HOP HERE, and which key flies forward is still open. */}
       <div className="flyorb__row">
-        <button className="flyorb flyorb--fwd" title="Hold to fly forward, the way the camera faces" aria-label="Fly forward" {...flyHold('button', 1)}>
+        <button className="flyorb flyorb--fwd chamfered" title="Hold to fly forward, the way the camera faces" aria-label="Fly forward" {...flyHold('button', 1)}>
           <ForwardArrow3D size={24} />
         </button>
-        {/* The key that does the same, in VIEW's yellow (arkinox, 2026-11-11). Forward has none: Space is HOP HERE.
-            The empty label keeps both rows the same width. */}
-        <span className="flyorb__key" aria-hidden />
       </div>
       <div className="flyorb__row">
-        <button className="flyorb flyorb--back" title="Hold to fly back (Shift)" aria-label="Fly back" {...flyHold('button', -1)}>
+        <button className="flyorb flyorb--back chamfered" title="Hold to fly back (Shift)" aria-label="Fly back" {...flyHold('button', -1)}>
           <ReverseArrow3D size={24} />
+          <span className="flyorb__key" aria-hidden>SHIFT</span>
         </button>
-        <span className="flyorb__key" aria-hidden>SHIFT</span>
       </div>
     </div>
   )

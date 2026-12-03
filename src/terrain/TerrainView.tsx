@@ -82,7 +82,7 @@ import { ChunkLockSaid } from './ChunkLockChip'
 import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, useSurveyCard } from './surveyCard'
 import { useStarredChunks } from '../store/starredChunks'
 import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
-import { TerrainDock, TerrainKeyLine } from './TerrainDock'
+import { TerrainDock } from './TerrainDock'
 import { HotbarSlots, tapSlot } from './Hotbar'
 import { heldInHand } from '../lib/terrain/hotbarSlots'
 import { PLACE_IN_VIEW } from '../store/hotbarPlace'
@@ -1060,9 +1060,9 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
 
       <TerrainCrew />
       <HotbarSlots after={<GravityChip />} />
-      {/* MAIN's bottom row under the hotbar (menu, chat, the star, STOP, the bag, VIEW), and a desktop's key line. */}
+      {/* MAIN's bottom row under the hotbar (menu, chat, the star, STOP, the bag, VIEW). No key line under it: every
+          button has its key on it (owner, 2026-12-03); the whole list is in the menu's Controls. */}
       <TerrainDock />
-      <TerrainKeyLine target={!!target} card={showCard} />
       <InventorySheet />
       <PrizeCard />
       <PrizePicker here={here} />

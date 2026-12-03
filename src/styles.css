@@ -18782,9 +18782,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
     --dock-gap: 4px;
     --dock-slot: 48px;
     --dock-bottom: 16px;
-    /* The key line between the bottom row and the hotbar, 8px from each: one line is 14px, two when it wraps
-       (TerrainDock.tsx measures it). */
-    --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 16px + var(--terrain-keys-h, 14px));
+    /* The hotbar 8px over the bottom row: no key line between them any more (owner, 2026-12-03: every button has
+       its key on it; the whole list is in the menu's Controls). */
+    --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
   }
 }
 .app:has(.terrainview) .terrainview { --terrain-slot: var(--dock-slot); }
@@ -19000,34 +19000,10 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   .app:has(.terrainview):not(:has(.hud__col)) .terrainview .terrain-hint { bottom: calc(var(--tools-bottom) + 158px); right: 16px; }
 }
 
-/* A desktop's keys, once, in a line under the hotbar (TerrainDock.tsx TerrainKeyLine), and no thumb buttons: the stick's
-   box, JUMP and DOWN, PLACE, SMASH and SURVEY give way (the keys and the mouse do all of it). The ghost block's distance
-   stays, in its place by the column. A touch screen has no key line. */
-.terrainkeys { display: none; }
+/* A desktop: no thumb buttons. The stick's box, JUMP and DOWN, PLACE, SMASH and SURVEY give way (the keys and the mouse
+   do all of it; each button left has its key on it, and the menu's Controls lists them all). The ghost block's distance
+   stays, in its place by the column. */
 @media (hover: hover) and (pointer: fine) {
-  .terrainkeys {
-    position: fixed;
-    left: 50%;
-    bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
-    transform: translateX(-50%);
-    translate: var(--hud-skew) 0;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 5px 12px;
-    /* The scene's width (the menu's columns take theirs): wider than that, it wraps to another line. */
-    width: max-content;
-    max-width: calc(100vw - var(--hud-edge-l) - var(--hud-edge-r) - var(--hud-shift-l) - var(--hud-shift-r));
-    margin: 0;
-    font-size: 9px;
-    letter-spacing: 0.14em;
-    color: #cfefff;
-    white-space: nowrap;
-    text-shadow: 0 1px 2px #000;
-    pointer-events: none;
-  }
-  .terrainkeys__item { display: inline-flex; align-items: center; gap: 5px; }
-  .terrainkeys__key { padding: 0 4px; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 3px; font: inherit; font-size: 8.5px; color: #fff; }
   /* Not on a laptop with a touch screen as well (TerrainDock.tsx touchCapable): its fingers keep the thumb buttons. */
   .app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad, .walkside) { display: none; }
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }
@@ -19506,3 +19482,146 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .terrain-hotbar:has(> .slotmenu) { z-index: 4; }
 /* With the hotbar in VIEW, NUDGE and GOAL (and the pad NUDGE opens) stand a row higher, over the bar and its line. */
 .app:has(.terrain-viewbar) { --nudge-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px + max(44px, var(--dock-slot)) + 26px); }
+
+/* ---- hud-style-3: VIEW's bottom controls on the HUD plate (owner, 2026-12-03) ----
+   The VIEW pad, its row (HOP HERE, RECALL, VIEW), the fly buttons and the menu corner (MENU, CHAT, the star, GOAL)
+   wear the top HUD's plate (.hudplate): the house chamfer (hud/ui/chamfer.css, class "chamfered" in the components),
+   the plate's dark fill and its cyan line; colour only where it means something: HOP HERE cyan (the action), VIEW
+   amber (where you are), the fly buttons VIEW's amber. Every key at least 44px, its key printed on it. Line colours go
+   through --border-c (a border under the clip would lose its cut corners). */
+/* The pad's keys, 44px, every mode but WALK (whose JUMP and DOWN keep theirs): VIEW's are plated, the rest keep their
+   look; one size for all, so going from VIEW to BUILD moves nothing. The commit block below it is the same width. */
+.app:has(.touchpad:not(.touchpad--mode-walk):not(.touchpad--nudge)) { --controls-width: 140px; }
+.app .touchpad:not(.touchpad--mode-walk):not(.touchpad--nudge) { grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(4, 44px); }
+.app .touchpad.touchpad--scale:not(.touchpad--mode-walk):not(.touchpad--nudge) { grid-template-rows: repeat(2, 44px); }
+.app:has(.touchpad:not(.touchpad--mode-walk):not(.touchpad--nudge)) .touchops:not(.touchops--viewdock) { grid-template-columns: 66px 70px; }
+.app .touchpad .touchpad__key.chamfered,
+.app .touchpad .touchpad__hub.chamfered {
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: var(--hudplate-line);
+  --fill: var(--hudplate-fill);
+  border: 0;
+  border-radius: 0;
+  background-image: none;
+}
+.app .touchpad .touchpad__key.chamfered:active,
+.app .touchpad .touchpad__hub.chamfered:active { --fill: var(--hudplate-press); --border-c: var(--accent, #00e5ff); }
+.app .touchpad .touchpad__key.chamfered:disabled { --border-c: rgba(0, 229, 255, 0.18); }
+.app .touchpad .touchpad__key.chamfered:focus-visible,
+.app .touchpad .touchpad__hub.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+/* VIEW's readout in its amber, the one thing on the pad that says where the view is. */
+.app .touchpad--mode-view .touchpad__hub.chamfered,
+.app .touchpad--mode-scan .touchpad__hub.chamfered { color: var(--warn, #ffb020); --border-c: rgba(255, 176, 32, 0.45); }
+.app .touchpad .touchpad__key--region.chamfered.is-on { --border-c: rgba(255, 225, 77, 0.75); --fill: rgba(255, 225, 77, 0.2); }
+.app .touchpad .touchpad__key.is-zoomhint.chamfered { --border-c: var(--accent, #00e5ff); }
+/* The key's letter, a little larger on the bigger key, clear of the cut corner. */
+.app .touchpad .touchpad__key.chamfered .touchpad__keyhint { bottom: 3px; font-size: 7px; opacity: 0.6; }
+
+/* The row: 44px tall, the plate's line; HOP HERE the cyan action, VIEW the amber of where you are. */
+.app .touchops:not(.touchops--viewdock) > .chamfered:is(.touchops__commit, .touchops__cancel, .touchops__back) {
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: var(--hudplate-line);
+  --fill: var(--hudplate-fill);
+  height: 44px;
+  border: 0;
+  border-radius: 0;
+  background-image: none;
+}
+.app .touchops:not(.touchops--viewdock) > .touchops__back.chamfered { width: 70px; }
+.app .touchops > .touchops__cancel.chamfered:active,
+.app .touchops > .touchops__back.chamfered:active { --fill: var(--hudplate-press); }
+.app .touchops > .chamfered:is(.touchops__commit, .touchops__cancel, .touchops__back):focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+.app .touchops:not(.touchops--viewdock) > .touchops__hop.chamfered { --border-c: rgba(0, 229, 255, 0.45); }
+.app .touchops:not(.touchops--viewdock) > .touchops__hop.chamfered.is-armed { --fill: var(--accent, #00e5ff); --border-c: var(--accent, #00e5ff); }
+.app .touchops:not(.touchops--viewdock) > .touchops__hop.chamfered.is-armed.is-offload { --fill: #2f81f7; --border-c: #2f81f7; }
+.app .touchops:not(.touchops--viewdock) > .touchops__hop.chamfered.is-too-far { --fill: rgba(255, 59, 107, 0.1); --border-c: var(--danger, #ff3b6b); }
+.app .touchops:not(.touchops--viewdock) > .touchops__hop.chamfered.is-busy { --fill: var(--hudplate-fill); --border-c: var(--accent, #00e5ff); }
+.app .touchops:not(.touchops--viewdock) > .touchops__hop.chamfered.is-holding { --fill: rgba(0, 229, 255, 0.14); --border-c: var(--accent, #00e5ff); }
+.app .touchops:not(.touchops--viewdock) > .touchops__hop.chamfered.is-holding.is-offload { --fill: rgba(255, 210, 125, 0.14); --border-c: var(--cloud, #ffd27d); }
+.app .touchops:not(.touchops--viewdock) > .touchops__commit.chamfered.is-view { --border-c: rgba(255, 176, 32, 0.45); }
+.app .touchops:not(.touchops--viewdock) > .touchops__commit.chamfered.is-view.is-on { --fill: var(--warn, #ffb020); --border-c: var(--warn, #ffb020); }
+.app .touchops:not(.touchops--viewdock) > .touchops__commit.chamfered.is-scan { --border-c: rgba(var(--scan-rgb), 0.45); }
+.app .touchops:not(.touchops--viewdock) > .touchops__commit.chamfered.is-scan.is-on { --fill: var(--scan); --border-c: var(--scan); }
+.app .touchops:not(.touchops--viewdock) > .touchops__commit.chamfered.is-hop:not(.is-on) { --border-c: rgba(0, 229, 255, 0.45); }
+.app .touchops:not(.touchops--viewdock) > .touchops__commit.chamfered:is(.is-armed, .is-hop.is-on) { --fill: var(--accent, #00e5ff); --border-c: var(--accent, #00e5ff); }
+.app .touchops:not(.touchops--viewdock) > .touchops__commit.chamfered.is-too-far { --fill: rgba(255, 59, 107, 0.1); --border-c: var(--danger, #ff3b6b); }
+.app .touchops:not(.touchops--viewdock) > .touchops__cancel.chamfered.touchops__walk.is-dim { --fill: rgba(64, 25, 42, 0.77); --border-c: rgba(255, 59, 107, 0.4); }
+.app .touchops:not(.touchops--viewdock) > .touchops__cancel.chamfered.touchops__walk.is-on { --fill: var(--danger, #ff3b6b); --border-c: var(--danger, #ff3b6b); }
+.app .touchops:not(.touchops--viewdock) > .touchops__cancel.chamfered.touchops__second.is-dim { --border-c: rgba(var(--second-rgb), 0.45); }
+.app .touchops:not(.touchops--viewdock) > .touchops__cancel.chamfered.touchops__second.is-on { --fill: var(--second); --border-c: var(--second); }
+/* Each button's key, with a mouse (a phone has no keys): X on RECALL and V on VIEW in the corner, and HOP HERE's
+   under its word, HOLD SPACE (the corner would crowd HOP HERE). */
+.touchops__hop-key { display: none; }
+@media (hover: hover) and (pointer: fine) { .touchops__hop-key { display: inline; } }
+@media (hover: hover) and (pointer: fine) {
+  .app .touchops > .chamfered[data-key]::after { content: attr(data-key); position: absolute; top: 4px; right: 6px; font-size: 7px; font-weight: 400; line-height: 1; letter-spacing: 0.08em; color: inherit; opacity: 0.7; pointer-events: none; }
+}
+/* A narrow screen with a mouse or keys: HOP HERE's 70px left of the row would lie over GOAL beside the menu, so it
+   stands over the row, its full width, and the pad a row higher, in every mode alike (nothing moves between them). */
+@media (max-width: 400px) {
+  .app .touchops:not(.touchops--viewdock) > .touchops__back.chamfered { top: auto; bottom: calc(100% + 4px); right: 0; width: 100%; }
+  .app:has(.touchops:not(.touchops--viewdock) > .touchops__back.chamfered) .touchpad:not(.touchpad--nudge) { bottom: 140px; }
+}
+
+/* The fly buttons: VIEW's amber line on the plate, square, 46px and up; SHIFT on the back one, as a pad key has its letter. */
+.flyorb.chamfered {
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: rgba(255, 176, 32, 0.55);
+  --fill: var(--hudplate-fill);
+  border: 0;
+  border-radius: 0;
+  background: var(--fill);
+  box-shadow: none;
+  backdrop-filter: blur(6px);
+}
+.flyorb.chamfered::after { content: none; }
+/* Its ::before is the plate's line now (hud/ui/chamfer.css), not the orb's ring: the orb's shape undone. */
+.flyorb.chamfered::before { inset: 0; border: 0; border-radius: 0; transform: none; }
+.flyorb.chamfered:active { --fill: rgba(255, 176, 32, 0.28); --border-c: var(--warn, #ffb020); }
+.flyorb.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+.flyorb.chamfered .flyorb__key { position: absolute; left: 0; right: 0; bottom: 4px; z-index: 1; text-align: center; font-size: 7px; letter-spacing: 0.1em; opacity: 0.75; }
+
+/* MENU on its own (VIEW with a mouse, any mode off MAIN's row): the plate, square, M in its corner. Over a row's MENU
+   plate (MAIN; VIEW with a finger) it draws no line of its own, the plate's is there. */
+.app > .hamburger-menu.chamfered {
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: var(--hudplate-line);
+  --fill: var(--hudplate-fill);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.app > .hamburger-menu.chamfered:hover { --fill: rgba(4, 10, 16, 0.95); transform: none; }
+.app > .hamburger-menu.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+.app:has(.terraindock--view) > .hamburger-menu.chamfered { --border-w: 0px; --fill: transparent; }
+
+/* CHAT, the star and GOAL beside it: 44px plates level with MENU's middle, their marks inside the plate (the clip
+   would cut a dot or a glow standing outside it). Over the row's plates (MAIN; VIEW with a finger) no line of their own. */
+.chip.chatdock__chip.chamfered {
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: var(--hudplate-line);
+  --fill: var(--hudplate-fill);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  min-height: 44px;
+  min-width: 44px;
+  justify-content: center;
+}
+.chatdock__chip.chamfered:not(.goalgroup > *) { bottom: calc(var(--menu-bottom) + (var(--menu-size) - 44px) / 2); }
+.chip.chatdock__chip.chamfered:active { --fill: var(--hudplate-press); }
+.chip.chatdock__chip.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+.chip.chatdock__chip.chamfered[aria-pressed='false'] { --border-c: rgba(200, 245, 255, 0.22); }
+.chip.chatdock__chip.chamfered.starchip.is-starred { --border-c: rgba(255, 216, 77, 0.7); }
+.chip.chatdock__chip.chamfered.goalchip.is-set { --border-c: rgba(125, 255, 176, 0.7); }
+.chip.chatdock__chip.chamfered :is(.chatdock__dot, .chatdock__at) { top: 4px; right: 4px; }
+.chip.chatdock__chip.chamfered :is(.starchip__flare, .starchip__scan) { border-radius: 0; }
+.chatdock__chip.goalgroup { bottom: calc(var(--menu-bottom) + (var(--menu-size) - 44px) / 2); }
+.app:has(.terrainview, .terraindock--view) .chip.chatdock__chip.chamfered:not(.goalchip) { --border-w: 0px; --fill: transparent; }
+/* A short screen (a phone on its side): the fly buttons stand in a row right of MENU (above), where CHAT, the star and
+   GOAL stood too, under them. Those go on past the row, as the open chat does. */
+@media (max-height: 520px) {
+  .app:has(.flyorbs) .chatdock__chip:not(.goalgroup > *) { left: calc(var(--menu-left) + 3 * var(--menu-size) + 3 * var(--routeov-gap)); }
+  /* Level with MENU's foot there, not its middle: the hotbar's left end comes down just over the middle. */
+  .app:has(.flyorbs) :is(.chatdock__chip.chamfered:not(.goalgroup > *), .chatdock__chip.goalgroup) { bottom: var(--menu-bottom); }
+}

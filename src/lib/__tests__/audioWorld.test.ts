@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { itemCentre, type Position, type ViewAxes } from '../space'
-import { sourceLocal, type AudioItem } from '../audioItem'
+import { audioInnerTemplate, audioItemOf, fadeEndCap, sourceLocal, type AudioItem } from '../audioItem'
 import { DUCKED, QUIET_MS, freshMemory, hearSource, listenerLocal, planWorld, shouldDuck, sourceSpheres, type WorldSource } from '../audioWorld'
 
 const FRONT: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
@@ -66,6 +66,32 @@ describe('how one source is heard', () => {
     // 20.5 gibsons from the low x wall: a gibson past it is heard.
     expect(hearSource(wide, at, H, [-1, src[1], src[2]], false).gain).toBeGreaterThan(0)
     expect(hearSource(wide, at, H, [src[0] - 40, src[1], src[2]], false).gain).toBe(0)
+  })
+  it('the outer sphere stops half a region side past the nearest wall (owner, 2026-12-03)', () => {
+    // 20.5 gibsons to the low x wall plus half the 64-gibson side.
+    expect(fadeEndCap(src, H)).toBe(52.5)
+    const wide = { ...loop, fadeEnd: 1000 }
+    expect(sourceSpheres(wide, at, H)).toEqual({ inner: 4, outer: 52.5 })
+    // 31 gibsons past the low x wall: still heard, faintly.
+    expect(hearSource(wide, at, H, [-31, src[1], src[2]], false).gain).toBeGreaterThan(0)
+    // 32 past it, half a side: silent, where a fade-end of 1000 would still be loud.
+    expect(hearSource(wide, at, H, [-32, src[1], src[2]], false).gain).toBe(0)
+  })
+  it('someone else\u2019s published item with a fade-end past the cap (old or foreign) is clamped, so it cannot blanket the map', () => {
+    const t = audioInnerTemplate({ ...loop }, at, 0, 1)
+    // As another client might have written it: a fade-end of a hundred million gibsons.
+    const ev = { ...t, tags: [...t.tags.filter((x) => x[0] !== 'fade-end'), ['fade-end', '100000000']] }
+    const foreign = audioItemOf(ev)!
+    expect(foreign.fadeEnd).toBe(100_000_000)
+    expect(sourceSpheres(foreign, at, H).outer).toBe(52.5)
+    // A million gibsons away, or one region over: nothing, and nothing starts, so its file is never fetched.
+    for (const far of [[src[0] + 1e6, src[1], src[2]], [src[0], src[1] + 64, src[2]]] as const) {
+      const heard = hearSource(foreign, at, H, far, false)
+      expect(heard.gain).toBe(0)
+      expect(planWorld([{ key: 'f', lineage: 'Lf', audio: foreign, heard }], new Set(), () => false, 0, freshMemory()).start).toEqual([])
+    }
+    // Inside the cap it plays as usual.
+    expect(hearSource(foreign, at, H, [src[0] + 20, src[1], src[2]], false).gain).toBeGreaterThan(0)
   })
   it('walk only: nothing at all outside first person, in the sphere or not', () => {
     const walkOnly = { ...loop, walkOnly: true }

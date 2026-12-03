@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AUDIO_KIND, audioFileName, fadeAt, audioGain, audioInnerTemplate, audioItemOf, decryptAudioFile, encryptAudioFile, fadeRadius,
   fetchableUrl, inscribedRadius, regionBase, sourceLocal, titleFromFileName, type AudioItem, type Local,
-  fadeEndRadius, fadeEndMax, placedStepGibsons, fadeStartRange, fadeEndRange, clampWhole, typedWhole, fadeEndChosen, sphereTags, deployFadeEnd, placingSpheres,
+  fadeEndRadius, fadeEndCap, placedStepGibsons, fadeStartRange, fadeEndRange, clampWhole, typedWhole, fadeEndChosen, sphereTags, deployFadeEnd, placingSpheres,
 } from '../audioItem'
 import { positionHex } from '../events'
 import { toneWav } from './audioFixture'
@@ -218,8 +218,10 @@ describe('how loud it is (DECK-0007 §4)', () => {
     const src: Local = [2.5, 2.5, 2.5]
     const r = fadeRadius(undefined, src, H)
     expect(r).toBe(1.25)
-    const R = fadeEndRadius(40, r, 1)
-    expect(R).toBe(40)
+    // Its cap: 2.5 to the nearest wall plus half the 64-gibson side.
+    expect(fadeEndCap(src, H)).toBe(34.5)
+    const R = fadeEndRadius(30, r, 1, fadeEndCap(src, H))
+    expect(R).toBe(30)
     // The corner inside the region, sqrt(3) * 2.5 gibsons away: heard.
     const corner = audioGain(src, [0, 0, 0], r, R)
     expect(corner).toBeGreaterThan(0.5)
@@ -230,13 +232,41 @@ describe('how loud it is (DECK-0007 §4)', () => {
   })
 
   it('the outer sphere: the hider\u2019s when it is larger than the inner, else the inner plus one step (old items too)', () => {
-    expect(fadeEndRadius(30, 8, 4)).toBe(30)
-    expect(fadeEndRadius(undefined, 8, 4)).toBe(12)
-    expect(fadeEndRadius(8, 8, 4)).toBe(12)
-    expect(fadeEndRadius(5, 8, 4)).toBe(12)
-    expect(fadeEndRadius(undefined, 5.25, 1)).toBe(6.25)
-    // Never clamped to the region.
-    expect(fadeEndRadius(5000, 8, 4)).toBe(5000)
+    expect(fadeEndRadius(30, 8, 4, 1000)).toBe(30)
+    expect(fadeEndRadius(undefined, 8, 4, 1000)).toBe(12)
+    expect(fadeEndRadius(8, 8, 4, 1000)).toBe(12)
+    expect(fadeEndRadius(5, 8, 4, 1000)).toBe(12)
+    expect(fadeEndRadius(undefined, 5.25, 1, 1000)).toBe(6.25)
+    // Not clamped to the region: past its side is fine, up to the cap.
+    expect(fadeEndRadius(900, 8, 4, 1000)).toBe(900)
+  })
+
+  it('the outer sphere is held at half a region side past the walls (owner, 2026-12-03), the default too', () => {
+    expect(fadeEndRadius(5000, 8, 4, 40)).toBe(40)
+    expect(fadeEndRadius(40, 8, 4, 40)).toBe(40)
+    // The automatic one step past the inner sphere is held as well.
+    expect(fadeEndRadius(undefined, 30, 64, 40)).toBe(40)
+  })
+
+  it('the cap is the distance to the nearest wall plus half a side, so the sphere never reaches more than half a side past any wall', () => {
+    const side = 2 ** H
+    // At the region's centre gibson: 31.5 to the nearest wall, so 63.5.
+    expect(fadeEndCap([32.5, 32.5, 32.5], H)).toBe(63.5)
+    // Against a wall: half a side.
+    expect(fadeEndCap([0.5, 32.5, 32.5], H)).toBe(32.5)
+    // Every point of the capped sphere is within half a side of the region on every axis.
+    for (const src of [[0.5, 32.5, 32.5], [2.5, 2.5, 2.5], [32.5, 32.5, 32.5], [63.5, 10.5, 40.5]] as Local[]) {
+      const R = fadeEndCap(src, H)
+      for (let i = 0; i < 3; i++) {
+        expect(src[i] - R).toBeGreaterThanOrEqual(-side / 2)
+        expect(src[i] + R).toBeLessThanOrEqual(side + side / 2)
+      }
+    }
+    // Always past the full-volume sphere, whatever FADE START asked for.
+    for (const src of [[0.5, 0.5, 0.5], [32.5, 32.5, 32.5]] as Local[]) expect(fadeEndCap(src, H)).toBeGreaterThan(fadeRadius(1e9, src, H))
+    // At height 34, the region's centre gibson: a side of 2^34 gibsons, a cap just short of a whole side.
+    const mid = 2 ** 33 + 0.5
+    expect(fadeEndCap([mid, mid, mid], 34)).toBe(2 ** 34 - 0.5)
   })
 
   it('one step is read back from where the item was placed: the cell its deploy snapped to', () => {
@@ -301,6 +331,9 @@ describe('FADE END while placing: the STEP placed at, not the step read back', (
     expect(placingSpheres({ fade: 2 }, snapped, 6, 3)).toEqual({ inner: 2, outer: 10 })
     // A chosen one past FADE START is written as chosen; one not past it falls back to the default.
     expect(deployFadeEnd(30, 2, snapped, 6, 3)).toBe(30)
+    // One past the cap (4.5 to the nearest wall plus 32) is written at the cap, rounded down.
+    expect(deployFadeEnd(500, 2, snapped, 6, 3)).toBe(36)
+    expect(placingSpheres({ fade: 2, fadeEnd: 500 }, snapped, 6, 3)).toEqual({ inner: 2, outer: 36 })
     expect(deployFadeEnd(2, 2, snapped, 6, 3)).toBeUndefined()
     expect(deployFadeEnd(2, 2, lucky, 6, 0)).toBe(3)
   })
@@ -317,18 +350,18 @@ describe('the FADE START and FADE END steppers on the deploy bar (owner, 2026-11
     expect(fadeStartRange(0.5, 1024)).toBeNull()
   })
 
-  it('FADE END runs from one past FADE START as shown to sixteen region sides', () => {
-    expect(fadeEndRange(64, 6)).toEqual({ min: 65, max: 1024 })
+  it('FADE END runs from one past FADE START as shown to the cap, rounded down', () => {
+    expect(fadeEndRange(64, 1024)).toEqual({ min: 65, max: 1024 })
     // An automatic FADE START of 7.45 reads 7: FADE END may come down to 8, still past the sphere.
-    expect(fadeEndRange(7.45, 6)).toEqual({ min: 8, max: 1024 })
-    expect(fadeEndRange(7.75, 6)).toEqual({ min: 9, max: 1024 })
-    expect(fadeEndRange(0, 0)).toEqual({ min: 1, max: 16 })
-    // Past the region's side is allowed: the top is sixteen sides.
-    expect(fadeEndMax(6)).toBe(1024)
+    expect(fadeEndRange(7.45, 1024)).toEqual({ min: 8, max: 1024 })
+    expect(fadeEndRange(7.75, 1024)).toEqual({ min: 9, max: 1024 })
+    // The cap is never passed: 63.5 tops out at 63.
+    expect(fadeEndRange(10, 63.5)).toEqual({ min: 11, max: 63 })
+    expect(fadeEndRange(0, 0.5)).toEqual({ min: 1, max: 1 })
   })
 
   it('one tap is one gibson, held inside the range: no powers of two', () => {
-    const end = fadeEndRange(128, 9)
+    const end = fadeEndRange(128, 8192)
     expect(clampWhole(140 + 1, end)).toBe(141)
     expect(clampWhole(129 - 1, end)).toBe(129)
     expect(clampWhole(141 - 1, end)).toBe(140)
@@ -339,7 +372,7 @@ describe('the FADE START and FADE END steppers on the deploy bar (owner, 2026-11
   })
 
   it('a typed number is any whole number, held inside the range', () => {
-    const end = fadeEndRange(64, 9)
+    const end = fadeEndRange(64, 8192)
     expect(typedWhole('300', end)).toBe(300)
     expect(typedWhole('12', end)).toBe(65)
     expect(typedWhole('99999', end)).toBe(8192)

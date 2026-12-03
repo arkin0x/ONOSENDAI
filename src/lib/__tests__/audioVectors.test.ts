@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { getEventHash } from 'nostr-tools/pure'
-import { audioGain, audioItemOf, decryptAudioFile, fadeEndRadius, inscribedRadius, placedStepGibsons, type Local } from '../audioItem'
+import { audioGain, audioItemOf, decryptAudioFile, fadeEndCap, fadeEndRadius, inscribedRadius, placedStepGibsons, type Local } from '../audioItem'
 import { sha256Hex } from '../blossom'
 import { hexToBytes } from '../events'
 import { innerAuthentic } from '../hidden'
@@ -218,6 +218,77 @@ const V = {
           "gain": 0
         }
       ]
+    },
+    "fade_end_cap": {
+      "fade_end": 100,
+      "wall": 10.5,
+      "cap": 26.5,
+      "outer": 26.5,
+      "samples": [
+        {
+          "listener": [
+            0,
+            16.5,
+            16.5
+          ],
+          "gain": 0.802910856442,
+          "unclamped_gain": 0.988931531258
+        },
+        {
+          "listener": [
+            -5.5,
+            16.5,
+            16.5
+          ],
+          "gain": 0.334415755443,
+          "unclamped_gain": 0.94798130137
+        },
+        {
+          "listener": [
+            -12,
+            16.5,
+            16.5
+          ],
+          "gain": 0.021315080108,
+          "unclamped_gain": 0.867706016185
+        },
+        {
+          "listener": [
+            -15.5,
+            16.5,
+            16.5
+          ],
+          "gain": 2.5549927e-05,
+          "unclamped_gain": 0.813406793077
+        },
+        {
+          "listener": [
+            -16,
+            16.5,
+            16.5
+          ],
+          "gain": 0,
+          "unclamped_gain": 0.805146315343
+        },
+        {
+          "listener": [
+            -20,
+            16.5,
+            16.5
+          ],
+          "gain": 0,
+          "unclamped_gain": 0.735422325441
+        },
+        {
+          "listener": [
+            10.5,
+            16.5,
+            43
+          ],
+          "gain": 0,
+          "unclamped_gain": 0.805146315343
+        }
+      ]
     }
   },
   "steps": [
@@ -327,15 +398,31 @@ describe('DECK-0007 vectors', () => {
     const src = V.gain.source as unknown as Local
     const r = Math.min(V.gain.fade, inscribedRadius(src, V.gain.side))
     expect(r).toBe(V.gain.radius)
-    const R = fadeEndRadius(V.gain.fade_end, r, 1)
+    const cap = fadeEndCap(src, V.gain.region_height)
+    const R = fadeEndRadius(V.gain.fade_end, r, 1, cap)
     expect(R).toBe(V.gain.outer)
     for (const s of V.gain.samples) expect(audioGain(src, s.listener as unknown as Local, r, R)).toBeCloseTo(s.gain, 12)
     // Without fade-end: the step read back from the coordinate the source would carry.
     const step = placedStepGibsons(positionOf(V.gain.no_fade_end.coordinate), V.gain.region_height)
     expect(step).toBe(V.gain.no_fade_end.step)
-    const D = fadeEndRadius(undefined, r, step)
+    const D = fadeEndRadius(undefined, r, step, cap)
     expect(D).toBe(V.gain.no_fade_end.outer)
     for (const s of V.gain.no_fade_end.samples) expect(audioGain(src, s.listener as unknown as Local, r, D)).toBeCloseTo(s.gain, 12)
+  })
+
+  it('clamps a fade-end past the cap, as the vectors do: half a region side past the nearest wall (§4.1)', () => {
+    const src = V.gain.source as unknown as Local
+    const r = Math.min(V.gain.fade, inscribedRadius(src, V.gain.side))
+    const c = V.gain.fade_end_cap
+    expect(inscribedRadius(src, V.gain.side)).toBe(c.wall)
+    expect(fadeEndCap(src, V.gain.region_height)).toBe(c.cap)
+    const R = fadeEndRadius(c.fade_end, r, 1, fadeEndCap(src, V.gain.region_height))
+    expect(R).toBe(c.outer)
+    for (const s of c.samples) {
+      expect(audioGain(src, s.listener as unknown as Local, r, R)).toBeCloseTo(s.gain, 12)
+      // Unclamped, it would be heard at every one of them: what the cap takes away.
+      expect(audioGain(src, s.listener as unknown as Local, r, c.fade_end)).toBeCloseTo(s.unclamped_gain, 12)
+    }
   })
 
   it('reads the step back from a coordinate as the vectors do (§4.1)', () => {

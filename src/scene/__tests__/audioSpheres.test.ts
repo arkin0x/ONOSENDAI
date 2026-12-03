@@ -48,9 +48,12 @@ describe('the sound spheres', () => {
     const [c] = audioSpheres([sound('two', 2)], 0, ORIGIN, 1, FRONT)
     expect(c.radius).toBe(1)
     expect(c.outer).toBe(2)
-    // A chosen fade-end, past the region's walls (16 gibsons a side), is drawn as chosen.
-    const [d] = audioSpheres([{ ...sound('wide', 2), audio: { title: 'wide', fade: 2, fadeEnd: 40 } } as unknown as WorldItem], 0, ORIGIN, 0, FRONT)
-    expect(d.outer).toBe(40)
+    // A chosen fade-end, past the region's walls (16 gibsons a side, 3.5 to the nearest), is drawn as chosen.
+    const [d] = audioSpheres([{ ...sound('wide', 2), audio: { title: 'wide', fade: 2, fadeEnd: 10 } } as unknown as WorldItem], 0, ORIGIN, 0, FRONT)
+    expect(d.outer).toBe(10)
+    // One past the cap, half a region side past the nearest wall (3.5 + 8), is drawn at the cap, as the ears hear it (owner, 2026-12-03).
+    const [e] = audioSpheres([{ ...sound('wider', 2), audio: { title: 'wider', fade: 2, fadeEnd: 40 } } as unknown as WorldItem], 0, ORIGIN, 0, FRONT)
+    expect(e.outer).toBe(11.5)
   })
 
   it('leave out what is not a sound and a sound on the other plane; one with no room for FADE START still rings its FADE END', async () => {

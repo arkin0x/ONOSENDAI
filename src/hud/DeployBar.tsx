@@ -114,7 +114,7 @@ import { inRoom, roomOf } from '../lib/doors'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
-import { clampWhole, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
+import { clampWhole, fadeEndCap, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
 import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, ownDoors, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel } from '../store/useShards'
 import { leadsToItself, portalDraftKey, usePlacesPortal, usePortalDraft } from '../store/portalDraft'
 import { cancelPortalSelect, confirmPortalSelect } from '../store/usePortals'
@@ -1086,16 +1086,18 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
  * Hidden audio's lined-up deploy as the steppers act on it, read fresh from
  * the stores at each press, since a held stepper repeats one callback (`bind`):
  * the item, both spheres as the deploy will write them (lib/audioItem
- * placingSpheres), the room FADE START has where it lands, and the height.
+ * placingSpheres), the room FADE START has where it lands, FADE END's cap
+ * there (fadeEndCap), and the height.
  */
-function audioNow(): { a: AudioItem; inner: number; outer: number; room: number; height: number } | null {
+function audioNow(): { a: AudioItem; inner: number; outer: number; room: number; cap: number; height: number } | null {
   const s = useShards.getState()
   if (s.pending?.type !== 'audio') return null
   const cs = useCyberspace.getState()
   const step = buildStepOf(cs)
   const at = deployPoint(cs.cursor, step, s.deployHeight)
   const { inner, outer } = placingSpheres(s.pending.audio, at, s.deployHeight, step)
-  return { a: s.pending.audio, inner, outer, room: inscribedRadius(sourceLocal(at, s.deployHeight), 2 ** s.deployHeight), height: s.deployHeight }
+  const source = sourceLocal(at, s.deployHeight)
+  return { a: s.pending.audio, inner, outer, room: inscribedRadius(source, 2 ** s.deployHeight), cap: fadeEndCap(source, s.deployHeight), height: s.deployHeight }
 }
 
 /**
@@ -1142,7 +1144,7 @@ export function setFadeStartAuto(): void {
 export function setFadeEnd(next: (shown: number) => number): void {
   const now = audioNow()
   if (!now) return
-  useShards.getState().setDeployFadeEnd(clampWhole(next(Math.round(now.outer)), fadeEndRange(now.inner, now.height)))
+  useShards.getState().setDeployFadeEnd(clampWhole(next(Math.round(now.outer)), fadeEndRange(now.inner, now.cap)))
 }
 
 
@@ -1156,7 +1158,9 @@ export function setFadeEnd(next: (shown: number) => number): void {
  * gibson, a hold repeats, and a tap on the number types one in. FADE START
  * stops one short of FADE END and at the room it has where it lands (it never
  * reaches past the nearest wall, DECK-0007 §4.1); FADE END stops one past FADE
- * START and at sixteen region sides, and may reach past the walls. AUTO is lit
+ * START and may reach past the walls, but never more than half a region side
+ * past them (owner, 2026-12-03: fadeEndCap, which the reader holds every item
+ * to as well); the typing tip shows both ends. AUTO is lit
  * while a value is automatic (FADE START half the way to the nearest wall,
  * FADE END one step past FADE START) and a tap on it goes back to that;
  * nothing else changes a value set by hand. The ghost shows FADE START as blue
@@ -1168,18 +1172,20 @@ export function setFadeEnd(next: (shown: number) => number): void {
  */
 function fadeCards({ audio: a, height, fadeRoom, cursor, step, bind }: { audio: AudioItem; height: number; fadeRoom: number; cursor: Position; step: number; bind: ReturnType<typeof useRepeatable> }): DeployCardSpec[] {
   const oneShot = a.autoplay && !a.loop
-  const { inner: r, outer: end } = placingSpheres(a, deployPoint(cursor, step, height), height, step)
+  const at = deployPoint(cursor, step, height)
+  const { inner: r, outer: end } = placingSpheres(a, at, height, step)
   const startRange = fadeStartRange(fadeRoom, end)
-  const endRange = fadeEndRange(r, height)
+  const endRange = fadeEndRange(r, fadeEndCap(sourceLocal(at, height), height))
   const shownStart = r < 1 ? 0 : Math.round(r)
   const shownEnd = Math.round(end)
   const startAuto = a.fade === undefined
   const endAuto = !fadeEndChosen(a.fadeEnd, r)
   // Each value as wide as the largest it can take, from what a press never
   // changes, so nothing moves as the number grows: FADE START the room it has
-  // here, FADE END its stepper's top at this height.
+  // here, FADE END one region side, more than its cap anywhere at this height
+  // (the cap moves with the cursor, the width must not).
   const startDigits = String(Math.max(1, Math.floor(fadeRoom))).length
-  const endDigits = String(endRange.max).length
+  const endDigits = String(Math.max(endRange.max, 2 ** height)).length
   const radius = (v: number): string => `${formatDistance(BigInt(Math.max(1, Math.round(v))))} radius`
   const set = useShards.getState().setDeployAudioPlay
   const repeat = a.loop ? 'LOOP' : a.retrigger === 'auto' ? 'EVERY ENTRY' : 'ONCE'
@@ -1208,10 +1214,10 @@ function fadeCards({ audio: a, height, fadeRoom, cursor, step, bind }: { audio: 
           <CardValue tip={radius(end)}>
             <FadeValue value={shownEnd} digits={endDigits} range={endRange} label="Fade end" onCommit={(v) => setFadeEnd(() => v)} />
           </CardValue>
-          <CardFoot title="Silent from this sphere out. It may reach past the region’s walls">SILENT FROM HERE OUT</CardFoot>
+          <CardFoot title="Silent from this sphere out. It may reach past the region’s walls, up to half a region past them">SILENT FROM HERE OUT</CardFoot>
           <CardControls>
             <button className="dcard__btn dcard__step chamfered" {...bind(() => setFadeEnd((v) => v - 1))} disabled={shownEnd <= endRange.min} aria-label="Smaller fade end">−</button>
-            <button className="dcard__btn dcard__step chamfered" {...bind(() => setFadeEnd((v) => v + 1))} disabled={shownEnd >= endRange.max} aria-label="Larger fade end">+</button>
+            <button className="dcard__btn dcard__step chamfered" {...bind(() => setFadeEnd((v) => v + 1))} disabled={shownEnd >= endRange.max} title={shownEnd >= endRange.max ? 'As far as it goes: half a region past the walls' : undefined} aria-label="Larger fade end">+</button>
             <Choice small on={endAuto} onPick={() => { if (!endAuto) useShards.getState().setDeployFadeEnd(undefined) }} title="One step past FADE START">AUTO</Choice>
           </CardControls>
         </>

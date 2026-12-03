@@ -8,8 +8,8 @@
  * the zoom (one scene unit is 2^scaleExp gibsons, so the spheres stay the
  * same size in gibsons). The inner one never reaches past the region's
  * nearest wall from where it lands (lib/audioItem fadeRadius), which is where
- * the deploy clamps it too; the outer one may (fadeEndRadius). Explained in
- * the legend.
+ * the deploy clamps it too; the outer one may, up to half a region side past
+ * the walls (fadeEndRadius, fadeEndCap). Explained in the legend.
  */
 
 import { useEffect, useMemo, useRef, type Ref } from 'react'

@@ -163,7 +163,7 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     S().cancelDeploy()
   })
 
-  it('FADE START stops at the nearest wall; FADE END is never held inside the region', async () => {
+  it('FADE START stops at the nearest wall; FADE END goes past it, up to half a region past it (owner, 2026-12-03)', async () => {
     S().startDeployAudio({ ...audio, fade: 1, fadeEnd: 3 })
     S().setDeployHeight(HEIGHT)
     useShards.setState({ deployHeightAuto: false })
@@ -172,11 +172,34 @@ describe('FADE START and FADE END on the deploy bar (owner, 2026-11-29)', () => 
     await tap(bar, 'Larger sphere')
     expect(pendingAudio().fade).toBe(2)
     expect(stepper(bar, 'Larger sphere').props.disabled).toBe(true)
-    // FADE END goes on past the 16-gibson region, a gibson a tap.
-    for (let i = 0; i < 20; i++) await tap(bar, 'Larger fade end')
-    expect(pendingAudio().fadeEnd).toBe(23)
-    expect(valueOf(bar, 'Type fade end')).toBe('23')
+    // FADE END goes on past that wall, a gibson a tap, and stops at its cap:
+    // 2.5 to the wall plus half the 16-gibson side, 10.5, so 10.
+    expect(stepper(bar, 'Larger fade end').props.title).toBeUndefined()
+    for (let i = 0; i < 20; i++) if (!stepper(bar, 'Larger fade end').props.disabled) await tap(bar, 'Larger fade end')
+    expect(pendingAudio().fadeEnd).toBe(10)
+    expect(valueOf(bar, 'Type fade end')).toBe('10')
+    expect(stepper(bar, 'Larger fade end').props.disabled).toBe(true)
+    expect(stepper(bar, 'Larger fade end').props.title).toBe('As far as it goes: half a region past the walls')
+    // The typing tip names the cap.
+    expect(bar.all().find((h) => h.props['aria-label'] === 'Type fade end')!.props.title).toBe('Tap to type, 3 to 10')
     expect(pendingAudio().fade).toBe(2)
+    // A number typed past it is held at it.
+    await typeInto(bar, 'Type fade end', 'Fade end', '999')
+    expect(pendingAudio().fadeEnd).toBe(10)
+    await bar.unmount()
+    S().cancelDeploy()
+  })
+
+  it('a FADE END past the cap where it lands (moved or typed elsewhere) shows and deploys at the cap', async () => {
+    S().startDeployAudio({ ...audio, fade: 1, fadeEnd: 500 })
+    S().setDeployHeight(HEIGHT)
+    useShards.setState({ deployHeightAuto: false })
+    const bar = await mount(<DeployBar />)
+    expect(valueOf(bar, 'Type fade end')).toBe('10')
+    expect(stepper(bar, 'Larger fade end').props.disabled).toBe(true)
+    // One tap down steps from what is shown, not from the 500 behind it.
+    await tap(bar, 'Smaller fade end')
+    expect(pendingAudio().fadeEnd).toBe(9)
     await bar.unmount()
     S().cancelDeploy()
   })

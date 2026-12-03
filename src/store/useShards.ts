@@ -5545,7 +5545,7 @@ export const useShards = create<ShardsState>((set, get) => {
         if (!pending.audio.url) return
         // The sphere is set at the ghost; where it really lands it is clamped to the room it has there (never out of the hide region).
         const fade = fadeAt(pending.audio.fade, at, deployHeight)
-        // The silent sphere may reach past the region (owner, 2026-11-29); one not past the inner sphere is left out, as a reader would read it.
+        // The silent sphere may reach past the region (owner, 2026-11-29), up to half a region side past its walls (owner, 2026-12-03); one not past the inner sphere is left out, as a reader would read it.
         const fadeEnd = deployFadeEnd(pending.audio.fadeEnd, fade, at, deployHeight, buildStepOf(cs))
         const { fade: _old, fadeEnd: _oldEnd, ...rest } = pending.audio
         void _old

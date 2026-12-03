@@ -38,15 +38,23 @@
  * 30 blocks off; and they faded into a colour of their own (BG, which comes
  * out a grey-blue on screen), not the fog's black the shards fade into, so
  * a fogged block stayed in sight as a grey shape where a shard is gone. Now
- * they fade into the scene fog's own colour. What does end is the blocks held round you
- * (store/useTerrain.ts DRAW_RING): past their edge there are none. So near
- * that edge the blocks fade into the fog's colour, from EDGE_NEAR to EDGE_FAR
- * blocks from you, the nearest the held blocks ever end, and a chunk coming or
- * going there is never seen to pop (TerrainLayer.tsx does not draw a chunk
- * wholly past EDGE_FAR). A fade in the colour, not a dither: one program for
- * every chunk, with no discard, which a tiled GPU (iPad) draws fastest, and
- * nothing more to compile mid-play. Cyberspace TV's blocks
- * (scene/TvTerrain.tsx) keep their own fog distances and lamp.
+ * they fade into the scene fog's own colour.
+ *
+ * What does end is the blocks held round you (store/useTerrain.ts
+ * DRAW_RING): past their edge there are none. So between EDGE_NEAR and
+ * EDGE_FAR blocks from you, the nearest the held blocks ever end, the blocks
+ * drop out a few at a time: each DROP_GROUP cube of blocks (lib/terrain/mesh.ts)
+ * has its own distance in that band, from a hash of where it is (edgeHash),
+ * and past it the vertex shader folds its rectangles away, so it is simply
+ * not there: nothing drawn, nothing hidden behind it, no veil of water. On
+ * the way they dim toward the fog's colour (EDGE_DIM at most), so they fade
+ * before they go. A chunk coming or going there is never seen: all of a
+ * chunk outside the ring is past EDGE_FAR, and TerrainLayer.tsx does not draw
+ * it at all. One program for every chunk, opaque and depth-correct, with no
+ * discard (a tiled GPU, iPad, draws that fastest) and nothing more to compile
+ * mid-play. A tap meets exactly the blocks drawn (blockDropped, the same
+ * hash). Cyberspace TV's blocks (scene/TvTerrain.tsx) keep their own fog
+ * distances and lamp, and never drop.
  */
 
 import { ClampToEdgeWrapping, Color, CustomBlending, Data3DTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, OneFactor, OneMinusSrcAlphaFactor, RGBAFormat, ShaderMaterial, SrcAlphaFactor, UnsignedByteType, Vector3, ZeroFactor } from 'three'
@@ -58,33 +66,102 @@ import { HELD_SIDE } from '../lib/terrain/heldLight'
 import { SHADE } from '../lib/terrain/mesh'
 import { DITHER_GLSL } from '../game/occlusion'
 import { DISTANCE_FLOOR, FALL_SHARE, NEAR_SHARE } from '../scene/headlamp'
+import { DROP_GROUP, GROUPS_PER_SIDE } from '../lib/terrain/mesh'
 
 /** Where the fog starts and is whole, in blocks from the eye, for Cyberspace TV's blocks; your own field takes the scene's fog (setReach). */
 export const FOG_NEAR = 24
 export const FOG_FAR = 60
 
 /**
- * Where the blocks held round you begin to fade into the background, and
- * where they are gone, in blocks from you (your gibson, Chebyshev, as the
- * chunks are held): the last 16 blocks before EDGE_FAR. EDGE_FAR is the
- * nearest the held blocks ever end: two chunks out from yours
- * (store/useTerrain.ts DRAW_RING), so 64 blocks or more on every side.
+ * Where the blocks held round you begin to drop out, and where the last are
+ * gone, in blocks from you (your gibson, Chebyshev, as the chunks are held):
+ * the last 16 blocks before EDGE_FAR. EDGE_FAR is the nearest the held blocks
+ * ever end: two chunks out from yours (store/useTerrain.ts DRAW_RING), so 64
+ * blocks or more on every side.
  */
 export const EDGE_NEAR = 48
 export const EDGE_FAR = 64
-/** Past this many blocks from you a block is mostly faded (65% of the way, edgeShare) and no longer hides a shard from a tap (TerrainLayer.tsx blockOcclusion). */
-export const EDGE_HIDES = 58
+/** The most a block dims toward the fog's colour across the band before it drops: never so dark that it reads as a black shape. */
+export const EDGE_DIM = 0.6
 
-/** How far into the background a block `blocks` from you (Chebyshev) has faded, 0 to 1: three's smoothstep from EDGE_NEAR to EDGE_FAR. Mirrors the shader. */
+/** How much toward the fog's colour a block `blocks` from you (Chebyshev) has dimmed: EDGE_DIM times three's smoothstep from EDGE_NEAR to EDGE_FAR. Mirrors the shader. */
 export function edgeShare(blocks: number): number {
   const t = Math.min(1, Math.max(0, (blocks - EDGE_NEAR) / (EDGE_FAR - EDGE_NEAR)))
-  return t * t * (3 - 2 * t)
+  return EDGE_DIM * t * t * (3 - 2 * t)
+}
+
+/**
+ * The drop hash: a drop group's place (its index in groups, in the field's
+ * cs offsets, any integers) to a share 0 <= t < 1. Each coordinate is folded
+ * into a small prime, then a sum of products, taken mod 251: every step is a
+ * whole number under 2^24, so float32 on the GPU and doubles here give the
+ * same answer, bit for bit. One table, written out twice (edgeHash, and the
+ * shader's EDGE_HASH_GLSL), so the two cannot drift.
+ */
+export const EDGE_HASH = {
+  /** The primes each coordinate is folded into: x, y, z. */
+  fold: [61, 59, 53] as const,
+  /** [coefficient, power of a, power of b, power of c] for each term. */
+  terms: [[13, 2, 0, 0], [31, 1, 1, 0], [7, 0, 2, 0], [17, 0, 0, 2], [23, 1, 0, 1], [11, 0, 1, 1], [41, 1, 0, 0], [5, 0, 1, 0], [29, 0, 0, 1]] as const,
+  modulus: 251,
+}
+
+const fold = (n: number, m: number): number => ((n % m) + m) % m
+
+/**
+ * A chunk's first group folded as the hash folds it (each coordinate mod its
+ * prime), for the shader: it adds the group within the chunk (0 to 7) and
+ * folds again, so the numbers it hashes stay small whatever the field's
+ * offsets (float32 holds whole numbers exactly only to 2^24).
+ */
+export function chunkFold(off: readonly [number, number, number]): [number, number, number] {
+  const per = 32 / DROP_GROUP
+  return [fold(per * off[0], EDGE_HASH.fold[0]), fold(per * off[1], EDGE_HASH.fold[1]), fold(per * off[2], EDGE_HASH.fold[2])]
+}
+
+/** The drop hash of the group at (gx, gy, gz), 0 <= t < 1. Mirrors EDGE_HASH_GLSL. */
+export function edgeHash(gx: number, gy: number, gz: number): number {
+  const [fa, fb, fc] = EDGE_HASH.fold
+  const v = [fold(gx, fa), fold(gy, fb), fold(gz, fc)]
+  let sum = 0
+  for (const [k, pa, pb, pc] of EDGE_HASH.terms) sum += k * v[0] ** pa * v[1] ** pb * v[2] ** pc
+  return (sum % EDGE_HASH.modulus) / EDGE_HASH.modulus
+}
+
+/** The same hash in GLSL, from the same table. */
+export const EDGE_HASH_GLSL = (() => {
+  const f = (n: number): string => n.toFixed(1)
+  const [fa, fb, fc] = EDGE_HASH.fold
+  const pow = (name: string, p: number): string[] => Array.from({ length: p }, () => name)
+  const terms = EDGE_HASH.terms.map(([k, pa, pb, pc]) => [f(k), ...pow('a', pa), ...pow('b', pb), ...pow('c', pc)].join(' * ')).join(' + ')
+  return `float edgeHash(vec3 g) {
+  float a = mod(g.x, ${f(fa)}), b = mod(g.y, ${f(fb)}), c = mod(g.z, ${f(fc)});
+  return mod(${terms}, ${f(EDGE_HASH.modulus)}) / ${f(EDGE_HASH.modulus)};
+}
+`
+})()
+
+/**
+ * Whether the drop group at `g` (its index in groups, cs offsets) is dropped:
+ * its centre further from `you` (your gibson's centre, cs offsets) than its
+ * own distance in the band, EDGE_NEAR plus its hash's share of the band.
+ * Mirrors the vertex shader.
+ */
+export function groupDropped(g: readonly [number, number, number], you: readonly [number, number, number]): boolean {
+  let d = 0
+  for (let i = 0; i < 3; i++) d = Math.max(d, Math.abs((g[i] + 0.5) * DROP_GROUP - you[i]))
+  return d > EDGE_NEAR + (EDGE_FAR - EDGE_NEAR) * edgeHash(g[0], g[1], g[2])
+}
+
+/** Whether the block in `cell` (cs offsets) is dropped, so not drawn and never in a tap's way: its group's verdict. */
+export function blockDropped(cell: readonly [number, number, number], you: readonly [number, number, number]): boolean {
+  return groupDropped([Math.floor(cell[0] / DROP_GROUP), Math.floor(cell[1] / DROP_GROUP), Math.floor(cell[2] / DROP_GROUP)], you)
 }
 
 /**
  * Whether a chunk is drawn at all: some of it nearer you than EDGE_FAR
  * (Chebyshev, as the chunks are held, store/useTerrain.ts), `at` your gibson's
- * centre in cs offsets. A chunk wholly past it would be all background.
+ * centre in cs offsets. A chunk wholly past it has every group dropped.
  */
 export function chunkDrawn(off: readonly [number, number, number], at: readonly [number, number, number]): boolean {
   let near = 0
@@ -121,12 +198,38 @@ varying float vTile;
 varying float vShade;
 varying float vDist;
 varying vec3 vNormal;
-/** The point in render space: for the edge of the blocks held round you, and for TV's cutaway. */
-varying vec3 vRender;
+#ifdef TV_CUTAWAY
+varying vec3 vCutWorld;
+#endif
+/** The chunk's lowest corner and you (your gibson's centre), in cs offsets from the field's origin; and where the band of drops begins and ends. */
+uniform vec3 chunkAt;
+/** The chunk's first group folded for the hash (chunkFold). */
+uniform vec3 chunkFold;
+uniform vec3 youCell;
+uniform float edgeNear;
+uniform float edgeFar;
+/** The point in cs offsets, for the dimming across the band. */
+varying vec3 vField;
+${EDGE_HASH_GLSL}
 void main() {
+  // The tile, and the drop group riding on it (lib/terrain/mesh.ts): 256 per group.
+  float packed = floor(tile + 0.5);
+  float gi = floor(packed / 256.0);
+  vec3 inChunk = vec3(mod(gi, ${GROUPS_PER_SIDE.toFixed(1)}), mod(floor(gi / ${GROUPS_PER_SIDE.toFixed(1)}), ${GROUPS_PER_SIDE.toFixed(1)}), floor(gi / ${(GROUPS_PER_SIDE * GROUPS_PER_SIDE).toFixed(1)}));
+  vec3 gd = abs(chunkAt + (inChunk + 0.5) * ${DROP_GROUP.toFixed(1)} - youCell);
+  // Hashed on the folded place (chunkFold): the same share as the group's own place, in small numbers.
+  vec3 g = chunkFold + inChunk;
+  if (max(gd.x, max(gd.y, gd.z)) > edgeNear + (edgeFar - edgeNear) * edgeHash(g)) {
+    // Dropped (terrain/terrainMaterial.ts groupDropped): all four corners of the rectangle off past the clip box, so nothing of it is drawn.
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
   vLocal = position;
-  vRender = (modelMatrix * vec4(position, 1.0)).xyz;
-  vTile = tile;
+  vField = chunkAt + position;
+#ifdef TV_CUTAWAY
+  vCutWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+#endif
+  vTile = packed - 256.0 * gi;
   // Which way the face looks: -x, +x, -y, +y, -z, +z (lib/terrain/mesh.ts), its light by that, and its normal.
   int f = int(face + 0.5);
   float shades[6] = float[6](${SHADE.map((v) => v.toFixed(3)).join(', ')});
@@ -162,11 +265,11 @@ uniform float fogFar;
 uniform float unit;
 /** The shards' headlamp reach (scene/headlamp.ts), render units: the distance fall is theirs. 0 keeps the lamp blocks had (Cyberspace TV); below 0, off. */
 uniform float lampReach;
-/** You, in render space, and where the blocks round you begin to fade and are gone, in blocks (EDGE_NEAR, EDGE_FAR); TV's are too far to reach. */
-uniform vec3 edgeAt;
+/** You, and the band of drops, as in the vertex shader; TV's are too far to reach. */
+uniform vec3 youCell;
 uniform float edgeNear;
 uniform float edgeFar;
-varying vec3 vRender;
+varying vec3 vField;
 /** GLOW in Settings: 1 lets the glowing texels feed the world bloom. */
 uniform float glow;
 /** 1 for the see-through pass: drawn part clear, never blooming. */
@@ -178,6 +281,7 @@ varying float vDist;
 varying vec3 vNormal;
 #ifdef TV_CUTAWAY
 // Cyberspace TV's ant-farm cutaway (lib/tv/terrainCamera.ts): the cut-out the game's camera uses (game/occlusion.ts cutShare), term for term.
+varying vec3 vCutWorld;
 uniform vec3 uCutEye;
 uniform vec3 uCutTarget;
 uniform float uCutRadius;
@@ -192,7 +296,7 @@ void main() {
   if (uCutParams.z > 0.0) {
     vec3 cutAb = uCutTarget - uCutEye;
     float cutLen = max(length(cutAb), 1e-6);
-    vec3 cutP = vRender - uCutEye;
+    vec3 cutP = vCutWorld - uCutEye;
     float cutS = dot(cutP, cutAb) / cutLen;
     float cutC = clamp(cutS, 0.0, cutLen) / cutLen;
     float cutD = length(cutP - cutAb * cutC);
@@ -200,7 +304,7 @@ void main() {
     float cut = uCutParams.z * (1.0 - uCutKeep)
       * (1.0 - smoothstep(cutR * uCutSoft, cutR, cutD))
       * (1.0 - smoothstep(uCutParams.x - 0.2, uCutParams.x, cutS))
-      * step(uCutParams.y, vRender.y);
+      * step(uCutParams.y, vCutWorld.y);
     if (cut > 0.0 && gfBayer4(gl_FragCoord.xy) + 0.03125 < cut) discard;
   }
 #endif
@@ -243,9 +347,9 @@ void main() {
     shine *= mix(${AO_DARK.toFixed(3)}, 1.0, l.a);
   }
   vec3 col = tex.rgb * vShade * lamp * shine * (1.0 - em) + tex.rgb * em * 1.15;
-  // Chebyshev from you, as the chunks are held: the field's axes are the scene's, turned and scaled.
-  vec3 edgeD = abs(vRender - edgeAt) / unit;
-  float fog = max(smoothstep(fogNear, fogFar, gib), smoothstep(edgeNear, edgeFar, max(edgeD.x, max(edgeD.y, edgeD.z))));
+  // Dimmed toward the fog across the band before the block drops (edgeShare): Chebyshev from you, as the chunks are held.
+  vec3 edgeD = abs(vField - youCell);
+  float fog = max(smoothstep(fogNear, fogFar, gib), ${EDGE_DIM.toFixed(2)} * smoothstep(edgeNear, edgeFar, max(edgeD.x, max(edgeD.y, edgeD.z))));
   col = mix(col, bg, fog);
   // Rock writes the world's untagged colour (alpha 0): the world bloom passes it by, as it passes a shard's face.
   // A glowing texel writes alpha 1 while GLOW is on, and blooms.
@@ -269,8 +373,8 @@ export interface FieldReach {
   fogColor: Color
   /** The shards' headlamp reach in render units, or null with the headlamp off. */
   lampReach: number | null
-  /** You, in render space: the blocks fade from EDGE_NEAR to EDGE_FAR blocks from here. */
-  edgeAt: Vector3
+  /** You, your gibson's centre in cs offsets from the field's origin: the blocks drop out from EDGE_NEAR to EDGE_FAR blocks from here. */
+  youCell: Vector3
 }
 
 export interface TerrainMaterial {
@@ -281,8 +385,8 @@ export interface TerrainMaterial {
   setView: (unit: number, glow: boolean, shading?: boolean, headlamp?: boolean) => void
   /** Your own field's fog, lamp and edge (FieldReach), each frame; without it (Cyberspace TV) the blocks keep FOG_NEAR, FOG_FAR, their old lamp and no edge. */
   setReach: (r: FieldReach) => void
-  /** A chunk's two materials (solid and see-through) reading its own light, the chunk at `off` (chunk offsets); dispose them with the chunk. The texture is the caller's. */
-  forChunk: (light: Data3DTexture, off?: readonly [number, number, number]) => { material: ShaderMaterial; clearMaterial: ShaderMaterial }
+  /** A chunk's two materials (solid and see-through) reading its own light (null: full light, as before it is worked out or with Block shading off), the chunk at `off` (chunk offsets); dispose them with the chunk. The texture is the caller's. */
+  forChunk: (light: Data3DTexture | null, off?: readonly [number, number, number]) => { material: ShaderMaterial; clearMaterial: ShaderMaterial }
   /** The light of a glowing block in hand (lib/terrain/heldLight.ts computeHeldLight's bytes), its cube's lowest corner in cells of the field; null puts it out. */
   setHeld: (bytes: Uint8Array | null, corner?: readonly [number, number, number]) => void
   dispose: () => void
@@ -369,7 +473,7 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       eyeReach: { value: EYE_LAMP.reach },
       lampReach: { value: 0 },
       // No edge until setReach gives one (TV never does).
-      edgeAt: { value: new Vector3() },
+      youCell: { value: new Vector3() },
       edgeNear: { value: 1e9 },
       edgeFar: { value: 2e9 },
     },
@@ -391,10 +495,11 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
   material.uniforms.heldOn = { value: 0 }
   material.uniforms.heldAt = { value: new Vector3() }
   material.uniforms.chunkAt = { value: new Vector3(NO_CHUNK, NO_CHUNK, NO_CHUNK) }
+  material.uniforms.chunkFold = { value: new Vector3() }
   // A clone shares the program; its uniforms are put back to the shared ones (a clone copies the atlas texture, which would upload again).
-  const see = (m: ShaderMaterial, light: Data3DTexture, at: { value: Vector3 } = material.uniforms.chunkAt): ShaderMaterial => {
+  const see = (m: ShaderMaterial, light: Data3DTexture, at: { value: Vector3 } = material.uniforms.chunkAt, folded: { value: Vector3 } = material.uniforms.chunkFold): ShaderMaterial => {
     const c = m.clone()
-    c.uniforms = { ...material.uniforms, seeThrough: { value: 1 }, light: { value: light }, chunkAt: at }
+    c.uniforms = { ...material.uniforms, seeThrough: { value: 1 }, light: { value: light }, chunkAt: at, chunkFold: folded }
     c.transparent = true
     c.depthWrite = false
     c.blending = CustomBlending
@@ -419,14 +524,16 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       u.fogNear.value = r.fogNear; u.fogFar.value = r.fogFar
       ;(u.bg.value as Color).copy(r.fogColor)
       u.lampReach.value = r.lampReach === null ? -1 : Math.max(1e-3, r.lampReach)
-      ;(u.edgeAt.value as Vector3).copy(r.edgeAt)
+      ;(u.youCell.value as Vector3).copy(r.youCell)
       u.edgeNear.value = EDGE_NEAR; u.edgeFar.value = EDGE_FAR
     },
-    forChunk: (light, off) => {
+    forChunk: (lit, off) => {
       const at = { value: off ? new Vector3(32 * off[0], 32 * off[1], 32 * off[2]) : new Vector3(NO_CHUNK, NO_CHUNK, NO_CHUNK) }
+      const folded = { value: new Vector3(...(off ? chunkFold(off) : [0, 0, 0])) }
+      const light = lit ?? full
       const solid = material.clone()
-      solid.uniforms = { ...material.uniforms, light: { value: light }, chunkAt: at }
-      return { material: solid, clearMaterial: see(material, light, at) }
+      solid.uniforms = { ...material.uniforms, light: { value: light }, chunkAt: at, chunkFold: folded }
+      return { material: solid, clearMaterial: see(material, light, at, folded) }
     },
     setHeld: (bytes, corner) => {
       const u = material.uniforms

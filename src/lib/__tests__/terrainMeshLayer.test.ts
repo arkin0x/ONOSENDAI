@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { CELLS, idx } from '../terrain/coords'
-import { borderSlab, meshChunk, slabIndex, FLOATS_PER_VERTEX, type Borders } from '../terrain/mesh'
+import { borderSlab, meshChunk, slabIndex, DROP_GROUP, FLOATS_PER_VERTEX, type Borders } from '../terrain/mesh'
 import { tileTable } from '../terrain/blocks'
 
 const SLATE = 2
@@ -28,9 +28,10 @@ describe('the greedy mesh', () => {
     expect(m.indices.length).toBe(36)
   })
 
-  it('merges a solid chunk into one rectangle a face', () => {
+  it('merges a solid chunk into one rectangle a face, or one a drop group of each face (mesh.ts DROP_GROUP)', () => {
     const b = new Uint8Array(CELLS).fill(SLATE)
-    expect(meshChunk(b, NONE, colours).quads).toBe(6)
+    expect(meshChunk(b, NONE, colours, undefined, undefined, 32).quads).toBe(6)
+    expect(meshChunk(b, NONE, colours).quads).toBe(6 * (32 / DROP_GROUP) ** 2)
   })
 
   it('keeps kinds apart: two kinds side by side are not one rectangle', () => {
@@ -47,7 +48,8 @@ describe('the greedy mesh', () => {
     const all: Borders = [solid, solid, solid, solid, solid, solid]
     expect(meshChunk(b, all, colours).quads).toBe(0)
     const open = new Uint8Array(1024)
-    expect(meshChunk(b, [open, solid, solid, solid, solid, solid], colours).quads).toBe(1)
+    expect(meshChunk(b, [open, solid, solid, solid, solid, solid], colours, undefined, undefined, 32).quads).toBe(1)
+    expect(meshChunk(b, [open, solid, solid, solid, solid, solid], colours).quads).toBe((32 / DROP_GROUP) ** 2)
   })
 
   it('reads a neighbour\'s border layer from the face that touches', () => {

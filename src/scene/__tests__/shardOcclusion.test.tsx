@@ -20,7 +20,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { commitAnchor, commitScale } from '../../lib/renderFrame'
 import { TerrainWorld } from '../../lib/terrain/world'
-import { EDGE_HIDES } from '../../terrain/terrainMaterial'
+import { blockDropped } from '../../terrain/terrainMaterial'
 import { idx } from '../../lib/terrain/coords'
 import { raycast } from '../../lib/terrain/raycast'
 import { terrainInput } from '../../terrain/terrainInput'
@@ -125,13 +125,25 @@ describe('blockOcclusion: how far along a ray the first block that hides what is
     expect(blockOcclusion(session(), AXES, ray(10))).toBeCloseTo(10 - FRONT_FACE)
   })
 
-  it('is nothing through blocks mostly faded at the edge of those held round you (more than EDGE_HIDES from you): the shard seen through them takes the tap', () => {
+  it('meets exactly the blocks drawn: a block dropped at the edge of those held round you takes no tap, a drawn one always does', () => {
     const s = session()
-    // You stand along x from the slab's cell on the ray (16, 16, 15): 50 blocks off it still hides, 60 off it is mostly background.
-    useCyberspace.setState({ position: { ...ANCHOR, x: ANCHOR.x + 50n } })
+    // The slab's cell on the ray is (16, 16, 15); you stand `dx` blocks along x from the anchor's cell (16, 16, 16).
+    const at = (dx: number): void => { useCyberspace.setState({ position: { ...ANCHOR, x: ANCHOR.x + BigInt(dx) } }) }
+    at(40)
     expect(blockOcclusion(s, AXES, ray(10))).toBeCloseTo(10 - FRONT_FACE)
-    useCyberspace.setState({ position: { ...ANCHOR, x: ANCHOR.x + BigInt(EDGE_HIDES + 2) } })
+    at(70)
     expect(blockOcclusion(s, AXES, ray(10))).toBeNull()
+    // Every step across the band: the tap is blocked exactly when the shader draws the block.
+    let both = 0
+    for (let dx = 40; dx <= 70; dx++) {
+      at(dx)
+      const dropped = blockDropped([16, 16, 15], [16 + dx + 0.5, 16.5, 16.5])
+      const hit = blockOcclusion(s, AXES, ray(10))
+      expect(hit === null).toBe(dropped)
+      both += dropped ? 1 : 0
+    }
+    expect(both).toBeGreaterThan(0)
+    expect(both).toBeLessThan(31)
     useCyberspace.setState({ position: ANCHOR })
   })
 

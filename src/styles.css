@@ -5332,6 +5332,27 @@ select.avatars__input option:checked {
   transform: scale(1.05);
 }
 
+/* Settings > Interface > No HUD (hud/noHud.ts; owner, 2026-12-03): with the
+ * menu closed, the 3D view alone. Every part of the app's screen is hidden
+ * but the view itself (.scene-view), the menu button and a dialog (a crash
+ * note, a confirm: anything that waits for an answer), so a part keeps its
+ * state and is back the moment the menu opens. The menu button stays where it
+ * is, invisible but pressable: a key or a first press shows it, with its key
+ * hint, fading in and out (.app--nohud-shown). */
+.app--nohud > :not(.scene-view):not(.hamburger-menu):not([aria-modal="true"]):not(:has([aria-modal="true"])) {
+  display: none !important;
+}
+:root .app.app--nohud > .hamburger-menu {
+  transition: opacity 0.35s ease, background 0.2s ease, transform 0.2s ease;
+}
+:root[data-hud-slide] .app.app--nohud > .hamburger-menu {
+  transition: opacity 0.35s ease, background 0.2s ease, transform 0.2s ease, var(--hud-slide);
+}
+:root .app.app--nohud:not(.app--nohud-shown) > .hamburger-menu {
+  opacity: 0;
+  cursor: default;
+}
+
 .hamburger-menu:active {
   transform: scale(0.95);
 }
@@ -5951,6 +5972,8 @@ select.avatars__input option:checked {
 .dcard__btn:disabled { opacity: 0.35; cursor: default; }
 .dcard__btn:focus-visible, .dcards__tile:focus-visible, .dstrip:focus-visible, .deploybar__deploy:focus-visible, .deploybar__cancel:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .dcard__typed { padding: 0; border: 0; border-bottom: 1px dashed rgba(200, 245, 255, 0.5); background: none; color: inherit; font: inherit; cursor: text; -webkit-touch-callout: none; }
+/* Typed values are not chamfered: the house white 2px line as an outline (Shift+A / Shift+D land on them too). */
+button.dcard__typed:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 14, 22, 0.9); border-bottom: 1px solid var(--accent); outline: none; }
 .dcard__fieldframe {
   flex: 1 1 auto;
@@ -6105,7 +6128,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   bottom: 14px;
   display: grid;
   grid-template-columns: 56px 62px;
-  grid-template-rows: 40px 26px;
+  /* One row since LOCAL / LIVE moved into the chain chip (2026-12-03): the buttons take the row the switch had,
+     40 + 4 + 26, so the pad above keeps its place and nothing moves. */
+  grid-template-rows: 70px;
   gap: 4px;
   width: var(--controls-width);
 }
@@ -6337,6 +6362,8 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .planechip {
   flex: none;
   align-self: flex-end;
+  /* A button's own outset border off: the chamfer's ring is the only line. */
+  border: 0;
   width: var(--compass-size);
   height: var(--planechip-h);
   display: flex;
@@ -6350,9 +6377,11 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   letter-spacing: 0.14em;
   white-space: nowrap;
   color: var(--plane-c);
-  background: linear-gradient(rgba(var(--plane-rgb), 0.16), rgba(var(--plane-rgb), 0.16)), rgba(6, 14, 22, 0.72);
-  border: 1px solid rgba(var(--plane-rgb), 0.85);
-  border-radius: 9px;
+  /* The house chamfer (hud/ui/chamfer.css, class chamfered): the line is its ring, never a border. */
+  --chamfer: 7px;
+  --border-c: rgba(var(--plane-rgb), 0.85);
+  --fill: linear-gradient(rgba(var(--plane-rgb), 0.16), rgba(var(--plane-rgb), 0.16)), rgba(6, 14, 22, 0.72);
+  background: var(--fill);
   backdrop-filter: blur(6px);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
   cursor: pointer;
@@ -6396,8 +6425,8 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .recentre:focus-visible { --border-w: 2px; --border-c: #fff; }
 .planechip--0 { --plane-c: var(--accent, #00e5ff); --plane-rgb: 0, 229, 255; }
 .planechip--1 { --plane-c: #c07dff; --plane-rgb: 192, 125, 255; }
-.planechip:active { background: linear-gradient(rgba(var(--plane-rgb), 0.4), rgba(var(--plane-rgb), 0.4)), rgba(6, 14, 22, 0.72); }
-.planechip:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.planechip:active { --fill: linear-gradient(rgba(var(--plane-rgb), 0.4), rgba(var(--plane-rgb), 0.4)), rgba(6, 14, 22, 0.72); }
+.planechip:focus-visible { --border-w: 2px; --border-c: #fff; }
 /* TERRAIN's compass is your chunk, a cube that fills it (scene/Compass3D;
  * owner, 2026-11-29: "the new green cube is good but too small to be useful.
  * maybe we should make the box much bigger"): 128px on a phone (84px in every
@@ -10984,22 +11013,12 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   margin-left: 8px;
 }
 
-/* ---------- Chain status, under the LIVE/LOCAL switch (hud/ChainStatus.tsx) ---------- */
-/* The switch never changes; this strip slides in directly under it while
- * there is something to report, and is not drawn otherwise. The commit block
- * grows a row upward to hold it, so the pad above is lifted by the same
- * 24px (the row and its gap) to keep its 8px clearance. */
-.touchops--status {
-  grid-template-rows: 40px 26px 20px;
-}
+/* ---------- Chain status, a notice under the status row since 2026-12-03 (hud/ChainStatus.tsx ChainStatusNotice) ---------- */
 
 .touchpad {
   transition: bottom 160ms ease;
 }
 
-.touchpad.is-lifted {
-  bottom: 116px;
-}
 
 .chainstatus {
   grid-column: 1 / -1;
@@ -12796,13 +12815,6 @@ a.feed__act { text-decoration: none; }
 .app:has(.hosaka-pulse) {
   --walkpad-left: calc(var(--menu-left) + var(--menu-size) + var(--routeov-gap));
 }
-/* The pad lifted a row for the chain status strip (.touchpad.is-lifted,
-   116px): the right column keeps its gap over the taller commit block, and
-   the LOOK ball, which stands on the same number, goes up with it (review
-   of #654). */
-.app:has(.touchpad.is-lifted) {
-  --walkside-bottom: 116px;
-}
 .walkside {
   position: fixed;
   right: var(--controls-right);
@@ -12879,23 +12891,17 @@ a.feed__act { text-decoration: none; }
     left: calc(var(--walkpad-left) + var(--controls-width) + var(--routeov-gap) + var(--hud-mid));
   }
 }
-/* GRAVITY: a chip across the column directly over the commit block, lit
- * while gravity is on, --arc-gap under JUMP and DOWN so a jump never grazes it. */
-.touchpad__key--gravity {
-  font-size: 9px;
-  letter-spacing: 0.14em;
-  color: var(--dim, #7fa6bd);
+/* DOWN while gravity is on reads GRAVITY, lit, and a tap turns gravity off (owner, 2026-12-03: store/downGravity.ts).
+   The same round button in the same place: only its fill and words change, so nothing moves. */
+.walkside .touchpad__key--down.is-gravity:not(:active) {
+  background: rgba(var(--face-rgb), 0.55);
+  border-color: rgb(var(--face-rgb));
 }
-.walkside .touchpad__key--gravity {
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: var(--gravity-h);
-}
-.walkside .touchpad__key--gravity.is-on:not(:active) {
-  color: #fff;
-  background-image: linear-gradient(rgba(255, 59, 107, 0.55), rgba(255, 59, 107, 0.55));
-  border-color: rgba(255, 120, 150, 0.9);
+.walkside .touchpad__key--down.is-gravity .touchpad__sub { font-size: 7px; letter-spacing: 0.1em; padding-left: 0.1em; }
+/* With a mouse in TERRAIN the hotbar's GRAVITY chip (.terrain-gravity) is the one gravity control (review of #1083):
+   DOWN's GRAVITY face gives way, its place kept, and DOWN comes back when gravity goes off. A touch screen keeps the face. */
+@media (hover: hover) and (pointer: fine) {
+  .app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity { visibility: hidden; pointer-events: none; }
 }
 /* A short screen (a phone on its side) has no height for the LOOK ball over GRAVITY under the compass: it stands
    beside the column, inboard of GRAVITY, its bottom over the middle of the screen, so TERRAIN's line and message
@@ -15477,6 +15483,32 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 .terrain-slot--bag { --terrain-line: rgba(124, 255, 196, 0.55); color: var(--terrain); }
 .terrain-slot--bag .terrain-slot__num { color: #fff; }
+/* GRAVITY beside the hotbar, a desktop's only (owner, 2026-12-03): the house chamfer, small, lit mint while on. A touch
+   screen has it on DOWN instead (store/downGravity.ts). */
+.terrain-gravity { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .terrain-gravity {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    align-self: center;
+    height: calc(var(--terrain-slot) - 6px);
+    margin-left: 6px;
+    padding: 0 9px;
+    border: 0;
+    font: inherit;
+    font-size: 9px;
+    letter-spacing: 0.14em;
+    color: var(--dim, #7fa6bd);
+    cursor: pointer;
+    pointer-events: auto;
+    --chamfer: 6px;
+    --border-c: rgba(124, 255, 196, 0.55);
+    --fill: rgba(4, 10, 14, 0.82);
+  }
+  .terrain-gravity.is-on { color: #05070d; --fill: rgba(124, 255, 196, 0.85); --border-c: #7cffc4; }
+  .terrain-gravity:focus-visible { --border-w: 2px; --border-c: #fff; }
+}
 
 /* A block's picture: its tile, pixel for pixel, glowing kinds glowing. */
 .terrain-swatch {
@@ -16132,11 +16164,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   border-color: var(--terrain-mode);
 }
 .app:has(.touchpad--terrain) .walkside :is(.touchpad__key--jump, .touchpad__key--down) { --face-rgb: var(--terrain-mode-rgb); }
-.app:has(.touchpad--terrain) .walkside .touchpad__key--gravity.is-on:not(:active) {
-  color: #05070d;
-  background-image: linear-gradient(rgba(var(--terrain-mode-rgb), 0.85), rgba(var(--terrain-mode-rgb), 0.85));
-  border-color: var(--terrain-mode);
-}
+.app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity:not(:active) { color: #05070d; background: rgba(var(--terrain-mode-rgb), 0.85); }
+.app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity svg { filter: none; }
 
 /* TERRAIN's controls move with the HUD while the menu is open on a wide screen (see "The HUD's edges and the open
    menu"): PLACE and SURVEY with the walk pad they stand beside, the hotbar and the hint with the middle, as the chat does. */
@@ -16185,9 +16214,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
     /* The hotbar row stands over the commit block here: GRAVITY stands directly over the hotbar, 4px over its top. */
     --walkside-lift: 0px;
   }
-  .app:has(.terrainview):has(.touchpad.is-lifted) { --walkside-bottom: calc(116px + var(--terrain-lift)); }
   .app:has(.terrainview) .touchpad { bottom: calc(92px + var(--terrain-lift)); }
-  .app:has(.terrainview) .touchpad.is-lifted { bottom: calc(116px + var(--terrain-lift)); }
   .terrainview { --terrain-slot: var(--terrain-row-slot); }
   /* The hotbar 4px under the lifted row, the row's own gap, where the row stood. */
   .terrainview .terrain-hotbar { bottom: calc(var(--walkside-bottom) - var(--terrain-lift) + 4px); }
@@ -18316,3 +18343,298 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .walklock__hint { transition: opacity 0.3s linear; transform: none; }
 }
+
+/* ---------- The status row, the notices, the small compass (owner, 2026-12-03) ----------
+ *
+ * The decluttered phone (unified-inventory/PROPOSAL-v2.1.md, "build it as
+ * mocked"): one row at the top left, the chain chip (CHAIN, a short bar, the
+ * LIVE dot, the chevron; hud/ChainExplorer.tsx), then NEARBY and who is here
+ * as two small count chips, every one 44px tall so each is a finger's target.
+ * What needs you shows under the row, one line each, in its colour (.notice).
+ * The fold arrow stays on its own line under everything (hud/ChipFold.tsx).
+ * The compass is smaller (52px on a phone, 68px on a desktop) and, in first
+ * person, carries the plane as a letter on its corner (hud/PlaneChip.tsx).
+ * Every chip has the house chamfer (hud/ui/chamfer.css). The row keeps one
+ * size in every state: a state change paints the bar or the dot, nothing
+ * beside it moves.
+ */
+:root {
+  --row-h: 44px;
+  --compass-size: 52px;
+  --planechip-h: 44px;
+}
+/* TERRAIN keeps its big compass (owner, 2026-11-29: "much bigger"), 128px, 112px on its side, 160px on a desktop
+   (the .app:has(.terrainview) rules above); everywhere else it is the mockup's 52px, 68px on a desktop. */
+@media (min-width: 1101px) {
+  :root { --compass-size: 68px; }
+}
+.statusrow {
+  position: relative;
+  display: flex;
+  /* Beside TERRAIN's big compass on a narrow phone, NEARBY and who is here wrap under the chain chip, never under the compass. */
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+  max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px));
+}
+.explorer__toggle--compact {
+  /* A button's own outset border off: the chamfer's ring is the only line. */
+  border: 0;
+  pointer-events: auto;
+  height: var(--row-h);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  flex: none;
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.16em;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: none;
+  --chamfer: 7px;
+  --border-c: rgba(0, 229, 255, 0.4);
+  --fill: rgba(4, 10, 16, 0.82);
+  backdrop-filter: blur(6px);
+}
+.explorer__toggle--compact.is-open { --border-c: var(--accent, #00e5ff); }
+.explorer__toggle--compact:active { --fill: rgba(0, 229, 255, 0.22); }
+.explorer__toggle--compact:focus-visible { --border-w: 2px; --border-c: #fff; }
+/* The walk ahead's red line is the chamfer's own line here, never a rounded box clipped at the cuts. */
+.explorer__toggle--compact.has-ahead::after { display: none; }
+.explorer__toggle--compact.is-limit { --border-c: var(--limit); }
+.explorer__icon { color: #5ff3ff; flex: none; }
+.explorer__chev { color: var(--dim); flex: none; transition: transform 160ms ease; }
+.explorer__toggle--compact.is-open .explorer__chev { transform: rotate(180deg); }
+.explorer__bar {
+  position: relative;
+  width: 34px;
+  height: 5px;
+  flex: none;
+  overflow: hidden;
+  background: rgba(0, 229, 255, 0.18);
+}
+.explorer__bar i {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  background: var(--accent, #00e5ff);
+  transition: transform 240ms ease;
+}
+.explorer__toggle--compact.is-sync .explorer__bar,
+.explorer__toggle--compact.is-history .explorer__bar { background: rgba(255, 176, 32, 0.18); }
+.explorer__toggle--compact.is-sync .explorer__bar i,
+.explorer__toggle--compact.is-history .explorer__bar i { background: var(--warn); }
+.explorer__toggle--compact.is-bad .explorer__bar { background: rgba(255, 90, 90, 0.2); }
+.explorer__toggle--compact.is-bad .explorer__bar i { background: var(--danger); }
+/* The LIVE dot (ruled 2026-12-03, B): green and lit for LIVE, grey with a slash for LOCAL. */
+.livedot {
+  position: relative;
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+}
+.livedot--live { background: #52e39f; box-shadow: 0 0 6px #52e39f, 0 0 2px #fff; }
+.livedot--local { background: #6b7c86; }
+.livedot--local::after {
+  content: '';
+  position: absolute;
+  left: -2px;
+  top: 3.5px;
+  width: 13px;
+  height: 2px;
+  background: #e6eef5;
+  transform: rotate(-45deg);
+  box-shadow: 0 0 0 1px rgba(4, 10, 16, 0.9);
+}
+/* The walk ahead's ticks sit in the chip's bottom edge, under the words. */
+.explorer__toggle--compact .aheadbar { bottom: 4px; }
+/* The count chips: an icon and a number, 44px square at the least. */
+.statchip-wrap { display: contents; }
+.statchip {
+  border: 0;
+  pointer-events: auto;
+  height: var(--row-h);
+  min-width: var(--row-h);
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 9px;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  --chamfer: 7px;
+  --border-c: rgba(0, 229, 255, 0.3);
+  --fill: rgba(4, 10, 16, 0.78);
+  backdrop-filter: blur(6px);
+}
+.statchip:active { --fill: rgba(0, 229, 255, 0.22); }
+.statchip:focus-visible { --border-w: 2px; --border-c: #fff; }
+.statchip--nearby svg { color: #5ff3ff; }
+.statchip--presence svg { color: #ffb020; }
+.statchip.is-fresh { --border-c: rgba(255, 138, 31, 0.7); }
+.statchip.is-open { --border-c: var(--accent, #00e5ff); }
+.statchip.is-arrival { --border-c: rgba(255, 176, 32, 0.9); }
+.statchip__plus { color: #ff8a1f; font-size: 9.5px; font-weight: 700; }
+/* The names, dropped under the row from its left edge (the row itself never grows). */
+.presence--drop {
+  position: absolute;
+  top: calc(var(--row-h) + 6px);
+  left: 0;
+  z-index: 3;
+  width: max-content;
+  min-width: 220px;
+  max-width: calc(100vw - var(--instruments-x) - 12px);
+  border-color: rgba(255, 176, 32, 0.5);
+}
+.presence__droptop { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 8px 2px 12px; }
+/* A notice: one line under the row, in its colour, a tap does what the words say. */
+.hudnotice {
+  border: 0;
+  pointer-events: auto;
+  /* A finger's 44px: a notice is a button. */
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px));
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: manipulation;
+  --chamfer: 6px;
+  --fill: rgba(4, 10, 16, 0.86);
+  --notice-c: var(--accent, #00e5ff);
+  --border-c: var(--notice-c);
+  backdrop-filter: blur(6px);
+}
+.hudnotice:disabled { cursor: default; }
+.hudnotice__icon { color: var(--notice-c); flex: none; }
+.hudnotice__words { overflow: hidden; text-overflow: ellipsis; }
+.hudnotice--warn { --notice-c: var(--warn); }
+.hudnotice--bad { --notice-c: var(--danger); }
+.hudnotice--info { --notice-c: var(--accent, #00e5ff); }
+.hudnotice[aria-pressed='true'] { --fill: rgba(0, 40, 48, 0.9); }
+.hudnotice:active { --fill: rgba(0, 229, 255, 0.2); }
+.hudnotice:focus-visible { --border-w: 2px; --border-c: #fff; }
+.explorer.linescrub:empty { display: none; }
+/* The fluid pause's word: under the row now, a line of its own (it stood beside the chip, where NEARBY is). */
+/* The fluid pause's word: laid over the space under the chain chip, absolutely placed, no pointer, so its pauses and
+   returns during WALK move nothing (it stood beside the chip, where NEARBY is now). */
+.explorer:has(> .fluidnote) { position: relative; }
+.explorer > .fluidnote { left: 0; top: calc(var(--row-h) + 6px); transform: none; z-index: 4; max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve)); }
+/* While it shows, the notice line under it steps out of sight and out of reach, its place kept: a notice under the
+   note can never take a tap meant for the note (review of #1081), and nothing moves as the note comes and goes. */
+.explorer:has(> .fluidnote.is-on) ~ .hudnotices { visibility: hidden; pointer-events: none; }
+/* The publishing strip, a notice under the row (it stood under LIVE/LOCAL on the pad). */
+/* The notice line (hud/NoticeLine.tsx): the most important notice, +N beside it for the rest; open, all of them. */
+.hudnotices { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+.hudnotices__first { display: flex; gap: 6px; max-width: 100%; }
+.hudnotices__more {
+  border: 0;
+  pointer-events: auto;
+  flex: none;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: #fff;
+  cursor: pointer;
+  touch-action: manipulation;
+  --chamfer: 6px;
+  --border-c: rgba(0, 229, 255, 0.45);
+  --fill: rgba(4, 10, 16, 0.86);
+  backdrop-filter: blur(6px);
+}
+.hudnotices__more:focus-visible { --border-w: 2px; --border-c: #fff; }
+/* LOCAL and LIVE where the chain chip is not drawn (BUILD, ?nochip=1, the tour): the dot, its switch dropping under the row. */
+.livechip__drop { position: absolute; top: calc(var(--row-h) + 6px); left: 0; z-index: 3; width: max-content; }
+/* Why the view menu's HYPERSPACE is greyed: the line's own words under it. */
+.hyper__why { display: block; margin-left: 6px; font-size: 8px; letter-spacing: 0.12em; color: var(--dim); }
+/* The open chip: LOCAL and LIVE first, then the counts the closed chip no longer prints. */
+.explorer__body { gap: 6px; }
+/* The open chip stops short of the compass, as the row does, whatever the compass's size. */
+.explorer__chiprow ~ .explorer__body { max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)); }
+.liveswitch { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid rgba(0, 229, 255, 0.18); }
+.liveswitch:last-child { padding-bottom: 0; border-bottom: 0; }
+.liveswitch__head { font-size: 8px; letter-spacing: 0.2em; color: var(--dim); }
+.liveswitch__row { display: flex; gap: 6px; }
+.liveswitch__opt {
+  border: 0;
+  flex: 1 1 0;
+  min-width: 96px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  color: #cfefff;
+  cursor: pointer;
+  touch-action: manipulation;
+  --chamfer: 7px;
+  --border-c: rgba(0, 229, 255, 0.3);
+  --fill: rgba(6, 14, 22, 0.9);
+}
+.liveswitch__opt--local.is-on { --border-c: #cfefff; --fill: #cfefff; color: #05070d; font-weight: 800; }
+.liveswitch__opt--live.is-on { --border-c: #52e39f; --fill: #52e39f; color: #05070d; font-weight: 800; }
+.liveswitch__opt:focus-visible { --border-w: 2px; --border-c: #fff; }
+.liveswitch__line { font-size: 9px; letter-spacing: 0.06em; line-height: 1.45; color: #cfefff; white-space: normal; max-width: 300px; }
+.liveswitch__line--kept { color: var(--warn); }
+.explorer__count { font-size: 9px; letter-spacing: 0.16em; color: #9fc3d3; }
+.explorer__count b { color: #fff; font-size: 11px; letter-spacing: 0.08em; }
+/* The plane: a letter on the compass's corner in first person; the button (as wide as the compass, 44px, its key under the word) elsewhere. */
+.planeletter {
+  position: absolute;
+  right: 4px;
+  top: calc(var(--compass-size) - 13px);
+  z-index: 11; /* over the compass canvas (.compass-3d, 10) */
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+.planeletter--0 { color: #5ff3ff; }
+.planeletter--1 { color: #c88bff; }
+.planechip { flex-direction: column; gap: 3px; font-size: 7.5px; letter-spacing: 0.1em; }
+.planechip__key { font-size: 7px; color: var(--dim); letter-spacing: 0.1em; }
+.viewmenu__plane { width: 100%; height: 44px; margin-bottom: 6px; }
+.hyper__btn--line {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 6px;
+  color: var(--accent, #00e5ff);
+  border-color: rgba(0, 229, 255, 0.5);
+  background: rgba(0, 229, 255, 0.06);
+}
+.hyper__btn--line:hover:not(:disabled) { background: rgba(0, 229, 255, 0.16); }

@@ -36,7 +36,7 @@ import { newShard } from 'sno-core/shards'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useShards } from '../../store/useShards'
 import { useWorkshop } from '../../store/useWorkshop'
-import { DeployBar } from '../DeployBar'
+import { DeployBar, deckKeysOff, pressMain } from '../DeployBar'
 import { ORIGINAL_DNAS } from '../../lib/seeds/originalDnas'
 
 /** The cards' ids in the order the pager shows them. */
@@ -61,7 +61,7 @@ beforeEach(() => {
 })
 
 describe('the deploy cards\' order', () => {
-  it('a shard: TURN, SCALE, HEIGHT, STEP, then WALK, then the bag', () => {
+  it('a shard: TURN, SCALE, HEIGHT, STEP, then COLLISION (its id still walk), then the bag', () => {
     const model = { ...newShard('order-shard'), id: 'order-shard' }
     useWorkshop.setState({ shards: [model] })
     useShards.getState().startDeployShard(model.id)
@@ -105,5 +105,52 @@ describe('the deploy cards\' order', () => {
       expect(four.length, l.join(' ')).toBeGreaterThan(0)
       expect(l.slice(0, four.length), l.join(' ')).toEqual(four)
     }
+  })
+})
+
+describe('COLLISION (owner, 2026-12-03: "rename the WALK button to COLLISION")', () => {
+  it('the card WALK was is named COLLISION on its card and its pager tile, with a wall for its icon', () => {
+    const model = { ...newShard('collision-shard'), id: 'collision-shard' }
+    useWorkshop.setState({ shards: [model] })
+    useShards.getState().startDeployShard(model.id)
+    for (const store of [useShards, useCyberspace] as const) Object.assign(store.getInitialState(), store.getState())
+    const html = renderToStaticMarkup(<DeployBar />)
+    const tile = html.match(/<button[^>]*data-card="walk"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? ''
+    expect(tile).toContain('aria-label="COLLISION"')
+    expect(tile).toContain('lucide-brick-wall')
+    expect(html).toContain('aria-label="COLLISION, ')
+    expect(html).not.toMatch(/aria-label="WALK[,"]/)
+  })
+})
+
+describe('Ctrl+Enter, the bar\'s main button', () => {
+  it('presses it as a tap would, and only when a tap would answer', () => {
+    const click = vi.fn()
+    expect(pressMain({ disabled: false, click } as unknown as HTMLButtonElement)).toBe(true)
+    expect(click).toHaveBeenCalledTimes(1)
+    expect(pressMain({ disabled: true, click } as unknown as HTMLButtonElement)).toBe(false)
+    // HOSAKA's ask has the row: no main button, nothing pressed.
+    expect(pressMain(null)).toBe(false)
+    expect(click).toHaveBeenCalledTimes(1)
+  })
+
+  it('the main button says its key to a screen reader', () => {
+    const model = { ...newShard('ctrl-enter-shard'), id: 'ctrl-enter-shard' }
+    useWorkshop.setState({ shards: [model] })
+    useShards.getState().startDeployShard(model.id)
+    for (const store of [useShards, useCyberspace] as const) Object.assign(store.getInitialState(), store.getState())
+    expect(renderToStaticMarkup(<DeployBar />)).toMatch(/class="deploybar__deploy chamfered" aria-keyshortcuts="Control\+Enter"/)
+  })
+
+  it('the bar\'s keys are not its own walking or with the workshop open', () => {
+    useCyberspace.setState({ walking: false })
+    useWorkshop.setState({ open: false })
+    expect(deckKeysOff()).toBe(false)
+    useCyberspace.setState({ walking: true })
+    expect(deckKeysOff()).toBe(true)
+    useCyberspace.setState({ walking: false })
+    useWorkshop.setState({ open: true })
+    expect(deckKeysOff()).toBe(true)
+    useWorkshop.setState({ open: false })
   })
 })

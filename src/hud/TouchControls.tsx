@@ -14,12 +14,10 @@
  * screen, exactly as the keyboard does, so the pad obeys a free orbit the same
  * way WASD does and the two can never disagree about which way is up.
  *
- * The LOCAL/LIVE switch under COMMIT is the identity's only publishing
- * control, and going LIVE asks first. Only that direction: LOCAL takes
- * something back off the wire's path and needs no ceremony, while LIVE is the
- * decision that the next thing you do is seen, and it carries everything
- * already signed out with it (see lib/release.ts). Cancelling leaves the
- * switch exactly where it was, on LOCAL.
+ * The LOCAL/LIVE switch that stood under COMMIT is in the chain chip's open
+ * body now (hud/LiveSwitch.tsx; owner, 2026-12-02 and 2026-12-03), with its
+ * confirm, and the chain status strip under it is a notice under the status
+ * row (hud/ChainStatus.tsx ChainStatusNotice).
  *
  * The commit slot is also the pad's mode switch (arkinox, 2026-10-13,
  * 2026-11-02 and 2026-11-11; store/padMode.ts): HOP, the resting state,
@@ -65,21 +63,20 @@
  * were. The walk pad's box is its resting place (a faint ring with MOVE in
  * it), and a finger landing anywhere in the lower left takes it there and
  * then. With a mouse or keys the box prints W A S D instead
- * (hooks/useFingerInput.ts). The stick is level only: GRAVITY, JUMP and
- * DOWN are the right thumb's: GRAVITY directly over the commit block, then
- * a clear gap, then two round buttons set on a thumb's arc, JUMP higher and
- * inboard, DOWN lower and outboard (owner, 2026-11-28: "make them larger
- * and round, like a game controller, and angle them for comfort (down
- * button slightly lower than jump)"; "The gravity button should go
- * directly above the mode buttons and then have a gap between it and the
- * jump and down buttons").
+ * (hooks/useFingerInput.ts). The stick is level only: JUMP and DOWN are
+ * the right thumb's, two round buttons set on a thumb's arc over the commit
+ * block, JUMP higher and inboard, DOWN lower and outboard (owner,
+ * 2026-11-28: "make them larger and round, like a game controller, and
+ * angle them for comfort (down button slightly lower than jump)"). DOWN
+ * doubles as GRAVITY (owner, 2026-12-03: store/downGravity.ts), so the
+ * GRAVITY chip that stood over the commit block is gone and JUMP and DOWN
+ * keep their places.
  */
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowBigDownDash, ArrowBigUpDash, Box, Globe, Scan } from 'lucide-react'
-import { ConfirmModal } from './ConfirmModal'
+import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Globe, Scan } from 'lucide-react'
+import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { busyLabel, samePosition, useCyberspace } from '../store/useCyberspace'
-import { DEFAULT_RELAY } from '../store/useRelays'
 import { moveDirection, type MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
 import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
@@ -89,7 +86,6 @@ import { useAtLastSpot } from './DeployBar'
 import { ACTION_LABEL, useNextAction, useOffer } from '../store/useOffer'
 import { useUiHints } from '../store/useUiHints'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
-import { ChainStatusStrip, useChainStatus } from './ChainStatus'
 import { moveUnderWay } from '../lib/buildCursor'
 import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
@@ -109,20 +105,8 @@ import { useNewcomerView, useRevealClass } from '../newcomer/useNewcomer'
 import { say } from '../newcomer/names'
 import type { RevealId } from '../newcomer/reveal'
 
-/**
- * arkinox's wording, kept exactly as he wrote it, bullet shapes and blank
- * lines included: `.modal__pre` is `white-space: pre-wrap` so the line
- * breaks and the leading space on the first bullet survive to the screen.
- */
-export const GO_LIVE_BODY = [
-  'LIVE means actions you take and things you hide in cyberspace are published to relays so others can see them. LOCAL holds your chain and what you hide on this device privately.',
-  '',
-  'If you switch to LIVE,',
-  ' - your next movement action will be published as well as your entire chain history',
-  '- hidden objects stay LOCAL until each one is published by clicking the LIVE button next to it',
-  '',
-  'Switch to LIVE now?',
-].join('\n')
+/** arkinox's go-LIVE words, with the switch in the chain chip now (hud/LiveSwitch.tsx); kept here for the tour's import. */
+export { GO_LIVE_BODY } from './LiveSwitch'
 
 /** The mode button's word for each mode it can name. */
 const MODE_WORD: Record<PadMode, string> = { hop: 'HOP', view: 'VIEW', walk: 'WALK', build: 'BUILD', scan: 'SCAN', terrain: 'TERRAIN' }
@@ -173,6 +157,14 @@ export interface PadKey {
   hold?: HeldDir
   /** The aria-label, when it says more than the title. */
   label?: string
+  /** A state class on the button, as `is-<tone>` (DOWN's GRAVITY face: 'gravity'). */
+  tone?: string
+  /** WALK: heard first on a press; true when it took the press, and the key then holds nothing (DOWN's double press). */
+  onPress?: () => boolean
+  /** One press, one act: never repeated while held (DOWN's GRAVITY face, padTap). */
+  single?: boolean
+  /** aria-pressed, for a key that is a switch (DOWN's GRAVITY face: true, gravity is on). */
+  pressed?: boolean
 }
 
 /**
@@ -186,13 +178,13 @@ export interface PadKey {
  * | JUMP | Space (R too under GRAVITY) |
  * | DOWN | C (F too under GRAVITY) |
  *
- * Under GRAVITY JUMP is a jump, and DOWN moves nothing but absorbs a bounce
- * pressed just before the landing, or every landing while held
- * (store/useWalk.ts (E), ruled D5),
- * so it stays on: on a phone it is the only way to absorb one (review of
- * #649). JUMP pressed again in the air is a double jump (store/useWalk.ts
- * (F)). With gravity off, JUMP and DOWN are one cell up and down. Both
- * stand on the right of the screen (.walkside), round, on a thumb's arc.
+ * Under GRAVITY JUMP is a jump, and DOWN's button is GRAVITY: a single tap
+ * (no repeat) turns gravity off (store/downGravity.ts). Absorbing a bounce is
+ * the keyboard's alone now (C or F, store/useWalk.ts (E), ruled D5). JUMP
+ * pressed again in the air is a double jump (store/useWalk.ts (F)). With
+ * gravity off, JUMP and DOWN are one cell up and down, and a quick double
+ * press of DOWN turns gravity on. Both stand on the right of the screen
+ * (.walkside), round, on a thumb's arc.
  *
  * Each key holds its direction while pressed (store/walkHold.ts).
  */
@@ -201,8 +193,42 @@ export function walkPad(gravity: boolean, move: (name: MoveName) => () => void):
   const key = (name: MoveName, view = false): Pick<PadKey, 'act' | 'hold'> => ({ act: move(name), hold: walkHeldDir(name, view) })
   return [
     { cell: 'jump', glyph: <ArrowBigUpDash size={24} strokeWidth={2} aria-hidden />, sub: 'JUMP', title: gravity ? 'Jump (Space or R). Press again in the air to double jump.' : 'Jump: up one cell (Space)', keyHint: 'SPACE', ...key('up', true) },
-    { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: gravity ? 'Down: hold to absorb a bounce (C or F)' : 'Down one cell (C)', keyHint: 'C', ...key('down', true) },
+    // DOWN doubles as GRAVITY (store/downGravity.ts, owner 2026-12-03): GRAVITY while gravity is on, a tap turns it
+    // off; DOWN while it is off, a quick double press turns it on.
+    downFace(gravity) === 'gravity'
+      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: 'Gravity is on. Tap to turn it off (Z)', label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
+      : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: 'Down one cell (C). Double press to turn gravity on (Z)', label: 'Down. Double press to turn gravity on', keyHint: 'C', onPress: () => pressDown() === 'gravity', ...key('down', true) },
   ]
+}
+
+/**
+ * A one-press key's handlers (PadKey.single): the act once on pointerdown and
+ * never again while held, so no timer runs that a face swap could strand
+ * (review of #1083: GRAVITY through the repeat re-fired every 110 ms). The
+ * lift also ends any hold of this cell, in case the face changed under the
+ * finger (Z turned gravity on while DOWN was held: DOWN's hold ends here).
+ */
+export function padTap(b: PadKey): {
+  onPointerDown: (e: React.PointerEvent) => void
+  onPointerUp: () => void
+  onPointerCancel: () => void
+  onPointerLeave: () => void
+  onLostPointerCapture: () => void
+  onContextMenu: (e: React.MouseEvent) => void
+} {
+  const end = (): void => holdEnd(`pad:${b.cell}`)
+  return {
+    onPointerDown: (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      b.act()
+    },
+    onPointerUp: end,
+    onPointerCancel: end,
+    onPointerLeave: end,
+    onLostPointerCapture: end,
+    ...noCallout,
+  }
 }
 
 /**
@@ -225,6 +251,9 @@ export function padHold(b: PadKey): {
       // Keeps the press off the canvas, and off a scroll or a synthetic click.
       e.preventDefault()
       e.stopPropagation()
+      // Any other key of the pad is no half of DOWN's double press (store/downGravity.ts).
+      if (b.cell !== 'down') otherPadPress()
+      if (b.onPress?.()) return
       holdStart(source, hold)
     },
     onPointerUp: end,
@@ -251,11 +280,6 @@ export function TouchControls(): JSX.Element {
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
   const scaleExp = useCyberspace((s) => s.scaleExp)
-  const live = useCyberspace((s) => s.live)
-  // What the chain's publishing is doing when the switch alone cannot say:
-  // held, a conflict waiting for a choice, or LIVE with nothing reachable.
-  // Null, and not drawn, when there is nothing to report.
-  const chainStatus = useChainStatus()
   const deploying = useShards((s) => s.pending !== null)
   // A copy on the spot the last one landed on: PLACE is refused there.
   const placedHere = useAtLastSpot()
@@ -263,10 +287,6 @@ export function TouchControls(): JSX.Element {
   const selecting = usePortalDraft((s) => s.selecting !== null)
   const selfLoop = useCyberspace((s) => { const held = usePortalDraft.getState().selecting; return held ? leadsToItself(s, held) : false })
   const bind = useRepeatable()
-  // Open only while going LOCAL to LIVE. The switch itself is not moved until
-  // the confirm, so a cancel, a tap on the backdrop, or the component going
-  // away all leave the identity on LOCAL.
-  const [goLive, setGoLive] = useState(false)
   // The scene's covering box reports when the region it draws is a clipped
   // stand-in; the zoom-out key is the remedy, so it echoes that (useUiHints).
   const coveringClipped = useUiHints((s) => s.coveringClipped)
@@ -304,7 +324,7 @@ export function TouchControls(): JSX.Element {
   const walkFrom = useWalk((s) => s.from)
   // Riding a moving object: STOP goes back to where you got on (store/useWalk.ts stopPressed).
   const riding = useWalk((s) => s.riding)
-  // GRAVITY in WALK (store/useWalk.ts): JUMP jumps, DOWN absorbs a bounce.
+  // GRAVITY in WALK (store/useWalk.ts): JUMP jumps, and DOWN's button reads GRAVITY (store/downGravity.ts).
   const gravity = useWalk((s) => s.gravity)
   // A finger on a touch screen: the stick; a mouse or keys: W A S D printed in its place (hooks/useFingerInput.ts).
   const finger = useFingerInput()
@@ -437,7 +457,7 @@ export function TouchControls(): JSX.Element {
     <button
       key={b.cell}
       className={
-        `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}` +
+        `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}${b.tone ? ` is-${b.tone}` : ''}` +
         // Emptied rather than removed: the cell keeps its place in the
         // grid, so the scale keys and the readout stay exactly where the
         // hand already knows to find them.
@@ -446,7 +466,8 @@ export function TouchControls(): JSX.Element {
       title={b.title}
       aria-label={b.label ?? b.title}
       disabled={b.disabled}
-      {...(walking && b.hold ? padHold(b) : bind(b.act))}
+      aria-pressed={b.pressed}
+      {...(b.single ? padTap(b) : walking && b.hold ? padHold(b) : bind(b.act))}
     >
       {b.glyph}
       {b.sub && <span className="touchpad__sub">{b.sub}</span>}
@@ -478,9 +499,9 @@ export function TouchControls(): JSX.Element {
     )
   }
 
-  // WALK's JUMP and DOWN, on the right over the commit block, under GRAVITY.
-  // Not while placing, nor off your head, where the pad stands its
-  // direction keys down; GRAVITY stays, in its place.
+  // WALK's JUMP and DOWN (DOWN doubles as GRAVITY), on the right over the
+  // commit block. Not while placing, nor off your head, where the pad stands
+  // its direction keys down.
   const sideKeys = walking && !deploying && atHead ? pad : []
   // The ring stays out of the newcomer view until the tour reaches BUILD:
   // its slot holds a resting GO instead, so the slot never empties or moves.
@@ -497,7 +518,7 @@ export function TouchControls(): JSX.Element {
 
   return (
     <>
-      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${opsUp && chainStatus ? ' is-lifted' : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
+      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
         {/* The purple cube: the scale key taken to its end, 2^84, in one press.
             It changes the scale and nothing else, so whatever you are looking
             at stays what you are looking at, only seen from the top of the
@@ -568,22 +589,16 @@ export function TouchControls(): JSX.Element {
           kept to the scene between the panels (styles.css .walkstick); on a phone the open menu hides the pad and this. */}
       {walking && atHead && finger && <WalkStickZone terrain={terrainOn} onHeld={setStickHeld} veil={veil('pad.arrows')} />}
 
-      {/* WALK's right: GRAVITY over the commit block, a gap, then JUMP and DOWN, round, on a thumb's arc (owner, 2026-11-28). */}
+      {/* WALK's right: JUMP and DOWN, round, on a thumb's arc (owner, 2026-11-28), where they always stood. GRAVITY is
+          DOWN's other face now (owner, 2026-12-03: store/downGravity.ts), so the chip that stood under them is gone and
+          they keep their places. */}
       {walking && (
-        <div className="walkside" role="group" aria-label="Gravity, jump and down">
-          <button
-            className={`touchpad__key touchpad__key--gravity${gravity ? ' is-on' : ''}${veil('pad.gravity')}`}
-            aria-pressed={gravity}
-            title="Gravity (Z)"
-            aria-label="Gravity"
-            {...noCallout}
-            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useWalk.getState().setGravity(!gravity) }}
-          >GRAVITY<span className="touchpad__keyhint" aria-hidden>Z</span></button>
+        <div className="walkside" role="group" aria-label="Jump and down">
           {sideKeys.map(padKey)}
         </div>
       )}
 
-      {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${chainStatus ? ' touchops--status' : ''}${plain ? ' touchops--plain' : ''}`}>
+      {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}`}>
         {/* RECALL is RESET while a grown region is up (store/useRegion.ts): it
             returns the region to the size it had when region mode started.
             With the cursor on your avatar the slot is WALK, dim, and lit in
@@ -683,44 +698,8 @@ export function TouchControls(): JSX.Element {
           {deploying ? (selecting ? 'CONFIRM' : placedHere ? 'PLACED' : 'PLACE') : computing ? busyLabel(proof) : withKey(say(action ? ACTION_LABEL[action] : 'COMMIT', plain), 'SPACE')}
         </button>
         )}
-        {/* Whether a commit leaves the device. Under COMMIT because that is the
-            only control whose meaning it changes, and a switch rather than a
-            toggle so the current mode is always spelled out, not implied. */}
-        <div className={`touchmode${plain ? ' touchmode--plain' : ''}${veil('pad.publish')}`} role="group" aria-label="Publishing mode">
-          <button
-            className={`touchmode__opt ${live ? '' : 'is-on'}`}
-            aria-pressed={!live}
-            title="Local: sign actions but keep them on this device"
-            {...noCallout}
-            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useCyberspace.getState().setLive(false) }}
-          >{say('LOCAL', plain)}</button>
-          <button
-            className={`touchmode__opt ${live ? 'is-on' : ''}`}
-            aria-pressed={live}
-            title={`Live: your next action publishes it and the whole chain behind it to ${DEFAULT_RELAY.replace(/^wss:\/\//, '')}`}
-            {...noCallout}
-            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (!live) setGoLive(true) }}
-          >{say('LIVE', plain)}</button>
-        </div>
-        {/* Directly under the switch, which itself never changes: it says
-            what was chosen, this says what is happening (ChainStatus.tsx). */}
-        {chainStatus && <ChainStatusStrip status={chainStatus} />}
       </div>}
 
-      {/* Outside the commit block: once it is up it stays up until it is
-          answered, even if the avatar stops being somewhere you can act. */}
-      {goLive && (
-        <ConfirmModal
-          title="Publishing"
-          body={<span className="modal__pre">{GO_LIVE_BODY}</span>}
-          confirmLabel="SWITCH TO LIVE"
-          cancelLabel="CANCEL"
-          danger={false}
-          cardClassName="golive"
-          onConfirm={() => { setGoLive(false); useCyberspace.getState().setLive(true) }}
-          onCancel={() => setGoLive(false)}
-        />
-      )}
     </>
   )
 }

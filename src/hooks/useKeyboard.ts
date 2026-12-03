@@ -15,6 +15,11 @@
  * commits, scrolls or presses a focused button. Z switches WALK's GRAVITY
  * (store/useWalk.ts); the workshop bench's own Z (undo) is never reached
  * from here, since nothing of WALK's is answered with the workshop open.
+ *
+ * BUILD's Z turns what is lined up a quarter about Y (store/buildTurnKey.ts).
+ * Shift with W A S D turns the view 90 degrees everywhere but BUILD: there,
+ * and wherever a deploy is lined up, it drives the deploy bar's cards
+ * (hud/deploy/DeployCards.tsx; owner, 2026-12-03).
  */
 
 import { recentreView } from '../hud/RecentreButton'
@@ -33,6 +38,7 @@ import { nextAction, useOffer } from '../store/useOffer'
 import { moveDirection, type MoveName } from '../lib/moves'
 import type { RotateDirection } from '../lib/space'
 import { stepBuild } from '../store/buildStep'
+import { turnByKey } from '../store/buildTurnKey'
 import { useWalk } from '../store/useWalk'
 import { viewVerticalKey, walkHeldDir, walkMove } from '../lib/walkKeys'
 import { holdEnd, holdReleaseAll, holdStart } from '../store/walkHold'
@@ -290,6 +296,15 @@ export function useKeyboard(): void {
         return
       }
 
+      // Z in BUILD: what is lined up turns a quarter about Y, as the TURN
+      // card's Y button (store/buildTurnKey.ts; owner, 2026-12-03). A held Z
+      // turns once; nothing lined up, or nothing to turn, and Z does nothing.
+      if (event.code === 'KeyZ' && building && !event.shiftKey) {
+        event.preventDefault()
+        if (!event.repeat && !modalUp()) turnByKey()
+        return
+      }
+
       // T: TERRAIN from any mode, switched off in MODES too, as every mode's key (store/padMode.ts enterTerrainMode); not for newcomers, in the tour, /demo or TV.
       if (event.code === 'KeyT' && !useTerrain.getState().active) {
         event.preventDefault()
@@ -479,6 +494,10 @@ export function useKeyboard(): void {
         const rotation = ROTATE_KEYS[event.code]
         if (!rotation) return
         event.preventDefault()
+        // Not in BUILD, nor with a deploy lined up (owner, 2026-12-03: "Shift+WASD
+        // still rotates the world in BUILD. Remove it in BUILD"): there Shift with
+        // W A S D drives the deploy bar's cards (hud/deploy/DeployCards.tsx).
+        if (building || useShards.getState().pending) return
         // Starting a rotate ends any backward fly Shift had begun, so you steer
         // by rotation without the view sliding back under you.
         useViewFly.getState().setKey(0)

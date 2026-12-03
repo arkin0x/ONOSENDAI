@@ -73,18 +73,22 @@ afterEach(async () => {
   useMutes.setState({ muted: { ...useMutes.getState().muted, pubkeys: new Set() } } as never)
 })
 
+// Compact in the status row since 2026-12-03: the people icon and the count, the words in its label.
+const head = (m: Mounted) => m.all().find((h) => h.type === 'button' && String(h.props.className).split(' ').includes('statchip--presence'))!
+const labelOf = (m: Mounted): string => String(head(m).props['aria-label'])
+const open = async (m: Mounted): Promise<void> => { (head(m).props.onClick as () => void)(); await vi.waitFor(() => expect(head(m).props['aria-expanded']).toBe(true)) }
 const rowButtons = (m: Mounted) => m.all().filter((h) => h.type === 'button' && String(h.props.className).includes('presence__target'))
 
 describe('your targets in "N IN THIS SECTOR"', () => {
   it('counts a target with everyone else nearby, never you or anyone blocked', async () => {
     chip = await mount(<PresenceChip />)
-    expect(chip.says('2 IN THIS SECTOR')).toBe(true)
+    expect(labelOf(chip)).toBe('2 IN THIS SECTOR')
     expect(usePresence.getState().others().map((p) => p.pubkey).sort()).toEqual([FRIEND, STRANGER])
   })
 
   it('lists a target in recency order, not first, its button reading TARGETED', async () => {
     chip = await mount(<PresenceChip />)
-    await chip.press('IN THIS SECTOR')
+    await open(chip)
     const buttons = rowButtons(chip)
     // The stranger acted more recently, so stands above the target.
     expect(buttons.map(textOf)).toEqual(['TARGET', 'TARGETED'])
@@ -96,11 +100,11 @@ describe('your targets in "N IN THIS SECTOR"', () => {
 
   it('tapping TARGETED stops targeting and the row stays, now TARGET; TARGET targets', async () => {
     chip = await mount(<PresenceChip />)
-    await chip.press('IN THIS SECTOR')
+    await open(chip)
     await chip.press(/^TARGETED$/)
     expect(useCyberspace.getState().targets[FRIEND]).toBeUndefined()
     expect(rowButtons(chip).map(textOf)).toEqual(['TARGET', 'TARGET'])
-    expect(chip.says('2 IN THIS SECTOR')).toBe(true)
+    expect(labelOf(chip)).toBe('2 IN THIS SECTOR')
     // The friend's row is the second; press its button directly.
     ;(rowButtons(chip)[1].props.onClick as () => void)()
     await vi.waitFor(() => expect(rowButtons(chip!).map(textOf)).toEqual(['TARGET', 'TARGETED']))
@@ -111,7 +115,8 @@ describe('your targets in "N IN THIS SECTOR"', () => {
   it('shows the chip when the only one here is a target', async () => {
     usePresence.setState({ people: { [FRIEND]: person(FRIEND, 300) } })
     chip = await mount(<PresenceChip />)
-    expect(chip.says('1 IN THIS SECTOR')).toBe(true)
+    expect(labelOf(chip)).toBe('1 IN THIS SECTOR')
+    expect(textOf(head(chip))).toBe('1')
   })
 })
 
@@ -120,7 +125,7 @@ describe('a picture in the list opens the profile', () => {
 
   it('tapping a row\'s picture opens that person\'s profile, and closing it comes back to the list, still open', async () => {
     chip = await mount(<PresenceChip />)
-    await chip.press('IN THIS SECTOR')
+    await open(chip)
     const pics = pictures(chip)
     // One per row, in the list's order: the stranger (more recent), then the friend.
     expect(pics).toHaveLength(2)
@@ -132,12 +137,12 @@ describe('a picture in the list opens the profile', () => {
     useProfileView.getState().close()
     await vi.waitFor(() => expect(useProfileView.getState().pubkey).toBe(null))
     expect(rowButtons(chip)).toHaveLength(2)
-    expect(String(chip.all().find((h) => String(h.props.className).includes('presence__head'))?.props['aria-expanded'])).toBe('true')
+    expect(head(chip).props['aria-expanded']).toBe(true)
   })
 
   it('a picture is not the TARGET button: tapping it targets nobody', async () => {
     chip = await mount(<PresenceChip />)
-    await chip.press('IN THIS SECTOR')
+    await open(chip)
     ;(pictures(chip)[0].props.onClick as (e: { stopPropagation: () => void; preventDefault: () => void }) => void)({ stopPropagation: () => {}, preventDefault: () => {} })
     expect(useProfileView.getState().pubkey).toBe(STRANGER)
     expect(useCyberspace.getState().targets[STRANGER]).toBeUndefined()

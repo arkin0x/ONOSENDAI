@@ -4,15 +4,17 @@ import { INSTRUMENT_GROUPS, InstrumentStack } from '../InstrumentStack'
 import { TOAST_MS, toastClockMs } from '../../store/useToast'
 
 describe('the instrument stack groups (arkinox, 2026-10-14)', () => {
-  it('draws RETURN chips on top, status in the middle, toasts at the bottom', () => {
-    expect(INSTRUMENT_GROUPS).toEqual(['return', 'status', 'toast'])
+  it('draws the status row first, then RETURN chips, status in the middle, toasts at the bottom', () => {
+    expect(INSTRUMENT_GROUPS).toEqual(['row', 'return', 'status', 'toast'])
   })
 
   it('keeps that order whatever order the groups are handed in', () => {
     const html = renderToStaticMarkup(
-      <InstrumentStack groups={{ toast: <i>toast</i>, status: <i>status</i>, return: <i>return</i> }} />,
+      <InstrumentStack groups={{ toast: <i>toast</i>, status: <i>status</i>, return: <i>return</i>, row: <i>row</i> }} />,
     )
     const at = (s: string): number => html.indexOf(`<i>${s}</i>`)
+    expect(at('row')).toBeGreaterThanOrEqual(0)
+    expect(at('row')).toBeLessThan(at('return'))
     expect(at('return')).toBeGreaterThanOrEqual(0)
     expect(at('return')).toBeLessThan(at('status'))
     expect(at('status')).toBeLessThan(at('toast'))

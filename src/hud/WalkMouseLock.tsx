@@ -9,8 +9,8 @@
  * So nothing is aimed while captured: a click frees the mouse and does
  * nothing else, and the pointer is back to tap a shard, a door or a chest as
  * ever; a tap on open scene takes the mouse again (App's scene tap,
- * recaptureOnTap). Nearby, the pad's keys (JUMP, DOWN, GRAVITY, the plane,
- * STOP) and every other key work captured or not.
+ * recaptureOnTap). Nearby, the pad's keys (JUMP, DOWN and its GRAVITY face,
+ * the plane, STOP) and every other key work captured or not.
  *
  * The hint is one calm line low in the middle that fades in and out: the
  * first capture says how to free the mouse, and a moment after it is freed

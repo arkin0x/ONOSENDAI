@@ -13,6 +13,7 @@
  */
 
 import { useEffect, useState } from 'react'
+import { ModalClose } from './ui/ModalClose'
 import { Users } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
 import { sectorKey, sectorPeople, usePresence, type Person } from '../store/usePresence'
@@ -128,20 +129,34 @@ export function PresenceChip(): JSX.Element | null {
   const label = others.length > 0 ? `${others.length} IN THIS SECTOR` : loading ? 'SCANNING' : 'NOBODY IN THIS SECTOR'
   const title = "Tap for what this is doing. An arrival lights this chip"
     + (muted ? "; the sound is off, which is the chat's mute." : " and chimes; the chat's mute silences it.")
+  // Compact, in the status row (owner, 2026-12-03): the people icon and the count. Open, the names drop
+  // under the row (anchored to the row, styles.css .presence--drop), so the row itself never grows or moves.
   return (
-    <div className={`hyperbar presence ${open ? 'is-open' : ''} ${lit ? 'is-arrival' : ''}`} role="status">
-      <button className="presence__head" onClick={() => setOpen((o) => !o)} aria-expanded={open} title={title}>
-        <Users size={12} strokeWidth={2.25} aria-hidden />
-        <span className="hyperbar__label">{label}</span>
-        {open && <span className="presence__close" aria-hidden="true">✕</span>}
+    <div className={`statchip-wrap${open ? ' is-open' : ''}`} role="status">
+      <button
+        type="button"
+        className={`statchip statchip--presence chamfered${open ? ' is-open' : ''}${lit ? ' is-arrival' : ''}`}
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-label={label}
+        title={title}
+      >
+        <Users size={13} strokeWidth={2.25} aria-hidden />
+        <span className="statchip__n">{others.length > 0 ? others.length : loading ? '…' : 0}</span>
       </button>
       {open && (
-        <p className="presence__explain">Searching cyberspace for nearby avatars.</p>
-      )}
-      {open && others.length > 0 && (
-        <ul className="presence__list">
-          {others.slice(0, 12).map((p) => <Row key={p.pubkey} person={p} now={now} />)}
-        </ul>
+        <div className="hyperbar presence is-open presence--drop">
+          <div className="presence__droptop">
+            <span className="hyperbar__label">{label}</span>
+            <ModalClose onClose={() => setOpen(false)} title="Close (Esc)" />
+          </div>
+          <p className="presence__explain">Searching cyberspace for nearby avatars.</p>
+          {others.length > 0 && (
+            <ul className="presence__list">
+              {others.slice(0, 12).map((p) => <Row key={p.pubkey} person={p} now={now} />)}
+            </ul>
+          )}
+        </div>
       )}
     </div>
   )

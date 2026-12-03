@@ -89,7 +89,7 @@ function answerOf(url: string, filter: Filter | Filter[]): { url: string; outcom
 vi.mock('../relay', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../relay')>()
   // Offline under the stand-ins (src/test/offlineRelay.ts): whatever these stand-ins do not answer (a head confirmed
-  // before a move, an AUTH retried) answers as an unreachable relay does, never with a real socket. Under load a
+  // before a move, an AUTH retried) is answered at once with no events, never through a real socket. Under load a
   // retry's timing reached the real queryEachSettled and the full suite failed on wss://relay.onosendai.tech.
   const { offlineRelay } = await import('../../test/offlineRelay')
   type Opts = { only?: string[]; onAnswers?: (a: unknown[]) => void }

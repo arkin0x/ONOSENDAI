@@ -43,6 +43,8 @@ const HOLDER = 'wss://holder1c.example/'
  */
 const until = async (done: () => boolean): Promise<void> => { for (let i = 0; i < 2_000 && !done(); i++) await new Promise((r) => setTimeout(r, 10)) }
 const settle = async (): Promise<void> => { await until(() => !selfSyncBusy()) }
+// Above the waits' twenty seconds: a loaded machine does not end a case at the 5 s default while it still waits.
+vi.setConfig({ testTimeout: 30_000 })
 
 describe('CHECK AGAIN', () => {
   it('asks the signer again for the canonical relay and this chain\'s known holders, and only those', () => {

@@ -90,6 +90,9 @@ const { startSelfSync, catchUp, forgetCatchUp, selfSyncBusy, CATCH_UP_GAP_MS } =
 async function until(done: () => boolean): Promise<void> {
   for (let i = 0; i < 2_000 && !done(); i++) await new Promise((r) => setTimeout(r, 10))
 }
+
+// Above the waits' twenty seconds: a loaded machine does not end a case at the 5 s default while it still waits.
+vi.setConfig({ testTimeout: 30_000 })
 let clock = Date.now()
 
 beforeEach(async () => {
@@ -120,6 +123,8 @@ describe('the watch on your own chain', () => {
     late.created_at = 1000 // signed while LOCAL, hours before it reached the relay
     net.onEvent!(late)
     await until(() => S().prevEventId === late.id)
+    // A fetch that would follow the adoption (after a read of the event database) has had its turn before the no-fetch check.
+    await settle()
     expect(S().prevEventId).toBe(late.id)
     expect(net.fetches).toHaveLength(0)
   })

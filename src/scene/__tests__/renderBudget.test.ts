@@ -11,12 +11,12 @@ import { FrameGate, TOUCH_IDLE_FRAME_MS } from '../../lib/frameGate'
 import { composerBytes, viewSamples } from '../composerBudget'
 
 /** Feeds frames `every` ms apart for `ms`, from `from`; returns the time reached and each ratio the governor gave. */
-function run(g: DprGovernor, from: number, ms: number, every: number): { at: number; changes: number[] } {
+function run(g: DprGovernor, from: number, ms: number, every: number, stopAtChange = false): { at: number; changes: number[] } {
   const changes: number[] = []
   let t = from
   for (; t < from + ms; t += every) {
     const r = g.frame(t)
-    if (r !== null) changes.push(r)
+    if (r !== null) { changes.push(r); if (stopAtChange) return { at: t + every, changes } }
   }
   return { at: t, changes }
 }
@@ -110,7 +110,7 @@ describe('the ratio follows the frames', () => {
     let hold = HOLD_AFTER_DROP_MS
     for (let i = 0; i < 8; i++) {
       // Fast until it steps up.
-      const up = run(g, t, hold + (FAST_WINDOWS + 2) * WINDOW_MS, 16)
+      const up = run(g, t, hold + (FAST_WINDOWS + 2) * WINDOW_MS, 16, true)
       expect(up.changes).toEqual([1.5])
       // Then slow at once: the step up failed, so the hold doubles.
       const down = run(g, up.at, (SLOW_WINDOWS + 1) * WINDOW_MS, 40)

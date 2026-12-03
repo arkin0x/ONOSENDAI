@@ -13,7 +13,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { Color, Vector3 } from 'three'
+import { Color } from 'three'
 import {
   EDGE_DIM, EDGE_FAR, EDGE_HASH, EDGE_HASH_GLSL, EDGE_NEAR, FOG_FAR, FOG_NEAR, blockDropped, chunkDrawn, chunkFold, edgeHash, edgeShare, groupDropped, lightTexture, makeTerrainMaterial, rawColor,
 } from '../terrainMaterial'
@@ -22,6 +22,7 @@ import { DRAW_RING } from '../../store/useTerrain'
 import { fogFar, fogNear } from '../../scene/fog'
 import { distanceShare } from '../../scene/headlamp'
 import { LIGHT_SIDE } from '../../lib/terrain/light'
+import { HELD_SIDE } from '../../lib/terrain/heldLight'
 import { DROP_GROUP, FLOATS_PER_VERTEX, meshChunk, type Borders } from '../../lib/terrain/mesh'
 import { idx } from '../../lib/terrain/coords'
 import { tileTable } from '../../lib/terrain/blocks'
@@ -32,16 +33,24 @@ const smooth = (a: number, b: number, x: number): number => { const t = Math.min
 /** A shader with TV's cutaway taken out: what your own field compiles. */
 const fieldOnly = (src: string): string => src.replace(/#ifdef TV_CUTAWAY[\s\S]*?#endif/g, '')
 
-/** The GLSL hash run as written: its two lines turned into JavaScript word for word (GLSL's mod is x - y floor(x / y)). */
+const f32 = Math.fround
+/** A division as many GPUs do it: a float32 reciprocal, then a float32 multiply. */
+const gpuDiv = (x: number, y: number): number => f32(f32(x) * f32(1 / y))
+
+/** The GLSL hash run as written: edgeHash's two lines turned into JavaScript word for word, edgeFold as the GPU does it. */
 function glslHash(): (x: number, y: number, z: number) => number {
-  const body = EDGE_HASH_GLSL.slice(EDGE_HASH_GLSL.indexOf('{') + 1, EDGE_HASH_GLSL.lastIndexOf('}'))
-    .replace(/float /g, 'let ').replace(/g\.x/g, 'gx').replace(/g\.y/g, 'gy').replace(/g\.z/g, 'gz')
+  const at = EDGE_HASH_GLSL.indexOf('float edgeHash(vec3 g) {')
+  const body = EDGE_HASH_GLSL.slice(EDGE_HASH_GLSL.indexOf('{', at) + 1, EDGE_HASH_GLSL.lastIndexOf('}'))
+    .replace(/float /g, 'let ').replace(/g\.x/g, 'gx').replace(/g\.y/g, 'gy').replace(/g\.z/g, 'gz').replace(/ \/ (\d+\.\d)/, ' * f32(1 / $1)')
   // eslint-disable-next-line no-new-func
-  return new Function('gx', 'gy', 'gz', `const mod = (x, y) => Math.fround(x - y * Math.floor(Math.fround(x / y))); ${body}`) as (x: number, y: number, z: number) => number
+  return new Function('gx', 'gy', 'gz', 'edgeFold', 'f32', body) .bind(null) as unknown as (x: number, y: number, z: number) => number
 }
+/** GLSL's edgeFold, as written in EDGE_HASH_GLSL, on a GPU's float32 reciprocal division. */
+const gpuFold = (x: number, m: number): number => f32(x - m * Math.floor(gpuDiv(f32(x + 0.5), m)))
+const runGlsl = (x: number, y: number, z: number): number => (glslHash() as unknown as (...a: unknown[]) => number)(x, y, z, gpuFold, f32)
 
 const field = (): ReturnType<typeof makeTerrainMaterial> => makeTerrainMaterial()
-const reachOf = (over: Partial<Parameters<ReturnType<typeof makeTerrainMaterial>['setReach']>[0]> = {}) => ({ fogNear: 79, fogFar: 251, fogColor: new Color(0, 0, 0), lampReach: 26, youCell: new Vector3(), ...over })
+const reachOf = (over: Partial<Parameters<ReturnType<typeof makeTerrainMaterial>['setReach']>[0]> = {}) => ({ fogNear: 79, fogFar: 251, fogColor: new Color(0, 0, 0), lampReach: 26, youCell: [0, 0, 0] as const, ...over })
 
 describe('the blocks fade as the shards do', () => {
   it('was black 60 blocks from the eye, where the shards at the usual orbit kept every bit of their colour', () => {
@@ -60,12 +69,16 @@ describe('the blocks fade as the shards do', () => {
     expect([u.fogNear.value, u.fogFar.value, u.lampReach.value]).toEqual([FOG_NEAR, FOG_FAR, 0])
     expect(u.bg.value.toArray()).toEqual(rawColor(BG).toArray())
     expect(u.edgeNear.value).toBeGreaterThan(1e6)
-    made.setReach(reachOf({ fogNear: 79 * 8, fogFar: 251 * 8, youCell: new Vector3(1.5, 2.5, 3.5) }))
+    const chunk = made.forChunk(null, [1, 0, -1])
+    made.setReach(reachOf({ fogNear: 79 * 8, fogFar: 251 * 8, youCell: [1.5, 2.5, 3.5] }))
     expect([u.fogNear.value, u.fogFar.value, u.lampReach.value]).toEqual([632, 2008, 26])
     // Into the fog's black, as the shards go: no longer BG, which showed as a grey-blue shape.
     expect(u.bg.value.toArray()).toEqual([0, 0, 0])
     expect([u.edgeNear.value, u.edgeFar.value]).toEqual([EDGE_NEAR, EDGE_FAR])
-    expect(u.youCell.value.toArray()).toEqual([1.5, 2.5, 3.5])
+    // The chunk's corner less you: all the GPU is told of where it is.
+    expect(chunk.material.uniforms.chunkRel.value.toArray()).toEqual([30.5, -2.5, -35.5])
+    expect(chunk.clearMaterial.uniforms.chunkRel).toBe(chunk.material.uniforms.chunkRel)
+    chunk.material.dispose(); chunk.clearMaterial.dispose()
     made.setReach(reachOf({ lampReach: null }))
     expect(u.lampReach.value).toBeLessThan(0)
     made.dispose()
@@ -91,12 +104,12 @@ describe('one program for every chunk', () => {
       expect(m.vertexShader).toBe(made.material.vertexShader)
       expect(m.fragmentShader).toBe(made.material.fragmentShader)
       expect(Object.keys(m.defines ?? {})).toEqual([])
-      expect(m.uniforms.youCell).toBe(made.material.uniforms.youCell)
+      expect(m.uniforms.edgeNear).toBe(made.material.uniforms.edgeNear)
       expect(m.uniforms.fogFar).toBe(made.material.uniforms.fogFar)
     }
     for (const m of [made.material, lit.material, plain.material]) expect(m.transparent).toBe(false)
-    expect(plain.material.uniforms.chunkAt.value.toArray()).toEqual([0, 0, 0])
-    expect(lit.material.uniforms.chunkAt.value.toArray()).toEqual([32, 0, -32])
+    expect(plain.material.uniforms.chunkRel.value.toArray()).toEqual([0, 0, 0])
+    expect(lit.material.uniforms.chunkRel.value.toArray()).toEqual([32, 0, -32])
     expect(fieldOnly(made.material.fragmentShader)).not.toContain('discard')
     expect(made.material.vertexShader).not.toContain('discard')
     for (const m of [lit.material, lit.clearMaterial, plain.material, plain.clearMaterial]) m.dispose()
@@ -119,16 +132,31 @@ describe('the drop hash', () => {
     expect(made.material.vertexShader).toContain('edgeNear + (edgeFar - edgeNear) * edgeHash(g)')
     expect(made.material.vertexShader).toContain('vec3 g = chunkFold + inChunk;')
     made.dispose()
-    const gl = glslHash()
     // The shader hashes the chunk's folded first group plus the group within the chunk (0 to 7); here the group's own place.
     const check = (off: [number, number, number], inChunk: [number, number, number]): void => {
       const f = chunkFold(off)
       const own = off.map((o, i) => 8 * o + inChunk[i]) as [number, number, number]
-      expect(gl(f[0] + inChunk[0], f[1] + inChunk[1], f[2] + inChunk[2])).toBeCloseTo(edgeHash(...own), 6)
+      expect(runGlsl(f[0] + inChunk[0], f[1] + inChunk[1], f[2] + inChunk[2])).toBeCloseTo(edgeHash(...own), 6)
     }
     for (let x = -9; x <= 9; x += 2) for (let z = -9; z <= 9; z += 3) for (const i of [0, 3, 7]) check([x, -1, z], [i, 7 - i, (i * 5) % 8])
     // Large field offsets too: a field reaches 2^30 blocks from its origin before it starts again.
     for (const big of [2 ** 20 + 3, -(2 ** 24) - 5, 2 ** 25 - 1]) check([big, -big, big], [7, 0, 4])
+    // Every folded place the shader can meet, the primes' own multiples among them (0 to 60 folded, plus 0 to 7 within the chunk).
+    for (let x = 0; x <= 67; x++) for (const y of [0, 58, 59, 65]) for (const z of [0, 52, 53, 59]) expect(runGlsl(x, y, z)).toBeCloseTo(edgeHash(x, y, z), 6)
+  })
+
+  it('folds whole numbers on a GPU\'s reciprocal division without ever giving the prime itself', () => {
+    expect(EDGE_HASH_GLSL).toContain('float edgeFold(float x, float m) { return x - m * floor((x + 0.5) / m); }')
+    for (const m of [...EDGE_HASH.fold, EDGE_HASH.modulus]) {
+      // Every multiple the sums can reach (under 2^24), and its neighbours.
+      const top = m === EDGE_HASH.modulus ? 2 ** 19 : 70
+      for (let x = 0; x <= top; x += m) for (const n of [x - 1, x, x + 1]) {
+        if (n < 0) continue
+        const folded = gpuFold(n, m)
+        expect(folded).toBe(n % m)
+      }
+      // GLSL's own mod on the same division can give m for an exact multiple: why edgeFold is not mod.
+    }
   })
 
   it('keeps every step a whole number under 2^24, so float32 adds no error', () => {
@@ -178,6 +206,42 @@ describe('the edge of the blocks held round you', () => {
       expect(chunkDrawn([0, 0, 0], at)).toBe(true)
     }
     expect(EDGE_FAR).toBeLessThanOrEqual(DRAW_RING * 32)
+  })
+
+  it('measures the drop distance in small numbers at any field offset: at 2^29 blocks out, float32 on the GPU agrees with the page', () => {
+    const made = field()
+    // A chunk 2^29 blocks from the field's origin, and you a block or so from it: the GPU is given the corner less you, worked out here in doubles.
+    const off: [number, number, number] = [2 ** 24, -(2 ** 24) + 1, 2 ** 24 - 3]
+    const you: [number, number, number] = [32 * off[0] - 50.5, 32 * off[1] + 10.5, 32 * off[2] + 70.5]
+    const chunk = made.forChunk(null, off)
+    made.setReach(reachOf({ youCell: you }))
+    const rel = chunk.material.uniforms.chunkRel.value.toArray().map(f32)
+    expect(rel).toEqual([50.5, -10.5, -70.5])
+    let dropped = 0
+    for (let gx = 0; gx < 8; gx++) for (let gy = 0; gy < 8; gy++) for (let gz = 0; gz < 8; gz++) {
+      // The vertex shader's sum, in float32.
+      const gd = [gx, gy, gz].map((g, i) => Math.abs(f32(rel[i] + f32((g + 0.5) * DROP_GROUP))))
+      const t = runGlsl(...(chunkFold(off).map((c, i) => c + [gx, gy, gz][i]) as [number, number, number]))
+      const gpu = Math.max(...gd) > f32(EDGE_NEAR + (EDGE_FAR - EDGE_NEAR) * t)
+      const page = groupDropped([8 * off[0] + gx, 8 * off[1] + gy, 8 * off[2] + gz], you)
+      expect(gpu).toBe(page)
+      dropped += page ? 1 : 0
+    }
+    expect(dropped).toBeGreaterThan(0)
+    expect(dropped).toBeLessThan(512)
+    // The old sum, the corner and you each as float32, is ragged out there: whole blocks off.
+    expect(Math.abs(f32(32 * off[0]) - f32(you[0]) - (32 * off[0] - you[0]))).toBeGreaterThan(0.4)
+    chunk.material.dispose(); chunk.clearMaterial.dispose(); made.dispose()
+  })
+
+  it('keeps the held light on small numbers too: the cube\'s corner less you', () => {
+    const made = field()
+    const you: [number, number, number] = [2 ** 29 + 0.5, 3.5, -(2 ** 29) + 0.5]
+    made.setReach(reachOf({ youCell: you }))
+    made.setHeld(new Uint8Array(HELD_SIDE ** 3 * 4), [2 ** 29 - 8, -5, -(2 ** 29) - 8])
+    expect(made.material.uniforms.heldRel.value.toArray()).toEqual([-8.5, -8.5, -8.5])
+    expect(made.material.fragmentShader).toContain('(chunkRel + vLocal + 0.5 * vNormal - heldRel)')
+    made.dispose()
   })
 
   it('drops a block by its group: the four blocks of a group go together', () => {

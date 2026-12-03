@@ -211,7 +211,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const waiting = useRef(new Set<ChunkSlot>())
   /** You, in cs offsets (your gibson's centre), as the edge of the blocks held is measured from. */
   const youAt = useRef<[number, number, number]>([0, 0, 0])
-  const reach = useRef<FieldReach>({ fogNear: 0, fogFar: 0, fogColor: new Color(0, 0, 0), lampReach: null, youCell: new Vector3() })
+  const reach = useRef<FieldReach>({ fogNear: 0, fogFar: 0, fogColor: new Color(0, 0, 0), lampReach: null, youCell: youAt.current })
   /** The head `youAt` was last worked out from, and in which field: worked out again only when either changes. */
   const youFrom = useRef<{ head: unknown; field: unknown }>({ head: null, field: null })
   /** A chunk's meshes shown unless it waits for its light or lies wholly past the edge of the blocks held round you (all background there). */
@@ -351,7 +351,6 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       r.fogNear = 1e9; r.fogFar = 2e9
     }
     r.lampReach = headlampUniforms.uHeadlamp.value > 0.5 ? headlampUniforms.uHeadlampReach.value : null
-    r.youCell.set(at[0], at[1], at[2])
     made.setReach(r)
     if (moved) for (const [slot, ms] of meshes.current) showChunk(slot, ms)
     const st = useTerrain.getState()

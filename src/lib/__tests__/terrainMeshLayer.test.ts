@@ -30,8 +30,10 @@ describe('the greedy mesh', () => {
 
   it('merges a solid chunk into one rectangle a face, or one a drop group of each face (mesh.ts DROP_GROUP)', () => {
     const b = new Uint8Array(CELLS).fill(SLATE)
-    expect(meshChunk(b, NONE, colours, undefined, undefined, 32).quads).toBe(6)
-    expect(meshChunk(b, NONE, colours).quads).toBe(6 * (32 / DROP_GROUP) ** 2)
+    expect(meshChunk(b, NONE, colours, undefined, undefined, 32, 'none').quads).toBe(6)
+    expect(meshChunk(b, NONE, colours, undefined, undefined, DROP_GROUP, 'none').quads).toBe(6 * (32 / DROP_GROUP) ** 2)
+    // And by default the floors a dropped group leaves (mesh.ts Seams): one up-facing layer on each of the 7 group lines inside.
+    expect(meshChunk(b, NONE, colours).quads).toBe(6 * (32 / DROP_GROUP) ** 2 + 7 * (32 / DROP_GROUP) ** 2)
   })
 
   it('keeps kinds apart: two kinds side by side are not one rectangle', () => {
@@ -46,10 +48,10 @@ describe('the greedy mesh', () => {
     const b = new Uint8Array(CELLS).fill(SLATE)
     const solid = new Uint8Array(1024).fill(CHROME)
     const all: Borders = [solid, solid, solid, solid, solid, solid]
-    expect(meshChunk(b, all, colours).quads).toBe(0)
+    expect(meshChunk(b, all, colours, undefined, undefined, DROP_GROUP, 'none').quads).toBe(0)
     const open = new Uint8Array(1024)
-    expect(meshChunk(b, [open, solid, solid, solid, solid, solid], colours, undefined, undefined, 32).quads).toBe(1)
-    expect(meshChunk(b, [open, solid, solid, solid, solid, solid], colours).quads).toBe((32 / DROP_GROUP) ** 2)
+    expect(meshChunk(b, [open, solid, solid, solid, solid, solid], colours, undefined, undefined, 32, 'none').quads).toBe(1)
+    expect(meshChunk(b, [open, solid, solid, solid, solid, solid], colours, undefined, undefined, DROP_GROUP, 'none').quads).toBe((32 / DROP_GROUP) ** 2)
   })
 
   it('reads a neighbour\'s border layer from the face that touches', () => {

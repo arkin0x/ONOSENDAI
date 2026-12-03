@@ -24,6 +24,8 @@
  * you, in the vertex shader (terrain/terrainMaterial.ts groupDropped): all
  * four corners of a rectangle agree, so it vanishes whole, never torn. On
  * generated ground this costs about 9% more rectangles than merging freely.
+ * Faces that look up from a block onto another across a group line are drawn
+ * too (Seams), so a dropped group leaves a pit with a floor.
  *
  * No skin is drawn over a chunk's edge (owner, 2026-11-24: blocks are part
  * of cyberspace like shards, and nothing changes on its own): what is drawn
@@ -84,14 +86,24 @@ export function borderSlab(blocks: Uint8Array, face: number): Uint8Array {
  * shows where its neighbour is open or another clear kind, and goes to the
  * see-through pass.
  */
-export function meshChunk(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Uint8Array = new Uint8Array(256), seeThrough: Uint8Array = clear, group = DROP_GROUP): ChunkMesh {
-  const solidPass = pass(blocks, borders, tiles, clear, (id) => seeThrough[id] === 0, group)
-  const clearPass = pass(blocks, borders, tiles, clear, (id) => seeThrough[id] === 1, group)
+export function meshChunk(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Uint8Array = new Uint8Array(256), seeThrough: Uint8Array = clear, group = DROP_GROUP, seams: Seams = 'up'): ChunkMesh {
+  const solidPass = pass(blocks, borders, tiles, clear, (id) => seeThrough[id] === 0, group, seams)
+  const clearPass = pass(blocks, borders, tiles, clear, (id) => seeThrough[id] === 1, group, seams)
   return { vertices: solidPass.vertices, indices: solidPass.indices, quads: solidPass.quads + clearPass.quads, clearVertices: clearPass.vertices, clearIndices: clearPass.indices }
 }
 
+/**
+ * Faces between two blocks on a drop group's wall, so a dropped group leaves a
+ * pit rather than a hole to the background: none, every one, or only those
+ * facing up (the default: the floor of the pit, and a top on a cut pillar).
+ * Measured on 12 generated chunks against groups alone: every one 46% more
+ * rectangles, only up 8% more; a flat floor nothing more; a wholly solid
+ * chunk 2.2 times (every one: 8 times).
+ */
+export type Seams = 'none' | 'all' | 'up'
+
 /** One pass of the greedy mesh, over the cells `include` takes. */
-function pass(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Uint8Array, include: (id: number) => boolean, group: number): { vertices: Float32Array; indices: Uint32Array; quads: number } {
+function pass(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Uint8Array, include: (id: number) => boolean, group: number, seams: Seams = 'none'): { vertices: Float32Array; indices: Uint32Array; quads: number } {
   let verts = new Float32Array(4096 * FLOATS_PER_VERTEX)
   let inds = new Uint32Array(6144)
   let nv = 0, ni = 0, quads = 0
@@ -128,7 +140,8 @@ function pass(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Ui
           let across: number
           if (nd < 0 || nd > 31) across = border ? border[slabIndex(x[a], x[b])] : 0
           else { const save = x[d]; x[d] = nd; across = blocks[idx(x[0], x[1], x[2])]; x[d] = save }
-          mask[n] = shows(here, across) ? rowAt(o) * 3 + face + 1 : 0
+          const seam = seams !== 'none' && across !== 0 && (seams === 'all' || faceIndex === 3) && Math.floor(nd / group) !== Math.floor(x[d] / group)
+          mask[n] = shows(here, across) || seam ? rowAt(o) * 3 + face + 1 : 0
         }
         // Merge the mask into rectangles of one tile.
         n = 0

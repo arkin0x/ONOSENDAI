@@ -125,7 +125,7 @@ export const VERDICT_REWRITE_MS = 10 * 60_000
 /** A chunk's read and visit times are written again only this often when nothing else changed (s, ms). */
 export const READ_REWRITE_S = 300
 export const VISIT_REWRITE_MS = 10 * 60_000
-/** How long a read of the device's copy is waited for before the relay alone is read (ms). */
+/** How long a relay read waits for the device's copy (for its last read times) before it reads in full (ms). The draw from the copy waits as long as it takes. */
 export const CACHE_LOAD_WAIT_MS = 1500
 /** Lookup ids the session keeps times and loads for, at most (the oldest go first). */
 export const SESSION_IDS_MAX = 4000
@@ -1863,7 +1863,12 @@ export async function readChunks(bases: ChunkBase[]): Promise<void> {
   const byLookup = new Map<string, ChunkBase>()
   for (const b of bases) byLookup.set(chunkRegionKey(b).lookupId, b)
   // What the device kept first (read once a session): a revisit asks the relay only for what changed since its last read.
-  await loadCached(s, [...byLookup].map(([id, b]) => [id, b]))
+  // Waited on for CACHE_LOAD_WAIT_MS at most: a database slow to answer, or one that never does (Safari can), leaves this
+  // read to the relay in full, as before; the load still draws when it comes (drawCached).
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([loadCached(s, [...byLookup].map(([id, b]) => [id, b])), new Promise<void>((r) => { timer = setTimeout(r, CACHE_LOAD_WAIT_MS) })])
+  clearTimeout(timer)
+  if (s.closed) return
   // In batches: the relay sends at most 500 events for one filter, so a busy ring asked at once would lose its older layers.
   const startS = Math.floor(d.now() / 1000)
   const batches = readBatches(s, [...byLookup.keys()], startS)
@@ -1969,19 +1974,17 @@ function loadCached(s: Session, chunks: ReadonlyArray<readonly [string, ChunkBas
     const cache = d.cache
     const p = !cache ? Promise.resolve() : (async () => {
       const t0 = performance.now()
-      let got: Awaited<ReturnType<LayerCacheLike['load']>> | null
-      // Never waited on for long: a database that stops answering (Safari can) leaves the reader to the relay, as before.
-      let timer: ReturnType<typeof setTimeout> | undefined
-      try {
-        got = await Promise.race([cache.load(s.owner, fresh), new Promise<null>((r) => { timer = setTimeout(() => r(null), CACHE_LOAD_WAIT_MS) })])
-      } catch { got = null } finally { clearTimeout(timer) }
-      if (!got || s.closed) return
+      let got: Awaited<ReturnType<LayerCacheLike['load']>>
+      try { got = await cache.load(s.owner, fresh) } catch { return }
+      if (s.closed) return
       chunkCacheRecord('hit', got.chunks.size)
       chunkCacheRecord('miss', fresh.length - got.chunks.size)
       const good = new Set((await authentic([...got.chunks.values()].flatMap((c) => c.events))).map((ev) => ev.id))
       chunkCacheRecord('load', performance.now() - t0)
       if (s.closed) return
       for (const [id, c] of got.chunks) {
+        // A relay read that answered for it while this load was under way decides: what it dropped stays dropped.
+        if (s.readAt.has(id)) continue
         const list = s.seen.get(id) ?? new Map<string, NostrEvent>()
         const ids: string[] = []
         for (const ev of c.events) {
@@ -1993,7 +1996,7 @@ function loadCached(s: Session, chunks: ReadonlyArray<readonly [string, ChunkBas
         // The relay's last read of it, unless this session read it since, and only when every row held up: a row thrown
         // out (or a check that could not run) leaves the chunk to be read in full, so nothing it held goes missing.
         if (ids.length === c.events.length) {
-          if (!s.readAt.has(id) && c.readAt > 0) { s.readAt.set(id, c.readAt); if (c.fullAt > 0) s.fullAt.set(id, c.fullAt) }
+          if (c.readAt > 0) { s.readAt.set(id, c.readAt); if (c.fullAt > 0) s.fullAt.set(id, c.fullAt) }
           s.cached.set(id, { ids: ids.sort().join(','), readAt: c.readAt, fullAt: c.fullAt, visited: c.visited })
         }
       }

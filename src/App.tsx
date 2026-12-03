@@ -7,7 +7,7 @@ import { BitReadout } from './hud/BitReadout'
 import { CrashNote } from './hud/CrashNote'
 import { ChainExplorer } from './hud/ChainExplorer'
 import { LiveChip } from './hud/LiveSwitch'
-import { NoticeLine } from './hud/NoticeLine'
+import { NoticeLine, useNotices } from './hud/NoticeLine'
 import { HyperspaceBar, HyperspaceViewBar } from './hud/HyperspaceBar'
 import { InstrumentStack } from './hud/InstrumentStack'
 import { LineScrubber } from './hud/LineScrubber'
@@ -19,7 +19,7 @@ import { ThumbHost } from './scene/ThumbStage'
 import { PublicShardModal, SecretModal } from './hud/SecretModal'
 import { FocusBar } from './hud/FocusBar'
 import { BuildBar } from './hud/BuildBar'
-import { ChipFold, useChipFoldPhase } from './hud/ChipFold'
+import { ChipFold, useChipFoldPhase, useChipStops } from './hud/ChipFold'
 import { RoomChip } from './hud/RoomChip'
 import { ChunkLockChip } from './terrain/ChunkLockChip'
 import { setChipsFolded, useChipsFolded, useChipsFoldOffered } from './store/chipsFold'
@@ -148,6 +148,7 @@ const SYNC_PRIORITY_DELAY_MS = 1500
 import { useShards } from './store/useShards'
 import { useBuilder } from './store/useBuilder'
 import { useNoHud, usePeoplePointers } from './store/hudSwitches'
+import { useFingerInput } from './hooks/useFingerInput'
 import { menuPressOnlyReveals, noHudApplies, revealMenuButton, useMenuReveal, useNoHudKeys } from './hud/noHud'
 import { withoutPeople } from './lib/targets'
 import { CHAT_COVERS_PAD, linkChatAndPad, tapScene, usePad } from './store/usePad'
@@ -453,6 +454,9 @@ export default function App(): JSX.Element {
   // by a key or a tap in its corner. Every part of the screen below but the
   // view, the menu button and a dialog is hidden by styles.css (.app--nohud),
   // so nothing is unmounted and all of it is back the moment the menu opens.
+  const chipStops = useChipStops()
+  const noticeUp = useNotices((s) => Object.keys(s.items).length > 0)
+  const finger = useFingerInput()
   const noHudNow = noHudApplies({
     on: useNoHud(),
     menuOpen: showPanels,
@@ -460,6 +464,11 @@ export default function App(): JSX.Element {
     guided: tutorialActive || touring,
     task: building || deploying || secretOpen || offerUp,
     elsewhere: workshopOpen || inGame || tv || tvLanding,
+    // A chip that stops you or a notice: hidden, a phone could never see it (the open menu covers the chips).
+    waiting: chipStops || noticeUp,
+    // Away from your head with the way back on the HUD; with a finger there is no Escape to leave by.
+    away: viewing || driving || stationView || viewingSecret || regionOn || terrainOn,
+    finger,
   })
   useNoHudKeys(noHudNow)
   const menuShown = useMenuReveal((s) => s.shown)
@@ -574,9 +583,10 @@ export default function App(): JSX.Element {
       {/* Hidden, never unmounted, while out of the way: each mount is a new WebGL context (scene/Compass3D). */}
       {/* The compass and, flowing directly under it, the plane chip (styles.css .compassdock). */}
       <div ref={compassGuard} className="compassdock">
-        <Compass3D chunk={terrainOn} hidden={compassHidden} onTap={() => setViewMenuOpen((open) => !open)} />
+        {/* No HUD hides it too, so it draws nothing while out of sight (hud/noHud.ts). */}
+        <Compass3D chunk={terrainOn} hidden={compassHidden || noHudNow} onTap={() => setViewMenuOpen((open) => !open)} />
         {/* D-SPACE | I-SPACE under the compass, out of the way with it (hud/PlaneChip). */}
-        <PlaneChip hidden={compassHidden} />
+        <PlaneChip hidden={compassHidden || noHudNow} />
       </div>
       {/* Back to the default view while a pan holds it off the cursor: under the plane chip, in the view menu's place (hud/RecentreButton). */}
       {!crowded && !offerUp && !modalUp && !viewMenuOpen && <RecentreButton high={compassHidden} />}

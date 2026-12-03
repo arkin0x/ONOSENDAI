@@ -54,6 +54,11 @@ function identitySwitch(prefix: string, byDefault: boolean): IdentitySwitch {
   /** Ticks when the switch is flipped, here or in another tab, so what reads it draws again. */
   const flips = create<{ n: number }>(() => ({ n: 0 }))
   const flipped = (): void => { flips.setState((s) => ({ n: s.n + 1 })) }
+  // Another tab's flip: the records live in IndexedDB, and kvStore hears the
+  // other tab on its BroadcastChannel, reads the record again and dispatches
+  // a synthetic `storage` event for it on this window (lib/kvStore.ts heard),
+  // as localStorage did; before the move, or without IndexedDB, it is
+  // localStorage's own event. Either way this hears it.
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('storage', (e: StorageEvent) => { if (e.key?.startsWith(prefix)) flipped() })
   }

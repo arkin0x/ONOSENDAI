@@ -13,7 +13,20 @@
  *   (spectating, the newcomer view before the menu shows), in the tutorial
  *   and the /demo tour (they point at the HUD), while BUILD, a placing or a
  *   hidden thing you opened needs its own bar or card, while the HOSAKA
- *   offer is up, and over the workshop, a game and Cyberspace TV.
+ *   offer is up, and over the workshop, a game and Cyberspace TV. It steps
+ *   aside too while something waits for you on the HUD: a chip that stops
+ *   you (hud/ChipFold.tsx useChipStops: RELOAD TO MOVE, a broken chain, a
+ *   stalled signer, a game left open, CHUNK LOCK) or a notice on the notice
+ *   line (hud/NoticeLine.tsx). On a phone the open menu covers those chips,
+ *   so hidden they could never be seen at all (review of #1085).
+ * - Away from your head on a touch screen: in a VIEW, a hyperspace stop, a
+ *   secret region opened from its list, region mode or TERRAIN, the way back
+ *   is a chip or a plate on the HUD (RETURN, TERRAIN's exit), and on a phone
+ *   the open menu covers it too. A keyboard has Escape for each, so No HUD
+ *   stays on there; with a finger (hooks/useFingerInput.ts, the last input
+ *   used) it steps aside until you are back, rather than keep one chip
+ *   showing beside the menu button: the screen is either clean or whole, and
+ *   no chip has two places to be.
  * - The reveal (useMenuReveal): a fresh key press, any key, still doing what
  *   it always does, shows the menu button and its key hint for
  *   MENU_REVEAL_MS, the time starting again at each press. A key held down
@@ -67,11 +80,17 @@ export interface NoHudScene {
   task: boolean
   /** The workshop, a game or Cyberspace TV has the screen. */
   elsewhere: boolean
+  /** A chip that stops you or a notice waits on the HUD. */
+  waiting: boolean
+  /** Away from your head where the way back is on the HUD: a VIEW, a hyperspace stop, a secret region, region mode, TERRAIN. */
+  away: boolean
+  /** The last input was a finger (no Escape to leave `away` with). */
+  finger: boolean
 }
 
 /** Whether No HUD hides the screen now. */
 export function noHudApplies(s: NoHudScene): boolean {
-  return s.on && !s.menuOpen && s.menuReachable && !s.guided && !s.task && !s.elsewhere
+  return s.on && !s.menuOpen && s.menuReachable && !s.guided && !s.task && !s.elsewhere && !s.waiting && !(s.away && s.finger)
 }
 
 /** Whether a press on the menu button only shows it: No HUD hiding it and not yet shown. */

@@ -17,8 +17,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MENU_REVEAL_MS, endMenuReveal, menuPressOnlyReveals, noHudApplies, revealMenuButton, useMenuReveal, watchRevealKeys, type NoHudScene } from '../noHud'
 import { withoutPeople, type CyberTarget } from '../../lib/targets'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
-const PLAY: NoHudScene = { on: true, menuOpen: false, menuReachable: true, guided: false, task: false, elsewhere: false }
+const read = (...p: string[]): string => readFileSync(join(__dirname, '..', '..', ...p), 'utf8')
+const APP = read('App.tsx')
+const CSS = read('styles.css')
+const CHIPFOLD = read('hud', 'ChipFold.tsx')
+const CRASHNOTE = read('hud', 'CrashNote.tsx')
+const SCENE = read('scene', 'Scene.tsx')
+
+const PLAY: NoHudScene = { on: true, menuOpen: false, menuReachable: true, guided: false, task: false, elsewhere: false, waiting: false, away: false, finger: false }
 
 describe('when No HUD applies', () => {
   it('only with the switch on and the menu closed', () => {
@@ -33,6 +42,46 @@ describe('when No HUD applies', () => {
     expect(noHudApplies({ ...PLAY, guided: true })).toBe(false)
     expect(noHudApplies({ ...PLAY, task: true })).toBe(false)
     expect(noHudApplies({ ...PLAY, elsewhere: true })).toBe(false)
+  })
+
+  it('steps aside while a chip that stops you or a notice waits: on a phone the open menu covers them, so hidden they would never show', () => {
+    expect(noHudApplies({ ...PLAY, waiting: true })).toBe(false)
+    expect(noHudApplies({ ...PLAY, waiting: true, finger: true })).toBe(false)
+    // App: RELOAD TO MOVE, a broken chain, a stalled signer, a game left open and CHUNK LOCK (useChipStops), or any notice on the line.
+    expect(APP).toContain('waiting: chipStops || noticeUp,')
+    expect(APP).toContain('const chipStops = useChipStops()')
+    expect(APP).toContain('const noticeUp = useNotices((s) => Object.keys(s.items).length > 0)')
+    // The fold's pip and No HUD read the same list of stops.
+    expect(CHIPFOLD).toMatch(/export function useChipStops\(\): boolean \{[\s\S]*return broken \|\| blocked \|\| stuck \|\| inGame \|\| locked\n\}/)
+    expect(CHIPFOLD).toContain('const waiting = folded && (unread > 0 || stops)')
+  })
+
+  it('away from your head with the way back on the HUD: off with a finger, on with a keyboard (Escape leaves)', () => {
+    expect(noHudApplies({ ...PLAY, away: true, finger: true })).toBe(false)
+    expect(noHudApplies({ ...PLAY, away: true, finger: false })).toBe(true)
+    // At your head a finger keeps it: nothing to leave.
+    expect(noHudApplies({ ...PLAY, away: false, finger: true })).toBe(true)
+    // App: a VIEW (driven or not), a hyperspace stop, a secret region, region mode, TERRAIN; the finger is the last input used.
+    expect(APP).toContain('away: viewing || driving || stationView || viewingSecret || regionOn || terrainOn,')
+    expect(APP).toContain('const finger = useFingerInput()')
+  })
+})
+
+describe('what No HUD hides and what it leaves', () => {
+  it('the compass and the plane chip are hidden by their own switch, so the compass draws nothing out of sight', () => {
+    expect(APP).toContain('hidden={compassHidden || noHudNow}')
+    expect(APP).toContain('<PlaneChip hidden={compassHidden || noHudNow} />')
+  })
+
+  it('a 3D view that cannot start still says why: its crash note is a dialog, which No HUD never hides', () => {
+    // The rule hides every part of the app but the view, the menu button and a dialog, or a part holding one.
+    expect(CSS).toContain('.app--nohud > :not(.scene-view):not(.hamburger-menu):not([aria-modal="true"]):not(:has([aria-modal="true"])) {')
+    // The scene's boundary stands straight in the app, and its note (the WebGL hint among it) is that dialog.
+    expect(APP).toMatch(/function SceneGuard\(\): JSX\.Element \{\s*return <Guard where="the 3D view" closable=\{false\}><Scene \/><\/Guard>/)
+    expect(CRASHNOTE).toMatch(/return \(\s*<div className="modal" role="alertdialog" aria-modal="true"/)
+    expect(CRASHNOTE).toContain('isWebglRefused(error) &&')
+    // The view itself carries the name the rule leaves alone.
+    expect(SCENE).toContain('className="scene-view"')
   })
 })
 

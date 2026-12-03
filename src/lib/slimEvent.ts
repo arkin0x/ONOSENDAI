@@ -99,6 +99,16 @@ export function slimOf(ev: NostrEvent): NostrEvent {
 }
 
 /**
+ * Whether slimOf(ev) is already known to be `ev` itself: slim already, or
+ * nothing to drop. A WeakMap read, for a pass over a whole chain that skips
+ * what is settled before asking anything costly about it (the diet, every
+ * couple of seconds of a walk: owner's frame drops, 2026-12-03).
+ */
+export function slimSettled(ev: NostrEvent): boolean {
+  return slimMemo.get(ev) === ev
+}
+
+/**
  * Whether this is a slim action whose bytes are as they were slimmed: its one
  * `mp` is the hash of the rest. A damaged one, or any ordinary event, is not.
  * Says nothing about its signature: only this device's own store may vouch for
@@ -129,7 +139,8 @@ export function slimmedChain(events: NostrEvent[], onRelay: (id: string) => bool
   const ids: string[] = []
   for (let i = 0; i < events.length - fullTail; i++) {
     const e = events[i]
-    if (!onRelay(e.id) || !checked(e) || !soundId(e)) continue
+    // Settled first: on a long chain all but the newest few are, and slimOf would hand them back unchanged anyway.
+    if (slimSettled(e) || !onRelay(e.id) || !checked(e) || !soundId(e)) continue
     const slim = slimOf(e)
     if (slim === e) continue
     out ??= events.slice()

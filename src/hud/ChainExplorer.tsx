@@ -62,6 +62,7 @@ import { CopyValue } from './ui/CopyValue'
 import { formatAgo, formatStamp, shortHex } from '../lib/time'
 import { useCyberspace, type CyberspaceState } from '../store/useCyberspace'
 import { useReleaseGate } from '../lib/release'
+import { unsentOf } from '../lib/unsent'
 import { actionKind, actionLabel } from '../lib/events'
 import { nip19 } from 'nostr-tools'
 import { ConfirmModal } from './ConfirmModal'
@@ -206,14 +207,9 @@ export function ChainChipMarks({ fill, live, veil = '' }: { fill: number; live: 
   )
 }
 
-/** Unpublished events of the chain in hand, counted once per change of the chain or its publish states. */
-let keptMemo: { events: unknown; published: unknown; count: number } | null = null
+/** Unpublished events of the chain in hand: the backlog as it is kept while the chain grows (lib/unsent.ts), not a count over the whole chain at every step. */
 function keptHere(events: CyberspaceState['events'], published: CyberspaceState['published']): number {
-  if (keptMemo && keptMemo.events === events && keptMemo.published === published) return keptMemo.count
-  let count = 0
-  for (const e of events) if (published[e.id] !== 'ok') count++
-  keptMemo = { events, published, count }
-  return count
+  return unsentOf(events, published).length
 }
 
 /**

@@ -131,7 +131,12 @@ export function NoticeLine(): JSX.Element | null {
           >{open ? '-' : `+${more}`}</button>
         )}
       </div>
-      {open && shown.slice(1).map((n) => <NoticeButton key={n.kind + n.words} n={n} after={fold} />)}
+      {/* The rest, laid over what is under the line (styles.css .hudpanel), so nothing moves as the list opens. */}
+      {open && more > 0 && (
+        <div className="hudnotices__rest hudplate hudpanel chamfered">
+          {shown.slice(1).map((n) => <NoticeButton key={n.kind + n.words} n={n} after={fold} />)}
+        </div>
+      )}
     </div>
   )
 }

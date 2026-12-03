@@ -500,12 +500,12 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
       ))}
 
       {open && !action && (
-        <div className="explorer__body hudplate chamfered">
+        <div className="explorer__body hudplate hudpanel chamfered">
           <LiveSwitch kept={chipState.startsWith('local:') ? Number(chipState.slice(6)) : 0} />
         </div>
       )}
       {open && action && (
-        <div className={`explorer__body hudplate chamfered${atHead || building ? '' : ' is-history'}`}>
+        <div className={`explorer__body hudplate hudpanel chamfered${atHead || building ? '' : ' is-history'}`}>
           {/* The counts the closed chip no longer prints, first, as mocked. */}
           <div className="explorer__count">
             <b>{(index + 1).toLocaleString('en-US')} / {actions.length.toLocaleString('en-US')}</b>

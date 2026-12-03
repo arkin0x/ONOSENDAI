@@ -314,6 +314,8 @@ export default function App(): JSX.Element {
   // scene, so the view they asked for closes them; RETURN is on the bar.
   const driving = useCyberspace((s) => s.focus?.drive === true)
   const stationView = useHyperspace((s) => s.viewOwned)
+  // The line scrubber open (H, the view menu's HYPERSPACE): it shows while the chips are folded too.
+  const scrubOpen = useHyperspace((s) => s.scrubHeight !== null)
   // A region tapped in the Secrets list is the same kind of asking: the panels
   // are what you were reading, and the region is what you asked to see.
   const viewingSecret = useSecrets((s) => s.focused !== null)
@@ -497,8 +499,7 @@ export default function App(): JSX.Element {
         <div ref={chipsGuard} className={`instruments instruments--${chipPhase}`}>
           {/* Grouped, not ordered by hand (InstrumentStack.tsx): chips with a
               RETURN on top, what is true right now in the middle, toasts at
-              the bottom (arkinox, 2026-10-14). Unmounted while put away
-              (hud/ChipFold.tsx). */}
+              the bottom (arkinox, 2026-10-14). */}
           {/* Folded, only the status row, its notices and the toasts go (owner, 2026-12-03: "if the fold arrow is folded,
               the entire BUILD interface is hidden - I think it needs to be shown no matter what"; PROPOSAL-v2.1
               decision 2). The return group, the working bars of a mode (BUILD's, a view's RETURN, region's), stays. */}
@@ -521,6 +522,9 @@ export default function App(): JSX.Element {
               {/* Region mode's readout, under RETURN (hud/RegionChip.tsx):
                   null unless region mode is on (arkinox, 2026-11-11). */}
               <RegionChip />
+              {/* Folded, the line scrubber the player opened (H, the view menu's HYPERSPACE) still shows, here,
+                  with its Escape; unfolded it is drawn in its place among the statuses below. */}
+              {chipPhase === 'hidden' && scrubOpen && !building && !touring && !regionOn && <LineScrubber />}
             </>,
             // Under the row, one line each, what needs you now: the notices.
             status: tutorialActive ? <>

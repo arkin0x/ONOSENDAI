@@ -332,4 +332,13 @@ describe('the fold takes the row, the notices and the toasts, and stays under ev
     expect(app.match(/<NearbyChip \/>/g)?.length).toBe(3)
     expect(app.match(/<PresenceChip \/>/g)?.length).toBe(1)
   })
+
+  it('folded, an open line scrubber (H, the view menu\'s HYPERSPACE) still shows, in the return group the fold keeps', () => {
+    const stack = app.indexOf("<InstrumentStack folded={chipPhase === 'hidden'} groups={{")
+    const ret = app.indexOf('return: <>', stack)
+    const status = app.indexOf('status: tutorialActive', stack)
+    const kept = app.indexOf("{chipPhase === 'hidden' && scrubOpen && !building && !touring && !regionOn && <LineScrubber />}", ret)
+    expect(kept).toBeGreaterThan(ret)
+    expect(kept).toBeLessThan(status)
+  })
 })

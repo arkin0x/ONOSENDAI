@@ -27,7 +27,8 @@
  * thing: a floating handle that brings an instrument back.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { setStatusPanel, useStatusPanel, useStatusPanelOpen } from './statusPanels'
 import { WINDOW_BITS, xorReadout } from '../lib/bits'
 import { useCyberspace } from '../store/useCyberspace'
 import { useEscape } from '../hooks/useEscape'
@@ -81,7 +82,13 @@ export function BitReadout(): JSX.Element {
   // screen costs, so it has to be seen before anyone would think to dismiss it.
   // Closed by default: screen space in the instrument stack is contested,
   // and the readout is a thing you open when you want it, not a landlord.
-  const [open, setOpen] = useState(false)
+  // One panel open at a time (hud/statusPanels.ts): opening the grid closes the CHAIN explorer, who is here, NEARBY...
+  const open = useStatusPanelOpen('bits')
+  const setOpen = (next: boolean | ((was: boolean) => boolean)): void => {
+    setStatusPanel('bits', typeof next === 'function' ? next(useStatusPanel.getState().open === 'bits') : next)
+  }
+  // Unmounted (XOR BITS turned off, a mode without it), the grid is closed, as it was when it lived here.
+  useEffect(() => () => setStatusPanel('bits', false), [])
   // The open grid is a chip on the Escape stack (arkinox, 2026-10-01).
   useEscape('chip', open, () => setOpen(false))
   // The window can be read as binary, where the wall is a shape, or as hex,

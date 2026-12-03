@@ -8,11 +8,13 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { setStatusPanel, useStatusPanel } from '../statusPanels'
 import { useChainUi } from '../../store/useChainUi'
 import { useShards } from '../../store/useShards'
+import { useHyperspace } from '../../store/useHyperspace'
 
 afterEach(() => {
   useStatusPanel.setState({ open: null })
   useChainUi.setState({ explorerOpen: false })
   useShards.getState().setNearbyOpen(false)
+  useHyperspace.setState({ scrubHeight: null })
 })
 
 describe('one status-row panel open at a time', () => {
@@ -53,5 +55,16 @@ describe('one status-row panel open at a time', () => {
     expect(useShards.getState().nearbyOpen).toBe(false)
     useShards.getState().setNearbyOpen(true)
     expect(useStatusPanel.getState().open).toBe('nearby')
+  })
+
+  it('the hyperspace line scrubber (H, the view menu) and the XOR BITS readout are panels too', () => {
+    useChainUi.setState({ explorerOpen: true })
+    useHyperspace.setState({ scrubHeight: 12 })
+    expect(useChainUi.getState().explorerOpen).toBe(false)
+    expect(useStatusPanel.getState().open).toBe('scrub')
+    setStatusPanel('bits', true)
+    expect(useHyperspace.getState().scrubHeight).toBeNull()
+    setStatusPanel('people', true)
+    expect(useStatusPanel.getState().open).toBe('people')
   })
 })

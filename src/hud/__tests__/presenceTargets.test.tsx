@@ -33,7 +33,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { usePresence, type Person } from '../../store/usePresence'
 import { useMutes } from '../../store/useMutes'
 import { useProfileView } from '../../store/useProfileView'
-import { PresenceChip, nearestFirst } from '../PresenceChip'
+import { PresenceChip, REORDER_MS, keptOrder, nearestFirst } from '../PresenceChip'
 import { useStatusPanel } from '../statusPanels'
 import { useChainUi } from '../../store/useChainUi'
 import { useShards } from '../../store/useShards'
@@ -200,5 +200,27 @@ describe('the open list\'s order (coordinator ruling, 2026-12-03)', () => {
     await open(chip)
     expect(rowButtons(chip)).toHaveLength(21)
     expect(textOf(chip.all().find((h) => h.type === 'li' && String(h.props.className).includes('presence__row'))!)).toContain(idle.slice(0, 12))
+  })
+})
+
+describe('the open list keeps its order while people move (coordinator, 2026-12-03)', () => {
+  const at = (dx: bigint, pubkey: string, lastActive = 100) => ({ pubkey, position: { x: here.x + dx, y: here.y, z: here.z }, lastActive })
+  it('keeps the order for REORDER_MS, then sorts again', () => {
+    const first = keptOrder(null, [at(5n, 'a'), at(9n, 'b')], here, 1000)
+    expect(first.list.map((p) => p.pubkey)).toEqual(['a', 'b'])
+    // b walked in closer: the rows stay put until the order is due again.
+    const moved = [at(5n, 'a'), at(1n, 'b')]
+    const soon = keptOrder(first.kept, moved, here, 1000 + REORDER_MS - 1)
+    expect(soon.list.map((p) => p.pubkey)).toEqual(['a', 'b'])
+    expect(soon.list[1].position.x).toBe(here.x + 1n)
+    expect(keptOrder(soon.kept, moved, here, 1000 + REORDER_MS).list.map((p) => p.pubkey)).toEqual(['b', 'a'])
+  })
+
+  it('sorts someone new in at once, and drops someone gone without a resort', () => {
+    const first = keptOrder(null, [at(5n, 'a'), at(9n, 'b')], here, 1000)
+    expect(keptOrder(first.kept, [at(5n, 'a'), at(9n, 'b'), at(2n, 'c')], here, 1001).list.map((p) => p.pubkey)).toEqual(['c', 'a', 'b'])
+    const gone = keptOrder(first.kept, [at(9n, 'b')], here, 1001)
+    expect(gone.list.map((p) => p.pubkey)).toEqual(['b'])
+    expect(gone.kept).toBe(first.kept)
   })
 })

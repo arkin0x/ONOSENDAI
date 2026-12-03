@@ -132,7 +132,7 @@ export function LiveChip(): JSX.Element {
         onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); toggle() }}
         onClick={(e) => { if (e.detail === 0) toggle() }}
       ><span className={`livedot ${live ? 'livedot--live' : 'livedot--local'}`} aria-hidden /></button>
-      {open && <div className="explorer__body livechip__drop hudplate chamfered"><LiveSwitch /></div>}
+      {open && <div className="explorer__body livechip__drop hudplate hudpanel chamfered"><LiveSwitch /></div>}
     </div>
   )
 }

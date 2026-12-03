@@ -76,7 +76,7 @@ import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/ai
 import {
   addExplicit, applyCarried, connectShareHost, explicitCells, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, READ_RING, identityLeaving,
   readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
-  authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop,
+  authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, shownFromCopy,
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
 import { quarryHooks } from './quarryHooks'
@@ -372,6 +372,18 @@ function homeWaiting(s: TerrainSession, slot: ChunkSlot): boolean {
  * nothing there under any key, on this device or another, whatever its
  * ground; and it is not in someone else's home who has built there.
  */
+/** Said when SURVEY waits for the relay's answer on a chunk drawn from the device's copy (surveyWaits). */
+export const SURVEY_WAITS = 'Checking this chunk with the relays. SURVEY in a moment.'
+
+/**
+ * Whether SURVEY waits on a chunk: others' layers there are drawn from the device's copy alone (store/terrainShare.ts
+ * shownFromCopy) and a first survey would take its base from them (outside your own home; in it, nobody else's claim
+ * counts, §3.10a rule 1). It goes ahead once the relay has answered and its layers are stacked.
+ */
+export function surveyWaits(key: string | null, s: TerrainSession | null = terrainSession): boolean {
+  return !!key && !!s && shownFromCopy(key) && !inOwnHome(s, key)
+}
+
 export function developOffered(key: string | null, s: TerrainSession | null = terrainSession): boolean {
   if (!s || !key) return false
   const slot = s.world.slotByKey(key)
@@ -453,6 +465,8 @@ async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () 
   if (!s || st.surveying.includes(key)) return
   const refused = claimRefused(key, choice)
   if (refused) { st.say(refused); return }
+  // A first claim's base comes from others' layers: never from the device's copy before the relay has answered.
+  if (choice === 'survey' && surveyWaits(key, s)) { st.say(SURVEY_WAITS); return }
   const slot = s.world.slotByKey(key)
   if (!slot) return
   if (!slot.inSpace) { st.say('That chunk is past the edge of cyberspace.'); return }

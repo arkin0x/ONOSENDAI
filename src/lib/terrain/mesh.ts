@@ -25,7 +25,10 @@
  * four corners of a rectangle agree, so it vanishes whole, never torn. On
  * generated ground this costs about 9% more rectangles than merging freely.
  * Faces that look up from a block onto another across a group line are drawn
- * too (Seams), so a dropped group leaves a pit with a floor.
+ * too (Seams), so a dropped group leaves a pit with a floor. Only between two
+ * blocks drawn opaque: water and other clear kinds get no sheet inside them.
+ * A seam face carries SEAM_FACE more in its face float, so the material
+ * gives it a light of its own (the cell in front of it is solid).
  *
  * No skin is drawn over a chunk's edge (owner, 2026-11-24: blocks are part
  * of cyberspace like shards, and nothing changes on its own): what is drawn
@@ -56,6 +59,11 @@ export const DROP_GROUP = 4
 /** Groups along a chunk's side. */
 export const GROUPS_PER_SIDE = 32 / DROP_GROUP
 
+
+/** Added to a seam face's face float (see above): 6 to 11 for a seam, the way it looks plus this. */
+export const SEAM_FACE = 6
+/** Set in the face mask on a seam, so a seam never merges with a face onto open space. */
+const SEAM_MARK = 1 << 20
 
 /** Light by face: -x, +x, -y, +y, -z, +z. Up (+y here) brightest. The material applies it (terrainMaterial.ts). */
 export const SHADE = [0.72, 0.8, 0.5, 1, 0.64, 0.88]
@@ -88,7 +96,8 @@ export function borderSlab(blocks: Uint8Array, face: number): Uint8Array {
  */
 export function meshChunk(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Uint8Array = new Uint8Array(256), seeThrough: Uint8Array = clear, group = DROP_GROUP, seams: Seams = 'up'): ChunkMesh {
   const solidPass = pass(blocks, borders, tiles, clear, (id) => seeThrough[id] === 0, group, seams)
-  const clearPass = pass(blocks, borders, tiles, clear, (id) => seeThrough[id] === 1, group, seams)
+  // No seams in the see-through pass: a sheet inside water, every DROP_GROUP blocks deep.
+  const clearPass = pass(blocks, borders, tiles, clear, (id) => seeThrough[id] === 1, group, 'none')
   return { vertices: solidPass.vertices, indices: solidPass.indices, quads: solidPass.quads + clearPass.quads, clearVertices: clearPass.vertices, clearIndices: clearPass.indices }
 }
 
@@ -96,6 +105,7 @@ export function meshChunk(blocks: Uint8Array, borders: Borders, tiles: Uint8Arra
  * Faces between two blocks on a drop group's wall, so a dropped group leaves a
  * pit rather than a hole to the background: none, every one, or only those
  * facing up (the default: the floor of the pit, and a top on a cut pillar).
+ * Only between two blocks drawn opaque (neither one clear).
  * Measured on 12 generated chunks against groups alone: every one 46% more
  * rectangles, only up 8% more; a flat floor nothing more; a wholly solid
  * chunk 2.2 times (every one: 8 times).
@@ -140,8 +150,9 @@ function pass(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Ui
           let across: number
           if (nd < 0 || nd > 31) across = border ? border[slabIndex(x[a], x[b])] : 0
           else { const save = x[d]; x[d] = nd; across = blocks[idx(x[0], x[1], x[2])]; x[d] = save }
-          const seam = seams !== 'none' && across !== 0 && (seams === 'all' || faceIndex === 3) && Math.floor(nd / group) !== Math.floor(x[d] / group)
-          mask[n] = shows(here, across) || seam ? rowAt(o) * 3 + face + 1 : 0
+          if (shows(here, across)) { mask[n] = rowAt(o) * 3 + face + 1; continue }
+          const seam = seams !== 'none' && across !== 0 && clear[here] === 0 && clear[across] === 0 && (seams === 'all' || faceIndex === 3) && Math.floor(nd / group) !== Math.floor(x[d] / group)
+          mask[n] = seam ? SEAM_MARK + rowAt(o) * 3 + face + 1 : 0
         }
         // Merge the mask into rectangles of one tile.
         n = 0
@@ -159,6 +170,8 @@ function pass(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Ui
             // The rectangle's drop group (all its blocks share it: it crosses no multiple of `group`), 256 per step in the tile float.
             const per = 32 / group
             const drop = 256 * (Math.floor(x[0] / group) + per * Math.floor(x[1] / group) + per * per * Math.floor(x[2] / group))
+            const seamed = c >= SEAM_MARK
+            const tile = (seamed ? c - SEAM_MARK : c) - 1
             const base = [x[0], x[1], x[2]]
             base[d] += side ? 1 : 0
             du[0] = du[1] = du[2] = 0; dv[0] = dv[1] = dv[2] = 0
@@ -173,8 +186,8 @@ function pass(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Ui
             for (const p of corners) {
               const o = nv * FLOATS_PER_VERTEX
               verts[o] = p[0]; verts[o + 1] = p[1]; verts[o + 2] = p[2]
-              verts[o + 3] = c - 1 + drop
-              verts[o + 4] = faceIndex
+              verts[o + 3] = tile + drop
+              verts[o + 4] = seamed ? faceIndex + SEAM_FACE : faceIndex
               nv++
             }
             // Counter-clockwise seen from outside the block (right-handed axes): u x v is +d.

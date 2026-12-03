@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { Color } from 'three'
 import {
-  EDGE_DIM, EDGE_FAR, EDGE_HASH, EDGE_HASH_GLSL, EDGE_NEAR, FOG_FAR, FOG_NEAR, blockDropped, chunkDrawn, chunkFold, edgeHash, edgeShare, groupDropped, lightTexture, makeTerrainMaterial, rawColor,
+  EDGE_DIM, EDGE_FAR, EDGE_HASH, EDGE_HASH_GLSL, EDGE_NEAR, FOG_FAR, FOG_NEAR, LIGHT_FLOOR, SEAM_LIGHT, blockDropped, chunkDrawn, chunkFold, edgeHash, edgeShare, groupDropped, lightTexture, makeTerrainMaterial, rawColor,
 } from '../terrainMaterial'
 import { BG } from '../../lib/palette'
 import { DRAW_RING } from '../../store/useTerrain'
@@ -23,7 +23,7 @@ import { fogFar, fogNear } from '../../scene/fog'
 import { distanceShare } from '../../scene/headlamp'
 import { LIGHT_SIDE } from '../../lib/terrain/light'
 import { HELD_SIDE } from '../../lib/terrain/heldLight'
-import { DROP_GROUP, FLOATS_PER_VERTEX, meshChunk, type Borders } from '../../lib/terrain/mesh'
+import { DROP_GROUP, FLOATS_PER_VERTEX, SEAM_FACE, meshChunk, type Borders } from '../../lib/terrain/mesh'
 import { idx } from '../../lib/terrain/coords'
 import { tileTable } from '../../lib/terrain/blocks'
 
@@ -114,6 +114,25 @@ describe('one program for every chunk', () => {
     expect(made.material.vertexShader).not.toContain('discard')
     for (const m of [lit.material, lit.clearMaterial, plain.material, plain.clearMaterial]) m.dispose()
     tex.dispose(); made.dispose()
+  })
+
+  it('lights a seam face (a dropped group\'s floor) with SEAM_LIGHT, not the solid cell in front of it', () => {
+    const made = field()
+    const vs = made.material.vertexShader, fs = fieldOnly(made.material.fragmentShader)
+    // The vertex shader reads the mark off the face float and still finds the way it looks.
+    expect(vs).toContain(`vSeam = step(${(SEAM_FACE - 0.5).toFixed(1)}, face);`)
+    expect(vs).toContain(`int f = int(face - ${SEAM_FACE.toFixed(1)} * vSeam + 0.5);`)
+    // The fragment shader gives it the fixed light and no corner darkening (l stays 1).
+    expect(fs).toContain(`if (vSeam > 0.5) shine = vec3(${SEAM_LIGHT.toFixed(2)});`)
+    expect(fs).toContain('vec4 l = vec4(1.0);')
+    expect(SEAM_LIGHT).toBeGreaterThan(20 * LIGHT_FLOOR)
+    expect(SEAM_LIGHT).toBeLessThan(1)
+    // A seam on a solid chunk carries the mark: up, plus SEAM_FACE.
+    const m = meshChunk(new Uint8Array(32 ** 3).fill(1), [null, null, null, null, null, null], tileTable())
+    const faces = new Set<number>()
+    for (let v = 0; v < m.vertices.length / FLOATS_PER_VERTEX; v++) faces.add(m.vertices[v * FLOATS_PER_VERTEX + 4])
+    expect([...faces].sort((x, y) => x - y)).toEqual([0, 1, 2, 3, 4, 5, 3 + SEAM_FACE])
+    made.dispose()
   })
 })
 

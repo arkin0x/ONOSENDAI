@@ -66,7 +66,7 @@ import { HELD_SIDE } from '../lib/terrain/heldLight'
 import { SHADE } from '../lib/terrain/mesh'
 import { DITHER_GLSL } from '../game/occlusion'
 import { DISTANCE_FLOOR, FALL_SHARE, NEAR_SHARE } from '../scene/headlamp'
-import { DROP_GROUP, GROUPS_PER_SIDE } from '../lib/terrain/mesh'
+import { DROP_GROUP, GROUPS_PER_SIDE, SEAM_FACE } from '../lib/terrain/mesh'
 
 /** Where the fog starts and is whole, in blocks from the eye, for Cyberspace TV's blocks; your own field takes the scene's fog (setReach). */
 export const FOG_NEAR = 24
@@ -192,6 +192,13 @@ export const LIGHT_FLOOR = 0.02
 export const EYE_LAMP = { light: 0.18, reach: 6 } as const
 export const EYE_GLIMMER = { light: 0.05, reach: 3 } as const
 export const AO_DARK = 0.15
+/**
+ * The light on a seam face (lib/terrain/mesh.ts Seams), the floor a dropped
+ * group leaves: the cell in front of it is solid until the group drops, so its
+ * own light would read near black. A pit in shade instead, about half of
+ * full open light, with no corner darkening.
+ */
+export const SEAM_LIGHT = 0.5
 
 const vertex = /* glsl */ `
 attribute float tile;
@@ -201,6 +208,7 @@ varying float vTile;
 varying float vShade;
 varying float vDist;
 varying vec3 vNormal;
+varying float vSeam;
 #ifdef TV_CUTAWAY
 varying vec3 vCutWorld;
 #endif
@@ -239,7 +247,9 @@ void main() {
 #endif
   vTile = packed - 256.0 * gi;
   // Which way the face looks: -x, +x, -y, +y, -z, +z (lib/terrain/mesh.ts), its light by that, and its normal.
-  int f = int(face + 0.5);
+  // A seam face (lib/terrain/mesh.ts SEAM_FACE) looks the same way, plus 6.
+  vSeam = step(${(SEAM_FACE - 0.5).toFixed(1)}, face);
+  int f = int(face - ${SEAM_FACE.toFixed(1)} * vSeam + 0.5);
   float shades[6] = float[6](${SHADE.map((v) => v.toFixed(3)).join(', ')});
   vShade = shades[f];
   vec3 normals[6] = vec3[6](vec3(-1.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0), vec3(0.0, -1.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, -1.0), vec3(0.0, 0.0, 1.0));
@@ -286,6 +296,7 @@ varying float vTile;
 varying float vShade;
 varying float vDist;
 varying vec3 vNormal;
+varying float vSeam;
 #ifdef TV_CUTAWAY
 // Cyberspace TV's ant-farm cutaway (lib/tv/terrainCamera.ts): the cut-out the game's camera uses (game/occlusion.ts cutShare), term for term.
 varying vec3 vCutWorld;
@@ -334,12 +345,17 @@ void main() {
     : 0.5 + 0.5 * clamp(1.0 - gib / 30.0, 0.0, 1.0);
   vec3 shine = vec3(1.0);
   if (shading > 0.5) {
-    // Half a block out from the face, in the open cell in front of it: the texture filters between the four cells round the point.
-    vec3 p = (vLocal + 0.5 * vNormal + 1.0) / ${LIGHT_SIDE.toFixed(1)};
-    vec4 l = texture(light, vec3(p.x, p.z, p.y));
-    // The open cells' brightness alone: the filtered colour over the filtered share of open cells (solid cells hold 0), so no light leaks through a wall; stored as a square root.
-    vec3 lv = l.rgb / max(l.a, 1.0 / 255.0);
-    shine = lv * lv * ${BRIGHT_MAX.toFixed(2)};
+    vec4 l = vec4(1.0);
+    // A seam face (a dropped group's floor) has a solid cell in front of it: a fixed light of its own (SEAM_LIGHT), no corners.
+    if (vSeam > 0.5) shine = vec3(${SEAM_LIGHT.toFixed(2)});
+    else {
+      // Half a block out from the face, in the open cell in front of it: the texture filters between the four cells round the point.
+      vec3 p = (vLocal + 0.5 * vNormal + 1.0) / ${LIGHT_SIDE.toFixed(1)};
+      l = texture(light, vec3(p.x, p.z, p.y));
+      // The open cells' brightness alone: the filtered colour over the filtered share of open cells (solid cells hold 0), so no light leaks through a wall; stored as a square root.
+      vec3 lv = l.rgb / max(l.a, 1.0 / 255.0);
+      shine = lv * lv * ${BRIGHT_MAX.toFixed(2)};
+    }
     if (heldOn > 0.5) {
       // The same point in the cube round the eye. Its solid cells hold 0 and its alpha is its own share of open cells, so over that it is the open
       // cells' light alone. Its own share, never the chunk's: the chunk's light is worked out later than an edit, and a face just mined

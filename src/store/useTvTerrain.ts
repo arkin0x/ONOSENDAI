@@ -42,7 +42,7 @@
  */
 
 import { create } from 'zustand'
-import { CYBERSPACE_RELAY, queryAnyChecked } from '../lib/relay'
+import { CYBERSPACE_RELAY, queryAnyChecked, queryAnyUnverified } from '../lib/relay'
 import { verifyOnce } from '../lib/verifiedSigs'
 import { KeyChecks } from '../lib/terrain/builderStatus'
 import { makeBlocksClient, type BlocksClient } from '../lib/terrain/makeBlocksClient'
@@ -350,6 +350,13 @@ function liveDeps(life: { ended: boolean }): TvTerrainDeps {
     if (life.ended) throw new Error('TV ended')
     return r
   }
+  // A builder key's pages, not checked as they land: the lookup checks the few actions that name or retire a key (AskRelay).
+  const askUnverified = async (f: Parameters<typeof queryAnyUnverified>[1]): ReturnType<typeof queryAnyUnverified> => {
+    if (life.ended) throw new Error('TV ended')
+    const r = await queryAnyUnverified([CYBERSPACE_RELAY], f)
+    if (life.ended) throw new Error('TV ended')
+    return r
+  }
   return {
     query: async (f) => {
       const r = await ask(f)
@@ -357,7 +364,7 @@ function liveDeps(life: { ended: boolean }): TvTerrainDeps {
       return r.events
     },
     // A key whose naming lay past every page read is not read for again for a while (DEEP_UNKNOWN_MS): the same pages would come back.
-    keyStatus: (author, keys, hints) => keyChecks.status(ask, author, keys, hints),
+    keyStatus: (author, keys, hints) => keyChecks.status(askUnverified, author, keys, hints),
     ground: async (base, revision) => {
       if (!client) throw new Error('TV ended')
       return (await client.generateChunk(base, revision)).blocks

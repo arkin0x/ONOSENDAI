@@ -17,8 +17,33 @@ const LAYER = 33339
 export const NAMING_PAGES = 20
 export const NAMING_PAGE = 500
 
-/** One relay's answer: its events, or the trouble that kept it from answering. */
+/**
+ * One relay's answer: its events, or the trouble that kept it from answering.
+ * The events may come with their signatures not checked (lib/relay.ts
+ * queryAnyUnverified): keyStatusOn checks the signature of every event it
+ * decides anything on, the ones that name or retire a key, and takes the
+ * rest only for where the next page starts. A relay can always leave events
+ * out, so an unchecked one there gives it no power it did not have.
+ */
 export type AskRelay = (filter: Filter) => Promise<{ events: NostrEvent[]; trouble: unknown }>
+
+/** Whether an event names or retires a builder key: the only events a key's status is decided on (blockLayer.ts builderKeyValid). */
+function namesOrRetires(e: NostrEvent): boolean {
+  if (!Array.isArray(e.tags)) return false
+  for (const t of e.tags) if (Array.isArray(t) && (t[0] === 'builder' || t[0] === 'builder-retire')) return true
+  return false
+}
+
+/**
+ * What is kept of an event that names or retires a key, once its signature
+ * has been checked: its id, author, kind and time, and its builder and
+ * builder-retire tags, all builderKeyValid reads. A movement action is about
+ * 8 KB, nearly all its proof (`mp`): the kept walks of up to 200 authors
+ * (KeyChecks) held each such action whole.
+ */
+function slim(e: NostrEvent): NostrEvent {
+  return { id: e.id, pubkey: e.pubkey, kind: e.kind, created_at: e.created_at, tags: e.tags.filter((t) => t[0] === 'builder' || t[0] === 'builder-retire').map((t) => [...t]), content: '', sig: '' } as NostrEvent
+}
 
 /** Pages read back from a key's hint (KeyStatusMore `hints`), and their size: a naming close before the key's first layer is found in one or two. */
 export const HINT_PAGES = 4
@@ -48,6 +73,14 @@ export const NEAR_FAR_PAGES = 20
 
 /** Pages read near first use in one check at most, across all the author's keys (8 throwaway keys never cost more than this). */
 export const NEAR_PAGES_MAX = 40
+
+/**
+ * The most naming and retiring actions a walk kept between checks holds for
+ * one author (AuthorWalk `tagged`, slim: about 200 bytes each). An author
+ * with more is read afresh at the next check rather than kept, so what the
+ * viewer holds for any one author stays small, whatever they publish.
+ */
+export const WALK_TAGGED_MAX = 1_000
 
 /** Pages of a key's own layers read to find its oldest (each layer is one chunk; most keys have far fewer). */
 export const LAYER_PAGES = 3
@@ -187,7 +220,16 @@ export interface AuthorWalk {
  */
 export async function keyStatusOn(ask: AskRelay, author: string, keys: string[], verify: (e: NostrEvent) => boolean, named?: Map<string, number>, more: KeyStatusMore = {}): Promise<Map<string, KeyStatus>> {
   const out = new Map<string, KeyStatus>()
-  const own = (es: NostrEvent[]): NostrEvent[] => es.filter((e) => e.pubkey === author && e.kind === ACTION && verify(e))
+  // The author's own actions that name or retire a key, each signature checked, and kept slim. Only these: a page of
+  // the owner's actions is 500 events of about 8 KB, and 25 of his 39,195 carry such a tag. Every one of them used to
+  // be checked, by the pool as it landed and here again, thousands a minute while flying over his chunks, a Schnorr
+  // check or a hash of 8 KB each, on the main thread (owner's diag, 2026-12-03). The cheap test first, then the
+  // signature.
+  const own = (es: NostrEvent[]): NostrEvent[] => {
+    const kept: NostrEvent[] = []
+    for (const e of es) if (e.pubkey === author && e.kind === ACTION && namesOrRetires(e) && verify(e)) kept.push(slim(e))
+    return kept
+  }
   const hex = keys.filter((k) => /^[0-9a-f]{64}$/.test(k))
   const retirements: NostrEvent[] = []
   for (const values of [hex, ['all']]) {
@@ -306,12 +348,11 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   // forward, and then read on from where it stopped: a second key of the
   // same author costs a small page, not the whole walk again (each page of
   // the owner's actions is about 4 MB; 2026-12-02).
-  const tagged = (e: NostrEvent): boolean => e.tags.some((t) => t[0] === 'builder' || t[0] === 'builder-retire')
   const kept = more.walks?.get(author)
   let walk: AuthorWalk = kept ? { ...kept, tagged: [...kept.tagged], floorIds: [...kept.floorIds] } : { tagged: [], newest: null, floor: null, floorIds: [], pages: 0, start: false }
   const keep = (events: NostrEvent[]): void => {
     const have = new Set(walk.tagged.map((e) => e.id))
-    for (const e of own(events)) if (tagged(e) && !have.has(e.id)) { walk.tagged.push(e); have.add(e.id) }
+    for (const e of own(events.filter((e2) => !have.has(e2.id)))) { walk.tagged.push(e); have.add(e.id) }
   }
   /** Decide the keys a naming or a retirement by name in hand decides: newest naming first, as read. */
   const decide = (): void => {
@@ -364,7 +405,8 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     walk.floor = floor
     decide()
   }
-  more.walks?.set(author, walk)
+  if (walk.tagged.length <= WALK_TAGGED_MAX) more.walks?.set(author, walk)
+  else more.walks?.delete(author)
   if (walk.start) { for (const k of left) out.set(k, 'void'); return out }
   const seen: NostrEvent[] = [...retirements, ...walk.tagged]
   /** The oldest second the pages from the newest reached (they hold every action after it). */

@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import type { Filter } from 'nostr-tools/filter'
-import { DEEP_UNKNOWN_MS, type AuthorWalk, HINT_PAGE, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, NEAR_FAR_PAGES, NEAR_KEYS_MAX, NEAR_PAGES_MAX, keyStatusOn, type AskRelay } from '../terrain/builderStatus'
+import { DEEP_UNKNOWN_MS, type AuthorWalk, HINT_PAGE, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, NEAR_FAR_PAGES, NEAR_KEYS_MAX, NEAR_PAGES_MAX, WALK_TAGGED_MAX, keyStatusOn, type AskRelay } from '../terrain/builderStatus'
 import type { NostrEvent } from '../events'
 
 const HEX = /^[0-9a-f]{64}$/
@@ -552,5 +552,97 @@ describe('the in-game viewer: the pages from the newest, then near first use (20
     now += DEEP_UNKNOWN_MS
     expect((await checks.status(canonicalLike(far, asked), lost.author, [k2])).get(k2)).toBeUndefined()
     expect(asked.length).toBeGreaterThan(0)
+  })
+})
+
+describe('only the actions that name or retire a key are checked and kept (owner\'s diag, 2026-12-03)', () => {
+  let n = 2_000_000
+  // As heavy as a real movement action: about 7 KB of proof (one shared string, so the test itself stays small).
+  const PROOF = 'f'.repeat(7_000)
+  const fake = (author: string, at: number, tags: string[][] = []): NostrEvent => ({ id: (++n).toString(16).padStart(64, '0'), pubkey: author, kind: 3333, created_at: at, tags: [['A', 'hop'], ['mp', PROOF], ...tags], content: '', sig: 'aa' }) as unknown as NostrEvent
+  const layer = (k: string, at: number): NostrEvent => ({ id: (++n).toString(16).padStart(64, '0'), pubkey: k, kind: 33339, created_at: at, tags: [], content: '', sig: '' }) as unknown as NostrEvent
+  const T0 = 1_795_588_663
+  const at = (i: number): number => T0 + i * 30
+  const named = (e: NostrEvent): boolean => e.tags.some((t) => t[0] === 'builder' || t[0] === 'builder-retire')
+  /** A verify that counts what it is handed. */
+  const counting = (ok: (e: NostrEvent) => boolean = () => true): { verify: (e: NostrEvent) => boolean; seen: NostrEvent[] } => {
+    const seen: NostrEvent[] = []
+    return { seen, verify: (e) => { seen.push(e); return ok(e) } }
+  }
+
+  /** The owner's case: named at T0, 10,500 moves since, the key's oldest layer 441 moves after the naming, and a few other namings on the way. */
+  function longHistory(k: string): { author: string; held: NostrEvent[] } {
+    const author = getPublicKey(generateSecretKey())
+    const held = [fake(author, T0 - 5), fake(author, T0, [['builder', k]]), layer(k, at(441)), layer(k, at(10_000))]
+    for (let i = 1; i <= 10_500; i++) held.push(fake(author, at(i), i % 2_000 === 0 ? [['builder', getPublicKey(generateSecretKey())]] : []))
+    return { author, held }
+  }
+
+  it('a lookup over every page from the newest and near first use checks the signatures of the tagged actions alone', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    const asked: Filter[] = []
+    const { verify, seen } = counting()
+    expect((await keyStatusOn(canonicalLike(held, asked), author, [k], verify, undefined, { nearFirstUse: 'after' })).get(k)).toBe('valid')
+    // The same pages as before (every page from the newest, then near the oldest layer)...
+    expect(asked.filter((f) => f.limit === NAMING_PAGE)).toHaveLength(NAMING_PAGES)
+    expect(asked.some((f) => f.limit === HINT_PAGE)).toBe(true)
+    // ...but of the 10,000 and more actions read, only the six that name a key are checked (it was every one).
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.every(named)).toBe(true)
+    expect(seen.length).toBeLessThanOrEqual(6)
+  })
+
+  it('the signatures still decide: a forged naming in the pages is no naming, and a forged retirement retires nothing', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const k = getPublicKey(generateSecretKey())
+    const k2 = getPublicKey(generateSecretKey())
+    const forgedNaming = fake(author, at(50), [['builder', k]])
+    const forgedRetire = fake(author, at(60), [['builder-retire', k2], ['R', k2]])
+    const held = [fake(author, at(1), [['builder', k2]]), forgedNaming, forgedRetire]
+    for (let i = 2; i <= 900; i++) if (i !== 50 && i !== 60) held.push(fake(author, at(i)))
+    const notForged = (e: NostrEvent): boolean => e.id !== forgedNaming.id && e.id !== forgedRetire.id
+    const { verify, seen } = counting(notForged)
+    const got = await keyStatusOn(canonicalLike(held), author, [k, k2], verify, undefined, { nearFirstUse: 'after' })
+    // Every page read to the start: k was never named by the author's own signature, and k2's retirement was forged.
+    expect(got.get(k)).toBe('void')
+    expect(got.get(k2)).toBe('valid')
+    expect([...new Set(seen.map((e) => e.id))].sort()).toEqual([held[0].id, forgedNaming.id, forgedRetire.id].sort())
+  })
+
+  it('what is kept of an author between checks is the tagged actions alone, slim: no proof, no signature', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    const walks = new Map<string, AuthorWalk>()
+    expect((await keyStatusOn(canonicalLike(held), author, [k], () => true, undefined, { walks, nearFirstUse: 'after' })).get(k)).toBe('valid')
+    const walk = walks.get(author)!
+    // The five namings in the newest 10,000 moves, not the 10,000 moves.
+    expect(walk.tagged).toHaveLength(5)
+    for (const e of walk.tagged) {
+      expect(e.tags.every((t) => t[0] === 'builder' || t[0] === 'builder-retire')).toBe(true)
+      expect(e.sig).toBe('')
+      expect(e.content).toBe('')
+    }
+    expect(JSON.stringify(walk).length).toBeLessThan(5 * 400 + walk.floorIds.length * 80 + 400)
+    // Still enough to decide by: a second key named in the pages is valid on what was kept, from one small page.
+    const k2 = walk.tagged[0].tags[0][1]
+    const asked: Filter[] = []
+    expect((await keyStatusOn(canonicalLike(held, asked), author, [k2], () => true, undefined, { walks, nearFirstUse: 'after' })).get(k2)).toBe('valid')
+    expect(asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined)).toHaveLength(0)
+  })
+
+  it(`an author with more than ${WALK_TAGGED_MAX} tagged actions is not kept between checks, and is still judged right`, async () => {
+    const author = getPublicKey(generateSecretKey())
+    const k = getPublicKey(generateSecretKey())
+    const held = [fake(author, at(0), [['builder', k]])]
+    for (let i = 1; i <= WALK_TAGGED_MAX + 1; i++) held.push(fake(author, at(i), [['builder', getPublicKey(generateSecretKey())]]))
+    const walks = new Map<string, AuthorWalk>()
+    expect((await keyStatusOn(canonicalLike(held), author, [k], () => true, undefined, { walks, nearFirstUse: 'after' })).get(k)).toBe('valid')
+    expect(walks.has(author)).toBe(false)
+    // And one under the limit is kept.
+    const other = getPublicKey(generateSecretKey())
+    const few = [fake(other, at(0), [['builder', k]]), fake(other, at(1))]
+    expect((await keyStatusOn(canonicalLike(few), other, [k], () => true, undefined, { walks, nearFirstUse: 'after' })).get(k)).toBe('valid')
+    expect(walks.get(other)?.tagged).toHaveLength(1)
   })
 })

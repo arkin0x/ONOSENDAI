@@ -9448,8 +9448,14 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 
 /* PORTAL (hud/PortalChip.tsx): the chip keeps one height in every state;
    ENTER is the big press, cut at two corners with the house chamfer
-   (hud/ui/chamfer.css draws its line along the cuts too). */
-.portalbar { gap: 8px; min-height: 46px; box-sizing: border-box; }
+   (hud/ui/chamfer.css draws its line along the cuts too). One height: ENTER
+   or MAKE (34) plus the padding and border, so the near chip is as tall as
+   the offer; and each line stays one line, cut short rather than wrapped,
+   so ENTER arriving on a phone never pushes the chips below down (375 px
+   wrapped "under 1 s" onto four lines, 2026-12-03). */
+.portalbar { gap: 8px; min-height: 50px; box-sizing: border-box; }
+.portalbar .hyperbar__label,
+.portalbar .hyperbar__meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .portalbar .hyperbar__label { color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); }
 .portalbar .hyperbar__meta { color: #e8f8ff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); }
 .portalbar__mark { color: #7af3ff; filter: drop-shadow(0 0 4px rgba(122, 243, 255, 0.8)); }

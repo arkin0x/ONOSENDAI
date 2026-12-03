@@ -20,6 +20,7 @@
  *   spectating the SPECTATING bar holds that corner, so BUILD draws no block.
  */
 
+import { DOUBLE_PRESS_MS, pressDown, resetDownPresses } from '../../store/downGravity'
 import { resetModes, setModeOn, updateModes } from '../../store/modeOrder'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
@@ -139,28 +140,33 @@ beforeEach(async () => {
   S().cancel()
   useWalk.getState().setGravity(false)
   useWalk.getState().setHardGravity(false)
+  // A DOWN press in one test is never the first half of a double press in the next (store/downGravity.ts).
+  resetDownPresses()
 })
 
 describe('the WALK pad', () => {
-  it('GRAVITY wears its key, Z, as FORWARD wears W and JUMP SPACE, with the tour on or off (arkinox, 2026-11-24: "we need a key hint for the gravity button")', () => {
+  it('DOWN wears GRAVITY and its key, Z, while gravity is on, and C as DOWN while it is off, with the tour on or off (owner, 2026-12-03: DOWN doubles as GRAVITY)', () => {
     useWalk.getState().enter()
     const was = useTutorialSwitch.getState().value
+    const hint = (b: Btn): unknown => (b.props.children as ReactNode[]).find((k) => isValidElement(k) && (k as Btn).props.className === 'touchpad__keyhint')
     try {
+      // Over nothing: Hard Mode Gravity keeps it on (store/useWalk.ts gravityOffOverVoid).
+      useWalk.getState().setHardGravity(true)
       for (const value of [false, true]) {
         useTutorialSwitch.setState({ value })
-        const gravity = find('touchpad__key--gravity')
-        expect(gravity.props.title).toBe('Gravity (Z)')
-        const kids = gravity.props.children as ReactNode[]
-        expect(Array.isArray(kids) && kids.some((k) => isValidElement(k) && (k as Btn).props.className === 'touchpad__keyhint' && (k as Btn).props.children === 'Z'), `tour ${value ? 'on' : 'off'}`).toBe(true)
+        useWalk.getState().setGravity(true)
+        expect((hint(find('touchpad__key--down')) as Btn).props.children, `tour ${value ? 'on' : 'off'}`).toBe('Z')
+        useWalk.getState().setGravity(false)
+        expect((hint(find('touchpad__key--down')) as Btn).props.children).toBe('C')
       }
     } finally {
       useTutorialSwitch.setState({ value: was })
     }
   })
 
-  it('has GRAVITY, JUMP and DOWN, no level keys (the stick took their place, owner 2026-11-28), and no scale keys or readout', () => {
+  it('has JUMP and DOWN, no GRAVITY chip (DOWN is its other face), no level keys (the stick took their place, owner 2026-11-28), and no scale keys or readout', () => {
     useWalk.getState().enter()
-    expect(cells()).toEqual(['gravity', 'jump', 'down'])
+    expect(cells()).toEqual(['jump', 'down'])
     expect(drawn().some((b) => b.props.className === 'touchpad__hub')).toBe(false)
     expect(drawn().some((b) => /touchpad__key--(forward|backward|left|right)\b/.test(b.props.className ?? ''))).toBe(false)
     // JUMP and DOWN wear their words under lucide icons.
@@ -236,21 +242,40 @@ describe('the WALK pad', () => {
     expect(delta('touchpad__key--down')).toEqual(delta('touchpad__key--jump').map((d) => -d))
   })
 
-  it('under GRAVITY DOWN stays on and says it absorbs a bounce (review of #649), and JUMP says jump', () => {
+  it('under gravity DOWN reads GRAVITY, lit, and a tap turns gravity off; off, it is DOWN, and a quick double press turns gravity on', () => {
     useWalk.getState().enter()
+    resetDownPresses()
     // Over nothing: Hard Mode Gravity keeps it on (store/useWalk.ts gravityOffOverVoid).
     useWalk.getState().setHardGravity(true)
     useWalk.getState().setGravity(true)
-    expect(find('touchpad__key--down').props.disabled).toBeFalsy()
-    expect(find('touchpad__key--down').props.title).toBe('Down: hold to absorb a bounce (C or F)')
+    const down = (): Btn => find('touchpad__key--down')
+    const sub = (): unknown => ((down().props.children as ReactNode[]).find((k) => isValidElement(k) && (k as Btn).props.className === 'touchpad__sub') as Btn).props.children
+    expect(sub()).toBe('GRAVITY')
+    expect(String(down().props.className)).toContain('is-gravity')
+    expect(down().props.title).toBe('Gravity is on. Tap to turn it off (Z)')
     expect(find('touchpad__key--jump').props.title).toBe('Jump (Space or R). Press again in the air to double jump.')
+    press(down())
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(sub()).toBe('DOWN')
+    expect(String(down().props.className)).not.toContain('is-gravity')
+    expect(down().props.title).toBe('Down one cell (C). Double press to turn gravity on (Z)')
+    // One press is a step down, as ever; a second within DOUBLE_PRESS_MS turns gravity on and is no step.
+    const t0 = 10_000
+    expect(pressDown(t0)).toBe('step')
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(pressDown(t0 + DOUBLE_PRESS_MS - 1)).toBe('gravity')
+    expect(useWalk.getState().gravity).toBe(true)
+    // Two presses further apart are two steps.
     useWalk.getState().setGravity(false)
-    expect(find('touchpad__key--down').props.disabled).toBeFalsy()
-    expect(find('touchpad__key--down').props.title).toBe('Down one cell (C)')
+    resetDownPresses()
+    expect(pressDown(t0)).toBe('step')
+    expect(pressDown(t0 + DOUBLE_PRESS_MS + 1)).toBe('step')
+    expect(useWalk.getState().gravity).toBe(false)
+    resetDownPresses()
   })
 })
 
-describe('GRAVITY, JUMP and DOWN on the right (arkinox, 2026-11-10; owner, 2026-11-14 and 2026-11-28)', () => {
+describe('JUMP and DOWN on the right (arkinox, 2026-11-10; owner, 2026-11-14, 2026-11-28 and 2026-12-03)', () => {
   /** The keys drawn inside the element with class `cls`. */
   const inside = (cls: string): string[] => {
     const box = find(cls)
@@ -266,16 +291,16 @@ describe('GRAVITY, JUMP and DOWN on the right (arkinox, 2026-11-10; owner, 2026-
     return out
   }
 
-  it('GRAVITY, JUMP and DOWN are in the right cluster, and the walk pad holds no key', () => {
+  it('JUMP and DOWN are in the right cluster, and the walk pad holds no key', () => {
     useWalk.getState().enter()
-    expect(inside('walkside')).toEqual(['gravity', 'jump', 'down'])
+    expect(inside('walkside')).toEqual(['jump', 'down'])
     expect(inside('touchpad')).toEqual([])
   })
 
   it('under GRAVITY too; no JUMP or DOWN while placing; no cluster outside WALK', () => {
     useWalk.getState().enter()
     useWalk.getState().setGravity(true)
-    expect(inside('walkside')).toEqual(['gravity', 'jump', 'down'])
+    expect(inside('walkside')).toEqual(['jump', 'down'])
     useShards.setState({ pending: { type: 'message', text: 'hi' } })
     expect(cells()).not.toContain('jump')
     expect(drawn().some((b) => b.props.className === 'walkside')).toBe(false)

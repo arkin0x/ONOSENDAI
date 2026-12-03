@@ -76,7 +76,8 @@
  */
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowBigDownDash, ArrowBigUpDash, Box, Globe, Scan } from 'lucide-react'
+import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Globe, Scan } from 'lucide-react'
+import { downFace, pressDown, pressGravityOff } from '../store/downGravity'
 import { ConfirmModal } from './ConfirmModal'
 import { busyLabel, samePosition, useCyberspace } from '../store/useCyberspace'
 import { DEFAULT_RELAY } from '../store/useRelays'
@@ -173,6 +174,10 @@ export interface PadKey {
   hold?: HeldDir
   /** The aria-label, when it says more than the title. */
   label?: string
+  /** A state class on the button, as `is-<tone>` (DOWN's GRAVITY face: 'gravity'). */
+  tone?: string
+  /** WALK: heard first on a press; true when it took the press, and the key then holds nothing (DOWN's double press). */
+  onPress?: () => boolean
 }
 
 /**
@@ -201,7 +206,11 @@ export function walkPad(gravity: boolean, move: (name: MoveName) => () => void):
   const key = (name: MoveName, view = false): Pick<PadKey, 'act' | 'hold'> => ({ act: move(name), hold: walkHeldDir(name, view) })
   return [
     { cell: 'jump', glyph: <ArrowBigUpDash size={24} strokeWidth={2} aria-hidden />, sub: 'JUMP', title: gravity ? 'Jump (Space or R). Press again in the air to double jump.' : 'Jump: up one cell (Space)', keyHint: 'SPACE', ...key('up', true) },
-    { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: gravity ? 'Down: hold to absorb a bounce (C or F)' : 'Down one cell (C)', keyHint: 'C', ...key('down', true) },
+    // DOWN doubles as GRAVITY (store/downGravity.ts, owner 2026-12-03): GRAVITY while gravity is on, a tap turns it
+    // off; DOWN while it is off, a quick double press turns it on.
+    downFace(gravity) === 'gravity'
+      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: 'Gravity is on. Tap to turn it off (Z)', label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: pressGravityOff }
+      : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: 'Down one cell (C). Double press to turn gravity on (Z)', label: 'Down. Double press to turn gravity on', keyHint: 'C', onPress: () => pressDown() === 'gravity', ...key('down', true) },
   ]
 }
 
@@ -225,6 +234,7 @@ export function padHold(b: PadKey): {
       // Keeps the press off the canvas, and off a scroll or a synthetic click.
       e.preventDefault()
       e.stopPropagation()
+      if (b.onPress?.()) return
       holdStart(source, hold)
     },
     onPointerUp: end,
@@ -437,7 +447,7 @@ export function TouchControls(): JSX.Element {
     <button
       key={b.cell}
       className={
-        `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}` +
+        `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}${b.tone ? ` is-${b.tone}` : ''}` +
         // Emptied rather than removed: the cell keeps its place in the
         // grid, so the scale keys and the readout stay exactly where the
         // hand already knows to find them.
@@ -568,17 +578,11 @@ export function TouchControls(): JSX.Element {
           kept to the scene between the panels (styles.css .walkstick); on a phone the open menu hides the pad and this. */}
       {walking && atHead && finger && <WalkStickZone terrain={terrainOn} onHeld={setStickHeld} veil={veil('pad.arrows')} />}
 
-      {/* WALK's right: GRAVITY over the commit block, a gap, then JUMP and DOWN, round, on a thumb's arc (owner, 2026-11-28). */}
+      {/* WALK's right: JUMP and DOWN, round, on a thumb's arc (owner, 2026-11-28), where they always stood. GRAVITY is
+          DOWN's other face now (owner, 2026-12-03: store/downGravity.ts), so the chip that stood under them is gone and
+          they keep their places. */}
       {walking && (
-        <div className="walkside" role="group" aria-label="Gravity, jump and down">
-          <button
-            className={`touchpad__key touchpad__key--gravity${gravity ? ' is-on' : ''}${veil('pad.gravity')}`}
-            aria-pressed={gravity}
-            title="Gravity (Z)"
-            aria-label="Gravity"
-            {...noCallout}
-            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useWalk.getState().setGravity(!gravity) }}
-          >GRAVITY<span className="touchpad__keyhint" aria-hidden>Z</span></button>
+        <div className="walkside" role="group" aria-label="Jump and down">
           {sideKeys.map(padKey)}
         </div>
       )}

@@ -582,8 +582,9 @@ export function TouchControls(): JSX.Element {
       {...noCallout}
       onPointerDown={(e) => {
         e.preventDefault(); e.stopPropagation()
-        ;(e.currentTarget as Element & { setPointerCapture?: (id: number) => void }).setPointerCapture?.(e.pointerId)
+        // The hold first: a capture the browser refuses (a pointer it no longer tracks) never stops the press.
         startHopHold()
+        try { (e.currentTarget as Element & { setPointerCapture?: (id: number) => void }).setPointerCapture?.(e.pointerId) } catch { /* the hold goes on */ }
       }}
       onPointerUp={() => releaseHopHold()}
       onPointerCancel={() => releaseHopHold()}

@@ -28,6 +28,9 @@ import { currentPadMode, enterTerrainMode, switchMode, type PadMode } from './pa
 import { customModesApply, terrainTaught, type ModeId } from './modeOrder'
 import { useTerrain } from './useTerrain'
 import { useScan } from './useScan'
+import { useCyberspace } from './useCyberspace'
+import type { Position } from '../lib/space'
+import type { Plane } from 'cyberspace-core'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 
 interface ViewToggle {
@@ -143,4 +146,14 @@ export const OLD_KEY_ANSWERS: Readonly<Record<string, { label: string; meta: str
 export function oldKeyAnswer(code: string): void {
   const a = OLD_KEY_ANSWERS[code]
   if (a) useToast.getState().show({ label: a.label, meta: a.meta, mark: 'place', ms: BRIEF_TOAST_MS })
+}
+
+/**
+ * VIEW there, the cursor on it and HOP HERE ready (owner, 2026-12-03: only MAIN and VIEW; a saved chunk, a GOAL or a
+ * place you go to opens VIEW with the cursor set, and holding HOP HERE or Space hops there). From MAIN, VIEW opens as
+ * the bottom row's VIEW does, so VIEW again comes back. Nothing is signed.
+ */
+export function openViewAt(position: Position, plane: Plane, label: string, scaleExp?: number): void {
+  if (currentPadMode() === 'terrain') pressView()
+  useCyberspace.getState().viewAt(position, plane, label, scaleExp)
 }

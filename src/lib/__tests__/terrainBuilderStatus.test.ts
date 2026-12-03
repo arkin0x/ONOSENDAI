@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import type { Filter } from 'nostr-tools/filter'
-import { DEEP_UNKNOWN_MS, type AuthorWalk, HINT_PAGE, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, NEAR_FAR_PAGES, NEAR_KEYS_MAX, NEAR_PAGES_MAX, WALK_TAGGED_MAX, keyStatusOn, type AskRelay } from '../terrain/builderStatus'
+import { DEEP_UNKNOWN_MS, type AuthorWalk, HINT_PAGE, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, NEAR_FAR_PAGES, NEAR_KEYS_MAX, NEAR_PAGES_MAX, WALK_TAGGED_MAX, FUTURE_ALLOWANCE_S, keyStatusOn, type AskRelay } from '../terrain/builderStatus'
 import type { NostrEvent } from '../events'
 
 const HEX = /^[0-9a-f]{64}$/
@@ -631,18 +631,55 @@ describe('only the actions that name or retire a key are checked and kept (owner
     expect(asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined)).toHaveLength(0)
   })
 
-  it(`an author with more than ${WALK_TAGGED_MAX} tagged actions is not kept between checks, and is still judged right`, async () => {
+  it(`an author with more than ${WALK_TAGGED_MAX} tagged actions keeps the newest ${WALK_TAGGED_MAX}, capped: decided as pages that ended there, never read on`, async () => {
     const author = getPublicKey(generateSecretKey())
+    const old = getPublicKey(generateSecretKey())
     const k = getPublicKey(generateSecretKey())
-    const held = [fake(author, at(0), [['builder', k]])]
-    for (let i = 1; i <= WALK_TAGGED_MAX + 1; i++) held.push(fake(author, at(i), [['builder', getPublicKey(generateSecretKey())]]))
+    const retired = getPublicKey(generateSecretKey())
+    // `old` named first; 1,200 throwaway namings; then `retired` named and retired by name without its R tag, and `k` named.
+    const held = [fake(author, at(0), [['builder', old]])]
+    for (let i = 1; i <= 1_200; i++) held.push(fake(author, at(i), [['builder', getPublicKey(generateSecretKey())]]))
+    held.push(fake(author, at(1_201), [['builder', retired]]), fake(author, at(1_202), [['builder-retire', retired]]), fake(author, at(1_203), [['builder', k]]))
     const walks = new Map<string, AuthorWalk>()
-    expect((await keyStatusOn(canonicalLike(held), author, [k], () => true, undefined, { walks, nearFirstUse: 'after' })).get(k)).toBe('valid')
-    expect(walks.has(author)).toBe(false)
-    // And one under the limit is kept.
-    const other = getPublicKey(generateSecretKey())
-    const few = [fake(other, at(0), [['builder', k]]), fake(other, at(1))]
-    expect((await keyStatusOn(canonicalLike(few), other, [k], () => true, undefined, { walks, nearFirstUse: 'after' })).get(k)).toBe('valid')
-    expect(walks.get(other)?.tagged).toHaveLength(1)
+    // The first check read every page to the start: `old` is valid on it.
+    expect((await keyStatusOn(canonicalLike(held), author, [old], () => true, undefined, { walks, nearFirstUse: 'after' })).get(old)).toBe('valid')
+    const walk = walks.get(author)!
+    expect(walk.capped).toBe(true)
+    expect(walk.start).toBe(false)
+    expect(walk.tagged.length).toBeLessThanOrEqual(WALK_TAGGED_MAX)
+    expect(walk.tagged.every((e) => e.created_at > walk.floor!)).toBe(true)
+    // Later checks: from what was kept and one small page of what is new, never the pages again.
+    let asked: Filter[] = []
+    const got = await keyStatusOn(canonicalLike(held, asked), author, [k, retired], () => true, undefined, { walks, nearFirstUse: 'after' })
+    expect(got.get(k)).toBe('valid')
+    expect(got.get(retired)).toBe('void')
+    expect(asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined)).toHaveLength(0)
+    // A key named only older than the floor: not in what was kept, and the start is no longer known, so never void; not
+    // valid either without its naming in hand (unknown, past the pages kept).
+    const exhausted = new Set<string>()
+    asked = []
+    const older = await keyStatusOn(canonicalLike(held, asked), author, [old], () => true, undefined, { walks, exhausted })
+    expect(older.get(old)).toBeUndefined()
+    expect([...exhausted]).toEqual([old])
+    expect(asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined)).toHaveLength(0)
+  })
+
+  it('one forged action dated far ahead never moves a kept walk\'s newest second: a key named since is still found', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const k1 = getPublicKey(generateSecretKey())
+    const k2 = getPublicKey(generateSecretKey())
+    const nowS = at(400)
+    const held = [fake(author, at(10), [['builder', k1]])]
+    for (let i = 11; i <= 300; i++) held.push(fake(author, at(i)))
+    // Unsigned and untagged, so never checked: only where the pages go.
+    held.push(fake(author, nowS + 365 * 86_400))
+    const walks = new Map<string, AuthorWalk>()
+    expect((await keyStatusOn(canonicalLike(held), author, [k1], () => true, undefined, { walks, nowS })).get(k1)).toBe('valid')
+    expect(walks.get(author)!.newest).toBe(at(300))
+    // Within the allowance it counts: a clock a little behind the relay's is no reason to read the same moves again.
+    const near = fake(author, nowS + FUTURE_ALLOWANCE_S - 1)
+    held.push(fake(author, at(350), [['builder', k2]]), near)
+    expect((await keyStatusOn(canonicalLike(held), author, [k2], () => true, undefined, { walks, nowS })).get(k2)).toBe('valid')
+    expect(walks.get(author)!.newest).toBe(near.created_at)
   })
 })

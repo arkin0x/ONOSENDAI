@@ -38,7 +38,7 @@ import { useWalk } from '../store/useWalk'
 import { terrainCursor } from '../scene/TerrainLayer'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
 import { HoldRing } from './HoldRing'
-import { claimMouseLock, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture } from '../hooks/useMouseLock'
+import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture } from '../hooks/useMouseLock'
 import { topEscape } from '../hooks/useEscape'
 import { leaveTerrain } from '../store/padMode'
 import { useTutorial } from '../store/useTutorial'
@@ -79,7 +79,7 @@ import { UNLOCK_CODE, carriedAcross, unlockByKey } from './chunkStay'
 import { ChunkLockSaid } from './ChunkLockChip'
 import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, useSurveyCard } from './surveyCard'
 import { useStarredChunks } from '../store/starredChunks'
-import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
+import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 
 /** Space then G within this many ms, Space still down, is the G + Space chord (terrainKeys). */
 export const CHORD_MS = 250
@@ -816,7 +816,9 @@ function leaveOrBack(): void {
  * G is a hold (surveyHold.ts), its repeats ignored and its
  * release before the end a cancel. With the FIELD SURVEY card open, G closes it
  * (owner, 2026-12-01: "I want G to close the Field Survey if it's open"): the
- * tap that opened it closes it, and nothing is surveyed behind it. H is not TERRAIN's: it goes to HOP, as everywhere
+ * tap that opened it closes it, and nothing is surveyed behind it; closing, it
+ * takes the mouse back with no click (owner, 2026-12-03), as I closing the bag
+ * and the chord closing SAVED CHUNKS do. H is not TERRAIN's: it goes to HOP, as everywhere
  * (hooks/useKeyboard.ts). Returns what stops them.
  *
  * G + Space opens SAVED CHUNKS, or closes it when it is open (owner,
@@ -839,7 +841,9 @@ export function terrainKeys(on: EventTarget): () => void {
   const chord = (undo: boolean): void => {
     gQuiet = true
     if (undo) { abandonCard(); if (!gHoldBefore) cancelSurveyHold() }
-    toggleSavedChunks()
+    // Closing, the chord takes the mouse back too, as G closing the survey card does.
+    if (useSavedChunksUi.getState().open) closeAndRecapture(closeSavedChunks)
+    else toggleSavedChunks()
   }
   const down = (ev: Event): void => {
     const e = ev as KeyboardEvent
@@ -850,7 +854,8 @@ export function terrainKeys(on: EventTarget): () => void {
     const take = (): void => { e.preventDefault(); e.stopImmediatePropagation() }
     if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer()) st.setSheet(false) } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveOrBack() } return }
     if (e.code === 'KeyT') { take(); if (!e.repeat) leaveOrBack(); return }
-    if (e.code === 'KeyI') { take(); if (!e.repeat) st.setSheet(!st.sheet); return }
+    // I opens the bag and frees the mouse for it; I closing it takes the mouse back (hooks/useMouseLock.ts closeAndRecapture).
+    if (e.code === 'KeyI') { take(); if (!e.repeat) { if (st.sheet) closeAndRecapture(() => useTerrain.getState().setSheet(false)); else st.setSheet(true) } return }
     // J: UNLOCK on the CHUNK LOCK chip, while STAY IN THIS CHUNK is on (chunkStay.ts unlockByKey); heard with the mouse
     // captured, where the chip's button cannot be pressed, and with the bag open. With the lock off it is left alone.
     if (e.code === UNLOCK_CODE && unlockByKey(e.repeat)) { take(); return }
@@ -874,8 +879,8 @@ export function terrainKeys(on: EventTarget): () => void {
       if (spaceHeld && performance.now() - spaceAt <= CHORD_MS) { chord(false); return }
       // SAVED CHUNKS open: G waits for its Space, and never surveys or opens a card behind the modal.
       if (useSavedChunksUi.getState().open) { gQuiet = true; return }
-      // The card open: G closes it.
-      if (useSurveyCard.getState().open !== null) { closeSurveyCard(); return }
+      // The card open: G closes it, and takes the mouse back with no click (owner, 2026-12-03; hooks/useMouseLock.ts closeAndRecapture).
+      if (useSurveyCard.getState().open !== null) { closeAndRecapture(closeSurveyCard); return }
       gHoldBefore = useSurveyHold.getState().since !== null
       if (cardChunkHere() && st.surveying.length === 0 && !gHoldBefore) pressCard(); else holdSurvey()
       return

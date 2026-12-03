@@ -30,7 +30,7 @@ export interface TriggerState {
 export const TRIGGER_START: TriggerState = { inside: false }
 
 export interface TriggerInput {
-  /** The listener is within the sphere (fadeRadius) of the source, and inside the region. */
+  /** The listener is within the sphere (fadeRadius) of the source, which may reach past the region's walls (up to its cap, fadeCap). */
   inSphere: boolean
   /** The viewer is in WALK mode: the only time a `walk` item is heard. */
   walking: boolean

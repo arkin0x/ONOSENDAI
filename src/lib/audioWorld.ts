@@ -47,8 +47,8 @@ const spheresOf = new WeakMap<object, { at: Position; height: number; fade: numb
 
 /**
  * The two spheres of a source, in gibsons: full volume inside `inner`, silent
- * from `outer` out, which never reaches more than half a region side past the
- * region's walls (owner, 2026-12-03), however large the item's `fade-end`.
+ * from `outer` out, each held at its cap (owner, 2026-12-03: fadeCap,
+ * fadeEndCap), however large the item's `fade` and `fade-end`.
  * Kept per item (by its audio object), since the world asks for every source
  * ten times a second and the step is read off the coordinate.
  */
@@ -57,17 +57,17 @@ export function sourceSpheres(a: Pick<AudioItem, 'fade' | 'fadeEnd'>, at: Positi
   if (c && c.height === height && c.fade === a.fade && c.fadeEnd === a.fadeEnd && c.at.x === at.x && c.at.y === at.y && c.at.z === at.z) return c.spheres
   const source = sourceLocal(at, height)
   const inner = fadeRadius(a.fade, source, height)
-  // Held at half a region side past the walls (fadeEndCap), whoever wrote it: an old or foreign item cannot blanket the map.
-  const spheres = { inner, outer: fadeEndRadius(a.fadeEnd, inner, placedStepGibsons(at, height), fadeEndCap(source, height)) }
+  // Both held at their caps (fadeCap inside fadeRadius, fadeEndCap here), whoever wrote them: an old or foreign item cannot blanket the map.
+  const spheres = { inner, outer: fadeEndRadius(a.fadeEnd, inner, placedStepGibsons(at, height), fadeEndCap(height)) }
   spheresOf.set(a, { at, height, fade: a.fade, fadeEnd: a.fadeEnd, spheres })
   return spheres
 }
 
 /**
  * How one source sounds at a listener, its walk-only gate applied: outside
- * first person it is not heard at all (§4.5). The full-volume sphere, the
- * trigger zone, always fits in the region (fadeRadius), so being in it is
- * being in the region.
+ * first person it is not heard at all (§4.5). The full-volume sphere is the
+ * trigger zone; since 2026-12-03 it may reach past the region's walls (up to
+ * its cap, fadeRadius), and entering it there counts too.
  */
 export function hearSource(a: Pick<AudioItem, 'fade' | 'fadeEnd' | 'walkOnly'>, at: Position, height: number, listener: Local, walking: boolean): Heard {
   if (a.walkOnly && !walking) return { gain: 0, inSphere: false }

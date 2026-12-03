@@ -6,10 +6,10 @@
  * facing the camera, the note's blue, following the ghost and resized every
  * frame from the stores: the FADE START and FADE END steppers, the height and
  * the zoom (one scene unit is 2^scaleExp gibsons, so the spheres stay the
- * same size in gibsons). The inner one never reaches past the region's
- * nearest wall from where it lands (lib/audioItem fadeRadius), which is where
- * the deploy clamps it too; the outer one may, up to half a region side past
- * the walls (fadeEndRadius, fadeEndCap). Explained in the legend.
+ * same size in gibsons). Each is held at its cap wherever it lands (owner,
+ * 2026-12-03: lib/audioItem fadeCap, about the distance from the region's
+ * centre to a corner, and fadeEndCap, a tenth more), so either may reach past
+ * the walls. Explained in the legend.
  */
 
 import { useEffect, useMemo, useRef, type Ref } from 'react'

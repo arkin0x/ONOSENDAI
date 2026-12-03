@@ -31,10 +31,9 @@ import { mount, textOf, type Host } from '../../test/elementRoot'
 import { useTerrain } from '../../store/useTerrain'
 import { useToast } from '../../store/useToast'
 import { mouseLocked } from '../../hooks/useMouseLock'
-import { STAY_WALL_NAME } from '../../lib/terrain/chunkWall'
 import { UNLOCK_CODE, UNLOCK_KEY, ownerNow, resetCrossings, stayKey } from '../chunkStay'
-import { resetStay, setLock } from '../stayLock'
-import { CHUNK_LOCK_LABEL, ChunkLockChip, UNLOCK_LABEL } from '../ChunkLockChip'
+import { HELD_MS, noteHeldAtEdge, resetStay, setLock, useStayLock } from '../stayLock'
+import { CHUNK_LOCK_LABEL, ChunkLockChip, ChunkLockSaid, LOCK_OFF_SAID, LOCK_ON_SAID, UNLOCK_LABEL } from '../ChunkLockChip'
 import { terrainKeys } from '../TerrainView'
 
 const SRC = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
@@ -112,22 +111,73 @@ describe('the CHUNK LOCK chip', () => {
     }
   })
 
-  it('brighter while the edge holds you (WALK\'s WALL line names the lock), with nothing in it changing shape', async () => {
+  it('brighter while the edge holds you (its wall stopped a step lately), with nothing in it changing shape', async () => {
     lock()
     const m = await mount(createElement(ChunkLockChip))
     try {
       expect(String(chip(m)!.props.className)).not.toContain('is-held')
       const before = shape(chip(m)!)
-      useToast.getState().show({ label: 'WALL', meta: STAY_WALL_NAME, mark: 'walk' })
+      noteHeldAtEdge()
       await wait()
       expect(String(chip(m)!.props.className)).toContain('is-held')
       expect(shape(chip(m)!)).toEqual(before)
-      // Another wall's line is not the lock's.
+      // Any toast, the WALL line's included, has nothing to do with it.
       useToast.getState().show({ label: 'WALL', meta: 'Hedge', mark: 'walk' })
       await wait()
-      expect(String(chip(m)!.props.className)).not.toContain('is-held')
+      expect(String(chip(m)!.props.className)).toContain('is-held')
+      // UNLOCK while held: the lock and the held look go together.
+      resetStay()
+      expect(useStayLock.getState().held).toBe(false)
     } finally {
       await m.unmount()
+    }
+  })
+
+  it('held stays on, steady, while you keep pushing, and goes HELD_MS after the last stop; only a change of state re-renders', () => {
+    vi.useFakeTimers()
+    try {
+      lock()
+      let changes = 0
+      const off = useStayLock.subscribe((st, prev) => { if (st.held !== prev.held) changes++ })
+      // Pushing: a stop every 250 ms (a held key's steps) for three seconds, then fluid's once a second.
+      for (let t = 0; t < 3000; t += 250) { noteHeldAtEdge(); vi.advanceTimersByTime(250); expect(useStayLock.getState().held).toBe(true) }
+      for (let n = 0; n < 3; n++) { noteHeldAtEdge(); vi.advanceTimersByTime(1000); expect(useStayLock.getState().held).toBe(true) }
+      expect(changes).toBe(1)
+      // Let go of the key: it goes HELD_MS after the last stop.
+      vi.advanceTimersByTime(HELD_MS - 1000 - 1)
+      expect(useStayLock.getState().held).toBe(true)
+      vi.advanceTimersByTime(2)
+      expect(useStayLock.getState().held).toBe(false)
+      expect(changes).toBe(2)
+      off()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('UNLOCK\'s accessible name starts with the word you see, and the lock on and off is said politely', async () => {
+    lock()
+    const m = await mount(createElement(ChunkLockChip))
+    try {
+      expect(String(unlock(m).props['aria-label'])).toMatch(/^UNLOCK\b/)
+      expect(String(unlock(m).props['aria-label'])).toContain('(J)')
+    } finally {
+      await m.unmount()
+    }
+    resetStay()
+    const said = await mount(createElement(ChunkLockSaid))
+    const live = (): Host => said.all().find((h) => String(h.props.className).includes('chunklock-said')) as Host
+    try {
+      expect(live().props['aria-live']).toBe('polite')
+      expect(textOf(live())).toBe('')
+      lock()
+      await wait()
+      expect(textOf(live())).toBe(LOCK_ON_SAID)
+      resetStay()
+      await wait()
+      expect(textOf(live())).toBe(LOCK_OFF_SAID)
+    } finally {
+      await said.unmount()
     }
   })
 

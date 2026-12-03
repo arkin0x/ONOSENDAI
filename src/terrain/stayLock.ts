@@ -18,9 +18,37 @@ import type { WallItem } from '../store/walkWalls'
 interface StayLockState {
   /** The chunk each owner stays in (its key), while STAY IN THIS CHUNK is on. */
   locks: Readonly<Record<string, string>>
+  /** The lock's wall stopped a step within the last HELD_MS: you are pressing against the chunk's edge (CHUNK LOCK brightens). */
+  held: boolean
 }
 
-export const useStayLock = create<StayLockState>(() => ({ locks: {} }))
+export const useStayLock = create<StayLockState>(() => ({ locks: {}, held: false }))
+
+/**
+ * How long after the lock's wall last stopped a step you still count as
+ * pressed against it, ms. A held key's steps come many times a second, and
+ * fluid WALK asks the wall again once a second while you push on it
+ * (store/walkFluid.ts RECHECK_MS), so this stays on, steady, while you push.
+ */
+export const HELD_MS = 1500
+
+let heldTimer: ReturnType<typeof setTimeout> | null = null
+
+function unheld(): void {
+  if (heldTimer !== null) { clearTimeout(heldTimer); heldTimer = null }
+  if (useStayLock.getState().held) useStayLock.setState({ held: false })
+}
+
+/**
+ * The lock's wall stopped a step (store/useWalk.ts wallChip, for a wall that
+ * holds only the feet): pressed against the edge for HELD_MS more. Only a
+ * change of state re-renders anything; a press while held only moves the timer.
+ */
+export function noteHeldAtEdge(): void {
+  if (heldTimer !== null) clearTimeout(heldTimer)
+  heldTimer = setTimeout(unheld, HELD_MS)
+  if (!useStayLock.getState().held) useStayLock.setState({ held: true })
+}
 
 /** The chunk `owner` stays in, or null. */
 export function lockedFor(owner: string): string | null {
@@ -35,11 +63,14 @@ export function setLock(owner: string, key: string | null): void {
   if (key) next[owner] = key
   else delete next[owner]
   useStayLock.setState({ locks: next })
+  // Let go (or moved to another chunk): no longer pressed against anything.
+  unheld()
 }
 
 /** Let go of every lock. */
 export function clearLocks(): void {
   if (Object.keys(useStayLock.getState().locks).length) useStayLock.setState({ locks: {} })
+  unheld()
 }
 
 const dug = new Set<string>()

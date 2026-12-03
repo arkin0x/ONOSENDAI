@@ -7,7 +7,7 @@
  * | When | It shows |
  * |---|---|
  * | the lock is on (terrain/chunkStay.ts) | the lock, CHUNK LOCK, and UNLOCK |
- * | the edge holds you (WALK's WALL line names the lock) | the same, brighter, with a slow breath |
+ * | the edge holds you (its wall stopped a step in the last HELD_MS, stayLock.ts) | the same, brighter, with a slow breath |
  * | UNLOCK, or J on a keyboard | the lock lets go and the chip goes |
  * | the lock is off | nothing |
  *
@@ -19,27 +19,27 @@
  * raises (scene/ChunkWall.tsx), in the house chamfer (hud/ui/chamfer.css).
  */
 
+import { useEffect, useRef, useState } from 'react'
 import { Lock } from 'lucide-react'
-import { STAY_WALL_NAME } from '../lib/terrain/chunkWall'
 import { useTerrain } from '../store/useTerrain'
-import { useToast } from '../store/useToast'
 import { UNLOCK_KEY, leaveStay, useStayKey } from './chunkStay'
+import { useStayLock } from './stayLock'
 
 /** The chip's words: its name, and its button. */
 export const CHUNK_LOCK_LABEL = 'CHUNK LOCK'
 export const UNLOCK_LABEL = 'UNLOCK'
-/** What UNLOCK says on hover and to a screen reader. */
-export const UNLOCK_TITLE = `Let go of this chunk's edge (${UNLOCK_KEY})`
+/** What a screen reader is told, politely, as the lock comes on and goes off. */
+export const LOCK_ON_SAID = `CHUNK LOCK on: the edge of this chunk holds you. UNLOCK or ${UNLOCK_KEY} lets go.`
+export const LOCK_OFF_SAID = 'CHUNK LOCK off.'
 
-/** Whether the edge is holding you now: WALK's WALL line is up and names the lock (store/useWalk.ts wallChip). */
-export function useHeldAtEdge(): boolean {
-  return useToast((s) => s.toast?.label === 'WALL' && s.toast.meta === STAY_WALL_NAME)
-}
+/** What UNLOCK says on hover and to a screen reader: its visible word first. */
+export const UNLOCK_TITLE = `UNLOCK: let go of this chunk's edge (${UNLOCK_KEY})`
 
 export function ChunkLockChip(): JSX.Element | null {
   const key = useStayKey()
   const terrain = useTerrain((s) => s.active)
-  const held = useHeldAtEdge()
+  // Pressed against the edge: the lock's wall stopped a step in the last HELD_MS (stayLock.ts noteHeldAtEdge), steady while you push.
+  const held = useStayLock((s) => s.held)
   if (!key || !terrain) return null
   return (
     <div className={`chunklock${held ? ' is-held' : ''}`} role="group" aria-label={CHUNK_LOCK_LABEL}>
@@ -58,4 +58,21 @@ export function ChunkLockChip(): JSX.Element | null {
       </button>
     </div>
   )
+}
+
+/**
+ * The lock coming on or going off, said politely to a screen reader (a live
+ * region hidden from sight, always in TERRAIN, since the chip itself comes and
+ * goes). Nothing is said on entering TERRAIN.
+ */
+export function ChunkLockSaid(): JSX.Element {
+  const on = useStayKey() !== null
+  const was = useRef(on)
+  const [said, setSaid] = useState('')
+  useEffect(() => {
+    if (was.current === on) return
+    was.current = on
+    setSaid(on ? LOCK_ON_SAID : LOCK_OFF_SAID)
+  }, [on])
+  return <span className="chunklock-said" aria-live="polite">{said}</span>
 }

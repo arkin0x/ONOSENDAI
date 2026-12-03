@@ -18072,6 +18072,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   max-width: calc(100vw - var(--instruments-left) - var(--compass-reserve) - var(--hud-shift-l) - var(--hud-shift-r));
   transition: --border-c 200ms ease, background-color 200ms ease;
 }
+/* The lock on or off, said to a screen reader only (ChunkLockChip.tsx ChunkLockSaid). */
+.chunklock-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .chunklock__mark { flex: none; color: #7cffc4; filter: drop-shadow(0 0 3px rgba(124, 255, 196, 0.7)); }
 .chunklock__label {
   min-width: 0;

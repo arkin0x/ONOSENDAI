@@ -124,8 +124,12 @@ export function stayHull(): ShardModel {
 /** The hull, made once: every lock shares it, placed at its own chunk. */
 let hull: ShardModel | null = null
 
-/** STAY IN THIS CHUNK's wall for the chunk `base` (its key `key`), as one of WALK's walls: region the chunk itself (height 5). */
+/**
+ * STAY IN THIS CHUNK's wall for the chunk `base` (its key `key`), as one of WALK's walls: region the chunk itself
+ * (height 5). It holds the walker's feet only (WallItem `feet`): where you stand stays in the chunk, while your body
+ * and eye may stand above its top, so a surface in the chunk's top layer walks as any other (review of #971).
+ */
 export function stayWallItem(base: ChunkBase, key: string): WallItem {
   hull ??= stayHull()
-  return { key: `stay:${key}`, at: { x: base.x, y: base.y, z: base.z }, height: 5, plane: base.plane as WallItem['plane'], shard: hull, mine: true, terrain: true }
+  return { key: `stay:${key}`, at: { x: base.x, y: base.y, z: base.z }, height: 5, plane: base.plane as WallItem['plane'], shard: hull, mine: true, terrain: true, feet: true }
 }

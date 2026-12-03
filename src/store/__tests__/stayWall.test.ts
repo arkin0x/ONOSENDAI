@@ -23,7 +23,7 @@ vi.hoisted(() => {
 })
 
 import type { AxisName, Position } from '../../lib/space'
-import { clearWalls, faceDistance, stepLimit, wallItems, type WallItem } from '../walkWalls'
+import { bodyWalls, clearWalls, eyePlace, faceDistance, stepLimit, wallItems, type WallItem } from '../walkWalls'
 import { standing, walkStep } from '../walkStep'
 import { planWalkMove, type Stepper } from '../../lib/walkSlide'
 import { CHUNK_SIDE, STAY_WALL_NAME, stayHull, stayWallItem } from '../../lib/terrain/chunkWall'
@@ -31,6 +31,8 @@ import { solidsOf, wallsOf } from '../../lib/walkConstrain'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { TerrainWorld } from '../../lib/terrain/world'
 import { setTerrainSession, useTerrain, type TerrainSession } from '../useTerrain'
+import { terrainWallItems } from '../../lib/terrain/walls'
+import { CELLS } from '../../lib/terrain/coords'
 import { resetStay, setLock } from '../../terrain/stayLock'
 
 /** A chunk well inside the axes: its low corner. */
@@ -119,6 +121,56 @@ describe('the lock holds every way out', () => {
     // Two chunks over, the region test skips it before anything is measured.
     const away = { ...at(16, 16, 16), x: BASE.x + 80n }
     expect(stepLimit(away, 'x', -1, 1n, [wall]).reach).toBe(1n)
+  })
+})
+
+describe('the top face holds the feet, never the head (review of #971)', () => {
+  /** The chunk's blocks: ground filled up to y 29 (so you stand at y 30) and a one-block riser at x 6, so the next step is up into the top layer. */
+  function topField(): WallItem[] {
+    const world = new TerrainWorld(BASE, { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } })
+    const slot = world.slotAt(0, 0, 0, true)!
+    const b = new Uint8Array(CELLS)
+    for (let o = 0; o < 30 * 1024; o++) b[o] = 1
+    for (let x = 6; x < 32; x++) for (let z = 0; z < 32; z++) b[x + 32 * z + 1024 * 30] = 1
+    world.setBlocks(slot.key, b, b.slice())
+    return terrainWallItems(world)
+  }
+
+  it('the lock\'s wall is a feet-only wall: the body and the eye never meet it', () => {
+    expect(wall.feet).toBe(true)
+    const blocks = topField()
+    const items = [wall, ...blocks]
+    expect(bodyWalls(items)).toEqual(blocks)
+    // The same list asked again makes nothing new; a list with no feet-only wall is itself.
+    expect(bodyWalls(items)).toBe(bodyWalls(items))
+    expect(bodyWalls(blocks)).toBe(blocks)
+  })
+
+  it('with the lock on, gravity on: you step up into the chunk\'s top layer and walk along it', () => {
+    const items = [wall, ...topField()]
+    expect(standing(at(5, 30, 5), items, true, DOWN)).toBe(true)
+    expect(walkStep(at(5, 30, 5), 'x', 1, 1n, items, true, DOWN).to).toEqual(at(6, 31, 5))
+    expect(walkStep(at(6, 31, 5), 'x', 1, 1n, items, true, DOWN).to).toEqual(at(7, 31, 5))
+    expect(walkStep(at(6, 31, 5), 'z', 1, 1n, items, true, DOWN).to).toEqual(at(6, 31, 6))
+  })
+
+  it('still never stands outside the top: up and out of the chunk is held, gravity on or off', () => {
+    const items = [wall, ...topField()]
+    expect(walkStep(at(8, 31, 8), 'y', 1, 1n, items).to).toEqual(at(8, 31, 8))
+    expect(stepLimit(at(8, 31, 8), 'y', 1, 2n, items)).toMatchObject({ reach: 0n, by: wall })
+    // A lift of two would put the feet above the top: a riser two high at the top layer's edge is not climbed.
+    expect(stepLimit(at(8, 31, 8), 'y', 1, 1n, items).by).toBe(wall)
+  })
+
+  it('the eye stands at its full height in the top layer (no dip to the feet)', () => {
+    const items = [wall, ...topField()]
+    const eye: [number, number, number] = [0, 1.33, 0]
+    const up = { axis: 'y', dir: 1 } as const
+    const body = eyePlace(at(8, 31, 8), [0, 0, 0], eye, 0.03, bodyWalls(items), up, undefined, 1)
+    expect(body[1]).toBeCloseTo(1.33, 6)
+    // The walls as they were (the top face counted): the eye was held under it, half a gibson over the feet.
+    const raw = eyePlace(at(8, 31, 8), [0, 0, 0], eye, 0.03, items, up, undefined, 1, [0, 0, 0])
+    expect(raw[1]).toBeLessThan(0.5)
   })
 })
 

@@ -75,6 +75,7 @@ import { toggleAirPlacing } from '../store/airSwitch'
 import { Swatch } from './Swatch'
 import { SurveyCard } from './SurveyCard'
 import { UNLOCK_CODE, carriedAcross, unlockByKey } from './chunkStay'
+import { ChunkLockSaid } from './ChunkLockChip'
 import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, useSurveyCard } from './surveyCard'
 import { useStarredChunks } from '../store/starredChunks'
 import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
@@ -1070,6 +1071,8 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
       <PrizePicker here={here} />
       <PrizeFlights />
       <SurveyCard />
+      {/* CHUNK LOCK on or off, said politely to a screen reader (ChunkLockChip.tsx). */}
+      <ChunkLockSaid />
     </div>
   )
 }

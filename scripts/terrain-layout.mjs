@@ -75,8 +75,6 @@ const BOXES = {
   airhint: '.terrain-air__hint',
   stay: '.chunklock',
 }
-/** Pairs that stand one in the other by design: none now (the CHUNK LOCK chip stands in the top-left stack). */
-const NESTED = new Set()
 /** TERRAIN's own HUD: with the menu open none may stand over its columns (hidden under it on a phone, as WALK's pad is). */
 const TERRAIN = { hotbar: '.terrain-hotbar', survey: '.terrain-tools__slot--survey', place: '.terrain-act--place', hint: '.terrain-hint__box', cross: '.terrain-crosshair', air: '.terrain-air' }
 // The carried block (.terrain-held) is under everything by design, menu included, so it is not measured.
@@ -117,7 +115,7 @@ async function crossStack(page, label) {
     const over = []
     for (const k of mine) for (const [o, b] of Object.entries(all)) {
       const a = got[k]
-      if (o === k || !b || (mine.includes(o) && o < k) || NESTED.has(`${k} x ${o}`)) continue
+      if (o === k || !b || (mine.includes(o) && o < k)) continue
       // The ring stands round the cross, inside nothing else of the stack.
       const at = (r) => `${Math.round(r.t)}-${Math.round(r.b)}`
       if (a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b) over.push(`${k} ${at(a)} x ${o} ${at(b)}`)
@@ -249,7 +247,7 @@ for (const size of SIZES) {
     const hits = []
     for (let i = 0; i < keys.length; i++) for (let j = i + 1; j < keys.length; j++) {
       const a = rects[keys[i]], b = rects[keys[j]]
-      if (a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b && !NESTED.has(`${keys[i]} x ${keys[j]}`)) hits.push(`${keys[i]} x ${keys[j]}`)
+      if (a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b) hits.push(`${keys[i]} x ${keys[j]}`)
     }
     if (hits.length) { bad++; console.log(`${label}: OVERLAP ${hits.join('; ')}`) }
     else console.log(`${label}: clear (${keys.join(', ')})`)

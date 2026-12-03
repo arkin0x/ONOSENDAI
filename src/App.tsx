@@ -78,6 +78,7 @@ import { LootDetail } from './hud/LootDetail'
 import { NearbyLootModal } from './hud/NearbyLootModal'
 import { CloudApproval, CreditedModal, InvoiceModal, PaidModal } from './hud/InvoiceModal'
 import { HosakaOffer } from './hud/HosakaOffer'
+import { HopHoldPanel } from './hud/HopHoldPanel'
 import { ChainConflictPrompt } from './hud/ChainConflict'
 import { ChainStatusModal, ChainStatusNotice } from './hud/ChainStatus'
 import { ChainStoreTrial } from './hud/ChainStoreTrial'
@@ -113,6 +114,7 @@ import { startPresence } from './store/usePresence'
 import { hydrateRoster } from './store/useRoster'
 import { ChatDock } from './hud/ChatDock'
 import { useChatFeed } from './hooks/useChatFeed'
+import { useChat } from './store/useChat'
 import { watchConnectivity, watchTabReturn } from './lib/relay'
 import { Scene } from './scene/Scene'
 import { useCanvasTap } from './hooks/useCanvasTap'
@@ -413,6 +415,18 @@ export default function App(): JSX.Element {
   }, [showPanels])
 
   const padOpen = usePad((s) => s.open)
+  // Read again on every change of the query (a phone turned on its side), not once per render.
+  const [chatCoversNow, setChatCoversNow] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(CHAT_COVERS_PAD).matches)
+  useEffect(() => {
+    const mq = typeof window !== 'undefined' ? window.matchMedia?.(CHAT_COVERS_PAD) : undefined
+    if (!mq) return
+    const on = (): void => setChatCoversNow(mq.matches)
+    on()
+    mq.addEventListener?.('change', on)
+    return () => mq.removeEventListener?.('change', on)
+  }, [])
+  // The open chat dock where it covers the controls' column (usePad CHAT_COVERS_PAD): no CONTROLS chip over it.
+  const chatHasColumn = useChat((s) => s.open) && chatCoversNow
   // On a phone the open chat dock runs through the controls' column, so the
   // two take turns there: whichever was opened last wins (usePad).
   useEffect(() => linkChatAndPad(() => window.matchMedia(CHAT_COVERS_PAD).matches), [])
@@ -628,8 +642,12 @@ export default function App(): JSX.Element {
         {!crowded && !offerUp && !deploying && <ScanControls />}
       </div>
       {/* Off-head too: tapping a block hides the pad like any scene tap, and
-          without this there was no way to bring it back while viewing. */}
-      {!crowded && !padOpen && !offerUp && !modalUp && (
+          without this there was no way to bring it back while viewing. Not
+          while the open chat has the controls' column (usePad): folding the
+          chat brings them back, and the chip sat over the bottom row's right
+          end (owner, 2026-12-03: "a controls chip pops up in the right corner
+          over things. That shouldn't be there"). */}
+      {!crowded && !padOpen && !offerUp && !modalUp && !chatHasColumn && (
         <button
           className="chip touchhint"
           onContextMenu={(e) => e.preventDefault()}
@@ -683,6 +701,8 @@ export default function App(): JSX.Element {
         <ProfileView />
         <ProfileEditor />
       </CrashNote>
+      {/* HOP HERE's panel while it is held in VIEW (store/hopHold.ts). */}
+      <HopHoldPanel />
       <HosakaOffer hidden={crowded || secretOpen} />
       {/* While the panels are open the job is on screen in Cloud compute; the pulse is for when it is not. */}
       {!showPanels && <HosakaPulse />}

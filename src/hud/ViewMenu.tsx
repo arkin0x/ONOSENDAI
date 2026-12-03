@@ -19,7 +19,7 @@
  * needs no label.
  */
 
-import { Box, Earth, Zap } from 'lucide-react'
+import { Box, Earth, Hammer, Scan, Zap } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
 import { useHyperspace } from '../store/useHyperspace'
 import { syncChipLabel, syncPercentOf, toggleScrubber } from './LineScrubber'
@@ -28,6 +28,9 @@ import { usePlaneToggle } from '../hooks/usePlaneToggle'
 import { viewCyberspace, viewEarth } from './HyperspacePanel'
 import type { RotateDirection } from '../lib/space'
 import { useEscape } from '../hooks/useEscape'
+import { useBuilder } from '../store/useBuilder'
+import { useScan } from '../store/useScan'
+import { hotkeyMode } from '../store/padMode'
 
 interface Props {
   onClose: () => void
@@ -37,6 +40,12 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
   const canGoBack = useCyberspace((s) => s.viewHistory.length > 0)
   // First person: the plane button is only a letter on the compass, so its flip is here, first.
   const firstPerson = useCyberspace((s) => s.walking)
+  // BUILD and SCAN from VIEW by touch (owner, 2026-12-03: VIEW's row is MENU, CHAT, the star, HOP and VIEW, so no mode
+  // button there): here until they fold into VIEW too, as B and N go (padMode hotkeyMode, its guards and all).
+  const viewingNow = useCyberspace((s) => s.viewing())
+  const buildingNow = useBuilder((b) => b.active)
+  const scanningNow = useScan((n) => n.active)
+  const inView = viewingNow && !buildingNow && !scanningNow
   const { plane, toggle: togglePlane } = usePlaneToggle()
   const lineReady = useHyperspace((s) => s.sync.status === 'ready' && s.tipHeight !== null)
   // Greyed until the line is ready: why, in the line's own words (SYNCING 42%, RETRYING), under the word.
@@ -108,6 +117,22 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
         onContextMenu={noCallout.onContextMenu}
         onPointerDown={press(() => { onClose(); viewCyberspace() })}
       ><Box size={12} strokeWidth={2.25} aria-hidden /> CYBERSPACE</button>
+      {inView && (
+        <>
+          <button
+            className="hyper__btn hyper__btn--build"
+            title="Build: place things at a build cursor (B)"
+            onContextMenu={noCallout.onContextMenu}
+            onPointerDown={press(() => { onClose(); hotkeyMode('build') })}
+          ><Hammer size={12} strokeWidth={2.25} aria-hidden /> BUILD</button>
+          <button
+            className="hyper__btn hyper__btn--scan"
+            title="Scan: look for hidden things (N)"
+            onContextMenu={noCallout.onContextMenu}
+            onPointerDown={press(() => { onClose(); hotkeyMode('scan') })}
+          ><Scan size={12} strokeWidth={2.25} aria-hidden /> SCAN</button>
+        </>
+      )}
       {/* The block line's scrubber: its chip shows only for a few seconds once the line is ready, so it opens here too. */}
       <button
         className="hyper__btn hyper__btn--line"

@@ -5,8 +5,10 @@
  * the cursor moved by whole cells through the view's axes.
  */
 
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
+  aimPoint, AIM_EDGE_PX, AIM_LIFT_PX,
   AIM_HOLD_MS, MAX_TAP_CELLS, STEEP_PITCH_DEG, TAP_SLOP_PX,
   cellsFrom, cursorMovedBy, heldAlongRay, viewTapOn, workPlaneAxis, workPlanePoint, ViewTapGesture, type Vec3,
 } from '../viewTap'
@@ -228,14 +230,46 @@ describe('when a tap moves the cursor', () => {
   it('VIEW with a finger, the cursor free to drive', () => {
     expect(viewTapOn(s(), on)).toBe(true)
   })
-  it('never with a mouse, nor outside VIEW, nor in BUILD, SCAN, WALK, region picking or TV', () => {
+  it('never with a mouse, nor outside VIEW, nor in BUILD, WALK, region picking or TV; with SCAN on, yes (a visor of VIEW\'s)', () => {
     expect(viewTapOn(s(), { ...on, finger: false })).toBe(false)
     expect(viewTapOn(s({ viewing: false }), on)).toBe(false)
     expect(viewTapOn(s({ walking: true }), on)).toBe(false)
     expect(viewTapOn(s({ drive: false }), on)).toBe(false)
     expect(viewTapOn(s(), { ...on, building: true })).toBe(false)
-    expect(viewTapOn(s(), { ...on, scanning: true })).toBe(false)
+    expect(viewTapOn(s(), { ...on, scanning: true })).toBe(true)
     expect(viewTapOn(s(), { ...on, region: true })).toBe(false)
     expect(viewTapOn(s(), { ...on, tv: true })).toBe(false)
+  })
+})
+
+describe('a held aim points over the thumb (owner, 2026-12-03: "offset it upward about 50 or 75 pixels")', () => {
+  it('a held touch aims AIM_LIFT_PX above the finger, between 50 and 75', () => {
+    expect(AIM_LIFT_PX).toBeGreaterThanOrEqual(50)
+    expect(AIM_LIFT_PX).toBeLessThanOrEqual(75)
+    expect(aimPoint(200, 500, true)).toEqual({ x: 200, y: 500 - AIM_LIFT_PX })
+    expect(aimPoint(200, 500, true, 40)).toEqual({ x: 200, y: 500 - AIM_LIFT_PX })
+  })
+
+  it('near the top edge the lift shrinks so the aim stays on the scene, and never goes below the finger', () => {
+    expect(aimPoint(10, 30, true)).toEqual({ x: 10, y: AIM_EDGE_PX })
+    expect(aimPoint(10, 70, true, 40)).toEqual({ x: 10, y: 40 + AIM_EDGE_PX })
+    expect(aimPoint(10, 4, true)).toEqual({ x: 10, y: 4 })
+  })
+
+  it('a tap, or a press not yet held, keeps the finger\'s own point', () => {
+    expect(aimPoint(200, 500, false)).toEqual({ x: 200, y: 500 })
+    expect(aimPoint(200, 30, false, 40)).toEqual({ x: 200, y: 30 })
+  })
+})
+
+describe('the scene uses the lifted point for held aims only', () => {
+  const LAYER = readFileSync(new URL('../../scene/ViewTapLayer.tsx', import.meta.url), 'utf8')
+  it('a tap places at the finger; a held aim places at the lifted point; the frame aims the ghost the same way', () => {
+    expect(LAYER).toContain("if (end === 'tap') {\n        const aim = aimViewTap(st.camera, surface, e.clientX, e.clientY, st.internal.interaction)")
+    expect(LAYER).toContain('const lifted = aimPoint(e.clientX, e.clientY, true, surface.getBoundingClientRect().top)')
+    expect(LAYER).toContain('placeViewCursor(held.position)')
+    expect(LAYER).toContain('const p = aimPoint(g.x, g.y, on && g.aiming, top)')
+    // Touch only: a mouse press never reaches the gesture.
+    expect(LAYER).toContain("if (e.pointerType !== 'touch') { if (e.isPrimary) g.reset(); return }")
   })
 })

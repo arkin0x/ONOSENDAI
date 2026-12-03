@@ -69,12 +69,15 @@ export const COLUMNS: readonly Column[] = ['left', 'right']
  * order from before gets it there by mergeOrder (after CREATE, wherever the
  * player keeps it in the left column).
  *
- * `modes` is the MODES settings panel (hud/ModesPanel.tsx; owner, 2026-11-24).
+ * `modes` was the MODES settings panel (hud/ModesPanel.tsx, removed with it; owner, 2026-11-24). It is gone (owner, 2026-12-03:
+ * "There is only MAIN and VIEW and every mode folds into these"): a saved order that names it loses it on read
+ * (mergeOrder drops an id the defaults do not know), and the stored mode list (store/modeOrder.ts
+ * `onosendai:modes:<pubkey>`) is left on disk untouched, just unread.
  * `tutorial` is the TUTORIAL panel (feedback 2026-11-11, item 17).
  */
 export const DEFAULT_ORDER = {
   left: ['identity', 'items', 'games', 'agents', 'avatars', 'create', 'mining', 'hidden', 'discovered', 'targets', 'links'],
-  right: ['modes', 'tutorial', 'position', 'scale', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'legend', 'controls', 'relays', 'derezz'],
+  right: ['tutorial', 'position', 'scale', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'legend', 'controls', 'relays', 'derezz'],
 } as const satisfies Record<Column, readonly string[]>
 
 export type PanelId = (typeof DEFAULT_ORDER)[Column][number]
@@ -180,7 +183,7 @@ const FIXED_IN = 2
 const RIGHT_COLUMN_IN = 3
 
 /** The head of the right column, top down, and its foot (owner, 2026-11-24; see DEFAULT_ORDER). */
-export const RIGHT_TOP: readonly PanelId[] = ['modes', 'tutorial', 'position', 'scale']
+export const RIGHT_TOP: readonly PanelId[] = ['tutorial', 'position', 'scale']
 export const RIGHT_LAST: PanelId = 'derezz'
 
 /**

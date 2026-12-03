@@ -39,8 +39,8 @@ export function useViewTouch(): boolean {
   const finger = useFingerInput()
   const viewing = useCyberspace((s) => s.viewing() && !s.walking)
   const building = useBuilder((s) => s.active)
-  const scanning = useScan((s) => s.active)
-  return finger && viewing && !building && !scanning
+  // SCAN is VIEW's visor (PROPOSAL-v2.md 2.2): VIEW's touch cursor and row stay while it is on.
+  return finger && viewing && !building
 }
 
 /**

@@ -87,7 +87,8 @@ describe('Space and Shift fly the view in VIEW', () => {
     expect(src).toMatch(/if \(event\.code === 'KeyR' \|\| event\.code === 'KeyF'\) \{[\s\S]*?store\.moveCursor\(moveDirection\(axes, MOVE_KEYS\[event\.code\]\)\)/)
     expect(src).not.toMatch(/canFly\(store, building\)\) \{\s*useViewFly\.getState\(\)\.setKey\(event\.code === 'KeyR'/)
     // Keyup and blur release the key fly.
-    expect(src).toMatch(/if \(event\.code === 'Space'\) flyKeyUp\(1\)/)
+    // Space's keyup lets the fly go and HOP HERE's hold too (store/hopHold.ts).
+    expect(src).toMatch(/if \(event\.code === 'Space'\) \{ flyKeyUp\(1\); releaseHopHold\(\) \}/)
     expect(src).toMatch(/window\.addEventListener\('blur', flyKeysReleased\)/)
   })
 

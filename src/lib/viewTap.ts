@@ -26,7 +26,7 @@
  * |---|---|
  * | lifts within TAP_SLOP_PX of where it landed, before AIM_HOLD_MS | a tap |
  * | moves past TAP_SLOP_PX first | an orbit (the camera's, as before) |
- * | stays still AIM_HOLD_MS, then slides | aiming: the ghost follows the finger, the camera stays still; the lift places (owner: "slide to adjust, lift to place") |
+ * | stays still AIM_HOLD_MS, then slides | aiming: the ghost follows a point AIM_LIFT_PX above the finger (aimPoint), the camera stays still; the lift places there (owner: "slide to adjust, lift to place") |
  * | a second finger lands | a pan or a pinch (the camera's) |
  * | lands while another finger is held on the HUD | a stray: nothing (a NUDGE arrow held, a palm on the glass) |
  *
@@ -47,6 +47,23 @@ export const STEEP_PITCH_DEG = 45
 export const MAX_TAP_CELLS = 64
 /** The grid patch's reach each way from the ghost, in cells. */
 export const GRID_PATCH_CELLS = 4
+/**
+ * How far above the finger a held aim points, in CSS pixels (owner, 2026-12-03: "offset it upward about 50 or 75
+ * pixels so that my thumb isn't in the way"). A held touch only: a quick tap still lands exactly under the finger.
+ */
+export const AIM_LIFT_PX = 64
+/** The nearest a lifted aim comes to the top of the scene, in CSS pixels: near the edge the lift shrinks, never past it. */
+export const AIM_EDGE_PX = 8
+
+/**
+ * Where a finger at (x, y) aims (see AIM_LIFT_PX): a held aim, AIM_LIFT_PX above it, held AIM_EDGE_PX inside the
+ * scene's top (`top`, the canvas's top edge on the page) and never below the finger itself; a tap or a press not yet
+ * held, the finger's own point. Pure.
+ */
+export function aimPoint(x: number, y: number, held: boolean, top = 0): { x: number; y: number } {
+  if (!held) return { x, y }
+  return { x, y: Math.min(y, Math.max(top + AIM_EDGE_PX, y - AIM_LIFT_PX)) }
+}
 
 export type Vec3 = readonly [number, number, number]
 /** A render axis: 0 right (x), 1 up (y), 2 out (z). */
@@ -277,5 +294,6 @@ export function takeViewTap(): Position | null {
  * region picking (whose pad grows the region instead).
  */
 export function viewTapOn(s: { walking: boolean; viewing: () => boolean; canDrive: () => boolean }, o: { finger: boolean; building: boolean; scanning: boolean; region: boolean; tv: boolean }): boolean {
-  return o.finger && !o.building && !o.scanning && !o.region && !o.tv && !s.walking && s.viewing() && s.canDrive()
+  // SCAN is VIEW's visor (PROPOSAL-v2.md 2.2): a tap puts its cube where you tap, as it puts the cursor (o.scanning kept for callers).
+  return o.finger && !o.building && !o.region && !o.tv && !s.walking && s.viewing() && s.canDrive()
 }

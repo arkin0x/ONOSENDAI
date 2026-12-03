@@ -6755,31 +6755,6 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   position: relative;
   z-index: 1;
 }
-/* A move landing on the chain: the total glints white once. The white words
-   and their glow are a copy of the words on a layer over them (the glint
-   span, the words in its data-words) that fades in and out. It fills the
-   chip with the chip's own padding, so its words sit on the words. */
-.aheadglint {
-  position: absolute;
-  inset: 0;
-  padding: inherit;
-  z-index: 1;
-  pointer-events: none;
-  opacity: 0;
-}
-.aheadglint::after {
-  content: attr(data-words);
-  color: #fff;
-  text-shadow: 0 0 3px var(--bg), 0 0 6px #fff, 0 0 14px var(--accent);
-}
-/* On the faces already drawn in the accent, the words' own glow is the
-   accent's: the copy adds only the white. */
-.explorer__toggle[aria-pressed='true'] .aheadglint::after,
-.explorer__toggle--adopted .aheadglint::after { text-shadow: 0 0 3px var(--bg), 0 0 6px #fff; }
-.aheadglint.is-glint { animation: ahead-glint 460ms ease; }
-@keyframes ahead-glint {
-  45% { opacity: 1; }
-}
 .aheadbar {
   position: absolute;
   left: 12px;
@@ -6946,7 +6921,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .explorer__toggle.explorer__toggle--dropped .aheadbar i { background: rgba(5, 7, 13, 0.2); box-shadow: none; }
 .explorer__toggle.explorer__toggle--dropped .aheadbar i.is-z { background: transparent; box-shadow: inset 0 1px 0 rgba(5, 7, 13, 0.6), inset 0 -1px 0 rgba(5, 7, 13, 0.6); }
 .explorer__toggle.explorer__toggle--dropped .aheadbar i.is-lit { background: var(--bg); box-shadow: none; }
-/* Reduced motion: no breathing, no glint, no tick or bracket movement. The
+/* Reduced motion: no breathing, no tick or bracket movement. The
    colours, the hollow slots and the brackets still say everything. */
 @media (prefers-reduced-motion: reduce) {
   .aheadbar,
@@ -6955,7 +6930,6 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   .aheadbar i.is-ign::after,
   .aheadbar i.is-going,
   .aheadbar i.is-going::after,
-  .aheadglint.is-glint,
   .aheadbrk i { animation: none; }
 }
 
@@ -12491,7 +12465,9 @@ a.feed__act { text-decoration: none; }
 .held__takenhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .held__clear { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; color: var(--accent); background: rgba(0, 229, 255, 0.06); border: 1px solid rgba(0, 229, 255, 0.4); border-radius: 4px; opacity: 0.75; cursor: pointer; }
 .held__clear:hover, .held__clear:focus-visible { opacity: 1; }
-.held__row--moved { grid-template-columns: 1fr; }
+.held__row--moved { grid-template-columns: 1fr auto; align-items: center; }
+/* PLACE IT beside MOVED INTO WORKSHOP: a finger's size. */
+.held__row--moved .held__place { min-height: 44px; min-width: 96px; }
 .held__moved { color: var(--ok); letter-spacing: 0.14em; font-size: 10px; padding: 8px 0; }
 
 /* ---------- A person's card, from a tap on their avatar (PersonModal; arkinox, 2026-10-11) ---------- */
@@ -18756,6 +18732,19 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   background: rgba(0, 229, 255, 0.06);
 }
 .hyper__btn--line:hover:not(:disabled) { background: rgba(0, 229, 255, 0.16); }
+/* BUILD and SCAN from VIEW (hud/ViewMenu.tsx), side by side in their modes' colours, 44px for a finger. */
+.hyper__btn--build,
+.hyper__btn--scan {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 6px;
+}
+.hyper__btn--build { color: var(--build, #f2f7ff); border-color: rgba(242, 247, 255, 0.5); background: rgba(242, 247, 255, 0.06); }
+.hyper__btn--scan { color: var(--scan, #a98bff); border-color: rgba(var(--scan-rgb, 169, 139, 255), 0.55); background: rgba(var(--scan-rgb, 169, 139, 255), 0.08); }
 
 /* ---- MAIN's bottom, decluttered (owner, 2026-12-03: "build it as mocked"; terrain/TerrainDock.tsx) ----
    From the bottom: the bottom row (MENU, CHAT and the star on the left, BAG and VIEW on the right, STOP between while a
@@ -18857,18 +18846,14 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .terraindock__btn--view { grid-column: 8 / span 2; }
 .terraindock .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; padding: 0 3px; font-size: 8px; }
 .terraindock__btn--view .terrain-key { position: static; }
-/* The way back, dim, two columns between the star and STOP, only while TERRAIN is not in the ring (TerrainDock.tsx
-   DockBack): the dim mode button's words in the colour of the mode it goes back to. */
+/* Two columns between the star and STOP, held empty on MAIN and in VIEW alike for HOP HERE (TerrainDock.tsx DockBack;
+   owner, 2026-12-03: "that 2-wide slot is reserved for HOP HERE"). */
 .terraindock__cell--back { grid-column: 4 / span 2; display: block; height: var(--dock-row); }
-.terraindock__btn--back { width: 100%; --back-rgb: 0, 229, 255; color: rgb(var(--back-rgb)); --border-c: rgba(var(--back-rgb), 0.45); }
-.terraindock__btn--back.is-view { --back-rgb: 255, 176, 32; }
-.terraindock__btn--back.is-walk { --back-rgb: 255, 59, 107; }
-.terraindock__btn--back.is-build { --back-rgb: 242, 247, 255; }
-.terraindock__btn--back.is-scan { --back-rgb: var(--scan-rgb, 169, 139, 255); }
 
-/* TERRAIN (BACK) in a VIEW opened from MAIN (hud/TouchControls.tsx, store/viewToggle.ts): its own button just left of
-   the pad's two, their height, a key's width, dim in TERRAIN's mint. The lit VIEW beside it goes on round the ring. */
+/* HOP HERE in VIEW's row, in the two columns held for it (hud/TouchControls.tsx hopButton; owner, 2026-12-03: "that
+   2-wide slot is reserved for HOP HERE"): out of the row (a mouse's pad) just left of the pad's two, their height. */
 .touchops__back {
+  --onward-rgb: 0, 229, 255;
   position: absolute;
   top: 0;
   right: calc(100% + 4px);
@@ -18876,12 +18861,12 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   height: 40px;
   padding: 0;
   font-family: inherit;
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--terrain-mode);
+  letter-spacing: 0.1em;
+  color: rgb(var(--onward-rgb));
   background: rgba(6, 14, 22, 0.72);
-  border: 1px solid rgba(var(--terrain-mode-rgb), 0.45);
+  border: 1px solid rgba(var(--onward-rgb), 0.45);
   border-radius: 9px;
   backdrop-filter: blur(6px);
   cursor: pointer;
@@ -18890,7 +18875,14 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
-.touchops__back:active { transform: scale(0.95); background: rgba(var(--terrain-mode-rgb), 0.3); }
+.touchops__back:active { transform: scale(0.95); background: rgba(var(--onward-rgb), 0.3); }
+/* HOP HERE's states: COMMIT's look, HOP's blue; lit with the cursor away, Earth blue for
+   HOSAKA's step, red and dim past anyone's reach, its words alone (dim) with the cursor on your avatar. */
+.touchops__hop:disabled { opacity: 0.45; cursor: default; }
+.touchops__hop.is-armed { color: #05070d; background: var(--accent, #00e5ff); --border-c: var(--accent, #00e5ff); }
+.touchops__hop.is-armed.is-offload { background: #2f81f7; --border-c: #2f81f7; }
+.touchops__hop.is-too-far { --onward-rgb: 255, 59, 107; color: var(--danger, #ff3b6b); background: rgba(255, 59, 107, 0.1); opacity: 1; }
+.touchops__hop.is-busy { color: var(--accent, #00e5ff); background: rgba(6, 14, 22, 0.72); font-size: 8px; }
 @media (hover: hover) and (pointer: fine) {
   .touchops__back[data-key]::after { content: attr(data-key); position: absolute; top: 3px; right: 4px; font-size: 8px; line-height: 1; padding: 1px 3px; color: #fff; opacity: 0.7; pointer-events: none; }
 }
@@ -18960,14 +18952,27 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .app:has(.terrainview) .terrain-tools > .terrain-tools__slot--survey { grid-column: 2; grid-row: 2; height: 44px; }
 .app:has(.terrainview) .terrain-tools > .terrain-act--place { grid-column: 2; grid-row: 3; }
 .app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air { grid-column: 1; grid-row: 3; align-self: end; height: 44px; }
-/* The ghost block's distance for a finger: nearer, the distance (a tap: air placing off and on) and farther, 44px each
-   (review of #1084). */
-.app:has(.terrainview) .terrain-tools .terrain-air { width: 132px; grid-template-columns: repeat(3, 44px); }
-/* A phone held upright has no room for it beside PLACE without reaching the stick's ring: it stands over the column,
-   its right edge on the column's, a gap over SMASH (DEVELOP's slot), clear of the ring under it and of JUMP. */
-@media (max-width: 699px) and (min-height: 521px) {
-  /* Out of the grid's cells (an absolute child with a cell would be placed in that cell). */
-  .app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air { grid-area: auto; position: absolute; right: 0; bottom: calc(100% + 6px); }
+/* The ghost block's distance for a finger, small and tucked under JUMP and DOWN, just over the hotbar's right end (owner,
+   2026-12-03: "make it small and tuck it underneath the jump and down buttons adjacent to the hot bar"): out of the
+   column's grid, its left edge on JUMP and DOWN's column (the tools' column stops 8px short of it), its width theirs,
+   its bottom the column's, 8px over the hotbar. Nearer, the distance (a tap: air placing off and on) and farther, a
+   third each, 44px tall. JUMP, DOWN and the stick do not move. */
+.app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air {
+  /* Each cell at least 44px wide: where JUMP and DOWN's column is narrower than 132px (a phone), the distance is that
+     wide, centred under them, a few px past their edges each side, still clear of PLACE and the screen's edge. */
+  --air-w: max(var(--walkside-width), 132px);
+  grid-area: auto;
+  position: absolute;
+  left: calc(100% + 8px + (var(--walkside-width) - var(--air-w)) / 2);
+  bottom: 0;
+  width: var(--air-w);
+  height: 44px;
+}
+.app:has(.terrainview) .terrain-tools .terrain-air { width: 100%; grid-template-columns: repeat(3, 1fr); }
+/* A phone on its side: JUMP and DOWN stand lower beside a shorter column, and the hotbar stops well short of them, so the
+   distance sits on the hotbar's own row, right of it, its bottom the hotbar's, clear under DOWN. */
+@media (max-height: 520px) {
+  .app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air { bottom: calc(var(--hotbar-bottom) - var(--tools-bottom)); }
 }
 .app:has(.terrainview) .terrain-tools .terrain-act {
   width: var(--col-w);
@@ -18978,15 +18983,10 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .app:has(.terrainview) .terrain-tools .terrain-tools__slot .terrain-act { height: 44px; }
 .app:has(.terrainview) .terrain-tools .terrain-act .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; padding: 0 3px; font-size: 8px; }
-/* The first visit's steps over the column, upright (on a phone, over the distance too while it shows: 150px of column,
-   6 + 44 of the distance, a gap); on its side the earlier rules keep them beside the cross. */
+/* The first visit's steps over the column, upright (150px of column, a gap); on its side the earlier rules keep them
+   beside the cross. The distance is under JUMP and DOWN now, never over the column, so they never rise for it. */
 @media (min-height: 521px) {
   .app:has(.terrainview):not(:has(.hud__col)) .terrainview .terrain-hint { bottom: calc(var(--tools-bottom) + 158px); right: 16px; }
-}
-/* Raised over the distance only while it shows (a block in hand): otherwise it stays low, clear of the tutorial's offer
-   on a short phone (375x667). */
-@media (max-width: 699px) and (min-height: 521px) {
-  .app:has(.terrainview):not(:has(.hud__col)):has(.terrain-tools__slot--air:not(.is-off)) .terrainview .terrain-hint { bottom: calc(var(--tools-bottom) + 210px); }
 }
 
 /* A desktop's keys, once, in a line under the hotbar (TerrainDock.tsx TerrainKeyLine), and no thumb buttons: the stick's
@@ -19020,8 +19020,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   /* Not on a laptop with a touch screen as well (TerrainDock.tsx touchCapable): its fingers keep the thumb buttons. */
   .app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad, .walkside) { display: none; }
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }
-  /* The distance for a mouse (and the wheel) at its own size, as before. */
-  .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > .terrain-tools__slot--air { height: 38px; }
+  /* The distance for a mouse (and the wheel) at its own size, in its place beside PLACE's cell, as before: no JUMP or
+     DOWN here to tuck it under. */
+  .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > .terrain-tools__slot--air { grid-column: 1; grid-row: 3; align-self: end; position: relative; left: auto; bottom: auto; width: auto; height: 38px; }
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools .terrain-air { width: 86px; grid-template-columns: 26px 1fr 26px; }
 }
 
@@ -19037,8 +19038,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 /* ---- VIEW on a touch screen (owner, 2026-12-03, the touch cursor in VIEW; hooks/useViewTouch.ts) ----
    Drag looks, pinch zooms, two fingers pan, a tap puts the cursor where you tap (lib/viewTap.ts). So the 3 by 3 pad
    stands closed behind NUDGE and the CAMERA spheres go. The bottom row keeps MAIN's slot rhythm (terrain/TerrainDock.tsx):
-   MENU and CHAT on their plates in columns 1 and 2, TERRAIN (BACK) in 4 and 5, RECALL (or WALK) in 6 and 7, and the lit
-   VIEW in 8 and 9, the very slot of MAIN's VIEW button, so switching between the two moves none of them. NUDGE stands
+   MENU and CHAT on their plates in columns 1 and 2, the mode button (HOP) in 4 and 5 where MAIN's HOP stood, RECALL (or
+   WALK) in 6 and 7, and the lit VIEW in 8 and 9, the very slot of MAIN's VIEW button, which goes back to MAIN, so
+   switching between the two moves none of them. NUDGE stands
    over the row's left end, where MAIN's hotbar starts, and opens the pad above it, the left thumb's. 44px targets. */
 .app:has(.terraindock--view) {
   --dock-gap: 2px;
@@ -19075,7 +19077,11 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .app .touchops.touchops--viewdock > .touchops__commit { grid-column: 8 / span 2; grid-row: 1; }
 .app .touchops.touchops--viewdock > .touchops__cancel { grid-column: 6 / span 2; grid-row: 1; }
-.app .touchops.touchops--viewdock > .touchops__back { grid-column: 4 / span 2; grid-row: 1; --border-c: rgba(var(--terrain-mode-rgb), 0.45); }
+.app .touchops.touchops--viewdock > .touchops__back { grid-column: 4 / span 2; grid-row: 1; --border-c: rgba(var(--onward-rgb), 0.5); }
+.app .touchops.touchops--viewdock > .touchops__hop.is-armed { --border-c: var(--accent, #00e5ff); }
+.app .touchops.touchops--viewdock > .touchops__hop.is-armed.is-offload { --border-c: #2f81f7; }
+/* Held for HOP HERE (PROPOSAL-v2.1): the slot keeps its place and draws nothing. */
+.touchops__reserved { visibility: hidden; pointer-events: none; }
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { --border-c: var(--warn, #ffb020); }
 .app .touchops.touchops--viewdock > .touchops__walk.is-dim { --border-c: rgba(255, 59, 107, 0.5); }
 .app .touchops.touchops--viewdock > .touchops__walk.is-on { --border-c: var(--danger, #ff3b6b); }
@@ -19121,6 +19127,12 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .nudgebtn.is-on { --border-c: var(--warn, #ffb020); --fill: rgba(255, 176, 32, 0.22); color: #fff; }
 .nudgebtn:focus-visible { --border-w: 2px; --border-c: #fff; }
+/* A short landscape screen with SCAN on: SCAN's round button and its height stand where NUDGE is (review of #1093,
+ * 844x390), and a tap moves the cursor anyway, so NUDGE and its arrows step aside until SCAN is off. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .nudgebtn.nudgebtn--scan,
+  .app .touchpad.touchpad--nudge.touchpad--nudge-scan { display: none; }
+}
 /* MENU and CHAT onto the row's first two plates, as MAIN moves them. */
 .app:has(.terraindock--view) .hamburger-menu {
   left: calc(50% - var(--dock-w) / 2);
@@ -19190,6 +19202,117 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   -webkit-user-select: none;
   user-select: none;
 }
+
+/* VIEW's held aim on a touch screen (scene/ViewTapLayer.tsx, lib/viewTap.ts aimPoint): the ghost points AIM_LIFT_PX over
+   the finger, so the thumb never covers it (owner, 2026-12-03). A small cross marks the finger's own point and a dotted
+   line runs up from it to the point aimed at, so the offset reads as meant. The box spans the two points (its top the
+   aim, its bottom the finger); beside the canvas, under the HUD, no pointer, faint. */
+.viewaim {
+  position: fixed;
+  display: none;
+  width: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+.viewaim__line {
+  position: absolute;
+  left: -0.5px;
+  top: 0;
+  bottom: 6px;
+  border-left: 1px dotted rgba(191, 246, 255, 0.75);
+}
+.viewaim__cross {
+  position: absolute;
+  left: -6px;
+  bottom: -6px;
+  width: 12px;
+  height: 12px;
+  background:
+    linear-gradient(rgba(191, 246, 255, 0.85), rgba(191, 246, 255, 0.85)) center / 12px 1px no-repeat,
+    linear-gradient(rgba(191, 246, 255, 0.85), rgba(191, 246, 255, 0.85)) center / 1px 12px no-repeat;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9));
+}
+
+/* ---------- HOP HERE: the hold and its panel (store/hopHold.ts, hud/HopHoldPanel.tsx; PROPOSAL-v2.md 2.1) ----------
+ * Over the scene's middle, above the bottom rows, never on a thumb. Cyan for a free route; HOSAKA's gold with a hatch for
+ * a paid one, so the two differ by more than colour. The bar fills over the hold's length (HOP_HOLD_MS, set inline). */
+.hophold {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 168px);
+  transform: translateX(-50%);
+  width: min(320px, calc(100vw - 32px));
+  z-index: 104;
+  pointer-events: none;
+  padding: 10px 12px 9px;
+  /* The HUD plate (.hudplate, class chamfered: the house chamfer draws the line, hud/ui/chamfer.css), its line the
+     route's colour: cyan free, HOSAKA's gold paid, amber refused, green done. */
+  --chamfer: 10px;
+  --border-c: var(--accent, #00e5ff);
+  --fill: rgba(4, 10, 16, 0.86);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.hophold--paid { --border-c: var(--cloud, #ffd27d); }
+.hophold--refused { --border-c: rgba(255, 176, 32, 0.8); }
+.hophold.is-done:not(.hophold--paid) { --border-c: #3ddc97; }
+.hophold__title { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12px; color: var(--accent, #00e5ff); }
+.hophold--paid .hophold__title { color: var(--cloud, #ffd27d); }
+.hophold.is-done:not(.hophold--paid) .hophold__title { color: #3ddc97; }
+.hophold__mark { width: 14px; height: auto; }
+.hophold__why { margin: 0; color: #fff; line-height: 1.4; }
+.hophold__stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0 0 7px; }
+.hophold__stats div { min-width: 0; }
+.hophold__stats dt { color: rgba(255, 255, 255, 0.6); font-size: 9px; }
+.hophold__stats dd { margin: 2px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hophold__bar { position: relative; height: 8px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.hophold__fill {
+  position: absolute; inset: 0 auto 0 0; width: 0;
+  background: var(--accent, #00e5ff);
+  animation-name: hophold-fill; animation-timing-function: linear; animation-fill-mode: forwards;
+}
+.hophold--paid .hophold__fill {
+  background: repeating-linear-gradient(135deg, var(--cloud, #ffd27d) 0 6px, rgba(255, 210, 125, 0.55) 6px 10px);
+}
+.hophold.is-done .hophold__fill { width: 100%; animation: none; }
+.hophold.is-done:not(.hophold--paid) .hophold__fill { background: #3ddc97; }
+@keyframes hophold-fill { from { width: 0; } to { width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .hophold__fill { animation-timing-function: steps(4, end); } }
+.hophold__line { display: flex; align-items: center; gap: 5px; margin: 6px 0 0; min-height: 14px; font-size: 9px; color: rgba(255, 255, 255, 0.75); }
+.hophold__xor { display: grid; gap: 2px; margin-top: 6px; font-family: var(--mono, ui-monospace, monospace); font-size: 9px; letter-spacing: 0.04em; text-transform: none; }
+.hophold__axis { display: flex; gap: 6px; white-space: nowrap; overflow: hidden; }
+.hophold__axis-key { color: rgba(255, 255, 255, 0.6); min-width: 5.5em; }
+/* The HOP HERE button: its word and HOLD under it, in the slot MAIN's HOP stood in; dim where no hop can go. */
+.touchops__hop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.touchops__hop-sub { font-size: 8px; letter-spacing: 0.18em; opacity: 0.7; }
+.touchops__hop.is-dim { opacity: 0.55; }
+.touchops__hop.is-holding { --border-c: var(--accent, #00e5ff); background: rgba(0, 229, 255, 0.14); }
+.touchops__hop.is-holding.is-offload { --border-c: var(--cloud, #ffd27d); background: rgba(255, 210, 125, 0.14); }
+/* SCAN, VIEW's visor (TouchControls toggleScanVisor; PROPOSAL-v2.md 2.2): over the row's right end, across from NUDGE,
+   the same plate and height; lit purple while on, SCAN's own colour. */
+.scanvisor {
+  --chamfer: 6px;
+  --border-c: rgba(178, 120, 255, 0.55);
+  position: fixed;
+  z-index: 103;
+  right: calc(50% - var(--dock-w, 386px) / 2);
+  bottom: var(--nudge-bottom, 60px);
+  translate: var(--hud-skew, 0) 0;
+  width: calc(2 * var(--dock-slot, 42px) + var(--dock-gap, 2px));
+  min-width: 84px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: #d9c2ff;
+  background: rgba(10, 6, 20, 0.72);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  touch-action: none;
+}
+.scanvisor.is-on { --border-c: #b278ff; color: #fff; background: rgba(120, 60, 220, 0.42); }
 
 /* ---- The hotbar takes anything (terrain/Hotbar.tsx, terrain/SlotStrip.tsx, store/hotbarPlace.ts) ----
    A typed slot (a shard, an item, a seed, a blueprint) wears the thing's own picture or its kind's lucide icon, in gold

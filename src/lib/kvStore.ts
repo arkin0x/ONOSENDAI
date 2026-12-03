@@ -88,6 +88,8 @@ export const MOVED_KEYS: readonly string[] = [
   'onosendai:seen',
   'onosendai:published',
   'onosendai:cloudRegionKeys',
+  // Everyone who has spawned, as public keys (lib/presenceScan.ts knownActors): about 55 KB, written only here, never to localStorage.
+  'onosendai:presence-actors',
   // The old region key list, only ever read since the keys moved to their own database (lib/secrets/db.ts).
   'onosendai:secrets',
 ]

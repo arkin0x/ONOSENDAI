@@ -23,6 +23,26 @@
  * point as the chunk's own light and placed by the chunk's corner; the
  * brighter of the two lights the face. Off (nothing glowing in hand), it is
  * not read.
+ *
+ * How far blocks are seen (owner, 2026-12-03: "can we make the fade on
+ * blocks be less aggressive? you can see shards way beyond the blocks that
+ * are grayed out"). Your own field takes the scene's fog, the one every shard
+ * wears (scene/fog.ts), and the shards' headlamp fall with distance
+ * (scene/headlamp.ts), so a block and a shard the same distance off look the
+ * same distance off. Before, the blocks had a fog of their own from the first
+ * TERRAIN (#916), made for a walker in a 3 by 3 by 3: black by FOG_FAR blocks
+ * from the eye, so from a third-person camera most blocks were a dark
+ * silhouette while shards past them kept their colour, and a lamp that took
+ * half their colour 30 blocks off. What does end is the blocks held round you
+ * (store/useTerrain.ts DRAW_RING): past their edge there are none. So near
+ * that edge the blocks thin out (EDGE_FADE: a 4 by 4 dither, as the cutaway
+ * does), from EDGE_NEAR to EDGE_FAR blocks from you, the nearest the held
+ * blocks ever end, and a chunk coming or going there is never seen to pop.
+ * Only the chunks that reach into that band wear the dithering program
+ * (TerrainLayer.tsx); every other chunk keeps the one with no discard, which
+ * a tiled GPU (iPad) draws fastest, and a chunk wholly past it is not drawn.
+ * Cyberspace TV's blocks (scene/TvTerrain.tsx) keep their own fog and lamp,
+ * as they were.
  */
 
 import { ClampToEdgeWrapping, Color, CustomBlending, Data3DTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, OneFactor, OneMinusSrcAlphaFactor, RGBAFormat, ShaderMaterial, SrcAlphaFactor, UnsignedByteType, Vector3, ZeroFactor } from 'three'
@@ -33,10 +53,49 @@ import { BRIGHT_MAX, BRIGHT_SKY, LIGHT_SIDE } from '../lib/terrain/light'
 import { HELD_SIDE } from '../lib/terrain/heldLight'
 import { SHADE } from '../lib/terrain/mesh'
 import { DITHER_GLSL } from '../game/occlusion'
+import { DISTANCE_FLOOR, FALL_SHARE, NEAR_SHARE } from '../scene/headlamp'
 
-/** Where the fog starts and is whole, in blocks from the eye. The box is 96 blocks across. */
+/** Where the fog starts and is whole, in blocks from the eye, for Cyberspace TV's blocks; your own field takes the scene's fog (setReach). */
 export const FOG_NEAR = 24
 export const FOG_FAR = 60
+
+/**
+ * Where the blocks held round you begin to thin out, and where they are gone,
+ * in blocks from you (your gibson, Chebyshev, as the chunks are held): the
+ * last 16 blocks before EDGE_FAR. EDGE_FAR is the nearest the held blocks
+ * ever end: two chunks out from yours (store/useTerrain.ts DRAW_RING), so 64
+ * blocks or more on every side.
+ */
+export const EDGE_NEAR = 48
+export const EDGE_FAR = 64
+
+/**
+ * How far a chunk is from you, in blocks, Chebyshev (as the chunks are held,
+ * store/useTerrain.ts): the nearest and the farthest any of its cells' points
+ * can be from `at` (your gibson's centre, cs offsets).
+ */
+export function chunkSpan(off: readonly [number, number, number], at: readonly [number, number, number]): { near: number; far: number } {
+  let near = 0
+  let far = 0
+  for (let i = 0; i < 3; i++) {
+    const lo = 32 * off[i] - at[i]
+    const hi = lo + 32
+    near = Math.max(near, lo > 0 ? lo : hi < 0 ? -hi : 0)
+    far = Math.max(far, Math.abs(lo), Math.abs(hi))
+  }
+  return { near, far }
+}
+
+/**
+ * How a chunk is drawn against the edge of the blocks held round you
+ * (EDGE_NEAR, EDGE_FAR; scene/TerrainLayer.tsx dresses each chunk by it): not at all when all of it
+ * is past the edge, thinning when some of it reaches into the band, plain
+ * (the program with no discard) when all of it is nearer.
+ */
+export function edgeDress(off: readonly [number, number, number], at: readonly [number, number, number]): 'gone' | 'edge' | 'plain' {
+  const { near, far } = chunkSpan(off, at)
+  return near >= EDGE_FAR ? 'gone' : far > EDGE_NEAR ? 'edge' : 'plain'
+}
 
 /**
  * Block shading's look. The texture holds each cell's brightness
@@ -66,10 +125,16 @@ varying vec3 vNormal;
 #ifdef TV_CUTAWAY
 varying vec3 vCutWorld;
 #endif
+#ifdef EDGE_FADE
+varying vec3 vRender;
+#endif
 void main() {
   vLocal = position;
 #ifdef TV_CUTAWAY
   vCutWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+#endif
+#ifdef EDGE_FADE
+  vRender = (modelMatrix * vec4(position, 1.0)).xyz;
 #endif
   vTile = tile;
   // Which way the face looks: -x, +x, -y, +y, -z, +z (lib/terrain/mesh.ts), its light by that, and its normal.
@@ -104,6 +169,8 @@ uniform float fogNear;
 uniform float fogFar;
 /** Render units per gibson: 1 at a gibson's zoom, smaller as you zoom out. */
 uniform float unit;
+/** The shards' headlamp reach (scene/headlamp.ts), render units: the distance fall is theirs. 0 keeps the lamp blocks had (Cyberspace TV); below 0, off. */
+uniform float lampReach;
 /** GLOW in Settings: 1 lets the glowing texels feed the world bloom. */
 uniform float glow;
 /** 1 for the see-through pass: drawn part clear, never blooming. */
@@ -123,9 +190,24 @@ uniform float uCutSoft;
 uniform float uCutKeep;
 /** Where the cut stops along the line (x), the height below which nothing is cut (y), and the level (z). */
 uniform vec3 uCutParams;
+#endif
+#ifdef EDGE_FADE
+/** You, in render space, and where the blocks round you begin to thin and are gone, in blocks (EDGE_NEAR, EDGE_FAR). */
+varying vec3 vRender;
+uniform vec3 edgeAt;
+uniform float edgeNear;
+uniform float edgeFar;
+#endif
+#if defined(TV_CUTAWAY) || defined(EDGE_FADE)
 ${DITHER_GLSL}
 #endif
 void main() {
+#ifdef EDGE_FADE
+  // Chebyshev, as the chunks are held: the field's axes are the scene's, turned and scaled.
+  vec3 edgeD = abs(vRender - edgeAt) / unit;
+  float edge = smoothstep(edgeNear, edgeFar, max(edgeD.x, max(edgeD.y, edgeD.z)));
+  if (edge > 0.0 && gfBayer4(gl_FragCoord.xy) + 0.03125 < edge) discard;
+#endif
 #ifdef TV_CUTAWAY
   if (uCutParams.z > 0.0) {
     vec3 cutAb = uCutTarget - uCutEye;
@@ -155,7 +237,10 @@ void main() {
   vec4 tex = textureGrad(atlas, uv, dFdx(c) * g, dFdy(c) * g);
   float em = 1.0 - tex.a;
   float gib = vDist / unit;
-  float lamp = 0.5 + 0.5 * clamp(1.0 - gib / 30.0, 0.0, 1.0);
+  // The shards' fall with distance (scene/headlamp.ts headlampDistance), or with no reach the old lamp: half its colour 30 blocks off.
+  float lamp = lampReach < 0.0 ? 1.0
+    : lampReach > 0.0 ? ${DISTANCE_FLOOR.toFixed(4)} + ${(1 - DISTANCE_FLOOR).toFixed(4)} * exp(-max(0.0, vDist - lampReach * ${NEAR_SHARE.toFixed(4)}) / (lampReach * ${FALL_SHARE.toFixed(4)}))
+    : 0.5 + 0.5 * clamp(1.0 - gib / 30.0, 0.0, 1.0);
   vec3 shine = vec3(1.0);
   if (shading > 0.5) {
     // Half a block out from the face, in the open cell in front of it: the texture filters between the four cells round the point.
@@ -193,14 +278,34 @@ export function rawColor(hex: string): Color {
   return new Color(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255)
 }
 
-export interface TerrainMaterial {
+/** A chunk's materials: solid and see-through, each plain and thinning toward the edge of the blocks held (EDGE_FADE). */
+export interface ChunkMaterials {
   material: ShaderMaterial
   /** The see-through pass: blended over what is behind, keeping its bloom tag (alpha) as it was, so water never blooms. */
   clearMaterial: ShaderMaterial
+  /** The same two with the edge's dithering, for a chunk reaching into the band from EDGE_NEAR to EDGE_FAR. */
+  edgeMaterial: ShaderMaterial
+  clearEdgeMaterial: ShaderMaterial
+}
+
+/** How far your own field's blocks are seen, each frame (TerrainLayer.tsx): all distances from the eye in blocks unless said. */
+export interface FieldReach {
+  /** The scene's fog, where it begins and where it is black, in blocks. */
+  fogNear: number
+  fogFar: number
+  /** The shards' headlamp reach in render units, or null with the headlamp off. */
+  lampReach: number | null
+  /** You, in render space: the blocks thin out from EDGE_NEAR to EDGE_FAR blocks from here. */
+  edgeAt: Vector3
+}
+
+export interface TerrainMaterial extends ChunkMaterials {
   /** The zoom (render units per gibson), GLOW, Block shading and Headlamp, each frame. */
   setView: (unit: number, glow: boolean, shading?: boolean, headlamp?: boolean) => void
-  /** A chunk's two materials (solid and see-through) reading its own light, the chunk at `off` (chunk offsets); dispose them with the chunk. The texture is the caller's. */
-  forChunk: (light: Data3DTexture, off?: readonly [number, number, number]) => { material: ShaderMaterial; clearMaterial: ShaderMaterial }
+  /** Your own field's fog, lamp and edge (FieldReach), each frame; without it (Cyberspace TV) the blocks keep FOG_NEAR, FOG_FAR and their old lamp. */
+  setReach: (r: FieldReach) => void
+  /** A chunk's materials reading its own light, the chunk at `off` (chunk offsets); dispose them with the chunk. The texture is the caller's. */
+  forChunk: (light: Data3DTexture, off?: readonly [number, number, number]) => ChunkMaterials
   /** The light of a glowing block in hand (lib/terrain/heldLight.ts computeHeldLight's bytes), its cube's lowest corner in cells of the field; null puts it out. */
   setHeld: (bytes: Uint8Array | null, corner?: readonly [number, number, number]) => void
   dispose: () => void
@@ -285,6 +390,10 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       shading: { value: 1 },
       eyeLight: { value: EYE_LAMP.light },
       eyeReach: { value: EYE_LAMP.reach },
+      lampReach: { value: 0 },
+      edgeAt: { value: new Vector3() },
+      edgeNear: { value: EDGE_NEAR },
+      edgeFar: { value: EDGE_FAR },
     },
   })
   // Rock is a face to the bloom (tagged with alpha 0, or alpha 1 where it
@@ -318,20 +427,38 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
     return c
   }
   const clearMaterial = see(material, full)
+  /** The same material thinning toward the edge of the blocks held: its own program (a define), shared by every chunk wearing it. */
+  const edged = (m: ShaderMaterial): ShaderMaterial => {
+    const c = m.clone()
+    c.uniforms = m.uniforms
+    c.defines = { ...m.defines, EDGE_FADE: '' }
+    return c
+  }
+  const edgeMaterial = edged(material)
+  const clearEdgeMaterial = edged(clearMaterial)
   return {
     material,
     clearMaterial,
+    edgeMaterial,
+    clearEdgeMaterial,
     setView: (unit, glow, shading = true, headlamp = true) => {
       const u = material.uniforms
       u.unit.value = unit; u.glow.value = glow ? 1 : 0; u.shading.value = shading ? 1 : 0
       const eye = headlamp ? EYE_LAMP : EYE_GLIMMER
       u.eyeLight.value = eye.light; u.eyeReach.value = eye.reach
     },
+    setReach: (r) => {
+      const u = material.uniforms
+      u.fogNear.value = r.fogNear; u.fogFar.value = r.fogFar
+      u.lampReach.value = r.lampReach === null ? -1 : Math.max(1e-3, r.lampReach)
+      ;(u.edgeAt.value as Vector3).copy(r.edgeAt)
+    },
     forChunk: (light, off) => {
       const at = { value: off ? new Vector3(32 * off[0], 32 * off[1], 32 * off[2]) : new Vector3(NO_CHUNK, NO_CHUNK, NO_CHUNK) }
       const solid = material.clone()
       solid.uniforms = { ...material.uniforms, light: { value: light }, chunkAt: at }
-      return { material: solid, clearMaterial: see(material, light, at) }
+      const clear = see(material, light, at)
+      return { material: solid, clearMaterial: clear, edgeMaterial: edged(solid), clearEdgeMaterial: edged(clear) }
     },
     setHeld: (bytes, corner) => {
       const u = material.uniforms
@@ -352,6 +479,6 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       if (corner) (u.heldAt.value as Vector3).set(corner[0], corner[1], corner[2])
       u.heldOn.value = 1
     },
-    dispose: () => { material.dispose(); clearMaterial.dispose(); atlas.dispose(); full.dispose(); none.dispose(); heldTex?.dispose() },
+    dispose: () => { material.dispose(); clearMaterial.dispose(); edgeMaterial.dispose(); clearEdgeMaterial.dispose(); atlas.dispose(); full.dispose(); none.dispose(); heldTex?.dispose() },
   }
 }

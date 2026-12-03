@@ -47,9 +47,9 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
   BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, EdgesGeometry, Group, InterleavedBuffer, InterleavedBufferAttribute, LineBasicMaterial, Matrix4, Mesh,
-  MeshBasicMaterial, Raycaster, Vector2, Vector3, type Data3DTexture, type LineSegments, type Object3D, type Ray, type ShaderMaterial,
+  MeshBasicMaterial, Raycaster, Vector2, Vector3, type Data3DTexture, type LineSegments, type Object3D, type Ray,
 } from 'three'
-import { airRefusal, cellInReach, slotInReach, surveyTarget, terrainSession, useTerrain, type AirAim, type TerrainSession } from '../store/useTerrain'
+import { airRefusal, cellInReach, headNow, offsetOf, slotInReach, surveyTarget, terrainSession, useTerrain, type AirAim, type TerrainSession } from '../store/useTerrain'
 import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare'
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
@@ -60,7 +60,8 @@ import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
 import { blockKind, solid as isSolid } from '../lib/terrain/blocks'
 import { lightTables, shadedColumns } from '../lib/terrain/light'
 import { terrainInput } from '../terrain/terrainInput'
-import { lightTexture, makeTerrainMaterial } from '../terrain/terrainMaterial'
+import { edgeDress, lightTexture, makeTerrainMaterial, type ChunkMaterials, type FieldReach } from '../terrain/terrainMaterial'
+import { headlampUniforms } from './headlamp'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { alignedOrigin } from '../store/useCyberspace'
 import type { Position, ViewAxes } from '../lib/space'
@@ -116,8 +117,8 @@ function neighbourPending(s: TerrainSession, slot: ChunkSlot, shared: ReadonlySe
 /** The eye in the field's frame, for the light's order. */
 const eyeField = new Matrix4()
 
-/** A chunk's light on the GPU, and its two materials reading it. */
-interface ChunkLight { tex: Data3DTexture; material: ShaderMaterial; clearMaterial: ShaderMaterial }
+/** A chunk's light on the GPU, and its materials reading it. */
+interface ChunkLight extends ChunkMaterials { tex: Data3DTexture }
 
 /** Past this zoom a chunk (32 gibsons) is a few pixels at most: not drawn. */
 export const MAX_SCALE = 6
@@ -210,7 +211,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const waiting = useRef(new Set<ChunkSlot>())
   const reveal = (slot: ChunkSlot): void => {
     if (!waiting.current.delete(slot)) return
-    for (const m of meshes.current.get(slot) ?? []) m.visible = true
+    dress(slot, meshes.current.get(slot) ?? [])
   }
   const shaded = useRef(new WeakMap<ChunkSlot, { version: number; cols: Uint8Array }>())
   /** When a chunk's light was first held back for neighbours still to come. */
@@ -237,7 +238,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const dropLight = (slot: ChunkSlot): void => {
     const l = lights.current.get(slot)
     if (!l) return
-    l.tex.dispose(); l.material.dispose(); l.clearMaterial.dispose()
+    l.tex.dispose(); l.material.dispose(); l.clearMaterial.dispose(); l.edgeMaterial.dispose(); l.clearEdgeMaterial.dispose()
     lights.current.delete(slot)
   }
   useEffect(() => () => {
@@ -246,6 +247,23 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     for (const slot of [...lights.current.keys()]) dropLight(slot)
     made.dispose()
   }, [made])
+  /** You, in cs offsets (your gibson's centre), as the edge of the blocks held is measured from; and in render space, for the shader. */
+  const youAt = useRef<[number, number, number]>([0, 0, 0])
+  const reach = useRef<FieldReach>({ fogNear: 0, fogFar: 0, lampReach: null, edgeAt: new Vector3() })
+  /**
+   * A chunk's meshes dressed for where it stands: its own light's materials or
+   * the shared ones, plain or thinning toward the edge of the blocks held, and
+   * hidden while it waits for its light or lies wholly past the edge.
+   */
+  const dress = (slot: ChunkSlot, ms: readonly Mesh[]): void => {
+    const how = edgeDress(slot.off, youAt.current)
+    const mats: ChunkMaterials = lights.current.get(slot) ?? made
+    const edge = how === 'edge'
+    for (const m of ms) {
+      m.material = m.renderOrder ? (edge ? mats.clearEdgeMaterial : mats.clearMaterial) : (edge ? mats.edgeMaterial : mats.material)
+      m.visible = how !== 'gone' && !waiting.current.has(slot)
+    }
+  }
   useFrame((state) => {
     const g = group.current
     if (!g) return
@@ -267,15 +285,16 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!s || !show) return
     const layers = useLayers.getState()
     const shading = layers.blockShading
-    made.setView(2 ** -zoom, layers.glow, shading, layers.headlamp)
+    const unit = 2 ** -zoom
+    made.setView(unit, layers.glow, shading, layers.headlamp)
     if (shading !== shadingWas.current) {
       shadingWas.current = shading
       seen.current = -1
       if (!shading) {
         // Off: nothing waits, and no light is kept; on again, every chunk's light is worked out afresh.
-        for (const slot of [...waiting.current]) reveal(slot)
+        waiting.current.clear()
         for (const slot of [...lights.current.keys()]) dropLight(slot)
-        for (const ms of meshes.current.values()) for (const m of ms) m.material = m.renderOrder ? made.clearMaterial : made.material
+        for (const [slot, ms] of meshes.current) dress(slot, ms)
         for (const slot of s.world.slots) if (slot.blocks) slot.lightDirty = true
       }
     }
@@ -294,6 +313,24 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     for (const slot of [...lights.current.keys()]) if (s.world.chunks.get(slot.off.join(',')) !== slot || !slot.blocks) dropLight(slot)
     if (replace) for (const [slot, ms] of meshes.current) for (const m of ms) { fieldMatrix(s, axes, zoom, m.matrix, [32 * slot.off[0], 32 * slot.off[1], 32 * slot.off[2]]); m.matrixWorldNeedsUpdate = true }
     if (replace) fieldMatrix(s, axes, zoom, heldField.current)
+    // How far the blocks are seen: the scene's fog and the shards' headlamp (what every shard wears), and the edge of the blocks held round you.
+    const you = offsetOf(s, headNow())
+    const at = youAt.current
+    const moved = you[0] + 0.5 !== at[0] || you[1] + 0.5 !== at[1] || you[2] + 0.5 !== at[2]
+    at[0] = you[0] + 0.5; at[1] = you[1] + 0.5; at[2] = you[2] + 0.5
+    const r = reach.current
+    const fog = state.scene.fog as { near?: number; far?: number } | null
+    if (fog && typeof fog.near === 'number' && typeof fog.far === 'number' && fog.far > fog.near) {
+      r.fogNear = fog.near / unit
+      r.fogFar = fog.far / unit
+    } else {
+      // No fog in the scene: none on the blocks either, as none on the shards.
+      r.fogNear = 1e9; r.fogFar = 2e9
+    }
+    r.lampReach = headlampUniforms.uHeadlamp.value > 0.5 ? headlampUniforms.uHeadlampReach.value : null
+    r.edgeAt.set(at[0], at[1], at[2]).applyMatrix4(heldField.current)
+    made.setReach(r)
+    if (moved || replace) for (const [slot, ms] of meshes.current) dress(slot, ms)
     const st = useTerrain.getState()
     const ask = heldAsk.current
     ask.world = st.active ? s.world : null
@@ -324,7 +361,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         // First drawn with Block shading on: hidden until its light comes (a chunk meshed again while it waits keeps waiting).
         if (useLayers.getState().blockShading && !lit && (!old || waiting.current.has(slot))) waiting.current.add(slot)
         // The solid blocks, then the see-through ones (drawn after, blended over what is behind).
-        for (const [vertices, indices, material, order] of [[m.vertices, m.indices, lit?.material ?? made.material, 0], [m.clearVertices, m.clearIndices, lit?.clearMaterial ?? made.clearMaterial, 1]] as const) {
+        for (const [vertices, indices, material, order] of [[m.vertices, m.indices, (lit ?? made).material, 0], [m.clearVertices, m.clearIndices, (lit ?? made).clearMaterial, 1]] as const) {
           if (indices.length === 0) continue
           const geo = new BufferGeometry()
           const ib = new InterleavedBuffer(vertices, FLOATS_PER_VERTEX)
@@ -338,10 +375,10 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
           mesh.renderOrder = order
           fieldMatrix(s, axes, drawnScale(), mesh.matrix, [32 * slot.off[0], 32 * slot.off[1], 32 * slot.off[2]])
           mesh.name = `terrain-chunk-${slot.key}${order ? '-clear' : ''}`
-          mesh.visible = !waiting.current.has(slot)
           g.add(mesh)
           made2.push(mesh)
         }
+        dress(slot, made2)
         meshes.current.set(slot, made2)
       }, () => { inFlight.current.delete(slot); slot.dirty = true; seen.current = -1 })
     }
@@ -396,8 +433,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         const tex = lightTexture(bytes)
         const mats = made.forChunk(tex, slot.off)
         lights.current.set(slot, { tex, ...mats })
-        for (const m of meshes.current.get(slot) ?? []) m.material = m.renderOrder ? mats.clearMaterial : mats.material
-        reveal(slot)
+        waiting.current.delete(slot)
+        dress(slot, meshes.current.get(slot) ?? [])
       }, () => { lightFlight.current.delete(slot); slot.lightDirty = true; seen.current = -1 })
     }
     return until

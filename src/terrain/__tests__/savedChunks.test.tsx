@@ -40,7 +40,11 @@ import { mountHook } from '../../test/hookRoot'
 import { SNAPSHOT_EVERY_MS, SurveyCard } from '../SurveyCard'
 import { SavedChunks } from '../SavedChunks'
 import { MiningPanel } from '../../hud/MiningPanel'
-import { openSavedChunks, closeSavedChunks, useSavedChunksUi } from '../savedChunksUi'
+import { openSaved, openSavedChunks, closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from '../savedChunksUi'
+import { StarChip } from '../../hud/StarChip'
+import { useStarred } from '../../store/useStarred'
+import { starSpot } from '../../lib/starred'
+import { readFileSync } from 'node:fs'
 import { CARD_WATCH_MS, closeSurveyCard, openSurveyCard, resetSurveyCards } from '../surveyCard'
 import { setTerrainSession, terrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -122,7 +126,7 @@ describe('the survey card\'s star', () => {
       expect(e.s?.k).toBe(11)
       // The Saved line opens SAVED CHUNKS at this chunk.
       await m.press('SAVED CHUNKS')
-      expect(useSavedChunksUi.getState()).toEqual({ open: true, view: key })
+      expect(useSavedChunksUi.getState()).toEqual({ open: true, view: key, tab: 'chunks' })
       closeSavedChunks()
       // Again: off, with UNDO in the same line.
       ;(star().props.onClick as () => void)()
@@ -187,7 +191,7 @@ describe('SAVED CHUNKS', () => {
     try {
       expect(m.says('SAVED CHUNKS (2)')).toBe(true)
       await m.press('SAVED CHUNKS (2)')
-      expect(useSavedChunksUi.getState()).toEqual({ open: true, view: null })
+      expect(useSavedChunksUi.getState()).toEqual({ open: true, view: null, tab: 'chunks' })
     } finally {
       await m.unmount()
     }
@@ -359,5 +363,151 @@ describe('the HUD TARGET', () => {
     } finally {
       await h.unmount()
     }
+  })
+})
+
+/**
+ * SAVED (owner, 2026-12-03: "maybe it brings up the saved chunks model and this model does double duty as a saved
+ * coordinate model as well"): one sheet from either star, CHUNKS and PLACES, the one action on top by where you are.
+ */
+describe('SAVED: CHUNKS and PLACES', () => {
+  const byLabel = (m: Mounted, re: RegExp): Host | undefined => m.all().find((h) => h.type === 'button' && re.test(String(h.props['aria-label'] ?? '')))
+  const tap = async (h: Host | undefined): Promise<void> => { expect(h).toBeDefined(); (h!.props.onClick as () => void)(); await new Promise((r) => setTimeout(r, 10)) }
+  beforeEach(() => { useStarred.setState({ places: [], naming: null }) })
+  afterEach(() => { useStarred.setState({ places: [], naming: null }) })
+
+  it('the star beside CHAT opens it on PLACES; MAIN\'s star and G + Space on CHUNKS; nothing else remembered', async () => {
+    useTerrain.setState({ active: false })
+    const head = useCyberspace.getState().position
+    useCyberspace.setState({ cursor: { ...head, z: head.z + 96n } })
+    const chip = await mount(createElement(StarChip))
+    try {
+      await tap(chip.all().find((h) => h.type === 'button' && cls(h).includes('starchip')))
+      expect(useSavedChunksUi.getState()).toEqual({ open: true, view: null, tab: 'places' })
+    } finally {
+      await chip.unmount()
+    }
+    closeSavedChunks()
+    toggleSavedChunks()
+    expect(useSavedChunksUi.getState()).toEqual({ open: true, view: null, tab: 'chunks' })
+    toggleSavedChunks()
+    expect(useSavedChunksUi.getState().open).toBe(false)
+  })
+
+  it('MAIN: SAVE THIS CHUNK saves the chunk you stand in, on CHUNKS; REMOVE THIS CHUNK takes it off with UNDO', async () => {
+    const here = at(0, 0, 0)
+    openSaved('places')
+    const m = await mount(createElement(SavedChunks))
+    try {
+      expect(m.buttons('SAVE THIS CHUNK')).toHaveLength(1)
+      expect(m.buttons('SAVE THIS COORD')).toHaveLength(0)
+      await m.press('SAVE THIS CHUNK')
+      expect(useStarredChunks.getState().keys.has(here)).toBe(true)
+      expect(useSavedChunksUi.getState().tab).toBe('chunks')
+      expect(find(m, 'saved-row')).toHaveLength(1)
+      expect(m.says('You are here')).toBe(true)
+      await m.press('REMOVE THIS CHUNK')
+      expect(useStarredChunks.getState().keys.has(here)).toBe(false)
+      expect(m.says('UNDO')).toBe(true)
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  it('anywhere else: SAVE THIS COORD saves the spot, asks its nickname in place, and its row has GO and PLOT', async () => {
+    useTerrain.setState({ active: false })
+    const head = useCyberspace.getState().position
+    const spot = { ...head, z: head.z + 96n }
+    useCyberspace.setState({ cursor: spot })
+    // The line synced with no stops on it: PLOT is a walk.
+    const sync = { ...useHyperspace.getState().sync }
+    useHyperspace.setState({ sync: { ...sync, status: 'ready' }, tipHeight: 0 })
+    openSaved('chunks')
+    const m = await mount(createElement(SavedChunks))
+    try {
+      expect(m.buttons('SAVE THIS CHUNK')).toHaveLength(0)
+      await m.press('SAVE THIS COORD')
+      expect(useStarred.getState().places).toHaveLength(1)
+      expect(useSavedChunksUi.getState().tab).toBe('places')
+      // The nickname, in the new row's place.
+      const input = m.all().find((h) => h.type === 'input')!
+      ;(input.props.onChange as (e: unknown) => void)({ target: { value: 'Quiet corner' } })
+      await new Promise((r) => setTimeout(r, 5))
+      const form = m.all().find((h) => h.type === 'form')!
+      ;(form.props.onSubmit as (e: unknown) => void)({ preventDefault: () => {} })
+      await new Promise((r) => setTimeout(r, 10))
+      expect(useStarred.getState().places[0].nickname).toBe('Quiet corner')
+      expect(m.says('Quiet corner')).toBe(true)
+      expect(m.says('3 chunks')).toBe(true)
+      expect(m.buttons('REMOVE THIS COORD')).toHaveLength(1)
+      // PLOT: GOAL at the coordinate, the sheet closed, nothing signed.
+      const events = useCyberspace.getState().events.length
+      await tap(byLabel(m, /^Plot a way to Quiet corner/))
+      expect(useGoal.getState().goal?.target).toEqual(spot)
+      expect(useGoal.getState().goal?.label).toBe('Quiet corner')
+      expect(useSavedChunksUi.getState().open).toBe(false)
+      expect(useCyberspace.getState().events.length).toBe(events)
+    } finally {
+      await m.unmount()
+      useHyperspace.setState({ sync, tipHeight: null })
+    }
+  })
+
+  it('a place\'s row: GO views it at its zoom; EDIT renames, and REMOVE in the rename row takes it off', async () => {
+    useTerrain.setState({ active: false })
+    const head = useCyberspace.getState().position
+    useCyberspace.setState({ cursor: { ...head, x: head.x + 64n } })
+    useStarred.getState().toggle(starSpot(useCyberspace.getState())!, 7)
+    useCyberspace.setState({ cursor: head })
+    openSaved('places')
+    const m = await mount(createElement(SavedChunks))
+    try {
+      expect(m.buttons('SAVE THIS COORD')).toHaveLength(1)
+      expect(m.buttons('SAVE THIS COORD')[0].props.disabled).toBe(true)
+      expect(m.says('Move the cursor off your avatar first')).toBe(true)
+      const p = useStarred.getState().places[0]
+      await tap(byLabel(m, new RegExp(`^Rename `)))
+      await tap(byLabel(m, /^Remove .* from your saved places/))
+      expect(useStarred.getState().places).toHaveLength(0)
+      useStarred.setState({ places: [p] })
+      await new Promise((r) => setTimeout(r, 10))
+      await tap(byLabel(m, /Go there in VIEW$/))
+      const s = useCyberspace.getState()
+      expect(s.focus?.position).toEqual({ ...head, x: head.x + 64n })
+      expect(s.scaleExp).toBe(7)
+      expect(useSavedChunksUi.getState().open).toBe(false)
+    } finally {
+      await m.unmount()
+      useCyberspace.getState().clearFocus()
+    }
+  })
+
+  it('a chunk\'s row: GO sets the destination there; TARGET puts the HUD target on and off', async () => {
+    const key = at(1, 0, 2)
+    starChunk(key, snap())
+    const sync = { ...useHyperspace.getState().sync }
+    useHyperspace.setState({ sync: { ...sync, status: 'ready' }, tipHeight: 0 })
+    openSavedChunks()
+    const m = await mount(createElement(SavedChunks))
+    try {
+      await tap(byLabel(m, /^HUD target on /))
+      expect(useStarredChunks.getState().guide).toEqual({ key, waypoint: false, hud: true })
+      await tap(byLabel(m, /^Take the HUD target off /))
+      expect(useStarredChunks.getState().guide).toBeNull()
+      await tap(byLabel(m, /^Go to /))
+      expect(useGoal.getState().goal?.target).toEqual({ x: BASE.x + 32n + 16n, y: BASE.y + 16n, z: BASE.z + 64n + 16n })
+      expect(useSavedChunksUi.getState().open).toBe(false)
+    } finally {
+      await m.unmount()
+      useHyperspace.setState({ sync, tipHeight: null })
+    }
+  })
+
+  it('the top and the tabs keep their height: 48px action, 44px tabs, 44px row actions', () => {
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+    const rule = (sel: string): string => { const i = css.indexOf(`\n${sel} {`); expect(i).toBeGreaterThan(-1); return css.slice(i, css.indexOf('}', i)) }
+    expect(rule('.saved-here')).toContain('height: 48px;')
+    expect(rule('.saved-tab')).toContain('height: 44px;')
+    expect(rule('.saved-acts')).toContain('grid-template-columns: 44px 44px;')
   })
 })

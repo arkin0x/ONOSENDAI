@@ -18136,6 +18136,63 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .saved-act--go { --cham-line: var(--sv-gold); --cham-fill: linear-gradient(90deg, #3a2a08, #1c1406); color: #fff1c2; grid-column: 1 / -1; }
 .saved-act--remove { --cham-line: rgba(255, 92, 92, 0.6); color: #ff9a9a; }
 
+/* SAVED's top (terrain/SavedChunks.tsx, SavedPlaces.tsx): the one action for where you are, then CHUNKS | PLACES.
+   Fixed heights, so switching tabs or saving never moves the sheet's top. */
+.saved-top { display: flex; flex-direction: column; gap: 8px; flex: none; padding-top: 10px; }
+.saved-here {
+  --cham-cut: 8px;
+  --cham-line: var(--sv-gold);
+  --cham-fill: linear-gradient(90deg, #3a2a08, #1c1406);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 12px;
+  color: #fff1c2;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  cursor: pointer;
+}
+.saved-here > svg { color: var(--sv-gold); }
+.saved-here.is-saved { --cham-line: rgba(211, 154, 60, 0.55); --cham-fill: #160f08; color: var(--sv-ink); }
+.saved-here:disabled { --cham-line: rgba(211, 154, 60, 0.3); --cham-fill: #120c06; color: var(--sv-dim); cursor: default; flex-direction: column; gap: 1px; }
+.saved-here:disabled > svg { display: none; }
+.saved-here__flare { position: absolute; inset: 0; pointer-events: none; box-shadow: 0 0 0 0 rgba(255, 207, 74, 0.8); animation: saved-flare 520ms ease-out forwards; }
+@keyframes saved-flare { from { box-shadow: 0 0 0 0 rgba(255, 207, 74, 0.8); background: rgba(255, 207, 74, 0.25); } to { box-shadow: 0 0 0 10px rgba(255, 207, 74, 0); background: rgba(255, 207, 74, 0); } }
+@media (prefers-reduced-motion: reduce) { .saved-here__flare { display: none; } }
+.saved-here__why { font-size: 9.5px; font-weight: 400; letter-spacing: 0.06em; color: var(--sv-dim); }
+.saved-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.saved-tab {
+  height: 44px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--sv-dim);
+  background: rgba(0, 0, 0, 0.2);
+  border: 0;
+  border-bottom: 2px solid rgba(211, 154, 60, 0.25);
+  cursor: pointer;
+}
+.saved-tab.is-on { color: var(--sv-gold); background: rgba(255, 207, 74, 0.08); border-bottom-color: var(--sv-gold); }
+/* A row with its actions on the right: GO and TARGET for a chunk, PLOT and EDIT for a place, each 44px square. */
+.saved-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; gap: 6px; }
+.saved-acts { display: grid; grid-template-columns: 44px 44px; gap: 4px; align-items: center; }
+.saved-act--row { flex-direction: column; gap: 2px; width: 44px; height: 64px; padding: 0; font-size: 8px; letter-spacing: 0.08em; }
+.saved-act__word { line-height: 1; }
+.saved-row--edit { grid-template-columns: minmax(0, 1fr) 44px 44px 44px; gap: 4px; cursor: default; padding: 0 6px; }
+.saved-row--edit .saved-act--row { height: 44px; }
+/* A narrow phone: the row's picture gives way to its name, so the name, its finds and the distance still read beside GO and TARGET. */
+@media (max-width: 400px) {
+  .saved-item .saved-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 0 6px 0 10px; }
+  .saved-item .saved-row > :first-child { display: none; }
+  .saved-item .saved-row__where { min-width: 0; }
+}
+
 /* CARD's small gold star while you are in a chunk you starred (terrain/TerrainView.tsx). */
 .terrain-act__star { position: absolute; top: 3px; left: 9px; color: #ffcf4a; filter: drop-shadow(0 0 3px rgba(255, 207, 74, 0.8)); pointer-events: none; }
 

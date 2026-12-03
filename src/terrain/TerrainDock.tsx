@@ -105,7 +105,7 @@ function DockBack(): JSX.Element {
   )
 }
 
-/** The star: SAVED CHUNKS open or shut, lit while open. */
+/** The star: SAVED open on CHUNKS, or shut; lit while open (terrain/SavedChunks.tsx). */
 function DockStar(): JSX.Element {
   const open = useSavedChunksUi((s) => s.open)
   return (
@@ -113,8 +113,8 @@ function DockStar(): JSX.Element {
       type="button"
       className={`terraindock__btn terraindock__btn--star chamfered${open ? ' is-on' : ''}`}
       aria-pressed={open}
-      title="Saved chunks (G + Space)"
-      aria-label="Saved chunks"
+      title="Saved chunks and places (G + Space)"
+      aria-label="Saved"
       onClick={(e) => { e.currentTarget.blur(); toggleSavedChunks() }}
     >
       <Star size={18} strokeWidth={2} aria-hidden />

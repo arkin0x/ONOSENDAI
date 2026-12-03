@@ -1,0 +1,228 @@
+/**
+ * SavedPlaces.tsx - SAVED's PLACES tab and the one action at SAVED's top
+ * (owner, 2026-12-03: "the star in the MAIN mode opens saved chunks, but in
+ * view mode the star lets you bookmark a coordinate. We need to have both
+ * things accessible"; terrain/SavedChunks.tsx draws the sheet).
+ *
+ * THE ACTION AT THE TOP changes with where you are:
+ *   - MAIN (TERRAIN): SAVE THIS CHUNK, the chunk you stand in, with its card
+ *     as it is counted now (store/starredChunks.ts starChunkWhy, as the survey
+ *     card's star). REMOVE THIS CHUNK once it is saved, with UNDO in its row.
+ *   - Anywhere else: SAVE THIS COORD, the spot at the center of the screen
+ *     (lib/starred.ts starSpot: the cursor, or the view's focus), as the star
+ *     beside CHAT did; the new row then asks for a nickname in place.
+ *     REMOVE THIS COORD once it is saved. Dim, saying why, while the spot is
+ *     your avatar.
+ *   Saving shows the tab it went to.
+ *
+ * THE PLACES, newest first, one fixed height each, in CHUNKS' look: the
+ * plane, the name (nickname, else the label it was starred under), when, and
+ * on the right the arrow and how many chunks away (lib/terrain/starredChunk.ts
+ * whereAt, from the live camera). A tap on the row is GO: VIEW there, at the
+ * zoom it was starred at (from MAIN, VIEW opens as the bottom row's VIEW
+ * does, so the lit VIEW comes back). PLOT sets GOAL there (store/useGoal.ts
+ * planTo), as NAVIGATE does for a chunk. The pencil renames it in place; in
+ * the rename row, REMOVE takes it off the list.
+ */
+
+import { useState } from 'react'
+import { Check, MapPin, Navigation, Pencil, Star, Trash2, X } from 'lucide-react'
+import type { Plane } from 'cyberspace-core'
+import { Chamfer } from '../hud/ui/Chamfer'
+import { leaveModals } from '../hud/modalStack'
+import { useCyberspace } from '../store/useCyberspace'
+import { useGoal } from '../store/useGoal'
+import { useStarred } from '../store/useStarred'
+import { useTerrain } from '../store/useTerrain'
+import { useBuilder } from '../store/useBuilder'
+import { BRIEF_TOAST_MS, useToast } from '../store/useToast'
+import { refreshSnapshot, starChunkWhy, unstarChunk, useStarredChunks } from '../store/starredChunks'
+import { currentPadMode } from '../store/padMode'
+import { pressView } from '../store/viewToggle'
+import { NICKNAME_MAX, isStarred, placeName, starSpot, starredWhen, type StarredPlace } from '../lib/starred'
+import { parseViewAt } from '../lib/viewAt'
+import { chunkKey, chunkOf } from '../lib/terrain/coords'
+import { snapshotOf, whereAt, type Facing, type Where } from '../lib/terrain/starredChunk'
+import { cardFor } from './surveyCard'
+import { closeSavedChunks, showSavedTab } from './savedChunksUi'
+import { Arrow, rowDistance } from './SavedChunks'
+
+type Head = { x: bigint; y: bigint; z: bigint }
+
+const keyOf = (p: Pick<StarredPlace, 'plane' | 'input'>): string => `${p.plane}:${p.input}`
+
+/** Where a saved place is from you, as a saved chunk's whereabouts are told. */
+export function placeWhere(p: StarredPlace, head: Head, plane: number, facing?: Facing): Where | null {
+  const t = parseViewAt(p.input, p.plane)
+  if (!t) return null
+  return whereAt(head, plane, t.position, chunkOf(t.position.x, t.position.y, t.position.z, p.plane), facing)
+}
+
+/** Which save the top action makes: the chunk you stand in (MAIN), or the spot at the center of the screen. */
+export function saveContext(): 'chunk' | 'coord' {
+  return currentPadMode() === 'terrain' ? 'chunk' : 'coord'
+}
+
+/** GO: VIEW the place, at the zoom it was starred at. From MAIN, VIEW opens as the bottom row's VIEW does. */
+export function goToPlace(p: StarredPlace): boolean {
+  const t = parseViewAt(p.input, p.plane)
+  if (!t) return false
+  closeSavedChunks()
+  leaveModals()
+  if (currentPadMode() === 'terrain') pressView()
+  const named = placeName(p) !== t.label
+  useCyberspace.getState().viewAt(t.position, t.plane, placeName(p), p.scaleExp ?? t.scaleExp, { named })
+  return true
+}
+
+/** PLOT: GOAL there, signing nothing, as NAVIGATE does for a saved chunk. */
+export function plotPlace(p: StarredPlace): boolean {
+  const t = parseViewAt(p.input, p.plane)
+  if (!t) return false
+  closeSavedChunks()
+  leaveModals()
+  useGoal.getState().planTo(t.position, p.plane as Plane, placeName(p))
+  return true
+}
+
+/** The action at SAVED's top. `onAdded` hears a place just starred, for its nickname. */
+export function SaveHere({ head, plane, onAdded }: { head: Head; plane: number; onAdded: (key: string) => void }): JSX.Element {
+  // Read again on every change that moves what it would save.
+  useTerrain((s) => s.active)
+  useBuilder((s) => s.active)
+  const spotKey = useCyberspace((s) => { const sp = starSpot(s); return sp ? `${sp.plane}|${sp.input}` : '' })
+  useCyberspace((s) => s.focus)
+  const places = useStarred((s) => s.places)
+  const entries = useStarredChunks((s) => s.entries)
+  // The flare a save plays on the button (the star beside CHAT's, before SAVED): bumped so it plays again.
+  const [flare, setFlare] = useState(0)
+  const ctx = saveContext()
+  const flareEl = flare > 0 ? <span key={flare} className="saved-here__flare" aria-hidden="true" /> : null
+
+  if (ctx === 'chunk') {
+    const key = chunkKey(chunkOf(head.x, head.y, head.z, plane))
+    const saved = entries.some((e) => e.c === key)
+    const press = (): void => {
+      showSavedTab('chunks')
+      if (saved) { unstarChunk(key); return }
+      const why = starChunkWhy(key, undefined)
+      if (why === 'full') { useToast.getState().show({ label: 'No room left in your saved chunks', meta: 'They fill one private record. Remove one to save this one.', mark: 'star', ms: BRIEF_TOAST_MS }); return }
+      if (why === 'no-identity') { useToast.getState().show({ label: 'Sign in to save chunks', meta: 'A saved chunk is kept for the identity you are signed in as.', mark: 'star', ms: BRIEF_TOAST_MS }); return }
+      setFlare((n) => n + 1)
+      // Its card as it is counted now, kept with the star once it is read (never a write to the relay by itself).
+      void cardFor(key).then((c) => { if (c) refreshSnapshot(key, snapshotOf(c.card, c.at)) }, () => {})
+    }
+    return (
+      <button type="button" className={`cham-btn saved-here${saved ? ' is-saved' : ''}`} onClick={press} aria-pressed={saved}>
+        <Star size={16} strokeWidth={2.25} fill={saved ? 'currentColor' : 'none'} aria-hidden />
+        <span className="saved-here__words">{saved ? 'REMOVE THIS CHUNK' : 'SAVE THIS CHUNK'}</span>
+        {flareEl}
+      </button>
+    )
+  }
+
+  const spot = spotKey ? starSpot(useCyberspace.getState()) : null
+  const saved = !!spot && isStarred(places, spot)
+  const press = (): void => {
+    const now = starSpot(useCyberspace.getState())
+    if (!now) return
+    showSavedTab('places')
+    const did = useStarred.getState().toggle(now, useCyberspace.getState().scaleExp)
+    const name = placeName(useStarred.getState().places.find((p) => p.input === now.input && p.plane === now.plane) ?? now)
+    if (did === 'added') {
+      setFlare((n) => n + 1)
+      useToast.getState().show({ label: 'Added to your Starred Places', meta: name, mark: 'star', ms: BRIEF_TOAST_MS })
+      onAdded(keyOf(now))
+    } else {
+      useToast.getState().show({ label: 'Removed from your Starred Places', meta: name, mark: 'star', ms: BRIEF_TOAST_MS })
+    }
+  }
+  return (
+    <button
+      type="button"
+      className={`cham-btn saved-here${saved ? ' is-saved' : ''}`}
+      onClick={press}
+      disabled={!spot}
+      aria-pressed={saved}
+      title={spot ? spot.label : 'Move the cursor or the view off your avatar, then save the coord at the center of the screen'}
+    >
+      <Star size={16} strokeWidth={2.25} fill={saved ? 'currentColor' : 'none'} aria-hidden />
+      <span className="saved-here__words">{saved ? 'REMOVE THIS COORD' : 'SAVE THIS COORD'}</span>
+      {!spot && <span className="saved-here__why">Move the cursor off your avatar first</span>}
+      {flareEl}
+    </button>
+  )
+}
+
+/** PLACES: your starred coordinates. `naming` is the row just starred, asking for its nickname. */
+export function PlacesList({ head, plane, facing, naming, onNamed }: { head: Head; plane: number; facing: Facing; naming: string | null; onNamed: () => void }): JSX.Element {
+  const places = useStarred((s) => s.places)
+  const [editing, setEditing] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+  const now = Date.now()
+  const renaming = editing ?? naming
+  if (places.length === 0) {
+    return <p className="saved-empty">No saved places yet. Move the cursor or the view off your avatar, then press SAVE THIS COORD.</p>
+  }
+  const stop = (): void => { setEditing(null); setDraft(''); onNamed() }
+  return (
+    <ul className="saved-list">
+      {places.map((p) => {
+        const name = placeName(p)
+        const w = placeWhere(p, head, plane, facing)
+        if (renaming === keyOf(p)) {
+          const save = (): void => { useStarred.getState().rename(p, draft); stop() }
+          return (
+            <li key={keyOf(p)}>
+              <form className="saved-row saved-row--edit" onSubmit={(ev) => { ev.preventDefault(); save() }}>
+                <input
+                  className="saved-rename__input"
+                  value={draft}
+                  onChange={(ev) => setDraft(ev.target.value)}
+                  onKeyDown={(ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); stop() } }}
+                  maxLength={NICKNAME_MAX}
+                  placeholder={naming === keyOf(p) ? 'Nickname (optional)' : p.label}
+                  aria-label={`Nickname for ${name}`}
+                  autoComplete="off"
+                  spellCheck={false}
+                  enterKeyHint="done"
+                  autoFocus
+                />
+                <button type="submit" className="cham-btn saved-act saved-act--row" aria-label="Keep this name" title="Keep this name"><Check size={16} strokeWidth={2.5} aria-hidden /></button>
+                <button type="button" className="cham-btn saved-act saved-act--row" aria-label="Leave the name as it was" title="Leave the name as it was" onClick={stop}><X size={16} strokeWidth={2.5} aria-hidden /></button>
+                <button type="button" className="cham-btn saved-act saved-act--row saved-act--remove" aria-label={`Remove ${name} from your saved places`} title="Remove it from your saved places" onClick={() => { useStarred.getState().remove(p); stop() }}><Trash2 size={16} strokeWidth={2.25} aria-hidden /></button>
+              </form>
+            </li>
+          )
+        }
+        return (
+          <li key={keyOf(p)} className="saved-item">
+            <button type="button" className="saved-row" onClick={() => goToPlace(p)} title={`${p.input}\nGo: VIEW there`} aria-label={`${name}: ${rowDistance(w)}. Go there in VIEW`}>
+              <Chamfer size={44}><MapPin size={20} strokeWidth={1.75} aria-hidden /></Chamfer>
+              <span className="saved-row__text">
+                <span className="saved-row__name">
+                  <span className={`plane plane--${p.plane} viewat__plane`}>{p.plane === 0 ? 'D' : 'I'}</span>
+                  <span className="saved-row__name-text">{name}</span>
+                </span>
+                <span className="saved-row__sub">{name !== p.label ? p.label : p.input}</span>
+                <span className="saved-row__date">Saved {starredWhen(p.at, now)}</span>
+              </span>
+              <span className="saved-row__where">
+                <Arrow w={w} />
+                <span className="saved-row__dist">{rowDistance(w)}</span>
+              </span>
+            </button>
+            <span className="saved-acts">
+              <button type="button" className="cham-btn saved-act saved-act--row" onClick={() => plotPlace(p)} aria-label={`Plot a way to ${name}`} title="PLOT: set GOAL there">
+                <Navigation size={16} strokeWidth={2.25} aria-hidden /><span className="saved-act__word">PLOT</span>
+              </button>
+              <button type="button" className="cham-btn saved-act saved-act--row" onClick={() => { setDraft(p.nickname ?? ''); setEditing(keyOf(p)) }} aria-label={`Rename ${name}`} title="Rename, or remove">
+                <Pencil size={16} strokeWidth={2.25} aria-hidden /><span className="saved-act__word">EDIT</span>
+              </button>
+            </span>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}

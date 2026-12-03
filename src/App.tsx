@@ -685,7 +685,9 @@ export default function App(): JSX.Element {
       <KeyLockGate />
       <button
         ref={menuGuard}
-        className={`hamburger-menu${veil('menu')}`}
+        // In TERRAIN its plate is the bottom row's (terrain/TerrainDock.tsx), hidden with the rest by No HUD: the button
+        // draws the plate itself then, so a reveal shows MENU as it stands on the row (styles.css).
+        className={`hamburger-menu${veil('menu')}${terrainOn && noHudNow ? ' chamfered' : ''}`}
         onContextMenu={(e) => e.preventDefault()}
         // Hidden by No HUD, the first press only shows it (hud/noHud.ts); shown, it opens the menu.
         onClick={() => { if (menuPressOnlyReveals(noHudNow, useMenuReveal.getState().shown)) revealMenuButton(); else setPanelsOpen((open) => !open) }}

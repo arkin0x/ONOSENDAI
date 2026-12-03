@@ -4,8 +4,10 @@
  * lib/behindMarker). Behind and level: the left or the right edge by its
  * side, held across straight behind. Behind is itself held across the
  * camera's side. Straight over the camera, it holds still on the top. Never
- * on the hotbar or the pad, stacked in order with the other markers on the
- * edge (chevrons included), its name on the screen near the right side.
+ * on the hotbar or the unfolded pad, stacked in order with the other markers
+ * on the edge (chevrons included), its name on the screen near the right
+ * side. A chevron never dodges the pad or the deploy bar (#903: they fold
+ * with every tap), so a fold never moves one.
  * The HUD it keeps clear of is measured only while a marker is on the edge.
  * All of it from the markers' own animation frame: the component renders
  * once and every frame after writes the elements, never React.
@@ -16,7 +18,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const profileReads = vi.hoisted(() => ({ n: 0 }))
-const guardBoxes = vi.hoisted(() => ({ list: [] as Array<{ left: number; top: number; right: number; bottom: number }> }))
+const guardBoxes = vi.hoisted(() => ({ list: [] as Array<{ box: { left: number; top: number; right: number; bottom: number }; folds: boolean }> }))
 const watches = vi.hoisted(() => ({ calls: [] as Array<[boolean, string | undefined]> }))
 
 vi.mock('../../hooks/useProfile', () => ({ useProfile: () => { profileReads.n++; return null } }))
@@ -36,7 +38,7 @@ import { BEHIND_BAND, SIDE_DEAD, mirrorReach } from '../../lib/behindMarker'
 
 const W = 375
 const H = 812
-/** The hotbar across a phone's foot, the pad over its right end. */
+/** The hotbar across a phone's foot, the pad (unfolded, kept so while folded: hooks/useCover) over its right end. */
 const HOTBAR = { left: 8, top: 700, right: 367, bottom: 744 }
 const PAD = { left: 230, top: 520, right: 375, bottom: 700 }
 
@@ -120,7 +122,7 @@ beforeEach(async () => {
   watches.calls = []
   clock = 0
   vi.spyOn(performance, 'now').mockImplementation(() => clock)
-  guardBoxes.list = [HOTBAR, PAD]
+  guardBoxes.list = [{ box: HOTBAR, folds: false }, { box: PAD, folds: true }]
   // A phone's portrait lens (55 degrees up the screen).
   viewLens.y = 1 / Math.tan((27.5 * Math.PI) / 180)
   viewLens.x = viewLens.y / (W / H)
@@ -254,6 +256,36 @@ describe('markers on the same edge', () => {
     expect(markers.get('you')!.dataset.mode).toBe('off')
     expect(markers.get('earth')!.dataset.mode).toBe('back')
     expect(boxesOverlap(boxOf('earth'), boxOf('you'))).toBe(false)
+  })
+})
+
+describe('the pad, which folds with every tap on the scene', () => {
+  // You, in front and off to the right, low: its chevron lands on the right edge in the pad's rows.
+  const lowRight = (): void => place('you', { ...dir(1, -0.6, -0.2), x: 5, y: -2.8 })
+
+  it('never moves a chevron: it does not dodge the pad, folded or not', () => {
+    lowRight()
+    frame()
+    expect(markers.get('you')!.dataset.mode).toBe('off')
+    const unfolded = at('you')
+    expect(unfolded.y).toBeGreaterThan(PAD.top)
+    expect(unfolded.y).toBeLessThan(PAD.bottom)
+    // The pad as a guard or not at all: the chevron stands in the same place.
+    guardBoxes.list = [{ box: HOTBAR, folds: false }]
+    frame()
+    expect(at('you')).toEqual(unfolded)
+  })
+
+  it('never moves a marker behind you either: it keeps clear of the unfolded pad, which stays while folded', () => {
+    // Low and behind to the right: unmoved, it would stand in the pad's rows on the right edge.
+    behind('earth', 0.5, -1.2, 1)
+    frame()
+    const before = at('earth')
+    expect(boxesOverlap(boxOf('earth'), PAD)).toBe(false)
+    // Folded: hooks/useCover still reports the unfolded box, so nothing changes.
+    guardBoxes.list = [{ box: HOTBAR, folds: false }, { box: { ...PAD }, folds: true }]
+    frame()
+    expect(at('earth')).toEqual(before)
   })
 })
 

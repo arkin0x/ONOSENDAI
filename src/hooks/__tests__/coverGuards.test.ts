@@ -14,7 +14,7 @@ vi.hoisted(() => {
   g.removeEventListener ??= () => {}
 })
 
-import { readCovers, readGuards, registerCover, setCoverWatch } from '../useCover'
+import { readCovers, readGuards, registerCover, setCoverWatch, type GuardFolds } from '../useCover'
 
 interface FakeEl { reads: number; seen: boolean; getBoundingClientRect: () => DOMRect; checkVisibility: () => boolean }
 
@@ -34,9 +34,12 @@ afterEach(() => {
   while (offs.length) offs.pop()!()
 })
 
-const reg = (e: FakeEl, guard: boolean, cover: boolean, markers = true): void => {
-  offs.push(registerCover(e as unknown as HTMLElement, 'bottom', markers, guard, cover))
+const reg = (e: FakeEl, guard: boolean, cover: boolean, markers = true, folds?: GuardFolds): () => void => {
+  const off = registerCover(e as unknown as HTMLElement, 'bottom', markers, guard, cover, folds)
+  offs.push(off)
+  return off
 }
+const boxes = (): unknown[] => readGuards().map((g) => g.box)
 
 describe('the guards', () => {
   it('are not measured while the markers watch only for their covers', () => {
@@ -53,7 +56,7 @@ describe('the guards', () => {
     setCoverWatch(true, 'targets')
     setCoverWatch(true, 'guards')
     expect(hotbar.reads).toBeGreaterThan(0)
-    expect(readGuards()).toEqual([{ left: 8, top: 700, right: 367, bottom: 744 }])
+    expect(readGuards()).toEqual([{ box: { left: 8, top: 700, right: 367, bottom: 744 }, folds: false }])
     expect(readCovers()).toEqual([])
   })
 
@@ -73,7 +76,7 @@ describe('the guards', () => {
     reg(shown, true, false)
     reg(hidden, true, false)
     setCoverWatch(true, 'guards')
-    expect(readGuards()).toEqual([{ left: 280, top: 12, right: 365, bottom: 130 }])
+    expect(boxes()).toEqual([{ left: 280, top: 12, right: 365, bottom: 130 }])
   })
 
   it('stop being measured when the edge is empty again', () => {
@@ -84,5 +87,41 @@ describe('the guards', () => {
     const before = hotbar.reads
     setCoverWatch(true, 'targets')
     expect(hotbar.reads).toBe(before)
+  })
+
+  it('keep the pad at its unfolded box after it folds away, until it comes back', () => {
+    const PAD = { left: 230, top: 520, right: 375, bottom: 700 }
+    const folds: GuardFolds = { kind: 'keep', slot: 'pad-test' }
+    // Mounted (unfolded) before any marker reached the edge: measured as it comes.
+    const off = reg(el(PAD), true, true, false, folds)
+    setCoverWatch(true, 'guards')
+    expect(readGuards()).toContainEqual({ box: PAD, folds: true })
+    // A tap folds it: the pad unmounts. Its box stays.
+    off()
+    setCoverWatch(false, 'guards')
+    setCoverWatch(true, 'guards')
+    expect(readGuards()).toContainEqual({ box: PAD, folds: true })
+    // It comes back taller (a mode with a status row): the new box replaces the old.
+    const TALL = { ...PAD, top: 480 }
+    reg(el(TALL), true, true, false, folds)
+    expect(readGuards()).toContainEqual({ box: TALL, folds: true })
+    expect(readGuards()).not.toContainEqual({ box: PAD, folds: true })
+  })
+
+  it('keep the deploy bar at its widest while it narrows with the pad, and drop it when it goes', () => {
+    const wide = { left: 20, top: 600, right: 355, bottom: 680 }
+    const bar = el(wide)
+    const off = reg(bar, true, true, false, { kind: 'widest' })
+    setCoverWatch(true, 'guards')
+    expect(readGuards()).toContainEqual({ box: wide, folds: true })
+    // The pad folds: the bar narrows. It is still kept at its widest.
+    bar.getBoundingClientRect = () => ({ left: 20, top: 600, right: 200, bottom: 680, width: 180, height: 80, x: 20, y: 600, toJSON: () => ({}) }) as DOMRect
+    setCoverWatch(false, 'guards')
+    setCoverWatch(true, 'guards')
+    expect(readGuards()).toContainEqual({ box: wide, folds: true })
+    off()
+    setCoverWatch(false, 'guards')
+    setCoverWatch(true, 'guards')
+    expect(readGuards()).not.toContainEqual({ box: wide, folds: true })
   })
 })

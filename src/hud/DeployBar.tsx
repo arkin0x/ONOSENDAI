@@ -137,7 +137,7 @@ import { ratioOf, useExperience } from '../lib/experience'
 import { cloudKeyQuote, deployCeiling, deployRoute, localKeySeconds, needsAsk, regionKeyLadder, waitLabel } from '../lib/deployPlan'
 import { useEscape } from '../hooks/useEscape'
 import { donePlacing, useStash, type DoneTo } from './stash'
-import { useCover } from '../hooks/useCover'
+import { useCover, type GuardFolds } from '../hooks/useCover'
 import { usePressGuard } from '../hooks/usePressGuard'
 import { fitCause, fitHeight, fitHeightAll, outsideAt, reachGibsons, type FitPoint } from '../lib/deployFit'
 import { seedDraftHeight } from '../lib/seeds/plant'
@@ -405,11 +405,14 @@ export function DeployBar({ pad = false }: { pad?: boolean }): JSX.Element | nul
   return placing ? <DeployBarOpen pad={pad} /> : null
 }
 
+/** The deploy bar narrows as the pad folds: kept at its widest (hooks/useCover). */
+const WIDEST: GuardFolds = { kind: 'widest' }
+
 function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // Covers the scene from below: BUILD frames the cursor above it (hooks/useCover).
   // The target markers do not dodge it: it narrows as the pad folds, and they would jump.
-  // A target marker on the screen's edge moves along it clear of it (hooks/useCover guard).
-  const coverRef = useCover('bottom', true, { markers: false, guard: true })
+  // A target marker behind you stands clear of it at its widest, so the pad folding never moves it (hooks/useCover GuardFolds).
+  const coverRef = useCover('bottom', true, { markers: false, guard: true, folds: WIDEST })
   const pending = useShards((s) => s.pending)
   const shard = useShards((s) => (s.pending?.type === 'shard' ? s.pendingShard() : null))
   // EDIT: a shard you hid, being moved. Its old region (a string, so the bar

@@ -1008,9 +1008,10 @@ describe('two identities: A publishes, B reads and draws in every mode', () => {
     resetShare()
     sceneDraws(true)
     const verify = (e: NostrEvent): boolean => verifyEvent(e as never)
-    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify })
     // B reads after all of it, READ_EVERY_MS between reads, all within 30 s: a key kept unknown for 30 s stays so for every read below.
     let now = (spawn.created_at + 11_000) * 1000
+    // A's moves are dated up to three hours past this machine's clock: the lookup holds them to B's (FUTURE_ALLOWANCE_S).
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify, nowS: () => Math.floor(now / 1000) })
     const lookups: Array<{ keys: string[]; skipped: string[] }> = []
     setShareDeps({
       now: () => now,
@@ -1035,7 +1036,8 @@ describe('two identities: A publishes, B reads and draws in every mode', () => {
     expect(lookups[0].keys[4]).toBe(real)
     expect(lookups[0].skipped).toContain(real)
     expect(sharedKeys().has(here)).toBe(true)
-  })
+    // About 5 s alone on this machine before and after #1080 (10,500 moves paged several times): past the default 5 s under load.
+  }, 30_000)
 
   it('in HOP, WALK and TERRAIN, LIVE: A\'s holes and A\'s surveyed ground show for B, and B walks on them', async () => {
     const { mined, rock, beside } = await aPublishes()

@@ -71,6 +71,42 @@ describe('a save that waits for its commit', () => {
   })
 })
 
+describe('a WALK step\'s commit adds its row to what is committed (owner\'s diag, 2026-12-03)', () => {
+  it('appends, a commit that replaces, and the moves let go early are all as when the whole list was built again', async () => {
+    const cs = await import('../chainStore')
+    const start: string[] = []
+    cs.noteCommitted(pk, start, [])
+    const a = Array.from({ length: 6 }, (_, i) => action(i))
+    const save = (events: NostrEvent[]): void => cs.saveRows(pk, { events, isPublished: () => true, nip01Of: () => 1, held: false, stats: {}, savedAt: 1 })
+    save(a.slice(0, 3))
+    await cs.chainRowsSettled()
+    expect(cs.committedHead(pk)).toEqual({ headId: a[2].id, length: 3 })
+    // Let go before its commit (nothing running): out, until a commit lands it.
+    expect(await cs.chainLanded(pk, a[3].id)).toBe(true)
+    expect(cs.wentOut(pk, a[3].id)).toBe(true)
+    save(a.slice(0, 4))
+    await cs.chainRowsSettled()
+    expect(cs.committedHead(pk)).toEqual({ headId: a[3].id, length: 4 })
+    expect(cs.wentOut(pk, a[3].id)).toBe(false)
+    save(a.slice(0, 5))
+    await cs.chainRowsSettled()
+    expect(cs.committedHead(pk)).toEqual({ headId: a[4].id, length: 5 })
+    for (const e of a.slice(0, 5)) expect(await cs.chainLanded(pk, e.id)).toBe(true)
+    // The array handed to noteCommitted is never written to.
+    expect(start).toEqual([])
+    // A commit that replaces the head: what is committed is the chain saved, not the old one plus the new row.
+    const b5 = action(50)
+    save([...a.slice(0, 4), b5])
+    await cs.chainRowsSettled()
+    expect(cs.committedHead(pk)).toEqual({ headId: b5.id, length: 5 })
+    save([...a.slice(0, 4), b5, a[5]])
+    await cs.chainRowsSettled()
+    expect(cs.committedHead(pk)).toEqual({ headId: a[5].id, length: 6 })
+    const read = await cs.readRows(pk)
+    expect(read && read !== 'unreadable' && read !== 'timeout' ? read.events.map((e) => e.id) : null).toEqual([...a.slice(0, 4), b5, a[5]].map((e) => e.id))
+  })
+})
+
 describe('a move while the first whole-chain commit runs', () => {
   it('its look reads the record anyway, and it is not held as a store that stopped answering', async () => {
     const cs = await import('../chainStore')

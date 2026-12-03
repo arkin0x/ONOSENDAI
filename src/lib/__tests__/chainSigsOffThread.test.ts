@@ -113,10 +113,12 @@ describe('more than one relay', () => {
 
 describe('where it is used', () => {
   const SRC = path.resolve(__dirname, '../..')
-  it('only a whole chain\'s fetch skips the check as events land', () => {
+  it('only a whole chain\'s fetch, and a builder key\'s pages, skip the check as events land', () => {
     const relay = fs.readFileSync(path.join(SRC, 'lib/relay.ts'), 'utf8')
     expect(relay.match(/alreadyHaveEvent: deferCheck/g)).toHaveLength(1)
-    expect(relay.match(/deferChecks: true/g)).toHaveLength(1)
+    expect(relay.match(/deferChecks: true/g)).toHaveLength(2)
+    // The second: queryAnyUnverified, whose asker checks the few events it decides on (lib/terrain/builderStatus.ts).
+    expect(relay).toMatch(/export async function queryAnyUnverified\([^]*?queryRelays\(up, filter, maxWait \?\? LIST_WAIT_MS, \{ stream: LIST_STREAM, deferChecks: true \}\)/)
     // Checked in the worker, still asking a relay that hung (relayHang.test.ts), and
     // not also as they land: askOne is told, or every event is checked twice.
     // The same for a catch-up's pages (queryEach with offThread), and a list read's `stream` rides along.
@@ -136,6 +138,24 @@ describe('where it is used', () => {
     // A page's answers go to onPageAnswers first (selfSync.ts compacts the canonical relay's), then onAnswers.
     expect(chains).toMatch(/const read2: ReadOptions = \{ perRelay: true, offThread: true, onAnswers: \(answers\) => \{ opts\.onPageAnswers\?\.\(answers\); opts\.onAnswers\?\.\(answers\) \} \}/)
     expect(chains.match(/offThread: true/g)).toHaveLength(3)
+  })
+  it('queryAnyUnverified is used only for builder keys\' pages, which check the events they decide on', () => {
+    const users: string[] = []
+    const walk = (dir: string): void => {
+      for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, f.name)
+        if (f.isDirectory()) { if (f.name !== '__tests__') walk(p); continue }
+        if (!/\.tsx?$/.test(f.name) || p.endsWith(path.join('lib', 'relay.ts'))) continue
+        if (fs.readFileSync(p, 'utf8').includes('queryAnyUnverified(')) users.push(path.relative(SRC, p))
+      }
+    }
+    walk(SRC)
+    expect(users.sort()).toEqual(['store/terrainShareLive.ts', 'store/useTvTerrain.ts'])
+    const live = fs.readFileSync(path.join(SRC, 'store/terrainShareLive.ts'), 'utf8')
+    expect(live).toMatch(/keyChecks\.status\(\(filter\) => queryAnyUnverified\(\[CYBERSPACE_RELAY\], filter\), author, keys, hints, skipped\)/)
+    const tv = fs.readFileSync(path.join(SRC, 'store/useTvTerrain.ts'), 'utf8')
+    expect(tv).toMatch(/keyStatus: \(author, keys, hints\) => keyChecks\.status\(askUnverified, author, keys, hints\)/)
+    expect(tv.match(/askUnverified/g)).toHaveLength(2)
   })
   it('the pool checks everything else as it lands', () => {
     const relay = fs.readFileSync(path.join(SRC, 'lib/relay.ts'), 'utf8')

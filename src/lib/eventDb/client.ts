@@ -10,6 +10,7 @@
 import { answer, type EventDbOp, type EventDbOps, type EventDbRequest, type EventDbResponse } from './ops'
 import { laneOf } from './lanes'
 import { onNote, type EventDbNote } from './channel'
+import { countingTasks, timeRestOfTask } from '../taskStats'
 
 /** Who this tab is, in the notes every committed write posts. */
 export const TAB_ID = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
@@ -83,7 +84,12 @@ function started(): Worker | null {
   try {
     const w = new Worker(new URL('../../workers/events.worker.ts', import.meta.url), { type: 'module' })
     w.onmessage = (message: MessageEvent<EventDbResponse>) => {
+      // For the diagnostics (lib/taskStats.ts): which call's answer this was, from before its copy is read here. The
+      // owner's diag of 2026-12-03 could say only that this handler took 425 ms while he walked, and 625 ms at load:
+      // an answer as big as a whole chain is copied on the main thread when first read, then handed to its awaiters.
+      const t0 = countingTasks() ? performance.now() : 0
       const entry = waiting.get(message.data.call)
+      if (t0 && entry) timeRestOfTask(`eventdb:${entry.request.op}`, t0)
       // A worker that cannot do what it was asked is given up, as one that went
       // quiet is, and the same call runs here with what it had not answered. A
       // full disk is the disk's doing, and would be just as full here.

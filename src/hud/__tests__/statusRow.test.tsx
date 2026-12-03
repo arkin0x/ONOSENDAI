@@ -30,7 +30,13 @@ import { mount, settled, textOf, type Host, type Mounted } from '../../test/elem
 import { ChainExplorer, chainNotice, chipFace } from '../ChainExplorer'
 import { GO_LIVE_BODY, LIVE_LINE, LiveSwitch, keptLine } from '../LiveSwitch'
 import { GO_LIVE_BODY as PAD_GO_LIVE_BODY } from '../TouchControls'
-import { READY_NOTICE_MS, scrubChipShown } from '../LineScrubber'
+import { READY_NOTICE_MS, noteLineReady, resetLineReady, scrubChipShown } from '../LineScrubber'
+import { NoticeLine, noticesShown, setNotice, useNotices, type Notice } from '../NoticeLine'
+import { LiveChip, liveLine } from '../LiveSwitch'
+import { plainStatusWords } from '../ChainStatus'
+import { useBuilder } from '../../store/useBuilder'
+import { useFluidWalk } from '../../store/fluidSwitch'
+import { Zap } from 'lucide-react'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useChainUi } from '../../store/useChainUi'
 
@@ -92,25 +98,33 @@ describe('the chain\'s notices under the row', () => {
 describe('the chip in the row: one size in every state', () => {
   it('always CHAIN, its bar, the dot and the chevron: a state change paints, nothing beside it moves', async () => {
     chainOf(4)
-    const m = await mount(createElement(ChainExplorer, { beside: createElement('i', { className: 'beside' }) }))
+    const m = await mount(createElement('div', null, createElement(ChainExplorer, { beside: createElement('i', { className: 'beside' }) }), createElement(NoticeLine)))
     const chip = (): Host => byClass(m, 'explorer__toggle--compact')[0]
     const parts = (): string[] => chip().children.filter((c): c is Host => typeof c !== 'string').map((c) => `${c.type}.${String(c.props.className ?? '').split(' ')[0]}`)
     const steady = parts()
     expect(textOf(chip())).toBe('CHAIN')
     // NEARBY and who is here stand in the same row, after the chip.
     const row = byClass(m, 'statusrow')[0]
+    // The chip's label says what the closed chip no longer prints: in history, where the mark is.
+    expect(String(chip().props['aria-label'])).toBe('Show chain explorer')
     expect(row.children.some((c) => typeof c !== 'string' && c.props.className === 'beside')).toBe(true)
     // History: the bar part full, the words the same.
     useCyberspace.setState({ exploreIndex: 1 }); await settled()
     expect(parts()).toEqual(steady)
     expect(textOf(chip())).toBe('CHAIN')
     expect(String(chip().props.className)).toContain('is-history')
+    expect(String(chip().props['aria-label'])).toBe('Show chain explorer. History, action 2 of 4.')
     useCyberspace.setState({ exploreIndex: null }); await settled()
     // A fold from another device: a notice under the row, the chip unchanged.
     useCyberspace.setState({ forkNotice: { adopted: 0, dropped: 2, replaced: false, at: 1 } as never }); await settled()
     expect(parts()).toEqual(steady)
     expect(byClass(m, 'hudnotice')).toHaveLength(1)
     expect(textOf(byClass(m, 'hudnotice')[0])).toContain('2 ACTIONS DROPPED')
+    // A notice is a button: Enter or Space (a click with no pointer) does what a tap does.
+    expect(byClass(m, 'hudnotice')[0].type).toBe('button')
+    ;(byClass(m, 'hudnotice')[0].props.onClick as (e: unknown) => void)({ detail: 0 })
+    await settled()
+    expect(m.says('Some of your actions left the chain')).toBe(true)
     await m.unmount()
   })
 
@@ -183,14 +197,114 @@ describe('LOCAL and LIVE in the open chip', () => {
   })
 })
 
-describe('HYPERSPACE READY is a notice for a few seconds', () => {
-  it('shows while open, while a destination is set, and for a few seconds after the line turns ready; never while syncing', () => {
-    const t = 1_000_000
-    expect(scrubChipShown(false, null, true, t, t + 100)).toBe(true)
-    expect(scrubChipShown(false, null, true, t, t + READY_NOTICE_MS + 1)).toBe(false)
-    expect(scrubChipShown(false, 105, true, t, t + 60_000)).toBe(true)
-    expect(scrubChipShown(true, null, true, t, t + 60_000)).toBe(true)
-    expect(scrubChipShown(false, null, false, null, t)).toBe(false)
+describe('HYPERSPACE READY is a notice for a few seconds, once per turn of the line to ready', () => {
+  it('the scrubber\'s own chip shows only while open or while a destination is set', () => {
+    expect(scrubChipShown(false, null)).toBe(false)
+    expect(scrubChipShown(false, 105)).toBe(true)
+    expect(scrubChipShown(true, null)).toBe(true)
+  })
+
+  it('READY is said from the turn to ready, and a remount later does not say it again', () => {
+    resetLineReady()
+    expect(noteLineReady(false, 1000)).toBeNull()
+    expect(noteLineReady(true, 2000)).toBe(2000)
+    // A remount (an unfold, BUILD's end, the tour's end) hears the same ready line: the same moment, long past.
+    expect(noteLineReady(true, 2000 + READY_NOTICE_MS + 10_000)).toBe(2000)
+    // The line goes and comes back: a new turn to ready.
+    expect(noteLineReady(false, 30_000)).toBeNull()
+    expect(noteLineReady(true, 31_000)).toBe(31_000)
+    resetLineReady()
+  })
+})
+
+describe('the notice line: one at a time, +N for the rest', () => {
+  const n = (kind: string, rank: number, words = kind.toUpperCase()): Notice => ({ words, label: words, tone: 'warn', Icon: Zap, press: vi.fn(), rank, kind })
+  afterEach(() => { useNotices.setState({ items: {} }) })
+
+  it('shows the most important, +N beside it, and all of them under one another once +N is pressed', async () => {
+    setNotice('a', n('kept', 5))
+    setNotice('b', n('held', 3))
+    setNotice('c', n('line-ready', 21))
+    const m = await mount(createElement(NoticeLine))
+    expect(byClass(m, 'hudnotice').map(textOf)).toEqual(['HELD'])
+    const more = byClass(m, 'hudnotices__more')[0]
+    expect(textOf(more)).toBe('+2')
+    expect(more.props['aria-label']).toBe('2 more notices')
+    tap(more)
+    await settled()
+    expect(byClass(m, 'hudnotice').map(textOf)).toEqual(['HELD', 'KEPT', 'LINE-READY'])
+    // A tap on a notice does what it says and folds the list back to one.
+    tap(byClass(m, 'hudnotice')[1])
+    await settled()
+    expect(useNotices.getState().items.a.press).toHaveBeenCalledTimes(1)
+    expect(byClass(m, 'hudnotice')).toHaveLength(1)
+    // Taken off the board, it goes; with one left, no +N.
+    setNotice('b', null)
+    setNotice('c', null)
+    await settled()
+    expect(byClass(m, 'hudnotice').map(textOf)).toEqual(['KEPT'])
+    expect(byClass(m, 'hudnotices__more')).toHaveLength(0)
+    await m.unmount()
+  })
+
+  it('shows once what two notices both say: not checked under paused for no answer, catching up under Fluid WALK\'s paused note', () => {
+    const items = { chain: n('unchecked', 4), publish: n('held', 3) }
+    expect(noticesShown(items, false).map((x) => x.kind)).toEqual(['held'])
+    const catching = { chain: n('catching', 7) }
+    expect(noticesShown(catching, true)).toEqual([])
+    expect(noticesShown(catching, false).map((x) => x.kind)).toEqual(['catching'])
+  })
+
+  it('does not render again for a notice that says the same words', async () => {
+    setNotice('a', n('kept', 5))
+    const before = useNotices.getState().items
+    setNotice('a', n('kept', 5))
+    expect(useNotices.getState().items).toBe(before)
+  })
+
+  it('never says HELD: publishing\'s paused moves in plain words', () => {
+    expect(plainStatusWords('HELD · NO ANSWER')).toBe('MOVES PAUSED · NO ANSWER')
+    expect(plainStatusWords('HELD')).toBe('MOVES PAUSED')
+    expect(plainStatusWords('3 WAITING · OFFLINE')).toBe('3 WAITING · OFFLINE')
+  })
+
+  it('stays out of the way of Fluid WALK: its paused note is placed over the line, moving nothing', () => {
+    const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
+    expect(css).toContain('.explorer > .fluidnote { left: 0; top: calc(var(--row-h) + 6px); transform: none; z-index: 4;')
+    expect(useFluidWalk.getState().paused).toBe(false)
+  })
+})
+
+describe('LOCAL and LIVE where the chain chip is not drawn', () => {
+  afterEach(() => { useBuilder.setState({ active: false }) })
+  it('BUILD keeps the LIVE dot first in the row, and its switch drops under it', async () => {
+    chainOf(3)
+    useBuilder.setState({ active: true })
+    const m = await mount(createElement(ChainExplorer, { beside: createElement('i', { className: 'beside' }) }))
+    expect(byClass(m, 'explorer__toggle--compact')).toHaveLength(0)
+    const chip = byClass(m, 'statchip--live')[0]
+    expect(chip.props['aria-label']).toBe('Publishing: LOCAL')
+    tap(chip)
+    await settled()
+    expect(byClass(m, 'liveswitch')).toHaveLength(1)
+    tap(byClass(m, 'statchip--live')[0])
+    await settled()
+    expect(byClass(m, 'liveswitch')).toHaveLength(0)
+    await m.unmount()
+  })
+
+  it('LiveChip alone opens the same switch', async () => {
+    const m = await mount(createElement(LiveChip))
+    ;(byClass(m, 'statchip--live')[0].props.onClick as (e: unknown) => void)({ detail: 0 })
+    await settled()
+    expect(m.says('WHO SEES WHAT YOU DO')).toBe(true)
+    await m.unmount()
+  })
+
+  it('the line under the switch speaks the newcomer view\'s plain words', () => {
+    expect(liveLine(false, true)).toBe('ON THIS DEVICE: your chain stays on this device. Nothing is published.')
+    expect(liveLine(true, true)).toBe('ONLINE: your moves and what you hide go to the relays.')
+    expect(liveLine(true, false)).toBe(LIVE_LINE.live)
   })
 })
 

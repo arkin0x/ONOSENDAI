@@ -28,6 +28,7 @@ vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publi
 // The chip counts the comments on the action under its mark, off a relay: not here.
 vi.mock('../../hooks/useSocial', () => ({ useActionComments: () => ({ comments: [], loading: false, refresh: () => {} }) }))
 
+import { NoticeLine } from '../NoticeLine'
 import { ChainExplorer } from '../ChainExplorer'
 import { AHEAD_LINGER_MS, AHEAD_TICKS, AHEAD_TRACK_START, aheadBar, aheadLabel, aheadStep, tickClass, type AheadTrack } from '../ChainAhead'
 import { FLUID_EASE_FROM, FLUID_HOLD_AT, FLUID_PAUSE_AT, FLUID_RESUME_AT, syncSpeedFactor, syncWarnOpacity } from '../../lib/fluidWalk'
@@ -450,7 +451,8 @@ describe('the CHAIN chip in WALK', () => {
     chainOf(3)
     walkAt(5)
     useCyberspace.setState({ forkNotice: { adopted: 0, dropped: 2, replaced: false, at: 1 } })
-    const m = await mount(<ChainExplorer />)
+    // The notice is said on the notice line under the row (hud/NoticeLine.tsx).
+    const m = await mount(<><ChainExplorer /><NoticeLine /></>)
     const chip = chipOf(m.all())
     // The chip keeps its face; what the fold did is a notice under the row.
     expect(String(chip.props.className)).toBe(`${COMPACT} has-ahead is-ahead`)

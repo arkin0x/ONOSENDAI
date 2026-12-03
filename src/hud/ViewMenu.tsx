@@ -22,7 +22,7 @@
 import { Box, Earth, Zap } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
 import { useHyperspace } from '../store/useHyperspace'
-import { toggleScrubber } from './LineScrubber'
+import { syncChipLabel, syncPercentOf, toggleScrubber } from './LineScrubber'
 import { PLANE_WORDS } from './PlaneChip'
 import { usePlaneToggle } from '../hooks/usePlaneToggle'
 import { viewCyberspace, viewEarth } from './HyperspacePanel'
@@ -39,6 +39,8 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
   const firstPerson = useCyberspace((s) => s.walking)
   const { plane, toggle: togglePlane } = usePlaneToggle()
   const lineReady = useHyperspace((s) => s.sync.status === 'ready' && s.tipHeight !== null)
+  // Greyed until the line is ready: why, in the line's own words (SYNCING 42%, RETRYING), under the word.
+  const lineWhy = useHyperspace((s) => (s.sync.status === 'ready' && s.tipHeight !== null ? '' : syncChipLabel(s.sync.status, syncPercentOf(s.sync.loaded, s.sync.total), 100, false, null).replace(/^HYPERSPACE /, '')))
   // Mounted only while open, so it is a chip on the Escape stack for as long
   // as it lives (arkinox, 2026-10-01).
   useEscape('chip', true, onClose)
@@ -110,9 +112,11 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
       <button
         className="hyper__btn hyper__btn--line"
         disabled={!lineReady}
+        title={lineReady ? 'Open the hyperspace line scrubber' : `The hyperspace line is not ready: ${lineWhy.toLowerCase()}`}
+        aria-label={lineReady ? 'Hyperspace line scrubber' : `Hyperspace line scrubber, not ready: ${lineWhy.toLowerCase()}`}
         onContextMenu={noCallout.onContextMenu}
         onPointerDown={press(() => { onClose(); toggleScrubber() })}
-      ><Zap size={12} strokeWidth={2.25} aria-hidden /> HYPERSPACE</button>
+      ><Zap size={12} strokeWidth={2.25} aria-hidden /> HYPERSPACE{!lineReady && lineWhy && <span className="hyper__why">{lineWhy}</span>}</button>
     </div>
   )
 }

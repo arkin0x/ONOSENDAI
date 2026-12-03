@@ -62,9 +62,13 @@ describe('BUILD mode keeps NEARBY and CHAIN off the stack', () => {
     useCyberspace.setState({ focusChain: () => [spawn] as unknown as ReturnType<typeof realChain> })
     expect(renderToStaticMarkup(<ChainExplorer />)).toContain('explorer__toggle--compact')
     useBuilder.setState({ active: true })
-    expect(renderToStaticMarkup(<ChainExplorer />)).toBe('')
-    // In BUILD the chain chip goes, and NEARBY and who is here keep the row.
-    expect(renderToStaticMarkup(<ChainExplorer beside={<i>beside</i>} />)).toBe('<div class="statusrow"><i>beside</i></div>')
+    expect(renderToStaticMarkup(<ChainExplorer />)).not.toContain('explorer__toggle')
+    // In BUILD the chain chip goes; LOCAL and LIVE stay as the dot alone, first, and NEARBY and who is here keep the row.
+    const row = renderToStaticMarkup(<ChainExplorer beside={<i>beside</i>} />)
+    expect(row.startsWith('<div class="statusrow">')).toBe(true)
+    expect(row).toContain('statchip--live')
+    expect(row.endsWith('<i>beside</i></div>')).toBe(true)
+    expect(row).not.toContain('explorer__toggle')
     useBuilder.setState({ active: false })
     expect(renderToStaticMarkup(<ChainExplorer />)).toContain('explorer__toggle--compact')
   })

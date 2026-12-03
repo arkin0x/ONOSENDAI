@@ -6,6 +6,8 @@ import { useRevealClass, watchNewcomer } from './newcomer/useNewcomer'
 import { BitReadout } from './hud/BitReadout'
 import { CrashNote } from './hud/CrashNote'
 import { ChainExplorer } from './hud/ChainExplorer'
+import { LiveChip } from './hud/LiveSwitch'
+import { NoticeLine } from './hud/NoticeLine'
 import { HyperspaceBar, HyperspaceViewBar } from './hud/HyperspaceBar'
 import { InstrumentStack } from './hud/InstrumentStack'
 import { LineScrubber } from './hud/LineScrubber'
@@ -473,8 +475,12 @@ export default function App(): JSX.Element {
             // carries LOCAL / LIVE as a dot and opens the explorer under the row, then NEARBY and who is here, each a
             // small count chip. During the tutorial only the chips a step names (feedback item 3).
             row: tutorialActive
-              ? (keepsChip('chain') ? <ChainExplorer beside={keepsChip('nearby') ? <NearbyChip /> : null} /> : keepsChip('nearby') ? <div className="statusrow"><NearbyChip /></div> : null)
-              : <ChainExplorer beside={<><NearbyChip /><PresenceChip /></>} />,
+              ? (keepsChip('chain') ? <ChainExplorer beside={keepsChip('nearby') ? <NearbyChip /> : null} /> : <div className="statusrow"><LiveChip />{keepsChip('nearby') ? <NearbyChip /> : null}</div>)
+              : <>
+                <ChainExplorer beside={<><NearbyChip /><PresenceChip /></>} />
+                {/* What needs you, one notice at a time under the row, +N for the rest (hud/NoticeLine.tsx). */}
+                <NoticeLine />
+              </>,
             return: <>
               <HyperspaceViewBar />
               <FocusBar />
@@ -506,8 +512,8 @@ export default function App(): JSX.Element {
               <RoomChip />
               {/* TERRAIN's STAY IN THIS CHUNK on: CHUNK LOCK, with UNLOCK (J) (terrain/ChunkLockChip.tsx). */}
               <ChunkLockChip />
-              {/* Publishing held, a conflict waiting for a choice, or LIVE with nothing reachable (it stood under the
-                  LIVE switch on the pad, which moved into the chain chip). */}
+              {/* Publishing paused, a conflict waiting for a choice, or LIVE with nothing reachable: said on the notice
+                  line under the row (it stood under the LIVE switch on the pad, which moved into the chain chip). */}
               <ChainStatusNotice />
               {/* BUILD mode keeps the stack to what building needs (arkinox,
                   2026-10-08): the line and XOR BITS step aside and come back

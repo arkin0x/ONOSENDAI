@@ -6105,7 +6105,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   bottom: 14px;
   display: grid;
   grid-template-columns: 56px 62px;
-  grid-template-rows: 40px 26px;
+  /* One row since LOCAL / LIVE moved into the chain chip (2026-12-03): the buttons take the row the switch had,
+     40 + 4 + 26, so the pad above keeps its place and nothing moves. */
+  grid-template-rows: 70px;
   gap: 4px;
   width: var(--controls-width);
 }
@@ -16172,9 +16174,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
     /* The hotbar row stands over the commit block here: GRAVITY stands directly over the hotbar, 4px over its top. */
     --walkside-lift: 0px;
   }
-  .app:has(.terrainview):has(.touchpad.is-lifted) { --walkside-bottom: calc(116px + var(--terrain-lift)); }
   .app:has(.terrainview) .touchpad { bottom: calc(92px + var(--terrain-lift)); }
-  .app:has(.terrainview) .touchpad.is-lifted { bottom: calc(116px + var(--terrain-lift)); }
   .terrainview { --terrain-slot: var(--terrain-row-slot); }
   /* The hotbar 4px under the lifted row, the row's own gap, where the row stood. */
   .terrainview .terrain-hotbar { bottom: calc(var(--walkside-bottom) - var(--terrain-lift) + 4px); }
@@ -18323,17 +18323,16 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   --compass-size: 52px;
   --planechip-h: 44px;
 }
-.app:has(.terrainview) { --compass-size: 52px; }
-@media (max-height: 520px) {
-  .app:has(.terrainview) { --compass-size: 52px; }
-}
+/* TERRAIN keeps its big compass (owner, 2026-11-29: "much bigger"), 128px, 112px on its side, 160px on a desktop
+   (the .app:has(.terrainview) rules above); everywhere else it is the mockup's 52px, 68px on a desktop. */
 @media (min-width: 1101px) {
   :root { --compass-size: 68px; }
-  .app:has(.terrainview) { --compass-size: 68px; }
 }
 .statusrow {
   position: relative;
   display: flex;
+  /* Beside TERRAIN's big compass on a narrow phone, NEARBY and who is here wrap under the chain chip, never under the compass. */
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 6px;
   pointer-events: none;
@@ -18467,7 +18466,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .hudnotice {
   border: 0;
   pointer-events: auto;
-  height: 30px;
+  /* A finger's 44px: a notice is a button. */
+  height: 44px;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -18500,11 +18500,41 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .hudnotice:focus-visible { --border-w: 2px; --border-c: #fff; }
 .explorer.linescrub:empty { display: none; }
 /* The fluid pause's word: under the row now, a line of its own (it stood beside the chip, where NEARBY is). */
-.explorer > .fluidnote { position: relative; left: auto; top: auto; transform: none; max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve)); }
+/* The fluid pause's word: laid over the space under the chain chip, absolutely placed, no pointer, so its pauses and
+   returns during WALK move nothing (it stood beside the chip, where NEARBY is now). */
+.explorer:has(> .fluidnote) { position: relative; }
+.explorer > .fluidnote { left: 0; top: calc(var(--row-h) + 6px); transform: none; z-index: 4; max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve)); }
 /* The publishing strip, a notice under the row (it stood under LIVE/LOCAL on the pad). */
-.instruments .chainstatus { pointer-events: auto; height: 26px; padding: 0 10px; font-size: 8.5px; border-radius: 0; animation: none; }
+/* The notice line (hud/NoticeLine.tsx): the most important notice, +N beside it for the rest; open, all of them. */
+.hudnotices { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+.hudnotices__first { display: flex; gap: 6px; max-width: 100%; }
+.hudnotices__more {
+  border: 0;
+  pointer-events: auto;
+  flex: none;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: #fff;
+  cursor: pointer;
+  touch-action: manipulation;
+  --chamfer: 6px;
+  --border-c: rgba(0, 229, 255, 0.45);
+  --fill: rgba(4, 10, 16, 0.86);
+  backdrop-filter: blur(6px);
+}
+.hudnotices__more:focus-visible { --border-w: 2px; --border-c: #fff; }
+/* LOCAL and LIVE where the chain chip is not drawn (BUILD, ?nochip=1, the tour): the dot, its switch dropping under the row. */
+.livechip__drop { position: absolute; top: calc(var(--row-h) + 6px); left: 0; z-index: 3; width: max-content; }
+/* Why the view menu's HYPERSPACE is greyed: the line's own words under it. */
+.hyper__why { display: block; margin-left: 6px; font-size: 8px; letter-spacing: 0.12em; color: var(--dim); }
 /* The open chip: LOCAL and LIVE first, then the counts the closed chip no longer prints. */
 .explorer__body { gap: 6px; }
+/* The open chip stops short of the compass, as the row does, whatever the compass's size. */
+.explorer__chiprow ~ .explorer__body { max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)); }
 .liveswitch { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid rgba(0, 229, 255, 0.18); }
 .liveswitch:last-child { padding-bottom: 0; border-bottom: 0; }
 .liveswitch__head { font-size: 8px; letter-spacing: 0.2em; color: var(--dim); }
@@ -18536,7 +18566,6 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .explorer__count { font-size: 9px; letter-spacing: 0.16em; color: #9fc3d3; }
 .explorer__count b { color: #fff; font-size: 11px; letter-spacing: 0.08em; }
 /* The plane: a letter on the compass's corner in first person; the button (as wide as the compass, 44px, its key under the word) elsewhere. */
-.compassdock { position: fixed; }
 .planeletter {
   position: absolute;
   right: 4px;

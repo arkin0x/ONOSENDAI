@@ -88,7 +88,8 @@ import { setFingerInput } from '../../hooks/useFingerInput'
 import { currentPadMode } from '../../store/padMode'
 import { viewEarth } from '../HyperspacePanel'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
-import { stopSpectating } from '../../lib/spectator'
+import { spectate, stopSpectating } from '../../lib/spectator'
+import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { useTutorialSwitch } from '../../tutorial/gate'
 
 const S = () => useCyberspace.getState()
@@ -340,12 +341,14 @@ describe('GRAVITY, JUMP and DOWN on the right (arkinox, 2026-11-10; owner, 2026-
     expect(rule('.walkside')).toContain('width: var(--walkside-width);')
     expect(css).toContain('--walkside-bottom: 92px;')
     expect(rule('.touchpad')).toContain('bottom: 92px;')
-    // The commit block is 14 + 40 + 4 + 26 = 84px tall: GRAVITY directly over it, the block's own 4px gap
+    // The commit block is 14 + 70 = 84px tall (one 70px row since LOCAL / LIVE moved into the chain chip, the old
+    // 40 + 4 + 26, so nothing moved): GRAVITY directly over it, the block's own 4px gap
     // (owner, 2026-11-28: "The gravity button should go directly above the mode buttons and then have a gap
     // between it and the jump and down buttons"), JUMP and DOWN 24px or more over GRAVITY.
-    expect(css).toContain('.touchops {\n  bottom: 14px;\n  display: grid;\n  grid-template-columns: 56px 62px;\n  grid-template-rows: 40px 26px;')
+    expect(css).toContain('.touchops {\n  bottom: 14px;\n  display: grid;\n  grid-template-columns: 56px 62px;\n  /* One row since LOCAL / LIVE moved')
     expect(css).toContain('--walkside-lift: -4px;')
-    expect(92 - 4 - (14 + 40 + 4 + 26)).toBe(4)
+    expect(css).toContain('grid-template-rows: 70px;')
+    expect(92 - 4 - (14 + 70)).toBe(4)
     expect(px('--arc-gap')).toBeGreaterThanOrEqual(24)
     // Round, larger than the old 38px keys, JUMP the larger and higher, inboard; DOWN lower and outboard.
     const last = (sel: string): string => { const at = css.lastIndexOf(`\n${sel} {`); return css.slice(at, css.indexOf('}', at)) }
@@ -646,6 +649,16 @@ describe('the pad with the chain status strip up (it is a notice under the statu
     }
     useCyberspace.setState({ held: false, chainConflict: null, canonicalLate: 0, live: false })
     updateModes((m) => setModeOn(m, 'terrain', true))
+  })
+
+  it('draws no commit block in BUILD while spectating, and so lifts nothing', async () => {
+    useCyberspace.setState({ held: true })
+    useBuilder.getState().enter('build')
+    await spectate(getPublicKey(generateSecretKey()))
+    expect(useBuilder.getState().active).toBe(true)
+    expect(drawn().some((b) => b.props.className?.split(' ').includes('touchops'))).toBe(false)
+    expect(find('touchpad').props.className ?? '').not.toContain('is-lifted')
+    useCyberspace.setState({ held: false })
   })
 
   it('has no LOCAL / LIVE switch: it is in the chain chip (hud/LiveSwitch.tsx)', () => {

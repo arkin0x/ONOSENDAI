@@ -51,7 +51,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, GitMerge, Link2, MessageCircle, RefreshCw, TriangleAlert, Upload, type LucideIcon } from 'lucide-react'
-import { LiveSwitch } from './LiveSwitch'
+import { LiveChip, LiveSwitch } from './LiveSwitch'
+import { setNotice } from './NoticeLine'
+import { useRevealClass } from '../newcomer/useNewcomer'
 import { ItemIcon } from './ItemIcon'
 import { findLcaHeight } from 'cyberspace-core'
 import { keyStateForAction, useSecrets } from '../store/useSecrets'
@@ -107,20 +109,21 @@ const ADOPTED_MS = 8000
  * bar's hooks included.
  */
 export function ChainExplorer({ beside = null }: { beside?: ReactNode }): JSX.Element | null {
-  if (hudFlags().nochip) return beside ? <div className="statusrow">{beside}</div> : null
+  // LOCAL and LIVE stay reachable where the chain chip is not drawn: the dot alone (LiveChip).
+  if (hudFlags().nochip) return <div className="statusrow"><LiveChip />{beside}</div>
   return <ChainExplorerUnlessBuilding beside={beside} />
 }
 
 function ChainExplorerUnlessBuilding({ beside }: { beside: ReactNode }): JSX.Element | null {
   const building = useBuilder((s) => s.active)
-  if (building) return beside ? <div className="statusrow">{beside}</div> : null
+  if (building) return <div className="statusrow"><LiveChip />{beside}</div>
   return <ChainExplorerChip beside={beside} />
 }
 
 /** The closed chip's face: how full its bar is, 0 to 1, and its colour. */
 export interface ChipFace {
   fill: number
-  /** ok: cyan; history: amber, a place you are not at; sync: amber, the chain read or caught up; bad: red, not checked or work dropped. */
+  /** ok: cyan; history: amber, a place you are not at; sync: amber, the chain read or caught up; bad: red, the chain could not be checked. (Dropped work is a red notice under the row; the chip keeps its face.) */
   tone: 'ok' | 'history' | 'sync' | 'bad'
 }
 
@@ -146,13 +149,18 @@ export function chipFace(chipState: string, own: boolean, fraction: number, load
 
 /** A notice under the status row, in the chain's words: what it says, its colour and icon, and what a tap does. */
 export interface ChainNotice {
-  words: ReactNode
+  words: string
   label: string
   tone: 'warn' | 'info' | 'bad'
   Icon: LucideIcon
   /** A tap: opens the explorer (chip), publishes what is kept (publish), or explains a fold (fork). */
   press: 'chip' | 'publish' | 'fork'
+  /** What it is, for the notice line's order and to show two that say the same thing once (hud/NoticeLine.tsx). */
+  kind: 'replaced' | 'dropped' | 'adopted' | 'catching' | 'loading' | 'unchecked' | 'kept'
 }
+
+/** The notice line's order for the chain's notices: lower first (hud/NoticeLine.tsx; publishing's sit between). */
+export const CHAIN_NOTICE_RANK: Record<ChainNotice['kind'], number> = { replaced: 0, dropped: 1, unchecked: 4, kept: 5, catching: 7, loading: 8, adopted: 20 }
 
 /**
  * The chain's notice, or null when there is nothing to say (owner,
@@ -166,18 +174,18 @@ export interface ChainNotice {
  * open chip counts them.
  */
 export function chainNotice({ fork, fresh, own, chipState }: { fork: CyberspaceState['forkNotice']; fresh: boolean; own: boolean; chipState: string }): ChainNotice | null {
-  if (fork && fork.replaced) return { words: 'CHAIN REPLACED BY A NEW SPAWN', label: 'Your chain was replaced by a new spawn from another device. Tap to read why.', tone: 'bad', Icon: TriangleAlert, press: 'fork' }
-  if (fork && fork.dropped > 0) return { words: `${fork.dropped} ACTION${fork.dropped === 1 ? '' : 'S'} DROPPED`, label: `${fork.dropped} actions from this device were dropped. Tap to read why.`, tone: 'bad', Icon: TriangleAlert, press: 'fork' }
-  if (fork && fork.adopted > 0 && fresh) return { words: `CAUGHT UP: ${fork.adopted} ${fork.adopted === 1 ? 'MOVE' : 'MOVES'} FROM ANOTHER DEVICE`, label: `Caught up: ${fork.adopted} ${fork.adopted === 1 ? 'move' : 'moves'} from another device. Tap to read why.`, tone: 'info', Icon: GitMerge, press: 'fork' }
+  if (fork && fork.replaced) return { words: 'CHAIN REPLACED BY A NEW SPAWN', label: 'Your chain was replaced by a new spawn from another device. Tap to read why.', tone: 'bad', Icon: TriangleAlert, press: 'fork', kind: 'replaced' }
+  if (fork && fork.dropped > 0) return { words: `${fork.dropped} ACTION${fork.dropped === 1 ? '' : 'S'} DROPPED`, label: `${fork.dropped} actions from this device were dropped. Tap to read why.`, tone: 'bad', Icon: TriangleAlert, press: 'fork', kind: 'dropped' }
+  if (fork && fork.adopted > 0 && fresh) return { words: `CAUGHT UP: ${fork.adopted} ${fork.adopted === 1 ? 'MOVE' : 'MOVES'} FROM ANOTHER DEVICE`, label: `Caught up: ${fork.adopted} ${fork.adopted === 1 ? 'move' : 'moves'} from another device. Tap to read why.`, tone: 'info', Icon: GitMerge, press: 'fork', kind: 'adopted' }
   if (!own) return null
-  if (chipState.startsWith('catching:')) return { words: `CATCHING UP ${catchingUpWords(chipState)}`, label: `Catching up with another device: ${catchingUpLabel(chipState)}. A move waits until this is done.`, tone: 'warn', Icon: RefreshCw, press: 'chip' }
-  if (chipState.startsWith('loading:')) return { words: loadingWords(chipState.length > 8 ? Number(chipState.slice(8)) : null), label: 'Loading the saved chain from this device. A move waits until it is here and checked.', tone: 'warn', Icon: RefreshCw, press: 'chip' }
-  if (chipState === 'verifying') return { words: 'CHECKING SIGNATURES', label: "Checking the saved chain's signatures. A move waits until this is done.", tone: 'warn', Icon: RefreshCw, press: 'chip' }
-  if (chipState === 'checking') return { words: 'COMPARING WITH RELAYS', label: 'Comparing the chain with the relays. A move waits until this is done.', tone: 'warn', Icon: RefreshCw, press: 'chip' }
-  if (chipState === 'unchecked') return { words: 'CHAIN NOT CHECKED', label: 'The relays did not answer, so this device could not check for moves made elsewhere. Nothing is signed until they answer.', tone: 'bad', Icon: TriangleAlert, press: 'chip' }
+  if (chipState.startsWith('catching:')) return { words: `CATCHING UP ${catchingUpWords(chipState)}`, label: `Catching up with another device: ${catchingUpLabel(chipState)}. A move waits until this is done.`, tone: 'warn', Icon: RefreshCw, press: 'chip', kind: 'catching' }
+  if (chipState.startsWith('loading:')) return { words: loadingWords(chipState.length > 8 ? Number(chipState.slice(8)) : null), label: 'Loading the saved chain from this device. A move waits until it is here and checked.', tone: 'warn', Icon: RefreshCw, press: 'chip', kind: 'loading' }
+  if (chipState === 'verifying') return { words: 'CHECKING SIGNATURES', label: "Checking the saved chain's signatures. A move waits until this is done.", tone: 'warn', Icon: RefreshCw, press: 'chip', kind: 'loading' }
+  if (chipState === 'checking') return { words: 'COMPARING WITH RELAYS', label: 'Comparing the chain with the relays. A move waits until this is done.', tone: 'warn', Icon: RefreshCw, press: 'chip', kind: 'loading' }
+  if (chipState === 'unchecked') return { words: 'CHAIN NOT CHECKED', label: 'The relays did not answer, so this device could not check for moves made elsewhere. Nothing is signed until they answer.', tone: 'bad', Icon: TriangleAlert, press: 'chip', kind: 'unchecked' }
   if (chipState.startsWith('kept:')) {
     const n = chipState.slice(5)
-    return { words: `${n} KEPT HERE: PUBLISH`, label: `${n} ${n === '1' ? 'move' : 'moves'} kept on this device. Tap to publish, or they go with your next move.`, tone: 'warn', Icon: Upload, press: 'publish' }
+    return { words: `${n} KEPT HERE: PUBLISH`, label: `${n} ${n === '1' ? 'move' : 'moves'} kept on this device. Tap to publish, or they go with your next move.`, tone: 'warn', Icon: Upload, press: 'publish', kind: 'kept' }
   }
   return null
 }
@@ -188,11 +196,11 @@ export function chainNotice({ fork, fresh, own, chipState }: { fork: CyberspaceS
  * shape as well as colour: green and lit for LIVE, grey with a slash for
  * LOCAL (ruled 2026-12-03), so it reads for colour-blind players too.
  */
-export function ChainChipMarks({ fill, live }: { fill: number; live: boolean }): JSX.Element {
+export function ChainChipMarks({ fill, live, veil = '' }: { fill: number; live: boolean; veil?: string }): JSX.Element {
   return (
     <>
       <span className="explorer__bar" aria-hidden><i style={{ transform: `scaleX(${Math.max(0, Math.min(1, fill))})` }} /></span>
-      <span className={`livedot ${live ? 'livedot--live' : 'livedot--local'}`} role="img" aria-label={live ? 'LIVE' : 'LOCAL'} />
+      <span className={`livedot ${live ? 'livedot--live' : 'livedot--local'}${veil}`} role="img" aria-label={live ? 'LIVE' : 'LOCAL'} />
       <ChevronDown className="explorer__chev" size={11} strokeWidth={2} aria-hidden />
     </>
   )
@@ -282,6 +290,7 @@ export function timeLeftWords(seconds: number): string {
 function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
   // LOCAL or LIVE, for the dot on the chip.
   const live = useCyberspace((s) => s.live)
+  const veil = useRevealClass()
   const events = useCyberspace((s) => s.events)
   const fork = useCyberspace((s) => s.forkNotice)
   const gateOpen = useReleaseGate((g) => g.open)
@@ -360,9 +369,6 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
   // The chip's presses, made once: the chip's button (AheadChip) is memoized,
   // so a render of all this for its own reasons (a clock, a comment count)
   // leaves the button alone.
-  const pressForkChip = useCallback((e: React.PointerEvent) => { e.preventDefault(); e.stopPropagation(); setShowFork(true) }, [])
-  // A deliberate tap: what was kept goes out, after the publisher's look at the relays (lib/publisher.ts).
-  const pressPublish = useCallback((e: React.PointerEvent) => { e.preventDefault(); e.stopPropagation(); useCyberspace.getState().publishNow() }, [])
   const pressChip = useCallback((e: React.PointerEvent) => {
     e.preventDefault(); e.stopPropagation()
     const ui = useChainUi.getState()
@@ -372,7 +378,7 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
   const keyChip = useCallback((e: React.MouseEvent) => { if (e.detail === 0) { const ui = useChainUi.getState(); ui.setExplorerOpen(!ui.explorerOpen) } }, [])
   // The open body is a chip on the Escape stack (arkinox, 2026-10-01). Not
   // while there are no actions: then nothing but the chip is drawn.
-  useEscape('chip', open && actions.length > 0, () => setOpen(false))
+  useEscape('chip', open, () => setOpen(false))
   // Spectating opens it, and what you had it set to comes back when the
   // spectation ends: kept at module scope (below the imports), so a remount
   // of the instrument stack (a deploy, the phone's menu) neither forgets nor
@@ -407,10 +413,26 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
   const loadingFirst = actions.length === 0 && own && loading !== null
   const notice = chainNotice({ fork, fresh, own, chipState: loadingFirst ? `loading:${loading < 0 ? '' : loading}` : chipState })
   const face = chipFace(chipState, own, loadingFirst ? 0 : fraction, loadingFirst)
+  // The LIVE dot waits for the newcomer tour to reach publishing, with the switch it stands for.
+  const dotVeil = veil('pad.publish')
+  // What the chip used to say in words goes on the notice line under the row (hud/NoticeLine.tsx), by its words, so a
+  // render of all this for its own reasons puts nothing new there.
+  const nWords = notice?.words ?? null
+  useEffect(() => {
+    if (!notice) { setNotice('chain', null); return }
+    const press = notice.press === 'fork' ? () => setShowFork(true)
+      : notice.press === 'publish' ? () => useCyberspace.getState().publishNow()
+      : () => { const ui = useChainUi.getState(); ui.setExplorerOpen(!ui.explorerOpen) }
+    setNotice('chain', { words: notice.words, label: notice.label, tone: notice.tone, Icon: notice.Icon, press, rank: CHAIN_NOTICE_RANK[notice.kind], kind: notice.kind })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nWords, notice?.label, notice?.tone, notice?.kind])
+  useEffect(() => () => setNotice('chain', null), [])
   // A spectated pubkey with nothing on the relay has no chain to walk: the row keeps NEARBY and who is here.
   if (actions.length === 0 && !own) return <div className="statusrow">{beside}</div>
-  const chipLabel = notice ? `Chain: ${notice.label}` : open ? 'Hide chain explorer' : 'Show chain explorer'
-  const pressNotice = notice?.press === 'fork' ? pressForkChip : notice?.press === 'publish' ? pressPublish : pressChip
+  // The words the closed chip no longer prints, for a screen reader: in history, where on the chain the mark is.
+  const history = !atHead && !building && actions.length > 0 ? ` History, action ${(index + 1).toLocaleString('en-US')} of ${actions.length.toLocaleString('en-US')}.` : ''
+  const base = notice ? `Chain: ${notice.label}` : open ? 'Hide chain explorer' : 'Show chain explorer'
+  const chipLabel = history ? `${base}${base.endsWith('.') ? '' : '.'}${history}` : base
 
   return (
     <div className="explorer">
@@ -428,19 +450,12 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
           aria-expanded={open}
           words="CHAIN"
           lead={<Link2 className="explorer__icon" size={13} strokeWidth={2} aria-hidden />}
-          trail={<ChainChipMarks fill={face.fill} live={live} />}
-          marksKey={`${face.fill.toFixed(3)}|${live ? 1 : 0}`}
+          trail={<ChainChipMarks fill={face.fill} live={live} veil={dotVeil} />}
+          marksKey={`${face.fill.toFixed(3)}|${live ? 1 : 0}|${dotVeil}`}
         />
         {beside}
       </div>
-      {/* What the chip used to say in words, one line under the row, in the colour of its kind. */}
-      {notice && (
-        <button type="button" className={`hudnotice hudnotice--${notice.tone} chamfered`} {...noCallout} onPointerDown={pressNotice} aria-label={notice.label}>
-          <notice.Icon className="hudnotice__icon" size={12} strokeWidth={2.25} aria-hidden />
-          <span className="hudnotice__words">{notice.words}</span>
-        </button>
-      )}
-      {/* The fluid pause's word, under the row (it stood beside the chip, where NEARBY is now). */}
+      {/* The fluid pause's word, laid over the space under the chip (absolutely placed, no pointer), so nothing moves when it comes and goes. */}
       <FluidPauseNotice own={own} />
 
       {showFork && fork && (fork.replaced ? (

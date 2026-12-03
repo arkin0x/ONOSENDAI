@@ -80,7 +80,9 @@ describe('?nochip=1', () => {
     setHudFlagsForTest({ ...OFF, nochip: true })
     aheadInWalk()
     const m = await mount(<ChainExplorer />)
-    expect(m.all()).toEqual([])
+    // Only LOCAL and LIVE stay, as the dot alone (hud/LiveSwitch.tsx LiveChip): no chain chip.
+    expect(classes(m)).toContain('statchip--live')
+    expect(classes(m)).not.toContain('explorer__toggle')
     expect(useAheadSelect).not.toHaveBeenCalled()
     expect(useBuilder).not.toHaveBeenCalled()
     await m.unmount()

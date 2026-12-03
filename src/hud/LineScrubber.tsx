@@ -25,6 +25,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Hash, X, Zap } from 'lucide-react'
+import { setNotice } from './NoticeLine'
 import { xyzToCoord } from 'cyberspace-core'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { useCyberspace } from '../store/useCyberspace'
@@ -63,16 +64,37 @@ export function syncChipLabel(status: string, loaded: number, total: number, rea
 export const READY_NOTICE_MS = 6000
 
 /**
- * Whether the chip shows (owner, 2026-12-03: the decluttered status row,
- * where steady states stay quiet): while the scrubber is open, while a
- * destination is set (HYPERSPACE 105 is a choice the player made), and for
- * READY_NOTICE_MS after the line turns ready. A sync in progress, a retry
- * and a ready line with nothing chosen say nothing; the scrubber opens from
- * the compass's view menu (HYPERSPACE) at any time.
+ * Whether the scrubber's own chip shows (owner, 2026-12-03: the decluttered
+ * status row, where steady states stay quiet): while the scrubber is open,
+ * and while a destination is set (HYPERSPACE 105 is a choice the player
+ * made). HYPERSPACE READY and RETRYING are notices on the notice line
+ * (hud/NoticeLine.tsx); the scrubber opens from the compass's view menu
+ * (HYPERSPACE) at any time.
  */
-export function scrubChipShown(open: boolean, destination: number | null, ready: boolean, readyAt: number | null, now: number): boolean {
-  if (open || destination !== null) return true
-  return ready && readyAt !== null && now - readyAt < READY_NOTICE_MS
+export function scrubChipShown(open: boolean, destination: number | null): boolean {
+  return open || destination !== null
+}
+
+/** The line's last state seen on this page, and when it last turned ready: kept here, so a remount neither forgets nor repeats it. */
+let lineWasReady = false
+let lineReadyAt: number | null = null
+
+/**
+ * Hear the line's state; when it last turned ready (ms), or null while it is
+ * not. HYPERSPACE READY shows for READY_NOTICE_MS from then, once per turn
+ * to ready, however often the chip's part of the page mounts.
+ */
+export function noteLineReady(ready: boolean, now: number): number | null {
+  if (ready && !lineWasReady) lineReadyAt = now
+  if (!ready) lineReadyAt = null
+  lineWasReady = ready
+  return lineReadyAt
+}
+
+/** For the tests: as on a fresh page. */
+export function resetLineReady(): void {
+  lineWasReady = false
+  lineReadyAt = null
 }
 
 /** Open the scrubber, or close it: the chip, the view menu's HYPERSPACE. Only once the line is ready. */
@@ -163,17 +185,28 @@ export function LineScrubber(): JSX.Element {
 
   const toggle = toggleScrubber
 
-  // When the line turned ready on this page, for the few seconds HYPERSPACE READY shows; then one render to hide it.
-  const [readyAt, setReadyAt] = useState<number | null>(null)
+  // HYPERSPACE READY: a notice for a few seconds once per turn of the line to ready (readyNoticeAt), not again when this
+  // remounts (an unfold, BUILD's end, the tour's end); HYPERSPACE RETRYING while the line's sync is retrying.
   const [, tick] = useState(0)
+  const readyAt = noteLineReady(ready, Date.now())
+  const readyShown = readyAt !== null && Date.now() - readyAt < READY_NOTICE_MS
   useEffect(() => {
-    if (!ready) { setReadyAt(null); return }
-    const at = Date.now()
-    setReadyAt(at)
-    const t = window.setTimeout(() => tick((n) => n + 1), READY_NOTICE_MS + 50)
+    if (!readyShown || readyAt === null) return
+    const t = window.setTimeout(() => tick((n) => n + 1), readyAt + READY_NOTICE_MS + 50 - Date.now())
     return () => window.clearTimeout(t)
-  }, [ready])
-  const chipShown = scrubChipShown(open, destination, ready, readyAt, Date.now())
+  }, [readyShown, readyAt])
+  const retrying = syncStatus === 'error'
+  const [retryHidden, setRetryHidden] = useState(false)
+  useEffect(() => { if (!retrying) setRetryHidden(false) }, [retrying])
+  useEffect(() => {
+    setNotice('hyperspace', readyShown && !open && destination === null
+      ? { words: 'HYPERSPACE READY', label: 'The hyperspace line is ready. Tap to open the line scrubber.', tone: 'info', Icon: Zap, press: toggleScrubber, rank: 21, kind: 'line-ready' }
+      : retrying && !retryHidden
+        ? { words: 'HYPERSPACE RETRYING', label: 'The hyperspace line could not be read and is trying again. Tap to hide this.', tone: 'warn', Icon: Zap, press: () => setRetryHidden(true), rank: 15, kind: 'line-retry' }
+        : null)
+  }, [readyShown, open, destination, retrying, retryHidden])
+  useEffect(() => () => setNotice('hyperspace', null), [])
+  const chipShown = scrubChipShown(open, destination)
 
   const step = (d: number) => (): void => {
     const hs = useHyperspace.getState()

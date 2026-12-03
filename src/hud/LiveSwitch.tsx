@@ -16,6 +16,7 @@
  */
 
 import { useState } from 'react'
+import { useEscape } from '../hooks/useEscape'
 import { CircleOff, Radio } from 'lucide-react'
 import { ConfirmModal } from './ConfirmModal'
 import { useCyberspace } from '../store/useCyberspace'
@@ -44,6 +45,12 @@ export const LIVE_LINE = {
   live: 'LIVE: your moves and what you hide go to the relays.',
   local: 'LOCAL: your chain stays on this device. Nothing is published.',
 } as const
+
+/** The line under the switch, in the newcomer view's plain words when that is on (newcomer/names.ts). */
+export function liveLine(live: boolean, plain: boolean): string {
+  const line = live ? LIVE_LINE.live : LIVE_LINE.local
+  return plain ? line.replace(/^(LIVE|LOCAL):/, (_, w: string) => `${say(w, true)}:`) : line
+}
 
 /** "3 moves kept on this device" for a LOCAL chain with moves not yet sent; '' with none. */
 export function keptLine(kept: number): string {
@@ -80,7 +87,7 @@ export function LiveSwitch({ kept = 0 }: { kept?: number }): JSX.Element {
           onClick={(e) => { if (e.detail === 0 && !live) setGoLive(true) }}
         ><Radio size={13} strokeWidth={2} aria-hidden />{say('LIVE', plain)}</button>
       </div>
-      <span className="liveswitch__line">{live ? LIVE_LINE.live : LIVE_LINE.local}</span>
+      <span className="liveswitch__line">{liveLine(live, plain)}</span>
       {extra && <span className="liveswitch__line liveswitch__line--kept">{extra}</span>}
       {goLive && (
         <ConfirmModal
@@ -94,6 +101,35 @@ export function LiveSwitch({ kept = 0 }: { kept?: number }): JSX.Element {
           onCancel={() => setGoLive(false)}
         />
       )}
+    </div>
+  )
+}
+
+/**
+ * LOCAL and LIVE where the chain chip is not drawn: BUILD (the chain chip
+ * steps out of BUILD's way), ?nochip=1, and the tour. The LIVE dot alone,
+ * 44px, first in the status row; a tap drops the same switch under it, and a
+ * tap again, or Esc, closes it. Veiled with the switch until the newcomer
+ * tour reaches publishing.
+ */
+export function LiveChip(): JSX.Element {
+  const live = useCyberspace((s) => s.live)
+  const veil = useRevealClass()
+  const [open, setOpen] = useState(false)
+  useEscape('chip', open, () => setOpen(false))
+  const toggle = (): void => setOpen((o) => !o)
+  return (
+    <div className={`statchip-wrap${open ? ' is-open' : ''}${veil('pad.publish')}`}>
+      <button
+        type="button"
+        className="statchip statchip--live chamfered"
+        aria-label={`Publishing: ${live ? 'LIVE' : 'LOCAL'}`}
+        aria-expanded={open}
+        {...noCallout}
+        onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); toggle() }}
+        onClick={(e) => { if (e.detail === 0) toggle() }}
+      ><span className={`livedot ${live ? 'livedot--live' : 'livedot--local'}`} aria-hidden /></button>
+      {open && <div className="explorer__body livechip__drop"><LiveSwitch /></div>}
     </div>
   )
 }

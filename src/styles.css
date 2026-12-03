@@ -19160,6 +19160,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .objpick__toslot { flex: none; min-height: 36px; }
 .slotstrip { display: flex; flex-wrap: wrap; gap: 0; margin: 0 0 4px; }
 .toslot-wrap .slotstrip { margin: 0; }
+/* A row's slots under its actions, a group of their own (hud/InventoryPanel.tsx ItemSlots, BlueprintsModal): the whole row's width, to the right as the actions are. */
+.held__slots { grid-column: 1 / -1; display: flex; justify-content: flex-end; min-width: 0; }
 /* A 36 by 44 tap area round a small face; on a narrow card the nine wrap to a second row rather than shrink. */
 .slotstrip__slot {
   --terrain-slot: 26px;

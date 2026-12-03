@@ -59,11 +59,16 @@ export function seedIndex(name: string): number {
   return SEED_DNAS.findIndex((d) => d.name === name)
 }
 
+/** The shard a slot points at, by id, from the workshop's state; null when it is gone. */
+export function heldShard<T extends { id: string }>(w: { shards: readonly T[] }, id: string): T | null {
+  return w.shards.find((x) => x.id === id) ?? null
+}
+
 /** A typed entry, looked up where its thing is kept. */
 export function resolveHeld(e: HeldEntry): HeldThing {
   switch (e.kind) {
     case 'shard': {
-      const s = useWorkshop.getState().shards.find((x) => x.id === e.id)
+      const s = heldShard(useWorkshop.getState(), e.id)
       return { name: s?.name?.trim() || e.name || 'Shard', missing: !s }
     }
     case 'item': {

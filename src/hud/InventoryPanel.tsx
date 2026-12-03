@@ -77,7 +77,8 @@ import { useWorkshop } from '../store/useWorkshop'
 import { MessageText } from './CashuCard'
 import { AudioCard } from './AudioCard'
 import { itemLineage } from '../lib/hidden'
-import { ToSlot } from '../terrain/SlotStrip'
+import { SlotStrip, ToSlotButton } from '../terrain/SlotStrip'
+import type { HeldEntry } from '../lib/terrain/hotbarSlots'
 import { Explanation } from './Explanation'
 import { ChestBlock, Unsigned } from './ItemRows'
 import { KeyInfo, KeyItemModal, type KeyInfoSource } from './KeyItemInfo'
@@ -232,14 +233,26 @@ function PlaceButton({ item, onRefused }: { item: HeldItem; onRefused: (why: str
 }
 
 /**
- * TO SLOT on a row of your own make (the same rule as PLACE: placeCopyOf): the
- * item onto the hotbar, in the lit slot of the strip beside it; PLACE from that
- * slot opens the deploy cards where you aim (store/hotbarPlace.ts).
+ * What TO SLOT puts on the hotbar from a row of your own make (the same rule
+ * as PLACE: placeCopyOf), or null; PLACE HERE from that slot in VIEW opens the
+ * deploy cards at the view's cursor (store/hotbarPlace.ts).
  */
-function ToSlotItem({ item }: { item: HeldItem }): JSX.Element | null {
+function useSlotEntry(item: HeldItem): HeldEntry | null {
   const me = useCyberspace((s) => s.identity.pubkey)
   if (item.archived || typeof placeCopyOf(item, me) === 'string') return null
-  return <ToSlot entry={{ kind: 'item', id: item.id, name: item.name }} />
+  return { kind: 'item', id: item.id, name: item.name }
+}
+
+/** TO SLOT n, an action in the row's line (the strip of slots goes under the line, a group of its own: ItemSlots). */
+function ToSlotItem({ item }: { item: HeldItem }): JSX.Element | null {
+  const entry = useSlotEntry(item)
+  return entry ? <ToSlotButton entry={entry} act /> : null
+}
+
+/** The nine slots under the row's actions, its own labelled group, so a slot is never read as one of the row's actions. */
+function ItemSlots({ item }: { item: HeldItem }): JSX.Element | null {
+  const entry = useSlotEntry(item)
+  return entry ? <div className="held__slots"><SlotStrip entry={entry} /></div> : null
 }
 
 /** What tapKeepsActions reads of a tapped element. */
@@ -269,7 +282,7 @@ export const useOpenActions = create<{ open: string | null }>(() => ({ open: nul
  * confirmation it opened, and when the row leaves the list or stops being
  * drawn (`shown`).
  */
-export function useRowActions(id: string, name: string, shown = true): { button: JSX.Element; group: (acts: ReactNode) => JSX.Element | null; close: () => void } {
+export function useRowActions(id: string, name: string, shown = true): { button: JSX.Element; group: (acts: ReactNode) => JSX.Element | null; close: () => void; open: boolean } {
   const open = useOpenActions((s) => s.open === id) && shown
   const close = useCallback((): void => { if (useOpenActions.getState().open === id) useOpenActions.setState({ open: null }) }, [id])
   const gid = `held-actions-${id}`
@@ -291,6 +304,7 @@ export function useRowActions(id: string, name: string, shown = true): { button:
     button: <button id={`${gid}-toggle`} className={`chest__act ${open ? 'is-on' : ''}`} onClick={() => useOpenActions.setState({ open: open ? null : id })} aria-expanded={open} aria-controls={open ? gid : undefined} aria-label={`Actions for ${name}`} title={`What you can do with ${name}`}>ACTIONS</button>,
     group: (acts) => (open ? <span className="held__menu" id={gid} role="group" aria-label={`Actions for ${name}`}>{acts}</span> : null),
     close,
+    open,
   }
 }
 
@@ -410,6 +424,7 @@ function KeyRow({ item, opens, fresh = false, focused = false }: { item: HeldIte
           {item.archived && <DeleteItem item={item} />}
         </>,
       )}
+      {actions.open && <ItemSlots item={item} />}
       {refusal && <span className="held__refusal" role="status">{refusal}</span>}
       {confirming && (
         <ConfirmModal
@@ -554,6 +569,7 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
           {item.archived && <DeleteItem item={{ ...item, name: label }} coinState={coin ? cashu.state : undefined} />}
         </>,
       )}
+      {actions.open && <ItemSlots item={item} />}
       {refusal && <span className="held__refusal" role="status">{refusal}</span>}
       {details && (
         <div className="held__details">

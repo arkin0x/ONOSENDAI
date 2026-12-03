@@ -31,7 +31,7 @@ import { useWorkshop } from '../store/useWorkshop'
 import { useInventory } from '../store/useInventory'
 import { isCompiler, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
 import { freeSlot, heldAt, slotOf, tidyHeldEntry, toolSlot, type HeldEntry } from '../lib/terrain/hotbarSlots'
-import { resolveHeld } from '../store/hotbarPlace'
+import { heldShard, resolveHeld } from '../store/hotbarPlace'
 import { slotKey } from './terrainInput'
 import { Swatch } from './Swatch'
 import { ShardThumb } from '../hud/ShardThumb'
@@ -74,7 +74,8 @@ function itemType(id: string): HiddenType {
 
 /** A typed slot's picture: the shard's own thumbnail, else the kind's icon (lucide, never an emoji). */
 export function HeldFace({ e, size = 22 }: { e: HeldEntry; size?: number }): JSX.Element {
-  const shard = useWorkshop((s) => (e.kind === 'shard' ? s.shards.find((x) => x.id === e.id) ?? null : null))
+  // One shard looked up by id for its picture (never a list of them, which draws through ShardFolders).
+  const shard = useWorkshop((s) => (e.kind === 'shard' ? heldShard(s, e.id) : null))
   if (shard) return <ShardThumb shard={shard} size={size} className="terrain-slot__thumb" />
   const type: HiddenType = e.kind === 'item' ? itemType(e.id) : e.kind === 'seed' ? 'seed' : e.kind === 'blueprint' ? 'blueprint' : 'shard'
   return <ItemIcon type={type} size={Math.round(size * 0.72)} className="terrain-slot__icon" />
@@ -218,8 +219,11 @@ export function SlotStrip({ entry }: { entry?: HeldEntry }): JSX.Element {
   )
 }
 
-/** TO SLOT n: `entry` into the receiving slot; says IN SLOT n once it is there. */
-export function ToSlotButton({ entry, className = '' }: { entry: HeldEntry; className?: string }): JSX.Element {
+/**
+ * TO SLOT n: `entry` into the receiving slot; says IN SLOT n once it is there.
+ * `act`: drawn as one of a row's actions (chest__act, like the rest of its line).
+ */
+export function ToSlotButton({ entry, className = '', act = false }: { entry: HeldEntry; className?: string; act?: boolean }): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
   const at = useReceivingSlot(entry)
   const ready = useHotbarReady()
@@ -228,7 +232,7 @@ export function ToSlotButton({ entry, className = '' }: { entry: HeldEntry; clas
   return (
     <button
       type="button"
-      className={`toslot chamfered${there ? ' is-there' : ''} ${className}`}
+      className={act ? `chest__act${there ? ' is-on' : ''} ${className}` : `toslot chamfered${there ? ' is-there' : ''} ${className}`}
       disabled={!ready || there || full}
       title={!ready ? 'Your hotbar is still loading' : there ? `In slot ${at + 1}` : full ? 'Every slot holds something: tap the one to put it in' : `Put it in hotbar slot ${at + 1}`}
       onClick={(ev) => { ev?.currentTarget?.blur?.(); if (at >= 0) useTerrain.getState().toSlot(entry, at); forgetSlotPick() }}

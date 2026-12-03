@@ -1,18 +1,24 @@
 /**
  * useGoal.ts - GOAL, the trip to a place you are looking at (arkinox,
- * 2026-10-14). Pressing GOAL beside the star plans the trip (lib/goalRoute.ts)
- * and keeps it, like a set cursor, until it is cleared; nothing is signed or
- * paid by planning.
+ * 2026-10-14). One press of GOAL beside the star, or of NAVIGATE on a saved
+ * chunk (terrain/SavedChunks.tsx), plans the trip (lib/goalRoute.ts) and sets
+ * its destination at once (owner, 2026-12-01: "clicking this button should
+ * automatically SET the hop destination, not give us a toast with a SET or
+ * X. Get rid of that toast altogether."). The destination on screen is the
+ * feedback; there is no GOAL chip. Nothing is signed or paid.
  *
- * SET (on the GOAL chip; AIM until 2026-10-15) makes a ride plan's exit stop
- * the HYPERSPACE destination, so the panel's estimate, HOSAKA's quote and RIDE
- * all describe the same trip, with the same confirmation as the panel's SET
- * DESTINATION (store/destination.ts). It never replaces a destination already
- * set: it says to clear it first. Once you stand on the exit stop, or on a
- * direct trip, SET lines up the walking leg where you stand.
+ * Setting it: a ride plan makes its exit stop the HYPERSPACE destination, so
+ * the panel's estimate, HOSAKA's quote and RIDE all describe the same trip,
+ * with the same confirmation as the panel's SET DESTINATION
+ * (store/destination.ts). It never replaces a destination already set: it
+ * says to clear it first (CLEAR DESTINATION in the panel). A direct trip, or
+ * a ride once you stand on its exit stop, lines up the walk where you stand:
+ * the cursor goes to the goal and the route overlay lists the steps (X
+ * recalls it). Landing on the exit stop lines up that last mile by itself.
  *
- * A plan made while the line was still syncing is made again when the sync
- * finishes, so the exit stop it names is never one a later stop would beat.
+ * A plan made while the line was still syncing is made again, and set, when
+ * the sync finishes, so the exit stop it names is never one a later stop
+ * would beat.
  */
 
 import { create } from 'zustand'
@@ -31,15 +37,17 @@ export interface Goal {
   plane: Plane
   label: string
   plan: GoalPlan
+  /** The last mile was lined up on landing at the exit stop: once per goal. */
+  landed?: boolean
 }
 
 interface GoalState {
   goal: Goal | null
-  /** Plan the trip to the spot on screen (the star's spot). */
+  /** Plan the trip to the spot on screen (the star's spot) and set its destination. */
   plan: () => void
-  /** Plan the trip to a place named elsewhere (a saved chunk's centre: hud/SavedChunks.tsx NAVIGATE). */
+  /** Plan the trip to a place named elsewhere (a saved chunk's centre: terrain/SavedChunks.tsx NAVIGATE) and set its destination. */
   planTo: (target: Position, plane: Plane, label: string) => void
-  /** Line up the walking leg from where you stand, or point at the ride. */
+  /** Set the goal's destination: the ride's exit stop, or the walking leg from where you stand. */
   aim: () => void
   clear: () => void
 }
@@ -77,13 +85,13 @@ export const useGoal = create<GoalState>((set, get) => ({
     const spot = starSpot(useCyberspace.getState())
     if (!spot) return
     const plan = planFor(spot.position, spot.plane)
-    // GOAL only plans: SET makes the ride's exit the destination (arkinox,
-    // 2026-10-15), so a destination already set is never replaced unasked.
     set({ goal: { target: { ...spot.position }, plane: spot.plane, label: spot.label, plan } })
+    get().aim()
   },
 
   planTo: (target, plane, label) => {
     set({ goal: { target: { ...target }, plane, label, plan: planFor(target, plane) } })
+    get().aim()
   },
 
   aim: () => {
@@ -91,13 +99,13 @@ export const useGoal = create<GoalState>((set, get) => ({
     if (!goal) return
     const { plan } = goal
     if (plan.kind === 'loading') {
-      useToast.getState().show({ label: 'Still finding the nearest stop', meta: 'The line is syncing; GOAL plans again when it is done.', mark: 'goal', ms: BRIEF_TOAST_MS })
+      useToast.getState().show({ label: 'Still finding the nearest stop', meta: 'The line is syncing; the destination is set when it is done.', mark: 'goal', ms: BRIEF_TOAST_MS })
       return
     }
     if (plan.kind === 'ride' && !atExit(plan)) {
       // The same confirmation the HYPERSPACE panel's SET DESTINATION gives,
       // or its refusal when another destination is set.
-      setRideDestination(plan.exit.height, { meta: 'Board and RIDE in the HYPERSPACE panel; SET again at the stop for the last mile.' })
+      setRideDestination(plan.exit.height, { meta: 'Board and RIDE in the HYPERSPACE panel; the last mile lines up when you land.' })
       return
     }
     // The walking leg, from where you stand: leave whatever view is up, then
@@ -109,7 +117,7 @@ export const useGoal = create<GoalState>((set, get) => ({
     // WALK's cursor is its predicted head, never a plan's.
     if (useCyberspace.getState().walking) useWalk.getState().exit()
     if (!useCyberspace.getState().atHead()) {
-      useToast.getState().show({ label: 'Back to your avatar first', meta: 'SET lines the walk up from where you stand.', mark: 'goal', ms: BRIEF_TOAST_MS })
+      useToast.getState().show({ label: 'Back to your avatar first', meta: 'GOAL lines the walk up from where you stand.', mark: 'goal', ms: BRIEF_TOAST_MS })
       return
     }
     useCyberspace.setState({ cursor: { ...goal.target }, plane: goal.plane, anchorPlane: goal.plane })
@@ -124,11 +132,25 @@ export const useGoal = create<GoalState>((set, get) => ({
   },
 }))
 
-// A plan made before the line finished syncing is made again once it has.
+// A plan made before the line finished syncing is made again once it has,
+// and its destination set: the press that made it asked for that.
 useHyperspace.subscribe((s, prev) => {
   if (s.sync.status === prev.sync.status) return
   const goal = useGoal.getState().goal
   if (!goal || goal.plan.kind !== 'loading' || s.sync.status !== 'ready') return
   const plan = planFor(goal.target, goal.plane)
   useGoal.setState({ goal: { ...goal, plan } })
+  if (plan.kind !== 'loading') useGoal.getState().aim()
+})
+
+// Landing on a ride plan's exit stop lines up the last mile, once, as a
+// second press used to: the walk from the stop to the goal.
+// Not while a move is still landing or history is being explored: then once it is done.
+useCyberspace.subscribe((s, prev) => {
+  if (s.position === prev.position && s.headPlane === prev.headPlane && s.transit === prev.transit) return
+  if (s.transit !== null || s.exploreIndex !== null) return
+  const goal = useGoal.getState().goal
+  if (!goal || goal.landed || goal.plan.kind !== 'ride' || !atExit(goal.plan)) return
+  useGoal.setState({ goal: { ...goal, landed: true } })
+  useGoal.getState().aim()
 })

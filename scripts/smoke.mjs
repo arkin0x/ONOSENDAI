@@ -215,8 +215,11 @@ async function runDevice(device) {
     const g = page.locator('.goalchip')
     if (!await g.count()) return 'no GOAL button while viewing a port'
     await g.first().click(); await sleep(1500)
-    const t = await page.locator('.goalbar').first().innerText().catch(() => '')
-    return /Board at|ride|Walk there|Finding/i.test(t) || `goal chip said: ${t.slice(0, 120)}`
+    // One press sets the destination; there is no GOAL chip (owner, 2026-12-01).
+    const kind = await mod('/src/store/useGoal.ts', 'm.useGoal.getState().goal?.plan.kind ?? null')
+    // Forget it (and the ride destination it set) so later flows start clear.
+    await mod('/src/store/useGoal.ts', 'm.useGoal.getState().clear()')
+    return ['ride', 'direct', 'loading'].includes(kind) || `goal plan: ${kind}`
   })
 
   await flow('C-landfall', async () => {
@@ -243,12 +246,12 @@ async function runDevice(device) {
     const g = page.locator('.goalchip')
     if (!await g.count()) return 'no GOAL button with the cursor moved off the avatar'
     await g.first().click()
-    let t = ''
+    let kind = null
     // Planned once the line has loaded (a reload restarts the sync).
-    await waitFor(async () => /Walk there|Board at/i.test(t = await page.locator('.goalbar').first().innerText().catch(() => '')), 180_000, 1000)
-    const clear = page.locator('.goalbar__clear'); if (await clear.count()) await clear.first().click()
+    await waitFor(async () => ['direct', 'ride'].includes(kind = await mod('/src/store/useGoal.ts', 'm.useGoal.getState().goal?.plan.kind ?? null')), 180_000, 1000)
+    await mod('/src/store/useGoal.ts', 'm.useGoal.getState().clear()')
     await press('.touchops__cancel'); await sleep(500)
-    return /Walk there/i.test(t) || `near goal said: ${t.replace(/\s+/g, ' ').slice(0, 160)}`
+    return kind === 'direct' || `near goal plan: ${kind}`
   }, 300_000)
 
   await flow('spectate', async () => {

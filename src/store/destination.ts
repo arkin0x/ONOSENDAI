@@ -5,7 +5,7 @@
  * A destination is set once and stays until it is cleared: scrubbing to, or
  * viewing, another block changes nothing, and a second SET is refused with
  * the block that is set. Every path that sets one (the scrubber's SET
- * DESTINATION, the spectated station's, GOAL's SET, a tap on a stop in the
+ * DESTINATION, the spectated station's, GOAL, a tap on a stop in the
  * scene) goes through setRideDestination, so each confirms with the same
  * toast.
  */

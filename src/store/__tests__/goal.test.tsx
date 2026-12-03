@@ -1,9 +1,13 @@
 /**
  * goal.test.tsx - GOAL beside the star (arkinox, 2026-10-14): shown only while
  * the spot on screen is not your avatar, grouped with the star, and the plan
- * it makes is kept until cleared without moving or signing anything.
+ * it makes is kept until cleared without moving or signing anything. One press
+ * sets the destination, with no chip or toast to confirm it (owner,
+ * 2026-12-01): the walk on the cursor, the ride's exit stop as the HYPERSPACE
+ * destination, the plan made while syncing set once the line is ready, and
+ * the last mile lined up on landing at the exit stop.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
@@ -19,7 +23,23 @@ import { renderToStaticMarkup } from 'react-dom/server'
 const { useCyberspace } = await import('../useCyberspace')
 const { useGoal } = await import('../useGoal')
 const { useHyperspace } = await import('../useHyperspace')
+const { useToast } = await import('../useToast')
 const { goalButtonState, StarGoalGroup } = await import('../../hud/GoalButton')
+const { coordToXyz } = await import('cyberspace-core')
+const { existsSync } = await import('node:fs')
+
+const idle = { ...useHyperspace.getState().sync }
+const home = { ...useCyberspace.getState().position }
+afterEach(() => {
+  useGoal.setState({ goal: null })
+  useHyperspace.setState({ sync: { ...idle }, tipHeight: null })
+  useHyperspace.getState().setDestination(null)
+  useToast.setState({ toast: null })
+  useCyberspace.setState({ position: { ...home }, cursor: { ...home }, plane: 0, anchorPlane: 0, headPlane: 0 })
+})
+
+/** The line synced with no stops on it: every trip is a walk. */
+const synced = (): void => { useHyperspace.setState({ sync: { ...idle, status: 'ready' }, tipHeight: 0 }) }
 
 describe('GOAL beside the star', () => {
   it('is hidden while the spot on screen is your avatar, and shown once it is not', () => {
@@ -53,5 +73,48 @@ describe('GOAL beside the star', () => {
     useGoal.getState().clear()
     expect(useGoal.getState().goal).toBeNull()
     useCyberspace.setState({ cursor: { ...s.position } })
+  })
+})
+
+describe('one press sets the destination', () => {
+  const target = (): { x: bigint; y: bigint; z: bigint } => ({ ...home, x: home.x + 40n })
+
+  it('a walk: the cursor goes to the goal at once, with no toast and nothing signed', () => {
+    synced()
+    const events = useCyberspace.getState().events.length
+    useGoal.getState().planTo(target(), 0, 'There')
+    expect(useGoal.getState().goal?.plan.kind).toBe('direct')
+    expect(useCyberspace.getState().cursor).toEqual(target())
+    expect(useCyberspace.getState().position).toEqual(home)
+    expect(useCyberspace.getState().events.length).toBe(events)
+    expect(useToast.getState().toast).toBeNull()
+  })
+
+  it('a plan made while the line syncs is set once the sync is done', () => {
+    useGoal.getState().planTo(target(), 0, 'There')
+    expect(useGoal.getState().goal?.plan.kind).toBe('loading')
+    expect(useCyberspace.getState().cursor).toEqual(home)
+    synced()
+    expect(useGoal.getState().goal?.plan.kind).toBe('direct')
+    expect(useCyberspace.getState().cursor).toEqual(target())
+  })
+
+  it('a ride: landing on its exit stop lines up the last mile, once', () => {
+    const exitCoord = (1n << 200n) + 7n
+    const stop = (height: number, coord: bigint) => ({ height, kind: 'landfall' as const, coord, distance: 3 })
+    const plan = { kind: 'ride' as const, directDistance: 80, station: stop(2, 1n << 201n), exit: stop(7, exitCoord), blocks: 5 }
+    useGoal.setState({ goal: { target: target(), plane: 0, label: 'There', plan } })
+    const { x, y, z } = coordToXyz(exitCoord)
+    useCyberspace.setState({ position: { x, y, z }, cursor: { x, y, z }, headPlane: 0 })
+    expect(useGoal.getState().goal?.landed).toBe(true)
+    expect(useCyberspace.getState().cursor).toEqual(target())
+    // Moving the cursor away afterwards is yours: a later change does not line it up again.
+    useCyberspace.setState({ cursor: { x, y, z } })
+    useCyberspace.setState({ position: { x, y, z } })
+    expect(useCyberspace.getState().cursor).toEqual({ x, y, z })
+  })
+
+  it('there is no GOAL chip any more (no SET or X to confirm)', () => {
+    expect(existsSync(new URL('../../hud/GoalChip.tsx', import.meta.url))).toBe(false)
   })
 })

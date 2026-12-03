@@ -9435,9 +9435,6 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   position: absolute;
   inset: -8px -4px;
 }
-.goalbar { gap: 8px; }
-.goalbar .hyperbar__meta { white-space: normal; }
-.goalbar__clear { display: inline-flex; align-items: center; }
 
 /* PORTAL (hud/PortalChip.tsx): the chip keeps one height in every state;
    ENTER is the big press, cut at two corners with the house chamfer

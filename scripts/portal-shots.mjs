@@ -87,7 +87,8 @@ for (const size of SIZES.filter((s) => !process.env.ONLY || process.env.ONLY.spl
     // The workshop's copies, for the PORTAL switch and the deploy bar's row.
     const { objects: _o, ...wsFrame } = frame
     void _o
-    ws.setState({ shards: [win, { ...wsFrame, author: undefined }, ...ws.getState().shards] })
+    window.__portalWs = [win, { ...wsFrame, author: undefined }]
+    ws.setState({ shards: [...window.__portalWs, ...ws.getState().shards] })
     return { A: [String(A.x), String(A.y), String(A.z)], plane, B: hex(B) }
   }, pk)
   console.log(size.name, 'portal A at', where.A.join(','))
@@ -135,6 +136,11 @@ for (const size of SIZES.filter((s) => !process.env.ONLY || process.env.ONLY.spl
   await page.evaluate(async () => {
     const b = (await import('/src/store/useBuilder.ts')).useBuilder
     const sh = (await import('/src/store/useShards.ts')).useShards
+    // The workshop's own load can land after ours and drop the two shards: put them back first.
+    const ws = (await import('/src/store/useWorkshop.ts')).useWorkshop
+    const have = new Set(ws.getState().shards.map((x) => x.id))
+    const missing = window.__portalWs.filter((x) => !have.has(x.id))
+    if (missing.length) ws.setState({ shards: [...missing, ...ws.getState().shards] })
     b.getState().enter('build')
     sh.getState().startDeployShard('portal-frame')
   })

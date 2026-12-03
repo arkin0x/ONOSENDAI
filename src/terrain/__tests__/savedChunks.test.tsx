@@ -43,7 +43,9 @@ import { MiningPanel } from '../../hud/MiningPanel'
 import { openSaved, openSavedChunks, closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from '../savedChunksUi'
 import { StarChip } from '../../hud/StarChip'
 import { useStarred } from '../../store/useStarred'
-import { starSpot } from '../../lib/starred'
+import { placeName, starSpot } from '../../lib/starred'
+import { readRecentViews } from '../../lib/viewAt'
+import { useViewDraft } from '../../store/viewDraft'
 import { readFileSync } from 'node:fs'
 import { CARD_WATCH_MS, closeSurveyCard, openSurveyCard, resetSurveyCards } from '../surveyCard'
 import { setTerrainSession, terrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
@@ -373,8 +375,8 @@ describe('the HUD TARGET', () => {
 describe('SAVED: CHUNKS and PLACES', () => {
   const byLabel = (m: Mounted, re: RegExp): Host | undefined => m.all().find((h) => h.type === 'button' && re.test(String(h.props['aria-label'] ?? '')))
   const tap = async (h: Host | undefined): Promise<void> => { expect(h).toBeDefined(); (h!.props.onClick as () => void)(); await new Promise((r) => setTimeout(r, 10)) }
-  beforeEach(() => { useStarred.setState({ places: [], naming: null }) })
-  afterEach(() => { useStarred.setState({ places: [], naming: null }) })
+  beforeEach(() => { useStarred.setState({ places: [], removed: null }) })
+  afterEach(() => { useStarred.setState({ places: [], removed: null }) })
 
   it('the star beside CHAT opens it on PLACES; MAIN\'s star and G + Space on CHUNKS; nothing else remembered', async () => {
     useTerrain.setState({ active: false })
@@ -440,6 +442,13 @@ describe('SAVED: CHUNKS and PLACES', () => {
       expect(m.says('Quiet corner')).toBe(true)
       expect(m.says('3 chunks')).toBe(true)
       expect(m.buttons('REMOVE THIS COORD')).toHaveLength(1)
+      // A double tap on the button that just said SAVE: the row stays as one line with UNDO, and UNDO brings it back.
+      await m.press('REMOVE THIS COORD')
+      expect(useStarred.getState().places).toHaveLength(0)
+      expect(m.says('Removed Quiet corner')).toBe(true)
+      await m.press(/UNDO/)
+      expect(useStarred.getState().places.map((p) => p.nickname)).toEqual(['Quiet corner'])
+      expect(useStarred.getState().removed).toBeNull()
       // PLOT: GOAL at the coordinate, the sheet closed, nothing signed.
       const events = useCyberspace.getState().events.length
       await tap(byLabel(m, /^Plot a way to Quiet corner/))
@@ -469,18 +478,50 @@ describe('SAVED: CHUNKS and PLACES', () => {
       // Two actions on the row, as a chunk's GO and TARGET: GO and PLOT.
       expect(m.all().filter((h) => h.type === 'button' && cls(h).includes('saved-act--row')).map((h) => String(h.props['aria-label']))).toEqual([expect.stringMatching(/^Go to .* in VIEW$/), expect.stringMatching(/^Plot a way to /)])
       await tap(byLabel(m, /Rename or remove it$/))
+      // REMOVE stands first in the rename row, away from keep and cancel.
+      const edit = m.all().filter((h) => h.type === 'button' && cls(h).includes('saved-act--row')).map((h) => String(h.props['aria-label']))
+      expect(edit[0]).toMatch(/^Remove .* from your saved places/)
+      expect(edit.slice(1)).toEqual(['Keep this name', 'Leave the name as it was'])
       await tap(byLabel(m, /^Remove .* from your saved places/))
       expect(useStarred.getState().places).toHaveLength(0)
-      useStarred.setState({ places: [p] })
+      // A place here is on this device only: its row stays as one line with UNDO, which brings it back whole.
+      expect(m.says(`Removed ${placeName(p)}`)).toBe(true)
+      await m.press(/UNDO/)
+      expect(useStarred.getState().places).toEqual([p])
       await new Promise((r) => setTimeout(r, 10))
+      useViewDraft.getState().setText('')
       await tap(byLabel(m, /^Go to .* in VIEW$/))
       const s = useCyberspace.getState()
       expect(s.focus?.position).toEqual({ ...head, x: head.x + 64n })
       expect(s.scaleExp).toBe(7)
       expect(useSavedChunksUi.getState().open).toBe(false)
+      // As a tap in the POSITION panel's list: the View field filled, and the place at the top of RECENT.
+      expect(useViewDraft.getState().text).toBe(p.input)
+      expect(readRecentViews()[0]).toMatchObject({ label: placeName(p), plane: p.plane })
     } finally {
       await m.unmount()
       useCyberspace.getState().clearFocus()
+    }
+  })
+
+  it('SAVE THIS COORD with a rename open closes it and asks the new place\'s nickname', async () => {
+    useTerrain.setState({ active: false })
+    const head = useCyberspace.getState().position
+    useCyberspace.setState({ cursor: { ...head, x: head.x + 64n } })
+    useStarred.getState().add(starSpot(useCyberspace.getState())!, 7)
+    useCyberspace.setState({ cursor: { ...head, z: head.z + 96n } })
+    openSaved('places')
+    const m = await mount(createElement(SavedChunks))
+    try {
+      await tap(byLabel(m, /Rename or remove it$/))
+      expect(m.all().filter((h) => h.type === 'input')).toHaveLength(1)
+      await m.press('SAVE THIS COORD')
+      expect(useStarred.getState().places).toHaveLength(2)
+      const inputs = m.all().filter((h) => h.type === 'input')
+      expect(inputs).toHaveLength(1)
+      expect(inputs[0].props.placeholder).toBe('Nickname (optional)')
+    } finally {
+      await m.unmount()
     }
   })
 

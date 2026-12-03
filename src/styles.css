@@ -9804,35 +9804,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   vertical-align: baseline;
 }
 
-/* The nickname field over the star, once its flare is over (StarNickname.tsx).
- * Centered on the star chip, just above it, over the pad. */
-.starname {
-  position: fixed;
-  bottom: 54px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 150;
-  width: min(320px, calc(100vw - 32px));
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 9px 10px 10px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 216, 77, 0.55);
-  background: rgba(6, 14, 22, 0.92);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 0 16px rgba(255, 216, 77, 0.18);
-  animation: starname-in 160ms ease-out both;
-}
-.starname__label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 9px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: #ffd84d;
-}
+/* The nickname row in a scene star's card (StarredPlaceCard.tsx). */
 .starname__row {
   display: flex;
   gap: 6px;
@@ -9840,26 +9812,6 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .starname__row .avatars__input {
   flex: 1 1 auto;
   min-width: 0;
-}
-.starname__skip {
-  flex: none;
-  font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.14em;
-  padding: 0 10px;
-  color: var(--dim);
-  background: transparent;
-  border: 1px solid var(--border, #1d3547);
-  border-radius: 6px;
-  cursor: pointer;
-}
-.starname__skip:hover { color: var(--fg); }
-@keyframes starname-in {
-  from { opacity: 0; transform: translate(-50%, 6px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .starname { animation: none; }
 }
 
 /* The card a scene star opens (StarredPlaceCard.tsx): the modal, in the star's yellow. */
@@ -14670,8 +14622,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .spectate {
   translate: calc(-1 * var(--hud-shift-r)) 0;
 }
-.chatdock,
-.starname {
+.chatdock {
   translate: var(--hud-skew) 0;
 }
 /* The chips inside the star and GOAL group ride with the group. */
@@ -14691,8 +14642,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   .touchhint,
   .spectate,
   .chatdock,
-  .chatdock__chip,
-  .starname
+  .chatdock__chip
 ) {
   transition: var(--hud-slide);
 }
@@ -18248,7 +18198,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .saved-acts { display: grid; grid-template-columns: 44px 44px; gap: 4px; align-items: center; }
 .saved-act--row { flex-direction: column; gap: 2px; width: 44px; height: 64px; padding: 0; font-size: 8px; letter-spacing: 0.08em; }
 .saved-act__word { line-height: 1; }
-.saved-row--edit { grid-template-columns: minmax(0, 1fr) 44px 44px 44px; gap: 4px; cursor: default; padding: 0 6px; }
+/* REMOVE first, a gap, the name, then keep and cancel: the trash is never beside cancel (review of #1095). */
+.saved-row--edit { grid-template-columns: 44px minmax(0, 1fr) 44px 44px; gap: 4px; cursor: default; padding: 0 6px; }
+.saved-row--edit .saved-rename__input { margin-left: 8px; }
 .saved-row--edit .saved-act--row { height: 44px; }
 /* A narrow phone: the row's picture gives way to its name, so the name, its finds and the distance still read beside GO and TARGET. */
 @media (max-width: 400px) {

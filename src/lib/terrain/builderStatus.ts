@@ -94,15 +94,17 @@ export const WALK_TAGGED_MAX = 1_000
 export const FUTURE_ALLOWANCE_S = 10 * 60
 
 /**
- * How far before a kept walk's newest second (s) it is brought up to date
- * from. Two devices of one author need not agree on the time (one may run up
- * to FUTURE_ALLOWANCE_S ahead and still move the newest second), and a move
- * can reach the relay a while after it is dated: a naming dated just before
- * the newest second would never be read, and a key it names would read void
- * on a walk that reached the start. Walks are now kept for the whole visit
- * (KeyChecks `catchUpMs`), so that would last. About 77 of the owner's moves
- * in a usual ten minutes (809 at his busiest, 2026-12-02): read again, a
- * fraction of a megabyte.
+ * How far before the newest second of the last due catch-up (s) a kept walk
+ * is brought up to date from when it is due again (KeyStatusMore `refresh`,
+ * AuthorWalk `checkedTo`). Two devices of one author need not agree on the
+ * time (one may run up to FUTURE_ALLOWANCE_S ahead and still move the newest
+ * second), and a move can reach the relay a while after it is dated: a
+ * naming dated just before the newest second would never be read. Walks are
+ * now kept for the whole visit (KeyChecks `catchUpMs`), so that would last.
+ * The catch-ups between (a key not yet decided) read from the newest second
+ * only, as before. About 77 of the owner's moves in a usual ten minutes (809
+ * at his busiest, 2026-12-02): read again every ten minutes, a fraction of a
+ * megabyte.
  */
 export const CATCH_UP_OVERLAP_S = FUTURE_ALLOWANCE_S
 
@@ -232,6 +234,8 @@ export interface AuthorWalk {
   start: boolean
   /** Its oldest tagged actions were let go to keep it small (capWalk): `floor` was raised past them, and it is not read on. */
   capped?: boolean
+  /** The newest second when it was last read from now or brought up to date when due (KeyStatusMore `refresh`): the next due catch-up reads from CATCH_UP_OVERLAP_S before it. */
+  checkedTo?: number
 }
 
 /**
@@ -271,7 +275,8 @@ export interface AuthorWalk {
  *
  * `named` holds when each key's newest naming was found before, by
  * `${author}|${key}` (a naming never changes once on the relay): a key named
- * after every `all` is valid on the retirements alone, so its author's
+ * after every `all` is valid on the retirements alone (TV), or on them and
+ * the pages kept (the game, KeyStatusMore `walks`), so its author's
  * movement actions are read once, not on every check. Namings found here are
  * added to it.
  */
@@ -313,13 +318,14 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   /** The walk was brought up to now in this check (more.upToDate, once it is kept). */
   let current = false
   /**
-   * What the author did since the walk's newest second (less CATCH_UP_OVERLAP_S), newest first, into the walk. When
-   * there was more since than the pages hold, what was kept no longer joins up with now: the walk starts afresh.
-   * False when the relay could not answer.
+   * What the author did since the walk's newest second, newest first, into the walk; when due, since CATCH_UP_OVERLAP_S
+   * before the newest second of the last due catch-up. When there was more since than the pages hold, or the relay
+   * answered nothing at all (the first page holds the newest action read, at least), what was kept no longer joins up
+   * with now: the walk starts afresh. False when the relay could not answer.
    */
-  const catchUp = async (): Promise<boolean> => {
+  const catchUp = async (due: boolean): Promise<boolean> => {
     caughtUp = true
-    const since = walk.newest! - CATCH_UP_OVERLAP_S
+    const since = due ? (walk.checkedTo ?? walk.newest!) - CATCH_UP_OVERLAP_S : walk.newest!
     let until: number | undefined
     let caught = false
     let newest = walk.newest!
@@ -330,29 +336,43 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
       const fresh = got.events.filter((e) => !ids.has(e.id))
       for (const e of fresh) ids.add(e.id)
       keep(fresh)
-      if (fresh.length === 0) { caught = true; break }
+      if (fresh.length === 0) { caught = page > 0; break }
       newest = Math.max(newest, ...timesUpToNow(got.events))
       until = Math.min(...got.events.map((e) => e.created_at))
     }
     if (!caught) walk = freshWalk()
-    else { walk.newest = newest; current = true }
+    else {
+      walk.newest = newest
+      if (due) walk.checkedTo = newest
+      current = true
+    }
     return true
   }
+  // Retired with the R tag: void at once, on every check, whatever is kept.
+  const rVoid = (k: string): boolean => retirements.some((e) => e.tags.some((t) => t[0] === 'builder-retire' && t[1] === k))
+  for (const k of keys) if (rVoid(k)) out.set(k, 'void')
   // Due (more.refresh): the walk is brought up to now first, and the namings kept are judged with what it then holds.
   // The walk is kept for the whole visit, so only what is new is read: a retirement without its R tag dated before
   // the newest second kept is missed (ONOSENDAI writes R on every retirement since #927).
   let trustNamed = true
   if (more.refresh) {
-    if (walk.newest !== null && !await catchUp()) return out
+    if (walk.newest !== null && !await catchUp(true)) return out
+    // A short history (one the pages read, or would read, to the author's first action), with a key asked for that it
+    // holds no naming of and none is kept for: read afresh this once. A naming that reached the relay long after its
+    // date (a move held offline, then sent) lies inside what the walk read already, older than any catch-up reads, and
+    // the key would read void at the start; so it is found within ten minutes, as when the pages were let go. A long
+    // history is not read again: near first use finds such a naming from the key's layers.
+    const short = walk.start || (!walk.capped && walk.pages < NAMING_PAGES)
+    if (short && keys.some((k) => !rVoid(k) && !named?.has(`${author}|${k}`) && !walk.tagged.some((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k)))) walk = freshWalk()
     trustNamed = walk.newest !== null
   }
   // TV ('before') takes a naming on the retirements the R index gives; the game judges it with the walk kept too, so
   // a retirement by name, or an `all` after it, read there without its R tag still counts.
   const judgedWith = more.nearFirstUse === 'before' ? retirements : [...retirements, ...walk.tagged]
-  /** Keys whose naming kept is older than an `all` (KeyStatusMore `named`): read on below for a later naming. */
+  /** Keys with a naming kept that does not make them valid on what is in hand (an `all` after it, or a retirement by name in the pages): decided below. */
   const namedBeforeAll = new Map<string, number>()
   let left = keys.filter((k) => {
-    if (retirements.some((e) => e.tags.some((t) => t[0] === 'builder-retire' && t[1] === k))) { out.set(k, 'void'); return false }
+    if (rVoid(k)) return false
     const at = trustNamed ? named?.get(`${author}|${k}`) : undefined
     if (at !== undefined && builderKeyValid(k, [...judgedWith, { created_at: at, tags: [['builder', k]] }])) { out.set(k, 'valid'); return false }
     if (at !== undefined) namedBeforeAll.set(k, at)
@@ -473,7 +493,7 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
       return false
     })
   }
-  if (!caughtUp && walk.newest !== null && left.length && !await catchUp()) return out
+  if (!caughtUp && walk.newest !== null && left.length && !await catchUp(false)) return out
   decide()
   // In the game, a key named (as kept) before an `all` that lies inside the pages, and not named again in them: a
   // naming after that `all` would be in the pages too, so it is void without reading further back. Every key of an
@@ -493,7 +513,7 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     const fromNow = walk.floor === null
     const got = await ask({ kinds: [ACTION], authors: [author], limit: NAMING_PAGE, ...(walk.floor !== null ? { until: walk.floor } : {}) })
     if (got.trouble) return out
-    if (fromNow) current = true
+    if (fromNow) { current = true; walk.checkedTo = undefined }
     // A page may end inside a second: the next asks from that second again, and what was seen there is skipped.
     const atFloor = new Set(walk.floorIds)
     const fresh = got.events.filter((e) => !atFloor.has(e.id))
@@ -515,6 +535,8 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   // checked longest ago.
   more.walks?.delete(author)
   if (walk.newest !== null) {
+    // Read from now in this check: due again from its newest second.
+    walk.checkedTo ??= walk.newest
     more.walks?.set(author, capWalk(walk))
     if (current) more.upToDate?.add(author)
   }

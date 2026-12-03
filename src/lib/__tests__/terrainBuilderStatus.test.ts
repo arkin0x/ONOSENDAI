@@ -610,7 +610,7 @@ describe('the in-game viewer keeps each author\'s pages for the visit (owner, 20
     expect(later.bytes()).toBeLessThan(1_000_000)
   })
 
-  it('a key named since is found from what is new, and so is one named a little before the newest second kept (another device\'s clock)', async () => {
+  it('a key named since is found from what is new, and when due so is one named a little before the newest second kept (another device\'s clock)', async () => {
     const k = getPublicKey(generateSecretKey())
     const { author, held } = longHistory(k)
     let now = 1_000_000
@@ -624,13 +624,66 @@ describe('the in-game viewer keeps each author\'s pages for the visit (owner, 20
     expect(got.get(k2)).toBe('valid')
     expect(got.get(k)).toBe('valid')
     expect(asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined)).toHaveLength(0)
-    // Dated four minutes before the newest move read (a device whose clock is behind), and reaching the relay after it.
+    // Dated four minutes before the newest move read (a device whose clock is behind), and reaching the relay after it:
+    // the next due catch-up reads from before it, so it is found there, not near first use.
     const k3 = getPublicKey(generateSecretKey())
     held.push(fake(author, at(10_520) - 240, [['builder', k3]]), layer(k3, at(10_522)))
-    now += 60_000
+    now += IN_GAME_KEY_CHECKS.catchUpMs + 1
     asked = []
     expect((await checks.status(canonicalLike(held, asked), author, [k3])).get(k3)).toBe('valid')
     expect(asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined)).toHaveLength(0)
+    expect(asked.filter((f) => f.limit === HINT_PAGE)).toHaveLength(0)
+  })
+
+  it('the catch-ups between the due ones read from the newest second only (the overlap is read once every ten minutes)', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    let now = 1_000_000
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now, nowS })
+    expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('valid')
+    const newest = at(10_500)
+    // An undecided key (named nowhere) makes every check catch up.
+    const stray = getPublicKey(generateSecretKey())
+    now += 60_000
+    const asked: Filter[] = []
+    await checks.status(canonicalLike(held, asked), author, [stray])
+    const since = asked.filter((f) => f.since !== undefined).map((f) => f.since)
+    expect(since.length).toBeGreaterThan(0)
+    expect(since.every((t) => t === newest)).toBe(true)
+  })
+
+  it('relay trouble during a due catch-up: the walk kept stays as it was, and the next check is due again', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    let now = 1_000_000
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now, nowS })
+    expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('valid')
+    const walks = (checks as unknown as { walks: Map<string, AuthorWalk> }).walks
+    const before = walks.get(author)
+    now += IN_GAME_KEY_CHECKS.catchUpMs + 1
+    const good = canonicalLike(held)
+    const flaky: AskRelay = async (f) => (f.since !== undefined ? { events: [], trouble: 'timeout' } : good(f))
+    expect((await checks.status(flaky, author, [k])).get(k)).toBeUndefined()
+    expect(walks.get(author)).toBe(before)
+    // Still due: an untagged retirement since is found on the next check.
+    held.push(fake(author, at(10_501), [['builder-retire', k]]))
+    now += 60_000
+    expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('void')
+  })
+
+  it('a relay answering nothing to a catch-up is not taken as up to date: the walk is read afresh', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const k = getPublicKey(generateSecretKey())
+    const held = [fake(author, at(1), [['builder', k]])]
+    for (let i = 2; i <= 50; i++) held.push(fake(author, at(i)))
+    let now = 1_000_000
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now, nowS })
+    expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('valid')
+    held.push(fake(author, at(60), [['builder-retire', k]]))
+    now += IN_GAME_KEY_CHECKS.catchUpMs + 1
+    const good = canonicalLike(held)
+    const silent: AskRelay = async (f) => (f.since !== undefined ? { events: [], trouble: null } : good(f))
+    expect((await checks.status(silent, author, [k])).get(k)).toBe('void')
   })
 
   it('a short history reached to its start: a key named since is valid, never void on the walk kept', async () => {
@@ -641,13 +694,19 @@ describe('the in-game viewer keeps each author\'s pages for the visit (owner, 20
     let now = 1_000_000
     const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now, nowS })
     expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('valid')
+    // A naming from a device 2 minutes behind, dated before the newest move kept: found by the next due catch-up at
+    // the latest, and valid on every check after.
     const k2 = getPublicKey(generateSecretKey())
-    // A naming from a device 2 minutes behind, dated before the newest move kept.
     held.push(fake(author, at(300) - 120, [['builder', k2]]))
-    for (const m of [1, 30]) {
-      now += m * 60_000
-      expect((await checks.status(canonicalLike(held), author, [k2])).get(k2)).toBe('valid')
-    }
+    now += IN_GAME_KEY_CHECKS.catchUpMs + 1
+    expect((await checks.status(canonicalLike(held), author, [k2])).get(k2)).toBe('valid')
+    now += 60_000
+    expect((await checks.status(canonicalLike(held), author, [k2])).get(k2)).toBe('valid')
+    // One that reached the relay an hour after its date (a move held offline, then sent): read afresh when due.
+    const k3 = getPublicKey(generateSecretKey())
+    held.push(fake(author, at(300) - 3_600, [['builder', k3]]))
+    now += IN_GAME_KEY_CHECKS.catchUpMs + 1
+    expect((await checks.status(canonicalLike(held), author, [k3])).get(k3)).toBe('valid')
   })
 
   it('a retirement with its R tag voids a key at once, between the catch-ups', async () => {
@@ -680,6 +739,20 @@ describe('the in-game viewer keeps each author\'s pages for the visit (owner, 20
     other.held.push(fake(other.author, at(10_502), [['builder', k2]]))
     now += 60_000
     expect((await checks.status(canonicalLike(other.held), other.author, [k2])).get(k2)).toBe('valid')
+  })
+
+  it('an `all` older than the pages kept voids nothing on its own: a later naming may lie between, so near first use is read', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    let now = 1_000_000
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now, nowS })
+    expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('valid')
+    // An `all` (with R) dated after the naming but before the pages' floor, and k named again just after it.
+    held.push(fake(author, at(100), [['builder-retire', 'all'], ['R', 'all']]), fake(author, at(101), [['builder', k]]))
+    now += 60_000
+    const asked: Filter[] = []
+    expect((await checks.status(canonicalLike(held, asked), author, [k])).get(k)).toBe('valid')
+    expect(asked.some((f) => f.limit === HINT_PAGE)).toBe(true)
   })
 
   it('an author with no actions yet: their walk is not kept, so a key they name later is valid on the next check, not void until a forget', async () => {

@@ -78,6 +78,8 @@ import { putMany, request } from '../lib/idb'
 import { localSigner } from '../lib/signers'
 import { isRateLimited } from '../lib/rateLimit'
 import { META } from '../lib/terrain/terrainDb'
+import type { CachedVerdict, ChunkWrite, LayerCacheLike, Verdict } from '../lib/terrain/layerCache'
+import { chunkCacheRecord } from '../lib/terrain/chunkCacheStats'
 import type { NostrEvent } from '../lib/events'
 import type { Position } from '../lib/space'
 import type { Filter } from 'nostr-tools/filter'
@@ -104,6 +106,25 @@ export const STATUS_FRESH_MS = 60_000
 export const UNKNOWN_FRESH_MS = 30_000
 /** Layers opened for their survey dates (a builder key's first use, firstUseHints) in one chunk's read at most, and for one key at most: a flood of layers under throwaway keys opens a few, never all. */
 export const FIRST_USE_OPENS = 8
+/**
+ * How far before the last read a read for what changed asks (s, `since`): a writer's clock a little behind, a relay
+ * that stores an event a while after it was made. Anything older still is found by the next full read (FULL_EVERY_S).
+ */
+export const SINCE_OVERLAP_S = 600
+/**
+ * How often a chunk's layers are read in full rather than for what changed (s). A full answer is the relay's whole
+ * set: a kept layer it no longer holds (deleted, expired, or backdated past `since`) leaves, as on a fresh load.
+ */
+export const FULL_EVERY_S = 3600
+/** The most events the canonical relay sends for one filter: an answer this long may have left some out, so it removes nothing and is read in full again. */
+export const READ_CAP = 500
+/** A builder key's verdict kept on the device draws its layers at once for this long after it was decided (ms); each is asked again of the relay as ever. */
+export const VERDICT_MAX_AGE_MS = 30 * 24 * 3600_000
+/** A verdict decided again the same is written again only this often (ms). */
+export const VERDICT_REWRITE_MS = 10 * 60_000
+/** A chunk's read and visit times are written again only this often when nothing else changed (s, ms). */
+export const READ_REWRITE_S = 300
+export const VISIT_REWRITE_MS = 10 * 60_000
 
 // ---------------------------------------------------------------------------------------------------------------
 // What this module needs from the world, swapped out in tests.
@@ -136,6 +157,13 @@ export interface ShareDeps {
   othersNear: () => boolean
   verify: (ev: NostrEvent) => boolean
   now: () => number
+  /**
+   * The device's copy of others' layers (lib/terrain/layerCache.ts), per identity: drawn from at once as chunks come
+   * into the ring, written after each relay read. None (tests, a browser without IndexedDB): the relay alone, as before.
+   */
+  cache?: LayerCacheLike | null
+  /** Those of `events` that are authentic, checked off the page where it can (lib/sigCheck.ts keepAuthentic); `verify` one by one when not given. */
+  verifyMany?: (events: NostrEvent[]) => Promise<NostrEvent[]>
 }
 
 let deps: ShareDeps | null = null
@@ -323,6 +351,21 @@ interface Session {
    * claims), with the key and event that made each; `ground` -1 for a layer of yours that could not be read yet (it may claim).
    */
   mineClaims: Map<string, MineClaim[]>
+  /** Lookup ids asked of the device's copy this session (each once), and the read of each under way. */
+  cacheLoads: Map<string, Promise<void>>
+  /** Per lookup id: when the relay last answered for it (s), and in full (s). The next read asks only for what is newer (SINCE_OVERLAP_S). */
+  readAt: Map<string, number>
+  fullAt: Map<string, number>
+  /** Per lookup id, when it was last in the ring round you (ms): the device's copy lets go of the longest ago first. */
+  visited: Map<string, number>
+  /** What the device's copy holds per lookup id, as last read or written: its event ids, and its times. */
+  cached: Map<string, { ids: string; readAt: number; fullAt: number; visited: number }>
+  /** Builder keys' verdicts as the device kept them, by `${author}|${key}`: for drawing at once only (cachedStatus). */
+  verdicts: Map<string, CachedVerdict>
+  /** Chunks stacked from a relay read this session: a draw from the device's copy never replaces one. */
+  stacked: Set<string>
+  /** When each chunk came into the ring, until its blocks are first handed to the field (the diagnostics' time to first draw). */
+  arrived: Map<string, number>
 }
 
 /** One of your other keys' claims at a chunk (Session.mineClaims). */
@@ -400,6 +443,7 @@ function sessionFor(): Session | null {
       owner: f.owner, plane: f.plane, rows: new Map(), loading: new Map(), waiting: new Map(), others: new Map(), views: new Map(), seen: new Map(),
       crew: [], crewRead: null, gen: 0, republish: false, idle: null, retry: null, flushing: null, again: false, failed: null, readKey: '', closed: false, leaving: false,
       held: new Map(), heldBack: new Set(), read: new Set(), mineClaims: new Map(),
+      cacheLoads: new Map(), readAt: new Map(), fullAt: new Map(), visited: new Map(), cached: new Map(), verdicts: new Map(), stacked: new Set(), arrived: new Map(),
     }
     // Another identity (or plane): its own Crew, read from the device, never the one before's.
     useShare.setState({ crew: [], crewOf: [] })
@@ -416,6 +460,8 @@ function closeSession(s: Session): void {
 
 /** For tests: forget everything held. */
 export function resetShare(): void {
+  // The device's copy lets go of its database too: the next use opens whatever IndexedDB is there now (each test brings its own).
+  deps?.cache?.forget?.()
   if (session) closeSession(session)
   session = null
   if (reader) clearInterval(reader)
@@ -1749,6 +1795,9 @@ export function readNear(force = false): Promise<void> {
     Math.abs(Number((b.z - c.z) / 32n)),
   )
   const bases = chunksAround(at, s.plane).sort((a, b) => away(a) - away(b))
+  // What this device kept of these chunks is drawn now, nearest first, before the relay is asked and whatever read is
+  // under way: a read of the last ring (its key lookups can take a while) never holds back the chunks you came to.
+  void drawCached(s, bases)
   const now = current().now()
   if (!force && now - lastRead < READ_GAP_MS) {
     trailing ??= setTimeout(() => { trailing = null; void readNear() }, READ_GAP_MS)
@@ -1766,6 +1815,36 @@ export function readNear(force = false): Promise<void> {
   return reading
 }
 
+/** One ask of the relay for layers: its lookup ids, and `since` for a read of what changed (none: in full). */
+interface ReadBatch { ids: string[]; since?: number }
+
+/**
+ * The relay's asks for these lookup ids: in full for a chunk never read (or read in full longer than FULL_EVERY_S
+ * ago), else only for what is newer than its last read (`since`, SINCE_OVERLAP_S before it), READ_BATCH at a time,
+ * the chunks read at about the same time together.
+ */
+function readBatches(s: Session, ids: readonly string[], nowS: number): ReadBatch[] {
+  const full: string[] = []
+  const delta: string[] = []
+  for (const id of ids) {
+    const at = s.readAt.get(id)
+    const whole = s.fullAt.get(id)
+    if (at === undefined || whole === undefined || nowS - whole >= FULL_EVERY_S) full.push(id)
+    else delta.push(id)
+  }
+  delta.sort((a, b) => s.readAt.get(a)! - s.readAt.get(b)!)
+  const out: ReadBatch[] = []
+  for (let i = 0; i < full.length; i += READ_BATCH) out.push({ ids: full.slice(i, i + READ_BATCH) })
+  for (let i = 0; i < delta.length; i += READ_BATCH) {
+    const ids2 = delta.slice(i, i + READ_BATCH)
+    out.push({ ids: ids2, since: Math.max(0, s.readAt.get(ids2[0])! - SINCE_OVERLAP_S) })
+  }
+  return out
+}
+
+/** Whether `ev` is the version to keep over `was`: newer, and on a tie the lower id (NIP-01). */
+const newerLayer = (ev: NostrEvent, was: NostrEvent | undefined): boolean => !was || ev.created_at > was.created_at || (ev.created_at === was.created_at && ev.id < was.id)
+
 /** Read and stack the layers of these chunks (exported for tests). */
 export async function readChunks(bases: ChunkBase[]): Promise<void> {
   const s = sessionFor()
@@ -1774,21 +1853,48 @@ export async function readChunks(bases: ChunkBase[]): Promise<void> {
   const d = current()
   const byLookup = new Map<string, ChunkBase>()
   for (const b of bases) byLookup.set(chunkRegionKey(b).lookupId, b)
+  // What the device kept first (read once a session): a revisit asks the relay only for what changed since its last read.
+  await loadCached(s, [...byLookup].map(([id, b]) => [id, b]))
   // In batches: the relay sends at most 500 events for one filter, so a busy ring asked at once would lose its older layers.
-  const ids = [...byLookup.keys()]
-  const batches: string[][] = []
-  for (let i = 0; i < ids.length; i += READ_BATCH) batches.push(ids.slice(i, i + READ_BATCH))
+  const startS = Math.floor(d.now() / 1000)
+  const batches = readBatches(s, [...byLookup.keys()], startS)
   // A few batches at a time, not one after another (two waits for the relay, not five), and never more at once than
   // RELAY_AT_ONCE: the relay closes a client's oldest subscription past its cap, which may be one of the app's own.
   const events: NostrEvent[] = []
-  await inParallel(batches, RELAY_AT_ONCE, async (b) => { events.push(...await d.query({ kinds: [LAYER_KIND], '#d': b })) })
+  const answers: Array<{ b: ReadBatch; ids: Set<string>; n: number }> = []
+  await inParallel(batches, RELAY_AT_ONCE, async (b) => {
+    const got = await d.query(b.since === undefined ? { kinds: [LAYER_KIND], '#d': b.ids } : { kinds: [LAYER_KIND], '#d': b.ids, since: b.since })
+    events.push(...got)
+    answers.push({ b, ids: new Set(got.map((e) => e.id)), n: got.length })
+    chunkCacheRecord(b.since === undefined ? 'full' : 'delta', 1)
+  })
+  if (s.closed) return
+  // A full answer within the relay's cap is the relay's whole set for its chunks: a layer kept from before that it no
+  // longer holds (deleted there, or expired) leaves, as on a fresh load. One made within SINCE_OVERLAP_S stays: the
+  // relay may not have stored it yet.
+  for (const { b, ids, n } of answers) {
+    if (b.since !== undefined || n >= READ_CAP) continue
+    for (const id of b.ids) {
+      const list = s.seen.get(id)
+      if (!list) continue
+      for (const [k, ev] of list) if (!ids.has(ev.id) && ev.created_at < startS - SINCE_OVERLAP_S) list.delete(k)
+    }
+  }
   for (const ev of events) {
     const shape = layerShape(ev)
     if (!shape || !byLookup.has(shape.lookupId)) continue
     const list = s.seen.get(shape.lookupId) ?? new Map<string, NostrEvent>()
-    const was = list.get(ev.pubkey)
-    if (!was || ev.created_at > was.created_at || (ev.created_at === was.created_at && ev.id < was.id)) list.set(ev.pubkey, ev)
+    if (newerLayer(ev, list.get(ev.pubkey))) list.set(ev.pubkey, ev)
     s.seen.set(shape.lookupId, list)
+  }
+  // Read up to the moment the asks went out. An answer at the cap may have left out older ones: a read of what changed
+  // asks from the same point again, a full one is read in full again.
+  for (const { b, n } of answers) {
+    for (const id of b.ids) {
+      if (n >= READ_CAP && b.since !== undefined) continue
+      s.readAt.set(id, startS)
+      if (b.since === undefined && n < READ_CAP) s.fullAt.set(id, startS)
+    }
   }
   // Every builder key here asked after together (each author's keys in one lookup, a few authors at a time), before
   // any chunk is stacked: a chunk three people built in never waits for three lookups one after another, nor the next
@@ -1811,12 +1917,176 @@ export async function readChunks(bases: ChunkBase[]): Promise<void> {
     }
   }
   const mostFirst = (counts: Map<string, number>): string[] => [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)!)
-  await inParallel([...keysOf], RELAY_AT_ONCE, ([author, counts]) => statusesOf(author, mostFirst(counts), firstUseHints(author, reads)))
+  // A session closed meanwhile (another identity, a reset) asks nothing more: its lookups would only hold up the next one's.
+  await inParallel([...keysOf], RELAY_AT_ONCE, ([author, counts]) => (s.closed ? Promise.resolve() : statusesOf(author, mostFirst(counts), firstUseHints(author, reads))))
   for (const [lookupId, base] of byLookup) {
+    if (s.closed) return
     await stackChunk(s, base, lookupId)
     s.read.add(chunkKey(base))
   }
   updateCrewOf(s)
+  keepCopy(s, [...byLookup.keys()])
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The device's copy of others' layers (lib/terrain/layerCache.ts).
+
+/** The device's copy being written, one write after another (for tests: cacheSettled). */
+let copying: Promise<void> = Promise.resolve()
+
+/** For tests: the device's copy written as far as asked. */
+export function cacheSettled(): Promise<void> {
+  return copying
+}
+
+/** Those of `events` that are authentic (ShareDeps verifyMany). */
+function authentic(events: NostrEvent[]): Promise<NostrEvent[]> {
+  const d = current()
+  if (events.length === 0) return Promise.resolve([])
+  return d.verifyMany ? d.verifyMany(events).catch(() => []) : Promise.resolve(events.filter((ev) => d.verify(ev)))
+}
+
+/**
+ * Read what the device kept of these chunks into the session, once a session each: their events (checked again
+ * before they count: a kept row is trusted only as far as it is verified), the relay's last read of each (so the
+ * next read asks only for what changed) and the verdicts kept for their builder keys. Resolves when every one asked
+ * for is in, those another call is reading included.
+ */
+function loadCached(s: Session, chunks: ReadonlyArray<readonly [string, ChunkBase]>): Promise<void> {
+  const d = current()
+  const fresh: string[] = []
+  for (const [id] of chunks) if (!s.cacheLoads.has(id)) fresh.push(id)
+  if (fresh.length) {
+    const cache = d.cache
+    const p = !cache ? Promise.resolve() : (async () => {
+      const t0 = performance.now()
+      let got: Awaited<ReturnType<LayerCacheLike['load']>>
+      try { got = await cache.load(s.owner, fresh) } catch { return }
+      if (s.closed) return
+      chunkCacheRecord('hit', got.chunks.size)
+      chunkCacheRecord('miss', fresh.length - got.chunks.size)
+      const good = new Set((await authentic([...got.chunks.values()].flatMap((c) => c.events))).map((ev) => ev.id))
+      chunkCacheRecord('load', performance.now() - t0)
+      if (s.closed) return
+      for (const [id, c] of got.chunks) {
+        // The relay's last read of it, unless this session read it since.
+        if (!s.readAt.has(id) && c.readAt > 0) { s.readAt.set(id, c.readAt); if (c.fullAt > 0) s.fullAt.set(id, c.fullAt) }
+        const list = s.seen.get(id) ?? new Map<string, NostrEvent>()
+        const ids: string[] = []
+        for (const ev of c.events) {
+          if (!good.has(ev.id) || layerShape(ev)?.lookupId !== id) continue
+          ids.push(ev.id)
+          if (newerLayer(ev, list.get(ev.pubkey))) list.set(ev.pubkey, ev)
+        }
+        if (list.size) s.seen.set(id, list)
+        s.cached.set(id, { ids: ids.sort().join(','), readAt: c.readAt, fullAt: c.fullAt, visited: c.visited })
+      }
+      for (const [k, v] of got.verdicts) { const was = s.verdicts.get(k); if (!was || was.at < v.at) s.verdicts.set(k, v) }
+    })()
+    for (const id of fresh) s.cacheLoads.set(id, p)
+  }
+  return Promise.all(chunks.map(([id]) => s.cacheLoads.get(id))).then(() => undefined)
+}
+
+/**
+ * Draw what the device kept of these chunks, nearest first, at once: each with the builder-key verdicts the device
+ * kept (cachedStatus), never asking the relay. The relay read that follows asks after every key again, as ever, and
+ * takes the layers of one found void off the screen and out of the store. A chunk a relay read has stacked already
+ * is left as that read drew it.
+ */
+async function drawCached(s: Session, bases: readonly ChunkBase[]): Promise<void> {
+  const now = current().now()
+  const pairs: Array<[string, ChunkBase]> = []
+  for (const b of bases) {
+    const id = chunkRegionKey(b).lookupId
+    s.visited.set(id, now)
+    if (s.cacheLoads.has(id)) continue
+    pairs.push([id, b])
+    const key = chunkKey(b)
+    if (!s.others.has(key) && !s.arrived.has(key)) s.arrived.set(key, now)
+  }
+  // The diagnostics' arrivals, bounded: a chunk you passed before anything drew there is let go.
+  while (s.arrived.size > 1000) s.arrived.delete(s.arrived.keys().next().value as string)
+  while (s.visited.size > 4000) s.visited.delete(s.visited.keys().next().value as string)
+  if (pairs.length === 0 || !current().cache) return
+  await loadCached(s, pairs)
+  for (const [id, base] of pairs) {
+    if (s.closed) return
+    if (!s.seen.get(id)?.size || s.stacked.has(chunkKey(base))) continue
+    await stackChunk(s, base, id, 'cache').catch(() => undefined)
+  }
+}
+
+/** For tests: draw what the device kept of these chunks, as arriving at them does (readNear). */
+export function drawCachedChunks(bases: ChunkBase[]): Promise<void> {
+  const s = sessionFor()
+  return s ? drawCached(s, bases) : Promise.resolve()
+}
+
+/**
+ * A builder key's status for a draw from the device's copy: what this page found (a void found here always wins),
+ * else the verdict the device kept, within VERDICT_MAX_AGE_MS; else unknown, and its layers wait for the relay.
+ */
+function cachedStatus(s: Session, author: string, key: string, now: number): KeyStatus {
+  const here = statuses.get(`${author}|${key}`)
+  if (here && here.s !== 'unknown') return here.s
+  const kept = s.verdicts.get(`${author}|${key}`)
+  return kept && now - kept.at < VERDICT_MAX_AGE_MS ? kept.status : 'unknown'
+}
+
+/**
+ * Write what a relay read found to the device's copy: each chunk's layers whose signatures hold and whose key is not
+ * void (the whole set, when it changed), its read and visit times (when they moved on enough to matter), the verdicts
+ * decided for their keys, and every key found void, whose layers leave the copy in every chunk. Never awaited by a
+ * read: a write that fails leaves the read as it was.
+ */
+function keepCopy(s: Session, ids: readonly string[]): void {
+  const d = current()
+  const cache = d.cache
+  if (!cache || s.closed) return
+  const now = d.now()
+  const chunks: ChunkWrite[] = []
+  const verdicts = new Map<string, { author: string; builder: string; status: Verdict; at: number }>()
+  const voids = new Map<string, { author: string; builder: string }>()
+  for (const id of ids) {
+    const readAt = s.readAt.get(id)
+    if (readAt === undefined) continue
+    const list: NostrEvent[] = []
+    for (const ev of s.seen.get(id)?.values() ?? []) {
+      const shape = layerShape(ev)
+      if (!shape || shape.lookupId !== id) continue
+      const k = `${shape.author}|${ev.pubkey}`
+      const st = statuses.get(k)?.s
+      if (st === 'void') { voids.set(k, { author: shape.author, builder: ev.pubkey }); continue }
+      list.push(ev)
+      if (st === 'valid') {
+        const was = s.verdicts.get(k)
+        if (!was || was.status !== 'valid' || now - was.at >= VERDICT_REWRITE_MS) verdicts.set(k, { author: shape.author, builder: ev.pubkey, status: 'valid', at: now })
+      }
+    }
+    // Compared before any signature is looked at: a chunk read again unchanged costs nothing here.
+    const idsNow = list.map((ev) => ev.id).sort().join(',')
+    const fullAt = s.fullAt.get(id) ?? 0
+    const visited = s.visited.get(id) ?? now
+    const had = s.cached.get(id)
+    const changed = !had || had.ids !== idsNow
+    if (!changed && readAt - had.readAt < READ_REWRITE_S && fullAt === had.fullAt && visited - had.visited < VISIT_REWRITE_MS) continue
+    // A forged or malformed event is never written; neither is one past the DECK's limits (§6 checks 1 to 3).
+    const events = changed ? list.filter((ev) => d.verify(ev) && serializedBytes(ev) <= LAYER_MAX_BYTES && freeTextWithinBounds(ev)) : undefined
+    chunks.push({ lookupId: id, ...(events ? { events } : {}), readAt, fullAt, visited })
+    s.cached.set(id, { ids: idsNow, readAt, fullAt, visited })
+  }
+  for (const [k, v] of voids) {
+    const was = s.verdicts.get(k)
+    if (!was || was.status !== 'void' || now - was.at >= VERDICT_REWRITE_MS) verdicts.set(k, { ...v, status: 'void', at: now })
+  }
+  for (const [k, v] of verdicts) s.verdicts.set(k, { status: v.status, at: v.at })
+  // Pulled: the void keys' layers this device kept (counted once per key a session, as its verdict is written).
+  const pulled = [...voids.keys()].filter((k) => verdicts.has(k)).length
+  if (pulled) chunkCacheRecord('pulled', pulled)
+  if (chunks.length === 0 && verdicts.size === 0) return
+  const owner = s.owner
+  copying = copying.then(() => cache.save(owner, { chunks, verdicts: [...verdicts.values()], voids: [...voids.values()].filter((v) => verdicts.has(`${v.author}|${v.builder}`)) })).catch(() => undefined)
 }
 
 /**
@@ -1959,15 +2229,22 @@ interface Decoded { layer: StackLayer; claim: MineClaim | null }
  */
 const decodedOf = new WeakMap<Session, Map<string, Map<string, Decoded>>>()
 
-/** Everyone else's valid layers in a chunk (§6), mutes removed; this device's own keys are left out (its blocks are drawn from the device). */
-async function stackChunk(s: Session, base: ChunkBase, lookupId: string): Promise<void> {
+/**
+ * Everyone else's valid layers in a chunk (§6), mutes removed; this device's own keys are left out (its blocks are
+ * drawn from the device). `from` 'cache': a draw from the device's copy (drawCached), its keys' status as this page
+ * or the device knows it (cachedStatus), never asked of the relay; left undone when a relay read has stacked the chunk
+ * meanwhile, which decides.
+ */
+async function stackChunk(s: Session, base: ChunkBase, lookupId: string, from: 'relay' | 'cache' = 'relay'): Promise<void> {
+  if (s.closed) return
   const d = current()
   const key = chunkKey(base)
   const { list, allowed, byAuthor } = candidates(s, base, lookupId)
   const { key: rkey } = chunkRegionKey(base)
   const here: HintChunk[] = [{ list, rkey, opens: { n: 0 } }]
   const status = new Map<string, KeyStatus>()
-  for (const [author, ks] of byAuthor) for (const [k, st] of await statusesOf(author, ks, firstUseHints(author, here))) status.set(`${author}|${k}`, st)
+  if (from === 'relay') for (const [author, ks] of byAuthor) for (const [k, st] of await statusesOf(author, ks, firstUseHints(author, here))) status.set(`${author}|${k}`, st)
+  else { const now = d.now(); for (const [author, ks] of byAuthor) for (const k of ks) status.set(`${author}|${k}`, cachedStatus(s, author, k, now)) }
   const memo = decodedOf.get(s) ?? new Map<string, Map<string, Decoded>>()
   decodedOf.set(s, memo)
   const had = memo.get(key)
@@ -2007,6 +2284,12 @@ async function stackChunk(s: Session, base: ChunkBase, lookupId: string): Promis
     kept.set(ev.id, { layer: r.layer, claim })
   }
   if (s.closed) return
+  // A relay read stacked this chunk while the device's copy was being opened: it decides (a key it found void stays off).
+  if (from === 'cache') {
+    if (s.stacked.has(key)) return
+    // A key this page found void since the statuses above were taken: that layer is not drawn, and the relay read redraws.
+    if (layers.some((l) => statuses.get(`${l.author}|${l.builder}`)?.s === 'void')) return
+  } else s.stacked.add(key)
   if (kept.size) memo.set(key, kept)
   else memo.delete(key)
   if (claims.length) s.mineClaims.set(key, claims)
@@ -2014,11 +2297,15 @@ async function stackChunk(s: Session, base: ChunkBase, lookupId: string): Promis
   const before = s.others.get(key)
   const next: ChunkLayers = { layers }
   if (layers.length === 0) {
+    // Nothing here to wait for (a draw from the device's copy with nothing counted still waits for the relay).
+    if (from === 'relay') s.arrived.delete(key)
     if (before) { s.others.delete(key); host?.redisplay(key) }
     return
   }
   if (before && sameLayers(before, next)) return
   s.others.set(key, next)
+  const came = s.arrived.get(key)
+  if (came !== undefined) { s.arrived.delete(key); chunkCacheRecord(from === 'cache' ? 'first:cache' : 'first:relay', d.now() - came) }
   host?.redisplay(key)
 }
 

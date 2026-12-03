@@ -129,6 +129,7 @@ export const MOVED_PREFIXES: readonly string[] = [
   // Settings > Interface > People pointers and No HUD per player (store/hudSwitches.ts): on or off.
   'onosendai:people-pointers:',
   'onosendai:no-hud:',
+  'onosendai:xor-bits:',
 ]
 
 /**

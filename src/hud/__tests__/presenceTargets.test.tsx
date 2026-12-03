@@ -34,6 +34,9 @@ import { usePresence, type Person } from '../../store/usePresence'
 import { useMutes } from '../../store/useMutes'
 import { useProfileView } from '../../store/useProfileView'
 import { PresenceChip } from '../PresenceChip'
+import { useStatusPanel } from '../statusPanels'
+import { useChainUi } from '../../store/useChainUi'
+import { useShards } from '../../store/useShards'
 import { mount, textOf, type Mounted } from '../../test/elementRoot'
 import type { Position } from '../../lib/space'
 
@@ -146,5 +149,31 @@ describe('a picture in the list opens the profile', () => {
     ;(pictures(chip)[0].props.onClick as (e: { stopPropagation: () => void; preventDefault: () => void }) => void)({ stopPropagation: () => {}, preventDefault: () => {} })
     expect(useProfileView.getState().pubkey).toBe(STRANGER)
     expect(useCyberspace.getState().targets[STRANGER]).toBeUndefined()
+  })
+})
+
+describe('one status-row panel open at a time (owner, 2026-12-03: "we shouldn\'t be able to open multiple of these at a time")', () => {
+  it('opening the CHAIN explorer (its chip or its key) closes the list; tapping the chip again closes the explorer', async () => {
+    useChainUi.setState({ explorerOpen: false })
+    chip = await mount(<PresenceChip />)
+    await open(chip)
+    useChainUi.setState({ explorerOpen: true })
+    await vi.waitFor(() => expect(head(chip!).props['aria-expanded']).toBe(false))
+    expect(rowButtons(chip)).toHaveLength(0)
+    await open(chip)
+    expect(useChainUi.getState().explorerOpen).toBe(false)
+  })
+
+  it('NEARBY opening closes the list, and the list unmounted (the chips folded away) is closed when it comes back', async () => {
+    chip = await mount(<PresenceChip />)
+    await open(chip)
+    useShards.getState().setNearbyOpen(true)
+    await vi.waitFor(() => expect(head(chip!).props['aria-expanded']).toBe(false))
+    useShards.getState().setNearbyOpen(false)
+    await open(chip)
+    await chip.unmount()
+    expect(useStatusPanel.getState().open).toBeNull()
+    chip = await mount(<PresenceChip />)
+    expect(head(chip).props['aria-expanded']).toBe(false)
   })
 })

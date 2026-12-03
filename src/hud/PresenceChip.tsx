@@ -12,6 +12,7 @@
  * closing it comes back to the list, still open.
  */
 
+import { setStatusPanel, useStatusPanel, useStatusPanelOpen } from './statusPanels'
 import { useEffect, useState } from 'react'
 import { ModalClose } from './ui/ModalClose'
 import { Users } from 'lucide-react'
@@ -107,8 +108,14 @@ export function PresenceChip(): JSX.Element | null {
   // sector than your own position, the count is about somewhere you are not,
   // so the chip steps aside.
   const away = useCyberspace(awayFromOwnSector)
-  const [open, setOpen] = useState(false)
-  useEffect(() => { if (away) setOpen(false) }, [away])
+  // One status-row panel open at a time (hud/statusPanels.ts): opening this closes the CHAIN explorer, NEARBY or the notices.
+  const open = useStatusPanelOpen('people')
+  const setOpen = (next: boolean | ((was: boolean) => boolean)): void => {
+    setStatusPanel('people', typeof next === 'function' ? next(useStatusPanel.getState().open === 'people') : next)
+  }
+  useEffect(() => { if (away) setStatusPanel('people', false) }, [away])
+  // Unmounted (the chips folded away, the row redrawn), the list is closed, as it was when it lived in the chip.
+  useEffect(() => () => setStatusPanel('people', false), [])
   // The open list is a chip on the Escape stack (arkinox, 2026-10-01).
   useEscape('chip', open, () => setOpen(false))
   // Lit for a few seconds after an arrival, then back to plain.
@@ -145,7 +152,7 @@ export function PresenceChip(): JSX.Element | null {
         <span className="statchip__n">{others.length > 0 ? others.length : loading ? '…' : 0}</span>
       </button>
       {open && (
-        <div className="hyperbar presence is-open presence--drop">
+        <div className="hyperbar presence is-open presence--drop hudplate chamfered">
           <div className="presence__droptop">
             <span className="hyperbar__label">{label}</span>
             <ModalClose onClose={() => setOpen(false)} title="Close (Esc)" />

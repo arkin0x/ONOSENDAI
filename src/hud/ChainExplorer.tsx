@@ -49,6 +49,8 @@
  * head, and the chip is the same size with it and without.
  */
 
+// One status-row panel open at a time: the explorer's flag is wired to the others there.
+import './statusPanels'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, GitMerge, Link2, MessageCircle, RefreshCw, TriangleAlert, Upload, type LucideIcon } from 'lucide-react'
 import { LiveChip, LiveSwitch } from './LiveSwitch'
@@ -502,12 +504,12 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
       ))}
 
       {open && !action && (
-        <div className="explorer__body">
+        <div className="explorer__body hudplate chamfered">
           <LiveSwitch kept={chipState.startsWith('local:') ? Number(chipState.slice(6)) : 0} />
         </div>
       )}
       {open && action && (
-        <div className={`explorer__body ${atHead || building ? '' : 'is-history'}`}>
+        <div className={`explorer__body hudplate chamfered${atHead || building ? '' : ' is-history'}`}>
           {/* The counts the closed chip no longer prints, first, as mocked. */}
           <div className="explorer__count">
             <b>{(index + 1).toLocaleString('en-US')} / {actions.length.toLocaleString('en-US')}</b>

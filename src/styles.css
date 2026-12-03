@@ -853,6 +853,37 @@ body {
   /* The stack's left edge on the page: its inset, or the safe area where that is wider. */
   --instruments-x: max(var(--instruments-left), env(safe-area-inset-left, 0px));
 }
+/* ---------- The HUD plate (owner, 2026-12-03: "the new chips look excellent. I want every hud element to have the same style") ----------
+ *
+ * The status row's chips (#1081) as one set of tokens and one class, so the
+ * row, the fold arrow, XOR BITS, the compass dock and the panels the row
+ * opens can never drift apart: a dark translucent plate, a thin cyan line,
+ * the house chamfer (hud/ui/chamfer.css: class "chamfered" draws the line),
+ * square corners, the letterspaced mono label in white with the dark edge
+ * every word over the scene has. Attention colours are accents on the line
+ * or an icon, never a frame of their own. An element sets its own --chamfer
+ * (7px on a 44px chip, smaller on a smaller one) after this rule.
+ */
+:root {
+  --hudplate-line: rgba(0, 229, 255, 0.4);
+  --hudplate-fill: rgba(4, 10, 16, 0.82);
+  --hudplate-press: rgba(0, 229, 255, 0.22);
+  --hudplate-chamfer: 7px;
+}
+.hudplate {
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: var(--hudplate-line);
+  --fill: var(--hudplate-fill);
+  border: 0;
+  border-radius: 0;
+  backdrop-filter: blur(6px);
+  font-family: var(--mono);
+  letter-spacing: 0.16em;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+.hudplate:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+
 .instruments {
   position: absolute;
   /* The safe-area insets are 0 while the page does not reach under a notch
@@ -907,36 +938,37 @@ body {
   --fold-ease-in: cubic-bezier(0.16, 1, 0.3, 1);
   --fold-glide: cubic-bezier(0.65, 0, 0.35, 1);
 }
-.instruments--leaving .instruments__group > *,
-.instruments--arriving .instruments__group > * {
+.instruments--leaving .instruments__group:not(.instruments__group--return) > *,
+.instruments--arriving .instruments__group:not(.instruments__group--return) > * {
   translate: calc(-100% - var(--instruments-x) - var(--hud-shift-l, 0px) - 24px) 0;
   opacity: 0;
 }
 /* Nothing on a chip on its way out or in takes a tap, its own buttons included. */
-.instruments--leaving .instruments__group *,
-.instruments--arriving .instruments__group * { pointer-events: none !important; }
-.instruments--leaving .instruments__group > * {
+.instruments--leaving .instruments__group:not(.instruments__group--return) *,
+.instruments--arriving .instruments__group:not(.instruments__group--return) * { pointer-events: none !important; }
+.instruments--leaving .instruments__group:not(.instruments__group--return) > * {
   transition:
     translate var(--fold-slide) var(--fold-ease-out) calc(var(--chip-i, 0) * var(--fold-step)),
     opacity var(--fold-slide) ease-in calc(var(--chip-i, 0) * var(--fold-step));
 }
-.instruments--arriving .instruments__group > * { transition: none; }
-.instruments--entering .instruments__group > * {
+.instruments--arriving .instruments__group:not(.instruments__group--return) > * { transition: none; }
+.instruments--entering .instruments__group:not(.instruments__group--return) > * {
   transition:
     translate var(--fold-slide) var(--fold-ease-in) calc(var(--chip-i, 0) * var(--fold-step)),
     opacity var(--fold-slide) ease-out calc(var(--chip-i, 0) * var(--fold-step));
 }
 
+/* A mode's working bars (the return group: BUILD's bar, a view's RETURN) never fold (owner, 2026-12-03). With the row
+   gone above them they glide up to the top by --fold-dy (hud/ChipFold.tsx prepareMove), as the arrow glides, and back
+   down when the row returns: at rest no translate, so they land with nothing moving. */
+.instruments--leaving .instruments__group--return > *,
+.instruments--arriving .instruments__group--return > * { translate: 0 var(--fold-dy, 0px); }
+.instruments--leaving .instruments__group--return > * { transition: translate 300ms var(--fold-glide) 40ms; }
+.instruments--entering .instruments__group--return > * { transition: translate 320ms var(--fold-glide); }
+
 .chipfold {
   --cf-w: 40px;
   --cf-h: 26px;
-  /* How far the point reaches in from the blade's end. */
-  --cf-p: 9px;
-  --cf-line: rgba(0, 229, 255, 0.78);
-  --cf-glow: rgba(0, 229, 255, 0.34);
-  --cf-left: polygon(var(--cf-p) 0, 100% 0, 100% 50%, 100% 100%, var(--cf-p) 100%, 0 50%);
-  --cf-right: polygon(0 0, calc(100% - var(--cf-p)) 0, 100% 50%, calc(100% - var(--cf-p)) 100%, 0 100%, 0 50%);
-  --cf-shape: var(--cf-left);
   position: relative;
   flex: none;
   width: var(--cf-w);
@@ -950,95 +982,62 @@ body {
   pointer-events: auto;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  filter: drop-shadow(0 0 5px var(--cf-glow)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
-  transition: filter 200ms ease;
 }
-/* A finger's worth to tap (about 44 by 40), the blade drawn its own size: short of the chip above, in the stack's 8px gap. */
-.chipfold::after { content: ''; position: absolute; inset: -7px -2px; }
-.chipfold--out { --cf-shape: var(--cf-right); }
+/* A finger's 44 by 44 to tap, the plate drawn its own size: 7px over it, in the stack's 8px gap, the rest under it. */
+.chipfold::after { content: ''; position: absolute; inset: -7px -2px -11px; }
 .instruments--leaving .chipfold,
 .instruments--arriving .chipfold { translate: 0 var(--fold-dy, 0px); }
-.instruments--leaving .chipfold { transition: filter 200ms ease, translate 300ms var(--fold-glide) 40ms; }
-.instruments--entering .chipfold { transition: filter 200ms ease, translate 320ms var(--fold-glide); }
+.instruments--leaving .chipfold { transition: translate 300ms var(--fold-glide) 40ms; }
+.instruments--entering .chipfold { transition: translate 320ms var(--fold-glide); }
 
+/* The plate: the status row's chip (the house chamfer, the HUD plate's line and fill: .hudplate), the chevron the way
+   it goes (owner, 2026-12-03: "I want every hud element to have the same style"). */
 .chipfold__plate {
   position: absolute;
   inset: 0;
-  background: linear-gradient(100deg, var(--cf-line), rgba(0, 229, 255, 0.34) 70%, var(--cf-line));
-  clip-path: var(--cf-shape);
-  transition: clip-path 320ms var(--fold-glide), background 200ms ease;
+  --chamfer: 6px;
 }
-/* The glass, a pixel inside the line under the same cut. */
-.chipfold__plate::before {
-  content: '';
-  position: absolute;
-  inset: 1px;
-  clip-path: var(--cf-shape);
-  background:
-    linear-gradient(180deg, rgba(0, 229, 255, 0.1), transparent 55%),
-    rgba(5, 12, 20, 0.86);
-  transition: clip-path 320ms var(--fold-glide), background 160ms ease;
-}
-/* The spine: a lit stroke along the flat edge, the side that holds the stack. */
-.chipfold__plate::after {
-  content: '';
-  position: absolute;
-  top: 7px;
-  bottom: 7px;
-  left: calc(100% - 5px);
-  width: 2px;
-  background: var(--accent, #00e5ff);
-  box-shadow: 0 0 6px var(--accent, #00e5ff);
-  opacity: 0.75;
-  transition: left 320ms var(--fold-glide);
-}
-.chipfold--out .chipfold__plate::after { left: 3px; }
-
-/* What the blade holds, in the part the point does not take. */
 .chipfold__body {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: var(--cf-p);
-  right: 4px;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 3px;
-  transition: left 320ms var(--fold-glide), right 320ms var(--fold-glide);
 }
-.chipfold--out .chipfold__body { left: 4px; right: var(--cf-p); flex-direction: row-reverse; }
 .chipfold__icons { position: relative; width: 16px; height: 16px; flex: none; }
 .chipfold__icon {
   position: absolute;
   inset: 0;
-  filter: drop-shadow(0 0 1px #000) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9));
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9));
   transition: opacity 220ms ease, scale 220ms ease, translate 160ms ease;
 }
 /* The point turns by a fade, one chevron for the other. */
 .chipfold__icon--r { opacity: 0; scale: 0.6; }
 .chipfold--out .chipfold__icon--l { opacity: 0; scale: 0.6; }
 .chipfold--out .chipfold__icon--r { opacity: 1; scale: 1; }
-/* U, printed where there is a keyboard; on a touch screen the blade is the chevron alone. */
+.chipfold--out .chipfold__body { flex-direction: row-reverse; }
+/* U, printed where there is a keyboard; on a touch screen the plate is the chevron alone. */
 .chipfold__key { display: none; }
 @media (hover: hover) and (pointer: fine) {
   .chipfold { --cf-w: 48px; }
   .chipfold__key {
     display: block;
-    font-family: 'Monaspace Krypton', var(--mono);
+    font-family: var(--mono);
     font-size: 8px;
     line-height: 1;
-    letter-spacing: 0;
-    color: rgba(200, 245, 255, 0.72);
-    text-shadow: 0 0 1px #000;
+    letter-spacing: 0.16em;
+    color: var(--dim);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
   }
-  .chipfold:hover { --cf-line: rgba(0, 229, 255, 0.95); --cf-glow: rgba(0, 229, 255, 0.5); }
+  .chipfold:hover .chipfold__plate { --border-c: var(--accent, #00e5ff); }
   /* A pull toward where it goes. */
   .chipfold:hover .chipfold__icon--l { translate: -1.5px 0; }
   .chipfold:hover .chipfold__icon--r { translate: 1.5px 0; }
 }
-.chipfold:active .chipfold__plate::before { background: rgba(0, 229, 255, 0.28); }
-.chipfold:focus-visible { outline: 1px solid #fff; outline-offset: 3px; }
+.chipfold:active .chipfold__plate { --fill: var(--hudplate-press); }
+.chipfold:focus-visible { outline: none; }
+.chipfold:focus-visible .chipfold__plate { --border-w: 2px; --border-c: #fff; }
 /* Something waits behind the folded blade: unread notifications, or a chip that stops you. */
 .chipfold__pip {
   position: absolute;
@@ -1054,16 +1053,19 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   /* A fade instead of the slide and the glide. */
-  .instruments--leaving .instruments__group > *,
-  .instruments--arriving .instruments__group > * { translate: none; }
-  .instruments--leaving .instruments__group > *,
-  .instruments--entering .instruments__group > * { transition: opacity 180ms ease; }
+  .instruments--leaving .instruments__group:not(.instruments__group--return) > *,
+  .instruments--arriving .instruments__group:not(.instruments__group--return) > * { translate: none; }
+  .instruments--leaving .instruments__group:not(.instruments__group--return) > *,
+  .instruments--entering .instruments__group:not(.instruments__group--return) > * { transition: opacity 180ms ease; }
+  /* The working bars jump to their place, no glide. */
+  .instruments--leaving .instruments__group--return > *,
+  .instruments--arriving .instruments__group--return > * { translate: none; }
   .instruments--leaving .chipfold,
   .instruments--arriving .chipfold { translate: none; opacity: 0; }
   .instruments--leaving .chipfold { transition: opacity 180ms ease; }
   .instruments--hidden .chipfold,
   .instruments--entering .chipfold { transition: opacity 180ms ease; }
-  .chipfold__plate, .chipfold__plate::before, .chipfold__plate::after, .chipfold__body { transition: none; }
+  .chipfold__icon { transition: none; }
 }
 /* A sticky toast's way out: the whole chip dismisses, the ✕ says so. */
 .toast__dismiss {
@@ -1092,13 +1094,36 @@ body {
   text-shadow: 0 0 3px var(--bg), 0 0 4px currentColor, 0 0 12px currentColor;
 }
 
-/* The heading doubles as the control, so it is the same chip as CONTROLS: one
- * rule, not a second family that happens to be similar. It used to set its own
- * type, padding and radius and came out smaller, tighter and in the world font,
- * which read as a different kind of thing from the chip across the screen. */
+/* The heading doubles as the control: the HUD plate (.hudplate), as the status row's chips are (owner, 2026-12-03:
+ * "XOR BITS ... don't yet have the new style"). The plate keeps the old chip's size (29px tall); the button round it
+ * is a 44px tall tap area, its extra height taken back by its margins so nothing beside it moves. */
 .bits__toggle {
   pointer-events: auto;
+  height: 44px;
+  margin: -7.5px 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
 }
+.bits__plate {
+  height: 29px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  --chamfer: 6px;
+  font-size: 9px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.bits__toggle.is-open .bits__plate { --border-c: var(--accent, #00e5ff); }
+.bits__toggle:active .bits__plate { --fill: var(--hudplate-press); }
+.bits__toggle:focus-visible { outline: none; }
+.bits__toggle:focus-visible .bits__plate { --border-w: 2px; --border-c: #fff; }
 
 .bits__grid {
   display: flex;
@@ -1218,19 +1243,17 @@ body {
   /* Never wider than the screen: on a phone the rail gives way, not the
    * buttons, and the detail lines wrap rather than running off the edge. */
   max-width: calc(100vw - 16px);
-  padding: 6px 8px 7px;
-  border-radius: 7px;
-  background: rgba(6, 14, 22, 0.55);
-  border: 1px solid rgba(0, 229, 255, 0.18);
-  backdrop-filter: blur(6px);
+  padding: 8px 10px 9px;
+  /* The HUD plate (.hudplate, class chamfered in hud/ChainExplorer.tsx), as the chip that opens it (owner, 2026-12-03). */
+  background: var(--fill);
   pointer-events: auto;
   text-shadow: none;
 }
 
-/* In history the block turns amber, the same color the cursor goes when it is
+/* In history the line turns amber, the same color the cursor goes when it is
  * somewhere the avatar is not: you are looking at a place you are not at. */
 .explorer__body.is-history {
-  border-color: rgba(255, 176, 32, 0.45);
+  --border-c: rgba(255, 176, 32, 0.6);
 }
 
 .explorer__row {
@@ -6452,11 +6475,16 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .compass-3d--tappable {
   pointer-events: auto;
   cursor: pointer;
-  border-radius: 12px;
-  border: 1px solid rgba(0, 229, 255, 0.28);
-  background: rgba(6, 14, 22, 0.55);
-  backdrop-filter: blur(6px);
   touch-action: none;
+  /* The plate is its own element behind the canvas (.compass-3d__plate): the HUD plate, as the status row's chips. */
+  isolation: isolate;
+}
+.compass-3d__plate {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  --chamfer: 9px;
+  pointer-events: none;
 }
 
 .viewmenu {
@@ -18399,13 +18427,13 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   white-space: nowrap;
   cursor: pointer;
   touch-action: none;
-  --chamfer: 7px;
-  --border-c: rgba(0, 229, 255, 0.4);
-  --fill: rgba(4, 10, 16, 0.82);
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: var(--hudplate-line);
+  --fill: var(--hudplate-fill);
   backdrop-filter: blur(6px);
 }
 .explorer__toggle--compact.is-open { --border-c: var(--accent, #00e5ff); }
-.explorer__toggle--compact:active { --fill: rgba(0, 229, 255, 0.22); }
+.explorer__toggle--compact:active { --fill: var(--hudplate-press); }
 .explorer__toggle--compact:focus-visible { --border-w: 2px; --border-c: #fff; }
 /* The walk ahead's red line is the chamfer's own line here, never a rounded box clipped at the cuts. */
 .explorer__toggle--compact.has-ahead::after { display: none; }
@@ -18479,12 +18507,12 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   white-space: nowrap;
   cursor: pointer;
   touch-action: manipulation;
-  --chamfer: 7px;
-  --border-c: rgba(0, 229, 255, 0.3);
-  --fill: rgba(4, 10, 16, 0.78);
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: var(--hudplate-line);
+  --fill: var(--hudplate-fill);
   backdrop-filter: blur(6px);
 }
-.statchip:active { --fill: rgba(0, 229, 255, 0.22); }
+.statchip:active { --fill: var(--hudplate-press); }
 .statchip:focus-visible { --border-w: 2px; --border-c: #fff; }
 .statchip--nearby svg { color: #5ff3ff; }
 .statchip--presence svg { color: #ffb020; }
@@ -18492,16 +18520,24 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .statchip.is-open { --border-c: var(--accent, #00e5ff); }
 .statchip.is-arrival { --border-c: rgba(255, 176, 32, 0.9); }
 .statchip__plus { color: #ff8a1f; font-size: 9.5px; font-weight: 700; }
-/* The names, dropped under the row from its left edge (the row itself never grows). */
+/* The names, under the row from its left edge, in the stack's flow (owner, 2026-12-03: an open panel never lies over
+   XOR BITS, the notices or the fold arrow; they move down under it). The row's chips keep their places: a zero-high
+   break (::after, a whole line) puts the panel on a line of its own after them. The HUD plate, as the chips: the
+   amber is the people icon's accent, not a frame. */
+.statusrow:has(> .statchip-wrap > .presence--drop)::after { content: ''; order: 98; flex: 0 0 100%; height: 0; }
 .presence--drop {
-  position: absolute;
-  top: calc(var(--row-h) + 6px);
-  left: 0;
-  z-index: 3;
+  position: relative;
+  order: 99;
+  margin-top: -6px;
   width: max-content;
   min-width: 220px;
-  max-width: calc(100vw - var(--instruments-x) - 12px);
-  border-color: rgba(255, 176, 32, 0.5);
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--fill);
+  --chamfer: var(--hudplate-chamfer);
 }
 .presence__droptop { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 8px 2px 12px; }
 /* A notice: one line under the row, in its colour, a tap does what the words say. */

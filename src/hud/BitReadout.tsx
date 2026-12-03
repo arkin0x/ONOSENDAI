@@ -96,8 +96,9 @@ export function BitReadout(): JSX.Element {
 
   return (
     <div className="bits">
+      {/* The HUD plate (styles.css .hudplate), drawn its old size inside a 44px tall tap area. */}
       <button
-        className="chip bits__toggle"
+        className={`bits__toggle${open ? ' is-open' : ''}`}
         onContextMenu={(e) => e.preventDefault()}
         /* pointerdown, swallowed, which is how the controls chip does it: a tap
            here must not also reach the canvas and toggle the pad. */
@@ -105,7 +106,7 @@ export function BitReadout(): JSX.Element {
         aria-label={open ? 'Hide XOR readout' : 'Show XOR readout'}
         aria-pressed={open}
       >
-        XOR {hex ? 'HEX' : 'BITS'}{open ? ` ${scaleExp}..${scaleExp + WINDOW_BITS - 1}` : ''}
+        <span className="bits__plate hudplate chamfered">XOR {hex ? 'HEX' : 'BITS'}{open ? ` ${scaleExp}..${scaleExp + WINDOW_BITS - 1}` : ''}</span>
       </button>
 
       {open && (

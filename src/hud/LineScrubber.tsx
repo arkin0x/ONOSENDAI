@@ -253,7 +253,7 @@ export function LineScrubber(): JSX.Element {
       )}
 
       {open && ready && (
-        <div className="explorer__body">
+        <div className="explorer__body hudplate chamfered">
           <span className="linescrub__headline">{spectating ? 'THEIR STATION' : 'FROM YOUR STATION'}</span>
           <div className="linescrub__fromrow">
             <span className="explorer__type">{station ? `BLOCK ${station.height}` : 'NO BLOCKS YET'}</span>

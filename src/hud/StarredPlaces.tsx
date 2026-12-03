@@ -15,8 +15,8 @@
  * you here to find it, and a folded list would hide it one tap deeper.
  */
 
-import { useState } from 'react'
-import { Check, Pencil } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Check, Pencil, Undo2 } from 'lucide-react'
 import { parseViewAt, type ViewTarget } from '../lib/viewAt'
 import { NICKNAME_MAX, placeName, starredWhen, type StarredPlace } from '../lib/starred'
 import { useStarred } from '../store/useStarred'
@@ -24,27 +24,50 @@ import { Explanation } from './Explanation'
 
 export function StarredPlaces({ onGo }: { onGo: (place: StarredPlace, target: ViewTarget) => void }): JSX.Element {
   const places = useStarred((s) => s.places)
+  const removed = useStarred((s) => s.removed)
   const [open, setOpen] = useState(true)
   // The row being renamed, by its key, and what is typed in it.
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const now = Date.now()
   const keyOf = (p: StarredPlace): string => `${p.plane}:${p.input}`
+  // UNDO goes once its time is up; the removal holds (as SAVED's PLACES does, terrain/SavedPlaces.tsx).
+  useEffect(() => {
+    if (!removed) return
+    const t = setTimeout(() => useStarred.getState().expireUndo(), Math.max(0, removed.until - Date.now()))
+    return () => clearTimeout(t)
+  }, [removed])
+  // The place just removed keeps its row, as one line with UNDO (review of #1095: the same UNDO as SAVED's).
+  const rows: Array<{ p: StarredPlace; gone: boolean }> = places.map((p) => ({ p, gone: false }))
+  if (removed && !places.some((p) => keyOf(p) === keyOf(removed.place))) {
+    rows.push({ p: removed.place, gone: true })
+    rows.sort((a, b) => b.p.at - a.p.at)
+  }
 
   return (
     <div className="viewat__recent starred">
       <button className="viewat__toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         STARRED PLACES{places.length > 0 ? ` (${places.length})` : ''} <span className="viewat__caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
       </button>
-      {open && places.length === 0 && (
+      {open && rows.length === 0 && (
         <p className="starred__empty">
           None yet. Move the cursor or the view off your avatar, press the star at the bottom of the screen, then SAVE THIS COORD.
         </p>
       )}
-      {open && places.length > 0 && (
+      {open && rows.length > 0 && (
         <ul className="viewat__list starred__list">
-          {places.map((p) => {
+          {rows.map(({ p, gone }) => {
             const name = placeName(p)
+            if (gone) {
+              return (
+                <li key={`gone:${keyOf(p)}`}>
+                  <span className="viewat__item starred__removed" role="status">Removed {name}</span>
+                  <button className="viewat__forget starred__undo" title={`Put ${name} back`} aria-label={`Undo: put ${name} back`} onClick={() => useStarred.getState().undoRemove()}>
+                    <Undo2 size={11} strokeWidth={2.25} aria-hidden />UNDO
+                  </button>
+                </li>
+              )
+            }
             if (editing === keyOf(p)) {
               const save = (): void => { useStarred.getState().rename(p, draft); setEditing(null) }
               return (
@@ -98,9 +121,9 @@ export function StarredPlaces({ onGo }: { onGo: (place: StarredPlace, target: Vi
                 </button>
                 <button
                   className="viewat__forget"
-                  title={`Remove ${name} from Starred Places`}
+                  title={`Remove ${name} from Starred Places (UNDO follows)`}
                   aria-label={`Remove ${name} from Starred Places`}
-                  onClick={() => useStarred.getState().remove(p)}
+                  onClick={() => useStarred.getState().removeUndoable(p)}
                 >×</button>
               </li>
             )

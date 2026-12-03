@@ -6,8 +6,11 @@
  * - a claim on a desktop asks for the lock on the scene's canvas; on touch
  *   it does nothing;
  * - captured, the mouse turns WALK's view as a drag does (lib/walkLook.ts);
- * - a menu, a dialog or a mode's own panel opening frees it; nothing takes
- *   it again until a click on the scene;
+ * - a menu, a dialog or a mode's card opening keeps it captured and shows
+ *   the yellow triangle (hooks/virtualCursor.ts): the mouse moves the
+ *   triangle, never the view, until the card closes, when the look resumes
+ *   with no click; Esc frees it; a mode's own reason to free it frees it,
+ *   and nothing takes it again until a click on the scene;
  * - the last claim gone frees it a beat later; a claim handed from TERRAIN
  *   to WALK in the same beat keeps it;
  * - WALK (freeOnClick): a click while captured frees the mouse and is
@@ -17,8 +20,9 @@
  * - TERRAIN's claim goes through the same module, and its hint is said once;
  * - the Esc that frees the mouse closes nothing (hooks/useKeyboard.ts);
  * - a key closing the card it opened takes the mouse back with no click
- *   (owner, 2026-12-03), at once or a moment later while the card leaves;
- *   never with something else open, no mode wanting it, or on touch.
+ *   (owner, 2026-12-03) when Esc freed it meanwhile, at once or a moment
+ *   later while the card leaves; never with something else open, no mode
+ *   wanting it, or on touch.
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -43,6 +47,7 @@ import {
   lateCaptureAllowed, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock,
 } from '../useMouseLock'
 import { registerEscape } from '../useEscape'
+import { armVirtualCursor, resetVirtualCursorForTests, virtualCursorAt, virtualCursorOn } from '../virtualCursor'
 import { clearWalkLook, takeWalkLook } from '../../lib/walkLook'
 import { WalkMouseLock } from '../../hud/WalkMouseLock'
 import { mount, textOf, type Host, type Mounted } from '../../test/elementRoot'
@@ -92,9 +97,14 @@ beforeEach(() => {
   // The window: this realm's timers, with its own listeners and a desktop's (or a phone's) pointer.
   const w = globalThis as unknown as Record<string, unknown>
   w.matchMedia = () => ({ matches: fine })
+  w.innerWidth = 1280
+  w.innerHeight = 800
   w.addEventListener = win.addEventListener.bind(win)
   w.removeEventListener = win.removeEventListener.bind(win)
   resetMouseLockForTests()
+  resetVirtualCursorForTests()
+  // The triangle hears the window first, as boot.tsx arms it (once: it stays).
+  armVirtualCursor()
   clearWalkLook()
   ;(stores.cs as { setState: (s: object) => void }).setState({ walking: false })
   ;(stores.terrain as { setState: (s: object) => void }).setState({ active: false, sheet: false })
@@ -102,6 +112,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   resetMouseLockForTests()
+  resetVirtualCursorForTests()
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -150,29 +161,91 @@ describe('a claim', () => {
     expect(takeWalkLook(10)).toEqual([0, 0])
   })
 
-  it('a menu, a dialog or the mode\'s own panel opening frees the mouse, and nothing takes it again by itself', () => {
+  it('a menu, a dialog or the mode\'s card opening keeps the mouse captured and shows the triangle, within a frame', () => {
     let sheet = false
-    claimMouseLock({ busy: () => sheet })
+    claimMouseLock({ card: () => sheet })
     const off = registerEscape('menu', () => {})
-    vi.advanceTimersByTime(250)
-    expect(mouseLocked()).toBe(false)
+    vi.advanceTimersByTime(20)
+    expect(mouseLocked()).toBe(true)
+    expect(virtualCursorOn()).toBe(true)
+    expect(doc.exitPointerLock).not.toHaveBeenCalled()
     off()
+    vi.advanceTimersByTime(20)
+    expect(virtualCursorOn()).toBe(false)
+    expect(mouseLocked()).toBe(true)
+    // A dialog over everything.
+    modal = true
+    vi.advanceTimersByTime(20)
+    expect(virtualCursorOn()).toBe(true)
+    modal = false
+    vi.advanceTimersByTime(20)
+    expect(virtualCursorOn()).toBe(false)
+    // The mode's card (TERRAIN's bag).
+    sheet = true
+    vi.advanceTimersByTime(20)
+    expect(virtualCursorOn()).toBe(true)
+    sheet = false
+    vi.advanceTimersByTime(20)
+    expect(virtualCursorOn()).toBe(false)
+    expect(mouseLocked()).toBe(true)
+    expect(canvas.requestPointerLock).toHaveBeenCalledTimes(1)
+    expect(doc.exitPointerLock).not.toHaveBeenCalled()
+  })
+
+  it('while the triangle shows the mouse moves it, never the view; the card closed, the mouse looks again with no click', () => {
+    claimMouseLock()
+    modal = true
+    vi.advanceTimersByTime(20)
+    const before = virtualCursorAt()
+    // The triangle's own listener is on the window; the look's is on the document. Both hear the same move here.
+    win.fire('pointermove', { pointerType: 'mouse', movementX: 40, movementY: 12 })
+    doc.fire('pointermove', { pointerType: 'mouse', movementX: 40, movementY: 12 })
+    expect(takeWalkLook(10)).toEqual([0, 0])
+    expect(virtualCursorAt()).toEqual({ x: before.x + 40, y: before.y + 12 })
+    // A move in the moment a card opens, before the frame shows the triangle, does not turn the view either.
+    modal = false
+    vi.advanceTimersByTime(20)
+    modal = true
+    doc.fire('pointermove', { pointerType: 'mouse', movementX: 25, movementY: 0 })
+    expect(takeWalkLook(10)).toEqual([0, 0])
+    modal = false
+    vi.advanceTimersByTime(20)
+    expect(virtualCursorOn()).toBe(false)
+    doc.fire('pointermove', { pointerType: 'mouse', movementX: 30, movementY: 0 })
+    expect(takeWalkLook(10)[0]).toBeCloseTo(30)
+    expect(canvas.requestPointerLock).toHaveBeenCalledTimes(1)
+  })
+
+  it('Esc frees the real pointer over a card: the triangle goes, the card stays, and that Esc closes nothing', () => {
+    claimMouseLock()
+    const close = vi.fn()
+    const off = registerEscape('modal', close)
+    vi.advanceTimersByTime(20)
+    expect(virtualCursorOn()).toBe(true)
+    // The browser frees the mouse on Esc.
+    doc.exitPointerLock()
+    expect(virtualCursorOn()).toBe(false)
+    expect(escFreedMouse()).toBe(true)
+    vi.advanceTimersByTime(20)
+    expect(virtualCursorOn()).toBe(false)
+    expect(close).not.toHaveBeenCalled()
+    off()
+  })
+
+  it('a mode\'s own reason to free the mouse (WALK\'s tutorial run, workshop, game world) still frees it, and nothing takes it again by itself', () => {
+    let busy = false
+    claimMouseLock({ busy: () => busy })
+    busy = true
+    vi.advanceTimersByTime(20)
+    expect(mouseLocked()).toBe(false)
+    expect(virtualCursorOn()).toBe(false)
+    busy = false
     vi.advanceTimersByTime(1000)
     expect(mouseLocked()).toBe(false)
     expect(canvas.requestPointerLock).toHaveBeenCalledTimes(1)
-    // A dialog over everything.
-    recapture()
+    // A dialog over everything, the mouse free: a click on the scene does not take it.
     modal = true
     expect(recapture()).toBe(false)
-    vi.advanceTimersByTime(250)
-    expect(mouseLocked()).toBe(false)
-    modal = false
-    // The mode's own (TERRAIN's bag).
-    recapture()
-    expect(mouseLocked()).toBe(true)
-    sheet = true
-    vi.advanceTimersByTime(250)
-    expect(mouseLocked()).toBe(false)
   })
 
   it('lets go a beat after the last claim goes, and a claim handed over in the same beat keeps the lock', async () => {
@@ -188,8 +261,9 @@ describe('a claim', () => {
     expect(mouseLocked()).toBe(false)
     expect(lockWanted()).toBe(false)
     expect(useMouseLock.getState()).toEqual({ wanted: false, locked: false })
-    // Every listener is gone with it.
-    expect(doc.count('pointerlockchange') + doc.count('pointermove') + win.count('pointerdown')).toBe(0)
+    // Every listener is gone with it, but the triangle's on the window, armed once for the page (boot.tsx).
+    expect(doc.count('pointerlockchange') + doc.count('pointermove')).toBe(0)
+    expect(win.count('pointerdown')).toBe(1)
   })
 
   it('remembers the Esc that just freed the mouse, briefly', () => {
@@ -202,11 +276,27 @@ describe('a claim', () => {
 })
 
 describe('a key closing its card (owner, 2026-12-03: "pressing G to close the Field Survey card should recapture the mouse")', () => {
+  it('the mouse kept over the card: the key only closes it, the triangle goes, and the mouse looks again', () => {
+    claimMouseLock()
+    modal = true
+    vi.advanceTimersByTime(20)
+    expect(virtualCursorOn()).toBe(true)
+    const close = vi.fn(() => { modal = false })
+    expect(closeAndRecapture(close)).toBe(false)
+    expect(close).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(20)
+    expect(virtualCursorOn()).toBe(false)
+    expect(mouseLocked()).toBe(true)
+    expect(canvas.requestPointerLock).toHaveBeenCalledTimes(1)
+    expect(doc.exitPointerLock).not.toHaveBeenCalled()
+  })
+
   it('takes the mouse back within the key press, once the card is gone', () => {
     claimMouseLock()
-    // The card opened: a dialog, and the mouse freed for it.
+    // The card opened, and Esc freed the mouse over it.
     modal = true
-    vi.advanceTimersByTime(250)
+    vi.advanceTimersByTime(20)
+    doc.exitPointerLock()
     expect(mouseLocked()).toBe(false)
     canvas.requestPointerLock.mockClear()
     const close = vi.fn(() => { modal = false })

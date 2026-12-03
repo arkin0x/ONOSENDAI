@@ -38,6 +38,7 @@ import { useWalk } from '../store/useWalk'
 import { terrainCursor } from '../scene/TerrainLayer'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
 import { HoldRing } from './HoldRing'
+import { virtualCursorOn } from '../hooks/virtualCursor'
 import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture } from '../hooks/useMouseLock'
 import { topEscape } from '../hooks/useEscape'
 import { leaveTerrain } from '../store/padMode'
@@ -172,7 +173,8 @@ export function terrainWheel(on: EventTarget): () => void {
   let acc = 0
   const wheel = (ev: Event): void => {
     const e = ev as WheelEvent
-    if (!mouseLocked() && !onScene(e)) return
+    // Over a card the triangle shows (hooks/virtualCursor.ts): the wheel scrolls the card, never the hotbar.
+    if (virtualCursorOn() || (!mouseLocked() && !onScene(e))) return
     const st = useTerrain.getState()
     if (st.sheet) return
     const d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1)
@@ -495,16 +497,18 @@ function onScene(e: Event): HTMLCanvasElement | null {
  * mouse when we enter terrain mode for proper mouse looking?"), shared with
  * WALK (hooks/useMouseLock.ts): on a desktop pointer only, never on touch.
  * Entering TERRAIN asks for the lock on the scene's canvas; Esc frees it;
- * a click on the scene takes it again; leaving TERRAIN, the bag, or a menu
- * or panel opening frees it. A refused lock is no harm: the mouse drags to
- * look as in WALK.
+ * a click on the scene takes it again; leaving TERRAIN frees it. The bag, a
+ * card, a menu or a panel opening keeps it, and the yellow triangle works
+ * them (hooks/virtualCursor.ts). A refused lock is no harm: the mouse drags
+ * to look as in WALK.
  */
 export { canLockMouse, escFreedMouse, mouseLocked } from '../hooks/useMouseLock'
 
 /** Capture the mouse for TERRAIN's visit; returns what lets it go. */
 export function terrainMouseLock(): () => void {
   return claimMouseLock({
-    busy: () => useTerrain.getState().sheet,
+    // The bag keeps the mouse captured, worked by the triangle (hooks/virtualCursor.ts).
+    card: () => useTerrain.getState().sheet,
     onLocked: (first) => { if (first) useTerrain.getState().say(LOCKED_HINT) },
   })
 }
@@ -527,7 +531,8 @@ export function terrainPointer(on: EventTarget): () => void {
     const e = ev as PointerEvent
     terrainInput.swallowTap = false
     const c = onScene(e)
-    if (!c || useTerrain.getState().sheet) return
+    // The triangle up over a card: a press is the card's, never a mine or a place (hooks/virtualCursor.ts).
+    if (!c || useTerrain.getState().sheet || virtualCursorOn()) return
     // The wheel pressed (owner: "clicking the mouse wheel should toggle off/on air placement"), captured or not: the number
     // under PLACE flips, and where it is hidden (no ghost belongs) a short word says so. Scrolling is a wheel event, not this.
     if (e.pointerType === 'mouse' && e.button === 1) {

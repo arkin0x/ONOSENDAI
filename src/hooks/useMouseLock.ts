@@ -21,18 +21,28 @@
  * work mode like TERRAIN"), so a click there only frees the mouse, and the
  * pointer is back to tap what it likes (freeOnClick).
  *
+ * A card, a panel, the menu, the chat or a dialog opening while the mouse is
+ * captured keeps it captured (owner, 2026-12-03: "can we keep the mouse
+ * captured even when the card opens?"): the yellow triangle stands in for
+ * the pointer over it (hooks/virtualCursor.ts), and the mouse does not turn
+ * the view while it shows. The card closing hides the triangle and the mouse
+ * looks again, with no click and no "press Esc" notice, since the capture
+ * was never lost. Esc frees the real pointer as ever. A mode's own reasons
+ * to leave the mouse free (WALK's tutorial run, workshop and game world,
+ * busy) still free it.
+ *
  * Only one mode claims at a time (TERRAIN rides WALK, and WALK's claim steps
  * aside while TERRAIN's is on), so a switch between them hands the claim
  * over: the lock is let go a beat after the last claim goes, and kept when
  * another claim takes its place in the same beat.
  *
- * A card a key opened and the same key closes (TERRAIN's FIELD SURVEY on G,
- * SAVED CHUNKS on G + Space, the bag on I) takes the mouse back as it closes,
- * with no click (owner, 2026-12-03: "pressing G to close the Field Survey card
- * should recapture the mouse automatically"): closeAndRecapture. The key
- * press is the gesture a browser asks for. The browser's own "press Esc"
- * notice shows each time; a page cannot turn it off. The menu's M is not one
- * of them: it never captures again (hooks/useMenuOpen.ts).
+ * With the mouse freed (Esc while a card was up), a card a key opened and
+ * the same key closes (TERRAIN's FIELD SURVEY on G, SAVED CHUNKS on G +
+ * Space, the bag on I) takes the mouse back as it closes, with no click
+ * (owner, 2026-12-03: "pressing G to close the Field Survey card should
+ * recapture the mouse automatically"): closeAndRecapture. The key press is
+ * the gesture a browser asks for; the browser's own "press Esc" notice shows
+ * then, which the triangle above spares in every other case.
  */
 
 import { useEffect } from 'react'
@@ -41,6 +51,7 @@ import { create } from 'zustand'
 import { topEscape } from './useEscape'
 import { walkLookBy } from '../lib/walkLook'
 import { SCENE_CANVAS } from '../scene/sceneCanvas'
+import { armVirtualCursor, startVirtualCursor, stopVirtualCursor, virtualCursorOn, virtualEventSending } from './virtualCursor'
 
 /** What TERRAIN says (once) and WALK shows (calmly) the first time the mouse is captured. */
 export const LOCKED_HINT = 'Esc to free the mouse'
@@ -49,8 +60,10 @@ export const FREED_HINT = 'Click to look'
 
 /** A mode's claim on the mouse. */
 export interface MouseLockClaim {
-  /** True while something of the mode's own is open over the scene (TERRAIN's bag): the mouse is freed for it. */
+  /** True while something of the mode's own needs the real pointer (WALK's tutorial run, workshop, game world): the mouse is freed for it. */
   busy?: () => boolean
+  /** True while a card of the mode's own is open over the scene (TERRAIN's bag): the mouse stays captured and the triangle works it. */
+  card?: () => boolean
   /** Called when the mouse is captured; `first` is true only for the page's first capture. */
   onLocked?: (first: boolean) => void
   /** WALK: a click while captured frees the mouse and does nothing else; a tap on open scene (recaptureOnTap) takes it again. */
@@ -102,9 +115,32 @@ export function lockSwallowedPress(): boolean {
 
 /** Whether something is open over the scene that needs the pointer: a menu, a panel, the chat, a dialog, or a mode's own. */
 export function lockBusy(): boolean {
+  return cardOpen() || freesMouse()
+}
+
+/** Whether a card is open over the scene that the triangle works with the mouse kept captured: a menu, a panel, the chat, a dialog, or a mode's card. */
+export function cardOpen(): boolean {
   if (topEscape() !== null) return true
   if (typeof document !== 'undefined' && document.querySelector?.('[aria-modal="true"]')) return true
+  return claims.some((c) => c.card?.() === true)
+}
+
+/** Whether a mode's own reason to leave the mouse free is on. */
+function freesMouse(): boolean {
   return claims.some((c) => c.busy?.() === true)
+}
+
+/**
+ * The captured mouse and what is open, squared up: a mode's reason to free
+ * it frees it; a card open shows the triangle; nothing open, or the mouse
+ * free, hides it. Run every frame while a mode wants the mouse, and on every
+ * change of the capture.
+ */
+export function syncCursor(): void {
+  if (!mouseLocked()) { stopVirtualCursor(); return }
+  if (freesMouse()) { stopVirtualCursor(); document.exitPointerLock(); return }
+  if (cardOpen()) startVirtualCursor()
+  else stopVirtualCursor()
 }
 
 /** The main scene's canvas, by its mark (scene/sceneCanvas.ts). */
@@ -232,32 +268,40 @@ function install(): () => void {
   }
   // A refused capture loses nothing: no Esc is swallowed for it.
   const refused = (): void => { held = mouseLocked(); sync() }
-  // Captured, the mouse looks as a drag on the scene does, in both modes.
+  // Captured, the mouse looks as a drag on the scene does, in both modes; never while a card is open (the triangle moves then).
   const move = (ev: Event): void => {
     const e = ev as PointerEvent
     if (e.pointerType && e.pointerType !== 'mouse') return
-    if (mouseLocked()) walkLookBy(e.movementX ?? 0, e.movementY ?? 0)
+    if (!mouseLocked() || virtualCursorOn() || virtualEventSending() || cardOpen()) return
+    walkLookBy(e.movementX ?? 0, e.movementY ?? 0)
   }
   // Every press starts unswallowed; in WALK a click while captured frees the mouse and is swallowed.
   const down = (ev: Event): void => {
+    // The triangle's own presses are on a card, never the scene's.
+    if (virtualEventSending()) return
     const e = ev as PointerEvent
     swallowed = false
     lastPointer = e.pointerType || 'mouse'
-    if (lastPointer === 'mouse' && e.button === 0 && mouseLocked() && claims.some((c) => c.freeOnClick)) {
+    if (lastPointer === 'mouse' && e.button === 0 && mouseLocked() && !virtualCursorOn() && claims.some((c) => c.freeOnClick)) {
       swallowed = true
       try { document.exitPointerLock() } catch { /* already free */ }
     }
   }
   document.addEventListener('pointerlockchange', change)
+  document.addEventListener('pointerlockchange', syncCursor)
   document.addEventListener('pointerlockerror', refused)
   document.addEventListener('pointermove', move, true)
   window.addEventListener('pointerdown', down, true)
-  // A menu, a panel, the chat, a dialog or the bag opening frees the mouse, so it can use them.
-  const watch = window.setInterval(() => {
-    if (mouseLocked() && lockBusy()) document.exitPointerLock()
-  }, 200)
+  // Every frame: a card opening or closing shows or hides the triangle within the frame; a mode's reason to free the mouse frees it.
+  const frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f: () => void) => setTimeout(f, 16) as unknown as number
+  const unframe = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : (id: number) => clearTimeout(id)
+  let raf = 0
+  const tick = (): void => { syncCursor(); raf = frame(tick) }
+  raf = frame(tick)
   return () => {
-    window.clearInterval(watch)
+    unframe(raf)
+    stopVirtualCursor()
+    document.removeEventListener('pointerlockchange', syncCursor)
     document.removeEventListener('pointerlockchange', change)
     document.removeEventListener('pointerlockerror', refused)
     document.removeEventListener('pointermove', move, true)
@@ -284,6 +328,7 @@ function releaseSoon(): void {
 export function claimMouseLock(claim: MouseLockClaim = {}): () => void {
   if (!canLockMouse()) return () => {}
   claims.push(claim)
+  armVirtualCursor()
   if (!uninstall) uninstall = install()
   useMouseLock.setState({ wanted: true, locked: mouseLocked() })
   if (!lockBusy()) lockMouse()

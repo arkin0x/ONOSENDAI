@@ -36,6 +36,45 @@
   box-sizing: border-box;
 }
 
+/* The mouse is the yellow triangle everywhere in the app, the cursor of the
+   first ONOSENDAI prototype (owner, 2026-12-03: "I dont want the look of the
+   cursor to switch between a normal mouse arrow and the yellow triangle. so
+   lets keep it the yellow arrow always"): buttons, links and text fields too
+   (a field still shows its caret where typing goes). The same picture, size
+   and hotspot (its lower point) as the triangle drawn while the mouse stays
+   captured over a card (.vcursor, hooks/virtualCursor.ts CURSOR_HOTSPOT), so
+   the swap between them never shows. Only for a mouse or a trackpad; the TV
+   stream's no-pointer rule below still wins. Art: public/cursor/,
+   scripts/cursor-art.mjs. */
+@media (hover: hover) and (pointer: fine) {
+  html,
+  html *,
+  html *::before,
+  html *::after {
+    cursor: url('/cursor/triangle-32.png') 16 29, auto !important;
+    cursor: -webkit-image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x) 16 29, auto !important;
+    cursor: image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x) 16 29, auto !important;
+  }
+}
+
+/* The triangle drawn in the real pointer's place while the mouse stays
+   captured over a card (hooks/virtualCursor.ts): one element, moved by a
+   transform, over everything, never in the way of what it points at. */
+.vcursor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 32px;
+  height: 32px;
+  z-index: 2147483647;
+  pointer-events: none;
+  display: none;
+  background: url('/cursor/triangle-32.png') 0 0 / 32px 32px no-repeat;
+  background-image: -webkit-image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
+  background-image: image-set(url('/cursor/triangle-32.png') 1x, url('/cursor/triangle-64.png') 2x, url('/cursor/triangle-128.png') 4x);
+  will-change: transform;
+}
+
 html,
 body,
 #root {

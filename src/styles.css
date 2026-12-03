@@ -5951,6 +5951,8 @@ select.avatars__input option:checked {
 .dcard__btn:disabled { opacity: 0.35; cursor: default; }
 .dcard__btn:focus-visible, .dcards__tile:focus-visible, .dstrip:focus-visible, .deploybar__deploy:focus-visible, .deploybar__cancel:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .dcard__typed { padding: 0; border: 0; border-bottom: 1px dashed rgba(200, 245, 255, 0.5); background: none; color: inherit; font: inherit; cursor: text; -webkit-touch-callout: none; }
+/* Typed values are not chamfered: the house white 2px line as an outline (Shift+A / Shift+D land on them too). */
+button.dcard__typed:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 14, 22, 0.9); border-bottom: 1px solid var(--accent); outline: none; }
 .dcard__fieldframe {
   flex: 1 1 auto;

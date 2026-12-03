@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { AIM_MS, DECK_KEYS, DECK_KEYS_TIP, cardIndex, deckKey, deckKeyDown, flipTo, nextFocus, settledCard, type DeckEnv } from '../deploy/DeployCards'
+import { AIM_MS, DECK_KEYS, aimMs, pointerBlur, DECK_KEYS_TIP, cardIndex, deckKey, deckKeyDown, flipTo, nextFocus, settledCard, type DeckEnv } from '../deploy/DeployCards'
 import { stripFor, type StripInput } from '../deploy/strip'
 import { CARD_ART } from '../deploy/cardArt'
 import { keyPress } from '../../hooks/useRepeatable'
@@ -61,9 +61,21 @@ describe('a flip slides once (owner, 2026-12-03: the current and next card "both
     expect(settledCard(2.2 * STEP, STEP, 10 * STEP, { i: 5, until: 500 }, 600)).toEqual({ index: 2, aim: null })
   })
 
+  it('a longer slide (the status line\'s arrow across the deck) is waited for longer, within a ceiling', () => {
+    expect(aimMs(1)).toBe(AIM_MS)
+    expect(aimMs(0)).toBe(AIM_MS)
+    expect(aimMs(5)).toBeGreaterThan(aimMs(2))
+    expect(aimMs(2)).toBeGreaterThan(AIM_MS)
+    expect(aimMs(-5)).toBe(aimMs(5))
+    expect(aimMs(100)).toBe(3000)
+  })
+
   it('the deck notes a flip\'s slide and lets a finger on the track take over', () => {
     const DECK = readFileSync(join(SRC, 'hud', 'deploy', 'DeployCards.tsx'), 'utf8')
-    expect(DECK).toContain("aim.current = slide ? { i, until: Date.now() + AIM_MS } : null")
+    expect(DECK).toContain('aim.current = slide ? { i, until: Date.now() + aimMs(Math.ceil(Math.abs(i - from))) } : null')
+    // The step from the card's real width, not offsetWidth's rounding.
+    expect(DECK).toContain('first.getBoundingClientRect().width + gap')
+    expect(DECK).not.toContain('first.offsetWidth')
     expect(DECK).toContain('settledCard(t.scrollLeft, step, t.scrollWidth - t.clientWidth, aim.current, Date.now())')
     expect(DECK).toContain('onPointerDown={onTrackPointer} onTouchStart={onTrackPointer}')
   })
@@ -152,6 +164,26 @@ describe('the deck\'s keys (owner, 2026-12-03: in place of PageUp and PageDown)'
     // Only the scroll-safe buttons (the deploy bar's): the pad's Space stays COMMIT's.
     expect(SRC_REPEAT.match(/onClick: keyPress\(action\)/g)?.length).toBe(1)
     expect(BAR).toContain('useRepeatable({ scrollSafe: true })')
+  })
+
+  it('a mouse click or a tap leaves no button focused out of sight, so a later Space places', () => {
+    const blur = vi.fn()
+    const button = { tagName: 'BUTTON', blur } as unknown as Element
+    const inside = (): boolean => true
+    expect(pointerBlur({ pointerType: 'mouse' }, button, inside)).toBe(true)
+    expect(pointerBlur({ pointerType: 'touch' }, button, inside)).toBe(true)
+    expect(blur).toHaveBeenCalledTimes(2)
+    // Not a button outside the deck, not a field (FADE's typed value keeps its caret), nothing focused.
+    expect(pointerBlur({ pointerType: 'mouse' }, button, () => false)).toBe(false)
+    expect(pointerBlur({ pointerType: 'mouse' }, { tagName: 'INPUT', blur } as unknown as Element, inside)).toBe(false)
+    expect(pointerBlur({ pointerType: 'mouse' }, null, inside)).toBe(false)
+    expect(blur).toHaveBeenCalledTimes(2)
+    const DECK = readFileSync(join(SRC, 'hud', 'deploy', 'DeployCards.tsx'), 'utf8')
+    expect(DECK).toContain('onPointerUp={onDeckPointerUp} onPointerCancel={onDeckPointerUp}')
+  })
+
+  it('FADE\'s typed value, not chamfered, wears the house white 2px line as an outline', () => {
+    expect(CSS).toContain('button.dcard__typed:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }')
   })
 
   it('printed beside the card\'s place on a wide screen, spelled out in its tooltip', () => {

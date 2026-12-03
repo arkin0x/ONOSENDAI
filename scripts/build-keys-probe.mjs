@@ -44,7 +44,8 @@ await page.evaluate(async () => {
   const quad = (x0, y0, x1, y1, z, col, vs, fs) => { const i = vs.length; vs.push({ p: [x0, y0, z], c: col }, { p: [x1, y0, z], c: col }, { p: [x1, y1, z], c: col }, { p: [x0, y1, z], c: col }); fs.push([i, i + 1, i + 2], [i, i + 2, i + 3]) }
   const tv = [], tf = []
   for (let k = 0; k < 4; k++) { quad(-2, k * 2, 2, k * 2 + 2, 2, [0.1, 0.9, 1], tv, tf); quad(-2, k * 2, 2, k * 2 + 2, -2, [0.2, 1, 0.6], tv, tf) }
-  ws.setState({ shards: [{ id: 'tower', name: 'Signal tower', unit: 0, extent: 16, mode: 'solid', vertices: tv, faces: tf, up: false, spin: 0 }, ...ws.getState().shards] })
+  window.__tower = { id: 'tower', name: 'Signal tower', unit: 0, extent: 16, mode: 'solid', vertices: tv, faces: tf, up: false, spin: 0 }
+  ws.setState({ shards: [window.__tower, ...ws.getState().shards] })
   const b = (await import('/src/store/useBuilder.ts')).useBuilder
   if (!b.getState().active) b.getState().enter('build')
   const sh = (await import('/src/store/useShards.ts')).useShards
@@ -126,9 +127,11 @@ await page.waitForTimeout(1000)
 s = await state()
 check('Shift with W A S D leaves the view alone in BUILD', s.axes === axesBefore, s.axes)
 
-// 7. Ctrl+Enter: the main button.
+// 7. Ctrl+Enter: the main button. The workshop's own load can land after ours: the tower is put back first.
+await page.evaluate(async () => { const ws = (await import('/src/store/useWorkshop.ts')).useWorkshop; if (!ws.getState().shards.some((x) => x.id === 'tower')) ws.setState({ shards: [window.__tower, ...ws.getState().shards] }) })
+await page.waitForTimeout(800)
 const main = await page.evaluate(() => { const b = document.querySelector('.deploybar__deploy'); return b ? `${b.textContent} disabled=${b.disabled} title=${b.title}` : 'none' })
-console.log('main button:', main)
+console.log('main button:', main, await page.evaluate(() => document.activeElement?.tagName + '.' + document.activeElement?.className))
 await page.keyboard.press('Control+Enter')
 await page.waitForTimeout(300)
 s = await state()
@@ -143,7 +146,17 @@ s = await state()
 check('nothing while typing in a field', s.current === cur && s.deploys === 1 && JSON.stringify(s.turn) === '[0,1,0]', `current ${s.current}, deploys ${s.deploys}, turn ${JSON.stringify(s.turn)}`)
 await page.evaluate(() => document.getElementById('__probe_field')?.remove())
 
-// 9. The printed keys and the COLLISION card.
+// 9. A stepper clicked with the mouse keeps no focus: a later Space places, and presses nothing out of sight.
+await page.keyboard.press('Shift+KeyW'); await page.waitForTimeout(1200)
+await page.locator('.dcards__tile[data-card="scale"]').click(); await page.waitForTimeout(1200)
+const beforeClick = await state()
+await page.locator('.dcard.is-current button[aria-label="Larger scale"]').click(); await page.waitForTimeout(300)
+const afterClick = await state()
+await page.keyboard.press('Space'); await page.waitForTimeout(400)
+const afterSpace = await state()
+check('a mouse click on a stepper leaves no focus; Space then places', afterClick.unit === beforeClick.unit + 1 && afterClick.active === null && afterSpace.unit === afterClick.unit && afterSpace.deploys === afterClick.deploys + 1, `unit ${beforeClick.unit} -> ${afterClick.unit} -> ${afterSpace.unit}, active ${afterClick.active}, deploys ${afterClick.deploys} -> ${afterSpace.deploys}`)
+
+// 10. The printed keys and the COLLISION card.
 const head = await page.evaluate(() => document.querySelector('.dcard.is-current .dcard__n')?.textContent ?? '')
 check('the card prints SHIFT WASD', head.includes('SHIFT WASD'), head)
 const coll = await page.evaluate(() => !!document.querySelector('.dcards__tile[data-card="walk"][aria-label="COLLISION"] .lucide-brick-wall'))

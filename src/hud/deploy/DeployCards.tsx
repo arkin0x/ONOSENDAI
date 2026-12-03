@@ -121,8 +121,28 @@ export function nextFocus(at: number, by: 1 | -1, count: number): number {
 /** A flip under way: the card it goes to, and when to stop waiting for it (a swipe can cut a slide short). */
 export interface Aim { i: number; until: number }
 
-/** How long a flip's slide is waited for at most. */
+/** How long a flip's slide is waited for at most: a card's worth, and a little more for each card further (the status line's arrow jumps across the deck), within a ceiling. */
 export const AIM_MS = 900
+const AIM_PER_CARD_MS = 150
+const AIM_MAX_MS = 3000
+
+/** How long to wait for a slide across `cards` cards. */
+export function aimMs(cards: number): number {
+  return Math.min(AIM_MAX_MS, AIM_MS + AIM_PER_CARD_MS * Math.max(0, Math.abs(cards) - 1))
+}
+
+/**
+ * A pointer let go over the deck (a mouse click or a tap on a stepper, a
+ * choice or a tile): the button it left focused is let go, so a later Space
+ * places as it should instead of pressing that button out of sight. Only a
+ * button Shift+A or Shift+D focused (with its ring) is pressed by Space.
+ * True when it let go.
+ */
+export function pointerBlur(e: { pointerType?: string }, active: Element | null, inDeck: (el: Element) => boolean): boolean {
+  if (!e.pointerType || !active || active.tagName !== 'BUTTON' || !inDeck(active)) return false
+  ;(active as HTMLElement).blur()
+  return true
+}
 
 /**
  * The card the track's scroll says is in view, or null while a flip is still
@@ -196,7 +216,8 @@ export function DeployCards({ cards, locked = false, jump = null, onHide, keysOf
     const first = isEl(t) ? t.firstElementChild as HTMLElement | null : null
     if (!isEl(t) || !first) return 0
     const gap = parseFloat(getComputedStyle(t).columnGap || '0') || 0
-    return first.offsetWidth + gap
+    // The card's real width, fractions and all: offsetWidth rounds, and the error grows card by card.
+    return first.getBoundingClientRect().width + gap
   }
 
   // The cards as of this render, for the listeners attached once below (the wheel keeps its sum across renders).
@@ -216,7 +237,9 @@ export function DeployCards({ cards, locked = false, jump = null, onHide, keysOf
     const t = track.current
     const step = stepPx()
     const slide = smooth && !reducedMotion()
-    aim.current = slide ? { i, until: Date.now() + AIM_MS } : null
+    // The wait grows with how far the track has to slide from where it is now.
+    const from = isEl(t) && step > 0 ? t.scrollLeft / step : i
+    aim.current = slide ? { i, until: Date.now() + aimMs(Math.ceil(Math.abs(i - from))) } : null
     if (isEl(t) && step > 0 && typeof t.scrollTo === 'function') t.scrollTo({ left: i * step, behavior: slide ? 'smooth' : 'auto' })
     // The lit tile kept in view: the pager slides, it never wraps.
     const p = pager.current
@@ -257,6 +280,11 @@ export function DeployCards({ cards, locked = false, jump = null, onHide, keysOf
   }
   // A finger or the mouse on the track takes over from a flip still sliding: its scroll is a swipe again.
   const onTrackPointer = (): void => { aim.current = null }
+  // A pointer let go over the deck leaves no button focused out of sight (pointerBlur).
+  const onDeckPointerUp = (e: ReactPointerEvent): void => {
+    const r = root.current
+    pointerBlur(e, typeof document !== 'undefined' ? document.activeElement : null, (el) => isEl(r) && r.contains(el))
+  }
 
   // The wheel over the bar flips a card, whichever way it turns; never the scene's zoom behind it.
   useEffect(() => {
@@ -335,7 +363,7 @@ export function DeployCards({ cards, locked = false, jump = null, onHide, keysOf
   live.current = shown ? `${shown.label}, ${index + 1} of ${cards.length}` : ''
 
   return (
-    <div ref={root} className={`dcards${locked ? ' dcards--locked' : ''}`} aria-roledescription="carousel" aria-label="Settings" onKeyDown={onKeyDown}>
+    <div ref={root} className={`dcards${locked ? ' dcards--locked' : ''}`} aria-roledescription="carousel" aria-label="Settings" onKeyDown={onKeyDown} onPointerUp={onDeckPointerUp} onPointerCancel={onDeckPointerUp}>
       <div ref={pager} className="dcards__pager" role="tablist" aria-label="Cards">
         {cards.map((c, i) => (
           <PagerTile key={c.id} card={c} on={i === index} first={!!c.group && (i === 0 || cards[i - 1].group !== c.group)} onPick={() => goTo(i)} />

@@ -136,21 +136,55 @@ const RECAPTURE_TRIES = 8
 const RECAPTURE_GAP_MS = 40
 
 /**
+ * Whether this browser lets a capture asked for a moment after a key press
+ * through. Chrome and Safari keep the press's gesture for a few seconds
+ * (navigator.userActivation); Firefox takes a capture only inside the press's
+ * own handler, and would refuse each late try with a console warning, so
+ * there it is not tried late at all.
+ */
+export function lateCaptureAllowed(nav: { userAgent?: string; userActivation?: { isActive?: boolean } } | null = typeof navigator !== 'undefined' ? navigator : null): boolean {
+  if (!nav) return false
+  if (/firefox\//i.test(nav.userAgent ?? '')) return false
+  return nav.userActivation?.isActive !== false
+}
+
+/**
  * Take the mouse again in a moment: tried a few times, a beat apart, so a
  * card still on its way out of the page (on the Escape stack, or drawn as a
  * dialog) does not count as open. Stops once it is captured, a mode no longer
- * wants it, or the tries run out (something else is open). Chrome keeps the
- * key press's gesture for seconds, so a late try is still allowed there.
+ * wants it, or the tries run out (something else is open); and is called off
+ * by anything the player does meanwhile: another key (Esc above all), the
+ * page hidden, or a dialog opening. Not where a late capture is refused
+ * (lateCaptureAllowed). True when tries were set going.
  */
-export function recaptureSoon(): void {
-  if (!lockWanted() || mouseLocked()) return
+export function recaptureSoon(): boolean {
+  if (!lockWanted() || mouseLocked() || !lateCaptureAllowed()) return false
   let tries = 0
-  const go = (): void => {
-    if (!lockWanted() || mouseLocked()) return
-    if (recapture()) return
-    if (++tries < RECAPTURE_TRIES) setTimeout(go, RECAPTURE_GAP_MS)
+  let timer: ReturnType<typeof setTimeout> | null = null
+  // A dialog already up does not call it off (the card on its way out may be one); one opening after does.
+  const modalsAtStart = modalCount()
+  const off = (): void => {
+    if (timer !== null) clearTimeout(timer)
+    timer = null
+    window.removeEventListener('keydown', off, true)
+    document.removeEventListener('visibilitychange', off)
   }
-  setTimeout(go, 0)
+  // Added during the closing key's own dispatch, so that key is not heard here; the next one is.
+  window.addEventListener('keydown', off, true)
+  document.addEventListener('visibilitychange', off)
+  const go = (): void => {
+    timer = null
+    if (!lockWanted() || mouseLocked() || modalCount() > modalsAtStart) { off(); return }
+    if (recapture() || ++tries >= RECAPTURE_TRIES) { off(); return }
+    timer = setTimeout(go, RECAPTURE_GAP_MS)
+  }
+  timer = setTimeout(go, 0)
+  return true
+}
+
+/** How many dialogs are drawn now. */
+function modalCount(): number {
+  return typeof document !== 'undefined' && typeof document.querySelectorAll === 'function' ? document.querySelectorAll('[aria-modal="true"]').length : 0
 }
 
 /**

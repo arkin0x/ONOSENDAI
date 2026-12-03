@@ -40,7 +40,7 @@ vi.mock('../../store/useGame', () => ({ useGame: (stores.game = create(() => ({ 
 
 import {
   FREED_HINT, LOCKED_HINT, claimMouseLock, closeAndRecapture, escFreedMouse, lockSwallowedPress, lockWanted, mouseLocked,
-  recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock,
+  lateCaptureAllowed, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock,
 } from '../useMouseLock'
 import { registerEscape } from '../useEscape'
 import { clearWalkLook, takeWalkLook } from '../../lib/walkLook'
@@ -59,10 +59,13 @@ class Bus {
 let fine = true
 let refuse = false
 let modal = false
+/** Dialogs drawn, for counting (a new one calls a late recapture off). */
+let modals = 0
 const doc = Object.assign(new Bus(), {
   pointerLockElement: null as unknown,
   exitPointerLock: vi.fn(() => { if (!doc.pointerLockElement) return; doc.pointerLockElement = null; doc.fire('pointerlockchange') }),
   querySelector: (sel: string): unknown => (sel.includes('aria-modal') ? (modal ? {} : null) : sel.includes('data-scene') ? canvas : null),
+  querySelectorAll: (sel: string): unknown[] => (sel.includes('aria-modal') ? Array.from({ length: modals }, () => ({})) : []),
 })
 const canvas = {
   tagName: 'CANVAS',
@@ -80,6 +83,7 @@ beforeEach(() => {
   fine = true
   refuse = false
   modal = false
+  modals = 0
   doc.pointerLockElement = null
   doc.exitPointerLock.mockClear()
   canvas.requestPointerLock.mockClear()
@@ -235,6 +239,48 @@ describe('a key closing its card (owner, 2026-12-03: "pressing G to close the Fi
     off()
     vi.advanceTimersByTime(5000)
     expect(mouseLocked()).toBe(false)
+  })
+
+  it('called off by what the player does meanwhile: another key (Esc), the page hidden, a dialog opening', () => {
+    claimMouseLock()
+    const busy = registerEscape('menu', () => {})
+    for (const stopIt of [() => win.fire('keydown', { code: 'Escape' }), () => doc.fire('visibilitychange'), () => { modals = 1 }]) {
+      doc.exitPointerLock()
+      modals = 0
+      expect(recaptureSoon()).toBe(true)
+      stopIt()
+      busy()
+      vi.advanceTimersByTime(1000)
+      expect(mouseLocked()).toBe(false)
+    }
+    // Nothing done meanwhile: it takes the mouse once the way is clear.
+    modals = 0
+    expect(recaptureSoon()).toBe(true)
+    vi.advanceTimersByTime(100)
+    expect(mouseLocked()).toBe(true)
+    // Every listener it added is gone.
+    expect(win.count('keydown') + doc.count('visibilitychange')).toBe(0)
+  })
+
+  it('never tried late where the browser refuses a capture outside the press (Firefox)', () => {
+    expect(lateCaptureAllowed({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0' })).toBe(false)
+    expect(lateCaptureAllowed({ userAgent: 'Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/131.0 Safari/537.36', userActivation: { isActive: true } })).toBe(true)
+    expect(lateCaptureAllowed({ userAgent: 'Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15' })).toBe(true)
+    // The gesture already spent: no late try either.
+    expect(lateCaptureAllowed({ userAgent: 'Chrome/131.0', userActivation: { isActive: false } })).toBe(false)
+    expect(lateCaptureAllowed(null)).toBe(false)
+    const real = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+    Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'Firefox/133.0' }, configurable: true })
+    try {
+      claimMouseLock()
+      doc.exitPointerLock()
+      modal = true
+      canvas.requestPointerLock.mockClear()
+      expect(closeAndRecapture(() => {})).toBe(false)
+      modal = false
+      vi.advanceTimersByTime(1000)
+      expect(canvas.requestPointerLock).not.toHaveBeenCalled()
+    } finally { if (real) Object.defineProperty(globalThis, 'navigator', real) }
   })
 
   it('no mode wanting the mouse, the mouse already captured, or touch: it only closes', () => {

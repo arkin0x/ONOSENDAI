@@ -18791,6 +18791,14 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   translate: var(--hud-skew) 0;
 }
 .app:has(.terrainview) .hamburger-icon { transform: scale(0.75); }
+/* No HUD (hud/noHud.ts) hides the row with the rest, its MENU plate too: the menu button draws that plate itself (App's
+   `chamfered` while No HUD applies in TERRAIN), so a key or a first press shows MENU and its key hint as they stand on
+   the row, and nothing else. */
+.app.app--nohud:has(.terrainview) > .hamburger-menu.chamfered {
+  --chamfer: 6px;
+  --border-c: rgba(0, 229, 255, 0.38);
+  background: rgba(6, 14, 22, 0.82);
+}
 /* Only CHAT's own chip: the star and GOAL's group (and the chips inside it) share the class and keep their places.
    With no CHAT chip on screen (the chat open, or the star in its place) its plate's frame goes too; the slot stays. */
 .app:not(:has(.chatdock__chip:not(.goalgroup, .starchip, .goalchip))) .terraindock__plate--chat { visibility: hidden; }
@@ -18852,13 +18860,15 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .app:has(.terrainview) .terrain-tools .terrain-tools__slot .terrain-act { height: 44px; }
 .app:has(.terrainview) .terrain-tools .terrain-act .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; padding: 0 3px; font-size: 8px; }
-/* The first visit's steps over the column, upright (over the distance on a phone: 150px of column, 6 + 44 of the
-   distance, a gap); on its side the earlier rules keep them beside the cross. */
+/* The first visit's steps over the column, upright (on a phone, over the distance too while it shows: 150px of column,
+   6 + 44 of the distance, a gap); on its side the earlier rules keep them beside the cross. */
 @media (min-height: 521px) {
   .app:has(.terrainview):not(:has(.hud__col)) .terrainview .terrain-hint { bottom: calc(var(--tools-bottom) + 158px); right: 16px; }
 }
+/* Raised over the distance only while it shows (a block in hand): otherwise it stays low, clear of the tutorial's offer
+   on a short phone (375x667). */
 @media (max-width: 699px) and (min-height: 521px) {
-  .app:has(.terrainview):not(:has(.hud__col)) .terrainview .terrain-hint { bottom: calc(var(--tools-bottom) + 210px); }
+  .app:has(.terrainview):not(:has(.hud__col)):has(.terrain-tools__slot--air:not(.is-off)) .terrainview .terrain-hint { bottom: calc(var(--tools-bottom) + 210px); }
 }
 
 /* A desktop's keys, once, in a line under the hotbar (TerrainDock.tsx TerrainKeyLine), and no thumb buttons: the stick's

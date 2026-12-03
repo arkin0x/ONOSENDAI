@@ -43,7 +43,7 @@ import { useWalk } from '../store/useWalk'
 import { viewVerticalKey, walkHeldDir, walkMove } from '../lib/walkKeys'
 import { holdEnd, holdReleaseAll, holdStart } from '../store/walkHold'
 import { addWalkInputCloser, setWalkMenuCovering, walkMenuCovering } from '../store/walkInput'
-import { canFly, useViewFly } from '../lib/viewFly'
+import { canFly, stopFlyHere, useViewFly } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
 import { buildToScan, currentPadMode, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, viewToAvatar } from '../store/padMode'
 import { toggleMenuOpen } from './useMenuOpen'
@@ -52,7 +52,7 @@ import { useTerrain } from '../store/useTerrain'
 import { enterTerrainMode } from '../store/padMode'
 import { oldKeyAnswer, toggleScanVisor, viewKey } from '../store/viewToggle'
 import { customModesApply } from '../store/modeOrder'
-import { commitHopHoldNow, releaseHopHold, startHopHold } from '../store/hopHold'
+import { commitHopHoldNow, releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
 import { showRoomHere } from '../store/useRoomOutline'
 
@@ -419,8 +419,13 @@ export function useKeyboard(): void {
         if (!store.viewing() || building || scanning || useShards.getState().pending) return
         event.preventDefault()
         if (event.repeat || hopHoldCovered()) return
-        // Shift flew the view back from its own press (below): the commit stops that drift.
-        if (event.shiftKey) { flyKeyUp(-1); if (startHopHold(Date.now(), 'key')) commitHopHoldNow(); return }
+        // Shift flew the view back from its own press (below): the commit stops that drift where it is, so it
+        // never settles after the hop and lands the cursor (review of #1110, 3).
+        if (event.shiftKey) {
+          flyKeyUp(-1)
+          if (startHopHold(Date.now(), 'key')) { stopFlyHere(); commitHopHoldNow() }
+          return
+        }
         startHopHold(Date.now(), 'key')
         return
       }
@@ -534,7 +539,7 @@ export function useKeyboard(): void {
       // R and F travel along the axis perpendicular to the screen, which is
       // otherwise unreachable without rotating the view first. FAR and NEAR,
       // one cell at a time, in VIEW as everywhere else (arkinox, 2026-11-11:
-      // "R = FAR, F = NEAR again"); flying the view is the fly buttons and Shift now (Space is HOP HERE in VIEW).
+      // "R = FAR, F = NEAR again"); flying the view is the fly buttons, Space (forward) and Shift (back) in VIEW; Enter held is HOP HERE.
       if (event.code === 'KeyR' || event.code === 'KeyF') {
         event.preventDefault()
         // In WALK R and F are up and down, answered above.
@@ -545,6 +550,18 @@ export function useKeyboard(): void {
 
       // Which rotate keys are held, so Shift can fly only when none is.
       if (ROTATE_KEYS[event.code]) rotateHeld.add(event.code)
+
+      // Shift pressed while Enter holds HOP HERE: Shift+Enter, the hop at once (review of #1110, 1). A keyboard sends
+      // only Enter's repeats while it is down, never a second Enter with Shift, so the Shift press is the commit
+      // itself, and it does not fly: a back fly would move the cursor and cancel the hold.
+      if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight') && !event.repeat) {
+        const hold = useHopHold.getState()
+        if (hold.phase === 'holding' && hold.via === 'key') {
+          event.preventDefault()
+          commitHopHoldNow()
+          return
+        }
+      }
 
       // In VIEW, Shift flies the view backward while held (arkinox, 2026-11-11),
       // as the Back button does. Not while a rotate key is down: Shift with

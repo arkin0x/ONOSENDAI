@@ -65,7 +65,7 @@ import { resetHopHold, useHopHold } from '../../store/hopHold'
 import { moveDirection } from '../../lib/moves'
 import { terrainKeys } from '../../terrain/TerrainView'
 import { postProof } from '../../lib/workers'
-import { useViewFly } from '../../lib/viewFly'
+import { setFlyStopper, useViewFly } from '../../lib/viewFly'
 
 const S = () => useCyberspace.getState()
 
@@ -197,34 +197,68 @@ describe('Enter held in VIEW: HOP HERE (owner, 2026-12-03: "the hold-to-hop key 
     } finally { target.closest = onButton }
   })
 
-  it('Shift+Enter commits at once, the same commit a full bar makes, held or not', async () => {
+  it('Shift+Enter from rest commits at once, and the back fly its Shift began stops with the cursor left alone', async () => {
     inMain()
     press('KeyV')
     S().moveCursor(moveDirection(S().axes(), 'right'))
     const aimed = { ...S().cursor }
     vi.mocked(postProof).mockClear()
-    fire('keydown', 'Enter', false, true)
+    const stopped = vi.fn()
+    setFlyStopper(stopped)
+    try {
+      // A real keyboard: Shift goes down first (VIEW's back fly), then Enter with Shift held.
+      fire('keydown', 'ShiftLeft', false, true)
+      expect(useViewFly.getState().key).toBe(-1)
+      fire('keydown', 'Enter', false, true)
+      await new Promise((r) => setTimeout(r, 0))
+      expect(useHopHold.getState().phase).toBe('done')
+      expect(vi.mocked(postProof)).toHaveBeenCalledTimes(1)
+      expect((vi.mocked(postProof).mock.calls[0][0] as { to: unknown }).to).toEqual(aimed)
+      // The drift is stopped where it is (no landing), and the cursor has not moved.
+      expect(useViewFly.getState().key).toBe(0)
+      expect(stopped).toHaveBeenCalledTimes(1)
+      expect(S().cursor).toEqual(aimed)
+      expect(currentPadMode()).toBe('view')
+    } finally {
+      setFlyStopper(null)
+      fire('keyup', 'Enter')
+      fire('keyup', 'ShiftLeft')
+      S().cancel()
+    }
+  })
+
+  it('Shift pressed while Enter holds HOP HERE commits at once and does not fly (a real keyboard: only Enter repeats while it is down)', async () => {
+    inMain()
+    press('KeyV')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    const aimed = { ...S().cursor }
+    vi.mocked(postProof).mockClear()
+    press('Enter')
+    fire('keydown', 'Enter', true)
+    fire('keydown', 'Enter', true)
+    expect(useHopHold.getState().phase).toBe('holding')
+    fire('keydown', 'ShiftLeft', false, true)
+    expect(useViewFly.getState().key).toBe(0)
+    // Enter's repeats now carry Shift: still only repeats, and ignored.
+    fire('keydown', 'Enter', true, true)
     await new Promise((r) => setTimeout(r, 0))
     expect(useHopHold.getState().phase).toBe('done')
     expect(vi.mocked(postProof)).toHaveBeenCalledTimes(1)
     expect((vi.mocked(postProof).mock.calls[0][0] as { to: unknown }).to).toEqual(aimed)
-    expect(currentPadMode()).toBe('view')
+    expect(useViewFly.getState().key).toBe(0)
+    expect(S().cursor).toEqual(aimed)
+    fire('keyup', 'Enter')
+    fire('keyup', 'ShiftLeft')
     S().cancel()
   })
 
-  it('Shift+Enter during a hold commits it at once', async () => {
+  it('Shift alone in VIEW with no hold still flies back', () => {
     inMain()
     press('KeyV')
-    S().moveCursor(moveDirection(S().axes(), 'right'))
-    vi.mocked(postProof).mockClear()
-    press('Enter')
-    expect(useHopHold.getState().phase).toBe('holding')
-    fire('keydown', 'Enter', false, true)
-    await new Promise((r) => setTimeout(r, 0))
-    expect(useHopHold.getState().phase).toBe('done')
-    expect(vi.mocked(postProof)).toHaveBeenCalledTimes(1)
-    fire('keyup', 'Enter')
-    S().cancel()
+    fire('keydown', 'ShiftLeft', false, true)
+    expect(useViewFly.getState().key).toBe(-1)
+    fire('keyup', 'ShiftLeft')
+    expect(useViewFly.getState().key).toBe(0)
   })
 
   it('Shift+Enter under a dialog, or on your avatar, sends nothing', async () => {

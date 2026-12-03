@@ -19299,6 +19299,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 /* The HOP HERE button: its word and HOLD under it, in the slot MAIN's HOP stood in; dim where no hop can go. */
 .touchops__hop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
 .touchops__hop-sub { font-size: 8px; letter-spacing: 0.18em; opacity: 0.7; }
+/* With a mouse the key rides the line (HOLD ENTER): tighter, so it fits the 62px plate inside its chamfers. */
+.touchops__hop-sub--key { letter-spacing: 0.06em; white-space: nowrap; }
 .touchops__hop.is-dim { opacity: 0.55; }
 .touchops__hop.is-holding { --border-c: var(--accent, #00e5ff); background: rgba(0, 229, 255, 0.14); }
 .touchops__hop.is-holding.is-offload { --border-c: var(--cloud, #ffd27d); background: rgba(255, 210, 125, 0.14); }

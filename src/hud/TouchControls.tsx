@@ -564,6 +564,8 @@ export function TouchControls(): JSX.Element {
   // full bar hops to the view's cursor and VIEW stays, before, during and after (store/useCyberspace.ts hopHome), or for
   // a route with a HOSAKA step opens today's HOSAKA card; let go early and nothing happens. Never disabled: a press where
   // no hop can go shows why in the panel. The proof's progress while it runs (RECALL beside it is STOP then).
+  // With a mouse its key rides the HOLD line (HOLD ENTER), not the corner mark the mode buttons print: a corner mark
+  // on a 62px plate covered HERE (review of #1110, 2).
   const hopInView = viewing && !building && !scanning && !spectating
   const viewPlaneOff = useCyberspace((s) => s.anchorPlane !== s.plane)
   const holding = useHopHold((h) => h.phase === 'holding')
@@ -573,8 +575,6 @@ export function TouchControls(): JSX.Element {
       key="view-hop"
       className={`touchops__back touchops__hop is-hop${hopReady ? ' is-armed' : ' is-dim'}${tooFar ? ' is-too-far' : offload ? ' is-offload' : computing ? ' is-busy' : ''}${holding ? ' is-holding' : ''}${veil('pad.modes')}${cham}`}
       aria-label={computing ? 'A move is being proved' : 'Hop here: press and hold'}
-      // Its key in the corner with a mouse (styles.css .touchops__back[data-key]), as the mode buttons print theirs.
-      data-key="ENTER"
       title={computing ? 'A move is being proved: RECALL stops it (X)'
         : viewPlaneOff ? 'The view looks at the other plane: flip back (P) to hop'
         : !armed ? 'Move the cursor somewhere first, then hold HOP HERE to go there'
@@ -591,7 +591,7 @@ export function TouchControls(): JSX.Element {
       onPointerUp={() => releaseHopHold()}
       onPointerCancel={() => releaseHopHold()}
       onLostPointerCapture={() => releaseHopHold()}
-    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span><span className="touchops__hop-sub" aria-hidden>HOLD</span></>}</button>
+    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span><span className={`touchops__hop-sub${finger ? '' : ' touchops__hop-sub--key'}`} aria-hidden>{finger ? 'HOLD' : 'HOLD ENTER'}</span></>}</button>
   ) : null
 
   // SCAN, VIEW's visor (owner, 2026-12-03: "SCAN UI is missing in VIEW", then "I still don't see scan controls": N was a

@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Coffee, Earth, Gamepad2, Target, Wrench, type LucideIcon } from 'lucide-react'
+import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Coffee, Earth, Gamepad2, LoaderCircle, Target, Wrench, type LucideIcon } from 'lucide-react'
 import { choiceOffered, runTutorialEffect, useTutorial } from '../store/useTutorial'
 import { useWorkshop } from '../store/useWorkshop'
 import { useDemo } from '../store/useDemo'
@@ -27,6 +27,7 @@ import { EarthTrips } from './EarthTrips'
 import { useNewcomerView } from '../newcomer/useNewcomer'
 import { NEWCOMER_CAPTIONS, plainText } from '../newcomer/names'
 import { ModalClose } from './ui/ModalClose'
+import { useFinishChestWait } from './useFinishChestWait'
 
 /**
  * The step's pulse on exactly the elements that match now (`next`): taken
@@ -131,6 +132,8 @@ export function TutorialCoach(): JSX.Element | null {
   const workshop = useWorkshop((s) => s.open)
   const step = script.steps[index]
   const modal = step?.modal === true
+  // "You made it!" before its chest is found and drawn: a spinner over its words (tutorial/director.ts finishChestWaiting).
+  const chestWait = useFinishChestWait()
   const shown = active && !touring && !workshop && !!step
   const ref = useRef<HTMLDivElement | null>(null)
   // Top, or the foot while the top would cover the menu panel the step points at (below).
@@ -328,14 +331,22 @@ export function TutorialCoach(): JSX.Element | null {
               <p className="demo__caption"><CaptionText caption={caption} /></p>
             </div>
           )
-          : <p className="demo__caption"><CaptionText caption={caption} /></p>}
+          : chestWait
+            ? (
+              // While the finish chest is on its way its words keep their room, unseen, under a spinner, so nothing moves when they show.
+              <div className="tutorial__loading">
+                <p className="demo__caption" aria-hidden><CaptionText caption={caption} /></p>
+                <span className="tutorial__loading-spin" role="status" aria-label="Loading"><LoaderCircle className="tutorial__spin" size={24} strokeWidth={2} aria-hidden /></span>
+              </div>
+            )
+            : <p className="demo__caption"><CaptionText caption={caption} /></p>}
         {step.panel === 'straylight-identity' && <StraylightIdentity />}
         {step.panel === 'earth-trips' && <EarthTrips />}
         {step.image && <img className="tutorial__image" src={step.image.src} alt={step.image.alt} width={160} height={160} onError={(e) => { e.currentTarget.style.display = 'none' }} />}
         {step.explain && explaining && <p className="demo__caption tutorial__explain">{plainText(step.explain, plain)}</p>}
       </div>
       {step.wait ? (
-        <div className={`demo__wait ${done ? 'is-done' : ''}`} aria-live="polite">
+        <div className={`demo__wait ${done ? 'is-done' : ''}${chestWait ? ' is-loading' : ''}`} aria-live="polite">
           <span>{done ? '✓ Done' : stageError ?? note ?? hint ?? 'Your turn.'}</span>
         </div>
       ) : hint && (

@@ -1,0 +1,125 @@
+/**
+ * bagTabs.test.tsx - the TERRAIN bag's tabs (owner, 2026-12-03): INVENTORY (the blocks and the sync line), CREW (the
+ * Crew, as it was), ADVANCED (where sharing stands, and this device's builder key explained in plain words, with its
+ * button asked twice). INVENTORY each time the bag opens; the card keeps one height.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+;(globalThis as { window?: unknown }).window ??= globalThis
+;(globalThis as { addEventListener?: unknown }).addEventListener ??= () => {}
+;(globalThis as { removeEventListener?: unknown }).removeEventListener ??= () => {}
+if (typeof localStorage === 'undefined') {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+    key: () => null,
+    get length() { return mem.size },
+  }
+}
+
+const calls = vi.hoisted(() => ({ retired: 0 }))
+vi.mock('../../store/terrainShare', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../store/terrainShare')>()
+  return { ...real, retireDeviceKey: vi.fn(() => { calls.retired++; return true }) }
+})
+vi.mock('../../lib/contacts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/contacts')>()),
+  followsOf: vi.fn(async () => []),
+}))
+
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { createElement } from 'react'
+import { mount, type Host, type Mounted } from '../../test/elementRoot'
+import { useTerrain } from '../../store/useTerrain'
+import { useShare } from '../../store/terrainShare'
+import { emptyInventory } from '../../lib/terrain/terrainDb'
+import { InventorySheet } from '../TerrainView'
+
+const cls = (h: Host): string => String(h.props.className ?? '')
+const tabs = (m: Mounted): Host[] => m.all().filter((h) => h.type === 'button' && h.props.role === 'tab')
+const selected = (m: Mounted): string[] => tabs(m).filter((h) => h.props['aria-selected'] === true).map((h) => String(h.props.children))
+
+beforeEach(() => {
+  calls.retired = 0
+  useShare.setState({ crew: [], crewOf: [] })
+  useTerrain.setState({ sheet: true, inventory: { ...emptyInventory(), counts: { 1: 12 } } })
+})
+afterEach(() => { useTerrain.setState({ sheet: false, inventory: emptyInventory() }) })
+
+describe('the bag\'s tabs', () => {
+  it('INVENTORY | CREW | ADVANCED, on INVENTORY: the blocks and the sync line, no Crew, no key', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      expect(tabs(m).map((h) => h.props.children)).toEqual(['INVENTORY', 'CREW', 'ADVANCED'])
+      expect(selected(m)).toEqual(['INVENTORY'])
+      expect(m.says('Tap a block to put it in slot')).toBe(true)
+      expect(m.all().some((h) => cls(h).includes('terrain-invsync-wrap'))).toBe(true)
+      expect(m.all().some((h) => cls(h).includes('crew'))).toBe(false)
+      expect(m.says('BUILDER KEY')).toBe(false)
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  it('CREW is the Crew as it was; ADVANCED says where sharing stands and what retiring the key does', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press('CREW')
+      expect(selected(m)).toEqual(['CREW'])
+      expect(m.says('Tap a block')).toBe(false)
+      expect(m.all().some((h) => cls(h).split(' ').some((c) => c.startsWith('crew')))).toBe(true)
+      expect(m.says('BUILDER KEY')).toBe(false)
+
+      await m.press('ADVANCED')
+      expect(selected(m)).toEqual(['ADVANCED'])
+      expect(m.all().some((h) => cls(h).includes('terrain-share'))).toBe(true)
+      expect(m.says('so building never asks your signer')).toBe(true)
+      expect(m.says('everything the old key signed stops counting for everyone')).toBe(true)
+      expect(m.says('Your blocks stay on this device')).toBe(true)
+      expect(m.says('Tap a block')).toBe(false)
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  it('RETIRE THIS DEVICE\'S BUILDER KEY asks once more, then retires; one tap alone does nothing', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press('ADVANCED')
+      await m.press('RETIRE THIS DEVICE\'S BUILDER KEY')
+      expect(calls.retired).toBe(0)
+      expect(m.says('TAP AGAIN TO RETIRE IT')).toBe(true)
+      await m.press('TAP AGAIN TO RETIRE IT')
+      expect(calls.retired).toBe(1)
+      expect(m.says('RETIRE THIS DEVICE\'S BUILDER KEY')).toBe(true)
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  it('opens on INVENTORY each time', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press('ADVANCED')
+      useTerrain.setState({ sheet: false })
+      await new Promise((r) => setTimeout(r, 10))
+      useTerrain.setState({ sheet: true })
+      await new Promise((r) => setTimeout(r, 10))
+      expect(selected(m)).toEqual(['INVENTORY'])
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  it('44px tabs, and the card keeps one height whichever tab is shown', () => {
+    const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
+    const rule = (sel: string): string => { const i = css.indexOf(`\n${sel} {`); expect(i).toBeGreaterThan(-1); return css.slice(i, css.indexOf('}', i)) }
+    expect(rule('.terrain-sheet__tab')).toContain('height: 44px;')
+    expect(css).toContain('.terrain-sheet__card--bag { height: min(680px, 100%); }')
+  })
+})

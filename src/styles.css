@@ -15619,6 +15619,27 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 /* The bag keeps one height whatever it holds, so its title and ✕ never move as blocks or people come and go; the body scrolls. */
 .terrain-sheet__card--bag { height: min(680px, 100%); }
+/* The bag's tabs (terrain/TerrainView.tsx InventorySheet): INVENTORY | CREW | ADVANCED, 44px, under the title line; the card keeps its height. */
+.terrain-sheet__tabs { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 4px 0 8px; }
+.terrain-sheet__tab {
+  height: 44px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.03);
+  border: 0;
+  border-bottom: 2px solid rgba(124, 255, 196, 0.2);
+  cursor: pointer;
+}
+.terrain-sheet__tab.is-on { color: rgb(124, 255, 196); background: rgba(124, 255, 196, 0.08); border-bottom-color: rgb(124, 255, 196); }
+/* ADVANCED (terrain/ShareLine.tsx): where sharing stands, then the builder key in plain words and its button. */
+.terrain-adv { display: flex; flex-direction: column; gap: 10px; }
+.terrain-adv__head { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: 11px; letter-spacing: 0.16em; color: rgba(255, 255, 255, 0.85); }
+.terrain-adv__text { margin: 0; font-size: 12px; line-height: 1.5; color: rgba(255, 255, 255, 0.7); }
+.terrain-adv__retire { align-self: stretch; min-height: 44px; white-space: normal; }
+
 /* The bag scrolls inside its frame, under its title line: its fill (::before) is the card's height, so nothing scrolls past it. */
 .terrain-sheet__head { flex: none; }
 .terrain-sheet__body {

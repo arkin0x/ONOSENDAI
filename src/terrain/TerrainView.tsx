@@ -357,9 +357,20 @@ function InventorySync(): JSX.Element {
   )
 }
 
-function InventorySheet(): JSX.Element | null {
+/** The bag's three tabs (owner, 2026-12-03): the blocks, the Crew, and the key settings few will need. */
+export type BagTab = 'inventory' | 'crew' | 'advanced'
+const BAG_TABS: ReadonlyArray<{ id: BagTab; word: string }> = [
+  { id: 'inventory', word: 'INVENTORY' },
+  { id: 'crew', word: 'CREW' },
+  { id: 'advanced', word: 'ADVANCED' },
+]
+
+export function InventorySheet(): JSX.Element | null {
   const open = useTerrain((s) => s.sheet)
   const inv = useTerrain((s) => s.inventory)
+  // INVENTORY each time the bag opens; the card keeps its height whichever tab is shown (styles.css).
+  const [tab, setTab] = useState<BagTab>('inventory')
+  useEffect(() => { if (open) setTab('inventory') }, [open])
   if (!open) return null
   const kinds = Object.entries(inv.counts).map(([id, n]) => [Number(id), n] as const).filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0])
   const close = (): void => useTerrain.getState().setSheet(false)
@@ -371,8 +382,14 @@ function InventorySheet(): JSX.Element | null {
           <h2>INVENTORY</h2>
           <ModalClose onClose={close} title="Close (I or Esc)" />
         </div>
-        {/* What scrolls, under a title line that stays: the card's frame and fill stand still around it. */}
-        <div className="terrain-sheet__body">
+        <div className="terrain-sheet__tabs" role="tablist" aria-label="Bag">
+          {BAG_TABS.map((t) => (
+            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`terrain-sheet__tab${tab === t.id ? ' is-on' : ''}`} onClick={() => setTab(t.id)}>{t.word}</button>
+          ))}
+        </div>
+        {/* What scrolls, under a title line and tabs that stay: the card's frame and fill stand still around it. */}
+        <div className="terrain-sheet__body" role="tabpanel">
+          {tab === 'inventory' && <>
           <p className="terrain-sheet__sub">Tap a block to put it in slot&nbsp;{inv.slot + 1}.</p>
           {inv.charges !== undefined && (
             <div className="terrain-sheet__grid terrain-sheet__grid--tools">
@@ -397,8 +414,9 @@ function InventorySheet(): JSX.Element | null {
               </div>
             )}
           <InventorySync />
-          <ShareLine />
-          <CrewPanel />
+          </>}
+          {tab === 'crew' && <CrewPanel />}
+          {tab === 'advanced' && <ShareLine />}
         </div>
       </div>
       <CrewLayer />

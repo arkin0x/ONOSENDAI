@@ -1,12 +1,22 @@
 /**
- * ShareLine.tsx - the bag's part about sharing your blocks
- * (store/terrainShare.ts): saved on this device, sharing, or shared, in
- * plain words, and RETIRE for this device's building key, asked twice. The
- * Crew under it is CrewPanel.tsx.
+ * ShareLine.tsx - the bag's ADVANCED tab (terrain/TerrainView.tsx
+ * InventorySheet): where sharing your blocks stands (store/terrainShare.ts),
+ * in plain words, then this device's builder key and the button that retires
+ * it, asked twice. The Crew is its own tab (CrewPanel.tsx).
+ *
+ * What retiring does, as the code does it (lib/terrain/builderKey.ts
+ * retireCurrent, store/terrainShare.ts retireDeviceKey; DECK-0009 §4, #927):
+ * this device signs your block layers with a key of its own, so building
+ * never asks your signer. Retiring makes a new key here at once; the
+ * retirement and the new key ride on your next move. Once that move is on
+ * the relay, every layer the old key ever signed stops counting for everyone
+ * (lib/terrain/layerReader.ts), and this device shares your blocks again
+ * under the new key. Your blocks on this device stay; your other devices'
+ * keys are not touched.
  */
 
 import { useEffect, useState } from 'react'
-import { Cloud, CloudUpload, HardDrive } from 'lucide-react'
+import { Cloud, CloudUpload, HardDrive, KeyRound } from 'lucide-react'
 import { retireDeviceKey, useShare } from '../store/terrainShare'
 
 /** How long the second tap of RETIRE is waited for, ms. */
@@ -27,18 +37,31 @@ export function ShareLine(): JSX.Element {
     retireDeviceKey()
   }
   return (
-    <p className="terrain-sheet__foot terrain-share" data-share={state} role="status">
-      <Icon size={13} strokeWidth={2} aria-hidden />
-      <span className="terrain-share__words">{words}</span>
+    <div className="terrain-adv">
+      <p className="terrain-sheet__foot terrain-share" data-share={state} role="status">
+        <Icon size={13} strokeWidth={2} aria-hidden />
+        <span className="terrain-share__words">{words}</span>
+      </p>
+      <h3 className="terrain-adv__head"><KeyRound size={13} strokeWidth={2} aria-hidden />THIS DEVICE'S BUILDER KEY</h3>
+      <p className="terrain-adv__text">
+        This device signs the blocks you place with a key of its own, so building never asks your signer.
+      </p>
+      <p className="terrain-adv__text">
+        Retiring it makes a new key here. On your next move, everything the old key signed stops counting for everyone,
+        and this device shares your blocks again under the new key. Your blocks stay on this device, and your other
+        devices are not touched.
+      </p>
+      <p className="terrain-adv__text">
+        Only needed if this device's data may have been copied, for example a backup or a computer someone else uses.
+      </p>
       <button
         type="button"
-        className={`crew-btn${asking ? ' crew-btn--danger' : ''}`}
+        className={`crew-btn terrain-adv__retire${asking ? ' crew-btn--danger' : ''}`}
         onClick={retire}
-        title="Retire this device's building key: what it signed stops counting, and your blocks go out again under a new key"
-        aria-label={asking ? 'Tap again to retire this device\'s building key' : 'Retire this device\'s building key'}
+        aria-label={asking ? 'Tap again to retire this device\'s builder key' : 'Retire this device\'s builder key'}
       >
-        {asking ? 'TAP AGAIN TO RETIRE' : 'RETIRE KEY'}
+        {asking ? 'TAP AGAIN TO RETIRE IT' : 'RETIRE THIS DEVICE\'S BUILDER KEY'}
       </button>
-    </p>
+    </div>
   )
 }

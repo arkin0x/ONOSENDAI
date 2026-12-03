@@ -17995,6 +17995,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 
 /* SAVED CHUNKS (terrain/SavedChunks.tsx): the field card, a list of saved chunks, then one chunk's view. */
 .saved-card { width: min(460px, 100%); }
+/* SAVED keeps one height whatever is in it (a tab switched, a row saved), so its top never moves. */
+.saved-card:has(.saved-top) { height: min(600px, 100%); }
 .saved-back {
   display: inline-flex;
   align-items: center;

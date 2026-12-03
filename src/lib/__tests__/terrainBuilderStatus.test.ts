@@ -363,7 +363,8 @@ describe('the in-game viewer: the pages from the newest, then near first use (20
     const asked: Filter[] = []
     const exhausted = new Set<string>()
     const got = await keyStatusOn(canonicalLike(held, asked), author, keys, yes, undefined, { exhausted, nearFirstUse: 'after' })
-    expect(asked.filter((f) => f.kinds?.[0] === 33339)).toHaveLength(NEAR_KEYS_MAX)
+    // Their namings lie together: the first key's read decides the other seven, whose oldest layers are then never asked.
+    expect(asked.filter((f) => f.kinds?.[0] === 33339).length).toBeLessThanOrEqual(NEAR_KEYS_MAX)
     expect(keys.filter((k) => got.get(k) === 'valid')).toHaveLength(NEAR_KEYS_MAX)
     // The three left out were never looked for: not benched, so the next check looks for them.
     expect(exhausted.size).toBe(0)
@@ -422,6 +423,26 @@ describe('the in-game viewer: the pages from the newest, then near first use (20
     // One that cannot be worked out is no hint: the key's oldest layer still finds the naming.
     const failing = async (): Promise<Map<string, number>> => { throw new Error('does not open') }
     expect((await keyStatusOn(canonicalLike(long.held), long.author, [k], yes, new Map(), { hints: failing, nearFirstUse: 'after' })).get(k)).toBe('valid')
+  })
+
+  it('a key the budget never reaches costs nothing: neither its oldest layer nor its hint (which may open a big layer) is asked', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const keys = Array.from({ length: NEAR_KEYS_MAX }, () => getPublicKey(generateSecretKey()))
+    const held: NostrEvent[] = []
+    for (let i = 1; i <= 16_000; i++) held.push(fake(author, at(i)))
+    for (const [j, k] of keys.entries()) held.push(layer(k, at(15_000 - j * 1_000)))
+    const hinted: string[][] = []
+    const asked: Filter[] = []
+    const skipped = new Set<string>()
+    await keyStatusOn(canonicalLike(held, asked), author, keys, yes, undefined, {
+      skipped, nearFirstUse: 'after',
+      // Each key's hint its layer's date (as a layer that opens gives): one point to read from, NEAR_FAR_PAGES.
+      hints: async (ks) => { hinted.push([...ks]); return new Map(ks.map((k) => [k, at(15_000 - keys.indexOf(k) * 1_000)])) },
+    })
+    // Two keys fill the budget: only theirs are worked out.
+    expect(hinted).toEqual([[keys[0]], [keys[1]]])
+    expect(asked.filter((f) => f.kinds?.[0] === 33339)).toHaveLength(2)
+    expect([...skipped].sort()).toEqual(keys.slice(2).sort())
   })
 
   it(`TV looks near first use for every key, past ${NEAR_KEYS_MAX} (as #1054 did)`, async () => {

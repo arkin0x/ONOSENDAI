@@ -55,11 +55,11 @@ import { useWalk } from '../useWalk'
 import { NO_BROADCAST, holdBroadcastWhile } from '../../lib/noBroadcast'
 import { setTerrainSession, surveyTarget, terrainSession, useTerrain } from '../useTerrain'
 import {
-  AIM_COLORS, BATCH_NEAR, LAYER_CONTENT, RATE_BACKOFF_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
+  AIM_COLORS, BATCH_NEAR, LAYER_CONTENT, RATE_BACKOFF_MS, READ_EVERY_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
   removeCrew, resetShare, retireDeviceKey, sceneDraws, setShareDeps, shownRevision, useShare,
 } from '../terrainShare'
 import { groundFor, groundRevisionFor } from '../useTerrain'
-import { explicitCells, readNear, sharedKeys } from '../terrainShare'
+import { chunksAround, explicitCells, sharedKeys } from '../terrainShare'
 import { setGroundWriteRevisionForTests } from '../../lib/terrain/groundRevision'
 import { SURVEYED, foldChunk, openTerrainDb, readOwner } from '../../lib/terrain/terrainDb'
 import { encodeLayer } from '../../lib/terrain/layer'
@@ -761,7 +761,7 @@ describe('reading by the Stack', () => {
     expect(s.world.blockCs(...at(air))).toBe(8)
   })
 
-  it('a key the lookup had no room for is asked again on the next read, not kept unknown for 30 s; one whose search ran to its end waits', async () => {
+  it('a key the lookup had no room for is asked again on a later read once READ_EVERY_MS has passed, not kept unknown for 30 s nor asked on every read; one whose search ran to its end waits', async () => {
     const { base, at, air, s } = await atHead()
     const who = stranger()
     // A key claiming the author that is never named: its search runs to the end and finds nothing.
@@ -771,7 +771,7 @@ describe('reading by the Stack', () => {
     const real = getPublicKey(who.builder)
     // The first lookup: room for the never-named key alone (others took the rest); after that, room for every key.
     const calls = lookups((call) => (call === 0 ? 1 : 99))
-    const now = Date.now()
+    let now = Date.now()
     setShareDeps({ now: () => now })
     await readChunks([base])
     await settle(300)
@@ -779,11 +779,75 @@ describe('reading by the Stack', () => {
     // Within that read, the chunk's own stacking did not ask again: one lookup a read.
     expect(calls).toHaveLength(1)
     expect(calls[0][1]).toBe(real)
-    // The next read, the same second: asked again, and drawn. The key whose search ran to its end is not asked again yet.
+    // The next read two seconds on (reads come every 2 s while you move): not asked again yet.
+    now += 2_000
+    await readChunks([base])
+    await settle(300)
+    expect(calls).toHaveLength(1)
+    // A read READ_EVERY_MS after the lookup: asked again, and drawn. The key whose search ran to its end is not asked again yet.
+    now += READ_EVERY_MS - 2_000
     await readChunks([base])
     await settle(300)
     expect(calls).toHaveLength(2)
     expect(calls[1]).toEqual([real])
+    expect(s.world.blockCs(...at(air))).toBe(8)
+  })
+
+  it('a lookup that ends during a later read holds the keys it had no room for from the read it began in', async () => {
+    const { base, at, air, s } = await atHead()
+    const who = stranger()
+    await layerBy(who, base, { [air]: 8 }, 1_790_000_200)
+    const elsewhere = { ...base, x: base.x + 32n }
+    // The first lookup waits until let go, and has no room for the key; the ones after answer.
+    let letGo: () => void = () => {}
+    const gate = new Promise<void>((r) => { letGo = r })
+    const calls: string[][] = []
+    setShareDeps({
+      keyStatus: async (author, keys, _hints, skipped) => {
+        calls.push([...keys])
+        if (calls.length === 1) { await gate; for (const k of keys) skipped?.add(k); return new Map() }
+        return new Map<string, KeyStatus>(keys.map((k) => [k, builderKeyValid(k, held.filter((e) => e.pubkey === author && e.kind === 3333)) ? 'valid' : 'void']))
+      },
+    })
+    let now = Date.now()
+    setShareDeps({ now: () => now })
+    const first = readChunks([base])
+    await settle(50)
+    // Another read starts and ends meanwhile (nothing of the author's there), and READ_EVERY_MS passes.
+    await readChunks([elsewhere])
+    now += READ_EVERY_MS
+    letGo()
+    await first
+    await settle(300)
+    // The first read's own stacking is in a later read than its lookup began in, READ_EVERY_MS on: it asks again, and draws.
+    expect(calls).toHaveLength(2)
+    expect(s.world.blockCs(...at(air))).toBe(8)
+  })
+
+  it('a key found valid before is asked first, before throwaway keys claiming its author over more chunks', async () => {
+    const { base, at, air, s } = await atHead()
+    const who = stranger()
+    const real = getPublicKey(who.builder)
+    await layerBy(who, base, { [air]: 8 }, 1_790_000_200)
+    let now = Date.now()
+    setShareDeps({ now: () => now })
+    lookups(() => 99)
+    await readChunks([base])
+    await settle(300)
+    expect(s.world.blockCs(...at(air))).toBe(8)
+    // Then throwaway keys claim the author here and in two chunks beside: more layers than the author's own key.
+    const beside = [{ ...base, x: base.x + 32n }, { ...base, z: base.z + 32n }]
+    for (let j = 0; j < 3; j++) {
+      const sk = generateSecretKey()
+      for (const b of [base, ...beside]) await layerBy({ pubkey: who.pubkey, builder: sk }, b, {}, 1_790_000_300 + j)
+    }
+    // Its status grown old, the next lookup has room for one key: the author's.
+    now += 120_000
+    const calls = lookups(() => 1)
+    await readChunks([base, ...beside])
+    await settle(300)
+    expect(calls[0]).toHaveLength(4)
+    expect(calls[0][0]).toBe(real)
     expect(s.world.blockCs(...at(air))).toBe(8)
   })
 
@@ -918,7 +982,7 @@ describe('two identities: A publishes, B reads and draws in every mode', () => {
     }
   })
 
-  it('throwaway keys claiming a builder with a long history never hold back the builder\'s key: a key the lookup had no room for is asked again on the next read, and found', async () => {
+  it('throwaway keys claiming a builder with a long history never hold back the builder\'s key: a key the lookup had no room for is asked again on a later read, and found', async () => {
     const { a } = await aPublishes()
     const spawn = held.find((e) => e.kind === 3333 && e.pubkey === a && e.tags.some((t) => t[0] === 'builder'))!
     for (let i = 1; i <= 10_500; i++) held.push({ id: `f${i.toString(16).padStart(63, '0')}`, pubkey: a, kind: 3333, created_at: spawn.created_at + i, tags: [['A', 'hop']], content: '' } as unknown as NostrEvent)
@@ -945,8 +1009,8 @@ describe('two identities: A publishes, B reads and draws in every mode', () => {
     sceneDraws(true)
     const verify = (e: NostrEvent): boolean => verifyEvent(e as never)
     const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify })
-    // B reads at one moment, after all of it: a key kept unknown for 30 s stays so for every read below.
-    const now = (spawn.created_at + 11_000) * 1000
+    // B reads after all of it, READ_EVERY_MS between reads, all within 30 s: a key kept unknown for 30 s stays so for every read below.
+    let now = (spawn.created_at + 11_000) * 1000
     const lookups: Array<{ keys: string[]; skipped: string[] }> = []
     setShareDeps({
       now: () => now,
@@ -957,9 +1021,13 @@ describe('two identities: A publishes, B reads and draws in every mode', () => {
       },
     })
     await bArrives()
-    for (let pass = 0; pass < 6 && !sharedKeys().has(here); pass++) {
-      await readNear(true)
-      await settle(200)
+    // B's first read (on arrival) asks once; then two reads of the chunks round B, READ_EVERY_MS apart.
+    for (let i = 0; i < 200 && lookups.length === 0; i++) await settle(50)
+    await settle(1_000)
+    const ring = chunksAround({ x: PLACE.x, y: PLACE.y, z: PLACE.z + 40n }, 0)
+    for (let pass = 0; pass < 2 && !sharedKeys().has(here); pass++) {
+      now += READ_EVERY_MS
+      await readChunks(ring)
     }
     // The first lookup had room for two throwaway keys alone (they have more layers here, so they went first): A's own key was
     // left out of it, and asked again after.

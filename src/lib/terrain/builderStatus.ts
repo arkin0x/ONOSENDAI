@@ -81,9 +81,9 @@ async function oldestLayerOf(ask: AskRelay, k: string): Promise<number | null | 
 
 /**
  * Where an author's builder keys were in use (unix s), for keyStatusOn: given
- * outright, or worked out for the keys asked when a check comes to look near
- * first use (working them out may open a layer for its survey dates, which a
- * key valid on a naming in hand never needs).
+ * outright, or worked out for a key when a check comes to read near its first
+ * use (working it out may open a layer for its survey dates, which a key
+ * valid on a naming in hand, or one the check has no room for, never needs).
  */
 export type KeyHints = ReadonlyMap<string, number> | ((keys: string[]) => Promise<ReadonlyMap<string, number>>)
 
@@ -97,8 +97,8 @@ export interface KeyStatusMore {
    * naming is just before that. The author's actions are read back from
    * there first. Only where to look: a key is valid only on a naming found
    * there, by the author's own signature, and the retirements (§4.4).
-   * A function is called only when the check looks near first use, with
-   * the keys it looks for there (KeyHints).
+   * A function is called only when the check looks near first use, a key
+   * at a time, for the keys it has room to read for there (KeyHints).
    */
   hints?: KeyHints
   /**
@@ -222,22 +222,40 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     const reading = (k: string): boolean => left.includes(k) && !stopped.has(k)
     // TV looks near first use for every key, as it did before the game did (#1054); the game for NEAR_KEYS_MAX.
     const looked = more.nearFirstUse === 'after' ? left.slice(0, NEAR_KEYS_MAX) : [...left]
-    // Hints worked out only now, and only for these keys (KeyHints): one that cannot be worked out is no hint.
-    const hints = typeof more.hints === 'function' ? await more.hints(looked).catch(() => new Map<string, number>()) : more.hints
-    for (const k of looked) {
+    const lookedSet = new Set(looked)
+    /** Where a key was in use: its oldest layer on the relay and its hint (KeyHints: worked out now, for this key alone; one that cannot be is no hint), the earlier first. */
+    const pointsOf = async (k: string): Promise<number[] | 'trouble'> => {
       // A key that is not 64-hex signs no layer, and the relay may refuse it as an author.
       const oldest = hex.includes(k) ? await oldestLayerOf(ask, k) : null
-      if (oldest === 'trouble') return false
-      const hint = hints?.get(k)
+      if (oldest === 'trouble') return 'trouble'
+      const hint = typeof more.hints === 'function' ? (await more.hints([k]).catch(() => new Map<string, number>())).get(k) : more.hints?.get(k)
       // The earlier first: it is the nearer the naming.
-      points.set(k, [...new Set([oldest, hint].filter((t): t is number => typeof t === 'number'))].sort((a, b) => a - b))
+      return [...new Set([oldest, hint].filter((t): t is number => typeof t === 'number'))].sort((a, b) => a - b)
+    }
+    // TV: every key's points first, as before.
+    if (more.nearFirstUse !== 'after') {
+      for (const k of looked) {
+        const p = await pointsOf(k)
+        if (p === 'trouble') return false
+        points.set(k, p)
+      }
     }
     // In the game the earliest point is read further back (NEAR_FAR_PAGES), and every page counts against one budget.
     let spent = 0
     const budget = (): boolean => more.nearFirstUse !== 'after' || spent < NEAR_PAGES_MAX
-    for (const [k, list] of points) {
+    for (const k of looked) {
+      // Decided already by what was read for another key.
+      if (!reading(k)) { done.add(k); continue }
+      // In the game a key's oldest layer and hint are asked only once the budget has room to read for it: a key it
+      // never reaches costs nothing (its hint may open a layer of up to LAYER_MAX_BYTES).
+      if (!budget()) break
+      if (!points.has(k)) {
+        const p = await pointsOf(k)
+        if (p === 'trouble') return false
+        points.set(k, p)
+      }
       let cut = false
-      for (const [i, point] of list.entries()) {
+      for (const [i, point] of points.get(k)!.entries()) {
         if (!reading(k)) break
         let until = point + HINT_AFTER_S
         const pages = more.nearFirstUse === 'after' && i === 0 ? NEAR_FAR_PAGES : HINT_PAGES
@@ -250,7 +268,7 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
           for (const e of fresh) nearIds.add(e.id)
           near.push(...own(fresh))
           left = left.filter((k2) => {
-            if (!points.has(k2) || stopped.has(k2) || !near.some((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k2))) return true
+            if (!lookedSet.has(k2) || stopped.has(k2) || !near.some((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k2))) return true
             const d = decide(k2, near)
             if (d === 'stop') stopped.add(k2)
             return d !== true
@@ -262,7 +280,8 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
         }
         if (cut) break
       }
-      if (!cut) done.add(k)
+      if (cut) break
+      done.add(k)
     }
     return true
   }

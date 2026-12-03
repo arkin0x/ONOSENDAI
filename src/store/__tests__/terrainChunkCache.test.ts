@@ -244,6 +244,8 @@ describe('the chunks round where a third-person camera looks load from the devic
     reload()
     await settle(300)
     const before = asked.length
+    // TERRAIN opened in first-person WALK; a third-person view of it now (WALK never has a look centre).
+    useCyberspace.setState({ walking: false })
     // The camera's target rests five chunks off: the look centre.
     const look = { x: HEAD.x + 5n * 32n, y: HEAD.y, z: HEAD.z }
     const head = { x: HEAD.x, y: HEAD.y, z: HEAD.z }

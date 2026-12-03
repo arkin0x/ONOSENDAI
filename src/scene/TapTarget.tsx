@@ -75,6 +75,7 @@ import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { tapsPassThrough } from './BuildOccluders'
 import { hitDepth, isSoftHit } from './softPick'
 import { blockedNearer, idleOccluder } from './TapOccluder'
+import type { Position } from '../lib/space'
 
 /** Below this many pixels across, an object is a speck and takes no taps. */
 export const MIN_VISIBLE_PX = 4
@@ -217,6 +218,8 @@ interface Props {
    * absent, a shard's rules (what surrounds you is not a thing to tap).
    */
   upClose?: number
+  /** Where a finger held on it in VIEW puts the cursor (scene/ViewTapLayer.tsx nearestTapClaim): a shard's cell. */
+  aimAt?: () => Position | null
 }
 
 /**
@@ -330,6 +333,27 @@ export function tapClaimNearer(raycaster: Raycaster, objects: ReadonlyArray<Obje
   }
   claimHits.length = 0
   return false
+}
+
+/**
+ * The nearest tap target along `raycaster`'s ray that would claim a tap, and
+ * how far (render units), or null: what a finger held in VIEW shows and aims
+ * at (scene/ViewTapLayer.tsx), the same targets and judges tapClaimNearer asks.
+ */
+export function nearestTapClaim(raycaster: Raycaster, objects: ReadonlyArray<Object3D>): { object: Object3D; distance: number } | null {
+  let best: { object: Object3D; distance: number } | null = null
+  for (const o of objects) {
+    const judge = o.userData?.tapJudge as TapJudge | undefined
+    if (!judge) continue
+    claimHits.length = 0
+    o.raycast(raycaster, claimHits)
+    for (const h of claimHits) {
+      const claim = judge(raycaster.ray, h.distance)
+      if (claim && (!best || claim.distance < best.distance)) best = { object: o, distance: claim.distance }
+    }
+  }
+  claimHits.length = 0
+  return best
 }
 
 /** A yielding target's claim to another target: none. */
@@ -496,7 +520,7 @@ export function tapRaycast(view: () => TapView, spec: { current: TapSpec }, out:
   }
 }
 
-export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = false, occluder, upClose }: Props): JSX.Element {
+export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = false, occluder, upClose, aimAt }: Props): JSX.Element {
   const hit = useRef<Mesh>(null)
   const get = useThree((s) => s.get)
   const precise = useRef(new Raycaster())
@@ -544,6 +568,7 @@ export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = f
   // What another target under the same tap reads (softYields). One that yields never takes a tap from another, so it claims nothing there.
   useLayoutEffect(() => {
     if (hit.current) hit.current.userData.tapJudge = yields ? noClaim : judge
+    if (hit.current) hit.current.userData.aimAt = aimAt
   })
 
   const tap = (e: ThreeEvent<MouseEvent>): void => {

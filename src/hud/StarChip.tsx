@@ -26,7 +26,7 @@ function reducedMotion(): boolean {
   try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches } catch { return false }
 }
 
-export function StarChip(): JSX.Element | null {
+export function StarChip({ guardRef }: { guardRef?: (el: HTMLElement | null) => void } = {}): JSX.Element | null {
   // A string, not the spot object: a fresh object on every store change would
   // re-render forever. The spot itself is read again from the state below.
   const spotKey = useCyberspace((s) => { const sp = starSpot(s); return sp ? `${sp.plane}|${sp.input}|${sp.label}` : '' })
@@ -76,6 +76,7 @@ export function StarChip(): JSX.Element | null {
 
   return (
     <button
+      ref={guardRef}
       className={`chip chatdock__chip starchip ${starred ? 'is-starred' : ''}`}
       onClick={press}
       aria-pressed={starred}

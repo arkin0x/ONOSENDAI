@@ -34,6 +34,7 @@ import { useGame } from '../store/useGame'
 import { useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { flyDir, useViewFly } from '../lib/viewFly'
+import { viewTapShowing } from '../lib/viewTap'
 
 /**
  * Whether something is going on that should have every frame, whatever the scene's
@@ -48,6 +49,8 @@ export function viewBusy(): boolean {
   if (useTerrain.getState().active) return true
   // VIEW flying (a button held, or two or three fingers at rest): the cursor and the camera move every frame.
   if (flyDir() !== 0) return true
+  // A finger down in VIEW as a tap or an aim: its grid and ghost follow it (scene/ViewTapLayer.tsx).
+  if (viewTapShowing()) return true
   if (useTv.getState().on || useDemo.getState().active || useBuilder.getState().active) return true
   if (useShards.getState().pending !== null) return true
   const hy = useHyperspace.getState()

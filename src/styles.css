@@ -18917,3 +18917,160 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
     margin-left: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
   }
 }
+
+/* ---- VIEW on a touch screen (owner, 2026-12-03, the touch cursor in VIEW; hooks/useViewTouch.ts) ----
+   Drag looks, pinch zooms, two fingers pan, a tap puts the cursor where you tap (lib/viewTap.ts). So the 3 by 3 pad
+   stands closed behind NUDGE and the CAMERA spheres go. The bottom row keeps MAIN's slot rhythm (terrain/TerrainDock.tsx):
+   MENU and CHAT on their plates in columns 1 and 2, TERRAIN (BACK) in 4 and 5, RECALL (or WALK) in 6 and 7, and the lit
+   VIEW in 8 and 9, the very slot of MAIN's VIEW button, so switching between the two moves none of them. NUDGE stands
+   over the row's left end, where MAIN's hotbar starts, and opens the pad above it, the left thumb's. 44px targets. */
+.app:has(.terraindock--view) {
+  --dock-gap: 2px;
+  --dock-slot: min(42px, calc((100vw - 28px) / 9));
+  --dock-row: 44px;
+  --dock-bottom: max(6px, env(safe-area-inset-bottom, 0px));
+  --dock-w: calc(9 * var(--dock-slot) + 8 * var(--dock-gap));
+  --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px);
+  /* NUDGE and GOAL over the row, 8px clear of it. */
+  --nudge-bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
+}
+.app .touchops.touchops--viewdock {
+  right: auto;
+  left: calc(50% - var(--dock-w) / 2);
+  bottom: var(--dock-bottom);
+  width: var(--dock-w);
+  translate: var(--hud-skew) 0;
+  grid-template-columns: repeat(9, var(--dock-slot));
+  grid-template-rows: var(--dock-row);
+  column-gap: var(--dock-gap);
+  pointer-events: none;
+}
+.app .touchops.touchops--viewdock > :is(.touchops__commit, .touchops__cancel, .touchops__back) {
+  --chamfer: 6px;
+  --border-c: rgba(0, 229, 255, 0.38);
+  position: relative;
+  top: auto;
+  right: auto;
+  width: auto;
+  height: var(--dock-row);
+  border: 0;
+  border-radius: 0;
+  pointer-events: auto;
+}
+.app .touchops.touchops--viewdock > .touchops__commit { grid-column: 8 / span 2; grid-row: 1; }
+.app .touchops.touchops--viewdock > .touchops__cancel { grid-column: 6 / span 2; grid-row: 1; }
+.app .touchops.touchops--viewdock > .touchops__back { grid-column: 4 / span 2; grid-row: 1; --border-c: rgba(var(--terrain-mode-rgb), 0.45); }
+.app .touchops.touchops--viewdock > .touchops__commit.is-view { --border-c: var(--warn, #ffb020); }
+.app .touchops.touchops--viewdock > .touchops__walk.is-dim { --border-c: rgba(255, 59, 107, 0.5); }
+.app .touchops.touchops--viewdock > .touchops__walk.is-on { --border-c: var(--danger, #ff3b6b); }
+.app .touchops.touchops--viewdock > .touchops__second { --border-c: rgba(var(--second-rgb), 0.5); }
+/* The pad, behind NUDGE: shut, nothing; open, over NUDGE on the left, every key 44px. */
+.app .touchpad.touchpad--nudge:not(.is-open) { display: none; }
+.app .touchpad.touchpad--nudge {
+  right: auto;
+  left: calc(50% - var(--dock-w) / 2);
+  bottom: calc(var(--nudge-bottom) + 44px + 8px);
+  translate: var(--hud-skew) 0;
+  grid-template-columns: repeat(3, 44px);
+  grid-template-rows: repeat(4, 44px);
+}
+.app .touchpad.touchpad--nudge.touchpad--scale { grid-template-rows: repeat(2, 44px); }
+.nudgebtn {
+  --chamfer: 6px;
+  --border-c: rgba(255, 176, 32, 0.5);
+  --fill: rgba(6, 14, 22, 0.82);
+  position: fixed;
+  left: calc(50% - var(--dock-w) / 2);
+  bottom: var(--nudge-bottom);
+  z-index: 103;
+  width: calc(2 * var(--dock-slot) + var(--dock-gap));
+  min-width: 84px;
+  height: 44px;
+  translate: var(--hud-skew) 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--warn, #ffb020);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.nudgebtn.is-on { --border-c: var(--warn, #ffb020); --fill: rgba(255, 176, 32, 0.22); color: #fff; }
+.nudgebtn:focus-visible { --border-w: 2px; --border-c: #fff; }
+/* MENU and CHAT onto the row's first two plates, as MAIN moves them. */
+.app:has(.terraindock--view) .hamburger-menu {
+  left: calc(50% - var(--dock-w) / 2);
+  bottom: var(--dock-bottom);
+  width: var(--dock-slot);
+  height: var(--dock-row);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  translate: var(--hud-skew) 0;
+}
+.app:has(.terraindock--view) .hamburger-icon { transform: scale(0.75); }
+.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) {
+  left: calc(50% - var(--dock-w) / 2 + var(--dock-slot) + var(--dock-gap));
+  bottom: var(--dock-bottom);
+  width: var(--dock-slot);
+  height: var(--dock-row);
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+  translate: var(--hud-skew) 0;
+}
+.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) .chatdock__word { display: none; }
+.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) svg { width: 18px; height: 18px; }
+.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) :is(.chatdock__dot, .chatdock__at) { top: 5px; right: 5px; }
+/* The star and GOAL, while the cursor is off your avatar (VIEW only). CHAT keeps its plate; the star stands right of it
+   on column 3's plate, as MAIN's star does (owner: the star sits right of CHAT). GOAL has no slot left on the row: it
+   stands over it, right of NUDGE, 8px clear of NUDGE and of the row, so a thumb on it never lands on TERRAIN (BACK). The
+   group has no box of its own here, so each chip is placed on the screen by itself. */
+.app:has(.terraindock--view) .chatdock__chip.goalgroup { display: contents; }
+.terraindock__plate--star { grid-column: 3; visibility: hidden; }
+.app:has(.terraindock--view .terraindock__plate--star):has(.goalgroup > .starchip) .terraindock__plate--star { visibility: visible; }
+.app:has(.terraindock--view) .goalgroup > .chip.starchip {
+  position: fixed;
+  left: calc(50% - var(--dock-w) / 2 + 2 * (var(--dock-slot) + var(--dock-gap)));
+  bottom: var(--dock-bottom);
+  width: var(--dock-slot);
+  height: var(--dock-row);
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+  translate: var(--hud-skew) 0;
+}
+.app:has(.terraindock--view) .goalgroup > .chip.starchip::after { inset: 0; }
+.app:has(.terraindock--view) .goalgroup > .chip.starchip .starchip__glyph { width: 18px; height: 18px; }
+.app:has(.terraindock--view) .goalgroup > .chip.goalchip {
+  position: fixed;
+  left: calc(50% - var(--dock-w) / 2 + max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + 8px);
+  bottom: var(--nudge-bottom);
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  justify-content: center;
+  translate: var(--hud-skew) 0;
+}
+/* A finger held on the scene in VIEW aims (scene/ViewTapLayer.tsx): no callout, no selection to cut it short. */
+.app:has(.terraindock--view) .scene-view :is(canvas, div) {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}

@@ -115,6 +115,8 @@ import { useChatFeed } from './hooks/useChatFeed'
 import { watchConnectivity, watchTabReturn } from './lib/relay'
 import { Scene } from './scene/Scene'
 import { useCanvasTap } from './hooks/useCanvasTap'
+import { placeViewCursor, viewTouchNow } from './hooks/useViewTouch'
+import { takeViewTap } from './lib/viewTap'
 import { setMenuCovering, useKeyboard } from './hooks/useKeyboard'
 import { useEscape, useModalUp } from './hooks/useEscape'
 import { useProofListener } from './hooks/useProofListener'
@@ -434,6 +436,9 @@ export default function App(): JSX.Element {
     // A tap while the view menu is up dismisses that first, so one gesture never
     // has two meanings.
     if (viewMenuOpen) { setViewMenuOpen(false); return }
+    // VIEW with a finger: a tap puts the cursor where it landed (lib/viewTap.ts), and folds nothing. No shard or other
+    // thing claimed the click, so the cell the tap pointed at is the cursor's (scene/ViewTapLayer.tsx).
+    if (viewTouchNow()) { const p = takeViewTap(); if (p) placeViewCursor(p); return }
     // While the tutorial runs the controls stay out, so a stray tap never
     // folds them and COMMIT is always there to press (feedback item 5).
     if (useTutorial.getState().active && usePad.getState().open) return

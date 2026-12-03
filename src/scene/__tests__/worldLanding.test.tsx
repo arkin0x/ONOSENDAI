@@ -37,6 +37,7 @@ vi.mock('../EarthPatch', async (real) => ({ ...(await real<object>()), EarthPatc
 vi.mock('../SphereOfInterest', async (real) => ({ ...(await real<object>()), SphereOfInterest: stub('SphereOfInterest') }))
 vi.mock('../EarthPin', async (real) => ({ ...(await real<object>()), EarthPin: stub('EarthPin') }))
 vi.mock('../Cursor', async (real) => ({ ...(await real<object>()), Cursor: stub('Cursor') }))
+vi.mock('../ViewTapLayer', async (real) => ({ ...(await real<object>()), ViewTapLayer: stub('ViewTapLayer') }))
 vi.mock('../HyperspaceCone', async (real) => ({ ...(await real<object>()), HyperspaceCone: stub('HyperspaceCone') }))
 vi.mock('../CyberspaceLattice', async (real) => ({ ...(await real<object>()), CyberspaceLattice: stub('CyberspaceLattice') }))
 vi.mock('../StopField', async (real) => ({ ...(await real<object>()), StopField: stub('StopField') }))

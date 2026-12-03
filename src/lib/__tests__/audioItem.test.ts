@@ -331,11 +331,22 @@ describe('FADE END while placing: the STEP placed at, not the step read back', (
     expect(placingSpheres({ fade: 2 }, snapped, 6, 3)).toEqual({ inner: 2, outer: 10 })
     // A chosen one past FADE START is written as chosen; one not past it falls back to the default.
     expect(deployFadeEnd(30, 2, snapped, 6, 3)).toBe(30)
+    expect(deployFadeEnd(2, 2, snapped, 6, 3)).toBeUndefined()
+    expect(deployFadeEnd(2, 2, lucky, 6, 0)).toBe(3)
     // One past the cap (4.5 to the nearest wall plus 32) is written at the cap, rounded down.
     expect(deployFadeEnd(500, 2, snapped, 6, 3)).toBe(36)
     expect(placingSpheres({ fade: 2, fadeEnd: 500 }, snapped, 6, 3)).toEqual({ inner: 2, outer: 36 })
-    expect(deployFadeEnd(2, 2, snapped, 6, 3)).toBeUndefined()
-    expect(deployFadeEnd(2, 2, lucky, 6, 0)).toBe(3)
+  })
+
+  it('an automatic FADE END that would pass the cap is written at the cap rounded down, the whole number the bar shows', () => {
+    // Snapped to the region's centre cell at height 6: one step is 64, so the
+    // default (15.75 + 64) passes the cap (31.5 + 32 = 63.5).
+    const centre = { x: base + 32n, y: base + 32n, z: base + 32n }
+    expect(placedStepGibsons(centre, 6)).toBe(64)
+    expect(deployFadeEnd(undefined, undefined, centre, 6, 6)).toBe(63)
+    expect(placingSpheres({}, centre, 6, 6)).toEqual({ inner: 15.75, outer: 63 })
+    // Under the cap it is still left to the reader.
+    expect(deployFadeEnd(undefined, 2, { x: base + 44n, y: base + 20n, z: base + 4n }, 6, 3)).toBeUndefined()
   })
 })
 

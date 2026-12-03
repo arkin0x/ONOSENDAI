@@ -135,14 +135,15 @@ describe('the FADE END stepper (owner, 2026-11-29: two spheres)', () => {
     S().setDeployFade(4)
     useShards.setState({ deployHeight: 6, deployHeightAuto: false })
     expect(pendingFadeEndRadius()).toBeGreaterThan(pendingSphereRadius())
-    // Past every wall of the 64-gibson region's nearest (at most 32 away), under the cap (at least 32).
-    S().setDeployFadeEnd(40)
-    expect(pendingFadeEndRadius()).toBe(40)
+    // Wherever the cursor is: past the nearest wall of the 64-gibson region
+    // (at most 31.5 away) and under the cap (at least 0.5 + 32 = 32.5).
+    S().setDeployFadeEnd(32)
+    expect(pendingFadeEndRadius()).toBe(32)
     await S().deploy()
     expect(S().deployError).toBeNull()
     const d = S().mine.find((x) => x.type === 'audio')!
-    expect(d.audio!.fadeEnd).toBe(40)
-    expect(d.inner.tags.find((t) => t[0] === 'fade-end')?.[1]).toBe('40')
+    expect(d.audio!.fadeEnd).toBe(32)
+    expect(d.inner.tags.find((t) => t[0] === 'fade-end')?.[1]).toBe('32')
   })
 
   it('a chosen one past the cap, half a region side past the nearest wall, is shown and written at the cap (owner, 2026-12-03)', async () => {
@@ -151,7 +152,7 @@ describe('the FADE END stepper (owner, 2026-11-29: two spheres)', () => {
     useShards.setState({ deployHeight: 6, deployHeightAuto: false })
     S().setDeployFadeEnd(1000)
     const shown = pendingFadeEndRadius()
-    // Whole gibsons, half a side (32) past a wall at most 32 away.
+    // Whole gibsons: the cap is 0.5 to 31.5 to the nearest wall plus half the side (32), rounded down.
     expect(Number.isInteger(shown)).toBe(true)
     expect(shown).toBeGreaterThanOrEqual(32)
     expect(shown).toBeLessThan(64)

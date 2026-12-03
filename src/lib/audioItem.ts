@@ -449,9 +449,9 @@ export function fadeAt(fade: number | undefined, at: Position, height: number): 
  * the STEP the placement snaps to, as an exponent), the default written out,
  * the full-volume sphere plus one gibson, since that coordinate may read back
  * as the centre of a larger cell (placedStepGibsons) and a reader would then
- * give it a larger step than the ghost showed; and otherwise nothing, the
- * reader's default being the very step placed at (which the reader holds at
- * the cap itself).
+ * give it a larger step than the ghost showed; where that default (one step
+ * past the full-volume sphere) would pass the cap, the cap rounded down; and
+ * otherwise nothing, the reader's default being the very step placed at.
  */
 export function deployFadeEnd(fadeEnd: number | undefined, fade: number | undefined, at: Position, height: number, stepExp?: number): number | undefined {
   const source = sourceLocal(at, height)
@@ -459,6 +459,10 @@ export function deployFadeEnd(fadeEnd: number | undefined, fade: number | undefi
   const top = Math.floor(fadeEndCap(source, height))
   if (fadeEnd !== undefined && Math.ceil(fadeEnd) > inner) return Math.min(Math.ceil(fadeEnd), top)
   if (stepExp !== undefined && Math.min(stepExp, height) <= 0) return Math.min(Math.ceil(inner + 1), top)
+  // The reader's default would pass the cap and be held at it, half a gibson
+  // past a whole one: written out at the cap rounded down instead, so the bar,
+  // the ghost, the deploy and every reader agree on one whole number.
+  if (inner + placedStepGibsons(at, height) > fadeEndCap(source, height)) return top
   return undefined
 }
 

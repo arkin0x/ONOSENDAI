@@ -331,12 +331,13 @@ export function TutorialCoach(): JSX.Element | null {
               <p className="demo__caption"><CaptionText caption={caption} /></p>
             </div>
           )
-          : chestWait
+          : step.id === 'finish'
             ? (
               // While the finish chest is on its way its words keep their room, unseen, under a spinner, so nothing moves when they show.
-              <div className="tutorial__loading">
-                <p className="demo__caption" aria-hidden><CaptionText caption={caption} /></p>
-                <span className="tutorial__loading-spin" role="status" aria-label="Loading"><LoaderCircle className="tutorial__spin" size={24} strokeWidth={2} aria-hidden /></span>
+              // A live region from the card's first frame, busy while it waits: the words are announced as they show.
+              <div className={`tutorial__loading${chestWait ? ' is-busy' : ''}`} aria-live="polite" aria-busy={chestWait}>
+                <p className="demo__caption" aria-hidden={chestWait || undefined}><CaptionText caption={caption} /></p>
+                {chestWait && <span className="tutorial__loading-spin" role="img" aria-label="Loading"><LoaderCircle className="tutorial__spin" size={24} strokeWidth={2} aria-hidden /></span>}
               </div>
             )
             : <p className="demo__caption"><CaptionText caption={caption} /></p>}
@@ -346,7 +347,7 @@ export function TutorialCoach(): JSX.Element | null {
         {step.explain && explaining && <p className="demo__caption tutorial__explain">{plainText(step.explain, plain)}</p>}
       </div>
       {step.wait ? (
-        <div className={`demo__wait ${done ? 'is-done' : ''}${chestWait ? ' is-loading' : ''}`} aria-live="polite">
+        <div className={`demo__wait ${done ? 'is-done' : ''}${chestWait ? ' is-loading' : ''}`} aria-live="polite" aria-busy={chestWait || undefined}>
           <span>{done ? '✓ Done' : stageError ?? note ?? hint ?? 'Your turn.'}</span>
         </div>
       ) : hint && (

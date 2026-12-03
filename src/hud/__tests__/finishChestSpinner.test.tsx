@@ -9,7 +9,12 @@
  *   normal card, the same words in the same place.
  * - Off the deck (a run resumed elsewhere) the words show at once, and after
  *   FINISH_WAIT_MAX_MS they show whatever the chest is doing: never a spinner
- *   and nothing to read for good.
+ *   and nothing to read for good. At a zoom where chests are not drawn, a
+ *   found chest is as ready as it gets.
+ * - The words sit in a live region from the card's first frame, busy while it
+ *   waits, so a screen reader hears them as they show.
+ * - The coach is always mounted: off the finish card a hop or a WALK step
+ *   never re-renders it.
  * No network: the relay module is replaced.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -42,10 +47,12 @@ vi.mock('../../hooks/useEscape', () => ({ useEscape: () => undefined }))
 
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { useTutorial } from '../../store/useTutorial'
+import { useFinishChestWait } from '../useFinishChestWait'
+import { MESSAGE_SCALE_MAX } from '../../lib/worldMarks'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useShards } from '../../store/useShards'
 import { setDrawnLooks } from '../../store/useOpenCeremony'
-import { FINISH } from '../../tutorial/script'
+import { FINISH, RUN } from '../../tutorial/script'
 import { FINISH_WAIT_MAX_MS, finishChestWaiting, useTutorialStage } from '../../tutorial/director'
 import { tutorialLayout } from '../../tutorial/layout'
 import { courseToWorld } from '../../tutorial/course'
@@ -62,9 +69,10 @@ const spinner = (card: Mounted): Host | undefined => card.all().find((h) => cls(
 const svgs = (card: Mounted): Host[] => card.all().filter((h) => h.type === 'svg')
 const caption = (card: Mounted): Host => card.all().find((h) => h.type === 'p' && cls(h) === 'demo__caption')!
 const waitLine = (card: Mounted): Host => card.all().find((h) => cls(h).startsWith('demo__wait'))!
+const words = (card: Mounted): Host => card.all().find((h) => cls(h).startsWith('tutorial__loading') && !cls(h).includes('spin'))!
 
 function stand(at: typeof onDeck): void {
-  useCyberspace.setState({ events: [{ id: 'e', tags: [] } as never], position: at, headPlane: layout.plane })
+  useCyberspace.setState({ events: [{ id: 'e', tags: [] } as never], position: at, headPlane: layout.plane, scaleExp: 0 })
 }
 
 let card: Mounted | null = null
@@ -108,13 +116,20 @@ describe('the finish card', () => {
     expect(card.says('You made it!')).toBe(true)
     const spin = spinner(card)!
     expect(spin).toBeDefined()
-    expect(spin.props.role).toBe('status')
+    expect(spin.props.role).toBe('img')
+    expect(spin.props['aria-label']).toBe('Loading')
+    // The live region, there from the card's first frame and busy while it waits.
+    const region = words(card)
+    expect(region.props['aria-live']).toBe('polite')
+    expect(region.props['aria-busy']).toBe(true)
+    expect(cls(region)).toContain('is-busy')
+    expect(waitLine(card).props['aria-busy']).toBe(true)
     expect(svgs(card).some((s) => cls(s).includes('lucide-loader-circle'))).toBe(true)
     // The words are there, keeping their room, hidden from sight and from a screen reader.
-    const words = caption(card)
-    expect(textOf(words)).toBe(FINISH.caption)
-    expect(words.props['aria-hidden']).toBe(true)
-    expect(card.all().some((h) => cls(h) === 'tutorial__loading' && h.children.includes(words))).toBe(true)
+    const hidden = caption(card)
+    expect(textOf(hidden)).toBe(FINISH.caption)
+    expect(hidden.props['aria-hidden']).toBe(true)
+    expect(region.children.includes(hidden)).toBe(true)
     expect(cls(waitLine(card))).toContain('is-loading')
     // No emoji anywhere on the card.
     expect(card.all().map(textOf).join('')).not.toMatch(/\p{Extended_Pictographic}/u)
@@ -133,6 +148,23 @@ describe('the finish card', () => {
     expect(caption(card).props['aria-hidden']).toBeUndefined()
     expect(cls(waitLine(card))).not.toContain('is-loading')
     expect(textOf(waitLine(card))).toContain(FINISH.hint!)
+    expect(waitLine(card).props['aria-busy']).toBeUndefined()
+    // The same live region, no longer busy, the words shown inside it.
+    expect(words(card)).toBe(region)
+    expect(region.props['aria-busy']).toBe(false)
+    expect(cls(region)).not.toContain('is-busy')
+    expect(region.children.includes(caption(card))).toBe(true)
+  })
+
+  it('found, at a zoom where chests are not drawn: the words show', async () => {
+    useShards.setState({ discovered: { [CHEST]: {} as never } })
+    useCyberspace.setState({ scaleExp: MESSAGE_SCALE_MAX + 2 })
+    card = await mount(<TutorialCoach />)
+    expect(spinner(card)).toBeUndefined()
+    // Not found yet, at that zoom: still waiting for the scan.
+    useShards.setState({ discovered: {} })
+    await settled()
+    expect(spinner(card)).toBeDefined()
   })
 
   it('drawn but not found (an old chest of the same id drawn from before) is not enough', async () => {
@@ -154,9 +186,39 @@ describe('the finish card', () => {
     card = await mount(<TutorialCoach />)
     expect(spinner(card)).toBeDefined()
     now.mockReturnValue(t0 + FINISH_WAIT_MAX_MS + 1)
-    // Anything that renders the card again (here a step on the deck) reads the time.
-    stand(courseToWorld(layout.frame, [1, 10, 31]))
+    // Anything that renders the card again reads the time (in the app, its own timer at the longest wait; here the chest found, not yet drawn).
+    useShards.setState({ discovered: { [CHEST]: {} as never } })
     await settled()
     expect(spinner(card)).toBeUndefined()
+  })
+})
+
+describe('the wait costs nothing off the finish card', () => {
+  let renders = 0
+  function Probe(): null { renders++; useFinishChestWait(); return null }
+
+  it('a hop or a WALK step never re-renders it off the finish step, and on it only when the answer changes', async () => {
+    useTutorial.setState({ script: { steps: [{ ...RUN }] } })
+    card = await mount(<Probe />)
+    const before = renders
+    for (let i = 0; i < 5; i++) { stand(courseToWorld(layout.frame, [0, 1, i])); useCyberspace.setState({ headPlane: layout.plane, scaleExp: i % 2 }) }
+    await settled()
+    expect(renders).toBe(before)
+    // Off the tour altogether: nothing either.
+    useTutorial.setState({ active: false })
+    await settled()
+    const off = renders
+    for (let i = 0; i < 5; i++) stand(courseToWorld(layout.frame, [i, 10, 31]))
+    await settled()
+    expect(renders).toBe(off)
+    await card.unmount()
+    // On the finish card, walking about the deck keeps the same answer: no render either.
+    useTutorial.setState({ active: true, script: { steps: [{ ...FINISH, scene: undefined }] } })
+    stand(onDeck)
+    card = await mount(<Probe />)
+    const on = renders
+    for (let i = 0; i < 3; i++) stand(courseToWorld(layout.frame, [i - 1, 10, 31]))
+    await settled()
+    expect(renders).toBe(on)
   })
 })

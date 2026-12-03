@@ -460,12 +460,11 @@ registerTutorialWatcher('see-finish', (onDone) => watchUntil(() => {
   const { stage, layout } = useTutorialStage.getState()
   const walk = useWalk.getState()
   const landed = !walk.falling && walk.behind === 0 && walk.running === null && walk.open === null
-  return !!stage && landed && standsOnDeck(layout)
+  return !!stage && landed && headOnDeck(useCyberspace.getState(), layout)
 }, onDone, [onStage, (l) => useCyberspace.subscribe((s, prev) => { if (s.position !== prev.position || s.headPlane !== prev.headPlane) l() }), (l) => useWalk.subscribe((s, prev) => { if (s.falling !== prev.falling || s.behind !== prev.behind || s.running !== prev.running || s.open !== prev.open) l() })]))
 
-/** Whether the player's head stands on the finish deck, in the layout's plane. */
-export function standsOnDeck(layout: TutorialLayout | null): boolean {
-  const cs = useCyberspace.getState()
+/** Whether the player's head stands on the finish deck, in the layout's plane: pure, so a store selector can use it. */
+export function headOnDeck(cs: { events: readonly unknown[]; headPlane: Plane; position: Position }, layout: TutorialLayout | null): boolean {
   return !!layout && cs.events.length > 0 && cs.headPlane === layout.plane && onDeck(layout.frame, cs.position)
 }
 

@@ -40,23 +40,13 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BoxGeometry, EdgesGeometry, type Group, type Mesh, type MeshBasicMaterial, type Quaternion } from 'three'
 import { OFF_FACES, OVER_FACES } from './ClipWalls'
-import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES } from './shardFaces'
+import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES, MARK_DEPTH, MARK_ORDER } from './shardFaces'
 
-/**
- * Where every part of the box draws: after every shard face, opaque (0) or
- * see-through (shardFaces.ts TRANSLUCENT_ORDER), their dots (DOTS_ORDER) and
- * the overlays over them (OVERLAY_ORDER), with the world's other outlines
- * (RoomOutline, the region boxes), and before the cursor (10), so it never
- * hides the cursor either.
- */
-export const TARGET_BOX_ORDER = 9
+/** Where every part of the box draws: with the other marks that must show over faces (shardFaces.ts MARK_ORDER), before the cursor. */
+export const TARGET_BOX_ORDER = MARK_ORDER
 
-/**
- * Each part's depth settings: tested against the depth the faces wrote (so a
- * thing really in front still hides it), writing none (so nothing inside the
- * cube is hidden by it). Spread onto every material below.
- */
-export const TARGET_BOX_DEPTH = { depthTest: true, depthWrite: false } as const
+/** Each part's depth: tested against what the faces wrote, never written (shardFaces.ts MARK_DEPTH). Spread onto every material below. */
+export const TARGET_BOX_DEPTH = MARK_DEPTH
 
 /** The ring, the beam and the cube's outline: spring green, apart from every colour already on the course. */
 export const TARGET_GREEN = '#2bff88'

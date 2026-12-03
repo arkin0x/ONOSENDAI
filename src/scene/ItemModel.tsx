@@ -44,6 +44,7 @@ import type { LoadedModel } from '../hooks/useItemModel'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useCyberspace } from '../store/useCyberspace'
 import { CUBE_EDGES, ShardMesh } from './ShardMesh'
+import { MARK_DEPTH, MARK_ORDER } from './shardFaces'
 import { TapTarget } from './TapTarget'
 import { LABEL_PRIORITY, WorldLabel } from './WorldLabel'
 import { farDotShown, perPixelAt } from '../lib/markerSize'
@@ -119,8 +120,9 @@ export function ModelInMotion({ model, animation, id, box, amplitude, planes, li
   return (
     <group ref={frameRef}>
       {encompass ? encompass(shape) : outline && (
-        <lineSegments geometry={CUBE_EDGES} position={shape.centre} scale={shape.size} frustumCulled={false}>
-          <lineBasicMaterial color={ITEM_BOX_BLUE} toneMapped={false} transparent opacity={BOX_OPACITY * opacity} depthWrite={false} userData-share={BOX_OPACITY} />
+        // After every face (shardFaces.ts MARK_ORDER): at a face's own order a face behind it on screen could paint over it, as the course did the tour's green box.
+        <lineSegments name="item-box" geometry={CUBE_EDGES} position={shape.centre} scale={shape.size} frustumCulled={false} renderOrder={MARK_ORDER}>
+          <lineBasicMaterial color={ITEM_BOX_BLUE} toneMapped={false} transparent opacity={BOX_OPACITY * opacity} {...MARK_DEPTH} userData-share={BOX_OPACITY} />
         </lineSegments>
       )}
       <group ref={bob}>

@@ -21,10 +21,11 @@ import { mkdirSync } from 'node:fs'
 const URL = process.argv[2] ?? 'http://localhost:5251/'
 const OUT = process.argv[3] ?? 'portal-shots'
 mkdirSync(OUT, { recursive: true })
-// The owner's phone, an iPhone 12-15, the iPhone SE, and a laptop.
+// The owner's phone, an iPhone 12-15, a small Android, the iPhone SE, and a laptop.
 const SIZES = [
   { name: '412x915', w: 412, h: 915, touch: true },
   { name: '390x844', w: 390, h: 844, touch: true },
+  { name: '360x800', w: 360, h: 800, touch: true },
   { name: '375x667', w: 375, h: 667, touch: true },
   { name: '1280x800', w: 1280, h: 800, touch: false },
 ]

@@ -76,7 +76,7 @@ import { NearbyLootModal } from './hud/NearbyLootModal'
 import { CloudApproval, CreditedModal, InvoiceModal, PaidModal } from './hud/InvoiceModal'
 import { HosakaOffer } from './hud/HosakaOffer'
 import { ChainConflictPrompt } from './hud/ChainConflict'
-import { ChainStatusModal } from './hud/ChainStatus'
+import { ChainStatusModal, ChainStatusNotice } from './hud/ChainStatus'
 import { ChainStoreTrial } from './hud/ChainStoreTrial'
 import { BrokenChainChip, BrokenChainModal } from './hud/BrokenChain'
 import { VersionChip } from './hud/VersionChip'
@@ -316,6 +316,8 @@ export default function App(): JSX.Element {
   // BUILD from the Stash panel, even from a view already driven: the scene is
   // where building happens, so on a phone the panels fold away.
   const building = useBuilder((s) => s.active)
+  // WALK, and TERRAIN which walks under it: first person, no pending move to cost (XOR BITS steps aside).
+  const walkingNow = useCyberspace((s) => s.walking)
   const touring = useDemo((s) => s.active)
   // The first-arrival tutorial hides the top-left chips to cut clutter, save
   // the few a step teaches with by name (feedback item 3). They all come back
@@ -467,6 +469,12 @@ export default function App(): JSX.Element {
               the bottom (arkinox, 2026-10-14). Unmounted while put away
               (hud/ChipFold.tsx). */}
           {chipPhase !== 'hidden' && <InstrumentStack groups={{
+            // The status row, one line at the top (owner, 2026-12-03: the decluttered phone): the chain chip, which
+            // carries LOCAL / LIVE as a dot and opens the explorer under the row, then NEARBY and who is here, each a
+            // small count chip. During the tutorial only the chips a step names (feedback item 3).
+            row: tutorialActive
+              ? (keepsChip('chain') ? <ChainExplorer beside={keepsChip('nearby') ? <NearbyChip /> : null} /> : keepsChip('nearby') ? <div className="statusrow"><NearbyChip /></div> : null)
+              : <ChainExplorer beside={<><NearbyChip /><PresenceChip /></>} />,
             return: <>
               <HyperspaceViewBar />
               <FocusBar />
@@ -476,16 +484,14 @@ export default function App(): JSX.Element {
                   null unless region mode is on (arkinox, 2026-11-11). */}
               <RegionChip />
             </>,
+            // Under the row, one line each, what needs you now: the notices.
             status: tutorialActive ? <>
               {/* During the tutorial only what is needed shows (feedback item
                   3): RELOAD TO MOVE (or TO SAVE), a broken chain and a game you are in,
-                  which each stop you; then the chips a step names, NEARBY
-                  while opening a chest, the chain chip while spectating a friend. */}
+                  which each stop you. */}
               {versionBlocked && <VersionChip />}
               <BrokenChainChip stopsOnly />
               <GameChip />
-              {keepsChip('nearby') && <NearbyChip />}
-              {keepsChip('chain') && <ChainExplorer />}
             </> : <>
               {/* A newer deploy, first of all when it requires a RELOAD to move (lib/versionGate.ts). */}
               <VersionChip />
@@ -500,22 +506,21 @@ export default function App(): JSX.Element {
               <RoomChip />
               {/* TERRAIN's STAY IN THIS CHUNK on: CHUNK LOCK, with UNLOCK (J) (terrain/ChunkLockChip.tsx). */}
               <ChunkLockChip />
+              {/* Publishing held, a conflict waiting for a choice, or LIVE with nothing reachable (it stood under the
+                  LIVE switch on the pad, which moved into the chain chip). */}
+              <ChainStatusNotice />
               {/* BUILD mode keeps the stack to what building needs (arkinox,
                   2026-10-08): the line and XOR BITS step aside and come back
                   on exit. Region mode does the same (arkinox, 2026-11-11). */}
-              {/* Not during the /demo tour (arkinox, 2026-10-15). */}
+              {/* Not during the /demo tour (arkinox, 2026-10-15). The chip is a notice now: HYPERSPACE READY for a
+                  few seconds when the line turns ready, a destination while one is set, and the scrubber while open
+                  (it opens from the compass's view menu too). */}
               {!building && !touring && !regionOn && <LineScrubber />}
               <HyperspaceBar />
-              {/* Not in BUILD mode, and neither is NEARBY (arkinox,
-                  2026-11-02); each chip stands down itself. [ ] Home End
-                  still aim the build cursor along a chain (useBuilder walkChain). */}
-              <ChainExplorer />
-              {!building && !regionOn && <BitReadout />}
+              {/* XOR BITS is the cost of a pending move: TERRAIN and WALK have none (owner, 2026-12-03). */}
+              {!building && !regionOn && !walkingNow && <BitReadout />}
               {/* Under XOR BITS while anything is unread (arkinox, 2026-09-28). */}
               <NotificationsToast />
-              {/* What is open to you here, with what is new in orange (+N), then the scan. */}
-              <NearbyChip />
-              <PresenceChip />
               {/* Hidden audio held back until a tap, then what cyberspace is playing (DECK-0007). */}
               <SoundChip />
               <NowPlayingChip />

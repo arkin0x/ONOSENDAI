@@ -20,7 +20,7 @@
  *   spectating the SPECTATING bar holds that corner, so BUILD draws no block.
  */
 
-import { resetModes, setModeOn, updateModes } from '../../store/modeOrder'
+import { setModeOn, updateModes } from '../../store/modeOrder'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToString } from 'react-dom/server'
@@ -88,8 +88,7 @@ import { setFingerInput } from '../../hooks/useFingerInput'
 import { currentPadMode } from '../../store/padMode'
 import { viewEarth } from '../HyperspacePanel'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
-import { spectate, stopSpectating } from '../../lib/spectator'
-import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+import { stopSpectating } from '../../lib/spectator'
 import { useTutorialSwitch } from '../../tutorial/gate'
 
 const S = () => useCyberspace.getState()
@@ -377,8 +376,6 @@ describe('GRAVITY, JUMP and DOWN on the right (arkinox, 2026-11-10; owner, 2026-
     expect(css).toContain('@media (max-height: 520px) {\n  .orbsquare.walklook {\n    right: calc(var(--controls-right) + var(--walkside-width) + var(--routeov-gap));\n    bottom: max(calc(50% + 18px), calc(var(--walkside-bottom) + var(--walkside-lift)));')
     expect(css).not.toContain('.app:has(.hosaka-pulse) .walklook')
     expect(css).toContain('.app:has(.touchpad--mode-walk) .chatdock {\n    left: calc(var(--walkpad-left) + var(--controls-width) + var(--routeov-gap) + var(--hud-mid));')
-    expect(rule('.app:has(.touchpad.is-lifted)')).toContain('--walkside-bottom: 116px;')
-    expect(css).toContain('.touchpad.is-lifted {\n  bottom: 116px;')
     // Reduced motion: nothing of the stick fades.
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\n  \.walkstick__base,/)
   })
@@ -636,40 +633,22 @@ describe('the WALK toggle', () => {
   })
 })
 
-describe('the pad and the commit block with the chain status strip up', () => {
-  const lifted = (): boolean => (find('touchpad').props.className ?? '').split(' ').includes('is-lifted')
-  const opsDrawn = (): boolean => drawn().some((b) => b.props.className?.split(' ').includes('touchops'))
-
-  it('lifts the pad in HOP, VIEW, WALK, BUILD and SCAN alike, and not without the strip', () => {
-    // The ring as it was before TERRAIN joined it: TERRAIN has a test of its own (store/__tests__/terrain.test.ts).
+describe('the pad with the chain status strip up (it is a notice under the status row since 2026-12-03)', () => {
+  it('never lifts the pad and never grows the commit block: the strip is not on the pad any more', () => {
     updateModes((m) => setModeOn(m, 'terrain', false))
     useCyberspace.setState({ held: true })
     for (const mode of ['hop', 'view', 'build', 'scan', 'hop'] as const) {
       expect(currentPadMode()).toBe(mode)
-      expect(opsDrawn()).toBe(true)
-      expect(find('touchops').props.className).toContain('touchops--status')
-      expect(lifted()).toBe(true)
+      expect(find('touchpad').props.className ?? '').not.toContain('is-lifted')
+      expect(find('touchops').props.className).not.toContain('touchops--status')
+      expect(drawn().some((b) => String(b.props.className ?? '').includes('chainstatus'))).toBe(false)
       press(find('touchops__commit'))
     }
-    // The last press went on to VIEW, on your avatar: WALK is there.
-    press(find('touchops__walk'))
-    expect(currentPadMode()).toBe('walk')
-    expect(lifted()).toBe(true)
-    useWalk.getState().exit()
-    // Nothing to report: no hold, no conflict, LOCAL.
     useCyberspace.setState({ held: false, chainConflict: null, canonicalLate: 0, live: false })
-    useBuilder.getState().enter('build')
-    expect(find('touchops').props.className).not.toContain('touchops--status')
-    expect(lifted()).toBe(false)
-    resetModes()
+    updateModes((m) => setModeOn(m, 'terrain', true))
   })
 
-  it('draws no commit block in BUILD while spectating, and so lifts nothing', async () => {
-    useCyberspace.setState({ held: true })
-    useBuilder.getState().enter('build')
-    await spectate(getPublicKey(generateSecretKey()))
-    expect(useBuilder.getState().active).toBe(true)
-    expect(opsDrawn()).toBe(false)
-    expect(lifted()).toBe(false)
+  it('has no LOCAL / LIVE switch: it is in the chain chip (hud/LiveSwitch.tsx)', () => {
+    expect(drawn().some((b) => String(b.props.className ?? '').includes('touchmode'))).toBe(false)
   })
 })

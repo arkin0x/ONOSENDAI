@@ -131,7 +131,9 @@ describe('the CHAIN chip renders for the count, and only for it', () => {
     chainOf(1254)
     await settled()
     expect(explorerRenders()).toBe(1)
-    expect(m.says('CHAIN 1254/1254')).toBe(true)
+    // The closed chip no longer prints the counts (the open chip does): its bar is full at the head.
+    const bar = m.all().find((h) => h.type === 'i' && String((h.props.style as { transform?: string } | undefined)?.transform ?? '').startsWith('scaleX'))
+    expect((bar?.props.style as { transform: string }).transform).toBe('scaleX(1)')
     await m.unmount()
   })
 

@@ -106,6 +106,16 @@ export function useChainStatus(): ChainStatus | null {
 }
 
 /** The strip itself. Rendered by TouchControls directly under the switch. */
+/**
+ * The strip as a notice under the status row (owner, 2026-12-03): it stood
+ * under the LIVE/LOCAL switch on the pad, which moved into the chain chip,
+ * so what is happening to publishing is said where every notice is.
+ */
+export function ChainStatusNotice(): JSX.Element | null {
+  const status = useChainStatus()
+  return status ? <ChainStatusStrip status={status} /> : null
+}
+
 export function ChainStatusStrip({ status }: { status: ChainStatus }): JSX.Element {
   const check = useCyberspace((s) => s.selfCheck)
   const label = chainStatusLabel(status, check)

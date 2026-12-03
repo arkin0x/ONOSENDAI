@@ -24,7 +24,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Hash, X } from 'lucide-react'
+import { Hash, X, Zap } from 'lucide-react'
 import { xyzToCoord } from 'cyberspace-core'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { useCyberspace } from '../store/useCyberspace'
@@ -57,6 +57,30 @@ export function syncChipLabel(status: string, loaded: number, total: number, rea
   if (status === 'error') return 'HYPERSPACE RETRYING'
   const pct = syncPercentOf(loaded, total)
   return status === 'loading-cache' ? `HYPERSPACE LOADING ${pct}%` : `HYPERSPACE SYNCING ${pct}%`
+}
+
+/** How long HYPERSPACE READY stays as a notice after the line turns ready (owner, 2026-12-03: "for a few seconds"). */
+export const READY_NOTICE_MS = 6000
+
+/**
+ * Whether the chip shows (owner, 2026-12-03: the decluttered status row,
+ * where steady states stay quiet): while the scrubber is open, while a
+ * destination is set (HYPERSPACE 105 is a choice the player made), and for
+ * READY_NOTICE_MS after the line turns ready. A sync in progress, a retry
+ * and a ready line with nothing chosen say nothing; the scrubber opens from
+ * the compass's view menu (HYPERSPACE) at any time.
+ */
+export function scrubChipShown(open: boolean, destination: number | null, ready: boolean, readyAt: number | null, now: number): boolean {
+  if (open || destination !== null) return true
+  return ready && readyAt !== null && now - readyAt < READY_NOTICE_MS
+}
+
+/** Open the scrubber, or close it: the chip, the view menu's HYPERSPACE. Only once the line is ready. */
+export function toggleScrubber(): void {
+  const hs = useHyperspace.getState()
+  if (hs.sync.status !== 'ready' || hs.tipHeight === null) return
+  if (hs.scrubHeight === null) hs.setScrubHeight(hs.viewedStop ?? hs.destination ?? hs.tipHeight ?? 0)
+  else closeScrubber()
 }
 
 /** The coarse step (« and »): a hundred blocks, with # for going anywhere at once (arkinox, 2026-09-28). */
@@ -137,11 +161,19 @@ export function LineScrubber(): JSX.Element {
     if (stop) viewStop(stop)
   }, [scrubHeight, indexVersion])
 
-  const toggle = (): void => {
-    const hs = useHyperspace.getState()
-    if (hs.scrubHeight === null) hs.setScrubHeight(hs.viewedStop ?? hs.destination ?? hs.tipHeight ?? 0)
-    else closeScrubber()
-  }
+  const toggle = toggleScrubber
+
+  // When the line turned ready on this page, for the few seconds HYPERSPACE READY shows; then one render to hide it.
+  const [readyAt, setReadyAt] = useState<number | null>(null)
+  const [, tick] = useState(0)
+  useEffect(() => {
+    if (!ready) { setReadyAt(null); return }
+    const at = Date.now()
+    setReadyAt(at)
+    const t = window.setTimeout(() => tick((n) => n + 1), READY_NOTICE_MS + 50)
+    return () => window.clearTimeout(t)
+  }, [ready])
+  const chipShown = scrubChipShown(open, destination, ready, readyAt, Date.now())
 
   const step = (d: number) => (): void => {
     const hs = useHyperspace.getState()
@@ -172,17 +204,20 @@ export function LineScrubber(): JSX.Element {
   const stop = scrubHeight !== null ? getStopByHeight(scrubHeight) : undefined
 
   return (
-    <div className="explorer linescrub">
-      <button
-        className="chip explorer__toggle"
-        {...noCallout}
-        disabled={!ready}
-        onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (ready) toggle() }}
-        aria-label={open ? 'Hide line scrubber' : 'Show line scrubber'}
-        aria-pressed={open}
-      >
-        {syncChipLabel(syncStatus, syncPercent, 100, ready, destination)}
-      </button>
+    <div className={`explorer linescrub${chipShown ? '' : ' is-quiet'}`}>
+      {chipShown && (
+        <button
+          className="hudnotice hudnotice--info chamfered linescrub__chip"
+          {...noCallout}
+          disabled={!ready}
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (ready) toggle() }}
+          aria-label={open ? 'Hide line scrubber' : 'Show line scrubber'}
+          aria-pressed={open}
+        >
+          <Zap className="hudnotice__icon" size={12} strokeWidth={2.25} aria-hidden />
+          {syncChipLabel(syncStatus, syncPercent, 100, ready, destination)}
+        </button>
+      )}
 
       {open && ready && (
         <div className="explorer__body">

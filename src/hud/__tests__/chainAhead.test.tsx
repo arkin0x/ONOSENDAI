@@ -241,8 +241,8 @@ function markup(h: Host | string): string {
   return `<${h.type}${attrs.join('')}>${h.children.map(markup).join('')}</${h.type}>`
 }
 
-/** Today's chip, to the character: what the page holds with nothing ahead (in the chip's row, which the fluid pause's word sits beside). */
-const PLAIN = '<div class="explorer"><div class="explorer__chiprow"><button class="chip explorer__toggle" aria-label="Show chain explorer" aria-pressed="false">CHAIN 3/3</button></div></div>'
+/** The compact chip's classes at the head with nothing ahead (owner, 2026-12-03: the status row). */
+const COMPACT = 'explorer__toggle explorer__toggle--compact chamfered is-ok'
 
 describe('the CHAIN chip in WALK', () => {
   it('with nothing ahead is exactly the chip it always was', async () => {
@@ -250,16 +250,16 @@ describe('the CHAIN chip in WALK', () => {
     walkAt(0)
     const m = await mount(<ChainExplorer />)
     const chip = chipOf(m.all())
-    expect(chip.props.className).toBe('chip explorer__toggle')
+    expect(chip.props.className).toBe(COMPACT)
     expect(chip.props['aria-label']).toBe('Show chain explorer')
     expect(marked(m.all())).toBe(false)
-    expect(markup(m.all()[0])).toBe(PLAIN)
+    const plain = markup(m.all()[0])
     // And again once it has shown and gone.
     walkAt(4); await settled()
-    expect(markup(m.all()[0])).not.toBe(PLAIN)
+    expect(markup(m.all()[0])).not.toBe(plain)
     walkAt(0)
     await gone(m)
-    expect(markup(m.all()[0])).toBe(PLAIN)
+    expect(markup(m.all()[0])).toBe(plain)
     await m.unmount()
   })
 
@@ -278,7 +278,7 @@ describe('the CHAIN chip in WALK', () => {
       expect([n, cls.includes('is-slow')]).toEqual([n, n >= 15])
       expect([n, cls.includes('is-limit')]).toEqual([n, n >= 21])
       expect(chip.props['aria-label']).toBe(`Show chain explorer. ${n} move${n === 1 ? '' : 's'} ahead of your chain. Fluid WALK pauses at 21.`)
-      expect(m.says('CHAIN 3/3')).toBe(true)
+      expect(m.says('CHAIN')).toBe(true)
       // The marks are decoration: a reader gets the label.
       expect(kids(chip, 'aheadbar')[0].props['aria-hidden']).toBe('true')
       expect(kids(chip, 'aheadbrk')[0].props['aria-hidden']).toBe('true')
@@ -339,16 +339,16 @@ describe('the CHAIN chip in WALK', () => {
     land(4, 1); await settled()
     // A white copy of the words, laid over them: the page's text is still the words once.
     expect(String(glint()!.props.className)).toBe('aheadglint is-glint')
-    expect(glint()!.props['data-words']).toBe('CHAIN 4/4')
+    expect(glint()!.props['data-words']).toBe('CHAIN')
     expect(glint()!.props['aria-hidden']).toBe('true')
     expect(glint()!.children).toEqual([])
-    expect(m.says('CHAIN 4/4')).toBe(true)
+    expect(m.says('CHAIN')).toBe(true)
     const first = glint()
     const bar = kids(chipOf(m.all()), 'aheadbar')[0].children as Host[]
     expect(has(String(bar[1].props.className), 'is-going')).toBe(true)
     land(5, 0); await settled()
     expect(glint()).not.toBe(first)
-    expect(glint()!.props['data-words']).toBe('CHAIN 5/5')
+    expect(glint()!.props['data-words']).toBe('CHAIN')
     await m.unmount()
   })
 
@@ -381,13 +381,13 @@ describe('the CHAIN chip in WALK', () => {
     walkAt(0); await settled()
     // Caught up: the bar is still on the page, empty, on its way out.
     const chip = chipOf(m.all())
-    expect(String(chip.props.className)).toBe('chip explorer__toggle has-ahead')
+    expect(String(chip.props.className)).toBe(`${COMPACT} has-ahead`)
     expect(kids(chip, 'aheadbar').length).toBe(1)
     expect(litOf(chip)).toBe(0)
     expect(chip.props['aria-label']).toBe('Show chain explorer')
     // It leaves no sooner than its time (a slow machine only makes it later).
     expect(await gone(m)).toBeGreaterThanOrEqual(AHEAD_LINGER_MS - 200)
-    expect(chipOf(m.all()).props.className).toBe('chip explorer__toggle')
+    expect(chipOf(m.all()).props.className).toBe(COMPACT)
     await m.unmount()
   })
 
@@ -452,10 +452,11 @@ describe('the CHAIN chip in WALK', () => {
     useCyberspace.setState({ forkNotice: { adopted: 0, dropped: 2, replaced: false, at: 1 } })
     const m = await mount(<ChainExplorer />)
     const chip = chipOf(m.all())
-    expect(String(chip.props.className)).toBe('chip explorer__toggle explorer__toggle--dropped has-ahead is-ahead')
+    // The chip keeps its face; what the fold did is a notice under the row.
+    expect(String(chip.props.className)).toBe(`${COMPACT} has-ahead is-ahead`)
     expect(m.says('2 ACTIONS DROPPED')).toBe(true)
     expect(litOf(chip)).toBe(5)
-    expect(chip.props['aria-label']).toBe('2 actions from this device were dropped. Tap to read why. 5 moves ahead of your chain. Fluid WALK pauses at 21.')
+    expect(chip.props['aria-label']).toBe('Chain: 2 actions from this device were dropped. Tap to read why. 5 moves ahead of your chain. Fluid WALK pauses at 21.')
     await m.unmount()
   })
 })

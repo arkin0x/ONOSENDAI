@@ -76,7 +76,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Globe, Scan } from 'lucide-react'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
-import { notePadMode, pressView, useViewToggle } from '../store/viewToggle'
+import { notePadMode, onwardFromView, pressView, pressViewOnward, useViewToggle } from '../store/viewToggle'
 import { busyLabel, samePosition, useCyberspace } from '../store/useCyberspace'
 import { moveDirection, type MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
@@ -504,18 +504,33 @@ export function TouchControls(): JSX.Element {
     )
   }
 
-  // A VIEW opened from MAIN's VIEW button (store/viewToggle.ts): the mode button is VIEW, lit, and goes back to MAIN,
-  // so VIEW toggles on and off (owner, 2026-12-01). MAIN's own mode block is gone (styles.css; terrain/TerrainDock.tsx).
-  const viewBackButton = (
+  // A VIEW opened from MAIN's VIEW button or V (store/viewToggle.ts; MAIN's own mode block is gone, styles.css and
+  // terrain/TerrainDock.tsx). The mode button stays VIEW, lit, and goes on round the ring, passing over TERRAIN
+  // (onwardFromView): with VIEW off in the list, the ring mode after TERRAIN. So every mode in the list is a tap or two
+  // from MAIN on a phone with no keyboard (review of #1084). TERRAIN (BACK), its own button just left of the pad's two,
+  // goes back to MAIN, so VIEW still toggles on and off (owner, 2026-12-01).
+  const onward = viewFromMain ? onwardFromView(modes) : null
+  const viewOnButton = (
     <button
-      key="mode-view-main"
+      key="mode-view"
       className="touchops__commit is-view is-on"
       aria-pressed
-      title="Viewing. Press to go back to MAIN"
+      title={onward === 'terrain' ? `${MODE_TITLE.view}. Press to go back to TERRAIN` : `${MODE_TITLE.view}. Press for ${MODE_WORD[onward ?? 'hop']}`}
+      {...noCallout}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressViewOnward() }}
+    >{say('VIEW', plain)}</button>
+  )
+  const viewBackButton = viewFromMain ? (
+    <button
+      key="view-back"
+      className={`touchops__back is-terrain${veil('pad.modes')}`}
+      title="Leave VIEW and go back to TERRAIN (T)"
+      aria-label="Back to TERRAIN"
       {...noCallout}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
-    >{say('VIEW', plain)}<span className="touchops__sub">(BACK)</span></button>
-  )
+      {...modeKey('terrain')}
+    >TERRAIN<span className="touchops__sub">(BACK)</span></button>
+  ) : null
 
   // WALK's JUMP and DOWN (DOWN doubles as GRAVITY), on the right over the
   // commit block. Not while placing, nor off your head, where the pad stands
@@ -532,7 +547,7 @@ export function TouchControls(): JSX.Element {
   )
   // The commit slot for the mode the pad is in: the ring's button, lit, or in
   // a mode not in the ring the dim way back (backMode).
-  const ring = (m: PadMode): JSX.Element => m === 'view' && viewFromMain ? viewBackButton : visiting ? modeButton(backMode, false) : ringButton(m)
+  const ring = (m: PadMode): JSX.Element => m === 'view' && viewFromMain ? viewOnButton : visiting ? modeButton(backMode, false) : ringButton(m)
 
   return (
     <>
@@ -617,6 +632,8 @@ export function TouchControls(): JSX.Element {
       )}
 
       {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}`}>
+        {/* TERRAIN (BACK) in a VIEW opened from MAIN, just left of the two (above: viewBackButton). */}
+        {viewBackButton}
         {/* RECALL is RESET while a grown region is up (store/useRegion.ts): it
             returns the region to the size it had when region mode started.
             With the cursor on your avatar the slot is WALK, dim, and lit in

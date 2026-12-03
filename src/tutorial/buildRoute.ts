@@ -21,6 +21,9 @@
  *                (KEY ITEMS opened by mistake: its ✕, 'keys');
  *      build     the mode button, round to BUILD (or B); with the cursor off
  *                the avatar the slot is COMMIT, so RECALL first ('recall');
+ *                in TERRAIN, whose mode block is the bottom row's VIEW now
+ *                (terrain/TerrainDock.tsx), VIEW first ('view'), whose lit
+ *                mode button goes on to BUILD (store/viewToggle.ts);
  *   5. object    OBJECT on the BUILD bar; then
  *      pick      a shard in the picker;
  *   6. place     HIDE on the placing bar, aimed with the arrows.
@@ -34,6 +37,7 @@
 import { registerTutorialEffect, registerTutorialWatcher, useTutorial } from '../store/useTutorial'
 import { samePosition, useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
+import { useTerrain } from '../store/useTerrain'
 import { useShards } from '../store/useShards'
 import { useWorkshop } from '../store/useWorkshop'
 import { usePanelLayout } from '../store/usePanelLayout'
@@ -43,7 +47,7 @@ import { useStash } from '../hud/stash'
 import { MENU_SHUT } from './script'
 
 /** Where the player is in placing something. */
-export type BuildStage = 'menu' | 'loot' | 'keys' | 'actions' | 'move' | 'close' | 'recall' | 'build' | 'object' | 'pick' | 'place'
+export type BuildStage = 'menu' | 'loot' | 'keys' | 'actions' | 'move' | 'close' | 'view' | 'recall' | 'build' | 'object' | 'pick' | 'place'
 
 /** What buildStage reads: the player's real state, nothing the tour keeps. */
 export interface BuildFacts {
@@ -55,6 +59,8 @@ export interface BuildFacts {
   /** A shard of the player's is in the workshop: moved there in this step, or there already. */
   inWorkshop: boolean
   building: boolean
+  /** In TERRAIN: no mode button there, the bottom row's VIEW is the way to it. */
+  terrain?: boolean
   /** The cursor is off the avatar: the mode button's slot is COMMIT until RECALL brings it home. */
   armed: boolean
   /** The OBJECT picker open. */
@@ -70,6 +76,7 @@ export function buildStage(f: BuildFacts): BuildStage {
   if (f.building) return 'object'
   if (f.inWorkshop) {
     if (f.itemsOpen !== null || f.menuOpen) return 'close'
+    if (f.terrain) return 'view'
     return f.armed ? 'recall' : 'build'
   }
   if (f.itemsOpen === 'loot') return f.shardActionsOpen ? 'move' : 'actions'
@@ -85,6 +92,7 @@ export const BUILD_STAGES: Readonly<Record<BuildStage, { note: string; glow: str
   actions: { note: 'Pick a shard: tap its ACTIONS.', glow: '.items-modal--loot [data-kind="shard"] .held__acts .chest__act' },
   move: { note: 'Tap MOVE TO WORKSHOP.', glow: '.items-modal--loot .held__move' },
   close: { note: 'Close the menu to see the world.', glow: '.items-modal .modal-close, .hamburger-menu[aria-expanded="true"]' },
+  view: { note: 'Tap VIEW, then the mode button until it says BUILD (or press B).', glow: '.terraindock__btn--view' },
   recall: { note: 'Tap RECALL to bring your cursor home first.', glow: '.touchops__cancel' },
   build: { note: 'Tap the mode button until it says BUILD (or press B).', glow: '.touchops__commit.is-hop, .touchops__commit.is-view, .touchops__commit.is-scan' },
   object: { note: 'Tap OBJECT.', glow: '.buildbar__act[aria-label="Place object"]' },
@@ -118,6 +126,7 @@ registerTutorialEffect('teach-build', () => {
       // A row saying MOVED INTO WORKSHOP counts at once, while the move is still fetching its pieces.
       inWorkshop: ownShards() > 0 || (typeof document !== 'undefined' && document.querySelector('.items-modal--loot .held__row--moved') !== null),
       building: useBuilder.getState().active,
+      terrain: useTerrain.getState().active,
       armed: !samePosition(useCyberspace.getState().cursor, useCyberspace.getState().position),
       picking: useStash.getState().models,
       lined: useShards.getState().pending !== null,
@@ -133,6 +142,7 @@ registerTutorialEffect('teach-build', () => {
     useOpenActions.subscribe(point),
     useWorkshop.subscribe((s, prev) => { if (s.shards !== prev.shards) point() }),
     useBuilder.subscribe((s, prev) => { if (s.active !== prev.active) point() }),
+    useTerrain.subscribe((s, prev) => { if (s.active !== prev.active) point() }),
     useStash.subscribe(point),
     useShards.subscribe((s, prev) => { if (s.pending !== prev.pending) point() }),
     useCyberspace.subscribe((s, prev) => { if (s.walking !== prev.walking || s.cursor !== prev.cursor || s.position !== prev.position) point() }),

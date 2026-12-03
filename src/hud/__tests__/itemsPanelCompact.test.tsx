@@ -81,10 +81,12 @@ function seed(): { me: string; silver: HeldItem; restore: () => void } {
 
 const cls = (h: Host): string => String(h.props.className ?? '')
 const rowsOf = (hosts: Host[], item: boolean): Host[] => hosts.filter((h) => h.type === 'li' && cls(h).split(' ').includes('held__row') && cls(h).includes('held__row--item') === item)
+/** A row's buttons, not counting the hotbar's slot strip under its actions (a labelled group of its own). */
 function buttonsIn(h: Host): Host[] {
   const out: Host[] = []
   const walk = (n: Host | string): void => {
     if (typeof n === 'string') return
+    if (String(n.props.className ?? '').split(' ').includes('slotstrip')) return
     if (n.type === 'button') out.push(n)
     n.children.forEach(walk)
   }
@@ -278,7 +280,7 @@ describe('KEY ITEMS > FEED', () => {
 })
 
 describe('key item buttons', () => {
-  it('are one ACTIONS button a row, opening DETAILS, INFO, COPY, PLACE, PUBLISH and ARCHIVE in a labelled line under it, all chest__act; no DELETE under MINE', async () => {
+  it('are one ACTIONS button a row, opening DETAILS, INFO, COPY, PLACE, TO SLOT, PUBLISH and ARCHIVE in a labelled line under it, all chest__act; no DELETE under MINE', async () => {
     const { restore } = seed()
     const m = await openKind(KEY_ITEMS_LABEL)
     const [held] = rowsOf(m.all(), true)
@@ -289,7 +291,7 @@ describe('key item buttons', () => {
     await m.press(/^ACTIONS$/)
     const [open] = rowsOf(m.all(), true)
     const heldButtons = buttonsIn(open)
-    expect(heldButtons.map(textOf)).toEqual(['ACTIONS', 'DETAILS', 'INFO', 'COPY', 'PLACE', 'PUBLISH', 'ARCHIVE'])
+    expect(heldButtons.map(textOf)).toEqual(['ACTIONS', 'DETAILS', 'INFO', 'COPY', 'PLACE', 'TO SLOT 1', 'PUBLISH', 'ARCHIVE'])
     expect(heldButtons[0].props['aria-expanded']).toBe(true)
     const group = m.all().find((h) => cls(h) === 'held__menu')!
     expect(group.props.role).toBe('group')
@@ -367,7 +369,7 @@ describe('key item buttons', () => {
       expect(chips.children.filter((c): c is Host => typeof c !== 'string' && c.type === 'span').map(textOf)).toContain('LISTED')
       await m.press(/^ACTIONS$/)
       const held = buttonsIn(rowsOf(m.all(), true)[0]).map(textOf)
-      expect(held).toEqual(['ACTIONS', 'DETAILS', 'INFO', 'COPY', 'PLACE', 'ARCHIVE'])
+      expect(held).toEqual(['ACTIONS', 'DETAILS', 'INFO', 'COPY', 'PLACE', 'TO SLOT 1', 'ARCHIVE'])
       expect(m.buttons(/LISTED|PUBLISH/)).toHaveLength(0)
       await m.unmount()
     } finally {

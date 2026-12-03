@@ -22,6 +22,9 @@
  * (hud/deploy/DeployCards.tsx; owner, 2026-12-03).
  */
 
+import { hopToBuildWith, hotbarOffered, placeHeldInBuild } from '../store/hotbarPlace'
+import { sayInView, tapSlot } from '../terrain/Hotbar'
+import { slotKey } from '../terrain/terrainInput'
 import { recentreView } from '../hud/RecentreButton'
 import { useEffect } from 'react'
 import { escapeTop, modalUp } from './useEscape'
@@ -49,7 +52,7 @@ import { buildToScan, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, scanToHop, vi
 import { toggleMenuOpen } from './useMenuOpen'
 import { scanBuying, scanSpace, useScan } from '../store/useScan'
 import { useTerrain } from '../store/useTerrain'
-import { enterTerrainMode } from '../store/padMode'
+import { currentPadMode, enterTerrainMode } from '../store/padMode'
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
 import { showRoomHere } from '../store/useRoomOutline'
 
@@ -287,6 +290,15 @@ export function useKeyboard(): void {
         return
       }
 
+      // 1 to 9: the hotbar (terrain/Hotbar.tsx; build plan step 4). In BUILD a slot is chosen; in HOP, BUILD opens at
+      // the hop cursor with that slot in hand. Not in WALK, VIEW or SCAN (a VIEW opened from MAIN has its own), not
+      // over a dialog, and not where the hotbar is not offered (the teaching list).
+      const slot = slotKey(event.code)
+      if (slot !== null && !store.walking && !scanning && !modalUp() && hotbarOffered()) {
+        if (building) { event.preventDefault(); if (!event.repeat) tapSlot(slot, 'build'); return }
+        if (currentPadMode() === 'hop' && !store.viewing() && !useShards.getState().pending) { event.preventDefault(); if (!event.repeat) hopToBuildWith(slot); return }
+      }
+
       // B: into BUILD mode, or out of it, like the BUILD control. Leaving is
       // refused while a deploy is lined up (useBuilder `exit`): that is
       // CANCEL's (or Escape's) to end, not a letter's.
@@ -373,8 +385,9 @@ export function useKeyboard(): void {
         // In SCAN, Space is a tap of the SCAN button; a HOSAKA height takes
         // two presses, CONFIRM with the price and then pay (store/useScan.ts scanSpace).
         if (scanning) { scanSpace(event.repeat); return }
-        // Building never moves you: with nothing to place, Space does nothing.
-        if (building) return
+        // Building never moves you: with nothing lined up, Space places what is in hand from the hotbar at the build
+        // cursor (store/hotbarPlace.ts), or says what to choose; where the hotbar is not offered it does nothing.
+        if (building) { if (!event.repeat && hotbarOffered() && !modalUp()) placeHeldInBuild(sayInView); return }
         // The next action, as the button names it: HOSAKA's step brings up the
         // card first (Space again goes); too far does nothing; the rest commit.
         const next = nextAction()

@@ -29,7 +29,7 @@ vi.mock('../../lib/relay', () => ({
 vi.mock('../../scene/CardSpin', () => ({ CardSpin: () => null }))
 vi.mock('../../scene/ShardSpin', () => ({ ShardSpin: () => null }))
 // The bar's cover measures a real box.
-vi.mock('../../hooks/useCover', () => ({ useCover: () => () => undefined }))
+vi.mock('../../hooks/useCover', () => ({ useCover: () => () => undefined, useGuard: () => () => undefined }))
 
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { useBuilder } from '../../store/useBuilder'
@@ -47,6 +47,16 @@ const placedOnce = (): void => useShards.setState({ placedLast: { pending: { typ
 
 const acts = (bar: Mounted): Host[] => bar.all().filter((h) => h.type === 'button' && h.props.className === 'buildbar__act')
 const act = (bar: Mounted, label: string): Host => acts(bar).find((h) => textOf(h) === label)!
+/**
+ * The bar with its makers on screen. Where the hotbar takes the row's place
+ * (build plan step 4: TERRAIN offered, the ground round you read) they are
+ * under TOOLS, in the same order; elsewhere the row is as it was.
+ */
+async function mountMakers(): Promise<Mounted> {
+  const bar = await mount(<BuildBar />)
+  if (bar.buttons('TOOLS').length > 0) await bar.press('TOOLS')
+  return bar
+}
 
 beforeEach(() => {
   useCyberspace.setState({ live: false })
@@ -64,14 +74,14 @@ afterEach(() => {
 describe('the BUILD bar: ITEM, CHEST, DOOR, and no verbs', () => {
   it('shows every button by its noun, in one fixed order', async () => {
     placedOnce()
-    const bar = await mount(<BuildBar />)
+    const bar = await mountMakers()
     expect(acts(bar).map(textOf)).toEqual(ORDER)
     for (const verb of ['PLACE OBJECT', 'HIDE MESSAGE', 'PLACE AUDIO', 'PLACE AGAIN', 'FORGE AN ITEM', 'SEAL A CHEST', 'SEAL A DOOR', 'PLANT A SEED']) expect(bar.says(verb)).toBe(false)
     await bar.unmount()
   })
 
   it('keeps the verbs in the tooltips', async () => {
-    const bar = await mount(<BuildBar />)
+    const bar = await mountMakers()
     expect(act(bar, 'ITEM').props.title).toMatch(/^Forge an item/)
     expect(act(bar, 'CHEST').props.title).toMatch(/^Seal a chest/)
     expect(act(bar, 'DOOR').props.title).toMatch(/^Seal a door/)
@@ -83,7 +93,7 @@ describe('the BUILD bar: ITEM, CHEST, DOOR, and no verbs', () => {
 
   it('names each button by its full phrase, its visible word inside it (label in name)', async () => {
     placedOnce()
-    const bar = await mount(<BuildBar />)
+    const bar = await mountMakers()
     const names = ['Place object', 'Hide message', 'Place audio', 'Forge an item', 'Seal a chest', 'Seal a door', 'Plant a seed', 'Make a blueprint', 'Terrain', 'Place again']
     expect(acts(bar).map((h) => h.props['aria-label'])).toEqual(names)
     for (const h of acts(bar)) expect(String(h.props['aria-label']).toUpperCase()).toContain(textOf(h))
@@ -92,21 +102,21 @@ describe('the BUILD bar: ITEM, CHEST, DOOR, and no verbs', () => {
 
   // AGAIN is copy-plus, and gone while there is nothing to place again (arkinox, 2026-11-11).
   it('leaves AGAIN out when there is nothing to place again, the rest in their order', async () => {
-    const bar = await mount(<BuildBar />)
+    const bar = await mountMakers()
     expect(acts(bar).map(textOf)).toEqual(ORDER.slice(0, -1))
     await bar.unmount()
   })
 
   it('shows AGAIN with the copy-plus icon after a placement', async () => {
     placedOnce()
-    const bar = await mount(<BuildBar />)
+    const bar = await mountMakers()
     expect(act(bar, 'AGAIN').props.title).toBe('Place "hello" again, with the same settings')
     expect(bar.all().some((h) => h.type === 'svg' && String(h.props.className).includes('lucide-copy-plus'))).toBe(true)
     await bar.unmount()
   })
 
   it('SEED opens the seed composer (DECK-0008)', async () => {
-    const bar = await mount(<BuildBar />)
+    const bar = await mountMakers()
     expect(act(bar, 'SEED').props.title).toMatch(/^Plant a seed/)
     await bar.press(/^SEED$/)
     expect(useStash.getState().seed).toBe(true)
@@ -114,14 +124,14 @@ describe('the BUILD bar: ITEM, CHEST, DOOR, and no verbs', () => {
   })
 
   it('ITEM opens the item composer, as FORGE AN ITEM did', async () => {
-    const bar = await mount(<BuildBar />)
+    const bar = await mountMakers()
     await bar.press(/^ITEM$/)
     expect(useStash.getState().key).toBe(true)
     await bar.unmount()
   })
 
   it('CHEST lines an empty chest up on the hide bar to place first, as SEAL A CHEST did', async () => {
-    const bar = await mount(<BuildBar />)
+    const bar = await mountMakers()
     await bar.press(/^CHEST$/)
     const p = useShards.getState().pending
     expect(p?.type).toBe('chest')
@@ -130,7 +140,7 @@ describe('the BUILD bar: ITEM, CHEST, DOOR, and no verbs', () => {
   })
 
   it('DOOR lines a door up on the hide bar to place first, as SEAL A DOOR did', async () => {
-    const bar = await mount(<BuildBar />)
+    const bar = await mountMakers()
     await bar.press(/^DOOR$/)
     const p = useShards.getState().pending
     expect(p?.type === 'chest' && p.door).toBe(true)
@@ -138,13 +148,17 @@ describe('the BUILD bar: ITEM, CHEST, DOOR, and no verbs', () => {
   })
 
   it('OBJECT, MESSAGE and AUDIO open what they opened before', async () => {
-    const bar = await mount(<BuildBar />)
+    const bar = await mountMakers()
+    // A maker shuts TOOLS behind it: open again before the next.
+    const tools = async (): Promise<void> => { if (bar.buttons('TOOLS').length > 0 && bar.buttons(/^MESSAGE$/).length === 0) await bar.press('TOOLS') }
     await bar.press(/^OBJECT$/)
     expect(useStash.getState().models).toBe(true)
     useStash.getState().close()
+    await tools()
     await bar.press(/^MESSAGE$/)
     expect(useStash.getState().message).toBe(true)
     useStash.getState().close()
+    await tools()
     await bar.press(/^AUDIO$/)
     expect(useStash.getState().audio).toBe(true)
     await bar.unmount()
@@ -193,7 +207,7 @@ describe('the BUILD bar: RETURN TO AVATAR beside EXIT', () => {
   it('is in the header, just left of EXIT, when the cursor is away from your avatar', async () => {
     await enter()
     away()
-    const bar = await mount(<BuildBar />)
+    const bar = await mountMakers()
     expect(headButtons(bar)).toEqual(['RETURN TO AVATAR', 'EXIT'])
     expect(acts(bar).map(textOf)).toEqual(ORDER.slice(0, -1))
     const b = home(bar)!

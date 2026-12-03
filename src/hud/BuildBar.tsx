@@ -34,12 +34,17 @@ import { axisDistance } from '../lib/nearby'
 import { Explanation } from './Explanation'
 import { useStash } from './stash'
 import { useCover } from '../hooks/useCover'
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Blocks, CopyPlus, DoorClosedLocked, House, Wrench } from 'lucide-react'
 import { enterTerrainMode } from '../store/padMode'
 import { TEACHING_MODES, useEffectiveModes } from '../store/modeOrder'
 import { ItemIcon } from './ItemIcon'
 import { sealAChest, sealADoor } from './ShardsPanel'
+import { HotbarSlots, ViewLine, sayInView, useSlotMenu } from '../terrain/Hotbar'
+import { useHotbarReady } from '../terrain/SlotStrip'
+import { placeHeldInBuild } from '../store/hotbarPlace'
+import { useEscape } from '../hooks/useEscape'
+import { Key } from '../terrain/TerrainKey'
 
 /** The buttons' icons, one size for all, matched to the 8px capitals beside them. */
 const ICON = 12
@@ -68,6 +73,13 @@ export function BuildBar(): JSX.Element | null {
   // clears it (toAvatar), so it stays while the mark does.
   const marked = useBuilder((s) => s.scrub !== null)
   const showHome = !onAvatar || marked
+  // The hotbar in place of the button row, where TERRAIN is offered and the ground round you is read.
+  const ready = useHotbarReady()
+  // Once shown in a BUILD, the hotbar stays while the field is made again under it (a move landing far off): the row
+  // never swaps in and out. Its actions wait for the read themselves (store/useTerrain.ts toSlot, hotbarOffered).
+  const [shown, setShown] = useState(false)
+  useEffect(() => { if (!active) setShown(false); else if (ready && terrainOffered) setShown(true) }, [active, ready, terrainOffered])
+  const hotbar = terrainOffered && (ready || shown)
   // When RETURN TO AVATAR leaves the screen while it has the focus, however
   // it was done (pressed, Enter or Space on it, or X with it focused), the
   // focus goes to EXIT beside it rather than falling off the bar. Focus is
@@ -118,33 +130,19 @@ export function BuildBar(): JSX.Element | null {
         </div>
       )}
 
-      {/* Nouns, not verbs, each in the same cell every time (arkinox,
-          2026-11-09): what can be placed, then AGAIN. RETURN TO AVATAR moved
-          up beside EXIT the same day.
-          AGAIN wears copy-plus and is not shown at all while there is
-          nothing to place again (arkinox, 2026-11-11). It is the last cell,
-          so nothing else moves when it comes and goes. The tooltips keep the
-          verbs, and so do the accessible names, each holding its visible
-          word (WCAG 2.5.3, label in name). */}
-      <div className="buildbar__acts">
-        <button className="buildbar__act" onClick={() => useStash.getState().openModels()} aria-label="Place object" title="Place object: choose one of your models and place it at the build cursor"><ItemIcon type="shard" className="buildbar__icon" size={ICON} />OBJECT</button>
-        <button className="buildbar__act" onClick={() => useStash.getState().openMessage()} aria-label="Hide message" title="Hide message: write a message and hide it at the build cursor"><ItemIcon type="message" className="buildbar__icon" size={ICON} />MESSAGE</button>
-        <button className="buildbar__act" onClick={() => useStash.getState().openAudio()} aria-label="Place audio" title="Place audio: hide an audio file at the build cursor, encrypted; only finders can play it"><ItemIcon type="audio" className="buildbar__icon" size={ICON} />AUDIO</button>
-        <button className="buildbar__act" onClick={() => useStash.getState().openKey()} aria-label="Forge an item" title="Forge an item: a keypair hidden at the build cursor; whoever finds it can TAKE it, and a chest can be sealed to it"><ItemIcon type="key" className="buildbar__icon" size={ICON} />ITEM</button>
-        <button className="buildbar__act" onClick={sealAChest} aria-label="Seal a chest" title="Seal a chest: place a chest, then seal a message, a model or an item in it to an item or a person"><ItemIcon type="chest" className="buildbar__icon" size={ICON} />CHEST</button>
-        <button className="buildbar__act" onClick={sealADoor} aria-label="Seal a door" title="Seal a door: place a door, then whatever you place in its red cube at its height is sealed to it"><DoorClosedLocked className="item-icon buildbar__icon" size={ICON} strokeWidth={2.5} aria-hidden />DOOR</button>
-        <button className="buildbar__act" onClick={() => useStash.getState().openSeed()} aria-label="Plant a seed" title="Plant a seed: pick a DNA, see what it grows, and plant it at the build cursor; everyone who finds it grows the same bloom"><ItemIcon type="seed" className="buildbar__icon" size={ICON} />SEED</button>
-        {terrainOffered && <button className="buildbar__act" onClick={() => useBlueprintTool.getState().openTool()} aria-label="Make a blueprint" title="Blueprint: an air gapped build that compiles into a prize when smashed"><DraftingCompass className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />BLUEPRINT</button>}
-        {terrainOffered && <button className="buildbar__act" onClick={() => { enterTerrainMode() }} aria-label="Terrain" title="Terrain: walk, mine and place blocks near your avatar (T)"><Blocks className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />TERRAIN</button>}
-        {again !== null && (
-          <button className="buildbar__act" onClick={() => useShards.getState().placeAgain()} aria-label="Place again" title={`Place "${again}" again, with the same settings`}><CopyPlus className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />AGAIN</button>
-        )}
-      </div>
+      {/* The hotbar takes the button row's place (build plan step 4): the
+          same nine slots as MAIN's, PLACE (Space) putting what is in hand at
+          the build cursor, and TOOLS holding the makers the row had (OBJECT,
+          MESSAGE, AUDIO, ITEM, CHEST, DOOR, SEED, BLUEPRINT, TERRAIN) and
+          AGAIN. With the hotbar not offered (the teaching list: no TERRAIN,
+          so no blocks), the makers stay a row as before. */}
+      {hotbar ? <BuildHotbar terrainOffered={terrainOffered} again={again} /> : <div className="buildbar__acts"><Makers terrainOffered={terrainOffered} again={again} /></div>}
 
       <Explanation>
         <ul className="buildbar__explain">
           <li>The white cube marked BUILD is the build cursor: what you place lands in its cell.</li>
           <li>Move it with the pad or W A S D (R and F for depth). + and − (Q and E on a keyboard) make the cells bigger or smaller. VIEW in the View panel jumps it anywhere; P switches the plane.</li>
+          <li>The hotbar is MAIN's: 1 to 9 or a tap choose a slot, PLACE or Space puts it at the build cursor. Blocks go within 16 of you at 2^0; anything else anywhere. TOOLS has the makers.</li>
           <li>TERRAIN (T) walks you through the ground near your avatar, to mine and place blocks; T or Esc comes back here.</li>
           <li>[ ] Home End aim it along a chain, yours or a spectated avatar's: each step puts it on that action. Spectating keeps build mode on.</li>
           <li>When you place something, its ghost shows where it lands and the green box is the region someone must compute to find it; the height you hide it at sets that box.</li>
@@ -157,6 +155,53 @@ export function BuildBar(): JSX.Element | null {
           <li>EXIT, Esc or B leaves build mode, back to HOP at your avatar.</li>
         </ul>
       </Explanation>
+    </div>
+  )
+}
+
+/** What BUILD can make or place without the hotbar: the button row as it was, and TOOLS' list. */
+function Makers({ terrainOffered, again, done }: { terrainOffered: boolean; again: string | null; done?: () => void }): JSX.Element {
+  // A maker opens its composer; TOOLS shuts behind it.
+  const go = (f: () => void) => () => { done?.(); f() }
+  return (
+    <>
+      <button className="buildbar__act" onClick={go(() => useStash.getState().openModels())} aria-label="Place object" title="Place object: choose one of your models and place it at the build cursor"><ItemIcon type="shard" className="buildbar__icon" size={ICON} />OBJECT</button>
+      <button className="buildbar__act" onClick={go(() => useStash.getState().openMessage())} aria-label="Hide message" title="Hide message: write a message and hide it at the build cursor"><ItemIcon type="message" className="buildbar__icon" size={ICON} />MESSAGE</button>
+      <button className="buildbar__act" onClick={go(() => useStash.getState().openAudio())} aria-label="Place audio" title="Place audio: hide an audio file at the build cursor, encrypted; only finders can play it"><ItemIcon type="audio" className="buildbar__icon" size={ICON} />AUDIO</button>
+      <button className="buildbar__act" onClick={go(() => useStash.getState().openKey())} aria-label="Forge an item" title="Forge an item: a keypair hidden at the build cursor; whoever finds it can TAKE it, and a chest can be sealed to it"><ItemIcon type="key" className="buildbar__icon" size={ICON} />ITEM</button>
+      <button className="buildbar__act" onClick={go(sealAChest)} aria-label="Seal a chest" title="Seal a chest: place a chest, then seal a message, a model or an item in it to an item or a person"><ItemIcon type="chest" className="buildbar__icon" size={ICON} />CHEST</button>
+      <button className="buildbar__act" onClick={go(sealADoor)} aria-label="Seal a door" title="Seal a door: place a door, then whatever you place in its red cube at its height is sealed to it"><DoorClosedLocked className="item-icon buildbar__icon" size={ICON} strokeWidth={2.5} aria-hidden />DOOR</button>
+      <button className="buildbar__act" onClick={go(() => useStash.getState().openSeed())} aria-label="Plant a seed" title="Plant a seed: pick a DNA, see what it grows, and plant it at the build cursor; everyone who finds it grows the same bloom"><ItemIcon type="seed" className="buildbar__icon" size={ICON} />SEED</button>
+      {terrainOffered && <button className="buildbar__act" onClick={go(() => useBlueprintTool.getState().openTool())} aria-label="Make a blueprint" title="Blueprint: an air gapped build that compiles into a prize when smashed"><DraftingCompass className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />BLUEPRINT</button>}
+      {terrainOffered && <button className="buildbar__act" onClick={go(() => { enterTerrainMode() })} aria-label="Terrain" title="Terrain: walk, mine and place blocks near your avatar (T)"><Blocks className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />TERRAIN</button>}
+      {/* AGAIN wears copy-plus and is not shown at all while there is nothing to place again (arkinox, 2026-11-11): the last cell, so nothing else moves. */}
+      {again !== null && (
+        <button className="buildbar__act" onClick={go(() => useShards.getState().placeAgain())} aria-label="Place again" title={`Place "${again}" again, with the same settings`}><CopyPlus className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />AGAIN</button>
+      )}
+    </>
+  )
+}
+
+/**
+ * BUILD's hotbar: MAIN's nine slots (terrain/Hotbar.tsx), then PLACE (Space)
+ * and TOOLS on the row under them with the line that says why a block will
+ * not go. TOOLS opens the makers under the row; a maker, Esc or TOOLS again
+ * shuts it.
+ */
+function BuildHotbar({ terrainOffered, again }: { terrainOffered: boolean; again: string | null }): JSX.Element {
+  const [tools, setTools] = useState(false)
+  // Something lined up: HIDE on its cards places it (Space too). PLACE stands by, in place, so a tap never drops what is in hand into its cell.
+  const lined = useShards((s) => s.pending !== null)
+  useEscape('chip', tools, () => setTools(false))
+  return (
+    <div className="buildhotbar">
+      <HotbarSlots build />
+      <div className="buildhotbar__row">
+        <button className="buildbar__act buildhotbar__place" disabled={lined} onClick={() => { useSlotMenu.setState({ open: null, moving: null }); placeHeldInBuild(sayInView) }} aria-label="Place" aria-keyshortcuts="Space" title="Place what is in hand at the build cursor (Space)">PLACE<Key desktop>SPACE</Key></button>
+        <button className={`buildbar__act buildhotbar__tools${tools ? ' is-on' : ''}`} onClick={() => setTools((t) => !t)} aria-expanded={tools} aria-label="Tools" title="The makers: object, message, audio, item, chest, door, seed, blueprint, terrain"><Wrench className="buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />TOOLS</button>
+        <ViewLine />
+      </div>
+      {tools && <div className="buildbar__acts buildhotbar__tools-list" role="group" aria-label="Makers"><Makers terrainOffered={terrainOffered} again={again} done={() => setTools(false)} /></div>}
     </div>
   )
 }

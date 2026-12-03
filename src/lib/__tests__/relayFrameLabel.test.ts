@@ -20,10 +20,10 @@ describe('relay frame labels', () => {
   })
 
   it('an EVENT, EOSE or CLOSED is told by its subscription, read from the frame head', () => {
-    const subs = new Map([['sub:7', { filters: [{ kinds: [333], '#C': [HEX], limit: 50 }] }], ['ping:2', { filters: [{ ids: [HEX] }], label: 'ping' }]])
+    const subs = new Map([['sub:7', { filters: [{ kinds: [333], '#C': [HEX], limit: 50 }] }], ['sub:2', { filters: [{ ids: [HEX] }] }]])
     expect(relayFrameLabel(`["EVENT","sub:7",{"id":"${HEX}","kind":333}]`, subs)).toBe('relay:EVENT:k333-#C1-l50')
     expect(relayFrameLabel('["EOSE", "sub:7"]', subs)).toBe('relay:EOSE:k333-#C1-l50')
-    expect(relayFrameLabel('["CLOSED","ping:2","error: no"]', subs)).toBe('relay:CLOSED:ping.i1')
+    expect(relayFrameLabel('["CLOSED","sub:2","error: no"]', subs)).toBe('relay:CLOSED:i1')
     expect(relayFrameLabel('["EOSE","sub:9"]', subs)).toBe('relay:EOSE:gone')
     expect(relayFrameLabel(`["OK","${HEX}",true,""]`, subs)).toBe('relay:OK')
     expect(relayFrameLabel('["AUTH","challenge"]', subs)).toBe('relay:AUTH')
@@ -39,6 +39,6 @@ describe('relay frame labels', () => {
 
   it('the app pool labels each frame before nostr-tools handles it, only while a capture counts', () => {
     const src = readFileSync(resolve(__dirname, '../relay.ts'), 'utf8')
-    expect(src).toMatch(/if \(countingTasks\(\)\) timeRestOfTask\(relayFrameLabel\(ev\?\.data, subs\)\)[\s\S]{0,200}handle\.call\(ws, ev\)/)
+    expect(src).toMatch(/if \(countingTasks\(\)\) \{ try \{ timeRestOfTask\(relayFrameLabel\(ev\?\.data, subs\)\) \} catch \{[^}]*\} \}[\s\S]{0,200}handle\.call\(ws, ev\)/)
   })
 })

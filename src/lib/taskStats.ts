@@ -92,7 +92,7 @@ export function idbLabel(req: IDBRequest): string {
 }
 
 /** What a relay frame's label is told from: the socket's open subscriptions, as nostr-tools keeps them. */
-interface OpenSubsLike { get(id: string): { filters?: unknown; label?: unknown } | undefined }
+interface OpenSubsLike { get(id: string): { filters?: unknown } | undefined }
 
 /** The shape of a subscription's filters, worked out once per subscription (every EVENT frame of it asks). */
 const shapes = new WeakMap<object, string>()
@@ -128,8 +128,7 @@ const FRAME_HEAD = /^\["([A-Z]+)",\s*"([^"]{0,80})"/
 
 /**
  * The label of a relay frame, for a diagnostics capture: its type, then for
- * an EVENT, EOSE or CLOSED the shape of the subscription it answers (and the
- * subscription's own label, where it was given one), as
+ * an EVENT, EOSE or CLOSED the shape of the subscription it answers, as
  * `relay:EOSE:k30078-a1-#d3-l500`. The owner's phone diag of 2026-12-03 could
  * say only that a relay frame's handler (DOMWebSocket.onmessage) took 730 to
  * 1431 ms while he walked: whatever that frame's answer let run.
@@ -147,8 +146,7 @@ export function relayFrameLabel(data: unknown, subs: OpenSubsLike | undefined): 
   if (!sub) return `relay:${type}:gone`
   let shape = shapes.get(sub)
   if (shape === undefined) {
-    const own = typeof sub.label === 'string' && sub.label ? `${sub.label}.` : ''
-    shape = own + filterShape(sub.filters)
+    shape = filterShape(sub.filters)
     shapes.set(sub, shape)
   }
   return `relay:${type}:${shape}`

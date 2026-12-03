@@ -506,11 +506,12 @@ function hearAuthDemands(url: string, relay: AbstractRelay): void {
   demandsHeard.add(ws)
   const handle = ws.onmessage
   if (typeof handle !== 'function') return
-  const subs = (relay as unknown as { openSubs?: Map<string, { filters?: unknown; label?: unknown }> }).openSubs
+  const subs = (relay as unknown as { openSubs?: Map<string, { filters?: unknown }> }).openSubs
   ws.onmessage = (ev: MessageEvent) => {
     // For the diagnostics (lib/taskStats.ts): which subscription this frame answers, read before nostr-tools
     // handles it (an EOSE or CLOSED takes the subscription away). One frame is handled per task.
-    if (countingTasks()) timeRestOfTask(relayFrameLabel(ev?.data, subs))
+    // A label that cannot be made is never a frame lost.
+    if (countingTasks()) { try { timeRestOfTask(relayFrameLabel(ev?.data, subs)) } catch { /* unlabelled */ } }
     if (typeof ev?.data === 'string' && AUTH_REQUIRED_FRAME.test(ev.data)) gatesSeen.add(url)
     handle.call(ws, ev)
   }

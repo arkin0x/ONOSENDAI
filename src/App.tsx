@@ -9,7 +9,7 @@ import { ChainExplorer } from './hud/ChainExplorer'
 import { LiveChip } from './hud/LiveSwitch'
 import { NoticeLine, useNotices } from './hud/NoticeLine'
 import { HyperspaceBar, HyperspaceViewBar } from './hud/HyperspaceBar'
-import { InstrumentStack } from './hud/InstrumentStack'
+import { InstrumentStack, useStatusRowHeight } from './hud/InstrumentStack'
 import { LineScrubber } from './hud/LineScrubber'
 import { SpectateBar } from './hud/SpectateBar'
 import { Workshop } from './workshop/Workshop'
@@ -452,6 +452,9 @@ export default function App(): JSX.Element {
   useCanvasTap(onSceneTap, !crowded && !tv)
   // A target marker on the screen's edge stands clear of the chips, the compass while it shows, and the menu button (hooks/useCover useGuard).
   const chipsGuard = useGuard()
+  // The status row's real height for the panels it opens (it wraps on a narrow phone; hud/InstrumentStack.tsx).
+  const rowHeight = useStatusRowHeight()
+  const chipsRef = useCallback((el: HTMLElement | null) => { chipsGuard(el); rowHeight(el) }, [chipsGuard, rowHeight])
   const compassGuard = useGuard(!compassHidden)
   const menuGuard = useGuard()
   // Settings > Interface > No HUD (hud/noHud.ts; owner, 2026-12-03): with the
@@ -497,7 +500,7 @@ export default function App(): JSX.Element {
       <SceneGuard />
       {!crowded && !offerUp && <TargetsHere />}
       {!crowded && !secretOpen && !offerUp && !deploying && (
-        <div ref={chipsGuard} className={`instruments instruments--${chipPhase}`}>
+        <div ref={chipsRef} className={`instruments instruments--${chipPhase}`}>
           {/* Grouped, not ordered by hand (InstrumentStack.tsx): chips with a
               RETURN on top, what is true right now in the middle, toasts at
               the bottom (arkinox, 2026-10-14). */}

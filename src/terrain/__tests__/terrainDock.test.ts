@@ -113,6 +113,25 @@ describe('the right thumb\'s column, left of JUMP and DOWN', () => {
     expect(block).not.toMatch(/--(gravity-h|arc-gap|jump-rise|jump-size|down-size)\s*:/)
     expect(block).not.toMatch(/\.touchpad \{ bottom/)
     expect(block).not.toMatch(/\.walkside \{/)
+    // On a phone (no hover, a coarse pointer) they stand where v2 put them: every --walkside-* set anywhere is v2's own,
+    // save the one a desktop with a touch screen as well sets, under hover and a fine pointer, in MAIN's dock only
+    // (desktop-jump-overlap: there the mouse's taller hotbar rose into their row).
+    const sets = [...CSS.matchAll(/^.*--walkside-(?:bottom|lift|h|width)\s*:.*$/gm)].map((m) => m[0].trim())
+    const desk = '.app:has(.terrainview .terraindock--touch) { --walkside-bottom: calc(var(--tools-bottom) + 4px); }'
+    expect(sets.filter((l) => l !== desk)).toEqual([
+      '--walkside-bottom: 92px;',
+      '--walkside-width: 122px;',
+      '--walkside-lift: -4px;',
+      '--walkside-h: calc(var(--gravity-h) + var(--arc-gap) + var(--jump-rise) + var(--jump-size));',
+      '--walkside-bottom: calc(92px + var(--terrain-lift));',
+      '--walkside-lift: 0px;',
+    ])
+    const touchDesk = CSS.slice(CSS.indexOf('/* ---- A desktop with a touch screen as well'), CSS.indexOf("/* ---- MAIN's bottom, decluttered"))
+    expect(touchDesk).toContain(`@media (hover: hover) and (pointer: fine) {\n  ${desk}`)
+    // Every rule there is scoped to MAIN's own dock: VIEW's finger dock (TouchControls.tsx) is a .terraindock--touch too.
+    const rules = [...touchDesk.matchAll(/^ {2}(\S[^{\n]*)\{/gm)].map((m) => m[1].trim())
+    expect(rules.length).toBeGreaterThan(0)
+    for (const r of rules) expect(r.startsWith('.app:has(.terrainview .terraindock--touch)')).toBe(true)
   })
 })
 

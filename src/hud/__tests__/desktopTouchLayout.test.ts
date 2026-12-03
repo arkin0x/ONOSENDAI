@@ -2,7 +2,7 @@
  * desktopTouchLayout.test.ts - MAIN's bottom on a desktop with a touch screen as well (terrain/TerrainDock.tsx
  * touchCapable: the thumb buttons stay), measured in a real browser: JUMP, DOWN and the stick's W A S D never stand on
  * the hotbar's slots or the right thumb's column (SMASH, SURVEY, PLACE, the ghost block's distance), and the column never
- * stands on the hotbar, at 1024 to 1920 wide with the menu's columns closed and open (owner, 2026-12-03: JUMP and DOWN
+ * stands on the hotbar, at 680 to 1920 wide (and a window 500px tall) with the menu's columns closed and open (owner, 2026-12-03: JUMP and DOWN
  * over the hotbar's slots at 1280 wide, the menu open). Phones keep their layout, checked the same way.
  *
  * MAIN's bottom is drawn as the app draws it (the classes TerrainView, Hotbar, AirStepper, TouchControls and
@@ -81,7 +81,8 @@ describe.skipIf(!HAVE_CHROMIUM)('MAIN\'s bottom on a desktop with a touch screen
     }
   }
 
-  for (const [w, h] of [[1024, 768], [1280, 800], [1440, 900], [1920, 1080]] as const) {
+  // A small desktop window too: under 700px wide, and under 521px tall.
+  for (const [w, h] of [[680, 800], [1280, 500], [1024, 768], [1280, 800], [1440, 900], [1920, 1080]] as const) {
     for (const menu of w > 1100 ? [false, true] : [false]) {
       it(`${w}x${h}, the menu ${menu ? 'open' : 'closed'}: JUMP, DOWN and the stick on nothing; the column off the hotbar`, async () => {
         const seen = await look({ width: w, height: h }, true, menu)

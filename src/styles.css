@@ -5332,6 +5332,27 @@ select.avatars__input option:checked {
   transform: scale(1.05);
 }
 
+/* Settings > Interface > No HUD (hud/noHud.ts; owner, 2026-12-03): with the
+ * menu closed, the 3D view alone. Every part of the app's screen is hidden
+ * but the view itself (.scene-view), the menu button and a dialog (a crash
+ * note, a confirm: anything that waits for an answer), so a part keeps its
+ * state and is back the moment the menu opens. The menu button stays where it
+ * is, invisible but pressable: a key or a first press shows it, with its key
+ * hint, fading in and out (.app--nohud-shown). */
+.app--nohud > :not(.scene-view):not(.hamburger-menu):not([aria-modal="true"]):not(:has([aria-modal="true"])) {
+  display: none !important;
+}
+:root .app.app--nohud > .hamburger-menu {
+  transition: opacity 0.35s ease, background 0.2s ease, transform 0.2s ease;
+}
+:root[data-hud-slide] .app.app--nohud > .hamburger-menu {
+  transition: opacity 0.35s ease, background 0.2s ease, transform 0.2s ease, var(--hud-slide);
+}
+:root .app.app--nohud:not(.app--nohud-shown) > .hamburger-menu {
+  opacity: 0;
+  cursor: default;
+}
+
 .hamburger-menu:active {
   transform: scale(0.95);
 }

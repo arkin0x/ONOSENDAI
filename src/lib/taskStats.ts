@@ -49,10 +49,13 @@ function record(label: string, ms: number): void {
 /**
  * Time the rest of this task from now, under `label`: called first thing in
  * a handler, it covers the handler and what its promise's awaiters run.
+ * `since`: from that moment instead (performance.now()), taken before the
+ * handler had to do something to learn its label, such as reading a worker's
+ * message, whose copy is made on this thread when it is first read.
  */
-export function timeRestOfTask(label: string): void {
+export function timeRestOfTask(label: string, since?: number): void {
   if (!stats || typeof MessageChannel === 'undefined') return
-  const t0 = performance.now()
+  const t0 = since ?? performance.now()
   // The one still open ended when this handler began: its task is over.
   closeOpen(t0)
   try {

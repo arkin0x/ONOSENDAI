@@ -17,8 +17,33 @@ const LAYER = 33339
 export const NAMING_PAGES = 20
 export const NAMING_PAGE = 500
 
-/** One relay's answer: its events, or the trouble that kept it from answering. */
+/**
+ * One relay's answer: its events, or the trouble that kept it from answering.
+ * The events may come with their signatures not checked (lib/relay.ts
+ * queryAnyUnverified): keyStatusOn checks the signature of every event it
+ * decides anything on, the ones that name or retire a key, and takes the
+ * rest only for where the next page starts. A relay can always leave events
+ * out, so an unchecked one there gives it no power it did not have.
+ */
 export type AskRelay = (filter: Filter) => Promise<{ events: NostrEvent[]; trouble: unknown }>
+
+/** Whether an event names or retires a builder key: the only events a key's status is decided on (blockLayer.ts builderKeyValid). */
+function namesOrRetires(e: NostrEvent): boolean {
+  if (!Array.isArray(e.tags)) return false
+  for (const t of e.tags) if (Array.isArray(t) && (t[0] === 'builder' || t[0] === 'builder-retire')) return true
+  return false
+}
+
+/**
+ * What is kept of an event that names or retires a key, once its signature
+ * has been checked: its id, author, kind and time, and its builder and
+ * builder-retire tags, all builderKeyValid reads. A movement action is about
+ * 8 KB, nearly all its proof (`mp`): the kept walks of up to 200 authors
+ * (KeyChecks) held each such action whole.
+ */
+function slim(e: NostrEvent): NostrEvent {
+  return { id: e.id, pubkey: e.pubkey, kind: e.kind, created_at: e.created_at, tags: e.tags.filter((t) => t[0] === 'builder' || t[0] === 'builder-retire').map((t) => [...t]), content: '', sig: '' } as NostrEvent
+}
 
 /** Pages read back from a key's hint (KeyStatusMore `hints`), and their size: a naming close before the key's first layer is found in one or two. */
 export const HINT_PAGES = 4
@@ -48,6 +73,43 @@ export const NEAR_FAR_PAGES = 20
 
 /** Pages read near first use in one check at most, across all the author's keys (8 throwaway keys never cost more than this). */
 export const NEAR_PAGES_MAX = 40
+
+/**
+ * The most naming and retiring actions a walk kept between checks holds for
+ * one author (AuthorWalk `tagged`, slim: about 200 bytes each), so what the
+ * viewer holds for any one author stays small, whatever they publish. An
+ * author with more keeps the newest of them, and the walk is kept as if its
+ * pages had stopped where they end (capWalk): `capped`, it is not read on.
+ */
+export const WALK_TAGGED_MAX = 1_000
+
+/**
+ * How far ahead of this device's clock (s) an action's created_at may lie and
+ * still move a walk's newest second, where its next catch-up asks from. The
+ * pages are not checked as they land (AskRelay): one forged action dated a
+ * year ahead used to put a walk's newest second there, and every catch-up
+ * after it asked from the future, found nothing, and took the walk as up to
+ * date, so a key named since read void (review of #1080).
+ */
+export const FUTURE_ALLOWANCE_S = 10 * 60
+
+/**
+ * The walk kept for later checks: `walk` itself, or, past WALK_TAGGED_MAX,
+ * its newest tagged actions with its floor raised to the second of the first
+ * one left out, `capped`. Every tagged action after the new floor is still in
+ * hand, so it decides as a walk whose pages ended there: a key named after the
+ * floor is judged with all of them (and the retirements the R index gives); a
+ * key not named after it is left to near first use or unknown, never void (the
+ * start of the history is no longer known); a retirement by name written
+ * without its R tag older than the floor is missed, as one older than the
+ * pages always was. Not read on from its floor: that is what was too big.
+ */
+function capWalk(walk: AuthorWalk): AuthorWalk {
+  if (walk.tagged.length <= WALK_TAGGED_MAX) return walk
+  const byTime = [...walk.tagged].sort((a, b) => b.created_at - a.created_at)
+  const cut = byTime[WALK_TAGGED_MAX].created_at
+  return { ...walk, tagged: byTime.filter((e) => e.created_at > cut), floor: Math.max(walk.floor ?? cut, cut), floorIds: [], start: false, capped: true }
+}
 
 /** Pages of a key's own layers read to find its oldest (each layer is one chunk; most keys have far fewer). */
 export const LAYER_PAGES = 3
@@ -127,6 +189,8 @@ export interface KeyStatusMore {
   skipped?: Set<string>
   /** The pages from the newest read for each author before, by author: brought up to date and read on from here, and kept here again (KeyChecks). */
   walks?: Map<string, AuthorWalk>
+  /** This device's clock (unix s), for FUTURE_ALLOWANCE_S; Date.now() when left out. */
+  nowS?: number
 }
 
 /** What the pages from the newest read of one author, kept between checks. */
@@ -143,6 +207,8 @@ export interface AuthorWalk {
   pages: number
   /** The author's first action was reached: a key not named in `tagged` never was. */
   start: boolean
+  /** Its oldest tagged actions were let go to keep it small (capWalk): `floor` was raised past them, and it is not read on. */
+  capped?: boolean
 }
 
 /**
@@ -187,7 +253,16 @@ export interface AuthorWalk {
  */
 export async function keyStatusOn(ask: AskRelay, author: string, keys: string[], verify: (e: NostrEvent) => boolean, named?: Map<string, number>, more: KeyStatusMore = {}): Promise<Map<string, KeyStatus>> {
   const out = new Map<string, KeyStatus>()
-  const own = (es: NostrEvent[]): NostrEvent[] => es.filter((e) => e.pubkey === author && e.kind === ACTION && verify(e))
+  // The author's own actions that name or retire a key, each signature checked, and kept slim. Only these: a page of
+  // the owner's actions is 500 events of about 8 KB, and 25 of his 39,195 carry such a tag. Every one of them used to
+  // be checked, by the pool as it landed and here again, thousands a minute while flying over his chunks, a Schnorr
+  // check or a hash of 8 KB each, on the main thread (owner's diag, 2026-12-03). The cheap test first, then the
+  // signature.
+  const own = (es: NostrEvent[]): NostrEvent[] => {
+    const kept: NostrEvent[] = []
+    for (const e of es) if (e.pubkey === author && e.kind === ACTION && namesOrRetires(e) && verify(e)) kept.push(slim(e))
+    return kept
+  }
   const hex = keys.filter((k) => /^[0-9a-f]{64}$/.test(k))
   const retirements: NostrEvent[] = []
   for (const values of [hex, ['all']]) {
@@ -306,12 +381,17 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   // forward, and then read on from where it stopped: a second key of the
   // same author costs a small page, not the whole walk again (each page of
   // the owner's actions is about 4 MB; 2026-12-02).
-  const tagged = (e: NostrEvent): boolean => e.tags.some((t) => t[0] === 'builder' || t[0] === 'builder-retire')
-  const kept = more.walks?.get(author)
+  // A walk that read actions but has no newest second (every one dated past the horizon: this device's clock more
+  // than FUTURE_ALLOWANCE_S slow) could never be brought up to date: read afresh (review of #1080).
+  const keptAny = more.walks?.get(author)
+  const kept = keptAny && !(keptAny.newest === null && keptAny.floor !== null) ? keptAny : undefined
+  // Only actions dated up to a little past now move the newest second read (FUTURE_ALLOWANCE_S).
+  const horizon = (more.nowS ?? Math.floor(Date.now() / 1000)) + FUTURE_ALLOWANCE_S
+  const timesUpToNow = (es: NostrEvent[]): number[] => es.map((e) => e.created_at).filter((t) => t <= horizon)
   let walk: AuthorWalk = kept ? { ...kept, tagged: [...kept.tagged], floorIds: [...kept.floorIds] } : { tagged: [], newest: null, floor: null, floorIds: [], pages: 0, start: false }
   const keep = (events: NostrEvent[]): void => {
     const have = new Set(walk.tagged.map((e) => e.id))
-    for (const e of own(events)) if (tagged(e) && !have.has(e.id)) { walk.tagged.push(e); have.add(e.id) }
+    for (const e of own(events.filter((e2) => !have.has(e2.id)))) { walk.tagged.push(e); have.add(e.id) }
   }
   /** Decide the keys a naming or a retirement by name in hand decides: newest naming first, as read. */
   const decide = (): void => {
@@ -339,7 +419,7 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
       for (const e of fresh) ids.add(e.id)
       keep(fresh)
       if (fresh.length === 0) { caught = true; break }
-      newest = Math.max(newest, ...got.events.map((e) => e.created_at))
+      newest = Math.max(newest, ...timesUpToNow(got.events))
       until = Math.min(...got.events.map((e) => e.created_at))
     }
     // More since than the pages hold: what was kept no longer joins up with now; read afresh.
@@ -347,7 +427,7 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     else walk.newest = newest
   }
   decide()
-  while (left.length && !walk.start && walk.pages < NAMING_PAGES) {
+  while (left.length && !walk.start && !walk.capped && walk.pages < NAMING_PAGES) {
     const got = await ask({ kinds: [ACTION], authors: [author], limit: NAMING_PAGE, ...(walk.floor !== null ? { until: walk.floor } : {}) })
     if (got.trouble) return out
     // A page may end inside a second: the next asks from that second again, and what was seen there is skipped.
@@ -357,14 +437,18 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     walk.pages++
     // Nothing new: there are no more actions, so a key not named by now never was.
     if (fresh.length === 0) { walk.start = true; break }
-    const newest = Math.max(...got.events.map((e) => e.created_at))
-    walk.newest = walk.newest === null ? newest : Math.max(walk.newest, newest)
+    const times = timesUpToNow(got.events)
+    if (times.length) walk.newest = Math.max(walk.newest ?? -Infinity, ...times)
     const floor = Math.min(...got.events.map((e) => e.created_at))
     walk.floorIds = [...(floor === walk.floor ? walk.floorIds : []), ...got.events.filter((e) => e.created_at === floor).map((e) => e.id)]
     walk.floor = floor
     decide()
   }
-  more.walks?.set(author, walk)
+  // Kept small for later checks (capWalk); this check goes on with everything it read. Not kept when it read actions
+  // but none dated up to the horizon: with no newest second it could never catch up, and a key named later would read
+  // void on a walk that reached the start.
+  if (walk.newest === null && walk.floor !== null) more.walks?.delete(author)
+  else more.walks?.set(author, capWalk(walk))
   if (walk.start) { for (const k of left) out.set(k, 'void'); return out }
   const seen: NostrEvent[] = [...retirements, ...walk.tagged]
   /** The oldest second the pages from the newest reached (they hold every action after it). */
@@ -446,7 +530,8 @@ export class KeyChecks {
   private walks = new Map<string, AuthorWalk>()
   private namedSince: number
 
-  constructor(private o: { verify: (e: NostrEvent) => boolean; nearFirstUse: 'before' | 'after'; forgetNamedMs?: number; now?: () => number }) {
+  /** `nowS`: the clock the actions' dates are held to (KeyStatusMore `nowS`), when not this device's. */
+  constructor(private o: { verify: (e: NostrEvent) => boolean; nearFirstUse: 'before' | 'after'; forgetNamedMs?: number; now?: () => number; nowS?: () => number }) {
     this.namedSince = this.now()
   }
 
@@ -466,7 +551,7 @@ export class KeyChecks {
     })
     if (ask1.length === 0) return out
     const exhausted = new Set<string>()
-    for (const [k, st] of await keyStatusOn(ask, author, ask1, this.o.verify, this.named, { hints, exhausted, skipped, nearFirstUse: this.o.nearFirstUse, walks: this.walks })) out.set(k, st)
+    for (const [k, st] of await keyStatusOn(ask, author, ask1, this.o.verify, this.named, { hints, exhausted, skipped, nearFirstUse: this.o.nearFirstUse, walks: this.walks, ...(this.o.nowS ? { nowS: this.o.nowS() } : {}) })) out.set(k, st)
     for (const k of exhausted) this.deepUnknown.set(`${author}|${k}`, now)
     while (this.named.size > 2000) this.named.delete(this.named.keys().next().value as string)
     while (this.walks.size > 200) this.walks.delete(this.walks.keys().next().value as string)

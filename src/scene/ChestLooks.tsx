@@ -147,8 +147,16 @@ export function ChestLooks({ axes }: { axes: ViewAxes }): JSX.Element | null {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anchor, anchorPlane, scaleExp, axes, me, mine, discovered, curated, muted, opened, items, itemsReady, follows, reach, sealed])
 
-  // OPEN asks whether a chest is drawn, to know whether its ceremony can be seen (store/useOpenCeremony).
-  useEffect(() => { setDrawnLooks(placed.map((w) => w.key)) }, [placed])
+  // OPEN asks whether a chest is drawn, to know whether its ceremony can be seen, and the tour's
+  // finish card waits for its chest to be (store/useOpenCeremony). Said in the frame that draws
+  // them, not at React's commit: a chest is drawn when a frame draws it (owner's iPad, 2026-12-02).
+  const owed = useRef<string[] | null>(null)
+  useEffect(() => { owed.current = placed.map((w) => w.key) }, [placed])
+  useFrame(() => {
+    if (owed.current === null) return
+    setDrawnLooks(owed.current)
+    owed.current = null
+  })
   useEffect(() => () => setDrawnLooks([]), [])
 
   if (placed.length === 0) return null

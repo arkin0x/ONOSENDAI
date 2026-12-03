@@ -17,17 +17,18 @@
  *   2. loot      OTHER LOOT, with ITEMS alone in the menu;
  *   3. actions   ACTIONS on a shard's row; then
  *      move      MOVE TO WORKSHOP under it;
- *   4. close     the ITEMS card's ✕, then the menu button, to see the world
- *                (KEY ITEMS opened by mistake: its ✕, 'keys');
- *      build     the mode button, round to BUILD (or B); with the cursor off
- *                the avatar the slot is COMMIT, so RECALL first ('recall');
- *                in TERRAIN, whose mode block is the bottom row's VIEW now
- *                (terrain/TerrainDock.tsx), VIEW first ('view'); in VIEW,
- *                whose row has HOP where the mode button was, the compass
- *                and the view menu's BUILD ('viewmenu');
- *   5. object    OBJECT on the BUILD bar; then
- *      pick      a shard in the picker;
- *   6. place     HIDE on the placing bar, aimed with the arrows.
+ *   4. placeit   PLACE IT on the row that now says MOVED INTO WORKSHOP: the
+ *                shard is lined up at the cursor and the menu shuts (owner,
+ *                2026-12-03: only MAIN and VIEW, no mode button, so the tour
+ *                places from the inventory, PROPOSAL-v2.md phase 5); the same
+ *                press on a touch screen and with a mouse, no key needed;
+ *   5. place     HIDE on the placing bar, aimed with the arrows.
+ *
+ * Off script, the shard already in the workshop with no PLACE IT row (the
+ * row gone, or moved before the step): KEY ITEMS or OTHER LOOT open, its ✕
+ * ('close'); the menu shut, the menu button ('reopen'); then BUILD in
+ * CREATE, the menu's own BUILD button ('build'), OBJECT ('object') and the
+ * shard ('pick'). KEY ITEMS opened by mistake: its ✕ ('keys').
  *
  * The step waits for 'placed' (something placed since it came up) and stays
  * on its ✓ with FINISH (TutorialStep stay); BACK and SKIP stay as on every
@@ -36,20 +37,17 @@
  */
 
 import { registerTutorialEffect, registerTutorialWatcher, useTutorial } from '../store/useTutorial'
-import { samePosition, useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
-import { useTerrain } from '../store/useTerrain'
 import { useShards } from '../store/useShards'
-import { useScan } from '../store/useScan'
 import { useWorkshop } from '../store/useWorkshop'
 import { usePanelLayout } from '../store/usePanelLayout'
 import { useMenuIsOpen } from '../hooks/useMenuOpen'
-import { useItemsModal, useOpenActions } from '../hud/InventoryPanel'
+import { useItemsModal, useOpenActions, usePlaceIt } from '../hud/InventoryPanel'
 import { useStash } from '../hud/stash'
 import { MENU_SHUT } from './script'
 
 /** Where the player is in placing something. */
-export type BuildStage = 'menu' | 'loot' | 'keys' | 'actions' | 'move' | 'close' | 'view' | 'viewmenu' | 'recall' | 'build' | 'object' | 'pick' | 'place'
+export type BuildStage = 'menu' | 'loot' | 'keys' | 'actions' | 'move' | 'placeit' | 'close' | 'reopen' | 'build' | 'object' | 'pick' | 'place'
 
 /** What buildStage reads: the player's real state, nothing the tour keeps. */
 export interface BuildFacts {
@@ -60,13 +58,9 @@ export interface BuildFacts {
   shardActionsOpen: boolean
   /** A shard of the player's is in the workshop: moved there in this step, or there already. */
   inWorkshop: boolean
+  /** PLACE IT stands on a row just moved into the workshop (hud/InventoryPanel.tsx TakenRow). */
+  placeIt?: boolean
   building: boolean
-  /** In TERRAIN: no mode button there, the bottom row's VIEW is the way to it. */
-  terrain?: boolean
-  /** In VIEW: no mode button there either (HOP stands in its slot); BUILD is in the view menu, under the compass. */
-  viewing?: boolean
-  /** The cursor is off the avatar: the mode button's slot is COMMIT until RECALL brings it home. */
-  armed: boolean
   /** The OBJECT picker open. */
   picking: boolean
   /** Something lined up to place. */
@@ -78,30 +72,27 @@ export function buildStage(f: BuildFacts): BuildStage {
   if (f.lined) return 'place'
   if (f.picking) return 'pick'
   if (f.building) return 'object'
+  if (f.placeIt && f.itemsOpen === 'loot') return 'placeit'
   if (f.inWorkshop) {
-    if (f.itemsOpen !== null || f.menuOpen) return 'close'
-    if (f.terrain) return 'view'
-    if (f.viewing) return 'viewmenu'
-    return f.armed ? 'recall' : 'build'
+    if (f.itemsOpen !== null) return 'close'
+    return f.menuOpen ? 'build' : 'reopen'
   }
   if (f.itemsOpen === 'loot') return f.shardActionsOpen ? 'move' : 'actions'
   if (f.itemsOpen === 'keys') return 'keys'
   return f.menuOpen ? 'loot' : 'menu'
 }
 
-/** Each stage's line, in place of the step's hint, and the control it pulses. */
-export const BUILD_STAGES: Readonly<Record<BuildStage, { note: string; glow: string }>> = {
+/** Each stage's line, in place of the step's hint, and the control it pulses: always a real button, on a phone too. */
+export const BUILD_STAGES: Readonly<Record<BuildStage, { note: string; glow: string | null }>> = {
   menu: { note: 'Open the menu.', glow: MENU_SHUT },
   loot: { note: 'Tap OTHER LOOT.', glow: '[data-panel-id="items"] .items-kinds__go--loot' },
   keys: { note: 'Your shards are in OTHER LOOT: close KEY ITEMS.', glow: '.items-modal--keys .modal-close' },
   actions: { note: 'Pick a shard: tap its ACTIONS.', glow: '.items-modal--loot [data-kind="shard"] .held__acts .chest__act' },
   move: { note: 'Tap MOVE TO WORKSHOP.', glow: '.items-modal--loot .held__move' },
-  close: { note: 'Close the menu to see the world.', glow: '.items-modal .modal-close, .hamburger-menu[aria-expanded="true"]' },
-  view: { note: 'Tap VIEW, then the compass, then BUILD (or press B).', glow: '.terraindock__btn--view' },
-  // VIEW's row has HOP where the mode button was (hud/TouchControls.tsx): BUILD is in the view menu the compass opens.
-  viewmenu: { note: 'Tap the compass, then BUILD (or press B).', glow: '.compass-3d--tappable, .hyper__btn--build' },
-  recall: { note: 'Tap RECALL to bring your cursor home first.', glow: '.touchops__cancel' },
-  build: { note: 'Tap the mode button until it says BUILD (or press B).', glow: '.touchops__commit.is-hop, .touchops__commit.is-scan' },
+  placeit: { note: 'Tap PLACE IT to put it in the world.', glow: '.items-modal--loot .held__place' },
+  close: { note: 'It is in your workshop: close this card.', glow: '.items-modal .modal-close' },
+  reopen: { note: 'Open the menu: CREATE has BUILD.', glow: MENU_SHUT },
+  build: { note: 'Tap BUILD in CREATE.', glow: '[data-panel-id="create"] .shards__build' },
   object: { note: 'Tap OBJECT.', glow: '.buildbar__act[aria-label="Place object"]' },
   pick: { note: 'Tap the shard you moved.', glow: '.objpick__row:not(:disabled)' },
   // The placing bar's own button (hud/DeployBar.tsx): HIDE (LOCAL is a tag on its title line, not on the button).
@@ -116,8 +107,8 @@ function ownShards(): number {
 /**
  * The build step's effect: ITEMS first and alone in the menu while the step
  * is up (usePanelLayout front and frontOnly, never written to the saved
- * order), and the stage worked out again on every change. Returns what
- * takes it all away.
+ * order), CREATE in its place for BUILD off script, and the stage worked out
+ * again on every change. Returns what takes it all away.
  */
 registerTutorialEffect('teach-build', () => {
   const index = useTutorial.getState().index
@@ -126,20 +117,22 @@ registerTutorialEffect('teach-build', () => {
   layout.setFrontOnly(true)
   const point = (): void => {
     const open = useOpenActions.getState().open
+    const hasDoc = typeof document !== 'undefined'
     const facts: BuildFacts = {
       menuOpen: useMenuIsOpen.getState().open,
       itemsOpen: useItemsModal.getState().open,
-      shardActionsOpen: open !== null && typeof document !== 'undefined' && document.querySelector(`[data-actions-row="${CSS.escape(open)}"][data-kind="shard"]`) !== null,
+      shardActionsOpen: open !== null && hasDoc && document.querySelector(`[data-actions-row="${CSS.escape(open)}"][data-kind="shard"]`) !== null,
       // A row saying MOVED INTO WORKSHOP counts at once, while the move is still fetching its pieces.
-      inWorkshop: ownShards() > 0 || (typeof document !== 'undefined' && document.querySelector('.items-modal--loot .held__row--moved') !== null),
+      inWorkshop: ownShards() > 0 || (hasDoc && document.querySelector('.items-modal--loot .held__row--moved') !== null),
+      placeIt: usePlaceIt.getState().ready > 0,
       building: useBuilder.getState().active,
-      terrain: useTerrain.getState().active,
-      viewing: useCyberspace.getState().viewing() && !useScan.getState().active,
-      armed: !samePosition(useCyberspace.getState().cursor, useCyberspace.getState().position),
       picking: useStash.getState().models,
       lined: useShards.getState().pending !== null,
     }
-    const stage = BUILD_STAGES[buildStage(facts)]
+    const at = buildStage(facts)
+    const want = at === 'build' || at === 'reopen' ? 'create' : 'items'
+    if (usePanelLayout.getState().front !== want) usePanelLayout.getState().setFront(want)
+    const stage = BUILD_STAGES[at]
     useTutorial.getState().noteStep(index, stage.note)
     useTutorial.getState().highlightStep(index, stage.glow)
   }
@@ -148,18 +141,17 @@ registerTutorialEffect('teach-build', () => {
     useMenuIsOpen.subscribe(point),
     useItemsModal.subscribe(point),
     useOpenActions.subscribe(point),
+    usePlaceIt.subscribe(point),
     useWorkshop.subscribe((s, prev) => { if (s.shards !== prev.shards) point() }),
     useBuilder.subscribe((s, prev) => { if (s.active !== prev.active) point() }),
-    useTerrain.subscribe((s, prev) => { if (s.active !== prev.active) point() }),
     useStash.subscribe(point),
     useShards.subscribe((s, prev) => { if (s.pending !== prev.pending) point() }),
-    useCyberspace.subscribe((s, prev) => { if (s.walking !== prev.walking || s.cursor !== prev.cursor || s.position !== prev.position || s.focus !== prev.focus) point() }),
   ]
   return () => {
     for (const off of offs) off()
     const l = usePanelLayout.getState()
     l.setFrontOnly(false)
-    if (l.front === 'items') l.setFront(null)
+    if (l.front === 'items' || l.front === 'create') l.setFront(null)
   }
 })
 

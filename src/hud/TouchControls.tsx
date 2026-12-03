@@ -77,8 +77,10 @@
  * (lib/viewTap.ts), so the 3 by 3 pad no longer stands open. NUDGE, at the
  * left thumb over the bottom row, opens it (the same keys: the six arrows,
  * the step and its reset, the region, Earth and cube jumps) and shuts it
- * again. The mode button, RECALL and the lit VIEW stand in the bottom row on
- * MAIN's slot rhythm, the lit VIEW in the very slot MAIN's VIEW button has
+ * again. RECALL and the lit VIEW stand in the bottom row on MAIN's slot
+ * rhythm, the slot left of RECALL held empty for HOP HERE (MAIN's HOP and the
+ * mode button are gone: owner, 2026-12-03, "VIEW is the only mode button
+ * there"), the lit VIEW in the very slot MAIN's VIEW button has
  * (terrain/TerrainDock.tsx), with MENU and CHAT on their plates as in MAIN,
  * so switching between MAIN and VIEW moves none of them. A mouse keeps VIEW
  * as it was.
@@ -89,7 +91,7 @@ import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Globe, Move, Sc
 import { useViewTouch } from '../hooks/useViewTouch'
 import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
-import { notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
+import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
 import { releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
 import { busyLabel, samePosition, useCyberspace } from '../store/useCyberspace'
 import { moveDirection, type MoveName } from '../lib/moves'
@@ -381,8 +383,10 @@ export function TouchControls(): JSX.Element {
   useEffect(() => { if (!viewTouch) shutNudge() }, [viewTouch])
   // The row's buttons wear the house chamfer there, as MAIN's row does.
   const cham = viewTouch ? ' chamfered' : ''
-  // SCAN is a visor of VIEW's (owner, 2026-12-03; PROPOSAL-v2.md 2.2): a VIEW opened from MAIN stays one with SCAN on.
-  const viewFromMain = useViewToggle((v) => v.fromMain) && viewing && !building
+  // Any VIEW whose VIEW again goes to MAIN (owner, 2026-12-03: "pressing VIEW again always returns to MAIN"), opened from
+  // MAIN or reached another way (a saved place); SCAN is a visor of VIEW's (PROPOSAL-v2.md 2.2), so a VIEW stays one with
+  // SCAN on. A newcomer's VIEW on the teaching list keeps its mode button.
+  const viewFromMain = (useViewToggle((v) => v.fromMain) || mainReachable()) && viewing && !building
   const ringMode: PadMode = terrainOn ? 'terrain' : mode
   // Out of VIEW and MAIN, a VIEW opened from MAIN is forgotten (store/viewToggle.ts).
   const lastMode = useRef<PadMode | null>(null)
@@ -548,8 +552,8 @@ export function TouchControls(): JSX.Element {
       key="mode-view"
       className={`touchops__commit is-view is-on is-back${cham}`}
       aria-pressed
-      title={`${MODE_TITLE.view}. Press to go back to TERRAIN (V)`}
-      aria-label="View. Press to go back to TERRAIN"
+      title="View. Press to go back to MAIN (V or Tab)"
+      aria-label="View. Press to go back to MAIN"
       {...noCallout}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
     >{say('VIEW', plain)}</button>
@@ -567,7 +571,7 @@ export function TouchControls(): JSX.Element {
   const hopButton = hopInView ? (
     <button
       key="view-hop"
-      className={`touchops__back touchops__onward touchops__hop is-hop${hopReady ? ' is-armed' : ' is-dim'}${tooFar ? ' is-too-far' : offload ? ' is-offload' : computing ? ' is-busy' : ''}${holding ? ' is-holding' : ''}${veil('pad.modes')}${cham}`}
+      className={`touchops__back touchops__hop is-hop${hopReady ? ' is-armed' : ' is-dim'}${tooFar ? ' is-too-far' : offload ? ' is-offload' : computing ? ' is-busy' : ''}${holding ? ' is-holding' : ''}${veil('pad.modes')}${cham}`}
       aria-label={computing ? 'A move is being proved' : 'Hop here: press and hold'}
       title={computing ? 'A move is being proved: RECALL stops it (X)'
         : viewPlaneOff ? 'The view looks at the other plane: flip back (P) to hop'

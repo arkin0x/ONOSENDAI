@@ -104,7 +104,8 @@ const press = (b: El): void => { (b.props.onPointerDown as (e: unknown) => void)
 const ALL: readonly ModeId[] = ['hop', 'walk', 'terrain', 'view', 'build', 'scan']
 
 /** The mode button in a VIEW opened from MAIN, where MAIN's HOP stood. */
-const onwardButton = (): El | undefined => pad().find((x) => x.type === 'button' && has(x, 'touchops__onward'))
+/** Any mode button in VIEW's row besides the lit VIEW (the onward HOP/BUILD/SCAN button there was taken out, #1092). */
+const otherModeButton = (): El | undefined => pad().find((x) => x.type === 'button' && /\btouchops__commit is-(hop|build|scan|walk)\b/.test(String(x.props.className ?? '')))
 
 /** The commit slot's mode button: its mode, and whether it is lit. */
 function modeButton(): { el: El; mode: ModeId; lit: boolean } {
@@ -308,11 +309,11 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
     expect(currentPadMode()).toBe('terrain')
     expect(pressView()).toBe('view')
     expect(useViewToggle.getState().fromMain).toBe(true)
-    // VIEW, lit, says it goes back to TERRAIN.
+    // VIEW, lit, says it goes back to MAIN.
     expect(modeButton()).toMatchObject({ mode: 'view', lit: true })
-    expect(String(modeButton().el.props.title)).toContain('Press to go back to TERRAIN')
+    expect(String(modeButton().el.props.title)).toContain('Press to go back to MAIN')
     // Owner, 2026-12-03: "There is only MAIN and VIEW and every mode folds into these": no mode button, the slot kept.
-    expect(onwardButton()).toBeUndefined()
+    expect(otherModeButton()).toBeUndefined()
     const held = pad().filter((x) => has(x, 'touchops__reserved'))
     expect(held).toHaveLength(1)
     expect(held[0].type).toBe('span')
@@ -392,7 +393,7 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
   it('a VIEW reached any other way has no mode button beside VIEW, and leaving VIEW for another mode forgets MAIN', () => {
     switchMode('view')
     expect(currentPadMode()).toBe('view')
-    expect(onwardButton()).toBeUndefined()
+    expect(otherModeButton()).toBeUndefined()
     // Straight from MAIN into VIEW (V as well as the button) remembers MAIN; out to anything else forgets it.
     notePadMode('terrain', 'view')
     expect(useViewToggle.getState().fromMain).toBe(true)
@@ -515,7 +516,7 @@ describe('MAIN by touch alone (owner, 2026-12-03: "There is only MAIN and VIEW")
     expect(dock().some((x) => has(x, 'terraindock__cell--back'))).toBe(true)
     press(dock().find((x) => x.type === 'button' && has(x, 'terraindock__btn--view'))!)
     expect(currentPadMode()).toBe('view')
-    expect(onwardButton()).toBeUndefined()
+    expect(otherModeButton()).toBeUndefined()
     expect(pad().some((x) => has(x, 'touchops__reserved'))).toBe(true)
   })
 
@@ -530,14 +531,15 @@ describe('MAIN by touch alone (owner, 2026-12-03: "There is only MAIN and VIEW")
   })
 })
 
-describe('the tour\'s build step from TERRAIN (review of #1084: "Tap the mode button until it says BUILD")', () => {
-  const facts: BuildFacts = { menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: true, building: false, armed: false, picking: false, lined: false }
+describe('the tour\'s build step from TERRAIN (review of #1084 and #1092: no mode button to tap, no B on a phone)', () => {
+  const facts: BuildFacts = { menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: true, building: false, picking: false, lined: false }
 
-  it('from TERRAIN the step says B and glows nothing: no mode button on MAIN or in VIEW until the tour is rewritten (phase 7)', () => {
+  it('the shard moved: PLACE IT on its row, or off script the menu and CREATE\'s BUILD; a real button glows every time', () => {
     switchMode('terrain')
-    const stage = buildStage({ ...facts, terrain: true, building: false })
-    expect(stage).toBe('view')
-    expect(BUILD_STAGES[stage]).toEqual({ note: 'Press B to build.', glow: null })
-    expect(BUILD_STAGES.build.glow).not.toContain('touchops__onward')
+    expect(buildStage({ ...facts, menuOpen: true, itemsOpen: 'loot', placeIt: true })).toBe('placeit')
+    expect(BUILD_STAGES.placeit.glow).toBe('.items-modal--loot .held__place')
+    expect(buildStage(facts)).toBe('reopen')
+    expect(buildStage({ ...facts, menuOpen: true })).toBe('build')
+    for (const s of Object.values(BUILD_STAGES)) expect(s.glow).not.toBeNull()
   })
 })

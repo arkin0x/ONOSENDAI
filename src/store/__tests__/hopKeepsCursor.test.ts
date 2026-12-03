@@ -208,20 +208,19 @@ describe('COMMIT in the mode button’s slot', () => {
 })
 
 describe('the tour', () => {
-  /** The facts BUILD SOMETHING reads at its 'build' stage: the shard moved, the menu shut. */
+  /** The facts BUILD SOMETHING reads with the shard moved and the menu shut. */
   const facts = (): BuildFacts => ({
     menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: true,
-    building: B().active, armed: !samePosition(S().cursor, S().position), picking: false, lined: false,
+    building: B().active, picking: false, lined: false,
   })
 
-  it('BUILD SOMETHING: round the ring into HOP with the cursor kept, the tour asks for RECALL, then the mode button', () => {
+  it('BUILD SOMETHING: a cursor kept off the avatar asks for no RECALL (no mode button now); into BUILD, OBJECT', () => {
     inModeAway('scan')
     switchMode('hop')
-    expect(buildStage(facts())).toBe('recall')
-    recall()
-    expect(buildStage(facts())).toBe('build')
-    cycleMode() // VIEW
-    cycleMode() // BUILD
+    expect(samePosition(S().cursor, S().position)).toBe(false)
+    expect(buildStage(facts())).toBe('reopen')
+    B().enter('build')
     expect(buildStage(facts())).toBe('object')
+    B().exit()
   })
 })

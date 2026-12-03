@@ -511,9 +511,10 @@ function ScalePanel(): JSX.Element {
  * Shared keys (H, V, Y, M, Tab, Esc, P, L, the chain explorer) sit under every mode.
  */
 const SHARED_ROWS: Array<[string, string]> = [
-  ['H / V / Y', 'HOP / VIEW / WALK (turned off in MODES too)'],
+  ['Space (VIEW)', 'hold: HOP HERE, to the cursor'],
+  ['N', 'SCAN on / off, in VIEW'],
   ['M', 'menu open / closed'],
-  ['Tab', 'previous view'],
+  ['V / Tab', 'VIEW open; again, back to MAIN (elsewhere Tab: previous view)'],
   ['C', 'canonical view (facing the black sun)'],
   ['0', 'centre the view on the cursor again after a pan'],
   ['P', 'toggle plane'],

@@ -357,6 +357,9 @@ export function useKeyboard(): void {
       if (event.code === 'Tab') {
         // Inside the deploy bar Tab walks its controls, bringing each card into view (hud/deploy/DeployCards.tsx).
         if ((event.target as HTMLElement | null)?.closest?.('.deploybar')) return
+        // A dialog or sheet open (the BAG, a modal), or the focus inside a dialog, menu or tab row: Tab is the
+        // browser's, walking the focus, and changes no mode (as U and O step aside: modalUp).
+        if (modalUp() || (event.target as HTMLElement | null)?.closest?.('[role="dialog"], [aria-modal="true"], [role="menu"], [role="tablist"]')) return
         event.preventDefault()
         // Tab is VIEW's key with V (owner, 2026-12-03, PROPOSAL-v2 "TAB or VIEW"): MAIN into VIEW and any VIEW back to
         // MAIN. Elsewhere it steps the view back, as the view menu's BACK does.

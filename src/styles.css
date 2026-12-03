@@ -7711,12 +7711,15 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   align-items: center;
   gap: 10px;
   padding: 7px 8px 7px 12px;
-  border-radius: 9px;
+  /* The HUD plate's shape (owner, 2026-12-03: "I want every hud element to have the same style"): square, the house
+     chamfer drawing the line (hud/ui/chamfer.css lists .hyperbar), the plate's fill. Each kind keeps its colour as the
+     line (--border-c), an accent, never a glowing frame: the chamfer's clip would cut a glow off anyway. */
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: rgba(247, 147, 26, 0.5);
+  border: 0;
   color: var(--fg);
-  background: rgba(6, 14, 22, 0.82);
-  border: 1px solid rgba(247, 147, 26, 0.5);
+  background: var(--hudplate-fill);
   backdrop-filter: blur(8px);
-  box-shadow: 0 0 14px rgba(247, 147, 26, 0.18);
   font-size: 9px;
   letter-spacing: 0.1em;
   /* Stops short of the 3D compass, top right (the stack's left edge and
@@ -8396,8 +8399,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 
 /* A plain focus view (a hidden thing, a loot item): the same bar in the accent color */
 .hyperbar--focus {
-  border-color: rgba(0, 229, 255, 0.5);
-  box-shadow: 0 0 14px rgba(0, 229, 255, 0.16);
+  --border-c: rgba(0, 229, 255, 0.5);
 }
 .hyperbar--focus .hyperbar__label {
   color: var(--accent);
@@ -8430,7 +8432,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 
 /* NEARBY (and a toast): a chip breathing in the accent color */
 .hyperbar--found {
-  border-color: rgba(0, 229, 255, 0.6);
+  --border-c: rgba(0, 229, 255, 0.6);
   animation: found-breathe 1.6s ease-in-out infinite;
   cursor: pointer;
 }
@@ -8448,9 +8450,10 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   color: var(--accent);
 }
 
+/* The breath is the chamfer's line brightening (a glow would be clipped at the plate's edge). */
 @keyframes found-breathe {
-  0%, 100% { box-shadow: 0 0 10px rgba(0, 229, 255, 0.12); }
-  50% { box-shadow: 0 0 22px rgba(0, 229, 255, 0.34); }
+  0%, 100% { --border-c: rgba(0, 229, 255, 0.45); }
+  50% { --border-c: rgba(0, 229, 255, 0.95); }
 }
 /* ---------- Cloud compute (HOSAKA) ----------
  *
@@ -9552,7 +9555,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .portalbar .hyperbar__label { color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); }
 .portalbar .hyperbar__meta { color: #e8f8ff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); }
 .portalbar__mark { color: #7af3ff; filter: drop-shadow(0 0 4px rgba(122, 243, 255, 0.8)); }
-.portalbar--offer { border-color: rgba(122, 243, 255, 0.6); box-shadow: 0 0 14px rgba(122, 243, 255, 0.25), inset 0 0 18px rgba(170, 90, 255, 0.18); }
+.portalbar--offer { --border-c: rgba(122, 243, 255, 0.6); box-shadow: inset 0 0 18px rgba(170, 90, 255, 0.18); }
 .portalbar__enter,
 .portalbar__make {
   min-width: 84px;
@@ -10203,12 +10206,12 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 
 /* An arrival lights the sector chip for a few seconds. */
 @keyframes presence-arrival {
-  0% { box-shadow: 0 0 0 0 rgba(0, 229, 255, 0.55); }
-  100% { box-shadow: 0 0 0 10px rgba(0, 229, 255, 0); }
+  0% { --border-c: rgba(0, 229, 255, 0.95); }
+  100% { --border-c: rgba(0, 229, 255, 0.4); }
 }
 .presence.is-arrival { animation: presence-arrival 1s ease-out 3; }
 @media (prefers-reduced-motion: reduce) {
-  .presence.is-arrival { animation: none; border-color: var(--accent, #00e5ff); }
+  .presence.is-arrival { animation: none; --border-c: var(--accent, #00e5ff); }
 }
 
 /* A line said in another room is still yours to read, dimmer; a rule marks
@@ -11271,8 +11274,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
-  border-color: rgba(242, 247, 255, 0.55);
-  box-shadow: 0 0 14px rgba(242, 247, 255, 0.14);
+  --border-c: rgba(242, 247, 255, 0.55);
 }
 /* The wrench, BUILD with its line, then EXIT at the right edge, always in
  * the first row. RETURN TO AVATAR (only while it has something to do) goes
@@ -11349,7 +11351,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 /* The Builder's toast: its own mark and color, not HOSAKA's. */
 .hyperbar--buildtoast {
-  border-color: rgba(242, 247, 255, 0.55);
+  --border-c: rgba(242, 247, 255, 0.55);
   animation: none;
 }
 .hyperbar--buildtoast .hyperbar__label {
@@ -11609,8 +11611,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  border-color: rgba(255, 59, 107, 0.75);
-  box-shadow: 0 0 16px rgba(255, 59, 107, 0.3);
+  --border-c: rgba(255, 59, 107, 0.75);
 }
 .hyperbar--broken .hyperbar__glyph,
 .hyperbar--broken .hyperbar__label { color: var(--danger); }
@@ -12577,9 +12578,11 @@ a.feed__act { text-decoration: none; }
   flex-direction: column;
   gap: 4px;
   padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 225, 77, 0.5);
-  background: rgba(6, 14, 22, 0.82);
+  /* The HUD plate's shape (hud/ui/chamfer.css lists .regionchip), region mode's yellow as its line. */
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: rgba(255, 225, 77, 0.5);
+  border: 0;
+  background: var(--hudplate-fill);
   backdrop-filter: blur(6px);
   color: var(--fg, #c8f5ff);
 }
@@ -14036,7 +14039,7 @@ html.tv-broadcast body { overflow: hidden; }
 .gameview__cardtime { font-size: 34px; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
 .gameview__exit--card { margin-left: 0; }
 
-.hyperbar--game { font-family: inherit; text-align: left; cursor: pointer; border-color: rgba(255, 122, 217, 0.6); }
+.hyperbar--game { font-family: inherit; text-align: left; cursor: pointer; --border-c: rgba(255, 122, 217, 0.6); }
 .hyperbar--game .hyperbar__label { color: var(--game); }
 
 /* GAMES (hud/GamesPanel.tsx): a game's name, its ENTER; under it, when the game says where it is entered from, those words. */
@@ -18538,6 +18541,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   box-shadow: none;
   background: var(--fill);
   --chamfer: var(--hudplate-chamfer);
+  /* The plate's teal line, over .hyperbar's amber: the amber is the people icon and the heading, accents only. */
+  --border-c: var(--hudplate-line);
 }
 .presence__droptop { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 8px 2px 12px; }
 /* A notice: one line under the row, in its colour, a tap does what the words say. */

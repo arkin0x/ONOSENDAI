@@ -33,7 +33,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { usePresence, type Person } from '../../store/usePresence'
 import { useMutes } from '../../store/useMutes'
 import { useProfileView } from '../../store/useProfileView'
-import { PresenceChip } from '../PresenceChip'
+import { PresenceChip, nearestFirst } from '../PresenceChip'
 import { useStatusPanel } from '../statusPanels'
 import { useChainUi } from '../../store/useChainUi'
 import { useShards } from '../../store/useShards'
@@ -175,5 +175,30 @@ describe('one status-row panel open at a time (owner, 2026-12-03: "we shouldn\'t
     expect(useStatusPanel.getState().open).toBeNull()
     chip = await mount(<PresenceChip />)
     expect(head(chip).props['aria-expanded']).toBe(false)
+  })
+})
+
+describe('the open list\'s order (coordinator ruling, 2026-12-03)', () => {
+  it('is nearest first, the most recent first among equals', () => {
+    const at = (dx: bigint, lastActive: number, pubkey: string) => ({ pubkey, position: { x: here.x + dx, y: here.y, z: here.z }, lastActive })
+    const sorted = nearestFirst([at(50n, 900, 'far'), at(-3n, 100, 'idle-near'), at(3n, 200, 'near-recent'), at(20n, 999, 'mid')], here)
+    expect(sorted.map((p) => p.pubkey)).toEqual(['near-recent', 'idle-near', 'mid', 'far'])
+  })
+
+  it('lists every one it counts: an idle avatar beside you is never dropped in a crowd', async () => {
+    const crowd: Record<string, Person> = {}
+    for (let i = 0; i < 20; i++) {
+      const pk = (i + 16).toString(16).padStart(2, '0').repeat(32)
+      crowd[pk] = { ...person(pk, 1000 + i), position: { ...here, x: here.x + 100n + BigInt(i) } } as Person
+    }
+    const idle = 'e'.repeat(64)
+    crowd[idle] = { ...person(idle, 1), position: { ...here, x: here.x + 1n } } as Person
+    usePresence.setState({ people: crowd })
+    useCyberspace.setState({ targets: {} } as never)
+    chip = await mount(<PresenceChip />)
+    expect(labelOf(chip)).toBe('21 IN THIS SECTOR')
+    await open(chip)
+    expect(rowButtons(chip)).toHaveLength(21)
+    expect(textOf(chip.all().find((h) => h.type === 'li' && String(h.props.className).includes('presence__row'))!)).toContain(idle.slice(0, 12))
   })
 })

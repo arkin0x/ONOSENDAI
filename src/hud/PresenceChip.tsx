@@ -36,13 +36,31 @@ function ageLabel(at: number, now: number): string {
   return `${Math.floor(s / 86400)}d ago`
 }
 
+/** How far `p` is from `at`: the largest of the three axes, as each row prints it. */
+export function farFrom(p: Pick<Person, 'position'>, at: Position): bigint {
+  const d = [p.position.x - at.x, p.position.y - at.y, p.position.z - at.z].map((v) => (v < 0n ? -v : v))
+  return d.reduce((a, b) => (a > b ? a : b), 0n)
+}
+
+/**
+ * The open list's order (coordinator ruling, 2026-12-03): nearest first, the
+ * most recently active first among equals. Every one counted is listed (the
+ * list scrolls inside the panel), so the count and the rows always agree.
+ */
+export function nearestFirst<T extends Pick<Person, 'position' | 'lastActive'>>(people: readonly T[], at: Position): T[] {
+  return [...people].sort((a, b) => {
+    const da = farFrom(a, at)
+    const db = farFrom(b, at)
+    return da < db ? -1 : da > db ? 1 : b.lastActive - a.lastActive
+  })
+}
+
 function Row({ person, now }: { person: Person; now: number }): JSX.Element {
   const profile = useProfile(person.pubkey)
   const me = useCyberspace((s) => s.position)
   const on = useCyberspace((s) => !!s.targets[person.pubkey])
   const name = profile?.name ?? `${person.pubkey.slice(0, 12)}…`
-  const d = [person.position.x - me.x, person.position.y - me.y, person.position.z - me.z].map((v) => (v < 0n ? -v : v))
-  const far = d.reduce((a, b) => (a > b ? a : b), 0n)
+  const far = farFrom(person, me)
   return (
     <li className="presence__row">
       {/* The picture opens their profile over the list, which is there again when it closes (modalStack; owner, 2026-11-14). */}
@@ -103,6 +121,7 @@ export function PresenceChip(): JSX.Element | null {
   const lastArrivalAt = usePresence((s) => s.lastArrivalAt)
   const me = useCyberspace((s) => s.identity.pubkey)
   const muted = useChat((s) => s.muted)
+  const here = useCyberspace((s) => s.position)
   // "In this sector" means yours, where you stand and are looking (arkinox,
   // 2026-10-11): while spectating someone else, or with the cursor in another
   // sector than your own position, the count is about somewhere you are not,
@@ -160,7 +179,8 @@ export function PresenceChip(): JSX.Element | null {
           <p className="presence__explain">Searching cyberspace for nearby avatars.</p>
           {others.length > 0 && (
             <ul className="presence__list">
-              {others.slice(0, 12).map((p) => <Row key={p.pubkey} person={p} now={now} />)}
+              {/* Every one counted, nearest first; the list scrolls inside the panel (styles.css .presence__list). */}
+              {nearestFirst(others, here).map((p) => <Row key={p.pubkey} person={p} now={now} />)}
             </ul>
           )}
         </div>

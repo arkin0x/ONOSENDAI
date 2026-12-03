@@ -143,9 +143,21 @@ export class DropField {
   /** The body's middle in the field's cells, where a flying drop goes: every kind's shader reads it. */
   readonly body = { value: new Vector3() }
   /** What the instances were last written for. */
-  private built: { version: number; field: unknown; plane: number; homing: number } = { version: -1, field: null, plane: -1, homing: -1 }
+  private built: { version: number; field: unknown; origin: unknown; plane: number; homing: number } = { version: -1, field: null, origin: null, plane: -1, homing: -1 }
   /** How many times the instances were written (for tests: a frame that only draws writes none). */
   writes = 0
+  /** How many instances were written in all, whole or changed (for tests: a pickup writes the few it touched, not every drop). */
+  instancesWritten = 0
+  /** Each kind's drops in instance order, and where each drop is drawn: its kind and instance. */
+  private lists = new Map<number, Drop[]>()
+  private at = new Map<Drop, number>()
+  /** The flight written into each drop's instance (only the flying ones). */
+  private flown = new Map<Drop, Flight>()
+  /** The field's origin and plane the instances stand in. */
+  private origin: { x: bigint; y: bigint; z: bigint } = { x: 0n, y: 0n, z: 0n }
+  private plane = 0
+  /** The drops now, kept between updates so an update makes no set. */
+  private readonly alive = new Set<Drop>()
 
   constructor() {
     this.group.name = 'quarry-drops'
@@ -154,13 +166,26 @@ export class DropField {
   /**
    * The drops as they are: written again only when `version`, the flights'
    * `homingVersion` or the field (`field`, its `origin` and `plane`) differs
-   * from the last time. True when they were written.
+   * from the last time. True when they were written. A field that moved
+   * writes every instance; otherwise only the drops that came, went or set
+   * off are written, each in its own instance (a drop gone takes the last
+   * instance of its kind into its place), and only those instances go to the
+   * GPU (owner, 2026-12-03: picking up drops with thousands left over wrote
+   * every one of them again at every pickup).
    */
   update(field: { world: { origin: { x: bigint; y: bigint; z: bigint } }; plane: number }, drops: readonly Drop[], version: number, flights?: ReadonlyMap<Drop, Flight>, homingVersion = 0): boolean {
     const b = this.built
-    if (b.version === version && b.field === field && b.plane === field.plane && b.homing === homingVersion) return false
-    b.version = version; b.field = field; b.plane = field.plane; b.homing = homingVersion
-    this.write(field.world.origin, field.plane, drops, flights)
+    const origin = field.world.origin
+    if (b.version === version && b.field === field && b.origin === origin && b.plane === field.plane && b.homing === homingVersion) return false
+    const whole = b.field !== field || b.origin !== origin || b.plane !== field.plane
+    const dropsChanged = b.version !== version
+    const homingChanged = b.homing !== homingVersion
+    b.version = version; b.field = field; b.origin = origin; b.plane = field.plane; b.homing = homingVersion
+    if (whole) this.writeAll(origin, field.plane, drops, flights)
+    else {
+      if (dropsChanged) this.changeDrops(drops, flights)
+      if (homingChanged) this.changeFlights(flights)
+    }
     this.writes++
     return true
   }
@@ -171,7 +196,7 @@ export class DropField {
     if (body) this.body.value.set(body.x, body.y, body.z)
   }
 
-  /** A kind's mesh, made or grown to hold `n` drops. */
+  /** A kind's mesh, made or grown to hold `n` drops (grown: made again and written whole, which only a blast asks). */
   private kindFor(id: number, n: number): KindDrops {
     const had = this.kinds.get(id)
     if (had && had.capacity >= n) return had
@@ -202,6 +227,7 @@ export class DropField {
     mesh.name = `quarry-drops-${id}`
     mesh.raycast = () => {}
     mesh.count = 0
+    mesh.visible = false
     this.group.add(mesh)
     const k = { mesh, drop, home, material, texture, capacity }
     this.kinds.set(id, k)
@@ -215,40 +241,142 @@ export class DropField {
     k.texture.dispose()
   }
 
-  /** Every drop's instance: where it floats in this field, its size, its phase, when it evaporates and its flight. */
-  private write(o: { x: bigint; y: bigint; z: bigint }, plane: number, drops: readonly Drop[], flights?: ReadonlyMap<Drop, Flight>): void {
-    const byKind = new Map<number, Drop[]>()
+  /** One drop into instance `i` of its kind: where it floats in this field, its size, its phase, when it evaporates and its flight. */
+  private put(k: KindDrops, i: number, d: Drop, f: Flight | undefined): void {
+    // Its cell's middle, worked out once per drop and field.
+    const at = dropPlace(d, this.origin)
+    const x = at.x - 0.5, y = at.y - 0.5, z = at.z - 0.5
+    scratch.makeScale(DROP_SIZE, DROP_SIZE, DROP_SIZE).setPosition(at.x, at.y, at.z)
+    k.mesh.setMatrixAt(i, scratch)
+    // A phase from its cell, so neighbours never bob in step.
+    k.drop.setXY(i, (((x * 12.9898 + y * 78.233 + z * 37.719) % 6.2832) + 6.2832) % 6.2832, secondsOf(d.expires))
+    this.putFlight(k, i, d, f)
+    this.instancesWritten++
+  }
+
+  private putFlight(k: KindDrops, i: number, d: Drop, f: Flight | undefined): void {
+    if (f) { k.home.setXYZW(i, Math.max(0, secondsOf(f.start)), f.len, f.side, f.reduced ? 1 : 0); this.flown.set(d, f) }
+    else { k.home.setXYZW(i, -1, 0, 0, 0); this.flown.delete(d) }
+  }
+
+  /** Instance `i` of a kind is to go to the GPU (its matrix, its drop and its flight), alone. */
+  private dirty(k: KindDrops, i: number): void {
+    k.mesh.instanceMatrix.addUpdateRange(i * 16, 16)
+    k.drop.addUpdateRange(i * 2, 2)
+    k.home.addUpdateRange(i * 4, 4)
+    k.mesh.instanceMatrix.needsUpdate = true
+    k.drop.needsUpdate = true
+    k.home.needsUpdate = true
+  }
+
+  /** Every drop's instance written, the whole arrays sent: a new field (or its origin moved), or the first time. */
+  private writeAll(o: { x: bigint; y: bigint; z: bigint }, plane: number, drops: readonly Drop[], flights?: ReadonlyMap<Drop, Flight>): void {
+    this.origin = o
+    this.plane = plane
+    this.lists.clear()
+    this.at.clear()
+    this.flown.clear()
     for (const d of drops) {
       if (d.plane !== plane) continue
-      const list = byKind.get(d.id)
+      const list = this.lists.get(d.id)
       if (list) list.push(d)
-      else byKind.set(d.id, [d])
+      else this.lists.set(d.id, [d])
     }
-    for (const [id, k] of this.kinds) if (!byKind.has(id)) { k.mesh.count = 0; k.mesh.visible = false }
-    for (const [id, list] of byKind) {
-      const k = this.kindFor(id, list.length)
-      list.forEach((d, i) => {
-        // Its cell's middle, worked out once per drop and field (a stream of pickups writes this again every frame).
-        const at = dropPlace(d, o)
-        const x = at.x - 0.5, y = at.y - 0.5, z = at.z - 0.5
-        scratch.makeScale(DROP_SIZE, DROP_SIZE, DROP_SIZE).setPosition(at.x, at.y, at.z)
-        k.mesh.setMatrixAt(i, scratch)
-        // A phase from its cell, so neighbours never bob in step.
-        k.drop.setXY(i, (((x * 12.9898 + y * 78.233 + z * 37.719) % 6.2832) + 6.2832) % 6.2832, secondsOf(d.expires))
-        const f = flights?.get(d)
-        if (f) k.home.setXYZW(i, Math.max(0, secondsOf(f.start)), f.len, f.side, f.reduced ? 1 : 0)
-        else k.home.setXYZW(i, -1, 0, 0, 0)
-      })
-      k.mesh.count = list.length
-      k.mesh.visible = true
-      k.mesh.instanceMatrix.needsUpdate = true
-      k.drop.needsUpdate = true
-      k.home.needsUpdate = true
+    for (const [id, k] of this.kinds) if (!this.lists.has(id)) { k.mesh.count = 0; k.mesh.visible = false }
+    for (const [id, list] of this.lists) this.writeKind(id, list, flights)
+  }
+
+  /** One kind's instances written whole, from its list. */
+  private writeKind(id: number, list: Drop[], flights?: ReadonlyMap<Drop, Flight>): void {
+    const k = this.kindFor(id, list.length)
+    for (let i = 0; i < list.length; i++) { this.at.set(list[i], i); this.put(k, i, list[i], flights?.get(list[i])) }
+    k.mesh.count = list.length
+    k.mesh.visible = list.length > 0
+    // The whole arrays: no ranges, so nothing of an earlier partial write is kept waiting.
+    k.mesh.instanceMatrix.clearUpdateRanges(); k.drop.clearUpdateRanges(); k.home.clearUpdateRanges()
+    k.mesh.instanceMatrix.needsUpdate = true
+    k.drop.needsUpdate = true
+    k.home.needsUpdate = true
+  }
+
+  /** The drops changed in the same field: those gone leave their instances, those new take new ones. */
+  private changeDrops(drops: readonly Drop[], flights?: ReadonlyMap<Drop, Flight>): void {
+    const alive = this.alive
+    alive.clear()
+    for (const d of drops) if (d.plane === this.plane) alive.add(d)
+    // Gone: the kind's last instance moves into its place.
+    for (const [d, i] of this.at) if (!alive.has(d)) this.removeAt(d, i)
+    // New (a blast's): at the end of their kind; a kind with too little room is made again once, whole, with them.
+    let adds: Map<number, Drop[]> | null = null
+    for (const d of alive) {
+      if (this.at.has(d)) continue
+      adds ??= new Map()
+      const l = adds.get(d.id)
+      if (l) l.push(d)
+      else adds.set(d.id, [d])
     }
+    alive.clear()
+    if (!adds) return
+    for (const [id, more] of adds) {
+      const list = this.lists.get(id) ?? []
+      this.lists.set(id, list)
+      const had = this.kinds.get(id)
+      if (!had || had.capacity < list.length + more.length) { for (const d of more) list.push(d); this.writeKind(id, list, flights); continue }
+      for (const d of more) {
+        const i = list.length
+        list.push(d)
+        this.at.set(d, i)
+        this.put(had, i, d, flights?.get(d))
+        this.dirty(had, i)
+      }
+      had.mesh.count = list.length
+      had.mesh.visible = true
+    }
+  }
+
+  private removeAt(d: Drop, i: number): void {
+    const list = this.lists.get(d.id)
+    const k = this.kinds.get(d.id)
+    this.at.delete(d)
+    this.flown.delete(d)
+    if (!list || !k) return
+    const last = list.length - 1
+    if (i !== last) {
+      const moved = list[last]
+      list[i] = moved
+      this.at.set(moved, i)
+      // Its instance copied into the place left: matrix, drop and flight as they were.
+      k.mesh.instanceMatrix.array.copyWithin(i * 16, last * 16, last * 16 + 16)
+      ;(k.drop.array as Float32Array).copyWithin(i * 2, last * 2, last * 2 + 2)
+      ;(k.home.array as Float32Array).copyWithin(i * 4, last * 4, last * 4 + 4)
+      this.instancesWritten++
+      this.dirty(k, i)
+    }
+    list.length = last
+    k.mesh.count = last
+    k.mesh.visible = last > 0
+  }
+
+  /** The flights changed: each drop that set off, or stopped flying, has its own instance written again. */
+  private changeFlights(flights?: ReadonlyMap<Drop, Flight>): void {
+    for (const [d, f] of this.flown) if (flights?.get(d) !== f) this.reflight(d, flights?.get(d))
+    if (flights) for (const [d, f] of flights) if (this.flown.get(d) !== f) this.reflight(d, f)
+  }
+
+  private reflight(d: Drop, f: Flight | undefined): void {
+    const i = this.at.get(d)
+    const k = this.kinds.get(d.id)
+    if (i === undefined || !k) { this.flown.delete(d); return }
+    this.putFlight(k, i, d, f)
+    this.instancesWritten++
+    this.dirty(k, i)
   }
 
   dispose(): void {
     for (const k of this.kinds.values()) this.free(k)
     this.kinds.clear()
+    this.lists.clear()
+    this.at.clear()
+    this.flown.clear()
   }
 }

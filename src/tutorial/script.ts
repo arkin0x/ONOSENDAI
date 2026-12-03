@@ -451,10 +451,10 @@ export const FRIEND: TutorialStep = {
 export const BUILD_PLACE: TutorialStep = {
   id: 'build-place',
   title: 'Build something',
-  caption: 'Move a shard from ITEMS to your workshop, then place it in BUILD.',
+  caption: 'Move a shard from ITEMS to your workshop, then place it in the world.',
   captionDone: 'It stands in the world now, for everyone who finds it.',
   hint: 'Open the menu.',
-  explain: 'BUILD puts what you hold into the world where the cursor is. The workshop is where you change or make a shard; it will not interrupt this.',
+  explain: 'PLACE IT puts the shard into the world where the cursor is. The workshop is where you change or make a shard; it will not interrupt this.',
   // One press at a time (owner, 2026-11-23): each press's line and its pulsing control, worked out from what the player has done (tutorial/buildRoute.ts).
   scene: { target: 'keep', highlight: MENU_SHUT },
   effect: 'teach-build',

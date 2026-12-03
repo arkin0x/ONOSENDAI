@@ -234,7 +234,7 @@ describe('CHAT, the star and GOAL in VIEW with a finger', () => {
     expect((g.props.partGuards as { star: unknown; goal: unknown }).goal).toBeTypeOf('function')
   })
 
-  it('the star on column 3, right of CHAT; GOAL over the row, clear of NUDGE and of TERRAIN (BACK) at 360 and 375 wide', () => {
+  it('the star on column 3, right of CHAT; GOAL over the row, clear of NUDGE and of the slot held for HOP HERE at 360 and 375 wide', () => {
     expect(rule('.app:has(.terraindock--view) .chatdock__chip.goalgroup')).toContain('display: contents;')
     const star = rule('.app:has(.terraindock--view) .goalgroup > .chip.starchip')
     expect(star).toContain('left: calc(50% - var(--dock-w) / 2 + 2 * (var(--dock-slot) + var(--dock-gap)));')
@@ -251,7 +251,7 @@ describe('CHAT, the star and GOAL in VIEW with a finger', () => {
       const nudgeRight = dockLeft + Math.max(84, 2 * slot + gap)
       const goalLeft = nudgeRight + 8
       expect(goalLeft - nudgeRight).toBeGreaterThanOrEqual(8)
-      // The star stays inside column 3, left of TERRAIN (BACK)'s column 4.
+      // The star stays inside column 3, left of column 4 (held for HOP HERE).
       const starRight = dockLeft + 3 * slot + 2 * gap
       expect(dockLeft + 3 * (slot + gap) - starRight).toBe(gap)
       expect(goalLeft + 44).toBeLessThan(w)
@@ -260,7 +260,7 @@ describe('CHAT, the star and GOAL in VIEW with a finger', () => {
 })
 
 describe('the lit VIEW in MAIN\'s VIEW slot', () => {
-  it('columns 8 and 9 of the same nine-slot row, RECALL in 6 and 7, TERRAIN (BACK) in 4 and 5', () => {
+  it('columns 8 and 9 of the same nine-slot row, RECALL in 6 and 7, 4 and 5 held empty for HOP HERE where MAIN\'s HOP stood', () => {
     expect(rule('.app .touchops.touchops--viewdock > .touchops__commit')).toContain('grid-column: 8 / span 2;')
     expect(rule('.terraindock__btn--view')).toContain('grid-column: 8 / span 2;')
     expect(rule('.app .touchops.touchops--viewdock > .touchops__cancel')).toContain('grid-column: 6 / span 2;')

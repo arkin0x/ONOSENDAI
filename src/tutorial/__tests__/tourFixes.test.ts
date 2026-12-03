@@ -93,7 +93,8 @@ describe('every control the tour points at is on screen and pulses (owner: "grav
     ...steps.filter((s) => s.scene?.highlight).map((s) => [s.id, s.scene!.highlight!] as [string, string]),
     ['to-course', PAD_ARROWS], ['to-course', COMMIT], ['to-course', FINER_KEY],
     ['earth-board', BOARD_PICK_FIRST_GLOW], ['earth-board', TRIPS_GLOW], ['earth-ride', TRIPS_GLOW],
-    ...Object.values(BUILD_STAGES).map((b) => ['build-place', b.glow] as [string, string]),
+    // A stage that glows nothing (glow null: TERRAIN's 'Press B to build.') points at nothing to check.
+    ...Object.values(BUILD_STAGES).filter((b) => b.glow !== null).map((b) => ['build-place', b.glow] as [string, string]),
   ]
 
   it.each(pointed)('%s points at %s, which the newcomer view shows then', (id, highlight) => {
@@ -251,28 +252,37 @@ describe('the tour steps that wait on a press', () => {
     expect(usePanelLayout.getState()).toMatchObject({ front: null, frontOnly: false })
   })
 
-  it('works out the next press from what the player has really done, in any order', () => {
-    const base: BuildFacts = { menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: false, building: false, armed: false, picking: false, lined: false }
+  it('works out the next press from what the player has really done, in any order (MAIN and VIEW only: PLACE IT, no mode button)', () => {
+    const base: BuildFacts = { menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: false, building: false, picking: false, lined: false }
     const walk: Array<[Partial<BuildFacts>, string]> = [
       [{}, 'menu'],
       [{ menuOpen: true }, 'loot'],
       [{ menuOpen: true, itemsOpen: 'loot' }, 'actions'],
       [{ menuOpen: true, itemsOpen: 'loot', shardActionsOpen: true }, 'move'],
-      [{ menuOpen: true, itemsOpen: 'loot', inWorkshop: true }, 'close'],
-      [{ menuOpen: true, inWorkshop: true }, 'close'],
-      [{ inWorkshop: true }, 'build'],
-      [{ inWorkshop: true, building: true }, 'object'],
-      [{ inWorkshop: true, building: true, picking: true }, 'pick'],
-      [{ inWorkshop: true, building: true, lined: true }, 'place'],
+      [{ menuOpen: true, itemsOpen: 'loot', inWorkshop: true, placeIt: true }, 'placeit'],
+      [{ inWorkshop: true, lined: true }, 'place'],
     ]
     for (const [f, stage] of walk) expect(buildStage({ ...base, ...f })).toBe(stage)
     // Off script: the menu shut before OTHER LOOT points back at the menu; KEY ITEMS opened by mistake points at its ✕.
     expect(buildStage({ ...base, menuOpen: false })).toBe('menu')
     expect(buildStage({ ...base, menuOpen: true, itemsOpen: 'keys' })).toBe('keys')
-    // The cursor off the avatar: the slot is COMMIT, so RECALL first, then the mode button.
-    expect(buildStage({ ...base, inWorkshop: true, armed: true })).toBe('recall')
-    // Straight into BUILD with a shard already in the workshop: OBJECT.
+    // The shard in the workshop and no PLACE IT row: the card's ✕, the menu, CREATE's BUILD, OBJECT, the shard, HIDE.
+    expect(buildStage({ ...base, menuOpen: true, itemsOpen: 'loot', inWorkshop: true })).toBe('close')
+    expect(buildStage({ ...base, inWorkshop: true })).toBe('reopen')
+    expect(buildStage({ ...base, menuOpen: true, inWorkshop: true })).toBe('build')
+    expect(buildStage({ ...base, inWorkshop: true, building: true })).toBe('object')
+    expect(buildStage({ ...base, inWorkshop: true, building: true, picking: true })).toBe('pick')
     expect(buildStage({ ...base, building: true })).toBe('object')
+  })
+
+  it('every stage glows a real button (a phone has no B key), none of them a mode button', () => {
+    for (const [name, s] of Object.entries(BUILD_STAGES)) {
+      expect(s.glow, name).not.toBeNull()
+      expect(s.glow, name).not.toMatch(/touchops__commit|touchops__onward|terraindock__btn--back/)
+      expect(s.note, name).not.toMatch(/Press B|mode button/)
+    }
+    expect(BUILD_STAGES.placeit.glow).toContain('.held__place')
+    expect(BUILD_STAGES.build.glow).toContain('[data-panel-id="create"] .shards__build')
   })
 })
 

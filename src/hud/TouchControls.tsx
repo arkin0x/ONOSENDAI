@@ -284,14 +284,14 @@ const OPS_FOLDS: GuardFolds = { kind: 'keep', slot: 'ops' }
 
 /**
  * Whether a click on NUDGE is the end of the press that already toggled it
- * (`pressId`, that press's pointer, or null for none): the same pointer; or,
- * where a click carries no pointer, a pointer's click (detail over 0) after a
- * press. A keyboard's or a screen reader's click (pointer -1, or detail 0) is
- * its own.
+ * (`pressId`, that press's pointer, or null for none): after a press, the
+ * same pointer, or any pointer's click (detail over 0: iOS Safari's click
+ * after a tap carries the mouse's pointer id, not the touch's). A keyboard's
+ * or a screen reader's click (detail 0) is its own.
  */
 export function nudgeOwnClick(pressId: number | null, click: { pointerId?: number }, detail: number): boolean {
   if (pressId === null) return false
-  return typeof click.pointerId === 'number' ? click.pointerId === pressId : detail > 0
+  return click.pointerId === pressId || detail > 0
 }
 
 export function TouchControls(): JSX.Element {
@@ -684,7 +684,7 @@ export function TouchControls(): JSX.Element {
           {...noCallout}
           onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); nudgePressId.current = e.pointerId; toggleNudge() }}
           // A click of its own (a keyboard, TalkBack, Switch Access) toggles too; the click a press ends in, however long
-          // the press was held, does nothing: same pointer, or (a browser whose click carries none) a pointer's click.
+          // the press was held, does nothing: same pointer, or any pointer's click (nudgeOwnClick).
           onClick={(e) => { if (!nudgeOwnClick(nudgePressId.current, e.nativeEvent as { pointerId?: number }, e.detail)) toggleNudge(); nudgePressId.current = null }}
         >
           <Move size={16} strokeWidth={2} aria-hidden />

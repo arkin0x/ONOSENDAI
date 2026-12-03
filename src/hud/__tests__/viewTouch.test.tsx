@@ -191,6 +191,11 @@ describe('NUDGE for a keyboard or a screen reader', () => {
     btn = find(tree(TouchControls), 'nudgebtn')!
     ;(btn.props.onClick as (e: unknown) => void)({ nativeEvent: { pointerId: -1 }, detail: 0 })
     expect(useNudge.getState().open).toBe(false)
+    // An iPhone's tap: the press opens it, its click (another pointer id, detail 1) leaves it open.
+    btn = find(tree(TouchControls), 'nudgebtn')!
+    ;(btn.props.onPointerDown as (e: unknown) => void)({ preventDefault: () => {}, stopPropagation: () => {}, pointerId: 7 })
+    ;(btn.props.onClick as (e: unknown) => void)({ nativeEvent: { pointerId: 1 }, detail: 1 })
+    expect(useNudge.getState().open).toBe(true)
   })
 
   it('tells a press\'s own click from one of its own, with or without a pointer on the click', () => {
@@ -200,6 +205,8 @@ describe('NUDGE for a keyboard or a screen reader', () => {
     // A browser whose click is a plain mouse event: a pointer's click after a press is that press's; a key's is not.
     expect(nudgeOwnClick(3, {}, 1)).toBe(true)
     expect(nudgeOwnClick(3, {}, 0)).toBe(false)
+    // iOS Safari: the click after a tap carries the mouse's pointer id, not the touch's: still the tap's own.
+    expect(nudgeOwnClick(3, { pointerId: 1 }, 1)).toBe(true)
   })
 })
 

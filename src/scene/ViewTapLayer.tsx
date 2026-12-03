@@ -211,8 +211,9 @@ export function ViewTapLayer(): JSX.Element {
     const hidden = (): void => { if (document.hidden) blur() }
     surface.addEventListener('pointerdown', down, { capture: true })
     surface.addEventListener('contextmenu', menu, { capture: true })
-    // On the window, first of all: a lift is heard before anything on the page can stop it (and ViewTapGesture.down
-    // forgets the HUD's fingers at the next lone press anyway, for a lift stopped even here).
+    // On the window in the capture phase, before anything on the page below it can stop a lift. A listener added to the
+    // window earlier still runs first (lib/tapGuard.ts swallows a backdrop's lift there), so ViewTapGesture.down forgets
+    // the HUD's fingers at the next lone press: a lift stopped even before these never leaves a finger held.
     window.addEventListener('pointerdown', anyDown, true)
     window.addEventListener('pointerup', anyUp, true)
     window.addEventListener('pointercancel', anyUp, true)

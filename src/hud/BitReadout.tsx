@@ -28,7 +28,7 @@
  */
 
 import { useEffect, useState } from 'react'
-import { setStatusPanel, useStatusPanel, useStatusPanelOpen } from './statusPanels'
+import { setStatusPanel, usePanelTop, useStatusPanel, useStatusPanelOpen } from './statusPanels'
 import { WINDOW_BITS, xorReadout } from '../lib/bits'
 import { useCyberspace } from '../store/useCyberspace'
 import { useEscape } from '../hooks/useEscape'
@@ -84,6 +84,7 @@ export function BitReadout(): JSX.Element {
   // and the readout is a thing you open when you want it, not a landlord.
   // One panel open at a time (hud/statusPanels.ts): opening the grid closes the CHAIN explorer, who is here, NEARBY...
   const open = useStatusPanelOpen('bits')
+  const panelTop = usePanelTop()
   const setOpen = (next: boolean | ((was: boolean) => boolean)): void => {
     setStatusPanel('bits', typeof next === 'function' ? next(useStatusPanel.getState().open === 'bits') : next)
   }
@@ -116,9 +117,11 @@ export function BitReadout(): JSX.Element {
         <span className="bits__plate hudplate chamfered">XOR {hex ? 'HEX' : 'BITS'}{open ? ` ${scaleExp}..${scaleExp + WINDOW_BITS - 1}` : ''}</span>
       </button>
 
+      {/* Laid over what is under it (styles.css .hudpanel), capped above the bottom controls: nothing moves as it opens. */}
       {open && (
         <div
-          className="bits__grid"
+          ref={panelTop}
+          className="bits__grid hudplate hudpanel chamfered"
           title={hex ? 'Tap for binary' : 'Tap for hex'}
           onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); setHex((v) => !v) }}
         >

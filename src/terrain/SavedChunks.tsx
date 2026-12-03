@@ -59,13 +59,14 @@
  */
 
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
-import { ChevronLeft, Check, Crosshair, MapPin, Navigation, Navigation2, Pencil, RadioTower, ScrollText, Star, Trash2, Undo2, X } from 'lucide-react'
+import { ChevronLeft, Check, Crosshair, Eye, MapPin, Navigation, Navigation2, Pencil, RadioTower, ScrollText, Star, Trash2, Undo2, X } from 'lucide-react'
 import type { Plane } from 'cyberspace-core'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { Stacked, leaveModals, useModalStack } from '../hud/modalStack'
 import { useCyberspace } from '../store/useCyberspace'
 import { useGoal } from '../store/useGoal'
+import { openViewAt } from '../store/viewToggle'
 import {
   expireUndo, nudgeStarred, renameChunk, setHudTarget, setWaypoint, undoRemove, unstarChunk, useStarredChunks, type ChunkGuide,
 } from '../store/starredChunks'
@@ -291,6 +292,14 @@ function ChunkView({ e, w, plane, guide, sun }: { e: StarEntry; w: Where | null;
   const card = e.s ? cardOfSnapshot(e.s) : null
   const h = card?.hardness ?? null
   const navigate = (): void => navigateTo(e)
+  // VIEW there with the cursor on the chunk's centre and HOP HERE ready (store/viewToggle.ts openViewAt).
+  const viewIt = (): void => {
+    const c = parseChunkKey(e.c)
+    if (!c) return
+    closeSavedChunks()
+    leaveModals()
+    openViewAt(chunkCentre(c), c.plane as Plane, name)
+  }
   const save = (): void => { renameChunk(e.c, draft); setEditing(false) }
   return (
     <>
@@ -324,6 +333,7 @@ function ChunkView({ e, w, plane, guide, sun }: { e: StarEntry; w: Where | null;
       <WhereItIs w={w} plane={plane} sun={sun} />
       <div className="saved-actions" role="group" aria-label="Go there">
         <button type="button" className="cham-btn saved-act saved-act--go" onClick={navigate}><Navigation size={14} strokeWidth={2.25} aria-hidden />NAVIGATE</button>
+        <button type="button" className="cham-btn saved-act saved-act--view" onClick={viewIt} title="VIEW the chunk, the cursor on it: hold HOP HERE or Space to hop there"><Eye size={14} strokeWidth={2.25} aria-hidden />VIEW</button>
         <button type="button" className={`cham-btn saved-act${on?.waypoint ? ' is-on' : ''}`} aria-pressed={!!on?.waypoint} onClick={() => setWaypoint(e.c, !on?.waypoint)}><RadioTower size={14} strokeWidth={2.25} aria-hidden />{on?.waypoint ? 'WAYPOINT ON' : 'SET WAYPOINT'}</button>
         <button type="button" className={`cham-btn saved-act${on?.hud ? ' is-on' : ''}`} aria-pressed={!!on?.hud} onClick={() => setHudTarget(e.c, !on?.hud)}><Crosshair size={14} strokeWidth={2.25} aria-hidden />{on?.hud ? 'HUD TARGET ON' : 'HUD TARGET'}</button>
         <button type="button" className="cham-btn saved-act" onClick={() => { setDraft(e.n ?? ''); setEditing(true) }} disabled={editing}><Pencil size={14} strokeWidth={2.25} aria-hidden />RENAME</button>

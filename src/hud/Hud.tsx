@@ -45,7 +45,6 @@ import { TargetsPanel } from './TargetsPanel'
 import { ShardsPanel } from './ShardsPanel'
 import { Legend } from './Legend'
 import { ViewPanel } from './ViewPanel'
-import { ModesPanel } from './ModesPanel'
 import { useModeRoles } from '../store/modeOrder'
 import { ScaleLadder } from './ScaleLadder'
 import { ProofPanel } from './ProofPanel'
@@ -504,9 +503,10 @@ function ScalePanel(): JSX.Element {
  * Shared keys (H, V, Y, M, Tab, Esc, P, L, the chain explorer) sit under every mode.
  */
 const SHARED_ROWS: Array<[string, string]> = [
-  ['H / V / Y', 'HOP / VIEW / WALK (turned off in MODES too)'],
+  ['Space (VIEW)', 'hold: HOP HERE, to the cursor'],
+  ['N', 'SCAN on / off, in VIEW'],
   ['M', 'menu open / closed'],
-  ['Tab', 'previous view'],
+  ['V / Tab', 'VIEW open; again, back to MAIN (elsewhere Tab: previous view)'],
   ['C', 'canonical view (facing the black sun)'],
   ['0', 'centre the view on the cursor again after a pan'],
   ['P', 'toggle plane'],
@@ -557,14 +557,14 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
     rows: [
       ['W A S D', 'move cursor one step'],
       ['R / F', 'cursor FAR / NEAR along the depth axis'],
-      ['Space', 'fly the view forward (hold)'],
-      ['Shift', 'fly the view back (hold)'],
+      ['Space', 'hold: HOP HERE, a full bar hops to the cursor'],
+      ['Shift', 'fly the view back (hold); forward is the fly button'],
       ['X', 'recall cursor and view to your avatar, still in VIEW (region mode: reset the cursor, collapse the region)'],
       ['Q / E', 'scale step out / in (zoom)'],
       ['Shift + W A S D', 'rotate view 90°'],
-      ['N', 'scan mode in / out'],
+      ['N', 'SCAN on / off'],
     ],
-    hint: 'VIEW is a free look from your head: the cursor moves without lining up a hop. Space and Shift fly the view forward and back the way the camera faces; R and F are FAR and NEAR, a cell at a time. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc ends VIEW. The Region button picks a region for a private speakeasy.',
+    hint: 'VIEW is a free look from your head: the cursor moves without lining up a hop. Hold Space (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens. The fly buttons fly the view forward and back the way the camera faces, and Shift flies it back; R and F are FAR and NEAR, a cell at a time. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
   },
   walk: {
     title: 'Controls · WALK',
@@ -684,7 +684,6 @@ const PANELS: Record<PanelId, () => JSX.Element | null> = {
   chain: ChainPanel,
   hyperspace: HyperspacePanel,
   view: ViewPanel,
-  modes: ModesPanel,
   legend: Legend,
   controls: Controls,
   derezz: DerezzPanel,

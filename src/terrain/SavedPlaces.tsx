@@ -43,7 +43,7 @@ import { useBuilder } from '../store/useBuilder'
 import { BRIEF_TOAST_MS, useToast } from '../store/useToast'
 import { refreshSnapshot, starChunkWhy, unstarChunk, useStarredChunks } from '../store/starredChunks'
 import { currentPadMode } from '../store/padMode'
-import { pressView } from '../store/viewToggle'
+import { openViewAt } from '../store/viewToggle'
 import { NICKNAME_MAX, isStarred, placeName, starSpot, starredWhen, type StarredPlace } from '../lib/starred'
 import { addRecentView, canonicalViewAt, parseViewAt } from '../lib/viewAt'
 import { useViewDraft } from '../store/viewDraft'
@@ -72,17 +72,15 @@ export function saveContext(): 'chunk' | 'coord' {
 /**
  * GO: VIEW the place, at the zoom it was starred at, as a tap on it in the POSITION panel's STARRED PLACES goes: the
  * place goes to the top of RECENT and into the panel's VIEW field. From MAIN, VIEW opens as the bottom row's VIEW
- * does. (Once #1093 is in, store/viewToggle.ts openViewAt does the last two steps.)
+ * does (store/viewToggle.ts openViewAt).
  */
 export function goToPlace(p: StarredPlace): boolean {
   const t = parseViewAt(p.input, p.plane)
   if (!t) return false
   closeSavedChunks()
   leaveModals()
-  if (currentPadMode() === 'terrain') pressView()
   const name = placeName(p)
-  const named = name !== t.label
-  useCyberspace.getState().viewAt(t.position, t.plane, name, p.scaleExp ?? t.scaleExp, { named })
+  openViewAt(t.position, t.plane, name, p.scaleExp ?? t.scaleExp, { named: name !== t.label })
   useViewDraft.getState().setText(p.input)
   addRecentView({ input: canonicalViewAt(p.input), label: name, plane: t.plane })
   return true

@@ -672,7 +672,7 @@ export function installFlyTouches(surface: Listening, doc: Listening, win: Liste
       } else if (e.button === 0 || e.button === 1) orbiting = { id: e.pointerId, x: e.clientX, y: e.clientY, button: e.button }
       return
     }
-    if (e.pointerType === 'pen') { elsewhere.delete(e.pointerId); scenePen = e.pointerId; return }
+    if (e.pointerType === 'pen') { elsewhere.delete(e.pointerId); scenePen = e.pointerId; sceneTouch.multi = false; return }
     if (!touch(e)) return
     elsewhere.delete(e.pointerId)
     // The first finger of a touch: no other is down, so any finger still

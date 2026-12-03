@@ -38,8 +38,9 @@ vi.mock('../../lib/v1HopList', () => ({
   },
 }))
 vi.mock('../../store/useCyberspace', () => {
-  const state = (): { live: boolean; published: Record<string, string>; actions: () => unknown[]; coordHex: () => string } =>
-    ({ live: cs.live, published: cs.published, actions: () => cs.actions, coordHex: () => cs.actions[cs.actions.length - 1]?.coordHex ?? '' })
+  // The store's events are the chain's actions as signed: the line reads which are on a relay off them (lib/unsent.ts).
+  const state = (): { live: boolean; published: Record<string, string>; actions: () => unknown[]; events: unknown[]; coordHex: () => string } =>
+    ({ live: cs.live, published: cs.published, actions: () => cs.actions, events: cs.actions, coordHex: () => cs.actions[cs.actions.length - 1]?.coordHex ?? '' })
   return { useCyberspace: Object.assign((sel: (s: ReturnType<typeof state>) => unknown) => sel(state()), { getState: state }) }
 })
 

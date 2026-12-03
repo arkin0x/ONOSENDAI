@@ -51,6 +51,7 @@ import { useBuilder } from '../store/useBuilder'
 import { CONTINUOUS_SCALE_MIN, anchorCentre, originShift, placeCentre, type Position, type ViewAxes } from '../lib/space'
 import { travelOffset } from '../lib/travel'
 import { alignedOrigin } from '../store/useCyberspace'
+import { statusReader } from '../lib/publishMap'
 import { GAME, GAME_DIM, TRAIL_DATASPACE_DIM, TRAIL_IDEASPACE_DIM } from '../lib/palette'
 
 /** The trail's red. */
@@ -357,7 +358,8 @@ export function PathTrail({ axes, scaleExp }: Props): JSX.Element | null {
   const lastLocal = useRef<boolean[] | null>(null)
   const local = useMemo(() => {
     if (spectate) return [] as boolean[]
-    lastLocal.current = sameFlags(lastLocal.current, useCyberspace.getState().focusChain().map((a) => published[a.id] !== 'ok'))
+    const status = statusReader(published)
+    lastLocal.current = sameFlags(lastLocal.current, useCyberspace.getState().focusChain().map((a) => status(a.id) !== 'ok'))
     return lastLocal.current
   }, [spectate, events, published])
   // The plane each position is in, from the same chain in the same order.

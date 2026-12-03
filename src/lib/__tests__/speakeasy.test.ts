@@ -17,12 +17,14 @@ import {
   dashboardUrl,
   fetchSpeakeasies,
   lookupUrl,
+  ownPublishedHeadHex,
   parseSpeakeasies,
   publishedHeadHex,
   speakeasyBase,
   speakeasyLabel,
 } from '../speakeasy'
 import { DEFAULT_RELAY } from '../../store/useRelays'
+import { forgetUnsent } from '../unsent'
 
 const BASE = 'https://relay.onosendai.tech'
 /** A head, and the same cell with its last character changed. */
@@ -158,6 +160,38 @@ describe('the head that is asked about', () => {
   it('is nothing when nothing is published', () => {
     expect(publishedHeadHex(chain, {})).toBeNull()
     expect(publishedHeadHex([], {})).toBeNull()
+  })
+
+  it('read off the kept backlog (the store\'s own chain, every WALK step) it is the same answer as the pass from the spawn', () => {
+    const statuses = ['ok', 'queued', 'sending', 'failed', undefined] as const
+    const long = Array.from({ length: 40 }, (_, i) => ({ id: `a${i}`, coordHex: `c${i}` }))
+    const events = long as unknown as Parameters<typeof ownPublishedHeadHex>[1]
+    let seed = 7
+    const rnd = (): number => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return seed / 2 ** 31 }
+    for (let round = 0; round < 300; round++) {
+      const published: Record<string, string> = {}
+      // Mostly 'ok' from the spawn, then anything: the shapes a chain has while it goes out.
+      const run = Math.floor(rnd() * 41)
+      long.forEach((a, i) => {
+        const st = i < run ? 'ok' : statuses[Math.floor(rnd() * statuses.length)]
+        if (st) published[a.id] = st
+      })
+      // Any map at all here, an 'ok' going back included: only a fold does that, and it forgets the backlog (lib/unsent.ts).
+      forgetUnsent()
+      expect(ownPublishedHeadHex(long, events, published)).toBe(publishedHeadHex(long, published))
+    }
+    // As the store has it: the chain grows, and a status only moves on toward 'ok'.
+    forgetUnsent()
+    let published: Record<string, string> = {}
+    for (let n = 1; n <= long.length; n++) {
+      const chainNow = long.slice(0, n)
+      published = { ...published, [chainNow[n - 1].id]: 'queued' }
+      for (const a of chainNow) if (published[a.id] !== 'ok' && rnd() < 0.3) published = { ...published, [a.id]: published[a.id] === 'queued' ? 'sending' : 'ok' }
+      expect(ownPublishedHeadHex(chainNow, chainNow as unknown as typeof events, published)).toBe(publishedHeadHex(chainNow, published))
+    }
+    forgetUnsent()
+    expect(ownPublishedHeadHex(chain, chain as unknown as typeof events, { s: 'ok', h1: 'queued', h2: 'ok' })).toBe('c0')
+    expect(ownPublishedHeadHex([], [], {})).toBeNull()
   })
 })
 

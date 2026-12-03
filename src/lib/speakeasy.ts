@@ -25,6 +25,8 @@
  * on this device, held, or waiting to go out is never told to anyone.
  */
 
+import type { NostrEvent } from './events'
+import { unsentOf } from './unsent'
 import { DEFAULT_RELAY, normalizeRelay } from '../store/useRelays'
 
 /** One speakeasy as the relay lists it. */
@@ -70,6 +72,23 @@ const NAME = /^[a-z0-9-]{3,40}$/
  */
 export function publishedHeadHex(chain: ReadonlyArray<{ id: string; coordHex: string }>, published: Readonly<Record<string, string>>): string | null {
   const n = publishedLength(chain, published)
+  return n > 0 ? chain[n - 1].coordHex : null
+}
+
+/**
+ * publishedHeadHex for the store's own chain, read off its kept backlog
+ * (lib/unsent.ts) rather than every action from the spawn: it runs in a
+ * selector, at every change of the store, several times a WALK step. The
+ * same answer: the first action not on a relay is the first of `chain`
+ * among the unsent events, found from the newest end.
+ */
+export function ownPublishedHeadHex(chain: ReadonlyArray<{ id: string; coordHex: string }>, events: readonly NostrEvent[], published: Readonly<Record<string, string>>): string | null {
+  const unsent = unsentOf(events, published)
+  let n = chain.length
+  if (unsent.length > 0) {
+    const left = new Set(unsent.map((e) => e.id))
+    for (let i = chain.length - 1; i >= 0 && left.size > 0; i--) if (left.delete(chain[i].id)) n = i
+  }
   return n > 0 ? chain[n - 1].coordHex : null
 }
 

@@ -38,6 +38,7 @@ import { useProfile } from '../hooks/useProfile'
 import { formatCellSize } from 'sno-core/scale'
 import { MAX_CHAT_LENGTH } from '../lib/hidden'
 import { useEscape } from '../hooks/useEscape'
+import { useGuard } from '../hooks/useCover'
 import { bottomChip } from '../lib/starred'
 import { StarGoalGroup } from './GoalButton'
 import { useBuilder } from '../store/useBuilder'
@@ -132,6 +133,8 @@ function PickRow({ c, active, onPick }: { c: Candidate; active: boolean; onPick:
 
 export function ChatDock(): JSX.Element {
   const open = useChat((s) => s.open)
+  // A marker pinned to a side edge for a target behind you stands clear of the open chat (hooks/useCover useGuard).
+  const guardRef = useGuard()
   const lines = useChat((s) => s.lines)
   const unread = useChat((s) => s.unread)
   const mentionsUnread = useChat((s) => s.mentionsUnread)
@@ -305,7 +308,7 @@ export function ChatDock(): JSX.Element {
   return (
     // is-picking: while the @ list is open the log gives up its height to it,
     // never the list to the log (styles.css, .chatdock.is-picking).
-    <section className={`chatdock ${picking ? 'is-picking' : ''}`} aria-label="Chat">
+    <section ref={guardRef} className={`chatdock ${picking ? 'is-picking' : ''}`} aria-label="Chat">
       <header className="chatdock__head">
         <span className="chatdock__title">
           <MessageSquare size={12} strokeWidth={2.25} aria-hidden /> CHAT

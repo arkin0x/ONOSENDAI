@@ -41,6 +41,12 @@ export interface TargetScreen {
   y: number
   /** False when behind the camera or outside the frustum. */
   onScreen: boolean
+  /** Behind the camera: pinned to a side edge rather than pointed at along a bearing (lib/behindMarker). */
+  behind: boolean
+  /** Radians from the line of sight about the camera's up, plus to the right (lib/behindMarker viewBearing). */
+  yaw: number
+  /** Height above the line of sight's level over the horizontal distance, in the camera's frame. */
+  rise: number
   /** Distance from the avatar, in gibsons. */
   distance: bigint
   /** On-screen radius in pixels, 0 when the target has no extent to show. */

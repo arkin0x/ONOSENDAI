@@ -35,6 +35,7 @@ import { placeCentre, pointCentre, stepFor, type Position, type ViewAxes } from 
 import { drawnAvatars, targetScreens, viewAxis, type CyberTarget } from '../lib/targets'
 import { viewAxisNdc } from '../lib/coverBand'
 import { labelAnchor, type LabelAnchor } from '../lib/avatarLabel'
+import { viewBearing } from '../lib/behindMarker'
 import { committedAnchor } from '../lib/renderFrame'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 
@@ -106,6 +107,7 @@ export function TargetProjector({ axes, targets }: Props): null {
   const toTarget = useMemo(() => new Vector3(), [])
   const box = useMemo(() => new Box3(), [])
   const corner = useMemo(() => new Vector3(), [])
+  const inView = useMemo(() => new Vector3(), [])
 
   useFrame((state) => {
     const s = useCyberspace.getState()
@@ -141,6 +143,10 @@ export function TargetProjector({ axes, targets }: Props): null {
       // appeared above you on one side of the sky and below you on the other.
       toTarget.copy(scratch).sub(cam.position)
       const behind = toTarget.dot(forward) <= 0
+      // Which way round to turn and how high, in the camera's own frame: a
+      // target behind is pinned to the side edge that way (lib/behindMarker).
+      inView.copy(scratch).applyMatrix4(state.camera.matrixWorldInverse)
+      const { yaw, rise } = viewBearing(inView.x, inView.y, inView.z)
 
       scratch.project(state.camera)
       // project() genuinely does mirror x and y behind the camera, because the
@@ -171,6 +177,9 @@ export function TargetProjector({ axes, targets }: Props): null {
         x: sx,
         y: sy,
         onScreen: !behind && Math.abs(sx) <= 1 && Math.abs(sy) <= 1,
+        behind,
+        yaw,
+        rise,
         distance,
         px: t.radius === undefined
           ? 0

@@ -18,15 +18,24 @@
  * part of the screen they leave uncovered, so it stays in sight instead of
  * going under them (lib/markerClear). A target on screen but behind a panel
  * is pointed at from the panel's edge the same way.
+ *
+ * Behind you, a marker stands on the left or the right edge, the way you
+ * would turn to face it, at a height that follows the target's, and clear
+ * of the pad, the hotbar, the chips and the other markers pinned there
+ * (lib/behindMarker). A target nearly straight behind keeps its side until
+ * it is well past, so the marker does not flick from edge to edge. As the
+ * target comes round in front, the same marker becomes the chevron, then
+ * the ring: one element, moved, never a second one put up.
  */
 
 import { useEffect, useRef } from 'react'
 import { formatDistance } from 'sno-core/scale'
 import { targetScreens, viewAxis, type CyberTarget } from '../lib/targets'
 import { labelDrop } from '../lib/avatarLabel'
-import { edgePlace, hiddenByCover, type Reach } from '../lib/markerClear'
+import { edgePlace, hiddenByCover, markerBox, type Reach } from '../lib/markerClear'
+import { pickSide, pinBehind, type BackSide, type PinFrame } from '../lib/behindMarker'
 import type { Box, Cover } from '../lib/coverBand'
-import { readCovers, setCoverWatch } from '../hooks/useCover'
+import { readCovers, readGuards, setCoverWatch } from '../hooks/useCover'
 import { useWorkshop } from '../store/useWorkshop'
 import { useProfile } from '../hooks/useProfile'
 import { ProfilePic } from './ProfileBadge'
@@ -55,11 +64,28 @@ const BODY_STEP = 16
  * as well as the chevron: the body stands 14px right of the point
  * (styles.css .target__body), centred on it vertically.
  */
-function reachFor(bodyWidth: number, bodyHeight: number): Reach {
+export function reachFor(bodyWidth: number, bodyHeight: number): Reach {
   const w = Math.ceil(bodyWidth / BODY_STEP) * BODY_STEP
   const half = Math.max(CHEVRON.bottom, Math.ceil(bodyHeight / 2) + 2)
   return { left: CHEVRON.left, top: -half, right: Math.max(CHEVRON.right, 14 + w + 4), bottom: half }
 }
+
+/**
+ * The same, turned round for a marker pinned to the right edge, whose name
+ * and distance stand left of the chevron (styles.css, data-side).
+ */
+export function mirrorReach(r: Reach): Reach {
+  return { left: -r.right, top: r.top, right: -r.left, bottom: r.bottom }
+}
+
+/**
+ * The share of the screen's height, from the top and from the foot, that a
+ * marker pinned behind you stays out of: the corners, where the chips, the
+ * compass and the controls gather, and where a marker reads as pointing up
+ * or down rather than round.
+ */
+const BACK_BAND_TOP = 0.12
+const BACK_BAND_FOOT = 0.25
 
 /**
  * How far past a panel's edge a target behind it must come before it is drawn
@@ -85,9 +111,12 @@ interface Written {
   dist: HTMLElement | null
   /** How far the marker reaches off screen, from its name's measured size. */
   reach: Reach
+  /** The edge it is pinned to while its target is behind you, else null (lib/behindMarker pickSide). */
+  side: BackSide | null
   last: {
     transform?: string
     mode?: string
+    side?: string
     under?: string
     top?: string
     arrow?: string
@@ -115,6 +144,8 @@ export function Targets({ targets }: Props): JSX.Element {
   // The covers in this layer's pixels, worked out again only when the
   // measurement or the layer's size changes.
   const local = useRef<{ from: readonly Cover[] | null; w: number; h: number; boxes: Box[] }>({ from: null, w: 0, h: 0, boxes: [] })
+  // What a marker pinned behind you keeps clear of, in this layer's pixels, the same way.
+  const guarded = useRef<{ from: readonly Box[] | null; covers: readonly Cover[] | null; w: number; h: number; boxes: Box[] }>({ from: null, covers: null, w: 0, h: 0, boxes: [] })
 
   // The overlays are measured while there is a marker to keep clear of them
   // (hooks/useCover), and not under the workshop, which covers the scene and
@@ -177,10 +208,39 @@ export function Targets({ targets }: Props): JSX.Element {
         }
       }
       const boxes = lc.boxes
+      // What a marker pinned behind you keeps clear of, in this layer's
+      // pixels: the guards (the pad, the hotbar, the chips) and the covers
+      // standing on the top or the foot; the side columns stop it the way
+      // they stop a chevron. Worked out again only when they change.
+      const guards = readGuards()
+      const lg = guarded.current
+      if (lg.from !== guards || lg.covers !== covers || lg.w !== w || lg.h !== h) {
+        const o = guards.length || covers.length ? root.getBoundingClientRect() : { left: 0, top: 0 }
+        lg.from = guards
+        lg.covers = covers
+        lg.w = w
+        lg.h = h
+        lg.boxes = []
+        const put = (b: Box): void => {
+          const c = { left: Math.max(0, b.left - o.left), top: Math.max(0, b.top - o.top), right: Math.min(w, b.right - o.left), bottom: Math.min(h, b.bottom - o.top) }
+          if (c.right > c.left && c.bottom > c.top) lg.boxes.push(c)
+        }
+        for (const g of guards) put(g)
+        for (const c of covers) if (c.markers !== false && (c.edge === 'top' || c.edge === 'bottom')) put(c.box)
+      }
+      // The HUD as above and the markers already pinned this frame, so the
+      // next one on that edge stands clear of them.
+      let blocks: Box[] | null = null
       // The picture's middle, which BUILD's lens shift moves off the window's
       // (lib/targets viewAxis): an off-screen marker points from here.
       const cx = ((viewAxis.x + 1) / 2) * w
       const cy = ((1 - viewAxis.y) / 2) * h
+      // The picture and the band a pinned marker stays in.
+      const frame: PinFrame = {
+        width: w, height: h, cx, cy, inset: EDGE_INSET,
+        lo: Math.max(EDGE_INSET, h * BACK_BAND_TOP),
+        hi: Math.min(h - EDGE_INSET, h * (1 - BACK_BAND_FOOT)),
+      }
 
       for (const t of targets) {
         const s = targetScreens[t.id]
@@ -197,6 +257,7 @@ export function Targets({ targets }: Props): JSX.Element {
             ring: el.querySelector<HTMLElement>('.target__ring'),
             dist: el.querySelector<HTMLElement>('.target__dist'),
             reach: reachFor(BODY_GUESS, 20),
+            side: null,
             last: {},
           }
           kept.set(t.id, m)
@@ -222,11 +283,25 @@ export function Targets({ targets }: Props): JSX.Element {
         // On screen but behind a panel, it is out of sight as surely as off
         // the edge: pointed at from the panel's side instead.
         // Once hidden it stays so until HIDE_MARGIN clear of the panel.
-        const margin = last.mode === 'off' ? HIDE_MARGIN : 0
+        const margin = last.mode === 'off' || last.mode === 'back' ? HIDE_MARGIN : 0
         const shown = (s.onScreen || drawn) && !(boxes.length > 0 && hiddenByCover(px, py, cx, cy, boxes, CHEVRON, margin))
         const under = drawn && shown
 
-        if (!shown) {
+        // Behind you: pinned to the side you would turn toward (lib/behindMarker).
+        const back = !shown && s.behind
+        m.side = back ? pickSide(m.side, s.yaw) : null
+        const side = m.side
+        if (side) {
+          const reach = side === 'right' ? mirrorReach(m.reach) : m.reach
+          blocks ??= lg.boxes.slice()
+          // A side column stops it short of the edge, at its own height, the
+          // way it stops a chevron (edgePlace along the level line).
+          const p = pinBehind(frame, side, s.rise, reach, blocks, (y, edgeX) => edgePlace(w, h, cx, y, edgeX, y, EDGE_INSET, boxes, reach, CHEVRON).x)
+          px = p.x
+          py = p.y
+          angle = p.angle
+          blocks.push(markerBox(px, py, reach))
+        } else if (!shown) {
           // Slide along the true bearing until it meets the frame or a panel,
           // rather than clamping x and y separately. Independent clamps pull
           // anything far off-screen into a corner, so two targets in quite
@@ -243,10 +318,15 @@ export function Targets({ targets }: Props): JSX.Element {
           last.transform = transform
           el.style.transform = transform
         }
-        const mode = shown ? 'on' : 'off'
+        const mode = shown ? 'on' : side ? 'back' : 'off'
         if (last.mode !== mode) {
           last.mode = mode
           el.dataset.mode = mode
+        }
+        const sideText = side ?? ''
+        if (last.side !== sideText) {
+          last.side = sideText
+          el.dataset.side = sideText
         }
         const underText = under ? 'yes' : 'no'
         if (last.under !== underText) {

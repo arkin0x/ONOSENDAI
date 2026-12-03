@@ -99,6 +99,7 @@ describe('Space and Shift fly the view in VIEW', () => {
     expect(src).not.toMatch(/sub: 'FAR'/)
     expect(src).not.toMatch(/sub: 'NEAR'/)
     expect(src).not.toMatch(/flyHold\('pad'/)
-    expect(src).toMatch(/\{\.\.\.\(walking && b\.hold \? padHold\(b\) : bind\(b\.act\)\)\}/)
+    // A one-press key (DOWN's GRAVITY face, padTap) is the only other way; FAR and NEAR are neither single nor WALK's.
+    expect(src).toMatch(/\{\.\.\.\(b\.single \? padTap\(b\) : walking && b\.hold \? padHold\(b\) : bind\(b\.act\)\)\}/)
   })
 })

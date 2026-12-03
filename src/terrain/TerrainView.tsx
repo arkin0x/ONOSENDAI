@@ -42,7 +42,7 @@ import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWant
 import { topEscape } from '../hooks/useEscape'
 import { leaveTerrain } from '../store/padMode'
 import { customModesApply } from '../store/modeOrder'
-import { oldKeyAnswer } from '../store/viewToggle'
+import { savedByKey } from './savedActs'
 import { useTutorial } from '../store/useTutorial'
 import { usePad } from '../store/usePad'
 import { resetTerrainInput, slotKey, terrainInput } from './terrainInput'
@@ -759,12 +759,14 @@ export function recordBack(): void {
   leaveTerrain()
 }
 
-/** T or Esc leaving TERRAIN: BACK to the blueprint tool while recording one (the strip prints T), else back to the mode you came from. */
+/**
+ * T or Esc in TERRAIN: BACK to the blueprint tool while recording one (the strip prints T). Otherwise, past the tour,
+ * T is SAVED open or shut (owner, 2026-12-03: "I suggest T"; terrain/savedActs.ts savedByKey) and Escape has nothing
+ * left to close and stays in MAIN; on the teaching list both go back to the mode you came from.
+ */
 function leaveOrBack(key: 'KeyT' | 'Escape'): void {
   if (useBlueprintTool.getState().capturing) { recordBack(); return }
-  // MAIN, past the tour (owner, 2026-12-03: only MAIN and VIEW): nothing to leave for. T answers once where
-  // terrain went; Escape has nothing left to close and stays in MAIN. The teaching list keeps TERRAIN's way back.
-  if (customModesApply()) { if (key === 'KeyT') oldKeyAnswer('KeyT'); return }
+  if (customModesApply()) { if (key === 'KeyT') savedByKey(); return }
   leaveTerrain()
 }
 

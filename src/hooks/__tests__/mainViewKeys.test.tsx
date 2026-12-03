@@ -64,6 +64,7 @@ import { OLD_KEY_ANSWERS, pressView, toggleScanVisor } from '../../store/viewTog
 import { resetHopHold, useHopHold } from '../../store/hopHold'
 import { moveDirection } from '../../lib/moves'
 import { terrainKeys } from '../../terrain/TerrainView'
+import { closeSavedChunks, useSavedChunksUi } from '../../terrain/savedChunksUi'
 
 const S = () => useCyberspace.getState()
 
@@ -194,8 +195,8 @@ describe('N: SCAN, a visor of VIEW\'s', () => {
   })
 })
 
-describe('H, B, T, Y: an answer, once', () => {
-  it.each([['KeyB', 'terrain'], ['KeyT', 'terrain'], ['KeyY', 'terrain']])('%s in MAIN answers and stays in MAIN', (code, mode) => {
+describe('H, B, Y: an answer, once; T: SAVED', () => {
+  it.each([['KeyB', 'terrain'], ['KeyY', 'terrain']])('%s in MAIN answers and stays in MAIN', (code, mode) => {
     inMain()
     press(code)
     expect(currentPadMode()).toBe(mode)
@@ -209,7 +210,7 @@ describe('H, B, T, Y: an answer, once', () => {
     expect(useToast.getState().toast?.label).toBe(OLD_KEY_ANSWERS.KeyH.label)
   })
 
-  it('in VIEW: H, B and Y answer and VIEW stays; T is MAIN, as VIEW again', () => {
+  it('in VIEW: H, B and Y answer and VIEW stays; T opens and shuts SAVED, and VIEW stays (owner, 2026-12-03)', () => {
     inMain()
     press('KeyV')
     for (const code of ['KeyH', 'KeyB', 'KeyY']) {
@@ -219,7 +220,14 @@ describe('H, B, T, Y: an answer, once', () => {
       expect(useToast.getState().toast?.label).toBe(OLD_KEY_ANSWERS[code].label)
     }
     press('KeyT')
-    expect(currentPadMode()).toBe('terrain')
+    expect(useSavedChunksUi.getState().open).toBe(true)
+    expect(currentPadMode()).toBe('view')
+    press('KeyT')
+    expect(useSavedChunksUi.getState().open).toBe(false)
+    expect(currentPadMode()).toBe('view')
+    // A held T goes once.
+    fire('keydown', 'KeyT', true)
+    expect(useSavedChunksUi.getState().open).toBe(false)
   })
 
   it('a held key answers once', () => {
@@ -237,19 +245,20 @@ describe('H, B, T, Y: an answer, once', () => {
 
 describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MAIN', () => {
   // Review of #1093: TERRAIN's handler hears T and Escape first (capture), and its way back (leaveTerrain) went to
-  // the old HOP, where Space committed on a tap. Past the tour T answers once and Escape stays in MAIN.
-  it('T answers once, a held T says nothing more, and MAIN stays', () => {
+  // the old HOP, where Space committed on a tap. Past the tour T is SAVED (owner, 2026-12-03) and Escape stays in MAIN.
+  it('T opens SAVED, a held T does nothing more, T again shuts it, and MAIN stays', () => {
     inMain()
     const stop = terrainKeys(window as unknown as EventTarget)
     try {
       press('KeyT')
       expect(currentPadMode()).toBe('terrain')
-      expect(useToast.getState().toast?.label).toBe(OLD_KEY_ANSWERS.KeyT.label)
-      useToast.setState({ toast: null })
+      expect(useSavedChunksUi.getState().open).toBe(true)
       fire('keydown', 'KeyT', true)
-      expect(useToast.getState().toast).toBeNull()
+      expect(useSavedChunksUi.getState().open).toBe(true)
+      press('KeyT')
+      expect(useSavedChunksUi.getState().open).toBe(false)
       expect(currentPadMode()).toBe('terrain')
-    } finally { stop() }
+    } finally { stop(); closeSavedChunks() }
   })
 
   it('Escape with nothing to close stays in MAIN, with no answer and no HOP', () => {

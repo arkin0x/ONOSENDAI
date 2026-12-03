@@ -51,6 +51,7 @@ import { scanBuying, scanSpace, useScan } from '../store/useScan'
 import { useTerrain } from '../store/useTerrain'
 import { enterTerrainMode } from '../store/padMode'
 import { oldKeyAnswer, toggleScanVisor, viewKey } from '../store/viewToggle'
+import { savedByKey } from '../terrain/savedActs'
 import { customModesApply } from '../store/modeOrder'
 import { releaseHopHold, startHopHold } from '../store/hopHold'
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
@@ -324,17 +325,15 @@ export function useKeyboard(): void {
         return
       }
 
-      // T: TERRAIN from any mode, switched off in MODES too, as every mode's key (store/padMode.ts enterTerrainMode); not for newcomers, in the tour, /demo or TV.
+      // T past the tour: SAVED, the saved chunks and places, open or shut, and nothing else (owner, 2026-12-03: "We
+      // need a keyboard shortcut for SAVED modal ... I suggest T"; terrain/savedActs.ts savedByKey). In MAIN,
+      // TERRAIN's own keys hear it first (terrain/TerrainView.tsx terrainKeys) and do the same.
       if (event.code === 'KeyT' && customModesApply()) {
-        // MAIN is TERRAIN now (owner, 2026-12-03): from VIEW, T goes back to MAIN as VIEW again does; in MAIN it says so.
         event.preventDefault()
-        if (event.repeat) return
-        const now = currentPadMode()
-        if (now === 'view' || now === 'scan') viewKey(hotkeyMode)
-        else if (now === 'terrain') oldKeyAnswer('KeyT')
-        else enterTerrainMode()
+        if (!event.repeat) savedByKey()
         return
       }
+      // On the teaching list, T is TERRAIN, as every mode's key (store/padMode.ts enterTerrainMode); not for newcomers, in the tour, /demo or TV.
       if (event.code === 'KeyT' && !useTerrain.getState().active) {
         event.preventDefault()
         if (!event.repeat) enterTerrainMode()

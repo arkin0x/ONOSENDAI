@@ -671,7 +671,7 @@ describe('the in-game viewer keeps each author\'s pages for the visit (owner, 20
     expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('void')
   })
 
-  it('a relay answering nothing to a catch-up is not taken as up to date: the walk is read afresh', async () => {
+  it('a relay answering nothing to a catch-up is not taken as up to date; the newest action gone from the relay costs one small ask, never the pages', async () => {
     const author = getPublicKey(generateSecretKey())
     const k = getPublicKey(generateSecretKey())
     const held = [fake(author, at(1), [['builder', k]])]
@@ -679,11 +679,37 @@ describe('the in-game viewer keeps each author\'s pages for the visit (owner, 20
     let now = 1_000_000
     const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now, nowS })
     expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('valid')
-    held.push(fake(author, at(60), [['builder-retire', k]]))
+    // Silent, with nothing at all for the author: trouble, so unknown and still due.
     now += IN_GAME_KEY_CHECKS.catchUpMs + 1
-    const good = canonicalLike(held)
-    const silent: AskRelay = async (f) => (f.since !== undefined ? { events: [], trouble: null } : good(f))
-    expect((await checks.status(silent, author, [k])).get(k)).toBe('void')
+    const blank: AskRelay = async () => ({ events: [], trouble: null })
+    expect((await checks.status(blank, author, [k])).get(k)).toBeUndefined()
+    expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('valid')
+    // The newest action deleted from the relay: a catch-up (a key not yet decided) finds nothing new with one small
+    // ask, and the walk is kept, never read again from the newest.
+    const gone = held.splice(held.findIndex((e) => e.created_at === at(50)), 1)
+    expect(gone).toHaveLength(1)
+    now += 60_000
+    const asked: Filter[] = []
+    const got = await checks.status(canonicalLike(held, asked), author, [k, getPublicKey(generateSecretKey())])
+    expect(got.get(k)).toBe('valid')
+    expect(asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined && f.until === undefined)).toHaveLength(0)
+    expect(asked.some((f) => f.limit === 1)).toBe(true)
+  })
+
+  it('a long history is never read afresh for a key it names nowhere (anyone can publish a layer claiming an author)', async () => {
+    const k = getPublicKey(generateSecretKey())
+    const { author, held } = longHistory(k)
+    let now = 1_000_000
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now, nowS })
+    expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('valid')
+    const stray = getPublicKey(generateSecretKey())
+    for (let i = 0; i < 2; i++) {
+      now += IN_GAME_KEY_CHECKS.catchUpMs + 1
+      const asked: Filter[] = []
+      const got = await checks.status(canonicalLike(held, asked), author, [k, stray])
+      expect(got.get(k)).toBe('valid')
+      expect(asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined)).toHaveLength(0)
+    }
   })
 
   it('a short history reached to its start: a key named since is valid, never void on the walk kept', async () => {

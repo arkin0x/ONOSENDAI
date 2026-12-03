@@ -126,6 +126,15 @@ function capWalk(walk: AuthorWalk): AuthorWalk {
   return { ...walk, tagged: byTime.filter((e) => e.created_at > cut), floor: Math.max(walk.floor ?? cut, cut), floorIds: [], start: false, capped: true }
 }
 
+/**
+ * A walk this short (pages read from the newest) that reached, or would reach, the author's first action is read
+ * afresh when due if a key asked for is named nowhere in it (keyStatusOn): a naming that reached the relay long after
+ * its date (a move held offline, then sent) lies inside what was read. Longer ones are not: anyone can publish a layer
+ * claiming an author under a key they never named, and the whole history read again every ten minutes is the cost
+ * the kept walks remove. There such a late naming is found only near first use, or on the next visit.
+ */
+export const SHORT_REREAD_PAGES = 2
+
 /** Pages of a key's own layers read to find its oldest (each layer is one chunk; most keys have far fewer). */
 export const LAYER_PAGES = 3
 export const LAYER_PAGE = 100
@@ -319,9 +328,11 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   let current = false
   /**
    * What the author did since the walk's newest second, newest first, into the walk; when due, since CATCH_UP_OVERLAP_S
-   * before the newest second of the last due catch-up. When there was more since than the pages hold, or the relay
-   * answered nothing at all (the first page holds the newest action read, at least), what was kept no longer joins up
-   * with now: the walk starts afresh. False when the relay could not answer.
+   * before the newest second of the last due catch-up. When there was more since than the pages hold, what was kept no
+   * longer joins up with now: the walk starts afresh. The first page holds the newest action read, at least: when it
+   * is empty the relay is asked for the author's newest action once, and one dated up to the walk's newest second
+   * means nothing is new (that action is gone from the relay); none at all is taken as trouble. False when the relay
+   * could not answer.
    */
   const catchUp = async (due: boolean): Promise<boolean> => {
     caughtUp = true
@@ -336,7 +347,13 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
       const fresh = got.events.filter((e) => !ids.has(e.id))
       for (const e of fresh) ids.add(e.id)
       keep(fresh)
-      if (fresh.length === 0) { caught = page > 0; break }
+      if (fresh.length === 0 && page === 0) {
+        const last = await ask({ kinds: [ACTION], authors: [author], limit: 1 })
+        if (last.trouble || !last.events.some((e) => e.created_at <= walk.newest!)) return false
+        caught = true
+        break
+      }
+      if (fresh.length === 0) { caught = true; break }
       newest = Math.max(newest, ...timesUpToNow(got.events))
       until = Math.min(...got.events.map((e) => e.created_at))
     }
@@ -357,12 +374,11 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   let trustNamed = true
   if (more.refresh) {
     if (walk.newest !== null && !await catchUp(true)) return out
-    // A short history (one the pages read, or would read, to the author's first action), with a key asked for that it
-    // holds no naming of and none is kept for: read afresh this once. A naming that reached the relay long after its
-    // date (a move held offline, then sent) lies inside what the walk read already, older than any catch-up reads, and
-    // the key would read void at the start; so it is found within ten minutes, as when the pages were let go. A long
-    // history is not read again: near first use finds such a naming from the key's layers.
-    const short = walk.start || (!walk.capped && walk.pages < NAMING_PAGES)
+    // A short history (SHORT_REREAD_PAGES or fewer, read or to be read to the author's first action), with a key asked
+    // for that it holds no naming of and none is kept for: read afresh this once. A naming that reached the relay long
+    // after its date (a move held offline, then sent) lies inside what the walk read already, older than any catch-up
+    // reads, and the key would read void at the start; so it is found within ten minutes, as when the pages were let go.
+    const short = !walk.capped && walk.pages <= SHORT_REREAD_PAGES && (walk.start || walk.pages < NAMING_PAGES)
     if (short && keys.some((k) => !rVoid(k) && !named?.has(`${author}|${k}`) && !walk.tagged.some((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k)))) walk = freshWalk()
     trustNamed = walk.newest !== null
   }

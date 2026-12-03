@@ -52,7 +52,7 @@ import { useTerrain } from '../store/useTerrain'
 import { enterTerrainMode } from '../store/padMode'
 import { oldKeyAnswer, toggleScanVisor, viewKey } from '../store/viewToggle'
 import { customModesApply } from '../store/modeOrder'
-import { releaseHopHold, startHopHold } from '../store/hopHold'
+import { commitHopHoldNow, releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
 import { showRoomHere } from '../store/useRoomOutline'
 
@@ -409,6 +409,15 @@ export function useKeyboard(): void {
         return
       }
 
+      // Enter while HOP HERE is held (owner, 2026-12-03: "Press enter to commit immediately"): the bar counts as full now,
+      // through the same checks and commit (store/hopHold.ts commitHopHoldNow). Nothing when no hold runs; not under a
+      // dialog, a sheet or NO HUD (hopHoldCovered), and a field or a focused control kept Enter above.
+      if ((event.key === 'Enter' || event.code === 'Enter' || event.code === 'NumpadEnter') && useHopHold.getState().phase === 'holding') {
+        event.preventDefault()
+        if (!event.repeat && !hopHoldCovered()) commitHopHoldNow()
+        return
+      }
+
       // Commit the cursor's hop: the only key that costs a proof. While
       // deploying, Space places the shard at the cursor instead of moving.
       if (event.code === 'Space') {
@@ -419,7 +428,7 @@ export function useKeyboard(): void {
         // camera's own glide stays with the fly buttons (hud/ViewFlyButtons.tsx), not Space.
         // Not while a dialog or a sheet is over the scene, nor under NO HUD, where the hop panel would be hidden (review
         // of #1093): Space does nothing then.
-        if (store.viewing() && !building && !scanning) { if (!event.repeat && !hopHoldCovered()) startHopHold(); return }
+        if (store.viewing() && !building && !scanning) { if (!event.repeat && !hopHoldCovered()) startHopHold(Date.now(), 'key'); return }
         if (flies) { useViewFly.getState().setKey(1); return }
         // In SCAN, Space is a tap of the SCAN button; a HOSAKA height takes
         // two presses, CONFIRM with the price and then pay (store/useScan.ts scanSpace).

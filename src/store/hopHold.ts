@@ -24,10 +24,29 @@
 
 import { create } from 'zustand'
 import { hopHome, samePosition, useCyberspace } from './useCyberspace'
+import type { Position } from '../lib/space'
 import { nextAction, useOffer } from './useOffer'
 
-/** How long the hold lasts before the hop goes, ms (PROPOSAL-v2.md 7, small choice 1: about a second). */
-export const HOP_HOLD_MS = 1000
+/**
+ * How long the hold lasts before the hop goes, ms. Was about a second (PROPOSAL-v2.md 7, small choice 1); the owner,
+ * 2026-12-03: at least three seconds, starting slow.
+ */
+export const HOP_HOLD_MS = 3000
+
+/**
+ * How full the bar is `elapsed` ms into the hold: a quadratic ease-in, (t / HOP_HOLD_MS)^2, so it starts slow and
+ * speeds up (owner, 2026-12-03). The panel's CSS fill uses HOP_HOLD_EASE, the same curve.
+ */
+export function hopHoldProgress(elapsed: number): number {
+  const t = Math.min(1, Math.max(0, elapsed / HOP_HOLD_MS))
+  return t * t
+}
+
+/** y = x^2 exactly as a CSS cubic-bezier: control points (1/3, 0) and (2/3, 1/3) make x(t) = t and y(t) = t^2. */
+export const HOP_HOLD_EASE = 'cubic-bezier(0.3333, 0, 0.6667, 0.3333)'
+
+/** Where the hold came from: Space on a keyboard, or HOP HERE pressed (a finger or a mouse). */
+export type HopVia = 'key' | 'pointer'
 /** How long the panel says HOP COMMITTED (or its reason) after the bar or a refusal, ms. */
 export const HOP_AFTER_MS = 1600
 
@@ -58,9 +77,14 @@ interface HopHoldState {
    * the avatar, a head check that failed: useCyberspace commit's own words), shown in place of HOP COMMITTED.
    */
   message: string | null
+  /** Space or the button: the panel offers Enter only to a keyboard (HopHoldPanel). */
+  via: HopVia | null
 }
 
-const IDLE: HopHoldState = { phase: null, route: null, refusal: null, startedAt: 0, cursorKey: null, message: null }
+const IDLE: HopHoldState = { phase: null, route: null, refusal: null, startedAt: 0, cursorKey: null, message: null, via: null }
+
+/** The cursor the bar started on: moving it while held cancels the hold at once, nothing sent. */
+let heldCursor: Position | null = null
 
 export const useHopHold = create<HopHoldState>(() => ({ ...IDLE }))
 
@@ -94,7 +118,7 @@ export function hopRefusal(): HopRefusal | null {
 }
 
 /** The press: the route worked out once, and the bar starts (or the reason shows). True when the bar started. */
-export function startHopHold(now: number = Date.now()): boolean {
+export function startHopHold(now: number = Date.now(), via: HopVia = 'pointer'): boolean {
   if (useHopHold.getState().phase === 'holding') return true
   clearTimers()
   const why = hopRefusal()
@@ -104,7 +128,8 @@ export function startHopHold(now: number = Date.now()): boolean {
     return false
   }
   const next = nextAction()!
-  useHopHold.setState({ phase: 'holding', route: next.action === 'offload' ? 'paid' : 'free', refusal: null, startedAt: now, cursorKey: next.cursorKey })
+  heldCursor = { ...useCyberspace.getState().cursor }
+  useHopHold.setState({ phase: 'holding', route: next.action === 'offload' ? 'paid' : 'free', refusal: null, startedAt: now, cursorKey: next.cursorKey, message: null, via })
   fillTimer = setTimeout(() => { fillTimer = null; fillHopHold() }, HOP_HOLD_MS)
   return true
 }
@@ -141,6 +166,17 @@ export function fillHopHold(): void {
   if (useHopHold.getState().phase === 'done') downLater()
 }
 
+/**
+ * Enter while held (owner, 2026-12-03: "Press enter to commit immediately"): the bar is taken as full now, through the
+ * same checks and the same commit a full bar makes (fillHopHold). Nothing when no hold is running. True when it went.
+ */
+export function commitHopHoldNow(): boolean {
+  if (useHopHold.getState().phase !== 'holding') return false
+  if (fillTimer) { clearTimeout(fillTimer); fillTimer = null }
+  fillHopHold()
+  return true
+}
+
 /** The finger or the key let go: before the bar is full, nothing happens. */
 export function releaseHopHold(): void {
   if (useHopHold.getState().phase !== 'holding') return
@@ -156,9 +192,13 @@ export function resetHopHold(): void {
 
 // VIEW left while held (VIEW pressed, Escape, an identity switch): the hold ends with nothing sent.
 // viewing() reads the live state (get()), so the last answer is kept here rather than asked of `prev`.
+// The cursor moved while held (a key, a tap, a fly's landing): the hold ends at once with nothing sent, rather than a
+// refusal at the end of a three-second bar.
 let wasViewing = false
 useCyberspace.subscribe((s) => {
   const now = s.viewing()
-  if (wasViewing && !now && useHopHold.getState().phase === 'holding') resetHopHold()
+  const holding = useHopHold.getState().phase === 'holding'
+  if (wasViewing && !now && holding) resetHopHold()
+  else if (holding && heldCursor && !samePosition(heldCursor, s.cursor)) releaseHopHold()
   wasViewing = now
 })

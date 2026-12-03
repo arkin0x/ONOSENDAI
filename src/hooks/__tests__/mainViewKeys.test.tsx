@@ -64,6 +64,7 @@ import { OLD_KEY_ANSWERS, pressView, toggleScanVisor } from '../../store/viewTog
 import { resetHopHold, useHopHold } from '../../store/hopHold'
 import { moveDirection } from '../../lib/moves'
 import { terrainKeys } from '../../terrain/TerrainView'
+import { postProof } from '../../lib/workers'
 
 const S = () => useCyberspace.getState()
 
@@ -157,6 +158,43 @@ describe('Space held in VIEW: HOP HERE', () => {
     doc.querySelector = () => null
     press('Space')
     expect(useHopHold.getState().phase).toBe('holding')
+    fire('keyup', 'Space')
+  })
+
+  it('Enter while held commits at once, the same commit a full bar makes (owner, 2026-12-03)', async () => {
+    inMain()
+    press('KeyV')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    const aimed = { ...S().cursor }
+    vi.mocked(postProof).mockClear()
+    press('Space')
+    expect(useHopHold.getState()).toMatchObject({ phase: 'holding', via: 'key' })
+    press('Enter')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(useHopHold.getState().phase).toBe('done')
+    expect(vi.mocked(postProof)).toHaveBeenCalledTimes(1)
+    expect((vi.mocked(postProof).mock.calls[0][0] as { to: unknown }).to).toEqual(aimed)
+    expect(currentPadMode()).toBe('view')
+    fire('keyup', 'Space')
+    S().cancel()
+  })
+
+  it('Enter with no hold does nothing, and under a dialog a held Enter sends nothing', async () => {
+    inMain()
+    press('KeyV')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    vi.mocked(postProof).mockClear()
+    press('Enter')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(useHopHold.getState().phase).toBeNull()
+    expect(vi.mocked(postProof)).not.toHaveBeenCalled()
+    press('Space')
+    const off = registerEscape('modal', () => {})
+    press('Enter')
+    off()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(useHopHold.getState().phase).toBe('holding')
+    expect(vi.mocked(postProof)).not.toHaveBeenCalled()
     fire('keyup', 'Space')
   })
 

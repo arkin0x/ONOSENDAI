@@ -27,6 +27,12 @@
  * spectated one at the action the CHAIN chip last aimed at, or its head
  * (lib/buildCursor.ts avatarInBuild).
  *
+ * VIEW is drawn the same way (owner, 2026-12-03: "I should be able to see my
+ * avatar in VIEW mode and not a 'YOU' hud pointer"): the scene stands on the
+ * view's cursor and you stand at your true head in it, and after HOP HERE you
+ * glide from where you were to where you landed (scene/Travel.tsx), as a hop
+ * from your head glides, while the camera stays VIEW's.
+ *
  * A tap on it opens its card, as a tap on anyone else's does (arkinox,
  * 2026-10-12: "let's make the avatar tap work on the current user too! it
  * will be cool to see our own avatar spin"): PersonModal with the avatar
@@ -70,7 +76,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Group, Material, Vector3, type Quaternion } from 'three'
 import { facingTurn, headingPair } from '../lib/facing'
-import { anchorCentre, GRID_RADIUS, placeCentre, renderDirection, type Position } from '../lib/space'
+import { anchorCentre, placeCentre, renderDirection, type Position } from '../lib/space'
 import { REST_FLOOR } from '../store/walkWalls'
 import { upOf } from '../lib/walkDown'
 import { walkDown } from '../store/useWalk'
@@ -92,9 +98,10 @@ import { useAvatarLift } from './avatarLift'
 import { useAvatarOccluder } from './BuildOccluders'
 import { TapTarget } from './TapTarget'
 import { useDrawReach } from './buildZoom'
+import { AVATAR_REACH } from './avatarInView'
 
-/** How far from the build cursor's field the avatar is still drawn in BUILD mode, as PresenceAvatars culls. */
-const REACH = GRID_RADIUS * 8
+/** How far from the build cursor's field the avatar is still drawn in BUILD or VIEW, as PresenceAvatars culls. */
+const REACH = AVATAR_REACH
 /** The proven-head outline's opacity at full strength, as AvatarShape's outline draws it. */
 const GHOST_OPACITY = 0.3
 
@@ -124,7 +131,10 @@ export function Avatar(): JSX.Element | null {
   // the aimed action of the chain on show, or its head.
   const building = useBuilder((s) => s.active)
   const scrub = useBuilder((s) => s.scrub)
-  const placed = building && focus?.drive === true
+  // VIEW is a driven view too (owner, 2026-12-03: "I should be able to see my avatar in VIEW mode"): drawn as BUILD
+  // draws it, at your true head, and gliding there after HOP HERE (scene/Travel.tsx, the position's own glide).
+  const viewing = useCyberspace((s) => s.viewing())
+  const placed = (building || viewing) && focus?.drive === true
   // Your own avatar at your true head; a spectated one at the aimed action
   // (lib/buildCursor.ts avatarInBuild).
   const shownPosition = useCyberspace((s): Position | null => (placed ? avatarInBuild(s, scrub)?.position ?? null : null))
@@ -181,7 +191,7 @@ export function Avatar(): JSX.Element | null {
       : placeCentre(shownPosition, alignedOrigin(anchor, scaleExp), scaleExp, axes)
   }, [anchor, scaleExp, view, shownPosition])
   // Whether it is drawn at all: not while looking at a shard, and in BUILD
-  // mode not in another plane than the one you build in, nor beyond the
+  // mode or VIEW not in another plane than the one you build in, nor beyond the
   // field, where it would be a speck a universe away.
   const shown = !(focus && !placed) && !(placed && (shownPosition === null || shownPlane !== anchorPlane || Math.hypot(...at) > reach))
   // Among what may block the build cursor while drawn with the Builder on;

@@ -622,13 +622,15 @@ export class PanGesture {
   private firstAt = 0
   /** A second finger came within STAGGER_UNDO_MS: the first finger's orbit is to be taken back. */
   private undoOwed = false
+  /** Asked once this touch already: a finger lifted and put back is not a second finger a beat late. */
+  private undoAsked = false
 
   /** A finger lands at (x, y), at `now` ms (only compared with the touch's other landings). */
   down(id: number, x: number, y: number, now = 0): void {
     const was = this.points.size
     this.points.set(id, { x, y })
-    if (was === 0) { this.firstAt = now; this.undoOwed = false }
-    else if (was === 1 && this.points.size === 2 && now - this.firstAt <= STAGGER_UNDO_MS) this.undoOwed = true
+    if (was === 0) { this.firstAt = now; this.undoOwed = false; this.undoAsked = false }
+    else if (was === 1 && this.points.size === 2 && !this.undoAsked && now - this.firstAt <= STAGGER_UNDO_MS) { this.undoOwed = true; this.undoAsked = true }
     this.reopen()
   }
 

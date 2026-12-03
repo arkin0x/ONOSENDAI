@@ -74,7 +74,9 @@ for (const size of SIZES) {
   if (!r.button) { fail(`${label}: no button after a pan`); await ctx.close(); continue }
   for (const k of Object.keys(r)) if (k !== 'button' && meet(r.button, r[k])) fail(`${label}: button meets ${k}`)
   if (r.button.r > size.w || r.button.b > size.h || r.button.l < 0 || r.button.t < 0) fail(`${label}: off screen`)
-  if (r.chip && r.button.t < r.chip.b) fail(`${label}: not under the plane chip`)
+  // Under the plane chip; on a phone on its side, to the left of the compass, its foot level with the chip's.
+  if (r.chip && size.h > 520 && r.button.t < r.chip.b) fail(`${label}: not under the plane chip`)
+  if (r.chip && size.h <= 520 && (r.button.r > r.chip.l || Math.abs(r.button.b - r.chip.b) > 1)) fail(`${label}: not beside the compass with its foot on the chip's`)
   console.log(`${label}: button ${JSON.stringify(r.button)}; chip ${JSON.stringify(r.chip)}`)
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/recentre-${size.name.replace(/\W+/g, '-')}.png` })
   // A cursor move keeps the pan: the button stays.
@@ -87,9 +89,12 @@ for (const size of SIZES) {
   if (!(await page.$('.recentre'))) fail(`${label}: a cursor move took the pan away`)
   if (size.touch) await page.tap('.recentre').catch(async () => { await page.evaluate(() => document.querySelector('.recentre')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))) })
   else await page.keyboard.press('Digit0')
-  await page.waitForTimeout(800)
+  // Software GL draws few frames a second here: give the 400 ms ease time to finish.
+  await page.waitForTimeout(2000)
   if (await page.$('.recentre')) fail(`${label}: button still there after recentre`)
   const rig2 = await page.evaluate(() => window.__rig?.())
+  const cursor = await page.evaluate(async () => { const { useCyberspace } = await import('/src/store/useCyberspace.ts'); return useCyberspace.getState().cursorOffset() })
+  if (rig2 && Math.hypot(rig2.target[0] - cursor[0], rig2.target[1] - cursor[1], rig2.target[2] - cursor[2]) > 1e-3) fail(`${label}: recentred onto ${rig2.target} but the cursor is at ${cursor}`)
   if (rig1 && rig2) console.log(`${label}: target before pan ${rig0?.target.map((v) => v.toFixed(2))}, panned ${rig1.target.map((v) => v.toFixed(2))}, recentred ${rig2.target.map((v) => v.toFixed(2))}`)
   await ctx.close()
 }

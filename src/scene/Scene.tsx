@@ -645,6 +645,22 @@ function glideAxes(view: Quaternion): typeof glideFor {
   return glideFor
 }
 
+/** OrbitControls as spendCoast needs it. */
+interface Coasting { enableDamping: boolean; update: () => void }
+
+/**
+ * Spend what is left of the controls' coast (their damping) at once: one
+ * update with no damping applies the rest of the turn and zeroes it, so the
+ * turn a touch's first finger began does not go on under OrbitUndo's way
+ * back (lib/cameraFollow.ts).
+ */
+function spendCoast(c: Coasting): void {
+  const damping = c.enableDamping
+  c.enableDamping = false
+  c.update()
+  c.enableDamping = damping
+}
+
 function Rig(): JSX.Element {
   const view = useCyberspace((s) => s.view)
   const genesisId = useCyberspace((s) => s.genesisId)
@@ -1027,10 +1043,7 @@ function Rig(): JSX.Element {
     // no damping applies what is left of it and zeroes it), so it does not
     // go on turning under the way back.
     if (panGesture.takeUndo() && !s.walking) {
-      const damping = (c as unknown as { enableDamping: boolean }).enableDamping
-      ;(c as unknown as { enableDamping: boolean }).enableDamping = false
-      c.update()
-      ;(c as unknown as { enableDamping: boolean }).enableDamping = damping
+      spendCoast(c as unknown as Coasting)
       orbitUndo.begin()
     }
     if (orbitUndo.active && (s.walking || eye.current)) orbitUndo.cancel()

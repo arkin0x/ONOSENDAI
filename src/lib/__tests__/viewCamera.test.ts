@@ -155,8 +155,8 @@ describe('the landing: the coast, a short rest, then the box glides, then the cu
     expect(v.flown).toBe(false)
     expect(v.held).toBe(true)
     expect(off(v)).toEqual(flown)
-    // The rig takes the cursor's move off it (a pan the other way): what is left stays, however long.
-    v.pan(0, 0, -Math.round(flown[2]))
+    // The rig takes the cursor's move off it (keptMove): what is left stays, however long.
+    v.keptMove(0, 0, Math.round(flown[2]))
     const left = off(v)
     for (let i = 0; i < 300; i++) expect(v.step(16)).toBe('none')
     expect(off(v)).toEqual(left)

@@ -105,8 +105,8 @@ describe('the camera translates with the cursor, looking toward Y- (arkinox, 202
       maxStep = Math.max(maxStep, r.camera.position.distanceTo(lastPos))
       lastPos = r.camera.position.clone()
     })
-    // Eased: no frame carries the whole cell (or more) at once.
-    expect(maxStep).toBeLessThan(0.25)
+    // Eased: no frame carries the whole step at once (a diagonal step is 1.41 cells).
+    expect(maxStep).toBeLessThan(0.5)
   })
 
   it('the keys keep their screen directions all the way (ScreenAxes)', () => {

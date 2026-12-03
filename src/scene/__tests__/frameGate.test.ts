@@ -69,7 +69,7 @@ describe('the rate', () => {
 
   it('the driver idles a touch screen at its own rate', () => {
     const driver = fs.readFileSync(path.resolve(__dirname, '../frameDriver.tsx'), 'utf8')
-    expect(driver).toMatch(/new FrameGate\(touchFirst\(\) \? TOUCH_IDLE_FRAME_MS : IDLE_FRAME_MS\)/)
+    expect(driver).toMatch(/new FrameGate\(touchScreen\(\) \? TOUCH_IDLE_FRAME_MS : IDLE_FRAME_MS\)/)
   })
 
   it('starts awake', () => {

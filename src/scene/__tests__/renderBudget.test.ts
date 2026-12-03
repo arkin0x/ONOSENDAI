@@ -6,7 +6,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { DPR_STEP, DprGovernor, FAST_WINDOWS, GAP_MS, HOLD_AFTER_DROP_MS, SLOW_WINDOWS, TOUCH_MAX_DPR, TOUCH_MIN_DPR, TOUCH_SAMPLES, WINDOW_MS, heldDpr, touchStartDpr, viewDpr } from '../renderBudget'
+import { DPR_STEP, DprGovernor, FAILED_UP_MS, FAST_WINDOWS, GAP_MS, HOLD_AFTER_DROP_MS, HOLD_MAX_MS, SLOW_WINDOWS, TOUCH_MAX_DPR, TOUCH_MIN_DPR, TOUCH_SAMPLES, WINDOW_MS, heldDpr, touchStartDpr, viewDpr } from '../renderBudget'
+import { FrameGate, TOUCH_IDLE_FRAME_MS } from '../../lib/frameGate'
 import { composerBytes, viewSamples } from '../composerBudget'
 
 /** Feeds frames `every` ms apart for `ms`, from `from`; returns the time reached and each ratio the governor gave. */
@@ -52,7 +53,7 @@ describe('the touch screen budget', () => {
 })
 
 describe('the ratio follows the frames', () => {
-  it('steps down a quarter after 3 s of slow frames, and on down to 1, never below', () => {
+  it('steps down a quarter only after 6 s of slow frames, and on down to 1, never below', () => {
     const g = new DprGovernor(1.5)
     const a = run(g, 0, SLOW_WINDOWS * WINDOW_MS + 100, 33)
     expect(a.changes).toEqual([1.5 - DPR_STEP])
@@ -92,6 +93,67 @@ describe('the ratio follows the frames', () => {
     expect(changes).toEqual([])
   })
 
+  it('never goes past the screen\'s own ratio: a ratio-1 tablet stays at 1', () => {
+    const g = new DprGovernor(1, TOUCH_MIN_DPR, touchStartDpr(1))
+    expect(run(g, 0, 120_000, 16).changes).toEqual([])
+    expect(g.ratio).toBe(1)
+    const h = new DprGovernor(1.25, TOUCH_MIN_DPR, touchStartDpr(1.25))
+    const slow = run(h, 0, (SLOW_WINDOWS + 1) * WINDOW_MS, 40)
+    expect(slow.changes).toEqual([1])
+    expect(run(h, slow.at, 300_000, 16).changes).toEqual([1.25])
+  })
+
+  it('a step up that fails waits twice as long before the next, up to 10 minutes', () => {
+    const g = new DprGovernor(1.5)
+    let t = run(g, 0, (SLOW_WINDOWS + 1) * WINDOW_MS, 40).at
+    expect(g.ratio).toBe(1.25)
+    let hold = HOLD_AFTER_DROP_MS
+    for (let i = 0; i < 8; i++) {
+      // Fast until it steps up.
+      const up = run(g, t, hold + (FAST_WINDOWS + 2) * WINDOW_MS, 16)
+      expect(up.changes).toEqual([1.5])
+      // Then slow at once: the step up failed, so the hold doubles.
+      const down = run(g, up.at, (SLOW_WINDOWS + 1) * WINDOW_MS, 40)
+      expect(down.changes).toEqual([1.25])
+      expect(down.at - up.at).toBeLessThan(FAILED_UP_MS)
+      hold = Math.min(HOLD_MAX_MS, hold * 2)
+      expect(g.holdMs).toBe(hold)
+      // Not up again before the new hold has passed.
+      const early = run(g, down.at, hold - 2 * WINDOW_MS, 16)
+      expect(early.changes).toEqual([])
+      t = early.at
+    }
+    expect(g.holdMs).toBe(HOLD_MAX_MS)
+  })
+
+  it('frames whose gap held a long task are the main thread\'s, not the GPU\'s: they never step it down', () => {
+    const g = new DprGovernor(1.5)
+    const changes: number[] = []
+    let t = 0
+    for (let i = 0; i < 3000; i++) {
+      t += 60
+      const r = g.frame(t, true)
+      if (r !== null) changes.push(r)
+    }
+    expect(changes).toEqual([])
+    expect(g.ratio).toBe(1.5)
+  })
+
+  it('with the touch idle rate (30 a second), a still phone never steps down: idle frames are not fed', () => {
+    const gate = new FrameGate(TOUCH_IDLE_FRAME_MS)
+    const g = new DprGovernor(1.5)
+    const changes: number[] = []
+    gate.wake(0)
+    // Two minutes of a 60 Hz display, standing still: the driver's rule, busy false.
+    for (let i = 0; i < 60 * 120; i++) {
+      const t = 1000 + i * (1000 / 60)
+      if (!gate.shouldDraw(t, false)) continue
+      if (gate.awake(t)) { const r = g.frame(t); if (r !== null) changes.push(r) } else g.reset()
+    }
+    expect(changes).toEqual([])
+    expect(g.ratio).toBe(1.5)
+  })
+
   it('a gap (the tab hidden, the view covered) is not a frame', () => {
     const g = new DprGovernor(1.5)
     let t = 0
@@ -110,8 +172,10 @@ describe('the view uses it', () => {
   it('the canvas takes its ratio from the budget, and the stream keeps its own', () => {
     expect(read('../Scene.tsx')).toMatch(/dpr=\{isBroadcast\(\) \? broadcastDpr\(\) : viewDpr\(\)\}/)
   })
-  it('the frame driver applies the governor\'s ratio and resizes the composer with it', () => {
+  it('the frame driver feeds only full-rate frames, applies the ratio and resizes the composer with it', () => {
     const driver = read('../frameDriver.tsx')
+    expect(driver).toMatch(/if \(busy \|\| gate\.awake\(t\)\) ratio = governor\.frame\(t, stalls\?\.since\(t\) \?\? false\)\s*\n\s*else governor\.reset\(\)/)
+    expect(driver).toMatch(/new DprGovernor\(get\(\)\.viewport\.dpr, TOUCH_MIN_DPR, touchStartDpr\(window\.devicePixelRatio\)\)/)
     expect(driver).toMatch(/state\.setDpr\(ratio\)/)
     expect(driver).toMatch(/state\.setSize\(width, height/)
   })

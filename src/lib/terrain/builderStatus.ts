@@ -381,7 +381,10 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   // forward, and then read on from where it stopped: a second key of the
   // same author costs a small page, not the whole walk again (each page of
   // the owner's actions is about 4 MB; 2026-12-02).
-  const kept = more.walks?.get(author)
+  // A walk that read actions but has no newest second (every one dated past the horizon: this device's clock more
+  // than FUTURE_ALLOWANCE_S slow) could never be brought up to date: read afresh (review of #1080).
+  const keptAny = more.walks?.get(author)
+  const kept = keptAny && !(keptAny.newest === null && keptAny.floor !== null) ? keptAny : undefined
   // Only actions dated up to a little past now move the newest second read (FUTURE_ALLOWANCE_S).
   const horizon = (more.nowS ?? Math.floor(Date.now() / 1000)) + FUTURE_ALLOWANCE_S
   const timesUpToNow = (es: NostrEvent[]): number[] => es.map((e) => e.created_at).filter((t) => t <= horizon)
@@ -441,8 +444,11 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     walk.floor = floor
     decide()
   }
-  // Kept small for later checks (capWalk); this check goes on with everything it read.
-  more.walks?.set(author, capWalk(walk))
+  // Kept small for later checks (capWalk); this check goes on with everything it read. Not kept when it read actions
+  // but none dated up to the horizon: with no newest second it could never catch up, and a key named later would read
+  // void on a walk that reached the start.
+  if (walk.newest === null && walk.floor !== null) more.walks?.delete(author)
+  else more.walks?.set(author, capWalk(walk))
   if (walk.start) { for (const k of left) out.set(k, 'void'); return out }
   const seen: NostrEvent[] = [...retirements, ...walk.tagged]
   /** The oldest second the pages from the newest reached (they hold every action after it). */

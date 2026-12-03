@@ -664,6 +664,26 @@ describe('only the actions that name or retire a key are checked and kept (owner
     expect(asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined)).toHaveLength(0)
   })
 
+  it('a clock more than the allowance slow (every move read dated past it): not kept, so a key named later is found, never void', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const k1 = getPublicKey(generateSecretKey())
+    const k2 = getPublicKey(generateSecretKey())
+    // A short history, all of it dated an hour past this device's clock: the first check reaches the start.
+    const nowS = at(0) - 3_600
+    const held = [fake(author, at(1), [['builder', k1]])]
+    for (let i = 2; i <= 50; i++) held.push(fake(author, at(i)))
+    const walks = new Map<string, AuthorWalk>()
+    expect((await keyStatusOn(canonicalLike(held), author, [k1, getPublicKey(generateSecretKey())], () => true, undefined, { walks, nowS })).get(k1)).toBe('valid')
+    expect(walks.has(author)).toBe(false)
+    held.push(fake(author, at(60), [['builder', k2]]))
+    expect((await keyStatusOn(canonicalLike(held), author, [k2], () => true, undefined, { walks, nowS })).get(k2)).toBe('valid')
+    // One kept from before this rule (newest null after reading) is read afresh, not taken for up to date.
+    const k3 = getPublicKey(generateSecretKey())
+    held.push(fake(author, at(70), [['builder', k3]]))
+    walks.set(author, { tagged: [], newest: null, floor: at(1), floorIds: [], pages: 1, start: true })
+    expect((await keyStatusOn(canonicalLike(held), author, [k3], () => true, undefined, { walks, nowS })).get(k3)).toBe('valid')
+  })
+
   it('one forged action dated far ahead never moves a kept walk\'s newest second: a key named since is still found', async () => {
     const author = getPublicKey(generateSecretKey())
     const k1 = getPublicKey(generateSecretKey())

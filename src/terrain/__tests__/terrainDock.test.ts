@@ -122,3 +122,18 @@ describe('a desktop: the keys once, under the hotbar, and no thumb buttons', () 
     for (const k of ["['Z', 'GRAVITY']", "['WASD', 'MOVE']", "['Q', 'MINE']", "['T / ESC', 'EXIT']"]) expect(DOCK).toContain(k)
   })
 })
+
+describe('No HUD (hud/noHud.ts, #1085) in MAIN', () => {
+  const APP = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
+  it('the row, the column and the key line go with TERRAIN\'s screen; the menu button draws its row plate itself', () => {
+    // TERRAIN's screen is one of the app's own children, which No HUD hides (all but the view, the menu button, a dialog).
+    expect(CSS).toContain('.app--nohud > :not(.scene-view):not(.hamburger-menu)')
+    expect(VIEW).toContain('<TerrainDock />')
+    expect(VIEW).toContain('<TerrainKeyLine')
+    expect(APP).toContain("${terrainOn && noHudNow ? ' chamfered' : ''}")
+    const plate = rule('.app.app--nohud:has(.terrainview) > .hamburger-menu.chamfered')
+    expect(plate).toContain('--chamfer: 6px;')
+    expect(plate).toContain('background: rgba(6, 14, 22, 0.82);')
+  })
+})
+

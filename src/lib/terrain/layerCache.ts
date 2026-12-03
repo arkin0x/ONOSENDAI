@@ -91,7 +91,11 @@ export interface CacheWrite {
 /** What terrainShare needs of a cache (a fake in tests). */
 export interface LayerCacheLike {
   load: (owner: string, lookupIds: readonly string[]) => Promise<CacheLoad>
-  save: (owner: string, w: CacheWrite) => Promise<void>
+  /**
+   * Write; rejects when the write did not go in (a full disk, a failure), so the caller writes it whole again later.
+   * `missing`: chunks written with their times alone that the store no longer held (let go meanwhile): not written.
+   */
+  save: (owner: string, w: CacheWrite) => Promise<{ missing: string[] } | void>
   /** Let go of the database and what is counted from it (store/terrainShare.ts resetShare, for tests): the next use opens it again. */
   forget?: () => void
 }
@@ -212,27 +216,31 @@ export class LayerCache implements LayerCacheLike {
     return out
   }
 
-  save(owner: string, w: CacheWrite): Promise<void> {
+  save(owner: string, w: CacheWrite): Promise<{ missing: string[] }> {
     const run = this.queue.then(() => this.write(owner, w))
     this.queue = run.catch(() => undefined)
     return run
   }
 
-  private async write(owner: string, w: CacheWrite): Promise<void> {
-    if (this.fails >= FAILS_MAX) return
-    if (w.chunks.length === 0 && w.verdicts.length === 0 && w.voids.length === 0) return
+  private async write(owner: string, w: CacheWrite): Promise<{ missing: string[] }> {
+    const none = { missing: [] }
+    // Given up for the session, or no database: nothing is kept, so there is nothing to write again later either.
+    if (this.fails >= FAILS_MAX) return none
+    if (w.chunks.length === 0 && w.verdicts.length === 0 && w.voids.length === 0) return none
     const db = await this.handle()
-    if (!db) return
+    if (!db) return none
     const sizes = await this.sizesOf(db, owner)
+    let missing: string[]
     try {
-      await this.writeTx(db, owner, w, sizes)
+      missing = await this.writeTx(db, owner, w, sizes)
     } catch (e) {
-      // A full disk: make room (the oldest quarter) and leave this write; the next relay read writes again.
-      if (isQuota(e)) { await this.evict(db, owner, sizes, new Set(w.chunks.map((c) => c.lookupId)), true).catch(() => undefined); return }
-      this.fails++
-      return
+      // A full disk: make room (the oldest quarter) and leave this write; the caller writes it whole on its next read.
+      if (isQuota(e)) await this.evict(db, owner, sizes, new Set(w.chunks.map((c) => c.lookupId)), true).catch(() => undefined)
+      else this.fails++
+      throw e
     }
     await this.evict(db, owner, sizes, new Set(w.chunks.map((c) => c.lookupId))).catch(() => undefined)
+    return { missing }
   }
 
   private sizesOf(db: IDBDatabase, owner: string): Promise<Map<string, { bytes: number; visited: number }>> {
@@ -251,7 +259,8 @@ export class LayerCache implements LayerCacheLike {
     return p
   }
 
-  private async writeTx(db: IDBDatabase, owner: string, w: CacheWrite, sizes: Map<string, { bytes: number; visited: number }>): Promise<void> {
+  private async writeTx(db: IDBDatabase, owner: string, w: CacheWrite, sizes: Map<string, { bytes: number; visited: number }>): Promise<string[]> {
+    const missing: string[] = []
     const tx = db.transaction([CHUNKS, LAYERS, VERDICTS], 'readwrite')
     const finished = done(tx)
     const chunks = tx.objectStore(CHUNKS)
@@ -291,6 +300,8 @@ export class LayerCache implements LayerCacheLike {
       }
       if (n === null) {
         const old = await request(chunks.get(chunkRowKey(owner, c.lookupId))) as ChunkRow | undefined
+        // Its times alone, for a chunk let go meanwhile: a row with a read time and no layers would read as read and empty.
+        if (!old) { missing.push(c.lookupId); shrunk.delete(c.lookupId); continue }
         bytes = Math.max(0, finite(old?.bytes) - (shrunk.get(c.lookupId) ?? 0))
         shrunk.delete(c.lookupId)
         n = finite(old?.n)
@@ -303,12 +314,14 @@ export class LayerCache implements LayerCacheLike {
       const old = await request(chunks.get(chunkRowKey(owner, lookupId))) as ChunkRow | undefined
       if (!old) continue
       const bytes = Math.max(0, finite(old.bytes) - gone)
-      chunks.put({ ...old, bytes })
+      // Read in full next time (store/terrainShare.ts keepCopy says why): a void key may be one whose naming comes late.
+      chunks.put({ ...old, bytes, fullAt: 0 })
       next.set(lookupId, { bytes, visited: finite(old.visited) })
     }
     for (const v of w.verdicts) verdicts.put({ rowKey: verdictRowKey(owner, v.author, v.builder), owner, author: v.author, builder: v.builder, status: v.status, at: v.at } satisfies VerdictRow)
     await finished
     for (const [k, v] of next) sizes.set(k, v)
+    return missing
   }
 
   /**

@@ -125,6 +125,10 @@ export const VERDICT_REWRITE_MS = 10 * 60_000
 /** A chunk's read and visit times are written again only this often when nothing else changed (s, ms). */
 export const READ_REWRITE_S = 300
 export const VISIT_REWRITE_MS = 10 * 60_000
+/** How long a read of the device's copy is waited for before the relay alone is read (ms). */
+export const CACHE_LOAD_WAIT_MS = 1500
+/** Lookup ids the session keeps times and loads for, at most (the oldest go first). */
+export const SESSION_IDS_MAX = 4000
 
 // ---------------------------------------------------------------------------------------------------------------
 // What this module needs from the world, swapped out in tests.
@@ -917,7 +921,12 @@ export function addExplicit(key: string, cells: Iterable<number>): void {
  * your first change surveys it for you too (store/useTerrain.ts).
  */
 export function surveyedForYou(key: string): boolean {
-  return sessionFor()?.views.get(key)?.surveyed ?? false
+  const s = sessionFor()
+  if (!s?.views.get(key)?.surveyed) return false
+  // Others' layers drawn from the device's copy alone are shown, never built on: your first change there would claim
+  // the base they give (store/useTerrain.ts surveyShown), and a key retired since may be among them. Until the relay
+  // has read the chunk it is as it was before anything was read: surveyed for you only by your own claim.
+  return !s.others.has(key) || s.stacked.has(key) || !!host?.field()?.surveyed(key)
 }
 
 /**
@@ -1960,17 +1969,19 @@ function loadCached(s: Session, chunks: ReadonlyArray<readonly [string, ChunkBas
     const cache = d.cache
     const p = !cache ? Promise.resolve() : (async () => {
       const t0 = performance.now()
-      let got: Awaited<ReturnType<LayerCacheLike['load']>>
-      try { got = await cache.load(s.owner, fresh) } catch { return }
-      if (s.closed) return
+      let got: Awaited<ReturnType<LayerCacheLike['load']>> | null
+      // Never waited on for long: a database that stops answering (Safari can) leaves the reader to the relay, as before.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        got = await Promise.race([cache.load(s.owner, fresh), new Promise<null>((r) => { timer = setTimeout(() => r(null), CACHE_LOAD_WAIT_MS) })])
+      } catch { got = null } finally { clearTimeout(timer) }
+      if (!got || s.closed) return
       chunkCacheRecord('hit', got.chunks.size)
       chunkCacheRecord('miss', fresh.length - got.chunks.size)
       const good = new Set((await authentic([...got.chunks.values()].flatMap((c) => c.events))).map((ev) => ev.id))
       chunkCacheRecord('load', performance.now() - t0)
       if (s.closed) return
       for (const [id, c] of got.chunks) {
-        // The relay's last read of it, unless this session read it since.
-        if (!s.readAt.has(id) && c.readAt > 0) { s.readAt.set(id, c.readAt); if (c.fullAt > 0) s.fullAt.set(id, c.fullAt) }
         const list = s.seen.get(id) ?? new Map<string, NostrEvent>()
         const ids: string[] = []
         for (const ev of c.events) {
@@ -1979,7 +1990,12 @@ function loadCached(s: Session, chunks: ReadonlyArray<readonly [string, ChunkBas
           if (newerLayer(ev, list.get(ev.pubkey))) list.set(ev.pubkey, ev)
         }
         if (list.size) s.seen.set(id, list)
-        s.cached.set(id, { ids: ids.sort().join(','), readAt: c.readAt, fullAt: c.fullAt, visited: c.visited })
+        // The relay's last read of it, unless this session read it since, and only when every row held up: a row thrown
+        // out (or a check that could not run) leaves the chunk to be read in full, so nothing it held goes missing.
+        if (ids.length === c.events.length) {
+          if (!s.readAt.has(id) && c.readAt > 0) { s.readAt.set(id, c.readAt); if (c.fullAt > 0) s.fullAt.set(id, c.fullAt) }
+          s.cached.set(id, { ids: ids.sort().join(','), readAt: c.readAt, fullAt: c.fullAt, visited: c.visited })
+        }
       }
       for (const [k, v] of got.verdicts) { const was = s.verdicts.get(k); if (!was || was.at < v.at) s.verdicts.set(k, v) }
     })()
@@ -1999,6 +2015,8 @@ async function drawCached(s: Session, bases: readonly ChunkBase[]): Promise<void
   const pairs: Array<[string, ChunkBase]> = []
   for (const b of bases) {
     const id = chunkRegionKey(b).lookupId
+    // Moved to the end: the session lets go of the ids met longest ago first.
+    s.visited.delete(id)
     s.visited.set(id, now)
     if (s.cacheLoads.has(id)) continue
     pairs.push([id, b])
@@ -2007,7 +2025,8 @@ async function drawCached(s: Session, bases: readonly ChunkBase[]): Promise<void
   }
   // The diagnostics' arrivals, bounded: a chunk you passed before anything drew there is let go.
   while (s.arrived.size > 1000) s.arrived.delete(s.arrived.keys().next().value as string)
-  while (s.visited.size > 4000) s.visited.delete(s.visited.keys().next().value as string)
+  // What the session holds per lookup id, bounded on a long trip (the oldest first; one let go is read again when met).
+  for (const m of [s.visited, s.cacheLoads, s.readAt, s.fullAt, s.cached] as Array<Map<string, unknown>>) while (m.size > SESSION_IDS_MAX) m.delete(m.keys().next().value as string)
   if (pairs.length === 0 || !current().cache) return
   await loadCached(s, pairs)
   for (const [id, base] of pairs) {
@@ -2052,12 +2071,13 @@ function keepCopy(s: Session, ids: readonly string[]): void {
     const readAt = s.readAt.get(id)
     if (readAt === undefined) continue
     const list: NostrEvent[] = []
+    let voided = false
     for (const ev of s.seen.get(id)?.values() ?? []) {
       const shape = layerShape(ev)
       if (!shape || shape.lookupId !== id) continue
       const k = `${shape.author}|${ev.pubkey}`
       const st = statuses.get(k)?.s
-      if (st === 'void') { voids.set(k, { author: shape.author, builder: ev.pubkey }); continue }
+      if (st === 'void') { voids.set(k, { author: shape.author, builder: ev.pubkey }); voided = true; continue }
       list.push(ev)
       if (st === 'valid') {
         const was = s.verdicts.get(k)
@@ -2066,7 +2086,10 @@ function keepCopy(s: Session, ids: readonly string[]): void {
     }
     // Compared before any signature is looked at: a chunk read again unchanged costs nothing here.
     const idsNow = list.map((ev) => ev.id).sort().join(',')
-    const fullAt = s.fullAt.get(id) ?? 0
+    // A chunk holding a void key's layer is kept as never read in full: void may be a naming not found yet (a relay
+    // that stored it late), and a layer left out here would never come back through a read of what changed. The next
+    // session reads it in full once; this one still holds the event (s.seen), should the key turn out valid.
+    const fullAt = voided ? 0 : s.fullAt.get(id) ?? 0
     const visited = s.visited.get(id) ?? now
     const had = s.cached.get(id)
     const changed = !had || had.ids !== idsNow
@@ -2074,19 +2097,33 @@ function keepCopy(s: Session, ids: readonly string[]): void {
     // A forged or malformed event is never written; neither is one past the DECK's limits (§6 checks 1 to 3).
     const events = changed ? list.filter((ev) => d.verify(ev) && serializedBytes(ev) <= LAYER_MAX_BYTES && freeTextWithinBounds(ev)) : undefined
     chunks.push({ lookupId: id, ...(events ? { events } : {}), readAt, fullAt, visited })
-    s.cached.set(id, { ids: idsNow, readAt, fullAt, visited })
   }
   for (const [k, v] of voids) {
     const was = s.verdicts.get(k)
     if (!was || was.status !== 'void' || now - was.at >= VERDICT_REWRITE_MS) verdicts.set(k, { ...v, status: 'void', at: now })
   }
-  for (const [k, v] of verdicts) s.verdicts.set(k, { status: v.status, at: v.at })
-  // Pulled: the void keys' layers this device kept (counted once per key a session, as its verdict is written).
-  const pulled = [...voids.keys()].filter((k) => verdicts.has(k)).length
-  if (pulled) chunkCacheRecord('pulled', pulled)
   if (chunks.length === 0 && verdicts.size === 0) return
+  // Taken as written now, so the next read does not write it all again while this write is under way; given back if
+  // the write fails, or finds a chunk let go meanwhile, so the next read writes it whole.
+  const was = new Map(chunks.map((c) => [c.lookupId, s.cached.get(c.lookupId)]))
+  for (const c of chunks) {
+    const ids2 = c.events ? c.events.map((ev) => ev.id).sort().join(',') : s.cached.get(c.lookupId)!.ids
+    s.cached.set(c.lookupId, { ids: ids2, readAt: c.readAt, fullAt: c.fullAt, visited: c.visited })
+  }
+  const wasVerdicts = new Map([...verdicts.keys()].map((k) => [k, s.verdicts.get(k)]))
+  for (const [k, v] of verdicts) s.verdicts.set(k, { status: v.status, at: v.at })
+  const giveBack = (ids2: Iterable<string>): void => { for (const id of ids2) { const w = was.get(id); if (s.cached.get(id) && w) s.cached.set(id, w); else s.cached.delete(id) } }
+  const pulled = [...voids.keys()].filter((k) => verdicts.has(k)).length
   const owner = s.owner
-  copying = copying.then(() => cache.save(owner, { chunks, verdicts: [...verdicts.values()], voids: [...voids.values()].filter((v) => verdicts.has(`${v.author}|${v.builder}`)) })).catch(() => undefined)
+  const w = { chunks, verdicts: [...verdicts.values()], voids: [...voids.values()].filter((v) => verdicts.has(`${v.author}|${v.builder}`)) }
+  copying = copying.then(() => cache.save(owner, w)).then((r) => {
+    // Pulled: the void keys' layers taken out of the device's copy (counted once per key a session, as its verdict is written).
+    if (pulled) chunkCacheRecord('pulled', pulled)
+    if (r?.missing.length) for (const id of r.missing) s.cached.delete(id)
+  }, () => {
+    giveBack(was.keys())
+    for (const [k, v] of wasVerdicts) { if (v) s.verdicts.set(k, v); else s.verdicts.delete(k) }
+  })
 }
 
 /**
@@ -2292,8 +2329,11 @@ async function stackChunk(s: Session, base: ChunkBase, lookupId: string, from: '
   } else s.stacked.add(key)
   if (kept.size) memo.set(key, kept)
   else memo.delete(key)
-  if (claims.length) s.mineClaims.set(key, claims)
-  else s.mineClaims.delete(key)
+  // Claims feed what you publish (§3.10a): only a relay read decides them, never the device's copy (a key retired since may be in it).
+  if (from === 'relay') {
+    if (claims.length) s.mineClaims.set(key, claims)
+    else s.mineClaims.delete(key)
+  }
   const before = s.others.get(key)
   const next: ChunkLayers = { layers }
   if (layers.length === 0) {

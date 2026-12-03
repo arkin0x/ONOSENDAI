@@ -43,7 +43,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nos
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { setTerrainSession, terrainSession, terrainShareHost, useTerrain } from '../useTerrain'
-import { FULL_EVERY_S, SINCE_OVERLAP_S, cacheSettled, chunkRegionKey, confirmTags, drawCachedChunks, readChunks, resetShare, sceneDraws, setShareDeps } from '../terrainShare'
+import { FULL_EVERY_S, SINCE_OVERLAP_S, authorClaims, cacheSettled, chunkRead, chunkRegionKey, confirmTags, drawCachedChunks, readChunks, resetShare, sceneDraws, setShareDeps, surveyedForYou } from '../terrainShare'
 import { builderRecord, forgetBuilderRecords } from '../../lib/terrain/builderKey'
 import { chunkKey, chunkOf, type ChunkBase } from '../../lib/terrain/coords'
 import { generate } from '../../lib/terrain/generate'
@@ -333,6 +333,83 @@ describe('forged events', () => {
   })
 })
 
+describe('a draw from the device only draws', () => {
+  it('until the relay has read the chunk it is not read, not surveyed for you, and claims nothing; then it is', async () => {
+    const { base, at, airs } = await atHead()
+    const key = chunkKey(base)
+    const who = stranger()
+    await layerBy(who, base, { [airs[0]]: 8 }, nowS() - 60)
+    await readChunks([base])
+    await cacheSettled()
+    await settle(200)
+    expect(surveyedForYou(key)).toBe(true)
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((r) => { release = r })
+    reload({ query: async (f) => { asked.push(f); await gate; return held.filter((e) => matches(f, e)) } })
+    await drawCachedChunks([base])
+    await settle(200)
+    expect(terrainSession!.world.blockCs(...at(airs[0]))).toBe(8)
+    expect(chunkRead(key)).toBe(false)
+    expect(surveyedForYou(key)).toBe(false)
+    expect(authorClaims(key)).toEqual([])
+    const reading = readChunks([base])
+    release()
+    await reading
+    await settle(200)
+    expect(chunkRead(key)).toBe(true)
+    expect(surveyedForYou(key)).toBe(true)
+  })
+})
+
+describe('the device copy failing in other ways', () => {
+  it('a read of the device that never answers leaves the relay read to draw, soon', async () => {
+    const { base, at, airs } = await atHead()
+    const who = stranger()
+    await layerBy(who, base, { [airs[0]]: 8 }, nowS() - 60)
+    resetShare()
+    deps(null, { cache: { load: () => never(), save: async () => ({ missing: [] }) } })
+    sceneDraws(true)
+    const t0 = Date.now()
+    await readChunks([base])
+    await settle(200)
+    expect(Date.now() - t0).toBeLessThan(5000)
+    expect(terrainSession!.world.blockCs(...at(airs[0]))).toBe(8)
+  })
+
+  it('kept rows that fail their check are not drawn, and the chunk is read in full again (no since)', async () => {
+    const { base, at, airs } = await atHead()
+    const who = stranger()
+    await layerBy(who, base, { [airs[0]]: 8 }, nowS() - 60)
+    await readChunks([base])
+    await cacheSettled()
+    // The load-time check alone throws them out (candidates would let these real events through).
+    reload({ verifyMany: async () => [], query: async (f) => { asked.push(f); return never() }, keyStatus: async () => never() })
+    terrainShareHost.redisplay(chunkKey(base))
+    await drawCachedChunks([base])
+    await settle(200)
+    expect(terrainSession!.world.blockCs(...at(airs[0]))).toBe(EMPTY)
+    reload({ verifyMany: async () => [] })
+    await readChunks([base])
+    expect(asked.filter((f) => f.kinds?.includes(LAYER_KIND)).every((f) => f.since === undefined)).toBe(true)
+  })
+
+  it('a write that fails is written whole on a later read', async () => {
+    const { base } = await atHead()
+    const who = stranger()
+    await layerBy(who, base, { [16]: 8 }, nowS() - 60)
+    const inner = new LayerCache()
+    let fail = true
+    deps(null, { cache: { load: (o, ids) => inner.load(o, ids), save: async (o, w) => { if (fail) { fail = false; throw new Error('write failed') } return inner.save(o, w) } } })
+    await readChunks([base])
+    await cacheSettled()
+    const id = chunkRegionKey(base).lookupId
+    expect((await new LayerCache().load(me(), [id])).chunks.has(id)).toBe(false)
+    await readChunks([base])
+    await cacheSettled()
+    expect((await new LayerCache().load(me(), [id])).chunks.get(id)!.events).toHaveLength(1)
+  })
+})
+
 describe('no IndexedDB, or one that fails', () => {
   it('a cache that cannot open, and one whose reads and writes throw, leave the relay read as it was', async () => {
     const { base, at, airs } = await atHead()
@@ -411,6 +488,13 @@ describe('the store: bounded, per identity, and a full disk', () => {
     expect((await new LayerCache().load(B, [lid(5)])).chunks.get(lid(5))!.events).toHaveLength(1)
   })
 
+  it('a chunk let go, written again with its times alone, is not made up as read and empty: it is reported missing', async () => {
+    const c = new LayerCache()
+    const r = await c.save(A, { chunks: [{ lookupId: lid(9), readAt: 5, fullAt: 5, visited: 5 }], verdicts: [], voids: [] })
+    expect(r.missing).toEqual([lid(9)])
+    expect((await new LayerCache().load(A, [lid(9)])).chunks.size).toBe(0)
+  })
+
   it('a full disk makes room (the oldest quarter) and the write after goes in; a database that cannot open is a miss', async () => {
     const c = new LayerCache(openLayerCacheDb, { maxBytes: 1e9, maxChunks: 1000 })
     for (const n of [1, 2, 3, 4]) await c.save(A, { chunks: [chunk(lid(n), [eventFor(lid(n), AUTH)], n)], verdicts: [], voids: [] })
@@ -424,14 +508,14 @@ describe('the store: bounded, per identity, and a full disk', () => {
       return put.apply(this, a)
     }
     try {
-      await expect(c.save(A, { chunks: [chunk(lid(5), [eventFor(lid(5), AUTH)], 5)], verdicts: [], voids: [] })).resolves.toBeUndefined()
+      await expect(c.save(A, { chunks: [chunk(lid(5), [eventFor(lid(5), AUTH)], 5)], verdicts: [], voids: [] })).rejects.toThrow()
     } finally { proto.put = put }
     await c.save(A, { chunks: [chunk(lid(5), [eventFor(lid(5), AUTH)], 5)], verdicts: [], voids: [] })
     const got = await new LayerCache().load(A, [lid(1), lid(2), lid(3), lid(4), lid(5)])
     expect([...got.chunks.keys()].sort()).toEqual([lid(2), lid(3), lid(4), lid(5)])
 
     const none = new LayerCache(() => Promise.reject(new Error('no IndexedDB')))
-    await expect(none.save(A, { chunks: [chunk(lid(1), [], 1)], verdicts: [], voids: [] })).resolves.toBeUndefined()
+    await expect(none.save(A, { chunks: [chunk(lid(1), [], 1)], verdicts: [], voids: [] })).resolves.toEqual({ missing: [] })
     expect((await none.load(A, [lid(1)])).chunks.size).toBe(0)
   })
 })

@@ -21,7 +21,7 @@
  * not), and the arrow sits under it.
  */
 
-import type { ReactNode } from 'react'
+import { useCallback, useRef, type ReactNode } from 'react'
 
 export type InstrumentGroup = 'row' | 'return' | 'status' | 'toast'
 
@@ -39,4 +39,27 @@ export function InstrumentStack({ groups, folded = false }: { groups: Partial<Re
       ))}
     </>
   )
+}
+
+/**
+ * The status row's real height on the stack, as `--statusrow-h` (the row wraps beside TERRAIN's big compass on a
+ * narrow phone): the panels it opens lie under all of it, and their height cap counts it (styles.css .hudpanel).
+ * A callback ref for the stack; it follows the stack's size, which the row's wrapping changes.
+ */
+export function useStatusRowHeight(): (el: HTMLElement | null) => void {
+  const stop = useRef<(() => void) | null>(null)
+  return useCallback((el: HTMLElement | null) => {
+    stop.current?.()
+    stop.current = null
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const measure = (): void => {
+      const row = el.querySelector<HTMLElement>('.statusrow')
+      if (row && row.offsetHeight > 0) el.style.setProperty('--statusrow-h', `${row.offsetHeight}px`)
+      else el.style.removeProperty('--statusrow-h')
+    }
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    measure()
+    stop.current = () => ro.disconnect()
+  }, [])
 }

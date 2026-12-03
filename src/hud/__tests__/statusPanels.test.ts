@@ -5,7 +5,7 @@
  * or a key alike, since each goes through its own flag.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { setStatusPanel, useStatusPanel } from '../statusPanels'
+import { setStatusPanel, tapIsOutside, useStatusPanel } from '../statusPanels'
 import { useChainUi } from '../../store/useChainUi'
 import { useShards } from '../../store/useShards'
 import { useHyperspace } from '../../store/useHyperspace'
@@ -66,5 +66,17 @@ describe('one status-row panel open at a time', () => {
     expect(useHyperspace.getState().scrubHeight).toBeNull()
     setStatusPanel('people', true)
     expect(useStatusPanel.getState().open).toBe('people')
+  })
+})
+
+describe('a tap outside closes the LIVE switch (it lies over BUILD\'s bar while open)', () => {
+  // Stand-in nodes: a wrap holding the dot and the panel, a dialog it opened (portalled out), and the scene.
+  const node = (inside: boolean, dialog = false) => ({ inside, closest: (sel: string) => (dialog && sel.includes('.modal') ? {} : null) })
+  const wrap = { contains: (n: unknown) => (n as { inside: boolean }).inside }
+  it('is outside on the scene or another chip, never on the dot, its panel, or a confirmation it opened', () => {
+    expect(tapIsOutside(wrap, node(false) as never)).toBe(true)
+    expect(tapIsOutside(wrap, node(true) as never)).toBe(false)
+    expect(tapIsOutside(wrap, node(false, true) as never)).toBe(false)
+    expect(tapIsOutside(null, node(false) as never)).toBe(false)
   })
 })

@@ -31,7 +31,7 @@ vi.mock('../../lib/relay', () => ({
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { NO_CHARGES, setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
-import { BLAST_WAIT_MAX_MS, BLAST_WAIT_MS, FIZZLED, FIZZLED_FAR, FIZZLED_STALE, FIZZLED_UNLOADED, useQuarry } from '../useQuarry'
+import { BLAST_WAIT_MAX_MS, BLAST_WAIT_MS, FIZZLED, FIZZLED_FAR, FIZZLED_STALE, FIZZLED_UNLOADED, sweepStaleCharges, useQuarry } from '../useQuarry'
 import { quarryHooks } from '../quarryHooks'
 import { META, QUARRY_ID, addDrops, dropRowKey, carryDrops, emptyInventory, isQuarry, openTerrainDb, addCharge, placeable, readCharges, readDrops, takeCharge, tidyInventory, withCharges, withCompiler, withoutCompiler } from '../../lib/terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
@@ -458,13 +458,15 @@ describe('review of #1104', () => {
     expect(T().message).toBe(FIZZLED)
     await settle(60)
     expect(await keptKeys()).toContain('armed-in-another-tab')
-    // One armed here goes with its stored copy.
+    // This tab is done with it, though: back as you, a field read again never lights it here (follow-up of #1104).
     as(A)
     if (T().active) await T().exit()
     reload()
     await openSurveyed()
-    await vi.waitFor(() => expect(Q().charges.length).toBeGreaterThan(0))
-    useQuarry.setState({ charges: [] })
+    await settle(150)
+    expect(Q().charges).toEqual([])
+    expect(await keptKeys()).toContain('armed-in-another-tab')
+    // One armed here goes with its stored copy.
     const g = groundAt(8, 8)
     expect(Q().arm([g[0], g[1] + 1, g[2]])).toBe(true)
     const mine = Q().charges[0].key
@@ -508,6 +510,47 @@ describe('review of #1104', () => {
     expect(Q().charges).toEqual([])
     await takeCharge(db, A, row.key)
     db.close()
+  })
+
+  it('a tab asleep past a charge\'s end by more than two minutes: when its fuse fires late, it goes out with a word, never blasting late', async () => {
+    await openSurveyed()
+    const s = terrainSession!
+    const g = groundAt(6, 6)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    expect(Q().arm([g[0], g[1] + 1, g[2]])).toBe(true)
+    const c = Q().charges[0]
+    await vi.waitFor(async () => expect(await keptKeys()).toEqual([c.key]))
+    const ops = pendingOps()
+    // The wall clock moved on while the tab slept: armed more than FUSE_MS + KEPT_STALE_MS ago.
+    useQuarry.setState({ charges: [{ ...c, armedWall: Date.now() - FUSE_MS - KEPT_STALE_MS - 1000 }] })
+    await vi.advanceTimersByTimeAsync(FUSE_MS + 10)
+    await vi.waitFor(() => expect(Q().charges).toHaveLength(0))
+    expect(T().message).toBe(FIZZLED_STALE)
+    expect(s.world.blockCs(...g)).not.toBe(EMPTY)
+    expect(pendingOps()).toBe(ops)
+    expect(Q().drops).toEqual([])
+    await vi.waitFor(async () => expect(await keptKeys()).toEqual([]))
+  })
+
+  it('a tab coming back into view: a charge past its end by more than two minutes goes out at once, before any late fuse', async () => {
+    await openSurveyed()
+    const g = groundAt(6, 6)
+    expect(Q().arm([g[0], g[1] + 1, g[2]])).toBe(true)
+    const c = Q().charges[0]
+    await vi.waitFor(async () => expect(await keptKeys()).toEqual([c.key]))
+    // Within the time: nothing happens.
+    sweepStaleCharges()
+    expect(Q().charges).toHaveLength(1)
+    useQuarry.setState({ charges: [{ ...c, armedWall: Date.now() - FUSE_MS - KEPT_STALE_MS - 1000 }] })
+    sweepStaleCharges()
+    expect(Q().charges).toEqual([])
+    expect(T().message).toBe(FIZZLED_STALE)
+    expect(terrainSession!.world.blockCs(...g)).not.toBe(EMPTY)
+    await vi.waitFor(async () => expect(await keptKeys()).toEqual([]))
+    // Nor does a field read again light it.
+    for (const f of quarryHooks.fieldReady) f(terrainSession!)
+    await settle(80)
+    expect(Q().charges).toEqual([])
   })
 
   it('a charge kept from more than two minutes past its end goes out with a word instead of blasting; one within them still blasts', async () => {

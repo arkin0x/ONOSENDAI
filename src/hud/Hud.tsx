@@ -622,7 +622,8 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
 function Controls(): JSX.Element {
   const walking = useCyberspace((s) => s.walking)
   const viewing = useCyberspace((s) => s.viewing())
-  const building = useBuilder((s) => s.active)
+  // A placing session past the tour shows VIEW's keys (store/placeSession.ts).
+  const building = useBuilder((s) => s.active && !s.quiet)
   const scanning = useScan((s) => s.active)
   const terrain = useTerrain((s) => s.active)
   const mode = padMode(walking, building, viewing, scanning, terrain)

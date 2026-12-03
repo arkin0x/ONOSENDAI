@@ -16,7 +16,9 @@ import { copyLinedUp, useShards } from '../store/useShards'
 import { useWorkshop } from '../store/useWorkshop'
 import { useBuilder } from '../store/useBuilder'
 import { Explanation } from './Explanation'
-import { Rss, Wrench } from 'lucide-react'
+import { PackagePlus, Rss, Wrench } from 'lucide-react'
+import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
+import { togglePlacing } from '../store/placeSession'
 import { bagsOf, useStash } from './stash'
 import { BagRow } from './StashModals'
 
@@ -43,6 +45,7 @@ export function ShardsPanel(): JSX.Element {
   const mine = useShards((s) => s.mine)
   const scanning = useShards((s) => s.scanning)
   const building = useBuilder((s) => s.active)
+  const retired = useEffectiveModes() === MAIN_VIEW_MODES
   // EXIT BUILD waits for a lined-up deploy to be hidden or canceled, as B
   // and the bar's EXIT do (useBuilder `exit`).
   // A copy lined up after a placement does not hold it: EXIT stands it down.
@@ -76,13 +79,23 @@ export function ShardsPanel(): JSX.Element {
           </button>
           {/* BUILD mode, beside the workshop it is the other half of: the
               workshop makes objects, the Builder places them (useBuilder). */}
-          <button
+          {retired ? (
+            // Past the tour BUILD is no mode (owner, 2026-12-03): PLACE opens VIEW (at MAIN's crosshair from MAIN) with
+            // what can be placed at its cursor (store/placeSession.ts).
+            <button
+              className={`avatars__go shards__compose-open shards__build ${building ? 'is-on' : ''}`}
+              aria-pressed={building}
+              disabled={building && deploying}
+              onClick={() => { togglePlacing() }}
+              title={building && deploying ? 'Place or cancel what is lined up first' : building ? 'Close PLACE HERE: VIEW stays' : 'Place objects and messages at the view\'s cursor, or where you are looking in MAIN'}
+            ><PackagePlus className="shards__build-icon" size={13} strokeWidth={2.5} aria-hidden /> {building ? 'DONE PLACING' : 'PLACE'}</button>
+          ) : <button
             className={`avatars__go shards__compose-open shards__build ${building ? 'is-on' : ''}`}
             aria-pressed={building}
             disabled={building && deploying}
             onClick={() => useBuilder.getState().toggle()}
             title={building && deploying ? 'Hide or cancel the deploy first; leaving build mode would cancel it' : building ? 'Leave build mode, back to HOP at your avatar (B)' : 'Place objects and messages anywhere, without moving your avatar (B)'}
-          >{building ? 'EXIT BUILD' : <><Wrench className="shards__build-icon" size={13} strokeWidth={2.5} aria-hidden /> BUILD</>}</button>
+          >{building ? 'EXIT BUILD' : <><Wrench className="shards__build-icon" size={13} strokeWidth={2.5} aria-hidden /> BUILD</>}</button>}
         </div>
       </div>
 

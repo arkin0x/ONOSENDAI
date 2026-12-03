@@ -123,11 +123,33 @@ import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { depName, useStash } from '../hud/stash'
 import { registerEscape } from '../hooks/useEscape'
 import { buildPlane, buildStepOf, placedCursor } from '../lib/buildCursor'
+import type { Plane } from 'cyberspace-core'
+import type { Position } from '../lib/space'
 import { landFly } from '../lib/viewFly'
 import { positionHex } from '../lib/events'
 import { useRegion } from './useRegion'
 import { useSecrets } from './useSecrets'
 import { resetDoorReturn } from '../lib/doorReturn'
+
+/**
+ * Whether BUILD is retired as a mode for the player on screen (past the tour: store/modeOrder.ts customModesApply),
+ * and how a placing session opens its VIEW on a place. Both are handed in by store/placeSession.ts, which can read the
+ * mode list and VIEW's toggle; this store cannot import them without a cycle. Until then, BUILD is a mode as before.
+ */
+let buildRetired: () => boolean = () => false
+let openPlaceView: ((at: Position, plane: Plane, label: string, scaleExp?: number) => void) | null = null
+let keepPlacingView: () => void = () => {}
+export function setPlacingHooks(h: { retired: () => boolean; openView: (at: Position, plane: Plane, label: string, scaleExp?: number) => void; ended: () => void }): void {
+  buildRetired = h.retired
+  openPlaceView = h.openView
+  keepPlacingView = h.ended
+}
+
+/** Look at a placed thing before moving or adding to it: VIEW on it past the tour (a placing session), else a plain look. */
+function lookAtPlaced(at: Position, plane: Plane, label: string, scaleExp: number): void {
+  if (buildRetired() && openPlaceView) openPlaceView(at, plane, label, scaleExp)
+  else useCyberspace.getState().focusItem(at, plane, label, scaleExp)
+}
 
 /** How a session of BUILD mode began: the BUILD control (or B), or a DEPLOY. */
 export type BuildEntry = 'build' | 'deploy'
@@ -138,6 +160,13 @@ export const BUILD_FOCUS_LABEL = 'BUILD'
 export interface BuilderState {
   /** BUILD mode is on: the free view is the build cursor and placements land there. */
   active: boolean
+  /**
+   * A placing session, not a mode (owner, 2026-12-03: only MAIN and VIEW; PROPOSAL-v2.md phase 5): past the tour the
+   * Builder still does the work under the deploy cards (the cursor, STEP, rooms, AGAIN), but nothing names it BUILD.
+   * It begins in VIEW (store/placeSession.ts opens one at MAIN's crosshair first), shows VIEW's pad and the PLACE
+   * chooser in place of the BUILD bar, ends when what it placed is done, and leaves VIEW standing.
+   */
+  quiet: boolean
   /** How this session began; null while the mode is off. */
   via: BuildEntry | null
   /**
@@ -264,6 +293,7 @@ function settleView(scrub: number | null, home = false, keepCursor = false): voi
 
 export const useBuilder = create<BuilderState>((set, get) => ({
   active: false,
+  quiet: false,
   via: null,
   leftAvatar: false,
   messageDraft: null,
@@ -323,7 +353,7 @@ export const useBuilder = create<BuilderState>((set, get) => ({
     if (cs.spectate !== null || cs.exploreIndex !== null) {
       const scrub = cs.exploreIndex
       cs.driveHere(BUILD_FOCUS_LABEL)
-      set({ active: true, via, scrub, leftAvatar: !onAvatar(useCyberspace.getState()) })
+      set({ active: true, quiet: buildRetired(), via, scrub, leftAvatar: !onAvatar(useCyberspace.getState()) })
       return
     }
     const looking = cs.focus !== null && !wholeCube(cs)
@@ -331,7 +361,7 @@ export const useBuilder = create<BuilderState>((set, get) => ({
     else if (!cs.focus?.drive) cs.focusOn(cs.anchor, cs.anchorPlane, BUILD_FOCUS_LABEL, undefined, true)
     // A VIEW framed on the thing frames the build cursor's cell, as BUILD always has.
     else if (cs.focus.fit || cs.focus.item) useCyberspace.setState({ focus: { ...cs.focus, fit: undefined, item: undefined } })
-    set({ active: true, via, scrub: null, leftAvatar: !onAvatar(useCyberspace.getState()) })
+    set({ active: true, quiet: buildRetired(), via, scrub: null, leftAvatar: !onAvatar(useCyberspace.getState()) })
   },
 
   exit: (opts) => {
@@ -342,9 +372,12 @@ export const useBuilder = create<BuilderState>((set, get) => ({
     if (copyLinedUp(useShards.getState())) useShards.getState().cancelDeploy()
     if (!get().active || useShards.getState().pending) return
     const scrub = get().scrub
+    // A placing session leaves VIEW standing where it was: it was never a mode of its own.
+    const quiet = get().quiet
     // Off first, so the view change below is not read as the view ending
     // under a live build mode.
-    set({ active: false, via: null, leftAvatar: false, scrub: null })
+    set({ active: false, quiet: false, via: null, leftAvatar: false, scrub: null })
+    if (quiet) { keepPlacingView(); return }
     settleView(scrub, opts?.handoff !== true, opts?.keepCursor === true)
   },
 
@@ -486,7 +519,7 @@ useShards.subscribe((s, prev) => {
   // this reads that as the deploy ending.
   if (s.pending !== null && s.deployStatus === 'done' && prev.deployStatus === 'working') {
     const w = useBuilder.getState()
-    if (!w.active || (w.via === 'deploy' && !w.leftAvatar)) {
+    if (!w.active || (w.via === 'deploy' && !w.leftAvatar && !w.quiet)) {
       useShards.setState({ pending: null, placedLast: null })
       return
     }
@@ -497,7 +530,8 @@ useShards.subscribe((s, prev) => {
   // a move.
   // A new deploy, not only the first: one lined up while an earlier one is
   // still hiding after the mode ended starts the mode again too.
-  if (s.pending !== null && s.pending !== prev.pending && !useBuilder.getState().active) useBuilder.getState().enter('deploy')
+  // Past the tour the placing session opens VIEW first, at MAIN's crosshair when it starts there (store/placeSession.ts).
+  if (s.pending !== null && s.pending !== prev.pending && !useBuilder.getState().active && !buildRetired()) useBuilder.getState().enter('deploy')
   // CANCEL on a deploy from the workshop goes back to the workshop, not to
   // BUILD mode and then the view (arkinox, 2026-10-16): the mode the deploy
   // turned on ends with it, wherever the cursor went, and the bench reopens
@@ -557,7 +591,7 @@ export function movePlaced(eventId: string): void {
   const at = positionOf(d)
   const step = placedStep(at, d.height)
   const zoom = Math.max(d.shard?.unit ?? 0, step)
-  useCyberspace.getState().focusItem(at, d.plane, d.type === 'shard' ? d.shard?.name || 'shard' : depName(d), zoom)
+  lookAtPlaced(at, d.plane, d.type === 'shard' ? d.shard?.name || 'shard' : depName(d), zoom)
   if (d.type === 'shard') shards.startEditShard(eventId)
   else if (d.type === 'chest') shards.startMoveChest(eventId)
   else shards.startMoveItem(eventId)
@@ -610,7 +644,7 @@ export function addToRoom(eventId: string): void {
   const b = useBuilder.getState()
   if (b.active) b.exit({ handoff: true })
   const at = positionOf(d)
-  useCyberspace.getState().focusItem(at, d.plane, d.chest?.name || 'door', placedStep(at, height))
+  lookAtPlaced(at, d.plane, d.chest?.name || 'door', placedStep(at, height))
   useBuilder.getState().enter('build')
   useShards.setState({ deployInto: height })
 }

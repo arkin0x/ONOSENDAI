@@ -9,7 +9,7 @@
  * through the entries that already exist (useShards startDeployShard,
  * placeFromItems, lib/blueprint/place.ts startPlaceBlueprint; a seed opens
  * SEED's composer on its DNA, which plants through startDeploySeed). VIEW
- * goes on into BUILD where it looks (padMode viewToBuild); after a placement
+ * goes on into a placing session where it looks (store/placeSession.ts; padMode viewToBuild); after a placement
  * the same thing is lined up again with ×N (useShards `placedLast`): that is
  * AGAIN, the cards stay docked. DONE, CANCEL or Esc end it, and you are back
  * in MAIN, TERRAIN's own way back kept.

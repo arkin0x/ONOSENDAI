@@ -19,7 +19,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure
 import { toPayload, type ShardModel } from 'sno-core/shards'
 import { BAG_SAFE_BYTES, signedBytes } from '../bagSize'
 import { OBJECT_PREVIEW, chestInnerTemplate, chestItemOf, type ChestItem } from '../hidden'
-import { builtInLook, builtInLookTags, drawnLook, forgetSealedLooks, lookOf, lookTagsOf, sealedLookAddress, sealedLooksKept, sealedLooksVersion, setSealedLookFetch, MAX_LOOK_BYTES } from '../looks'
+import { builtInLook, builtInLookTags, drawnLook, forgetSealedLooks, heldSealedLook, lookOf, lookTagsOf, sealedLookAddress, sealedLooksKept, sealedLooksVersion, onSealedLooks, setSealedLookFetch, MAX_LOOK_BYTES } from '../looks'
 import { LOOK_NOT_FETCHED, sealLookTags, sealedLookAddresses, sealedLookLimit, sealedLookPayload, type SealLooksIo } from '../sealedLooks'
 import { bytesToHex, type EventTemplate, type NostrEvent } from '../events'
 import { forgeKey, openWithSecret, sealEntries } from '../chests'
@@ -242,11 +242,22 @@ describe('reading a sealed look', () => {
     let answer: NostrEvent | null = null
     setSealedLookFetch(async () => answer)
     const subject = { type: 'chest', event, bagKeyHex: bytesToHex(key) }
-    const flush = async (): Promise<void> => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)) }
+    // The lookup's own end, not a count of ticks: when this chest's look (its address under this bag key) lands,
+    // missing or ready, however long the decryption takes under load (it failed full suites when it waited a fixed
+    // 50 ticks). Any other look moving the version is not it.
+    const [address] = sealedLookAddresses(event.tags, PK)
+    expect(address).toBeTruthy()
+    const landed = (): Promise<void> => new Promise((r) => {
+      const off = onSealedLooks(() => {
+        const s = heldSealedLook(address, subject.bagKeyHex)
+        if (s && s.state !== 'loading') { off(); r() }
+      })
+    })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     try {
+      const missed = landed()
       lookOf(subject)
-      await flush()
+      await missed
       expect(lookOf(subject)).toBe(builtInLook('treasure'))
       answer = objects[0]
       // Within the minute it stays missing; the minute's wake-up has whoever drew it read again.
@@ -254,8 +265,9 @@ describe('reading a sealed look', () => {
       const v = sealedLooksVersion()
       vi.advanceTimersByTime(60_000)
       expect(sealedLooksVersion()).toBeGreaterThan(v)
+      const found = landed()
       lookOf(subject)
-      await flush()
+      await found
       expect(lookOf(subject)!.closed.vertices.length).toBe(model.vertices.length)
     } finally {
       vi.useRealTimers()

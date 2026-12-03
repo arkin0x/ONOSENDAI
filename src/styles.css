@@ -906,7 +906,7 @@ body {
   z-index: var(--hudpanel-z);
   --fill: var(--hudplate-panel);
   /* --hudpanel-top: how far under the stack's top the panel starts (under the row, unless it says otherwise). */
-  max-height: calc(100dvh - max(12px, env(safe-area-inset-top, 0px)) - var(--hudpanel-top, calc(var(--row-h, 44px) + 6px)) - var(--hudpanel-bottom));
+  max-height: calc(100dvh - max(12px, env(safe-area-inset-top, 0px)) - var(--hudpanel-top, calc(var(--statusrow-h, var(--row-h, 44px)) + 6px)) - var(--hudpanel-bottom));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -1152,6 +1152,11 @@ body {
 .bits__toggle:focus-visible { outline: none; }
 .bits__toggle:focus-visible .bits__plate { --border-w: 2px; --border-c: #fff; }
 
+.bits { position: relative; }
+/* The opened readout laid over what is under XOR BITS (.hudpanel: above every chip, capped, nothing moves), on the
+   HUD plate so its glyphs read over the chips it covers. */
+.bits__grid.hudplate { font-family: inherit; letter-spacing: normal; color: inherit; text-shadow: inherit; }
+.bits__grid.hudpanel { position: absolute; top: calc(100% + 4px); left: 0; padding: 8px 10px; width: max-content; max-width: calc(100vw - var(--instruments-x) - 12px); box-sizing: border-box; }
 .bits__grid {
   display: flex;
   flex-direction: column;
@@ -7797,6 +7802,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   box-shadow: 0 0 8px #f7931a;
 }
 
+.linescrub { position: relative; }
+/* The scrubber's body laid over what is under its chip (.hudpanel: above every chip, capped, nothing moves). */
+.linescrub .explorer__body { position: absolute; top: calc(100% + 6px); left: 0; }
 .linescrub .explorer__body {
   /* The border stays the chain explorer's color on purpose: the two
      expanded rails are the same instrument pointed at different lines.
@@ -18562,7 +18570,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
    inside the panel's height. */
 .presence--drop {
   position: absolute;
-  top: calc(var(--row-h) + 6px);
+  /* Under the whole row, wrapped or not (the row is its containing block). */
+  top: calc(100% + 6px);
   left: 0;
   width: max-content;
   min-width: 220px;
@@ -18620,10 +18629,10 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .hudnotice:focus-visible { --border-w: 2px; --border-c: #fff; }
 .explorer.linescrub:empty { display: none; }
 /* The fluid pause's word: under the row now, a line of its own (it stood beside the chip, where NEARBY is). */
-/* The fluid pause's word: laid over the space under the chain chip, absolutely placed, no pointer, so its pauses and
+/* The fluid pause's word: laid over the space under the status row (wrapped or not: the row is the explorer's height), absolutely placed, no pointer, so its pauses and
    returns during WALK move nothing (it stood beside the chip, where NEARBY is now). */
 .explorer:has(> .fluidnote) { position: relative; }
-.explorer > .fluidnote { left: 0; top: calc(var(--row-h) + 6px); transform: none; z-index: 4; max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve)); }
+.explorer > .fluidnote { left: 0; top: calc(100% + 6px); transform: none; z-index: 4; max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve)); }
 /* While it shows, the notice line under it steps out of sight and out of reach, its place kept: a notice under the
    note can never take a tap meant for the note (review of #1081), and nothing moves as the note comes and goes. */
 .explorer:has(> .fluidnote.is-on) ~ .hudnotices { visibility: hidden; pointer-events: none; }
@@ -18633,7 +18642,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .hudnotices__first { display: flex; gap: 6px; max-width: 100%; }
 /* The +N list open: the other notices on a panel laid over what is under the line (.hudpanel). */
 .hudnotices { position: relative; }
-.hudnotices__rest { --hudpanel-top: calc(var(--row-h, 44px) * 2 + 18px); position: absolute; top: calc(100% + 6px); left: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 6px; width: max-content; max-width: calc(100vw - var(--instruments-x) - 12px); pointer-events: auto; }
+.hudnotices__rest { --hudpanel-top: calc(var(--statusrow-h, var(--row-h, 44px)) + var(--row-h, 44px) + 18px); position: absolute; top: calc(100% + 6px); left: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 6px; width: max-content; max-width: calc(100vw - var(--instruments-x) - 12px); pointer-events: auto; }
 .hudnotices__more {
   border: 0;
   pointer-events: auto;
@@ -18654,7 +18663,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .hudnotices__more:focus-visible { --border-w: 2px; --border-c: #fff; }
 /* LOCAL and LIVE where the chain chip is not drawn (BUILD, ?nochip=1, the tour): the dot, its switch dropping under the row. */
-.livechip__drop { position: absolute; top: calc(var(--row-h) + 6px); left: 0; width: max-content; }
+.livechip__drop { position: absolute; top: calc(100% + 6px); left: 0; width: max-content; }
+/* It stops short of the compass column, as the explorer does (at 360 it lay over the D-SPACE chip in BUILD). */
+.livechip__drop { max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)); box-sizing: border-box; }
 /* Why the view menu's HYPERSPACE is greyed: the line's own words under it. */
 .hyper__why { display: block; margin-left: 6px; font-size: 8px; letter-spacing: 0.12em; color: var(--dim); }
 /* The open chip: LOCAL and LIVE first, then the counts the closed chip no longer prints. */
@@ -18663,7 +18674,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .explorer__chiprow ~ .explorer__body { max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)); }
 /* The CHAIN chip's explorer, laid over what is under the row (.hudpanel), never pushing it: from the row's left edge. */
 .explorer:has(> .explorer__chiprow) { position: relative; }
-.explorer__chiprow ~ .explorer__body { position: absolute; top: calc(var(--row-h) + 6px); left: 0; width: max-content; }
+.explorer__chiprow ~ .explorer__body { position: absolute; top: calc(100% + 6px); left: 0; width: max-content; box-sizing: border-box; }
 .liveswitch { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid rgba(0, 229, 255, 0.18); }
 .liveswitch:last-child { padding-bottom: 0; border-bottom: 0; }
 .liveswitch__head { font-size: 8px; letter-spacing: 0.2em; color: var(--dim); }

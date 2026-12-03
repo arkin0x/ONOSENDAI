@@ -33,6 +33,7 @@ import { closeScrubber, getStopByHeight, getStopIndex, useHyperspace } from '../
 import { findStation } from '../lib/hyperspace/station'
 import { formatLatLon, viewStop } from './HyperspacePanel'
 import { useEscape } from '../hooks/useEscape'
+import { usePanelTop } from './statusPanels'
 import { clearRideDestination, setRideDestination } from '../store/destination'
 import { ChipRide } from './ChipRide'
 
@@ -148,6 +149,7 @@ export function LineScrubber(): JSX.Element {
 
   const ready = syncStatus === 'ready' && tipHeight !== null
   const open = scrubHeight !== null
+  const panelTop = usePanelTop()
   // Open, the scrubber is a chip on the Escape stack, closed the way H and
   // the chip close it (arkinox, 2026-10-01). The # box's own Escape, in the
   // field, still only closes the box.
@@ -252,8 +254,9 @@ export function LineScrubber(): JSX.Element {
         </button>
       )}
 
+      {/* Laid over what is under it (styles.css .hudpanel), capped above the bottom controls: nothing moves as it opens. */}
       {open && ready && (
-        <div className="explorer__body hudplate chamfered">
+        <div ref={panelTop} className="explorer__body hudplate hudpanel chamfered">
           <span className="linescrub__headline">{spectating ? 'THEIR STATION' : 'FROM YOUR STATION'}</span>
           <div className="linescrub__fromrow">
             <span className="explorer__type">{station ? `BLOCK ${station.height}` : 'NO BLOCKS YET'}</span>

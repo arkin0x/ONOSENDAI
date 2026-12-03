@@ -81,7 +81,7 @@ import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, useSurveyCard } fr
 import { useStarredChunks } from '../store/starredChunks'
 import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 import { TerrainDock, TerrainKeyLine } from './TerrainDock'
-import { HotbarSlots } from './Hotbar'
+import { HotbarSlots, tapSlot } from './Hotbar'
 import { heldInHand } from '../lib/terrain/hotbarSlots'
 import { PAST_REACH, useHeldAim } from '../store/hotbarPlace'
 
@@ -798,7 +798,7 @@ export function terrainKeys(on: EventTarget): () => void {
     if (e.code === UNLOCK_CODE && unlockByKey(e.repeat)) { take(); return }
     if (st.sheet) return
     const slot = slotKey(e.code)
-    if (slot !== null) { take(); st.selectSlot(slot); return }
+    if (slot !== null) { take(); tapSlot(slot); return }
     // K: the prize strip's TAKE ALL, while it shows (PrizePanel.tsx takeAllByKey); otherwise left alone.
     if (e.code === TAKE_ALL_CODE && !e.repeat && takeAllByKey()) { take(); return }
     // Space with G held: SAVED CHUNKS, never a jump (its repeats taken too). Otherwise noted, and left to WALK's jump.

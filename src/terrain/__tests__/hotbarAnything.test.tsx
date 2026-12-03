@@ -22,7 +22,7 @@ vi.mock('../../store/padMode', async (orig) => {
   }
 })
 
-import { setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
+import { HOTBAR_LOADING, setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { heldAt, slotOf, withHeld, type HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { HotbarSlots, tapSlot, useSlotMenu, useViewLine } from '../Hotbar'
@@ -94,6 +94,23 @@ describe('getting things into slots', () => {
     expect(heldAt(useTerrain.getState().inventory, 6)).toBeNull()
     drop({ [SLOT_DRAG_TYPE]: JSON.stringify(shardEntry) })
     expect(heldAt(useTerrain.getState().inventory, 6)).toEqual(shardEntry)
+  })
+
+  it('before the saved hotbar is read, TO SLOT, a key and a drag are refused with a word, never kept in memory to be lost', () => {
+    const cs = useCyberspace.getState()
+    setTerrainSession({ owner: cs.identity.pubkey || 'local', plane: cs.plane, kept: 'loading', db: null, pending: new Map(), ready: new Promise(() => {}), world: { origin: { ...cs.position } } } as unknown as TerrainSession)
+    expect(useTerrain.getState().toSlot(shardEntry, 4)).toBe(false)
+    expect(useTerrain.getState().message).toBe(HOTBAR_LOADING)
+    slotDropProps(6).onDrop({ ...fakeEvent, dataTransfer: { getData: () => JSON.stringify(shardEntry), types: [SLOT_DRAG_TYPE] } } as never)
+    expect(slotOf(useTerrain.getState().inventory, shardEntry)).toBe(-1)
+  })
+
+  it('a MOVE waiting lands on the next slot chosen by a tap or a number key in MAIN', () => {
+    useTerrain.setState({ inventory: { ...withHeld(bar([5]), shardEntry, 3), slot: 0 } })
+    useSlotMenu.setState({ open: null, moving: 3 })
+    tapSlot(5)
+    expect(heldAt(useTerrain.getState().inventory, 5)).toEqual(shardEntry)
+    expect(useSlotMenu.getState().moving).toBeNull()
   })
 
   it('the Compiler keeps slot 1: TO SLOT never offers it, and a drop there is refused with a word', () => {
@@ -196,6 +213,23 @@ describe('PLACE from a typed slot', () => {
     expect(pad.entered).toBe(1)
     expect(useTerrain.getState().from).toBe('view')
     expect(useHotbarReturn.getState().on).toBe(false)
+  })
+
+  it('a copy stood down and a new deploy lined up in its place: still in BUILD with the cards, and DONE still comes home', async () => {
+    useTerrain.setState({ inventory: withHeld(bar([5]), shardEntry, 1) })
+    setHeldAim('ok', { ...useCyberspace.getState().position, x: useCyberspace.getState().position.x + 3n }, 3)
+    placeHeldFromMain()
+    pad.mode = 'build'
+    const lined = useShards.getState().pending
+    // The copy goes (pending null) and the next is lined up before the queued way home runs.
+    useShards.setState({ pending: null })
+    useShards.setState({ pending: lined ? { ...lined } : null })
+    await settled()
+    expect(pad.entered).toBe(0)
+    expect(useHotbarReturn.getState().on).toBe(true)
+    useShards.setState({ pending: null })
+    await settled()
+    expect(pad.entered).toBe(1)
   })
 
   it('backToMain does nothing when no placement from the hotbar is on', () => {

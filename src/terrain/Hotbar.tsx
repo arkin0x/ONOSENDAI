@@ -183,6 +183,8 @@ export function HotbarSlots({ view = false, after }: { view?: boolean; after?: J
   const n = useTerrain((s) => s.inventory.hotbar.length)
   // A target marker on the screen's edge stands clear of the hotbar (hooks/useCover useGuard).
   const guardRef = useGuard()
+  // A long press's menu, or a MOVE waiting, goes with its bar (TERRAIN left, VIEW shut): never a stale prompt on the next.
+  useEffect(() => () => useSlotMenu.setState({ open: null, moving: null }), [])
   return (
     <div ref={guardRef} className={`terrain-hotbar${view ? ' terrain-hotbar--view' : ''}`} role="toolbar" aria-label="What you carry" data-chat-avoid>
       <SlotMenu />

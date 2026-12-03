@@ -69,7 +69,7 @@ import {
   FOLD_AT, HOTBAR_SLOTS, carriedInto, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, withCharges, withCompiler, withoutCompiler, writeHint, writeInventory, writeOps, writeSurveyed,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
-import { attachHeld, carriedHeld, emptiedSlot, movedSlot, toolSlot, withHeld, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { attachHeld, emptiedSlot, movedSlot, toolSlot, withHeld, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted } from '../lib/blueprint/devGrant'
 import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
@@ -151,6 +151,9 @@ export function setTerrainSession(s: TerrainSession | null): void {
   terrainSession = s
 }
 
+/** TO SLOT before the saved hotbar is read. */
+export const HOTBAR_LOADING = 'Your hotbar is still loading.'
+
 /** The zoom TERRAIN found, given back when it closes. */
 let zoomBefore: number | null = null
 
@@ -214,8 +217,6 @@ export interface TerrainState {
   emptySlot: (i: number) => void
   /** MOVE: slot `from`'s thing to slot `to`, `to`'s back to `from`. */
   moveSlot: (from: number, to: number) => void
-  /** Something of yours picked up, onto the bar from the left (hotbarSlots.ts carriedHeld). */
-  carryHeld: (entry: HeldEntry) => void
   /** The Compiler joins the bar in slot 1, kept for good (made from its recipe: lib/blueprint/smash.ts). */
   gainCompiler: () => void
   /** `n` more Quarry Charges (a compile of its recipe gives 7: lib/blueprint/smash.ts); they join the bar after the Compiler, kept for good. */
@@ -571,9 +572,11 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       restoreZoom()
     }
     if (s) {
+      // This field's inventory, taken now: an identity switched while the layers fold must not write its own here.
+      const inv = get().inventory
       // What waits is folded into its layers (the log keeps it either way).
       for (const key of [...s.pending.keys()]) await foldKey(s, key)
-      if (s.db) keep(writeInventory(s.db, s.owner, get().inventory))
+      if (s.db) keep(writeInventory(s.db, s.owner, inv))
       // Closing TERRAIN shares what waits (while LIVE).
       if (terrainSession === s) void terrainClosed()
     }
@@ -697,6 +700,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const inv = get().inventory
     const at = slot ?? inv.slot
     if (at < 0 || at >= HOTBAR_SLOTS) return false
+    // Not before the saved hotbar is read: the read would put it back as it was (TO SLOT, a key, a drag alike).
+    if (!fieldLoaded(terrainSession)) { get().say(HOTBAR_LOADING); return false }
     if (toolSlot(inv, at)) { get().say(isCompiler(inv.hotbar[at]) ? 'Slot 1 holds the Compiler.' : `Slot ${at + 1} holds the Quarry Charges.`); return false }
     const next = withHeld(inv, entry, at)
     if (next === inv) return false
@@ -706,21 +711,17 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   },
 
   emptySlot: (i) => {
+    if (!fieldLoaded(terrainSession)) return
     const inv = get().inventory
     const next = emptiedSlot(inv, i)
     if (next !== inv) saveInventory(next)
   },
 
   moveSlot: (from, to) => {
+    if (!fieldLoaded(terrainSession)) return
     const inv = get().inventory
     if (toolSlot(inv, from) || toolSlot(inv, to)) { get().say('The Compiler and its charges keep their slots.'); return }
     const next = movedSlot(inv, from, to)
-    if (next !== inv) saveInventory(next)
-  },
-
-  carryHeld: (entry) => {
-    const inv = get().inventory
-    const next = carriedHeld(inv, entry)
     if (next !== inv) saveInventory(next)
   },
 

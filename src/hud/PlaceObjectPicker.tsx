@@ -140,7 +140,7 @@ function PickRow({ s, f, list }: { s: ShardModel; f: RowKit; list: ShardModel[] 
   const entry: HeldEntry | null = empty ? null : { kind: 'shard', id: s.id, name: s.name }
   const keys = useSlotKeys(entry)
   // The folder drag (ShardFolders) and the hotbar's ride on one drag: either target reads its own type.
-  const drag = entry && f.drag.draggable ? { ...f.drag, ...slotDragProps(entry, f.drag.onDragStart) } : f.drag
+  const drag = entry ? { ...f.drag, ...slotDragProps(entry, f.drag.onDragStart) } : f.drag
   return (
     <li {...drag} {...keys} className="objpick__item">
       <button className="objpick__row" disabled={empty} onClick={() => useStash.getState().deployModel(s.id, list.map(modelRef))} title={empty ? 'Nothing in it to place yet' : `Place "${s.name}"`}>

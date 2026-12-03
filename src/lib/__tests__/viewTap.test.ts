@@ -163,6 +163,33 @@ describe('a tap, a drag and an aim', () => {
   })
 })
 
+describe('a finger held on the HUD', () => {
+  it('makes a press on the scene a stray: no ghost, no tap, until it lifts', () => {
+    const g = new ViewTapGesture()
+    g.hudDown(7)
+    g.down(1, 100, 100, 0)
+    expect(g.showing).toBe(false)
+    expect(g.up(1, 100, 100, 60)).toBeNull()
+    g.hudUp(7)
+    g.down(2, 100, 100, 100)
+    expect(g.up(2, 100, 100, 150)).toBe('tap')
+  })
+
+  it('landing while a finger is on the scene ends that press as nothing', () => {
+    const g = new ViewTapGesture()
+    g.down(1, 100, 100, 0)
+    g.hudDown(7)
+    expect(g.up(1, 100, 100, 60)).toBeNull()
+    g.down(2, 100, 100, AIM_HOLD_MS + 100)
+    g.tick(AIM_HOLD_MS * 3)
+    expect(g.aiming).toBe(false)
+    // The page losing focus lets every finger go.
+    g.reset()
+    g.down(3, 100, 100, 2000)
+    expect(g.up(3, 100, 100, 2050)).toBe('tap')
+  })
+})
+
 describe('when a tap moves the cursor', () => {
   const s = (o: Partial<{ walking: boolean; viewing: boolean; drive: boolean }> = {}) => ({ walking: o.walking ?? false, viewing: () => o.viewing ?? true, canDrive: () => o.drive ?? true })
   const on = { finger: true, building: false, scanning: false, region: false, tv: false }

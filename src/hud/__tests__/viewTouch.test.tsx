@@ -55,9 +55,10 @@ vi.mock('zustand', async (importOriginal) => {
   return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
 })
 
-import { TouchControls } from '../TouchControls'
+import { NUDGE_CLICK_MS, TouchControls } from '../TouchControls'
 import { ViewFlyButtons } from '../ViewFlyButtons'
-import { goalButtonState } from '../GoalButton'
+import { goalButtonState, StarGoalGroup } from '../GoalButton'
+import { ChatDock } from '../ChatDock'
 import { PlaneChip } from '../PlaneChip'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
@@ -111,6 +112,10 @@ beforeEach(async () => {
   viewTap.pending = null
 })
 afterEach(() => { setFingerInput(false); S().clearFocus() })
+/** The cursor a few cells off your avatar in VIEW, whatever the input. */
+function placeViewCursorAnyway(): void {
+  useCyberspace.setState({ cursor: { ...S().cursor, x: S().cursor.x + 4n } })
+}
 
 describe('VIEW with a finger: the pad behind NUDGE, no CAMERA spheres', () => {
   it('a finger in VIEW: the pad shut behind NUDGE, the row on MAIN\'s slots, no spheres', () => {
@@ -170,6 +175,65 @@ describe('NUDGE', () => {
     expect(moved).toHaveLength(1)
     press(find(tree(TouchControls), 'nudgebtn')!)
     expect(useNudge.getState().open).toBe(false)
+  })
+})
+
+describe('NUDGE for a keyboard or a screen reader', () => {
+  it('a click with no press before it opens and shuts it; a finger\'s own click after its press is no second toggle', () => {
+    setFingerInput(true)
+    S().viewHere()
+    let btn = find(tree(TouchControls), 'nudgebtn')!
+    ;(btn.props.onPointerDown as (e: unknown) => void)({ preventDefault: () => {}, stopPropagation: () => {}, timeStamp: 5000 })
+    ;(btn.props.onClick as (e: unknown) => void)({ timeStamp: 5000 + 120 })
+    expect(useNudge.getState().open).toBe(true)
+    // TalkBack's double tap, Enter or Space: a click alone.
+    btn = find(tree(TouchControls), 'nudgebtn')!
+    ;(btn.props.onClick as (e: unknown) => void)({ timeStamp: 9000 })
+    expect(useNudge.getState().open).toBe(false)
+    ;(btn.props.onClick as (e: unknown) => void)({ timeStamp: 9000 + NUDGE_CLICK_MS + 1 })
+    expect(useNudge.getState().open).toBe(true)
+  })
+})
+
+describe('CHAT, the star and GOAL in VIEW with a finger', () => {
+  /** What ChatDock draws, folded, the cursor off your avatar. */
+  const dock = (): El[] => tree(ChatDock)
+  const isGroup = (e: El): boolean => e.type === StarGoalGroup
+
+  it('CHAT stays on its plate and the star and GOAL stand beside it; a mouse keeps the star in CHAT\'s place', () => {
+    S().viewHere()
+    placeViewCursorAnyway()
+    let els = dock()
+    expect(els.some(isGroup)).toBe(true)
+    expect(find(els, 'chatdock__chip')).toBeUndefined()
+    setFingerInput(true)
+    els = dock()
+    expect(els.some(isGroup)).toBe(true)
+    expect(find(els, 'chatdock__chip')).toBeDefined()
+  })
+
+  it('the star on column 3, right of CHAT; GOAL over the row, clear of NUDGE and of TERRAIN (BACK) at 360 and 375 wide', () => {
+    expect(rule('.app:has(.terraindock--view) .chatdock__chip.goalgroup')).toContain('display: contents;')
+    const star = rule('.app:has(.terraindock--view) .goalgroup > .chip.starchip')
+    expect(star).toContain('left: calc(50% - var(--dock-w) / 2 + 2 * (var(--dock-slot) + var(--dock-gap)));')
+    expect(star).toContain('width: var(--dock-slot);')
+    expect(rule('.terraindock__plate--star')).toContain('grid-column: 3;')
+    const goal = rule('.app:has(.terraindock--view) .goalgroup > .chip.goalchip')
+    expect(goal).toContain('left: calc(50% - var(--dock-w) / 2 + max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + 8px);')
+    expect(goal).toContain('bottom: var(--nudge-bottom);')
+    expect(rule('.app:has(.terraindock--view)')).toContain('--nudge-bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);')
+    expect(rule('.nudgebtn')).toContain('bottom: var(--nudge-bottom);')
+    for (const w of [360, 375]) {
+      const slot = Math.min(42, (w - 28) / 9), gap = 2
+      const dockLeft = (w - (9 * slot + 8 * gap)) / 2
+      const nudgeRight = dockLeft + Math.max(84, 2 * slot + gap)
+      const goalLeft = nudgeRight + 8
+      expect(goalLeft - nudgeRight).toBeGreaterThanOrEqual(8)
+      // The star stays inside column 3, left of TERRAIN (BACK)'s column 4.
+      const starRight = dockLeft + 3 * slot + 2 * gap
+      expect(dockLeft + 3 * (slot + gap) - starRight).toBe(gap)
+      expect(goalLeft + 44).toBeLessThan(w)
+    }
   })
 })
 

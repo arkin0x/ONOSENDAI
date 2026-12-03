@@ -6,6 +6,8 @@
  * pinch, lib/viewCamera.ts PanGesture), works out where a finger points, and
  * draws it while the finger is down:
  *
+ * - On a shard (nearer than any block under the finger): the shard's cell, as
+ *   its own tap puts the cursor there. A ghost cursor only.
  * - On a block of your field (within MAX_TAP_CELLS of the cursor): the cell on
  *   the face the finger points at, the cell a placed block would fill (the
  *   cursor's ray rules, lib/terrain/raycast.ts). A ghost cursor only.
@@ -20,11 +22,14 @@
  * still aims: the camera stands still (Scene.tsx), the ghost follows the
  * finger, and the lift places at once, the click after it dropped
  * (scene/sceneEvents.ts). A drag first is the camera's orbit, as before.
+ * A press on the scene while another finger is held on the HUD (a NUDGE
+ * arrow) is a stray and places nothing; the browser's long-press menu is
+ * kept off the scene, so it never cuts a held aim short.
  */
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { BoxGeometry, BufferGeometry, EdgesGeometry, Float32BufferAttribute, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, Raycaster, Vector2, Vector3, type Camera } from 'three'
+import { BoxGeometry, BufferGeometry, EdgesGeometry, Float32BufferAttribute, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, Raycaster, Vector2, Vector3, type Camera, type Object3D } from 'three'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { aimCentres, type Position } from '../lib/space'
 import { moveStepOf } from '../lib/buildCursor'
@@ -35,6 +40,7 @@ import { cellsFrom, cursorMovedBy, GRID_PATCH_CELLS, MAX_TAP_CELLS, viewTap, wor
 import { placeViewCursor, viewTouchNow } from '../hooks/useViewTouch'
 import { cellReaders, drawnScale, fieldMatrix, fieldVisible } from './TerrainLayer'
 import { NO_BLOOM_BLEND } from './shardFaces'
+import { nearestTapClaim } from './TapTarget'
 
 /** Where a finger points: the cell the cursor would go to, its centre in render space, and the work plane it lies on (null on a block). */
 export interface ViewTapAim {
@@ -54,9 +60,11 @@ const toward = new Vector3()
 /**
  * Where the finger at (clientX, clientY) on `canvas` points, seen by
  * `camera` (see the file's head), or null where it points at nothing the
- * cursor can go to.
+ * cursor can go to. `targets` are R3F's tap targets (its
+ * `internal.interaction`): a shard nearer than any block under the finger
+ * is where it points, its cell, as its own tap would put the cursor.
  */
-export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number, clientY: number): ViewTapAim | null {
+export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number, clientY: number, targets: ReadonlyArray<Object3D> = []): ViewTapAim | null {
   const s = useCyberspace.getState()
   const rect = canvas.getBoundingClientRect()
   if (!(rect.width > 0 && rect.height > 0)) return null
@@ -69,7 +77,13 @@ export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number,
   const o: Vec3 = [ray.ray.origin.x, ray.ray.origin.y, ray.ray.origin.z]
   const d: Vec3 = [ray.ray.direction.x, ray.ray.direction.y, ray.ray.direction.z]
 
+  // A shard under the finger (its tap target's own claim, as the click would judge it): its cell.
+  const claim = targets.length > 0 ? nearestTapClaim(ray, targets) : null
+  const shardAt = claim ? (claim.object.userData.aimAt as (() => Position | null) | undefined)?.() ?? null : null
+  const onShard = (): ViewTapAim => ({ position: shardAt!, render: aimCentres(shardAt!, origin, scale, axes).cell, plane: null })
+
   // A block of your field under the finger, within reach of the cursor: the face's cell.
+  let behindBlock = false
   const t = terrainSession
   if (t && fieldVisible(t, s.plane, drawnScale(), tvIsOn())) {
     fieldMatrix(t, axes, drawnScale(), field)
@@ -87,9 +101,15 @@ export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number,
         z: w.z + BigInt(hit.cell[2] + hit.normal[2]),
       }
       const render = aimCentres(position, origin, scale, axes).cell
+      // The block itself, how far from the eye: a shard nearer than it has the finger.
+      const solid = aimCentres({ x: w.x + BigInt(hit.cell[0]), y: w.y + BigInt(hit.cell[1]), z: w.z + BigInt(hit.cell[2]) }, origin, scale, axes).cell
+      const blockDistance = Math.hypot(solid[0] - o[0], solid[1] - o[1], solid[2] - o[2]) - 0.5
+      if (shardAt && claim!.distance <= blockDistance) return onShard()
+      behindBlock = true
       if (Math.hypot(render[0] - centre[0], render[1] - centre[1], render[2] - centre[2]) <= MAX_TAP_CELLS) return { position, render, plane: null }
     }
   }
+  if (shardAt && !behindBlock) return onShard()
 
   // Open space: the work plane through the cursor.
   camera.getWorldDirection(forward)
@@ -151,6 +171,14 @@ export function ViewTapLayer(): JSX.Element {
     const g = viewTap.gesture
     // Each event's own time, on performance.now()'s clock (the frame's tick reads that clock too).
     const stamp = (e: Event): number => (e.timeStamp > 0 ? e.timeStamp : performance.now())
+    // Fingers held on the HUD (a NUDGE arrow, a button): a press on the scene meanwhile is a stray, and places nothing.
+    const anyDown = (ev: Event): void => {
+      const e = ev as PointerEvent
+      if (e.pointerType !== 'touch' || (e.target instanceof Node && surface.contains(e.target))) return
+      g.hudDown(e.pointerId)
+      viewTap.pending = null
+    }
+    const anyUp = (ev: Event): void => { g.hudUp((ev as PointerEvent).pointerId) }
     const down = (ev: Event): void => {
       const e = ev as PointerEvent
       // A new touch (or a mouse press) forgets what the last one left.
@@ -159,6 +187,8 @@ export function ViewTapLayer(): JSX.Element {
       if (!viewTouchNow()) { g.clear(); return }
       g.down(e.pointerId, e.clientX, e.clientY, stamp(e))
     }
+    // The browser's long-press menu (Android Chrome) and callout (iOS Safari) would cut a held aim short.
+    const menu = (e: Event): void => { if (viewTouchNow()) e.preventDefault() }
     const move = (ev: Event): void => {
       const e = ev as PointerEvent
       if (e.pointerType !== 'touch') return
@@ -169,33 +199,42 @@ export function ViewTapLayer(): JSX.Element {
       if (e.pointerType !== 'touch') return
       const end = g.up(e.pointerId, e.clientX, e.clientY, stamp(e), e.type === 'pointercancel')
       if (!end || !viewTouchNow()) return
-      const aim = aimViewTap(get().camera, surface, e.clientX, e.clientY)
+      const st = get()
+      const aim = aimViewTap(st.camera, surface, e.clientX, e.clientY, st.internal.interaction)
       if (!aim) return
       if (end === 'tap') { viewTap.pending = aim.position; return }
       // An aim places on the lift; the click that follows is no tap on what lies under the finger.
       viewTap.aimed = true
       placeViewCursor(aim.position)
     }
-    const blur = (): void => { g.clear(); viewTap.pending = null }
+    const blur = (): void => { g.reset(); viewTap.pending = null }
     surface.addEventListener('pointerdown', down, { capture: true })
+    surface.addEventListener('contextmenu', menu, { capture: true })
+    document.addEventListener('pointerdown', anyDown, true)
+    document.addEventListener('pointerup', anyUp, true)
+    document.addEventListener('pointercancel', anyUp, true)
     document.addEventListener('pointermove', move, true)
     document.addEventListener('pointerup', up, true)
     document.addEventListener('pointercancel', up, true)
     window.addEventListener('blur', blur)
     return () => {
       surface.removeEventListener('pointerdown', down, { capture: true })
+      surface.removeEventListener('contextmenu', menu, { capture: true })
+      document.removeEventListener('pointerdown', anyDown, true)
+      document.removeEventListener('pointerup', anyUp, true)
+      document.removeEventListener('pointercancel', anyUp, true)
       document.removeEventListener('pointermove', move, true)
       document.removeEventListener('pointerup', up, true)
       document.removeEventListener('pointercancel', up, true)
       window.removeEventListener('blur', blur)
-      g.clear()
+      g.reset()
     }
   }, [gl, get])
 
   useFrame((state) => {
     const g = viewTap.gesture
     g.tick(performance.now())
-    const aim = g.showing && viewTouchNow() ? aimViewTap(state.camera, gl.domElement, g.x, g.y) : null
+    const aim = g.showing && viewTouchNow() ? aimViewTap(state.camera, gl.domElement, g.x, g.y, state.internal.interaction) : null
     marks.ghost.visible = marks.ghostFill.visible = aim !== null
     marks.grids.forEach((grid, i) => {
       grid.visible = aim !== null && aim.plane === i

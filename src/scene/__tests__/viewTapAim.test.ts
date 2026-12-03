@@ -8,7 +8,7 @@
  * shardOcclusion.test.tsx builds it) and a real camera; no renderer.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PerspectiveCamera, Vector3 } from 'three'
+import { Object3D, PerspectiveCamera, Vector3, type Intersection, type Ray, type Raycaster } from 'three'
 import { aimViewTap } from '../ViewTapLayer'
 import { useCyberspace } from '../../store/useCyberspace'
 import { setTerrainSession, type TerrainSession } from '../../store/useTerrain'
@@ -120,5 +120,43 @@ describe('a tap in open space', () => {
     // Looking down from above the slab's top, at open space beside it: no block on that ray, so the plane.
     const aim = aimViewTap(camera([0, 40, 10], [0, 0, 10]), canvas, SIZE / 2, SIZE / 2)!
     expect(aim.plane).toBe(1)
+  })
+})
+
+/**
+ * A stand-in for a shard's tap target (scene/TapTarget.tsx): it claims a tap
+ * `distance` along any ray, and a finger held on it puts the cursor at `at`.
+ */
+function shardTarget(distance: number, at: { x: bigint; y: bigint; z: bigint }): Object3D {
+  const o = new Object3D()
+  o.raycast = (_r: Raycaster, out: Intersection[]) => { out.push({ distance, object: o, point: new Vector3() } as Intersection) }
+  o.userData.tapJudge = (_ray: Ray, d: number) => ({ distance: d, soft: false })
+  o.userData.aimAt = () => at
+  return o
+}
+
+describe('a finger on a shard', () => {
+  const shardAt = { x: ANCHOR.x + 7n, y: ANCHOR.y + 2n, z: ANCHOR.z - 1n }
+
+  it('in open space: the shard\'s cell, what its tap does, shown as the ghost', () => {
+    const aim = aimViewTap(camera([0, 0, 12]), canvas, SIZE / 2 + 150, SIZE / 2 - 80, [shardTarget(9, shardAt)])!
+    expect(aim.plane).toBeNull()
+    expect(aim.position).toEqual(shardAt)
+  })
+
+  it('in front of a block: the shard; behind it: the block\'s face', () => {
+    setTerrainSession(session())
+    const side = axes.out.axis === 'z' ? axes.out.dir : 1
+    const cam = camera([0, 0, 10 * side], [0, 0, -5 * side])
+    // The slab's face is about 10.5 off: a shard 4 off stands in front of it, one 30 off behind it.
+    expect(aimViewTap(cam, canvas, SIZE / 2, SIZE / 2, [shardTarget(4, shardAt)])!.position).toEqual(shardAt)
+    const behind = aimViewTap(cam, canvas, SIZE / 2, SIZE / 2, [shardTarget(30, shardAt)])!
+    expect(off(behind.position)).toEqual([0, 0, 0])
+  })
+
+  it('a tap target that is no shard (no cell of its own) leaves the plane to it', () => {
+    const t = shardTarget(5, shardAt)
+    t.userData.aimAt = undefined
+    expect(aimViewTap(camera([0, 0, 12]), canvas, SIZE / 2 + 150, SIZE / 2 - 80, [t])!.plane).toBe(2)
   })
 })

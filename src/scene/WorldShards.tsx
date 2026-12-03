@@ -486,10 +486,12 @@ const PlacedShardBody = memo(function PlacedShardBody({ shardKey, shard, trusted
   const budget = useMemo(() => ({ key: shardKey, trusted, centre, scale }), [shardKey, trusted, centre, scale])
   // VIEW with a finger: the first tap puts the cursor on the shard's cell, a tap with the cursor already there opens it
   // (hooks/useViewTouch.ts shardTapMovesCursor).
+  // A finger held on it aims there too (scene/ViewTapLayer.tsx), and the ghost shows it while the finger is down.
+  const aimAt = useCallback(() => useShards.getState().drawnItems().find((w) => w.key === shardKey)?.at ?? null, [shardKey])
   const tap = useCallback(() => {
-    if (shardTapMovesCursor(useShards.getState().drawnItems().find((w) => w.key === shardKey)?.at ?? null)) return
+    if (shardTapMovesCursor(aimAt())) return
     useShards.getState().selectSecret(shardKey)
-  }, [shardKey])
+  }, [shardKey, aimAt])
   const softMoving = useMemo(() => moving && softModel(shard), [moving, shard])
   // Moving (EDIT): drawn as a ghost is, with ordinary blending, since a world
   // face writes its colour opaque whatever its opacity (ShardMesh TAG_BLEND),
@@ -514,7 +516,7 @@ const PlacedShardBody = memo(function PlacedShardBody({ shardKey, shard, trusted
       <WalkContactHint shardKey={shardKey} shard={shard} scale={scale} clip={clip} pose={pose} />
       {/* Not tappable while it moves: the ghost is the one being aimed. */}
       {/* Dimmed in build mode, a tap passes through it (BuildOccluders tapsPassThrough). */}
-      {!moving && tappable && <TapTarget measure={drawn} occluder={occludes ? shardKey : undefined} onTap={tap} />}
+      {!moving && tappable && <TapTarget measure={drawn} occluder={occludes ? shardKey : undefined} onTap={tap} aimAt={aimAt} />}
     </>
   )
 })

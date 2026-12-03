@@ -28,6 +28,7 @@
  * | moves past TAP_SLOP_PX first | an orbit (the camera's, as before) |
  * | stays still AIM_HOLD_MS, then slides | aiming: the ghost follows the finger, the camera stays still; the lift places (owner: "slide to adjust, lift to place") |
  * | a second finger lands | a pan or a pinch (the camera's) |
+ * | lands while another finger is held on the HUD | a stray: nothing (a NUDGE arrow held, a palm on the glass) |
  *
  * Render space here is the scene's: x, y and z are the view's right, up and
  * out axes (lib/space.ts ViewAxes), one unit a cell of the zoom. Pure numbers,
@@ -153,9 +154,12 @@ export class ViewTapGesture {
   private t0 = 0
   x = 0
   y = 0
+  /** Fingers held on the HUD (a NUDGE arrow, a button), not the scene. */
+  private hudFingers = new Set<number>()
 
-  /** A finger lands. The first starts a press; any other ends what was under way as nothing. */
+  /** A finger lands. The first starts a press; any other ends what was under way as nothing. A finger held on the HUD makes it a stray: nothing. */
   down(id: number, x: number, y: number, now: number): void {
+    if (this.hudFingers.size > 0) { this.clear(); return }
     if (this.phase !== 'idle' && id !== this.id) { this.phase = 'orbit'; return }
     this.id = id
     this.x0 = this.x = x
@@ -200,10 +204,27 @@ export class ViewTapGesture {
     return null
   }
 
+  /** A finger lands on the HUD instead: a press on the scene meanwhile places nothing, nor does one already down. */
+  hudDown(id: number): void {
+    this.hudFingers.add(id)
+    this.clear()
+  }
+
+  /** A finger lifts off the HUD (or anywhere: an id it never held is no matter). */
+  hudUp(id: number): void {
+    this.hudFingers.delete(id)
+  }
+
   /** Everything let go (the page lost focus, VIEW ended). */
   clear(): void {
     this.phase = 'idle'
     this.id = -1
+  }
+
+  /** The page lost focus: every finger counts as lifted. */
+  reset(): void {
+    this.clear()
+    this.hudFingers.clear()
   }
 
   /** The grid and the ghost show while the finger is down and still a tap or aiming. */

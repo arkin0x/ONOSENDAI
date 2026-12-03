@@ -282,6 +282,9 @@ export function padHold(b: PadKey): {
 const PAD_FOLDS: GuardFolds = { kind: 'keep', slot: 'pad' }
 const OPS_FOLDS: GuardFolds = { kind: 'keep', slot: 'ops' }
 
+/** How long after a press on NUDGE its click is that press's own (not a keyboard's or a screen reader's). */
+export const NUDGE_CLICK_MS = 1000
+
 export function TouchControls(): JSX.Element {
   // The pad and the block under it cover the scene from below: BUILD frames
   // the cursor above them (hooks/useCover). The target markers do not dodge
@@ -363,6 +366,8 @@ export function TouchControls(): JSX.Element {
   // VIEW with a finger: the pad behind NUDGE, the row on MAIN's slots (see the file's head).
   const viewTouch = useViewTouch()
   const nudgeOpen = useNudge((n) => n.open)
+  // When NUDGE was last pressed, so the click after a press is not a second toggle.
+  const nudgePressAt = useRef(-Infinity)
   useEffect(() => { if (!viewTouch) shutNudge() }, [viewTouch])
   // The row's buttons wear the house chamfer there, as MAIN's row does.
   const cham = viewTouch ? ' chamfered' : ''
@@ -656,6 +661,7 @@ export function TouchControls(): JSX.Element {
         <div className="terraindock terraindock--touch terraindock--view" aria-hidden>
           <span className={`terraindock__plate terraindock__plate--menu chamfered${veil('menu')}`} />
           <span className="terraindock__plate terraindock__plate--chat chamfered" />
+          <span className="terraindock__plate terraindock__plate--star chamfered" />
         </div>
       )}
       {viewTouch && (
@@ -667,7 +673,10 @@ export function TouchControls(): JSX.Element {
           title={nudgeOpen ? 'Shut the cursor arrows' : 'Nudge the cursor: the six arrows and the step'}
           aria-label={nudgeOpen ? 'Shut the cursor arrows' : 'Nudge the cursor'}
           {...noCallout}
-          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); toggleNudge() }}
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); nudgePressAt.current = e.timeStamp; toggleNudge() }}
+          // A click with no press just before it (a keyboard, TalkBack, Switch Access) toggles too; a finger's own click,
+          // after the press that already toggled, does nothing.
+          onClick={(e) => { if (e.timeStamp - nudgePressAt.current > NUDGE_CLICK_MS) toggleNudge() }}
         >
           <Move size={16} strokeWidth={2} aria-hidden />
           <span className="nudgebtn__word">NUDGE</span>

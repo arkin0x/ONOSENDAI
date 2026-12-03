@@ -39,6 +39,7 @@ import { formatCellSize } from 'sno-core/scale'
 import { MAX_CHAT_LENGTH } from '../lib/hidden'
 import { useEscape } from '../hooks/useEscape'
 import { useGuard } from '../hooks/useCover'
+import { useViewTouch } from '../hooks/useViewTouch'
 import { bottomChip } from '../lib/starred'
 import { StarGoalGroup } from './GoalButton'
 import { useBuilder } from '../store/useBuilder'
@@ -135,6 +136,9 @@ export function ChatDock(): JSX.Element {
   const open = useChat((s) => s.open)
   // A target marker on the screen's edge stands clear of the chat, open or folded to its chip (hooks/useCover useGuard).
   const guardRef = useGuard()
+  // VIEW with a finger keeps CHAT on its plate and puts the star and GOAL beside it (styles.css, VIEW on a touch screen).
+  const viewTouch = useViewTouch()
+  const groupGuard = useGuard()
   const lines = useChat((s) => s.lines)
   const unread = useChat((s) => s.unread)
   const mentionsUnread = useChat((s) => s.mentionsUnread)
@@ -269,9 +273,10 @@ export function ChatDock(): JSX.Element {
   }, [open, tight])
 
   // The star and GOAL beside it, one centered group (arkinox, 2026-10-14).
-  if (!open && chip === 'star' && !building) return <StarGoalGroup guardRef={guardRef} />
+  const starHere = !open && chip === 'star' && !building
+  if (starHere && !viewTouch) return <StarGoalGroup guardRef={guardRef} />
   if (!open) {
-    return (
+    const chatChip = (
       <button
         ref={chipAndGuard}
         className={`chip chatdock__chip${tight ? ' is-tight' : ''}`}
@@ -287,6 +292,8 @@ export function ChatDock(): JSX.Element {
           : unread > 0 && <span className="chatdock__dot" aria-hidden="true" />}
       </button>
     )
+    // VIEW with a finger (owner: the star sits right of CHAT): CHAT stays, the star and GOAL stand beside it.
+    return starHere ? <>{chatChip}<StarGoalGroup guardRef={groupGuard} /></> : chatChip
   }
 
   const busy = sendStatus === 'signing' || sendStatus === 'sending'

@@ -47,9 +47,9 @@ export function ShareLine(): JSX.Element {
         This device signs the blocks you place with a key of its own, so building never asks your signer.
       </p>
       <p className="terrain-adv__text">
-        Retiring it makes a new key here. On your next move, everything the old key signed stops counting for everyone,
-        and this device shares your blocks again under the new key. Your blocks stay on this device, and your other
-        devices are not touched.
+        Retiring it makes a new key here at once. Once your next move is on the relay, everything the old key signed
+        stops counting for everyone, and this device shares your blocks again under the new key. Your blocks stay on
+        this device, and your other devices' keys are not touched.
       </p>
       <p className="terrain-adv__text">
         Only needed if this device's data may have been copied, for example a backup or a computer someone else uses.

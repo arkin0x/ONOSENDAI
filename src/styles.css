@@ -19236,6 +19236,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   pointer-events: auto;
 }
 .terrain-placehere.is-dim { opacity: 0.45; }
+@media (hover: none), (pointer: coarse) {
+  .terrain-viewbar .terrain-key--desktop { display: none; }
+}
 /* No room beside the bar on a phone: PLACE HERE over its right end. */
 @media (max-width: 699px) {
   .terrain-placehere { left: auto; right: 0; top: auto; bottom: calc(100% + 26px); translate: none; }

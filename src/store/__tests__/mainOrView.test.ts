@@ -205,6 +205,8 @@ describe('the flows that used to end in HOP', () => {
 
   it('X in MAIN with nothing to stop, or any other way MAIN closes into HOP: MAIN again', async () => {
     vi.useFakeTimers()
+    // X ends the walk TERRAIN is (useTerrain: WALK ending under TERRAIN ends TERRAIN).
+    useCyberspace.setState({ walking: false })
     useTerrain.setState({ active: false })
     await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
     expect(currentPadMode()).toBe('terrain')

@@ -32,6 +32,8 @@ const { clearRideDestination } = await import('../destination')
 const idle = { ...useHyperspace.getState().sync }
 const home = { ...useCyberspace.getState().position }
 afterEach(() => {
+  // Past the tour a goal lined up opens VIEW on it (viewToggle lineUpHop): no view is left for the next test.
+  if (useCyberspace.getState().focus !== null) useCyberspace.getState().clearFocus()
   useGoal.setState({ goal: null })
   useHyperspace.setState({ sync: { ...idle }, tipHeight: null })
   useHyperspace.getState().setDestination(null)
@@ -104,6 +106,21 @@ describe('one press sets the destination', () => {
     expect(useCyberspace.getState().position).toEqual(home)
     expect(useCyberspace.getState().events.length).toBe(events)
     expect(useToast.getState().toast).toBeNull()
+    // Past the tour there is no HOP to line it up in: VIEW on the goal, HOP HERE ready (owner, 2026-12-03).
+    expect(useCyberspace.getState().viewing()).toBe(true)
+  })
+
+  it('on the teaching list the cursor lines up at your head, HOP\'s way, as before', async () => {
+    const { useNewcomer } = await import('../../newcomer/useNewcomer')
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    try {
+      synced()
+      useGoal.getState().planTo(target(), 0, 'There')
+      expect(useCyberspace.getState().cursor).toEqual(target())
+      expect(useCyberspace.getState().focus).toBeNull()
+    } finally {
+      useNewcomer.setState({ record: { seen: [] } })
+    }
   })
 
   it('a plan made while the line syncs is set once the sync is done', () => {

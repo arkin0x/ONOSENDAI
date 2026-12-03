@@ -114,7 +114,7 @@
  */
 
 import { create } from 'zustand'
-import { samePosition, useCyberspace } from './useCyberspace'
+import { samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { copyLinedUp, movable, movingId, placingCopy, positionOf, useShards, type DeployPending } from './useShards'
 import { useWorkshop } from './useWorkshop'
 import { deployPoint, placedStep } from '../lib/space'
@@ -357,8 +357,12 @@ export const useBuilder = create<BuilderState>((set, get) => ({
       return
     }
     const looking = cs.focus !== null && !wholeCube(cs)
-    if (!looking) cs.focusOn(cs.position, cs.plane, BUILD_FOCUS_LABEL, undefined, true)
-    else if (!cs.focus?.drive) cs.focusOn(cs.anchor, cs.anchorPlane, BUILD_FOCUS_LABEL, undefined, true)
+    // A placing session past the tour is VIEW to the player (store/placeSession.ts): what it starts on is a VIEW, so
+    // VIEW stands when it ends, never a plain look the old HOP would be left under.
+    const quiet = buildRetired()
+    if (!looking) { if (quiet) cs.viewAt({ ...cs.position }, cs.plane, VIEW_FOCUS_LABEL); else cs.focusOn(cs.position, cs.plane, BUILD_FOCUS_LABEL, undefined, true) }
+    else if (!cs.focus?.drive) { if (quiet) cs.viewAt({ ...cs.anchor }, cs.anchorPlane, VIEW_FOCUS_LABEL); else cs.focusOn(cs.anchor, cs.anchorPlane, BUILD_FOCUS_LABEL, undefined, true) }
+    else if (quiet && !cs.focus.view) useCyberspace.setState({ focus: { ...cs.focus, view: true } })
     // A VIEW framed on the thing frames the build cursor's cell, as BUILD always has.
     else if (cs.focus.fit || cs.focus.item) useCyberspace.setState({ focus: { ...cs.focus, fit: undefined, item: undefined } })
     set({ active: true, quiet: buildRetired(), via, scrub: null, leftAvatar: !onAvatar(useCyberspace.getState()) })

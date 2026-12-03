@@ -27,6 +27,7 @@ import { AUTH_STALLED, classifyClose, mergeAnswers, type RelayAnswer } from './r
 import { normalizeURL } from 'nostr-tools/utils'
 import { useCyberspace } from '../store/useCyberspace'
 import { askAgain, onSignerAnswered, SignerTimeout } from './signWithin'
+import { countingTasks, relayFrameLabel, timeRestOfTask } from './taskStats'
 
 /** The canonical relay, always present: useRelays DEFAULT_RELAY itself, re-exported so the network code and the panels can name it. */
 export const CYBERSPACE_RELAY = DEFAULT_RELAY
@@ -505,7 +506,11 @@ function hearAuthDemands(url: string, relay: AbstractRelay): void {
   demandsHeard.add(ws)
   const handle = ws.onmessage
   if (typeof handle !== 'function') return
+  const subs = (relay as unknown as { openSubs?: Map<string, { filters?: unknown; label?: unknown }> }).openSubs
   ws.onmessage = (ev: MessageEvent) => {
+    // For the diagnostics (lib/taskStats.ts): which subscription this frame answers, read before nostr-tools
+    // handles it (an EOSE or CLOSED takes the subscription away). One frame is handled per task.
+    if (countingTasks()) timeRestOfTask(relayFrameLabel(ev?.data, subs))
     if (typeof ev?.data === 'string' && AUTH_REQUIRED_FRAME.test(ev.data)) gatesSeen.add(url)
     handle.call(ws, ev)
   }

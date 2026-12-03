@@ -358,7 +358,7 @@ export function verifyRow(t: number, byKind: ReadonlyMap<number, { n: number; sc
 
 /** One row per window with labelled tasks timed (lib/taskStats.ts): the top labels by time. */
 export const TASK_COLUMNS = ['t', 'top'] as const
-/** One entry of a task row's `top`: an IndexedDB read's database and store, or what yielded. */
+/** One entry of a task row's `top`: an IndexedDB read's database and store, what yielded, or a relay frame's type and subscription shape. */
 export const TASK_LABEL_COLUMNS = ['label', 'n', 'ms', 'maxMs'] as const
 /** Labels kept per window. */
 export const TASK_TOP = 8

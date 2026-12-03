@@ -1518,6 +1518,8 @@ export const Scene = memo(function Scene(): JSX.Element {
   const bloom = useMemo(() => <><WorldBloom /><TvScreenEffect /></>, [])
   return (
     <Canvas
+      // Named so No HUD can leave it alone while it hides the rest of the screen (styles.css .app--nohud).
+      className="scene-view"
       camera={{ fov: FOV, position: [0, 0, START_DISTANCE], near: CAMERA_NEAR, far: CAMERA_FAR }}
       // The stream draws at the capture's ratio, 1 to 1.5 (lib/tv/broadcast): a predictable picture and cost.
       dpr={isBroadcast() ? broadcastDpr() : [1, 2]}

@@ -289,6 +289,42 @@ describe('H, V, Y', () => {
     expect(currentPadMode()).toBe('hop')
   })
 
+  it('Tab is VIEW\'s key with V (owner, 2026-12-03): MAIN into VIEW and back every time, a ring VIEW back to MAIN; elsewhere it steps the view back', async () => {
+    press('KeyT')
+    await settled()
+    expect(currentPadMode()).toBe('terrain')
+    for (let k = 0; k < 3; k++) {
+      press('Tab')
+      expect(currentPadMode()).toBe('view')
+      press('Tab')
+      await settled()
+      expect(currentPadMode()).toBe('terrain')
+    }
+    // V and Tab take turns: one opens, the other goes back.
+    press('KeyV')
+    expect(currentPadMode()).toBe('view')
+    press('Tab')
+    await settled()
+    expect(currentPadMode()).toBe('terrain')
+    // A VIEW reached another way: Tab is MAIN too.
+    leaveTerrain()
+    await settled()
+    switchMode('view')
+    press('Tab')
+    await settled()
+    expect(currentPadMode()).toBe('terrain')
+    // In HOP, Tab steps the view back as before and changes no mode.
+    leaveTerrain()
+    await settled()
+    switchMode('hop')
+    expect(currentPadMode()).toBe('hop')
+    S().rotate('left')
+    const before = S().viewHistory.length
+    press('Tab')
+    expect(currentPadMode()).toBe('hop')
+    expect(S().viewHistory.length).toBe(before - 1)
+  })
+
   it('in the workshop are the bench\'s, not ours', () => {
     useWorkshop.setState({ open: true })
     press('KeyV')

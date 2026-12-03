@@ -7,16 +7,16 @@
  *
  * In a VIEW opened that way the lit VIEW button goes back to MAIN, one press,
  * every time, on touch and with V (owner, 2026-12-03: "pressing the view
- * button doesn't go back to main mode. But it should"; pressView). Beside it,
- * where MAIN's HOP stood, the mode button names the next mode in the list
- * after VIEW, passing over TERRAIN (onwardFromView, pressViewOnward), so every
- * mode in the player's list is a tap or two from MAIN on a phone with no
- * keyboard (hud/TouchControls.tsx). No TERRAIN button stands there any more:
- * the lit VIEW is the way back.
+ * button doesn't go back to main mode. But it should"; pressView). No mode
+ * button stands beside it (owner, 2026-12-03: "There is only MAIN and VIEW
+ * and every mode folds into these"): the slot where MAIN's HOP and VIEW's
+ * TERRAIN buttons stood is held empty for HOP HERE (hud/TouchControls.tsx).
+ * The lit VIEW is the way back.
  *
- * VIEW opened from MAIN by its key (V) counts the same (viewKey). A VIEW
- * opened any other way (the ring, the menu, from another mode) is the ring's:
- * its lit VIEW goes on round the ring as everywhere else.
+ * VIEW opened from MAIN by its keys (V or Tab) counts the same (viewKey). A
+ * VIEW opened any other way (the ring, the menu, from another mode) is the
+ * ring's: its pad button goes on round the ring, but V, Tab and Escape go back
+ * to MAIN there too, wherever MAIN opens (pressView).
  * Leaving VIEW for anything but MAIN forgets where it was opened from, so a
  * later VIEW from the ring never claims to go back to MAIN. Going back to
  * MAIN keeps the mode TERRAIN was entered from (useTerrain `from`): a VIEW in
@@ -25,7 +25,7 @@
 
 import { create } from 'zustand'
 import { currentPadMode, enterTerrainMode, switchMode, type PadMode } from './padMode'
-import { effectiveModes, nextInRing, type ModeId, type ModeSettings } from './modeOrder'
+import type { ModeId } from './modeOrder'
 import { useTerrain } from './useTerrain'
 
 interface ViewToggle {
@@ -68,38 +68,13 @@ export function pressView(): string {
     else if (currentPadMode() === 'view') useViewToggle.setState({ fromMain: false, terrainFrom: null })
     return currentPadMode()
   }
-  return cur
-}
-
-/**
- * Where the mode button goes from a VIEW opened from MAIN: the next mode
- * in the ring after VIEW, passing over TERRAIN, which is the lit VIEW's. With VIEW
- * off in the list (the owner's: TERRAIN, HOP) that is the ring mode after
- * TERRAIN, so HOP is one tap away. TERRAIN only when the ring holds nothing
- * else. Pure.
- */
-export function onwardFromView(s: ModeSettings): ModeId {
-  let next = nextInRing(s, 'view')
-  for (let i = 0; i < s.order.length && next === 'terrain'; i++) next = nextInRing(s, next)
-  return next
-}
-
-/**
- * The mode button in a VIEW opened from MAIN: on to onwardFromView. A
- * mode that will not open here is passed over for the one after it, as the
- * ring does (padMode cycleMode), so the button never sticks.
- */
-export function pressViewOnward(): void {
-  if (currentPadMode() !== 'view') return
-  const s = effectiveModes()
-  const tried = new Set<ModeId>()
-  for (let next = onwardFromView(s); !tried.has(next); next = nextInRing(s, next)) {
-    tried.add(next)
-    // Round to VIEW or MAIN again: MAIN, the way the lit VIEW goes.
-    if (next === 'terrain' || next === 'view') { pressView(); return }
-    switchMode(next)
-    if (currentPadMode() !== 'view') { useViewToggle.setState({ fromMain: false, terrainFrom: null }); return }
+  // A VIEW reached another way (the ring, a saved place): VIEW again is MAIN too, wherever MAIN opens (owner,
+  // 2026-12-03: "pressing VIEW again always returns to MAIN"). Where it will not (the teaching list), nothing changes.
+  if (cur === 'view') {
+    if (enterTerrainMode()) useViewToggle.setState({ fromMain: false, terrainFrom: null })
+    return currentPadMode()
   }
+  return cur
 }
 
 /**
@@ -115,14 +90,14 @@ export function notePadMode(was: string | null, mode: string): void {
 }
 
 /**
- * V, VIEW's key (hooks/useKeyboard.ts): in a VIEW opened from MAIN, back to
- * MAIN, as the lit VIEW goes; from MAIN, into VIEW as any mode's key goes
+ * V and Tab, VIEW's keys (hooks/useKeyboard.ts): in any VIEW, back to MAIN,
+ * as the lit VIEW goes (pressView); from MAIN, into VIEW as any mode's key goes
  * (padMode hotkeyMode, its guards and all), remembered as opened from MAIN
  * whether or not the pad is mounted to see it. Elsewhere, the key as it was.
  */
 export function viewKey(hotkey: (to: ModeId) => boolean): void {
   const cur = currentPadMode()
-  if (cur === 'view' && useViewToggle.getState().fromMain) { pressView(); return }
+  if (cur === 'view') { pressView(); return }
   hotkey('view')
   if (cur === 'terrain' && currentPadMode() === 'view') notePadMode('terrain', 'view')
 }

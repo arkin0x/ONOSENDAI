@@ -9,12 +9,13 @@
  * exit. It shows whenever a focus is standing and no other bar owns it, and
  * RETURN puts the anchor back on your avatar at the zoom you left.
  *
- * Not in a VIEW opened from MAIN (store/viewToggle.ts): there the lit VIEW is
- * the way back, and RETURN TO AVATAR, which ended VIEW for HOP, changed the
- * mode under the player (owner, 2026-12-03: "the viewing a coord returned to
- * Avatar toast seems unnecessary now. And it changes the mode which shouldn't
- * be allowed nor present"). RECALL brings the cursor home still in VIEW, and
- * Escape goes back to MAIN as the lit VIEW does.
+ * Not in VIEW (store/viewToggle.ts): there VIEW again is the way back, and
+ * RETURN TO AVATAR, which ended VIEW for HOP, changed the mode under the
+ * player (owner, 2026-12-03: "the viewing a coord returned to Avatar toast
+ * seems unnecessary now. And it changes the mode which shouldn't be allowed
+ * nor present"). RECALL brings the cursor home still in VIEW, and Escape goes
+ * back to MAIN as VIEW again does (the old RETURN only where MAIN will not
+ * open, the teaching list).
  */
 
 import { useCyberspace, type CyberFocus } from '../store/useCyberspace'
@@ -23,7 +24,7 @@ import { useHyperspace } from '../store/useHyperspace'
 import { useEscape } from '../hooks/useEscape'
 import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
-import { pressView, useViewToggle } from '../store/viewToggle'
+import { pressView } from '../store/viewToggle'
 
 /** What VIEWING says for a free view (VIEW, SCAN, a pin or a place gone to). */
 export const FREE_VIEW_LABEL = 'A COORD'
@@ -60,13 +61,16 @@ export function FocusBar(): JSX.Element | null {
   const shown = !(focusLabel === null || spectating || (viewOwned && !focus?.view) || building)
   // SCAN rides VIEW's view (store/useScan.ts): the bar says so, and RETURN ends both.
   const scanning = useScan((s) => s.active)
-  // A VIEW opened from MAIN: no bar, and Escape back to MAIN (see the head). Its own focus only: SCAN, BUILD and the
-  // views other bars own are not it.
-  const fromMain = useViewToggle((v) => v.fromMain) && !scanning && focus?.view === true
+  // VIEW's own view: no bar, and Escape back to MAIN (see the head). SCAN, BUILD and the views other bars own are not
+  // it.
+  const inView = !scanning && focus?.view === true
   // Escape is RETURN while this bar stands, a chip on the Escape stack
   // (arkinox, 2026-10-01); it used to be a fallback in the keyboard hook.
-  useEscape('chip', shown, () => { if (fromMain) pressView(); else useCyberspace.getState().clearFocus() })
-  if (!shown || fromMain) return null
+  useEscape('chip', shown, () => {
+    if (inView && pressView() !== 'view') return
+    useCyberspace.getState().clearFocus()
+  })
+  if (!shown || inView) return null
   return (
     <div className="hyperbar hyperbar--focus" role="status">
       <span className="hyperbar__glyph" aria-hidden="true">◈</span>

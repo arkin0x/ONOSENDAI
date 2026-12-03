@@ -1,5 +1,6 @@
 import { signerWaiting } from '../lib/authOpen'
 import { hopLanding, yieldTask } from '../lib/hopStage'
+import { statusMap, statusReader, withStatus, withStatuses } from '../lib/publishMap'
 import { laneNow, laneRecord, laneSince } from '../lib/walkLaneStats'
 import { flyLanding } from '../lib/viewFly'
 import { chainHolders } from '../lib/chainHolders'
@@ -109,7 +110,7 @@ import { eventDbAvailable } from '../lib/eventDb/client'
 import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
 import { checkedElsewhere, signedHere } from '../lib/verifiedSigs'
-import { isSlim, slimOf, slimmedChain, wantedWhole } from '../lib/slimEvent'
+import { isSlim, slimOf, slimSettled, slimmedChain, wantedWhole } from '../lib/slimEvent'
 import type { RelayAnswer } from '../lib/relayOutcome'
 import { auditCanonical, canonicalHolds, noteCanonicalHolds, setCanonicalWritable } from '../lib/canonicalHeld'
 import {
@@ -1948,8 +1949,10 @@ function saveChain(events: NostrEvent[], published: Record<string, PublishStatus
   if (foldingStored.has(pubkey)) return
   // The rows hold this chain and cannot be read. Nothing goes over the frozen
   // copy or the rows; what no relay holds is kept until they can.
+  // Read without the shared map's trap on each id (lib/publishMap.ts): this may pass over the whole chain.
+  const status = statusReader(published)
   if (rowsDown.has(pubkey)) {
-    const unsent = events.filter((e) => published[e.id] !== 'ok')
+    const unsent = events.filter((e) => status(e.id) !== 'ok')
     const inHand = new Set(unsent.map((e) => e.id))
     writeTail(pubkey, readTail(pubkey).filter((e) => !inHand.has(e?.id)).concat(unsent))
     return
@@ -1964,15 +1967,15 @@ function saveChain(events: NostrEvent[], published: Record<string, PublishStatus
     // used to leave exactly that (2026-11-30). Unmarked, that load reads the
     // rows anyway, and the relays bring back what did not land.
     const marked = rowsMarked(pubkey)
-    tailOnSave(pubkey, () => events.filter((e) => published[e.id] !== 'ok'))
-    saveRows(pubkey, { events, isPublished: (id) => published[id] === 'ok', nip01Of: (e) => (verifiedSigs.has(sigKey(e)) ? 1 : 0), canonicalHeld: canonicalHolds, held: held ?? heldNow(pubkey), stats: { ...stats }, savedAt, ...(marked ? {} : { onCommitted: () => { if (!rowsMarked(pubkey)) setMarker(pubkey, storedMark(pubkey)); if (events.length >= PERSIST_FROM) askToKeepStorage() } }) })
+    tailOnSave(pubkey, () => events.filter((e) => status(e.id) !== 'ok'))
+    saveRows(pubkey, { events, isPublished: (id) => status(id) === 'ok', nip01Of: (e) => (verifiedSigs.has(sigKey(e)) ? 1 : 0), canonicalHeld: canonicalHolds, held: held ?? heldNow(pubkey), stats: { ...stats }, savedAt, ...(marked ? {} : { onCommitted: () => { if (!rowsMarked(pubkey)) setMarker(pubkey, storedMark(pubkey)); if (events.length >= PERSIST_FROM) askToKeepStorage() } }) })
     markForOldTabs(pubkey, events)
     return
   }
   const data: PersistedChain = {
     version: 2,
     events,
-    published: events.map((e) => e.id).filter((id) => published[id] === 'ok'),
+    published: events.map((e) => e.id).filter((id) => status(id) === 'ok'),
     stats,
     ...((held ?? heldNow(pubkey)) ? { held: true } : {}),
     savedAt,
@@ -3052,8 +3055,7 @@ function takeInStored(pubkey: string, stored: { events: NostrEvent[]; published:
   try { foldNow(extra) } finally { foldingStored.delete(pubkey) }
   const now = useCyberspace.getState()
   const queued = extra.filter((e) => !onRelays.has(e.id) && now.published[e.id] === 'ok')
-  const published = queued.length === 0 ? now.published : { ...now.published }
-  for (const e of queued) published[e.id] = 'queued'
+  const published = queued.length === 0 ? now.published : withStatuses(now.published, queued.map((e) => [e.id, 'queued'] as const))
   // What no relay has goes back to 'queued' here: the kept unsent list must be read again (lib/unsent.ts).
   forgetUnsent()
   if (queued.length > 0) useCyberspace.setState({ published })
@@ -3441,7 +3443,8 @@ export function newestOnRelays(events: NostrEvent[], published: Record<string, P
  */
 export function newestEventOnRelays(events: NostrEvent[], published: Record<string, PublishStatus>): NostrEvent | undefined {
   let newest: NostrEvent | undefined
-  for (const e of events) if (published[e.id] === 'ok' && (newest === undefined || e.created_at > newest.created_at)) newest = e
+  const status = statusReader(published)
+  for (const e of events) if ((newest === undefined || e.created_at > newest.created_at) && status(e.id) === 'ok') newest = e
   return newest
 }
 
@@ -4077,8 +4080,8 @@ function putInHand(pubkey: string, fromDb: LoadedChain, have: Set<string>): void
   const inHand = new Map(s.events.map((e) => [e.id, e]))
   const d = derive(fromDb)
   // Acknowledged here since the load stays acknowledged.
-  const published = { ...d.published }
-  for (const id of Object.keys(published)) if (s.published[id] === 'ok') published[id] = 'ok'
+  const okHere = statusReader(s.published)
+  const published = withStatuses(d.published, Object.keys(d.published).filter((id) => okHere(id) === 'ok').map((id) => [id, 'ok'] as const))
   // A hold is only ever lifted on a chain, never put back, so on the same
   // chain the one in hand decides; a hold the self-check already lifted
   // (the relays answered "none" after the record was written) stays lifted.
@@ -4486,12 +4489,12 @@ function derive(saved: PersistedChain): {
   const actions = parsedChain(saved.events)
   const head = actions[actions.length - 1]
   const { position, plane, positionHistory } = standingOf(actions)
-  const published: Record<string, PublishStatus> = {}
   // A Set: an array's includes for each event was a pass over the list per
   // event, 400 million comparisons on a 20,000-move chain, 4.3 s of every load
   // and every catch-up's adoption with nothing drawn (2026-11-30, profiled).
+  // A shared map (lib/publishMap.ts), so each move after this changes one entry, not a copy of all.
   const ok = new Set(saved.published)
-  for (const e of saved.events) published[e.id] = ok.has(e.id) ? 'ok' : 'queued'
+  const published: Record<string, PublishStatus> = statusMap(saved.events.map((e) => [e.id, ok.has(e.id) ? 'ok' : 'queued'] as const))
   return {
     events: saved.events,
     genesisId: actions[0].id,
@@ -4890,7 +4893,7 @@ async function signGameEvent(
   }
   // The chain may have moved on while a remote signer thought about it.
   if (get().prevEventId !== prevEventId || get().identity.pubkey !== before.identity.pubkey) return { refused: GAME_MOVED_MESSAGE }
-  const published: Record<string, PublishStatus> = { ...get().published, [event.id]: 'queued' }
+  const published: Record<string, PublishStatus> = withStatus(get().published, event.id, 'queued')
   const nextEvents = [...get().events, event]
   set({
     events: nextEvents,
@@ -6403,7 +6406,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const now = get()
     const stats: ChainStats = { ...now.chain, hops: now.chain.hops + 1, totalOps: now.chain.totalOps + msg.totalOps, totalMs: now.chain.totalMs + msg.elapsedMs }
     const nextEvents = [...now.events, event]
-    const nextPublished = { ...now.published, [event.id]: 'queued' as const }
+    const nextPublished = withStatus(now.published, event.id, 'queued')
     set({
       position: lane.to,
       headPlane: plane,
@@ -6443,17 +6446,25 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
    * folded first, and a head that is not the one the lane was proved from, a
    * game, or a chain choice stops the walk (`fail`) with nothing landed.
    */
-  const landLanes = (fail = true): void => {
+  const landLanes = (fail = true, spread = false): void => {
+    let landed = false
     while (lanes.list.length > 0 && lanes.list[0].state === 'signed') {
       if (!lanesAlive()) return
       const lane = lanes.list[0]
       if (lane.event) {
+        // One step per task when spread: signatures that come back together
+        // (a remote signer answering several at once, or the front one
+        // answering last) land one after another with the thread given back
+        // between, so the chain counts up 1, 2, 3 across frames instead of
+        // jumping by several inside one long frame (owner, 2026-12-03).
+        if (spread && landed) { landSoon(); return }
         foldDeferred()
         const refusal = laneRefusal() ?? (get().prevEventId !== lane.prevId ? headMovedWords(get().events, 'Re-aim from where you are now.') : null)
         if (refusal) { if (fail) failLanes(refusal, false); return }
         const epoch = lanes.epoch
         laneSince('wait', lane.provedAt)
         landLane(lane)
+        landed = true
         // The landing's own store change can stop the walk (its subscribers run inside set).
         if (epoch !== lanes.epoch) return
       }
@@ -6461,6 +6472,18 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (lanes.list.length === 0 && get().proof.status === 'computing') set({ pendingTarget: null, proof: lanes.lastDone ? doneProof(lanes.lastDone) : IDLE_PROOF })
       laneHooks?.landed()
     }
+  }
+
+  /** The rest of the signed lanes at the front, in a task of their own (landLanes spread). */
+  let landing: number | null = null
+  const landSoon = (): void => {
+    if (landing === lanes.epoch) return
+    const epoch = lanes.epoch
+    landing = epoch
+    void yieldTask('land').then(() => {
+      if (landing === epoch) landing = null
+      if (epoch === lanes.epoch) landLanes(true, true)
+    })
   }
 
   /** Ask the signer for the proved lanes, front first, up to WALK_SIGNS_OUT at once. */
@@ -6530,7 +6553,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (failed.length > 0) { failLanes(`${LOCAL_CHECK_FAILED_MESSAGE} (${failed.join(', ')})`); return }
       lane.event = event
       lane.state = 'signed'
-      landLanes()
+      landLanes(true, true)
     } finally {
       if (epoch === lanes.epoch) {
         lanes.signsOut--
@@ -6584,7 +6607,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       lane.createdAt = lane.prevCreatedAt
       lane.state = 'signed'
       lanes.proving = false
-      landLanes()
+      landLanes(true, true)
       void proveNext()
       return
     }
@@ -7224,7 +7247,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       totalMs: now.chain.totalMs + (msg.source === 'cloud' ? 0 : msg.elapsedMs),
     }
     const nextEvents = [...now.events, event]
-    const nextPublished = { ...now.published, [event.id]: 'queued' as const }
+    const nextPublished = withStatus(now.published, event.id, 'queued')
 
     const following = now.atHead()
     // What can wait for the avatar's glide (discovery's scan, the tutorial's
@@ -7879,7 +7902,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // The chain may have advanced while a remote signer thought about it.
     if (get().identity.pubkey !== pubkey) return null
     if (get().prevEventId !== prevEventId) return headMovedWords(get().events, 'Board again from where you are now.')
-    const published: Record<string, PublishStatus> = { ...get().published, [event.id]: 'queued' }
+    const published: Record<string, PublishStatus> = withStatus(get().published, event.id, 'queued')
     const nextEvents = [...get().events, event]
     set({
       events: nextEvents,
@@ -7987,7 +8010,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (get().prevEventId !== prevEventId) return
     const dest = coordToXyz(hexToCoord(ride.toCoordHex))
     const newPosition: Position = { x: dest.x, y: dest.y, z: dest.z }
-    const published: Record<string, PublishStatus> = { ...get().published, [event.id]: 'queued' }
+    const published: Record<string, PublishStatus> = withStatus(get().published, event.id, 'queued')
     const nextEvents = [...get().events, event]
     const chain: ChainStats = { ...get().chain, ...rideStatsOf(buildChain(nextEvents)) }
     set({
@@ -9130,7 +9153,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (!(id in published)) return
     // Never back from 'ok', as setPublishStatuses: a relay's echo or another send may have marked it first, and the backlog (lib/unsent.ts) counts on an 'ok' staying so.
     if (published[id] === 'ok' && status !== 'ok') return
-    const next = { ...published, [id]: status }
+    const next = withStatus(published, id, status)
     set({ published: next, publishError: status === 'failed' ? reason ?? 'relay refused' : null })
     if (status === 'ok') saveChain(events, next, chain)
   },
@@ -9140,8 +9163,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // Never back from 'ok' (a relay's own echo may have marked it first), and only ids still in the chain.
     const known = updates.filter(([id, status]) => id in published && !(published[id] === 'ok' && status !== 'ok'))
     if (known.length === 0) return
-    const next = { ...published }
-    for (const [id, status] of known) next[id] = status
+    const next = withStatuses(published, known)
     // A send or a take clears an earlier failure's words, as one status at a time did.
     set({ published: next, ...(known.some(([, status]) => status !== 'failed') ? { publishError: null } : {}) })
     // Saved at once, as one status was: a commit that later loses must know these went out (lib/chainStore.ts run).
@@ -9347,7 +9369,7 @@ function unCompactSoon(pubkey: string): void {
   const away = (typeof document !== 'undefined' && document.visibilityState === 'hidden') || (typeof navigator !== 'undefined' && navigator.onLine === false)
   if (away) return
   const now = Date.now()
-  const compact = useCyberspace.getState().events.filter((e) => isSlim(e))
+  const compact = compactOf(useCyberspace.getState().events)
   if (compact.length === 0) return
   if (now >= unCompactAt) {
     const due = compact.filter((e) => !((unfound.get(e.id)?.at ?? 0) > now)).slice(0, UNCOMPACT_BATCH).map((e) => e.id)
@@ -9361,6 +9383,25 @@ function unCompactSoon(pubkey: string): void {
   for (const e of compact) { const at = unfound.get(e.id)?.at ?? now; if (at < soonest) soonest = at }
   const next = Math.max(unCompactAt, soonest)
   unCompactTimer = setTimeout(() => { unCompactTimer = null; dietSoon() }, Math.max(1_000, next - now))
+}
+
+/**
+ * The compact actions of `events`, in order. Kept between passes: a chain that
+ * only grew is looked at from where the last pass stopped, not every action
+ * again every couple of seconds of a walk (owner's frame drops, 2026-12-03).
+ * A changed action is a new object, so a chain that is not the last one plus
+ * new actions at the end is looked at whole.
+ */
+let compactKept: { events: readonly NostrEvent[]; compact: NostrEvent[] } | null = null
+function compactOf(events: readonly NostrEvent[]): NostrEvent[] {
+  const k = compactKept
+  if (k && k.events === events) return k.compact
+  let grown = !!k && events.length >= k.events.length
+  for (let i = 0; grown && i < k!.events.length; i++) if (events[i] !== k!.events[i]) grown = false
+  const compact = grown ? k!.compact.slice() : []
+  for (let i = grown ? k!.events.length : 0; i < events.length; i++) if (isSlim(events[i])) compact.push(events[i])
+  compactKept = { events, compact }
+  return compact
 }
 
 /** Compact actions the relays did not have when asked for whole, and when each is asked again (repairCompact). */
@@ -9433,14 +9474,15 @@ async function dietOnce(): Promise<void> {
   if (dietWaits(pubkey, s)) { dietSoon(); return }
   // Due: a relay took it, nothing here may still send it, this page checked
   // it, and the canonical relay is known to hold it (lib/canonicalHeld.ts).
-  const sent = (id: string): boolean => s.published[id] === 'ok' && !wantedWhole(id)
+  const status = statusReader(s.published)
+  const sent = (id: string): boolean => status(id) === 'ok' && !wantedWhole(id)
   const checked = (e: NostrEvent): boolean => verifiedSigs.has(sigKey(e))
   const { events, ids } = slimmedChain(s.events, (id) => sent(id) && canonicalHolds(id), checked, FULL_TAIL)
   // Due but for the canonical relay's word: asked by COUNT, and the diet comes back for what it holds.
   const unproven: string[] = []
   for (let i = 0; i < s.events.length - FULL_TAIL && unproven.length < AUDIT_MAX; i++) {
     const e = s.events[i]
-    if (sent(e.id) && !canonicalHolds(e.id) && checked(e) && slimOf(e) !== e) unproven.push(e.id)
+    if (!slimSettled(e) && sent(e.id) && !canonicalHolds(e.id) && checked(e) && slimOf(e) !== e) unproven.push(e.id)
   }
   if (unproven.length >= (dieted.has(pubkey) ? DIET_BATCH : 1)) void auditCanonical(pubkey, unproven).then((n) => { if (n > 0) dietSoon() })
   if (ids.length === 0 || (ids.length < DIET_BATCH && dieted.has(pubkey))) return

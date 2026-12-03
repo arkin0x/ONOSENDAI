@@ -18968,6 +18968,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .app .touchops.touchops--viewdock > .touchops__back { grid-column: 4 / span 2; grid-row: 1; --border-c: rgba(var(--onward-rgb), 0.5); }
 .app .touchops.touchops--viewdock > .touchops__hop.is-armed { --border-c: var(--accent, #00e5ff); }
 .app .touchops.touchops--viewdock > .touchops__hop.is-armed.is-offload { --border-c: #2f81f7; }
+/* Held for HOP HERE (PROPOSAL-v2.1): the slot keeps its place and draws nothing. */
+.touchops__reserved { visibility: hidden; pointer-events: none; }
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { --border-c: var(--warn, #ffb020); }
 .app .touchops.touchops--viewdock > .touchops__walk.is-dim { --border-c: rgba(255, 59, 107, 0.5); }
 .app .touchops.touchops--viewdock > .touchops__walk.is-on { --border-c: var(--danger, #ff3b6b); }

@@ -95,7 +95,8 @@ describe('every control the tour points at is on screen and pulses (owner: "grav
     ...steps.filter((s) => s.scene?.highlight).map((s) => [s.id, s.scene!.highlight!] as [string, string]),
     ['to-course', PAD_ARROWS], ['to-course', COMMIT], ['to-course', FINER_KEY],
     ['earth-board', BOARD_PICK_FIRST_GLOW], ['earth-board', TRIPS_GLOW], ['earth-ride', TRIPS_GLOW],
-    ...Object.values(BUILD_STAGES).map((b) => ['build-place', b.glow] as [string, string]),
+    // A stage that glows nothing (glow null: TERRAIN's 'Press B to build.') points at nothing to check.
+    ...Object.values(BUILD_STAGES).filter((b) => b.glow !== null).map((b) => ['build-place', b.glow] as [string, string]),
   ]
 
   it.each(pointed)('%s points at %s, which the newcomer view shows then', (id, highlight) => {

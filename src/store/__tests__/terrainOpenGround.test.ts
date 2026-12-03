@@ -937,4 +937,38 @@ describe('the same-key publish waits only where open ground is involved (re-revi
     expect(useShare.getState().words).toContain(HOLD_OTHER_KEYS)
     expect(CLAIM_MOVING).toBe('Moving your blocks to your first claim.')
   })
+
+  it('your other key is asked with where it was first used here, so a key named far back in a long history does not hold a develop', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    await readChunks([base])
+    await T().develop(key)
+    await flush('test')
+    expect(published.filter((e) => e.kind === LAYER_KIND)).toHaveLength(1)
+    // Your other device's key, named; its naming lies past the pages a lookup reads from the newest, so only a hint finds it.
+    const other = generateSecretKey()
+    const otherPub = getPublicKey(other)
+    hold(await sign({ kind: 3333, created_at: Math.floor(Date.now() / 1000), tags: [['A', 'hop'], ['builder', otherPub]], content: '' }))
+    const asked: Array<ReadonlyMap<string, number> | undefined> = []
+    setShareDeps({
+      keyStatus: async (author, keys, hints) => {
+        const h = typeof hints === 'function' ? await hints(keys) : hints
+        if (keys.includes(otherPub)) asked.push(h)
+        return new Map<string, KeyStatus>(keys.flatMap((k): Array<[string, KeyStatus]> => {
+          if (k === otherPub && !h?.has(k)) return []
+          return [[k, builderKeyValid(k, held.filter((e) => e.pubkey === author && e.kind === 3333)) ? 'valid' : 'void']]
+        }))
+      },
+    })
+    await holdLayer(me(), other, base, { planes: [surveyOnly({ ...base, plane: 1 }, 3, 1_790_000_000)], cobuilders: [] }, 1_790_000_100)
+    T().carry(5, 1)
+    const { at } = cellsOf(base)
+    expect(T().place(null, { cell: at(16 | (16 << 5) | (12 << 10)), eye: null })).toBe(true)
+    await settle(50)
+    await flush('test')
+    expect(asked.length).toBeGreaterThan(0)
+    expect(asked.every((h) => h?.get(otherPub) === 1_790_000_000)).toBe(true)
+    expect(published.filter((e) => e.kind === LAYER_KIND)).toHaveLength(2)
+    expect(useShare.getState().words).not.toContain(HOLD_OTHER_KEYS)
+  })
 })

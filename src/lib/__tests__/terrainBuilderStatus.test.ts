@@ -373,6 +373,57 @@ describe('the in-game viewer: the pages from the newest, then near first use (20
     expect(rest.every((k) => next.get(k) === 'valid')).toBe(true)
   })
 
+  it('the keys a check had no room for near first use are told back as skipped (never the ones read to their end), through KeyChecks too', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const keys = Array.from({ length: NEAR_KEYS_MAX + 2 }, () => getPublicKey(generateSecretKey()))
+    const held: NostrEvent[] = []
+    for (let i = 1; i <= 16_000; i++) held.push(fake(author, at(i)))
+    // Never named, each read to its end costs NEAR_FAR_PAGES: two fill the budget; NEAR_KEYS_MAX leaves out the last two.
+    for (const [j, k] of keys.entries()) held.push(layer(k, at(15_000 - j * 1_000)))
+    const exhausted = new Set<string>()
+    const skipped = new Set<string>()
+    await keyStatusOn(canonicalLike(held), author, keys, yes, undefined, { exhausted, skipped, nearFirstUse: 'after' })
+    expect([...exhausted].sort()).toEqual(keys.slice(0, 2).sort())
+    expect([...skipped].sort()).toEqual(keys.slice(2).sort())
+    // TV looks for every key with no budget: nothing is ever skipped.
+    const tvSkipped = new Set<string>()
+    await keyStatusOn(canonicalLike(held), author, keys.slice(0, 3), yes, undefined, { skipped: tvSkipped, nearFirstUse: 'before' })
+    expect(tvSkipped.size).toBe(0)
+    // KeyChecks hands it back; a key benched as past every page is not skipped.
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes })
+    const viaChecks = new Set<string>()
+    await checks.status(canonicalLike(held), author, keys, undefined, viaChecks)
+    expect([...viaChecks].sort()).toEqual(keys.slice(2).sort())
+  })
+
+  it('hints given as a function are worked out only when a check looks near first use, and only for the keys it looks for there', async () => {
+    const calls: string[][] = []
+    const hintsOf = (t: number) => async (ks: string[]) => { calls.push([...ks]); return new Map(ks.map((k) => [k, t])) }
+    // A short history: the pages from the newest decide; no hint is worked out.
+    const short = getPublicKey(generateSecretKey())
+    const author = getPublicKey(generateSecretKey())
+    const shortHeld = [fake(author, T0, [['builder', short]]), layer(short, at(2))]
+    for (let i = 1; i <= 300; i++) shortHeld.push(fake(author, at(i)))
+    expect((await keyStatusOn(canonicalLike(shortHeld), author, [short], yes, undefined, { hints: hintsOf(at(2)), nearFirstUse: 'after' })).get(short)).toBe('valid')
+    expect(calls).toHaveLength(0)
+    // A naming found before (its status expired upstream, the naming kept): valid on the retirements alone; no hint worked out.
+    const k = getPublicKey(generateSecretKey())
+    const long = longHistory(k)
+    const named = new Map<string, number>([[`${long.author}|${k}`, T0]])
+    expect((await keyStatusOn(canonicalLike(long.held), long.author, [k], yes, named, { hints: hintsOf(at(441)), nearFirstUse: 'after' })).get(k)).toBe('valid')
+    expect(calls).toHaveLength(0)
+    // Past the pages: worked out once, for that key alone, not for one the pages decided.
+    const recent = getPublicKey(generateSecretKey())
+    long.held.push(fake(long.author, at(10_400), [['builder', recent]]))
+    const got = await keyStatusOn(canonicalLike(long.held), long.author, [recent, k], yes, new Map(), { hints: hintsOf(at(441)), nearFirstUse: 'after' })
+    expect(got.get(k)).toBe('valid')
+    expect(got.get(recent)).toBe('valid')
+    expect(calls).toEqual([[k]])
+    // One that cannot be worked out is no hint: the key's oldest layer still finds the naming.
+    const failing = async (): Promise<Map<string, number>> => { throw new Error('does not open') }
+    expect((await keyStatusOn(canonicalLike(long.held), long.author, [k], yes, new Map(), { hints: failing, nearFirstUse: 'after' })).get(k)).toBe('valid')
+  })
+
   it(`TV looks near first use for every key, past ${NEAR_KEYS_MAX} (as #1054 did)`, async () => {
     const keys = Array.from({ length: NEAR_KEYS_MAX + 3 }, () => getPublicKey(generateSecretKey()))
     const { author, held } = longHistory(keys[0])

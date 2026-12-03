@@ -15585,6 +15585,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .terrain-act--survey.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 5s) linear forwards; }
 @keyframes terrain-hold { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .terrain-act--survey { --terrain-line: var(--terrain); color: var(--terrain); }
+/* SURVEY waiting on the relays (store/useTerrain.ts surveyWaits): dimmed in place, same size. */
+.terrain-act--survey.is-waiting { opacity: 0.55; cursor: progress; }
 .terrain-act:active { --terrain-face: rgba(124, 255, 196, 0.22); }
 .terrain-act .terrain-key { margin-left: 2px; }
 

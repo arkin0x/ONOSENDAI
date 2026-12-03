@@ -23,6 +23,7 @@ import { getPool, getSignerPool } from './relay'
 import { countVerifies } from './verifiedSigs'
 import { countTasks } from './taskStats'
 import { countLanes } from './walkLaneStats'
+import { countChunkCache } from './terrain/chunkCacheStats'
 import { useCalibration } from './calibration'
 import { modalUp } from '../hooks/useEscape'
 import { useCyberspace } from '../store/useCyberspace'
@@ -287,6 +288,9 @@ export function startDiag(): void {
   // Where each WALK step's time went on its way to the chain, by stage (lib/walkLaneStats.ts): counted only while the capture runs.
   const lanes = countLanes()
   const lane = new Ring<unknown[]>(LOAF_ROWS)
+  // Others' TERRAIN layers kept on the device: hits, misses, time to first draw (lib/terrain/chunkCacheStats.ts names the rows).
+  const chunkCaches = countChunkCache()
+  const chunkCache = new Ring<unknown[]>(LOAF_ROWS)
   const loafs = new LoafLedger()
   const loaf = new Ring<unknown[]>(LOAF_ROWS)
   observe('long-animation-frame', (e) => {
@@ -438,6 +442,9 @@ export function startDiag(): void {
     if (tr) task.push(tr)
     const lr = taskRow(row.t as number, lanes.take())
     if (lr) lane.push(lr)
+    // Every row, not the top 8 of taskRow: there are nine, the counts small beside the times.
+    const cc = chunkCaches.take()
+    if (cc.size) chunkCache.push([row.t, [...cc].map(([label, k]) => [safeLabel(label), k.n, Math.round(k.ms * 10) / 10, Math.round(k.max * 10) / 10])])
     row.workersMade = workers.made; row.workersLive = workers.made - workers.ended
     row.timeouts = timers.timeouts; row.intervals = timers.intervals
     timers.timeouts = 0; timers.intervals = 0
@@ -546,6 +553,8 @@ export function startDiag(): void {
       task: task.all(),
       // WALK's steps by stage, per window, the same row shape as `task` (lib/walkLaneStats.ts names the stages).
       walk: lane.all(),
+      // Others' TERRAIN layers kept on the device, per window, the same row shape as `task` (lib/terrain/chunkCacheStats.ts names the rows).
+      chunkCache: chunkCache.all(),
       // What this machine's proofs were measured at (lib/calibration.ts): the hop ceiling and ms per axis by height.
       calibration: { status: useCalibration.getState().status, hop: useCalibration.getState().hopHeight, ms: useCalibration.getState().cantorMsByHeight ?? null },
       events: events.all(),

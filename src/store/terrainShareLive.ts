@@ -14,6 +14,8 @@ import { usePresence } from './usePresence'
 import { CYBERSPACE_RELAY, publishOnceTo, queryAnyChecked, queryAnyUnverified } from '../lib/relay'
 import { followsOf } from '../lib/contacts'
 import { verifyOnce } from '../lib/verifiedSigs'
+import { keepAuthentic } from '../lib/sigCheck'
+import { LayerCache } from '../lib/terrain/layerCache'
 import { generateChunk } from '../lib/terrain/blocksClient'
 import { IN_GAME_KEY_CHECKS, KeyChecks, type KeyHints } from '../lib/terrain/builderStatus'
 import type { KeyStatus } from '../lib/terrain/layerReader'
@@ -40,6 +42,12 @@ async function query(filter: Parameters<typeof queryAnyChecked>[1]): Promise<Nos
   if (r.trouble) throw new Error(`canonical relay: ${r.trouble}`)
   return r.events
 }
+
+/**
+ * Others' layers kept on this device, per identity (lib/terrain/layerCache.ts): a chunk you come back to draws at
+ * once, and the relay is asked only for what changed since. One for the page; it opens its database on first use.
+ */
+const layerCache = new LayerCache()
 
 function othersNear(): boolean {
   const cs = useCyberspace.getState()
@@ -68,6 +76,9 @@ export function liveShareDeps(): ShareDeps {
     othersNear,
     verify: (ev) => verifyOnce(ev),
     now: () => Date.now(),
+    cache: layerCache,
+    // A revisit's kept layers checked again off the page (a worker from 32 on), and remembered, so the reader's own checks are free.
+    verifyMany: keepAuthentic,
   }
 }
 

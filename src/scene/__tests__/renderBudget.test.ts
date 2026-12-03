@@ -6,7 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { DPR_STEP, DprGovernor, FAILED_UP_MS, FAST_WINDOWS, GAP_MS, HOLD_AFTER_DROP_MS, HOLD_MAX_MS, SLOW_WINDOWS, TOUCH_MAX_DPR, TOUCH_MIN_DPR, TOUCH_SAMPLES, WINDOW_MS, heldDpr, touchStartDpr, viewDpr } from '../renderBudget'
+import { DPR_STEP, DprGovernor, FAILED_UP_MS, FAST_WINDOWS, GAP_MS, HOLD_AFTER_DROP_MS, HOLD_MAX_MS, SLOW_WINDOWS, TOUCH_MAX_DPR, TOUCH_MIN_DPR, TOUCH_SAMPLES, WINDOW_MS, heldDpr, touchStartDpr, viewDpr, type StallLog } from '../renderBudget'
 import { FrameGate, TOUCH_IDLE_FRAME_MS } from '../../lib/frameGate'
 import { composerBytes, viewSamples } from '../composerBudget'
 
@@ -55,9 +55,9 @@ describe('the touch screen budget', () => {
 describe('the ratio follows the frames', () => {
   it('steps down a quarter only after 6 s of slow frames, and on down to 1, never below', () => {
     const g = new DprGovernor(1.5)
-    const a = run(g, 0, SLOW_WINDOWS * WINDOW_MS + 100, 33)
+    const a = run(g, 0, SLOW_WINDOWS * WINDOW_MS + 100, 40)
     expect(a.changes).toEqual([1.5 - DPR_STEP])
-    const b = run(g, a.at, 20 * WINDOW_MS, 33)
+    const b = run(g, a.at, 20 * WINDOW_MS, 40)
     expect(b.changes).toEqual([1])
     expect(g.ratio).toBe(TOUCH_MIN_DPR)
   })
@@ -132,11 +132,58 @@ describe('the ratio follows the frames', () => {
     let t = 0
     for (let i = 0; i < 3000; i++) {
       t += 60
-      const r = g.frame(t, true)
+      const r = g.frame(t, { overlaps: () => true })
       if (r !== null) changes.push(r)
     }
     expect(changes).toEqual([])
     expect(g.ratio).toBe(1.5)
+  })
+
+  it('a long task told only after the next frame has drawn still keeps its gap out', () => {
+    const g = new DprGovernor(1.5)
+    // Every slow gap holds a long task, told one frame late, as the browser tells them.
+    const told: Array<{ a: number; b: number }> = []
+    const stalls: StallLog = { overlaps: (a, b) => told.some((x) => x.a < b && x.b > a) }
+    const changes: number[] = []
+    let t = 0
+    let pending: { a: number; b: number } | null = null
+    for (let i = 0; i < 3000; i++) {
+      const a = t
+      t += 60
+      const r = g.frame(t, stalls)
+      if (pending) told.push(pending)
+      pending = { a: a + 2, b: a + 58 }
+      if (r !== null) changes.push(r)
+    }
+    expect(changes).toEqual([])
+    expect(g.ratio).toBe(1.5)
+  })
+
+  it('a phone held to 30 a second (Low Power Mode, a battery saver) that keeps up stays at 1.5', () => {
+    const g = new DprGovernor(1.5)
+    const changes: number[] = []
+    let t = 0
+    // Frames paced at 33.3 ms with a little jitter, for two minutes.
+    for (let i = 0; i < 3600; i++) {
+      t += 1000 / 30 + ((i * 7) % 5) - 2
+      const r = g.frame(t)
+      if (r !== null) changes.push(r)
+    }
+    expect(changes).toEqual([])
+    expect(g.ratio).toBe(1.5)
+  })
+
+  it('a phone held to 30 a second that falls well behind its cap still steps down', () => {
+    const g = new DprGovernor(1.5)
+    const changes: number[] = []
+    let t = 0
+    // The fastest tenth at the cap, the middle at 50 ms (20 a second).
+    for (let i = 0; i < 200; i++) {
+      t += i % 5 === 0 ? 1000 / 30 : 50
+      const r = g.frame(t)
+      if (r !== null) changes.push(r)
+    }
+    expect(changes).toEqual([1.25])
   })
 
   it('with the touch idle rate (30 a second), a still phone never steps down: idle frames are not fed', () => {
@@ -174,7 +221,7 @@ describe('the view uses it', () => {
   })
   it('the frame driver feeds only full-rate frames, applies the ratio and resizes the composer with it', () => {
     const driver = read('../frameDriver.tsx')
-    expect(driver).toMatch(/if \(busy \|\| gate\.awake\(t\)\) ratio = governor\.frame\(t, stalls\?\.since\(t\) \?\? false\)\s*\n\s*else governor\.reset\(\)/)
+    expect(driver).toMatch(/if \(busy \|\| gate\.awake\(t\)\) ratio = governor\.frame\(t, stalls \?\? undefined\)\s*\n\s*else governor\.reset\(\)/)
     expect(driver).toMatch(/new DprGovernor\(get\(\)\.viewport\.dpr, TOUCH_MIN_DPR, touchStartDpr\(window\.devicePixelRatio\)\)/)
     expect(driver).toMatch(/state\.setDpr\(ratio\)/)
     expect(driver).toMatch(/state\.setSize\(width, height/)

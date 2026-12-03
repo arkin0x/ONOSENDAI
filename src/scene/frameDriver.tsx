@@ -120,7 +120,7 @@ export function FrameDriver(): null {
       // touch screen, lib/frameGate.ts), and its gap would read as a slow GPU. Idle, the governor starts afresh.
       let ratio: number | null = null
       if (governor) {
-        if (busy || gate.awake(t)) ratio = governor.frame(t, stalls?.since(t) ?? false)
+        if (busy || gate.awake(t)) ratio = governor.frame(t, stalls ?? undefined)
         else governor.reset()
       }
       if (ratio !== null) {

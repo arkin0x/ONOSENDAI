@@ -10,7 +10,8 @@
  * and it is 44% fewer pixels; 2 samples instead of 4 halve what is left of the
  * multisampled work. So a touch screen starts at 1.5 (or its own ratio, if
  * lower) with 2 samples. When full-rate frames stay slow for 6 s, with the
- * main thread's own stalls left out, the ratio steps down a quarter at a time,
+ * main thread's own stalls left out (and a screen held to 30 a second judged
+ * against its cap, not as slow), the ratio steps down a quarter at a time,
  * to 1; when they come back fast for a while it steps up again, never past
  * where it started, and a step up that fails waits twice as long next time.
  *
@@ -50,6 +51,24 @@ export const FAILED_UP_MS = 30_000
 export const HOLD_MAX_MS = 10 * 60_000
 /** A gap longer than this is not a frame (a hidden tab, a pause, the view not drawing): it ends the window unread. */
 export const GAP_MS = 250
+/**
+ * A long task is reported after it ends, often after the next frame has
+ * drawn: a window reads only the frames that ended this long before it closes,
+ * and the newer ones wait for the next window, by when any long task in their
+ * gaps has been told.
+ */
+export const REPORT_LAG_MS = 200
+/**
+ * A screen held to 30 frames a second (iOS Low Power Mode, an Android battery
+ * saver): when the fastest tenth of a window's frames take between these, the
+ * frames are paced by that cap, not slowed by the work. Then a frame is slow
+ * only past CAP_SLOW times the cap (about 24 a second), and fast at up to
+ * CAP_FAST times it (running at the cap).
+ */
+export const CAP_MIN_MS = 30
+export const CAP_MAX_MS = 36
+export const CAP_SLOW = 1.25
+export const CAP_FAST = 1.1
 
 /** Whether this is a touch-first screen: a phone or a tablet (lib/frameGate.ts touchFirst, the one test). Read once, at first use. */
 let touchSeen: boolean | null = null
@@ -98,7 +117,8 @@ export class DprGovernor {
   private readonly min: number
   private last = NaN
   private windowStart = NaN
-  private frames: number[] = []
+  /** The window's frames, each as the gap it closed: from its start to its end (ms). */
+  private gaps: Array<{ a: number; b: number }> = []
   private slowRun = 0
   private fastRun = 0
   private droppedAt = -Infinity
@@ -125,30 +145,45 @@ export class DprGovernor {
   reset(): void {
     this.last = NaN
     this.windowStart = NaN
-    this.frames.length = 0
+    this.gaps.length = 0
   }
 
   /**
-   * A full-rate frame was drawn at `now` (ms). `stalled`: a long task ran in
-   * its gap, the main thread's doing and not the GPU's, so the gap is not read.
-   * Returns the new ratio when it changes.
+   * A full-rate frame was drawn at `now` (ms). `stalls`: the long tasks the
+   * browser has told of (watchLongTasks); a gap that held one is the main
+   * thread's doing and not the GPU's, so it is not read. Returns the new ratio
+   * when it changes.
    */
-  frame(now: number, stalled = false): number | null {
+  frame(now: number, stalls?: StallLog): number | null {
     const gap = now - this.last
+    const from = this.last
     this.last = now
     if (!(gap >= 0) || gap > GAP_MS) {
       this.windowStart = now
-      this.frames.length = 0
+      this.gaps.length = 0
       return null
     }
-    if (!stalled) this.frames.push(gap)
+    this.gaps.push({ a: from, b: now })
     if (now - this.windowStart < WINDOW_MS) return null
     this.windowStart = now
+    // Only the frames old enough that a long task in their gap has been told; the newer ones wait for the next window.
+    const ready = now - REPORT_LAG_MS
+    const frames: number[] = []
+    let keep = 0
+    for (const g of this.gaps) {
+      if (g.b > ready) this.gaps[keep++] = g
+      else if (!stalls?.overlaps(g.a, g.b)) frames.push(g.b - g.a)
+    }
+    this.gaps.length = keep
     // A window that was mostly stalls says nothing about the GPU.
-    if (this.frames.length < 10) { this.frames.length = 0; return null }
-    const mid = middle(this.frames)
-    this.frames.length = 0
-    if (mid > SLOW_MS) {
+    if (frames.length < 10) return null
+    const mid = middle(frames)
+    // Held to 30 a second: paced by the cap, so slow and fast are measured against it.
+    const cap = frames[Math.floor(frames.length / 10)]
+    const capped = cap >= CAP_MIN_MS && cap <= CAP_MAX_MS
+    const slowMs = capped ? Math.max(SLOW_MS, cap * CAP_SLOW) : SLOW_MS
+    const fastMs = capped ? Math.max(FAST_MS, cap * CAP_FAST) : FAST_MS
+    if (mid > slowMs) {
       this.fastRun = 0
       if (++this.slowRun < SLOW_WINDOWS || this.dpr <= this.min) return null
       this.slowRun = 0
@@ -158,7 +193,7 @@ export class DprGovernor {
       return this.set(this.dpr - DPR_STEP)
     }
     this.slowRun = 0
-    if (mid < FAST_MS) {
+    if (mid < fastMs) {
       if (++this.fastRun < FAST_WINDOWS || this.dpr >= this.max || now - this.droppedAt < this.hold) return null
       this.fastRun = 0
       this.raisedAt = now
@@ -176,30 +211,34 @@ export class DprGovernor {
   }
 }
 
+/** The long tasks told so far: whether one overlapped the time from `a` to `b` (ms). */
+export interface StallLog { overlaps: (a: number, b: number) => boolean }
+
+/** Long tasks kept: the last few seconds' worth, more than a window waits for. */
+const STALLS_KEPT = 64
+
 /**
- * The end of the last long task the browser saw (PerformanceObserver
- * 'longtask'), for the governor's `stalled`: `since(now)` says whether one
- * ended after the previous call, that is, in this frame's gap. Where the
- * browser has no such observer it never says so.
+ * The long tasks the browser saw (PerformanceObserver 'longtask'), for the
+ * governor: each kept as when it started and ended, so a frame's gap is
+ * checked against them once they have been told, however late. Where the
+ * browser has no such observer none is ever told.
  */
-export function watchLongTasks(): { since: (now: number) => boolean; stop: () => void } {
-  let lastEnd = -Infinity
-  let asked = -Infinity
+export function watchLongTasks(): StallLog & { stop: () => void } {
+  const tasks: Array<{ a: number; b: number }> = []
   let observer: PerformanceObserver | null = null
   try {
     observer = new PerformanceObserver((list) => {
-      for (const e of list.getEntries()) lastEnd = Math.max(lastEnd, e.startTime + e.duration)
+      for (const e of list.getEntries()) {
+        tasks.push({ a: e.startTime, b: e.startTime + e.duration })
+        if (tasks.length > STALLS_KEPT) tasks.shift()
+      }
     })
     observer.observe({ type: 'longtask', buffered: false })
   } catch {
     observer = null
   }
   return {
-    since: (now: number): boolean => {
-      const hit = lastEnd > asked
-      asked = now
-      return hit
-    },
+    overlaps: (a, b) => tasks.some((t) => t.a < b && t.b > a),
     stop: () => observer?.disconnect(),
   }
 }

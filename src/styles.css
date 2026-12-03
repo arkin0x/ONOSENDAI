@@ -12945,9 +12945,10 @@ a.feed__act { text-decoration: none; }
 }
 .walkside .touchpad__key--down.is-gravity .touchpad__sub { font-size: 7px; letter-spacing: 0.1em; padding-left: 0.1em; }
 /* With a mouse in TERRAIN the hotbar's GRAVITY chip (.terrain-gravity) is the one gravity control (review of #1083):
-   DOWN's GRAVITY face gives way, its place kept, and DOWN comes back when gravity goes off. A touch screen keeps the face. */
+   DOWN's GRAVITY face gives way, its place kept, and DOWN comes back when gravity goes off. A touch screen keeps the face,
+   a desktop with one as well included (TerrainDock.tsx touchCapable): there the chip is not drawn. */
 @media (hover: hover) and (pointer: fine) {
-  .app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity { visibility: hidden; pointer-events: none; }
+  .app:has(.touchpad--terrain):not(:has(.terraindock--touch)) .walkside .touchpad__key--down.is-gravity { visibility: hidden; pointer-events: none; }
 }
 /* A short screen (a phone on its side) has no height for the LOOK ball over GRAVITY under the compass: it stands
    beside the column, inboard of GRAVITY, its bottom over the middle of the screen, so TERRAIN's line and message
@@ -19024,6 +19025,20 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
      DOWN here to tuck it under. */
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > .terrain-tools__slot--air { grid-column: 1; grid-row: 3; align-self: end; position: relative; left: auto; bottom: auto; width: auto; height: 38px; }
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools .terrain-air { width: 86px; grid-template-columns: 26px 1fr 26px; }
+}
+/* A desktop with a touch screen as well (TerrainDock.tsx touchCapable) keeps the thumb buttons, but its hotbar is the
+   mouse's (48px slots, the key line under it), taller and wider than a phone's, and with the menu's columns open the
+   scene is narrower than the hotbar and the two thumb columns side by side (owner, 2026-12-03: JUMP and DOWN on the
+   hotbar's slots at 1280 wide). So, as on a phone held upright, the stick, JUMP and DOWN stand over the hotbar, their
+   lowest edge on the right thumb's column's (--tools-bottom, 8px over the hotbar), DOWN high enough for the ghost
+   block's distance under it; the column moves with JUMP and DOWN when the menu opens; and GRAVITY is DOWN's face. Nothing overlaps the hotbar
+   or the column at any width (src/hud/__tests__/desktopTouchLayout.test.ts). */
+@media (hover: hover) and (pointer: fine) {
+  .app:has(.terraindock--touch) { --walkside-bottom: calc(var(--tools-bottom) + 4px); }
+  .app:has(.terraindock--touch) .touchpad--mode-walk { bottom: var(--walkside-bottom); }
+  .app:has(.terraindock--touch) .terrain-tools { translate: calc(-1 * var(--hud-shift-r)) 0; }
+  /* Gravity is DOWN's face here, as on any touch screen: no chip over the hotbar's end to meet the column. */
+  .app:has(.terraindock--touch) .terrain-gravity { display: none; }
 }
 
 /* A phone on its side: under a tall stack (a notice, the tutorial's offer) the stack's arrow (hud/ChipFold.tsx) came down

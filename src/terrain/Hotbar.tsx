@@ -12,9 +12,11 @@
  * (terrain/SlotStrip.tsx).
  *
  * In VIEW the bar stays with the same slots, in the same places (`view`):
- * blocks place in first person only, so a block slot is greyed with a thin
- * amber slash, nothing moving, and choosing it says BLOCKS PLACE IN FIRST
- * PERSON in the line over the bar (store/hotbarPlace.ts).
+ * blocks place and tools (the Compiler, the Quarry Charges) work in first
+ * person only, so their slots are greyed with a thin amber slash, nothing
+ * moving, and choosing one says TOOLS AND BLOCKS WORK IN FIRST PERSON in the
+ * line over the bar (store/hotbarPlace.ts). A tool's slot is not even chosen
+ * there: nothing is armed from VIEW.
  */
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
@@ -54,7 +56,10 @@ export function sayInView(words: string): void {
   viewLineTimer = setTimeout(() => useViewLine.setState({ words: null }), 3200)
 }
 
-/** A tap on slot `i`: a MOVE waiting goes there; otherwise the slot is chosen (in VIEW a block slot says why it will not place). */
+/**
+ * A tap on slot `i`: a MOVE waiting goes there; otherwise the slot is chosen. In VIEW a block slot says why it will not
+ * place, and a tool's slot (the Compiler, the Quarry Charges) says so and is not chosen, so nothing is armed from VIEW.
+ */
 export function tapSlot(i: number, view = false): void {
   const m = useSlotMenu.getState()
   if (m.moving !== null) {
@@ -64,9 +69,12 @@ export function tapSlot(i: number, view = false): void {
   }
   if (m.open !== null) useSlotMenu.setState({ open: null })
   const st = useTerrain.getState()
-  st.selectSlot(i)
   const id = st.inventory.hotbar[i]
-  if (view && id && !isCompiler(id) && !isQuarry(id)) sayInView(BLOCKS_FIRST_PERSON)
+  if (view && id) {
+    sayInView(BLOCKS_FIRST_PERSON)
+    if (isCompiler(id) || isQuarry(id)) return
+  }
+  st.selectSlot(i)
 }
 
 /** One slot's button, with its long press. */
@@ -83,17 +91,18 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   const n = id && !tool ? inv.counts[id] ?? 0 : null
   const left = isQuarry(id) ? inv.charges ?? 0 : null
   const thing = e ? resolveHeld(e) : null
-  // Blocks place in first person only: in VIEW a block slot is greyed with its slash, in place.
-  const blockInView = view && !!id && !tool
+  // Blocks place and tools work in first person only: in VIEW their slots are greyed with the slash, in place.
+  const offInView = view && !!id
   // Only a slot holding something has the menu: an empty one has nothing to empty or move.
   const menuable = !tool && (!!id || !!e)
   const label = isCompiler(id) ? `The Compiler, slot ${i + 1}`
     : isQuarry(id) ? `Quarry Charges, ${left} left, slot ${i + 1}`
       : id ? `${blockName(id)}, ${n} carried, slot ${i + 1}`
         : thing ? `${thing.name}, slot ${i + 1}` : `Empty slot ${i + 1}`
-  const title = isCompiler(id) ? `The Compiler: hold SMASH (${i + 1})`
+  const title = offInView && tool ? `${isCompiler(id) ? 'The Compiler' : 'Quarry Charges'}: tools work in first person (${i + 1})`
+    : isCompiler(id) ? `The Compiler: hold SMASH (${i + 1})`
     : isQuarry(id) ? (left ? `Quarry Charges: ${left}. PLACE one to loosen a 7x7x7 area (${i + 1})` : `No Quarry Charges left: compile more (${i + 1})`)
-      : blockInView ? `${blockName(id)}: blocks place in first person (${i + 1})`
+      : offInView ? `${blockName(id)}: blocks place in first person (${i + 1})`
         : id ? `${blockName(id)}: ${n} (${i + 1})`
           : thing ? `${thing.name}${thing.missing ? ': gone from where it was kept' : ''}. PLACE puts it where you aim (${i + 1}). Hold for EMPTY SLOT or MOVE`
             : `Empty slot (${i + 1})`
@@ -113,7 +122,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   if (e) cls.push('terrain-slot--held')
   if (i === inv.slot) cls.push('is-on')
   if ((id && !tool && n === 0) || (isQuarry(id) && left === 0) || thing?.missing) cls.push('is-out')
-  if (blockInView) cls.push('is-view-off')
+  if (offInView) cls.push('is-view-off')
   if (menuOpen) cls.push('is-menu')
   if (moving !== null) cls.push(moving === i ? 'is-moving' : 'is-move-target')
   if (over) cls.push('is-over')
@@ -144,7 +153,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
       <span className="terrain-slot__num">{i + 1}</span>
       <SlotFace inv={inv} i={i} />
       <SlotCount id={id} n={id ? left ?? n : null} />
-      {blockInView && <span className="terrain-slot__slash" aria-hidden />}
+      {offInView && <span className="terrain-slot__slash" aria-hidden />}
     </button>
   )
 }
@@ -218,7 +227,7 @@ function PlaceHere(): JSX.Element {
 /**
  * The hotbar in a VIEW opened from MAIN (store/viewToggle.ts): the same nine
  * slots in the same places, 1 to 9 choosing, E placing a typed slot at the
- * cursor; a block slot greyed in place (BLOCKS PLACE IN FIRST PERSON).
+ * cursor; a block or tool slot greyed in place (TOOLS AND BLOCKS WORK IN FIRST PERSON).
  */
 export function ViewHotbar(): JSX.Element | null {
   const fromMain = useViewToggle((v) => v.fromMain)

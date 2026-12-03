@@ -27,7 +27,7 @@
 import { useMemo } from 'react'
 import { placedLookup as defaultPlacedLookup, useSpeakeasies } from '../hooks/useSpeakeasies'
 import { useRelayPlacement } from '../hooks/useRelayPlacement'
-import { dashboardUrl, inRegion, publishedHeadHex, speakeasyLabel, type Speakeasy, type SpeakeasyLookup } from '../lib/speakeasy'
+import { dashboardUrl, inRegion, ownPublishedHeadHex, speakeasyLabel, type Speakeasy, type SpeakeasyLookup } from '../lib/speakeasy'
 import { RELAY_MAX_HOP_HEIGHT, type RelayStop } from '../lib/relayPlacement'
 import { needsRespawnNow } from '../lib/chainStop'
 import { stopDay } from '../lib/chainBreak'
@@ -75,7 +75,7 @@ export function openRespawn(): void {
 
 export function SpeakeasyLine({ lookup, placedLookup = defaultPlacedLookup }: { lookup?: SpeakeasyLookup; placedLookup?: SpeakeasyLookup }): JSX.Element | null {
   // Your published head, and only while LIVE: a string, so the selector is stable.
-  const head = useCyberspace((s) => (s.live ? publishedHeadHex(s.actions(), s.published) : null))
+  const head = useCyberspace((s) => (s.live ? ownPublishedHeadHex(s.actions(), s.events, s.published) : null))
   const open = usePanelLayout((s) => s.collapsed.position !== true)
   const placement = useRelayPlacement(open)
   const placed = placement?.coordHex ?? null

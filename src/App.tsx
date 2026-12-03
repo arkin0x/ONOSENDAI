@@ -149,7 +149,7 @@ import { useShards } from './store/useShards'
 import { useBuilder } from './store/useBuilder'
 import { useNoHud, usePeoplePointers } from './store/hudSwitches'
 import { useFingerInput } from './hooks/useFingerInput'
-import { menuPressOnlyReveals, noHudApplies, revealMenuButton, useMenuReveal, useNoHudKeys } from './hud/noHud'
+import { badNoticeUp, menuPressOnlyReveals, noHudApplies, revealMenuButton, useMenuReveal, useNoHudKeys } from './hud/noHud'
 import { withoutPeople } from './lib/targets'
 import { CHAT_COVERS_PAD, linkChatAndPad, tapScene, usePad } from './store/usePad'
 
@@ -455,7 +455,7 @@ export default function App(): JSX.Element {
   // view, the menu button and a dialog is hidden by styles.css (.app--nohud),
   // so nothing is unmounted and all of it is back the moment the menu opens.
   const chipStops = useChipStops()
-  const noticeUp = useNotices((s) => Object.keys(s.items).length > 0)
+  const noticeUp = useNotices((s) => badNoticeUp(s.items))
   const finger = useFingerInput()
   const noHudNow = noHudApplies({
     on: useNoHud(),
@@ -464,7 +464,7 @@ export default function App(): JSX.Element {
     guided: tutorialActive || touring,
     task: building || deploying || secretOpen || offerUp,
     elsewhere: workshopOpen || inGame || tv || tvLanding,
-    // A chip that stops you or a notice: hidden, a phone could never see it (the open menu covers the chips).
+    // A chip that stops you or a red notice: hidden, a phone could never see it (the open menu covers the chips).
     waiting: chipStops || noticeUp,
     // Away from your head with the way back on the HUD; with a finger there is no Escape to leave by.
     away: viewing || driving || stationView || viewingSecret || regionOn || terrainOn,

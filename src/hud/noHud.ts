@@ -16,8 +16,8 @@
  *   offer is up, and over the workshop, a game and Cyberspace TV. It steps
  *   aside too while something waits for you on the HUD: a chip that stops
  *   you (hud/ChipFold.tsx useChipStops: RELOAD TO MOVE, a broken chain, a
- *   stalled signer, a game left open, CHUNK LOCK) or a notice on the notice
- *   line (hud/NoticeLine.tsx). On a phone the open menu covers those chips,
+ *   stalled signer, a game left open, CHUNK LOCK) or a red notice on the
+ *   notice line (badNoticeUp). On a phone the open menu covers those chips,
  *   so hidden they could never be seen at all (review of #1085).
  * - Away from your head on a touch screen: in a VIEW, a hyperspace stop, a
  *   secret region opened from its list, region mode or TERRAIN, the way back
@@ -80,7 +80,7 @@ export interface NoHudScene {
   task: boolean
   /** The workshop, a game or Cyberspace TV has the screen. */
   elsewhere: boolean
-  /** A chip that stops you or a notice waits on the HUD. */
+  /** A chip that stops you or a red notice waits on the HUD. */
   waiting: boolean
   /** Away from your head where the way back is on the HUD: a VIEW, a hyperspace stop, a secret region, region mode, TERRAIN. */
   away: boolean
@@ -91,6 +91,19 @@ export interface NoHudScene {
 /** Whether No HUD hides the screen now. */
 export function noHudApplies(s: NoHudScene): boolean {
   return s.on && !s.menuOpen && s.menuReachable && !s.guided && !s.task && !s.elsewhere && !s.waiting && !(s.away && s.finger)
+}
+
+/**
+ * Whether a red notice is on the notice line (hud/NoticeLine.tsx): something
+ * wrong that needs you, as a replaced chain, dropped actions, CHAIN NOT
+ * CHECKED (nothing signs) or publishing stopped or in conflict. The amber and
+ * plain ones are states that pass or wait by themselves (loading, catching
+ * up, moves kept on this device, HYPERSPACE READY or RETRYING), and one of
+ * them is up much of the time, LOCAL with moves kept above all: counting
+ * them would leave No HUD almost never on.
+ */
+export function badNoticeUp(items: Record<string, { tone: string }>): boolean {
+  return Object.values(items).some((n) => n.tone === 'bad')
 }
 
 /** Whether a press on the menu button only shows it: No HUD hiding it and not yet shown. */

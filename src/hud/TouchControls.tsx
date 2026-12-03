@@ -73,9 +73,10 @@
  * keep their places.
  */
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Globe, Scan } from 'lucide-react'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
+import { notePadMode, pressView, useViewToggle } from '../store/viewToggle'
 import { busyLabel, samePosition, useCyberspace } from '../store/useCyberspace'
 import { moveDirection, type MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
@@ -346,7 +347,11 @@ export function TouchControls(): JSX.Element {
   // Where TERRAIN goes back to, which the dim mode button names (store/padMode.ts leaveTerrain).
   const terrainFrom = useTerrain((t) => t.from)
   const mode = padMode(walking, building, viewing, scanning)
+  const viewFromMain = useViewToggle((v) => v.fromMain) && viewing && !building && !scanning
   const ringMode: PadMode = terrainOn ? 'terrain' : mode
+  // Out of VIEW and MAIN, a VIEW opened from MAIN is forgotten (store/viewToggle.ts).
+  const lastMode = useRef<PadMode | null>(null)
+  useEffect(() => { notePadMode(lastMode.current, ringMode); lastMode.current = ringMode }, [ringMode])
   // The commit block under the pad: at your head, in VIEW, and in BUILD, but
   // not while spectating, where the SPECTATING bar holds that corner (BUILD
   // is left there by EXIT, B or Esc, as before). Whenever it is drawn with
@@ -499,6 +504,19 @@ export function TouchControls(): JSX.Element {
     )
   }
 
+  // A VIEW opened from MAIN's VIEW button (store/viewToggle.ts): the mode button is VIEW, lit, and goes back to MAIN,
+  // so VIEW toggles on and off (owner, 2026-12-01). MAIN's own mode block is gone (styles.css; terrain/TerrainDock.tsx).
+  const viewBackButton = (
+    <button
+      key="mode-view-main"
+      className="touchops__commit is-view is-on"
+      aria-pressed
+      title="Viewing. Press to go back to MAIN"
+      {...noCallout}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
+    >{say('VIEW', plain)}<span className="touchops__sub">(BACK)</span></button>
+  )
+
   // WALK's JUMP and DOWN (DOWN doubles as GRAVITY), on the right over the
   // commit block. Not while placing, nor off your head, where the pad stands
   // its direction keys down.
@@ -514,7 +532,7 @@ export function TouchControls(): JSX.Element {
   )
   // The commit slot for the mode the pad is in: the ring's button, lit, or in
   // a mode not in the ring the dim way back (backMode).
-  const ring = (m: PadMode): JSX.Element => visiting ? modeButton(backMode, false) : ringButton(m)
+  const ring = (m: PadMode): JSX.Element => m === 'view' && viewFromMain ? viewBackButton : visiting ? modeButton(backMode, false) : ringButton(m)
 
   return (
     <>

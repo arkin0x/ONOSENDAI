@@ -1,0 +1,163 @@
+/**
+ * TerrainDock.tsx - MAIN's bottom row and a desktop's key line (owner,
+ * 2026-12-03: the decluttered layout, "build it as mocked").
+ *
+ * The row sits under the hotbar on the hotbar's own slot rhythm (owner: "their
+ * spacing must match the hotbar's item row above them (same gaps and slot
+ * rhythm)"), nine columns of a slot's width:
+ *
+ * | Column | What | Where it comes from |
+ * |---|---|---|
+ * | 1 | MENU | App's own menu button, moved here in TERRAIN by styles.css; this row draws its plate |
+ * | 2 | CHAT | ChatDock's folded chip, moved here likewise; this row draws its plate |
+ * | 3 | the star: SAVED CHUNKS | terrain/savedChunksUi.ts (G + Space) |
+ * | 6 | STOP, only while the walk is still being proved | the pad's STOP (store/useWalk.ts stopPressed) |
+ * | 7 | BAG (I), out of the hotbar | the inventory sheet (useTerrain setSheet) |
+ * | 8 and 9 | VIEW | store/viewToggle.ts: the pad's TERRAIN mode block is gone from MAIN |
+ *
+ * MENU and CHAT stay the elements they always were (the tour, the newcomer
+ * view and the prize flights find them by class), so only their plates are
+ * drawn here: a plate is the house chamfer (hud/ui/chamfer.css), which may not
+ * sit on an element with a border of its own.
+ *
+ * Each part is its own small component reading one boolean, so a step, a
+ * count or a gravity change renders only the part it changes, never the row.
+ */
+
+import { Backpack, Eye, Octagon, Star } from 'lucide-react'
+import { useTerrain } from '../store/useTerrain'
+import { useWalk } from '../store/useWalk'
+import { useCyberspace } from '../store/useCyberspace'
+import { useSurveyHold } from './surveyHold'
+import { pressView } from '../store/viewToggle'
+import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
+import { isCompiler } from '../lib/terrain/terrainDb'
+import { useRevealClass } from '../newcomer/useNewcomer'
+import { noCallout } from '../hooks/useRepeatable'
+import { Key } from './TerrainKey'
+
+/** STOP's slot: the walk still being proved (the pad's own rule, hud/TouchControls.tsx `stopping`). */
+function useStopping(): boolean {
+  const behind = useWalk((s) => s.behind > 0 || s.open !== null || s.falling || s.riding)
+  const computing = useCyberspace((s) => s.proof.status === 'computing')
+  return behind || computing
+}
+
+/** STOP, in its own column, there only while the walk is still being proved: the slot stays, so nothing moves. */
+function DockStop(): JSX.Element {
+  const stopping = useStopping()
+  return (
+    <span className="terraindock__cell terraindock__cell--stop">
+      {stopping && (
+        <button
+          type="button"
+          className="terraindock__btn terraindock__btn--stop chamfered"
+          title="Stop the walk where the chain is now (X)"
+          aria-label="Stop the walk (X)"
+          {...noCallout}
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useWalk.getState().stopPressed() }}
+        >
+          <Octagon size={16} strokeWidth={2.25} aria-hidden />
+          <span className="terraindock__word">STOP</span>
+        </button>
+      )}
+    </span>
+  )
+}
+
+/** The star: SAVED CHUNKS open or shut, lit while open. */
+function DockStar(): JSX.Element {
+  const open = useSavedChunksUi((s) => s.open)
+  return (
+    <button
+      type="button"
+      className={`terraindock__btn terraindock__btn--star chamfered${open ? ' is-on' : ''}`}
+      aria-pressed={open}
+      title="Saved chunks (G + Space)"
+      aria-label="Saved chunks"
+      onClick={(e) => { e.currentTarget.blur(); toggleSavedChunks() }}
+    >
+      <Star size={18} strokeWidth={2} aria-hidden />
+    </button>
+  )
+}
+
+/** BAG, the inventory (I), lit while it is open. */
+function DockBag(): JSX.Element {
+  const open = useTerrain((s) => s.sheet)
+  return (
+    <button
+      type="button"
+      className={`terraindock__btn terraindock__btn--bag chamfered${open ? ' is-on' : ''}`}
+      aria-pressed={open}
+      title="Inventory (I)"
+      aria-label="Open the inventory (I)"
+      onClick={(e) => { e.currentTarget.blur(); useTerrain.getState().setSheet(true) }}
+    >
+      <Backpack size={18} strokeWidth={2} aria-hidden />
+      <Key desktop>I</Key>
+    </button>
+  )
+}
+
+/** VIEW: into VIEW at your avatar, the way back to MAIN being VIEW's own lit button there (store/viewToggle.ts). */
+function DockView({ veil }: { veil: string }): JSX.Element {
+  return (
+    <button
+      type="button"
+      className={`terraindock__btn terraindock__btn--view chamfered${veil}`}
+      title="View: look around with a cursor, then come back here (V)"
+      aria-label="View (V)"
+      aria-keyshortcuts="V"
+      {...noCallout}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
+    >
+      <Eye size={16} strokeWidth={2} aria-hidden />
+      <span className="terraindock__word">VIEW</span>
+      <Key desktop>V</Key>
+    </button>
+  )
+}
+
+/** MAIN's bottom row (see the file's head). */
+export function TerrainDock(): JSX.Element {
+  const veil = useRevealClass()
+  return (
+    <div className="terraindock" role="toolbar" aria-label="Menu, chat, saved chunks, bag and view">
+      <span className={`terraindock__plate terraindock__plate--menu chamfered${veil('menu')}`} aria-hidden />
+      <span className="terraindock__plate terraindock__plate--chat chamfered" aria-hidden />
+      <DockStar />
+      <DockStop />
+      <DockBag />
+      <DockView veil={veil('pad.modes')} />
+    </div>
+  )
+}
+
+/**
+ * A desktop's keys, printed once in a line under the hotbar, only the ones
+ * that do something now (the decluttered layout's desktop): a mouse has no
+ * thumb buttons, so this is where the keys are learnt. Shown with a mouse
+ * only (styles.css).
+ */
+export function TerrainKeyLine({ target, card }: { target: boolean; card: boolean }): JSX.Element {
+  const compiler = useTerrain((s) => isCompiler(s.inventory.hotbar[s.inventory.slot]))
+  const gravity = useWalk((s) => s.gravity)
+  const developing = useSurveyHold((s) => s.since !== null && s.offer)
+  const keys: Array<[string, string]> = [
+    ['HOLD F', 'SMASH'],
+    ...(compiler ? [] : [['E', 'PLACE'] as [string, string]]),
+    ...(developing ? [['⇧', 'DEVELOP'] as [string, string]] : card ? [['G', 'CARD'] as [string, string]] : target ? [['HOLD G', 'SURVEY'] as [string, string]] : []),
+    ['SPACE', 'JUMP'],
+    ...(gravity ? [] : [['C', 'DOWN'] as [string, string]]),
+    ['Z', 'GRAVITY'],
+    ['1-9', 'SLOT'],
+    ['I', 'BAG'],
+    ['V', 'VIEW'],
+  ]
+  return (
+    <p className="terrainkeys" aria-label="Keys">
+      {keys.map(([k, w]) => <span key={w} className="terrainkeys__item"><kbd className="terrainkeys__key">{k}</kbd>{w}</span>)}
+    </p>
+  )
+}

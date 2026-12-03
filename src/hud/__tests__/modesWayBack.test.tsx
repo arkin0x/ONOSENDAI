@@ -75,6 +75,7 @@ import { backOf, currentPadMode, enterWalk, switchMode, watchLastRing, type PadM
 import { modeRoles, resetModes, setModeOn, updateModes, useModes, type ModeId, type ModeSettings } from '../../store/modeOrder'
 import { walkCancel } from '../../hooks/useKeyboard'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
+import { notePadMode, pressView, useViewToggle } from '../../store/viewToggle'
 
 const S = () => useCyberspace.getState()
 
@@ -285,4 +286,43 @@ describe('the word is the press: every toggle, every default mode, every ring mo
       }
     }
   }
+})
+
+describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/viewToggle.ts)', () => {
+  beforeEach(() => { useViewToggle.setState({ fromMain: false }) })
+  const backButton = (): El | undefined => pad().find((x) => x.type === 'button' && x.key === 'mode-view-main')
+
+  it.each([
+    ['the owner\'s list (VIEW off)', ['walk', 'terrain', 'hop', 'view', 'build', 'scan'] as ModeId[], ['view', 'build', 'scan'] as ModeId[]],
+    ['the default list (VIEW in the ring)', null, []],
+  ])('%s: VIEW from MAIN opens VIEW, whose mode button is VIEW, lit, and goes back to MAIN', (_name, order, off) => {
+    if (order) setList(order, off)
+    switchMode('terrain')
+    expect(currentPadMode()).toBe('terrain')
+    expect(pressView()).toBe('view')
+    expect(useViewToggle.getState().fromMain).toBe(true)
+    const back = backButton()
+    expect(back).toBeDefined()
+    expect(has(back!, 'is-on')).toBe(true)
+    expect(back!.props['aria-pressed']).toBe(true)
+    press(back!)
+    expect(currentPadMode()).toBe('terrain')
+    expect(useViewToggle.getState().fromMain).toBe(false)
+  })
+
+  it('a VIEW reached any other way keeps today\'s ring, and leaving VIEW for another mode forgets MAIN', () => {
+    switchMode('view')
+    expect(currentPadMode()).toBe('view')
+    expect(backButton()).toBeUndefined()
+    // Straight from MAIN into VIEW (V as well as the button) remembers MAIN; out to anything else forgets it.
+    notePadMode('terrain', 'view')
+    expect(useViewToggle.getState().fromMain).toBe(true)
+    notePadMode('view', 'hop')
+    expect(useViewToggle.getState().fromMain).toBe(false)
+    notePadMode('hop', 'view')
+    expect(useViewToggle.getState().fromMain).toBe(false)
+    // Pressed outside MAIN and a VIEW from MAIN, the button changes nothing.
+    switchMode('hop')
+    expect(pressView()).toBe('hop')
+  })
 })

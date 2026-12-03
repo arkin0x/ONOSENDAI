@@ -50,7 +50,7 @@ import {
   MeshBasicMaterial, Raycaster, Vector2, Vector3, type Data3DTexture, type LineSegments, type Object3D, type Ray, type ShaderMaterial,
 } from 'three'
 import { airRefusal, cellInReach, headNow, lookMoved, offsetOf, slotInReach, surveyTarget, terrainSession, useTerrain, type AirAim, type TerrainSession } from '../store/useTerrain'
-import { lookCentre, lookPending, noteLook, resetLook } from '../terrain/lookCentre'
+import { cursorLeads, lookCentre, lookPending, noteLook, resetLook } from '../terrain/lookCentre'
 import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare'
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
@@ -238,6 +238,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const reach = useRef<FieldReach>({ fogNear: 0, fogFar: 0, fogColor: new Color(0, 0, 0), lampReach: null, youCell: youAt.current, lookCell: null })
   /** The gibson the camera's target was last in (cs offsets) and the position made for it: a new one only when it moves to another. */
   const targetWas = useRef<{ cell: [number, number, number]; at: Position | null; field: unknown }>({ cell: [NaN, NaN, NaN], at: null, field: null })
+  /** The cursor and head last measured, and whether the cursor was out of your chunk then. */
+  const cursorWas = useRef<{ at: Position | null; head: Position | null; away: boolean }>({ at: null, head: null, away: false })
   /** What noteLook was last told: asked again only when one of them changes, or a change waits on the target's rest. */
   const lookTold = useRef<{ target: Position | null; head: Position | null; plane: number }>({ target: null, head: null, plane: -1 })
   /** The head `youAt` was last worked out from, and in which field: worked out again only when either changes. */
@@ -374,11 +376,16 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       moved = you[0] + 0.5 !== at[0] || you[1] + 0.5 !== at[1] || you[2] + 0.5 !== at[2]
       at[0] = you[0] + 0.5; at[1] = you[1] + 0.5; at[2] = you[2] + 0.5
     }
-    // Where a third-person camera looks (the orbit's target, the VIEW cursor): never in first-person WALK, where the
-    // camera is your eye. A second centre for the field when it is far from you (terrain/lookCentre.ts).
+    // Where you look: the cursor (VIEW's, what HOP HERE goes to) when it is out of your chunk, else the orbit's target.
+    // Never in first-person WALK, where the camera is your eye. A second centre for the field when it is far from you
+    // (terrain/lookCentre.ts).
     const controls = state.controls as unknown as { target?: Vector3 } | null
     let target: Position | null = null
-    if (!cs.walking && controls?.target) {
+    const cur = cs.walking ? null : cs.cursor
+    const cw = cursorWas.current
+    if (cur && (cur !== cw.at || head !== cw.head)) { cw.at = cur; cw.head = head; cw.away = cursorLeads(cur, head) }
+    if (cur && cw.away) target = cur
+    else if (!cs.walking && controls?.target) {
       lookAt.copy(controls.target).applyMatrix4(lookInverse)
       const tw = targetWas.current
       const cx = Math.floor(lookAt.x), cy = Math.floor(lookAt.y), cz = Math.floor(lookAt.z)

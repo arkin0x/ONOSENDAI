@@ -7,7 +7,8 @@
  * The field holds the chunks round your head (store/useTerrain.ts DRAW_RING)
  * and its blocks drop out at the edge of them (terrain/terrainMaterial.ts
  * EDGE_NEAR to EDGE_FAR). A third-person camera (VIEW, HOP, BUILD, zoomed
- * out) can look somewhere else: the orbit's target, the VIEW cursor. When
+ * out) can look somewhere else: the cursor (VIEW's, where you aim: HOP
+ * HERE goes there) when it is out of your chunk, else the orbit's target. When
  * that is LOOK_FAR_CHUNKS chunks or more from your head's chunk, it becomes
  * the look centre: the chunks round it with blocks to draw are held too
  * (nearest it first, made and meshed in the blocks worker after the ones
@@ -115,6 +116,11 @@ export function noteLook(target: Position | null, head: Position, plane: number,
 /** Whether a change of the look centre waits on the target's rest (the scene asks noteLook again though nothing moved). */
 export function lookPending(): boolean {
   return pending !== null
+}
+
+/** Whether the cursor leads where you look (VIEW's cursor, what HOP HERE goes to): once it is out of your head's chunk; else the orbit's target does. */
+export function cursorLeads(cursor: Position | null, head: Position): boolean {
+  return cursor !== null && chunksApart(cursor, head) > 0
 }
 
 /** The look centre in `plane`, or null (none, or another plane's). The gibson the target is in; its chunk is the middle of the ring held round it. */

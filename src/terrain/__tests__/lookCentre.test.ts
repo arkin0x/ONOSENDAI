@@ -11,7 +11,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Color } from 'three'
 import {
-  LOOK_FAR_CHUNKS, LOOK_KEEP_CHUNKS, LOOK_KEPT_MAX, LOOK_LINGER_MS, LOOK_MAX_CHUNKS, LOOK_REST_MS, LOOK_RING, chunksApart, lookCentre, lookKeeps, lookPending, lookRing, noteLook, offApart, resetLook, type LookHeld,
+  LOOK_FAR_CHUNKS, LOOK_KEEP_CHUNKS, LOOK_KEPT_MAX, LOOK_LINGER_MS, LOOK_MAX_CHUNKS, LOOK_REST_MS, LOOK_RING, chunksApart, cursorLeads, lookCentre, lookKeeps, lookPending, lookRing, noteLook, offApart, resetLook, type LookHeld,
 } from '../lookCentre'
 import { EDGE_FAR, EDGE_HASH_GLSL, EDGE_NEAR, blockDropped, chunkDrawn, chunkFold, groupDropped, makeTerrainMaterial } from '../terrainMaterial'
 import { DROP_GROUP } from '../../lib/terrain/mesh'
@@ -96,6 +96,13 @@ describe('the look centre', () => {
     expect(lookPending()).toBe(true)
     noteLook(null, HEAD, 0, t)
     expect(lookPending()).toBe(false)
+  })
+
+  it('follows the VIEW cursor once it is out of your chunk (where you aim, what HOP HERE goes to), else the orbit\'s target', () => {
+    expect(cursorLeads(null, HEAD)).toBe(false)
+    expect(cursorLeads(at(1000, 1000, 1000, 30n), HEAD)).toBe(false)
+    expect(cursorLeads(at(1001, 1000, 1000), HEAD)).toBe(true)
+    expect(cursorLeads(at(1000, 994, 1000), HEAD)).toBe(true)
   })
 
   it('measures chunks apart on every axis', () => {

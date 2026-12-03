@@ -17,6 +17,8 @@ import { describe, expect, it, vi } from 'vitest'
 const net = vi.hoisted(() => ({ retried: [] as (string | undefined)[], answers: [] as unknown[] }))
 vi.mock('../relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../relay')>()),
+  // Offline under these stand-ins (src/test/offlineRelay.ts): nothing they leave out ever opens a real socket, however a retry's timing falls under load.
+  ...(await import('../../test/offlineRelay')).offlineRelay,
   retryFailedAuth: (only?: string) => { net.retried.push(only) },
 }))
 vi.mock('../chains', async (importOriginal) => ({
@@ -25,7 +27,7 @@ vi.mock('../chains', async (importOriginal) => ({
 }))
 
 import { normalizeURL } from 'nostr-tools/utils'
-import { recheckNow } from '../selfSync'
+import { recheckNow, selfSyncBusy } from '../selfSync'
 import { signerHeld } from '../authOpen'
 import { noteChainHolders } from '../chainHolders'
 import { AUTH_STALLED } from '../relayOutcome'
@@ -34,7 +36,13 @@ import { useCyberspace } from '../../store/useCyberspace'
 
 const CANON = normalizeURL(DEFAULT_RELAY)
 const HOLDER = 'wss://holder1c.example/'
-const settle = async (): Promise<void> => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)) }
+/**
+ * The check run to its end: it reads back what an earlier catch-up kept first (the stand-in IndexedDB), which a loaded
+ * machine stretched past a fixed count of ticks. An earlier case's check still out is waited out first, so this case's
+ * answers are the ones read.
+ */
+const until = async (done: () => boolean): Promise<void> => { for (let i = 0; i < 2_000 && !done(); i++) await new Promise((r) => setTimeout(r, 10)) }
+const settle = async (): Promise<void> => { await until(() => !selfSyncBusy()) }
 
 describe('CHECK AGAIN', () => {
   it('asks the signer again for the canonical relay and this chain\'s known holders, and only those', () => {
@@ -58,6 +66,7 @@ describe('the self-check, through check()', () => {
       { url: CANON, outcome: 'answered', events: [] },
       { url: HOLDER, outcome: 'refused', reason: AUTH_STALLED, events: [] },
     ]
+    await settle()
     recheckNow()
     await settle()
     expect(useCyberspace.getState().selfCheck).toMatchObject({ pubkey: me, status: 'unknown' })
@@ -69,6 +78,7 @@ describe('the self-check, through check()', () => {
       { url: CANON, outcome: 'answered', events: [] },
       { url: 'wss://never.held.example/', outcome: 'refused', reason: AUTH_STALLED, events: [] },
     ]
+    await settle()
     recheckNow()
     await settle()
     expect(useCyberspace.getState().selfCheck).toMatchObject({ pubkey: me, status: 'none' })

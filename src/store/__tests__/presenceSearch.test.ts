@@ -53,9 +53,9 @@ if (typeof localStorage === 'undefined') {
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { hopTemplate, parseAction, positionHex, spawnTemplate, type NostrEvent } from '../../lib/events'
 import type { Position } from '../../lib/space'
-import { FIRST_LIMIT } from '../../lib/presenceScan'
+import { FIRST_LIMIT, ROUND_LIMIT, ROUNDS_PER_GROUP } from '../../lib/presenceScan'
 import { useCyberspace } from '../useCyberspace'
-import { RETRY_MS, refreshPresence, sectorKey, startPresence, stopPresence, usePresence } from '../usePresence'
+import { MAX_FAILURES, RETRY_MS, lookAgain, refreshPresence, sectorKey, startPresence, stopPresence, usePresence } from '../usePresence'
 
 const SECTOR = 1n << 30n
 const here: Position = { x: 5n * SECTOR + 7n, y: 9n * SECTOR + 1n, z: 3n * SECTOR + 2n }
@@ -144,19 +144,50 @@ describe('the people beside you are found', () => {
     expect(usePresence.getState().loading).toBe(true)
   })
 
-  it('never gives up and says NOBODY while the search has not finished', async () => {
+  it('retries with a growing wait, then stops and says so (never NOBODY) until the list is opened again', async () => {
     vi.useFakeTimers()
     relay.answering = false
     startPresence()
-    // Every wait in RETRY_MS, and the last one three times more.
-    for (const ms of [...RETRY_MS, ...Array(3).fill(RETRY_MS[RETRY_MS.length - 1])]) await vi.advanceTimersByTimeAsync(ms)
-    expect(relay.asked.length).toBe(RETRY_MS.length + 4)
-    expect(usePresence.getState().loading).toBe(true)
+    for (let i = 0; i < MAX_FAILURES; i++) await vi.advanceTimersByTimeAsync(RETRY_MS[Math.min(i, RETRY_MS.length - 1)])
+    expect(relay.asked.length).toBe(MAX_FAILURES)
+    expect(usePresence.getState()).toMatchObject({ loading: false, searchStopped: true })
+    // Stopped: nothing more is asked, however long.
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(relay.asked.length).toBe(MAX_FAILURES)
+    // Opening the list starts it again.
     relay.answering = true
-    await vi.advanceTimersByTimeAsync(RETRY_MS[RETRY_MS.length - 1])
-    expect(xor()).toBeDefined()
-    expect(usePresence.getState().loading).toBe(false)
+    refreshPresence()
+    expect(usePresence.getState().searchStopped).toBe(false)
+    await vi.waitFor(() => expect(xor()).toBeDefined())
+    expect(usePresence.getState()).toMatchObject({ loading: false, searchStopped: false })
     vi.useRealTimers()
+  })
+
+  it("the open list's periodic look is one question, never by author", async () => {
+    startPresence()
+    await vi.waitFor(() => expect(usePresence.getState().loading).toBe(false))
+    relay.asked.length = 0
+    lookAgain()
+    await vi.waitFor(() => expect(relay.asked.length).toBe(1))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(relay.asked).toHaveLength(1)
+    expect(relay.asked[0].authors).toBeUndefined()
+  })
+
+  it('a busy spot: a search still full after its rounds carries on with the names left until XOR is found', async () => {
+    // Neighbors busier than XOR, each one's run newer than the next: each round names one of them.
+    const busySks = Array.from({ length: ROUNDS_PER_GROUP + 2 }, () => generateSecretKey())
+    relay.events.push(
+      ...busySks.flatMap((sk, k) => Array.from({ length: ROUND_LIMIT + 5 }, (_, i) => hopBy(sk, { ...here, z: here.z + BigInt(k + 1) }, NOW - 1_000 - k * 1_000 - i))),
+      ...busySks.map((sk) => spawnOf(sk, NOW - 10 * 86400)),
+    )
+    startPresence()
+    await vi.waitFor(() => expect(xor()).toBeDefined(), { timeout: 5_000 })
+    await vi.waitFor(() => expect(usePresence.getState().loading).toBe(false))
+    for (const sk of busySks) expect(usePresence.getState().people[getPublicKey(sk)]).toBeDefined()
+    // The carry-on named only the names left, not everyone again.
+    const byAuthor = relay.asked.filter((f) => f.authors && f['#X'])
+    expect(byAuthor[byAuthor.length - 1].authors!.length).toBeLessThan(byAuthor[0].authors!.length)
   })
 
   it('a search overtaken by a move asks nothing more about the place left behind', async () => {

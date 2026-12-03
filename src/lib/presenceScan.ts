@@ -41,16 +41,23 @@ export const FIRST_LIMIT = 100
 export const ROUND_LIMIT = 25
 /** Most authors named in one filter: about 13 KB of REQ, well inside a relay's message limit. */
 export const AUTHORS_PER_ASK = 200
-/** Most rounds one group is asked before what it found is taken as enough. */
+/**
+ * Most rounds one group is asked in one search. A group still full after
+ * them is not taken as done: its names not yet settled come back in `rest`,
+ * and the next search asks about them first (usePresence runScan), so a
+ * busy spot costs more searches, never a neighbor.
+ */
 export const ROUNDS_PER_GROUP = 6
 
 export interface ScanResult {
-  /** At least one relay answered the first question. */
+  /** At least one relay answered (the first question, or a resumed round). */
   answered: boolean
-  /** Every question asked was answered by at least one relay: the search is finished. */
+  /** Every question asked was answered by at least one relay and nobody is left to ask about: the search is finished. */
   complete: boolean
   /** The authors found, you included if the relay named you. */
   named: Set<string>
+  /** Names still to ask about by author (a group still full after ROUNDS_PER_GROUP, or a question unanswered): the next search's `resume`. */
+  rest: string[]
 }
 
 export interface ScanOptions {
@@ -73,6 +80,10 @@ export interface ScanOptions {
    * search returns unfinished.
    */
   stopped?: () => boolean
+  /** False: the first question only, never by author (the open list's periodic look; the live feed carries the rest). */
+  byAuthor?: boolean
+  /** Carry on an unfinished search: ask by author about these names only, with no first question and no spawn read. */
+  resume?: string[]
 }
 
 function answeredOf(answers: RelayAnswer[]): RelayAnswer[] {
@@ -95,42 +106,59 @@ export async function scanNeighborhood(o: ScanOptions): Promise<ScanResult> {
   const named = new Set<string>()
   const stopped = o.stopped ?? (() => false)
   const since = o.since === undefined ? {} : { since: o.since }
-  // A catch-up asks for less: a minute of your own walking would fill FIRST_LIMIT anyway.
-  const firstLimit = o.since === undefined ? FIRST_LIMIT : ROUND_LIMIT
-  const first = answeredOf(await o.ask({ ...o.filter, ...since, limit: firstLimit }))
-  if (first.length === 0) return { answered: false, complete: false, named }
-  const events = newestFirst(first)
-  for (const e of events) named.add(e.pubkey)
-  if (events.length > 0) o.onEvents(events)
-  if (!cut(first, firstLimit)) return { answered: true, complete: true, named }
-
-  if (stopped()) return { answered: true, complete: false, named }
-  const actors = await o.actors()
-  if (actors === null) return { answered: true, complete: false, named }
-  const wanted = [...new Set(actors)].filter((pk) => pk !== o.me && !o.skip.has(pk) && !named.has(pk)).sort()
-  let complete = true
+  let answered = false
+  let wanted: string[]
+  if (o.resume) {
+    wanted = o.resume
+  } else {
+    // A catch-up asks for less: a minute of your own walking would fill FIRST_LIMIT anyway.
+    const firstLimit = o.since === undefined ? FIRST_LIMIT : ROUND_LIMIT
+    const first = answeredOf(await o.ask({ ...o.filter, ...since, limit: firstLimit }))
+    if (first.length === 0) return { answered: false, complete: false, named, rest: [] }
+    answered = true
+    const events = newestFirst(first)
+    for (const e of events) named.add(e.pubkey)
+    if (events.length > 0) o.onEvents(events)
+    if (!cut(first, firstLimit) || o.byAuthor === false) return { answered, complete: true, named, rest: [] }
+    if (stopped()) return { answered, complete: false, named, rest: [] }
+    const actors = await o.actors()
+    if (actors === null) return { answered, complete: false, named, rest: [] }
+    wanted = actors
+  }
+  wanted = [...new Set(wanted)].filter((pk) => pk !== o.me && !o.skip.has(pk) && !named.has(pk)).sort()
+  const rest: string[] = []
+  let unanswered = false
   for (let i = 0; i < wanted.length; i += AUTHORS_PER_ASK) {
     let left = wanted.slice(i, i + AUTHORS_PER_ASK)
-    for (let round = 0; round < ROUNDS_PER_GROUP && left.length > 0; round++) {
-      if (stopped()) return { answered: true, complete: false, named }
+    // After one unanswered question the rest wait for the next search: no relay is answering now.
+    if (unanswered || stopped()) { rest.push(...left); continue }
+    let settled = false
+    for (let round = 0; round < ROUNDS_PER_GROUP; round++) {
       const answers = answeredOf(await o.ask({ ...o.filter, authors: left, ...since, limit: ROUND_LIMIT }))
-      if (answers.length === 0) { complete = false; break }
+      if (answers.length === 0) { unanswered = true; break }
+      answered = true
       const got = newestFirst(answers)
       const here = new Set(got.map((e) => e.pubkey))
       for (const pk of here) named.add(pk)
       if (got.length > 0) o.onEvents(got)
-      if (!cut(answers, ROUND_LIMIT) || here.size === 0) break
       left = left.filter((pk) => !here.has(pk))
+      if (!cut(answers, ROUND_LIMIT) || here.size === 0 || left.length === 0) { settled = true; break }
+      if (stopped()) break
     }
+    if (!settled) rest.push(...left)
   }
-  return { answered: true, complete, named }
+  return { answered, complete: rest.length === 0 && !unanswered, named, rest }
 }
 
 /** Most spawns one page of knownActors asks for (relay.onosendai.tech's own cap). */
 export const SPAWN_PAGE = 500
-/** Most pages one read of the spawns makes. */
+/**
+ * Most pages one read of the spawns makes. A read that stops here keeps
+ * what it read and where it stopped, and the next read carries on from
+ * there: no page is read twice, however many spawns there are.
+ */
 export const SPAWN_PAGES = 12
-/** How long a finished read of everyone who has spawned is used before asking for the newer spawns. */
+/** How long the spawns held are used before asking for the newer ones. */
 export const ACTORS_FRESH_MS = 30 * 60 * 1000
 
 /**
@@ -140,83 +168,124 @@ export const ACTORS_FRESH_MS = 30 * 60 * 1000
  */
 export const ACTORS_KEY = 'onosendai:presence-actors'
 /**
- * How long what the device keeps stands for a whole read. Asking only from
- * the newest spawn on misses a spawn a relay was handed late with its old
- * time (a chain copied over from another relay), so a week on, everything
- * is read again.
+ * How long a read back to the first spawn stands. Asking only from the
+ * newest spawn on misses a spawn a relay was handed late with its old time
+ * (a chain copied over from another relay), so a week on, everything is
+ * read again, a page budget at a time.
  */
 export const ACTORS_REREAD_MS = 7 * 24 * 60 * 60 * 1000
 
-let held: { pubkeys: Set<string>; newest: number; at: number } | null = null
+/**
+ * A stretch of spawns still to read, newest first: from `until` (or from
+ * now) back to `down` (0: the first spawn there is).
+ */
+export interface SpawnRange { until?: number; down: number }
+
+interface Held {
+  pubkeys: Set<string>
+  /** The newest spawn time read: where the next look for newer spawns starts. */
+  newest: number
+  /** When newer spawns were last asked for (ms); -Infinity: not this visit. */
+  at: number
+  /** When a read back to the first spawn last finished (ms). */
+  readAt: number
+  /** Stretches still to read, the next one first. */
+  todo: SpawnRange[]
+}
+
+let held: Held | null = null
 let reading: Promise<string[] | null> | null = null
 let loaded = false
-/** What the device holds now, as size, newest and readAt: written again only when that changes. */
+/** What the device holds now: written again only when that changes. */
 let savedAs = ''
-/** When the list held was last read from the first spawn on (ms). */
-let readAt = 0
 
-/** What an earlier visit kept, read once; stale (never read this visit), so the first use asks for the newer spawns. */
-function loadHeld(nowMs: number): void {
+const signature = (h: Held): string => `${h.pubkeys.size}:${h.newest}:${h.readAt}:${JSON.stringify(h.todo)}`
+
+function validRange(r: unknown): r is SpawnRange {
+  const v = r as SpawnRange
+  return !!v && typeof v.down === 'number' && (v.until === undefined || typeof v.until === 'number')
+}
+
+/** What an earlier visit kept, read once. */
+function loadHeld(): void {
   if (loaded) return
   loaded = true
   if (held) return
   try {
     const raw = kvGet(ACTORS_KEY)
     if (!raw) return
-    const v = JSON.parse(raw) as { pubkeys?: unknown; newest?: unknown; readAt?: unknown }
+    const v = JSON.parse(raw) as { pubkeys?: unknown; newest?: unknown; readAt?: unknown; todo?: unknown }
     if (!Array.isArray(v.pubkeys) || typeof v.newest !== 'number' || typeof v.readAt !== 'number') return
-    if (!(nowMs - v.readAt < ACTORS_REREAD_MS)) return
     const pubkeys = new Set(v.pubkeys.filter((p): p is string => typeof p === 'string' && /^[0-9a-f]{64}$/.test(p)))
-    if (pubkeys.size > 0) { held = { pubkeys, newest: v.newest, at: -Infinity }; readAt = v.readAt; savedAs = `${pubkeys.size}:${v.newest}:${v.readAt}` }
+    const todo = Array.isArray(v.todo) ? v.todo.filter(validRange) : []
+    if (pubkeys.size === 0) return
+    held = { pubkeys, newest: v.newest, at: -Infinity, readAt: v.readAt, todo }
+    savedAs = signature(held)
   } catch { /* nothing kept, or not readable: read them again */ }
 }
 
 /** Kept only in IndexedDB: localStorage is full on some devices (kvStore's header), and this is only a saving. */
 function saveHeld(): void {
-  if (!held || held.newest === 0 || kvMode() !== 'idb') return
-  const as = `${held.pubkeys.size}:${held.newest}:${readAt}`
+  if (!held || held.pubkeys.size === 0 || kvMode() !== 'idb') return
+  const as = signature(held)
   if (as === savedAs) return
   savedAs = as
-  try { kvSet(ACTORS_KEY, JSON.stringify({ pubkeys: [...held.pubkeys], newest: held.newest, readAt })) } catch { /* only a saving */ }
+  try { kvSet(ACTORS_KEY, JSON.stringify({ pubkeys: [...held.pubkeys], newest: held.newest, readAt: held.readAt, todo: held.todo })) } catch { /* only a saving */ }
 }
 
 /**
  * Everyone who has ever spawned, from their spawn actions (about 600 bytes
- * each, 850 keys on 2026-12-03): every chain starts with one. Read once,
- * paged back, kept on the device, then only the newer ones every
+ * each, 850 keys on 2026-12-03): every chain starts with one. Read back to
+ * the first spawn, at most SPAWN_PAGES pages a read, carrying on where the
+ * last read stopped; kept on the device; then only the newer ones every
  * ACTORS_FRESH_MS. Null when no relay answered and nothing is held; what is
  * held otherwise.
  */
 export function knownActors(ask: Ask, nowMs = Date.now()): Promise<string[] | null> {
-  loadHeld(nowMs)
-  if (held && nowMs - held.at < ACTORS_FRESH_MS) return Promise.resolve([...held.pubkeys])
+  loadHeld()
+  if (held) {
+    if (!(nowMs - held.readAt < ACTORS_REREAD_MS) && !held.todo.some((r) => r.down === 0)) held.todo.push({ down: 0 })
+    if (nowMs - held.at < ACTORS_FRESH_MS && held.todo.length === 0) return Promise.resolve([...held.pubkeys])
+  }
   reading ??= readActors(ask, nowMs).finally(() => { reading = null })
   return reading
 }
 
 async function readActors(ask: Ask, nowMs: number): Promise<string[] | null> {
-  const fromStart = !held || held.newest === 0
-  const pubkeys = new Set(held?.pubkeys ?? [])
-  let newest = held?.newest ?? 0
-  const base: Filter = { kinds: [ACTION_KIND], '#A': ['spawn'], ...(held && held.newest > 0 ? { since: held.newest - 60 } : {}) }
-  let until: number | undefined
-  let whole = false
-  for (let page = 0; page < SPAWN_PAGES; page++) {
-    const answers = answeredOf(await ask({ ...base, ...(until === undefined ? {} : { until }), limit: SPAWN_PAGE }))
+  const h: Held = held ?? { pubkeys: new Set(), newest: 0, at: -Infinity, readAt: 0, todo: [{ down: 0 }] }
+  // Stale: the spawns since the newest held come first. A read from the top
+  // already waiting covers them.
+  if (!(nowMs - h.at < ACTORS_FRESH_MS) && h.newest > 0 && !h.todo.some((r) => r.until === undefined)) {
+    h.todo.unshift({ down: h.newest - 60 })
+  }
+  let pages = 0
+  let answeredAny = false
+  while (h.todo.length > 0 && pages < SPAWN_PAGES) {
+    const r = h.todo[0]
+    const answers = answeredOf(await ask({
+      kinds: [ACTION_KIND], '#A': ['spawn'],
+      ...(r.down > 0 ? { since: r.down } : {}), ...(r.until === undefined ? {} : { until: r.until }), limit: SPAWN_PAGE,
+    }))
+    pages++
     if (answers.length === 0) break
+    answeredAny = true
+    // Asked once newer spawns are being read: no need to ask again this half hour.
+    h.at = nowMs
     const got = newestFirst(answers)
-    for (const e of got) { pubkeys.add(e.pubkey); newest = Math.max(newest, e.created_at) }
-    if (!cut(answers, SPAWN_PAGE) || got.length === 0) { whole = true; break }
+    for (const e of got) { h.pubkeys.add(e.pubkey); h.newest = Math.max(h.newest, e.created_at) }
+    if (!cut(answers, SPAWN_PAGE) || got.length === 0) {
+      h.todo.shift()
+      if (r.down === 0) h.readAt = nowMs
+      continue
+    }
     const oldest = got[got.length - 1].created_at
     // A page of spawns all in one second would ask for itself again.
-    until = until !== undefined && oldest >= until ? until - 1 : oldest
+    r.until = r.until !== undefined && oldest >= r.until ? r.until - 1 : oldest
   }
-  if (pubkeys.size === 0 && !whole) return held ? [...held.pubkeys] : null
-  // Only a whole read is fresh, and only it says from when the next one may start; a partial one is used now and read again next time.
-  held = { pubkeys, newest: whole ? newest : held?.newest ?? 0, at: whole ? nowMs : -Infinity }
-  if (whole && fromStart) readAt = nowMs
-  if (whole) saveHeld()
-  return [...pubkeys]
+  if (!answeredAny && h.pubkeys.size === 0) return null
+  held = h
+  saveHeld()
+  return [...h.pubkeys]
 }
 
 /** For tests and presence's stop: forget everyone read. */
@@ -225,5 +294,4 @@ export function forgetActors(): void {
   reading = null
   loaded = false
   savedAs = ''
-  readAt = 0
 }

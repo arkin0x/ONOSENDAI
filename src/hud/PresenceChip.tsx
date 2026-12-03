@@ -16,7 +16,7 @@ import { useEffect, useState } from 'react'
 import { ModalClose } from './ui/ModalClose'
 import { Users } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
-import { REFRESH_MS, refreshPresence, sectorKey, sectorPeople, usePresence, type Person } from '../store/usePresence'
+import { REFRESH_MS, lookAgain, refreshPresence, sectorKey, sectorPeople, usePresence, type Person } from '../store/usePresence'
 import { useChat } from '../store/useChat'
 import { useProfile } from '../hooks/useProfile'
 import { ProfilePic, ProfileTap } from './ProfileBadge'
@@ -99,6 +99,8 @@ export function PresenceChip(): JSX.Element | null {
   // Nobody blocked is counted or listed (store/useMutes).
   const blocked = useMutes((s) => s.muted.pubkeys)
   const loading = usePresence((s) => s.loading)
+  // The search gave up without finishing: never NOBODY, which it does not know (usePresence MAX_FAILURES).
+  const stopped = usePresence((s) => s.searchStopped)
   const lastArrivalAt = usePresence((s) => s.lastArrivalAt)
   const me = useCyberspace((s) => s.identity.pubkey)
   const muted = useChat((s) => s.muted)
@@ -111,11 +113,12 @@ export function PresenceChip(): JSX.Element | null {
   useEffect(() => { if (away) setOpen(false) }, [away])
   // The open list is a chip on the Escape stack (arkinox, 2026-10-01).
   useEscape('chip', open, () => setOpen(false))
-  // Open, the list asks again at once and every REFRESH_MS: for anyone new nearby, or the whole search if it never finished.
+  // Opening searches again (by author too, or the whole search if none finished); open, a quick look at the
+  // newest actions every REFRESH_MS, none while the tab is hidden (the live feed carries the rest).
   useEffect(() => {
     if (!open) return
     refreshPresence()
-    const t = window.setInterval(refreshPresence, REFRESH_MS)
+    const t = window.setInterval(() => { if (document.visibilityState !== 'hidden') lookAgain() }, REFRESH_MS)
     return () => window.clearInterval(t)
   }, [open])
   // Lit for a few seconds after an arrival, then back to plain.
@@ -131,9 +134,9 @@ export function PresenceChip(): JSX.Element | null {
   // Gone when there is nothing to say and nobody is reading it. Open, it
   // stays until closed, whatever the scan does meanwhile.
   if (away) return null
-  if (others.length === 0 && !loading && !open) return null
+  if (others.length === 0 && !loading && !stopped && !open) return null
   const now = Math.floor(Date.now() / 1000)
-  const label = others.length > 0 ? `${others.length} IN THIS SECTOR` : loading ? 'SCANNING' : 'NOBODY IN THIS SECTOR'
+  const label = others.length > 0 ? `${others.length} IN THIS SECTOR` : loading ? 'SCANNING' : stopped ? 'SEARCH STOPPED' : 'NOBODY IN THIS SECTOR'
   const title = "Tap for what this is doing. An arrival lights this chip"
     + (muted ? "; the sound is off, which is the chat's mute." : " and chimes; the chat's mute silences it.")
   // Compact, in the status row (owner, 2026-12-03): the people icon and the count. Open, the names drop
@@ -149,7 +152,7 @@ export function PresenceChip(): JSX.Element | null {
         title={title}
       >
         <Users size={13} strokeWidth={2.25} aria-hidden />
-        <span className="statchip__n">{others.length > 0 ? others.length : loading ? '…' : 0}</span>
+        <span className="statchip__n">{others.length > 0 ? others.length : loading ? '…' : stopped ? '?' : 0}</span>
       </button>
       {open && (
         <div className="hyperbar presence is-open presence--drop">
@@ -157,7 +160,7 @@ export function PresenceChip(): JSX.Element | null {
             <span className="hyperbar__label">{label}</span>
             <ModalClose onClose={() => setOpen(false)} title="Close (Esc)" />
           </div>
-          <p className="presence__explain">Searching cyberspace for nearby avatars.</p>
+          <p className="presence__explain">{stopped ? 'The search could not finish. Close and open this to try again.' : 'Searching cyberspace for nearby avatars.'}</p>
           {others.length > 0 && (
             <ul className="presence__list">
               {others.slice(0, 12).map((p) => <Row key={p.pubkey} person={p} now={now} />)}

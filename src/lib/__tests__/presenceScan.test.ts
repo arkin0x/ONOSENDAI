@@ -21,7 +21,7 @@ vi.mock('../kvStore', () => ({
 import type { Filter } from 'nostr-tools/filter'
 import type { NostrEvent } from '../events'
 import {
-  ACTORS_KEY, ACTORS_REREAD_MS, AUTHORS_PER_ASK, FIRST_LIMIT, ROUND_LIMIT, SPAWN_PAGE, forgetActors, knownActors, scanNeighborhood,
+  ACTORS_KEY, ACTORS_REREAD_MS, AUTHORS_PER_ASK, FIRST_LIMIT, ROUND_LIMIT, ROUNDS_PER_GROUP, SPAWN_PAGE, SPAWN_PAGES, forgetActors, knownActors, scanNeighborhood,
 } from '../presenceScan'
 import { fakeRelay, type FakeRelay } from './fakeActionRelay'
 
@@ -157,6 +157,42 @@ describe('scanNeighborhood', () => {
   })
 })
 
+describe('a busy spot', () => {
+  it('is not finished while a group is still full after its rounds: the names left come back, and carrying on finds them', async () => {
+    // Ten neighbors, each with a run of actions newer than the next one's: every round names exactly one of them.
+    const busy = Array.from({ length: ROUNDS_PER_GROUP + 4 }, (_, k) => pk((k + 1).toString(16)).replace(/^./, 'a'))
+    const relay = fakeRelay([
+      ...run(ME, 300, NOW - 10, 1),
+      ...busy.flatMap((p, k) => run(p, ROUND_LIMIT + 5, NOW - 1_000 - k * 1_000, 1)),
+      ...run(XOR, 3, NOW - 50_000),
+      ...[ME, XOR, ...busy].map((p, i) => action(p, NOW - 3_000_000 + i, FAR, 'spawn')),
+    ])
+    const { done, seen } = scan(relay)
+    const res = await done
+    expect(res.complete).toBe(false)
+    expect(res.rest.length).toBeGreaterThan(0)
+    expect(res.rest).toContain(XOR)
+    expect(newestBy(seen).has(XOR)).toBe(false)
+    // The next search carries on with only those names: no first question, no spawns.
+    relay.asked.length = 0
+    const more = scan(relay, { resume: res.rest, skip: new Set(newestBy(seen).keys()) })
+    const res2 = await more.done
+    expect(res2).toMatchObject({ complete: true, rest: [] })
+    expect(newestBy(more.seen).get(XOR)).toBe(NOW - 50_000)
+    for (const f of relay.asked) {
+      expect(f.authors).toBeDefined()
+      for (const a of f.authors!) expect(res.rest).toContain(a)
+    }
+  })
+
+  it('a quick look is the first question only, never by author', async () => {
+    const relay = fakeRelay(measured())
+    const { done } = scan(relay, { byAuthor: false })
+    expect(await done).toMatchObject({ complete: true })
+    expect(relay.asked).toHaveLength(1)
+  })
+})
+
 describe('an overtaken search', () => {
   it('asks nothing more once nobody wants its answer', async () => {
     const relay = fakeRelay(measured())
@@ -213,5 +249,29 @@ describe('knownActors', () => {
     await knownActors(relay.ask, 1_000 + ACTORS_REREAD_MS)
     expect(relay.asked).toHaveLength(1)
     expect(relay.asked[0].since).toBeUndefined()
+  })
+
+  it('stops at the page cap, keeps what it read, and carries on from the oldest spawn read: no page read twice', async () => {
+    const total = SPAWN_PAGE * SPAWN_PAGES + 7
+    const spawns = Array.from({ length: total }, (_, i) => action(i.toString(16).padStart(64, '0'), 1_790_000_000 + i, FAR, 'spawn'))
+    const relay = fakeRelay(spawns)
+    const first = await knownActors(relay.ask, 1_000)
+    expect(relay.asked).toHaveLength(SPAWN_PAGES)
+    expect(first!.length).toBeGreaterThan(SPAWN_PAGE * (SPAWN_PAGES - 1))
+    expect(first!.length).toBeLessThan(total)
+    // Kept, with where it stopped.
+    expect(JSON.parse(kv.get(ACTORS_KEY)!).todo).toHaveLength(1)
+    const lastUntil = relay.asked[relay.asked.length - 1].until!
+    relay.asked.length = 0
+    // The next search, still fresh: only the rest, from where the last read stopped.
+    expect(await knownActors(relay.ask, 2_000)).toHaveLength(total)
+    expect(relay.asked).toHaveLength(1)
+    expect(relay.asked[0].until).toBeLessThan(lastUntil)
+    expect(relay.asked[0].since).toBeUndefined()
+    // Then nothing until it is stale.
+    relay.asked.length = 0
+    await knownActors(relay.ask, 3_000)
+    expect(relay.asked).toHaveLength(0)
+    expect(JSON.parse(kv.get(ACTORS_KEY)!).todo).toEqual([])
   })
 })

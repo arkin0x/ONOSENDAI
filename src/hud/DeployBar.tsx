@@ -49,7 +49,8 @@
  * exactly what lands. Both travel inside the encrypted payload, so a finder
  * decrypts the pose along with the shape and sees it as it was placed.
  *
- * WALK (OFF / ALL / OPAQUE, DECK-0003 §1.12) is the shard's constrain setting
+ * COLLISION (OFF / ALL / OPAQUE, DECK-0003 §1.12; it was WALK until the owner
+ * renamed it, 2026-12-03) is the shard's constrain setting
  * for this deployment, seeded from the shard (OPAQUE for one that never
  * chose, as it publishes) and written into what is hidden like SCALE; EDIT
  * shows it too. Not for a LIVE LINK, whose setting is its author's
@@ -86,7 +87,7 @@
  * placed, stays clear on every screen (arkinox, 2026-10-12).
  *
  * A shard aimed into a chest (useShards `intoChest`, arkinox 2026-10-10) is
- * the same bar with the chest's cards gone: TURN, SCALE, STEP, WALK and the
+ * the same bar with the chest's cards gone: TURN, SCALE, STEP, COLLISION and the
  * snap are the shard's and stay; the height and the bag belong to the chest
  * that will hold it, and go. PUT IN CHEST signs the shard where it is and
  * hands the chest back to its composer; nothing is hidden or published. The
@@ -109,7 +110,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Archive, AudioWaveform, Blocks, Cloud, Coins, Compass, Cpu, DoorClosedLocked, Eye, Footprints, Globe, Grid3x3, Hash, Link, LoaderCircle, MapPin, Maximize2, MessageSquareText, Move, Package, Play, Repeat, RotateCcw, Rotate3d, Scaling, Scan, Scissors, Shapes, TriangleAlert, Users, Volume2, type LucideIcon } from 'lucide-react'
+import { Archive, AudioWaveform, Blocks, BrickWall, Cloud, Coins, Compass, Cpu, DoorClosedLocked, Eye, Globe, Grid3x3, Hash, Link, LoaderCircle, MapPin, Maximize2, MessageSquareText, Move, Package, Play, Repeat, RotateCcw, Rotate3d, Scaling, Scan, Scissors, Shapes, TriangleAlert, Users, Volume2, type LucideIcon } from 'lucide-react'
 import { inRoom, roomOf } from '../lib/doors'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
@@ -130,6 +131,7 @@ import { deployPoint, type Position } from '../lib/space'
 import { buildPlane, buildStepOf, moveStepOf } from '../lib/buildCursor'
 import { stepBuild } from '../store/buildStep'
 import { useBuilder } from '../store/useBuilder'
+import { useWorkshop } from '../store/useWorkshop'
 import { ItemIcon } from './ItemIcon'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
 import { useCalibration } from '../lib/calibration'
@@ -405,6 +407,22 @@ export function DeployBar({ pad = false }: { pad?: boolean }): JSX.Element | nul
   return placing ? <DeployBarOpen pad={pad} /> : null
 }
 
+/**
+ * When the deploy bar's keys (Shift with W A S D, Ctrl+Enter; deploy/DeployCards.tsx
+ * deckKey) are not its own: walking, where Shift has WALK's meanings, or with the
+ * workshop open, whose bench has its own Shift with W A S D.
+ */
+export function deckKeysOff(): boolean {
+  return useCyberspace.getState().walking || useWorkshop.getState().open
+}
+
+/** Ctrl+Enter: the bar's main button (HIDE, EDIT, MOVE, CONFIRM, PLACE CHEST), as a tap on it, and only when a tap would answer. */
+export function pressMain(button: HTMLButtonElement | null): boolean {
+  if (!button || button.disabled) return false
+  button.click()
+  return true
+}
+
 /** The deploy bar narrows as the pad folds: kept at its widest (hooks/useCover). */
 const WIDEST: GuardFolds = { kind: 'widest' }
 
@@ -413,6 +431,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // The target markers do not dodge it: it narrows as the pad folds, and they would jump.
   // A target marker behind you stands clear of it at its widest, so the pad folding never moves it (hooks/useCover GuardFolds).
   const coverRef = useCover('bottom', true, { markers: false, guard: true, folds: WIDEST })
+  // The main button, for Ctrl+Enter (pressMain); none while HOSAKA's ask has its row.
+  const mainRef = useRef<HTMLButtonElement | null>(null)
   const pending = useShards((s) => s.pending)
   const shard = useShards((s) => (s.pending?.type === 'shard' ? s.pendingShard() : null))
   // EDIT: a shard you hid, being moved. Its old region (a string, so the bar
@@ -972,7 +992,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // deployment, as SCALE is. Linked, or a FEED look, it is the author's.
   const walkFoot: Record<Constrain, string> = { off: 'PASSES THROUGH', all: 'STOPS AT EVERY FACE', opaque: 'STOPS AT SOLID FACES' }
   const walkCard: DeployCardSpec | null = sized ? {
-    id: 'walk', label: 'WALK', icon: Footprints, art: `walk-${constrain}` as const, dim: theirs,
+    // COLLISION, with a wall: whether WALK stops at it (owner, 2026-12-03: "rename the WALK button to COLLISION").
+    id: 'walk', label: 'COLLISION', icon: BrickWall, art: `walk-${constrain}` as const, dim: theirs,
     body: (
       <>
         <CardValue small>{theirs ? 'THE AUTHOR’S' : constrain.toUpperCase()}</CardValue>
@@ -1057,7 +1078,9 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         {!ask ? (
           <div className="deploybar__actions">
             <button
+              ref={mainRef}
               className="deploybar__deploy chamfered"
+              aria-keyshortcuts="Control+Enter"
               disabled={selecting ? working || selfLoop : empty || working || here || !!lookRefusal || tooBig || portalTooBig || pasteBad}
               aria-busy={working || undefined}
               title={selecting ? (selfLoop ? 'Move the cursor off the portal to pick where it leads' : 'Lead the portal here') : pasteBad ? 'Not a coordinate: paste its 64 hex or a /C/ link' : portalTooBig ? PORTAL_TOO_BIG : lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one is here. Move, or change how it goes out, to place another' : route === 'cloud' ? 'Its key is computed by HOSAKA' : localEst)}
@@ -1081,7 +1104,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
           ? <div className="dstrip__wrap"><div className="dstrip dstrip--cyan chamfered" role="status"><Cloud size={13} strokeWidth={2.25} aria-hidden /><b className="dstrip__label">HOSAKA</b><PayTerms className="deploybar__terms" /></div></div>
           : <StatusLine strip={strip} onGo={(id) => setJump({ id, n: (jump?.n ?? 0) + 1 })} />}
       </div>
-      <DeployCards cards={cards} locked={working} jump={jump} />
+      <DeployCards cards={cards} locked={working} jump={jump} onHide={() => { pressMain(mainRef.current) }} keysOff={deckKeysOff} />
     </div>
   )
 }

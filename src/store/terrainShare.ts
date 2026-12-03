@@ -62,6 +62,7 @@
 import { NO_BROADCAST, holdingBroadcast, withNoBroadcast } from '../lib/noBroadcast'
 import { create } from 'zustand'
 import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
+import { LOOK_READ_GAP_MS, LOOK_RING } from '../terrain/lookCentre'
 import { regionKeyAt, encryptForRegion } from '../lib/shardCrypto'
 import { reachDistance } from '../lib/terrain/world'
 import {
@@ -218,6 +219,8 @@ export interface ShareHost {
   } | null
   /** Where you stand: the walk's gibson, else your head. */
   head: () => Position
+  /** Where a third-person camera looks, when far from you (terrain/lookCentre.ts), or null: others' layers round it are read too. */
+  look?: () => Position | null
   /** TERRAIN is open. */
   active: () => boolean
   /** Fold a chunk's log into its layer on the device (before it is published). */
@@ -480,6 +483,10 @@ export function resetShare(): void {
   followsOf = null
   hinted.clear()
   lastRead = 0
+  lastLookRead = -Infinity
+  lastHeadKey = ''
+  if (lookTrailing) clearTimeout(lookTrailing)
+  lookTrailing = null
   nextSendAt = 0
   useShare.setState({ state: 'saved', words: 'Saved on this device.', crew: [], crewOf: [] })
 }
@@ -492,7 +499,8 @@ export function chunkRegionKey(base: ChunkBase): { key: Uint8Array; lookupId: st
     const rk = regionKeyAt(base, 5, 5)
     v = { key: rk.key, lookupId: rk.lookupId }
     keys.set(k, v)
-    while (keys.size > 256) keys.delete(keys.keys().next().value as string)
+    // Room for the chunks round you and round the look centre (terrain/lookCentre.ts), 125 each.
+    while (keys.size > 512) keys.delete(keys.keys().next().value as string)
   }
   return v
 }
@@ -1788,6 +1796,27 @@ let reading: Promise<void> | null = null
 /** At most one read of the chunks round you this often while you travel. */
 export const READ_GAP_MS = 2_000
 let lastRead = 0
+/** When the chunks round the look centre were last asked of the relay (terrain/lookCentre.ts LOOK_READ_GAP_MS). */
+let lastLookRead = -Infinity
+/** The chunk you stood in at the last read: a read asked only because the look centre moved waits for its gap. */
+let lastHeadKey = ''
+let lookTrailing: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * The chunks round the look centre that are not round you, nearest it first (terrain/lookCentre.ts): read with yours,
+ * their layers drawn from the device's copy at once, the relay asked for them LOOK_READ_GAP_MS apart at most.
+ */
+export function lookBases(look: Position | null, head: Position, plane: number): ChunkBase[] {
+  if (!look) return []
+  const hc = chunkOf(head.x, head.y, head.z, plane)
+  const lc = chunkOf(look.x, look.y, look.z, plane)
+  const apart = (b: ChunkBase, c: ChunkBase): number => Math.max(
+    Math.abs(Number((b.x - c.x) / 32n)),
+    Math.abs(Number((b.y - c.y) / 32n)),
+    Math.abs(Number((b.z - c.z) / 32n)),
+  )
+  return chunksAround(look, plane, LOOK_RING).filter((b) => apart(b, hc) > READ_RING).sort((a, b) => apart(a, lc) - apart(b, lc))
+}
 let trailing: ReturnType<typeof setTimeout> | null = null
 let readAgain = false
 
@@ -1804,9 +1833,10 @@ export function readNear(force = false): Promise<void> {
   if (!s || !host || drawing === 0) return Promise.resolve()
   keepReading()
   const at = host.head()
-  // The same chunks while you stay in the one you stand in: nothing to work out on every step.
+  const look = host.look?.() ?? null
+  // The same chunks while you stay in the one you stand in (and the camera looks into the same one): nothing to work out on every step.
   const c = chunkOf(at.x, at.y, at.z, s.plane)
-  const rk = chunkKey(c)
+  const rk = look ? `${chunkKey(c)}|${chunkKey(chunkOf(look.x, look.y, look.z, s.plane))}` : chunkKey(c)
   if (!force && rk === s.readKey) return reading ?? Promise.resolve()
   // The chunk you stand in first, then out from it: the ground under you is stacked and drawn first.
   const away = (b: ChunkBase): number => Math.max(
@@ -1814,18 +1844,31 @@ export function readNear(force = false): Promise<void> {
     Math.abs(Number((b.y - c.y) / 32n)),
     Math.abs(Number((b.z - c.z) / 32n)),
   )
-  const bases = chunksAround(at, s.plane).sort((a, b) => away(a) - away(b))
+  const mine = chunksAround(at, s.plane).sort((a, b) => away(a) - away(b))
+  const round = lookBases(look, at, s.plane)
   // What this device kept of these chunks is drawn now, nearest first, before the relay is asked and whatever read is
   // under way: a read of the last ring (its key lookups can take a while) never holds back the chunks you came to.
-  void drawCached(s, bases)
+  void drawCached(s, [...mine, ...round])
   const now = current().now()
   if (!force && now - lastRead < READ_GAP_MS) {
     trailing ??= setTimeout(() => { trailing = null; void readNear() }, READ_GAP_MS)
     return reading ?? Promise.resolve()
   }
+  // The look centre's chunks join a read LOOK_READ_GAP_MS apart at most: orbiting or flying the view never asks the
+  // relay for more than that. Only the look centre moved, and its chunks were asked lately: asked when the gap is up.
+  const withLook = round.length > 0 && now - lastLookRead >= LOOK_READ_GAP_MS
+  if (!force && round.length > 0 && !withLook && rk !== s.readKey && chunkKey(c) === lastHeadKey) {
+    lookTrailing ??= setTimeout(() => { lookTrailing = null; void readNear(true) }, Math.max(0, lastLookRead + LOOK_READ_GAP_MS - now))
+    return reading ?? Promise.resolve()
+  }
   if (reading) { readAgain = true; return reading }
   lastRead = now
   s.readKey = rk
+  lastHeadKey = chunkKey(c)
+  if (withLook) lastLookRead = now
+  // Left out this time: asked once the gap is up.
+  else if (round.length > 0) lookTrailing ??= setTimeout(() => { lookTrailing = null; void readNear(true) }, Math.max(0, lastLookRead + LOOK_READ_GAP_MS - now))
+  const bases = withLook ? [...mine, ...round] : mine
   reading = (async () => {
     try { await readChunks(bases) } catch { /* read again on the next move */ }
   })().finally(() => {

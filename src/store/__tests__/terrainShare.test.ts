@@ -53,13 +53,14 @@ import { nip19 } from 'nostr-tools'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { NO_BROADCAST, holdBroadcastWhile } from '../../lib/noBroadcast'
-import { setTerrainSession, surveyTarget, terrainSession, useTerrain } from '../useTerrain'
+import { setTerrainSession, surveyTarget, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
 import {
   AIM_COLORS, BATCH_NEAR, LAYER_CONTENT, RATE_BACKOFF_MS, READ_EVERY_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
   removeCrew, resetShare, retireDeviceKey, sceneDraws, setShareDeps, shownRevision, useShare,
 } from '../terrainShare'
 import { groundFor, groundRevisionFor } from '../useTerrain'
-import { chunksAround, explicitCells, sharedKeys } from '../terrainShare'
+import { chunksAround, explicitCells, sharedKeys, lookBases, readNear, READ_GAP_MS } from '../terrainShare'
+import { LOOK_READ_GAP_MS, noteLook, resetLook } from '../../terrain/lookCentre'
 import { setGroundWriteRevisionForTests } from '../../lib/terrain/groundRevision'
 import { SURVEYED, foldChunk, openTerrainDb, readOwner } from '../../lib/terrain/terrainDb'
 import { encodeLayer } from '../../lib/terrain/layer'
@@ -1530,5 +1531,56 @@ describe('the ground\'s revision (DECK-0009 revision 3: a chunk keeps the revisi
     let other = 0
     for (let o = 0; o < 32768; o++) if (blocks[o] !== g2[o]) other++
     expect(other).toBe(1)
+  })
+})
+
+describe('the chunks round where a third-person camera looks (owner, 2026-12-03)', () => {
+  afterEach(() => { resetLook(); useCyberspace.setState({ walking: false }) })
+
+  it('are read with yours when the look centre is far, LOOK_READ_GAP_MS apart at most, and never in first-person WALK', async () => {
+    const p = spawnPlace()
+    standAt(p)
+    await syncTerrain()
+    // The field's own first read done first, on this machine's clock; then the clock is the test's, ahead of it.
+    await settle(300)
+    let now = Date.now() + 60_000
+    const asks: string[][] = []
+    setShareDeps({
+      now: () => now,
+      query: async (f) => { if (f.kinds?.includes(LAYER_KIND)) asks.push([...((f as Record<string, string[]>)['#d'] ?? [])]); return held.filter((e) => matches(f, e)) },
+    })
+    const idsOf = (bases: ChunkBase[]): Set<string> => new Set(bases.map((b) => chunkRegionKey(b).lookupId))
+    const asked = (): Set<string> => new Set(asks.flat())
+    await readNear(true)
+    const mine = idsOf(chunksAround(p, p.plane))
+    expect([...asked()].every((id) => mine.has(id))).toBe(true)
+    // The camera looks five chunks off: its chunks are read with yours.
+    const look = { x: p.x + 5n * 32n, y: p.y, z: p.z }
+    noteLook(look, p, p.plane)
+    const round = lookBases(look, p, p.plane)
+    expect(round.length).toBeGreaterThan(0)
+    expect(round.every((b) => !mine.has(chunkRegionKey(b).lookupId))).toBe(true)
+    now += READ_GAP_MS + 1
+    asks.length = 0
+    await readNear()
+    expect([...idsOf(round)].every((id) => asked().has(id))).toBe(true)
+    // It moves on within the gap: nothing more is asked now (the read waits for the gap).
+    const look2 = { x: p.x + 6n * 32n, y: p.y, z: p.z }
+    noteLook(look2, p, p.plane)
+    now += READ_GAP_MS + 1
+    asks.length = 0
+    await readNear()
+    expect(asks).toHaveLength(0)
+    // Once the gap is up it is read.
+    now += LOOK_READ_GAP_MS
+    await readNear(true)
+    expect([...idsOf(lookBases(look2, p, p.plane))].every((id) => asked().has(id))).toBe(true)
+    // In first-person WALK, yours alone.
+    useCyberspace.setState({ walking: true, cursor: { x: p.x, y: p.y, z: p.z } })
+    now += LOOK_READ_GAP_MS
+    asks.length = 0
+    await readNear(true)
+    expect(asks.length).toBeGreaterThan(0)
+    expect([...asked()].every((id) => mine.has(id))).toBe(true)
   })
 })

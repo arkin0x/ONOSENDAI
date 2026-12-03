@@ -84,6 +84,7 @@ import './terrainShareLive'
 import { noteMining } from './miningStats'
 import { noteDug, stayWallFor } from '../terrain/stayLock'
 import { loadedInventory, noteInventory, nudgeInventory, onInventoryMerged, syncedInventory } from './inventorySync'
+import { lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 
 /** The first-visit hint's steps: mine one, place one, open the inventory; then done. */
 export const HINT_DONE = 3
@@ -1045,6 +1046,24 @@ export function syncTerrain(): Promise<TerrainSession | null> {
   return syncing
 }
 
+/**
+ * The chunks held for the look centre (terrain/lookCentre.ts), by key: when each was last wanted (ms). One held there
+ * goes once the centre has been elsewhere LOOK_LINGER_MS and it lies more than LOOK_KEEP_CHUNKS past the ring round
+ * it, so a glance away and back loads nothing again; never more than LOOK_KEPT_MAX of them.
+ */
+const lookHeld = new Map<string, LookHeld>()
+
+/** The look centre moved to another chunk, came or went (scene/TerrainLayer.tsx): the field and the reads follow it. */
+export function lookMoved(): void {
+  void syncTerrain()
+  void readNear()
+}
+
+/** For tests: the chunks held for the look centre. */
+export function lookHeldKeys(): string[] {
+  return [...lookHeld.keys()]
+}
+
 async function syncOnce(): Promise<TerrainSession | null> {
   const cs = useCyberspace.getState()
   const owner = cs.identity.pubkey || 'local'
@@ -1061,6 +1080,7 @@ async function syncOnce(): Promise<TerrainSession | null> {
     if (old) fieldClosing()
     s = makeField(owner, plane, at)
     terrainSession = s
+    lookHeld.clear()
     if (old) await closeField(old)
     publishWalls()
     made = true
@@ -1084,16 +1104,42 @@ async function syncOnce(): Promise<TerrainSession | null> {
     if (!s.surveyedKeys.has(k) && !shared.has(k)) continue
     want.add(world.slotAt(centre[0] + cx, centre[1] + cy, centre[2] + cz, true)!)
   }
+  // Where a third-person camera looks, when far from you (terrain/lookCentre.ts): the surveyed and others' chunks round
+  // it too, nearest it first, LOOK_MAX_CHUNKS at most beyond those round you. Never in first-person WALK.
+  const now = Date.now()
+  const look = useCyberspace.getState().walking ? null : lookCentre(plane)
+  const lookOff = look ? offsetOf(s, look) : null
+  const lc = lookOff && lookOff.every((v) => Math.abs(v) <= FAR) ? TerrainWorld.chunkOf(...lookOff) : null
+  const wantedLook = new Set<string>()
+  if (lc) {
+    const o = world.origin
+    const has = (off: readonly number[]): boolean => {
+      const k = chunkKey({ x: o.x + BigInt(32 * off[0]), y: o.y + BigInt(32 * off[1]), z: o.z + BigInt(32 * off[2]), plane })
+      return s!.surveyedKeys.has(k) || shared.has(k)
+    }
+    for (const off of lookRing(lc, centre, DRAW_RING, has)) {
+      const slot = world.slotAt(off[0], off[1], off[2], true)!
+      want.add(slot)
+      wantedLook.add(slot.key)
+      lookHeld.delete(slot.key)
+      lookHeld.set(slot.key, { at: now, off })
+    }
+  }
+  for (const key of [...lookHeld.keys()]) if (!world.slotByKey(key)) lookHeld.delete(key)
+  // Held for the look centre and not wanted now: kept a while (the give on the way out, terrain/lookCentre.ts).
+  const keepLook = lookKeeps(lookHeld, wantedLook, lc, now)
   // Far chunks folded and let go; a chunk being built stays until it lands.
   for (const slot of world.slots) {
-    if (want.has(slot) || s.building.has(slot.key)) continue
+    if (want.has(slot) || keepLook.has(slot.key) || s.building.has(slot.key)) continue
+    lookHeld.delete(slot.key)
     await foldKey(s, slot.key)
     world.drop(slot)
     s.version++
   }
-  // The chunk you stand in first, then the rest, so the ground under you comes first.
+  // The chunk you stand in first, then the rest, so the ground under you comes first; the look centre's after yours.
   const order = [...want].filter((sl) => !sl.blocks && (s!.surveyedKeys.has(sl.key) || shared.has(sl.key)))
-  order.sort((a, b) => dist(a.off, centre) - dist(b.off, centre))
+  const rank = (sl: ChunkSlot): number => (dist(sl.off, centre) <= DRAW_RING ? dist(sl.off, centre) : DRAW_RING + 1 + (lc ? dist(sl.off, lc) : 0))
+  order.sort((a, b) => rank(a) - rank(b))
   for (const slot of order) {
     await build(s, slot).catch(() => { /* drawn empty; the next sync tries again */ })
     if (terrainSession !== s) return null
@@ -1323,6 +1369,7 @@ export const terrainShareHost: Parameters<typeof connectShareHost>[0] & object =
     } : null
   },
   head: headNow,
+  look: () => (useCyberspace.getState().walking ? null : lookCentre(useCyberspace.getState().plane)),
   active: () => useTerrain.getState().active,
   fold: async (key) => { const s = terrainSession; if (s) await foldKey(s, key) },
   redisplay,

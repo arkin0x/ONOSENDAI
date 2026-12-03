@@ -49,7 +49,8 @@ import {
   BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, EdgesGeometry, Group, InterleavedBuffer, InterleavedBufferAttribute, LineBasicMaterial, Matrix4, Mesh,
   MeshBasicMaterial, Raycaster, Vector2, Vector3, type Data3DTexture, type LineSegments, type Object3D, type Ray, type ShaderMaterial,
 } from 'three'
-import { airRefusal, cellInReach, headNow, offsetOf, slotInReach, surveyTarget, terrainSession, useTerrain, type AirAim, type TerrainSession } from '../store/useTerrain'
+import { airRefusal, cellInReach, headNow, lookMoved, offsetOf, slotInReach, surveyTarget, terrainSession, useTerrain, type AirAim, type TerrainSession } from '../store/useTerrain'
+import { lookCentre, noteLook, resetLook } from '../terrain/lookCentre'
 import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare'
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
@@ -116,6 +117,22 @@ function neighbourPending(s: TerrainSession, slot: ChunkSlot, shared: ReadonlySe
 
 /** The eye in the field's frame, for the light's order. */
 const eyeField = new Matrix4()
+/** The field's frame inverted, for the camera's target (lookCell); worked out again when the frame is. */
+const lookInverse = new Matrix4()
+const lookAt = new Vector3()
+
+/**
+ * The look centre's gibson's centre in cs offsets (terrain/lookCentre.ts), or
+ * null: none, or one too far from the field's origin to be held as numbers
+ * (the field starts again only round your head).
+ */
+export function lookCell(s: Pick<TerrainSession, 'world' | 'plane'>): [number, number, number] | null {
+  const look = lookCentre(s.plane)
+  if (!look) return null
+  const o = offsetOf(s, look)
+  if (o.some((v) => !Number.isFinite(v) || Math.abs(v) > 2 ** 30)) return null
+  return [o[0] + 0.5, o[1] + 0.5, o[2] + 0.5]
+}
 
 /** A chunk's light on the GPU, and its two materials reading it. */
 interface ChunkLight { tex: Data3DTexture; material: ShaderMaterial; clearMaterial: ShaderMaterial }
@@ -211,12 +228,16 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const waiting = useRef(new Set<ChunkSlot>())
   /** You, in cs offsets (your gibson's centre), as the edge of the blocks held is measured from. */
   const youAt = useRef<[number, number, number]>([0, 0, 0])
-  const reach = useRef<FieldReach>({ fogNear: 0, fogFar: 0, fogColor: new Color(0, 0, 0), lampReach: null, youCell: youAt.current })
+  /** The look centre likewise (terrain/lookCentre.ts), or null: the edge is measured from the nearer of the two. */
+  const lookAtCell = useRef<[number, number, number] | null>(null)
+  const reach = useRef<FieldReach>({ fogNear: 0, fogFar: 0, fogColor: new Color(0, 0, 0), lampReach: null, youCell: youAt.current, lookCell: null })
+  /** The gibson the camera's target was last in (cs offsets) and the position made for it: a new one only when it moves to another. */
+  const targetWas = useRef<{ cell: [number, number, number]; at: Position | null; field: unknown }>({ cell: [NaN, NaN, NaN], at: null, field: null })
   /** The head `youAt` was last worked out from, and in which field: worked out again only when either changes. */
   const youFrom = useRef<{ head: unknown; field: unknown }>({ head: null, field: null })
   /** A chunk's meshes shown unless it waits for its light or lies wholly past the edge of the blocks held round you (all background there). */
   const showChunk = (slot: ChunkSlot, ms: readonly Mesh[] = meshes.current.get(slot) ?? []): void => {
-    const on = !waiting.current.has(slot) && chunkDrawn(slot.off, youAt.current)
+    const on = !waiting.current.has(slot) && chunkDrawn(slot.off, youAt.current, lookAtCell.current)
     for (const m of ms) m.visible = on
   }
   const reveal = (slot: ChunkSlot): void => {
@@ -272,6 +293,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!p) { p = made.forChunk(null, slot.off); plain.current.set(slot, p) }
     return p
   }
+  // No look centre once the field is gone from the scene: the chunks held for it go with the next sync.
+  useEffect(() => () => { resetLook(); lookMoved() }, [])
   useEffect(() => () => {
     for (const ms of meshes.current.values()) for (const m of ms) m.geometry.dispose()
     meshes.current.clear()
@@ -298,7 +321,10 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     const zoom = drawnScale()
     const show = fieldVisible(s, cs.plane, zoom, tvIsOn())
     g.visible = show
-    if (!s || !show) return
+    if (!s || !show) {
+      if (noteLook(null, headNow(), cs.plane)) lookMoved()
+      return
+    }
     const layers = useLayers.getState()
     const shading = layers.blockShading
     const unit = 2 ** -zoom
@@ -329,7 +355,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     for (const slot of [...lights.current.keys()]) if (s.world.chunks.get(slot.off.join(',')) !== slot || !slot.blocks) dropLight(slot)
     for (const slot of [...plain.current.keys()]) if (!meshes.current.has(slot) && !inFlight.current.has(slot)) dropPlain(slot)
     if (replace) for (const [slot, ms] of meshes.current) for (const m of ms) { fieldMatrix(s, axes, zoom, m.matrix, [32 * slot.off[0], 32 * slot.off[1], 32 * slot.off[2]]); m.matrixWorldNeedsUpdate = true }
-    if (replace) fieldMatrix(s, axes, zoom, heldField.current)
+    if (replace) { fieldMatrix(s, axes, zoom, heldField.current); lookInverse.copy(heldField.current).invert() }
     // How far the blocks are seen: the scene's fog and the shards' headlamp (what every shard wears), and the edge of the blocks held round you.
     const head = headNow()
     const at = youAt.current
@@ -340,7 +366,29 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       moved = you[0] + 0.5 !== at[0] || you[1] + 0.5 !== at[1] || you[2] + 0.5 !== at[2]
       at[0] = you[0] + 0.5; at[1] = you[1] + 0.5; at[2] = you[2] + 0.5
     }
+    // Where a third-person camera looks (the orbit's target, the VIEW cursor): never in first-person WALK, where the
+    // camera is your eye. A second centre for the field when it is far from you (terrain/lookCentre.ts).
+    const controls = state.controls as unknown as { target?: Vector3 } | null
+    let target: Position | null = null
+    if (!cs.walking && controls?.target) {
+      lookAt.copy(controls.target).applyMatrix4(lookInverse)
+      const tw = targetWas.current
+      const cx = Math.floor(lookAt.x), cy = Math.floor(lookAt.y), cz = Math.floor(lookAt.z)
+      if (Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cz) && Math.abs(cx) <= 2 ** 30 && Math.abs(cy) <= 2 ** 30 && Math.abs(cz) <= 2 ** 30) {
+        if (cx !== tw.cell[0] || cy !== tw.cell[1] || cz !== tw.cell[2] || tw.field !== s) {
+          const o = s.world.origin
+          tw.cell = [cx, cy, cz]; tw.field = s
+          tw.at = { x: o.x + BigInt(cx), y: o.y + BigInt(cy), z: o.z + BigInt(cz) }
+        }
+        target = tw.at
+      }
+    }
+    if (noteLook(target, head, s.plane)) lookMoved()
+    const lc = lookCell(s)
+    const lw = lookAtCell.current
+    if ((lc === null) !== (lw === null) || (lc && lw && (lc[0] !== lw[0] || lc[1] !== lw[1] || lc[2] !== lw[2]))) { lookAtCell.current = lc; moved = true }
     const r = reach.current
+    r.lookCell = lookAtCell.current
     const fog = state.scene.fog as { near?: number; far?: number; color?: Color } | null
     if (fog && typeof fog.near === 'number' && typeof fog.far === 'number' && fog.far > fog.near) {
       r.fogNear = fog.near / unit
@@ -477,17 +525,20 @@ const occPoint = new Vector3()
 /**
  * `test` (a cell test for raycast.ts) narrowed to the blocks drawn: a block
  * dropped at the edge of the blocks held round you (the shader's own rule,
- * terrain/terrainMaterial.ts blockDropped, from the head as it stands now) is
+ * terrain/terrainMaterial.ts blockDropped, from the head as it stands now
+ * and the look centre, terrain/lookCentre.ts) is
  * not drawn, so it takes no tap and hides nothing; every one drawn does. The
  * cell is asked of `test` first, every time: the cursor's rule remembers what
  * it has passed (raycast.ts aimTest). What blockOcclusion and VIEW's tap
  * (ViewTapLayer.tsx) walk the blocks with.
  */
-export function drawnOnly(s: Pick<TerrainSession, 'world'>, test: (i: number, j: number, k: number) => boolean): (i: number, j: number, k: number) => boolean {
+export function drawnOnly(s: Pick<TerrainSession, 'world' | 'plane'>, test: (i: number, j: number, k: number) => boolean): (i: number, j: number, k: number) => boolean {
   const h = offsetOf(s, headNow())
   const you: [number, number, number] = [h[0] + 0.5, h[1] + 0.5, h[2] + 0.5]
+  // The look centre too, when there is one: the shader measures from the nearer of the two (terrain/terrainMaterial.ts).
+  const look = lookCell(s)
   const cell: [number, number, number] = [0, 0, 0]
-  return (i, j, k) => { if (!test(i, j, k)) return false; cell[0] = i; cell[1] = j; cell[2] = k; return !blockDropped(cell, you) }
+  return (i, j, k) => { if (!test(i, j, k)) return false; cell[0] = i; cell[1] = j; cell[2] = k; return !blockDropped(cell, you, look) }
 }
 
 /**

@@ -63,18 +63,33 @@
  * were. The walk pad's box is its resting place (a faint ring with MOVE in
  * it), and a finger landing anywhere in the lower left takes it there and
  * then. With a mouse or keys the box prints W A S D instead
- * (hooks/useFingerInput.ts). The stick is level only: GRAVITY, JUMP and
- * DOWN are the right thumb's: GRAVITY directly over the commit block, then
- * a clear gap, then two round buttons set on a thumb's arc, JUMP higher and
- * inboard, DOWN lower and outboard (owner, 2026-11-28: "make them larger
- * and round, like a game controller, and angle them for comfort (down
- * button slightly lower than jump)"; "The gravity button should go
- * directly above the mode buttons and then have a gap between it and the
- * jump and down buttons").
+ * (hooks/useFingerInput.ts). The stick is level only: JUMP and DOWN are
+ * the right thumb's, two round buttons set on a thumb's arc over the commit
+ * block, JUMP higher and inboard, DOWN lower and outboard (owner,
+ * 2026-11-28: "make them larger and round, like a game controller, and
+ * angle them for comfort (down button slightly lower than jump)"). DOWN
+ * doubles as GRAVITY (owner, 2026-12-03: store/downGravity.ts), so the
+ * GRAVITY chip that stood over the commit block is gone and JUMP and DOWN
+ * keep their places.
+ *
+ * VIEW on a touch screen (owner, 2026-12-03, the touch cursor in VIEW;
+ * hooks/useViewTouch.ts): a tap on the scene puts the cursor where you tap
+ * (lib/viewTap.ts), so the 3 by 3 pad no longer stands open. NUDGE, at the
+ * left thumb over the bottom row, opens it (the same keys: the six arrows,
+ * the step and its reset, the region, Earth and cube jumps) and shuts it
+ * again. RECALL, TERRAIN (BACK) and the lit VIEW stand in the bottom row on
+ * MAIN's slot rhythm, the lit VIEW in the very slot MAIN's VIEW button has
+ * (terrain/TerrainDock.tsx), with MENU and CHAT on their plates as in MAIN,
+ * so switching between MAIN and VIEW moves none of them. A mouse keeps VIEW
+ * as it was.
  */
 
-import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowBigDownDash, ArrowBigUpDash, Box, Globe, Scan } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Globe, Move, Scan } from 'lucide-react'
+import { useViewTouch } from '../hooks/useViewTouch'
+import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
+import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
+import { notePadMode, onwardFromView, pressView, pressViewOnward, useViewToggle } from '../store/viewToggle'
 import { busyLabel, samePosition, useCyberspace } from '../store/useCyberspace'
 import { moveDirection, type MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
@@ -156,6 +171,14 @@ export interface PadKey {
   hold?: HeldDir
   /** The aria-label, when it says more than the title. */
   label?: string
+  /** A state class on the button, as `is-<tone>` (DOWN's GRAVITY face: 'gravity'). */
+  tone?: string
+  /** WALK: heard first on a press; true when it took the press, and the key then holds nothing (DOWN's double press). */
+  onPress?: () => boolean
+  /** One press, one act: never repeated while held (DOWN's GRAVITY face, padTap). */
+  single?: boolean
+  /** aria-pressed, for a key that is a switch (DOWN's GRAVITY face: true, gravity is on). */
+  pressed?: boolean
 }
 
 /**
@@ -169,13 +192,13 @@ export interface PadKey {
  * | JUMP | Space (R too under GRAVITY) |
  * | DOWN | C (F too under GRAVITY) |
  *
- * Under GRAVITY JUMP is a jump, and DOWN moves nothing but absorbs a bounce
- * pressed just before the landing, or every landing while held
- * (store/useWalk.ts (E), ruled D5),
- * so it stays on: on a phone it is the only way to absorb one (review of
- * #649). JUMP pressed again in the air is a double jump (store/useWalk.ts
- * (F)). With gravity off, JUMP and DOWN are one cell up and down. Both
- * stand on the right of the screen (.walkside), round, on a thumb's arc.
+ * Under GRAVITY JUMP is a jump, and DOWN's button is GRAVITY: a single tap
+ * (no repeat) turns gravity off (store/downGravity.ts). Absorbing a bounce is
+ * the keyboard's alone now (C or F, store/useWalk.ts (E), ruled D5). JUMP
+ * pressed again in the air is a double jump (store/useWalk.ts (F)). With
+ * gravity off, JUMP and DOWN are one cell up and down, and a quick double
+ * press of DOWN turns gravity on. Both stand on the right of the screen
+ * (.walkside), round, on a thumb's arc.
  *
  * Each key holds its direction while pressed (store/walkHold.ts).
  */
@@ -184,8 +207,42 @@ export function walkPad(gravity: boolean, move: (name: MoveName) => () => void):
   const key = (name: MoveName, view = false): Pick<PadKey, 'act' | 'hold'> => ({ act: move(name), hold: walkHeldDir(name, view) })
   return [
     { cell: 'jump', glyph: <ArrowBigUpDash size={24} strokeWidth={2} aria-hidden />, sub: 'JUMP', title: gravity ? 'Jump (Space or R). Press again in the air to double jump.' : 'Jump: up one cell (Space)', keyHint: 'SPACE', ...key('up', true) },
-    { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: gravity ? 'Down: hold to absorb a bounce (C or F)' : 'Down one cell (C)', keyHint: 'C', ...key('down', true) },
+    // DOWN doubles as GRAVITY (store/downGravity.ts, owner 2026-12-03): GRAVITY while gravity is on, a tap turns it
+    // off; DOWN while it is off, a quick double press turns it on.
+    downFace(gravity) === 'gravity'
+      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: 'Gravity is on. Tap to turn it off (Z)', label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
+      : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: 'Down one cell (C). Double press to turn gravity on (Z)', label: 'Down. Double press to turn gravity on', keyHint: 'C', onPress: () => pressDown() === 'gravity', ...key('down', true) },
   ]
+}
+
+/**
+ * A one-press key's handlers (PadKey.single): the act once on pointerdown and
+ * never again while held, so no timer runs that a face swap could strand
+ * (review of #1083: GRAVITY through the repeat re-fired every 110 ms). The
+ * lift also ends any hold of this cell, in case the face changed under the
+ * finger (Z turned gravity on while DOWN was held: DOWN's hold ends here).
+ */
+export function padTap(b: PadKey): {
+  onPointerDown: (e: React.PointerEvent) => void
+  onPointerUp: () => void
+  onPointerCancel: () => void
+  onPointerLeave: () => void
+  onLostPointerCapture: () => void
+  onContextMenu: (e: React.MouseEvent) => void
+} {
+  const end = (): void => holdEnd(`pad:${b.cell}`)
+  return {
+    onPointerDown: (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      b.act()
+    },
+    onPointerUp: end,
+    onPointerCancel: end,
+    onPointerLeave: end,
+    onLostPointerCapture: end,
+    ...noCallout,
+  }
 }
 
 /**
@@ -208,6 +265,9 @@ export function padHold(b: PadKey): {
       // Keeps the press off the canvas, and off a scroll or a synthetic click.
       e.preventDefault()
       e.stopPropagation()
+      // Any other key of the pad is no half of DOWN's double press (store/downGravity.ts).
+      if (b.cell !== 'down') otherPadPress()
+      if (b.onPress?.()) return
       holdStart(source, hold)
     },
     onPointerUp: end,
@@ -221,6 +281,18 @@ export function padHold(b: PadKey): {
 /** The pad and the block under it unmount as they fold: their unfolded boxes are kept under these names (hooks/useCover). */
 const PAD_FOLDS: GuardFolds = { kind: 'keep', slot: 'pad' }
 const OPS_FOLDS: GuardFolds = { kind: 'keep', slot: 'ops' }
+
+/**
+ * Whether a click on NUDGE is the end of the press that already toggled it
+ * (`pressId`, that press's pointer, or null for none): after a press, the
+ * same pointer, or any pointer's click (detail over 0: iOS Safari's click
+ * after a tap carries the mouse's pointer id, not the touch's). A keyboard's
+ * or a screen reader's click (detail 0) is its own.
+ */
+export function nudgeOwnClick(pressId: number | null, click: { pointerId?: number }, detail: number): boolean {
+  if (pressId === null) return false
+  return click.pointerId === pressId || detail > 0
+}
 
 export function TouchControls(): JSX.Element {
   // The pad and the block under it cover the scene from below: BUILD frames
@@ -278,7 +350,7 @@ export function TouchControls(): JSX.Element {
   const walkFrom = useWalk((s) => s.from)
   // Riding a moving object: STOP goes back to where you got on (store/useWalk.ts stopPressed).
   const riding = useWalk((s) => s.riding)
-  // GRAVITY in WALK (store/useWalk.ts): JUMP jumps, DOWN absorbs a bounce.
+  // GRAVITY in WALK (store/useWalk.ts): JUMP jumps, and DOWN's button reads GRAVITY (store/downGravity.ts).
   const gravity = useWalk((s) => s.gravity)
   // A finger on a touch screen: the stick; a mouse or keys: W A S D printed in its place (hooks/useFingerInput.ts).
   const finger = useFingerInput()
@@ -300,7 +372,19 @@ export function TouchControls(): JSX.Element {
   // Where TERRAIN goes back to, which the dim mode button names (store/padMode.ts leaveTerrain).
   const terrainFrom = useTerrain((t) => t.from)
   const mode = padMode(walking, building, viewing, scanning)
+  // VIEW with a finger: the pad behind NUDGE, the row on MAIN's slots (see the file's head).
+  const viewTouch = useViewTouch()
+  const nudgeOpen = useNudge((n) => n.open)
+  // The pointer that last pressed NUDGE (and toggled it), so that press's own click is not a second toggle.
+  const nudgePressId = useRef<number | null>(null)
+  useEffect(() => { if (!viewTouch) shutNudge() }, [viewTouch])
+  // The row's buttons wear the house chamfer there, as MAIN's row does.
+  const cham = viewTouch ? ' chamfered' : ''
+  const viewFromMain = useViewToggle((v) => v.fromMain) && viewing && !building && !scanning
   const ringMode: PadMode = terrainOn ? 'terrain' : mode
+  // Out of VIEW and MAIN, a VIEW opened from MAIN is forgotten (store/viewToggle.ts).
+  const lastMode = useRef<PadMode | null>(null)
+  useEffect(() => { notePadMode(lastMode.current, ringMode); lastMode.current = ringMode }, [ringMode])
   // The commit block under the pad: at your head, in VIEW, and in BUILD, but
   // not while spectating, where the SPECTATING bar holds that corner (BUILD
   // is left there by EXIT, B or Esc, as before). Whenever it is drawn with
@@ -411,7 +495,7 @@ export function TouchControls(): JSX.Element {
     <button
       key={b.cell}
       className={
-        `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}` +
+        `touchpad__key touchpad__key--${b.cell}${b.hint ? ' is-zoomhint' : ''}${b.tone ? ` is-${b.tone}` : ''}` +
         // Emptied rather than removed: the cell keeps its place in the
         // grid, so the scale keys and the readout stay exactly where the
         // hand already knows to find them.
@@ -420,7 +504,8 @@ export function TouchControls(): JSX.Element {
       title={b.title}
       aria-label={b.label ?? b.title}
       disabled={b.disabled}
-      {...(walking && b.hold ? padHold(b) : bind(b.act))}
+      aria-pressed={b.pressed}
+      {...(b.single ? padTap(b) : walking && b.hold ? padHold(b) : bind(b.act))}
     >
       {b.glyph}
       {b.sub && <span className="touchpad__sub">{b.sub}</span>}
@@ -441,7 +526,7 @@ export function TouchControls(): JSX.Element {
     return (
       <button
         key={`mode-${m}`}
-        className={`touchops__commit is-${m}${on ? ' is-on' : ''}`}
+        className={`touchops__commit is-${m}${on ? ' is-on' : ''}${cham}`}
         aria-pressed={on}
         disabled={wait}
         title={title}
@@ -452,26 +537,54 @@ export function TouchControls(): JSX.Element {
     )
   }
 
-  // WALK's JUMP and DOWN, on the right over the commit block, under GRAVITY.
-  // Not while placing, nor off your head, where the pad stands its
-  // direction keys down; GRAVITY stays, in its place.
+  // A VIEW opened from MAIN's VIEW button or V (store/viewToggle.ts; MAIN's own mode block is gone, styles.css and
+  // terrain/TerrainDock.tsx). The mode button stays VIEW, lit, and goes on round the ring, passing over TERRAIN
+  // (onwardFromView): with VIEW off in the list, the ring mode after TERRAIN. So every mode in the list is a tap or two
+  // from MAIN on a phone with no keyboard (review of #1084). TERRAIN (BACK), its own button just left of the pad's two,
+  // goes back to MAIN, so VIEW still toggles on and off (owner, 2026-12-01).
+  const onward = viewFromMain ? onwardFromView(modes) : null
+  const viewOnButton = (
+    <button
+      key="mode-view"
+      className={`touchops__commit is-view is-on${cham}`}
+      aria-pressed
+      title={onward === 'terrain' ? `${MODE_TITLE.view}. Press to go back to TERRAIN` : `${MODE_TITLE.view}. Press for ${MODE_WORD[onward ?? 'hop']}`}
+      {...noCallout}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressViewOnward() }}
+    >{say('VIEW', plain)}</button>
+  )
+  const viewBackButton = viewFromMain ? (
+    <button
+      key="view-back"
+      className={`touchops__back is-terrain${veil('pad.modes')}${cham}`}
+      title="Leave VIEW and go back to TERRAIN (T)"
+      aria-label="Back to TERRAIN"
+      {...noCallout}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
+      {...modeKey('terrain')}
+    >TERRAIN<span className="touchops__sub">(BACK)</span></button>
+  ) : null
+
+  // WALK's JUMP and DOWN (DOWN doubles as GRAVITY), on the right over the
+  // commit block. Not while placing, nor off your head, where the pad stands
+  // its direction keys down.
   const sideKeys = walking && !deploying && atHead ? pad : []
   // The ring stays out of the newcomer view until the tour reaches BUILD:
   // its slot holds a resting GO instead, so the slot never empties or moves.
   const ringShown = veil('pad.modes') !== ' nc-veiled'
   // Only HOP's: in VIEW, BUILD or SCAN the mode button is the way back to HOP, so it always shows.
   const ringButton = (m: PadMode): JSX.Element => ringShown || m !== 'hop' ? modeButton(m, true) : (
-    <button key="commit" className={`touchops__commit${veil('pad.go')}`} disabled title="Move the cursor somewhere first">
+    <button key="commit" className={`touchops__commit${veil('pad.go')}${cham}`} disabled title="Move the cursor somewhere first">
       {withKey(say('COMMIT', plain), 'SPACE')}
     </button>
   )
   // The commit slot for the mode the pad is in: the ring's button, lit, or in
   // a mode not in the ring the dim way back (backMode).
-  const ring = (m: PadMode): JSX.Element => visiting ? modeButton(backMode, false) : ringButton(m)
+  const ring = (m: PadMode): JSX.Element => m === 'view' && viewFromMain ? viewOnButton : visiting ? modeButton(backMode, false) : ringButton(m)
 
   return (
     <>
-      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
+      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${viewTouch ? ` touchpad--nudge${nudgeOpen ? ' is-open' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
         {/* The purple cube: the scale key taken to its end, 2^84, in one press.
             It changes the scale and nothing else, so whatever you are looking
             at stays what you are looking at, only seen from the top of the
@@ -542,22 +655,46 @@ export function TouchControls(): JSX.Element {
           kept to the scene between the panels (styles.css .walkstick); on a phone the open menu hides the pad and this. */}
       {walking && atHead && finger && <WalkStickZone terrain={terrainOn} onHeld={setStickHeld} veil={veil('pad.arrows')} />}
 
-      {/* WALK's right: GRAVITY over the commit block, a gap, then JUMP and DOWN, round, on a thumb's arc (owner, 2026-11-28). */}
+      {/* WALK's right: JUMP and DOWN, round, on a thumb's arc (owner, 2026-11-28), where they always stood. GRAVITY is
+          DOWN's other face now (owner, 2026-12-03: store/downGravity.ts), so the chip that stood under them is gone and
+          they keep their places. */}
       {walking && (
-        <div className="walkside" role="group" aria-label="Gravity, jump and down">
-          <button
-            className={`touchpad__key touchpad__key--gravity${gravity ? ' is-on' : ''}${veil('pad.gravity')}`}
-            aria-pressed={gravity}
-            title="Gravity (Z)"
-            aria-label="Gravity"
-            {...noCallout}
-            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useWalk.getState().setGravity(!gravity) }}
-          >GRAVITY<span className="touchpad__keyhint" aria-hidden>Z</span></button>
+        <div className="walkside" role="group" aria-label="Jump and down">
           {sideKeys.map(padKey)}
         </div>
       )}
 
-      {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}`}>
+      {/* VIEW with a finger: MENU and CHAT's plates in the bottom row, as MAIN draws them (terrain/TerrainDock.tsx), and
+          NUDGE over the row's left end, which opens the pad above it (see the file's head). */}
+      {viewTouch && (
+        <div className="terraindock terraindock--touch terraindock--view" aria-hidden>
+          <span className={`terraindock__plate terraindock__plate--menu chamfered${veil('menu')}`} />
+          <span className="terraindock__plate terraindock__plate--chat chamfered" />
+          <span className="terraindock__plate terraindock__plate--star chamfered" />
+        </div>
+      )}
+      {viewTouch && (
+        <button
+          type="button"
+          className={`nudgebtn chamfered${nudgeOpen ? ' is-on' : ''}${veil('pad.arrows')}`}
+          aria-pressed={nudgeOpen}
+          aria-expanded={nudgeOpen}
+          title={nudgeOpen ? 'Shut the cursor arrows' : 'Nudge the cursor: the six arrows and the step'}
+          aria-label={nudgeOpen ? 'Shut the cursor arrows' : 'Nudge the cursor'}
+          {...noCallout}
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); nudgePressId.current = e.pointerId; toggleNudge() }}
+          // A click of its own (a keyboard, TalkBack, Switch Access) toggles too; the click a press ends in, however long
+          // the press was held, does nothing: same pointer, or any pointer's click (nudgeOwnClick).
+          onClick={(e) => { if (!nudgeOwnClick(nudgePressId.current, e.nativeEvent as { pointerId?: number }, e.detail)) toggleNudge(); nudgePressId.current = null }}
+        >
+          <Move size={16} strokeWidth={2} aria-hidden />
+          <span className="nudgebtn__word">NUDGE</span>
+        </button>
+      )}
+
+      {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}${viewTouch ? ' touchops--viewdock' : ''}`}>
+        {/* TERRAIN (BACK) in a VIEW opened from MAIN, just left of the two (above: viewBackButton). */}
+        {viewBackButton}
         {/* RECALL is RESET while a grown region is up (store/useRegion.ts): it
             returns the region to the size it had when region mode started.
             With the cursor on your avatar the slot is WALK, dim, and lit in
@@ -567,7 +704,7 @@ export function TouchControls(): JSX.Element {
         {walkSlot && second === 'walk' ? (
           <button
             key="walk"
-            className={`touchops__cancel touchops__walk ${walking && !terrainOn ? 'is-on' : 'is-dim'}${veil('pad.recall')}`}
+            className={`touchops__cancel touchops__walk ${walking && !terrainOn ? 'is-on' : 'is-dim'}${veil('pad.recall')}${cham}`}
             aria-pressed={walking && !terrainOn}
             title={walking
               ? `Walking: every press is a step, proved behind you. Keys: W forward, S back, A and D sideways, Space or R jump, C or F down. Press to go back to ${MODE_WORD[backMode]} (X)`
@@ -584,7 +721,7 @@ export function TouchControls(): JSX.Element {
           // go in and lit to go back, in that mode's own color.
           <button
             key={`second-${second}`}
-            className={`touchops__cancel touchops__second is-${second} ${inSecond ? 'is-on' : 'is-dim'}${veil('pad.recall')}`}
+            className={`touchops__cancel touchops__second is-${second} ${inSecond ? 'is-on' : 'is-dim'}${veil('pad.recall')}${cham}`}
             aria-pressed={inSecond}
             title={inSecond ? `${MODE_TITLE[second]}. Press to go back to ${MODE_WORD[backMode]}`
               : walkHeld ? 'Place or cancel what is lined up first'
@@ -597,7 +734,7 @@ export function TouchControls(): JSX.Element {
           >{say(MODE_WORD[second], plain)}</button>
         ) : <button
           key="cancel"
-          className={`touchops__cancel${veil('pad.recall')}`}
+          className={`touchops__cancel${veil('pad.recall')}${cham}`}
           title={walking && riding ? 'Stop the ride and go back to where you got on (X)'
             : walking ? 'Stop the walk where the chain is now (X)'
             : computing ? 'Cancel proof (X)'
@@ -640,7 +777,7 @@ export function TouchControls(): JSX.Element {
           : (
         <button
           key="commit"
-          className={`touchops__commit ${deploying ? 'is-armed' : computing ? 'is-busy' : tooFar ? 'is-too-far' : offload ? 'is-offload' : armed ? 'is-armed' : ''}${veil('pad.go')}`}
+          className={`touchops__commit ${deploying ? 'is-armed' : computing ? 'is-busy' : tooFar ? 'is-too-far' : offload ? 'is-offload' : armed ? 'is-armed' : ''}${veil('pad.go')}${cham}`}
           disabled={(!deploying && !armed && !computing) || tooFar || (deploying && (selecting ? selfLoop : placedHere))}
           title={deploying && selecting ? (selfLoop ? 'Move the cursor off the portal to pick where it leads' : 'Lead the portal here') : deploying ? (placedHere ? 'The last one stands here. Move to place another' : 'Place shard here') : tooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace' : offload ? 'This step needs HOSAKA: see the offer (Space)' : action === 'hop-to-boundary' ? 'Hop to the boundary on the way (Space)' : action === 'sidestep' ? 'Sidestep one gibson through the boundary (Space)' : 'Commit hop (Space)'}
           {...noCallout}

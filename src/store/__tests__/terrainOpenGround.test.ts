@@ -52,16 +52,17 @@ import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nos
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { DEVELOPED_WORDS, DEVELOP_TAKEN, cardChunkHere, developOffered, hereSurveyedBy, setTerrainSession, surveyTarget, terrainSession, terrainShareHost, useTerrain } from '../useTerrain'
+import { DEVELOPED_WORDS, DEVELOP_TAKEN, SURVEY_WAITS, surveyWaits, cardChunkHere, developOffered, hereSurveyedBy, setTerrainSession, surveyTarget, terrainSession, terrainShareHost, useTerrain } from '../useTerrain'
 import { miningRecordFor } from '../miningStats'
 import { INVENTORY_PREFIX, resetInventorySync } from '../inventorySync'
 import { resetKvForTests } from '../../lib/kvStore'
 import {
-  CLAIM_MOVING, HOLD_OTHER_KEYS, NEWER_NEEDED, chunkRead, chunkRegionKey, composeView, confirmTags, flush, planeLocked, prepareChunk, readChunks, resetShare, sceneDraws, setShareDeps, shownRevision, surveyedForYou, useShare,
+  CLAIM_MOVING, HOLD_OTHER_KEYS, NEWER_NEEDED, drawCachedChunks, shownFromCopy, chunkRead, chunkRegionKey, composeView, confirmTags, flush, planeLocked, prepareChunk, readChunks, resetShare, sceneDraws, setShareDeps, shownRevision, surveyedForYou, useShare,
 } from '../terrainShare'
 import { cardFor } from '../../terrain/surveyCard'
 import { META, SURVEYED, developKey, readOwner } from '../../lib/terrain/terrainDb'
 import { putMany, request } from '../../lib/idb'
+import { LayerCache, type LayerCacheLike } from '../../lib/terrain/layerCache'
 import { builderRecord, forgetBuilderRecords } from '../../lib/terrain/builderKey'
 import { CELLS, chunkKey, chunkOf, type ChunkBase } from '../../lib/terrain/coords'
 import { generate } from '../../lib/terrain/generate'
@@ -970,5 +971,56 @@ describe('the same-key publish waits only where open ground is involved (re-revi
     expect(asked.every((h) => h?.get(otherPub) === 1_790_000_000)).toBe(true)
     expect(published.filter((e) => e.kind === LAYER_KIND)).toHaveLength(2)
     expect(useShare.getState().words).not.toContain(HOLD_OTHER_KEYS)
+  })
+})
+
+describe('a chunk drawn from the device\'s copy alone (review of #1086)', () => {
+  afterEach(() => { setShareDeps({ cache: new LayerCache() }) })
+
+  it('SURVEY waits for the relay: a first survey never takes its base from a kept layer whose key may be retired since; once the relay has answered it takes the relay\'s', async () => {
+    const who = stranger()
+    const base = chunkOf(HEAD.x, HEAD.y, HEAD.z, HEAD.plane)
+    const key = chunkKey(base)
+    const { key: rkey, lookupId } = chunkRegionKey(base)
+    const nowS = Math.floor(Date.now() / 1000)
+    // A stranger's survey at revision 2, kept on this device with a 'valid' verdict; the relay no longer holds it (the key retired since).
+    const kept = finalizeEvent({ kind: LAYER_KIND, created_at: nowS - 500, tags: layerTags({ lookupId, author: who.pubkey, encrypted: await encryptForRegion(rkey, plaintextJson({ planes: [surveyOnly(base, 2, 1_790_000_000)], cobuilders: [] })) }), content: '' }, who.builder) as unknown as NostrEvent
+    const copy: LayerCacheLike = {
+      load: async (_o, ids) => ({
+        chunks: new Map(ids.includes(lookupId) ? [[lookupId, { events: [kept], readAt: nowS - 100, fullAt: nowS - 100, visited: Date.now() }]] : []),
+        verdicts: new Map([[`${who.pubkey}|${getPublicKey(who.builder)}`, { status: 'valid' as const, at: Date.now() }]]),
+      }),
+      save: async () => ({ missing: [] }),
+    }
+    // The relay's layer reads wait until let go: the copy is all there is meanwhile.
+    const waiting: Array<() => void> = []
+    let gate = true
+    const relay = (f: Filter): Promise<NostrEvent[]> => (gate && f.kinds?.includes(LAYER_KIND) ? new Promise((r) => waiting.push(() => r(held.filter((e) => matches(f, e))))) : Promise.resolve(held.filter((e) => matches(f, e))))
+    // The relay's lookup finds the key retired (void).
+    const retired = getPublicKey(who.builder)
+    setShareDeps({ cache: copy, query: relay, keyStatus: async (_a, keys) => new Map<string, KeyStatus>(keys.map((k) => [k, k === retired ? 'void' : 'valid'])) })
+    standAt(HEAD)
+    await T().enter()
+    await drawCachedChunks([base])
+    await settle(200)
+    expect(shownFromCopy(key)).toBe(true)
+    expect(chunkRead(key)).toBe(false)
+    // Shown, never claimed from: SURVEY is offered but waits, and a survey asked now takes nothing.
+    expect(surveyTarget()).toBe(key)
+    expect(surveyWaits(key)).toBe(true)
+    await T().survey(key)
+    expect(T().message).toBe(SURVEY_WAITS)
+    expect(terrainSession!.surveyedKeys.has(key)).toBe(false)
+    expect(terrainSession!.revisions.has(key)).toBe(false)
+    expect(published.filter((e) => e.kind === LAYER_KIND)).toHaveLength(0)
+    // The relay answers and the key is found retired: the copy's layer goes, and SURVEY takes the newest revision, never the kept 2.
+    gate = false
+    for (const go of waiting.splice(0)) go()
+    await readChunks([base])
+    await settle(200)
+    expect(shownFromCopy(key)).toBe(false)
+    expect(surveyWaits(key)).toBe(false)
+    await T().survey(key)
+    expect(terrainSession!.revisions.get(key)!.revision).toBe(3)
   })
 })

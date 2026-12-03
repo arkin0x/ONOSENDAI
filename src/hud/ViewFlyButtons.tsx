@@ -13,6 +13,9 @@
  *
  * Only while a free view is up (canFly): VIEW, or a place looked at with the
  * cursor brought along, and never in BUILD, WALK or SCAN, which have their own.
+ * Not in VIEW with a finger either (owner, 2026-12-03, the touch cursor in
+ * VIEW: drag looks, pinch zooms, a tap puts the cursor; hooks/useViewTouch.ts):
+ * the screen is the scene's there. Space and Shift still fly.
  */
 
 import { useEffect, type PointerEvent as ReactPointerEvent } from 'react'
@@ -22,6 +25,7 @@ import { canFly, steerBy, useViewFly, type FlyDir } from '../lib/viewFly'
 import { noCallout } from '../hooks/useRepeatable'
 import { ForwardArrow3D, ReverseArrow3D } from './ui/FlyArrows'
 import { useScan } from '../store/useScan'
+import { useViewTouch } from '../hooks/useViewTouch'
 
 /** Which of the fly's holds a press is: so far only the fly buttons. */
 type FlyHold = 'button'
@@ -67,7 +71,8 @@ export function ViewFlyButtons(): JSX.Element | null {
   const building = useBuilder((s) => s.active)
   // SCAN's height and SCAN button stand here instead (ScanControls.tsx).
   const scanning = useScan((s) => s.active)
-  const shown = useCyberspace((s) => canFly(s, building)) && !scanning
+  const viewTouch = useViewTouch()
+  const shown = useCyberspace((s) => canFly(s, building)) && !scanning && !viewTouch
   // Gone mid-press (RETURN, the mode ended): the fly stops with it.
   useEffect(() => { if (!shown) useViewFly.getState().setButton(0) }, [shown])
   useEffect(() => () => useViewFly.getState().setButton(0), [])

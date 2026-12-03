@@ -25,9 +25,18 @@
  * aside while TERRAIN's is on), so a switch between them hands the claim
  * over: the lock is let go a beat after the last claim goes, and kept when
  * another claim takes its place in the same beat.
+ *
+ * A card a key opened and the same key closes (TERRAIN's FIELD SURVEY on G,
+ * SAVED CHUNKS on G + Space, the bag on I) takes the mouse back as it closes,
+ * with no click (owner, 2026-12-03: "pressing G to close the Field Survey card
+ * should recapture the mouse automatically"): closeAndRecapture. The key
+ * press is the gesture a browser asks for. The browser's own "press Esc"
+ * notice shows each time; a page cannot turn it off. The menu's M is not one
+ * of them: it never captures again (hooks/useMenuOpen.ts).
  */
 
 import { useEffect } from 'react'
+import { flushSync } from 'react-dom'
 import { create } from 'zustand'
 import { topEscape } from './useEscape'
 import { walkLookBy } from '../lib/walkLook'
@@ -120,6 +129,78 @@ export function recapture(canvas?: HTMLCanvasElement | null): boolean {
   if (!lockWanted() || mouseLocked() || lockBusy()) return false
   lockMouse(canvas ?? sceneCanvas())
   return true
+}
+
+/** How many times, and how far apart, a closing card's recapture is tried while the card leaves the page. */
+const RECAPTURE_TRIES = 8
+const RECAPTURE_GAP_MS = 40
+
+/**
+ * Whether this browser lets a capture asked for a moment after a key press
+ * through. Chrome and Safari keep the press's gesture for a few seconds
+ * (navigator.userActivation); Firefox takes a capture only inside the press's
+ * own handler, and would refuse each late try with a console warning, so
+ * there it is not tried late at all.
+ */
+export function lateCaptureAllowed(nav: { userAgent?: string; userActivation?: { isActive?: boolean } } | null = typeof navigator !== 'undefined' ? navigator : null): boolean {
+  if (!nav) return false
+  if (/firefox\//i.test(nav.userAgent ?? '')) return false
+  return nav.userActivation?.isActive !== false
+}
+
+/**
+ * Take the mouse again in a moment: tried a few times, a beat apart, so a
+ * card still on its way out of the page (on the Escape stack, or drawn as a
+ * dialog) does not count as open. Stops once it is captured, a mode no longer
+ * wants it, or the tries run out (something else is open); and is called off
+ * by anything the player does meanwhile: another key (Esc above all), the
+ * page hidden, or a dialog opening. Not where a late capture is refused
+ * (lateCaptureAllowed). True when tries were set going.
+ */
+export function recaptureSoon(): boolean {
+  if (!lockWanted() || mouseLocked() || !lateCaptureAllowed()) return false
+  let tries = 0
+  let timer: ReturnType<typeof setTimeout> | null = null
+  // A dialog already up does not call it off (the card on its way out may be one); one opening after does.
+  const modalsAtStart = modalCount()
+  const off = (): void => {
+    if (timer !== null) clearTimeout(timer)
+    timer = null
+    window.removeEventListener('keydown', off, true)
+    document.removeEventListener('visibilitychange', off)
+  }
+  // Added during the closing key's own dispatch, so that key is not heard here; the next one is.
+  window.addEventListener('keydown', off, true)
+  document.addEventListener('visibilitychange', off)
+  const go = (): void => {
+    timer = null
+    if (!lockWanted() || mouseLocked() || modalCount() > modalsAtStart) { off(); return }
+    if (recapture() || ++tries >= RECAPTURE_TRIES) { off(); return }
+    timer = setTimeout(go, RECAPTURE_GAP_MS)
+  }
+  timer = setTimeout(go, 0)
+  return true
+}
+
+/** How many dialogs are drawn now. */
+function modalCount(): number {
+  return typeof document !== 'undefined' && typeof document.querySelectorAll === 'function' ? document.querySelectorAll('[aria-modal="true"]').length : 0
+}
+
+/**
+ * A key closing a card it opened (`close`), from that key's keydown: the card
+ * goes at once (React draws it gone before this returns, so it no longer
+ * counts as open), then the mouse is taken again within the press, which is
+ * the gesture the browser needs, and if that is too soon, a moment later
+ * (recaptureSoon). With no mode wanting the mouse, or the mouse captured, it
+ * only closes. True when the capture was asked for at once.
+ */
+export function closeAndRecapture(close: () => void): boolean {
+  if (!lockWanted() || mouseLocked()) { close(); return false }
+  flushSync(close)
+  if (recapture()) return true
+  recaptureSoon()
+  return false
 }
 
 /**

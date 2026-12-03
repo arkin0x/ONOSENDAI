@@ -33,12 +33,12 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Radar, ScrollText, Star } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import quarryIcon from '../assets/quarry-charge.png'
-import { HINT_DONE, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, terrainSession, useTerrain } from '../store/useTerrain'
+import { HINT_DONE, SURVEY_WAITS, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { terrainCursor } from '../scene/TerrainLayer'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
 import { HoldRing } from './HoldRing'
-import { claimMouseLock, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture } from '../hooks/useMouseLock'
+import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture } from '../hooks/useMouseLock'
 import { topEscape } from '../hooks/useEscape'
 import { leaveTerrain } from '../store/padMode'
 import { useTutorial } from '../store/useTutorial'
@@ -79,7 +79,8 @@ import { UNLOCK_CODE, carriedAcross, unlockByKey } from './chunkStay'
 import { ChunkLockSaid } from './ChunkLockChip'
 import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, useSurveyCard } from './surveyCard'
 import { useStarredChunks } from '../store/starredChunks'
-import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
+import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
+import { TerrainDock, TerrainKeyLine } from './TerrainDock'
 
 /** Space then G within this many ms, Space still down, is the G + Space chord (terrainKeys). */
 export const CHORD_MS = 250
@@ -299,11 +300,26 @@ function Hotbar(): JSX.Element {
           </button>
         )
       })}
-      <button className="terrain-slot terrain-slot--bag" onClick={(e) => { e.currentTarget.blur(); useTerrain.getState().setSheet(true) }} aria-label="Open the inventory (I)" title="Inventory (I)">
-        <Backpack size={18} strokeWidth={2} aria-hidden />
-        <span className="terrain-slot__num">I</span>
-      </button>
+      {/* The bag left the hotbar for the bottom row, just left of VIEW (owner, 2026-12-03; terrain/TerrainDock.tsx). */}
+      {/* A desktop's GRAVITY, small, beside the hotbar (owner, 2026-12-03: the decluttered layout's desktop): on a
+          touch screen DOWN is GRAVITY's other face (store/downGravity.ts), so this shows only with a mouse. */}
+      <GravityChip />
     </div>
+  )
+}
+
+/** GRAVITY, Z, beside the hotbar with a mouse: lit while on, a click turns it on or off. Its own component, so a gravity change renders only it. */
+export function GravityChip(): JSX.Element {
+  const gravity = useWalk((w) => w.gravity)
+  return (
+    <button
+      type="button"
+      className={`terrain-gravity chamfered${gravity ? ' is-on' : ''}`}
+      aria-pressed={gravity}
+      aria-keyshortcuts="Z"
+      title="Gravity (Z)"
+      onClick={(e) => { e.currentTarget.blur(); useWalk.getState().setGravity(!gravity) }}
+    >GRAVITY<Key>Z</Key></button>
   )
 }
 
@@ -391,9 +407,10 @@ function InventorySheet(): JSX.Element | null {
 }
 
 /** The status line's words: where you stand, in plain words (messages have their own slot under the cross). */
-function standingWords(loading: boolean, surveying: boolean, target: string | null): string {
+function standingWords(loading: boolean, surveying: boolean, target: string | null, waits = false): string {
   if (loading) return 'Loading your blocks'
   if (surveying) return 'Surveying'
+  if (waits) return 'Checking with the relays'
   if (target) return target === hereKey() ? 'Empty here: SURVEY' : 'Empty ahead: SURVEY'
   return 'Build near your avatar'
 }
@@ -439,12 +456,12 @@ export function SmashPreviewLabel(): JSX.Element {
 }
 
 /** The survey target, and the surveyed chunk you stand in (its card), looked at a few times a second (they follow the body and the look). */
-function useSurveyTarget(): { target: string | null; card: string | null } {
-  const [now, setNow] = useState<{ target: string | null; card: string | null }>({ target: null, card: null })
+function useSurveyTarget(): { target: string | null; card: string | null; waits: boolean } {
+  const [now, setNow] = useState<{ target: string | null; card: string | null; waits: boolean }>({ target: null, card: null, waits: false })
   useEffect(() => {
     const t = window.setInterval(() => {
-      const target = surveyTarget(), card = cardChunkHere()
-      setNow((was) => (was.target === target && was.card === card ? was : { target, card }))
+      const target = surveyTarget(), card = cardChunkHere(), waits = surveyWaits(target)
+      setNow((was) => (was.target === target && was.card === card && was.waits === waits ? was : { target, card, waits }))
     }, 250)
     return () => clearInterval(t)
   }, [])
@@ -630,6 +647,8 @@ export function developHere(key: string | null): boolean {
 export function holdSurvey(): void {
   if (useSurveyHold.getState().since !== null) return
   const key = surveyTarget()
+  // Drawn from the device's copy alone: SURVEY waits for the relay's answer (store/useTerrain.ts surveyWaits), no hold.
+  if (surveyWaits(key)) { useTerrain.getState().say(SURVEY_WAITS); return }
   // A hold that began as CARD is over when it completes: its press goes with it, so the next tap on CARD opens the card (review of #956).
   const endCard = (): void => { if (cardPress?.surveying) cardPress = null }
   // The glow flashes only once the claim has taken the chunk, never over one it turned down.
@@ -798,7 +817,9 @@ function leaveOrBack(): void {
  * G is a hold (surveyHold.ts), its repeats ignored and its
  * release before the end a cancel. With the FIELD SURVEY card open, G closes it
  * (owner, 2026-12-01: "I want G to close the Field Survey if it's open"): the
- * tap that opened it closes it, and nothing is surveyed behind it. H is not TERRAIN's: it goes to HOP, as everywhere
+ * tap that opened it closes it, and nothing is surveyed behind it; closing, it
+ * takes the mouse back with no click (owner, 2026-12-03), as I closing the bag
+ * and the chord closing SAVED CHUNKS do. H is not TERRAIN's: it goes to HOP, as everywhere
  * (hooks/useKeyboard.ts). Returns what stops them.
  *
  * G + Space opens SAVED CHUNKS, or closes it when it is open (owner,
@@ -821,7 +842,9 @@ export function terrainKeys(on: EventTarget): () => void {
   const chord = (undo: boolean): void => {
     gQuiet = true
     if (undo) { abandonCard(); if (!gHoldBefore) cancelSurveyHold() }
-    toggleSavedChunks()
+    // Closing, the chord takes the mouse back too, as G closing the survey card does.
+    if (useSavedChunksUi.getState().open) closeAndRecapture(closeSavedChunks)
+    else toggleSavedChunks()
   }
   const down = (ev: Event): void => {
     const e = ev as KeyboardEvent
@@ -832,7 +855,8 @@ export function terrainKeys(on: EventTarget): () => void {
     const take = (): void => { e.preventDefault(); e.stopImmediatePropagation() }
     if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer()) st.setSheet(false) } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveOrBack() } return }
     if (e.code === 'KeyT') { take(); if (!e.repeat) leaveOrBack(); return }
-    if (e.code === 'KeyI') { take(); if (!e.repeat) st.setSheet(!st.sheet); return }
+    // I opens the bag and frees the mouse for it; I closing it takes the mouse back (hooks/useMouseLock.ts closeAndRecapture).
+    if (e.code === 'KeyI') { take(); if (!e.repeat) { if (st.sheet) closeAndRecapture(() => useTerrain.getState().setSheet(false)); else st.setSheet(true) } return }
     // J: UNLOCK on the CHUNK LOCK chip, while STAY IN THIS CHUNK is on (chunkStay.ts unlockByKey); heard with the mouse
     // captured, where the chip's button cannot be pressed, and with the bag open. With the lock off it is left alone.
     if (e.code === UNLOCK_CODE && unlockByKey(e.repeat)) { take(); return }
@@ -856,8 +880,8 @@ export function terrainKeys(on: EventTarget): () => void {
       if (spaceHeld && performance.now() - spaceAt <= CHORD_MS) { chord(false); return }
       // SAVED CHUNKS open: G waits for its Space, and never surveys or opens a card behind the modal.
       if (useSavedChunksUi.getState().open) { gQuiet = true; return }
-      // The card open: G closes it.
-      if (useSurveyCard.getState().open !== null) { closeSurveyCard(); return }
+      // The card open: G closes it, and takes the mouse back with no click (owner, 2026-12-03; hooks/useMouseLock.ts closeAndRecapture).
+      if (useSurveyCard.getState().open !== null) { closeAndRecapture(closeSurveyCard); return }
       gHoldBefore = useSurveyHold.getState().since !== null
       if (cardChunkHere() && st.surveying.length === 0 && !gHoldBefore) pressCard(); else holdSurvey()
       return
@@ -911,8 +935,8 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const hint = useTerrain((s) => s.hint)
   const loading = useTerrain((s) => s.loading)
   const surveying = useTerrain((s) => s.surveying.length > 0)
-  const { target, card } = useSurveyTarget()
-  const standing = standingWords(loading, surveying, target)
+  const { target, card, waits } = useSurveyTarget()
+  const standing = standingWords(loading, surveying, target, waits)
   // Loading or surveying is said under the cross while it lasts; nothing else is, so the scene stays clear.
   const catching = loading || surveying
 
@@ -933,6 +957,8 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const capturing = useBlueprintTool((s) => s.capturing)
   // CARD in SURVEY's slot: standing in a surveyed chunk, while no survey is held or under way (those show SURVEY's own state).
   const showCard = !!card && !holding && !surveying
+  // SURVEY waiting on the relay's answer for a chunk drawn from the device's copy: the same button, dimmed, saying so.
+  const checking = waits && !showCard && !holding && !surveying
   // A small gold star on CARD while the chunk you are in is one you starred (store/starredChunks.ts).
   const starredHere = useStarredChunks((s) => !!card && s.keys.has(card))
   // A SURVEY or SMASH hold the fold hides would never hear its finger lift: it ends there.
@@ -1040,7 +1066,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <span className="terrain-tools__slot terrain-tools__slot--survey">
           {(card || target || surveying || holding) && (
             <button
-              className={`terrain-act terrain-act--survey${holding && !developing ? ' is-holding' : ''}${showCard ? ' is-card' : ''}`}
+              className={`terrain-act terrain-act--survey${holding && !developing ? ' is-holding' : ''}${showCard ? ' is-card' : ''}${checking ? ' is-waiting' : ''}`}
               style={{ ['--hold-ms' as string]: `${SURVEY_HOLD_MS}ms` }}
               disabled={surveying}
               {...noCallout}
@@ -1061,7 +1087,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
               aria-label={showCard ? 'Survey card (G)' : 'Hold to survey (hold G)'}
             >
               {showCard ? <ScrollText size={15} strokeWidth={2.25} aria-hidden data-icon="card" /> : <Radar size={15} strokeWidth={2.25} aria-hidden data-icon="survey" />}
-              {surveying ? '...' : holding && !developing ? 'Surveying' : showCard ? 'CARD' : 'SURVEY'}<Key>G</Key>
+              {surveying ? '...' : holding && !developing ? 'Surveying' : showCard ? 'CARD' : checking ? 'Checking' : 'SURVEY'}<Key>G</Key>
               <span className="terrain-act__bar" aria-hidden />
               {showCard && starredHere && <Star className="terrain-act__star" size={11} strokeWidth={2.25} fill="currentColor" aria-label="A chunk you starred" />}
             </button>
@@ -1071,6 +1097,9 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
 
       <TerrainCrew />
       <Hotbar />
+      {/* MAIN's bottom row under the hotbar (menu, chat, the star, STOP, the bag, VIEW), and a desktop's key line. */}
+      <TerrainDock />
+      <TerrainKeyLine target={!!target} card={showCard} />
       <InventorySheet />
       <PrizeCard />
       <PrizePicker here={here} />

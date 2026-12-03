@@ -532,9 +532,9 @@ export function blockOcclusion(s: TerrainSession | null, axes: ViewAxes, ray: Ra
   return occPoint.distanceTo(ray.origin)
 }
 
-/** One field's cell lookups, made once per field, not per ray (the cursor casts every frame). */
+/** One field's cell lookups, made once per field, not per ray (the cursor casts every frame; VIEW's tap too, scene/ViewTapLayer.tsx). */
 const readers = new WeakMap<TerrainSession, { blockAt: (i: number, j: number, k: number) => number; solid: (i: number, j: number, k: number) => boolean }>()
-function cellReaders(s: TerrainSession): { blockAt: (i: number, j: number, k: number) => number; solid: (i: number, j: number, k: number) => boolean } {
+export function cellReaders(s: TerrainSession): { blockAt: (i: number, j: number, k: number) => number; solid: (i: number, j: number, k: number) => boolean } {
   let r = readers.get(s)
   if (!r) {
     const blockAt = (i: number, j: number, k: number): number => s.world.blockCs(i, j, k)

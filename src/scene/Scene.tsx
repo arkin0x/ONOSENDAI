@@ -23,6 +23,7 @@
 import { markSceneCanvas } from './sceneCanvas'
 import { Canvas, useThree } from '@react-three/fiber'
 import { sceneEvents } from './sceneEvents'
+import { ViewTapLayer, viewTapAiming } from './ViewTapLayer'
 import { GlowWorldCanvas } from './PointBillboards'
 import { OrbitControls } from '@react-three/drei'
 import { EffectComposer } from '@react-three/postprocessing'
@@ -308,6 +309,8 @@ export function World(): JSX.Element {
       <ChatRoomBox axes={axes} />
       <SecretRegions axes={axes} />
       <Cursor axes={axes} />
+      {/* VIEW's tap on a touch screen: the grid patch and the ghost cursor while a finger is down (ViewTapLayer). */}
+      <ViewTapLayer />
       <Avatar />
       {import.meta.env.DEV && <WalkProbe axes={axes} />}
     </group>
@@ -1031,6 +1034,9 @@ function Rig(): JSX.Element {
     // shows, catches up with the spread (lib/viewCamera.ts PanGesture).
     const zoomWas = c.enableZoom
     c.enableZoom = !s.walking && !panGesture.panning && !panGesture.undecided
+    // A finger held still in VIEW aims the tap (ViewTapLayer): the camera stands still while it slides the ghost.
+    const rotate = !s.walking && !viewTapAiming()
+    if (c.enableRotate !== rotate) c.enableRotate = rotate
     // A pinch decided late: its first move carries the whole spread since the
     // fingers landed, which goes in over a few frames (lib/cameraFollow.ts DollyEase).
     if (!zoomWas && c.enableZoom && panGesture.pinching) dollyEase.arm()
@@ -1518,6 +1524,8 @@ export const Scene = memo(function Scene(): JSX.Element {
   const bloom = useMemo(() => <><WorldBloom /><TvScreenEffect /></>, [])
   return (
     <Canvas
+      // Named so No HUD can leave it alone while it hides the rest of the screen (styles.css .app--nohud).
+      className="scene-view"
       camera={{ fov: FOV, position: [0, 0, START_DISTANCE], near: CAMERA_NEAR, far: CAMERA_FAR }}
       // The stream draws at the capture's ratio, 1 to 1.5 (lib/tv/broadcast): a predictable picture and cost.
       dpr={isBroadcast() ? broadcastDpr() : [1, 2]}

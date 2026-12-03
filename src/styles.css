@@ -5332,6 +5332,27 @@ select.avatars__input option:checked {
   transform: scale(1.05);
 }
 
+/* Settings > Interface > No HUD (hud/noHud.ts; owner, 2026-12-03): with the
+ * menu closed, the 3D view alone. Every part of the app's screen is hidden
+ * but the view itself (.scene-view), the menu button and a dialog (a crash
+ * note, a confirm: anything that waits for an answer), so a part keeps its
+ * state and is back the moment the menu opens. The menu button stays where it
+ * is, invisible but pressable: a key or a first press shows it, with its key
+ * hint, fading in and out (.app--nohud-shown). */
+.app--nohud > :not(.scene-view):not(.hamburger-menu):not([aria-modal="true"]):not(:has([aria-modal="true"])) {
+  display: none !important;
+}
+:root .app.app--nohud > .hamburger-menu {
+  transition: opacity 0.35s ease, background 0.2s ease, transform 0.2s ease;
+}
+:root[data-hud-slide] .app.app--nohud > .hamburger-menu {
+  transition: opacity 0.35s ease, background 0.2s ease, transform 0.2s ease, var(--hud-slide);
+}
+:root .app.app--nohud:not(.app--nohud-shown) > .hamburger-menu {
+  opacity: 0;
+  cursor: default;
+}
+
 .hamburger-menu:active {
   transform: scale(0.95);
 }
@@ -5951,6 +5972,8 @@ select.avatars__input option:checked {
 .dcard__btn:disabled { opacity: 0.35; cursor: default; }
 .dcard__btn:focus-visible, .dcards__tile:focus-visible, .dstrip:focus-visible, .deploybar__deploy:focus-visible, .deploybar__cancel:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .dcard__typed { padding: 0; border: 0; border-bottom: 1px dashed rgba(200, 245, 255, 0.5); background: none; color: inherit; font: inherit; cursor: text; -webkit-touch-callout: none; }
+/* Typed values are not chamfered: the house white 2px line as an outline (Shift+A / Shift+D land on them too). */
+button.dcard__typed:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 14, 22, 0.9); border-bottom: 1px solid var(--accent); outline: none; }
 .dcard__fieldframe {
   flex: 1 1 auto;
@@ -12868,23 +12891,17 @@ a.feed__act { text-decoration: none; }
     left: calc(var(--walkpad-left) + var(--controls-width) + var(--routeov-gap) + var(--hud-mid));
   }
 }
-/* GRAVITY: a chip across the column directly over the commit block, lit
- * while gravity is on, --arc-gap under JUMP and DOWN so a jump never grazes it. */
-.touchpad__key--gravity {
-  font-size: 9px;
-  letter-spacing: 0.14em;
-  color: var(--dim, #7fa6bd);
+/* DOWN while gravity is on reads GRAVITY, lit, and a tap turns gravity off (owner, 2026-12-03: store/downGravity.ts).
+   The same round button in the same place: only its fill and words change, so nothing moves. */
+.walkside .touchpad__key--down.is-gravity:not(:active) {
+  background: rgba(var(--face-rgb), 0.55);
+  border-color: rgb(var(--face-rgb));
 }
-.walkside .touchpad__key--gravity {
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: var(--gravity-h);
-}
-.walkside .touchpad__key--gravity.is-on:not(:active) {
-  color: #fff;
-  background-image: linear-gradient(rgba(255, 59, 107, 0.55), rgba(255, 59, 107, 0.55));
-  border-color: rgba(255, 120, 150, 0.9);
+.walkside .touchpad__key--down.is-gravity .touchpad__sub { font-size: 7px; letter-spacing: 0.1em; padding-left: 0.1em; }
+/* With a mouse in TERRAIN the hotbar's GRAVITY chip (.terrain-gravity) is the one gravity control (review of #1083):
+   DOWN's GRAVITY face gives way, its place kept, and DOWN comes back when gravity goes off. A touch screen keeps the face. */
+@media (hover: hover) and (pointer: fine) {
+  .app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity { visibility: hidden; pointer-events: none; }
 }
 /* A short screen (a phone on its side) has no height for the LOOK ball over GRAVITY under the compass: it stands
    beside the column, inboard of GRAVITY, its bottom over the middle of the screen, so TERRAIN's line and message
@@ -15466,6 +15483,32 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 .terrain-slot--bag { --terrain-line: rgba(124, 255, 196, 0.55); color: var(--terrain); }
 .terrain-slot--bag .terrain-slot__num { color: #fff; }
+/* GRAVITY beside the hotbar, a desktop's only (owner, 2026-12-03): the house chamfer, small, lit mint while on. A touch
+   screen has it on DOWN instead (store/downGravity.ts). */
+.terrain-gravity { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .terrain-gravity {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    align-self: center;
+    height: calc(var(--terrain-slot) - 6px);
+    margin-left: 6px;
+    padding: 0 9px;
+    border: 0;
+    font: inherit;
+    font-size: 9px;
+    letter-spacing: 0.14em;
+    color: var(--dim, #7fa6bd);
+    cursor: pointer;
+    pointer-events: auto;
+    --chamfer: 6px;
+    --border-c: rgba(124, 255, 196, 0.55);
+    --fill: rgba(4, 10, 14, 0.82);
+  }
+  .terrain-gravity.is-on { color: #05070d; --fill: rgba(124, 255, 196, 0.85); --border-c: #7cffc4; }
+  .terrain-gravity:focus-visible { --border-w: 2px; --border-c: #fff; }
+}
 
 /* A block's picture: its tile, pixel for pixel, glowing kinds glowing. */
 .terrain-swatch {
@@ -15542,6 +15585,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .terrain-act--survey.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 5s) linear forwards; }
 @keyframes terrain-hold { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .terrain-act--survey { --terrain-line: var(--terrain); color: var(--terrain); }
+/* SURVEY waiting on the relays (store/useTerrain.ts surveyWaits): dimmed in place, same size. */
+.terrain-act--survey.is-waiting { opacity: 0.55; cursor: progress; }
 .terrain-act:active { --terrain-face: rgba(124, 255, 196, 0.22); }
 .terrain-act .terrain-key { margin-left: 2px; }
 
@@ -16121,11 +16166,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   border-color: var(--terrain-mode);
 }
 .app:has(.touchpad--terrain) .walkside :is(.touchpad__key--jump, .touchpad__key--down) { --face-rgb: var(--terrain-mode-rgb); }
-.app:has(.touchpad--terrain) .walkside .touchpad__key--gravity.is-on:not(:active) {
-  color: #05070d;
-  background-image: linear-gradient(rgba(var(--terrain-mode-rgb), 0.85), rgba(var(--terrain-mode-rgb), 0.85));
-  border-color: var(--terrain-mode);
-}
+.app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity:not(:active) { color: #05070d; background: rgba(var(--terrain-mode-rgb), 0.85); }
+.app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity svg { filter: none; }
 
 /* TERRAIN's controls move with the HUD while the menu is open on a wide screen (see "The HUD's edges and the open
    menu"): PLACE and SURVEY with the walk pad they stand beside, the hotbar and the hint with the middle, as the chat does. */
@@ -18598,3 +18640,437 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   background: rgba(0, 229, 255, 0.06);
 }
 .hyper__btn--line:hover:not(:disabled) { background: rgba(0, 229, 255, 0.16); }
+
+/* ---- MAIN's bottom, decluttered (owner, 2026-12-03: "build it as mocked"; terrain/TerrainDock.tsx) ----
+   From the bottom: the bottom row (MENU, CHAT and the star on the left, BAG and VIEW on the right, STOP between while a
+   walk is still being proved), then the hotbar's nine slots, 44 tall, the bag out of it, both on one slot rhythm (owner:
+   "their spacing must match the hotbar's item row above them"). Over them the right thumb's column (SMASH, SURVEY,
+   PLACE, the ghost block's distance beside PLACE or over the column) left of JUMP and DOWN, which keep their look and
+   their place, as the stick's resting place on the left keeps its own (owner, 2026-12-03: "same position and look as
+   the current buttons"; the hotbar and the row fit under them, so neither moves at all). The pad's mode block (WALK or STOP, TERRAIN) is gone from MAIN: VIEW is the
+   bottom row's. With a mouse there are no thumb buttons: the keys are printed once, in the line under the hotbar. */
+.app:has(.terrainview) {
+  --dock-gap: 2px;
+  /* 42px a slot at 412px wide, 37px at 360px: nine slots and their gaps between 6px gutters, never wider. */
+  --dock-slot: min(42px, calc((100vw - 28px) / 9));
+  --dock-row: 44px;
+  --dock-bottom: max(6px, env(safe-area-inset-bottom, 0px));
+  --dock-w: calc(9 * var(--dock-slot) + 8 * var(--dock-gap));
+  --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px);
+  --dock-top: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)));
+  /* The right thumb's column stands 8px over the hotbar. JUMP, DOWN and the stick keep v2's own --walkside-bottom. */
+  --tools-bottom: calc(var(--dock-top) + 8px);
+}
+@media (hover: hover) and (pointer: fine) {
+  .app:has(.terrainview) {
+    --dock-gap: 4px;
+    --dock-slot: 48px;
+    --dock-bottom: 16px;
+    /* The key line between the bottom row and the hotbar, 8px from each: one line is 14px, two when it wraps
+       (TerrainDock.tsx measures it). */
+    --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 16px + var(--terrain-keys-h, 14px));
+  }
+}
+.app:has(.terrainview) .terrainview { --terrain-slot: var(--dock-slot); }
+/* One row on the row's own columns at every width: with the menu's columns open on a wide screen (1101px and up) the
+   older rules shifted the hotbar toward the commit block and, under 1340px, made it two rows of five 34px slots. The
+   commit block is not MAIN's, so the hotbar keeps the row's slots and centre (review of #1084). */
+.app:has(.terrainview) .terrainview .terrain-hotbar {
+  --terrain-slot: var(--dock-slot);
+  bottom: var(--hotbar-bottom);
+  display: flex;
+  gap: var(--dock-gap);
+  translate: var(--hud-skew) 0;
+}
+.app:has(.terrainview) .terrainview .terrain-slot { height: max(44px, var(--terrain-slot)); }
+/* A desktop's GRAVITY chip stands just right of the hotbar, out of its flow, so the slots stay over the row's columns. */
+.app:has(.terrainview) .terrainview .terrain-gravity { position: absolute; left: 100%; top: 50%; translate: 0 -50%; white-space: nowrap; }
+/* With the menu's columns open on a narrower wide screen there is no room beside the hotbar: over its right end. */
+@media (min-width: 1101px) and (max-width: 1339px) {
+  .app:has(.hud__col) .terrainview .terrain-gravity { left: auto; right: 0; top: auto; bottom: calc(100% + 6px); translate: none; margin-left: 0; }
+}
+/* The pad's mode block is not MAIN's: VIEW and STOP are the bottom row's. */
+.app:has(.terrainview) .touchops { display: none; }
+
+/* The bottom row: nine columns of a slot's width, the hotbar's own gap. */
+.terraindock {
+  position: fixed;
+  left: 50%;
+  bottom: var(--dock-bottom);
+  width: var(--dock-w);
+  height: var(--dock-row);
+  transform: translateX(-50%);
+  translate: var(--hud-skew) 0;
+  display: grid;
+  grid-template-columns: repeat(9, var(--dock-slot));
+  column-gap: var(--dock-gap);
+  pointer-events: none;
+}
+.terraindock__plate,
+.terraindock__btn {
+  --chamfer: 6px;
+  --border-c: rgba(0, 229, 255, 0.38);
+  --fill: rgba(6, 14, 22, 0.82);
+  position: relative;
+  height: var(--dock-row);
+  border: 0;
+  padding: 0;
+}
+.terraindock__plate { pointer-events: none; }
+.terraindock__plate--menu { grid-column: 1; }
+.terraindock__plate--chat { grid-column: 2; }
+.terraindock__btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: #e6fbff;
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+}
+.terraindock__btn:focus-visible { --border-w: 2px; --border-c: #fff; }
+.terraindock__btn.is-on { --border-c: var(--terrain); color: var(--terrain); }
+.terraindock__btn--star { grid-column: 3; color: #ffd76a; }
+.terraindock__cell--stop { grid-column: 6; display: block; height: var(--dock-row); }
+.terraindock__btn--stop { width: 100%; flex-direction: column; gap: 2px; font-size: 7px; letter-spacing: 0.1em; color: #ffb020; --border-c: rgba(255, 176, 32, 0.7); }
+.terraindock__btn--bag { grid-column: 7; color: var(--terrain); --border-c: rgba(124, 255, 196, 0.5); }
+.terraindock__btn--view { grid-column: 8 / span 2; }
+.terraindock .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; padding: 0 3px; font-size: 8px; }
+.terraindock__btn--view .terrain-key { position: static; }
+/* The way back, dim, two columns between the star and STOP, only while TERRAIN is not in the ring (TerrainDock.tsx
+   DockBack): the dim mode button's words in the colour of the mode it goes back to. */
+.terraindock__cell--back { grid-column: 4 / span 2; display: block; height: var(--dock-row); }
+.terraindock__btn--back { width: 100%; --back-rgb: 0, 229, 255; color: rgb(var(--back-rgb)); --border-c: rgba(var(--back-rgb), 0.45); }
+.terraindock__btn--back.is-view { --back-rgb: 255, 176, 32; }
+.terraindock__btn--back.is-walk { --back-rgb: 255, 59, 107; }
+.terraindock__btn--back.is-build { --back-rgb: 242, 247, 255; }
+.terraindock__btn--back.is-scan { --back-rgb: var(--scan-rgb, 169, 139, 255); }
+
+/* TERRAIN (BACK) in a VIEW opened from MAIN (hud/TouchControls.tsx, store/viewToggle.ts): its own button just left of
+   the pad's two, their height, a key's width, dim in TERRAIN's mint. The lit VIEW beside it goes on round the ring. */
+.touchops__back {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 4px);
+  width: 62px;
+  height: 40px;
+  padding: 0;
+  font-family: inherit;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--terrain-mode);
+  background: rgba(6, 14, 22, 0.72);
+  border: 1px solid rgba(var(--terrain-mode-rgb), 0.45);
+  border-radius: 9px;
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.touchops__back:active { transform: scale(0.95); background: rgba(var(--terrain-mode-rgb), 0.3); }
+@media (hover: hover) and (pointer: fine) {
+  .touchops__back[data-key]::after { content: attr(data-key); position: absolute; top: 3px; right: 4px; font-size: 8px; line-height: 1; padding: 1px 3px; color: #fff; opacity: 0.7; pointer-events: none; }
+}
+
+/* MENU and CHAT, the elements they always were, moved onto the row's first two plates: no line or fill of their own
+   (the plate draws the house chamfer), the chat chip's word gone for the icon and its dot. */
+.app:has(.terrainview) .hamburger-menu {
+  left: calc(50% - var(--dock-w) / 2);
+  bottom: var(--dock-bottom);
+  width: var(--dock-slot);
+  height: var(--dock-row);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  translate: var(--hud-skew) 0;
+}
+.app:has(.terrainview) .hamburger-icon { transform: scale(0.75); }
+/* No HUD (hud/noHud.ts) hides the row with the rest, its MENU plate too: the menu button draws that plate itself (App's
+   `chamfered` while No HUD applies in TERRAIN), so a key or a first press shows MENU and its key hint as they stand on
+   the row, and nothing else. */
+.app.app--nohud:has(.terrainview) > .hamburger-menu.chamfered {
+  --chamfer: 6px;
+  --border-c: rgba(0, 229, 255, 0.38);
+  background: rgba(6, 14, 22, 0.82);
+}
+/* Only CHAT's own chip: the star and GOAL's group (and the chips inside it) share the class and keep their places.
+   With no CHAT chip on screen (the chat open, or the star in its place) its plate's frame goes too; the slot stays. */
+.app:not(:has(.chatdock__chip:not(.goalgroup, .starchip, .goalchip))) .terraindock__plate--chat { visibility: hidden; }
+.app:has(.terrainview) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) {
+  left: calc(50% - var(--dock-w) / 2 + var(--dock-slot) + var(--dock-gap));
+  bottom: var(--dock-bottom);
+  width: var(--dock-slot);
+  height: var(--dock-row);
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+  translate: var(--hud-skew) 0;
+}
+.app:has(.terrainview) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) .chatdock__word { display: none; }
+.app:has(.terrainview) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) svg { width: 18px; height: 18px; }
+.app:has(.terrainview) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) :is(.chatdock__dot, .chatdock__at) { top: 5px; right: 5px; }
+
+/* The right thumb's column, just left of JUMP and DOWN: SMASH, SURVEY under it (DEVELOP rises out of SURVEY into
+   SMASH's place, so the finger still slides up onto it: TerrainView.tsx fingerZone), PLACE at the bottom nearest the
+   thumb, the biggest, and the ghost block's distance beside PLACE (owner, 2026-12-03: "it must stay in the new layout").
+   Every slot is always kept, so nothing moves. The column stands 8px over the hotbar (--tools-bottom): it is over the
+   hotbar's run, which JUMP, DOWN and the stick are not. */
+.app:has(.terrainview) .terrain-tools {
+  --col-w: 62px;
+  left: auto;
+  right: calc(var(--controls-right) + var(--walkside-width) + 8px);
+  bottom: var(--tools-bottom);
+  translate: none;
+  grid-template-columns: auto var(--col-w);
+  grid-template-rows: 44px 44px 54px;
+  column-gap: 4px;
+  row-gap: 4px;
+}
+@media (max-width: 399px) {
+  .app:has(.terrainview) .terrain-tools { --col-w: 54px; }
+}
+.app:has(.terrainview) .terrain-tools > .terrain-tools__slot--smash { grid-column: 2; grid-row: 1; height: 44px; }
+.app:has(.terrainview) .terrain-tools > .terrain-tools__slot--survey { grid-column: 2; grid-row: 2; height: 44px; }
+.app:has(.terrainview) .terrain-tools > .terrain-act--place { grid-column: 2; grid-row: 3; }
+.app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air { grid-column: 1; grid-row: 3; align-self: end; height: 44px; }
+/* The ghost block's distance for a finger: nearer, the distance (a tap: air placing off and on) and farther, 44px each
+   (review of #1084). */
+.app:has(.terrainview) .terrain-tools .terrain-air { width: 132px; grid-template-columns: repeat(3, 44px); }
+/* A phone held upright has no room for it beside PLACE without reaching the stick's ring: it stands over the column,
+   its right edge on the column's, a gap over SMASH (DEVELOP's slot), clear of the ring under it and of JUMP. */
+@media (max-width: 699px) and (min-height: 521px) {
+  /* Out of the grid's cells (an absolute child with a cell would be placed in that cell). */
+  .app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air { grid-area: auto; position: absolute; right: 0; bottom: calc(100% + 6px); }
+}
+.app:has(.terrainview) .terrain-tools .terrain-act {
+  width: var(--col-w);
+  flex-direction: column;
+  gap: 3px;
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+}
+.app:has(.terrainview) .terrain-tools .terrain-tools__slot .terrain-act { height: 44px; }
+.app:has(.terrainview) .terrain-tools .terrain-act .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; padding: 0 3px; font-size: 8px; }
+/* The first visit's steps over the column, upright (on a phone, over the distance too while it shows: 150px of column,
+   6 + 44 of the distance, a gap); on its side the earlier rules keep them beside the cross. */
+@media (min-height: 521px) {
+  .app:has(.terrainview):not(:has(.hud__col)) .terrainview .terrain-hint { bottom: calc(var(--tools-bottom) + 158px); right: 16px; }
+}
+/* Raised over the distance only while it shows (a block in hand): otherwise it stays low, clear of the tutorial's offer
+   on a short phone (375x667). */
+@media (max-width: 699px) and (min-height: 521px) {
+  .app:has(.terrainview):not(:has(.hud__col)):has(.terrain-tools__slot--air:not(.is-off)) .terrainview .terrain-hint { bottom: calc(var(--tools-bottom) + 210px); }
+}
+
+/* A desktop's keys, once, in a line under the hotbar (TerrainDock.tsx TerrainKeyLine), and no thumb buttons: the stick's
+   box, JUMP and DOWN, PLACE, SMASH and SURVEY give way (the keys and the mouse do all of it). The ghost block's distance
+   stays, in its place by the column. A touch screen has no key line. */
+.terrainkeys { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .terrainkeys {
+    position: fixed;
+    left: 50%;
+    bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
+    transform: translateX(-50%);
+    translate: var(--hud-skew) 0;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 5px 12px;
+    /* The scene's width (the menu's columns take theirs): wider than that, it wraps to another line. */
+    width: max-content;
+    max-width: calc(100vw - var(--hud-edge-l) - var(--hud-edge-r) - var(--hud-shift-l) - var(--hud-shift-r));
+    margin: 0;
+    font-size: 9px;
+    letter-spacing: 0.14em;
+    color: #cfefff;
+    white-space: nowrap;
+    text-shadow: 0 1px 2px #000;
+    pointer-events: none;
+  }
+  .terrainkeys__item { display: inline-flex; align-items: center; gap: 5px; }
+  .terrainkeys__key { padding: 0 4px; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 3px; font: inherit; font-size: 8.5px; color: #fff; }
+  /* Not on a laptop with a touch screen as well (TerrainDock.tsx touchCapable): its fingers keep the thumb buttons. */
+  .app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad, .walkside) { display: none; }
+  .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }
+  /* The distance for a mouse (and the wheel) at its own size, as before. */
+  .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > .terrain-tools__slot--air { height: 38px; }
+  .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools .terrain-air { width: 86px; grid-template-columns: 26px 1fr 26px; }
+}
+
+/* A phone on its side: under a tall stack (a notice, the tutorial's offer) the stack's arrow (hud/ChipFold.tsx) came down
+   onto the stick's resting ring, which keeps its place. The arrow keeps its line under the stack, just right of the
+   ring's column. Folded, it is alone at the top and stays in the corner. */
+@media (max-height: 520px) {
+  .app:has(.terrainview) .instruments > .chipfold:not(.chipfold--out) {
+    margin-left: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
+  }
+}
+
+/* ---- VIEW on a touch screen (owner, 2026-12-03, the touch cursor in VIEW; hooks/useViewTouch.ts) ----
+   Drag looks, pinch zooms, two fingers pan, a tap puts the cursor where you tap (lib/viewTap.ts). So the 3 by 3 pad
+   stands closed behind NUDGE and the CAMERA spheres go. The bottom row keeps MAIN's slot rhythm (terrain/TerrainDock.tsx):
+   MENU and CHAT on their plates in columns 1 and 2, TERRAIN (BACK) in 4 and 5, RECALL (or WALK) in 6 and 7, and the lit
+   VIEW in 8 and 9, the very slot of MAIN's VIEW button, so switching between the two moves none of them. NUDGE stands
+   over the row's left end, where MAIN's hotbar starts, and opens the pad above it, the left thumb's. 44px targets. */
+.app:has(.terraindock--view) {
+  --dock-gap: 2px;
+  --dock-slot: min(42px, calc((100vw - 28px) / 9));
+  --dock-row: 44px;
+  --dock-bottom: max(6px, env(safe-area-inset-bottom, 0px));
+  --dock-w: calc(9 * var(--dock-slot) + 8 * var(--dock-gap));
+  --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px);
+  /* NUDGE and GOAL over the row, 8px clear of it. */
+  --nudge-bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
+}
+.app .touchops.touchops--viewdock {
+  right: auto;
+  left: calc(50% - var(--dock-w) / 2);
+  bottom: var(--dock-bottom);
+  width: var(--dock-w);
+  translate: var(--hud-skew) 0;
+  grid-template-columns: repeat(9, var(--dock-slot));
+  grid-template-rows: var(--dock-row);
+  column-gap: var(--dock-gap);
+  pointer-events: none;
+}
+.app .touchops.touchops--viewdock > :is(.touchops__commit, .touchops__cancel, .touchops__back) {
+  --chamfer: 6px;
+  --border-c: rgba(0, 229, 255, 0.38);
+  position: relative;
+  top: auto;
+  right: auto;
+  width: auto;
+  height: var(--dock-row);
+  border: 0;
+  border-radius: 0;
+  pointer-events: auto;
+}
+.app .touchops.touchops--viewdock > .touchops__commit { grid-column: 8 / span 2; grid-row: 1; }
+.app .touchops.touchops--viewdock > .touchops__cancel { grid-column: 6 / span 2; grid-row: 1; }
+.app .touchops.touchops--viewdock > .touchops__back { grid-column: 4 / span 2; grid-row: 1; --border-c: rgba(var(--terrain-mode-rgb), 0.45); }
+.app .touchops.touchops--viewdock > .touchops__commit.is-view { --border-c: var(--warn, #ffb020); }
+.app .touchops.touchops--viewdock > .touchops__walk.is-dim { --border-c: rgba(255, 59, 107, 0.5); }
+.app .touchops.touchops--viewdock > .touchops__walk.is-on { --border-c: var(--danger, #ff3b6b); }
+.app .touchops.touchops--viewdock > .touchops__second { --border-c: rgba(var(--second-rgb), 0.5); }
+/* The pad, behind NUDGE: shut, nothing; open, over NUDGE on the left, every key 44px. */
+.app .touchpad.touchpad--nudge:not(.is-open) { display: none; }
+.app .touchpad.touchpad--nudge {
+  right: auto;
+  left: calc(50% - var(--dock-w) / 2);
+  bottom: calc(var(--nudge-bottom) + 44px + 8px);
+  translate: var(--hud-skew) 0;
+  grid-template-columns: repeat(3, 44px);
+  grid-template-rows: repeat(4, 44px);
+}
+.app .touchpad.touchpad--nudge.touchpad--scale { grid-template-rows: repeat(2, 44px); }
+.nudgebtn {
+  --chamfer: 6px;
+  --border-c: rgba(255, 176, 32, 0.5);
+  --fill: rgba(6, 14, 22, 0.82);
+  position: fixed;
+  left: calc(50% - var(--dock-w) / 2);
+  bottom: var(--nudge-bottom);
+  z-index: 103;
+  width: calc(2 * var(--dock-slot) + var(--dock-gap));
+  min-width: 84px;
+  height: 44px;
+  translate: var(--hud-skew) 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--warn, #ffb020);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.nudgebtn.is-on { --border-c: var(--warn, #ffb020); --fill: rgba(255, 176, 32, 0.22); color: #fff; }
+.nudgebtn:focus-visible { --border-w: 2px; --border-c: #fff; }
+/* MENU and CHAT onto the row's first two plates, as MAIN moves them. */
+.app:has(.terraindock--view) .hamburger-menu {
+  left: calc(50% - var(--dock-w) / 2);
+  bottom: var(--dock-bottom);
+  width: var(--dock-slot);
+  height: var(--dock-row);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  translate: var(--hud-skew) 0;
+}
+.app:has(.terraindock--view) .hamburger-icon { transform: scale(0.75); }
+.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) {
+  left: calc(50% - var(--dock-w) / 2 + var(--dock-slot) + var(--dock-gap));
+  bottom: var(--dock-bottom);
+  width: var(--dock-slot);
+  height: var(--dock-row);
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+  translate: var(--hud-skew) 0;
+}
+.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) .chatdock__word { display: none; }
+.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) svg { width: 18px; height: 18px; }
+.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) :is(.chatdock__dot, .chatdock__at) { top: 5px; right: 5px; }
+/* The star and GOAL, while the cursor is off your avatar (VIEW only). CHAT keeps its plate; the star stands right of it
+   on column 3's plate, as MAIN's star does (owner: the star sits right of CHAT). GOAL has no slot left on the row: it
+   stands over it, right of NUDGE, 8px clear of NUDGE and of the row, so a thumb on it never lands on TERRAIN (BACK). The
+   group has no box of its own here, so each chip is placed on the screen by itself. */
+.app:has(.terraindock--view) .chatdock__chip.goalgroup { display: contents; }
+.terraindock__plate--star { grid-column: 3; visibility: hidden; }
+.app:has(.terraindock--view .terraindock__plate--star):has(.goalgroup > .starchip) .terraindock__plate--star { visibility: visible; }
+.app:has(.terraindock--view) .goalgroup > .chip.starchip {
+  position: fixed;
+  left: calc(50% - var(--dock-w) / 2 + 2 * (var(--dock-slot) + var(--dock-gap)));
+  bottom: var(--dock-bottom);
+  width: var(--dock-slot);
+  height: var(--dock-row);
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+  translate: var(--hud-skew) 0;
+}
+.app:has(.terraindock--view) .goalgroup > .chip.starchip::after { inset: 0; }
+.app:has(.terraindock--view) .goalgroup > .chip.starchip .starchip__glyph { width: 18px; height: 18px; }
+.app:has(.terraindock--view) .goalgroup > .chip.goalchip {
+  position: fixed;
+  left: calc(50% - var(--dock-w) / 2 + max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + 8px);
+  bottom: var(--nudge-bottom);
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  justify-content: center;
+  translate: var(--hud-skew) 0;
+}
+/* A finger held on the scene in VIEW aims (scene/ViewTapLayer.tsx): no callout, no selection to cut it short. */
+.app:has(.terraindock--view) .scene-view :is(canvas, div) {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}

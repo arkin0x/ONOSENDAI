@@ -62,10 +62,11 @@ function partOf(selector: string): RevealId | null {
   if (panel) return `panel.${panel[1]}` as RevealId
   if (selector.includes('.items-modal')) return 'panel.items'
   if (selector.includes('.hamburger-menu')) return 'menu'
-  if (selector.includes('.touchpad__key--gravity')) return 'pad.gravity'
   if (/\.touchpad__key--zoom(in|out)/.test(selector)) return 'pad.zoom'
   if (selector.includes('.touchpad__key--')) return 'pad.arrows'
   if (selector.includes('.touchops__walk')) return 'pad.recall'
+  // MAIN's VIEW on the bottom row stands in the mode block's place, and arrives with it (terrain/TerrainDock.tsx).
+  if (selector.includes('.terraindock__btn--view')) return 'pad.modes'
   if (/\.touchops__commit\.is-(hop|view|scan|build)\b/.test(selector)) return 'pad.modes'
   if (selector.includes('.touchops__commit')) return 'pad.go'
   return null

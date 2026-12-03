@@ -6,16 +6,18 @@
 
 import { createPointerEvents, type EventManager } from '@react-three/fiber'
 import { sceneTouch } from '../lib/viewCamera'
+import { viewTap } from '../lib/viewTap'
 
 /**
  * A scene click from a touch that had two fingers on it (lib/viewCamera.ts
  * sceneTouch) is dropped: those fingers were a pan or a pinch, and the one
  * that lifts first must not also open a shard or pick a block under it
  * (arkinox, 2026-12-03: a second finger landing a beat late is a pan, with
- * no side effects).
+ * no side effects). So is the click after a finger that aimed VIEW's tap
+ * (lib/viewTap.ts viewTap.aimed): its lift placed the cursor already.
  */
 export function guardClick(handler: EventListener): EventListener {
-  return (event) => { if (!sceneTouch.multi) handler(event) }
+  return (event) => { if (!sceneTouch.multi && !viewTap.aimed) handler(event) }
 }
 
 /**

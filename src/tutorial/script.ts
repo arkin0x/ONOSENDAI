@@ -257,8 +257,9 @@ export const GRAVITY: TutorialStep = {
   id: 'gravity',
   title: 'Gravity',
   caption: 'Now turn GRAVITY on.',
-  hint: 'Tap GRAVITY (or press Z).',
-  scene: { target: 'keep', highlight: '.touchpad__key--gravity' },
+  // DOWN doubles as GRAVITY (store/downGravity.ts): with gravity off the button reads DOWN, and a double tap turns it on.
+  hint: 'Double tap DOWN to turn GRAVITY on (or press Z).',
+  scene: { target: 'keep', highlight: '.touchpad__key--down' },
   wait: 'gravity',
   needsWalk: 'walk',
 }

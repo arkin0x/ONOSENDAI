@@ -568,6 +568,9 @@ export function useKeyboard(): void {
       // W A S D rotates (below), and a rotate must not also drift the view back.
       if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight') && flies && rotateHeld.size === 0) {
         event.preventDefault()
+        // Only the first press flies: Windows and Linux repeat a held Shift, and a repeat after Shift+Enter or a
+        // Shift commit would start the back fly again and land the cursor on release (review of #1110, round 2).
+        if (event.repeat) return
         useViewFly.getState().setKey(-1)
         return
       }

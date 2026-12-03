@@ -252,6 +252,39 @@ describe('Enter held in VIEW: HOP HERE (owner, 2026-12-03: "the hold-to-hop key 
     S().cancel()
   })
 
+  it('Shift repeats after a commit do not start the back fly again (Windows and Linux repeat a held Shift)', async () => {
+    inMain()
+    press('KeyV')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    const aimed = { ...S().cursor }
+    vi.mocked(postProof).mockClear()
+    // Shift+Enter from rest, then Shift held on: its repeats.
+    fire('keydown', 'ShiftLeft', false, true)
+    fire('keydown', 'Enter', false, true)
+    fire('keyup', 'Enter')
+    fire('keydown', 'ShiftLeft', true, true)
+    fire('keydown', 'ShiftLeft', true, true)
+    expect(useViewFly.getState().key).toBe(0)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(vi.mocked(postProof)).toHaveBeenCalledTimes(1)
+    expect(S().cursor).toEqual(aimed)
+    fire('keyup', 'ShiftLeft')
+    S().cancel()
+    // Shift pressed during an Enter hold, then held on: the same.
+    useHopHold.setState({ phase: null })
+    press('Enter')
+    expect(useHopHold.getState().phase).toBe('holding')
+    fire('keydown', 'ShiftLeft', false, true)
+    fire('keydown', 'ShiftLeft', true, true)
+    fire('keydown', 'Enter', true, true)
+    fire('keydown', 'ShiftLeft', true, true)
+    expect(useHopHold.getState().phase).toBe('done')
+    expect(useViewFly.getState().key).toBe(0)
+    fire('keyup', 'Enter')
+    fire('keyup', 'ShiftLeft')
+    S().cancel()
+  })
+
   it('Shift alone in VIEW with no hold still flies back', () => {
     inMain()
     press('KeyV')

@@ -80,7 +80,7 @@ describe('Space and Shift fly the view in VIEW', () => {
     expect(src).toMatch(/const flies = canFly\(store, building\) && !scanning/)
     expect(src).toMatch(/if \(flies\) \{ useViewFly\.getState\(\)\.setKey\(1\); return \}/)
     // Shift flies back in a free view, but not while a rotate key is held.
-    expect(src).toMatch(/ShiftLeft' \|\| event\.code === 'ShiftRight'\) && flies && rotateHeld\.size === 0\) \{\s*event\.preventDefault\(\)\s*useViewFly\.getState\(\)\.setKey\(-1\)/)
+    expect(src).toMatch(/ShiftLeft' \|\| event\.code === 'ShiftRight'\) && flies && rotateHeld\.size === 0\) \{\s*event\.preventDefault\(\)(?:\s*\/\/[^\n]*)*\s*if \(event\.repeat\) return\s*useViewFly\.getState\(\)\.setKey\(-1\)/)
     // A rotate ends any backward fly, so steering by rotation does not drift.
     expect(src).toMatch(/if \(event\.shiftKey\) \{[\s\S]*?useViewFly\.getState\(\)\.setKey\(0\)\s*store\.rotate\(rotation\)/)
     // R and F just move the cursor, no fly branch.

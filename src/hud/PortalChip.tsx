@@ -4,12 +4,14 @@
  *
  * | When | It shows |
  * |---|---|
- * | a portal is near (within APPROACH gibsons) | PORTAL · its name, how far it leads and the hop's time here |
- * | you stepped into it | the same, with ENTER: one press starts the ordinary HOP there (its proof, signature and any HOSAKA price are the HOP's own, shown by its own panel) |
+ * | a portal is near (within APPROACH gibsons) | PORTAL · its name, the hop's time here and how far it leads |
+ * | you stepped into it | its name alone (ENTER says what it is), the same second line, with ENTER: one press starts the ordinary HOP there (its proof, signature and any HOSAKA price are the HOP's own, shown by its own panel) |
  * | ENTER pressed | nothing: the HOP's own progress says how it goes |
  * | you arrived through one | RETURN PORTAL with MAKE, which opens PLACE OBJECT with the next portal leading back; ✕ skips it |
  *
- * The chip keeps one height in every state, so nothing below it jumps.
+ * The chip keeps one height in every state, so nothing below it jumps, and
+ * each line is cut short rather than wrapped: the time leads the second line
+ * so a phone cuts the distance, never the time (as the PORTAL card's foot).
  */
 
 import { Orbit, Undo2 } from 'lucide-react'
@@ -21,17 +23,22 @@ import { useBuilder } from '../store/useBuilder'
 import { useStash } from './stash'
 import { ModalClose } from './ui/ModalClose'
 
-/** The chip's second line: how far the destination is, and the hop's time on this machine. */
+/** The chip's second line: the hop's time on this machine (or ROUTE) first, then how far the destination is. */
 export function portalMeta(distance: bigint, eta: PortalEta): string {
   const far = formatDistance(distance)
-  if (!eta.oneHop) return `${far} · ROUTE`
+  if (!eta.oneHop) return `ROUTE · ${far}`
   const t = etaLabel(eta.seconds)
-  return t ? `${far} · ${t}` : far
+  return t ? `${t} · ${far}` : far
 }
 
-/** What the chip is called: PORTAL, and the destination's name when it has one. */
-export function portalTitle(label: string): string {
-  return label ? `PORTAL · ${label}` : 'PORTAL'
+/**
+ * What the chip is called: PORTAL, and the destination's name when it has
+ * one. With ENTER showing (`entering`), the name alone, so it has the room
+ * ENTER takes; PORTAL still when it has no name.
+ */
+export function portalTitle(label: string, entering = false): string {
+  if (!label) return 'PORTAL'
+  return entering ? label : `PORTAL · ${label}`
 }
 
 /** MAKE on RETURN PORTAL: the next portal placed leads back, and PLACE OBJECT opens in BUILD. */
@@ -55,7 +62,7 @@ export function PortalChip(): JSX.Element | null {
       <div className="hyperbar portalbar portalbar--offer" role="status">
         <Orbit className="toast__build portalbar__mark" size={16} strokeWidth={2.25} aria-hidden />
         <span className="hyperbar__text">
-          <span className="hyperbar__label">{portalTitle(offer.to.label)}</span>
+          <span className="hyperbar__label">{portalTitle(offer.to.label, true)}</span>
           <span className="hyperbar__meta">{portalMeta(offer.distance, offer.eta)}</span>
         </span>
         <button className="hyperbar__end portalbar__enter" onClick={() => { void usePortals.getState().enter() }} title="Hop there">ENTER</button>

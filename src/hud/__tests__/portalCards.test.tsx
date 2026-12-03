@@ -26,7 +26,7 @@ if (typeof localStorage === 'undefined') {
   }
 }
 
-import { usePortalCards, destinationFoot, SELECT_STRIP } from '../deploy/portalCards'
+import { usePortalCards, destinationFoot, destinationValue, SELECT_STRIP } from '../deploy/portalCards'
 import { CARD_ART } from '../deploy/cardArt'
 import { stripFor, type StripInput } from '../deploy/strip'
 import type { DeployCardSpec } from '../deploy/DeployCards'
@@ -71,7 +71,7 @@ describe('the PORTAL cards', () => {
     const [portal, name] = await cardsNow()
     expect(choices(html(portal))).toEqual(['SELECT', 'AVATAR', 'PICK', 'PASTE'])
     expect(lit(html(portal))).toEqual(['SELECT'])
-    expect(html(portal)).toContain('ENDPOINT: CURSOR, AFTER HIDE')
+    expect(html(portal)).toContain('PICK IT AFTER HIDE')
     expect(html(name)).not.toMatch(/<input[^>]*disabled/)
   })
 
@@ -80,8 +80,13 @@ describe('the PORTAL cards', () => {
     const [portal] = await cardsNow()
     expect(html(portal)).toContain('→ Upper deck')
     expect(html(portal)).toContain('dcard__oneline')
-    expect(destinationFoot(portalTo(positionHex(there, 0)), { x: 0n, y: 0n, z: 0n }, '40 s', false, 0)).toMatch(/ · HOP 40 S$/)
-    expect(destinationFoot(portalTo(positionHex(there, 1)), { x: 0n, y: 0n, z: 0n }, null, true, 0)).toMatch(/ · I-SPACE · ROUTE$/)
+    // The time leads, so a phone that cuts the line never cuts the time.
+    expect(destinationFoot(portalTo(positionHex(there, 0)), { x: 0n, y: 0n, z: 0n }, '40 s', false, 0)).toMatch(/^HOP 40 S · /)
+    expect(destinationFoot(portalTo(positionHex(there, 1)), { x: 0n, y: 0n, z: 0n }, null, true, 0)).toMatch(/^ROUTE · I-SPACE · /)
+    // An unnamed destination: the coordinate's first 8 hex, with no ellipsis of its own to double up with the cut.
+    const hex = positionHex(there, 0)
+    expect(destinationValue(portalTo(hex), '')).toBe(`→ ${hex.slice(0, 8)}`)
+    expect(destinationValue(portalTo(hex), 'Upper deck')).toBe('→ Upper deck')
   })
 
   it('RETURN, once lined up, stays a choice for the whole deploy', async () => {

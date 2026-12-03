@@ -11,7 +11,7 @@
  *
  * | Card | Value | Controls | Foot |
  * |---|---|---|---|
- * | PORTAL | `→ Upper deck` | SELECT · AVATAR · PICK · PASTE, and RETURN for the whole deploy once arriving through a portal lined it up | how far, and the hop's time (`3.2 µm · HOP 40 S`), one line |
+ * | PORTAL | `→ Upper deck` | SELECT · AVATAR · PICK · PASTE, and RETURN for the whole deploy once arriving through a portal lined it up | the hop's time first, then how far (`HOP 40 S · 3.2 µm`), one line: a phone cuts the end, never the time |
  * | PORTAL NAME | the name | a text field, off until it leads somewhere (SELECT counts) | WHAT ENTER CALLS IT |
  *
  * SELECT (first, and the default): HIDE holds the portal where it is aimed,
@@ -83,9 +83,18 @@ export function pastedDestination(text: string, had: PortalTo | null): PortalTo 
   return hex ? portalTo(hex) : null
 }
 
-/** What a destination is called on the card: its name, or the coordinate cut short. */
+/** What a destination is called in the PORTAL card's tooltip: its name, or the coordinate cut short at both ends. */
 export function destinationName(to: PortalTo, label: string): string {
   return cleanLabel(label) || `${to.hex.slice(0, 8)}…${to.hex.slice(-4)}`
+}
+
+/**
+ * The PORTAL card's value: its name, or the coordinate's first 8 hex. No
+ * ellipsis of its own, so a phone that cuts the value adds the only one
+ * (412 px showed "6d8eff48……"); the full coordinate is the value's tooltip.
+ */
+export function destinationValue(to: PortalTo, label: string): string {
+  return `→ ${cleanLabel(label) || to.hex.slice(0, 8)}`
 }
 
 /** The destination line: where, how far and how long from `from`, or that it leads nowhere (the PORTAL card's tooltip). */
@@ -94,12 +103,17 @@ export function destinationLine(to: PortalTo | null, label: string, from: { x: b
   return `→ ${destinationName(to, label)} · ${destinationFoot(to, from, eta, route, fromPlane)}`
 }
 
-/** The PORTAL card's foot: how far, the other plane when it is not this one, and the hop's time (or ROUTE). */
+/**
+ * The PORTAL card's foot: the hop's time (or ROUTE), the other plane when it
+ * is not this one, and how far. The time leads, so a phone that cuts the line
+ * cuts the distance and never the time (390 px showed "6.29 nm · HOP UNDER…").
+ */
 export function destinationFoot(to: PortalTo, from: { x: bigint; y: bigint; z: bigint }, eta: string | null, route: boolean, fromPlane: 0 | 1 = to.plane): string {
   const far = formatDistance(gibsonsBetween(from, to.position))
   // The other plane is named only when it is not the one the portal is in.
-  const plane = to.plane === fromPlane ? '' : to.plane === 1 ? ' · I-SPACE' : ' · D-SPACE'
-  return `${far}${plane}${route ? ' · ROUTE' : eta ? ` · HOP ${eta.toUpperCase()}` : ''}`
+  const plane = to.plane === fromPlane ? '' : to.plane === 1 ? 'I-SPACE' : 'D-SPACE'
+  const time = route ? 'ROUTE' : eta ? `HOP ${eta.toUpperCase()}` : ''
+  return [time, plane, far].filter(Boolean).join(' · ')
 }
 
 const SOURCES: Array<{ id: PortalSource; label: string; tip: string }> = [
@@ -109,8 +123,8 @@ const SOURCES: Array<{ id: PortalSource; label: string; tip: string }> = [
   { id: 'paste', label: 'PASTE', tip: 'A coordinate or a /C/ link' },
 ]
 
-/** SELECT's foot before HIDE: what comes next, in a few words. */
-export const SELECT_NEXT = 'ENDPOINT: CURSOR, AFTER HIDE'
+/** SELECT's foot before HIDE: what comes next, short enough for a 390 px phone (the tooltip says it in full). */
+export const SELECT_NEXT = 'PICK IT AFTER HIDE'
 
 /** The status line's words while SELECT picks the endpoint (deploy/strip.ts). */
 export const SELECT_STRIP = { label: 'ENDPOINT', text: 'move the cursor, then CONFIRM' }
@@ -177,7 +191,7 @@ export function usePortalCards({ on, editTags, tooBig = false }: { on: boolean; 
   }
   // RETURN, once lined up, stays for the whole deploy: it can be chosen again, and the row of choices never changes.
   const shown = returnTo ? [...SOURCES, { id: 'return' as const, label: 'RETURN', tip: 'Leads back where you came from' }] : SOURCES
-  const value = aimed ? `→ ${destinationName(aimed, label)}` : source === 'select' ? 'SELECT' : 'NOWHERE'
+  const value = aimed ? destinationValue(aimed, label) : source === 'select' ? 'SELECT' : 'NOWHERE'
   const foot = aimed ? destinationFoot(aimed, from, etaText, !!eta && !eta.oneHop, fromPlane) : source === 'select' ? SELECT_NEXT : 'A WINDOW THAT LEADS NOWHERE'
   const line = source === 'select' && !selecting && !to ? 'HIDE, then move the cursor to the endpoint and CONFIRM' : destinationLine(aimed, label, from, etaText, !!eta && !eta.oneHop, fromPlane)
   const named = !!to || source === 'select'

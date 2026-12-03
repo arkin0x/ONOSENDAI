@@ -49,7 +49,7 @@ import { beginSelect, draftDestination, endPortalDraft, leadsToItself, portalDra
 import { useBuilder } from '../useBuilder'
 import { deployPoint } from '../../lib/space'
 import { useShards } from '../useShards'
-import { makeReturnPortal } from '../../hud/PortalChip'
+import { makeReturnPortal, portalMeta, portalTitle } from '../../hud/PortalChip'
 import { pastedDestination } from '../../hud/deploy/portalCards'
 import type { WorldItem } from '../useShards'
 import type { Position } from '../../lib/space'
@@ -588,5 +588,22 @@ describe('review of #1013, second pass', () => {
     expect(leadsToItself(S(), held)).toBe(true)
     useCyberspace.setState({ cursor: off(at, 8n, 0n, 0n) })
     expect(leadsToItself(S(), held)).toBe(false)
+  })
+})
+
+describe('the PORTAL chip\'s words', () => {
+  it('the second line leads with the hop\'s time, or ROUTE, so a phone cuts the distance and never the time', () => {
+    expect(portalMeta(4660n, { oneHop: true, seconds: 0.4 })).toMatch(/^under 1 s · /)
+    expect(portalMeta(4660n, { oneHop: true, seconds: 40 })).toMatch(/^40 s · /)
+    expect(portalMeta(4660n, { oneHop: false, seconds: null })).toMatch(/^ROUTE · /)
+    // No time known yet (no benchmark): the distance alone.
+    expect(portalMeta(4660n, { oneHop: true, seconds: null })).not.toContain('·')
+  })
+
+  it('PORTAL · its name while near; the name alone once ENTER shows; PORTAL when it has none', () => {
+    expect(portalTitle('Upper deck')).toBe('PORTAL · Upper deck')
+    expect(portalTitle('Upper deck', true)).toBe('Upper deck')
+    expect(portalTitle('')).toBe('PORTAL')
+    expect(portalTitle('', true)).toBe('PORTAL')
   })
 })

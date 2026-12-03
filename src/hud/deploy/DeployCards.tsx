@@ -258,7 +258,8 @@ function Card({ card, i, n, current }: { card: DeployCardSpec; i: number; n: num
       <div className="dcard__art chamfered" aria-hidden="true"><Art /></div>
       <div className="dcard__head">
         <span className="dcard__label">{card.label}</span>
-        <span className="dcard__n">{i + 1}/{n}<span className="dcard__keys"> · PgUp PgDn</span></span>
+        {/* A deck of one card (SELECT picking the endpoint, or any mode with a single card) has nowhere to page to: no count, no keys. */}
+        {n > 1 && <span className="dcard__n">{i + 1}/{n}<span className="dcard__keys"> · PgUp PgDn</span></span>}
       </div>
       {card.body}
     </section>

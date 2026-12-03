@@ -71,9 +71,8 @@ import { useScan } from '../../store/useScan'
 import { useWalk } from '../../store/useWalk'
 import { useShards } from '../../store/useShards'
 import { useTerrain } from '../../store/useTerrain'
-import { backOf, currentPadMode, enterWalk, hotkeyMode, recall, switchMode, watchLastRing, type PadMode } from '../../store/padMode'
+import { currentPadMode, hotkeyMode, recall, switchMode, watchLastRing } from '../../store/padMode'
 import { modeRoles, resetModes, setModeOn, updateModes, useModes, type ModeId, type ModeSettings } from '../../store/modeOrder'
-import { walkCancel } from '../../hooks/useKeyboard'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { notePadMode, pressView, useViewToggle, viewKey } from '../../store/viewToggle'
 import { TerrainDock } from '../../terrain/TerrainDock'
@@ -116,13 +115,6 @@ function modeButton(): { el: El; mode: ModeId; lit: boolean } {
   return { el, mode, lit: has(el, 'is-on') }
 }
 
-/** RECALL's slot holding the toggle (WALK's own button, or another mode's). */
-function toggleButton(): El {
-  const el = pad().find((x) => x.type === 'button' && (has(x, 'touchops__walk') || has(x, 'touchops__second')))
-  if (!el) throw new Error('no toggle button')
-  return el
-}
-
 /** Every title the pad's buttons carry. */
 const titles = (): string[] => pad().filter((x) => x.type === 'button').map((x) => String(x.props.title ?? ''))
 
@@ -156,147 +148,24 @@ beforeEach(async () => {
   expect(currentPadMode()).toBe('hop')
 })
 
-describe('the owner\'s list: WALK the toggle, TERRAIN the default mode, HOP third, the rest off', () => {
-  beforeEach(() => {
-    setList(['walk', 'terrain', 'hop', 'view', 'build', 'scan'], ['view', 'build', 'scan'])
-    // The app starts in the default mode (store/startMode.ts applyStartMode).
-    switchMode(modeRoles().start)
-    expect(currentPadMode()).toBe('terrain')
-  })
-
-  it('the pad shows WALK and TERRAIN', () => {
-    expect(has(toggleButton(), 'touchops__walk')).toBe(true)
-    const m = modeButton()
-    expect(m).toMatchObject({ mode: 'terrain', lit: true })
-  })
-
-  it('in and out of WALK by the toggle keeps TERRAIN, every time', () => {
-    for (let k = 0; k < 3; k++) {
-      press(toggleButton())
-      expect(currentPadMode()).toBe('walk')
-      // The dim mode button names TERRAIN, never HOP.
-      expect(modeButton()).toMatchObject({ mode: 'terrain', lit: false })
-      expect(titles().some((t) => /go back to HOP/.test(t))).toBe(false)
-      expect(titles()).toContain('Leave WALK and go back to TERRAIN')
-      press(toggleButton())
-      expect(currentPadMode()).toBe('terrain')
-      expect(modeButton()).toMatchObject({ mode: 'terrain', lit: true })
-    }
-  })
-
-  it('out of WALK by the dim mode button, by X and by Y\'s enterWalk: TERRAIN each time', () => {
-    press(toggleButton())
-    press(modeButton().el)
-    expect(currentPadMode()).toBe('terrain')
-    enterWalk()
-    expect(currentPadMode()).toBe('walk')
-    expect(backOf()).toBe('terrain')
-    walkCancel()
-    expect(currentPadMode()).toBe('terrain')
-  })
-
-  it('TERRAIN keeps its own way back across the walk', () => {
-    expect(useTerrain.getState().from).toBe('hop')
-    press(toggleButton())
-    press(toggleButton())
-    expect(useTerrain.getState().from).toBe('hop')
-  })
-
-  it('from HOP (the ring\'s next) WALK goes back to HOP, where it was pressed', () => {
-    press(modeButton().el)
-    expect(currentPadMode()).toBe('hop')
-    press(toggleButton())
-    expect(modeButton()).toMatchObject({ mode: 'hop', lit: false })
-    press(toggleButton())
-    expect(currentPadMode()).toBe('hop')
-    // The ring goes on to TERRAIN, the default mode.
-    press(modeButton().el)
-    expect(currentPadMode()).toBe('terrain')
-  })
-})
-
-describe('a mode switched off never shows as the way back', () => {
-  it('HOP off, VIEW third: WALK from TERRAIN names TERRAIN and goes back to it', () => {
-    setList(['walk', 'terrain', 'view', 'hop', 'build', 'scan'], ['hop', 'build', 'scan'])
+/**
+ * The mode list is gone (owner, 2026-12-03: "There is only MAIN and VIEW and every mode folds into these"; PROPOSAL-v2.md
+ * phase 5): the toggle, the ring and the way back through them were this file's subject before; a list a player kept
+ * is not read any more, so none of them shows.
+ */
+describe('a list kept in MODES is no longer read', () => {
+  it.each([
+    ['WALK the toggle, TERRAIN first', ['walk', 'terrain', 'hop', 'view', 'build', 'scan']],
+    ['HOP the toggle, BUILD first', ['hop', 'build', 'walk', 'terrain', 'view', 'scan']],
+  ] as Array<[string, ModeId[]]>)('%s: MAIN, VIEW beside it, no toggle and no ring', (_name, order) => {
+    setList(order, [])
+    expect(modeRoles()).toMatchObject({ start: 'terrain', second: 'view', ring: ['terrain'] })
     switchMode('terrain')
-    press(toggleButton())
-    expect(currentPadMode()).toBe('walk')
-    expect(modeButton()).toMatchObject({ mode: 'terrain', lit: false })
-    expect(titles().some((t) => /HOP/.test(t))).toBe(false)
-    press(toggleButton())
-    expect(currentPadMode()).toBe('terrain')
+    expect(pressView()).toBe('view')
+    // In VIEW: the lit VIEW and HOP HERE, no toggle (WALK or another mode) and no ring's mode button.
+    expect(pad().some((x) => x.type === 'button' && (has(x, 'touchops__walk') || has(x, 'touchops__second')))).toBe(false)
+    expect(otherModeButton()).toBeUndefined()
   })
-
-  it('WALK entered from a mode switched off (by its key) names a mode that is on, and goes there', () => {
-    setList(['walk', 'terrain', 'view', 'hop', 'build', 'scan'], ['hop', 'build', 'scan'])
-    switchMode('build')
-    expect(currentPadMode()).toBe('build')
-    enterWalk()
-    expect(useWalk.getState().from).toBe('build')
-    const m = modeButton()
-    expect(['terrain', 'view']).toContain(m.mode)
-    press(m.el)
-    expect(currentPadMode()).toBe(m.mode)
-  })
-
-  it('TERRAIN switched off and opened by T from a mode switched off: the way back is on', () => {
-    setList(['walk', 'view', 'terrain', 'hop', 'build', 'scan'], ['terrain', 'hop', 'build', 'scan'])
-    switchMode('build')
-    switchMode('terrain')
-    expect(currentPadMode()).toBe('terrain')
-    const m = modeButton()
-    expect(m).toMatchObject({ mode: 'view', lit: false })
-    press(m.el)
-    expect(currentPadMode()).toBe('view')
-  })
-})
-
-describe('where VIEW sits changes nothing', () => {
-  for (const order of [['walk', 'terrain', 'hop', 'view'], ['walk', 'terrain', 'view', 'hop'], ['walk', 'view', 'hop', 'terrain']] as ModeId[][]) {
-    it(order.join(', '), () => {
-      setList([...order, ...ALL.filter((m) => !order.includes(m))], ALL.filter((m) => !order.includes(m)))
-      switchMode('terrain')
-      press(toggleButton())
-      expect(modeButton()).toMatchObject({ mode: 'terrain', lit: false })
-      press(toggleButton())
-      expect(currentPadMode()).toBe('terrain')
-    })
-  }
-})
-
-describe('the word is the press: every toggle, every default mode, every ring mode pressed from', () => {
-  for (const hopOff of [false, true]) {
-    for (const toggle of ALL) {
-      for (const start of ALL.filter((m) => m !== toggle)) {
-        if (hopOff && (toggle === 'hop' || start === 'hop')) continue
-        // VIEW is never the toggle's or the ring's mode to press from now: in any VIEW the commit slot is the lit VIEW,
-        // which goes to MAIN (owner, 2026-12-03; the test below).
-        if (toggle === 'view') continue
-        const rest = ALL.filter((m) => m !== toggle && m !== start)
-        const off: ModeId[] = hopOff ? ['hop'] : []
-        const ring = [start, ...rest].filter((m) => !off.includes(m))
-        it(`${toggle.toUpperCase()} the toggle, ${start.toUpperCase()} the default mode${hopOff ? ', HOP off' : ''}`, () => {
-          setList([toggle, start, ...rest], off)
-          expect(modeRoles()).toMatchObject({ start, second: toggle })
-          for (const at of ring.filter((m) => m !== 'view')) {
-            for (const out of ['dim', 'toggle'] as const) {
-              switchMode(at)
-              expect(currentPadMode()).toBe(at)
-              press(toggleButton())
-              expect(currentPadMode()).toBe(toggle)
-              const m = modeButton()
-              expect(m.lit).toBe(false)
-              expect(off).not.toContain(m.mode)
-              // The word is the mode the toggle was pressed from.
-              expect(m.mode).toBe(at)
-              press(out === 'dim' ? m.el : toggleButton())
-              expect(currentPadMode() as PadMode).toBe(m.mode)
-            }
-          }
-        })
-      }
-    }
-  }
 })
 
 describe('a VIEW reached any way: its lit VIEW is MAIN by touch (review of #1092)', () => {
@@ -319,7 +188,7 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
     ['the owner\'s list (VIEW off)', ['walk', 'terrain', 'hop', 'view', 'build', 'scan'] as ModeId[], ['view', 'build', 'scan'] as ModeId[]],
     ['TERRAIN the toggle (the owner\'s phone)', ['terrain', 'hop', 'view', 'build', 'scan', 'walk'] as ModeId[], [] as ModeId[]],
     ['the default list (VIEW in the ring)', null, [] as ModeId[]],
-  ])('%s: the lit VIEW goes back to MAIN in one press; no mode button beside it, its slot held for HOP HERE', (_name, order, off) => {
+  ])('%s: the lit VIEW goes back to MAIN in one press; no mode button beside it, HOP HERE in its slot', (_name, order, off) => {
     if (order) setList(order, off)
     switchMode('terrain')
     expect(currentPadMode()).toBe('terrain')
@@ -330,10 +199,10 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
     expect(String(modeButton().el.props.title)).toContain('Press to go back to MAIN')
     // Owner, 2026-12-03: "There is only MAIN and VIEW and every mode folds into these": no mode button, the slot kept.
     expect(otherModeButton()).toBeUndefined()
-    const held = pad().filter((x) => has(x, 'touchops__reserved'))
-    expect(held).toHaveLength(1)
-    expect(held[0].type).toBe('span')
-    expect(held[0].props['aria-hidden']).toBe(true)
+    // The slot #1092 held is HOP HERE now (press and hold; store/hopHold.ts).
+    const hopHere = pad().filter((x) => x.type === 'button' && has(x, 'touchops__hop'))
+    expect(hopHere).toHaveLength(1)
+    expect(hopHere[0].props['aria-label']).toBe('Hop here: press and hold')
     expect(pad().filter((x) => x.type === 'button').map((x) => String(x.props['aria-label'] ?? x.props.title ?? '')).some((w) => /^(HOP|BUILD|SCAN|WALK)\b/.test(w))).toBe(false)
     // No TERRAIN button beside them (owner: "there's two terrain buttons... Those can be eliminated").
     expect(pad().some((x) => x.type === 'button' && has(x, 'touchops__second') && has(x, 'is-terrain'))).toBe(false)
@@ -533,7 +402,7 @@ describe('MAIN by touch alone (owner, 2026-12-03: "There is only MAIN and VIEW")
     press(dock().find((x) => x.type === 'button' && has(x, 'terraindock__btn--view'))!)
     expect(currentPadMode()).toBe('view')
     expect(otherModeButton()).toBeUndefined()
-    expect(pad().some((x) => has(x, 'touchops__reserved'))).toBe(true)
+    expect(pad().some((x) => x.type === 'button' && has(x, 'touchops__hop'))).toBe(true)
   })
 
   it('no HOP or other mode button on the row, whatever the list; its two columns kept empty', () => {

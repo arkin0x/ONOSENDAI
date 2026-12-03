@@ -66,7 +66,7 @@ import { useTv } from '../../store/useTv'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useHyperspace } from '../../store/useHyperspace'
 import { useNewcomer } from '../../newcomer/useNewcomer'
-import { backOf, currentPadMode, cycleMode, leaveTerrain, modeKeyAllowed, switchMode, watchLastRing } from '../../store/padMode'
+import { currentPadMode, leaveTerrain, switchMode, watchLastRing } from '../../store/padMode'
 import { useDemo } from '../../store/useDemo'
 import { MODES, resetModes, setModeOn, updateModes, useModes } from '../../store/modeOrder'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
@@ -137,59 +137,8 @@ describe('H, V, Y', () => {
     expect(keys).toMatchObject({ hop: 'H', view: 'V', walk: 'Y', build: 'B', scan: 'N' })
   })
 
-  it('go straight into their mode, from any mode', () => {
-    press('KeyV')
-    expect(currentPadMode()).toBe('view')
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-    press('KeyY')
-    expect(currentPadMode()).toBe('walk')
-    press('KeyV')
-    expect(currentPadMode()).toBe('view')
-    press('KeyB')
-    expect(currentPadMode()).toBe('build')
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-    // In it already: nothing.
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-  })
-
-  it('move the ring and the toggle no more than B and N: out of WALK, back to the mode Y came from', () => {
-    switchMode('view')
-    press('KeyY')
-    expect(currentPadMode()).toBe('walk')
-    expect(useWalk.getState().from).toBe('view')
-    cycleMode()
-    expect(currentPadMode()).toBe('view')
-    // The toggle slot is BUILD, the ring on SCAN: V into VIEW, the dim button back to SCAN.
-    updateModes(() => ({ order: ['build', 'hop', 'view', 'scan', 'walk'], off: [] }))
-    switchMode('scan')
-    press('KeyV')
-    expect(currentPadMode()).toBe('view')
-    expect(useModes.getState().lastRing).toBe('view')
-    expect(backOf('build')).toBe('view')
-  })
-
-  it('open a mode turned off in MODES too, as B and N do: off is only out of the turns', () => {
-    updateModes((s) => setModeOn(setModeOn(setModeOn(setModeOn(s, 'view', false), 'walk', false), 'build', false), 'terrain', false))
-    expect(modeKeyAllowed('view')).toBe(true)
-    press('KeyV')
-    expect(currentPadMode()).toBe('view')
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-    press('KeyY')
-    expect(currentPadMode()).toBe('walk')
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-    press('KeyB')
-    expect(currentPadMode()).toBe('build')
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-    // Still out of the turns: the mode button passes over them.
-    cycleMode()
-    expect(currentPadMode()).toBe('scan')
-  })
+  // Into HOP, WALK and BUILD by H, Y and B, and the ring's turns past them, were these tests: only MAIN and VIEW now
+  // (owner, 2026-12-03); the keys answer once instead (hooks/__tests__/mainViewKeys.test.tsx).
 
   it('T opens TERRAIN turned off in MODES too; the newcomer view, a tour run, /demo and TV keep it shut', async () => {
     expect(Object.fromEntries(MODES.map((m) => [m.id, m.key])).terrain).toBe('T')
@@ -446,20 +395,18 @@ describe('H from TERRAIN', () => {
   })
 })
 
-/** Enter in VIEW: HOP to the view's cursor, VIEW kept (owner, 2026-12-03); Space still flies there. */
+/** Enter in VIEW no longer commits: HOP HERE is a hold (Space held, or the button), never one press (owner, 2026-12-03). */
 describe('Enter in VIEW', () => {
-  it('commits with the cursor away, nothing with it on your avatar, and never leaves VIEW', () => {
+  it('commits nothing, the cursor away or not, and VIEW stays', () => {
     const commit = vi.fn(async () => {})
     const real = useCyberspace.getState().commit
     useCyberspace.setState({ commit })
     try {
       press('KeyV')
       expect(currentPadMode()).toBe('view')
-      press('Enter')
-      expect(commit).not.toHaveBeenCalled()
       useCyberspace.getState().moveCursor({ axis: 'x', dir: 1 })
       press('Enter')
-      expect(commit).toHaveBeenCalledTimes(1)
+      expect(commit).not.toHaveBeenCalled()
       expect(currentPadMode()).toBe('view')
     } finally {
       useCyberspace.setState({ commit: real })

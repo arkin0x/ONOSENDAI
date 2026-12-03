@@ -11301,6 +11301,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .buildbar__head > .buildbar__glyph { grid-column: 1; grid-row: 1; }
 .buildbar__head > .hyperbar__text { grid-column: 2; grid-row: 1; }
 .buildbar__head > .buildbar__exit { grid-column: 3; grid-row: 1; }
+/* PLACE HERE (a placing session past the tour): no RETURN TO AVATAR row under the head, so no row is kept for it. */
+.buildbar--place .buildbar__head { grid-template-rows: auto; }
+.buildbar__head > .buildbar__close { grid-column: 3; grid-row: 1; }
 .buildbar__head > .buildbar__home {
   grid-column: 2 / 4;
   grid-row: 2;

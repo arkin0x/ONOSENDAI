@@ -89,7 +89,7 @@ import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Globe, Move, Sc
 import { useViewTouch } from '../hooks/useViewTouch'
 import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
-import { notePadMode, onwardFromView, pressView, pressViewOnward, useViewToggle } from '../store/viewToggle'
+import { notePadMode, pressView, useViewToggle } from '../store/viewToggle'
 import { busyLabel, samePosition, useCyberspace } from '../store/useCyberspace'
 import { moveDirection, type MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
@@ -539,11 +539,9 @@ export function TouchControls(): JSX.Element {
 
   // A VIEW opened from MAIN's VIEW button or V (store/viewToggle.ts; MAIN's own mode block is gone, styles.css and
   // terrain/TerrainDock.tsx). The VIEW button stays VIEW, lit, in the very slot of MAIN's VIEW, and one press goes back
-  // to MAIN, every time (owner, 2026-12-03: "All you do is you press View again to go back"). The mode button stands
-  // where MAIN's HOP stood, naming the next mode in the list after VIEW, passing over TERRAIN (onwardFromView), so
-  // every mode in the list is a tap or two from MAIN on a phone with no keyboard. With nothing else in the ring it
-  // goes, and the lit VIEW is the only way on.
-  const onward = viewFromMain ? onwardFromView(modes) : null
+  // to MAIN, every time (owner, 2026-12-03: "All you do is you press View again to go back"). There is no mode button
+  // beside it (owner, 2026-12-03: "There is only MAIN and VIEW and every mode folds into these"): the two columns where
+  // MAIN's HOP and VIEW's TERRAIN buttons stood are held empty for HOP HERE (PROPOSAL-v2.1 "VIEW in the same slots").
   const viewOnButton = (
     <button
       key="mode-view"
@@ -555,17 +553,7 @@ export function TouchControls(): JSX.Element {
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
     >{say('VIEW', plain)}</button>
   )
-  const onwardButton = viewFromMain && onward !== null && onward !== 'terrain' && onward !== 'view' ? (
-    <button
-      key={`view-onward-${onward}`}
-      className={`touchops__back touchops__onward is-${onward}${veil('pad.modes')}${cham}`}
-      title={`${MODE_WORD[onward]}: ${modeInfo(onward).what}`}
-      aria-label={`${MODE_WORD[onward]}: ${modeInfo(onward).what}`}
-      {...noCallout}
-      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressViewOnward() }}
-      {...modeKey(onward)}
-    >{say(MODE_WORD[onward], plain)}</button>
-  ) : null
+  const reservedSlot = viewFromMain ? <span key="view-reserved" className="touchops__back touchops__reserved" aria-hidden /> : null
 
   // WALK's JUMP and DOWN (DOWN doubles as GRAVITY), on the right over the
   // commit block. Not while placing, nor off your head, where the pad stands
@@ -695,8 +683,8 @@ export function TouchControls(): JSX.Element {
       )}
 
       {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}${viewTouch ? ' touchops--viewdock' : ''}`}>
-        {/* The mode button in a VIEW opened from MAIN, where MAIN's HOP stood (above: onwardButton). */}
-        {onwardButton}
+        {/* Held empty in a VIEW opened from MAIN, where MAIN's HOP stood, for HOP HERE (above: reservedSlot). */}
+        {reservedSlot}
         {/* RECALL is RESET while a grown region is up (store/useRegion.ts): it
             returns the region to the size it had when region mode started.
             With the cursor on your avatar the slot is WALK, dim, and lit in

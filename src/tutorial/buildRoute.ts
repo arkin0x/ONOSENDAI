@@ -86,17 +86,19 @@ export function buildStage(f: BuildFacts): BuildStage {
 }
 
 /** Each stage's line, in place of the step's hint, and the control it pulses. */
-export const BUILD_STAGES: Readonly<Record<BuildStage, { note: string; glow: string }>> = {
+export const BUILD_STAGES: Readonly<Record<BuildStage, { note: string; glow: string | null }>> = {
   menu: { note: 'Open the menu.', glow: MENU_SHUT },
   loot: { note: 'Tap OTHER LOOT.', glow: '[data-panel-id="items"] .items-kinds__go--loot' },
   keys: { note: 'Your shards are in OTHER LOOT: close KEY ITEMS.', glow: '.items-modal--keys .modal-close' },
   actions: { note: 'Pick a shard: tap its ACTIONS.', glow: '.items-modal--loot [data-kind="shard"] .held__acts .chest__act' },
   move: { note: 'Tap MOVE TO WORKSHOP.', glow: '.items-modal--loot .held__move' },
   close: { note: 'Close the menu to see the world.', glow: '.items-modal .modal-close, .hamburger-menu[aria-expanded="true"]' },
-  view: { note: 'Tap VIEW, then the mode button until it says BUILD (or press B).', glow: '.terraindock__btn--view' },
+  // No mode button on MAIN or in VIEW any more (owner, 2026-12-03): B is the way to BUILD until the tour is rewritten
+  // for MAIN and VIEW (PROPOSAL-v2.md phase 7).
+  view: { note: 'Press B to build.', glow: null },
   recall: { note: 'Tap RECALL to bring your cursor home first.', glow: '.touchops__cancel' },
   // In a VIEW opened from MAIN the mode button stands beside the lit VIEW, which goes back to MAIN (store/viewToggle.ts).
-  build: { note: 'Tap the mode button until it says BUILD (or press B).', glow: '.touchops__onward, .touchops__commit.is-hop, .touchops__commit.is-view:not(.is-back), .touchops__commit.is-scan' },
+  build: { note: 'Tap the mode button until it says BUILD (or press B).', glow: '.touchops__commit.is-hop, .touchops__commit.is-view:not(.is-back), .touchops__commit.is-scan' },
   object: { note: 'Tap OBJECT.', glow: '.buildbar__act[aria-label="Place object"]' },
   pick: { note: 'Tap the shard you moved.', glow: '.objpick__row:not(:disabled)' },
   // The placing bar's own button (hud/DeployBar.tsx): HIDE (LOCAL is a tag on its title line, not on the button).

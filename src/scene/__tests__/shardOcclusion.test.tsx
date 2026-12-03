@@ -20,6 +20,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { commitAnchor, commitScale } from '../../lib/renderFrame'
 import { TerrainWorld } from '../../lib/terrain/world'
+import { EDGE_HIDES } from '../../terrain/terrainMaterial'
 import { idx } from '../../lib/terrain/coords'
 import { raycast } from '../../lib/terrain/raycast'
 import { terrainInput } from '../../terrain/terrainInput'
@@ -122,6 +123,16 @@ describe('blockOcclusion: how far along a ray the first block that hides what is
 
   it('is the slab\'s near face, from in front of it', () => {
     expect(blockOcclusion(session(), AXES, ray(10))).toBeCloseTo(10 - FRONT_FACE)
+  })
+
+  it('is nothing through blocks mostly faded at the edge of those held round you (more than EDGE_HIDES from you): the shard seen through them takes the tap', () => {
+    const s = session()
+    // You stand along x from the slab's cell on the ray (16, 16, 15): 50 blocks off it still hides, 60 off it is mostly background.
+    useCyberspace.setState({ position: { ...ANCHOR, x: ANCHOR.x + 50n } })
+    expect(blockOcclusion(s, AXES, ray(10))).toBeCloseTo(10 - FRONT_FACE)
+    useCyberspace.setState({ position: { ...ANCHOR, x: ANCHOR.x + BigInt(EDGE_HIDES + 2) } })
+    expect(blockOcclusion(s, AXES, ray(10))).toBeNull()
+    useCyberspace.setState({ position: ANCHOR })
   })
 
   it('is nothing looking away from the blocks, on another plane, or zoomed past where blocks are drawn', () => {

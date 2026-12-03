@@ -8,7 +8,7 @@
  * with a pillar every 16 blocks, so how far colour lasts can be read off the
  * picture. Shoots it in WALK's first-person view (TERRAIN), then from HOP's
  * third-person camera at the usual orbit and pulled back. Counts the chunk
- * meshes drawn and how many wear the edge's dithering program. Nothing reaches a relay: every socket is answered here and every
+ * meshes drawn and how many programs they use. Nothing reaches a relay: every socket is answered here and every
  * other host is blocked.
  *
  * Usage: start the dev server (npx vite --port 5251), then
@@ -79,7 +79,7 @@ const count = () => page.evaluate(() => {
   return {
     chunkMeshes: meshes.length,
     drawn: visible.length,
-    edgeProgram: visible.filter((m) => m.material?.defines && 'EDGE_FADE' in m.material.defines).length,
+    programs: new Set(visible.map((m) => m.material?.fragmentShader)).size,
     fog: window.__fog ? [Math.round(window.__fog.near), Math.round(window.__fog.far)] : null,
   }
 })

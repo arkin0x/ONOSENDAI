@@ -22,9 +22,9 @@
  *      build     the mode button, round to BUILD (or B); with the cursor off
  *                the avatar the slot is COMMIT, so RECALL first ('recall');
  *                in TERRAIN, whose mode block is the bottom row's VIEW now
- *                (terrain/TerrainDock.tsx), VIEW first ('view'), then the
- *                mode button beside the lit VIEW, on to BUILD
- *                (store/viewToggle.ts);
+ *                (terrain/TerrainDock.tsx), VIEW first ('view'); in VIEW,
+ *                whose row has HOP where the mode button was, the compass
+ *                and the view menu's BUILD ('viewmenu');
  *   5. object    OBJECT on the BUILD bar; then
  *      pick      a shard in the picker;
  *   6. place     HIDE on the placing bar, aimed with the arrows.
@@ -40,6 +40,7 @@ import { samePosition, useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
 import { useTerrain } from '../store/useTerrain'
 import { useShards } from '../store/useShards'
+import { useScan } from '../store/useScan'
 import { useWorkshop } from '../store/useWorkshop'
 import { usePanelLayout } from '../store/usePanelLayout'
 import { useMenuIsOpen } from '../hooks/useMenuOpen'
@@ -48,7 +49,7 @@ import { useStash } from '../hud/stash'
 import { MENU_SHUT } from './script'
 
 /** Where the player is in placing something. */
-export type BuildStage = 'menu' | 'loot' | 'keys' | 'actions' | 'move' | 'close' | 'view' | 'recall' | 'build' | 'object' | 'pick' | 'place'
+export type BuildStage = 'menu' | 'loot' | 'keys' | 'actions' | 'move' | 'close' | 'view' | 'viewmenu' | 'recall' | 'build' | 'object' | 'pick' | 'place'
 
 /** What buildStage reads: the player's real state, nothing the tour keeps. */
 export interface BuildFacts {
@@ -62,6 +63,8 @@ export interface BuildFacts {
   building: boolean
   /** In TERRAIN: no mode button there, the bottom row's VIEW is the way to it. */
   terrain?: boolean
+  /** In VIEW: no mode button there either (HOP stands in its slot); BUILD is in the view menu, under the compass. */
+  viewing?: boolean
   /** The cursor is off the avatar: the mode button's slot is COMMIT until RECALL brings it home. */
   armed: boolean
   /** The OBJECT picker open. */
@@ -78,6 +81,7 @@ export function buildStage(f: BuildFacts): BuildStage {
   if (f.inWorkshop) {
     if (f.itemsOpen !== null || f.menuOpen) return 'close'
     if (f.terrain) return 'view'
+    if (f.viewing) return 'viewmenu'
     return f.armed ? 'recall' : 'build'
   }
   if (f.itemsOpen === 'loot') return f.shardActionsOpen ? 'move' : 'actions'
@@ -93,10 +97,11 @@ export const BUILD_STAGES: Readonly<Record<BuildStage, { note: string; glow: str
   actions: { note: 'Pick a shard: tap its ACTIONS.', glow: '.items-modal--loot [data-kind="shard"] .held__acts .chest__act' },
   move: { note: 'Tap MOVE TO WORKSHOP.', glow: '.items-modal--loot .held__move' },
   close: { note: 'Close the menu to see the world.', glow: '.items-modal .modal-close, .hamburger-menu[aria-expanded="true"]' },
-  view: { note: 'Tap VIEW, then the mode button until it says BUILD (or press B).', glow: '.terraindock__btn--view' },
+  view: { note: 'Tap VIEW, then the compass, then BUILD (or press B).', glow: '.terraindock__btn--view' },
+  // VIEW's row has HOP where the mode button was (hud/TouchControls.tsx): BUILD is in the view menu the compass opens.
+  viewmenu: { note: 'Tap the compass, then BUILD (or press B).', glow: '.compass-3d--tappable, .hyper__btn--build' },
   recall: { note: 'Tap RECALL to bring your cursor home first.', glow: '.touchops__cancel' },
-  // In a VIEW opened from MAIN the mode button stands beside the lit VIEW, which goes back to MAIN (store/viewToggle.ts).
-  build: { note: 'Tap the mode button until it says BUILD (or press B).', glow: '.touchops__onward, .touchops__commit.is-hop, .touchops__commit.is-view:not(.is-back), .touchops__commit.is-scan' },
+  build: { note: 'Tap the mode button until it says BUILD (or press B).', glow: '.touchops__commit.is-hop, .touchops__commit.is-scan' },
   object: { note: 'Tap OBJECT.', glow: '.buildbar__act[aria-label="Place object"]' },
   pick: { note: 'Tap the shard you moved.', glow: '.objpick__row:not(:disabled)' },
   // The placing bar's own button (hud/DeployBar.tsx): HIDE (LOCAL is a tag on its title line, not on the button).
@@ -129,6 +134,7 @@ registerTutorialEffect('teach-build', () => {
       inWorkshop: ownShards() > 0 || (typeof document !== 'undefined' && document.querySelector('.items-modal--loot .held__row--moved') !== null),
       building: useBuilder.getState().active,
       terrain: useTerrain.getState().active,
+      viewing: useCyberspace.getState().viewing() && !useScan.getState().active,
       armed: !samePosition(useCyberspace.getState().cursor, useCyberspace.getState().position),
       picking: useStash.getState().models,
       lined: useShards.getState().pending !== null,
@@ -147,7 +153,7 @@ registerTutorialEffect('teach-build', () => {
     useTerrain.subscribe((s, prev) => { if (s.active !== prev.active) point() }),
     useStash.subscribe(point),
     useShards.subscribe((s, prev) => { if (s.pending !== prev.pending) point() }),
-    useCyberspace.subscribe((s, prev) => { if (s.walking !== prev.walking || s.cursor !== prev.cursor || s.position !== prev.position) point() }),
+    useCyberspace.subscribe((s, prev) => { if (s.walking !== prev.walking || s.cursor !== prev.cursor || s.position !== prev.position || s.focus !== prev.focus) point() }),
   ]
   return () => {
     for (const off of offs) off()

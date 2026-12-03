@@ -26,7 +26,7 @@ import { recentreView } from '../hud/RecentreButton'
 import { useEffect } from 'react'
 import { escapeTop, modalUp } from './useEscape'
 import { escFreedMouse, mouseLocked } from './useMouseLock'
-import { useCyberspace } from '../store/useCyberspace'
+import { samePosition, useCyberspace } from '../store/useCyberspace'
 import { closeScrubber, useHyperspace } from '../store/useHyperspace'
 import { useTv } from '../store/useTv'
 import { useWorkshop } from '../store/useWorkshop'
@@ -319,8 +319,10 @@ export function useKeyboard(): void {
       const hotkey = MODE_HOTKEYS[event.code]
       if (hotkey && !event.shiftKey) {
         event.preventDefault()
-        // V in a VIEW opened from MAIN goes back to MAIN, as the lit VIEW does (store/viewToggle.ts viewKey).
-        if (!event.repeat) { if (hotkey === 'view') viewKey(hotkeyMode); else hotkeyMode(hotkey) }
+        // V in a VIEW opened from MAIN goes back to MAIN, as the lit VIEW does (store/viewToggle.ts viewKey). H in MAIN
+        // opens VIEW too: HOP is VIEW's button now, not a mode to go to from MAIN (owner, 2026-12-03).
+        const asView = hotkey === 'view' || (hotkey === 'hop' && useTerrain.getState().active)
+        if (!event.repeat) { if (asView) viewKey(hotkeyMode); else hotkeyMode(hotkey) }
         return
       }
 
@@ -360,6 +362,18 @@ export function useKeyboard(): void {
       if (event.code === 'Slash') {
         event.preventDefault()
         useChat.setState({ open: true, unread: 0, focusOnOpen: true })
+        return
+      }
+
+      // HOP in VIEW (owner, 2026-12-03): Enter hops to the view's cursor and VIEW stays, as the HOP button beside the lit
+      // VIEW does (hud/TouchControls.tsx hopButton). Space still flies the view there (arkinox, 2026-11-11).
+      if (event.code === 'Enter' && store.viewing() && !building && !scanning && !useShards.getState().pending) {
+        event.preventDefault()
+        if (event.repeat || store.anchorPlane !== store.plane || samePosition(store.cursor, store.position)) return
+        const next = nextAction()
+        if (next?.action === 'too-far') return
+        if (next?.action === 'offload' && useOffer.getState().requestedFor !== next.cursorKey) useOffer.getState().request(next.cursorKey)
+        else void store.commit()
         return
       }
 

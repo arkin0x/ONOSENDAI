@@ -54,6 +54,7 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
 
 import { mount, settled, type Mounted } from '../../test/elementRoot'
 import { useKeyboard } from '../useKeyboard'
+import { useViewToggle } from '../../store/viewToggle'
 import { useMenuIsOpen, useMenuOpen } from '../useMenuOpen'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
@@ -357,9 +358,12 @@ describe('M', () => {
   })
 })
 
-/** H inside TERRAIN: TERRAIN's own keys (terrain/TerrainView.tsx terrainKeys, in capture) leave it to HOP (review of #950). */
+/**
+ * H inside TERRAIN: TERRAIN's own keys (terrain/TerrainView.tsx terrainKeys, in capture) leave it to the main keymap
+ * (review of #950), which opens VIEW: HOP is VIEW's button now, not a mode to go to from MAIN (owner, 2026-12-03).
+ */
 describe('H from TERRAIN', () => {
-  it('still goes to HOP: TERRAIN\'s keys hear it first and neither take it nor stop it', async () => {
+  it('opens VIEW, remembered as opened from MAIN: TERRAIN\'s keys hear it first and neither take it nor stop it', async () => {
     const { terrainKeys } = await import('../../terrain/TerrainView')
     press('KeyT')
     await settled()
@@ -379,9 +383,31 @@ describe('H from TERRAIN', () => {
       expect(e.defaultPrevented).toBe(false)
       for (const f of listeners.get('keydown') ?? []) if (!stopped) f(e)
       await settled()
-      expect(currentPadMode()).toBe('hop')
+      expect(currentPadMode()).toBe('view')
+      expect(useViewToggle.getState().fromMain).toBe(true)
     } finally {
       stop()
+    }
+  })
+})
+
+/** Enter in VIEW: HOP to the view's cursor, VIEW kept (owner, 2026-12-03); Space still flies there. */
+describe('Enter in VIEW', () => {
+  it('commits with the cursor away, nothing with it on your avatar, and never leaves VIEW', () => {
+    const commit = vi.fn(async () => {})
+    const real = useCyberspace.getState().commit
+    useCyberspace.setState({ commit })
+    try {
+      press('KeyV')
+      expect(currentPadMode()).toBe('view')
+      press('Enter')
+      expect(commit).not.toHaveBeenCalled()
+      useCyberspace.getState().moveCursor({ axis: 'x', dir: 1 })
+      press('Enter')
+      expect(commit).toHaveBeenCalledTimes(1)
+      expect(currentPadMode()).toBe('view')
+    } finally {
+      useCyberspace.setState({ commit: real })
     }
   })
 })

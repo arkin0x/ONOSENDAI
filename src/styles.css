@@ -18614,6 +18614,19 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   background: rgba(0, 229, 255, 0.06);
 }
 .hyper__btn--line:hover:not(:disabled) { background: rgba(0, 229, 255, 0.16); }
+/* BUILD and SCAN from VIEW (hud/ViewMenu.tsx), side by side in their modes' colours, 44px for a finger. */
+.hyper__btn--build,
+.hyper__btn--scan {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 6px;
+}
+.hyper__btn--build { color: var(--build, #f2f7ff); border-color: rgba(242, 247, 255, 0.5); background: rgba(242, 247, 255, 0.06); }
+.hyper__btn--scan { color: var(--scan, #a98bff); border-color: rgba(var(--scan-rgb, 169, 139, 255), 0.55); background: rgba(var(--scan-rgb, 169, 139, 255), 0.08); }
 
 /* ---- MAIN's bottom, decluttered (owner, 2026-12-03: "build it as mocked"; terrain/TerrainDock.tsx) ----
    From the bottom: the bottom row (MENU, CHAT and the star on the left, BAG and VIEW on the right, STOP between while a
@@ -18754,6 +18767,13 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .touchops__back.is-walk { --onward-rgb: 255, 59, 107; }
 .touchops__back.is-build { --onward-rgb: 242, 247, 255; }
 .touchops__back.is-scan { --onward-rgb: var(--scan-rgb, 169, 139, 255); }
+/* HOP in VIEW (hud/TouchControls.tsx hopButton): COMMIT's look, HOP's blue; lit with the cursor away, Earth blue for
+   HOSAKA's step, red and dim past anyone's reach, its words alone (dim) with the cursor on your avatar. */
+.touchops__hop:disabled { opacity: 0.45; cursor: default; }
+.touchops__hop.is-armed { color: #05070d; background: var(--accent, #00e5ff); --border-c: var(--accent, #00e5ff); }
+.touchops__hop.is-armed.is-offload { background: #2f81f7; --border-c: #2f81f7; }
+.touchops__hop.is-too-far { --onward-rgb: 255, 59, 107; color: var(--danger, #ff3b6b); background: rgba(255, 59, 107, 0.1); opacity: 1; }
+.touchops__hop.is-busy { color: var(--accent, #00e5ff); background: rgba(6, 14, 22, 0.72); font-size: 8px; }
 @media (hover: hover) and (pointer: fine) {
   .touchops__back[data-key]::after { content: attr(data-key); position: absolute; top: 3px; right: 4px; font-size: 8px; line-height: 1; padding: 1px 3px; color: #fff; opacity: 0.7; pointer-events: none; }
 }
@@ -18946,6 +18966,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .app .touchops.touchops--viewdock > .touchops__commit { grid-column: 8 / span 2; grid-row: 1; }
 .app .touchops.touchops--viewdock > .touchops__cancel { grid-column: 6 / span 2; grid-row: 1; }
 .app .touchops.touchops--viewdock > .touchops__back { grid-column: 4 / span 2; grid-row: 1; --border-c: rgba(var(--onward-rgb), 0.5); }
+.app .touchops.touchops--viewdock > .touchops__hop.is-armed { --border-c: var(--accent, #00e5ff); }
+.app .touchops.touchops--viewdock > .touchops__hop.is-armed.is-offload { --border-c: #2f81f7; }
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { --border-c: var(--warn, #ffb020); }
 .app .touchops.touchops--viewdock > .touchops__walk.is-dim { --border-c: rgba(255, 59, 107, 0.5); }
 .app .touchops.touchops--viewdock > .touchops__walk.is-on { --border-c: var(--danger, #ff3b6b); }

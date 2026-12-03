@@ -89,7 +89,7 @@ import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Globe, Move, Sc
 import { useViewTouch } from '../hooks/useViewTouch'
 import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
-import { notePadMode, onwardFromView, pressView, pressViewOnward, useViewToggle } from '../store/viewToggle'
+import { notePadMode, pressView, useViewToggle } from '../store/viewToggle'
 import { busyLabel, samePosition, useCyberspace } from '../store/useCyberspace'
 import { moveDirection, type MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
@@ -539,11 +539,8 @@ export function TouchControls(): JSX.Element {
 
   // A VIEW opened from MAIN's VIEW button or V (store/viewToggle.ts; MAIN's own mode block is gone, styles.css and
   // terrain/TerrainDock.tsx). The VIEW button stays VIEW, lit, in the very slot of MAIN's VIEW, and one press goes back
-  // to MAIN, every time (owner, 2026-12-03: "All you do is you press View again to go back"). The mode button stands
-  // where MAIN's HOP stood, naming the next mode in the list after VIEW, passing over TERRAIN (onwardFromView), so
-  // every mode in the list is a tap or two from MAIN on a phone with no keyboard. With nothing else in the ring it
-  // goes, and the lit VIEW is the only way on.
-  const onward = viewFromMain ? onwardFromView(modes) : null
+  // to MAIN, every time (owner, 2026-12-03: "All you do is you press View again to go back"). HOP stands where MAIN's
+  // HOP stood (hopButton, below); BUILD and SCAN are in the view menu (hud/ViewMenu.tsx) and on B and N.
   const viewOnButton = (
     <button
       key="mode-view"
@@ -555,16 +552,34 @@ export function TouchControls(): JSX.Element {
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
     >{say('VIEW', plain)}</button>
   )
-  const onwardButton = viewFromMain && onward !== null && onward !== 'terrain' && onward !== 'view' ? (
+  // HOP in VIEW (owner, 2026-12-03: "Hop mode shouldn't be a separate mode. It should just be the current view mode, but
+  // there's a commit button to travel to where that view cursor is"): where MAIN's HOP stood, it commits the hop to the
+  // view's cursor and VIEW stays, before, during and after (store/useCyberspace.ts hopHome). It names the next action as
+  // COMMIT did: HOP, HOP TO BOUNDARY or SIDESTEP; OFFLOAD brings up HOSAKA's card first, as at your head; TOO FAR in red,
+  // disabled; the proof's progress while it runs (RECALL beside it is STOP then). Dim with the cursor on your avatar.
+  const hopInView = viewing && !building && !scanning && !spectating
+  const viewPlaneOff = useCyberspace((s) => s.anchorPlane !== s.plane)
+  const hopButton = hopInView ? (
     <button
-      key={`view-onward-${onward}`}
-      className={`touchops__back touchops__onward is-${onward}${veil('pad.modes')}${cham}`}
-      title={`${MODE_WORD[onward]}: ${modeInfo(onward).what}`}
-      aria-label={`${MODE_WORD[onward]}: ${modeInfo(onward).what}`}
+      key="view-hop"
+      className={`touchops__back touchops__onward touchops__hop is-hop${armed && !viewPlaneOff ? ' is-armed' : ''}${tooFar ? ' is-too-far' : offload ? ' is-offload' : computing ? ' is-busy' : ''}${veil('pad.modes')}${cham}`}
+      disabled={!computing && (!armed || tooFar || viewPlaneOff)}
+      title={computing ? 'A move is being proved: RECALL stops it (X)'
+        : viewPlaneOff ? 'The view looks at the other plane: flip back (P) to hop'
+        : !armed ? 'Move the cursor somewhere first, then HOP goes there'
+        : tooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace'
+        : offload ? 'This step needs HOSAKA: see the offer (Enter)'
+        : action === 'hop-to-boundary' ? 'Hop to the boundary on the way, still in VIEW (Enter)'
+        : action === 'sidestep' ? 'Sidestep one gibson through the boundary, still in VIEW (Enter)'
+        : 'Hop to the cursor, still in VIEW (Enter)'}
       {...noCallout}
-      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressViewOnward() }}
-      {...modeKey(onward)}
-    >{say(MODE_WORD[onward], plain)}</button>
+      onPointerDown={(e) => {
+        e.preventDefault(); e.stopPropagation()
+        if (computing || !armed || tooFar || viewPlaneOff) return
+        if (offload && next && useOffer.getState().requestedFor !== next.cursorKey) useOffer.getState().request(next.cursorKey)
+        else void useCyberspace.getState().commit()
+      }}
+    >{computing ? busyLabel(proof) : say(action && action !== 'hop' ? ACTION_LABEL[action] : 'HOP', plain)}</button>
   ) : null
 
   // WALK's JUMP and DOWN (DOWN doubles as GRAVITY), on the right over the
@@ -695,8 +710,8 @@ export function TouchControls(): JSX.Element {
       )}
 
       {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}${viewTouch ? ' touchops--viewdock' : ''}`}>
-        {/* The mode button in a VIEW opened from MAIN, where MAIN's HOP stood (above: onwardButton). */}
-        {onwardButton}
+        {/* HOP in VIEW, where MAIN's HOP stood (above: hopButton). */}
+        {hopButton}
         {/* RECALL is RESET while a grown region is up (store/useRegion.ts): it
             returns the region to the size it had when region mode started.
             With the cursor on your avatar the slot is WALK, dim, and lit in

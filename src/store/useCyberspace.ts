@@ -6113,8 +6113,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const versionLook = lookBeforeMove()
     // One proof at a time. X cancels a commit you regret.
     if (get().proof.status === 'computing') return
-    // Looking at history: nothing here is a place you can move from.
-    if (!get().atHead()) return
+    // Looking at history: nothing here is a place you can move from. Your own VIEW is (hopHome): a hop from it goes to
+    // the view's cursor and VIEW stays (owner, 2026-12-03).
+    if (!hopHome(get())) return
 
     // A held chain that met a chain on the relays waits for its answer: a
     // move now would only lengthen one side of a choice not yet made.
@@ -6151,8 +6152,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const aimedPlane = get().plane
     const lostAim = (): boolean => {
       const now = get()
-      if (now.atHead() && (walk ? walk.stillAimed() : samePosition(now.cursor, aimedCursor)) && now.plane === aimedPlane) return false
-      set({ pendingTarget: null, proof: { ...IDLE_PROOF, status: 'infeasible', message: now.atHead() ? AIM_CHANGED_MESSAGE : LEFT_HEAD_MESSAGE } })
+      if (hopHome(now) && (walk ? walk.stillAimed() : samePosition(now.cursor, aimedCursor)) && now.plane === aimedPlane) return false
+      set({ pendingTarget: null, proof: { ...IDLE_PROOF, status: 'infeasible', message: hopHome(now) ? AIM_CHANGED_MESSAGE : LEFT_HEAD_MESSAGE } })
       return true
     }
 
@@ -9514,6 +9515,17 @@ onV1HopList(() => {
 export { SPAWN }
 
 /** Positions are equal when all three axes match. */
+/**
+ * Where a hop can be made from: your head, or your own VIEW (owner, 2026-12-03: "Hop mode shouldn't be a separate mode.
+ * It should just be the current view mode, but there's a commit button to travel to where that view cursor is"). A VIEW
+ * counts when it is a free view of your own chain's present (VIEW mode's focus, driven, not history, not someone
+ * else's, not mid-ride) and looks at the plane you stand in, so the cursor's coordinate is one you can hop to.
+ */
+export function hopHome(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit' | 'anchorPlane' | 'plane'>): boolean {
+  if (s.atHead()) return true
+  return s.focus?.view === true && s.focus.drive === true && s.exploreIndex === null && s.spectate === null && s.transit === null && s.anchorPlane === s.plane
+}
+
 export function samePosition(a: Position, b: Position): boolean {
   return a.x === b.x && a.y === b.y && a.z === b.z
 }

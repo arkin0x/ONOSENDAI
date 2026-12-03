@@ -1,8 +1,9 @@
 /**
  * mainViewKeys.test.tsx - the keys once there are only MAIN and VIEW (owner, 2026-12-03; PROPOSAL-v2.md 8 phases 6
  * and 7): Space held in VIEW is HOP HERE and its release lets go; N opens VIEW with SCAN on from MAIN and turns the
- * visor off and on in VIEW; VIEW again (V, Tab, the lit VIEW) from SCAN goes to MAIN; H, B, T and Y answer once with
- * where the thing went and change no mode (H opens VIEW from MAIN, where HOP HERE is).
+ * visor off and on in VIEW; VIEW again (V, Tab, the lit VIEW) from SCAN goes to MAIN; H, B and Y answer once with
+ * where the thing went and change no mode (H opens VIEW from MAIN, where HOP HERE is), from any mode the pad is in; T is
+ * no mode key past the tour (it is to open SAVED) and changes nothing in MAIN or VIEW.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -194,8 +195,8 @@ describe('N: SCAN, a visor of VIEW\'s', () => {
   })
 })
 
-describe('H, B, T, Y: an answer, once', () => {
-  it.each([['KeyB', 'terrain'], ['KeyT', 'terrain'], ['KeyY', 'terrain']])('%s in MAIN answers and stays in MAIN', (code, mode) => {
+describe('H, B, Y: an answer, once', () => {
+  it.each([['KeyB', 'terrain'], ['KeyY', 'terrain']])('%s in MAIN answers and stays in MAIN', (code, mode) => {
     inMain()
     press(code)
     expect(currentPadMode()).toBe(mode)
@@ -209,7 +210,7 @@ describe('H, B, T, Y: an answer, once', () => {
     expect(useToast.getState().toast?.label).toBe(OLD_KEY_ANSWERS.KeyH.label)
   })
 
-  it('in VIEW: H, B and Y answer and VIEW stays; T is MAIN, as VIEW again', () => {
+  it('in VIEW: H, B and Y answer and VIEW stays; T changes nothing and says nothing', () => {
     inMain()
     press('KeyV')
     for (const code of ['KeyH', 'KeyB', 'KeyY']) {
@@ -218,6 +219,40 @@ describe('H, B, T, Y: an answer, once', () => {
       expect(currentPadMode()).toBe('view')
       expect(useToast.getState().toast?.label).toBe(OLD_KEY_ANSWERS[code].label)
     }
+    useToast.setState({ toast: null })
+    press('KeyT')
+    expect(currentPadMode()).toBe('view')
+    expect(useToast.getState().toast).toBeNull()
+  })
+
+  it('T in MAIN: no answer and no mode change (T is to open SAVED); the old TERRAIN answer is gone', () => {
+    inMain()
+    press('KeyT')
+    expect(currentPadMode()).toBe('terrain')
+    expect(useToast.getState().toast).toBeNull()
+    expect(OLD_KEY_ANSWERS.KeyT).toBeUndefined()
+  })
+
+  // The owner, 2026-12-03: "all the keyboard shortcuts still activate them". Whatever mode the pad is caught in (the
+  // old HOP for a moment, WALK left by a portal, a BUILD from before the tour ended), no key past the tour opens HOP,
+  // BUILD, SCAN or WALK as a mode.
+  it.each([
+    ['the old HOP', () => { /* placeSpawn leaves HOP at your head */ }, 'hop'],
+    ['WALK', () => { useWalk.getState().enter() }, 'walk'],
+    ['a BUILD from before', () => { useBuilder.setState({ active: true, quiet: false }) }, 'build'],
+  ] as const)('from %s: B, N, H and Y never open an old mode', (_name, into, mode) => {
+    into()
+    expect(currentPadMode()).toBe(mode)
+    for (const code of ['KeyB', 'KeyN', 'KeyH', 'KeyY']) {
+      press(code)
+      const now = currentPadMode()
+      expect(['terrain', 'view', mode], `${code} from ${mode} went to ${now}`).toContain(now)
+      expect(useBuilder.getState().active && !useBuilder.getState().quiet && mode !== 'build').toBe(false)
+      expect(useScan.getState().active).toBe(false)
+    }
+  })
+
+  it('T from the old HOP or WALK is MAIN', () => {
     press('KeyT')
     expect(currentPadMode()).toBe('terrain')
   })
@@ -237,17 +272,16 @@ describe('H, B, T, Y: an answer, once', () => {
 
 describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MAIN', () => {
   // Review of #1093: TERRAIN's handler hears T and Escape first (capture), and its way back (leaveTerrain) went to
-  // the old HOP, where Space committed on a tap. Past the tour T answers once and Escape stays in MAIN.
-  it('T answers once, a held T says nothing more, and MAIN stays', () => {
+  // the old HOP, where Space committed on a tap. Past the tour T is left to the rest (it is to open SAVED) and Escape
+  // stays in MAIN.
+  it('T is not taken by TERRAIN past the tour: MAIN stays, nothing is said', () => {
     inMain()
     const stop = terrainKeys(window as unknown as EventTarget)
     try {
       press('KeyT')
       expect(currentPadMode()).toBe('terrain')
-      expect(useToast.getState().toast?.label).toBe(OLD_KEY_ANSWERS.KeyT.label)
-      useToast.setState({ toast: null })
-      fire('keydown', 'KeyT', true)
       expect(useToast.getState().toast).toBeNull()
+      fire('keydown', 'KeyT', true)
       expect(currentPadMode()).toBe('terrain')
     } finally { stop() }
   })

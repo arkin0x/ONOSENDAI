@@ -148,7 +148,6 @@ export function toggleScanVisor(): boolean {
 export const OLD_KEY_ANSWERS: Readonly<Record<string, { label: string; meta: string }>> = {
   KeyH: { label: 'HOP: HOLD SPACE IN VIEW', meta: 'Or hold HOP HERE. TAB or V opens VIEW.' },
   KeyB: { label: 'PLACE FROM THE HOTBAR', meta: 'Building is in MAIN and VIEW now: put a thing on the hotbar and PLACE it.' },
-  KeyT: { label: 'TERRAIN IS ALWAYS ON', meta: 'You are in it. TAB or V for VIEW.' },
   KeyY: { label: 'YOU ARE WALKING', meta: 'MAIN walks. TAB or V for VIEW.' },
 }
 

@@ -67,11 +67,13 @@ import { useCyberspace, VIEW_FOCUS_LABEL } from '../useCyberspace'
 import { useTerrain } from '../useTerrain'
 import { useShards } from '../useShards'
 import { useHyperspace } from '../useHyperspace'
-import { usePortals } from '../usePortals'
+import { usePortals, walkAgainAfterPortal } from '../usePortals'
 import { useGoal } from '../useGoal'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode } from '../padMode'
-import { RETRY_MS, strandedInHop, watchMainOrView } from '../mainOrView'
+import { RETRY_MS, strandedInHop, strandedInWalk, watchMainOrView } from '../mainOrView'
+import { useWalk } from '../useWalk'
+import { useTryEye } from '../tryEye'
 
 const S = () => useCyberspace.getState()
 const flush = async (): Promise<void> => { for (let i = 0; i < 4; i++) await Promise.resolve() }
@@ -212,6 +214,31 @@ describe('the flows that used to end in HOP', () => {
     expect(currentPadMode()).toBe('terrain')
   })
 
+  it('WALK left standing as a mode of its own (a portal\'s landing re-entering WALK, TERRAIN closed with the walk kept): MAIN, which walks', async () => {
+    vi.useFakeTimers()
+    useTerrain.setState({ active: false })
+    expect(currentPadMode()).toBe('walk')
+    expect(strandedInWalk()).toBe(true)
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('terrain')
+    expect(S().walking).toBe(true)
+  })
+
+  it('WALK left alone: SET EYE\'s TRY WALK (the workshop\'s preview) and a ride on a moving object', async () => {
+    vi.useFakeTimers()
+    useTryEye.setState({ shard: {} as never })
+    useTerrain.setState({ active: false })
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('walk')
+    useWalk.setState({ riding: true })
+    useTryEye.setState({ shard: null })
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('walk')
+    useWalk.setState({ riding: false })
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('terrain')
+  })
+
   it('NAVIGATE on a saved chunk (GOAL\'s walking leg): VIEW on the target with HOP HERE ready, never HOP', async () => {
     const target = off(12n)
     useHyperspace.setState({ sync: { ...useHyperspace.getState().sync, status: 'ready' }, tipHeight: 0 })
@@ -248,5 +275,18 @@ describe('left alone', () => {
     arm()
     await flush()
     expect(currentPadMode()).toBe('hop')
+    // WALK too stays the teaching list's mode.
+    useCyberspace.setState({ walking: true })
+    expect(strandedInWalk()).toBe(false)
+    await flush()
+    expect(currentPadMode()).toBe('walk')
+  })
+})
+
+describe('a portal\'s landing, entered from MAIN', () => {
+  it('past the tour opens MAIN again, never WALK as a mode of its own', async () => {
+    expect(currentPadMode()).toBe('hop')
+    await walkAgainAfterPortal()
+    expect(currentPadMode()).toBe('terrain')
   })
 })

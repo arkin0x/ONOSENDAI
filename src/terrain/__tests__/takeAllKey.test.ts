@@ -203,7 +203,7 @@ describe('T and Esc while recording a blueprint: BACK', () => {
   })
 
   it('not recording, T only leaves TERRAIN on the teaching list: the blueprint tool stays shut', () => {
-    // Past the tour T answers once and stays in MAIN (review of #1093; hooks/__tests__/mainViewKeys.test.tsx).
+    // Past the tour T is left to the main keymap and MAIN stays (hooks/__tests__/mainViewKeys.test.tsx).
     useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
     try {
       const e = key(on, 'KeyT')
@@ -215,9 +215,9 @@ describe('T and Esc while recording a blueprint: BACK', () => {
     }
   })
 
-  it('not recording, past the tour T stays in MAIN: nothing left, the blueprint tool stays shut', () => {
+  it('not recording, past the tour T is not TERRAIN\'s: left to the main keymap (SAVED), nothing left, the tool stays shut', () => {
     const e = key(on, 'KeyT')
-    expect(e.defaultPrevented).toBe(true)
+    expect(e.defaultPrevented).toBe(false)
     expect(useBlueprintTool.getState().open).toBe(false)
     expect(leaveTerrain).not.toHaveBeenCalled()
   })

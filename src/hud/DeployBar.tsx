@@ -110,7 +110,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Archive, AudioWaveform, Blocks, BrickWall, Cloud, Coins, Compass, Cpu, DoorClosedLocked, Eye, Globe, Grid3x3, Hash, Link, LoaderCircle, MapPin, Maximize2, MessageSquareText, Move, Package, Play, Repeat, RotateCcw, Rotate3d, Scaling, Scan, Scissors, Shapes, TriangleAlert, Users, Volume2, type LucideIcon } from 'lucide-react'
+import { Archive, AudioWaveform, Blocks, BrickWall, Cloud, Coins, Compass, Cpu, DoorClosedLocked, Eye, Globe, Grid3x3, Hash, Link, LoaderCircle, MapPin, Maximize2, MessageSquareText, Move, MoveHorizontal, Package, Play, Repeat, RotateCcw, Rotate3d, Scaling, Scan, Scissors, Shapes, TriangleAlert, Users, Volume2, type LucideIcon } from 'lucide-react'
 import { inRoom, roomOf } from '../lib/doors'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
@@ -130,6 +130,7 @@ import { AXIS_BITS, SECTOR_HEIGHT, SECTOR_HINT, isSectorHint, searchExponent } f
 import { deployPoint, type Position } from '../lib/space'
 import { buildPlane, buildStepOf, moveStepOf } from '../lib/buildCursor'
 import { stepBuild } from '../store/buildStep'
+import { canNudge, cursorDistance, distanceWords, nudgeAway, useHotbarReturn } from '../store/hotbarPlace'
 import { useBuilder } from '../store/useBuilder'
 import { useWorkshop } from '../store/useWorkshop'
 import { ItemIcon } from './ItemIcon'
@@ -542,6 +543,10 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // How far a move goes, which the row shows: the STEP, even once a zoom has
   // put the placement on the cursor itself and it snaps no more (buildExact).
   const moveStep = useCyberspace(moveStepOf)
+  // Placed from the hotbar: the MOVE card says how far it is from you (store/hotbarPlace.ts).
+  const fromHotbar = useHotbarReturn((r) => r.on)
+  const away = useCyberspace((s) => (fromHotbar ? cursorDistance(s) : 0))
+  const farOk = useCyberspace((s) => fromHotbar && canNudge(1, s))
   // A door being placed or moved: its own rows.
   const door = useShards((s) => s.pending?.type === 'chest' && !!s.pending.door)
   // The door what is being placed seals to, at exactly its height (4.3): the
@@ -852,6 +857,23 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     ),
   } : null
 
+  // MOVE, first, for something placed from the hotbar (store/hotbarPlace.ts, from VIEW): how far the cursor is from
+  // you, and NEAR and FAR to bring it in or send it out a STEP along the way you placed it. A VIEW places at any
+  // distance, so the number has no cap and no warning colour.
+  const moveCard: DeployCardSpec | null = fromHotbar ? {
+    id: 'reach', label: 'MOVE', icon: MoveHorizontal, art: 'step',
+    body: (
+      <>
+        <CardValue tip={`${away.toLocaleString('en-US')} gibsons from your avatar`}>{distanceWords(away)}</CardValue>
+        <CardFoot>{away === 1 ? '1 GIBSON AWAY' : 'GIBSONS AWAY'}</CardFoot>
+        <CardControls label="Nearer or farther">
+          <button className="dcard__btn chamfered" {...bind(() => nudgeAway(-1))} disabled={away === 0} aria-label="Nearer to you" title="Bring it a step nearer">NEAR</button>
+          <button className="dcard__btn chamfered" {...bind(() => nudgeAway(1))} disabled={!farOk} aria-label="Farther from you" title={away !== 0 && !farOk ? 'At the edge of space this way' : 'Send it a step farther'}>FAR</button>
+        </CardControls>
+      </>
+    ),
+  } : null
+
   const stepCard: DeployCardSpec = {
     id: 'step', label: 'STEP', icon: Move, art: 'step',
     body: (
@@ -1059,7 +1081,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
                 ? [turnCard, heightCard, stepCard, roomCard, earthCard, spinCard]
                 : [heightCard, stepCard, roomCard]
   // While SELECT picks the endpoint, the other cards read the cursor, which is not where the portal goes: PORTAL alone.
-  const cards = selecting && portalCards.length > 0 ? [portalCards[0]] : [...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
+  const cards = selecting && portalCards.length > 0 ? [portalCards[0]] : [...(moveCard && !intoChest ? [moveCard] : []), ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
 
   return (
     <div ref={coverRef} className={`${deployBarClass(pad)} chamfered`} role="dialog" aria-label={intoChest ? 'Aim shard for chest' : pending.type === 'shard' ? 'Deploy shard' : door ? 'Hide door' : `Hide ${pending.type}`}>

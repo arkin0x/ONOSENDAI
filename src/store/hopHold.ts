@@ -3,7 +3,8 @@
  * 2026-12-02; PROPOSAL-v2.md 2.1 and 8 phase 6): there is no HOP mode, the
  * hop is an action inside VIEW.
  *
- * 1. The press (HOP HERE held on touch, Space held on a keyboard) works the
+ * 1. The press (HOP HERE held on touch, Enter held on a keyboard: owner, 2026-12-03, "the hold-to-hop key should be
+ *    ENTER and spacebar can be the forward key for VIEW mode") works the
  *    route out once (store/useOffer.ts nextAction, the same call that named
  *    the old COMMIT button), so the panel already knows a free route from a
  *    paid one, and the bar starts to fill.
@@ -45,7 +46,7 @@ export function hopHoldProgress(elapsed: number): number {
 /** y = x^2 exactly as a CSS cubic-bezier: control points (1/3, 0) and (2/3, 1/3) make x(t) = t and y(t) = t^2. */
 export const HOP_HOLD_EASE = 'cubic-bezier(0.3333, 0, 0.6667, 0.3333)'
 
-/** Where the hold came from: Space on a keyboard, or HOP HERE pressed (a finger or a mouse). */
+/** Where the hold came from: Enter on a keyboard, or HOP HERE pressed (a finger or a mouse). */
 export type HopVia = 'key' | 'pointer'
 /** How long the panel says HOP COMMITTED (or its reason) after the bar or a refusal, ms. */
 export const HOP_AFTER_MS = 1600
@@ -77,7 +78,7 @@ interface HopHoldState {
    * the avatar, a head check that failed: useCyberspace commit's own words), shown in place of HOP COMMITTED.
    */
   message: string | null
-  /** Space or the button: the panel offers Enter only to a keyboard (HopHoldPanel). */
+  /** Enter or the button: the panel offers Shift+Enter only to a keyboard (HopHoldPanel). */
   via: HopVia | null
 }
 
@@ -167,8 +168,9 @@ export function fillHopHold(): void {
 }
 
 /**
- * Enter while held (owner, 2026-12-03: "Press enter to commit immediately"): the bar is taken as full now, through the
- * same checks and the same commit a full bar makes (fillHopHold). Nothing when no hold is running. True when it went.
+ * Shift+Enter (owner, 2026-12-03: first "Press enter to commit immediately", then Enter became the hold and Shift+Enter
+ * the commit at once): the bar is taken as full now, through the same checks and the same commit a full bar makes
+ * (fillHopHold). Nothing when no hold is running. True when it went.
  */
 export function commitHopHoldNow(): boolean {
   if (useHopHold.getState().phase !== 'holding') return false

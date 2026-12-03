@@ -47,8 +47,8 @@ export function HopHoldPanel(): JSX.Element | null {
   const message = useHopHold((h) => h.message)
   const startedAt = useHopHold((h) => h.startedAt)
   const via = useHopHold((h) => h.via)
-  // Enter commits at once (store/hopHold.ts commitHopHoldNow): said only to a keyboard, a hold begun with Space or the
-  // button pressed on a device with no finger input. A phone's hold is a finger on HOP HERE, with no Enter to press.
+  // Shift+Enter commits at once (store/hopHold.ts commitHopHoldNow): said only to a keyboard, a hold begun with Enter or
+  // the button pressed on a device with no finger input. A phone's hold is a finger on HOP HERE, with no key to press.
   const finger = useFingerInput()
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
@@ -126,8 +126,8 @@ export function HopHoldPanel(): JSX.Element | null {
           </span>
         ))}
       </div>
-      {/* Small, at the bottom: Enter takes the bar as full now (keyboard only, see `finger` above). */}
-      {!done && (via === 'key' || !finger) && <p className="hophold__enter">PRESS ENTER TO COMMIT IMMEDIATELY</p>}
+      {/* Small, at the bottom: Shift+Enter takes the bar as full now (keyboard only, see `finger` above). */}
+      {!done && (via === 'key' || !finger) && <p className="hophold__enter">SHIFT+ENTER COMMITS IMMEDIATELY</p>}
     </div>
   )
 }

@@ -1,6 +1,6 @@
 /**
  * mainViewKeys.test.tsx - the keys once there are only MAIN and VIEW (owner, 2026-12-03; PROPOSAL-v2.md 8 phases 6
- * and 7): Space held in VIEW is HOP HERE and its release lets go; N opens VIEW with SCAN on from MAIN and turns the
+ * and 7): Enter held in VIEW is HOP HERE and its release lets go, Shift+Enter commits at once, Space flies forward; N opens VIEW with SCAN on from MAIN and turns the
  * visor off and on in VIEW; VIEW again (V, Tab, the lit VIEW) from SCAN goes to MAIN; H, B, T and Y answer once with
  * where the thing went and change no mode (H opens VIEW from MAIN, where HOP HERE is).
  */
@@ -65,14 +65,15 @@ import { resetHopHold, useHopHold } from '../../store/hopHold'
 import { moveDirection } from '../../lib/moves'
 import { terrainKeys } from '../../terrain/TerrainView'
 import { postProof } from '../../lib/workers'
+import { useViewFly } from '../../lib/viewFly'
 
 const S = () => useCyberspace.getState()
 
 type Listener = (e: unknown) => void
 const listeners = new Map<string, Set<Listener>>()
-const target = { tagName: 'CANVAS', closest: () => null }
-function fire(type: string, code: string, repeat = false): void {
-  const e = { code, key: code.replace(/^Key/, '').toLowerCase(), target, repeat, defaultPrevented: false, stopped: false, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, preventDefault: () => { e.defaultPrevented = true }, stopImmediatePropagation: () => { e.stopped = true }, stopPropagation: () => { e.stopped = true } }
+const target: { tagName: string; closest: (q: string) => unknown } = { tagName: 'CANVAS', closest: () => null }
+function fire(type: string, code: string, repeat = false, shiftKey = false): void {
+  const e = { code, key: code === 'Enter' ? 'Enter' : code.replace(/^Key/, '').toLowerCase(), target, repeat, defaultPrevented: false, stopped: false, metaKey: false, ctrlKey: false, altKey: false, shiftKey, preventDefault: () => { e.defaultPrevented = true }, stopImmediatePropagation: () => { e.stopped = true }, stopPropagation: () => { e.stopped = true } }
   // Capture listeners (TERRAIN's own keys, terrainKeys) hear it first, as on the window.
   for (const f of [...(listeners.get(`${type}:capture`) ?? []), ...(listeners.get(type) ?? [])]) { if (e.stopped) return; f(e) }
 }
@@ -128,19 +129,42 @@ describe('the pad: only MAIN and VIEW', () => {
   })
 })
 
-describe('Space held in VIEW: HOP HERE', () => {
+describe('Enter held in VIEW: HOP HERE (owner, 2026-12-03: "the hold-to-hop key should be ENTER and spacebar can be the forward key for VIEW mode")', () => {
   it('a press starts the hold, the release lets go, a held key starts nothing twice', () => {
     inMain()
     press('KeyV')
     expect(currentPadMode()).toBe('view')
     S().moveCursor(moveDirection(S().axes(), 'right'))
-    press('Space')
-    expect(useHopHold.getState().phase).toBe('holding')
+    press('Enter')
+    expect(useHopHold.getState()).toMatchObject({ phase: 'holding', via: 'key' })
     const at = useHopHold.getState().startedAt
-    fire('keydown', 'Space', true)
+    fire('keydown', 'Enter', true)
     expect(useHopHold.getState().startedAt).toBe(at)
-    fire('keyup', 'Space')
+    fire('keyup', 'Enter')
     expect(useHopHold.getState().phase).toBeNull()
+  })
+
+  it('a tap of Enter sends nothing', async () => {
+    inMain()
+    press('KeyV')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    vi.mocked(postProof).mockClear()
+    press('Enter')
+    fire('keyup', 'Enter')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(useHopHold.getState().phase).toBeNull()
+    expect(vi.mocked(postProof)).not.toHaveBeenCalled()
+  })
+
+  it('Space never hops: it flies the view forward, and its keyup stops the fly', () => {
+    inMain()
+    press('KeyV')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    press('Space')
+    expect(useHopHold.getState().phase).toBeNull()
+    expect(useViewFly.getState().key).toBe(1)
+    fire('keyup', 'Space')
+    expect(useViewFly.getState().key).toBe(0)
   })
 
   it('nothing while a dialog or sheet is over the scene, or under NO HUD (review of #1093)', () => {
@@ -148,60 +172,79 @@ describe('Space held in VIEW: HOP HERE', () => {
     press('KeyV')
     S().moveCursor(moveDirection(S().axes(), 'right'))
     const off = registerEscape('modal', () => {})
-    press('Space')
+    press('Enter')
     expect(useHopHold.getState().phase).toBeNull()
     off()
     const doc = document as unknown as { querySelector: (q: string) => unknown }
     doc.querySelector = (q: string) => (q.includes('.app--nohud') ? {} : null)
-    press('Space')
+    press('Enter')
     expect(useHopHold.getState().phase).toBeNull()
     doc.querySelector = () => null
-    press('Space')
+    press('Enter')
     expect(useHopHold.getState().phase).toBe('holding')
-    fire('keyup', 'Space')
+    fire('keyup', 'Enter')
   })
 
-  it('Enter while held commits at once, the same commit a full bar makes (owner, 2026-12-03)', async () => {
+  it('an Enter on a focused control is the control\'s: no hold starts', () => {
+    inMain()
+    press('KeyV')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    const onButton = target.closest
+    target.closest = (() => ({})) as typeof target.closest
+    try {
+      press('Enter')
+      expect(useHopHold.getState().phase).toBeNull()
+    } finally { target.closest = onButton }
+  })
+
+  it('Shift+Enter commits at once, the same commit a full bar makes, held or not', async () => {
     inMain()
     press('KeyV')
     S().moveCursor(moveDirection(S().axes(), 'right'))
     const aimed = { ...S().cursor }
     vi.mocked(postProof).mockClear()
-    press('Space')
-    expect(useHopHold.getState()).toMatchObject({ phase: 'holding', via: 'key' })
-    press('Enter')
+    fire('keydown', 'Enter', false, true)
     await new Promise((r) => setTimeout(r, 0))
     expect(useHopHold.getState().phase).toBe('done')
     expect(vi.mocked(postProof)).toHaveBeenCalledTimes(1)
     expect((vi.mocked(postProof).mock.calls[0][0] as { to: unknown }).to).toEqual(aimed)
     expect(currentPadMode()).toBe('view')
-    fire('keyup', 'Space')
     S().cancel()
   })
 
-  it('Enter with no hold does nothing, and under a dialog a held Enter sends nothing', async () => {
+  it('Shift+Enter during a hold commits it at once', async () => {
     inMain()
     press('KeyV')
     S().moveCursor(moveDirection(S().axes(), 'right'))
     vi.mocked(postProof).mockClear()
     press('Enter')
+    expect(useHopHold.getState().phase).toBe('holding')
+    fire('keydown', 'Enter', false, true)
     await new Promise((r) => setTimeout(r, 0))
-    expect(useHopHold.getState().phase).toBeNull()
-    expect(vi.mocked(postProof)).not.toHaveBeenCalled()
-    press('Space')
+    expect(useHopHold.getState().phase).toBe('done')
+    expect(vi.mocked(postProof)).toHaveBeenCalledTimes(1)
+    fire('keyup', 'Enter')
+    S().cancel()
+  })
+
+  it('Shift+Enter under a dialog, or on your avatar, sends nothing', async () => {
+    inMain()
+    press('KeyV')
+    vi.mocked(postProof).mockClear()
+    fire('keydown', 'Enter', false, true)
+    expect(useHopHold.getState()).toMatchObject({ phase: 'refused', refusal: 'home' })
+    S().moveCursor(moveDirection(S().axes(), 'right'))
     const off = registerEscape('modal', () => {})
-    press('Enter')
+    fire('keydown', 'Enter', false, true)
     off()
     await new Promise((r) => setTimeout(r, 0))
-    expect(useHopHold.getState().phase).toBe('holding')
     expect(vi.mocked(postProof)).not.toHaveBeenCalled()
-    fire('keyup', 'Space')
   })
 
   it('on your avatar: the reason, and nothing held', () => {
     inMain()
     press('KeyV')
-    press('Space')
+    press('Enter')
     expect(useHopHold.getState()).toMatchObject({ phase: 'refused', refusal: 'home' })
   })
 })
@@ -240,7 +283,7 @@ describe('H, B, T, Y: an answer, once', () => {
     expect(useToast.getState().toast?.label).toBe(OLD_KEY_ANSWERS[code].label)
   })
 
-  it('H in MAIN opens VIEW, where HOP HERE is, and says to hold Space', () => {
+  it('H in MAIN opens VIEW, where HOP HERE is, and says to hold Enter', () => {
     inMain()
     press('KeyH')
     expect(currentPadMode()).toBe('view')

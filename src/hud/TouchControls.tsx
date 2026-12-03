@@ -573,12 +573,14 @@ export function TouchControls(): JSX.Element {
       key="view-hop"
       className={`touchops__back touchops__hop is-hop${hopReady ? ' is-armed' : ' is-dim'}${tooFar ? ' is-too-far' : offload ? ' is-offload' : computing ? ' is-busy' : ''}${holding ? ' is-holding' : ''}${veil('pad.modes')}${cham}`}
       aria-label={computing ? 'A move is being proved' : 'Hop here: press and hold'}
+      // Its key in the corner with a mouse (styles.css .touchops__back[data-key]), as the mode buttons print theirs.
+      data-key="ENTER"
       title={computing ? 'A move is being proved: RECALL stops it (X)'
         : viewPlaneOff ? 'The view looks at the other plane: flip back (P) to hop'
         : !armed ? 'Move the cursor somewhere first, then hold HOP HERE to go there'
         : tooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace'
-        : offload ? 'This route needs HOSAKA: hold, and a full bar opens its card (hold Space)'
-        : 'Hold to hop to the cursor, still in VIEW (hold Space)'}
+        : offload ? 'This route needs HOSAKA: hold, and a full bar opens its card (hold Enter)'
+        : 'Hold to hop to the cursor, still in VIEW (hold Enter, or Shift+Enter at once)'}
       {...noCallout}
       onPointerDown={(e) => {
         e.preventDefault(); e.stopPropagation()

@@ -1,6 +1,6 @@
 /**
  * hopHold.test.ts - HOP HERE, a press and hold in VIEW (owner, 2026-12-01 and 2026-12-02; PROPOSAL-v2.md 2.1;
- * store/hopHold.ts): the bar fills for HOP_HOLD_MS (three seconds, slow at first; Enter takes it as full); full, a free route commits to the view's cursor and VIEW stays, a
+ * store/hopHold.ts): the bar fills for HOP_HOLD_MS (three seconds, slow at first; Shift+Enter takes it as full); full, a free route commits to the view's cursor and VIEW stays, a
  * route with a HOSAKA step opens today's HOSAKA card instead; let go early and nothing is sent; a hold that cannot hop
  * says why and sends nothing.
  */
@@ -178,7 +178,7 @@ describe('HOP HERE: press and hold', () => {
     expect(hopHoldProgress(-5)).toBe(0)
   })
 
-  it('commit now (Enter) while held: the same commit as a full bar, at once; with no hold, nothing', async () => {
+  it('commit now (Shift+Enter) while held: the same commit as a full bar, at once; with no hold, nothing', async () => {
     switchMode('view')
     S().moveCursor(moveDirection(S().axes(), 'right'))
     const aimed = { ...S().cursor }

@@ -59,6 +59,7 @@ import { actionEvent } from '../../lib/__tests__/chainFixtures'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { moveDirection } from '../../lib/moves'
 import type { NostrEvent } from '../../lib/events'
+import { forgetUnsent } from '../../lib/unsent'
 
 const S = () => useCyberspace.getState()
 let clock = Date.now()
@@ -238,6 +239,9 @@ describe('the CHAIN chip', () => {
     const b = base()
     const kept = { ...b.published }
     for (const e of b.events.slice(-1)) delete kept[e.id]
+    // The chip reads the kept backlog (lib/unsent.ts), where an 'ok' never goes back but through a fold that
+    // forgets it: this state, the same chain with a move no longer 'ok', is made up, so forget it here too.
+    forgetUnsent()
     expect(chainChipState({ ...b, live: false, published: kept })).toBe('local:1')
     // LIVE with the release gate open: unsent moves are on their way, and the chip says nothing of them...
     expect(chainChipState({ ...b, live: true, published: kept }, true)).toBe('')

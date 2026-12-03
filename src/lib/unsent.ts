@@ -15,6 +15,7 @@
  * ever marks an 'ok' action otherwise.
  */
 import type { NostrEvent } from './events'
+import { statusReader } from './publishMap'
 
 /** What a publish status map holds for one action: anything but 'ok' is not on a relay. */
 export type PublishedMap = Readonly<Record<string, string>>
@@ -33,11 +34,12 @@ function grownFrom(before: readonly NostrEvent[], events: readonly NostrEvent[])
 export function unsentOf(events: readonly NostrEvent[], published: PublishedMap): readonly NostrEvent[] {
   if (kept && kept.events === events && kept.published === published) return kept.unsent
   let unsent: NostrEvent[]
+  const status = statusReader(published)
   if (kept && grownFrom(kept.events, events)) {
-    unsent = kept.unsent.filter((e) => published[e.id] !== 'ok')
-    for (let i = kept.events.length; i < events.length; i++) if (published[events[i].id] !== 'ok') unsent.push(events[i])
+    unsent = kept.unsent.filter((e) => status(e.id) !== 'ok')
+    for (let i = kept.events.length; i < events.length; i++) if (status(events[i].id) !== 'ok') unsent.push(events[i])
   } else {
-    unsent = events.filter((e) => published[e.id] !== 'ok')
+    unsent = events.filter((e) => status(e.id) !== 'ok')
   }
   kept = { events, published, unsent }
   return unsent

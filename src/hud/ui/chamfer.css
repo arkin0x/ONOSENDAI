@@ -118,7 +118,9 @@
   .chunklock__unlock,
   .survey-stay,
   .survey-stay__icon,
-  .survey-stay__switch
+  .survey-stay__switch,
+  .hyperbar,
+  .regionchip
 ) {
   /* The defaults again, so nothing is inherited where @property is missing. */
   --chamfer: 8px;
@@ -192,7 +194,9 @@
   .chunklock__unlock,
   .survey-stay,
   .survey-stay__icon,
-  .survey-stay__switch
+  .survey-stay__switch,
+  .hyperbar,
+  .regionchip
 )::before {
   --chamfer: inherit;
   --border-w: inherit;

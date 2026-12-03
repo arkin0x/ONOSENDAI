@@ -15,8 +15,9 @@
  * the line under it, which the closed chip used to say.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useEscape } from '../hooks/useEscape'
+import { setStatusPanel, useStatusPanelOpen } from './statusPanels'
 import { CircleOff, Radio } from 'lucide-react'
 import { ConfirmModal } from './ConfirmModal'
 import { useCyberspace } from '../store/useCyberspace'
@@ -115,9 +116,11 @@ export function LiveSwitch({ kept = 0 }: { kept?: number }): JSX.Element {
 export function LiveChip(): JSX.Element {
   const live = useCyberspace((s) => s.live)
   const veil = useRevealClass()
-  const [open, setOpen] = useState(false)
-  useEscape('chip', open, () => setOpen(false))
-  const toggle = (): void => setOpen((o) => !o)
+  // One status-row panel open at a time (hud/statusPanels.ts): opening the switch closes NEARBY or the notices' list.
+  const open = useStatusPanelOpen('live')
+  useEscape('chip', open, () => setStatusPanel('live', false))
+  useEffect(() => () => setStatusPanel('live', false), [])
+  const toggle = (): void => setStatusPanel('live', !open)
   return (
     <div className={`statchip-wrap${open ? ' is-open' : ''}${veil('pad.publish')}`}>
       <button
@@ -129,7 +132,7 @@ export function LiveChip(): JSX.Element {
         onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); toggle() }}
         onClick={(e) => { if (e.detail === 0) toggle() }}
       ><span className={`livedot ${live ? 'livedot--live' : 'livedot--local'}`} aria-hidden /></button>
-      {open && <div className="explorer__body livechip__drop"><LiveSwitch /></div>}
+      {open && <div className="explorer__body livechip__drop hudplate hudpanel chamfered"><LiveSwitch /></div>}
     </div>
   )
 }

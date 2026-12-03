@@ -58,7 +58,7 @@ import { useStarredChunks } from '../store/starredChunks'
 import { setSfxOn, useSfxOn } from '../store/sfxSwitch'
 import { setChainSettleShown, useChainSettleShown } from '../store/chainSettleSwitch'
 import { setSmashAsking, useSmashAsking } from '../lib/blueprint/smashConfirm'
-import { noHud, peoplePointers, useNoHud, usePeoplePointers } from '../store/hudSwitches'
+import { noHud, peoplePointers, useNoHud, usePeoplePointers, useXorBits, xorBits } from '../store/hudSwitches'
 import { Field, Switch } from './ui/Switch'
 import { Explanation } from './Explanation'
 import { WALK_LIMITS_ROW } from './settingsLink'
@@ -116,10 +116,14 @@ export const PEOPLE_POINTERS_HINT = 'Markers that point to other people.'
 export const NO_HUD_TITLE = 'No HUD'
 export const NO_HUD_HINT = 'Only the scene while the menu is closed. A key or a tap in its corner shows the menu button.'
 
+/** The XOR BITS row (owner, 2026-12-03: "turn XOR BITS off by default and have a setting to turn it on"; store/hudSwitches.ts). */
+export const XOR_BITS_TITLE = 'XOR BITS'
+export const XOR_BITS_HINT = 'Shows what the move you are lining up costs, in bits.'
+
 export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: readonly string[] }> = [
   { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio'] },
   { id: 'movement', title: 'Movement', rows: ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', WALK_LIMITS_ROW] },
-  { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask', 'view-people-pointers', 'view-no-hud'] },
+  { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask', 'view-people-pointers', 'view-no-hud', 'view-xor-bits'] },
   { id: 'effects', title: 'Effects', rows: ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx'] },
   { id: 'sync', title: 'Sync', rows: ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync', 'view-starred-sync'] },
 ]
@@ -153,6 +157,7 @@ export function ViewPanel(): JSX.Element {
   const smashAsk = useSmashAsking()
   const peopleOn = usePeoplePointers()
   const noHudOn = useNoHud()
+  const xorBitsOn = useXorBits()
   // The newcomer view shows Interface only: the screen's two ways and the look sphere (newcomer/reveal.ts).
   const plain = useNewcomerView()
 
@@ -348,6 +353,15 @@ export function ViewPanel(): JSX.Element {
       hint: NO_HUD_HINT,
       on: noHudOn,
       set: (v) => noHud.set(v),
+    },
+    // XOR BITS under the status row: the pending move's cost in bits (hud/BitReadout.tsx; owner, 2026-12-03). Off by
+    // default, kept per identity in IndexedDB under a key of its own, so an older choice is never read as this one.
+    {
+      id: 'view-xor-bits',
+      title: XOR_BITS_TITLE,
+      hint: XOR_BITS_HINT,
+      on: xorBitsOn,
+      set: (v) => xorBits.set(v),
     },
     // Your list of hidden things, saved to the relay encrypted to you, so every
     // device signed in as you lists it (store/hidesSync.ts; owner ruling,

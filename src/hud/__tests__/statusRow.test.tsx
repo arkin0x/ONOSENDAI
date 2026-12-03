@@ -319,7 +319,8 @@ describe('LOCAL and LIVE where the chain chip is not drawn', () => {
 describe('the fold takes the row, the notices and the toasts, and stays under everything', () => {
   const app = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf8')
   it('renders the row inside the stack the fold unmounts, and the arrow after it, on its own line', () => {
-    const stack = app.indexOf("{chipPhase !== 'hidden' && <InstrumentStack groups={{")
+    // Folded, the stack unmounts the row, the statuses and the toasts, never the return group (InstrumentStack KEPT_FOLDED).
+    const stack = app.indexOf("<InstrumentStack folded={chipPhase === 'hidden'} groups={{")
     const row = app.indexOf('row: tutorialActive', stack)
     const status = app.indexOf('status: tutorialActive', stack)
     const toast = app.indexOf('toast: <>', stack)
@@ -330,5 +331,14 @@ describe('the fold takes the row, the notices and the toasts, and stays under ev
     // The row's chip and its neighbours are the stack's, not drawn anywhere else.
     expect(app.match(/<NearbyChip \/>/g)?.length).toBe(3)
     expect(app.match(/<PresenceChip \/>/g)?.length).toBe(1)
+  })
+
+  it('folded, an open line scrubber (H, the view menu\'s HYPERSPACE) still shows, in the return group the fold keeps', () => {
+    const stack = app.indexOf("<InstrumentStack folded={chipPhase === 'hidden'} groups={{")
+    const ret = app.indexOf('return: <>', stack)
+    const status = app.indexOf('status: tutorialActive', stack)
+    const kept = app.indexOf("{chipPhase === 'hidden' && scrubOpen && !building && !touring && !regionOn && <LineScrubber />}", ret)
+    expect(kept).toBeGreaterThan(ret)
+    expect(kept).toBeLessThan(status)
   })
 })

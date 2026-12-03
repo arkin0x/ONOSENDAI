@@ -475,6 +475,22 @@ const occDir = new Vector3()
 const occPoint = new Vector3()
 
 /**
+ * `test` (a cell test for raycast.ts) narrowed to the blocks drawn: a block
+ * dropped at the edge of the blocks held round you (the shader's own rule,
+ * terrain/terrainMaterial.ts blockDropped, from the head as it stands now) is
+ * not drawn, so it takes no tap and hides nothing; every one drawn does. The
+ * cell is asked of `test` first, every time: the cursor's rule remembers what
+ * it has passed (raycast.ts aimTest). What blockOcclusion and VIEW's tap
+ * (ViewTapLayer.tsx) walk the blocks with.
+ */
+export function drawnOnly(s: Pick<TerrainSession, 'world'>, test: (i: number, j: number, k: number) => boolean): (i: number, j: number, k: number) => boolean {
+  const h = offsetOf(s, headNow())
+  const you: [number, number, number] = [h[0] + 0.5, h[1] + 0.5, h[2] + 0.5]
+  const cell: [number, number, number] = [0, 0, 0]
+  return (i, j, k) => { if (!test(i, j, k)) return false; cell[0] = i; cell[1] = j; cell[2] = k; return !blockDropped(cell, you) }
+}
+
+/**
  * How far along `ray` (render space, the scene's) the first block that hides
  * what is behind it lies, in render units, or null: the blocks as Chunks
  * draws them (same field, plane and zoom), walked cell by cell (raycast.ts),
@@ -518,12 +534,7 @@ export function blockOcclusion(s: TerrainSession | null, axes: ViewAxes, ray: Ra
   // cursor's press: the nearest thing takes the tap, never both. Elsewhere only solid blocks hide (a shard in see-through water is tapped).
   const read = cellReaders(s)
   const test = useTerrain.getState().active ? aimTest(read.blockAt, start > 0) : read.solid
-  // A block dropped at the edge of the blocks held round you is not drawn, so it takes no tap; every one drawn does (the shader's own rule, blockDropped).
-  const h = offsetOf(s, headNow())
-  const you: [number, number, number] = [h[0] + 0.5, h[1] + 0.5, h[2] + 0.5]
-  const cell: [number, number, number] = [0, 0, 0]
-  // The cell is asked first, every time: the cursor's rule remembers what it has passed (raycast.ts aimTest).
-  const hides = (i: number, j: number, k: number): boolean => { if (!test(i, j, k)) return false; cell[0] = i; cell[1] = j; cell[2] = k; return !blockDropped(cell, you) }
+  const hides = drawnOnly(s, test)
   const at: [number, number, number] = [o[0] + d[0] * start - 0.5, o[1] + d[1] * start - 0.5, o[2] + d[2] * start - 0.5]
   const hit = raycast(at, d as [number, number, number], leave - start, hides, start > 0 ? 'hit' : 'skip')
   if (!hit) return null

@@ -25,9 +25,18 @@
  * aside while TERRAIN's is on), so a switch between them hands the claim
  * over: the lock is let go a beat after the last claim goes, and kept when
  * another claim takes its place in the same beat.
+ *
+ * A card a key opened and the same key closes (TERRAIN's FIELD SURVEY on G,
+ * SAVED CHUNKS on G + Space, the bag on I) takes the mouse back as it closes,
+ * with no click (owner, 2026-12-03: "pressing G to close the Field Survey card
+ * should recapture the mouse automatically"): closeAndRecapture. The key
+ * press is the gesture a browser asks for. The browser's own "press Esc"
+ * notice shows each time; a page cannot turn it off. The menu's M is not one
+ * of them: it never captures again (hooks/useMenuOpen.ts).
  */
 
 import { useEffect } from 'react'
+import { flushSync } from 'react-dom'
 import { create } from 'zustand'
 import { topEscape } from './useEscape'
 import { walkLookBy } from '../lib/walkLook'
@@ -120,6 +129,44 @@ export function recapture(canvas?: HTMLCanvasElement | null): boolean {
   if (!lockWanted() || mouseLocked() || lockBusy()) return false
   lockMouse(canvas ?? sceneCanvas())
   return true
+}
+
+/** How many times, and how far apart, a closing card's recapture is tried while the card leaves the page. */
+const RECAPTURE_TRIES = 8
+const RECAPTURE_GAP_MS = 40
+
+/**
+ * Take the mouse again in a moment: tried a few times, a beat apart, so a
+ * card still on its way out of the page (on the Escape stack, or drawn as a
+ * dialog) does not count as open. Stops once it is captured, a mode no longer
+ * wants it, or the tries run out (something else is open). Chrome keeps the
+ * key press's gesture for seconds, so a late try is still allowed there.
+ */
+export function recaptureSoon(): void {
+  if (!lockWanted() || mouseLocked()) return
+  let tries = 0
+  const go = (): void => {
+    if (!lockWanted() || mouseLocked()) return
+    if (recapture()) return
+    if (++tries < RECAPTURE_TRIES) setTimeout(go, RECAPTURE_GAP_MS)
+  }
+  setTimeout(go, 0)
+}
+
+/**
+ * A key closing a card it opened (`close`), from that key's keydown: the card
+ * goes at once (React draws it gone before this returns, so it no longer
+ * counts as open), then the mouse is taken again within the press, which is
+ * the gesture the browser needs, and if that is too soon, a moment later
+ * (recaptureSoon). With no mode wanting the mouse, or the mouse captured, it
+ * only closes. True when the capture was asked for at once.
+ */
+export function closeAndRecapture(close: () => void): boolean {
+  if (!lockWanted() || mouseLocked()) { close(); return false }
+  flushSync(close)
+  if (recapture()) return true
+  recaptureSoon()
+  return false
 }
 
 /**

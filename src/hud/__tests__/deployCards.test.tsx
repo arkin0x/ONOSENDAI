@@ -7,10 +7,11 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
-import { cardIndex, flipTo } from '../deploy/DeployCards'
+import { describe, expect, it, vi } from 'vitest'
+import { AIM_MS, DECK_KEYS, DECK_KEYS_TIP, cardIndex, deckKey, deckKeyDown, flipTo, nextFocus, settledCard, type DeckEnv } from '../deploy/DeployCards'
 import { stripFor, type StripInput } from '../deploy/strip'
 import { CARD_ART } from '../deploy/cardArt'
+import { keyPress } from '../../hooks/useRepeatable'
 
 const SRC = join(__dirname, '..', '..')
 const BAR = readFileSync(join(SRC, 'hud', 'DeployBar.tsx'), 'utf8')
@@ -35,6 +36,136 @@ describe('flipping', () => {
   it('a card that leaves hands its place to its neighbour, not to the first card', () => {
     expect(cardIndex(['step', 'scale', 'height'], 'earth', 5)).toBe(2)
     expect(cardIndex(['step', 'scale', 'height', 'walk'], 'room', 1)).toBe(1)
+  })
+})
+
+describe('a flip slides once (owner, 2026-12-03: the current and next card "both blink on and off twice")', () => {
+  const STEP = 300
+  it('while a flip slides, the scroll on the way picks no card: the light stays on the card it goes to', () => {
+    const aim = { i: 3, until: 1000 + AIM_MS }
+    // From card 2 to 3: a quarter of the way the old code read card 2 again (round), and lit it.
+    expect(settledCard(2.25 * STEP, STEP, 10 * STEP, aim, 1000)).toEqual({ index: null, aim })
+    expect(settledCard(2.75 * STEP, STEP, 10 * STEP, aim, 1100)).toEqual({ index: null, aim })
+    // Arrived: that card, and the wait is over.
+    expect(settledCard(3 * STEP, STEP, 10 * STEP, aim, 1200)).toEqual({ index: 3, aim: null })
+  })
+
+  it('the last card arrives where the track stops, short of its start', () => {
+    const aim = { i: 9, until: 1000 + AIM_MS }
+    const max = 9 * STEP - 14
+    expect(settledCard(max, STEP, max, aim, 1000)).toEqual({ index: 9, aim: null })
+  })
+
+  it('with no flip sliding, or one cut short past its wait, the scroll picks the card as a swipe does', () => {
+    expect(settledCard(2.6 * STEP, STEP, 10 * STEP, null, 0)).toEqual({ index: 3, aim: null })
+    expect(settledCard(2.2 * STEP, STEP, 10 * STEP, { i: 5, until: 500 }, 600)).toEqual({ index: 2, aim: null })
+  })
+
+  it('the deck notes a flip\'s slide and lets a finger on the track take over', () => {
+    const DECK = readFileSync(join(SRC, 'hud', 'deploy', 'DeployCards.tsx'), 'utf8')
+    expect(DECK).toContain("aim.current = slide ? { i, until: Date.now() + AIM_MS } : null")
+    expect(DECK).toContain('settledCard(t.scrollLeft, step, t.scrollWidth - t.clientWidth, aim.current, Date.now())')
+    expect(DECK).toContain('onPointerDown={onTrackPointer} onTouchStart={onTrackPointer}')
+  })
+})
+
+describe('the deck\'s keys (owner, 2026-12-03: in place of PageUp and PageDown)', () => {
+  const key = (code: string, mods: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean } = {}) => ({ code, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, ...mods })
+  it('Shift+W / Shift+S the card before / after; Shift+A / Shift+D the option before / after; Ctrl+Enter the main button', () => {
+    expect(deckKey(key('KeyW', { shiftKey: true }))).toEqual({ kind: 'flip', by: -1 })
+    expect(deckKey(key('KeyS', { shiftKey: true }))).toEqual({ kind: 'flip', by: 1 })
+    expect(deckKey(key('KeyA', { shiftKey: true }))).toEqual({ kind: 'focus', by: -1 })
+    expect(deckKey(key('KeyD', { shiftKey: true }))).toEqual({ kind: 'focus', by: 1 })
+    expect(deckKey(key('Enter', { ctrlKey: true }))).toEqual({ kind: 'hide' })
+    expect(deckKey(key('NumpadEnter', { ctrlKey: true }))).toEqual({ kind: 'hide' })
+    expect(deckKey(key('Enter', { metaKey: true }))).toEqual({ kind: 'hide' })
+  })
+
+  it('PageUp and PageDown are no longer the deck\'s; nor W A S D without Shift, Enter alone, or with Alt', () => {
+    for (const k of [key('PageUp'), key('PageDown'), key('KeyW'), key('KeyD'), key('Enter'), key('Space', { shiftKey: true }), key('KeyW', { shiftKey: true, altKey: true }), key('KeyS', { shiftKey: true, ctrlKey: true }), key('Enter', { ctrlKey: true, shiftKey: true })]) expect(deckKey(k)).toBeNull()
+    const DECK = readFileSync(join(SRC, 'hud', 'deploy', 'DeployCards.tsx'), 'utf8')
+    expect(DECK).not.toMatch(/'PageUp'|'PageDown'|PgUp|PgDn/)
+  })
+
+  it('the focus ring goes round the card\'s options, starting at the first going forward and the last going back', () => {
+    expect(nextFocus(-1, 1, 3)).toBe(0)
+    expect(nextFocus(-1, -1, 3)).toBe(2)
+    expect(nextFocus(0, 1, 3)).toBe(1)
+    expect(nextFocus(2, 1, 3)).toBe(0)
+    expect(nextFocus(0, -1, 3)).toBe(2)
+    expect(nextFocus(-1, 1, 0)).toBe(-1)
+  })
+
+  const env = (over: Partial<DeckEnv> = {}): DeckEnv & { flip: ReturnType<typeof vi.fn>; focus: ReturnType<typeof vi.fn> } => ({ modalUp: () => false, flip: vi.fn(), focus: vi.fn(), hide: vi.fn(), ...over }) as never
+  const down = (code: string, mods: Record<string, unknown> = {}, target: unknown = { tagName: 'CANVAS' }) => {
+    const e = { code, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, repeat: false, target, defaultPrevented: false, preventDefault() { e.defaultPrevented = true }, ...mods }
+    return e
+  }
+
+  it('acts and takes the key from everything else', () => {
+    const v = env()
+    const s = down('KeyS', { shiftKey: true })
+    expect(deckKeyDown(s as never, v)).toBe(true)
+    expect(s.defaultPrevented).toBe(true)
+    expect(v.flip).toHaveBeenCalledWith(1)
+    deckKeyDown(down('KeyD', { shiftKey: true }) as never, v)
+    expect(v.focus).toHaveBeenCalledWith(1)
+    deckKeyDown(down('Enter', { ctrlKey: true }) as never, v)
+    expect(v.hide).toHaveBeenCalledTimes(1)
+    // A held Ctrl+Enter presses once; a held Shift+S flips on.
+    deckKeyDown(down('Enter', { ctrlKey: true, repeat: true }) as never, v)
+    expect(v.hide).toHaveBeenCalledTimes(1)
+    deckKeyDown(down('KeyS', { shiftKey: true, repeat: true }) as never, v)
+    expect(v.flip).toHaveBeenCalledTimes(2)
+  })
+
+  it('nothing while typing in a field, with a modal over the bar, or when the keys are not the bar\'s', () => {
+    for (const tagName of ['INPUT', 'TEXTAREA', 'SELECT']) {
+      const v = env()
+      for (const [code, mods] of [['KeyS', { shiftKey: true }], ['KeyD', { shiftKey: true }], ['Enter', { ctrlKey: true }]] as const) {
+        const e = down(code, mods, { tagName })
+        expect(deckKeyDown(e as never, v)).toBe(false)
+        expect(e.defaultPrevented).toBe(false)
+      }
+      expect(v.flip).not.toHaveBeenCalled()
+      expect(v.focus).not.toHaveBeenCalled()
+      expect(v.hide).not.toHaveBeenCalled()
+    }
+    expect(deckKeyDown(down('KeyS', { shiftKey: true }, { tagName: 'DIV', isContentEditable: true }) as never, env())).toBe(false)
+    expect(deckKeyDown(down('KeyS', { shiftKey: true }) as never, env({ modalUp: () => true }))).toBe(false)
+    const off = env({ off: () => true })
+    expect(deckKeyDown(down('KeyW', { shiftKey: true }) as never, off)).toBe(false)
+    expect(off.flip).not.toHaveBeenCalled()
+    // With no main button (HOSAKA's ask has its row), Ctrl+Enter is left alone.
+    const e = down('Enter', { ctrlKey: true })
+    expect(deckKeyDown(e as never, env({ hide: undefined }))).toBe(false)
+    expect(e.defaultPrevented).toBe(false)
+  })
+
+  it('Space on a stepper in the ring presses it once; a pointer\'s click after its own press does not press again', () => {
+    const act = vi.fn()
+    keyPress(act)({ detail: 0 })
+    expect(act).toHaveBeenCalledTimes(1)
+    keyPress(act)({ detail: 1 })
+    expect(act).toHaveBeenCalledTimes(1)
+    const SRC_REPEAT = readFileSync(join(SRC, 'hooks', 'useRepeatable.ts'), 'utf8')
+    // Only the scroll-safe buttons (the deploy bar's): the pad's Space stays COMMIT's.
+    expect(SRC_REPEAT.match(/onClick: keyPress\(action\)/g)?.length).toBe(1)
+    expect(BAR).toContain('useRepeatable({ scrollSafe: true })')
+  })
+
+  it('printed beside the card\'s place on a wide screen, spelled out in its tooltip', () => {
+    expect(DECK_KEYS).toBe('SHIFT WASD')
+    expect(DECK_KEYS_TIP).toContain('Shift+W / Shift+S')
+    expect(DECK_KEYS_TIP).toContain('Shift+A / Shift+D')
+    expect(DECK_KEYS_TIP).toContain('Space')
+    expect(DECK_KEYS_TIP).toContain('Ctrl+Enter: HIDE')
+    expect(DECK_KEYS_TIP).not.toMatch(/\u2014/)
+  })
+
+  it('the focus ring is the house one: a white 2px chamfer line, shown for the keyboard only', () => {
+    expect(CSS).toContain('.dcard__btn:focus-visible, .dcards__tile:focus-visible')
+    expect(CSS).toMatch(/\.dcard__btn:focus-visible[^{]*\{ outline: none; --border-w: 2px; --border-c: #fff; \}/)
   })
 })
 

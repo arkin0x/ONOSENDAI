@@ -19237,17 +19237,18 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   z-index: 104;
   pointer-events: none;
   padding: 10px 12px 9px;
-  background: rgba(4, 10, 16, 0.86);
-  border: 1px solid var(--accent, #00e5ff);
-  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
-  color: #fff;
+  /* The HUD plate (.hudplate, class chamfered: the house chamfer draws the line, hud/ui/chamfer.css), its line the
+     route's colour: cyan free, HOSAKA's gold paid, amber refused, green done. */
+  --chamfer: 10px;
+  --border-c: var(--accent, #00e5ff);
+  --fill: rgba(4, 10, 16, 0.86);
   font-size: 11px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
 }
-.hophold--paid { border-color: var(--cloud, #ffd27d); }
-.hophold--refused { border-color: rgba(255, 176, 32, 0.8); }
-.hophold.is-done:not(.hophold--paid) { border-color: #3ddc97; }
+.hophold--paid { --border-c: var(--cloud, #ffd27d); }
+.hophold--refused { --border-c: rgba(255, 176, 32, 0.8); }
+.hophold.is-done:not(.hophold--paid) { --border-c: #3ddc97; }
 .hophold__title { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12px; color: var(--accent, #00e5ff); }
 .hophold--paid .hophold__title { color: var(--cloud, #ffd27d); }
 .hophold.is-done:not(.hophold--paid) .hophold__title { color: #3ddc97; }

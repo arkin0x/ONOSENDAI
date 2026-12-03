@@ -178,7 +178,9 @@ export function walkCancel(): void {
   const walk = useWalk.getState()
   // Mid-ride, STOP cancels the ride: back on the boarding spot (useWalk stopPressed).
   if (walk.behind > 0 || walk.open !== null || walk.falling || walk.riding || useCyberspace.getState().proof.status === 'computing') walk.stopPressed()
-  else if (!inRing('walk')) leaveWalk()
+  // With nothing to stop: on the teaching list back to HOP, its way out of WALK; past the tour there is no HOP to drop
+  // into (owner, 2026-12-03: only MAIN and VIEW), so X stays where you are.
+  else if (!customModesApply() && !inRing('walk')) leaveWalk()
 }
 
 /** Space (forward) or Shift (back) let go in VIEW: the fly that key drove stops, a different one held keeps its own. */

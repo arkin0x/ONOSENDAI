@@ -78,7 +78,7 @@ export function HopHoldPanel(): JSX.Element | null {
 
   if (phase === 'refused') {
     return (
-      <div className="hophold hophold--refused" role="status">
+      <div className="hophold hophold--refused hudplate chamfered" role="status">
         <p className="hophold__title"><Crosshair size={14} strokeWidth={2.25} aria-hidden />HOP HERE</p>
         <p className="hophold__why">{refusal ? HOP_REFUSAL_WORDS[refusal] : message ?? ''}</p>
       </div>
@@ -92,7 +92,7 @@ export function HopHoldPanel(): JSX.Element | null {
   const done = phase === 'done'
 
   return (
-    <div className={`hophold${paid ? ' hophold--paid' : ''}${done ? ' is-done' : ''}`} role="status" aria-live="polite">
+    <div className={`hophold hudplate chamfered${paid ? ' hophold--paid' : ''}${done ? ' is-done' : ''}`} role="status" aria-live="polite">
       <p className="hophold__title">
         {paid
           ? <img className="hophold__mark" src={provider?.logo ?? '/hosaka-mark.png'} alt="" width={308} height={334} decoding="async" />

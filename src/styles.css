@@ -19276,7 +19276,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .buildhotbar__row { display: flex; align-items: center; gap: 6px; min-height: 30px; }
 .buildhotbar__row .terrain-viewline { flex: 1; min-width: 0; justify-content: flex-start; align-items: center; }
 .buildhotbar__row .terrain-viewline__text { text-align: left; font-size: 9px; }
-.buildhotbar__place .terrain-key { margin-left: 6px; }
+.buildhotbar__place .terrain-key { margin-left: 6px; padding: 1px 4px; font-size: 7px; line-height: 1.2; letter-spacing: 0.08em; }
 .buildhotbar__tools.is-on { --border-c: var(--accent, #00e5ff); color: #fff; }
 .buildhotbar__tools-list { margin-top: 0; }
 .terrain-slot.is-build-far > :not(.terrain-slot__num):not(.terrain-slot__dot) { opacity: 0.38; }

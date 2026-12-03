@@ -191,7 +191,7 @@ function BuildHotbar({ terrainOffered, again }: { terrainOffered: boolean; again
     <div className="buildhotbar">
       <HotbarSlots build />
       <div className="buildhotbar__row">
-        <button className="buildbar__act buildhotbar__place" onClick={() => { useSlotMenu.setState({ open: null, moving: null }); placeHeldInBuild(sayInView) }} aria-label="Place" aria-keyshortcuts="Space" title="Place what is in hand at the build cursor (Space)">PLACE<Key>SPACE</Key></button>
+        <button className="buildbar__act buildhotbar__place" onClick={() => { useSlotMenu.setState({ open: null, moving: null }); placeHeldInBuild(sayInView) }} aria-label="Place" aria-keyshortcuts="Space" title="Place what is in hand at the build cursor (Space)">PLACE<Key desktop>SPACE</Key></button>
         <button className={`buildbar__act buildhotbar__tools${tools ? ' is-on' : ''}`} onClick={() => setTools((t) => !t)} aria-expanded={tools} aria-label="Tools" title="The makers: object, message, audio, item, chest, door, seed, blueprint, terrain"><Wrench className="buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />TOOLS</button>
         <ViewLine />
       </div>

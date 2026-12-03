@@ -19511,6 +19511,24 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 /* The key's letter, a little larger on the bigger key, clear of the cut corner. */
 .app .touchpad .touchpad__key.chamfered .touchpad__keyhint { bottom: 3px; font-size: 7px; opacity: 0.6; }
 
+/* VIEW's row and hotbar on MAIN's own measures, so switching moves no slot: a desktop's 48px slots, 4px gaps and
+   16px foot (MAIN's, above), and the hotbar on the row's centre, shifted with it while the menu's columns are open (it
+   sat 10px off the row there, its PLACE HERE pushed toward HOP HERE). */
+/* On a phone PLACE HERE stands over the bar's right end, where SCAN stands too: left of SCAN there, 6px clear. */
+@media (max-width: 699px) {
+  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + 6px); }
+}
+@media (hover: hover) and (pointer: fine) {
+  .app:has(.terraindock--view) {
+    --dock-gap: 4px;
+    --dock-slot: 48px;
+    --dock-bottom: 16px;
+    --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
+  }
+  .app:has(.terraindock--view):has(.terrain-viewbar) { --nudge-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + 26px); }
+}
+.app:has(.terraindock--view) .terrain-viewbar { bottom: var(--hotbar-bottom); translate: var(--hud-skew) 0; }
+.app:has(.terraindock--view) .terrain-viewbar .terrain-hotbar { --terrain-slot: var(--dock-slot); gap: var(--dock-gap); }
 /* Each button's key in its corner, with a mouse (a phone has no keys): X on RECALL, V on VIEW. */
 @media (hover: hover) and (pointer: fine) {
   .app .touchops > .chamfered[data-key]::after { content: attr(data-key); position: absolute; top: 4px; right: 6px; font-size: 7px; font-weight: 400; line-height: 1; letter-spacing: 0.08em; color: inherit; opacity: 0.7; pointer-events: none; }

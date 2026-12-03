@@ -27,15 +27,15 @@
  * between edges. At the camera's side its bearing is the chevron's, so it
  * hands over without a leap: one element, moved, never a second one put up.
  *
- * Every marker that ends on the screen's edge, a chevron or one for a target
- * behind you, then moves along the edge to the nearest place clear of the
- * HUD standing there (the hotbar, the chips, the compass, the menu button,
- * the chat) and of the markers already placed, in their order round the
- * edge, so they stack instead of piling up. A marker behind you also keeps
- * clear of the pad and the deploy bar, at their unfolded extent so a tap
- * folding them never moves it; a chevron does not, as before (#903: they
- * fold with every tap on the scene, and a chevron dodging them jumped).
- * Near the right side the name stands left of the chevron, on the screen.
+ * A marker behind you that ends on the screen's edge then moves along the
+ * edge to the nearest place clear of the HUD standing there (the hotbar,
+ * the chips, the compass, the menu button, the chat, and the pad and the
+ * deploy bar at their unfolded extent, so a tap folding them never moves
+ * it), of the chevrons, and of the markers behind you already placed, in
+ * their order round the edge, so they stack instead of piling up. Near the
+ * right side its name stands left of the chevron, on the screen. Chevrons
+ * for targets in front are placed exactly as before: none of this moves
+ * them, so a toast in the chip stack or the chat opening never slides one.
  */
 
 import { useEffect, useRef } from 'react'
@@ -166,9 +166,7 @@ export function Targets({ targets }: Props): JSX.Element {
   // measurement or the layer's size changes.
   const local = useRef<{ from: readonly Cover[] | null; w: number; h: number; boxes: Box[] }>({ from: null, w: 0, h: 0, boxes: [] })
   // What a marker on the edge keeps clear of, in this layer's pixels, the same way.
-  // `fixed` for every marker on the edge; `all` adds the pad and the deploy
-  // bar at their unfolded extent, for the markers behind you only.
-  const guarded = useRef<{ from: readonly Guard[] | null; covers: readonly Cover[] | null; w: number; h: number; fixed: Box[]; all: Box[] }>({ from: null, covers: null, w: 0, h: 0, fixed: [], all: [] })
+  const guarded = useRef<{ from: readonly Guard[] | null; covers: readonly Cover[] | null; w: number; h: number; boxes: Box[] }>({ from: null, covers: null, w: 0, h: 0, boxes: [] })
   // Whether that HUD is being measured (hooks/useCover 'guards'), and when a marker last stood on the edge.
   const guardWatch = useRef({ on: false, seen: 0 })
   // Each frame's placements, kept and reused so a frame allocates nothing per marker.
@@ -240,12 +238,12 @@ export function Targets({ targets }: Props): JSX.Element {
         }
       }
       const boxes = lc.boxes
-      // What a marker on the edge keeps clear of, in this layer's pixels:
-      // the guards (the hotbar, the chips, the compass) and every cover the
-      // chevrons keep clear of; and for a marker behind you, the pad and the
-      // deploy bar too, at their unfolded extent, so a tap folding them
-      // never moves it. The chevrons never dodge those two (#903: they fold
-      // with every tap). Worked out again only when they change.
+      // What a marker behind you on the edge keeps clear of, in this layer's
+      // pixels: the guards (the hotbar, the chips, the compass, and the pad
+      // and the deploy bar at their unfolded extent, so a tap folding them
+      // never moves it) and every cover the chevrons stop beside. The
+      // chevrons themselves never see the guards. Worked out again only
+      // when they change.
       const guards = readGuards()
       const lg = guarded.current
       if (lg.from !== guards || lg.covers !== covers || lg.w !== w || lg.h !== h) {
@@ -254,16 +252,13 @@ export function Targets({ targets }: Props): JSX.Element {
         lg.covers = covers
         lg.w = w
         lg.h = h
-        lg.fixed = []
-        lg.all = []
-        const put = (b: Box, folds: boolean): void => {
+        lg.boxes = []
+        const put = (b: Box): void => {
           const c = { left: Math.max(0, b.left - o.left), top: Math.max(0, b.top - o.top), right: Math.min(w, b.right - o.left), bottom: Math.min(h, b.bottom - o.top) }
-          if (!(c.right > c.left && c.bottom > c.top)) return
-          lg.all.push(c)
-          if (!folds) lg.fixed.push(c)
+          if (c.right > c.left && c.bottom > c.top) lg.boxes.push(c)
         }
-        for (const g of guards) put(g.box, g.folds)
-        for (const c of covers) if (c.markers !== false) put(c.box, false)
+        for (const g of guards) put(g.box)
+        for (const c of covers) if (c.markers !== false) put(c.box)
       }
       // The picture's middle, which BUILD's lens shift moves off the window's
       // (lib/targets viewAxis): an off-screen marker points from here.
@@ -277,8 +272,9 @@ export function Targets({ targets }: Props): JSX.Element {
       const list = plans.current
       let n = 0
       let edges = 0
-      // Markers stopped beside a panel, which those on the edge keep clear of.
-      let beside: Box[] | null = null
+      // Markers not moved along the edge (chevrons, and any stopped beside a
+      // panel), which the markers behind you on the edge keep clear of.
+      let others: Box[] | null = null
       for (const t of targets) {
         const s = targetScreens[t.id]
         if (!s) continue
@@ -322,7 +318,7 @@ export function Targets({ targets }: Props): JSX.Element {
         // On screen but behind a panel, it is out of sight as surely as off
         // the edge: pointed at from the panel's side instead.
         // Once hidden it stays so until HIDE_MARGIN clear of the panel.
-        const margin = last.mode === 'off' || last.mode === 'back' ? HIDE_MARGIN : 0
+        const margin = last.mode === 'off' ? HIDE_MARGIN : 0
         const shown = (s.onScreen || drawn) && !(boxes.length > 0 && hiddenByCover(px, py, cx, cy, boxes, CHEVRON, margin))
         const under = drawn && shown
 
@@ -331,13 +327,12 @@ export function Targets({ targets }: Props): JSX.Element {
         m.back = shown ? false : backMode(m.back, s.vz)
         m.side = m.back ? pickSide(m.side, s.vx) : null
         const side = m.side
-        const reach = m.flip ? mirrorReach(m.reach) : m.reach
         if (side) {
           // The way round to turn: the target's height against its whole
           // level distance on its side. At the camera's side this is the
           // chevron's own bearing.
           const d = backDirection(s.vx, s.vy, s.vz, side, viewLens, w, h)
-          const p = edgePlace(w, h, cx, cy, cx + d.dx, cy + d.dy, EDGE_INSET, boxes, reach, CHEVRON)
+          const p = edgePlace(w, h, cx, cy, cx + d.dx, cy + d.dy, EDGE_INSET, boxes, m.flip ? mirrorReach(m.reach) : m.reach, CHEVRON)
           px = p.x
           py = p.y
           angle = p.angle
@@ -347,12 +342,15 @@ export function Targets({ targets }: Props): JSX.Element {
           // anything far off-screen into a corner, so two targets in quite
           // different directions pile up in the same place and the marker
           // stops meaning "that way" (lib/markerClear).
-          const p = edgePlace(w, h, cx, cy, px, py, EDGE_INSET, boxes, reach, CHEVRON)
+          const p = edgePlace(w, h, cx, cy, px, py, EDGE_INSET, boxes, m.reach, CHEVRON)
           px = p.x
           py = p.y
           angle = p.angle
         }
-        const edge = !shown && Number.isFinite(px) && Number.isFinite(py) && onFrame(rect, px, py)
+        // Only a marker behind you is moved along the edge clear of the HUD;
+        // a chevron stands exactly where its bearing puts it, as it always did.
+        const edge = !!side && Number.isFinite(px) && Number.isFinite(py) && onFrame(rect, px, py)
+        if (!side) m.flip = false
 
         const plan = list[n] ?? (list[n] = { m, s, t, px: 0, py: 0, angle: 0, shown: false, under: false, edge: false, at: 0 })
         n++
@@ -368,10 +366,11 @@ export function Targets({ targets }: Props): JSX.Element {
         plan.at = edge ? perimeterOf(rect, px, py) : 0
         if (edge) edges++
         else if (!shown) {
-          // Stopped beside a panel: the markers on the edge keep clear of it too.
-          m.flip = px > flipFrom(w, m.reach)
-          ;(beside ??= []).push(markerBox(px, py, m.flip ? mirrorReach(m.reach) : m.reach))
-        } else m.flip = false
+          // A chevron, or a marker behind you stopped beside a panel: the
+          // markers behind you on the edge keep clear of it.
+          if (side) m.flip = px > flipFrom(w, m.reach)
+          ;(others ??= []).push(markerBox(px, py, m.flip ? mirrorReach(m.reach) : m.reach))
+        }
       }
 
       if (edges > 0) {
@@ -382,25 +381,22 @@ export function Targets({ targets }: Props): JSX.Element {
         order.length = 0
         for (let i = 0; i < n; i++) if (list[i].edge) order.push(list[i])
         order.sort((p, q) => p.at - q.at || (p.t.id < q.t.id ? -1 : p.t.id > q.t.id ? 1 : 0))
-        // A chevron keeps clear of the fixed HUD; a marker behind you of the
-        // pad and the deploy bar as well. Each keeps clear of those placed before.
-        const forChevrons = beside ? lg.fixed.concat(beside) : lg.fixed.slice()
-        const forBehind = beside ? lg.all.concat(beside) : lg.all.slice()
+        // Clear of the HUD (the pad and the deploy bar at their unfolded
+        // extent), the chevrons, and the markers behind you placed before.
+        const taken = others ? lg.boxes.concat(others) : lg.boxes.slice()
         for (const plan of order) {
           const { m } = plan
-          const spot = perimeterClear(rect, w, plan.px, plan.py, m.reach, m.side ? forBehind : forChevrons)
+          const spot = perimeterClear(rect, w, plan.px, plan.py, m.reach, taken)
           if (spot) {
             plan.px = spot.x
             plan.py = spot.y
             m.flip = spot.flip
           } else m.flip = plan.px > flipFrom(w, m.reach)
-          const box = markerBox(plan.px, plan.py, m.flip ? mirrorReach(m.reach) : m.reach)
-          forChevrons.push(box)
-          forBehind.push(box)
+          taken.push(markerBox(plan.px, plan.py, m.flip ? mirrorReach(m.reach) : m.reach))
         }
       }
 
-      // The HUD the edge markers keep clear of is measured only while one
+      // The HUD a marker behind you keeps clear of is measured only while one
       // stands on the edge, and a little after (hooks/useCover).
       const gw = guardWatch.current
       const now = performance.now()

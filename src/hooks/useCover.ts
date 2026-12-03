@@ -139,15 +139,51 @@ function measure(): void {
   if (!same) snapshot = next
 }
 
+/** The window's width when the folded guards were last kept, to tell a turn of the phone from the URL bar coming and going. */
+let keptWidth: number | null = null
+
+/** Measures `el`, a 'keep' guard, now, into its slot (GuardFolds). */
+function keepNow(el: HTMLElement, slot: string): void {
+  const r = el.getBoundingClientRect()
+  if (r.width > 0 && r.height > 0 && !unseen(el)) keptBoxes.set(slot, { left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+}
+
+/**
+ * A new window width (the phone turned, the window resized across): the
+ * kept unfolded boxes and the widest ones belong to the old layout, so they
+ * go, and whatever is standing now is kept afresh. Only the height changing
+ * (a phone's URL bar) keeps them: the pad folded meanwhile would otherwise
+ * leave no guard where it unfolds.
+ */
+function relayout(): void {
+  const width = typeof window.innerWidth === 'number' ? window.innerWidth : null
+  if (width !== keptWidth) {
+    keptWidth = width
+    keptBoxes.clear()
+    widestBoxes.clear()
+    for (const [el, e] of entries) if (e.folds?.kind === 'keep') keepNow(el, e.folds.slot)
+  }
+  remeasure()
+}
+
+/** A turn of the phone: always a new layout, whatever the width says yet. */
+function turned(): void {
+  keptWidth = null
+  relayout()
+}
+
 function start(): void {
   if (typeof ResizeObserver !== 'undefined') observer = new ResizeObserver(remeasure)
-  window.addEventListener('resize', remeasure)
+  keptWidth = typeof window.innerWidth === 'number' ? window.innerWidth : null
+  window.addEventListener('resize', relayout)
+  window.addEventListener('orientationchange', turned)
 }
 
 function stop(): void {
   observer?.disconnect()
   observer = null
-  window.removeEventListener('resize', remeasure)
+  window.removeEventListener('resize', relayout)
+  window.removeEventListener('orientationchange', turned)
 }
 
 /**
@@ -200,10 +236,7 @@ export function registerCover(el: HTMLElement, edge: CoverEdge, markers = true, 
   observer?.observe(el)
   // A pad coming back is measured at once, watched or not, so its unfolded
   // box is known before it next folds away (one read per unfold).
-  if (folds?.kind === 'keep' && !watchers.has('guards')) {
-    const r = el.getBoundingClientRect()
-    if (r.width > 0 && r.height > 0 && !unseen(el)) keptBoxes.set(folds.slot, { left: r.left, top: r.top, right: r.right, bottom: r.bottom })
-  }
+  if (folds?.kind === 'keep' && !watchers.has('guards')) keepNow(el, folds.slot)
   remeasure()
   return () => {
     if (!entries.delete(el)) return

@@ -3,15 +3,20 @@
  * clear of (hooks/useCover guards) is measured only while a marker stands on
  * the edge (the 'guards' watch), never as part of BUILD's framing or the
  * chevrons' covers, and a guard out of sight but keeping its box (the
- * hidden compass, TERRAIN's hotbar folded with the pad) is left out.
+ * hidden compass, TERRAIN's hotbar folded with the pad) is left out. The
+ * pad's unfolded box is kept while it is folded away and the deploy bar's
+ * widest while it narrows, until the layout changes (the phone turned).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-vi.hoisted(() => {
+const events = vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>
+  const on = new Map<string, Set<() => void>>()
   g.window ??= globalThis
-  g.addEventListener ??= () => {}
-  g.removeEventListener ??= () => {}
+  g.innerWidth = 375
+  g.addEventListener = (type: string, f: () => void) => { if (!on.has(type)) on.set(type, new Set()); on.get(type)!.add(f) }
+  g.removeEventListener = (type: string, f: () => void) => { on.get(type)?.delete(f) }
+  return { fire: (type: string) => { for (const f of [...(on.get(type) ?? [])]) f() } }
 })
 
 import { readCovers, readGuards, registerCover, setCoverWatch, type GuardFolds } from '../useCover'
@@ -123,5 +128,28 @@ describe('the guards', () => {
     setCoverWatch(false, 'guards')
     setCoverWatch(true, 'guards')
     expect(readGuards()).not.toContainEqual({ box: wide, folds: true })
+  })
+
+  it('forget the folded pad and the widest deploy bar when the phone turns, and keep what stands afresh', () => {
+    const PAD = { left: 230, top: 520, right: 375, bottom: 700 }
+    const bar = el({ left: 20, top: 600, right: 355, bottom: 680 })
+    const hotbar = el({ left: 8, top: 700, right: 367, bottom: 744 })
+    reg(hotbar, true, false)
+    const offPad = reg(el(PAD), true, true, false, { kind: 'keep', slot: 'pad-turn' })
+    reg(bar, true, true, false, { kind: 'widest' })
+    setCoverWatch(true, 'guards')
+    offPad()
+    expect(readGuards()).toContainEqual({ box: PAD, folds: true })
+    // Only the height changing (the URL bar): the folded pad stays.
+    events.fire('resize')
+    expect(readGuards()).toContainEqual({ box: PAD, folds: true })
+    // Turned: landscape. The folded pad's old box goes; the bar is kept at its new widest only.
+    ;(globalThis as Record<string, unknown>).innerWidth = 812
+    bar.getBoundingClientRect = () => ({ left: 400, top: 300, right: 700, bottom: 360, width: 300, height: 60, x: 400, y: 300, toJSON: () => ({}) }) as DOMRect
+    events.fire('orientationchange')
+    expect(readGuards()).not.toContainEqual({ box: PAD, folds: true })
+    expect(readGuards()).toContainEqual({ box: { left: 400, top: 300, right: 700, bottom: 360 }, folds: true })
+    expect(readGuards()).not.toContainEqual({ box: { left: 20, top: 300, right: 700, bottom: 680 }, folds: true })
+    ;(globalThis as Record<string, unknown>).innerWidth = 375
   })
 })

@@ -6,8 +6,8 @@
  * camera's side. Straight over the camera, it holds still on the top. Never
  * on the hotbar or the unfolded pad, stacked in order with the other markers
  * on the edge (chevrons included), its name on the screen near the right
- * side. A chevron never dodges the pad or the deploy bar (#903: they fold
- * with every tap), so a fold never moves one.
+ * side. A chevron for a target in front is placed exactly as v2 placed it:
+ * no HUD moves it, the pad and the deploy bar (#903) included.
  * The HUD it keeps clear of is measured only while a marker is on the edge.
  * All of it from the markers' own animation frame: the component renders
  * once and every frame after writes the elements, never React.
@@ -33,7 +33,7 @@ vi.mock('../../hooks/useCover', () => ({
 import { Targets, reachFor } from '../Targets'
 import { targetScreens, viewLens, type CyberTarget, type TargetScreen } from '../../lib/targets'
 import { mount, type Host, type Mounted } from '../../test/elementRoot'
-import { boxesOverlap, markerBox, type Reach } from '../../lib/markerClear'
+import { boxesOverlap, edgePlace, markerBox, type Reach } from '../../lib/markerClear'
 import { BEHIND_BAND, SIDE_DEAD, mirrorReach } from '../../lib/behindMarker'
 
 const W = 375
@@ -299,12 +299,34 @@ describe('a target in front', () => {
     expect(markers.get('earth')!.dataset.mode).toBe('on')
     expect(markers.get('earth')!.dataset.side).toBe('')
     expect(markers.get('earth')!.dataset.flip).toBe('no')
-    // Out of frame to the right: the chevron, its name left of it.
+    // Out of frame to the right: the chevron, its name to its right as always.
     place('earth', { x: 3, y: 0.1, ...dir(1, 0, -1) })
     frame()
     expect(markers.get('earth')!.dataset.mode).toBe('off')
     expect(markers.get('earth')!.dataset.side).toBe('')
-    expect(markers.get('earth')!.dataset.flip).toBe('yes')
+    expect(markers.get('earth')!.dataset.flip).toBe('no')
+  })
+
+  it('stands exactly where v2 put its chevron, whatever the chips, the chat or the hotbar do', () => {
+    // Up and to the left: its chevron lands on the top edge, over where the chip stack stands.
+    place('earth', { x: -0.6, y: 3, ...dir(-0.3, 1, -0.2) })
+    // And one low on the left, beside where the open chat and the hotbar stand.
+    place('you', { x: -4, y: -1.5, ...dir(-1, -0.4, -0.2) })
+    guardBoxes.list = [{ box: HOTBAR, folds: false }, { box: PAD, folds: true }]
+    frame()
+    const earth = at('earth'), you = at('you')
+    // v2's placement (lib/markerClear edgePlace, no covers here), exactly.
+    const v2 = (x: number, y: number) => edgePlace(W, H, W / 2, H / 2, ((x + 1) / 2) * W, ((1 - y) / 2) * H, 26, [], REACH, { left: -10, top: -10, right: 10, bottom: 10 })
+    expect(earth).toEqual({ x: v2(-0.6, 3).x, y: v2(-0.6, 3).y })
+    expect(you).toEqual({ x: v2(-4, -1.5).x, y: v2(-4, -1.5).y })
+    // A toast grows the chip stack down the left; the chat opens across the foot; the hotbar goes.
+    guardBoxes.list = [
+      { box: { left: 8, top: 12, right: 220, bottom: 420 }, folds: false },
+      { box: { left: 0, top: 380, right: 375, bottom: 812 }, folds: false },
+    ]
+    frame()
+    expect(at('earth')).toEqual(earth)
+    expect(at('you')).toEqual(you)
   })
 })
 

@@ -18547,6 +18547,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   backdrop-filter: blur(6px);
 }
 .statchip:active { --fill: var(--hudplate-press); }
+/* The count's place holds two figures whatever it says (…, ?, 0, 15), so the chip keeps one width as the search runs,
+   gives up or finds people (#1099's states). */
+.statchip__n { display: inline-block; min-width: 2ch; text-align: center; }
 .statchip:focus-visible { --border-w: 2px; --border-c: #fff; }
 .statchip--nearby svg { color: #5ff3ff; }
 .statchip--presence svg { color: #ffb020; }
@@ -18575,6 +18578,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   overflow: hidden;
 }
 .presence--drop .presence__list { flex: 1 1 auto; min-height: 0; max-height: none; }
+/* SEARCHING and SEARCH STOPPED's try-again line take the same box (three lines high, the longer one's), so the panel
+   never grows or shrinks as the search ends or gives up (#1099's strings). */
+.presence--drop .presence__explain { box-sizing: border-box; min-height: calc(3 * 1.45em + 9px); }
 .presence__droptop { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 8px 2px 12px; }
 /* A notice: one line under the row, in its colour, a tap does what the words say. */
 .hudnotice {

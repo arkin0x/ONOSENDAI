@@ -20,6 +20,14 @@ describe('the instrument stack groups (arkinox, 2026-10-14)', () => {
     expect(at('status')).toBeLessThan(at('toast'))
     expect(html).toContain('instruments__group--return')
   })
+
+  it('folded, only the row, the statuses and the toasts go: a mode\'s working bars (BUILD\'s, a RETURN) stay (owner, 2026-12-03)', () => {
+    const html = renderToStaticMarkup(
+      <InstrumentStack folded groups={{ toast: <i>toast</i>, status: <i>status</i>, return: <i>build bar</i>, row: <i>row</i> }} />,
+    )
+    expect(html).toContain('<i>build bar</i>')
+    for (const gone of ['row', 'status', 'toast']) expect(html).not.toContain(`<i>${gone}</i>`)
+  })
 })
 
 describe('toast clocks', () => {

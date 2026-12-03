@@ -4,11 +4,12 @@
  *
  * Builds a pair of portals in this browser only (a frame placing a window
  * marked PORTAL, found as if discovered), with a few pillars by the far end,
- * and shoots at a phone's size and a desktop's: the workshop's PORTAL
- * switch, the deploy bar's PORTAL row, a portal on approach (its name and
- * the live view of the far end), and ENTER once you step in. LOCAL, a fresh
- * key, every socket answered here and every other host blocked: nothing is
- * signed for a relay or published.
+ * and shoots at phone sizes and a desktop's: the workshop's PORTAL switch,
+ * the deploy bar's PORTAL and PORTAL NAME cards (hud/DeployBar.tsx: after
+ * TURN, SCALE, HEIGHT, STEP and ROOM when the deck opens with them), a portal
+ * on approach (its name and the live view of the far end), and ENTER once you
+ * step in. LOCAL, a fresh key, every socket answered here and every other
+ * host blocked: nothing is signed for a relay or published.
  *
  * Usage: start the dev server (npx vite --port 5251), then
  *   node scripts/portal-shots.mjs [http://localhost:5251/] [out dir]
@@ -20,13 +21,19 @@ import { mkdirSync } from 'node:fs'
 const URL = process.argv[2] ?? 'http://localhost:5251/'
 const OUT = process.argv[3] ?? 'portal-shots'
 mkdirSync(OUT, { recursive: true })
+// The owner's phone, an iPhone 12-15, the iPhone SE, and a laptop.
 const SIZES = [
   { name: '412x915', w: 412, h: 915, touch: true },
+  { name: '390x844', w: 390, h: 844, touch: true },
+  { name: '375x667', w: 375, h: 667, touch: true },
   { name: '1280x800', w: 1280, h: 800, touch: false },
 ]
+// The deck's order for a shard build (hud/DeployBar.tsx): the four, ROOM when
+// it has one, then PORTAL and PORTAL NAME when the build opens as a portal.
+const LEAD = ['turn', 'scale', 'height', 'step', 'room']
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
-for (const size of SIZES.filter((s) => !process.env.ONLY || s.name === process.env.ONLY)) {
+for (const size of SIZES.filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(s.name))) {
   const ctx = await browser.newContext(size.touch ? { viewport: { width: size.w, height: size.h }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: size.w, height: size.h } })
   await ctx.route((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
@@ -95,8 +102,10 @@ for (const size of SIZES.filter((s) => !process.env.ONLY || s.name === process.e
     await page.waitForTimeout(400)
   }
 
-  // On approach: 10 gibsons in front of A.
+  // On approach: 10 gibsons in front of A. The tutorial's toast can arrive late, after the first LATER.
   await land(-5, 2, 14, 0)
+  await page.getByRole('button', { name: 'LATER' }).click({ timeout: 2500 }).catch(() => {})
+  await page.waitForTimeout(400)
   await page.screenshot({ path: `${OUT}/approach-${size.name}.png` })
   // The live view, closer.
   await land(-2, 3, 9, 0)
@@ -129,9 +138,38 @@ for (const size of SIZES.filter((s) => !process.env.ONLY || s.name === process.e
     sh.getState().startDeployShard('portal-frame')
   })
   await page.waitForTimeout(1500)
-  await page.locator('.deploybar__row--portal').scrollIntoViewIfNeeded().catch(() => {})
-  await page.waitForTimeout(400)
-  await page.screenshot({ path: `${OUT}/select-ready-${size.name}.png` })
+  // The cards are a deck with a pager of tiles (hud/deploy/DeployCards.tsx), one card in view.
+  const tiles = async () => page.evaluate(() => [...document.querySelectorAll('.dcards__tile')].map((t) => t.getAttribute('data-card')))
+  const order = await tiles()
+  const lead = order.filter((id) => LEAD.includes(id))
+  const at = order.indexOf('portal')
+  const orderOk = at === lead.length && order[at + 1] === 'portalname' && lead.every((id, i) => order[i] === id)
+  console.log(size.name, 'cards', order.join(' '), orderOk ? 'order ok' : 'ORDER NOT AS DeployBar.tsx')
+  const flipTo = async (card) => {
+    await page.locator(`.dcards__tile[data-card="${card}"]`).click({ timeout: 3000 }).catch((e) => console.log('no tile', card, e.message))
+    // The deck scrolls to the card; on a desktop it is still on its way at 700 ms.
+    await page.waitForTimeout(1500)
+  }
+  // The card in view: nothing on it covers its controls, and the bar's size (a card that changes it would move the buttons).
+  const shoot = async (name) => {
+    const bar = page.locator('.deploybar').first()
+    const box = await bar.boundingBox().catch(() => null)
+    const fit = await page.evaluate(() => {
+      const card = document.querySelector('.dcard.is-current')
+      if (!card) return 'no card'
+      const r = (q) => card.querySelector(q)?.getBoundingClientRect()
+      const cardBox = card.getBoundingClientRect()
+      const c = r('.dcard__controls') ?? { top: cardBox.bottom, bottom: cardBox.bottom }
+      const above = ['.dcard__head', '.dcard__value', '.dcard__foot', '.dcard__art'].map(r).filter(Boolean)
+      return above.some((b) => b.bottom > c.top + 0.5) ? 'OVERLAP' : c.bottom > cardBox.bottom + 0.5 ? 'CLIPPED' : 'ok'
+    })
+    console.log(size.name, name, 'bar', box ? `${Math.round(box.width)} x ${Math.round(box.height)}` : 'none', 'card', fit)
+    await page.screenshot({ path: `${OUT}/${name}-${size.name}.png` })
+    if (box) await bar.screenshot({ path: `${OUT}/bar-${name}-${size.name}.png` })
+  }
+  await shoot('turn-card')
+  await flipTo('portal')
+  await shoot('select-ready')
   // HIDE holds the portal; the cursor goes off to the endpoint, the arrow following it.
   await page.locator('.deploybar__deploy').click({ timeout: 3000 }).catch((e) => console.log('no HIDE', e.message))
   await page.waitForTimeout(600)
@@ -141,19 +179,26 @@ for (const size of SIZES.filter((s) => !process.env.ONLY || s.name === process.e
     cs.setState({ cursor: { x: c.x + 10n, y: c.y + 4n, z: c.z - 22n } })
   })
   await page.waitForTimeout(1500)
-  await page.screenshot({ path: `${OUT}/select-arrow-${size.name}.png` })
+  console.log(size.name, 'cards while selecting', (await tiles()).join(' '))
+  await shoot('select-arrow')
   const sel = await page.evaluate(async () => { const d = (await import('/src/store/portalDraft.ts')).usePortalDraft.getState(); return { source: d.source, selecting: !!d.selecting } })
   console.log(size.name, 'select state', JSON.stringify(sel))
-  // CANCEL: back to aiming. PASTE and NAME, the tightened fields.
+  // CANCEL: back to aiming. PASTE's field on the PORTAL card, then the PORTAL NAME card.
   await page.locator('.deploybar__cancel').click({ timeout: 3000 }).catch((e) => console.log('no CANCEL', e.message))
   await page.waitForTimeout(500)
+  await flipTo('portal')
   await page.getByRole('button', { name: 'PASTE' }).click({ timeout: 3000 }).catch((e) => console.log('no PASTE', e.message))
-  await page.getByLabel('Destination coordinate').fill(where.B).catch((e) => console.log('no paste field', e.message))
-  await page.getByLabel('Portal name').fill('Upper deck').catch(() => {})
+  await page.getByRole('textbox', { name: 'Destination coordinate' }).fill(where.B).catch((e) => console.log('no paste field', e.message))
   await page.waitForTimeout(600)
-  await page.locator('.deploybar__row--portal').scrollIntoViewIfNeeded().catch(() => {})
-  await page.waitForTimeout(400)
-  await page.screenshot({ path: `${OUT}/fields-${size.name}.png` })
+  await shoot('paste')
+  await page.getByRole('button', { name: 'Back to the choices' }).click({ timeout: 3000 }).catch((e) => console.log('no BACK', e.message))
+  await page.waitForTimeout(500)
+  await shoot('pasted')
+  await flipTo('portalname')
+  await page.getByRole('textbox', { name: 'Portal name' }).fill('Upper deck').catch((e) => console.log('no name field', e.message))
+  await page.waitForTimeout(600)
+  await shoot('name')
+  await page.locator('.dcards').first().screenshot({ path: `${OUT}/deck-${size.name}.png` }).catch(() => {})
   await page.evaluate(async () => {
     const sh = (await import('/src/store/useShards.ts')).useShards
     const b = (await import('/src/store/useBuilder.ts')).useBuilder

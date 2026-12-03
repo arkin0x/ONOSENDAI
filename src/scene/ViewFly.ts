@@ -23,8 +23,9 @@
  *   is locked to the cursor, so a pan or a fly carries the camera straight
  *   across and the orbit's distance and angle stay exactly as they were; it
  *   sees the cursor move (by anything: the pad, a tap, a jump, the landing)
- *   and eases the camera back onto its orbit; and it returns the target with
- *   the offset added.
+ *   and eases what is flown back onto the orbit, a pan kept as it is (the
+ *   camera follows the cursor with it); and it returns the target with the
+ *   offset added.
  *
  * A long fly re-anchors the free view every field width, as moving the
  * cursor did (useCyberspace rideView), without moving the cursor
@@ -59,7 +60,7 @@ import { useBuilder } from '../store/useBuilder'
 import { useTv } from '../store/useTv'
 import { aimCentres, GRID_RADIUS, type AxisName, type Position, type ViewAxes } from '../lib/space'
 import { canFly, flyDir, FlyGesture, landingOf, PINCH_SLOP_PX, setFlyLander, setFlyLanding, takeSteer, useViewFly } from '../lib/viewFly'
-import { cursorGlide, ease, FlightPivot, nearShift, OFFSET_EPS, PanGesture, PIVOT_EASE_MS, setViewCentre, ViewOffset, type Vec3Out } from '../lib/viewCamera'
+import { cursorGlide, ease, FlightPivot, nearShift, OFFSET_EPS, PanGesture, PIVOT_EASE_MS, sceneTouch, setViewCentre, setViewPanned, ViewOffset, type Vec3Out } from '../lib/viewCamera'
 import { ORBIT_MIN_DISTANCE } from './camera'
 
 /** The scene's fly gesture (two and three fingers at rest; off for now), fed by useFlyTouches. */
@@ -250,7 +251,8 @@ export class ViewRigOffset {
         this.settle(cam)
         this.land(flownLanding(this.lastScale))
       }
-      viewOffset.clear()
+      // The pan stays through a zoom (2026-12-03).
+      viewOffset.clearKeepPan()
     }
     this.lastScale = s.scaleExp
 
@@ -259,7 +261,7 @@ export class ViewRigOffset {
     // fly unlanded: still a free view (BUILD), it lands now; else it eases back.
     if (!flies && viewOffset.flown) {
       if (driven() && !s.walking && !tv) this.land(flownLanding())
-      viewOffset.release()
+      viewOffset.releaseFly()
     }
 
     const dir = flies ? flyDir() : 0
@@ -285,8 +287,10 @@ export class ViewRigOffset {
         (-px.x * right.z + px.y * up.z) * k,
       )
     }
-    // WALK and TV are first person and watching: the camera goes back to its orbit.
+    // WALK and TV are first person and watching: the camera goes back to its orbit, the pan too.
     if (!pans && viewOffset.held) viewOffset.release()
+    // The recentre button shows while a pan holds the view off the cursor (hud/RecentreButton.tsx).
+    setViewPanned(pans && viewOffset.panned)
 
     const event = viewOffset.step(dt * 1000)
     // The frame the fly's coast stops: the view's centre comes in along the
@@ -319,7 +323,7 @@ export class ViewRigOffset {
         // held, and the cursor's move itself is taken off it in apply.
         viewOffset.keep()
         this.keeping = true
-      } else viewOffset.release()
+      } else viewOffset.releaseFly()
       this.landing = null
     }
     cursorGlide.share = viewOffset.glide
@@ -462,12 +466,18 @@ export class ViewRigOffset {
    * frame shifted since the last frame, or null when there is no continuous
    * path (a zoom, a cut, the first frame): the camera and follow point take
    * the offset's change, and `aim` comes back with the offset added.
+   * `zoomed`: the path broke for a zoom, which keeps the pan (in render
+   * cells); a cut or the first frame does not.
    */
-  apply(aim: Vector3, shift: readonly [number, number, number] | null, camera: Vector3, follow: Vector3): void {
+  apply(aim: Vector3, shift: readonly [number, number, number] | null, camera: Vector3, follow: Vector3, zoomed = false): void {
     if (shift === null) {
-      // The rig framed the camera itself (a zoom, a cut): back on the orbit, nothing owed.
-      viewOffset.clear()
-      this.applied.set(0, 0, 0)
+      // The rig framed the camera itself (a zoom, a cut): back on the orbit,
+      // nothing owed, but for a zoom's pan, which the rig frames with the
+      // cursor (Scene.tsx carryOrbit carries the camera to it).
+      if (zoomed) viewOffset.clearKeepPan()
+      else viewOffset.clear()
+      viewOffset.offset(want)
+      this.applied.set(want.x, want.y, want.z)
       // A zoom that settled a coasting fly first (before): the follow point
       // has come in, so the zoom carries the near orbit (Scene.tsx carryOrbit).
       follow.add(this.nearOwed)
@@ -477,7 +487,10 @@ export class ViewRigOffset {
       this.last.copy(aim)
       this.lastValid = true
       cursorGlide.share = 0
-      setViewCentre(0, 0, 0)
+      aim.x += want.x
+      aim.y += want.y
+      aim.z += want.z
+      setViewCentre(want.x, want.y, want.z)
       return
     }
     if (this.lastValid && viewOffset.active) {
@@ -488,12 +501,15 @@ export class ViewRigOffset {
       const dz = aim.z - (this.last.z + shift[2])
       if (Math.abs(dx) > OFFSET_EPS || Math.abs(dy) > OFFSET_EPS || Math.abs(dz) > OFFSET_EPS) {
         // The fly's own landing is held where it is (ViewOffset.keep); any
-        // other move of the cursor eases the camera back onto its orbit.
-        if (this.keeping) viewOffset.keptMove(dx, dy, dz)
-        else viewOffset.rebase(dx, dy, dz)
-        this.applied.x -= dx
-        this.applied.y -= dy
-        this.applied.z -= dz
+        // other move of the cursor eases what is flown or kept back onto the
+        // orbit. A pan alone takes no part: the camera follows the cursor
+        // with the pan kept, as it follows with none (2026-12-03).
+        if (this.keeping || viewOffset.rebase(dx, dy, dz)) {
+          if (this.keeping) viewOffset.keptMove(dx, dy, dz)
+          this.applied.x -= dx
+          this.applied.y -= dy
+          this.applied.z -= dz
+        }
       }
     }
     this.keeping = false
@@ -541,15 +557,17 @@ export class ViewRigOffset {
   /**
    * Land an unlanded fly now, at once (BUILD entering, RECALL: they ask
    * through landFly). BUILD's lands just ahead of the camera, a coast cut
-   * short (settle). RECALL's (`home`) is about to go home: no settling, and
-   * the orbit goes back out to its distance before the fly (takeRestore).
+   * short (settle). RECALL's (`home`) is about to go home: no settling, the
+   * orbit goes back out to its distance before the fly (takeRestore), and a
+   * pan eases out (recentre).
    */
   landNow(home = false): void {
-    if (home) this.askRestore()
+    // RECALL brings the view home with the cursor: a pan goes too, eased (recentre).
+    if (home) { this.askRestore(); this.recentre() }
     if (!viewOffset.flown || !driven()) return
     if (!home) this.settle()
     this.land(flownLanding())
-    viewOffset.release()
+    viewOffset.releaseFly()
     this.landing = null
   }
 
@@ -577,6 +595,18 @@ export class ViewRigOffset {
     this.pivotAt.clear()
     cursorGlide.share = 0
     setViewCentre(0, 0, 0)
+    setViewPanned(false)
+  }
+
+  /**
+   * Back to the default view (the recentre button, the 0 key): the pan eases
+   * out and the camera glides back onto its orbit about the cursor, its
+   * angle and distance kept. Returns whether the view was off it.
+   */
+  recentre(): boolean {
+    const off = viewOffset.recentre()
+    setViewPanned(false)
+    return off
   }
 
   private land(to: Position | null): void {
@@ -632,6 +662,7 @@ export function installFlyTouches(surface: Listening, doc: Listening, win: Liste
   const down = (ev: Event): void => {
     const e = ev as PointerEvent
     if (e.pointerType === 'mouse') {
+      sceneTouch.multi = false
       sceneMouse.down = true
       sceneMouse.dragged = false
       if (e.button === 2 || (e.button === 0 && e.shiftKey)) {
@@ -647,9 +678,12 @@ export function installFlyTouches(surface: Listening, doc: Listening, win: Liste
     // The first finger of a touch: no other is down, so any finger still
     // counted is one whose lift was never heard (it ended off the page, or
     // a handler swallowed it) and must not turn two fingers into three.
-    if (e.isPrimary) { flyGesture.clear(); panGesture.clear() }
-    flyGesture.down(e.pointerId, e.clientX, e.clientY, clock())
-    panGesture.down(e.pointerId, e.clientX, e.clientY)
+    if (e.isPrimary) { flyGesture.clear(); panGesture.clear(); sceneTouch.multi = false }
+    const at = clock()
+    flyGesture.down(e.pointerId, e.clientX, e.clientY, at)
+    panGesture.down(e.pointerId, e.clientX, e.clientY, at)
+    // Two fingers on the scene: no finger of this touch is a tap any more (scene/sceneEvents.ts).
+    if (panGesture.fingers >= 2) sceneTouch.multi = true
   }
   const move = (ev: Event): void => {
     const e = ev as PointerEvent

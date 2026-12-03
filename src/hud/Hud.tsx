@@ -516,6 +516,7 @@ const SHARED_ROWS: Array<[string, string]> = [
   ['M', 'menu open / closed'],
   ['Tab', 'previous view'],
   ['C', 'canonical view (facing the black sun)'],
+  ['0', 'centre the view on the cursor again after a pan'],
   ['P', 'toggle plane'],
   ['L', 'hyperspace line scrubber'],
   ['[ / ]', 'chain explorer: back / forward one action'],
@@ -645,7 +646,9 @@ function Controls(): JSX.Element {
         the same on a touch screen. {hint} Tab goes back to the view before, C
         faces the black sun, and P switches the plane. H opens the hyperspace
         line scrubber. [ and ] step through your chain, Home and End jump to its
-        spawn and live head. Esc closes the topmost thing: a dialog, then the
+        spawn and live head. A pan (two fingers, or a right or Shift drag)
+        stays while you move; 0 or the crosshair under the compass centres
+        the view again. Esc closes the topmost thing: a dialog, then the
         menu, then the latest chip.
       </Explanation>
     </section>

@@ -244,13 +244,17 @@ describe('3. the view window catches up during a fly', () => {
   })
 })
 
-describe('4. the follow: an orbit or a pinch unlocks it, a pan never does (review of #635, S1)', () => {
-  it("the Rig's onStart only arms the unlock; the frame unlocks on a pinch or a real drag", () => {
+describe('4. the follow: the camera always goes with the cursor (arkinox, 2026-12-03)', () => {
+  it('the Rig never unlocks: no orbit, pinch or wheel leaves the camera standing to watch the cursor; two fingers not yet decided do not zoom', () => {
     const body = rigBody()
-    expect(body).toMatch(/onStart=\{\(\) => \{ if \(startLock\.start\(pressed\(\)\)\) locked\.current = false \}\}/)
-    expect(body).toMatch(/if \(startLock\.frame\(panGesture\.pinching, flyGesture\.orbited \|\| sceneMouse\.dragged, pressed\(\)\)\) locked\.current = false/)
-    // A pan's fingers drifting apart do not zoom.
-    expect(body).toMatch(/c\.enableZoom = !s\.walking && !panGesture\.panning/)
+    expect(body).not.toMatch(/locked\.current/)
+    expect(body).not.toMatch(/startLock/)
+    expect(body).toMatch(/followBy\(c\.object\.position, smooth\.current, dx, dy, dz\)/)
+    // A pan's fingers drifting apart do not zoom, nor two that have not shown which they are.
+    expect(body).toMatch(/c\.enableZoom = !s\.walking && !panGesture\.panning && !panGesture\.undecided/)
+    // The orbit stops a hair short of the poles.
+    expect(body).toMatch(/minPolarAngle=\{POLE_MARGIN\}/)
+    expect(body).toMatch(/maxPolarAngle=\{Math\.PI - POLE_MARGIN\}/)
   })
 
   it('the mouse: a plain left drag (or a middle one) past the slop counts as the hand moving the camera, a click does not, and the press is counted before OrbitControls hears it', async () => {
@@ -278,6 +282,58 @@ describe('4. the follow: an orbit or a pinch unlocks it, a pan never does (revie
     expect(sceneMouse.dragged).toBe(true)
     doc.dispatchEvent(ev('pointerup', { pointerType: 'mouse', pointerId: 2 }))
     off()
+  })
+})
+
+describe('4b. a second finger a beat late is a pan, with nothing else done (arkinox, 2026-12-03)', () => {
+  it('through the page: the second finger 150 ms or 400 ms after the first, the first already dragging, pans; the first finger\'s turn is asked back; no finger of the touch is a tap', async () => {
+    const { sceneTouch, STAGGER_UNDO_MS } = await import('../../lib/viewCamera')
+    const { guardClick } = await import('../sceneEvents')
+    for (const gap of [150, 400]) {
+      let now = 0
+      const surface = new EventTarget(); const doc = new EventTarget(); const win = new EventTarget()
+      const off = installFlyTouches(surface, doc, win, () => now)
+      const ev = (type: string, init: Record<string, unknown>): Event => Object.assign(new Event(type), init)
+      const clicks: number[] = []
+      const click = guardClick(() => { clicks.push(now) })
+      // The first finger lands and drags: OrbitControls' orbit.
+      surface.dispatchEvent(ev('pointerdown', { pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: 100, clientY: 300 }))
+      expect(sceneTouch.multi).toBe(false)
+      for (let t = 16; t < gap; t += 16) {
+        now = t
+        doc.dispatchEvent(ev('pointermove', { pointerType: 'touch', pointerId: 1, clientX: 100 + t / 10, clientY: 300 }))
+      }
+      // The second lands a beat later.
+      now = gap
+      surface.dispatchEvent(ev('pointerdown', { pointerType: 'touch', pointerId: 2, isPrimary: false, clientX: 300, clientY: 300 }))
+      expect(sceneTouch.multi).toBe(true)
+      expect(panGesture.takeUndo()).toBe(gap <= STAGGER_UNDO_MS)
+      expect(panGesture.undecided).toBe(true)
+      // Both drag down together.
+      const x1 = 100 + Math.floor((gap - 1) / 16) * 1.6
+      for (let i = 1; i <= 8; i++) {
+        now = gap + i * 16
+        doc.dispatchEvent(ev('pointermove', { pointerType: 'touch', pointerId: 1, clientX: x1, clientY: 300 + i * 5 }))
+        doc.dispatchEvent(ev('pointermove', { pointerType: 'touch', pointerId: 2, clientX: 300, clientY: 300 + i * 5 }))
+      }
+      expect(panGesture.panning, `gap ${gap}`).toBe(true)
+      const got = { x: 0, y: 0 }
+      expect(panGesture.take(got)).toBe(true)
+      expect(got.y).toBeGreaterThan(0)
+      // The first finger lifts first: its click (if the browser sends one) opens nothing.
+      doc.dispatchEvent(ev('pointerup', { pointerType: 'touch', pointerId: 1 }))
+      click(new Event('click'))
+      doc.dispatchEvent(ev('pointerup', { pointerType: 'touch', pointerId: 2 }))
+      click(new Event('click'))
+      expect(clicks).toEqual([])
+      // The next one-finger tap is a tap again.
+      surface.dispatchEvent(ev('pointerdown', { pointerType: 'touch', pointerId: 3, isPrimary: true, clientX: 50, clientY: 50 }))
+      expect(sceneTouch.multi).toBe(false)
+      doc.dispatchEvent(ev('pointerup', { pointerType: 'touch', pointerId: 3 }))
+      click(new Event('click'))
+      expect(clicks.length).toBe(1)
+      off()
+    }
   })
 })
 

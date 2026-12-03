@@ -128,8 +128,8 @@ import { COMPOSER_SAMPLES, useComposerBufferType } from './composerBudget'
 import './radialFog'
 import { fogFar, fogNear, stepFog, type FogState, type FogView } from './fog'
 import { cameraNear, nextReach, orbitMaxDistance, stepOrbitLimit, useDrawReach } from './buildZoom'
-import { flyGesture, panGesture, sceneMouse, steerToSpend, takeFlyReanchor, useFlyTouches, viewRig, type RigCamera } from './ViewFly'
-import { StartLock } from '../lib/viewCamera'
+import { panGesture, sceneMouse, steerToSpend, takeFlyReanchor, useFlyTouches, viewRig, type RigCamera } from './ViewFly'
+import { followBy, OrbitUndo, POLE_MARGIN } from '../lib/cameraFollow'
 
 /** Starting distance from the cursor, in cells. Orbit takes over from here. */
 const START_DISTANCE = 26
@@ -706,11 +706,11 @@ function Rig(): JSX.Element {
   const eyeVec = useMemo(() => new Vector3(), [])
   const eyeFwd = useMemo(() => new Vector3(), [])
 
-  // Locked means the camera travels with the cursor, so an axis-aligned view
-  // stays framed on it as you drive. Aligning with Shift+WASD re-locks; orbiting
-  // breaks the lock, because once you have chosen an angle you are looking at
-  // the space rather than following the cursor through it.
-  const locked = useRef(true)
+  // The camera always travels with the cursor (lib/cameraFollow.ts): it moves
+  // by exactly what the follow point moves, so the angle you chose stays and
+  // the keys keep their screen directions. It used to stop following once
+  // you orbited and only turn to watch the cursor, which near Y- spun the
+  // view half a turn (arkinox, 2026-12-03).
   const smooth = useRef(new Vector3())
   const prevOrigin = useRef<Position | null>(null)
   const prevScale = useRef(-1)
@@ -811,7 +811,6 @@ function Rig(): JSX.Element {
       if (cells === 0) return
       if (cells < GLIDE_MAX_CELLS) {
         glideLeft.current = GLIDE_SECONDS
-        locked.current = true
         return
       }
       const offset = keptOffset()
@@ -821,7 +820,6 @@ function Rig(): JSX.Element {
       smooth.current.set(x, y, z)
       c.target.copy(smooth.current)
       c.object.position.copy(smooth.current).add(offset)
-      locked.current = true
       prevOrigin.current = null
       c.update()
       reposeTour(arrived)
@@ -874,7 +872,6 @@ function Rig(): JSX.Element {
       if (cells === 0) return
       if (cells < GLIDE_MAX_CELLS) {
         glideLeft.current = GLIDE_SECONDS
-        locked.current = true
         return
       }
       const offset = keptOffset()
@@ -884,7 +881,6 @@ function Rig(): JSX.Element {
       smooth.current.set(x, y, z)
       c.target.copy(smooth.current)
       c.object.position.copy(smooth.current).add(offset)
-      locked.current = true
       prevOrigin.current = null
       c.update()
       reposeTour(arrived)
@@ -897,7 +893,6 @@ function Rig(): JSX.Element {
     smooth.current.set(x, y, z)
     c.target.copy(smooth.current)
     c.object.position.set(x, y, z + startDistance(interestSphere(s.focus, s.scaleExp) !== null))
-    locked.current = true
     prevOrigin.current = null
     c.update()
     reposeTour(arrived)
@@ -960,11 +955,9 @@ function Rig(): JSX.Element {
   useFlyTouches(surface)
   // The camera as the offset reads it, gathered once so the frame allocates nothing.
   const rigCam = useMemo<RigCamera>(() => ({ position: new Vector3(), target: new Vector3(), quaternion: new Quaternion(), fov: FOV, heightPx: 1 }), [])
-  // OrbitControls starts (onStart) the moment a finger or button lands,
-  // before anyone knows whether it orbits, pinches or pans: the unlock waits
-  // for an orbit or a pinch to show itself, and a pan leaves the follow as it
-  // was (lib/viewCamera.ts StartLock; review of #635, S1).
-  const startLock = useMemo(() => new StartLock(), [])
+  // A second finger a beat after the first takes back the first finger's
+  // turn (lib/cameraFollow.ts OrbitUndo; arkinox, 2026-12-03).
+  const orbitUndo = useMemo(() => new OrbitUndo(), [])
   const pressed = (): number => panGesture.fingers + (sceneMouse.down ? 1 : 0)
   // The frame's target, with the offset added (viewRig.apply).
   const aimAt = useMemo(() => new Vector3(), [])
@@ -979,8 +972,7 @@ function Rig(): JSX.Element {
     // camera about its target by the drag (lib/viewFly.ts), the way a drag on
     // open scene would. Applied before anything reads the orbit, so the frame
     // keeps the new angle; OrbitControls.update at the end derives its spherical
-    // from the camera's position, so moving it here sticks. Breaks the lock,
-    // as any orbit does: once you have steered you are looking, not following.
+    // from the camera's position, so moving it here sticks.
     // Anything pressed on the scene is already turning the camera: the
     // button's drag (a resting thumb's wobble) is drained and not spent
     // (ViewFly.ts steerToSpend; arkinox, 2026-11-12).
@@ -994,7 +986,6 @@ function Rig(): JSX.Element {
       steerSph.makeSafe()
       steerVec.setFromSpherical(steerSph)
       c.object.position.copy(c.target).add(steerVec)
-      locked.current = false
     }
     // In flight, a turn since the last frame (OrbitControls between frames,
     // the steer above) turns the camera in place, not about the view's
@@ -1025,11 +1016,28 @@ function Rig(): JSX.Element {
     viewRig.before(rigCam, dt)
     // A fly glides by the offset, not the follow: no stretched glide under it.
     if (viewRig.flying) glideLeft.current = 0
-    if (startLock.frame(panGesture.pinching, flyGesture.orbited || sceneMouse.dragged, pressed())) locked.current = false
     const s = useCyberspace.getState()
-    // A pan's fingers drifting apart never zoom (lib/viewCamera.ts PanGesture).
-    c.enableZoom = !s.walking && !panGesture.panning
+    // A pan's fingers drifting apart never zoom, and two fingers that have
+    // not yet shown a pan or a pinch do not zoom either: a pinch, once it
+    // shows, catches up with the spread (lib/viewCamera.ts PanGesture).
+    c.enableZoom = !s.walking && !panGesture.panning && !panGesture.undecided
+    // Two fingers on the scene, the second a beat after the first: the first
+    // finger's turn meanwhile is taken back (lib/cameraFollow.ts OrbitUndo).
+    // The controls' own coast from that turn is spent first (an update with
+    // no damping applies what is left of it and zeroes it), so it does not
+    // go on turning under the way back.
+    if (panGesture.takeUndo() && !s.walking) {
+      const damping = (c as unknown as { enableDamping: boolean }).enableDamping
+      ;(c as unknown as { enableDamping: boolean }).enableDamping = false
+      c.update()
+      ;(c as unknown as { enableDamping: boolean }).enableDamping = damping
+      orbitUndo.begin()
+    }
+    if (orbitUndo.active && (s.walking || eye.current)) orbitUndo.cancel()
+    orbitUndo.step(c.object.position, c.target, dt)
     lastOffset.current.copy(c.object.position).sub(c.target)
+    // The turn to take back to, as it stood with no finger on the scene.
+    if (panGesture.fingers === 0) orbitUndo.note(lastOffset.current)
     // The anchor, not the position: in history the scene is drawn from the
     // action being looked at, and the camera has to ride that the same way it
     // rides a commit.
@@ -1111,7 +1119,6 @@ function Rig(): JSX.Element {
         glideLeft.current = 0
         smooth.current.set(tx, ty, tz)
         c.object.position.copy(smooth.current).add(keptOffset())
-        locked.current = true
       } else if (shift[0] !== 0 || shift[1] !== 0 || shift[2] !== 0) {
         c.object.position.x += shift[0]
         c.object.position.y += shift[1]
@@ -1126,7 +1133,8 @@ function Rig(): JSX.Element {
     // ease back from either): the camera and the follow point take its
     // change straight, locked or not, and the target comes back with it.
     aimAt.set(tx, ty, tz)
-    viewRig.apply(aimAt, continuous, c.object.position, smooth.current)
+    // A zoom keeps a pan (in render cells); a cut or the first frame does not.
+    viewRig.apply(aimAt, continuous, c.object.position, smooth.current, prevScale.current >= 0 && prevScale.current !== s.scaleExp)
     tx = aimAt.x
     ty = aimAt.y
     tz = aimAt.z
@@ -1226,16 +1234,10 @@ function Rig(): JSX.Element {
       dz = tz - smooth.current.z
     }
 
-    // Locked, the camera moves with what it is framing, which preserves the
-    // orbit offset exactly. Unlocked it stays put and only re-aims.
-    if (locked.current) {
-      c.object.position.x += dx
-      c.object.position.y += dy
-      c.object.position.z += dz
-    }
-    smooth.current.x += dx
-    smooth.current.y += dy
-    smooth.current.z += dz
+    // The camera moves with what it is framing, by the same eased step, which
+    // keeps the orbit's angle and distance exactly (lib/cameraFollow.ts): it
+    // never stands still and turns to watch the cursor.
+    followBy(c.object.position, smooth.current, dx, dy, dz)
 
     // The step WALK eases the walker point along a straight line between
     // gibsons, which runs under a hill's crown or a stair's nosing: lifted
@@ -1248,10 +1250,7 @@ function Rig(): JSX.Element {
         // Along the walker's up: against its gravity, or cyberspace +Y with gravity off (store/walkFluid.ts groundFluid).
         const g = useWalk.getState().gravity ? walkDown() : WORLD_DOWN
         const u = renderUp(s.view, g.axis, g.dir < 0 ? 1 : -1)
-        smooth.current.x += u[0] * lift
-        smooth.current.y += u[1] * lift
-        smooth.current.z += u[2] * lift
-        if (locked.current) { c.object.position.x += u[0] * lift; c.object.position.y += u[1] * lift; c.object.position.z += u[2] * lift }
+        followBy(c.object.position, smooth.current, u[0] * lift, u[1] * lift, u[2] * lift)
       }
     } else stepFloor(NO_LEAD)
 
@@ -1327,7 +1326,6 @@ function Rig(): JSX.Element {
       walkBody.copy(eyeRig.body)
       c.object.position.copy(smooth.current).add(eyeShift.current).addScaledVector(along.normalize(), d)
       c.minDistance = Math.min(ORBIT_MIN_DISTANCE, d * 0.5)
-      locked.current = true
       if (t >= 1 && !s.walking) { eye.current = null; c.minDistance = ORBIT_MIN_DISTANCE; eyeMix.current = 0; eyeShift.current.set(0, 0, 0) }
     }
     walkEye.copy(smooth.current)
@@ -1470,9 +1468,11 @@ function Rig(): JSX.Element {
       minDistance={ORBIT_MIN_DISTANCE}
       maxDistance={ORBIT_MAX_DISTANCE}
       dampingFactor={0.12}
+      // A hair short of straight down or up (lib/cameraFollow.ts POLE_MARGIN).
+      minPolarAngle={POLE_MARGIN}
+      maxPolarAngle={Math.PI - POLE_MARGIN}
       autoRotate={tutorialSpin}
       autoRotateSpeed={0.6}
-      onStart={() => { if (startLock.start(pressed())) locked.current = false }}
     />
   )
 }

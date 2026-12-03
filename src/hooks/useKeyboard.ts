@@ -45,7 +45,7 @@ import { holdEnd, holdReleaseAll, holdStart } from '../store/walkHold'
 import { addWalkInputCloser, setWalkMenuCovering, walkMenuCovering } from '../store/walkInput'
 import { canFly, useViewFly } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
-import { buildToScan, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, scanToHop, viewToAvatar } from '../store/padMode'
+import { buildToScan, currentPadMode, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, scanToHop, viewToAvatar } from '../store/padMode'
 import { toggleMenuOpen } from './useMenuOpen'
 import { scanBuying, scanSpace, useScan } from '../store/useScan'
 import { useTerrain } from '../store/useTerrain'
@@ -328,6 +328,10 @@ export function useKeyboard(): void {
         // Inside the deploy bar Tab walks its controls, bringing each card into view (hud/deploy/DeployCards.tsx).
         if ((event.target as HTMLElement | null)?.closest?.('.deploybar')) return
         event.preventDefault()
+        // Tab is VIEW's key with V (owner, 2026-12-03, PROPOSAL-v2 "TAB or VIEW"): MAIN into VIEW and any VIEW back to
+        // MAIN. Elsewhere it steps the view back, as the view menu's BACK does.
+        const now = currentPadMode()
+        if (now === 'terrain' || now === 'view') { if (!event.repeat) viewKey(hotkeyMode); return }
         store.popView()
         return
       }

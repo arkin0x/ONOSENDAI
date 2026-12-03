@@ -13,9 +13,10 @@
  * TERRAIN buttons stood is held empty for HOP HERE (hud/TouchControls.tsx).
  * The lit VIEW is the way back.
  *
- * VIEW opened from MAIN by its key (V) counts the same (viewKey). A VIEW
- * opened any other way (the ring, the menu, from another mode) is the ring's:
- * its lit VIEW goes on round the ring as everywhere else.
+ * VIEW opened from MAIN by its keys (V or Tab) counts the same (viewKey). A
+ * VIEW opened any other way (the ring, the menu, from another mode) is the
+ * ring's: its pad button goes on round the ring, but V, Tab and Escape go back
+ * to MAIN there too, wherever MAIN opens (pressView).
  * Leaving VIEW for anything but MAIN forgets where it was opened from, so a
  * later VIEW from the ring never claims to go back to MAIN. Going back to
  * MAIN keeps the mode TERRAIN was entered from (useTerrain `from`): a VIEW in
@@ -67,6 +68,12 @@ export function pressView(): string {
     else if (currentPadMode() === 'view') useViewToggle.setState({ fromMain: false, terrainFrom: null })
     return currentPadMode()
   }
+  // A VIEW reached another way (the ring, a saved place): VIEW again is MAIN too, wherever MAIN opens (owner,
+  // 2026-12-03: "pressing VIEW again always returns to MAIN"). Where it will not (the teaching list), nothing changes.
+  if (cur === 'view') {
+    if (enterTerrainMode()) useViewToggle.setState({ fromMain: false, terrainFrom: null })
+    return currentPadMode()
+  }
   return cur
 }
 
@@ -83,14 +90,14 @@ export function notePadMode(was: string | null, mode: string): void {
 }
 
 /**
- * V, VIEW's key (hooks/useKeyboard.ts): in a VIEW opened from MAIN, back to
- * MAIN, as the lit VIEW goes; from MAIN, into VIEW as any mode's key goes
+ * V and Tab, VIEW's keys (hooks/useKeyboard.ts): in any VIEW, back to MAIN,
+ * as the lit VIEW goes (pressView); from MAIN, into VIEW as any mode's key goes
  * (padMode hotkeyMode, its guards and all), remembered as opened from MAIN
  * whether or not the pad is mounted to see it. Elsewhere, the key as it was.
  */
 export function viewKey(hotkey: (to: ModeId) => boolean): void {
   const cur = currentPadMode()
-  if (cur === 'view' && useViewToggle.getState().fromMain) { pressView(); return }
+  if (cur === 'view') { pressView(); return }
   hotkey('view')
   if (cur === 'terrain' && currentPadMode() === 'view') notePadMode('terrain', 'view')
 }

@@ -78,6 +78,7 @@ import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { notePadMode, pressView, useViewToggle, viewKey } from '../../store/viewToggle'
 import { TerrainDock } from '../../terrain/TerrainDock'
 import { FocusBar } from '../FocusBar'
+import { useNewcomer } from '../../newcomer/useNewcomer'
 import { BUILD_STAGES, buildStage, type BuildFacts } from '../../tutorial/buildRoute'
 
 const S = () => useCyberspace.getState()
@@ -350,13 +351,23 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
       expect(currentPadMode()).toBe('terrain')
       expect(useViewToggle.getState().fromMain).toBe(false)
     }
-    // A VIEW of the ring's: V stays in it, as before.
+    // A VIEW of the ring's: V goes back to MAIN there too (owner, 2026-12-03: "pressing VIEW again always returns to MAIN").
+    switchMode('hop')
     switchMode('view')
+    expect(useViewToggle.getState().fromMain).toBe(false)
     viewKey(hotkeyMode)
-    expect(currentPadMode()).toBe('view')
+    expect(currentPadMode()).toBe('terrain')
+    // Where MAIN will not open (the teaching list), V in a VIEW changes nothing.
+    switchMode('hop')
+    switchMode('view')
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
+    try {
+      viewKey(hotkeyMode)
+      expect(currentPadMode()).toBe('view')
+    } finally { useNewcomer.setState({ record: { seen: [] } }) }
   })
 
-  it('no VIEWING A COORD / RETURN TO AVATAR chip in a VIEW opened from MAIN (owner, 2026-12-03: "it changes the mode"); a ring VIEW keeps it', () => {
+  it('no VIEWING A COORD / RETURN TO AVATAR chip in any VIEW (owner, 2026-12-03: "it changes the mode")', () => {
     const bar = (): string => renderToString(createElement(FocusBar))
     switchMode('terrain')
     pressView()
@@ -368,13 +379,14 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
     recall()
     expect(currentPadMode()).toBe('view')
     expect(samePosition(S().cursor, S().position)).toBe(true)
-    // Back to MAIN and into a VIEW of the ring's: the chip as before.
+    // Back to MAIN and into a VIEW of the ring's: no chip there either.
     press(modeButton().el)
     expect(currentPadMode()).toBe('terrain')
     switchMode('hop')
     switchMode('view')
     expect(useViewToggle.getState().fromMain).toBe(false)
-    expect(bar()).toContain('RETURN TO AVATAR')
+    expect(currentPadMode()).toBe('view')
+    expect(bar()).toBe('')
   })
 
   it('a VIEW reached any other way has no mode button beside VIEW, and leaving VIEW for another mode forgets MAIN', () => {

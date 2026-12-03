@@ -63,6 +63,24 @@ export function blastCells(centre: readonly [number, number, number]): Cell[] {
   return out
 }
 
+/** A place in cyberspace in whole gibsons, and its plane. */
+export interface Spot { x: bigint; y: bigint; z: bigint; plane: number }
+
+/** The corner (base) of the chunk holding a whole-gibson coordinate on one axis: chunks are 32 a side. */
+const chunkFloor = (v: bigint): bigint => v - (((v % 32n) + 32n) % 32n)
+
+/**
+ * The chunks the blast of a charge at `centre` reaches, by their base: the box's chunks, 1 to 8 of them. Its chunks stay
+ * loaded while it burns (store/useTerrain.ts syncOnce), wherever you go.
+ */
+export function blastChunkBases(centre: Spot): Spot[] {
+  const h = BigInt(BLAST_HALF)
+  const axis = (v: bigint): bigint[] => { const lo = chunkFloor(v - h), hi = chunkFloor(v + h); return lo === hi ? [lo] : [lo, hi] }
+  const out: Spot[] = []
+  for (const y of axis(centre.y)) for (const z of axis(centre.z)) for (const x of axis(centre.x)) out.push({ x, y, z, plane: centre.plane })
+  return out
+}
+
 /**
  * When the fuse beeps, in milliseconds from the moment it is placed: once a
  * second, with the countdown, until its last FUSE_FINAL_MS, then quicker and
@@ -140,6 +158,59 @@ export function tidyDrops(v: unknown, now: number): Drop[] {
     if ((plane !== 0 && plane !== 1) || !Number.isInteger(id) || (id as number) < 1 || (id as number) > 254) continue
     if (typeof expires !== 'number' || !Number.isFinite(expires) || expires <= now || expires > now + DROP_LIFE_MS) continue
     out.push({ key: cellKey(BigInt(x), BigInt(y), BigInt(z), plane), x, y, z, plane, id: id as number, expires })
+  }
+  return out
+}
+
+/** A charge burning as kept on the device (lib/terrain/terrainDb.ts StoredCharge, the same shape). */
+export interface KeptCharge {
+  key: string
+  x: string
+  y: string
+  z: string
+  plane: number
+  armedWall: number
+  from: { x: string; y: string; z: string }
+}
+
+/**
+ * How long a charge read back from storage (a reload mid-fuse, another tab) waits past its fuse's end before its blast
+ * is tried, in milliseconds: the tab that armed it, if it is still open, goes first. Either way it blasts once.
+ */
+export const RESTORE_GRACE_MS = 1000
+
+/**
+ * How long past its fuse's end a charge read back from storage may still blast, in milliseconds (owner's call,
+ * 2026-12-03): one older goes out with a word instead, so a field loaded hours or days later never blasts by surprise.
+ */
+export const KEPT_STALE_MS = 2 * 60_000
+
+/** Whether a charge kept since `armedWall` (Date.now()) is too old to blast at `now` (KEPT_STALE_MS past its fuse's end). */
+export const keptStale = (armedWall: number, now: number): boolean => now - armedWall > FUSE_MS + KEPT_STALE_MS
+
+/**
+ * A charge's offset from a field's origin as a number, or null when it is too far to be one exactly (past
+ * Number.MAX_SAFE_INTEGER less a chunk's room, worked out in bigint): such a charge never blasts, since an inexact offset
+ * could land it in another chunk.
+ */
+export function exactOffset(at: bigint, origin: bigint): number | null {
+  const d = at - origin
+  return d > SAFE_SPAN || d < -SAFE_SPAN ? null : Number(d)
+}
+const SAFE_SPAN = BigInt(Number.MAX_SAFE_INTEGER) - 64n
+
+/** Charges read back from storage: well formed only; anything else is left out. A fuse over is kept (keptStale says whether it may still blast). */
+export function tidyKeptCharges(v: unknown, now: number): KeptCharge[] {
+  if (!Array.isArray(v)) return []
+  const out: KeptCharge[] = []
+  const int = (n: unknown): n is string => typeof n === 'string' && INT.test(n)
+  for (const c of v as Array<Partial<KeptCharge> | null>) {
+    if (!c || typeof c !== 'object') continue
+    const { key, x, y, z, plane, armedWall, from } = c
+    if (typeof key !== 'string' || !key || key.length > 80 || !int(x) || !int(y) || !int(z) || (plane !== 0 && plane !== 1)) continue
+    if (typeof armedWall !== 'number' || !Number.isFinite(armedWall) || armedWall > now + DROP_LIFE_MS) continue
+    if (!from || typeof from !== 'object' || !int(from.x) || !int(from.y) || !int(from.z)) continue
+    out.push({ key, x, y, z, plane, armedWall, from: { x: from.x, y: from.y, z: from.z } })
   }
   return out
 }

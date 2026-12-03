@@ -274,4 +274,25 @@ describe('knownActors', () => {
     expect(relay.asked).toHaveLength(0)
     expect(JSON.parse(kv.get(ACTORS_KEY)!).todo).toEqual([])
   })
+
+  it('pages each relay on its own answer: one old spawn on a second relay skips nothing of the first', async () => {
+    const main = fakeRelay(Array.from({ length: SPAWN_PAGE * 2 + 40 }, (_, i) => action(i.toString(16).padStart(64, '0'), 1_790_000_000 + i, FAR, 'spawn')))
+    const other = fakeRelay([action(pk('7'), 1_787_511_895, FAR, 'spawn')])
+    const both = async (f: Filter) => [...await main.ask(f), ...await other.ask(f)]
+    const got = await knownActors(both, 1_000)
+    expect(got).toHaveLength(SPAWN_PAGE * 2 + 41)
+  })
+
+  it('a relay that ignores `until` is not followed: the read still ends, with everything', async () => {
+    const main = fakeRelay(Array.from({ length: SPAWN_PAGE * 2 + 40 }, (_, i) => action(i.toString(16).padStart(64, '0'), 1_790_000_000 + i, FAR, 'spawn')))
+    const deaf = fakeRelay(Array.from({ length: SPAWN_PAGE + 100 }, (_, i) => action(('f' + i.toString(16)).padStart(64, '0'), 1_790_000_000 + i * 3, FAR, 'spawn')))
+    const both = async (f: Filter) => {
+      const { until: _ignored, ...rest } = f
+      return [...await main.ask(f), ...await deaf.ask(rest)]
+    }
+    const got = await knownActors(both, 1_000)
+    expect(main.asked.length).toBeLessThan(SPAWN_PAGES)
+    expect(got).toEqual(expect.arrayContaining(main.events.map((e) => e.pubkey)))
+    expect(JSON.parse(kv.get(ACTORS_KEY)!).todo).toEqual([])
+  })
 })

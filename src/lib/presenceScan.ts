@@ -251,6 +251,34 @@ export function knownActors(ask: Ask, nowMs = Date.now()): Promise<string[] | nu
   return reading
 }
 
+/**
+ * Where the next page of a stretch starts, or null when it is read. Each
+ * relay is judged on its own answer: one that sent fewer than SPAWN_PAGE
+ * sent all it holds in the stretch, so only the full answers say there is
+ * more, and the next page starts from the NEWEST of their oldest spawns.
+ * Starting from the oldest across every answer would jump past what a
+ * busier relay never sent, whenever another relay holds a few older spawns
+ * (measured: one old spawn on a second relay skipped 254 spawns of the
+ * main one). The other full relays are asked a little of what they already
+ * sent again, which costs only repeats.
+ *
+ * A relay that sends spawns newer than `until` is not honouring it and
+ * would send the same page forever: it is not counted. A full page all in
+ * the second of `until` steps one second back.
+ */
+export function nextUntil(answers: RelayAnswer[], until: number | undefined): number | null {
+  let next: number | null = null
+  for (const a of answers) {
+    const times = a.events.map((e) => e.created_at)
+    if (new Set(a.events.map((e) => e.id)).size < SPAWN_PAGE) continue
+    if (until !== undefined && times.some((t) => t > until)) continue
+    const oldest = Math.min(...times)
+    const from = until !== undefined && oldest >= until ? until - 1 : oldest
+    if (next === null || from > next) next = from
+  }
+  return next
+}
+
 async function readActors(ask: Ask, nowMs: number): Promise<string[] | null> {
   const h: Held = held ?? { pubkeys: new Set(), newest: 0, at: -Infinity, readAt: 0, todo: [{ down: 0 }] }
   // Stale: the spawns since the newest held come first. A read from the top
@@ -271,16 +299,14 @@ async function readActors(ask: Ask, nowMs: number): Promise<string[] | null> {
     answeredAny = true
     // Asked once newer spawns are being read: no need to ask again this half hour.
     h.at = nowMs
-    const got = newestFirst(answers)
-    for (const e of got) { h.pubkeys.add(e.pubkey); h.newest = Math.max(h.newest, e.created_at) }
-    if (!cut(answers, SPAWN_PAGE) || got.length === 0) {
+    for (const a of answers) for (const e of a.events) { h.pubkeys.add(e.pubkey); h.newest = Math.max(h.newest, e.created_at) }
+    const next = nextUntil(answers, r.until)
+    if (next === null) {
       h.todo.shift()
       if (r.down === 0) h.readAt = nowMs
       continue
     }
-    const oldest = got[got.length - 1].created_at
-    // A page of spawns all in one second would ask for itself again.
-    r.until = r.until !== undefined && oldest >= r.until ? r.until - 1 : oldest
+    r.until = next
   }
   if (!answeredAny && h.pubkeys.size === 0) return null
   held = h

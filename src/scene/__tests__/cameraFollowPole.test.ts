@@ -8,7 +8,7 @@
  *   camera often flips 180 suddenly when i move the cursor."
  *
  * Driven through the same OrbitControls the scene uses (three-stdlib, as
- * drei wraps it), with the rig's eased follow (Scene.tsx FOLLOW_TAU) and its
+ * drei wraps it), with the rig's eased follow (lib/cameraFollow.ts FOLLOW_TAU) and its
  * pole margin. Looking toward Y- (render down in the starting view: the
  * world group carries no rotation, so render +Y is the view's up), the cursor
  * is swept a cell at a time in every direction, under the camera and past
@@ -21,12 +21,11 @@
 import { describe, expect, it } from 'vitest'
 import { PerspectiveCamera, Vector3 } from 'three'
 import { OrbitControls } from 'three-stdlib'
-import { followBy, OrbitUndo, POLE_MARGIN, UNDO_MAX_S } from '../../lib/cameraFollow'
+import { DollyEase, FAR_FOLLOW_TAU, FOLLOW_TAU, followBy, followTau, OrbitUndo, POLE_MARGIN, UNDO_MAX_S, UNDO_MAX_TURN } from '../../lib/cameraFollow'
+import { Spherical } from 'three'
 import { claimScreenAxes, viewAxes } from '../../lib/space'
 import { Quaternion } from 'three'
 
-/** The rig's follow time constant (Scene.tsx FOLLOW_TAU), seconds. */
-const FOLLOW_TAU = 0.09
 const DT = 1 / 60
 
 /** A camera and controls as the scene makes them, looking almost straight down at the origin from `height` cells. */
@@ -139,7 +138,7 @@ describe('OrbitUndo: a second finger a beat late takes back the first finger\'s 
     camera.sub(target).applyAxisAngle(new Vector3(0, 1, 0), Math.PI / 6).add(target)
     // And a pinch has begun pulling it in.
     camera.sub(target).multiplyScalar(0.8).add(target)
-    undo.begin()
+    undo.begin(camera.clone().sub(target))
     expect(undo.active).toBe(true)
     let last = camera.clone().sub(target).angleTo(new Vector3(0, 0, 1))
     for (let t = 0; t < UNDO_MAX_S + 0.1; t += DT) {
@@ -155,11 +154,150 @@ describe('OrbitUndo: a second finger a beat late takes back the first finger\'s 
     expect(camera.distanceTo(target)).toBeCloseTo(8, 9)
   })
 
+  /** A camera at `from` turned `yawDeg` about +Y and tipped `pitch` radians up, a frame at a time, tracked; returns the undo begun. */
+  const flick = (camera: Vector3, yawDeg: number, pitch: number): OrbitUndo => {
+    const undo = new OrbitUndo()
+    undo.note(camera.clone())
+    const frames = 40
+    for (let i = 0; i < frames; i++) {
+      camera.applyAxisAngle(new Vector3(0, 1, 0), (yawDeg * Math.PI / 180) / frames)
+      const s1 = new Spherical().setFromVector3(camera)
+      s1.phi -= pitch / frames
+      camera.setFromSpherical(s1)
+      undo.track(camera.clone())
+    }
+    undo.begin(camera.clone())
+    return undo
+  }
+
+  it('unwinds the way the finger turned, yaw and pitch together: never across the shortest arc, never over the top (review of #1078, 3)', () => {
+    const target = new Vector3()
+    const camera = new Vector3(0, 4, 10)
+    const start = new Spherical().setFromVector3(camera)
+    const undo = flick(camera, 80, 0.5)
+    const end = new Spherical().setFromVector3(camera)
+    expect(undo.active).toBe(true)
+    const lo = Math.min(start.phi, end.phi) - 1e-9
+    const hi = Math.max(start.phi, end.phi) + 1e-9
+    let unwound = 0
+    let prev = end
+    for (let t = 0; t < UNDO_MAX_S + 0.1; t += DT) {
+      undo.step(camera, target, DT)
+      const now = new Spherical().setFromVector3(camera)
+      // The pitch stays between where it was and where the flick left it.
+      expect(now.phi).toBeGreaterThanOrEqual(lo)
+      expect(now.phi).toBeLessThanOrEqual(hi)
+      // Always back the way it came (the flick turned +theta).
+      const d = now.theta - prev.theta
+      expect(d).toBeLessThanOrEqual(1e-9)
+      unwound -= d
+      prev = now
+    }
+    expect(undo.active).toBe(false)
+    expect(unwound).toBeCloseTo(80 * Math.PI / 180, 6)
+    expect(camera.clone().normalize().angleTo(new Vector3(0, 4, 10).normalize())).toBeLessThan(1e-6)
+    expect(camera.length()).toBeCloseTo(Math.hypot(4, 10), 9)
+  })
+
+  it('a flick past UNDO_MAX_TURN (here 200 degrees round, where the short way back is the other way) is a turn the hand meant: it stays', () => {
+    expect(UNDO_MAX_TURN).toBeLessThan(Math.PI)
+    const camera = new Vector3(0, 4, 10)
+    const undo = flick(camera, 200, 0)
+    const after = camera.clone()
+    expect(undo.active).toBe(false)
+    expect(undo.step(camera, new Vector3(), DT)).toBe(false)
+    expect(camera.toArray()).toEqual(after.toArray())
+  })
+
   it('does nothing until begun, and nothing with no turn noted', () => {
     const undo = new OrbitUndo()
     const camera = new Vector3(0, 0, 5)
-    undo.begin()
+    undo.begin(camera.clone())
     expect(undo.step(camera, new Vector3(), DT)).toBe(false)
     expect(camera.toArray()).toEqual([0, 0, 5])
+  })
+})
+
+describe('the follow\'s ease grows with the distance (review of #1078, 2)', () => {
+  /** Follows a jump of `cells` along x from rest; the largest step in one frame and the time to come within 1% of it. */
+  const follow = (cells: number): { worst: number; within: number } => {
+    let at = 0
+    let worst = 0
+    let t = 0
+    let within = Infinity
+    while (t < 5) {
+      const left = cells - at
+      const k = 1 - Math.exp(-DT / followTau(Math.abs(left)))
+      const step = left * k
+      worst = Math.max(worst, Math.abs(step))
+      at += step
+      t += DT
+      if (within === Infinity && Math.abs(cells - at) < cells * 0.01) within = t
+    }
+    return { worst, within }
+  }
+
+  it('a cell or two is as crisp as ever (FOLLOW_TAU)', () => {
+    expect(followTau(0)).toBe(FOLLOW_TAU)
+    expect(followTau(1)).toBe(FOLLOW_TAU)
+    expect(followTau(3)).toBe(FOLLOW_TAU)
+    const one = follow(1)
+    expect(one.within).toBeLessThan(0.5)
+  })
+
+  it('a far jump (a portal, a far tap, under the 300-cell cut) glides: about a second, at most a few percent of the way per frame', () => {
+    expect(followTau(250)).toBe(FAR_FOLLOW_TAU)
+    const far = follow(250)
+    // The old rule took 250 cells in about 0.3 s, near 45 cells in the first frame.
+    expect(far.worst).toBeLessThan(250 * 0.04)
+    expect(far.within).toBeGreaterThan(1)
+    expect(far.within).toBeLessThan(3)
+  })
+
+  it('grows smoothly between, and never shrinks as the distance grows; still, the farther, the faster (a glide only ever slows as it comes in)', () => {
+    let last = FOLLOW_TAU
+    let speed = 0
+    for (let c = 0; c <= 300; c += 0.5) {
+      const tau = followTau(c)
+      expect(tau).toBeGreaterThanOrEqual(last)
+      expect(tau - last).toBeLessThan(0.02)
+      last = tau
+      expect(c / tau).toBeGreaterThanOrEqual(speed)
+      speed = c / tau
+    }
+  })
+})
+
+describe('DollyEase: a pinch decided late catches up over a few frames (review of #1078, 4)', () => {
+  it('the jump the controls make on the frame the pinch is decided goes in eased; nothing else is touched', () => {
+    const e = new DollyEase()
+    // Steady, undecided: nothing.
+    e.mark(10)
+    expect(e.step(10, DT)).toBe(10)
+    e.arm()
+    e.mark(10)
+    // The controls catch up with 15 percent at once.
+    let d = e.step(8.5, DT)
+    expect(d).toBeGreaterThan(9.5)
+    let last = d
+    for (let i = 0; i < 60; i++) {
+      e.mark(last)
+      // The fingers hold still now: the controls leave the distance as drawn.
+      d = e.step(last, DT)
+      expect(d).toBeLessThanOrEqual(last + 1e-12)
+      expect(last - d).toBeLessThan(0.5)
+      last = d
+    }
+    expect(d).toBeCloseTo(8.5, 6)
+    expect(e.busy).toBe(false)
+  })
+
+  it('disarmed before it moves: nothing owed', () => {
+    const e = new DollyEase()
+    e.arm()
+    e.disarm()
+    e.mark(10)
+    expect(e.step(8, DT)).toBe(8)
+    expect(e.busy).toBe(false)
   })
 })

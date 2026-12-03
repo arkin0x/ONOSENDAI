@@ -251,6 +251,24 @@ describe('the pan: it stays through every move until it is recentred (arkinox, 2
     expect(off(v)[0]).toBeCloseTo(mid + 1, 12)
   })
 
+  it('a zoom during a recentre keeps the glide going from where it is (clearKeepPan)', () => {
+    const v = new ViewOffset()
+    v.pan(4, 0, 0)
+    v.recentre()
+    v.step(EASE_BACK_MS / 4)
+    const mid = off(v)[0]
+    v.clearKeepPan()
+    expect(off(v)[0]).toBeCloseTo(mid, 12)
+    let last = mid
+    for (let t = 0; t < EASE_BACK_MS; t += 16) {
+      v.step(16)
+      expect(off(v)[0]).toBeLessThanOrEqual(last)
+      expect(last - off(v)[0]).toBeLessThan(0.5)
+      last = off(v)[0]
+    }
+    expect(off(v)[0]).toBe(0)
+  })
+
   it('a fly keeps the pan: FAR and NEAR move the view, not the pan', () => {
     const v = new ViewOffset()
     v.pan(3, 0, 0)

@@ -502,6 +502,33 @@ describe('the pan', () => {
     cs().adjustScale(-1)
   })
 
+  it('a zoom during the recentre glide lets the glide go on: no snap to the end (review of #1078, 5)', () => {
+    h.frame()
+    drag(160, 0)
+    h.frame()
+    lift()
+    expect(viewRig.recentre()).toBe(true)
+    for (let t = 0; t < EASE_BACK_MS / 3; t += DT * 1000) h.frame()
+    const before = h.cam.target.clone().sub(h.cursorAt())
+    expect(before.length()).toBeGreaterThan(0.1)
+    cs().adjustScale(1)
+    h.frame()
+    // The frame of the zoom moves the view no further than a glide's frame would.
+    const after = h.cam.target.clone().sub(h.cursorAt())
+    expect(after.length()).toBeGreaterThan(0.05)
+    expect(after.distanceTo(before)).toBeLessThan(0.25)
+    let last = after
+    for (let t = 0; t < EASE_BACK_MS; t += DT * 1000) {
+      h.frame()
+      const now = h.cam.target.clone().sub(h.cursorAt())
+      expect(now.distanceTo(last)).toBeLessThan(0.25)
+      last = now
+    }
+    h.frame()
+    expect(h.cam.target.distanceTo(h.cursorAt())).toBeLessThan(1e-9)
+    cs().adjustScale(-1)
+  })
+
   it('works in any third-person view: at your head (HOP) too', () => {
     h.frame()
     const start = h.cam.target.clone()

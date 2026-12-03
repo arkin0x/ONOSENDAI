@@ -129,7 +129,7 @@ import './radialFog'
 import { fogFar, fogNear, stepFog, type FogState, type FogView } from './fog'
 import { cameraNear, nextReach, orbitMaxDistance, stepOrbitLimit, useDrawReach } from './buildZoom'
 import { panGesture, sceneMouse, steerToSpend, takeFlyReanchor, useFlyTouches, viewRig, type RigCamera } from './ViewFly'
-import { followBy, OrbitUndo, POLE_MARGIN } from '../lib/cameraFollow'
+import { DollyEase, followBy, followTau, OrbitUndo, POLE_MARGIN } from '../lib/cameraFollow'
 
 /** Starting distance from the cursor, in cells. Orbit takes over from here. */
 const START_DISTANCE = 26
@@ -149,15 +149,6 @@ function startDistance(hasSphere: boolean): number {
   if (!hasSphere) return START_DISTANCE
   return Math.min(ORBIT_MAX_DISTANCE, sphereFrameDistance(FOV))
 }
-
-/**
- * Time constant for the camera's follow, in seconds.
- *
- * Small enough that driving still feels direct, large enough that a keypress
- * glides rather than steps. Only real motion is eased; a change of render frame
- * is applied whole, see the rig.
- */
-const FOLLOW_TAU = 0.09
 
 /**
  * A click or scrub inside an owned hyperspace view is a move within one view
@@ -974,6 +965,8 @@ function Rig(): JSX.Element {
   // A second finger a beat after the first takes back the first finger's
   // turn (lib/cameraFollow.ts OrbitUndo; arkinox, 2026-12-03).
   const orbitUndo = useMemo(() => new OrbitUndo(), [])
+  // A pinch decided late catches up over a few frames (lib/cameraFollow.ts DollyEase).
+  const dollyEase = useMemo(() => new DollyEase(), [])
   const pressed = (): number => panGesture.fingers + (sceneMouse.down ? 1 : 0)
   // The frame's target, with the offset added (viewRig.apply).
   const aimAt = useMemo(() => new Vector3(), [])
@@ -1036,7 +1029,17 @@ function Rig(): JSX.Element {
     // A pan's fingers drifting apart never zoom, and two fingers that have
     // not yet shown a pan or a pinch do not zoom either: a pinch, once it
     // shows, catches up with the spread (lib/viewCamera.ts PanGesture).
+    const zoomWas = c.enableZoom
     c.enableZoom = !s.walking && !panGesture.panning && !panGesture.undecided
+    // A pinch decided late: its first move carries the whole spread since the
+    // fingers landed, which goes in over a few frames (lib/cameraFollow.ts DollyEase).
+    if (!zoomWas && c.enableZoom && panGesture.pinching) dollyEase.arm()
+    else if (!panGesture.pinching) dollyEase.disarm()
+    if (dollyEase.busy) {
+      const d = c.object.position.distanceTo(c.target)
+      const want = dollyEase.step(d, dt)
+      if (d > 0 && want !== d) c.object.position.sub(c.target).multiplyScalar(want / d).add(c.target)
+    }
     // Two fingers on the scene, the second a beat after the first: the first
     // finger's turn meanwhile is taken back (lib/cameraFollow.ts OrbitUndo).
     // The controls' own coast from that turn is spent first (an update with
@@ -1044,13 +1047,15 @@ function Rig(): JSX.Element {
     // go on turning under the way back.
     if (panGesture.takeUndo() && !s.walking) {
       spendCoast(c as unknown as Coasting)
-      orbitUndo.begin()
+      orbitUndo.begin(lastOffset.current.copy(c.object.position).sub(c.target))
     }
     if (orbitUndo.active && (s.walking || eye.current)) orbitUndo.cancel()
     orbitUndo.step(c.object.position, c.target, dt)
     lastOffset.current.copy(c.object.position).sub(c.target)
-    // The turn to take back to, as it stood with no finger on the scene.
+    // The turn to take back to, as it stood with no finger on the scene, and
+    // the turn a finger has made since, frame by frame.
     if (panGesture.fingers === 0) orbitUndo.note(lastOffset.current)
+    else orbitUndo.track(lastOffset.current)
     // The anchor, not the position: in history the scene is drawn from the
     // action being looked at, and the camera has to ride that the same way it
     // rides a commit.
@@ -1228,7 +1233,12 @@ function Rig(): JSX.Element {
     // hyperspace fly-to stretches the time constant so the camera sails to
     // the selected stop instead of flicking.
     if (glideLeft.current > 0) glideLeft.current = Math.max(0, glideLeft.current - dt)
-    const k = 1 - Math.exp(-dt / (glideLeft.current > 0 ? GLIDE_TAU : FOLLOW_TAU))
+    // The follow's own time constant grows with how far it has to go
+    // (lib/cameraFollow.ts followTau): a step of a cell or two is crisp, a
+    // jump of tens or hundreds of cells that came without a fly (a portal, a
+    // far tap) glides there instead of whipping across in a third of a second.
+    const tau = glideLeft.current > 0 ? GLIDE_TAU : followTau(Math.hypot(tx - smooth.current.x, ty - smooth.current.y, tz - smooth.current.z))
+    const k = 1 - Math.exp(-dt / tau)
     let dx = (tx - smooth.current.x) * k
     let dy = (ty - smooth.current.y) * k
     let dz = (tz - smooth.current.z) * k
@@ -1470,6 +1480,7 @@ function Rig(): JSX.Element {
     viewRig.mark(c.object.position, c.target)
     c.update()
     viewRig.pivot(c.object.position, c.target, smooth.current, !c.autoRotate)
+    dollyEase.mark(c.object.position.distanceTo(c.target))
     if (s.walking) (walkLook.current ??= new Vector3()).copy(c.object.position).sub(c.target).normalize()
   })
 

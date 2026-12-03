@@ -337,12 +337,16 @@ export class ViewOffset {
    * A zoom (the rig framed the camera itself on the new zoom): everything
    * back on the orbit at once but the pan, which stays as it was in render
    * cells, so the cursor keeps its place off the centre of the screen and
-   * the view does not snap back to it (2026-12-03).
+   * the view does not snap back to it (2026-12-03); and an ease back under
+   * way (a recentre's glide), which goes on from where it is rather than
+   * finishing in one frame.
    */
   clearKeepPan(): void {
-    const { px, py, pz } = this
+    const { px, py, pz, rx, ry, rz, easeMs } = this
     this.clear()
     this.px = px; this.py = py; this.pz = pz
+    this.rx = rx; this.ry = ry; this.rz = rz
+    this.easeMs = easeMs
   }
 
   /** A landing the scene cannot make now (the view is no longer one that flies): the box goes back. */

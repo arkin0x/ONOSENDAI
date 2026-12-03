@@ -131,8 +131,8 @@ export function takeFlyReanchor(focus: unknown): boolean {
   return mine
 }
 
-/** The mouse on the scene, for the rig's follow (StartLock): a button down, and whether a plain left (orbit) or middle (dolly) drag has moved the camera. */
-export const sceneMouse = { down: false, dragged: false }
+/** The mouse on the scene: a button down (sceneHeld, and the tutorial's "the player took the camera" in Scene.tsx). */
+export const sceneMouse = { down: false }
 
 /**
  * A hand zoom since the rig last looked: a wheel or a middle drag on the
@@ -144,8 +144,8 @@ let handZoomed = false
 
 /**
  * A pen pressed on the scene, by its pointer id: OrbitControls drives it as
- * a mouse. Kept apart from sceneMouse, whose press the follow's unlock
- * counts (StartLock), so a pen's orbit unlocks as it always has.
+ * a mouse. Kept apart from sceneMouse, whose press the rig counts as a hand
+ * on the scene (Scene.tsx pressed).
  */
 let scenePen: number | null = null
 
@@ -637,7 +637,7 @@ const GATED = ['pointermove', 'pointerup', 'pointercancel'] as const
 export function installFlyTouches(surface: Listening, doc: Listening, win: Listening, clock: () => number = () => performance.now()): () => void {
   const touch = (e: PointerEvent): boolean => e.pointerType === 'touch'
   let mouse: { id: number; x: number; y: number } | null = null
-  // A plain left press: OrbitControls' orbit, once it drags past the slop.
+  // A middle press: OrbitControls' dolly, once it drags past the slop.
   let orbiting: { id: number; x: number; y: number; button: number } | null = null
   // Fingers that landed off the scene (a HUD button, a panel): never the camera's.
   const elsewhere = new Set<number>()
@@ -646,8 +646,10 @@ export function installFlyTouches(surface: Listening, doc: Listening, win: Liste
   const landed = (ev: Event): void => {
     const e = ev as PointerEvent
     if (e.pointerType === 'mouse') return
-    // The first finger of a touch: any still listed lifted unheard.
-    if (e.isPrimary) elsewhere.clear()
+    // The first finger of a touch, wherever it lands: any still listed lifted
+    // unheard, and a touch begun on a pad key is a new touch, whose scene tap
+    // is a tap again (sceneTouch; the scene's own first finger clears it too).
+    if (e.isPrimary) { elsewhere.clear(); sceneTouch.multi = false }
     elsewhere.add(e.pointerId)
   }
   // On the way out of the page, after the controls' own handlers: a finger
@@ -664,12 +666,11 @@ export function installFlyTouches(surface: Listening, doc: Listening, win: Liste
     if (e.pointerType === 'mouse') {
       sceneTouch.multi = false
       sceneMouse.down = true
-      sceneMouse.dragged = false
       if (e.button === 2 || (e.button === 0 && e.shiftKey)) {
         mouse = { id: e.pointerId, x: e.clientX, y: e.clientY }
         panGesture.setMouse(true)
-      // The left button orbits and the middle dollies: either, dragged, is the hand moving the camera (StartLock).
-      } else if (e.button === 0 || e.button === 1) orbiting = { id: e.pointerId, x: e.clientX, y: e.clientY, button: e.button }
+      // The middle button dollies: dragged, it is a hand zoom (move).
+      } else if (e.button === 1) orbiting = { id: e.pointerId, x: e.clientX, y: e.clientY, button: e.button }
       return
     }
     if (e.pointerType === 'pen') { elsewhere.delete(e.pointerId); scenePen = e.pointerId; sceneTouch.multi = false; return }
@@ -687,11 +688,8 @@ export function installFlyTouches(surface: Listening, doc: Listening, win: Liste
   }
   const move = (ev: Event): void => {
     const e = ev as PointerEvent
-    if (orbiting && e.pointerId === orbiting.id && Math.hypot(e.clientX - orbiting.x, e.clientY - orbiting.y) > PINCH_SLOP_PX) {
-      sceneMouse.dragged = true
-      // The middle button drags OrbitControls' dolly: a hand zoom.
-      if (orbiting.button === 1) handZoomed = true
-    }
+    // The middle button drags OrbitControls' dolly: a hand zoom.
+    if (orbiting && e.pointerId === orbiting.id && Math.hypot(e.clientX - orbiting.x, e.clientY - orbiting.y) > PINCH_SLOP_PX) handZoomed = true
     if (mouse && e.pointerId === mouse.id) {
       // A release this listener never heard (let go off the page) ends the drag.
       if ((e.buttons & 3) === 0) { mouse = null; panGesture.setMouse(false); return }
@@ -708,7 +706,7 @@ export function installFlyTouches(surface: Listening, doc: Listening, win: Liste
   }
   const up = (ev: Event): void => {
     const e = ev as PointerEvent
-    if (e.pointerType === 'mouse') { sceneMouse.down = false; sceneMouse.dragged = false; orbiting = null }
+    if (e.pointerType === 'mouse') { sceneMouse.down = false; orbiting = null }
     if (mouse && e.pointerId === mouse.id) { mouse = null; panGesture.setMouse(false); return }
     if (scenePen === e.pointerId) { scenePen = null; return }
     if (!touch(e)) return
@@ -731,11 +729,10 @@ export function installFlyTouches(surface: Listening, doc: Listening, win: Liste
     scenePen = null
     elsewhere.clear()
     sceneMouse.down = false
-    sceneMouse.dragged = false
     useViewFly.getState().setTouch(0)
   }
   // In the capture phase, so the gestures have counted a finger before
-  // OrbitControls hears it land (the rig's onStart asks how many are down).
+  // OrbitControls hears it land.
   surface.addEventListener('pointerdown', down, { capture: true })
   surface.addEventListener('wheel', wheel, { capture: true, passive: true } as AddEventListenerOptions)
   doc.addEventListener('pointerdown', landed, true)

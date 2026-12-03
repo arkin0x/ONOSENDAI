@@ -647,8 +647,8 @@ function Controls(): JSX.Element {
         faces the black sun, and P switches the plane. H opens the hyperspace
         line scrubber. [ and ] step through your chain, Home and End jump to its
         spawn and live head. A pan (two fingers, or a right or Shift drag)
-        stays while you move; 0 or the crosshair under the compass centres
-        the view again. Esc closes the topmost thing: a dialog, then the
+        stays while you move; 0, or the crosshair button by the compass (under
+        it, or beside it on a phone held sideways), centres the view again. Esc closes the topmost thing: a dialog, then the
         menu, then the latest chip.
       </Explanation>
     </section>

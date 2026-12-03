@@ -257,8 +257,8 @@ describe('4. the follow: the camera always goes with the cursor (arkinox, 2026-1
     expect(body).toMatch(/maxPolarAngle=\{Math\.PI - POLE_MARGIN\}/)
   })
 
-  it('the mouse: a plain left drag (or a middle one) past the slop counts as the hand moving the camera, a click does not, and the press is counted before OrbitControls hears it', async () => {
-    const { sceneMouse } = await import('../ViewFly')
+  it('the mouse: a press on the scene is counted before OrbitControls hears it, and its release ends it; the middle drag is not a pan', async () => {
+    const { sceneMouse, sceneHeld } = await import('../ViewFly')
     const surface = new EventTarget(); const doc = new EventTarget(); const win = new EventTarget()
     const off = installFlyTouches(surface, doc, win, () => 0)
     const ev = (type: string, init: Record<string, unknown>): Event => Object.assign(new Event(type), init)
@@ -267,19 +267,16 @@ describe('4. the follow: the camera always goes with the cursor (arkinox, 2026-1
     surface.addEventListener('pointerdown', () => { countedAtStart = sceneMouse.down })
     surface.dispatchEvent(ev('pointerdown', { pointerType: 'mouse', pointerId: 1, button: 0, clientX: 0, clientY: 0 }))
     expect(countedAtStart).toBe(true)
-    doc.dispatchEvent(ev('pointermove', { pointerType: 'mouse', pointerId: 1, buttons: 1, clientX: 4, clientY: 0 }))
-    expect(sceneMouse.dragged).toBe(false)
+    expect(sceneHeld()).toBe(true)
     doc.dispatchEvent(ev('pointermove', { pointerType: 'mouse', pointerId: 1, buttons: 1, clientX: 30, clientY: 0 }))
-    expect(sceneMouse.dragged).toBe(true)
     doc.dispatchEvent(ev('pointerup', { pointerType: 'mouse', pointerId: 1 }))
     expect(sceneMouse.down).toBe(false)
-    expect(sceneMouse.dragged).toBe(false)
-    // The middle button dollies: dragged, it unlocks like the wheel or a pinch (review N7).
+    // The middle button dollies, never pans.
     surface.dispatchEvent(ev('pointerdown', { pointerType: 'mouse', pointerId: 2, button: 1, clientX: 0, clientY: 0 }))
     expect(sceneMouse.down).toBe(true)
     expect(panGesture.panning).toBe(false)
     doc.dispatchEvent(ev('pointermove', { pointerType: 'mouse', pointerId: 2, buttons: 4, clientX: 0, clientY: 30 }))
-    expect(sceneMouse.dragged).toBe(true)
+    expect(panGesture.panning).toBe(false)
     doc.dispatchEvent(ev('pointerup', { pointerType: 'mouse', pointerId: 2 }))
     off()
   })
@@ -326,6 +323,16 @@ describe('4b. a second finger a beat late is a pan, with nothing else done (arki
       doc.dispatchEvent(ev('pointerup', { pointerType: 'touch', pointerId: 2 }))
       click(new Event('click'))
       expect(clicks).toEqual([])
+      // A touch that begins on a pad key (off the scene) is a new touch: a scene tap while it is held is a tap again.
+      doc.dispatchEvent(ev('pointerdown', { pointerType: 'touch', pointerId: 8, isPrimary: true, clientX: 700, clientY: 600 }))
+      expect(sceneTouch.multi).toBe(false)
+      surface.dispatchEvent(ev('pointerdown', { pointerType: 'touch', pointerId: 9, isPrimary: false, clientX: 50, clientY: 50 }))
+      expect(sceneTouch.multi).toBe(false)
+      doc.dispatchEvent(ev('pointerup', { pointerType: 'touch', pointerId: 9 }))
+      click(new Event('click'))
+      expect(clicks.length).toBe(1)
+      doc.dispatchEvent(ev('pointerup', { pointerType: 'touch', pointerId: 8 }))
+      clicks.length = 0
       // The next one-finger tap is a tap again.
       surface.dispatchEvent(ev('pointerdown', { pointerType: 'touch', pointerId: 3, isPrimary: true, clientX: 50, clientY: 50 }))
       expect(sceneTouch.multi).toBe(false)

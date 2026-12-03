@@ -239,7 +239,7 @@ export function TouchControls(): JSX.Element {
   // The pad and the block under it cover the scene from below: BUILD frames
   // the cursor above them (hooks/useCover). The target markers do not dodge
   // them: they fold with a tap on the scene, and the markers would jump.
-  // A marker pinned to a side edge for a target behind you stands above them.
+  // A target marker on the screen's edge moves along it clear of them (hooks/useCover guard).
   const padRef = useCover('bottom', true, { markers: false, guard: true })
   const opsRef = useCover('bottom', true, { markers: false, guard: true })
   const proof = useCyberspace((s) => s.proof)

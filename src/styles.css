@@ -7103,14 +7103,14 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .target[data-mode='off'] .target__ring,
 .target[data-mode='back'] .target__ring { display: none; }
 
-/* Behind you, pinned to the right edge (Targets.tsx, lib/behindMarker): the name and distance stand left of the
- * chevron, on the screen, and line up against it. */
-.target[data-mode='back'][data-side='right'] .target__body {
+/* On the edge near the screen's right side (Targets.tsx, lib/behindMarker flipFrom): the name and distance stand left
+ * of the chevron, on the screen, and line up against it. */
+.target[data-flip='yes'] .target__body {
   left: auto;
   right: 14px;
   flex-direction: row-reverse;
 }
-.target[data-mode='back'][data-side='right'] .target__text { align-items: flex-end; }
+.target[data-flip='yes'] .target__text { align-items: flex-end; }
 
 /* ---------- Identity panel: who is signing ---------- */
 .identity__who {

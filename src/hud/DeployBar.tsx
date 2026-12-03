@@ -408,7 +408,7 @@ export function DeployBar({ pad = false }: { pad?: boolean }): JSX.Element | nul
 function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // Covers the scene from below: BUILD frames the cursor above it (hooks/useCover).
   // The target markers do not dodge it: it narrows as the pad folds, and they would jump.
-  // A marker pinned to a side edge for a target behind you stands above it.
+  // A target marker on the screen's edge moves along it clear of it (hooks/useCover guard).
   const coverRef = useCover('bottom', true, { markers: false, guard: true })
   const pending = useShards((s) => s.pending)
   const shard = useShards((s) => (s.pending?.type === 'shard' ? s.pendingShard() : null))

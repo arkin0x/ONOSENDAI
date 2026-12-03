@@ -20,11 +20,14 @@
  * Opting in is deliberate: chips and toasts that come and go are left out, so
  * the picture does not slide every time one appears.
  *
- * Guards are a second list, measured on the same clock while the markers
- * watch: HUD that a marker pinned to a side edge for a target behind you
- * stands clear of (hud/Targets.tsx, lib/behindMarker.ts), the pad, the
- * deploy bar, the hotbar, the chips and the open chat. A guard is never a
- * cover unless it says so: neither the framing nor the chevrons see it.
+ * Guards are a second list, measured on the same clock only while a target
+ * marker stands on the screen's edge (the 'guards' watch, hud/Targets.tsx):
+ * HUD that a marker on the edge moves along the edge to stay clear of
+ * (lib/behindMarker.ts perimeterClear), the pad, the deploy bar, the
+ * hotbar, PLACE and SURVEY, the chips, the compass, the menu button and the
+ * chat. A guard is never a cover unless it says so: BUILD's framing does
+ * not see it, and no marker stops short of it along its bearing. One out of
+ * sight (visibility hidden) is skipped.
  */
 
 import { useCallback, useRef } from 'react'
@@ -39,7 +42,7 @@ interface Entry {
   edge: CoverEdge
   /** Whether the target markers keep clear of it (Cover.markers). */
   markers: boolean
-  /** Whether a marker pinned to a side edge for a target behind you keeps clear of it (readGuards). */
+  /** Whether a target marker on the screen's edge keeps clear of it (readGuards). */
   guard: boolean
   /** False for an element that is only a guard: never a cover, for the framing or the chevrons. */
   cover: boolean
@@ -59,12 +62,21 @@ function remeasure(): void {
   if (watching) measure()
 }
 
+/** Whether `el` is out of sight while it keeps its box: visibility hidden, or faded out. */
+function unseen(el: HTMLElement): boolean {
+  const check = (el as HTMLElement & { checkVisibility?: (o: object) => boolean }).checkVisibility
+  if (typeof check === 'function') return !check.call(el, { visibilityProperty: true, opacityProperty: true })
+  if (typeof getComputedStyle !== 'function') return false
+  const cs = getComputedStyle(el)
+  return cs.visibility === 'hidden' || cs.opacity === '0'
+}
+
 function measure(): void {
   const next: Cover[] = []
   // The markers alone have no use for the covers they do not keep clear of.
-  const all = watchers.has('lens') || [...watchers].some((w) => w !== 'targets')
-  // The markers pinned for targets behind you, only while the markers watch.
-  const guarding = watchers.has('targets')
+  const all = watchers.has('lens') || [...watchers].some((w) => w !== 'targets' && w !== 'guards')
+  // The guards, only while a marker stands on the screen's edge (hud/Targets.tsx).
+  const guarding = watchers.has('guards')
   const nextGuards: Box[] = []
   for (const [el, { edge, markers, guard, cover }] of entries) {
     const asCover = cover && (markers || all)
@@ -75,7 +87,9 @@ function measure(): void {
     if (r.width <= 0 || r.height <= 0) continue
     const box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
     if (asCover) next.push(markers ? { edge, box } : { edge, box, markers: false })
-    if (asGuard) nextGuards.push(box)
+    // A guard put out of sight but kept in place (visibility: hidden, as
+    // TERRAIN's hotbar folds with the pad) still measures its size: skipped.
+    if (asGuard && !unseen(el)) nextGuards.push(box)
   }
   const sameGuards = nextGuards.length === guards.length && nextGuards.every((b, i) => {
     const o = guards[i]
@@ -130,7 +144,7 @@ export function readCovers(): readonly Cover[] {
 }
 
 /**
- * The HUD a marker pinned to a side edge keeps clear of (hud/Targets.tsx,
+ * The HUD a marker on the screen's edge keeps clear of (hud/Targets.tsx,
  * lib/behindMarker.ts), as last measured, in viewport pixels: the pad, the
  * hotbar, the chips and the like. The same boxes keep the same array.
  */
@@ -168,10 +182,10 @@ export interface CoverOptions {
    */
   markers?: boolean
   /**
-   * Whether a marker pinned to a side edge for a target behind you keeps
-   * clear of it (readGuards); false unless said otherwise. It does not
-   * slide past along a bearing as a chevron does, so the pad and the deploy
-   * bar are no reason for it to jump: it stands above them or not.
+   * Whether a marker on the screen's edge moves along the edge to stay
+   * clear of it (readGuards); false unless said otherwise. It never stops
+   * short along its bearing as it does at a cover, so the pad folding moves
+   * it along the edge, never into the middle of the screen.
    */
   guard?: boolean
 }
@@ -190,9 +204,9 @@ export function useCover(edge: CoverEdge, on = true, { markers = true, guard = f
 }
 
 /**
- * A ref for HUD that a marker pinned to a side edge keeps clear of, and
- * nothing else does (readGuards): the hotbar, the chips, the chat row.
- * Never a cover: the framing and the chevrons do not see it.
+ * A ref for HUD that a marker on the screen's edge keeps clear of, and
+ * nothing else does (readGuards): the hotbar, the chips, the chat.
+ * Never a cover: BUILD's framing does not see it.
  */
 export function useGuard(on = true): (el: HTMLElement | null) => void {
   const off = useRef<(() => void) | null>(null)

@@ -41,12 +41,16 @@ export interface TargetScreen {
   y: number
   /** False when behind the camera or outside the frustum. */
   onScreen: boolean
-  /** Behind the camera: pinned to a side edge rather than pointed at along a bearing (lib/behindMarker). */
+  /** Behind the camera's side, this frame, with nothing held (the HUD holds it: lib/behindMarker backMode). */
   behind: boolean
-  /** Radians from the line of sight about the camera's up, plus to the right (lib/behindMarker viewBearing). */
-  yaw: number
-  /** Height above the line of sight's level over the horizontal distance, in the camera's frame. */
-  rise: number
+  /**
+   * The unit vector toward the target in the camera's own frame (x right, y
+   * up, the camera looking down -z): which way round to turn to face it
+   * (lib/behindMarker).
+   */
+  vx: number
+  vy: number
+  vz: number
   /** Distance from the avatar, in gibsons. */
   distance: bigint
   /** On-screen radius in pixels, 0 when the target has no extent to show. */
@@ -71,6 +75,14 @@ export const targetScreens: Record<string, TargetScreen> = {}
  * middle of the window.
  */
 export const viewAxis = { x: 0, y: 0 }
+
+/**
+ * The projection's x and y scale (its matrix's elements 0 and 5), written
+ * with targetScreens, so a marker for a target behind you points at the
+ * same slope as the chevron would at the camera's side (lib/behindMarker
+ * backDirection).
+ */
+export const viewLens = { x: 1, y: 1 }
 
 /**
  * The avatars of other people drawn in the scene right now, by pubkey: the

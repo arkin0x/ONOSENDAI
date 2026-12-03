@@ -240,7 +240,7 @@ export function SlotCount({ id, n }: { id: number; n: number | null }): JSX.Elem
 
 function Hotbar(): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
-  // A marker pinned to a side edge for a target behind you stands clear of the hotbar (hooks/useCover useGuard).
+  // A target marker on the screen's edge stands clear of the hotbar (hooks/useCover useGuard).
   const guardRef = useGuard()
   return (
     <div ref={guardRef} className="terrain-hotbar" role="toolbar" aria-label="Blocks you carry" data-chat-avoid>
@@ -892,7 +892,7 @@ export function terrainKeys(on: EventTarget): () => void {
 }
 
 function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
-  // A marker pinned to a side edge for a target behind you stands clear of PLACE, SMASH and SURVEY (hooks/useCover useGuard).
+  // A target marker on the screen's edge stands clear of PLACE, SMASH and SURVEY (hooks/useCover useGuard).
   const toolsGuard = useGuard()
   // The bag open: on a phone it covers the screen as the menu does (styles.css .is-bag; App's crowded hides the rest).
   const bag = useTerrain((st) => st.sheet)

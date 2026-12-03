@@ -1,27 +1,35 @@
 /**
- * behindMarker.ts - where a target behind you is pointed at: pinned to the
- * left or the right edge of the screen, the side you would turn toward.
+ * behindMarker.ts - where a target behind you is pointed at, and where every
+ * marker on the screen's edge stands clear of the HUD.
  *
  * A target in front of the camera but out of frame gets a chevron on the
- * edge along its bearing (lib/markerClear edgePlace). Behind the camera that
- * bearing means little: a target nearly straight behind projects close to
- * the middle of the picture, so the slightest turn swung its chevron from
- * the top edge to the bottom one, across the hotbar and the pad on the way.
- * Behind you the marker stands on a side edge instead: the right edge when
- * turning right is the shorter way round, the left edge otherwise.
+ * edge along its bearing (lib/markerClear edgePlace). Behind the camera the
+ * bearing is the target's projection mirrored, and for anything nearly
+ * straight behind that is a point close to the middle of the picture: the
+ * slightest turn swung its chevron from the top edge to the bottom one,
+ * across the hotbar and the pad on the way.
  *
- * Which side comes from the yaw to the target: its angle from the line of
- * sight, measured about the camera's own up, plus to the right. Straight
- * behind is where the sign flips, and a target wobbling across it would
- * flick the marker from edge to edge, so a side is kept until the target is
- * BEHIND_FLIP past straight behind on the other side (pickSide).
+ * Behind you the marker points the way you would turn instead. Its bearing
+ * on the screen is the target's height against its whole level distance,
+ * on the side it is on: so a target level and behind stands on the left or
+ * the right edge, and one mostly above or below stands on the top or the
+ * foot, as before (backDirection). At the camera's side, where a target
+ * passes from in front to behind, this is the chevron's own bearing, so the
+ * marker does not leap as it hands over.
  *
- * The height on that edge follows how far above or below the line of sight
- * the target is, matched to the chevron's height where the two meet at the
- * screen's side (backY), then moved to the nearest height clear of the HUD
- * at that edge: the pad, the hotbar, the chips and every other marker
- * already pinned there (clearY). Pure functions, so the rules can be
- * asserted without a browser.
+ * Two things are held so the marker does not flick:
+ *   - Behind or not (backMode): a target counts as behind once it is
+ *     BEHIND_BAND past the camera's side, and stops counting once it is that
+ *     far in front again.
+ *   - Which side (pickSide): from the target's sideways share of its whole
+ *     distance, kept while that share is under SIDE_DEAD. Nearly straight
+ *     behind, or nearly straight above or below, the side stays as it was.
+ *
+ * Every marker that ends on the edge (behind you, or a chevron) then moves
+ * along the edge to the nearest place clear of the HUD standing there (the
+ * pad, the hotbar, the chips, the compass, the menu's columns) and of the
+ * markers already placed (perimeterClear). Pure functions, so the rules can
+ * be asserted without a browser.
  */
 
 import type { Box } from './coverBand'
@@ -30,126 +38,197 @@ import type { Reach } from './markerClear'
 export type BackSide = 'left' | 'right'
 
 /**
- * How far past straight behind a target must come, in radians, before its
- * marker crosses to the other edge: about 17 degrees.
+ * How far past the camera's side a target must come before it counts as
+ * behind you, and how far in front again before it stops: the sine of 8
+ * degrees, as a share of the unit vector toward it.
  */
-export const BEHIND_FLIP = 0.3
+export const BEHIND_BAND = Math.sin((8 * Math.PI) / 180)
 
-/** Where a target is, seen from the camera. */
-export interface ViewBearing {
-  /** Radians from the line of sight about the camera's up, -PI to PI, plus to the right. */
-  yaw: number
-  /** Height over the horizontal distance, in the camera's frame: the tangent of the angle above the line of sight's level. */
-  rise: number
+/**
+ * The sideways share of a target's whole distance under which its marker
+ * keeps the side it has: the sine of 17 degrees. A level target 17 degrees
+ * off straight behind is past it; one nearly straight above never is.
+ */
+export const SIDE_DEAD = Math.sin((17 * Math.PI) / 180)
+
+/**
+ * Whether a target is behind you, `vz` the camera-frame z of the unit vector
+ * toward it (three's view space: the camera looks down -z), `prev` what it
+ * was last frame (null: never decided).
+ */
+export function backMode(prev: boolean | null, vz: number, band: number = BEHIND_BAND): boolean {
+  const ahead = -vz
+  if (prev === null) return ahead < 0
+  return prev ? ahead < band : ahead < -band
 }
 
 /**
- * The bearing of a point given in the camera's own frame (three's view
- * space: x right, y up, the camera looking down -z).
+ * The edge side for a target behind you, `vx` the camera-frame x of the unit
+ * vector toward it (plus to the right): by its sign, except that a side
+ * already chosen stays while the target's sideways share is under `dead`.
  */
-export function viewBearing(x: number, y: number, z: number): ViewBearing {
-  const flat = Math.hypot(x, z)
-  return { yaw: Math.atan2(x, -z), rise: flat > 1e-12 ? y / flat : y === 0 ? 0 : Math.sign(y) * 1e6 }
-}
-
-/**
- * The edge for a target behind you at `yaw`: by its sign, except that a
- * marker already on one side stays there while the target is within `flip`
- * of straight behind.
- */
-export function pickSide(prev: BackSide | null, yaw: number, flip: number = BEHIND_FLIP): BackSide {
-  const raw: BackSide = yaw >= 0 ? 'right' : 'left'
+export function pickSide(prev: BackSide | null, vx: number, dead: number = SIDE_DEAD): BackSide {
+  const raw: BackSide = vx >= 0 ? 'right' : 'left'
   if (prev === null || prev === raw) return raw
-  return Math.PI - Math.abs(yaw) < flip ? prev : raw
+  return Math.abs(vx) < dead ? prev : raw
 }
 
 /**
- * The height on the `side` edge for a target with `rise`, on a screen whose
- * picture is centred at (cx, cy), the edge `inset` in: where the front
- * chevron stands at the same edge for a target just beside the camera, so
- * the marker does not leap as the target passes behind.
+ * Which way a marker for a target behind you points from the picture's
+ * middle, in screen pixels (plus x right, plus y down): the target's level
+ * distance on `side` across, its height up. `lens` is the projection's x and
+ * y scale (its matrix's elements 0 and 5) and `width` by `height` the
+ * screen, so the bearing matches the chevron's at the camera's side, where
+ * the level distance is the sideways one.
  */
-export function backY(width: number, cx: number, cy: number, side: BackSide, rise: number, inset: number): number {
-  const span = side === 'right' ? width - inset - cx : cx - inset
-  return cy - rise * span
+export function backDirection(
+  vx: number, vy: number, vz: number, side: BackSide,
+  lens: { x: number; y: number }, width: number, height: number,
+): { dx: number; dy: number } {
+  const across = Math.hypot(vx, vz) * (side === 'right' ? 1 : -1)
+  return { dx: across * lens.x * width / 2, dy: -vy * lens.y * height / 2 }
 }
 
-/** The heights a marker's point may not stand at without touching `b`, given how far the marker reaches. */
-function forbidden(b: Box, reach: Reach, gap: number): [number, number] {
-  return [b.top - reach.bottom - gap, b.bottom - reach.top + gap]
+/** A marker's reach turned round, for one whose name stands left of the chevron. */
+export function mirrorReach(r: Reach): Reach {
+  return { left: -r.right, top: r.top, right: -r.left, bottom: r.bottom }
 }
-
-/** Whether a marker at `x` with `reach` overlaps `b` across the screen. */
-export function acrossOverlap(x: number, reach: Reach, b: Box): boolean {
-  return x + reach.left < b.right && b.left < x + reach.right
-}
-
-/** The gap kept between a pinned marker and anything it stands clear of, px. */
-export const BACK_GAP = 4
 
 /**
- * The height nearest `want`, between `lo` and `hi`, at which a marker at `x`
- * (drawn `reach` about its point) touches none of `blocks`. When no height
- * is clear, `want` clamped to the band: drawn under whatever covers it, as
- * a marker always is (the HUD draws over the markers).
+ * Where a marker's name goes left of the chevron instead of right: past this
+ * x it would run off the screen's right side. `reach` is the marker's
+ * unflipped reach.
  */
-export function clearY(want: number, lo: number, hi: number, x: number, reach: Reach, blocks: readonly Box[], gap: number = BACK_GAP): number {
-  const clamped = Math.min(hi, Math.max(lo, want))
-  if (hi < lo) return want
-  const spans: Array<[number, number]> = []
-  for (const b of blocks) if (acrossOverlap(x, reach, b)) spans.push(forbidden(b, reach, gap))
-  if (spans.length === 0) return clamped
-  spans.sort((a, b) => a[0] - b[0])
-  // The free stretches of [lo, hi] once every forbidden span is taken out.
-  let best: number | null = null
+export function flipFrom(width: number, reach: Reach): number {
+  return width - 2 - reach.right
+}
+
+/** The frame a marker on the edge stands on: the screen inset by `inset`, and the length of its outline. */
+export interface EdgeRect { left: number; top: number; right: number; bottom: number; length: number }
+
+export function edgeRect(width: number, height: number, inset: number): EdgeRect {
+  const left = inset, top = inset, right = width - inset, bottom = height - inset
+  return { left, top, right, bottom, length: 2 * Math.max(0, right - left) + 2 * Math.max(0, bottom - top) }
+}
+
+/** Whether (x, y) stands on the frame, within half a pixel. */
+export function onFrame(r: EdgeRect, x: number, y: number): boolean {
+  const near = (a: number, b: number): boolean => Math.abs(a - b) <= 0.5
+  return near(x, r.left) || near(x, r.right) || near(y, r.top) || near(y, r.bottom)
+}
+
+/**
+ * How far round the frame (x, y) is, clockwise from the top left corner:
+ * along the top, down the right, back along the foot, up the left.
+ */
+export function perimeterOf(r: EdgeRect, x: number, y: number): number {
+  const w = r.right - r.left, h = r.bottom - r.top
+  const d = [Math.abs(y - r.top), Math.abs(x - r.right), Math.abs(y - r.bottom), Math.abs(x - r.left)]
+  const side = d.indexOf(Math.min(...d))
+  const cx = Math.min(r.right, Math.max(r.left, x))
+  const cy = Math.min(r.bottom, Math.max(r.top, y))
+  if (side === 0) return cx - r.left
+  if (side === 1) return w + (cy - r.top)
+  if (side === 2) return w + h + (r.right - cx)
+  return 2 * w + h + (r.bottom - cy)
+}
+
+/** The point `p` round the frame (perimeterOf, wrapped). */
+export function pointAt(r: EdgeRect, p: number): { x: number; y: number } {
+  const w = r.right - r.left, h = r.bottom - r.top
+  let q = r.length > 0 ? ((p % r.length) + r.length) % r.length : 0
+  if (q <= w) return { x: r.left + q, y: r.top }
+  q -= w
+  if (q <= h) return { x: r.right, y: r.top + q }
+  q -= h
+  if (q <= w) return { x: r.right - q, y: r.bottom }
+  q -= w
+  return { x: r.left, y: r.bottom - q }
+}
+
+/** The gap kept between a marker on the edge and anything it stands clear of, px. */
+export const EDGE_GAP = 4
+
+/**
+ * The stretches of [lo, hi] along one side of the frame where a marker
+ * (drawn `reach` about its point) touches none of `blocks`. `axis` is the
+ * coordinate that runs along that side; `fixed` the other one.
+ */
+export function freeSpans(axis: 'x' | 'y', fixed: number, lo: number, hi: number, reach: Reach, blocks: readonly Box[], gap: number = EDGE_GAP): Array<[number, number]> {
+  if (hi < lo) return []
+  const taken: Array<[number, number]> = []
+  for (const b of blocks) {
+    if (axis === 'y') {
+      if (fixed + reach.left < b.right && b.left < fixed + reach.right) taken.push([b.top - reach.bottom - gap, b.bottom - reach.top + gap])
+    } else if (fixed + reach.top < b.bottom && b.top < fixed + reach.bottom) {
+      taken.push([b.left - reach.right - gap, b.right - reach.left + gap])
+    }
+  }
+  taken.sort((a, b) => a[0] - b[0])
+  const out: Array<[number, number]> = []
   let from = lo
-  const take = (a: number, z: number): void => {
-    if (z < a) return
-    const y = Math.min(z, Math.max(a, clamped))
-    if (best === null || Math.abs(y - clamped) < Math.abs(best - clamped)) best = y
-  }
-  for (const [a, z] of spans) {
-    if (a > from) take(from, Math.min(a, hi))
+  for (const [a, z] of taken) {
+    if (a > from) out.push([from, Math.min(a, hi)])
     from = Math.max(from, z)
-    if (from >= hi) break
+    if (from > hi) return out
   }
-  if (from <= hi) take(from, hi)
-  return best ?? clamped
+  if (from <= hi) out.push([from, hi])
+  return out
 }
 
-
-/** The screen a marker is pinned on: its size, the picture's middle, the inset frame and the band it stays in. */
-export interface PinFrame {
-  width: number
-  height: number
-  cx: number
-  cy: number
-  inset: number
-  /** The top and the foot of the band a pinned marker stays in, px from the top. */
-  lo: number
-  hi: number
+/** Whether a marker at (x, y) drawn `reach` about it touches any of `blocks`. */
+function touches(x: number, y: number, reach: Reach, blocks: readonly Box[], gap: number): boolean {
+  for (const b of blocks) {
+    if (x + reach.left < b.right + gap && b.left - gap < x + reach.right && y + reach.top < b.bottom + gap && b.top - gap < y + reach.bottom) return true
+  }
+  return false
 }
+
+/** A marker's place on the edge, and whether its name stands left of the chevron. */
+export interface EdgeSpot { x: number; y: number; flip: boolean }
 
 /**
- * Where a marker for a target behind you stands on the `side` edge, `rise`
- * its target's height (ViewBearing): at the height backY gives, moved to the
- * nearest one clear of `blocks` (the HUD and the markers already pinned) at
- * that edge, and stopped short of the edge by a side column the way a
- * chevron is (`slide`, lib/markerClear edgePlace along the level line).
- * Measured once at the frame's edge and, when a column stops it short, once
- * more where it then stands, in case the HUD there differs.
+ * The place on the frame nearest (x, y), going round it either way, where a
+ * marker touches none of `blocks`; null when there is none. `reach` is the
+ * marker's unflipped reach: its name stands left of the chevron past
+ * flipFrom, so the reach turns round there (on the right side, and the
+ * right end of the top and the foot).
  */
-export function pinBehind(
-  f: PinFrame, side: BackSide, rise: number, reach: Reach, blocks: readonly Box[],
-  slide: (y: number, edgeX: number) => number,
-): { x: number; y: number; angle: number } {
-  const edgeX = side === 'right' ? f.width - f.inset : f.inset
-  const want = backY(f.width, f.cx, f.cy, side, rise, f.inset)
-  let y = clearY(want, f.lo, f.hi, edgeX, reach, blocks)
-  let x = slide(y, edgeX)
-  if (x !== edgeX) {
-    y = clearY(want, f.lo, f.hi, x, reach, blocks)
-    x = slide(y, edgeX)
+export function perimeterClear(r: EdgeRect, width: number, x: number, y: number, reach: Reach, blocks: readonly Box[], gap: number = EDGE_GAP): EdgeSpot | null {
+  const flipAt = flipFrom(width, reach)
+  const turned = mirrorReach(reach)
+  const want = pointAt(r, perimeterOf(r, x, y))
+  const wantFlip = want.x > flipAt
+  if (!touches(want.x, want.y, wantFlip ? turned : reach, blocks, gap)) return { ...want, flip: wantFlip }
+  const w = r.right - r.left, h = r.bottom - r.top
+  const wantP = perimeterOf(r, want.x, want.y)
+  const L = r.length
+  const around = (a: number, b: number): number => { const d = Math.abs(a - b); return Math.min(d, L - d) }
+  let best: number | null = null
+  let bestD = Infinity
+  const consider = (p: number): void => {
+    const d = around(p, wantP)
+    if (d < bestD - 1e-9) { bestD = d; best = p }
   }
-  return { x, y, angle: side === 'right' ? 0 : Math.PI }
+  // Each side of the frame, the top and the foot split where the name turns round.
+  const runs: Array<{ axis: 'x' | 'y'; fixed: number; lo: number; hi: number; flip: boolean; toP: (v: number) => number }> = [
+    { axis: 'x', fixed: r.top, lo: r.left, hi: Math.min(r.right, flipAt), flip: false, toP: (v) => v - r.left },
+    { axis: 'x', fixed: r.top, lo: Math.max(r.left, flipAt), hi: r.right, flip: true, toP: (v) => v - r.left },
+    { axis: 'y', fixed: r.right, lo: r.top, hi: r.bottom, flip: r.right > flipAt, toP: (v) => w + (v - r.top) },
+    { axis: 'x', fixed: r.bottom, lo: Math.max(r.left, flipAt), hi: r.right, flip: true, toP: (v) => w + h + (r.right - v) },
+    { axis: 'x', fixed: r.bottom, lo: r.left, hi: Math.min(r.right, flipAt), flip: false, toP: (v) => w + h + (r.right - v) },
+    { axis: 'y', fixed: r.left, lo: r.top, hi: r.bottom, flip: r.left > flipAt, toP: (v) => 2 * w + h + (r.bottom - v) },
+  ]
+  for (const run of runs) {
+    for (const [a, z] of freeSpans(run.axis, run.fixed, run.lo, run.hi, run.flip ? turned : reach, blocks, gap)) {
+      const pa = run.toP(a), pz = run.toP(z)
+      const lo = Math.min(pa, pz), hi = Math.max(pa, pz)
+      if (wantP >= lo && wantP <= hi) consider(wantP)
+      consider(lo)
+      consider(hi)
+    }
+  }
+  if (best === null) return null
+  const at = pointAt(r, best)
+  return { ...at, flip: at.x > flipAt }
 }

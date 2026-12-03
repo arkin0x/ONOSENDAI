@@ -1,10 +1,14 @@
 /**
- * targetsBehind.test.tsx: the target markers, as the HUD draws them, for a
- * target behind you (hud/Targets.tsx, lib/behindMarker). Pinned to the edge
- * by the sign of the yaw, holding its side across straight behind, never on
- * the hotbar, and the plain ring or chevron again once the target is in
- * front. All of it from the markers' own animation frame: the component
- * renders once and every frame after writes the elements, never React.
+ * targetsBehind.test.tsx: the target markers as the HUD draws them for a
+ * target behind you, and on the screen's edge (hud/Targets.tsx,
+ * lib/behindMarker). Behind and level: the left or the right edge by its
+ * side, held across straight behind. Behind is itself held across the
+ * camera's side. Straight over the camera, it holds still on the top. Never
+ * on the hotbar or the pad, stacked in order with the other markers on the
+ * edge (chevrons included), its name on the screen near the right side.
+ * The HUD it keeps clear of is measured only while a marker is on the edge.
+ * All of it from the markers' own animation frame: the component renders
+ * once and every frame after writes the elements, never React.
  *
  * No DOM here: the markers' layer and its elements are stand-ins with the
  * few things the frame reads and writes (size, querySelector, style, dataset).
@@ -13,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const profileReads = vi.hoisted(() => ({ n: 0 }))
 const guardBoxes = vi.hoisted(() => ({ list: [] as Array<{ left: number; top: number; right: number; bottom: number }> }))
+const watches = vi.hoisted(() => ({ calls: [] as Array<[boolean, string | undefined]> }))
 
 vi.mock('../../hooks/useProfile', () => ({ useProfile: () => { profileReads.n++; return null } }))
 vi.mock('../ProfileBadge', () => ({ ProfilePic: () => null }))
@@ -20,27 +25,27 @@ vi.mock('../../store/useWorkshop', () => ({ useWorkshop: (sel: (s: { open: boole
 vi.mock('../../hooks/useCover', () => ({
   readCovers: () => [],
   readGuards: () => guardBoxes.list,
-  setCoverWatch: () => {},
+  setCoverWatch: (on: boolean, who?: string) => { watches.calls.push([on, who]) },
 }))
 
-import { Targets, mirrorReach, reachFor } from '../Targets'
-import { targetScreens, type CyberTarget, type TargetScreen } from '../../lib/targets'
+import { Targets, reachFor } from '../Targets'
+import { targetScreens, viewLens, type CyberTarget, type TargetScreen } from '../../lib/targets'
 import { mount, type Host, type Mounted } from '../../test/elementRoot'
-import { boxesOverlap, markerBox } from '../../lib/markerClear'
-import { BEHIND_FLIP } from '../../lib/behindMarker'
+import { boxesOverlap, markerBox, type Reach } from '../../lib/markerClear'
+import { BEHIND_BAND, SIDE_DEAD, mirrorReach } from '../../lib/behindMarker'
 
 const W = 375
 const H = 812
-const DEG = Math.PI / 180
-/** The hotbar across a phone's foot, the pad over its left end. */
+/** The hotbar across a phone's foot, the pad over its right end. */
 const HOTBAR = { left: 8, top: 700, right: 367, bottom: 744 }
-const PAD = { left: 0, top: 540, right: 170, bottom: 700 }
+const PAD = { left: 230, top: 520, right: 375, bottom: 700 }
 
 interface Fake { style: Record<string, string>; dataset: Record<string, string>; textContent?: string }
 interface FakeMarker extends Fake { isConnected: boolean; querySelector: (sel: string) => Fake | null }
 
 let frames: Array<(t: number) => void> = []
 let view: Mounted | null = null
+let clock = 0
 const markers = new Map<string, FakeMarker>()
 
 function fakeMarker(): FakeMarker {
@@ -71,15 +76,27 @@ function wireLayer(m: Mounted): void {
   })
 }
 
-/** Runs the markers' next animation frame. */
+/** Runs the markers' next animation frame, 16 ms on. */
 function frame(): void {
+  clock += 16
   const next = frames
   frames = []
   for (const f of next) f(0)
 }
 
+/** A unit vector toward the target in the camera's frame, from rough parts. */
+function dir(x: number, y: number, z: number): { vx: number; vy: number; vz: number } {
+  const l = Math.hypot(x, y, z) || 1
+  return { vx: x / l, vy: y / l, vz: z / l }
+}
+
 function place(id: string, s: Partial<TargetScreen>): void {
-  targetScreens[id] = { x: 0, y: 0, onScreen: false, behind: false, yaw: 0, rise: 0, distance: 1000n, px: 0, ...s }
+  targetScreens[id] = { x: 0, y: 0, onScreen: false, behind: false, vx: 0, vy: 0, vz: -1, distance: 1000n, px: 0, ...s }
+}
+
+/** Behind you along (x, y, z) in the camera's frame, z plus behind. */
+function behind(id: string, x: number, y: number, z: number): void {
+  place(id, { behind: z > 0, ...dir(x, y, z) })
 }
 
 function at(id: string): { x: number; y: number } {
@@ -88,13 +105,25 @@ function at(id: string): { x: number; y: number } {
   return { x: Number(m![1]), y: Number(m![2]) }
 }
 
+const REACH: Reach = reachFor(96, 20)
+function boxOf(id: string): ReturnType<typeof markerBox> {
+  const p = at(id)
+  return markerBox(p.x, p.y, markers.get(id)!.dataset.flip === 'yes' ? mirrorReach(REACH) : REACH)
+}
+
 const T = (id: string): CyberTarget => ({ id, label: id.toUpperCase(), color: '#fff', at: { x: 0n, y: 0n, z: 0n } })
 
 beforeEach(async () => {
   frames = []
   markers.clear()
   profileReads.n = 0
+  watches.calls = []
+  clock = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => clock)
   guardBoxes.list = [HOTBAR, PAD]
+  // A phone's portrait lens (55 degrees up the screen).
+  viewLens.y = 1 / Math.tan((27.5 * Math.PI) / 180)
+  viewLens.x = viewLens.y / (W / H)
   ;(globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = (f: (t: number) => void) => { frames.push(f); return frames.length }
   ;(globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame = () => { frames = [] }
   for (const k of Object.keys(targetScreens)) delete targetScreens[k]
@@ -105,105 +134,179 @@ beforeEach(async () => {
 afterEach(async () => {
   await view?.unmount()
   view = null
+  vi.restoreAllMocks()
 })
 
 describe('a target behind you', () => {
-  it('is pinned to the right edge when the yaw is plus, the left when minus, pointing out', () => {
-    place('earth', { behind: true, yaw: 150 * DEG })
-    place('you', { behind: true, yaw: -150 * DEG })
+  it('stands on the right edge when it is to the right, the left when to the left, pointing out', () => {
+    behind('earth', 0.4, 0, 1)
+    behind('you', -0.4, 0, 1)
     frame()
     const earth = markers.get('earth')!
     const you = markers.get('you')!
     expect(earth.dataset.mode).toBe('back')
     expect(earth.dataset.side).toBe('right')
-    expect(you.dataset.mode).toBe('back')
     expect(you.dataset.side).toBe('left')
-    expect(at('earth').x).toBeGreaterThan(W - 40)
-    expect(at('you').x).toBeLessThan(40)
+    expect(at('earth').x).toBeCloseTo(W - 26, 6)
+    expect(at('you').x).toBeCloseTo(26, 6)
     expect(earth.querySelector('.target__arrow')!.style.transform).toBe('rotate(0rad)')
     expect(you.querySelector('.target__arrow')!.style.transform).toBe(`rotate(${Math.PI}rad)`)
+    // On the right edge its name is left of the chevron, on the screen.
+    expect(earth.dataset.flip).toBe('yes')
+    expect(you.dataset.flip).toBe('no')
   })
 
-  it('holds its side while the target wobbles across straight behind, and crosses once it is well past', () => {
-    place('earth', { behind: true, yaw: 170 * DEG })
+  it('holds its side while the target wobbles across straight behind, and crosses once well past', () => {
+    behind('earth', 0.5, 0, 1)
     frame()
     expect(markers.get('earth')!.dataset.side).toBe('right')
-    for (const yaw of [-179, 179, -177, 178, -(180 - (BEHIND_FLIP / DEG) * 0.9)]) {
-      place('earth', { behind: true, yaw: yaw * DEG })
+    for (const x of [-0.05, 0.03, -0.2, 0.1, -SIDE_DEAD * 0.9]) {
+      place('earth', { behind: true, vx: x, vy: 0, vz: Math.sqrt(1 - x * x) })
       frame()
-      expect(markers.get('earth')!.dataset.side, `yaw ${yaw}`).toBe('right')
+      expect(markers.get('earth')!.dataset.side, `x ${x}`).toBe('right')
     }
-    place('earth', { behind: true, yaw: -(180 - (BEHIND_FLIP / DEG) * 1.2) * DEG })
+    const x = -SIDE_DEAD * 1.2
+    place('earth', { behind: true, vx: x, vy: 0, vz: Math.sqrt(1 - x * x) })
     frame()
     expect(markers.get('earth')!.dataset.side).toBe('left')
   })
 
-  it('never stands on the hotbar or the pad, whatever its height', () => {
-    const reach = reachFor(96, 20)
-    for (let rise = -5; rise <= 5; rise += 0.1) {
-      for (const yaw of [120 * DEG, -120 * DEG]) {
-        place('earth', { behind: true, yaw, rise })
-        frame()
-        const side = markers.get('earth')!.dataset.side
-        const p = at('earth')
-        const box = markerBox(p.x, p.y, side === 'right' ? mirrorReach(reach) : reach)
-        expect(boxesOverlap(box, HOTBAR), `rise ${rise} ${side}`).toBe(false)
-        expect(boxesOverlap(box, PAD), `rise ${rise} ${side}`).toBe(false)
-      }
+  it('counts as behind only once past the camera\'s side, and stays so until as far in front again', () => {
+    const at = (vz: number): void => place('earth', { behind: vz >= 0, vx: Math.sqrt(1 - vz * vz), vy: 0, vz, x: 5, y: 0 })
+    at(-0.3)
+    frame()
+    expect(markers.get('earth')!.dataset.mode).toBe('off')
+    at(BEHIND_BAND / 2)
+    frame()
+    expect(markers.get('earth')!.dataset.mode).toBe('off')
+    at(BEHIND_BAND * 1.5)
+    frame()
+    expect(markers.get('earth')!.dataset.mode).toBe('back')
+    at(-BEHIND_BAND / 2)
+    frame()
+    expect(markers.get('earth')!.dataset.mode).toBe('back')
+    at(-BEHIND_BAND * 1.5)
+    frame()
+    expect(markers.get('earth')!.dataset.mode).toBe('off')
+  })
+
+  it('holds still on the top for a target hovering straight over the camera', () => {
+    let prev: { x: number; y: number } | null = null
+    let mode: string | undefined
+    for (let i = 0; i < 120; i++) {
+      const x = Math.sin(i * 1.7) * 0.02, z = Math.cos(i * 2.3) * 0.02
+      // The projection of a point that close to the eye: huge, its sign flipping with z (mirrored back by the projector).
+      place('earth', { behind: z >= 0, ...dir(x, 1, z), x: x / Math.max(Math.abs(z), 1e-3), y: 1 / Math.max(Math.abs(z), 1e-3) })
+      frame()
+      const m = markers.get('earth')!
+      if (mode) expect(m.dataset.mode, `frame ${i}`).toBe(mode)
+      mode = m.dataset.mode
+      const p = at('earth')
+      expect(p.y, `frame ${i}`).toBeCloseTo(26, 6)
+      if (prev) expect(Math.abs(p.x - prev.x), `frame ${i}`).toBeLessThan(40)
+      prev = p
     }
   })
 
-  it('stands clear of another marker pinned to the same edge', () => {
-    place('earth', { behind: true, yaw: 175 * DEG, rise: 0 })
-    place('you', { behind: true, yaw: 176 * DEG, rise: 0 })
+  it('stands on the top or the foot for a target mostly above or below, not a side', () => {
+    behind('earth', 0.2, 3, 0.5)
+    behind('you', -0.2, -3, 0.5)
     frame()
-    const reach = mirrorReach(reachFor(96, 20))
-    const a = at('earth')
-    const b = at('you')
-    expect(boxesOverlap(markerBox(a.x, a.y, reach), markerBox(b.x, b.y, reach))).toBe(false)
+    expect(at('earth').y).toBeCloseTo(26, 6)
+    expect(at('earth').x).toBeGreaterThan(26)
+    expect(at('earth').x).toBeLessThan(W - 26)
+    expect(at('you').y).toBeGreaterThan(H / 2)
+  })
+
+  it('never stands on the hotbar or the pad, whatever its height, on either side', () => {
+    for (let y = -4; y <= 4; y += 0.1) {
+      for (const x of [0.5, -0.5]) {
+        behind('earth', x, y, 1)
+        frame()
+        const box = boxOf('earth')
+        expect(boxesOverlap(box, HOTBAR), `y ${y} x ${x}`).toBe(false)
+        expect(boxesOverlap(box, PAD), `y ${y} x ${x}`).toBe(false)
+      }
+    }
+  })
+})
+
+describe('markers on the same edge', () => {
+  it('stack in their order round the edge, and trade places as they pass', () => {
+    // Both level-ish on the left; Earth a little higher than you.
+    behind('earth', -0.5, 0.02, 1)
+    behind('you', -0.5, 0, 1)
+    frame()
+    expect(boxesOverlap(boxOf('earth'), boxOf('you'))).toBe(false)
+    // Up the left side is round the edge's end: the higher one is further round.
+    expect(at('earth').y).toBeLessThan(at('you').y)
+    behind('earth', -0.5, -0.02, 1)
+    frame()
+    expect(boxesOverlap(boxOf('earth'), boxOf('you'))).toBe(false)
+    expect(at('earth').y).toBeGreaterThan(at('you').y)
+  })
+
+  it('keeps a marker behind you clear of a chevron on the same edge', () => {
+    behind('earth', 0.5, 0, 1)
+    // You, in front and off to the right at the same height: a chevron on the right edge.
+    place('you', { behind: false, ...dir(1, 0, -0.2), x: 5, y: 0 })
+    frame()
+    expect(markers.get('you')!.dataset.mode).toBe('off')
+    expect(markers.get('earth')!.dataset.mode).toBe('back')
+    expect(boxesOverlap(boxOf('earth'), boxOf('you'))).toBe(false)
   })
 })
 
 describe('a target in front', () => {
-  it('is never pinned: the ring on screen, the chevron off it', () => {
-    place('earth', { behind: true, yaw: 150 * DEG })
+  it('is never pinned: the ring on screen, the chevron off it, its name on the screen', () => {
+    behind('earth', 0.5, 0, 1)
     frame()
     expect(markers.get('earth')!.dataset.mode).toBe('back')
-    // Round in front and on screen: the ring, no side.
-    place('earth', { onScreen: true, behind: false, x: 0.2, y: 0.1, yaw: 10 * DEG })
+    place('earth', { onScreen: true, x: 0.2, y: 0.1, ...dir(0.1, 0, -1) })
     frame()
     expect(markers.get('earth')!.dataset.mode).toBe('on')
     expect(markers.get('earth')!.dataset.side).toBe('')
-    // In front but out of frame: the chevron along its bearing.
-    place('earth', { onScreen: false, behind: false, x: 3, y: 0.1, yaw: 70 * DEG })
+    expect(markers.get('earth')!.dataset.flip).toBe('no')
+    // Out of frame to the right: the chevron, its name left of it.
+    place('earth', { x: 3, y: 0.1, ...dir(1, 0, -1) })
     frame()
     expect(markers.get('earth')!.dataset.mode).toBe('off')
     expect(markers.get('earth')!.dataset.side).toBe('')
+    expect(markers.get('earth')!.dataset.flip).toBe('yes')
   })
+})
 
-  it('starts afresh behind: a side held before it came round in front is forgotten', () => {
-    place('earth', { behind: true, yaw: 170 * DEG })
+describe('the HUD the edge markers keep clear of', () => {
+  const guardWatch = (): Array<boolean> => watches.calls.filter(([, who]) => who === 'guards').map(([on]) => on)
+
+  it('is measured only while a marker stands on the edge, and a little after', () => {
+    place('earth', { onScreen: true, x: 0, y: 0, ...dir(0, 0, -1) })
+    place('you', { onScreen: true, x: 0.1, y: 0, ...dir(0, 0, -1) })
     frame()
-    place('earth', { onScreen: true, x: 0, y: 0, yaw: 0 })
+    expect(guardWatch()).toEqual([])
+    behind('earth', 0.5, 0, 1)
     frame()
-    // Now behind just left of straight behind: the sign decides, not the old right.
-    place('earth', { behind: true, yaw: -179 * DEG })
     frame()
-    expect(markers.get('earth')!.dataset.side).toBe('left')
+    expect(guardWatch()).toEqual([true])
+    place('earth', { onScreen: true, x: 0, y: 0, ...dir(0, 0, -1) })
+    for (let i = 0; i < 60; i++) frame()
+    expect(guardWatch()).toEqual([true])
+    for (let i = 0; i < 100; i++) frame()
+    expect(guardWatch()).toEqual([true, false])
   })
 })
 
 describe('the frame loop', () => {
   it('moves the markers without rendering them again', () => {
-    place('earth', { behind: true, yaw: 150 * DEG })
+    behind('earth', 0.5, 0, 1)
     place('you', { onScreen: true, x: 0, y: 0 })
     frame()
     const rendered = profileReads.n
     expect(rendered).toBeGreaterThan(0)
     for (let i = 0; i < 240; i++) {
-      const yaw = (i * 7 % 360 - 180) * DEG
-      place('earth', { behind: Math.abs(yaw) > Math.PI / 2, onScreen: Math.abs(yaw) < 20 * DEG, x: yaw, y: 0, yaw, rise: Math.sin(i / 9) })
-      place('you', { behind: i % 2 === 0, yaw: i % 2 ? 179 * DEG : -179 * DEG })
+      const a = (i * 7 % 360) * Math.PI / 180
+      behind('earth', Math.sin(a), Math.sin(i / 9), -Math.cos(a))
+      place('you', { behind: i % 2 === 0, ...dir(i % 2 ? 0.01 : -0.01, 0, 1) })
       frame()
     }
     expect(profileReads.n).toBe(rendered)

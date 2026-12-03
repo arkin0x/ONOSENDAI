@@ -1,187 +1,250 @@
 /**
- * behindMarker.test.ts: a target behind you is pointed at from the left or
- * the right edge, the way you would turn to face it, and the side holds
- * while the target is nearly straight behind (lib/behindMarker). Its height
- * stays clear of the hotbar and the pad at that edge, and of the other
- * markers pinned there.
+ * behindMarker.test.ts: a target behind you is pointed at the way you would
+ * turn (lib/behindMarker). Level with you it stands on the left or the right
+ * edge, by the sign of its sideways share; mostly above or below it stands
+ * on the top or the foot, as the chevron did. Whether it counts as behind,
+ * and its side, are both held a little past the turning point, so a target
+ * near the camera's side, straight behind, or straight above or below does
+ * not flick the marker between edges. At the camera's side its bearing is
+ * the chevron's, so the handover does not leap. Every marker on the edge
+ * moves along it clear of the HUD and of the markers before it.
  */
 import { describe, expect, it } from 'vitest'
 import { PerspectiveCamera, Vector3 } from 'three'
-import { BEHIND_FLIP, backY, clearY, pickSide, pinBehind, viewBearing, type PinFrame } from '../behindMarker'
-import { boxesOverlap, markerBox, type Reach } from '../markerClear'
+import {
+  BEHIND_BAND, SIDE_DEAD, backDirection, backMode, edgeRect, flipFrom, freeSpans, mirrorReach, onFrame,
+  perimeterClear, perimeterOf, pickSide, pointAt, type BackSide,
+} from '../behindMarker'
+import { boxesOverlap, edgePlace, markerBox, type Reach } from '../markerClear'
 import type { Box } from '../coverBand'
 
-/** A camera at the origin looking down -z, as the scene's rig leaves it for a level view. */
-function camera(): PerspectiveCamera {
-  const c = new PerspectiveCamera(55, 375 / 812, 0.1, 6000)
-  c.position.set(0, 0, 0)
+const DEG = Math.PI / 180
+const INSET = 26
+/** A marker's reach with its name to the right: chevron plus a 96px name. */
+const REACH: Reach = { left: -10, top: -12, right: 114, bottom: 12 }
+const CHEVRON: Reach = { left: -10, top: -10, right: 10, bottom: 10 }
+
+/** A level camera at the origin looking down -z, as the rig leaves it. */
+function camera(w: number, h: number): PerspectiveCamera {
+  const c = new PerspectiveCamera(55, w / h, 0.1, 6000)
   c.lookAt(0, 0, -10)
   c.updateMatrixWorld()
   return c
 }
 
-function bearingOf(c: PerspectiveCamera, x: number, y: number, z: number): ReturnType<typeof viewBearing> {
-  const v = new Vector3(x, y, z).applyMatrix4(c.matrixWorldInverse)
-  return viewBearing(v.x, v.y, v.z)
+/** The unit vector toward a world point, in the camera's frame. */
+function unit(c: PerspectiveCamera, x: number, y: number, z: number): Vector3 {
+  return new Vector3(x, y, z).applyMatrix4(c.matrixWorldInverse).normalize()
 }
 
-const DEG = Math.PI / 180
+/** Where the chevron stands for a point off screen, as TargetProjector and Targets put it (the mirror undone behind). */
+function chevronAt(c: PerspectiveCamera, w: number, h: number, p: Vector3): { x: number; y: number } {
+  const v = p.clone().applyMatrix4(c.matrixWorldInverse)
+  const q = p.clone().project(c)
+  const behind = v.z >= 0
+  const sx = behind ? -q.x : q.x
+  const sy = behind ? -q.y : q.y
+  return edgePlace(w, h, w / 2, h / 2, ((sx + 1) / 2) * w, ((1 - sy) / 2) * h, INSET, [], REACH, CHEVRON)
+}
 
-describe('the yaw to a target', () => {
-  it('is plus to the right, minus to the left, and past 90 degrees behind', () => {
-    const c = camera()
-    expect(bearingOf(c, 0, 0, -10).yaw).toBeCloseTo(0, 9)
-    expect(bearingOf(c, 10, 0, 0).yaw).toBeCloseTo(Math.PI / 2, 9)
-    expect(bearingOf(c, -10, 0, 0).yaw).toBeCloseTo(-Math.PI / 2, 9)
-    // Behind and a little right: just under +180 degrees.
-    const backRight = bearingOf(c, 1, 0, 10).yaw
-    expect(backRight).toBeGreaterThan(Math.PI / 2)
-    expect(backRight).toBeLessThan(Math.PI)
-    const backLeft = bearingOf(c, -1, 0, 10).yaw
-    expect(backLeft).toBeLessThan(-Math.PI / 2)
+/** Where the marker for a target behind you stands, before the HUD moves it. */
+function backAt(c: PerspectiveCamera, w: number, h: number, v: Vector3, side: BackSide): { x: number; y: number } {
+  const lens = { x: c.projectionMatrix.elements[0], y: c.projectionMatrix.elements[5] }
+  const d = backDirection(v.x, v.y, v.z, side, lens, w, h)
+  return edgePlace(w, h, w / 2, h / 2, w / 2 + d.dx, h / 2 + d.dy, INSET, [], REACH, CHEVRON)
+}
+
+describe('whether a target counts as behind you', () => {
+  it('is decided by the side of the camera it is on the first time', () => {
+    expect(backMode(null, 0.5)).toBe(true)
+    expect(backMode(null, -0.5)).toBe(false)
   })
 
-  it('follows the camera as it turns: a target straight behind is the short way round on the side you turned', () => {
-    const c = camera()
-    // Turned a little left: the target behind is nearer turning on round to the left.
-    c.lookAt(-1, 0, -10)
-    c.updateMatrixWorld()
-    expect(bearingOf(c, 0, 0, 10).yaw).toBeLessThan(0)
-    c.lookAt(1, 0, -10)
-    c.updateMatrixWorld()
-    expect(bearingOf(c, 0, 0, 10).yaw).toBeGreaterThan(0)
+  it('is held across the camera\'s side, inside the band, either way', () => {
+    // Just behind the side: still in front if it was; just in front: still behind if it was.
+    expect(backMode(false, BEHIND_BAND / 2)).toBe(false)
+    expect(backMode(true, -BEHIND_BAND / 2)).toBe(true)
+    // A target hovering over the camera, its z jittering about zero, keeps what it had.
+    for (const start of [true, false]) {
+      let back: boolean = start
+      for (const vz of [0.01, -0.02, 0.03, -0.01, 0.005, -0.04]) back = backMode(back, vz)
+      expect(back).toBe(start)
+    }
   })
 
-  it('measures height as rise over the level distance, and stays finite straight above', () => {
-    const c = camera()
-    expect(bearingOf(c, 0, 10, 10).rise).toBeCloseTo(1, 9)
-    expect(bearingOf(c, 0, -5, 10).rise).toBeCloseTo(-0.5, 9)
-    expect(Number.isFinite(viewBearing(0, 3, 0).rise)).toBe(true)
-    expect(viewBearing(0, 0, 0).rise).toBe(0)
+  it('changes once the target is past the band', () => {
+    expect(backMode(false, BEHIND_BAND * 1.2)).toBe(true)
+    expect(backMode(true, -BEHIND_BAND * 1.2)).toBe(false)
   })
 })
 
-describe('which edge a target behind you is pinned to', () => {
-  it('takes the side from the sign of the yaw when it has none yet', () => {
-    expect(pickSide(null, 150 * DEG)).toBe('right')
-    expect(pickSide(null, -150 * DEG)).toBe('left')
-    expect(pickSide(null, 179.9 * DEG)).toBe('right')
-    expect(pickSide(null, -179.9 * DEG)).toBe('left')
+describe('which side a target behind you is on', () => {
+  it('takes the side from the sign of its sideways share when it has none yet', () => {
+    expect(pickSide(null, 0.4)).toBe('right')
+    expect(pickSide(null, -0.4)).toBe('left')
+    expect(pickSide(null, 0.001)).toBe('right')
   })
 
-  it('keeps its side while the target wobbles across straight behind, inside the band', () => {
-    const inside = Math.PI - BEHIND_FLIP / 2
-    expect(pickSide('right', -inside)).toBe('right')
-    expect(pickSide('left', inside)).toBe('left')
-    // A jitter of a few degrees either side of 180 never flips it.
-    let side = pickSide(null, 178 * DEG)
-    for (const yaw of [-179, 178, -177, 179.5, -178.5, 177]) side = pickSide(side, yaw * DEG)
+  it('keeps its side while the target wobbles across straight behind', () => {
+    let side = pickSide(null, 0.1)
+    for (const vx of [-0.05, 0.02, -0.2, 0.1, -SIDE_DEAD * 0.9]) side = pickSide(side, vx)
     expect(side).toBe('right')
   })
 
-  it('crosses once the target is past the band on the other side', () => {
-    const outside = Math.PI - BEHIND_FLIP * 1.5
-    expect(pickSide('right', -outside)).toBe('left')
-    expect(pickSide('left', outside)).toBe('right')
+  it('keeps its side for a target nearly straight above or below, whatever way it drifts round', () => {
+    // Straight above: the sideways share is tiny however the level part turns.
+    let side = pickSide(null, -0.01)
+    for (let i = 0; i < 50; i++) side = pickSide(side, Math.sin(i) * 0.02)
+    expect(side).toBe('left')
   })
 
-  it('never holds a side against a target well round to the other side', () => {
-    expect(pickSide('left', 100 * DEG)).toBe('right')
-    expect(pickSide('right', -100 * DEG)).toBe('left')
-  })
-})
-
-describe('the height on the edge', () => {
-  it('is the picture middle for a level target, higher for one above, lower for one below', () => {
-    expect(backY(375, 187.5, 406, 'left', 0, 26)).toBe(406)
-    expect(backY(375, 187.5, 406, 'left', 0.5, 26)).toBeLessThan(406)
-    expect(backY(375, 187.5, 406, 'right', -0.5, 26)).toBeGreaterThan(406)
-  })
-
-  it('meets the chevron where a target passes the side of the camera', () => {
-    // A target just beside the camera at rise r: in front, its chevron on the
-    // right edge stands at cy - r * (distance to the edge), the slope its
-    // projection makes there (lib/markerClear edgePlace).
-    const w = 1440, cx = 720, cy = 450, inset = 26, r = 0.2
-    const c = new PerspectiveCamera(55, w / 900, 0.1, 6000)
-    c.lookAt(0, 0, -10)
-    c.updateMatrixWorld()
-    const p = new Vector3(10, 10 * r, -0.01).project(c)
-    const sx = ((p.x + 1) / 2) * w
-    const sy = ((1 - p.y) / 2) * 900
-    const t = (w - inset - cx) / (sx - cx)
-    const chevronY = cy + (sy - cy) * t
-    expect(backY(w, cx, cy, 'right', r, inset)).toBeCloseTo(chevronY, 0)
+  it('crosses once the target is past the dead band', () => {
+    expect(pickSide('right', -SIDE_DEAD * 1.1)).toBe('left')
+    expect(pickSide('left', SIDE_DEAD * 1.1)).toBe('right')
   })
 })
 
-/** A marker's reach on the left edge: chevron plus a name to its right. */
-const REACH: Reach = { left: -10, top: -12, right: 120, bottom: 12 }
+describe('the way a marker behind you points', () => {
+  const w = 375, h = 812
+  const c = camera(w, h)
+  const lens = { x: c.projectionMatrix.elements[0], y: c.projectionMatrix.elements[5] }
 
-describe('clear of the HUD', () => {
-  // A phone, 375 by 812: the hotbar across the foot and the pad on the left above it.
-  const hotbar: Box = { left: 8, top: 700, right: 367, bottom: 744 }
-  const pad: Box = { left: 0, top: 520, right: 170, bottom: 700 }
-
-  it('moves up out of the hotbar and the pad, to the nearest clear height', () => {
-    // The band a phone's markers keep to: 12% down to 75% of the height.
-    const y = clearY(690, 97, 609, 26, REACH, [hotbar, pad])
-    const box = markerBox(26, y, REACH)
-    expect(boxesOverlap(box, hotbar)).toBe(false)
-    expect(boxesOverlap(box, pad)).toBe(false)
-    expect(y).toBeLessThanOrEqual(pad.top - REACH.bottom)
+  it('is sideways for a target level and behind, on its side', () => {
+    const v = unit(c, 0.3, 0, 10)
+    const r = backDirection(v.x, v.y, v.z, 'right', lens, w, h)
+    expect(r.dx).toBeGreaterThan(0)
+    expect(Math.abs(r.dy)).toBeLessThan(1e-9)
+    expect(backDirection(v.x, v.y, v.z, 'left', lens, w, h).dx).toBeLessThan(0)
+    const p = backAt(c, w, h, v, 'right')
+    expect(p.x).toBeCloseTo(w - INSET, 6)
   })
 
-  it('stays where it wants to be when nothing at its edge is in the way', () => {
-    expect(clearY(400, 100, 700, 26, REACH, [hotbar, pad])).toBe(400)
-    // A box across the screen from it is no reason to move.
-    expect(clearY(600, 100, 700, 26, REACH, [{ left: 300, top: 560, right: 375, bottom: 640 }])).toBe(600)
+  it('is up or down, on the top or the foot, for a target mostly above or below', () => {
+    const above = backAt(c, w, h, unit(c, 0.2, 10, 3), 'right')
+    expect(above.y).toBeCloseTo(INSET, 6)
+    const below = backAt(c, w, h, unit(c, -0.2, -10, 3), 'left')
+    expect(below.y).toBeCloseTo(h - INSET, 6)
   })
 
-  it('keeps to the band', () => {
-    expect(clearY(5, 100, 600, 26, REACH, [])).toBe(100)
-    expect(clearY(900, 100, 600, 26, REACH, [])).toBe(600)
+  it('stays put on the top for a target hovering straight over the camera, however it jitters', () => {
+    // A target just over the camera's eye: its x and z flick sign every frame.
+    let back: boolean | null = null
+    let side: BackSide | null = null
+    let prev: { x: number; y: number } | null = null
+    for (let i = 0; i < 200; i++) {
+      const v = new Vector3(Math.sin(i * 1.7) * 0.02, 1, Math.cos(i * 2.3) * 0.02).normalize()
+      back = backMode(back, v.z)
+      side = back ? pickSide(side, v.x) : null
+      const p = side ? backAt(c, w, h, v, side) : chevronAt(c, w, h, new Vector3(v.x, v.y, v.z))
+      expect(p.y, `frame ${i}`).toBeCloseTo(INSET, 6)
+      if (prev) expect(Math.abs(p.x - prev.x), `frame ${i}`).toBeLessThan(12)
+      prev = p
+    }
   })
 
-  it('never stands on the hotbar, wherever the target is, on either edge', () => {
-    const f: PinFrame = { width: 375, height: 812, cx: 187.5, cy: 406, inset: 26, lo: 97, hi: 786 }
-    const mirror: Reach = { left: -REACH.right, top: REACH.top, right: -REACH.left, bottom: REACH.bottom }
-    for (let r = -6; r <= 6; r += 0.05) {
-      for (const side of ['left', 'right'] as const) {
-        const reach = side === 'right' ? mirror : REACH
-        const p = pinBehind(f, side, r, reach, [hotbar, pad], (_y, edgeX) => edgeX)
-        expect(boxesOverlap(markerBox(p.x, p.y, reach), hotbar), `${side} rise ${r}`).toBe(false)
-        expect(boxesOverlap(markerBox(p.x, p.y, reach), pad), `${side} rise ${r}`).toBe(false)
+  it('meets the chevron at the camera\'s side: no leap where it hands over', () => {
+    for (const [W, H] of [[375, 812], [1440, 900]]) {
+      const cam = camera(W, H)
+      for (const rise of [-2, -0.5, 0, 0.3, 1, 4]) {
+        // The handover is BEHIND_BAND past the side, going round either way.
+        const past = Math.asin(BEHIND_BAND)
+        for (const [yaw, side] of [[90 * DEG + past, 'right'], [-(90 * DEG + past), 'left']] as const) {
+          const world = new Vector3(Math.sin(yaw), rise, -Math.cos(yaw))
+          const chevron = chevronAt(cam, W, H, world)
+          const pinned = backAt(cam, W, H, unit(cam, world.x, world.y, world.z), side)
+          expect(Math.hypot(chevron.x - pinned.x, chevron.y - pinned.y), `${W}x${H} rise ${rise} ${side}`).toBeLessThan(W * 0.06)
+        }
+        // Exactly at the side, it is the same place.
+        const world = new Vector3(1, rise, -1e-6)
+        const a = chevronAt(cam, W, H, world)
+        const b = backAt(cam, W, H, unit(cam, world.x, world.y, world.z), 'right')
+        expect(Math.hypot(a.x - b.x, a.y - b.y), `${W}x${H} rise ${rise} at the side`).toBeLessThan(0.5)
       }
     }
   })
+})
 
-  it('points out of the screen on its side', () => {
-    const f: PinFrame = { width: 375, height: 812, cx: 187.5, cy: 406, inset: 26, lo: 97, hi: 609 }
-    expect(pinBehind(f, 'right', 0, REACH, [], (_y, x) => x)).toMatchObject({ x: 349, angle: 0 })
-    expect(pinBehind(f, 'left', 0, REACH, [], (_y, x) => x)).toMatchObject({ x: 26, angle: Math.PI })
+describe('the frame round the screen', () => {
+  const r = edgeRect(375, 812, INSET)
+
+  it('goes round clockwise from the top left, and back', () => {
+    expect(perimeterOf(r, INSET, INSET)).toBe(0)
+    const corners = [[349, 26], [349, 786], [26, 786]] as const
+    let last = 0
+    for (const [x, y] of corners) {
+      const p = perimeterOf(r, x, y)
+      expect(p).toBeGreaterThan(last)
+      expect(pointAt(r, p)).toEqual({ x, y })
+      last = p
+    }
+    expect(pointAt(r, r.length + 5)).toEqual(pointAt(r, 5))
+    expect(onFrame(r, 349, 400)).toBe(true)
+    expect(onFrame(r, 200, 400)).toBe(false)
   })
 
-  it('stands beside a side column, and clear of the HUD where it then stands', () => {
-    const f: PinFrame = { width: 1440, height: 900, cx: 720, cy: 450, inset: 26, lo: 108, hi: 675 }
-    // A column covering the left edge stops the slide at x = 300; a chat box sits just right of it at the middle.
-    const chat: Box = { left: 290, top: 420, right: 600, bottom: 520 }
-    const p = pinBehind(f, 'left', 0, REACH, [chat], (_y, edgeX) => Math.max(edgeX, 300))
-    expect(p.x).toBe(300)
-    expect(boxesOverlap(markerBox(p.x, p.y, REACH), chat)).toBe(false)
+  it('finds the free stretches along a side', () => {
+    expect(freeSpans('y', 26, 26, 786, REACH, [{ left: 0, top: 500, right: 100, bottom: 700 }], 4)).toEqual([[26, 484], [716, 786]])
+    // A box across the screen from that side is no reason to move.
+    expect(freeSpans('y', 26, 26, 786, REACH, [{ left: 300, top: 500, right: 375, bottom: 700 }], 4)).toEqual([[26, 786]])
+  })
+})
+
+describe('a marker on the edge, clear of the HUD', () => {
+  const w = 375, h = 812
+  const r = edgeRect(w, h, INSET)
+  // A phone: the hotbar across the foot, the pad on the right above it, the chips top left, the compass top right.
+  const hotbar: Box = { left: 8, top: 700, right: 367, bottom: 744 }
+  const pad: Box = { left: 230, top: 540, right: 375, bottom: 700 }
+  const chips: Box = { left: 8, top: 12, right: 150, bottom: 120 }
+  const compass: Box = { left: 280, top: 12, right: 365, bottom: 130 }
+  const hud = [hotbar, pad, chips, compass]
+  const reachAt = (s: { flip: boolean }): Reach => (s.flip ? mirrorReach(REACH) : REACH)
+
+  it('stays where it is when nothing is in the way', () => {
+    expect(perimeterClear(r, w, INSET, 400, REACH, hud)).toEqual({ x: INSET, y: 400, flip: false })
   })
 
-  it('stacks markers on one edge instead of piling them up', () => {
-    const f: PinFrame = { width: 375, height: 812, cx: 187.5, cy: 406, inset: 26, lo: 97, hi: 609 }
-    const blocks: Box[] = []
+  it('moves along the edge out of the pad, the hotbar, the chips and the compass, wherever it starts', () => {
+    for (let p = 0; p < r.length; p += 7) {
+      const at = pointAt(r, p)
+      const s = perimeterClear(r, w, at.x, at.y, REACH, hud)
+      expect(s, `from ${p}`).not.toBeNull()
+      expect(onFrame(r, s!.x, s!.y)).toBe(true)
+      const box = markerBox(s!.x, s!.y, reachAt(s!))
+      for (const b of hud) expect(boxesOverlap(box, b), `from ${p} at ${s!.x},${s!.y}`).toBe(false)
+    }
+  })
+
+  it('goes round the corner when its whole side is taken', () => {
+    // The whole right side covered: a marker there moves onto the top or the foot.
+    const column: Box = { left: 300, top: 0, right: 375, bottom: 812 }
+    const s = perimeterClear(r, w, w - INSET, 400, REACH, [column])!
+    expect(s.x).toBeLessThan(w - INSET)
+    expect(boxesOverlap(markerBox(s.x, s.y, reachAt(s)), column)).toBe(false)
+  })
+
+  it('puts the name left of the chevron near the right side, so it stays on the screen', () => {
+    const right = perimeterClear(r, w, w - INSET, 400, REACH, [])!
+    expect(right.flip).toBe(true)
+    const markerRight = right.x + mirrorReach(REACH).right
+    expect(markerRight).toBeLessThanOrEqual(w)
+    expect(perimeterClear(r, w, INSET, 400, REACH, [])!.flip).toBe(false)
+    expect(perimeterClear(r, w, flipFrom(w, REACH) + 5, INSET, REACH, [])!.flip).toBe(true)
+  })
+
+  it('stacks markers that want the same place, each clear of the ones before', () => {
+    const taken: Box[] = [...hud]
     const placed: Box[] = []
-    // Five people all level and straight behind: the same wanted height.
-    for (let i = 0; i < 5; i++) {
-      const p = pinBehind(f, 'left', 0, REACH, blocks, (_y, x) => x)
-      const box = markerBox(p.x, p.y, REACH)
+    for (let i = 0; i < 6; i++) {
+      const s = perimeterClear(r, w, INSET, 400, REACH, taken)!
+      const box = markerBox(s.x, s.y, reachAt(s))
       for (const other of placed) expect(boxesOverlap(box, other)).toBe(false)
       placed.push(box)
-      blocks.push(box)
+      taken.push(box)
     }
+  })
+
+  it('says so when there is nowhere clear', () => {
+    expect(perimeterClear(r, w, INSET, 400, REACH, [{ left: 0, top: 0, right: w, bottom: h }])).toBeNull()
   })
 })

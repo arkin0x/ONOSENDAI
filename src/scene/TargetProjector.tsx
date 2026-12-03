@@ -32,10 +32,9 @@ import { useMemo } from 'react'
 import { Box3, Vector3, type Camera, type Object3D } from 'three'
 
 import { placeCentre, pointCentre, stepFor, type Position, type ViewAxes } from '../lib/space'
-import { drawnAvatars, targetScreens, viewAxis, type CyberTarget } from '../lib/targets'
+import { drawnAvatars, targetScreens, viewAxis, viewLens, type CyberTarget } from '../lib/targets'
 import { viewAxisNdc } from '../lib/coverBand'
 import { labelAnchor, type LabelAnchor } from '../lib/avatarLabel'
-import { viewBearing } from '../lib/behindMarker'
 import { committedAnchor } from '../lib/renderFrame'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 
@@ -126,6 +125,8 @@ export function TargetProjector({ axes, targets }: Props): null {
       : state.size.height / (2 * Math.tan((cam.fov * Math.PI) / 360))
     // The picture's middle: off the window's while BUILD shifts the lens.
     const axis = viewAxisNdc(state.camera.projectionMatrix, viewAxis)
+    viewLens.x = state.camera.projectionMatrix.elements[0]
+    viewLens.y = state.camera.projectionMatrix.elements[5]
 
     for (const t of targets) {
       const [x, y, z] = targetPoint(t, origin, s.scaleExp, axes)
@@ -143,10 +144,10 @@ export function TargetProjector({ axes, targets }: Props): null {
       // appeared above you on one side of the sky and below you on the other.
       toTarget.copy(scratch).sub(cam.position)
       const behind = toTarget.dot(forward) <= 0
-      // Which way round to turn and how high, in the camera's own frame: a
-      // target behind is pinned to the side edge that way (lib/behindMarker).
+      // Which way round to turn to face it, in the camera's own frame: a
+      // target behind you is pointed at that way (lib/behindMarker).
       inView.copy(scratch).applyMatrix4(state.camera.matrixWorldInverse)
-      const { yaw, rise } = viewBearing(inView.x, inView.y, inView.z)
+      const len = inView.length() || 1
 
       scratch.project(state.camera)
       // project() genuinely does mirror x and y behind the camera, because the
@@ -178,8 +179,9 @@ export function TargetProjector({ axes, targets }: Props): null {
         y: sy,
         onScreen: !behind && Math.abs(sx) <= 1 && Math.abs(sy) <= 1,
         behind,
-        yaw,
-        rise,
+        vx: inView.x / len,
+        vy: inView.y / len,
+        vz: inView.z / len,
         distance,
         px: t.radius === undefined
           ? 0

@@ -435,9 +435,10 @@ export default function App(): JSX.Element {
   // does nothing (it used to fold the hidden pad: review of #370).
   const tv = useTv((s) => s.on)
   useCanvasTap(onSceneTap, !crowded && !tv)
-  // A marker pinned to a side edge for a target behind you stands clear of the chips and the compass (hooks/useCover useGuard).
+  // A target marker on the screen's edge stands clear of the chips, the compass while it shows, and the menu button (hooks/useCover useGuard).
   const chipsGuard = useGuard()
-  const compassGuard = useGuard()
+  const compassGuard = useGuard(!compassHidden)
+  const menuGuard = useGuard()
 
   if (tv || tvLanding) {
     return (
@@ -638,6 +639,7 @@ export default function App(): JSX.Element {
       {/* A brought key that needs its password, over everything: nothing signs until it is answered (hud/KeyLock.tsx). */}
       <KeyLockGate />
       <button
+        ref={menuGuard}
         className={`hamburger-menu${veil('menu')}`}
         onContextMenu={(e) => e.preventDefault()}
         onClick={() => setPanelsOpen((open) => !open)}

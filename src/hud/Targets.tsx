@@ -19,21 +19,28 @@
  * going under them (lib/markerClear). A target on screen but behind a panel
  * is pointed at from the panel's edge the same way.
  *
- * Behind you, a marker stands on the left or the right edge, the way you
- * would turn to face it, at a height that follows the target's, and clear
- * of the pad, the hotbar, the chips and the other markers pinned there
- * (lib/behindMarker). A target nearly straight behind keeps its side until
- * it is well past, so the marker does not flick from edge to edge. As the
- * target comes round in front, the same marker becomes the chevron, then
- * the ring: one element, moved, never a second one put up.
+ * Behind you, a marker points the way you would turn to face the target:
+ * the left or the right edge for one level with you, the top or the foot
+ * for one mostly above or below (lib/behindMarker). Whether it is behind and
+ * which side it is on are both held a little past the turning point, so a
+ * target nearly straight behind, above or below does not flick the marker
+ * between edges. At the camera's side its bearing is the chevron's, so it
+ * hands over without a leap: one element, moved, never a second one put up.
+ *
+ * Every marker that ends on the screen's edge, a chevron or one for a target
+ * behind you, then moves along the edge to the nearest place clear of the
+ * HUD standing there (the pad, the hotbar, the chips, the compass, the menu
+ * button, the open chat) and of the markers already placed, in their order
+ * round the edge, so they stack instead of piling up. Near the right side
+ * the name stands left of the chevron, on the screen.
  */
 
 import { useEffect, useRef } from 'react'
 import { formatDistance } from 'sno-core/scale'
-import { targetScreens, viewAxis, type CyberTarget } from '../lib/targets'
+import { targetScreens, viewAxis, viewLens, type CyberTarget, type TargetScreen } from '../lib/targets'
 import { labelDrop } from '../lib/avatarLabel'
 import { edgePlace, hiddenByCover, markerBox, type Reach } from '../lib/markerClear'
-import { pickSide, pinBehind, type BackSide, type PinFrame } from '../lib/behindMarker'
+import { backDirection, backMode, edgeRect, flipFrom, mirrorReach, onFrame, perimeterClear, perimeterOf, pickSide, type BackSide } from '../lib/behindMarker'
 import type { Box, Cover } from '../lib/coverBand'
 import { readCovers, readGuards, setCoverWatch } from '../hooks/useCover'
 import { useWorkshop } from '../store/useWorkshop'
@@ -71,21 +78,11 @@ export function reachFor(bodyWidth: number, bodyHeight: number): Reach {
 }
 
 /**
- * The same, turned round for a marker pinned to the right edge, whose name
- * and distance stand left of the chevron (styles.css, data-side).
+ * How long the HUD the edge markers keep clear of is still measured after
+ * the last one leaves the edge, ms: a target hovering at the screen's side
+ * would otherwise start and stop the measuring every few frames.
  */
-export function mirrorReach(r: Reach): Reach {
-  return { left: -r.right, top: r.top, right: -r.left, bottom: r.bottom }
-}
-
-/**
- * The share of the screen's height, from the top and from the foot, that a
- * marker pinned behind you stays out of: the corners, where the chips, the
- * compass and the controls gather, and where a marker reads as pointing up
- * or down rather than round.
- */
-const BACK_BAND_TOP = 0.12
-const BACK_BAND_FOOT = 0.25
+const GUARD_LINGER_MS = 2000
 
 /**
  * How far past a panel's edge a target behind it must come before it is drawn
@@ -111,18 +108,39 @@ interface Written {
   dist: HTMLElement | null
   /** How far the marker reaches off screen, from its name's measured size. */
   reach: Reach
-  /** The edge it is pinned to while its target is behind you, else null (lib/behindMarker pickSide). */
+  /** Whether its target counts as behind you, held (lib/behindMarker backMode); null until first seen off screen. */
+  back: boolean | null
+  /** The side it points to while its target is behind you, else null (lib/behindMarker pickSide). */
   side: BackSide | null
+  /** Its name stands left of the chevron (near the screen's right side). */
+  flip: boolean
   last: {
     transform?: string
     mode?: string
     side?: string
+    flip?: string
     under?: string
     top?: string
     arrow?: string
     ring?: string
     dist?: string
   }
+}
+
+/** Where one marker stands this frame, worked out before anything is written. */
+interface Plan {
+  m: Written
+  s: TargetScreen
+  t: CyberTarget
+  px: number
+  py: number
+  angle: number
+  shown: boolean
+  under: boolean
+  /** On the screen's edge: moved along it clear of the HUD and the markers before it. */
+  edge: boolean
+  /** How far round the edge it wants to stand (lib/behindMarker perimeterOf). */
+  at: number
 }
 
 export function Targets({ targets }: Props): JSX.Element {
@@ -144,20 +162,29 @@ export function Targets({ targets }: Props): JSX.Element {
   // The covers in this layer's pixels, worked out again only when the
   // measurement or the layer's size changes.
   const local = useRef<{ from: readonly Cover[] | null; w: number; h: number; boxes: Box[] }>({ from: null, w: 0, h: 0, boxes: [] })
-  // What a marker pinned behind you keeps clear of, in this layer's pixels, the same way.
+  // What a marker on the edge keeps clear of, in this layer's pixels, the same way.
   const guarded = useRef<{ from: readonly Box[] | null; covers: readonly Cover[] | null; w: number; h: number; boxes: Box[] }>({ from: null, covers: null, w: 0, h: 0, boxes: [] })
+  // Whether that HUD is being measured (hooks/useCover 'guards'), and when a marker last stood on the edge.
+  const guardWatch = useRef({ on: false, seen: 0 })
+  // Each frame's placements, kept and reused so a frame allocates nothing per marker.
+  const plans = useRef<Plan[]>([])
+  const edgeOrder = useRef<Plan[]>([])
 
   // The overlays are measured while there is a marker to keep clear of them
   // (hooks/useCover), and not under the workshop, which covers the scene and
   // stops its frames (review of #508).
   const benchOpen = useWorkshop((s) => s.open)
   const watch = targets.length > 0 && !benchOpen
+  const watching = useRef(watch)
+  watching.current = watch
   useEffect(() => {
     if (!watch) return
     setCoverWatch(true, 'targets')
     return () => { setCoverWatch(false, 'targets') }
   }, [watch])
   useEffect(() => () => {
+    if (guardWatch.current.on) setCoverWatch(false, 'guards')
+    guardWatch.current.on = false
     sizer.current?.disconnect()
     sizer.current = null
     byBody.current.clear()
@@ -208,10 +235,9 @@ export function Targets({ targets }: Props): JSX.Element {
         }
       }
       const boxes = lc.boxes
-      // What a marker pinned behind you keeps clear of, in this layer's
-      // pixels: the guards (the pad, the hotbar, the chips) and the covers
-      // standing on the top or the foot; the side columns stop it the way
-      // they stop a chevron. Worked out again only when they change.
+      // What a marker on the edge keeps clear of, in this layer's pixels:
+      // the guards (the pad, the hotbar, the chips) and every cover the
+      // chevrons keep clear of. Worked out again only when they change.
       const guards = readGuards()
       const lg = guarded.current
       if (lg.from !== guards || lg.covers !== covers || lg.w !== w || lg.h !== h) {
@@ -226,22 +252,21 @@ export function Targets({ targets }: Props): JSX.Element {
           if (c.right > c.left && c.bottom > c.top) lg.boxes.push(c)
         }
         for (const g of guards) put(g)
-        for (const c of covers) if (c.markers !== false && (c.edge === 'top' || c.edge === 'bottom')) put(c.box)
+        for (const c of covers) if (c.markers !== false) put(c.box)
       }
-      // The HUD as above and the markers already pinned this frame, so the
-      // next one on that edge stands clear of them.
-      let blocks: Box[] | null = null
       // The picture's middle, which BUILD's lens shift moves off the window's
       // (lib/targets viewAxis): an off-screen marker points from here.
       const cx = ((viewAxis.x + 1) / 2) * w
       const cy = ((1 - viewAxis.y) / 2) * h
-      // The picture and the band a pinned marker stays in.
-      const frame: PinFrame = {
-        width: w, height: h, cx, cy, inset: EDGE_INSET,
-        lo: Math.max(EDGE_INSET, h * BACK_BAND_TOP),
-        hi: Math.min(h - EDGE_INSET, h * (1 - BACK_BAND_FOOT)),
-      }
+      const rect = edgeRect(w, h, EDGE_INSET)
 
+      // First where each marker would stand on its own; then the ones on
+      // the edge, in their order round it, each clear of the HUD and of
+      // those before it; then the writes.
+      const list = plans.current
+      let n = 0
+      let edges = 0
+      let blocks: Box[] | null = null
       for (const t of targets) {
         const s = targetScreens[t.id]
         if (!s) continue
@@ -257,7 +282,9 @@ export function Targets({ targets }: Props): JSX.Element {
             ring: el.querySelector<HTMLElement>('.target__ring'),
             dist: el.querySelector<HTMLElement>('.target__dist'),
             reach: reachFor(BODY_GUESS, 20),
+            back: null,
             side: null,
+            flip: false,
             last: {},
           }
           kept.set(t.id, m)
@@ -266,7 +293,7 @@ export function Targets({ targets }: Props): JSX.Element {
             sizer.current?.observe(m.body)
           }
         }
-        const { el, body, arrow, ring, dist, last } = m
+        const { last } = m
 
         // The avatar as drawn, when it is drawn and on screen: the marker sits
         // on its middle and the name and picture hang under its lowest point
@@ -287,46 +314,110 @@ export function Targets({ targets }: Props): JSX.Element {
         const shown = (s.onScreen || drawn) && !(boxes.length > 0 && hiddenByCover(px, py, cx, cy, boxes, CHEVRON, margin))
         const under = drawn && shown
 
-        // Behind you: pinned to the side you would turn toward (lib/behindMarker).
-        const back = !shown && s.behind
-        m.side = back ? pickSide(m.side, s.yaw) : null
+        // Behind you, held a little past the camera's side, and which way
+        // round, held a little past straight behind (lib/behindMarker).
+        m.back = shown ? false : backMode(m.back, s.vz)
+        m.side = m.back ? pickSide(m.side, s.vx) : null
         const side = m.side
+        const reach = m.flip ? mirrorReach(m.reach) : m.reach
         if (side) {
-          const reach = side === 'right' ? mirrorReach(m.reach) : m.reach
-          blocks ??= lg.boxes.slice()
-          // A side column stops it short of the edge, at its own height, the
-          // way it stops a chevron (edgePlace along the level line).
-          const p = pinBehind(frame, side, s.rise, reach, blocks, (y, edgeX) => edgePlace(w, h, cx, y, edgeX, y, EDGE_INSET, boxes, reach, CHEVRON).x)
+          // The way round to turn: the target's height against its whole
+          // level distance on its side. At the camera's side this is the
+          // chevron's own bearing.
+          const d = backDirection(s.vx, s.vy, s.vz, side, viewLens, w, h)
+          const p = edgePlace(w, h, cx, cy, cx + d.dx, cy + d.dy, EDGE_INSET, boxes, reach, CHEVRON)
           px = p.x
           py = p.y
           angle = p.angle
-          blocks.push(markerBox(px, py, reach))
         } else if (!shown) {
           // Slide along the true bearing until it meets the frame or a panel,
           // rather than clamping x and y separately. Independent clamps pull
           // anything far off-screen into a corner, so two targets in quite
           // different directions pile up in the same place and the marker
           // stops meaning "that way" (lib/markerClear).
-          const p = edgePlace(w, h, cx, cy, px, py, EDGE_INSET, boxes, m.reach, CHEVRON)
+          const p = edgePlace(w, h, cx, cy, px, py, EDGE_INSET, boxes, reach, CHEVRON)
           px = p.x
           py = p.y
           angle = p.angle
         }
+        const edge = !shown && Number.isFinite(px) && Number.isFinite(py) && onFrame(rect, px, py)
 
+        const plan = list[n] ?? (list[n] = { m, s, t, px: 0, py: 0, angle: 0, shown: false, under: false, edge: false, at: 0 })
+        n++
+        plan.m = m
+        plan.s = s
+        plan.t = t
+        plan.px = px
+        plan.py = py
+        plan.angle = angle
+        plan.shown = shown
+        plan.under = under
+        plan.edge = edge
+        plan.at = edge ? perimeterOf(rect, px, py) : 0
+        if (edge) edges++
+        else if (!shown) {
+          // Stopped beside a panel: the markers on the edge keep clear of it too.
+          m.flip = px > flipFrom(w, m.reach)
+          ;(blocks ??= lg.boxes.slice()).push(markerBox(px, py, m.flip ? mirrorReach(m.reach) : m.reach))
+        } else m.flip = false
+      }
+
+      if (edges > 0) {
+        // Round the edge in order (by id where two want the same place), so
+        // two markers passing each other trade places rather than one
+        // leaping over the other.
+        const order = edgeOrder.current
+        order.length = 0
+        for (let i = 0; i < n; i++) if (list[i].edge) order.push(list[i])
+        order.sort((p, q) => p.at - q.at || (p.t.id < q.t.id ? -1 : p.t.id > q.t.id ? 1 : 0))
+        const taken = blocks ?? (blocks = lg.boxes.slice())
+        for (const plan of order) {
+          const { m } = plan
+          const spot = perimeterClear(rect, w, plan.px, plan.py, m.reach, taken)
+          if (spot) {
+            plan.px = spot.x
+            plan.py = spot.y
+            m.flip = spot.flip
+          } else m.flip = plan.px > flipFrom(w, m.reach)
+          taken.push(markerBox(plan.px, plan.py, m.flip ? mirrorReach(m.reach) : m.reach))
+        }
+      }
+
+      // The HUD the edge markers keep clear of is measured only while one
+      // stands on the edge, and a little after (hooks/useCover).
+      const gw = guardWatch.current
+      const now = performance.now()
+      if (edges > 0 && watching.current) {
+        gw.seen = now
+        if (!gw.on) { gw.on = true; setCoverWatch(true, 'guards') }
+      } else if (gw.on && (!watching.current || now - gw.seen > GUARD_LINGER_MS)) {
+        gw.on = false
+        setCoverWatch(false, 'guards')
+      }
+
+      for (let i = 0; i < n; i++) {
+        const { m, s, px, py, angle, shown, under } = list[i]
+        const { el, body, arrow, ring, dist, last } = m
+        const a = s.avatar
         const transform = `translate(${px}px, ${py}px)`
         if (last.transform !== transform) {
           last.transform = transform
           el.style.transform = transform
         }
-        const mode = shown ? 'on' : side ? 'back' : 'off'
+        const mode = shown ? 'on' : m.side ? 'back' : 'off'
         if (last.mode !== mode) {
           last.mode = mode
           el.dataset.mode = mode
         }
-        const sideText = side ?? ''
+        const sideText = m.side ?? ''
         if (last.side !== sideText) {
           last.side = sideText
           el.dataset.side = sideText
+        }
+        const flipText = !shown && m.flip ? 'yes' : 'no'
+        if (last.flip !== flipText) {
+          last.flip = flipText
+          el.dataset.flip = flipText
         }
         const underText = under ? 'yes' : 'no'
         if (last.under !== underText) {

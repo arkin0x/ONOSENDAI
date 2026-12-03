@@ -61,6 +61,7 @@ import { escapeTop } from '../../hooks/useEscape'
 import { stopSpectating } from '../../lib/spectator'
 import { buildStage, type BuildFacts } from '../../tutorial/buildRoute'
 import { placeSpawn } from '../fixtures/placeSpawn'
+import { useNewcomer } from '../../newcomer/useNewcomer'
 
 const S = () => useCyberspace.getState()
 const B = () => useBuilder.getState()
@@ -88,6 +89,9 @@ function expectHopAt(cursor: { x: bigint; y: bigint; z: bigint }, plane: number)
 
 beforeEach(async () => {
   stopSpectating()
+  // BUILD as a mode, with its old ways out, is the teaching list's (the newcomer view): past the tour, leaving BUILD
+  // lands in MAIN (store/hotbarPlace.ts).
+  useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
   useShards.setState({ pending: null, placedLast: null, deployStatus: 'idle', deployError: null, deployInto: null })
   useWalk.getState().exit()
   B().exit()

@@ -32,6 +32,13 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
   relaySet: () => ['wss://relay.test'],
 }))
 
+// Leaving BUILD past the tour lands in MAIN (store/hotbarPlace.ts), whose shared field asks your follows' relays.
+vi.mock('../../lib/contacts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/contacts')>()),
+  followsOf: async () => [],
+  fetchContacts: async () => [],
+}))
+
 // A server render reads a zustand store's server snapshot, which is its
 // initial state. Here every store's hook reads the live state instead, so a
 // render shows what the store holds now; everything else about the stores

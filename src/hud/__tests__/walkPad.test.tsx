@@ -536,6 +536,11 @@ describe('the pad with the chain status strip up (it is a notice under the statu
 describe('the teaching list keeps the commit slot\'s ways', () => {
   const cls = (b: Btn): string[] => (b.props.className ?? '').split(' ')
   const has = (c: string): boolean => drawn().some((b) => cls(b).includes(c))
+  // The slot's words without its key hint (X): the first text it draws.
+  const words = (b: Btn): string => {
+    const first = (n: unknown): string => typeof n === 'string' ? n : Array.isArray(n) ? first(n[0]) : n && typeof n === 'object' && 'props' in n ? first((n as { props: { children?: unknown } }).props.children) : ''
+    return first(b.props.children)
+  }
   beforeEach(() => { useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }) })
   afterEach(() => { useNewcomer.setState({ record: { seen: [] } }); useViewFly.setState({ flown: false, pad: 0 }) })
 
@@ -544,7 +549,8 @@ describe('the teaching list keeps the commit slot\'s ways', () => {
     expect(has('touchops__walk')).toBe(true)
     useViewFly.setState({ flown: true })
     expect(has('touchops__walk')).toBe(false)
-    expect(find('touchops__cancel').props.children).toBe('RECALL')
+    // The newcomer's plain words name RECALL BACK TO ME.
+    expect(words(find('touchops__cancel'))).toBe('BACK TO ME')
     useViewFly.setState({ flown: false, pad: 1 })
     expect(has('touchops__walk')).toBe(false)
     useViewFly.setState({ pad: 0 })
@@ -556,7 +562,7 @@ describe('the teaching list keeps the commit slot\'s ways', () => {
     useWalk.getState().enter()
     useWalk.getState().press('up')
     useWalk.getState().press('right')
-    expect(find('touchops__cancel').props.children).toBe('STOP')
+    expect(words(find('touchops__cancel'))).toBe('STOP')
     expect(has('touchops__walk')).toBe(false)
     press(find('touchops__cancel'))
     expect(S().walking).toBe(true)

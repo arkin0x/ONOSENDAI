@@ -26,6 +26,13 @@ if (typeof localStorage === 'undefined') {
   }
 }
 
+// Leaving BUILD past the tour lands in MAIN (store/hotbarPlace.ts), whose shared field asks your follows' relays.
+vi.mock('../../lib/contacts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/contacts')>()),
+  followsOf: async () => [],
+  fetchContacts: async () => [],
+}))
+
 vi.mock('../../lib/relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/relay')>()),
   publishMany: vi.fn(async () => ({ ok: true })),

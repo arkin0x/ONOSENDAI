@@ -24,7 +24,7 @@ import { useTerrain } from '../store/useTerrain'
 import { isCompiler, isQuarry } from '../lib/terrain/terrainDb'
 import { heldAt, toolSlot } from '../lib/terrain/hotbarSlots'
 import { blockName } from '../lib/terrain/blocks'
-import { resolveHeld, BLOCKS_FIRST_PERSON, placeHeldFromView } from '../store/hotbarPlace'
+import { resolveHeld, BLOCKS_FIRST_PERSON, buildBlockWhy, placeHeldFromView } from '../store/hotbarPlace'
 import { useViewToggle } from '../store/viewToggle'
 import { useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
@@ -53,8 +53,15 @@ export function sayInView(words: string): void {
   viewLineTimer = setTimeout(() => useViewLine.setState({ words: null }), 3200)
 }
 
-/** A tap on slot `i`: a MOVE waiting goes there; otherwise the slot is chosen (in VIEW a block slot says why it will not place). */
-export function tapSlot(i: number, view = false): void {
+/** Where the bar is: MAIN (first person), a VIEW opened from MAIN, or BUILD's bar. */
+export type HotbarWhere = 'main' | 'view' | 'build'
+
+/**
+ * A tap on slot `i`: a MOVE waiting goes there; otherwise the slot is chosen.
+ * In VIEW a block slot says why it will not place; in BUILD a block slot says
+ * so when the build cursor is past its reach.
+ */
+export function tapSlot(i: number, where: HotbarWhere = 'main'): void {
   const m = useSlotMenu.getState()
   if (m.moving !== null) {
     useSlotMenu.setState({ open: null, moving: null })
@@ -65,11 +72,14 @@ export function tapSlot(i: number, view = false): void {
   const st = useTerrain.getState()
   st.selectSlot(i)
   const id = st.inventory.hotbar[i]
-  if (view && id && !isCompiler(id) && !isQuarry(id)) sayInView(BLOCKS_FIRST_PERSON)
+  const block = !!id && !isCompiler(id) && !isQuarry(id)
+  if (where === 'view' && block) sayInView(BLOCKS_FIRST_PERSON)
+  if (where === 'build' && block) { const why = buildBlockWhy(); if (why) sayInView(why) }
 }
 
 /** One slot's button, with its long press. */
-function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
+function Slot({ i, where }: { i: number; where: HotbarWhere }): JSX.Element {
+  const view = where === 'view'
   const inv = useTerrain((s) => s.inventory)
   const menuOpen = useSlotMenu((s) => s.open === i)
   const moving = useSlotMenu((s) => s.moving)
@@ -84,6 +94,9 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   const thing = e ? resolveHeld(e) : null
   // Blocks place in first person only: in VIEW a block slot is greyed with its slash, in place.
   const blockInView = view && !!id && !tool
+  // In BUILD a block slot past reach (or at another zoom) is dimmed with an amber dot, in place.
+  const buildWhy = useCyberspace((cs) => (where === 'build' ? buildBlockWhy(cs) : null))
+  const blockFar = where === 'build' && !!id && !tool && buildWhy !== null
   // Only a slot holding something has the menu: an empty one has nothing to empty or move.
   const menuable = !tool && (!!id || !!e)
   const label = isCompiler(id) ? `The Compiler, slot ${i + 1}`
@@ -113,6 +126,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   if (i === inv.slot) cls.push('is-on')
   if ((id && !tool && n === 0) || (isQuarry(id) && left === 0) || thing?.missing) cls.push('is-out')
   if (blockInView) cls.push('is-view-off')
+  if (blockFar) cls.push('is-build-far')
   if (menuOpen) cls.push('is-menu')
   if (moving !== null) cls.push(moving === i ? 'is-moving' : 'is-move-target')
   if (over) cls.push('is-over')
@@ -132,7 +146,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
         // The click a long press ends in is the menu's, not a choice.
         if (press.current?.long) { press.current = null; return }
         press.current = null
-        tapSlot(i, view)
+        tapSlot(i, where)
       }}
       aria-label={label}
       aria-pressed={i === inv.slot}
@@ -144,6 +158,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
       <SlotFace inv={inv} i={i} />
       <SlotCount id={id} n={id ? left ?? n : null} />
       {blockInView && <span className="terrain-slot__slash" aria-hidden />}
+      {blockFar && <span className="terrain-slot__dot" aria-hidden />}
     </button>
   )
 }
@@ -179,14 +194,15 @@ function SlotMenu(): JSX.Element | null {
 }
 
 /** The bar: nine slots, the slot menu over it, and whatever sits beside it (`after`: GRAVITY in MAIN). */
-export function HotbarSlots({ view = false, after }: { view?: boolean; after?: JSX.Element }): JSX.Element {
+export function HotbarSlots({ view = false, build = false, after }: { view?: boolean; build?: boolean; after?: JSX.Element }): JSX.Element {
   const n = useTerrain((s) => s.inventory.hotbar.length)
-  // A target marker on the screen's edge stands clear of the hotbar (hooks/useCover useGuard).
-  const guardRef = useGuard()
+  const where: HotbarWhere = build ? 'build' : view ? 'view' : 'main'
+  // A target marker on the screen's edge stands clear of the hotbar at the bottom (hooks/useCover useGuard); BUILD's is in its top bar, which covers the scene already.
+  const guardRef = useGuard(!build)
   return (
-    <div ref={guardRef} className={`terrain-hotbar${view ? ' terrain-hotbar--view' : ''}`} role="toolbar" aria-label="What you carry" data-chat-avoid>
+    <div ref={guardRef} className={`terrain-hotbar${where === 'main' ? '' : ` terrain-hotbar--${where}`}`} role="toolbar" aria-label="What you carry" data-chat-avoid={build ? undefined : true}>
       <SlotMenu />
-      {Array.from({ length: n }, (_, i) => <Slot key={i} i={i} view={view} />)}
+      {Array.from({ length: n }, (_, i) => <Slot key={i} i={i} where={where} />)}
       {after}
     </div>
   )
@@ -230,7 +246,7 @@ export function ViewHotbar(): JSX.Element | null {
       const t = ev.target as HTMLElement | null
       if (t?.closest?.('input, textarea, select, [contenteditable="true"]') || document.querySelector('[aria-modal="true"]')) return
       const i = slotKey(ev.code)
-      if (i !== null) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat) tapSlot(i, true); return }
+      if (i !== null) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat) tapSlot(i, 'view'); return }
       // E places a typed slot at the cursor; with a block or nothing in hand it is left to VIEW's zoom, as before.
       if (ev.code === 'KeyE' && heldAt(useTerrain.getState().inventory, useTerrain.getState().inventory.slot)) {
         ev.preventDefault(); ev.stopImmediatePropagation()

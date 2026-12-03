@@ -210,7 +210,7 @@ describe('the hotbar in VIEW', () => {
     const block = slotButtons(m.all())[0]
     expect(String(block.props.className)).toContain('is-view-off')
     expect(block.children.some((c) => typeof c !== 'string' && String(c.props.className).includes('terrain-slot__slash'))).toBe(true)
-    tapSlot(0, true)
+    tapSlot(0, 'view')
     expect(useViewLine.getState().words).toBe(BLOCKS_FIRST_PERSON)
     const said: string[] = []
     expect(placeHeldFromView((w) => said.push(w))).toBe(true)

@@ -28,7 +28,7 @@
 
 import { create } from 'zustand'
 import type { Plane } from 'cyberspace-core'
-import { useTerrain } from './useTerrain'
+import { cellInReach, offsetOf, terrainSession, useTerrain } from './useTerrain'
 import { useCyberspace } from './useCyberspace'
 import { BUILD_FOCUS_LABEL, useBuilder } from './useBuilder'
 import { copyLinedUp, useShards } from './useShards'
@@ -41,7 +41,10 @@ import { useStash } from '../hud/stash'
 import { startPlaceBlueprint } from '../lib/blueprint/place'
 import { readRecord } from '../lib/blueprint/format'
 import { SEED_DNAS } from '../lib/seeds/seedDnas'
-import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { heldAt, heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { isCompiler } from '../lib/terrain/terrainDb'
+import { buildPlane, type BuildCursorSource } from '../lib/buildCursor'
+import { effectiveModes, TEACHING_MODES } from './modeOrder'
 import type { Position } from '../lib/space'
 
 /** How far a shard or anything else that is not a block places from MAIN, in gibsons (owner, 2026-12-01: 16; also DECK-0009 §6.2's chunk reach). */
@@ -294,4 +297,67 @@ export function nudgeAway(dir: 1 | -1): void {
   if (d[i] === 0n) return
   const sign: 1 | -1 = d[i] > 0n ? 1 : -1
   cs.moveCursor({ axis: (['x', 'y', 'z'] as const)[i], dir: (sign * dir) as 1 | -1 })
+}
+
+// ---- The same hotbar in BUILD (build plan step 4) ----
+
+/** BUILD's line when a block slot cannot place at the build cursor: past reach (DECK-0009 §6.2), or another zoom. */
+export const BLOCKS_IN_REACH = 'BLOCKS within 16 of you'
+export const BLOCKS_AT_ZERO = 'BLOCKS PLACE AT 2^0'
+/** Space or PLACE in BUILD with nothing in hand. */
+export const CHOOSE_FIRST = 'Choose a slot, or a maker in TOOLS.'
+
+/**
+ * Why a block will not go at the build cursor, or null when it can: blocks
+ * are gibsons, so only at 2^0; only in the plane of the ground round you; and
+ * only in a chunk within 16 of you, as in first person. The block's own
+ * checks (a block already there, your own body, a chunk not surveyed) are
+ * TERRAIN's, asked when it is placed (useTerrain `place`).
+ */
+export function buildBlockWhy(cs: BuildCursorSource & { scaleExp: number; cursor: Position } = useCyberspace.getState()): string | null {
+  if (cs.scaleExp !== 0) return BLOCKS_AT_ZERO
+  const s = terrainSession
+  if (!s || buildPlane(cs) !== s.plane) return BLOCKS_IN_REACH
+  return cellInReach(s, offsetOf(s, cs.cursor)) ? null : BLOCKS_IN_REACH
+}
+
+/**
+ * Space, or PLACE, in BUILD with nothing lined up: what is in hand goes at
+ * the build cursor. A typed slot opens its deploy cards there, at any
+ * distance; a block goes straight in, within 16 of you, as TERRAIN places
+ * one in open air. Returns true when something was placed or lined up.
+ */
+export function placeHeldInBuild(say: (words: string) => void): boolean {
+  const t = useTerrain.getState()
+  const inv = t.inventory
+  const e = heldAt(inv, inv.slot)
+  if (e) {
+    const refused = startHeld(e)
+    if (refused) { say(refused); return false }
+    return true
+  }
+  const id = inv.hotbar[inv.slot]
+  if (!id) { say(CHOOSE_FIRST); return false }
+  if (isCompiler(id)) { say('The Compiler works in first person.'); return false }
+  const why = buildBlockWhy()
+  const s = terrainSession
+  if (why || !s) { say(why ?? BLOCKS_IN_REACH); return false }
+  // TERRAIN's own words for a refusal (a block there, a chunk to survey) come back through its message.
+  t.say(null)
+  const ok = t.place(null, { cell: offsetOf(s, useCyberspace.getState().cursor), eye: null })
+  const refused = useTerrain.getState().message
+  if (!ok && refused) { say(refused); t.say(null) }
+  return ok
+}
+
+/** Whether the hotbar is offered in BUILD and HOP: blocks are TERRAIN's, which the teaching list leaves out (newcomers, the tour, /demo, TV). */
+export function hotbarOffered(): boolean {
+  return effectiveModes() !== TEACHING_MODES && terrainSession !== null
+}
+
+/** 1 to 9 in HOP: BUILD opens at the hop cursor with that slot in hand. */
+export function hopToBuildWith(slot: number): void {
+  if (useShards.getState().pending) return
+  useTerrain.getState().selectSlot(slot)
+  switchMode('build')
 }

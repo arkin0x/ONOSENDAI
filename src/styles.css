@@ -19244,3 +19244,49 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .terrain-hotbar:has(> .slotmenu) { z-index: 4; }
 /* With the hotbar in VIEW, NUDGE and GOAL (and the pad NUDGE opens) stand a row higher, over the bar and its line. */
 .app:has(.terrain-viewbar) { --nudge-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px + max(44px, var(--dock-slot)) + 26px); }
+
+/* ---- The same hotbar in BUILD (hud/BuildBar.tsx, build plan step 4) ----
+   MAIN's nine slots take the button row's place in BUILD's bar, PLACE and TOOLS on the row under them with the line that
+   says why a block will not go. A block slot past reach (or at another zoom) is dimmed with an amber dot, in place. The
+   menu's columns' rules for MAIN's bar (a grid of five, shifted) never reach this one. */
+.buildhotbar {
+  --terrain: #7cffc4;
+  --terrain-line: rgba(124, 255, 196, 0.55);
+  --terrain-fill: rgba(4, 10, 14, 0.82);
+  --terrain-cut: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.app .buildhotbar .terrain-hotbar {
+  --terrain-slot: min(34px, calc((100vw - 72px) / 9));
+  position: relative;
+  left: auto;
+  bottom: auto;
+  transform: none;
+  translate: none;
+  display: flex;
+  gap: 3px;
+  pointer-events: auto;
+}
+.app .buildhotbar .terrain-slot { height: max(36px, var(--terrain-slot)); }
+.buildhotbar .slotmenu { bottom: auto; top: calc(100% + 8px); }
+.buildhotbar__row { display: flex; align-items: center; gap: 6px; min-height: 30px; }
+.buildhotbar__row .terrain-viewline { flex: 1; min-width: 0; justify-content: flex-start; align-items: center; }
+.buildhotbar__row .terrain-viewline__text { text-align: left; font-size: 9px; }
+.buildhotbar__place .terrain-key { margin-left: 6px; }
+.buildhotbar__tools.is-on { --border-c: var(--accent, #00e5ff); color: #fff; }
+.buildhotbar__tools-list { margin-top: 0; }
+.terrain-slot.is-build-far > :not(.terrain-slot__num):not(.terrain-slot__dot) { opacity: 0.38; }
+.terrain-slot__dot {
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffb347;
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}

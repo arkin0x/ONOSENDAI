@@ -17,7 +17,7 @@ import { useSmashPreview } from './smashPreview'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { useTerrain, terrainSession, cellInReach, compilerInHand, fieldLoaded, OUT_OF_REACH } from '../../store/useTerrain'
+import { useTerrain, terrainSession, cellInReach, compilerInHand, fieldLoaded } from '../../store/useTerrain'
 import { useSmashFx } from '../../store/useSmashFx'
 import { setVerifyBusy, useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -47,8 +47,9 @@ export { compilerInHand } from '../../store/useTerrain'
 export function holdSmash(): void {
   const s = terrainSession
   const hit = terrainCursor.hit
-  if (!s || !hit) { useTerrain.getState().say('Aim at a block.'); return }
-  if (!cellInReach(s, hit.cell)) { useTerrain.getState().say(OUT_OF_REACH); return }
+  // Nothing to hit, or out of reach: a brief downswing at nothing, no words (owner, 2026-12-03, decision 3 (b): SMASH is
+  // always there and always active, "swinging at nothing plays a brief downswing only, no ceremony").
+  if (!s || !hit || !cellInReach(s, hit.cell)) { swingAtNothing(); return }
   if (useSmashHold.getState().since !== null) return
   // A confirm is up: it is answered first.
   if (smashAsking()) return
@@ -71,6 +72,19 @@ export function holdSmash(): void {
     askBeforeSmash(ask, () => { startSwing(); go() })
     return false
   })
+}
+
+/**
+ * SMASH with nothing in reach under the cross: the hand swings down once, and that is all (no hold, no sound, no
+ * message, nothing spent). A press while that swing is still going does not start it again, so a thumb drumming on
+ * SMASH reads as one swing at a time. True when it swung.
+ */
+export function swingAtNothing(now: number = performance.now()): boolean {
+  const h = useSmashHold.getState()
+  if (h.since !== null) return false
+  if (h.swingAt !== null && now >= h.swingAt && now - h.swingAt < SWING_MS) return false
+  startSwing(now)
+  return true
 }
 
 /** Let go before the end: nothing is spent. */

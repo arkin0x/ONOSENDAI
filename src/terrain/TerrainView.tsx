@@ -303,7 +303,25 @@ function Hotbar(): JSX.Element {
         <Backpack size={18} strokeWidth={2} aria-hidden />
         <span className="terrain-slot__num">I</span>
       </button>
+      {/* A desktop's GRAVITY, small, beside the hotbar (owner, 2026-12-03: the decluttered layout's desktop): on a
+          touch screen DOWN is GRAVITY's other face (store/downGravity.ts), so this shows only with a mouse. */}
+      <GravityChip />
     </div>
+  )
+}
+
+/** GRAVITY, Z, beside the hotbar with a mouse: lit while on, a click turns it on or off. Its own component, so a gravity change renders only it. */
+export function GravityChip(): JSX.Element {
+  const gravity = useWalk((w) => w.gravity)
+  return (
+    <button
+      type="button"
+      className={`terrain-gravity chamfered${gravity ? ' is-on' : ''}`}
+      aria-pressed={gravity}
+      aria-keyshortcuts="Z"
+      title="Gravity (Z)"
+      onClick={(e) => { e.currentTarget.blur(); useWalk.getState().setGravity(!gravity) }}
+    >GRAVITY<Key>Z</Key></button>
   )
 }
 

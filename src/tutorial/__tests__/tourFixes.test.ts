@@ -62,7 +62,6 @@ function partOf(selector: string): RevealId | null {
   if (panel) return `panel.${panel[1]}` as RevealId
   if (selector.includes('.items-modal')) return 'panel.items'
   if (selector.includes('.hamburger-menu')) return 'menu'
-  if (selector.includes('.touchpad__key--gravity')) return 'pad.gravity'
   if (/\.touchpad__key--zoom(in|out)/.test(selector)) return 'pad.zoom'
   if (selector.includes('.touchpad__key--')) return 'pad.arrows'
   if (selector.includes('.touchops__walk')) return 'pad.recall'

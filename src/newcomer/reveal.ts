@@ -22,7 +22,6 @@ export type ScreenPart =
   | 'pad.go' // COMMIT (GO), the slot right of RECALL
   | 'pad.arrows' // the six cursor keys, and WALK's four
   | 'pad.recall' // RECALL (BACK TO ME), and WALK in its slot
-  | 'pad.gravity' // GRAVITY in WALK
   | 'pad.zoom' // + and - and the 2^ readout
   | 'pad.jumps' // the globe and the cube: one-press zooms
   | 'pad.modes' // the HOP / VIEW / BUILD / SCAN ring in the commit slot
@@ -45,7 +44,6 @@ export const REVEAL: Readonly<Record<RevealId, RevealAt>> = {
   'pad.arrows': 'open-terrain',
   'pad.recall': 'to-course',
   compass: 'to-course',
-  'pad.gravity': 'gravity',
   // Your items: the menu opens on ITEMS (with the tour's own panel and Settings, the way out).
   menu: 'inventory',
   'panel.items': 'inventory',

@@ -1,23 +1,25 @@
 /**
- * hudSwitches.ts: two Settings > Interface switches (owner, 2026-12-03: "add
+ * hudSwitches.ts: Settings > Interface switches (owner, 2026-12-03: "add
  * an option to turn off the user hud pointers, and an NO HUD option that
- * hides everything while the menu is closed").
+ * hides everything while the menu is closed"; later that day: "we should
+ * turn XOR BITS off by default and have a setting to turn it on").
  *
  * | Switch | Default | What it does |
  * |---|---|---|
  * | People pointers | on | Off, the HUD draws no marker for another person, targeted or only nearby (hud/Targets.tsx via lib/targets.ts withoutPeople). Earth, a saved chunk and the way back to YOU keep theirs. |
  * | No HUD | off | On, while the menu is closed, the screen is the 3D scene alone; a key press or a tap in the menu button's corner shows the menu button for a few seconds (hud/noHud.ts). |
+ * | XOR BITS | off | On, the XOR BITS chip shows under the status row where a move is pending (hud/BitReadout.tsx): the cost of the move in bits. A new record, so everyone starts with it off. |
  *
- * Both change only what this device draws: never a move, a proof or the chain.
+ * All three change only what this device draws: never a move, a proof or the chain.
  *
  * KEPT PER IDENTITY IN INDEXEDDB (owner, 2026-11-19: "all local data per
  * npub, in IndexedDB"): one record per pubkey and switch,
- * `onosendai:people-pointers:<pubkey>` and `onosendai:no-hud:<pubkey>`,
- * through lib/kvStore.ts (both prefixes are in its MOVED_PREFIXES), read
+ * `onosendai:people-pointers:<pubkey>`, `onosendai:no-hud:<pubkey>` and
+ * `onosendai:xor-bits:<pubkey>`, through lib/kvStore.ts (the prefixes are in its MOVED_PREFIXES), read
  * synchronously from memory. `1` is on and `0` is off; anything else, or no
  * record, is the switch's default. Switching identity reads that identity's
  * own record and deletes nothing. The same shape as store/chainSettleSwitch.ts
- * and store/sfxSwitch.ts, made once for both switches.
+ * and store/sfxSwitch.ts, made once for every switch here.
  */
 
 import { create } from 'zustand'
@@ -29,6 +31,9 @@ export const PEOPLE_POINTERS_PREFIX = 'onosendai:people-pointers:'
 
 /** No HUD's record prefix; the pubkey follows. */
 export const NO_HUD_PREFIX = 'onosendai:no-hud:'
+
+/** XOR BITS' record prefix; the pubkey follows. */
+export const XOR_BITS_PREFIX = 'onosendai:xor-bits:'
 
 /** One switch kept per identity: its reads, its write and its hook. */
 export interface IdentitySwitch {
@@ -95,8 +100,14 @@ export const peoplePointers = identitySwitch(PEOPLE_POINTERS_PREFIX, true)
 /** No HUD: the scene alone while the menu is closed. Off by default. */
 export const noHud = identitySwitch(NO_HUD_PREFIX, false)
 
+/** XOR BITS: the move's cost in bits under the status row. Off by default (owner, 2026-12-03). */
+export const xorBits = identitySwitch(XOR_BITS_PREFIX, false)
+
 /** The People pointers switch for the identity on screen, for the HUD and the Settings row. */
 export const usePeoplePointers = peoplePointers.use
 
 /** The No HUD switch for the identity on screen, for the app and the Settings row. */
 export const useNoHud = noHud.use
+
+/** The XOR BITS switch for the identity on screen, for the app and the Settings row. */
+export const useXorBits = xorBits.use

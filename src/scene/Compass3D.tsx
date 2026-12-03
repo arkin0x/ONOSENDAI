@@ -794,6 +794,8 @@ export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidde
       aria-label={onTap && !hidden ? viewLabel : undefined}
       aria-hidden={hidden || undefined}
     >
+      {/* The HUD plate behind the compass (styles.css .hudplate), its own element so the chamfer never clips the axes' labels. */}
+      {onTap && !bench && <span className="compass-3d__plate hudplate chamfered" aria-hidden="true" />}
       <Canvas
         frameloop={hidden ? 'never' : 'always'}
         camera={{ position: [0, 0, CAMERA_DISTANCE], fov: 40 }}

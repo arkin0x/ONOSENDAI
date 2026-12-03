@@ -247,6 +247,10 @@ export function gridMaterial(): ShaderMaterial {
     // One pass, not three's back-then-front pair (see ShardMesh).
     forceSinglePass: true,
     toneMapped: false,
+    // The breath's clock is the only uniform that moves on its own, and slowly (a breath is 7 s): the main view's
+    // frame gate leaves it out (lib/frameGate.ts), so a breathing wall moves at the idle rate rather than holding
+    // every frame of a still WALK. A landing moves the box, which the gate still sees.
+    userData: { ambient: true },
   }), NO_BLOOM_BLEND)
 }
 

@@ -7,7 +7,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { NO_HUD_PREFIX, PEOPLE_POINTERS_PREFIX, noHud, peoplePointers } from '../hudSwitches'
+import { NO_HUD_PREFIX, PEOPLE_POINTERS_PREFIX, XOR_BITS_PREFIX, noHud, peoplePointers, xorBits } from '../hudSwitches'
 import { kvGet, movesToKv } from '../../lib/kvStore'
 import { useCyberspace } from '../useCyberspace'
 
@@ -28,6 +28,8 @@ const asWho = (pubkey: string): void => useCyberspace.setState({ identity: { ...
 const SWITCHES = [
   { name: 'People pointers', sw: peoplePointers, prefix: PEOPLE_POINTERS_PREFIX, byDefault: true },
   { name: 'No HUD', sw: noHud, prefix: NO_HUD_PREFIX, byDefault: false },
+  // Off for everyone, those who used it before included: a key of its own, no older record read as it (owner, 2026-12-03).
+  { name: 'XOR BITS', sw: xorBits, prefix: XOR_BITS_PREFIX, byDefault: false },
 ]
 
 const clear = (): void => {

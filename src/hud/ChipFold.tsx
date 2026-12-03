@@ -8,7 +8,7 @@
  * screen"). He said "top right"; the stack is the top-left one, which is
  * where the arrow says it ends up.
  *
- * WHAT GOES. Every chip in the stack, RETURN chips and toasts included, is
+ * WHAT GOES. Every chip in the row, the statuses and the toasts is
  * unmounted once it has slid away (App renders none while the phase is
  * `hidden`), so none of them renders, subscribes or runs a timer. Nothing
  * any chip shows lives in the chip: the chain, notifications, finds and
@@ -38,17 +38,19 @@
  * the same (hooks/useKeyboard.ts). Not during the tutorial or the /demo
  * tour, which teach with chips by name (App).
  *
- * THE LOOK (owner, 2026-11-26: "your ui ux designer can decide the shape of
- * this chip"): a hexagonal blade whose point is the direction, morphing
- * through a symmetric hexagon to point the other way as the chips go or
- * come (one clip-path, the same six corners in both, so it animates). A
- * 1px cyan line round a dark glass plate, the house's line-and-inset-fill
- * technique (.fluidnote), a lit spine on the flat edge where it "holds" the
- * stack, a soft cyan halo, and a white chevron with the dark edge every
- * word over the scene has. A small amber diamond on the folded blade when
- * something waits behind it: unread notifications, or a chip that stops you
- * (RELOAD TO MOVE, a broken chain, a stalled signer, a game left open,
- * TERRAIN's CHUNK LOCK).
+ * THE LOOK (owner, 2026-12-03: "I want every hud element to have the same
+ * style"): the status row's chip, the HUD plate (styles.css .hudplate: the
+ * house chamfer, the thin cyan line, the dark glass, no glow), a white
+ * chevron pointing the way the chips go, turning by a fade. A small amber
+ * diamond on the folded plate when something waits behind it: unread
+ * notifications, or a chip that stops you (RELOAD TO MOVE, a broken chain, a
+ * stalled signer, a game left open, TERRAIN's CHUNK LOCK).
+ *
+ * WHAT STAYS (owner, 2026-12-03: "if the fold arrow is folded, the entire
+ * BUILD interface is hidden - I think it needs to be shown no matter what"):
+ * the fold takes only the status row, the notices and the toasts. The return
+ * group, a mode's working bars (BUILD's bar, a view's RETURN, region mode's
+ * chip), stays mounted and glides up to the top with the arrow under it.
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -113,15 +115,33 @@ export function useChipFoldPhase(folded: boolean, reduced: boolean): FoldPhase {
   return phase
 }
 
-/** The chips themselves: the stack's groups' children, the boxes that slide. */
-const CHIPS = ':scope > .instruments__group > *'
+/** The chips themselves: the stack's groups' children, the boxes that slide (a mode's working bars excepted). */
+const CHIPS = ':scope > .instruments__group:not(.instruments__group--return) > *'
+/** A mode's working bars (BUILD's, a view's RETURN): they never fold, they glide up to the top while the row is away. */
+const KEPT = ':scope > .instruments__group--return > *'
 
-/** Number the chips top first for the stagger, and set how far the arrow is from the stack's top. */
+/**
+ * Number the chips top first for the stagger, and set how far the arrow and
+ * the working bars glide. Folded, the bars stand at the stack's top (the row
+ * that was over them gone) and the arrow under them, the stack's gap between;
+ * with none, the arrow alone in the corner. The same distances serve both
+ * ways: leaving they are where the row still is, arriving where it is again.
+ */
 function prepareMove(arrow: HTMLElement): void {
   const stack = arrow.parentElement
   if (!stack || typeof stack.querySelectorAll !== 'function') return
   stack.querySelectorAll<HTMLElement>(CHIPS).forEach((el, i) => el.style.setProperty('--chip-i', String(Math.min(i, FOLD_STAGGER_MAX))))
-  arrow.style.setProperty('--fold-dy', `${-arrow.offsetTop}px`)
+  const kept = [...stack.querySelectorAll<HTMLElement>(KEPT)].filter((el) => el.offsetHeight > 0)
+  let target = 0
+  if (kept.length > 0) {
+    const first = kept[0]
+    const last = kept[kept.length - 1]
+    const shift = first.offsetTop
+    for (const el of kept) el.style.setProperty('--fold-dy', `${-shift}px`)
+    const gap = typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(stack).rowGap) || 0 : 0
+    target = last.offsetTop + last.offsetHeight - shift + gap
+  }
+  arrow.style.setProperty('--fold-dy', `${target - arrow.offsetTop}px`)
   // The held start is laid out before the next frame lets it go.
   void arrow.offsetWidth
 }
@@ -167,7 +187,7 @@ export function ChipFold({ phase, folded }: { phase: FoldPhase; folded: boolean 
       aria-keyshortcuts="U"
       title={`${label} (U)`}
     >
-      <span className="chipfold__plate" aria-hidden="true">
+      <span className="chipfold__plate hudplate chamfered" aria-hidden="true">
         <span className="chipfold__body">
           <span className="chipfold__icons">
             <ChevronLeft className="chipfold__icon chipfold__icon--l" size={16} strokeWidth={2.5} />

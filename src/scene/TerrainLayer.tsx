@@ -82,6 +82,7 @@ import { StarredChunkMarks } from './StarredChunkMarks'
 import { PlotOutline } from './PlotOutline'
 import { airCellInto, type Cell } from '../lib/terrain/airPlace'
 import { isQuarry, placeable } from '../lib/terrain/terrainDb'
+import { placeHeldFromMain } from '../store/hotbarPlace'
 import { ITEM_ORANGE } from '../lib/blueprint/itemMark'
 import { useSurveyHold } from '../terrain/surveyHold'
 import { edgeSegments, outlineLines, outlineMaterial as sharedOutline, sizeOutline } from './hiddenParts'
@@ -703,7 +704,8 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       const toy = pickToy(from, toward, hit ? hit.distance + 0.5 : air ? airDistance + 0.5 : CURSOR_REACH + 1)
       if (toy) { usePrizePick.getState().select(toy); hidden.current = false; return }
       if (act.kind === 'mine') st.mine(hit)
-      else st.place(hit, air)
+      // A typed slot's PLACE says to place it in VIEW (store/hotbarPlace.ts); a block's places as ever.
+      else if (!placeHeldFromMain()) st.place(hit, air)
       if (act.at) { terrainCursor.hit = hit; terrainCursor.air = air }
       hidden.current = false
     } else if (terrainCursor.hit && now - looked.current >= SHARD_LOOK_MS) {

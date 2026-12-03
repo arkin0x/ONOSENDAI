@@ -56,6 +56,7 @@ import './tutorial/dungeon'
 import { GameView } from './game/GameView'
 import { useGuard } from './hooks/useCover'
 import { TerrainView } from './terrain/TerrainView'
+import { ViewHotbar } from './terrain/Hotbar'
 import { useTerrain } from './store/useTerrain'
 import { useWorkshop } from './store/useWorkshop'
 import { useGame } from './store/useGame'
@@ -661,6 +662,8 @@ export default function App(): JSX.Element {
       {/* TERRAIN's controls over the scene while it is on (store/useTerrain.ts); its blocks are drawn in the scene (scene/TerrainLayer.tsx). */}
       {/* Hidden under the open menu on a phone, as WALK's pad is (crowded); the carried block stays under everything. */}
       <TerrainView covered={menuCrowded} />
+      {/* The hotbar stays in a VIEW opened from MAIN: a typed slot places at the cursor (terrain/Hotbar.tsx ViewHotbar). */}
+      {!menuCrowded && <ViewHotbar />}
       {/* WALK captures the mouse on a desktop, as TERRAIN does, with no cross: only a calm line that fades (WalkMouseLock.tsx). */}
       <WalkMouseLock />
       {/* The one hidden canvas that draws every list's shard pictures, there only while it has some to draw. */}

@@ -28,7 +28,9 @@ import { useBuilder } from '../store/useBuilder'
 import { useStash } from './stash'
 import { FeedList } from './FeedList'
 import { Explanation } from './Explanation'
-import { ShardFolders, modelEditedAt, modelName, modelRef, useNewestFirst } from './ShardFolders'
+import { ShardFolders, modelEditedAt, modelName, modelRef, useNewestFirst, type RowKit } from './ShardFolders'
+import { SlotStrip, ToSlotButton, slotDragProps, useSlotKeys } from '../terrain/SlotStrip'
+import type { HeldEntry } from '../lib/terrain/hotbarSlots'
 import { ShardThumb } from './ShardThumb'
 import { useScrollMemory } from '../hooks/useScrollMemory'
 import { useShardFolders } from '../store/useShardFolders'
@@ -122,22 +124,32 @@ function ModelsSource({ toFeed, query }: { toFeed: () => void; query: string }):
   }
   return (
     <>
-      <p className="login__note">Choose one of your models. You aim and place it next; CANCEL or DONE brings you back here.</p>
+      <p className="login__note">Choose one of your models. You aim and place it next; CANCEL or DONE brings you back here. TO SLOT puts it on your hotbar, in the lit slot.</p>
+      {/* The hotbar's nine slots, small: the lit one receives TO SLOT; a tap changes it, a row dropped on one goes there (terrain/SlotStrip.tsx). */}
+      <SlotStrip />
       <ul className="objpick__list" ref={listScroll}>
-        <ShardFolders items={list} refOf={modelRef} nameOf={modelName} query={query} keptFolds={{ folds, set: useStash.getState().setPickFolds }} row={(s, f) => {
-          const empty = s.vertices.length === 0 && (s.parts?.length ?? 0) === 0
-          return (
-            <li key={s.id} {...f.drag}>
-              <button className="objpick__row" disabled={empty} onClick={() => useStash.getState().deployModel(s.id, list.map(modelRef))} title={empty ? 'Nothing in it to place yet' : `Place "${s.name}"`}>
-                <ShardThumb shard={s} />
-                <span className="objpick__name">{f.mark(s.name)}</span>
-                <span className="objpick__meta">{empty ? 'EMPTY' : `${s.vertices.length} v · ${s.faces.length} f${s.parts?.length ? ` · ${s.parts.length} obj` : ''}`}</span>
-              </button>
-              {f.tool}
-            </li>
-          )
-        }} />
+        <ShardFolders items={list} refOf={modelRef} nameOf={modelName} query={query} keptFolds={{ folds, set: useStash.getState().setPickFolds }} row={(s, f) => <PickRow key={s.id} s={s} f={f} list={list} />} />
       </ul>
     </>
+  )
+}
+
+/** One of your models in MINE: a tap places it; TO SLOT puts it on the hotbar; with a mouse a number key over it, or a drag onto a slot, does too. */
+function PickRow({ s, f, list }: { s: ShardModel; f: RowKit; list: ShardModel[] }): JSX.Element {
+  const empty = s.vertices.length === 0 && (s.parts?.length ?? 0) === 0
+  const entry: HeldEntry | null = empty ? null : { kind: 'shard', id: s.id, name: s.name }
+  const keys = useSlotKeys(entry)
+  // The folder drag (ShardFolders) and the hotbar's ride on one drag: either target reads its own type.
+  const drag = entry ? { ...f.drag, ...slotDragProps(entry, f.drag.onDragStart) } : f.drag
+  return (
+    <li {...drag} {...keys} className="objpick__item">
+      <button className="objpick__row" disabled={empty} onClick={() => useStash.getState().deployModel(s.id, list.map(modelRef))} title={empty ? 'Nothing in it to place yet' : `Place "${s.name}"`}>
+        <ShardThumb shard={s} />
+        <span className="objpick__name">{f.mark(s.name)}</span>
+        <span className="objpick__meta">{empty ? 'EMPTY' : `${s.vertices.length} v · ${s.faces.length} f${s.parts?.length ? ` · ${s.parts.length} obj` : ''}`}</span>
+      </button>
+      {entry && <ToSlotButton entry={entry} className="objpick__toslot" />}
+      {f.tool}
+    </li>
   )
 }

@@ -93,9 +93,11 @@ describe('the right thumb\'s column, left of JUMP and DOWN', () => {
   it('the distance, small, tucked under JUMP and DOWN just over the hotbar\'s right end (owner, 2026-12-03); 44px tall', () => {
     const air = rule('.app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air')
     expect(air).toContain('position: absolute;')
-    // The column stops 8px short of JUMP and DOWN's column: 8px past its right edge is theirs, their width.
-    expect(air).toContain('left: calc(100% + 8px);')
-    expect(air).toContain('width: var(--walkside-width);')
+    // The column stops 8px short of JUMP and DOWN's column: 8px past its right edge is theirs. Their width, but never under
+    // 132px (three 44px cells, review of #1092), centred under them where they are narrower.
+    expect(air).toContain('--air-w: max(var(--walkside-width), 132px);')
+    expect(air).toContain('left: calc(100% + 8px + (var(--walkside-width) - var(--air-w)) / 2);')
+    expect(air).toContain('width: var(--air-w);')
     // The column's bottom, 8px over the hotbar.
     expect(air).toContain('bottom: 0;')
     expect(air).toContain('height: 44px;')
@@ -149,7 +151,9 @@ describe('No HUD (hud/noHud.ts, #1085) in MAIN', () => {
 describe('the chat open over the controls: no CONTROLS chip (owner, 2026-12-03: "That shouldn\'t be there")', () => {
   const APP = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
   it('the chip waits while the open chat has the controls\' column, the same width rule usePad folds them by', () => {
-    expect(APP).toContain("const chatHasColumn = useChat((s) => s.open) && typeof window !== 'undefined' && !!window.matchMedia?.(CHAT_COVERS_PAD).matches")
+    expect(APP).toContain('const chatHasColumn = useChat((s) => s.open) && chatCoversNow')
+    // Read on every change of the query, so a phone turned on its side is read again (review of #1092).
+    expect(APP).toContain("mq.addEventListener?.('change', on)")
     const chip = APP.slice(APP.indexOf('aria-label="Show controls"') - 600, APP.indexOf('aria-label="Show controls"'))
     expect(chip).toContain('!padOpen && !offerUp && !modalUp && !chatHasColumn &&')
   })

@@ -66,9 +66,10 @@ import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  FOLD_AT, HOTBAR_SLOTS, carriedInto, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, withCharges, withCompiler, withoutCompiler, writeHint, writeInventory, writeOps, writeSurveyed,
+  FOLD_AT, HOTBAR_SLOTS, carriedInto, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeHint, writeInventory, writeOps, writeSurveyed,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
+import { attachHeld, emptiedSlot, movedSlot, toolSlot, withHeld, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted } from '../lib/blueprint/devGrant'
 import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
@@ -150,6 +151,11 @@ export function setTerrainSession(s: TerrainSession | null): void {
   terrainSession = s
 }
 
+/** TO SLOT before the saved hotbar is read. */
+export const HOTBAR_LOADING = 'Your hotbar is still loading.'
+/** TO SLOT's answer when a later version of ONOSENDAI kept this hotbar's slots. */
+export const HOTBAR_NEWER = 'A newer ONOSENDAI saved this hotbar. Reload to change its slots.'
+
 /** The zoom TERRAIN found, given back when it closes. */
 let zoomBefore: number | null = null
 
@@ -203,6 +209,16 @@ export interface TerrainState {
   selectSlot: (slot: number) => void
   /** Put a block kind in a hotbar slot (the chosen one when absent). */
   assignSlot: (id: number, slot?: number) => void
+  /**
+   * TO SLOT: a shard, an item, a seed or a blueprint into a hotbar slot (the
+   * chosen one when absent), and that slot chosen (lib/terrain/hotbarSlots.ts
+   * withHeld). Refused, with a word, on a tool's slot. True when it went in.
+   */
+  toSlot: (entry: HeldEntry, slot?: number) => boolean
+  /** EMPTY SLOT: slot `i` holds nothing; the thing stays where it is kept. */
+  emptySlot: (i: number) => void
+  /** MOVE: slot `from`'s thing to slot `to`, `to`'s back to `from`. */
+  moveSlot: (from: number, to: number) => void
   /** The Compiler joins the bar in slot 1, kept for good (made from its recipe: lib/blueprint/smash.ts). */
   gainCompiler: () => void
   /** `n` more Quarry Charges (a compile of its recipe gives 7: lib/blueprint/smash.ts); they join the bar after the Compiler, kept for good. */
@@ -558,9 +574,11 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       restoreZoom()
     }
     if (s) {
+      // This field's inventory, taken now: an identity switched while the layers fold must not write its own here.
+      const inv = get().inventory
       // What waits is folded into its layers (the log keeps it either way).
       for (const key of [...s.pending.keys()]) await foldKey(s, key)
-      if (s.db) keep(writeInventory(s.db, s.owner, get().inventory))
+      if (s.db) keep(writeInventory(s.db, s.owner, inv))
       // Closing TERRAIN shares what waits (while LIVE).
       if (terrainSession === s) void terrainClosed()
     }
@@ -675,8 +693,40 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (isQuarry(inv.hotbar[at])) { get().say(`Slot ${at + 1} holds the Quarry Charges.`); return }
     const hotbar = inv.hotbar.map((h) => (h === id ? 0 : h))
     hotbar[at] = id
+    // A typed thing in that slot leaves the bar (it stays where it is kept): saveInventory settles the typed list.
     saveInventory({ ...inv, hotbar, slot: at })
     count('picked')
+  },
+
+  toSlot: (entry, slot) => {
+    const inv = get().inventory
+    const at = slot ?? inv.slot
+    if (at < 0 || at >= HOTBAR_SLOTS) return false
+    // Not before the saved hotbar is read: the read would put it back as it was (TO SLOT, a key, a drag alike).
+    if (!fieldLoaded(terrainSession)) { get().say(HOTBAR_LOADING); return false }
+    // A later build kept the typed slots: they are left as it kept them (terrainDb slotsFromNewer).
+    if (terrainSession && slotsFromNewer(terrainSession.owner)) { get().say(HOTBAR_NEWER); return false }
+    if (toolSlot(inv, at)) { get().say(isCompiler(inv.hotbar[at]) ? 'Slot 1 holds the Compiler.' : `Slot ${at + 1} holds the Quarry Charges.`); return false }
+    const next = withHeld(inv, entry, at)
+    if (next === inv) return false
+    saveInventory(next)
+    count('picked')
+    return true
+  },
+
+  emptySlot: (i) => {
+    if (!fieldLoaded(terrainSession)) return
+    const inv = get().inventory
+    const next = emptiedSlot(inv, i)
+    if (next !== inv) saveInventory(next)
+  },
+
+  moveSlot: (from, to) => {
+    if (!fieldLoaded(terrainSession)) return
+    const inv = get().inventory
+    if (toolSlot(inv, from) || toolSlot(inv, to)) { get().say('The Compiler and its charges keep their slots.'); return }
+    const next = movedSlot(inv, from, to)
+    if (next !== inv) saveInventory(next)
   },
 
   gainCompiler: () => {
@@ -856,7 +906,9 @@ function count(what: keyof TerrainState['tally']): void {
   useTerrain.setState({ tally: { ...t, [what]: t[what] + 1 } })
 }
 
-function saveInventory(inv: Inventory): void {
+function saveInventory(given: Inventory): void {
+  // The typed slots only where the old list has nothing (lib/terrain/hotbarSlots.ts): a block put in a typed slot wins it.
+  const inv = given.held ? attachHeld(given, given.held) : given
   const s = terrainSession
   // Recorded for sync once the field's saved inventory is read (store/inventorySync.ts): the counts come back as the
   // totals across your devices. Before that, the read overwrites whatever this was (#960).

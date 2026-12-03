@@ -24,7 +24,7 @@ vi.mock('../../store/padMode', async (orig) => {
 })
 
 import { HOTBAR_LOADING, setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
-import { emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
+import { COMPILER_ID, QUARRY_ID, emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { heldAt, slotOf, withHeld, type HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { HotbarSlots, ViewHotbar, tapSlot, useSlotMenu, useViewLine } from '../Hotbar'
 import { SLOT_DRAG_TYPE, SlotStrip, ToSlotButton, sendByKey, slotDropProps, suggestSlot, useSlotPick } from '../SlotStrip'
@@ -315,6 +315,33 @@ describe('the hotbar in VIEW', () => {
     const said: string[] = []
     expect(placeHeldFromView((w) => said.push(w))).toBe(true)
     expect(said).toEqual([BLOCKS_FIRST_PERSON])
+    await m.unmount()
+  })
+
+  it('the tools\' slots (the Compiler, the Quarry Charges) are greyed too; choosing one says so and arms nothing', async () => {
+    useTerrain.setState({ inventory: bar([COMPILER_ID, QUARRY_ID, 5], { charges: 17, slot: 2 }) })
+    const m = await mount(createElement(HotbarSlots, { view: true }))
+    const [compiler, quarry, block] = slotButtons(m.all())
+    for (const b of [compiler, quarry, block]) {
+      expect(String(b.props.className)).toContain('is-view-off')
+      expect(b.children.some((c) => typeof c !== 'string' && String(c.props.className).includes('terrain-slot__slash'))).toBe(true)
+    }
+    // A tap or its number key (the same tapSlot): the line says it, and the slot in hand stays the block's.
+    useViewLine.setState({ words: null })
+    tapSlot(0, true)
+    expect(useViewLine.getState().words).toBe(BLOCKS_FIRST_PERSON)
+    expect(useTerrain.getState().inventory.slot).toBe(2)
+    tapSlot(1, true)
+    expect(useTerrain.getState().inventory.slot).toBe(2)
+    expect(useTerrain.getState().inventory.charges).toBe(17)
+    // PLACE HERE (E) with the block still in hand: refused with the same words, nothing chosen or armed.
+    const said: string[] = []
+    expect(placeHeldFromView((w) => said.push(w))).toBe(true)
+    expect(said).toEqual([BLOCKS_FIRST_PERSON])
+    expect(useTerrain.getState().inventory.slot).toBe(2)
+    // In MAIN the same taps choose them, as always.
+    tapSlot(1)
+    expect(useTerrain.getState().inventory.slot).toBe(1)
     await m.unmount()
   })
 

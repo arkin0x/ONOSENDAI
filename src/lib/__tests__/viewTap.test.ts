@@ -190,6 +190,38 @@ describe('a finger held on the HUD', () => {
   })
 })
 
+describe('a lift the page swallows never leaves a finger held', () => {
+  it('a card\'s backdrop tapped shut (its lift stopped before the scene hears it): the next lone tap on the scene still places', () => {
+    const g = new ViewTapGesture()
+    // The shard tapped twice: its card opens.
+    g.down(1, 100, 100, 0, true)
+    expect(g.up(1, 100, 100, 50)).toBe('tap')
+    g.down(2, 100, 100, 200, true)
+    expect(g.up(2, 100, 100, 250)).toBe('tap')
+    // The backdrop: a press off the scene, its lift swallowed (lib/tapGuard.ts), so no hudUp ever comes.
+    g.hudDown(3)
+    // The next tap in VIEW, the only finger on the glass: a tap again.
+    g.down(4, 120, 140, 900, true)
+    expect(g.showing).toBe(true)
+    expect(g.up(4, 120, 140, 960)).toBe('tap')
+  })
+
+  it('nor a scene press whose lift never came', () => {
+    const g = new ViewTapGesture()
+    g.down(1, 100, 100, 0, true)
+    // No up for 1. A lone finger later:
+    g.down(2, 300, 300, 5000, true)
+    expect(g.up(2, 300, 300, 5050)).toBe('tap')
+  })
+
+  it('a finger really held on the HUD still makes a second finger on the scene a stray (that one is not the primary)', () => {
+    const g = new ViewTapGesture()
+    g.hudDown(3)
+    g.down(4, 100, 100, 0, false)
+    expect(g.up(4, 100, 100, 50)).toBeNull()
+  })
+})
+
 describe('when a tap moves the cursor', () => {
   const s = (o: Partial<{ walking: boolean; viewing: boolean; drive: boolean }> = {}) => ({ walking: o.walking ?? false, viewing: () => o.viewing ?? true, canDrive: () => o.drive ?? true })
   const on = { finger: true, building: false, scanning: false, region: false, tv: false }

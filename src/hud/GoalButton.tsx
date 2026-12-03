@@ -32,11 +32,18 @@ export function goalButtonState(s: StarSource & { viewing: () => boolean }, goal
 }
 
 /** The star and GOAL, one centered group where the folded CHAT chip sits; `guardRef` for a marker on the screen's edge to keep clear of it (hooks/useCover useGuard). */
-export function StarGoalGroup({ Star = StarChip, GoalB = GoalButton, guardRef }: { Star?: ComponentType; GoalB?: ComponentType; guardRef?: (el: HTMLElement | null) => void }): JSX.Element {
-  return <div ref={guardRef} className="chatdock__chip goalgroup"><Star /><GoalB /></div>
+/**
+ * `partGuards` registers the star and GOAL themselves instead of the group:
+ * in VIEW with a finger the group draws no box of its own (styles.css
+ * display: contents), so a guard on it would measure nothing.
+ */
+export function StarGoalGroup({ Star = StarChip, GoalB = GoalButton, guardRef, partGuards }: { Star?: ComponentType<{ guardRef?: GuardRef }>; GoalB?: ComponentType<{ guardRef?: GuardRef }>; guardRef?: GuardRef; partGuards?: { star: GuardRef; goal: GuardRef } }): JSX.Element {
+  return <div ref={partGuards ? undefined : guardRef} className="chatdock__chip goalgroup"><Star guardRef={partGuards?.star} /><GoalB guardRef={partGuards?.goal} /></div>
 }
 
-export function GoalButton(): JSX.Element | null {
+type GuardRef = (el: HTMLElement | null) => void
+
+export function GoalButton({ guardRef }: { guardRef?: GuardRef } = {}): JSX.Element | null {
   const spotKey = useCyberspace((s) => { if (!s.viewing()) return ''; const sp = starSpot(s); return sp ? `${sp.plane}|${sp.input}` : '' })
   const goal = useGoal((s) => s.goal)
   const touring = useDemo((s) => s.active)
@@ -47,6 +54,7 @@ export function GoalButton(): JSX.Element | null {
   const spot = state
   return (
     <button
+      ref={guardRef}
       className={`chip chatdock__chip goalchip ${set ? 'is-set' : ''}`}
       onClick={() => useGoal.getState().plan()}
       aria-pressed={set}

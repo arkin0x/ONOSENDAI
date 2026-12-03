@@ -157,8 +157,16 @@ export class ViewTapGesture {
   /** Fingers held on the HUD (a NUDGE arrow, a button), not the scene. */
   private hudFingers = new Set<number>()
 
-  /** A finger lands. The first starts a press; any other ends what was under way as nothing. A finger held on the HUD makes it a stray: nothing. */
-  down(id: number, x: number, y: number, now: number): void {
+  /**
+   * A finger lands. The first starts a press; any other ends what was under
+   * way as nothing. A finger held on the HUD makes it a stray: nothing.
+   * `primary`, the only finger on the glass (the pointer's isPrimary): no
+   * other finger can be down, so whatever was kept of earlier fingers is
+   * forgotten first. A lift the page swallowed before it reached here (a
+   * modal's backdrop, lib/tapGuard.ts) never leaves a finger held for good.
+   */
+  down(id: number, x: number, y: number, now: number, primary = false): void {
+    if (primary) this.reset()
     if (this.hudFingers.size > 0) { this.clear(); return }
     if (this.phase !== 'idle' && id !== this.id) { this.phase = 'orbit'; return }
     this.id = id

@@ -55,7 +55,7 @@ vi.mock('zustand', async (importOriginal) => {
   return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
 })
 
-import { NUDGE_CLICK_MS, TouchControls } from '../TouchControls'
+import { nudgeOwnClick, TouchControls } from '../TouchControls'
 import { ViewFlyButtons } from '../ViewFlyButtons'
 import { goalButtonState, StarGoalGroup } from '../GoalButton'
 import { ChatDock } from '../ChatDock'
@@ -179,19 +179,27 @@ describe('NUDGE', () => {
 })
 
 describe('NUDGE for a keyboard or a screen reader', () => {
-  it('a click with no press before it opens and shuts it; a finger\'s own click after its press is no second toggle', () => {
+  it('a click of its own opens and shuts it; the click a press ends in, however long held, is no second toggle', () => {
     setFingerInput(true)
     S().viewHere()
     let btn = find(tree(TouchControls), 'nudgebtn')!
-    ;(btn.props.onPointerDown as (e: unknown) => void)({ preventDefault: () => {}, stopPropagation: () => {}, timeStamp: 5000 })
-    ;(btn.props.onClick as (e: unknown) => void)({ timeStamp: 5000 + 120 })
+    ;(btn.props.onPointerDown as (e: unknown) => void)({ preventDefault: () => {}, stopPropagation: () => {}, pointerId: 3 })
+    // Held two seconds, then lifted: its click carries the same pointer.
+    ;(btn.props.onClick as (e: unknown) => void)({ nativeEvent: { pointerId: 3 }, detail: 1 })
     expect(useNudge.getState().open).toBe(true)
-    // TalkBack's double tap, Enter or Space: a click alone.
+    // Enter, Space, TalkBack's double tap: a click alone (pointer -1 in Chrome).
     btn = find(tree(TouchControls), 'nudgebtn')!
-    ;(btn.props.onClick as (e: unknown) => void)({ timeStamp: 9000 })
+    ;(btn.props.onClick as (e: unknown) => void)({ nativeEvent: { pointerId: -1 }, detail: 0 })
     expect(useNudge.getState().open).toBe(false)
-    ;(btn.props.onClick as (e: unknown) => void)({ timeStamp: 9000 + NUDGE_CLICK_MS + 1 })
-    expect(useNudge.getState().open).toBe(true)
+  })
+
+  it('tells a press\'s own click from one of its own, with or without a pointer on the click', () => {
+    expect(nudgeOwnClick(null, { pointerId: 3 }, 1)).toBe(false)
+    expect(nudgeOwnClick(3, { pointerId: 3 }, 1)).toBe(true)
+    expect(nudgeOwnClick(3, { pointerId: -1 }, 0)).toBe(false)
+    // A browser whose click is a plain mouse event: a pointer's click after a press is that press's; a key's is not.
+    expect(nudgeOwnClick(3, {}, 1)).toBe(true)
+    expect(nudgeOwnClick(3, {}, 0)).toBe(false)
   })
 })
 
@@ -206,10 +214,17 @@ describe('CHAT, the star and GOAL in VIEW with a finger', () => {
     let els = dock()
     expect(els.some(isGroup)).toBe(true)
     expect(find(els, 'chatdock__chip')).toBeUndefined()
+    // With a mouse the group's own box is guarded.
+    expect(els.find(isGroup)!.props.guardRef).toBeTypeOf('function')
     setFingerInput(true)
     els = dock()
     expect(els.some(isGroup)).toBe(true)
     expect(find(els, 'chatdock__chip')).toBeDefined()
+    // With a finger the group draws no box (display: contents): the star and GOAL are guarded themselves.
+    const g = els.find(isGroup)!
+    expect(g.props.guardRef).toBeUndefined()
+    expect((g.props.partGuards as { star: unknown; goal: unknown }).star).toBeTypeOf('function')
+    expect((g.props.partGuards as { star: unknown; goal: unknown }).goal).toBeTypeOf('function')
   })
 
   it('the star on column 3, right of CHAT; GOAL over the row, clear of NUDGE and of TERRAIN (BACK) at 360 and 375 wide', () => {

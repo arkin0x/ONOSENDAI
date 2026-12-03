@@ -181,11 +181,11 @@ export function ViewTapLayer(): JSX.Element {
     const anyUp = (ev: Event): void => { g.hudUp((ev as PointerEvent).pointerId) }
     const down = (ev: Event): void => {
       const e = ev as PointerEvent
-      // A new touch (or a mouse press) forgets what the last one left.
-      if (e.isPrimary) { g.clear(); viewTap.pending = null; viewTap.aimed = false }
-      if (e.pointerType !== 'touch') return
+      // A new touch (or a mouse press) forgets what the last one left, every finger it kept included (ViewTapGesture.down).
+      if (e.isPrimary) { viewTap.pending = null; viewTap.aimed = false }
+      if (e.pointerType !== 'touch') { if (e.isPrimary) g.reset(); return }
       if (!viewTouchNow()) { g.clear(); return }
-      g.down(e.pointerId, e.clientX, e.clientY, stamp(e))
+      g.down(e.pointerId, e.clientX, e.clientY, stamp(e), e.isPrimary)
     }
     // The browser's long-press menu (Android Chrome) and callout (iOS Safari) would cut a held aim short.
     const menu = (e: Event): void => { if (viewTouchNow()) e.preventDefault() }
@@ -208,25 +208,32 @@ export function ViewTapLayer(): JSX.Element {
       placeViewCursor(aim.position)
     }
     const blur = (): void => { g.reset(); viewTap.pending = null }
+    const hidden = (): void => { if (document.hidden) blur() }
     surface.addEventListener('pointerdown', down, { capture: true })
     surface.addEventListener('contextmenu', menu, { capture: true })
-    document.addEventListener('pointerdown', anyDown, true)
-    document.addEventListener('pointerup', anyUp, true)
-    document.addEventListener('pointercancel', anyUp, true)
-    document.addEventListener('pointermove', move, true)
-    document.addEventListener('pointerup', up, true)
-    document.addEventListener('pointercancel', up, true)
+    // On the window, first of all: a lift is heard before anything on the page can stop it (and ViewTapGesture.down
+    // forgets the HUD's fingers at the next lone press anyway, for a lift stopped even here).
+    window.addEventListener('pointerdown', anyDown, true)
+    window.addEventListener('pointerup', anyUp, true)
+    window.addEventListener('pointercancel', anyUp, true)
+    window.addEventListener('lostpointercapture', anyUp, true)
+    window.addEventListener('pointermove', move, true)
+    window.addEventListener('pointerup', up, true)
+    window.addEventListener('pointercancel', up, true)
     window.addEventListener('blur', blur)
+    document.addEventListener('visibilitychange', hidden)
     return () => {
       surface.removeEventListener('pointerdown', down, { capture: true })
       surface.removeEventListener('contextmenu', menu, { capture: true })
-      document.removeEventListener('pointerdown', anyDown, true)
-      document.removeEventListener('pointerup', anyUp, true)
-      document.removeEventListener('pointercancel', anyUp, true)
-      document.removeEventListener('pointermove', move, true)
-      document.removeEventListener('pointerup', up, true)
-      document.removeEventListener('pointercancel', up, true)
+      window.removeEventListener('pointerdown', anyDown, true)
+      window.removeEventListener('pointerup', anyUp, true)
+      window.removeEventListener('pointercancel', anyUp, true)
+      window.removeEventListener('lostpointercapture', anyUp, true)
+      window.removeEventListener('pointermove', move, true)
+      window.removeEventListener('pointerup', up, true)
+      window.removeEventListener('pointercancel', up, true)
       window.removeEventListener('blur', blur)
+      document.removeEventListener('visibilitychange', hidden)
       g.reset()
     }
   }, [gl, get])

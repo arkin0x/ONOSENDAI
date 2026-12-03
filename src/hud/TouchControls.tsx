@@ -282,8 +282,17 @@ export function padHold(b: PadKey): {
 const PAD_FOLDS: GuardFolds = { kind: 'keep', slot: 'pad' }
 const OPS_FOLDS: GuardFolds = { kind: 'keep', slot: 'ops' }
 
-/** How long after a press on NUDGE its click is that press's own (not a keyboard's or a screen reader's). */
-export const NUDGE_CLICK_MS = 1000
+/**
+ * Whether a click on NUDGE is the end of the press that already toggled it
+ * (`pressId`, that press's pointer, or null for none): the same pointer; or,
+ * where a click carries no pointer, a pointer's click (detail over 0) after a
+ * press. A keyboard's or a screen reader's click (pointer -1, or detail 0) is
+ * its own.
+ */
+export function nudgeOwnClick(pressId: number | null, click: { pointerId?: number }, detail: number): boolean {
+  if (pressId === null) return false
+  return typeof click.pointerId === 'number' ? click.pointerId === pressId : detail > 0
+}
 
 export function TouchControls(): JSX.Element {
   // The pad and the block under it cover the scene from below: BUILD frames
@@ -366,8 +375,8 @@ export function TouchControls(): JSX.Element {
   // VIEW with a finger: the pad behind NUDGE, the row on MAIN's slots (see the file's head).
   const viewTouch = useViewTouch()
   const nudgeOpen = useNudge((n) => n.open)
-  // When NUDGE was last pressed, so the click after a press is not a second toggle.
-  const nudgePressAt = useRef(-Infinity)
+  // The pointer that last pressed NUDGE (and toggled it), so that press's own click is not a second toggle.
+  const nudgePressId = useRef<number | null>(null)
   useEffect(() => { if (!viewTouch) shutNudge() }, [viewTouch])
   // The row's buttons wear the house chamfer there, as MAIN's row does.
   const cham = viewTouch ? ' chamfered' : ''
@@ -673,10 +682,10 @@ export function TouchControls(): JSX.Element {
           title={nudgeOpen ? 'Shut the cursor arrows' : 'Nudge the cursor: the six arrows and the step'}
           aria-label={nudgeOpen ? 'Shut the cursor arrows' : 'Nudge the cursor'}
           {...noCallout}
-          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); nudgePressAt.current = e.timeStamp; toggleNudge() }}
-          // A click with no press just before it (a keyboard, TalkBack, Switch Access) toggles too; a finger's own click,
-          // after the press that already toggled, does nothing.
-          onClick={(e) => { if (e.timeStamp - nudgePressAt.current > NUDGE_CLICK_MS) toggleNudge() }}
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); nudgePressId.current = e.pointerId; toggleNudge() }}
+          // A click of its own (a keyboard, TalkBack, Switch Access) toggles too; the click a press ends in, however long
+          // the press was held, does nothing: same pointer, or (a browser whose click carries none) a pointer's click.
+          onClick={(e) => { if (!nudgeOwnClick(nudgePressId.current, e.nativeEvent as { pointerId?: number }, e.detail)) toggleNudge(); nudgePressId.current = null }}
         >
           <Move size={16} strokeWidth={2} aria-hidden />
           <span className="nudgebtn__word">NUDGE</span>

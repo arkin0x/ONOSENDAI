@@ -138,7 +138,9 @@ export function ChatDock(): JSX.Element {
   const guardRef = useGuard()
   // VIEW with a finger keeps CHAT on its plate and puts the star and GOAL beside it (styles.css, VIEW on a touch screen).
   const viewTouch = useViewTouch()
-  const groupGuard = useGuard()
+  const starGuard = useGuard()
+  const goalGuard = useGuard()
+  const partGuards = useMemo(() => ({ star: starGuard, goal: goalGuard }), [starGuard, goalGuard])
   const lines = useChat((s) => s.lines)
   const unread = useChat((s) => s.unread)
   const mentionsUnread = useChat((s) => s.mentionsUnread)
@@ -293,7 +295,7 @@ export function ChatDock(): JSX.Element {
       </button>
     )
     // VIEW with a finger (owner: the star sits right of CHAT): CHAT stays, the star and GOAL stand beside it.
-    return starHere ? <>{chatChip}<StarGoalGroup guardRef={groupGuard} /></> : chatChip
+    return starHere ? <>{chatChip}<StarGoalGroup partGuards={partGuards} /></> : chatChip
   }
 
   const busy = sendStatus === 'signing' || sendStatus === 'sending'

@@ -30,12 +30,12 @@ vi.mock('../../lib/relay', () => ({
 
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { NO_CHARGES, setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
-import { FIZZLED, useQuarry } from '../useQuarry'
-import { QUARRY_ID, emptyInventory, isQuarry, openTerrainDb, placeable, readDrops, tidyInventory, withCharges, withCompiler, withoutCompiler } from '../../lib/terrain/terrainDb'
+import { NO_CHARGES, setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
+import { BLAST_WAIT_MS, FIZZLED, useQuarry } from '../useQuarry'
+import { META, QUARRY_ID, addDrops, carryDrops, emptyInventory, isQuarry, openTerrainDb, addCharge, placeable, readCharges, readDrops, takeCharge, tidyInventory, withCharges, withCompiler, withoutCompiler } from '../../lib/terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY, kindId } from '../../lib/terrain/blocks'
-import { BLAST_SIDE, DROP_LIFE_MS, FUSE_MS, blastCells, cellKey, tidyDrops } from '../../lib/terrain/quarry'
+import { BLAST_SIDE, DROP_LIFE_MS, FUSE_MS, RESTORE_GRACE_MS, blastCells, cellKey, makeDrop, tidyDrops, tidyKeptCharges } from '../../lib/terrain/quarry'
 import { takeToy } from '../../lib/blueprint/smashRun'
 import { useBlueprints } from '../useBlueprints'
 import type { Position } from '../../lib/space'
@@ -159,7 +159,7 @@ describe('placing, the fuse and the blast', () => {
     expect(T().message).toBe(NO_CHARGES)
     expect(Q().charges).toHaveLength(1)
     expect(T().inventory.hotbar.findIndex(isQuarry)).toBeGreaterThanOrEqual(0)
-    Q().detonate(Q().charges[0].id)
+    await Q().detonate(Q().charges[0].id)
   })
 
   it('in open air at the ghost, as a block would go', async () => {
@@ -173,7 +173,7 @@ describe('placing, the fuse and the blast', () => {
     // One charge to a cell.
     expect(T().place(null, { cell, eye: [16, 17, 16] })).toBe(false)
     expect(T().inventory.charges).toBe(1)
-    Q().detonate(Q().charges[0].id)
+    await Q().detonate(Q().charges[0].id)
   })
 
   it('burns FUSE_MS (10 seconds), then blasts', async () => {
@@ -184,8 +184,8 @@ describe('placing, the fuse and the blast', () => {
     vi.advanceTimersByTime(FUSE_MS - 1)
     expect(Q().charges).toHaveLength(1)
     expect(terrainSession!.world.blockCs(...g)).not.toBe(EMPTY)
-    vi.advanceTimersByTime(1)
-    expect(Q().charges).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1)
+    await vi.waitFor(() => expect(Q().charges).toHaveLength(0))
     expect(terrainSession!.world.blockCs(...g)).toBe(EMPTY)
     expect(FUSE_MS).toBe(10_000)
   })
@@ -205,7 +205,7 @@ describe('placing, the fuse and the blast', () => {
     await vi.advanceTimersByTimeAsync(FUSE_MS - 1500 - 1)
     expect(Q().charges).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(1)
-    expect(Q().charges).toHaveLength(0)
+    await vi.waitFor(() => expect(Q().charges).toHaveLength(0))
     // Blasted, not fizzled: the field it was placed in is cleared round it, and it left drops to collect.
     expect(T().message).not.toBe(FIZZLED)
     expect(s.world.blockCs(...g)).toBe(EMPTY)
@@ -225,7 +225,7 @@ describe('placing, the fuse and the blast', () => {
     expect(blastCells(c)).toHaveLength(BLAST_SIDE ** 3)
     expect(new Set(blastCells(c).map((x) => x.join(','))).size).toBe(343)
     Q().arm(c)
-    Q().detonate(Q().charges[0].id)
+    await Q().detonate(Q().charges[0].id)
     const after = snapshot(c, 4)
     for (const [k, id] of before) {
       if (inBox(k)) expect(after.get(k), k).toBe(EMPTY)
@@ -258,9 +258,122 @@ describe('placing, the fuse and the blast', () => {
     Q().arm([g[0], g[1] + 1, g[2]])
     const charge = Q().charges[0]
     useQuarry.setState({ charges: [{ ...charge, owner: 'f'.repeat(64) }] })
-    Q().detonate(charge.id)
+    await Q().detonate(charge.id)
     expect(T().message).toBe(FIZZLED)
     expect(terrainSession!.world.blockCs(...g)).not.toBe(EMPTY)
+  })
+})
+
+describe('wherever you are at the fuse\'s end (owner, 2026-12-03: "the quarry charge fails to detonate if it reaches zero and you are too far away from it")', () => {
+  /** You, `dx` gibsons along x from where you started (the walk's gibson and the head together, as WALK moves them). */
+  function walkTo(dx: number): void {
+    const at = { x: HEAD.x + BigInt(dx), y: HEAD.y, z: HEAD.z }
+    useCyberspace.setState({ position: { ...at }, cursor: { ...at } })
+  }
+
+  for (const live of [false, true]) {
+    it(`${live ? 'LIVE' : 'LOCAL'}: armed, then 40 gibsons away (out of reach, its chunk still drawn): it blasts at zero, with its drops`, async () => {
+      useCyberspace.setState({ live })
+      await openSurveyed()
+      const s = terrainSession!
+      const g = groundAt(6, 6)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      expect(Q().arm([g[0], g[1] + 1, g[2]])).toBe(true)
+      const ops = pendingOps()
+      walkTo(40)
+      await vi.advanceTimersByTimeAsync(FUSE_MS + 10)
+      await vi.waitFor(() => expect(Q().charges).toHaveLength(0))
+      expect(T().message).not.toBe(FIZZLED)
+      expect(s.world.blockCs(...g)).toBe(EMPTY)
+      expect(Q().drops.length).toBeGreaterThan(0)
+      // Written in your layer as mining's are (and shared from there while LIVE, as every edit is).
+      expect(pendingOps() > ops || s.layers.has(s.world.slotAtCs(...g)!.key)).toBe(true)
+    })
+  }
+
+  it('armed, then 200 gibsons away (past every chunk drawn round you): its chunk stays loaded, and it blasts at zero', async () => {
+    await openSurveyed()
+    const s = terrainSession!
+    const g = groundAt(6, 6)
+    const key = s.world.slotAtCs(...g)!.key
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    expect(Q().arm([g[0], g[1] + 1, g[2]])).toBe(true)
+    walkTo(200)
+    await vi.advanceTimersByTimeAsync(1000)
+    await syncTerrain()
+    expect(s.world.slotByKey(key)?.blocks).toBeTruthy()
+    await vi.advanceTimersByTimeAsync(FUSE_MS)
+    await vi.waitFor(() => expect(Q().charges).toHaveLength(0))
+    expect(T().message).not.toBe(FIZZLED)
+    expect(s.world.blockCs(...g)).toBe(EMPTY)
+    expect(Q().drops.length).toBeGreaterThan(0)
+  })
+
+  it('a chunk it reaches still loading at zero: it waits for it, never vanishing, then blasts', async () => {
+    await openSurveyed()
+    const s = terrainSession!
+    const g = groundAt(6, 6)
+    const key = s.world.slotAtCs(...g)!.key
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    expect(Q().arm([g[0], g[1] + 1, g[2]])).toBe(true)
+    s.building.add(key)
+    await vi.advanceTimersByTimeAsync(FUSE_MS + 10)
+    expect(Q().charges).toHaveLength(1)
+    expect(s.world.blockCs(...g)).not.toBe(EMPTY)
+    s.building.delete(key)
+    await vi.advanceTimersByTimeAsync(BLAST_WAIT_MS + 10)
+    await vi.waitFor(() => expect(Q().charges).toHaveLength(0))
+    expect(s.world.blockCs(...g)).toBe(EMPTY)
+  })
+
+  it('a reload mid-fuse: it burns on with the time it had left, and blasts once', async () => {
+    await openSurveyed()
+    const g = groundAt(6, 6)
+    expect(Q().arm([g[0], g[1] + 1, g[2]])).toBe(true)
+    const c = Q().charges[0]
+    // 9.6 seconds of its fuse gone by (its row says when it was armed), then the page goes: nothing in memory survives.
+    const db = await openTerrainDb()
+    await vi.waitFor(async () => expect(tidyKeptCharges(await readCharges(db, A), Date.now()).map((k) => k.key)).toEqual([c.key]))
+    const row = tidyKeptCharges(await readCharges(db, A), Date.now())[0]
+    await addCharge(db, A, { ...row, armedWall: Date.now() - (FUSE_MS - 400) })
+    useQuarry.setState({ charges: [] })
+    if (T().active) await T().exit()
+    reload()
+    await openSurveyed()
+    // Lit again, the same charge, with about 0.4 seconds left on its countdown.
+    await vi.waitFor(() => expect(Q().charges.map((k) => k.key)).toEqual([c.key]))
+    const back = Q().charges[0]
+    expect(back.id).not.toBe(c.id)
+    expect(performance.now() - back.armedAt).toBeGreaterThan(FUSE_MS - 1000)
+    const s = terrainSession!
+    expect(s.world.blockCs(...g)).not.toBe(EMPTY)
+    // Its blast at the fuse's end, after the grace for the tab that armed it.
+    await vi.waitFor(() => expect(Q().charges).toHaveLength(0), { timeout: 400 + RESTORE_GRACE_MS + 2000 })
+    expect(T().message).not.toBe(FIZZLED)
+    expect(s.world.blockCs(...g)).toBe(EMPTY)
+    expect(Q().drops.length).toBeGreaterThan(0)
+    // Its row is gone: another reload finds nothing to blast again.
+    expect(tidyKeptCharges(await readCharges(db, A), Date.now())).toEqual([])
+    db.close()
+  }, 10_000)
+
+  it('two tabs holding one charge: the one that takes its row blasts it, the other lets it go quietly', async () => {
+    await openSurveyed()
+    const s = terrainSession!
+    const g = groundAt(6, 6)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    expect(Q().arm([g[0], g[1] + 1, g[2]])).toBe(true)
+    const key = Q().charges[0].key
+    await vi.advanceTimersByTimeAsync(2000)
+    // The other tab (reloaded mid-fuse, so holding it too) blasted it first: its row is taken.
+    const db = await openTerrainDb()
+    expect(await takeCharge(db, A, key)).toBe(true)
+    db.close()
+    await vi.advanceTimersByTimeAsync(FUSE_MS)
+    await vi.waitFor(() => expect(Q().charges).toHaveLength(0))
+    expect(T().message).not.toBe(FIZZLED)
+    expect(s.world.blockCs(...g)).not.toBe(EMPTY)
+    expect(Q().drops).toEqual([])
   })
 })
 
@@ -272,7 +385,7 @@ describe('the drops', () => {
     const c: [number, number, number] = [g[0], g[1] - 1, g[2]]
     const before = snapshot(c, 3)
     Q().arm(c)
-    Q().detonate(Q().charges[0].id)
+    await Q().detonate(Q().charges[0].id)
     return { c, taken: [...before.values()].filter((id) => id !== EMPTY).length }
   }
 
@@ -344,9 +457,35 @@ describe('the drops', () => {
     useQuarry.setState({ drops: [], owner: '', version: 0 })
     await openSurveyed()
     await vi.waitFor(() => expect(Q().drops).toHaveLength(kept.length), { timeout: 3000 })
-    expect(Q().drops.map((d) => ({ key: d.key, expires: d.expires, id: d.id }))).toEqual(kept)
+    // In any order (each drop is its own row now).
+    const byKey = (a: { key: string }, b: { key: string }): number => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+    expect(Q().drops.map((d) => ({ key: d.key, expires: d.expires, id: d.id })).sort(byKey)).toEqual([...kept].sort(byKey))
     // Past their time, a reload finds none.
     expect(tidyDrops(await (async () => { const d2 = await openTerrainDb(); const v = await readDrops(d2, A); d2.close(); return v })(), Date.now() + DROP_LIFE_MS + 1)).toEqual([])
+  })
+
+  it('are kept one row each: carrying a few deletes only theirs; a list an earlier build kept is read, then moved to rows', async () => {
+    const db = await openTerrainDb()
+    const now = Date.now()
+    const owner = 'e'.repeat(64)
+    const ds = [0, 1, 2, 3].map((i) => makeDrop(10n + BigInt(i), 0n, 0n, 0, 5, now))
+    await addDrops(db, owner, ds)
+    await carryDrops(db, owner, emptyInventory(), [ds[1]])
+    expect(tidyDrops(await readDrops(db, owner), now).map((d) => d.key).sort()).toEqual([ds[0], ds[2], ds[3]].map((d) => d.key).sort())
+    // An earlier build's one row of them all.
+    const older = 'f'.repeat(64)
+    const old = [makeDrop(1n, 2n, 3n, 0, 7, now)]
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(META, 'readwrite')
+      tx.objectStore(META).put({ key: `${older}|drops`, value: old })
+      tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error)
+    })
+    expect(tidyDrops(await readDrops(db, older), now).map((d) => d.key)).toEqual([old[0].key])
+    await settle(30)
+    const gone = await new Promise<unknown>((resolve) => { const r = db.transaction(META, 'readonly').objectStore(META).get(`${older}|drops`); r.onsuccess = () => resolve(r.result) })
+    expect(gone).toBeUndefined()
+    expect(tidyDrops(await readDrops(db, older), now).map((d) => d.key)).toEqual([old[0].key])
+    db.close()
   })
 
   it('are never published: the blast\'s cells go out as mining\'s do, the drops never', async () => {

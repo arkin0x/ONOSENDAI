@@ -49,6 +49,7 @@ import { tileUrl } from '../lib/terrain/tiles'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { noCallout } from '../hooks/useRepeatable'
+import { useGuard } from '../hooks/useCover'
 import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
@@ -239,8 +240,10 @@ export function SlotCount({ id, n }: { id: number; n: number | null }): JSX.Elem
 
 function Hotbar(): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
+  // A target marker on the screen's edge stands clear of the hotbar (hooks/useCover useGuard).
+  const guardRef = useGuard()
   return (
-    <div className="terrain-hotbar" role="toolbar" aria-label="Blocks you carry" data-chat-avoid>
+    <div ref={guardRef} className="terrain-hotbar" role="toolbar" aria-label="Blocks you carry" data-chat-avoid>
       {inv.hotbar.map((id, i) => {
         // The Compiler, once made, in slot 1 for good (owner, 2026-11-27).
         if (isCompiler(id)) {
@@ -889,6 +892,8 @@ export function terrainKeys(on: EventTarget): () => void {
 }
 
 function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
+  // A target marker on the screen's edge stands clear of PLACE, SMASH and SURVEY (hooks/useCover useGuard).
+  const toolsGuard = useGuard()
   // The bag open: on a phone it covers the screen as the menu does (styles.css .is-bag; App's crowded hides the rest).
   const bag = useTerrain((st) => st.sheet)
   // The pad put away (on a phone the open chat takes its column, usePad): PLACE, SURVEY, the hotbar, the steps and the
@@ -971,7 +976,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           under PLACE, SURVEY (a hold, while one is offered) under SMASH, the bottom row level with the pad's row under
           FORWARD: just right of WALK's walk pad (owner, 2026-11-24), clear of the right column the menu opens over. Every
           slot is always kept, so nothing moves. Mining is a tap on the scene. */}
-      <div className="terrain-tools" aria-label="Place, smash and survey">
+      <div ref={toolsGuard} className="terrain-tools" aria-label="Place, smash and survey">
         <button className="terrain-act terrain-act--place" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); terrainInput.action = { kind: 'place', at: null } }} title="Place the chosen block (E, or right click)" aria-label="Place (E)"><Box size={15} strokeWidth={2.25} aria-hidden />PLACE<Key>E</Key></button>
         {/* SMASH, a hold (smashHold.ts; the times are lib/blueprint/smash.ts COMPILER_HOLD_MS and BARE_HOLD_MS). A hammer
             with the Compiler in hand, a fist with a bare hand (owner, 2026-11-27). Its slot is always there. */}

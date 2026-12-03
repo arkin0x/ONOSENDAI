@@ -26,7 +26,7 @@
  * tinted.
  */
 
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { nip19 } from 'nostr-tools'
 import { MessageSquare, SendHorizontal, Trash2, Volume2, VolumeX, ChevronDown, Bot, AtSign } from 'lucide-react'
 import { linesInPlane, listeningPlane, useChat, sendKey, type ChatLine } from '../store/useChat'
@@ -38,6 +38,7 @@ import { useProfile } from '../hooks/useProfile'
 import { formatCellSize } from 'sno-core/scale'
 import { MAX_CHAT_LENGTH } from '../lib/hidden'
 import { useEscape } from '../hooks/useEscape'
+import { useGuard } from '../hooks/useCover'
 import { bottomChip } from '../lib/starred'
 import { StarGoalGroup } from './GoalButton'
 import { useBuilder } from '../store/useBuilder'
@@ -132,6 +133,8 @@ function PickRow({ c, active, onPick }: { c: Candidate; active: boolean; onPick:
 
 export function ChatDock(): JSX.Element {
   const open = useChat((s) => s.open)
+  // A target marker on the screen's edge stands clear of the chat, open or folded to its chip (hooks/useCover useGuard).
+  const guardRef = useGuard()
   const lines = useChat((s) => s.lines)
   const unread = useChat((s) => s.unread)
   const mentionsUnread = useChat((s) => s.mentionsUnread)
@@ -246,7 +249,8 @@ export function ChatDock(): JSX.Element {
   // Folded, the chip drops its word to the bubble alone wherever the bottom row has no room for it (owner, 2026-11-24:
   // "at this size, Chat chip should lose 'chat' and just have the conversation bubble"): measured against what the
   // row keeps clear of it ([data-chat-avoid], TERRAIN's hotbar), never a breakpoint.
-  const chipRef = useRef<HTMLButtonElement>(null)
+  const chipRef = useRef<HTMLButtonElement | null>(null)
+  const chipAndGuard = useCallback((el: HTMLButtonElement | null) => { chipRef.current = el; guardRef(el) }, [guardRef])
   const fullWidth = useRef(0)
   const [tight, setTight] = useState(false)
   useEffect(() => {
@@ -265,11 +269,11 @@ export function ChatDock(): JSX.Element {
   }, [open, tight])
 
   // The star and GOAL beside it, one centered group (arkinox, 2026-10-14).
-  if (!open && chip === 'star' && !building) return <StarGoalGroup />
+  if (!open && chip === 'star' && !building) return <StarGoalGroup guardRef={guardRef} />
   if (!open) {
     return (
       <button
-        ref={chipRef}
+        ref={chipAndGuard}
         className={`chip chatdock__chip${tight ? ' is-tight' : ''}`}
         onPointerDown={(e) => chipPress.press(e.timeStamp)}
         onClick={(e) => { if (chipPress.real(e.detail, e.timeStamp)) useChat.setState({ open: true, unread: 0, mentionsUnread: 0, focusOnOpen: false }) }}
@@ -305,7 +309,7 @@ export function ChatDock(): JSX.Element {
   return (
     // is-picking: while the @ list is open the log gives up its height to it,
     // never the list to the log (styles.css, .chatdock.is-picking).
-    <section className={`chatdock ${picking ? 'is-picking' : ''}`} aria-label="Chat">
+    <section ref={guardRef} className={`chatdock ${picking ? 'is-picking' : ''}`} aria-label="Chat">
       <header className="chatdock__head">
         <span className="chatdock__title">
           <MessageSquare size={12} strokeWidth={2.25} aria-hidden /> CHAT

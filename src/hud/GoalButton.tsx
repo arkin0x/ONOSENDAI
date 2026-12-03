@@ -24,9 +24,9 @@ export function goalButtonState(s: StarSource, goal: GoalT | null): { label: str
   return { label: spot.label, set: goal !== null && goal.plane === spot.plane && samePosition(goal.target, spot.position) }
 }
 
-/** The star and GOAL, one centered group where the folded CHAT chip sits. */
-export function StarGoalGroup({ Star = StarChip, GoalB = GoalButton }: { Star?: ComponentType; GoalB?: ComponentType }): JSX.Element {
-  return <div className="chatdock__chip goalgroup"><Star /><GoalB /></div>
+/** The star and GOAL, one centered group where the folded CHAT chip sits; `guardRef` for a marker on the screen's edge to keep clear of it (hooks/useCover useGuard). */
+export function StarGoalGroup({ Star = StarChip, GoalB = GoalButton, guardRef }: { Star?: ComponentType; GoalB?: ComponentType; guardRef?: (el: HTMLElement | null) => void }): JSX.Element {
+  return <div ref={guardRef} className="chatdock__chip goalgroup"><Star /><GoalB /></div>
 }
 
 export function GoalButton(): JSX.Element | null {

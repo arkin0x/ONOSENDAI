@@ -47,7 +47,8 @@
  * stack, a soft cyan halo, and a white chevron with the dark edge every
  * word over the scene has. A small amber diamond on the folded blade when
  * something waits behind it: unread notifications, or a chip that stops you
- * (RELOAD TO MOVE, a broken chain, a stalled signer, a game left open).
+ * (RELOAD TO MOVE, a broken chain, a stalled signer, a game left open,
+ * TERRAIN's CHUNK LOCK).
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -59,6 +60,7 @@ import { useGameAway } from './GameChip'
 import { useChainStop } from '../hooks/useChainStop'
 import { useCyberspace } from '../store/useCyberspace'
 import { useVersionGate } from '../lib/versionGate'
+import { useStayLock } from '../terrain/stayLock'
 
 export type FoldPhase = 'shown' | 'leaving' | 'hidden' | 'arriving' | 'entering'
 
@@ -131,15 +133,18 @@ export function ChipFold({ phase, folded }: { phase: FoldPhase; folded: boolean 
     if (arrow && (phase === 'leaving' || phase === 'arriving')) prepareMove(arrow)
   }, [phase])
   // What waits behind the folded blade: news, and the chips that stop you
-  // (RELOAD TO MOVE, a broken chain, a stalled signer, a game left open).
+  // (RELOAD TO MOVE, a broken chain, a stalled signer, a game left open, CHUNK LOCK).
   const unread = useUnread()
   const stop = useChainStop()
   const spectating = useCyberspace((s) => s.spectate !== null)
   const blocked = useVersionGate((s) => s.verdict === 'blocked' || s.savesBlocked)
   const stuck = useSignerStuck()
   const inGame = useGameAway()
+  // TERRAIN's CHUNK LOCK (terrain/ChunkLockChip.tsx): the edge holds you, and its UNLOCK is behind the blade (J still lets go).
+  const owner = useCyberspace((c) => c.identity.pubkey || 'local')
+  const locked = useStayLock((s) => !!s.locks[owner])
   const broken = !!stop && !spectating && !(stop.source === 'relay' && stop.stop.kind === 'tall')
-  const waiting = folded && (unread > 0 || broken || blocked || stuck || inGame)
+  const waiting = folded && (unread > 0 || broken || blocked || stuck || inGame || locked)
   const label = folded ? 'Show status chips' : 'Hide status chips'
   return (
     <button

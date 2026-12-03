@@ -16,7 +16,9 @@
  * - STAY IN THIS CHUNK: a switch on the survey card. While it is on, the
  *   chunk's faces are walls to WALK (store/useTerrain.ts publishWalls), so a
  *   step that would cross is not taken, and the glow wall shows solid with a
- *   lock. A chip by CARD shows it is on; a tap on the chip lets go. It is
+ *   lock. The CHUNK LOCK chip at the top left shows it is on (ChunkLockChip.tsx),
+ *   brighter while the edge is holding you; its UNLOCK, or J on a keyboard
+ *   (which works with the mouse captured), lets go. It is
  *   this device's alone (no protocol, nothing published), remembered per
  *   identity for the page only, and it lets go by itself on anything that
  *   takes you away: leaving TERRAIN (a HOP included: TERRAIN is WALK), a
@@ -131,6 +133,26 @@ export function stayIn(key: string): boolean {
 /** Let go of STAY IN THIS CHUNK. */
 export function leaveStay(): void {
   setLock(ownerNow(), null)
+}
+
+/**
+ * UNLOCK's key, J (owner, 2026-12-02: a key for UNLOCK, since with the mouse
+ * captured for looking the CHUNK LOCK chip's button cannot be pressed). J is
+ * free everywhere: no mode, the bench or a game answers it.
+ */
+export const UNLOCK_CODE = 'KeyJ'
+/** What the key is called on the chip and in the controls list. */
+export const UNLOCK_KEY = 'J'
+
+/**
+ * J pressed in TERRAIN (TerrainView.tsx terrainKeys): lets go of STAY IN THIS
+ * CHUNK when it is on, and says it was taken; with the lock off it is left for
+ * whatever else hears it. A held J lets go once.
+ */
+export function unlockByKey(repeat: boolean): boolean {
+  if (!stayKey()) return false
+  if (!repeat) leaveStay()
+  return true
 }
 
 /** A step, or anything that moved you: a crossing is noted, said when it should be, and a lock you are no longer in lets go. */

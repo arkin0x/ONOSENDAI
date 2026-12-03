@@ -74,8 +74,7 @@ import { AirStepper } from './AirStepper'
 import { toggleAirPlacing } from '../store/airSwitch'
 import { Swatch } from './Swatch'
 import { SurveyCard } from './SurveyCard'
-import { carriedAcross } from './chunkStay'
-import { StayChip } from './StayChip'
+import { UNLOCK_CODE, carriedAcross, unlockByKey } from './chunkStay'
 import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, useSurveyCard } from './surveyCard'
 import { useStarredChunks } from '../store/starredChunks'
 import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
@@ -789,7 +788,8 @@ function leaveOrBack(): void {
 
 /**
  * TERRAIN's own keys, heard on `on` (the window, in capture) ahead of the rest:
- * the tools, K (the prize strip's TAKE ALL, while it shows), T and Esc (BACK to
+ * the tools, K (the prize strip's TAKE ALL, while it shows), J (CHUNK LOCK's
+ * UNLOCK, while STAY IN THIS CHUNK is on), T and Esc (BACK to
  * the blueprint tool while one is being recorded, as the RECORD strip's BACK);
  * G is a hold (surveyHold.ts), its repeats ignored and its
  * release before the end a cancel. With the FIELD SURVEY card open, G closes it
@@ -829,6 +829,9 @@ export function terrainKeys(on: EventTarget): () => void {
     if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer()) st.setSheet(false) } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveOrBack() } return }
     if (e.code === 'KeyT') { take(); if (!e.repeat) leaveOrBack(); return }
     if (e.code === 'KeyI') { take(); if (!e.repeat) st.setSheet(!st.sheet); return }
+    // J: UNLOCK on the CHUNK LOCK chip, while STAY IN THIS CHUNK is on (chunkStay.ts unlockByKey); heard with the mouse
+    // captured, where the chip's button cannot be pressed, and with the bag open. With the lock off it is left alone.
+    if (e.code === UNLOCK_CODE && unlockByKey(e.repeat)) { take(); return }
     if (st.sheet) return
     const slot = slotKey(e.code)
     if (slot !== null) { take(); st.selectSlot(slot); return }
@@ -1057,8 +1060,6 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
               {showCard && starredHere && <Star className="terrain-act__star" size={11} strokeWidth={2.25} fill="currentColor" aria-label="A chunk you starred" />}
             </button>
           )}
-          {/* STAY IN THIS CHUNK is on: its lock, a tap lets go (StayChip.tsx). Over the frame's cut corner, taking no room. */}
-          <StayChip />
         </span>
       </div>
 

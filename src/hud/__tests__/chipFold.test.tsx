@@ -262,3 +262,24 @@ describe('NEARBY 168 +12 (hud/NearbyChip.tsx, store/nearbyNew.ts)', () => {
     expect(freshAmong([], nearbyNewFor(me()))).toBe(0)
   })
 })
+
+describe('the folded blade marks CHUNK LOCK', () => {
+  it('shows its amber diamond while STAY IN THIS CHUNK is on, so a lock put away with the chips is never a mystery', async () => {
+    const { setLock, resetStay } = await import('../../terrain/stayLock')
+    resetStay()
+    const pip = (m: Mounted): boolean => m.all().some((h) => String(h.props.className).includes('chipfold__pip'))
+    const m = await mount(<ChipFold phase="hidden" folded />)
+    try {
+      expect(pip(m)).toBe(false)
+      setLock(me() || 'local', '0:0:0:0')
+      await wait(10)
+      expect(pip(m)).toBe(true)
+      resetStay()
+      await wait(10)
+      expect(pip(m)).toBe(false)
+    } finally {
+      resetStay()
+      await m.unmount()
+    }
+  })
+})

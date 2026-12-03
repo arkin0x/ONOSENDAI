@@ -113,7 +113,12 @@
   .portalbar__enter,
   .portalbar__make,
   .roombar,
-  .roombar__show
+  .roombar__show,
+  .chunklock,
+  .chunklock__unlock,
+  .survey-stay,
+  .survey-stay__icon,
+  .survey-stay__switch
 ) {
   /* The defaults again, so nothing is inherited where @property is missing. */
   --chamfer: 8px;
@@ -182,7 +187,12 @@
   .portalbar__enter,
   .portalbar__make,
   .roombar,
-  .roombar__show
+  .roombar__show,
+  .chunklock,
+  .chunklock__unlock,
+  .survey-stay,
+  .survey-stay__icon,
+  .survey-stay__switch
 )::before {
   --chamfer: inherit;
   --border-w: inherit;
@@ -230,7 +240,8 @@
   .mining__mode,
   .survey-meter__cell,
   .terrain-crew-chip,
-  .saved-locator
+  .saved-locator,
+  .survey-stay__knob
 ) {
   --chamfer: 8px;
   clip-path: polygon(var(--chamfer, 8px) 0, 100% 0, 100% calc(100% - var(--chamfer, 8px)), calc(100% - var(--chamfer, 8px)) 100%, 0 100%, 0 var(--chamfer, 8px));

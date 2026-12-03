@@ -4,7 +4,7 @@
  * left (and once per crossing for a while); STAY IN THIS CHUNK on only for the
  * chunk you stand in, never during the tour, letting go on leaving TERRAIN
  * (a HOP included), a hyperjump's ride, a respawn, anything that moves you
- * out, and a tap on its chip; and a CARD press carried across into an
+ * out (the CHUNK LOCK chip and its key: chunkLockChip.test.tsx); and a CARD press carried across into an
  * unsurveyed chunk never turns into a survey of it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -42,7 +42,6 @@ import { CELLS, chunkOf, type ChunkBase } from '../../lib/terrain/coords'
 import type { Position } from '../../lib/space'
 import { CARRIED_MS, LEFT_DUG, LEFT_DUG_UNSURVEYED, carriedAcross, chunkHere, crossingWords, leaveStay, ownerNow, resetCrossings, stayIn, stayKey, useChunkStay } from '../chunkStay'
 import { dugIn, lockedFor, resetStay, setLock } from '../stayLock'
-import { StayChip } from '../StayChip'
 import { STAY_AWAY, STAY_OFF, STAY_ON, StayRow } from '../SurveyCard'
 import { LONG_PRESS_MS, abandonCard, pressCard } from '../TerrainView'
 import { cancelSurveyHold, useSurveyHold } from '../surveyHold'
@@ -173,23 +172,6 @@ describe('STAY IN THIS CHUNK', () => {
     setLock('someone-else', C)
     expect(lockedFor('someone-else')).toBe(C)
     expect(stayKey()).toBeNull()
-  })
-
-  it('the chip shows while it is on, and a tap lets go', async () => {
-    const m = await mount(createElement(StayChip))
-    try {
-      expect(m.all().find((h) => h.type === 'button')).toBeUndefined()
-      stayIn(A)
-      await wait(10)
-      const chip = m.all().find((h) => h.type === 'button' && String(h.props.className).includes('terrain-stay-chip')) as Host
-      expect(chip).toBeTruthy()
-      ;(chip.props.onClick as (e: unknown) => void)({ stopPropagation: () => {}, currentTarget: { blur: () => {} } })
-      expect(stayKey()).toBeNull()
-      await wait(10)
-      expect(m.all().find((h) => h.type === 'button')).toBeUndefined()
-    } finally {
-      await m.unmount()
-    }
   })
 
   it('the survey card\'s switch: off, on, and not offered for a chunk you are not in', async () => {

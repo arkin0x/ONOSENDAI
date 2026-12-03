@@ -19,6 +19,7 @@ import { FocusBar } from './hud/FocusBar'
 import { BuildBar } from './hud/BuildBar'
 import { ChipFold, useChipFoldPhase } from './hud/ChipFold'
 import { RoomChip } from './hud/RoomChip'
+import { ChunkLockChip } from './terrain/ChunkLockChip'
 import { setChipsFolded, useChipsFolded, useChipsFoldOffered } from './store/chipsFold'
 import { watchNearbyOpen } from './store/nearbyNew'
 import { useReducedMotion } from './hooks/useReducedMotion'
@@ -491,6 +492,8 @@ export default function App(): JSX.Element {
               <PortalChip />
               {/* The room you stand in, if you opened it: SHOW breathes its outline again (hud/RoomChip.tsx). */}
               <RoomChip />
+              {/* TERRAIN's STAY IN THIS CHUNK on: CHUNK LOCK, with UNLOCK (J) (terrain/ChunkLockChip.tsx). */}
+              <ChunkLockChip />
               {/* BUILD mode keeps the stack to what building needs (arkinox,
                   2026-10-08): the line and XOR BITS step aside and come back
                   on exit. Region mode does the same (arkinox, 2026-11-11). */}

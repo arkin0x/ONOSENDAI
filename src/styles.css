@@ -18050,35 +18050,73 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .terrain-act__star { position: absolute; top: 3px; left: 9px; color: #ffcf4a; filter: drop-shadow(0 0 3px rgba(255, 207, 74, 0.8)); pointer-events: none; }
 
 /* ===== chunk edge: STAY IN THIS CHUNK (terrain/chunkStay.ts) ===== */
-/* The lock by CARD while STAY IN THIS CHUNK is on (terrain/StayChip.tsx): a small mint tag pinned over the corner the
-   frame's chamfer cuts, the lock in dark ink, taking no room of its own (nothing moves when it comes or goes). Its tap
-   area is its own box only, so a press on CARD never touches the lock. */
-.terrain-tools__slot--survey { position: relative; }
-.terrain-stay-chip {
-  position: absolute;
-  top: -3px;
-  left: -3px;
-  z-index: 2;
-  width: 16px;
-  height: 16px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  color: #03140c;
-  background: var(--terrain);
-  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%);
-  filter: drop-shadow(0 0 4px rgba(124, 255, 196, 0.75));
+/* CHUNK LOCK in the top-left stack while STAY IN THIS CHUNK is on (terrain/ChunkLockChip.tsx): the ROOM chip's build
+   (one line, one height, the house chamfer, white words over the scene) in TERRAIN's mint, the wall's colour. UNLOCK is
+   the press, its J printed the pad's way where there is a mouse. Held at the wall (.is-held) only colours and the glow
+   change, with a slow breath (none with reduced motion): no size, padding or line changes, so nothing moves. */
+.chunklock {
   pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 5px 5px 5px 11px;
+  color: #fff;
+  background: rgba(6, 14, 22, 0.82);
+  backdrop-filter: blur(8px);
+  --chamfer: 8px;
+  --border-c: rgba(124, 255, 196, 0.55);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  max-width: calc(100vw - var(--instruments-left) - var(--compass-reserve) - var(--hud-shift-l) - var(--hud-shift-r));
+  transition: --border-c 200ms ease, background-color 200ms ease;
+}
+.chunklock__mark { flex: none; color: #7cffc4; filter: drop-shadow(0 0 3px rgba(124, 255, 196, 0.7)); }
+.chunklock__label {
+  min-width: 0;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+.chunklock__unlock {
+  flex: none;
+  height: 30px;
+  min-width: 72px;
+  padding: 0 12px;
+  font-family: inherit;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: #fff;
+  background: rgba(124, 255, 196, 0.18);
+  border: 0;
+  border-radius: 0;
   cursor: pointer;
-  touch-action: none;
+  --chamfer: 6px;
+  --border-c: rgba(124, 255, 196, 0.8);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
-/* A finger gets a larger chip, never a tap area past it: CARD's corner stays CARD's. */
-@media (pointer: coarse) {
-  .terrain-stay-chip { width: 20px; height: 20px; }
-  .terrain-stay-chip svg { width: 13px; height: 13px; }
+.chunklock__unlock:hover { background: rgba(124, 255, 196, 0.32); }
+.chunklock__unlock:focus-visible { outline: none; --border-c: #fff; }
+.chunklock__unlock .chunklock__key { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .chunklock__unlock { padding-bottom: 5px; }
+  .chunklock__unlock .chunklock__key { display: block; bottom: 3px; }
 }
-.terrain-stay-chip:focus-visible { outline: 1px solid #fff; outline-offset: 1px; }
+.chunklock.is-held { --border-c: rgba(160, 255, 214, 0.95); background-color: rgba(8, 34, 26, 0.9); animation: chunklock-breath 1.6s ease-in-out infinite; }
+.chunklock.is-held .chunklock__unlock { background: rgba(124, 255, 196, 0.38); --border-c: #c8ffe6; }
+.chunklock.is-held .chunklock__mark { color: #c8ffe6; }
+@keyframes chunklock-breath {
+  0%, 100% { --border-c: rgba(124, 255, 196, 0.7); background-color: rgba(6, 22, 18, 0.88); }
+  50% { --border-c: rgba(200, 255, 230, 1); background-color: rgba(12, 48, 36, 0.92); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chunklock { transition: none; }
+  .chunklock.is-held { animation: none; }
+}
 
 /* STAY IN THIS CHUNK on the survey card (terrain/SurveyCard.tsx StayRow): a switch row in the card's own ink, turning
    TERRAIN's mint when on, the colour of the wall it raises. One height in every state. */
@@ -18095,12 +18133,12 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   font: inherit;
   text-align: left;
   background: rgba(211, 154, 60, 0.08);
-  box-shadow: inset 0 0 0 1px var(--sv-rule);
-  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+  --chamfer: 6px;
+  --border-c: var(--sv-rule);
   cursor: pointer;
 }
 .survey-stay:disabled { cursor: default; opacity: 0.62; }
-.survey-stay:focus-visible { box-shadow: inset 0 0 0 1px var(--sv-amber), 0 0 0 2px rgba(255, 181, 71, 0.25); }
+.survey-stay:focus-visible { outline: none; --border-c: var(--sv-amber); --border-w: 2px; }
 .survey-stay__icon {
   display: grid;
   place-items: center;
@@ -18108,8 +18146,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   height: 30px;
   color: var(--sv-amber);
   background: rgba(0, 0, 0, 0.35);
-  box-shadow: inset 0 0 0 1px rgba(255, 181, 71, 0.4);
-  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+  --chamfer: 6px;
+  --border-c: rgba(255, 181, 71, 0.4);
 }
 .survey-stay__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .survey-stay__name { font-size: 11px; font-weight: 700; letter-spacing: 0.16em; color: var(--sv-amber); }
@@ -18119,8 +18157,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   width: 36px;
   height: 18px;
   background: rgba(0, 0, 0, 0.45);
-  box-shadow: inset 0 0 0 1px rgba(255, 181, 71, 0.45);
-  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+  --chamfer: 4px;
+  --border-c: rgba(255, 181, 71, 0.45);
 }
 .survey-stay__knob {
   position: absolute;
@@ -18129,13 +18167,13 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   width: 12px;
   height: 12px;
   background: var(--sv-ochre);
-  clip-path: polygon(3px 0, 100% 0, 100% calc(100% - 3px), calc(100% - 3px) 100%, 0 100%, 0 3px);
+  --chamfer: 3px;
   transition: transform 160ms ease, background-color 160ms ease;
 }
-.survey-stay.is-on { background: rgba(124, 255, 196, 0.08); box-shadow: inset 0 0 0 1px rgba(124, 255, 196, 0.5); }
-.survey-stay.is-on .survey-stay__icon { color: #7cffc4; box-shadow: inset 0 0 0 1px rgba(124, 255, 196, 0.6); filter: drop-shadow(0 0 5px rgba(124, 255, 196, 0.45)); }
+.survey-stay.is-on { background: rgba(124, 255, 196, 0.08); --border-c: rgba(124, 255, 196, 0.5); }
+.survey-stay.is-on .survey-stay__icon { color: #7cffc4; --border-c: rgba(124, 255, 196, 0.6); }
 .survey-stay.is-on .survey-stay__name { color: #7cffc4; }
-.survey-stay.is-on .survey-stay__switch { box-shadow: inset 0 0 0 1px rgba(124, 255, 196, 0.7); background: rgba(124, 255, 196, 0.16); }
+.survey-stay.is-on .survey-stay__switch { --border-c: rgba(124, 255, 196, 0.7); background: rgba(124, 255, 196, 0.16); }
 .survey-stay.is-on .survey-stay__knob { transform: translateX(18px); background: #7cffc4; }
 @media (prefers-reduced-motion: reduce) {
   .survey-stay__knob { transition: none; }

@@ -271,6 +271,14 @@ describe('the notice line: one at a time, +N for the rest', () => {
   it('stays out of the way of Fluid WALK: its paused note is placed over the line, moving nothing', () => {
     const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
     expect(css).toContain('.explorer > .fluidnote { left: 0; top: calc(var(--row-h) + 6px); transform: none; z-index: 4;')
+    // Over the notice line: while the note shows, the line is out of sight and takes no tap, its place kept.
+    expect(css).toContain('.explorer:has(> .fluidnote.is-on) ~ .hudnotices { visibility: hidden; pointer-events: none; }')
+    // The note and the line are siblings in the row group, the note's explorer first, as the selector needs.
+    const app = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf8')
+    const row = app.indexOf('<ChainExplorer beside={<><NearbyChip /><PresenceChip /></>} />')
+    expect(row).toBeGreaterThan(-1)
+    expect(app.indexOf('<NoticeLine />', row)).toBeGreaterThan(row)
+    expect(app.slice(row, app.indexOf('<NoticeLine />', row))).not.toContain('</div>')
     expect(useFluidWalk.getState().paused).toBe(false)
   })
 })

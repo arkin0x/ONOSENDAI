@@ -18504,6 +18504,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
    returns during WALK move nothing (it stood beside the chip, where NEARBY is now). */
 .explorer:has(> .fluidnote) { position: relative; }
 .explorer > .fluidnote { left: 0; top: calc(var(--row-h) + 6px); transform: none; z-index: 4; max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve)); }
+/* While it shows, the notice line under it steps out of sight and out of reach, its place kept: a notice under the
+   note can never take a tap meant for the note (review of #1081), and nothing moves as the note comes and goes. */
+.explorer:has(> .fluidnote.is-on) ~ .hudnotices { visibility: hidden; pointer-events: none; }
 /* The publishing strip, a notice under the row (it stood under LIVE/LOCAL on the pad). */
 /* The notice line (hud/NoticeLine.tsx): the most important notice, +N beside it for the rest; open, all of them. */
 .hudnotices { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }

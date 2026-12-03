@@ -52,7 +52,7 @@
  * the research is in the design plan. All hand-written CSS.
  */
 
-import { memo, useLayoutEffect, useMemo, useReducer, useRef, type ButtonHTMLAttributes, type CSSProperties } from 'react'
+import { memo, useLayoutEffect, useMemo, useReducer, useRef, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
 import { FLUID_HOLD_AT, FLUID_PAUSE_AT } from '../lib/fluidWalk'
 import { useCyberspace } from '../store/useCyberspace'
 import { SYNC_WARN_AT } from '../store/useWalk'
@@ -243,6 +243,12 @@ export interface AheadChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElem
    * same pixels as ever.
    */
   words: ChipWords
+  /** Drawn before the words (the compact chip's link icon), compared by `marksKey`, not by identity. */
+  lead?: ReactNode
+  /** Drawn after the words (the compact chip's progress bar, LIVE dot and chevron), compared by `marksKey`. */
+  trail?: ReactNode
+  /** What `lead` and `trail` show, as one string: the button renders again only when it changes. */
+  marksKey?: string
 }
 
 /** The chip's words: a string, or the parts of one. */
@@ -264,7 +270,7 @@ function sameWords(a: ChipWords, b: ChipWords): boolean {
  * explorer for its own reasons (a clock, a comment count) does not render
  * the button.
  */
-export const AheadChip = memo(function AheadChip({ own, className, label, sep = '', words, ...button }: AheadChipProps): JSX.Element {
+export const AheadChip = memo(function AheadChip({ own, className, label, sep = '', words, lead, trail, marksKey: _marksKey, ...button }: AheadChipProps): JSX.Element {
   // The chain's length, to see a move land, read from the store here rather
   // than handed down: a landing changes it and the count in one store change,
   // and whichever of the two this renders for first, it sees both.
@@ -272,13 +278,19 @@ export const AheadChip = memo(function AheadChip({ own, className, label, sep = 
   const ahead = useChainAhead(own, total)
   return (
     <button className={`${className}${ahead.cls}`} aria-label={`${label}${ahead.label ? `${sep}${ahead.label}` : ''}`} {...button}>
+      {lead}
       <AheadWords ahead={ahead} words={words} />
+      {trail}
       <AheadMarks ahead={ahead} />
     </button>
   )
 }, (was, now) => {
   const keys = new Set([...Object.keys(was), ...Object.keys(now)]) as Set<keyof AheadChipProps>
-  for (const k of keys) if (k === 'words' ? !sameWords(was.words, now.words) : was[k] !== now[k]) return false
+  for (const k of keys) {
+    // The lead and the trail are new elements each render: what they show is in marksKey.
+    if (k === 'lead' || k === 'trail') continue
+    if (k === 'words' ? !sameWords(was.words, now.words) : was[k] !== now[k]) return false
+  }
   return true
 })
 

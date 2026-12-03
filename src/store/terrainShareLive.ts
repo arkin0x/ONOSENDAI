@@ -11,7 +11,7 @@ import { setDefaultShareDeps, NEAR_GIBSONS, type ShareDeps } from './terrainShar
 import { useCyberspace } from './useCyberspace'
 import { useMutes } from './useMutes'
 import { usePresence } from './usePresence'
-import { CYBERSPACE_RELAY, publishOnceTo, queryAnyChecked } from '../lib/relay'
+import { CYBERSPACE_RELAY, publishOnceTo, queryAnyChecked, queryAnyUnverified } from '../lib/relay'
 import { followsOf } from '../lib/contacts'
 import { verifyOnce } from '../lib/verifiedSigs'
 import { generateChunk } from '../lib/terrain/blocksClient'
@@ -30,7 +30,8 @@ import type { NostrEvent } from '../lib/events'
  */
 const keyChecks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: verifyOnce })
 function keyStatus(author: string, keys: string[], hints?: KeyHints, skipped?: Set<string>): Promise<Map<string, KeyStatus>> {
-  return keyChecks.status((filter) => queryAnyChecked([CYBERSPACE_RELAY], filter), author, keys, hints, skipped)
+  // Not checked as they land: the lookup checks the signatures of the few actions that name or retire a key (AskRelay).
+  return keyChecks.status((filter) => queryAnyUnverified([CYBERSPACE_RELAY], filter), author, keys, hints, skipped)
 }
 
 /** The canonical relay's answer; it throws when the relay could not be heard, so nothing is taken as "none" on a failure. */

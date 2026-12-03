@@ -75,7 +75,6 @@ import { SignerStuckChip, SignerUiHost } from './hud/SignerControls'
 import { TutorialToast } from './hud/TutorialToast'
 import { watchTutorialToast } from './tutorial/toast'
 import { watchDeployToast } from './store/deployToast'
-import { StarNickname } from './hud/StarNickname'
 import { StarredPlaceCard } from './hud/StarredPlaceCard'
 import { LootDetail } from './hud/LootDetail'
 import { NearbyLootModal } from './hud/NearbyLootModal'
@@ -629,8 +628,6 @@ export default function App(): JSX.Element {
           and on a foldable's wide screen the folded CHAT chip sat on top of
           it. You cannot speak from someone else's head anyway. */}
       {!crowded && !offerUp && !deploying && !secretOpen && !spectating && shows('chat') && <ChatDock />}
-      {/* The nickname field for a place just starred, over the star (StarNickname.tsx). */}
-      <StarNickname />
       {!crowded && !offerUp && !deploying && viewMenuOpen && <ViewMenu onClose={() => setViewMenuOpen(false)} />}
       <div hidden={modalUp}>
         {showPad && !offerUp && <TouchControls />}

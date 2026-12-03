@@ -56,7 +56,7 @@ describe('G + Space', () => {
     expect(useSurveyHold.getState().since).not.toBeNull()
     now += 300
     const space = key(on, 'Space', 'keydown')
-    expect(useSavedChunksUi.getState()).toEqual({ open: true, view: null })
+    expect(useSavedChunksUi.getState()).toEqual({ open: true, view: null, tab: 'chunks' })
     expect(space.defaultPrevented).toBe(true)
     expect(jumps).toBe(0)
     // What G began is undone: no hold, and nothing surveyed when its time would have come.

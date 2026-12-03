@@ -9786,35 +9786,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   vertical-align: baseline;
 }
 
-/* The nickname field over the star, once its flare is over (StarNickname.tsx).
- * Centered on the star chip, just above it, over the pad. */
-.starname {
-  position: fixed;
-  bottom: 54px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 150;
-  width: min(320px, calc(100vw - 32px));
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 9px 10px 10px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 216, 77, 0.55);
-  background: rgba(6, 14, 22, 0.92);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 0 16px rgba(255, 216, 77, 0.18);
-  animation: starname-in 160ms ease-out both;
-}
-.starname__label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 9px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: #ffd84d;
-}
+/* The nickname row in a scene star's card (StarredPlaceCard.tsx). */
 .starname__row {
   display: flex;
   gap: 6px;
@@ -9822,26 +9794,6 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .starname__row .avatars__input {
   flex: 1 1 auto;
   min-width: 0;
-}
-.starname__skip {
-  flex: none;
-  font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.14em;
-  padding: 0 10px;
-  color: var(--dim);
-  background: transparent;
-  border: 1px solid var(--border, #1d3547);
-  border-radius: 6px;
-  cursor: pointer;
-}
-.starname__skip:hover { color: var(--fg); }
-@keyframes starname-in {
-  from { opacity: 0; transform: translate(-50%, 6px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .starname { animation: none; }
 }
 
 /* The card a scene star opens (StarredPlaceCard.tsx): the modal, in the star's yellow. */
@@ -14657,8 +14609,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .spectate {
   translate: calc(-1 * var(--hud-shift-r)) 0;
 }
-.chatdock,
-.starname {
+.chatdock {
   translate: var(--hud-skew) 0;
 }
 /* The chips inside the star and GOAL group ride with the group. */
@@ -14677,9 +14628,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   .recentre,
   .touchhint,
   .spectate,
-  .chatdock,
   .chatdock__chip,
-  .starname
+  .chatdock
 ) {
   transition: var(--hud-slide);
 }
@@ -18065,6 +18015,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 
 /* SAVED CHUNKS (terrain/SavedChunks.tsx): the field card, a list of saved chunks, then one chunk's view. */
 .saved-card { width: min(460px, 100%); }
+/* SAVED keeps one height whatever is in it (a tab switched, a row saved), so its top never moves. */
+.saved-card:has(.saved-top) { height: min(600px, 100%); }
 .saved-back {
   display: inline-flex;
   align-items: center;
@@ -18205,6 +18157,65 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .saved-act.is-on { --cham-line: var(--sv-gold); --cham-fill: #2c2008; color: var(--sv-gold); }
 .saved-act--go { --cham-line: var(--sv-gold); --cham-fill: linear-gradient(90deg, #3a2a08, #1c1406); color: #fff1c2; grid-column: 1 / -1; }
 .saved-act--remove { --cham-line: rgba(255, 92, 92, 0.6); color: #ff9a9a; }
+
+/* SAVED's top (terrain/SavedChunks.tsx, SavedPlaces.tsx): the one action for where you are, then CHUNKS | PLACES.
+   Fixed heights, so switching tabs or saving never moves the sheet's top. */
+.saved-top { display: flex; flex-direction: column; gap: 8px; flex: none; padding-top: 10px; }
+.saved-here {
+  --cham-cut: 8px;
+  --cham-line: var(--sv-gold);
+  --cham-fill: linear-gradient(90deg, #3a2a08, #1c1406);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 12px;
+  color: #fff1c2;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  cursor: pointer;
+}
+.saved-here > svg { color: var(--sv-gold); }
+.saved-here.is-saved { --cham-line: rgba(211, 154, 60, 0.55); --cham-fill: #160f08; color: var(--sv-ink); }
+.saved-here:disabled { --cham-line: rgba(211, 154, 60, 0.3); --cham-fill: #120c06; color: var(--sv-dim); cursor: default; flex-direction: column; gap: 1px; }
+.saved-here:disabled > svg { display: none; }
+.saved-here__flare { position: absolute; inset: 0; pointer-events: none; box-shadow: 0 0 0 0 rgba(255, 207, 74, 0.8); animation: saved-flare 520ms ease-out forwards; }
+@keyframes saved-flare { from { box-shadow: 0 0 0 0 rgba(255, 207, 74, 0.8); background: rgba(255, 207, 74, 0.25); } to { box-shadow: 0 0 0 10px rgba(255, 207, 74, 0); background: rgba(255, 207, 74, 0); } }
+@media (prefers-reduced-motion: reduce) { .saved-here__flare { display: none; } }
+.saved-here__why { font-size: 9.5px; font-weight: 400; letter-spacing: 0.06em; color: var(--sv-dim); }
+.saved-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.saved-tab {
+  height: 44px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--sv-dim);
+  background: rgba(0, 0, 0, 0.2);
+  border: 0;
+  border-bottom: 2px solid rgba(211, 154, 60, 0.25);
+  cursor: pointer;
+}
+.saved-tab.is-on { color: var(--sv-gold); background: rgba(255, 207, 74, 0.08); border-bottom-color: var(--sv-gold); }
+/* A row with its actions on the right: GO and TARGET for a chunk, PLOT and EDIT for a place, each 44px square. */
+.saved-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; gap: 6px; }
+.saved-acts { display: grid; grid-template-columns: 44px 44px; gap: 4px; align-items: center; }
+.saved-act--row { flex-direction: column; gap: 2px; width: 44px; height: 64px; padding: 0; font-size: 8px; letter-spacing: 0.08em; }
+.saved-act__word { line-height: 1; }
+/* REMOVE first, a gap, the name, then keep and cancel: the trash is never beside cancel (review of #1095). */
+.saved-row--edit { grid-template-columns: 44px minmax(0, 1fr) 44px 44px; gap: 4px; cursor: default; padding: 0 6px; }
+.saved-row--edit .saved-rename__input { margin-left: 8px; }
+.saved-row--edit .saved-act--row { height: 44px; }
+/* A narrow phone: the row's picture gives way to its name, so the name, its finds and the distance still read beside GO and TARGET. */
+@media (max-width: 400px) {
+  .saved-item .saved-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 0 6px 0 10px; }
+  .saved-item .saved-row > :first-child { display: none; }
+  .saved-item .saved-row__where { min-width: 0; }
+}
 
 /* CARD's small gold star while you are in a chunk you starred (terrain/TerrainView.tsx). */
 .terrain-act__star { position: absolute; top: 3px; left: 9px; color: #ffcf4a; filter: drop-shadow(0 0 3px rgba(255, 207, 74, 0.8)); pointer-events: none; }

@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { create } from 'zustand'
+import { useViewDraft } from '../store/viewDraft'
 import { formatBig, formatStep } from '../lib/space'
 import { formatCellSizeLong } from 'sno-core/scale'
 import { geocode } from '../lib/geocode'
@@ -175,16 +175,8 @@ function IdentityPanel(): JSX.Element {
 const loadRecent = readRecentViews
 const saveRecent = saveRecentViews
 
-/**
- * What is typed into the View panel's VIEW field, kept outside the panel:
- * BUILD and VIEW move the panel to the top of the menu and back (Hud below),
- * which mounts it afresh, and a coordinate half typed when DEPLOY turned
- * BUILD on was lost with it (review of #235).
- */
-export const useViewDraft = create<{ text: string; setText: (text: string) => void }>((set) => ({
-  text: '',
-  setText: (text) => set({ text }),
-}))
+// What is typed into the View panel's VIEW field (store/viewDraft.ts), still exported from here for its callers.
+export { useViewDraft }
 
 /**
  * A place as Position and View both show it: X, Y, Z and the sector, each

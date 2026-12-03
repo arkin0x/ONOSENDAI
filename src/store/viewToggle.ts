@@ -29,7 +29,7 @@ import { useBuilder } from './useBuilder'
 import { customModesApply, terrainTaught, type ModeId } from './modeOrder'
 import { useTerrain } from './useTerrain'
 import { useScan } from './useScan'
-import { useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
+import { useCyberspace, VIEW_FOCUS_LABEL, type ViewHow } from './useCyberspace'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
@@ -191,7 +191,7 @@ export function lineUpHop(target: Position, plane: Plane): boolean {
  * place you go to opens VIEW with the cursor set, and holding HOP HERE or Space hops there). From MAIN, VIEW opens as
  * the bottom row's VIEW does, so VIEW again comes back. Nothing is signed.
  */
-export function openViewAt(position: Position, plane: Plane, label: string, scaleExp?: number): void {
+export function openViewAt(position: Position, plane: Plane, label: string, scaleExp?: number, how?: ViewHow): void {
   if (currentPadMode() === 'terrain') pressView()
-  useCyberspace.getState().viewAt(position, plane, label, scaleExp)
+  useCyberspace.getState().viewAt(position, plane, label, scaleExp, how)
 }

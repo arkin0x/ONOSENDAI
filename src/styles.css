@@ -12397,7 +12397,9 @@ a.feed__act { text-decoration: none; }
 .held__takenhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .held__clear { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; color: var(--accent); background: rgba(0, 229, 255, 0.06); border: 1px solid rgba(0, 229, 255, 0.4); border-radius: 4px; opacity: 0.75; cursor: pointer; }
 .held__clear:hover, .held__clear:focus-visible { opacity: 1; }
-.held__row--moved { grid-template-columns: 1fr; }
+.held__row--moved { grid-template-columns: 1fr auto; align-items: center; }
+/* PLACE IT beside MOVED INTO WORKSHOP: a finger's size. */
+.held__row--moved .held__place { min-height: 44px; min-width: 96px; }
 .held__moved { color: var(--ok); letter-spacing: 0.14em; font-size: 10px; padding: 8px 0; }
 
 /* ---------- A person's card, from a tap on their avatar (PersonModal; arkinox, 2026-10-11) ---------- */
@@ -18715,48 +18717,12 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .terraindock__btn--view { grid-column: 8 / span 2; }
 .terraindock .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; padding: 0 3px; font-size: 8px; }
 .terraindock__btn--view .terrain-key { position: static; }
-/* The way back, dim, two columns between the star and STOP, only while TERRAIN is not in the ring (TerrainDock.tsx
-   DockBack): the dim mode button's words in the colour of the mode it goes back to. */
+/* Two columns between the star and STOP, held empty on MAIN and in VIEW alike for HOP HERE (TerrainDock.tsx DockBack;
+   owner, 2026-12-03: "that 2-wide slot is reserved for HOP HERE"). */
 .terraindock__cell--back { grid-column: 4 / span 2; display: block; height: var(--dock-row); }
-.terraindock__btn--back { width: 100%; --back-rgb: 0, 229, 255; color: rgb(var(--back-rgb)); --border-c: rgba(var(--back-rgb), 0.45); }
-.terraindock__btn--back.is-view { --back-rgb: 255, 176, 32; }
-.terraindock__btn--back.is-walk { --back-rgb: 255, 59, 107; }
-.terraindock__btn--back.is-build { --back-rgb: 242, 247, 255; }
-.terraindock__btn--back.is-scan { --back-rgb: var(--scan-rgb, 169, 139, 255); }
 
-/* The mode button in a VIEW opened from MAIN (hud/TouchControls.tsx onwardButton, store/viewToggle.ts): its own button
-   just left of the pad's two, their height, a key's width, in the colour of the mode it goes to (HOP's blue by default).
-   The lit VIEW beside it goes back to MAIN. */
-.touchops__back {
-  --onward-rgb: 0, 229, 255;
-  position: absolute;
-  top: 0;
-  right: calc(100% + 4px);
-  width: 62px;
-  height: 40px;
-  padding: 0;
-  font-family: inherit;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  color: rgb(var(--onward-rgb));
-  background: rgba(6, 14, 22, 0.72);
-  border: 1px solid rgba(var(--onward-rgb), 0.45);
-  border-radius: 9px;
-  backdrop-filter: blur(6px);
-  cursor: pointer;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-}
-.touchops__back:active { transform: scale(0.95); background: rgba(var(--onward-rgb), 0.3); }
-.touchops__back.is-walk { --onward-rgb: 255, 59, 107; }
-.touchops__back.is-build { --onward-rgb: 242, 247, 255; }
-.touchops__back.is-scan { --onward-rgb: var(--scan-rgb, 169, 139, 255); }
-@media (hover: hover) and (pointer: fine) {
-  .touchops__back[data-key]::after { content: attr(data-key); position: absolute; top: 3px; right: 4px; font-size: 8px; line-height: 1; padding: 1px 3px; color: #fff; opacity: 0.7; pointer-events: none; }
-}
+/* The slot in VIEW's row held for HOP HERE (hud/TouchControls.tsx reservedSlot): it keeps its place and draws nothing. */
+.touchops__back { position: absolute; top: 0; right: calc(100% + 4px); width: 62px; height: 40px; }
 
 /* MENU and CHAT, the elements they always were, moved onto the row's first two plates: no line or fill of their own
    (the plate draws the house chamfer), the chat chip's word gone for the icon and its dot. */
@@ -18829,11 +18795,14 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
    its bottom the column's, 8px over the hotbar. Nearer, the distance (a tap: air placing off and on) and farther, a
    third each, 44px tall. JUMP, DOWN and the stick do not move. */
 .app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air {
+  /* Each cell at least 44px wide: where JUMP and DOWN's column is narrower than 132px (a phone), the distance is that
+     wide, centred under them, a few px past their edges each side, still clear of PLACE and the screen's edge. */
+  --air-w: max(var(--walkside-width), 132px);
   grid-area: auto;
   position: absolute;
-  left: calc(100% + 8px);
+  left: calc(100% + 8px + (var(--walkside-width) - var(--air-w)) / 2);
   bottom: 0;
-  width: var(--walkside-width);
+  width: var(--air-w);
   height: 44px;
 }
 .app:has(.terrainview) .terrain-tools .terrain-air { width: 100%; grid-template-columns: repeat(3, 1fr); }
@@ -18945,7 +18914,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .app .touchops.touchops--viewdock > .touchops__commit { grid-column: 8 / span 2; grid-row: 1; }
 .app .touchops.touchops--viewdock > .touchops__cancel { grid-column: 6 / span 2; grid-row: 1; }
-.app .touchops.touchops--viewdock > .touchops__back { grid-column: 4 / span 2; grid-row: 1; --border-c: rgba(var(--onward-rgb), 0.5); }
+.app .touchops.touchops--viewdock > .touchops__back { grid-column: 4 / span 2; grid-row: 1; }
 /* Held for HOP HERE (PROPOSAL-v2.1): the slot keeps its place and draws nothing. */
 .touchops__reserved { visibility: hidden; pointer-events: none; }
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { --border-c: var(--warn, #ffb020); }

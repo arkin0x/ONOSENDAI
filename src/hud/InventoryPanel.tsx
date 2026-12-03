@@ -91,6 +91,7 @@ import { BlockButton, MuteItemButton } from './BlockButton'
 import { searchListings } from '../lib/itemListing'
 import { BackupTrouble, RelayTrouble } from './RelayTrouble'
 import { Stacked, leaveModals, useModalStack } from './modalStack'
+import { setMenuOpen } from '../hooks/useMenuOpen'
 import { BLUEPRINTS_ICON, BLUEPRINTS_LABEL, BlueprintsModal, useBlueprintsModal } from './blueprint/BlueprintsModal'
 import { BlueprintsGrid } from './blueprint/BlueprintsGrid'
 import { ResourcesSection } from './ResourcesSection'
@@ -450,6 +451,9 @@ export function kindLabel(label: string, count: number): string {
   return `${label} · ${count}`
 }
 
+/** How many rows show PLACE IT, ready (TakenRow): the tour's build step points at it (tutorial/buildRoute.ts). */
+export const usePlaceIt = create<{ ready: number }>(() => ({ ready: 0 }))
+
 /** How long MOVED INTO WORKSHOP stays in a row's place before the row leaves the list (arkinox, 2026-10-11). */
 export const MOVED_NOTICE_MS = 5000
 
@@ -492,20 +496,37 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
   const actions = useRowActions(item.id, label, !moved)
   // A chest's contents are listed across the whole row, under its words and ACTIONS, as DISCOVERED NEARBY lists them (ChestBlock contentsIn).
   const [contents, setContents] = useState<HTMLElement | null>(null)
+  // The workshop copy's id once the move has it, for PLACE IT.
+  const [movedId, setMovedId] = useState<string | null>(null)
   const moveToWorkshop = (): void => {
     if (!item.shard || moved) return
     actions.close()
     // Its carried parts keyed under you, so your copy keeps them when you hide it (R15).
     // A split build's sealed pieces come too, each a shard of yours (useWorkshop takeShard).
-    void useWorkshop.getState().takeShard(item.shard, fetchRef)
+    void useWorkshop.getState().takeShard(item.shard, fetchRef).then((r) => setMovedId(r.id), () => {})
     setMoved(true)
     // Held by the store, not this row: the row leaves the list even when the menu closes first.
     window.setTimeout(() => useInventory.getState().clearTaken([item.id]), MOVED_NOTICE_MS)
   }
+  // PLACE IT (owner, 2026-12-03: only MAIN and VIEW, PLACE from the inventory; PROPOSAL-v2.md phase 5): the shard just
+  // moved, lined up at the cursor at once, as the workshop's DEPLOY lines one up; the menu shuts so the world is in view.
+  const placeMoved = (): void => {
+    if (!movedId) return
+    useShards.getState().startDeployShard(movedId)
+    leaveModals()
+    setMenuOpen(false)
+  }
+  // Counted while this row's PLACE IT is ready, for the tour (usePlaceIt).
+  useEffect(() => {
+    if (!movedId) return
+    usePlaceIt.setState((p) => ({ ready: p.ready + 1 }))
+    return () => usePlaceIt.setState((p) => ({ ready: Math.max(0, p.ready - 1) }))
+  }, [movedId])
   if (moved) {
     return (
       <li className="secrets__row held__row held__row--moved" role="status">
         <span className="held__moved">MOVED INTO WORKSHOP</span>
+        <button className="chest__act held__place" disabled={!movedId} onClick={placeMoved} title="Place it in the world at the cursor">PLACE IT</button>
       </li>
     )
   }

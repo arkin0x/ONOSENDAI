@@ -514,7 +514,7 @@ function ScalePanel(): JSX.Element {
 const SHARED_ROWS: Array<[string, string]> = [
   ['H / V / Y', 'HOP / VIEW / WALK (turned off in MODES too)'],
   ['M', 'menu open / closed'],
-  ['Tab', 'previous view'],
+  ['V / Tab', 'VIEW open; again, back to MAIN (elsewhere Tab: previous view)'],
   ['C', 'canonical view (facing the black sun)'],
   ['0', 'centre the view on the cursor again after a pan'],
   ['P', 'toggle plane'],

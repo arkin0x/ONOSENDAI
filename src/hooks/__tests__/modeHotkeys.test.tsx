@@ -324,6 +324,25 @@ describe('H, V, Y', () => {
     expect(S().viewHistory.length).toBe(before - 1)
   })
 
+  it('Tab with a sheet or dialog open (the BAG), or the focus in a dialog, menu or tab row: the browser\'s, no mode changes', async () => {
+    press('KeyT')
+    await settled()
+    expect(currentPadMode()).toBe('terrain')
+    const closeBag = registerEscape('modal', () => {})
+    try {
+      press('Tab')
+      await settled()
+      expect(currentPadMode()).toBe('terrain')
+    } finally { closeBag() }
+    for (const role of ['[role="dialog"]', '[role="menu"]', '[role="tablist"]']) {
+      press('Tab', { tagName: 'BUTTON', closest: (q: string) => (q.includes(role) ? {} : null) })
+      expect(currentPadMode()).toBe('terrain')
+    }
+    // Nothing open: Tab is VIEW's key again.
+    press('Tab')
+    expect(currentPadMode()).toBe('view')
+  })
+
   it('in the workshop are the bench\'s, not ours', () => {
     useWorkshop.setState({ open: true })
     press('KeyV')

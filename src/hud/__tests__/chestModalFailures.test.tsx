@@ -39,7 +39,9 @@ import { useInventory } from '../../store/useInventory'
 import { useShards, type MyDeployment } from '../../store/useShards'
 import { useWorkshop } from '../../store/useWorkshop'
 import { ChestCompose } from '../ChestCompose'
-import { TakenRow } from '../InventoryPanel'
+import { TakenRow, usePlaceIt } from '../InventoryPanel'
+import { setMenuOpen, useMenuIsOpen } from '../../hooks/useMenuOpen'
+import { useBuilder } from '../../store/useBuilder'
 import { topEscape } from '../../hooks/useEscape'
 import type { HeldItem } from '../../lib/inventory'
 
@@ -139,5 +141,26 @@ describe('MOVE TO WORKSHOP', () => {
     expect(carriesSealedParts(copy)).toBe(true)
     setLocalAuthor(null)
     await row.unmount()
+  })
+
+  it('then PLACE IT lines the workshop copy up at the cursor, the menu shut (owner, 2026-12-03: PLACE from the inventory)', async () => {
+    const shard = { ...newShard('Lamp') }
+    useWorkshop.setState({ shards: [] })
+    useShards.setState({ pending: null })
+    setMenuOpen(true)
+    const item = { id: 'j'.repeat(64), type: 'shard', name: 'Lamp', shard, at: 1 } as unknown as HeldItem
+    const row = await mount(<TakenRow item={item} />)
+    await row.press(/^ACTIONS$/)
+    await row.press('MOVE TO WORKSHOP')
+    await vi.waitFor(() => expect(row.buttons('PLACE IT')[0]?.props.disabled).toBe(false))
+    expect(usePlaceIt.getState().ready).toBe(1)
+    await row.press('PLACE IT')
+    const copy = useWorkshop.getState().shards[0]
+    expect(useShards.getState().pending).toMatchObject({ type: 'shard', shardId: copy.id })
+    expect(useMenuIsOpen.getState().open).toBe(false)
+    useShards.getState().cancelDeploy()
+    useBuilder.getState().exit()
+    await row.unmount()
+    expect(usePlaceIt.getState().ready).toBe(0)
   })
 })

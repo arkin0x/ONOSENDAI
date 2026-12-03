@@ -414,8 +414,18 @@ export default function App(): JSX.Element {
   }, [showPanels])
 
   const padOpen = usePad((s) => s.open)
+  // Read again on every change of the query (a phone turned on its side), not once per render.
+  const [chatCoversNow, setChatCoversNow] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(CHAT_COVERS_PAD).matches)
+  useEffect(() => {
+    const mq = typeof window !== 'undefined' ? window.matchMedia?.(CHAT_COVERS_PAD) : undefined
+    if (!mq) return
+    const on = (): void => setChatCoversNow(mq.matches)
+    on()
+    mq.addEventListener?.('change', on)
+    return () => mq.removeEventListener?.('change', on)
+  }, [])
   // The open chat dock where it covers the controls' column (usePad CHAT_COVERS_PAD): no CONTROLS chip over it.
-  const chatHasColumn = useChat((s) => s.open) && typeof window !== 'undefined' && !!window.matchMedia?.(CHAT_COVERS_PAD).matches
+  const chatHasColumn = useChat((s) => s.open) && chatCoversNow
   // On a phone the open chat dock runs through the controls' column, so the
   // two take turns there: whichever was opened last wins (usePad).
   useEffect(() => linkChatAndPad(() => window.matchMedia(CHAT_COVERS_PAD).matches), [])

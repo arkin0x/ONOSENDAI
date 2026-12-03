@@ -70,7 +70,8 @@ function DockStop(): JSX.Element {
 /**
  * Columns 4 and 5, kept empty so nothing moves (owner, 2026-12-03: "there's a hop button at the bottom of the screen in
  * main mode. We don't need this. The view button is all we need"). The dim way back to the ring that stood here went:
- * VIEW is MAIN's only mode button, and in VIEW the mode button stands in these same columns (hud/TouchControls.tsx).
+ * VIEW is MAIN's only mode button. In VIEW these same columns are held empty too, for HOP HERE (hud/TouchControls.tsx
+ * reservedSlot).
  */
 function DockBack(): JSX.Element {
   return <span className="terraindock__cell terraindock__cell--back" aria-hidden />

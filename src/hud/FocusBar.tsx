@@ -63,7 +63,10 @@ export function FocusBar(): JSX.Element | null {
   const scanning = useScan((s) => s.active)
   // VIEW's own view: no bar, and Escape back to MAIN (see the head). SCAN, BUILD and the views other bars own are not
   // it.
-  const inView = !scanning && focus?.view === true
+  // The pad's own VIEW (store/padMode.ts 'view': viewing() and no SCAN or BUILD), so a VIEW focus under the chain
+  // history (exploreIndex) keeps its bar and its Escape.
+  const viewingNow = useCyberspace((s) => s.focus?.view === true && s.exploreIndex === null)
+  const inView = !scanning && !building && viewingNow
   // Escape is RETURN while this bar stands, a chip on the Escape stack
   // (arkinox, 2026-10-01); it used to be a fallback in the keyboard hook.
   useEscape('chip', shown, () => {

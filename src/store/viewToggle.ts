@@ -25,7 +25,7 @@
 
 import { create } from 'zustand'
 import { currentPadMode, enterTerrainMode, switchMode, type PadMode } from './padMode'
-import type { ModeId } from './modeOrder'
+import { customModesApply, terrainTaught, type ModeId } from './modeOrder'
 import { useTerrain } from './useTerrain'
 
 interface ViewToggle {
@@ -75,6 +75,11 @@ export function pressView(): string {
     return currentPadMode()
   }
   return cur
+}
+
+/** Whether VIEW again goes to MAIN from here: past the tour, or on a tour step that teaches TERRAIN (enterTerrainMode). */
+export function mainReachable(): boolean {
+  return customModesApply() || terrainTaught()
 }
 
 /**

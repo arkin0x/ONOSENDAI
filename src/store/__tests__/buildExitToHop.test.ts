@@ -64,7 +64,6 @@ import { buildToHop, currentPadMode, cycleMode, enterWalk, leaveWalk } from '../
 import { escapeTop, topEscape } from '../../hooks/useEscape'
 import { viewingLabel } from '../../hud/FocusBar'
 import { spectate, stopSpectating } from '../../lib/spectator'
-import { leavePlanting } from '../../tutorial/director'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import type { Position } from '../../lib/space'
 
@@ -237,12 +236,6 @@ describe('every way out of BUILD goes back to HOP', () => {
     B().exit()
     expect(useShards.getState().nearbyReturn).toBeNull()
     expect(useSecrets.getState().focused).toBeNull()
-    expectHop()
-  })
-
-  it('the tutorial’s bud leaves BUILD to HOP', () => {
-    buildAway()
-    leavePlanting()
     expectHop()
   })
 

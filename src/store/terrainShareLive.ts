@@ -15,21 +15,23 @@ import { CYBERSPACE_RELAY, publishOnceTo, queryAnyChecked } from '../lib/relay'
 import { followsOf } from '../lib/contacts'
 import { verifyOnce } from '../lib/verifiedSigs'
 import { generateChunk } from '../lib/terrain/blocksClient'
-import { keyStatusOn } from '../lib/terrain/builderStatus'
+import { IN_GAME_KEY_CHECKS, KeyChecks, type KeyHints } from '../lib/terrain/builderStatus'
 import type { KeyStatus } from '../lib/terrain/layerReader'
 import type { NostrEvent } from '../lib/events'
 
-/** Whether some of an author's builder keys are valid (DECK-0009 §4.4), asked of the canonical relay (lib/terrain/builderStatus.ts). */
-async function keyStatus(author: string, keys: string[]): Promise<Map<string, KeyStatus>> {
-  // Let go every 10 minutes: a retirement written without its R tag (against §4.3) is found again in the pages.
-  if (Date.now() - namedSince > 600_000) { namedAt.clear(); namedSince = Date.now() }
-  const out = await keyStatusOn((filter) => queryAnyChecked([CYBERSPACE_RELAY], filter), author, keys, verifyOnce, namedAt)
-  while (namedAt.size > 2000) namedAt.delete(namedAt.keys().next().value as string)
-  return out
+/**
+ * Whether some of an author's builder keys are valid (DECK-0009 §4.4), asked
+ * of the canonical relay (lib/terrain/builderStatus.ts). The pages from the
+ * newest first, then near each key's first use for a key they could not
+ * reach (an author with a long history: the owner's naming lay 19,446 moves
+ * back on 2026-12-02, and none of his builds showed in the game). Namings
+ * are let go every 10 minutes: a retirement written without its R tag
+ * (against §4.3) is found again in the pages.
+ */
+const keyChecks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: verifyOnce })
+function keyStatus(author: string, keys: string[], hints?: KeyHints, skipped?: Set<string>): Promise<Map<string, KeyStatus>> {
+  return keyChecks.status((filter) => queryAnyChecked([CYBERSPACE_RELAY], filter), author, keys, hints, skipped)
 }
-/** When each builder key seen was last named, so a check after the first asks only for retirements. */
-const namedAt = new Map<string, number>()
-let namedSince = Date.now()
 
 /** The canonical relay's answer; it throws when the relay could not be heard, so nothing is taken as "none" on a failure. */
 async function query(filter: Parameters<typeof queryAnyChecked>[1]): Promise<NostrEvent[]> {

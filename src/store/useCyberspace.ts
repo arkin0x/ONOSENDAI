@@ -110,6 +110,7 @@ import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
 import { checkedElsewhere, signedHere } from '../lib/verifiedSigs'
 import { isSlim, slimOf, slimmedChain, wantedWhole } from '../lib/slimEvent'
+import type { RelayAnswer } from '../lib/relayOutcome'
 import { auditCanonical, canonicalHolds, noteCanonicalHolds, setCanonicalWritable } from '../lib/canonicalHeld'
 import {
   firstMove,
@@ -390,9 +391,9 @@ export interface ChainLoad { pubkey: string; phase: 'reading' | 'checking'; tota
 export interface ChainCatchUp { pubkey: string; got: number; total: number | null; stuck: boolean; headId: string | null; eta?: number | null }
 
 /** Why a move waits while the stretch your other device published is fetched (chainCatchUp). */
-export const CATCHING_UP_MESSAGE = 'Catching up with your other device…'
+export const CATCHING_UP_MESSAGE = 'Catching up with another device…'
 /** The same, once retries have brought nothing for a while (chainCatchUp `stuck`). */
-export const CATCH_UP_STUCK_MESSAGE = "Your other device's newest moves could not all be fetched yet, so nothing is signed until they are. It tries again when you come back to this tab, when the network returns, or when you tap CHECK AGAIN."
+export const CATCH_UP_STUCK_MESSAGE = "Another device's newest moves could not all be fetched yet, so nothing is signed until they are. It tries again when you come back to this tab, when the network returns, or when you tap CHECK AGAIN."
 
 /** Why no move is signed now because the catch-up is out for the identity in use, or null. */
 function catchUpMessage(): string | null {
@@ -1076,6 +1077,14 @@ export interface CyberspaceState {
    * to `target` whatever the move mode is.
    */
   walkTo: (target: Position, stillAimed: () => boolean) => Promise<void>
+  /**
+   * A PORTAL's hop (store/usePortals.ts; DECK-0003 §3.6): the cursor to
+   * `target` in `plane`, and COMMIT, the whole route whatever the move mode,
+   * as AUTOMATIC runs it. Every check, proof, signature and HOSAKA quote is
+   * COMMIT's own: a portal saves the aiming, never the work. Only at your
+   * head, outside WALK (usePortals leaves WALK first).
+   */
+  hopTo: (target: Position, plane: Plane) => Promise<void>
   /**
    * WALK's next queued step down the lanes (see `lanes`): proved ahead,
    * signed alongside the steps before it, landed in order. 'taken', 'full'
@@ -2034,7 +2043,7 @@ function rowsDownRefusal(pubkey: string, events: NostrEvent[]): string | null {
 }
 
 /** Said while a move that lost to another tab's is being taken back. */
-export const TAKING_BACK_MESSAGE = 'Another tab of yours moved first. Your chain is being read again before you can move.'
+export const TAKING_BACK_MESSAGE = 'Another tab of yours moved first. The chain is being read again before you can move.'
 /** Said when a move that lost to another tab's may already be on the relays. */
 export const CHAIN_HELD_MESSAGE = 'Another tab of yours moved first while this tab was sending. Your chain may have forked. Nothing more goes out from this tab. Reload to see what the relays hold.'
 
@@ -3164,7 +3173,7 @@ function takeBackLost(pubkey: string, attempt: number): void {
     if (attempt === 0) {
       console.warn('[chain] another tab moved first, and the chain could not be read back yet: nothing is signed or sent until it is')
       useCyberspace.setState({ proof: { ...IDLE_PROOF, status: 'infeasible', message: TAKING_BACK_MESSAGE } })
-      useToast.getState().show({ label: 'CHAIN HELD', meta: 'Another tab moved first. Reading your chain again. Reload if this stays.', mark: 'block', sticky: true, reload: true })
+      useToast.getState().show({ label: 'CHAIN HELD', meta: 'Another tab moved first. Reading the chain again. Reload if this stays.', mark: 'block', sticky: true, reload: true })
     }
     setTimeout(() => takeBackLost(pubkey, attempt + 1), Math.min(TAKE_BACK_RETRY_MS * 2 ** attempt, TAKE_BACK_MAX_MS))
   })
@@ -3272,7 +3281,7 @@ export function standingHead(pubkey: string): 'holds' | 'quiet' | 'ask' {
   if (!relays) return 'ask'
   const s = useCyberspace.getState()
   if (s.identity.pubkey !== pubkey || s.held || s.chainConflict) return 'ask'
-  // The page's first look at the chain (CHECKING YOUR CHAIN) has answered:
+  // The page's first look at the chain (COMPARING WITH RELAYS) has answered:
   // until then, or while it could not, the move asks the relays itself.
   if (s.chainSync?.pubkey !== pubkey || s.chainSync.status !== 'done') return 'ask'
   const events = s.events
@@ -3292,7 +3301,7 @@ async function confirmHead(retrying: () => void): Promise<string | null | typeof
   // once, before any wait, and again after one.
   const catching = catchUpMessage()
   if (catching) return catching
-  // The page's own look at the relays is still out (CHECKING YOUR CHAIN):
+  // The page's own look at the relays is still out (COMPARING WITH RELAYS):
   // this move waits for it, so it starts from what it brings rather than
   // racing it, and then checks here and asks the relays as always below.
   // First, so another tab's move made during the wait is still read.
@@ -3356,7 +3365,7 @@ async function confirmHead(retrying: () => void): Promise<string | null | typeof
 }
 
 /** Said while a move waits for the page's first look at the relays (chainSyncSettled). */
-export const CHAIN_SYNC_MESSAGE = 'Checking your chain on the relays.'
+export const CHAIN_SYNC_MESSAGE = 'Comparing the chain with the relays.'
 /**
  * The longest a move waits for the page's own look at the relays. That look
  * pages through as much of the chain as is new, and a relay that hangs costs
@@ -3592,14 +3601,20 @@ async function repairCompact(pubkey: string, ids: string[]): Promise<number> {
   if (ids.length === 0 || repairing.has(pubkey)) return 0
   repairing.add(pubkey)
   try {
-    const { query } = await import('../lib/relay')
+    const { queryEach } = await import('../lib/relay')
     const whole: NostrEvent[] = []
+    /** The ids some relay answered for: only those can be said to be lacking. */
+    const asked = new Set<string>()
     for (let i = 0; i < ids.length; i += 250) {
-      const got = await query({ ids: ids.slice(i, i + 250), authors: [pubkey], kinds: [ACTION_KIND] }).catch(() => [] as NostrEvent[])
-      for (const e of got) if (!isSlim(e) && e.pubkey === pubkey) whole.push(e)
+      const part = ids.slice(i, i + 250)
+      const answers = await queryEach({ ids: part, authors: [pubkey], kinds: [ACTION_KIND] }).catch(() => [] as RelayAnswer[])
+      // No relay answered (offline, every socket down): nothing learned, nothing marked lacking.
+      if (!answers.some((a) => a.outcome === 'answered')) continue
+      for (const id of part) asked.add(id)
+      for (const a of answers) for (const e of a.events) if (!isSlim(e) && e.pubkey === pubkey) whole.push(e)
     }
     const got = new Set(whole.map((e) => e.id))
-    for (const id of ids) {
+    for (const id of asked) {
       if (got.has(id)) { unfound.delete(id); continue }
       const wait = Math.min((unfound.get(id)?.wait ?? UNFOUND_FIRST_MS / 2) * 2, UNFOUND_MAX_MS)
       unfound.set(id, { at: Date.now() + wait, wait })
@@ -3793,7 +3808,7 @@ async function hydrateFromRows(pubkey: string, entry: { pubkey: string; dirty: b
   const read = await readRows(pubkey, (late) => {
     if (late === 'unreadable' || late === null) endLoad(pubkey)
     // A late answer for a load given up (another identity, or a load begun again
-    // since): this one says nothing more, so its LOADING CHAIN goes with it,
+    // since): this one says nothing more, so its LOADING SAVED CHAIN goes with it,
     // unless a load of the same identity is under way and says its own.
     if (ticket !== hydrateTicket && hydration?.pubkey !== pubkey) endLoad(pubkey)
     if (ticket !== hydrateTicket || late === 'unreadable' || late === null) return
@@ -6090,7 +6105,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
    * share every check below; WALK differs only in what it aims at, what
    * counts as still aimed, and that it never asks HOSAKA for a quote.
    */
-  const commitToward = async (walk: { target: Position; stillAimed: () => boolean } | null): Promise<void> => {
+  const commitToward = async (walk: { target: Position; stillAimed: () => boolean } | null, whole = false): Promise<void> => {
     // Is a newer deploy requiring newer chain rules (lib/versionGate.ts)?
     // Asked now, alongside the head checks below, and waited for
     // before any proof is computed or any HOSAKA sats are spent; whyNoMove
@@ -6298,7 +6313,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // declined signature or a step that fails. A long walk is dozens of
     // identical presses otherwise, which is what this is for.
     // A WALK step is one press, so its route is the whole of it.
-    const target = walk || get().moveMode === 'auto' ? { ...cursor } : { ...step.to }
+    const target = walk || whole || get().moveMode === 'auto' ? { ...cursor } : { ...step.to }
     const one = planSummary(position, target, ceilings)
     const funded = one.cloudSteps === 0
     // WALK never pays on its own: a step HOSAKA would have to sell stops the
@@ -6801,6 +6816,14 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   commit: () => commitToward(null),
 
   walkTo: (target, stillAimed) => commitToward({ target, stillAimed }),
+
+  hopTo: async (target, plane) => {
+    if (get().walking || !get().atHead() || get().spectate !== null) return
+    if (get().plane !== plane) get().setPlane(plane)
+    if (get().plane !== plane) return
+    set({ cursor: { ...target } })
+    await commitToward(null, true)
+  },
 
   walkLane: (target) => walkLane(target),
 
@@ -9301,6 +9324,43 @@ const AUDIT_MAX = 5_000
 const UNCOMPACT_BATCH = 500
 const UNCOMPACT_EVERY_MS = 60_000
 let unCompactAt = 0
+/** The next pass of the rewrite while compaction is off (unCompactSoon). */
+let unCompactTimer: ReturnType<typeof setTimeout> | null = null
+let unCompactWakeups = false
+
+/**
+ * With compaction off, put compact actions back whole, a stretch at a time
+ * (repairCompact), and plan the next pass for the earliest moment one is due:
+ * the pass's own pace, or the first backoff of what the relays lacked, even
+ * when nothing is due now. Waits while the tab is hidden or offline, and goes
+ * on when it is shown or back online.
+ */
+function unCompactSoon(pubkey: string): void {
+  if (unCompactTimer !== null) { clearTimeout(unCompactTimer); unCompactTimer = null }
+  if (!unCompactWakeups && typeof window !== 'undefined' && typeof document !== 'undefined') {
+    unCompactWakeups = true
+    window.addEventListener('online', () => dietSoon())
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') dietSoon() })
+  }
+  const away = (typeof document !== 'undefined' && document.visibilityState === 'hidden') || (typeof navigator !== 'undefined' && navigator.onLine === false)
+  if (away) return
+  const now = Date.now()
+  const compact = useCyberspace.getState().events.filter((e) => isSlim(e))
+  if (compact.length === 0) return
+  if (now >= unCompactAt) {
+    const due = compact.filter((e) => !((unfound.get(e.id)?.at ?? 0) > now)).slice(0, UNCOMPACT_BATCH).map((e) => e.id)
+    if (due.length > 0) {
+      unCompactAt = now + UNCOMPACT_EVERY_MS
+      void repairCompact(pubkey, due)
+    }
+  }
+  // The earliest moment anything is due again: this pace, or a backoff ending.
+  let soonest = Infinity
+  for (const e of compact) { const at = unfound.get(e.id)?.at ?? now; if (at < soonest) soonest = at }
+  const next = Math.max(unCompactAt, soonest)
+  unCompactTimer = setTimeout(() => { unCompactTimer = null; dietSoon() }, Math.max(1_000, next - now))
+}
+
 /** Compact actions the relays did not have when asked for whole, and when each is asked again (repairCompact). */
 const unfound = new Map<string, { at: number; wait: number }>()
 const UNFOUND_FIRST_MS = 5 * 60_000
@@ -9363,15 +9423,7 @@ async function dietOnce(): Promise<void> {
     // a stretch at a time, so a later revert finds nothing it cannot read (review of #1033, F-c).
     // What the relays lacked last time waits its turn (unfound), so it never blocks the rest; and it comes round
     // again by itself, not only when the chain changes.
-    if (Date.now() >= unCompactAt) {
-      const now = Date.now()
-      const compact = useCyberspace.getState().events.filter((e) => isSlim(e) && !((unfound.get(e.id)?.at ?? 0) > now)).slice(0, UNCOMPACT_BATCH).map((e) => e.id)
-      if (compact.length > 0) {
-        unCompactAt = now + UNCOMPACT_EVERY_MS
-        void repairCompact(pubkey, compact)
-        setTimeout(dietSoon, UNCOMPACT_EVERY_MS)
-      }
-    }
+    unCompactSoon(pubkey)
     return
   }
   s = useCyberspace.getState()
@@ -9408,7 +9460,12 @@ useCyberspace.subscribe((s, prev) => {
 })
 
 // The canonical relay's marks go to rows only once the chain is in them, with a commit landed (lib/canonicalHeld.ts).
-setCanonicalWritable((pubkey) => rowsWanted() && inRows(pubkey) && committedHead(pubkey).length > 0)
+setCanonicalWritable((pubkey) => (!rowsWanted() ? 'drop' : inRows(pubkey) && committedHead(pubkey).length > 0 ? 'write' : 'wait'))
+
+/** For tests: how many compact actions wait in the rewrite's backoff because the relays answered without them. */
+export function unfoundCount(): number {
+  return unfound.size
+}
 
 /** For tests: the diet now, as its timer would run it. */
 export function dietNow(): Promise<void> {

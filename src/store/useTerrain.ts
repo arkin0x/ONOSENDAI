@@ -51,6 +51,7 @@ import { useCyberspace } from './useCyberspace'
 import { airPlacing, hintAirOff } from './airSwitch'
 import { useShards } from './useShards'
 import { useWalk } from './useWalk'
+import { useBlueprintTool } from './useBlueprintTool'
 import { walkLookDirection } from './walkFluid'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { setTerrainWalls } from './walkWalls'
@@ -82,6 +83,7 @@ import { quarryHooks } from './quarryHooks'
 import './terrainShareLive'
 import { noteMining } from './miningStats'
 import { noteDug, stayWallFor } from '../terrain/stayLock'
+import { loadedInventory, noteInventory, nudgeInventory, onInventoryMerged, syncedInventory } from './inventorySync'
 
 /** The first-visit hint's steps: mine one, place one, open the inventory; then done. */
 export const HINT_DONE = 3
@@ -168,7 +170,7 @@ export interface TerrainState {
   waiting: number
   /**
    * How many times this page has seen each of these done (the tutorial's
-   * TERRAIN route waits on them: tutorial/terrainRoute.ts): a chunk
+   * blocks steps wait on them: tutorial/terrainRoute.ts): a chunk
    * surveyed, a block mined, one placed, a hotbar slot picked.
    */
   tally: { surveyed: number; mined: number; placed: number; picked: number }
@@ -416,6 +418,26 @@ function surveyShown(s: TerrainSession, slot: ChunkSlot | null): slot is ChunkSl
 }
 
 /**
+ * What may refuse a survey or develop of a chunk, by key, with the words why:
+ * the tutorial keeps its course's chunks unsurveyed while it runs, and
+ * asks for a survey, not a develop, on its blocks cards
+ * (tutorial/terrainRoute.ts). A guard that throws refuses nothing.
+ */
+type ClaimGuard = (key: string, choice: 'survey' | 'develop') => string | null
+let claimGuard: ClaimGuard = () => null
+
+/** Set what may refuse a claim (tutorial/terrainRoute.ts). Returns what puts the one before back. */
+export function guardClaims(guard: ClaimGuard): () => void {
+  const before = claimGuard
+  claimGuard = guard
+  return () => { if (claimGuard === guard) claimGuard = before }
+}
+
+function claimRefused(key: string, choice: 'survey' | 'develop'): string | null {
+  try { return claimGuard(key, choice) } catch { return null }
+}
+
+/**
  * Claim a chunk, by key: SURVEY it (its generated ground revealed) or
  * DEVELOP it (open ground, §3.10a), as `choice` says. Says why in plain
  * words when it cannot. A first survey outside your own home takes the base
@@ -429,6 +451,8 @@ async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () 
   const st = useTerrain.getState()
   const s = terrainSession
   if (!s || st.surveying.includes(key)) return
+  const refused = claimRefused(key, choice)
+  if (refused) { st.say(refused); return }
   const slot = s.world.slotByKey(key)
   if (!slot) return
   if (!slot.inSpace) { st.say('That chunk is past the edge of cyberspace.'); return }
@@ -510,6 +534,9 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const s = terrainSession
     // All at once, before anything waits: the pad is out of TERRAIN and WALK the moment this is called (store/padMode.ts toHop).
     set({ active: false, loading: false, sheet: false, message: null, surveying: [] })
+    // Left by any way but BACK (the mode button, the ring), a blueprint recording ends too: the next visit is an
+    // ordinary one, with no RECORD strip, and T and Esc leave as ever (terrain/TerrainView.tsx leaveOrBack).
+    if (useBlueprintTool.getState().capturing) useBlueprintTool.getState().set({ capturing: false })
     clearTimeout(messageTimer)
     if (opts?.keepWalking) zoomBefore = null
     else {
@@ -816,10 +843,29 @@ function count(what: keyof TerrainState['tally']): void {
 }
 
 function saveInventory(inv: Inventory): void {
-  useTerrain.setState({ inventory: inv })
   const s = terrainSession
-  if (s?.db) keep(writeInventory(s.db, s.owner, inv))
+  // Recorded for sync once the field's saved inventory is read (store/inventorySync.ts): the counts come back as the
+  // totals across your devices. Before that, the read overwrites whatever this was (#960).
+  const kept = s && fieldLoaded(s) ? noteInventory(s.owner, useTerrain.getState().inventory, inv) : inv
+  useTerrain.setState({ inventory: kept })
+  if (s?.db) keep(writeInventory(s.db, s.owner, kept))
 }
+
+/**
+ * Another device's numbers merged in (store/inventorySync.ts): the new totals
+ * in the bag, the hotbar and the chosen slot as they are. Only into a field
+ * whose saved inventory is read: one still loading reads the record when it is.
+ */
+function syncedIn(owner: string): void {
+  const s = terrainSession
+  if (!s || s.owner !== owner || !fieldLoaded(s)) return
+  const inv = useTerrain.getState().inventory
+  const next = syncedInventory(owner, inv)
+  if (next === inv) return
+  useTerrain.setState({ inventory: next })
+  if (s.db) keep(writeInventory(s.db, s.owner, next))
+}
+onInventoryMerged(syncedIn)
 
 function advanceHint(from: number): void {
   if (useTerrain.getState().hint !== from) return
@@ -927,16 +973,26 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       s.db = db
       await loadBuilder(db, owner).catch(() => undefined)
       // A preview build's Compiler to test with (lib/blueprint/devGrant.ts): on when the preview grants it, off again when not. Production never grants.
-      let inventory = kept.inventory
+      // The record across your devices (store/inventorySync.ts): what this device held counted once, the totals shown.
+      let inventory = loadedInventory(owner, kept.inventory) ?? kept.inventory
       if (compilerGranted() && !inventory.compiler) inventory = withCompiler(inventory, 'granted')
       else if (!compilerGranted() && inventory.compiler === 'granted') inventory = withoutCompiler(inventory)
       useTerrain.setState({ inventory, hint: kept.hint })
+      // What the load changed (this device's entry beside the counts, the totals across your devices) is kept in the row at
+      // once, not only at the next change: the entry is what stops a lost sync record from counting the bag twice (review of #972).
+      if (inventory !== kept.inventory) keep(writeInventory(db, owner, inventory))
       s.kept = 'ready'
+      nudgeInventory('read')
       for (const f of quarryHooks.fieldReady) { try { f(s) } catch { /* one listener failing never stops the field */ } }
     } catch {
       db?.close()
       // No storage here (a private window, a refusal): the inventory in memory is this visit's own, never overwritten.
-      if (terrainSession === s) s.kept = 'memory'
+      if (terrainSession === s) {
+        s.kept = 'memory'
+        // Only when this device's record already holds what it kept (store/inventorySync.ts loadedInventory).
+        const synced = loadedInventory(owner, null)
+        if (synced) useTerrain.setState({ inventory: synced })
+      }
     }
   })()
   return s

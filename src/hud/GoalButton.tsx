@@ -1,8 +1,9 @@
 /**
  * GoalButton.tsx - GOAL, beside the star (arkinox, 2026-10-14): whenever the
- * spot at the center of the screen is not your avatar, pressing it plans the
- * trip there, the nearest port or landfall to leave the line at included
- * (store/useGoal.ts, lib/goalRoute.ts). The two stand as one centered group
+ * spot at the center of the screen is not your avatar, one press plans the
+ * trip there, the nearest port or landfall to leave the line at included,
+ * and sets its destination at once, with no chip to confirm it (owner,
+ * 2026-12-01; store/useGoal.ts, lib/goalRoute.ts). The two stand as one centered group
  * where the folded CHAT chip sits. Lit while the spot on screen is the goal.
  * Hidden while the /demo tour runs (arkinox, 2026-10-15: planning a route
  * there froze the tab).
@@ -42,8 +43,8 @@ export function GoalButton(): JSX.Element | null {
       className={`chip chatdock__chip goalchip ${set ? 'is-set' : ''}`}
       onClick={() => useGoal.getState().plan()}
       aria-pressed={set}
-      aria-label={set ? `Plan the trip to ${spot.label} again` : `Plan a trip to ${spot.label}`}
-      title={set ? 'This is your goal. Tap to plan the trip again' : 'Plan a trip here: walking, or riding hyperspace to the stop nearest it'}
+      aria-label={set ? `Set the trip to ${spot.label} again` : `Set the destination to ${spot.label}`}
+      title={set ? 'This is your goal. Tap to set the trip again' : 'Set the destination here: walking, or riding hyperspace to the stop nearest it'}
     >
       <Goal className="starchip__glyph" size={13} strokeWidth={2.25} aria-hidden />
     </button>

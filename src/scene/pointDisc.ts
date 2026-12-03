@@ -39,6 +39,9 @@ export const SHARD_DOTS: DiscProfile = { size: 0.07, minPx: 0.7, maxPx: 2.4, glo
 
 const vertexShader = /* glsl */ `
   attribute vec3 aColor;
+  // How many dots this one is in place of (scene/stackedDots.ts); absent, three's
+  // generic attribute reads 0 or 1, and either is one dot.
+  attribute float aStack;
 
   uniform float uSize;
   uniform float uMinPx;
@@ -49,12 +52,14 @@ const vertexShader = /* glsl */ `
   varying vec3 vColor;
   varying float vPx;
   varying float vHeadlampDistance;
+  varying float vStack;
 
   #include <clipping_planes_pars_vertex>
   #include <fog_pars_vertex>
 
   void main() {
     vColor = aColor;
+    vStack = clamp(aStack, 1.0, 64.0);
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     // The name three's clipping chunk reads; with no planes it is unused.
     vec4 mvPosition = mv;
@@ -82,6 +87,7 @@ const fragmentShader = /* glsl */ `
   varying vec3 vColor;
   varying float vPx;
   varying float vHeadlampDistance;
+  varying float vStack;
 ${HEADLAMP_DISTANCE_GLSL}
   #include <clipping_planes_pars_fragment>
   #include <fog_pars_fragment>
@@ -95,6 +101,9 @@ ${HEADLAMP_DISTANCE_GLSL}
     // one is not all edge and a large one is not a hard-cut circle.
     float edge = clamp(2.0 / max(vPx, 1.0), 0.04, 0.5);
     float alpha = (1.0 - smoothstep(1.0 - edge, 1.0, d)) * uOpacity;
+    // One dot in place of several stacked at one place covers as all of them
+    // would, drawn one over another (scene/stackedDots.ts).
+    alpha = 1.0 - pow(1.0 - min(alpha, 1.0), vStack);
     if (alpha < 0.02) discard;
 
     // Brighter than the colour it was given, most at the centre: the bloom pass

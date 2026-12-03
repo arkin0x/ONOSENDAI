@@ -27,7 +27,7 @@
  *
  * | When | What is asked | Cost |
  * |---|---|---|
- * | load, identity switch | the self-check: spawns and the newest page of the chain, then every page down to what this device holds (chains.ts gatherChain); the HUD says CHECKING YOUR CHAIN meanwhile, and a move waits for it (useCyberspace confirmHead) | one check |
+ * | load, identity switch | the self-check: spawns and the newest page of the chain, then every page down to what this device holds (chains.ts gatherChain); the HUD says COMPARING WITH RELAYS meanwhile, and a move waits for it (useCyberspace confirmHead) | one check |
  * | the tab shown or focused, the network back, a dead socket replaced | the chain from the newest event the relays hold that this device has (the head check's question), paged the same way | one ask, at most every CATCH_UP_GAP_MS |
  * | another device publishes | the live watch delivers it (chains.ts watchOwnChain: no `since`, so moves signed hours ago while LOCAL and published now arrive too); one that does not link to the chain in hand asks the relays for what lies between | nothing per step |
  *
@@ -105,7 +105,7 @@ async function check(pubkey: string): Promise<void> {
   checking = pubkey
   again = false
   useCyberspace.getState().applySelfCheck(pubkey, { status: 'checking' })
-  // Only the identity's first look on this page is CHECKING YOUR CHAIN and
+  // Only the identity's first look on this page is COMPARING WITH RELAYS and
   // holds a move: a recheck while the relays stay silent (every resume, every
   // dead probe) leaves CHAIN NOT CHECKED up until one answers.
   const first = useCyberspace.getState().chainSync?.pubkey !== pubkey

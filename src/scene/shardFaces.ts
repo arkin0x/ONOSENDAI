@@ -7,8 +7,9 @@
  *
  * Opaque faces in the world write their colour with alpha 0, a tag the bloom
  * is blind to (worldBloom.tsx WorldBloom), and mark the stencil so overlays can
- * keep that tag (CoveringBox, ClipWalls OVER_FACES). Nothing about them
- * changes here.
+ * keep that tag (CoveringBox, ClipWalls OVER_FACES). TERRAIN's rock does both
+ * too (terrainMaterial.ts), so "a face" below means a shard's face or rock.
+ * Nothing about them changes here.
  *
  * A see-through face (its object's opacity under 100) is blended over what is
  * behind it, and four things make that safe:
@@ -52,7 +53,10 @@
 
 import {
   AddEquation,
+  AdditiveBlending,
   CustomBlending,
+  EqualStencilFunc,
+  NotEqualStencilFunc,
   OneFactor,
   OneMinusSrcAlphaFactor,
   ReplaceStencilOp,
@@ -74,8 +78,8 @@ import { drawnOpacity, type ShardModel } from 'sno-core/shards'
  */
 export const FACE_TAG_STENCIL = 1
 
-/** The stencil mark, written wherever a face draws. */
-const STENCIL_MARK = { stencilWrite: true, stencilRef: FACE_TAG_STENCIL, stencilZPass: ReplaceStencilOp } as const
+/** The stencil mark, written wherever a face draws. TERRAIN's rock leaves it too (terrain/terrainMaterial.ts). */
+export const STENCIL_MARK = { stencilWrite: true, stencilRef: FACE_TAG_STENCIL, stencilZPass: ReplaceStencilOp } as const
 
 /**
  * Colour written opaque, alpha written as 0: the tag. (Blending needs the
@@ -101,6 +105,45 @@ export const TAG_BLEND = {
  */
 export const NO_BLOOM_BLEND = {
   blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+} as const
+
+/**
+ * A line that never blooms whatever lies under it: its colour blended over
+ * what is behind, as NO_BLOOM_BLEND, and the alpha there written as 0, the
+ * tag, so the bloom passes it by and the last effect shows it at its colour
+ * (worldBloom.tsx). NO_BLOOM_BLEND keeps the alpha under it, and a room's
+ * outline often lies exactly on a glowing line: the lattice boxes of the
+ * heights just above the zoom (Rooms.tsx) are drawn as ordinary lines, which
+ * write alpha, and a room of one of those heights is one of those boxes. A
+ * visitor's room outline (RoomOutline.tsx) drawn with NO_BLOOM_BLEND there
+ * bloomed as a soft red halo all along it; drawn so it is crisp (probe of
+ * 2026-12-02, the same frame both ways). The lattice line under it gives up
+ * its own glow along the red line while the red shows, which is the point.
+ * Over a shard's face the face keeps its tag. Multisampling can leave a
+ * sample at the line's edge with the lattice's alpha; it showed no halo.
+ */
+export const CRISP_LINE_BLEND = {
+  blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: ZeroFactor,
+} as const
+
+/**
+ * An additive glow (a halo sprite) split by the face stencil, as ClipWalls'
+ * OFF_FACES and OVER_FACES split a wall: drawn twice, once each.
+ *
+ * Off the faces it is three's AdditiveBlending, exactly as it always was. Over
+ * a tagged face (a shard's, or TERRAIN's rock) it adds its colour and keeps
+ * the alpha under it, so the face keeps its tag. Plain additive blending adds
+ * a little alpha there, which erases the tag: the rock behind a prize's halo
+ * or a starred place's glow then bloomed, and on a compositor that clamps
+ * colour to alpha it showed nearly black, a blotchy black ring with holes
+ * where the halo's alpha rounded to nothing (owner, 2026-12-01).
+ */
+export const ADDITIVE_OFF_FACES = {
+  blending: AdditiveBlending, stencilWrite: true, stencilRef: FACE_TAG_STENCIL, stencilFunc: NotEqualStencilFunc,
+} as const
+export const ADDITIVE_OVER_FACES = {
+  blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+  stencilWrite: true, stencilRef: FACE_TAG_STENCIL, stencilFunc: EqualStencilFunc,
 } as const
 
 /** A see-through face in the world: blended colour, the alpha under it kept, the stencil marked. */

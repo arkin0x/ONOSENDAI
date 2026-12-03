@@ -243,16 +243,56 @@ export class TerrainWorld {
     if (slot.blocks) this.markLight(slot, null)
   }
 
-  /** Set a chunk's blocks once generated (and its layer and log applied); marks it and its neighbours to be meshed again. */
+  /**
+   * Set a chunk's blocks once generated (and its layer and log applied); marks it and its neighbours to be meshed
+   * again. Drawn again over blocks it held (what others shared there came in, a redraw), only what changed is redone:
+   * nothing when no cell changed, a neighbour only when a cell on the wall it shares changed, and the light of the
+   * chunks a change can reach (light.ts lightReaches), as changing those cells one by one would mark them (setCs).
+   */
   setBlocks(key: string, generated: Uint8Array, blocks: Uint8Array): void {
     const slot = this.slotByKey(key)
     if (!slot || blocks.length !== CELLS) return
+    const was = slot.blocks
     slot.generated = generated
     slot.blocks = blocks
     slot.surveyed = true
+    if (!was || was === blocks || was.length !== CELLS) {
+      slot.version++
+      this.markAround(slot, null)
+      this.markLight(slot, null)
+      return
+    }
+    // The box round every cell that changed.
+    let x0 = 32, y0 = 32, z0 = 32, x1 = -1, y1 = -1, z1 = -1
+    for (let c = 0; c < CELLS; c++) {
+      if (was[c] === blocks[c]) continue
+      const x = c & 31, z = (c >> 5) & 31, y = c >> 10
+      if (x < x0) x0 = x
+      if (x > x1) x1 = x
+      if (y < y0) y0 = y
+      if (y > y1) y1 = y
+      if (z < z0) z0 = z
+      if (z > z1) z1 = z
+    }
+    // The version follows the blocks alone: what keeps the ground as well keys on the revision or the ground itself.
+    if (x1 < 0) return
     slot.version++
-    this.markAround(slot, null)
-    this.markLight(slot, null)
+    slot.dirty = true
+    // A neighbour's faces change only where a changed cell is on the wall they share (NEIGHBOURS' order: -x +x -y +y -z +z).
+    const walls = [x0 === 0, x1 === 31, y0 === 0, y1 === 31, z0 === 0, z1 === 31]
+    NEIGHBOURS.forEach(([ax, ay, az], f) => {
+      if (!walls[f]) return
+      const n = this.slotAt(slot.off[0] + ax, slot.off[1] + ay, slot.off[2] + az)
+      if (n) n.dirty = true
+    })
+    // The light of every chunk some changed cell can reach: tried at the cell of the box nearest each chunk (any
+    // box cell reaches across x and z when that one does, and the highest reaches furthest up).
+    const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v)
+    for (const n of this.chunks.values()) {
+      if (!n.blocks) continue
+      const d: [number, number, number] = [n.off[0] - slot.off[0], n.off[1] - slot.off[1], n.off[2] - slot.off[2]]
+      if (lightReaches(d, clamp(32 * d[0] + 15, x0, x1), y1, clamp(32 * d[2] + 15, z0, z1))) n.lightDirty = true
+    }
   }
 
   /**

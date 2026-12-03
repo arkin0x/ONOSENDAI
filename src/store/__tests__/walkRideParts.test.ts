@@ -494,6 +494,22 @@ describe('riding a moving part', () => {
     expect(posted).toHaveLength(0)
   })
 
+  it('STOP mid-ride on a part inside a shard that itself moves: back on the boarding spot, nothing published (arkinox, 2026-12-02)', async () => {
+    const host = withAnim(assembly('Sliding lift', [{ d: 'car', at: [0, 0, 0] }], { car: car() }), [['slide', 'x', 480, 1, 4, 0]]).shard
+    const items = world(start, [host, [0, -1, 0]], [boxes('Pit', 'all', [[[-30, -31, -30], [30, -30, 30]]]), [0, -1, 0]])
+    await walk(items)
+    frame()
+    until(T0 + 7.5)
+    expect(rel(start)).toEqual([-3, 16, 0])
+    useWalk.getState().stopPressed()
+    expect(rideState()).toBeNull()
+    expect(useWalk.getState().riding).toBe(false)
+    expect(useCyberspace.getState().cursor).toEqual(start)
+    expect(useWalk.getState().queue).toEqual([])
+    until(T0 + 9)
+    expect(posted).toHaveLength(0)
+  })
+
   it('another moving part over the column holds the carry, and you wait under it', async () => {
     // A wide slab 9 up that drifts a gibson on Z over a minute: it covers the car's column all the while.
     const slab = withAnim(boxes('Slab', 'all', [[[-5, 9, -5], [5, 10, 5]]]), [['slide', 'z', 120, 1, 60, 0]]).shard

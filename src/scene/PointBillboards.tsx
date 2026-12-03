@@ -27,6 +27,8 @@ import { clipWalls, reducedMotionNow } from './animMotion'
 import { DOTS_ORDER, NO_BLOOM_BLEND, OVERLAY_ORDER } from './shardFaces'
 import { billboardsOf, createCoreMaterial, createHaloMaterial, flowHalos, keepHaloBlend, noRaycast, syncBillboards } from './glowHalos'
 import { glowLimits, haloKey, joinGlow, spendGlow, type HaloEntry } from './glowBudget'
+import { FarLod } from './farLod'
+import { lodSleeps } from './farCull'
 
 /**
  * Whether the halos in this part of the tree follow the Settings switch.
@@ -174,7 +176,10 @@ export function PointCores({ plain, size, opacity, glow, headlamp, clipPlanes, w
     proxy.raycast(rc, hits)
     for (let i = from; i < hits.length; i++) hits[i].object = this
   }, [proxy])
+  // Not synced while its world shard is drawn as a dot (scene/farLod.ts).
+  const lod = useContext(FarLod)
   useFrame((state) => {
+    if (lodSleeps(lod, false)) return
     syncBillboards(geometry)
     wallPlanes.update(mesh.current)
     const limits = glowLimits()
@@ -250,7 +255,10 @@ export function GlowHalos({ plain, glow, radius, strength, core = 0, drawnWorld 
   const wrote = useRef(-1)
   useEffect(() => { wrote.current = -1 }, [material])
 
+  // Not synced while its world shard is drawn as a dot (scene/farLod.ts).
+  const lod = useContext(FarLod)
   useFrame((state, dt) => {
+    if (lodSleeps(lod, false)) return
     syncBillboards(geometry)
     if (!reducedMotionNow()) flowHalos(state.clock.elapsedTime)
     const limits = glowLimits()

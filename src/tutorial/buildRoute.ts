@@ -89,7 +89,7 @@ export const BUILD_STAGES: Readonly<Record<BuildStage, { note: string; glow: str
   build: { note: 'Tap the mode button until it says BUILD (or press B).', glow: '.touchops__commit.is-hop, .touchops__commit.is-view, .touchops__commit.is-scan' },
   object: { note: 'Tap OBJECT.', glow: '.buildbar__act[aria-label="Place object"]' },
   pick: { note: 'Tap the shard you moved.', glow: '.objpick__row:not(:disabled)' },
-  // The placing bar's own button (hud/DeployBar.tsx): HIDE (LOCAL), or HIDE & PUBLISH while ONLINE.
+  // The placing bar's own button (hud/DeployBar.tsx): HIDE (LOCAL is a tag on its title line, not on the button).
   place: { note: 'Aim with the arrows, then tap HIDE to place it.', glow: '.deploybar__deploy' },
 }
 

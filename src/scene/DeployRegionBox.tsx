@@ -33,7 +33,6 @@ import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { useShards } from '../store/useShards'
 import { ClipWalls, type ClipFace } from './ClipWalls'
 import { UNIT_BOX, WALL_RENDER_ORDER, gridMaterial, setGrid, tickWallClock } from './Rooms'
-import { NO_BLOOM_BLEND } from './shardFaces'
 
 /** The green of "found here", the same as the LIVE tag. */
 const REGION = '#52e39f'
@@ -141,12 +140,8 @@ export function DeployRegionBox({ axes }: Props): JSX.Element | null {
   // The grid on its walls: one material while a deploy is up, its numbers
   // written in place as the box moves (as Rooms keeps its walls' materials).
   const showing = box !== null
-  // Kept out of the bloom (shardFaces.ts NO_BLOOM_BLEND): blended ordinarily,
-  // each grid line over a shard face wrote alpha, the face lost its bloom tag,
-  // and the walls washed a castle courtyard white-green while it was being
-  // lined up (owner, 2026-11-16). Now the lines tint what is behind, and glow
-  // nowhere.
-  const material = useMemo(() => (showing ? Object.assign(gridMaterial(), NO_BLOOM_BLEND) : null), [showing])
+  // Kept out of the bloom, as every grid is (Rooms.tsx gridMaterial).
+  const material = useMemo(() => (showing ? gridMaterial() : null), [showing])
   useEffect(() => () => material?.dispose(), [material])
   const walls = useRef<Mesh>(null)
   useLayoutEffect(() => {

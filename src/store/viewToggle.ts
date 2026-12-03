@@ -5,15 +5,18 @@
  * button there takes the place of TERRAIN's mode block on the pad
  * (terrain/TerrainDock.tsx), and pressing it opens VIEW at your avatar.
  *
- * In a VIEW opened that way the pad keeps its own mode button, lit VIEW,
- * which goes on round the ring as everywhere else (onwardFromView), so every
- * mode in the player's list is a tap or two from MAIN on a phone with no
- * keyboard (review of #1084). Beside it a separate button, TERRAIN (BACK),
- * goes back to MAIN (pressView; hud/TouchControls.tsx), so VIEW still toggles
- * on and off.
+ * In a VIEW opened that way the lit VIEW button goes back to MAIN, one press,
+ * every time, on touch and with V (owner, 2026-12-03: "pressing the view
+ * button doesn't go back to main mode. But it should"; pressView). No mode
+ * button stands beside it (owner, 2026-12-03: "There is only MAIN and VIEW
+ * and every mode folds into these"): the slot where MAIN's HOP and VIEW's
+ * TERRAIN buttons stood is held empty for HOP HERE (hud/TouchControls.tsx).
+ * The lit VIEW is the way back.
  *
- * VIEW opened from MAIN by its key (V) counts the same (notePadMode). A VIEW
- * opened any other way (the ring, the menu, from another mode) has no BACK.
+ * VIEW opened from MAIN by its keys (V or Tab) counts the same (viewKey). A
+ * VIEW opened any other way (the ring, the menu, from another mode) is the
+ * ring's: its pad button goes on round the ring, but V, Tab and Escape go back
+ * to MAIN there too, wherever MAIN opens (pressView).
  * Leaving VIEW for anything but MAIN forgets where it was opened from, so a
  * later VIEW from the ring never claims to go back to MAIN. Going back to
  * MAIN keeps the mode TERRAIN was entered from (useTerrain `from`): a VIEW in
@@ -22,8 +25,13 @@
 
 import { create } from 'zustand'
 import { currentPadMode, enterTerrainMode, switchMode, type PadMode } from './padMode'
-import { effectiveModes, nextInRing, type ModeId, type ModeSettings } from './modeOrder'
+import { customModesApply, terrainTaught, type ModeId } from './modeOrder'
 import { useTerrain } from './useTerrain'
+import { useScan } from './useScan'
+import { useCyberspace, type ViewHow } from './useCyberspace'
+import type { Position } from '../lib/space'
+import type { Plane } from 'cyberspace-core'
+import { BRIEF_TOAST_MS, useToast } from './useToast'
 
 interface ViewToggle {
   /** True while the VIEW on screen was opened from MAIN's VIEW button (or V there). */
@@ -47,12 +55,14 @@ function backInMain(): void {
 }
 
 /**
- * The VIEW button and TERRAIN (BACK): from MAIN into VIEW (remembering MAIN),
- * from a VIEW opened that way back to MAIN. Returns the mode the pad is in
+ * The VIEW button, MAIN's and the lit one in VIEW, and V: from MAIN into VIEW
+ * (remembering MAIN), from a VIEW opened that way back to MAIN. Returns the mode the pad is in
  * afterwards. Where TERRAIN will not open again (the teaching list off a
  * blocks step), the VIEW is just a VIEW: its BACK goes.
  */
 export function pressView(): string {
+  // SCAN is VIEW's visor (PROPOSAL-v2.md 2.2): VIEW again turns it off with VIEW, and a scan under way keeps running.
+  if (currentPadMode() === 'scan') useScan.getState().exit(true)
   const cur = currentPadMode()
   if (cur === 'terrain') {
     const from = useTerrain.getState().from
@@ -65,38 +75,18 @@ export function pressView(): string {
     else if (currentPadMode() === 'view') useViewToggle.setState({ fromMain: false, terrainFrom: null })
     return currentPadMode()
   }
+  // A VIEW reached another way (the ring, a saved place): VIEW again is MAIN too, wherever MAIN opens (owner,
+  // 2026-12-03: "pressing VIEW again always returns to MAIN"). Where it will not (the teaching list), nothing changes.
+  if (cur === 'view') {
+    if (enterTerrainMode()) useViewToggle.setState({ fromMain: false, terrainFrom: null })
+    return currentPadMode()
+  }
   return cur
 }
 
-/**
- * Where the lit VIEW button goes from a VIEW opened from MAIN: the next mode
- * in the ring after VIEW, passing over TERRAIN, which is BACK's. With VIEW
- * off in the list (the owner's: TERRAIN, HOP) that is the ring mode after
- * TERRAIN, so HOP is one tap away. TERRAIN only when the ring holds nothing
- * else. Pure.
- */
-export function onwardFromView(s: ModeSettings): ModeId {
-  let next = nextInRing(s, 'view')
-  for (let i = 0; i < s.order.length && next === 'terrain'; i++) next = nextInRing(s, next)
-  return next
-}
-
-/**
- * The lit VIEW button in a VIEW opened from MAIN: on to onwardFromView. A
- * mode that will not open here is passed over for the one after it, as the
- * ring does (padMode cycleMode), so the button never sticks.
- */
-export function pressViewOnward(): void {
-  if (currentPadMode() !== 'view') return
-  const s = effectiveModes()
-  const tried = new Set<ModeId>()
-  for (let next = onwardFromView(s); !tried.has(next); next = nextInRing(s, next)) {
-    tried.add(next)
-    // Round to VIEW or MAIN again: MAIN, the way BACK goes.
-    if (next === 'terrain' || next === 'view') { pressView(); return }
-    switchMode(next)
-    if (currentPadMode() !== 'view') { useViewToggle.setState({ fromMain: false, terrainFrom: null }); return }
-  }
+/** Whether VIEW again goes to MAIN from here: past the tour, or on a tour step that teaches TERRAIN (enterTerrainMode). */
+export function mainReachable(): boolean {
+  return customModesApply() || terrainTaught()
 }
 
 /**
@@ -106,7 +96,64 @@ export function pressViewOnward(): void {
  */
 export function notePadMode(was: string | null, mode: string): void {
   const { fromMain } = useViewToggle.getState()
-  if (was === 'terrain' && mode === 'view') { if (!fromMain) rememberMain(); return }
-  if (was === 'view' && mode === 'terrain' && fromMain) { backInMain(); return }
-  if (mode !== 'view' && mode !== 'terrain' && fromMain) useViewToggle.setState({ fromMain: false, terrainFrom: null })
+  const inView = (m: string | null): boolean => m === 'view' || m === 'scan'
+  if (was === 'terrain' && inView(mode)) { if (!fromMain) rememberMain(); return }
+  if (inView(was) && mode === 'terrain' && fromMain) { backInMain(); return }
+  if (!inView(mode) && mode !== 'terrain' && fromMain) useViewToggle.setState({ fromMain: false, terrainFrom: null })
+}
+
+/**
+ * V and Tab, VIEW's keys (hooks/useKeyboard.ts): in any VIEW, back to MAIN,
+ * as the lit VIEW goes (pressView); from MAIN, into VIEW as any mode's key goes
+ * (padMode hotkeyMode, its guards and all), remembered as opened from MAIN
+ * whether or not the pad is mounted to see it. Elsewhere, the key as it was.
+ */
+export function viewKey(hotkey: (to: ModeId) => boolean): void {
+  const cur = currentPadMode()
+  if (cur === 'view' || cur === 'scan') { pressView(); return }
+  hotkey('view')
+  if (cur === 'terrain' && currentPadMode() === 'view') notePadMode('terrain', 'view')
+}
+
+/**
+ * SCAN, VIEW's visor (owner, 2026-12-03; PROPOSAL-v2.md 2.2): the SCAN button in VIEW and N. In VIEW it turns SCAN on
+ * or off and VIEW stays (useScan `enter` rides the view up, `exit(true)` keeps it). From MAIN, N opens VIEW, remembered
+ * as opened from MAIN so VIEW again goes back, with SCAN on. Elsewhere (the old modes), SCAN as its key always went.
+ * Returns whether SCAN is on afterwards.
+ */
+export function toggleScanVisor(): boolean {
+  const scan = useScan.getState()
+  if (scan.active) { scan.exit(true); return useScan.getState().active }
+  const cur = currentPadMode()
+  if (cur === 'terrain') {
+    if (pressView() !== 'view') return false
+  }
+  useScan.getState().enter()
+  return useScan.getState().active
+}
+
+/**
+ * The old mode keys, answered once a press with where the thing went (owner, 2026-12-03: only MAIN and VIEW;
+ * PROPOSAL-v2.md 6, the drafts there are his to edit): a short toast in the line toasts use, never a mode change.
+ */
+export const OLD_KEY_ANSWERS: Readonly<Record<string, { label: string; meta: string }>> = {
+  KeyH: { label: 'HOP: HOLD SPACE IN VIEW', meta: 'Or hold HOP HERE. TAB or V opens VIEW.' },
+  KeyB: { label: 'PLACE FROM THE HOTBAR', meta: 'Building is in MAIN and VIEW now: put a thing on the hotbar and PLACE it.' },
+  KeyT: { label: 'TERRAIN IS ALWAYS ON', meta: 'You are in it. TAB or V for VIEW.' },
+  KeyY: { label: 'YOU ARE WALKING', meta: 'MAIN walks. TAB or V for VIEW.' },
+}
+
+export function oldKeyAnswer(code: string): void {
+  const a = OLD_KEY_ANSWERS[code]
+  if (a) useToast.getState().show({ label: a.label, meta: a.meta, mark: 'place', ms: BRIEF_TOAST_MS })
+}
+
+/**
+ * VIEW there, the cursor on it and HOP HERE ready (owner, 2026-12-03: only MAIN and VIEW; a saved chunk, a GOAL or a
+ * place you go to opens VIEW with the cursor set, and holding HOP HERE or Space hops there). From MAIN, VIEW opens as
+ * the bottom row's VIEW does, so VIEW again comes back. Nothing is signed.
+ */
+export function openViewAt(position: Position, plane: Plane, label: string, scaleExp?: number, how?: ViewHow): void {
+  if (currentPadMode() === 'terrain') pressView()
+  useCyberspace.getState().viewAt(position, plane, label, scaleExp, how)
 }

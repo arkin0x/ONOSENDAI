@@ -80,6 +80,7 @@ import { ChunkLockSaid } from './ChunkLockChip'
 import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, useSurveyCard } from './surveyCard'
 import { useStarredChunks } from '../store/starredChunks'
 import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
+import { TerrainDock, TerrainKeyLine } from './TerrainDock'
 
 /** Space then G within this many ms, Space still down, is the G + Space chord (terrainKeys). */
 export const CHORD_MS = 250
@@ -299,10 +300,7 @@ function Hotbar(): JSX.Element {
           </button>
         )
       })}
-      <button className="terrain-slot terrain-slot--bag" onClick={(e) => { e.currentTarget.blur(); useTerrain.getState().setSheet(true) }} aria-label="Open the inventory (I)" title="Inventory (I)">
-        <Backpack size={18} strokeWidth={2} aria-hidden />
-        <span className="terrain-slot__num">I</span>
-      </button>
+      {/* The bag left the hotbar for the bottom row, just left of VIEW (owner, 2026-12-03; terrain/TerrainDock.tsx). */}
       {/* A desktop's GRAVITY, small, beside the hotbar (owner, 2026-12-03: the decluttered layout's desktop): on a
           touch screen DOWN is GRAVITY's other face (store/downGravity.ts), so this shows only with a mouse. */}
       <GravityChip />
@@ -1099,6 +1097,9 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
 
       <TerrainCrew />
       <Hotbar />
+      {/* MAIN's bottom row under the hotbar (menu, chat, the star, STOP, the bag, VIEW), and a desktop's key line. */}
+      <TerrainDock />
+      <TerrainKeyLine target={!!target} card={showCard} />
       <InventorySheet />
       <PrizeCard />
       <PrizePicker here={here} />

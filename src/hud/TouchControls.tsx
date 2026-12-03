@@ -73,9 +73,10 @@
  * keep their places.
  */
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Globe, Scan } from 'lucide-react'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
+import { notePadMode, onwardFromView, pressView, pressViewOnward, useViewToggle } from '../store/viewToggle'
 import { busyLabel, samePosition, useCyberspace } from '../store/useCyberspace'
 import { moveDirection, type MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
@@ -346,7 +347,11 @@ export function TouchControls(): JSX.Element {
   // Where TERRAIN goes back to, which the dim mode button names (store/padMode.ts leaveTerrain).
   const terrainFrom = useTerrain((t) => t.from)
   const mode = padMode(walking, building, viewing, scanning)
+  const viewFromMain = useViewToggle((v) => v.fromMain) && viewing && !building && !scanning
   const ringMode: PadMode = terrainOn ? 'terrain' : mode
+  // Out of VIEW and MAIN, a VIEW opened from MAIN is forgotten (store/viewToggle.ts).
+  const lastMode = useRef<PadMode | null>(null)
+  useEffect(() => { notePadMode(lastMode.current, ringMode); lastMode.current = ringMode }, [ringMode])
   // The commit block under the pad: at your head, in VIEW, and in BUILD, but
   // not while spectating, where the SPECTATING bar holds that corner (BUILD
   // is left there by EXIT, B or Esc, as before). Whenever it is drawn with
@@ -499,6 +504,34 @@ export function TouchControls(): JSX.Element {
     )
   }
 
+  // A VIEW opened from MAIN's VIEW button or V (store/viewToggle.ts; MAIN's own mode block is gone, styles.css and
+  // terrain/TerrainDock.tsx). The mode button stays VIEW, lit, and goes on round the ring, passing over TERRAIN
+  // (onwardFromView): with VIEW off in the list, the ring mode after TERRAIN. So every mode in the list is a tap or two
+  // from MAIN on a phone with no keyboard (review of #1084). TERRAIN (BACK), its own button just left of the pad's two,
+  // goes back to MAIN, so VIEW still toggles on and off (owner, 2026-12-01).
+  const onward = viewFromMain ? onwardFromView(modes) : null
+  const viewOnButton = (
+    <button
+      key="mode-view"
+      className="touchops__commit is-view is-on"
+      aria-pressed
+      title={onward === 'terrain' ? `${MODE_TITLE.view}. Press to go back to TERRAIN` : `${MODE_TITLE.view}. Press for ${MODE_WORD[onward ?? 'hop']}`}
+      {...noCallout}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressViewOnward() }}
+    >{say('VIEW', plain)}</button>
+  )
+  const viewBackButton = viewFromMain ? (
+    <button
+      key="view-back"
+      className={`touchops__back is-terrain${veil('pad.modes')}`}
+      title="Leave VIEW and go back to TERRAIN (T)"
+      aria-label="Back to TERRAIN"
+      {...noCallout}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
+      {...modeKey('terrain')}
+    >TERRAIN<span className="touchops__sub">(BACK)</span></button>
+  ) : null
+
   // WALK's JUMP and DOWN (DOWN doubles as GRAVITY), on the right over the
   // commit block. Not while placing, nor off your head, where the pad stands
   // its direction keys down.
@@ -514,7 +547,7 @@ export function TouchControls(): JSX.Element {
   )
   // The commit slot for the mode the pad is in: the ring's button, lit, or in
   // a mode not in the ring the dim way back (backMode).
-  const ring = (m: PadMode): JSX.Element => visiting ? modeButton(backMode, false) : ringButton(m)
+  const ring = (m: PadMode): JSX.Element => m === 'view' && viewFromMain ? viewOnButton : visiting ? modeButton(backMode, false) : ringButton(m)
 
   return (
     <>
@@ -599,6 +632,8 @@ export function TouchControls(): JSX.Element {
       )}
 
       {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}`}>
+        {/* TERRAIN (BACK) in a VIEW opened from MAIN, just left of the two (above: viewBackButton). */}
+        {viewBackButton}
         {/* RECALL is RESET while a grown region is up (store/useRegion.ts): it
             returns the region to the size it had when region mode started.
             With the cursor on your avatar the slot is WALK, dim, and lit in

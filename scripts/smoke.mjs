@@ -227,6 +227,8 @@ async function runDevice(device) {
     if (!await waitFor(async () => /900,?000 · landfall/i.test(await text()), 140_000, 1000)) return 'no "Block 900,000 · landfall" within 140 s'
     const g = page.locator('.goalchip')
     if (await g.count()) { await g.first().click(); await sleep(1500) }
+    // Forget the goal (and the ride destination it set) so later flows start clear.
+    await mod('/src/store/useGoal.ts', 'm.useGoal.getState().clear()')
     return true
   })
 

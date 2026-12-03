@@ -91,5 +91,7 @@ describe('GOAL on a ride plan', () => {
     useGoal.getState().aim()
     expect(useHyperspace.getState().destination).toBe(4)
     expect(toast()?.label).toBe('Destination is block 4')
+    // Nothing was set, so the press leaves no goal behind.
+    expect(useGoal.getState().goal).toBeNull()
   })
 })

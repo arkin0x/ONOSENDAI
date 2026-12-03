@@ -13,12 +13,21 @@
  * (store/destination.ts). It never replaces a destination already set: it
  * says to clear it first (CLEAR DESTINATION in the panel). A direct trip, or
  * a ride once you stand on its exit stop, lines up the walk where you stand:
- * the cursor goes to the goal and the route overlay lists the steps (X
- * recalls it). Landing on the exit stop lines up that last mile by itself.
+ * the cursor goes to the goal and the route overlay lists the steps.
  *
- * A plan made while the line was still syncing is made again, and set, when
- * the sync finishes, so the exit stop it names is never one a later stop
- * would beat.
+ * Only a press leaves views, ends WALK or spectating to line up the walk.
+ * What happens later by itself never does, and never moves a cursor you
+ * moved: it waits for you to be quiet at your avatar (not walking,
+ * spectating, exploring history or in a view), for at most LATER_MS, and is
+ * dropped otherwise.
+ *   - A plan made while the line was still syncing is made again when the
+ *     sync finishes, and set then if you have not moved on since the press.
+ *   - A ride to the goal's exit stop (the destination it set still the one
+ *     the ride went to) lines up the last mile once you land.
+ *
+ * The goal goes when its ride destination is cleared (CLEAR DESTINATION) or
+ * replaced, when a set is refused, when X recalls the cursor from it, and
+ * when the identity changes.
  */
 
 import { create } from 'zustand'
@@ -37,9 +46,18 @@ export interface Goal {
   plane: Plane
   label: string
   plan: GoalPlan
-  /** The last mile was lined up on landing at the exit stop: once per goal. */
+  /** Pressed while the line synced: the cursor as it was then, to set the plan once the sync is done (only if it has not moved). */
+  pending?: { cursor: Position; plane: Plane; at: number }
+  /** The block this goal made the ride destination. */
+  rideSet?: number
+  /** A ride to the exit stop landed at this time: the last mile is lined up once you are quiet. */
+  arrived?: number
+  /** The last mile was lined up: once per goal. */
   landed?: boolean
 }
+
+/** How long something set by itself after a press may wait: the sync, or a quiet moment after landing. */
+export const LATER_MS = 3 * 60_000
 
 interface GoalState {
   goal: Goal | null
@@ -50,6 +68,12 @@ interface GoalState {
   /** Set the goal's destination: the ride's exit stop, or the walking leg from where you stand. */
   aim: () => void
   clear: () => void
+}
+
+/** At your avatar with nothing else going on: not walking, spectating, exploring, in a view or landing. */
+function quietAtAvatar(): boolean {
+  const cs = useCyberspace.getState()
+  return cs.atHead() && !cs.walking && !useHyperspace.getState().viewOwned
 }
 
 function planFor(target: Position, plane: Plane): GoalPlan {
@@ -84,43 +108,20 @@ export const useGoal = create<GoalState>((set, get) => ({
   plan: () => {
     const spot = starSpot(useCyberspace.getState())
     if (!spot) return
-    const plan = planFor(spot.position, spot.plane)
-    set({ goal: { target: { ...spot.position }, plane: spot.plane, label: spot.label, plan } })
+    set({ goal: fresh(spot.position, spot.plane, spot.label) })
     get().aim()
   },
 
   planTo: (target, plane, label) => {
-    set({ goal: { target: { ...target }, plane, label, plan: planFor(target, plane) } })
+    set({ goal: fresh(target, plane, label) })
     get().aim()
   },
 
   aim: () => {
     const goal = get().goal
     if (!goal) return
-    const { plan } = goal
-    if (plan.kind === 'loading') {
-      useToast.getState().show({ label: 'Still finding the nearest stop', meta: 'The line is syncing; the destination is set when it is done.', mark: 'goal', ms: BRIEF_TOAST_MS })
-      return
-    }
-    if (plan.kind === 'ride' && !atExit(plan)) {
-      // The same confirmation the HYPERSPACE panel's SET DESTINATION gives,
-      // or its refusal when another destination is set.
-      setRideDestination(plan.exit.height, { meta: 'Board and RIDE in the HYPERSPACE panel; the last mile lines up when you land.' })
-      return
-    }
-    // The walking leg, from where you stand: leave whatever view is up, then
-    // line the cursor up on the goal so the route overlay lists the steps.
-    if (useHyperspace.getState().viewOwned) exitHyperspaceView()
-    const cs = useCyberspace.getState()
-    if (cs.spectate !== null) cs.endSpectate()
-    if (useCyberspace.getState().focus !== null) useCyberspace.getState().clearFocus()
-    // WALK's cursor is its predicted head, never a plan's.
-    if (useCyberspace.getState().walking) useWalk.getState().exit()
-    if (!useCyberspace.getState().atHead()) {
-      useToast.getState().show({ label: 'Back to your avatar first', meta: 'GOAL lines the walk up from where you stand.', mark: 'goal', ms: BRIEF_TOAST_MS })
-      return
-    }
-    useCyberspace.setState({ cursor: { ...goal.target }, plane: goal.plane, anchorPlane: goal.plane })
+    aiming = true
+    try { aimAt(goal) } finally { aiming = false }
   },
 
   clear: () => {
@@ -132,25 +133,128 @@ export const useGoal = create<GoalState>((set, get) => ({
   },
 }))
 
+/** Whether a press is setting the goal now: what it does to the cursor on the way is not X. */
+let aiming = false
+
+/** A press: set the goal's destination, leaving views, WALK and spectating to line up the walk. */
+function aimAt(goal: Goal): void {
+  const { plan } = goal
+  if (plan.kind === 'loading') {
+    useToast.getState().show({ label: 'Still finding the nearest stop', meta: 'The line is syncing; stay put and the destination is set when it is done.', mark: 'goal', ms: BRIEF_TOAST_MS })
+    return
+  }
+  if (plan.kind === 'ride' && !atExit(plan)) {
+    // The same confirmation the HYPERSPACE panel's SET DESTINATION gives,
+    // or its refusal when another destination is set: nothing set, no goal.
+    setRide(goal, plan.exit.height, false)
+    return
+  }
+  // The walking leg, from where you stand: leave whatever view is up, then
+  // line the cursor up on the goal so the route overlay lists the steps.
+  if (useHyperspace.getState().viewOwned) exitHyperspaceView()
+  const cs = useCyberspace.getState()
+  if (cs.spectate !== null) cs.endSpectate()
+  if (useCyberspace.getState().focus !== null) useCyberspace.getState().clearFocus()
+  // WALK's cursor is its predicted head, never a plan's.
+  if (useCyberspace.getState().walking) useWalk.getState().exit()
+  if (!useCyberspace.getState().atHead()) {
+    useToast.getState().show({ label: 'Back to your avatar first', meta: 'GOAL lines the walk up from where you stand.', mark: 'goal', ms: BRIEF_TOAST_MS })
+    return
+  }
+  useCyberspace.setState({ cursor: { ...goal.target }, plane: goal.plane, anchorPlane: goal.plane })
+}
+
+/** A new goal, planned from where you stand; pressed while syncing, it keeps the cursor as it is now. */
+function fresh(target: Position, plane: Plane, label: string): Goal {
+  const plan = planFor(target, plane)
+  const goal: Goal = { target: { ...target }, plane, label, plan }
+  if (plan.kind === 'loading') {
+    const cs = useCyberspace.getState()
+    goal.pending = { cursor: { ...cs.cursor }, plane: cs.plane, at: Date.now() }
+  }
+  return goal
+}
+
+/** Make the exit stop the ride destination for `goal`; refused (another one set), the goal goes. */
+function setRide(goal: Goal, height: number, later: boolean): void {
+  const ok = setRideDestination(height, { meta: 'Board and RIDE in the HYPERSPACE panel; the last mile lines up when you land.', quiet: later && useHyperspace.getState().destination !== null && useHyperspace.getState().destination !== height })
+  if (useGoal.getState().goal !== goal) return
+  useGoal.setState({ goal: ok ? { ...goal, rideSet: height } : null })
+}
+
+/** The cursor onto the goal, nothing else touched. */
+function lineUp(goal: Goal): void {
+  useCyberspace.setState({ cursor: { ...goal.target }, plane: goal.plane, anchorPlane: goal.plane })
+}
+
 // A plan made before the line finished syncing is made again once it has,
-// and its destination set: the press that made it asked for that.
+// and set if you are still where the press left you: at your avatar, quiet,
+// the cursor where it was, within LATER_MS. Otherwise it goes, unset.
 useHyperspace.subscribe((s, prev) => {
   if (s.sync.status === prev.sync.status) return
   const goal = useGoal.getState().goal
   if (!goal || goal.plan.kind !== 'loading' || s.sync.status !== 'ready') return
   const plan = planFor(goal.target, goal.plane)
-  useGoal.setState({ goal: { ...goal, plan } })
-  if (plan.kind !== 'loading') useGoal.getState().aim()
+  if (plan.kind === 'loading') return
+  const p = goal.pending
+  const cs = useCyberspace.getState()
+  if (!p || Date.now() - p.at > LATER_MS || !quietAtAvatar() || !samePosition(cs.cursor, p.cursor) || cs.plane !== p.plane) {
+    useGoal.setState({ goal: null })
+    return
+  }
+  const next: Goal = { ...goal, plan, pending: undefined }
+  useGoal.setState({ goal: next })
+  if (plan.kind === 'ride' && !atExit(plan)) setRide(next, plan.exit.height, true)
+  else lineUp(next)
 })
 
-// Landing on a ride plan's exit stop lines up the last mile, once, as a
-// second press used to: the walk from the stop to the goal.
-// Not while a move is still landing or history is being explored: then once it is done.
-useCyberspace.subscribe((s, prev) => {
-  if (s.position === prev.position && s.headPlane === prev.headPlane && s.transit === prev.transit) return
-  if (s.transit !== null || s.exploreIndex !== null) return
+// The ride destination this goal set, cleared or replaced: the goal goes,
+// unless the ride to it just landed (RIDE clears it on arrival).
+useHyperspace.subscribe((s, prev) => {
+  if (s.destination === prev.destination) return
   const goal = useGoal.getState().goal
-  if (!goal || goal.landed || goal.plan.kind !== 'ride' || !atExit(goal.plan)) return
-  useGoal.setState({ goal: { ...goal, landed: true } })
-  useGoal.getState().aim()
+  if (!goal || goal.rideSet === undefined || prev.destination !== goal.rideSet) return
+  if (s.destination === null && goal.arrived !== undefined) return
+  useGoal.setState({ goal: null })
+})
+
+/**
+ * The last mile, once a ride to the goal's exit stop has landed: lined up
+ * when you are quiet at your avatar with the cursor where the landing left
+ * it, within LATER_MS; moved off the stop, moved the cursor, or too late,
+ * the goal goes.
+ */
+function tryLastMile(): void {
+  const goal = useGoal.getState().goal
+  if (!goal || goal.arrived === undefined || goal.landed || goal.plan.kind !== 'ride') return
+  if (Date.now() - goal.arrived > LATER_MS || !atExit(goal.plan)) { useGoal.setState({ goal: null }); return }
+  // Exploring history, in a view, walking: wait for it to end.
+  if (!quietAtAvatar()) return
+  const cs = useCyberspace.getState()
+  if (!samePosition(cs.cursor, cs.position)) { useGoal.setState({ goal: null }); return }
+  const next: Goal = { ...goal, landed: true }
+  useGoal.setState({ goal: next })
+  lineUp(next)
+}
+
+useHyperspace.subscribe((s, prev) => { if (s.viewOwned !== prev.viewOwned) tryLastMile() })
+
+useCyberspace.subscribe((s, prev) => {
+  const goal = useGoal.getState().goal
+  if (!goal) return
+  // Another identity: its goal is not yours.
+  if (s.identity.pubkey !== prev.identity.pubkey) { useGoal.setState({ goal: null }); return }
+  const moved = !samePosition(s.position, prev.position) || s.headPlane !== prev.headPlane
+  // X: the cursor called home from the goal, you standing where you were.
+  if (!moved && !aiming && samePosition(prev.cursor, goal.target) && prev.plane === goal.plane && samePosition(s.cursor, s.position) && !samePosition(goal.target, s.position)) {
+    useGoal.setState({ goal: null })
+    return
+  }
+  // A ride to the exit stop landed: the destination this goal set is still
+  // the one ridden to (RIDE clears it just after). A WALK step is not a ride.
+  if (moved && goal.plan.kind === 'ride' && goal.arrived === undefined && goal.rideSet !== undefined
+    && useHyperspace.getState().destination === goal.rideSet && !s.walking && !prev.walking && atExit(goal.plan)) {
+    useGoal.setState({ goal: { ...goal, arrived: Date.now() } })
+  }
+  tryLastMile()
 })

@@ -64,19 +64,20 @@ afterEach(() => { setTerrainSession(null) })
 
 describe('a tap on a block', () => {
   it('is the cell on the face the finger points at: the cell a placed block would fill', () => {
-    // The default view looks down -z, right x, up y (as the tests' field is built).
-    expect(axes).toEqual({ right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } })
     setTerrainSession(session())
-    // In front of the slab, looking straight at it: the slab's front cells are z 15, the face cell z 16.
-    const aim = aimViewTap(camera([0, 0, 10], [0, 0, -5]), canvas, SIZE / 2, SIZE / 2)!
+    // The slab's front cells are z 15 and the cursor's cell z 16 sits against them; the camera stands on that side,
+    // wherever the view puts cyberspace's +z on screen (render z is cyberspace z times axes.out.dir).
+    const side = axes.out.axis === 'z' ? axes.out.dir : 1
+    const cam = camera([0, 0, 10 * side], [0, 0, -5 * side])
+    const aim = aimViewTap(cam, canvas, SIZE / 2, SIZE / 2)!
     expect(aim.plane).toBeNull()
     expect(off(aim.position)).toEqual([0, 0, 0])
-    // A little up and right: the face cell there.
-    const side = aimViewTap(camera([0, 0, 10], [0, 0, -5]), canvas, SIZE / 2 + 120, SIZE / 2 - 120)!
-    expect(side.plane).toBeNull()
-    const [x, y, z] = off(side.position)
+    // Off the centre: still the face cell (z 16), another x and y.
+    const offc = aimViewTap(cam, canvas, SIZE / 2 + 120, SIZE / 2 - 120)!
+    expect(offc.plane).toBeNull()
+    const [x, y, z] = off(offc.position)
     expect(z).toBe(0)
-    expect(x).toBeGreaterThan(0)
+    expect(Math.abs(x)).toBeGreaterThan(0)
     expect(y).toBeGreaterThan(0)
   })
 })

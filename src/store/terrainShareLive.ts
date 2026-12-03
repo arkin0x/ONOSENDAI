@@ -15,7 +15,7 @@ import { CYBERSPACE_RELAY, publishOnceTo, queryAnyChecked } from '../lib/relay'
 import { followsOf } from '../lib/contacts'
 import { verifyOnce } from '../lib/verifiedSigs'
 import { generateChunk } from '../lib/terrain/blocksClient'
-import { IN_GAME_KEY_CHECKS, KeyChecks } from '../lib/terrain/builderStatus'
+import { IN_GAME_KEY_CHECKS, KeyChecks, type KeyHints } from '../lib/terrain/builderStatus'
 import type { KeyStatus } from '../lib/terrain/layerReader'
 import type { NostrEvent } from '../lib/events'
 
@@ -29,8 +29,8 @@ import type { NostrEvent } from '../lib/events'
  * (against §4.3) is found again in the pages.
  */
 const keyChecks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: verifyOnce })
-function keyStatus(author: string, keys: string[], hints?: ReadonlyMap<string, number>): Promise<Map<string, KeyStatus>> {
-  return keyChecks.status((filter) => queryAnyChecked([CYBERSPACE_RELAY], filter), author, keys, hints)
+function keyStatus(author: string, keys: string[], hints?: KeyHints, skipped?: Set<string>): Promise<Map<string, KeyStatus>> {
+  return keyChecks.status((filter) => queryAnyChecked([CYBERSPACE_RELAY], filter), author, keys, hints, skipped)
 }
 
 /** The canonical relay's answer; it throws when the relay could not be heard, so nothing is taken as "none" on a failure. */

@@ -71,7 +71,7 @@ import {
 } from '../lib/terrain/blockLayer'
 import { OPEN_GROUND, isBaseGround, isGroundRevision, readSurveyed, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { readLayer, type KeyStatus } from '../lib/terrain/layerReader'
-import { layerFirstUse } from '../lib/terrain/builderStatus'
+import { layerFirstUse, type KeyHints } from '../lib/terrain/builderStatus'
 import { deviceKeys, ensureBuilderKey, namedKey, noteFound, onBuilderChange, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
 import { onActionSigned } from '../lib/terrain/builderTags'
 import { putMany, request } from '../lib/idb'
@@ -102,7 +102,7 @@ export const LAYER_CONTENT = ''
 export const STATUS_FRESH_MS = 60_000
 /** How long a key whose status could not be read waits before it is asked again (ms). */
 export const UNKNOWN_FRESH_MS = 30_000
-/** Layers opened for their survey dates in one chunk's read at most (stackChunk, a builder key's first use): a flood of layers under throwaway keys opens a few, never all. */
+/** Layers opened for their survey dates (a builder key's first use, firstUseHints) in one chunk's read at most, and for one key at most: a flood of layers under throwaway keys opens a few, never all. */
 export const FIRST_USE_OPENS = 8
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -121,9 +121,12 @@ export interface ShareDeps {
    * What an author's movement actions say of some of their builder keys
    * (named, retired, unnamed; unknown when they cannot be read), with where
    * each was in use (`hints`, unix s: lib/terrain/builderStatus.ts
-   * layerFirstUse), so a naming too far back for the pages is found.
+   * layerFirstUse), so a naming too far back for the pages is found. The
+   * hints are a function, called only when the lookup looks near first use
+   * (KeyHints). `skipped` is filled with the keys the lookup had no room to
+   * look for there (KeyStatusMore `skipped`): asked again on the next read.
    */
-  keyStatus: (author: string, keys: string[], hints?: ReadonlyMap<string, number>) => Promise<Map<string, KeyStatus>>
+  keyStatus: (author: string, keys: string[], hints?: KeyHints, skipped?: Set<string>) => Promise<Map<string, KeyStatus>>
   /** A chunk's ground at a revision (DECK-0009 §3.10). */
   ground: (base: ChunkBase, revision: GroundRevision) => Promise<Uint8Array>
   muted: () => ReadonlySet<string>
@@ -358,7 +361,20 @@ function keepReading(): void {
     if (sessionFor()) { void readNear(true); void confirmTags() }
   }, READ_EVERY_MS)
 }
-const statuses = new Map<string, { s: KeyStatus; at: number }>()
+/**
+ * Builder keys' status by `${author}|${key}`. `skip` marks a key the lookup had no room for: the read its lookup started
+ * in, and when (ms); it is asked again on a later read once READ_EVERY_MS has passed (statusesOf).
+ */
+const statuses = new Map<string, { s: KeyStatus; at: number; skip?: { pass: number; at: number } }>()
+/** The read of the chunks round you under way (readChunks), counted: a key a lookup had no room for waits for a later one. */
+let readPass = 0
+/**
+ * Builder keys found valid this session, by `${author}|${key}`, asked first in every lookup: a lookup looks near first
+ * use for the first keys while it has room, and throwaway keys claiming an author, however many layers they spread,
+ * never go before a key the author named. Only the order: each is checked again as ever, and one found void leaves.
+ * A key never named never enters (only a naming the author signed makes a key valid).
+ */
+const foundValid = new Set<string>()
 /** Grounds asked for, by chunk key and revision, and the ones at hand (for a chunk drawn at once). */
 const grounds = new Map<string, Promise<Uint8Array>>()
 const groundsReady = new Map<string, Uint8Array>()
@@ -406,6 +422,7 @@ export function resetShare(): void {
   reader = null
   drawing = 0
   statuses.clear()
+  foundValid.clear()
   grounds.clear()
   groundsReady.clear()
   planeMemo.clear()
@@ -1510,7 +1527,9 @@ async function otherKeys(s: Session, base: ChunkBase, myKey: string): Promise<Ot
     if (!was || ev.created_at > was.created_at || (ev.created_at === was.created_at && ev.id < was.id)) newest.set(ev.pubkey, ev)
   }
   if (newest.size === 0) return []
-  const status = await statusesOf(s.owner, [...newest.keys()])
+  // With where each key was first used here, as a read asks (firstUseHints): asked without, a key named far back in a long history
+  // was left unknown for ten minutes, his other device's builds hidden and this one's publishing held.
+  const status = await statusesOf(s.owner, [...newest.keys()], firstUseHints(s.owner, [{ list: [...newest.values()], rkey, opens: { n: 0 } }]))
   const out: OtherKey[] = []
   for (const ev of newest.values()) {
     const st = status.get(ev.pubkey) ?? 'unknown'
@@ -1656,27 +1675,44 @@ export function chunksAround(at: Position, plane: number, ring = READ_RING): Chu
 
 /**
  * Builder keys' status, read from the relay at most once a minute per key; a
- * read that fails knows nothing yet. `hintsFor` gives where the keys to be
- * asked were in use (ShareDeps keyStatus `hints`), worked out only for those.
+ * read that fails knows nothing yet. `hintsFor` gives where the keys were in
+ * use (ShareDeps keyStatus `hints`), called by the lookup only when it looks
+ * near first use, for the keys it reads for there. Asked with the keys found
+ * valid before first (foundValid), then in `list`'s order: the lookup looks
+ * near first use for the first keys while it has room.
  */
 async function statusesOf(author: string, list: string[], hintsFor?: (keys: string[]) => Promise<Map<string, number>>): Promise<Map<string, KeyStatus>> {
   const out = new Map<string, KeyStatus>()
   const now = current().now()
+  // The read this lookup starts in: one that ends during a later read holds its skipped keys from this one, not that.
+  const pass = readPass
   const ask: string[] = []
   for (const k of new Set(list)) {
     const have = statuses.get(`${author}|${k}`)
-    if (have && now - have.at < STATUS_FRESH_MS) out.set(k, have.s)
+    // A key the lookup had no room for waits for a later read and READ_EVERY_MS both: reads come every 2 s while you
+    // move, and a lookup of a flooded author reads up to NEAR_PAGES_MAX pages of their moves.
+    const fresh = have && now - have.at < STATUS_FRESH_MS && (!have.skip || have.skip.pass === pass || now - have.skip.at < READ_EVERY_MS)
+    if (fresh) out.set(k, have.s)
     else ask.push(k)
   }
+  // Keys found valid before first (foundValid), the rest in `list`'s order.
+  const before = (k: string): number => (foundValid.has(`${author}|${k}`) ? 0 : 1)
+  ask.sort((a, b) => before(a) - before(b))
   if (ask.length) {
     let got: Map<string, KeyStatus>
-    try { got = await current().keyStatus(author, ask, hintsFor ? await hintsFor(ask) : undefined) } catch { got = new Map() }
+    const skipped = new Set<string>()
+    try { got = await current().keyStatus(author, ask, hintsFor, skipped) } catch { got = new Map() }
     for (const k of ask) {
       const st = got.get(k) ?? 'unknown'
       out.set(k, st)
+      if (st === 'valid') foundValid.add(`${author}|${k}`)
+      if (st === 'void') foundValid.delete(`${author}|${k}`)
       // Unknown too (the relay did not answer, or the history is longer than the pages read), asked again after UNKNOWN_FRESH_MS, not on every read.
-      statuses.set(`${author}|${k}`, { s: st, at: st === 'unknown' ? now - STATUS_FRESH_MS + UNKNOWN_FRESH_MS : now })
+      // A key the lookup had no room for (other keys of the author took it, maybe throwaway keys claiming them) is asked again sooner:
+      // on a later read, READ_EVERY_MS on, so the author's own key is not held back 30 s a time behind a flood of others.
+      statuses.set(`${author}|${k}`, { s: st, at: st === 'unknown' ? now - STATUS_FRESH_MS + UNKNOWN_FRESH_MS : now, ...(st === 'unknown' && skipped.has(k) ? { skip: { pass, at: now } } : {}) })
     }
+    while (foundValid.size > 2000) foundValid.delete(foundValid.values().next().value as string)
     while (statuses.size > 800) statuses.delete(statuses.keys().next().value as string)
   }
   return out
@@ -1734,6 +1770,7 @@ export function readNear(force = false): Promise<void> {
 export async function readChunks(bases: ChunkBase[]): Promise<void> {
   const s = sessionFor()
   if (!s || bases.length === 0) return
+  readPass++
   const d = current()
   const byLookup = new Map<string, ChunkBase>()
   for (const b of bases) byLookup.set(chunkRegionKey(b).lookupId, b)
@@ -1758,18 +1795,23 @@ export async function readChunks(bases: ChunkBase[]): Promise<void> {
   // chunk for its own.
   // Each with where the key was first in use among all the chunks read (firstUseHints), as stackChunk asks: a status
   // asked here without it would be kept as unknown, and a naming found only near first use never found.
-  const keysOf = new Map<string, Set<string>>()
+  // Each author's keys with the most layers here first (after keys found valid before, statusesOf): the lookup looks near
+  // first use for the first keys while it has room (lib/terrain/builderStatus.ts NEAR_KEYS_MAX, NEAR_PAGES_MAX), so the
+  // author's own key, which built the chunks, goes before throwaway keys with a layer or two claiming them. Throwaway
+  // keys spread over more chunks than it can still go first; a key left out is asked again on a later read.
+  const keysOf = new Map<string, Map<string, number>>()
   const reads: HintChunk[] = []
   for (const [lookupId, base] of byLookup) {
     const { list, byAuthor } = candidates(s, base, lookupId)
     reads.push({ list, rkey: chunkRegionKey(base).key, opens: { n: 0 } })
     for (const [author, ks] of byAuthor) {
-      const set = keysOf.get(author) ?? new Set<string>()
-      for (const k of ks) set.add(k)
-      keysOf.set(author, set)
+      const counts = keysOf.get(author) ?? new Map<string, number>()
+      for (const k of ks) counts.set(k, (counts.get(k) ?? 0) + 1)
+      keysOf.set(author, counts)
     }
   }
-  await inParallel([...keysOf], RELAY_AT_ONCE, ([author, ks]) => statusesOf(author, [...ks], firstUseHints(author, reads)))
+  const mostFirst = (counts: Map<string, number>): string[] => [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)!)
+  await inParallel([...keysOf], RELAY_AT_ONCE, ([author, counts]) => statusesOf(author, mostFirst(counts), firstUseHints(author, reads)))
   for (const [lookupId, base] of byLookup) {
     await stackChunk(s, base, lookupId)
     s.read.add(chunkKey(base))
@@ -1788,22 +1830,32 @@ export const RELAY_AT_ONCE = 3
 interface HintChunk { list: readonly NostrEvent[]; rkey: Uint8Array; opens: { n: number } }
 
 /**
- * Where an author's builder keys were in use, for their status (ShareDeps keyStatus `hints`): each key's earliest
- * layer among `chunks`, opened with its chunk's key for its survey date (lib/terrain/builderStatus.ts layerFirstUse).
- * Each chunk opens at most FIRST_USE_OPENS, its dates past that read from created_at: a flood of layers under
- * throwaway keys opens a few, never all. Worked out only for the keys asked (statusesOf).
+ * Where an author's builder keys were in use, for their status (ShareDeps keyStatus `hints`): the earliest of each
+ * key's layers among `chunks` by created_at, and the earliest survey date among its layers opened with their chunk's
+ * key (lib/terrain/builderStatus.ts layerFirstUse), oldest created_at first, FIRST_USE_OPENS a key at most. A layer
+ * keeps only its newest version, so a chunk rebuilt yesterday has a late created_at and may still hold the key's
+ * earliest survey: the nearest point to its naming. Each chunk opens at most FIRST_USE_OPENS, its dates past that read
+ * from created_at: a flood of layers under throwaway keys opens a few, never all. Worked out only for the keys the
+ * lookup asks for, when it looks near first use (statusesOf).
  */
 function firstUseHints(author: string, chunks: readonly HintChunk[]): (keys: string[]) => Promise<Map<string, number>> {
   return async (ks) => {
     const out = new Map<string, number>()
     for (const k of ks) {
-      let first: NostrEvent | null = null
-      let from: HintChunk | null = null
-      for (const c of chunks) for (const ev of c.list) {
-        if (ev.pubkey === k && layerShape(ev)!.author === author && (!first || ev.created_at < first.created_at)) { first = ev; from = c }
+      const mine: Array<{ ev: NostrEvent; from: HintChunk }> = []
+      for (const c of chunks) for (const ev of c.list) if (ev.pubkey === k && layerShape(ev)!.author === author) mine.push({ ev, from: c })
+      if (mine.length === 0) continue
+      mine.sort((a, b) => a.ev.created_at - b.ev.created_at)
+      let at = mine[0].ev.created_at
+      let opened = 0
+      for (const { ev, from } of mine) {
+        if (opened >= FIRST_USE_OPENS) break
+        if (from.opens.n >= FIRST_USE_OPENS) continue
+        from.opens.n++
+        opened++
+        at = Math.min(at, await layerFirstUse(ev, from.rkey))
       }
-      if (!first || !from) continue
-      out.set(k, from.opens.n++ < FIRST_USE_OPENS ? await layerFirstUse(first, from.rkey) : first.created_at)
+      out.set(k, at)
     }
     return out
   }

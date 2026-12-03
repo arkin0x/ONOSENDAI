@@ -9,7 +9,8 @@
  * block lights it (the page's :hover, mirrored); a click puts it in the slot;
  * the wheel scrolls the bag; the camera does not turn; a touch hides the
  * triangle; the bag's close button closes it, the triangle goes and the
- * capture is still held. The real cursor is the triangle on every element.
+ * capture is still held; M opens and shuts the menu over the capture the
+ * same way. The real cursor is the triangle on every element.
  *
  * Headless Chromium's capture moves unreliably, so the capture is stood in
  * for (document.pointerLockElement set by hand) and the captured mouse's
@@ -71,7 +72,10 @@ await page.evaluate(async () => {
   t.setState({ inventory: { ...inv, counts } })
 })
 
-// The capture: a click on the scene. Stood in for if headless Chromium will not.
+// The menu shut (a first visit on a desktop opens it), as it is whenever the mouse is captured: a capture is never taken over an open menu.
+await page.evaluate(async () => (await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(false))
+await page.waitForTimeout(300)
+// The capture: a click on the scene, then stood in for.
 await page.mouse.click(640, 400)
 await page.waitForTimeout(1000)
 await page.evaluate(() => {
@@ -182,6 +186,17 @@ check('the bag\'s close button closes it; the triangle goes; the capture is stil
 await moveBy(120, 0)
 await page.waitForTimeout(400)
 check('the mouse turns the camera again', (await look()) !== lookBefore, `${lookBefore} -> ${await look()}`)
+
+// M: the menu opens over the capture with the triangle, and shuts back to the look.
+await page.keyboard.press('KeyM')
+await page.waitForTimeout(300)
+v = await vc()
+const menuOpen = await page.evaluate(async () => (await import('/src/hooks/useMenuOpen.ts')).useMenuIsOpen.getState().open)
+check('M opens the menu, the capture kept, the triangle up', menuOpen && v.locked && v.on && v.display === 'block', JSON.stringify(v))
+await page.keyboard.press('KeyM')
+await page.waitForTimeout(300)
+v = await vc()
+check('M shuts it: the triangle goes, the capture still held', v.locked && !v.on, JSON.stringify(v))
 
 // Esc frees the real pointer over a card (stood in: the browser's own exit).
 await page.keyboard.press('KeyI')

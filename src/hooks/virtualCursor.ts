@@ -65,6 +65,7 @@ const NOT_TYPED = new Set(['button', 'submit', 'reset', 'checkbox', 'radio', 'ra
 type RealMouse = Partial<Pick<PointerEvent, 'button' | 'buttons' | 'detail' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey' | 'movementX' | 'movementY' | 'pointerId'>>
 type WheelDeltas = Partial<Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaZ' | 'deltaMode' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey'>>
 type Listen = (type: string, fn: (e: Event) => void, opts: AddEventListenerOptions) => void
+type Win = { addEventListener: Listen; removeEventListener?: Listen }
 
 let on = false
 /** Shown: on, and the last pointer was the mouse (a touch hides it until the mouse moves). */
@@ -97,7 +98,9 @@ let pickerPress = false
 let sending = 0
 /** What frees the mouse for a control only a real pointer can work. */
 let freeMouse: () => void = () => { try { document.exitPointerLock() } catch { /* already free */ } }
-const armed = new WeakSet<object>()
+/** The windows heard (one in the app). */
+const armed: Win[] = []
+const OPTS: AddEventListenerOptions = { capture: true, passive: false }
 let savedCapture: { set: Element['setPointerCapture']; release: Element['releasePointerCapture']; has: Element['hasPointerCapture'] } | null = null
 
 /** Whether the triangle is standing in for the captured mouse now. */
@@ -123,14 +126,23 @@ export function virtualCursorAt(): { x: number; y: number } {
 /**
  * Hear the captured mouse first: on `win`, in capture, before anything else
  * listens there (boot.tsx, and again by each claim: once per window).
- * Nothing happens while the triangle is off.
+ * Nothing happens while the triangle is off. The wheel is heard only while
+ * it shows: a wheel listener that can cancel makes every scroll wait for the
+ * page, so it is not left on.
  */
-export function armVirtualCursor(win: { addEventListener: Listen } | null = typeof window !== 'undefined' ? window : null): void {
-  if (!win || typeof win.addEventListener !== 'function' || armed.has(win)) return
-  armed.add(win)
-  const opts: AddEventListenerOptions = { capture: true, passive: false }
-  for (const type of ['pointermove', 'mousemove', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'pointercancel', 'click', 'dblclick', 'auxclick', 'contextmenu', 'wheel']) {
-    win.addEventListener(type, real, opts)
+export function armVirtualCursor(win: Win | null = typeof window !== 'undefined' ? window : null): void {
+  if (!win || typeof win.addEventListener !== 'function' || armed.includes(win)) return
+  armed.push(win)
+  for (const type of ['pointermove', 'mousemove', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'pointercancel', 'click', 'dblclick', 'auxclick', 'contextmenu']) {
+    win.addEventListener(type, real, OPTS)
+  }
+  if (on) win.addEventListener('wheel', real, OPTS)
+}
+
+function hearWheel(yes: boolean): void {
+  for (const win of armed) {
+    if (yes) win.addEventListener('wheel', real, OPTS)
+    else win.removeEventListener?.('wheel', real, OPTS)
   }
 }
 
@@ -143,6 +155,7 @@ export function startVirtualCursor(): void {
   y = Number.isFinite(y) ? clamp(y, 0, w.height - 1) : Math.floor(w.height / 2)
   mirrorHoverRules()
   patchCapture()
+  hearWheel(true)
   shown = lastPointer === 'mouse'
   draw()
   if (shown) hover(targetAt())
@@ -158,6 +171,7 @@ export function stopVirtualCursor(): void {
   downAt = upAt = clickedAt = captured = null
   mouseQuiet = false
   unpatchCapture()
+  hearWheel(false)
   draw()
 }
 
@@ -204,8 +218,9 @@ function real(ev: Event): void {
     lastPointer = e.pointerType || 'mouse'
     if (lastPointer === 'mouse' && typeof e.pointerId === 'number') pointerId = e.pointerId
   }
-  if (pickerPress && lastPointer === 'mouse') {
-    if (ev.type === 'pointerdown' || ev.type === 'pointermove' || ev.type === 'mousemove' || ev.type === 'wheel') pickerPress = false
+  // The rest of the press that opened a picker (its lift and click, which land wherever the freed pointer stands) is stopped; moves pass.
+  if (pickerPress && lastPointer === 'mouse' && ev.type !== 'pointermove' && ev.type !== 'mousemove' && ev.type !== 'wheel') {
+    if (ev.type === 'pointerdown') pickerPress = false
     else {
       if (ev.type === 'click' || ev.type === 'auxclick') pickerPress = false
       ev.stopImmediatePropagation()
@@ -513,6 +528,7 @@ export function resetVirtualCursorForTests(): void {
   sliding = null
   mouseQuiet = false
   pickerPress = false
+  armed.length = 0
   pointerId = 1
   lastPointer = 'mouse'
   sending = 0

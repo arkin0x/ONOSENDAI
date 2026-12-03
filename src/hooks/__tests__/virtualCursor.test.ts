@@ -337,10 +337,12 @@ describe('the wheel', () => {
     row.removeEventListener('wheel', own)
   })
 
-  it('the real wheel is cancelled, so the page behind never scrolls or zooms', () => {
+  it('the real wheel is cancelled, so the page behind never scrolls or zooms; off, the wheel is not even heard (no scroll waits on it)', () => {
+    expect(real('wheel', { deltaY: 50 }).defaultPrevented).toBe(false)
     startVirtualCursor()
-    const e = real('wheel', { deltaY: 50 })
-    expect(e.defaultPrevented).toBe(true)
+    expect(real('wheel', { deltaY: 50 }).defaultPrevented).toBe(true)
+    stopVirtualCursor()
+    expect(real('wheel', { deltaY: 50 }).defaultPrevented).toBe(false)
   })
 })
 
@@ -387,6 +389,7 @@ describe('controls a made-up press cannot work', () => {
     win.addEventListener('click', later, true)
     win.addEventListener('pointerdown', later, true)
     real('mousedown', { buttons: 1 })
+    real('pointermove', { movementX: 2, movementY: 0, buttons: 1 })
     real('pointerup')
     real('mouseup')
     real('click', { detail: 1 })

@@ -54,6 +54,7 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
 
 import { mount, settled, type Mounted } from '../../test/elementRoot'
 import { useKeyboard } from '../useKeyboard'
+import { useViewToggle } from '../../store/viewToggle'
 import { useMenuIsOpen, useMenuOpen } from '../useMenuOpen'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
@@ -65,7 +66,7 @@ import { useTv } from '../../store/useTv'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useHyperspace } from '../../store/useHyperspace'
 import { useNewcomer } from '../../newcomer/useNewcomer'
-import { backOf, currentPadMode, cycleMode, leaveTerrain, modeKeyAllowed, switchMode, watchLastRing } from '../../store/padMode'
+import { currentPadMode, leaveTerrain, switchMode, watchLastRing } from '../../store/padMode'
 import { useDemo } from '../../store/useDemo'
 import { MODES, resetModes, setModeOn, updateModes, useModes } from '../../store/modeOrder'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
@@ -136,59 +137,8 @@ describe('H, V, Y', () => {
     expect(keys).toMatchObject({ hop: 'H', view: 'V', walk: 'Y', build: 'B', scan: 'N' })
   })
 
-  it('go straight into their mode, from any mode', () => {
-    press('KeyV')
-    expect(currentPadMode()).toBe('view')
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-    press('KeyY')
-    expect(currentPadMode()).toBe('walk')
-    press('KeyV')
-    expect(currentPadMode()).toBe('view')
-    press('KeyB')
-    expect(currentPadMode()).toBe('build')
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-    // In it already: nothing.
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-  })
-
-  it('move the ring and the toggle no more than B and N: out of WALK, back to the mode Y came from', () => {
-    switchMode('view')
-    press('KeyY')
-    expect(currentPadMode()).toBe('walk')
-    expect(useWalk.getState().from).toBe('view')
-    cycleMode()
-    expect(currentPadMode()).toBe('view')
-    // The toggle slot is BUILD, the ring on SCAN: V into VIEW, the dim button back to SCAN.
-    updateModes(() => ({ order: ['build', 'hop', 'view', 'scan', 'walk'], off: [] }))
-    switchMode('scan')
-    press('KeyV')
-    expect(currentPadMode()).toBe('view')
-    expect(useModes.getState().lastRing).toBe('view')
-    expect(backOf('build')).toBe('view')
-  })
-
-  it('open a mode turned off in MODES too, as B and N do: off is only out of the turns', () => {
-    updateModes((s) => setModeOn(setModeOn(setModeOn(setModeOn(s, 'view', false), 'walk', false), 'build', false), 'terrain', false))
-    expect(modeKeyAllowed('view')).toBe(true)
-    press('KeyV')
-    expect(currentPadMode()).toBe('view')
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-    press('KeyY')
-    expect(currentPadMode()).toBe('walk')
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-    press('KeyB')
-    expect(currentPadMode()).toBe('build')
-    press('KeyH')
-    expect(currentPadMode()).toBe('hop')
-    // Still out of the turns: the mode button passes over them.
-    cycleMode()
-    expect(currentPadMode()).toBe('scan')
-  })
+  // Into HOP, WALK and BUILD by H, Y and B, and the ring's turns past them, were these tests: only MAIN and VIEW now
+  // (owner, 2026-12-03); the keys answer once instead (hooks/__tests__/mainViewKeys.test.tsx).
 
   it('T opens TERRAIN turned off in MODES too; the newcomer view, a tour run, /demo and TV keep it shut', async () => {
     expect(Object.fromEntries(MODES.map((m) => [m.id, m.key])).terrain).toBe('T')
@@ -288,6 +238,61 @@ describe('H, V, Y', () => {
     expect(currentPadMode()).toBe('hop')
   })
 
+  it('Tab is VIEW\'s key with V (owner, 2026-12-03): MAIN into VIEW and back every time, a ring VIEW back to MAIN; elsewhere it steps the view back', async () => {
+    press('KeyT')
+    await settled()
+    expect(currentPadMode()).toBe('terrain')
+    for (let k = 0; k < 3; k++) {
+      press('Tab')
+      expect(currentPadMode()).toBe('view')
+      press('Tab')
+      await settled()
+      expect(currentPadMode()).toBe('terrain')
+    }
+    // V and Tab take turns: one opens, the other goes back.
+    press('KeyV')
+    expect(currentPadMode()).toBe('view')
+    press('Tab')
+    await settled()
+    expect(currentPadMode()).toBe('terrain')
+    // A VIEW reached another way: Tab is MAIN too.
+    leaveTerrain()
+    await settled()
+    switchMode('view')
+    press('Tab')
+    await settled()
+    expect(currentPadMode()).toBe('terrain')
+    // In HOP, Tab steps the view back as before and changes no mode.
+    leaveTerrain()
+    await settled()
+    switchMode('hop')
+    expect(currentPadMode()).toBe('hop')
+    S().rotate('left')
+    const before = S().viewHistory.length
+    press('Tab')
+    expect(currentPadMode()).toBe('hop')
+    expect(S().viewHistory.length).toBe(before - 1)
+  })
+
+  it('Tab with a sheet or dialog open (the BAG), or the focus in a dialog, menu or tab row: the browser\'s, no mode changes', async () => {
+    press('KeyT')
+    await settled()
+    expect(currentPadMode()).toBe('terrain')
+    const closeBag = registerEscape('modal', () => {})
+    try {
+      press('Tab')
+      await settled()
+      expect(currentPadMode()).toBe('terrain')
+    } finally { closeBag() }
+    for (const role of ['[role="dialog"]', '[role="menu"]', '[role="tablist"]']) {
+      press('Tab', { tagName: 'BUTTON', closest: (q: string) => (q.includes(role) ? {} : null) })
+      expect(currentPadMode()).toBe('terrain')
+    }
+    // Nothing open: Tab is VIEW's key again.
+    press('Tab')
+    expect(currentPadMode()).toBe('view')
+  })
+
   it('in the workshop are the bench\'s, not ours', () => {
     useWorkshop.setState({ open: true })
     press('KeyV')
@@ -357,9 +362,12 @@ describe('M', () => {
   })
 })
 
-/** H inside TERRAIN: TERRAIN's own keys (terrain/TerrainView.tsx terrainKeys, in capture) leave it to HOP (review of #950). */
+/**
+ * H inside TERRAIN: TERRAIN's own keys (terrain/TerrainView.tsx terrainKeys, in capture) leave it to the main keymap
+ * (review of #950), which opens VIEW: HOP is VIEW's button now, not a mode to go to from MAIN (owner, 2026-12-03).
+ */
 describe('H from TERRAIN', () => {
-  it('still goes to HOP: TERRAIN\'s keys hear it first and neither take it nor stop it', async () => {
+  it('opens VIEW, remembered as opened from MAIN: TERRAIN\'s keys hear it first and neither take it nor stop it', async () => {
     const { terrainKeys } = await import('../../terrain/TerrainView')
     press('KeyT')
     await settled()
@@ -379,9 +387,29 @@ describe('H from TERRAIN', () => {
       expect(e.defaultPrevented).toBe(false)
       for (const f of listeners.get('keydown') ?? []) if (!stopped) f(e)
       await settled()
-      expect(currentPadMode()).toBe('hop')
+      expect(currentPadMode()).toBe('view')
+      expect(useViewToggle.getState().fromMain).toBe(true)
     } finally {
       stop()
+    }
+  })
+})
+
+/** Enter in VIEW no longer commits: HOP HERE is a hold (Space held, or the button), never one press (owner, 2026-12-03). */
+describe('Enter in VIEW', () => {
+  it('commits nothing, the cursor away or not, and VIEW stays', () => {
+    const commit = vi.fn(async () => {})
+    const real = useCyberspace.getState().commit
+    useCyberspace.setState({ commit })
+    try {
+      press('KeyV')
+      expect(currentPadMode()).toBe('view')
+      useCyberspace.getState().moveCursor({ axis: 'x', dir: 1 })
+      press('Enter')
+      expect(commit).not.toHaveBeenCalled()
+      expect(currentPadMode()).toBe('view')
+    } finally {
+      useCyberspace.setState({ commit: real })
     }
   })
 })

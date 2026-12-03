@@ -378,9 +378,18 @@ export function terrainTaught(s: Pick<ReturnType<typeof useTutorial.getState>, '
   return s.active && (s.script.steps[s.index]?.allows?.includes('terrain') ?? false)
 }
 
+/**
+ * The pad of a player past the tour (owner, 2026-12-03: "There is only MAIN and VIEW and every mode folds into
+ * these"; PROPOSAL-v2.md 5 and 8 phase 5): MAIN (TERRAIN) the mode the app starts in and the only one in the ring,
+ * VIEW the one beside it, every other mode off. HOP is HOP HERE inside VIEW, SCAN its visor, WALK is MAIN's walking.
+ * The list a player kept in MODES (`onosendai:modes:<pubkey>`) stays on disk untouched, just unread; the MODES panel is
+ * gone.
+ */
+export const MAIN_VIEW_MODES: ModeSettings = { order: ['view', 'terrain', 'hop', 'walk', 'build', 'scan'], off: ['hop', 'walk', 'build', 'scan'] }
+
 /** The list the pad follows now (customModesApply). */
 export function effectiveModes(): ModeSettings {
-  return customModesApply() ? storedModes() : terrainTaught() ? TERRAIN_TEACHING_MODES : TEACHING_MODES
+  return customModesApply() ? MAIN_VIEW_MODES : terrainTaught() ? TERRAIN_TEACHING_MODES : TEACHING_MODES
 }
 
 /** What the pad follows now. */
@@ -403,8 +412,8 @@ export function useEffectiveModes(): ModeSettings {
     // The tour (and only a run going) lets TERRAIN through on a step that teaches it.
     if (taught && !demo && !tv) return TERRAIN_TEACHING_MODES
     if (newcomerViewOf(record) || touring || demo || tv) return TEACHING_MODES
-    return pubkey !== me ? storedModesFor(me) : saved ?? DEFAULT_MODES
-    // tourSwitch: newcomerViewOf reads the tutorial's switch.
+    return MAIN_VIEW_MODES
+    // tourSwitch: newcomerViewOf reads the tutorial's switch. me, pubkey and saved: the list kept in MODES, no longer read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me, pubkey, saved, record, touring, taught, demo, tv, tourSwitch])
 }

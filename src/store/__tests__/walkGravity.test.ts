@@ -61,6 +61,7 @@ vi.mock('../../lib/relay', async (orig) => {
 import { fromPayload, newShard, type ShardModel, type ShardPayload } from 'sno-core/shards'
 import { useCyberspace } from '../useCyberspace'
 import { fallState, segmentAffordable, tickFall, useWalk } from '../useWalk'
+import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useShards, type WorldItem } from '../useShards'
 import { useToast } from '../useToast'
 import { useWorkshop } from '../useWorkshop'
@@ -250,17 +251,33 @@ describe('the switch', () => {
     expect(useWalk.getState().gravity).toBe(false)
   })
 
-  it('X is still stop, or with nothing to stop, back to HOP', () => {
+  it('X is still stop, or with nothing to stop, back to HOP on the teaching list', () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    try {
+      world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+      walk(true)
+      useWalk.getState().press('right')
+      walkCancel()
+      // Something to stop: stopped, still walking.
+      expect(useCyberspace.getState().walking).toBe(true)
+      expect(useWalk.getState().open).toBeNull()
+      walkCancel()
+      // Nothing: back to HOP, the teaching list's way out of WALK.
+      expect(useCyberspace.getState().walking).toBe(false)
+    } finally {
+      useNewcomer.setState({ record: { seen: [] } })
+    }
+  })
+
+  it('past the tour X is still stop, and with nothing to stop stays: no old HOP to drop into (MAIN and VIEW only)', () => {
     world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
     walk(true)
     useWalk.getState().press('right')
     walkCancel()
-    // Something to stop: stopped, still walking.
     expect(useCyberspace.getState().walking).toBe(true)
     expect(useWalk.getState().open).toBeNull()
     walkCancel()
-    // Nothing: back to HOP.
-    expect(useCyberspace.getState().walking).toBe(false)
+    expect(useCyberspace.getState().walking).toBe(true)
   })
 })
 

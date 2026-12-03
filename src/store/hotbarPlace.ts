@@ -27,7 +27,7 @@
 import { create } from 'zustand'
 import { AXIS_MAX } from 'cyberspace-core'
 import { useTerrain } from './useTerrain'
-import { useCyberspace } from './useCyberspace'
+import { useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { useBuilder } from './useBuilder'
 import { copyLinedUp, useShards } from './useShards'
 import { useWorkshop } from './useWorkshop'
@@ -35,6 +35,8 @@ import { useInventory } from './useInventory'
 import { useBlueprints } from './useBlueprints'
 import { currentPadMode, enterTerrainMode, switchMode, type PadMode } from './padMode'
 import { useViewToggle } from './viewToggle'
+import { customModesApply } from './modeOrder'
+import { buildPlane, placedCursor } from '../lib/buildCursor'
 import { useStash } from '../hud/stash'
 import { startPlaceBlueprint } from '../lib/blueprint/place'
 import { readRecord } from '../lib/blueprint/format'
@@ -205,13 +207,38 @@ useShards.subscribe((s, prev) => {
   queueMicrotask(backToMain)
 })
 
+/** Whether the BUILD session on now began in a VIEW (its view kept: useBuilder `enter`), for the way out below. */
+let buildFromView = false
+
 // BUILD ended some other way (EXIT, B, the mode ring, the view moving away): forget the way home unless nothing else
 // took over, in which case MAIN is where it began.
+//
+// Any other BUILD session past the tour ends in MAIN, or in VIEW at the build cursor when it began in VIEW (review
+// of #1093: EXIT BUILD in CREATE, the bar's EXIT, Escape and a finished deploy left you in the old HOP, where a tap on
+// the pad committed a hop). Only when nothing else took over (the pad is in HOP); a hand-off (SCAN, MOVE) puts its own
+// view up. The teaching list keeps BUILD's way back to HOP.
 useBuilder.subscribe((b, prev) => {
-  if (!useHotbarReturn.getState().on || b.active || !prev.active) return
+  if (b.active && !prev.active) { buildFromView = useCyberspace.getState().focus?.view === true; return }
+  if (b.active || !prev.active) return
+  const fromView = buildFromView
+  buildFromView = false
+  if (useHotbarReturn.getState().on) {
+    queueMicrotask(() => {
+      if (currentPadMode() === 'hop') backToMain()
+      else useHotbarReturn.setState({ on: false, terrainFrom: null })
+    })
+    return
+  }
+  if (!customModesApply()) return
+  // Read now, while BUILD's view still stands (the mode goes off before its view settles).
+  const cs = useCyberspace.getState()
+  const at = { ...placedCursor(cs) }
+  const plane = buildPlane(cs)
   queueMicrotask(() => {
-    if (currentPadMode() === 'hop') backToMain()
-    else useHotbarReturn.setState({ on: false, terrainFrom: null })
+    const now = useCyberspace.getState()
+    if (currentPadMode() !== 'hop' || now.spectate !== null || now.transit !== null) return
+    if (fromView) now.viewAt(at, plane, VIEW_FOCUS_LABEL)
+    else enterTerrainMode()
   })
 })
 

@@ -18,7 +18,7 @@ import { localOnly, nextStep, routeFeasible, routeNeedsCloud, type Ceilings, typ
 import { cloudHopsSold } from '../lib/hosaka'
 import { offerVerdict, type OfferVerdict } from '../lib/offer'
 import type { Position } from '../lib/space'
-import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
+import { hopHome, MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
 
 interface OfferState {
   dismissedFor: string | null
@@ -55,8 +55,8 @@ const cursorKeyOf = (c: { x: bigint; y: bigint; z: bigint }, plane: number): str
 /** What the lined-up move needs, or null when this machine can do it. Not a hook: for the keyboard. */
 export function offerNeed(): OfferView | null {
   const s = useCyberspace.getState()
-  // Only a move from your head is anyone's to make; a free view plans nothing.
-  if (!s.atHead()) return null
+  // Only a move from your head or your own VIEW is anyone's to make (hopHome).
+  if (!hopHome(s)) return null
   const cal = useCalibration.getState()
   const machineCeiling = Math.min(MAX_COMPUTE_HEIGHT, cal.hopHeight)
   const verdict = offerVerdict(s.position, s.cursor, s.plane, {
@@ -75,7 +75,7 @@ export function offerNeed(): OfferView | null {
  * every cursor move (useOfferView).
  */
 export function useOfferNeed(on = true): OfferView | null {
-  const home = useCyberspace((s) => on && s.atHead())
+  const home = useCyberspace((s) => on && hopHome(s))
   const position = useCyberspace((s) => (on ? s.position : null))
   const cursor = useCyberspace((s) => (on ? s.cursor : null))
   const plane = useCyberspace((s) => (on ? s.plane : 0))
@@ -143,7 +143,7 @@ export function nextActionFor(position: Position, cursor: Position, plane: numbe
 /** The next action, read from the stores. Not a hook: for the keyboard. */
 export function nextAction(): NextActionView | null {
   const s = useCyberspace.getState()
-  if (!s.atHead()) return null
+  if (!hopHome(s)) return null
   const cal = useCalibration.getState()
   const from = offloadFrom(s.cloudPrefs.profile, {
     hopCeiling: cal.hopHeight, sidestepCeiling: cal.sidestepHeight,
@@ -155,8 +155,8 @@ export function nextAction(): NextActionView | null {
 
 /** The same, for a component. */
 export function useNextAction(): NextActionView | null {
-  // A move is yours to make only from your head; a free view plans nothing.
-  const home = useCyberspace((s) => s.atHead())
+  // A move is yours to make only from your head or your own VIEW, where HOP goes to the view's cursor (hopHome).
+  const home = useCyberspace((s) => hopHome(s))
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
   const plane = useCyberspace((s) => s.plane)
@@ -183,7 +183,8 @@ export const ACTION_LABEL: Record<NextAction, string> = {
 
 /** The offer to show right now, or null. `hidden` is the caller's veto (a menu, a secret). */
 export function useOfferView(hidden: boolean): OfferView | null {
-  const atHead = useCyberspace((s) => s.atHead())
+  // At your head or in your own VIEW, where HOP's OFFLOAD asks for the card too (hopHome).
+  const atHead = useCyberspace((s) => hopHome(s))
   // A route being quoted or funded keeps the card up (its ESTIMATE is what started it);
   // anything running takes the screen.
   const busy = useCyberspace((s) => (s.plan !== null && s.plan.status !== 'funding') || (s.plan === null && s.cloud.status !== 'idle') || s.proof.status === 'computing')

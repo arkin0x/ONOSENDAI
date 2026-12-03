@@ -196,6 +196,39 @@ describe('the drops on the GPU', () => {
     f.dispose()
   })
 
+  it('a pickup writes only the instances it touched, however many drops float (owner, 2026-12-03: frame drops picking up leftovers)', () => {
+    const f = new DropField()
+    const many: Drop[] = []
+    for (let i = 0; i < 3000; i++) many.push(makeDrop(1000n + BigInt(i % 30), 2000n + BigInt(Math.floor(i / 900)), 3000n + BigInt(Math.floor(i / 30) % 30), 0, [1, 2, 40][i % 3], Date.now()))
+    f.update(field, many, 1)
+    const whole = f.instancesWritten
+    expect(whole).toBe(3000)
+    // Five carried: at most five instances written again (each gone one takes its kind's last into its place).
+    const left = many.filter((_, i) => i % 600 !== 7)
+    expect(left).toHaveLength(2995)
+    expect(f.update(field, left, 2)).toBe(true)
+    expect(f.instancesWritten - whole).toBeLessThanOrEqual(5)
+    // Only those go to the GPU: a range per instance moved, never the whole array.
+    for (const k of f.kinds.values()) {
+      expect(k.mesh.instanceMatrix.updateRanges.length).toBeLessThanOrEqual(5)
+      for (const r of k.mesh.instanceMatrix.updateRanges) expect(r.count).toBe(16)
+    }
+    // And what is drawn is exactly the drops left, each once, where it floats.
+    const drawn: string[] = []
+    for (const k of f.kinds.values()) {
+      const e = k.mesh.instanceMatrix.array
+      for (let i = 0; i < k.mesh.count; i++) drawn.push(`${e[i * 16 + 12]},${e[i * 16 + 13]},${e[i * 16 + 14]}`)
+    }
+    const want = left.map((d) => `${Number(BigInt(d.x) - 1000n) + 0.5},${Number(BigInt(d.y) - 2000n) + 0.5},${Number(BigInt(d.z) - 3000n) + 0.5}`)
+    expect(drawn.sort()).toEqual(want.sort())
+    // A drop setting off writes its own instance alone.
+    const before = f.instancesWritten
+    const now = Date.now()
+    expect(f.update(field, left, 2, new Map([[left[10], { start: now, arrive: now + 500, len: 4, side: 0.2, reduced: false }]]), 1)).toBe(true)
+    expect(f.instancesWritten - before).toBe(1)
+    f.dispose()
+  })
+
   it('drops on the other plane are not drawn here', () => {
     const f = new DropField()
     f.update(field, [makeDrop(1000n, 2000n, 3000n, 1, 5, Date.now())], 1)

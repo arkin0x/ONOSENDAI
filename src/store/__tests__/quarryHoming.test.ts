@@ -38,7 +38,7 @@ import { useWalk } from '../useWalk'
 import { offsetOf, setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
 import { useQuarry } from '../useQuarry'
 import { BATCH_MS, dropsFlying, flights, idleHoming, readBody, resetHoming, tickHoming } from '../quarryHoming'
-import { readDrops, readOwner } from '../../lib/terrain/terrainDb'
+import { addDrops, readDrops, readOwner } from '../../lib/terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { HOME_RADIUS, HOME_REDUCED_MS, HOME_STAGGER_MS, flightMs, flightShare, flown, homeDelay, homesFrom, makeDrop, type Drop } from '../../lib/terrain/quarry'
 import { walkGlide } from '../../lib/walkEye'
@@ -93,6 +93,8 @@ function dropsAt(cells: Array<readonly [number, number, number]>, id = 5): Drop[
   const now = Date.now()
   const made = cells.map((c) => makeDrop(o.x + BigInt(f[0] + c[0]), o.y + BigInt(f[1] + c[1]), o.z + BigInt(f[2] + c[2]), 0, id, now))
   useQuarry.setState({ owner: s.owner, drops: [...Q().drops, ...made], version: Q().version + 1 })
+  // Kept as a blast keeps them, one row each (terrainDb.ts addDrops): a pickup deletes only the rows of those it carries.
+  if (s.db) void addDrops(s.db, s.owner, made)
   return made
 }
 

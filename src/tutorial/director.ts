@@ -18,8 +18,9 @@
  *   - 'at-target': the player stands on the hop target over the course's
  *     start square (where they stand, as their chain's head says);
  *   - 'gravity': WALK with GRAVITY on;
- *   - 'see-finish' and 'take-finish': the finish chest found (the scan does
- *     it as they land on the deck), and something from it taken;
+ *   - 'see-finish': landed on the finish deck; 'take-finish': something
+ *     from the finish chest taken (the scan finds the chest as they land,
+ *     and the card waits with a spinner until it is drawn: finishChestWaiting);
  *   - 'workshop': the workshop opened and closed again;
  *   - 'at-chunk' and 'at-plot': in the dig chunk (tutorial/layout.ts
  *     digChunk), where the blocks steps survey, mine and place
@@ -437,8 +438,13 @@ registerTutorialWatcher('gravity', (onDone) => watchUntil(
 ))
 
 /**
- * The finish (T7): standing on the deck, and the finish chest found. Both:
- * a boosted bounce can fly through the deck's region and come down past it,
+ * The finish (T7): standing on the deck. Not the finish chest found as well,
+ * as it was until 2026-12-03: on the owner's old iPad finding the chest (the
+ * deck region's key, the bag opened) and drawing it took long enough that the
+ * player stood on the deck under "Run it" with no chest. "You made it!" now
+ * comes up as they land, with a spinner in place of its words until the chest
+ * is found and drawn (finishChestWaiting). Found alone was never enough: a
+ * boosted bounce can fly through the deck's region and come down past it,
  * which reveals the chest to a player who did not finish.
  *
  * Standing, too: the walk has landed, stopped, and has nothing left to
@@ -452,11 +458,34 @@ registerTutorialWatcher('gravity', (onDone) => watchUntil(
  */
 registerTutorialWatcher('see-finish', (onDone) => watchUntil(() => {
   const { stage, layout } = useTutorialStage.getState()
-  const cs = useCyberspace.getState()
   const walk = useWalk.getState()
   const landed = !walk.falling && walk.behind === 0 && walk.running === null && walk.open === null
-  return !!stage && !!layout && landed && !!useShards.getState().discovered[stage.ids.finishChest] && cs.events.length > 0 && cs.headPlane === layout.plane && onDeck(layout.frame, cs.position)
-}, onDone, [onStage, (l) => useShards.subscribe((s, prev) => { if (s.discovered !== prev.discovered) l() }), (l) => useCyberspace.subscribe((s, prev) => { if (s.position !== prev.position || s.headPlane !== prev.headPlane) l() }), (l) => useWalk.subscribe((s, prev) => { if (s.falling !== prev.falling || s.behind !== prev.behind || s.running !== prev.running || s.open !== prev.open) l() })]))
+  return !!stage && landed && headOnDeck(useCyberspace.getState(), layout)
+}, onDone, [onStage, (l) => useCyberspace.subscribe((s, prev) => { if (s.position !== prev.position || s.headPlane !== prev.headPlane) l() }), (l) => useWalk.subscribe((s, prev) => { if (s.falling !== prev.falling || s.behind !== prev.behind || s.running !== prev.running || s.open !== prev.open) l() })]))
+
+/** Whether the player's head stands on the finish deck, in the layout's plane: pure, so a store selector can use it. */
+export function headOnDeck(cs: { events: readonly unknown[]; headPlane: Plane; position: Position }, layout: TutorialLayout | null): boolean {
+  return !!layout && cs.events.length > 0 && cs.headPlane === layout.plane && onDeck(layout.frame, cs.position)
+}
+
+/**
+ * How long the finish card waits for its chest before it shows its words
+ * anyway, ms: a chest that never comes (a scan that failed) must never leave
+ * the player with a spinner and nothing to read.
+ */
+export const FINISH_WAIT_MAX_MS = 20_000
+
+/**
+ * Whether the finish card ("You made it!") shows a spinner in place of its
+ * words: its step up and not yet done, the player on the deck, the finish
+ * chest not yet both found (the scan opened the deck region's bag) and drawn
+ * (scene/ChestLooks draws it as its look: store/useOpenCeremony lookDrawn),
+ * and not yet FINISH_WAIT_MAX_MS since the step came up. Off the deck (a run
+ * resumed somewhere else) the words show at once: nothing would come.
+ */
+export function finishChestWaiting(s: { step: string | undefined; done: boolean; staged: boolean; onDeck: boolean; found: boolean; drawn: boolean; waitedMs: number }): boolean {
+  return s.step === 'finish' && !s.done && s.staged && s.onDeck && !(s.found && s.drawn) && s.waitedMs < FINISH_WAIT_MAX_MS
+}
 
 registerTutorialWatcher('take-finish', (onDone) => watchUntil(() => {
   const ids = useTutorialStage.getState().stage?.ids.finishContents ?? []

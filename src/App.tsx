@@ -52,6 +52,7 @@ import './tutorial/straylight'
 // The final card's DUNGEON, when games are on for this device.
 import './tutorial/dungeon'
 import { GameView } from './game/GameView'
+import { useGuard } from './hooks/useCover'
 import { TerrainView } from './terrain/TerrainView'
 import { useTerrain } from './store/useTerrain'
 import { useWorkshop } from './store/useWorkshop'
@@ -435,6 +436,10 @@ export default function App(): JSX.Element {
   // does nothing (it used to fold the hidden pad: review of #370).
   const tv = useTv((s) => s.on)
   useCanvasTap(onSceneTap, !crowded && !tv)
+  // A target marker on the screen's edge stands clear of the chips, the compass while it shows, and the menu button (hooks/useCover useGuard).
+  const chipsGuard = useGuard()
+  const compassGuard = useGuard(!compassHidden)
+  const menuGuard = useGuard()
 
   if (tv || tvLanding) {
     return (
@@ -455,7 +460,7 @@ export default function App(): JSX.Element {
       <SceneGuard />
       {!crowded && !offerUp && <TargetsHere />}
       {!crowded && !secretOpen && !offerUp && !deploying && (
-        <div className={`instruments instruments--${chipPhase}`}>
+        <div ref={chipsGuard} className={`instruments instruments--${chipPhase}`}>
           {/* Grouped, not ordered by hand (InstrumentStack.tsx): chips with a
               RETURN on top, what is true right now in the middle, toasts at
               the bottom (arkinox, 2026-10-14). Unmounted while put away
@@ -538,7 +543,7 @@ export default function App(): JSX.Element {
       <SpectateBar />
       {/* Hidden, never unmounted, while out of the way: each mount is a new WebGL context (scene/Compass3D). */}
       {/* The compass and, flowing directly under it, the plane chip (styles.css .compassdock). */}
-      <div className="compassdock">
+      <div ref={compassGuard} className="compassdock">
         <Compass3D chunk={terrainOn} hidden={compassHidden} onTap={() => setViewMenuOpen((open) => !open)} />
         {/* D-SPACE | I-SPACE under the compass, out of the way with it (hud/PlaneChip). */}
         <PlaneChip hidden={compassHidden} />
@@ -637,6 +642,7 @@ export default function App(): JSX.Element {
       {/* A brought key that needs its password, over everything: nothing signs until it is answered (hud/KeyLock.tsx). */}
       <KeyLockGate />
       <button
+        ref={menuGuard}
         className={`hamburger-menu${veil('menu')}`}
         onContextMenu={(e) => e.preventDefault()}
         onClick={() => setPanelsOpen((open) => !open)}

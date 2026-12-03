@@ -7100,7 +7100,17 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 /* On screen the ring IS the marker, so the chevron stands down. Off screen the
  * ring means nothing, since there is no extent to describe out there. */
 .target[data-mode='on'] .target__arrow { display: none; }
-.target[data-mode='off'] .target__ring { display: none; }
+.target[data-mode='off'] .target__ring,
+.target[data-mode='back'] .target__ring { display: none; }
+
+/* On the edge near the screen's right side (Targets.tsx, lib/behindMarker flipFrom): the name and distance stand left
+ * of the chevron, on the screen, and line up against it. */
+.target[data-flip='yes'] .target__body {
+  left: auto;
+  right: 14px;
+  flex-direction: row-reverse;
+}
+.target[data-flip='yes'] .target__text { align-items: flex-end; }
 
 /* ---------- Identity panel: who is signing ---------- */
 .identity__who {
@@ -13713,6 +13723,13 @@ html.tv-broadcast body { overflow: hidden; }
 .tutorial__speaker { display: flex; align-items: flex-start; gap: 10px; }
 .tutorial__speaker .pfp { flex: none; margin-top: 2px; }
 .tutorial__speaker .demo__caption { flex: 1 1 auto; min-width: 0; margin: 0; }
+/* The finish card while its chest is on its way (TutorialCoach chestWait): the words and the line under them keep their room, unseen, and a white spinner sits where the words will be, so nothing moves when they show. */
+.tutorial__loading { position: relative; }
+.tutorial__loading.is-busy > .demo__caption { visibility: hidden; }
+.tutorial__loading-spin { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; pointer-events: none; }
+.tutorial__spin { animation: spin 0.9s linear infinite; }
+.demo__wait.is-loading > span { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .tutorial__spin { animation: none; } }
 .tutorial-card__go--done { background: none; color: var(--dim); border-color: var(--border); }
 .tutorial__note { margin: 0; color: var(--warn); font-size: 12px; }
 .tutorial__note:empty { position: absolute; }

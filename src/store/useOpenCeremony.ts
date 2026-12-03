@@ -54,11 +54,29 @@ export const useOpenCeremony = create<OpenCeremonyState>((set, get) => ({
 
 /** Which chests the world draws as their look right now (scene/ChestLooks keeps it). */
 const drawnNow = new Set<string>()
+/** Moves whenever that set changes; who waits for a chest to be drawn listens (the tour's finish card). */
+let drawnVersion = 0
+const drawnListeners = new Set<() => void>()
 
-/** ChestLooks says which chests it draws. */
+/** ChestLooks says which chests it draws. Listeners hear only a change: ChestLooks says it again at every WALK step. */
 export function setDrawnLooks(ids: Iterable<string>): void {
+  const next = new Set(ids)
+  if (next.size === drawnNow.size && [...next].every((id) => drawnNow.has(id))) return
   drawnNow.clear()
-  for (const id of ids) drawnNow.add(id)
+  for (const id of next) drawnNow.add(id)
+  drawnVersion++
+  for (const l of drawnListeners) l()
+}
+
+/** Hear every change in which chests are drawn (useSyncExternalStore with drawnLooksVersion). */
+export function onDrawnLooks(listener: () => void): () => void {
+  drawnListeners.add(listener)
+  return () => { drawnListeners.delete(listener) }
+}
+
+/** The drawn set's version: moves with every change. */
+export function drawnLooksVersion(): number {
+  return drawnVersion
 }
 
 /** Whether the world draws this chest as its look now. */

@@ -43,6 +43,9 @@
  *         fill, ClipWalls, the bench's face highlight, halos, pick loop and
  *         ADD ghost
  *   4+    the world's other marks (paths, cursor, walls, cages), as before
+ *   9     marks that write no depth and must never be painted over by a face
+ *         behind them (MARK_ORDER): the tour's green box, an item's blue box,
+ *         a sound's level lines, rims and pulse
  *
  * And it keeps one pass for both sides (forceSinglePass). three draws a
  * transparent DoubleSide material in two passes by flipping `side` with
@@ -180,6 +183,25 @@ export const DOTS_ORDER = 1.75
  * lands on top (review of #452, measured: alpha 38 against 0).
  */
 export const OVERLAY_ORDER = 2
+
+/**
+ * Where a mark that writes no depth draws when it must show over the faces
+ * behind it: after every face, dot and overlay above, with the world's other
+ * outlines (RoomOutline, the region boxes at 9), before the cursor (10).
+ *
+ * Drawn at a face's own order (0) such a mark is sorted with the faces by
+ * each object's middle, and whenever a face behind it on screen comes after
+ * it, the face writes its colour over it: the mark wrote no depth to stop it.
+ * Which came first hung on where the camera stood, so a mark could vanish
+ * over the tutorial's course from one angle and not another (owner's iPad,
+ * 2026-12-02: "the course platform hides the target box and other overlays").
+ * Drawn here, the depth the faces wrote decides: a mark hides only behind what
+ * is really in front of it. Spread MARK_DEPTH onto its material with it.
+ */
+export const MARK_ORDER = 9
+
+/** A MARK_ORDER mark's depth: tested against what the faces wrote, never written, so nothing behind or inside it is hidden by it. */
+export const MARK_DEPTH = { depthTest: true, depthWrite: false } as const
 
 /**
  * How see-through a ghost (a preview that is not yet real) is drawn, before

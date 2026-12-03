@@ -46,6 +46,7 @@ import { GAME_MAKER, gameNoDeploy, gamePrizeName, isGameCard, isQuarryPrize, too
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { ITEM_ORANGE, isItemBlueprint } from '../../lib/blueprint/itemMark'
 import { startPlaceBlueprint } from '../../lib/blueprint/place'
+import { ToSlot } from '../../terrain/SlotStrip'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useItemsSeen } from '../../store/useItemsSeen'
@@ -247,6 +248,8 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
       {!card.archived && game && <span className="bp-items__gameline">{gameNoDeploy(card)}</span>}
       {!card.archived && !game && <button className="chest__act" onClick={() => place('here')} title="Leave it where you are, for others to find. They each take a copy">PLACE HERE</button>}
       {!card.archived && !game && <button className="chest__act" onClick={() => place('chest')} title="Put a copy in one of your chests">PUT IN A CHEST</button>}
+      {/* On the hotbar: PLACE from its slot leaves it where you aim, the same deploy as PLACE HERE (store/hotbarPlace.ts). */}
+      {!card.archived && !game && <ToSlot entry={{ kind: 'blueprint', id: card.rowKey, name }} />}
       {card.archived
         ? <button className="chest__act" onClick={() => archive(false)} title="Back to its list">UNARCHIVE</button>
         : <button className="chest__act" onClick={() => archive(true)} title="File it away under ARCHIVED. UNDO brings it straight back">ARCHIVE</button>}

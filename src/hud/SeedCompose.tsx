@@ -53,6 +53,8 @@ import { bloomReachAt } from '../lib/seeds/bloomReach'
 import { bloomShard } from '../lib/seeds/bloomShard'
 import { dnaResolver, headerBook, trustedTip } from '../lib/seeds/seedSources'
 import { GoArrow } from './ui/GoArrow'
+import { useStash } from './stash'
+import { ToSlot } from '../terrain/SlotStrip'
 
 /** The largest DNA text a written DNA may be (DECK-0008 §3.1), so an import reads no more. */
 const MAX_DNA_BYTES = 8192
@@ -137,8 +139,8 @@ function useOwnerDna(id: string | null): { state: 'none' | 'fetching' | 'missing
 }
 
 export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
-  // A listed DNA by index (SEED_DNAS), or the pasted text.
-  const [pick, setPick] = useState<number | 'paste'>(0)
+  // A listed DNA by index (SEED_DNAS), or the pasted text. A seed slot's PLACE opens on its DNA (store/hotbarPlace.ts).
+  const [pick, setPick] = useState<number | 'paste'>(() => { const named = useStash.getState().seedPick; const i = named ? SEED_DNAS.findIndex((d) => d.name === named) : -1; return i >= 0 ? i : 0 })
   const [pasted, setPasted] = useState('')
   const [importError, setImportError] = useState<string | null>(null)
   // The preview's day: null follows the DNA's last day, whatever DNA and size limit are picked.
@@ -245,6 +247,8 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
         HIDE HEIGHT {seedFit.state === 'pending' && ok ? '…' : hideHeight}
       </p>
 
+      {/* A listed DNA can sit on the hotbar: PLACE from its slot opens this composer on it where you aim (store/hotbarPlace.ts). */}
+      {pick !== 'paste' && <ToSlot entry={{ kind: 'seed', id: SEED_DNAS[pick].name }} />}
       <div className="shards__actions">
         <button className="avatars__go" onClick={onDone}>CANCEL</button>
         <button className="avatars__go" disabled={!ok || seedFit.state === 'pending' || (ownerId !== null && owned.state !== 'ok')} onClick={plant} title="Aim it at the build cursor; its work is mined when you hide it">PLANT<GoArrow /></button>

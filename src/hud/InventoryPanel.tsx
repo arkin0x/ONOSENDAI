@@ -77,6 +77,7 @@ import { useWorkshop } from '../store/useWorkshop'
 import { MessageText } from './CashuCard'
 import { AudioCard } from './AudioCard'
 import { itemLineage } from '../lib/hidden'
+import { ToSlot } from '../terrain/SlotStrip'
 import { Explanation } from './Explanation'
 import { ChestBlock, Unsigned } from './ItemRows'
 import { KeyInfo, KeyItemModal, type KeyInfoSource } from './KeyItemInfo'
@@ -228,6 +229,17 @@ function PlaceButton({ item, onRefused }: { item: HeldItem; onRefused: (why: str
     if (!why) leaveModals()
   }
   return <button className="chest__act" onClick={place} title="Place a new instance of it at the build cursor, with every setting it has">PLACE</button>
+}
+
+/**
+ * TO SLOT on a row of your own make (the same rule as PLACE: placeCopyOf): the
+ * item onto the hotbar, in the lit slot of the strip beside it; PLACE from that
+ * slot opens the deploy cards where you aim (store/hotbarPlace.ts).
+ */
+function ToSlotItem({ item }: { item: HeldItem }): JSX.Element | null {
+  const me = useCyberspace((s) => s.identity.pubkey)
+  if (item.archived || typeof placeCopyOf(item, me) === 'string') return null
+  return <ToSlot entry={{ kind: 'item', id: item.id, name: item.name }} />
 }
 
 /** What tapKeepsActions reads of a tapped element. */
@@ -390,6 +402,7 @@ function KeyRow({ item, opens, fresh = false, focused = false }: { item: HeldIte
           {info && <KeyInfo info={info} />}
           <button className={`chest__act ${copied ? 'is-on' : ''}`} onClick={copy} title="Copy the item as text, to paste into ITEMS on another device">{copied ? 'COPIED' : 'COPY'}</button>
           <PlaceButton item={item} onRefused={setRefusal} />
+          <ToSlotItem item={item} />
           {mine && !listed && (
             <button className="chest__act" disabled={busy} onClick={() => setConfirming(true)} title="Publish this item to the ITEM FEED so anyone can seal a chest to it">{busy ? 'LISTING…' : 'PUBLISH'}</button>
           )}
@@ -536,6 +549,7 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
           {item.type === 'audio' && item.audio && <button className={`chest__act ${open ? 'is-on' : ''}`} onClick={() => setOpen((o) => !o)} aria-expanded={open} title="Play it or save it">LISTEN</button>}
           {item.place && <button className={`chest__act ${details ? 'is-on' : ''}`} onClick={() => setDetails((d) => !d)} aria-expanded={details}>DETAILS</button>}
           <PlaceButton item={item} onRefused={setRefusal} />
+          <ToSlotItem item={item} />
           <ArchiveButton item={item} />
           {item.archived && <DeleteItem item={{ ...item, name: label }} coinState={coin ? cashu.state : undefined} />}
         </>,

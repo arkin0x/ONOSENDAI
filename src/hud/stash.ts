@@ -127,6 +127,8 @@ interface StashModals {
   audio: boolean
   /** The SEED composer (DECK-0008). */
   seed: boolean
+  /** The DNA SEED's composer opens on, by its listed name (a seed slot's PLACE: store/hotbarPlace.ts), or null for the first. */
+  seedPick: string | null
   /** The SHARD FEED window: everyone's published objects, outside the Builder. */
   feed: boolean
   /** A deploy was started from the Models modal: cancelling it reopens the modal. */
@@ -182,8 +184,8 @@ interface StashModals {
   openChestEdit: (eventId: string, fields: boolean) => void
   /** Hide audio at the build cursor (DECK-0007). */
   openAudio: () => void
-  /** Plant a seed at the build cursor (DECK-0008). */
-  openSeed: () => void
+  /** Plant a seed at the build cursor (DECK-0008), on the DNA listed by that name when given. */
+  openSeed: (pick?: string) => void
   /** Browse the Shard Feed. */
   openFeed: () => void
   close: () => void
@@ -197,7 +199,7 @@ interface StashModals {
 export type DoneTo = { to: 'models' } | { to: 'feed' } | { to: 'workshop'; shardId: string }
 
 /** Every modal closed: what each open sets before opening its own. */
-const NONE_OPEN = { models: false, bags: false, bag: null, message: false, key: false, chest: false, chestEdit: null, audio: false, seed: false, feed: false }
+const NONE_OPEN = { models: false, bags: false, bag: null, message: false, key: false, chest: false, chestEdit: null, audio: false, seed: false, seedPick: null, feed: false }
 
 export const useStash = create<StashModals>((set) => ({
   models: false,
@@ -210,6 +212,7 @@ export const useStash = create<StashModals>((set) => ({
   chestSaving: false,
   audio: false,
   seed: false,
+  seedPick: null,
   feed: false,
   returnToModels: false,
   returnToFeed: false,
@@ -237,7 +240,7 @@ export const useStash = create<StashModals>((set) => ({
   openKey: () => set({ ...NONE_OPEN, key: true }),
   openChestEdit: (eventId, fields) => set({ ...NONE_OPEN, chestEdit: { eventId, fields } }),
   openAudio: () => set({ ...NONE_OPEN, audio: true }),
-  openSeed: () => set({ ...NONE_OPEN, seed: true }),
+  openSeed: (pick) => set({ ...NONE_OPEN, seed: true, seedPick: pick ?? null }),
   openFeed: () => set({ ...NONE_OPEN, feed: true }),
   close: () => set(NONE_OPEN),
   deployModel: (id, order) => {

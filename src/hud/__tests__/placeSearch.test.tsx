@@ -31,6 +31,13 @@ vi.mock('../../store/useCyberspace', () => ({
 }))
 vi.mock('../../hooks/useProfile', () => ({ useProfile: () => null }))
 vi.mock('../ShardThumb', () => ({ ShardThumb: () => <span className="shardthumb" /> }))
+// TO SLOT and its strip read the hotbar (store/useTerrain), whose stores want the real cyberspace store: here only the list is tested.
+vi.mock('../../terrain/SlotStrip', () => ({
+  SlotStrip: () => null,
+  ToSlotButton: () => null,
+  slotDragProps: (_e: unknown, extra?: (ev: unknown) => void) => ({ draggable: true, onDragStart: (ev: unknown) => extra?.(ev) }),
+  useSlotKeys: () => ({}),
+}))
 // The modal goes through a portal to document.body; there is no document here, so a server render draws it in place.
 vi.mock('react-dom', async (importOriginal) => ({ ...(await importOriginal<typeof import('react-dom')>()), createPortal: (children: unknown) => children }))
 

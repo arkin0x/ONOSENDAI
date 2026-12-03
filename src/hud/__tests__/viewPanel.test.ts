@@ -5,11 +5,11 @@
  * chain trail toggle, not buttons. Each on its own row, each with a title and
  * short subtitle in gray", then moved together into a View panel).
  *
- * Twenty Field rows with a Switch each, in five groups under subheadings
+ * Twenty-three Field rows with a Switch each, in five groups under subheadings
  * with a rule between them (arkinox, 2026-11-22): Protocol visualization
  * (Chain trail, Chain settling, Terrain dots, hX boxes, Region keys, Spatial Audio), Movement
  * (Gravity in WALK, Hard Mode Gravity, Fluid WALK, Optimize chain), Interface
- * (Look sphere in WALK), Effects (Headlamp, Glow, Hide avatar in WALK, Sound
+ * (Look sphere in WALK, Ask before a wasted smash, People pointers, No HUD), Effects (Headlamp, Glow, Hide avatar in WALK, Sound
  * effects, kept per identity in IndexedDB; owner, 2026-11-24) and
  * Sync (Sync hidden list). Each drives the flag its old control drove and is
  * remembered the same way. The old controls are gone: no chips under Movement proof, no
@@ -66,6 +66,7 @@ import { SFX_PREFIX, forgetSfxSwitch, sfxOn } from '../../store/sfxSwitch'
 import { kvGet, movesToKv } from '../../lib/kvStore'
 import { CHAIN_SETTLE_PREFIX, chainSettleShown, forgetChainSettleSwitch } from '../../store/chainSettleSwitch'
 import { CHAIN_SETTLE_HINT, CHAIN_SETTLE_TITLE } from '../ViewPanel'
+import { NO_HUD_PREFIX, PEOPLE_POINTERS_PREFIX, noHud, peoplePointers } from '../../store/hudSwitches'
 
 type SwitchEl = ReactElement<{ id: string; checked: boolean; onCheckedChange: (v: boolean) => void }>
 
@@ -104,6 +105,8 @@ const ROWS: Array<[string, string, string]> = [
   ['view-walk-avatar', 'Hide avatar in WALK', 'Walk without your own avatar around the camera.'],
   ['view-walk-look', 'Look sphere in WALK', 'A ball in the bottom right to drag and look around.'],
   ['view-smash-ask', 'Ask before a wasted smash', 'Wrong recipes and placed rare blocks.'],
+  ['view-people-pointers', 'People pointers', 'Markers that point to other people.'],
+  ['view-no-hud', 'No HUD', 'Only the scene while the menu is closed. A key or a tap in its corner shows the menu button.'],
   ['view-walk-gravity', 'Gravity in WALK', 'Fall, land and jump.'],
   ['view-walk-gravity-hard', 'Hard Mode Gravity', 'Gravity will not turn off if there is nothing to catch your fall.'],
   ['view-walk-fluid', 'Fluid WALK', 'Hold to glide. Moves still land on whole gibsons.'],
@@ -126,7 +129,7 @@ const ROWS: Array<[string, string, string]> = [
 const GROUPS: Array<[string, string[]]> = [
   ['Protocol visualization', ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio']],
   ['Movement', ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', 'view-walk-limits']],
-  ['Interface', ['view-walk-look', 'view-smash-ask']],
+  ['Interface', ['view-walk-look', 'view-smash-ask', 'view-people-pointers', 'view-no-hud']],
   ['Effects', ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx']],
   ['Sync', ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync', 'view-starred-sync']],
 ]
@@ -377,6 +380,32 @@ describe('the Settings panel', () => {
     viewSwitch('view-chain-settle').props.onCheckedChange(false)
     expect(chainSettleShown()).toBe(false)
     expect(kvGet(CHAIN_SETTLE_PREFIX + me.pubkey)).toBe('0')
+  })
+
+  it('People pointers starts on and No HUD off, each turns and is kept for each identity on its own (owner, 2026-12-03)', () => {
+    const me = useCyberspace.getState().identity
+    const other = { pubkey: 'c5'.repeat(32), npub: 'npub-other' }
+    for (const [id, sw, prefix, byDefault] of [['view-people-pointers', peoplePointers, PEOPLE_POINTERS_PREFIX, true], ['view-no-hud', noHud, NO_HUD_PREFIX, false]] as const) {
+      expect(movesToKv(prefix + me.pubkey)).toBe(true)
+      expect(sw.on()).toBe(byDefault)
+      expect(switchTag(view(), id)).toContain(`aria-checked="${byDefault}"`)
+      viewSwitch(id).props.onCheckedChange(!byDefault)
+      expect(sw.on()).toBe(!byDefault)
+      expect(kvGet(prefix + me.pubkey)).toBe(byDefault ? '0' : '1')
+      expect(switchTag(view(), id)).toContain(`aria-checked="${!byDefault}"`)
+      useCyberspace.setState({ identity: other })
+      try {
+        expect(switchTag(view(), id)).toContain(`aria-checked="${byDefault}"`)
+        expect(kvGet(prefix + other.pubkey)).toBeNull()
+      } finally {
+        useCyberspace.setState({ identity: me })
+      }
+      // Read again from storage, as a fresh load does.
+      sw.forget()
+      expect(switchTag(view(), id)).toContain(`aria-checked="${!byDefault}"`)
+      viewSwitch(id).props.onCheckedChange(byDefault)
+      expect(sw.on()).toBe(byDefault)
+    }
   })
 
   it('touches no other flag: each switch changes only its own', () => {

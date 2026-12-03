@@ -126,6 +126,9 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:smash-ask-off:',
   // Settings > Chain settling per player (store/chainSettleSwitch.ts): on or off, off when unset.
   'onosendai:chain-settle:',
+  // Settings > Interface > People pointers and No HUD per player (store/hudSwitches.ts): on or off.
+  'onosendai:people-pointers:',
+  'onosendai:no-hud:',
 ]
 
 /**

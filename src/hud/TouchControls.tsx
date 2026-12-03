@@ -14,12 +14,10 @@
  * screen, exactly as the keyboard does, so the pad obeys a free orbit the same
  * way WASD does and the two can never disagree about which way is up.
  *
- * The LOCAL/LIVE switch under COMMIT is the identity's only publishing
- * control, and going LIVE asks first. Only that direction: LOCAL takes
- * something back off the wire's path and needs no ceremony, while LIVE is the
- * decision that the next thing you do is seen, and it carries everything
- * already signed out with it (see lib/release.ts). Cancelling leaves the
- * switch exactly where it was, on LOCAL.
+ * The LOCAL/LIVE switch that stood under COMMIT is in the chain chip's open
+ * body now (hud/LiveSwitch.tsx; owner, 2026-12-02 and 2026-12-03), with its
+ * confirm, and the chain status strip under it is a notice under the status
+ * row (hud/ChainStatus.tsx ChainStatusNotice).
  *
  * The commit slot is also the pad's mode switch (arkinox, 2026-10-13,
  * 2026-11-02 and 2026-11-11; store/padMode.ts): HOP, the resting state,
@@ -78,9 +76,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Globe, Scan } from 'lucide-react'
 import { downFace, pressDown, pressGravityOff } from '../store/downGravity'
-import { ConfirmModal } from './ConfirmModal'
 import { busyLabel, samePosition, useCyberspace } from '../store/useCyberspace'
-import { DEFAULT_RELAY } from '../store/useRelays'
 import { moveDirection, type MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
 import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
@@ -90,7 +86,6 @@ import { useAtLastSpot } from './DeployBar'
 import { ACTION_LABEL, useNextAction, useOffer } from '../store/useOffer'
 import { useUiHints } from '../store/useUiHints'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
-import { ChainStatusStrip, useChainStatus } from './ChainStatus'
 import { moveUnderWay } from '../lib/buildCursor'
 import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
@@ -110,20 +105,8 @@ import { useNewcomerView, useRevealClass } from '../newcomer/useNewcomer'
 import { say } from '../newcomer/names'
 import type { RevealId } from '../newcomer/reveal'
 
-/**
- * arkinox's wording, kept exactly as he wrote it, bullet shapes and blank
- * lines included: `.modal__pre` is `white-space: pre-wrap` so the line
- * breaks and the leading space on the first bullet survive to the screen.
- */
-export const GO_LIVE_BODY = [
-  'LIVE means actions you take and things you hide in cyberspace are published to relays so others can see them. LOCAL holds your chain and what you hide on this device privately.',
-  '',
-  'If you switch to LIVE,',
-  ' - your next movement action will be published as well as your entire chain history',
-  '- hidden objects stay LOCAL until each one is published by clicking the LIVE button next to it',
-  '',
-  'Switch to LIVE now?',
-].join('\n')
+/** arkinox's go-LIVE words, with the switch in the chain chip now (hud/LiveSwitch.tsx); kept here for the tour's import. */
+export { GO_LIVE_BODY } from './LiveSwitch'
 
 /** The mode button's word for each mode it can name. */
 const MODE_WORD: Record<PadMode, string> = { hop: 'HOP', view: 'VIEW', walk: 'WALK', build: 'BUILD', scan: 'SCAN', terrain: 'TERRAIN' }
@@ -261,11 +244,6 @@ export function TouchControls(): JSX.Element {
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
   const scaleExp = useCyberspace((s) => s.scaleExp)
-  const live = useCyberspace((s) => s.live)
-  // What the chain's publishing is doing when the switch alone cannot say:
-  // held, a conflict waiting for a choice, or LIVE with nothing reachable.
-  // Null, and not drawn, when there is nothing to report.
-  const chainStatus = useChainStatus()
   const deploying = useShards((s) => s.pending !== null)
   // A copy on the spot the last one landed on: PLACE is refused there.
   const placedHere = useAtLastSpot()
@@ -273,10 +251,6 @@ export function TouchControls(): JSX.Element {
   const selecting = usePortalDraft((s) => s.selecting !== null)
   const selfLoop = useCyberspace((s) => { const held = usePortalDraft.getState().selecting; return held ? leadsToItself(s, held) : false })
   const bind = useRepeatable()
-  // Open only while going LOCAL to LIVE. The switch itself is not moved until
-  // the confirm, so a cancel, a tap on the backdrop, or the component going
-  // away all leave the identity on LOCAL.
-  const [goLive, setGoLive] = useState(false)
   // The scene's covering box reports when the region it draws is a clipped
   // stand-in; the zoom-out key is the remedy, so it echoes that (useUiHints).
   const coveringClipped = useUiHints((s) => s.coveringClipped)
@@ -507,7 +481,7 @@ export function TouchControls(): JSX.Element {
 
   return (
     <>
-      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${opsUp && chainStatus ? ' is-lifted' : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
+      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
         {/* The purple cube: the scale key taken to its end, 2^84, in one press.
             It changes the scale and nothing else, so whatever you are looking
             at stays what you are looking at, only seen from the top of the
@@ -587,7 +561,7 @@ export function TouchControls(): JSX.Element {
         </div>
       )}
 
-      {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${chainStatus ? ' touchops--status' : ''}${plain ? ' touchops--plain' : ''}`}>
+      {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}`}>
         {/* RECALL is RESET while a grown region is up (store/useRegion.ts): it
             returns the region to the size it had when region mode started.
             With the cursor on your avatar the slot is WALK, dim, and lit in
@@ -687,44 +661,8 @@ export function TouchControls(): JSX.Element {
           {deploying ? (selecting ? 'CONFIRM' : placedHere ? 'PLACED' : 'PLACE') : computing ? busyLabel(proof) : withKey(say(action ? ACTION_LABEL[action] : 'COMMIT', plain), 'SPACE')}
         </button>
         )}
-        {/* Whether a commit leaves the device. Under COMMIT because that is the
-            only control whose meaning it changes, and a switch rather than a
-            toggle so the current mode is always spelled out, not implied. */}
-        <div className={`touchmode${plain ? ' touchmode--plain' : ''}${veil('pad.publish')}`} role="group" aria-label="Publishing mode">
-          <button
-            className={`touchmode__opt ${live ? '' : 'is-on'}`}
-            aria-pressed={!live}
-            title="Local: sign actions but keep them on this device"
-            {...noCallout}
-            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useCyberspace.getState().setLive(false) }}
-          >{say('LOCAL', plain)}</button>
-          <button
-            className={`touchmode__opt ${live ? 'is-on' : ''}`}
-            aria-pressed={live}
-            title={`Live: your next action publishes it and the whole chain behind it to ${DEFAULT_RELAY.replace(/^wss:\/\//, '')}`}
-            {...noCallout}
-            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (!live) setGoLive(true) }}
-          >{say('LIVE', plain)}</button>
-        </div>
-        {/* Directly under the switch, which itself never changes: it says
-            what was chosen, this says what is happening (ChainStatus.tsx). */}
-        {chainStatus && <ChainStatusStrip status={chainStatus} />}
       </div>}
 
-      {/* Outside the commit block: once it is up it stays up until it is
-          answered, even if the avatar stops being somewhere you can act. */}
-      {goLive && (
-        <ConfirmModal
-          title="Publishing"
-          body={<span className="modal__pre">{GO_LIVE_BODY}</span>}
-          confirmLabel="SWITCH TO LIVE"
-          cancelLabel="CANCEL"
-          danger={false}
-          cardClassName="golive"
-          onConfirm={() => { setGoLive(false); useCyberspace.getState().setLive(true) }}
-          onCancel={() => setGoLive(false)}
-        />
-      )}
     </>
   )
 }

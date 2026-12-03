@@ -487,7 +487,7 @@ export interface ChainWant {
 }
 
 interface Track {
-  /** The ids by place, as last committed or read. */
+  /** The ids by place, as last committed or read. This track's own array: a commit that only adds rows adds their ids to it (run). */
   committed: string[]
   committedIds: Set<string>
   acked: Set<string>
@@ -545,7 +545,8 @@ export function inRows(pubkey: string): boolean {
 /** The rows say this: what this tab now takes as committed, whatever it thought before. */
 export function noteCommitted(pubkey: string, ids: string[], published: string[]): void {
   const t = trackOf(pubkey)
-  t.committed = ids
+  // A copy: a later commit adds its ids to this array in place (run), never to the caller's.
+  t.committed = ids.slice()
   t.committedIds = new Set(ids)
   t.acked = new Set(published)
   for (const id of ids) t.lost.delete(id)
@@ -724,6 +725,7 @@ async function run(pubkey: string, t: Track): Promise<void> {
     // is under way) still holds what lost: never written, whatever head it names.
     if (t.takingBack || markAfterLost(t, w.events)) continue
     const commit = commitFor(pubkey, t, w)
+    const committedBefore = t.committed
     const commitFrom = laneNow()
     try {
       const result = await callEventDb('commitChain', [TAB_ID, commit], commitPatienceMs(commit.rows.length))
@@ -745,13 +747,24 @@ async function run(pubkey: string, t: Track): Promise<void> {
         lostHandler?.(pubkey, out)
         return
       }
-      t.committed = w.events.map((e) => e.id)
-      t.committedIds = new Set(t.committed)
+      // A WALK step's commit only adds its row (twice a step: as it lands, and as the relays take it): its ids are
+      // added to what was committed. Built again from the whole chain each time, the list and the set of the
+      // owner's 39,048 ids were about 1.6 MB and 7 ms a commit, held until the next one: a good part of the heap
+      // that grew 45 MB/s while he walked, and of the ~2.7 GB collection that skipped a frame (2026-12-03). Built
+      // again when the commit replaced anything, or when what was committed changed while it ran.
+      if (t.committed === committedBefore && commit.keep === committedBefore.length) {
+        for (const r of commit.rows) { t.committed.push(r.event.id); t.committedIds.add(r.event.id) }
+      } else {
+        t.committed = w.events.map((e) => e.id)
+        t.committedIds = new Set(t.committed)
+      }
       for (const r of commit.rows) if (r.acked) t.acked.add(r.event.id)
       for (const id of commit.acks) t.acked.add(id)
       t.refusedSaid = false
       if (t.retry) { clearTimeout(t.retry); t.retry = null }
-      for (const id of t.committedIds) { t.blind.delete(id); t.mustLand.delete(id) }
+      // The few let go early or held for their commit, not every id of the chain.
+      for (const id of t.blind) if (t.committedIds.has(id)) t.blind.delete(id)
+      for (const id of t.mustLand) if (t.committedIds.has(id)) t.mustLand.delete(id)
       clearTail(pubkey)
       w.onCommitted?.()
       settleLanders(t, (id) => (t.committedIds.has(id) ? true : null))

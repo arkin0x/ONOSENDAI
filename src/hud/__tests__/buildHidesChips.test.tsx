@@ -48,20 +48,28 @@ describe('BUILD mode keeps NEARBY and CHAIN off the stack', () => {
   it('NEARBY shows its count outside BUILD and nothing in it', () => {
     useShards.setState({ nearbyOpen: false })
     // Its words, without the markup (the count has its own span, beside the orange +N).
+    // Compact since 2026-12-03 (the status row): the count on the chip, NEARBY in its label.
     const words = (): string => renderToStaticMarkup(<NearbyChip />).replace(/<[^>]+>/g, '')
-    expect(words()).toContain('NEARBY 1')
+    expect(words()).toBe('1')
+    expect(renderToStaticMarkup(<NearbyChip />)).toContain('aria-label="Nearby, 1"')
     useBuilder.setState({ active: true })
     expect(renderToStaticMarkup(<NearbyChip />)).toBe('')
     useBuilder.setState({ active: false })
-    expect(words()).toContain('NEARBY 1')
+    expect(words()).toBe('1')
   })
 
-  it('CHAIN shows n/N outside BUILD and nothing in it', () => {
+  it('CHAIN shows outside BUILD and nothing in it; the row keeps what stands beside it', () => {
     useCyberspace.setState({ focusChain: () => [spawn] as unknown as ReturnType<typeof realChain> })
-    expect(renderToStaticMarkup(<ChainExplorer />)).toContain('CHAIN 1/1')
+    expect(renderToStaticMarkup(<ChainExplorer />)).toContain('explorer__toggle--compact')
     useBuilder.setState({ active: true })
-    expect(renderToStaticMarkup(<ChainExplorer />)).toBe('')
+    expect(renderToStaticMarkup(<ChainExplorer />)).not.toContain('explorer__toggle')
+    // In BUILD the chain chip goes; LOCAL and LIVE stay as the dot alone, first, and NEARBY and who is here keep the row.
+    const row = renderToStaticMarkup(<ChainExplorer beside={<i>beside</i>} />)
+    expect(row.startsWith('<div class="statusrow">')).toBe(true)
+    expect(row).toContain('statchip--live')
+    expect(row.endsWith('<i>beside</i></div>')).toBe(true)
+    expect(row).not.toContain('explorer__toggle')
     useBuilder.setState({ active: false })
-    expect(renderToStaticMarkup(<ChainExplorer />)).toContain('CHAIN 1/1')
+    expect(renderToStaticMarkup(<ChainExplorer />)).toContain('explorer__toggle--compact')
   })
 })

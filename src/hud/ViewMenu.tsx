@@ -5,8 +5,11 @@
  * Shift+WASD to snap the axes ninety degrees, Tab for the previous view, TOP for
  * top-down (a button only since Escape stopped doing it, arkinox 2026-10-01), C
  * for the canonical orientation facing the black sun. The plane (P) is the
- * button under the compass (hud/PlaneChip.tsx), always in view, so it has no
- * seat here (owner, 2026-11-29). On a
+ * button under the compass (hud/PlaneChip.tsx) in the views with a cursor, so
+ * it has no seat here there (owner, 2026-11-29); in first person (WALK and
+ * TERRAIN) the compass carries only its letter, and the flip is the first
+ * thing here (owner, 2026-12-03). HYPERSPACE opens the block line's scrubber
+ * (hud/LineScrubber.tsx), whose chip is a notice that comes and goes now. On a
  * phone they have no home, and they do not deserve permanent screen space
  * either, because you reach for them once and then navigate for a while.
  *
@@ -16,8 +19,12 @@
  * needs no label.
  */
 
-import { Box, Earth } from 'lucide-react'
+import { Box, Earth, Zap } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
+import { useHyperspace } from '../store/useHyperspace'
+import { syncChipLabel, syncPercentOf, toggleScrubber } from './LineScrubber'
+import { PLANE_WORDS } from './PlaneChip'
+import { usePlaneToggle } from '../hooks/usePlaneToggle'
 import { viewCyberspace, viewEarth } from './HyperspacePanel'
 import type { RotateDirection } from '../lib/space'
 import { useEscape } from '../hooks/useEscape'
@@ -28,6 +35,12 @@ interface Props {
 
 export function ViewMenu({ onClose }: Props): JSX.Element {
   const canGoBack = useCyberspace((s) => s.viewHistory.length > 0)
+  // First person: the plane button is only a letter on the compass, so its flip is here, first.
+  const firstPerson = useCyberspace((s) => s.walking)
+  const { plane, toggle: togglePlane } = usePlaneToggle()
+  const lineReady = useHyperspace((s) => s.sync.status === 'ready' && s.tipHeight !== null)
+  // Greyed until the line is ready: why, in the line's own words (SYNCING 42%, RETRYING), under the word.
+  const lineWhy = useHyperspace((s) => (s.sync.status === 'ready' && s.tipHeight !== null ? '' : syncChipLabel(s.sync.status, syncPercentOf(s.sync.loaded, s.sync.total), 100, false, null).replace(/^HYPERSPACE /, '')))
   // Mounted only while open, so it is a chip on the Escape stack for as long
   // as it lives (arkinox, 2026-10-01).
   useEscape('chip', true, onClose)
@@ -43,6 +56,15 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
 
   return (
     <div className="viewmenu" role="dialog" aria-label="View controls">
+      {firstPerson && (
+        <button
+          className={`planechip planechip--${plane === 1 ? 1 : 0} chamfered viewmenu__plane`}
+          aria-label={`Plane: ${PLANE_WORDS[plane === 1 ? 1 : 0]}. Press for ${PLANE_WORDS[plane === 1 ? 0 : 1]}.`}
+          aria-keyshortcuts="P"
+          onContextMenu={noCallout.onContextMenu}
+          onPointerDown={press(togglePlane)}
+        >{PLANE_WORDS[plane === 1 ? 1 : 0]}<span className="planechip__key" aria-hidden>P</span></button>
+      )}
       {/* Each arrow fires the OPPOSITE rotation: the pad steers the scene,
           not the camera. Pressing right should bring the world's right side
           around to face you, which is what dragging the camera LEFT does;
@@ -86,6 +108,15 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
         onContextMenu={noCallout.onContextMenu}
         onPointerDown={press(() => { onClose(); viewCyberspace() })}
       ><Box size={12} strokeWidth={2.25} aria-hidden /> CYBERSPACE</button>
+      {/* The block line's scrubber: its chip shows only for a few seconds once the line is ready, so it opens here too. */}
+      <button
+        className="hyper__btn hyper__btn--line"
+        disabled={!lineReady}
+        title={lineReady ? 'Open the hyperspace line scrubber' : `The hyperspace line is not ready: ${lineWhy.toLowerCase()}`}
+        aria-label={lineReady ? 'Hyperspace line scrubber' : `Hyperspace line scrubber, not ready: ${lineWhy.toLowerCase()}`}
+        onContextMenu={noCallout.onContextMenu}
+        onPointerDown={press(() => { onClose(); toggleScrubber() })}
+      ><Zap size={12} strokeWidth={2.25} aria-hidden /> HYPERSPACE{!lineReady && lineWhy && <span className="hyper__why">{lineWhy}</span>}</button>
     </div>
   )
 }

@@ -200,8 +200,12 @@ describe('kept per identity in IndexedDB (store/chipsFold.ts)', () => {
 })
 
 describe('NEARBY 168 +12 (hud/NearbyChip.tsx, store/nearbyNew.ts)', () => {
-  const label = (m: Mounted): string => textOf(m.all().find((h) => h.props.className === 'hyperbar__label')!)
-  const fresh = (m: Mounted): Host | undefined => m.all().find((h) => h.props.className === 'nearby__new')
+  // Compact in the status row since 2026-12-03: the count and the +N, NEARBY in the label.
+  const label = (m: Mounted): string => {
+    const chip = m.all().find((h) => String(h.props.className ?? '').split(' ').includes('statchip--nearby'))!
+    return `${String(chip.props['aria-label']).split(',')[0].toUpperCase()} ${textOf(chip)}`
+  }
+  const fresh = (m: Mounted): Host | undefined => m.all().find((h) => h.props.className === 'statchip__plus')
 
   it('says how many are new, in its own orange span, among what NEARBY lists', async () => {
     loot.keys = ['a', 'b', 'c', 'd']

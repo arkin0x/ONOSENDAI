@@ -210,7 +210,7 @@ function PlaceHere(): JSX.Element {
       aria-keyshortcuts="E"
       title={typed ? 'Place it at the cursor: the cards open there (E)' : 'Choose a shard, an item, a seed or a blueprint to place it here'}
       onClick={(e) => { e?.currentTarget?.blur?.(); placeHeldFromView(sayInView) }}
-    >PLACE HERE<Key>E</Key></button>
+    >PLACE HERE<Key desktop>E</Key></button>
   )
 }
 

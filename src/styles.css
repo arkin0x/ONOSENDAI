@@ -18735,6 +18735,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   justify-content: center;
   border: 0;
   background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
   translate: var(--hud-skew) 0;
 }
 .app:has(.terrainview) .chatdock__chip .chatdock__word { display: none; }

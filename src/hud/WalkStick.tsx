@@ -20,7 +20,7 @@
  *
  * Only one finger takes the stick; it keeps it wherever it slides until it
  * lifts (pointer capture), so a thumb walking off the zone keeps walking.
- * Every other finger is its own: JUMP, DOWN, GRAVITY, PLACE, SMASH, the
+ * Every other finger is its own: JUMP, DOWN (GRAVITY), PLACE, SMASH, the
  * LOOK ball and the scene's look drag all work while the stick is held.
  * The ring moves by style writes, never a render, so a drag costs nothing.
  * Under reduced motion nothing fades (styles.css).

@@ -63,19 +63,19 @@
  * were. The walk pad's box is its resting place (a faint ring with MOVE in
  * it), and a finger landing anywhere in the lower left takes it there and
  * then. With a mouse or keys the box prints W A S D instead
- * (hooks/useFingerInput.ts). The stick is level only: GRAVITY, JUMP and
- * DOWN are the right thumb's: GRAVITY directly over the commit block, then
- * a clear gap, then two round buttons set on a thumb's arc, JUMP higher and
- * inboard, DOWN lower and outboard (owner, 2026-11-28: "make them larger
- * and round, like a game controller, and angle them for comfort (down
- * button slightly lower than jump)"; "The gravity button should go
- * directly above the mode buttons and then have a gap between it and the
- * jump and down buttons").
+ * (hooks/useFingerInput.ts). The stick is level only: JUMP and DOWN are
+ * the right thumb's, two round buttons set on a thumb's arc over the commit
+ * block, JUMP higher and inboard, DOWN lower and outboard (owner,
+ * 2026-11-28: "make them larger and round, like a game controller, and
+ * angle them for comfort (down button slightly lower than jump)"). DOWN
+ * doubles as GRAVITY (owner, 2026-12-03: store/downGravity.ts), so the
+ * GRAVITY chip that stood over the commit block is gone and JUMP and DOWN
+ * keep their places.
  */
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Globe, Scan } from 'lucide-react'
-import { downFace, pressDown, pressGravityOff } from '../store/downGravity'
+import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { busyLabel, samePosition, useCyberspace } from '../store/useCyberspace'
 import { moveDirection, type MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
@@ -161,6 +161,10 @@ export interface PadKey {
   tone?: string
   /** WALK: heard first on a press; true when it took the press, and the key then holds nothing (DOWN's double press). */
   onPress?: () => boolean
+  /** One press, one act: never repeated while held (DOWN's GRAVITY face, padTap). */
+  single?: boolean
+  /** aria-pressed, for a key that is a switch (DOWN's GRAVITY face: true, gravity is on). */
+  pressed?: boolean
 }
 
 /**
@@ -174,13 +178,13 @@ export interface PadKey {
  * | JUMP | Space (R too under GRAVITY) |
  * | DOWN | C (F too under GRAVITY) |
  *
- * Under GRAVITY JUMP is a jump, and DOWN moves nothing but absorbs a bounce
- * pressed just before the landing, or every landing while held
- * (store/useWalk.ts (E), ruled D5),
- * so it stays on: on a phone it is the only way to absorb one (review of
- * #649). JUMP pressed again in the air is a double jump (store/useWalk.ts
- * (F)). With gravity off, JUMP and DOWN are one cell up and down. Both
- * stand on the right of the screen (.walkside), round, on a thumb's arc.
+ * Under GRAVITY JUMP is a jump, and DOWN's button is GRAVITY: a single tap
+ * (no repeat) turns gravity off (store/downGravity.ts). Absorbing a bounce is
+ * the keyboard's alone now (C or F, store/useWalk.ts (E), ruled D5). JUMP
+ * pressed again in the air is a double jump (store/useWalk.ts (F)). With
+ * gravity off, JUMP and DOWN are one cell up and down, and a quick double
+ * press of DOWN turns gravity on. Both stand on the right of the screen
+ * (.walkside), round, on a thumb's arc.
  *
  * Each key holds its direction while pressed (store/walkHold.ts).
  */
@@ -192,9 +196,39 @@ export function walkPad(gravity: boolean, move: (name: MoveName) => () => void):
     // DOWN doubles as GRAVITY (store/downGravity.ts, owner 2026-12-03): GRAVITY while gravity is on, a tap turns it
     // off; DOWN while it is off, a quick double press turns it on.
     downFace(gravity) === 'gravity'
-      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: 'Gravity is on. Tap to turn it off (Z)', label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: pressGravityOff }
+      ? { cell: 'down', tone: 'gravity', glyph: <ArrowDownToLine size={20} strokeWidth={2} aria-hidden />, sub: 'GRAVITY', title: 'Gravity is on. Tap to turn it off (Z)', label: 'Gravity is on. Tap to turn it off', keyHint: 'Z', act: () => { pressGravityOff() }, single: true, pressed: true }
       : { cell: 'down', glyph: <ArrowBigDownDash size={20} strokeWidth={2} aria-hidden />, sub: 'DOWN', title: 'Down one cell (C). Double press to turn gravity on (Z)', label: 'Down. Double press to turn gravity on', keyHint: 'C', onPress: () => pressDown() === 'gravity', ...key('down', true) },
   ]
+}
+
+/**
+ * A one-press key's handlers (PadKey.single): the act once on pointerdown and
+ * never again while held, so no timer runs that a face swap could strand
+ * (review of #1083: GRAVITY through the repeat re-fired every 110 ms). The
+ * lift also ends any hold of this cell, in case the face changed under the
+ * finger (Z turned gravity on while DOWN was held: DOWN's hold ends here).
+ */
+export function padTap(b: PadKey): {
+  onPointerDown: (e: React.PointerEvent) => void
+  onPointerUp: () => void
+  onPointerCancel: () => void
+  onPointerLeave: () => void
+  onLostPointerCapture: () => void
+  onContextMenu: (e: React.MouseEvent) => void
+} {
+  const end = (): void => holdEnd(`pad:${b.cell}`)
+  return {
+    onPointerDown: (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      b.act()
+    },
+    onPointerUp: end,
+    onPointerCancel: end,
+    onPointerLeave: end,
+    onLostPointerCapture: end,
+    ...noCallout,
+  }
 }
 
 /**
@@ -217,6 +251,8 @@ export function padHold(b: PadKey): {
       // Keeps the press off the canvas, and off a scroll or a synthetic click.
       e.preventDefault()
       e.stopPropagation()
+      // Any other key of the pad is no half of DOWN's double press (store/downGravity.ts).
+      if (b.cell !== 'down') otherPadPress()
       if (b.onPress?.()) return
       holdStart(source, hold)
     },
@@ -288,7 +324,7 @@ export function TouchControls(): JSX.Element {
   const walkFrom = useWalk((s) => s.from)
   // Riding a moving object: STOP goes back to where you got on (store/useWalk.ts stopPressed).
   const riding = useWalk((s) => s.riding)
-  // GRAVITY in WALK (store/useWalk.ts): JUMP jumps, DOWN absorbs a bounce.
+  // GRAVITY in WALK (store/useWalk.ts): JUMP jumps, and DOWN's button reads GRAVITY (store/downGravity.ts).
   const gravity = useWalk((s) => s.gravity)
   // A finger on a touch screen: the stick; a mouse or keys: W A S D printed in its place (hooks/useFingerInput.ts).
   const finger = useFingerInput()
@@ -430,7 +466,8 @@ export function TouchControls(): JSX.Element {
       title={b.title}
       aria-label={b.label ?? b.title}
       disabled={b.disabled}
-      {...(walking && b.hold ? padHold(b) : bind(b.act))}
+      aria-pressed={b.pressed}
+      {...(b.single ? padTap(b) : walking && b.hold ? padHold(b) : bind(b.act))}
     >
       {b.glyph}
       {b.sub && <span className="touchpad__sub">{b.sub}</span>}
@@ -462,9 +499,9 @@ export function TouchControls(): JSX.Element {
     )
   }
 
-  // WALK's JUMP and DOWN, on the right over the commit block, under GRAVITY.
-  // Not while placing, nor off your head, where the pad stands its
-  // direction keys down; GRAVITY stays, in its place.
+  // WALK's JUMP and DOWN (DOWN doubles as GRAVITY), on the right over the
+  // commit block. Not while placing, nor off your head, where the pad stands
+  // its direction keys down.
   const sideKeys = walking && !deploying && atHead ? pad : []
   // The ring stays out of the newcomer view until the tour reaches BUILD:
   // its slot holds a resting GO instead, so the slot never empties or moves.

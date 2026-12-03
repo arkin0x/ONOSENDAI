@@ -12868,24 +12868,6 @@ a.feed__act { text-decoration: none; }
     left: calc(var(--walkpad-left) + var(--controls-width) + var(--routeov-gap) + var(--hud-mid));
   }
 }
-/* GRAVITY: a chip across the column directly over the commit block, lit
- * while gravity is on, --arc-gap under JUMP and DOWN so a jump never grazes it. */
-.touchpad__key--gravity {
-  font-size: 9px;
-  letter-spacing: 0.14em;
-  color: var(--dim, #7fa6bd);
-}
-.walkside .touchpad__key--gravity {
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: var(--gravity-h);
-}
-.walkside .touchpad__key--gravity.is-on:not(:active) {
-  color: #fff;
-  background-image: linear-gradient(rgba(255, 59, 107, 0.55), rgba(255, 59, 107, 0.55));
-  border-color: rgba(255, 120, 150, 0.9);
-}
 /* DOWN while gravity is on reads GRAVITY, lit, and a tap turns gravity off (owner, 2026-12-03: store/downGravity.ts).
    The same round button in the same place: only its fill and words change, so nothing moves. */
 .walkside .touchpad__key--down.is-gravity:not(:active) {
@@ -12893,6 +12875,11 @@ a.feed__act { text-decoration: none; }
   border-color: rgb(var(--face-rgb));
 }
 .walkside .touchpad__key--down.is-gravity .touchpad__sub { font-size: 7px; letter-spacing: 0.1em; padding-left: 0.1em; }
+/* With a mouse in TERRAIN the hotbar's GRAVITY chip (.terrain-gravity) is the one gravity control (review of #1083):
+   DOWN's GRAVITY face gives way, its place kept, and DOWN comes back when gravity goes off. A touch screen keeps the face. */
+@media (hover: hover) and (pointer: fine) {
+  .app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity { visibility: hidden; pointer-events: none; }
+}
 /* A short screen (a phone on its side) has no height for the LOOK ball over GRAVITY under the compass: it stands
    beside the column, inboard of GRAVITY, its bottom over the middle of the screen, so TERRAIN's line and message
    beside the cross (.terrain-smash-preview, .terrain-message) stay clear under it. */
@@ -16156,11 +16143,6 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .app:has(.touchpad--terrain) .walkside :is(.touchpad__key--jump, .touchpad__key--down) { --face-rgb: var(--terrain-mode-rgb); }
 .app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity:not(:active) { color: #05070d; background: rgba(var(--terrain-mode-rgb), 0.85); }
 .app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity svg { filter: none; }
-.app:has(.touchpad--terrain) .walkside .touchpad__key--gravity.is-on:not(:active) {
-  color: #05070d;
-  background-image: linear-gradient(rgba(var(--terrain-mode-rgb), 0.85), rgba(var(--terrain-mode-rgb), 0.85));
-  border-color: var(--terrain-mode);
-}
 
 /* TERRAIN's controls move with the HUD while the menu is open on a wide screen (see "The HUD's edges and the open
    menu"): PLACE and SURVEY with the walk pad they stand beside, the hotbar and the hint with the middle, as the chat does. */

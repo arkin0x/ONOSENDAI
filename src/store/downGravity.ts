@@ -18,6 +18,8 @@ import { useWalk } from './useWalk'
 export const DOUBLE_PRESS_MS = 350
 
 let lastDown = -Infinity
+/** When a double press last turned gravity on: a GRAVITY press within DOUBLE_PRESS_MS of it is a stray third tap. */
+let turnedOnAt = -Infinity
 
 /** What DOWN's button is now: GRAVITY while gravity is on, else DOWN. */
 export function downFace(gravity: boolean): 'gravity' | 'down' {
@@ -33,6 +35,7 @@ export function pressDown(now: number = performance.now()): 'gravity' | 'step' {
   const quick = now - lastDown <= DOUBLE_PRESS_MS
   if (quick) {
     lastDown = -Infinity
+    turnedOnAt = now
     useWalk.getState().setGravity(true)
     return 'gravity'
   }
@@ -40,13 +43,26 @@ export function pressDown(now: number = performance.now()): 'gravity' | 'step' {
   return 'step'
 }
 
-/** GRAVITY pressed (DOWN's face while gravity is on): gravity goes off, and a press just after is a first press again. */
-export function pressGravityOff(): void {
+/**
+ * GRAVITY pressed (DOWN's face while gravity is on): gravity goes off, and a
+ * press just after is a first press again. Not within DOUBLE_PRESS_MS of a
+ * double press that turned it on (review of #1083): a quick descent's third
+ * tap lands on GRAVITY and is ignored. False when ignored.
+ */
+export function pressGravityOff(now: number = performance.now()): boolean {
+  if (now - turnedOnAt <= DOUBLE_PRESS_MS) return false
   lastDown = -Infinity
   useWalk.getState().setGravity(false)
+  return true
 }
 
-/** For the tests: forget the last press. */
+/** Any other key of the pad pressed (JUMP): it breaks a double press, so DOWN, JUMP, DOWN is two steps, not gravity. */
+export function otherPadPress(): void {
+  lastDown = -Infinity
+}
+
+/** For the tests: forget the last presses. */
 export function resetDownPresses(): void {
   lastDown = -Infinity
+  turnedOnAt = -Infinity
 }

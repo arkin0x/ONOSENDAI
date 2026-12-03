@@ -269,13 +269,16 @@ describe('the word is the press: every toggle, every default mode, every ring mo
     for (const toggle of ALL) {
       for (const start of ALL.filter((m) => m !== toggle)) {
         if (hopOff && (toggle === 'hop' || start === 'hop')) continue
+        // VIEW is never the toggle's or the ring's mode to press from now: in any VIEW the commit slot is the lit VIEW,
+        // which goes to MAIN (owner, 2026-12-03; the test below).
+        if (toggle === 'view') continue
         const rest = ALL.filter((m) => m !== toggle && m !== start)
         const off: ModeId[] = hopOff ? ['hop'] : []
         const ring = [start, ...rest].filter((m) => !off.includes(m))
         it(`${toggle.toUpperCase()} the toggle, ${start.toUpperCase()} the default mode${hopOff ? ', HOP off' : ''}`, () => {
           setList([toggle, start, ...rest], off)
           expect(modeRoles()).toMatchObject({ start, second: toggle })
-          for (const at of ring) {
+          for (const at of ring.filter((m) => m !== 'view')) {
             for (const out of ['dim', 'toggle'] as const) {
               switchMode(at)
               expect(currentPadMode()).toBe(at)
@@ -294,6 +297,19 @@ describe('the word is the press: every toggle, every default mode, every ring mo
       }
     }
   }
+})
+
+describe('a VIEW reached any way: its lit VIEW is MAIN by touch (review of #1092)', () => {
+  it.each([['the ring', ['hop', 'view', 'terrain', 'walk', 'build', 'scan']], ['VIEW the toggle', ['view', 'hop', 'terrain', 'walk', 'build', 'scan']]] as Array<[string, ModeId[]]>)('%s', (_name, order) => {
+    setList(order, [])
+    switchMode('view')
+    expect(currentPadMode()).toBe('view')
+    const lit = pad().find((x) => x.type === 'button' && has(x, 'is-view') && has(x, 'is-on'))
+    expect(lit).toBeDefined()
+    expect(otherModeButton()).toBeUndefined()
+    press(lit!)
+    expect(currentPadMode()).toBe('terrain')
+  })
 })
 
 describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/viewToggle.ts)', () => {

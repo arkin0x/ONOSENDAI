@@ -926,7 +926,18 @@ export function surveyedForYou(key: string): boolean {
   // Others' layers drawn from the device's copy alone are shown, never built on: your first change there would claim
   // the base they give (store/useTerrain.ts surveyShown), and a key retired since may be among them. Until the relay
   // has read the chunk it is as it was before anything was read: surveyed for you only by your own claim.
-  return !s.others.has(key) || s.stacked.has(key) || !!host?.field()?.surveyed(key)
+  return !shownFromCopy(key) || !!host?.field()?.surveyed(key)
+}
+
+/**
+ * Whether others' layers in a chunk are drawn from the device's copy alone: the relay has not answered for it and
+ * stacked it yet this session. Such a chunk is shown and never claimed from: SURVEY waits for the relay there
+ * (store/useTerrain.ts surveyWaits), since a first survey takes its base from others' layers (othersSurveys) and a
+ * key retired since may be among those kept. If the relay never answers it waits on, failing closed.
+ */
+export function shownFromCopy(key: string): boolean {
+  const s = sessionFor()
+  return !!s && s.others.has(key) && !s.stacked.has(key)
 }
 
 /**
@@ -2067,9 +2078,17 @@ function keepCopy(s: Session, ids: readonly string[]): void {
   const cache = d.cache
   if (!cache || s.closed) return
   const now = d.now()
+  // This device's own keys' layers are never kept here: their blocks are drawn from the device (candidates).
+  const mine = new Set(deviceKeys(s.owner).map((k) => k.pub))
   const chunks: ChunkWrite[] = []
   const verdicts = new Map<string, { author: string; builder: string; status: Verdict; at: number }>()
-  const voids = new Map<string, { author: string; builder: string }>()
+  const voids = new Map<string, { author: string; builder: string; at: number }>()
+  // A verdict is dated when the relay decided it (statusesOf), never when it is written: a status this page holds from
+  // an earlier lookup (a key the last lookups had no room for) never pushes the 30 days on (cachedStatus).
+  const due = (k: string, status: Verdict, at: number): boolean => {
+    const was = s.verdicts.get(k)
+    return !was || was.status !== status || at - was.at >= VERDICT_REWRITE_MS
+  }
   for (const id of ids) {
     const readAt = s.readAt.get(id)
     if (readAt === undefined) continue
@@ -2077,15 +2096,12 @@ function keepCopy(s: Session, ids: readonly string[]): void {
     let voided = false
     for (const ev of s.seen.get(id)?.values() ?? []) {
       const shape = layerShape(ev)
-      if (!shape || shape.lookupId !== id) continue
+      if (!shape || shape.lookupId !== id || mine.has(ev.pubkey)) continue
       const k = `${shape.author}|${ev.pubkey}`
-      const st = statuses.get(k)?.s
-      if (st === 'void') { voids.set(k, { author: shape.author, builder: ev.pubkey }); voided = true; continue }
+      const st = statuses.get(k)
+      if (st?.s === 'void') { voids.set(k, { author: shape.author, builder: ev.pubkey, at: st.at }); voided = true; continue }
       list.push(ev)
-      if (st === 'valid') {
-        const was = s.verdicts.get(k)
-        if (!was || was.status !== 'valid' || now - was.at >= VERDICT_REWRITE_MS) verdicts.set(k, { author: shape.author, builder: ev.pubkey, status: 'valid', at: now })
-      }
+      if (st?.s === 'valid' && due(k, 'valid', st.at)) verdicts.set(k, { author: shape.author, builder: ev.pubkey, status: 'valid', at: st.at })
     }
     // Compared before any signature is looked at: a chunk read again unchanged costs nothing here.
     const idsNow = list.map((ev) => ev.id).sort().join(',')
@@ -2101,10 +2117,7 @@ function keepCopy(s: Session, ids: readonly string[]): void {
     const events = changed ? list.filter((ev) => d.verify(ev) && serializedBytes(ev) <= LAYER_MAX_BYTES && freeTextWithinBounds(ev)) : undefined
     chunks.push({ lookupId: id, ...(events ? { events } : {}), readAt, fullAt, visited })
   }
-  for (const [k, v] of voids) {
-    const was = s.verdicts.get(k)
-    if (!was || was.status !== 'void' || now - was.at >= VERDICT_REWRITE_MS) verdicts.set(k, { ...v, status: 'void', at: now })
-  }
+  for (const [k, v] of voids) if (due(k, 'void', v.at)) verdicts.set(k, { ...v, status: 'void' })
   if (chunks.length === 0 && verdicts.size === 0) return
   // Taken as written now, so the next read does not write it all again while this write is under way; given back if
   // the write fails, or finds a chunk let go meanwhile, so the next read writes it whole.
@@ -2114,18 +2127,27 @@ function keepCopy(s: Session, ids: readonly string[]): void {
     s.cached.set(c.lookupId, { ids: ids2, readAt: c.readAt, fullAt: c.fullAt, visited: c.visited })
   }
   const wasVerdicts = new Map([...verdicts.keys()].map((k) => [k, s.verdicts.get(k)]))
-  for (const [k, v] of verdicts) s.verdicts.set(k, { status: v.status, at: v.at })
+  const setNow = new Map<string, CachedVerdict>()
+  for (const [k, v] of verdicts) { const nv = { status: v.status, at: v.at }; setNow.set(k, nv); s.verdicts.set(k, nv) }
   const giveBack = (ids2: Iterable<string>): void => { for (const id of ids2) { const w = was.get(id); if (s.cached.get(id) && w) s.cached.set(id, w); else s.cached.delete(id) } }
   const pulled = [...voids.keys()].filter((k) => verdicts.has(k)).length
   const owner = s.owner
-  const w = { chunks, verdicts: [...verdicts.values()], voids: [...voids.values()].filter((v) => verdicts.has(`${v.author}|${v.builder}`)) }
+  const w = { chunks, verdicts: [...verdicts.values()], voids: [...voids.values()].filter((v) => verdicts.has(`${v.author}|${v.builder}`)).map(({ author, builder }) => ({ author, builder })) }
   copying = copying.then(() => cache.save(owner, w)).then((r) => {
     // Pulled: the void keys' layers taken out of the device's copy (counted once per key a session, as its verdict is written).
     if (pulled) chunkCacheRecord('pulled', pulled)
     if (r?.missing.length) for (const id of r.missing) s.cached.delete(id)
   }, () => {
     giveBack(was.keys())
-    for (const [k, v] of wasVerdicts) { if (v) s.verdicts.set(k, v); else s.verdicts.delete(k) }
+    for (const [k, v] of wasVerdicts) {
+      const set = setNow.get(k)!
+      // Changed since (a later read decided again): that stands.
+      if (s.verdicts.get(k) !== set) continue
+      // A void found this session stays void here (never an older 'valid' back over it), dated so the next read writes it again.
+      if (set.status === 'void') s.verdicts.set(k, { status: 'void', at: set.at - VERDICT_REWRITE_MS })
+      else if (v) s.verdicts.set(k, v)
+      else s.verdicts.delete(k)
+    }
   })
 }
 

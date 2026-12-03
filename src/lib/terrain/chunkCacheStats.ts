@@ -13,6 +13,7 @@
  * | full / delta | relay batches asked in full, or for what is newer than the last read (`since`) (a count) |
  * | pulled | layers taken out of the device's copy because their builder key turned out void (a count) |
  * | evicted | chunks let go to stay within the bounds (a count) |
+ * | evicted:verdicts | builder-key verdicts let go to stay within theirs (a count) |
  *
  * Nothing is kept until a capture asks (countChunkCache), and then only
  * counts and sums: never a coordinate, an id or a key.

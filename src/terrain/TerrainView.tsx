@@ -33,7 +33,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Radar, ScrollText, Star } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import quarryIcon from '../assets/quarry-charge.png'
-import { HINT_DONE, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, terrainSession, useTerrain } from '../store/useTerrain'
+import { HINT_DONE, SURVEY_WAITS, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { terrainCursor } from '../scene/TerrainLayer'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
@@ -409,9 +409,10 @@ function InventorySheet(): JSX.Element | null {
 }
 
 /** The status line's words: where you stand, in plain words (messages have their own slot under the cross). */
-function standingWords(loading: boolean, surveying: boolean, target: string | null): string {
+function standingWords(loading: boolean, surveying: boolean, target: string | null, waits = false): string {
   if (loading) return 'Loading your blocks'
   if (surveying) return 'Surveying'
+  if (waits) return 'Checking with the relays'
   if (target) return target === hereKey() ? 'Empty here: SURVEY' : 'Empty ahead: SURVEY'
   return 'Build near your avatar'
 }
@@ -457,12 +458,12 @@ export function SmashPreviewLabel(): JSX.Element {
 }
 
 /** The survey target, and the surveyed chunk you stand in (its card), looked at a few times a second (they follow the body and the look). */
-function useSurveyTarget(): { target: string | null; card: string | null } {
-  const [now, setNow] = useState<{ target: string | null; card: string | null }>({ target: null, card: null })
+function useSurveyTarget(): { target: string | null; card: string | null; waits: boolean } {
+  const [now, setNow] = useState<{ target: string | null; card: string | null; waits: boolean }>({ target: null, card: null, waits: false })
   useEffect(() => {
     const t = window.setInterval(() => {
-      const target = surveyTarget(), card = cardChunkHere()
-      setNow((was) => (was.target === target && was.card === card ? was : { target, card }))
+      const target = surveyTarget(), card = cardChunkHere(), waits = surveyWaits(target)
+      setNow((was) => (was.target === target && was.card === card && was.waits === waits ? was : { target, card, waits }))
     }, 250)
     return () => clearInterval(t)
   }, [])
@@ -648,6 +649,8 @@ export function developHere(key: string | null): boolean {
 export function holdSurvey(): void {
   if (useSurveyHold.getState().since !== null) return
   const key = surveyTarget()
+  // Drawn from the device's copy alone: SURVEY waits for the relay's answer (store/useTerrain.ts surveyWaits), no hold.
+  if (surveyWaits(key)) { useTerrain.getState().say(SURVEY_WAITS); return }
   // A hold that began as CARD is over when it completes: its press goes with it, so the next tap on CARD opens the card (review of #956).
   const endCard = (): void => { if (cardPress?.surveying) cardPress = null }
   // The glow flashes only once the claim has taken the chunk, never over one it turned down.
@@ -934,8 +937,8 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const hint = useTerrain((s) => s.hint)
   const loading = useTerrain((s) => s.loading)
   const surveying = useTerrain((s) => s.surveying.length > 0)
-  const { target, card } = useSurveyTarget()
-  const standing = standingWords(loading, surveying, target)
+  const { target, card, waits } = useSurveyTarget()
+  const standing = standingWords(loading, surveying, target, waits)
   // Loading or surveying is said under the cross while it lasts; nothing else is, so the scene stays clear.
   const catching = loading || surveying
 
@@ -956,6 +959,8 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const capturing = useBlueprintTool((s) => s.capturing)
   // CARD in SURVEY's slot: standing in a surveyed chunk, while no survey is held or under way (those show SURVEY's own state).
   const showCard = !!card && !holding && !surveying
+  // SURVEY waiting on the relay's answer for a chunk drawn from the device's copy: the same button, dimmed, saying so.
+  const checking = waits && !showCard && !holding && !surveying
   // A small gold star on CARD while the chunk you are in is one you starred (store/starredChunks.ts).
   const starredHere = useStarredChunks((s) => !!card && s.keys.has(card))
   // A SURVEY or SMASH hold the fold hides would never hear its finger lift: it ends there.
@@ -1063,7 +1068,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <span className="terrain-tools__slot terrain-tools__slot--survey">
           {(card || target || surveying || holding) && (
             <button
-              className={`terrain-act terrain-act--survey${holding && !developing ? ' is-holding' : ''}${showCard ? ' is-card' : ''}`}
+              className={`terrain-act terrain-act--survey${holding && !developing ? ' is-holding' : ''}${showCard ? ' is-card' : ''}${checking ? ' is-waiting' : ''}`}
               style={{ ['--hold-ms' as string]: `${SURVEY_HOLD_MS}ms` }}
               disabled={surveying}
               {...noCallout}
@@ -1084,7 +1089,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
               aria-label={showCard ? 'Survey card (G)' : 'Hold to survey (hold G)'}
             >
               {showCard ? <ScrollText size={15} strokeWidth={2.25} aria-hidden data-icon="card" /> : <Radar size={15} strokeWidth={2.25} aria-hidden data-icon="survey" />}
-              {surveying ? '...' : holding && !developing ? 'Surveying' : showCard ? 'CARD' : 'SURVEY'}<Key>G</Key>
+              {surveying ? '...' : holding && !developing ? 'Surveying' : showCard ? 'CARD' : checking ? 'Checking' : 'SURVEY'}<Key>G</Key>
               <span className="terrain-act__bar" aria-hidden />
               {showCard && starredHere && <Star className="terrain-act__star" size={11} strokeWidth={2.25} fill="currentColor" aria-label="A chunk you starred" />}
             </button>

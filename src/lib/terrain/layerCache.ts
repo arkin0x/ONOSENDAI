@@ -56,6 +56,12 @@ const BY_OWNER_BUILDER = 'byOwnerBuilder'
 export const CACHE_MAX_BYTES = 50 * 1024 * 1024
 /** The most chunks one identity keeps. */
 export const CACHE_MAX_CHUNKS = 4000
+/**
+ * The most builder-key verdicts one identity keeps, the oldest decided going first: a verdict otherwise outlives its
+ * layers (a void key's, all pulled; a key whose layer a newer one replaced), and a flood of throwaway keys found void
+ * would grow the store without end.
+ */
+export const CACHE_MAX_VERDICTS = 8000
 /** Eviction brings a total this far under its bound, so the next write does not evict again. */
 const EVICT_TO = 0.9
 /** How long opening may take before the session reads the relay alone. */
@@ -157,7 +163,7 @@ export class LayerCache implements LayerCacheLike {
   /** Writes one after another: a save that evicts never races the next save's sizes. */
   private queue: Promise<unknown> = Promise.resolve()
 
-  constructor(private readonly open: () => Promise<IDBDatabase> = openLayerCacheDb, private readonly limits = { maxBytes: CACHE_MAX_BYTES, maxChunks: CACHE_MAX_CHUNKS }) {}
+  constructor(private readonly open: () => Promise<IDBDatabase> = openLayerCacheDb, private readonly limits: { maxBytes: number; maxChunks: number; maxVerdicts?: number } = { maxBytes: CACHE_MAX_BYTES, maxChunks: CACHE_MAX_CHUNKS }) {}
 
   /** The database, or null for the rest of the session when it cannot be had. */
   private handle(): Promise<IDBDatabase | null> {
@@ -240,7 +246,26 @@ export class LayerCache implements LayerCacheLike {
       throw e
     }
     await this.evict(db, owner, sizes, new Set(w.chunks.map((c) => c.lookupId))).catch(() => undefined)
+    if (w.verdicts.length) await this.trimVerdicts(db, owner).catch(() => undefined)
     return { missing }
+  }
+
+  /** Past CACHE_MAX_VERDICTS for an identity, the verdicts decided longest ago out, down to EVICT_TO of the bound. */
+  private async trimVerdicts(db: IDBDatabase, owner: string): Promise<void> {
+    const max = this.limits.maxVerdicts ?? CACHE_MAX_VERDICTS
+    // Its rows by key: every verdict row's key starts with the identity's.
+    const mineOnly = IDBKeyRange.bound(`${owner}|`, `${owner}|\uffff`)
+    const n = await request(db.transaction(VERDICTS, 'readonly').objectStore(VERDICTS).count(mineOnly)) as number
+    if (n <= max) return
+    const rows = (await request(db.transaction(VERDICTS, 'readonly').objectStore(VERDICTS).getAll(mineOnly)) as VerdictRow[]).filter((r) => r?.owner === owner)
+    rows.sort((a, b) => finite(a.at) - finite(b.at))
+    const out = rows.slice(0, Math.max(0, rows.length - Math.floor(max * EVICT_TO)))
+    if (out.length === 0) return
+    const tx = db.transaction(VERDICTS, 'readwrite')
+    const finished = done(tx)
+    for (const r of out) tx.objectStore(VERDICTS).delete(r.rowKey)
+    await finished
+    chunkCacheRecord('evicted:verdicts', out.length)
   }
 
   private sizesOf(db: IDBDatabase, owner: string): Promise<Map<string, { bytes: number; visited: number }>> {

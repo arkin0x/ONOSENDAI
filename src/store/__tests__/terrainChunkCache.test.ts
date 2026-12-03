@@ -44,7 +44,8 @@ import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { setTerrainSession, terrainSession, terrainShareHost, useTerrain } from '../useTerrain'
 import { FULL_EVERY_S, SINCE_OVERLAP_S, authorClaims, cacheSettled, chunkRead, chunkRegionKey, confirmTags, drawCachedChunks, readChunks, resetShare, sceneDraws, setShareDeps, surveyedForYou } from '../terrainShare'
-import { builderRecord, forgetBuilderRecords } from '../../lib/terrain/builderKey'
+import { builderRecord, deviceKeys, forgetBuilderRecords } from '../../lib/terrain/builderKey'
+import { hexToBytes } from '../../lib/events'
 import { chunkKey, chunkOf, type ChunkBase } from '../../lib/terrain/coords'
 import { generate } from '../../lib/terrain/generate'
 import { EMPTY } from '../../lib/terrain/blocks'
@@ -517,5 +518,63 @@ describe('the store: bounded, per identity, and a full disk', () => {
     const none = new LayerCache(() => Promise.reject(new Error('no IndexedDB')))
     await expect(none.save(A, { chunks: [chunk(lid(1), [], 1)], verdicts: [], voids: [] })).resolves.toEqual({ missing: [] })
     expect((await none.load(A, [lid(1)])).chunks.size).toBe(0)
+  })
+})
+
+describe('review of #1086: what is written', () => {
+  /** A LayerCache that also keeps every write asked of it. */
+  function recording(): { cache: LayerCache; writes: CacheWrite[] } {
+    const cache = new LayerCache()
+    const writes: CacheWrite[] = []
+    const save = cache.save.bind(cache)
+    cache.save = (owner, w) => { writes.push(w); return save(owner, w) }
+    return { cache, writes }
+  }
+
+  it('a verdict is dated when the relay decided it, never when it is written: old knowledge never pushes the 30 days on', async () => {
+    const { base, airs } = await atHead()
+    const who = stranger()
+    await layerBy(who, base, { [airs[0]]: 8 }, nowS() - 60)
+    const { cache, writes } = recording()
+    // Each lookup answers, and the clock moves on 9 minutes before the write (a slow page, a long read).
+    let askedAt = 0
+    const plain = (author: string, keys: string[]) => new Map<string, KeyStatus>(keys.map((k) => [k, builderKeyValid(k, held.filter((e) => e.pubkey === author && e.kind === 3333)) ? 'valid' : 'void']))
+    deps(cache, { keyStatus: async (author, keys) => { const r = plain(author, keys); if (author === who.pubkey) { askedAt = Date.now() + ahead; ahead += 9 * 60_000 } return r } })
+    await readChunks([base])
+    await cacheSettled()
+    const v = writes.flatMap((w) => w.verdicts).find((x) => x.author === who.pubkey)!
+    expect(v.status).toBe('valid')
+    expect(askedAt).toBeGreaterThan(0)
+    // Dated by the lookup (it started before it was asked), never 9 minutes on, when written.
+    expect(v.at).toBeLessThanOrEqual(askedAt)
+  })
+
+  it('this device\'s own keys\' layers are never written to the copy (their blocks are drawn from the device)', async () => {
+    const { base, airs } = await atHead()
+    const mine = deviceKeys(me())[0]
+    expect(mine).toBeTruthy()
+    await layerBy({ pubkey: me(), builder: hexToBytes(mine.sec) }, base, { [airs[1]]: 8 }, nowS() - 30)
+    const who = stranger()
+    await layerBy(who, base, { [airs[0]]: 8 }, nowS() - 60)
+    const { cache, writes } = recording()
+    deps(cache)
+    await readChunks([base])
+    await cacheSettled()
+    const written = writes.flatMap((w) => w.chunks.flatMap((c) => c.events ?? []))
+    expect(written.some((e) => e.pubkey === getPublicKey(who.builder))).toBe(true)
+    expect(written.some((e) => e.pubkey === mine.pub)).toBe(false)
+  })
+
+  it('verdict rows are bounded per identity, the oldest decided going first (a void key\'s outlives its pulled layers otherwise)', async () => {
+    const A = 'a'.repeat(64), B = 'b'.repeat(64), AUTH = 'c'.repeat(64)
+    const c = new LayerCache(openLayerCacheDb, { maxBytes: 1e9, maxChunks: 1000, maxVerdicts: 4 })
+    await c.save(B, { chunks: [], verdicts: [{ author: AUTH, builder: 'f'.repeat(64), status: 'void', at: 0 }], voids: [] })
+    for (let n = 1; n <= 7; n++) await c.save(A, { chunks: [], verdicts: [{ author: AUTH, builder: String(n).repeat(64), status: 'void', at: n }], voids: [{ author: AUTH, builder: String(n).repeat(64) }] })
+    const db = await openLayerCacheDb()
+    const rows = await new Promise<Array<{ owner: string; at: number }>>((res, rej) => { const r = db.transaction('verdicts').objectStore('verdicts').getAll(); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) })
+    db.close()
+    // Past 4, down to 90% of it (3), the oldest first: at the 5th, 1 and 2 go; at the 7th, 3 and 4. B's untouched.
+    expect(rows.filter((r) => r.owner === A).map((r) => r.at).sort()).toEqual([5, 6, 7])
+    expect(rows.filter((r) => r.owner === B)).toHaveLength(1)
   })
 })

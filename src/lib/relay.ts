@@ -1943,6 +1943,24 @@ export async function queryAnyChecked(relays: string[], filter: Filter, maxWait?
 }
 
 /**
+ * `queryAnyChecked` with no signature checked as the events land: the asker
+ * checks the ones it decides on. For reads of many events of which only a
+ * few matter, such as an author's movement actions paged for the few that
+ * name a builder key (lib/terrain/builderStatus.ts): checked as they landed,
+ * each was a Schnorr check or a hash of about 8 KB on the main thread, about
+ * 11,000 of them in the owner's first half minute over his chunks
+ * (2026-12-03). Nothing here may be taken as signed by its pubkey until the
+ * asker has checked it.
+ */
+export async function queryAnyUnverified(relays: string[], filter: Filter, maxWait?: number): Promise<CheckedRead> {
+  const urls = [...new Set(relays.map((r) => normalizeURL(r)))]
+  const up = await reachable(urls)
+  const down: RelayAnswer[] = urls.filter((u) => !up.includes(u)).map((url) => ({ url, outcome: 'unreachable', reason: 'connection failed', events: [] }))
+  const answers = up.length ? await queryRelays(up, filter, maxWait ?? LIST_WAIT_MS, { stream: LIST_STREAM, deferChecks: true }) : []
+  return { events: mergeAnswers(answers), trouble: troubleOf([...answers, ...down]) }
+}
+
+/**
  * Be told each time the canonical relay signs this visit in: a list whose
  * last read it refused reads again. Returns the unsubscribe.
  */

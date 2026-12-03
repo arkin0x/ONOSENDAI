@@ -133,6 +133,10 @@ export function resetHopHold(): void {
 }
 
 // VIEW left while held (VIEW pressed, Escape, an identity switch): the hold ends with nothing sent.
-useCyberspace.subscribe((s, prev) => {
-  if (prev.viewing() && !s.viewing() && useHopHold.getState().phase === 'holding') resetHopHold()
+// viewing() reads the live state (get()), so the last answer is kept here rather than asked of `prev`.
+let wasViewing = false
+useCyberspace.subscribe((s) => {
+  const now = s.viewing()
+  if (wasViewing && !now && useHopHold.getState().phase === 'holding') resetHopHold()
+  wasViewing = now
 })

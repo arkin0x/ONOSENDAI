@@ -50,11 +50,11 @@ describe('the default order', () => {
   it('leads with IDENTITY, then ITEMS right under it (owner, 2026-11-15), every panel once, in one column', () => {
     // GAMES right under ITEMS (owner, 2026-11-13), then the rest of 2026-11-11's lead: AGENTS, AVATARS, CREATE.
     expect(DEFAULT_ORDER.left).toEqual(['identity', 'items', 'games', 'agents', 'avatars', 'create', 'mining', 'hidden', 'discovered', 'targets', 'links'])
-    // The right column (owner, 2026-11-24): MODES, TUTORIAL, POSITION, SCALE on top, the rest in their old
+    // The right column (owner, 2026-11-24): TUTORIAL, POSITION, SCALE (MODES gone 2026-12-03) on top, the rest in their old
     // order, DEREZZ last of all: the foot of the right column, which a phone stacks under the left.
-    expect(DEFAULT_ORDER.right).toEqual(['modes', 'tutorial', 'position', 'scale', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'legend', 'controls', 'relays', 'derezz'])
+    expect(DEFAULT_ORDER.right).toEqual(['tutorial', 'position', 'scale', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'legend', 'controls', 'relays', 'derezz'])
     expect(new Set(PANEL_IDS).size).toBe(PANEL_IDS.length)
-    expect(PANEL_IDS).toHaveLength(25)
+    expect(PANEL_IDS).toHaveLength(24)
   })
 
   it('a fresh key (nothing saved) opens on IDENTITY first and ITEMS second', () => {
@@ -207,7 +207,7 @@ describe('a layout saved before the View panel (viewat)', () => {
     o.left.push('position')
     const { order } = normalizeLayout({ order: o })
     expect(order.left).not.toContain('position')
-    expect(order.right.slice(0, 5)).toEqual([...RIGHT_TOP, 'viewat'])
+    expect(order.right.slice(0, RIGHT_TOP.length + 1)).toEqual([...RIGHT_TOP, 'viewat'])
   })
 
   it('keeps a fold saved on Settings (view) on Settings, and the View panel opens', async () => {
@@ -215,7 +215,7 @@ describe('a layout saved before the View panel (viewat)', () => {
     g.localStorage = working
     mem.set(PANEL_LAYOUT_KEY, JSON.stringify({ order: before(), collapsed: { view: true, position: true } }))
     const S = await load()
-    expect(S.getState().order.right.slice(2, 5)).toEqual(['position', 'scale', 'viewat'])
+    expect(S.getState().order.right.slice(1, 4)).toEqual(['position', 'scale', 'viewat'])
     expect(S.getState().order.right.indexOf('view')).toBe(S.getState().order.right.indexOf('hyperspace') + 1)
     expect(S.getState().collapsed).toEqual({ view: true, position: true })
     expect(S.getState().collapsed.viewat).toBeUndefined()
@@ -384,10 +384,10 @@ describe('the store over localStorage', () => {
 })
 
 describe('a layout saved before the TUTORIAL panel (item 17)', () => {
-  it('gets TUTORIAL right under MODES', () => {
+  it('gets TUTORIAL at the head of the right column (MODES, above it once, is gone)', () => {
     const o = defaultOrder()
     o.right = o.right.filter((id) => id !== 'tutorial')
-    expect(mergeOrder(o).right.slice(0, 2)).toEqual(['modes', 'tutorial'])
+    expect(mergeOrder(o).right.slice(0, 2)).toEqual(['tutorial', 'position'])
     expect(mergeOrder(o).left).not.toContain('tutorial')
   })
 })

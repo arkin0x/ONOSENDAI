@@ -1,6 +1,6 @@
 /**
  * frameDriver.tsx: draws the main view, every frame the display offers, or no more
- * than 60 a second when nothing is moving (lib/frameGate.ts).
+ * than 60 a second when nothing is moving, 30 on a touch screen (lib/frameGate.ts).
  *
  * The canvas is on frameloop "never" and this calls R3F's advance itself, from its
  * own requestAnimationFrame. So a frame is decided on the frame it would be drawn,
@@ -20,7 +20,7 @@ import { useBlueprints } from '../store/useBlueprints'
 import { smashBusy } from '../lib/blueprint/shatter'
 import { advance, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
-import { FrameGate, WAKE_EVENTS, sceneStamp } from '../lib/frameGate'
+import { FrameGate, IDLE_FRAME_MS, TOUCH_IDLE_FRAME_MS, WAKE_EVENTS, sceneStamp, touchFirst } from '../lib/frameGate'
 import { isBroadcast } from '../lib/tv/broadcast'
 import { useBuilder } from '../store/useBuilder'
 import { useCeremony } from '../store/useCeremony'
@@ -32,6 +32,7 @@ import { useShards } from '../store/useShards'
 import { useTv } from '../store/useTv'
 import { useGame } from '../store/useGame'
 import { useTerrain } from '../store/useTerrain'
+import { useWalk } from '../store/useWalk'
 import { useWorkshop } from '../store/useWorkshop'
 import { flyDir, useViewFly } from '../lib/viewFly'
 import { viewTapShowing } from '../lib/viewTap'
@@ -45,9 +46,11 @@ import { DprGovernor, setGovernedDpr, touchScreen } from './renderBudget'
 export function viewBusy(): boolean {
   if (isBroadcast()) return true
   const cs = useCyberspace.getState()
-  if (cs.walking || cs.transit !== null) return true
-  // TERRAIN draws its body's every frame (it walks under WALK, so the line above covers it too).
-  if (useTerrain.getState().active) return true
+  // Riding: the ride moves the camera every frame by itself.
+  // WALK and TERRAIN (which walks under WALK) are not busy by being on: a step, a turn or a look moves the camera,
+  // which the stamp sees, and a press or a store change wakes the view first. Standing still in them, the view is
+  // idle like any other (owner's Android diag 2026-12-03: every frame of a still WALK drawn, at 9 to 30 a second).
+  if (cs.transit !== null) return true
   // VIEW flying (a button held, or two or three fingers at rest): the cursor and the camera move every frame.
   if (flyDir() !== 0) return true
   // A finger down in VIEW as a tap or an aim: its grid and ghost follow it (scene/ViewTapLayer.tsx).
@@ -72,7 +75,8 @@ export function viewBusy(): boolean {
 }
 
 /** Stores whose every change means the view may be about to change: wake on it. */
-const STORES = [useCyberspace, useHyperspace, useShards, useTv, useDemo, useBuilder, useCeremony, useOpenCeremony, useViewFly, useSmashFx, useBlueprints, useQuarry] as const
+// WALK's queue and TERRAIN's field among them: a step queued or a block mined wakes the view on its own frame.
+const STORES = [useCyberspace, useHyperspace, useShards, useTv, useDemo, useBuilder, useCeremony, useOpenCeremony, useViewFly, useSmashFx, useBlueprints, useQuarry, useWalk, useTerrain] as const
 
 export function FrameDriver(): null {
   const get = useThree((s) => s.get)
@@ -91,7 +95,7 @@ export function FrameDriver(): null {
     // R3F's frame reads the clock first; left running it adds the time since, and the delta comes out as nothing.
     clock.autoStart = false
     clock.stop()
-    const gate = new FrameGate()
+    const gate = new FrameGate(touchFirst() ? TOUCH_IDLE_FRAME_MS : IDLE_FRAME_MS)
     const wake = (): void => gate.wake(performance.now())
     for (const name of WAKE_EVENTS) window.addEventListener(name, wake, { capture: true, passive: true })
     document.addEventListener('visibilitychange', wake)

@@ -112,6 +112,7 @@ import { startPresence } from './store/usePresence'
 import { hydrateRoster } from './store/useRoster'
 import { ChatDock } from './hud/ChatDock'
 import { useChatFeed } from './hooks/useChatFeed'
+import { useChat } from './store/useChat'
 import { watchConnectivity, watchTabReturn } from './lib/relay'
 import { Scene } from './scene/Scene'
 import { useCanvasTap } from './hooks/useCanvasTap'
@@ -413,6 +414,8 @@ export default function App(): JSX.Element {
   }, [showPanels])
 
   const padOpen = usePad((s) => s.open)
+  // The open chat dock where it covers the controls' column (usePad CHAT_COVERS_PAD): no CONTROLS chip over it.
+  const chatHasColumn = useChat((s) => s.open) && typeof window !== 'undefined' && !!window.matchMedia?.(CHAT_COVERS_PAD).matches
   // On a phone the open chat dock runs through the controls' column, so the
   // two take turns there: whichever was opened last wins (usePad).
   useEffect(() => linkChatAndPad(() => window.matchMedia(CHAT_COVERS_PAD).matches), [])
@@ -619,8 +622,12 @@ export default function App(): JSX.Element {
         {!crowded && !offerUp && !deploying && <ScanControls />}
       </div>
       {/* Off-head too: tapping a block hides the pad like any scene tap, and
-          without this there was no way to bring it back while viewing. */}
-      {!crowded && !padOpen && !offerUp && !modalUp && (
+          without this there was no way to bring it back while viewing. Not
+          while the open chat has the controls' column (usePad): folding the
+          chat brings them back, and the chip sat over the bottom row's right
+          end (owner, 2026-12-03: "a controls chip pops up in the right corner
+          over things. That shouldn't be there"). */}
+      {!crowded && !padOpen && !offerUp && !modalUp && !chatHasColumn && (
         <button
           className="chip touchhint"
           onContextMenu={(e) => e.preventDefault()}

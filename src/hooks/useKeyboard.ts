@@ -50,6 +50,7 @@ import { toggleMenuOpen } from './useMenuOpen'
 import { scanBuying, scanSpace, useScan } from '../store/useScan'
 import { useTerrain } from '../store/useTerrain'
 import { enterTerrainMode } from '../store/padMode'
+import { viewKey } from '../store/viewToggle'
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
 import { showRoomHere } from '../store/useRoomOutline'
 
@@ -318,7 +319,8 @@ export function useKeyboard(): void {
       const hotkey = MODE_HOTKEYS[event.code]
       if (hotkey && !event.shiftKey) {
         event.preventDefault()
-        if (!event.repeat) hotkeyMode(hotkey)
+        // V in a VIEW opened from MAIN goes back to MAIN, as the lit VIEW does (store/viewToggle.ts viewKey).
+        if (!event.repeat) { if (hotkey === 'view') viewKey(hotkeyMode); else hotkeyMode(hotkey) }
         return
       }
 

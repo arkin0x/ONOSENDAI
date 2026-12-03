@@ -22,8 +22,9 @@
  *      build     the mode button, round to BUILD (or B); with the cursor off
  *                the avatar the slot is COMMIT, so RECALL first ('recall');
  *                in TERRAIN, whose mode block is the bottom row's VIEW now
- *                (terrain/TerrainDock.tsx), VIEW first ('view'), whose lit
- *                mode button goes on to BUILD (store/viewToggle.ts);
+ *                (terrain/TerrainDock.tsx), VIEW first ('view'), then the
+ *                mode button beside the lit VIEW, on to BUILD
+ *                (store/viewToggle.ts);
  *   5. object    OBJECT on the BUILD bar; then
  *      pick      a shard in the picker;
  *   6. place     HIDE on the placing bar, aimed with the arrows.
@@ -94,7 +95,8 @@ export const BUILD_STAGES: Readonly<Record<BuildStage, { note: string; glow: str
   close: { note: 'Close the menu to see the world.', glow: '.items-modal .modal-close, .hamburger-menu[aria-expanded="true"]' },
   view: { note: 'Tap VIEW, then the mode button until it says BUILD (or press B).', glow: '.terraindock__btn--view' },
   recall: { note: 'Tap RECALL to bring your cursor home first.', glow: '.touchops__cancel' },
-  build: { note: 'Tap the mode button until it says BUILD (or press B).', glow: '.touchops__commit.is-hop, .touchops__commit.is-view, .touchops__commit.is-scan' },
+  // In a VIEW opened from MAIN the mode button stands beside the lit VIEW, which goes back to MAIN (store/viewToggle.ts).
+  build: { note: 'Tap the mode button until it says BUILD (or press B).', glow: '.touchops__onward, .touchops__commit.is-hop, .touchops__commit.is-view:not(.is-back), .touchops__commit.is-scan' },
   object: { note: 'Tap OBJECT.', glow: '.buildbar__act[aria-label="Place object"]' },
   pick: { note: 'Tap the shard you moved.', glow: '.objpick__row:not(:disabled)' },
   // The placing bar's own button (hud/DeployBar.tsx): HIDE (LOCAL is a tag on its title line, not on the button).

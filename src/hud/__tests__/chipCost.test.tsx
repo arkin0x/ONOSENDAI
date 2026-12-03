@@ -255,7 +255,7 @@ describe('the motion of the chip, its bar and the warning', () => {
 
   it('the chip and its bar: no animated inset, box-shadow, background, border, colour or filter anywhere in the section', () => {
     const { animations, eased } = motion(chipSection)
-    expect(animations.sort()).toEqual(['ahead-breathe', 'ahead-brk', 'ahead-glint', 'ahead-going', 'ahead-going-flash', 'ahead-ign', 'ahead-ign-flash', 'ahead-in'].sort())
+    expect(animations.sort()).toEqual(['ahead-breathe', 'ahead-brk', 'ahead-going', 'ahead-going-flash', 'ahead-ign', 'ahead-ign-flash', 'ahead-in'].sort())
     expect(eased).toEqual(['opacity'])
   })
 

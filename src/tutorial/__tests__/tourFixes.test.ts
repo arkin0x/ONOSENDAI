@@ -68,6 +68,8 @@ function partOf(selector: string): RevealId | null {
   // MAIN's VIEW on the bottom row stands in the mode block's place, and arrives with it (terrain/TerrainDock.tsx).
   if (selector.includes('.terraindock__btn--view')) return 'pad.modes'
   if (/\.touchops__commit\.is-(hop|view|scan|build)\b/.test(selector)) return 'pad.modes'
+  // The mode button beside the lit VIEW in a VIEW opened from MAIN arrives with the mode block (hud/TouchControls.tsx).
+  if (selector.includes('.touchops__onward')) return 'pad.modes'
   if (selector.includes('.touchops__commit')) return 'pad.go'
   return null
 }

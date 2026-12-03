@@ -11,7 +11,7 @@
  * | 1 | MENU | App's own menu button, moved here in TERRAIN by styles.css; this row draws its plate |
  * | 2 | CHAT | ChatDock's folded chip, moved here likewise; this row draws its plate |
  * | 3 | the star: SAVED CHUNKS | terrain/savedChunksUi.ts (G + Space) |
- * | 4 and 5 | the way back, dim, only while TERRAIN is not in the ring (switched off, or the toggle's mode) | the pad's dim mode button (store/padMode.ts goBack, wayBack) |
+ * | 4 and 5 | empty, kept so nothing moves: VIEW is MAIN's only mode button (owner, 2026-12-03); in VIEW the mode button stands here | hud/TouchControls.tsx |
  * | 6 | STOP, only while the walk is still being proved | the pad's STOP (store/useWalk.ts stopPressed) |
  * | 7 | BAG (I), out of the hotbar | the inventory sheet (useTerrain setSheet) |
  * | 8 and 9 | VIEW | store/viewToggle.ts: the pad's TERRAIN mode block is gone from MAIN |
@@ -32,12 +32,9 @@ import { useWalk } from '../store/useWalk'
 import { useCyberspace } from '../store/useCyberspace'
 import { useSurveyHold } from './surveyHold'
 import { pressView } from '../store/viewToggle'
-import { goBack, wayBack } from '../store/padMode'
-import { modeInfo, useModeRoles, useModes } from '../store/modeOrder'
-import { say } from '../newcomer/names'
 import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 import { isCompiler } from '../lib/terrain/terrainDb'
-import { useNewcomerView, useRevealClass } from '../newcomer/useNewcomer'
+import { useRevealClass } from '../newcomer/useNewcomer'
 import { noCallout } from '../hooks/useRepeatable'
 import { Key } from './TerrainKey'
 
@@ -71,38 +68,12 @@ function DockStop(): JSX.Element {
 }
 
 /**
- * The way back, dim, in the columns between the star and STOP, only while TERRAIN is not in the ring (switched off in
- * MODES and opened by name: the build bar's TERRAIN, T; or the toggle's mode): the pad's dim mode button, which the
- * mode block took with it, naming where it goes (padMode wayBack, the one rule its press follows). In the ring the
- * slot stays empty, so nothing moves.
+ * Columns 4 and 5, kept empty so nothing moves (owner, 2026-12-03: "there's a hop button at the bottom of the screen in
+ * main mode. We don't need this. The view button is all we need"). The dim way back to the ring that stood here went:
+ * VIEW is MAIN's only mode button, and in VIEW the mode button stands in these same columns (hud/TouchControls.tsx).
  */
 function DockBack(): JSX.Element {
-  const roles = useModeRoles()
-  const terrainFrom = useTerrain((t) => t.from)
-  const walkFrom = useWalk((w) => w.from)
-  const back = useModes((m) => m.back)
-  const lastRing = useModes((m) => m.lastRing)
-  const plain = useNewcomerView()
-  const visiting = !roles.ring.includes('terrain')
-  const to = visiting ? wayBack('terrain', { walkFrom, terrainFrom, back, lastRing, roles }) : null
-  const key = to ? modeInfo(to).key : undefined
-  return (
-    <span className="terraindock__cell terraindock__cell--back">
-      {to && (
-        <button
-          type="button"
-          className={`terraindock__btn terraindock__btn--back is-${to} chamfered`}
-          title={`Leave TERRAIN and go back to ${modeInfo(to).word}${key ? ` (${key})` : ''}`}
-          aria-label={`Back to ${modeInfo(to).word}`}
-          {...noCallout}
-          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); goBack() }}
-        >
-          <span className="terraindock__word">{say(modeInfo(to).word, plain)}</span>
-          {key && <Key desktop>{key}</Key>}
-        </button>
-      )}
-    </span>
-  )
+  return <span className="terraindock__cell terraindock__cell--back" aria-hidden />
 }
 
 /** The star: SAVED CHUNKS open or shut, lit while open. */

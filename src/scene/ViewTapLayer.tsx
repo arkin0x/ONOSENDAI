@@ -21,9 +21,12 @@
  * (viewTap.pending): a shard under the finger has the click first (its own
  * tap moves the cursor onto it, hooks/useViewTouch.ts shardTapMovesCursor),
  * and only an unclaimed click places it (App.tsx onSceneTap). A finger held
- * still aims: the camera stands still (Scene.tsx), the ghost follows the
- * finger, and the lift places at once, the click after it dropped
- * (scene/sceneEvents.ts). A drag first is the camera's orbit, as before.
+ * still aims: the camera stands still (Scene.tsx), the ghost follows a
+ * point AIM_LIFT_PX above the finger, so the thumb never covers it (owner,
+ * 2026-12-03), and the lift places there at once, the click after it dropped
+ * (scene/sceneEvents.ts). While it aims a small cross marks the finger's own
+ * point with a dotted line up to the point aimed at, so the offset reads as
+ * meant (styles.css .viewaim; drawn on the page under the HUD, no pointer). A drag first is the camera's orbit, as before.
  * A press on the scene while another finger is held on the HUD (a NUDGE
  * arrow) is a stray and places nothing; the browser's long-press menu is
  * kept off the scene, so it never cuts a held aim short.
@@ -38,7 +41,7 @@ import { moveStepOf } from '../lib/buildCursor'
 import { aimTest, raycast } from '../lib/terrain/raycast'
 import { terrainSession } from '../store/useTerrain'
 import { tvIsOn } from '../store/tvOn'
-import { cellsFrom, cursorMovedBy, GRID_PATCH_CELLS, MAX_TAP_CELLS, viewTap, workPlaneAxis, workPlanePoint, type RenderAxis, type Vec3 } from '../lib/viewTap'
+import { aimPoint, cellsFrom, cursorMovedBy, GRID_PATCH_CELLS, MAX_TAP_CELLS, viewTap, workPlaneAxis, workPlanePoint, type RenderAxis, type Vec3 } from '../lib/viewTap'
 import { placeViewCursor, viewTouchNow } from '../hooks/useViewTouch'
 import { cellReaders, drawnOnly, drawnScale, fieldMatrix, fieldVisible } from './TerrainLayer'
 import { NO_BLOOM_BLEND } from './shardFaces'
@@ -202,12 +205,18 @@ export function ViewTapLayer(): JSX.Element {
       const end = g.up(e.pointerId, e.clientX, e.clientY, stamp(e), e.type === 'pointercancel')
       if (!end || !viewTouchNow()) return
       const st = get()
-      const aim = aimViewTap(st.camera, surface, e.clientX, e.clientY, st.internal.interaction)
-      if (!aim) return
-      if (end === 'tap') { viewTap.pending = aim.position; return }
+      if (end === 'tap') {
+        const aim = aimViewTap(st.camera, surface, e.clientX, e.clientY, st.internal.interaction)
+        if (aim) viewTap.pending = aim.position
+        return
+      }
+      // A held aim places where it pointed, over the finger (aimPoint), not under it.
+      const lifted = aimPoint(e.clientX, e.clientY, true, surface.getBoundingClientRect().top)
+      const held = aimViewTap(st.camera, surface, lifted.x, lifted.y, st.internal.interaction)
+      if (!held) return
       // An aim places on the lift; the click that follows is no tap on what lies under the finger.
       viewTap.aimed = true
-      placeViewCursor(aim.position)
+      placeViewCursor(held.position)
     }
     const blur = (): void => { g.reset(); viewTap.pending = null }
     const hidden = (): void => { if (document.hidden) blur() }
@@ -241,10 +250,39 @@ export function ViewTapLayer(): JSX.Element {
     }
   }, [gl, get])
 
+  // The finger's mark while a held aim points above it: a cross at the finger, a dotted line up to the point aimed at.
+  // A plain element on the page beside the canvas (under the HUD, no pointer), moved by the frame below.
+  const mark = useMemo(() => {
+    if (typeof document === 'undefined') return null
+    const el = document.createElement('div')
+    el.className = 'viewaim'
+    el.setAttribute('aria-hidden', 'true')
+    el.innerHTML = '<span class="viewaim__line"></span><span class="viewaim__cross"></span>'
+    return el
+  }, [])
+  useEffect(() => {
+    const host = gl.domElement?.parentElement
+    if (!mark || !host) return
+    host.appendChild(mark)
+    return () => { mark.remove() }
+  }, [gl, mark])
+
   useFrame((state) => {
     const g = viewTap.gesture
     g.tick(performance.now())
-    const aim = g.showing && viewTouchNow() ? aimViewTap(state.camera, gl.domElement, g.x, g.y, state.internal.interaction) : null
+    const on = g.showing && viewTouchNow()
+    const top = on && g.aiming ? gl.domElement.getBoundingClientRect().top : 0
+    const p = aimPoint(g.x, g.y, on && g.aiming, top)
+    const aim = on ? aimViewTap(state.camera, gl.domElement, p.x, p.y, state.internal.interaction) : null
+    if (mark) {
+      const lifted = on && g.aiming && p.y < g.y
+      mark.style.display = lifted ? 'block' : 'none'
+      if (lifted) {
+        mark.style.left = `${g.x}px`
+        mark.style.top = `${p.y}px`
+        mark.style.height = `${g.y - p.y}px`
+      }
+    }
     marks.ghost.visible = marks.ghostFill.visible = aim !== null
     marks.grids.forEach((grid, i) => {
       grid.visible = aim !== null && aim.plane === i

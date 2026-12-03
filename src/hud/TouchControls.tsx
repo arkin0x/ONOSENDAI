@@ -77,7 +77,7 @@
  * (lib/viewTap.ts), so the 3 by 3 pad no longer stands open. NUDGE, at the
  * left thumb over the bottom row, opens it (the same keys: the six arrows,
  * the step and its reset, the region, Earth and cube jumps) and shuts it
- * again. RECALL, TERRAIN (BACK) and the lit VIEW stand in the bottom row on
+ * again. The mode button, RECALL and the lit VIEW stand in the bottom row on
  * MAIN's slot rhythm, the lit VIEW in the very slot MAIN's VIEW button has
  * (terrain/TerrainDock.tsx), with MENU and CHAT on their plates as in MAIN,
  * so switching between MAIN and VIEW moves none of them. A mouse keeps VIEW
@@ -538,31 +538,33 @@ export function TouchControls(): JSX.Element {
   }
 
   // A VIEW opened from MAIN's VIEW button or V (store/viewToggle.ts; MAIN's own mode block is gone, styles.css and
-  // terrain/TerrainDock.tsx). The mode button stays VIEW, lit, and goes on round the ring, passing over TERRAIN
-  // (onwardFromView): with VIEW off in the list, the ring mode after TERRAIN. So every mode in the list is a tap or two
-  // from MAIN on a phone with no keyboard (review of #1084). TERRAIN (BACK), its own button just left of the pad's two,
-  // goes back to MAIN, so VIEW still toggles on and off (owner, 2026-12-01).
+  // terrain/TerrainDock.tsx). The VIEW button stays VIEW, lit, in the very slot of MAIN's VIEW, and one press goes back
+  // to MAIN, every time (owner, 2026-12-03: "All you do is you press View again to go back"). The mode button stands
+  // where MAIN's HOP stood, naming the next mode in the list after VIEW, passing over TERRAIN (onwardFromView), so
+  // every mode in the list is a tap or two from MAIN on a phone with no keyboard. With nothing else in the ring it
+  // goes, and the lit VIEW is the only way on.
   const onward = viewFromMain ? onwardFromView(modes) : null
   const viewOnButton = (
     <button
       key="mode-view"
-      className={`touchops__commit is-view is-on${cham}`}
+      className={`touchops__commit is-view is-on is-back${cham}`}
       aria-pressed
-      title={onward === 'terrain' ? `${MODE_TITLE.view}. Press to go back to TERRAIN` : `${MODE_TITLE.view}. Press for ${MODE_WORD[onward ?? 'hop']}`}
-      {...noCallout}
-      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressViewOnward() }}
-    >{say('VIEW', plain)}</button>
-  )
-  const viewBackButton = viewFromMain ? (
-    <button
-      key="view-back"
-      className={`touchops__back is-terrain${veil('pad.modes')}${cham}`}
-      title="Leave VIEW and go back to TERRAIN (T)"
-      aria-label="Back to TERRAIN"
+      title={`${MODE_TITLE.view}. Press to go back to TERRAIN (V)`}
+      aria-label="View. Press to go back to TERRAIN"
       {...noCallout}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
-      {...modeKey('terrain')}
-    >TERRAIN<span className="touchops__sub">(BACK)</span></button>
+    >{say('VIEW', plain)}</button>
+  )
+  const onwardButton = viewFromMain && onward !== null && onward !== 'terrain' && onward !== 'view' ? (
+    <button
+      key={`view-onward-${onward}`}
+      className={`touchops__back touchops__onward is-${onward}${veil('pad.modes')}${cham}`}
+      title={`${MODE_WORD[onward]}: ${modeInfo(onward).what}`}
+      aria-label={`${MODE_WORD[onward]}: ${modeInfo(onward).what}`}
+      {...noCallout}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressViewOnward() }}
+      {...modeKey(onward)}
+    >{say(MODE_WORD[onward], plain)}</button>
   ) : null
 
   // WALK's JUMP and DOWN (DOWN doubles as GRAVITY), on the right over the
@@ -693,15 +695,20 @@ export function TouchControls(): JSX.Element {
       )}
 
       {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}${viewTouch ? ' touchops--viewdock' : ''}`}>
-        {/* TERRAIN (BACK) in a VIEW opened from MAIN, just left of the two (above: viewBackButton). */}
-        {viewBackButton}
+        {/* The mode button in a VIEW opened from MAIN, where MAIN's HOP stood (above: onwardButton). */}
+        {onwardButton}
         {/* RECALL is RESET while a grown region is up (store/useRegion.ts): it
             returns the region to the size it had when region mode started.
             With the cursor on your avatar the slot is WALK, dim, and lit in
             WALK (arkinox, 2026-11-12): pressing it goes in, or back to the
             mode WALK came from. Keyed apart from RECALL and STOP, so only
             WALK's own dim to lit (and back) eases (.touchops__walk). */}
-        {walkSlot && second === 'walk' ? (
+        {walkSlot && viewFromMain && second === 'terrain' ? (
+          // In a VIEW opened from MAIN the lit VIEW is the way back to TERRAIN: no second TERRAIN button beside it
+          // (owner, 2026-12-03: "there's two terrain buttons... Those can be eliminated"). The slot stays, empty, and
+          // holds RECALL while the cursor is off your avatar, which brings it home still in VIEW.
+          null
+        ) : walkSlot && second === 'walk' ? (
           <button
             key="walk"
             className={`touchops__cancel touchops__walk ${walking && !terrainOn ? 'is-on' : 'is-dim'}${veil('pad.recall')}${cham}`}

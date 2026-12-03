@@ -5,15 +5,18 @@
  * button there takes the place of TERRAIN's mode block on the pad
  * (terrain/TerrainDock.tsx), and pressing it opens VIEW at your avatar.
  *
- * In a VIEW opened that way the pad keeps its own mode button, lit VIEW,
- * which goes on round the ring as everywhere else (onwardFromView), so every
+ * In a VIEW opened that way the lit VIEW button goes back to MAIN, one press,
+ * every time, on touch and with V (owner, 2026-12-03: "pressing the view
+ * button doesn't go back to main mode. But it should"; pressView). Beside it,
+ * where MAIN's HOP stood, the mode button names the next mode in the list
+ * after VIEW, passing over TERRAIN (onwardFromView, pressViewOnward), so every
  * mode in the player's list is a tap or two from MAIN on a phone with no
- * keyboard (review of #1084). Beside it a separate button, TERRAIN (BACK),
- * goes back to MAIN (pressView; hud/TouchControls.tsx), so VIEW still toggles
- * on and off.
+ * keyboard (hud/TouchControls.tsx). No TERRAIN button stands there any more:
+ * the lit VIEW is the way back.
  *
- * VIEW opened from MAIN by its key (V) counts the same (notePadMode). A VIEW
- * opened any other way (the ring, the menu, from another mode) has no BACK.
+ * VIEW opened from MAIN by its key (V) counts the same (viewKey). A VIEW
+ * opened any other way (the ring, the menu, from another mode) is the ring's:
+ * its lit VIEW goes on round the ring as everywhere else.
  * Leaving VIEW for anything but MAIN forgets where it was opened from, so a
  * later VIEW from the ring never claims to go back to MAIN. Going back to
  * MAIN keeps the mode TERRAIN was entered from (useTerrain `from`): a VIEW in
@@ -47,8 +50,8 @@ function backInMain(): void {
 }
 
 /**
- * The VIEW button and TERRAIN (BACK): from MAIN into VIEW (remembering MAIN),
- * from a VIEW opened that way back to MAIN. Returns the mode the pad is in
+ * The VIEW button, MAIN's and the lit one in VIEW, and V: from MAIN into VIEW
+ * (remembering MAIN), from a VIEW opened that way back to MAIN. Returns the mode the pad is in
  * afterwards. Where TERRAIN will not open again (the teaching list off a
  * blocks step), the VIEW is just a VIEW: its BACK goes.
  */
@@ -69,8 +72,8 @@ export function pressView(): string {
 }
 
 /**
- * Where the lit VIEW button goes from a VIEW opened from MAIN: the next mode
- * in the ring after VIEW, passing over TERRAIN, which is BACK's. With VIEW
+ * Where the mode button goes from a VIEW opened from MAIN: the next mode
+ * in the ring after VIEW, passing over TERRAIN, which is the lit VIEW's. With VIEW
  * off in the list (the owner's: TERRAIN, HOP) that is the ring mode after
  * TERRAIN, so HOP is one tap away. TERRAIN only when the ring holds nothing
  * else. Pure.
@@ -82,7 +85,7 @@ export function onwardFromView(s: ModeSettings): ModeId {
 }
 
 /**
- * The lit VIEW button in a VIEW opened from MAIN: on to onwardFromView. A
+ * The mode button in a VIEW opened from MAIN: on to onwardFromView. A
  * mode that will not open here is passed over for the one after it, as the
  * ring does (padMode cycleMode), so the button never sticks.
  */
@@ -92,7 +95,7 @@ export function pressViewOnward(): void {
   const tried = new Set<ModeId>()
   for (let next = onwardFromView(s); !tried.has(next); next = nextInRing(s, next)) {
     tried.add(next)
-    // Round to VIEW or MAIN again: MAIN, the way BACK goes.
+    // Round to VIEW or MAIN again: MAIN, the way the lit VIEW goes.
     if (next === 'terrain' || next === 'view') { pressView(); return }
     switchMode(next)
     if (currentPadMode() !== 'view') { useViewToggle.setState({ fromMain: false, terrainFrom: null }); return }
@@ -109,4 +112,17 @@ export function notePadMode(was: string | null, mode: string): void {
   if (was === 'terrain' && mode === 'view') { if (!fromMain) rememberMain(); return }
   if (was === 'view' && mode === 'terrain' && fromMain) { backInMain(); return }
   if (mode !== 'view' && mode !== 'terrain' && fromMain) useViewToggle.setState({ fromMain: false, terrainFrom: null })
+}
+
+/**
+ * V, VIEW's key (hooks/useKeyboard.ts): in a VIEW opened from MAIN, back to
+ * MAIN, as the lit VIEW goes; from MAIN, into VIEW as any mode's key goes
+ * (padMode hotkeyMode, its guards and all), remembered as opened from MAIN
+ * whether or not the pad is mounted to see it. Elsewhere, the key as it was.
+ */
+export function viewKey(hotkey: (to: ModeId) => boolean): void {
+  const cur = currentPadMode()
+  if (cur === 'view' && useViewToggle.getState().fromMain) { pressView(); return }
+  hotkey('view')
+  if (cur === 'terrain' && currentPadMode() === 'view') notePadMode('terrain', 'view')
 }

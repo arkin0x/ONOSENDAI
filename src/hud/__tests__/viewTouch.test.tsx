@@ -1,0 +1,261 @@
+/**
+ * viewTouch.test.tsx - VIEW on a touch screen (owner, 2026-12-03, the touch
+ * cursor in VIEW): with a finger the 3 by 3 pad stands behind NUDGE and the
+ * CAMERA spheres go, a mouse keeps both; NUDGE opens the pad's arrows and step
+ * and they move the cursor; the bottom row takes MAIN's slots (the lit VIEW in
+ * MAIN's VIEW slot); a tap on a shard puts the cursor on it first and opens it
+ * once the cursor is there; a tap in empty space or on a block puts the
+ * cursor on the cell the scene worked out (ViewTapLayer), and only in VIEW.
+ */
+
+import 'fake-indexeddb/auto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
+import { renderToString } from 'react-dom/server'
+
+vi.hoisted(() => {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+  }
+  ;(globalThis as { WebSocket?: unknown }).WebSocket = class {
+    static OPEN = 1
+    readyState = 0
+    onopen = null; onclose = null; onerror = null; onmessage = null
+    send(): void {}
+    close(): void {}
+    addEventListener(): void {}
+    removeEventListener(): void {}
+  }
+  ;(globalThis as { window?: unknown }).window ??= globalThis
+})
+vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+vi.mock('../../lib/relay', async (orig) => ({
+  ...(await orig() as object),
+  publishMany: vi.fn(async () => ({ ok: true })),
+  query: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+}))
+vi.mock('../../lib/chains', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/chains')>()),
+  fetchChainEvents: vi.fn(async () => []),
+  confirmChainEvents: vi.fn(async () => []),
+  watchAuthor: vi.fn(() => () => {}),
+}))
+// A server render reads a zustand store's initial state; here each hook reads the live state.
+vi.mock('zustand', async (importOriginal) => {
+  const real = await importOriginal<typeof import('zustand')>()
+  const live = (init: Parameters<typeof real.create>[0]) => {
+    const hook = real.create(init)
+    return Object.assign((sel: (s: unknown) => unknown = (x) => x) => sel(hook.getState()), hook)
+  }
+  return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
+})
+
+import { TouchControls } from '../TouchControls'
+import { ViewFlyButtons } from '../ViewFlyButtons'
+import { goalButtonState } from '../GoalButton'
+import { PlaneChip } from '../PlaneChip'
+import { useCyberspace } from '../../store/useCyberspace'
+import { useBuilder } from '../../store/useBuilder'
+import { useScan } from '../../store/useScan'
+import { useWalk } from '../../store/useWalk'
+import { useNudge } from '../../store/nudge'
+import { setFingerInput } from '../../hooks/useFingerInput'
+import { placeViewCursor, shardTapMovesCursor, viewTouchNow } from '../../hooks/useViewTouch'
+import { takeViewTap, viewTap } from '../../lib/viewTap'
+import { placeSpawn } from '../../store/fixtures/placeSpawn'
+import { readFileSync } from 'node:fs'
+
+const S = () => useCyberspace.getState()
+const CSS = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+/** The last rule for exactly `sel` (the one that wins), its body. */
+function rule(sel: string): string {
+  const at = CSS.lastIndexOf(`\n${sel} {`)
+  if (at < 0) throw new Error(`no rule ${sel}`)
+  return CSS.slice(at, CSS.indexOf('}', at))
+}
+
+type El = ReactElement<Record<string, unknown> & { className?: string; children?: ReactNode }>
+
+/** Every element `C` draws, its hooks run inside a render. */
+function tree(C: () => ReactNode): El[] {
+  let out: ReactNode = null
+  renderToString(createElement(() => { out = C(); return null }))
+  const all: El[] = []
+  const walk = (n: ReactNode): void => {
+    if (Array.isArray(n)) { n.forEach(walk); return }
+    if (!isValidElement(n)) return
+    all.push(n as El)
+    walk((n as El).props.children)
+  }
+  walk(out)
+  return all
+}
+const has = (el: El, cls: string): boolean => (el.props.className ?? '').split(' ').includes(cls)
+const find = (els: El[], cls: string): El | undefined => els.find((x) => has(x, cls))
+const press = (b: El): void => { (b.props.onPointerDown as (e: unknown) => void)({ preventDefault: () => {}, stopPropagation: () => {} }) }
+
+beforeEach(async () => {
+  useWalk.getState().exit()
+  useBuilder.getState().exit()
+  useScan.getState().exit()
+  S().clearFocus()
+  await placeSpawn()
+  S().cancel()
+  useCyberspace.setState({ scaleExp: 0 })
+  useNudge.setState({ open: false })
+  viewTap.pending = null
+})
+afterEach(() => { setFingerInput(false); S().clearFocus() })
+
+describe('VIEW with a finger: the pad behind NUDGE, no CAMERA spheres', () => {
+  it('a finger in VIEW: the pad shut behind NUDGE, the row on MAIN\'s slots, no spheres', () => {
+    setFingerInput(true)
+    S().viewHere()
+    const els = tree(TouchControls)
+    const pad = find(els, 'touchpad')!
+    expect(has(pad, 'touchpad--nudge')).toBe(true)
+    expect(has(pad, 'is-open')).toBe(false)
+    expect(find(els, 'nudgebtn')).toBeDefined()
+    expect(has(find(els, 'touchops')!, 'touchops--viewdock')).toBe(true)
+    expect(find(els, 'terraindock--view')).toBeDefined()
+    expect(renderToString(createElement(ViewFlyButtons))).toBe('')
+    // Shut means not drawn; the arrows, opened, are 44px keys over NUDGE.
+    expect(rule('.app .touchpad.touchpad--nudge:not(.is-open)')).toContain('display: none;')
+    expect(rule('.app .touchpad.touchpad--nudge')).toContain('grid-template-columns: repeat(3, 44px);')
+    expect(rule('.nudgebtn')).toContain('height: 44px;')
+  })
+
+  it('a mouse in VIEW: the pad open as it was, the spheres there, no NUDGE', () => {
+    setFingerInput(false)
+    S().viewHere()
+    const els = tree(TouchControls)
+    expect(has(find(els, 'touchpad')!, 'touchpad--nudge')).toBe(false)
+    expect(find(els, 'nudgebtn')).toBeUndefined()
+    expect(has(find(els, 'touchops')!, 'touchops--viewdock')).toBe(false)
+    expect(renderToString(createElement(ViewFlyButtons))).toContain('class="flyorbs"')
+  })
+
+  it('a finger outside VIEW: nothing changes (no NUDGE at your head)', () => {
+    setFingerInput(true)
+    const els = tree(TouchControls)
+    expect(find(els, 'nudgebtn')).toBeUndefined()
+    expect(has(find(els, 'touchpad')!, 'touchpad--nudge')).toBe(false)
+  })
+})
+
+describe('NUDGE', () => {
+  it('opens the pad, whose arrows move the cursor and whose step changes the zoom, and shuts it again', () => {
+    setFingerInput(true)
+    S().viewHere()
+    press(find(tree(TouchControls), 'nudgebtn')!)
+    expect(useNudge.getState().open).toBe(true)
+    const els = tree(TouchControls)
+    expect(has(find(els, 'touchpad')!, 'is-open')).toBe(true)
+    expect(find(els, 'nudgebtn')!.props['aria-pressed']).toBe(true)
+    // The six arrows and the step: the pad's own keys.
+    for (const cell of ['away', 'up', 'toward', 'left', 'right', 'down', 'zoomout', 'zoomin']) expect(find(els, `touchpad__key--${cell}`)).toBeDefined()
+    expect(find(els, 'touchpad__hub')).toBeDefined()
+    const before = { ...S().cursor }
+    const up = find(els, 'touchpad__key--up')!
+    ;(up.props.onPointerDown as (e: unknown) => void)({ preventDefault: () => {}, stopPropagation: () => {}, pointerId: 1, currentTarget: { setPointerCapture: () => {} } })
+    ;(up.props.onPointerUp as ((e: unknown) => void) | undefined)?.({ pointerId: 1 })
+    const after = S().cursor
+    expect(after).not.toEqual(before)
+    const moved = (['x', 'y', 'z'] as const).filter((a) => after[a] !== before[a])
+    expect(moved).toHaveLength(1)
+    press(find(tree(TouchControls), 'nudgebtn')!)
+    expect(useNudge.getState().open).toBe(false)
+  })
+})
+
+describe('the lit VIEW in MAIN\'s VIEW slot', () => {
+  it('columns 8 and 9 of the same nine-slot row, RECALL in 6 and 7, TERRAIN (BACK) in 4 and 5', () => {
+    expect(rule('.app .touchops.touchops--viewdock > .touchops__commit')).toContain('grid-column: 8 / span 2;')
+    expect(rule('.terraindock__btn--view')).toContain('grid-column: 8 / span 2;')
+    expect(rule('.app .touchops.touchops--viewdock > .touchops__cancel')).toContain('grid-column: 6 / span 2;')
+    expect(rule('.app .touchops.touchops--viewdock > .touchops__back')).toContain('grid-column: 4 / span 2;')
+    const row = rule('.app .touchops.touchops--viewdock')
+    expect(row).toContain('grid-template-columns: repeat(9, var(--dock-slot));')
+    expect(row).toContain('left: calc(50% - var(--dock-w) / 2);')
+    expect(row).toContain('width: var(--dock-w);')
+    // The same slot rhythm as MAIN's row.
+    const main = rule('.app:has(.terrainview)'), view = rule('.app:has(.terraindock--view)')
+    for (const v of ['--dock-slot', '--dock-gap', '--dock-row', '--dock-bottom', '--dock-w']) {
+      const line = (b: string) => b.split('\n').find((l) => l.trim().startsWith(`${v}:`))?.trim()
+      expect(line(view)).toBe(line(main))
+    }
+  })
+})
+
+describe('a tap puts the cursor there', () => {
+  it('a shard: the cursor onto its cell first, and the card once the cursor is there', () => {
+    setFingerInput(true)
+    S().viewHere()
+    const at = { ...S().cursor, x: S().cursor.x + 5n }
+    expect(shardTapMovesCursor(at)).toBe(true)
+    expect(S().cursor).toEqual(at)
+    // The cursor on it already: the tap is the shard's own (its card).
+    expect(shardTapMovesCursor(at)).toBe(false)
+  })
+
+  it('a shard with a mouse, or outside VIEW: the card as always', () => {
+    S().viewHere()
+    expect(shardTapMovesCursor({ ...S().cursor, x: S().cursor.x + 5n })).toBe(false)
+    S().clearFocus()
+    setFingerInput(true)
+    expect(shardTapMovesCursor({ ...S().cursor, x: S().cursor.x + 5n })).toBe(false)
+  })
+
+  it('empty space or a block: the cell the scene worked out, placed once no shard claimed the click', () => {
+    setFingerInput(true)
+    S().viewHere()
+    expect(viewTouchNow()).toBe(true)
+    const to = { ...S().cursor, y: S().cursor.y + 3n }
+    viewTap.pending = to
+    const p = takeViewTap()
+    expect(p).toEqual(to)
+    expect(takeViewTap()).toBeNull()
+    expect(placeViewCursor(p!)).toBe(true)
+    expect(S().cursor).toEqual(to)
+  })
+
+  it('never outside VIEW', () => {
+    setFingerInput(true)
+    expect(viewTouchNow()).toBe(false)
+    expect(placeViewCursor({ ...S().cursor, y: S().cursor.y + 3n })).toBe(false)
+  })
+})
+
+describe('the plane under the compass', () => {
+  it('in VIEW the D-SPACE / I-SPACE button; in first person only the letter on the compass\'s corner', () => {
+    setFingerInput(true)
+    S().viewHere()
+    expect(renderToString(createElement(PlaneChip))).toContain('planechip')
+    S().clearFocus()
+    useCyberspace.setState({ walking: true })
+    const html = renderToString(createElement(PlaneChip))
+    useCyberspace.setState({ walking: false })
+    expect(html).toContain('planeletter')
+    expect(html).not.toContain('planechip')
+  })
+})
+
+describe('GOAL only in VIEW, and only with the cursor off your avatar', () => {
+  it('follows the rule as the cursor moves', () => {
+    expect(goalButtonState(S(), null)).toBeNull()
+    useCyberspace.setState({ cursor: { ...S().position, x: S().position.x + 4n } })
+    // Off your avatar but not in VIEW: hidden.
+    expect(goalButtonState(S(), null)).toBeNull()
+    S().cancel()
+    S().viewHere()
+    expect(goalButtonState(S(), null)).toBeNull()
+    setFingerInput(true)
+    placeViewCursor({ ...S().cursor, x: S().cursor.x + 4n })
+    expect(goalButtonState(S(), null)).not.toBeNull()
+  })
+})

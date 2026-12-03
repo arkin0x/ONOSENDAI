@@ -14,6 +14,7 @@ import { useFrame } from '@react-three/fiber'
 import type { Group, Material, Object3D } from 'three'
 import { GRID_RADIUS, itemCentre, type Position, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
+import { shardTapMovesCursor } from '../hooks/useViewTouch'
 import { useCeremony } from '../store/useCeremony'
 import { editingId, useShards, type WorldItem } from '../store/useShards'
 import { WALL_BREATH_SECONDS } from './Rooms'
@@ -483,7 +484,12 @@ const PlacedShardBody = memo(function PlacedShardBody({ shardKey, shard, trusted
   const dim = useBuildDimmed(occludes && !moving ? shardKey : undefined, drawn)
   // Its placed objects are drawn within the scene's budget, by trust and nearest first (scene/meshBudget.ts).
   const budget = useMemo(() => ({ key: shardKey, trusted, centre, scale }), [shardKey, trusted, centre, scale])
-  const tap = useCallback(() => useShards.getState().selectSecret(shardKey), [shardKey])
+  // VIEW with a finger: the first tap puts the cursor on the shard's cell, a tap with the cursor already there opens it
+  // (hooks/useViewTouch.ts shardTapMovesCursor).
+  const tap = useCallback(() => {
+    if (shardTapMovesCursor(useShards.getState().drawnItems().find((w) => w.key === shardKey)?.at ?? null)) return
+    useShards.getState().selectSecret(shardKey)
+  }, [shardKey])
   const softMoving = useMemo(() => moving && softModel(shard), [moving, shard])
   // Moving (EDIT): drawn as a ghost is, with ordinary blending, since a world
   // face writes its colour opaque whatever its opacity (ShardMesh TAG_BLEND),

@@ -24,10 +24,10 @@
  * chunk as a gold star (at the rim, pointing out, when it is further than
  * the map) and the black sun on the rim where it lies. Then the
  * actions, half-width pairs as the CREATE panel's:
- *   - NAVIGATE plans the trip there with GOAL (store/useGoal.ts planTo), as
- *     GOAL beside the star does: nothing is signed or paid by planning, and
- *     SET on the GOAL chip lines up the walk or the ride with its usual
- *     confirmation.
+ *   - NAVIGATE sets the destination there with GOAL (store/useGoal.ts
+ *     planTo), as GOAL beside the star does, in one press with no chip to
+ *     confirm it (owner, 2026-12-01): the walk lined up on the cursor, or the
+ *     ride's exit stop as the HYPERSPACE destination. Nothing is signed or paid.
  *   - SET WAYPOINT: the gold beacon over the chunk in the world
  *     (scene/StarredChunkMarks.tsx).
  *   - HUD TARGET: the marker on screen with the distance, pinned to the
@@ -57,7 +57,6 @@ import { Chamfer } from '../hud/ui/Chamfer'
 import { Stacked, leaveModals, useModalStack } from '../hud/modalStack'
 import { useCyberspace } from '../store/useCyberspace'
 import { useGoal } from '../store/useGoal'
-import { BRIEF_TOAST_MS, useToast } from '../store/useToast'
 import {
   expireUndo, nudgeStarred, renameChunk, setHudTarget, setWaypoint, undoRemove, unstarChunk, useStarredChunks, type ChunkGuide,
 } from '../store/starredChunks'
@@ -264,10 +263,9 @@ function ChunkView({ e, w, plane, guide, sun }: { e: StarEntry; w: Where | null;
   const navigate = (): void => {
     const c = parseChunkKey(e.c)
     if (!c) return
-    useGoal.getState().planTo(chunkCentre(c), c.plane as Plane, name)
     closeSavedChunks()
     leaveModals()
-    useToast.getState().show({ label: `Trip planned to ${name}`, meta: 'SET on the GOAL chip lines it up. Nothing moves until you go.', mark: 'goal', ms: BRIEF_TOAST_MS })
+    useGoal.getState().planTo(chunkCentre(c), c.plane as Plane, name)
   }
   const save = (): void => { renameChunk(e.c, draft); setEditing(false) }
   return (

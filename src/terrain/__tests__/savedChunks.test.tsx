@@ -11,7 +11,8 @@
  * - MINING's SAVED CHUNKS button and the list: name, finds, date, distance;
  * - the arrows from where the live camera looks, turning with it alone;
  * - a chunk's view: where it is, NAVIGATE
- *   planning GOAL, SET WAYPOINT and HUD TARGET on and off, RENAME, REMOVE with
+ *   setting the destination with GOAL in one press (no SET or X chip, no
+ *   toast), SET WAYPOINT and HUD TARGET on and off, RENAME, REMOVE with
  *   UNDO in its place;
  * - the HUD TARGET in the target list, in gold, in its own plane only.
  */
@@ -44,6 +45,8 @@ import { CARD_WATCH_MS, closeSurveyCard, openSurveyCard, resetSurveyCards } from
 import { setTerrainSession, terrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useGoal } from '../../store/useGoal'
+import { useHyperspace } from '../../store/useHyperspace'
+import { useToast } from '../../store/useToast'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
 import { TerrainWorld } from '../../lib/terrain/world'
 import { CELLS, chunkKey, idx, type ChunkBase } from '../../lib/terrain/coords'
@@ -250,7 +253,7 @@ describe('SAVED CHUNKS', () => {
     }
   })
 
-  it('a chunk\'s view: where it is, NAVIGATE plans GOAL there, WAYPOINT and HUD TARGET each toggle, REMOVE leaves UNDO in its place', async () => {
+  it('a chunk\'s view: where it is, NAVIGATE sets GOAL there, WAYPOINT and HUD TARGET each toggle, REMOVE leaves UNDO in its place', async () => {
     const key = at(1, 2, 3)
     starChunk(key, snap())
     starChunk(at(0, 0, 9), snap())
@@ -303,20 +306,33 @@ describe('SAVED CHUNKS', () => {
     }
   })
 
-  it('NAVIGATE plans the trip to the chunk\'s centre with GOAL, signing nothing, and leaves the modals', async () => {
+  it('NAVIGATE sets the destination at the chunk\'s centre in one press, signing nothing, with no toast, and leaves the modals', async () => {
     const key = at(1, 0, 2)
     starChunk(key, snap())
     openSavedChunks(key)
+    // The line synced with no stops on it: the trip is a walk.
+    const sync = { ...useHyperspace.getState().sync }
+    useHyperspace.setState({ sync: { ...sync, status: 'ready' }, tipHeight: 0 })
+    useToast.setState({ toast: null })
+    const head = { ...useCyberspace.getState().position }
+    const events = useCyberspace.getState().events.length
     const m = await mount(createElement(SavedChunks))
     try {
       await m.press('NAVIGATE')
+      const centre = { x: BASE.x + 32n + 16n, y: BASE.y + 16n, z: BASE.z + 64n + 16n }
       const goal = useGoal.getState().goal
-      expect(goal?.target).toEqual({ x: BASE.x + 32n + 16n, y: BASE.y + 16n, z: BASE.z + 64n + 16n })
+      expect(goal?.target).toEqual(centre)
       expect(goal?.plane).toBe(0)
       expect(goal?.label).toBe('Glowcore ×2, Cinderrock ×40')
+      // Set at once: the cursor (the hop's destination) is on the chunk's centre; nothing moved or signed.
+      expect(useCyberspace.getState().cursor).toEqual(centre)
+      expect(useCyberspace.getState().position).toEqual(head)
+      expect(useCyberspace.getState().events.length).toBe(events)
+      expect(useToast.getState().toast).toBeNull()
       expect(useSavedChunksUi.getState().open).toBe(false)
     } finally {
       await m.unmount()
+      useHyperspace.setState({ sync, tipHeight: null })
     }
   })
 })

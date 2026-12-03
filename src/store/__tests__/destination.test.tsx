@@ -73,7 +73,7 @@ describe('the destination button', () => {
   })
 })
 
-describe("GOAL's SET", () => {
+describe('GOAL on a ride plan', () => {
   const stop = (height: number) => ({ height, kind: 'port' as const, coord: (1n << 200n) + BigInt(height), distance: 3 })
   const ridePlan = { kind: 'ride' as const, directDistance: 80, station: stop(2), exit: stop(7), blocks: 5 }
 
@@ -91,5 +91,7 @@ describe("GOAL's SET", () => {
     useGoal.getState().aim()
     expect(useHyperspace.getState().destination).toBe(4)
     expect(toast()?.label).toBe('Destination is block 4')
+    // Nothing was set, so the press leaves no goal behind.
+    expect(useGoal.getState().goal).toBeNull()
   })
 })

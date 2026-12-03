@@ -79,7 +79,7 @@ export function planGoal(input: GoalInput): GoalPlan {
   return { kind: 'ride', directDistance, station, exit, blocks: rideBlocks(station.height, exit.height).length }
 }
 
-/** One line for the GOAL chip: what the trip is, in the words the HYPERSPACE panel uses. */
+/** One line saying what the trip is, in the words the HYPERSPACE panel uses. */
 export function goalSummary(plan: GoalPlan): string {
   if (plan.kind === 'loading') return `Finding the stop nearest it (the line is still syncing). Direct: h${plan.directDistance} away.`
   if (plan.kind === 'direct') return `Walk there: h${plan.directDistance} away${plan.exit ? `, nearer than any stop (block ${plan.exit.height} is h${plan.exit.distance} from it)` : ''}.`

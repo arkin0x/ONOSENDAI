@@ -28,7 +28,6 @@ import { AgentTalkHost } from './hud/AgentTalk'
 import { useAgentDmWatch } from './hooks/useAgentDmWatch'
 import { NearbyChip } from './hud/NearbyChip'
 import { NowPlayingChip, SoundChip } from './hud/NowPlaying'
-import { GoalChip } from './hud/GoalChip'
 import { watchNearbyReturn } from './lib/nearbyReturn'
 import { watchDoorReturn } from './lib/doorReturn'
 import { startCoordRoute, watchCoordRouteHistory } from './store/useCoordRoute'
@@ -488,8 +487,6 @@ export default function App(): JSX.Element {
               <BrokenChainChip />
               {/* Your head is inside a game ONOSENDAI plays, off screen: tap to go back in (DECK-0002 §7). */}
               <GameChip />
-              {/* The trip GOAL planned, until it is cleared (useGoal.ts). */}
-              <GoalChip />
               {/* A portal near you, its ENTER, or the RETURN PORTAL offer after arriving (store/usePortals.ts). */}
               <PortalChip />
               {/* The room you stand in, if you opened it: SHOW breathes its outline again (hud/RoomChip.tsx). */}

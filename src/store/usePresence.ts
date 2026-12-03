@@ -13,6 +13,10 @@
  * tags and OR within one, so one subscription on the three axis tags, each
  * listing your sector and its two neighbors, returns every action landing in
  * the 27 sectors around you. One filter, reissued when you cross a sector.
+ * Its answer is only the newest matches, and one busy person (most often
+ * you) can fill it, so a full answer is asked again by author
+ * (lib/presenceScan.ts), and a search no relay finished is asked again
+ * until one does (runScan).
  *
  * Each author's newest action says where they are: the position it leaves
  * them at, which for an enter-virtual is where they entered a game from
@@ -47,7 +51,8 @@ import { ACTION_KIND, parseAction, type NostrEvent, type ActionType, type Action
 import type { Plane } from 'cyberspace-core'
 import { PLACING_ACTIONS } from '../lib/chains'
 import { cachedVerdict, forgetNeighborChains, forgetNeighborEvents, readChain, type ChainVerdict } from '../lib/neighborChains'
-import { query, queryEach, subscribe } from '../lib/relay'
+import { onResume, queryEach, subscribe } from '../lib/relay'
+import { forgetActors, knownActors, scanNeighborhood } from '../lib/presenceScan'
 import type { Position } from '../lib/space'
 import { useCyberspace, type SpectateState } from './useCyberspace'
 import { useChat } from './useChat'
@@ -72,8 +77,6 @@ export interface Person {
   frozen?: boolean
 }
 
-/** Newest actions fetched when a neighborhood is entered. */
-export const BACKFILL_LIMIT = 500
 /** A person not heard from for this long is asked about before being kept. */
 export const CONFIRM_AFTER_S = 10 * 60
 /** How often the sweep that confirms quiet people runs. */
@@ -191,7 +194,7 @@ interface PresenceState {
   people: Record<string, Person>
   /** The sector the feed is anchored to, or null before the first. */
   sector: string | null
-  /** True while the neighborhood's backfill is in flight. */
+  /** True until the neighborhood's search has finished: SCANNING, not NOBODY. */
   loading: boolean
   /** People first seen after the backfill finished: arrivals, not history. */
   arrivals: number
@@ -406,7 +409,14 @@ export async function checkChain(pubkey: string): Promise<void> {
   if (v) applyVerdict(pubkey, v)
 }
 
-/** Enter the neighborhood around `at`: forget the old one, fetch, then listen. */
+/**
+ * Enter the neighborhood around `at`: keep whoever is still in it, fetch,
+ * then listen. Someone already here who is still within the 27 sectors
+ * after a crossing stays, as do the people kept on the device; the search
+ * only adds to them (ingest takes the newest action per person), so a later
+ * answer that is partial or empty never takes anyone away. Only an action
+ * that stands elsewhere does (ingest, the confirmation, the sweep).
+ */
 async function enter(at: Position): Promise<void> {
   const key = sectorKey(at)
   if (usePresence.getState().sector === key) return
@@ -414,9 +424,13 @@ async function enter(at: Position): Promise<void> {
   stopLive = null
   for (const [pk, d] of departed) if (inNeighborhood(d.position, at)) departed.delete(pk)
   // Seeded from the device, so the people last seen here are drawn before
-  // the relay answers; the backfill and the live feed refresh them.
-  const seeded = loadPresenceCache(useCyberspace.getState().identity.pubkey, at)
-  usePresence.setState({ sector: key, people: seeded, loading: true })
+  // the relay answers; the search and the live feed refresh them.
+  const people: Record<string, Person> = loadPresenceCache(useCyberspace.getState().identity.pubkey, at)
+  for (const p of Object.values(usePresence.getState().people)) {
+    if (!inNeighborhood(p.position, at)) continue
+    if (!people[p.pubkey] || people[p.pubkey].lastActive <= p.lastActive) people[p.pubkey] = p
+  }
+  usePresence.setState({ sector: key, people, loading: true })
   // The watch on them starts now, not when the set of people next changes:
   // after a reload that finds the same people, it never would.
   watchPeople()
@@ -427,20 +441,94 @@ async function enter(at: Position): Promise<void> {
     if (usePresence.getState().sector !== key) return
     usePresence.getState().ingest(ev)
   })
+  scanned = null
+  retries = 0
+  await runScan(key)
+}
+
+/** Wait before asking again after a search no relay finished, by try; the last one repeats until a search finishes. */
+export const RETRY_MS = [2_000, 5_000, 10_000, 20_000, 40_000]
+/** How often the open list asks again for anyone new nearby. */
+export const REFRESH_MS = 60_000
+/** Seconds a catch-up reaches back past the last finished search. */
+const CATCH_UP_OVERLAP_S = 60
+
+/** The sector whose search last finished, and when it started (seconds). */
+let scanned: { key: string; at: number } | null = null
+/** Bumped by each search, so one overtaken by a newer search or a crossing stops applying what it reads. */
+let scanToken = 0
+let scanning = false
+let retries = 0
+let retryHandle: ReturnType<typeof setTimeout> | null = null
+let stopResume: (() => void) | null = null
+
+/**
+ * Search the neighborhood `key` (lib/presenceScan.ts): everyone whose newest
+ * action here is in hand, however many actions one busy person made. A
+ * catch-up after a finished search asks only from that search on. Not
+ * finished (no relay answered, or one question went unanswered: a cold
+ * start, a resume, a refused REQ), it is asked again after RETRY_MS, and
+ * `loading` stays on, so the list says SCANNING rather than NOBODY until a
+ * search has really finished.
+ */
+async function runScan(key: string): Promise<void> {
+  if (retryHandle) { clearTimeout(retryHandle); retryHandle = null }
+  const token = ++scanToken
+  scanning = true
+  const gen = generation
+  const live = (): boolean => token === scanToken && gen === generation && usePresence.getState().sector === key
+  const startedAt = Math.floor(Date.now() / 1000)
+  const catchUp = scanned?.key === key ? scanned.at - CATCH_UP_OVERLAP_S : undefined
+  const me = useCyberspace.getState().identity.pubkey
+  let complete = false
   try {
-    const events = await query({ ...filter, limit: BACKFILL_LIMIT })
-    if (usePresence.getState().sector !== key) return
-    for (const ev of events) usePresence.getState().ingest(ev)
+    const res = await scanNeighborhood({
+      filter: neighborhoodFilter(useCyberspace.getState().position),
+      since: catchUp,
+      me,
+      skip: new Set(Object.keys(usePresence.getState().people)),
+      actors: () => knownActors((f) => queryEach(f)),
+      ask: (f) => queryEach(f),
+      onEvents: (events) => { if (live()) for (const ev of events) usePresence.getState().ingest(ev) },
+      // Overtaken (a crossing, the provisional spawn giving way to the real chain head): no more questions.
+      stopped: () => !live(),
+    })
+    complete = res.complete
   } catch {
-    /* the live feed still stands */
+    /* the live feed still stands; asked again below */
   } finally {
-    if (usePresence.getState().sector === key) usePresence.setState({ loading: false })
+    if (token === scanToken) scanning = false
   }
-  // Everyone here now came from the device or from the backfill, and
+  if (!live()) return
+  if (!complete) {
+    // Asked again until it finishes, the wait growing to the last step and staying there; `loading` stays on all the while.
+    const wait = RETRY_MS[Math.min(retries++, RETRY_MS.length - 1)]
+    retryHandle = setTimeout(() => { retryHandle = null; if (live()) void runScan(key) }, wait)
+    return
+  }
+  retries = 0
+  const first = scanned?.key !== key
+  scanned = { key, at: startedAt }
+  usePresence.setState({ loading: false })
+  // Everyone here now came from the device or from the search, and
   // neither says their action is still their newest: someone who left
   // since would be drawn where they last stood until the sweep reached
   // them, minutes later, on every reload (arkinox, 2026-10-21).
-  if (usePresence.getState().sector === key) await confirmPresent()
+  if (first) await confirmPresent()
+}
+
+/**
+ * Ask again now: the whole search if the last one never finished, else only
+ * for actions since it. The open SECTOR list calls this when it opens and
+ * every REFRESH_MS while open, and a return from the background does too.
+ * Nothing while a search is already out.
+ */
+export function refreshPresence(): void {
+  const key = usePresence.getState().sector
+  if (!started || key === null || scanning) return
+  // Never finished here: the whole search again, the list back on SCANNING.
+  if (scanned?.key !== key) { retries = 0; usePresence.setState({ loading: true }) }
+  void runScan(key)
 }
 
 /** Most events the confirmation after a backfill asks for. */
@@ -632,6 +720,7 @@ export function startPresence(): void {
     if (s.spectate && s.spectate.actions !== prev.spectate?.actions) takeSpectated(s.spectate)
   })
   sweepHandle = setInterval(() => { void sweep() }, SWEEP_EVERY_MS)
+  stopResume = onResume(refreshPresence)
   // Kept on the device a moment after each change, not on every ingest.
   stopSaving = usePresence.subscribe((st, prev) => {
     if (st.people === prev.people) return
@@ -658,6 +747,14 @@ export function stopPresence(): void {
   stopLive?.()
   stopLive = null
   if (sweepHandle) { clearInterval(sweepHandle); sweepHandle = null }
+  stopResume?.()
+  stopResume = null
+  if (retryHandle) { clearTimeout(retryHandle); retryHandle = null }
+  scanned = null
+  scanning = false
+  retries = 0
+  scanToken++
+  forgetActors()
   stopSaving?.()
   stopSaving = null
   stopFollowing?.()

@@ -16,7 +16,7 @@ import { useEffect, useState } from 'react'
 import { ModalClose } from './ui/ModalClose'
 import { Users } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
-import { sectorKey, sectorPeople, usePresence, type Person } from '../store/usePresence'
+import { REFRESH_MS, refreshPresence, sectorKey, sectorPeople, usePresence, type Person } from '../store/usePresence'
 import { useChat } from '../store/useChat'
 import { useProfile } from '../hooks/useProfile'
 import { ProfilePic, ProfileTap } from './ProfileBadge'
@@ -111,6 +111,13 @@ export function PresenceChip(): JSX.Element | null {
   useEffect(() => { if (away) setOpen(false) }, [away])
   // The open list is a chip on the Escape stack (arkinox, 2026-10-01).
   useEscape('chip', open, () => setOpen(false))
+  // Open, the list asks again at once and every REFRESH_MS: for anyone new nearby, or the whole search if it never finished.
+  useEffect(() => {
+    if (!open) return
+    refreshPresence()
+    const t = window.setInterval(refreshPresence, REFRESH_MS)
+    return () => window.clearInterval(t)
+  }, [open])
   // Lit for a few seconds after an arrival, then back to plain.
   const [lit, setLit] = useState(false)
   useEffect(() => {

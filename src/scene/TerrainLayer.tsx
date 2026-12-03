@@ -49,7 +49,7 @@ import {
   BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, EdgesGeometry, Group, InterleavedBuffer, InterleavedBufferAttribute, LineBasicMaterial, Matrix4, Mesh,
   MeshBasicMaterial, Raycaster, Vector2, Vector3, type Data3DTexture, type LineSegments, type Object3D, type Ray, type ShaderMaterial,
 } from 'three'
-import { airRefusal, cellInReach, slotInReach, surveyTarget, terrainSession, useTerrain, type AirAim, type TerrainSession } from '../store/useTerrain'
+import { airRefusal, cellInReach, headNow, offsetOf, slotInReach, surveyTarget, terrainSession, useTerrain, type AirAim, type TerrainSession } from '../store/useTerrain'
 import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare'
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
@@ -60,7 +60,8 @@ import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
 import { blockKind, solid as isSolid } from '../lib/terrain/blocks'
 import { lightTables, shadedColumns } from '../lib/terrain/light'
 import { terrainInput } from '../terrain/terrainInput'
-import { lightTexture, makeTerrainMaterial } from '../terrain/terrainMaterial'
+import { blockDropped, chunkDrawn, lightTexture, makeTerrainMaterial, type FieldReach } from '../terrain/terrainMaterial'
+import { headlampUniforms } from './headlamp'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { alignedOrigin } from '../store/useCyberspace'
 import type { Position, ViewAxes } from '../lib/space'
@@ -209,9 +210,19 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const lightFlight = useRef(new Set<ChunkSlot>())
   /** Chunks drawn for the first time while Block shading is on, hidden until their light comes. */
   const waiting = useRef(new Set<ChunkSlot>())
+  /** You, in cs offsets (your gibson's centre), as the edge of the blocks held is measured from. */
+  const youAt = useRef<[number, number, number]>([0, 0, 0])
+  const reach = useRef<FieldReach>({ fogNear: 0, fogFar: 0, fogColor: new Color(0, 0, 0), lampReach: null, youCell: youAt.current })
+  /** The head `youAt` was last worked out from, and in which field: worked out again only when either changes. */
+  const youFrom = useRef<{ head: unknown; field: unknown }>({ head: null, field: null })
+  /** A chunk's meshes shown unless it waits for its light or lies wholly past the edge of the blocks held round you (all background there). */
+  const showChunk = (slot: ChunkSlot, ms: readonly Mesh[] = meshes.current.get(slot) ?? []): void => {
+    const on = !waiting.current.has(slot) && chunkDrawn(slot.off, youAt.current)
+    for (const m of ms) m.visible = on
+  }
   const reveal = (slot: ChunkSlot): void => {
     if (!waiting.current.delete(slot)) return
-    for (const m of meshes.current.get(slot) ?? []) m.visible = true
+    showChunk(slot)
   }
   const shaded = useRef(new WeakMap<ChunkSlot, { version: number; cols: Uint8Array }>())
   /** When a chunk's light was first held back for neighbours still to come. */
@@ -241,10 +252,32 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     l.tex.dispose(); l.material.dispose(); l.clearMaterial.dispose()
     lights.current.delete(slot)
   }
+  /**
+   * A chunk's materials with no light of its own (full light: Block shading
+   * off, or before its light comes): its own pair all the same, so the shader
+   * knows where the chunk is and can drop its blocks at the edge
+   * (terrain/terrainMaterial.ts). One program with every other chunk's.
+   */
+  const plain = useRef(new Map<ChunkSlot, { material: ShaderMaterial; clearMaterial: ShaderMaterial }>())
+  const dropPlain = (slot: ChunkSlot): void => {
+    const p = plain.current.get(slot)
+    if (!p) return
+    p.material.dispose(); p.clearMaterial.dispose()
+    plain.current.delete(slot)
+  }
+  /** The materials a chunk draws with now: its light's, or its plain pair. */
+  const matsFor = (slot: ChunkSlot): { material: ShaderMaterial; clearMaterial: ShaderMaterial } => {
+    const lit = lights.current.get(slot)
+    if (lit) return lit
+    let p = plain.current.get(slot)
+    if (!p) { p = made.forChunk(null, slot.off); plain.current.set(slot, p) }
+    return p
+  }
   useEffect(() => () => {
     for (const ms of meshes.current.values()) for (const m of ms) m.geometry.dispose()
     meshes.current.clear()
     for (const slot of [...lights.current.keys()]) dropLight(slot)
+    for (const slot of [...plain.current.keys()]) dropPlain(slot)
     made.dispose()
   }, [made])
   useFrame((state) => {
@@ -257,6 +290,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       for (const ms of meshes.current.values()) for (const m of ms) { g.remove(m); m.geometry.dispose() }
       meshes.current.clear()
       for (const slot of [...lights.current.keys()]) dropLight(slot)
+      for (const slot of [...plain.current.keys()]) dropPlain(slot)
       waiting.current.clear()
       field.current = s
       seen.current = -1
@@ -268,7 +302,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!s || !show) return
     const layers = useLayers.getState()
     const shading = layers.blockShading
-    made.setView(2 ** -zoom, layers.glow, shading, layers.headlamp)
+    const unit = 2 ** -zoom
+    made.setView(unit, layers.glow, shading, layers.headlamp)
     if (shading !== shadingWas.current) {
       shadingWas.current = shading
       seen.current = -1
@@ -276,7 +311,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         // Off: nothing waits, and no light is kept; on again, every chunk's light is worked out afresh.
         for (const slot of [...waiting.current]) reveal(slot)
         for (const slot of [...lights.current.keys()]) dropLight(slot)
-        for (const ms of meshes.current.values()) for (const m of ms) m.material = m.renderOrder ? made.clearMaterial : made.material
+        for (const [slot, ms] of meshes.current) { const p = matsFor(slot); for (const m of ms) m.material = m.renderOrder ? p.clearMaterial : p.material }
         for (const slot of s.world.slots) if (slot.blocks) slot.lightDirty = true
       }
     }
@@ -293,8 +328,32 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       waiting.current.delete(slot)
     }
     for (const slot of [...lights.current.keys()]) if (s.world.chunks.get(slot.off.join(',')) !== slot || !slot.blocks) dropLight(slot)
+    for (const slot of [...plain.current.keys()]) if (!meshes.current.has(slot) && !inFlight.current.has(slot)) dropPlain(slot)
     if (replace) for (const [slot, ms] of meshes.current) for (const m of ms) { fieldMatrix(s, axes, zoom, m.matrix, [32 * slot.off[0], 32 * slot.off[1], 32 * slot.off[2]]); m.matrixWorldNeedsUpdate = true }
     if (replace) fieldMatrix(s, axes, zoom, heldField.current)
+    // How far the blocks are seen: the scene's fog and the shards' headlamp (what every shard wears), and the edge of the blocks held round you.
+    const head = headNow()
+    const at = youAt.current
+    let moved = false
+    if (head !== youFrom.current.head || s !== youFrom.current.field) {
+      youFrom.current.head = head; youFrom.current.field = s
+      const you = offsetOf(s, head)
+      moved = you[0] + 0.5 !== at[0] || you[1] + 0.5 !== at[1] || you[2] + 0.5 !== at[2]
+      at[0] = you[0] + 0.5; at[1] = you[1] + 0.5; at[2] = you[2] + 0.5
+    }
+    const r = reach.current
+    const fog = state.scene.fog as { near?: number; far?: number; color?: Color } | null
+    if (fog && typeof fog.near === 'number' && typeof fog.far === 'number' && fog.far > fog.near) {
+      r.fogNear = fog.near / unit
+      r.fogFar = fog.far / unit
+      if (fog.color) r.fogColor.copy(fog.color)
+    } else {
+      // No fog in the scene: none on the blocks either, as none on the shards.
+      r.fogNear = 1e9; r.fogFar = 2e9
+    }
+    r.lampReach = headlampUniforms.uHeadlamp.value > 0.5 ? headlampUniforms.uHeadlampReach.value : null
+    made.setReach(r)
+    if (moved) for (const [slot, ms] of meshes.current) showChunk(slot, ms)
     const st = useTerrain.getState()
     const ask = heldAsk.current
     ask.world = st.active ? s.world : null
@@ -325,7 +384,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         // First drawn with Block shading on: hidden until its light comes (a chunk meshed again while it waits keeps waiting).
         if (useLayers.getState().blockShading && !lit && (!old || waiting.current.has(slot))) waiting.current.add(slot)
         // The solid blocks, then the see-through ones (drawn after, blended over what is behind).
-        for (const [vertices, indices, material, order] of [[m.vertices, m.indices, lit?.material ?? made.material, 0], [m.clearVertices, m.clearIndices, lit?.clearMaterial ?? made.clearMaterial, 1]] as const) {
+        for (const [vertices, indices, material, order] of [[m.vertices, m.indices, matsFor(slot).material, 0], [m.clearVertices, m.clearIndices, matsFor(slot).clearMaterial, 1]] as const) {
           if (indices.length === 0) continue
           const geo = new BufferGeometry()
           const ib = new InterleavedBuffer(vertices, FLOATS_PER_VERTEX)
@@ -339,10 +398,10 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
           mesh.renderOrder = order
           fieldMatrix(s, axes, drawnScale(), mesh.matrix, [32 * slot.off[0], 32 * slot.off[1], 32 * slot.off[2]])
           mesh.name = `terrain-chunk-${slot.key}${order ? '-clear' : ''}`
-          mesh.visible = !waiting.current.has(slot)
           g.add(mesh)
           made2.push(mesh)
         }
+        showChunk(slot, made2)
         meshes.current.set(slot, made2)
       }, () => { inFlight.current.delete(slot); slot.dirty = true; seen.current = -1 })
     }
@@ -398,6 +457,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         const mats = made.forChunk(tex, slot.off)
         lights.current.set(slot, { tex, ...mats })
         for (const m of meshes.current.get(slot) ?? []) m.material = m.renderOrder ? mats.clearMaterial : mats.material
+        dropPlain(slot)
         reveal(slot)
       }, () => { lightFlight.current.delete(slot); slot.lightDirty = true; seen.current = -1 })
     }
@@ -414,6 +474,22 @@ const occInverse = new Matrix4()
 const occFrom = new Vector3()
 const occDir = new Vector3()
 const occPoint = new Vector3()
+
+/**
+ * `test` (a cell test for raycast.ts) narrowed to the blocks drawn: a block
+ * dropped at the edge of the blocks held round you (the shader's own rule,
+ * terrain/terrainMaterial.ts blockDropped, from the head as it stands now) is
+ * not drawn, so it takes no tap and hides nothing; every one drawn does. The
+ * cell is asked of `test` first, every time: the cursor's rule remembers what
+ * it has passed (raycast.ts aimTest). What blockOcclusion and VIEW's tap
+ * (ViewTapLayer.tsx) walk the blocks with.
+ */
+export function drawnOnly(s: Pick<TerrainSession, 'world'>, test: (i: number, j: number, k: number) => boolean): (i: number, j: number, k: number) => boolean {
+  const h = offsetOf(s, headNow())
+  const you: [number, number, number] = [h[0] + 0.5, h[1] + 0.5, h[2] + 0.5]
+  const cell: [number, number, number] = [0, 0, 0]
+  return (i, j, k) => { if (!test(i, j, k)) return false; cell[0] = i; cell[1] = j; cell[2] = k; return !blockDropped(cell, you) }
+}
 
 /**
  * How far along `ray` (render space, the scene's) the first block that hides
@@ -458,7 +534,8 @@ export function blockOcclusion(s: TerrainSession | null, axes: ViewAxes, ray: Ra
   // In TERRAIN, the cursor's own rule (aimTest), so a liquid in front hides a shard from taps exactly as it takes the
   // cursor's press: the nearest thing takes the tap, never both. Elsewhere only solid blocks hide (a shard in see-through water is tapped).
   const read = cellReaders(s)
-  const hides = useTerrain.getState().active ? aimTest(read.blockAt, start > 0) : read.solid
+  const test = useTerrain.getState().active ? aimTest(read.blockAt, start > 0) : read.solid
+  const hides = drawnOnly(s, test)
   const at: [number, number, number] = [o[0] + d[0] * start - 0.5, o[1] + d[1] * start - 0.5, o[2] + d[2] * start - 0.5]
   const hit = raycast(at, d as [number, number, number], leave - start, hides, start > 0 ? 'hit' : 'skip')
   if (!hit) return null

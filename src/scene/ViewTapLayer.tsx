@@ -10,7 +10,9 @@
  *   its own tap puts the cursor there. A ghost cursor only.
  * - On a block of your field (within MAX_TAP_CELLS of the cursor): the cell on
  *   the face the finger points at, the cell a placed block would fill (the
- *   cursor's ray rules, lib/terrain/raycast.ts). A ghost cursor only.
+ *   cursor's ray rules, lib/terrain/raycast.ts). A ghost cursor only. Only a
+ *   block drawn counts: one dropped at the edge of the blocks held round you
+ *   (TerrainLayer.tsx drawnOnly) neither catches the finger nor stands in its way.
  * - Anywhere else: the snapped work plane through the cursor (flat when the
  *   camera looks steeply down or up, else upright and facing the camera), a
  *   faint grid patch on it round a ghost cursor in the cell the tap lands in.
@@ -38,7 +40,7 @@ import { terrainSession } from '../store/useTerrain'
 import { tvIsOn } from '../store/tvOn'
 import { cellsFrom, cursorMovedBy, GRID_PATCH_CELLS, MAX_TAP_CELLS, viewTap, workPlaneAxis, workPlanePoint, type RenderAxis, type Vec3 } from '../lib/viewTap'
 import { placeViewCursor, viewTouchNow } from '../hooks/useViewTouch'
-import { cellReaders, drawnScale, fieldMatrix, fieldVisible } from './TerrainLayer'
+import { cellReaders, drawnOnly, drawnScale, fieldMatrix, fieldVisible } from './TerrainLayer'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { nearestTapClaim } from './TapTarget'
 
@@ -92,7 +94,7 @@ export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number,
     toward.set(o[0] + d[0], o[1] + d[1], o[2] + d[2]).applyMatrix4(inverse).sub(from)
     const camToCursor = Math.hypot(centre[0] - o[0], centre[1] - o[1], centre[2] - o[2])
     const reach = Math.min(1024, (camToCursor + MAX_TAP_CELLS) * 2 ** drawnScale())
-    const hit = raycast([from.x - 0.5, from.y - 0.5, from.z - 0.5], [toward.x, toward.y, toward.z], reach, aimTest(cellReaders(t).blockAt, true))
+    const hit = raycast([from.x - 0.5, from.y - 0.5, from.z - 0.5], [toward.x, toward.y, toward.z], reach, drawnOnly(t, aimTest(cellReaders(t).blockAt, true)))
     if (hit) {
       const w = t.world.origin
       const position: Position = {

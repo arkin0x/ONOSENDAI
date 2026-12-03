@@ -82,6 +82,29 @@ describe('a tap on a block', () => {
   })
 })
 
+describe('a tap toward the edge of the blocks held round you', () => {
+  it('lands on a block drawn there, and passes through the same block once its group is dropped (not drawn)', () => {
+    const side = axes.out.axis === 'z' ? axes.out.dir : 1
+    const cam = camera([0, 0, 10 * side], [0, 0, -5 * side])
+    // The head moved up the field's y, the cursor left where it is. A head in another chunk sends the field after it
+    // (store/useTerrain.ts follow), so the test field is laid again after each move.
+    const headAt = (n: bigint): void => {
+      useCyberspace.setState({ position: { x: ANCHOR.x, y: ANCHOR.y + n, z: ANCHOR.z } })
+      setTerrainSession(session())
+    }
+    // The finger's block (16, 16, 15) lies in the group centred on (18, 18, 14). 30 blocks up it is under 30 off:
+    // drawn, so the tap is the block's face cell, as at the cursor.
+    headAt(30n)
+    const drawn = aimViewTap(cam, canvas, SIZE / 2, SIZE / 2)!
+    expect(drawn.plane).toBeNull()
+    expect(off(drawn.position)).toEqual([0, 0, 0])
+    // 70 blocks up it is 68 off, past EDGE_FAR (64): dropped, so the tap meets the open space behind it.
+    headAt(70n)
+    const dropped = aimViewTap(cam, canvas, SIZE / 2, SIZE / 2)!
+    expect(dropped.plane).not.toBeNull()
+  })
+})
+
 describe('a tap in open space', () => {
   it('a level camera: the upright plane through the cursor, square to the camera', () => {
     const aim = aimViewTap(camera([0, 0, 12]), canvas, SIZE / 2 + 150, SIZE / 2 - 80)!

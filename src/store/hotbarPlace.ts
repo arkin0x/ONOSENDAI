@@ -180,6 +180,8 @@ function buildAt(at: Position, plane: Plane, fine: boolean): boolean {
 export function backToMain(): void {
   const r = useHotbarReturn.getState()
   if (!r.on) return
+  // Something lined up again since (a copy stood down, then a new deploy): its cards are up, and DONE or CANCEL still comes home.
+  if (useShards.getState().pending !== null) return
   useHotbarReturn.setState({ on: false, terrainFrom: null })
   if (currentPadMode() === 'terrain') return
   if (!enterTerrainMode()) return

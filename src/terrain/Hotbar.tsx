@@ -199,6 +199,8 @@ export function HotbarSlots({ view = false, build = false, after }: { view?: boo
   const where: HotbarWhere = build ? 'build' : view ? 'view' : 'main'
   // A target marker on the screen's edge stands clear of the hotbar at the bottom (hooks/useCover useGuard); BUILD's is in its top bar, which covers the scene already.
   const guardRef = useGuard(!build)
+  // A long press's menu, or a MOVE waiting, goes with its bar (TERRAIN left, VIEW shut): never a stale prompt on the next.
+  useEffect(() => () => useSlotMenu.setState({ open: null, moving: null }), [])
   return (
     <div ref={guardRef} className={`terrain-hotbar${where === 'main' ? '' : ` terrain-hotbar--${where}`}`} role="toolbar" aria-label="What you carry" data-chat-avoid={build ? undefined : true}>
       <SlotMenu />

@@ -19208,7 +19208,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   z-index: 5;
   pointer-events: none;
 }
-.terrain-viewbar .terrain-hotbar { position: relative; left: auto; bottom: auto; transform: none; translate: none; display: flex; gap: 2px; pointer-events: auto; }
+/* As strong as the rules for MAIN's bar beside the menu's columns (a grid of five, shifted), and after them, so none reaches this one. */
+.app .terrain-viewbar .terrain-hotbar { --terrain-slot: min(42px, calc((100vw - 28px) / 9)); position: relative; left: auto; bottom: auto; transform: none; translate: none; display: flex; gap: 2px; pointer-events: auto; }
 .terrain-viewbar .terrain-slot { height: max(44px, var(--terrain-slot)); }
 .terrain-viewline { min-height: 18px; display: flex; align-items: flex-end; justify-content: center; }
 .terrain-viewline__text { font-size: 11px; letter-spacing: 0.12em; color: #ffc27a; text-shadow: 0 1px 3px #000; text-align: center; }

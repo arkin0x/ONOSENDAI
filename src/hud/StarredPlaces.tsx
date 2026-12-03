@@ -38,7 +38,7 @@ export function StarredPlaces({ onGo }: { onGo: (place: StarredPlace, target: Vi
       </button>
       {open && places.length === 0 && (
         <p className="starred__empty">
-          None yet. Move the cursor or the view off your avatar and press the star at the bottom of the screen.
+          None yet. Move the cursor or the view off your avatar, press the star at the bottom of the screen, then SAVE THIS COORD.
         </p>
       )}
       {open && places.length > 0 && (
@@ -111,24 +111,26 @@ export function StarredPlaces({ onGo }: { onGo: (place: StarredPlace, target: Vi
         <p>
           Starred Places are coordinates you marked so you can come back to them.
           Whenever the cursor or your view is somewhere other than your own
-          avatar, an empty star takes the place of the CHAT chip at the bottom of
-          the screen. Press it to star the spot at the center of the screen: the
-          cursor, when you can drive it, or otherwise the place the view is
-          focused on (an avatar you are viewing, a shard, a step in your history).
-          The star turns yellow, and the spot is added here at the top of the list.
+          avatar, a star takes the place of the CHAT chip at the bottom of the
+          screen. Press it and SAVED opens on PLACES. SAVE THIS COORD at its top
+          stars the spot at the center of the screen: the cursor, when you can
+          drive it, or otherwise the place the view is focused on (an avatar you
+          are viewing, a shard, a step in your history). The new place is added
+          at the top of the list, here and in SAVED.
         </p>
         <p>
-          Once the star has lit, a small field above it asks for a nickname. It is
-          optional: SAVE (or Enter) keeps the name, and SKIP, Escape or a tap
-          anywhere else leaves the place under its own name, which is the name of
-          what you were looking at, or its shortened axes. Either way the place is
-          starred. A nickname is at most {NICKNAME_MAX} characters.
+          Its row in SAVED then asks for a nickname in place. It is optional:
+          Enter or the check keeps the name, and Escape or the × leaves the place
+          under its own name, which is the name of what you were looking at, or
+          its shortened axes. Either way the place is starred. A nickname is at
+          most {NICKNAME_MAX} characters.
         </p>
         <p>
           While you are looking at a spot you already starred, the star is shown
-          filled in yellow, and pressing it removes that spot from the list. Back
-          on your avatar, the CHAT chip returns. While you are spectating, the
-          spectate bar holds the bottom of the screen, so there is no star there.
+          filled in yellow, and SAVED's button reads REMOVE THIS COORD; a place
+          removed there leaves a line with UNDO for a few seconds. Back on your
+          avatar, the CHAT chip returns. While you are spectating, the spectate
+          bar holds the bottom of the screen, so there is no star there.
         </p>
         <p>
           Each row shows the plane (D for dataspace, I for ideaspace), the place's

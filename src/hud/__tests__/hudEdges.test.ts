@@ -139,7 +139,7 @@ describe('every control slides with its side', () => {
   })
 
   it('the open chat between them moves its centre by half the difference and gives up half the sum on each side', () => {
-    for (const s of ['.chatdock', '.starname']) expect(centre, s).toContain(s)
+    expect(centre).toContain('.chatdock')
     expect(baseVar('--hud-mid')).toBe('calc((var(--hud-shift-l) + var(--hud-shift-r)) / 2)')
     expect(baseVar('--hud-skew')).toBe('calc((var(--hud-shift-l) - var(--hud-shift-r)) / 2)')
     expect(CSS).toContain('left: calc(var(--menu-left) + var(--menu-size) + 26px + var(--hud-mid));')

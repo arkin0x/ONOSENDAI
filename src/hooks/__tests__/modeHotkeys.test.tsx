@@ -194,7 +194,9 @@ describe('H, V, Y', () => {
     expect(currentPadMode()).toBe('hop')
   })
 
-  it('go into VIEW or WALK only at rest, as the pad offers them: not with a hop lined up, a proof computing or a placement pending', () => {
+  // WALK by Y is the teaching list's now: past the tour Y answers from any mode (hooks/__tests__/mainViewKeys.test.tsx).
+  it('on the teaching list, go into VIEW or WALK only at rest, as the pad offers them: not with a hop lined up, a proof computing or a placement pending', () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
     S().moveCursor({ axis: 'x', dir: 1 })
     press('KeyY')
     press('KeyV')
@@ -218,7 +220,8 @@ describe('H, V, Y', () => {
     expect(currentPadMode()).toBe('walk')
   })
 
-  it('out of WALK with steps still to prove: the first press stops them, the second leaves, as X does', () => {
+  it('on the teaching list, out of WALK with steps still to prove: the first press stops them, the second leaves, as X does', () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
     press('KeyY')
     expect(currentPadMode()).toBe('walk')
     useWalk.setState({ behind: 2 })

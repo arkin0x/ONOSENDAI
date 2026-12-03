@@ -126,9 +126,12 @@ describe('PathTrail on a walk', () => {
     frames.cbs.at(-1)!()
     const { anchorCentre } = await import('../../lib/space')
     const lines = m.all().filter((h) => h.type === 'lineSegments')
-    // The walked line, the longest (the warm-up lines are empty placeholders).
-    const riding = lines.map((h) => (h.props.geometry as { attributes: { position: { array: Float32Array } } }).attributes.position.array).sort((x, y) => y.length - x.length)[0]
-    const n = riding.length
+    // The walked line, the longest drawn (the warm-up lines are empty placeholders). Its buffer has room past
+    // what is drawn for the segments to come, so the riding vertex is the last one drawn.
+    type Geo = { attributes: { position: { array: Float32Array } }; drawRange: { count: number } }
+    const geo = lines.map((h) => h.props.geometry as Geo).sort((x, y) => y.drawRange.count - x.drawRange.count)[0]
+    const riding = geo.attributes.position.array
+    const n = geo.drawRange.count * 3
     const shift = (group().props.position as number[])
     const want = anchorCentre(path[320], 0, axes)
     for (let a = 0; a < 3; a++) expect(riding[n - 3 + a] + shift[a] + 0).toBeCloseTo(want[a] + 0, 5)

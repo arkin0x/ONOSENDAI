@@ -218,7 +218,7 @@ describe('the BLUEPRINTS modal', () => {
     await m.unmount()
   })
 
-  it('a tile opens it at that row with its ACTIONS open: EXAMINE, PLACE HERE, PUT IN A CHEST and ARCHIVE, and no DELETE', async () => {
+  it('a tile opens it at that row with its ACTIONS open: EXAMINE, PLACE HERE, PUT IN A CHEST, TO SLOT and ARCHIVE, and no DELETE', async () => {
     const cipher = found('Pocket Cipher', SEEN_SINCE + 9, generateSecretKey())
     holdBlueprints([made('Sky Shrine', SEEN_SINCE + 5), cipher])
     const m = await mount(createElement(InventoryPanel))
@@ -228,7 +228,8 @@ describe('the BLUEPRINTS modal', () => {
     const row = rowOf(m, cipher.rowKey)
     expect(String(row.props.className)).toContain('held__row--focus')
     const acts = under(row, (n) => n.props.role === 'group').map((g) => under(g, (n) => n.type === 'button').map(textOf))[0]
-    expect(acts).toEqual(['EXAMINE', 'PLACE HERE', 'PUT IN A CHEST', 'ARCHIVE'])
+    // TO SLOT is one action in the line; the nine slots it sends to are a labelled group of their own under it.
+    expect(acts).toEqual(['EXAMINE', 'PLACE HERE', 'PUT IN A CHEST', 'TO SLOT 1', 'ARCHIVE'])
     // On a wide screen the actions are on the row: no ACTIONS button over them.
     expect(under(row, (n) => n.type === 'button' && textOf(n) === 'ACTIONS')).toHaveLength(0)
     await press(buttonIn(row, 'PLACE HERE'))
@@ -245,10 +246,11 @@ describe('the BLUEPRINTS modal', () => {
     holdBlueprints([shrine])
     useBlueprintsModal.setState({ open: true, focus: null })
     const m = await mount(createElement(InventoryPanel))
-    const groups = (): Host[] => under(rowOf(m, shrine.rowKey), (n) => n.props.role === 'group')
+    // The row's actions (the hotbar's slot strip under them is a group of its own, never one of the actions).
+    const groups = (): Host[] => under(rowOf(m, shrine.rowKey), (n) => n.props.role === 'group' && String(n.props['aria-label'] ?? '').startsWith('Actions for'))
     expect(groups()).toHaveLength(0)
     await press(buttonIn(rowOf(m, shrine.rowKey), 'ACTIONS'))
-    expect(groups().map((g) => under(g, (n) => n.type === 'button').map(textOf))).toEqual([['EXAMINE', 'PLACE HERE', 'PUT IN A CHEST', 'ARCHIVE']])
+    expect(groups().map((g) => under(g, (n) => n.type === 'button').map(textOf))).toEqual([['EXAMINE', 'PLACE HERE', 'PUT IN A CHEST', 'TO SLOT 1', 'ARCHIVE']])
     await m.unmount()
   })
 

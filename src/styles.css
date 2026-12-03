@@ -19133,3 +19133,185 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   -webkit-user-select: none;
   user-select: none;
 }
+
+/* ---- The hotbar takes anything (terrain/Hotbar.tsx, terrain/SlotStrip.tsx, store/hotbarPlace.ts) ----
+   A typed slot (a shard, an item, a seed, a blueprint) wears the thing's own picture or its kind's lucide icon, in gold
+   as BUILD names what it places. A long press opens EMPTY SLOT and MOVE over the bar. In VIEW a block slot is greyed with
+   a thin amber slash, in place. Past 16 the cross rings amber and PLACE dims, in place. */
+.terrain-slot--held { color: #ffd27d; }
+.terrain-slot__thumb { width: calc(var(--terrain-slot) * 0.66); height: calc(var(--terrain-slot) * 0.66); pointer-events: none; }
+.terrain-slot__thumb img { width: 100%; height: 100%; }
+.terrain-slot__icon { color: #ffd27d; filter: drop-shadow(0 0 3px rgba(255, 190, 90, 0.55)); }
+.terrain-slot--held.is-out .terrain-slot__thumb,
+.terrain-slot--held.is-out .terrain-slot__icon { opacity: 0.35; }
+.terrain-slot.is-view-off { --terrain-line: rgba(255, 255, 255, 0.2); }
+.terrain-slot.is-view-off > :not(.terrain-slot__num):not(.terrain-slot__slash) { opacity: 0.32; filter: grayscale(1); }
+.terrain-slot__slash {
+  position: absolute;
+  left: 50%;
+  top: 12%;
+  width: 2px;
+  height: 76%;
+  background: #ffb347;
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
+  transform: translateX(-50%) rotate(45deg);
+  pointer-events: none;
+}
+.terrain-slot.is-menu,
+.terrain-slot.is-moving { --terrain-line: #ffd27d; }
+.terrain-slot.is-move-target { --terrain-line: rgba(255, 210, 125, 0.7); }
+.terrain-slot.is-over { --terrain-line: #ffd27d; --terrain-face: rgba(60, 44, 10, 0.9); }
+.slotmenu {
+  --chamfer: 6px;
+  --border-c: rgba(255, 210, 125, 0.7);
+  /* Solid: PLACE and SURVEY stand right under it. */
+  --fill: #060a10;
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 10px;
+  white-space: nowrap;
+  z-index: 3;
+  pointer-events: auto;
+}
+.slotmenu__words { font-size: 10px; letter-spacing: 0.14em; color: #fff; text-shadow: 0 1px 2px #000; margin-right: 2px; }
+.slotmenu__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 210, 125, 0.55);
+  border-radius: 3px;
+  background: rgba(255, 210, 125, 0.08);
+  color: #ffd27d;
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+}
+.slotmenu__btn:disabled { opacity: 0.4; cursor: default; }
+.terrain-act--place.is-dim { opacity: 0.42; }
+.terrain-message__text--hint { letter-spacing: 0.12em; }
+
+/* TO SLOT and its strip of the nine slots (in PLACE OBJECT, ITEMS, SEED, BLUEPRINTS). */
+.toslot-wrap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.toslot {
+  --chamfer: 5px;
+  --border-c: rgba(255, 210, 125, 0.65);
+  --fill: rgba(255, 210, 125, 0.08);
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  color: #ffd27d;
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.toslot.is-there { color: #7cffc4; --border-c: rgba(124, 255, 196, 0.55); --fill: rgba(124, 255, 196, 0.08); cursor: default; }
+.toslot:disabled:not(.is-there) { opacity: 0.45; cursor: default; }
+.objpick__toslot { flex: none; min-height: 36px; }
+.slotstrip { display: flex; flex-wrap: wrap; gap: 0; margin: 0 0 4px; }
+.toslot-wrap .slotstrip { margin: 0; }
+/* A row's slots under its actions, a group of their own (hud/InventoryPanel.tsx ItemSlots, BlueprintsModal): the whole row's width, to the right as the actions are. */
+.held__slots { grid-column: 1 / -1; display: flex; justify-content: flex-end; min-width: 0; }
+/* A 36 by 44 tap area round a small face; on a narrow card the nine wrap to a second row rather than shrink. */
+.slotstrip__slot {
+  --terrain-slot: 26px;
+  position: relative;
+  width: 36px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  cursor: pointer;
+}
+.slotstrip__face {
+  --chamfer: 4px;
+  --border-c: rgba(255, 255, 255, 0.28);
+  --fill: rgba(4, 10, 14, 0.82);
+  position: relative;
+  width: 28px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.slotstrip__slot.is-on .slotstrip__face { --border-c: #ffd27d; --fill: rgba(255, 210, 125, 0.22); }
+.slotstrip__slot.is-over .slotstrip__face { --border-c: #ffd27d; --fill: rgba(255, 210, 125, 0.32); }
+.slotstrip__slot:focus-visible .slotstrip__face { --border-w: 2px; --border-c: #fff; }
+.slotstrip__slot.is-tool { color: #ffb36b; cursor: default; opacity: 0.6; }
+.slotstrip__num { position: absolute; top: 0; left: 2px; font-size: 7px; opacity: 0.75; }
+.slotstrip__slot .terrain-swatch { width: 13px !important; height: 13px !important; }
+.slotstrip__slot .terrain-slot__charge { width: 16px; height: 16px; margin: 0; }
+.slotstrip__slot .terrain-slot__thumb { width: 16px; height: 16px; }
+
+/* The hotbar in a VIEW opened from MAIN: the same slots, over the bottom row, and PLACE HERE beside it. */
+.terrain-viewbar {
+  --terrain: #7cffc4;
+  --terrain-line: rgba(124, 255, 196, 0.55);
+  --terrain-fill: rgba(4, 10, 14, 0.82);
+  --terrain-cut: 6px;
+  --terrain-slot: min(42px, calc((100vw - 28px) / 9));
+  position: fixed;
+  left: 50%;
+  /* MAIN's hotbar's own place (--hotbar-bottom), so going into VIEW moves no slot. */
+  bottom: calc(max(6px, env(safe-area-inset-bottom, 0px)) + 44px + 5px);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  z-index: 5;
+  pointer-events: none;
+}
+/* As strong as the rules for MAIN's bar beside the menu's columns (a grid of five, shifted), and after them, so none reaches this one. */
+.app .terrain-viewbar .terrain-hotbar { --terrain-slot: min(42px, calc((100vw - 28px) / 9)); position: relative; left: auto; bottom: auto; transform: none; translate: none; display: flex; gap: 2px; pointer-events: auto; }
+.terrain-viewbar .terrain-slot { height: max(44px, var(--terrain-slot)); }
+.terrain-viewline { min-height: 18px; display: flex; align-items: flex-end; justify-content: center; }
+.terrain-viewline__text { font-size: 11px; letter-spacing: 0.12em; color: #ffc27a; text-shadow: 0 1px 3px #000; text-align: center; }
+.terrain-placehere {
+  --chamfer: 6px;
+  --border-c: rgba(255, 210, 125, 0.7);
+  --fill: rgba(6, 10, 16, 0.86);
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  translate: 6px -50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 10px;
+  border: 0;
+  color: #ffd27d;
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.terrain-placehere.is-dim { opacity: 0.45; }
+@media (hover: none), (pointer: coarse) {
+  .terrain-viewbar .terrain-key--desktop { display: none; }
+}
+/* No room beside the bar on a phone: PLACE HERE over its right end. */
+@media (max-width: 699px) {
+  .terrain-placehere { left: auto; right: 0; top: auto; bottom: calc(100% + 26px); translate: none; }
+}
+/* The slot menu over every MAIN control while it is open: the right thumb's column stands over the bar's middle. */
+.terrain-hotbar:has(> .slotmenu) { z-index: 4; }
+/* With the hotbar in VIEW, NUDGE and GOAL (and the pad NUDGE opens) stand a row higher, over the bar and its line. */
+.app:has(.terrain-viewbar) { --nudge-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px + max(44px, var(--dock-slot)) + 26px); }

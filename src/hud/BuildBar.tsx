@@ -34,7 +34,7 @@ import { axisDistance } from '../lib/nearby'
 import { Explanation } from './Explanation'
 import { useStash } from './stash'
 import { useCover } from '../hooks/useCover'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Blocks, CopyPlus, DoorClosedLocked, House, Wrench } from 'lucide-react'
 import { enterTerrainMode } from '../store/padMode'
 import { TEACHING_MODES, useEffectiveModes } from '../store/modeOrder'
@@ -75,7 +75,11 @@ export function BuildBar(): JSX.Element | null {
   const showHome = !onAvatar || marked
   // The hotbar in place of the button row, where TERRAIN is offered and the ground round you is read.
   const ready = useHotbarReady()
-  const hotbar = terrainOffered && ready
+  // Once shown in a BUILD, the hotbar stays while the field is made again under it (a move landing far off): the row
+  // never swaps in and out. Its actions wait for the read themselves (store/useTerrain.ts toSlot, hotbarOffered).
+  const [shown, setShown] = useState(false)
+  useEffect(() => { if (!active) setShown(false); else if (ready && terrainOffered) setShown(true) }, [active, ready, terrainOffered])
+  const hotbar = terrainOffered && (ready || shown)
   // When RETURN TO AVATAR leaves the screen while it has the focus, however
   // it was done (pressed, Enter or Space on it, or X with it focused), the
   // focus goes to EXIT beside it rather than falling off the bar. Focus is
@@ -186,12 +190,14 @@ function Makers({ terrainOffered, again, done }: { terrainOffered: boolean; agai
  */
 function BuildHotbar({ terrainOffered, again }: { terrainOffered: boolean; again: string | null }): JSX.Element {
   const [tools, setTools] = useState(false)
+  // Something lined up: HIDE on its cards places it (Space too). PLACE stands by, in place, so a tap never drops what is in hand into its cell.
+  const lined = useShards((s) => s.pending !== null)
   useEscape('chip', tools, () => setTools(false))
   return (
     <div className="buildhotbar">
       <HotbarSlots build />
       <div className="buildhotbar__row">
-        <button className="buildbar__act buildhotbar__place" onClick={() => { useSlotMenu.setState({ open: null, moving: null }); placeHeldInBuild(sayInView) }} aria-label="Place" aria-keyshortcuts="Space" title="Place what is in hand at the build cursor (Space)">PLACE<Key desktop>SPACE</Key></button>
+        <button className="buildbar__act buildhotbar__place" disabled={lined} onClick={() => { useSlotMenu.setState({ open: null, moving: null }); placeHeldInBuild(sayInView) }} aria-label="Place" aria-keyshortcuts="Space" title="Place what is in hand at the build cursor (Space)">PLACE<Key desktop>SPACE</Key></button>
         <button className={`buildbar__act buildhotbar__tools${tools ? ' is-on' : ''}`} onClick={() => setTools((t) => !t)} aria-expanded={tools} aria-label="Tools" title="The makers: object, message, audio, item, chest, door, seed, blueprint, terrain"><Wrench className="buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />TOOLS</button>
         <ViewLine />
       </div>

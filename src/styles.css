@@ -19291,3 +19291,4 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   box-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
   pointer-events: none;
 }
+.buildhotbar__place:disabled { opacity: 0.4; cursor: default; }

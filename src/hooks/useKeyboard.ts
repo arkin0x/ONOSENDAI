@@ -387,7 +387,7 @@ export function useKeyboard(): void {
         if (scanning) { scanSpace(event.repeat); return }
         // Building never moves you: with nothing lined up, Space places what is in hand from the hotbar at the build
         // cursor (store/hotbarPlace.ts), or says what to choose; where the hotbar is not offered it does nothing.
-        if (building) { if (!event.repeat && hotbarOffered()) placeHeldInBuild(sayInView); return }
+        if (building) { if (!event.repeat && hotbarOffered() && !modalUp()) placeHeldInBuild(sayInView); return }
         // The next action, as the button names it: HOSAKA's step brings up the
         // card first (Space again goes); too far does nothing; the rest commit.
         const next = nextAction()

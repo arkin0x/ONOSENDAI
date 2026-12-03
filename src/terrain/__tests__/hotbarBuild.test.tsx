@@ -25,7 +25,7 @@ import { setTerrainSession, useTerrain, type TerrainSession } from '../../store/
 import { emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { withHeld, type HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { HotbarSlots, tapSlot, useViewLine } from '../Hotbar'
-import { BLOCKS_AT_ZERO, BLOCKS_IN_REACH, CHOOSE_FIRST, buildBlockWhy, hopToBuildWith, placeHeldInBuild } from '../../store/hotbarPlace'
+import { BLOCKS_AT_ZERO, BLOCKS_IN_REACH, BLOCKS_OWN_PLANE, CHOOSE_FIRST, buildBlockWhy, hopToBuildWith, hotbarOffered, placeHeldInBuild } from '../../store/hotbarPlace'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useShards } from '../../store/useShards'
@@ -101,6 +101,27 @@ describe('blocks in BUILD', () => {
     expect(said).toEqual([BLOCKS_IN_REACH])
   })
 
+  it('Quarry Charges never arm from BUILD: one Space away from a blast is too near', () => {
+    const place = vi.fn(() => true)
+    useTerrain.setState({ place, inventory: bar([1000, 1001, 5], { compiler: 'made', charges: 7, slot: 1 }) })
+    const said: string[] = []
+    expect(placeHeldInBuild((w) => said.push(w))).toBe(false)
+    expect(place).not.toHaveBeenCalled()
+    expect(said).toEqual(['Quarry Charges go in first person.'])
+  })
+
+  it('in the other plane than the ground round you, the line says so', () => {
+    const cs = useCyberspace.getState()
+    setTerrainSession({ owner: cs.identity.pubkey || 'local', plane: cs.plane === 0 ? 1 : 0, kept: 'memory', db: null, pending: new Map(), ready: new Promise(() => {}), world: { origin: { ...cs.position } } } as unknown as TerrainSession)
+    expect(buildBlockWhy()).toBe(BLOCKS_OWN_PLANE)
+  })
+
+  it('before the saved hotbar is read, the keys leave BUILD and HOP alone', () => {
+    const cs = useCyberspace.getState()
+    setTerrainSession({ owner: cs.identity.pubkey || 'local', plane: cs.plane, kept: 'loading', db: null, pending: new Map(), ready: new Promise(() => {}), world: { origin: { ...cs.position } } } as unknown as TerrainSession)
+    expect(hotbarOffered()).toBe(false)
+  })
+
   it('an empty slot asks for a slot or a maker', () => {
     useTerrain.setState({ inventory: { ...bar([5]), slot: 4 } })
     const said: string[] = []
@@ -174,6 +195,11 @@ describe('BUILD\'s bar', () => {
       await m.press('OBJECT')
       expect(useStash.getState().models).toBe(true)
       expect(m.buttons('OBJECT')).toHaveLength(0)
+      // Something lined up: PLACE stands by in place (HIDE on the cards places it).
+      useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
+      await settled()
+      expect(m.buttons('PLACE')[0].props.disabled).toBe(true)
+      useShards.setState({ pending: null })
     }
     useBuilder.setState({ active: false })
     await m.unmount()

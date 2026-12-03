@@ -95,7 +95,7 @@ function Slot({ i, where }: { i: number; where: HotbarWhere }): JSX.Element {
   // Blocks place in first person only: in VIEW a block slot is greyed with its slash, in place.
   const blockInView = view && !!id && !tool
   // In BUILD a block slot past reach (or at another zoom) is dimmed with an amber dot, in place.
-  const buildWhy = useCyberspace((cs) => (where === 'build' ? buildBlockWhy(cs) : null))
+  const buildWhy = useCyberspace((cs) => (where === 'build' && !!id && !tool ? buildBlockWhy(cs) : null))
   const blockFar = where === 'build' && !!id && !tool && buildWhy !== null
   // Only a slot holding something has the menu: an empty one has nothing to empty or move.
   const menuable = !tool && (!!id || !!e)

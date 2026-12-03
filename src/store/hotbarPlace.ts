@@ -28,7 +28,7 @@
 
 import { create } from 'zustand'
 import type { Plane } from 'cyberspace-core'
-import { cellInReach, offsetOf, terrainSession, useTerrain } from './useTerrain'
+import { cellInReach, fieldLoaded, offsetOf, terrainSession, useTerrain } from './useTerrain'
 import { useCyberspace } from './useCyberspace'
 import { BUILD_FOCUS_LABEL, useBuilder } from './useBuilder'
 import { copyLinedUp, useShards } from './useShards'
@@ -42,7 +42,7 @@ import { startPlaceBlueprint } from '../lib/blueprint/place'
 import { readRecord } from '../lib/blueprint/format'
 import { SEED_DNAS } from '../lib/seeds/seedDnas'
 import { heldAt, heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
-import { isCompiler } from '../lib/terrain/terrainDb'
+import { isCompiler, isQuarry } from '../lib/terrain/terrainDb'
 import { buildPlane, type BuildCursorSource } from '../lib/buildCursor'
 import { effectiveModes, TEACHING_MODES } from './modeOrder'
 import type { Position } from '../lib/space'
@@ -306,6 +306,7 @@ export function nudgeAway(dir: 1 | -1): void {
 /** BUILD's line when a block slot cannot place at the build cursor: past reach (DECK-0009 §6.2), or another zoom. */
 export const BLOCKS_IN_REACH = 'BLOCKS within 16 of you'
 export const BLOCKS_AT_ZERO = 'BLOCKS PLACE AT 2^0'
+export const BLOCKS_OWN_PLANE = 'BLOCKS PLACE IN THE PLANE YOU STAND IN'
 /** Space or PLACE in BUILD with nothing in hand. */
 export const CHOOSE_FIRST = 'Choose a slot, or a maker in TOOLS.'
 
@@ -319,7 +320,8 @@ export const CHOOSE_FIRST = 'Choose a slot, or a maker in TOOLS.'
 export function buildBlockWhy(cs: BuildCursorSource & { scaleExp: number; cursor: Position } = useCyberspace.getState()): string | null {
   if (cs.scaleExp !== 0) return BLOCKS_AT_ZERO
   const s = terrainSession
-  if (!s || buildPlane(cs) !== s.plane) return BLOCKS_IN_REACH
+  if (!s) return BLOCKS_IN_REACH
+  if (buildPlane(cs) !== s.plane) return BLOCKS_OWN_PLANE
   return cellInReach(s, offsetOf(s, cs.cursor)) ? null : BLOCKS_IN_REACH
 }
 
@@ -341,20 +343,25 @@ export function placeHeldInBuild(say: (words: string) => void): boolean {
   const id = inv.hotbar[inv.slot]
   if (!id) { say(CHOOSE_FIRST); return false }
   if (isCompiler(id)) { say('The Compiler works in first person.'); return false }
+  // A charge's fuse and blast are first person's, never one Space away in BUILD.
+  if (isQuarry(id)) { say('Quarry Charges go in first person.'); return false }
   const why = buildBlockWhy()
   const s = terrainSession
   if (why || !s) { say(why ?? BLOCKS_IN_REACH); return false }
-  // TERRAIN's own words for a refusal (a block there, a chunk to survey) come back through its message.
+  // TERRAIN's own words for a refusal (a block there, a chunk to survey) come back through its message, and none is left
+  // for TERRAIN to show later. The build cursor is an explicit aim, so a block goes in open air there even with first
+  // person's air placing switched off (store/airSwitch.ts): that switch is about the ghost at arm's length.
   t.say(null)
   const ok = t.place(null, { cell: offsetOf(s, useCyberspace.getState().cursor), eye: null })
-  const refused = useTerrain.getState().message
-  if (!ok && refused) { say(refused); t.say(null) }
+  const words = useTerrain.getState().message
+  if (!ok && words) say(words)
+  useTerrain.getState().say(null)
   return ok
 }
 
 /** Whether the hotbar is offered in BUILD and HOP: blocks are TERRAIN's, which the teaching list leaves out (newcomers, the tour, /demo, TV). */
 export function hotbarOffered(): boolean {
-  return effectiveModes() !== TEACHING_MODES && terrainSession !== null
+  return effectiveModes() !== TEACHING_MODES && fieldLoaded(terrainSession)
 }
 
 /** 1 to 9 in HOP: BUILD opens at the hop cursor with that slot in hand. */

@@ -81,6 +81,7 @@ import {
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
 import { quarryHooks } from './quarryHooks'
+import { blastChunkBases, exactOffset } from '../lib/terrain/quarry'
 import './terrainShareLive'
 import { noteMining } from './miningStats'
 import { noteDug, stayWallFor } from '../terrain/stayLock'
@@ -232,8 +233,11 @@ export interface TerrainState {
    * would; the rest left as they are. Carries nothing: what mining would have
    * carried comes back as the `carry` of each cell taken (0 for nothing),
    * for the drops. `id` is the block as it was drawn, for the shatter.
+   * Reach is measured from `from` when given: where you stood when the
+   * charge was armed, so it blasts wherever you have gone since (owner,
+   * 2026-12-03); from where you are now otherwise.
    */
-  blast: (cells: ReadonlyArray<readonly [number, number, number]>) => Array<{ at: [number, number, number]; id: number; carry: number }>
+  blast: (cells: ReadonlyArray<readonly [number, number, number]>, from?: Position) => Array<{ at: [number, number, number]; id: number; carry: number }>
   /**
    * Clear cells (cs offsets) to open space as edits in your own layer, as
    * mining would but carrying nothing: a smash spends its blocks (lib/blueprint/smash.ts).
@@ -279,6 +283,30 @@ export function slotInReach(s: Pick<TerrainSession, 'world'>, key: string, head:
   const sl = s.world.slotByKey(key)
   if (!sl) return false
   return TerrainWorld.inReach(32 * sl.off[0], 32 * sl.off[1], 32 * sl.off[2], offsetOf(s, head))
+}
+
+/**
+ * Whether every chunk `cells` (cs offsets) touch that can hold blocks for you is loaded, so a blast there takes what is
+ * there: a chunk you or someone you read surveyed, still being read or generated, or let go, is not; one nobody
+ * surveyed is open air, and ready as it is. A Quarry Charge waits for this (store/useQuarry.ts), never blasting empty
+ * space where blocks stand.
+ */
+export function blastReady(s: TerrainSession, cells: ReadonlyArray<readonly [number, number, number]>): boolean {
+  const shared = sharedKeys()
+  const seen = new Set<string>()
+  for (const c of cells) {
+    const [cx, cy, cz] = TerrainWorld.chunkOf(c[0], c[1], c[2])
+    const k = `${cx},${cy},${cz}`
+    if (seen.has(k)) continue
+    seen.add(k)
+    const o = s.world.origin
+    const key = chunkKey({ x: o.x + BigInt(32 * cx), y: o.y + BigInt(32 * cy), z: o.z + BigInt(32 * cz), plane: s.plane })
+    if (s.building.has(key)) return false
+    const slot = s.world.slotAt(cx, cy, cz)
+    if (slot?.blocks) continue
+    if (s.surveyedKeys.has(key) || shared.has(key)) return false
+  }
+  return true
 }
 
 /** The plain words for PLACE with the charges chosen and none left. */
@@ -738,14 +766,15 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     saveInventory(withCharges(inv, (inv.charges ?? 0) + Math.max(0, Math.floor(n))))
   },
 
-  blast: (cells) => {
+  blast: (cells, from) => {
     const s = terrainSession
     const out: Array<{ at: [number, number, number]; id: number; carry: number }> = []
     if (!s) return out
     const changes: Change[] = []
+    const head = from ?? headNow()
     for (const c of cells) {
       // What mining asks of each cell (mine above): in reach, a block there, a chunk you can build in.
-      if (!cellInReach(s, c)) continue
+      if (!cellInReach(s, c, head)) continue
       const id = s.world.blockCs(c[0], c[1], c[2])
       if (id <= EMPTY) continue
       const at = s.world.locate(c[0], c[1], c[2])
@@ -1129,6 +1158,19 @@ async function syncOnce(): Promise<TerrainSession | null> {
     want.add(world.slotAt(centre[0] + cx, centre[1] + cy, centre[2] + cz, true)!)
   }
   const shared = sharedKeys()
+  // The chunks a Quarry Charge burning will blast stay loaded however far you go, so it blasts where it stands at the
+  // fuse's end (store/useQuarry.ts; owner, 2026-12-03: "It would simply disappear without blowing up").
+  for (const c of quarryHooks.burning?.() ?? []) {
+    if (c.plane !== plane) continue
+    for (const b of blastChunkBases(c)) {
+      const k = chunkKey(b)
+      if (!s.surveyedKeys.has(k) && !shared.has(k)) continue
+      // Too far from this field to be a number exactly (a jump of trillions of gibsons): never kept; it fizzles instead.
+      if (exactOffset(b.x, world.origin.x) === null || exactOffset(b.y, world.origin.y) === null || exactOffset(b.z, world.origin.z) === null) continue
+      const off = [b.x - world.origin.x, b.y - world.origin.y, b.z - world.origin.z].map((v) => Number(v / 32n))
+      want.add(world.slotAt(off[0], off[1], off[2], true)!)
+    }
+  }
   for (let cy = -DRAW_RING; cy <= DRAW_RING; cy++) for (let cz = -DRAW_RING; cz <= DRAW_RING; cz++) for (let cx = -DRAW_RING; cx <= DRAW_RING; cx++) {
     const o = world.origin
     const base: ChunkBase = { x: o.x + BigInt(32 * (centre[0] + cx)), y: o.y + BigInt(32 * (centre[1] + cy)), z: o.z + BigInt(32 * (centre[2] + cz)), plane }

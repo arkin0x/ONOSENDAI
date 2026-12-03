@@ -6,13 +6,16 @@
  *
  * `arm` arms one in a cell (cs offsets) and says whether it did; `chargeAt`
  * says whether one is armed there; `fieldReady` hears each field once what
- * it kept is read (its owner and database).
+ * it kept is read (its owner and database); `burning` names where the charges
+ * of the identity on screen stand, so the chunks their blasts reach stay loaded.
  */
 
 import type { TerrainSession } from './useTerrain'
+import type { Spot } from '../lib/terrain/quarry'
 
 export const quarryHooks: {
   arm: ((cell: readonly [number, number, number]) => boolean) | null
   chargeAt: ((cell: readonly [number, number, number]) => boolean) | null
   fieldReady: Array<(s: TerrainSession) => void>
-} = { arm: null, chargeAt: null, fieldReady: [] }
+  burning: (() => readonly Spot[]) | null
+} = { arm: null, chargeAt: null, fieldReady: [], burning: null }

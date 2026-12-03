@@ -294,5 +294,6 @@ export function takeViewTap(): Position | null {
  * region picking (whose pad grows the region instead).
  */
 export function viewTapOn(s: { walking: boolean; viewing: () => boolean; canDrive: () => boolean }, o: { finger: boolean; building: boolean; scanning: boolean; region: boolean; tv: boolean }): boolean {
-  return o.finger && !o.building && !o.scanning && !o.region && !o.tv && !s.walking && s.viewing() && s.canDrive()
+  // SCAN is VIEW's visor (PROPOSAL-v2.md 2.2): a tap puts its cube where you tap, as it puts the cursor (o.scanning kept for callers).
+  return o.finger && !o.building && !o.region && !o.tv && !s.walking && s.viewing() && s.canDrive()
 }

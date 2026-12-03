@@ -77,6 +77,7 @@ import { LootDetail } from './hud/LootDetail'
 import { NearbyLootModal } from './hud/NearbyLootModal'
 import { CloudApproval, CreditedModal, InvoiceModal, PaidModal } from './hud/InvoiceModal'
 import { HosakaOffer } from './hud/HosakaOffer'
+import { HopHoldPanel } from './hud/HopHoldPanel'
 import { ChainConflictPrompt } from './hud/ChainConflict'
 import { ChainStatusModal, ChainStatusNotice } from './hud/ChainStatus'
 import { ChainStoreTrial } from './hud/ChainStoreTrial'
@@ -679,6 +680,8 @@ export default function App(): JSX.Element {
         <ProfileView />
         <ProfileEditor />
       </CrashNote>
+      {/* HOP HERE's panel while it is held in VIEW (store/hopHold.ts). */}
+      <HopHoldPanel />
       <HosakaOffer hidden={crowded || secretOpen} />
       {/* While the panels are open the job is on screen in Cloud compute; the pulse is for when it is not. */}
       {!showPanels && <HosakaPulse />}

@@ -119,7 +119,7 @@ describe('moveBefore', () => {
 
 describe('mergeOrder: a saved order against the defaults', () => {
   it('keeps a complete saved order as it is', () => {
-    const o: PanelOrder = { left: ['links', 'identity', 'agents', 'hidden', 'discovered', 'items', 'games', 'create', 'mining', 'avatars', 'targets', 'scale'], right: ['position', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'legend', 'modes', 'controls', 'derezz', 'relays', 'tutorial'] }
+    const o: PanelOrder = { left: ['links', 'identity', 'agents', 'hidden', 'discovered', 'items', 'games', 'create', 'mining', 'avatars', 'targets', 'scale'], right: ['position', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'legend', 'controls', 'derezz', 'relays', 'tutorial'] }
     expect(mergeOrder(o)).toEqual(o)
   })
 
@@ -136,14 +136,14 @@ describe('mergeOrder: a saved order against the defaults', () => {
     const o = defaultOrder()
     o.right = o.right.filter((id) => id !== 'view' && id !== 'hyperspace')
     o.left.push('hyperspace')
-    expect(mergeOrder(o).right).toEqual(['modes', 'tutorial', 'position', 'scale', 'viewat', 'proof', 'cloud', 'chain', 'view', 'legend', 'controls', 'relays', 'derezz'])
+    expect(mergeOrder(o).right).toEqual(['tutorial', 'position', 'scale', 'viewat', 'proof', 'cloud', 'chain', 'view', 'legend', 'controls', 'relays', 'derezz'])
   })
 
   it('puts a missing panel at the top of its column when nothing above it in the defaults is there', () => {
     const o = defaultOrder()
-    o.right = o.right.filter((id) => id !== 'modes')
+    o.right = o.right.filter((id) => id !== 'tutorial')
     o.right.reverse()
-    expect(mergeOrder(o).right[0]).toBe('modes')
+    expect(mergeOrder(o).right[0]).toBe('tutorial')
   })
 
   it('keeps two missing panels in their default order', () => {
@@ -399,7 +399,7 @@ describe('a layout saved before the TUTORIAL panel (item 17)', () => {
  */
 describe('a layout saved before 2026-11-24 (the right column\'s new head and foot)', () => {
   /** The right column's default the day before. */
-  const oldRight: PanelId[] = ['scale', 'position', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'legend', 'modes', 'controls', 'derezz', 'relays', 'tutorial']
+  const oldRight: PanelId[] = ['scale', 'position', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'legend', 'modes' as PanelId, 'controls', 'derezz', 'relays', 'tutorial']
 
   beforeEach(() => { mem.clear(); g.localStorage = working })
 
@@ -410,20 +410,20 @@ describe('a layout saved before 2026-11-24 (the right column\'s new head and foo
     expect(S.getState().collapsed).toEqual({ legend: true })
   })
 
-  it('MODES, TUTORIAL, POSITION and SCALE head the right column and DEREZZ is last, wherever they were kept; every other place is kept', () => {
+  it('TUTORIAL, POSITION and SCALE head the right column (MODES gone, 2026-12-03) and DEREZZ is last, wherever they were kept; every other place is kept', () => {
     const left: PanelId[] = ['derezz', 'identity', 'items', 'games', 'agents', 'avatars', 'create', 'hidden', 'discovered', 'targets', 'links', 'scale']
-    const right: PanelId[] = ['relays', 'legend', 'tutorial', 'viewat', 'proof', 'position', 'cloud', 'chain', 'modes', 'hyperspace', 'view', 'controls']
+    const right: PanelId[] = ['relays', 'legend', 'tutorial', 'viewat', 'proof', 'position', 'cloud', 'chain', 'modes' as PanelId, 'hyperspace', 'view', 'controls']
     const { order } = normalizeLayout({ v: 2, order: { left, right } })
     expect(order.left).toEqual(['identity', 'items', 'games', 'agents', 'avatars', 'create', 'mining', 'hidden', 'discovered', 'targets', 'links'])
-    expect(order.right).toEqual(['modes', 'tutorial', 'position', 'scale', 'relays', 'legend', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'controls', 'derezz'])
+    expect(order.right).toEqual(['tutorial', 'position', 'scale', 'relays', 'legend', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'controls', 'derezz'])
     expect(menuOf20261124(order)).toEqual(order)
   })
 
-  it('once: a layout saved since is the player\'s, MODES dragged down or not', async () => {
+  it('once: a layout saved since is the player\'s, TUTORIAL dragged down or not', async () => {
     const S = await load()
-    S.getState().move('modes', null, 'right')
+    S.getState().move('tutorial', null, 'right')
     expect(JSON.parse(mem.get(PANEL_LAYOUT_KEY)!).v).toBe(LAYOUT_VERSION)
-    expect((await load()).getState().order.right.at(-1)).toBe('modes')
+    expect((await load()).getState().order.right.at(-1)).toBe('tutorial')
   })
 })
 
@@ -541,5 +541,14 @@ describe('the order the tutorial wrote (2026-11-11 to 2026-11-15)', () => {
     S.getState().move('items', 'identity', 'left')
     expect(JSON.parse(mem.get(PANEL_LAYOUT_KEY)!).v).toBe(LAYOUT_VERSION)
     expect((await load()).getState().order.left[0]).toBe('items')
+  })
+})
+
+describe('MODES is gone (owner, 2026-12-03: "There is only MAIN and VIEW")', () => {
+  it('no MODES panel by default, and a saved order naming it loses it on read', () => {
+    expect((DEFAULT_ORDER.right as readonly string[]).includes('modes')).toBe(false)
+    expect((PANEL_IDS as readonly string[]).includes('modes')).toBe(false)
+    const right = ['modes', ...DEFAULT_ORDER.right]
+    expect(mergeOrder({ left: [...DEFAULT_ORDER.left], right }).right).toEqual([...DEFAULT_ORDER.right])
   })
 })

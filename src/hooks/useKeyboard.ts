@@ -26,7 +26,7 @@ import { recentreView } from '../hud/RecentreButton'
 import { useEffect } from 'react'
 import { escapeTop, modalUp } from './useEscape'
 import { escFreedMouse, mouseLocked } from './useMouseLock'
-import { samePosition, useCyberspace } from '../store/useCyberspace'
+import { useCyberspace } from '../store/useCyberspace'
 import { closeScrubber, useHyperspace } from '../store/useHyperspace'
 import { useTv } from '../store/useTv'
 import { useWorkshop } from '../store/useWorkshop'
@@ -45,12 +45,14 @@ import { holdEnd, holdReleaseAll, holdStart } from '../store/walkHold'
 import { addWalkInputCloser, setWalkMenuCovering, walkMenuCovering } from '../store/walkInput'
 import { canFly, useViewFly } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
-import { buildToScan, currentPadMode, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, scanToHop, viewToAvatar } from '../store/padMode'
+import { buildToScan, currentPadMode, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, viewToAvatar } from '../store/padMode'
 import { toggleMenuOpen } from './useMenuOpen'
 import { scanBuying, scanSpace, useScan } from '../store/useScan'
 import { useTerrain } from '../store/useTerrain'
 import { enterTerrainMode } from '../store/padMode'
-import { viewKey } from '../store/viewToggle'
+import { oldKeyAnswer, toggleScanVisor, viewKey } from '../store/viewToggle'
+import { customModesApply } from '../store/modeOrder'
+import { releaseHopHold, startHopHold } from '../store/hopHold'
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
 import { showRoomHere } from '../store/useRoomOutline'
 
@@ -196,6 +198,8 @@ const rotateHeld = new Set<string>()
 /** The window lost focus: no keyup will come for a held Space or Shift, or a held rotate key. */
 function flyKeysReleased(): void {
   useViewFly.getState().setKey(0)
+  // A held Space's hop: no keyup will come, so the hold ends with nothing sent.
+  releaseHopHold()
   rotateHeld.clear()
 }
 
@@ -278,12 +282,15 @@ export function useKeyboard(): void {
       // out of it to HOP, as the mode button does from SCAN.
       if (event.code === 'KeyN') {
         event.preventDefault()
+        // N from anywhere (owner, 2026-12-03; PROPOSAL-v2.md 2.2): from MAIN it opens VIEW with SCAN on; in VIEW it
+        // turns SCAN's visor on or off and VIEW stays (store/viewToggle.ts toggleScanVisor).
+        if (useTerrain.getState().active || scanning) { if (!event.repeat) toggleScanVisor(); return }
         // WALK is left by its own keys and buttons, back to the mode it came from.
         if (store.walking) return
-        if (scanning) scanToHop()
-        else if (building) buildToScan()
+        if (building) buildToScan()
         // From HOP only where the mode button stands: nothing lined up, placing or proving.
-        else if (store.viewing() || (store.atHead() && store.plan === null && store.proof.status !== 'computing'
+        else if (store.viewing()) toggleScanVisor()
+        else if ((store.atHead() && store.plan === null && store.proof.status !== 'computing'
           && !useShards.getState().pending && store.cursor.x === store.position.x && store.cursor.y === store.position.y && store.cursor.z === store.position.z)) useScan.getState().enter()
         return
       }
@@ -293,6 +300,8 @@ export function useKeyboard(): void {
       // CANCEL's (or Escape's) to end, not a letter's.
       if (event.code === 'KeyB') {
         event.preventDefault()
+        // Only MAIN and VIEW now (owner, 2026-12-03): B answers with where building went, and leaves a BUILD still up.
+        if (customModesApply() && !building) { if (!event.repeat) oldKeyAnswer('KeyB'); return }
         useBuilder.getState().toggle()
         return
       }
@@ -307,6 +316,16 @@ export function useKeyboard(): void {
       }
 
       // T: TERRAIN from any mode, switched off in MODES too, as every mode's key (store/padMode.ts enterTerrainMode); not for newcomers, in the tour, /demo or TV.
+      if (event.code === 'KeyT' && customModesApply()) {
+        // MAIN is TERRAIN now (owner, 2026-12-03): from VIEW, T goes back to MAIN as VIEW again does; in MAIN it says so.
+        event.preventDefault()
+        if (event.repeat) return
+        const now = currentPadMode()
+        if (now === 'view' || now === 'scan') viewKey(hotkeyMode)
+        else if (now === 'terrain') oldKeyAnswer('KeyT')
+        else enterTerrainMode()
+        return
+      }
       if (event.code === 'KeyT' && !useTerrain.getState().active) {
         event.preventDefault()
         if (!event.repeat) enterTerrainMode()
@@ -317,6 +336,15 @@ export function useKeyboard(): void {
       // off in MODES or not, as B and N go (store/padMode.ts hotkeyMode,
       // modeKeyAllowed). A held key goes once.
       const hotkey = MODE_HOTKEYS[event.code]
+      // H and Y in MAIN and VIEW (owner, 2026-12-03: only the two): an answer with where the thing went. H opens VIEW
+      // from MAIN too, where HOP HERE is. V stays VIEW's key.
+      if (hotkey && hotkey !== 'view' && !event.shiftKey && customModesApply() && ['terrain', 'view', 'scan'].includes(currentPadMode())) {
+        event.preventDefault()
+        if (event.repeat) return
+        if (hotkey === 'hop' && currentPadMode() === 'terrain') viewKey(hotkeyMode)
+        oldKeyAnswer(event.code)
+        return
+      }
       if (hotkey && !event.shiftKey) {
         event.preventDefault()
         // V in a VIEW opened from MAIN goes back to MAIN, as the lit VIEW does (store/viewToggle.ts viewKey). H in MAIN
@@ -333,7 +361,7 @@ export function useKeyboard(): void {
         // Tab is VIEW's key with V (owner, 2026-12-03, PROPOSAL-v2 "TAB or VIEW"): MAIN into VIEW and any VIEW back to
         // MAIN. Elsewhere it steps the view back, as the view menu's BACK does.
         const now = currentPadMode()
-        if (now === 'terrain' || now === 'view') { if (!event.repeat) viewKey(hotkeyMode); return }
+        if (now === 'terrain' || now === 'view' || now === 'scan') { if (!event.repeat) viewKey(hotkeyMode); return }
         store.popView()
         return
       }
@@ -369,26 +397,15 @@ export function useKeyboard(): void {
         return
       }
 
-      // HOP in VIEW (owner, 2026-12-03): Enter hops to the view's cursor and VIEW stays, as the HOP button beside the lit
-      // VIEW does (hud/TouchControls.tsx hopButton). Space still flies the view there (arkinox, 2026-11-11).
-      if (event.code === 'Enter' && store.viewing() && !building && !scanning && !useShards.getState().pending) {
-        event.preventDefault()
-        if (event.repeat || store.anchorPlane !== store.plane || samePosition(store.cursor, store.position)) return
-        const next = nextAction()
-        if (next?.action === 'too-far') return
-        if (next?.action === 'offload' && useOffer.getState().requestedFor !== next.cursorKey) useOffer.getState().request(next.cursorKey)
-        else void store.commit()
-        return
-      }
-
       // Commit the cursor's hop: the only key that costs a proof. While
       // deploying, Space places the shard at the cursor instead of moving.
       if (event.code === 'Space') {
         event.preventDefault()
         if (useShards.getState().pending) { void useShards.getState().deploy(); return }
-        // In VIEW, Space flies the view forward while held, the way the camera
-        // faces (arkinox, 2026-11-11), as the Forward button does; it never
-        // commits there. R and F are FAR and NEAR again, a cell at a time.
+        // In VIEW, holding Space is HOP HERE (owner, 2026-12-01; PROPOSAL-v2.md 2.1; store/hopHold.ts): the bar fills,
+        // a full bar hops to the cursor (or opens HOSAKA's card for a paid route), letting go early does nothing. The
+        // camera's own glide stays with the fly buttons (hud/ViewFlyButtons.tsx), not Space.
+        if (store.viewing() && !building && !scanning) { if (!event.repeat) startHopHold(); return }
         if (flies) { useViewFly.getState().setKey(1); return }
         // In SCAN, Space is a tap of the SCAN button; a HOSAKA height takes
         // two presses, CONFIRM with the price and then pay (store/useScan.ts scanSpace).
@@ -538,7 +555,7 @@ export function useKeyboard(): void {
       walkMetaRelease(event)
       if (ROTATE_KEYS[event.code]) rotateHeld.delete(event.code)
       // Space or Shift let go: VIEW's fly from that key stops.
-      if (event.code === 'Space') flyKeyUp(1)
+      if (event.code === 'Space') { flyKeyUp(1); releaseHopHold() }
       if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') flyKeyUp(-1)
       // A button with focus activates on Space's keyup: in WALK that Space
       // was a step up, not a press of the button.

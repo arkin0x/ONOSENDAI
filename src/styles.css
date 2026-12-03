@@ -19114,3 +19114,83 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
     linear-gradient(rgba(191, 246, 255, 0.85), rgba(191, 246, 255, 0.85)) center / 1px 12px no-repeat;
   filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9));
 }
+
+/* ---------- HOP HERE: the hold and its panel (store/hopHold.ts, hud/HopHoldPanel.tsx; PROPOSAL-v2.md 2.1) ----------
+ * Over the scene's middle, above the bottom rows, never on a thumb. Cyan for a free route; HOSAKA's gold with a hatch for
+ * a paid one, so the two differ by more than colour. The bar fills over the hold's length (HOP_HOLD_MS, set inline). */
+.hophold {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 168px);
+  transform: translateX(-50%);
+  width: min(320px, calc(100vw - 32px));
+  z-index: 104;
+  pointer-events: none;
+  padding: 10px 12px 9px;
+  background: rgba(4, 10, 16, 0.86);
+  border: 1px solid var(--accent, #00e5ff);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  color: #fff;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.hophold--paid { border-color: var(--cloud, #ffd27d); }
+.hophold--refused { border-color: rgba(255, 176, 32, 0.8); }
+.hophold.is-done:not(.hophold--paid) { border-color: #3ddc97; }
+.hophold__title { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12px; color: var(--accent, #00e5ff); }
+.hophold--paid .hophold__title { color: var(--cloud, #ffd27d); }
+.hophold.is-done:not(.hophold--paid) .hophold__title { color: #3ddc97; }
+.hophold__mark { width: 14px; height: auto; }
+.hophold__why { margin: 0; color: #fff; line-height: 1.4; }
+.hophold__stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0 0 7px; }
+.hophold__stats div { min-width: 0; }
+.hophold__stats dt { color: rgba(255, 255, 255, 0.6); font-size: 9px; }
+.hophold__stats dd { margin: 2px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hophold__bar { position: relative; height: 8px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.hophold__fill {
+  position: absolute; inset: 0 auto 0 0; width: 0;
+  background: var(--accent, #00e5ff);
+  animation-name: hophold-fill; animation-timing-function: linear; animation-fill-mode: forwards;
+}
+.hophold--paid .hophold__fill {
+  background: repeating-linear-gradient(135deg, var(--cloud, #ffd27d) 0 6px, rgba(255, 210, 125, 0.55) 6px 10px);
+}
+.hophold.is-done .hophold__fill { width: 100%; animation: none; }
+.hophold.is-done:not(.hophold--paid) .hophold__fill { background: #3ddc97; }
+@keyframes hophold-fill { from { width: 0; } to { width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .hophold__fill { animation-timing-function: steps(4, end); } }
+.hophold__line { display: flex; align-items: center; gap: 5px; margin: 6px 0 0; min-height: 14px; font-size: 9px; color: rgba(255, 255, 255, 0.75); }
+.hophold__xor { display: grid; gap: 2px; margin-top: 6px; font-family: var(--mono, ui-monospace, monospace); font-size: 9px; letter-spacing: 0.04em; text-transform: none; }
+.hophold__axis { display: flex; gap: 6px; white-space: nowrap; overflow: hidden; }
+.hophold__axis-key { color: rgba(255, 255, 255, 0.6); min-width: 5.5em; }
+/* The HOP HERE button: its word and HOLD under it, in the slot MAIN's HOP stood in; dim where no hop can go. */
+.touchops__hop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.touchops__hop-sub { font-size: 8px; letter-spacing: 0.18em; opacity: 0.7; }
+.touchops__hop.is-dim { opacity: 0.55; }
+.touchops__hop.is-holding { --border-c: var(--accent, #00e5ff); background: rgba(0, 229, 255, 0.14); }
+.touchops__hop.is-holding.is-offload { --border-c: var(--cloud, #ffd27d); background: rgba(255, 210, 125, 0.14); }
+/* SCAN, VIEW's visor (TouchControls toggleScanVisor; PROPOSAL-v2.md 2.2): over the row's right end, across from NUDGE,
+   the same plate and height; lit purple while on, SCAN's own colour. */
+.scanvisor {
+  --chamfer: 6px;
+  --border-c: rgba(178, 120, 255, 0.55);
+  position: fixed;
+  z-index: 103;
+  right: calc(50% - var(--dock-w, 386px) / 2);
+  bottom: var(--nudge-bottom, 60px);
+  translate: var(--hud-skew, 0) 0;
+  width: calc(2 * var(--dock-slot, 42px) + var(--dock-gap, 2px));
+  min-width: 84px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: #d9c2ff;
+  background: rgba(10, 6, 20, 0.72);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  touch-action: none;
+}
+.scanvisor.is-on { --border-c: #b278ff; color: #fff; background: rgba(120, 60, 220, 0.42); }

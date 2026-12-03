@@ -75,10 +75,10 @@ import { backOf, currentPadMode, enterWalk, hotkeyMode, recall, switchMode, watc
 import { modeRoles, resetModes, setModeOn, updateModes, useModes, type ModeId, type ModeSettings } from '../../store/modeOrder'
 import { walkCancel } from '../../hooks/useKeyboard'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
-import { notePadMode, onwardFromView, pressView, useViewToggle, viewKey } from '../../store/viewToggle'
+import { notePadMode, pressView, useViewToggle, viewKey } from '../../store/viewToggle'
 import { TerrainDock } from '../../terrain/TerrainDock'
 import { FocusBar } from '../FocusBar'
-import { ViewMenu } from '../ViewMenu'
+import { useNewcomer } from '../../newcomer/useNewcomer'
 import { BUILD_STAGES, buildStage, type BuildFacts } from '../../tutorial/buildRoute'
 
 const S = () => useCyberspace.getState()
@@ -302,23 +302,22 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
     ['the owner\'s list (VIEW off)', ['walk', 'terrain', 'hop', 'view', 'build', 'scan'] as ModeId[], ['view', 'build', 'scan'] as ModeId[]],
     ['TERRAIN the toggle (the owner\'s phone)', ['terrain', 'hop', 'view', 'build', 'scan', 'walk'] as ModeId[], [] as ModeId[]],
     ['the default list (VIEW in the ring)', null, [] as ModeId[]],
-  ])('%s: the lit VIEW goes back to MAIN in one press; HOP stands beside it and switches no mode', (_name, order, off) => {
+  ])('%s: the lit VIEW goes back to MAIN in one press; no mode button beside it, its slot held for HOP HERE', (_name, order, off) => {
     if (order) setList(order, off)
     switchMode('terrain')
     expect(currentPadMode()).toBe('terrain')
     expect(pressView()).toBe('view')
     expect(useViewToggle.getState().fromMain).toBe(true)
-    // VIEW, lit, says it goes back to TERRAIN; HOP beside it, dim with the cursor on your avatar.
+    // VIEW, lit, says it goes back to TERRAIN.
     expect(modeButton()).toMatchObject({ mode: 'view', lit: true })
     expect(String(modeButton().el.props.title)).toContain('Press to go back to TERRAIN')
-    const hop = onwardButton()
-    expect(hop).toBeDefined()
-    expect(has(hop!, 'touchops__hop')).toBe(true)
-    expect(hop!.props.children).toBe('HOP')
-    expect(hop!.props.disabled).toBe(true)
-    // Pressed anyway, nothing changes mode.
-    press(hop!)
-    expect(currentPadMode()).toBe('view')
+    // Owner, 2026-12-03: "There is only MAIN and VIEW and every mode folds into these": no mode button, the slot kept.
+    expect(onwardButton()).toBeUndefined()
+    const held = pad().filter((x) => has(x, 'touchops__reserved'))
+    expect(held).toHaveLength(1)
+    expect(held[0].type).toBe('span')
+    expect(held[0].props['aria-hidden']).toBe(true)
+    expect(pad().filter((x) => x.type === 'button').map((x) => String(x.props['aria-label'] ?? x.props.title ?? '')).some((w) => /^(HOP|BUILD|SCAN|WALK)\b/.test(w))).toBe(false)
     // No TERRAIN button beside them (owner: "there's two terrain buttons... Those can be eliminated").
     expect(pad().some((x) => x.type === 'button' && has(x, 'touchops__second') && has(x, 'is-terrain'))).toBe(false)
     expect(titles().some((t) => t.includes('TERRAIN (BACK)') || t.startsWith('Leave VIEW'))).toBe(false)
@@ -329,13 +328,6 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
       expect(useViewToggle.getState().fromMain).toBe(false)
       expect(pressView()).toBe('view')
     }
-    // The cursor off your avatar: HOP is lit, names the hop, and the cursor's away state keeps VIEW.
-    S().moveCursor({ axis: 'x', dir: 1 })
-    const lit = onwardButton()!
-    expect(lit.props.disabled).toBe(false)
-    expect(has(lit, 'is-armed')).toBe(true)
-    expect(String(lit.props.title)).toContain('still in VIEW')
-    expect(currentPadMode()).toBe('view')
   })
 
   it('going back to MAIN keeps the mode TERRAIN was entered from', () => {
@@ -359,13 +351,23 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
       expect(currentPadMode()).toBe('terrain')
       expect(useViewToggle.getState().fromMain).toBe(false)
     }
-    // A VIEW of the ring's: V stays in it, as before.
+    // A VIEW of the ring's: V goes back to MAIN there too (owner, 2026-12-03: "pressing VIEW again always returns to MAIN").
+    switchMode('hop')
     switchMode('view')
+    expect(useViewToggle.getState().fromMain).toBe(false)
     viewKey(hotkeyMode)
-    expect(currentPadMode()).toBe('view')
+    expect(currentPadMode()).toBe('terrain')
+    // Where MAIN will not open (the teaching list), V in a VIEW changes nothing.
+    switchMode('hop')
+    switchMode('view')
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
+    try {
+      viewKey(hotkeyMode)
+      expect(currentPadMode()).toBe('view')
+    } finally { useNewcomer.setState({ record: { seen: [] } }) }
   })
 
-  it('no VIEWING A COORD / RETURN TO AVATAR chip in a VIEW opened from MAIN (owner, 2026-12-03: "it changes the mode"); a ring VIEW keeps it', () => {
+  it('no VIEWING A COORD / RETURN TO AVATAR chip in any VIEW (owner, 2026-12-03: "it changes the mode")', () => {
     const bar = (): string => renderToString(createElement(FocusBar))
     switchMode('terrain')
     pressView()
@@ -377,20 +379,20 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
     recall()
     expect(currentPadMode()).toBe('view')
     expect(samePosition(S().cursor, S().position)).toBe(true)
-    // Back to MAIN and into a VIEW of the ring's: the chip as before.
+    // Back to MAIN and into a VIEW of the ring's: no chip there either.
     press(modeButton().el)
     expect(currentPadMode()).toBe('terrain')
     switchMode('hop')
     switchMode('view')
     expect(useViewToggle.getState().fromMain).toBe(false)
-    expect(bar()).toContain('RETURN TO AVATAR')
+    expect(currentPadMode()).toBe('view')
+    expect(bar()).toBe('')
   })
 
-  it('a VIEW reached any other way has HOP too, its lit VIEW going on round the ring, and leaving VIEW for another mode forgets MAIN', () => {
+  it('a VIEW reached any other way has no mode button beside VIEW, and leaving VIEW for another mode forgets MAIN', () => {
     switchMode('view')
     expect(currentPadMode()).toBe('view')
-    expect(has(onwardButton()!, 'touchops__hop')).toBe(true)
-    expect(has(modeButton().el, 'is-back')).toBe(false)
+    expect(onwardButton()).toBeUndefined()
     // Straight from MAIN into VIEW (V as well as the button) remembers MAIN; out to anything else forgets it.
     notePadMode('terrain', 'view')
     expect(useViewToggle.getState().fromMain).toBe(true)
@@ -403,12 +405,6 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
     expect(pressView()).toBe('hop')
   })
 
-  it('onward from a VIEW opened from MAIN passes over TERRAIN; TERRAIN only when the ring holds nothing else', () => {
-    expect(onwardFromView({ order: ['walk', 'hop', 'terrain', 'view', 'build', 'scan'], off: [] })).toBe('build')
-    expect(onwardFromView({ order: ['walk', 'terrain', 'hop', 'view', 'build', 'scan'], off: ['view', 'build', 'scan'] })).toBe('hop')
-    expect(onwardFromView({ order: ['walk', 'hop', 'view', 'terrain', 'build', 'scan'], off: ['build', 'scan'] })).toBe('hop')
-    expect(onwardFromView({ order: ['walk', 'terrain', 'hop', 'view', 'build', 'scan'], off: ['hop', 'view', 'build', 'scan'] })).toBe('terrain')
-  })
 })
 
 /** MAIN's bottom row, its parts drawn too (each is its own small component), every element it draws. */
@@ -439,27 +435,10 @@ function touchable(): Array<{ id: string; el: El }> {
     ? dock().filter((x) => x.type === 'button' && has(x, 'terraindock__btn--view'))
     : pad().filter((x) => x.type === 'button' && (has(x, 'touchops__back') || has(x, 'touchops__walk') || has(x, 'touchops__second')
       || (has(x, 'touchops__commit') && String(x.key ?? '').startsWith('mode-'))))
-  // In VIEW the view menu (the compass's) holds BUILD and SCAN (hud/ViewMenu.tsx).
-  const menu = currentPadMode() === 'view' ? viewMenu().filter((x) => has(x, 'hyper__btn--build') || has(x, 'hyper__btn--scan')) : []
-  return [...els, ...menu].filter((el) => !el.props.disabled).map((el) => ({ id: String(el.key ?? el.props.className), el }))
+  return els.filter((el) => !el.props.disabled).map((el) => ({ id: String(el.key ?? el.props.className), el }))
 }
 
-/** The view menu's buttons (hud/ViewMenu.tsx), its hooks run inside a render. */
-function viewMenu(): El[] {
-  let out: ReactNode = null
-  renderToString(createElement(() => { out = ViewMenu({ onClose: () => {} }); return null }))
-  const all: El[] = []
-  const walk = (n: ReactNode): void => {
-    if (Array.isArray(n)) { n.forEach(walk); return }
-    if (!isValidElement(n)) return
-    if ((n as El).type === 'button') all.push(n as El)
-    walk((n as El).props.children)
-  }
-  walk(out)
-  return all
-}
-
-describe('MAIN by touch alone (review of #1084): every mode in the list from TERRAIN, and back to TERRAIN', () => {
+describe('MAIN by touch alone (owner, 2026-12-03: "There is only MAIN and VIEW"): VIEW from TERRAIN and back, no mode button on to BUILD or SCAN', () => {
   const LISTS: Array<[string, ModeId[] | null, ModeId[]]> = [
     ['the default list', null, []],
     ['the owner\'s list (WALK the toggle, TERRAIN, HOP, the rest off)', ['walk', 'terrain', 'hop', 'view', 'build', 'scan'], ['view', 'build', 'scan']],
@@ -512,12 +491,13 @@ describe('MAIN by touch alone (review of #1084): every mode in the list from TER
 
   it.each(LISTS)('%s', async (_name, order, off) => {
     if (order) setList(order, off)
-    const roles = modeRoles()
-    // HOP is VIEW's button now, not a mode to go to (owner, 2026-12-03): every other mode in the list.
-    const wanted = [...roles.ring, ...(roles.second ? [roles.second] : [])].filter((m) => m !== 'hop').sort()
     const reached = await explore(order, off, [], 6)
-    // Every mode the list has on, from MAIN, by touch.
-    for (const m of wanted) expect(reached.has(m as string), `${m} from TERRAIN`).toBe(true)
+    // VIEW from MAIN by touch, and no mode button of this PR's past it: BUILD and SCAN are not reached by touch. (WALK,
+    // and HOP past it, still come through the older WALK slot of the pad; phase 5 takes that slot out.)
+    expect(reached.has('terrain')).toBe(true)
+    expect(reached.has('view')).toBe(true)
+    expect(reached.has('build')).toBe(false)
+    expect(reached.has('scan')).toBe(false)
     // And from each, back to TERRAIN by touch.
     for (const [mode, path] of reached) {
       if (mode === 'terrain') continue
@@ -526,7 +506,7 @@ describe('MAIN by touch alone (review of #1084): every mode in the list from TER
     }
   })
 
-  it('TERRAIN switched off and opened by name: no way back on the row (owner: "The view button is all we need"); VIEW, then BUILD in the view menu', () => {
+  it('TERRAIN switched off and opened by name: no way back on the row (owner: "The view button is all we need"); VIEW, and no mode button there', () => {
     setList(['walk', 'view', 'terrain', 'hop', 'build', 'scan'], ['terrain'])
     switchMode('build')
     switchMode('terrain')
@@ -535,8 +515,8 @@ describe('MAIN by touch alone (review of #1084): every mode in the list from TER
     expect(dock().some((x) => has(x, 'terraindock__cell--back'))).toBe(true)
     press(dock().find((x) => x.type === 'button' && has(x, 'terraindock__btn--view'))!)
     expect(currentPadMode()).toBe('view')
-    press(viewMenu().find((x) => has(x, 'hyper__btn--build'))!)
-    expect(currentPadMode()).toBe('build')
+    expect(onwardButton()).toBeUndefined()
+    expect(pad().some((x) => has(x, 'touchops__reserved'))).toBe(true)
   })
 
   it('no HOP or other mode button on the row, whatever the list; its two columns kept empty', () => {
@@ -552,26 +532,12 @@ describe('MAIN by touch alone (review of #1084): every mode in the list from TER
 
 describe('the tour\'s build step from TERRAIN (review of #1084: "Tap the mode button until it says BUILD")', () => {
   const facts: BuildFacts = { menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: true, building: false, armed: false, picking: false, lined: false }
-  /** The control a stage glows, among what is drawn: in MAIN the row, elsewhere the pad. */
-  const glowed = (glow: string): El | undefined => {
-    const els = currentPadMode() === 'terrain' ? dock() : currentPadMode() === 'view' ? viewMenu() : pad()
-    return els.find((x) => x.type === 'button' && glow.split(',').some((g) => {
-      const [pos, ...nots] = g.trim().split(':not(')
-      return pos.split('.').filter(Boolean).every((c) => has(x, c)) && nots.every((n) => !has(x, n.replace(/[.)]/g, '')))
-    }))
-  }
 
-  it.each([['the teaching list', ['walk', 'hop', 'terrain', 'view', 'build', 'scan'] as ModeId[], ['terrain'] as ModeId[]], ['the default list', null, [] as ModeId[]]])('%s: VIEW on the row, then BUILD in the view menu, reaches BUILD', (_name, order, off) => {
-    if (order) setList(order, off)
+  it('from TERRAIN the step says B and glows nothing: no mode button on MAIN or in VIEW until the tour is rewritten (phase 7)', () => {
     switchMode('terrain')
-    expect(currentPadMode()).toBe('terrain')
-    for (let k = 0; k < 4 && currentPadMode() !== 'build'; k++) {
-      const stage = buildStage({ ...facts, terrain: currentPadMode() === 'terrain', viewing: currentPadMode() === 'view', building: useBuilder.getState().active })
-      const b = glowed(BUILD_STAGES[stage].glow)
-      expect(b, `${stage}: ${BUILD_STAGES[stage].glow} is drawn`).toBeDefined()
-      press(b!)
-    }
-    expect(currentPadMode()).toBe('build')
-    expect(buildStage({ ...facts, building: true })).toBe('object')
+    const stage = buildStage({ ...facts, terrain: true, building: false })
+    expect(stage).toBe('view')
+    expect(BUILD_STAGES[stage]).toEqual({ note: 'Press B to build.', glow: null })
+    expect(BUILD_STAGES.build.glow).not.toContain('touchops__onward')
   })
 })

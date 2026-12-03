@@ -45,7 +45,6 @@ import { TargetsPanel } from './TargetsPanel'
 import { ShardsPanel } from './ShardsPanel'
 import { Legend } from './Legend'
 import { ViewPanel } from './ViewPanel'
-import { ModesPanel } from './ModesPanel'
 import { useModeRoles } from '../store/modeOrder'
 import { ScaleLadder } from './ScaleLadder'
 import { ProofPanel } from './ProofPanel'
@@ -692,7 +691,6 @@ const PANELS: Record<PanelId, () => JSX.Element | null> = {
   chain: ChainPanel,
   hyperspace: HyperspacePanel,
   view: ViewPanel,
-  modes: ModesPanel,
   legend: Legend,
   controls: Controls,
   derezz: DerezzPanel,

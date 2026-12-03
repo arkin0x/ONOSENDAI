@@ -27,6 +27,8 @@ import { create } from 'zustand'
 import { currentPadMode, enterTerrainMode, switchMode, type PadMode } from './padMode'
 import type { ModeId } from './modeOrder'
 import { useTerrain } from './useTerrain'
+import { useScan } from './useScan'
+import { BRIEF_TOAST_MS, useToast } from './useToast'
 
 interface ViewToggle {
   /** True while the VIEW on screen was opened from MAIN's VIEW button (or V there). */
@@ -56,6 +58,8 @@ function backInMain(): void {
  * blocks step), the VIEW is just a VIEW: its BACK goes.
  */
 export function pressView(): string {
+  // SCAN is VIEW's visor (PROPOSAL-v2.md 2.2): VIEW again turns it off with VIEW, and a scan under way keeps running.
+  if (currentPadMode() === 'scan') useScan.getState().exit(true)
   const cur = currentPadMode()
   if (cur === 'terrain') {
     const from = useTerrain.getState().from
@@ -84,9 +88,10 @@ export function pressView(): string {
  */
 export function notePadMode(was: string | null, mode: string): void {
   const { fromMain } = useViewToggle.getState()
-  if (was === 'terrain' && mode === 'view') { if (!fromMain) rememberMain(); return }
-  if (was === 'view' && mode === 'terrain' && fromMain) { backInMain(); return }
-  if (mode !== 'view' && mode !== 'terrain' && fromMain) useViewToggle.setState({ fromMain: false, terrainFrom: null })
+  const inView = (m: string | null): boolean => m === 'view' || m === 'scan'
+  if (was === 'terrain' && inView(mode)) { if (!fromMain) rememberMain(); return }
+  if (inView(was) && mode === 'terrain' && fromMain) { backInMain(); return }
+  if (!inView(mode) && mode !== 'terrain' && fromMain) useViewToggle.setState({ fromMain: false, terrainFrom: null })
 }
 
 /**
@@ -97,7 +102,40 @@ export function notePadMode(was: string | null, mode: string): void {
  */
 export function viewKey(hotkey: (to: ModeId) => boolean): void {
   const cur = currentPadMode()
-  if (cur === 'view') { pressView(); return }
+  if (cur === 'view' || cur === 'scan') { pressView(); return }
   hotkey('view')
   if (cur === 'terrain' && currentPadMode() === 'view') notePadMode('terrain', 'view')
+}
+
+/**
+ * SCAN, VIEW's visor (owner, 2026-12-03; PROPOSAL-v2.md 2.2): the SCAN button in VIEW and N. In VIEW it turns SCAN on
+ * or off and VIEW stays (useScan `enter` rides the view up, `exit(true)` keeps it). From MAIN, N opens VIEW, remembered
+ * as opened from MAIN so VIEW again goes back, with SCAN on. Elsewhere (the old modes), SCAN as its key always went.
+ * Returns whether SCAN is on afterwards.
+ */
+export function toggleScanVisor(): boolean {
+  const scan = useScan.getState()
+  if (scan.active) { scan.exit(true); return useScan.getState().active }
+  const cur = currentPadMode()
+  if (cur === 'terrain') {
+    if (pressView() !== 'view') return false
+  }
+  useScan.getState().enter()
+  return useScan.getState().active
+}
+
+/**
+ * The old mode keys, answered once a press with where the thing went (owner, 2026-12-03: only MAIN and VIEW;
+ * PROPOSAL-v2.md 6, the drafts there are his to edit): a short toast in the line toasts use, never a mode change.
+ */
+export const OLD_KEY_ANSWERS: Readonly<Record<string, { label: string; meta: string }>> = {
+  KeyH: { label: 'HOP: HOLD SPACE IN VIEW', meta: 'Or hold HOP HERE. TAB or V opens VIEW.' },
+  KeyB: { label: 'PLACE FROM THE HOTBAR', meta: 'Building is in MAIN and VIEW now: put a thing on the hotbar and PLACE it.' },
+  KeyT: { label: 'TERRAIN IS ALWAYS ON', meta: 'You are in it. TAB or V for VIEW.' },
+  KeyY: { label: 'YOU ARE WALKING', meta: 'MAIN walks. TAB or V for VIEW.' },
+}
+
+export function oldKeyAnswer(code: string): void {
+  const a = OLD_KEY_ANSWERS[code]
+  if (a) useToast.getState().show({ label: a.label, meta: a.meta, mark: 'place', ms: BRIEF_TOAST_MS })
 }

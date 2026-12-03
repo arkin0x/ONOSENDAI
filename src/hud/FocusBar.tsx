@@ -63,11 +63,12 @@ export function FocusBar(): JSX.Element | null {
   const scanning = useScan((s) => s.active)
   // VIEW's own view: no bar, and Escape back to MAIN (see the head). SCAN, BUILD and the views other bars own are not
   // it.
-  const inView = !scanning && focus?.view === true
+  // SCAN is VIEW's visor now (PROPOSAL-v2.md 2.2): no SCANNING bar either; VIEW again ends both.
+  const inView = focus?.view === true
   // Escape is RETURN while this bar stands, a chip on the Escape stack
   // (arkinox, 2026-10-01); it used to be a fallback in the keyboard hook.
   useEscape('chip', shown, () => {
-    if (inView && pressView() !== 'view') return
+    if (inView) { const now = pressView(); if (now !== 'view' && now !== 'scan') return }
     useCyberspace.getState().clearFocus()
   })
   if (!shown || inView) return null

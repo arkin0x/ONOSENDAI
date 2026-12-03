@@ -453,7 +453,7 @@ describe('SAVED: CHUNKS and PLACES', () => {
     }
   })
 
-  it('a place\'s row: GO views it at its zoom; EDIT renames, and REMOVE in the rename row takes it off', async () => {
+  it('a place\'s row: GO views it at its zoom, PLOT beside it; a tap on the row renames, and REMOVE in the rename row takes it off', async () => {
     useTerrain.setState({ active: false })
     const head = useCyberspace.getState().position
     useCyberspace.setState({ cursor: { ...head, x: head.x + 64n } })
@@ -466,12 +466,14 @@ describe('SAVED: CHUNKS and PLACES', () => {
       expect(m.buttons('SAVE THIS COORD')[0].props.disabled).toBe(true)
       expect(m.says('Move the cursor off your avatar first')).toBe(true)
       const p = useStarred.getState().places[0]
-      await tap(byLabel(m, new RegExp(`^Rename `)))
+      // Two actions on the row, as a chunk's GO and TARGET: GO and PLOT.
+      expect(m.all().filter((h) => h.type === 'button' && cls(h).includes('saved-act--row')).map((h) => String(h.props['aria-label']))).toEqual([expect.stringMatching(/^Go to .* in VIEW$/), expect.stringMatching(/^Plot a way to /)])
+      await tap(byLabel(m, /Rename or remove it$/))
       await tap(byLabel(m, /^Remove .* from your saved places/))
       expect(useStarred.getState().places).toHaveLength(0)
       useStarred.setState({ places: [p] })
       await new Promise((r) => setTimeout(r, 10))
-      await tap(byLabel(m, /Go there in VIEW$/))
+      await tap(byLabel(m, /^Go to .* in VIEW$/))
       const s = useCyberspace.getState()
       expect(s.focus?.position).toEqual({ ...head, x: head.x + 64n })
       expect(s.scaleExp).toBe(7)

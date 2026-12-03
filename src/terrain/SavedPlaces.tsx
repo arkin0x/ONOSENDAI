@@ -18,15 +18,17 @@
  * THE PLACES, newest first, one fixed height each, in CHUNKS' look: the
  * plane, the name (nickname, else the label it was starred under), when, and
  * on the right the arrow and how many chunks away (lib/terrain/starredChunk.ts
- * whereAt, from the live camera). A tap on the row is GO: VIEW there, at the
- * zoom it was starred at (from MAIN, VIEW opens as the bottom row's VIEW
- * does, so the lit VIEW comes back). PLOT sets GOAL there (store/useGoal.ts
- * planTo), as NAVIGATE does for a chunk. The pencil renames it in place; in
- * the rename row, REMOVE takes it off the list.
+ * whereAt, from the live camera). Two actions on the right, as a chunk's GO
+ * and TARGET (owner, 2026-12-03: "GO/plot for places"): GO is VIEW there, at
+ * the zoom it was starred at (from MAIN, VIEW opens as the bottom row's VIEW
+ * does, so the lit VIEW comes back); PLOT sets GOAL there (store/useGoal.ts
+ * planTo), as NAVIGATE does for a chunk. A tap on the row renames it in
+ * place, as a chunk's row opens its view with RENAME; in the rename row,
+ * REMOVE takes it off the list.
  */
 
 import { useState } from 'react'
-import { Check, MapPin, Navigation, Pencil, Star, Trash2, X } from 'lucide-react'
+import { Check, Eye, MapPin, Navigation, Star, Trash2, X } from 'lucide-react'
 import type { Plane } from 'cyberspace-core'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { leaveModals } from '../hud/modalStack'
@@ -197,7 +199,7 @@ export function PlacesList({ head, plane, facing, naming, onNamed }: { head: Hea
         }
         return (
           <li key={keyOf(p)} className="saved-item">
-            <button type="button" className="saved-row" onClick={() => goToPlace(p)} title={`${p.input}\nGo: VIEW there`} aria-label={`${name}: ${rowDistance(w)}. Go there in VIEW`}>
+            <button type="button" className="saved-row" onClick={() => { setDraft(p.nickname ?? ''); setEditing(keyOf(p)) }} title={`${p.input}\nRename, or remove`} aria-label={`${name}: ${rowDistance(w)}. Rename or remove it`}>
               <Chamfer size={44}><MapPin size={20} strokeWidth={1.75} aria-hidden /></Chamfer>
               <span className="saved-row__text">
                 <span className="saved-row__name">
@@ -213,11 +215,11 @@ export function PlacesList({ head, plane, facing, naming, onNamed }: { head: Hea
               </span>
             </button>
             <span className="saved-acts">
+              <button type="button" className="cham-btn saved-act saved-act--row" onClick={() => goToPlace(p)} aria-label={`Go to ${name} in VIEW`} title="GO: VIEW there, at the zoom it was saved at">
+                <Eye size={16} strokeWidth={2.25} aria-hidden /><span className="saved-act__word">GO</span>
+              </button>
               <button type="button" className="cham-btn saved-act saved-act--row" onClick={() => plotPlace(p)} aria-label={`Plot a way to ${name}`} title="PLOT: set GOAL there">
                 <Navigation size={16} strokeWidth={2.25} aria-hidden /><span className="saved-act__word">PLOT</span>
-              </button>
-              <button type="button" className="cham-btn saved-act saved-act--row" onClick={() => { setDraft(p.nickname ?? ''); setEditing(keyOf(p)) }} aria-label={`Rename ${name}`} title="Rename, or remove">
-                <Pencil size={16} strokeWidth={2.25} aria-hidden /><span className="saved-act__word">EDIT</span>
               </button>
             </span>
           </li>

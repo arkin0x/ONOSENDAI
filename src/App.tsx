@@ -22,7 +22,7 @@ import { BuildBar } from './hud/BuildBar'
 import { ChipFold, useChipFoldPhase, useChipStops } from './hud/ChipFold'
 import { RoomChip } from './hud/RoomChip'
 import { ChunkLockChip } from './terrain/ChunkLockChip'
-import { setChipsFolded, useChipsFolded, useChipsFoldOffered } from './store/chipsFold'
+import { useChipsFolded, useChipsFoldOffered } from './store/chipsFold'
 import { watchNearbyOpen } from './store/nearbyNew'
 import { useReducedMotion } from './hooks/useReducedMotion'
 import { ActionModal } from './hud/ActionModal'
@@ -150,7 +150,7 @@ import { setSyncPriority } from './lib/hyperspace/anchors'
 const SYNC_PRIORITY_DELAY_MS = 1500
 import { useShards } from './store/useShards'
 import { useBuilder } from './store/useBuilder'
-import { useNoHud, usePeoplePointers } from './store/hudSwitches'
+import { useNoHud, usePeoplePointers, useXorBits } from './store/hudSwitches'
 import { useFingerInput } from './hooks/useFingerInput'
 import { badNoticeUp, menuPressOnlyReveals, noHudApplies, revealMenuButton, useMenuReveal, useNoHudKeys } from './hud/noHud'
 import { withoutPeople } from './lib/targets'
@@ -315,6 +315,8 @@ export default function App(): JSX.Element {
   // scene, so the view they asked for closes them; RETURN is on the bar.
   const driving = useCyberspace((s) => s.focus?.drive === true)
   const stationView = useHyperspace((s) => s.viewOwned)
+  // The line scrubber open (H, the view menu's HYPERSPACE): it shows while the chips are folded too.
+  const scrubOpen = useHyperspace((s) => s.scrubHeight !== null)
   // A region tapped in the Secrets list is the same kind of asking: the panels
   // are what you were reading, and the region is what you asked to see.
   const viewingSecret = useSecrets((s) => s.focused !== null)
@@ -345,11 +347,8 @@ export default function App(): JSX.Element {
   const foldOffered = useChipsFoldOffered()
   const chipsFolded = useChipsFolded() && foldOffered
   const chipPhase = useChipFoldPhase(chipsFolded, useReducedMotion())
-  // A view you can leave keeps Escape as its way out while its RETURN chip
-  // is put away: the first Escape brings the chips back, RETURN with them,
-  // and the next is RETURN's own (hud/FocusBar.tsx, hud/HyperspaceBar.tsx).
-  // BUILD keeps its own Escape in its store (useBuilder), so not for BUILD.
-  useEscape('chip', chipsFolded && (viewing || stationView || regionOn), () => setChipsFolded(false))
+  // XOR BITS, off unless turned on in Settings > Interface (owner, 2026-12-03; store/hudSwitches.ts).
+  const xorBitsOn = useXorBits()
   // The question bubble lives in the menu; on a phone the menu covers the
   // scene, so starting the tour from it closes it. Only on the start:
   // opening the menu during the tour (its menu step) leaves it open.
@@ -501,9 +500,11 @@ export default function App(): JSX.Element {
         <div ref={chipsGuard} className={`instruments instruments--${chipPhase}`}>
           {/* Grouped, not ordered by hand (InstrumentStack.tsx): chips with a
               RETURN on top, what is true right now in the middle, toasts at
-              the bottom (arkinox, 2026-10-14). Unmounted while put away
-              (hud/ChipFold.tsx). */}
-          {chipPhase !== 'hidden' && <InstrumentStack groups={{
+              the bottom (arkinox, 2026-10-14). */}
+          {/* Folded, only the status row, its notices and the toasts go (owner, 2026-12-03: "if the fold arrow is folded,
+              the entire BUILD interface is hidden - I think it needs to be shown no matter what"; PROPOSAL-v2.1
+              decision 2). The return group, the working bars of a mode (BUILD's, a view's RETURN, region's), stays. */}
+          <InstrumentStack folded={chipPhase === 'hidden'} groups={{
             // The status row, one line at the top (owner, 2026-12-03: the decluttered phone): the chain chip, which
             // carries LOCAL / LIVE as a dot and opens the explorer under the row, then NEARBY and who is here, each a
             // small count chip. During the tutorial only the chips a step names (feedback item 3).
@@ -522,6 +523,9 @@ export default function App(): JSX.Element {
               {/* Region mode's readout, under RETURN (hud/RegionChip.tsx):
                   null unless region mode is on (arkinox, 2026-11-11). */}
               <RegionChip />
+              {/* Folded, the line scrubber the player opened (H, the view menu's HYPERSPACE) still shows, here,
+                  with its Escape; unfolded it is drawn in its place among the statuses below. */}
+              {chipPhase === 'hidden' && scrubOpen && !building && !touring && !regionOn && <LineScrubber />}
             </>,
             // Under the row, one line each, what needs you now: the notices.
             status: tutorialActive ? <>
@@ -556,8 +560,9 @@ export default function App(): JSX.Element {
                   (it opens from the compass's view menu too). */}
               {!building && !touring && !regionOn && <LineScrubber />}
               <HyperspaceBar />
-              {/* XOR BITS is the cost of a pending move: TERRAIN and WALK have none (owner, 2026-12-03). */}
-              {!building && !regionOn && !walkingNow && <BitReadout />}
+              {/* XOR BITS is the cost of a pending move: TERRAIN and WALK have none (owner, 2026-12-03). Off unless
+                  turned on in Settings > Interface (store/hudSwitches.ts xorBits). */}
+              {xorBitsOn && !building && !regionOn && !walkingNow && <BitReadout />}
               {/* Under XOR BITS while anything is unread (arkinox, 2026-09-28). */}
               <NotificationsToast />
               {/* Hidden audio held back until a tap, then what cyberspace is playing (DECK-0007). */}
@@ -571,7 +576,7 @@ export default function App(): JSX.Element {
               {/* Haven't finished the tutorial yet? START or LATER (tutorial/toast.ts). */}
               <TutorialToast />
             </>,
-          }} />}
+          }} />
           {/* Under the last chip, or alone in the corner while they are away. */}
           {foldOffered && <ChipFold phase={chipPhase} folded={chipsFolded} />}
         </div>

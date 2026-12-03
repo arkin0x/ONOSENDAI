@@ -15,7 +15,10 @@
  *
  * Each group is `display: contents`, so the stack's own gap and alignment
  * apply across all of them as if they were one list. The arrow chip under
- * them puts them all away and brings them back (hud/ChipFold.tsx).
+ * them puts the row, the statuses and the toasts away and brings them back
+ * (hud/ChipFold.tsx); the return group stays (owner, 2026-12-03: BUILD's
+ * bar, and every mode's working bar, shows whether the chips are folded or
+ * not), and the arrow sits under it.
  */
 
 import type { ReactNode } from 'react'
@@ -25,11 +28,14 @@ export type InstrumentGroup = 'row' | 'return' | 'status' | 'toast'
 /** Top to bottom. */
 export const INSTRUMENT_GROUPS: readonly InstrumentGroup[] = ['row', 'return', 'status', 'toast']
 
-export function InstrumentStack({ groups }: { groups: Partial<Record<InstrumentGroup, ReactNode>> }): JSX.Element {
+/** The groups that stay while the chips are folded away: a mode's working bars (BUILD's, a view's RETURN), never folded. */
+export const KEPT_FOLDED: readonly InstrumentGroup[] = ['return']
+
+export function InstrumentStack({ groups, folded = false }: { groups: Partial<Record<InstrumentGroup, ReactNode>>; folded?: boolean }): JSX.Element {
   return (
     <>
       {INSTRUMENT_GROUPS.map((g) => (
-        <div key={g} className={`instruments__group instruments__group--${g}`}>{groups[g]}</div>
+        <div key={g} className={`instruments__group instruments__group--${g}`}>{folded && !KEPT_FOLDED.includes(g) ? null : groups[g]}</div>
       ))}
     </>
   )

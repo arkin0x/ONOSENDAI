@@ -53,8 +53,17 @@ export function tidyHeldEntry(v: unknown): HeldEntry | null {
   return name ? { kind: e.kind as HeldKind, id: e.id, name } : { kind: e.kind as HeldKind, id: e.id }
 }
 
-/** The typed slots as read back from their own key: nine, each an entry or null; null when nothing usable was kept. */
+/** The slots row's shape this build reads and writes (HeldRow `v`). */
+export const HELD_VERSION = 1
+
+/** Whether a slots row was kept in a shape this build does not know (a later build's): read as no typed slots, and never written over. */
+export function heldFromNewer(v: unknown): boolean {
+  return v !== undefined && v !== null && (typeof v !== 'object' || (v as { v?: unknown }).v !== HELD_VERSION)
+}
+
+/** The typed slots as read back from their own key: nine, each an entry or null; null when nothing usable was kept, or the row is another version's. */
 export function tidyHeld(v: unknown): Array<HeldEntry | null> | null {
+  if (heldFromNewer(v)) return null
   const raw = v as { slots?: unknown } | null
   const list = raw && typeof raw === 'object' && Array.isArray(raw.slots) ? raw.slots : null
   if (!list) return null
@@ -78,7 +87,7 @@ export interface HeldRow {
 
 /** The row kept under the slots key for this inventory, or null when it has no typed slots at all. */
 export function heldRow(inv: Pick<Inventory, 'held'>): HeldRow | null {
-  return inv.held ? { v: 1, slots: inv.held.slice(0, HOTBAR_SLOTS).map((e) => (e ? { ...e } : null)) } : null
+  return inv.held ? { v: HELD_VERSION, slots: inv.held.slice(0, HOTBAR_SLOTS).map((e) => (e ? { ...e } : null)) } : null
 }
 
 /** One string per thing, so the same shard or item is found wherever it sits. */

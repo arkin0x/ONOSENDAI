@@ -29,6 +29,7 @@ import { useViewToggle } from '../store/viewToggle'
 import { useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
+import { useWorkshop } from '../store/useWorkshop'
 import { slotKey } from './terrainInput'
 import { Key } from './TerrainKey'
 import { SlotFace, slotDropProps, slotWords } from './SlotStrip'
@@ -228,7 +229,8 @@ export function ViewHotbar(): JSX.Element | null {
   useEffect(() => {
     if (!shown || typeof window === 'undefined') return
     const down = (ev: KeyboardEvent): void => {
-      if (ev.metaKey || ev.ctrlKey || ev.altKey) return
+      // The workshop open over the view: 1 to 6 and E are the bench's (as useKeyboard steps aside for it).
+      if (ev.metaKey || ev.ctrlKey || ev.altKey || useWorkshop.getState().open) return
       const t = ev.target as HTMLElement | null
       if (t?.closest?.('input, textarea, select, [contenteditable="true"]') || document.querySelector('[aria-modal="true"]')) return
       const i = slotKey(ev.code)

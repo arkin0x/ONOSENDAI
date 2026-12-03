@@ -6,7 +6,7 @@
 import 'fake-indexeddb/auto'
 import { describe, expect, it } from 'vitest'
 import {
-  COMPILER_ID, QUARRY_ID, carriedInto, emptyInventory, keptInventory, META, openTerrainDb, readOwner, slotsKey, withCharges, withCompiler, withoutCompiler, writeInventory, type Inventory,
+  COMPILER_ID, QUARRY_ID, carriedInto, emptyInventory, keptInventory, META, openTerrainDb, readOwner, slotsFromNewer, slotsKey, withCharges, withCompiler, withoutCompiler, writeInventory, type Inventory,
 } from '../terrainDb'
 import { carriedHeld, emptiedSlot, freeSlot, heldAt, heldInHand, movedSlot, slotOf, tidyHeld, withHeld, type HeldEntry } from '../hotbarSlots'
 import { inventoryFrom } from '../../inventoryRecord'
@@ -129,6 +129,30 @@ describe('reading what was kept', () => {
     expect(t?.[5]).toEqual(key)
     expect(tidyHeld(null)).toBeNull()
     expect(tidyHeld({ slots: 'x' })).toBeNull()
+  })
+
+  it('a slots row of another version (a later build\'s, or none given) reads as no typed slots', () => {
+    expect(tidyHeld({ v: 2, slots: [shard] })).toBeNull()
+    expect(tidyHeld({ slots: [shard] })).toBeNull()
+    const k = keptInventory({ counts: { 5: 2 }, hotbar: [5, 0, 0, 0, 0, 0, 0, 0, 0], slot: 0 }, { v: 2, slots: [null, shard] })
+    expect(k.hotbar[0]).toBe(5)
+    expect(k.held).toBeUndefined()
+  })
+
+  it('a later build\'s slots row is never written over; the old row still is', async () => {
+    const db = await openTerrainDb()
+    const me = 'c'.repeat(64)
+    const later = { v: 2, slots: [{ kind: 'shard', id: 'x', future: true }] }
+    await request(db.transaction(META, 'readwrite').objectStore(META).put({ key: slotsKey(me), value: later }))
+    const back = await readOwner(db, me)
+    expect(back.inventory.held).toBeUndefined()
+    expect(slotsFromNewer(me)).toBe(true)
+    await writeInventory(db, me, withHeld(inv([5], { counts: { 5: 1 } }), shard, 2))
+    const slots = await request(db.transaction(META, 'readonly').objectStore(META).get(slotsKey(me))) as { value: unknown }
+    expect(slots.value).toEqual(later)
+    const row = await request(db.transaction(META, 'readonly').objectStore(META).get(`${me}|inventory`)) as { value: Record<string, unknown> }
+    expect(row.value.hotbar).toEqual([5, 0, 0, 0, 0, 0, 0, 0, 0])
+    db.close()
   })
 
   it('persists per identity under a new key; the old row keeps its shape and is never given the typed list', async () => {

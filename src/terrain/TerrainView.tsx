@@ -83,7 +83,7 @@ import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedCh
 import { TerrainDock, TerrainKeyLine } from './TerrainDock'
 import { HotbarSlots, tapSlot } from './Hotbar'
 import { heldInHand } from '../lib/terrain/hotbarSlots'
-import { PAST_REACH, useHeldAim } from '../store/hotbarPlace'
+import { PLACE_IN_VIEW } from '../store/hotbarPlace'
 
 /** Space then G within this many ms, Space still down, is the G + Space chord (terrainKeys). */
 export const CHORD_MS = 250
@@ -888,10 +888,9 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const smashing = useSmashHold((s) => s.since !== null)
   const smashMs = useSmashHold((s) => s.ms)
   const bare = useTerrain((s) => !isCompiler(s.inventory.hotbar[s.inventory.slot]))
-  // A typed slot in hand (a shard, an item, a seed, a blueprint) aimed past HELD_REACH: no ghost, the cross rings amber,
-  // PLACE dims in place and the message slot says why (store/hotbarPlace.ts).
+  // A typed slot in hand (a shard, an item, a seed, a blueprint) places from VIEW, not here: PLACE dims in place and
+  // the message slot says so (store/hotbarPlace.ts PLACE_IN_VIEW).
   const typed = useTerrain((s) => heldInHand(s.inventory) !== null)
-  const heldFar = useHeldAim((s) => s.state === 'far') && typed
   const compiling = useCompiling()
   const here = usePrizesHere()
   const capturing = useBlueprintTool((s) => s.capturing)
@@ -916,7 +915,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
 
   return (
     <div className={`terrainview${covered ? ' is-covered' : ''}${bag ? ' is-bag' : ''}${folded ? ' is-folded' : ''}`} role="group" aria-label="TERRAIN: block tools" aria-hidden={covered || undefined}>
-      <span className={`terrain-crosshair${heldFar ? ' is-far' : ''}`} aria-hidden />
+      <span className="terrain-crosshair" aria-hidden />
       {/* A SMASH or SURVEY hold's progress round the cross, where you look, not under your thumb (owner, 2026-11-27). */}
       <HoldRing />
       {/* What a smash at the cross would do, just over the ring's place, or beside it on a screen on its side (it stays put whether a ring is up or not). */}
@@ -927,7 +926,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
       {/* What just happened (a refusal, a survey), in a slot of its own, nothing moves: over the preview line, growing
           upward, clear of the hold ring and its plate under the cross and of the controls under it (review of #948);
           on a screen on its side, beside the ring instead (styles.css). */}
-      <div className="terrain-message" role="status" aria-live="polite">{message ? <span className="terrain-message__text">{message}</span> : heldFar ? <span className="terrain-message__text terrain-message__text--far">{PAST_REACH}</span> : compiling ? <span className="terrain-message__text terrain-message__text--compiling">COMPILING</span> : catching ? <span className="terrain-message__text">{standing}</span> : null}</div>
+      <div className="terrain-message" role="status" aria-live="polite">{message ? <span className="terrain-message__text">{message}</span> : typed ? <span className="terrain-message__text terrain-message__text--hint">{PLACE_IN_VIEW}</span> : compiling ? <span className="terrain-message__text terrain-message__text--compiling">COMPILING</span> : catching ? <span className="terrain-message__text">{standing}</span> : null}</div>
 
       {/* The first visit's three steps, the RECORD strip or the prize strip, just over the hotbar, in a slot of its own.
           While a SMASH or SURVEY hold's ring is up, the whole slot is hidden, its place kept, on every screen (on a short
@@ -951,7 +950,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           FORWARD: just right of WALK's walk pad (owner, 2026-11-24), clear of the right column the menu opens over. Every
           slot is always kept, so nothing moves. Mining is a tap on the scene. */}
       <div ref={toolsGuard} className="terrain-tools" aria-label="Place, smash and survey">
-        <button className={`terrain-act terrain-act--place${heldFar ? ' is-dim' : ''}`} {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); terrainInput.action = { kind: 'place', at: null } }} title={typed ? (heldFar ? PAST_REACH : 'Place it where the ghost is: the cards open there (E, or right click)') : 'Place the chosen block (E, or right click)'} aria-label="Place (E)"><Box size={15} strokeWidth={2.25} aria-hidden />PLACE<Key>E</Key></button>
+        <button className={`terrain-act terrain-act--place${typed ? ' is-dim' : ''}`} {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); terrainInput.action = { kind: 'place', at: null } }} title={typed ? 'Place this in VIEW: the VIEW button, then PLACE HERE' : 'Place the chosen block (E, or right click)'} aria-label="Place (E)"><Box size={15} strokeWidth={2.25} aria-hidden />PLACE<Key>E</Key></button>
         {/* SMASH, a hold (smashHold.ts; the times are lib/blueprint/smash.ts COMPILER_HOLD_MS and BARE_HOLD_MS). A hammer
             with the Compiler in hand, a fist with a bare hand (owner, 2026-11-27). Its slot is always there. */}
         <span className={`terrain-tools__slot terrain-tools__slot--smash${offering ? ' is-developing' : ''}`}>

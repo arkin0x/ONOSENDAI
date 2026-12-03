@@ -130,7 +130,7 @@ import { AXIS_BITS, SECTOR_HEIGHT, SECTOR_HINT, isSectorHint, searchExponent } f
 import { deployPoint, type Position } from '../lib/space'
 import { buildPlane, buildStepOf, moveStepOf } from '../lib/buildCursor'
 import { stepBuild } from '../store/buildStep'
-import { HELD_REACH, cursorDistance, nudgeAway, useHotbarReturn } from '../store/hotbarPlace'
+import { canNudge, cursorDistance, distanceWords, nudgeAway, useHotbarReturn } from '../store/hotbarPlace'
 import { useBuilder } from '../store/useBuilder'
 import { useWorkshop } from '../store/useWorkshop'
 import { ItemIcon } from './ItemIcon'
@@ -546,6 +546,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // Placed from the hotbar: the MOVE card says how far it is from you (store/hotbarPlace.ts).
   const fromHotbar = useHotbarReturn((r) => r.on)
   const away = useCyberspace((s) => (fromHotbar ? cursorDistance(s) : 0))
+  const farOk = useCyberspace((s) => fromHotbar && canNudge(1, s))
   // A door being placed or moved: its own rows.
   const door = useShards((s) => s.pending?.type === 'chest' && !!s.pending.door)
   // The door what is being placed seals to, at exactly its height (4.3): the
@@ -856,17 +857,18 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     ),
   } : null
 
-  // MOVE, first, for something placed from the hotbar (store/hotbarPlace.ts): how far the cursor is from you, and NEAR
-  // and FAR to bring it in or send it out a STEP along the way you placed it. 16 is MAIN's reach; past it the number is amber.
+  // MOVE, first, for something placed from the hotbar (store/hotbarPlace.ts, from VIEW): how far the cursor is from
+  // you, and NEAR and FAR to bring it in or send it out a STEP along the way you placed it. A VIEW places at any
+  // distance, so the number has no cap and no warning colour.
   const moveCard: DeployCardSpec | null = fromHotbar ? {
-    id: 'reach', label: 'MOVE', icon: MoveHorizontal, art: 'step', warn: away > HELD_REACH ? 'amber' : null,
+    id: 'reach', label: 'MOVE', icon: MoveHorizontal, art: 'step',
     body: (
       <>
-        <CardValue tip={`${away} gibsons from your avatar`}>{away}<small className="dcard__of"> / {HELD_REACH}</small></CardValue>
-        <CardFoot tone={away > HELD_REACH ? 'amber' : undefined}>{away === 1 ? '1 GIBSON AWAY' : `${away} GIBSONS AWAY`}</CardFoot>
+        <CardValue tip={`${away.toLocaleString('en-US')} gibsons from your avatar`}>{distanceWords(away)}</CardValue>
+        <CardFoot>{away === 1 ? '1 GIBSON AWAY' : 'GIBSONS AWAY'}</CardFoot>
         <CardControls label="Nearer or farther">
           <button className="dcard__btn chamfered" {...bind(() => nudgeAway(-1))} disabled={away === 0} aria-label="Nearer to you" title="Bring it a step nearer">NEAR</button>
-          <button className="dcard__btn chamfered" {...bind(() => nudgeAway(1))} disabled={away === 0} aria-label="Farther from you" title="Send it a step farther">FAR</button>
+          <button className="dcard__btn chamfered" {...bind(() => nudgeAway(1))} disabled={!farOk} aria-label="Farther from you" title={away !== 0 && !farOk ? 'At the edge of space this way' : 'Send it a step farther'}>FAR</button>
         </CardControls>
       </>
     ),

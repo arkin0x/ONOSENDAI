@@ -66,7 +66,7 @@ import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  FOLD_AT, HOTBAR_SLOTS, carriedInto, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, withCharges, withCompiler, withoutCompiler, writeHint, writeInventory, writeOps, writeSurveyed,
+  FOLD_AT, HOTBAR_SLOTS, carriedInto, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeHint, writeInventory, writeOps, writeSurveyed,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, movedSlot, toolSlot, withHeld, type HeldEntry } from '../lib/terrain/hotbarSlots'
@@ -153,6 +153,8 @@ export function setTerrainSession(s: TerrainSession | null): void {
 
 /** TO SLOT before the saved hotbar is read. */
 export const HOTBAR_LOADING = 'Your hotbar is still loading.'
+/** TO SLOT's answer when a later version of ONOSENDAI kept this hotbar's slots. */
+export const HOTBAR_NEWER = 'A newer ONOSENDAI saved this hotbar. Reload to change its slots.'
 
 /** The zoom TERRAIN found, given back when it closes. */
 let zoomBefore: number | null = null
@@ -702,6 +704,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (at < 0 || at >= HOTBAR_SLOTS) return false
     // Not before the saved hotbar is read: the read would put it back as it was (TO SLOT, a key, a drag alike).
     if (!fieldLoaded(terrainSession)) { get().say(HOTBAR_LOADING); return false }
+    // A later build kept the typed slots: they are left as it kept them (terrainDb slotsFromNewer).
+    if (terrainSession && slotsFromNewer(terrainSession.owner)) { get().say(HOTBAR_NEWER); return false }
     if (toolSlot(inv, at)) { get().say(isCompiler(inv.hotbar[at]) ? 'Slot 1 holds the Compiler.' : `Slot ${at + 1} holds the Quarry Charges.`); return false }
     const next = withHeld(inv, entry, at)
     if (next === inv) return false

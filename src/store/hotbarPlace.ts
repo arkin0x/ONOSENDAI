@@ -4,33 +4,31 @@
  *
  * A slot can point at a shard you made, an item of your own make (a key, a
  * letter, a sound), one of SEED's DNAs or a blueprint card (lib/terrain/
- * hotbarSlots.ts). In MAIN (TERRAIN, first person) the thing ghosts where the
- * cross meets a block face within HELD_REACH gibsons (scene/HeldGhost.tsx,
- * the aim worked out with the blocks' own ray in scene/TerrainLayer.tsx), or
- * at arm's length in open air; past HELD_REACH the ghost goes, PLACE dims in
- * place and the line over the hotbar says PAST_REACH.
+ * hotbarSlots.ts). Such a slot places from a VIEW opened from MAIN, at the
+ * view's cursor at any distance (PLACE HERE, or E): the deploy cards open
+ * through the entries that already exist (useShards startDeployShard,
+ * placeFromItems, lib/blueprint/place.ts startPlaceBlueprint; a seed opens
+ * SEED's composer on its DNA, which plants through startDeploySeed). VIEW
+ * goes on into BUILD where it looks (padMode viewToBuild); after a placement
+ * the same thing is lined up again with ×N (useShards `placedLast`): that is
+ * AGAIN, the cards stay docked. DONE, CANCEL or Esc end it, and you are back
+ * in MAIN, TERRAIN's own way back kept.
  *
- * PLACE opens the deploy cards through the entries that already exist
- * (useShards startDeployShard, placeFromItems, lib/blueprint/place.ts
- * startPlaceBlueprint; a seed opens SEED's composer on its DNA, which plants
- * through startDeploySeed), with the build cursor where the ghost was. A
- * deploy happens in BUILD mode (store/useBuilder.ts), so PLACE goes from MAIN
- * into BUILD on that spot at a gibson's zoom; after a placement the same thing
- * is lined up again with ×N (useShards `placedLast`): that is AGAIN, the cards
- * stay docked. DONE, CANCEL or Esc end it, and you are back in MAIN where you
- * were, TERRAIN's own way back kept.
+ * In MAIN itself (TERRAIN, first person) a typed slot does not place: PLACE
+ * there would have to leave TERRAIN for BUILD, and leaving TERRAIN sends its
+ * pending block changes while LIVE, stops a ride and resets the zoom, none of
+ * which the player asked for (review of #1090). PLACE dims and the line over
+ * the hotbar says PLACE_IN_VIEW; nothing is sent unless a deploy is confirmed.
  *
- * In a VIEW opened from MAIN (store/viewToggle.ts) the hotbar stays: a typed
- * slot places at the view's cursor at any distance (PLACE HERE), the same
- * cards; a block slot is greyed with an amber slash, and choosing it says
- * BLOCKS_FIRST_PERSON.
+ * In that VIEW (store/viewToggle.ts) the hotbar stays; a block slot is
+ * greyed with an amber slash, and choosing it says BLOCKS_FIRST_PERSON.
  */
 
 import { create } from 'zustand'
-import type { Plane } from 'cyberspace-core'
+import { AXIS_MAX } from 'cyberspace-core'
 import { useTerrain } from './useTerrain'
 import { useCyberspace } from './useCyberspace'
-import { BUILD_FOCUS_LABEL, useBuilder } from './useBuilder'
+import { useBuilder } from './useBuilder'
 import { copyLinedUp, useShards } from './useShards'
 import { useWorkshop } from './useWorkshop'
 import { useInventory } from './useInventory'
@@ -44,38 +42,10 @@ import { SEED_DNAS } from '../lib/seeds/seedDnas'
 import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import type { Position } from '../lib/space'
 
-/** How far a shard or anything else that is not a block places from MAIN, in gibsons (owner, 2026-12-01: 16; also DECK-0009 §6.2's chunk reach). */
-export const HELD_REACH = 16
-/** The line over the hotbar while a typed slot aims past HELD_REACH. */
-export const PAST_REACH = 'PAST 16 · PLACE FARTHER IN VIEW'
+/** The line over the hotbar while a typed slot is chosen in MAIN, and PLACE's answer there. */
+export const PLACE_IN_VIEW = 'PLACE THIS IN VIEW'
 /** The line over the hotbar when a block slot is chosen in VIEW. */
 export const BLOCKS_FIRST_PERSON = 'BLOCKS PLACE IN FIRST PERSON'
-/** The line when there is nothing to aim at yet (the field still loading). */
-export const AIM_FIRST = 'Aim where it goes.'
-
-/** Where a typed slot would land now (written by scene/TerrainLayer.tsx each frame): a gibson and its distance, or past reach, or nothing. */
-export interface HeldAim {
-  state: 'ok' | 'far' | 'off'
-  at: Position | null
-  /** Whole gibsons from your eye to the spot, for the line and the MOVE card. */
-  distance: number
-}
-
-/** The aim, read by PLACE and the ghost every frame without a render. */
-export const heldAim: HeldAim = { state: 'off', at: null, distance: 0 }
-
-/** The aim's state and whole distance, for the HUD: written only when either changes. */
-export const useHeldAim = create<{ state: HeldAim['state']; distance: number }>(() => ({ state: 'off', distance: 0 }))
-
-/** The aim, set by the scene. Cheap to call every frame: the store hears only a change. */
-export function setHeldAim(state: HeldAim['state'], at: Position | null, distance: number): void {
-  heldAim.state = state
-  heldAim.at = at
-  heldAim.distance = distance
-  const d = Math.round(distance)
-  const now = useHeldAim.getState()
-  if (now.state !== state || now.distance !== d) useHeldAim.setState({ state, distance: d })
-}
 
 /** What a typed slot points at, resolved: its name, and whether it is still there to place. */
 export interface HeldThing {
@@ -165,14 +135,6 @@ function busy(): string | null {
   return null
 }
 
-/** BUILD on `at`, in `plane`, at a gibson's zoom when `fine`: the build cursor is where the ghost was. True when the mode is on there. */
-function buildAt(at: Position, plane: Plane, fine: boolean): boolean {
-  const cs = useCyberspace.getState()
-  cs.focusOn(at, plane, BUILD_FOCUS_LABEL, fine ? 0 : undefined, true)
-  useBuilder.getState().enter('build')
-  return useBuilder.getState().active
-}
-
 /** Back to MAIN after a placement from the hotbar ended: TERRAIN again, its way back as it was. */
 export function backToMain(): void {
   const r = useHotbarReturn.getState()
@@ -187,34 +149,13 @@ export function backToMain(): void {
 
 /**
  * PLACE (E, a right click, the PLACE button) with a typed slot in hand in
- * MAIN: at the ghost within HELD_REACH, the deploy cards open there. True
- * when it was a typed slot's (handled, placed or refused with a word).
+ * MAIN: nothing placed and no mode left, the line says PLACE_IN_VIEW. True
+ * when it was a typed slot's (so no block is placed in its stead).
  */
 export function placeHeldFromMain(): boolean {
   const st = useTerrain.getState()
-  const e = heldInHand(st.inventory)
-  if (!e) return false
-  const thing = resolveHeld(e)
-  if (thing.missing) { st.say(missingWords(e)); return true }
-  if (heldAim.state === 'far') { st.say(PAST_REACH); return true }
-  if (heldAim.state !== 'ok' || !heldAim.at) { st.say(AIM_FIRST); return true }
-  const why = busy()
-  if (why) { st.say(why); return true }
-  const at = { ...heldAim.at }
-  const plane = useCyberspace.getState().plane
-  const terrainFrom = st.from
-  // Out of TERRAIN (the walk's steps go on being proved), into BUILD on the ghost's gibson.
-  switchMode('hop')
-  if (currentPadMode() !== 'hop') return true
-  if (!buildAt(at, plane, true)) { enterTerrainMode(); return true }
-  useHotbarReturn.setState({ on: true, terrainFrom })
-  const refused = startHeld(e)
-  if (refused) {
-    useShards.getState().cancelDeploy()
-    useBuilder.getState().exit()
-    backToMain()
-    useTerrain.getState().say(refused)
-  }
+  if (!heldInHand(st.inventory)) return false
+  st.say(PLACE_IN_VIEW)
   return true
 }
 
@@ -275,25 +216,49 @@ useStash.subscribe((s, prev) => {
   queueMicrotask(() => { if (useShards.getState().pending === null) { useBuilder.getState().exit(); backToMain() } })
 })
 
-/** How far the build cursor is from your avatar, in whole gibsons (the MOVE card's number). Capped, for a cursor taken far off. */
+/** How far the build cursor is from your avatar, in whole gibsons (the MOVE card's number). */
 export function cursorDistance(cs: { cursor: Position; position: Position } = useCyberspace.getState()): number {
   const d = (['x', 'y', 'z'] as const).map((a) => Number(cs.cursor[a] - cs.position[a]))
   const n = Math.round(Math.hypot(d[0], d[1], d[2]))
-  return Number.isFinite(n) ? Math.min(n, 999_999) : 999_999
+  return Number.isFinite(n) ? n : 0
+}
+
+/** The MOVE card's number: exact up to a million gibsons, then as a power of two (a VIEW can look very far off). */
+export function distanceWords(n: number): string {
+  return n < 1_000_000 ? String(n) : `2^${Math.round(Math.log2(n))}`
+}
+
+/** The axis NEAR and FAR move along: the one the cursor is farthest from your avatar on, and which way is away. Null with the cursor on your avatar. */
+function awayAxis(cs: { cursor: Position; position: Position }): { axis: 'x' | 'y' | 'z'; sign: 1 | -1 } | null {
+  const axes = ['x', 'y', 'z'] as const
+  const d = axes.map((a) => cs.cursor[a] - cs.position[a])
+  const abs = d.map((v) => (v < 0n ? -v : v))
+  const i = abs[0] >= abs[1] && abs[0] >= abs[2] ? 0 : abs[1] >= abs[2] ? 1 : 2
+  if (d[i] === 0n) return null
+  return { axis: axes[i], sign: d[i] > 0n ? 1 : -1 }
+}
+
+/**
+ * Whether NEAR (-1) or FAR (1) can move the cursor: not with it on your
+ * avatar, and FAR not with it against the wall at the axis's end (0 or
+ * AXIS_MAX), where moveCursor's clamp would leave it where it is.
+ */
+export function canNudge(dir: 1 | -1, cs: { cursor: Position; position: Position } = useCyberspace.getState()): boolean {
+  const way = awayAxis(cs)
+  if (!way) return false
+  if (dir === -1) return true
+  const at = cs.cursor[way.axis]
+  return way.sign > 0 ? at < AXIS_MAX : at > 0n
 }
 
 /**
  * NEAR and FAR on the MOVE card: the build cursor one STEP toward your avatar
  * or away from it, along the axis it is farthest along (the cursor moves on
- * the grid, as every other move of it does). With the cursor on your avatar,
- * FAR goes nowhere.
+ * the grid, as every other move of it does). Nothing where canNudge says no.
  */
 export function nudgeAway(dir: 1 | -1): void {
   const cs = useCyberspace.getState()
-  const d = (['x', 'y', 'z'] as const).map((a) => cs.cursor[a] - cs.position[a])
-  const abs = d.map((v) => (v < 0n ? -v : v))
-  const i = abs[0] >= abs[1] && abs[0] >= abs[2] ? 0 : abs[1] >= abs[2] ? 1 : 2
-  if (d[i] === 0n) return
-  const sign: 1 | -1 = d[i] > 0n ? 1 : -1
-  cs.moveCursor({ axis: (['x', 'y', 'z'] as const)[i], dir: (sign * dir) as 1 | -1 })
+  const way = awayAxis(cs)
+  if (!way || !canNudge(dir, cs)) return
+  cs.moveCursor({ axis: way.axis, dir: (way.sign * dir) as 1 | -1 })
 }

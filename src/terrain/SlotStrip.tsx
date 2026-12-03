@@ -6,7 +6,10 @@
  * with the owner (2026-12-03):
  * - Its card or row says TO SLOT n, with the receiving slot lit on a small
  *   strip of the nine slots beside it; a tap on another slot of the strip
- *   changes n (useSlotPick).
+ *   changes n (useSlotPick). n is the first slot holding nothing, from the
+ *   left; a slot that holds something is only ever replaced when the player
+ *   taps it. The tap counts for one TO SLOT: after it (and when the list
+ *   closes) n is the next free slot again.
  * - With a mouse: a number key with the pointer over a tile sends it to that
  *   slot (useSlotKeys), and a tile dragged onto a slot of the strip, or of the
  *   hotbar itself, goes there (slotDragProps, readSlotDrag).
@@ -26,8 +29,8 @@ import quarryIcon from '../assets/quarry-charge.png'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { useInventory } from '../store/useInventory'
-import { HOTBAR_SLOTS, isCompiler, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
-import { freeSlot, heldAt, slotEmpty, slotOf, tidyHeldEntry, toolSlot, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { isCompiler, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
+import { freeSlot, heldAt, slotOf, tidyHeldEntry, toolSlot, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { resolveHeld } from '../store/hotbarPlace'
 import { slotKey } from './terrainInput'
 import { Swatch } from './Swatch'
@@ -38,27 +41,26 @@ import type { HiddenType } from '../lib/hidden'
 /** The drag's own type, so nothing else dropped on a slot is read as one of ours. */
 export const SLOT_DRAG_TYPE = 'application/x-onosendai-slot'
 
-/** The slot the strip offers when the player tapped one; null follows the suggestion (suggestSlot). */
+/** The slot the player tapped on a strip, for the next TO SLOT only; null follows the suggestion (suggestSlot). */
 export const useSlotPick = create<{ slot: number | null }>(() => ({ slot: null }))
+
+/** The tapped slot is spent: the next TO SLOT goes to the next free slot again. */
+export function forgetSlotPick(): void {
+  if (useSlotPick.getState().slot !== null) useSlotPick.setState({ slot: null })
+}
 
 /**
  * Where TO SLOT sends `e` when no slot was tapped: the slot it is in already;
- * else the chosen slot when it holds nothing; else the first slot holding
- * nothing; else the chosen slot, unless it is a tool's; else the first slot
- * that is not a tool's.
+ * else the first slot holding nothing, from the left; else -1 (the bar is
+ * full: a slot is only replaced when the player taps it).
  */
 export function suggestSlot(inv: Pick<Inventory, 'hotbar' | 'held' | 'slot'>, e?: Pick<HeldEntry, 'kind' | 'id'>): number {
   const at = e ? slotOf(inv, e) : -1
   if (at >= 0) return at
-  if (slotEmpty(inv, inv.slot)) return inv.slot
-  const free = freeSlot(inv)
-  if (free >= 0) return free
-  if (!toolSlot(inv, inv.slot)) return inv.slot
-  for (let i = 0; i < HOTBAR_SLOTS; i++) if (!toolSlot(inv, i)) return i
-  return 0
+  return freeSlot(inv)
 }
 
-/** The receiving slot for `e`: the one tapped on the strip (when it is not a tool's), else suggestSlot. */
+/** The receiving slot for `e`: the one tapped on the strip (when it is not a tool's), else suggestSlot; -1 when the bar is full and none was tapped. */
 export function useReceivingSlot(e?: Pick<HeldEntry, 'kind' | 'id'>): number {
   const inv = useTerrain((s) => s.inventory)
   const picked = useSlotPick((s) => s.slot)
@@ -133,7 +135,8 @@ export function slotDropProps(i: number, onOver?: (over: boolean) => void): { on
       const e = readSlotDrag(ev)
       if (!e) return
       ev.preventDefault()
-      if (useTerrain.getState().toSlot(e, i)) useSlotPick.setState({ slot: i })
+      useTerrain.getState().toSlot(e, i)
+      forgetSlotPick()
     },
   }
 }
@@ -147,7 +150,8 @@ export function sendByKey(e: HeldEntry | null, ev: Pick<KeyboardEvent, 'code' | 
   if (i === null) return false
   ev.preventDefault()
   ev.stopImmediatePropagation()
-  if (useTerrain.getState().toSlot(e, i)) useSlotPick.setState({ slot: i })
+  useTerrain.getState().toSlot(e, i)
+  forgetSlotPick()
   return true
 }
 
@@ -184,6 +188,8 @@ export function SlotStrip({ entry }: { entry?: HeldEntry }): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
   const at = useReceivingSlot(entry)
   const [over, setOver] = useState<number | null>(null)
+  // The list or card closing spends a tapped slot too.
+  useEffect(() => forgetSlotPick, [])
   return (
     <div className="slotstrip" role="group" aria-label="Hotbar slots: tap one to send it there">
       {inv.hotbar.map((_, i) => {
@@ -192,7 +198,7 @@ export function SlotStrip({ entry }: { entry?: HeldEntry }): JSX.Element {
           <button
             key={i}
             type="button"
-            className={`slotstrip__slot chamfered${i === at ? ' is-on' : ''}${tool ? ' is-tool' : ''}${over === i ? ' is-over' : ''}`}
+            className={`slotstrip__slot${i === at ? ' is-on' : ''}${tool ? ' is-tool' : ''}${over === i ? ' is-over' : ''}`}
             disabled={tool}
             aria-pressed={i === at}
             aria-label={`Slot ${i + 1}: ${slotWords(inv, i)}`}
@@ -200,8 +206,11 @@ export function SlotStrip({ entry }: { entry?: HeldEntry }): JSX.Element {
             onClick={(ev) => { ev?.currentTarget?.blur?.(); useSlotPick.setState({ slot: i }) }}
             {...slotDropProps(i, (o) => setOver(o ? i : null))}
           >
-            <span className="slotstrip__num">{i + 1}</span>
-            <SlotFace inv={inv} i={i} size={16} />
+            {/* The picture small in a 36 by 44 tap area: the chamfer is the face's, so the whole area takes the tap. */}
+            <span className="slotstrip__face chamfered">
+              <span className="slotstrip__num">{i + 1}</span>
+              <SlotFace inv={inv} i={i} size={16} />
+            </span>
           </button>
         )
       })}
@@ -214,15 +223,16 @@ export function ToSlotButton({ entry, className = '' }: { entry: HeldEntry; clas
   const inv = useTerrain((s) => s.inventory)
   const at = useReceivingSlot(entry)
   const ready = useHotbarReady()
-  const there = slotOf(inv, entry) === at
+  const there = at >= 0 && slotOf(inv, entry) === at
+  const full = at < 0
   return (
     <button
       type="button"
       className={`toslot chamfered${there ? ' is-there' : ''} ${className}`}
-      disabled={!ready || there}
-      title={!ready ? 'Your hotbar is still loading' : there ? `In slot ${at + 1}` : `Put it in hotbar slot ${at + 1}`}
-      onClick={(ev) => { ev?.currentTarget?.blur?.(); if (useTerrain.getState().toSlot(entry, at)) useSlotPick.setState({ slot: at }) }}
-    >{there ? `IN SLOT ${at + 1}` : `TO SLOT ${at + 1}`}</button>
+      disabled={!ready || there || full}
+      title={!ready ? 'Your hotbar is still loading' : there ? `In slot ${at + 1}` : full ? 'Every slot holds something: tap the one to put it in' : `Put it in hotbar slot ${at + 1}`}
+      onClick={(ev) => { ev?.currentTarget?.blur?.(); if (at >= 0) useTerrain.getState().toSlot(entry, at); forgetSlotPick() }}
+    >{there ? `IN SLOT ${at + 1}` : full ? 'PICK A SLOT' : `TO SLOT ${at + 1}`}</button>
   )
 }
 

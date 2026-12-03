@@ -40,7 +40,7 @@
 import { openDatabase, putMany, request } from '../idb'
 import { isLayer, type Layer } from './layer'
 import { OPEN_GROUND, storedRevision, type BaseGround } from './groundRevision'
-import { attachHeld, freeSlot, heldRow, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
+import { attachHeld, freeSlot, heldFromNewer, heldRow, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
 export const TERRAIN_DB = 'onosendai:terrain'
 export const DB_VERSION = 1
@@ -362,11 +362,25 @@ export function keptInventory(row: unknown, slots: unknown): Inventory {
   return attachHeld(tidyInventory(row), tidyHeld(slots))
 }
 
-/** The meta rows an inventory is kept as: the old row in its old shape (no typed slots in it), and the typed slots' own row when there are any. */
+/** Identities whose slots row a later build kept (another version): this build reads it as no typed slots and never writes it. */
+const newerSlots = new Set<string>()
+
+/** Whether `owner`'s slots row was kept by a later build, so typed slots cannot be changed here (TO SLOT says so). */
+export function slotsFromNewer(owner: string): boolean {
+  return newerSlots.has(owner)
+}
+
+/** Note what the slots row read for `owner` was: a later version's is left alone from now on. */
+function noteSlots(owner: string, slots: unknown): void {
+  if (heldFromNewer(slots)) newerSlots.add(owner)
+  else newerSlots.delete(owner)
+}
+
+/** The meta rows an inventory is kept as: the old row in its old shape (no typed slots in it), and the typed slots' own row when there are any (never over a later build's). */
 function inventoryRows(owner: string, inv: Inventory): Array<{ key: string; value: unknown }> {
   const { held: _held, ...row } = inv
   void _held
-  const slots = heldRow(inv)
+  const slots = newerSlots.has(owner) ? null : heldRow(inv)
   return slots ? [{ key: metaKey(owner, 'inventory'), value: row }, { key: slotsKey(owner), value: slots }] : [{ key: metaKey(owner, 'inventory'), value: row }]
 }
 
@@ -390,6 +404,7 @@ export async function readKept(db: IDBDatabase, owner: string, chunks: readonly 
     request(tx.objectStore(OPS).openCursor(IDBKeyRange.bound(`${owner}|`, `${owner}|~`), 'prev')) as Promise<IDBCursorWithValue | null>,
   ])
   const ops = opLists.flat()
+  noteSlots(owner, slots?.value)
   const lastSeq = last && typeof (last.value as OpRow).seq === 'number' ? (last.value as OpRow).seq : 0
   return {
     ops: ops.filter((o) => typeof o.chunk === 'string' && Number.isInteger(o.cell) && Number.isInteger(o.id) && Number.isInteger(o.seq)).sort((a, b) => a.seq - b.seq),
@@ -421,6 +436,7 @@ export async function readOwner(db: IDBDatabase, owner: string): Promise<{ surve
     request(tx.objectStore(OPS).openCursor(IDBKeyRange.bound(`${owner}|`, `${owner}|~`), 'prev')) as Promise<IDBCursorWithValue | null>,
   ])
   const lastSeq = last && typeof (last.value as OpRow).seq === 'number' ? (last.value as OpRow).seq : 0
+  noteSlots(owner, slots?.value)
   const revisions = new Map<string, ChunkSurvey>()
   const unknown = new Set<string>()
   const surveyed = new Set<string>()

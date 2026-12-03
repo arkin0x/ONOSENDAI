@@ -111,7 +111,6 @@ import { HiddenAudio } from './HiddenAudio'
 import { AudioSpheres } from './AudioSpheres'
 import { StarredMarks } from './StarredMarks'
 import { ShardGhost } from './ShardGhost'
-import { HeldGhost } from './HeldGhost'
 import { DeployRegionBox } from './DeployRegionBox'
 import { ScanRegionBox } from './ScanRegionBox'
 import { DoorRooms } from './DoorRooms'
@@ -300,8 +299,6 @@ export function World(): JSX.Element {
       <BuildOccluders axes={axes} />
       <StarredMarks axes={axes} />
       <ShardGhost axes={axes} />
-      {/* A typed hotbar slot's ghost in MAIN, where PLACE would put it (HeldGhost; store/hotbarPlace.ts). */}
-      <HeldGhost axes={axes} />
       <DeployRegionBox axes={axes} />
       {/* SCAN mode's purple cube at the cursor (store/useScan.ts). */}
       <ScanRegionBox axes={axes} />

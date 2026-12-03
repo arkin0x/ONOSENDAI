@@ -81,8 +81,7 @@ import { StarredChunkMarks } from './StarredChunkMarks'
 import { PlotOutline } from './PlotOutline'
 import { airCellInto, type Cell } from '../lib/terrain/airPlace'
 import { isQuarry, placeable } from '../lib/terrain/terrainDb'
-import { heldInHand } from '../lib/terrain/hotbarSlots'
-import { HELD_REACH, heldAim, placeHeldFromMain, setHeldAim } from '../store/hotbarPlace'
+import { placeHeldFromMain } from '../store/hotbarPlace'
 import { ITEM_ORANGE } from '../lib/blueprint/itemMark'
 import { useSurveyHold } from '../terrain/surveyHold'
 import { edgeSegments, outlineLines, outlineMaterial as sharedOutline, sizeOutline } from './hiddenParts'
@@ -529,39 +528,6 @@ function heldPlaceable(): number | null {
   return placeable(useTerrain.getState().inventory)
 }
 
-/** How far the look is followed for a typed slot's aim: far enough to tell a block past HELD_REACH from open air. */
-const HELD_SEEK = 64
-/** The typed slot's last cell, so a still aim writes no new position. */
-const heldCell: [number, number, number] = [NaN, NaN, NaN]
-
-/**
- * Where a typed slot (a shard, an item, a seed, a blueprint: lib/terrain/
- * hotbarSlots.ts) would land along the look, in the field's frame: the open
- * cell on the face of the first block within HELD_REACH, or past reach when
- * the first block is farther; with no block at all, in open air at the
- * ghost's arm's length (useAirPlace, the wheel's), as a block would go.
- * Written to store/hotbarPlace.ts heldAim for the ghost, PLACE and the line.
- */
-function aimHeld(s: TerrainSession, origin: Vector3, dir: Vector3, airDistance: number): void {
-  const hit = raycast([origin.x - 0.5, origin.y - 0.5, origin.z - 0.5], [dir.x, dir.y, dir.z], HELD_SEEK, aimTest(cellReaders(s).blockAt))
-  let cx: number, cy: number, cz: number, distance: number
-  if (hit) {
-    if (hit.distance > HELD_REACH) { heldCell[0] = NaN; setHeldAim('far', null, hit.distance); return }
-    cx = hit.cell[0] + hit.normal[0]; cy = hit.cell[1] + hit.normal[1]; cz = hit.cell[2] + hit.normal[2]
-    distance = hit.distance
-  } else {
-    const len = Math.hypot(dir.x, dir.y, dir.z) || 1
-    distance = airDistance
-    cx = Math.floor(origin.x - 0.5 + (dir.x / len) * airDistance + 0.5)
-    cy = Math.floor(origin.y - 0.5 + (dir.y / len) * airDistance + 0.5)
-    cz = Math.floor(origin.z - 0.5 + (dir.z / len) * airDistance + 0.5)
-  }
-  if (cx === heldCell[0] && cy === heldCell[1] && cz === heldCell[2] && heldAim.state === 'ok') { setHeldAim('ok', heldAim.at, distance); return }
-  heldCell[0] = cx; heldCell[1] = cy; heldCell[2] = cz
-  const o = s.world.origin
-  setHeldAim('ok', { x: o.x + BigInt(cx), y: o.y + BigInt(cy), z: o.z + BigInt(cz) }, distance)
-}
-
 /** A ghost's cell and eye, kept and written over, so a frame allocates nothing: one for the cursor, one for a press at a point. */
 interface AirScratch { cell: Cell; eye: [number, number, number] }
 const hoverAir: AirScratch = { cell: [0, 0, 0], eye: [0, 0, 0] }
@@ -623,7 +589,7 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const cs = useCyberspace.getState()
     const on = !!s && st.active && s.plane === cs.plane
     f.visible = on
-    if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; useAirPlace.getState().setGhost('off'); if (heldAim.state !== 'off') setHeldAim('off', null, 0); return }
+    if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; useAirPlace.getState().setGhost('off'); return }
     fieldMatrix(s, axes, drawnScale(), f.matrix)
     f.matrixWorldNeedsUpdate = true
     // The cross, the mouse or a tap, cast into the blocks: in the field's frame, where a cell d is centred on d + 0.5.
@@ -646,9 +612,6 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const airDistance = useAirPlace.getState().distance
     terrainCursor.hit = aim(terrainInput.hover)
     terrainCursor.air = airAimInto(hoverAir, terrainCursor.hit, from, toward, airDistance)
-    // A typed slot in hand: where it would land, up to HELD_REACH (the ghost is scene/HeldGhost.tsx).
-    if (heldInHand(st.inventory)) aimHeld(s, from, toward, airDistance)
-    else if (heldAim.state !== 'off') { heldCell[0] = NaN; setHeldAim('off', null, 0) }
     const act = terrainInput.action
     const now = performance.now()
     if (act) {
@@ -664,7 +627,7 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       const toy = pickToy(from, toward, hit ? hit.distance + 0.5 : air ? airDistance + 0.5 : CURSOR_REACH + 1)
       if (toy) { usePrizePick.getState().select(toy); hidden.current = false; return }
       if (act.kind === 'mine') st.mine(hit)
-      // A typed slot's PLACE opens the deploy cards at its ghost (store/hotbarPlace.ts); a block's places as ever.
+      // A typed slot's PLACE says to place it in VIEW (store/hotbarPlace.ts); a block's places as ever.
       else if (!placeHeldFromMain()) st.place(hit, air)
       if (act.at) { terrainCursor.hit = hit; terrainCursor.air = air }
       hidden.current = false

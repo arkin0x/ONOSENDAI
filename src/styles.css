@@ -19136,13 +19136,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   cursor: pointer;
 }
 .slotmenu__btn:disabled { opacity: 0.4; cursor: default; }
-.terrain-crosshair.is-far::before,
-.terrain-crosshair.is-far::after { background: rgba(255, 179, 71, 0.5); }
-.terrain-crosshair.is-far { border: 2px solid #ffb347; border-radius: 50%; box-sizing: border-box; width: 26px; height: 26px; }
-.terrain-crosshair.is-far::before { left: 10px; top: 4px; height: 14px; }
-.terrain-crosshair.is-far::after { top: 10px; left: 4px; width: 14px; }
 .terrain-act--place.is-dim { opacity: 0.42; }
-.terrain-message__text--far { color: #ffc27a; letter-spacing: 0.12em; }
+.terrain-message__text--hint { letter-spacing: 0.12em; }
 
 /* TO SLOT and its strip of the nine slots (in PLACE OBJECT, ITEMS, SEED, BLUEPRINTS). */
 .toslot-wrap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -19163,26 +19158,38 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .toslot.is-there { color: #7cffc4; --border-c: rgba(124, 255, 196, 0.55); --fill: rgba(124, 255, 196, 0.08); cursor: default; }
 .toslot:disabled:not(.is-there) { opacity: 0.45; cursor: default; }
 .objpick__toslot { flex: none; min-height: 36px; }
-.slotstrip { display: flex; gap: 2px; margin: 2px 0 6px; }
+.slotstrip { display: flex; flex-wrap: wrap; gap: 0; margin: 0 0 4px; }
 .toslot-wrap .slotstrip { margin: 0; }
+/* A 36 by 44 tap area round a small face; on a narrow card the nine wrap to a second row rather than shrink. */
 .slotstrip__slot {
-  --chamfer: 4px;
-  --border-c: rgba(255, 255, 255, 0.28);
-  --fill: rgba(4, 10, 14, 0.82);
-  --terrain-slot: 24px;
+  --terrain-slot: 26px;
   position: relative;
-  width: 24px;
-  height: 28px;
+  width: 36px;
+  height: 44px;
   padding: 0;
   border: 0;
+  background: transparent;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: #fff;
   cursor: pointer;
 }
-.slotstrip__slot.is-on { --border-c: #ffd27d; --fill: rgba(255, 210, 125, 0.22); }
-.slotstrip__slot.is-over { --border-c: #ffd27d; --fill: rgba(255, 210, 125, 0.32); }
+.slotstrip__face {
+  --chamfer: 4px;
+  --border-c: rgba(255, 255, 255, 0.28);
+  --fill: rgba(4, 10, 14, 0.82);
+  position: relative;
+  width: 28px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.slotstrip__slot.is-on .slotstrip__face { --border-c: #ffd27d; --fill: rgba(255, 210, 125, 0.22); }
+.slotstrip__slot.is-over .slotstrip__face { --border-c: #ffd27d; --fill: rgba(255, 210, 125, 0.32); }
+.slotstrip__slot:focus-visible .slotstrip__face { --border-w: 2px; --border-c: #fff; }
 .slotstrip__slot.is-tool { color: #ffb36b; cursor: default; opacity: 0.6; }
 .slotstrip__num { position: absolute; top: 0; left: 2px; font-size: 7px; opacity: 0.75; }
 .slotstrip__slot .terrain-swatch { width: 13px !important; height: 13px !important; }
@@ -19243,7 +19250,6 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 @media (max-width: 699px) {
   .terrain-placehere { left: auto; right: 0; top: auto; bottom: calc(100% + 26px); translate: none; }
 }
-.dcard__of { font-size: 0.5em; opacity: 0.7; margin-left: 2px; }
 /* The slot menu over every MAIN control while it is open: the right thumb's column stands over the bar's middle. */
 .terrain-hotbar:has(> .slotmenu) { z-index: 4; }
 /* With the hotbar in VIEW, NUDGE and GOAL (and the pad NUDGE opens) stand a row higher, over the bar and its line. */

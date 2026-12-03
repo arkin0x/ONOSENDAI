@@ -2,8 +2,9 @@
  * hotbarAnything.test.tsx - the hotbar takes anything (terrain/Hotbar.tsx,
  * terrain/SlotStrip.tsx, store/hotbarPlace.ts): TO SLOT with its lit slot, a
  * number key over a tile, a drag onto a slot, the long press's EMPTY SLOT and
- * MOVE, a typed slot's ghost aim, PLACE opening the right deploy, the cards
- * staying for AGAIN, and VIEW's greyed block slots.
+ * MOVE, PLACE in MAIN leaving TERRAIN be, PLACE HERE in VIEW opening the
+ * right deploy, the cards staying for AGAIN, VIEW's greyed block slots and its
+ * keys stepping aside for the workshop, and the MOVE card's NEAR and FAR.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,7 +18,7 @@ vi.mock('../../store/padMode', async (orig) => {
   return {
     ...real,
     currentPadMode: () => pad.mode,
-    switchMode: (to: string) => { pad.mode = to },
+    switchMode: (to: string) => { pad.mode = to; if (to === 'build') useBuilder.getState().enter('build') },
     enterTerrainMode: () => { pad.entered++; pad.mode = 'terrain'; return true },
   }
 })
@@ -25,9 +26,11 @@ vi.mock('../../store/padMode', async (orig) => {
 import { HOTBAR_LOADING, setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { heldAt, slotOf, withHeld, type HeldEntry } from '../../lib/terrain/hotbarSlots'
-import { HotbarSlots, tapSlot, useSlotMenu, useViewLine } from '../Hotbar'
+import { HotbarSlots, ViewHotbar, tapSlot, useSlotMenu, useViewLine } from '../Hotbar'
 import { SLOT_DRAG_TYPE, SlotStrip, ToSlotButton, sendByKey, slotDropProps, suggestSlot, useSlotPick } from '../SlotStrip'
-import { BLOCKS_FIRST_PERSON, PAST_REACH, backToMain, placeHeldFromMain, placeHeldFromView, setHeldAim, useHotbarReturn } from '../../store/hotbarPlace'
+import { BLOCKS_FIRST_PERSON, PLACE_IN_VIEW, backToMain, canNudge, distanceWords, placeHeldFromMain, placeHeldFromView, useHotbarReturn } from '../../store/hotbarPlace'
+import { useViewToggle } from '../../store/viewToggle'
+import { AXIS_MAX } from 'cyberspace-core'
 import { LONG_PRESS_MS } from '../TerrainView'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useShards } from '../../store/useShards'
@@ -36,6 +39,7 @@ import { useStash } from '../../hud/stash'
 import { useCyberspace } from '../../store/useCyberspace'
 
 const shardEntry: HeldEntry = { kind: 'shard', id: 'lantern-1', name: 'Lantern' }
+const blueprintEntry: HeldEntry = { kind: 'blueprint', id: 'bp-1', name: 'Arch' }
 const seedEntry: HeldEntry = { kind: 'seed', id: 'winter star' }
 
 function bar(hotbar: number[], extra: Partial<Inventory> = {}): Inventory {
@@ -62,7 +66,6 @@ afterEach(() => {
   vi.unstubAllGlobals()
   setTerrainSession(null)
   useHotbarReturn.setState({ on: false, terrainFrom: null })
-  setHeldAim('off', null, 0)
 })
 
 describe('getting things into slots', () => {
@@ -77,6 +80,35 @@ describe('getting things into slots', () => {
     await m.press('TO SLOT 5')
     expect(heldAt(useTerrain.getState().inventory, 4)).toEqual(shardEntry)
     expect(m.buttons('IN SLOT 5')).toHaveLength(1)
+    // The tap counted for that one TO SLOT: the next thing goes to the next free slot from the left again.
+    expect(useSlotPick.getState().slot).toBeNull()
+    await m.unmount()
+    const n = await mount(createElement(ToSlotButton, { entry: seedEntry }))
+    expect(n.buttons('TO SLOT 2')).toHaveLength(1)
+    await n.unmount()
+  })
+
+  it('a slot tapped and the list closed: the next TO SLOT goes to the next free slot, not the tapped one', async () => {
+    const m = await mount(createElement(SlotStrip, { entry: shardEntry }))
+    await m.press('7')
+    expect(useSlotPick.getState().slot).toBe(6)
+    await m.unmount()
+    expect(useSlotPick.getState().slot).toBeNull()
+  })
+
+  it('with every slot holding something, TO SLOT replaces nothing until a slot is tapped', async () => {
+    let full = bar([5])
+    for (let i = 1; i < 9; i++) full = withHeld(full, { kind: 'seed', id: `dna-${i}` }, i)
+    useTerrain.setState({ inventory: full })
+    expect(suggestSlot(full, shardEntry)).toBe(-1)
+    const m = await mount(createElement('div', null, createElement(ToSlotButton, { entry: shardEntry }), createElement(SlotStrip, { entry: shardEntry })))
+    const pick = m.buttons('PICK A SLOT')
+    expect(pick).toHaveLength(1)
+    expect(pick[0].props.disabled).toBe(true)
+    await m.press('4')
+    await m.press('TO SLOT 4')
+    expect(heldAt(useTerrain.getState().inventory, 3)).toEqual(shardEntry)
+    expect(heldAt(useTerrain.getState().inventory, 5)).toEqual({ kind: 'seed', id: 'dna-5' })
     await m.unmount()
   })
 
@@ -146,6 +178,7 @@ describe('getting things into slots', () => {
 })
 
 describe('PLACE from a typed slot', () => {
+  const realViewing = useCyberspace.getState().viewing
   beforeEach(() => {
     useWorkshop.setState({ shards: [{ id: 'lantern-1', name: 'Lantern', unit: 0, extent: 4, mode: 'solid', vertices: [{ p: [0, 0, 0], c: [1, 1, 1] }, { p: [1, 0, 0], c: [1, 1, 1] }, { p: [0, 1, 0], c: [1, 1, 1] }], faces: [[0, 1, 2]], up: false, spin: 0 } as never] })
     useShards.setState({ pending: null, placedLast: null, deployStatus: 'idle' })
@@ -154,53 +187,66 @@ describe('PLACE from a typed slot', () => {
     useShards.getState().cancelDeploy()
     useBuilder.setState({ active: false, via: null, leftAvatar: false, scrub: null })
     useStash.getState().close()
+    useCyberspace.setState({ viewing: realViewing })
+    useViewToggle.setState({ fromMain: false, terrainFrom: null })
   })
+  /** A VIEW opened from MAIN, as PLACE HERE finds it. */
+  const inView = (): void => {
+    pad.mode = 'view'
+    useCyberspace.setState({ viewing: () => true })
+    useViewToggle.setState({ fromMain: true, terrainFrom: useTerrain.getState().from })
+  }
 
-  it('past 16 gibsons PLACE says so and opens nothing', () => {
+  it('in MAIN a typed slot never leaves TERRAIN: PLACE says to place it in VIEW and opens nothing', () => {
     useTerrain.setState({ inventory: withHeld(bar([5]), shardEntry, 1) })
-    setHeldAim('far', null, 22)
     expect(placeHeldFromMain()).toBe(true)
-    expect(useTerrain.getState().message).toBe(PAST_REACH)
+    expect(useTerrain.getState().message).toBe(PLACE_IN_VIEW)
+    expect(pad.mode).toBe('terrain')
+    expect(useBuilder.getState().active).toBe(false)
     expect(useShards.getState().pending).toBeNull()
-  })
-
-  it('within reach a shard opens its deploy at the ghost, in BUILD; a block slot is left to PLACE as ever', () => {
-    useTerrain.setState({ inventory: withHeld(bar([5]), shardEntry, 1) })
-    const at = { ...useCyberspace.getState().position, x: useCyberspace.getState().position.x + 6n }
-    setHeldAim('ok', at, 6)
-    expect(placeHeldFromMain()).toBe(true)
-    const p = useShards.getState().pending
-    expect(p?.type).toBe('shard')
-    expect(p && p.type === 'shard' ? p.shardId : null).toBe('lantern-1')
-    expect(useBuilder.getState().active).toBe(true)
-    expect(useCyberspace.getState().cursor.x).toBe(at.x)
-    expect(useHotbarReturn.getState().on).toBe(true)
+    expect(useHotbarReturn.getState().on).toBe(false)
     // A block in hand: not the hotbar's to place.
     useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 0 } })
     expect(placeHeldFromMain()).toBe(false)
   })
 
+  it('PLACE HERE in VIEW opens a shard\'s deploy in BUILD at the view\'s cursor', () => {
+    useTerrain.setState({ inventory: withHeld(bar([5]), shardEntry, 1) })
+    inView()
+    const said: string[] = []
+    expect(placeHeldFromView((w) => said.push(w))).toBe(true)
+    const p = useShards.getState().pending
+    expect(p?.type).toBe('shard')
+    expect(p && p.type === 'shard' ? p.shardId : null).toBe('lantern-1')
+    expect(useBuilder.getState().active).toBe(true)
+    expect(useHotbarReturn.getState().on).toBe(true)
+    expect(said).toEqual([])
+  })
+
   it('a seed opens SEED on its DNA', () => {
     useTerrain.setState({ inventory: withHeld(bar([5]), seedEntry, 1) })
-    setHeldAim('ok', { ...useCyberspace.getState().position }, 2)
-    placeHeldFromMain()
+    inView()
+    placeHeldFromView(() => {})
     expect(useStash.getState().seed).toBe(true)
     expect(useStash.getState().seedPick).toBe('winter star')
   })
 
-  it('a shard gone from the workshop says so', () => {
+  it('a shard gone from the workshop or a blueprint no longer held says so', () => {
     useTerrain.setState({ inventory: withHeld(bar([5]), { kind: 'shard', id: 'gone' }, 1) })
-    setHeldAim('ok', { ...useCyberspace.getState().position }, 2)
-    placeHeldFromMain()
-    expect(useTerrain.getState().message).toContain('no longer in your workshop')
+    inView()
+    const said: string[] = []
+    placeHeldFromView((w) => said.push(w))
+    useTerrain.setState({ inventory: withHeld(bar([5]), blueprintEntry, 1) })
+    placeHeldFromView((w) => said.push(w))
+    expect(said).toEqual(['That shard is no longer in your workshop.', 'That blueprint is no longer held.'])
     expect(useShards.getState().pending).toBeNull()
+    expect(pad.mode).toBe('view')
   })
 
   it('AGAIN: a placement lined up again keeps the cards; DONE goes back to MAIN, TERRAIN\'s way back kept', async () => {
-    useTerrain.setState({ inventory: withHeld(bar([5]), shardEntry, 1), from: 'view' })
-    setHeldAim('ok', { ...useCyberspace.getState().position, x: useCyberspace.getState().position.x + 3n }, 3)
-    placeHeldFromMain()
-    pad.mode = 'build'
+    useTerrain.setState({ inventory: withHeld(bar([5]), shardEntry, 1), from: 'hop' })
+    inView()
+    placeHeldFromView(() => {})
     const first = useShards.getState().pending
     // A hide lines the same thing up again (useShards placedLast): a new pending, never null in between.
     useShards.setState({ pending: first ? { ...first } : null })
@@ -211,15 +257,14 @@ describe('PLACE from a typed slot', () => {
     useShards.setState({ pending: null })
     await settled()
     expect(pad.entered).toBe(1)
-    expect(useTerrain.getState().from).toBe('view')
+    expect(useTerrain.getState().from).toBe('hop')
     expect(useHotbarReturn.getState().on).toBe(false)
   })
 
   it('a copy stood down and a new deploy lined up in its place: still in BUILD with the cards, and DONE still comes home', async () => {
     useTerrain.setState({ inventory: withHeld(bar([5]), shardEntry, 1) })
-    setHeldAim('ok', { ...useCyberspace.getState().position, x: useCyberspace.getState().position.x + 3n }, 3)
-    placeHeldFromMain()
-    pad.mode = 'build'
+    inView()
+    placeHeldFromView(() => {})
     const lined = useShards.getState().pending
     // The copy goes (pending null) and the next is lined up before the queued way home runs.
     useShards.setState({ pending: null })
@@ -235,6 +280,27 @@ describe('PLACE from a typed slot', () => {
   it('backToMain does nothing when no placement from the hotbar is on', () => {
     backToMain()
     expect(pad.entered).toBe(0)
+  })
+})
+
+describe('the MOVE card', () => {
+  const at = (cursor: Partial<Record<'x' | 'y' | 'z', bigint>>, position: Partial<Record<'x' | 'y' | 'z', bigint>> = {}) => ({
+    cursor: { x: 100n, y: 100n, z: 100n, ...cursor },
+    position: { x: 100n, y: 100n, z: 100n, ...position },
+  })
+
+  it('shows the distance with no cap: exact, then as a power of two far off', () => {
+    expect(distanceWords(4382)).toBe('4382')
+    expect(distanceWords(2 ** 31)).toBe('2^31')
+  })
+
+  it('FAR stops at the edge of space along the axis; NEAR does not; neither on your avatar', () => {
+    expect(canNudge(1, at({ x: 120n }))).toBe(true)
+    expect(canNudge(1, at({ x: AXIS_MAX }))).toBe(false)
+    expect(canNudge(-1, at({ x: AXIS_MAX }))).toBe(true)
+    expect(canNudge(1, at({ z: 0n }))).toBe(false)
+    expect(canNudge(1, at({}))).toBe(false)
+    expect(canNudge(-1, at({}))).toBe(false)
   })
 })
 
@@ -258,5 +324,26 @@ describe('the hotbar in VIEW', () => {
     expect(String(slotButtons(m.all())[2].props.className)).not.toContain('is-view-off')
     expect(String(slotButtons(m.all())[2].props.className)).toContain('terrain-slot--held')
     await m.unmount()
+  })
+
+  it('its number keys step aside while the workshop is open over it', async () => {
+    const realViewing = useCyberspace.getState().viewing
+    const keys: Array<(e: unknown) => void> = []
+    vi.stubGlobal('window', { innerWidth: 412, innerHeight: 915, addEventListener: (t: string, f: (e: unknown) => void) => { if (t === 'keydown') keys.push(f) }, removeEventListener: () => {}, setInterval: () => 0, clearInterval: () => {}, setTimeout: (f: () => void, ms: number) => setTimeout(f, ms), clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t) })
+    vi.stubGlobal('document', { querySelector: () => null })
+    useCyberspace.setState({ viewing: () => true })
+    useViewToggle.setState({ fromMain: true, terrainFrom: null })
+    const m = await mount(createElement(ViewHotbar))
+    const press = (code: string): void => { for (const f of keys) f({ ...fakeEvent, code, metaKey: false, ctrlKey: false, altKey: false, repeat: false, target: null }) }
+    expect(keys.length).toBeGreaterThan(0)
+    useWorkshop.setState({ open: true })
+    press('Digit3')
+    expect(useTerrain.getState().inventory.slot).toBe(0)
+    useWorkshop.setState({ open: false })
+    press('Digit3')
+    expect(useTerrain.getState().inventory.slot).toBe(2)
+    await m.unmount()
+    useCyberspace.setState({ viewing: realViewing })
+    useViewToggle.setState({ fromMain: false, terrainFrom: null })
   })
 })

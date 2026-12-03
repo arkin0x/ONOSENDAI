@@ -384,6 +384,30 @@ describe('fluid WALK with a bunker (arkinox, 2026-11-18: "I can\'t explore for m
     expect(sent.filter((id) => events.some((e) => e.id === id))).toEqual(events.map((e) => e.id))
   }, 60_000)
 
+  it('signatures that come back together land one step per task, never several in one long frame (owner, 2026-12-03: "my chain will jump from 1 to 5")', async () => {
+    // A later request answering before the front one leaves several signed
+    // lanes waiting on it; when it answers, they used to all land in that one
+    // task, each a store update, a save and its renders.
+    let sameRun = false
+    let bunched = 0
+    let landings = 0
+    let before = S().events.length
+    const off = useCyberspace.subscribe((s) => {
+      if (s.events.length <= before) { before = s.events.length; return }
+      landings += s.events.length - before
+      if (s.events.length - before > 1 || sameRun) bunched++
+      before = s.events.length
+      sameRun = true
+      queueMicrotask(() => { sameRun = false })
+    })
+    try {
+      await walkWith(800, 0.9, (ms) => face(Math.floor(ms / 400) % 2 ? 45 : -45), 6000)
+    } finally { off() }
+    expect(landings).toBeGreaterThan(8)
+    expect(bunched).toBe(0)
+    chainHolds()
+  }, 60_000)
+
   it('a declined signature stops the walk: what was signed before it stays, nothing after it is kept or sent', async () => {
     bunker.declineAt = bunker.asked + 5
     const events0 = S().events.length

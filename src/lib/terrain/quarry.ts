@@ -179,7 +179,27 @@ export interface KeptCharge {
  */
 export const RESTORE_GRACE_MS = 1000
 
-/** Charges read back from storage: well formed only; anything else is left out. A fuse long over is kept: it blasts. */
+/**
+ * How long past its fuse's end a charge read back from storage may still blast, in milliseconds (owner's call,
+ * 2026-12-03): one older goes out with a word instead, so a field loaded hours or days later never blasts by surprise.
+ */
+export const KEPT_STALE_MS = 2 * 60_000
+
+/** Whether a charge kept since `armedWall` (Date.now()) is too old to blast at `now` (KEPT_STALE_MS past its fuse's end). */
+export const keptStale = (armedWall: number, now: number): boolean => now - armedWall > FUSE_MS + KEPT_STALE_MS
+
+/**
+ * A charge's offset from a field's origin as a number, or null when it is too far to be one exactly (past
+ * Number.MAX_SAFE_INTEGER less a chunk's room, worked out in bigint): such a charge never blasts, since an inexact offset
+ * could land it in another chunk.
+ */
+export function exactOffset(at: bigint, origin: bigint): number | null {
+  const d = at - origin
+  return d > SAFE_SPAN || d < -SAFE_SPAN ? null : Number(d)
+}
+const SAFE_SPAN = BigInt(Number.MAX_SAFE_INTEGER) - 64n
+
+/** Charges read back from storage: well formed only; anything else is left out. A fuse over is kept (keptStale says whether it may still blast). */
 export function tidyKeptCharges(v: unknown, now: number): KeptCharge[] {
   if (!Array.isArray(v)) return []
   const out: KeptCharge[] = []

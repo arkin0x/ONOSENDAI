@@ -524,14 +524,35 @@ export async function readDrops(db: IDBDatabase, owner: string): Promise<unknown
   ])
   const out = rows.map((r) => r.value)
   const list = Array.isArray(old?.value) ? old.value : null
-  if (old) void moveOldDrops(db, owner, list ?? []).catch(() => { /* read again next time */ })
+  if (old) void moveOldDrops(db, owner, list ?? [], Date.now()).catch(() => { /* read again next time */ })
   return list ? [...list, ...out] : out
 }
 
-/** The old one-row list moved to rows of their own, in one transaction (well-formed drops only; the caller tidies again). */
-function moveOldDrops(db: IDBDatabase, owner: string, list: readonly unknown[]): Promise<void> {
-  const ok = list.filter((d): d is DropLike => !!d && typeof d === 'object' && typeof (d as DropLike).key === 'string' && typeof (d as DropLike).id === 'number' && typeof (d as DropLike).expires === 'number')
+/**
+ * The old one-row list moved to rows of their own, in one transaction: well-formed drops still floating only (one
+ * evaporated is never copied into a row; the caller tidies again).
+ */
+function moveOldDrops(db: IDBDatabase, owner: string, list: readonly unknown[], now: number): Promise<void> {
+  const ok = list.filter((d): d is DropLike => !!d && typeof d === 'object' && typeof (d as DropLike).key === 'string' && typeof (d as DropLike).id === 'number' && typeof (d as DropLike).expires === 'number' && (d as DropLike).expires > now)
   return changeDrops(db, owner, ok, [], null, true)
+}
+
+/**
+ * Every drop row of one identity deleted but these (a field's read, tidied: what evaporated, was malformed or was
+ * collected is let go), in one transaction. Rows written after it (a later blast's) are not touched: their
+ * transactions come after this one.
+ */
+export function keepOnlyDrops(db: IDBDatabase, owner: string, keep: readonly DropLike[]): Promise<void> {
+  const wanted = new Set(keep.map((d) => dropRowKey(owner, d)))
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(META, 'readwrite')
+    const store = tx.objectStore(META)
+    const keys = store.getAllKeys(dropRange(owner))
+    keys.onsuccess = () => { for (const k of keys.result as string[]) if (!wanted.has(k)) store.delete(k) }
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'))
+  })
 }
 
 /** Drop rows put and deleted, the inventory rows with them when given, and the old list let go when asked: one transaction. */

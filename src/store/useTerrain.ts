@@ -81,7 +81,7 @@ import {
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
 import { quarryHooks } from './quarryHooks'
-import { blastChunkBases } from '../lib/terrain/quarry'
+import { blastChunkBases, exactOffset } from '../lib/terrain/quarry'
 import './terrainShareLive'
 import { noteMining } from './miningStats'
 import { noteDug, stayWallFor } from '../terrain/stayLock'
@@ -1165,6 +1165,8 @@ async function syncOnce(): Promise<TerrainSession | null> {
     for (const b of blastChunkBases(c)) {
       const k = chunkKey(b)
       if (!s.surveyedKeys.has(k) && !shared.has(k)) continue
+      // Too far from this field to be a number exactly (a jump of trillions of gibsons): never kept; it fizzles instead.
+      if (exactOffset(b.x, world.origin.x) === null || exactOffset(b.y, world.origin.y) === null || exactOffset(b.z, world.origin.z) === null) continue
       const off = [b.x - world.origin.x, b.y - world.origin.y, b.z - world.origin.z].map((v) => Number(v / 32n))
       want.add(world.slotAt(off[0], off[1], off[2], true)!)
     }

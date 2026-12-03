@@ -14641,8 +14641,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   .recentre,
   .touchhint,
   .spectate,
-  .chatdock,
-  .chatdock__chip
+  .chatdock__chip,
+  .chatdock
 ) {
   transition: var(--hud-slide);
 }

@@ -10,7 +10,8 @@
  * HOSAKA, how many steps are HOSAKA's and COST paid. Its price is not known
  * until ESTIMATE, so the panel guesses none; the line under the bar says a
  * full bar opens HOSAKA and nothing is paid yet. A hop that cannot go shows
- * its reason and no bar. HOP COMMITTED for a moment once the bar is full.
+ * its reason and no bar. HOP COMMITTED for a moment once the bar is full, or, when the commit then says no (a chain
+ * to choose first, a game holding the avatar, a head check), its reason in the same place.
  */
 
 import { CloudUpload, Crosshair } from 'lucide-react'
@@ -42,6 +43,7 @@ export function HopHoldPanel(): JSX.Element | null {
   const phase = useHopHold((h) => h.phase)
   const route = useHopHold((h) => h.route)
   const refusal = useHopHold((h) => h.refusal)
+  const message = useHopHold((h) => h.message)
   const startedAt = useHopHold((h) => h.startedAt)
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
@@ -78,7 +80,7 @@ export function HopHoldPanel(): JSX.Element | null {
     return (
       <div className="hophold hophold--refused" role="status">
         <p className="hophold__title"><Crosshair size={14} strokeWidth={2.25} aria-hidden />HOP HERE</p>
-        <p className="hophold__why">{refusal ? HOP_REFUSAL_WORDS[refusal] : ''}</p>
+        <p className="hophold__why">{refusal ? HOP_REFUSAL_WORDS[refusal] : message ?? ''}</p>
       </div>
     )
   }

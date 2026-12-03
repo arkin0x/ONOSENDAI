@@ -203,6 +203,13 @@ function flyKeysReleased(): void {
   rotateHeld.clear()
 }
 
+/** Whether something covers VIEW's hop panel: a dialog or sheet over the scene, or NO HUD hiding the HUD. */
+export function hopHoldCovered(): boolean {
+  if (modalUp() || useTerrain.getState().sheet) return true
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return false
+  return document.querySelector('[aria-modal="true"], .app--nohud') !== null
+}
+
 export function useKeyboard(): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -408,13 +415,17 @@ export function useKeyboard(): void {
         // In VIEW, holding Space is HOP HERE (owner, 2026-12-01; PROPOSAL-v2.md 2.1; store/hopHold.ts): the bar fills,
         // a full bar hops to the cursor (or opens HOSAKA's card for a paid route), letting go early does nothing. The
         // camera's own glide stays with the fly buttons (hud/ViewFlyButtons.tsx), not Space.
-        if (store.viewing() && !building && !scanning) { if (!event.repeat) startHopHold(); return }
+        // Not while a dialog or a sheet is over the scene, nor under NO HUD, where the hop panel would be hidden (review
+        // of #1093): Space does nothing then.
+        if (store.viewing() && !building && !scanning) { if (!event.repeat && !hopHoldCovered()) startHopHold(); return }
         if (flies) { useViewFly.getState().setKey(1); return }
         // In SCAN, Space is a tap of the SCAN button; a HOSAKA height takes
         // two presses, CONFIRM with the price and then pay (store/useScan.ts scanSpace).
         if (scanning) { scanSpace(event.repeat); return }
         // Building never moves you: with nothing to place, Space does nothing.
         if (building) return
+        // Past the tour there is no one-tap commit (review of #1093): the hop is Space held in VIEW.
+        if (customModesApply()) return
         // The next action, as the button names it: HOSAKA's step brings up the
         // card first (Space again goes); too far does nothing; the rest commit.
         const next = nextAction()
@@ -509,7 +520,7 @@ export function useKeyboard(): void {
       // R and F travel along the axis perpendicular to the screen, which is
       // otherwise unreachable without rotating the view first. FAR and NEAR,
       // one cell at a time, in VIEW as everywhere else (arkinox, 2026-11-11:
-      // "R = FAR, F = NEAR again"); flying the view is Space and Shift now.
+      // "R = FAR, F = NEAR again"); flying the view is the fly buttons and Shift now (Space is HOP HERE in VIEW).
       if (event.code === 'KeyR' || event.code === 'KeyF') {
         event.preventDefault()
         // In WALK R and F are up and down, answered above.

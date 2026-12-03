@@ -39,7 +39,8 @@ import { useInventory } from '../../store/useInventory'
 import { useShards, type MyDeployment } from '../../store/useShards'
 import { useWorkshop } from '../../store/useWorkshop'
 import { ChestCompose } from '../ChestCompose'
-import { TakenRow, usePlaceIt } from '../InventoryPanel'
+import { MOVED_NOTICE_MS, PLACE_IT_MS, TakenRow, clearMovedLater, usePlaceIt } from '../InventoryPanel'
+import { useTutorial } from '../../store/useTutorial'
 import { setMenuOpen, useMenuIsOpen } from '../../hooks/useMenuOpen'
 import { useBuilder } from '../../store/useBuilder'
 import { topEscape } from '../../hooks/useEscape'
@@ -162,5 +163,35 @@ describe('MOVE TO WORKSHOP', () => {
     useBuilder.getState().exit()
     await row.unmount()
     expect(usePlaceIt.getState().ready).toBe(0)
+  })
+
+  it('the moved row stays with PLACE IT for PLACE_IT_MS once the copy is made, during the tour until its step moves on (review of #1093)', () => {
+    vi.useFakeTimers()
+    const cleared: string[][] = []
+    const real = useInventory.getState().clearTaken
+    useInventory.setState({ clearTaken: (ids: string[]) => { cleared.push(ids) } } as never)
+    try {
+      useTutorial.setState({ active: false })
+      clearMovedLater('a', true)
+      vi.advanceTimersByTime(MOVED_NOTICE_MS + 1)
+      expect(cleared).toEqual([])
+      vi.advanceTimersByTime(PLACE_IT_MS)
+      expect(cleared).toEqual([['a']])
+      // A move that failed: only the notice's time.
+      clearMovedLater('b', false)
+      vi.advanceTimersByTime(MOVED_NOTICE_MS + 1)
+      expect(cleared).toEqual([['a'], ['b']])
+      // The tour: no clock; it goes when the step moves on.
+      useTutorial.setState({ active: true, index: 4 })
+      clearMovedLater('c', true)
+      vi.advanceTimersByTime(PLACE_IT_MS * 4)
+      expect(cleared).toHaveLength(2)
+      useTutorial.setState({ index: 5 })
+      expect(cleared).toEqual([['a'], ['b'], ['c']])
+    } finally {
+      useTutorial.setState({ active: false, index: 0 })
+      useInventory.setState({ clearTaken: real } as never)
+      vi.useRealTimers()
+    }
   })
 })

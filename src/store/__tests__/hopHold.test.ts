@@ -79,6 +79,22 @@ describe('HOP HERE: press and hold', () => {
     S().cancel()
   })
 
+  it('a full bar whose commit is refused (a chain on the relays to choose first) shows that reason, not HOP COMMITTED (review of #1093)', async () => {
+    switchMode('view')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    vi.useFakeTimers()
+    expect(startHopHold()).toBe(true)
+    useCyberspace.setState({ chainConflict: { kind: 'held' } as never })
+    try {
+      vi.advanceTimersByTime(HOP_HOLD_MS + 10)
+      expect(useHopHold.getState().phase).toBe('refused')
+      expect(useHopHold.getState().message).toMatch(/Choose which to keep first/)
+      expect(posted).toEqual([])
+    } finally {
+      useCyberspace.setState({ chainConflict: null })
+    }
+  })
+
   it('let go before the bar is full: nothing is sent and the panel goes', () => {
     switchMode('view')
     S().moveCursor(moveDirection(S().axes(), 'right'))

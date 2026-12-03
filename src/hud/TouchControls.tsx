@@ -108,7 +108,7 @@ import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { onAvatar, useBuilder } from '../store/useBuilder'
 import { buildHeld, commitSettling, cycleMode, goBack, leaveWalk, padMode, pressSecond, recall, wayBack, type PadMode } from '../store/padMode'
-import { DEFAULT_MODES, modeInfo, nextInRing, useEffectiveModes, useModeRoles, useModes } from '../store/modeOrder'
+import { DEFAULT_MODES, MAIN_VIEW_MODES, modeInfo, nextInRing, useEffectiveModes, useModeRoles, useModes } from '../store/modeOrder'
 import { useCover, type GuardFolds } from '../hooks/useCover'
 import { ForwardArrow3D, ReverseArrow3D } from './ui/FlyArrows'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
@@ -611,7 +611,7 @@ export function TouchControls(): JSX.Element {
 
   return (
     <>
-      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${viewTouch ? ` touchpad--nudge${nudgeOpen ? ' is-open' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
+      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${viewTouch ? ` touchpad--nudge${nudgeOpen ? ' is-open' : ''}${scanning ? ' touchpad--nudge-scan' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
         {/* The purple cube: the scale key taken to its end, 2^84, in one press.
             It changes the scale and nothing else, so whatever you are looking
             at stays what you are looking at, only seen from the top of the
@@ -703,7 +703,7 @@ export function TouchControls(): JSX.Element {
       {viewTouch && (
         <button
           type="button"
-          className={`nudgebtn chamfered${nudgeOpen ? ' is-on' : ''}${veil('pad.arrows')}`}
+          className={`nudgebtn chamfered${nudgeOpen ? ' is-on' : ''}${scanning ? ' nudgebtn--scan' : ''}${veil('pad.arrows')}`}
           aria-pressed={nudgeOpen}
           aria-expanded={nudgeOpen}
           title={nudgeOpen ? 'Shut the cursor arrows' : 'Nudge the cursor: the six arrows and the step'}
@@ -823,7 +823,8 @@ export function TouchControls(): JSX.Element {
           : building ? ring('build')
           : viewing && scanning ? ring('scan')
           : viewing ? ring('view')
-          : (!armed && !deploying && !computing) ? ring('hop')
+          // Past the tour there is no one-tap COMMIT (review of #1093): the hop is HOP HERE's hold in VIEW.
+          : (!deploying && !computing && (!armed || modes === MAIN_VIEW_MODES)) ? ring('hop')
           : (
         <button
           key="commit"

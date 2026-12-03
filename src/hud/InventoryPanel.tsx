@@ -71,6 +71,7 @@ import { provenanceOf } from '../lib/provenance'
 import { safeNpub } from '../lib/npub'
 import { formatAgo, formatStamp } from '../lib/time'
 import { useCyberspace } from '../store/useCyberspace'
+import { useTutorial } from '../store/useTutorial'
 import { useInventory } from '../store/useInventory'
 import { itemStillNeeded, placeCopyOf, useShards } from '../store/useShards'
 import { useWorkshop } from '../store/useWorkshop'
@@ -486,6 +487,29 @@ export const usePlaceIt = create<{ ready: number }>(() => ({ ready: 0 }))
 export const MOVED_NOTICE_MS = 5000
 
 /**
+ * How long the row stays with PLACE IT once the move has finished (review of #1093: a flat five seconds from the
+ * press could end before the copy was even made). During the tour it stays until the tour's step moves on instead.
+ */
+export const PLACE_IT_MS = 30_000
+
+/**
+ * The row leaves the list once its move is done and PLACE IT has had its time: PLACE_IT_MS after the copy was made,
+ * or, while the tour is on, when its step moves on. A move that failed leaves after MOVED_NOTICE_MS. Held by the
+ * stores, not the row, so it happens even when the menu closes first.
+ */
+export function clearMovedLater(id: string, made: boolean): void {
+  const clear = (): void => useInventory.getState().clearTaken([id])
+  const t = useTutorial.getState()
+  if (!made || !t.active) { window.setTimeout(clear, made ? PLACE_IT_MS : MOVED_NOTICE_MS); return }
+  const step = t.index
+  const stop = useTutorial.subscribe((n) => {
+    if (n.active && n.index === step) return
+    stop()
+    clear()
+  })
+}
+
+/**
  * A taken audio's moderation row: MUTE THIS AUDIO always (its id is its own,
  * or its lineage), BLOCK AUTHOR only when its author is a fact. A chest's
  * unsigned entry names an author it may not be (review of #465): blocking
@@ -504,8 +528,8 @@ export function takenAudioModeration(item: Pick<HeldItem, 'id' | 'author' | 'ver
 /**
  * Something taken out of a chest: a coin, a shard, a message or a chest,
  * with what each can do. A shard MOVES into the workshop: the row turns
- * into MOVED INTO WORKSHOP for five seconds and then leaves the list
- * (arkinox, 2026-10-11). No X (owner, 2026-11-14): ARCHIVE is in its
+ * into MOVED INTO WORKSHOP with PLACE IT, and leaves the list once the move
+ * is done and PLACE IT has had its time (clearMovedLater; arkinox, 2026-10-11). No X (owner, 2026-11-14): ARCHIVE is in its
  * ACTIONS, and only an archived row has DELETE, which asks first and says
  * when a coin's sats would be lost.
  */
@@ -531,10 +555,11 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
     actions.close()
     // Its carried parts keyed under you, so your copy keeps them when you hide it (R15).
     // A split build's sealed pieces come too, each a shard of yours (useWorkshop takeShard).
-    void useWorkshop.getState().takeShard(item.shard, fetchRef).then((r) => setMovedId(r.id), () => {})
+    void useWorkshop.getState().takeShard(item.shard, fetchRef).then(
+      (r) => { setMovedId(r.id); clearMovedLater(item.id, true) },
+      () => clearMovedLater(item.id, false),
+    )
     setMoved(true)
-    // Held by the store, not this row: the row leaves the list even when the menu closes first.
-    window.setTimeout(() => useInventory.getState().clearTaken([item.id]), MOVED_NOTICE_MS)
   }
   // PLACE IT (owner, 2026-12-03: only MAIN and VIEW, PLACE from the inventory; PROPOSAL-v2.md phase 5): the shard just
   // moved, lined up at the cursor at once, as the workshop's DEPLOY lines one up; the menu shuts so the world is in view.

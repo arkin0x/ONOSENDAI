@@ -21,7 +21,7 @@
  */
 
 import { DOUBLE_PRESS_MS, pressDown, resetDownPresses } from '../../store/downGravity'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToString } from 'react-dom/server'
 import { readFileSync } from 'node:fs'
@@ -89,6 +89,9 @@ import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { spectate, stopSpectating } from '../../lib/spectator'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { useTutorialSwitch } from '../../tutorial/gate'
+import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useViewFly } from '../../lib/viewFly'
+import { currentPadMode } from '../../store/padMode'
 
 const S = () => useCyberspace.getState()
 
@@ -523,5 +526,70 @@ describe('the pad with the chain status strip up (it is a notice under the statu
 
   it('has no LOCAL / LIVE switch: it is in the chain chip (hud/LiveSwitch.tsx)', () => {
     expect(drawn().some((b) => String(b.props.className ?? '').includes('touchmode'))).toBe(false)
+  })
+})
+
+/**
+ * The teaching list (the newcomer view, the tour, /demo, TV) keeps the commit slot's old ways: rewritten from the
+ * tests the default pad had before MAIN and VIEW (review of #1093), with the newcomer view on so the list applies.
+ */
+describe('the teaching list keeps the commit slot\'s ways', () => {
+  const cls = (b: Btn): string[] => (b.props.className ?? '').split(' ')
+  const has = (c: string): boolean => drawn().some((b) => cls(b).includes(c))
+  beforeEach(() => { useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }) })
+  afterEach(() => { useNewcomer.setState({ record: { seen: [] } }); useViewFly.setState({ flown: false, pad: 0 }) })
+
+  it('in VIEW, RECALL stands in WALK\'s place while a fly is under way or not yet landed, the cursor still home (review of #683)', () => {
+    S().viewHere()
+    expect(has('touchops__walk')).toBe(true)
+    useViewFly.setState({ flown: true })
+    expect(has('touchops__walk')).toBe(false)
+    expect(find('touchops__cancel').props.children).toBe('RECALL')
+    useViewFly.setState({ flown: false, pad: 1 })
+    expect(has('touchops__walk')).toBe(false)
+    useViewFly.setState({ pad: 0 })
+    expect(has('touchops__walk')).toBe(true)
+  })
+
+  it('in WALK with steps not yet proved, the slot is STOP and drops them back to the last proved step (owner, 2026-11-11)', () => {
+    const start = { ...S().position }
+    useWalk.getState().enter()
+    useWalk.getState().press('up')
+    useWalk.getState().press('right')
+    expect(find('touchops__cancel').props.children).toBe('STOP')
+    expect(has('touchops__walk')).toBe(false)
+    press(find('touchops__cancel'))
+    expect(S().walking).toBe(true)
+    expect(useWalk.getState().queue).toEqual([])
+    expect(useWalk.getState().open).toBeNull()
+    expect(S().proof.status).not.toBe('computing')
+    expect(S().position).toEqual(start)
+    expect(S().cursor).toEqual(start)
+    expect(cls(find('touchops__walk'))).toContain('is-on')
+  })
+
+  it('RECALL in BUILD brings the build cursor home and stays in BUILD; BUILD and WALK wait while a deploy is lined up, RECALL does not', () => {
+    const home = { ...S().position }
+    useBuilder.getState().enter('build')
+    S().moveCursor({ axis: 'x', dir: 1 })
+    useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
+    expect(find('is-build').props.disabled).toBe(true)
+    press(find('is-build'))
+    expect(useBuilder.getState().active).toBe(true)
+    expect(find('touchops__cancel').props.disabled).toBeFalsy()
+    press(find('touchops__cancel'))
+    expect(useBuilder.getState().active).toBe(true)
+    expect(S().cursor).toEqual(home)
+    expect(useShards.getState().pending).not.toBeNull()
+    const walk = find('touchops__walk')
+    expect(walk.props.disabled).toBe(true)
+    expect(walk.props.title).toBe('Place or cancel what is lined up first')
+    press(walk)
+    expect(S().walking).toBe(false)
+    expect(currentPadMode()).toBe('build')
+    expect(useShards.getState().pending).not.toBeNull()
+    useShards.getState().cancelDeploy()
+    useBuilder.getState().enter('build')
+    expect(find('touchops__walk').props.disabled).toBe(false)
   })
 })

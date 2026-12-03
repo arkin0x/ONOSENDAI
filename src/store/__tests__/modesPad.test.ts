@@ -195,3 +195,23 @@ describe('the newcomer view', () => {
     expect(currentPadMode()).toBe('hop')
   })
 })
+
+describe('never stuck, on the teaching list (rewritten, review of #1093)', () => {
+  it('WALK will not open in hyperspace transit: the second button leaves the pad where it was, and the ring goes on', () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
+    expect(modeRoles().second).toBe('walk')
+    cycleMode()
+    expect(currentPadMode()).toBe('view')
+    // No head to walk from (padMode enterWalk refuses).
+    useCyberspace.setState({ transit: {} as never })
+    try {
+      pressSecond()
+      expect(currentPadMode()).toBe('view')
+      expect(S().walking).toBe(false)
+      cycleMode()
+      expect(currentPadMode()).toBe('build')
+    } finally {
+      useCyberspace.setState({ transit: null })
+    }
+  })
+})

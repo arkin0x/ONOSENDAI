@@ -53,9 +53,14 @@ interface HopHoldState {
   startedAt: number
   /** The cursor the route was worked out for: the HOSAKA card opens for it. */
   cursorKey: string | null
+  /**
+   * Why the commit a full bar sent was refused once it looked (a chain on the relays to choose first, a game holding
+   * the avatar, a head check that failed: useCyberspace commit's own words), shown in place of HOP COMMITTED.
+   */
+  message: string | null
 }
 
-const IDLE: HopHoldState = { phase: null, route: null, refusal: null, startedAt: 0, cursorKey: null }
+const IDLE: HopHoldState = { phase: null, route: null, refusal: null, startedAt: 0, cursorKey: null, message: null }
 
 export const useHopHold = create<HopHoldState>(() => ({ ...IDLE }))
 
@@ -67,10 +72,13 @@ function clearTimers(): void {
   if (afterTimer) { clearTimeout(afterTimer); afterTimer = null }
 }
 
-function downLater(): void {
+function downLater(ms: number = HOP_AFTER_MS): void {
   if (afterTimer) clearTimeout(afterTimer)
-  afterTimer = setTimeout(() => { afterTimer = null; useHopHold.setState({ ...IDLE }) }, HOP_AFTER_MS)
+  afterTimer = setTimeout(() => { afterTimer = null; useHopHold.setState({ ...IDLE }) }, ms)
 }
+
+/** How long a refusal the commit gave stays up: long enough to read a sentence. */
+export const HOP_REFUSED_MS = 5000
 
 /** Why a hop from here cannot go now, or null when it can (read from the stores). */
 export function hopRefusal(): HopRefusal | null {
@@ -115,8 +123,22 @@ export function fillHopHold(): void {
   }
   useHopHold.setState({ phase: 'done' })
   if (next.action === 'offload') useOffer.getState().request(next.cursorKey)
-  else void useCyberspace.getState().commit()
-  downLater()
+  else {
+    // The commit says no in its own words (proof 'infeasible'), at once or after its look at the relays: the panel
+    // shows that instead of HOP COMMITTED and PROVING (review of #1093), even if it had already gone down.
+    const before = useCyberspace.getState().proof
+    const said = (): void => {
+      const p = useCyberspace.getState().proof
+      if (p === before || p.status !== 'infeasible' || !p.message) return
+      if (useHopHold.getState().phase === 'holding') return
+      useHopHold.setState({ ...IDLE, phase: 'refused', message: p.message })
+      downLater(HOP_REFUSED_MS)
+    }
+    const run = useCyberspace.getState().commit()
+    said()
+    void run.then(said, () => {})
+  }
+  if (useHopHold.getState().phase === 'done') downLater()
 }
 
 /** The finger or the key let go: before the bar is full, nothing happens. */

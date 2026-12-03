@@ -19095,6 +19095,12 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .nudgebtn.is-on { --border-c: var(--warn, #ffb020); --fill: rgba(255, 176, 32, 0.22); color: #fff; }
 .nudgebtn:focus-visible { --border-w: 2px; --border-c: #fff; }
+/* A short landscape screen with SCAN on: SCAN's round button and its height stand where NUDGE is (review of #1093,
+ * 844x390), and a tap moves the cursor anyway, so NUDGE and its arrows step aside until SCAN is off. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .nudgebtn.nudgebtn--scan,
+  .app .touchpad.touchpad--nudge.touchpad--nudge-scan { display: none; }
+}
 /* MENU and CHAT onto the row's first two plates, as MAIN moves them. */
 .app:has(.terraindock--view) .hamburger-menu {
   left: calc(50% - var(--dock-w) / 2);

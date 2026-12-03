@@ -15,7 +15,8 @@
  * cursor brought along, and never in BUILD, WALK or SCAN, which have their own.
  * Not in VIEW with a finger either (owner, 2026-12-03, the touch cursor in
  * VIEW: drag looks, pinch zooms, a tap puts the cursor; hooks/useViewTouch.ts):
- * the screen is the scene's there. Space and Shift still fly.
+ * the screen is the scene's there. Shift still flies back. Space is HOP HERE in VIEW now (store/hopHold.ts), so
+ * forward has no key of its own and shows none (review of #1093).
  */
 
 import { useEffect, type PointerEvent as ReactPointerEvent } from 'react'
@@ -81,11 +82,12 @@ export function ViewFlyButtons(): JSX.Element | null {
   return (
     <div className="flyorbs" role="group" aria-label="Fly the view">
       <div className="flyorb__row">
-        <button className="flyorb flyorb--fwd" title="Hold to fly forward, the way the camera faces (Space)" aria-label="Fly forward" {...flyHold('button', 1)}>
+        <button className="flyorb flyorb--fwd" title="Hold to fly forward, the way the camera faces" aria-label="Fly forward" {...flyHold('button', 1)}>
           <ForwardArrow3D size={24} />
         </button>
-        {/* The key that does the same, in VIEW's yellow (arkinox, 2026-11-11). */}
-        <span className="flyorb__key" aria-hidden>SPACE</span>
+        {/* The key that does the same, in VIEW's yellow (arkinox, 2026-11-11). Forward has none: Space is HOP HERE.
+            The empty label keeps both rows the same width. */}
+        <span className="flyorb__key" aria-hidden />
       </div>
       <div className="flyorb__row">
         <button className="flyorb flyorb--back" title="Hold to fly back (Shift)" aria-label="Fly back" {...flyHold('button', -1)}>

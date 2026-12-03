@@ -32,6 +32,7 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import {
   canSwitchOff, DEFAULT_AT, DEFAULT_MODE_ORDER, DEFAULT_MODES, fromV1, MODES_PREFIX, mergeModes,
   moveModeBy, moveModeTo, nextInRing, readModes, resetModes, rolesOf, setModeOn, storedModes, TOGGLE_AT, updateModes, useModes,
+  customModesApply, effectiveModes, MAIN_VIEW_MODES, TEACHING_MODES,
   type ModeId, type ModeSettings,
 } from '../modeOrder'
 
@@ -304,3 +305,35 @@ describe('kept per identity', () => {
   })
 })
 
+
+describe('who gets which list (rewritten for MAIN and VIEW, review of #1093)', () => {
+  // Past the tour the pad is MAIN and VIEW whatever a player kept in MODES; the newcomer view, a tour run, the /demo
+  // tour and Cyberspace TV keep the teaching list, as they kept the default pad before.
+  beforeEach(() => { updateModes(() => ({ order: ['build', 'walk', 'hop', 'view', 'scan'], off: [] })) })
+
+  it('the player, with nothing else on: MAIN and VIEW, the kept list unread', () => {
+    expect(customModesApply()).toBe(true)
+    expect(effectiveModes()).toBe(MAIN_VIEW_MODES)
+  })
+
+  it('the newcomer view keeps the teaching list, and MAIN and VIEW apply once it ends', () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    expect(customModesApply()).toBe(false)
+    expect(effectiveModes()).toEqual(TEACHING_MODES)
+    useNewcomer.setState({ record: { stage: 'graduated', seen: [] } })
+    expect(effectiveModes()).toBe(MAIN_VIEW_MODES)
+  })
+
+  it('a tour run, the /demo tour and Cyberspace TV keep the teaching list', () => {
+    useTutorial.setState({ active: true })
+    expect(effectiveModes()).toEqual(TEACHING_MODES)
+    useTutorial.setState({ active: false })
+    useTv.setState({ on: true })
+    expect(effectiveModes()).toEqual(TEACHING_MODES)
+    useTv.setState({ on: false })
+    useDemo.setState({ active: true })
+    expect(effectiveModes()).toEqual(TEACHING_MODES)
+    useDemo.setState({ active: false })
+    expect(effectiveModes()).toBe(MAIN_VIEW_MODES)
+  })
+})

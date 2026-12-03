@@ -15,6 +15,7 @@
  */
 
 import { useCallback, useEffect, useRef, type RefObject } from 'react'
+import { isSceneTarget } from '../hooks/useCanvasTap'
 import { create } from 'zustand'
 import { useChainUi } from '../store/useChainUi'
 import { useShards } from '../store/useShards'
@@ -62,34 +63,83 @@ export function tapIsOutside(inside: Pick<Node, 'contains'> | null, target: Even
   return !(typeof el.closest === 'function' && el.closest('.modal, [role="dialog"]'))
 }
 
-/** While `open`, a tap anywhere outside `ref` (its chip and its panel) closes it, as Esc does. */
+/**
+ * The rest of a press that only closed a panel, swallowed: its lift and its click, heard first (the window, capture)
+ * and stopped there, so the scene neither folds the controls nor opens what was under the finger. Until that click,
+ * the next press, or a second.
+ */
+export function swallowRestOfPress(win: Pick<Window, 'addEventListener' | 'removeEventListener' | 'setTimeout' | 'clearTimeout'>): void {
+  const stop = (e: Event): void => { e.stopPropagation(); if (e.type === 'click') done() }
+  const done = (): void => {
+    win.clearTimeout(timer)
+    win.removeEventListener('pointerup', stop, true)
+    win.removeEventListener('click', stop, true)
+    win.removeEventListener('pointerdown', done, true)
+  }
+  win.addEventListener('pointerup', stop, true)
+  win.addEventListener('click', stop, true)
+  win.addEventListener('pointerdown', done, true)
+  const timer = win.setTimeout(done, 1000)
+}
+
+/**
+ * While `open`, a tap anywhere outside `ref` (its chip and its panel) closes it, as Esc does. One gesture never has two
+ * meanings (App.tsx onSceneTap): a tap on the scene that closes it does nothing else (no fold, no shard opened); a tap
+ * on another chip or button closes it and still does that control's job.
+ */
 export function useCloseOnOutsideTap(ref: RefObject<HTMLElement | null>, open: boolean, close: () => void): void {
   useEffect(() => {
-    if (!open || typeof document === 'undefined') return
-    const onDown = (e: PointerEvent): void => { if (tapIsOutside(ref.current, e.target)) close() }
-    document.addEventListener('pointerdown', onDown, true)
-    return () => document.removeEventListener('pointerdown', onDown, true)
+    if (!open || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+    return installCloseOnOutsideTap(window, () => ref.current, close)
   }, [open, close, ref])
+}
+
+/** useCloseOnOutsideTap's listener on a window-like target; returns the uninstall. */
+export function installCloseOnOutsideTap(
+  win: Pick<Window, 'addEventListener' | 'removeEventListener' | 'setTimeout' | 'clearTimeout'>,
+  inside: () => Pick<Node, 'contains'> | null,
+  close: () => void,
+): () => void {
+  const onDown = (e: Event): void => {
+    if (!tapIsOutside(inside(), e.target)) return
+    close()
+    if (isSceneTarget(e.target)) { e.stopPropagation(); swallowRestOfPress(win) }
+  }
+  win.addEventListener('pointerdown', onDown, true)
+  return () => win.removeEventListener('pointerdown', onDown, true)
+}
+
+/** The open lower panels' measures: the stack's ResizeObserver (InstrumentStack.tsx useStatusRowHeight) runs them. */
+const panelMeasures = new Set<() => void>()
+
+/** Measure every open lower panel again: the stack changed size (a chip came or went, the row wrapped). */
+export function remeasurePanels(): void {
+  for (const m of panelMeasures) m()
 }
 
 /**
  * For a panel lower in the stack than the row (the line scrubber's body, the opened XOR BITS readout): how far under
  * the stack's top it starts, as `--hudpanel-top`, so its height cap (styles.css .hudpanel) still stops above the
- * bottom controls. A callback ref for the panel; measured as it opens and when the window changes size.
+ * bottom controls. A callback ref for the panel; measured as it opens and again whenever the stack changes size while
+ * it is open (a chip appearing or the row wrapping above it), from the stack's own ResizeObserver.
  */
 export function usePanelTop(): (el: HTMLElement | null) => void {
   const stop = useRef<(() => void) | null>(null)
   return useCallback((el: HTMLElement | null) => {
     stop.current?.()
-    stop.current = null
-    if (!el || typeof window === 'undefined' || typeof el.getBoundingClientRect !== 'function') return
-    const measure = (): void => {
-      const stack = el.closest('.instruments')
-      if (!stack) return
-      el.style.setProperty('--hudpanel-top', `${Math.max(0, Math.round(el.getBoundingClientRect().top - stack.getBoundingClientRect().top))}px`)
-    }
-    measure()
-    window.addEventListener('resize', measure)
-    stop.current = () => window.removeEventListener('resize', measure)
+    stop.current = el ? trackPanelTop(el) : null
   }, [])
+}
+
+/** usePanelTop's work on one panel: measured now and on every remeasurePanels; the return stops it. */
+export function trackPanelTop(el: Pick<HTMLElement, 'closest' | 'getBoundingClientRect' | 'style'>): () => void {
+  if (typeof el.getBoundingClientRect !== 'function') return () => undefined
+  const measure = (): void => {
+    const stack = el.closest('.instruments')
+    if (!stack) return
+    el.style.setProperty('--hudpanel-top', `${Math.max(0, Math.round(el.getBoundingClientRect().top - stack.getBoundingClientRect().top))}px`)
+  }
+  measure()
+  panelMeasures.add(measure)
+  return () => { panelMeasures.delete(measure) }
 }

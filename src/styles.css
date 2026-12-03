@@ -18650,10 +18650,10 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .hudnotice:focus-visible { --border-w: 2px; --border-c: #fff; }
 .explorer.linescrub:empty { display: none; }
 /* The fluid pause's word: under the row now, a line of its own (it stood beside the chip, where NEARBY is). */
-/* The fluid pause's word: laid over the space under the chain chip, absolutely placed, no pointer, so its pauses and
+/* The fluid pause's word: laid over the space under the status row (wrapped or not: the row is the explorer's height), absolutely placed, no pointer, so its pauses and
    returns during WALK move nothing (it stood beside the chip, where NEARBY is now). */
 .explorer:has(> .fluidnote) { position: relative; }
-.explorer > .fluidnote { left: 0; top: calc(var(--row-h) + 6px); transform: none; z-index: 4; max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve)); }
+.explorer > .fluidnote { left: 0; top: calc(100% + 6px); transform: none; z-index: 4; max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve)); }
 /* While it shows, the notice line under it steps out of sight and out of reach, its place kept: a notice under the
    note can never take a tap meant for the note (review of #1081), and nothing moves as the note comes and goes. */
 .explorer:has(> .fluidnote.is-on) ~ .hudnotices { visibility: hidden; pointer-events: none; }

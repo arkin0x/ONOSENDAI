@@ -22,6 +22,7 @@
  */
 
 import { useCallback, useRef, type ReactNode } from 'react'
+import { remeasurePanels } from './statusPanels'
 
 export type InstrumentGroup = 'row' | 'return' | 'status' | 'toast'
 
@@ -56,6 +57,8 @@ export function useStatusRowHeight(): (el: HTMLElement | null) => void {
       const row = el.querySelector<HTMLElement>('.statusrow')
       if (row && row.offsetHeight > 0) el.style.setProperty('--statusrow-h', `${row.offsetHeight}px`)
       else el.style.removeProperty('--statusrow-h')
+      // A lower panel open while the stack changes (a chip came, the row wrapped) moves down: its cap follows it.
+      remeasurePanels()
     }
     const ro = new ResizeObserver(measure)
     ro.observe(el)

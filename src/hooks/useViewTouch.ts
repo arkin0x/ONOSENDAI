@@ -44,6 +44,19 @@ export function useViewTouch(): boolean {
 }
 
 /**
+ * VIEW's layout, for the HUD, with a finger or a mouse (owner, 2026-12-03: "The VIEW mode menu button and everything
+ * else is still a totally different layout and totally inconsistent with what I view to be the correct layout in
+ * MAIN"): the bottom row on MAIN's slots (MENU, CHAT and the star left, HOP HERE, RECALL, the lit VIEW right), NUDGE
+ * opening the pad's arrows and step, SCAN across from it. Only the tap that puts the cursor stays a finger's
+ * (viewTouchNow); a mouse keeps its keys and its fly buttons.
+ */
+export function useViewDock(): boolean {
+  const viewing = useCyberspace((s) => s.viewing() && !s.walking)
+  const building = useBuilder((s) => s.active)
+  return viewing && !building
+}
+
+/**
  * The cursor to `p`, from a tap in VIEW (lib/viewTap.ts): the view's own
  * cursor and plane, as a fly's landing writes it (useCyberspace aimView), so
  * the camera follows it the way it follows a pad press. Nothing when VIEW's

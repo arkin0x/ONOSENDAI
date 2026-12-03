@@ -1,7 +1,7 @@
 /**
  * viewTouch.test.tsx - VIEW on a touch screen (owner, 2026-12-03, the touch
- * cursor in VIEW): with a finger the 3 by 3 pad stands behind NUDGE and the
- * CAMERA spheres go, a mouse keeps both; NUDGE opens the pad's arrows and step
+ * cursor in VIEW): the 3 by 3 pad stands behind NUDGE (a mouse too) and the
+ * CAMERA spheres go with a finger (a mouse keeps them); NUDGE opens the pad's arrows and step
  * and they move the cursor; the bottom row takes MAIN's slots (the lit VIEW in
  * MAIN's VIEW slot); a tap on a shard puts the cursor on it first and opens it
  * once the cursor is there; a tap in empty space or on a block puts the
@@ -135,13 +135,15 @@ describe('VIEW with a finger: the pad behind NUDGE, no CAMERA spheres', () => {
     expect(rule('.nudgebtn')).toContain('height: 44px;')
   })
 
-  it('a mouse in VIEW: the pad open as it was, the spheres there, no NUDGE', () => {
+  it('a mouse in VIEW: the same row on MAIN\'s slots and NUDGE (owner, 2026-12-03: VIEW\'s layout is MAIN\'s); the fly buttons stay', () => {
     setFingerInput(false)
     S().viewHere()
     const els = tree(TouchControls)
-    expect(has(find(els, 'touchpad')!, 'touchpad--nudge')).toBe(false)
-    expect(find(els, 'nudgebtn')).toBeUndefined()
-    expect(has(find(els, 'touchops')!, 'touchops--viewdock')).toBe(false)
+    expect(has(find(els, 'touchpad')!, 'touchpad--nudge')).toBe(true)
+    expect(find(els, 'nudgebtn')).toBeDefined()
+    expect(has(find(els, 'touchops')!, 'touchops--viewdock')).toBe(true)
+    expect(find(els, 'terraindock--view')).toBeDefined()
+    // Only the tap that puts the cursor is a finger's: a mouse keeps its fly buttons.
     expect(renderToString(createElement(ViewFlyButtons))).toContain('class="flyorbs"')
   })
 
@@ -215,14 +217,12 @@ describe('CHAT, the star and GOAL in VIEW with a finger', () => {
   const dock = (): El[] => tree(ChatDock)
   const isGroup = (e: El): boolean => e.type === StarGoalGroup
 
-  it('CHAT stays on its plate and the star and GOAL stand beside it; a mouse keeps the star in CHAT\'s place', () => {
+  it('CHAT stays on its plate and the star and GOAL stand beside it, with a mouse as with a finger', () => {
     S().viewHere()
     placeViewCursorAnyway()
     let els = dock()
     expect(els.some(isGroup)).toBe(true)
-    expect(find(els, 'chatdock__chip')).toBeUndefined()
-    // With a mouse the group's own box is guarded.
-    expect(els.find(isGroup)!.props.guardRef).toBeTypeOf('function')
+    expect(find(els, 'chatdock__chip')).toBeDefined()
     setFingerInput(true)
     els = dock()
     expect(els.some(isGroup)).toBe(true)

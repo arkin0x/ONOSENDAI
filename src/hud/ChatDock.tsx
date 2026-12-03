@@ -39,7 +39,7 @@ import { formatCellSize } from 'sno-core/scale'
 import { MAX_CHAT_LENGTH } from '../lib/hidden'
 import { useEscape } from '../hooks/useEscape'
 import { useGuard } from '../hooks/useCover'
-import { useViewTouch } from '../hooks/useViewTouch'
+import { useViewDock } from '../hooks/useViewTouch'
 import { bottomChip } from '../lib/starred'
 import { StarGoalGroup } from './GoalButton'
 import { useBuilder } from '../store/useBuilder'
@@ -137,7 +137,7 @@ export function ChatDock(): JSX.Element {
   // A target marker on the screen's edge stands clear of the chat, open or folded to its chip (hooks/useCover useGuard).
   const guardRef = useGuard()
   // VIEW with a finger keeps CHAT on its plate and puts the star and GOAL beside it (styles.css, VIEW on a touch screen).
-  const viewTouch = useViewTouch()
+  const viewDock = useViewDock()
   const starGuard = useGuard()
   const goalGuard = useGuard()
   const partGuards = useMemo(() => ({ star: starGuard, goal: goalGuard }), [starGuard, goalGuard])
@@ -276,7 +276,7 @@ export function ChatDock(): JSX.Element {
 
   // The star and GOAL beside it, one centered group (arkinox, 2026-10-14).
   const starHere = !open && chip === 'star' && !building
-  if (starHere && !viewTouch) return <StarGoalGroup guardRef={guardRef} />
+  if (starHere && !viewDock) return <StarGoalGroup guardRef={guardRef} />
   if (!open) {
     const chatChip = (
       <button
@@ -294,7 +294,7 @@ export function ChatDock(): JSX.Element {
           : unread > 0 && <span className="chatdock__dot" aria-hidden="true" />}
       </button>
     )
-    // VIEW with a finger (owner: the star sits right of CHAT): CHAT stays, the star and GOAL stand beside it.
+    // VIEW (owner: the star sits right of CHAT), a finger or a mouse: CHAT stays, the star and GOAL stand beside it.
     return starHere ? <>{chatChip}<StarGoalGroup partGuards={partGuards} /></> : chatChip
   }
 
@@ -318,7 +318,7 @@ export function ChatDock(): JSX.Element {
   return (
     // is-picking: while the @ list is open the log gives up its height to it,
     // never the list to the log (styles.css, .chatdock.is-picking).
-    <section ref={guardRef} className={`chatdock ${picking ? 'is-picking' : ''}`} aria-label="Chat">
+    <section ref={guardRef} className={`chatdock chamfered${picking ? ' is-picking' : ''}`} aria-label="Chat">
       <header className="chatdock__head">
         <span className="chatdock__title">
           <MessageSquare size={12} strokeWidth={2.25} aria-hidden /> CHAT
@@ -331,7 +331,7 @@ export function ChatDock(): JSX.Element {
           <button className="chatdock__act" onClick={() => { if (lines.length === 0 || window.confirm('Forget every line on this device?')) useChat.getState().clear() }} title="Clear the chat on this device" aria-label="Clear chat">
             <Trash2 size={12} strokeWidth={2.25} aria-hidden />
           </button>
-          <button className="chatdock__act" onClick={() => useChat.getState().setOpen(false)} title="Fold the chat away (Esc)" aria-label="Collapse chat">
+          <button className="chatdock__act chatdock__act--fold" onClick={() => useChat.getState().setOpen(false)} title="Fold the chat away (Esc)" aria-label="Collapse chat">
             <ChevronDown size={13} strokeWidth={2.25} aria-hidden />
           </button>
         </span>
@@ -366,6 +366,8 @@ export function ChatDock(): JSX.Element {
         className="chat__compose"
         onSubmit={(e) => { e.preventDefault(); void useChat.getState().send() }}
       >
+        {/* The field's plate (styles.css "hud-style-3"): an input draws no ::before, so the line is its wrapper's. */}
+        <span className="chat__field chamfered">
         <input
           ref={input}
           className="chat__input"
@@ -397,7 +399,8 @@ export function ChatDock(): JSX.Element {
           aria-expanded={picking}
           aria-autocomplete="list"
         />
-        <button className="chat__send" type="submit" disabled={busy || !atHead || draft.trim() === '' || !key} aria-label="Send" title={busy ? 'Sending' : 'Send (Enter)'}>
+        </span>
+        <button className="chat__send chamfered" type="submit" disabled={busy || !atHead || draft.trim() === '' || !key} aria-label="Send" title={busy ? 'Sending' : 'Send (Enter)'}>
           <SendHorizontal size={15} strokeWidth={2.25} aria-hidden />
         </button>
       </form>

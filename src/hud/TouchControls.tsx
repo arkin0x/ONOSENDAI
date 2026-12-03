@@ -88,7 +88,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Globe, Move, Scan, ScanSearch } from 'lucide-react'
-import { useViewTouch } from '../hooks/useViewTouch'
+import { useViewDock } from '../hooks/useViewTouch'
 import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
@@ -375,15 +375,15 @@ export function TouchControls(): JSX.Element {
   // Where TERRAIN goes back to, which the dim mode button names (store/padMode.ts leaveTerrain).
   const terrainFrom = useTerrain((t) => t.from)
   const mode = padMode(walking, building, viewing, scanning)
-  // VIEW with a finger: the pad behind NUDGE, the row on MAIN's slots (see the file's head).
-  const viewTouch = useViewTouch()
+  // VIEW: the pad behind NUDGE, the row on MAIN's slots (see the file's head), with a finger and with a mouse alike
+  // (owner, 2026-12-03: VIEW's layout is MAIN's; hooks/useViewTouch.ts useViewDock).
+  const viewDock = useViewDock()
   const nudgeOpen = useNudge((n) => n.open)
   // The pointer that last pressed NUDGE (and toggled it), so that press's own click is not a second toggle.
   const nudgePressId = useRef<number | null>(null)
-  useEffect(() => { if (!viewTouch) shutNudge() }, [viewTouch])
-  // The row's buttons wear the house chamfer there, as MAIN's row does; and in VIEW with a mouse or keys too (owner,
-  // 2026-12-03: the VIEW pad, its row, the fly buttons and the menu corner on the HUD plate, styles.css "hud-style-3").
-  const plated = viewTouch || (viewing && !building)
+  useEffect(() => { if (!viewDock) shutNudge() }, [viewDock])
+  // The row's buttons wear the house chamfer there, as MAIN's row does (styles.css "hud-style-3").
+  const plated = viewDock
   const cham = plated ? ' chamfered' : ''
   // Any VIEW whose VIEW again goes to MAIN (owner, 2026-12-03: "pressing VIEW again always returns to MAIN"), opened from
   // MAIN or reached another way (a saved place); SCAN is a visor of VIEW's (PROPOSAL-v2.md 2.2), so a VIEW stays one with
@@ -592,7 +592,7 @@ export function TouchControls(): JSX.Element {
       onPointerUp={() => releaseHopHold()}
       onPointerCancel={() => releaseHopHold()}
       onLostPointerCapture={() => releaseHopHold()}
-    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span><span className="touchops__hop-sub" aria-hidden>HOLD<span className="touchops__hop-key"> SPACE</span></span></>}</button>
+    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span><span className="touchops__hop-sub" aria-hidden>HOLD</span></>}</button>
   ) : null
 
   // WALK's JUMP and DOWN (DOWN doubles as GRAVITY), on the right over the
@@ -614,7 +614,7 @@ export function TouchControls(): JSX.Element {
 
   return (
     <>
-      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${viewTouch ? ` touchpad--nudge${nudgeOpen ? ' is-open' : ''}${scanning ? ' touchpad--nudge-scan' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
+      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${viewDock ? ` touchpad--nudge${nudgeOpen ? ' is-open' : ''}${scanning ? ' touchpad--nudge-scan' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
         {/* The purple cube: the scale key taken to its end, 2^84, in one press.
             It changes the scale and nothing else, so whatever you are looking
             at stays what you are looking at, only seen from the top of the
@@ -696,14 +696,14 @@ export function TouchControls(): JSX.Element {
 
       {/* VIEW with a finger: MENU and CHAT's plates in the bottom row, as MAIN draws them (terrain/TerrainDock.tsx), and
           NUDGE over the row's left end, which opens the pad above it (see the file's head). */}
-      {viewTouch && (
+      {viewDock && (
         <div className="terraindock terraindock--touch terraindock--view" aria-hidden>
           <span className={`terraindock__plate terraindock__plate--menu chamfered${veil('menu')}`} />
           <span className="terraindock__plate terraindock__plate--chat chamfered" />
           <span className="terraindock__plate terraindock__plate--star chamfered" />
         </div>
       )}
-      {viewTouch && (
+      {viewDock && (
         <button
           type="button"
           className={`nudgebtn chamfered${nudgeOpen ? ' is-on' : ''}${scanning ? ' nudgebtn--scan' : ''}${veil('pad.arrows')}`}
@@ -725,7 +725,7 @@ export function TouchControls(): JSX.Element {
       {/* SCAN, VIEW's visor (owner, 2026-12-03: "SCAN UI is missing in VIEW"; PROPOSAL-v2.1 "VIEW in the same slots": B
           becomes SCAN): on and off over the row's right end, across from NUDGE. While on, SCAN's cube sits on the cursor,
           its HEIGHT and SCAN button stand in the left column (hud/ScanControls.tsx) and Space scans; VIEW stays up. */}
-      {viewTouch && viewFromMain && (
+      {viewDock && viewFromMain && (
         <button
           key="scan-visor"
           className={`scanvisor chamfered${scanning ? ' is-on' : ''}`}
@@ -740,7 +740,7 @@ export function TouchControls(): JSX.Element {
         </button>
       )}
 
-      {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}${viewTouch ? ' touchops--viewdock' : ''}`}>
+      {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}${viewDock ? ' touchops--viewdock' : ''}`}>
         {/* HOP HERE in VIEW, where MAIN's HOP stood (above: hopButton); with SCAN on, Space scans and the slot is held. */}
         {hopButton ?? (viewFromMain && scanning ? <span key="view-reserved" className="touchops__back touchops__reserved" aria-hidden /> : null)}
         {/* RECALL is RESET while a grown region is up (store/useRegion.ts): it

@@ -635,7 +635,7 @@ describe('SAVED never leaves MAIN or VIEW for an old mode', () => {
     useCyberspace.getState().clearFocus()
   })
 
-  it('a chunk\'s row: TARGET and PLOT keep MAIN and WALK, VIEW opens VIEW; WALK is never left for HOP', async () => {
+  it('a chunk\'s row: TARGET and PLOT keep MAIN and its walk, VIEW opens VIEW; never an old mode', async () => {
     const exit = vi.spyOn(useWalk.getState(), 'exit')
     const key = at(1, 0, 2)
     starChunk(key, snap())
@@ -644,13 +644,14 @@ describe('SAVED never leaves MAIN or VIEW for an old mode', () => {
       openSavedChunks()
       const m = await mount(createElement(SavedChunks))
       try {
+        const before = exit.mock.calls.length
         await tap(byLabel(m, act))
         neverOld()
+        // VIEW opens VIEW the bottom row's way (MAIN's walk ends there, as VIEW's own button ends it); the rest never end the walk.
         if (String(act) === String(/^View /)) expect(currentPadMode()).toBe('view')
-        else { expect(currentPadMode()).toBe('terrain'); expect(useCyberspace.getState().walking).toBe(true) }
+        else { expect(currentPadMode()).toBe('terrain'); expect(useCyberspace.getState().walking).toBe(true); expect(exit.mock.calls.length).toBe(before) }
       } finally { await m.unmount() }
     }
-    expect(exit).not.toHaveBeenCalled()
   })
 
   it('a chunk\'s view: TARGET, PLOT, SET WAYPOINT keep MAIN; VIEW opens VIEW; never an old mode', async () => {
@@ -662,12 +663,13 @@ describe('SAVED never leaves MAIN or VIEW for an old mode', () => {
       openSavedChunks(key)
       const m = await mount(createElement(SavedChunks))
       try {
+        const before = exit.mock.calls.length
         await m.press(act)
         neverOld()
         expect(currentPadMode()).toBe(act === 'VIEW' ? 'view' : 'terrain')
+        if (act !== 'VIEW') { expect(useCyberspace.getState().walking).toBe(true); expect(exit.mock.calls.length).toBe(before) }
       } finally { await m.unmount() }
     }
-    expect(exit).not.toHaveBeenCalled()
   })
 
   it('a place\'s row: PLOT keeps MAIN and WALK, VIEW opens VIEW; in VIEW, PLOT stays in VIEW with the cursor on it', async () => {
@@ -681,9 +683,12 @@ describe('SAVED never leaves MAIN or VIEW for an old mode', () => {
       openSaved('places')
       const m = await mount(createElement(SavedChunks))
       try {
+        const before = exit.mock.calls.length
         await tap(byLabel(m, act))
         neverOld()
-        expect(currentPadMode()).toBe(String(act) === String(/^View /) ? 'view' : 'terrain')
+        const view = String(act) === String(/^View /)
+        expect(currentPadMode()).toBe(view ? 'view' : 'terrain')
+        if (!view) { expect(useCyberspace.getState().walking).toBe(true); expect(exit.mock.calls.length).toBe(before) }
       } finally { await m.unmount() }
     }
     // Now in VIEW: PLOT keeps VIEW and puts the cursor on the place.
@@ -696,7 +701,6 @@ describe('SAVED never leaves MAIN or VIEW for an old mode', () => {
       expect(useCyberspace.getState().focus?.position).toEqual(spot)
       expect(useGoal.getState().goal?.target).toEqual(spot)
     } finally { await m.unmount() }
-    expect(exit).not.toHaveBeenCalled()
   })
 })
 

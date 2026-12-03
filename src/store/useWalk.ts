@@ -154,6 +154,7 @@ import { sfx } from '../lib/sfx'
 import { walkFacing, walkFall, walkFallUp } from '../lib/walkEye'
 import { heldNow, holdReleaseAll } from './walkHold'
 import { noteWallContact } from './wallHint'
+import { noteHeldAtEdge } from '../terrain/stayLock'
 import { FLUID_EASE_FROM, FLUID_LINE_SLACK, onLine } from '../lib/fluidWalk'
 import { countingLanes, laneRecord } from '../lib/walkLaneStats'
 
@@ -712,6 +713,8 @@ function wallChip(contact: WallContact): void {
   // A wall you cannot see (opacity 0, or bare points) flashes its outline (store/wallHint.ts), judged by the face this stop met.
   // A moving part's outline is its host shard's, the one the world draws.
   noteWallContact(by.host !== undefined ? { key: by.host, shard: by.shard } : by, performance.now(), contact.unseen)
+  // STAY IN THIS CHUNK's wall (the only one that holds just the feet): pressed against the chunk's edge (CHUNK LOCK brightens).
+  if (by.feet) noteHeldAtEdge()
   const shown = useToast.getState().toast
   if (!(shown?.label === 'WALL' && shown.meta === by.shard.name)) useToast.getState().show({ label: 'WALL', meta: by.shard.name, mark: 'walk', ms: BRIEF_TOAST_MS })
 }

@@ -8,7 +8,8 @@
  * hotbar share the scene's width: owner, 2026-11-29, "chat button on top of inventory 1"), and checks that the
  * boxes of the hotbar, SURVEY (with its hold bar), PLACE, CHAT, the walk
  * pad, the menu button, JUMP and DOWN, the LOOK ball, the commit block, the
- * carried block, the first-visit hint and the ghost block's distance stepper (its slot is always kept, so it is measured
+ * carried block, the first-visit hint, the CHUNK LOCK chip at the top left (STAY IN THIS CHUNK switched on for the run)
+ * and the ghost block's distance stepper (its slot is always kept, so it is measured
  * shown, as when the ghost block is out) do not intersect. SURVEY is measured by its slot, kept whether it is offered or
  * not. The tools stand two by two on every screen (owner, 2026-11-27: "place distance adjustment should be under place
  * button; survey can go to the right of it under smash"): PLACE and SMASH on top, level, the stepper under PLACE and
@@ -72,6 +73,7 @@ const BOXES = {
   hint: '.terrain-hint__box',
   air: '.terrain-air',
   airhint: '.terrain-air__hint',
+  stay: '.chunklock',
 }
 /** TERRAIN's own HUD: with the menu open none may stand over its columns (hidden under it on a phone, as WALK's pad is). */
 const TERRAIN = { hotbar: '.terrain-hotbar', survey: '.terrain-tools__slot--survey', place: '.terrain-act--place', hint: '.terrain-hint__box', cross: '.terrain-crosshair', air: '.terrain-air' }
@@ -169,6 +171,8 @@ for (const size of SIZES) {
     await page.waitForTimeout(3500)
     // A block in hand, so the carried block is drawn and measured too.
     await page.evaluate(async () => { const m = await import('/src/store/useTerrain.ts'); const inv = m.useTerrain.getState().inventory; m.useTerrain.setState({ inventory: { ...inv, hotbar: [8, ...inv.hotbar.slice(1)], counts: { ...inv.counts, 8: 5 }, slot: 0 } }) })
+    // STAY IN THIS CHUNK on, so the CHUNK LOCK chip at the top left is measured too (terrain/ChunkLockChip.tsx).
+    await page.evaluate(async () => { const m = await import('/src/terrain/chunkStay.ts'); m.stayIn(m.chunkHere()) })
     // The ghost block's distance stepper, shown in its kept slot (it shows while the ghost block is out: terrain/AirStepper.tsx).
     await page.addStyleTag({ content: '.terrainview:not(.is-covered):not(.is-folded):not(.is-bag) .terrain-tools__slot--air.is-off { visibility: visible !important; }' })
     await page.waitForTimeout(500)
@@ -237,7 +241,7 @@ for (const size of SIZES) {
         else console.log(`${label}: order clear (GRAVITY ${sit.toFixed(0)}px over the ${under === hb ? 'hotbar' : 'commit block'}, the arc ${gap.toFixed(0)}px over it)`)
       } else { bad++; console.log(`${label}: order not measured (no GRAVITY, JUMP or DOWN)`) }
     }
-    const missing = (menu && size.w < 1101 ? ['menu'] : ['hotbar', 'place', 'pad', 'menu', 'air']).filter((k) => !rects[k])
+    const missing = (menu && size.w < 1101 ? ['menu'] : ['hotbar', 'place', 'pad', 'menu', 'air', ...(menu ? [] : ['stay'])]).filter((k) => !rects[k])
     if (missing.length) { bad++; console.log(`${label}: missing ${missing.join(', ')}`) }
     const keys = Object.keys(rects).filter((k) => rects[k])
     const hits = []

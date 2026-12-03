@@ -540,6 +540,7 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['I', 'inventory'],
       ['G', 'survey the chunk here or ahead; open or close its survey card'],
       ['G + Space', 'saved chunks'],
+      ['J', 'unlock the chunk you stay in (UNLOCK on CHUNK LOCK), also with the mouse captured'],
       ['T / Esc', 'back to the mode you came from'],
     ],
     hint: 'TERRAIN walks the blocks of the chunks you surveyed: every step goes to your chain, as in WALK. Mine and place within 16 blocks of your avatar.',

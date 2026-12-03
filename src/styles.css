@@ -18066,6 +18066,139 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 /* CARD's small gold star while you are in a chunk you starred (terrain/TerrainView.tsx). */
 .terrain-act__star { position: absolute; top: 3px; left: 9px; color: #ffcf4a; filter: drop-shadow(0 0 3px rgba(255, 207, 74, 0.8)); pointer-events: none; }
 
+/* ===== chunk edge: STAY IN THIS CHUNK (terrain/chunkStay.ts) ===== */
+/* CHUNK LOCK in the top-left stack while STAY IN THIS CHUNK is on (terrain/ChunkLockChip.tsx): the ROOM chip's build
+   (one line, one height, the house chamfer, white words over the scene) in TERRAIN's mint, the wall's colour. UNLOCK is
+   the press, its J printed the pad's way where there is a mouse. Held at the wall (.is-held) only colours and the glow
+   change, with a slow breath (none with reduced motion): no size, padding or line changes, so nothing moves. */
+.chunklock {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 5px 5px 5px 11px;
+  color: #fff;
+  background: rgba(6, 14, 22, 0.82);
+  backdrop-filter: blur(8px);
+  --chamfer: 8px;
+  --border-c: rgba(124, 255, 196, 0.55);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  max-width: calc(100vw - var(--instruments-left) - var(--compass-reserve) - var(--hud-shift-l) - var(--hud-shift-r));
+  transition: --border-c 200ms ease, background-color 200ms ease;
+}
+/* The lock on or off, said to a screen reader only (ChunkLockChip.tsx ChunkLockSaid). */
+.chunklock-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.chunklock__mark { flex: none; color: #7cffc4; filter: drop-shadow(0 0 3px rgba(124, 255, 196, 0.7)); }
+.chunklock__label {
+  min-width: 0;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+.chunklock__unlock {
+  flex: none;
+  height: 30px;
+  min-width: 72px;
+  padding: 0 12px;
+  font-family: inherit;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: #fff;
+  background: rgba(124, 255, 196, 0.18);
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+  --chamfer: 6px;
+  --border-c: rgba(124, 255, 196, 0.8);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+.chunklock__unlock:hover { background: rgba(124, 255, 196, 0.32); }
+.chunklock__unlock:focus-visible { outline: none; --border-c: #fff; }
+.chunklock__unlock .chunklock__key { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .chunklock__unlock { padding-bottom: 5px; }
+  .chunklock__unlock .chunklock__key { display: block; bottom: 3px; }
+}
+.chunklock.is-held { --border-c: rgba(160, 255, 214, 0.95); background-color: rgba(8, 34, 26, 0.9); animation: chunklock-breath 1.6s ease-in-out infinite; }
+.chunklock.is-held .chunklock__unlock { background: rgba(124, 255, 196, 0.38); --border-c: #c8ffe6; }
+.chunklock.is-held .chunklock__mark { color: #c8ffe6; }
+@keyframes chunklock-breath {
+  0%, 100% { --border-c: rgba(124, 255, 196, 0.7); background-color: rgba(6, 22, 18, 0.88); }
+  50% { --border-c: rgba(200, 255, 230, 1); background-color: rgba(12, 48, 36, 0.92); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chunklock { transition: none; }
+  .chunklock.is-held { animation: none; }
+}
+
+/* STAY IN THIS CHUNK on the survey card (terrain/SurveyCard.tsx StayRow): a switch row in the card's own ink, turning
+   TERRAIN's mint when on, the colour of the wall it raises. One height in every state. */
+.survey-stay {
+  display: grid;
+  grid-template-columns: 30px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 0;
+  color: var(--sv-ink);
+  font: inherit;
+  text-align: left;
+  background: rgba(211, 154, 60, 0.08);
+  --chamfer: 6px;
+  --border-c: var(--sv-rule);
+  cursor: pointer;
+}
+.survey-stay:disabled { cursor: default; opacity: 0.62; }
+.survey-stay:focus-visible { outline: none; --border-c: var(--sv-amber); --border-w: 2px; }
+.survey-stay__icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: var(--sv-amber);
+  background: rgba(0, 0, 0, 0.35);
+  --chamfer: 6px;
+  --border-c: rgba(255, 181, 71, 0.4);
+}
+.survey-stay__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.survey-stay__name { font-size: 11px; font-weight: 700; letter-spacing: 0.16em; color: var(--sv-amber); }
+.survey-stay__line { font-size: 10px; line-height: 1.35; color: var(--sv-dim); min-height: 2.7em; }
+.survey-stay__switch {
+  position: relative;
+  width: 36px;
+  height: 18px;
+  background: rgba(0, 0, 0, 0.45);
+  --chamfer: 4px;
+  --border-c: rgba(255, 181, 71, 0.45);
+}
+.survey-stay__knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  background: var(--sv-ochre);
+  --chamfer: 3px;
+  transition: transform 160ms ease, background-color 160ms ease;
+}
+.survey-stay.is-on { background: rgba(124, 255, 196, 0.08); --border-c: rgba(124, 255, 196, 0.5); }
+.survey-stay.is-on .survey-stay__icon { color: #7cffc4; --border-c: rgba(124, 255, 196, 0.6); }
+.survey-stay.is-on .survey-stay__name { color: #7cffc4; }
+.survey-stay.is-on .survey-stay__switch { --border-c: rgba(124, 255, 196, 0.7); background: rgba(124, 255, 196, 0.16); }
+.survey-stay.is-on .survey-stay__knob { transform: translateX(18px); background: #7cffc4; }
+@media (prefers-reduced-motion: reduce) {
+  .survey-stay__knob { transition: none; }
+}
+/* ===== end chunk edge ===== */
+
 /* ===== DEVELOP (DECK-0009 §3.10a; owner, 2026-11-28) ===== */
 /* While SURVEY is held on a chunk nobody claimed, SMASH fades away quickly and DEVELOP slides up out of SURVEY into its
    place: the finger slides up onto it, and the hold becomes DEVELOP's 10 seconds. A plot's blue (holdProgress.ts

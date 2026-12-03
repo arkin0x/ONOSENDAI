@@ -25,7 +25,7 @@ import { walkEyeLocal, yawFromForward } from '../lib/avatarEye'
 import { spectatorScale } from '../lib/avatar'
 import { csDirection } from '../lib/pose'
 import { renderDirection, type AxisDirection, type Position, type ViewAxes } from '../lib/space'
-import { eyePlace, wallItemsAt, type WallItem } from '../store/walkWalls'
+import { bodyWalls, eyePlace, wallItemsAt, type WallItem } from '../store/walkWalls'
 import { CAMERA_NEAR } from './camera'
 
 /**
@@ -74,7 +74,7 @@ export interface EyeFrame {
 export class WalkEyeRig {
   /** The body's turn: the heading, kept when looking straight up or down. */
   readonly body = new Quaternion()
-  private items: WallItem[] = []
+  private items: readonly WallItem[] = []
   private itemsKey = ''
   private itemsAt = -Infinity
   private askKey = ''
@@ -119,7 +119,8 @@ export class WalkEyeRig {
     const c = f.cursor
     const cell = `${f.plane}|${c.x},${c.y},${c.z}`
     if (cell !== this.itemsKey || f.now - this.itemsAt > ITEMS_MS) {
-      this.items = wallItemsAt(f.plane, c)
+      // The eye is the body's: a wall that holds only the feet (STAY IN THIS CHUNK's) never moves it.
+      this.items = bodyWalls(wallItemsAt(f.plane, c))
       this.itemsKey = cell
       this.itemsAt = f.now
       this.askKey = ''

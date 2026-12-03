@@ -75,6 +75,8 @@ import { AirStepper } from './AirStepper'
 import { toggleAirPlacing } from '../store/airSwitch'
 import { Swatch } from './Swatch'
 import { SurveyCard } from './SurveyCard'
+import { UNLOCK_CODE, carriedAcross, unlockByKey } from './chunkStay'
+import { ChunkLockSaid } from './ChunkLockChip'
 import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, useSurveyCard } from './surveyCard'
 import { useStarredChunks } from '../store/starredChunks'
 import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
@@ -740,13 +742,15 @@ export function followFinger(id: number, surveyEl: HTMLElement): void {
 let cardPress: { timer: ReturnType<typeof setTimeout> | null; surveying: boolean } | null = null
 
 /** CARD pressed (the button, or G). */
-export function pressCard(): void {
+export function pressCard(now: number = performance.now()): void {
   // A press left over (its lift landed elsewhere, on a card that opened over the button) never swallows this one.
   abandonCard()
   const press: { timer: ReturnType<typeof setTimeout> | null; surveying: boolean } = { timer: null, surveying: false }
   press.timer = setTimeout(() => {
     press.timer = null
     if (cardPress !== press || !surveyTarget()) return
+    // Carried across into another chunk while held (a walk out of the chunk you were digging): it never surveys there (chunkStay.ts).
+    if (carriedAcross(now)) return
     press.surveying = true
     holdSurvey()
   }, LONG_PRESS_MS)
@@ -788,7 +792,8 @@ function leaveOrBack(): void {
 
 /**
  * TERRAIN's own keys, heard on `on` (the window, in capture) ahead of the rest:
- * the tools, K (the prize strip's TAKE ALL, while it shows), T and Esc (BACK to
+ * the tools, K (the prize strip's TAKE ALL, while it shows), J (CHUNK LOCK's
+ * UNLOCK, while STAY IN THIS CHUNK is on), T and Esc (BACK to
  * the blueprint tool while one is being recorded, as the RECORD strip's BACK);
  * G is a hold (surveyHold.ts), its repeats ignored and its
  * release before the end a cancel. With the FIELD SURVEY card open, G closes it
@@ -828,6 +833,9 @@ export function terrainKeys(on: EventTarget): () => void {
     if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer()) st.setSheet(false) } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveOrBack() } return }
     if (e.code === 'KeyT') { take(); if (!e.repeat) leaveOrBack(); return }
     if (e.code === 'KeyI') { take(); if (!e.repeat) st.setSheet(!st.sheet); return }
+    // J: UNLOCK on the CHUNK LOCK chip, while STAY IN THIS CHUNK is on (chunkStay.ts unlockByKey); heard with the mouse
+    // captured, where the chip's button cannot be pressed, and with the bag open. With the lock off it is left alone.
+    if (e.code === UNLOCK_CODE && unlockByKey(e.repeat)) { take(); return }
     if (st.sheet) return
     const slot = slotKey(e.code)
     if (slot !== null) { take(); st.selectSlot(slot); return }
@@ -1068,6 +1076,8 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
       <PrizePicker here={here} />
       <PrizeFlights />
       <SurveyCard />
+      {/* CHUNK LOCK on or off, said politely to a screen reader (ChunkLockChip.tsx). */}
+      <ChunkLockSaid />
     </div>
   )
 }

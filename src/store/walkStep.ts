@@ -67,7 +67,7 @@
 
 import { clampAxis, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, raised, upOf } from '../lib/walkDown'
-import { faceDistance, stepLimit, underSolid, type WallItem, type WallStop } from './walkWalls'
+import { bodyWalls, faceDistance, stepLimit, underSolid, type WallItem, type WallStop } from './walkWalls'
 
 /** The highest a press lifts you over what is in its way, in gibsons: the Maze Kit's stairs need 2. */
 export const STEP_UP_MAX = 2n
@@ -125,7 +125,8 @@ const ROOM_SLACK = 1e-3
  */
 function roomAt(at: Position, items: readonly WallItem[], down: AxisDirection): number {
   const rise = upOf(down)
-  const over = faceDistance(at, rise.axis, rise.dir, items, 2n)
+  // Over the feet is the body's: a wall that holds only the feet (STAY IN THIS CHUNK's top) is never in its way.
+  const over = faceDistance(at, rise.axis, rise.dir, bodyWalls(items), 2n)
   if (over === null || over >= BODY_ROOM) return Infinity
   const under = faceDistance(at, down.axis, down.dir, items, 2n, null, down)
   if (under === null || over + under >= BODY_ROOM - ROOM_SLACK) return Infinity
@@ -144,7 +145,7 @@ function lowOver(fromRoom: () => number, to: Position, items: readonly WallItem[
   const room = roomAt(to, items, down)
   if (room === Infinity || fromRoom() !== Infinity) return { stop: null, room }
   const rise = upOf(down)
-  const over = stepLimit(to, rise.axis, rise.dir, 2n, items)
+  const over = stepLimit(to, rise.axis, rise.dir, 2n, bodyWalls(items))
   return { stop: over.by ? over : null, room }
 }
 

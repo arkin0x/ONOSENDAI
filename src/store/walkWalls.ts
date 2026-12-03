@@ -110,6 +110,14 @@ export type WallItem = Pick<WorldItem, 'key' | 'at' | 'height' | 'plane'> & Part
   /** A cube of the field's blocks (lib/terrain/walls.ts), not a placed shard. */
   terrain?: boolean
   /**
+   * Holds only the walker's point, where it stands, never the body over it:
+   * STAY IN THIS CHUNK's wall (lib/terrain/chunkWall.ts stayWallItem). The
+   * room a walker needs over its feet (walkStep BODY_ROOM) and the eye
+   * (eyePlace, scene/walkEyeRig.ts) never meet it, so the chunk's top layer
+   * walks as any other and the head may stand above the chunk's top.
+   */
+  feet?: boolean
+  /**
    * A part that moves inside the shard keyed `host` (DECK-0003 §1.9 parts;
    * walkConstrain WallMover): what a step that meets that part's faces names
    * (WallStop `by`), so a ride knows its car. Its key is the host's and the
@@ -117,6 +125,20 @@ export type WallItem = Pick<WorldItem, 'key' | 'at' | 'height' | 'plane'> & Part
    * walls are its host's.
    */
   host?: string
+}
+
+const bodyLists = new WeakMap<readonly WallItem[], readonly WallItem[]>()
+
+/**
+ * The walls the walker's body and eye meet: `items` less those that hold only
+ * its feet (WallItem `feet`). The same list when there are none; otherwise
+ * kept per list, so asking again for the same walls makes nothing.
+ */
+export function bodyWalls(items: readonly WallItem[]): readonly WallItem[] {
+  if (!items.some((w) => w.feet)) return items
+  let body = bodyLists.get(items)
+  if (!body) { body = items.filter((w) => !w.feet); bodyLists.set(items, body) }
+  return body
 }
 
 /** No cut at all, for an uncut wall: wider than anything a wall mesh can reach. */

@@ -6358,6 +6358,42 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   cursor: pointer;
   touch-action: none;
 }
+/* Back to the default view after a pan (hud/RecentreButton.tsx; arkinox, 2026-12-03):
+ * under the compass and its plane chip, where the view menu opens, flush with
+ * the compass's right edge; in the corner itself while the compass is away
+ * (placing a shard). Fixed, so its coming and going moves nothing. A white
+ * crosshair in the house chamfer, a ground like the plane chip's. */
+.recentre {
+  position: fixed;
+  top: var(--viewmenu-top);
+  right: var(--compass-right);
+  z-index: 10;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: #fff;
+  --chamfer: 9px;
+  --border-c: rgba(255, 255, 255, 0.7);
+  --fill: rgba(6, 14, 22, 0.72);
+  background: var(--fill);
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  touch-action: none;
+  pointer-events: auto;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9));
+}
+/* A phone on its side: the pad's column starts right under the plane chip,
+ * so the button stands to the left of the compass, its foot level with the
+ * chip's, clear of both. */
+@media (max-height: 520px) {
+  .recentre { top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) - 40px); right: calc(var(--compass-right) + var(--compass-size) + 6px); }
+}
+.recentre--high { top: 12px; right: var(--compass-right); }
+.recentre:active { --fill: rgba(255, 255, 255, 0.22); }
+.recentre:focus-visible { --border-w: 2px; --border-c: #fff; }
 .planechip--0 { --plane-c: var(--accent, #00e5ff); --plane-rgb: 0, 229, 255; }
 .planechip--1 { --plane-c: #c07dff; --plane-rgb: 192, 125, 255; }
 .planechip:active { background: linear-gradient(rgba(var(--plane-rgb), 0.4), rgba(var(--plane-rgb), 0.4)), rgba(6, 14, 22, 0.72); }
@@ -14561,6 +14597,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .compass-3d:not(.compass-3d--bench),
 .compassdock,
 .viewmenu,
+.recentre,
 .touchhint,
 .spectate {
   translate: calc(-1 * var(--hud-shift-r)) 0;
@@ -14582,6 +14619,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   .compass-3d:not(.compass-3d--bench),
   .compassdock,
   .viewmenu,
+  .recentre,
   .touchhint,
   .spectate,
   .chatdock,

@@ -17,6 +17,7 @@
  * from here, since nothing of WALK's is answered with the workshop open.
  */
 
+import { recentreView } from '../hud/RecentreButton'
 import { useEffect } from 'react'
 import { escapeTop, modalUp } from './useEscape'
 import { escFreedMouse, mouseLocked } from './useMouseLock'
@@ -389,6 +390,16 @@ export function useKeyboard(): void {
         if (building && idle) useBuilder.getState().toAvatar()
         else if (idle && store.viewing()) viewToAvatar()
         else store.cancel()
+        return
+      }
+
+      // 0: back to the default view after a pan, as the recentre button under
+      // the compass does (hud/RecentreButton.tsx; arkinox, 2026-12-03). A pan
+      // stays while the cursor moves now, so this is the way back. WALK has
+      // no pan and never gets here.
+      if (event.code === 'Digit0' || event.code === 'Numpad0') {
+        event.preventDefault()
+        if (!event.repeat) recentreView()
         return
       }
 

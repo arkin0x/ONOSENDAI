@@ -103,6 +103,7 @@ import { SyncWarning } from './hud/SyncWarning'
 import { RouteOverlay } from './hud/RouteOverlay'
 import { ViewMenu } from './hud/ViewMenu'
 import { Compass3D } from './scene/Compass3D'
+import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
 import { PresenceChip } from './hud/PresenceChip'
 import { startPresence } from './store/usePresence'
@@ -548,6 +549,8 @@ export default function App(): JSX.Element {
         {/* D-SPACE | I-SPACE under the compass, out of the way with it (hud/PlaneChip). */}
         <PlaneChip hidden={compassHidden} />
       </div>
+      {/* Back to the default view while a pan holds it off the cursor: under the plane chip, in the view menu's place (hud/RecentreButton). */}
+      {!crowded && !offerUp && !modalUp && !viewMenuOpen && <RecentreButton high={compassHidden} />}
       {/* Not while spectating: the spectate bar owns the bottom of the screen,
           and on a foldable's wide screen the folded CHAT chip sat on top of
           it. You cannot speak from someone else's head anyway. */}

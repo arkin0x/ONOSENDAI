@@ -69,7 +69,8 @@ describe('the hop target mark', () => {
     const src = readFileSync(new URL('../GreenTargetBox.tsx', import.meta.url), 'utf8')
     expect(src).not.toMatch(/octahedron/i)
     expect(src).not.toContain("'#ffffff'")
-    for (const mat of src.match(/<(meshBasicMaterial|lineBasicMaterial)\b[^>]*>/g) ?? []) expect(mat).toContain('depthWrite={false}')
+    // Every material takes the box's depth settings, which write none (greenTargetOrder.test.tsx pins them).
+    for (const mat of src.match(/<(meshBasicMaterial|lineBasicMaterial)\b[^>]*>/g) ?? []) expect(mat).toContain('{...TARGET_BOX_DEPTH}')
     expect(src).toContain('position={[0, side / 2 + beam.length / 2, 0]}')
     // Both marks are the one component, in the one green.
     const marks = readFileSync(new URL('../TutorialTarget.tsx', import.meta.url), 'utf8')

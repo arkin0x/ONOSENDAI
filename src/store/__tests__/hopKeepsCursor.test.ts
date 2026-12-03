@@ -56,7 +56,7 @@ import { useShards } from '../useShards'
 import { useWalk } from '../useWalk'
 import { useScan } from '../useScan'
 import { useRegion } from '../useRegion'
-import { commitSettling, currentPadMode, cycleMode, HOP_COMMIT_SETTLE_MS, recall, switchMode, type PadMode } from '../padMode'
+import { commitSettling, currentPadMode, HOP_COMMIT_SETTLE_MS, recall, switchMode, type PadMode } from '../padMode'
 import { escapeTop } from '../../hooks/useEscape'
 import { stopSpectating } from '../../lib/spectator'
 import { buildStage, type BuildFacts } from '../../tutorial/buildRoute'
@@ -116,16 +116,6 @@ describe('a switch into HOP keeps the cursor', () => {
     })
   }
 
-  it('round the ring with the mode button, from SCAN back to HOP', () => {
-    cycleMode() // VIEW
-    cycleMode() // BUILD
-    cycleMode() // SCAN
-    expect(currentPadMode()).toBe('scan')
-    for (let i = 0; i < 2; i++) S().moveCursor({ axis: 'y', dir: 1 })
-    const at = { ...S().cursor }
-    cycleMode()
-    expectHopAt(at, S().plane)
-  })
 
   it('N out of SCAN and B out of BUILD, the keys that switch by name', () => {
     inModeAway('scan')

@@ -69,7 +69,7 @@ export const COLUMNS: readonly Column[] = ['left', 'right']
  * order from before gets it there by mergeOrder (after CREATE, wherever the
  * player keeps it in the left column).
  *
- * `modes` was the MODES settings panel (hud/ModesPanel.tsx; owner, 2026-11-24). It is gone (owner, 2026-12-03:
+ * `modes` was the MODES settings panel (hud/ModesPanel.tsx, removed with it; owner, 2026-11-24). It is gone (owner, 2026-12-03:
  * "There is only MAIN and VIEW and every mode folds into these"): a saved order that names it loses it on read
  * (mergeOrder drops an id the defaults do not know), and the stored mode list (store/modeOrder.ts
  * `onosendai:modes:<pubkey>`) is left on disk untouched, just unread.

@@ -301,7 +301,7 @@ export function useKeyboard(): void {
       if (event.code === 'KeyB') {
         event.preventDefault()
         // Only MAIN and VIEW now (owner, 2026-12-03): B answers with where building went, and leaves a BUILD still up.
-        if (customModesApply() && !building) { if (!event.repeat) oldKeyAnswer('KeyB'); return }
+        if (customModesApply() && ['terrain', 'view', 'scan'].includes(currentPadMode())) { if (!event.repeat) oldKeyAnswer('KeyB'); return }
         useBuilder.getState().toggle()
         return
       }

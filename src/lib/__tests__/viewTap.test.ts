@@ -230,13 +230,13 @@ describe('when a tap moves the cursor', () => {
   it('VIEW with a finger, the cursor free to drive', () => {
     expect(viewTapOn(s(), on)).toBe(true)
   })
-  it('never with a mouse, nor outside VIEW, nor in BUILD, SCAN, WALK, region picking or TV', () => {
+  it('never with a mouse, nor outside VIEW, nor in BUILD, WALK, region picking or TV; with SCAN on, yes (a visor of VIEW\'s)', () => {
     expect(viewTapOn(s(), { ...on, finger: false })).toBe(false)
     expect(viewTapOn(s({ viewing: false }), on)).toBe(false)
     expect(viewTapOn(s({ walking: true }), on)).toBe(false)
     expect(viewTapOn(s({ drive: false }), on)).toBe(false)
     expect(viewTapOn(s(), { ...on, building: true })).toBe(false)
-    expect(viewTapOn(s(), { ...on, scanning: true })).toBe(false)
+    expect(viewTapOn(s(), { ...on, scanning: true })).toBe(true)
     expect(viewTapOn(s(), { ...on, region: true })).toBe(false)
     expect(viewTapOn(s(), { ...on, tv: true })).toBe(false)
   })

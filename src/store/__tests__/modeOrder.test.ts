@@ -28,9 +28,9 @@ import { useTutorial } from '../useTutorial'
 import { useTv } from '../useTv'
 import { useDemo } from '../useDemo'
 import { kvGet, movesToKv } from '../../lib/kvStore'
-import { setHudChoice, useNewcomer } from '../../newcomer/useNewcomer'
+import { useNewcomer } from '../../newcomer/useNewcomer'
 import {
-  TEACHING_MODES, canSwitchOff, customModesApply, DEFAULT_AT, DEFAULT_MODE_ORDER, DEFAULT_MODES, effectiveModes, fromV1, MODES, MODES_PREFIX, mergeModes, modeRoles,
+  canSwitchOff, DEFAULT_AT, DEFAULT_MODE_ORDER, DEFAULT_MODES, fromV1, MODES_PREFIX, mergeModes,
   moveModeBy, moveModeTo, nextInRing, readModes, resetModes, rolesOf, setModeOn, storedModes, TOGGLE_AT, updateModes, useModes,
   type ModeId, type ModeSettings,
 } from '../modeOrder'
@@ -50,15 +50,6 @@ beforeEach(() => {
 })
 
 describe('the default list is today\'s pad, with TERRAIN in the ring after HOP', () => {
-  it('WALK in the toggle slot, then HOP, TERRAIN, VIEW, BUILD, SCAN, all on: start in HOP, WALK the second button, the ring HOP, TERRAIN, VIEW, BUILD, SCAN', () => {
-    expect(DEFAULT_MODE_ORDER).toEqual(['walk', 'hop', 'terrain', 'view', 'build', 'scan'])
-    expect(DEFAULT_MODE_ORDER[TOGGLE_AT]).toBe('walk')
-    expect(DEFAULT_MODE_ORDER[DEFAULT_AT]).toBe('hop')
-    expect([...DEFAULT_MODE_ORDER].sort()).toEqual(MODES.map((m) => m.id).sort())
-    expect(rolesOf(DEFAULT_MODES)).toEqual({ start: 'hop', second: 'walk', ring: ['hop', 'terrain', 'view', 'build', 'scan'] })
-    expect(storedModes()).toEqual(DEFAULT_MODES)
-    expect(modeRoles()).toEqual(rolesOf(DEFAULT_MODES))
-  })
 
   it('the ring goes round in order, back to the first', () => {
     expect(nextInRing(DEFAULT_MODES, 'hop')).toBe('terrain')
@@ -313,41 +304,3 @@ describe('kept per identity', () => {
   })
 })
 
-describe('who gets the list', () => {
-  beforeEach(() => { updateModes(() => ({ order: ['build', 'walk', 'hop', 'view', 'scan'], off: [] })) })
-
-  it('the player, with nothing else on', () => {
-    expect(customModesApply()).toBe(true)
-    expect(modeRoles()).toEqual({ start: 'walk', second: 'build', ring: ['walk', 'hop', 'view', 'scan'] })
-  })
-
-  it('the newcomer view keeps the default pad, and the list applies once it ends', () => {
-    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
-    expect(customModesApply()).toBe(false)
-    expect(effectiveModes()).toEqual(TEACHING_MODES)
-    // Finished or skipped: graduated.
-    useNewcomer.setState({ record: { stage: 'graduated', seen: [] } })
-    expect(customModesApply()).toBe(true)
-    expect(modeRoles().start).toBe('walk')
-  })
-
-  it('Settings > Interface: Newcomer view keeps the default pad too', () => {
-    setHudChoice('newcomer')
-    expect(effectiveModes()).toEqual(TEACHING_MODES)
-    setHudChoice('everything')
-    expect(modeRoles().start).toBe('walk')
-  })
-
-  it('a tour run, the /demo tour and Cyberspace TV use the default pad', () => {
-    useTutorial.setState({ active: true })
-    expect(effectiveModes()).toEqual(TEACHING_MODES)
-    useTutorial.setState({ active: false })
-    useTv.setState({ on: true })
-    expect(effectiveModes()).toEqual(TEACHING_MODES)
-    useTv.setState({ on: false })
-    useDemo.setState({ active: true })
-    expect(effectiveModes()).toEqual(TEACHING_MODES)
-    useDemo.setState({ active: false })
-    expect(modeRoles().start).toBe('walk')
-  })
-})

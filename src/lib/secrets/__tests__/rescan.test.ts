@@ -16,7 +16,7 @@
 
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mem = new Map<string, string>()
 ;(globalThis as { localStorage?: unknown }).localStorage = {
@@ -90,6 +90,7 @@ import {
   type Ask, type RescanEntry,
 } from '../rescan'
 import type { HeldKey } from '../../../store/useSecrets'
+import { savedChainLoaded } from '../../../store/useCyberspace'
 import type { Place, PlaceKey } from '../places'
 
 const lookup = (n: number): string => n.toString(16).padStart(64, '0')
@@ -116,6 +117,17 @@ const ask: Ask = async (ids, { until, limit }) => {
   relay.calls.push({ ids, until, limit })
   return answers(ids, until, limit) as unknown as RelayAnswer[]
 }
+
+// Loading the store (through rescan, useSecrets and useShards) starts the
+// read of the saved chain, and with it the event database's probe, which
+// warns when it fails (store/useCyberspace.ts hydrateChain, lib/eventDb/probe.ts).
+// Left running, it outlives its test: the next test swaps in a new
+// IndexedDB under it, so it fails and warns, and the last one warns after
+// the file has ended, which a full run reports as an unhandled
+// EnvironmentTeardownError ("Closing rpc while onUserConsoleLog was
+// pending"). So every load of the store waits for that read: this one here,
+// and each fresh one in boot().
+beforeAll(async () => { await savedChainLoaded() })
 
 beforeEach(() => {
   relay.events = []
@@ -286,6 +298,8 @@ describe('RESCAN ALL, over IndexedDB', () => {
     const secrets = await import('../../../store/useSecrets')
     const rescan = await import('../rescan')
     const shards = await import('../../../store/useShards')
+    // The fresh store's read of the saved chain, before the test goes on (see beforeAll).
+    await (await import('../../../store/useCyberspace')).savedChainLoaded()
     await secrets.useSecrets.getState().load()
     shards.useShards.setState({ mine: [], deleted: {}, discovered: {} })
     return { secrets, rescan, shards }

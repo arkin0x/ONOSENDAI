@@ -14,6 +14,7 @@
 import { useMemo } from 'react'
 import { useThree } from '@react-three/fiber'
 import { HalfFloatType, UnsignedByteType, type TextureDataType } from 'three'
+import { TOUCH_SAMPLES, touchScreen } from './renderBudget'
 
 /** Past this many pixels the picture is fine enough for two samples. */
 export const HIGH_RES_PIXELS = 5_000_000
@@ -47,8 +48,18 @@ export function canvasPixels(view: { innerWidth: number; innerHeight: number; de
   return view.innerWidth * view.innerHeight * ratio * ratio
 }
 
-/** The composers' samples, fixed for the page: a new count would make a new composer. The world's (Scene.tsx) and the bench's LOOK (workshop/benchBloom.tsx). */
-export const COMPOSER_SAMPLES = typeof window === 'undefined' ? SAMPLES : composerSamples(canvasPixels(window))
+/**
+ * The composers' samples, fixed for the page: a new count would make a new composer. The world's (Scene.tsx) and the
+ * bench's LOOK (workshop/benchBloom.tsx). A touch screen takes 2 (scene/renderBudget.ts): on the owner's phone the 4
+ * samples at 737 by 1433 were 63 MB of buffer resolved every frame, on a GPU that managed 30 frames at best.
+ */
+export const COMPOSER_SAMPLES = typeof window === 'undefined' ? SAMPLES : viewSamples(touchScreen(), canvasPixels(window))
+
+/** The samples for the main view: by its pixels, and no more than TOUCH_SAMPLES on a touch screen. */
+export function viewSamples(touch: boolean, pixels: number): number {
+  const samples = composerSamples(pixels)
+  return touch ? Math.min(TOUCH_SAMPLES, samples) : samples
+}
 
 /**
  * The composers' colour buffer: half-float, the library's default, where the

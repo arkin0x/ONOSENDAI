@@ -35,6 +35,7 @@ import { useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { flyDir, useViewFly } from '../lib/viewFly'
 import { viewTapShowing } from '../lib/viewTap'
+import { DprGovernor, setGovernedDpr, touchScreen } from './renderBudget'
 
 /**
  * Whether something is going on that should have every frame, whatever the scene's
@@ -98,12 +99,24 @@ export function FrameDriver(): null {
     let last = performance.now()
     let stamp = NaN
     let raf = 0
+    // A touch screen's ratio follows its frames (renderBudget.ts): slow frames step it down, fast ones back up.
+    // Not on the stream, which draws at its own fixed ratio (lib/tv/broadcast).
+    const governor = touchScreen() && !isBroadcast() ? new DprGovernor(get().viewport.dpr) : null
     const tick = (t: number): void => {
       raf = requestAnimationFrame(tick)
       elapsed.current += Math.max(0, t - last) / 1000
       last = t
       if (!gate.shouldDraw(t, viewBusy())) return
       const state = get()
+      const ratio = governor?.frame(t) ?? null
+      if (ratio !== null) {
+        setGovernedDpr(ratio)
+        state.setDpr(ratio)
+        // The same size again, as a new object: the composer resizes its buffers on a new size only, and reads the
+        // ratio from the renderer when it does (@react-three/postprocessing EffectComposer).
+        const { width, height, top, left } = state.size
+        state.setSize(width, height, undefined, top, left)
+      }
       advance(elapsed.current, false, state)
       const now = sceneStamp(state.scene as never, state.camera as never)
       if (now !== stamp) gate.wake(t)

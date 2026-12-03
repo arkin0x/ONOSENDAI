@@ -1,0 +1,122 @@
+/**
+ * A touch screen's view draws fewer pixels, and follows its frames (owner's
+ * Android diag, 2026-12-03: 30 frames a second at best with the view at a
+ * ratio of 2 and 4 samples, standing still as much as walking).
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { DPR_STEP, DprGovernor, FAST_WINDOWS, GAP_MS, HOLD_AFTER_DROP_MS, SLOW_WINDOWS, TOUCH_MAX_DPR, TOUCH_MIN_DPR, TOUCH_SAMPLES, WINDOW_MS, heldDpr, touchStartDpr, viewDpr } from '../renderBudget'
+import { composerBytes, viewSamples } from '../composerBudget'
+
+/** Feeds frames `every` ms apart for `ms`, from `from`; returns the time reached and each ratio the governor gave. */
+function run(g: DprGovernor, from: number, ms: number, every: number): { at: number; changes: number[] } {
+  const changes: number[] = []
+  let t = from
+  for (; t < from + ms; t += every) {
+    const r = g.frame(t)
+    if (r !== null) changes.push(r)
+  }
+  return { at: t, changes }
+}
+
+describe('the touch screen budget', () => {
+  it('starts a phone at its own ratio, no more than 1.5 and no less than 1', () => {
+    expect(touchStartDpr(2.625)).toBe(1.5)
+    expect(touchStartDpr(1.25)).toBe(1.25)
+    expect(touchStartDpr(0.75)).toBe(1)
+    expect(touchStartDpr(0)).toBe(1)
+  })
+
+  it('leaves a desktop at 1 to 2, and gives the held tools a touch screen\'s range', () => {
+    expect(viewDpr(false)).toEqual([1, 2])
+    expect(heldDpr(false)).toEqual([1, 2])
+    expect(heldDpr(true)).toEqual([TOUCH_MIN_DPR, TOUCH_MAX_DPR])
+  })
+
+  it('cuts the owner\'s phone view buffer from 63 MB to 21 MB (737 by 1433 at 4 samples, then 552 by 1076 at 2)', () => {
+    const before = 737 * 1433
+    const after = Math.round(368 * 1.5) * Math.round(717 * 1.5)
+    expect(composerBytes(before, 4) / 1e6).toBeCloseTo(63.4, 0)
+    expect(viewSamples(true, after)).toBe(TOUCH_SAMPLES)
+    expect(composerBytes(after, viewSamples(true, after)) / 1e6).toBeLessThan(22)
+    // Samples written per frame, colour and depth: 4.2 million before, 1.2 million after.
+    expect((after * TOUCH_SAMPLES) / (before * 4)).toBeLessThan(0.3)
+  })
+
+  it('leaves a desktop\'s samples as they were', () => {
+    expect(viewSamples(false, 1920 * 1080)).toBe(4)
+    expect(viewSamples(false, 3840 * 2160)).toBe(2)
+    expect(viewSamples(true, 3840 * 2160)).toBe(2)
+  })
+})
+
+describe('the ratio follows the frames', () => {
+  it('steps down a quarter after 3 s of slow frames, and on down to 1, never below', () => {
+    const g = new DprGovernor(1.5)
+    const a = run(g, 0, SLOW_WINDOWS * WINDOW_MS + 100, 33)
+    expect(a.changes).toEqual([1.5 - DPR_STEP])
+    const b = run(g, a.at, 20 * WINDOW_MS, 33)
+    expect(b.changes).toEqual([1])
+    expect(g.ratio).toBe(TOUCH_MIN_DPR)
+  })
+
+  it('holds at 30 to 55 frames a second: neither slow nor fast', () => {
+    const g = new DprGovernor(1.5)
+    expect(run(g, 0, 30_000, 22).changes).toEqual([])
+  })
+
+  it('steps back up only after fast frames for a while, and not soon after a step down', () => {
+    const g = new DprGovernor(1.5)
+    const slow = run(g, 0, SLOW_WINDOWS * WINDOW_MS + 100, 40)
+    expect(slow.changes).toEqual([1.25])
+    // Fast at once: held for HOLD_AFTER_DROP_MS from the drop.
+    const early = run(g, slow.at, HOLD_AFTER_DROP_MS - 4 * WINDOW_MS, 16)
+    expect(early.changes).toEqual([])
+    const later = run(g, early.at, (FAST_WINDOWS + 6) * WINDOW_MS, 16)
+    expect(later.changes).toEqual([1.5])
+    // Never past the most.
+    expect(run(g, later.at, 60_000, 16).changes).toEqual([])
+    expect(g.ratio).toBe(TOUCH_MAX_DPR)
+  })
+
+  it('a few long frames among fast ones are not slow: the middle frame decides', () => {
+    const g = new DprGovernor(1.5)
+    let t = 0
+    const changes: number[] = []
+    for (let i = 0; i < 2000; i++) {
+      t += i % 10 === 0 ? 120 : 16
+      const r = g.frame(t)
+      if (r !== null) changes.push(r)
+    }
+    expect(changes).toEqual([])
+  })
+
+  it('a gap (the tab hidden, the view covered) is not a frame', () => {
+    const g = new DprGovernor(1.5)
+    let t = 0
+    const changes: number[] = []
+    for (let i = 0; i < 400; i++) {
+      t += i % 5 === 0 ? GAP_MS + 1 : 16
+      const r = g.frame(t)
+      if (r !== null) changes.push(r)
+    }
+    expect(changes).toEqual([])
+  })
+})
+
+describe('the view uses it', () => {
+  const read = (f: string): string => fs.readFileSync(path.resolve(__dirname, f), 'utf8')
+  it('the canvas takes its ratio from the budget, and the stream keeps its own', () => {
+    expect(read('../Scene.tsx')).toMatch(/dpr=\{isBroadcast\(\) \? broadcastDpr\(\) : viewDpr\(\)\}/)
+  })
+  it('the frame driver applies the governor\'s ratio and resizes the composer with it', () => {
+    const driver = read('../frameDriver.tsx')
+    expect(driver).toMatch(/state\.setDpr\(ratio\)/)
+    expect(driver).toMatch(/state\.setSize\(width, height/)
+  })
+  it('the held Compiler and Quarry Charge draw at the held range', () => {
+    expect(read('../../terrain/HeldCompiler.tsx')).toMatch(/<Canvas dpr=\{heldDpr\(\)\}/)
+    expect(read('../../terrain/HeldCharge.tsx')).toMatch(/<Canvas dpr=\{heldDpr\(\)\}/)
+  })
+})

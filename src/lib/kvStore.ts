@@ -88,6 +88,8 @@ export const MOVED_KEYS: readonly string[] = [
   'onosendai:seen',
   'onosendai:published',
   'onosendai:cloudRegionKeys',
+  // Everyone who has spawned, as public keys (lib/presenceScan.ts knownActors): about 55 KB, written only here, never to localStorage.
+  'onosendai:presence-actors',
   // The old region key list, only ever read since the keys moved to their own database (lib/secrets/db.ts).
   'onosendai:secrets',
 ]
@@ -129,6 +131,7 @@ export const MOVED_PREFIXES: readonly string[] = [
   // Settings > Interface > People pointers and No HUD per player (store/hudSwitches.ts): on or off.
   'onosendai:people-pointers:',
   'onosendai:no-hud:',
+  'onosendai:xor-bits:',
 ]
 
 /**

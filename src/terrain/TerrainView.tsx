@@ -41,6 +41,8 @@ import { HoldRing } from './HoldRing'
 import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture } from '../hooks/useMouseLock'
 import { topEscape } from '../hooks/useEscape'
 import { leaveTerrain } from '../store/padMode'
+import { customModesApply } from '../store/modeOrder'
+import { oldKeyAnswer } from '../store/viewToggle'
 import { useTutorial } from '../store/useTutorial'
 import { usePad } from '../store/usePad'
 import { resetTerrainInput, slotKey, terrainInput } from './terrainInput'
@@ -81,6 +83,9 @@ import { autoOpenSurveyCard, closeSurveyCard, openSurveyCard, useSurveyCard } fr
 import { useStarredChunks } from '../store/starredChunks'
 import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 import { TerrainDock, TerrainKeyLine } from './TerrainDock'
+import { HotbarSlots, tapSlot } from './Hotbar'
+import { heldInHand } from '../lib/terrain/hotbarSlots'
+import { PLACE_IN_VIEW } from '../store/hotbarPlace'
 
 /** Space then G within this many ms, Space still down, is the G + Space chord (terrainKeys). */
 export const CHORD_MS = 250
@@ -241,73 +246,6 @@ export function SlotCount({ id, n }: { id: number; n: number | null }): JSX.Elem
   return <span key={bump} className={`terrain-slot__count${bump ? ' is-bump' : ''}`}>{n ?? ''}</span>
 }
 
-function Hotbar(): JSX.Element {
-  const inv = useTerrain((s) => s.inventory)
-  // A target marker on the screen's edge stands clear of the hotbar (hooks/useCover useGuard).
-  const guardRef = useGuard()
-  return (
-    <div ref={guardRef} className="terrain-hotbar" role="toolbar" aria-label="Blocks you carry" data-chat-avoid>
-      {inv.hotbar.map((id, i) => {
-        // The Compiler, once made, in slot 1 for good (owner, 2026-11-27).
-        if (isCompiler(id)) {
-          return (
-            <button
-              key={i}
-              className={`terrain-slot terrain-slot--compiler${i === inv.slot ? ' is-on' : ''}`}
-              onClick={(e) => { e.currentTarget.blur(); useTerrain.getState().selectSlot(i) }}
-              aria-label={`The Compiler, slot ${i + 1}`}
-              aria-pressed={i === inv.slot}
-              title={`The Compiler: hold SMASH (${i + 1})`}
-            >
-              <span className="terrain-slot__num">{i + 1}</span>
-              <Hammer size={18} strokeWidth={2} aria-hidden />
-              <span className="terrain-slot__count" />
-            </button>
-          )
-        }
-        // The Quarry Charges, once compiled, beside the Compiler for good: shown at 0, greyed out and disabled, until more are compiled.
-        if (isQuarry(id)) {
-          const left = inv.charges ?? 0
-          return (
-            <button
-              key={i}
-              className={`terrain-slot terrain-slot--quarry${i === inv.slot ? ' is-on' : ''}${left === 0 ? ' is-out' : ''}`}
-              onClick={(e) => { e.currentTarget.blur(); useTerrain.getState().selectSlot(i) }}
-              disabled={left === 0}
-              aria-label={`Quarry Charges, ${left} left, slot ${i + 1}`}
-              aria-pressed={i === inv.slot}
-              title={left ? `Quarry Charges: ${left}. PLACE one to loosen a 7x7x7 area (${i + 1})` : `No Quarry Charges left: compile more (${i + 1})`}
-            >
-              <span className="terrain-slot__num">{i + 1}</span>
-              <img className="terrain-slot__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
-              <span className="terrain-slot__count">{left}</span>
-            </button>
-          )
-        }
-        const n = id ? inv.counts[id] ?? 0 : 0
-        return (
-          <button
-            key={i}
-            className={`terrain-slot${i === inv.slot ? ' is-on' : ''}${id && n === 0 ? ' is-out' : ''}`}
-            onClick={(e) => { e.currentTarget.blur(); useTerrain.getState().selectSlot(i) }}
-            aria-label={id ? `${blockName(id)}, ${n} carried, slot ${i + 1}` : `Empty slot ${i + 1}`}
-            aria-pressed={i === inv.slot}
-            title={id ? `${blockName(id)}: ${n} (${i + 1})` : `Empty slot (${i + 1})`}
-          >
-            <span className="terrain-slot__num">{i + 1}</span>
-            {id ? <Swatch id={id} /> : null}
-            <SlotCount id={id} n={id ? n : null} />
-          </button>
-        )
-      })}
-      {/* The bag left the hotbar for the bottom row, just left of VIEW (owner, 2026-12-03; terrain/TerrainDock.tsx). */}
-      {/* A desktop's GRAVITY, small, beside the hotbar (owner, 2026-12-03: the decluttered layout's desktop): on a
-          touch screen DOWN is GRAVITY's other face (store/downGravity.ts), so this shows only with a mouse. */}
-      <GravityChip />
-    </div>
-  )
-}
-
 /** GRAVITY, Z, beside the hotbar with a mouse: lit while on, a click turns it on or off. Its own component, so a gravity change renders only it. */
 export function GravityChip(): JSX.Element {
   const gravity = useWalk((w) => w.gravity)
@@ -357,9 +295,20 @@ function InventorySync(): JSX.Element {
   )
 }
 
-function InventorySheet(): JSX.Element | null {
+/** The bag's three tabs (owner, 2026-12-03): the blocks, the Crew, and the key settings few will need. */
+export type BagTab = 'inventory' | 'crew' | 'advanced'
+const BAG_TABS: ReadonlyArray<{ id: BagTab; word: string }> = [
+  { id: 'inventory', word: 'INVENTORY' },
+  { id: 'crew', word: 'CREW' },
+  { id: 'advanced', word: 'ADVANCED' },
+]
+
+export function InventorySheet(): JSX.Element | null {
   const open = useTerrain((s) => s.sheet)
   const inv = useTerrain((s) => s.inventory)
+  // INVENTORY each time the bag opens; the card keeps its height whichever tab is shown (styles.css).
+  const [tab, setTab] = useState<BagTab>('inventory')
+  useEffect(() => { if (open) setTab('inventory') }, [open])
   if (!open) return null
   const kinds = Object.entries(inv.counts).map(([id, n]) => [Number(id), n] as const).filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0])
   const close = (): void => useTerrain.getState().setSheet(false)
@@ -371,8 +320,14 @@ function InventorySheet(): JSX.Element | null {
           <h2>INVENTORY</h2>
           <ModalClose onClose={close} title="Close (I or Esc)" />
         </div>
-        {/* What scrolls, under a title line that stays: the card's frame and fill stand still around it. */}
-        <div className="terrain-sheet__body">
+        <div className="terrain-sheet__tabs" role="tablist" aria-label="Bag">
+          {BAG_TABS.map((t) => (
+            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`terrain-sheet__tab${tab === t.id ? ' is-on' : ''}`} onClick={() => setTab(t.id)}>{t.word}</button>
+          ))}
+        </div>
+        {/* What scrolls, under a title line and tabs that stay: the card's frame and fill stand still around it. */}
+        <div className="terrain-sheet__body" role="tabpanel">
+          {tab === 'inventory' && <>
           <p className="terrain-sheet__sub">Tap a block to put it in slot&nbsp;{inv.slot + 1}.</p>
           {inv.charges !== undefined && (
             <div className="terrain-sheet__grid terrain-sheet__grid--tools">
@@ -397,8 +352,9 @@ function InventorySheet(): JSX.Element | null {
               </div>
             )}
           <InventorySync />
-          <ShareLine />
-          <CrewPanel />
+          </>}
+          {tab === 'crew' && <CrewPanel />}
+          {tab === 'advanced' && <ShareLine />}
         </div>
       </div>
       <CrewLayer />
@@ -804,16 +760,20 @@ export function recordBack(): void {
 }
 
 /** T or Esc leaving TERRAIN: BACK to the blueprint tool while recording one (the strip prints T), else back to the mode you came from. */
-function leaveOrBack(): void {
-  if (useBlueprintTool.getState().capturing) recordBack()
-  else leaveTerrain()
+function leaveOrBack(key: 'KeyT' | 'Escape'): void {
+  if (useBlueprintTool.getState().capturing) { recordBack(); return }
+  // MAIN, past the tour (owner, 2026-12-03: only MAIN and VIEW): nothing to leave for. T answers once where
+  // terrain went; Escape has nothing left to close and stays in MAIN. The teaching list keeps TERRAIN's way back.
+  if (customModesApply()) { if (key === 'KeyT') oldKeyAnswer('KeyT'); return }
+  leaveTerrain()
 }
 
 /**
  * TERRAIN's own keys, heard on `on` (the window, in capture) ahead of the rest:
  * the tools, K (the prize strip's TAKE ALL, while it shows), J (CHUNK LOCK's
  * UNLOCK, while STAY IN THIS CHUNK is on), T and Esc (BACK to
- * the blueprint tool while one is being recorded, as the RECORD strip's BACK);
+ * the blueprint tool while one is being recorded, as the RECORD strip's BACK; past the tour T answers once
+ * and Esc stays in MAIN, leaveOrBack);
  * G is a hold (surveyHold.ts), its repeats ignored and its
  * release before the end a cancel. With the FIELD SURVEY card open, G closes it
  * (owner, 2026-12-01: "I want G to close the Field Survey if it's open"): the
@@ -853,8 +813,8 @@ export function terrainKeys(on: EventTarget): () => void {
     if (target?.closest?.('input, textarea, [contenteditable="true"]')) return
     const st = useTerrain.getState()
     const take = (): void => { e.preventDefault(); e.stopImmediatePropagation() }
-    if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer()) st.setSheet(false) } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveOrBack() } return }
-    if (e.code === 'KeyT') { take(); if (!e.repeat) leaveOrBack(); return }
+    if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer()) st.setSheet(false) } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveOrBack('Escape') } return }
+    if (e.code === 'KeyT') { take(); if (!e.repeat) leaveOrBack('KeyT'); return }
     // I opens the bag and frees the mouse for it; I closing it takes the mouse back (hooks/useMouseLock.ts closeAndRecapture).
     if (e.code === 'KeyI') { take(); if (!e.repeat) { if (st.sheet) closeAndRecapture(() => useTerrain.getState().setSheet(false)); else st.setSheet(true) } return }
     // J: UNLOCK on the CHUNK LOCK chip, while STAY IN THIS CHUNK is on (chunkStay.ts unlockByKey); heard with the mouse
@@ -862,7 +822,7 @@ export function terrainKeys(on: EventTarget): () => void {
     if (e.code === UNLOCK_CODE && unlockByKey(e.repeat)) { take(); return }
     if (st.sheet) return
     const slot = slotKey(e.code)
-    if (slot !== null) { take(); st.selectSlot(slot); return }
+    if (slot !== null) { take(); tapSlot(slot); return }
     // K: the prize strip's TAKE ALL, while it shows (PrizePanel.tsx takeAllByKey); otherwise left alone.
     if (e.code === TAKE_ALL_CODE && !e.repeat && takeAllByKey()) { take(); return }
     // Space with G held: SAVED CHUNKS, never a jump (its repeats taken too). Otherwise noted, and left to WALK's jump.
@@ -952,6 +912,9 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const smashing = useSmashHold((s) => s.since !== null)
   const smashMs = useSmashHold((s) => s.ms)
   const bare = useTerrain((s) => !isCompiler(s.inventory.hotbar[s.inventory.slot]))
+  // A typed slot in hand (a shard, an item, a seed, a blueprint) places from VIEW, not here: PLACE dims in place and
+  // the message slot says so (store/hotbarPlace.ts PLACE_IN_VIEW).
+  const typed = useTerrain((s) => heldInHand(s.inventory) !== null)
   const compiling = useCompiling()
   const here = usePrizesHere()
   const capturing = useBlueprintTool((s) => s.capturing)
@@ -987,7 +950,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
       {/* What just happened (a refusal, a survey), in a slot of its own, nothing moves: over the preview line, growing
           upward, clear of the hold ring and its plate under the cross and of the controls under it (review of #948);
           on a screen on its side, beside the ring instead (styles.css). */}
-      <div className="terrain-message" role="status" aria-live="polite">{message ? <span className="terrain-message__text">{message}</span> : compiling ? <span className="terrain-message__text terrain-message__text--compiling">COMPILING</span> : catching ? <span className="terrain-message__text">{standing}</span> : null}</div>
+      <div className="terrain-message" role="status" aria-live="polite">{message ? <span className="terrain-message__text">{message}</span> : typed ? <span className="terrain-message__text terrain-message__text--hint">{PLACE_IN_VIEW}</span> : compiling ? <span className="terrain-message__text terrain-message__text--compiling">COMPILING</span> : catching ? <span className="terrain-message__text">{standing}</span> : null}</div>
 
       {/* The first visit's three steps, the RECORD strip or the prize strip, just over the hotbar, in a slot of its own.
           While a SMASH or SURVEY hold's ring is up, the whole slot is hidden, its place kept, on every screen (on a short
@@ -1011,7 +974,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           FORWARD: just right of WALK's walk pad (owner, 2026-11-24), clear of the right column the menu opens over. Every
           slot is always kept, so nothing moves. Mining is a tap on the scene. */}
       <div ref={toolsGuard} className="terrain-tools" aria-label="Place, smash and survey">
-        <button className="terrain-act terrain-act--place" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); terrainInput.action = { kind: 'place', at: null } }} title="Place the chosen block (E, or right click)" aria-label="Place (E)"><Box size={15} strokeWidth={2.25} aria-hidden />PLACE<Key>E</Key></button>
+        <button className={`terrain-act terrain-act--place${typed ? ' is-dim' : ''}`} {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); terrainInput.action = { kind: 'place', at: null } }} title={typed ? 'Place this in VIEW: the VIEW button, then PLACE HERE' : 'Place the chosen block (E, or right click)'} aria-label="Place (E)"><Box size={15} strokeWidth={2.25} aria-hidden />PLACE<Key>E</Key></button>
         {/* SMASH, a hold (smashHold.ts; the times are lib/blueprint/smash.ts COMPILER_HOLD_MS and BARE_HOLD_MS). A hammer
             with the Compiler in hand, a fist with a bare hand (owner, 2026-11-27). Its slot is always there. */}
         <span className={`terrain-tools__slot terrain-tools__slot--smash${offering ? ' is-developing' : ''}`}>
@@ -1096,7 +1059,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
       </div>
 
       <TerrainCrew />
-      <Hotbar />
+      <HotbarSlots after={<GravityChip />} />
       {/* MAIN's bottom row under the hotbar (menu, chat, the star, STOP, the bag, VIEW), and a desktop's key line. */}
       <TerrainDock />
       <TerrainKeyLine target={!!target} card={showCard} />

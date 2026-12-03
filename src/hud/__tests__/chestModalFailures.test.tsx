@@ -39,7 +39,10 @@ import { useInventory } from '../../store/useInventory'
 import { useShards, type MyDeployment } from '../../store/useShards'
 import { useWorkshop } from '../../store/useWorkshop'
 import { ChestCompose } from '../ChestCompose'
-import { TakenRow } from '../InventoryPanel'
+import { MOVED_NOTICE_MS, PLACE_IT_MS, TakenRow, clearMovedLater, usePlaceIt } from '../InventoryPanel'
+import { useTutorial } from '../../store/useTutorial'
+import { setMenuOpen, useMenuIsOpen } from '../../hooks/useMenuOpen'
+import { useBuilder } from '../../store/useBuilder'
 import { topEscape } from '../../hooks/useEscape'
 import type { HeldItem } from '../../lib/inventory'
 
@@ -139,5 +142,56 @@ describe('MOVE TO WORKSHOP', () => {
     expect(carriesSealedParts(copy)).toBe(true)
     setLocalAuthor(null)
     await row.unmount()
+  })
+
+  it('then PLACE IT lines the workshop copy up at the cursor, the menu shut (owner, 2026-12-03: PLACE from the inventory)', async () => {
+    const shard = { ...newShard('Lamp') }
+    useWorkshop.setState({ shards: [] })
+    useShards.setState({ pending: null })
+    setMenuOpen(true)
+    const item = { id: 'j'.repeat(64), type: 'shard', name: 'Lamp', shard, at: 1 } as unknown as HeldItem
+    const row = await mount(<TakenRow item={item} />)
+    await row.press(/^ACTIONS$/)
+    await row.press('MOVE TO WORKSHOP')
+    await vi.waitFor(() => expect(row.buttons('PLACE IT')[0]?.props.disabled).toBe(false))
+    expect(usePlaceIt.getState().ready).toBe(1)
+    await row.press('PLACE IT')
+    const copy = useWorkshop.getState().shards[0]
+    expect(useShards.getState().pending).toMatchObject({ type: 'shard', shardId: copy.id })
+    expect(useMenuIsOpen.getState().open).toBe(false)
+    useShards.getState().cancelDeploy()
+    useBuilder.getState().exit()
+    await row.unmount()
+    expect(usePlaceIt.getState().ready).toBe(0)
+  })
+
+  it('the moved row stays with PLACE IT for PLACE_IT_MS once the copy is made, during the tour until its step moves on (review of #1093)', () => {
+    vi.useFakeTimers()
+    const cleared: string[][] = []
+    const real = useInventory.getState().clearTaken
+    useInventory.setState({ clearTaken: (ids: string[]) => { cleared.push(ids) } } as never)
+    try {
+      useTutorial.setState({ active: false })
+      clearMovedLater('a', true)
+      vi.advanceTimersByTime(MOVED_NOTICE_MS + 1)
+      expect(cleared).toEqual([])
+      vi.advanceTimersByTime(PLACE_IT_MS)
+      expect(cleared).toEqual([['a']])
+      // A move that failed: only the notice's time.
+      clearMovedLater('b', false)
+      vi.advanceTimersByTime(MOVED_NOTICE_MS + 1)
+      expect(cleared).toEqual([['a'], ['b']])
+      // The tour: no clock; it goes when the step moves on.
+      useTutorial.setState({ active: true, index: 4 })
+      clearMovedLater('c', true)
+      vi.advanceTimersByTime(PLACE_IT_MS * 4)
+      expect(cleared).toHaveLength(2)
+      useTutorial.setState({ index: 5 })
+      expect(cleared).toEqual([['a'], ['b'], ['c']])
+    } finally {
+      useTutorial.setState({ active: false, index: 0 })
+      useInventory.setState({ clearTaken: real } as never)
+      vi.useRealTimers()
+    }
   })
 })

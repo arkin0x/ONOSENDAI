@@ -12,11 +12,12 @@
  * closing it comes back to the list, still open.
  */
 
-import { useEffect, useState } from 'react'
+import { setStatusPanel, useStatusPanel, useStatusPanelOpen } from './statusPanels'
+import { useEffect, useRef, useState } from 'react'
 import { ModalClose } from './ui/ModalClose'
 import { Users } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
-import { sectorKey, sectorPeople, usePresence, type Person } from '../store/usePresence'
+import { REFRESH_MS, lookAgain, refreshPresence, sectorKey, sectorPeople, usePresence, type Person } from '../store/usePresence'
 import { useChat } from '../store/useChat'
 import { useProfile } from '../hooks/useProfile'
 import { ProfilePic, ProfileTap } from './ProfileBadge'
@@ -35,13 +36,73 @@ function ageLabel(at: number, now: number): string {
   return `${Math.floor(s / 86400)}d ago`
 }
 
+/** How far `p` is from `at`: the largest of the three axes, as each row prints it. */
+export function farFrom(p: Pick<Person, 'position'>, at: Position): bigint {
+  const d = [p.position.x - at.x, p.position.y - at.y, p.position.z - at.z].map((v) => (v < 0n ? -v : v))
+  return d.reduce((a, b) => (a > b ? a : b), 0n)
+}
+
+/**
+ * The open list's order (coordinator ruling, 2026-12-03): nearest first, the
+ * most recently active first among equals. Every one counted is listed (the
+ * list scrolls inside the panel), so the count and the rows always agree.
+ */
+export function nearestFirst<T extends Pick<Person, 'position' | 'lastActive'>>(people: readonly T[], at: Position): T[] {
+  return [...people].sort((a, b) => {
+    const da = farFrom(a, at)
+    const db = farFrom(b, at)
+    return da < db ? -1 : da > db ? 1 : b.lastActive - a.lastActive
+  })
+}
+
+/** How often the open list may change its order (unless someone new arrives): rows never jitter as people move. */
+export const REORDER_MS = 2000
+
+/** The open list's order as last worked out, and when. */
+export interface ListOrder { order: readonly string[]; at: number }
+
+/**
+ * The order to draw `people` in: the last one kept while it is younger than
+ * REORDER_MS and names everyone listed, else worked out afresh from `here`
+ * (nearestFirst). Someone new is sorted in at once; someone gone just drops out.
+ */
+export function keptOrder<T extends Pick<Person, 'pubkey' | 'position' | 'lastActive'>>(prev: ListOrder | null, people: readonly T[], here: Position, now: number): { list: T[]; kept: ListOrder } {
+  if (prev && now - prev.at < REORDER_MS) {
+    const known = new Set(prev.order)
+    if (people.every((p) => known.has(p.pubkey))) {
+      const by = new Map(people.map((p) => [p.pubkey, p]))
+      return { list: prev.order.map((k) => by.get(k)).filter((p): p is T => p !== undefined), kept: prev }
+    }
+  }
+  const list = nearestFirst(people, here)
+  return { list, kept: { order: list.map((p) => p.pubkey), at: now } }
+}
+
+/**
+ * The open list in order. Where you stand is read when the order is worked
+ * out, never subscribed to, so moving re-renders nothing while the list is
+ * closed; open, a tick every REORDER_MS lets the order catch up.
+ */
+function useListOrder<T extends Pick<Person, 'pubkey' | 'position' | 'lastActive'>>(people: readonly T[], open: boolean): T[] {
+  const kept = useRef<ListOrder | null>(null)
+  const [, tick] = useState(0)
+  useEffect(() => {
+    if (!open) { kept.current = null; return }
+    const t = window.setInterval(() => tick((n) => n + 1), REORDER_MS)
+    return () => window.clearInterval(t)
+  }, [open])
+  if (!open) return []
+  const next = keptOrder(kept.current, people, useCyberspace.getState().position, Date.now())
+  kept.current = next.kept
+  return next.list
+}
+
 function Row({ person, now }: { person: Person; now: number }): JSX.Element {
   const profile = useProfile(person.pubkey)
   const me = useCyberspace((s) => s.position)
   const on = useCyberspace((s) => !!s.targets[person.pubkey])
   const name = profile?.name ?? `${person.pubkey.slice(0, 12)}…`
-  const d = [person.position.x - me.x, person.position.y - me.y, person.position.z - me.z].map((v) => (v < 0n ? -v : v))
-  const far = d.reduce((a, b) => (a > b ? a : b), 0n)
+  const far = farFrom(person, me)
   return (
     <li className="presence__row">
       {/* The picture opens their profile over the list, which is there again when it closes (modalStack; owner, 2026-11-14). */}
@@ -99,6 +160,8 @@ export function PresenceChip(): JSX.Element | null {
   // Nobody blocked is counted or listed (store/useMutes).
   const blocked = useMutes((s) => s.muted.pubkeys)
   const loading = usePresence((s) => s.loading)
+  // The search gave up without finishing: never NOBODY, which it does not know (usePresence MAX_FAILURES).
+  const stopped = usePresence((s) => s.searchStopped)
   const lastArrivalAt = usePresence((s) => s.lastArrivalAt)
   const me = useCyberspace((s) => s.identity.pubkey)
   const muted = useChat((s) => s.muted)
@@ -107,10 +170,24 @@ export function PresenceChip(): JSX.Element | null {
   // sector than your own position, the count is about somewhere you are not,
   // so the chip steps aside.
   const away = useCyberspace(awayFromOwnSector)
-  const [open, setOpen] = useState(false)
-  useEffect(() => { if (away) setOpen(false) }, [away])
+  // One status-row panel open at a time (hud/statusPanels.ts): opening this closes the CHAIN explorer, NEARBY or the notices.
+  const open = useStatusPanelOpen('people')
+  const setOpen = (next: boolean | ((was: boolean) => boolean)): void => {
+    setStatusPanel('people', typeof next === 'function' ? next(useStatusPanel.getState().open === 'people') : next)
+  }
+  useEffect(() => { if (away) setStatusPanel('people', false) }, [away])
+  // Unmounted (the chips folded away, the row redrawn), the list is closed, as it was when it lived in the chip.
+  useEffect(() => () => setStatusPanel('people', false), [])
   // The open list is a chip on the Escape stack (arkinox, 2026-10-01).
   useEscape('chip', open, () => setOpen(false))
+  // Opening searches again (by author too, or the whole search if none finished); open, a quick look at the
+  // newest actions every REFRESH_MS, none while the tab is hidden (the live feed carries the rest).
+  useEffect(() => {
+    if (!open) return
+    refreshPresence()
+    const t = window.setInterval(() => { if (document.visibilityState !== 'hidden') lookAgain() }, REFRESH_MS)
+    return () => window.clearInterval(t)
+  }, [open])
   // Lit for a few seconds after an arrival, then back to plain.
   const [lit, setLit] = useState(false)
   useEffect(() => {
@@ -121,12 +198,14 @@ export function PresenceChip(): JSX.Element | null {
   }, [lastArrivalAt])
   // Your targets count and list too: who is nearby is not who you follow (arkinox, 2026-11-14).
   const others = sectorPeople(people, me, blocked).sort((a, b) => b.lastActive - a.lastActive)
+  // Open, every one counted, nearest first, the order steady for REORDER_MS at a time (coordinator, 2026-12-03).
+  const listed = useListOrder(others, open)
   // Gone when there is nothing to say and nobody is reading it. Open, it
   // stays until closed, whatever the scan does meanwhile.
   if (away) return null
-  if (others.length === 0 && !loading && !open) return null
+  if (others.length === 0 && !loading && !stopped && !open) return null
   const now = Math.floor(Date.now() / 1000)
-  const label = others.length > 0 ? `${others.length} IN THIS SECTOR` : loading ? 'SCANNING' : 'NOBODY IN THIS SECTOR'
+  const label = others.length > 0 ? `${others.length} IN THIS SECTOR` : loading ? 'SCANNING' : stopped ? 'SEARCH STOPPED' : 'NOBODY IN THIS SECTOR'
   const title = "Tap for what this is doing. An arrival lights this chip"
     + (muted ? "; the sound is off, which is the chat's mute." : " and chimes; the chat's mute silences it.")
   // Compact, in the status row (owner, 2026-12-03): the people icon and the count. Open, the names drop
@@ -142,18 +221,19 @@ export function PresenceChip(): JSX.Element | null {
         title={title}
       >
         <Users size={13} strokeWidth={2.25} aria-hidden />
-        <span className="statchip__n">{others.length > 0 ? others.length : loading ? '…' : 0}</span>
+        <span className="statchip__n">{others.length > 0 ? others.length : loading ? '…' : stopped ? '?' : 0}</span>
       </button>
       {open && (
-        <div className="hyperbar presence is-open presence--drop">
+        <div className="hyperbar presence is-open presence--drop hudplate hudpanel chamfered">
           <div className="presence__droptop">
             <span className="hyperbar__label">{label}</span>
             <ModalClose onClose={() => setOpen(false)} title="Close (Esc)" />
           </div>
-          <p className="presence__explain">Searching cyberspace for nearby avatars.</p>
+          <p className="presence__explain">{stopped ? 'The search could not finish. Close and open this to try again.' : 'Searching cyberspace for nearby avatars.'}</p>
           {others.length > 0 && (
             <ul className="presence__list">
-              {others.slice(0, 12).map((p) => <Row key={p.pubkey} person={p} now={now} />)}
+              {/* Every one counted, nearest first; the list scrolls inside the panel (styles.css .presence__list). */}
+              {listed.map((p) => <Row key={p.pubkey} person={p} now={now} />)}
             </ul>
           )}
         </div>

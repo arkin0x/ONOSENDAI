@@ -68,7 +68,7 @@ import { useBuilder } from '../useBuilder'
 import { useSecrets, type HeldKey } from '../useSecrets'
 import { SCAN_MAX_HEIGHT, useShards } from '../useShards'
 import { currentScanRange, SCAN_KEY_AXES, scanCubeShown, scanPrice, scanRoute, scanSeconds, scanSpace, setScanWorkerFactory, useScan, type ScanClock } from '../useScan'
-import { currentPadMode, cycleMode, recall } from '../padMode'
+import { currentPadMode, recall } from '../padMode'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { ScanControls, scanLine, scanOrbSats, scanPercent, scanTag, scanTagLines, scanTime } from '../../hud/ScanControls'
 import { createElement } from 'react'
@@ -122,18 +122,6 @@ beforeEach(async () => {
 })
 
 describe('the ring', () => {
-  it('goes BUILD, SCAN, HOP, and SCAN starts where BUILD\'s cursor was', () => {
-    useBuilder.getState().enter('build')
-    S().moveCursor({ axis: 'z', dir: 1 })
-    const aimed = { ...S().cursor }
-    cycleMode()
-    expect(currentPadMode()).toBe('scan')
-    expect(S().cursor).toEqual(aimed)
-    cycleMode()
-    expect(currentPadMode()).toBe('hop')
-    expect(SC().active).toBe(false)
-  })
-
   it('ends with its view (RETURN), and when BUILD comes on', () => {
     SC().enter()
     expect(currentPadMode()).toBe('scan')
@@ -562,8 +550,9 @@ describe('a local scan', () => {
     })
     SC().enter()
     const started = SC().start()
-    cycleMode()
-    expect(currentPadMode()).toBe('hop')
+    // The visor off, VIEW kept (owner, 2026-12-03: SCAN is a visor of VIEW's).
+    SC().exit(true)
+    expect(SC().active).toBe(false)
     expect(SC().job).not.toBeNull()
     worker!.onmessage?.({ data: { type: 'key', id: 1, key: { height: 12, lookupId: 'd'.repeat(64), keyHex: 'e'.repeat(64) } } } as MessageEvent)
     worker!.onmessage?.({ data: { type: 'done', id: 1 } } as MessageEvent)

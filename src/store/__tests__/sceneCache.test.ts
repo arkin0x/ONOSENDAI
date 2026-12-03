@@ -22,6 +22,7 @@ if (typeof localStorage === 'undefined') {
 vi.mock('../../lib/relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/relay')>()),
   query: () => new Promise(() => {}),
+  queryEach: () => new Promise(() => {}),
   subscribe: () => () => {},
 }))
 

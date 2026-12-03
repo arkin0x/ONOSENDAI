@@ -329,47 +329,25 @@ describe('the CHAIN chip in WALK', () => {
     await m.unmount()
   })
 
-  it('glints the total when a move lands, with a new glint each time', async () => {
+  it('never draws a second CHAIN over the chip when a move lands (owner, 2026-12-03: "CHAIN flashes above the chain chip")', async () => {
     chainOf(3)
     walkAt(2)
     const m = await mount(<ChainExplorer />)
-    const words = (): Host => kids(chipOf(m.all()), 'aheadtxt')[0]
-    const glint = (): Host | undefined => kids(chipOf(m.all()), 'aheadglint')[0]
-    expect(String(words().props.className)).toBe('aheadtxt')
-    expect(glint()).toBeUndefined()
+    const words = (): Host[] => kids(chipOf(m.all()), 'aheadtxt')
+    const glints = (): number => kids(chipOf(m.all()), 'aheadglint').length
+    expect(words().length).toBe(1)
+    expect(glints()).toBe(0)
     land(4, 1); await settled()
-    // A white copy of the words, laid over them: the page's text is still the words once.
-    expect(String(glint()!.props.className)).toBe('aheadglint is-glint')
-    expect(glint()!.props['data-words']).toBe('CHAIN')
-    expect(glint()!.props['aria-hidden']).toBe('true')
-    expect(glint()!.children).toEqual([])
+    // The words once, where they always are; no copy laid over them; the bar's tick still shows the landing.
+    expect(words().length).toBe(1)
+    expect(glints()).toBe(0)
     expect(m.says('CHAIN')).toBe(true)
-    const first = glint()
     const bar = kids(chipOf(m.all()), 'aheadbar')[0].children as Host[]
     expect(has(String(bar[1].props.className), 'is-going')).toBe(true)
     land(5, 0); await settled()
-    expect(glint()).not.toBe(first)
-    expect(glint()!.props['data-words']).toBe('CHAIN')
-    await m.unmount()
-  })
-
-  it('does not glint for a move made: not on the first step, and not on the first step after catching up', async () => {
-    chainOf(3)
-    walkAt(0)
-    const m = await mount(<ChainExplorer />)
-    const glints = (): boolean => kids(chipOf(m.all()), 'aheadglint').length > 0
+    expect(glints()).toBe(0)
     walkAt(1); await settled()
-    expect(glints()).toBe(false)
-    // It lands, and the walk has caught up: the total glinted for that.
-    land(4, 0); await settled()
-    expect(glints()).toBe(true)
-    // A step while the bar is still fading out, and one after it has gone: neither is a landing.
-    walkAt(1); await settled()
-    expect(glints()).toBe(false)
-    land(5, 0)
-    await gone(m)
-    walkAt(1); await settled()
-    expect(glints()).toBe(false)
+    expect(glints()).toBe(0)
     await m.unmount()
   })
 
@@ -540,7 +518,7 @@ describe('the bar in the stylesheet', () => {
     const media = bare.slice(bare.lastIndexOf('@media (prefers-reduced-motion: reduce)'))
     // Every rule in the section that sets an animation, by its selector.
     const animated = [...bare.slice(0, bare.lastIndexOf('@media')).matchAll(/([^{}]+)\{[^{}]*\banimation:[^{}]*\}/g)].map((m) => m[1].trim())
-    expect(animated.sort()).toEqual(['.aheadbar', '.aheadbar i.is-going', '.aheadbar i.is-going::after', '.aheadbar i.is-ign', '.aheadbar i.is-ign::after', '.aheadglint.is-glint', '.aheadbrk i', '.explorer__toggle.is-limit .aheadbar'].sort())
+    expect(animated.sort()).toEqual(['.aheadbar', '.aheadbar i.is-going', '.aheadbar i.is-going::after', '.aheadbar i.is-ign', '.aheadbar i.is-ign::after', '.aheadbrk i', '.explorer__toggle.is-limit .aheadbar'].sort())
     // The reduced-motion rule that turns animation off names each of them, selector for selector.
     const off = [...media.matchAll(/([^{}]+)\{\s*animation: none;\s*\}/g)].flatMap((m) => m[1].split(',').map((sel) => sel.trim()))
     expect(off.sort()).toEqual([...animated].sort())

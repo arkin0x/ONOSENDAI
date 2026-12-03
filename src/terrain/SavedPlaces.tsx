@@ -168,6 +168,14 @@ export function PlacesList({ head, plane, facing, naming, onNamed }: { head: Hea
     return <p className="saved-empty">No saved places yet. Move the cursor or the view off your avatar, then press SAVE THIS COORD.</p>
   }
   const stop = (): void => { setEditing(null); setDraft(''); onNamed() }
+  // A tap on another row while a just-saved place asks for its nickname: the prompt closes, keeping what was typed,
+  // and the tap does what it says (review of #1095).
+  const settleNaming = (): void => {
+    if (!naming) return
+    const asked = places.find((q) => keyOf(q) === naming)
+    if (asked && draft.trim()) useStarred.getState().rename(asked, draft)
+    stop()
+  }
   // The place just removed stays where it was, as one line with UNDO, as a removed chunk's row does.
   const rows: Array<{ p: StarredPlace; gone: boolean }> = places.map((p) => ({ p, gone: false }))
   if (removed && !places.some((p) => keyOf(p) === keyOf(removed.place))) {
@@ -217,7 +225,7 @@ export function PlacesList({ head, plane, facing, naming, onNamed }: { head: Hea
         }
         return (
           <li key={keyOf(p)} className="saved-item">
-            <button type="button" className={`saved-row${p.input === here.input && p.plane === here.plane ? ' is-here' : ''}`} onClick={() => { setDraft(p.nickname ?? ''); setEditing(keyOf(p)) }} title={`${p.input}\nRename, or remove`} aria-label={`${name}: ${rowDistance(w)}. Rename or remove it`}>
+            <button type="button" className={`saved-row${p.input === here.input && p.plane === here.plane ? ' is-here' : ''}`} onClick={() => { settleNaming(); setDraft(p.nickname ?? ''); setEditing(keyOf(p)) }} title={`${p.input}\nRename, or remove`} aria-label={`${name}: ${rowDistance(w)}. Rename or remove it`}>
               <Chamfer size={44}><MapPin size={20} strokeWidth={1.75} aria-hidden /></Chamfer>
               <span className="saved-row__text">
                 <span className="saved-row__name">
@@ -234,8 +242,8 @@ export function PlacesList({ head, plane, facing, naming, onNamed }: { head: Hea
             </button>
             {/* VIEW and PLOT, in that order, as on a chunk's row (owner, 2026-12-03). */}
             <span className="saved-acts">
-              <ViewAct name={name} row onPress={() => goToPlace(p)} />
-              <PlotAct name={name} row onPress={() => plotPlace(p)} />
+              <ViewAct name={name} row onPress={() => { settleNaming(); goToPlace(p) }} />
+              <PlotAct name={name} row onPress={() => { settleNaming(); plotPlace(p) }} />
             </span>
           </li>
         )

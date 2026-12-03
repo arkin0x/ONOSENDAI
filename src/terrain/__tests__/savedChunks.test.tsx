@@ -543,6 +543,31 @@ describe('SAVED: CHUNKS and PLACES', () => {
     }
   })
 
+  it('a tap on another row while the new place asks its nickname: the prompt closes, keeping what was typed, and the tap is acted on', async () => {
+    useTerrain.setState({ active: false })
+    const head = useCyberspace.getState().position
+    useCyberspace.setState({ cursor: { ...head, x: head.x + 64n } })
+    useStarred.getState().add(starSpot(useCyberspace.getState())!, 7)
+    useCyberspace.setState({ cursor: { ...head, z: head.z + 96n } })
+    openSaved('places')
+    const m = await mount(createElement(SavedChunks))
+    try {
+      await m.press('SAVE THIS COORD')
+      const asked = m.all().filter((h) => h.type === 'input')
+      expect(asked[0].props.placeholder).toBe('Nickname (optional)')
+      ;(asked[0].props.onChange as (e: { target: { value: string } }) => void)({ target: { value: 'Rooftop' } })
+      await new Promise((r) => setTimeout(r, 10))
+      // The older place's row: its rename opens, and the new place keeps the name typed so far.
+      await tap(byLabel(m, /Rename or remove it$/))
+      expect(useStarred.getState().places.some((p) => p.nickname === 'Rooftop')).toBe(true)
+      const inputs = m.all().filter((h) => h.type === 'input')
+      expect(inputs).toHaveLength(1)
+      expect(inputs[0].props.placeholder).not.toBe('Nickname (optional)')
+    } finally {
+      await m.unmount()
+    }
+  })
+
   it('a chunk\'s row: TARGET, VIEW and PLOT in that order; TARGET on and off; PLOT sets the destination there', async () => {
     const key = at(1, 0, 2)
     starChunk(key, snap())

@@ -33,6 +33,21 @@ export interface CyberTarget {
   radius?: bigint
   /** Someone in the sector you have not targeted: the same marker, dimmer. */
   presence?: boolean
+  /**
+   * Another person, targeted or only nearby: what Settings > Interface >
+   * People pointers hides (withoutPeople). Earth, a saved chunk and YOU are
+   * not people here: YOU is the way back to yourself, not someone else.
+   */
+  person?: boolean
+}
+
+/**
+ * The targets the HUD marks with People pointers off (owner, 2026-12-03:
+ * "an option to turn off the user hud pointers"): every one but another
+ * person's. With it on (`people`), all of them, the same list.
+ */
+export function withoutPeople(targets: CyberTarget[], people: boolean): CyberTarget[] {
+  return people ? targets : targets.filter((t) => !t.person)
 }
 
 export interface TargetScreen {

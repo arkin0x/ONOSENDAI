@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { BlueprintTool } from './hud/blueprint/BlueprintTool'
 import { useBlueprints } from './store/useBlueprints'
 import { startCompilerGrant } from './lib/blueprint/gameBlueprint'
@@ -7,7 +7,7 @@ import { BitReadout } from './hud/BitReadout'
 import { CrashNote } from './hud/CrashNote'
 import { ChainExplorer } from './hud/ChainExplorer'
 import { LiveChip } from './hud/LiveSwitch'
-import { NoticeLine } from './hud/NoticeLine'
+import { NoticeLine, useNotices } from './hud/NoticeLine'
 import { HyperspaceBar, HyperspaceViewBar } from './hud/HyperspaceBar'
 import { InstrumentStack } from './hud/InstrumentStack'
 import { LineScrubber } from './hud/LineScrubber'
@@ -19,7 +19,7 @@ import { ThumbHost } from './scene/ThumbStage'
 import { PublicShardModal, SecretModal } from './hud/SecretModal'
 import { FocusBar } from './hud/FocusBar'
 import { BuildBar } from './hud/BuildBar'
-import { ChipFold, useChipFoldPhase } from './hud/ChipFold'
+import { ChipFold, useChipFoldPhase, useChipStops } from './hud/ChipFold'
 import { RoomChip } from './hud/RoomChip'
 import { ChunkLockChip } from './terrain/ChunkLockChip'
 import { setChipsFolded, useChipsFolded, useChipsFoldOffered } from './store/chipsFold'
@@ -149,6 +149,10 @@ import { setSyncPriority } from './lib/hyperspace/anchors'
 const SYNC_PRIORITY_DELAY_MS = 1500
 import { useShards } from './store/useShards'
 import { useBuilder } from './store/useBuilder'
+import { useNoHud, usePeoplePointers } from './store/hudSwitches'
+import { useFingerInput } from './hooks/useFingerInput'
+import { badNoticeUp, menuPressOnlyReveals, noHudApplies, revealMenuButton, useMenuReveal, useNoHudKeys } from './hud/noHud'
+import { withoutPeople } from './lib/targets'
 import { CHAT_COVERS_PAD, linkChatAndPad, tapScene, usePad } from './store/usePad'
 
 /** A stable empty list for a step that keeps no chips, so the selector never churns. */
@@ -450,6 +454,29 @@ export default function App(): JSX.Element {
   const chipsGuard = useGuard()
   const compassGuard = useGuard(!compassHidden)
   const menuGuard = useGuard()
+  // Settings > Interface > No HUD (hud/noHud.ts; owner, 2026-12-03): with the
+  // menu closed, the 3D view alone, the menu button shown for a few seconds
+  // by a key or a tap in its corner. Every part of the screen below but the
+  // view, the menu button and a dialog is hidden by styles.css (.app--nohud),
+  // so nothing is unmounted and all of it is back the moment the menu opens.
+  const chipStops = useChipStops()
+  const noticeUp = useNotices((s) => badNoticeUp(s.items))
+  const finger = useFingerInput()
+  const noHudNow = noHudApplies({
+    on: useNoHud(),
+    menuOpen: showPanels,
+    menuReachable: menuToggleable,
+    guided: tutorialActive || touring,
+    task: building || deploying || secretOpen || offerUp,
+    elsewhere: workshopOpen || inGame || tv || tvLanding,
+    // A chip that stops you or a red notice: hidden, a phone could never see it (the open menu covers the chips).
+    waiting: chipStops || noticeUp,
+    // Away from your head with the way back on the HUD; with a finger there is no Escape to leave by.
+    away: viewing || driving || stationView || viewingSecret || regionOn || terrainOn,
+    finger,
+  })
+  useNoHudKeys(noHudNow)
+  const menuShown = useMenuReveal((s) => s.shown)
 
   if (tv || tvLanding) {
     return (
@@ -462,7 +489,7 @@ export default function App(): JSX.Element {
   }
 
   return (
-    <div className="app">
+    <div className={`app${noHudNow ? ' app--nohud' : ''}${noHudNow && menuShown ? ' app--nohud-shown' : ''}`}>
       <WorldScans />
       <OfferWatch hidden={crowded || secretOpen} onChange={setOfferUp} />
       {/* A 3D view that cannot start (no WebGL 2 context on an old iPad, say)
@@ -561,9 +588,10 @@ export default function App(): JSX.Element {
       {/* Hidden, never unmounted, while out of the way: each mount is a new WebGL context (scene/Compass3D). */}
       {/* The compass and, flowing directly under it, the plane chip (styles.css .compassdock). */}
       <div ref={compassGuard} className="compassdock">
-        <Compass3D chunk={terrainOn} hidden={compassHidden} onTap={() => setViewMenuOpen((open) => !open)} />
+        {/* No HUD hides it too, so it draws nothing while out of sight (hud/noHud.ts). */}
+        <Compass3D chunk={terrainOn} hidden={compassHidden || noHudNow} onTap={() => setViewMenuOpen((open) => !open)} />
         {/* D-SPACE | I-SPACE under the compass, out of the way with it (hud/PlaneChip). */}
-        <PlaneChip hidden={compassHidden} />
+        <PlaneChip hidden={compassHidden || noHudNow} />
       </div>
       {/* Back to the default view while a pan holds it off the cursor: under the plane chip, in the view menu's place (hud/RecentreButton). */}
       {!crowded && !offerUp && !modalUp && !viewMenuOpen && <RecentreButton high={compassHidden} />}
@@ -662,9 +690,12 @@ export default function App(): JSX.Element {
       <KeyLockGate />
       <button
         ref={menuGuard}
-        className={`hamburger-menu${veil('menu')}`}
+        // In TERRAIN its plate is the bottom row's (terrain/TerrainDock.tsx), hidden with the rest by No HUD: the button
+        // draws the plate itself then, so a reveal shows MENU as it stands on the row (styles.css).
+        className={`hamburger-menu${veil('menu')}${terrainOn && noHudNow ? ' chamfered' : ''}`}
         onContextMenu={(e) => e.preventDefault()}
-        onClick={() => setPanelsOpen((open) => !open)}
+        // Hidden by No HUD, the first press only shows it (hud/noHud.ts); shown, it opens the menu.
+        onClick={() => { if (menuPressOnlyReveals(noHudNow, useMenuReveal.getState().shown)) revealMenuButton(); else setPanelsOpen((open) => !open) }}
         disabled={spectating}
         aria-expanded={showPanels}
         aria-label={spectating ? 'Panels locked while spectating' : panelsOpen ? 'Hide panels' : 'Show panels'}
@@ -710,9 +741,16 @@ function WorldScans(): null {
   return null
 }
 
-/** The targets' markers, positioned from where you stand; read here so a move re-renders only them. */
+/**
+ * The targets' markers, positioned from where you stand; read here so a move
+ * re-renders only them. Settings > Interface > People pointers off leaves out
+ * every other person's (lib/targets.ts withoutPeople).
+ */
 function TargetsHere(): JSX.Element {
-  return <Targets targets={useTargets()} />
+  const targets = useTargets()
+  const people = usePeoplePointers()
+  const shown = useMemo(() => withoutPeople(targets, people), [targets, people])
+  return <Targets targets={shown} />
 }
 
 /**

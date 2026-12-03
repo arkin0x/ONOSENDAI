@@ -126,15 +126,13 @@ function prepareMove(arrow: HTMLElement): void {
   void arrow.offsetWidth
 }
 
-export function ChipFold({ phase, folded }: { phase: FoldPhase; folded: boolean }): JSX.Element {
-  const ref = useRef<HTMLButtonElement>(null)
-  useLayoutEffect(() => {
-    const arrow = ref.current
-    if (arrow && (phase === 'leaving' || phase === 'arriving')) prepareMove(arrow)
-  }, [phase])
-  // What waits behind the folded blade: news, and the chips that stop you
-  // (RELOAD TO MOVE, a broken chain, a stalled signer, a game left open, CHUNK LOCK).
-  const unread = useUnread()
+/**
+ * Whether a chip that stops you is up: RELOAD TO MOVE, a broken chain, a
+ * stalled signer, a game left open, or TERRAIN's CHUNK LOCK. The folded
+ * blade shows a pip for them (with news), and No HUD steps aside for them
+ * (App.tsx, hud/noHud.ts), since each needs its chip to be answered.
+ */
+export function useChipStops(): boolean {
   const stop = useChainStop()
   const spectating = useCyberspace((s) => s.spectate !== null)
   const blocked = useVersionGate((s) => s.verdict === 'blocked' || s.savesBlocked)
@@ -144,7 +142,19 @@ export function ChipFold({ phase, folded }: { phase: FoldPhase; folded: boolean 
   const owner = useCyberspace((c) => c.identity.pubkey || 'local')
   const locked = useStayLock((s) => !!s.locks[owner])
   const broken = !!stop && !spectating && !(stop.source === 'relay' && stop.stop.kind === 'tall')
-  const waiting = folded && (unread > 0 || broken || blocked || stuck || inGame || locked)
+  return broken || blocked || stuck || inGame || locked
+}
+
+export function ChipFold({ phase, folded }: { phase: FoldPhase; folded: boolean }): JSX.Element {
+  const ref = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    const arrow = ref.current
+    if (arrow && (phase === 'leaving' || phase === 'arriving')) prepareMove(arrow)
+  }, [phase])
+  // What waits behind the folded blade: news, and the chips that stop you (useChipStops).
+  const unread = useUnread()
+  const stops = useChipStops()
+  const waiting = folded && (unread > 0 || stops)
   const label = folded ? 'Show status chips' : 'Hide status chips'
   return (
     <button

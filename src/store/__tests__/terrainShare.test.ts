@@ -59,8 +59,8 @@ import {
   removeCrew, resetShare, retireDeviceKey, sceneDraws, setShareDeps, shownRevision, useShare,
 } from '../terrainShare'
 import { groundFor, groundRevisionFor } from '../useTerrain'
-import { chunksAround, explicitCells, sharedKeys, lookBases, readNear, READ_GAP_MS } from '../terrainShare'
-import { LOOK_READ_GAP_MS, noteLook, resetLook } from '../../terrain/lookCentre'
+import { chunksAround, drawLook, explicitCells, sharedKeys, lookBases, readNear, READ_GAP_MS } from '../terrainShare'
+import { LOOK_REST_MS, noteLook, resetLook } from '../../terrain/lookCentre'
 import { setGroundWriteRevisionForTests } from '../../lib/terrain/groundRevision'
 import { SURVEYED, foldChunk, openTerrainDb, readOwner } from '../../lib/terrain/terrainDb'
 import { encodeLayer } from '../../lib/terrain/layer'
@@ -1537,11 +1537,42 @@ describe('the ground\'s revision (DECK-0009 revision 3: a chunk keeps the revisi
 describe('the chunks round where a third-person camera looks (owner, 2026-12-03)', () => {
   afterEach(() => { resetLook(); useCyberspace.setState({ walking: false }) })
 
-  it('are read with yours when the look centre is far, LOOK_READ_GAP_MS apart at most, and never in first-person WALK', async () => {
+  it('are held in the field only while far and in third person: let go in first-person WALK', async () => {
     const p = spawnPlace()
     standAt(p)
     await syncTerrain()
-    // The field's own first read done first, on this machine's clock; then the clock is the test's, ahead of it.
+    await settle(300)
+    const s = terrainSession!
+    const hc = chunkOf(p.x, p.y, p.z, p.plane)
+    const keyAt = (dx: number): string => chunkKey({ x: hc.x + 32n * BigInt(dx), y: hc.y, z: hc.z, plane: p.plane })
+    // Surveyed chunks along +x from 3 to 7 chunks off: past the ring round you.
+    for (let dx = 3; dx <= 7; dx++) s.surveyedKeys.add(keyAt(dx))
+    await syncTerrain()
+    const held = (dx: number): boolean => !!s.world.slotByKey(keyAt(dx))?.blocks
+    expect([3, 4, 5, 6, 7].some(held)).toBe(false)
+    // The camera looks one chunk off: no look centre, nothing more held.
+    const restLook = (dx: number): void => {
+      const l = { x: p.x + 32n * BigInt(dx), y: p.y, z: p.z }
+      noteLook(l, p, p.plane, 0)
+      noteLook(l, p, p.plane, LOOK_REST_MS)
+    }
+    restLook(1)
+    await syncTerrain()
+    expect([3, 4, 5, 6, 7].some(held)).toBe(false)
+    // Five chunks off: the ring round it (3 to 7) held too.
+    restLook(5)
+    await syncTerrain()
+    expect([3, 4, 5, 6, 7].every(held)).toBe(true)
+    // First-person WALK: the look ring and the ones kept for it go at once.
+    useCyberspace.setState({ walking: true })
+    await syncTerrain()
+    expect([3, 4, 5, 6, 7].some(held)).toBe(false)
+  })
+
+  it('never ask the relay: the reads round you are as they were, wherever the camera looks', async () => {
+    const p = spawnPlace()
+    standAt(p)
+    await syncTerrain()
     await settle(300)
     let now = Date.now() + 60_000
     const asks: string[][] = []
@@ -1551,36 +1582,21 @@ describe('the chunks round where a third-person camera looks (owner, 2026-12-03)
     })
     const idsOf = (bases: ChunkBase[]): Set<string> => new Set(bases.map((b) => chunkRegionKey(b).lookupId))
     const asked = (): Set<string> => new Set(asks.flat())
-    await readNear(true)
     const mine = idsOf(chunksAround(p, p.plane))
-    expect([...asked()].every((id) => mine.has(id))).toBe(true)
-    // The camera looks five chunks off: its chunks are read with yours.
-    const look = { x: p.x + 5n * 32n, y: p.y, z: p.z }
-    noteLook(look, p, p.plane)
-    const round = lookBases(look, p, p.plane)
-    expect(round.length).toBeGreaterThan(0)
-    expect(round.every((b) => !mine.has(chunkRegionKey(b).lookupId))).toBe(true)
-    now += READ_GAP_MS + 1
-    asks.length = 0
-    await readNear()
-    expect([...idsOf(round)].every((id) => asked().has(id))).toBe(true)
-    // It moves on within the gap: nothing more is asked now (the read waits for the gap).
-    const look2 = { x: p.x + 6n * 32n, y: p.y, z: p.z }
-    noteLook(look2, p, p.plane)
-    now += READ_GAP_MS + 1
-    asks.length = 0
-    await readNear()
-    expect(asks).toHaveLength(0)
-    // Once the gap is up it is read.
-    now += LOOK_READ_GAP_MS
-    await readNear(true)
-    expect([...idsOf(lookBases(look2, p, p.plane))].every((id) => asked().has(id))).toBe(true)
-    // In first-person WALK, yours alone.
-    useCyberspace.setState({ walking: true, cursor: { x: p.x, y: p.y, z: p.z } })
-    now += LOOK_READ_GAP_MS
-    asks.length = 0
-    await readNear(true)
-    expect(asks.length).toBeGreaterThan(0)
-    expect([...asked()].every((id) => mine.has(id))).toBe(true)
+    // The camera's target rests five chunks off, then six: the reads ask for your chunks alone.
+    for (const dx of [5n, 6n]) {
+      const look = { x: p.x + dx * 32n, y: p.y, z: p.z }
+      noteLook(look, p, p.plane, 0)
+      noteLook(look, p, p.plane, LOOK_REST_MS)
+      const round = idsOf(lookBases(look, p, p.plane))
+      expect(round.size).toBeGreaterThan(0)
+      now += READ_GAP_MS + 1
+      asks.length = 0
+      await readNear(true)
+      await drawLook()
+      expect(asks.length).toBeGreaterThan(0)
+      expect([...asked()].every((id) => mine.has(id))).toBe(true)
+      expect([...asked()].some((id) => round.has(id))).toBe(false)
+    }
   })
 })

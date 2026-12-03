@@ -75,7 +75,7 @@ import type { RayHit } from '../lib/terrain/raycast'
 import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/airPlace'
 import {
   addExplicit, applyCarried, connectShareHost, explicitCells, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, READ_RING, identityLeaving,
-  readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
+  drawLook, readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
   authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, shownFromCopy,
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
@@ -84,7 +84,7 @@ import './terrainShareLive'
 import { noteMining } from './miningStats'
 import { noteDug, stayWallFor } from '../terrain/stayLock'
 import { loadedInventory, noteInventory, nudgeInventory, onInventoryMerged, syncedInventory } from './inventorySync'
-import { lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
+import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 
 /** The first-visit hint's steps: mine one, place one, open the inventory; then done. */
 export const HINT_DONE = 3
@@ -1053,10 +1053,23 @@ export function syncTerrain(): Promise<TerrainSession | null> {
  */
 const lookHeld = new Map<string, LookHeld>()
 
-/** The look centre moved to another chunk, came or went (scene/TerrainLayer.tsx): the field and the reads follow it. */
+/** How often at most the field follows the look centre (ms), out of the frame that noticed it moved. */
+export const LOOK_FOLLOW_MS = 250
+let lookFollow: ReturnType<typeof setTimeout> | null = null
+/** One sync after the chunks kept for the look centre may go (LOOK_LINGER_MS): they go even if you stand still. */
+let lookLinger: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * The look centre moved to another chunk, came or went (scene/TerrainLayer.tsx): the field follows it, LOOK_FOLLOW_MS
+ * apart at most, from this device alone: others' layers kept on the device drawn round it (terrainShare.ts drawLook),
+ * the relay never asked for them.
+ */
 export function lookMoved(): void {
-  void syncTerrain()
-  void readNear()
+  lookFollow ??= setTimeout(() => {
+    lookFollow = null
+    void drawLook()
+    void syncTerrain()
+  }, LOOK_FOLLOW_MS)
 }
 
 /** For tests: the chunks held for the look centre. */
@@ -1107,7 +1120,8 @@ async function syncOnce(): Promise<TerrainSession | null> {
   // Where a third-person camera looks, when far from you (terrain/lookCentre.ts): the surveyed and others' chunks round
   // it too, nearest it first, LOOK_MAX_CHUNKS at most beyond those round you. Never in first-person WALK.
   const now = Date.now()
-  const look = useCyberspace.getState().walking ? null : lookCentre(plane)
+  const walking = useCyberspace.getState().walking
+  const look = walking ? null : lookCentre(plane)
   const lookOff = look ? offsetOf(s, look) : null
   const lc = lookOff && lookOff.every((v) => Math.abs(v) <= FAR) ? TerrainWorld.chunkOf(...lookOff) : null
   const wantedLook = new Set<string>()
@@ -1126,8 +1140,11 @@ async function syncOnce(): Promise<TerrainSession | null> {
     }
   }
   for (const key of [...lookHeld.keys()]) if (!world.slotByKey(key)) lookHeld.delete(key)
+  // In first-person WALK, none kept: the camera is your eye.
+  if (walking) lookHeld.clear()
   // Held for the look centre and not wanted now: kept a while (the give on the way out, terrain/lookCentre.ts).
   const keepLook = lookKeeps(lookHeld, wantedLook, lc, now)
+  if (keepLook.size && !lookLinger) lookLinger = setTimeout(() => { lookLinger = null; void syncTerrain() }, LOOK_LINGER_MS + 100)
   // Far chunks folded and let go; a chunk being built stays until it lands.
   for (const slot of world.slots) {
     if (want.has(slot) || keepLook.has(slot.key) || s.building.has(slot.key)) continue
@@ -1143,6 +1160,9 @@ async function syncOnce(): Promise<TerrainSession | null> {
   for (const slot of order) {
     await build(s, slot).catch(() => { /* drawn empty; the next sync tries again */ })
     if (terrainSession !== s) return null
+    // You moved to another chunk meanwhile and a sync waits: it goes now, so the chunks round where you are now are not
+    // held behind the rest of these (the look centre's, as many as a ring).
+    if (again && TerrainWorld.chunkOf(...offsetOf(s, headNow())).some((v, i) => v !== centre[i])) break
   }
   return s
 }

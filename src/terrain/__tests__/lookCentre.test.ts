@@ -11,7 +11,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Color } from 'three'
 import {
-  LOOK_FAR_CHUNKS, LOOK_KEEP_CHUNKS, LOOK_KEPT_MAX, LOOK_LINGER_MS, LOOK_MAX_CHUNKS, LOOK_RING, chunksApart, lookCentre, lookKeeps, lookRing, noteLook, offApart, resetLook, type LookHeld,
+  LOOK_FAR_CHUNKS, LOOK_KEEP_CHUNKS, LOOK_KEPT_MAX, LOOK_LINGER_MS, LOOK_MAX_CHUNKS, LOOK_REST_MS, LOOK_RING, chunksApart, lookCentre, lookKeeps, lookPending, lookRing, noteLook, offApart, resetLook, type LookHeld,
 } from '../lookCentre'
 import { EDGE_FAR, EDGE_HASH_GLSL, EDGE_NEAR, blockDropped, chunkDrawn, chunkFold, groupDropped, makeTerrainMaterial } from '../terrainMaterial'
 import { DROP_GROUP } from '../../lib/terrain/mesh'
@@ -23,34 +23,79 @@ const HEAD = at(1000, 1000, 1000)
 afterEach(() => resetLook())
 
 describe('the look centre', () => {
+  let t = 0
+  /** The target held where it is for LOOK_REST_MS: what noteLook says once it has rested. */
+  const rest = (target: Position | null, plane = 0): boolean => {
+    noteLook(target, HEAD, plane, t)
+    t += LOOK_REST_MS
+    return noteLook(target, HEAD, plane, t)
+  }
+
   it('is taken only when the camera looks LOOK_FAR_CHUNKS chunks or more from your head, and moves with it', () => {
     expect(LOOK_FAR_CHUNKS).toBe(2)
-    expect(noteLook(at(1001, 1000, 1000), HEAD, 0)).toBe(false)
+    expect(rest(at(1001, 1000, 1000))).toBe(false)
     expect(lookCentre(0)).toBeNull()
-    expect(noteLook(at(1002, 1000, 1000), HEAD, 0)).toBe(true)
+    expect(rest(at(1002, 1000, 1000))).toBe(true)
     expect(lookCentre(0)).toEqual(at(1002, 1000, 1000))
-    // Within the same chunk: no change to follow.
-    expect(noteLook(at(1002, 1000, 1000, 20n), HEAD, 0)).toBe(false)
+    // Within the same chunk: followed at once, with no change to follow.
+    expect(noteLook(at(1002, 1000, 1000, 20n), HEAD, 0, t)).toBe(false)
     expect(lookCentre(0)).toEqual(at(1002, 1000, 1000, 20n))
-    // Into another chunk: followed.
-    expect(noteLook(at(1003, 1000, 1000), HEAD, 0)).toBe(true)
+    expect(lookPending()).toBe(false)
+    // Into another chunk: followed once rested there.
+    expect(rest(at(1003, 1000, 1000))).toBe(true)
+    expect(lookCentre(0)).toEqual(at(1003, 1000, 1000))
     // Another plane's is no centre here.
     expect(lookCentre(1)).toBeNull()
   })
 
-  it('keeps a chunk of give on the way back: let go only once the target is back in your head\'s chunk', () => {
-    noteLook(at(1002, 1000, 1000), HEAD, 0)
-    expect(noteLook(at(1001, 1000, 1000), HEAD, 0)).toBe(true)
+  it('waits LOOK_REST_MS for the target to rest: a hop\'s glide or a fast fly loads nothing on the way', () => {
+    expect(LOOK_REST_MS).toBeGreaterThan(0)
+    // A glide: the target slides chunk by chunk toward your head, a frame or two in each chunk.
+    for (let c = 1009; c > 1000; c--) {
+      expect(noteLook(at(c, 1000, 1000), HEAD, 0, t)).toBe(false)
+      t += 16
+    }
+    expect(lookCentre(0)).toBeNull()
+    // Landed by your head: nothing was taken and nothing waits.
+    expect(noteLook(at(1000, 1000, 1000), HEAD, 0, t)).toBe(false)
+    expect(lookPending()).toBe(false)
+    // Rests far off, but not long enough yet: still waiting.
+    noteLook(at(1006, 1000, 1000), HEAD, 0, t)
+    expect(noteLook(at(1006, 1000, 1000, 3n), HEAD, 0, t + LOOK_REST_MS - 1)).toBe(false)
+    expect(lookPending()).toBe(true)
+    expect(noteLook(at(1006, 1000, 1000, 3n), HEAD, 0, t + LOOK_REST_MS)).toBe(true)
+    expect(lookCentre(0)).toEqual(at(1006, 1000, 1000, 3n))
+    t += LOOK_REST_MS
+    // Flying on through chunks: the centre stays where it rested until the target rests again.
+    for (let c = 1007; c < 1015; c++) {
+      expect(noteLook(at(c, 1000, 1000), HEAD, 0, t)).toBe(false)
+      t += 50
+    }
+    expect(lookCentre(0)).toEqual(at(1006, 1000, 1000, 3n))
+    expect(rest(at(1015, 1000, 1000))).toBe(true)
+    expect(lookCentre(0)).toEqual(at(1015, 1000, 1000))
+  })
+
+  it('keeps a chunk of give on the way back: let go only once the target is back in your head\'s chunk (and rested)', () => {
+    rest(at(1002, 1000, 1000))
+    expect(rest(at(1001, 1000, 1000))).toBe(true)
     expect(lookCentre(0)).toEqual(at(1001, 1000, 1000))
-    expect(noteLook(at(1000, 1000, 1000, 30n), HEAD, 0)).toBe(true)
+    expect(noteLook(at(1000, 1000, 1000, 30n), HEAD, 0, t)).toBe(false)
+    expect(lookCentre(0)).toEqual(at(1001, 1000, 1000))
+    expect(rest(at(1000, 1000, 1000, 30n))).toBe(true)
     expect(lookCentre(0)).toBeNull()
   })
 
   it('is let go at once with no target (first-person WALK, no field drawn)', () => {
-    noteLook(at(1005, 1000, 1000), HEAD, 0)
-    expect(noteLook(null, HEAD, 0)).toBe(true)
+    rest(at(1005, 1000, 1000))
+    expect(noteLook(null, HEAD, 0, t)).toBe(true)
     expect(lookCentre(0)).toBeNull()
-    expect(noteLook(null, HEAD, 0)).toBe(false)
+    expect(noteLook(null, HEAD, 0, t)).toBe(false)
+    // A wait in progress goes too.
+    noteLook(at(1005, 1000, 1000), HEAD, 0, t)
+    expect(lookPending()).toBe(true)
+    noteLook(null, HEAD, 0, t)
+    expect(lookPending()).toBe(false)
   })
 
   it('measures chunks apart on every axis', () => {
@@ -61,19 +106,23 @@ describe('the look centre', () => {
 
 describe('the chunks held round it', () => {
   const hc = [0, 0, 0] as const
-  it('adds only chunks with blocks to draw that are not round your head already, nearest the look centre first, LOOK_MAX_CHUNKS at most', () => {
+  it('adds only chunks with blocks to draw that are not round your head already, the whole ring, nearest the look centre first', () => {
+    // The whole ring: a cap below it left chunks inside the edge band unloaded (hard faces showed there).
+    expect(LOOK_MAX_CHUNKS).toBe((2 * LOOK_RING + 1) ** 3 - 1)
+    const far = lookRing([40, 0, 0], hc, 2, () => true)
+    expect(far.length).toBe(LOOK_MAX_CHUNKS)
     const lc = [4, 0, 0] as const
     const all = lookRing(lc, hc, 2, () => true)
-    expect(all.length).toBeLessThanOrEqual(LOOK_MAX_CHUNKS)
     expect(all.every((o) => offApart(o, hc) > 2)).toBe(true)
     expect(all.every((o) => offApart(o, lc) <= LOOK_RING)).toBe(true)
-    // Nearest first: the look centre's own chunk leads, and nothing kept is further than something left out.
-    expect(all[0]).toEqual([4, 0, 0])
-    const kept = Math.max(...all.map((o) => offApart(o, lc)))
     let ringCount = 0
     for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) for (let z = -2; z <= 2; z++) if (offApart([4 + x, y, z], hc) > 2) ringCount++
-    expect(ringCount).toBeGreaterThan(LOOK_MAX_CHUNKS)
-    expect(kept).toBe(LOOK_RING)
+    expect(all.length).toBe(ringCount)
+    // Nearest first, the same on every side: the look centre's own chunk, then its six faces (not the bottom layer first).
+    expect(all[0]).toEqual([4, 0, 0])
+    const faces = all.slice(1, 7).map((o) => o.map((v, i) => v - lc[i]).join(','))
+    expect(faces.sort()).toEqual(['-1,0,0', '0,-1,0', '0,0,-1', '0,0,1', '0,1,0', '1,0,0'])
+    for (let i = 1; i < all.length; i++) expect(offApart(all[i], lc)).toBeGreaterThanOrEqual(offApart(all[i - 1], lc))
     // Only chunks with blocks (surveyed, or others' layers).
     const some = lookRing(lc, hc, 2, (o) => o[1] === 0 && o[2] === 0)
     expect(some).toEqual([[4, 0, 0], [3, 0, 0], [5, 0, 0], [6, 0, 0]])

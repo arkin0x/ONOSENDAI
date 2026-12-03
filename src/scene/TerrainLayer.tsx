@@ -50,7 +50,7 @@ import {
   MeshBasicMaterial, Raycaster, Vector2, Vector3, type Data3DTexture, type LineSegments, type Object3D, type Ray, type ShaderMaterial,
 } from 'three'
 import { airRefusal, cellInReach, headNow, lookMoved, offsetOf, slotInReach, surveyTarget, terrainSession, useTerrain, type AirAim, type TerrainSession } from '../store/useTerrain'
-import { lookCentre, noteLook, resetLook } from '../terrain/lookCentre'
+import { lookCentre, lookPending, noteLook, resetLook } from '../terrain/lookCentre'
 import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare'
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
@@ -129,10 +129,14 @@ const lookAt = new Vector3()
 export function lookCell(s: Pick<TerrainSession, 'world' | 'plane'>): [number, number, number] | null {
   const look = lookCentre(s.plane)
   if (!look) return null
+  // Worked out again only when the centre or the field changes (every frame asks).
+  if (lookMemo.look === look && lookMemo.world === s.world) return lookMemo.cell
   const o = offsetOf(s, look)
-  if (o.some((v) => !Number.isFinite(v) || Math.abs(v) > 2 ** 30)) return null
-  return [o[0] + 0.5, o[1] + 0.5, o[2] + 0.5]
+  const cell: [number, number, number] | null = o.some((v) => !Number.isFinite(v) || Math.abs(v) > 2 ** 30) ? null : [o[0] + 0.5, o[1] + 0.5, o[2] + 0.5]
+  lookMemo.look = look; lookMemo.world = s.world; lookMemo.cell = cell
+  return cell
 }
+const lookMemo: { look: Position | null; world: unknown; cell: [number, number, number] | null } = { look: null, world: null, cell: null }
 
 /** A chunk's light on the GPU, and its two materials reading it. */
 interface ChunkLight { tex: Data3DTexture; material: ShaderMaterial; clearMaterial: ShaderMaterial }
@@ -233,6 +237,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const reach = useRef<FieldReach>({ fogNear: 0, fogFar: 0, fogColor: new Color(0, 0, 0), lampReach: null, youCell: youAt.current, lookCell: null })
   /** The gibson the camera's target was last in (cs offsets) and the position made for it: a new one only when it moves to another. */
   const targetWas = useRef<{ cell: [number, number, number]; at: Position | null; field: unknown }>({ cell: [NaN, NaN, NaN], at: null, field: null })
+  /** What noteLook was last told: asked again only when one of them changes, or a change waits on the target's rest. */
+  const lookTold = useRef<{ target: Position | null; head: Position | null; plane: number }>({ target: null, head: null, plane: -1 })
   /** The head `youAt` was last worked out from, and in which field: worked out again only when either changes. */
   const youFrom = useRef<{ head: unknown; field: unknown }>({ head: null, field: null })
   /** A chunk's meshes shown unless it waits for its light or lies wholly past the edge of the blocks held round you (all background there). */
@@ -322,7 +328,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     const show = fieldVisible(s, cs.plane, zoom, tvIsOn())
     g.visible = show
     if (!s || !show) {
-      if (noteLook(null, headNow(), cs.plane)) lookMoved()
+      if ((lookCentre(cs.plane) || lookPending()) && noteLook(null, headNow(), cs.plane, performance.now())) lookMoved()
+      lookTold.current.target = null
       return
     }
     const layers = useLayers.getState()
@@ -383,7 +390,11 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         target = tw.at
       }
     }
-    if (noteLook(target, head, s.plane)) lookMoved()
+    const told = lookTold.current
+    if (target !== told.target || head !== told.head || s.plane !== told.plane || lookPending()) {
+      told.target = target; told.head = head; told.plane = s.plane
+      if (noteLook(target, head, s.plane, performance.now())) lookMoved()
+    }
     const lc = lookCell(s)
     const lw = lookAtCell.current
     if ((lc === null) !== (lw === null) || (lc && lw && (lc[0] !== lw[0] || lc[1] !== lw[1] || lc[2] !== lw[2]))) { lookAtCell.current = lc; moved = true }

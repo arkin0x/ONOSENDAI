@@ -42,12 +42,13 @@ vi.mock('../../lib/relay', () => ({
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { setTerrainSession, terrainSession, terrainShareHost, useTerrain } from '../useTerrain'
-import { FULL_EVERY_S, SINCE_OVERLAP_S, authorClaims, cacheSettled, chunkRead, chunkRegionKey, confirmTags, drawCachedChunks, readChunks, resetShare, sceneDraws, setShareDeps, surveyedForYou } from '../terrainShare'
+import { LOOK_FOLLOW_MS, lookMoved, setTerrainSession, terrainSession, terrainShareHost, useTerrain } from '../useTerrain'
+import { LOOK_REST_MS, noteLook, resetLook } from '../../terrain/lookCentre'
+import { FULL_EVERY_S, SINCE_OVERLAP_S, authorClaims, cacheSettled, chunkRead, chunkRegionKey, confirmTags, drawCachedChunks, lookBases, readChunks, resetShare, sceneDraws, setShareDeps, surveyedForYou } from '../terrainShare'
 import { builderRecord, deviceKeys, forgetBuilderRecords } from '../../lib/terrain/builderKey'
 import { hexToBytes } from '../../lib/events'
 import { chunkKey, chunkOf, type ChunkBase } from '../../lib/terrain/coords'
-import { generate } from '../../lib/terrain/generate'
+import { generate, type GroundRevision } from '../../lib/terrain/generate'
 import { EMPTY } from '../../lib/terrain/blocks'
 import type { KeyStatus } from '../../lib/terrain/layerReader'
 import { LAYER_KIND, builderKeyValid, layerTags, nextPlaintext, plaintextJson } from '../../lib/terrain/blockLayer'
@@ -219,6 +220,55 @@ describe('a chunk you come back to draws from the device at once', () => {
     expect(layerAsks).toHaveLength(1)
     expect(layerAsks[0].since).toBeGreaterThanOrEqual(readAt - SINCE_OVERLAP_S - 2)
     expect(layerAsks[0].since).toBeLessThanOrEqual(readAt - SINCE_OVERLAP_S + 2)
+  })
+})
+
+describe('the chunks round where a third-person camera looks load from the device, never the relay (owner, 2026-12-03)', () => {
+  afterEach(() => resetLook())
+
+  it('asks the relay for none of them: kept builds drawn from the device, the rest as you built them over generated ground', async () => {
+    const { base, airs, s } = await atHead()
+    const off = (dx: number): ChunkBase => ({ ...base, x: base.x + 32n * BigInt(dx) })
+    const cell = (b: ChunkBase, c: number): [number, number, number] => [Number(b.x - s.world.origin.x) + (c & 31), Number(b.y - s.world.origin.y) + (c >> 10), Number(b.z - s.world.origin.z) + ((c >> 5) & 31)]
+    // Five chunks off: someone's build, read once before (so the device kept it). Six off: someone's build the device
+    // never kept. Four off: a chunk you surveyed, with nobody else's build kept.
+    const kept = off(5), unkept = off(6), yours = off(4)
+    const who = stranger()
+    await layerBy(who, kept, { [airs[0]]: 8 }, nowS() - 60)
+    await readChunks([kept])
+    await cacheSettled()
+    await layerBy(who, unkept, { [airs[1]]: 42 }, nowS() - 30)
+    s.surveyedKeys.add(chunkKey(yours))
+
+    // A reload: the page forgets what it read; the relay read round you goes on as ever.
+    reload()
+    await settle(300)
+    const before = asked.length
+    // The camera's target rests five chunks off: the look centre.
+    const look = { x: HEAD.x + 5n * 32n, y: HEAD.y, z: HEAD.z }
+    const head = { x: HEAD.x, y: HEAD.y, z: HEAD.z }
+    noteLook(look, head, 0, 0)
+    expect(noteLook(look, head, 0, LOOK_REST_MS)).toBe(true)
+    lookMoved()
+    await settle(LOOK_FOLLOW_MS + 600)
+    const S = terrainSession!
+
+    // Not one ask of the relay for a chunk round the look centre.
+    const round = new Set(lookBases(look, head, 0).map((b) => chunkRegionKey(b).lookupId))
+    expect(round.has(chunkRegionKey(kept).lookupId)).toBe(true)
+    const lookAsks = asked.slice(before).filter((f) => ((f as Record<string, string[]>)['#d'] ?? []).some((id) => round.has(id)))
+    expect(lookAsks).toHaveLength(0)
+    expect(asked.slice(before).filter((f) => f.kinds?.includes(LAYER_KIND))).toHaveLength(0)
+
+    // The build the device kept is drawn.
+    expect(S.world.slotByKey(chunkKey(kept))?.blocks).toBeTruthy()
+    expect(S.world.blockCs(...cell(kept, airs[0]))).toBe(8)
+    // The one it never kept is not: nothing is known of it until the chunks round you reach it.
+    expect(S.world.slotByKey(chunkKey(unkept))?.blocks ?? null).toBeNull()
+    // Yours: drawn over its generated ground.
+    const slot = S.world.slotByKey(chunkKey(yours))
+    expect(slot?.blocks).toBeTruthy()
+    expect([...slot!.generated!]).toEqual([...generate(yours, null, (slot!.revision ?? 2) as GroundRevision).blocks])
   })
 })
 

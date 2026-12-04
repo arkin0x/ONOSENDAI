@@ -17,9 +17,11 @@
  * from here, since nothing of WALK's is answered with the workshop open.
  *
  * BUILD's Z turns what is lined up a quarter about Y (store/buildTurnKey.ts).
- * Shift with W A S D turns the view 90 degrees everywhere but BUILD: there,
- * and wherever a deploy is lined up, it drives the deploy bar's cards
- * (hud/deploy/DeployCards.tsx; owner, 2026-12-03).
+ * Shift with W A S D turns the view 90 degrees on the teaching list (the tour,
+ * /demo), but not in its BUILD or with a deploy lined up. Past the tour Shift
+ * has no meaning in VIEW (owner, 2026-12-04): W A S D with Shift are W A S D,
+ * the deploy bar pages with PageUp and PageDown and picks with - and =
+ * (hud/deploy/DeployCards.tsx), and Shift+Enter is HOP HERE at once.
  */
 
 import { recentreView } from '../hud/RecentreButton'
@@ -539,17 +541,17 @@ export function useKeyboard(): void {
 
       // VIEW past the tour: W A S D, Space and C fly the camera while held, from the press (the keyboard's repeats
       // add nothing), as MAIN's walk goes from the press; with NUDGE open each press steps the cursor a cell, and a
-      // held key steps on with the keyboard's repeat, as a held pad arrow repeats (hooks/useRepeatable.ts). Shift with
-      // Shift has no meaning of its own in VIEW (owner, 2026-12-04), so with Shift each is itself; only a placement's
-      // deploy bar keeps Shift with W A S D for its cards (hud/deploy/DeployCards.tsx). A deploy lined up keeps Space.
+      // held key steps on with the keyboard's repeat, as a held pad arrow repeats (hooks/useRepeatable.ts).
+      // Shift has no meaning of its own in VIEW (owner, 2026-12-04), so with Shift each is itself, a deploy lined up
+      // included: its cards page with PageUp and PageDown and its options take - and = (hud/deploy/DeployCards.tsx
+      // deckKey). A deploy lined up keeps Space.
       // A key already down when VIEW's keys began (W held into VIEW from MAIN, D held as Shift came up) flies from its
       // first repeat: only a key already counted ignores its repeats (review of #1118, 2). One a switch stopped waits
       // for its next press (flyDead).
       const flyKey = VIEW_FLY_KEYS[event.code]
-      const deckKey = event.shiftKey && ROTATE_KEYS[event.code] && (building || useShards.getState().pending)
       // SCAN keeps Space for its scan (the SCAN orb prints SPACE, and a HOSAKA height pays on the second press).
       const spaceElsewhere = event.code === 'Space' && (Boolean(useShards.getState().pending) || scanning)
-      if (viewKeys && flyKey && !deckKey && !spaceElsewhere) {
+      if (viewKeys && flyKey && !spaceElsewhere) {
         event.preventDefault()
         if (event.code === 'Space') spaceTaken = true
         if (event.repeat && flyDead.has(event.code)) return

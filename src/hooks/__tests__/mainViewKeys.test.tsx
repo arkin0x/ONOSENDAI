@@ -536,6 +536,35 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and C f
     } finally { target.closest = onButton; fire('keyup', 'Space') }
   })
 
+  it('with a deploy lined up Shift with any of W A S D flies as the plain key (the deploy bar pages with PageUp / PageDown and picks with - / =)', () => {
+    inView()
+    useBuilder.setState({ active: true, quiet: true })
+    useShards.setState({ pending: { modelId: 'x' } as never })
+    try {
+      fire('keydown', 'KeyW', false, true)
+      expect(fly().key).toBe(1)
+      fire('keyup', 'KeyW')
+      fire('keydown', 'KeyS', false, true)
+      expect(fly().key).toBe(-1)
+      fire('keyup', 'KeyS')
+      fire('keydown', 'KeyA', false, true)
+      expect(fly().strafe).toBe(-1)
+      fire('keyup', 'KeyA')
+      fire('keydown', 'KeyD', false, true)
+      expect(fly().strafe).toBe(1)
+      fire('keyup', 'KeyD')
+      // - and = are the deploy bar's: nothing here flies or steps on them.
+      const at = { ...S().cursor }
+      press('Minus')
+      press('Equal')
+      expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+      expect(S().cursor).toEqual(at)
+    } finally {
+      useShards.setState({ pending: null })
+      useBuilder.setState({ active: false, quiet: false })
+    }
+  })
+
   it('Space with a HUD button focused still flies up, and its keyup is kept from the button', () => {
     inView()
     const onButton = target.closest

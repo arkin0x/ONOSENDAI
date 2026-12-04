@@ -57,6 +57,7 @@ import { Chamfer, THUMB_PX } from '../ui/Chamfer'
 import { ModalClose } from '../ui/ModalClose'
 import { Stacked, useModalStack } from '../modalStack'
 import { BlueprintModel } from './BlueprintModel'
+import { BlueprintGrid, BlueprintKind } from '../ItemRows'
 import { ExamineSheet, constructionWords, materialsWords, prizeShort } from './ExamineSheet'
 
 /** The panel's third button and the modal's title. */
@@ -260,7 +261,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
     </>
   )
   return (
-    <li ref={ref} className={`secrets__row held__row held__row--loot bp-items__row${focused ? ' held__row--focus' : ''}`} style={ITEM_STYLE} data-actions-row={card.rowKey} data-blueprint={card.rowKey} data-item={thumb.item || undefined}>
+    <li ref={ref} className={`secrets__row held__row held__row--loot bp-items__row bp-row${focused ? ' held__row--focus' : ''}`} style={ITEM_STYLE} data-actions-row={card.rowKey} data-blueprint={card.rowKey} data-item={thumb.item || undefined}>
       <Chamfer className={thumb.className} decorative={false}>
         <BlueprintModel view={view} size={THUMB_PX} label={`${views.full ? `${name}: every block, as you made it` : `${name}: as a finder sees it`}${thumb.item ? ', an item blueprint' : ''}`} />
         {thumb.item && <ItemTab />}
@@ -268,7 +269,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
       <span className="item__line held__line">
         <span className="item__name" title={name}>{name}</span>
         <span className="item__meta held__meta">
-          <span className="held__src">by <Who pubkey={card.record.pubkey} /></span>
+          <span className="held__src"><BlueprintKind />{' · '}by <Who pubkey={card.record.pubkey} /></span>
           <span className="held__age">{' · '}<span title={formatStamp(card.at)}>{formatAgo(card.at)}</span></span>
         </span>
         {/* On a line of its own, so neither name is cut to make room for the other. */}
@@ -298,6 +299,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
       )}
       {refusal && <span className="held__refusal" role="status">{refusal}</span>}
       {examining && <BlueprintExamine card={card} views={views} onClose={() => setExamining(false)} />}
+      <BlueprintGrid />
     </li>
   )
 }

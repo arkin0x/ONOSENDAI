@@ -17,7 +17,10 @@
  *
  * What each is: the scroll for messages, the generic item or the item's own
  * model (fetched as an item's model is, the generic item while it loads),
- * the object itself, a small treasure chest for a chest. What is held is
+ * the object itself, a small treasure chest for a chest, and a cyanotype
+ * sheet with its grid and a drawing of what it builds for a blueprint
+ * (BlueprintSheet; arkinox, 2026-12-04: "aren't messages shown as scrolls
+ * too? I'd like blueprints to have a blueprint appearance"). What is held is
  * not here at all (lootOf), so TAKE in the card takes it off the chest. A
  * tap on any of it is a tap on the chest (LookMark's target measures the
  * whole frame), which opens the card where TAKE is.
@@ -37,6 +40,7 @@ import { lookBounds, type LookBounds } from './LookMark'
 import { MOUTH_Y } from './ChestCeremony'
 import { ShardMesh } from './ShardMesh'
 import { breatheMaterial } from './WorldShards'
+import { BlueprintSheet } from './BlueprintSheet'
 
 /** The longest side of a loot object, in the chest's units: about the chest's mouth, so it reads at a glance and could have fitted inside. */
 export const LOOT_SIDE = 0.46
@@ -50,7 +54,7 @@ export const LOOT_GAP = 0.58
 const BOB = 0.035
 const BOB_S = 2.6
 const TURN_RAD_S = 0.55
-/** How far a scroll sways each way, radians: never end on. */
+/** How far a scroll or a blueprint sways each way, radians: never end on. */
 const SCROLL_SWAY = 0.5
 
 /**
@@ -120,6 +124,7 @@ function useLootModel(o: LootObject): { model: ShardModel; extent: ModelExtent |
   if (o.kind === 'shard' && o.shard) return { model: o.shard, extent: null }
   if (o.kind === 'item') return fetched ? { model: fetched.shard, extent: fetched.extent } : { model: lootModels().item, extent: null }
   if (o.kind === 'chest') return { model: builtInLook('treasure').closed, extent: null }
+  if (o.kind === 'blueprint') return { model: lootModels().blueprint, extent: null }
   return { model: lootModels().scroll, extent: null }
 }
 
@@ -189,8 +194,8 @@ function Loot({ o, i, n, ceremony, still, dim }: { o: LootObject; i: number; n: 
       group.scale.setScalar(1)
       group.visible = true
     }
-    // A scroll sways and keeps its length to the viewer: turned whole, it was a dot end on.
-    if (spin.current) spin.current.rotation.y = resting ? 0 : o.kind === 'scroll' ? SCROLL_SWAY * Math.sin(t * TURN_RAD_S + phase * Math.PI * 2) : t * TURN_RAD_S + phase * Math.PI * 2
+    // A scroll or a sheet sways and keeps its length to the viewer: turned whole, it was a dot end on (and a sheet's back is plain).
+    if (spin.current) spin.current.rotation.y = resting ? 0 : o.kind === 'scroll' || o.kind === 'blueprint' ? SCROLL_SWAY * Math.sin(t * TURN_RAD_S + phase * Math.PI * 2) : t * TURN_RAD_S + phase * Math.PI * 2
     if (ceremony && calm && fading.current) {
       const share = Math.min(1, Math.max(0, (now - ceremony.at) / CALM_FADE_MS))
       fading.current.traverse((obj) => {
@@ -208,6 +213,7 @@ function Loot({ o, i, n, ceremony, still, dim }: { o: LootObject; i: number; n: 
           <group position={fit.centre}>
             {/* A ghost only while it fades in on the calm path: its opacity is real then. */}
             <ShardMesh shard={model} world ghost={calm && !!ceremony} dim={dim} />
+            {o.kind === 'blueprint' && <BlueprintSheet record={o.record} dim={dim} />}
           </group>
         </group>
       </group>

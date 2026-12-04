@@ -19749,31 +19749,57 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .changed__text span { font-size: 11px; color: rgba(255, 255, 255, 0.7); }
 .changed__ok { align-self: flex-end; min-height: 44px; min-width: 96px; }
 
-/* ---- hud-style-3, review of #1109 round 3: placing in VIEW ----
+/* ---- hud-style-3, review of #1109 rounds 3 to 5: placing in VIEW ----
    NUDGE's row stands at the hotbar's height whenever VIEW's row is up, the hotbar shown or not (the row's own
    --nudge-bottom, above: in a placement the hotbar stands down, a slot or PLACE HERE would start another), so starting
-   or ending a placement moves nothing. The cards (DeployBar) stand over NUDGE's row on the row's columns, never on
-   NUDGE, GOAL or SCAN; the pad NUDGE opens draws over them (z-index 103, the cards 101), as asked for. */
+   or ending a placement moves nothing.
+
+   Where the cards (DeployBar) stand, never on NUDGE, GOAL, SCAN or the row, and never under the compass or the toast
+   at the top: while placing, the stack at the top left steps aside but for its toast (App.tsx, `deploying`), so the
+   top keeps --deck-top, the compass and its plane button (to 120px) with a 2-line toast's room. Two places, each as
+   wide as the row's columns allow whatever the screen, and as tall as they fit up to --deck-top (the cards scroll
+   inside below their head, so PLACE / HIDE and CANCEL always show whole):
+   - over NUDGE's row, the row's width, where that leaves the cards 220px or more;
+   - else (a short screen: a phone on its side, a laptop window) between NUDGE and SCAN, over the band the hotbar
+     leaves while placing, from just over the row up: the row's width less NUDGE's and SCAN's columns (206px a phone,
+     248px a mouse; the menu's columns never narrow the row).
+   Which one is the arithmetic of the row's own measures: over the row the cards' foot stands at --nudge-bottom + 52px
+   (123px + 52px a phone at most, 142px + 52px a mouse), so 220px of cards there needs a screen of
+   175 + 128 + 220 = 523px (a finger) or 194 + 128 + 220 = 542px (a mouse). */
 .app:has(.terraindock--view) .deploybar {
+  --deck-top: 128px;
   left: calc(50% - var(--dock-w) / 2);
   right: auto;
   width: var(--dock-w);
   max-width: none;
   bottom: calc(var(--nudge-bottom) + 44px + 8px);
+  height: min(294px, calc(100dvh - var(--nudge-bottom) - 52px - var(--deck-top)));
+  max-height: none;
   translate: var(--hud-skew) 0;
 }
-/* A short screen (a phone on its side, a laptop window under 520px tall): over NUDGE's row there is no room under the
-   notices at the top left (the cards' top ran into them at 844x390). There the cards stand right of VIEW's row, from
-   its foot up to under the compass and the plane button at the top right, the row's right end and the screen's edge
-   their sides: the whole of the cards, PLACE (HIDE) and CANCEL included, on nothing (review of #1109, round 4). */
-@media (max-height: 520px) {
+@media (max-height: 522px), (hover: hover) and (pointer: fine) and (max-height: 541px) {
   .app:has(.terraindock--view) .deploybar {
-    left: calc(50% + var(--dock-w) / 2 + 8px + var(--hud-skew));
-    right: calc(var(--hud-edge-r) + var(--hud-shift-r));
-    width: auto;
-    bottom: var(--dock-bottom);
-    height: calc(100dvh - var(--dock-bottom) - 128px);
-    max-height: none;
-    translate: none;
+    left: calc(50% - var(--dock-w) / 2 + max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + 8px);
+    width: calc(var(--dock-w) - 2 * max(84px, 2 * var(--dock-slot) + var(--dock-gap)) - 16px);
+    bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
+    height: min(294px, calc(100dvh - var(--dock-bottom) - var(--dock-row) - 8px - var(--deck-top)));
   }
+}
+/* Below the head (the name, PLACE / HIDE and CANCEL, the status line), the cards scroll when the room is short. */
+.app:has(.terraindock--view) .deploybar .dcards { overflow-y: auto; overscroll-behavior: contain; }
+/* The cards keep their phone layout (one column, the pager a strip of icons) wherever they stand narrower than the
+   wide one needs (the pager's 212px column beside a card): from 900px wide that layout is the viewport's, so here it
+   is undone where the cards stand between NUDGE and SCAN (a short screen) or over a finger's row (394px). */
+@media (min-width: 900px) and (max-height: 541px), (min-width: 900px) and (hover: none), (min-width: 900px) and (pointer: coarse) {
+  .app:has(.terraindock--view) .deploybar__head { display: flex; flex-direction: column; }
+  .app:has(.terraindock--view) .deploybar__titleline { max-width: none; }
+  .app:has(.terraindock--view) .dcards { display: flex; flex-direction: column; }
+  .app:has(.terraindock--view) .dcards__pager { display: flex; align-items: center; gap: 0; height: 28px; overflow-x: auto; overflow-y: hidden; padding: 0 10px; -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent); mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent); }
+  .app:has(.terraindock--view) .dcards__tile { width: 32px; height: 40px; margin: -6px 0; display: grid; place-items: center; }
+  .app:has(.terraindock--view) .dcards__face { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; }
+  .app:has(.terraindock--view) .dcards__tile-name { display: none; }
+  .app:has(.terraindock--view) .dcards__dot { top: 3px; right: 3px; }
+  .app:has(.terraindock--view) .dcards__sep { height: 22px; padding: 0 3px 0 6px; box-shadow: inset 1px 0 0 rgba(0, 229, 255, 0.25); }
+  .app:has(.terraindock--view) .dcard { --dcard-art: 64px; }
+  .app:has(.terraindock--view) .dcard__keys { display: none; }
 }

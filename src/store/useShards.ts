@@ -43,6 +43,7 @@ import { snapOffered, wrapSpin } from '../lib/pose'
 import { create } from 'zustand'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
 import { publishMany, query, queryChecked, queryEach, relaySet } from '../lib/relay'
+import { forgetRegionAsks } from '../lib/regionAsks'
 import { forgetReference, resolveReference } from '../lib/references'
 import { unbagRemembered } from '../lib/foundCache'
 import { bagAddressOf, bagsToOpen, retractedAt, staleFinds } from '../lib/bagVersions'
@@ -6220,6 +6221,9 @@ export const useShards = create<ShardsState>((set, get) => {
         // not "nothing there". What another relay sent is opened, as before;
         // with nothing opened it reads FAILED, not NONE, and nothing is dropped.
         const asked = await queryChecked({ kinds: [HIDDEN_KIND], '#d': [lookupId] })
+        // Newer than any question a discovery scan shares about this region: one sharing an older answer would
+        // open the bag as it was and file it again over what is filed below (lib/regionAsks.ts).
+        forgetRegionAsks([lookupId])
         if (asked.trouble && asked.events.length === 0) return -1
         // One version per bag, the newest, none its author deleted (lib/bagVersions.ts).
         const { bags: events, deletions } = await bagsToOpen(asked.events, query, get().ownDoorAddresses([lookupId]))

@@ -777,7 +777,10 @@ function Rig(): JSX.Element {
   // the far side of Earth from it (arkinox, 2026-10-27); but a stop tapped
   // elsewhere, or a reframe while the view was already there, keeps the
   // visitor's own pinch and angle (review of #523).
-  const reposeTour = (arrived: boolean): void => { tourCam.reframed(arrived, useCyberspace.getState().focus?.position ?? null) }
+  const reposeTour = (arrived: boolean): void => {
+    const s = useCyberspace.getState()
+    tourCam.reframed(arrived, s.focus?.position ?? null, s.position)
+  }
 
   // Re-framed on an axis snap and on a respawn. A respawn moves the render
   // origin home in one step, and the per-frame shift below would faithfully

@@ -110,7 +110,7 @@ function Verify({ waiting }: { waiting: boolean }): JSX.Element {
     const copy = JSON.parse(JSON.stringify(event)) as NostrEvent
     return { idOk: getEventHash(copy) === copy.id, sigOk: verifyEvent(copy), id: copy.id, sig: copy.sig }
   }, [event, signed])
-  if (waiting) return <div className="demo__panel"><div className="demo__note">No hop yet: press COMMIT.</div></div>
+  if (waiting) return <div className="demo__panel"><div className="demo__note">No hop yet: hold HOP HERE.</div></div>
   if (!check) return <div className="demo__panel"><div className="demo__note">No signed event yet.</div></div>
   return (
     <div className="demo__panel demo__checks">

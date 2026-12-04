@@ -67,7 +67,6 @@ import { kvGet, kvRemove, kvSet } from '../lib/kvStore'
 import type { PadMode } from './padMode'
 import { useCyberspace } from './useCyberspace'
 import { useTutorial } from './useTutorial'
-import { useDemo } from './useDemo'
 import { newcomerViewOf, useNewcomer } from '../newcomer/useNewcomer'
 import { useTutorialSwitch } from '../tutorial/gate'
 
@@ -362,18 +361,19 @@ export function resetModes(): void {
 }
 
 /**
- * Whether the player's own list applies now: not in the newcomer view, a
- * tour run or the /demo tour, which all teach the default pad. Cyberspace TV
- * is not one of them (tour-main-view PLAN.md 3.2): it has no pad and no keys,
- * and a player past the tour starts it from MAIN or VIEW and comes back there,
- * so it leaves the list as it was. What the teaching list gave TV for free is
- * kept by name: the MAIN or VIEW watcher stays quiet while TV is on
- * (store/mainOrView.ts hopInProgress), and so does WHAT CHANGED
- * (store/whatChanged.ts).
+ * Whether the player's own list applies now: not in the newcomer view or a
+ * tour run, which teach the default pad. Cyberspace TV is not one of them
+ * (tour-main-view PLAN.md 3.2): it has no pad and no keys, and a player past
+ * the tour starts it from MAIN or VIEW and comes back there, so it leaves the
+ * list as it was. Nor is the /demo tour (PLAN.md 3.1): its scenes stand you in
+ * VIEW at your avatar, its hops are HOP HERE held, and its walk step is MAIN.
+ * What the teaching list gave TV and /demo for free is kept by name: the MAIN
+ * or VIEW watcher stays quiet while either runs (store/mainOrView.ts
+ * hopInProgress), and so does WHAT CHANGED (store/whatChanged.ts).
  */
 export function customModesApply(): boolean {
   if (newcomerViewOf(useNewcomer.getState().record)) return false
-  if (useTutorial.getState().active || useDemo.getState().active) return false
+  if (useTutorial.getState().active) return false
   return true
 }
 
@@ -410,15 +410,15 @@ export function useEffectiveModes(): ModeSettings {
   const tourSwitch = useTutorialSwitch((s) => s.value)
   const touring = useTutorial((s) => s.active)
   const taught = useTutorial((s) => terrainTaught(s))
-  const demo = useDemo((s) => s.active)
   return useMemo(() => {
-    // The tour (and only a run going) lets TERRAIN through on a step that teaches it. TV draws no pad (App.tsx).
-    if (taught && !demo) return TERRAIN_TEACHING_MODES
-    if (newcomerViewOf(record) || touring || demo) return TEACHING_MODES
+    // The tour (and only a run going) lets TERRAIN through on a step that teaches it. TV draws no pad (App.tsx), and
+    // /demo stands on MAIN and VIEW as a player past the tour does.
+    if (taught) return TERRAIN_TEACHING_MODES
+    if (newcomerViewOf(record) || touring) return TEACHING_MODES
     return MAIN_VIEW_MODES
     // tourSwitch: newcomerViewOf reads the tutorial's switch. me, pubkey and saved: the list kept in MODES, no longer read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me, pubkey, saved, record, touring, taught, demo, tourSwitch])
+  }, [me, pubkey, saved, record, touring, taught, tourSwitch])
 }
 
 /** A render that saw a new identity before the store did: read its list without writing state mid-render. */

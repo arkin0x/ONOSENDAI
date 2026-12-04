@@ -19302,13 +19302,22 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   align-items: center;
   justify-content: center;
   gap: 6px;
+  padding: 0;
+  /* No browser button border: the chamfer's ring is the only line (owner, 2026-12-04: "like it has 2 borders"). */
+  border: 0;
+  font: inherit;
   color: #d9c2ff;
-  background: rgba(10, 6, 20, 0.72);
+  --fill: rgba(10, 6, 20, 0.72);
   font-size: 11px;
   letter-spacing: 0.16em;
+  cursor: pointer;
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
-.scanvisor.is-on { --border-c: #b278ff; color: #fff; background: rgba(120, 60, 220, 0.42); }
+.scanvisor.is-on { --border-c: #b278ff; color: #fff; --fill: rgba(120, 60, 220, 0.42); }
+.scanvisor:focus-visible { --border-w: 2px; --border-c: #fff; }
 /* With a mouse (owner, 2026-12-03: "I still don't see scan controls"): inside the row, right over HOP HERE and left of
    the pad, HOP HERE's size, so it moves with the row wherever the row stands. */
 .touchops > .scanvisor--desk {

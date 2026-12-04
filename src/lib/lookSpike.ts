@@ -15,10 +15,11 @@
  * frames, so a pause before a jump does not water it down (a 1000 px jump the
  * wrong way after 100 ms still is one), unless the frames themselves stalled:
  * then the time is the stall's too, and the moves a stall heaped into one
- * event, at the speed the hand really went, pass. The first move of a capture,
- * where Chromium's own jump on taking the mouse lands, is judged as one from a
- * still mouse. One that is far faster
- * than the run AND past a speed no hand reaches is held, not turned. If the
+ * event, at the speed the hand really went, pass. With a still or nearly still
+ * mouse (no run to compare with, as at the first move of a capture, where
+ * Chromium's own jump on taking the mouse lands) the test is only the size of
+ * the move: more than SPIKE_ALONE_PX in one event. Otherwise a move far
+ * faster than the run AND past a speed no hand reaches is held, not turned. If the
  * next move carries on in the same direction at a tenth of its speed or more,
  * it was a real flick, and the held move is turned with it (one event late);
  * if not, or if nothing follows soon, the held move was a spike and is let go.
@@ -34,7 +35,7 @@
 export const RUN_MS = 250
 /** How many of the newest moves runSpeed also looks at. */
 const LAST_FEW = 3
-/** Fewer moves than this in the run is no run: a move is judged on its own (SPIKE_ALONE_*). */
+/** Fewer moves than this in the run is no run: a move is judged on its own (SPIKE_ALONE_PX). */
 const RUN_MIN = 3
 /** A move this many times the run's speed (runSpeed), or more, may be a spike. */
 export const SPIKE_TIMES = 10
@@ -42,9 +43,14 @@ export const SPIKE_TIMES = 10
 export const SPIKE_MIN_PX = 250
 /** ... and only past this speed, CSS px a second: across a 1440 px screen in a tenth of a second. */
 export const SPIKE_MIN_RATE = 15_000
-/** With no run to compare with (the mouse was still, or the capture just began), only a move past both of these is held. */
+/**
+ * With no run to compare with (the mouse still or nearly so, or the capture
+ * just begun), a move of more than this many CSS px in one event is held,
+ * whatever the time before it: a hand starting from still does not cover it in
+ * one event, and a speed taken over a pause would let a far bigger jump pass
+ * (review of #1122: -1200 px after 40 ms of 1 px jitter was turned).
+ */
 export const SPIKE_ALONE_PX = 500
-export const SPIKE_ALONE_RATE = 40_000
 /** Speeds are taken over at least this long, ms: two events in the same millisecond are not infinitely fast. */
 const MIN_GAP_MS = 4
 /**
@@ -57,12 +63,6 @@ export const SPEED_MAX_MS = 34
 const FRAME_MS = 1000 / 60
 /** Frames this far apart or more are a stall, not a slow device, and do not set the frame length: ms. */
 const FRAME_MAX_MS = 100
-/**
- * The first move of a capture has no move before it: its time is taken as one
- * report of a slow (125 Hz) mouse, ms, so the still-mouse limits read as
- * "more than SPIKE_ALONE_PX in one event".
- */
-export const FIRST_MOVE_MS = 8
 /** A held move whose follower comes later than this, ms of the frames' time, was a spike. */
 export const HOLD_MS = 100
 /** A follower this share of the held move's speed or more, the same way, makes it a real flick. */
@@ -150,7 +150,7 @@ export function guardLookMove(g: LookSpikeGuard, dx: number, dy: number, at: num
   // About two frames, and how far the frames are behind that: a stall, during which the hand went on and its moves were heaped.
   const twoFrames = Math.max(SPEED_MAX_MS, 2 * g.frameMs)
   const stall = g.frameAt === null ? 0 : Math.max(0, at - g.frameAt - twoFrames)
-  const rate = (px * 1000) / (first ? FIRST_MOVE_MS : Math.max(MIN_GAP_MS, Math.min(gap, twoFrames + stall)))
+  const rate = (px * 1000) / Math.max(MIN_GAP_MS, Math.min(gap, twoFrames + stall))
   let outX = 0
   let outY = 0
   // A move held before this one: a real flick if this one carries on the same way, on the frames' time.
@@ -174,7 +174,7 @@ export function guardLookMove(g: LookSpikeGuard, dx: number, dy: number, at: num
   // A move that just confirmed a held one is part of that flick, never held itself.
   const spike = !confirmed && (g.run.length >= RUN_MIN
     ? px > SPIKE_MIN_PX && rate > SPIKE_MIN_RATE && rate > SPIKE_TIMES * runSpeed(g.run)
-    : px > SPIKE_ALONE_PX && rate > SPIKE_ALONE_RATE)
+    : px > SPIKE_ALONE_PX)
   if (spike) {
     g.held = { dx, dy, rate, at }
     return [outX, outY]

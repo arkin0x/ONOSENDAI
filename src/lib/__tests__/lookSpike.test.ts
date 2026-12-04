@@ -125,6 +125,29 @@ describe('lookSpike: a lone impossible jump of a captured mouse is not turned (o
     expect(h.dropped).toBe(0)
   })
 
+  it('a nearly still mouse: -1200 px after 40 ms of 1 px jitter is let go (it was turned: speed over the capped time)', () => {
+    const g = lookSpikeGuard()
+    const r = feed(g, [[1, 0, 16], [-1, 1, 120], [-1200, 0, 40], [1, 0, 16], [0, -1, 16]])
+    expect(r.x).toBe(1 - 1 + 1)
+    expect(g.dropped).toBe(1)
+  })
+
+  it('a nearly still mouse: -900 px after 50 ms of drift is let go', () => {
+    const g = lookSpikeGuard()
+    const r = feed(g, [[2, 1, 16], [-900, 0, 50], [2, 0, 16], [1, 1, 16]])
+    expect(r.x).toBe(2 + 2 + 1)
+    expect(g.dropped).toBe(1)
+  })
+
+  it('a real flick from a still mouse, 600 then 250 px, is turned whole, one frame late', () => {
+    const g = lookSpikeGuard()
+    const r = feed(g, [[1, 0, 16], [600, 10, 200], [250, 5, 16], [60, 0, 16]])
+    expect(r.out[1]).toEqual([0, 0])
+    expect(r.out[2]).toEqual([850, 15])
+    expect(r.x).toBe(1 + 600 + 250 + 60)
+    expect(g.dropped).toBe(0)
+  })
+
   it('a held whip followed by a 460 to 610 ms stall is turned whole: the window and the follow are on the frames\' time', () => {
     for (const stall of [460, 530, 610]) {
       const g = lookSpikeGuard()

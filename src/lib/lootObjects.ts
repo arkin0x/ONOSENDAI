@@ -20,7 +20,11 @@
  *   - every object (shard): itself, one per model, as TAKE takes one shard
  *     per model (lib/inventory.ts holdsModel);
  *   - every item (key): the model it wears, else the generic ITEM;
- *   - every chest inside: a small treasure chest.
+ *   - every chest inside: a small treasure chest;
+ *   - every blueprint card: a BLUEPRINT sheet of its own, one per card,
+ *     with a drawing of what it builds (arkinox, 2026-12-04: "the
+ *     blueprints are shown as scrolls... aren't messages shown as scrolls
+ *     too? I'd like blueprints to have a blueprint appearance").
  * What is held already is left out, and a loot object left with nothing to
  * stand for goes. Pure: the scene draws them (scene/ChestLoot.tsx).
  */
@@ -30,9 +34,10 @@ import type { ChestEntry } from './chests'
 import type { LookKind } from './looks'
 import { modelPrint } from './inventory'
 import type { ItemModelRef } from './itemModel'
+import type { NostrEvent } from './events'
 
 /** What a loot object is drawn as. */
-export type LootKind = 'scroll' | 'shard' | 'item' | 'chest'
+export type LootKind = 'scroll' | 'blueprint' | 'shard' | 'item' | 'chest'
 
 /** One object floating out of a chest, standing for one or more of its contents. */
 export interface LootObject {
@@ -45,10 +50,12 @@ export interface LootObject {
   shard?: ShardModel
   /** For an item that wears a model: the model, fetched as an item's is (hooks/useItemModel). */
   model?: ItemModelRef
+  /** For a blueprint: its maker's record, whose shape the sheet draws (scene/BlueprintSheet). */
+  record?: NostrEvent
 }
 
-/** The order they come out in: words first, then items, objects, chests. */
-const ORDER: Record<LootKind, number> = { scroll: 0, item: 1, shard: 2, chest: 3 }
+/** The order they come out in: words first, then blueprints, items, objects, chests. */
+const ORDER: Record<LootKind, number> = { scroll: 0, blueprint: 1, item: 2, shard: 3, chest: 4 }
 
 /** The loot objects for a chest's contents, leaving out what `held` says is already held. */
 export function lootOf(entries: readonly ChestEntry[], held: (e: ChestEntry) => boolean): LootObject[] {
@@ -76,9 +83,9 @@ export function lootOf(entries: readonly ChestEntry[], held: (e: ChestEntry) => 
     } else if (body.type === 'chest' && body.chest) {
       out.push({ key: `chest:${e.id}`, kind: 'chest', ids: [e.id] })
     } else if (body.type === 'blueprint' && body.blueprint) {
-      // A blueprint card (DECK-0010 §7.3): a scroll of its own, one per card, apart from the messages'
-      // scroll, since it is taken into BLUEPRINTS and not ITEMS.
-      out.push({ key: `blueprint:${e.id}`, kind: 'scroll', ids: [e.id] })
+      // A blueprint card (DECK-0010 §7.3): a sheet of its own, one per card, never the messages' scroll,
+      // since it is taken into BLUEPRINTS and not ITEMS. Held once a copy is in BLUEPRINTS (holdsEntry).
+      out.push({ key: `blueprint:${e.id}`, kind: 'blueprint', ids: [e.id], record: body.blueprint.record })
     }
   }
   return out.sort((a, b) => ORDER[a.kind] - ORDER[b.kind])

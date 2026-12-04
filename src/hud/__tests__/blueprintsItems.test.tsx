@@ -210,7 +210,7 @@ describe('the BLUEPRINTS modal', () => {
     // HELD: found, its maker named, and who left it there.
     await m.press(/^HELD 1$/)
     const held = rowOf(m, cipher.rowKey)
-    expect(textOf(held)).toMatch(/^Pocket Cipherby npub1/)
+    expect(textOf(held)).toMatch(/^Pocket CipherBLUEPRINT · by npub1/)
     expect(textOf(held)).toContain('left here by npub1')
     expect(textOf(held)).toContain('MATERIALS 1 known / 1 unknown · CONSTRUCTION Must be built in a specific h4 region · PRIZE Hints only')
     await m.press(/^✕$/)

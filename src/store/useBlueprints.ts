@@ -29,6 +29,7 @@ import { readRecord, recordLookup } from '../lib/blueprint/format'
 import { needsVerify, verifyCard } from '../lib/blueprint/knownBuilds'
 import type { NostrEvent } from '../lib/events'
 import { noteMining } from './miningStats'
+import { setCardHeld } from '../lib/inventory'
 
 interface BlueprintsState {
   owner: string
@@ -214,6 +215,12 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     void persist((d) => writeCards(d, changed))
   },
 }))
+
+// A chest's contents say a card is held when a copy is in BLUEPRINTS (lib/inventory.ts holdsEntry): its
+// rows and the loot over it in the world alike. Said here, where the store is made, so the world reads the
+// same answer the card does whichever loads first (arkinox, 2026-12-04: "taking the blueprints didnt cause
+// the floating scrolls to disappear").
+setCardHeld((id) => useBlueprints.getState().cards.some((c) => c.record.id === id))
 
 /** The pause between two card checks: each makes a key (PBKDF2, in the worker), so they never come in a burst. */
 export const VERIFY_GAP_MS = 400

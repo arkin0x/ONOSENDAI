@@ -19776,6 +19776,74 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .changed__text span { font-size: 11px; color: rgba(255, 255, 255, 0.7); }
 .changed__ok { align-self: flex-end; min-height: 44px; min-width: 96px; }
 
+/* ===== blueprints look like blueprints (arkinox, 2026-12-04: "this should show that these are
+   blueprints but it doesnst say anything about it ... I'd like blueprints to have a blueprint
+   appearance, and maybe their background row in the modal is the blueprint grid too witha slight
+   fade out on one end") ===== */
+/* "BLUEPRINT · by you": the word in the cyanotype's light blue, with the BLUEPRINT tool's compass. */
+.bp-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #fff;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  vertical-align: bottom;
+}
+.bp-kind > svg { flex: none; color: var(--accent); }
+/* The row stacks its own grid behind its words and buttons; nothing about its layout changes. Its words are white
+   with a dark shadow over the grid. */
+.bp-row { position: relative; isolation: isolate; }
+.bp-row .item__name, .bp-row .item__meta { color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); }
+/* A refusal under the row reads on a dark backing, never red straight on the grid. */
+.bp-row > .held__refusal { justify-self: start; padding: 3px 8px 3px 22px; background: rgba(4, 9, 15, 0.88); }
+/* The focus flash (ITEMS opened at this row) drawn over the grid, not under it: the row's own background is
+   painted beneath its grid, so the flash is a layer of its own above it. */
+.bp-row.held__row--focus { animation: none; }
+.bp-row.held__row--focus::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  animation: held-row-focus 1.8s ease-out 1 forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bp-row.held__row--focus { background-color: transparent; }
+  .bp-row.held__row--focus::after { animation: none; background-color: rgba(0, 229, 255, 0.1); }
+}
+/* The drafting sheet: a fine grid every 10px and a strong one every 40px over cyanotype blue, a
+   ruler's ticks along the top, strongest under the picture and faded out by the buttons (the mask),
+   so white words read over all of it. Exactly the row's own box (a wider one scrolled DISCOVERED NEARBY
+   sideways, review of #1126), cut at the house chamfer. */
+.bp-row__grid {
+  --chamfer: 12px;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(90deg, rgba(190, 225, 255, 0.55) 0 1px, transparent 1px 10px) 6px 0 / 100% 4px no-repeat,
+    repeating-linear-gradient(90deg, rgba(190, 225, 255, 0.55) 0 1px, transparent 1px 40px) 6px 0 / 100% 8px no-repeat,
+    linear-gradient(rgba(170, 214, 255, 0.2) 1px, transparent 1px) 6px 3px / 40px 40px,
+    linear-gradient(90deg, rgba(170, 214, 255, 0.2) 1px, transparent 1px) 6px 3px / 40px 40px,
+    linear-gradient(rgba(170, 214, 255, 0.08) 1px, transparent 1px) 6px 3px / 10px 10px,
+    linear-gradient(90deg, rgba(170, 214, 255, 0.08) 1px, transparent 1px) 6px 3px / 10px 10px,
+    radial-gradient(140% 120% at 0% 0%, rgba(70, 140, 230, 0.35), transparent 60%),
+    linear-gradient(90deg, #14427e, #0e2f5c);
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, rgba(0, 0, 0, 0.9) 22%, rgba(0, 0, 0, 0.35) 62%, transparent 96%);
+  mask-image: linear-gradient(90deg, #000 0%, rgba(0, 0, 0, 0.9) 22%, rgba(0, 0, 0, 0.35) 62%, transparent 96%);
+}
+/* A blueprint's picture: its shape on deep blueprint paper with a faint grid, a lighter blue line. */
+.bp-place__thumb, .bp-items__thumb {
+  --chamfer-line: rgba(150, 210, 255, 0.75);
+  --chamfer-fill:
+    linear-gradient(rgba(170, 214, 255, 0.1) 1px, transparent 1px) 0 0 / 10px 10px,
+    linear-gradient(90deg, rgba(170, 214, 255, 0.1) 1px, transparent 1px) 0 0 / 10px 10px,
+    radial-gradient(120% 90% at 30% 20%, rgba(80, 160, 255, 0.28), transparent 64%),
+    #0a2246;
+}
+
 /* ---- hud-style-3, review of #1109 rounds 3 to 5: placing in VIEW ----
    NUDGE's row stands at the hotbar's height whenever VIEW's row is up, the hotbar shown or not (the row's own
    --nudge-bottom, above: in a placement the hotbar stands down, a slot or PLACE HERE would start another), so starting

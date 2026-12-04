@@ -89,7 +89,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Eye, Globe, Move, Scan, ScanSearch, Star } from 'lucide-react'
 import { Key } from '../terrain/TerrainKey'
-import { openSaved } from '../terrain/savedChunksUi'
+import { toggleSavedChunks, useSavedChunksUi } from '../terrain/savedChunksUi'
+import { useHereSaved } from '../terrain/savedHere'
 import { useViewDock } from '../hooks/useViewTouch'
 import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
@@ -734,20 +735,9 @@ export function TouchControls(): JSX.Element {
           <span className="terraindock__plate terraindock__plate--star chamfered" />
         </div>
       )}
-      {/* The star in column 3 at all times, as MAIN's row has it (no slot that comes and goes): SAVED's places. Off
-          your avatar the bottom star (hud/StarChip.tsx, SAVE THIS COORD for the spot) stands in its place instead. */}
-      {viewDock && (
-        <button
-          type="button"
-          className="viewstar"
-          title="SAVED: your saved places and chunks"
-          aria-label="Open your saved places"
-          {...noCallout}
-          onClick={(e) => { e.currentTarget.blur(); openSaved('places') }}
-        >
-          <Star size={18} strokeWidth={2} aria-hidden />
-        </button>
-      )}
+      {/* The star in column 3 at all times, as MAIN's row has it (no slot that comes and goes). Off your avatar the
+          bottom star (hud/StarChip.tsx, SAVE THIS COORD for the spot) stands in its place instead. */}
+      {viewDock && <ViewStar />}
       {viewDock && (
         <button
           type="button"
@@ -888,5 +878,28 @@ export function TouchControls(): JSX.Element {
       </div>}
 
     </>
+  )
+}
+
+/**
+ * VIEW's star, MAIN's star's rule (terrain/TerrainDock.tsx DockStar; one rule for every star, terrain/savedHere.ts):
+ * SAVED open or shut, as T, on the tab for where you are; gold only while the chunk or the spot there is saved.
+ */
+export function ViewStar(): JSX.Element {
+  const open = useSavedChunksUi((s) => s.open)
+  const { saved } = useHereSaved()
+  return (
+    <button
+      type="button"
+      className={`viewstar${open ? ' is-on' : ''}${saved ? ' is-saved' : ''}`}
+      aria-pressed={open}
+      title={saved ? 'Saved: where you are is saved. Saved chunks and places (T)' : 'Saved chunks and places (T)'}
+      aria-label={saved ? 'Saved, where you are is saved (T)' : 'Saved (T)'}
+      {...noCallout}
+      onClick={(e) => { e.currentTarget.blur(); toggleSavedChunks() }}
+    >
+      <Star size={18} strokeWidth={2} fill={saved ? 'currentColor' : 'none'} aria-hidden />
+      <Key desktop>T</Key>
+    </button>
   )
 }

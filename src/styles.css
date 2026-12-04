@@ -19724,16 +19724,19 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   padding: 0;
   border: 0;
   background: transparent;
-  color: #ffd76a;
+  color: #e6fbff;
   cursor: pointer;
   z-index: 100;
 }
+/* Gold only while where you are is saved, as MAIN's star (terrain/savedHere.ts); cyan while SAVED is open. */
+.viewstar.is-on { color: var(--terrain, #7cffc4); }
+.viewstar.is-saved { color: #ffd76a; }
 .viewstar:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
 .app:has(.goalgroup > .starchip) .viewstar { visibility: hidden; pointer-events: none; }
 
 /* Keys printed as MAIN prints them (terrain/TerrainKey.tsx: a small box): VIEW's lit button the eye, the word and V as
    MAIN's VIEW; RECALL's X, NUDGE's WASD and SCAN's N in the corner, as MAIN's row does. A touch screen shows none. */
-:is(.touchops--viewdock, .nudgebtn, .scanvisor) .terrain-key {
+:is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar) .terrain-key {
   display: inline-block;
   padding: 0 3px;
   border: 1px solid rgba(255, 255, 255, 0.45);
@@ -19745,10 +19748,10 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   color: #fff;
   opacity: 0.85;
 }
-:is(.touchops--viewdock > .touchops__cancel, .nudgebtn, .scanvisor) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
+:is(.touchops--viewdock > .touchops__cancel, .nudgebtn, .scanvisor, .viewstar) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { display: flex; align-items: center; justify-content: center; gap: 7px; }
 @media (hover: none), (pointer: coarse) {
-  :is(.touchops--viewdock, .nudgebtn, .scanvisor) .terrain-key--desktop { display: none; }
+  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar) .terrain-key--desktop { display: none; }
 }
 /* On the row the star and CHAT are their columns' width, as every slot there is (at 360 wide a 44px least width ran
    the star onto CHAT and HOP HERE). */

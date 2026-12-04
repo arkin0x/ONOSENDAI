@@ -55,7 +55,10 @@ vi.mock('zustand', async (importOriginal) => {
   return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
 })
 
-import { nudgeOwnClick, TouchControls } from '../TouchControls'
+import { nudgeOwnClick, TouchControls, ViewStar } from '../TouchControls'
+import { useStarredChunks } from '../../store/starredChunks'
+import { useSavedChunksUi } from '../../terrain/savedChunksUi'
+import { hereOf } from '../../terrain/savedHere'
 import { ViewFlyButtons } from '../ViewFlyButtons'
 import { goalButtonState, StarGoalGroup } from '../GoalButton'
 import { ChatDock } from '../ChatDock'
@@ -150,6 +153,28 @@ describe('VIEW with a finger: the pad behind NUDGE, no CAMERA spheres', () => {
     expect(renderToString(createElement(ViewFlyButtons))).toContain('class="flyorbs"')
   })
 
+  it('VIEW\'s star keeps MAIN\'s rule (terrain/savedHere.ts, #1113): gold only while where you are is saved; a tap opens SAVED on its tab, as T', () => {
+    S().viewHere()
+    const keys = useStarredChunks.getState().keys
+    try {
+      useStarredChunks.setState({ keys: new Set<string>() })
+      let html = renderToString(createElement(ViewStar))
+      expect(html).not.toContain('is-saved')
+      expect(html).toContain('fill="none"')
+      useStarredChunks.setState({ keys: new Set([hereOf().chunk]) })
+      html = renderToString(createElement(ViewStar))
+      expect(html).toMatch(/class="viewstar[^"]*is-saved/)
+      expect(html).toContain('>T</kbd>')
+      useSavedChunksUi.setState({ open: false })
+      let star: El | null = null
+      renderToString(createElement(() => { star = ViewStar() as El; return null }))
+      ;(star!.props.onClick as (e: unknown) => void)({ currentTarget: { blur: () => {} } })
+      expect(useSavedChunksUi.getState()).toMatchObject({ open: true, tab: 'chunks' })
+      ;(star!.props.onClick as (e: unknown) => void)({ currentTarget: { blur: () => {} } })
+      expect(useSavedChunksUi.getState().open).toBe(false)
+    } finally { useStarredChunks.setState({ keys }); useSavedChunksUi.setState({ open: false }) }
+  })
+
   it('placing in VIEW (the quiet session: PLACE, DEPLOY, PLACE IT, MOVE, EDIT, AGAIN) keeps VIEW\'s row, a finger or a mouse; BUILD itself does not (review of #1109)', () => {
     for (const finger of [true, false]) {
       setFingerInput(finger)
@@ -159,7 +184,7 @@ describe('VIEW with a finger: the pad behind NUDGE, no CAMERA spheres', () => {
       expect(find(els, 'nudgebtn')).toBeDefined()
       expect(has(find(els, 'touchops')!, 'touchops--viewdock')).toBe(true)
       expect(find(els, 'terraindock--view')).toBeDefined()
-      expect(find(els, 'viewstar')).toBeDefined()
+      expect(els.some((x) => x.type === ViewStar)).toBe(true)
       useBuilder.setState({ quiet: false })
       els = tree(TouchControls)
       expect(find(els, 'terraindock--view')).toBeUndefined()

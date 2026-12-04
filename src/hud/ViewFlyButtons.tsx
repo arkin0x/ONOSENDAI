@@ -82,12 +82,12 @@ export function ViewFlyButtons(): JSX.Element | null {
   return (
     <div className="flyorbs" role="group" aria-label="Fly the view">
       <div className="flyorb__row">
-        <button className="flyorb flyorb--fwd" title="Hold to fly forward, the way the camera faces" aria-label="Fly forward" {...flyHold('button', 1)}>
+        <button className="flyorb flyorb--fwd" title="Hold to fly forward, the way the camera faces (Space)" aria-label="Fly forward" {...flyHold('button', 1)}>
           <ForwardArrow3D size={24} />
         </button>
-        {/* The key that does the same, in VIEW's yellow (arkinox, 2026-11-11). Forward has none: Space is HOP HERE.
-            The empty label keeps both rows the same width. */}
-        <span className="flyorb__key" aria-hidden />
+        {/* The key that does the same, in VIEW's yellow (arkinox, 2026-11-11). Space flies forward again (owner,
+            2026-12-03: "the hold-to-hop key should be ENTER and spacebar can be the forward key for VIEW mode"). */}
+        <span className="flyorb__key" aria-hidden>SPACE</span>
       </div>
       <div className="flyorb__row">
         <button className="flyorb flyorb--back" title="Hold to fly back (Shift)" aria-label="Fly back" {...flyHold('button', -1)}>

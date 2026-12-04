@@ -116,6 +116,48 @@ describe('the bag\'s tabs', () => {
     }
   })
 
+  it('the first frame after opening again is INVENTORY already, never the last tab (review of #1097)', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press('CREW')
+      useTerrain.setState({ sheet: false })
+      await new Promise((r) => setTimeout(r, 10))
+      // Read in the same turn the bag opens: no effect has had a chance to run yet.
+      useTerrain.setState({ sheet: true })
+      await Promise.resolve()
+      const first = selected(m)
+      expect(first.length === 0 || (first.length === 1 && first[0] === 'INVENTORY')).toBe(true)
+      await new Promise((r) => setTimeout(r, 10))
+      expect(selected(m)).toEqual(['INVENTORY'])
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  it('the title is BAG over its tabs, so INVENTORY is never said twice nor stands over CREW or ADVANCED (review of #1097)', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      const title = (): string[] => m.all().filter((h) => h.type === 'h2').map((h) => String(h.props.children))
+      expect(title()).toEqual(['BAG'])
+      await m.press('CREW')
+      expect(title()).toEqual(['BAG'])
+      await m.press('ADVANCED')
+      expect(title()).toEqual(['BAG'])
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  it('ADVANCED says others may not see your blocks until your next move goes out (review of #1097)', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press('ADVANCED')
+      expect(m.all().some((h) => h.type === 'p' && /Others may not see your blocks until your next move is confirmed and they go out again \(which may wait for a\s+newer release\)/.test(String(h.props.children)))).toBe(true)
+    } finally {
+      await m.unmount()
+    }
+  })
+
   it('44px tabs, and the card keeps one height whichever tab is shown', () => {
     const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
     const rule = (sel: string): string => { const i = css.indexOf(`\n${sel} {`); expect(i).toBeGreaterThan(-1); return css.slice(i, css.indexOf('}', i)) }

@@ -131,6 +131,8 @@ import { deployPoint, type Position } from '../lib/space'
 import { buildPlane, buildStepOf, moveStepOf } from '../lib/buildCursor'
 import { stepBuild } from '../store/buildStep'
 import { canNudge, cursorDistance, distanceWords, nudgeAway, useHotbarReturn } from '../store/hotbarPlace'
+// Placing past the tour opens VIEW, not BUILD: its subscriptions live there (loaded with the bar, always mounted).
+import '../store/placeSession'
 import { useBuilder } from '../store/useBuilder'
 import { useWorkshop } from '../store/useWorkshop'
 import { ItemIcon } from './ItemIcon'

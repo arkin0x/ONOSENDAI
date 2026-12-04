@@ -66,7 +66,7 @@ import { useTv } from '../../store/useTv'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useHyperspace } from '../../store/useHyperspace'
 import { useNewcomer } from '../../newcomer/useNewcomer'
-import { currentPadMode, enterTerrainMode, leaveTerrain, switchMode, watchLastRing } from '../../store/padMode'
+import { currentPadMode, leaveTerrain, switchMode, watchLastRing } from '../../store/padMode'
 import { closeSavedChunks, useSavedChunksUi } from '../../terrain/savedChunksUi'
 import { useDemo } from '../../store/useDemo'
 import { MODES, resetModes, setModeOn, updateModes, useModes } from '../../store/modeOrder'
@@ -141,21 +141,24 @@ describe('H, V, Y', () => {
   // Into HOP, WALK and BUILD by H, Y and B, and the ring's turns past them, were these tests: only MAIN and VIEW now
   // (owner, 2026-12-03); the keys answer once instead (hooks/__tests__/mainViewKeys.test.tsx).
 
-  it('past the tour T is SAVED, open and shut, and no mode (owner, 2026-12-03); the newcomer view, a tour run, /demo and TV keep TERRAIN shut', async () => {
+  it('T opens TERRAIN turned off in MODES too, and in it T is SAVED; the newcomer view, a tour run, /demo and TV keep it shut', async () => {
     expect(Object.fromEntries(MODES.map((m) => [m.id, m.key])).terrain).toBe('T')
     updateModes((s) => setModeOn(s, 'terrain', false))
     press('KeyT')
     await settled()
-    expect(useSavedChunksUi.getState().open).toBe(true)
-    expect(currentPadMode()).toBe('hop')
-    press('KeyT')
+    expect(currentPadMode()).toBe('terrain')
+    // Caught in the old HOP, T was MAIN and SAVED stays shut; in MAIN, T is SAVED (owner, 2026-12-03).
     expect(useSavedChunksUi.getState().open).toBe(false)
-    expect(currentPadMode()).toBe('hop')
+    press('KeyT')
+    expect(useSavedChunksUi.getState().open).toBe(true)
+    expect(currentPadMode()).toBe('terrain')
     closeSavedChunks()
+    leaveTerrain()
+    await settled()
+    expect(currentPadMode()).toBe('hop')
     useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
     press('KeyT')
     expect(currentPadMode()).toBe('hop')
-    expect(useSavedChunksUi.getState().open).toBe(false)
     useNewcomer.setState({ record: { seen: [] } })
     useTutorial.setState({ active: true })
     press('KeyT')
@@ -169,7 +172,6 @@ describe('H, V, Y', () => {
     press('KeyT')
     expect(currentPadMode()).toBe('hop')
     useTv.setState({ on: false })
-    expect(useSavedChunksUi.getState().open).toBe(false)
   })
 
   it('follow the default list in the newcomer view and a tour run, and nothing in TV', () => {
@@ -199,7 +201,9 @@ describe('H, V, Y', () => {
     expect(currentPadMode()).toBe('hop')
   })
 
-  it('go into VIEW or WALK only at rest, as the pad offers them: not with a hop lined up, a proof computing or a placement pending', () => {
+  // WALK by Y is the teaching list's now: past the tour Y answers from any mode (hooks/__tests__/mainViewKeys.test.tsx).
+  it('on the teaching list, go into VIEW or WALK only at rest, as the pad offers them: not with a hop lined up, a proof computing or a placement pending', () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
     S().moveCursor({ axis: 'x', dir: 1 })
     press('KeyY')
     press('KeyV')
@@ -223,7 +227,8 @@ describe('H, V, Y', () => {
     expect(currentPadMode()).toBe('walk')
   })
 
-  it('out of WALK with steps still to prove: the first press stops them, the second leaves, as X does', () => {
+  it('on the teaching list, out of WALK with steps still to prove: the first press stops them, the second leaves, as X does', () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
     press('KeyY')
     expect(currentPadMode()).toBe('walk')
     useWalk.setState({ behind: 2 })
@@ -244,7 +249,7 @@ describe('H, V, Y', () => {
   })
 
   it('Tab is VIEW\'s key with V (owner, 2026-12-03): MAIN into VIEW and back every time, a ring VIEW back to MAIN; elsewhere it steps the view back', async () => {
-    enterTerrainMode()
+    press('KeyT')
     await settled()
     expect(currentPadMode()).toBe('terrain')
     for (let k = 0; k < 3; k++) {
@@ -280,7 +285,7 @@ describe('H, V, Y', () => {
   })
 
   it('Tab with a sheet or dialog open (the BAG), or the focus in a dialog, menu or tab row: the browser\'s, no mode changes', async () => {
-    enterTerrainMode()
+    press('KeyT')
     await settled()
     expect(currentPadMode()).toBe('terrain')
     const closeBag = registerEscape('modal', () => {})
@@ -374,7 +379,7 @@ describe('M', () => {
 describe('H from TERRAIN', () => {
   it('opens VIEW, remembered as opened from MAIN: TERRAIN\'s keys hear it first and neither take it nor stop it', async () => {
     const { terrainKeys } = await import('../../terrain/TerrainView')
-    enterTerrainMode()
+    press('KeyT')
     await settled()
     expect(currentPadMode()).toBe('terrain')
     // TERRAIN's listener as the real window runs it: in capture, ahead of the main keymap, able to stop it.

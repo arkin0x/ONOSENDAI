@@ -304,19 +304,23 @@ const BAG_TABS: ReadonlyArray<{ id: BagTab; word: string }> = [
 
 export function InventorySheet(): JSX.Element | null {
   const open = useTerrain((s) => s.sheet)
+  // A fresh card each time the bag opens, so it opens on INVENTORY with no frame of the last tab (review of #1097).
+  return open ? <BagCard /> : null
+}
+
+/** The bag, open: the title line, the tabs and the tab shown. The card keeps its height whichever tab is shown (styles.css). */
+function BagCard(): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
-  // INVENTORY each time the bag opens; the card keeps its height whichever tab is shown (styles.css).
   const [tab, setTab] = useState<BagTab>('inventory')
-  useEffect(() => { if (open) setTab('inventory') }, [open])
-  if (!open) return null
   const kinds = Object.entries(inv.counts).map(([id, n]) => [Number(id), n] as const).filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0])
   const close = (): void => useTerrain.getState().setSheet(false)
   return (
-    <div className="terrain-sheet" role="dialog" aria-modal="true" aria-label="Inventory" onPointerDown={(e) => { if (e.target === e.currentTarget) close() }}>
+    <div className="terrain-sheet" role="dialog" aria-modal="true" aria-label="Bag" onPointerDown={(e) => { if (e.target === e.currentTarget) close() }}>
       <div className="terrain-sheet__card terrain-sheet__card--bag">
         <div className="terrain-sheet__head">
           <Backpack size={16} strokeWidth={2} aria-hidden />
-          <h2>INVENTORY</h2>
+          {/* BAG over its tabs, so INVENTORY is not said twice and CREW or ADVANCED is not under INVENTORY (review of #1097). */}
+          <h2>BAG</h2>
           <ModalClose onClose={close} title="Close (I or Esc)" />
         </div>
         <div className="terrain-sheet__tabs" role="tablist" aria-label="Bag">

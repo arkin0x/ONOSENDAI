@@ -26,6 +26,7 @@
  */
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { heldDpr } from '../scene/renderBudget'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AddEquation, BoxGeometry, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, DynamicDrawUsage, OneFactor, PlaneGeometry, ShaderMaterial, TorusGeometry,
@@ -440,7 +441,7 @@ export function HeldCompiler({ shown = true }: { shown?: boolean }): JSX.Element
   return (
     <div className={`terrain-compiler${holding ? ' is-holding' : ''}${walking ? ' is-walking' : ''}`} aria-hidden style={shown ? undefined : { visibility: 'hidden' }}>
       <div className="terrain-compiler__sway">
-        <Canvas dpr={[1, 2]} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: FOV, near: 0.05, far: 60, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
+        <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: FOV, near: 0.05, far: 60, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
           <Pacer shown={shown} />
           <ShardLights />
           <Held shard={shard} calm={calm} />

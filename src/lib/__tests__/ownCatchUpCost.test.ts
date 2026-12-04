@@ -41,6 +41,8 @@ function answer(filter: Filter | Filter[]): typeof net.chain {
 }
 vi.mock('../relay', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../relay')>()
+  // Offline under these stand-ins (src/test/offlineRelay.ts): nothing they leave out ever opens a real socket, however a retry's timing falls under load.
+  const { offlineRelay } = await import('../../test/offlineRelay')
   type Opts = { only?: string[]; onAnswers?: (a: unknown[]) => void }
   const ask = (f: Filter | Filter[], opts: Opts = {}) => {
     const answers = (opts.only ?? [CANON]).map((url) => ({ url, outcome: 'answered' as const, events: answer(f) }))
@@ -49,6 +51,7 @@ vi.mock('../relay', async (importOriginal) => {
   }
   return {
     ...actual,
+    ...offlineRelay,
     signedIn: () => true,
     signInOwed: () => false,
     relaySet: () => [CANON],

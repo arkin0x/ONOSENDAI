@@ -23,6 +23,7 @@
  */
 
 import { Canvas, useThree } from '@react-three/fiber'
+import { heldDpr } from '../scene/renderBudget'
 import { useEffect, useRef, useState } from 'react'
 import type { ShardModel } from 'sno-core/shards'
 import { ShardMesh } from '../scene/ShardMesh'
@@ -112,7 +113,7 @@ export function HeldCharge({ shown = true }: { shown?: boolean }): JSX.Element |
       <div className={`terrain-held-charge__dip${dip ? (dip % 2 ? ' is-dip-a' : ' is-dip-b') : ''}`}>
         <div className="terrain-held-charge__sway">
           <div className="terrain-held-charge__view">
-            <Canvas dpr={[1, 2]} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: FOV, near: 0.05, far: 40, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
+            <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: FOV, near: 0.05, far: 40, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
               <Pacer shown={on} still={still} />
               <ShardLights />
               <Held shard={shard} still={still} />

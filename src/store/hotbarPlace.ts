@@ -9,7 +9,7 @@
  * through the entries that already exist (useShards startDeployShard,
  * placeFromItems, lib/blueprint/place.ts startPlaceBlueprint; a seed opens
  * SEED's composer on its DNA, which plants through startDeploySeed). VIEW
- * goes on into BUILD where it looks (padMode viewToBuild); after a placement
+ * goes on into a placing session where it looks (store/placeSession.ts; padMode viewToBuild); after a placement
  * the same thing is lined up again with ×N (useShards `placedLast`): that is
  * AGAIN, the cards stay docked. DONE, CANCEL or Esc end it, and you are back
  * in MAIN, TERRAIN's own way back kept.
@@ -47,7 +47,7 @@ import type { Position } from '../lib/space'
 /** The line over the hotbar while a typed slot is chosen in MAIN, and PLACE's answer there. */
 export const PLACE_IN_VIEW = 'PLACE THIS IN VIEW'
 /** The line over the hotbar when a block slot is chosen in VIEW. */
-export const BLOCKS_FIRST_PERSON = 'BLOCKS PLACE IN FIRST PERSON'
+export const BLOCKS_FIRST_PERSON = 'TOOLS AND BLOCKS WORK IN FIRST PERSON'
 
 /** What a typed slot points at, resolved: its name, and whether it is still there to place. */
 export interface HeldThing {

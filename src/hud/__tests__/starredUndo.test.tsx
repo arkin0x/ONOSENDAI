@@ -3,9 +3,13 @@
  * PLACES rows already do: the POSITION panel's STARRED PLACES ×, and a scene star's card's UNSTAR.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// ConfirmModal portals into document.body: rendered in place here, as the other modal tests do.
+vi.mock('react-dom', async (importOriginal) => ({ ...(await importOriginal<typeof import('react-dom')>()), createPortal: (el: unknown) => el }))
 
 ;(globalThis as { window?: unknown }).window ??= globalThis
+;(globalThis as { document?: unknown }).document ??= { addEventListener: () => undefined, removeEventListener: () => undefined, body: { nodeType: 1 } }
 ;(globalThis as { addEventListener?: unknown }).addEventListener ??= () => {}
 ;(globalThis as { removeEventListener?: unknown }).removeEventListener ??= () => {}
 if (typeof localStorage === 'undefined') {

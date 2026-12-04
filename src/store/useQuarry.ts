@@ -125,8 +125,9 @@ const BLAST_NUDGE_MS = 5_000
 /** How many times each charge waiting for its chunks was tried (one every BLAST_WAIT_MS: the timers are its clock). */
 const waiting = new Map<number, number>()
 /**
- * The keys of charges that ended on this page (blasted, fizzled, or found blasted by another tab): a read of storage
- * that began before one ended never lights it again (no countdown for a charge already gone).
+ * The keys of charges that ended on this page (blasted, fizzled, gone stale, or found blasted by another tab): a read
+ * of storage, now or later, never lights one again here (no countdown for a charge already gone, nor for one this tab
+ * let go: a fizzle here leaves the stored copy for the tab that armed it, but this tab is done with it).
  */
 const ended = new Set<string>()
 
@@ -169,10 +170,11 @@ function fizzle(c: ArmedCharge): void {
   const fuse = fuses.get(c.id)
   fuses.delete(c.id)
   waiting.delete(c.id)
+  ended.add(c.key)
   if (fuse) { clearTimeout(fuse.timer); fuse.stop() }
-  // Read back here: its row stays, so a field of its identity and plane here lights it again while it burns.
+  // Read back here: its row stays for the tab that armed it (this tab never lights it again: `ended`).
   if (c.restored) keeping.delete(c.key)
-  else { ended.add(c.key); forget(c.owner, c.key) }
+  else forget(c.owner, c.key)
 }
 
 /** A charge's fuse lit: its blast tried in `wait` ms, its beeps from `beeps` (ms from now). */
@@ -303,13 +305,16 @@ export const useQuarry = create<QuarryState>((set, get) => ({
     fuses.delete(id)
     if (fuse) clearTimeout(fuse.timer)
     if (!charge) return
-    // Gone from here; `taken` when its row is gone too (blasted here or by another tab), so no later read lights it again.
-    const gone = (taken = true): void => { if (taken) ended.add(charge.key); waiting.delete(id); set({ charges: get().charges.filter((c) => c.id !== id) }) }
+    // Gone from here, for good: no later read of storage lights it again in this tab.
+    const gone = (): void => { ended.add(charge.key); waiting.delete(id); set({ charges: get().charges.filter((c) => c.id !== id) }) }
     const mine = (s: TerrainSession | null): s is TerrainSession => !!s && s.owner === charge.owner && onScreen() === charge.owner && s.plane === charge.plane
+    // A tab asleep or throttled past its fuse's end by more than KEPT_STALE_MS (by the wall clock): out with a word,
+    // never a late blast (the same rule as a charge read back from storage).
+    if (keptStale(charge.armedWall, Date.now())) { fuse?.stop(); goOut(charge); return }
     // The identity on screen at the fuse's end, the field's and the plane: all the charge's, or it fizzles (review of #952).
     if (!mine(terrainSession)) {
       fuse?.stop()
-      gone(false)
+      gone()
       fizzle(charge)
       useTerrain.getState().say(FIZZLED)
       return
@@ -324,7 +329,7 @@ export const useQuarry = create<QuarryState>((set, get) => ({
       const x = exactOffset(charge.x, o.x), y = exactOffset(charge.y, o.y), z = exactOffset(charge.z, o.z)
       return x === null || y === null || z === null ? null : [x, y, z]
     }
-    const far = (): void => { fuse?.stop(); gone(false); fizzle(charge); useTerrain.getState().say(FIZZLED_FAR) }
+    const far = (): void => { fuse?.stop(); gone(); fizzle(charge); useTerrain.getState().say(FIZZLED_FAR) }
     const first = centreIn(terrainSession)
     if (!first) { far(); return }
     if (!blastReady(terrainSession, blastCells(first))) { putOff(charge); return }
@@ -482,6 +487,29 @@ function restoreCharges(s: TerrainSession, raw: unknown): void {
   // Their chunks loaded, wherever you are.
   void syncTerrain()
 }
+
+/**
+ * A charge burning here gone stale (lib/terrain/quarry.ts keptStale: the tab slept or was throttled past its fuse's
+ * end): gone at once with a word, its beeps stopped and its row taken (whichever tab armed it), and never blasted.
+ */
+function goOut(c: ArmedCharge): void {
+  const fuse = fuses.get(c.id)
+  fuses.delete(c.id)
+  waiting.delete(c.id)
+  if (fuse) { clearTimeout(fuse.timer); fuse.stop() }
+  useQuarry.setState({ charges: useQuarry.getState().charges.filter((x) => x.id !== c.id) })
+  forget(c.owner, c.key)
+  ended.add(c.key)
+  useTerrain.getState().say(FIZZLED_STALE)
+}
+
+/** Every charge burning here checked against the wall clock: one past its fuse's end by more than KEPT_STALE_MS goes out (goOut). */
+export function sweepStaleCharges(now = Date.now()): void {
+  for (const c of useQuarry.getState().charges) if (keptStale(c.armedWall, now)) goOut(c)
+}
+
+// A tab coming back from sleep or the background: its stale charges go out at once, before any late fuse fires.
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sweepStaleCharges() })
 
 /** A stale kept charge (lib/terrain/quarry.ts keptStale) let go: its row taken, and a word if this tab took it. */
 function goStale(s: TerrainSession, key: string): void {

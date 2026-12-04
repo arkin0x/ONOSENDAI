@@ -26,8 +26,9 @@
  *     the ride went to) lines up the last mile once you land.
  *
  * The goal goes when its ride destination is cleared (CLEAR DESTINATION) or
- * replaced, when a set is refused, when X recalls the cursor from it, and
- * when the identity changes.
+ * replaced, when a set is refused, when X recalls the cursor from it, when
+ * the identity changes, and (a PLOT from SAVED) the first time you stand in
+ * its chunk: the marker has done its work and never comes back.
  */
 
 import { create } from 'zustand'
@@ -57,6 +58,13 @@ export interface Goal {
   arrived?: number
   /** The last mile was lined up: once per goal. */
   landed?: boolean
+  /** Set by SAVED's PLOT (terrain/savedActs.ts plotTo): its spot is marked on screen (hooks/useTargets.ts). */
+  plotted?: boolean
+}
+
+/** Whether you stand in the chunk of a plotted spot (or on the spot itself): its marker has done its work. */
+export function plotReached(target: Position, plane: number, here: Position, herePlane: number): boolean {
+  return plane === herePlane && target.x >> 5n === here.x >> 5n && target.y >> 5n === here.y >> 5n && target.z >> 5n === here.z >> 5n
 }
 
 /** How long something set by itself after a press may wait: the sync, or a quiet moment after landing. */
@@ -259,6 +267,8 @@ useCyberspace.subscribe((s, prev) => {
   if (!goal) return
   // Another identity: its goal is not yours.
   if (s.identity.pubkey !== prev.identity.pubkey) { useGoal.setState({ goal: null }); return }
+  // A PLOT reached: you stand in its chunk, so the goal goes and its marker with it (walking back out brings neither back).
+  if (goal.plotted && plotReached(goal.target, goal.plane, s.position, s.headPlane)) { useGoal.setState({ goal: null }); return }
   const moved = !samePosition(s.position, prev.position) || s.headPlane !== prev.headPlane
   // X: the cursor called home from the goal, you standing where you were.
   if (!moved && !aiming && samePosition(prev.cursor, goal.target) && prev.plane === goal.plane && samePosition(s.cursor, s.position) && !samePosition(goal.target, s.position)) {

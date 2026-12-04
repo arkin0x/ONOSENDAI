@@ -10,7 +10,7 @@
  * |---|---|---|
  * | 1 | MENU | App's own menu button, moved here in TERRAIN by styles.css; this row draws its plate |
  * | 2 | CHAT | ChatDock's folded chip, moved here likewise; this row draws its plate |
- * | 3 | the star: SAVED CHUNKS | terrain/savedChunksUi.ts (G + Space) |
+ * | 3 | the star: SAVED (T), gold while where you are is saved | terrain/savedChunksUi.ts (T, G + Space) |
  * | 4 and 5 | empty, kept so nothing moves: VIEW is MAIN's only mode button (owner, 2026-12-03); in VIEW the mode button stands here | hud/TouchControls.tsx |
  * | 6 | STOP, only while the walk is still being proved | the pad's STOP (store/useWalk.ts stopPressed) |
  * | 7 | BAG (I), out of the hotbar | the inventory sheet (useTerrain setSheet) |
@@ -31,6 +31,7 @@ import { useWalk } from '../store/useWalk'
 import { useCyberspace } from '../store/useCyberspace'
 import { pressView } from '../store/viewToggle'
 import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
+import { useHereSaved } from './savedHere'
 import { useRevealClass } from '../newcomer/useNewcomer'
 import { noCallout } from '../hooks/useRepeatable'
 import { Key } from './TerrainKey'
@@ -74,19 +75,26 @@ function DockBack(): JSX.Element {
   return <span className="terraindock__cell terraindock__cell--back" aria-hidden />
 }
 
-/** The star: SAVED open on CHUNKS, or shut; lit while open (terrain/SavedChunks.tsx). */
-function DockStar(): JSX.Element {
+/**
+ * The star: SAVED open or shut (T), outlined while open (terrain/SavedChunks.tsx). Gold only while the chunk you are
+ * in or the gibson you stand on is saved (owner, 2026-12-03: "The STAR button in MAIN should only be yellow if the
+ * chunk you are in or the coordinate you are on is saved"; terrain/savedHere.ts useHereSaved).
+ */
+export function DockStar(): JSX.Element {
   const open = useSavedChunksUi((s) => s.open)
+  // Again whenever where you are moves, or a chunk or place is saved or removed (one rule for every star).
+  const { saved } = useHereSaved()
   return (
     <button
       type="button"
-      className={`terraindock__btn terraindock__btn--star chamfered${open ? ' is-on' : ''}`}
+      className={`terraindock__btn terraindock__btn--star chamfered${open ? ' is-on' : ''}${saved ? ' is-saved' : ''}`}
       aria-pressed={open}
-      title="Saved chunks and places (G + Space)"
-      aria-label="Saved"
+      title={saved ? 'Saved: where you are is saved. Saved chunks and places (T)' : 'Saved chunks and places (T)'}
+      aria-label={saved ? 'Saved, where you are is saved (T)' : 'Saved (T)'}
       onClick={(e) => { e.currentTarget.blur(); toggleSavedChunks() }}
     >
-      <Star size={18} strokeWidth={2} aria-hidden />
+      <Star size={18} strokeWidth={2} fill={saved ? 'currentColor' : 'none'} aria-hidden />
+      <Key desktop>T</Key>
     </button>
   )
 }

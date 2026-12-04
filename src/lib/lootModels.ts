@@ -97,9 +97,9 @@ function box(b: Build, lo: [number, number, number], hi: [number, number, number
   quad(b, v[1], v[2], v[6], v[5], col) // +x
 }
 
-/** A box from `lo` to `hi` with a colour per side: front (+z), back (-z), and the four edges. */
-function slab(b: Build, lo: [number, number, number], hi: [number, number, number], front: RGB, back: RGB, edge: RGB): void {
-  const p = (x: number, y: number, z: number): number => point(b, [x ? hi[0] : lo[0], y ? hi[1] : lo[1], z ? hi[2] : lo[2]], edge)
+/** A box from `lo` to `hi` with a colour per side: front (+z), back (-z), and the four edges; its corners' points in `dot`. */
+function slab(b: Build, lo: [number, number, number], hi: [number, number, number], front: RGB, back: RGB, edge: RGB, dot: RGB = edge): void {
+  const p = (x: number, y: number, z: number): number => point(b, [x ? hi[0] : lo[0], y ? hi[1] : lo[1], z ? hi[2] : lo[2]], dot)
   const v = [p(0, 0, 0), p(1, 0, 0), p(1, 1, 0), p(0, 1, 0), p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)]
   quad(b, v[0], v[3], v[2], v[1], back) // -z
   quad(b, v[4], v[5], v[6], v[7], front) // +z
@@ -109,11 +109,11 @@ function slab(b: Build, lo: [number, number, number], hi: [number, number, numbe
   quad(b, v[1], v[2], v[6], v[5], edge) // +x
 }
 
-/** A prism along Y from y0 to y1 about (cx, cz), `sides` round at `radius`, capped: a blueprint's roll. */
-function prismY(b: Build, cx: number, cz: number, y0: number, y1: number, radius: number, sides: number, side: (i: number) => RGB, cap: RGB): void {
+/** A prism along Y from y0 to y1 about (cx, cz), `sides` round at `radius`, capped: a blueprint's roll. Its points in `dot`. */
+function prismY(b: Build, cx: number, cz: number, y0: number, y1: number, radius: number, sides: number, side: (i: number) => RGB, cap: RGB, dot: RGB = cap): void {
   const ring = (y: number): number[] => Array.from({ length: sides }, (_, i) => {
     const a = (i / sides) * Math.PI * 2 + Math.PI / sides
-    return point(b, [cx + radius * Math.cos(a), y, cz + radius * Math.sin(a)], cap)
+    return point(b, [cx + radius * Math.cos(a), y, cz + radius * Math.sin(a)], dot)
   })
   const r0 = ring(y0), r1 = ring(y1)
   for (let i = 0; i < sides; i++) {
@@ -190,9 +190,11 @@ export const SHEET = { x0: -0.36, x1: 0.46, y0: -0.3, y1: 0.3, front: 0.008, rol
 /** A blueprint: a cyanotype sheet unrolled from a roll on its left, white paper at its edges and the roll's ends. */
 export function blueprintModel(): ShardModel {
   const b = build()
-  slab(b, [SHEET.x0 - 0.02, SHEET.y0, -SHEET.front], [SHEET.x1, SHEET.y1, SHEET.front], CYAN_BLUE, CYAN_DEEP, PAPER_WHITE)
+  // Its points (the dots every object wears, which glow) in the roll's blue, never white: white dots bloomed the
+  // whole sheet pale (review of #1126).
+  slab(b, [SHEET.x0 - 0.02, SHEET.y0, -SHEET.front], [SHEET.x1, SHEET.y1, SHEET.front], CYAN_BLUE, CYAN_DEEP, PAPER_WHITE, CYAN_LIGHT)
   // The roll stands a little proud of the sheet's ends, so it reads as paper still wound up.
-  prismY(b, SHEET.rollX, 0, SHEET.y0 - 0.015, SHEET.y1 + 0.015, SHEET.rollR, 8, (i) => (i % 2 ? CYAN_LIGHT : CYAN_BLUE), PAPER_WHITE)
+  prismY(b, SHEET.rollX, 0, SHEET.y0 - 0.015, SHEET.y1 + 0.015, SHEET.rollR, 8, (i) => (i % 2 ? CYAN_LIGHT : CYAN_BLUE), PAPER_WHITE, CYAN_LIGHT)
   return shardOf(b, 'loot:blueprint', 'Blueprint')
 }
 

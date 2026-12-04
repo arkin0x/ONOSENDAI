@@ -14,8 +14,8 @@
  * the sheet's own, not shared: the chest's dim (BuildOccluders) and the calm
  * fade (ChestLoot) write onto the materials inside the chest, from the share
  * kept on each (`userData.share`), and a shared one would fade every sheet.
- * Lines are not tagged out of the bloom, so they glow faintly white over the
- * blue as a lit drafting table would.
+ * The lines are kept out of the bloom (shardFaces NO_BLOOM_BLEND), as the
+ * sheet's faces are, so the blue survives and the lines read as ink.
  */
 
 import { useEffect, useMemo } from 'react'
@@ -24,11 +24,12 @@ import type { NostrEvent } from '../lib/events'
 import { SHEET } from '../lib/lootModels'
 import { drawingLines, frameLines, gridLines } from '../lib/blueprintSheet'
 import { finderView, readRecord } from '../lib/blueprint/format'
+import { NO_BLOOM_BLEND } from './shardFaces'
 
 /** The lines' white: the paper's, a touch of blue in it. */
 export const SHEET_LINE = '#d4e8ff'
 /** Each layer's share of full opacity: the fine grid faint, the drawing's outline strong. */
-export const SHEET_SHARES = { fine: 0.09, strong: 0.2, frame: 0.45, inner: 0.28, outline: 0.75 } as const
+export const SHEET_SHARES = { fine: 0.14, strong: 0.3, frame: 0.6, inner: 0.38, outline: 0.92 } as const
 /** How far in front of the sheet's face the lines sit, in model units: clear of it at any angle, too little to see. */
 const LIFT = 0.004
 
@@ -75,19 +76,31 @@ export function drawingOf(record: NostrEvent): { outline: BufferGeometry; inner:
 
 type Layer = keyof typeof SHEET_SHARES
 
+/**
+ * One sheet's line materials at the chest's `dim`. Each keeps its share of
+ * full opacity with the dim in it (`userData.share`), as ShardMesh does, since
+ * the chest's fade (BuildOccluders fadeMaterial) and the calm fade
+ * (WorldShards breatheMaterial) scale that share: without the dim in it the
+ * lines brightened up to five times as the chest dimmed (review of #1126).
+ */
+export function sheetMaterials(dim: number): Record<Layer, LineBasicMaterial> {
+  const out = {} as Record<Layer, LineBasicMaterial>
+  for (const k of Object.keys(SHEET_SHARES) as Layer[]) {
+    const share = SHEET_SHARES[k] * dim
+    // Out of the bloom (NO_BLOOM_BLEND): drawn over the sheet's tagged face they keep its tag, so the lines stay
+    // crisp white and the blue stays a deep cyanotype; glowing, they washed the sheet pale (review of #1126).
+    const m = new LineBasicMaterial({ color: SHEET_LINE, transparent: true, opacity: share, toneMapped: false, depthWrite: false, ...NO_BLOOM_BLEND })
+    m.userData.share = share
+    out[k] = m
+  }
+  return out
+}
+
 /** The lines over one sheet: the shared grid and frame, and its record's drawing when it has one. */
 export function BlueprintSheet({ record, dim = 1 }: { record?: NostrEvent; dim?: number }): JSX.Element {
   const geo = sheetGeometries()
   const drawing = useMemo(() => (record ? drawingOf(record) : null), [record])
-  const mats = useMemo(() => {
-    const out = {} as Record<Layer, LineBasicMaterial>
-    for (const k of Object.keys(SHEET_SHARES) as Layer[]) {
-      const m = new LineBasicMaterial({ color: SHEET_LINE, transparent: true, opacity: SHEET_SHARES[k] * dim, toneMapped: false, depthWrite: false })
-      m.userData.share = SHEET_SHARES[k]
-      out[k] = m
-    }
-    return out
-  }, [dim])
+  const mats = useMemo(() => sheetMaterials(dim), [dim])
   useEffect(() => () => { for (const m of Object.values(mats)) m.dispose() }, [mats])
   return (
     <group name="blueprint-sheet">

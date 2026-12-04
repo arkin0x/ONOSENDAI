@@ -19785,22 +19785,41 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: #9fd4ff;
+  color: #fff;
   font-weight: 600;
   letter-spacing: 0.14em;
   vertical-align: bottom;
 }
-.bp-kind > svg { flex: none; }
-/* The row stacks its own grid behind its words and buttons; nothing about its layout changes. */
+.bp-kind > svg { flex: none; color: var(--accent); }
+/* The row stacks its own grid behind its words and buttons; nothing about its layout changes. Its words are white
+   with a dark shadow over the grid. */
 .bp-row { position: relative; isolation: isolate; }
-.bp-row .item__meta { color: rgba(206, 228, 255, 0.78); }
+.bp-row .item__name, .bp-row .item__meta { color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); }
+/* A refusal under the row reads on a dark backing, never red straight on the grid. */
+.bp-row > .held__refusal { justify-self: start; padding: 3px 8px 3px 22px; background: rgba(4, 9, 15, 0.88); }
+/* The focus flash (ITEMS opened at this row) drawn over the grid, not under it: the row's own background is
+   painted beneath its grid, so the flash is a layer of its own above it. */
+.bp-row.held__row--focus { animation: none; }
+.bp-row.held__row--focus::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  animation: held-row-focus 1.8s ease-out 1 forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bp-row.held__row--focus { background-color: transparent; }
+  .bp-row.held__row--focus::after { animation: none; background-color: rgba(0, 229, 255, 0.1); }
+}
 /* The drafting sheet: a fine grid every 10px and a strong one every 40px over cyanotype blue, a
    ruler's ticks along the top, strongest under the picture and faded out by the buttons (the mask),
-   so white words read over all of it. A little past the row's own edges, cut at the house chamfer. */
+   so white words read over all of it. Exactly the row's own box (a wider one scrolled DISCOVERED NEARBY
+   sideways, review of #1126), cut at the house chamfer. */
 .bp-row__grid {
   --chamfer: 12px;
   position: absolute;
-  inset: 0 -6px;
+  inset: 0;
   z-index: -1;
   pointer-events: none;
   background:

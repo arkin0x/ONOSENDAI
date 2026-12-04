@@ -1117,12 +1117,15 @@ let lookFollow: ReturnType<typeof setTimeout> | null = null
 let lookLinger: ReturnType<typeof setTimeout> | null = null
 /**
  * The field gone from the scene (scene/TerrainLayer.tsx unmounts): no follow or linger sync waits on a look centre
- * that is gone. `had` (there was one): one sync, so the chunks held for it go.
+ * that is gone. `had` (there was one), or chunks still held for one: one sync, so they go.
  */
 export function lookGone(had: boolean): void {
+  // None kept for it either: a sync under way works out what it keeps (and its linger) from this, all at once.
+  const kept = lookHeld.size > 0
+  lookHeld.clear()
   if (lookFollow) { clearTimeout(lookFollow); lookFollow = null }
   if (lookLinger) { clearTimeout(lookLinger); lookLinger = null }
-  if (had) void syncTerrain()
+  if (had || kept) void syncTerrain()
 }
 
 /** Chunks built for the look centre alone (build forLook): built again once the chunks round you reach them, as yours. */

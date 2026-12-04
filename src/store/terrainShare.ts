@@ -541,7 +541,8 @@ function db(): IDBDatabase | null {
   return host?.field()?.db ?? null
 }
 
-async function rowOf(s: Session, key: string): Promise<ShareRow> {
+/** A chunk's row, read from the device once. `wait` false: changes kept in it do not wait to be published (prepareChunk). */
+async function rowOf(s: Session, key: string, wait = true): Promise<ShareRow> {
   const have = s.rows.get(key)
   if (have) return have
   let p = s.loading.get(key)
@@ -561,7 +562,7 @@ async function rowOf(s: Session, key: string): Promise<ShareRow> {
       }
       // Chunks built before sharing existed are not published on their own: the first change made in one shares it (ruling A).
       s.rows.set(key, row)
-      if (row.dirty && !s.waiting.has(key)) s.waiting.set(key, 1)
+      if (wait && row.dirty && !s.waiting.has(key)) s.waiting.set(key, 1)
       return row
     })()
     s.loading.set(key, p)
@@ -602,13 +603,17 @@ function saveRow(s: Session, key: string, row: ShareRow): void {
   void putMany(d, META, [{ key: rowKey(s.owner, key), value: { dirty: row.dirty, explicit: row.explicit, carried: row.carried } }, { key: pubKey(s.owner, key), value: pub }]).catch(() => { /* kept in memory */ })
 }
 
-/** Read a chunk's row before it is drawn. */
-export async function prepareChunk(key: string): Promise<void> {
+/**
+ * Read a chunk's row before it is drawn. `schedule` false (a chunk drawn only because the camera looks there,
+ * terrain/lookCentre.ts): its changes kept from before do not wait to be published from here; they do once the chunks
+ * round you reach it.
+ */
+export async function prepareChunk(key: string, schedule = true): Promise<void> {
   const s = sessionFor()
   if (!s) return
-  const row = await rowOf(s, key)
+  const row = await rowOf(s, key, schedule)
   // Changes kept from before (another visit, or a chunk let go while they waited) wait again now it is here.
-  if (row.dirty && !s.waiting.has(key)) { s.waiting.set(key, 1); arm(s); say(s) }
+  if (schedule && row.dirty && !s.waiting.has(key)) { s.waiting.set(key, 1); arm(s); say(s) }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

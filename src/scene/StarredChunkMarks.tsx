@@ -6,7 +6,8 @@
  * - THE OUTLINES. A saved chunk within NEAR_CHUNKS of the chunk you are in
  *   shows its twelve edges faintly in gold. The one you are in is lit
  *   brighter, with a stronger glow, and the one being guided to
- *   breathes. The visual language is SurveyGlow's (the chunk's edges as one
+ *   between the two, held steady (a breath would keep a still view at the
+ *   display's full rate, lib/frameGate.ts). The visual language is SurveyGlow's (the chunk's edges as one
  *   screen-space line, a wide faint line under it for the glow, a hair
  *   outside the chunk so it never fights the blocks on its border), in the
  *   saved chunk's gold instead of the SURVEY hold's mint. No filled faces:
@@ -76,7 +77,7 @@ const STAR_SIZE = 9
 export const BEACON_FAR = 1500
 /** The beacon is never shorter on screen than this share of its distance (about a fifth of a phone's height). */
 export const BEACON_MIN_SHARE = 0.32
-/** One breath of the beacon and of the guided chunk's outline, ms. */
+/** One breath of the beacon's beams, ms. */
 const BREATH_MS = 2400
 /** How often the chunks near you are looked for, ms. */
 const LOOK_MS = 250
@@ -118,15 +119,26 @@ export function flowAlpha(t: number): number {
   return Math.pow(Math.max(0, 1 - t), 1.2) * ss(1, 0.85, t) * ss(0, 0.06, t)
 }
 
-/** All six beams as one geometry: each a cylinder from the origin out along its way, `length` long. */
+/** The five beams other than the one going up: this share of its width and of its light, so they read as subtle. */
+export const SIDE_BEAM_WIDTH = 0.5
+export const SIDE_BEAM_LIGHT = 0.6
+
+/**
+ * All six beams as one geometry: each a cylinder from the origin out along its way, `length` long. The one going up
+ * keeps the full width; the other five are SIDE_BEAM_WIDTH of it. `aLight` carries each beam's share of the light
+ * (1 going up, SIDE_BEAM_LIGHT for the rest), read by pillarMaterial.
+ */
 export function beamGeometry(radiusFoot: number, radiusEnd: number, length: number, segments: number): BufferGeometry {
   const up = new Vector3(0, 1, 0)
   const turn = new Quaternion()
   const parts = BEAM_DIRS.map(([x, y, z]) => {
+    const side = !(x === 0 && y === 1 && z === 0)
+    const k = side ? SIDE_BEAM_WIDTH : 1
     // Open ended, foot at the origin, rising along +Y; uv.y is 0 at the foot and 1 at the far end.
-    const g = new CylinderGeometry(radiusEnd, radiusFoot, length, segments, 1, true)
+    const g = new CylinderGeometry(radiusEnd * k, radiusFoot * k, length, segments, 1, true)
     g.translate(0, length / 2, 0)
     g.applyQuaternion(turn.setFromUnitVectors(up, new Vector3(x, y, z)))
+    g.setAttribute('aLight', new BufferAttribute(new Float32Array(g.getAttribute('position').count).fill(side ? SIDE_BEAM_LIGHT : 1), 1))
     return g
   })
   const merged = mergeGeometries(parts)
@@ -235,12 +247,15 @@ export function starShape(r: number, inner = 0.42): Shape {
   return s
 }
 
+/** A beam's pixel fainter than this is not drawn at all (on a phone, the wide faint glow is most of the fill). */
+export const BEAM_DISCARD_ALPHA = 0.004
+
 /** The pillar's light: bright at its foot and along its axis, fading up its height and out to its sides. */
 function pillarMaterial(color: string, strength: number): ShaderMaterial {
   return new ShaderMaterial({
     uniforms: { uColor: { value: new Color(color) }, uOpacity: { value: 0 }, uStrength: { value: strength } },
-    vertexShader: 'varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying float vDepth; void main() { vUv = uv; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); vDepth = -mv.z; gl_Position = projectionMatrix * mv; }',
-    fragmentShader: `uniform vec3 uColor; uniform float uOpacity; uniform float uStrength; varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying float vDepth; void main() { float up = pow(1.0 - vUv.y, 1.6); float edge = pow(abs(dot(vN, vV)), 1.4); gl_FragColor = vec4(uColor, uOpacity * uStrength * up * edge * smoothstep(${NEAR_FADE[0].toFixed(1)}, ${NEAR_FADE[1].toFixed(1)}, vDepth)); }`,
+    vertexShader: 'attribute float aLight; varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying float vDepth; varying float vLight; void main() { vUv = uv; vLight = aLight; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); vDepth = -mv.z; gl_Position = projectionMatrix * mv; }',
+    fragmentShader: `uniform vec3 uColor; uniform float uOpacity; uniform float uStrength; varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying float vDepth; varying float vLight; void main() { float up = pow(1.0 - vUv.y, 1.6); float edge = pow(abs(dot(vN, vV)), 1.4); float a = uOpacity * uStrength * vLight * up * edge * smoothstep(${NEAR_FADE[0].toFixed(1)}, ${NEAR_FADE[1].toFixed(1)}, vDepth); if (a < ${BEAM_DISCARD_ALPHA}) discard; gl_FragColor = vec4(uColor, a); }`,
     transparent: true,
     depthWrite: false,
     depthTest: true,
@@ -407,7 +422,8 @@ export function StarredChunkMarks({ axes }: { axes: ViewAxes }): JSX.Element {
       const slot = parts.slots[i]
       if (i >= nr.n) { slot.group.visible = false; continue }
       const look = i === nr.here ? LOOK.here : i === nr.guided ? LOOK.guided : LOOK.near
-      const lift = i === nr.guided ? 0.7 + 0.3 * breath : 1
+      // Steady: a breath here (a material the idle gate reads) would hold a still view near it at full rate (lib/frameGate.ts).
+      const lift = 1
       slot.edges.opacity = look.edge * lift
       slot.halo.opacity = look.halo * lift
       sizeOutline(slot.edges, state.size)

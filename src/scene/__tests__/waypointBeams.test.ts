@@ -11,8 +11,9 @@
 
 import { describe, expect, it } from 'vitest'
 import { Mesh, MeshBasicMaterial, Points, Scene, PerspectiveCamera, BoxGeometry, Vector3 } from 'three'
-import { BEACON_HEIGHT, BEAM_DIRS, FLOW_PER_BEAM, FLOW_PERIOD_S, beamGeometry, flowAlpha, flowGeometry, flowMaterial, flowT } from '../StarredChunkMarks'
+import { BEACON_HEIGHT, BEAM_DIRS, BEAM_DISCARD_ALPHA, SIDE_BEAM_LIGHT, SIDE_BEAM_WIDTH, FLOW_PER_BEAM, FLOW_PERIOD_S, beamGeometry, flowAlpha, flowGeometry, flowMaterial, flowT } from '../StarredChunkMarks'
 import { sceneStamp } from '../../lib/frameGate'
+import { readFileSync } from 'node:fs'
 
 describe('six beams', () => {
   it('one along each axis each way: +X, -X, +Y, -Y, +Z, -Z', () => {
@@ -43,6 +44,36 @@ describe('six beams', () => {
       }
       expect(ends.size).toBe(6)
     } finally { g.dispose() }
+  })
+})
+
+describe('subtle on a phone', () => {
+  it('the five beams other than the one going up are narrower and fainter, in the same one geometry', () => {
+    const g = beamGeometry(2, 2, BEACON_HEIGHT, 8)
+    try {
+      const pos = g.getAttribute('position'), light = g.getAttribute('aLight')
+      expect(light.count).toBe(pos.count)
+      const p = new Vector3()
+      let upR = 0, sideR = 0
+      for (let i = 0; i < pos.count; i++) {
+        p.fromBufferAttribute(pos, i)
+        const ax = [Math.abs(p.x), Math.abs(p.y), Math.abs(p.z)]
+        const along = ax.indexOf(Math.max(...ax))
+        if (ax[along] < 4) continue
+        const r = Math.hypot(...ax.filter((_, k) => k !== along))
+        if (along === 1 && p.y > 0) { upR = Math.max(upR, r); expect(light.getX(i)).toBe(1) }
+        else { sideR = Math.max(sideR, r); expect(light.getX(i)).toBeCloseTo(SIDE_BEAM_LIGHT, 6) }
+      }
+      expect(sideR).toBeCloseTo(upR * SIDE_BEAM_WIDTH, 3)
+    } finally { g.dispose() }
+  })
+
+  it('a beam\'s faintest pixels are not drawn, and the guided chunk\'s outline holds steady', () => {
+    const src = readFileSync(new URL('../StarredChunkMarks.tsx', import.meta.url), 'utf8')
+    expect(BEAM_DISCARD_ALPHA).toBeGreaterThan(0)
+    expect(src).toContain('if (a < ${BEAM_DISCARD_ALPHA}) discard;')
+    expect(src).not.toMatch(/lift = i === nr\.guided \? [^\n]*breath/)
+    expect(src).toContain('const lift = 1')
   })
 })
 

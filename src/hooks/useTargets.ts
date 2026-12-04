@@ -12,10 +12,9 @@ import { EARTH } from '../lib/palette'
 import { targetColor, type CyberTarget } from '../lib/targets'
 import { usePresence } from '../store/usePresence'
 import { samePosition, useCyberspace } from '../store/useCyberspace'
-import type { Position } from '../lib/space'
 import { useMutes } from '../store/useMutes'
 import { useStarredChunks } from '../store/starredChunks'
-import { useGoal } from '../store/useGoal'
+import { plotReached, useGoal } from '../store/useGoal'
 import { parseChunkKey } from '../lib/terrain/coords'
 import { STAR_GOLD, chunkCentre, chunkName } from '../lib/terrain/starredChunk'
 import { AVATAR_REACH, avatarDrawnInView } from '../scene/avatarInView'
@@ -40,11 +39,6 @@ export function onEarth(focus: { position: { x: bigint; y: bigint; z: bigint }; 
   const reach = 1n << 57n
   const near = (v: bigint): boolean => (v > EARTH_CENTRE ? v - EARTH_CENTRE : EARTH_CENTRE - v) <= reach
   return near(focus.position.x) && near(focus.position.y) && near(focus.position.z)
-}
-
-/** Whether you stand in the chunk of a plotted spot (or on the spot itself): its marker has done its work. */
-export function plotReached(target: Position, plane: number, here: Position, herePlane: number): boolean {
-  return plane === herePlane && target.x >> 5n === here.x >> 5n && target.y >> 5n === here.y >> 5n && target.z >> 5n === here.z >> 5n
 }
 
 export function useTargets(): CyberTarget[] {

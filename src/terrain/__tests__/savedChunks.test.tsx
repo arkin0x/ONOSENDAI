@@ -357,17 +357,24 @@ describe('SAVED CHUNKS', () => {
       const h = mountHook(() => useTargets(), {})
       try {
         expect(h.current().find((x) => x.id === 'plot')).toMatchObject({ color: STAR_GOLD, label: 'GLOWCORE ×2, CINDERROCK ×40', at: centre })
-        // Standing in its chunk, the marker has done its work.
-        useCyberspace.setState({ position: { ...centre }, cursor: { ...centre } })
-        await new Promise((r) => setTimeout(r, 10))
-        expect(h.current().some((x) => x.id === 'plot')).toBe(false)
-        useCyberspace.setState({ position: head, cursor: head })
-        await new Promise((r) => setTimeout(r, 10))
         // Not twice where the chunk's TARGET already points.
         useStarredChunks.setState({ guide: { key, waypoint: false, hud: true } })
         await new Promise((r) => setTimeout(r, 10))
         expect(h.current().some((x) => x.id === 'plot')).toBe(false)
         expect(h.current().some((x) => x.id === 'starred-chunk')).toBe(true)
+        useStarredChunks.setState({ guide: null })
+        await new Promise((r) => setTimeout(r, 10))
+        expect(h.current().some((x) => x.id === 'plot')).toBe(true)
+        // Standing in its chunk, the marker has done its work: the goal goes.
+        useCyberspace.setState({ position: { ...centre }, cursor: { ...centre } })
+        await new Promise((r) => setTimeout(r, 10))
+        expect(h.current().some((x) => x.id === 'plot')).toBe(false)
+        expect(useGoal.getState().goal).toBeNull()
+        // Walking back out never brings it back (review of #1113, round 2).
+        useCyberspace.setState({ position: head, cursor: head })
+        await new Promise((r) => setTimeout(r, 10))
+        expect(h.current().some((x) => x.id === 'plot')).toBe(false)
+        expect(useGoal.getState().goal).toBeNull()
       } finally { await h.unmount() }
     } finally {
       await m.unmount()

@@ -27,7 +27,7 @@ vi.mock('../../lib/events', async (importOriginal) => {
 
 import { ACTION_KIND, spawnTemplate, type NostrEvent } from '../../lib/events'
 import { withoutLosingSpawns } from '../../lib/chainOrphans'
-import { useCyberspace } from '../useCyberspace'
+import { setMarkFlusher, useCyberspace } from '../useCyberspace'
 import { placeSpawn } from '../fixtures/placeSpawn'
 
 const S = () => useCyberspace.getState()
@@ -90,6 +90,21 @@ describe('spawns older than the chain in hand', () => {
     expect(S().forkNotice).toBeNull()
   })
 
+  it('nor does it write the publish marks inside the relay message: nothing new of this identity\'s came', () => {
+    const [spawn, , second] = S().events
+    let flushed = 0
+    setMarkFlusher(() => { flushed++ })
+    try {
+      S().adoptChain([spawnAt(hex(0x51), spawn.created_at - 500), spawnAt(hex(0x52), spawn.created_at - 100), spawn, second])
+      expect(flushed).toBe(0)
+      // A move not in hand still writes them first, as before.
+      S().adoptChain([spawnAt(hex(0x51), spawn.created_at - 500), hop(hex(4), second.id, spawn.id, spawn.created_at + 40, hex(0xdd))])
+      expect(flushed).toBe(1)
+    } finally {
+      setMarkFlusher(null)
+    }
+  })
+
   it('a newer spawn among them still takes over', () => {
     const [spawn] = S().events
     const respawn = spawnAt(hex(0x60), spawn.created_at + 100)
@@ -105,7 +120,7 @@ describe('spawns older than the chain in hand', () => {
     expect(S().prevEventId).toBe(theirs.id)
   })
 
-  it('a same-second spawn loses on the smaller id and wins on the larger (NIP-01 ordering)', () => {
+  it('a same-second spawn loses on the smaller id and wins on the larger (CYBERSPACE_V2.md §8.7.3 rule 1)', () => {
     const spawn = S().events[0]
     const smaller = spawnAt('0'.repeat(64), spawn.created_at)
     const larger = spawnAt('f'.repeat(64), spawn.created_at)

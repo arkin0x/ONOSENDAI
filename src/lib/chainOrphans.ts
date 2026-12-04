@@ -30,8 +30,8 @@ const idSets = new WeakMap<readonly NostrEvent[], ReadonlySet<string>>()
 
 /**
  * `incoming` without the spawns that lose to `spawn`, the first event of the
- * chain in hand (§8.7.3 rule 1: the newest spawn wins, a tie to the larger
- * id). Such a spawn starts a chain the identity has already left, so building
+ * chain in hand (CYBERSPACE_V2.md §8.7.3 rule 1: the newest spawn wins, the
+ * largest created_at, and of two in the same second the larger event id). Such a spawn starts a chain the identity has already left, so building
  * the chain with it gives the chain in hand. Every head look asked of the
  * relays hands back every spawn the identity ever signed (chains.ts
  * spawnsFilter), and before this each of those answers missed adoptChain's

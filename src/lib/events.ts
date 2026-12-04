@@ -990,7 +990,7 @@ function readLink(ev: NostrEvent): ActionLink | null {
   return { id: ev.id, pubkey: ev.pubkey, createdAt: ev.created_at, name, genesisId, previousId }
 }
 
-/** Newest first, ties broken by id, the NIP-01 ordering. */
+/** Newest first, and of two in the same second the larger id first (CYBERSPACE_V2.md §8.7.3 rule 1). Not NIP-01's order, which keeps the lowest id. */
 function newer(a: { createdAt: number; id: string }, b: { createdAt: number; id: string }): number {
   if (a.createdAt !== b.createdAt) return b.createdAt - a.createdAt
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0
@@ -1000,7 +1000,7 @@ function newer(a: { createdAt: number; id: string }, b: { createdAt: number; id:
  * The newest spawn among `events` (§8.7.3 rule 1), valid or not: every
  * kind:3333 event carrying `["A", "spawn"]`, even beside another `A` tag
  * (which then makes it invalid, §8.8), newest first, ties to the larger id
- * (NIP-01). An invalid newest spawn still wins, and there is no
+ * (CYBERSPACE_V2.md §8.7.3 rule 1). An invalid newest spawn still wins, and there is no
  * fallback to an older one (arkinox, 2026-10-07, Q7): its chain is dead from
  * the spawn, and buildChain says so rather than quietly reading an older
  * chain the identity has already left. `pubkey`, when given, is whose

@@ -1933,6 +1933,10 @@ export function adoptMayReadMarks(s: { chainConflict: unknown; held: boolean; ev
   }
   return false
 }
+/** The spawn of the chain in hand, its first event, when it is there (adoptChain's old-spawn filter). */
+function spawnInHand(s: { genesisId: string; events: NostrEvent[] }): NostrEvent | undefined {
+  return s.genesisId && s.events[0]?.id === s.genesisId ? s.events[0] : undefined
+}
 export function setMarkFlusher(fn: (() => void) | null): void { markFlusher = fn }
 function flushPublishMarksNow(): void { markFlusher?.() }
 
@@ -8067,7 +8071,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // back a move already in hand (every step's own echo) decides nothing with
     // them, and writing them there would put the publish window back inside
     // that relay's message.
-    if (adoptMayReadMarks(get(), incoming)) flushPublishMarksNow()
+    // Not the old spawns every relay-asked head look carries (withoutLosingSpawns
+    // below): never in hand, each made this look through the whole chain and
+    // write the marks inside that relay's message, for an answer that changes nothing.
+    if (adoptMayReadMarks(get(), withoutLosingSpawns(incoming, spawnInHand(get())))) flushPublishMarksNow()
     const cur = get()
     const me = cur.identity.pubkey
     let mine = incoming.filter((e) => e.pubkey === me)
@@ -8108,8 +8115,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // spawn this identity ever signed: taken out here, an answer of moves
     // already in hand ends at the early return below instead of building the
     // whole chain (lib/chainOrphans.ts withoutLosingSpawns).
-    if (cur.genesisId && cur.events[0]?.id === cur.genesisId) {
-      mine = withoutLosingSpawns(mine, cur.events[0])
+    const spawn = spawnInHand(cur)
+    if (spawn) {
+      mine = withoutLosingSpawns(mine, spawn)
       if (mine.length === 0) return
     }
     // A local commit owns the head while it computes; a relay echo must not

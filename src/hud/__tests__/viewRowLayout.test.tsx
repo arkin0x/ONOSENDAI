@@ -73,6 +73,10 @@ import { TouchControls } from '../TouchControls'
 import { ViewFlyButtons } from '../ViewFlyButtons'
 import { ChatDock } from '../ChatDock'
 import { ViewHotbar } from '../../terrain/Hotbar'
+import { DeployBar } from '../DeployBar'
+import { useShards } from '../../store/useShards'
+import { useBuilder } from '../../store/useBuilder'
+import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useViewToggle } from '../../store/viewToggle'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
@@ -100,6 +104,8 @@ type Box = { name: string; l: number; t: number; r: number; b: number }
 
 let browser: Browser | null = null
 let markup = ''
+/** The same VIEW while placing (#1105's quiet session, store/placeSession.ts): the cards up, the hotbar down. */
+let placingMarkup = ''
 
 beforeAll(async () => {
   await placeSpawn()
@@ -109,7 +115,15 @@ beforeAll(async () => {
   // The cursor off your avatar: HOP HERE and RECALL both up, and the star and GOAL beside CHAT.
   const s = useCyberspace.getState()
   useCyberspace.setState({ cursor: { ...s.cursor, x: s.cursor.x + 4n } })
+  // Past the tour, so a placement is VIEW's quiet session (store/placeSession.ts buildRetired), not BUILD.
+  useNewcomer.setState({ record: { seen: [] } })
   markup = [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
+  useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
+  if (!useBuilder.getState().active || !useBuilder.getState().quiet) throw new Error('the placement is not a quiet session')
+  // As App.tsx draws it while placing: no ChatDock (`!deploying`), the cards up.
+  placingMarkup = [TouchControls, ViewHotbar, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
+    + renderToString(createElement(DeployBar, { pad: true }))
+  useShards.setState({ pending: null })
   if (HAVE_CHROMIUM) browser = await chromium.launch()
 }, 60_000)
 afterAll(async () => { await browser?.close() })
@@ -117,12 +131,12 @@ afterAll(async () => { await browser?.close() })
 type Measured = { boxes: Box[]; rowLeft: number; barLeft: number; plates: Record<string, Box | undefined> }
 
 /** Every part of VIEW's bottom on screen, the row's plates, and the row's and the hotbar's left edges. */
-async function measure(width: number, height: number, touch: boolean, menu: boolean): Promise<Measured> {
+async function measure(width: number, height: number, touch: boolean, menu: boolean, html: string = markup): Promise<Measured> {
   const ctx = await browser!.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch })
   const tab = await ctx.newPage()
   // Nothing leaves the page: it is set from a string.
   await tab.route('**/*', (r) => r.abort())
-  await tab.setContent(page(markup, menu))
+  await tab.setContent(page(html, menu))
   const out = await tab.evaluate(() => {
     const box = (e: Element, name: string): Box => { const r = e.getBoundingClientRect(); return { name, l: r.left, t: r.top, r: r.right, b: r.bottom } }
     const shown = (e: Element): boolean => getComputedStyle(e).visibility !== 'hidden'
@@ -139,6 +153,7 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       ...pick('.chatdock__chip:not(.goalgroup, .starchip, .goalchip)', () => 'CHAT'),
       ...pick('.starchip, .viewstar', () => 'star'),
       ...pick('.goalchip', () => 'GOAL'),
+      ...pick('.deploybar', () => 'the cards'),
     ]
     const plates: Record<string, Box | undefined> = {}
     for (const k of ['menu', 'chat', 'star']) {
@@ -146,7 +161,8 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       plates[k] = e && shown(e) ? box(e, k) : undefined
     }
     const row = document.querySelector('.terraindock--view')!.getBoundingClientRect()
-    const bar = document.querySelector('.terrain-viewbar .terrain-slot')!.getBoundingClientRect()
+    // No hotbar while placing: its left edge is the row's then, as nothing stands there.
+    const bar = document.querySelector('.terrain-viewbar .terrain-slot')?.getBoundingClientRect() ?? row
     return { boxes, rowLeft: row.left, barLeft: bar.left, plates }
   })
   await ctx.close()
@@ -207,6 +223,35 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       expect(inside(named('CHAT')!, plates.chat)).toBe(true)
       expect(inside(named('star')!, plates.star)).toBe(true)
       expect(Math.abs(barLeft - rowLeft)).toBeLessThanOrEqual(1)
+    }, 30_000)
+  }
+
+  // Placing in VIEW (review of #1109, round 3): the hotbar stands down, and NUDGE's row (NUDGE, the fly buttons, SCAN)
+  // stays exactly where it stood; the cards stand over that row, on nothing.
+  const placingCases: Array<[string, number, number, boolean, boolean]> = [
+    ['a 412 phone', 412, 915, true, false],
+    ['a 360 phone', 360, 800, true, false],
+    ['a 412 mouse window', 412, 915, false, false],
+    ['1280 desktop', 1280, 800, false, false],
+    ['1280 desktop, menu open', 1280, 800, false, true],
+    ['1920 desktop', 1920, 1080, false, false],
+  ]
+  for (const [name, w, h, touch, menu] of placingCases) {
+    it(`placing, ${name}: NUDGE's row does not move, the cards stand over it, nothing overlaps`, async () => {
+      const before = await measure(w, h, touch, menu)
+      const { boxes } = await measure(w, h, touch, menu, placingMarkup)
+      const named = (bs: Box[], n: string): Box | undefined => bs.find((b) => b.name === n)
+      expect(named(boxes, 'the cards')).toBeDefined()
+      expect(named(boxes, 'slot 1')).toBeUndefined()
+      for (const n of ['NUDGE', 'SCAN', 'touchops__cancel', 'touchops__commit', 'MENU', 'star']) {
+        const a = named(before.boxes, n), b = named(boxes, n)
+        expect(b, n).toBeDefined()
+        expect(Math.abs(b!.t - a!.t), `${n} moved`).toBeLessThanOrEqual(0.5)
+        expect(Math.abs(b!.l - a!.l), `${n} moved`).toBeLessThanOrEqual(0.5)
+      }
+      expect(overlaps(boxes)).toEqual([])
+      expect(outside(boxes, w, menu)).toEqual([])
+      expect(named(boxes, 'the cards')!.t).toBeGreaterThanOrEqual(0)
     }, 30_000)
   }
 })

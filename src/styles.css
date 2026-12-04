@@ -19014,8 +19014,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   --dock-bottom: max(6px, env(safe-area-inset-bottom, 0px));
   --dock-w: calc(9 * var(--dock-slot) + 8 * var(--dock-gap));
   --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px);
-  /* NUDGE and GOAL over the row, 8px clear of it. */
-  --nudge-bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
+  /* NUDGE and GOAL over the hotbar and its line, whether the hotbar is shown or not (a placement, SCAN, a VIEW not
+     opened from MAIN): one height, so nothing moves when it comes or goes (review of #1109). */
+  --nudge-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + 26px);
 }
 .app .touchops.touchops--viewdock {
   right: auto;
@@ -19465,7 +19466,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 /* The slot menu over every MAIN control while it is open: the right thumb's column stands over the bar's middle. */
 .terrain-hotbar:has(> .slotmenu) { z-index: 4; }
 /* With the hotbar in VIEW, NUDGE and GOAL (and the pad NUDGE opens) stand a row higher, over the bar and its line. */
-.app:has(.terrain-viewbar) { --nudge-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px + max(44px, var(--dock-slot)) + 26px); }
+.app:has(.terrain-viewbar) { --nudge-bottom: calc(var(--hotbar-bottom, calc(var(--dock-bottom) + var(--dock-row) + 5px)) + max(44px, var(--dock-slot)) + 26px); }
 
 /* ---- hud-style-3: VIEW on MAIN's frame and the HUD plate (owner, 2026-12-03) ----
    VIEW keeps MAIN's layout with a mouse as with a finger (hooks/useViewTouch.ts useViewDock: the row on MAIN's slots,
@@ -19510,7 +19511,6 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
     --dock-bottom: 16px;
     --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
   }
-  .app:has(.terraindock--view):has(.terrain-viewbar) { --nudge-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + 26px); }
 }
 .app:has(.terraindock--view) .terrain-viewbar { bottom: var(--hotbar-bottom); translate: var(--hud-skew) 0; }
 .app:has(.terraindock--view) .terrain-viewbar .terrain-hotbar { --terrain-slot: var(--dock-slot); gap: var(--dock-gap); }
@@ -19748,3 +19748,17 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .changed__text b { font-size: 12px; letter-spacing: 0.06em; color: #fff; }
 .changed__text span { font-size: 11px; color: rgba(255, 255, 255, 0.7); }
 .changed__ok { align-self: flex-end; min-height: 44px; min-width: 96px; }
+
+/* ---- hud-style-3, review of #1109 round 3: placing in VIEW ----
+   NUDGE's row stands at the hotbar's height whenever VIEW's row is up, the hotbar shown or not (the row's own
+   --nudge-bottom, above: in a placement the hotbar stands down, a slot or PLACE HERE would start another), so starting
+   or ending a placement moves nothing. The cards (DeployBar) stand over NUDGE's row on the row's columns, never on
+   NUDGE, GOAL or SCAN; the pad NUDGE opens draws over them (z-index 103, the cards 101), as asked for. */
+.app:has(.terraindock--view) .deploybar {
+  left: calc(50% - var(--dock-w) / 2);
+  right: auto;
+  width: var(--dock-w);
+  max-width: none;
+  bottom: calc(var(--nudge-bottom) + 44px + 8px);
+  translate: var(--hud-skew) 0;
+}

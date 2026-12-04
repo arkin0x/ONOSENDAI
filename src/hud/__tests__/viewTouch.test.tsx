@@ -264,7 +264,7 @@ describe('CHAT, the star and GOAL in VIEW with a finger', () => {
     const goal = rule('.app:has(.terraindock--view) .goalgroup > .chip.goalchip')
     expect(goal).toContain('left: calc(50% - var(--dock-w) / 2 + max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + 8px);')
     expect(goal).toContain('bottom: var(--nudge-bottom);')
-    expect(rule('.app:has(.terraindock--view)')).toContain('--nudge-bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);')
+    expect(rule('.app:has(.terraindock--view)')).toContain('--nudge-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + 26px);')
     expect(rule('.nudgebtn')).toContain('bottom: var(--nudge-bottom);')
     for (const w of [360, 375]) {
       const slot = Math.min(42, (w - 28) / 9), gap = 2

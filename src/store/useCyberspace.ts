@@ -9506,12 +9506,17 @@ async function dietOnce(): Promise<void> {
   dieted.add(pubkey)
   // The chain's parse, as it was, with the openings it no longer holds let go:
   // the rules read every slim action as they read it whole (slimEvent.ts).
+  // Only the actions this pass slimmed (`ids`): one already slim was parsed, and is covered, as it is. Asking isSlim of
+  // every action instead hashed the whole chain on each pass that slimmed anything, about 31,000 hashes for the
+  // owner's chain: the 1,023 ms diet task at load in his diag of 2026-12-04 (a session's newest moves still whole).
+  const fresh = new Set(ids)
+  const slimNow = events.filter((e) => fresh.has(e.id))
   if (actionsFor && actionsFor.events === s.events) {
     const slimMp = new Map<string, string | undefined>()
-    for (const e of events) if (isSlim(e)) slimMp.set(e.id, e.tags.find((t) => t[0] === 'mp')?.[1])
+    for (const e of slimNow) slimMp.set(e.id, e.tags.find((t) => t[0] === 'mp')?.[1])
     builtAlready.set(events, actionsFor.actions.map((a) => ('mp' in a && slimMp.has(a.id) ? { ...a, mp: slimMp.get(a.id) } : a)))
   }
-  if (coveredFor === pubkey) for (const e of events) if (coveredByRows.has(e.id) && isSlim(e)) coveredByRows.set(e.id, e)
+  if (coveredFor === pubkey) for (const e of slimNow) if (coveredByRows.has(e.id)) coveredByRows.set(e.id, e)
   useCyberspace.setState({ events })
   void slimRows(pubkey, ids)
 }

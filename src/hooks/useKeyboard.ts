@@ -586,7 +586,8 @@ export function useKeyboard(): void {
         event.preventDefault()
         // Not in BUILD, nor with a deploy lined up (owner, 2026-12-03: "Shift+WASD
         // still rotates the world in BUILD. Remove it in BUILD"): there Shift with
-        // W A S D drives the deploy bar's cards (hud/deploy/DeployCards.tsx).
+        // A and D moves the deploy bar's focus ring (hud/deploy/DeployCards.tsx; its
+        // cards page with PageUp and PageDown).
         if (building || useShards.getState().pending) return
         // Starting a rotate ends any backward fly Shift had begun, so you steer
         // by rotation without the view sliding back under you.

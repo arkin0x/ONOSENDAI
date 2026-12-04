@@ -19831,17 +19831,23 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   .app:has(.terraindock--view) .dcards__dot { top: 3px; right: 3px; }
   .app:has(.terraindock--view) .dcards__sep { height: 22px; padding: 0 3px 0 6px; box-shadow: inset 1px 0 0 rgba(0, 229, 255, 0.25); }
   .app:has(.terraindock--view) .dcard { --dcard-art: 64px; }
-  .app:has(.terraindock--view) .dcard__keys { display: none; }
 }
 /* A landscape phone with its browser's bars (review of #1109, round 7: Safari on an iPhone SE shows 325 to 330px, a
    360px Android in Chrome 300 to 310px): the cards' own height decides what steps aside above the card, least needed
    first, so a card keeps its compact face (its controls whole) down to a screen 300px tall. Under 202px of cards the
-   line with the item's name (its icon, LOCAL, the count placed) goes: the name is on the hide's toast and the status
-   line under HIDE says what is wrong. Under 178px the pager goes as well: the cards still page with a swipe, a
-   sideways wheel and Shift+W / Shift+S. PLACE / HIDE, CANCEL and the status line stay, always. */
+   line with the item's name moves onto the status line's row, under HIDE: the item's icon (in place of the status
+   line's own), its name as far as it fits, and LOCAL (the one sign that nothing is published) stay, always; only the
+   count placed (x2) goes (review of #1109, round 8). Under 178px the pager goes as well: the cards still page with a
+   swipe, a sideways wheel and PageUp / PageDown. PLACE / HIDE, CANCEL and the status line stay, always. */
 .app:has(.terraindock--view) .deploybar { container: deck / size; }
 @container deck (max-height: 201px) {
-  .deploybar__titleline { display: none; }
+  .deploybar__head { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 4px 6px; }
+  .deploybar__head > .deploybar__actions { grid-column: 1 / -1; grid-row: 1; }
+  .deploybar__head > .deploybar__titleline { grid-column: 1; grid-row: 2; align-self: center; max-width: 112px; height: 20px; gap: 5px; }
+  .deploybar__head > .dstrip__wrap { grid-column: 2; grid-row: 2; }
+  .deploybar__titleline > .deploybar__again { display: none; }
+  .deploybar__titleline > .deploybar__local { padding: 1px 5px; }
+  .deploybar__head > .dstrip__wrap .dstrip > svg:first-child { display: none; }
 }
 @container deck (max-height: 177px) {
   .dcards__pager { display: none; }
@@ -19849,4 +19855,23 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 /* The compact card's controls at 36px, the step keys' least. */
 @container dtrack (max-height: 124px) {
   .dcards__track > .dcard > .dcard__controls { height: 36px; }
+}
+/* The deck's paging keys (PageUp / PageDown; no Shift, review of #1109) boxed beside the card's place, as every printed
+   key is (terrain/TerrainKey.tsx), with a mouse only, and not on a compact card (its one line is its name and value). */
+.dcard__keys { flex: none; gap: 3px; align-self: center; }
+.dcard__key { display: inline-block; padding: 0 3px; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 3px; font: inherit; font-size: 7.5px; letter-spacing: 0.06em; line-height: 1.3; color: #fff; opacity: 0.85; }
+@media (hover: hover) and (pointer: fine) {
+  .dcard__keys { display: inline-flex; }
+}
+@media (hover: none), (pointer: coarse) {
+  .dcard__keys { display: none; }
+}
+@container dtrack (max-height: 124px) {
+  .dcard__keys { display: none; }
+}
+/* A narrow card in VIEW (the dock is 464px wide at most): the keys take their own line under the card's place, so the
+   card's name keeps its room. */
+@container dtrack (max-width: 299px) {
+  .dcard__head { flex-wrap: wrap; row-gap: 3px; }
+  .dcard__keys { flex-basis: 100%; justify-content: flex-end; }
 }

@@ -118,6 +118,8 @@ beforeAll(async () => {
   // Past the tour, so a placement is VIEW's quiet session (store/placeSession.ts buildRetired), not BUILD.
   useNewcomer.setState({ record: { seen: [] } })
   markup = [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
+  // Not live: the hide stays on this device, so the cards carry LOCAL (the case with the most to show).
+  useCyberspace.setState({ live: false })
   useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
   if (!useBuilder.getState().active || !useBuilder.getState().quiet) throw new Error('the placement is not a quiet session')
   // As App.tsx draws it while placing: no ChatDock (`!deploying`), the cards up.
@@ -128,7 +130,7 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => { await browser?.close() })
 
-type Measured = { boxes: Box[]; rowLeft: number; barLeft: number; plates: Record<string, Box | undefined>; cards: { act: Box[]; steps: Box[]; faces: Array<{ name: string; spill: number; controls: boolean }>; spill: [number, number] } | null }
+type Measured = { boxes: Box[]; rowLeft: number; barLeft: number; plates: Record<string, Box | undefined>; cards: { act: Box[]; steps: Box[]; eye: Box | null; local: Array<Box & { shown: boolean }>; faces: Array<{ name: string; spill: number; controls: boolean }>; spill: [number, number] } | null }
 
 /** Every part of VIEW's bottom on screen, the row's plates, and the row's and the hotbar's left edges. */
 async function measure(width: number, height: number, touch: boolean, menu: boolean, html: string = markup): Promise<Measured> {
@@ -168,6 +170,9 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
     const cards = deck ? {
       act: [...deck.querySelectorAll('.deploybar__deploy, .deploybar__cancel')].map((e) => box(e, String(e.className).split(' ')[0])),
       steps: [...deck.querySelectorAll('.dcard__step')].map((e) => box(e, 'a step key')),
+      // What is being placed, and LOCAL (nothing published) when it is: drawn, whatever the room (review of #1109, round 8).
+      eye: (() => { const e = deck.querySelector('.deploybar__eye'); return e ? box(e, 'the item\'s icon') : null })(),
+      local: [...deck.querySelectorAll('.deploybar__local')].map((e) => ({ ...box(e, 'LOCAL'), shown: getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden' })),
       // Each card: how far its parts run past its own clipped box (down; its padding may be short a pixel or two, its
       // parts may not), and whether its controls stand inside it.
       faces: [...deck.querySelectorAll('.dcard')].map((c) => {
@@ -323,6 +328,12 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       }
       expect(cards!.spill[0], 'nothing clipped across').toBeLessThanOrEqual(1)
       expect(cards!.spill[1], 'nothing clipped down').toBeLessThanOrEqual(1)
+      // The item's icon and LOCAL in view in the cards, at every size (review of #1109, round 8: under 202px of cards
+      // the line naming the item had gone, LOCAL with it).
+      const within = (b: Box): boolean => b.r - b.l > 0.5 && b.b - b.t > 0.5 && b.l >= deck.l - 0.5 && b.r <= deck.r + 0.5 && b.t >= deck.t - 0.5 && b.b <= deck.b + 0.5
+      expect(cards!.eye && within(cards!.eye), 'the item\'s icon in view').toBe(true)
+      expect(cards!.local.length, 'the test\'s message stays local').toBe(1)
+      for (const l of cards!.local) expect(l.shown && within(l), 'LOCAL in view').toBe(true)
       // Every card whole (review of #1109, round 6: at 667x375 HEIGHT's - / + / AUTO were cut off under the card, and
       // nothing scrolled to them): nothing runs past a card's box, and its controls stand inside it, no scroll needed.
       expect(cards!.faces.length).toBeGreaterThan(0)

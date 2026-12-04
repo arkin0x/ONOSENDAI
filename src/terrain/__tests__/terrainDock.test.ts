@@ -135,10 +135,12 @@ describe('the right thumb\'s column, left of JUMP and DOWN', () => {
   })
 })
 
-describe('a desktop: the keys once, under the hotbar, and no thumb buttons', () => {
-  it('the key line shows with a mouse only; the stick box, JUMP and DOWN and the three tools give way, the distance stays', () => {
-    expect(rule('.terrainkeys')).toContain('display: none;')
-    const mouse = CSS.slice(CSS.lastIndexOf('@media (hover: hover) and (pointer: fine) {\n  .terrainkeys {'))
+describe('a desktop: no key line, and no thumb buttons', () => {
+  it('no key line under the hotbar; the stick box, JUMP and DOWN and the three tools give way, the distance stays', () => {
+    // No key line (owner, 2026-12-03: "we dont need this hint bar with the keys since every button has its key on it
+    // already"): the whole list is in the menu's Controls (hud/Hud.tsx).
+    expect(CSS).not.toContain('.terrainkeys')
+    const mouse = CSS.slice(CSS.indexOf('/* A desktop: no thumb buttons.'))
     // Not on a laptop with a touch screen as well: the row says so (TerrainDock.tsx touchCapable), and its fingers keep them.
     expect(mouse).toContain('.app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad, .walkside) { display: none; }')
     expect(mouse).toContain('.app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }')
@@ -148,18 +150,20 @@ describe('a desktop: the keys once, under the hotbar, and no thumb buttons', () 
     expect(DOCK).toContain("terraindock--touch")
     expect(DOCK).toContain('maxTouchPoints')
     expect(DOCK).toContain('(any-pointer: coarse)')
-    for (const k of ["['Z', 'GRAVITY']", "['WASD', 'MOVE']", "['Q', 'MINE']", "['T / ESC', 'EXIT']"]) expect(DOCK).toContain(k)
+    expect(DOCK).not.toContain('TerrainKeyLine')
+    expect(DOCK).not.toContain("['T / ESC', 'EXIT']")
   })
 })
 
 describe('No HUD (hud/noHud.ts, #1085) in MAIN', () => {
   const APP = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
-  it('the row, the column and the key line go with TERRAIN\'s screen; the menu button draws its row plate itself', () => {
+  it('the row and the column go with TERRAIN\'s screen; the menu button draws its row plate itself', () => {
     // TERRAIN's screen is one of the app's own children, which No HUD hides (all but the view, the menu button, a dialog).
     expect(CSS).toContain('.app--nohud > :not(.scene-view):not(.hamburger-menu)')
     expect(VIEW).toContain('<TerrainDock />')
-    expect(VIEW).toContain('<TerrainKeyLine')
-    expect(APP).toContain("${terrainOn && noHudNow ? ' chamfered' : ''}")
+    expect(VIEW).not.toContain('<TerrainKeyLine')
+    // In MAIN the row draws MENU's plate, so the button draws it only under No HUD; elsewhere it is always plated.
+    expect(APP).toContain("${!terrainOn || noHudNow ? ' chamfered' : ''}")
     const plate = rule('.app.app--nohud:has(.terrainview) > .hamburger-menu.chamfered')
     expect(plate).toContain('--chamfer: 6px;')
     expect(plate).toContain('background: rgba(6, 14, 22, 0.82);')

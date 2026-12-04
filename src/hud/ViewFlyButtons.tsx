@@ -15,13 +15,15 @@
  * cursor brought along, and never in BUILD, WALK or SCAN, which have their own.
  * Not in VIEW with a finger either (owner, 2026-12-03, the touch cursor in
  * VIEW: drag looks, pinch zooms, a tap puts the cursor; hooks/useViewTouch.ts):
- * the screen is the scene's there. Shift still flies back. Space is HOP HERE in VIEW now (store/hopHold.ts), so
- * forward has no key of its own and shows none (review of #1093).
+ * the screen is the scene's there. Each wears the key that does the same: past the tour W and S (owner,
+ * 2026-12-04: "WASD should move the camera forward left backward right respectively"; Shift flies nothing there),
+ * in the tour's VIEW Space and Shift, as before (hooks/useKeyboard.ts).
  */
 
 import { useEffect, type PointerEvent as ReactPointerEvent } from 'react'
 import { useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
+import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
 import { canFly, steerBy, useViewFly, type FlyDir } from '../lib/viewFly'
 import { noCallout } from '../hooks/useRepeatable'
 import { ForwardArrow3D, ReverseArrow3D } from './ui/FlyArrows'
@@ -41,7 +43,8 @@ let dragging: { id: number; x: number; y: number } | null = null
  * the drag, the way a drag on open scene would (lib/viewFly.ts steerBy).
  */
 export function flyHold(source: FlyHold, dir: Exclude<FlyDir, 0>) {
-  const set = (d: FlyDir): void => { useViewFly.getState().setButton(d) }
+  // A finger's press flies along the line of sight, a mouse's or a pen's level (lib/viewFly.ts flySight), per press.
+  const set = (d: FlyDir, touch = false): void => { useViewFly.getState().setButton(d, touch) }
   const release = (e?: ReactPointerEvent<HTMLButtonElement>): void => {
     if (useViewFly.getState()[source] === dir) set(0)
     if (!e || (dragging && dragging.id === e.pointerId)) dragging = null
@@ -53,7 +56,7 @@ export function flyHold(source: FlyHold, dir: Exclude<FlyDir, 0>) {
       e.stopPropagation()
       try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* the press still counts */ }
       dragging = { id: e.pointerId, x: e.clientX, y: e.clientY }
-      set(dir)
+      set(dir, e.pointerType === 'touch')
     },
     onPointerMove: (e: ReactPointerEvent<HTMLButtonElement>) => {
       if (!dragging || dragging.id !== e.pointerId) return
@@ -81,24 +84,25 @@ export function ViewFlyButtons(): JSX.Element | null {
   // Gone mid-press (RETURN, the mode ended): the fly stops with it.
   useEffect(() => { if (!shown) useViewFly.getState().setButton(0) }, [shown])
   useEffect(() => () => useViewFly.getState().setButton(0), [])
+  // The keys printed beside the two: VIEW's own past the tour (W, S), the tour's Space and Shift in it.
+  const pastTour = useEffectiveModes() === MAIN_VIEW_MODES
+  const [fwdKey, backKey] = pastTour ? ['W', 'S'] : ['SPACE', 'SHIFT']
   if (!shown) return null
 
   return (
     <div className="flyorbs" role="group" aria-label="Fly the view">
       {/* On the HUD plate, VIEW's yellow line (owner, 2026-12-03), each with its key on it as the pad's keys have
-          theirs: SPACE forward, SHIFT back. */}
+          theirs: W forward and S back past the tour, Space and Shift in the tour (fwdKey, backKey). */}
       <div className="flyorb__row">
-        <button className="flyorb flyorb--fwd chamfered" title="Hold to fly forward, the way the camera faces (Space)" aria-label="Fly forward" {...flyHold('button', 1)}>
+        <button className="flyorb flyorb--fwd chamfered" title={`Hold to fly forward, the way the camera faces (${pastTour ? 'W' : 'Space'})`} aria-label="Fly forward" {...flyHold('button', 1)}>
           <ForwardArrow3D size={24} />
-          {/* Space flies forward again (owner, 2026-12-03: "the hold-to-hop key should be ENTER and spacebar can be the
-              forward key for VIEW mode"). */}
-          <span className="flyorb__key" aria-hidden>SPACE</span>
+          <span className="flyorb__key" aria-hidden>{fwdKey}</span>
         </button>
       </div>
       <div className="flyorb__row">
-        <button className="flyorb flyorb--back chamfered" title="Hold to fly back (Shift)" aria-label="Fly back" {...flyHold('button', -1)}>
+        <button className="flyorb flyorb--back chamfered" title={`Hold to fly back (${pastTour ? 'S' : 'Shift'})`} aria-label="Fly back" {...flyHold('button', -1)}>
           <ReverseArrow3D size={24} />
-          <span className="flyorb__key" aria-hidden>SHIFT</span>
+          <span className="flyorb__key" aria-hidden>{backKey}</span>
         </button>
       </div>
     </div>

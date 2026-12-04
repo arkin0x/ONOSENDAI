@@ -59,7 +59,7 @@ import { alignedOrigin, samePosition, useCyberspace } from '../store/useCyberspa
 import { useBuilder } from '../store/useBuilder'
 import { useTv } from '../store/useTv'
 import { aimCentres, GRID_RADIUS, type AxisName, type Position, type ViewAxes } from '../lib/space'
-import { canFly, flyDir, FlyGesture, landingOf, PINCH_SLOP_PX, setFlyLander, setFlyLanding, setFlyStopper, takeSteer, useViewFly } from '../lib/viewFly'
+import { canFly, flyAsked, flyDir, FlyGesture, flySight, landingOf, PINCH_SLOP_PX, setFlyLander, setFlyLanding, setFlyStopper, takeSteer, useViewFly } from '../lib/viewFly'
 import { cursorGlide, ease, FlightPivot, nearShift, OFFSET_EPS, PanGesture, PIVOT_EASE_MS, sceneTouch, setViewCentre, setViewPanned, ViewOffset, type Vec3Out } from '../lib/viewCamera'
 import { ORBIT_MIN_DISTANCE } from './camera'
 
@@ -74,6 +74,7 @@ export const viewOffset = new ViewOffset()
 const look = new Vector3()
 const right = new Vector3()
 const up = new Vector3()
+const move = new Vector3()
 const px = { x: 0, y: 0 }
 const want: Vec3Out = { x: 0, y: 0, z: 0 }
 const turned: Vec3Out = { x: 0, y: 0, z: 0 }
@@ -226,7 +227,8 @@ export class ViewRigOffset {
    */
   before(cam: RigCamera, dt: number): void {
     const s = useCyberspace.getState()
-    const building = useBuilder.getState().active
+    // A placing session is VIEW's (store/placeSession.ts): its view flies as VIEW's does (review of #1118, 3).
+    const building = useBuilder.getState().active && !useBuilder.getState().quiet
     const tv = useTv.getState().on
     useViewFly.getState().setTouch(flyGesture.dir(performance.now()))
     this.lastCam = cam
@@ -265,11 +267,41 @@ export class ViewRigOffset {
     }
 
     const dir = flies ? flyDir() : 0
-    this.flying = dir !== 0
-    if (dir !== 0) {
-      look.copy(cam.target).sub(cam.position)
-      const len = look.length()
-      if (len > 0) viewOffset.fly(look.x / len, look.y / len, look.z / len, dir, dt)
+    // "Identical to the MAIN mode movement" (owner, 2026-12-04), and MAIN walks level: keyboard and mouse fly along the
+    // ground the camera faces, its yaw and never its pitch (W and S, and a fly button pressed with a mouse; looking
+    // straight down, the way the top of the screen points; review of #1118 round 2, B: the orb that says W goes where
+    // W goes). Touch flies along the line of sight, pitch and all, as before #1118 (owner, 2026-12-04, revised: touch
+    // has no Space or C, so on a phone you look down and fly to descend): a two- or three-finger fly, the pad's FAR and
+    // NEAR held, and a fly button pressed by a finger (lib/viewFly.ts flySight, per press). A and D (strafe) go along
+    // the camera's right laid level; Space and C (vert) straight up and down the view's up (render y, the compass up,
+    // as MAIN's Space and C). All of them one line, so a diagonal is no faster than a straight fly.
+    const f = useViewFly.getState()
+    const strafe = flies ? f.strafe : 0
+    const vert = flies ? f.vert : 0
+    this.flying = dir !== 0 || strafe !== 0 || vert !== 0
+    if (this.flying) {
+      move.set(0, 0, 0)
+      const sight = dir !== 0 && flySight(f)
+      if (sight) {
+        // The line of sight, pitch and all.
+        look.copy(cam.target).sub(cam.position)
+        if (look.lengthSq() > 0) move.addScaledVector(look.normalize(), dir)
+      }
+      if ((dir !== 0 && !sight) || strafe !== 0) {
+        // The ground the camera faces: its line of sight laid level, or straight down, the top of its screen laid level.
+        look.copy(cam.target).sub(cam.position).setY(0)
+        if (look.lengthSq() < 1e-6 * Math.max(1, cam.position.distanceToSquared(cam.target))) look.set(0, 1, 0).applyQuaternion(cam.quaternion).setY(0)
+        if (look.lengthSq() > 0) {
+          look.normalize()
+          // Right is the ground direction turned a quarter: forward x up.
+          right.set(-look.z, 0, look.x)
+          move.addScaledVector(look, sight ? 0 : dir).addScaledVector(right, strafe)
+        }
+      }
+      move.y += vert
+      const n = move.length()
+      if (n > 0) viewOffset.fly(move.x / n, move.y / n, move.z / n, 1, dt)
+      else viewOffset.rest()
     } else viewOffset.rest()
 
     // The pan: any third-person view, never WALK or TV.
@@ -364,7 +396,7 @@ export class ViewRigOffset {
    * key is held: that fly goes on.
    */
   settle(cam: RigCamera | null = this.lastCam): void {
-    if (!viewOffset.flown || !viewOffset.moving || flyDir() !== 0 || !cam) return
+    if (!viewOffset.flown || !viewOffset.moving || flyAsked() || !cam) return
     viewOffset.stopCoast()
     this.wasMoving = false
     this.comeNear(cam)

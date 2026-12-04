@@ -34,7 +34,7 @@ import { useGame } from '../store/useGame'
 import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { useWorkshop } from '../store/useWorkshop'
-import { flyDir, useViewFly } from '../lib/viewFly'
+import { flyAsked, useViewFly } from '../lib/viewFly'
 import { viewTapShowing } from '../lib/viewTap'
 import { DprGovernor, TOUCH_MIN_DPR, setGovernedDpr, touchScreen, touchStartDpr, watchLongTasks } from './renderBudget'
 
@@ -52,7 +52,7 @@ export function viewBusy(): boolean {
   // idle like any other (owner's Android diag 2026-12-03: every frame of a still WALK drawn, at 9 to 30 a second).
   if (cs.transit !== null) return true
   // VIEW flying (a button held, or two or three fingers at rest): the cursor and the camera move every frame.
-  if (flyDir() !== 0) return true
+  if (flyAsked()) return true
   // A finger down in VIEW as a tap or an aim: its grid and ghost follow it (scene/ViewTapLayer.tsx).
   if (viewTapShowing()) return true
   if (useTv.getState().on || useDemo.getState().active || useBuilder.getState().active) return true

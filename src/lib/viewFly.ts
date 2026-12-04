@@ -199,11 +199,29 @@ interface ViewFlyState {
    * pad's slot is RECALL, not WALK, until it lands (hud/TouchControls).
    */
   flown: boolean
+  /**
+   * VIEW's keys past the tour (owner, 2026-12-04: "WASD should move the camera forward left backward right
+   * respectively, and SPACE should move UP and C should move DOWN. This is identical to the MAIN mode movement"):
+   * W and S are `key` (forward, back), A and D are `strafe` (right +1, left -1, along the camera's right), Space and
+   * C are `vert` (up +1, down -1, along the view's up, as MAIN's Space and C go). hooks/useKeyboard.ts sets all three
+   * from the keys held; scene/ViewFly.ts flies the sum.
+   */
+  strafe: FlyDir
+  vert: FlyDir
+  /**
+   * The fly button's press came from a finger (pointerType 'touch'), so it flies along the line of sight; a mouse's
+   * or a pen's flies level, as W and S do (owner, 2026-12-04, revised on #1118: touch has no Space or C, so on a
+   * phone you look down and fly to descend). Set per press from the input that started it, not from the device.
+   */
+  buttonTouch: boolean
   setFlown: (flown: boolean) => void
-  setButton: (dir: FlyDir) => void
+  /** The fly button's way, and whether a finger pressed it (buttonTouch). */
+  setButton: (dir: FlyDir, touch?: boolean) => void
   setPad: (dir: FlyDir) => void
   setKey: (dir: FlyDir) => void
   setTouch: (dir: FlyDir) => void
+  /** The keyboard's three at once (W S, A D, Space C held). */
+  setKeys: (key: FlyDir, strafe: FlyDir, vert: FlyDir) => void
 }
 
 export const useViewFly = create<ViewFlyState>((set, get) => ({
@@ -212,16 +230,45 @@ export const useViewFly = create<ViewFlyState>((set, get) => ({
   key: 0,
   touch: 0,
   flown: false,
+  strafe: 0,
+  vert: 0,
+  buttonTouch: false,
   setFlown: (flown) => { if (get().flown !== flown) set({ flown }) },
-  setButton: (button) => { if (get().button !== button) set({ button }) },
+  setButton: (button, touch = false) => {
+    const buttonTouch = button !== 0 && touch
+    const g = get()
+    if (g.button !== button || g.buttonTouch !== buttonTouch) set({ button, buttonTouch })
+  },
   setPad: (pad) => { if (get().pad !== pad) set({ pad }) },
   setKey: (key) => { if (get().key !== key) set({ key }) },
   setTouch: (touch) => { if (get().touch !== touch) set({ touch }) },
+  setKeys: (key, strafe, vert) => { const g = get(); if (g.key !== key || g.strafe !== strafe || g.vert !== vert) set({ key, strafe, vert }) },
 }))
 
 /** The way being flown now, from whichever asks. */
 export function flyDir(s: Pick<ViewFlyState, 'button' | 'touch'> & Partial<Pick<ViewFlyState, 'pad' | 'key'>> = useViewFly.getState()): FlyDir {
   return s.button || s.pad || s.key || s.touch || 0
+}
+
+/**
+ * Whether the way being flown (flyDir) goes along the line of sight, pitch and all, rather than level along the ground
+ * the camera faces (owner, 2026-12-04, revised on #1118). Touch input flies the line of sight, as before #1118: a two-
+ * or three-finger fly, the pad's FAR and NEAR held, and a fly button pressed by a finger. Keyboard and mouse fly level:
+ * W and S, and a fly button pressed with a mouse. Decided by whichever source flyDir takes, so per press.
+ */
+export function flySight(s: Pick<ViewFlyState, 'button' | 'touch'> & Partial<Pick<ViewFlyState, 'pad' | 'key' | 'buttonTouch'>> = useViewFly.getState()): boolean {
+  if (s.button) return s.buttonTouch ?? false
+  if (s.pad) return true
+  if (s.key) return false
+  return s.touch !== 0
+}
+
+/**
+ * Whether anything asks the view to fly now: forward or back (flyDir), or the keyboard's sideways or up and down
+ * (VIEW's A D, Space C). What wakes the frame loop, holds a landing off and says the view is away (TouchControls).
+ */
+export function flyAsked(s: Pick<ViewFlyState, 'button' | 'touch'> & Partial<Pick<ViewFlyState, 'pad' | 'key' | 'strafe' | 'vert'>> = useViewFly.getState()): boolean {
+  return flyDir(s) !== 0 || (s.strafe ?? 0) !== 0 || (s.vert ?? 0) !== 0
 }
 
 /**

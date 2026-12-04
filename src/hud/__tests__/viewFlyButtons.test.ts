@@ -37,13 +37,14 @@ vi.mock('zustand', async (importOriginal) => {
 
 import { ViewFlyButtons } from '../ViewFlyButtons'
 import { ForwardArrow3D, ReverseArrow3D } from '../ui/FlyArrows'
-import { useViewFly } from '../../lib/viewFly'
+import { flySight, useViewFly } from '../../lib/viewFly'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
+import { useTutorial } from '../../store/useTutorial'
 
 type Handlers = Record<string, (e?: unknown) => void>
 
-/** The fly buttons as rendered now: each in a row of its own, its key on it (SPACE forward, SHIFT back). */
+/** The fly buttons as rendered now: each in a row of its own, its key on it (W and S past the tour, Space and Shift in it). */
 function buttons(): Array<ReactElement<Handlers & { className: string; 'aria-label': string; children: ReactNode }>> {
   let tree: ReactNode = null
   renderToString(createElement(() => { tree = ViewFlyButtons(); return null }))
@@ -80,21 +81,33 @@ describe('the fly buttons', () => {
     expect(back.props['aria-label']).toBe('Fly back')
     const fwdKids = fwd.props.children as ReactElement[]
     expect(fwdKids[0].type).toBe(ForwardArrow3D)
-    expect(renderToString(fwdKids[1])).toContain('SPACE')
+    expect(renderToString(fwdKids[1])).toMatch(/>W</)
     const backKids = back.props.children as ReactElement[]
     expect(backKids[0].type).toBe(ReverseArrow3D)
     // Its key printed on it, as a pad key has its letter (owner, 2026-12-03: every button has its key on it).
-    expect(renderToString(backKids[1])).toContain('SHIFT')
+    expect(renderToString(backKids[1])).toMatch(/>S</)
     const html = renderToString(createElement(ViewFlyButtons))
     expect(html).toContain('class="flyorbs"')
     expect(html.match(/<svg/g)).toHaveLength(2)
   })
 
-  it('forward says SPACE again and back says SHIFT (owner, 2026-12-03: "spacebar can be the forward key for VIEW mode")', () => {
+  it('past the tour forward says W and back says S, and no SHIFT anywhere (owner, 2026-12-04: "SHIFT doesnt have a purpose in VIEW mode anymore")', () => {
     useCyberspace.getState().viewHere()
     const html = renderToString(createElement(ViewFlyButtons))
-    expect(html).toMatch(/flyorb__key[^>]*>SPACE</)
-    expect(html).toContain('SHIFT')
+    expect(html).toMatch(/flyorb__key[^>]*>W</)
+    expect(html).toMatch(/flyorb__key[^>]*>S</)
+    expect(html).not.toMatch(/SHIFT|Shift/)
+    expect(html).not.toMatch(/SPACE|Space/)
+  })
+
+  it('in the tour\'s VIEW they keep Space and Shift, the keys that still fly there', () => {
+    useCyberspace.getState().viewHere()
+    useTutorial.setState({ active: true })
+    try {
+      const html = renderToString(createElement(ViewFlyButtons))
+      expect(html).toMatch(/flyorb__key[^>]*>SPACE</)
+      expect(html).toMatch(/flyorb__key[^>]*>SHIFT</)
+    } finally { useTutorial.setState({ active: false }) }
   })
 
   it('fly while held and stop when let go', () => {
@@ -119,6 +132,23 @@ describe('the fly buttons', () => {
     back.props.onPointerDown(press)
     fwd.props.onPointerUp()
     expect(useViewFly.getState().button).toBe(-1)
+  })
+
+  it('a finger\'s press flies the line of sight and a mouse\'s or a pen\'s flies level, decided per press (owner, 2026-12-04, revised on #1118)', () => {
+    useCyberspace.getState().viewHere()
+    const [fwd, back] = buttons()
+    fwd.props.onPointerDown(press)
+    expect(useViewFly.getState()).toMatchObject({ button: 1, buttonTouch: true })
+    expect(flySight()).toBe(true)
+    fwd.props.onPointerUp()
+    expect(useViewFly.getState()).toMatchObject({ button: 0, buttonTouch: false })
+    back.props.onPointerDown({ ...press, pointerType: 'mouse' })
+    expect(useViewFly.getState()).toMatchObject({ button: -1, buttonTouch: false })
+    expect(flySight()).toBe(false)
+    back.props.onPointerUp()
+    fwd.props.onPointerDown({ ...press, pointerType: 'pen' })
+    expect(useViewFly.getState()).toMatchObject({ button: 1, buttonTouch: false })
+    fwd.props.onPointerUp()
   })
 
   it('a right click does not fly', () => {

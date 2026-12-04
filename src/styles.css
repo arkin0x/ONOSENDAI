@@ -19877,6 +19877,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 /* The deck's paging keys (PageUp / PageDown; no Shift, review of #1109) boxed beside the card's place, as every printed
    key is (terrain/TerrainKey.tsx), with a mouse only, and not on a compact card (its one line is its name and value). */
 .dcard__keys { flex: none; gap: 3px; align-self: center; }
+.dcard__label + .dcard__keys { margin-left: auto; }
 .dcard__key { display: inline-block; padding: 0 3px; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 3px; font: inherit; font-size: 7.5px; letter-spacing: 0.06em; line-height: 1.3; color: #fff; opacity: 0.85; }
 @media (hover: hover) and (pointer: fine) {
   .dcard__keys { display: inline-flex; }

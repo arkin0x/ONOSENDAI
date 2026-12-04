@@ -76,7 +76,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Group, Material, Vector3, type Quaternion } from 'three'
 import { facingTurn, headingPair } from '../lib/facing'
-import { anchorCentre, placeCentre, renderDirection, type Position } from '../lib/space'
+import { anchorCentre, GRID_RADIUS, placeCentre, renderDirection, type Position } from '../lib/space'
 import { REST_FLOOR } from '../store/walkWalls'
 import { upOf } from '../lib/walkDown'
 import { walkDown } from '../store/useWalk'
@@ -98,10 +98,13 @@ import { useAvatarLift } from './avatarLift'
 import { useAvatarOccluder } from './BuildOccluders'
 import { TapTarget } from './TapTarget'
 import { useDrawReach } from './buildZoom'
-import { AVATAR_REACH } from './avatarInView'
 
-/** How far from the build cursor's field the avatar is still drawn in BUILD or VIEW, as PresenceAvatars culls. */
-const REACH = AVATAR_REACH
+/**
+ * How far from the build cursor's field the avatar is still drawn in BUILD or VIEW, as PresenceAvatars culls; the
+ * shared reach (useDrawReach) when that is farther. avatarInView.ts AVATAR_REACH is the same number, for the YOU
+ * marker and the hop legs.
+ */
+const REACH = GRID_RADIUS * 8
 /** The proven-head outline's opacity at full strength, as AvatarShape's outline draws it. */
 const GHOST_OPACITY = 0.3
 

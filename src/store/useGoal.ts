@@ -57,6 +57,8 @@ export interface Goal {
   arrived?: number
   /** The last mile was lined up: once per goal. */
   landed?: boolean
+  /** Set by SAVED's PLOT (terrain/savedActs.ts plotTo): its spot is marked on screen (hooks/useTargets.ts). */
+  plotted?: boolean
 }
 
 /** How long something set by itself after a press may wait: the sync, or a quiet moment after landing. */

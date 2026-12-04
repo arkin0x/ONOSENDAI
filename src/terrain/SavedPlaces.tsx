@@ -47,7 +47,8 @@ import { chunkOf } from '../lib/terrain/coords'
 import { snapshotOf, whereAt, type Facing, type Where } from '../lib/terrain/starredChunk'
 import { cardFor } from './surveyCard'
 import { showSavedTab } from './savedChunksUi'
-import { hereOf, hereSpot, plotTo, viewThere, type Here } from './savedActs'
+import { plotTo, viewThere } from './savedActs'
+import { hereOf, useHere } from './savedHere'
 import { Arrow, PlotAct, ViewAct, rowDistance } from './SavedChunks'
 
 type Head = { x: bigint; y: bigint; z: bigint }
@@ -82,12 +83,6 @@ export function plotPlace(p: StarredPlace): boolean {
   if (!t) return false
   plotTo(t.position, p.plane as Plane, placeName(p))
   return true
-}
-
-/** Where you are as SAVED reads it (terrain/savedActs.ts hereOf), read again whenever it moves. */
-export function useHere(): Here {
-  useCyberspace((s) => { const h = hereSpot(s); return `${h.plane}|${h.input}` })
-  return hereOf(useCyberspace.getState())
 }
 
 /**
@@ -165,7 +160,7 @@ export function PlacesList({ head, plane, facing, naming, onNamed }: { head: Hea
   const now = Date.now()
   const renaming = naming ?? editing
   if (places.length === 0 && !removed) {
-    return <p className="saved-empty">No saved places yet. Move the cursor or the view off your avatar, then press SAVE THIS COORD.</p>
+    return <p className="saved-empty">No saved places yet. SAVE THIS COORD saves the gibson you stand on, or in VIEW the spot at the center of the screen.</p>
   }
   const stop = (): void => { setEditing(null); setDraft(''); onNamed() }
   // A tap on another row while a just-saved place asks for its nickname: the prompt closes, keeping what was typed,

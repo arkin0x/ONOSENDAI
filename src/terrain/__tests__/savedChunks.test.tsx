@@ -40,7 +40,9 @@ import { SNAPSHOT_EVERY_MS, SurveyCard } from '../SurveyCard'
 import { SavedChunks } from '../SavedChunks'
 import { MiningPanel } from '../../hud/MiningPanel'
 import { openSaved, openSavedChunks, closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from '../savedChunksUi'
-import { NEW_MODES, hereSpot, savedByKey } from '../savedActs'
+import { NEW_MODES, savedByKey } from '../savedActs'
+import { hereSaved, hereSpot } from '../savedHere'
+import { registerEscape } from '../../hooks/useEscape'
 import { DockStar } from '../TerrainDock'
 import { currentPadMode } from '../../store/padMode'
 import { useScan } from '../../store/useScan'
@@ -348,8 +350,47 @@ describe('SAVED CHUNKS', () => {
       expect(useCyberspace.getState().position).toEqual(head)
       expect(useCyberspace.getState().cursor).toEqual(head)
       expect(useCyberspace.getState().events.length).toBe(events)
-      expect(useToast.getState().toast?.label).toBe('Glowcore ×2, Cinderrock ×40: no ride needed')
+      expect(useToast.getState().toast?.label).toBe('Glowcore ×2, Cinderrock ×40: marked, no ride needed')
       expect(useSavedChunksUi.getState().open).toBe(false)
+      // PLOT visibly does something in MAIN: the spot is marked on screen, in gold, with its name (review of #1113).
+      expect(goal?.plotted).toBe(true)
+      const h = mountHook(() => useTargets(), {})
+      try {
+        expect(h.current().find((x) => x.id === 'plot')).toMatchObject({ color: STAR_GOLD, label: 'GLOWCORE ×2, CINDERROCK ×40', at: centre })
+        // Standing in its chunk, the marker has done its work.
+        useCyberspace.setState({ position: { ...centre }, cursor: { ...centre } })
+        await new Promise((r) => setTimeout(r, 10))
+        expect(h.current().some((x) => x.id === 'plot')).toBe(false)
+        useCyberspace.setState({ position: head, cursor: head })
+        await new Promise((r) => setTimeout(r, 10))
+        // Not twice where the chunk's TARGET already points.
+        useStarredChunks.setState({ guide: { key, waypoint: false, hud: true } })
+        await new Promise((r) => setTimeout(r, 10))
+        expect(h.current().some((x) => x.id === 'plot')).toBe(false)
+        expect(h.current().some((x) => x.id === 'starred-chunk')).toBe(true)
+      } finally { await h.unmount() }
+    } finally {
+      await m.unmount()
+      useHyperspace.setState({ sync, tipHeight: null })
+    }
+  })
+
+  it('PLOT to a spot in the other plane no stop crosses to: says so, sets nothing, and never offers HOP HERE', async () => {
+    const key = at(1, 0, 2, 1)
+    starChunk(key, snap())
+    openSavedChunks(key)
+    const sync = { ...useHyperspace.getState().sync }
+    useHyperspace.setState({ sync: { ...sync, status: 'ready' }, tipHeight: 0 })
+    useToast.setState({ toast: null })
+    const m = await mount(createElement(SavedChunks))
+    try {
+      await m.press('PLOT')
+      expect(useGoal.getState().goal).toBeNull()
+      const toast = useToast.getState().toast
+      expect(toast?.label).toBe('Glowcore ×2, Cinderrock ×40 is in ideaspace')
+      expect(String(toast?.meta)).toMatch(/No stop crosses there yet/)
+      expect(String(toast?.meta)).not.toMatch(/HOP HERE/)
+      expect(currentPadMode()).toBe('terrain')
     } finally {
       await m.unmount()
       useHyperspace.setState({ sync, tipHeight: null })
@@ -799,5 +840,55 @@ describe('SAVED: where you are', () => {
     savedByKey()
     expect(useSavedChunksUi.getState().open).toBe(false)
     useTerrain.setState({ sheet: false })
+  })
+
+  it('T never closes SAVED under a dialog stacked on it, and never opens SAVED over one', async () => {
+    openSaved('chunks')
+    const m = await mount(createElement(SavedChunks))
+    try {
+      // SAVED itself is on the modal layer: alone, T shuts it.
+      savedByKey()
+      expect(useSavedChunksUi.getState().open).toBe(false)
+      openSaved('chunks')
+      await new Promise((r) => setTimeout(r, 10))
+      const off = registerEscape('modal', () => {})
+      try {
+        savedByKey()
+        expect(useSavedChunksUi.getState().open).toBe(true)
+      } finally { off() }
+      closeSavedChunks()
+      await new Promise((r) => setTimeout(r, 10))
+      const off2 = registerEscape('modal', () => {})
+      try {
+        savedByKey()
+        expect(useSavedChunksUi.getState().open).toBe(false)
+      } finally { off2() }
+    } finally { await m.unmount() }
+  })
+
+  it('one rule for every star: hereSaved lights it for the chunk or the place you are on, and picks the tab', () => {
+    expect(hereSaved()).toEqual({ saved: false, chunk: false, place: false, tab: 'chunks' })
+    starChunk(at(0, 0, 0), snap())
+    expect(hereSaved()).toEqual({ saved: true, chunk: true, place: false, tab: 'chunks' })
+    useStarred.getState().add(hereOfForTest(), 7)
+    expect(hereSaved()).toEqual({ saved: true, chunk: true, place: true, tab: 'places' })
+  })
+
+  it('PLACES empty says what SAVE THIS COORD saves now: your gibson, or the spot at the center in VIEW', async () => {
+    openSaved('places')
+    const m = await mount(createElement(SavedChunks))
+    try {
+      expect(m.says('No saved places yet. SAVE THIS COORD saves the gibson you stand on, or in VIEW the spot at the center of the screen.')).toBe(true)
+    } finally { await m.unmount() }
+  })
+
+  it('at 360 a long name takes two lines in the row\'s same height, in place of the date', () => {
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+    const at = css.indexOf('@media (max-width: 400px) {\n  .saved-item .saved-row {')
+    expect(at).toBeGreaterThan(-1)
+    const block = css.slice(at, css.indexOf('\n}', at))
+    expect(block).toContain('-webkit-line-clamp: 2;')
+    expect(block).toContain('.saved-item .saved-row__date { display: none; }')
+    expect(css).toMatch(/\.saved-row \{[^}]*height: 64px;/)
   })
 })

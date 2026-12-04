@@ -18170,11 +18170,17 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .saved-row--edit { grid-template-columns: 44px minmax(0, 1fr) 44px 44px; gap: 4px; cursor: default; padding: 0 6px; }
 .saved-row--edit .saved-rename__input { margin-left: 8px; }
 .saved-row--edit .saved-act--row { height: 44px; }
-/* A narrow phone: the row's picture gives way to its name, so the name, its finds and the distance still read beside GO and TARGET. */
+/* A narrow phone: the row's picture gives way to its name, so the name, its finds and the distance still read beside
+   TARGET, VIEW and PLOT. The name may take two lines, in place of the saved date, inside the row's same 64px (review of
+   #1113: "Glowcore…" at 360). */
 @media (max-width: 400px) {
   .saved-item .saved-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 0 6px 0 10px; }
   .saved-item .saved-row > :first-child { display: none; }
   .saved-item .saved-row__where { min-width: 0; }
+  .saved-item .saved-row__name { align-items: flex-start; line-height: 1.15; }
+  .saved-item .saved-row__name > svg, .saved-item .saved-row__name > .plane { margin-top: 1px; }
+  .saved-item .saved-row__name-text { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .saved-item .saved-row__date { display: none; }
 }
 
 /* CARD's small gold star while you are in a chunk you starred (terrain/TerrainView.tsx). */

@@ -33,10 +33,7 @@ import { useCyberspace } from '../store/useCyberspace'
 import { useSurveyHold } from './surveyHold'
 import { pressView } from '../store/viewToggle'
 import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
-import { hereOf, hereSpot } from './savedActs'
-import { useStarredChunks } from '../store/starredChunks'
-import { useStarred } from '../store/useStarred'
-import { isStarred } from '../lib/starred'
+import { useHereSaved } from './savedHere'
 import { isCompiler } from '../lib/terrain/terrainDb'
 import { useRevealClass } from '../newcomer/useNewcomer'
 import { noCallout } from '../hooks/useRepeatable'
@@ -84,16 +81,12 @@ function DockBack(): JSX.Element {
 /**
  * The star: SAVED open or shut (T), outlined while open (terrain/SavedChunks.tsx). Gold only while the chunk you are
  * in or the gibson you stand on is saved (owner, 2026-12-03: "The STAR button in MAIN should only be yellow if the
- * chunk you are in or the coordinate you are on is saved"; terrain/savedActs.ts hereOf).
+ * chunk you are in or the coordinate you are on is saved"; terrain/savedHere.ts useHereSaved).
  */
 export function DockStar(): JSX.Element {
   const open = useSavedChunksUi((s) => s.open)
-  // Read again whenever where you are moves; the chunks and places kept, whenever they change.
-  useCyberspace((s) => { const h = hereSpot(s); return `${h.plane}|${h.input}` })
-  const keys = useStarredChunks((s) => s.keys)
-  const places = useStarred((s) => s.places)
-  const here = hereOf(useCyberspace.getState())
-  const saved = keys.has(here.chunk) || isStarred(places, here.spot)
+  // Again whenever where you are moves, or a chunk or place is saved or removed (one rule for every star).
+  const { saved } = useHereSaved()
   return (
     <button
       type="button"

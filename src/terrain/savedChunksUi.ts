@@ -9,7 +9,7 @@
  * starred. MAIN's star (terrain/TerrainDock.tsx), T and G + Space open or
  * close it on the tab for where you are: PLACES when you are on a saved place,
  * else CHUNKS (owner, 2026-12-03: "If you are on a saved coord, the saved
- * modal should default to the coords tab"; terrain/savedActs.ts tabHere). The
+ * modal should default to the coords tab"; terrain/savedHere.ts tabHere). The
  * star beside CHAT (hud/StarChip.tsx) opens PLACES. MINING's SAVED CHUNKS
  * button opens CHUNKS; the survey card's "Saved" line opens it at that chunk.
  * Nothing else is remembered between openings.
@@ -17,7 +17,7 @@
 
 import { create } from 'zustand'
 import { useStarred } from '../store/useStarred'
-import { tabHere } from './savedActs'
+import { tabHere } from './savedHere'
 
 /** SAVED's two tabs. */
 export type SavedTab = 'chunks' | 'places'

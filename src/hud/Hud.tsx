@@ -507,7 +507,7 @@ const SHARED_ROWS: Array<[string, string]> = [
   ['N', 'SCAN on / off, in VIEW'],
   ['M', 'menu open / closed'],
   ['V / Tab', 'VIEW open; again, back to MAIN (elsewhere Tab: previous view)'],
-  ['C', 'canonical view (facing the black sun); in VIEW, fly down'],
+  ['C', 'canonical view (facing the black sun)'],
   ['0', 'centre the view on the cursor again after a pan'],
   ['P', 'toggle plane'],
   ['L', 'hyperspace line scrubber'],
@@ -564,10 +564,9 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['Shift + Enter', 'HOP HERE at once'],
       ['X', 'recall cursor and view to your avatar, still in VIEW (region mode: reset the cursor, collapse the region)'],
       ['Q / E', 'scale step out / in (zoom)'],
-      ['Shift + W A S D', 'rotate view 90°'],
       ['N', 'SCAN on / off'],
     ],
-    hint: 'VIEW is a free look from your head. W A S D fly the view the way the camera faces, Space flies it up and C down, as you move in MAIN; the cursor waits, and comes to the middle of the view once you stop. Open NUDGE and the same keys step the cursor a cell at a time; the arrow keys always do, and R and F are FAR and NEAR. Hold Enter (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Enter hops at once. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
+    hint: 'VIEW is a free look from your head. W A S D fly the view level, the way the camera faces, Space flies it up and C down, as you move in MAIN; the cursor waits, and comes to the middle of the view once you stop. Open NUDGE and the same keys step the cursor a cell at a time; the arrow keys always do, and R and F are FAR and NEAR. Hold Enter (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Enter hops at once. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
   },
   walk: {
     title: 'Controls · WALK',
@@ -614,6 +613,24 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
   },
 }
 
+/** SCAN's keys past the tour: VIEW's, with Space kept for the scan (review of #1118). */
+const SCAN_PAST_ROWS: { title: string; rows: Array<[string, string]>; hint: string } = {
+  title: 'Controls · SCAN',
+  rows: [
+    ['W A S D', 'fly the view forward, left, back, right (hold)'],
+    ['C', 'fly the view down (hold)'],
+    ['NUDGE open', 'W A S D and C step the cursor one cell instead: FAR, left, NEAR, right, down'],
+    ['Arrow keys', 'move the cursor one cell on screen'],
+    ['R / F', 'cursor FAR / NEAR along the depth axis'],
+    [', / .', 'scan height down / up'],
+    ['Space', 'scan the purple cube'],
+    ['X', 'cancel the scan, or recall the cursor'],
+    ['Q / E', 'scale step out / in (zoom)'],
+    ['N', 'SCAN off, back to VIEW'],
+  ],
+  hint: 'SCAN looks for things hidden at the scan height in the purple cube at the cursor, with VIEW\'s keys to move about. Up to your device limit it is free; above it HOSAKA computes it for the price shown, and only the SCAN button pays.',
+}
+
 /** VIEW's keys in the tour and /demo, which keep the cursor keys and the Space and Shift flies they taught. */
 const VIEW_TOUR_ROWS: { title: string; rows: Array<[string, string]>; hint: string } = {
   title: 'Controls · VIEW',
@@ -642,7 +659,9 @@ function Controls(): JSX.Element {
   const mode = padMode(walking, building, viewing, scanning, terrain)
   // VIEW's keys past the tour (owner, 2026-12-04); the tour and /demo keep the ones they teach.
   const pastTour = useEffectiveModes() === MAIN_VIEW_MODES
-  const { title, rows: modeRows, hint } = mode === 'view' && !pastTour ? VIEW_TOUR_ROWS : MODE_ROWS[mode]
+  const { title, rows: modeRows, hint } = mode === 'view' && !pastTour ? VIEW_TOUR_ROWS : mode === 'scan' && pastTour ? SCAN_PAST_ROWS : MODE_ROWS[mode]
+  // Past the tour C flies down in VIEW and SCAN (their rows say so): the canonical view is C's elsewhere only.
+  const shared = pastTour && (mode === 'view' || mode === 'scan') ? SHARED_ROWS.filter((r) => r[0] !== 'C') : SHARED_ROWS
   // MODES can put WALK in the mode button's ring (store/modeOrder.ts): X then only stops the walk.
   const walkInRing = useModeRoles().ring.includes('walk')
   const rows = mode === 'walk' && walkInRing ? modeRows.map((r): [string, string] => (r[0] === 'X' ? ['X', 'stop the walk'] : r)) : modeRows
@@ -653,7 +672,7 @@ function Controls(): JSX.Element {
         <h2>{title}</h2>
       </header>
       <dl className="keys">
-        {[...rows, ...SHARED_ROWS].map(([key, description]) => (
+        {[...rows, ...shared].map(([key, description]) => (
           <div key={key}>
             <dt>
               <kbd>{key}</kbd>

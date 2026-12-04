@@ -46,7 +46,7 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
 
 
 import { mount, type Mounted } from '../../test/elementRoot'
-import { useKeyboard } from '../useKeyboard'
+import { clearFlyKeys, useKeyboard, walkMetaRelease } from '../useKeyboard'
 import { registerEscape } from '../useEscape'
 import { useMenuIsOpen } from '../useMenuOpen'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -302,6 +302,21 @@ describe('Enter held in VIEW: HOP HERE (owner, 2026-12-03: "the hold-to-hop key 
     fire('keyup', 'ShiftLeft')
   })
 
+  it('in the tour\'s VIEW, W held then Shift does not fly back: Shift with W A S D rotates there (2026-11-11)', () => {
+    useTutorial.setState({ active: true })
+    try {
+      S().viewHere()
+      press('KeyW')
+      fire('keydown', 'ShiftLeft', false, true)
+      expect(useViewFly.getState().key).toBe(0)
+      fire('keyup', 'ShiftLeft')
+      fire('keyup', 'KeyW')
+      fire('keydown', 'ShiftLeft', false, true)
+      expect(useViewFly.getState().key).toBe(-1)
+      fire('keyup', 'ShiftLeft')
+    } finally { useTutorial.setState({ active: false }) }
+  })
+
   it('in the tour\'s VIEW Shift still flies back and Space forward, as taught', () => {
     useTutorial.setState({ active: true })
     try {
@@ -398,15 +413,117 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and C f
     expect(S().screenAxes).toBe(before)
   })
 
-  it('Shift with Space or C is Space or C; Shift with W A S D still turns the view and flies nothing', () => {
+  it('Shift is nothing of its own: Shift with any of the six is that key, and W A S D with Shift no longer turn the view', () => {
     inView()
     fire('keydown', 'Space', false, true)
     expect(fly()).toEqual({ key: 0, strafe: 0, vert: 1 })
     fire('keyup', 'Space')
     const before = S().screenAxes ?? S().axes()
     fire('keydown', 'KeyA', false, true)
+    expect(fly()).toEqual({ key: 0, strafe: -1, vert: 0 })
+    expect(S().screenAxes ?? S().axes()).toEqual(before)
+    fire('keyup', 'KeyA')
+  })
+
+  it('a key already down when VIEW\'s keys begin flies from its first repeat (W held into VIEW, D held as Shift comes up)', () => {
+    inView()
+    // No press seen, only the keyboard's repeats: W was down before VIEW opened.
+    fire('keydown', 'KeyW', true)
+    expect(fly().key).toBe(1)
+    fire('keydown', 'KeyW', true)
+    expect(fly().key).toBe(1)
+    fire('keyup', 'KeyW')
+    expect(fly().key).toBe(0)
+  })
+
+  it('Cmd (macOS sends no keyup for a key let go under it) and a hidden page let every held key go', () => {
+    inView()
+    press('KeyW')
+    press('KeyD')
+    fire('keydown', 'MetaLeft')
     expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
-    expect(S().screenAxes ?? S().axes()).not.toEqual(before)
+    fire('keyup', 'MetaLeft')
+    press('Space')
+    expect(fly().vert).toBe(1)
+    walkMetaRelease({ code: 'KeyQ', metaKey: true })
+    expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+    press('KeyC')
+    expect(fly().vert).toBe(-1)
+    clearFlyKeys()
+    expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+  })
+
+  it('opening NUDGE stops a held fly, and the held key neither flies nor steps until pressed again', () => {
+    inView()
+    press('KeyW')
+    expect(fly().key).toBe(1)
+    useNudge.setState({ open: true })
+    expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+    const at = { ...S().cursor }
+    fire('keydown', 'KeyW', true)
+    expect(S().cursor).toEqual(at)
+    expect(fly().key).toBe(0)
+    fire('keyup', 'KeyW')
+    press('KeyW')
+    expect(S().cursor).not.toEqual(at)
+  })
+
+  it('turning SCAN on stops a held fly too', () => {
+    inView()
+    press('KeyD')
+    expect(fly().strafe).toBe(1)
+    toggleScanVisor()
+    expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+    fire('keydown', 'KeyD', true)
+    expect(fly().strafe).toBe(0)
+    fire('keyup', 'KeyD')
+    toggleScanVisor()
+  })
+
+  it('leaving VIEW (Tab back to MAIN) with W held lets the fly go', () => {
+    inView()
+    press('KeyW')
+    expect(fly().key).toBe(1)
+    press('Tab')
+    expect(currentPadMode()).toBe('terrain')
+    expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+  })
+
+  it('a placing session in VIEW has VIEW\'s keys: W flies, NUDGE open steps the cursor, the arrows nudge, C flies down', () => {
+    inView()
+    useBuilder.setState({ active: true, quiet: true })
+    try {
+      expect(currentPadMode()).toBe('view')
+      press('KeyW')
+      expect(fly().key).toBe(1)
+      fire('keyup', 'KeyW')
+      press('KeyC')
+      expect(fly().vert).toBe(-1)
+      fire('keyup', 'KeyC')
+      const from = { ...S().cursor }
+      const r = moveDirection(S().screenAxes ?? S().axes(), 'right')
+      press('ArrowRight')
+      expect(S().cursor[r.axis] - from[r.axis]).toBe(BigInt(r.dir) * (1n << BigInt(S().scaleExp)))
+      useNudge.setState({ open: true })
+      const at = { ...S().cursor }
+      press('KeyA')
+      expect(S().cursor).not.toEqual(at)
+      expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+    } finally { useBuilder.setState({ active: false, quiet: false }) }
+  })
+
+  it('Space with a HUD button focused still flies up, and its keyup is kept from the button', () => {
+    inView()
+    const onButton = target.closest
+    target.closest = (() => ({})) as typeof target.closest
+    try {
+      press('Space')
+      expect(fly().vert).toBe(1)
+      const up = { code: 'Space', key: ' ', target, repeat: false, defaultPrevented: false, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, preventDefault() { this.defaultPrevented = true }, stopPropagation() {}, stopImmediatePropagation() {} }
+      for (const f of listeners.get('keyup') ?? []) f(up)
+      expect(up.defaultPrevented).toBe(true)
+      expect(fly().vert).toBe(0)
+    } finally { target.closest = onButton }
   })
 
   it('a lost focus lets every held key go', () => {
@@ -492,14 +609,20 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and C f
     }
   })
 
-  it('SCAN keeps the cursor keys: W steps the cursor and nothing flies', () => {
+  it('SCAN past the tour has VIEW\'s keys (W flies, C flies down), and Space still scans', () => {
     inView()
     toggleScanVisor()
     expect(currentPadMode()).toBe('scan')
     const from = { ...S().cursor }
     press('KeyW')
-    expect(S().cursor).not.toEqual(from)
-    expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+    expect(fly().key).toBe(1)
+    expect(S().cursor).toEqual(from)
+    fire('keyup', 'KeyW')
+    press('KeyC')
+    expect(fly().vert).toBe(-1)
+    fire('keyup', 'KeyC')
+    press('Space')
+    expect(fly().vert).toBe(0)
     toggleScanVisor()
   })
 })

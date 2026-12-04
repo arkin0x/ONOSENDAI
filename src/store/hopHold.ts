@@ -196,7 +196,7 @@ export function resetHopHold(): void {
 // VIEW left while held (VIEW pressed, Escape, an identity switch): the hold ends with nothing sent.
 // viewing() reads the live state (get()), so the last answer is kept here rather than asked of `prev`.
 // The cursor moved while held (a key, a tap, a fly's landing): the hold ends at once with nothing sent, rather than a
-// refusal at the end of a three-second bar.
+// refusal at the end of a full bar.
 let wasViewing = false
 useCyberspace.subscribe((s) => {
   const now = s.viewing()

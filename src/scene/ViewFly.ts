@@ -74,6 +74,7 @@ export const viewOffset = new ViewOffset()
 const look = new Vector3()
 const right = new Vector3()
 const up = new Vector3()
+const move = new Vector3()
 const px = { x: 0, y: 0 }
 const want: Vec3Out = { x: 0, y: 0, z: 0 }
 const turned: Vec3Out = { x: 0, y: 0, z: 0 }
@@ -226,7 +227,8 @@ export class ViewRigOffset {
    */
   before(cam: RigCamera, dt: number): void {
     const s = useCyberspace.getState()
-    const building = useBuilder.getState().active
+    // A placing session is VIEW's (store/placeSession.ts): its view flies as VIEW's does (review of #1118, 3).
+    const building = useBuilder.getState().active && !useBuilder.getState().quiet
     const tv = useTv.getState().on
     useViewFly.getState().setTouch(flyGesture.dir(performance.now()))
     this.lastCam = cam
@@ -265,22 +267,40 @@ export class ViewRigOffset {
     }
 
     const dir = flies ? flyDir() : 0
-    // VIEW's keys past the tour (lib/viewFly.ts strafe, vert): A and D along the camera's right, Space and C along the
-    // view's up (render y, the compass up, as MAIN's Space and C go up and down as you see the world), flown with W
-    // and S along the line of sight as one line, so a diagonal is no faster than a straight fly.
+    // VIEW's keys past the tour (lib/viewFly.ts key, strafe, vert): "identical to the MAIN mode movement" (owner,
+    // 2026-12-04), and MAIN walks level, so W and S fly along the ground the camera faces (its yaw, never its pitch;
+    // looking straight down, the way the top of the screen points), A and D along the camera's right laid level, and
+    // Space and C straight up and down the view's up (render y, the compass up, as MAIN's Space and C). All of them
+    // one line, so a diagonal is no faster than a straight fly. The fly buttons, the pad and a touch still fly the
+    // line of sight, pitch and all, as they always have.
     const f = useViewFly.getState()
+    const along = flies ? f.button || f.pad || f.touch : 0
+    const key = flies && along === 0 ? f.key : 0
     const strafe = flies ? f.strafe : 0
     const vert = flies ? f.vert : 0
     this.flying = dir !== 0 || strafe !== 0 || vert !== 0
     if (this.flying) {
-      look.copy(cam.target).sub(cam.position)
-      const len = look.length()
-      if (len > 0) look.multiplyScalar(dir / len)
-      else look.set(0, 0, 0)
-      if (strafe !== 0) { right.set(1, 0, 0).applyQuaternion(cam.quaternion); look.addScaledVector(right, strafe) }
-      if (vert !== 0) look.y += vert
-      const n = look.length()
-      if (n > 0) viewOffset.fly(look.x / n, look.y / n, look.z / n, 1, dt)
+      move.set(0, 0, 0)
+      if (along !== 0) {
+        look.copy(cam.target).sub(cam.position)
+        const len = look.length()
+        if (len > 0) move.addScaledVector(look, along / len)
+      }
+      if (key !== 0 || strafe !== 0) {
+        // The ground the camera faces: its line of sight laid level, or straight down, the top of its screen laid level.
+        look.copy(cam.target).sub(cam.position).setY(0)
+        if (look.lengthSq() < 1e-6 * Math.max(1, cam.position.distanceToSquared(cam.target))) look.set(0, 1, 0).applyQuaternion(cam.quaternion).setY(0)
+        if (look.lengthSq() > 0) {
+          look.normalize()
+          // Right is the ground direction turned a quarter: forward x up.
+          right.set(-look.z, 0, look.x)
+          move.addScaledVector(look, key).addScaledVector(right, strafe)
+        }
+      }
+      move.y += vert
+      const n = move.length()
+      if (n > 0) viewOffset.fly(move.x / n, move.y / n, move.z / n, 1, dt)
+      else viewOffset.rest()
     } else viewOffset.rest()
 
     // The pan: any third-person view, never WALK or TV.

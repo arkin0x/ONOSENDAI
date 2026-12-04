@@ -37,7 +37,7 @@ vi.mock('zustand', async (importOriginal) => {
 
 import { ViewFlyButtons } from '../ViewFlyButtons'
 import { ForwardArrow3D, ReverseArrow3D } from '../ui/FlyArrows'
-import { useViewFly } from '../../lib/viewFly'
+import { flySight, useViewFly } from '../../lib/viewFly'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
 import { useTutorial } from '../../store/useTutorial'
@@ -132,6 +132,23 @@ describe('the fly buttons', () => {
     back.props.onPointerDown(press)
     fwd.props.onPointerUp()
     expect(useViewFly.getState().button).toBe(-1)
+  })
+
+  it('a finger\'s press flies the line of sight and a mouse\'s or a pen\'s flies level, decided per press (owner, 2026-12-04, revised on #1118)', () => {
+    useCyberspace.getState().viewHere()
+    const [fwd, back] = buttons()
+    fwd.props.onPointerDown(press)
+    expect(useViewFly.getState()).toMatchObject({ button: 1, buttonTouch: true })
+    expect(flySight()).toBe(true)
+    fwd.props.onPointerUp()
+    expect(useViewFly.getState()).toMatchObject({ button: 0, buttonTouch: false })
+    back.props.onPointerDown({ ...press, pointerType: 'mouse' })
+    expect(useViewFly.getState()).toMatchObject({ button: -1, buttonTouch: false })
+    expect(flySight()).toBe(false)
+    back.props.onPointerUp()
+    fwd.props.onPointerDown({ ...press, pointerType: 'pen' })
+    expect(useViewFly.getState()).toMatchObject({ button: 1, buttonTouch: false })
+    fwd.props.onPointerUp()
   })
 
   it('a right click does not fly', () => {

@@ -43,7 +43,8 @@ let dragging: { id: number; x: number; y: number } | null = null
  * the drag, the way a drag on open scene would (lib/viewFly.ts steerBy).
  */
 export function flyHold(source: FlyHold, dir: Exclude<FlyDir, 0>) {
-  const set = (d: FlyDir): void => { useViewFly.getState().setButton(d) }
+  // A finger's press flies along the line of sight, a mouse's or a pen's level (lib/viewFly.ts flySight), per press.
+  const set = (d: FlyDir, touch = false): void => { useViewFly.getState().setButton(d, touch) }
   const release = (e?: ReactPointerEvent<HTMLButtonElement>): void => {
     if (useViewFly.getState()[source] === dir) set(0)
     if (!e || (dragging && dragging.id === e.pointerId)) dragging = null
@@ -55,7 +56,7 @@ export function flyHold(source: FlyHold, dir: Exclude<FlyDir, 0>) {
       e.stopPropagation()
       try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* the press still counts */ }
       dragging = { id: e.pointerId, x: e.clientX, y: e.clientY }
-      set(dir)
+      set(dir, e.pointerType === 'touch')
     },
     onPointerMove: (e: ReactPointerEvent<HTMLButtonElement>) => {
       if (!dragging || dragging.id !== e.pointerId) return

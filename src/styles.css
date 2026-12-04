@@ -19221,7 +19221,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 
 /* ---------- HOP HERE: the hold and its panel (store/hopHold.ts, hud/HopHoldPanel.tsx; PROPOSAL-v2.md 2.1) ----------
  * Over the scene's middle, above the bottom rows, never on a thumb. Cyan for a free route; HOSAKA's gold with a hatch for
- * a paid one, so the two differ by more than colour. The bar fills over the hold's length (HOP_HOLD_MS, set inline). */
+ * a paid one, so the two differ by more than colour. The bar fills over the hold's length (HOP_HOLD_MS, set inline), slow at first. */
 .hophold {
   position: fixed;
   left: 50%;
@@ -19256,7 +19256,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .hophold__fill {
   position: absolute; inset: 0 auto 0 0; width: 0;
   background: var(--accent, #00e5ff);
-  animation-name: hophold-fill; animation-timing-function: linear; animation-fill-mode: forwards;
+  /* HOP_HOLD_EASE (store/hopHold.ts): y = x^2, slow at first (owner, 2026-12-03). */
+  animation-name: hophold-fill; animation-timing-function: cubic-bezier(0.3333, 0, 0.6667, 0.3333); animation-fill-mode: forwards;
 }
 .hophold--paid .hophold__fill {
   background: repeating-linear-gradient(135deg, var(--cloud, #ffd27d) 0 6px, rgba(255, 210, 125, 0.55) 6px 10px);
@@ -19269,12 +19270,18 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .hophold__xor { display: grid; gap: 2px; margin-top: 6px; font-family: var(--mono, ui-monospace, monospace); font-size: 9px; letter-spacing: 0.04em; text-transform: none; }
 .hophold__axis { display: flex; gap: 6px; white-space: nowrap; overflow: hidden; }
 .hophold__axis-key { color: rgba(255, 255, 255, 0.6); min-width: 5.5em; }
+.hophold__enter { margin: 6px 0 0; font-size: 8px; letter-spacing: 0.14em; color: rgba(255, 255, 255, 0.6); }
 /* The HOP HERE button: its word and HOLD under it, in the slot MAIN's HOP stood in; dim where no hop can go. */
 .touchops__hop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
 .touchops__hop-sub { font-size: 8px; letter-spacing: 0.18em; opacity: 0.7; }
+/* With a mouse the key rides the line (HOLD ENTER): tighter, so it fits the 62px plate inside its chamfers. */
+.touchops__hop-sub--key { letter-spacing: 0.06em; white-space: nowrap; }
 .touchops__hop.is-dim { opacity: 0.55; }
 .touchops__hop.is-holding { --border-c: var(--accent, #00e5ff); background: rgba(0, 229, 255, 0.14); }
 .touchops__hop.is-holding.is-offload { --border-c: var(--cloud, #ffd27d); background: rgba(255, 210, 125, 0.14); }
+/* Held, the lit button's dark words would sit on the dark held fill and vanish: they take the border's colour. */
+.touchops__hop.is-holding { color: var(--accent, #00e5ff); }
+.touchops__hop.is-holding.is-offload { color: var(--cloud, #ffd27d); }
 /* SCAN, VIEW's visor (TouchControls toggleScanVisor; PROPOSAL-v2.md 2.2): over the row's right end, across from NUDGE,
    the same plate and height; lit purple while on, SCAN's own colour. */
 .scanvisor {
@@ -19299,6 +19306,20 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   touch-action: none;
 }
 .scanvisor.is-on { --border-c: #b278ff; color: #fff; background: rgba(120, 60, 220, 0.42); }
+/* With a mouse (owner, 2026-12-03: "I still don't see scan controls"): inside the row, right over HOP HERE and left of
+   the pad, HOP HERE's size, so it moves with the row wherever the row stands. */
+.touchops > .scanvisor--desk {
+  position: absolute;
+  right: calc(100% + 4px);
+  bottom: calc(100% + 4px);
+  translate: none;
+  width: 62px;
+  min-width: 0;
+  height: 40px;
+  gap: 4px;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+}
 
 /* ---- The hotbar takes anything (terrain/Hotbar.tsx, terrain/SlotStrip.tsx, store/hotbarPlace.ts) ----
    A typed slot (a shard, an item, a seed, a blueprint) wears the thing's own picture or its kind's lucide icon, in gold

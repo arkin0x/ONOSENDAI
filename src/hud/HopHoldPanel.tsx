@@ -25,6 +25,7 @@ import { etaLabel, gibsonsBetween, portalEta } from '../lib/portal'
 import { xorReadout } from '../lib/bits'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
 import { HOP_HOLD_MS, HOP_REFUSAL_WORDS, useHopHold } from '../store/hopHold'
+import { useFingerInput } from '../hooks/useFingerInput'
 import type { Plane } from 'cyberspace-core'
 
 /** Gibsons in plain words: 1 234 567, or a power of two past a billion. */
@@ -45,6 +46,10 @@ export function HopHoldPanel(): JSX.Element | null {
   const refusal = useHopHold((h) => h.refusal)
   const message = useHopHold((h) => h.message)
   const startedAt = useHopHold((h) => h.startedAt)
+  const via = useHopHold((h) => h.via)
+  // Shift+Enter commits at once (store/hopHold.ts commitHopHoldNow): said only to a keyboard, a hold begun with Enter or
+  // the button pressed on a device with no finger input. A phone's hold is a finger on HOP HERE, with no key to press.
+  const finger = useFingerInput()
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
   const plane = useCyberspace((s) => s.plane)
@@ -106,6 +111,7 @@ export function HopHoldPanel(): JSX.Element | null {
       </dl>
       <div className="hophold__bar" aria-hidden="true">
         {/* Keyed by the press, so each hold fills from empty; the fill's length is the hold's (styles.css). */}
+        {/* Slow at first: a quadratic ease-in over the hold (store/hopHold.ts hopHoldProgress; the curve is HOP_HOLD_EASE, in styles.css). */}
         <span key={startedAt} className="hophold__fill" style={{ animationDuration: `${HOP_HOLD_MS}ms` }} />
       </div>
       <p className="hophold__line">
@@ -120,6 +126,8 @@ export function HopHoldPanel(): JSX.Element | null {
           </span>
         ))}
       </div>
+      {/* Small, at the bottom: Shift+Enter takes the bar as full now (keyboard only, see `finger` above). */}
+      {!done && (via === 'key' || !finger) && <p className="hophold__enter">SHIFT+ENTER COMMITS IMMEDIATELY</p>}
     </div>
   )
 }

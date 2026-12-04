@@ -59,7 +59,7 @@ import { alignedOrigin, samePosition, useCyberspace } from '../store/useCyberspa
 import { useBuilder } from '../store/useBuilder'
 import { useTv } from '../store/useTv'
 import { aimCentres, GRID_RADIUS, type AxisName, type Position, type ViewAxes } from '../lib/space'
-import { canFly, flyDir, FlyGesture, landingOf, PINCH_SLOP_PX, setFlyLander, setFlyLanding, takeSteer, useViewFly } from '../lib/viewFly'
+import { canFly, flyDir, FlyGesture, landingOf, PINCH_SLOP_PX, setFlyLander, setFlyLanding, setFlyStopper, takeSteer, useViewFly } from '../lib/viewFly'
 import { cursorGlide, ease, FlightPivot, nearShift, OFFSET_EPS, PanGesture, PIVOT_EASE_MS, sceneTouch, setViewCentre, setViewPanned, ViewOffset, type Vec3Out } from '../lib/viewCamera'
 import { ORBIT_MIN_DISTANCE } from './camera'
 
@@ -571,6 +571,13 @@ export class ViewRigOffset {
     this.landing = null
   }
 
+  /** Stop a fly where it is, no landing, the cursor left alone (stopFlyHere). */
+  stopHere(): void {
+    viewOffset.stopCoast()
+    viewOffset.keep()
+    this.landing = null
+  }
+
   /**
    * The rig re-framed the camera itself (a cut or a re-frame in its effect):
    * nothing owed, nothing to compare with. `keepOrbit`: a cut that keeps the
@@ -622,6 +629,7 @@ export const viewRig = new ViewRigOffset()
 
 // BUILD entering lands an unlanded fly before it reads the cursor (useBuilder enter, review N6); RECALL too, going home.
 setFlyLander((home) => viewRig.landNow(home))
+setFlyStopper(() => viewRig.stopHere())
 
 type Listening = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>
 

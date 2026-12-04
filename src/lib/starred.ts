@@ -155,6 +155,12 @@ export function starSpot(s: StarSource): StarSpot | null {
   return { position: { ...position }, plane, label, input: axesText(position).input }
 }
 
+/** A coordinate as a spot to star, wherever it is (your avatar's own gibson included): SAVED's SAVE THIS COORD. */
+export function placeSpot(position: Position, plane: Plane): StarSpot {
+  const t = axesText(position)
+  return { position: { ...position }, plane, label: t.label, input: t.input }
+}
+
 /** Where the spot is, or null when it is your avatar: no text made. */
 function spotAt(s: StarSource): { position: Position; plane: Plane } | null {
   const drive = s.canDrive()

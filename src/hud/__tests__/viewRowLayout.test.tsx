@@ -268,6 +268,13 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       placingCases.push([`${w}x${h}, a finger`, w, h, true, false], [`${w}x${h}, a mouse`, w, h, false, false])
     }
   }
+  // Landscape phones with the browser's bars (Safari on an iPhone SE: 325 to 330px; a 360px Android in Chrome: 300 to
+  // 310px; review of #1109, round 7).
+  for (const w of [640, 667, 740]) {
+    for (const h of [300, 320, 340]) {
+      placingCases.push([`${w}x${h}, a finger`, w, h, true, false], [`${w}x${h}, a mouse`, w, h, false, false])
+    }
+  }
   placingCases.push(
     ['a 412 phone', 412, 915, true, false],
     ['a 360 phone', 360, 800, true, false],

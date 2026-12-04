@@ -19824,3 +19824,20 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   .app:has(.terraindock--view) .dcard { --dcard-art: 64px; }
   .app:has(.terraindock--view) .dcard__keys { display: none; }
 }
+/* A landscape phone with its browser's bars (review of #1109, round 7: Safari on an iPhone SE shows 325 to 330px, a
+   360px Android in Chrome 300 to 310px): the cards' own height decides what steps aside above the card, least needed
+   first, so a card keeps its compact face (its controls whole) down to a screen 300px tall. Under 202px of cards the
+   line with the item's name (its icon, LOCAL, the count placed) goes: the name is on the hide's toast and the status
+   line under HIDE says what is wrong. Under 178px the pager goes as well: the cards still page with a swipe, a
+   sideways wheel and Shift+W / Shift+S. PLACE / HIDE, CANCEL and the status line stay, always. */
+.app:has(.terraindock--view) .deploybar { container: deck / size; }
+@container deck (max-height: 201px) {
+  .deploybar__titleline { display: none; }
+}
+@container deck (max-height: 177px) {
+  .dcards__pager { display: none; }
+}
+/* The compact card's controls at 36px, the step keys' least. */
+@container dtrack (max-height: 124px) {
+  .dcards__track > .dcard > .dcard__controls { height: 36px; }
+}

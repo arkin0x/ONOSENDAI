@@ -137,7 +137,11 @@ interface HotbarReturn {
 export const useHotbarReturn = create<HotbarReturn>(() => ({ on: false, terrainFrom: null }))
 
 // The tour starting or ending (store/tourBuilds.ts): no way home is kept for a placement it stood down.
-onTourStandDown(() => { if (useHotbarReturn.getState().on) useHotbarReturn.setState({ on: false, terrainFrom: null }) })
+onTourStandDown(() => {
+  if (!useHotbarReturn.getState().on) return false
+  useHotbarReturn.setState({ on: false, terrainFrom: null })
+  return true
+})
 
 /** Whether a deploy is lined up, or a hide still running, that PLACE must not stand on. */
 function busy(): string | null {

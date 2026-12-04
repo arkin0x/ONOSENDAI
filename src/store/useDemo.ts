@@ -41,7 +41,7 @@ import { usePad } from './usePad'
 import { useNudge } from './nudge'
 import { currentPadMode } from './padMode'
 import { pressView } from './viewToggle'
-import { setTouring, tourStandDown } from './tourBuilds'
+import { setTouring, tourStandDown, TOUR_BUILDS_NOTHING } from './tourBuilds'
 
 interface DemoState {
   active: boolean
@@ -606,11 +606,13 @@ let stopFollow: (() => void) | null = null
  * (store/tourBuilds.ts), and a newcomer who started it with a BUILD deploy lined up kept that session after FINISH
  * (review of #1128).
  */
-function standDownPlacing(): void {
+function standDownPlacing(): boolean {
   const sh = useShards.getState()
-  if (sh.pending !== null && sh.deployStatus !== 'working') sh.cancelDeploy()
+  const lined = sh.pending !== null && sh.deployStatus !== 'working'
+  if (lined) sh.cancelDeploy()
   // The hotbar's way home and the BUILD or placing session (store/hotbarPlace.ts, store/placeSession.ts).
-  tourStandDown()
+  const session = tourStandDown()
+  return lined || session
 }
 
 export const useDemo = create<DemoState>((set, get) => {
@@ -685,7 +687,8 @@ export const useDemo = create<DemoState>((set, get) => {
         writePrevLive(prev)
         set({ prevLive: prev })
       }
-      if (!get().active) standDownPlacing()
+      // What stood down is said once, so the cancel is never silent (review of #1128).
+      if (!get().active && standDownPlacing()) useToast.getState().show({ label: 'NOT PLACED', meta: TOUR_BUILDS_NOTHING, mark: 'build' })
       const id = stepId ? STEP_ALIASES[stepId] ?? stepId : undefined
       const at = id ? get().script.steps.findIndex((s) => s.id === id) : 0
       set({ active: true, minimized: false })

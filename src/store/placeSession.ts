@@ -43,8 +43,10 @@ export const usePlacing = create<PlacingState>(() => ({ fromMain: false, chooser
 // The tour starting or ending (store/tourBuilds.ts): the BUILD or placing session under a deploy it stood down ends,
 // and nothing is kept to go back to.
 onTourStandDown(() => {
-  if (useBuilder.getState().active) useBuilder.getState().exit()
+  const on = useBuilder.getState().active
+  if (on) useBuilder.getState().exit()
   if (usePlacing.getState().fromMain || usePlacing.getState().chooser) usePlacing.setState({ fromMain: false, chooser: false })
+  return on
 })
 
 /** Whether BUILD is retired as a mode now: past the tour. */

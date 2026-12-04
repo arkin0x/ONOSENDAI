@@ -35,7 +35,16 @@
 import { beginSelect, confirmSelect, draftDestination, holdsNoPortal, leadsToItself, pasteRefused, placesPortal, portalDraftKey, selectEndpoint, selectWaits, usePortalDraft, type PortalSelecting } from './portalDraft'
 import { readPortalTag, withPortalTag, type PortalTo } from '../lib/portal'
 import { findCashuToken } from '../lib/cashu'
-import { tourBuildsNothing } from './tourBuilds'
+import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
+
+/**
+ * Every publish this store makes, the tour's refusal under it (store/tourBuilds.ts): /demo publishes nothing, take-downs
+ * included. Each action that signs and sends outside deploy refuses first, in words; this catches any path that does not.
+ */
+function publishMany(...args: Parameters<typeof relayPublishMany>): ReturnType<typeof relayPublishMany> {
+  if (tourBuildsNothing()) return Promise.reject(new Error(TOUR_BUILDS_NOTHING))
+  return relayPublishMany(...args)
+}
 import { hasNftLink } from '../lib/nftLink'
 import { clampUnit, normalizeStored, toPayload } from 'sno-core/shards'
 import { forOlderReaders } from './olderReaders'
@@ -43,7 +52,7 @@ import { parseAddress } from 'sno-core/parts'
 import { snapOffered, wrapSpin } from '../lib/pose'
 import { create } from 'zustand'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
-import { publishMany, query, queryChecked, queryEach, relaySet } from '../lib/relay'
+import { publishMany as relayPublishMany, query, queryChecked, queryEach, relaySet } from '../lib/relay'
 import { forgetRegionAsks } from '../lib/regionAsks'
 import { forgetReference, resolveReference } from '../lib/references'
 import { unbagRemembered } from '../lib/foundCache'
@@ -4716,6 +4725,7 @@ export const useShards = create<ShardsState>((set, get) => {
       return null
     },
     hideAgain: async (eventId) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const cs = cyber()
       const owner = cs.identity.pubkey
       const d = rowsOf(owner).find((m) => m.eventId === eventId)
@@ -4754,6 +4764,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     },
     resealChest: async (eventId, draft) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const d = get().mine.find((m) => m.eventId === eventId)
       if (!d?.chest || d.inner.pubkey !== cyber().identity.pubkey) return 'Only the chest’s hider can change it.'
       if (!draft.name.trim()) return 'Name the chest.'
@@ -4789,6 +4800,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     },
     sealIntoRoom: async (doorId, eventIds) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const cs = cyber()
       const me = cs.identity.pubkey
       const door = get().mine.find((d) => d.eventId === doorId)
@@ -4806,6 +4818,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     },
     resealDoor: async (eventId, draft) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const cs = cyber()
       const me = cs.identity.pubkey
       const d = get().mine.find((m) => m.eventId === eventId)
@@ -4932,6 +4945,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     },
     deleteDoor: async (eventId, contents) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const me = cyber().identity.pubkey
       const d = get().mine.find((m) => m.eventId === eventId)
       if (!d?.chest || d.chest.door === undefined || d.inner.pubkey !== me) return 'Only the door\u2019s hider can remove it.'
@@ -4977,6 +4991,7 @@ export const useShards = create<ShardsState>((set, get) => {
       }
     },
     convertToDoor: async (eventId) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const cs = cyber()
       const me = cs.identity.pubkey
       const d = get().mine.find((m) => m.eventId === eventId)
@@ -6287,6 +6302,8 @@ export const useShards = create<ShardsState>((set, get) => {
     },
 
     deleteInstance: async (eventId, opts) => {
+      // The tour publishes nothing, take-downs included (store/tourBuilds.ts).
+      if (tourBuildsNothing()) { useToast.getState().show({ label: 'NOT DELETED', meta: TOUR_BUILDS_NOTHING, mark: 'build' }); return }
       // A failed move's old version goes back first, so the retraction
       // below is judged against what the relays really hold.
       if (get().mine.find((d) => d.eventId === eventId)?.putBack) {
@@ -6400,6 +6417,7 @@ export const useShards = create<ShardsState>((set, get) => {
     },
 
     removeFromChest: async (eventId) => {
+      if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       // A thing revealed from a chest is not a bag entry but part of the
       // chest's sealed contents, so DELETE's rewrite of the bag's entries
       // could never reach it (arkinox, 2026-10-10: "delete just does

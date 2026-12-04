@@ -23,16 +23,21 @@ export function tourBuildsNothing(): boolean {
   return touring
 }
 
-const standDowns: Array<() => void> = []
+const standDowns: Array<() => boolean> = []
 
-/** Add how to stand a placement under way down (a placing session, a hotbar PLACE's way home). */
-export function onTourStandDown(fn: () => void): void {
+/** Add how to stand a placement under way down (a placing session, a hotbar PLACE's way home): true when there was one. */
+export function onTourStandDown(fn: () => boolean): void {
   standDowns.push(fn)
 }
 
-/** Stand every placement under way down: the tour starting or ending (useDemo). One that throws stops none of the others. */
-export function tourStandDown(): void {
-  for (const fn of standDowns) { try { fn() } catch { /* the rest still run */ } }
+/**
+ * Stand every placement under way down: the tour starting or ending (useDemo). True when any was. One that throws
+ * stops none of the others.
+ */
+export function tourStandDown(): boolean {
+  let any = false
+  for (const fn of standDowns) { try { if (fn()) any = true } catch { /* the rest still run */ } }
+  return any
 }
 
 /** The line a refused build says. */

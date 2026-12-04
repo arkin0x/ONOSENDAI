@@ -4,7 +4,8 @@
  * nothing, no chunk is surveyed, the hotbar's PLACE lines nothing up, and a deploy lined up from anywhere stands down
  * before anything is signed. So for a player who was LIVE before the tour, EXIT turning LIVE back on sends nothing
  * from the tour: nothing waits and nothing is published. A newcomer who started the tour with a BUILD deploy lined up
- * has it stood down at the start, and no placing session is left after.
+ * has it stood down at the start, said once, and no placing session is left after. What signs and sends outside deploy
+ * (a hide again, reseals, a door's changes, the take-downs) is refused in the same words: /demo publishes nothing.
  *
  * The field and its sharing are the real ones (TERRAIN opened at your home, surveyed, its layer published LIVE, as
  * terrainShare.test.ts does) against a mock relay; every key is the store's own throwaway, and nothing leaves the test.
@@ -69,6 +70,9 @@ import { confirmTags, flush, resetShare, sceneDraws, setShareDeps } from '../ter
 import { useDemo } from '../useDemo'
 import { useShards } from '../useShards'
 import { useBuilder } from '../useBuilder'
+import { useToast } from '../useToast'
+import { usePublished } from '../usePublished'
+import { useItemFeed } from '../useItemFeed'
 import { startHeld, useHotbarReturn } from '../hotbarPlace'
 // In the app the HUD loads it: its stand-down for the tour (store/tourBuilds.ts) is registered as it loads.
 import '../placeSession'
@@ -220,6 +224,21 @@ describe('/demo builds nothing', () => {
     useShards.getState().startDeployMessage('from the tour')
     expect(useShards.getState().pending).toBeNull()
     await useShards.getState().deploy(true)
+    // What signs and sends outside deploy is refused too, in the same words: a hide again, a chest's reseal and its
+    // changes, a door's, and the take-downs (DELETE, a door removed, a published object retracted).
+    const sh = useShards.getState()
+    const lock = { pubkey: 'e'.repeat(64), label: 'a key' }
+    expect(await sh.hideAgain('x')).toBe(TOUR_BUILDS_NOTHING)
+    expect(await sh.convertToDoor('x')).toBe(TOUR_BUILDS_NOTHING)
+    expect(await sh.removeFromChest('x')).toBe(TOUR_BUILDS_NOTHING)
+    expect(await sh.resealChest('x', { name: 'c', lock, requires: '', contents: [] } as never)).toBe(TOUR_BUILDS_NOTHING)
+    expect(await sh.resealDoor('x', { name: 'd', lock, requires: '' })).toBe(TOUR_BUILDS_NOTHING)
+    expect(await sh.sealIntoRoom('x', ['y'])).toBe(TOUR_BUILDS_NOTHING)
+    expect(await sh.deleteDoor('x', true)).toBe(TOUR_BUILDS_NOTHING)
+    await sh.deleteInstance('x')
+    expect(useToast.getState().toast?.meta).toBe(TOUR_BUILDS_NOTHING)
+    expect(await usePublished.getState().retract({ id: 'x' } as never)).toBe(false)
+    expect(await useItemFeed.getState().publish({ itemPubkey: 'f'.repeat(64) } as never)).toBe(TOUR_BUILDS_NOTHING)
 
     expect(terrainSession!.world.blockCs(...g)).toBe(block)
     expect(pendingOps()).toBe(before)
@@ -245,13 +264,23 @@ describe('/demo builds nothing', () => {
     expect(sent.filter((e) => e.kind === LAYER_KIND).length).toBeGreaterThan(layersBefore)
   })
 
+  it('a tour started with nothing lined up says nothing of it', async () => {
+    if (T().active) await T().exit()
+    useToast.getState().dismiss()
+    useDemo.getState().start()
+    expect(useToast.getState().toast?.label).not.toBe('NOT PLACED')
+  })
+
   it('a BUILD deploy lined up as the tour starts stands down, and no placing session is left after the tour', async () => {
     if (T().active) await T().exit()
     useShards.getState().startDeployMessage('lined up before the tour')
     useBuilder.setState({ active: true, quiet: false, via: 'build' })
     useHotbarReturn.setState({ on: true, terrainFrom: null })
+    useToast.getState().dismiss()
     useDemo.getState().start()
     expect(useShards.getState().pending).toBeNull()
+    // Said once, so the cancel is never silent.
+    expect(useToast.getState().toast).toMatchObject({ label: 'NOT PLACED', meta: TOUR_BUILDS_NOTHING })
     expect(useBuilder.getState().active).toBe(false)
     expect(useHotbarReturn.getState().on).toBe(false)
     useDemo.getState().exit()

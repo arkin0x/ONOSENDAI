@@ -10,7 +10,7 @@
  * The in-place hints, each once per npub, fading after first use, in the line over the hotbar (useTerrain's message
  * slot, so a hint never moves anything):
  *   - after the card, in MAIN: TAB · VIEW (keys), TAP VIEW TO LOOK AROUND (a finger); seen once VIEW opens;
- *   - the first time VIEW's cursor is off your avatar: HOLD SPACE · HOP (keys), HOLD HOP HERE TO HOP (a finger); seen
+ *   - the first time VIEW's cursor is off your avatar: HOLD ENTER · HOP (keys), HOLD HOP HERE TO HOP (a finger); seen
  *     once a hop is held;
  *   - the old keys (H, B, T, Y) answer once already (store/viewToggle.ts oldKeyAnswer), and a typed hotbar slot in
  *     MAIN says PLACE THIS IN VIEW (store/hotbarPlace.ts), the "past 16" line's job.
@@ -38,12 +38,12 @@ export type HintId = 'view' | 'hop'
 export const CHANGED_ROWS: ReadonlyArray<{ icon: 'box' | 'eye' | 'crosshair'; keys: [string, string]; finger: [string, string] }> = [
   { icon: 'box', keys: ['You walk and build here.', 'E place · Q mine · I inventory'], finger: ['You walk and build here.', 'PLACE, SMASH, SURVEY and the hotbar.'] },
   { icon: 'eye', keys: ['TAB or VIEW to look around.', 'SCAN and far placing are there too.'], finger: ['VIEW to look around.', 'SCAN and far placing are there too.'] },
-  { icon: 'crosshair', keys: ['Hold SPACE in VIEW to hop.', 'Let go early and nothing happens.'], finger: ['Hold HOP HERE in VIEW to hop.', 'Let go early and nothing happens.'] },
+  { icon: 'crosshair', keys: ['Hold ENTER in VIEW to hop.', 'Let go early and nothing happens.'], finger: ['Hold HOP HERE in VIEW to hop.', 'Let go early and nothing happens.'] },
 ]
 
 export const HINT_WORDS: Record<HintId, { keys: string; finger: string }> = {
   view: { keys: 'TAB · VIEW', finger: 'TAP VIEW TO LOOK AROUND' },
-  hop: { keys: 'HOLD SPACE · HOP', finger: 'HOLD HOP HERE TO HOP' },
+  hop: { keys: 'HOLD ENTER · HOP', finger: 'HOLD HOP HERE TO HOP' },
 }
 
 /** Whether `pubkey` has played before: a chain of its own, or a tutorial it finished or skipped. */

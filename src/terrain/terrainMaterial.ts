@@ -55,6 +55,13 @@
  * mid-play. A tap meets exactly the blocks drawn (blockDropped, the same
  * hash). Cyberspace TV's blocks (scene/TvTerrain.tsx) keep their own fog
  * distances and lamp, and never drop.
+ *
+ * Two centres (owner, 2026-12-03): while a third-person camera looks far
+ * from you, the chunks round where it looks are held too
+ * (terrain/lookCentre.ts), and every distance in the band is to the nearer
+ * of you and the look centre: blocks near either draw fully, the band forms
+ * at the edge of both rings, and a block is dropped only when it is past its
+ * own distance from both. With no look centre the second is you.
  */
 
 import { ClampToEdgeWrapping, Color, CustomBlending, Data3DTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, NearestFilter, OneFactor, OneMinusSrcAlphaFactor, RGBAFormat, ShaderMaterial, SrcAlphaFactor, UnsignedByteType, Vector3, ZeroFactor } from 'three'
@@ -144,36 +151,52 @@ float edgeHash(vec3 g) {
 `
 })()
 
+/** A place as the band measures it: a gibson's centre in cs offsets, as doubles. */
+export type Cell3 = readonly [number, number, number]
+
+/** A drop group's centre's distance from `c` (Chebyshev, blocks). */
+function groupDistance(g: Cell3, c: Cell3): number {
+  let d = 0
+  for (let i = 0; i < 3; i++) d = Math.max(d, Math.abs((g[i] + 0.5) * DROP_GROUP - c[i]))
+  return d
+}
+
 /**
  * Whether the drop group at `g` (its index in groups, cs offsets) is dropped:
- * its centre further from `you` (your gibson's centre, cs offsets) than its
- * own distance in the band, EDGE_NEAR plus its hash's share of the band.
+ * its centre further from `you` (your gibson's centre, cs offsets), and from
+ * `look` (the look centre's, terrain/lookCentre.ts) when there is one, than
+ * its own distance in the band, EDGE_NEAR plus its hash's share of the band.
  * Mirrors the vertex shader.
  */
-export function groupDropped(g: readonly [number, number, number], you: readonly [number, number, number]): boolean {
-  let d = 0
-  for (let i = 0; i < 3; i++) d = Math.max(d, Math.abs((g[i] + 0.5) * DROP_GROUP - you[i]))
+export function groupDropped(g: Cell3, you: Cell3, look: Cell3 | null = null): boolean {
+  const d = look ? Math.min(groupDistance(g, you), groupDistance(g, look)) : groupDistance(g, you)
   return d > EDGE_NEAR + (EDGE_FAR - EDGE_NEAR) * edgeHash(g[0], g[1], g[2])
 }
 
 /** Whether the block in `cell` (cs offsets) is dropped, so not drawn and never in a tap's way: its group's verdict. */
-export function blockDropped(cell: readonly [number, number, number], you: readonly [number, number, number]): boolean {
-  return groupDropped([Math.floor(cell[0] / DROP_GROUP), Math.floor(cell[1] / DROP_GROUP), Math.floor(cell[2] / DROP_GROUP)], you)
+export function blockDropped(cell: Cell3, you: Cell3, look: Cell3 | null = null): boolean {
+  return groupDropped([Math.floor(cell[0] / DROP_GROUP), Math.floor(cell[1] / DROP_GROUP), Math.floor(cell[2] / DROP_GROUP)], you, look)
 }
 
-/**
- * Whether a chunk is drawn at all: some of it nearer you than EDGE_FAR
- * (Chebyshev, as the chunks are held, store/useTerrain.ts), `at` your gibson's
- * centre in cs offsets. A chunk wholly past it has every group dropped.
- */
-export function chunkDrawn(off: readonly [number, number, number], at: readonly [number, number, number]): boolean {
+/** How near a chunk at `off` comes to `at` (Chebyshev, blocks; 0 inside it). */
+function chunkNear(off: Cell3, at: Cell3): number {
   let near = 0
   for (let i = 0; i < 3; i++) {
     const lo = 32 * off[i] - at[i]
     const hi = lo + 32
     near = Math.max(near, lo > 0 ? lo : hi < 0 ? -hi : 0)
   }
-  return near < EDGE_FAR
+  return near
+}
+
+/**
+ * Whether a chunk is drawn at all: some of it nearer you, or the look centre
+ * when there is one, than EDGE_FAR (Chebyshev, as the chunks are held,
+ * store/useTerrain.ts), `at` and `look` gibsons' centres in cs offsets. A
+ * chunk wholly past it from both has every group dropped.
+ */
+export function chunkDrawn(off: Cell3, at: Cell3, look: Cell3 | null = null): boolean {
+  return chunkNear(off, at) < EDGE_FAR || (look !== null && chunkNear(off, look) < EDGE_FAR)
 }
 
 /**
@@ -219,13 +242,16 @@ varying vec3 vCutWorld;
  * only past 2^30 blocks, where float32 keeps no whole blocks at all).
  */
 uniform vec3 chunkRel;
+/** The chunk's lowest corner less the look centre (terrain/lookCentre.ts), likewise; chunkRel when there is none. */
+uniform vec3 lookRel;
 /** The chunk's first group folded for the hash (chunkFold). */
 uniform vec3 chunkFold;
 /** Where the band of drops begins and ends, in blocks from you. */
 uniform float edgeNear;
 uniform float edgeFar;
-/** The point less you, in blocks, for the dimming across the band. */
+/** The point less you, and less the look centre, in blocks, for the dimming across the band. */
 varying vec3 vRel;
+varying vec3 vLookRel;
 ${EDGE_HASH_GLSL}
 void main() {
   // The tile, and the drop group riding on it (lib/terrain/mesh.ts): 256 per group.
@@ -233,15 +259,18 @@ void main() {
   float gi = floor(packed / 256.0);
   vec3 inChunk = vec3(mod(gi, ${GROUPS_PER_SIDE.toFixed(1)}), mod(floor(gi / ${GROUPS_PER_SIDE.toFixed(1)}), ${GROUPS_PER_SIDE.toFixed(1)}), floor(gi / ${(GROUPS_PER_SIDE * GROUPS_PER_SIDE).toFixed(1)}));
   vec3 gd = abs(chunkRel + (inChunk + 0.5) * ${DROP_GROUP.toFixed(1)});
+  vec3 gl = abs(lookRel + (inChunk + 0.5) * ${DROP_GROUP.toFixed(1)});
   // Hashed on the folded place (chunkFold): the same share as the group's own place, in small numbers.
   vec3 g = chunkFold + inChunk;
-  if (max(gd.x, max(gd.y, gd.z)) > edgeNear + (edgeFar - edgeNear) * edgeHash(g)) {
+  // The nearer of you and the look centre (groupDropped).
+  if (min(max(gd.x, max(gd.y, gd.z)), max(gl.x, max(gl.y, gl.z))) > edgeNear + (edgeFar - edgeNear) * edgeHash(g)) {
     // Dropped (terrain/terrainMaterial.ts groupDropped): all four corners of the rectangle off past the clip box, so nothing of it is drawn.
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
   vLocal = position;
   vRel = chunkRel + position;
+  vLookRel = lookRel + position;
 #ifdef TV_CUTAWAY
   vCutWorld = (modelMatrix * vec4(position, 1.0)).xyz;
 #endif
@@ -287,6 +316,7 @@ uniform float lampReach;
 uniform float edgeNear;
 uniform float edgeFar;
 varying vec3 vRel;
+varying vec3 vLookRel;
 /** GLOW in Settings: 1 lets the glowing texels feed the world bloom. */
 uniform float glow;
 /** 1 for the see-through pass: drawn part clear, never blooming. */
@@ -371,9 +401,10 @@ void main() {
     shine *= mix(${AO_DARK.toFixed(3)}, 1.0, l.a);
   }
   vec3 col = tex.rgb * vShade * lamp * shine * (1.0 - em) + tex.rgb * em * 1.15;
-  // Dimmed toward the fog across the band before the block drops (edgeShare): Chebyshev from you, as the chunks are held.
+  // Dimmed toward the fog across the band before the block drops (edgeShare): Chebyshev from the nearer of you and the look centre, as the chunks are held.
   vec3 edgeD = abs(vRel);
-  float fog = max(smoothstep(fogNear, fogFar, gib), ${EDGE_DIM.toFixed(2)} * smoothstep(edgeNear, edgeFar, max(edgeD.x, max(edgeD.y, edgeD.z))));
+  vec3 edgeL = abs(vLookRel);
+  float fog = max(smoothstep(fogNear, fogFar, gib), ${EDGE_DIM.toFixed(2)} * smoothstep(edgeNear, edgeFar, min(max(edgeD.x, max(edgeD.y, edgeD.z)), max(edgeL.x, max(edgeL.y, edgeL.z)))));
   col = mix(col, bg, fog);
   // Rock writes the world's untagged colour (alpha 0): the world bloom passes it by, as it passes a shard's face.
   // A glowing texel writes alpha 1 while GLOW is on, and blooms.
@@ -399,6 +430,8 @@ export interface FieldReach {
   lampReach: number | null
   /** You, your gibson's centre in cs offsets from the field's origin, as doubles: the blocks drop out from EDGE_NEAR to EDGE_FAR blocks from here. Only differences from it reach the GPU. */
   youCell: readonly [number, number, number]
+  /** The look centre's gibson's centre likewise (terrain/lookCentre.ts), or null (none): the blocks drop out by the nearer of the two. */
+  lookCell?: readonly [number, number, number] | null
 }
 
 export interface TerrainMaterial {
@@ -518,18 +551,20 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
   material.uniforms.heldOn = { value: 0 }
   material.uniforms.heldRel = { value: new Vector3() }
   material.uniforms.chunkRel = { value: new Vector3(NO_CHUNK, NO_CHUNK, NO_CHUNK) }
+  material.uniforms.lookRel = { value: new Vector3(NO_CHUNK, NO_CHUNK, NO_CHUNK) }
   material.uniforms.chunkFold = { value: new Vector3() }
-  /** You (your gibson's centre) and the held cube's corner, in cs offsets, as doubles: the shader is given only differences of them. */
+  /** You (your gibson's centre), the look centre's (you when there is none) and the held cube's corner, in cs offsets, as doubles: the shader is given only differences of them. */
   const you: [number, number, number] = [0, 0, 0]
+  const look: [number, number, number] = [0, 0, 0]
   const heldCorner: [number, number, number] = [0, 0, 0]
-  /** Every chunk's corner (cs offsets) and its chunkRel, kept while its materials live, to move when you do. */
-  const chunks = new Set<{ at: readonly [number, number, number]; rel: { value: Vector3 } }>()
-  const relOf = (at: readonly [number, number, number], out: Vector3): Vector3 => out.set(at[0] - you[0], at[1] - you[1], at[2] - you[2])
+  /** Every chunk's corner (cs offsets), its chunkRel and its lookRel, kept while its materials live, to move when you or the look centre do. */
+  const chunks = new Set<{ at: readonly [number, number, number]; rel: { value: Vector3 }; lookRel: { value: Vector3 } }>()
+  const relOf = (at: readonly [number, number, number], out: Vector3, from: readonly [number, number, number] = you): Vector3 => out.set(at[0] - from[0], at[1] - from[1], at[2] - from[2])
   const placeHeld = (): void => { (material.uniforms.heldRel.value as Vector3).set(heldCorner[0] - you[0], heldCorner[1] - you[1], heldCorner[2] - you[2]) }
   // A clone shares the program; its uniforms are put back to the shared ones (a clone copies the atlas texture, which would upload again).
-  const see = (m: ShaderMaterial, light: Data3DTexture, rel: { value: Vector3 } = material.uniforms.chunkRel, folded: { value: Vector3 } = material.uniforms.chunkFold): ShaderMaterial => {
+  const see = (m: ShaderMaterial, light: Data3DTexture, rel: { value: Vector3 } = material.uniforms.chunkRel, folded: { value: Vector3 } = material.uniforms.chunkFold, lookRel: { value: Vector3 } = material.uniforms.lookRel): ShaderMaterial => {
     const c = m.clone()
-    c.uniforms = { ...material.uniforms, seeThrough: { value: 1 }, light: { value: light }, chunkRel: rel, chunkFold: folded }
+    c.uniforms = { ...material.uniforms, seeThrough: { value: 1 }, light: { value: light }, chunkRel: rel, chunkFold: folded, lookRel }
     c.transparent = true
     c.depthWrite = false
     c.blending = CustomBlending
@@ -555,21 +590,26 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       ;(u.bg.value as Color).copy(r.fogColor)
       u.lampReach.value = r.lampReach === null ? -1 : Math.max(1e-3, r.lampReach)
       u.edgeNear.value = EDGE_NEAR; u.edgeFar.value = EDGE_FAR
-      if (r.youCell[0] !== you[0] || r.youCell[1] !== you[1] || r.youCell[2] !== you[2]) {
-        you[0] = r.youCell[0]; you[1] = r.youCell[1]; you[2] = r.youCell[2]
-        for (const c of chunks) relOf(c.at, c.rel.value)
-        placeHeld()
+      const youMoved = r.youCell[0] !== you[0] || r.youCell[1] !== you[1] || r.youCell[2] !== you[2]
+      if (youMoved) { you[0] = r.youCell[0]; you[1] = r.youCell[1]; you[2] = r.youCell[2] }
+      const l = r.lookCell ?? you
+      const lookMoved = l[0] !== look[0] || l[1] !== look[1] || l[2] !== look[2]
+      if (lookMoved) { look[0] = l[0]; look[1] = l[1]; look[2] = l[2] }
+      if (youMoved || lookMoved) {
+        for (const c of chunks) { if (youMoved) relOf(c.at, c.rel.value); relOf(c.at, c.lookRel.value, look) }
+        if (youMoved) placeHeld()
       }
     },
     forChunk: (lit, off) => {
       const rel = { value: new Vector3(NO_CHUNK, NO_CHUNK, NO_CHUNK) }
-      const entry = off ? { at: [32 * off[0], 32 * off[1], 32 * off[2]] as const, rel } : null
-      if (entry) { relOf(entry.at, rel.value); chunks.add(entry) }
+      const lookRel = { value: new Vector3(NO_CHUNK, NO_CHUNK, NO_CHUNK) }
+      const entry = off ? { at: [32 * off[0], 32 * off[1], 32 * off[2]] as const, rel, lookRel } : null
+      if (entry) { relOf(entry.at, rel.value); relOf(entry.at, lookRel.value, look); chunks.add(entry) }
       const folded = { value: new Vector3(...(off ? chunkFold(off) : [0, 0, 0])) }
       const light = lit ?? full
       const solid = material.clone()
-      solid.uniforms = { ...material.uniforms, light: { value: light }, chunkRel: rel, chunkFold: folded }
-      const clear = see(material, light, rel, folded)
+      solid.uniforms = { ...material.uniforms, light: { value: light }, chunkRel: rel, chunkFold: folded, lookRel }
+      const clear = see(material, light, rel, folded, lookRel)
       if (entry) {
         // Let go with the chunk's materials (either of the two).
         const forget = (): void => { chunks.delete(entry) }

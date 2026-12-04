@@ -26,9 +26,11 @@ import type { NostrEvent } from '../lib/events'
  * of the canonical relay (lib/terrain/builderStatus.ts). The pages from the
  * newest first, then near each key's first use for a key they could not
  * reach (an author with a long history: the owner's naming lay 19,446 moves
- * back on 2026-12-02, and none of his builds showed in the game). Namings
- * are let go every 10 minutes: a retirement written without its R tag
- * (against §4.3) is found again in the pages.
+ * back on 2026-12-02, and none of his builds showed in the game). Each
+ * author's pages are kept for the visit and brought up to date every 10
+ * minutes, from what is new: a naming, or a retirement written without its
+ * R tag (against §4.3), made since is found then. Retirements with their R
+ * tag are read on every check and void a key at once.
  */
 const keyChecks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: verifyOnce })
 function keyStatus(author: string, keys: string[], hints?: KeyHints, skipped?: Set<string>): Promise<Map<string, KeyStatus>> {

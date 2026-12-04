@@ -39,8 +39,7 @@ import { useShards } from './useShards'
 import { useWalk } from './useWalk'
 import { usePad } from './usePad'
 import { useNudge } from './nudge'
-import { currentPadMode } from './padMode'
-import { pressView } from './viewToggle'
+import type { PadMode } from './padMode'
 import { setTouring, tourStandDown, TOUR_BUILDS_NOTHING } from './tourBuilds'
 
 interface DemoState {
@@ -326,6 +325,23 @@ export interface SceneOptions {
 }
 
 /**
+ * What the tour asks of the pad (its mode, and VIEW pressed as the bottom row's VIEW is), handed in by
+ * store/viewToggle.ts, which loads padMode. useDemo never imports them: the newcomer view and the CHAIN chip read the
+ * tour, and padMode would drag TERRAIN and its always-on watchers in under them (the import trap of #1119).
+ */
+let padHooks: { mode: () => PadMode; pressView: () => void } | null = null
+
+/** Hand the tour the pad (store/viewToggle.ts). */
+export function setDemoPadHooks(h: { mode: () => PadMode; pressView: () => void }): void {
+  padHooks = h
+}
+
+/** The pad's mode now, or null before the pad is loaded (nothing in a mode yet). */
+function padModeNow(): PadMode | null {
+  return padHooks ? padHooks.mode() : null
+}
+
+/**
  * The /demo tour's VIEW at your avatar, the one a player past the tour opens with VIEW from MAIN: out of MAIN (VIEW
  * from it as the bottom row's VIEW opens, so VIEW again walks: store/viewToggle.ts pressView), out of a spectation, a
  * chain's history or a look elsewhere, the cursor on your avatar, in `plane` (your own plane when left out; the cube
@@ -333,7 +349,7 @@ export interface SceneOptions {
  * has the cursor brought home.
  */
 function viewAtAvatar(plane?: Plane): void {
-  if (currentPadMode() === 'terrain') pressView()
+  if (padModeNow() === 'terrain') padHooks?.pressView()
   else if (useCyberspace.getState().walking) useWalk.getState().exit()
   if (useCyberspace.getState().spectate) useCyberspace.getState().endSpectate()
   if (useCyberspace.getState().exploreIndex !== null) useCyberspace.getState().explore(null)
@@ -458,7 +474,7 @@ export function applyScene(scene: DemoScene, walkStep = false, push: (c: () => v
  */
 export function oldHopStanding(): boolean {
   const cs = useCyberspace.getState()
-  if (currentPadMode() !== 'hop') return false
+  if (padModeNow() !== 'hop') return false
   return cs.focus === null && cs.spectate === null && cs.exploreIndex === null && cs.transit === null && !useHyperspace.getState().viewOwned && cs.proof.status !== 'computing'
 }
 

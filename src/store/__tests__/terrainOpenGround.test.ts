@@ -742,6 +742,28 @@ function changesOfPlane(pl: PlaneObject): Array<[number, number]> {
   return [...d.cells].sort((a, b) => a[0] - b[0])
 }
 
+describe('a chunk drawn only because the camera looks there (terrain/lookCentre.ts)', () => {
+  it('never has the changes kept in it published from there; once the chunks round you reach it, they are', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    const { at, rocks } = cellsOf(base)
+    // You surveyed and mined here: it waits on the device (nothing is flushed yet).
+    await T().survey(key)
+    expect(T().mine({ cell: at(rocks[rocks.length - 1]), normal: [0, 1, 0], distance: 1 })).toBe(true)
+    await settle(100)
+    // A reload; the chunk is then drawn for the look centre alone.
+    resetShare()
+    sceneDraws(true)
+    await prepareChunk(key, false)
+    await flush('test')
+    expect(published.filter((e) => e.kind === LAYER_KIND)).toHaveLength(0)
+    // Drawn as one round you: its kept change waits again and goes out.
+    await prepareChunk(key)
+    await flush('test')
+    expect(published.filter((e) => e.kind === LAYER_KIND)).toHaveLength(1)
+  })
+})
+
 describe('the bag\'s line while a chunk holds (release 1\'s follow-up 6)', () => {
   it('stays on why it holds, even as another chunk goes out: never "Sharing your blocks." between two retries', async () => {
     // Standing on chunk A's floor, so chunk B under it is in reach too.

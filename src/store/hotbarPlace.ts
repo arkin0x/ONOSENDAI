@@ -47,7 +47,7 @@ import type { Position } from '../lib/space'
 /** The line over the hotbar while a typed slot is chosen in MAIN, and PLACE's answer there. */
 export const PLACE_IN_VIEW = 'PLACE THIS IN VIEW'
 /** The line over the hotbar when a block slot is chosen in VIEW. */
-export const BLOCKS_FIRST_PERSON = 'BLOCKS PLACE IN FIRST PERSON'
+export const BLOCKS_FIRST_PERSON = 'TOOLS AND BLOCKS WORK IN FIRST PERSON'
 
 /** What a typed slot points at, resolved: its name, and whether it is still there to place. */
 export interface HeldThing {

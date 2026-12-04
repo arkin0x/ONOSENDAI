@@ -4,14 +4,14 @@
  * name, its plane, its coordinate and when it was starred, a field to rename
  * it, and two answers. VIEW looks at it, centered, at the zoom it was starred
  * at, the cursor coming along as with any VIEW. UNSTAR takes it off the list,
- * which takes its star out of the scene. A tap outside the card, or Escape,
- * just closes it.
+ * which takes its star out of the scene, and the card stays a moment to offer
+ * UNDO, as SAVED's rows do (review of #1095). A tap outside the card, or
+ * Escape, just closes it.
  */
 
 import { useEffect, useState } from 'react'
 import { axesLabel, NICKNAME_MAX, placeName, placePosition, sceneLabel, starredWhen, type StarredPlace } from '../lib/starred'
 import { useCyberspace } from '../store/useCyberspace'
-import { BRIEF_TOAST_MS, useToast } from '../store/useToast'
 import { useStarred } from '../store/useStarred'
 import { ConfirmModal } from './ConfirmModal'
 
@@ -29,7 +29,34 @@ export function StarredPlaceCard(): JSX.Element | null {
   const place = useStarred((s) => (s.selected ? s.places.find((p) => p.input === s.selected!.input && p.plane === s.selected!.plane) : undefined))
   const [text, setText] = useState('')
   useEffect(() => { setText(place?.nickname ?? '') }, [place?.input, place?.plane, place?.nickname])
+  // UNSTAR's place while its UNDO lasts: the card says it was removed, with UNDO and CLOSE, until the store lets it go.
+  const [unstarred, setUnstarred] = useState<StarredPlace | null>(null)
+  const removed = useStarred((s) => s.removed)
+  const undoable = unstarred !== null && removed !== null && removed.place.input === unstarred.input && removed.place.plane === unstarred.plane
+  useEffect(() => {
+    if (!removed) return
+    const t = setTimeout(() => useStarred.getState().expireUndo(), Math.max(0, removed.until - Date.now()))
+    return () => clearTimeout(t)
+  }, [removed])
+  useEffect(() => { if (unstarred && !undoable) setUnstarred(null) }, [unstarred, undoable])
 
+  if (undoable) {
+    const gone = unstarred!
+    const close = (): void => setUnstarred(null)
+    return (
+      <ConfirmModal
+        cardClassName="starcard"
+        title={`★ ${placeName(gone)}`}
+        danger={false}
+        confirmLabel="UNDO"
+        cancelLabel="CLOSE"
+        onConfirm={() => { useStarred.getState().undoRemove(); close() }}
+        onCancel={close}
+        onBackdrop={close}
+        body={<p className="starcard__meta">Removed from your Starred Places.</p>}
+      />
+    )
+  }
   if (!selected || !place) return null
   const close = (): void => useStarred.getState().select(null)
   const name = placeName(place)
@@ -42,8 +69,7 @@ export function StarredPlaceCard(): JSX.Element | null {
       cancelLabel="UNSTAR"
       onConfirm={() => { viewStarred(place); close() }}
       onCancel={() => {
-        useStarred.getState().remove(place)
-        useToast.getState().show({ label: 'Removed from your Starred Places', meta: name, mark: 'star', ms: BRIEF_TOAST_MS })
+        if (useStarred.getState().removeUndoable(place)) setUnstarred(place)
       }}
       onBackdrop={close}
       body={(

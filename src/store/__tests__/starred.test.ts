@@ -226,6 +226,20 @@ describe('Starred Places', () => {
     expect(S.getState().removeUndoable({ input: '9, 9, 9', plane: 0 })).toBe(false)
   })
 
+  it('UNDO lasts across a re-read of the same identity\'s list (another tab saving), and goes with a switch', async () => {
+    const S = await load()
+    S.getState().add(spot(6n))
+    S.getState().add(spot(7n))
+    S.getState().removeUndoable({ input: '6, 2, 3', plane: 0 })
+    await current!.starredList.flush()
+    await current!.starredList.reread()
+    expect(S.getState().removed?.place.input).toBe('6, 2, 3')
+    expect(S.getState().undoRemove()).toBe(true)
+    S.getState().removeUndoable({ input: '6, 2, 3', plane: 0 })
+    await current!.starredList.setOwner(OTHER)
+    expect(S.getState().removed).toBeNull()
+  })
+
   it('closes the card of a place that is removed', async () => {
     const S = await load()
     S.getState().add(spot(3n))

@@ -109,6 +109,9 @@ export const useStarred = create<StarredState>((set, get) => {
   }
 })
 
+/** Whose list the store shows now: an UNDO lasts across a re-read of the same identity's list, never a switch. */
+let shownOwner = ''
+
 /**
  * Whose list is shown follows the identity (store/personalStart.ts). A
  * card stays up only while its place is on the list
@@ -120,12 +123,15 @@ export const starredList = personalList<StarredPlace[]>({
   clean: cleanPlaces,
   empty: [],
   merge: unionPlaces,
-  show: (places) => {
-    const { selected } = useStarred.getState()
-    // Another identity's list: the last one's UNDO is not for it.
+  show: (places, owner) => {
+    const { selected, removed } = useStarred.getState()
+    // Another identity's list: the last one's UNDO is not for it. The same identity's list read again (another tab, a
+    // reload of the stored list) keeps it (review of #1095).
+    const same = owner === shownOwner
+    shownOwner = owner
     useStarred.setState({
       places,
-      removed: null,
+      removed: same ? removed : null,
       selected: selected && find(places, selected) ? selected : null,
     })
   },

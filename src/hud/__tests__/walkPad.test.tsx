@@ -453,7 +453,9 @@ describe('JUMP and DOWN on the right (arkinox, 2026-11-10; owner, 2026-11-14, 20
     // height kept, so JUMP and DOWN never moved.
     expect(css).not.toContain('.touchpad__key--gravity')
     // With a mouse in TERRAIN the hotbar's chip is the one gravity control: DOWN's GRAVITY face gives way, its place kept.
-    expect(css).toContain('@media (hover: hover) and (pointer: fine) {\n  .app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity { visibility: hidden; pointer-events: none; }')
+    // A desktop with a touch screen as well (MAIN's dock .terraindock--touch) keeps the face, as any touch screen, and draws no chip.
+    expect(css).toContain('@media (hover: hover) and (pointer: fine) {\n  .app:has(.touchpad--terrain):not(:has(.terrainview .terraindock--touch)) .walkside .touchpad__key--down.is-gravity { visibility: hidden; pointer-events: none; }')
+    expect(css).toContain('  .app:has(.terrainview .terraindock--touch) .terrain-gravity { display: none; }')
     expect(css).toContain('--walkside-h: calc(var(--gravity-h) + var(--arc-gap) + var(--jump-rise) + var(--jump-size));')
     // SPACE and C printed with a mouse only.
     expect(css).toContain('@media (hover: hover) and (pointer: fine) {\n  .walkside .touchpad__key--jump .touchpad__keyhint,')

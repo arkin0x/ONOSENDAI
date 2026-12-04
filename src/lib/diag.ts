@@ -282,7 +282,7 @@ export function startDiag(): void {
   // Each relay event's check, by kind (lib/verifiedSigs countVerifies): counted only while the capture runs.
   const verifies = countVerifies()
   const verify = new Ring<unknown[]>(LOAF_ROWS)
-  // What ran after each IndexedDB answer and each yielded task, by database and store or by what yielded (lib/taskStats.ts).
+  // What ran after each IndexedDB answer, each yielded task and each relay frame, by database and store, by what yielded, or by the shape of the subscription answered (lib/taskStats.ts).
   const tasks = countTasks()
   const task = new Ring<unknown[]>(LOAF_ROWS)
   // Where each WALK step's time went on its way to the chain, by stage (lib/walkLaneStats.ts): counted only while the capture runs.

@@ -85,10 +85,10 @@ describe('the fly buttons', () => {
     expect(html.match(/<svg/g)).toHaveLength(2)
   })
 
-  it('never name Space, which is HOP HERE in VIEW now (review of #1093): back says SHIFT, forward no key', () => {
+  it('forward says SPACE again and back says SHIFT (owner, 2026-12-03: "spacebar can be the forward key for VIEW mode")', () => {
     useCyberspace.getState().viewHere()
     const html = renderToString(createElement(ViewFlyButtons))
-    expect(html).not.toMatch(/SPACE|Space/)
+    expect(html).toMatch(/flyorb__key[^>]*>SPACE</)
     expect(html).toContain('SHIFT')
   })
 

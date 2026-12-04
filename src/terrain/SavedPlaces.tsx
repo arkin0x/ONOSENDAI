@@ -184,6 +184,14 @@ export function PlacesList({ head, plane, facing, naming, onNamed }: { head: Hea
     return <p className="saved-empty">No saved places yet. Move the cursor or the view off your avatar, then press SAVE THIS COORD.</p>
   }
   const stop = (): void => { setEditing(null); setDraft(''); onNamed() }
+  // A tap on another row while a just-saved place asks for its nickname: the prompt closes, keeping what was typed,
+  // and the tap does what it says (review of #1095).
+  const settleNaming = (): void => {
+    if (!naming) return
+    const asked = places.find((q) => keyOf(q) === naming)
+    if (asked && draft.trim()) useStarred.getState().rename(asked, draft)
+    stop()
+  }
   // The place just removed stays where it was, as one line with UNDO, as a removed chunk's row does.
   const rows: Array<{ p: StarredPlace; gone: boolean }> = places.map((p) => ({ p, gone: false }))
   if (removed && !places.some((p) => keyOf(p) === keyOf(removed.place))) {
@@ -233,7 +241,7 @@ export function PlacesList({ head, plane, facing, naming, onNamed }: { head: Hea
         }
         return (
           <li key={keyOf(p)} className="saved-item">
-            <button type="button" className="saved-row" onClick={() => { setDraft(p.nickname ?? ''); setEditing(keyOf(p)) }} title={`${p.input}\nRename, or remove`} aria-label={`${name}: ${rowDistance(w)}. Rename or remove it`}>
+            <button type="button" className="saved-row" onClick={() => { settleNaming(); setDraft(p.nickname ?? ''); setEditing(keyOf(p)) }} title={`${p.input}\nRename, or remove`} aria-label={`${name}: ${rowDistance(w)}. Rename or remove it`}>
               <Chamfer size={44}><MapPin size={20} strokeWidth={1.75} aria-hidden /></Chamfer>
               <span className="saved-row__text">
                 <span className="saved-row__name">
@@ -249,10 +257,10 @@ export function PlacesList({ head, plane, facing, naming, onNamed }: { head: Hea
               </span>
             </button>
             <span className="saved-acts">
-              <button type="button" className="cham-btn saved-act saved-act--row" onClick={() => goToPlace(p)} aria-label={`Go to ${name} in VIEW`} title="GO: VIEW there, at the zoom it was saved at">
+              <button type="button" className="cham-btn saved-act saved-act--row" onClick={() => { settleNaming(); goToPlace(p) }} aria-label={`Go to ${name} in VIEW`} title="GO: VIEW there, at the zoom it was saved at">
                 <Eye size={16} strokeWidth={2.25} aria-hidden /><span className="saved-act__word">GO</span>
               </button>
-              <button type="button" className="cham-btn saved-act saved-act--row" onClick={() => plotPlace(p)} aria-label={`Plot a way to ${name}`} title="PLOT: set GOAL there">
+              <button type="button" className="cham-btn saved-act saved-act--row" onClick={() => { settleNaming(); plotPlace(p) }} aria-label={`Plot a way to ${name}`} title="PLOT: set GOAL there">
                 <Navigation size={16} strokeWidth={2.25} aria-hidden /><span className="saved-act__word">PLOT</span>
               </button>
             </span>

@@ -1,6 +1,6 @@
 /**
  * hopHold.test.ts - HOP HERE, a press and hold in VIEW (owner, 2026-12-01 and 2026-12-02; PROPOSAL-v2.md 2.1;
- * store/hopHold.ts): the bar fills for HOP_HOLD_MS; full, a free route commits to the view's cursor and VIEW stays, a
+ * store/hopHold.ts): the bar fills for HOP_HOLD_MS (three seconds, slow at first; Shift+Enter takes it as full); full, a free route commits to the view's cursor and VIEW stays, a
  * route with a HOSAKA step opens today's HOSAKA card instead; let go early and nothing is sent; a hold that cannot hop
  * says why and sends nothing.
  */
@@ -43,7 +43,7 @@ vi.mock('../../lib/workers', async (orig) => ({
 import { useCyberspace } from '../useCyberspace'
 import { currentPadMode, switchMode } from '../padMode'
 import { nextAction, useOffer } from '../useOffer'
-import { HOP_HOLD_MS, releaseHopHold, resetHopHold, startHopHold, useHopHold } from '../hopHold'
+import { HOP_HOLD_MS, commitHopHoldNow, hopHoldProgress, releaseHopHold, resetHopHold, startHopHold, useHopHold } from '../hopHold'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { moveDirection } from '../../lib/moves'
 
@@ -153,6 +153,71 @@ describe('HOP HERE: press and hold', () => {
     vi.useFakeTimers()
     startHopHold()
     S().clearFocus()
+    expect(useHopHold.getState().phase).toBeNull()
+    vi.advanceTimersByTime(HOP_HOLD_MS * 2)
+    expect(posted).toEqual([])
+  })
+
+  it('the bar takes at least three seconds (owner, 2026-12-03): two seconds in, nothing is sent', () => {
+    expect(HOP_HOLD_MS).toBeGreaterThanOrEqual(3000)
+    switchMode('view')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    vi.useFakeTimers()
+    startHopHold()
+    vi.advanceTimersByTime(2000)
+    expect(useHopHold.getState().phase).toBe('holding')
+    expect(posted).toEqual([])
+  })
+
+  it('the bar starts slow: a quadratic ease-in over the hold', () => {
+    expect(hopHoldProgress(0)).toBe(0)
+    expect(hopHoldProgress(HOP_HOLD_MS / 2)).toBeCloseTo(0.25)
+    expect(hopHoldProgress(HOP_HOLD_MS / 4)).toBeCloseTo(0.0625)
+    expect(hopHoldProgress(HOP_HOLD_MS)).toBe(1)
+    expect(hopHoldProgress(HOP_HOLD_MS * 2)).toBe(1)
+    expect(hopHoldProgress(-5)).toBe(0)
+  })
+
+  it('commit now (Shift+Enter) while held: the same commit as a full bar, at once; with no hold, nothing', async () => {
+    switchMode('view')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    const aimed = { ...S().cursor }
+    expect(commitHopHoldNow()).toBe(false)
+    expect(posted).toEqual([])
+    vi.useFakeTimers()
+    startHopHold()
+    vi.advanceTimersByTime(100)
+    expect(commitHopHoldNow()).toBe(true)
+    vi.useRealTimers()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(useHopHold.getState().phase).toBe('done')
+    expect(posted).toHaveLength(1)
+    expect(posted[0].to).toEqual(aimed)
+    expect(currentPadMode()).toBe('view')
+    S().cancel()
+  })
+
+  it('commit now goes through a full bar\'s checks: a paid route opens the HOSAKA card, nothing committed', () => {
+    switchMode('view')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    const key = nextAction()!.cursorKey
+    offer.force = { action: 'offload', step: null, cursorKey: key }
+    try {
+      useOffer.setState({ requestedFor: null, dismissedFor: null })
+      vi.useFakeTimers()
+      startHopHold()
+      commitHopHoldNow()
+      expect(useOffer.getState().requestedFor).toBe(key)
+      expect(posted).toEqual([])
+    } finally { offer.force = null }
+  })
+
+  it('moving the cursor while held cancels at once, nothing sent', () => {
+    switchMode('view')
+    S().moveCursor(moveDirection(S().axes(), 'right'))
+    vi.useFakeTimers()
+    startHopHold()
+    S().moveCursor(moveDirection(S().axes(), 'right'))
     expect(useHopHold.getState().phase).toBeNull()
     vi.advanceTimersByTime(HOP_HOLD_MS * 2)
     expect(posted).toEqual([])

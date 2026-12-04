@@ -23,6 +23,7 @@ import {
   xyzToSectorId,
   type Plane,
 } from 'cyberspace-core'
+import { xyzOfHex } from './coordFast'
 import type { Position } from './space'
 import { CLIENT_NAME } from './client'
 
@@ -373,7 +374,8 @@ const DECODED_MAX = 50_000
 function decodeCoord(coordHex: string): DecodedCoord {
   let d = decoded.get(coordHex)
   if (d === undefined) {
-    const { x, y, z, plane } = coordToXyz(hexToCoord(coordHex))
+    // Read a character at a time (lib/coordFast.ts): the same answer, without coordToXyz's 255 BigInt shifts.
+    const { x, y, z, plane } = xyzOfHex(coordHex) ?? coordToXyz(hexToCoord(coordHex))
     d = Object.freeze({ x, y, z, plane })
     if (decoded.size >= DECODED_MAX) decoded.clear()
     decoded.set(coordHex, d)

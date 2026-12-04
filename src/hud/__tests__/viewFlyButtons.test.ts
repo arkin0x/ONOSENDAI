@@ -44,7 +44,7 @@ import { useTutorial } from '../../store/useTutorial'
 
 type Handlers = Record<string, (e?: unknown) => void>
 
-/** The fly buttons as rendered now: each sits in a row beside its key label (W and S past the tour). */
+/** The fly buttons as rendered now: each in a row of its own, its key on it (W and S past the tour, Space and Shift in it). */
 function buttons(): Array<ReactElement<Handlers & { className: string; 'aria-label': string; children: ReactNode }>> {
   let tree: ReactNode = null
   renderToString(createElement(() => { tree = ViewFlyButtons(); return null }))
@@ -79,8 +79,13 @@ describe('the fly buttons', () => {
     const [fwd, back] = buttons()
     expect(fwd.props['aria-label']).toBe('Fly forward')
     expect(back.props['aria-label']).toBe('Fly back')
-    expect((fwd.props.children as ReactElement).type).toBe(ForwardArrow3D)
-    expect((back.props.children as ReactElement).type).toBe(ReverseArrow3D)
+    const fwdKids = fwd.props.children as ReactElement[]
+    expect(fwdKids[0].type).toBe(ForwardArrow3D)
+    expect(renderToString(fwdKids[1])).toMatch(/>W</)
+    const backKids = back.props.children as ReactElement[]
+    expect(backKids[0].type).toBe(ReverseArrow3D)
+    // Its key printed on it, as a pad key has its letter (owner, 2026-12-03: every button has its key on it).
+    expect(renderToString(backKids[1])).toMatch(/>S</)
     const html = renderToString(createElement(ViewFlyButtons))
     expect(html).toContain('class="flyorbs"')
     expect(html.match(/<svg/g)).toHaveLength(2)

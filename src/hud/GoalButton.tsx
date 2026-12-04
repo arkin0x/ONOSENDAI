@@ -55,7 +55,7 @@ export function GoalButton({ guardRef }: { guardRef?: GuardRef } = {}): JSX.Elem
   return (
     <button
       ref={guardRef}
-      className={`chip chatdock__chip goalchip ${set ? 'is-set' : ''}`}
+      className={`chip chatdock__chip goalchip chamfered ${set ? 'is-set' : ''}`}
       onClick={() => useGoal.getState().plan()}
       aria-pressed={set}
       aria-label={set ? `Set the trip to ${spot.label} again` : `Set the destination to ${spot.label}`}

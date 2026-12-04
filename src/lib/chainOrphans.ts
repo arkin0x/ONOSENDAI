@@ -15,17 +15,35 @@
  * spawn, so building the chain with it gives the same chain as without it,
  * and it cannot fork the chain in hand either (a fork names an event in
  * hand). It is set aside, and the stretch it hangs from is fetched once, as
- * a whole (lib/selfSync.ts catch-up). A spawn always counts: a newer one
- * takes over. An event of a chain that neither the hand nor the batch has
- * the spawn of changes nothing.
+ * a whole (lib/selfSync.ts catch-up). A newer spawn always counts: it takes
+ * over. A spawn the chain in hand's own spawn beats changes nothing
+ * (withoutLosingSpawns). An event of a chain that neither the hand nor the
+ * batch has the spawn of changes nothing.
  *
  * Pure, so every row is a test.
  */
 
-import { actionLink, type NostrEvent } from './events'
+import { actionLink, newestSpawn, type NostrEvent } from './events'
 
 /** The ids of `events`, kept per array: the store replaces its array on every change, so one Set serves every fold in between. */
 const idSets = new WeakMap<readonly NostrEvent[], ReadonlySet<string>>()
+
+/**
+ * `incoming` without the spawns that lose to `spawn`, the first event of the
+ * chain in hand (CYBERSPACE_V2.md §8.7.3 rule 1: the newest spawn wins, the
+ * largest created_at, and of two in the same second the larger event id). Such a spawn starts a chain the identity has already left, so building
+ * the chain with it gives the chain in hand. Every head look asked of the
+ * relays hands back every spawn the identity ever signed (chains.ts
+ * spawnsFilter), and before this each of those answers missed adoptChain's
+ * early return and built the whole chain to learn that nothing changed: about
+ * 0.5 s on the owner's 31,000-move chain, frozen mid-walk (owner's desktop
+ * diag, 2026-12-04). The same array when nothing is taken out.
+ */
+export function withoutLosingSpawns(incoming: NostrEvent[], spawn: NostrEvent | undefined): NostrEvent[] {
+  if (!spawn) return incoming
+  const loses = (ev: NostrEvent): boolean => ev.id !== spawn.id && ev.kind === spawn.kind && ev.pubkey === spawn.pubkey && isSpawn(ev) && newestSpawn([spawn, ev]) === spawn
+  return incoming.some(loses) ? incoming.filter((ev) => !loses(ev)) : incoming
+}
 
 export function idsOf(events: readonly NostrEvent[]): ReadonlySet<string> {
   let ids = idSets.get(events)

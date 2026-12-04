@@ -51,6 +51,7 @@ import { scanBuying, scanSpace, useScan } from '../store/useScan'
 import { useTerrain } from '../store/useTerrain'
 import { enterTerrainMode } from '../store/padMode'
 import { oldKeyAnswer, toggleScanVisor, viewKey } from '../store/viewToggle'
+import { savedByKey } from '../terrain/savedActs'
 import { customModesApply } from '../store/modeOrder'
 import { commitHopHoldNow, releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
@@ -428,16 +429,19 @@ export function useKeyboard(): void {
         return
       }
 
-      // T: TERRAIN from any mode, switched off in MODES too, as every mode's key (store/padMode.ts enterTerrainMode); not for newcomers, in the tour, /demo or TV.
+      // T past the tour: SAVED, the saved chunks and places, open or shut (owner, 2026-12-03: "We
+      // need a keyboard shortcut for SAVED modal ... I suggest T"; terrain/savedActs.ts savedByKey). TERRAIN's own keys
+      // leave T to this past the tour, unless a blueprint is recording (terrain/TerrainView.tsx terrainKeys).
       if (event.code === 'KeyT' && customModesApply()) {
-        // MAIN is TERRAIN now (owner, 2026-12-03): T is no mode key past the tour (it is to open SAVED). In MAIN and
-        // VIEW it changes nothing; anywhere else it is MAIN.
+        // In MAIN and VIEW it is SAVED; caught anywhere else (the old HOP for a moment, WALK left by a portal) it is MAIN.
         event.preventDefault()
         if (event.repeat) return
         const now = currentPadMode()
-        if (now !== 'terrain' && now !== 'view' && now !== 'scan') enterTerrainMode()
+        if (now === 'terrain' || now === 'view' || now === 'scan') savedByKey()
+        else enterTerrainMode()
         return
       }
+      // On the teaching list, T is TERRAIN, as every mode's key (store/padMode.ts enterTerrainMode); not for newcomers, in the tour, /demo or TV.
       if (event.code === 'KeyT' && !useTerrain.getState().active) {
         event.preventDefault()
         if (!event.repeat) enterTerrainMode()
@@ -713,7 +717,8 @@ export function useKeyboard(): void {
         event.preventDefault()
         // Not in BUILD, nor with a deploy lined up (owner, 2026-12-03: "Shift+WASD
         // still rotates the world in BUILD. Remove it in BUILD"): there Shift with
-        // W A S D drives the deploy bar's cards (hud/deploy/DeployCards.tsx).
+        // A and D moves the deploy bar's focus ring (hud/deploy/DeployCards.tsx; its
+        // cards page with PageUp and PageDown).
         if (building || useShards.getState().pending) return
         // Starting a rotate ends any backward fly Shift had begun in the tour, so you steer
         // by rotation without the view sliding back under you.

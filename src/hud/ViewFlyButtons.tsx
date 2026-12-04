@@ -28,7 +28,7 @@ import { canFly, steerBy, useViewFly, type FlyDir } from '../lib/viewFly'
 import { noCallout } from '../hooks/useRepeatable'
 import { ForwardArrow3D, ReverseArrow3D } from './ui/FlyArrows'
 import { useScan } from '../store/useScan'
-import { useViewTouch } from '../hooks/useViewTouch'
+import { useViewDock, useViewTouch } from '../hooks/useViewTouch'
 
 /** Which of the fly's holds a press is: so far only the fly buttons. */
 type FlyHold = 'button'
@@ -74,8 +74,12 @@ export function ViewFlyButtons(): JSX.Element | null {
   const building = useBuilder((s) => s.active)
   // SCAN's height and SCAN button stand here instead (ScanControls.tsx).
   const scanning = useScan((s) => s.active)
+  // On VIEW's row (useViewDock) they are drawn whatever pressed last, and the stylesheet says where they show (a mouse's
+  // screen 700px wide or more; never on a touch screen, where a finger flies by dragging): a key pressed on a phone or
+  // a tap on a touch laptop moves nothing (review of #1109). Elsewhere a finger's input still hides them.
   const viewTouch = useViewTouch()
-  const shown = useCyberspace((s) => canFly(s, building)) && !scanning && !viewTouch
+  const viewDock = useViewDock()
+  const shown = useCyberspace((s) => canFly(s, building)) && !scanning && (viewDock || !viewTouch)
   // Gone mid-press (RETURN, the mode ended): the fly stops with it.
   useEffect(() => { if (!shown) useViewFly.getState().setButton(0) }, [shown])
   useEffect(() => () => useViewFly.getState().setButton(0), [])
@@ -86,18 +90,19 @@ export function ViewFlyButtons(): JSX.Element | null {
 
   return (
     <div className="flyorbs" role="group" aria-label="Fly the view">
+      {/* On the HUD plate, VIEW's yellow line (owner, 2026-12-03), each with its key on it as the pad's keys have
+          theirs: W forward and S back past the tour, Space and Shift in the tour (fwdKey, backKey). */}
       <div className="flyorb__row">
-        <button className="flyorb flyorb--fwd" title={`Hold to fly forward, the way the camera faces (${pastTour ? 'W' : 'Space'})`} aria-label="Fly forward" {...flyHold('button', 1)}>
+        <button className="flyorb flyorb--fwd chamfered" title={`Hold to fly forward, the way the camera faces (${pastTour ? 'W' : 'Space'})`} aria-label="Fly forward" {...flyHold('button', 1)}>
           <ForwardArrow3D size={24} />
+          <span className="flyorb__key" aria-hidden>{fwdKey}</span>
         </button>
-        {/* The key that does the same, in VIEW's yellow (arkinox, 2026-11-11). */}
-        <span className="flyorb__key" aria-hidden>{fwdKey}</span>
       </div>
       <div className="flyorb__row">
-        <button className="flyorb flyorb--back" title={`Hold to fly back (${pastTour ? 'S' : 'Shift'})`} aria-label="Fly back" {...flyHold('button', -1)}>
+        <button className="flyorb flyorb--back chamfered" title={`Hold to fly back (${pastTour ? 'S' : 'Shift'})`} aria-label="Fly back" {...flyHold('button', -1)}>
           <ReverseArrow3D size={24} />
+          <span className="flyorb__key" aria-hidden>{backKey}</span>
         </button>
-        <span className="flyorb__key" aria-hidden>{backKey}</span>
       </div>
     </div>
   )

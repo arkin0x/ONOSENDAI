@@ -4815,14 +4815,14 @@ select.avatars__input option:checked {
    (z-index 101): with the buttons up, the chat starts past the row instead
    (review of #592). */
 @media (max-height: 520px) and (min-width: 641px) {
-  .app:has(.flyorbs) .chatdock {
+  .app:has(.flyorbs):not(:has(.terraindock--view)) .chatdock {
     left: calc(var(--menu-left) + 3 * var(--menu-size) + 2 * var(--routeov-gap) + 16px + var(--hud-mid));
   }
 }
 /* A phone upright: the chat spans the width from 80px up, which is where the
    column of buttons stands over the menu button. It starts past the column. */
 @media (max-width: 640px) and (min-height: 521px) {
-  .app:has(.flyorbs) .chatdock {
+  .app:has(.flyorbs):not(:has(.terraindock--view)) .chatdock {
     left: calc(var(--menu-left) + var(--menu-size) + var(--routeov-gap));
   }
 }
@@ -18008,6 +18008,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .saved-row:hover, .saved-row:focus-visible { --border-c: rgba(255, 207, 74, 0.6); background: linear-gradient(90deg, rgba(255, 207, 74, 0.14), rgba(255, 181, 71, 0.03)); }
 .saved-row.is-guided { --border-c: var(--sv-gold); box-shadow: inset 2px 0 0 var(--sv-gold); }
+/* Where you are: the chunk you are in, the place you are on (owner, 2026-12-03: "highlight ... with the yellow outline"). */
+.saved-row.is-here { --border-c: #ffd76a; --border-w: 2px; }
 .saved-row__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .saved-row__name { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 12.5px; font-weight: 700; color: #ffe9b0; }
 .saved-row__name > svg { flex: none; color: var(--sv-gold); }
@@ -18086,8 +18088,10 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .saved-locator__path { stroke: rgba(255, 207, 74, 0.55); stroke-width: 1; stroke-dasharray: 3 3; }
 .saved-locator__star { fill: var(--sv-gold); stroke: #fff6d6; stroke-width: 0.8; filter: drop-shadow(0 0 3px rgba(255, 207, 74, 0.8)); }
 .saved-locator__star.is-past { opacity: 0.85; }
-/* The actions: half-width pairs as the CREATE panel's; NAVIGATE first, REMOVE last in red. */
+/* A chunk's view: TARGET, VIEW and PLOT a third each, as on its row; then SET WAYPOINT, then RENAME and REMOVE (red). */
 .saved-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
+.saved-actions--main { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.saved-actions--main + .saved-actions { margin-top: 6px; }
 .saved-act {
   --cham-cut: 7px;
   --cham-line: rgba(211, 154, 60, 0.55);
@@ -18108,12 +18112,14 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .saved-act:disabled { opacity: 0.5; cursor: default; }
 .saved-act.is-on { --cham-line: var(--sv-gold); --cham-fill: #2c2008; color: var(--sv-gold); }
-.saved-act--go { --cham-line: var(--sv-gold); --cham-fill: linear-gradient(90deg, #3a2a08, #1c1406); color: #fff1c2; grid-column: 1 / -1; }
+.saved-act--main { flex-direction: column; gap: 4px; height: 56px; }
+.saved-act--wide { grid-column: 1 / -1; }
 .saved-act--remove { --cham-line: rgba(255, 92, 92, 0.6); color: #ff9a9a; }
 
-/* SAVED's top (terrain/SavedChunks.tsx, SavedPlaces.tsx): the one action for where you are, then CHUNKS | PLACES.
-   Fixed heights, so switching tabs or saving never moves the sheet's top. */
+/* SAVED's top (terrain/SavedChunks.tsx, SavedPlaces.tsx): SAVE THIS CHUNK | SAVE THIS COORD, half each, then
+   CHUNKS | PLACES. Fixed heights, so switching tabs or saving never moves the sheet's top. */
 .saved-top { display: flex; flex-direction: column; gap: 8px; flex: none; padding-top: 10px; }
+.saved-heres { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .saved-here {
   --cham-cut: 8px;
   --cham-line: var(--sv-gold);
@@ -18122,24 +18128,24 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
   height: 48px;
-  padding: 0 12px;
+  padding: 0 8px;
   color: #fff1c2;
   font: inherit;
-  font-size: 12px;
+  font-size: 10.5px;
   font-weight: 700;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
   cursor: pointer;
 }
-.saved-here > svg { color: var(--sv-gold); }
+.saved-here > svg { flex: none; color: var(--sv-gold); }
+.saved-here__words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .saved-here.is-saved { --cham-line: rgba(211, 154, 60, 0.55); --cham-fill: #160f08; color: var(--sv-ink); }
-.saved-here:disabled { --cham-line: rgba(211, 154, 60, 0.3); --cham-fill: #120c06; color: var(--sv-dim); cursor: default; flex-direction: column; gap: 1px; }
-.saved-here:disabled > svg { display: none; }
 .saved-here__flare { position: absolute; inset: 0; pointer-events: none; box-shadow: 0 0 0 0 rgba(255, 207, 74, 0.8); animation: saved-flare 520ms ease-out forwards; }
 @keyframes saved-flare { from { box-shadow: 0 0 0 0 rgba(255, 207, 74, 0.8); background: rgba(255, 207, 74, 0.25); } to { box-shadow: 0 0 0 10px rgba(255, 207, 74, 0); background: rgba(255, 207, 74, 0); } }
 @media (prefers-reduced-motion: reduce) { .saved-here__flare { display: none; } }
-.saved-here__why { font-size: 9.5px; font-weight: 400; letter-spacing: 0.06em; color: var(--sv-dim); }
 .saved-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .saved-tab {
   height: 44px;
@@ -18157,17 +18163,24 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 /* A row with its actions on the right: GO and TARGET for a chunk, PLOT and EDIT for a place, each 44px square. */
 .saved-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; gap: 6px; }
 .saved-acts { display: grid; grid-template-columns: 44px 44px; gap: 4px; align-items: center; }
+.saved-acts--three { grid-template-columns: 44px 44px 44px; }
 .saved-act--row { flex-direction: column; gap: 2px; width: 44px; height: 64px; padding: 0; font-size: 8px; letter-spacing: 0.08em; }
 .saved-act__word { line-height: 1; }
 /* REMOVE first, a gap, the name, then keep and cancel: the trash is never beside cancel (review of #1095). */
 .saved-row--edit { grid-template-columns: 44px minmax(0, 1fr) 44px 44px; gap: 4px; cursor: default; padding: 0 6px; }
 .saved-row--edit .saved-rename__input { margin-left: 8px; }
 .saved-row--edit .saved-act--row { height: 44px; }
-/* A narrow phone: the row's picture gives way to its name, so the name, its finds and the distance still read beside GO and TARGET. */
+/* A narrow phone: the row's picture gives way to its name, so the name, its finds and the distance still read beside
+   TARGET, VIEW and PLOT. The name may take two lines, in place of the saved date, inside the row's same 64px (review of
+   #1113: "Glowcore…" at 360). */
 @media (max-width: 400px) {
   .saved-item .saved-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 0 6px 0 10px; }
   .saved-item .saved-row > :first-child { display: none; }
   .saved-item .saved-row__where { min-width: 0; }
+  .saved-item .saved-row__name { align-items: flex-start; line-height: 1.15; }
+  .saved-item .saved-row__name > svg, .saved-item .saved-row__name > .plane { margin-top: 1px; }
+  .saved-item .saved-row__name-text { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .saved-item .saved-row__date { display: none; }
 }
 
 /* CARD's small gold star while you are in a chunk you starred (terrain/TerrainView.tsx). */
@@ -18760,9 +18773,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
     --dock-gap: 4px;
     --dock-slot: 48px;
     --dock-bottom: 16px;
-    /* The key line between the bottom row and the hotbar, 8px from each: one line is 14px, two when it wraps
-       (TerrainDock.tsx measures it). */
-    --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 16px + var(--terrain-keys-h, 14px));
+    /* The hotbar 8px over the bottom row: no key line between them any more (owner, 2026-12-03: every button has
+       its key on it; the whole list is in the menu's Controls). */
+    --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
   }
 }
 .app:has(.terrainview) .terrainview { --terrain-slot: var(--dock-slot); }
@@ -18828,7 +18841,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .terraindock__btn:focus-visible { --border-w: 2px; --border-c: #fff; }
 .terraindock__btn.is-on { --border-c: var(--terrain); color: var(--terrain); }
-.terraindock__btn--star { grid-column: 3; color: #ffd76a; }
+.terraindock__btn--star { grid-column: 3; }
+/* Gold only while the chunk you are in or the gibson you stand on is saved (owner, 2026-12-03). */
+.terraindock__btn--star.is-saved { color: #ffd76a; }
 .terraindock__cell--stop { grid-column: 6; display: block; height: var(--dock-row); }
 .terraindock__btn--stop { width: 100%; flex-direction: column; gap: 2px; font-size: 7px; letter-spacing: 0.1em; color: #ffb020; --border-c: rgba(255, 176, 32, 0.7); }
 .terraindock__btn--bag { grid-column: 7; color: var(--terrain); --border-c: rgba(124, 255, 196, 0.5); }
@@ -18978,34 +18993,10 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   .app:has(.terrainview):not(:has(.hud__col)) .terrainview .terrain-hint { bottom: calc(var(--tools-bottom) + 158px); right: 16px; }
 }
 
-/* A desktop's keys, once, in a line under the hotbar (TerrainDock.tsx TerrainKeyLine), and no thumb buttons: the stick's
-   box, JUMP and DOWN, PLACE, SMASH and SURVEY give way (the keys and the mouse do all of it). The ghost block's distance
-   stays, in its place by the column. A touch screen has no key line. */
-.terrainkeys { display: none; }
+/* A desktop: no thumb buttons. The stick's box, JUMP and DOWN, PLACE, SMASH and SURVEY give way (the keys and the mouse
+   do all of it; each button left has its key on it, and the menu's Controls lists them all). The ghost block's distance
+   stays, in its place by the column. */
 @media (hover: hover) and (pointer: fine) {
-  .terrainkeys {
-    position: fixed;
-    left: 50%;
-    bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
-    transform: translateX(-50%);
-    translate: var(--hud-skew) 0;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 5px 12px;
-    /* The scene's width (the menu's columns take theirs): wider than that, it wraps to another line. */
-    width: max-content;
-    max-width: calc(100vw - var(--hud-edge-l) - var(--hud-edge-r) - var(--hud-shift-l) - var(--hud-shift-r));
-    margin: 0;
-    font-size: 9px;
-    letter-spacing: 0.14em;
-    color: #cfefff;
-    white-space: nowrap;
-    text-shadow: 0 1px 2px #000;
-    pointer-events: none;
-  }
-  .terrainkeys__item { display: inline-flex; align-items: center; gap: 5px; }
-  .terrainkeys__key { padding: 0 4px; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 3px; font: inherit; font-size: 8.5px; color: #fff; }
   /* Not on a laptop with a touch screen as well (TerrainDock.tsx touchCapable): its fingers keep the thumb buttons. */
   .app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad, .walkside) { display: none; }
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }
@@ -19038,8 +19029,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   --dock-bottom: max(6px, env(safe-area-inset-bottom, 0px));
   --dock-w: calc(9 * var(--dock-slot) + 8 * var(--dock-gap));
   --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px);
-  /* NUDGE and GOAL over the row, 8px clear of it. */
-  --nudge-bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
+  /* NUDGE and GOAL over the hotbar and its line, whether the hotbar is shown or not (a placement, SCAN, a VIEW not
+     opened from MAIN): one height, so nothing moves when it comes or goes (review of #1109). */
+  --nudge-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + 26px);
 }
 .app .touchops.touchops--viewdock {
   right: auto;
@@ -19156,8 +19148,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
    stands over it, right of NUDGE, 8px clear of NUDGE and of the row, so a thumb on it never lands on TERRAIN (BACK). The
    group has no box of its own here, so each chip is placed on the screen by itself. */
 .app:has(.terraindock--view) .chatdock__chip.goalgroup { display: contents; }
-.terraindock__plate--star { grid-column: 3; visibility: hidden; }
-.app:has(.terraindock--view .terraindock__plate--star):has(.goalgroup > .starchip) .terraindock__plate--star { visibility: visible; }
+.terraindock__plate--star { grid-column: 3; }
 .app:has(.terraindock--view) .goalgroup > .chip.starchip {
   position: fixed;
   left: calc(50% - var(--dock-w) / 2 + 2 * (var(--dock-slot) + var(--dock-gap)));
@@ -19318,20 +19309,6 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .scanvisor.is-on { --border-c: #b278ff; color: #fff; --fill: rgba(120, 60, 220, 0.42); }
 .scanvisor:focus-visible { --border-w: 2px; --border-c: #fff; }
-/* With a mouse (owner, 2026-12-03: "I still don't see scan controls"): inside the row, right over HOP HERE and left of
-   the pad, HOP HERE's size, so it moves with the row wherever the row stands. */
-.touchops > .scanvisor--desk {
-  position: absolute;
-  right: calc(100% + 4px);
-  bottom: calc(100% + 4px);
-  translate: none;
-  width: 62px;
-  min-width: 0;
-  height: 40px;
-  gap: 4px;
-  font-size: 9px;
-  letter-spacing: 0.1em;
-}
 
 /* ---- The hotbar takes anything (terrain/Hotbar.tsx, terrain/SlotStrip.tsx, store/hotbarPlace.ts) ----
    A typed slot (a shard, an item, a seed, a blueprint) wears the thing's own picture or its kind's lucide icon, in gold
@@ -19513,7 +19490,272 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 /* The slot menu over every MAIN control while it is open: the right thumb's column stands over the bar's middle. */
 .terrain-hotbar:has(> .slotmenu) { z-index: 4; }
 /* With the hotbar in VIEW, NUDGE and GOAL (and the pad NUDGE opens) stand a row higher, over the bar and its line. */
-.app:has(.terrain-viewbar) { --nudge-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px + max(44px, var(--dock-slot)) + 26px); }
+.app:has(.terrain-viewbar) { --nudge-bottom: calc(var(--hotbar-bottom, calc(var(--dock-bottom) + var(--dock-row) + 5px)) + max(44px, var(--dock-slot)) + 26px); }
+
+/* ---- hud-style-3: VIEW on MAIN's frame and the HUD plate (owner, 2026-12-03) ----
+   VIEW keeps MAIN's layout with a mouse as with a finger (hooks/useViewTouch.ts useViewDock: the row on MAIN's slots,
+   NUDGE opening the pad). What was still drawn in the old round look wears the top HUD's plate (.hudplate) here: the
+   pad's keys behind NUDGE, the fly buttons and MENU, CHAT, the star and GOAL wherever they stand on their own; the house
+   chamfer (hud/ui/chamfer.css, class "chamfered" in the components), the plate's dark fill and its cyan line, colour
+   only where it means something. Line colours go through --border-c (a border under the clip would lose its cut corners). */
+.app .touchpad .touchpad__key.chamfered,
+.app .touchpad .touchpad__hub.chamfered {
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: var(--hudplate-line);
+  --fill: var(--hudplate-fill);
+  border: 0;
+  border-radius: 0;
+  background-image: none;
+}
+.app .touchpad .touchpad__key.chamfered:active,
+.app .touchpad .touchpad__hub.chamfered:active { --fill: var(--hudplate-press); --border-c: var(--accent, #00e5ff); }
+.app .touchpad .touchpad__key.chamfered:disabled { --border-c: rgba(0, 229, 255, 0.18); }
+.app .touchpad .touchpad__key.chamfered:focus-visible,
+.app .touchpad .touchpad__hub.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+/* VIEW's readout in its amber, the one thing on the pad that says where the view is. */
+.app .touchpad--mode-view .touchpad__hub.chamfered,
+.app .touchpad--mode-scan .touchpad__hub.chamfered { color: var(--warn, #ffb020); --border-c: rgba(255, 176, 32, 0.45); }
+.app .touchpad .touchpad__key--region.chamfered.is-on { --border-c: rgba(255, 225, 77, 0.75); --fill: rgba(255, 225, 77, 0.2); }
+.app .touchpad .touchpad__key.is-zoomhint.chamfered { --border-c: var(--accent, #00e5ff); }
+/* The key's letter, a little larger on the bigger key, clear of the cut corner. */
+.app .touchpad .touchpad__key.chamfered .touchpad__keyhint { bottom: 3px; font-size: 7px; opacity: 0.6; }
+
+/* VIEW's row and hotbar on MAIN's own measures, so switching moves no slot: a desktop's 48px slots, 4px gaps and
+   16px foot (MAIN's, above), and the hotbar on the row's centre, shifted with it while the menu's columns are open (it
+   sat 10px off the row there, its PLACE HERE pushed toward HOP HERE). */
+/* On a phone PLACE HERE stands over the bar's right end, where SCAN stands too: left of SCAN there, 6px clear. */
+@media (max-width: 699px) {
+  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + 6px); }
+}
+@media (hover: hover) and (pointer: fine) {
+  .app:has(.terraindock--view) {
+    --dock-gap: 4px;
+    /* A mouse's window as narrow as a phone (a phone with a keyboard): the phone's fit, nine slots across. */
+    --dock-slot: min(48px, calc((100vw - 28px - 8 * var(--dock-gap)) / 9));
+    --dock-bottom: 16px;
+    --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
+  }
+}
+.app:has(.terraindock--view) .terrain-viewbar { bottom: var(--hotbar-bottom); translate: var(--hud-skew) 0; }
+.app:has(.terraindock--view) .terrain-viewbar .terrain-hotbar { --terrain-slot: var(--dock-slot); gap: var(--dock-gap); }
+/* Each button's key in its corner, with a mouse (a phone has no keys): X on RECALL, V on VIEW. */
+@media (hover: hover) and (pointer: fine) {
+  .app .touchops > .chamfered[data-key]::after { content: attr(data-key); position: absolute; top: 4px; right: 6px; font-size: 7px; font-weight: 400; line-height: 1; letter-spacing: 0.08em; color: inherit; opacity: 0.7; pointer-events: none; }
+}
+
+/* The fly buttons: VIEW's amber line on the plate, square, 46px and up; SHIFT on the back one, as a pad key has its letter. */
+.flyorb.chamfered {
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: rgba(255, 176, 32, 0.55);
+  --fill: var(--hudplate-fill);
+  border: 0;
+  border-radius: 0;
+  background: var(--fill);
+  box-shadow: none;
+  backdrop-filter: blur(6px);
+}
+.flyorb.chamfered::after { content: none; }
+/* Its ::before is the plate's line now (hud/ui/chamfer.css), not the orb's ring: the orb's shape undone. */
+.flyorb.chamfered::before { inset: 0; border: 0; border-radius: 0; transform: none; }
+.flyorb.chamfered:active { --fill: rgba(255, 176, 32, 0.28); --border-c: var(--warn, #ffb020); }
+.flyorb.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+.flyorb.chamfered .flyorb__key { position: absolute; left: 0; right: 0; bottom: 4px; z-index: 1; text-align: center; font-size: 7px; letter-spacing: 0.1em; opacity: 0.75; }
+
+/* MENU on its own (VIEW with a mouse, any mode off MAIN's row): the plate, square, M in its corner. Over a row's MENU
+   plate (MAIN; VIEW with a finger) it draws no line of its own, the plate's is there. */
+.app > .hamburger-menu.chamfered {
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: var(--hudplate-line);
+  --fill: var(--hudplate-fill);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.app > .hamburger-menu.chamfered:hover { --fill: rgba(4, 10, 16, 0.95); transform: none; }
+.app > .hamburger-menu.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+.app:not(.app--nohud):has(.terraindock--view) > .hamburger-menu.chamfered { --border-w: 0px; --fill: transparent; }
+
+/* CHAT, the star and GOAL beside it: 44px plates level with MENU's middle, their marks inside the plate (the clip
+   would cut a dot or a glow standing outside it). Over the row's plates (MAIN; VIEW with a finger) no line of their own. */
+.chip.chatdock__chip.chamfered {
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: var(--hudplate-line);
+  --fill: var(--hudplate-fill);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  min-height: 44px;
+  min-width: 44px;
+  justify-content: center;
+}
+.chatdock__chip.chamfered:not(.goalgroup > *) { bottom: calc(var(--menu-bottom) + (var(--menu-size) - 44px) / 2); }
+.chip.chatdock__chip.chamfered:active { --fill: var(--hudplate-press); }
+.chip.chatdock__chip.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+.chip.chatdock__chip.chamfered[aria-pressed='false'] { --border-c: rgba(200, 245, 255, 0.22); }
+.chip.chatdock__chip.chamfered.starchip.is-starred { --border-c: rgba(255, 216, 77, 0.7); }
+.chip.chatdock__chip.chamfered.goalchip.is-set { --border-c: rgba(125, 255, 176, 0.7); }
+.chip.chatdock__chip.chamfered :is(.chatdock__dot, .chatdock__at) { top: 4px; right: 4px; }
+.chip.chatdock__chip.chamfered :is(.starchip__flare, .starchip__scan) { border-radius: 0; }
+.chatdock__chip.goalgroup { bottom: calc(var(--menu-bottom) + (var(--menu-size) - 44px) / 2); }
+.app:has(.terrainview, .terraindock--view) .chip.chatdock__chip.chamfered:not(.goalchip) { --border-w: 0px; --fill: transparent; }
+
+/* ---- The open chat on the HUD plate (owner, 2026-12-03: "the chat pop-up-overlay needs to be styled like the rest of
+   the new elements") ----
+   The panel, its field and SEND wear the house chamfer (hud/ui/chamfer.css) with the plate's fill and cyan line; the
+   panel's place and size are as before. Its three small buttons take 44px squares on a touch screen. */
+.app .chatdock.chamfered {
+  --chamfer: 10px;
+  --border-c: var(--hudplate-line);
+  --fill: var(--hudplate-fill);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.chatdock__act { border-radius: 0; }
+.chatdock__act:hover, .chatdock__act[aria-pressed="true"] { border-color: transparent; background: rgba(0, 229, 255, 0.12); }
+@media (pointer: coarse) {
+  .chatdock__act { width: 44px; height: 44px; }
+  .chatdock__acts { gap: 0; margin: -10px -6px -10px 0; }
+}
+.chat__field.chamfered {
+  --chamfer: 6px;
+  --border-c: rgba(0, 229, 255, 0.3);
+  --fill: rgba(0, 0, 0, 0.35);
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+}
+.chat__field.chamfered:focus-within { --border-c: var(--accent, #00e5ff); }
+.chat__field > .chat__input { width: 100%; border: 0; border-radius: 0; background: transparent; padding: 9px 10px; }
+.chat__send.chamfered {
+  --chamfer: 6px;
+  --border-c: var(--accent, #00e5ff);
+  --fill: var(--accent, #00e5ff);
+  width: 44px;
+  height: 36px;
+  border-radius: 0;
+}
+@media (pointer: coarse) { .chat__send.chamfered { height: 44px; } .chat__field > .chat__input { padding: 13px 10px; } }
+
+/* While the chat is open, the HUD under and around it goes, with a quick fade (owner, 2026-12-03: "when it's up,
+   everything else under it should disappear. this gives it a clean feel"): the bottom row and the hotbar, the pad and
+   its buttons, the fly buttons, the action column and the thumb buttons. The scene, the chat itself, the status row and
+   the compass at the top stay. Hidden, never unmounted or moved, so closing the chat brings each back where it stood.
+   No key reaches them meanwhile: the game's key handlers ignore a key typed in a field (hooks/useKeyboard.ts,
+   terrain/TerrainView.tsx, terrain/Hotbar.tsx). */
+.app:has(section.chatdock) :is(
+  .touchpad, .touchops, .walkside, .walkstick, .terraindock, .nudgebtn, .scanvisor, .viewstar, .flyorbs, .scanorbs,
+  .terrain-tools, .terrain-hotbar, .terrain-viewbar, .terrain-hint, .hamburger-menu, .chatdock__chip, .goalgroup,
+  .deploybar, .routeov, .viewaim
+) {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transition: opacity 0.16s ease, visibility 0s linear 0.16s !important;
+}
+
+/* A hold's bar only on the button whose hold runs (owner, 2026-12-03: "while developing, DEVELOPING button should have
+   a bar and SURVEY button's bar should disappear. SURVEY should not have a bar all the time but it does"): SURVEY's
+   while it surveys, DEVELOP's while it develops (SURVEY's goes then), SMASH's while it charges; never an empty track
+   at rest. Its own height is kept, so nothing moves. */
+.terrain-act .terrain-act__bar { opacity: 0; transition: opacity 0.12s ease; }
+.terrain-act.is-holding .terrain-act__bar { opacity: 1; }
+
+/* ---- hud-style-3, review of #1109: VIEW's frame for every pointer and every width ----
+   The fly buttons (a mouse's; a finger flies by dragging) stand on NUDGE's row in columns 4 and 5, between GOAL and
+   SCAN, the row's own slots; on a phone-wide screen there is no room beside NUDGE, GOAL and SCAN, and on a touch screen
+   a finger flies by dragging, so they are not shown there at all, whatever pressed last (a key on a phone moves
+   nothing). Space and Shift fly as well. */
+.app:has(.terraindock--view) .flyorbs {
+  position: fixed;
+  top: auto;
+  right: auto;
+  left: calc(50% - var(--dock-w) / 2 + 3 * (var(--dock-slot) + var(--dock-gap)));
+  bottom: var(--nudge-bottom);
+  translate: var(--hud-skew) 0;
+  flex-direction: row;
+  gap: var(--dock-gap);
+}
+.app:has(.terraindock--view) .flyorb__row { gap: 0; }
+.app:has(.terraindock--view) .flyorb.chamfered { width: var(--dock-slot); min-width: 44px; height: 44px; }
+.app:has(.terraindock--view) .flyorb.chamfered svg { width: 20px; height: 20px; }
+.app:has(.terraindock--view) .flyorb.chamfered .flyorb__key { bottom: 2px; font-size: 6.5px; }
+@media (max-width: 699px), (hover: none), (pointer: coarse) {
+  .app:has(.terraindock--view) .flyorbs { display: none; }
+}
+
+/* PLACE HERE where there is no room right of the hotbar (a phone; a window under 780px; a desktop under 1440px wide
+   with the menu's columns open, where it ran under the right column): over the bar's right end, two columns wide, left of SCAN, its words on
+   two lines. */
+@media (max-width: 699px) {
+  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { width: calc(2 * var(--dock-slot) + var(--dock-gap)); min-width: 76px; padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
+}
+@media (min-width: 700px) and (max-width: 779px) {
+  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { left: auto; right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap)); top: auto; bottom: calc(100% + 26px); translate: none; width: calc(2 * var(--dock-slot) + var(--dock-gap)); padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
+}
+@media (min-width: 1101px) and (max-width: 1439px) {
+  .app:has(.hud__col) .terrain-viewbar .terrain-placehere {
+    left: auto;
+    right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap));
+    top: auto;
+    bottom: calc(100% + 26px);
+    translate: none;
+    width: calc(2 * var(--dock-slot) + var(--dock-gap));
+    padding: 0 4px;
+    justify-content: center;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.15;
+  }
+}
+
+/* The star in column 3 at all times (TouchControls.tsx viewstar), MAIN's star: off your avatar the bottom star stands in
+   its place (the same slot, the same look), so nothing comes or goes. */
+.viewstar {
+  position: fixed;
+  left: calc(50% - var(--dock-w) / 2 + 2 * (var(--dock-slot) + var(--dock-gap)));
+  bottom: var(--dock-bottom);
+  width: var(--dock-slot);
+  height: var(--dock-row);
+  translate: var(--hud-skew) 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #e6fbff;
+  cursor: pointer;
+  z-index: 100;
+}
+/* Gold only while where you are is saved, as MAIN's star (terrain/savedHere.ts); cyan while SAVED is open. */
+.viewstar.is-on { color: var(--terrain, #7cffc4); }
+.viewstar.is-saved { color: #ffd76a; }
+.viewstar:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.app:has(.goalgroup > .starchip) .viewstar { visibility: hidden; pointer-events: none; }
+
+/* Keys printed as MAIN prints them (terrain/TerrainKey.tsx: a small box): VIEW's lit button the eye, the word and V as
+   MAIN's VIEW; RECALL's X, NUDGE's WASD and SCAN's N in the corner, as MAIN's row does. A touch screen shows none. */
+:is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar) .terrain-key {
+  display: inline-block;
+  padding: 0 3px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 3px;
+  font: inherit;
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+  color: #fff;
+  opacity: 0.85;
+}
+:is(.touchops--viewdock > .touchops__cancel, .nudgebtn, .scanvisor, .viewstar) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
+.app .touchops.touchops--viewdock > .touchops__commit.is-view { display: flex; align-items: center; justify-content: center; gap: 7px; }
+@media (hover: none), (pointer: coarse) {
+  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar) .terrain-key--desktop { display: none; }
+}
+/* On the row the star and CHAT are their columns' width, as every slot there is (at 360 wide a 44px least width ran
+   the star onto CHAT and HOP HERE). */
+.app:has(.terraindock--view) :is(.goalgroup > .chip.starchip, .chip.chatdock__chip:not(.goalgroup, .starchip, .goalchip)) { min-width: 0; }
 
 /* WHAT CHANGED, once per returning identity (hud/WhatChangedCard.tsx; PROPOSAL-v2.md section 6): violet like the hints. */
 .modal__card.changed {
@@ -19533,3 +19775,121 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .changed__text b { font-size: 12px; letter-spacing: 0.06em; color: #fff; }
 .changed__text span { font-size: 11px; color: rgba(255, 255, 255, 0.7); }
 .changed__ok { align-self: flex-end; min-height: 44px; min-width: 96px; }
+
+/* ---- hud-style-3, review of #1109 rounds 3 to 5: placing in VIEW ----
+   NUDGE's row stands at the hotbar's height whenever VIEW's row is up, the hotbar shown or not (the row's own
+   --nudge-bottom, above: in a placement the hotbar stands down, a slot or PLACE HERE would start another), so starting
+   or ending a placement moves nothing.
+
+   Where the cards (DeployBar) stand, never on NUDGE, GOAL, SCAN or the row, and never under the compass or the toast
+   at the top: while placing, the stack at the top left steps aside but for its toast (App.tsx, `deploying`), so the
+   top keeps --deck-top, the compass and its plane button (to 120px) with a 2-line toast's room. Two places, each as
+   wide as the row's columns allow whatever the screen, and as tall as they fit up to --deck-top (the cards scroll
+   inside below their head, so PLACE / HIDE and CANCEL always show whole):
+   - over NUDGE's row, the row's width, where that leaves the cards 220px or more;
+   - else (a short screen: a phone on its side, a laptop window) between NUDGE and SCAN, over the band the hotbar
+     leaves while placing, from just over the row up: the row's width less NUDGE's and SCAN's columns (206px a phone,
+     248px a mouse; the menu's columns never narrow the row).
+   Which one is the arithmetic of the row's own measures: over the row the cards' foot stands at --nudge-bottom + 52px
+   (123px + 52px a phone at most, 142px + 52px a mouse), so 220px of cards there needs a screen of
+   175 + 128 + 220 = 523px (a finger) or 194 + 128 + 220 = 542px (a mouse). */
+.app:has(.terraindock--view) .deploybar {
+  --deck-top: 128px;
+  left: calc(50% - var(--dock-w) / 2);
+  right: auto;
+  width: var(--dock-w);
+  max-width: none;
+  bottom: calc(var(--nudge-bottom) + 44px + 8px);
+  height: min(294px, calc(100dvh - var(--nudge-bottom) - 52px - var(--deck-top)));
+  max-height: none;
+  translate: var(--hud-skew) 0;
+}
+@media (max-height: 522px), (hover: hover) and (pointer: fine) and (max-height: 541px) {
+  .app:has(.terraindock--view) .deploybar {
+    left: calc(50% - var(--dock-w) / 2 + max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + 8px);
+    width: calc(var(--dock-w) - 2 * max(84px, 2 * var(--dock-slot) + var(--dock-gap)) - 16px);
+    bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
+    height: min(294px, calc(100dvh - var(--dock-bottom) - var(--dock-row) - 8px - var(--deck-top)));
+    /* Between NUDGE and SCAN the cards stand clear of the compass (the top right) by their own width: only the toast
+       at the top left is over them, one or two lines from 12px down, 72px at most. */
+    --deck-top: 84px;
+  }
+}
+/* A card shorter than it is drawn (a short screen; review of #1109, round 6: HEIGHT's - / + / AUTO were cut off, and
+   nothing scrolled): its controls come first, whole, under one line with the card's name and value; the animation
+   and the meter go, and the foot's line takes what is left. The card track is the container its height is read from
+   (the cards' own room, whatever seat and screen), so a card tall enough keeps its full face. */
+.app:has(.terraindock--view) .deploybar .dcards__track { container: dtrack / size; }
+@container dtrack (max-height: 124px) {
+  .dcards__track > .dcard {
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    align-content: start;
+    row-gap: 4px;
+  }
+  .dcards__track > .dcard > .dcard__art,
+  .dcards__track > .dcard > .dcard__meter { display: none; }
+  .dcards__track > .dcard > .dcard__head { grid-column: 1; grid-row: 1; align-self: center; }
+  .dcards__track > .dcard > .dcard__value { grid-column: 2; grid-row: 1; align-self: center; margin: 0; font-size: 18px; overflow: hidden; text-overflow: ellipsis; }
+  .dcards__track > .dcard > .dcard__value--word { font-size: 12px; }
+  .dcards__track > .dcard > .dcard__controls { grid-column: 1 / -1; grid-row: 2; margin-top: 0; }
+  .dcards__track > .dcard > .dcard__foot { grid-column: 1 / -1; grid-row: 3; margin: 0; }
+}
+/* The cards keep their phone layout (one column, the pager a strip of icons) wherever they stand narrower than the
+   wide one needs (the pager's 212px column beside a card): from 900px wide that layout is the viewport's, so here it
+   is undone where the cards stand between NUDGE and SCAN (a short screen) or over a finger's row (394px). */
+@media (min-width: 900px) and (max-height: 541px), (min-width: 900px) and (hover: none), (min-width: 900px) and (pointer: coarse) {
+  .app:has(.terraindock--view) .deploybar__head { display: flex; flex-direction: column; }
+  .app:has(.terraindock--view) .deploybar__titleline { max-width: none; }
+  .app:has(.terraindock--view) .dcards { display: flex; flex-direction: column; }
+  .app:has(.terraindock--view) .dcards__pager { display: flex; align-items: center; gap: 0; height: 28px; overflow-x: auto; overflow-y: hidden; padding: 0 10px; -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent); mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent); }
+  .app:has(.terraindock--view) .dcards__tile { width: 32px; height: 40px; margin: -6px 0; display: grid; place-items: center; }
+  .app:has(.terraindock--view) .dcards__face { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; }
+  .app:has(.terraindock--view) .dcards__tile-name { display: none; }
+  .app:has(.terraindock--view) .dcards__dot { top: 3px; right: 3px; }
+  .app:has(.terraindock--view) .dcards__sep { height: 22px; padding: 0 3px 0 6px; box-shadow: inset 1px 0 0 rgba(0, 229, 255, 0.25); }
+  .app:has(.terraindock--view) .dcard { --dcard-art: 64px; }
+}
+/* A landscape phone with its browser's bars (review of #1109, round 7: Safari on an iPhone SE shows 325 to 330px, a
+   360px Android in Chrome 300 to 310px): the cards' own height decides what steps aside above the card, least needed
+   first, so a card keeps its compact face (its controls whole) down to a screen 300px tall. Under 202px of cards the
+   line with the item's name moves onto the status line's row, under HIDE: the item's icon (in place of the status
+   line's own), its name as far as it fits, and LOCAL (the one sign that nothing is published) stay, always; only the
+   count placed (x2) goes (review of #1109, round 8). Under 178px the pager goes as well: the cards still page with a
+   swipe, a sideways wheel and PageUp / PageDown. PLACE / HIDE, CANCEL and the status line stay, always. */
+.app:has(.terraindock--view) .deploybar { container: deck / size; }
+@container deck (max-height: 201px) {
+  .deploybar__head { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 4px 6px; }
+  .deploybar__head > .deploybar__actions { grid-column: 1 / -1; grid-row: 1; }
+  .deploybar__head > .deploybar__titleline { grid-column: 1; grid-row: 2; align-self: center; max-width: 112px; height: 20px; gap: 5px; }
+  .deploybar__head > .dstrip__wrap { grid-column: 2; grid-row: 2; }
+  .deploybar__titleline > .deploybar__again { display: none; }
+  .deploybar__titleline > .deploybar__local { padding: 1px 5px; }
+  .deploybar__head > .dstrip__wrap .dstrip > svg:first-child { display: none; }
+}
+@container deck (max-height: 177px) {
+  .dcards__pager { display: none; }
+}
+/* The compact card's controls at 36px, the step keys' least. */
+@container dtrack (max-height: 124px) {
+  .dcards__track > .dcard > .dcard__controls { height: 36px; }
+}
+/* The deck's paging keys (PageUp / PageDown; no Shift, review of #1109) boxed beside the card's place, as every printed
+   key is (terrain/TerrainKey.tsx), with a mouse only, and not on a compact card (its one line is its name and value). */
+.dcard__keys { flex: none; gap: 3px; align-self: center; }
+.dcard__key { display: inline-block; padding: 0 3px; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 3px; font: inherit; font-size: 7.5px; letter-spacing: 0.06em; line-height: 1.3; color: #fff; opacity: 0.85; }
+@media (hover: hover) and (pointer: fine) {
+  .dcard__keys { display: inline-flex; }
+}
+@media (hover: none), (pointer: coarse) {
+  .dcard__keys { display: none; }
+}
+@container dtrack (max-height: 124px) {
+  .dcard__keys { display: none; }
+}
+/* A narrow card in VIEW (the dock is 464px wide at most): the keys take their own line under the card's place, so the
+   card's name keeps its room. */
+@container dtrack (max-width: 299px) {
+  .dcard__head { flex-wrap: wrap; row-gap: 3px; }
+  .dcard__keys { flex-basis: 100%; justify-content: flex-end; }
+}

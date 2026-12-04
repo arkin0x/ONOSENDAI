@@ -66,6 +66,9 @@ import { OLD_KEY_ANSWERS, pressView, toggleScanVisor } from '../../store/viewTog
 import { resetHopHold, useHopHold } from '../../store/hopHold'
 import { moveDirection } from '../../lib/moves'
 import { terrainKeys } from '../../terrain/TerrainView'
+import { closeSavedChunks, useSavedChunksUi } from '../../terrain/savedChunksUi'
+import { useBlueprintTool } from '../../store/useBlueprintTool'
+import { useTerrain } from '../../store/useTerrain'
 import { postProof } from '../../lib/workers'
 import { setFlyStopper, useViewFly } from '../../lib/viewFly'
 import { useNudge } from '../../store/nudge'
@@ -107,6 +110,7 @@ beforeEach(async () => {
   resetHopHold()
   useToast.setState({ toast: null })
   useMenuIsOpen.setState({ open: false, toggleable: true })
+  closeSavedChunks()
   mounted = await mount(createElement(() => { Keys(); return null }))
 })
 
@@ -673,7 +677,7 @@ describe('N: SCAN, a visor of VIEW\'s', () => {
   })
 })
 
-describe('H, B, Y: an answer, once', () => {
+describe('H, B, Y: an answer, once; T: SAVED', () => {
   it.each([['KeyB', 'terrain'], ['KeyY', 'terrain']])('%s in MAIN answers and stays in MAIN', (code, mode) => {
     inMain()
     press(code)
@@ -688,7 +692,7 @@ describe('H, B, Y: an answer, once', () => {
     expect(useToast.getState().toast?.label).toBe(OLD_KEY_ANSWERS.KeyH.label)
   })
 
-  it('in VIEW: H, B and Y answer and VIEW stays; T changes nothing and says nothing', () => {
+  it('in VIEW: H, B and Y answer and VIEW stays; T opens and shuts SAVED, says nothing, and VIEW stays (owner, 2026-12-03)', () => {
     inMain()
     press('KeyV')
     for (const code of ['KeyH', 'KeyB', 'KeyY']) {
@@ -699,16 +703,27 @@ describe('H, B, Y: an answer, once', () => {
     }
     useToast.setState({ toast: null })
     press('KeyT')
+    expect(useSavedChunksUi.getState().open).toBe(true)
     expect(currentPadMode()).toBe('view')
     expect(useToast.getState().toast).toBeNull()
+    // A held T goes once.
+    fire('keydown', 'KeyT', true)
+    expect(useSavedChunksUi.getState().open).toBe(true)
+    press('KeyT')
+    expect(useSavedChunksUi.getState().open).toBe(false)
+    expect(currentPadMode()).toBe('view')
   })
 
-  it('T in MAIN: no answer and no mode change (T is to open SAVED); the old TERRAIN answer is gone', () => {
+  it('T in MAIN: SAVED open, then shut, no answer and no mode change; the old TERRAIN answer is gone', () => {
     inMain()
     press('KeyT')
+    expect(useSavedChunksUi.getState().open).toBe(true)
     expect(currentPadMode()).toBe('terrain')
     expect(useToast.getState().toast).toBeNull()
     expect(OLD_KEY_ANSWERS.KeyT).toBeUndefined()
+    press('KeyT')
+    expect(useSavedChunksUi.getState().open).toBe(false)
+    expect(currentPadMode()).toBe('terrain')
   })
 
   // The owner, 2026-12-03: "all the keyboard shortcuts still activate them". Whatever mode the pad is caught in (the
@@ -730,9 +745,13 @@ describe('H, B, Y: an answer, once', () => {
     }
   })
 
-  it('T from the old HOP or WALK is MAIN', () => {
+  it('T from the old HOP or WALK is MAIN, SAVED shut', () => {
+    // Caught in the old HOP or WALK: TERRAIN off, whatever the last test left.
+    useTerrain.setState({ active: false })
+    expect(['hop', 'walk']).toContain(currentPadMode())
     press('KeyT')
     expect(currentPadMode()).toBe('terrain')
+    expect(useSavedChunksUi.getState().open).toBe(false)
   })
 
   it('a held key answers once', () => {
@@ -752,16 +771,25 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
   // Review of #1093: TERRAIN's handler hears T and Escape first (capture), and its way back (leaveTerrain) went to
   // the old HOP, where Space committed on a tap. Past the tour T is left to the rest (it is to open SAVED) and Escape
   // stays in MAIN.
-  it('T is not taken by TERRAIN past the tour: MAIN stays, nothing is said', () => {
+  it('T is not taken by TERRAIN past the tour: one press opens SAVED once (never open and shut), MAIN stays, nothing is said', () => {
     inMain()
     const stop = terrainKeys(window as unknown as EventTarget)
     try {
       press('KeyT')
       expect(currentPadMode()).toBe('terrain')
+      expect(useSavedChunksUi.getState().open).toBe(true)
       expect(useToast.getState().toast).toBeNull()
       fire('keydown', 'KeyT', true)
+      expect(useSavedChunksUi.getState().open).toBe(true)
+      press('KeyT')
+      expect(useSavedChunksUi.getState().open).toBe(false)
       expect(currentPadMode()).toBe('terrain')
-    } finally { stop() }
+      // While a blueprint records, T is still the RECORD strip's BACK (the strip prints T), never SAVED.
+      useBlueprintTool.getState().set({ capturing: true })
+      press('KeyT')
+      expect(useBlueprintTool.getState().capturing).toBe(false)
+      expect(useSavedChunksUi.getState().open).toBe(false)
+    } finally { stop(); closeSavedChunks(); useBlueprintTool.getState().set({ capturing: false, open: false }) }
   })
 
   it('Escape with nothing to close stays in MAIN, with no answer and no HOP', () => {

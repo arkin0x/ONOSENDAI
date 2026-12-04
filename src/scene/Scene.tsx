@@ -50,6 +50,7 @@ import { WalkEyeRig } from './walkEyeRig'
 import { useAvatars } from '../store/useAvatars'
 import { tryEyeFor } from '../store/tryEye'
 import { clearWalkLook, lookRadPerPx, takeWalkLook, takeWalkLookRad, walkLookBy } from '../lib/walkLook'
+import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
 import { STEP_UP_MAX } from '../store/walkStep'
@@ -981,6 +982,12 @@ function Rig(): JSX.Element {
   useFrame((state, dt) => {
     const c = controls.current
     if (!c) return
+    // What the look and the follow may spend this frame: after a stall, a few
+    // frames' worth, so the turn the mouse made meanwhile and the catch-up
+    // to where you are go in over the next frames, not in one. The same tick
+    // moves the walk's clock (walkNow), which the walk, the fall and a jump
+    // read below (lib/stallDt.ts). Once a frame, first.
+    const handDt = dt > 0 ? tickWalkClock() : 0
     // Drag-to-steer: a drag on a held Forward or Back fly button orbits the
     // camera about its target by the drag (lib/viewFly.ts), the way a drag on
     // open scene would. Applied before anything reads the orbit, so the frame
@@ -1239,13 +1246,13 @@ function Rig(): JSX.Element {
     // than a fixed fraction so the rate does not change with frame rate. A
     // hyperspace fly-to stretches the time constant so the camera sails to
     // the selected stop instead of flicking.
-    if (glideLeft.current > 0) glideLeft.current = Math.max(0, glideLeft.current - dt)
+    if (glideLeft.current > 0) glideLeft.current = Math.max(0, glideLeft.current - handDt)
     // The follow's own time constant grows with how far it has to go
     // (lib/cameraFollow.ts followTau): a step of a cell or two is crisp, a
     // jump of tens or hundreds of cells that came without a fly (a portal, a
     // far tap) glides there instead of whipping across in a third of a second.
     const tau = glideLeft.current > 0 ? GLIDE_TAU : followTau(Math.hypot(tx - smooth.current.x, ty - smooth.current.y, tz - smooth.current.z))
-    const k = 1 - Math.exp(-dt / tau)
+    const k = 1 - Math.exp(-handDt / tau)
     let dx = (tx - smooth.current.x) * k
     let dy = (ty - smooth.current.y) * k
     let dz = (tz - smooth.current.z) * k
@@ -1317,10 +1324,10 @@ function Rig(): JSX.Element {
       const along = s.walking && walkLook.current ? walkDir.copy(walkLook.current) : walkDir.copy(c.object.position).sub(smooth.current).sub(eyeShift.current)
       if (along.lengthSq() === 0) along.set(0, 0, 1)
       if (s.walking && walkLook.current) {
-        const [lx, ly] = takeWalkLook(dt)
+        const [lx, ly] = takeWalkLook(handDt)
         if (lx !== 0 || ly !== 0) along.copy(orbitOffset(along, lx, ly, lookRadPerPx(state.size.width)))
         // LOOK's drags (hud/WalkLookSphere.tsx), already in radians.
-        const [rx, ry] = takeWalkLookRad(dt)
+        const [rx, ry] = takeWalkLookRad(handDt)
         if (rx !== 0 || ry !== 0) along.copy(orbitOffset(along, rx, ry, 1))
       }
       // The camera looks from the avatar's eye (lib/avatarEye.ts), not its

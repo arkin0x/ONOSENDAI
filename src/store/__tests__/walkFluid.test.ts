@@ -70,6 +70,7 @@ import { DOUBLE_JUMP_HEIGHT, JUMP_HEIGHT } from '../walkGravity'
 import { walkFacing, walkFall, walkGlide } from '../../lib/walkEye'
 import { useCalibration } from '../../lib/calibration'
 import { withConstrain, type Constrain } from '../../lib/walkConstrain'
+import { STALL_DT_MIN, resetWalkClock, tickWalkClock } from '../../lib/stallDt'
 import { FLUID_ACCEL, FLUID_EASE_FROM, FLUID_HOLD_AT, FLUID_PAUSE_AT, FLUID_RESUME_AT, FLUID_SLOWEST, FLUID_MAX_SPEED, FLUID_NUDGE_STEPS, FLUID_WALL_REACH, len, onLine, syncSpeedFactor, syncWarnOpacity } from '../../lib/fluidWalk'
 import { eventsAhead } from '../walkAhead'
 import { useLayers } from '../useLayers'
@@ -154,6 +155,18 @@ function frame(ms = 16): void {
 function frames(ms: number, each = 16): void {
   for (let t = 0; t < ms; t += each) frame(each)
 }
+/** One frame as the rig runs it with the walk's clock (lib/stallDt.ts): the clock ticks first, and the walk and the fall read it. */
+function frameW(ms = 16): void {
+  clock += ms
+  vi.advanceTimersByTime(ms)
+  tickWalkClock(clock)
+  // Their own clocks, as the rig calls them (performance.now is `clock` here).
+  tickFluid()
+  tickFall()
+}
+function framesW(ms: number, each = 16): void {
+  for (let t = 0; t < ms; t += each) frameW(each)
+}
 
 const key = (code: string) => ({ code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, preventDefault: () => {} })
 function down(code: string): void { walkKeyDown(key(code)) }
@@ -187,10 +200,12 @@ beforeEach(async () => {
   start = { ...useCyberspace.getState().position }
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
   resetFluid()
+  resetWalkClock()
   face(0)
 })
 
 afterEach(() => {
+  resetWalkClock()
   walkKeysReleased()
   useWalk.getState().exit()
   useFluidWalk.setState({ on: false })
@@ -251,6 +266,56 @@ describe('acceleration', () => {
     const coast = before - (rel(start)[2] + fluidState().frac.z)
     expect(coast).toBeGreaterThan(0.3)
     expect(coast).toBeLessThan(1)
+  })
+
+  it('a frame after a half-second stall walks a few frames\' worth, not the half second (owner, 2026-12-04: "a sudden movement jump")', () => {
+    walk()
+    down('KeyW')
+    framesW(1000)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_MAX_SPEED, 6)
+    const at = (): number => rel(start)[2] + fluidState().frac.z
+    const before = at()
+    frameW(500)
+    const jumped = before - at()
+    // At most STALL_DT_MIN (0.05 s) at full speed: about 0.6 of a step, where the half second walked 3.
+    expect(jumped).toBeGreaterThan(0)
+    expect(jumped).toBeLessThanOrEqual(FLUID_MAX_SPEED * STALL_DT_MIN + 1e-9)
+    // And the next frames walk at full speed again.
+    const after = at()
+    framesW(160)
+    expect(after - at()).toBeCloseTo(FLUID_MAX_SPEED * 0.16, 1)
+    up('KeyW')
+  })
+
+  it('a running jump that stalls half a second in the air lands where it would have, not short with the fall signed (review of #1121)', async () => {
+    /** Run, jump, optionally stall `stallMs` at the top of the arc; where the walker lands, in steps along -Z. */
+    const runJump = (stallMs: number): number => {
+      world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+      walk(true)
+      down('KeyW')
+      framesW(600)
+      down('Space'); up('Space')
+      framesW(200)
+      if (stallMs > 0) frameW(stallMs)
+      for (let t = 0; t < 4000 && fallState() !== null; t += 16) frameW(16)
+      expect(fallState()).toBeNull()
+      const landed = -(rel(start)[2] + fluidState().frac.z)
+      up('KeyW')
+      return landed
+    }
+    const plain = runJump(0)
+    useWalk.getState().exit()
+    posted.length = 0
+    await useCyberspace.getState().respawn()
+    useCyberspace.getState().cancel()
+    start = { ...useCyberspace.getState().position }
+    resetFluid()
+    resetWalkClock()
+    face(0)
+    const stalled = runJump(500)
+    expect(plain).toBeGreaterThan(5)
+    // The stall cuts the fall and the walk across alike: the same landing, to within a step.
+    expect(Math.abs(stalled - plain)).toBeLessThanOrEqual(1)
   })
 
   it('a tap is a short nudge: about three quarters of a step (FLUID_NUDGE_STEPS) whatever the speed, into the next gibson', () => {
@@ -1110,6 +1175,24 @@ describe('a slow device (frames longer than WALK_SETTLE_MS)', () => {
     for (let t = 0; t < 4000; t += 250) { clock += 250; vi.advanceTimersByTime(250) }
     expect(useWalk.getState().open).toBeNull()
     expect(useWalk.getState().behind).toBe(1)
+  })
+
+  it('frames that stop mid-walk on the walk\'s clock (a hidden tab, a locked phone): the stillness timer closes the segment on real time', async () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(true)
+    face(90)
+    down('KeyW')
+    framesW(600)
+    expect(useWalk.getState().open).not.toBeNull()
+    expect(len(fluidState().v)).toBeGreaterThan(0)
+    // No frame for 3.5 s, W still held: the walk's clock stops at its stall cut, real time goes on. The
+    // segment closes once the last frame is MOVING_FRAME_MS old and the settle timer (600 ms) runs out after it.
+    for (let t = 0; t < 3500; t += 250) { clock += 250; vi.advanceTimersByTime(250) }
+    expect(useWalk.getState().open).toBeNull()
+    expect(useWalk.getState().behind).toBe(1)
+    // And it goes to be proved now, not when the tab comes back.
+    await vi.waitFor(() => expect(posted.length).toBeGreaterThan(0))
+    up('KeyW')
   })
 })
 

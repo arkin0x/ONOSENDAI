@@ -19573,7 +19573,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .bp-row__grid {
   --chamfer: 12px;
   position: absolute;
-  inset: -3px -6px;
+  inset: 0 -6px;
   z-index: -1;
   pointer-events: none;
   background:

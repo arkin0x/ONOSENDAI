@@ -37,7 +37,8 @@ export const LOOT_PALETTE: RGB[] = [
   rgb(232, 184, 52), rgb(252, 226, 128), rgb(168, 118, 30), rgb(255, 168, 40), rgb(208, 104, 24), rgb(118, 26, 42),
   rgb(28, 24, 30), rgb(236, 222, 184), rgb(214, 196, 150),
   // A blueprint's cyanotype: the sheet's blue, its back a shade deeper, the roll a shade lighter, and the paper's white.
-  rgb(29, 79, 145), rgb(20, 58, 112), rgb(44, 102, 178), rgb(226, 236, 250),
+  // Written low: the world draws a colour brighter than its numbers (a face shows #1f4f94 for the first).
+  rgb(4, 20, 75), rgb(3, 13, 52), rgb(6, 32, 110), rgb(200, 218, 244),
 ]
 const WOOD_DARK = LOOT_PALETTE[2]
 const GOLD = LOOT_PALETTE[6]

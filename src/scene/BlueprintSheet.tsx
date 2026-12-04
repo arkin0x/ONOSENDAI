@@ -26,9 +26,9 @@ import { drawingLines, frameLines, gridLines } from '../lib/blueprintSheet'
 import { finderView, readRecord } from '../lib/blueprint/format'
 
 /** The lines' white: the paper's, a touch of blue in it. */
-export const SHEET_LINE = '#e6f1ff'
+export const SHEET_LINE = '#d4e8ff'
 /** Each layer's share of full opacity: the fine grid faint, the drawing's outline strong. */
-export const SHEET_SHARES = { fine: 0.16, strong: 0.32, frame: 0.7, inner: 0.4, outline: 0.95 } as const
+export const SHEET_SHARES = { fine: 0.09, strong: 0.2, frame: 0.45, inner: 0.28, outline: 0.75 } as const
 /** How far in front of the sheet's face the lines sit, in model units: clear of it at any angle, too little to see. */
 const LIFT = 0.004
 
@@ -94,6 +94,12 @@ export function BlueprintSheet({ record, dim = 1 }: { record?: NostrEvent; dim?:
       <lineSegments geometry={geo.fine} material={mats.fine} />
       <lineSegments geometry={geo.strong} material={mats.strong} />
       <lineSegments geometry={geo.frame} material={mats.frame} />
+      {/* The grid and frame on the back too, the same geometry mirrored through the sheet, so it reads as a blueprint from behind. The drawing is printed on the front only. */}
+      <group scale={[1, 1, -1]}>
+        <lineSegments geometry={geo.fine} material={mats.fine} />
+        <lineSegments geometry={geo.strong} material={mats.strong} />
+        <lineSegments geometry={geo.frame} material={mats.frame} />
+      </group>
       {drawing && <lineSegments geometry={drawing.inner} material={mats.inner} />}
       {drawing && <lineSegments geometry={drawing.outline} material={mats.outline} />}
     </group>

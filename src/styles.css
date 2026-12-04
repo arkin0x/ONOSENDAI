@@ -19783,10 +19783,31 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
     width: calc(var(--dock-w) - 2 * max(84px, 2 * var(--dock-slot) + var(--dock-gap)) - 16px);
     bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
     height: min(294px, calc(100dvh - var(--dock-bottom) - var(--dock-row) - 8px - var(--deck-top)));
+    /* Between NUDGE and SCAN the cards stand clear of the compass (the top right) by their own width: only the toast
+       at the top left is over them, one or two lines from 12px down, 72px at most. */
+    --deck-top: 84px;
   }
 }
-/* Below the head (the name, PLACE / HIDE and CANCEL, the status line), the cards scroll when the room is short. */
-.app:has(.terraindock--view) .deploybar .dcards { overflow-y: auto; overscroll-behavior: contain; }
+/* A card shorter than it is drawn (a short screen; review of #1109, round 6: HEIGHT's - / + / AUTO were cut off, and
+   nothing scrolled): its controls come first, whole, under one line with the card's name and value; the animation
+   and the meter go, and the foot's line takes what is left. The card track is the container its height is read from
+   (the cards' own room, whatever seat and screen), so a card tall enough keeps its full face. */
+.app:has(.terraindock--view) .deploybar .dcards__track { container: dtrack / size; }
+@container dtrack (max-height: 124px) {
+  .dcards__track > .dcard {
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    align-content: start;
+    row-gap: 4px;
+  }
+  .dcards__track > .dcard > .dcard__art,
+  .dcards__track > .dcard > .dcard__meter { display: none; }
+  .dcards__track > .dcard > .dcard__head { grid-column: 1; grid-row: 1; align-self: center; }
+  .dcards__track > .dcard > .dcard__value { grid-column: 2; grid-row: 1; align-self: center; margin: 0; font-size: 18px; overflow: hidden; text-overflow: ellipsis; }
+  .dcards__track > .dcard > .dcard__value--word { font-size: 12px; }
+  .dcards__track > .dcard > .dcard__controls { grid-column: 1 / -1; grid-row: 2; margin-top: 0; }
+  .dcards__track > .dcard > .dcard__foot { grid-column: 1 / -1; grid-row: 3; margin: 0; }
+}
 /* The cards keep their phone layout (one column, the pager a strip of icons) wherever they stand narrower than the
    wide one needs (the pager's 212px column beside a card): from 900px wide that layout is the viewport's, so here it
    is undone where the cards stand between NUDGE and SCAN (a short screen) or over a finger's row (394px). */

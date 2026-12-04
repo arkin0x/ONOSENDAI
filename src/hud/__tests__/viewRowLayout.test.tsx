@@ -128,7 +128,7 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => { await browser?.close() })
 
-type Measured = { boxes: Box[]; rowLeft: number; barLeft: number; plates: Record<string, Box | undefined>; cards: { act: Box[]; steps: Box[]; spill: [number, number] } | null }
+type Measured = { boxes: Box[]; rowLeft: number; barLeft: number; plates: Record<string, Box | undefined>; cards: { act: Box[]; steps: Box[]; faces: Array<{ name: string; spill: number; controls: boolean }>; spill: [number, number] } | null }
 
 /** Every part of VIEW's bottom on screen, the row's plates, and the row's and the hotbar's left edges. */
 async function measure(width: number, height: number, touch: boolean, menu: boolean, html: string = markup): Promise<Measured> {
@@ -168,6 +168,18 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
     const cards = deck ? {
       act: [...deck.querySelectorAll('.deploybar__deploy, .deploybar__cancel')].map((e) => box(e, String(e.className).split(' ')[0])),
       steps: [...deck.querySelectorAll('.dcard__step')].map((e) => box(e, 'a step key')),
+      // Each card: how far its parts run past its own clipped box (down; its padding may be short a pixel or two, its
+      // parts may not), and whether its controls stand inside it.
+      faces: [...deck.querySelectorAll('.dcard')].map((c) => {
+        const r = c.getBoundingClientRect()
+        const ctl = c.querySelector('.dcard__controls')?.getBoundingClientRect()
+        return {
+          name: c.getAttribute('aria-label') ?? 'a card',
+          spill: Math.max(0, ...[...c.children].filter((k) => k.getBoundingClientRect().height > 0).map((k) => k.getBoundingClientRect().bottom - r.bottom)),
+          // A card with nothing to press (BAG says where the hide goes) has no controls row.
+          controls: !ctl || (ctl.height > 0 && ctl.top >= r.top - 0.5 && ctl.bottom <= r.bottom + 0.5),
+        }
+      }),
       spill: [deck.scrollWidth - deck.clientWidth, deck.scrollHeight - deck.clientHeight] as [number, number],
     } : null
     return { boxes, rowLeft: row.left, barLeft: bar.left, plates, cards }
@@ -200,11 +212,12 @@ function outside(boxes: Box[], width: number, menu: boolean): string[] {
 /**
  * The top while placing, as the app has it: the stack at the top left steps aside but for its toast (App.tsx, while
  * `deploying`: no CHAIN, no notices, no tour reminder, no back key), and the compass with its plane button stands at
- * the top right, down to 120px (measured at 844x390 and 412x915). A toast of two lines stays inside 120px as well.
+ * the top right, down to 120px (measured at 844x390 and 412x915). The toast, two lines at most from 12px down, stays
+ * inside 80px.
  */
 function topCorners(width: number): Box[] {
   return [
-    { name: 'the toast', l: 0, t: 0, r: Math.min(490, width), b: 120 },
+    { name: 'the toast', l: 0, t: 0, r: Math.min(490, width), b: 80 },
     { name: 'the compass', l: width - 120, t: 0, r: width, b: 120 },
   ]
 }
@@ -303,6 +316,13 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       }
       expect(cards!.spill[0], 'nothing clipped across').toBeLessThanOrEqual(1)
       expect(cards!.spill[1], 'nothing clipped down').toBeLessThanOrEqual(1)
+      // Every card whole (review of #1109, round 6: at 667x375 HEIGHT's - / + / AUTO were cut off under the card, and
+      // nothing scrolled to them): nothing runs past a card's box, and its controls stand inside it, no scroll needed.
+      expect(cards!.faces.length).toBeGreaterThan(0)
+      for (const f of cards!.faces) {
+        expect(f.spill, `${f.name}: nothing clipped`).toBeLessThanOrEqual(1)
+        expect(f.controls, `${f.name}: its controls in view`).toBe(true)
+      }
     }, 30_000)
   }
 })

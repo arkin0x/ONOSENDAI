@@ -40,6 +40,7 @@ import { flushSync } from 'react-dom'
 import { create } from 'zustand'
 import { topEscape } from './useEscape'
 import { walkLookBy } from '../lib/walkLook'
+import { guardLookMove, lookSpikeGuard, resetLookSpikeGuard } from '../lib/lookSpike'
 import { SCENE_CANVAS } from '../scene/sceneCanvas'
 
 /** What TERRAIN says (once) and WALK shows (calmly) the first time the mouse is captured. */
@@ -214,11 +215,16 @@ export function recaptureOnTap(): boolean {
   return recapture()
 }
 
+/** The captured mouse's recent moves, for telling a lone impossible jump from a turn (lib/lookSpike.ts). */
+const spikes = lookSpikeGuard()
+
 function install(): () => void {
   const sync = (): void => { useMouseLock.setState({ wanted: claims.length > 0, locked: mouseLocked() }) }
   // Whether the mouse was captured at the last change: only a capture that ends is a loss (Esc's window, escFreedMouse).
   let held = mouseLocked()
   const change = (): void => {
+    // A capture begun or ended: the moves before it are no run to judge by.
+    resetLookSpikeGuard(spikes)
     if (mouseLocked()) {
       held = true
       const first = !hinted
@@ -236,7 +242,10 @@ function install(): () => void {
   const move = (ev: Event): void => {
     const e = ev as PointerEvent
     if (e.pointerType && e.pointerType !== 'mouse') return
-    if (mouseLocked()) walkLookBy(e.movementX ?? 0, e.movementY ?? 0)
+    if (!mouseLocked()) return
+    // A lone impossible jump (Chromium on Windows) is held, not turned (lib/lookSpike.ts).
+    const [dx, dy] = guardLookMove(spikes, e.movementX ?? 0, e.movementY ?? 0, e.timeStamp)
+    if (dx !== 0 || dy !== 0) walkLookBy(dx, dy)
   }
   // Every press starts unswallowed; in WALK a click while captured frees the mouse and is swallowed.
   const down = (ev: Event): void => {

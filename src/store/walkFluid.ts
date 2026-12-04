@@ -82,8 +82,10 @@ const st = {
   anchor: null as Position | null,
   /** The zoom the steps were measured at. */
   scaleExp: 0,
-  /** The last frame, ms. */
+  /** The last frame, ms, on the walk's clock (lib/stallDt.ts walkNow). */
   last: null as number | null,
+  /** The last frame, ms, on real time (performance.now): what the stillness check reads (setWalkerMoving). */
+  lastReal: null as number | null,
   /** A fall was in the air at the last frame: its landing's change of height is the fall's, not a jump of the anchor. */
   wasFalling: false,
   /** Faces and edges that held a crossing from this anchor, by `axis` and sign. */
@@ -104,7 +106,11 @@ const MOVING_FRAME_MS = 2500
 
 // The open segment's stillness timer (store/useWalk.ts armSettle) waits while
 // the walker moves: a held walk is not still, however far apart its frames.
-setWalkerMoving(() => st.anchor !== null && st.last !== null && walkNow() - st.last <= MOVING_FRAME_MS && len(st.v) > 0 && fluidWalking())
+// Real time, never the walk's clock: with no frames (a hidden tab, a locked
+// phone) the walk's clock stops at its stall cut, so the last frame would never
+// grow old, the timer would wait forever, and the segment would not close and
+// go out until the tab came back (review of #1121).
+setWalkerMoving(() => st.anchor !== null && st.lastReal !== null && performance.now() - st.lastReal <= MOVING_FRAME_MS && len(st.v) > 0 && fluidWalking())
 
 /** How the crossings went, for the headless recording and tests: plain counters. */
 export const fluidCounts = { moved: 0, held: 0, wait: 0 }
@@ -151,6 +157,7 @@ export function resetFluid(): void {
   st.glide = zero()
   st.anchor = null
   st.last = null
+  st.lastReal = null
   st.wasFalling = false
   clearAsked()
   writeEye(false)
@@ -200,9 +207,11 @@ export function tickFluid(now: number = walkNow()): boolean {
   const cs = useCyberspace.getState()
   const dt = st.last === null ? 0 : Math.min(MAX_DT, Math.max(0, (now - st.last) / 1000))
   st.last = now
+  const real = performance.now()
+  st.lastReal = real
   // The fluid pause, every frame too: a fall's mid-air hops are module
   // state, which no store change reports. Real time, as its other callers.
-  fluidPauseCheck(eventsAhead(), walkLimitsOn(), performance.now(), cs.walking)
+  fluidPauseCheck(eventsAhead(), walkLimitsOn(), real, cs.walking)
   if (!fluidWalking()) {
     // Just left (leaving WALK, the switch, a VIEW taking the head): the
     // smooth position glides onto wherever the anchor is now.

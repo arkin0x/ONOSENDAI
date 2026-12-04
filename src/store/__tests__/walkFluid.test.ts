@@ -1176,6 +1176,24 @@ describe('a slow device (frames longer than WALK_SETTLE_MS)', () => {
     expect(useWalk.getState().open).toBeNull()
     expect(useWalk.getState().behind).toBe(1)
   })
+
+  it('frames that stop mid-walk on the walk\'s clock (a hidden tab, a locked phone): the stillness timer closes the segment on real time', async () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(true)
+    face(90)
+    down('KeyW')
+    framesW(600)
+    expect(useWalk.getState().open).not.toBeNull()
+    expect(len(fluidState().v)).toBeGreaterThan(0)
+    // No frame for 3.5 s, W still held: the walk's clock stops at its stall cut, real time goes on. The
+    // segment closes once the last frame is MOVING_FRAME_MS old and the settle timer (600 ms) runs out after it.
+    for (let t = 0; t < 3500; t += 250) { clock += 250; vi.advanceTimersByTime(250) }
+    expect(useWalk.getState().open).toBeNull()
+    expect(useWalk.getState().behind).toBe(1)
+    // And it goes to be proved now, not when the tab comes back.
+    await vi.waitFor(() => expect(posted.length).toBeGreaterThan(0))
+    up('KeyW')
+  })
 })
 
 describe('leaving WALK', () => {

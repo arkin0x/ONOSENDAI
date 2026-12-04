@@ -20,6 +20,7 @@ import { etaLabel, type PortalEta } from '../lib/portal'
 import { usePortals } from '../store/usePortals'
 import { usePortalDraft } from '../store/portalDraft'
 import { useBuilder } from '../store/useBuilder'
+import { buildRetired, openPlacingView } from '../store/placeSession'
 import { useStash } from './stash'
 import { ModalClose } from './ui/ModalClose'
 
@@ -41,13 +42,20 @@ export function portalTitle(label: string, entering = false): string {
   return entering ? label : `PORTAL · ${label}`
 }
 
-/** MAKE on RETURN PORTAL: the next portal placed leads back, and PLACE OBJECT opens in BUILD. */
+/**
+ * MAKE on RETURN PORTAL: the next portal placed leads back, and PLACE OBJECT opens in BUILD; past the tour in a placing
+ * session on VIEW, opened as every other PLACE opens it (store/placeSession.ts openPlacingView): from MAIN at its
+ * crosshair, remembered, so MAIN comes back when the session ends.
+ */
 export function makeReturnPortal(): void {
   const r = usePortals.getState().returnOffer
   if (!r) return
   usePortalDraft.setState({ prefill: { to: r.to, label: '' } })
   usePortals.getState().dismissReturn()
-  if (!useBuilder.getState().active) useBuilder.getState().enter('build')
+  if (!useBuilder.getState().active) {
+    if (buildRetired()) openPlacingView()
+    useBuilder.getState().enter('build')
+  }
   useStash.getState().openModels()
 }
 

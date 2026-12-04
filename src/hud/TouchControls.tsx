@@ -360,6 +360,9 @@ export function TouchControls(): JSX.Element {
   // The stick held: its resting ring steps back (hud/WalkStick.tsx).
   const [stickHeld, setStickHeld] = useState(false)
   const building = useBuilder((s) => s.active)
+  // A placing session past the tour (store/placeSession.ts): the Builder works under the cards, but the pad is VIEW's.
+  const placing = useBuilder((s) => s.active && s.quiet)
+  const buildMode = building && !placing
   // Region mode, a tool inside VIEW (store/useRegion.ts): the Region button
   // turns it on, RECALL becomes RESET once the region has grown, and the pad
   // grows the region instead of lining up a move.
@@ -374,7 +377,7 @@ export function TouchControls(): JSX.Element {
   const terrainOn = useTerrain((t) => t.active)
   // Where TERRAIN goes back to, which the dim mode button names (store/padMode.ts leaveTerrain).
   const terrainFrom = useTerrain((t) => t.from)
-  const mode = padMode(walking, building, viewing, scanning)
+  const mode = padMode(walking, buildMode, viewing, scanning)
   // VIEW with a finger: the pad behind NUDGE, the row on MAIN's slots (see the file's head).
   const viewTouch = useViewTouch()
   const nudgeOpen = useNudge((n) => n.open)
@@ -386,7 +389,7 @@ export function TouchControls(): JSX.Element {
   // Any VIEW whose VIEW again goes to MAIN (owner, 2026-12-03: "pressing VIEW again always returns to MAIN"), opened from
   // MAIN or reached another way (a saved place); SCAN is a visor of VIEW's (PROPOSAL-v2.md 2.2), so a VIEW stays one with
   // SCAN on. A newcomer's VIEW on the teaching list keeps its mode button.
-  const viewFromMain = (useViewToggle((v) => v.fromMain) || mainReachable()) && viewing && !building
+  const viewFromMain = (useViewToggle((v) => v.fromMain) || mainReachable()) && viewing && !buildMode
   const ringMode: PadMode = terrainOn ? 'terrain' : mode
   // Out of VIEW and MAIN, a VIEW opened from MAIN is forgotten (store/viewToggle.ts).
   const lastMode = useRef<PadMode | null>(null)
@@ -552,8 +555,9 @@ export function TouchControls(): JSX.Element {
       key="mode-view"
       className={`touchops__commit is-view is-on is-back${cham}`}
       aria-pressed
-      title="View. Press to go back to MAIN (V or Tab)"
+      title={placing && held ? 'Place or cancel what is lined up first' : 'View. Press to go back to MAIN (V or Tab)'}
       aria-label="View. Press to go back to MAIN"
+      disabled={placing && held}
       {...noCallout}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
     >{say('VIEW', plain)}</button>
@@ -564,6 +568,8 @@ export function TouchControls(): JSX.Element {
   // full bar hops to the view's cursor and VIEW stays, before, during and after (store/useCyberspace.ts hopHome), or for
   // a route with a HOSAKA step opens today's HOSAKA card; let go early and nothing happens. Never disabled: a press where
   // no hop can go shows why in the panel. The proof's progress while it runs (RECALL beside it is STOP then).
+  // With a mouse its key rides the HOLD line (HOLD ENTER), not the corner mark the mode buttons print: a corner mark
+  // on a 62px plate covered HERE (review of #1110, 2).
   const hopInView = viewing && !building && !scanning && !spectating
   const viewPlaneOff = useCyberspace((s) => s.anchorPlane !== s.plane)
   const holding = useHopHold((h) => h.phase === 'holding')
@@ -577,8 +583,8 @@ export function TouchControls(): JSX.Element {
         : viewPlaneOff ? 'The view looks at the other plane: flip back (P) to hop'
         : !armed ? 'Move the cursor somewhere first, then hold HOP HERE to go there'
         : tooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace'
-        : offload ? 'This route needs HOSAKA: hold, and a full bar opens its card (hold Space)'
-        : 'Hold to hop to the cursor, still in VIEW (hold Space)'}
+        : offload ? 'This route needs HOSAKA: hold, and a full bar opens its card (hold Enter)'
+        : 'Hold to hop to the cursor, still in VIEW (hold Enter, or Shift+Enter at once)'}
       {...noCallout}
       onPointerDown={(e) => {
         e.preventDefault(); e.stopPropagation()
@@ -589,7 +595,28 @@ export function TouchControls(): JSX.Element {
       onPointerUp={() => releaseHopHold()}
       onPointerCancel={() => releaseHopHold()}
       onLostPointerCapture={() => releaseHopHold()}
-    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span><span className="touchops__hop-sub" aria-hidden>HOLD</span></>}</button>
+    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span><span className={`touchops__hop-sub${finger ? '' : ' touchops__hop-sub--key'}`} aria-hidden>{finger ? 'HOLD' : 'HOLD ENTER'}</span></>}</button>
+  ) : null
+
+  // SCAN, VIEW's visor (owner, 2026-12-03: "SCAN UI is missing in VIEW", then "I still don't see scan controls": N was a
+  // desktop's only way in; PROPOSAL-v2.1 "VIEW in the same slots": B becomes SCAN). By touch it stands over the row's
+  // right end, across from NUDGE; with a mouse just above HOP HERE, left of the pad, riding the row (scanvisor--desk).
+  // While on, SCAN's cube sits on the cursor, its HEIGHT and SCAN button stand in the left column (hud/ScanControls.tsx)
+  // and Space scans; VIEW stays up.
+  const scanVisor = viewFromMain ? (
+    <button
+      key="scan-visor"
+      type="button"
+      className={`scanvisor chamfered${viewTouch ? '' : ' scanvisor--desk'}${scanning ? ' is-on' : ''}`}
+      aria-pressed={scanning}
+      title={scanning ? 'SCAN off: back to the cursor (N)' : 'SCAN: look for hidden things at the cursor (N)'}
+      aria-label={scanning ? 'Scan is on. Press to turn it off' : 'Scan: look for hidden things at the cursor'}
+      {...noCallout}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); toggleScanVisor() }}
+    >
+      <ScanSearch size={16} strokeWidth={2} aria-hidden />
+      <span className="scanvisor__word">SCAN</span>
+    </button>
   ) : null
 
   // WALK's JUMP and DOWN (DOWN doubles as GRAVITY), on the right over the
@@ -721,25 +748,14 @@ export function TouchControls(): JSX.Element {
 
       {/* SCAN, VIEW's visor (owner, 2026-12-03: "SCAN UI is missing in VIEW"; PROPOSAL-v2.1 "VIEW in the same slots": B
           becomes SCAN): on and off over the row's right end, across from NUDGE. While on, SCAN's cube sits on the cursor,
-          its HEIGHT and SCAN button stand in the left column (hud/ScanControls.tsx) and Space scans; VIEW stays up. */}
-      {viewTouch && viewFromMain && (
-        <button
-          key="scan-visor"
-          className={`scanvisor chamfered${scanning ? ' is-on' : ''}`}
-          aria-pressed={scanning}
-          title={scanning ? 'SCAN off: back to the cursor (N)' : 'SCAN: look for hidden things at the cursor (N)'}
-          aria-label={scanning ? 'Scan is on. Press to turn it off' : 'Scan: look for hidden things at the cursor'}
-          {...noCallout}
-          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); toggleScanVisor() }}
-        >
-          <ScanSearch size={16} strokeWidth={2} aria-hidden />
-          <span className="scanvisor__word">SCAN</span>
-        </button>
-      )}
+          its HEIGHT and SCAN button stand in the left column (hud/ScanControls.tsx) and Space scans; VIEW stays up. With a
+          mouse it rides the row instead (below, scanVisor). */}
+      {viewTouch && scanVisor}
 
       {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}${viewTouch ? ' touchops--viewdock' : ''}`}>
         {/* HOP HERE in VIEW, where MAIN's HOP stood (above: hopButton); with SCAN on, Space scans and the slot is held. */}
         {hopButton ?? (viewFromMain && scanning ? <span key="view-reserved" className="touchops__back touchops__reserved" aria-hidden /> : null)}
+        {!viewTouch && scanVisor}
         {/* RECALL is RESET while a grown region is up (store/useRegion.ts): it
             returns the region to the size it had when region mode started.
             With the cursor on your avatar the slot is WALK, dim, and lit in
@@ -820,7 +836,7 @@ export function TouchControls(): JSX.Element {
             by the mode it names, so only its own dim to lit eases. */}
         {terrainOn ? ring('terrain')
           : walking ? ring('walk')
-          : building ? ring('build')
+          : buildMode ? ring('build')
           : viewing && scanning ? ring('scan')
           : viewing ? ring('view')
           // Past the tour there is no one-tap COMMIT (review of #1093): the hop is HOP HERE's hold in VIEW.

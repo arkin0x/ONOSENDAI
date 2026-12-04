@@ -12,6 +12,10 @@
  *
  * Scrubbing history and changing whose chain is shown are not moves, and snap.
  *
+ * In VIEW the anchor is the view's, and stays where it is when your proof
+ * lands: there the glide follows your position instead, from where you stood
+ * to where you landed, so HOP HERE glides as a hop from your head does.
+ *
  * The glide itself is lib/avatarLerp.ts AvatarLerp, the one every avatar
  * uses, over AVATAR_LERP_MS whatever the distance (arkinox, 2026-10-12). It
  * used to scale with distance here (220 ms plus 45 ms per cell, capped at
@@ -33,6 +37,7 @@ import { anchorCentre, placeCentre, type Position, type ViewAxes } from '../lib/
 import { travelOffset } from '../lib/travel'
 import { glideDone, glideStart } from '../lib/hopStage'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
+import { ownDrivenView } from './avatarInView'
 
 interface Props {
   axes: ViewAxes
@@ -48,6 +53,8 @@ export function Travel({ axes }: Props): null {
 
   const previous = useRef<Position>(anchor)
   const previousKey = useRef(focusKey)
+  // Read with the anchor it is drawn against, in the same render (the anchor effect below).
+  const drivenView = useCyberspace((s) => s.focus?.drive === true)
   // Catching up: a late frame holds the glide back rather than skipping it.
   const lerp = useRef(new AvatarLerp({ catchUp: true }))
   const out = useRef<Vec3>([0, 0, 0])
@@ -63,6 +70,10 @@ export function Travel({ axes }: Props): null {
     const keyChanged = previousKey.current !== focusKey
     previousKey.current = focusKey
     if (old.x === anchor.x && old.y === anchor.y && old.z === anchor.z) return
+    // Under a driven view (VIEW, BUILD) the anchor is the view riding its cursor, not you: you stand at your true head
+    // in it (Avatar.tsx `placed`), so its move is no journey of yours. A glide of yours under way keeps going: it is
+    // measured between two places in render cells, which the anchor's move leaves as they are.
+    if (!keyChanged && drivenView) return
 
     if (keyChanged || exploring) {
       lerp.current.clear()
@@ -91,6 +102,35 @@ export function Travel({ axes }: Props): null {
     // mid-flight must not restart or re-aim a journey already under way.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anchor, focusKey])
+
+  // HOP HERE from VIEW (owner, 2026-12-03: "my avatar position should LERP to the new position via hop like it used
+  // to"): the proof lands and your position moves, but the anchor stays the view's (useCyberspace applyProofMessage
+  // moves it only at your head), so the glide above never saw it. Here the same glide runs from where you stood to
+  // where you landed, both placed against the view's anchor, while the avatar is drawn in your own VIEW.
+  const position = useCyberspace((s) => s.position)
+  const genesisId = useCyberspace((s) => s.genesisId)
+  const previousPosition = useRef<Position>(position)
+  const previousGenesis = useRef(genesisId)
+  useLayoutEffect(() => {
+    const old = previousPosition.current
+    previousPosition.current = position
+    // A newcomer's spawn signed (no chain to one) is not a new chain: their first hop glides too (see above).
+    const newChain = previousGenesis.current !== '' && previousGenesis.current !== genesisId
+    previousGenesis.current = genesisId
+    if (old === position || (old.x === position.x && old.y === position.y && old.z === position.z)) return
+    const s = useCyberspace.getState()
+    // At your head the anchor moved with you and the glide above has it.
+    if (newChain || exploring || !ownDrivenView(s) || s.headPlane !== s.anchorPlane) return
+    const origin = alignedOrigin(s.anchor, s.scaleExp)
+    const [x, y, z] = placeCentre(old, origin, s.scaleExp, axes)
+    const [nx, ny, nz] = placeCentre(position, origin, s.scaleExp, axes)
+    const now = performance.now()
+    lerp.current.move([x - nx, y - ny, z - nz], now, glideStart(now))
+    travelOffset.set(...lerp.current.offset(now, out.current))
+    if (!lerp.current.moving(now)) glideDone()
+    // axes are read at landing time on purpose, as above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [position, genesisId])
 
   useFrame(() => {
     if (travelOffset.lengthSq() === 0) return

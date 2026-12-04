@@ -44,9 +44,14 @@ const CLOUD = '#ffd27d'
 import { aimCentres, placeCentre, type Position, type ViewAxes } from '../lib/space'
 import {
   alignedOrigin,
+  hopHome,
   samePosition,
   useCyberspace,
 } from '../store/useCyberspace'
+import { useScan } from '../store/useScan'
+import { useHopHold } from '../store/hopHold'
+import { AVATAR_REACH, avatarDrawnInView } from './avatarInView'
+import { useDrawReach } from './buildZoom'
 
 /** Steps drawn in full; past this the tether ends in one red leg. */
 
@@ -167,6 +172,8 @@ export function Cursor({ axes }: Props): JSX.Element | null {
   // BUILD mode rides the free view: the same cube, white and labeled, as
   // the build cursor (store/useBuilder.ts).
   const building = useBuilder((s) => s.active)
+  // A placing session past the tour (store/placeSession.ts): nothing says BUILD.
+  const quiet = useBuilder((s) => s.quiet)
   // Region mode draws its own box and a spinning glyph (scene/RegionSelectBox.tsx),
   // so the free view's cursor cube stands down for it.
   const regionActive = useRegion((s) => s.active)
@@ -181,9 +188,20 @@ export function Cursor({ axes }: Props): JSX.Element | null {
   // In BUILD mode the cube is the build cursor, never a pending move's target
   // (lib/buildCursor.ts cubeAt).
   const target = cubeAt({ cursor, anchor, pendingTarget, canDrive: () => atHead }, building)
-  // A plan, and its legs, only from your own head: in a free view the avatar
-  // is astronomically far from the anchor and a leg to it would be nonsense.
-  const active = home && !samePosition(position, target)
+  // A plan, and its legs, only from your own head or your own VIEW: in a view
+  // of history or someone else there is no move of yours to line up.
+  // Your own VIEW is a place to hop from too (HOP HERE, store/hopHold.ts; owner, 2026-12-03: "when I hold space or the
+  // HOP button, I don't see the arrow from my current position to the new position"): the same legs and ghost as at
+  // your head, from your avatar to the view's cursor, while your avatar is drawn in the view (scene/avatarInView.ts),
+  // and from anywhere while HOP HERE is held or its hop is being proved. Not with SCAN's visor on (Space scans there),
+  // nor over a grown region or something being placed, which are not hops.
+  const reach = useDrawReach((s) => Math.max(AVATAR_REACH, s.reach))
+  const avatarNear = useCyberspace((s) => avatarDrawnInView(s, reach))
+  const viewHome = useCyberspace((s) => !s.atHead() && hopHome(s))
+  const holding = useHopHold((h) => h.phase === 'holding' || h.phase === 'done')
+  const scanning = useScan((s) => s.active)
+  const viewLegs = viewHome && !building && !scanning && !regionActive && !placing && (avatarNear || holding || pendingTarget !== null)
+  const active = (home || viewLegs) && !samePosition(position, target)
 
   // The one action the next commit takes, exactly as the button names it
   // (useOffer): where it lands is where the ghost stands and where the tether
@@ -381,7 +399,7 @@ export function Cursor({ axes }: Props): JSX.Element | null {
       )}
       {building && atHead && !placing && (
         <WorldLabel
-          text={`BUILD · 2^${scaleExp}`}
+          text={`${quiet ? 'PLACE' : 'BUILD'} · 2^${scaleExp}`}
           color={BUILD}
           offset={[1.5, 0.7, 0]}
           opacity={0.9}

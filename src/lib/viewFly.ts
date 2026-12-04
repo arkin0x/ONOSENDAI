@@ -298,3 +298,20 @@ export function setFlyLander(fn: ((home: boolean) => void) | null): void {
 export function landFly(home = false): void {
   lander?.(home)
 }
+
+/**
+ * Stop a VIEW fly where it is, with no landing (review of #1110, 3): the
+ * camera stays exactly where it got to and the cursor does not move. Shift+
+ * Enter's Shift began a back fly a moment before the hop; the hop cuts that
+ * drift short rather than letting it settle and land the cursor after the
+ * hop. What was flown is held as a landing's remainder (ViewOffset.keep), so
+ * the next fly goes on from it and a move of the cursor eases it back. The
+ * scene's fly registers how (scene/ViewFly.ts).
+ */
+let stopper: (() => void) | null = null
+export function setFlyStopper(fn: (() => void) | null): void {
+  stopper = fn
+}
+export function stopFlyHere(): void {
+  stopper?.()
+}

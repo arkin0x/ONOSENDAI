@@ -20,7 +20,7 @@ import { useBlueprints } from '../store/useBlueprints'
 import { smashBusy } from '../lib/blueprint/shatter'
 import { advance, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
-import { FrameGate, IDLE_FRAME_MS, TOUCH_IDLE_FRAME_MS, WAKE_EVENTS, sceneStamp, touchFirst } from '../lib/frameGate'
+import { FrameGate, IDLE_FRAME_MS, TOUCH_IDLE_FRAME_MS, WAKE_EVENTS, sceneStamp } from '../lib/frameGate'
 import { isBroadcast } from '../lib/tv/broadcast'
 import { useBuilder } from '../store/useBuilder'
 import { useCeremony } from '../store/useCeremony'
@@ -36,6 +36,7 @@ import { useWalk } from '../store/useWalk'
 import { useWorkshop } from '../store/useWorkshop'
 import { flyDir, useViewFly } from '../lib/viewFly'
 import { viewTapShowing } from '../lib/viewTap'
+import { DprGovernor, TOUCH_MIN_DPR, setGovernedDpr, touchScreen, touchStartDpr, watchLongTasks } from './renderBudget'
 
 /**
  * Whether something is going on that should have every frame, whatever the scene's
@@ -94,7 +95,7 @@ export function FrameDriver(): null {
     // R3F's frame reads the clock first; left running it adds the time since, and the delta comes out as nothing.
     clock.autoStart = false
     clock.stop()
-    const gate = new FrameGate(touchFirst() ? TOUCH_IDLE_FRAME_MS : IDLE_FRAME_MS)
+    const gate = new FrameGate(touchScreen() ? TOUCH_IDLE_FRAME_MS : IDLE_FRAME_MS)
     const wake = (): void => gate.wake(performance.now())
     for (const name of WAKE_EVENTS) window.addEventListener(name, wake, { capture: true, passive: true })
     document.addEventListener('visibilitychange', wake)
@@ -102,12 +103,34 @@ export function FrameDriver(): null {
     let last = performance.now()
     let stamp = NaN
     let raf = 0
+    // A touch screen's ratio follows its frames (renderBudget.ts): slow frames step it down, fast ones back up.
+    // Not on the stream, which draws at its own fixed ratio (lib/tv/broadcast).
+    // Its most is the screen's own ratio up to 1.5: a ratio-1 tablet never draws past its native pixels.
+    const governor = touchScreen() && !isBroadcast() ? new DprGovernor(get().viewport.dpr, TOUCH_MIN_DPR, touchStartDpr(window.devicePixelRatio)) : null
+    // A frame whose gap held a long task was the main thread's doing, not the GPU's: a lower ratio would not help it.
+    const stalls = governor ? watchLongTasks() : null
     const tick = (t: number): void => {
       raf = requestAnimationFrame(tick)
       elapsed.current += Math.max(0, t - last) / 1000
       last = t
-      if (!gate.shouldDraw(t, viewBusy())) return
+      const busy = viewBusy()
+      if (!gate.shouldDraw(t, busy)) return
       const state = get()
+      // Only full-rate frames say how fast the view can draw: an idle frame is slow on purpose (30 a second on a
+      // touch screen, lib/frameGate.ts), and its gap would read as a slow GPU. Idle, the governor starts afresh.
+      let ratio: number | null = null
+      if (governor) {
+        if (busy || gate.awake(t)) ratio = governor.frame(t, stalls ?? undefined)
+        else governor.reset()
+      }
+      if (ratio !== null) {
+        setGovernedDpr(ratio)
+        state.setDpr(ratio)
+        // The same size again, as a new object: the composer resizes its buffers on a new size only, and reads the
+        // ratio from the renderer when it does (@react-three/postprocessing EffectComposer).
+        const { width, height, top, left } = state.size
+        state.setSize(width, height, undefined, top, left)
+      }
       advance(elapsed.current, false, state)
       const now = sceneStamp(state.scene as never, state.camera as never)
       if (now !== stamp) gate.wake(t)
@@ -116,6 +139,7 @@ export function FrameDriver(): null {
     raf = requestAnimationFrame(tick)
     return () => {
       cancelAnimationFrame(raf)
+      stalls?.stop()
       for (const name of WAKE_EVENTS) window.removeEventListener(name, wake, { capture: true })
       document.removeEventListener('visibilitychange', wake)
       for (const stop of stops) stop()

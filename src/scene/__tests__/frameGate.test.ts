@@ -69,7 +69,7 @@ describe('the rate', () => {
 
   it('the driver idles a touch screen at its own rate', () => {
     const driver = fs.readFileSync(path.resolve(__dirname, '../frameDriver.tsx'), 'utf8')
-    expect(driver).toMatch(/new FrameGate\(touchFirst\(\) \? TOUCH_IDLE_FRAME_MS : IDLE_FRAME_MS\)/)
+    expect(driver).toMatch(/new FrameGate\(touchScreen\(\) \? TOUCH_IDLE_FRAME_MS : IDLE_FRAME_MS\)/)
   })
 
   it('starts awake', () => {
@@ -120,7 +120,7 @@ describe('waking', () => {
     const text = fs.readFileSync(path.resolve(__dirname, '../frameDriver.tsx'), 'utf8')
     expect(text).toMatch(/for \(const name of WAKE_EVENTS\) window\.addEventListener\(name, wake, \{ capture: true, passive: true \}\)/)
     expect(text).toMatch(/document\.addEventListener\('visibilitychange', wake\)/)
-    expect(text).toMatch(/if \(!gate\.shouldDraw\(t, viewBusy\(\)\)\) return/)
+    expect(text).toMatch(/const busy = viewBusy\(\)\s*\n\s*if \(!gate\.shouldDraw\(t, busy\)\) return/)
     expect(text).toMatch(/advance\(elapsed\.current, false, state\)/)
     expect(text).toMatch(/if \(now !== stamp\) gate\.wake\(t\)/)
     expect(text).toMatch(/STORES\.map/)

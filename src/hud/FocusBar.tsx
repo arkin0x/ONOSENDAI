@@ -16,6 +16,9 @@
  * nor present"). RECALL brings the cursor home still in VIEW, and Escape goes
  * back to MAIN as VIEW again does (the old RETURN only where MAIN will not
  * open, the teaching list).
+ *
+ * Past the tour RETURN never leaves the old HOP standing (viewToggle viewOrMain): back on your avatar it is MAIN, and
+ * a cursor left off you (a goal lined up as the view ended) is VIEW there with HOP HERE ready.
  */
 
 import { useCyberspace, type CyberFocus } from '../store/useCyberspace'
@@ -24,7 +27,7 @@ import { useHyperspace } from '../store/useHyperspace'
 import { useEscape } from '../hooks/useEscape'
 import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
-import { pressView } from '../store/viewToggle'
+import { pressView, viewOrMain } from '../store/viewToggle'
 
 /** What VIEWING says for a free view (VIEW, SCAN, a pin or a place gone to). */
 export const FREE_VIEW_LABEL = 'A COORD'
@@ -57,7 +60,8 @@ export function FocusBar(): JSX.Element | null {
   // this bar comes back only for a view the mode ended under or handed on.
   // Every VIEW has this bar, hyperspace's too; the ride's look has its own
   // (HyperspaceViewBar).
-  const building = useBuilder((s) => s.active)
+  // A placing session past the tour is VIEW to the player (store/placeSession.ts): VIEW's bar stays up.
+  const building = useBuilder((s) => s.active && !s.quiet)
   const shown = !(focusLabel === null || spectating || (viewOwned && !focus?.view) || building)
   // SCAN rides VIEW's view (store/useScan.ts): the bar says so, and RETURN ends both.
   const scanning = useScan((s) => s.active)
@@ -72,6 +76,7 @@ export function FocusBar(): JSX.Element | null {
   useEscape('chip', shown, () => {
     if (inView) { const now = pressView(); if (now !== 'view' && now !== 'scan') return }
     useCyberspace.getState().clearFocus()
+    viewOrMain()
   })
   if (!shown || inView) return null
   return (
@@ -83,7 +88,7 @@ export function FocusBar(): JSX.Element | null {
       </span>
       {/* A free view (VIEW, SCAN, a pin or a place gone to)
           says where RETURN goes, since the pad drives it like your head. */}
-      <button className="hyperbar__end" onClick={() => useCyberspace.getState().clearFocus()} title="Back to your avatar (Esc)">{focus?.drive ? 'RETURN TO AVATAR' : 'RETURN'}</button>
+      <button className="hyperbar__end" onClick={() => { useCyberspace.getState().clearFocus(); viewOrMain() }} title="Back to your avatar (Esc)">{focus?.drive ? 'RETURN TO AVATAR' : 'RETURN'}</button>
     </div>
   )
 }

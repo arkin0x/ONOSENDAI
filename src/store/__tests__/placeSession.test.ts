@@ -1,0 +1,158 @@
+/**
+ * placeSession.test.ts - placing without a BUILD mode past the tour (store/placeSession.ts; owner, 2026-12-03: only
+ * MAIN and VIEW; PROPOSAL-v2.md phase 5). A deploy opens VIEW at its cursor and the Builder works under the cards as
+ * a quiet session; CREATE's PLACE is VIEW with the PLACE HERE chooser; the teaching list keeps BUILD.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.hoisted(() => {
+  // No relay is ever dialed from here: a socket that never opens.
+  ;(globalThis as { WebSocket?: unknown }).WebSocket = class {
+    static OPEN = 1
+    readyState = 0
+    onopen = null; onclose = null; onerror = null; onmessage = null
+    send(): void {}
+    close(): void {}
+    addEventListener(): void {}
+    removeEventListener(): void {}
+  }
+  const m = new Map<string, string>()
+  ;(globalThis as { localStorage?: Storage }).localStorage = {
+    get length() { return m.size },
+    clear: () => m.clear(),
+    getItem: (k: string) => m.get(k) ?? null,
+    key: (i: number) => [...m.keys()][i] ?? null,
+    removeItem: (k: string) => { m.delete(k) },
+    setItem: (k: string, v: string) => { m.set(k, String(v)) },
+  }
+})
+
+vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+vi.mock('../../lib/relay', () => ({
+  publishMany: vi.fn(async () => ({ ok: true })),
+  query: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+}))
+vi.mock('../../lib/contacts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/contacts')>()),
+  followsOf: async () => [],
+  fetchContacts: async () => [],
+}))
+vi.mock('../../lib/chains', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/chains')>()),
+  fetchChainEvents: vi.fn(async () => []),
+  confirmChainEvents: vi.fn(async () => []),
+  watchAuthor: vi.fn(() => () => {}),
+}))
+
+import { useCyberspace, VIEW_FOCUS_LABEL } from '../useCyberspace'
+import { useBuilder } from '../useBuilder'
+import { useShards } from '../useShards'
+import { useWalk } from '../useWalk'
+import { useScan } from '../useScan'
+import { useNewcomer } from '../../newcomer/useNewcomer'
+import { currentPadMode } from '../padMode'
+import { pressView } from '../viewToggle'
+import { togglePlacing, usePlacing } from '../placeSession'
+import { crosshairSpot } from '../../lib/terrain/terrainCursor'
+import { stopSpectating } from '../../lib/spectator'
+import { placeSpawn } from '../fixtures/placeSpawn'
+
+const S = () => useCyberspace.getState()
+const B = () => useBuilder.getState()
+const away = () => ({ ...S().position, x: S().position.x + 7n })
+const message = { type: 'message', text: 'hi' } as never
+
+beforeEach(async () => {
+  stopSpectating()
+  useNewcomer.setState({ record: { seen: [] } })
+  useShards.setState({ mine: [], pending: null, placedLast: null, deployStatus: 'idle', deployError: null, deployInto: null })
+  useWalk.getState().exit()
+  B().exit()
+  useScan.getState().exit()
+  S().clearFocus()
+  usePlacing.setState({ fromMain: false, chooser: false })
+  await placeSpawn()
+  S().cancel()
+})
+afterEach(() => {
+  useShards.setState({ pending: null, placedLast: null })
+  B().exit()
+  S().clearFocus()
+})
+
+describe('placing past the tour: VIEW, never a BUILD mode (owner, 2026-12-03)', () => {
+  it('a deploy lined up in VIEW places at VIEW\'s cursor: the pad stays VIEW, nothing says BUILD', () => {
+    S().viewAt(away(), S().plane, VIEW_FOCUS_LABEL)
+    useShards.setState({ pending: message })
+    expect(B().active).toBe(true)
+    expect(B().quiet).toBe(true)
+    expect(currentPadMode()).toBe('view')
+    expect(S().viewing()).toBe(true)
+    expect(S().cursor).toEqual(away())
+  })
+
+  it('the session ends with what it placed (CANCEL): VIEW stays where it was, no old HOP', () => {
+    S().viewAt(away(), S().plane, VIEW_FOCUS_LABEL)
+    useShards.setState({ pending: message })
+    useShards.getState().cancelDeploy()
+    expect(B().active).toBe(false)
+    expect(currentPadMode()).toBe('view')
+    expect(S().cursor).toEqual(away())
+  })
+
+  it('VIEW again waits while something is lined up, then ends the session first', () => {
+    S().viewAt(away(), S().plane, VIEW_FOCUS_LABEL)
+    useShards.setState({ pending: message })
+    pressView()
+    expect(B().active).toBe(true)
+    expect(useShards.getState().pending).not.toBeNull()
+  })
+
+  it('a deploy from the old HOP (nothing on screen) opens VIEW first, at your head', () => {
+    expect(currentPadMode()).toBe('hop')
+    useShards.setState({ pending: message })
+    expect(B().quiet).toBe(true)
+    expect(S().viewing()).toBe(true)
+    expect(currentPadMode()).toBe('view')
+  })
+
+  it('CREATE\'s PLACE: VIEW with the PLACE HERE chooser; closed, VIEW stays; a placement keeps the chooser for the next one', () => {
+    S().viewAt(away(), S().plane, VIEW_FOCUS_LABEL)
+    expect(togglePlacing()).toBe(true)
+    expect(usePlacing.getState().chooser).toBe(true)
+    expect(B().quiet).toBe(true)
+    expect(currentPadMode()).toBe('view')
+    useShards.setState({ pending: message })
+    useShards.getState().cancelDeploy()
+    // The chooser keeps the session for the next thing or AGAIN.
+    expect(B().active).toBe(true)
+    expect(togglePlacing()).toBe(false)
+    expect(usePlacing.getState().chooser).toBe(false)
+    expect(currentPadMode()).toBe('view')
+    expect(S().cursor).toEqual(away())
+  })
+})
+
+describe('the teaching list keeps BUILD as a mode', () => {
+  it('a deploy enters BUILD, as before', () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    useShards.setState({ pending: message })
+    expect(B().active).toBe(true)
+    expect(B().quiet).toBe(false)
+    expect(currentPadMode()).toBe('build')
+  })
+})
+
+describe('MAIN\'s crosshair as a place (crosshairSpot)', () => {
+  const origin = { x: 1000n, y: 2000n, z: 3000n }
+  it('the cell a block would go into: the hit\'s cell plus its face', () => {
+    expect(crosshairSpot(origin, { hit: { cell: [1, 2, 3], normal: [0, 1, 0], distance: 2 }, air: null })).toEqual({ x: 1001n, y: 2003n, z: 3003n })
+  })
+  it('with no block in reach, the air ghost\'s cell; with neither, or no field, nothing', () => {
+    expect(crosshairSpot(origin, { hit: null, air: { cell: [4, 0, -2], eye: null } })).toEqual({ x: 1004n, y: 2000n, z: 2998n })
+    expect(crosshairSpot(origin, { hit: null, air: null })).toBeNull()
+    expect(crosshairSpot(null, { hit: { cell: [1, 2, 3], normal: [0, 1, 0], distance: 2 }, air: null })).toBeNull()
+  })
+})

@@ -9671,67 +9671,6 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   flex: none;
   display: block;
 }
-/* Starring it: half a second of neon. The glyph glitches in from cyan to
- * yellow, a ring pulses out from it, and a scanline sweeps the chip. */
-.starchip__glyph.is-lit {
-  animation: starchip-lit 520ms ease-out both;
-}
-.starchip__flare {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-}
-.starchip__ring {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 28px;
-  height: 28px;
-  margin: -14px 0 0 -14px;
-  border-radius: 50%;
-  border: 1px solid #ffd84d;
-  box-shadow: 0 0 8px #ffd84d, inset 0 0 6px rgba(255, 216, 77, 0.6);
-  opacity: 0;
-  animation: starchip-ring 520ms ease-out both;
-}
-.starchip__scan {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  overflow: hidden;
-}
-.starchip__scan::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: -45%;
-  height: 45%;
-  background: linear-gradient(to bottom, transparent, rgba(0, 229, 255, 0.5) 45%, rgba(255, 216, 77, 0.85) 52%, transparent);
-  animation: starchip-scan 420ms linear both;
-}
-@keyframes starchip-lit {
-  0% { transform: scale(0.6); opacity: 0.2; color: #00e5ff; }
-  16% { transform: scale(1.15) translateX(-1.5px); opacity: 1; color: #00e5ff; }
-  28% { transform: scale(1.15) translateX(1.5px); opacity: 0.35; }
-  40% { transform: scale(1.35); opacity: 1; filter: drop-shadow(0 0 6px #ffd84d); }
-  100% { transform: scale(1); opacity: 1; filter: drop-shadow(0 0 3px rgba(255, 216, 77, 0.7)); }
-}
-@keyframes starchip-ring {
-  0% { transform: scale(0.4); opacity: 1; }
-  100% { transform: scale(2.4); opacity: 0; }
-}
-@keyframes starchip-scan {
-  from { top: -45%; }
-  to { top: 100%; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .starchip__glyph.is-lit,
-  .starchip__ring,
-  .starchip__scan::before { animation: none; }
-  .starchip__flare { display: none; }
-}
 /* The toast's mark when a place was starred: the star, filled, in yellow. */
 .hyperbar__mark--star {
   width: 18px;
@@ -9784,6 +9723,19 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   font: inherit;
   letter-spacing: inherit;
   vertical-align: baseline;
+}
+
+/* A place just removed: its row says so, dim, with UNDO in the remove button's place, a word wide (StarredPlaces.tsx). */
+.starred__removed { color: var(--dim); font-style: normal; }
+.starred__undo {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: var(--accent, #00e5ff);
 }
 
 /* The nickname row in a scene star's card (StarredPlaceCard.tsx). */
@@ -11261,6 +11213,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .buildbar__head > .buildbar__glyph { grid-column: 1; grid-row: 1; }
 .buildbar__head > .hyperbar__text { grid-column: 2; grid-row: 1; }
 .buildbar__head > .buildbar__exit { grid-column: 3; grid-row: 1; }
+/* PLACE HERE (a placing session past the tour): no RETURN TO AVATAR row under the head, so no row is kept for it. */
+.buildbar--place .buildbar__head { grid-template-rows: auto; }
+.buildbar__head > .buildbar__close { grid-column: 3; grid-row: 1; }
 .buildbar__head > .buildbar__home {
   grid-column: 2 / 4;
   grid-row: 2;
@@ -12897,9 +12852,10 @@ a.feed__act { text-decoration: none; }
 }
 .walkside .touchpad__key--down.is-gravity .touchpad__sub { font-size: 7px; letter-spacing: 0.1em; padding-left: 0.1em; }
 /* With a mouse in TERRAIN the hotbar's GRAVITY chip (.terrain-gravity) is the one gravity control (review of #1083):
-   DOWN's GRAVITY face gives way, its place kept, and DOWN comes back when gravity goes off. A touch screen keeps the face. */
+   DOWN's GRAVITY face gives way, its place kept, and DOWN comes back when gravity goes off. A touch screen keeps the face,
+   a desktop with one as well included (TerrainDock.tsx touchCapable): there the chip is not drawn. */
 @media (hover: hover) and (pointer: fine) {
-  .app:has(.touchpad--terrain) .walkside .touchpad__key--down.is-gravity { visibility: hidden; pointer-events: none; }
+  .app:has(.touchpad--terrain):not(:has(.terrainview .terraindock--touch)) .walkside .touchpad__key--down.is-gravity { visibility: hidden; pointer-events: none; }
 }
 /* A short screen (a phone on its side) has no height for the LOOK ball over GRAVITY under the compass: it stands
    beside the column, inboard of GRAVITY, its bottom over the middle of the screen, so TERRAIN's line and message
@@ -18757,6 +18713,28 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .hyper__btn--build { color: var(--build, #f2f7ff); border-color: rgba(242, 247, 255, 0.5); background: rgba(242, 247, 255, 0.06); }
 .hyper__btn--scan { color: var(--scan, #a98bff); border-color: rgba(var(--scan-rgb, 169, 139, 255), 0.55); background: rgba(var(--scan-rgb, 169, 139, 255), 0.08); }
 
+/* ---- A desktop with a touch screen as well: its own block, out of MAIN's decluttered bottom below, which keeps
+   JUMP, DOWN and the stick where v2 put them on a phone (owner, 2026-12-03; terrain/__tests__/terrainDock.test.ts). ----
+   A desktop with a touch screen as well (TerrainDock.tsx touchCapable) keeps the thumb buttons, but its hotbar is the
+   mouse's (48px slots, the key line under it), taller and wider than a phone's, and with the menu's columns open the
+   scene is narrower than the hotbar and the two thumb columns side by side (owner, 2026-12-03: JUMP and DOWN on the
+   hotbar's slots at 1280 wide). So, as on a phone held upright, the stick, JUMP and DOWN stand over the hotbar, their
+   lowest edge on the right thumb's column's (--tools-bottom, 8px over the hotbar), DOWN high enough for the ghost
+   block's distance under it; the column moves with JUMP and DOWN when the menu opens; and GRAVITY is DOWN's face.
+   Nothing overlaps the hotbar or the column at any width (src/hud/__tests__/desktopTouchLayout.test.ts). MAIN's own
+   dock only (.terrainview): VIEW's finger dock (TouchControls.tsx) is a .terraindock--touch too, with no column or
+   hotbar to clear. */
+@media (hover: hover) and (pointer: fine) {
+  .app:has(.terrainview .terraindock--touch) { --walkside-bottom: calc(var(--tools-bottom) + 4px); }
+  .app:has(.terrainview .terraindock--touch) .touchpad--mode-walk { bottom: var(--walkside-bottom); }
+  .app:has(.terrainview .terraindock--touch) .terrain-tools { translate: calc(-1 * var(--hud-shift-r)) 0; }
+  /* The ghost block's distance stays under DOWN in a short window too: the phone-on-its-side place on the hotbar's row
+     (max-height: 520px below) is on the hotbar here once the menu's columns move the column over it (1280x500). */
+  .app:has(.terrainview .terraindock--touch) .terrain-tools > .terrain-tools__slot--air { bottom: 0; }
+  /* Gravity is DOWN's face here, as on any touch screen: no chip over the hotbar's end to meet the column. */
+  .app:has(.terrainview .terraindock--touch) .terrain-gravity { display: none; }
+}
+
 /* ---- MAIN's bottom, decluttered (owner, 2026-12-03: "build it as mocked"; terrain/TerrainDock.tsx) ----
    From the bottom: the bottom row (MENU, CHAT and the star on the left, BAG and VIEW on the right, STOP between while a
    walk is still being proved), then the hotbar's nine slots, 44 tall, the bag out of it, both on one slot rhythm (owner:
@@ -19246,7 +19224,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 
 /* ---------- HOP HERE: the hold and its panel (store/hopHold.ts, hud/HopHoldPanel.tsx; PROPOSAL-v2.md 2.1) ----------
  * Over the scene's middle, above the bottom rows, never on a thumb. Cyan for a free route; HOSAKA's gold with a hatch for
- * a paid one, so the two differ by more than colour. The bar fills over the hold's length (HOP_HOLD_MS, set inline). */
+ * a paid one, so the two differ by more than colour. The bar fills over the hold's length (HOP_HOLD_MS, set inline), slow at first. */
 .hophold {
   position: fixed;
   left: 50%;
@@ -19281,7 +19259,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .hophold__fill {
   position: absolute; inset: 0 auto 0 0; width: 0;
   background: var(--accent, #00e5ff);
-  animation-name: hophold-fill; animation-timing-function: linear; animation-fill-mode: forwards;
+  /* HOP_HOLD_EASE (store/hopHold.ts): y = x^2, slow at first (owner, 2026-12-03). */
+  animation-name: hophold-fill; animation-timing-function: cubic-bezier(0.3333, 0, 0.6667, 0.3333); animation-fill-mode: forwards;
 }
 .hophold--paid .hophold__fill {
   background: repeating-linear-gradient(135deg, var(--cloud, #ffd27d) 0 6px, rgba(255, 210, 125, 0.55) 6px 10px);
@@ -19294,12 +19273,18 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .hophold__xor { display: grid; gap: 2px; margin-top: 6px; font-family: var(--mono, ui-monospace, monospace); font-size: 9px; letter-spacing: 0.04em; text-transform: none; }
 .hophold__axis { display: flex; gap: 6px; white-space: nowrap; overflow: hidden; }
 .hophold__axis-key { color: rgba(255, 255, 255, 0.6); min-width: 5.5em; }
+.hophold__enter { margin: 6px 0 0; font-size: 8px; letter-spacing: 0.14em; color: rgba(255, 255, 255, 0.6); }
 /* The HOP HERE button: its word and HOLD under it, in the slot MAIN's HOP stood in; dim where no hop can go. */
 .touchops__hop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
 .touchops__hop-sub { font-size: 8px; letter-spacing: 0.18em; opacity: 0.7; }
+/* With a mouse the key rides the line (HOLD ENTER): tighter, so it fits the 62px plate inside its chamfers. */
+.touchops__hop-sub--key { letter-spacing: 0.06em; white-space: nowrap; }
 .touchops__hop.is-dim { opacity: 0.55; }
 .touchops__hop.is-holding { --border-c: var(--accent, #00e5ff); background: rgba(0, 229, 255, 0.14); }
 .touchops__hop.is-holding.is-offload { --border-c: var(--cloud, #ffd27d); background: rgba(255, 210, 125, 0.14); }
+/* Held, the lit button's dark words would sit on the dark held fill and vanish: they take the border's colour. */
+.touchops__hop.is-holding { color: var(--accent, #00e5ff); }
+.touchops__hop.is-holding.is-offload { color: var(--cloud, #ffd27d); }
 /* SCAN, VIEW's visor (TouchControls toggleScanVisor; PROPOSAL-v2.md 2.2): over the row's right end, across from NUDGE,
    the same plate and height; lit purple while on, SCAN's own colour. */
 .scanvisor {
@@ -19324,6 +19309,20 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   touch-action: none;
 }
 .scanvisor.is-on { --border-c: #b278ff; color: #fff; background: rgba(120, 60, 220, 0.42); }
+/* With a mouse (owner, 2026-12-03: "I still don't see scan controls"): inside the row, right over HOP HERE and left of
+   the pad, HOP HERE's size, so it moves with the row wherever the row stands. */
+.touchops > .scanvisor--desk {
+  position: absolute;
+  right: calc(100% + 4px);
+  bottom: calc(100% + 4px);
+  translate: none;
+  width: 62px;
+  min-width: 0;
+  height: 40px;
+  gap: 4px;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+}
 
 /* ---- The hotbar takes anything (terrain/Hotbar.tsx, terrain/SlotStrip.tsx, store/hotbarPlace.ts) ----
    A typed slot (a shard, an item, a seed, a blueprint) wears the thing's own picture or its kind's lucide icon, in gold
@@ -19506,3 +19505,22 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .terrain-hotbar:has(> .slotmenu) { z-index: 4; }
 /* With the hotbar in VIEW, NUDGE and GOAL (and the pad NUDGE opens) stand a row higher, over the bar and its line. */
 .app:has(.terrain-viewbar) { --nudge-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px + max(44px, var(--dock-slot)) + 26px); }
+
+/* WHAT CHANGED, once per returning identity (hud/WhatChangedCard.tsx; PROPOSAL-v2.md section 6): violet like the hints. */
+.modal__card.changed {
+  width: min(480px, 100%);
+  border-radius: 0;
+  border-color: rgba(169, 139, 255, 0.8);
+  background: rgba(14, 8, 30, 0.96);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.changed__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.changed__head h2 { margin: 0; font-size: 13px; letter-spacing: 0.18em; color: #fff; }
+.changed__row { display: flex; align-items: center; gap: 12px; }
+.changed__icon { flex: 0 0 44px; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+.changed__text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.changed__text b { font-size: 12px; letter-spacing: 0.06em; color: #fff; }
+.changed__text span { font-size: 11px; color: rgba(255, 255, 255, 0.7); }
+.changed__ok { align-self: flex-end; min-height: 44px; min-width: 96px; }

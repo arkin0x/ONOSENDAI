@@ -80,15 +80,16 @@ describe('Space and Shift fly the view in VIEW', () => {
     expect(src).toMatch(/const flies = canFly\(store, building\) && !scanning/)
     expect(src).toMatch(/if \(flies\) \{ useViewFly\.getState\(\)\.setKey\(1\); return \}/)
     // Shift flies back in a free view, but not while a rotate key is held.
-    expect(src).toMatch(/ShiftLeft' \|\| event\.code === 'ShiftRight'\) && flies && rotateHeld\.size === 0\) \{\s*event\.preventDefault\(\)\s*useViewFly\.getState\(\)\.setKey\(-1\)/)
+    expect(src).toMatch(/ShiftLeft' \|\| event\.code === 'ShiftRight'\) && flies && rotateHeld\.size === 0\) \{\s*event\.preventDefault\(\)(?:\s*\/\/[^\n]*)*\s*if \(event\.repeat\) return\s*useViewFly\.getState\(\)\.setKey\(-1\)/)
     // A rotate ends any backward fly, so steering by rotation does not drift.
     expect(src).toMatch(/if \(event\.shiftKey\) \{[\s\S]*?useViewFly\.getState\(\)\.setKey\(0\)\s*store\.rotate\(rotation\)/)
     // R and F just move the cursor, no fly branch.
     expect(src).toMatch(/if \(event\.code === 'KeyR' \|\| event\.code === 'KeyF'\) \{[\s\S]*?store\.moveCursor\(moveDirection\(axes, MOVE_KEYS\[event\.code\]\)\)/)
     expect(src).not.toMatch(/canFly\(store, building\)\) \{\s*useViewFly\.getState\(\)\.setKey\(event\.code === 'KeyR'/)
     // Keyup and blur release the key fly.
-    // Space's keyup lets the fly go and HOP HERE's hold too (store/hopHold.ts).
-    expect(src).toMatch(/if \(event\.code === 'Space'\) \{ flyKeyUp\(1\); releaseHopHold\(\) \}/)
+    // Space's keyup lets the fly go; HOP HERE's hold is Enter's now and ends on Enter's keyup (store/hopHold.ts).
+    expect(src).toMatch(/if \(event\.code === 'Space'\) flyKeyUp\(1\)\n/)
+    expect(src).toMatch(/event\.code === 'Enter'[^\n]*\) releaseHopHold\(\)/)
     expect(src).toMatch(/window\.addEventListener\('blur', flyKeysReleased\)/)
   })
 

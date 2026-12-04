@@ -80,7 +80,7 @@ describe('WHAT CHANGED', () => {
   })
 
   it('three lines with their keys, and the buttons\' names for a finger', () => {
-    expect(CHANGED_ROWS.map((r) => r.keys[0])).toEqual(['You walk and build here.', 'TAB or VIEW to look around.', 'Hold SPACE in VIEW to hop.'])
+    expect(CHANGED_ROWS.map((r) => r.keys[0])).toEqual(['You walk and build here.', 'TAB or VIEW to look around.', 'Hold ENTER in VIEW to hop.'])
     expect(CHANGED_ROWS.map((r) => r.finger[0])).toEqual(['You walk and build here.', 'VIEW to look around.', 'Hold HOP HERE in VIEW to hop.'])
   })
 })

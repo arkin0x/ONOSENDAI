@@ -24,11 +24,12 @@
  */
 
 import { create } from 'zustand'
-import { currentPadMode, enterTerrainMode, switchMode, type PadMode } from './padMode'
+import { buildHeld, currentPadMode, enterTerrainMode, switchMode, type PadMode } from './padMode'
+import { useBuilder } from './useBuilder'
 import { customModesApply, terrainTaught, type ModeId } from './modeOrder'
 import { useTerrain } from './useTerrain'
 import { useScan } from './useScan'
-import { useCyberspace, type ViewHow } from './useCyberspace'
+import { useCyberspace, VIEW_FOCUS_LABEL, type ViewHow } from './useCyberspace'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
@@ -61,6 +62,14 @@ function backInMain(): void {
  * blocks step), the VIEW is just a VIEW: its BACK goes.
  */
 export function pressView(): string {
+  // A placing session (store/placeSession.ts) is VIEW to the player: VIEW again ends it and goes on as from VIEW, but
+  // never while something is lined up (CANCEL, or Escape, ends that first).
+  const b = useBuilder.getState()
+  if (b.active && b.quiet) {
+    if (buildHeld()) return currentPadMode()
+    b.exit()
+    if (useBuilder.getState().active) return currentPadMode()
+  }
   // SCAN is VIEW's visor (PROPOSAL-v2.md 2.2): VIEW again turns it off with VIEW, and a scan under way keeps running.
   if (currentPadMode() === 'scan') useScan.getState().exit(true)
   const cur = currentPadMode()
@@ -139,13 +148,41 @@ export function toggleScanVisor(): boolean {
 export const OLD_KEY_ANSWERS: Readonly<Record<string, { label: string; meta: string }>> = {
   KeyH: { label: 'HOP: HOLD ENTER IN VIEW', meta: 'Or hold HOP HERE. TAB or V opens VIEW.' },
   KeyB: { label: 'PLACE FROM THE HOTBAR', meta: 'Building is in MAIN and VIEW now: put a thing on the hotbar and PLACE it.' },
-  KeyT: { label: 'TERRAIN IS ALWAYS ON', meta: 'You are in it. TAB or V for VIEW.' },
   KeyY: { label: 'YOU ARE WALKING', meta: 'MAIN walks. TAB or V for VIEW.' },
 }
 
 export function oldKeyAnswer(code: string): void {
   const a = OLD_KEY_ANSWERS[code]
   if (a) useToast.getState().show({ label: a.label, meta: a.meta, mark: 'place', ms: BRIEF_TOAST_MS })
+}
+
+/**
+ * Past the tour, where the old HOP would be left standing (a RETURN, the ride's look ended, a goal lined up): VIEW on
+ * the cursor when it is off your avatar, so HOP HERE is ready there, and MAIN when it is on you (owner, 2026-12-03:
+ * only MAIN and VIEW). Nothing while spectating, riding, walking or exploring history, which own the screen, and
+ * nothing on the teaching list, whose HOP is a mode. Returns the pad's mode after, or null when it did nothing.
+ */
+export function viewOrMain(): PadMode | null {
+  if (!customModesApply() || currentPadMode() !== 'hop') return null
+  const cs = useCyberspace.getState()
+  if (cs.spectate !== null || cs.transit !== null || cs.walking || cs.exploreIndex !== null) return null
+  const home = cs.cursor.x === cs.position.x && cs.cursor.y === cs.position.y && cs.cursor.z === cs.position.z && cs.plane === cs.headPlane
+  if (home) enterTerrainMode()
+  else cs.viewAt({ ...cs.cursor }, cs.plane, VIEW_FOCUS_LABEL)
+  return currentPadMode()
+}
+
+/**
+ * The cursor onto `target` for a hop there: past the tour VIEW opens on it (from MAIN as the bottom row's VIEW does),
+ * so holding HOP HERE or Space hops there; on the teaching list the cursor moves at your head, HOP's way. Returns
+ * whether VIEW holds it.
+ */
+export function lineUpHop(target: Position, plane: Plane): boolean {
+  if (!customModesApply()) return false
+  const mode = currentPadMode()
+  if (mode !== 'terrain' && mode !== 'view' && mode !== 'scan' && mode !== 'hop') return false
+  openViewAt({ ...target }, plane, VIEW_FOCUS_LABEL)
+  return useCyberspace.getState().viewing()
 }
 
 /**

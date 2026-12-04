@@ -88,6 +88,10 @@ function answerOf(url: string, filter: Filter | Filter[]): { url: string; outcom
 
 vi.mock('../relay', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../relay')>()
+  // Offline under the stand-ins (src/test/offlineRelay.ts): whatever these stand-ins do not answer (a head confirmed
+  // before a move, an AUTH retried) is answered at once with no events, never through a real socket. Under load a
+  // retry's timing reached the real queryEachSettled and the full suite failed on wss://relay.onosendai.tech.
+  const { offlineRelay } = await import('../../test/offlineRelay')
   type Opts = { only?: string[]; onAnswers?: (a: unknown[]) => void }
   const ask = (filter: Filter | Filter[], opts: Opts = {}): ReturnType<typeof answerOf>[] => {
     const relays = opts.only ?? ALL
@@ -100,6 +104,7 @@ vi.mock('../relay', async (importOriginal) => {
   }
   return {
     ...actual,
+    ...offlineRelay,
     signedIn: () => true,
     signInOwed: () => false,
     relaySet: () => [CANON],
@@ -149,6 +154,17 @@ const settle = async (): Promise<void> => {
   await wait(60)
   for (let i = 0; i < 20; i++) await wait(0)
 }
+/**
+ * Under fake timers (setTimeout faked, so `until` cannot tick): due timers run and real tasks (the stand-in IndexedDB)
+ * get their turn, the clock standing still (or moved on `step` ms a turn), until `done`. Never a fixed count of flushes, which a loaded machine outran.
+ */
+async function untilFaked(done: () => boolean, step = 0): Promise<void> {
+  for (let i = 0; i < 5_000 && !done(); i++) {
+    await vi.advanceTimersByTimeAsync(step)
+    await new Promise<void>((r) => setImmediate(r))
+  }
+}
+
 /** Until `done`, or about twenty seconds (the stand-in IndexedDB is slow on a loaded machine). */
 async function until(done: () => boolean): Promise<void> {
   for (let i = 0; i < 2_000 && !done(); i++) await wait(10)
@@ -286,6 +302,7 @@ describe('catching up a 3,760-move stretch', () => {
     net.pagesLeft = 3
     recheckNow()
     await until(() => (S().chainCatchUp?.got ?? 0) >= FOUR_PAGES && net.pagesLeft === 0)
+    await until(() => !selfSyncBusy())
     await settle()
     // Cut short: nothing adopted, the head still ours, and progress said, not CHAIN NOT CHECKED.
     expect(S().events).toHaveLength(301)
@@ -298,6 +315,8 @@ describe('catching up a 3,760-move stretch', () => {
     // Retries that bring nothing: still CATCHING UP until STUCK_AFTER of them, then CHAIN NOT CHECKED.
     for (let i = 0; i < STUCK_AFTER; i++) {
       recheckNow()
+      // Each retry run to its end (a fixed wait under load counted one that was still out, or never started).
+      await until(() => !selfSyncBusy())
       await settle()
     }
     expect(S().chainCatchUp?.stuck).toBe(true)
@@ -354,13 +373,18 @@ describe('catching up a 3,760-move stretch', () => {
       if (fs.some((x) => x.until !== undefined) && ++pages === 2) vi.setSystemTime(Date.now() + CATCH_UP_DEADLINE_MS + 1)
     }
     recheckNow()
-    for (let i = 0; i < 30; i++) await vi.advanceTimersByTimeAsync(0)
+    // The attempt run to its end, the clock standing still (so the retry's wait cannot pass meanwhile).
+    await untilFaked(() => pages >= 2 && !selfSyncBusy())
     expect(pages).toBe(2)
     expect(S().prevEventId).not.toBe(head.id)
     expect(S().chainCatchUp?.stuck).toBe(false)
     net.onAsk = null
-    // The retry, on its own after the backoff's first wait.
+    // The retry, on its own after the backoff's first wait: out before the timers go back to the real ones (a switch
+    // drops what is still pending on the fake clock).
+    const asked = net.asked.length
     await vi.advanceTimersByTimeAsync(2_100)
+    await untilFaked(() => net.asked.length > asked, 10)
+    expect(net.asked.length).toBeGreaterThan(asked)
     for (let i = 0; i < 30; i++) await vi.advanceTimersByTimeAsync(10)
     vi.useFakeTimers({ toFake: ['Date'] })
     await until(() => S().prevEventId === head.id)
@@ -386,6 +410,7 @@ describe('your position at once', () => {
     net.pagesLeft = 0
     net.onEvent!(head, CANON)
     for (const ev of stretch.slice(-20, -1)) net.onEvent!(ev, CANON)
+    await until(() => S().chainCatchUp?.headId === head.id)
     await settle()
     expect(S().chainCatchUp?.headId).toBe(head.id)
     expect(positionHex(S().position, S().plane)).toBe(head.tags.find((t) => t[0] === 'C')![1])
@@ -431,6 +456,7 @@ describe('the hold on moves goes up only for a stretch, and comes down only when
     await until(() => S().prevEventId === head.id)
     expect(S().prevEventId).toBe(head.id)
     await backlogWritten()
+    await until(() => !selfSyncBusy())
     await settle()
     expect(backlogSize(S().identity.pubkey)).toBe(0)
     expect(S().chainCatchUp).toBeNull()
@@ -529,6 +555,7 @@ describe('what must not change', () => {
     net.chain.push(move)
     const asked = net.asked.length
     net.onEvent!(move, CANON)
+    await until(() => S().prevEventId === move.id)
     await settle()
     expect(S().prevEventId).toBe(move.id)
     expect(net.asked.length).toBe(asked)
@@ -601,7 +628,7 @@ describe('the count, the time left, and what counts as a failure (2026-11-29)', 
     vi.setSystemTime(clock)
     const before = net.asked.length
     catchUp('resume')
-    await settle()
+    await until(() => net.asked.length > before)
     expect(net.asked.length).toBeGreaterThan(before)
     await until(() => S().prevEventId === head.id)
     expect(S().prevEventId).toBe(head.id)

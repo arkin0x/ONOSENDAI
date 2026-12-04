@@ -131,7 +131,7 @@ afterEach(() => {
 
 describe('Z in BUILD', () => {
   it('turns a lined-up shard a quarter about Y, once per press, round to 0 after four', () => {
-    press('KeyB')
+    useBuilder.getState().enter('build') // B is no BUILD key past the tour (mainViewKeys): the placing session, as PLACE opens it
     expect(currentPadMode()).toBe('build')
     lineUp('shard')
     press('KeyZ')
@@ -145,7 +145,7 @@ describe('Z in BUILD', () => {
   })
 
   it('turns a chest wearing a model and a seed too; a message, audio or a key have no pose', () => {
-    press('KeyB')
+    useBuilder.getState().enter('build') // B is no BUILD key past the tour (mainViewKeys): the placing session, as PLACE opens it
     for (const type of ['chest', 'seed']) { lineUp(type); press('KeyZ'); expect(pose()).toEqual([0, 1, 0]) }
     for (const type of ['message', 'audio', 'key']) { lineUp(type); press('KeyZ'); expect(pose()).toEqual([0, 0, 0]) }
   })
@@ -158,7 +158,7 @@ describe('Z in BUILD', () => {
     expect(turnOffered({ ...base, deployAsk: { sats: 1, seconds: 1 } as never }, false)).toBe(false)
     expect(turnOffered(base, true)).toBe(false)
     expect(turnOffered({ ...base, pending: null }, false)).toBe(false)
-    press('KeyB')
+    useBuilder.getState().enter('build') // B is no BUILD key past the tour (mainViewKeys): the placing session, as PLACE opens it
     lineUp('shard')
     useShards.setState({ deployLink: true })
     press('KeyZ')
@@ -172,7 +172,7 @@ describe('Z in BUILD', () => {
     expect(currentPadMode()).not.toBe('build')
     press('KeyZ')
     expect(pose()).toEqual([0, 0, 0])
-    press('KeyB')
+    useBuilder.getState().enter('build') // B is no BUILD key past the tour (mainViewKeys): the placing session, as PLACE opens it
     lineUp('shard')
     press('KeyZ', field)
     press('KeyZ', target, { shiftKey: true })
@@ -199,7 +199,7 @@ describe('Shift with W A S D', () => {
     const real = { rotate: S().rotate, moveCursor: S().moveCursor }
     useCyberspace.setState({ rotate, moveCursor })
     try {
-      press('KeyB')
+      useBuilder.getState().enter('build') // B is no BUILD key past the tour (mainViewKeys): the placing session, as PLACE opens it
       expect(currentPadMode()).toBe('build')
       for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD']) press(code, target, { shiftKey: true })
       lineUp('shard')

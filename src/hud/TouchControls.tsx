@@ -362,6 +362,9 @@ export function TouchControls(): JSX.Element {
   // The stick held: its resting ring steps back (hud/WalkStick.tsx).
   const [stickHeld, setStickHeld] = useState(false)
   const building = useBuilder((s) => s.active)
+  // A placing session past the tour (store/placeSession.ts): the Builder works under the cards, but the pad is VIEW's.
+  const placing = useBuilder((s) => s.active && s.quiet)
+  const buildMode = building && !placing
   // Region mode, a tool inside VIEW (store/useRegion.ts): the Region button
   // turns it on, RECALL becomes RESET once the region has grown, and the pad
   // grows the region instead of lining up a move.
@@ -376,7 +379,7 @@ export function TouchControls(): JSX.Element {
   const terrainOn = useTerrain((t) => t.active)
   // Where TERRAIN goes back to, which the dim mode button names (store/padMode.ts leaveTerrain).
   const terrainFrom = useTerrain((t) => t.from)
-  const mode = padMode(walking, building, viewing, scanning)
+  const mode = padMode(walking, buildMode, viewing, scanning)
   // VIEW: the pad behind NUDGE, the row on MAIN's slots (see the file's head), with a finger and with a mouse alike
   // (owner, 2026-12-03: VIEW's layout is MAIN's; hooks/useViewTouch.ts useViewDock).
   const viewDock = useViewDock()
@@ -390,7 +393,7 @@ export function TouchControls(): JSX.Element {
   // Any VIEW whose VIEW again goes to MAIN (owner, 2026-12-03: "pressing VIEW again always returns to MAIN"), opened from
   // MAIN or reached another way (a saved place); SCAN is a visor of VIEW's (PROPOSAL-v2.md 2.2), so a VIEW stays one with
   // SCAN on. A newcomer's VIEW on the teaching list keeps its mode button.
-  const viewFromMain = (useViewToggle((v) => v.fromMain) || mainReachable()) && viewing && !building
+  const viewFromMain = (useViewToggle((v) => v.fromMain) || mainReachable()) && viewing && !buildMode
   const ringMode: PadMode = terrainOn ? 'terrain' : mode
   // Out of VIEW and MAIN, a VIEW opened from MAIN is forgotten (store/viewToggle.ts).
   const lastMode = useRef<PadMode | null>(null)
@@ -556,9 +559,10 @@ export function TouchControls(): JSX.Element {
       key="mode-view"
       className={`touchops__commit is-view is-on is-back${cham}`}
       aria-pressed
-      title="View. Press to go back to MAIN (V or Tab)"
+      title={placing && held ? 'Place or cancel what is lined up first' : 'View. Press to go back to MAIN (V or Tab)'}
       aria-label="View. Press to go back to MAIN"
       aria-keyshortcuts="V"
+      disabled={placing && held}
       {...noCallout}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
     >{/* MAIN's VIEW button, lit (terrain/TerrainDock.tsx DockView): the eye, the word, the boxed V. */}
@@ -856,7 +860,7 @@ export function TouchControls(): JSX.Element {
             by the mode it names, so only its own dim to lit eases. */}
         {terrainOn ? ring('terrain')
           : walking ? ring('walk')
-          : building ? ring('build')
+          : buildMode ? ring('build')
           : viewing && scanning ? ring('scan')
           : viewing ? ring('view')
           // Past the tour there is no one-tap COMMIT (review of #1093): the hop is HOP HERE's hold in VIEW.

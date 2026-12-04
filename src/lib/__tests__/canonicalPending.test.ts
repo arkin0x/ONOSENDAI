@@ -59,8 +59,11 @@ const net = vi.hoisted(() => {
 })
 vi.mock('../relay', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../relay')>()
+  // Offline under these stand-ins (src/test/offlineRelay.ts): nothing they leave out ever opens a real socket, however a retry's timing falls under load.
+  const { offlineRelay } = await import('../../test/offlineRelay')
   return {
     ...actual,
+    ...offlineRelay,
     // Every publish lands on a relay of the player's, never on the canonical one.
     publish: async () => ({ ok: true as const, accepted: ['wss://mine.example/'] }),
     publishOnceTo: async (_url: string, e: { id: string }) => {

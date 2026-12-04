@@ -11213,6 +11213,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .buildbar__head > .buildbar__glyph { grid-column: 1; grid-row: 1; }
 .buildbar__head > .hyperbar__text { grid-column: 2; grid-row: 1; }
 .buildbar__head > .buildbar__exit { grid-column: 3; grid-row: 1; }
+/* PLACE HERE (a placing session past the tour): no RETURN TO AVATAR row under the head, so no row is kept for it. */
+.buildbar--place .buildbar__head { grid-template-rows: auto; }
+.buildbar__head > .buildbar__close { grid-column: 3; grid-row: 1; }
 .buildbar__head > .buildbar__home {
   grid-column: 2 / 4;
   grid-row: 2;
@@ -19726,3 +19729,22 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 /* On the row the star and CHAT are their columns' width, as every slot there is (at 360 wide a 44px least width ran
    the star onto CHAT and HOP HERE). */
 .app:has(.terraindock--view) :is(.goalgroup > .chip.starchip, .chip.chatdock__chip:not(.goalgroup, .starchip, .goalchip)) { min-width: 0; }
+
+/* WHAT CHANGED, once per returning identity (hud/WhatChangedCard.tsx; PROPOSAL-v2.md section 6): violet like the hints. */
+.modal__card.changed {
+  width: min(480px, 100%);
+  border-radius: 0;
+  border-color: rgba(169, 139, 255, 0.8);
+  background: rgba(14, 8, 30, 0.96);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.changed__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.changed__head h2 { margin: 0; font-size: 13px; letter-spacing: 0.18em; color: #fff; }
+.changed__row { display: flex; align-items: center; gap: 12px; }
+.changed__icon { flex: 0 0 44px; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+.changed__text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.changed__text b { font-size: 12px; letter-spacing: 0.06em; color: #fff; }
+.changed__text span { font-size: 11px; color: rgba(255, 255, 255, 0.7); }
+.changed__ok { align-self: flex-end; min-height: 44px; min-width: 96px; }

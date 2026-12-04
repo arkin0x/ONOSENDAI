@@ -217,14 +217,15 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
   })
 
   it('going back to MAIN keeps the mode TERRAIN was entered from', () => {
+    // BUILD is no mode past the tour (store/placeSession.ts): WALK is one TERRAIN can still be entered from.
     setList(['walk', 'view', 'terrain', 'hop', 'build', 'scan'], ['terrain'])
-    switchMode('build')
+    switchMode('walk')
     switchMode('terrain')
-    expect(useTerrain.getState().from).toBe('build')
+    expect(useTerrain.getState().from).toBe('walk')
     pressView()
     press(modeButton().el)
     expect(currentPadMode()).toBe('terrain')
-    expect(useTerrain.getState().from).toBe('build')
+    expect(useTerrain.getState().from).toBe('walk')
   })
 
   it('V: from MAIN into VIEW, remembered; in that VIEW back to MAIN, one press each time', () => {
@@ -394,7 +395,6 @@ describe('MAIN by touch alone (owner, 2026-12-03: "There is only MAIN and VIEW")
 
   it('TERRAIN switched off and opened by name: no way back on the row (owner: "The view button is all we need"); VIEW, and no mode button there', () => {
     setList(['walk', 'view', 'terrain', 'hop', 'build', 'scan'], ['terrain'])
-    switchMode('build')
     switchMode('terrain')
     expect(currentPadMode()).toBe('terrain')
     expect(dock().some((x) => x.type === 'button' && has(x, 'terraindock__btn--back'))).toBe(false)

@@ -43,6 +43,9 @@ import { watchArrivalMode } from './store/arrivalMode'
 import { startModes } from './store/modeOrder'
 import { watchLastRing } from './store/padMode'
 import { watchStartMode } from './store/startMode'
+import { watchMainOrView } from './store/mainOrView'
+import { watchWhatChanged } from './store/whatChanged'
+import { WhatChangedCard } from './hud/WhatChangedCard'
 // The tutorial's staged things and the waits on them (registered on load; stages only while it runs).
 import './tutorial/director'
 // The Earth route's waits: a stop picked, BOARD, RIDE.
@@ -221,6 +224,10 @@ export default function App(): JSX.Element {
   useEffect(() => { startModes() }, [])
   useEffect(() => watchLastRing(), [])
   useEffect(() => watchStartMode(), [])
+  // Past the tour the old HOP is never left standing empty: MAIN, or VIEW where a flow set the cursor (store/mainOrView.ts).
+  useEffect(() => watchMainOrView(), [])
+  // WHAT CHANGED once per returning identity, then the in-place hints (store/whatChanged.ts).
+  useEffect(() => watchWhatChanged(), [])
   // The tutorial toast for a returning player who has not finished it (tutorial/toast.ts).
   useEffect(() => watchTutorialToast(), [])
   // How a hide is going, in the toast rather than on the deploy bar's button (store/deployToast.ts).
@@ -686,6 +693,7 @@ export default function App(): JSX.Element {
         <SecretModal />
         <PublicShardModal />
         <ActionModal />
+        <WhatChangedCard />
         <NotificationsModal />
         <AgentTalkHost />
         <LootDetail />

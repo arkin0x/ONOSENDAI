@@ -35,6 +35,7 @@
 import { beginSelect, confirmSelect, draftDestination, holdsNoPortal, leadsToItself, pasteRefused, placesPortal, portalDraftKey, selectEndpoint, selectWaits, usePortalDraft, type PortalSelecting } from './portalDraft'
 import { readPortalTag, withPortalTag, type PortalTo } from '../lib/portal'
 import { findCashuToken } from '../lib/cashu'
+import { tourBuildsNothing } from './tourBuilds'
 import { hasNftLink } from '../lib/nftLink'
 import { clampUnit, normalizeStored, toPayload } from 'sno-core/shards'
 import { forOlderReaders } from './olderReaders'
@@ -5228,6 +5229,8 @@ export const useShards = create<ShardsState>((set, get) => {
     declineDeploy: () => set({ deployAsk: null }),
 
     deploy: async (confirmed = false) => {
+      // The tour builds nothing (store/tourBuilds.ts): nothing is signed or sent while it runs.
+      if (tourBuildsNothing()) { if (get().pending) get().cancelDeploy(); return }
       // The room under the placement, joined now, whatever the subscriptions saw last.
       // During SELECT the cursor is at the endpoint, not the portal: CONFIRM below puts it back first.
       if (!selectingNow()) get().syncRoomSnap()
@@ -6871,4 +6874,11 @@ useShards.subscribe((s, prev) => {
 useShards.subscribe((s, prev) => {
   if (s.pending === prev.pending && s.mine === prev.mine && s.deployHeight === prev.deployHeight && s.deploySealMove === prev.deploySealMove && s.deployLeaveOut === prev.deployLeaveOut && s.deployDoorHeight === prev.deployDoorHeight && s.deployRoomSnap === prev.deployRoomSnap && s.deployStatus === prev.deployStatus) return
   s.syncRoomSnap()
+})
+
+// The tour builds nothing (store/tourBuilds.ts): a deploy lined up while it runs, from wherever it came (the
+// workshop's DEPLOY, the inventory's PLACE, a chest's AIM, SEED), stands down at once, before anything is signed.
+useShards.subscribe((s) => {
+  if (!tourBuildsNothing() || s.pending === null || s.deployStatus === 'working') return
+  s.cancelDeploy()
 })

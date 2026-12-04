@@ -27,6 +27,7 @@
 import { create } from 'zustand'
 import { AXIS_MAX } from 'cyberspace-core'
 import { useTerrain } from './useTerrain'
+import { TOUR_BUILDS_NOTHING, onTourStandDown, tourBuildsNothing } from './tourBuilds'
 import { useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { useBuilder } from './useBuilder'
 import { copyLinedUp, useShards } from './useShards'
@@ -103,6 +104,7 @@ export function missingWords(e: HeldEntry): string {
  * already on, aimed). Null when it went, else why not.
  */
 export function startHeld(e: HeldEntry): string | null {
+  if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
   const thing = resolveHeld(e)
   if (thing.missing) return missingWords(e)
   let shards = useShards.getState()
@@ -134,8 +136,13 @@ interface HotbarReturn {
 
 export const useHotbarReturn = create<HotbarReturn>(() => ({ on: false, terrainFrom: null }))
 
+// The tour starting or ending (store/tourBuilds.ts): no way home is kept for a placement it stood down.
+onTourStandDown(() => { if (useHotbarReturn.getState().on) useHotbarReturn.setState({ on: false, terrainFrom: null }) })
+
 /** Whether a deploy is lined up, or a hide still running, that PLACE must not stand on. */
 function busy(): string | null {
+  // The tour builds nothing (store/tourBuilds.ts): the hotbar's PLACE lines nothing up.
+  if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
   const sh = useShards.getState()
   if (sh.deployStatus === 'working') return 'Still sending. Try again in a moment.'
   if (sh.pending && !copyLinedUp(sh)) return 'Finish or cancel what is lined up first.'

@@ -405,9 +405,10 @@ export const MODE_HOTKEYS: Readonly<Record<string, ModeId>> = { KeyH: 'hop', Key
  * Whether a key may open `to` by name now. A mode the player switched off in
  * MODES is only out of the turns (owner, 2026-11-24: "so they aren't part of
  * the rotation"), so its key still opens it, as B and N always have. Only
- * where the player's list does not apply (the newcomer view, a tour run,
- * /demo) does the list taught there decide: a mode off in it is not yet
- * allowed. TV hears no keys at all.
+ * where the player's list does not apply (the newcomer view, a tour run) does
+ * the list taught there decide: a mode off in it is not yet allowed. /demo is
+ * not one of them (store/modeOrder.ts customModesApply): it runs on MAIN and
+ * VIEW. TV hears no keys at all.
  */
 export function modeKeyAllowed(to: ModeId): boolean {
   return customModesApply() || !effectiveModes().off.includes(to)

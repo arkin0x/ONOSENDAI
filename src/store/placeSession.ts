@@ -28,6 +28,7 @@ import { currentPadMode } from './padMode'
 import { customModesApply } from './modeOrder'
 import { openViewAt, pressView } from './viewToggle'
 import { crosshairSpot } from '../lib/terrain/terrainCursor'
+import { onTourStandDown } from './tourBuilds'
 import type { Position } from '../lib/space'
 
 interface PlacingState {
@@ -38,6 +39,13 @@ interface PlacingState {
 }
 
 export const usePlacing = create<PlacingState>(() => ({ fromMain: false, chooser: false }))
+
+// The tour starting or ending (store/tourBuilds.ts): the BUILD or placing session under a deploy it stood down ends,
+// and nothing is kept to go back to.
+onTourStandDown(() => {
+  if (useBuilder.getState().active) useBuilder.getState().exit()
+  if (usePlacing.getState().fromMain || usePlacing.getState().chooser) usePlacing.setState({ fromMain: false, chooser: false })
+})
 
 /** Whether BUILD is retired as a mode now: past the tour. */
 export function buildRetired(): boolean {

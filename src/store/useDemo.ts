@@ -41,6 +41,7 @@ import { usePad } from './usePad'
 import { useNudge } from './nudge'
 import { currentPadMode } from './padMode'
 import { pressView } from './viewToggle'
+import { setTouring, tourStandDown } from './tourBuilds'
 
 interface DemoState {
   active: boolean
@@ -599,6 +600,19 @@ const DEMO_SCENE: SceneOptions = { home: 'view' }
 /** What stops the tour's VIEW following your avatar (followHome), while the tour runs. */
 let stopFollow: (() => void) | null = null
 
+/**
+ * A placement under way as the tour starts or ends stands down: a deploy lined up (CANCEL, before anything is signed),
+ * the BUILD or placing session under it, and the way home a hotbar PLACE kept. The tour builds nothing
+ * (store/tourBuilds.ts), and a newcomer who started it with a BUILD deploy lined up kept that session after FINISH
+ * (review of #1128).
+ */
+function standDownPlacing(): void {
+  const sh = useShards.getState()
+  if (sh.pending !== null && sh.deployStatus !== 'working') sh.cancelDeploy()
+  // The hotbar's way home and the BUILD or placing session (store/hotbarPlace.ts, store/placeSession.ts).
+  tourStandDown()
+}
+
 export const useDemo = create<DemoState>((set, get) => {
   const enter = (index: number): void => {
     cleanupStep()
@@ -671,6 +685,7 @@ export const useDemo = create<DemoState>((set, get) => {
         writePrevLive(prev)
         set({ prevLive: prev })
       }
+      if (!get().active) standDownPlacing()
       const id = stepId ? STEP_ALIASES[stepId] ?? stepId : undefined
       const at = id ? get().script.steps.findIndex((s) => s.id === id) : 0
       set({ active: true, minimized: false })
@@ -710,6 +725,7 @@ export const useDemo = create<DemoState>((set, get) => {
       homeView = null
       // First, before anything below can throw: the whole world is back.
       useShards.getState().setCurated(null)
+      standDownPlacing()
       stopSpeaking()
       const cs = useCyberspace.getState()
       if (cs.walking) useWalk.getState().exit()
@@ -740,3 +756,7 @@ export const useDemo = create<DemoState>((set, get) => {
     wentLive: () => { writePrevLive(true); set({ prevLive: true }) },
   }
 })
+
+// The tour builds nothing while it runs (store/tourBuilds.ts): the terrain, smash, hotbar and deploy code ask there.
+setTouring(useDemo.getState().active)
+useDemo.subscribe((s, prev) => { if (s.active !== prev.active) setTouring(s.active) })

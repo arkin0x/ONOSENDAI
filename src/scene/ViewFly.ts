@@ -267,26 +267,19 @@ export class ViewRigOffset {
     }
 
     const dir = flies ? flyDir() : 0
-    // VIEW's keys past the tour (lib/viewFly.ts key, strafe, vert): "identical to the MAIN mode movement" (owner,
-    // 2026-12-04), and MAIN walks level, so W and S fly along the ground the camera faces (its yaw, never its pitch;
-    // looking straight down, the way the top of the screen points), A and D along the camera's right laid level, and
-    // Space and C straight up and down the view's up (render y, the compass up, as MAIN's Space and C). All of them
-    // one line, so a diagonal is no faster than a straight fly. The fly buttons, the pad and a touch still fly the
-    // line of sight, pitch and all, as they always have.
+    // "Identical to the MAIN mode movement" (owner, 2026-12-04), and MAIN walks level: forward and back (W and S, the
+    // fly buttons, the pad's FAR and NEAR held, a touch) fly along the ground the camera faces, its yaw and never its
+    // pitch (looking straight down, the way the top of the screen points; review of #1118 round 2, B: the orb that
+    // says W goes where W goes); A and D (lib/viewFly.ts strafe) along the camera's right laid level; Space and C
+    // (vert) straight up and down the view's up (render y, the compass up, as MAIN's Space and C). All of them one
+    // line, so a diagonal is no faster than a straight fly.
     const f = useViewFly.getState()
-    const along = flies ? f.button || f.pad || f.touch : 0
-    const key = flies && along === 0 ? f.key : 0
     const strafe = flies ? f.strafe : 0
     const vert = flies ? f.vert : 0
     this.flying = dir !== 0 || strafe !== 0 || vert !== 0
     if (this.flying) {
       move.set(0, 0, 0)
-      if (along !== 0) {
-        look.copy(cam.target).sub(cam.position)
-        const len = look.length()
-        if (len > 0) move.addScaledVector(look, along / len)
-      }
-      if (key !== 0 || strafe !== 0) {
+      if (dir !== 0 || strafe !== 0) {
         // The ground the camera faces: its line of sight laid level, or straight down, the top of its screen laid level.
         look.copy(cam.target).sub(cam.position).setY(0)
         if (look.lengthSq() < 1e-6 * Math.max(1, cam.position.distanceToSquared(cam.target))) look.set(0, 1, 0).applyQuaternion(cam.quaternion).setY(0)
@@ -294,7 +287,7 @@ export class ViewRigOffset {
           look.normalize()
           // Right is the ground direction turned a quarter: forward x up.
           right.set(-look.z, 0, look.x)
-          move.addScaledVector(look, key).addScaledVector(right, strafe)
+          move.addScaledVector(look, dir).addScaledVector(right, strafe)
         }
       }
       move.y += vert

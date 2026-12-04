@@ -342,7 +342,10 @@ export function useKeyboard(): void {
       // VIEW's Space is its up (or a step up with NUDGE open), whatever button has the focus, as C is (review of
       // #1118, 8); a field never gets here (above). Its keyup is kept from the button too (onKeyUp).
       if ((event.code === 'Space' || event.key === 'Enter') && (event.target as HTMLElement | null)?.closest?.('button, a[href], select, summary, [role="switch"], [role="checkbox"], [role="button"], [role="menuitem"], [role="tab"]')
-        && !(event.code === 'Space' && viewKeysApply() && !useShards.getState().pending && !useScan.getState().active)) return
+        && !(event.code === 'Space' && viewKeysApply() && !useShards.getState().pending && !useScan.getState().active
+          // A dialog's own buttons keep their Space: a modal up, or the focus in a dialog, menu or tab row (review of
+          // #1118 round 2, A), so Space never flies the view behind a dialog.
+          && !modalUp() && !(event.target as HTMLElement | null)?.closest?.('[role="dialog"], [aria-modal="true"], [role="menu"], [role="tablist"]'))) return
       if (useWorkshop.getState().open) return
       // In a game its own keys answer (game/GameView.tsx): nothing here moves you in cyberspace meanwhile.
       if (useGame.getState().session) return

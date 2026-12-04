@@ -512,10 +512,30 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, Space and C f
     } finally { useBuilder.setState({ active: false, quiet: false }) }
   })
 
+  it('Space on a dialog\'s button is the button\'s: a modal up, or the focus in a dialog, menu or tab row, and nothing flies', () => {
+    inView()
+    const onButton = target.closest
+    try {
+      // The focus on a button inside a dialog.
+      target.closest = ((q: string) => (q.includes('role="dialog"') || q.startsWith('button') ? {} : null)) as typeof target.closest
+      press('Space')
+      expect(fly().vert).toBe(0)
+      // A button outside any dialog, with a modal up.
+      target.closest = ((q: string) => (q.startsWith('button') ? {} : null)) as typeof target.closest
+      const off = registerEscape('modal', () => {})
+      press('Space')
+      off()
+      expect(fly().vert).toBe(0)
+      // No modal, no dialog: VIEW's Space.
+      press('Space')
+      expect(fly().vert).toBe(1)
+    } finally { target.closest = onButton; fire('keyup', 'Space') }
+  })
+
   it('Space with a HUD button focused still flies up, and its keyup is kept from the button', () => {
     inView()
     const onButton = target.closest
-    target.closest = (() => ({})) as typeof target.closest
+    target.closest = ((q: string) => (q.startsWith('button') ? {} : null)) as typeof target.closest
     try {
       press('Space')
       expect(fly().vert).toBe(1)

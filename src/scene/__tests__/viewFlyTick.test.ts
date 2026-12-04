@@ -114,7 +114,7 @@ const ahead = (): { x: number; y: number; z: number } => renderToCyber([0, 0, -1
 let h: Harness
 beforeEach(() => {
   useCyberspace.setState({ scaleExp: 0 })
-  useViewFly.setState({ button: 0, pad: 0, key: 0, touch: 0 })
+  useViewFly.setState({ button: 0, pad: 0, key: 0, touch: 0, strafe: 0, vert: 0 })
   flyGesture.clear()
   panGesture.clear()
   viewRig.reset()
@@ -153,6 +153,38 @@ describe('VIEW\'s fly moves the camera, not the cursor', () => {
     expect(steps[59]).toBeCloseTo(FLY_CELLS_PER_SECOND * DT, 6)
     // The orbit's distance and angle are untouched.
     expect(h.orbit().distanceTo(orbit)).toBeLessThan(1e-9)
+  })
+
+  it('flies level (owner, 2026-12-04: "identical to the MAIN mode movement"): with the camera pitched down, the fly button and W go along the ground, D along the right, Space straight up', () => {
+    cs().viewHere()
+    // Pitched: 8 cells up and 6 back, looking down at what it orbits.
+    h.cam.position.set(0, 8, 6)
+    h.frame()
+    const fly = (set: () => void): Vector3 => {
+      viewRig.reset()
+      h = Object.assign(new Harness(), { cam: { ...h.cam, position: new Vector3(0, 8, 6), target: new Vector3() } })
+      h.frame()
+      const start = h.cam.target.clone()
+      set()
+      for (let i = 0; i < 30; i++) h.frame()
+      useViewFly.setState({ button: 0, pad: 0, key: 0, touch: 0, strafe: 0, vert: 0 })
+      return h.cam.target.clone().sub(start)
+    }
+    const button = fly(() => useViewFly.getState().setButton(1))
+    expect(button.z).toBeLessThan(0)
+    expect(Math.abs(button.y)).toBeLessThan(1e-9)
+    expect(Math.abs(button.x)).toBeLessThan(1e-9)
+    const w = fly(() => useViewFly.getState().setKeys(1, 0, 0))
+    expect(w.z).toBeLessThan(0)
+    expect(Math.abs(w.y)).toBeLessThan(1e-9)
+    // The orb and the key go the same way, as far.
+    expect(w.distanceTo(button)).toBeLessThan(1e-9)
+    const d = fly(() => useViewFly.getState().setKeys(0, 1, 0))
+    expect(d.x).toBeGreaterThan(0)
+    expect(Math.abs(d.y) + Math.abs(d.z)).toBeLessThan(1e-9)
+    const up = fly(() => useViewFly.getState().setKeys(0, 0, 1))
+    expect(up.y).toBeGreaterThan(0)
+    expect(Math.abs(up.x) + Math.abs(up.z)).toBeLessThan(1e-9)
   })
 
   it('the same number of cells at 2^0 and 2^12, and the landing 4,096 times the gibsons', () => {

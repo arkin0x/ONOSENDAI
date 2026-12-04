@@ -174,6 +174,22 @@ describe('what happens later, by itself', () => {
     expect(useGoal.getState().goal).toBeNull()
   })
 
+  it('watching TV when the sync finishes: no VIEW opened under TV (which would end it), and the goal goes', async () => {
+    const { useTv } = await import('../useTv')
+    useGoal.getState().planTo(target(), 0, 'There')
+    expect(useGoal.getState().goal?.plan.kind).toBe('loading')
+    useTv.setState({ on: true })
+    try {
+      synced()
+      expect(useTv.getState().on).toBe(true)
+      expect(useCyberspace.getState().focus).toBeNull()
+      expect(useCyberspace.getState().cursor).toEqual(home)
+      expect(useGoal.getState().goal).toBeNull()
+    } finally {
+      useTv.setState({ on: false })
+    }
+  })
+
   it('a sync that finishes after LATER_MS sets nothing', () => {
     useGoal.getState().planTo(target(), 0, 'There')
     const goal = useGoal.getState().goal!

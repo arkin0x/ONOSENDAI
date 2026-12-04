@@ -324,12 +324,12 @@ describe('who gets which list (rewritten for MAIN and VIEW, review of #1093)', (
     expect(effectiveModes()).toBe(MAIN_VIEW_MODES)
   })
 
-  it('a tour run, the /demo tour and Cyberspace TV keep the teaching list', () => {
+  it('a tour run and the /demo tour keep the teaching list; Cyberspace TV leaves the list as it was (tour-main-view PR 1)', () => {
     useTutorial.setState({ active: true })
     expect(effectiveModes()).toEqual(TEACHING_MODES)
     useTutorial.setState({ active: false })
     useTv.setState({ on: true })
-    expect(effectiveModes()).toEqual(TEACHING_MODES)
+    expect(effectiveModes()).toBe(MAIN_VIEW_MODES)
     useTv.setState({ on: false })
     useDemo.setState({ active: true })
     expect(effectiveModes()).toEqual(TEACHING_MODES)

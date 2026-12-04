@@ -57,6 +57,12 @@ vi.mock('../../lib/relay', async (importOriginal) => {
     },
   }
 })
+/** How many times isSlim was asked: it hashes an action it has not seen, so a pass over the whole chain is costly. */
+const slimAsks = vi.hoisted(() => ({ n: 0 }))
+vi.mock('../../lib/slimEvent', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/slimEvent')>()
+  return { ...actual, isSlim: (e: Parameters<typeof actual.isSlim>[0]) => { slimAsks.n++; return actual.isSlim(e) } }
+})
 vi.mock('../../lib/chains', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/chains')>()
   return { ...actual, fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async () => []) }
@@ -301,6 +307,27 @@ describe('compact only what the canonical relay holds (review of #1033, M1)', ()
     await diet(third)
     const e10 = third.useCyberspace.getState().events.find((e) => e.id === chain[10].id)!
     expect(isSlim(e10)).toBe(false)
+  })
+
+  it('once the canonical relay holds it, the next load\'s diet compacts it, asking nothing of the actions already compact (owner\'s diag, 2026-12-04)', { timeout: 30_000 }, async () => {
+    const chain = chainOf(100)
+    canon.lacks.add(chain[10].id)
+    await dieted(100, 1)
+    performance.clearMarks()
+    const third = await load()
+    await settled(third)
+    // The relay holds it now. The 34 actions compact in the rows were read back as new objects: asking isSlim of each
+    // hashes it again, which for the owner's 31,000 moves was the 1,023 ms diet task at load.
+    canon.lacks.clear()
+    slimAsks.n = 0
+    await diet(third)
+    const s = third.useCyberspace.getState()
+    expect(isSlim(s.events.find((e) => e.id === chain[10].id)!)).toBe(true)
+    expect(slimAsks.n).toBeLessThan(10)
+    // The chain's parse carries the compact form of the one compacted, and the rest as they were.
+    const a10 = s.actions().find((a) => a.id === chain[10].id) as { mp?: string }
+    expect(a10.mp).toBe(s.events.find((e) => e.id === chain[10].id)!.tags.find((t) => t[0] === 'mp')?.[1])
+    expect(s.events.slice(1, 36).every((e) => isSlim(e))).toBe(true)
   })
 
   it('a catch-up adopts compact only what the canonical relay is known to hold', { timeout: 30_000 }, async () => {

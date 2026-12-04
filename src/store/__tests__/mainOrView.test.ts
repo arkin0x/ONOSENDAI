@@ -74,6 +74,9 @@ import { currentPadMode } from '../padMode'
 import { RETRY_MS, strandedInHop, strandedInWalk, watchMainOrView } from '../mainOrView'
 import { useWalk } from '../useWalk'
 import { useTryEye } from '../tryEye'
+import { useBuilder } from '../useBuilder'
+import { useTutorial } from '../useTutorial'
+import { applyArrivalMode, takeArrivalMode } from '../arrivalMode'
 
 const S = () => useCyberspace.getState()
 const flush = async (): Promise<void> => { for (let i = 0; i < 4; i++) await Promise.resolve() }
@@ -288,5 +291,95 @@ describe('a portal\'s landing, entered from MAIN', () => {
     expect(currentPadMode()).toBe('hop')
     await walkAgainAfterPortal()
     expect(currentPadMode()).toBe('terrain')
+  })
+})
+
+// Review of #1105: the watcher heard only the pad's own stores, so moving past the tour (SKIP on a HOP step, the tour's
+// end, Settings' "Show everything") left the pad in HOP, a teaching BUILD or WALK until something else changed.
+describe('moving past the tour', () => {
+  afterEach(() => {
+    useTutorial.setState({ active: false })
+    useShards.setState({ pending: null })
+    useBuilder.getState().exit()
+  })
+
+  it('SKIP on a HOP step: the tour ends with the pad in HOP, and MAIN follows at once', async () => {
+    useTutorial.setState({ active: true })
+    arm()
+    await flush()
+    expect(currentPadMode()).toBe('hop')
+    useTutorial.setState({ active: false })
+    await flush()
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('the tour finished in BUILD with nothing lined up: BUILD ends, MAIN or VIEW on its cursor', async () => {
+    useTutorial.setState({ active: true })
+    useBuilder.getState().enter('build')
+    expect(currentPadMode()).toBe('build')
+    arm()
+    await flush()
+    expect(currentPadMode()).toBe('build')
+    useTutorial.setState({ active: false })
+    await flush()
+    expect(useBuilder.getState().active).toBe(false)
+    expect(['terrain', 'view']).toContain(currentPadMode())
+  })
+
+  it('the tour finished in BUILD with a deploy lined up: kept, as a placing session in VIEW', async () => {
+    useTutorial.setState({ active: true })
+    useBuilder.getState().enter('build')
+    useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
+    arm()
+    await flush()
+    useTutorial.setState({ active: false })
+    await flush()
+    expect(useBuilder.getState().active).toBe(true)
+    expect(useBuilder.getState().quiet).toBe(true)
+    expect(useShards.getState().pending).not.toBeNull()
+    expect(currentPadMode()).toBe('view')
+  })
+
+  it('Settings\' "Show everything" (the newcomer view left) in HOP: MAIN', async () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    arm()
+    await flush()
+    expect(currentPadMode()).toBe('hop')
+    useNewcomer.setState({ record: { seen: [] } })
+    await flush()
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('WALK with a deploy lined up is left alone: MAIN would only refuse it, every second', () => {
+    useCyberspace.setState({ walking: true })
+    expect(strandedInWalk()).toBe(true)
+    useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
+    expect(strandedInWalk()).toBe(false)
+    useCyberspace.setState({ walking: false })
+  })
+})
+
+describe('?mode=view on arrival wins over the watcher', () => {
+  const loc = (search: string) => ({ pathname: '/', search, hash: '' })
+  const hist = { replaceState: () => {}, state: null }
+  afterEach(() => { takeArrivalMode(loc(''), hist) })
+
+  it('holds HOP while the address\'s mode is pending, and goes on to MAIN once it is dropped', async () => {
+    vi.useFakeTimers()
+    takeArrivalMode(loc('?mode=view'), hist)
+    arm()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(currentPadMode()).toBe('hop')
+    takeArrivalMode(loc(''), hist)
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('a MAIN already open at your avatar is untouched: VIEW opens from it, as MAIN\'s VIEW button does', async () => {
+    arm()
+    await flush()
+    expect(currentPadMode()).toBe('terrain')
+    expect(applyArrivalMode('view')).toBe(true)
+    expect(currentPadMode()).toBe('view')
   })
 })

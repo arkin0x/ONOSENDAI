@@ -20,9 +20,14 @@
  * Armed by App (watchMainOrView); a test that wants it arms it.
  */
 
-import { savedChainLoaded, samePosition, useCyberspace } from './useCyberspace'
-import { currentPadMode, enterTerrainMode } from './padMode'
+import { savedChainLoaded, samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
+import { buildHeld, currentPadMode, enterTerrainMode } from './padMode'
 import { customModesApply } from './modeOrder'
+import { arrivalModePending } from './arrivalMode'
+import { useTutorial } from './useTutorial'
+import { useDemo } from './useDemo'
+import { useTv } from './useTv'
+import { useNewcomer } from '../newcomer/useNewcomer'
 import { headSettled } from './startMode'
 import { viewOrMain } from './viewToggle'
 import { useBuilder } from './useBuilder'
@@ -51,6 +56,8 @@ export function hopInProgress(): boolean {
   if (sh.pending !== null || sh.deployStatus === 'working') return true
   if (usePortals.getState().entering) return true
   if (useGame.getState().session !== null || useWorkshop.getState().open) return true
+  // The address asked for VIEW (?mode=view or ?mode=region): it wins, applied once the chain is in (store/arrivalMode.ts).
+  if (arrivalModePending()) return true
   return false
 }
 
@@ -68,7 +75,26 @@ export function strandedInHop(): boolean {
 export function strandedInWalk(): boolean {
   if (!customModesApply() || currentPadMode() !== 'walk') return false
   if (useTryEye.getState().shard !== null || useWalk.getState().riding) return false
+  // A deploy lined up (or being sent) is PLACE's or CANCEL's to settle: MAIN would only refuse it, every second.
+  const sh = useShards.getState()
+  if (sh.pending !== null || sh.deployStatus === 'working') return false
   return useGame.getState().session === null && !useWorkshop.getState().open
+}
+
+/**
+ * The player just moved past the tour (the tour finished or skipped, the newcomer view left, Settings' "Show everything",
+ * /demo or TV ended): a BUILD started on the teaching list is a mode, decided when it began (useBuilder `quiet`), and
+ * there is no BUILD mode past the tour. With nothing lined up it ends, the cursor kept, and the watcher then opens VIEW
+ * on it (or MAIN on your avatar). With something lined up it goes on as a placing session, VIEW to the player, so the
+ * deploy is kept for PLACE or CANCEL (store/placeSession.ts).
+ */
+export function endTeachingBuild(): void {
+  const b = useBuilder.getState()
+  if (!b.active || b.quiet) return
+  if (!buildHeld()) { b.exit({ keepCursor: true }); if (!useBuilder.getState().active) return }
+  useBuilder.setState({ quiet: true })
+  const cs = useCyberspace.getState()
+  if (!cs.viewing() && cs.spectate === null) cs.viewAt({ ...cs.cursor }, cs.plane, VIEW_FOCUS_LABEL)
 }
 
 /** The identity's saved chain in, and the relays' check of its head answered (or HEAD_WAIT_MS gone by). */
@@ -90,12 +116,20 @@ export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = ch
   let readyFor: string | null = null
   let waitingFor: string | null = null
 
+  // Whether the player was past the tour at the last look: moving past it ends a teaching BUILD (endTeachingBuild).
+  let wasPast = customModesApply()
+
   const check = (): void => {
     scheduled = false
     if (stopped) return
+    const past = customModesApply()
+    if (past && !wasPast) { endTeachingBuild(); waitUntil = 0 }
+    wasPast = past
     const pubkey = useCyberspace.getState().identity.pubkey
     if (!pubkey) return
     if (readyFor !== pubkey) { awaitReady(pubkey); return }
+    // The address's mode still to come: look again in a while, as it applies or is dropped with no change seen here.
+    if (arrivalModePending() && currentPadMode() === 'hop') { later(RETRY_MS); return }
     const walk = strandedInWalk()
     if (!walk && !strandedInHop()) return
     const now = Date.now()
@@ -150,6 +184,12 @@ export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = ch
     useTryEye.subscribe((s, prev) => { if (s.shard !== prev.shard) schedule() }),
     useGame.subscribe((s, prev) => { if (s.session !== prev.session) schedule() }),
     useWorkshop.subscribe((s, prev) => { if (s.open !== prev.open) schedule() }),
+    // What decides "past the tour" (modeOrder customModesApply): the tour ending or skipped on any step, the newcomer
+    // view left (Settings' "Show everything"), /demo or TV ending. The pad may be in HOP, BUILD or WALK then.
+    useTutorial.subscribe((s, prev) => { if (s.active !== prev.active) schedule() }),
+    useNewcomer.subscribe((s, prev) => { if (s.record !== prev.record) schedule() }),
+    useDemo.subscribe((s, prev) => { if (s.active !== prev.active) schedule() }),
+    useTv.subscribe((s, prev) => { if (s.on !== prev.on) schedule() }),
   ]
   schedule()
   return () => {

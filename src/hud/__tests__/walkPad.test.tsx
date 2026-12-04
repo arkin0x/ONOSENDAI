@@ -517,13 +517,19 @@ describe('the WALK toggle', () => {
 describe('the pad with the chain status strip up (it is a notice under the status row since 2026-12-03)', () => {
 
   it('draws no commit block in BUILD while spectating, and so lifts nothing', async () => {
-    useCyberspace.setState({ held: true })
-    useBuilder.getState().enter('build')
-    await spectate(getPublicKey(generateSecretKey()))
-    expect(useBuilder.getState().active).toBe(true)
-    expect(drawn().some((b) => b.props.className?.split(' ').includes('touchops'))).toBe(false)
-    expect(find('touchpad').props.className ?? '').not.toContain('is-lifted')
-    useCyberspace.setState({ held: false })
+    // BUILD as a mode is the teaching list's (the newcomer view, the tour): past the tour a session is VIEW's PLACE HERE.
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    try {
+      useCyberspace.setState({ held: true })
+      useBuilder.getState().enter('build')
+      await spectate(getPublicKey(generateSecretKey()))
+      expect(useBuilder.getState().active).toBe(true)
+      expect(drawn().some((b) => b.props.className?.split(' ').includes('touchops'))).toBe(false)
+      expect(find('touchpad').props.className ?? '').not.toContain('is-lifted')
+    } finally {
+      useCyberspace.setState({ held: false })
+      useNewcomer.setState({ record: { seen: [] } })
+    }
   })
 
   it('has no LOCAL / LIVE switch: it is in the chain chip (hud/LiveSwitch.tsx)', () => {

@@ -52,6 +52,10 @@ export function ShareLine(): JSX.Element {
         this device, and your other devices' keys are not touched.
       </p>
       <p className="terrain-adv__text">
+        Others may not see your blocks until your next move is confirmed and they go out again (which may wait for a
+        newer release).
+      </p>
+      <p className="terrain-adv__text">
         Only needed if this device's data may have been copied, for example a backup or a computer someone else uses.
       </p>
       <button

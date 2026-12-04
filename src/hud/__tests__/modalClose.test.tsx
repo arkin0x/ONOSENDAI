@@ -112,6 +112,7 @@ const TOUCHED = [
   'hud/ShardFolders.tsx',
   'hud/StashModals.tsx',
   'hud/TutorialCoach.tsx',
+  'hud/WhatChangedCard.tsx',
   'workshop/PaletteModal.tsx',
   'workshop/ZipImport.tsx',
   'workshop/shell/Sheet.tsx',

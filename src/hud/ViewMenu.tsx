@@ -19,7 +19,7 @@
  * needs no label.
  */
 
-import { Box, Earth, Hammer, Scan, Zap } from 'lucide-react'
+import { Box, Earth, Hammer, PackagePlus, Scan, Zap } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
 import { useHyperspace } from '../store/useHyperspace'
 import { syncChipLabel, syncPercentOf, toggleScrubber } from './LineScrubber'
@@ -31,6 +31,8 @@ import { useEscape } from '../hooks/useEscape'
 import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
 import { hotkeyMode } from '../store/padMode'
+import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
+import { togglePlacing } from '../store/placeSession'
 
 interface Props {
   onClose: () => void
@@ -46,6 +48,9 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
   const buildingNow = useBuilder((b) => b.active)
   const scanningNow = useScan((n) => n.active)
   const inView = viewingNow && !buildingNow && !scanningNow
+  // Past the tour BUILD is no mode (owner, 2026-12-03: "there should only be 2 modes"): the menu's BUILD is PLACE,
+  // the PLACE HERE chooser at VIEW's cursor, VIEW staying (store/placeSession.ts togglePlacing), as CREATE's PLACE.
+  const buildRetired = useEffectiveModes() === MAIN_VIEW_MODES
   const { plane, toggle: togglePlane } = usePlaneToggle()
   const lineReady = useHyperspace((s) => s.sync.status === 'ready' && s.tipHeight !== null)
   // Greyed until the line is ready: why, in the line's own words (SYNCING 42%, RETRYING), under the word.
@@ -119,12 +124,21 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
       ><Box size={12} strokeWidth={2.25} aria-hidden /> CYBERSPACE</button>
       {inView && (
         <>
-          <button
-            className="hyper__btn hyper__btn--build"
-            title="Build: place things at a build cursor (B)"
-            onContextMenu={noCallout.onContextMenu}
-            onPointerDown={press(() => { onClose(); hotkeyMode('build') })}
-          ><Hammer size={12} strokeWidth={2.25} aria-hidden /> BUILD</button>
+          {buildRetired ? (
+            <button
+              className="hyper__btn hyper__btn--build"
+              title="Place: objects and messages at the view's cursor, VIEW stays"
+              onContextMenu={noCallout.onContextMenu}
+              onPointerDown={press(() => { onClose(); togglePlacing() })}
+            ><PackagePlus size={12} strokeWidth={2.25} aria-hidden /> PLACE</button>
+          ) : (
+            <button
+              className="hyper__btn hyper__btn--build"
+              title="Build: place things at a build cursor (B)"
+              onContextMenu={noCallout.onContextMenu}
+              onPointerDown={press(() => { onClose(); hotkeyMode('build') })}
+            ><Hammer size={12} strokeWidth={2.25} aria-hidden /> BUILD</button>
+          )}
           <button
             className="hyper__btn hyper__btn--scan"
             title="Scan: look for hidden things (N)"

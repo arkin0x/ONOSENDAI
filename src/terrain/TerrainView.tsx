@@ -42,7 +42,6 @@ import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWant
 import { topEscape } from '../hooks/useEscape'
 import { leaveTerrain } from '../store/padMode'
 import { customModesApply } from '../store/modeOrder'
-import { oldKeyAnswer } from '../store/viewToggle'
 import { useTutorial } from '../store/useTutorial'
 import { usePad } from '../store/usePad'
 import { resetTerrainInput, slotKey, terrainInput } from './terrainInput'
@@ -305,19 +304,23 @@ const BAG_TABS: ReadonlyArray<{ id: BagTab; word: string }> = [
 
 export function InventorySheet(): JSX.Element | null {
   const open = useTerrain((s) => s.sheet)
+  // A fresh card each time the bag opens, so it opens on INVENTORY with no frame of the last tab (review of #1097).
+  return open ? <BagCard /> : null
+}
+
+/** The bag, open: the title line, the tabs and the tab shown. The card keeps its height whichever tab is shown (styles.css). */
+function BagCard(): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
-  // INVENTORY each time the bag opens; the card keeps its height whichever tab is shown (styles.css).
   const [tab, setTab] = useState<BagTab>('inventory')
-  useEffect(() => { if (open) setTab('inventory') }, [open])
-  if (!open) return null
   const kinds = Object.entries(inv.counts).map(([id, n]) => [Number(id), n] as const).filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0])
   const close = (): void => useTerrain.getState().setSheet(false)
   return (
-    <div className="terrain-sheet" role="dialog" aria-modal="true" aria-label="Inventory" onPointerDown={(e) => { if (e.target === e.currentTarget) close() }}>
+    <div className="terrain-sheet" role="dialog" aria-modal="true" aria-label="Bag" onPointerDown={(e) => { if (e.target === e.currentTarget) close() }}>
       <div className="terrain-sheet__card terrain-sheet__card--bag">
         <div className="terrain-sheet__head">
           <Backpack size={16} strokeWidth={2} aria-hidden />
-          <h2>INVENTORY</h2>
+          {/* BAG over its tabs, so INVENTORY is not said twice and CREW or ADVANCED is not under INVENTORY (review of #1097). */}
+          <h2>BAG</h2>
           <ModalClose onClose={close} title="Close (I or Esc)" />
         </div>
         <div className="terrain-sheet__tabs" role="tablist" aria-label="Bag">
@@ -760,11 +763,11 @@ export function recordBack(): void {
 }
 
 /** T or Esc leaving TERRAIN: BACK to the blueprint tool while recording one (the strip prints T), else back to the mode you came from. */
-function leaveOrBack(key: 'KeyT' | 'Escape'): void {
+function leaveOrBack(): void {
   if (useBlueprintTool.getState().capturing) { recordBack(); return }
-  // MAIN, past the tour (owner, 2026-12-03: only MAIN and VIEW): nothing to leave for. T answers once where
-  // terrain went; Escape has nothing left to close and stays in MAIN. The teaching list keeps TERRAIN's way back.
-  if (customModesApply()) { if (key === 'KeyT') oldKeyAnswer('KeyT'); return }
+  // MAIN, past the tour (owner, 2026-12-03: only MAIN and VIEW): nothing to leave for. T and Escape change nothing and
+  // MAIN stays (T is to open SAVED). The teaching list keeps TERRAIN's way back.
+  if (customModesApply()) return
   leaveTerrain()
 }
 
@@ -772,8 +775,8 @@ function leaveOrBack(key: 'KeyT' | 'Escape'): void {
  * TERRAIN's own keys, heard on `on` (the window, in capture) ahead of the rest:
  * the tools, K (the prize strip's TAKE ALL, while it shows), J (CHUNK LOCK's
  * UNLOCK, while STAY IN THIS CHUNK is on), T and Esc (BACK to
- * the blueprint tool while one is being recorded, as the RECORD strip's BACK; past the tour T answers once
- * and Esc stays in MAIN, leaveOrBack);
+ * the blueprint tool while one is being recorded, as the RECORD strip's BACK; past the tour T is
+ * left to the rest and Esc stays in MAIN, leaveOrBack);
  * G is a hold (surveyHold.ts), its repeats ignored and its
  * release before the end a cancel. With the FIELD SURVEY card open, G closes it
  * (owner, 2026-12-01: "I want G to close the Field Survey if it's open"): the
@@ -813,8 +816,9 @@ export function terrainKeys(on: EventTarget): () => void {
     if (target?.closest?.('input, textarea, [contenteditable="true"]')) return
     const st = useTerrain.getState()
     const take = (): void => { e.preventDefault(); e.stopImmediatePropagation() }
-    if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer()) st.setSheet(false) } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveOrBack('Escape') } return }
-    if (e.code === 'KeyT') { take(); if (!e.repeat) leaveOrBack('KeyT'); return }
+    if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer()) st.setSheet(false) } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveOrBack() } return }
+    // Past the tour T is no TERRAIN key (it is to open SAVED, hooks/useKeyboard.ts): left to the rest unless a blueprint is recording.
+    if (e.code === 'KeyT') { if (customModesApply() && !useBlueprintTool.getState().capturing) return; take(); if (!e.repeat) leaveOrBack(); return }
     // I opens the bag and frees the mouse for it; I closing it takes the mouse back (hooks/useMouseLock.ts closeAndRecapture).
     if (e.code === 'KeyI') { take(); if (!e.repeat) { if (st.sheet) closeAndRecapture(() => useTerrain.getState().setSheet(false)); else st.setSheet(true) } return }
     // J: UNLOCK on the CHUNK LOCK chip, while STAY IN THIS CHUNK is on (chunkStay.ts unlockByKey); heard with the mouse

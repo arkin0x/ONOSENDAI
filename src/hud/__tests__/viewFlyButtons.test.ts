@@ -40,10 +40,11 @@ import { ForwardArrow3D, ReverseArrow3D } from '../ui/FlyArrows'
 import { useViewFly } from '../../lib/viewFly'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
+import { useTutorial } from '../../store/useTutorial'
 
 type Handlers = Record<string, (e?: unknown) => void>
 
-/** The fly buttons as rendered now: each sits in a row beside its key label (none for forward, SHIFT for back). */
+/** The fly buttons as rendered now: each sits in a row beside its key label (W and S past the tour). */
 function buttons(): Array<ReactElement<Handlers & { className: string; 'aria-label': string; children: ReactNode }>> {
   let tree: ReactNode = null
   renderToString(createElement(() => { tree = ViewFlyButtons(); return null }))
@@ -85,11 +86,23 @@ describe('the fly buttons', () => {
     expect(html.match(/<svg/g)).toHaveLength(2)
   })
 
-  it('forward says SPACE again and back says SHIFT (owner, 2026-12-03: "spacebar can be the forward key for VIEW mode")', () => {
+  it('past the tour forward says W and back says S, and no SHIFT anywhere (owner, 2026-12-04: "SHIFT doesnt have a purpose in VIEW mode anymore")', () => {
     useCyberspace.getState().viewHere()
     const html = renderToString(createElement(ViewFlyButtons))
-    expect(html).toMatch(/flyorb__key[^>]*>SPACE</)
-    expect(html).toContain('SHIFT')
+    expect(html).toMatch(/flyorb__key[^>]*>W</)
+    expect(html).toMatch(/flyorb__key[^>]*>S</)
+    expect(html).not.toMatch(/SHIFT|Shift/)
+    expect(html).not.toMatch(/SPACE|Space/)
+  })
+
+  it('in the tour\'s VIEW they keep Space and Shift, the keys that still fly there', () => {
+    useCyberspace.getState().viewHere()
+    useTutorial.setState({ active: true })
+    try {
+      const html = renderToString(createElement(ViewFlyButtons))
+      expect(html).toMatch(/flyorb__key[^>]*>SPACE</)
+      expect(html).toMatch(/flyorb__key[^>]*>SHIFT</)
+    } finally { useTutorial.setState({ active: false }) }
   })
 
   it('fly while held and stop when let go', () => {

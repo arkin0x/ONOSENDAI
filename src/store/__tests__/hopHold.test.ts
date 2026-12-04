@@ -1,6 +1,6 @@
 /**
  * hopHold.test.ts - HOP HERE, a press and hold in VIEW (owner, 2026-12-01 and 2026-12-02; PROPOSAL-v2.md 2.1;
- * store/hopHold.ts): the bar fills for HOP_HOLD_MS (three seconds, slow at first; Shift+Enter takes it as full); full, a free route commits to the view's cursor and VIEW stays, a
+ * store/hopHold.ts): the bar fills for HOP_HOLD_MS (two seconds, slow at first; Shift+Enter takes it as full); full, a free route commits to the view's cursor and VIEW stays, a
  * route with a HOSAKA step opens today's HOSAKA card instead; let go early and nothing is sent; a hold that cannot hop
  * says why and sends nothing.
  */
@@ -158,13 +158,13 @@ describe('HOP HERE: press and hold', () => {
     expect(posted).toEqual([])
   })
 
-  it('the bar takes at least three seconds (owner, 2026-12-03): two seconds in, nothing is sent', () => {
-    expect(HOP_HOLD_MS).toBeGreaterThanOrEqual(3000)
+  it('the bar takes two seconds (owner, 2026-12-04: "Let\'s do 2 seconds, not 3"): just short of that, nothing is sent', () => {
+    expect(HOP_HOLD_MS).toBe(2000)
     switchMode('view')
     S().moveCursor(moveDirection(S().axes(), 'right'))
     vi.useFakeTimers()
     startHopHold()
-    vi.advanceTimersByTime(2000)
+    vi.advanceTimersByTime(1950)
     expect(useHopHold.getState().phase).toBe('holding')
     expect(posted).toEqual([])
   })

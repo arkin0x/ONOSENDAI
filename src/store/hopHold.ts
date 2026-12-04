@@ -30,9 +30,10 @@ import { nextAction, useOffer } from './useOffer'
 
 /**
  * How long the hold lasts before the hop goes, ms. Was about a second (PROPOSAL-v2.md 7, small choice 1); the owner,
- * 2026-12-03: at least three seconds, starting slow.
+ * 2026-12-03: at least three seconds, starting slow; then 2026-12-04: "the hold enter to hop delay is too long. I was
+ * wrong. Let's do 2 seconds, not 3." The Enter hold and HOP HERE's button hold both, still starting slow.
  */
-export const HOP_HOLD_MS = 3000
+export const HOP_HOLD_MS = 2000
 
 /**
  * How full the bar is `elapsed` ms into the hold: a quadratic ease-in, (t / HOP_HOLD_MS)^2, so it starts slow and

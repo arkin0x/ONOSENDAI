@@ -115,7 +115,7 @@ import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { useFingerInput } from '../hooks/useFingerInput'
 import { regionAtOriginalSize, toggleRegion, useRegion } from '../store/useRegion'
 import { holdEnd, holdEndAll, holdStart } from '../store/walkHold'
-import { flyDir, useViewFly } from '../lib/viewFly'
+import { flyAsked, useViewFly } from '../lib/viewFly'
 import { walkHeldDir, type HeldDir } from '../lib/walkKeys'
 import { scanBuying, useScan } from '../store/useScan'
 import { useNewcomerView, useRevealClass } from '../newcomer/useNewcomer'
@@ -341,7 +341,7 @@ export function TouchControls(): JSX.Element {
   // fly not yet landed (lib/viewFly.ts), or a long one that moved the view's
   // anchor. RECALL then, not WALK (review of #683).
   const viewAway = useCyberspace((s) => !samePosition(s.anchor, s.position))
-  const flown = useViewFly((s) => s.flown || flyDir(s) !== 0)
+  const flown = useViewFly((s) => s.flown || flyAsked(s))
   // A WALK key held as the pad goes away (the menu covers it, an offer comes
   // up) or WALK ends gets no pointerup: let go of it here.
   useEffect(() => { if (!walking) holdEndAll('pad:') }, [walking])
@@ -468,6 +468,11 @@ export function TouchControls(): JSX.Element {
 
   // Six directions plus the two scale steps: exactly nine things, which is
   // exactly how many cells a 3x3 pad has. WALK's are its own (walkPad).
+  // VIEW past the tour: W A S D, Space and C fly the camera (with NUDGE open they step these same arrows), so the four
+  // screen arrows print the arrow keys that always step them (hooks/useKeyboard.ts VIEW_ARROW_KEYS); FAR and NEAR keep
+  // R and F. SCAN, BUILD, the tour and /demo keep the letters, which still step the cursor there.
+  const arrowKeys = modes === MAIN_VIEW_MODES && viewing && !buildMode && !scanning
+  const padHint = (letter: string, arrow: string): string => (arrowKeys ? arrow : letter)
   const pad: PadKey[] = walking ? walkPad(gravity, move) : [
     // The physics convention for a vector through the page: a tail seen from
     // behind going in, an arrow tip seen head-on coming out. It is the right
@@ -479,10 +484,10 @@ export function TouchControls(): JSX.Element {
     // size and with no word on the face: the arrow says it, and FAR/NEAR stay
     // in the title for a reader (arkinox, review, 2026-11-11).
     { cell: 'away', glyph: <ForwardArrow3D size={24} />, title: 'FAR: away from camera (R)', keyHint: 'R', act: move('away') },
-    { cell: 'up', glyph: '▲', title: 'Up (W)', keyHint: 'W', act: move('up') },
+    { cell: 'up', glyph: '▲', title: `Up (${padHint('W', '↑')})`, keyHint: padHint('W', '↑'), act: move('up') },
     { cell: 'toward', glyph: <ReverseArrow3D size={24} />, title: 'NEAR: toward camera (F)', keyHint: 'F', act: move('toward') },
-    { cell: 'left', glyph: '◀', title: 'Left (A)', keyHint: 'A', act: move('left') },
-    { cell: 'right', glyph: '▶', title: 'Right (D)', keyHint: 'D', act: move('right') },
+    { cell: 'left', glyph: '◀', title: `Left (${padHint('A', '←')})`, keyHint: padHint('A', '←'), act: move('left') },
+    { cell: 'right', glyph: '▶', title: `Right (${padHint('D', '→')})`, keyHint: padHint('D', '→'), act: move('right') },
     // Left is Q and right is E, matching where those keys sit on a keyboard.
     // Q raises the exponent and E lowers it, so the left button is the plus.
     // Putting the minus on the left made the pad and the keys disagree about
@@ -496,7 +501,7 @@ export function TouchControls(): JSX.Element {
     // would promise a remedy it cannot deliver.
     { cell: 'zoomout', glyph: '+', title: 'Coarser scale (Q)', keyHint: 'Q', act: scale(1), disabled: scaleExp >= MAX_SCALE_EXP,
       hint: coveringClipped && scaleExp < MAX_SCALE_EXP, scale: true },
-    { cell: 'down', glyph: '▼', title: 'Down (S)', keyHint: 'S', act: move('down') },
+    { cell: 'down', glyph: '▼', title: `Down (${padHint('S', '↓')})`, keyHint: padHint('S', '↓'), act: move('down') },
     { cell: 'zoomin', glyph: '−', title: 'Finer scale (E)', keyHint: 'E', act: scale(-1), disabled: scaleExp <= 0, scale: true },
   ]
 

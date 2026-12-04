@@ -15,13 +15,15 @@
  * cursor brought along, and never in BUILD, WALK or SCAN, which have their own.
  * Not in VIEW with a finger either (owner, 2026-12-03, the touch cursor in
  * VIEW: drag looks, pinch zooms, a tap puts the cursor; hooks/useViewTouch.ts):
- * the screen is the scene's there. Shift still flies back. Space is HOP HERE in VIEW now (store/hopHold.ts), so
- * forward has no key of its own and shows none (review of #1093).
+ * the screen is the scene's there. Each wears the key that does the same: past the tour W and S (owner,
+ * 2026-12-04: "WASD should move the camera forward left backward right respectively"; Shift flies nothing there),
+ * in the tour's VIEW Space and Shift, as before (hooks/useKeyboard.ts).
  */
 
 import { useEffect, type PointerEvent as ReactPointerEvent } from 'react'
 import { useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
+import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
 import { canFly, steerBy, useViewFly, type FlyDir } from '../lib/viewFly'
 import { noCallout } from '../hooks/useRepeatable'
 import { ForwardArrow3D, ReverseArrow3D } from './ui/FlyArrows'
@@ -77,23 +79,25 @@ export function ViewFlyButtons(): JSX.Element | null {
   // Gone mid-press (RETURN, the mode ended): the fly stops with it.
   useEffect(() => { if (!shown) useViewFly.getState().setButton(0) }, [shown])
   useEffect(() => () => useViewFly.getState().setButton(0), [])
+  // The keys printed beside the two: VIEW's own past the tour (W, S), the tour's Space and Shift in it.
+  const pastTour = useEffectiveModes() === MAIN_VIEW_MODES
+  const [fwdKey, backKey] = pastTour ? ['W', 'S'] : ['SPACE', 'SHIFT']
   if (!shown) return null
 
   return (
     <div className="flyorbs" role="group" aria-label="Fly the view">
       <div className="flyorb__row">
-        <button className="flyorb flyorb--fwd" title="Hold to fly forward, the way the camera faces (Space)" aria-label="Fly forward" {...flyHold('button', 1)}>
+        <button className="flyorb flyorb--fwd" title={`Hold to fly forward, the way the camera faces (${pastTour ? 'W' : 'Space'})`} aria-label="Fly forward" {...flyHold('button', 1)}>
           <ForwardArrow3D size={24} />
         </button>
-        {/* The key that does the same, in VIEW's yellow (arkinox, 2026-11-11). Space flies forward again (owner,
-            2026-12-03: "the hold-to-hop key should be ENTER and spacebar can be the forward key for VIEW mode"). */}
-        <span className="flyorb__key" aria-hidden>SPACE</span>
+        {/* The key that does the same, in VIEW's yellow (arkinox, 2026-11-11). */}
+        <span className="flyorb__key" aria-hidden>{fwdKey}</span>
       </div>
       <div className="flyorb__row">
-        <button className="flyorb flyorb--back" title="Hold to fly back (Shift)" aria-label="Fly back" {...flyHold('button', -1)}>
+        <button className="flyorb flyorb--back" title={`Hold to fly back (${pastTour ? 'S' : 'Shift'})`} aria-label="Fly back" {...flyHold('button', -1)}>
           <ReverseArrow3D size={24} />
         </button>
-        <span className="flyorb__key" aria-hidden>SHIFT</span>
+        <span className="flyorb__key" aria-hidden>{backKey}</span>
       </div>
     </div>
   )

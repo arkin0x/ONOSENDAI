@@ -26,7 +26,7 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
 }))
 
 import { flyHold } from '../ViewFlyButtons'
-import { flyKeyUp } from '../../hooks/useKeyboard'
+import { tourFlyUp } from '../../hooks/useKeyboard'
 import { flyDir, takeSteer, useViewFly } from '../../lib/viewFly'
 
 const press = (pointerId = 7, x = 100, y = 100) => ({ pointerType: 'touch', button: 0, pointerId, clientX: x, clientY: y, preventDefault: () => {}, stopPropagation: () => {}, currentTarget: { setPointerCapture: () => {} } })
@@ -61,34 +61,32 @@ describe('the fly buttons fly while held', () => {
   })
 })
 
-describe('Space and Shift fly the view in VIEW', () => {
-  it('Space\'s keyup ends the forward fly, Shift\'s the back one', () => {
+describe('the tour\'s Space and Shift fly the view in VIEW; past it W A S D, Space and C (hooks/useKeyboard.ts)', () => {
+  it('the tour\'s Space keyup ends the forward fly, Shift\'s the back one', () => {
     useViewFly.getState().setKey(1)
-    flyKeyUp(-1)
+    tourFlyUp(-1)
     expect(useViewFly.getState().key).toBe(1)
-    flyKeyUp(1)
+    tourFlyUp(1)
     expect(useViewFly.getState().key).toBe(0)
     useViewFly.getState().setKey(-1)
-    flyKeyUp(-1)
+    tourFlyUp(-1)
     expect(flyDir()).toBe(0)
   })
 
-  it('useKeyboard flies forward on Space and back on Shift in VIEW, moves the cursor on R and F, and lets go on keyup and blur', () => {
+  it('useKeyboard: the tour\'s Space forward and Shift back, past it Shift flies nothing; R and F move the cursor; keyup and blur let go', () => {
     const src = readFileSync('src/hooks/useKeyboard.ts', 'utf8')
-    // Space in a free view flies forward, never commits there.
     // SCAN rides VIEW's view and does not fly (store/useScan.ts): `flies` is canFly outside SCAN.
     expect(src).toMatch(/const flies = canFly\(store, building\) && !scanning/)
+    expect(src).toMatch(/const viewKeys = flies && customModesApply\(\)/)
     expect(src).toMatch(/if \(flies\) \{ useViewFly\.getState\(\)\.setKey\(1\); return \}/)
-    // Shift flies back in a free view, but not while a rotate key is held.
-    expect(src).toMatch(/ShiftLeft' \|\| event\.code === 'ShiftRight'\) && flies && rotateHeld\.size === 0\) \{\s*event\.preventDefault\(\)(?:\s*\/\/[^\n]*)*\s*if \(event\.repeat\) return\s*useViewFly\.getState\(\)\.setKey\(-1\)/)
-    // A rotate ends any backward fly, so steering by rotation does not drift.
-    expect(src).toMatch(/if \(event\.shiftKey\) \{[\s\S]*?useViewFly\.getState\(\)\.setKey\(0\)\s*store\.rotate\(rotation\)/)
+    // Shift flies back only in the tour, the first press only.
+    expect(src).toMatch(/ShiftLeft' \|\| event\.code === 'ShiftRight'\) && flies\) \{\s*event\.preventDefault\(\)\s*if \(event\.repeat \|\| customModesApply\(\)\) return\s*useViewFly\.getState\(\)\.setKey\(-1\)/)
     // R and F just move the cursor, no fly branch.
     expect(src).toMatch(/if \(event\.code === 'KeyR' \|\| event\.code === 'KeyF'\) \{[\s\S]*?store\.moveCursor\(moveDirection\(axes, MOVE_KEYS\[event\.code\]\)\)/)
     expect(src).not.toMatch(/canFly\(store, building\)\) \{\s*useViewFly\.getState\(\)\.setKey\(event\.code === 'KeyR'/)
-    // Keyup and blur release the key fly.
-    // Space's keyup lets the fly go; HOP HERE's hold is Enter's now and ends on Enter's keyup (store/hopHold.ts).
-    expect(src).toMatch(/if \(event\.code === 'Space'\) flyKeyUp\(1\)\n/)
+    // Keyup and blur release the key fly; HOP HERE's hold ends on Enter's keyup (store/hopHold.ts).
+    expect(src).toMatch(/flyKeyUp\(event\.code\)\n/)
+    expect(src).toMatch(/if \(event\.code === 'Space'\) tourFlyUp\(1\)\n/)
     expect(src).toMatch(/event\.code === 'Enter'[^\n]*\) releaseHopHold\(\)/)
     expect(src).toMatch(/window\.addEventListener\('blur', flyKeysReleased\)/)
   })

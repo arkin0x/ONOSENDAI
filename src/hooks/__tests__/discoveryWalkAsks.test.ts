@@ -48,10 +48,16 @@ vi.mock('../../store/useCeremony', () => ({ useCeremony: { getState: () => ({ ma
 /** Every `#d` list the scan sent the relays. */
 const asked: string[][] = []
 /** Whether the canonical relay answers: when it does not, nothing counts as answered. */
-const relay = { canonicalAnswers: true }
+const relay = { canonicalAnswers: true, hold: false }
+/** Answers held back while `relay.hold`: a slow relay, still answering when the next step lands. */
+const held: Array<() => void> = []
 vi.mock('../../lib/relay', () => ({
   query: async () => [],
-  queryEach: async (f: { '#d'?: string[] }) => { if (f['#d']) asked.push([...f['#d']]); return [{ url: 'wss://relay.test', outcome: relay.canonicalAnswers ? 'answered' : 'unreachable', reason: '', events: [] }] },
+  queryEach: async (f: { '#d'?: string[] }) => {
+    if (f['#d']) asked.push([...f['#d']])
+    if (relay.hold) await new Promise<void>((r) => { held.push(r) })
+    return [{ url: 'wss://relay.test', outcome: relay.canonicalAnswers ? 'answered' : 'unreachable', reason: '', events: [] }]
+  },
   troubleOf: () => (relay.canonicalAnswers ? null : 'unreachable'),
   relaySet: () => ['wss://relay.test'],
 }))
@@ -76,7 +82,7 @@ class FakeWorker {
 }
 ;(globalThis as { Worker?: unknown }).Worker = FakeWorker
 
-const { useDiscovery, ANSWER_FRESH_MS, regionsToAsk } = await import('../useDiscovery')
+const { useDiscovery, ANSWER_FRESH_MS, askShared, regionsToAsk } = await import('../useDiscovery')
 
 function render(): void {
   ei = 0
@@ -96,6 +102,8 @@ async function step(dx: bigint): Promise<void> {
 
 beforeEach(() => {
   relay.canonicalAnswers = true
+  relay.hold = false
+  held.length = 0
   effects.length = 0
   refs.length = 0
   asked.length = 0
@@ -171,6 +179,46 @@ describe('the scan while walking', () => {
     expect(asked[2]).toHaveLength(13)
     await step(1n)
     expect(asked[3].length).toBeLessThan(13)
+  })
+
+  it('steps that land before the relays answer share the question still running: no cube is asked twice (owner\'s phone diag, 2026-12-03)', async () => {
+    relay.hold = true
+    render()
+    await vi.waitFor(() => { expect(asked).toHaveLength(1) })
+    // Ten steps, each landing while every question before it is still unanswered: each scan is superseded.
+    for (let i = 0; i < 10; i++) {
+      cs.anchor = { ...cs.anchor, x: cs.anchor.x + 1n }
+      render()
+      await vi.waitFor(() => { expect(asked).toHaveLength(i + 2) })
+    }
+    const all = asked.flat()
+    // Before: all thirteen at every step, 143 in all, the twelve unchanged cubes' bags sent again each time.
+    expect(new Set(all).size).toBe(all.length)
+    expect(all.filter((id) => Number(id.split(':')[0]) >= 6)).toHaveLength(7)
+    // The relays answer; the last scan opens what it shared and counts its cubes answered.
+    relay.hold = false
+    for (const r of held.splice(0)) r()
+    await vi.waitFor(() => { expect(scanning.at(-1)).toBe(false) })
+    const n = asked.length
+    await step(-1n)
+    expect(asked.length).toBe(n)
+  })
+
+  it('askShared: a question the canonical relay did not answer is not shared, an answered one is until ANSWER_FRESH_MS', async () => {
+    const shared = new Map()
+    const ask = vi.fn(async (ids: string[]) => [{ url: 'wss://relay.test', outcome: relay.canonicalAnswers ? 'answered' as const : 'unreachable' as const, reason: '', events: [], ids }])
+    relay.canonicalAnswers = false
+    expect((await askShared(shared, ['a', 'b'], ask, 0)).heard).toBe(false)
+    await Promise.resolve()
+    expect(shared.size).toBe(0)
+    relay.canonicalAnswers = true
+    const first = await askShared(shared, ['a', 'b'], ask, 10)
+    expect(first.heard).toBe(true)
+    await askShared(shared, ['b', 'c'], ask, 20)
+    expect(ask.mock.calls.map((c) => c[0])).toEqual([['a', 'b'], ['a', 'b'], ['c']])
+    const again = await askShared(shared, ['a', 'c'], ask, 10 + ANSWER_FRESH_MS)
+    expect(ask.mock.calls.at(-1)?.[0]).toEqual(['a'])
+    expect(again.at).toBe(20)
   })
 
   it('regionsToAsk: what has no answer, or one older than ANSWER_FRESH_MS', () => {

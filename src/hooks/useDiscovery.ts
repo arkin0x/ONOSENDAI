@@ -14,7 +14,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { query, queryEach, relaySet, troubleOf } from '../lib/relay'
-import { mergeAnswers } from '../lib/relayOutcome'
+import { mergeAnswers, type RelayAnswer } from '../lib/relayOutcome'
 import { HIDDEN_KIND, unbag, type Hidden } from '../lib/hidden'
 import type { NostrEvent } from 'nostr-tools'
 import { unbagRemembered } from '../lib/foundCache'
@@ -64,6 +64,43 @@ export function forgetStale(answered: Map<string, number>, now: number): void {
   for (const [id, at] of answered) if (now - at >= ANSWER_FRESH_MS) answered.delete(id)
 }
 
+/** A question about some regions, asked once: its answer, and when it was asked. */
+export interface SharedAsk { answers: Promise<RelayAnswer[]>; at: number }
+
+/**
+ * Ask the relays about these regions, sharing a question already asked about
+ * any of them in the last ANSWER_FRESH_MS, still running or answered, instead
+ * of asking again. A scan is superseded by the next step's long before the
+ * relays answer it, and a superseded scan never counted its regions as
+ * answered, so every step of a walk asked about all thirteen cubes again: the
+ * same bags, up to 230 KB each, back from every relay, a question per step
+ * queued behind the last (owner's phone diag, 2026-12-03: 30 to 150 copies of
+ * bags already seen and 5 to 19 MB in every 5 s, the heap growing by about
+ * 100 MB in each until a collection of 0.7 to 1.4 s). A question the canonical
+ * relay did not answer is not shared: the next scan asks again. `heard`: every
+ * question this scan relies on was answered by the canonical relay; `at`: when
+ * the oldest of them was asked, which is how old this answer is.
+ */
+export function askShared(shared: Map<string, SharedAsk>, regions: readonly string[], ask: (lookupIds: string[]) => Promise<RelayAnswer[]>, now: number): Promise<{ answers: RelayAnswer[]; heard: boolean; at: number }> {
+  for (const [id, q] of shared) if (now - q.at >= ANSWER_FRESH_MS) shared.delete(id)
+  const asks = new Set<SharedAsk>()
+  const fresh: string[] = []
+  for (const id of regions) {
+    const q = shared.get(id)
+    if (q) asks.add(q)
+    else fresh.push(id)
+  }
+  if (fresh.length > 0) {
+    const q: SharedAsk = { answers: ask(fresh), at: now }
+    for (const id of fresh) shared.set(id, q)
+    const drop = (): void => { for (const id of fresh) if (shared.get(id) === q) shared.delete(id) }
+    q.answers.then((answers) => { if (troubleOf(answers) !== null) drop() }, drop)
+    asks.add(q)
+  }
+  const at = Math.min(...[...asks].map((q) => q.at))
+  return Promise.all([...asks].map((q) => q.answers)).then((each) => ({ answers: each.flat(), heard: each.every((a) => troubleOf(a) === null), at }))
+}
+
 /** A signature of which regions the current anchor sits in, all heights. */
 function regionSignature(x: bigint, y: bigint, z: bigint): string {
   let sig = ''
@@ -79,7 +116,8 @@ export function useDiscovery(): void {
   const lastSig = useRef<string | null>(null)
   const reqId = useRef(0)
   // When the relays last answered for each region you are in, and for which relays (regionsToAsk).
-  const answered = useRef<{ relays: string; at: Map<string, number> }>({ relays: '', at: new Map() })
+  // And the questions asked lately, running or answered, that a scan shares rather than asks again (askShared).
+  const answered = useRef<{ relays: string; at: Map<string, number>; shared: Map<string, SharedAsk> }>({ relays: '', at: new Map(), shared: new Map() })
   // The tutorial guide's bags on this device (tutorial/guideBags.ts): when
   // they change, where you stand is scanned again, so a blue box staged
   // around you appears without a step.
@@ -277,7 +315,7 @@ export function useDiscovery(): void {
       // screen already, as the last answer for them left them. Another set of
       // relays, or another identity, has had no answer yet.
       const relays = `${useCyberspace.getState().identity?.pubkey ?? ''}|${relaySet().join(',')}`
-      if (answered.current.relays !== relays) answered.current = { relays, at: new Map() }
+      if (answered.current.relays !== relays) answered.current = { relays, at: new Map(), shared: new Map() }
       // A region left keeps its answer until it goes stale, as one stayed in
       // does: walking to and fro across a cube's side asked the relays again
       // at every crossing, and every relay sent the same bags back (owner's
@@ -289,13 +327,14 @@ export function useDiscovery(): void {
         return
       }
       const askedAt = Date.now()
-      // A superseded scan must not write stale finds.
-      const answers = await queryEach({ kinds: [HIDDEN_KIND], '#d': asking })
-      const sent = mergeAnswers(answers)
+      // A superseded scan must not write stale finds. A question still running for one of these regions, or
+      // answered lately, is shared, not asked again (askShared); a shared answer may hold other regions' bags too.
+      const { answers, heard, at: answeredAt } = await askShared(answered.current.shared, asking, (ids) => queryEach({ kinds: [HIDDEN_KIND], '#d': ids }), askedAt)
+      const askingSet = new Set(asking)
+      const sent = mergeAnswers(answers).filter((e) => askingSet.has(e.tags.find((t) => t[0] === 'd')?.[1] ?? ''))
       // Only an answer from the canonical relay counts as an answer (relay.ts
       // troubleOf): one it did not give (down, slow, waiting on the signer)
       // is asked again at the next step, as every scan used to.
-      const heard = troubleOf(answers) === null
       if (id !== reqId.current) return
       // One version per bag, the newest, none its author deleted: relays hold
       // different versions, and opening all of them drew what a DELETE took
@@ -313,7 +352,7 @@ export function useDiscovery(): void {
         useShards.getState().honorRetractions(asking, events, deletions)
         useShards.getState().setScanning(false)
         // Answered: not asked again while you stay in them, for a while.
-        if (heard) for (const k of asking) answered.current.at.set(k, askedAt)
+        if (heard) for (const k of asking) answered.current.at.set(k, answeredAt)
         // The ceremony: only for what this scan opened for the first time.
         useCeremony.getState().mark(fresh)
       }

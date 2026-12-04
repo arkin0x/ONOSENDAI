@@ -25,6 +25,9 @@ import { useDemo } from '../store/useDemo'
 import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { usePortals } from '../store/usePortals'
+import { useTutorial } from '../store/useTutorial'
+import { useNewcomer } from '../newcomer/useNewcomer'
+import { useTutorialSwitch } from '../tutorial/gate'
 import { TvSpinHost } from './TvSegments'
 import { isBroadcast } from '../lib/tv/broadcast'
 
@@ -73,6 +76,7 @@ export function TvButton(): JSX.Element {
   useCyberspace((s) => s.proof.status)
   useCyberspace((s) => s.plan?.status ?? null)
   useCyberspace((s) => s.cloud.status)
+  useCyberspace((s) => s.cloud.job !== null || s.cloud.quote !== null)
   useTerrain((s) => s.active)
   useWalk((s) => s.queue.length === 0 && s.open === null && s.running === null && !s.falling && !s.riding)
   useBuilder((s) => s.active && s.quiet)
@@ -80,6 +84,10 @@ export function TvButton(): JSX.Element {
   useShards((s) => s.pending !== null || s.deployStatus === 'working')
   usePortals((s) => s.entering)
   useDemo((s) => s.active)
+  // Past the tour or not (modeOrder customModesApply): whether MAIN's walk counts as WALK.
+  useTutorial((s) => s.active)
+  useNewcomer((s) => s.record)
+  useTutorialSwitch((s) => s.value)
   const not = tvBlocked()
   return (
     <button className="ask-tv" disabled={not !== null} title={not ?? 'Everything that happened here, played back'} onClick={() => startTvInPlace()}>

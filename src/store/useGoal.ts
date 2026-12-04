@@ -43,6 +43,7 @@ import { useWalk } from './useWalk'
 import { customModesApply } from './modeOrder'
 import { currentPadMode } from './padMode'
 import { lineUpHop } from './viewToggle'
+import { useTv } from './useTv'
 
 export interface Goal {
   target: Position
@@ -73,8 +74,10 @@ interface GoalState {
   clear: () => void
 }
 
-/** At your avatar with nothing else going on: not walking, spectating, exploring, in a view or landing. */
+/** At your avatar with nothing else going on: not walking, spectating, exploring, in a view, landing or watching TV. */
 function quietAtAvatar(): boolean {
+  // Cyberspace TV, tuning or on: VIEW opened on the goal would end it (store/useTv.ts, "any other view taking over").
+  if (useTv.getState().on) return false
   const cs = useCyberspace.getState()
   // Past the tour MAIN walks (TERRAIN under WALK) and VIEW is where a goal is aimed: both are quiet at your avatar
   // while nothing is moving you.

@@ -13,6 +13,8 @@
  * The hook runs under the same small stand-in for React as discoveryTv.test.ts;
  * the region worker and the relay are stand-ins. No network.
  */
+import fs from 'node:fs'
+import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 interface Effect { deps?: unknown[]; cleanup?: () => void }
@@ -83,6 +85,8 @@ class FakeWorker {
 ;(globalThis as { Worker?: unknown }).Worker = FakeWorker
 
 const { useDiscovery, ANSWER_FRESH_MS, askShared, regionsToAsk } = await import('../useDiscovery')
+const { forgetRegionAsks } = await import('../../lib/regionAsks')
+const { setGuideBags } = await import('../../tutorial/guideBags')
 
 function render(): void {
   ei = 0
@@ -101,6 +105,7 @@ async function step(dx: bigint): Promise<void> {
 }
 
 beforeEach(() => {
+  forgetRegionAsks()
   relay.canonicalAnswers = true
   relay.hold = false
   held.length = 0
@@ -218,7 +223,40 @@ describe('the scan while walking', () => {
     expect(ask.mock.calls.map((c) => c[0])).toEqual([['a', 'b'], ['a', 'b'], ['c']])
     const again = await askShared(shared, ['a', 'c'], ask, 10 + ANSWER_FRESH_MS)
     expect(ask.mock.calls.at(-1)?.[0]).toEqual(['a'])
-    expect(again.at).toBe(20)
+    // Each region's answer is as old as its own question.
+    expect(again.atOf.get('c')).toBe(20)
+    expect(again.atOf.get('a')).toBe(10 + ANSWER_FRESH_MS)
+    // A region asked for by name since (store/useShards.ts rescan) is not shared from the older question.
+    forgetRegionAsks(['c'])
+    await askShared(shared, ['c'], ask, 30 + ANSWER_FRESH_MS)
+    expect(ask.mock.calls.at(-1)?.[0]).toEqual(['c'])
+  })
+
+  it('askShared keeps one copy of each event across the relays', async () => {
+    const ev = { id: 'e1', tags: [['d', 'a']] }
+    const ask = async (): Promise<never[]> => [{ url: 'wss://one', outcome: 'answered', reason: '', events: [ev] }, { url: 'wss://two', outcome: 'answered', reason: '', events: [{ ...ev }] }] as never[]
+    const { answers } = await askShared(new Map(), ['a'], ask, 0)
+    expect(answers.flatMap((a) => a.events.map((e) => e.id))).toEqual(['e1'])
+  })
+
+  it('the guide bags changing lets the shared questions go with the answers: the cubes are asked again, never reopened from an older answer', async () => {
+    render()
+    await vi.waitFor(() => { expect(asked).toHaveLength(1) })
+    await vi.waitFor(() => { expect(scanning.at(-1)).toBe(false) })
+    setGuideBags(null)
+    // Scanned again where you stand (the hook bumps its guide version; here the next render does it).
+    effects.length = 0
+    refs.length = 0
+    const before = scanning.length
+    render()
+    await vi.waitFor(() => { expect(scanning.length).toBeGreaterThan(before); expect(scanning.at(-1)).toBe(false) })
+    expect(asked).toHaveLength(2)
+    expect(asked[1]).toHaveLength(13)
+  })
+
+  it('a single region asked for by name lets the shared question about it go', () => {
+    const src = fs.readFileSync(path.resolve(__dirname, '../../store/useShards.ts'), 'utf8')
+    expect(src).toMatch(/const asked = await queryChecked\(\{ kinds: \[HIDDEN_KIND\], '#d': \[lookupId\] \}\)[\s\S]{0,300}forgetRegionAsks\(\[lookupId\]\)/)
   })
 
   it('regionsToAsk: what has no answer, or one older than ANSWER_FRESH_MS', () => {

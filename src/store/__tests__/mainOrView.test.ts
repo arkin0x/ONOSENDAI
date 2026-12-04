@@ -272,7 +272,7 @@ describe('left alone', () => {
     expect(strandedInHop()).toBe(true)
   })
 
-  it('the teaching list (the newcomer view, the tour, /demo, TV) keeps HOP as a mode', async () => {
+  it('the teaching list (the newcomer view, the tour, /demo) keeps HOP as a mode', async () => {
     useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
     expect(strandedInHop()).toBe(false)
     arm()

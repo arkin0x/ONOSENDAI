@@ -43,6 +43,10 @@ import { getStopByHeight } from './useHyperspace'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
 import { spectate, stopSpectating } from '../lib/spectator'
 import { useBuilder } from './useBuilder'
+import { useTerrain } from './useTerrain'
+import { useWalk } from './useWalk'
+import { moveInFlight, usePortals, walkIdle } from './usePortals'
+import { resetHopHold } from './hopHold'
 import { findHidden, useShards } from './useShards'
 import { useDemo } from './useDemo'
 import { useCoordRoute } from './useCoordRoute'
@@ -1398,14 +1402,57 @@ interface Before {
 type CyberspaceSnapshot = ReturnType<typeof useCyberspace.getState>
 let before: Before | null = null
 
-/** Why TV will not start now, or null when it can: each of these owns the camera or the screen. */
+/**
+ * Whether the player is past the tour (store/modeOrder.ts customModesApply), told by modeOrder, which this module may
+ * not import (modeOrder reaches back here through the tour). Until it says, nobody is: MAIN then blocks TV as WALK did.
+ */
+let pastTour: () => boolean = () => false
+
+/** modeOrder's word on what "past the tour" is (customModesApply). */
+export function setTvPastTour(read: () => boolean): void {
+  pastTour = read
+}
+
+/**
+ * MAIN past the tour (owner, 2026-12-03: only MAIN and VIEW): TERRAIN on, walking under it. TV starts from it once
+ * nothing of the walk is still landing, and ends it quietly (start): the watcher opens MAIN again once TV is off
+ * (store/mainOrView.ts). On the teaching list TERRAIN is a tour step's, and blocks TV as WALK always did.
+ */
+function inMain(): boolean {
+  return useTerrain.getState().active && pastTour()
+}
+
+/**
+ * Why TV will not start now, or null when it can, in the words the menu's TV button shows (hud/TvScreen.tsx). Each
+ * of these owns the camera or the screen, or has something on its way that TV's start would drop:
+ *
+ * | What | Why |
+ * |---|---|
+ * | a ride on a moving object | its one hop is made when contact ends; leaving the walk cancels it |
+ * | MAIN with steps still landing (a closed segment, the open one, a fall) | MAIN ends as TV starts, and leaving the walk drops them |
+ * | WALK, or TERRAIN on a tour step | the teaching list's WALK, unchanged |
+ * | a hop being proved, a route running or paused, a HOSAKA job | TV would cover it, and its landing moves you under TV |
+ * | hyperspace | the ride owns the camera |
+ * | a placing session, or BUILD on the teaching list | the deploy cards own the screen |
+ * | a deploy lined up or being sent | PLACE or CANCEL settles it first |
+ * | a portal taking you | its hop and the walk it comes back to are its own |
+ * | the /demo tour | the tour ends first (hud/DemoCoach.tsx watchTvFromTour) |
+ */
 export function tvBlocked(): string | null {
   const cs = useCyberspace.getState()
-  if (cs.walking) return 'WALK'
-  if (cs.transit !== null) return 'hyperspace'
-  if (useBuilder.getState().active) return 'BUILD'
-  if (useShards.getState().pending) return 'deploying'
-  if (useDemo.getState().active) return 'the tour'
+  if (useWalk.getState().riding) return 'Not while riding'
+  if (cs.walking) {
+    if (!inMain()) return 'Not during WALK'
+    if (!walkIdle()) return 'Not while your last steps are landing'
+  }
+  if (moveInFlight(cs)) return 'Not while a hop is being proved'
+  if (cs.transit !== null) return 'Not during hyperspace'
+  const b = useBuilder.getState()
+  if (b.active) return b.quiet ? 'Not while placing' : 'Not during BUILD'
+  const sh = useShards.getState()
+  if (sh.pending || sh.deployStatus === 'working') return 'Not while deploying'
+  if (usePortals.getState().entering) return 'Not while a portal takes you'
+  if (useDemo.getState().active) return 'Not during the tour'
   return null
 }
 
@@ -1436,6 +1483,14 @@ export const useTv = create<TvState>((set, get) => ({
   start: () => {
     if (get().on) return true
     if (tvBlocked() !== null) return false
+    // A HOP HERE held: TV hears no keys, so the Enter let go would never reach it and a full bar would hop under TV.
+    resetHopHold()
+    // From MAIN: MAIN ends quietly (TERRAIN off, the walk ended at your head, the zoom MAIN took given back), as the
+    // VIEW key leaves it, so TV starts from your head and puts that back. TV off, the watcher opens MAIN again.
+    if (inMain()) {
+      void useTerrain.getState().exit()
+      if (useTerrain.getState().active || useCyberspace.getState().walking) return false
+    }
     const cs = useCyberspace.getState()
     before = {
       focus: cs.focus, anchor: { ...cs.anchor }, anchorPlane: cs.anchorPlane, cursor: { ...cs.cursor }, pin: cs.pin,

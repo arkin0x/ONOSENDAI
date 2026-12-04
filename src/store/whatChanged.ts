@@ -4,8 +4,9 @@
  *
  * The card: on the first load after the mode update, an identity that has played before (it has a chain, or a
  * finished or skipped tutorial) sees WHAT CHANGED once, three short lines with their keys; dismissed, it never shows
- * again for that npub. New players never see it (the tutorial teaches them), nor the tour, /demo or TV (the teaching
- * list: store/modeOrder.ts customModesApply).
+ * again for that npub. New players never see it (the tutorial teaches them), nor the tour or /demo (the teaching
+ * list: store/modeOrder.ts customModesApply). Cyberspace TV is off the teaching list, so the card and the hints wait
+ * for it by name, and are looked at again when it goes off.
  *
  * The in-place hints, each once per npub, fading after first use, in the line over the hotbar (useTerrain's message
  * slot, so a hint never moves anything):
@@ -26,6 +27,7 @@ import { currentPadMode } from './padMode'
 import { useTerrain } from './useTerrain'
 import { useHopHold } from './hopHold'
 import { fingerInput } from '../hooks/useFingerInput'
+import { useTv } from './useTv'
 
 /** The card's seen flag, per npub. */
 export const CHANGED_PREFIX = 'onosendai:changed:'
@@ -57,7 +59,7 @@ export function returningPlayer(pubkey: string, chainLength: number): boolean {
 export function changedCardDue(): boolean {
   const cs = useCyberspace.getState()
   const pubkey = cs.identity.pubkey
-  if (!pubkey || !customModesApply()) return false
+  if (!pubkey || !customModesApply() || useTv.getState().on) return false
   if (kvGet(CHANGED_PREFIX + pubkey) === '1') return false
   return returningPlayer(pubkey, cs.events.length)
 }
@@ -104,7 +106,7 @@ export function hintWords(id: HintId): string {
 export function offerHints(): void {
   const cs = useCyberspace.getState()
   const pubkey = cs.identity.pubkey
-  if (!pubkey || !customModesApply() || useWhatChanged.getState().open || kvGet(CHANGED_PREFIX + pubkey) !== '1') return
+  if (!pubkey || !customModesApply() || useTv.getState().on || useWhatChanged.getState().open || kvGet(CHANGED_PREFIX + pubkey) !== '1') return
   const seen = seenHints(pubkey)
   const mode = currentPadMode()
   const st = useTerrain.getState()
@@ -144,6 +146,8 @@ export function watchWhatChanged(waitMs = 4000): () => void {
     }),
     useTerrain.subscribe((t, prev) => { if (t.active !== prev.active) modeMaybeChanged() }),
     useHopHold.subscribe((h, prev) => { if (h.phase === 'holding' && prev.phase !== 'holding') markHint('hop') }),
+    // TV over: the card it held back, or the hint for where TV left you.
+    useTv.subscribe((t, prev) => { if (prev.on && !t.on) consider() }),
   ]
   return () => {
     if (timer) clearTimeout(timer)

@@ -41,7 +41,7 @@
  * WHO GETS IT. The list is the player's own: kept per identity in IndexedDB
  * (owner, 2026-11-19: all local data per npub), `onosendai:modes:<pubkey>`,
  * through lib/kvStore.ts. A new identity starts with the default list. The
- * newcomer view, a tour run, the /demo tour and Cyberspace TV all use the
+ * newcomer view, a tour run and the /demo tour all use the
  * default list (effectiveModes), so the tour's steps find the pad they
  * teach, and a newcomer sees MOVE, LOOK AROUND, BUILD, FIND HIDDEN as the
  * tour reveals them. Once the tour is finished or skipped, the list applies.
@@ -68,7 +68,7 @@ import type { PadMode } from './padMode'
 import { useCyberspace } from './useCyberspace'
 import { useTutorial } from './useTutorial'
 import { useDemo } from './useDemo'
-import { useTv } from './useTv'
+import { setTvPastTour } from './useTv'
 import { newcomerViewOf, useNewcomer } from '../newcomer/useNewcomer'
 import { useTutorialSwitch } from '../tutorial/gate'
 
@@ -90,7 +90,7 @@ export const MODES: readonly ModeInfo[] = [
   { id: 'hop', word: 'HOP', key: 'H', what: 'Line up a move, COMMIT sends it' },
   { id: 'walk', word: 'WALK', key: 'Y', what: 'First person, every press a step' },
   // TERRAIN (owner, 2026-11-24: "TERRAIN is a mode like HOP or WALK"): on by default, in the ring after HOP. T opens it
-  // switched off too, as every mode's key does, except in the teaching list (newcomers, the tour, /demo, TV).
+  // switched off too, as every mode's key does, except in the teaching list (newcomers, the tour, /demo).
   { id: 'terrain', word: 'TERRAIN', key: 'T', what: 'Walk the blocks, mine and place them' },
   { id: 'view', word: 'VIEW', key: 'V', what: 'Look around, nothing moves' },
   { id: 'build', word: 'BUILD', key: 'B', what: 'Place things at a build cursor' },
@@ -121,7 +121,7 @@ export interface ModeSettings {
 export const DEFAULT_MODES: ModeSettings = { order: DEFAULT_MODE_ORDER, off: [] }
 
 /**
- * The pad the newcomer view, a tour run, the /demo tour and TV follow: the
+ * The pad the newcomer view, a tour run and the /demo tour follow: the
  * default list with TERRAIN off, so a newcomer meets TERRAIN only once the
  * tour is done (coordinator, 2026-11-24).
  */
@@ -364,14 +364,22 @@ export function resetModes(): void {
 
 /**
  * Whether the player's own list applies now: not in the newcomer view, a
- * tour run, the /demo tour or Cyberspace TV, which all teach or show the
- * default pad.
+ * tour run or the /demo tour, which all teach the default pad. Cyberspace TV
+ * is not one of them (tour-main-view PLAN.md 3.2): it has no pad and no keys,
+ * and a player past the tour starts it from MAIN or VIEW and comes back there,
+ * so it leaves the list as it was. What the teaching list gave TV for free is
+ * kept by name: the MAIN or VIEW watcher stays quiet while TV is on
+ * (store/mainOrView.ts hopInProgress), and so does WHAT CHANGED
+ * (store/whatChanged.ts).
  */
 export function customModesApply(): boolean {
   if (newcomerViewOf(useNewcomer.getState().record)) return false
-  if (useTutorial.getState().active || useDemo.getState().active || useTv.getState().on) return false
+  if (useTutorial.getState().active || useDemo.getState().active) return false
   return true
 }
+
+// TV starts from MAIN only past the tour (store/useTv.ts tvBlocked): useTv may not import this module.
+setTvPastTour(customModesApply)
 
 /** Whether the tour step on screen lets TERRAIN through the teaching list (TutorialStep `allows`). */
 export function terrainTaught(s: Pick<ReturnType<typeof useTutorial.getState>, 'active' | 'index' | 'script'> = useTutorial.getState()): boolean {
@@ -407,15 +415,14 @@ export function useEffectiveModes(): ModeSettings {
   const touring = useTutorial((s) => s.active)
   const taught = useTutorial((s) => terrainTaught(s))
   const demo = useDemo((s) => s.active)
-  const tv = useTv((s) => s.on)
   return useMemo(() => {
-    // The tour (and only a run going) lets TERRAIN through on a step that teaches it.
-    if (taught && !demo && !tv) return TERRAIN_TEACHING_MODES
-    if (newcomerViewOf(record) || touring || demo || tv) return TEACHING_MODES
+    // The tour (and only a run going) lets TERRAIN through on a step that teaches it. TV draws no pad (App.tsx).
+    if (taught && !demo) return TERRAIN_TEACHING_MODES
+    if (newcomerViewOf(record) || touring || demo) return TEACHING_MODES
     return MAIN_VIEW_MODES
     // tourSwitch: newcomerViewOf reads the tutorial's switch. me, pubkey and saved: the list kept in MODES, no longer read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me, pubkey, saved, record, touring, taught, demo, tv, tourSwitch])
+  }, [me, pubkey, saved, record, touring, taught, demo, tourSwitch])
 }
 
 /** A render that saw a new identity before the store did: read its list without writing state mid-render. */

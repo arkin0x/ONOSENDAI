@@ -43,7 +43,7 @@ import { useBuilder } from '../../store/useBuilder'
 
 type Handlers = Record<string, (e?: unknown) => void>
 
-/** The fly buttons as rendered now: each sits in a row beside its key label (SPACE / SHIFT). */
+/** The fly buttons as rendered now: each sits in a row beside its key label (none for forward, SHIFT for back). */
 function buttons(): Array<ReactElement<Handlers & { className: string; 'aria-label': string; children: ReactNode }>> {
   let tree: ReactNode = null
   renderToString(createElement(() => { tree = ViewFlyButtons(); return null }))
@@ -83,6 +83,13 @@ describe('the fly buttons', () => {
     const html = renderToString(createElement(ViewFlyButtons))
     expect(html).toContain('class="flyorbs"')
     expect(html.match(/<svg/g)).toHaveLength(2)
+  })
+
+  it('forward says SPACE again and back says SHIFT (owner, 2026-12-03: "spacebar can be the forward key for VIEW mode")', () => {
+    useCyberspace.getState().viewHere()
+    const html = renderToString(createElement(ViewFlyButtons))
+    expect(html).toMatch(/flyorb__key[^>]*>SPACE</)
+    expect(html).toContain('SHIFT')
   })
 
   it('fly while held and stop when let go', () => {

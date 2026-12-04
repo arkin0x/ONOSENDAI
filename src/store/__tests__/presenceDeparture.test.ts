@@ -42,6 +42,8 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
   },
   query: async (filter: Filter) => (filter.authors ? [] : backfill),
   queryEach: async (filter: Filter) => {
+    // The neighborhood's own question (no authors): the backfill.
+    if (!filter.authors) return [{ url: 'wss://relay.test/', outcome: 'answered' as const, events: backfill }]
     authorReads.push(filter)
     if (byAuthor === null) return [{ url: 'wss://relay.test/', outcome: 'unreachable' as const, reason: 'connection closed', events: [] }]
     const authors = new Set(filter.authors ?? [])

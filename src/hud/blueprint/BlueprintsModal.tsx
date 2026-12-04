@@ -46,6 +46,8 @@ import { GAME_MAKER, gameNoDeploy, gamePrizeName, isGameCard, isQuarryPrize, too
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { ITEM_ORANGE, isItemBlueprint } from '../../lib/blueprint/itemMark'
 import { startPlaceBlueprint } from '../../lib/blueprint/place'
+import { SlotStrip, ToSlotButton } from '../../terrain/SlotStrip'
+import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useItemsSeen } from '../../store/useItemsSeen'
@@ -239,6 +241,9 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
     if (on) onArchive?.()
   }
   const game = isGameCard(card)
+  const slotEntry: HeldEntry | null = !card.archived && !game ? { kind: 'blueprint', id: card.rowKey, name } : null
+  // The nine slots under the actions, a labelled group of their own: a slot is never one of the row's actions.
+  const slots = slotEntry ? <div className="held__slots"><SlotStrip entry={slotEntry} /></div> : null
   const thumb = itemChamfer(card, 'bp-items__thumb')
   const acts = (
     <>
@@ -247,6 +252,8 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
       {!card.archived && game && <span className="bp-items__gameline">{gameNoDeploy(card)}</span>}
       {!card.archived && !game && <button className="chest__act" onClick={() => place('here')} title="Leave it where you are, for others to find. They each take a copy">PLACE HERE</button>}
       {!card.archived && !game && <button className="chest__act" onClick={() => place('chest')} title="Put a copy in one of your chests">PUT IN A CHEST</button>}
+      {/* On the hotbar: PLACE HERE from its slot in VIEW, the same deploy as PLACE HERE here (store/hotbarPlace.ts). */}
+      {slotEntry && <ToSlotButton entry={slotEntry} act />}
       {card.archived
         ? <button className="chest__act" onClick={() => archive(false)} title="Back to its list">UNARCHIVE</button>
         : <button className="chest__act" onClick={() => archive(true)} title="File it away under ARCHIVED. UNDO brings it straight back">ARCHIVE</button>}
@@ -281,9 +288,13 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
         <>
           <span className="held__acts">{actions.button}</span>
           {actions.group(acts)}
+          {actions.open && slots}
         </>
       ) : (
-        <span className="held__acts bp-items__acts" role="group" aria-label={`Actions for ${name}`}>{acts}</span>
+        <>
+          <span className="held__acts bp-items__acts" role="group" aria-label={`Actions for ${name}`}>{acts}</span>
+          {slots}
+        </>
       )}
       {refusal && <span className="held__refusal" role="status">{refusal}</span>}
       {examining && <BlueprintExamine card={card} views={views} onClose={() => setExamining(false)} />}

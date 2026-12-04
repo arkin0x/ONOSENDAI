@@ -66,9 +66,10 @@ import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  FOLD_AT, HOTBAR_SLOTS, carriedInto, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, withCharges, withCompiler, withoutCompiler, writeHint, writeInventory, writeOps, writeSurveyed,
+  FOLD_AT, HOTBAR_SLOTS, carriedInto, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeHint, writeInventory, writeOps, writeSurveyed,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
+import { attachHeld, emptiedSlot, movedSlot, toolSlot, withHeld, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted } from '../lib/blueprint/devGrant'
 import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
@@ -80,6 +81,7 @@ import {
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
 import { quarryHooks } from './quarryHooks'
+import { blastChunkBases, exactOffset } from '../lib/terrain/quarry'
 import './terrainShareLive'
 import { noteMining } from './miningStats'
 import { noteDug, stayWallFor } from '../terrain/stayLock'
@@ -150,6 +152,11 @@ export function setTerrainSession(s: TerrainSession | null): void {
   terrainSession = s
 }
 
+/** TO SLOT before the saved hotbar is read. */
+export const HOTBAR_LOADING = 'Your hotbar is still loading.'
+/** TO SLOT's answer when a later version of ONOSENDAI kept this hotbar's slots. */
+export const HOTBAR_NEWER = 'A newer ONOSENDAI saved this hotbar. Reload to change its slots.'
+
 /** The zoom TERRAIN found, given back when it closes. */
 let zoomBefore: number | null = null
 
@@ -203,6 +210,16 @@ export interface TerrainState {
   selectSlot: (slot: number) => void
   /** Put a block kind in a hotbar slot (the chosen one when absent). */
   assignSlot: (id: number, slot?: number) => void
+  /**
+   * TO SLOT: a shard, an item, a seed or a blueprint into a hotbar slot (the
+   * chosen one when absent), and that slot chosen (lib/terrain/hotbarSlots.ts
+   * withHeld). Refused, with a word, on a tool's slot. True when it went in.
+   */
+  toSlot: (entry: HeldEntry, slot?: number) => boolean
+  /** EMPTY SLOT: slot `i` holds nothing; the thing stays where it is kept. */
+  emptySlot: (i: number) => void
+  /** MOVE: slot `from`'s thing to slot `to`, `to`'s back to `from`. */
+  moveSlot: (from: number, to: number) => void
   /** The Compiler joins the bar in slot 1, kept for good (made from its recipe: lib/blueprint/smash.ts). */
   gainCompiler: () => void
   /** `n` more Quarry Charges (a compile of its recipe gives 7: lib/blueprint/smash.ts); they join the bar after the Compiler, kept for good. */
@@ -216,8 +233,11 @@ export interface TerrainState {
    * would; the rest left as they are. Carries nothing: what mining would have
    * carried comes back as the `carry` of each cell taken (0 for nothing),
    * for the drops. `id` is the block as it was drawn, for the shatter.
+   * Reach is measured from `from` when given: where you stood when the
+   * charge was armed, so it blasts wherever you have gone since (owner,
+   * 2026-12-03); from where you are now otherwise.
    */
-  blast: (cells: ReadonlyArray<readonly [number, number, number]>) => Array<{ at: [number, number, number]; id: number; carry: number }>
+  blast: (cells: ReadonlyArray<readonly [number, number, number]>, from?: Position) => Array<{ at: [number, number, number]; id: number; carry: number }>
   /**
    * Clear cells (cs offsets) to open space as edits in your own layer, as
    * mining would but carrying nothing: a smash spends its blocks (lib/blueprint/smash.ts).
@@ -263,6 +283,30 @@ export function slotInReach(s: Pick<TerrainSession, 'world'>, key: string, head:
   const sl = s.world.slotByKey(key)
   if (!sl) return false
   return TerrainWorld.inReach(32 * sl.off[0], 32 * sl.off[1], 32 * sl.off[2], offsetOf(s, head))
+}
+
+/**
+ * Whether every chunk `cells` (cs offsets) touch that can hold blocks for you is loaded, so a blast there takes what is
+ * there: a chunk you or someone you read surveyed, still being read or generated, or let go, is not; one nobody
+ * surveyed is open air, and ready as it is. A Quarry Charge waits for this (store/useQuarry.ts), never blasting empty
+ * space where blocks stand.
+ */
+export function blastReady(s: TerrainSession, cells: ReadonlyArray<readonly [number, number, number]>): boolean {
+  const shared = sharedKeys()
+  const seen = new Set<string>()
+  for (const c of cells) {
+    const [cx, cy, cz] = TerrainWorld.chunkOf(c[0], c[1], c[2])
+    const k = `${cx},${cy},${cz}`
+    if (seen.has(k)) continue
+    seen.add(k)
+    const o = s.world.origin
+    const key = chunkKey({ x: o.x + BigInt(32 * cx), y: o.y + BigInt(32 * cy), z: o.z + BigInt(32 * cz), plane: s.plane })
+    if (s.building.has(key)) return false
+    const slot = s.world.slotAt(cx, cy, cz)
+    if (slot?.blocks) continue
+    if (s.surveyedKeys.has(key) || shared.has(key)) return false
+  }
+  return true
 }
 
 /** The plain words for PLACE with the charges chosen and none left. */
@@ -558,9 +602,11 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       restoreZoom()
     }
     if (s) {
+      // This field's inventory, taken now: an identity switched while the layers fold must not write its own here.
+      const inv = get().inventory
       // What waits is folded into its layers (the log keeps it either way).
       for (const key of [...s.pending.keys()]) await foldKey(s, key)
-      if (s.db) keep(writeInventory(s.db, s.owner, get().inventory))
+      if (s.db) keep(writeInventory(s.db, s.owner, inv))
       // Closing TERRAIN shares what waits (while LIVE).
       if (terrainSession === s) void terrainClosed()
     }
@@ -675,8 +721,40 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (isQuarry(inv.hotbar[at])) { get().say(`Slot ${at + 1} holds the Quarry Charges.`); return }
     const hotbar = inv.hotbar.map((h) => (h === id ? 0 : h))
     hotbar[at] = id
+    // A typed thing in that slot leaves the bar (it stays where it is kept): saveInventory settles the typed list.
     saveInventory({ ...inv, hotbar, slot: at })
     count('picked')
+  },
+
+  toSlot: (entry, slot) => {
+    const inv = get().inventory
+    const at = slot ?? inv.slot
+    if (at < 0 || at >= HOTBAR_SLOTS) return false
+    // Not before the saved hotbar is read: the read would put it back as it was (TO SLOT, a key, a drag alike).
+    if (!fieldLoaded(terrainSession)) { get().say(HOTBAR_LOADING); return false }
+    // A later build kept the typed slots: they are left as it kept them (terrainDb slotsFromNewer).
+    if (terrainSession && slotsFromNewer(terrainSession.owner)) { get().say(HOTBAR_NEWER); return false }
+    if (toolSlot(inv, at)) { get().say(isCompiler(inv.hotbar[at]) ? 'Slot 1 holds the Compiler.' : `Slot ${at + 1} holds the Quarry Charges.`); return false }
+    const next = withHeld(inv, entry, at)
+    if (next === inv) return false
+    saveInventory(next)
+    count('picked')
+    return true
+  },
+
+  emptySlot: (i) => {
+    if (!fieldLoaded(terrainSession)) return
+    const inv = get().inventory
+    const next = emptiedSlot(inv, i)
+    if (next !== inv) saveInventory(next)
+  },
+
+  moveSlot: (from, to) => {
+    if (!fieldLoaded(terrainSession)) return
+    const inv = get().inventory
+    if (toolSlot(inv, from) || toolSlot(inv, to)) { get().say('The Compiler and its charges keep their slots.'); return }
+    const next = movedSlot(inv, from, to)
+    if (next !== inv) saveInventory(next)
   },
 
   gainCompiler: () => {
@@ -688,14 +766,15 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     saveInventory(withCharges(inv, (inv.charges ?? 0) + Math.max(0, Math.floor(n))))
   },
 
-  blast: (cells) => {
+  blast: (cells, from) => {
     const s = terrainSession
     const out: Array<{ at: [number, number, number]; id: number; carry: number }> = []
     if (!s) return out
     const changes: Change[] = []
+    const head = from ?? headNow()
     for (const c of cells) {
       // What mining asks of each cell (mine above): in reach, a block there, a chunk you can build in.
-      if (!cellInReach(s, c)) continue
+      if (!cellInReach(s, c, head)) continue
       const id = s.world.blockCs(c[0], c[1], c[2])
       if (id <= EMPTY) continue
       const at = s.world.locate(c[0], c[1], c[2])
@@ -856,7 +935,9 @@ function count(what: keyof TerrainState['tally']): void {
   useTerrain.setState({ tally: { ...t, [what]: t[what] + 1 } })
 }
 
-function saveInventory(inv: Inventory): void {
+function saveInventory(given: Inventory): void {
+  // The typed slots only where the old list has nothing (lib/terrain/hotbarSlots.ts): a block put in a typed slot wins it.
+  const inv = given.held ? attachHeld(given, given.held) : given
   const s = terrainSession
   // Recorded for sync once the field's saved inventory is read (store/inventorySync.ts): the counts come back as the
   // totals across your devices. Before that, the read overwrites whatever this was (#960).
@@ -1077,6 +1158,19 @@ async function syncOnce(): Promise<TerrainSession | null> {
     want.add(world.slotAt(centre[0] + cx, centre[1] + cy, centre[2] + cz, true)!)
   }
   const shared = sharedKeys()
+  // The chunks a Quarry Charge burning will blast stay loaded however far you go, so it blasts where it stands at the
+  // fuse's end (store/useQuarry.ts; owner, 2026-12-03: "It would simply disappear without blowing up").
+  for (const c of quarryHooks.burning?.() ?? []) {
+    if (c.plane !== plane) continue
+    for (const b of blastChunkBases(c)) {
+      const k = chunkKey(b)
+      if (!s.surveyedKeys.has(k) && !shared.has(k)) continue
+      // Too far from this field to be a number exactly (a jump of trillions of gibsons): never kept; it fizzles instead.
+      if (exactOffset(b.x, world.origin.x) === null || exactOffset(b.y, world.origin.y) === null || exactOffset(b.z, world.origin.z) === null) continue
+      const off = [b.x - world.origin.x, b.y - world.origin.y, b.z - world.origin.z].map((v) => Number(v / 32n))
+      want.add(world.slotAt(off[0], off[1], off[2], true)!)
+    }
+  }
   for (let cy = -DRAW_RING; cy <= DRAW_RING; cy++) for (let cz = -DRAW_RING; cz <= DRAW_RING; cz++) for (let cx = -DRAW_RING; cx <= DRAW_RING; cx++) {
     const o = world.origin
     const base: ChunkBase = { x: o.x + BigInt(32 * (centre[0] + cx)), y: o.y + BigInt(32 * (centre[1] + cy)), z: o.z + BigInt(32 * (centre[2] + cz)), plane }

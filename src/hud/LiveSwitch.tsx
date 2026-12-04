@@ -15,8 +15,9 @@
  * the line under it, which the closed chip used to say.
  */
 
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useEscape } from '../hooks/useEscape'
+import { setStatusPanel, useCloseOnOutsideTap, useStatusPanelOpen } from './statusPanels'
 import { CircleOff, Radio } from 'lucide-react'
 import { ConfirmModal } from './ConfirmModal'
 import { useCyberspace } from '../store/useCyberspace'
@@ -109,17 +110,23 @@ export function LiveSwitch({ kept = 0 }: { kept?: number }): JSX.Element {
  * LOCAL and LIVE where the chain chip is not drawn: BUILD (the chain chip
  * steps out of BUILD's way), ?nochip=1, and the tour. The LIVE dot alone,
  * 44px, first in the status row; a tap drops the same switch under it, and a
- * tap again, or Esc, closes it. Veiled with the switch until the newcomer
+ * tap again, a tap anywhere else, or Esc, closes it. Veiled with the switch until the newcomer
  * tour reaches publishing.
  */
 export function LiveChip(): JSX.Element {
   const live = useCyberspace((s) => s.live)
   const veil = useRevealClass()
-  const [open, setOpen] = useState(false)
-  useEscape('chip', open, () => setOpen(false))
-  const toggle = (): void => setOpen((o) => !o)
+  // One status-row panel open at a time (hud/statusPanels.ts): opening the switch closes NEARBY or the notices' list.
+  const open = useStatusPanelOpen('live')
+  const close = useCallback(() => setStatusPanel('live', false), [])
+  useEscape('chip', open, close)
+  // A tap anywhere else closes it too (it lies over BUILD's bar while open).
+  const wrap = useRef<HTMLDivElement>(null)
+  useCloseOnOutsideTap(wrap, open, close)
+  useEffect(() => close, [close])
+  const toggle = (): void => setStatusPanel('live', !open)
   return (
-    <div className={`statchip-wrap${open ? ' is-open' : ''}${veil('pad.publish')}`}>
+    <div ref={wrap} className={`statchip-wrap${open ? ' is-open' : ''}${veil('pad.publish')}`}>
       <button
         type="button"
         className="statchip statchip--live chamfered"
@@ -129,7 +136,7 @@ export function LiveChip(): JSX.Element {
         onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); toggle() }}
         onClick={(e) => { if (e.detail === 0) toggle() }}
       ><span className={`livedot ${live ? 'livedot--live' : 'livedot--local'}`} aria-hidden /></button>
-      {open && <div className="explorer__body livechip__drop"><LiveSwitch /></div>}
+      {open && <div className="explorer__body livechip__drop hudplate hudpanel chamfered"><LiveSwitch /></div>}
     </div>
   )
 }

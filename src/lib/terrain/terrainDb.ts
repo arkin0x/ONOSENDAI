@@ -27,7 +27,14 @@
  *   `<owner>|develop|<chunk>`, a key no earlier build reads.
  * - meta: the inventory (counts by block id, the hotbar, the chosen slot, the
  *   Quarry Charges), the first-visit hint's progress, and the Quarry Charge's
- *   drops still floating (never published).
+ *   drops still floating, one row each (`<owner>|drop|...`: carrying a few
+ *   writes only theirs; never published), and the charges still burning,
+ *   `<owner>|charges` (never published), so a reload or another tab finds a
+ *   fuse where it was and its blast happens exactly once. The hotbar's typed slots (a
+ *   shard, an item, a seed, a blueprint: lib/terrain/hotbarSlots.ts) have a
+ *   row of their own, `<owner>|slots`, a key no earlier build reads; the
+ *   inventory row keeps its old shape, `hotbar` a list of numbers, so an
+ *   earlier build still reads its own bar.
  *
  * Nothing here is published. The same promise wrapper as the rest of the app
  * (lib/idb.ts); nothing here knows about zustand.
@@ -36,6 +43,8 @@
 import { openDatabase, putMany, request } from '../idb'
 import { isLayer, type Layer } from './layer'
 import { OPEN_GROUND, storedRevision, type BaseGround } from './groundRevision'
+import type { KeptCharge } from './quarry'
+import { attachHeld, freeSlot, heldFromNewer, heldRow, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
 export const TERRAIN_DB = 'onosendai:terrain'
 export const DB_VERSION = 1
@@ -143,6 +152,12 @@ export interface Inventory {
    * own id instead.
    */
   own?: OwnEntry
+  /**
+   * The typed slots (lib/terrain/hotbarSlots.ts): per slot, what it points at
+   * when it is not a block or a tool, or null. Only where `hotbar` has 0.
+   * Kept under its own key (`<owner>|slots`), never in the inventory row.
+   */
+  held?: Array<HeldEntry | null>
 }
 
 /** A device's entry in the synced inventory, as the TERRAIN row keeps it (lib/inventoryRecord.ts DeviceInventory). */
@@ -183,11 +198,12 @@ export function carriedInto(inv: Inventory, id: number, n = 1): Inventory {
   if (!(id > 0 && id < 255) || !(n > 0)) return inv
   const counts = { ...inv.counts, [id]: (inv.counts[id] ?? 0) + n }
   let hotbar = inv.hotbar
+  // The first slot holding nothing: a typed slot (a shard, an item: hotbarSlots.ts) is not free.
   if (!hotbar.includes(id)) {
-    const free = hotbar.indexOf(0)
+    const free = freeSlot(inv)
     if (free >= 0) { hotbar = [...hotbar]; hotbar[free] = id }
   }
-  const slot = hotbar[inv.slot] === 0 && hotbar.includes(id) ? hotbar.indexOf(id) : inv.slot
+  const slot = slotEmpty(inv, inv.slot) && hotbar.includes(id) ? hotbar.indexOf(id) : inv.slot
   return { ...inv, counts, hotbar, slot }
 }
 
@@ -213,6 +229,11 @@ export function emptyInventory(): Inventory {
  * and the chosen slot following its block. Unchanged when it is already there.
  */
 export function withCompiler(inv: Inventory, how: 'made' | 'granted' = 'made'): Inventory {
+  // The typed slots ride along with the block slots (hotbarSlots.ts shiftWithHeld).
+  return shiftWithHeld(inv, (i) => withCompilerIds(i, how))
+}
+
+function withCompilerIds(inv: Inventory, how: 'made' | 'granted'): Inventory {
   // Made beats granted: a Compiler made by hand is kept whatever the preview switch says.
   const compiler = inv.compiler === 'made' ? 'made' : how
   if (isCompiler(inv.hotbar[0]) && !inv.hotbar.slice(1).some(isCompiler)) return inv.compiler === compiler ? inv : { ...inv, compiler }
@@ -225,6 +246,10 @@ export function withCompiler(inv: Inventory, how: 'made' | 'granted' = 'made'): 
 
 /** The Compiler off the bar (a preview's grant switched off): the block slots shift back. */
 export function withoutCompiler(inv: Inventory): Inventory {
+  return shiftWithHeld(inv, withoutCompilerIds)
+}
+
+function withoutCompilerIds(inv: Inventory): Inventory {
   if (!inv.compiler && !inv.hotbar.some(isCompiler)) return inv
   const blocks = inv.hotbar.filter((id) => !isCompiler(id))
   const hotbar = [...blocks, ...new Array(HOTBAR_SLOTS).fill(0)].slice(0, HOTBAR_SLOTS)
@@ -242,6 +267,10 @@ export function withoutCompiler(inv: Inventory): Inventory {
  * following what it held. Unchanged but for the count when already there.
  */
 export function withCharges(inv: Inventory, charges: number): Inventory {
+  return shiftWithHeld(inv, (i) => withChargesIds(i, charges))
+}
+
+function withChargesIds(inv: Inventory, charges: number): Inventory {
   const n = Math.max(0, Math.floor(charges))
   const at = isCompiler(inv.hotbar[0]) ? 1 : 0
   if (inv.hotbar[at] === QUARRY_ID && inv.hotbar.indexOf(QUARRY_ID) === at && inv.hotbar.lastIndexOf(QUARRY_ID) === at) return inv.charges === n ? inv : { ...inv, charges: n }
@@ -276,7 +305,9 @@ export interface Kept {
 const pad = (n: number): string => n.toString().padStart(12, '0')
 export const opKey = (owner: string, seq: number): string => `${owner}|${pad(seq)}`
 export const chunkRowKey = (owner: string, chunk: string): string => `${owner}|${chunk}`
-const metaKey = (owner: string, what: 'inventory' | 'hint' | 'drops'): string => `${owner}|${what}`
+const metaKey = (owner: string, what: 'inventory' | 'hint' | 'drops' | 'slots' | 'charges'): string => `${owner}|${what}`
+/** Where the hotbar's typed slots are kept (hotbarSlots.ts): a key of their own, so the inventory row keeps its old shape. */
+export const slotsKey = (owner: string): string => metaKey(owner, 'slots')
 
 export function openTerrainDb(timeoutMs: number = OPEN_TIMEOUT_MS): Promise<IDBDatabase> {
   const opening = openDatabase(TERRAIN_DB, DB_VERSION, [
@@ -326,6 +357,38 @@ export function tidyInventory(v: unknown): Inventory {
 }
 
 /**
+ * The inventory as kept: the old row read as it always was (blocks and
+ * tools, tidyInventory), then the typed slots from their own row put back
+ * where the old row has 0 (hotbarSlots.ts attachHeld). The old row is only
+ * read here, never rewritten into another shape.
+ */
+export function keptInventory(row: unknown, slots: unknown): Inventory {
+  return attachHeld(tidyInventory(row), tidyHeld(slots))
+}
+
+/** Identities whose slots row a later build kept (another version): this build reads it as no typed slots and never writes it. */
+const newerSlots = new Set<string>()
+
+/** Whether `owner`'s slots row was kept by a later build, so typed slots cannot be changed here (TO SLOT says so). */
+export function slotsFromNewer(owner: string): boolean {
+  return newerSlots.has(owner)
+}
+
+/** Note what the slots row read for `owner` was: a later version's is left alone from now on. */
+function noteSlots(owner: string, slots: unknown): void {
+  if (heldFromNewer(slots)) newerSlots.add(owner)
+  else newerSlots.delete(owner)
+}
+
+/** The meta rows an inventory is kept as: the old row in its old shape (no typed slots in it), and the typed slots' own row when there are any (never over a later build's). */
+function inventoryRows(owner: string, inv: Inventory): Array<{ key: string; value: unknown }> {
+  const { held: _held, ...row } = inv
+  void _held
+  const slots = newerSlots.has(owner) ? null : heldRow(inv)
+  return slots ? [{ key: metaKey(owner, 'inventory'), value: row }, { key: slotsKey(owner), value: slots }] : [{ key: metaKey(owner, 'inventory'), value: row }]
+}
+
+/**
  * What one identity kept for the chunks of one visit (their keys), read row
  * by row, so a visit costs the same however much the identity built
  * elsewhere. The log comes back in order; `nextSeq` is past the identity's
@@ -334,22 +397,24 @@ export function tidyInventory(v: unknown): Inventory {
 export async function readKept(db: IDBDatabase, owner: string, chunks: readonly string[]): Promise<Kept> {
   const tx = db.transaction([OPS, LAYERS, SURVEYED, META], 'readonly')
   const opsIndex = tx.objectStore(OPS).index(BY_OWNER_CHUNK)
-  const [opLists, layers, surveyed, inv, hint, last] = await Promise.all([
+  const [opLists, layers, surveyed, inv, slots, hint, last] = await Promise.all([
     Promise.all(chunks.map((c) => request(opsIndex.getAll([owner, c])) as Promise<OpRow[]>)),
     Promise.all(chunks.map((c) => request(tx.objectStore(LAYERS).get(chunkRowKey(owner, c))) as Promise<LayerRow | undefined>)),
     Promise.all(chunks.map((c) => request(tx.objectStore(SURVEYED).get(chunkRowKey(owner, c))) as Promise<SurveyedRow | undefined>)),
     request(tx.objectStore(META).get(metaKey(owner, 'inventory'))) as Promise<{ value?: unknown } | undefined>,
+    request(tx.objectStore(META).get(slotsKey(owner))) as Promise<{ value?: unknown } | undefined>,
     request(tx.objectStore(META).get(metaKey(owner, 'hint'))) as Promise<{ value?: unknown } | undefined>,
     // The identity's newest op key: rowKeys are owner|seq, padded, so the last in the owner's range is the newest.
     request(tx.objectStore(OPS).openCursor(IDBKeyRange.bound(`${owner}|`, `${owner}|~`), 'prev')) as Promise<IDBCursorWithValue | null>,
   ])
   const ops = opLists.flat()
+  noteSlots(owner, slots?.value)
   const lastSeq = last && typeof (last.value as OpRow).seq === 'number' ? (last.value as OpRow).seq : 0
   return {
     ops: ops.filter((o) => typeof o.chunk === 'string' && Number.isInteger(o.cell) && Number.isInteger(o.id) && Number.isInteger(o.seq)).sort((a, b) => a.seq - b.seq),
     layers: layers.filter((l): l is LayerRow => !!l && typeof l.chunk === 'string' && isLayer(l.layer)),
     surveyed: surveyed.filter((r): r is SurveyedRow => !!r && typeof r.chunk === 'string'),
-    inventory: tidyInventory(inv?.value),
+    inventory: keptInventory(inv?.value, slots?.value),
     hint: typeof hint?.value === 'number' ? hint.value : 0,
     nextSeq: lastSeq + 1,
   }
@@ -366,14 +431,16 @@ export async function readKept(db: IDBDatabase, owner: string, chunks: readonly 
  */
 export async function readOwner(db: IDBDatabase, owner: string): Promise<{ surveyed: string[]; revisions: Map<string, ChunkSurvey>; unknown: string[]; inventory: Inventory; hint: number; nextSeq: number }> {
   const tx = db.transaction([OPS, SURVEYED, META], 'readonly')
-  const [rows, develops, inv, hint, last] = await Promise.all([
+  const [rows, develops, inv, slots, hint, last] = await Promise.all([
     request(tx.objectStore(SURVEYED).index(BY_OWNER).getAll(owner)) as Promise<SurveyedRow[]>,
     request(tx.objectStore(META).getAll(IDBKeyRange.bound(developPrefix(owner), `${developPrefix(owner)}~`))) as Promise<Array<{ key: string; value?: unknown }>>,
     request(tx.objectStore(META).get(metaKey(owner, 'inventory'))) as Promise<{ value?: unknown } | undefined>,
+    request(tx.objectStore(META).get(slotsKey(owner))) as Promise<{ value?: unknown } | undefined>,
     request(tx.objectStore(META).get(metaKey(owner, 'hint'))) as Promise<{ value?: unknown } | undefined>,
     request(tx.objectStore(OPS).openCursor(IDBKeyRange.bound(`${owner}|`, `${owner}|~`), 'prev')) as Promise<IDBCursorWithValue | null>,
   ])
   const lastSeq = last && typeof (last.value as OpRow).seq === 'number' ? (last.value as OpRow).seq : 0
+  noteSlots(owner, slots?.value)
   const revisions = new Map<string, ChunkSurvey>()
   const unknown = new Set<string>()
   const surveyed = new Set<string>()
@@ -396,7 +463,7 @@ export async function readOwner(db: IDBDatabase, owner: string): Promise<{ surve
     surveyed: [...surveyed],
     revisions,
     unknown: [...unknown],
-    inventory: tidyInventory(inv?.value),
+    inventory: keptInventory(inv?.value, slots?.value),
     hint: typeof hint?.value === 'number' ? hint.value : 0,
     nextSeq: lastSeq + 1,
   }
@@ -428,31 +495,159 @@ export function writeSurveyed(db: IDBDatabase, owner: string, chunk: string, t: 
 }
 
 export function writeInventory(db: IDBDatabase, owner: string, inv: Inventory): Promise<void> {
-  return putMany(db, META, [{ key: metaKey(owner, 'inventory'), value: inv }])
+  return putMany(db, META, inventoryRows(owner, inv))
 }
+
+/** What a drop row needs of a drop: its cell's key, its kind and when it evaporates (lib/terrain/quarry.ts Drop). */
+interface DropLike { key: string; id: number; expires: number }
+
+/** Where one drop is kept: its own row, `<owner>|drop|<cell>|<kind>|<evaporates>`, so carrying a few touches only theirs. */
+export const dropRowKey = (owner: string, d: DropLike): string => `${owner}|drop|${d.key}|${d.id}|${d.expires}`
+/** Every drop row of one identity, and none of anyone else's (nor the old one-row list, `<owner>|drops`). */
+const dropRange = (owner: string): IDBKeyRange => IDBKeyRange.bound(`${owner}|drop|`, `${owner}|drop|\uffff`)
 
 /**
  * The Quarry Charge's drops one identity has floating (lib/terrain/quarry.ts),
- * as one row: kept on this device only, never published, so a reload within
- * their ten minutes finds them where they were. Read back raw: the caller
- * tidies them (quarry.ts tidyDrops).
+ * one row each (owner, 2026-12-03: picking up a few writes only those, not
+ * every drop still floating, which made the frames drop with many left over):
+ * kept on this device only, never published, so a reload within their ten
+ * minutes finds them where they were. Read back raw: the caller tidies them
+ * (quarry.ts tidyDrops). Drops an earlier build kept as one list
+ * (`<owner>|drops`) are read too, and moved to rows of their own.
  */
 export async function readDrops(db: IDBDatabase, owner: string): Promise<unknown> {
-  const row = await request(db.transaction(META, 'readonly').objectStore(META).get(metaKey(owner, 'drops'))) as { value?: unknown } | undefined
-  return row?.value
-}
-
-export function writeDrops(db: IDBDatabase, owner: string, drops: readonly unknown[]): Promise<void> {
-  return putMany(db, META, [{ key: metaKey(owner, 'drops'), value: drops }])
+  const tx = db.transaction(META, 'readonly')
+  const store = tx.objectStore(META)
+  const [old, rows] = await Promise.all([
+    request(store.get(metaKey(owner, 'drops'))) as Promise<{ value?: unknown } | undefined>,
+    request(store.getAll(dropRange(owner))) as Promise<Array<{ value?: unknown }>>,
+  ])
+  const out = rows.map((r) => r.value)
+  const list = Array.isArray(old?.value) ? old.value : null
+  if (old) void moveOldDrops(db, owner, list ?? [], Date.now()).catch(() => { /* read again next time */ })
+  return list ? [...list, ...out] : out
 }
 
 /**
- * The inventory and the drops, in one transaction (review of #952): a drop
- * collected is carried and gone together, so a crash between the two can
- * never leave it both carried and still floating.
+ * The old one-row list moved to rows of their own, in one transaction: well-formed drops still floating only (one
+ * evaporated is never copied into a row; the caller tidies again).
  */
-export function writeInventoryAndDrops(db: IDBDatabase, owner: string, inv: Inventory, drops: readonly unknown[]): Promise<void> {
-  return putMany(db, META, [{ key: metaKey(owner, 'inventory'), value: inv }, { key: metaKey(owner, 'drops'), value: drops }])
+function moveOldDrops(db: IDBDatabase, owner: string, list: readonly unknown[], now: number): Promise<void> {
+  const ok = list.filter((d): d is DropLike => !!d && typeof d === 'object' && typeof (d as DropLike).key === 'string' && typeof (d as DropLike).id === 'number' && typeof (d as DropLike).expires === 'number' && (d as DropLike).expires > now)
+  return changeDrops(db, owner, ok, [], null, true)
+}
+
+/**
+ * Every drop row of one identity deleted but these (a field's read, tidied: what evaporated, was malformed or was
+ * collected is let go), in one transaction. Rows written after it (a later blast's) are not touched: their
+ * transactions come after this one.
+ */
+export function keepOnlyDrops(db: IDBDatabase, owner: string, keep: readonly DropLike[]): Promise<void> {
+  const wanted = new Set(keep.map((d) => dropRowKey(owner, d)))
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(META, 'readwrite')
+    const store = tx.objectStore(META)
+    const keys = store.getAllKeys(dropRange(owner))
+    keys.onsuccess = () => { for (const k of keys.result as string[]) if (!wanted.has(k)) store.delete(k) }
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'))
+  })
+}
+
+/** Drop rows put and deleted, the inventory rows with them when given, and the old list let go when asked: one transaction. */
+function changeDrops(db: IDBDatabase, owner: string, add: readonly DropLike[], gone: readonly DropLike[], inv: Inventory | null, dropOld = false): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(META, 'readwrite')
+    const store = tx.objectStore(META)
+    for (const d of gone) store.delete(dropRowKey(owner, d))
+    for (const d of add) store.put({ key: dropRowKey(owner, d), value: d })
+    if (inv) for (const row of inventoryRows(owner, inv)) store.put(row)
+    if (dropOld) store.delete(metaKey(owner, 'drops'))
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'))
+  })
+}
+
+/** New drops kept (a blast's), each in its own row. */
+export function addDrops(db: IDBDatabase, owner: string, drops: readonly DropLike[]): Promise<void> {
+  return drops.length ? changeDrops(db, owner, drops, [], null) : Promise.resolve()
+}
+
+/** Drops let go (evaporated, or found collected), their rows alone. */
+export function removeDrops(db: IDBDatabase, owner: string, drops: readonly DropLike[]): Promise<void> {
+  return drops.length ? changeDrops(db, owner, [], drops, null) : Promise.resolve()
+}
+
+/**
+ * Drops carried: the inventory written and their rows deleted, in one
+ * transaction (review of #952), so a crash between the two can never leave a
+ * drop both carried and still floating. Touches only the drops carried.
+ */
+export function carryDrops(db: IDBDatabase, owner: string, inv: Inventory, gone: readonly DropLike[]): Promise<void> {
+  return changeDrops(db, owner, [], gone, inv)
+}
+
+/** Every drop of one identity replaced by these, in one transaction (the rows read and rewritten: not for a pickup). */
+export async function writeDrops(db: IDBDatabase, owner: string, drops: readonly DropLike[]): Promise<void> {
+  const keys = await request(db.transaction(META, 'readonly').objectStore(META).getAllKeys(dropRange(owner))) as string[]
+  const keep = new Set(drops.map((d) => dropRowKey(owner, d)))
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(META, 'readwrite')
+    const store = tx.objectStore(META)
+    for (const k of keys) if (!keep.has(k)) store.delete(k)
+    for (const d of drops) store.put({ key: dropRowKey(owner, d), value: d })
+    store.delete(metaKey(owner, 'drops'))
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'))
+  })
+}
+
+/** The charges one identity has burning, raw: the caller tidies them (quarry.ts tidyKeptCharges). */
+export async function readCharges(db: IDBDatabase, owner: string): Promise<unknown> {
+  const row = await request(db.transaction(META, 'readonly').objectStore(META).get(metaKey(owner, 'charges'))) as { value?: unknown } | undefined
+  return row?.value
+}
+
+/**
+ * Change the charges row in one transaction, from the row as stored now (another tab may have written it since this one
+ * read it). `f` gets the stored list and gives the new one, or null to leave it. Resolves to what `f` returned.
+ */
+function updateCharges<T>(db: IDBDatabase, owner: string, f: (stored: unknown[]) => { next: unknown[] | null; out: T }): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(META, 'readwrite')
+    const store = tx.objectStore(META)
+    const key = metaKey(owner, 'charges')
+    let out: T
+    const get = store.get(key)
+    get.onsuccess = () => {
+      const v = (get.result as { value?: unknown } | undefined)?.value
+      const r = f(Array.isArray(v) ? v : [])
+      out = r.out
+      if (r.next) store.put({ key, value: r.next })
+    }
+    tx.oncomplete = () => resolve(out)
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'))
+  })
+}
+
+/** Keep a charge just armed beside the others burning. */
+export function addCharge(db: IDBDatabase, owner: string, charge: KeptCharge): Promise<void> {
+  return updateCharges(db, owner, (stored) => ({ next: [...stored.filter((c) => (c as KeptCharge | null)?.key !== charge.key), charge], out: undefined }))
+}
+
+/**
+ * Take a charge out of the row, by key, in one transaction: true when it was there. Its blast goes ahead only then, so
+ * of two tabs holding the same charge (one reloaded mid-fuse) exactly one blasts it.
+ */
+export function takeCharge(db: IDBDatabase, owner: string, key: string): Promise<boolean> {
+  return updateCharges(db, owner, (stored) => {
+    const left = stored.filter((c) => (c as KeptCharge | null)?.key !== key)
+    return left.length === stored.length ? { next: null, out: false } : { next: left, out: true }
+  })
 }
 
 export function writeHint(db: IDBDatabase, owner: string, step: number): Promise<void> {

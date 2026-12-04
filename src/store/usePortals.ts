@@ -374,10 +374,16 @@ export function moveInFlight(cs = useCyberspace.getState()): boolean {
   return cs.cloud.status !== 'idle' && cs.cloud.status !== 'error' && (cs.cloud.job !== null || cs.cloud.quote !== null)
 }
 
-/** What WALK is re-entered with after a portal's hop, so the scene opens in WALK as it was left. Replaced in tests. */
-let rewalk: () => void = () => {
-  void import('./padMode').then((m) => m.enterWalk({ noFall: true }))
+/**
+ * What WALK is re-entered with after a portal's hop, so the scene opens in WALK as it was left; past the tour MAIN, which
+ * walks, never WALK as a mode of its own (owner, 2026-12-03: only MAIN and VIEW). Replaced in tests.
+ */
+export async function walkAgainAfterPortal(): Promise<void> {
+  const [m, o] = await Promise.all([import('./padMode'), import('./modeOrder')])
+  if (o.customModesApply()) m.enterTerrainMode()
+  else m.enterWalk({ noFall: true })
 }
+let rewalk: () => void = () => { void walkAgainAfterPortal() }
 export function setRewalk(fn: () => void): void { rewalk = fn }
 
 /**

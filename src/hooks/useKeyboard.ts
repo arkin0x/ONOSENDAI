@@ -4,7 +4,7 @@
  * Movement keys drive the *cursor*, expressed in screen directions and
  * resolved to world axes through the current view, so W is always "away from
  * you" in any of the 24 axis-aligned orientations. Nothing costs a proof
- * until Space commits the hop.
+ * until HOP HERE commits the hop (Enter held in VIEW, or Shift+Enter at once).
  *
  * WALK has its own keys, first-person style (lib/walkKeys.ts): W forward,
  * S back, A and D sideways, Space or R up, C or F down, every press a step
@@ -43,13 +43,16 @@ import { useWalk } from '../store/useWalk'
 import { viewVerticalKey, walkHeldDir, walkMove } from '../lib/walkKeys'
 import { holdEnd, holdReleaseAll, holdStart } from '../store/walkHold'
 import { addWalkInputCloser, setWalkMenuCovering, walkMenuCovering } from '../store/walkInput'
-import { canFly, useViewFly } from '../lib/viewFly'
+import { canFly, stopFlyHere, useViewFly } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
-import { buildToScan, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, scanToHop, viewToAvatar } from '../store/padMode'
+import { buildToScan, currentPadMode, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, viewToAvatar } from '../store/padMode'
 import { toggleMenuOpen } from './useMenuOpen'
 import { scanBuying, scanSpace, useScan } from '../store/useScan'
 import { useTerrain } from '../store/useTerrain'
 import { enterTerrainMode } from '../store/padMode'
+import { oldKeyAnswer, toggleScanVisor, viewKey } from '../store/viewToggle'
+import { customModesApply } from '../store/modeOrder'
+import { commitHopHoldNow, releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
 import { showRoomHere } from '../store/useRoomOutline'
 
@@ -175,7 +178,9 @@ export function walkCancel(): void {
   const walk = useWalk.getState()
   // Mid-ride, STOP cancels the ride: back on the boarding spot (useWalk stopPressed).
   if (walk.behind > 0 || walk.open !== null || walk.falling || walk.riding || useCyberspace.getState().proof.status === 'computing') walk.stopPressed()
-  else if (!inRing('walk')) leaveWalk()
+  // With nothing to stop: on the teaching list back to HOP, its way out of WALK; past the tour there is no HOP to drop
+  // into (owner, 2026-12-03: only MAIN and VIEW), so X stays where you are.
+  else if (!customModesApply() && !inRing('walk')) leaveWalk()
 }
 
 /** Space (forward) or Shift (back) let go in VIEW: the fly that key drove stops, a different one held keeps its own. */
@@ -195,7 +200,16 @@ const rotateHeld = new Set<string>()
 /** The window lost focus: no keyup will come for a held Space or Shift, or a held rotate key. */
 function flyKeysReleased(): void {
   useViewFly.getState().setKey(0)
+  // A held Enter's hop: no keyup will come, so the hold ends with nothing sent.
+  releaseHopHold()
   rotateHeld.clear()
+}
+
+/** Whether something covers VIEW's hop panel: a dialog or sheet over the scene, or NO HUD hiding the HUD. */
+export function hopHoldCovered(): boolean {
+  if (modalUp() || useTerrain.getState().sheet) return true
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return false
+  return document.querySelector('[aria-modal="true"], .app--nohud') !== null
 }
 
 export function useKeyboard(): void {
@@ -277,12 +291,18 @@ export function useKeyboard(): void {
       // out of it to HOP, as the mode button does from SCAN.
       if (event.code === 'KeyN') {
         event.preventDefault()
+        // N from anywhere (owner, 2026-12-03; PROPOSAL-v2.md 2.2): from MAIN it opens VIEW with SCAN on; in VIEW it
+        // turns SCAN's visor on or off and VIEW stays (store/viewToggle.ts toggleScanVisor).
+        if (useTerrain.getState().active || scanning) { if (!event.repeat) toggleScanVisor(); return }
+        // Past the tour N is only VIEW's visor (owner, 2026-12-03: "there should only be 2 modes"): in a VIEW (a placing
+        // session's included) it turns SCAN on or off, and anywhere else it does nothing, never a SCAN mode of its own.
+        if (customModesApply()) { if (!event.repeat && store.viewing() && !building) toggleScanVisor(); return }
         // WALK is left by its own keys and buttons, back to the mode it came from.
         if (store.walking) return
-        if (scanning) scanToHop()
-        else if (building) buildToScan()
+        if (building) buildToScan()
         // From HOP only where the mode button stands: nothing lined up, placing or proving.
-        else if (store.viewing() || (store.atHead() && store.plan === null && store.proof.status !== 'computing'
+        else if (store.viewing()) toggleScanVisor()
+        else if ((store.atHead() && store.plan === null && store.proof.status !== 'computing'
           && !useShards.getState().pending && store.cursor.x === store.position.x && store.cursor.y === store.position.y && store.cursor.z === store.position.z)) useScan.getState().enter()
         return
       }
@@ -292,6 +312,10 @@ export function useKeyboard(): void {
       // CANCEL's (or Escape's) to end, not a letter's.
       if (event.code === 'KeyB') {
         event.preventDefault()
+        // Only MAIN and VIEW now (owner, 2026-12-03): B answers with where building went, and leaves a BUILD still up.
+        // Past the tour B never opens or leaves a BUILD mode, from any mode (owner, 2026-12-03: the old keys "still
+        // activate them"): it only answers.
+        if (customModesApply()) { if (!event.repeat) oldKeyAnswer('KeyB'); return }
         useBuilder.getState().toggle()
         return
       }
@@ -306,6 +330,15 @@ export function useKeyboard(): void {
       }
 
       // T: TERRAIN from any mode, switched off in MODES too, as every mode's key (store/padMode.ts enterTerrainMode); not for newcomers, in the tour, /demo or TV.
+      if (event.code === 'KeyT' && customModesApply()) {
+        // MAIN is TERRAIN now (owner, 2026-12-03): T is no mode key past the tour (it is to open SAVED). In MAIN and
+        // VIEW it changes nothing; anywhere else it is MAIN.
+        event.preventDefault()
+        if (event.repeat) return
+        const now = currentPadMode()
+        if (now !== 'terrain' && now !== 'view' && now !== 'scan') enterTerrainMode()
+        return
+      }
       if (event.code === 'KeyT' && !useTerrain.getState().active) {
         event.preventDefault()
         if (!event.repeat) enterTerrainMode()
@@ -316,16 +349,36 @@ export function useKeyboard(): void {
       // off in MODES or not, as B and N go (store/padMode.ts hotkeyMode,
       // modeKeyAllowed). A held key goes once.
       const hotkey = MODE_HOTKEYS[event.code]
+      // H and Y in MAIN and VIEW (owner, 2026-12-03: only the two): an answer with where the thing went. H opens VIEW
+      // from MAIN too, where HOP HERE is. V stays VIEW's key.
+      // Past the tour from any mode, not only MAIN and VIEW: H and Y never reach HOP or WALK as modes.
+      if (hotkey && hotkey !== 'view' && !event.shiftKey && customModesApply()) {
+        event.preventDefault()
+        if (event.repeat) return
+        if (hotkey === 'hop' && currentPadMode() === 'terrain') viewKey(hotkeyMode)
+        oldKeyAnswer(event.code)
+        return
+      }
       if (hotkey && !event.shiftKey) {
         event.preventDefault()
-        if (!event.repeat) hotkeyMode(hotkey)
+        // V in a VIEW opened from MAIN goes back to MAIN, as the lit VIEW does (store/viewToggle.ts viewKey). H in MAIN
+        // opens VIEW too: HOP is VIEW's button now, not a mode to go to from MAIN (owner, 2026-12-03).
+        const asView = hotkey === 'view' || (hotkey === 'hop' && useTerrain.getState().active)
+        if (!event.repeat) { if (asView) viewKey(hotkeyMode); else hotkeyMode(hotkey) }
         return
       }
 
       if (event.code === 'Tab') {
         // Inside the deploy bar Tab walks its controls, bringing each card into view (hud/deploy/DeployCards.tsx).
         if ((event.target as HTMLElement | null)?.closest?.('.deploybar')) return
+        // A dialog or sheet open (the BAG, a modal), or the focus inside a dialog, menu or tab row: Tab is the
+        // browser's, walking the focus, and changes no mode (as U and O step aside: modalUp).
+        if (modalUp() || (event.target as HTMLElement | null)?.closest?.('[role="dialog"], [aria-modal="true"], [role="menu"], [role="tablist"]')) return
         event.preventDefault()
+        // Tab is VIEW's key with V (owner, 2026-12-03, PROPOSAL-v2 "TAB or VIEW"): MAIN into VIEW and any VIEW back to
+        // MAIN. Elsewhere it steps the view back, as the view menu's BACK does.
+        const now = currentPadMode()
+        if (now === 'terrain' || now === 'view' || now === 'scan') { if (!event.repeat) viewKey(hotkeyMode); return }
         store.popView()
         return
       }
@@ -361,20 +414,42 @@ export function useKeyboard(): void {
         return
       }
 
+      // HOP HERE on Enter (owner, 2026-12-03: "the hold-to-hop key should be ENTER and spacebar can be the forward key
+      // for VIEW mode"; PROPOSAL-v2.md 2.1; store/hopHold.ts): held in VIEW, the bar fills over three seconds and a
+      // full bar hops to the cursor (or opens HOSAKA's card for a paid route); let go early and nothing happens.
+      // Shift+Enter commits at once, through the same checks: the bar taken as full, held or not. A field and a
+      // focused control kept Enter above (the chat's send, a dialog's button); here, nothing while a dialog or sheet is
+      // over the scene, under NO HUD, while something is being placed, in BUILD or with SCAN's visor on.
+      if (event.key === 'Enter' || event.code === 'Enter' || event.code === 'NumpadEnter') {
+        if (!store.viewing() || building || scanning || useShards.getState().pending) return
+        event.preventDefault()
+        if (event.repeat || hopHoldCovered()) return
+        // Shift flew the view back from its own press (below): the commit stops that drift where it is, so it
+        // never settles after the hop and lands the cursor (review of #1110, 3).
+        if (event.shiftKey) {
+          flyKeyUp(-1)
+          if (startHopHold(Date.now(), 'key')) { stopFlyHere(); commitHopHoldNow() }
+          return
+        }
+        startHopHold(Date.now(), 'key')
+        return
+      }
+
       // Commit the cursor's hop: the only key that costs a proof. While
       // deploying, Space places the shard at the cursor instead of moving.
       if (event.code === 'Space') {
         event.preventDefault()
         if (useShards.getState().pending) { void useShards.getState().deploy(); return }
-        // In VIEW, Space flies the view forward while held, the way the camera
-        // faces (arkinox, 2026-11-11), as the Forward button does; it never
-        // commits there. R and F are FAR and NEAR again, a cell at a time.
+        // In VIEW Space flies the view forward (owner, 2026-12-03: "spacebar can be the forward key for VIEW mode");
+        // HOP HERE is Enter held (above). Space never hops.
         if (flies) { useViewFly.getState().setKey(1); return }
         // In SCAN, Space is a tap of the SCAN button; a HOSAKA height takes
         // two presses, CONFIRM with the price and then pay (store/useScan.ts scanSpace).
         if (scanning) { scanSpace(event.repeat); return }
         // Building never moves you: with nothing to place, Space does nothing.
         if (building) return
+        // Past the tour there is no one-tap commit (review of #1093): the hop is Enter held in VIEW.
+        if (customModesApply()) return
         // The next action, as the button names it: HOSAKA's step brings up the
         // card first (Space again goes); too far does nothing; the rest commit.
         const next = nextAction()
@@ -469,7 +544,7 @@ export function useKeyboard(): void {
       // R and F travel along the axis perpendicular to the screen, which is
       // otherwise unreachable without rotating the view first. FAR and NEAR,
       // one cell at a time, in VIEW as everywhere else (arkinox, 2026-11-11:
-      // "R = FAR, F = NEAR again"); flying the view is Space and Shift now.
+      // "R = FAR, F = NEAR again"); flying the view is the fly buttons, Space (forward) and Shift (back) in VIEW; Enter held is HOP HERE.
       if (event.code === 'KeyR' || event.code === 'KeyF') {
         event.preventDefault()
         // In WALK R and F are up and down, answered above.
@@ -481,11 +556,26 @@ export function useKeyboard(): void {
       // Which rotate keys are held, so Shift can fly only when none is.
       if (ROTATE_KEYS[event.code]) rotateHeld.add(event.code)
 
+      // Shift pressed while Enter holds HOP HERE: Shift+Enter, the hop at once (review of #1110, 1). A keyboard sends
+      // only Enter's repeats while it is down, never a second Enter with Shift, so the Shift press is the commit
+      // itself, and it does not fly: a back fly would move the cursor and cancel the hold.
+      if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight') && !event.repeat) {
+        const hold = useHopHold.getState()
+        if (hold.phase === 'holding' && hold.via === 'key') {
+          event.preventDefault()
+          commitHopHoldNow()
+          return
+        }
+      }
+
       // In VIEW, Shift flies the view backward while held (arkinox, 2026-11-11),
       // as the Back button does. Not while a rotate key is down: Shift with
       // W A S D rotates (below), and a rotate must not also drift the view back.
       if ((event.code === 'ShiftLeft' || event.code === 'ShiftRight') && flies && rotateHeld.size === 0) {
         event.preventDefault()
+        // Only the first press flies: Windows and Linux repeat a held Shift, and a repeat after Shift+Enter or a
+        // Shift commit would start the back fly again and land the cursor on release (review of #1110, round 2).
+        if (event.repeat) return
         useViewFly.getState().setKey(-1)
         return
       }
@@ -519,6 +609,8 @@ export function useKeyboard(): void {
       if (ROTATE_KEYS[event.code]) rotateHeld.delete(event.code)
       // Space or Shift let go: VIEW's fly from that key stops.
       if (event.code === 'Space') flyKeyUp(1)
+      // Enter let go: HOP HERE's hold ends, and before a full bar nothing happens.
+      if (event.code === 'Enter' || event.code === 'NumpadEnter' || event.key === 'Enter') releaseHopHold()
       if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') flyKeyUp(-1)
       // A button with focus activates on Space's keyup: in WALK that Space
       // was a step up, not a press of the button.

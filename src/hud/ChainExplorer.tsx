@@ -49,6 +49,8 @@
  * head, and the chip is the same size with it and without.
  */
 
+// One status-row panel open at a time: the explorer's flag is wired to the others there.
+import './statusPanels'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, GitMerge, Link2, MessageCircle, RefreshCw, TriangleAlert, Upload, type LucideIcon } from 'lucide-react'
 import { LiveChip, LiveSwitch } from './LiveSwitch'
@@ -62,6 +64,7 @@ import { CopyValue } from './ui/CopyValue'
 import { formatAgo, formatStamp, shortHex } from '../lib/time'
 import { useCyberspace, type CyberspaceState } from '../store/useCyberspace'
 import { useReleaseGate } from '../lib/release'
+import { unsentOf } from '../lib/unsent'
 import { actionKind, actionLabel } from '../lib/events'
 import { nip19 } from 'nostr-tools'
 import { ConfirmModal } from './ConfirmModal'
@@ -206,14 +209,9 @@ export function ChainChipMarks({ fill, live, veil = '' }: { fill: number; live: 
   )
 }
 
-/** Unpublished events of the chain in hand, counted once per change of the chain or its publish states. */
-let keptMemo: { events: unknown; published: unknown; count: number } | null = null
+/** Unpublished events of the chain in hand: the backlog as it is kept while the chain grows (lib/unsent.ts), not a count over the whole chain at every step. */
 function keptHere(events: CyberspaceState['events'], published: CyberspaceState['published']): number {
-  if (keptMemo && keptMemo.events === events && keptMemo.published === published) return keptMemo.count
-  let count = 0
-  for (const e of events) if (published[e.id] !== 'ok') count++
-  keptMemo = { events, published, count }
-  return count
+  return unsentOf(events, published).length
 }
 
 /**
@@ -502,12 +500,12 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
       ))}
 
       {open && !action && (
-        <div className="explorer__body">
+        <div className="explorer__body hudplate hudpanel chamfered">
           <LiveSwitch kept={chipState.startsWith('local:') ? Number(chipState.slice(6)) : 0} />
         </div>
       )}
       {open && action && (
-        <div className={`explorer__body ${atHead || building ? '' : 'is-history'}`}>
+        <div className={`explorer__body hudplate hudpanel chamfered${atHead || building ? '' : ' is-history'}`}>
           {/* The counts the closed chip no longer prints, first, as mocked. */}
           <div className="explorer__count">
             <b>{(index + 1).toLocaleString('en-US')} / {actions.length.toLocaleString('en-US')}</b>

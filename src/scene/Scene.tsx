@@ -126,6 +126,7 @@ import { CAMERA_FAR, CAMERA_NEAR, FOV, ORBIT_MAX_DISTANCE, ORBIT_MIN_DISTANCE } 
 import { headlampReach, headlampUniforms } from './headlamp'
 import { lineFade } from './nearFade'
 import { COMPOSER_SAMPLES, useComposerBufferType } from './composerBudget'
+import { viewDpr } from './renderBudget'
 import './radialFog'
 import { fogFar, fogNear, stepFog, type FogState, type FogView } from './fog'
 import { cameraNear, nextReach, orbitMaxDistance, stepOrbitLimit, useDrawReach } from './buildZoom'
@@ -1528,7 +1529,8 @@ export const Scene = memo(function Scene(): JSX.Element {
       className="scene-view"
       camera={{ fov: FOV, position: [0, 0, START_DISTANCE], near: CAMERA_NEAR, far: CAMERA_FAR }}
       // The stream draws at the capture's ratio, 1 to 1.5 (lib/tv/broadcast): a predictable picture and cost.
-      dpr={isBroadcast() ? broadcastDpr() : [1, 2]}
+      // A touch screen at 1 to 1.5, as its frames allow (renderBudget.ts, frameDriver.tsx); a desktop at 1 to 2.
+      dpr={isBroadcast() ? broadcastDpr() : viewDpr()}
       // high-performance: ask for the discrete GPU and against power-save
       // clocking, so a visually quiet frame still ships on time.
       // No antialias on the canvas itself: every frame is drawn by the

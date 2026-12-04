@@ -15,7 +15,8 @@
  * cursor brought along, and never in BUILD, WALK or SCAN, which have their own.
  * Not in VIEW with a finger either (owner, 2026-12-03, the touch cursor in
  * VIEW: drag looks, pinch zooms, a tap puts the cursor; hooks/useViewTouch.ts):
- * the screen is the scene's there. Space and Shift still fly.
+ * the screen is the scene's there. Shift still flies back. Space is HOP HERE in VIEW now (store/hopHold.ts), so
+ * forward has no key of its own and shows none (review of #1093).
  */
 
 import { useEffect, type PointerEvent as ReactPointerEvent } from 'react'
@@ -84,7 +85,8 @@ export function ViewFlyButtons(): JSX.Element | null {
         <button className="flyorb flyorb--fwd" title="Hold to fly forward, the way the camera faces (Space)" aria-label="Fly forward" {...flyHold('button', 1)}>
           <ForwardArrow3D size={24} />
         </button>
-        {/* The key that does the same, in VIEW's yellow (arkinox, 2026-11-11). */}
+        {/* The key that does the same, in VIEW's yellow (arkinox, 2026-11-11). Space flies forward again (owner,
+            2026-12-03: "the hold-to-hop key should be ENTER and spacebar can be the forward key for VIEW mode"). */}
         <span className="flyorb__key" aria-hidden>SPACE</span>
       </div>
       <div className="flyorb__row">

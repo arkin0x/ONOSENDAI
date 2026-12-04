@@ -2051,7 +2051,7 @@ describe('follow-ups of #576', () => {
     putBack.push(() => { index.getAll = realGetAll })
   }
 
-  it('held moves are free once the rows answer again, with the relays silent', { timeout: 30_000 }, async () => {
+  it('held moves are free once the rows answer again, with the relays silent', { timeout: 90_000 }, async () => {
     const { m } = await moveOnlyInSpareKey()
     relays.confirm = null
     // This load cannot read the rows: the move the spare key brings back is held.
@@ -2085,7 +2085,10 @@ describe('follow-ups of #576', () => {
     expect(sent.map((x) => x.id)).not.toContain(m)
     relays.confirm = []
     b.S().publishNow()
-    await vi.waitFor(() => expect(sent.map((x) => x.id)).toContain(m), { timeout: 20_000, interval: 20 })
+    // It goes out at the press, or, if the publisher's earlier look (with the relays silent) is still under way, at its
+    // retry RETRY_MS after (lib/publisher.ts pump: one look at a time). Alone that is well under 20 s; a full suite
+    // under load starved it past that once (2026-12-03), so the wait has headroom. What it waits for is unchanged.
+    await vi.waitFor(() => expect(sent.map((x) => x.id)).toContain(m), { timeout: 60_000, interval: 20 })
   })
 
   it('LIVE, a load that brings back held moves asks the relays once by itself: they are free with no press, and PUBLISH NOW sends them', { timeout: 30_000 }, async () => {

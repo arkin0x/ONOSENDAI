@@ -40,9 +40,12 @@
  *   dropped, never applied after. The tutorial's steps move the camera and
  *   the modes themselves, and a mode switched on under a step would fight it.
  * - Nothing under the /demo tour or Cyberspace TV, which own the view.
+ * - Past the tour the old-HOP watcher (store/mainOrView.ts) waits while the mode is pending, so the address wins; a
+ *   MAIN already open at your avatar counts as untouched, and VIEW opens from it as MAIN's VIEW button does.
  */
 
 import { currentPadMode, switchMode } from './padMode'
+import { pressView } from './viewToggle'
 import { samePosition, savedChainLoaded, useCyberspace } from './useCyberspace'
 import { linkRegionSeed } from './useCoordRoute'
 import { useRegion } from './useRegion'
@@ -55,6 +58,11 @@ export type ArrivalMode = 'view' | 'region'
 
 /** The mode the address asked for, waiting to be applied; null once applied or dropped. */
 let pending: ArrivalMode | null = null
+
+/** Whether the address's mode is still waiting to be applied: the old-HOP watcher (store/mainOrView.ts) holds for it, so the address wins. */
+export function arrivalModePending(): boolean {
+  return pending !== null
+}
 
 /**
  * Read ?mode= off the address, keep a known value for watchArrivalMode, and
@@ -82,8 +90,10 @@ export function takeArrivalMode(loc: Pick<Location, 'pathname' | 'search' | 'has
  * the Region button do. Returns whether the mode is up.
  */
 export function applyArrivalMode(mode: ArrivalMode): boolean {
-  // VIEW by name, whatever order MODES puts the ring in (store/modeOrder.ts).
+  // VIEW by name, whatever order MODES puts the ring in (store/modeOrder.ts). From MAIN, as MAIN's VIEW button opens it,
+  // so VIEW again goes back to MAIN (store/viewToggle.ts pressView).
   if (currentPadMode() === 'hop') switchMode('view')
+  else if (currentPadMode() === 'terrain') pressView()
   const cs = useCyberspace.getState()
   if (!cs.viewing()) return false
   if (mode === 'view') return true
@@ -100,7 +110,9 @@ export function applyArrivalMode(mode: ArrivalMode): boolean {
 function untouched(): boolean {
   const cs = useCyberspace.getState()
   if (cs.viewing()) return true
-  return currentPadMode() === 'hop' && cs.atHead() && cs.plan === null && cs.proof.status !== 'computing' && samePosition(cs.cursor, cs.position)
+  // MAIN at your avatar (the old-HOP watcher's start, store/mainOrView.ts) is as untouched as HOP there.
+  const mode = currentPadMode()
+  return (mode === 'hop' || mode === 'terrain') && cs.atHead() && cs.plan === null && cs.proof.status !== 'computing' && samePosition(cs.cursor, cs.position)
 }
 
 /**

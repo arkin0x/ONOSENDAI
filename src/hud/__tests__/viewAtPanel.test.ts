@@ -26,6 +26,13 @@ if (typeof localStorage === 'undefined') {
   }
 }
 
+// Leaving BUILD past the tour lands in MAIN (store/hotbarPlace.ts), whose shared field asks your follows' relays.
+vi.mock('../../lib/contacts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/contacts')>()),
+  followsOf: async () => [],
+  fetchContacts: async () => [],
+}))
+
 vi.mock('../../lib/relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/relay')>()),
   publishMany: vi.fn(async () => ({ ok: true })),
@@ -115,7 +122,7 @@ describe('the View panel in the menu', () => {
   it('sits right under Position and Scale, in the right column, with no view up', () => {
     const { left, right } = columns()
     expect(left).not.toContain('ViewAtPanel')
-    expect(right.slice(0, 5)).toEqual(['ModesPanel', 'TutorialPanel', 'PositionPanel', 'ScalePanel', 'ViewAtPanel'])
+    expect(right.slice(0, 5)).toEqual(['TutorialPanel', 'PositionPanel', 'ScalePanel', 'ViewAtPanel', 'ProofPanel'])
   })
 
   it('rises to the first place while the pad VIEW is on, and goes back when it ends', () => {
@@ -129,7 +136,7 @@ describe('the View panel in the menu', () => {
     cs().clearFocus()
     ;({ left, right } = columns())
     expect(left).not.toContain('ViewAtPanel')
-    expect(right.slice(2, 5)).toEqual(['PositionPanel', 'ScalePanel', 'ViewAtPanel'])
+    expect(right.slice(1, 4)).toEqual(['PositionPanel', 'ScalePanel', 'ViewAtPanel'])
   })
 
   it('leads for every free view, a typed place or a star too, and not for a fixed look at a block', () => {

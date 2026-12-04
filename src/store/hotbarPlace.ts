@@ -1,0 +1,296 @@
+/**
+ * hotbarPlace.ts - PLACE from a typed hotbar slot (the hotbar takes anything:
+ * unified inventory step 3, PROPOSAL-v2.md 1.1, 1.2 and 2).
+ *
+ * A slot can point at a shard you made, an item of your own make (a key, a
+ * letter, a sound), one of SEED's DNAs or a blueprint card (lib/terrain/
+ * hotbarSlots.ts). Such a slot places from a VIEW opened from MAIN, at the
+ * view's cursor at any distance (PLACE HERE, or E): the deploy cards open
+ * through the entries that already exist (useShards startDeployShard,
+ * placeFromItems, lib/blueprint/place.ts startPlaceBlueprint; a seed opens
+ * SEED's composer on its DNA, which plants through startDeploySeed). VIEW
+ * goes on into a placing session where it looks (store/placeSession.ts; padMode viewToBuild); after a placement
+ * the same thing is lined up again with ×N (useShards `placedLast`): that is
+ * AGAIN, the cards stay docked. DONE, CANCEL or Esc end it, and you are back
+ * in MAIN, TERRAIN's own way back kept.
+ *
+ * In MAIN itself (TERRAIN, first person) a typed slot does not place: PLACE
+ * there would have to leave TERRAIN for BUILD, and leaving TERRAIN sends its
+ * pending block changes while LIVE, stops a ride and resets the zoom, none of
+ * which the player asked for (review of #1090). PLACE dims and the line over
+ * the hotbar says PLACE_IN_VIEW; nothing is sent unless a deploy is confirmed.
+ *
+ * In that VIEW (store/viewToggle.ts) the hotbar stays; a block slot is
+ * greyed with an amber slash, and choosing it says BLOCKS_FIRST_PERSON.
+ */
+
+import { create } from 'zustand'
+import { AXIS_MAX } from 'cyberspace-core'
+import { useTerrain } from './useTerrain'
+import { useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
+import { useBuilder } from './useBuilder'
+import { copyLinedUp, useShards } from './useShards'
+import { useWorkshop } from './useWorkshop'
+import { useInventory } from './useInventory'
+import { useBlueprints } from './useBlueprints'
+import { currentPadMode, enterTerrainMode, switchMode, type PadMode } from './padMode'
+import { useViewToggle } from './viewToggle'
+import { customModesApply } from './modeOrder'
+import { buildPlane, placedCursor } from '../lib/buildCursor'
+import { useStash } from '../hud/stash'
+import { startPlaceBlueprint } from '../lib/blueprint/place'
+import { readRecord } from '../lib/blueprint/format'
+import { SEED_DNAS } from '../lib/seeds/seedDnas'
+import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import type { Position } from '../lib/space'
+
+/** The line over the hotbar while a typed slot is chosen in MAIN, and PLACE's answer there. */
+export const PLACE_IN_VIEW = 'PLACE THIS IN VIEW'
+/** The line over the hotbar when a block slot is chosen in VIEW. */
+export const BLOCKS_FIRST_PERSON = 'TOOLS AND BLOCKS WORK IN FIRST PERSON'
+
+/** What a typed slot points at, resolved: its name, and whether it is still there to place. */
+export interface HeldThing {
+  name: string
+  /** Gone from where it was kept (deleted, archived away, another identity's): the slot stays, PLACE says so. */
+  missing: boolean
+}
+
+/** The DNA a seed slot names, by its listed name. */
+export function seedIndex(name: string): number {
+  return SEED_DNAS.findIndex((d) => d.name === name)
+}
+
+/** The shard a slot points at, by id, from the workshop's state; null when it is gone. */
+export function heldShard<T extends { id: string }>(w: { shards: readonly T[] }, id: string): T | null {
+  return w.shards.find((x) => x.id === id) ?? null
+}
+
+/** A typed entry, looked up where its thing is kept. */
+export function resolveHeld(e: HeldEntry): HeldThing {
+  switch (e.kind) {
+    case 'shard': {
+      const s = heldShard(useWorkshop.getState(), e.id)
+      return { name: s?.name?.trim() || e.name || 'Shard', missing: !s }
+    }
+    case 'item': {
+      const it = useInventory.getState().items[e.id]
+      return { name: it?.name?.trim() || e.name || 'Item', missing: !it }
+    }
+    case 'seed': {
+      const i = seedIndex(e.id)
+      return { name: i >= 0 ? SEED_DNAS[i].name : e.name || e.id, missing: i < 0 }
+    }
+    case 'blueprint': {
+      const c = useBlueprints.getState().cards.find((x) => x.rowKey === e.id)
+      return { name: (c ? readRecord(c.record)?.title : undefined) || e.name || 'Blueprint', missing: !c }
+    }
+  }
+}
+
+/** Why it is gone, said once PLACE is pressed. */
+export function missingWords(e: HeldEntry): string {
+  switch (e.kind) {
+    case 'shard': return 'That shard is no longer in your workshop.'
+    case 'item': return 'That is no longer in your ITEMS.'
+    case 'seed': return 'That DNA is not listed here.'
+    case 'blueprint': return 'That blueprint is no longer held.'
+  }
+}
+
+/**
+ * Line the entry up on the deploy cards at the build cursor (BUILD mode is
+ * already on, aimed). Null when it went, else why not.
+ */
+export function startHeld(e: HeldEntry): string | null {
+  const thing = resolveHeld(e)
+  if (thing.missing) return missingWords(e)
+  let shards = useShards.getState()
+  // The last placement lined up again is no work of yours to lose: it stands down, as CANCEL would.
+  if (copyLinedUp(shards)) { shards.cancelDeploy(); shards = useShards.getState() }
+  if (shards.pending || shards.deployStatus === 'working') return 'Finish or cancel what is lined up first.'
+  switch (e.kind) {
+    case 'shard': shards.startDeployShard(e.id); return null
+    case 'item': return shards.placeFromItems(e.id)
+    case 'blueprint': {
+      const card = useBlueprints.getState().cards.find((x) => x.rowKey === e.id)
+      return card ? startPlaceBlueprint(card, 'here') : missingWords(e)
+    }
+    case 'seed': {
+      // A seed's size and how far its bloom reaches are worked out in SEED's composer (its preview): it opens on this DNA.
+      useStash.getState().openSeed(e.id)
+      return null
+    }
+  }
+}
+
+/** Where to go back to once a placement from the hotbar ends: MAIN, with TERRAIN's own way back as it was. */
+interface HotbarReturn {
+  /** True while a BUILD session that PLACE from the hotbar began is on. */
+  on: boolean
+  /** TERRAIN's way back (useTerrain `from`) when PLACE was pressed, restored on the way home. */
+  terrainFrom: PadMode | null
+}
+
+export const useHotbarReturn = create<HotbarReturn>(() => ({ on: false, terrainFrom: null }))
+
+/** Whether a deploy is lined up, or a hide still running, that PLACE must not stand on. */
+function busy(): string | null {
+  const sh = useShards.getState()
+  if (sh.deployStatus === 'working') return 'Still sending. Try again in a moment.'
+  if (sh.pending && !copyLinedUp(sh)) return 'Finish or cancel what is lined up first.'
+  return null
+}
+
+/** Back to MAIN after a placement from the hotbar ended: TERRAIN again, its way back as it was. */
+export function backToMain(): void {
+  const r = useHotbarReturn.getState()
+  if (!r.on) return
+  // Something lined up again since (a copy stood down, then a new deploy): its cards are up, and DONE or CANCEL still comes home.
+  if (useShards.getState().pending !== null) return
+  useHotbarReturn.setState({ on: false, terrainFrom: null })
+  if (currentPadMode() === 'terrain') return
+  if (!enterTerrainMode()) return
+  if (r.terrainFrom && r.terrainFrom !== 'build') useTerrain.setState({ from: r.terrainFrom })
+}
+
+/**
+ * PLACE (E, a right click, the PLACE button) with a typed slot in hand in
+ * MAIN: nothing placed and no mode left, the line says PLACE_IN_VIEW. True
+ * when it was a typed slot's (so no block is placed in its stead).
+ */
+export function placeHeldFromMain(): boolean {
+  const st = useTerrain.getState()
+  if (!heldInHand(st.inventory)) return false
+  st.say(PLACE_IN_VIEW)
+  return true
+}
+
+/**
+ * PLACE HERE in a VIEW opened from MAIN: a typed slot at the view's cursor,
+ * at any distance; a block slot is refused with BLOCKS_FIRST_PERSON. True
+ * when it was handled.
+ */
+export function placeHeldFromView(say: (words: string) => void): boolean {
+  const st = useTerrain.getState()
+  const inv = st.inventory
+  const e = heldInHand(inv)
+  if (!e) { if (inv.hotbar[inv.slot]) say(BLOCKS_FIRST_PERSON); return !!inv.hotbar[inv.slot] }
+  if (resolveHeld(e).missing) { say(missingWords(e)); return true }
+  const why = busy()
+  if (why) { say(why); return true }
+  const cs = useCyberspace.getState()
+  if (!cs.viewing()) return false
+  const terrainFrom = useViewToggle.getState().terrainFrom ?? st.from
+  // VIEW to BUILD keeps where the view is looking (padMode viewToBuild): the cursor is where it lands.
+  switchMode('build')
+  if (!useBuilder.getState().active) return true
+  useViewToggle.setState({ fromMain: false, terrainFrom: null })
+  useHotbarReturn.setState({ on: true, terrainFrom })
+  const refused = startHeld(e)
+  if (refused) {
+    useShards.getState().cancelDeploy()
+    useBuilder.getState().exit()
+    backToMain()
+    say(refused)
+  }
+  return true
+}
+
+// A placement from the hotbar ends (DONE, CANCEL, Esc: nothing lined up any more, nothing hiding): back to MAIN. A
+// placement that hid lines the same thing up again (placedLast), so `pending` stays and the cards stay docked: AGAIN.
+useShards.subscribe((s, prev) => {
+  if (!useHotbarReturn.getState().on) return
+  if (s.pending !== null || prev.pending === null || s.deployStatus === 'working') return
+  // SEED's composer is up on its DNA: the deploy has not begun yet.
+  if (useStash.getState().seed) return
+  queueMicrotask(backToMain)
+})
+
+/** Whether the BUILD session on now began in a VIEW (its view kept: useBuilder `enter`), for the way out below. */
+let buildFromView = false
+
+// BUILD ended some other way (EXIT, B, the mode ring, the view moving away): forget the way home unless nothing else
+// took over, in which case MAIN is where it began.
+//
+// Any other BUILD session past the tour ends in MAIN, or in VIEW at the build cursor when it began in VIEW (review
+// of #1093: EXIT BUILD in CREATE, the bar's EXIT, Escape and a finished deploy left you in the old HOP, where a tap on
+// the pad committed a hop). Only when nothing else took over (the pad is in HOP); a hand-off (SCAN, MOVE) puts its own
+// view up. The teaching list keeps BUILD's way back to HOP.
+useBuilder.subscribe((b, prev) => {
+  if (b.active && !prev.active) { buildFromView = useCyberspace.getState().focus?.view === true; return }
+  if (b.active || !prev.active) return
+  const fromView = buildFromView
+  buildFromView = false
+  if (useHotbarReturn.getState().on) {
+    queueMicrotask(() => {
+      if (currentPadMode() === 'hop') backToMain()
+      else useHotbarReturn.setState({ on: false, terrainFrom: null })
+    })
+    return
+  }
+  if (!customModesApply()) return
+  // Read now, while BUILD's view still stands (the mode goes off before its view settles).
+  const cs = useCyberspace.getState()
+  const at = { ...placedCursor(cs) }
+  const plane = buildPlane(cs)
+  queueMicrotask(() => {
+    const now = useCyberspace.getState()
+    if (currentPadMode() !== 'hop' || now.spectate !== null || now.transit !== null) return
+    if (fromView) now.viewAt(at, plane, VIEW_FOCUS_LABEL)
+    else enterTerrainMode()
+  })
+})
+
+// SEED's composer closed without planting (its ✕): nothing was lined up, so back to MAIN.
+useStash.subscribe((s, prev) => {
+  if (!useHotbarReturn.getState().on || s.seed || !prev.seed) return
+  queueMicrotask(() => { if (useShards.getState().pending === null) { useBuilder.getState().exit(); backToMain() } })
+})
+
+/** How far the build cursor is from your avatar, in whole gibsons (the MOVE card's number). */
+export function cursorDistance(cs: { cursor: Position; position: Position } = useCyberspace.getState()): number {
+  const d = (['x', 'y', 'z'] as const).map((a) => Number(cs.cursor[a] - cs.position[a]))
+  const n = Math.round(Math.hypot(d[0], d[1], d[2]))
+  return Number.isFinite(n) ? n : 0
+}
+
+/** The MOVE card's number: exact up to a million gibsons, then as a power of two (a VIEW can look very far off). */
+export function distanceWords(n: number): string {
+  return n < 1_000_000 ? String(n) : `2^${Math.round(Math.log2(n))}`
+}
+
+/** The axis NEAR and FAR move along: the one the cursor is farthest from your avatar on, and which way is away. Null with the cursor on your avatar. */
+function awayAxis(cs: { cursor: Position; position: Position }): { axis: 'x' | 'y' | 'z'; sign: 1 | -1 } | null {
+  const axes = ['x', 'y', 'z'] as const
+  const d = axes.map((a) => cs.cursor[a] - cs.position[a])
+  const abs = d.map((v) => (v < 0n ? -v : v))
+  const i = abs[0] >= abs[1] && abs[0] >= abs[2] ? 0 : abs[1] >= abs[2] ? 1 : 2
+  if (d[i] === 0n) return null
+  return { axis: axes[i], sign: d[i] > 0n ? 1 : -1 }
+}
+
+/**
+ * Whether NEAR (-1) or FAR (1) can move the cursor: not with it on your
+ * avatar, and FAR not with it against the wall at the axis's end (0 or
+ * AXIS_MAX), where moveCursor's clamp would leave it where it is.
+ */
+export function canNudge(dir: 1 | -1, cs: { cursor: Position; position: Position } = useCyberspace.getState()): boolean {
+  const way = awayAxis(cs)
+  if (!way) return false
+  if (dir === -1) return true
+  const at = cs.cursor[way.axis]
+  return way.sign > 0 ? at < AXIS_MAX : at > 0n
+}
+
+/**
+ * NEAR and FAR on the MOVE card: the build cursor one STEP toward your avatar
+ * or away from it, along the axis it is farthest along (the cursor moves on
+ * the grid, as every other move of it does). Nothing where canNudge says no.
+ */
+export function nudgeAway(dir: 1 | -1): void {
+  const cs = useCyberspace.getState()
+  const way = awayAxis(cs)
+  if (!way || !canNudge(dir, cs)) return
+  cs.moveCursor({ axis: way.axis, dir: (way.sign * dir) as 1 | -1 })
+}

@@ -271,7 +271,16 @@ export function chunkWords(n: bigint): string {
 export function whereIs(head: Position, headPlane: number, key: string, facing?: Facing): Where | null {
   const c = parseChunkKey(key)
   if (!c) return null
-  const centre = chunkCentre(c)
+  return whereAt(head, headPlane, chunkCentre(c), c, facing)
+}
+
+/**
+ * Where a point is from you, as whereIs tells a saved chunk: `c` is the chunk
+ * holding it, which says how many chunks away and whether you are in it. A
+ * saved place (a starred coordinate) is told this way too, from its own point
+ * (terrain/SavedPlaces.tsx).
+ */
+export function whereAt(head: Position, headPlane: number, centre: Position, c: ChunkBase, facing?: Facing): Where {
   const dx = centre.x - head.x, dy = centre.y - head.y, dz = centre.z - head.z
   const here = chunkOf(head.x, head.y, head.z, headPlane)
   const shift = 5n

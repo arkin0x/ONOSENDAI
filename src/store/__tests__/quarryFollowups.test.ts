@@ -42,7 +42,8 @@ vi.mock('../../lib/terrain/terrainDb', async (orig) => {
   const { vi: v } = await import('vitest')
   return {
     ...real,
-    writeInventoryAndDrops: v.fn(real.writeInventoryAndDrops),
+    carryDrops: v.fn(real.carryDrops),
+    removeDrops: v.fn(real.removeDrops),
     writeInventory: v.fn(real.writeInventory),
     writeDrops: v.fn(real.writeDrops),
     readDrops: v.fn(async (db: IDBDatabase, owner: string) => (h.gate ? h.gate.promise : real.readDrops(db, owner))),
@@ -94,7 +95,7 @@ async function blastNear(): Promise<[number, number, number]> {
   const g = groundAt(6, 6)
   const c: [number, number, number] = [g[0], g[1] - 1, g[2]]
   Q().arm(c)
-  Q().detonate(Q().charges[0].id)
+  await Q().detonate(Q().charges[0].id)
   await settle(60)
   return c
 }
@@ -119,7 +120,8 @@ beforeEach(async () => {
   useWalk.setState({ gravity: false })
   useQuarry.setState({ charges: [], drops: [], owner: '', version: 0, tally: { placed: 0, quarried: 0 } })
   h.stops.length = 0
-  vi.mocked(db.writeInventoryAndDrops).mockClear()
+  vi.mocked(db.carryDrops).mockClear()
+  vi.mocked(db.removeDrops).mockClear()
   vi.mocked(db.writeInventory).mockClear()
   vi.mocked(db.writeDrops).mockClear()
   as(A)
@@ -149,7 +151,7 @@ describe('the fuse and a switch of identity', () => {
     // The identity on screen changed without the store hearing it (as a second store would see it mid-switch).
     const real = useCyberspace.getState
     const spy = vi.spyOn(useCyberspace, 'getState').mockImplementation(() => ({ ...real(), identity: { pubkey: B, npub: '' } }))
-    Q().detonate(id)
+    await Q().detonate(id)
     spy.mockRestore()
     expect(T().message).toBe(FIZZLED)
     expect(terrainSession!.world.blockCs(...g)).not.toBe(EMPTY)
@@ -158,23 +160,28 @@ describe('the fuse and a switch of identity', () => {
 })
 
 describe('collecting a drop', () => {
-  it('carries it and writes it gone in one transaction, the inventory and the drops row together', async () => {
+  it('carries it and writes it gone in one transaction, the inventory and the rows of the drops carried, and nothing else', async () => {
     const c = await blastNear()
-    vi.mocked(db.writeInventoryAndDrops).mockClear()
+    vi.mocked(db.carryDrops).mockClear()
+    vi.mocked(db.removeDrops).mockClear()
     vi.mocked(db.writeInventory).mockClear()
     vi.mocked(db.writeDrops).mockClear()
     const n = Q().drops.length
+    const had = new Set(Q().drops)
     stepTo(c)
     const left = Q().drops.length
     expect(left).toBeLessThan(n)
-    expect(db.writeInventoryAndDrops).toHaveBeenCalledTimes(1)
-    const [, owner, inv, drops] = vi.mocked(db.writeInventoryAndDrops).mock.calls[0]
+    expect(db.carryDrops).toHaveBeenCalledTimes(1)
+    const [, owner, inv, gone] = vi.mocked(db.carryDrops).mock.calls[0]
     expect(owner).toBe(A)
     expect(inv).toEqual(T().inventory)
-    expect(drops).toHaveLength(left)
+    // Only the drops carried are written (deleted), never every drop still floating (owner, 2026-12-03: frame drops).
+    expect(gone).toHaveLength(n - left)
+    for (const d of gone) { expect(had.has(d as Drop)).toBe(true); expect(Q().drops).not.toContain(d) }
     // Nothing written apart from it.
     expect(db.writeInventory).not.toHaveBeenCalled()
     expect(db.writeDrops).not.toHaveBeenCalled()
+    expect(db.removeDrops).not.toHaveBeenCalled()
     await settle(60)
     const d = await db.openTerrainDb()
     expect(tidyDrops(await (await vi.importActual<typeof import('../../lib/terrain/terrainDb')>('../../lib/terrain/terrainDb')).readDrops(d, A), Date.now())).toHaveLength(left)

@@ -54,6 +54,7 @@ import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
+import { terrainCursor } from '../lib/terrain/terrainCursor'
 import { CURSOR_REACH, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
 import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
@@ -82,6 +83,7 @@ import { StarredChunkMarks } from './StarredChunkMarks'
 import { PlotOutline } from './PlotOutline'
 import { airCellInto, type Cell } from '../lib/terrain/airPlace'
 import { isQuarry, placeable } from '../lib/terrain/terrainDb'
+import { placeHeldFromMain } from '../store/hotbarPlace'
 import { ITEM_ORANGE } from '../lib/blueprint/itemMark'
 import { useSurveyHold } from '../terrain/surveyHold'
 import { edgeSegments, outlineLines, outlineMaterial as sharedOutline, sizeOutline } from './hiddenParts'
@@ -128,7 +130,7 @@ export const MAX_SCALE = 6
  * act on it); with no block in reach, the ghost at arm's length PLACE would
  * fill (`air`, lib/terrain/airPlace.ts), while a block is in hand.
  */
-export const terrainCursor: { hit: RayHit | null; air: AirAim | null } = { hit: null, air: null }
+export { terrainCursor } from '../lib/terrain/terrainCursor'
 
 /**
  * The field's frame in the scene: a cs offset from the field's origin
@@ -703,7 +705,8 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       const toy = pickToy(from, toward, hit ? hit.distance + 0.5 : air ? airDistance + 0.5 : CURSOR_REACH + 1)
       if (toy) { usePrizePick.getState().select(toy); hidden.current = false; return }
       if (act.kind === 'mine') st.mine(hit)
-      else st.place(hit, air)
+      // A typed slot's PLACE says to place it in VIEW (store/hotbarPlace.ts); a block's places as ever.
+      else if (!placeHeldFromMain()) st.place(hit, air)
       if (act.at) { terrainCursor.hit = hit; terrainCursor.air = air }
       hidden.current = false
     } else if (terrainCursor.hit && now - looked.current >= SHARD_LOOK_MS) {

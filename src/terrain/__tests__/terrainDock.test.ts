@@ -75,15 +75,12 @@ describe('the bottom row and the hotbar share one slot rhythm', () => {
 })
 
 describe('the right thumb\'s column, left of JUMP and DOWN', () => {
-  it('SMASH over SURVEY (DEVELOP rises out of SURVEY into SMASH\'s slot, above it), PLACE at the bottom, the distance beside PLACE', () => {
+  it('SMASH over SURVEY (DEVELOP rises out of SURVEY into SMASH\'s slot, above it), PLACE at the bottom', () => {
     expect(rule('.app:has(.terrainview) .terrain-tools > .terrain-tools__slot--smash')).toContain('grid-row: 1;')
     expect(rule('.app:has(.terrainview) .terrain-tools > .terrain-tools__slot--survey')).toContain('grid-row: 2;')
     const place = rule('.app:has(.terrainview) .terrain-tools > .terrain-act--place')
     expect(place).toContain('grid-row: 3;')
     expect(place).toContain('grid-column: 2;')
-    const air = rule('.app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air')
-    expect(air).toContain('grid-row: 3;')
-    expect(air).toContain('grid-column: 1;')
     // DEVELOP stays in SMASH's slot, and the finger's zones still read DEVELOP above SURVEY.
     expect(VIEW).toContain('terrain-tools__slot--smash${offering')
     expect(VIEW).toContain('y <= develop.bottom')
@@ -93,10 +90,21 @@ describe('the right thumb\'s column, left of JUMP and DOWN', () => {
     expect(rule('.app:has(.terrainview)')).toContain('--tools-bottom: calc(var(--dock-top) + 8px);')
   })
 
-  it('the distance: 44px targets for a finger; upright, over the column, clear of the stick\'s ring (review of #1084)', () => {
-    expect(rule('.app:has(.terrainview) .terrain-tools .terrain-air')).toContain('grid-template-columns: repeat(3, 44px);')
-    expect(rule('.app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air')).toContain('height: 44px;')
-    expect(CSS).toContain('.app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air { grid-area: auto; position: absolute; right: 0; bottom: calc(100% + 6px); }')
+  it('the distance, small, tucked under JUMP and DOWN just over the hotbar\'s right end (owner, 2026-12-03); 44px tall', () => {
+    const air = rule('.app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air')
+    expect(air).toContain('position: absolute;')
+    // The column stops 8px short of JUMP and DOWN's column: 8px past its right edge is theirs. Their width, but never under
+    // 132px (three 44px cells, review of #1092), centred under them where they are narrower.
+    expect(air).toContain('--air-w: max(var(--walkside-width), 132px);')
+    expect(air).toContain('left: calc(100% + 8px + (var(--walkside-width) - var(--air-w)) / 2);')
+    expect(air).toContain('width: var(--air-w);')
+    // The column's bottom, 8px over the hotbar.
+    expect(air).toContain('bottom: 0;')
+    expect(air).toContain('height: 44px;')
+    expect(rule('.app:has(.terrainview) .terrain-tools .terrain-air')).toContain('grid-template-columns: repeat(3, 1fr);')
+    // Never over the column any more, so the first visit's steps never rise for it.
+    expect(CSS).not.toContain('has(.terrain-tools__slot--air:not(.is-off)) .terrainview .terrain-hint')
+    expect(CSS).not.toContain('.terrain-tools__slot--air { grid-area: auto; position: absolute; right: 0; bottom: calc(100% + 6px); }')
   })
 
   it('JUMP, DOWN and the stick keep v2\'s places (owner, 2026-12-03): the PR moves none of them', () => {
@@ -105,6 +113,25 @@ describe('the right thumb\'s column, left of JUMP and DOWN', () => {
     expect(block).not.toMatch(/--(gravity-h|arc-gap|jump-rise|jump-size|down-size)\s*:/)
     expect(block).not.toMatch(/\.touchpad \{ bottom/)
     expect(block).not.toMatch(/\.walkside \{/)
+    // On a phone (no hover, a coarse pointer) they stand where v2 put them: every --walkside-* set anywhere is v2's own,
+    // save the one a desktop with a touch screen as well sets, under hover and a fine pointer, in MAIN's dock only
+    // (desktop-jump-overlap: there the mouse's taller hotbar rose into their row).
+    const sets = [...CSS.matchAll(/^.*--walkside-(?:bottom|lift|h|width)\s*:.*$/gm)].map((m) => m[0].trim())
+    const desk = '.app:has(.terrainview .terraindock--touch) { --walkside-bottom: calc(var(--tools-bottom) + 4px); }'
+    expect(sets.filter((l) => l !== desk)).toEqual([
+      '--walkside-bottom: 92px;',
+      '--walkside-width: 122px;',
+      '--walkside-lift: -4px;',
+      '--walkside-h: calc(var(--gravity-h) + var(--arc-gap) + var(--jump-rise) + var(--jump-size));',
+      '--walkside-bottom: calc(92px + var(--terrain-lift));',
+      '--walkside-lift: 0px;',
+    ])
+    const touchDesk = CSS.slice(CSS.indexOf('/* ---- A desktop with a touch screen as well'), CSS.indexOf("/* ---- MAIN's bottom, decluttered"))
+    expect(touchDesk).toContain(`@media (hover: hover) and (pointer: fine) {\n  ${desk}`)
+    // Every rule there is scoped to MAIN's own dock: VIEW's finger dock (TouchControls.tsx) is a .terraindock--touch too.
+    const rules = [...touchDesk.matchAll(/^ {2}(\S[^{\n]*)\{/gm)].map((m) => m[1].trim())
+    expect(rules.length).toBeGreaterThan(0)
+    for (const r of rules) expect(r.startsWith('.app:has(.terrainview .terraindock--touch)')).toBe(true)
   })
 })
 
@@ -116,6 +143,8 @@ describe('a desktop: the keys once, under the hotbar, and no thumb buttons', () 
     expect(mouse).toContain('.app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad, .walkside) { display: none; }')
     expect(mouse).toContain('.app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }')
     expect(mouse).not.toMatch(/terrain-tools__slot--air[^{]*\{[^}]*visibility: hidden/)
+    // With a mouse there is no JUMP or DOWN to tuck the distance under: it keeps its cell beside PLACE's.
+    expect(mouse).toContain('.terrain-tools > .terrain-tools__slot--air { grid-column: 1; grid-row: 3; align-self: end; position: relative;')
     expect(DOCK).toContain("terraindock--touch")
     expect(DOCK).toContain('maxTouchPoints')
     expect(DOCK).toContain('(any-pointer: coarse)')
@@ -137,3 +166,14 @@ describe('No HUD (hud/noHud.ts, #1085) in MAIN', () => {
   })
 })
 
+
+describe('the chat open over the controls: no CONTROLS chip (owner, 2026-12-03: "That shouldn\'t be there")', () => {
+  const APP = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
+  it('the chip waits while the open chat has the controls\' column, the same width rule usePad folds them by', () => {
+    expect(APP).toContain('const chatHasColumn = useChat((s) => s.open) && chatCoversNow')
+    // Read on every change of the query, so a phone turned on its side is read again (review of #1092).
+    expect(APP).toContain("mq.addEventListener?.('change', on)")
+    const chip = APP.slice(APP.indexOf('aria-label="Show controls"') - 600, APP.indexOf('aria-label="Show controls"'))
+    expect(chip).toContain('!padOpen && !offerUp && !modalUp && !chatHasColumn &&')
+  })
+})

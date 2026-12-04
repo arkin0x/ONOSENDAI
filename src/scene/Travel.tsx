@@ -53,6 +53,8 @@ export function Travel({ axes }: Props): null {
 
   const previous = useRef<Position>(anchor)
   const previousKey = useRef(focusKey)
+  // Read with the anchor it is drawn against, in the same render (the anchor effect below).
+  const drivenView = useCyberspace((s) => s.focus?.drive === true)
   // Catching up: a late frame holds the glide back rather than skipping it.
   const lerp = useRef(new AvatarLerp({ catchUp: true }))
   const out = useRef<Vec3>([0, 0, 0])
@@ -71,7 +73,7 @@ export function Travel({ axes }: Props): null {
     // Under a driven view (VIEW, BUILD) the anchor is the view riding its cursor, not you: you stand at your true head
     // in it (Avatar.tsx `placed`), so its move is no journey of yours. A glide of yours under way keeps going: it is
     // measured between two places in render cells, which the anchor's move leaves as they are.
-    if (!keyChanged && useCyberspace.getState().focus?.drive === true) return
+    if (!keyChanged && drivenView) return
 
     if (keyChanged || exploring) {
       lerp.current.clear()
@@ -115,7 +117,7 @@ export function Travel({ axes }: Props): null {
     // A newcomer's spawn signed (no chain to one) is not a new chain: their first hop glides too (see above).
     const newChain = previousGenesis.current !== '' && previousGenesis.current !== genesisId
     previousGenesis.current = genesisId
-    if (old.x === position.x && old.y === position.y && old.z === position.z) return
+    if (old === position || (old.x === position.x && old.y === position.y && old.z === position.z)) return
     const s = useCyberspace.getState()
     // At your head the anchor moved with you and the glide above has it.
     if (newChain || exploring || !ownDrivenView(s) || s.headPlane !== s.anchorPlane) return

@@ -218,10 +218,10 @@ describe('what counts as the view changing', () => {
     expect(field).toMatch(/userData: \{ ambient: true \}/)
   })
 
-  it('only the terrain\'s pulse and the walls\' breath are marked ambient', () => {
+  it('only the terrain\'s pulse, the walls\' breath and the waypoint\'s beams and flow are marked ambient', () => {
     const dir = path.resolve(__dirname, '..')
     const marked = fs.readdirSync(dir).filter((f) => /\.tsx?$/.test(f) && /ambient: true/.test(fs.readFileSync(path.join(dir, f), 'utf8')))
-    expect(marked.sort()).toEqual(['Rooms.tsx', 'ShaderPointField.tsx'])
+    expect(marked.sort()).toEqual(['Rooms.tsx', 'ShaderPointField.tsx', 'StarredChunkMarks.tsx'])
   })
 })
 

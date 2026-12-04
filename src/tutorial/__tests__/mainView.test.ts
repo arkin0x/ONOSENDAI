@@ -1,0 +1,378 @@
+/**
+ * mainView.test.ts - the tutorial's engine pieces for MAIN and VIEW (plan
+ * tour-main-view 2.3, PR 3: no visible change), on the real stores:
+ *
+ * - the waits 'main', 'view', 'saved-chunk' and 'scan-on', each counting at
+ *   once when already true and otherwise when it happens;
+ * - `needsMain`: a step that needs MAIN goes back to the step that asks for
+ *   it, SKIP there passes over it, leaving MAIN mid-step goes back;
+ * - the homes: MAIN at your head, VIEW at your avatar (from MAIN as its VIEW
+ *   button opens it), and a step's home reads its scene's target as 'keep';
+ * - the VIEW aim: VIEW on the dig chunk or the plot at 2^0, only from inside
+ *   the covering region;
+ * - facing the green box from MAIN, once;
+ * - gravity held on any step flagged `holdsGravity`;
+ * - the script as it runs today uses none of it.
+ */
+
+import 'fake-indexeddb/auto'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+if (typeof localStorage === 'undefined') {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    get length() { return mem.size },
+    key: (i: number) => [...mem.keys()][i] ?? null,
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+  }
+}
+
+import { useCyberspace, VIEW_FOCUS_LABEL } from '../../store/useCyberspace'
+import { useWalk } from '../../store/useWalk'
+import { ADVANCE_MS, registerTutorialHome, useTutorial } from '../../store/useTutorial'
+import { setTerrainSession, useTerrain } from '../../store/useTerrain'
+import { useScan } from '../../store/useScan'
+import { currentPadMode, enterTerrainMode } from '../../store/padMode'
+import { useViewToggle } from '../../store/viewToggle'
+import { useStarredChunks } from '../../store/starredChunks'
+import { useNewcomer } from '../../newcomer/useNewcomer'
+import { chunkKey, chunkOf } from '../../lib/terrain/coords'
+import { faceWalkToward, takeWalkFace, walkFacePending } from '../../lib/walkLook'
+import type { Position, ViewAxes } from '../../lib/space'
+import { setTutorialSwitch } from '../gate'
+import { TUTORIAL_SCRIPT } from '../script'
+import type { TutorialStep } from '../types'
+import { useTutorialStage } from '../director'
+import { holdsGravity } from '../terrainRoute'
+import { aimInView, digChunkKey, inMain, inView, standInMain, standInView } from '../mainView'
+import { chestCell, digChunk, toWorld, tutorialLayout, type TutorialLayout } from '../layout'
+import { PLOT_STAND } from '../course'
+import { saveGravity } from '../../store/walkGravity'
+
+const HEAD = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
+const tut = () => useTutorial.getState()
+const stepId = (): string | undefined => tut().script.steps[tut().index]?.id
+const settle = (ms = 40): Promise<void> => new Promise((r) => setTimeout(r, ms))
+const PLAIN: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
+
+let run = 0
+let A = ''
+let layout: TutorialLayout
+
+function as(pubkey: string, at: Position = HEAD): void {
+  useCyberspace.setState({ identity: { pubkey, npub: '' }, position: { ...at }, cursor: { ...at }, anchor: { ...at }, plane: 0, anchorPlane: 0, headPlane: 0, scaleExp: 0, focus: null, walking: false, spectate: null, exploreIndex: null, transit: null, live: false })
+}
+
+/** MAIN as the pad reads it (TERRAIN on, walking), without a terrain session: for the waits and `needsMain`. */
+function fakeMain(on: boolean): void {
+  useTerrain.setState({ active: on })
+  useCyberspace.setState({ walking: on })
+}
+
+/** A run of `steps`, started on the first (or `at`). */
+function runOf(steps: TutorialStep[], at?: string, staged: TutorialLayout | null = layout): void {
+  useTutorial.setState({ script: { steps } })
+  tut().start(at ? { at } : undefined)
+  // The director's start clears the stage while it stages anew: the test's layout stands in for it.
+  useTutorialStage.setState({ layout: staged })
+}
+
+beforeEach(async () => {
+  if (tut().active) tut().pause()
+  if (useTerrain.getState().active) await useTerrain.getState().exit()
+  setTerrainSession(null)
+  useTerrain.setState({ active: false, loading: false })
+  if (useScan.getState().active) useScan.getState().exit()
+  useViewToggle.setState({ fromMain: false, terrainFrom: null })
+  faceWalkToward(null)
+  run++
+  A = run.toString(16).padStart(64, 'e')
+  useWalk.setState({ gravity: false })
+  useTutorial.setState({ script: TUTORIAL_SCRIPT, doneChoices: [] })
+  layout = tutorialLayout({ ...HEAD }, 0)
+  useTutorialStage.setState({ stage: null, layout, error: null })
+  useNewcomer.setState({ pubkey: null, record: { seen: [] } })
+  useStarredChunks.setState({ keys: new Set(), entries: [] })
+  setTutorialSwitch(true)
+  as(A)
+})
+
+afterEach(() => {
+  if (tut().active) tut().pause()
+  useTutorial.setState({ script: TUTORIAL_SCRIPT })
+})
+
+describe('the old script', () => {
+  it('uses none of it: no needsMain, home or holdsGravity, none of the new waits or effects', () => {
+    const NEW_WAITS = ['main', 'view', 'saved-chunk', 'scan-on']
+    const NEW_EFFECTS = ['view-aim-chunk', 'view-aim-plot', 'face-box']
+    for (const s of TUTORIAL_SCRIPT.steps) {
+      expect(s.needsMain, s.id).toBeUndefined()
+      expect(s.home, s.id).toBeUndefined()
+      expect(s.holdsGravity, s.id).toBeUndefined()
+      expect(NEW_WAITS, s.id).not.toContain(s.wait)
+      expect(NEW_WAITS, s.id).not.toContain(s.advanceOn)
+      expect(NEW_EFFECTS, s.id).not.toContain(s.effect)
+    }
+  })
+})
+
+describe('the waits', () => {
+  const waiting = (wait: TutorialStep['wait']): TutorialStep[] => [
+    { id: 'w', title: 'W', caption: 'w', wait },
+    { id: 'after', title: 'A', caption: 'a' },
+  ]
+
+  it("'main': at once in MAIN at your head, else when MAIN opens; never in VIEW", async () => {
+    fakeMain(true)
+    runOf(waiting('main'))
+    expect(tut().done).toBe(true)
+    tut().pause()
+
+    fakeMain(false)
+    runOf(waiting('main'))
+    expect(tut().done).toBe(false)
+    useCyberspace.getState().viewHere()
+    expect(inView()).toBe(true)
+    expect(tut().done).toBe(false)
+    useCyberspace.getState().clearFocus(true)
+    expect(tut().done).toBe(false)
+    fakeMain(true)
+    expect(tut().done).toBe(true)
+    await settle(ADVANCE_MS + 40)
+    expect(stepId()).toBe('after')
+  })
+
+  it("'view': VIEW counts, and so does SCAN, VIEW's visor; MAIN does not", () => {
+    fakeMain(true)
+    runOf(waiting('view'))
+    expect(tut().done).toBe(false)
+    fakeMain(false)
+    expect(tut().done).toBe(false)
+    useCyberspace.getState().viewHere()
+    expect(currentPadMode()).toBe('view')
+    expect(tut().done).toBe(true)
+    tut().pause()
+
+    useScan.setState({ active: true })
+    expect(currentPadMode()).toBe('scan')
+    runOf(waiting('view'))
+    expect(tut().done).toBe(true)
+    useScan.setState({ active: false })
+  })
+
+  it("'saved-chunk': the dig chunk among the saved chunks, not another; at once when saved already", () => {
+    const key = digChunkKey()
+    const dig = digChunk(layout)!
+    expect(key).toBe(chunkKey(chunkOf(dig.stand.x, dig.stand.y, dig.stand.z, 0)))
+    runOf(waiting('saved-chunk'))
+    useStarredChunks.setState({ keys: new Set([chunkKey(chunkOf(HEAD.x, HEAD.y, HEAD.z, 0))]) })
+    expect(tut().done).toBe(false)
+    useStarredChunks.setState({ keys: new Set([key!]) })
+    expect(tut().done).toBe(true)
+    tut().pause()
+
+    runOf(waiting('saved-chunk'))
+    expect(tut().done).toBe(true)
+  })
+
+  it("'saved-chunk' waits for the stage: no layout, no key", () => {
+    useTutorialStage.setState({ layout: null })
+    expect(digChunkKey()).toBe(null)
+    const key = digChunkKey(layout)!
+    useStarredChunks.setState({ keys: new Set([key]) })
+    runOf(waiting('saved-chunk'), undefined, null)
+    expect(tut().done).toBe(false)
+    useTutorialStage.setState({ layout })
+    expect(tut().done).toBe(true)
+  })
+
+  it("'scan-on': SCAN's visor on, now or later", () => {
+    runOf(waiting('scan-on'))
+    expect(tut().done).toBe(false)
+    useScan.setState({ active: true })
+    expect(tut().done).toBe(true)
+    tut().pause()
+    runOf(waiting('scan-on'))
+    expect(tut().done).toBe(true)
+    useScan.setState({ active: false })
+  })
+})
+
+describe('needsMain', () => {
+  const steps: TutorialStep[] = [
+    { id: 'walk', title: 'W', caption: 'w', wait: 'main' },
+    { id: 'gravity', title: 'G', caption: 'g', needsMain: 'walk' },
+    { id: 'run', title: 'R', caption: 'r', needsMain: 'walk' },
+    { id: 'after', title: 'A', caption: 'a' },
+  ]
+
+  it('shown out of MAIN goes back to the step that asks for it, and SKIP there passes over every step that needs it', () => {
+    runOf(steps, 'run')
+    expect(stepId()).toBe('walk')
+    tut().next()
+    expect(stepId()).toBe('after')
+  })
+
+  it('shown in MAIN stays, and leaving MAIN mid-step goes back', async () => {
+    fakeMain(true)
+    runOf(steps, 'run')
+    expect(stepId()).toBe('run')
+    // A pass through another state on the way back into MAIN is not leaving it.
+    fakeMain(false)
+    fakeMain(true)
+    await settle(0)
+    expect(stepId()).toBe('run')
+    fakeMain(false)
+    await settle(0)
+    expect(stepId()).toBe('walk')
+  })
+
+  it("keeps the walk its step's scene would end: MAIN walks", () => {
+    fakeMain(true)
+    runOf([
+      { id: 'walk', title: 'W', caption: 'w', wait: 'main' },
+      { id: 'gravity', title: 'G', caption: 'g', needsMain: 'walk', scene: { target: 'self', highlight: '.x' } },
+    ], 'gravity')
+    expect(stepId()).toBe('gravity')
+    expect(useCyberspace.getState().walking).toBe(true)
+  })
+})
+
+describe('the homes', () => {
+  it('MAIN at your head: from the in-between state, and from a VIEW opened from MAIN, back to MAIN', async () => {
+    expect(currentPadMode()).toBe('hop')
+    expect(standInMain()).toBe(true)
+    await settle(40)
+    expect(currentPadMode()).toBe('terrain')
+    expect(inMain()).toBe(true)
+    expect(standInView()).toBe(true)
+    expect(currentPadMode()).toBe('view')
+    expect(useViewToggle.getState().fromMain).toBe(true)
+    expect(useCyberspace.getState().focus?.position).toEqual(HEAD)
+    expect(standInMain()).toBe(true)
+    await settle(40)
+    expect(currentPadMode()).toBe('terrain')
+    expect(useViewToggle.getState().fromMain).toBe(false)
+  })
+
+  it('VIEW at your avatar: a VIEW looking elsewhere comes back to you', () => {
+    useCyberspace.getState().viewAt({ x: HEAD.x + 40n, y: HEAD.y, z: HEAD.z }, 0, VIEW_FOCUS_LABEL)
+    expect(standInView()).toBe(true)
+    expect(useCyberspace.getState().focus?.position).toEqual(HEAD)
+  })
+
+  it('a step with a home stands the player there, its scene read as keep', () => {
+    const asked: string[] = []
+    registerTutorialHome('view', () => { asked.push('view') })
+    try {
+      // A look the scene's 'self' would clear: kept, since the home owns where the player stands.
+      useCyberspace.getState().viewHere()
+      runOf([{ id: 'look', title: 'L', caption: 'l', home: 'view', scene: { target: 'self', highlight: '.x' } }])
+      expect(asked).toEqual(['view'])
+      expect(useCyberspace.getState().focus).not.toBe(null)
+    } finally {
+      registerTutorialHome('view', () => { standInView() })
+    }
+  })
+
+  it('the real VIEW home, through the engine', () => {
+    runOf([{ id: 'look', title: 'L', caption: 'l', home: 'view' }])
+    expect(inView()).toBe(true)
+  })
+})
+
+describe('the VIEW aim', () => {
+  it('from MAIN opens VIEW on the dig chunk at 2^0, the cursor there, VIEW again going back to MAIN', async () => {
+    expect(enterTerrainMode()).toBe(true)
+    await settle(40)
+    useCyberspace.setState({ scaleExp: 3 })
+    const stand = digChunk(layout)!.stand
+    expect(aimInView(stand, layout)).toBe(true)
+    const cs = useCyberspace.getState()
+    expect(currentPadMode()).toBe('view')
+    expect(cs.cursor).toEqual(stand)
+    expect(cs.scaleExp).toBe(0)
+    expect(cs.plane).toBe(0)
+    expect(useViewToggle.getState().fromMain).toBe(true)
+  })
+
+  it('never from outside the covering region, another plane, or mid-proof', () => {
+    const plot = toWorld(layout.frame, PLOT_STAND.f, PLOT_STAND.r, PLOT_STAND.u)
+    as(A, { x: HEAD.x + (1n << 40n), y: HEAD.y, z: HEAD.z })
+    expect(aimInView(plot, layout)).toBe(false)
+    expect(useCyberspace.getState().focus).toBe(null)
+    as(A)
+    useCyberspace.setState({ headPlane: 1 })
+    expect(aimInView(plot, layout)).toBe(false)
+    useCyberspace.setState({ headPlane: 0, proof: { ...useCyberspace.getState().proof, status: 'computing' } })
+    expect(aimInView(plot, layout)).toBe(false)
+    useCyberspace.setState({ proof: { ...useCyberspace.getState().proof, status: 'idle' } })
+    expect(aimInView(plot, layout)).toBe(true)
+    expect(useCyberspace.getState().cursor).toEqual(plot)
+  })
+
+  it("the effects aim once the stage is in: 'view-aim-plot' and 'view-aim-chunk'", () => {
+    runOf([{ id: 'back', title: 'B', caption: 'b', effect: 'view-aim-plot' }], undefined, null)
+    expect(inView()).toBe(false)
+    useTutorialStage.setState({ layout })
+    expect(inView()).toBe(true)
+    expect(useCyberspace.getState().cursor).toEqual(toWorld(layout.frame, PLOT_STAND.f, PLOT_STAND.r, PLOT_STAND.u))
+    tut().pause()
+    useCyberspace.getState().clearFocus(true)
+
+    runOf([{ id: 'out', title: 'O', caption: 'o', effect: 'view-aim-chunk' }])
+    expect(useCyberspace.getState().cursor).toEqual(digChunk(layout)!.stand)
+  })
+})
+
+describe('facing the box', () => {
+  it('turns MAIN toward the green box once the player stands in MAIN, and only once', () => {
+    runOf([{ id: 'box', title: 'B', caption: 'b', effect: 'face-box' }])
+    expect(walkFacePending()).toBe(false)
+    fakeMain(true)
+    expect(walkFacePending()).toBe(true)
+    const c = chestCell(layout)
+    const box = toWorld(layout.frame, c.f, c.r, c.u)
+    const d = [Number(box.x - HEAD.x), Number(box.y - HEAD.y), Number(box.z - HEAD.z)]
+    const len = Math.hypot(d[0], d[1], d[2])
+    const along = takeWalkFace(PLAIN)!
+    // The line from the eye back to the camera: the way to the box, reversed.
+    for (let i = 0; i < 3; i++) expect(along[i]).toBeCloseTo(-d[i] / len)
+    // Taken: the look is the player's from now on.
+    fakeMain(false)
+    fakeMain(true)
+    expect(walkFacePending()).toBe(false)
+  })
+
+  it('a facing not taken when the step goes is asked away', () => {
+    fakeMain(true)
+    runOf([{ id: 'box', title: 'B', caption: 'b', effect: 'face-box' }, { id: 'after', title: 'A', caption: 'a' }])
+    expect(walkFacePending()).toBe(true)
+    tut().next()
+    expect(walkFacePending()).toBe(false)
+  })
+})
+
+describe('gravity held behind a step flag', () => {
+  afterEach(() => saveGravity(false))
+
+  it('holds gravity off on a flagged step, from one to the next, and gives the device its choice back after', () => {
+    saveGravity(true)
+    useWalk.setState({ gravity: true })
+    const flagged: TutorialStep = { id: 'one', title: '1', caption: '1', holdsGravity: true }
+    expect(holdsGravity(flagged)).toBe(true)
+    expect(holdsGravity({ id: 'x', title: 'x', caption: 'x' })).toBe(false)
+    runOf([flagged, { id: 'two', title: '2', caption: '2', holdsGravity: true }, { id: 'three', title: '3', caption: '3' }])
+    expect(useWalk.getState().gravity).toBe(false)
+    tut().next()
+    expect(stepId()).toBe('two')
+    expect(useWalk.getState().gravity).toBe(false)
+    tut().next()
+    expect(stepId()).toBe('three')
+    expect(useWalk.getState().gravity).toBe(true)
+  })
+})

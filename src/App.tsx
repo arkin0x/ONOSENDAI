@@ -52,6 +52,8 @@ import './tutorial/director'
 import './tutorial/earthRoute'
 import './tutorial/buildRoute'
 import './tutorial/terrainRoute'
+// The tour's pieces for MAIN and VIEW: its waits, homes, VIEW aim and the box's facing (used by no step yet).
+import './tutorial/mainView'
 // The Straylight route's OPEN STRAYLIGHT CAFE: the invite in a new tab.
 import './tutorial/straylight'
 // The final card's DUNGEON, when games are on for this device.

@@ -90,7 +90,7 @@ export function plotTo(target: Position, plane: Plane, label: string): void {
   }
   useGoal.setState({ goal: { target: { ...target }, plane, label, plan, plotted: true } })
   if (viewing) { openViewAt({ ...target }, plane, label); return }
-  say(`${label}: marked, no ride needed`, 'Follow the marker, or VIEW it and hold HOP HERE to hop there.')
+  say(`${label}: marked, no ride needed`, 'Follow the marker, or VIEW it and hold HOP HERE or Enter to hop there.')
 }
 
 /**

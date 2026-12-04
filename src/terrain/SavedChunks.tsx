@@ -188,7 +188,7 @@ export function TargetAct({ name, on, row, onPress }: { name: string; on: boolea
 
 /** VIEW, the eye: VIEW there, the cursor on it and HOP HERE ready. */
 export function ViewAct({ name, row, onPress }: { name: string; row?: boolean; onPress: () => void }): JSX.Element {
-  return <Act icon={Eye} word="VIEW" row={row} onPress={onPress} label={`View ${name}`} title="VIEW there, the cursor on it: hold HOP HERE or Space to hop there" />
+  return <Act icon={Eye} word="VIEW" row={row} onPress={onPress} label={`View ${name}`} title="VIEW there, the cursor on it: hold HOP HERE or Enter to hop there" />
 }
 
 /** PLOT, the arrow: the destination there, MAIN and VIEW staying as they are. */

@@ -19620,7 +19620,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
    No key reaches them meanwhile: the game's key handlers ignore a key typed in a field (hooks/useKeyboard.ts,
    terrain/TerrainView.tsx, terrain/Hotbar.tsx). */
 .app:has(section.chatdock) :is(
-  .touchpad, .touchops, .walkside, .walkstick, .terraindock, .nudgebtn, .scanvisor, .flyorbs, .scanorbs,
+  .touchpad, .touchops, .walkside, .walkstick, .terraindock, .nudgebtn, .scanvisor, .viewstar, .flyorbs, .scanorbs,
   .terrain-tools, .terrain-hotbar, .terrain-viewbar, .terrain-hint, .hamburger-menu, .chatdock__chip, .goalgroup,
   .deploybar, .routeov, .viewaim
 ) {

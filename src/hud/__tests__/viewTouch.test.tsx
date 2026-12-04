@@ -150,6 +150,24 @@ describe('VIEW with a finger: the pad behind NUDGE, no CAMERA spheres', () => {
     expect(renderToString(createElement(ViewFlyButtons))).toContain('class="flyorbs"')
   })
 
+  it('placing in VIEW (the quiet session: PLACE, DEPLOY, PLACE IT, MOVE, EDIT, AGAIN) keeps VIEW\'s row, a finger or a mouse; BUILD itself does not (review of #1109)', () => {
+    for (const finger of [true, false]) {
+      setFingerInput(finger)
+      S().viewHere()
+      useBuilder.setState({ active: true, quiet: true })
+      let els = tree(TouchControls)
+      expect(find(els, 'nudgebtn')).toBeDefined()
+      expect(has(find(els, 'touchops')!, 'touchops--viewdock')).toBe(true)
+      expect(find(els, 'terraindock--view')).toBeDefined()
+      expect(find(els, 'viewstar')).toBeDefined()
+      useBuilder.setState({ quiet: false })
+      els = tree(TouchControls)
+      expect(find(els, 'terraindock--view')).toBeUndefined()
+      expect(find(els, 'nudgebtn')).toBeUndefined()
+      useBuilder.setState({ active: false, quiet: false })
+    }
+  })
+
   it('a finger outside VIEW: nothing changes (no NUDGE at your head)', () => {
     setFingerInput(true)
     const els = tree(TouchControls)

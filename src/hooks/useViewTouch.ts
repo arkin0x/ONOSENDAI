@@ -38,7 +38,9 @@ export function viewTouchNow(): boolean {
 export function useViewTouch(): boolean {
   const finger = useFingerInput()
   const viewing = useCyberspace((s) => s.viewing() && !s.walking)
-  const building = useBuilder((s) => s.active)
+  // A placing session past the tour (store/placeSession.ts, the Builder quiet under the cards) keeps VIEW's pad, as
+  // TouchControls' buildMode has it: only BUILD itself is not VIEW.
+  const building = useBuilder((s) => s.active && !s.quiet)
   // SCAN is VIEW's visor (PROPOSAL-v2.md 2.2): VIEW's touch cursor and row stay while it is on.
   return finger && viewing && !building
 }
@@ -52,7 +54,8 @@ export function useViewTouch(): boolean {
  */
 export function useViewDock(): boolean {
   const viewing = useCyberspace((s) => s.viewing() && !s.walking)
-  const building = useBuilder((s) => s.active)
+  // Placing in VIEW (PLACE, DEPLOY, PLACE IT, MOVE, EDIT, AGAIN: the quiet session) keeps VIEW's row (review of #1109).
+  const building = useBuilder((s) => s.active && !s.quiet)
   return viewing && !building
 }
 

@@ -182,7 +182,7 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
   const cases: Array<[string, number, number, boolean, boolean, boolean]> = [
     ['a 412 phone', 412, 915, true, false, false],
     ['a 360 phone', 360, 800, true, false, false],
-    ['a 412 phone with a keyboard (a mouse\'s screen at phone width)', 412, 915, false, false, false],
+    ['a 412 mouse window', 412, 915, false, false, false],
     ['a 360 window', 360, 800, false, false, false],
     ['a phone on its side, 844x390', 844, 390, true, false, false],
     ['844x390 with a mouse', 844, 390, false, false, true],

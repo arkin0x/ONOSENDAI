@@ -33,6 +33,8 @@ vi.mock('../../hooks/useCover', () => ({ useCover: () => () => undefined }))
 
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { useBuilder } from '../../store/useBuilder'
+import { useNewcomer } from '../../newcomer/useNewcomer'
+import { usePlacing } from '../../store/placeSession'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useShards, type PlacedLast } from '../../store/useShards'
 import { useStash } from '../stash'
@@ -56,6 +58,9 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  useNewcomer.setState({ record: { seen: [] } })
+  usePlacing.setState({ chooser: false })
+  useBuilder.setState({ quiet: false })
   if (useShards.getState().pending) useShards.getState().cancelDeploy()
   useStash.getState().close()
   useBuilder.setState({ active: false })
@@ -162,8 +167,10 @@ describe('the BUILD bar: RETURN TO AVATAR beside EXIT', () => {
   const head = (bar: Mounted): Host => bar.all().find((h) => h.props.className === 'buildbar__head')!
   const headButtons = (bar: Mounted): string[] => head(bar).children.filter((c): c is Host => typeof c !== 'string' && c.type === 'button').map(textOf)
   const home = (bar: Mounted): Host | undefined => bar.buttons('RETURN TO AVATAR')[0]
-  // A real session, as BUILD (B) opens one: the build cursor starts on your avatar.
+  // A real session, as BUILD (B) opens one: the build cursor starts on your avatar. BUILD as a mode is the teaching
+  // list's (the newcomer view, the tour): past the tour a session is VIEW's PLACE HERE (store/placeSession.ts).
   const enter = async (): Promise<void> => {
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
     useBuilder.getState().exit()
     S().clearFocus()
     await placeSpawn()
@@ -195,7 +202,8 @@ describe('the BUILD bar: RETURN TO AVATAR beside EXIT', () => {
     away()
     const bar = await mount(<BuildBar />)
     expect(headButtons(bar)).toEqual(['RETURN TO AVATAR', 'EXIT'])
-    expect(acts(bar).map(textOf)).toEqual(ORDER.slice(0, -1))
+    // The teaching list's bar: no BLUEPRINT or TERRAIN, which it does not teach.
+    expect(acts(bar).map(textOf)).toEqual(ORDER.filter((w) => w !== 'BLUEPRINT' && w !== 'TERRAIN' && w !== 'AGAIN'))
     const b = home(bar)!
     expect(b.props.disabled).toBeFalsy()
     expect(b.props['aria-label']).toBe('Return to avatar')
@@ -336,5 +344,27 @@ describe('the BUILD bar: RETURN TO AVATAR beside EXIT', () => {
     await bar.press('RETURN TO AVATAR')
     expect(toAvatar).toHaveBeenCalledTimes(1)
     await bar.unmount()
+  })
+})
+
+describe('PLACE HERE past the tour (store/placeSession.ts): the chooser where the BUILD bar stood', () => {
+  it('the same acts, BLUEPRINT and AGAIN, with the shared ✕ and no BUILD or EXIT; nothing while a deploy is lined up', async () => {
+    useNewcomer.setState({ record: { seen: [] } })
+    useBuilder.setState({ active: true, quiet: true })
+    usePlacing.setState({ chooser: true })
+    placedOnce()
+    const bar = await mount(<BuildBar />)
+    try {
+      const labels = acts(bar).map(textOf)
+      expect(labels).toEqual(['OBJECT', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT', 'AGAIN'])
+      expect(bar.says('PLACE HERE')).toBe(true)
+      expect(bar.says('EXIT')).toBe(false)
+      expect(bar.all().some((h) => h.props['aria-label'] === 'Build mode')).toBe(false)
+      useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
+      await settled()
+      expect(acts(bar)).toHaveLength(0)
+    } finally {
+      await bar.unmount()
+    }
   })
 })

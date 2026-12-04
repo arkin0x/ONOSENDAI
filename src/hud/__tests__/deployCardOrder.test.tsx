@@ -34,6 +34,7 @@ vi.mock('../../lib/relay', () => ({
 import { BASE_CAPS } from 'sno-core/seeds'
 import { newShard } from 'sno-core/shards'
 import { useCyberspace } from '../../store/useCyberspace'
+import { useBuilder } from '../../store/useBuilder'
 import { useShards } from '../../store/useShards'
 import { useWorkshop } from '../../store/useWorkshop'
 import { DeployBar, deckKeysOff, pressMain } from '../DeployBar'
@@ -143,6 +144,10 @@ describe('Ctrl+Enter, the bar\'s main button', () => {
   })
 
   it('the bar\'s keys are not its own walking or with the workshop open', () => {
+    // Past the tour a deploy places from VIEW (store/placeSession.ts): out of it first, as WALK is at your head.
+    useBuilder.getState().exit()
+    useShards.setState({ pending: null })
+    if (useCyberspace.getState().focus !== null) useCyberspace.getState().clearFocus()
     useCyberspace.setState({ walking: false })
     useWorkshop.setState({ open: false })
     expect(deckKeysOff()).toBe(false)

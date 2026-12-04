@@ -1,0 +1,385 @@
+/**
+ * mainOrView.test.ts - past the tour the old HOP is never left standing empty (store/mainOrView.ts; review of #1093,
+ * 2026-12-03): whenever the pad is in HOP and nothing is in progress it goes on to MAIN, or to VIEW on the cursor when
+ * the flow left it off your avatar (GOAL and NAVIGATE, a hyperspace look, RETURN). Each path that used to strand the
+ * player in HOP is driven here; the in-progress states and the teaching list are left alone.
+ *
+ * MAIN's own opening (padMode enterTerrainMode, the field and its relays) is stood in for: it turns TERRAIN on as the
+ * real one does when the field is ready, or refuses while `fieldReady` is false.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.hoisted(() => {
+  ;(globalThis as { WebSocket?: unknown }).WebSocket = class {
+    static OPEN = 1
+    readyState = 0
+    onopen = null; onclose = null; onerror = null; onmessage = null
+    send(): void {}
+    close(): void {}
+    addEventListener(): void {}
+    removeEventListener(): void {}
+  }
+  const m = new Map<string, string>()
+  ;(globalThis as { localStorage?: Storage }).localStorage = {
+    get length() { return m.size },
+    clear: () => m.clear(),
+    getItem: (k: string) => m.get(k) ?? null,
+    key: (i: number) => [...m.keys()][i] ?? null,
+    removeItem: (k: string) => { m.delete(k) },
+    setItem: (k: string, v: string) => { m.set(k, String(v)) },
+  }
+})
+
+vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+vi.mock('../../lib/relay', () => ({
+  publishMany: vi.fn(async () => ({ ok: true })),
+  query: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+}))
+vi.mock('../../lib/contacts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/contacts')>()),
+  followsOf: async () => [],
+  fetchContacts: async () => [],
+}))
+
+const field = vi.hoisted(() => ({ ready: true, opened: 0 }))
+vi.mock('../padMode', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../padMode')>()
+  const { useTerrain } = await import('../useTerrain')
+  const { useCyberspace } = await import('../useCyberspace')
+  return {
+    ...real,
+    // MAIN as padMode opens it: out of any view, TERRAIN on and walking under it; refused while the field is not in.
+    enterTerrainMode: () => {
+      if (real.currentPadMode() === 'terrain') return true
+      if (!field.ready) return false
+      if (useCyberspace.getState().focus !== null) useCyberspace.getState().clearFocus()
+      useCyberspace.setState({ walking: true })
+      useTerrain.setState({ active: true })
+      field.opened++
+      return true
+    },
+  }
+})
+
+import { useCyberspace, VIEW_FOCUS_LABEL } from '../useCyberspace'
+import { useTerrain } from '../useTerrain'
+import { useShards } from '../useShards'
+import { useHyperspace } from '../useHyperspace'
+import { usePortals, walkAgainAfterPortal } from '../usePortals'
+import { useGoal } from '../useGoal'
+import { useNewcomer } from '../../newcomer/useNewcomer'
+import { currentPadMode } from '../padMode'
+import { RETRY_MS, strandedInHop, strandedInWalk, watchMainOrView } from '../mainOrView'
+import { useWalk } from '../useWalk'
+import { useTryEye } from '../tryEye'
+import { useBuilder } from '../useBuilder'
+import { useTutorial } from '../useTutorial'
+import { applyArrivalMode, takeArrivalMode } from '../arrivalMode'
+
+const S = () => useCyberspace.getState()
+const flush = async (): Promise<void> => { for (let i = 0; i < 4; i++) await Promise.resolve() }
+/** HOP at your head, nothing on: the state each flow below used to end in. */
+function hopAtHead(): void {
+  useTerrain.setState({ active: false })
+  useCyberspace.setState({ walking: false, focus: null, spectate: null, exploreIndex: null, transit: null, plan: null, cursor: { ...S().position }, plane: S().headPlane })
+}
+const off = (n: bigint) => ({ ...S().position, x: S().position.x + n })
+
+let stop: (() => void) | null = null
+let release: () => void = () => {}
+/** Arm the watcher; `held` keeps the chain-and-head check out until `release()`. */
+function arm(held = false): void {
+  const gate = new Promise<void>((r) => { release = r })
+  if (!held) release()
+  stop = watchMainOrView(() => gate)
+}
+
+beforeEach(() => {
+  field.ready = true
+  field.opened = 0
+  useNewcomer.setState({ record: { seen: [] } })
+  useShards.setState({ pending: null, deployStatus: 'idle' })
+  useHyperspace.setState({ viewOwned: false })
+  usePortals.setState({ entering: false })
+  useCyberspace.setState({ identity: { pubkey: 'a'.repeat(64), npub: '' }, proof: { ...S().proof, status: 'idle' } })
+  hopAtHead()
+})
+
+afterEach(() => {
+  stop?.()
+  stop = null
+  vi.useRealTimers()
+  hopAtHead()
+})
+
+describe('start-up', () => {
+  it('waits for the chain and its head, then starts in MAIN, whatever the address (a head check out past 15 s included)', async () => {
+    arm(true)
+    await flush()
+    expect(currentPadMode()).toBe('hop')
+    release()
+    await flush()
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('a touch before the chain loaded (the cursor moved in HOP) opens VIEW there instead, HOP HERE ready', async () => {
+    arm(true)
+    useCyberspace.setState({ cursor: off(4n) })
+    release()
+    await flush()
+    expect(currentPadMode()).toBe('view')
+    expect(S().focus?.label).toBe(VIEW_FOCUS_LABEL)
+    expect(S().cursor).toEqual(off(4n))
+  })
+
+  it('MAIN not ready yet (the field loading): tries again in a while, never on every change', async () => {
+    vi.useFakeTimers()
+    field.ready = false
+    arm()
+    await flush()
+    expect(currentPadMode()).toBe('hop')
+    field.ready = true
+    useCyberspace.setState({ plan: null, focus: null })
+    await flush()
+    expect(field.opened).toBe(0)
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('terrain')
+  })
+})
+
+describe('the flows that used to end in HOP', () => {
+  beforeEach(async () => {
+    arm()
+    await flush()
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('respawn or WALK ending under MAIN (TERRAIN closes with the walk): MAIN again', async () => {
+    vi.useFakeTimers()
+    useCyberspace.setState({ walking: false })
+    useTerrain.setState({ active: false })
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('an identity switch (TERRAIN closes for the new one): MAIN once the new chain is in', async () => {
+    vi.useFakeTimers()
+    useTerrain.setState({ active: false })
+    useCyberspace.setState({ walking: false, identity: { pubkey: 'b'.repeat(64), npub: '' } })
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('a portal\'s ride: left alone while entering and proving, MAIN once it lands', async () => {
+    vi.useFakeTimers()
+    usePortals.setState({ entering: true })
+    useCyberspace.setState({ walking: false, proof: { ...S().proof, status: 'computing' } })
+    useTerrain.setState({ active: false })
+    await vi.advanceTimersByTimeAsync(RETRY_MS * 3)
+    expect(currentPadMode()).toBe('hop')
+    useCyberspace.setState({ proof: { ...S().proof, status: 'idle' } })
+    usePortals.setState({ entering: false })
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('RETURN from a plain look (GO TO IT, a tapped deployment): MAIN back on your avatar, VIEW when a goal set the cursor', async () => {
+    vi.useFakeTimers()
+    useTerrain.setState({ active: false })
+    useCyberspace.setState({ walking: false })
+    S().focusOn(off(9n), 0, 'A THING')
+    await vi.advanceTimersByTimeAsync(RETRY_MS * 2)
+    // The look is in progress: left alone.
+    expect(S().focus?.label).toBe('A THING')
+    expect(currentPadMode()).toBe('hop')
+    S().clearFocus()
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('terrain')
+    // The ride's look ended with the cursor left on a goal's last mile: VIEW there.
+    useTerrain.setState({ active: false })
+    useCyberspace.setState({ walking: false })
+    useHyperspace.setState({ viewOwned: true })
+    useCyberspace.setState({ cursor: off(6n) })
+    useHyperspace.setState({ viewOwned: false })
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('view')
+    expect(S().cursor).toEqual(off(6n))
+  })
+
+  it('X in MAIN with nothing to stop, or any other way MAIN closes into HOP: MAIN again', async () => {
+    vi.useFakeTimers()
+    // X ends the walk TERRAIN is (useTerrain: WALK ending under TERRAIN ends TERRAIN).
+    useCyberspace.setState({ walking: false })
+    useTerrain.setState({ active: false })
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('WALK left standing as a mode of its own (a portal\'s landing re-entering WALK, TERRAIN closed with the walk kept): MAIN, which walks', async () => {
+    vi.useFakeTimers()
+    useTerrain.setState({ active: false })
+    expect(currentPadMode()).toBe('walk')
+    expect(strandedInWalk()).toBe(true)
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('terrain')
+    expect(S().walking).toBe(true)
+  })
+
+  it('WALK left alone: SET EYE\'s TRY WALK (the workshop\'s preview) and a ride on a moving object', async () => {
+    vi.useFakeTimers()
+    useTryEye.setState({ shard: {} as never })
+    useTerrain.setState({ active: false })
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('walk')
+    useWalk.setState({ riding: true })
+    useTryEye.setState({ shard: null })
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('walk')
+    useWalk.setState({ riding: false })
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('NAVIGATE on a saved chunk (GOAL\'s walking leg): VIEW on the target with HOP HERE ready, never HOP', async () => {
+    const target = off(12n)
+    useHyperspace.setState({ sync: { ...useHyperspace.getState().sync, status: 'ready' }, tipHeight: 0 })
+    useGoal.getState().planTo(target, 0, 'CHUNK')
+    await flush()
+    expect(currentPadMode()).toBe('view')
+    expect(S().cursor).toEqual(target)
+    useGoal.setState({ goal: null })
+  })
+})
+
+describe('left alone', () => {
+  it('spectating, history, a ride, a move proving, a deploy lined up: no move', () => {
+    expect(strandedInHop()).toBe(true)
+    useCyberspace.setState({ exploreIndex: 0 })
+    expect(strandedInHop()).toBe(false)
+    useCyberspace.setState({ exploreIndex: null, proof: { ...S().proof, status: 'computing' } })
+    expect(strandedInHop()).toBe(false)
+    useCyberspace.setState({ proof: { ...S().proof, status: 'idle' } })
+    useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
+    expect(strandedInHop()).toBe(false)
+    useShards.setState({ pending: null })
+    useCyberspace.setState({ transit: {} as never })
+    expect(strandedInHop()).toBe(false)
+    useCyberspace.setState({ transit: null, spectate: 'c'.repeat(64) as never })
+    expect(strandedInHop()).toBe(false)
+    useCyberspace.setState({ spectate: null })
+    expect(strandedInHop()).toBe(true)
+  })
+
+  it('the teaching list (the newcomer view, the tour, /demo, TV) keeps HOP as a mode', async () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    expect(strandedInHop()).toBe(false)
+    arm()
+    await flush()
+    expect(currentPadMode()).toBe('hop')
+    // WALK too stays the teaching list's mode.
+    useCyberspace.setState({ walking: true })
+    expect(strandedInWalk()).toBe(false)
+    await flush()
+    expect(currentPadMode()).toBe('walk')
+  })
+})
+
+describe('a portal\'s landing, entered from MAIN', () => {
+  it('past the tour opens MAIN again, never WALK as a mode of its own', async () => {
+    expect(currentPadMode()).toBe('hop')
+    await walkAgainAfterPortal()
+    expect(currentPadMode()).toBe('terrain')
+  })
+})
+
+// Review of #1105: the watcher heard only the pad's own stores, so moving past the tour (SKIP on a HOP step, the tour's
+// end, Settings' "Show everything") left the pad in HOP, a teaching BUILD or WALK until something else changed.
+describe('moving past the tour', () => {
+  afterEach(() => {
+    useTutorial.setState({ active: false })
+    useShards.setState({ pending: null })
+    useBuilder.getState().exit()
+  })
+
+  it('SKIP on a HOP step: the tour ends with the pad in HOP, and MAIN follows at once', async () => {
+    useTutorial.setState({ active: true })
+    arm()
+    await flush()
+    expect(currentPadMode()).toBe('hop')
+    useTutorial.setState({ active: false })
+    await flush()
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('the tour finished in BUILD with nothing lined up: BUILD ends, MAIN or VIEW on its cursor', async () => {
+    useTutorial.setState({ active: true })
+    useBuilder.getState().enter('build')
+    expect(currentPadMode()).toBe('build')
+    arm()
+    await flush()
+    expect(currentPadMode()).toBe('build')
+    useTutorial.setState({ active: false })
+    await flush()
+    expect(useBuilder.getState().active).toBe(false)
+    expect(['terrain', 'view']).toContain(currentPadMode())
+  })
+
+  it('the tour finished in BUILD with a deploy lined up: kept, as a placing session in VIEW', async () => {
+    useTutorial.setState({ active: true })
+    useBuilder.getState().enter('build')
+    useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
+    arm()
+    await flush()
+    useTutorial.setState({ active: false })
+    await flush()
+    expect(useBuilder.getState().active).toBe(true)
+    expect(useBuilder.getState().quiet).toBe(true)
+    expect(useShards.getState().pending).not.toBeNull()
+    expect(currentPadMode()).toBe('view')
+  })
+
+  it('Settings\' "Show everything" (the newcomer view left) in HOP: MAIN', async () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    arm()
+    await flush()
+    expect(currentPadMode()).toBe('hop')
+    useNewcomer.setState({ record: { seen: [] } })
+    await flush()
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('WALK with a deploy lined up is left alone: MAIN would only refuse it, every second', () => {
+    useCyberspace.setState({ walking: true })
+    expect(strandedInWalk()).toBe(true)
+    useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
+    expect(strandedInWalk()).toBe(false)
+    useCyberspace.setState({ walking: false })
+  })
+})
+
+describe('?mode=view on arrival wins over the watcher', () => {
+  const loc = (search: string) => ({ pathname: '/', search, hash: '' })
+  const hist = { replaceState: () => {}, state: null }
+  afterEach(() => { takeArrivalMode(loc(''), hist) })
+
+  it('holds HOP while the address\'s mode is pending, and goes on to MAIN once it is dropped', async () => {
+    vi.useFakeTimers()
+    takeArrivalMode(loc('?mode=view'), hist)
+    arm()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(currentPadMode()).toBe('hop')
+    takeArrivalMode(loc(''), hist)
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('a MAIN already open at your avatar is untouched: VIEW opens from it, as MAIN\'s VIEW button does', async () => {
+    arm()
+    await flush()
+    expect(currentPadMode()).toBe('terrain')
+    expect(applyArrivalMode('view')).toBe(true)
+    expect(currentPadMode()).toBe('view')
+  })
+})

@@ -294,6 +294,9 @@ export function useKeyboard(): void {
         // N from anywhere (owner, 2026-12-03; PROPOSAL-v2.md 2.2): from MAIN it opens VIEW with SCAN on; in VIEW it
         // turns SCAN's visor on or off and VIEW stays (store/viewToggle.ts toggleScanVisor).
         if (useTerrain.getState().active || scanning) { if (!event.repeat) toggleScanVisor(); return }
+        // Past the tour N is only VIEW's visor (owner, 2026-12-03: "there should only be 2 modes"): in a VIEW (a placing
+        // session's included) it turns SCAN on or off, and anywhere else it does nothing, never a SCAN mode of its own.
+        if (customModesApply()) { if (!event.repeat && store.viewing() && !building) toggleScanVisor(); return }
         // WALK is left by its own keys and buttons, back to the mode it came from.
         if (store.walking) return
         if (building) buildToScan()
@@ -310,7 +313,9 @@ export function useKeyboard(): void {
       if (event.code === 'KeyB') {
         event.preventDefault()
         // Only MAIN and VIEW now (owner, 2026-12-03): B answers with where building went, and leaves a BUILD still up.
-        if (customModesApply() && ['terrain', 'view', 'scan'].includes(currentPadMode())) { if (!event.repeat) oldKeyAnswer('KeyB'); return }
+        // Past the tour B never opens or leaves a BUILD mode, from any mode (owner, 2026-12-03: the old keys "still
+        // activate them"): it only answers.
+        if (customModesApply()) { if (!event.repeat) oldKeyAnswer('KeyB'); return }
         useBuilder.getState().toggle()
         return
       }
@@ -326,13 +331,12 @@ export function useKeyboard(): void {
 
       // T: TERRAIN from any mode, switched off in MODES too, as every mode's key (store/padMode.ts enterTerrainMode); not for newcomers, in the tour, /demo or TV.
       if (event.code === 'KeyT' && customModesApply()) {
-        // MAIN is TERRAIN now (owner, 2026-12-03): from VIEW, T goes back to MAIN as VIEW again does; in MAIN it says so.
+        // MAIN is TERRAIN now (owner, 2026-12-03): T is no mode key past the tour (it is to open SAVED). In MAIN and
+        // VIEW it changes nothing; anywhere else it is MAIN.
         event.preventDefault()
         if (event.repeat) return
         const now = currentPadMode()
-        if (now === 'view' || now === 'scan') viewKey(hotkeyMode)
-        else if (now === 'terrain') oldKeyAnswer('KeyT')
-        else enterTerrainMode()
+        if (now !== 'terrain' && now !== 'view' && now !== 'scan') enterTerrainMode()
         return
       }
       if (event.code === 'KeyT' && !useTerrain.getState().active) {
@@ -347,7 +351,8 @@ export function useKeyboard(): void {
       const hotkey = MODE_HOTKEYS[event.code]
       // H and Y in MAIN and VIEW (owner, 2026-12-03: only the two): an answer with where the thing went. H opens VIEW
       // from MAIN too, where HOP HERE is. V stays VIEW's key.
-      if (hotkey && hotkey !== 'view' && !event.shiftKey && customModesApply() && ['terrain', 'view', 'scan'].includes(currentPadMode())) {
+      // Past the tour from any mode, not only MAIN and VIEW: H and Y never reach HOP or WALK as modes.
+      if (hotkey && hotkey !== 'view' && !event.shiftKey && customModesApply()) {
         event.preventDefault()
         if (event.repeat) return
         if (hotkey === 'hop' && currentPadMode() === 'terrain') viewKey(hotkeyMode)

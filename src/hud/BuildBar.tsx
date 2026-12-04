@@ -35,7 +35,9 @@ import { Explanation } from './Explanation'
 import { useStash } from './stash'
 import { useCover } from '../hooks/useCover'
 import { useLayoutEffect, useRef } from 'react'
-import { Blocks, CopyPlus, DoorClosedLocked, House, Wrench } from 'lucide-react'
+import { Blocks, CopyPlus, DoorClosedLocked, House, PackagePlus, Wrench } from 'lucide-react'
+import { ModalClose } from './ui/ModalClose'
+import { usePlacing } from '../store/placeSession'
 import { enterTerrainMode } from '../store/padMode'
 import { TEACHING_MODES, useEffectiveModes } from '../store/modeOrder'
 import { ItemIcon } from './ItemIcon'
@@ -48,6 +50,10 @@ export function BuildBar(): JSX.Element | null {
   // Covers the scene from above: BUILD frames the cursor below it (hooks/useCover).
   const coverRef = useCover('top')
   const active = useBuilder((s) => s.active)
+  const quiet = useBuilder((s) => s.quiet)
+  // The chooser stands while nothing is lined up: the deploy cards are what you place with (hud/DeployBar.tsx).
+  const chooser = usePlacing((s) => s.chooser)
+  const lined = useShards((s) => s.pending !== null)
   // TERRAIN is off in the teaching list (newcomers, the tour, /demo, TV): no button for it there.
   const terrainOffered = useEffectiveModes() !== TEACHING_MODES
   const cursor = useCyberspace((s) => s.cursor)
@@ -81,6 +87,8 @@ export function BuildBar(): JSX.Element | null {
     exitRef.current?.focus()
   }, [active, showHome])
   if (!active) return null
+  // A placing session past the tour (store/placeSession.ts): no BUILD and no EXIT, the chooser of what to place here.
+  if (quiet) return chooser && !lined ? <PlaceChooser coverRef={coverRef} plane={plane} scaleExp={scaleExp} again={again} /> : null
 
   const stop = (): void => {
     const s = useCyberspace.getState()
@@ -127,13 +135,7 @@ export function BuildBar(): JSX.Element | null {
           verbs, and so do the accessible names, each holding its visible
           word (WCAG 2.5.3, label in name). */}
       <div className="buildbar__acts">
-        <button className="buildbar__act" onClick={() => useStash.getState().openModels()} aria-label="Place object" title="Place object: choose one of your models and place it at the build cursor"><ItemIcon type="shard" className="buildbar__icon" size={ICON} />OBJECT</button>
-        <button className="buildbar__act" onClick={() => useStash.getState().openMessage()} aria-label="Hide message" title="Hide message: write a message and hide it at the build cursor"><ItemIcon type="message" className="buildbar__icon" size={ICON} />MESSAGE</button>
-        <button className="buildbar__act" onClick={() => useStash.getState().openAudio()} aria-label="Place audio" title="Place audio: hide an audio file at the build cursor, encrypted; only finders can play it"><ItemIcon type="audio" className="buildbar__icon" size={ICON} />AUDIO</button>
-        <button className="buildbar__act" onClick={() => useStash.getState().openKey()} aria-label="Forge an item" title="Forge an item: a keypair hidden at the build cursor; whoever finds it can TAKE it, and a chest can be sealed to it"><ItemIcon type="key" className="buildbar__icon" size={ICON} />ITEM</button>
-        <button className="buildbar__act" onClick={sealAChest} aria-label="Seal a chest" title="Seal a chest: place a chest, then seal a message, a model or an item in it to an item or a person"><ItemIcon type="chest" className="buildbar__icon" size={ICON} />CHEST</button>
-        <button className="buildbar__act" onClick={sealADoor} aria-label="Seal a door" title="Seal a door: place a door, then whatever you place in its red cube at its height is sealed to it"><DoorClosedLocked className="item-icon buildbar__icon" size={ICON} strokeWidth={2.5} aria-hidden />DOOR</button>
-        <button className="buildbar__act" onClick={() => useStash.getState().openSeed()} aria-label="Plant a seed" title="Plant a seed: pick a DNA, see what it grows, and plant it at the build cursor; everyone who finds it grows the same bloom"><ItemIcon type="seed" className="buildbar__icon" size={ICON} />SEED</button>
+        <PlaceActs />
         {terrainOffered && <button className="buildbar__act" onClick={() => useBlueprintTool.getState().openTool()} aria-label="Make a blueprint" title="Blueprint: an air gapped build that compiles into a prize when smashed"><DraftingCompass className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />BLUEPRINT</button>}
         {terrainOffered && <button className="buildbar__act" onClick={() => { enterTerrainMode() }} aria-label="Terrain" title="Terrain: walk, mine and place blocks near your avatar (T)"><Blocks className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />TERRAIN</button>}
         {again !== null && (
@@ -157,6 +159,50 @@ export function BuildBar(): JSX.Element | null {
           <li>EXIT, Esc or B leaves build mode, back to HOP at your avatar.</li>
         </ul>
       </Explanation>
+    </div>
+  )
+}
+
+/** What can be placed, one button each: the BUILD bar's and the PLACE chooser's row. */
+function PlaceActs(): JSX.Element {
+  return (
+    <>
+      <button className="buildbar__act" onClick={() => useStash.getState().openModels()} aria-label="Place object" title="Place object: choose one of your models and place it at the build cursor"><ItemIcon type="shard" className="buildbar__icon" size={ICON} />OBJECT</button>
+      <button className="buildbar__act" onClick={() => useStash.getState().openMessage()} aria-label="Hide message" title="Hide message: write a message and hide it at the build cursor"><ItemIcon type="message" className="buildbar__icon" size={ICON} />MESSAGE</button>
+      <button className="buildbar__act" onClick={() => useStash.getState().openAudio()} aria-label="Place audio" title="Place audio: hide an audio file at the build cursor, encrypted; only finders can play it"><ItemIcon type="audio" className="buildbar__icon" size={ICON} />AUDIO</button>
+      <button className="buildbar__act" onClick={() => useStash.getState().openKey()} aria-label="Forge an item" title="Forge an item: a keypair hidden at the build cursor; whoever finds it can TAKE it, and a chest can be sealed to it"><ItemIcon type="key" className="buildbar__icon" size={ICON} />ITEM</button>
+      <button className="buildbar__act" onClick={sealAChest} aria-label="Seal a chest" title="Seal a chest: place a chest, then seal a message, a model or an item in it to an item or a person"><ItemIcon type="chest" className="buildbar__icon" size={ICON} />CHEST</button>
+      <button className="buildbar__act" onClick={sealADoor} aria-label="Seal a door" title="Seal a door: place a door, then whatever you place in its red cube at its height is sealed to it"><DoorClosedLocked className="item-icon buildbar__icon" size={ICON} strokeWidth={2.5} aria-hidden />DOOR</button>
+      <button className="buildbar__act" onClick={() => useStash.getState().openSeed()} aria-label="Plant a seed" title="Plant a seed: pick a DNA, see what it grows, and plant it at the build cursor; everyone who finds it grows the same bloom"><ItemIcon type="seed" className="buildbar__icon" size={ICON} />SEED</button>
+    </>
+  )
+}
+
+/**
+ * PLACE HERE: what can be placed at VIEW's cursor, in a placing session past the tour (store/placeSession.ts; owner,
+ * 2026-12-03: only MAIN and VIEW). CREATE's PLACE opens it, and so does a door just sealed, for what goes into its room.
+ * The shared ✕ (or Escape, or VIEW again) closes it and VIEW stays. Choosing one opens its maker, then the deploy cards.
+ */
+function PlaceChooser({ coverRef, plane, scaleExp, again }: { coverRef: (el: HTMLElement | null) => void; plane: number; scaleExp: number; again: string | null }): JSX.Element {
+  return (
+    <div ref={coverRef} className="hyperbar buildbar buildbar--place" role="group" aria-label="Place here">
+      <div className="buildbar__head">
+        <PackagePlus className="buildbar__glyph" size={14} strokeWidth={2.25} aria-hidden />
+        <span className="hyperbar__text">
+          <span className="hyperbar__label">PLACE HERE</span>
+          <span className="hyperbar__meta">
+            {plane === 0 ? 'DATASPACE' : 'IDEASPACE'} · 2^{scaleExp} · {formatCellSize(scaleExp)}
+          </span>
+        </span>
+        <ModalClose onClose={() => useBuilder.getState().exit()} label="Close" title="Close: nothing is placed, VIEW stays (Esc)" className="buildbar__close" />
+      </div>
+      <div className="buildbar__acts">
+        <PlaceActs />
+        <button className="buildbar__act" onClick={() => useBlueprintTool.getState().openTool()} aria-label="Make a blueprint" title="Blueprint: an air gapped build that compiles into a prize when smashed"><DraftingCompass className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />BLUEPRINT</button>
+        {again !== null && (
+          <button className="buildbar__act" onClick={() => useShards.getState().placeAgain()} aria-label="Place again" title={`Place "${again}" again, with the same settings`}><CopyPlus className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />AGAIN</button>
+        )}
+      </div>
     </div>
   )
 }

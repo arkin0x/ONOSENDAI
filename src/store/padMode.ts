@@ -76,7 +76,9 @@ export function padMode(walking: boolean, building: boolean, viewing: boolean, s
 /** The pad's mode now, read from the stores. */
 export function currentPadMode(): PadMode {
   const cs = useCyberspace.getState()
-  return padMode(cs.walking, useBuilder.getState().active, cs.viewing(), useScan.getState().active, useTerrain.getState().active)
+  // A placing session past the tour is VIEW to the player (store/placeSession.ts): the Builder works, no BUILD mode shows.
+  const b = useBuilder.getState()
+  return padMode(cs.walking, b.active && !b.quiet, cs.viewing(), useScan.getState().active, useTerrain.getState().active)
 }
 
 /**

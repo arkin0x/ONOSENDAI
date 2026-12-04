@@ -54,6 +54,7 @@ import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
+import { terrainCursor } from '../lib/terrain/terrainCursor'
 import { CURSOR_REACH, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
 import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
@@ -129,7 +130,7 @@ export const MAX_SCALE = 6
  * act on it); with no block in reach, the ghost at arm's length PLACE would
  * fill (`air`, lib/terrain/airPlace.ts), while a block is in hand.
  */
-export const terrainCursor: { hit: RayHit | null; air: AirAim | null } = { hit: null, air: null }
+export { terrainCursor } from '../lib/terrain/terrainCursor'
 
 /**
  * The field's frame in the scene: a cs offset from the field's origin

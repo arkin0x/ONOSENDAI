@@ -735,6 +735,35 @@ describe('the in-game viewer keeps each author\'s pages for the visit (owner, 20
     expect((await checks.status(canonicalLike(held), author, [k3])).get(k3)).toBe('valid')
   })
 
+  it('a history past the short re-read, reached to its start: a naming that reached the relay late is found near first use, never void for the visit', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const k = getPublicKey(generateSecretKey())
+    // Three pages and a bit, to the author's first action: more than a short re-read reads again.
+    const held = [fake(author, at(1), [['builder', k]])]
+    for (let i = 2; i <= 3 * NAMING_PAGE + 100; i++) held.push(fake(author, at(i)))
+    const last = at(3 * NAMING_PAGE + 100)
+    let now = 1_000_000
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now, nowS })
+    expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('valid')
+    // A naming that reached the relay an hour after its date (a move held offline, then sent), and the key's layer.
+    const k2 = getPublicKey(generateSecretKey())
+    held.push(fake(author, last - 3_600, [['builder', k2]]), layer(k2, last - 3_500))
+    // A key never named, with a layer.
+    const stray = getPublicKey(generateSecretKey())
+    held.push(layer(stray, last - 3_500))
+    now += IN_GAME_KEY_CHECKS.catchUpMs + 1
+    let asked: Filter[] = []
+    const got = await checks.status(canonicalLike(held, asked), author, [k2, stray])
+    expect(got.get(k2)).toBe('valid')
+    // Not void on the walk kept alone: unknown, and asked again later.
+    expect(got.get(stray)).not.toBe('void')
+    // The pages were not read again from the newest (near first use reads back from a date, `until`).
+    expect(asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined && f.until === undefined)).toHaveLength(0)
+    now += 60_000
+    asked = []
+    expect((await checks.status(canonicalLike(held, asked), author, [k2])).get(k2)).toBe('valid')
+  })
+
   it('a retirement with its R tag voids a key at once, between the catch-ups', async () => {
     const k = getPublicKey(generateSecretKey())
     const { author, held } = longHistory(k)

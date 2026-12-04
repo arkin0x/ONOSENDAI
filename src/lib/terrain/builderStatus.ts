@@ -319,6 +319,8 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   const timesUpToNow = (es: NostrEvent[]): number[] => es.map((e) => e.created_at).filter((t) => t <= horizon)
   const freshWalk = (): AuthorWalk => ({ tagged: [], newest: null, floor: null, floorIds: [], pages: 0, start: false })
   let walk: AuthorWalk = kept ? { ...kept, tagged: [...kept.tagged], floorIds: [...kept.floorIds] } : freshWalk()
+  /** The walk was read from nothing in this check (none kept, or the one kept let go): reaching the start, it holds every action on the relay now. */
+  let readAfresh = !kept
   const keep = (events: NostrEvent[]): void => {
     const have = new Set(walk.tagged.map((e) => e.id))
     for (const e of own(events.filter((e2) => !have.has(e2.id)))) { walk.tagged.push(e); have.add(e.id) }
@@ -357,7 +359,7 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
       newest = Math.max(newest, ...timesUpToNow(got.events))
       until = Math.min(...got.events.map((e) => e.created_at))
     }
-    if (!caught) walk = freshWalk()
+    if (!caught) { walk = freshWalk(); readAfresh = true }
     else {
       walk.newest = newest
       if (due) walk.checkedTo = newest
@@ -379,7 +381,7 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     // after its date (a move held offline, then sent) lies inside what the walk read already, older than any catch-up
     // reads, and the key would read void at the start; so it is found within ten minutes, as when the pages were let go.
     const short = !walk.capped && walk.pages <= SHORT_REREAD_PAGES && (walk.start || walk.pages < NAMING_PAGES)
-    if (short && keys.some((k) => !rVoid(k) && !named?.has(`${author}|${k}`) && !walk.tagged.some((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k)))) walk = freshWalk()
+    if (short && keys.some((k) => !rVoid(k) && !named?.has(`${author}|${k}`) && !walk.tagged.some((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k)))) { walk = freshWalk(); readAfresh = true }
     trustNamed = walk.newest !== null
   }
   // TV ('before') takes a naming on the retirements the R index gives; the game judges it with the walk kept too, so
@@ -556,7 +558,11 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     more.walks?.set(author, capWalk(walk))
     if (current) more.upToDate?.add(author)
   }
-  if (walk.start) { for (const k of left) out.set(k, 'void'); return out }
+  // Read to the start in this check: a key it holds no naming of was never named. A walk kept from an earlier check that
+  // reached the start holds every action up to its catch-ups, but not one that reached the relay late, dated before
+  // what a catch-up reads (a move held offline, then sent): in the game such a key is looked for near first use, as past
+  // the pages, and left unknown when not found there; never void on the walk kept alone (review of #1094).
+  if (walk.start && (readAfresh || more.nearFirstUse !== 'after')) { for (const k of left) out.set(k, 'void'); return out }
   const seen: NostrEvent[] = [...retirements, ...walk.tagged]
   /** The oldest second the pages from the newest reached (they hold every action after it). */
   const floor = walk.floor

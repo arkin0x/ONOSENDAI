@@ -26,7 +26,7 @@ import { canFly, steerBy, useViewFly, type FlyDir } from '../lib/viewFly'
 import { noCallout } from '../hooks/useRepeatable'
 import { ForwardArrow3D, ReverseArrow3D } from './ui/FlyArrows'
 import { useScan } from '../store/useScan'
-import { useViewTouch } from '../hooks/useViewTouch'
+import { useViewDock, useViewTouch } from '../hooks/useViewTouch'
 
 /** Which of the fly's holds a press is: so far only the fly buttons. */
 type FlyHold = 'button'
@@ -72,8 +72,12 @@ export function ViewFlyButtons(): JSX.Element | null {
   const building = useBuilder((s) => s.active)
   // SCAN's height and SCAN button stand here instead (ScanControls.tsx).
   const scanning = useScan((s) => s.active)
+  // On VIEW's row (useViewDock) they are drawn whatever pressed last, and the stylesheet says where they show (a mouse's
+  // screen 700px wide or more; never on a touch screen, where a finger flies by dragging): a key pressed on a phone or
+  // a tap on a touch laptop moves nothing (review of #1109). Elsewhere a finger's input still hides them.
   const viewTouch = useViewTouch()
-  const shown = useCyberspace((s) => canFly(s, building)) && !scanning && !viewTouch
+  const viewDock = useViewDock()
+  const shown = useCyberspace((s) => canFly(s, building)) && !scanning && (viewDock || !viewTouch)
   // Gone mid-press (RETURN, the mode ended): the fly stops with it.
   useEffect(() => { if (!shown) useViewFly.getState().setButton(0) }, [shown])
   useEffect(() => () => useViewFly.getState().setButton(0), [])

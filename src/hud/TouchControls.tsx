@@ -87,7 +87,9 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Globe, Move, Scan, ScanSearch } from 'lucide-react'
+import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Eye, Globe, Move, Scan, ScanSearch, Star } from 'lucide-react'
+import { Key } from '../terrain/TerrainKey'
+import { openSaved } from '../terrain/savedChunksUi'
 import { useViewDock } from '../hooks/useViewTouch'
 import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
@@ -556,10 +558,11 @@ export function TouchControls(): JSX.Element {
       aria-pressed
       title="View. Press to go back to MAIN (V or Tab)"
       aria-label="View. Press to go back to MAIN"
-      data-key="V"
+      aria-keyshortcuts="V"
       {...noCallout}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
-    >{say('VIEW', plain)}</button>
+    >{/* MAIN's VIEW button, lit (terrain/TerrainDock.tsx DockView): the eye, the word, the boxed V. */}
+      {viewDock && !plain ? <><Eye size={16} strokeWidth={2} aria-hidden /><span className="touchops__word">VIEW</span><Key desktop>V</Key></> : say('VIEW', plain)}</button>
   )
   // HOP HERE (owner, 2026-12-03: "Hop mode shouldn't be a separate mode. It should just be the current view mode, but
   // there's a commit button to travel to where that view cursor is"; PROPOSAL-v2.md 2.1, a press and hold): where
@@ -615,6 +618,7 @@ export function TouchControls(): JSX.Element {
     >
       <ScanSearch size={16} strokeWidth={2} aria-hidden />
       <span className="scanvisor__word">SCAN</span>
+      <Key desktop>N</Key>
     </button>
   ) : null
 
@@ -726,6 +730,20 @@ export function TouchControls(): JSX.Element {
           <span className="terraindock__plate terraindock__plate--star chamfered" />
         </div>
       )}
+      {/* The star in column 3 at all times, as MAIN's row has it (no slot that comes and goes): SAVED's places. Off
+          your avatar the bottom star (hud/StarChip.tsx, SAVE THIS COORD for the spot) stands in its place instead. */}
+      {viewDock && (
+        <button
+          type="button"
+          className="viewstar"
+          title="SAVED: your saved places and chunks"
+          aria-label="Open your saved places"
+          {...noCallout}
+          onClick={(e) => { e.currentTarget.blur(); openSaved('places') }}
+        >
+          <Star size={18} strokeWidth={2} aria-hidden />
+        </button>
+      )}
       {viewDock && (
         <button
           type="button"
@@ -742,6 +760,8 @@ export function TouchControls(): JSX.Element {
         >
           <Move size={16} strokeWidth={2} aria-hidden />
           <span className="nudgebtn__word">NUDGE</span>
+          {/* With a mouse the keys do what NUDGE's arrows do: printed on it, so they are found (no key line). */}
+          <Key desktop>WASD</Key>
         </button>
       )}
 
@@ -809,7 +829,6 @@ export function TouchControls(): JSX.Element {
             : regionActive ? 'Recall the cursor to where region mode started; there already, end region mode and recall it home, still in VIEW'
             : scanning ? 'Recall the cursor and the view to your avatar, still in SCAN (X)'
             : viewing ? 'Recall the cursor and the view to your avatar, still in VIEW (X)' : 'Recall cursor (X)'}
-          {...(plated && !plain ? { 'data-key': 'X' } : {})}
           {...noCallout}
           onPointerDown={(e) => {
             e.preventDefault(); e.stopPropagation()
@@ -824,6 +843,8 @@ export function TouchControls(): JSX.Element {
           }}
         >
           {withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : say('RECALL', plain), 'X')}
+          {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse. */}
+          {viewDock && !plain && !walking && <Key desktop>X</Key>}
         </button>}
         {/* The mode switch, in the commit slot while there is nothing to
             commit: HOP to VIEW to BUILD to SCAN and back to HOP

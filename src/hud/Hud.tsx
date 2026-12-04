@@ -537,7 +537,7 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['Z', 'gravity on / off'],
       ['C', 'down, with gravity off'],
       ['V / Tab', 'VIEW'],
-      ['Esc', 'close the bag, a card or a dialog'],
+      ['T / Esc', 'back (on the tour); Esc also closes the bag, a card or a dialog'],
     ],
     hint: 'TERRAIN walks the blocks of the chunks you surveyed: every step goes to your chain, as in WALK. Mine and place within 16 blocks of your avatar.',
   },

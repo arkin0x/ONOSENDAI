@@ -4815,14 +4815,14 @@ select.avatars__input option:checked {
    (z-index 101): with the buttons up, the chat starts past the row instead
    (review of #592). */
 @media (max-height: 520px) and (min-width: 641px) {
-  .app:has(.flyorbs) .chatdock {
+  .app:has(.flyorbs):not(:has(.terraindock--view)) .chatdock {
     left: calc(var(--menu-left) + 3 * var(--menu-size) + 2 * var(--routeov-gap) + 16px + var(--hud-mid));
   }
 }
 /* A phone upright: the chat spans the width from 80px up, which is where the
    column of buttons stands over the menu button. It starts past the column. */
 @media (max-width: 640px) and (min-height: 521px) {
-  .app:has(.flyorbs) .chatdock {
+  .app:has(.flyorbs):not(:has(.terraindock--view)) .chatdock {
     left: calc(var(--menu-left) + var(--menu-size) + var(--routeov-gap));
   }
 }
@@ -19129,8 +19129,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
    stands over it, right of NUDGE, 8px clear of NUDGE and of the row, so a thumb on it never lands on TERRAIN (BACK). The
    group has no box of its own here, so each chip is placed on the screen by itself. */
 .app:has(.terraindock--view) .chatdock__chip.goalgroup { display: contents; }
-.terraindock__plate--star { grid-column: 3; visibility: hidden; }
-.app:has(.terraindock--view .terraindock__plate--star):has(.goalgroup > .starchip) .terraindock__plate--star { visibility: visible; }
+.terraindock__plate--star { grid-column: 3; }
 .app:has(.terraindock--view) .goalgroup > .chip.starchip {
   position: fixed;
   left: calc(50% - var(--dock-w) / 2 + 2 * (var(--dock-slot) + var(--dock-gap)));
@@ -19503,7 +19502,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 @media (hover: hover) and (pointer: fine) {
   .app:has(.terraindock--view) {
     --dock-gap: 4px;
-    --dock-slot: 48px;
+    /* A mouse's window as narrow as a phone (a phone with a keyboard): the phone's fit, nine slots across. */
+    --dock-slot: min(48px, calc((100vw - 28px - 8 * var(--dock-gap)) / 9));
     --dock-bottom: 16px;
     --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
   }
@@ -19546,7 +19546,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .app > .hamburger-menu.chamfered:hover { --fill: rgba(4, 10, 16, 0.95); transform: none; }
 .app > .hamburger-menu.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
-.app:has(.terraindock--view) > .hamburger-menu.chamfered { --border-w: 0px; --fill: transparent; }
+.app:not(.app--nohud):has(.terraindock--view) > .hamburger-menu.chamfered { --border-w: 0px; --fill: transparent; }
 
 /* CHAT, the star and GOAL beside it: 44px plates level with MENU's middle, their marks inside the plate (the clip
    would cut a dot or a glow standing outside it). Over the row's plates (MAIN; VIEW with a finger) no line of their own. */
@@ -19571,13 +19571,6 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .chip.chatdock__chip.chamfered :is(.starchip__flare, .starchip__scan) { border-radius: 0; }
 .chatdock__chip.goalgroup { bottom: calc(var(--menu-bottom) + (var(--menu-size) - 44px) / 2); }
 .app:has(.terrainview, .terraindock--view) .chip.chatdock__chip.chamfered:not(.goalchip) { --border-w: 0px; --fill: transparent; }
-/* A short screen (a phone on its side): the fly buttons stand in a row right of MENU (above), where CHAT, the star and
-   GOAL stood too, under them. Those go on past the row, as the open chat does. */
-@media (max-height: 520px) {
-  .app:has(.flyorbs) .chatdock__chip:not(.goalgroup > *) { left: calc(var(--menu-left) + 3 * var(--menu-size) + 3 * var(--routeov-gap)); }
-  /* Level with MENU's foot there, not its middle: the hotbar's left end comes down just over the middle. */
-  .app:has(.flyorbs) :is(.chatdock__chip.chamfered:not(.goalgroup > *), .chatdock__chip.goalgroup) { bottom: var(--menu-bottom); }
-}
 
 /* ---- The open chat on the HUD plate (owner, 2026-12-03: "the chat pop-up-overlay needs to be styled like the rest of
    the new elements") ----
@@ -19640,3 +19633,96 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
    at rest. Its own height is kept, so nothing moves. */
 .terrain-act .terrain-act__bar { opacity: 0; transition: opacity 0.12s ease; }
 .terrain-act.is-holding .terrain-act__bar { opacity: 1; }
+
+/* ---- hud-style-3, review of #1109: VIEW's frame for every pointer and every width ----
+   The fly buttons (a mouse's; a finger flies by dragging) stand on NUDGE's row in columns 4 and 5, between GOAL and
+   SCAN, the row's own slots; on a phone-wide screen there is no room beside NUDGE, GOAL and SCAN, and on a touch screen
+   a finger flies by dragging, so they are not shown there at all, whatever pressed last (a key on a phone moves
+   nothing). Space and Shift fly as well. */
+.app:has(.terraindock--view) .flyorbs {
+  position: fixed;
+  top: auto;
+  right: auto;
+  left: calc(50% - var(--dock-w) / 2 + 3 * (var(--dock-slot) + var(--dock-gap)));
+  bottom: var(--nudge-bottom);
+  translate: var(--hud-skew) 0;
+  flex-direction: row;
+  gap: var(--dock-gap);
+}
+.app:has(.terraindock--view) .flyorb__row { gap: 0; }
+.app:has(.terraindock--view) .flyorb.chamfered { width: var(--dock-slot); min-width: 44px; height: 44px; }
+.app:has(.terraindock--view) .flyorb.chamfered svg { width: 20px; height: 20px; }
+.app:has(.terraindock--view) .flyorb.chamfered .flyorb__key { bottom: 2px; font-size: 6.5px; }
+@media (max-width: 699px), (hover: none), (pointer: coarse) {
+  .app:has(.terraindock--view) .flyorbs { display: none; }
+}
+
+/* PLACE HERE where there is no room right of the hotbar (a phone; a window under 780px; a desktop under 1440px wide
+   with the menu's columns open, where it ran under the right column): over the bar's right end, two columns wide, left of SCAN, its words on
+   two lines. */
+@media (max-width: 699px) {
+  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { width: calc(2 * var(--dock-slot) + var(--dock-gap)); min-width: 76px; padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
+}
+@media (min-width: 700px) and (max-width: 779px) {
+  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { left: auto; right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap)); top: auto; bottom: calc(100% + 26px); translate: none; width: calc(2 * var(--dock-slot) + var(--dock-gap)); padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
+}
+@media (min-width: 1101px) and (max-width: 1439px) {
+  .app:has(.hud__col) .terrain-viewbar .terrain-placehere {
+    left: auto;
+    right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap));
+    top: auto;
+    bottom: calc(100% + 26px);
+    translate: none;
+    width: calc(2 * var(--dock-slot) + var(--dock-gap));
+    padding: 0 4px;
+    justify-content: center;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.15;
+  }
+}
+
+/* The star in column 3 at all times (TouchControls.tsx viewstar), MAIN's star: off your avatar the bottom star stands in
+   its place (the same slot, the same look), so nothing comes or goes. */
+.viewstar {
+  position: fixed;
+  left: calc(50% - var(--dock-w) / 2 + 2 * (var(--dock-slot) + var(--dock-gap)));
+  bottom: var(--dock-bottom);
+  width: var(--dock-slot);
+  height: var(--dock-row);
+  translate: var(--hud-skew) 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #ffd76a;
+  cursor: pointer;
+  z-index: 100;
+}
+.viewstar:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.app:has(.goalgroup > .starchip) .viewstar { visibility: hidden; pointer-events: none; }
+
+/* Keys printed as MAIN prints them (terrain/TerrainKey.tsx: a small box): VIEW's lit button the eye, the word and V as
+   MAIN's VIEW; RECALL's X, NUDGE's WASD and SCAN's N in the corner, as MAIN's row does. A touch screen shows none. */
+:is(.touchops--viewdock, .nudgebtn, .scanvisor) .terrain-key {
+  display: inline-block;
+  padding: 0 3px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 3px;
+  font: inherit;
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+  color: #fff;
+  opacity: 0.85;
+}
+:is(.touchops--viewdock > .touchops__cancel, .nudgebtn, .scanvisor) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
+.app .touchops.touchops--viewdock > .touchops__commit.is-view { display: flex; align-items: center; justify-content: center; gap: 7px; }
+@media (hover: none), (pointer: coarse) {
+  :is(.touchops--viewdock, .nudgebtn, .scanvisor) .terrain-key--desktop { display: none; }
+}
+/* On the row the star and CHAT are their columns' width, as every slot there is (at 360 wide a 44px least width ran
+   the star onto CHAT and HOP HERE). */
+.app:has(.terraindock--view) :is(.goalgroup > .chip.starchip, .chip.chatdock__chip:not(.goalgroup, .starchip, .goalchip)) { min-width: 0; }

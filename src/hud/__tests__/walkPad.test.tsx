@@ -483,7 +483,8 @@ describe('HOP and VIEW keep their pad', () => {
     expect(cells()).toEqual(expect.arrayContaining(['region', 'earth', 'cube', 'away', 'up', 'toward', 'left', 'right']))
     expect(cells()).not.toContain('pin')
     expect(keys().some((b) => (b.props.className ?? '').includes('is-standdown'))).toBe(false)
-    expect(find('is-view').props.children).toBe('VIEW')
+    // MAIN's VIEW button, lit: the eye, the word and the boxed V (terrain/TerrainDock.tsx DockView).
+    expect(renderToString(createElement('b', null, find('is-view').props.children))).toMatch(/<svg[^]*>VIEW<\/span><kbd class="terrain-key terrain-key--desktop">V<\/kbd>/)
     // BUILD from the view keeps it, but region mode is VIEW's: no Region key there.
     useBuilder.getState().enter('build')
     expect(cells()).not.toContain('region')

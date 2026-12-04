@@ -128,7 +128,10 @@ describe('VIEW with a finger: the pad behind NUDGE, no CAMERA spheres', () => {
     expect(find(els, 'nudgebtn')).toBeDefined()
     expect(has(find(els, 'touchops')!, 'touchops--viewdock')).toBe(true)
     expect(find(els, 'terraindock--view')).toBeDefined()
-    expect(renderToString(createElement(ViewFlyButtons))).toBe('')
+    // The fly buttons are drawn whatever pressed last (no layout jump at a key on a phone); a touch screen never shows
+    // them (a finger flies by dragging), nor a screen under 700px wide (review of #1109).
+    expect(renderToString(createElement(ViewFlyButtons))).toContain('flyorbs')
+    expect(CSS).toMatch(/@media \(max-width: 699px\), \(hover: none\), \(pointer: coarse\) \{\s*\.app:has\(\.terraindock--view\) \.flyorbs \{ display: none; \}/)
     // Shut means not drawn; the arrows, opened, are 44px keys over NUDGE.
     expect(rule('.app .touchpad.touchpad--nudge:not(.is-open)')).toContain('display: none;')
     expect(rule('.app .touchpad.touchpad--nudge')).toContain('grid-template-columns: repeat(3, 44px);')

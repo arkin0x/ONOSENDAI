@@ -5,7 +5,16 @@
  * VIEW), NUDGE and SCAN over it, and the hotbar with PLACE HERE, as TouchControls and ViewHotbar draw them with the
  * app's own stylesheet, in headless Chromium at a phone and at desktop widths, with the menu's columns shut and open.
  * Nothing overlaps anything else, and the hotbar stands on the row's columns (at 1280 with the menu open the hotbar sat
- * 10px off the row and PLACE HERE ran toward HOP HERE). Nothing is fetched: the page is set from a string.
+ * 10px off the row and PLACE HERE ran toward HOP HERE).
+ *
+ * The whole bottom is drawn: MENU (App.tsx's button), CHAT, the star and GOAL (ChatDock.tsx, the cursor off your
+ * avatar) and the fly buttons (ViewFlyButtons.tsx) as well, at phones upright and on their side, with a finger and with
+ * a mouse (a key pressed on a phone, a narrow window), and at 844 to 1920 wide with both menu columns open. MENU, CHAT
+ * and the star stand on their own plates (columns 1 to 3); nothing stands under a menu column or off the screen
+ * (review of #1109: the fly buttons over NUDGE and slots 1 and 2 at 360 and 412 wide with a mouse, CHAT on MENU's
+ * slot at 844x390, PLACE HERE 20px under the right column at 1280 with the menu open). The menu's columns are stood
+ * in for as desktopTouchLayout.test.ts does: a .hud__col in the page and --hud-cover-l / --hud-cover-r on the root.
+ * Nothing is fetched: the page is set from a string.
  *
  * Skipped, saying so, where Playwright's Chromium is not installed (set PLAYWRIGHT_BROWSERS_PATH to where it is).
  */
@@ -61,6 +70,8 @@ vi.mock('zustand', async (importOriginal) => {
 })
 
 import { TouchControls } from '../TouchControls'
+import { ViewFlyButtons } from '../ViewFlyButtons'
+import { ChatDock } from '../ChatDock'
 import { ViewHotbar } from '../../terrain/Hotbar'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useViewToggle } from '../../store/viewToggle'
@@ -71,10 +82,18 @@ const CHAMFER = readFileSync(fileURLToPath(new URL('../ui/chamfer.css', import.m
 const HAVE_CHROMIUM = (() => { try { return existsSync(chromium.executablePath()) } catch { return false } })()
 if (!HAVE_CHROMIUM) console.warn('viewRowLayout: Playwright Chromium is not installed here; the VIEW row layout test is skipped')
 
-/** VIEW's bottom as the app draws it, the menu's columns pushing the scene in by `shiftL` px on the left. */
-function page(markup: string, shiftL: number): string {
-  return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CHAMFER}\n${CSS}</style></head>`
-    + `<body><div class="app" style="--hud-shift-l: ${shiftL}px">${markup}</div></body></html>`
+/** The menu's columns while open (hooks/useMenuInset.ts sets these on the root), as desktopTouchLayout.test.ts has them. */
+const COVER_L = 336
+const COVER_R = 316
+
+/** VIEW's bottom as the app draws it, with the menu's columns open or shut. */
+function page(markup: string, menu: boolean): string {
+  const root = menu ? `--hud-cover-l: ${COVER_L}px; --hud-cover-r: ${COVER_R}px;` : ''
+  return `<!doctype html><html style="${root}"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CHAMFER}\n${CSS}</style></head>`
+    + '<body><div class="app">'
+    + (menu ? '<div class="hud hud--menu" style="display:none"><div class="hud__col hud__col--left"></div><div class="hud__col hud__col--right"></div></div>' : '')
+    + '<button type="button" class="hamburger-menu" aria-label="Show panels"><span class="hamburger-menu__bars"></span></button>'
+    + `${markup}</div></body></html>`
 }
 
 type Box = { name: string; l: number; t: number; r: number; b: number }
@@ -87,37 +106,48 @@ beforeAll(async () => {
   useCyberspace.getState().cancel()
   useCyberspace.getState().viewHere()
   useViewToggle.setState({ fromMain: true })
-  // The cursor off your avatar: HOP HERE and RECALL both up.
+  // The cursor off your avatar: HOP HERE and RECALL both up, and the star and GOAL beside CHAT.
   const s = useCyberspace.getState()
   useCyberspace.setState({ cursor: { ...s.cursor, x: s.cursor.x + 4n } })
-  markup = renderToString(createElement(TouchControls)) + renderToString(createElement(ViewHotbar))
+  markup = [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
   if (HAVE_CHROMIUM) browser = await chromium.launch()
 }, 60_000)
 afterAll(async () => { await browser?.close() })
 
-/** Every part of VIEW's bottom on screen, and the row's and the hotbar's left edges. */
-async function measure(width: number, height: number, touch: boolean, shiftL: number): Promise<{ boxes: Box[]; rowLeft: number; barLeft: number }> {
+type Measured = { boxes: Box[]; rowLeft: number; barLeft: number; plates: Record<string, Box | undefined> }
+
+/** Every part of VIEW's bottom on screen, the row's plates, and the row's and the hotbar's left edges. */
+async function measure(width: number, height: number, touch: boolean, menu: boolean): Promise<Measured> {
   const ctx = await browser!.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch })
   const tab = await ctx.newPage()
   // Nothing leaves the page: it is set from a string.
   await tab.route('**/*', (r) => r.abort())
-  await tab.setContent(page(markup, shiftL))
+  await tab.setContent(page(markup, menu))
   const out = await tab.evaluate(() => {
-    const pick = (sel: string, name: (e: Element, i: number) => string): Box[] => [...document.querySelectorAll(sel)].map((e, i) => {
-      const r = e.getBoundingClientRect()
-      return { name: name(e, i), l: r.left, t: r.top, r: r.right, b: r.bottom }
-    }).filter((x) => x.r > x.l && x.b > x.t)
+    const box = (e: Element, name: string): Box => { const r = e.getBoundingClientRect(); return { name, l: r.left, t: r.top, r: r.right, b: r.bottom } }
+    const shown = (e: Element): boolean => getComputedStyle(e).visibility !== 'hidden'
+    const pick = (sel: string, name: (e: Element, i: number) => string): Box[] => [...document.querySelectorAll(sel)].filter(shown).map((e, i) => box(e, name(e, i)))
+      .filter((x) => x.r > x.l && x.b > x.t)
     const boxes = [
       ...pick('.terrain-viewbar .terrain-slot', (_e, i) => `slot ${i + 1}`),
       ...pick('.terrain-placehere', () => 'PLACE HERE'),
       ...pick('.touchops > button', (e) => String(e.className).split(' ')[0]),
-      ...pick('.terraindock--view > *', (e) => String(e.className).split(' ')[1] ?? 'plate'),
       ...pick('.nudgebtn', () => 'NUDGE'),
       ...pick('.scanvisor', () => 'SCAN'),
+      ...pick('.flyorb', (e) => String(e.className).split(' ')[1]),
+      ...pick('.hamburger-menu', () => 'MENU'),
+      ...pick('.chatdock__chip:not(.goalgroup, .starchip, .goalchip)', () => 'CHAT'),
+      ...pick('.starchip, .viewstar', () => 'star'),
+      ...pick('.goalchip', () => 'GOAL'),
     ]
+    const plates: Record<string, Box | undefined> = {}
+    for (const k of ['menu', 'chat', 'star']) {
+      const e = document.querySelector(`.terraindock__plate--${k}`)
+      plates[k] = e && shown(e) ? box(e, k) : undefined
+    }
     const row = document.querySelector('.terraindock--view')!.getBoundingClientRect()
     const bar = document.querySelector('.terrain-viewbar .terrain-slot')!.getBoundingClientRect()
-    return { boxes, rowLeft: row.left, barLeft: bar.left }
+    return { boxes, rowLeft: row.left, barLeft: bar.left, plates }
   })
   await ctx.close()
   return out
@@ -136,20 +166,46 @@ function overlaps(boxes: Box[]): string[] {
   return out
 }
 
+/** Each part off the screen or under an open menu column (the columns stand 16px in, App's --hud-shift). */
+function outside(boxes: Box[], width: number, menu: boolean): string[] {
+  const covered = menu && width >= 1101
+  const left = covered ? COVER_L : 0
+  const right = covered ? width - COVER_R : width
+  return boxes.filter((b) => b.l < left - 0.5 || b.r > right + 0.5).map((b) => `${b.name} (${Math.round(b.l)} to ${Math.round(b.r)})`)
+}
+
+const centre = (b: Box): [number, number] => [(b.l + b.r) / 2, (b.t + b.b) / 2]
+const inside = (b: Box, p: Box | undefined): boolean => { if (!p) return false; const [x, y] = centre(b); return x >= p.l && x <= p.r && y >= p.t && y <= p.b }
+
 describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s frame', () => {
-  const cases: Array<[string, number, number, boolean, number]> = [
-    ['a 412 phone', 412, 915, true, 0],
-    ['a 360 phone', 360, 800, true, 0],
-    ['1280 desktop', 1280, 800, false, 0],
-    ['1280 desktop, menu open', 1280, 800, false, 336],
-    ['1440 desktop, menu open', 1440, 771, false, 336],
+  // [name, width, height, a finger (touch screen), the menu's columns open, the fly buttons shown]
+  const cases: Array<[string, number, number, boolean, boolean, boolean]> = [
+    ['a 412 phone', 412, 915, true, false, false],
+    ['a 360 phone', 360, 800, true, false, false],
+    ['a 412 phone with a keyboard (a mouse\'s screen at phone width)', 412, 915, false, false, false],
+    ['a 360 window', 360, 800, false, false, false],
+    ['a phone on its side, 844x390', 844, 390, true, false, false],
+    ['844x390 with a mouse', 844, 390, false, false, true],
+    ['1024 desktop', 1024, 768, false, false, true],
+    ['1280 desktop', 1280, 800, false, false, true],
+    ['1280 desktop, menu open', 1280, 800, false, true, true],
+    ['1440 desktop, menu open', 1440, 771, false, true, true],
+    ['1920 desktop', 1920, 1080, false, false, true],
+    ['1920 desktop, menu open', 1920, 1080, false, true, true],
   ]
-  for (const [name, w, h, touch, shiftL] of cases) {
-    it(`${name}: nothing overlaps, and the hotbar stands on the row's columns`, async () => {
-      const { boxes, rowLeft, barLeft } = await measure(w, h, touch, shiftL)
-      expect(boxes.some((b) => b.name === 'PLACE HERE')).toBe(true)
-      expect(boxes.some((b) => b.name === 'touchops__back')).toBe(true)
+  for (const [name, w, h, touch, menu, fly] of cases) {
+    it(`${name}: nothing overlaps or stands under the menu, MENU, CHAT and the star on their plates, the hotbar on the row's columns`, async () => {
+      const { boxes, rowLeft, barLeft, plates } = await measure(w, h, touch, menu)
+      const named = (n: string): Box | undefined => boxes.find((b) => b.name === n)
+      expect(named('PLACE HERE')).toBeDefined()
+      expect(named('touchops__back')).toBeDefined()
+      expect(named('GOAL')).toBeDefined()
+      expect(boxes.some((b) => b.name.startsWith('flyorb--'))).toBe(fly)
       expect(overlaps(boxes)).toEqual([])
+      expect(outside(boxes, w, menu)).toEqual([])
+      expect(inside(named('MENU')!, plates.menu)).toBe(true)
+      expect(inside(named('CHAT')!, plates.chat)).toBe(true)
+      expect(inside(named('star')!, plates.star)).toBe(true)
       expect(Math.abs(barLeft - rowLeft)).toBeLessThanOrEqual(1)
     }, 30_000)
   }

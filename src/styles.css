@@ -19762,3 +19762,18 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   bottom: calc(var(--nudge-bottom) + 44px + 8px);
   translate: var(--hud-skew) 0;
 }
+/* A short screen (a phone on its side, a laptop window under 520px tall): over NUDGE's row there is no room under the
+   notices at the top left (the cards' top ran into them at 844x390). There the cards stand right of VIEW's row, from
+   its foot up to under the compass and the plane button at the top right, the row's right end and the screen's edge
+   their sides: the whole of the cards, PLACE (HIDE) and CANCEL included, on nothing (review of #1109, round 4). */
+@media (max-height: 520px) {
+  .app:has(.terraindock--view) .deploybar {
+    left: calc(50% + var(--dock-w) / 2 + 8px + var(--hud-skew));
+    right: calc(var(--hud-edge-r) + var(--hud-shift-r));
+    width: auto;
+    bottom: var(--dock-bottom);
+    height: calc(100dvh - var(--dock-bottom) - 128px);
+    max-height: none;
+    translate: none;
+  }
+}

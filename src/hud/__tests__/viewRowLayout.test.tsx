@@ -128,7 +128,7 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => { await browser?.close() })
 
-type Measured = { boxes: Box[]; rowLeft: number; barLeft: number; plates: Record<string, Box | undefined> }
+type Measured = { boxes: Box[]; rowLeft: number; barLeft: number; plates: Record<string, Box | undefined>; cards: { act: Box[]; spill: [number, number] } | null }
 
 /** Every part of VIEW's bottom on screen, the row's plates, and the row's and the hotbar's left edges. */
 async function measure(width: number, height: number, touch: boolean, menu: boolean, html: string = markup): Promise<Measured> {
@@ -163,7 +163,13 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
     const row = document.querySelector('.terraindock--view')!.getBoundingClientRect()
     // No hotbar while placing: its left edge is the row's then, as nothing stands there.
     const bar = document.querySelector('.terrain-viewbar .terrain-slot')?.getBoundingClientRect() ?? row
-    return { boxes, rowLeft: row.left, barLeft: bar.left, plates }
+    // The cards' own buttons (PLACE / HIDE, CANCEL) and how far their content spills past the cards' box (clipped).
+    const deck = document.querySelector('.deploybar')
+    const cards = deck ? {
+      act: [...deck.querySelectorAll('.deploybar__deploy, .deploybar__cancel')].map((e) => box(e, String(e.className).split(' ')[0])),
+      spill: [deck.scrollWidth - deck.clientWidth, deck.scrollHeight - deck.clientHeight] as [number, number],
+    } : null
+    return { boxes, rowLeft: row.left, barLeft: bar.left, plates, cards }
   })
   await ctx.close()
   return out
@@ -188,6 +194,18 @@ function outside(boxes: Box[], width: number, menu: boolean): string[] {
   const left = covered ? COVER_L : 0
   const right = covered ? width - COVER_R : width
   return boxes.filter((b) => b.l < left - 0.5 || b.r > right + 0.5).map((b) => `${b.name} (${Math.round(b.l)} to ${Math.round(b.r)})`)
+}
+
+/**
+ * The top's corners as the app has them (measured at 844x390 and 412x915): the notices at the top left (CHAIN, the
+ * hyperspace line, the tour's reminder, the back key) down to 200px at 844 wide and 220px at 360 wide, and the compass
+ * with the plane button at the top right down to 120px, 104px wide. The cards stand clear of both.
+ */
+function topCorners(width: number): Box[] {
+  return [
+    { name: 'the notices', l: 0, t: 0, r: Math.min(490, width), b: width < 700 ? 220 : 200 },
+    { name: 'the compass', l: width - 104, t: 0, r: width, b: 120 },
+  ]
 }
 
 const centre = (b: Box): [number, number] => [(b.l + b.r) / 2, (b.t + b.b) / 2]
@@ -235,6 +253,10 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
     ['1280 desktop', 1280, 800, false, false],
     ['1280 desktop, menu open', 1280, 800, false, true],
     ['1920 desktop', 1920, 1080, false, false],
+    // Short screens (review of #1109, round 4): the cards ran into the notices at the top left.
+    ['a phone on its side, 844x390', 844, 390, true, false],
+    ['844x390 with a mouse', 844, 390, false, false],
+    ['a 360x640 phone', 360, 640, true, false],
   ]
   for (const [name, w, h, touch, menu] of placingCases) {
     it(`placing, ${name}: NUDGE's row does not move, the cards stand over it, nothing overlaps`, async () => {
@@ -252,6 +274,18 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       expect(overlaps(boxes)).toEqual([])
       expect(outside(boxes, w, menu)).toEqual([])
       expect(named(boxes, 'the cards')!.t).toBeGreaterThanOrEqual(0)
+      // Clear of the notices and the compass, and whole: PLACE and CANCEL inside the cards, nothing spilling out.
+      for (const corner of topCorners(w)) expect(overlaps([named(boxes, 'the cards')!, corner])).toEqual([])
+      const deck = named(boxes, 'the cards')!
+      const { cards } = await measure(w, h, touch, menu, placingMarkup)
+      expect(cards!.act.length).toBe(2)
+      for (const b of cards!.act) {
+        expect(b.l >= deck.l - 0.5 && b.r <= deck.r + 0.5 && b.t >= deck.t - 0.5 && b.b <= deck.b + 0.5, `${b.name} inside the cards`).toBe(true)
+        expect(b.r - b.l, `${b.name} wide enough to read`).toBeGreaterThanOrEqual(44)
+        expect(b.b - b.t, `${b.name} tall enough`).toBeGreaterThanOrEqual(36)
+      }
+      expect(cards!.spill[0], 'nothing clipped across').toBeLessThanOrEqual(1)
+      expect(cards!.spill[1], 'nothing clipped down').toBeLessThanOrEqual(1)
     }, 30_000)
   }
 })

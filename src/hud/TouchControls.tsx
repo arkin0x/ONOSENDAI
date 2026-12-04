@@ -568,6 +568,8 @@ export function TouchControls(): JSX.Element {
   // full bar hops to the view's cursor and VIEW stays, before, during and after (store/useCyberspace.ts hopHome), or for
   // a route with a HOSAKA step opens today's HOSAKA card; let go early and nothing happens. Never disabled: a press where
   // no hop can go shows why in the panel. The proof's progress while it runs (RECALL beside it is STOP then).
+  // With a mouse its key rides the HOLD line (HOLD ENTER), not the corner mark the mode buttons print: a corner mark
+  // on a 62px plate covered HERE (review of #1110, 2).
   const hopInView = viewing && !building && !scanning && !spectating
   const viewPlaneOff = useCyberspace((s) => s.anchorPlane !== s.plane)
   const holding = useHopHold((h) => h.phase === 'holding')
@@ -581,8 +583,8 @@ export function TouchControls(): JSX.Element {
         : viewPlaneOff ? 'The view looks at the other plane: flip back (P) to hop'
         : !armed ? 'Move the cursor somewhere first, then hold HOP HERE to go there'
         : tooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace'
-        : offload ? 'This route needs HOSAKA: hold, and a full bar opens its card (hold Space)'
-        : 'Hold to hop to the cursor, still in VIEW (hold Space)'}
+        : offload ? 'This route needs HOSAKA: hold, and a full bar opens its card (hold Enter)'
+        : 'Hold to hop to the cursor, still in VIEW (hold Enter, or Shift+Enter at once)'}
       {...noCallout}
       onPointerDown={(e) => {
         e.preventDefault(); e.stopPropagation()
@@ -593,7 +595,28 @@ export function TouchControls(): JSX.Element {
       onPointerUp={() => releaseHopHold()}
       onPointerCancel={() => releaseHopHold()}
       onLostPointerCapture={() => releaseHopHold()}
-    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span><span className="touchops__hop-sub" aria-hidden>HOLD</span></>}</button>
+    >{computing ? busyLabel(proof) : <><span className="touchops__hop-word">{say('HOP HERE', plain)}</span><span className={`touchops__hop-sub${finger ? '' : ' touchops__hop-sub--key'}`} aria-hidden>{finger ? 'HOLD' : 'HOLD ENTER'}</span></>}</button>
+  ) : null
+
+  // SCAN, VIEW's visor (owner, 2026-12-03: "SCAN UI is missing in VIEW", then "I still don't see scan controls": N was a
+  // desktop's only way in; PROPOSAL-v2.1 "VIEW in the same slots": B becomes SCAN). By touch it stands over the row's
+  // right end, across from NUDGE; with a mouse just above HOP HERE, left of the pad, riding the row (scanvisor--desk).
+  // While on, SCAN's cube sits on the cursor, its HEIGHT and SCAN button stand in the left column (hud/ScanControls.tsx)
+  // and Space scans; VIEW stays up.
+  const scanVisor = viewFromMain ? (
+    <button
+      key="scan-visor"
+      type="button"
+      className={`scanvisor chamfered${viewTouch ? '' : ' scanvisor--desk'}${scanning ? ' is-on' : ''}`}
+      aria-pressed={scanning}
+      title={scanning ? 'SCAN off: back to the cursor (N)' : 'SCAN: look for hidden things at the cursor (N)'}
+      aria-label={scanning ? 'Scan is on. Press to turn it off' : 'Scan: look for hidden things at the cursor'}
+      {...noCallout}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); toggleScanVisor() }}
+    >
+      <ScanSearch size={16} strokeWidth={2} aria-hidden />
+      <span className="scanvisor__word">SCAN</span>
+    </button>
   ) : null
 
   // WALK's JUMP and DOWN (DOWN doubles as GRAVITY), on the right over the
@@ -725,25 +748,14 @@ export function TouchControls(): JSX.Element {
 
       {/* SCAN, VIEW's visor (owner, 2026-12-03: "SCAN UI is missing in VIEW"; PROPOSAL-v2.1 "VIEW in the same slots": B
           becomes SCAN): on and off over the row's right end, across from NUDGE. While on, SCAN's cube sits on the cursor,
-          its HEIGHT and SCAN button stand in the left column (hud/ScanControls.tsx) and Space scans; VIEW stays up. */}
-      {viewTouch && viewFromMain && (
-        <button
-          key="scan-visor"
-          className={`scanvisor chamfered${scanning ? ' is-on' : ''}`}
-          aria-pressed={scanning}
-          title={scanning ? 'SCAN off: back to the cursor (N)' : 'SCAN: look for hidden things at the cursor (N)'}
-          aria-label={scanning ? 'Scan is on. Press to turn it off' : 'Scan: look for hidden things at the cursor'}
-          {...noCallout}
-          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); toggleScanVisor() }}
-        >
-          <ScanSearch size={16} strokeWidth={2} aria-hidden />
-          <span className="scanvisor__word">SCAN</span>
-        </button>
-      )}
+          its HEIGHT and SCAN button stand in the left column (hud/ScanControls.tsx) and Space scans; VIEW stays up. With a
+          mouse it rides the row instead (below, scanVisor). */}
+      {viewTouch && scanVisor}
 
       {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}${viewTouch ? ' touchops--viewdock' : ''}`}>
         {/* HOP HERE in VIEW, where MAIN's HOP stood (above: hopButton); with SCAN on, Space scans and the slot is held. */}
         {hopButton ?? (viewFromMain && scanning ? <span key="view-reserved" className="touchops__back touchops__reserved" aria-hidden /> : null)}
+        {!viewTouch && scanVisor}
         {/* RECALL is RESET while a grown region is up (store/useRegion.ts): it
             returns the region to the size it had when region mode started.
             With the cursor on your avatar the slot is WALK, dim, and lit in

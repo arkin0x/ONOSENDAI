@@ -545,7 +545,8 @@ describe('speed (arkinox, 2026-11-18: "my walk speed seems slow ... maybe faster
       resetFluid()
       face(0)
     }
-  })
+    // Four simulated walks: several seconds alone, more under a full suite's load (timed out at the 5 s default there).
+  }, 30_000)
 
   it('the step WALK makes fewer events a minute than fluid WALK on a walk that turns (arkinox, 2026-11-22: "you publish less actions when fluid-walk is off because you take more linear paths"), so the fluid pause drains the queue', async () => {
     let jumps = -1

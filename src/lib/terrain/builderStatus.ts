@@ -245,7 +245,21 @@ export interface AuthorWalk {
   capped?: boolean
   /** The newest second when it was last read from now or brought up to date when due (KeyStatusMore `refresh`): the next due catch-up reads from CATCH_UP_OVERLAP_S before it. */
   checkedTo?: number
+  /**
+   * Keys a read to the author's first action found named nowhere, and when (unix s, this device's clock): void for
+   * the visit, without reading for them again, until a naming of one turns up in a catch-up, or RELOOK_S on, when one
+   * that reached the relay late may be looked for once more (keyStatusOn). Shared by the copies of the walk.
+   */
+  voids?: Record<string, number>
+  /** The looks for a late naming made in the current RELOOK_WINDOW_S (`at`, unix s, when it began; `n`, how many): RELOOK_KEYS at most. */
+  relook?: { at: number; n: number }
 }
+
+/** How long a key a read to the author's first action found named nowhere stays void before a late naming of it may be looked for again (s). */
+export const RELOOK_S = 60 * 60
+/** The looks for a late naming of an author's keys (near first use, or a short history read afresh) made in a RELOOK_WINDOW_S: RELOOK_KEYS at most. */
+export const RELOOK_KEYS = 2
+export const RELOOK_WINDOW_S = 10 * 60
 
 /**
  * Retirements first; then the author's movement actions, newest first, until
@@ -317,8 +331,23 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   // Only actions dated up to a little past now move the newest second read (FUTURE_ALLOWANCE_S).
   const horizon = (more.nowS ?? Math.floor(Date.now() / 1000)) + FUTURE_ALLOWANCE_S
   const timesUpToNow = (es: NostrEvent[]): number[] => es.map((e) => e.created_at).filter((t) => t <= horizon)
-  const freshWalk = (): AuthorWalk => ({ tagged: [], newest: null, floor: null, floorIds: [], pages: 0, start: false })
-  let walk: AuthorWalk = kept ? { ...kept, tagged: [...kept.tagged], floorIds: [...kept.floorIds] } : freshWalk()
+  // The voids and the looks for late namings outlast a walk read afresh: they are the author's for the visit.
+  const freshWalk = (was?: AuthorWalk): AuthorWalk => ({ tagged: [], newest: null, floor: null, floorIds: [], pages: 0, start: false, voids: was?.voids ?? {}, relook: was?.relook ?? { at: 0, n: 0 } })
+  let walk: AuthorWalk = kept ? { ...kept, tagged: [...kept.tagged], floorIds: [...kept.floorIds], voids: kept.voids ?? {}, relook: kept.relook ?? { at: 0, n: 0 } } : freshWalk()
+  const nowSec = more.nowS ?? Math.floor(Date.now() / 1000)
+  /** Keys looked for a late naming in this check (a walk kept to the first action): void when not found near first use. */
+  const relooking: string[] = []
+  const voids = (): Record<string, number> => (walk.voids ??= {})
+  /** Void on a read to the first action less than RELOOK_S ago, and named nowhere in the walk since. */
+  const stillVoid = (k: string): boolean => { const v = walk.voids?.[k]; return v !== undefined && nowSec - v < RELOOK_S }
+  /** One look for a late naming, within the author's RELOOK_KEYS a RELOOK_WINDOW_S: true when there is room (and it is counted). */
+  const relookRoom = (): boolean => {
+    const r = (walk.relook ??= { at: 0, n: 0 })
+    if (nowSec - r.at >= RELOOK_WINDOW_S) { r.at = nowSec; r.n = 0 }
+    if (r.n >= RELOOK_KEYS) return false
+    r.n++
+    return true
+  }
   /** The walk was read from nothing in this check (none kept, or the one kept let go): reaching the start, it holds every action on the relay now. */
   let readAfresh = !kept
   const keep = (events: NostrEvent[]): void => {
@@ -359,7 +388,7 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
       newest = Math.max(newest, ...timesUpToNow(got.events))
       until = Math.min(...got.events.map((e) => e.created_at))
     }
-    if (!caught) { walk = freshWalk(); readAfresh = true }
+    if (!caught) { walk = freshWalk(walk); readAfresh = true }
     else {
       walk.newest = newest
       if (due) walk.checkedTo = newest
@@ -381,7 +410,9 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     // after its date (a move held offline, then sent) lies inside what the walk read already, older than any catch-up
     // reads, and the key would read void at the start; so it is found within ten minutes, as when the pages were let go.
     const short = !walk.capped && walk.pages <= SHORT_REREAD_PAGES && (walk.start || walk.pages < NAMING_PAGES)
-    if (short && keys.some((k) => !rVoid(k) && !named?.has(`${author}|${k}`) && !walk.tagged.some((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k)))) { walk = freshWalk(); readAfresh = true }
+    // A key found void by a read to the start less than RELOOK_S ago is not one: it is void for the visit. A read afresh
+    // is a look for a late naming, within the author's RELOOK_KEYS a window.
+    if (short && keys.some((k) => !rVoid(k) && !stillVoid(k) && !named?.has(`${author}|${k}`) && !walk.tagged.some((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === k))) && relookRoom()) { walk = freshWalk(walk); readAfresh = true }
     trustNamed = walk.newest !== null
   }
   // TV ('before') takes a naming on the retirements the R index gives; the game judges it with the walk kept too, so
@@ -450,7 +481,8 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
       for (const [i, point] of points.get(k)!.entries()) {
         if (!reading(k)) break
         let until = point + HINT_AFTER_S
-        const pages = more.nearFirstUse === 'after' && i === 0 ? NEAR_FAR_PAGES : HINT_PAGES
+        // A look for a late naming reads HINT_PAGES from each point: the naming is just before the key's first use.
+        const pages = more.nearFirstUse === 'after' && i === 0 && !relooking.length ? NEAR_FAR_PAGES : HINT_PAGES
         for (let page = 0; page < pages && reading(k); page++) {
           if (!budget()) { cut = true; break }
           spent++
@@ -558,11 +590,29 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     more.walks?.set(author, capWalk(walk))
     if (current) more.upToDate?.add(author)
   }
-  // Read to the start in this check: a key it holds no naming of was never named. A walk kept from an earlier check that
-  // reached the start holds every action up to its catch-ups, but not one that reached the relay late, dated before
-  // what a catch-up reads (a move held offline, then sent): in the game such a key is looked for near first use, as past
-  // the pages, and left unknown when not found there; never void on the walk kept alone (review of #1094).
-  if (walk.start && (readAfresh || more.nearFirstUse !== 'after')) { for (const k of left) out.set(k, 'void'); return out }
+  // Read to the start in this check: a key it holds no naming of was never named, and is void for the visit (`voids`):
+  // later checks start from the walk kept, and read nothing again for it until RELOOK_S on. A naming of it in a catch-up
+  // makes it valid first (decide). A walk kept from an earlier check that reached the start holds every action up to its
+  // catch-ups, but not one that reached the relay late, dated before what a catch-up reads (a move held offline, then
+  // sent): in the game a key not found void lately is looked for near first use once, within the author's RELOOK_KEYS a
+  // window, and void when not found there; one over that room is void now and looked for in a later window. Never left
+  // unknown: an unknown key of an author holds that author's publishes in the chunk (store/terrainShare.ts), and a
+  // throwaway key claiming an author would hold them (reviews of #1094).
+  if (walk.start) {
+    if (readAfresh || more.nearFirstUse !== 'after') {
+      for (const k of left) { out.set(k, 'void'); voids()[k] = nowSec }
+      return out
+    }
+    for (const k of left) {
+      if (stillVoid(k)) { out.set(k, 'void'); continue }
+      if (relookRoom()) { relooking.push(k); continue }
+      out.set(k, 'void')
+      // Looked for in a later window, if still asked for.
+      voids()[k] ??= nowSec - RELOOK_S
+    }
+    left = relooking
+    if (!left.length) return out
+  }
   const seen: NostrEvent[] = [...retirements, ...walk.tagged]
   /** The oldest second the pages from the newest reached (they hold every action after it). */
   const floor = walk.floor
@@ -586,6 +636,13 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
       return lastAll !== null ? 'stop' : false
     }, nearDone)
     if (!decided) return out
+    // Looked for a late naming and not found near first use: void for the visit, as on a read to the start.
+    if (relooking.length) {
+      for (const k of relooking) {
+        if (!out.has(k)) { out.set(k, 'void'); voids()[k] = nowSec } else if (out.get(k) === 'valid') delete voids()[k]
+      }
+      return out
+    }
     // Keys near first use did not read to the end (NEAR_KEYS_MAX, the budget) are free to be asked again at once.
     for (const k of left) if (!nearDone.has(k)) more.skipped?.add(k)
     left = left.filter((k) => nearDone.has(k))

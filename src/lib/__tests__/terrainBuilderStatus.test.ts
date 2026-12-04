@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import type { Filter } from 'nostr-tools/filter'
-import { DEEP_UNKNOWN_MS, type AuthorWalk, HINT_PAGE, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, NEAR_FAR_PAGES, NEAR_KEYS_MAX, NEAR_PAGES_MAX, WALK_TAGGED_MAX, FUTURE_ALLOWANCE_S, keyStatusOn, type AskRelay } from '../terrain/builderStatus'
+import { DEEP_UNKNOWN_MS, RELOOK_KEYS, RELOOK_S, type AuthorWalk, HINT_PAGE, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, NEAR_FAR_PAGES, NEAR_KEYS_MAX, NEAR_PAGES_MAX, WALK_TAGGED_MAX, FUTURE_ALLOWANCE_S, keyStatusOn, type AskRelay } from '../terrain/builderStatus'
 import type { NostrEvent } from '../events'
 
 const HEX = /^[0-9a-f]{64}$/
@@ -755,13 +755,78 @@ describe('the in-game viewer keeps each author\'s pages for the visit (owner, 20
     let asked: Filter[] = []
     const got = await checks.status(canonicalLike(held, asked), author, [k2, stray])
     expect(got.get(k2)).toBe('valid')
-    // Not void on the walk kept alone: unknown, and asked again later.
-    expect(got.get(stray)).not.toBe('void')
+    // Looked for near first use once, not found: void (never left unknown, which would hold the author's publishes).
+    expect(got.get(stray)).toBe('void')
     // The pages were not read again from the newest (near first use reads back from a date, `until`).
     expect(asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined && f.until === undefined)).toHaveLength(0)
     now += 60_000
     asked = []
     expect((await checks.status(canonicalLike(held, asked), author, [k2])).get(k2)).toBe('valid')
+  })
+
+  for (const moves of [300, 1_600, 8_000]) {
+    it(`a key a read to the first action found named nowhere stays void across the visit (${moves} moves), reading nothing again for it`, async () => {
+      const author = getPublicKey(generateSecretKey())
+      const k = getPublicKey(generateSecretKey())
+      const stray = getPublicKey(generateSecretKey())
+      const held = [fake(author, at(1), [['builder', k]]), layer(stray, at(moves - 50))]
+      for (let i = 2; i <= moves; i++) held.push(fake(author, at(i)))
+      let now = 1_000_000
+      // This device's clock moves with the checks.
+      const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now, nowS: () => nowS() + Math.floor((now - 1_000_000) / 1000) })
+      const first = await checks.status(canonicalLike(held), author, [k, stray])
+      expect(first.get(k)).toBe('valid')
+      expect(first.get(stray)).toBe('void')
+      // A check a minute for 40 minutes (four due catch-ups), the author moving all the while.
+      let i = moves
+      for (let m = 1; m <= 40; m++) {
+        now += 60_000
+        held.push(fake(author, at(++i)), fake(author, at(++i)))
+        const asked: Filter[] = []
+        const got = await checks.status(canonicalLike(held, asked), author, [k, stray])
+        expect(got.get(stray)).toBe('void')
+        expect(got.get(k)).toBe('valid')
+        // Never read again from the newest, never looked for near first use.
+        expect(asked.filter((f) => f.limit === NAMING_PAGE && f.since === undefined && f.until === undefined)).toHaveLength(0)
+        expect(asked.filter((f) => f.limit === HINT_PAGE)).toHaveLength(0)
+      }
+      // Named since: valid from the catch-up that reads it.
+      held.push(fake(author, at(++i), [['builder', stray]]))
+      now += IN_GAME_KEY_CHECKS.catchUpMs + 1
+      expect((await checks.status(canonicalLike(held), author, [stray])).get(stray)).toBe('valid')
+    })
+  }
+
+  it('a flood of throwaway keys claiming an author: void on the walk kept, a few looks for a late naming a window, never unknown', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const k = getPublicKey(generateSecretKey())
+    const held = [fake(author, at(1), [['builder', k]])]
+    for (let i = 2; i <= 8_000; i++) held.push(fake(author, at(i)))
+    let now = 1_000_000
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now, nowS: () => nowS() + Math.floor((now - 1_000_000) / 1000) })
+    expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('valid')
+    // Forty keys nobody named, each with a layer, asked for a minute later and every minute for ten minutes.
+    const strays = Array.from({ length: 40 }, () => getPublicKey(generateSecretKey()))
+    strays.forEach((x, j) => held.push(layer(x, at(7_000 + 10 * j))))
+    const asked: Filter[] = []
+    const relay = counted(held, asked)
+    for (let m = 1; m <= 10; m++) {
+      now += 60_000
+      const got = await checks.status(relay.ask, author, [k, ...strays])
+      for (const x of strays) expect(got.get(x)).toBe('void')
+      expect(got.get(k)).toBe('valid')
+    }
+    const hint = asked.filter((f) => f.limit === HINT_PAGE)
+    // A few looks for a late naming (RELOOK_KEYS keys a window, a few pages each), not one per key per check: under
+    // 80 asks and 3,500 moves in the ten minutes (56 and about 3,000 now; it was 789 asks and 148,000 moves before this bound).
+    expect(hint.length).toBeGreaterThan(0)
+    expect(hint.length).toBeLessThanOrEqual(RELOOK_KEYS * 2 * 4)
+    expect(asked.length).toBeLessThan(80)
+    expect(relay.bytes()).toBeLessThan(3_500 * 7_200)
+    // An hour on, the ones still asked for may be looked for once more; still void.
+    now += RELOOK_S * 1000
+    const later = await checks.status(canonicalLike(held), author, strays)
+    for (const x of strays) expect(later.get(x)).toBe('void')
   })
 
   it('a retirement with its R tag voids a key at once, between the catch-ups', async () => {

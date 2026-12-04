@@ -49,7 +49,7 @@ import {
   BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, EdgesGeometry, Group, InterleavedBuffer, InterleavedBufferAttribute, LineBasicMaterial, Matrix4, Mesh,
   MeshBasicMaterial, Raycaster, Vector2, Vector3, type Data3DTexture, type LineSegments, type Object3D, type Ray, type ShaderMaterial,
 } from 'three'
-import { airRefusal, cellInReach, headNow, lookMoved, offsetOf, slotInReach, surveyTarget, terrainSession, useTerrain, type AirAim, type TerrainSession } from '../store/useTerrain'
+import { airRefusal, cellInReach, headNow, lookGone, lookMoved, offsetOf, slotInReach, surveyTarget, terrainSession, useTerrain, type AirAim, type TerrainSession } from '../store/useTerrain'
 import { cursorLeads, lookCentre, lookPending, noteLook, resetLook } from '../terrain/lookCentre'
 import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare'
 import { useCyberspace } from '../store/useCyberspace'
@@ -302,8 +302,9 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!p) { p = made.forChunk(null, slot.off); plain.current.set(slot, p) }
     return p
   }
-  // No look centre once the field is gone from the scene: the chunks held for it go with the next sync.
-  useEffect(() => () => { resetLook(); lookMoved() }, [])
+  // No look centre once the field is gone from the scene: the chunks held for it go (one sync, only if there was one;
+  // none waits on a timer, which would land on whatever field is there by then).
+  useEffect(() => () => { lookGone(resetLook()) }, [])
   useEffect(() => () => {
     for (const ms of meshes.current.values()) for (const m of ms) m.geometry.dispose()
     meshes.current.clear()

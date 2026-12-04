@@ -180,8 +180,10 @@ export function lookKeeps(held: Map<string, LookHeld>, wanted: ReadonlySet<strin
   return keep
 }
 
-/** For tests: no look centre. */
-export function resetLook(): void {
+/** No look centre (the field gone from the scene, and tests): true when there was one. */
+export function resetLook(): boolean {
+  const had = centre !== null
   centre = null
   pending = null
+  return had
 }

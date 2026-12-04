@@ -112,6 +112,17 @@ afterEach(async () => {
 })
 
 describe('the blocks layer as a field', () => {
+  it('leaves no sync behind when it goes: the next field on screen keeps its chunks (the look centre, terrain/lookCentre.ts)', async () => {
+    await mount()
+    await r.unmount()
+    // The next field, set by hand as each test here sets one: nothing that fires later lets go of its chunk.
+    field = session()
+    setTerrainSession(field)
+    await new Promise((res) => setTimeout(res, 600))
+    expect(field.world.slotAt(0, 0, 0)?.blocks).toBeTruthy()
+    await mount()
+  })
+
   it("puts the slab's near face where the test says it is", () => {
     const at = new Vector3(0, 0, SLAB[1] + 1).applyMatrix4(fieldMatrix(session(), AXES, 0, new Matrix4()))
     expect(at.z).toBeCloseTo(FRONT_FACE)

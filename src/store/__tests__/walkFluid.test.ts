@@ -70,6 +70,7 @@ import { DOUBLE_JUMP_HEIGHT, JUMP_HEIGHT } from '../walkGravity'
 import { walkFacing, walkFall, walkGlide } from '../../lib/walkEye'
 import { useCalibration } from '../../lib/calibration'
 import { withConstrain, type Constrain } from '../../lib/walkConstrain'
+import { STALL_DT_MIN } from '../../lib/stallDt'
 import { FLUID_ACCEL, FLUID_EASE_FROM, FLUID_HOLD_AT, FLUID_PAUSE_AT, FLUID_RESUME_AT, FLUID_SLOWEST, FLUID_MAX_SPEED, FLUID_NUDGE_STEPS, FLUID_WALL_REACH, len, onLine, syncSpeedFactor, syncWarnOpacity } from '../../lib/fluidWalk'
 import { eventsAhead } from '../walkAhead'
 import { useLayers } from '../useLayers'
@@ -251,6 +252,25 @@ describe('acceleration', () => {
     const coast = before - (rel(start)[2] + fluidState().frac.z)
     expect(coast).toBeGreaterThan(0.3)
     expect(coast).toBeLessThan(1)
+  })
+
+  it('a frame after a half-second stall walks a few frames\' worth, not the half second (owner, 2026-12-04: "a sudden movement jump")', () => {
+    walk()
+    down('KeyW')
+    frames(1000)
+    expect(len(fluidState().v)).toBeCloseTo(FLUID_MAX_SPEED, 6)
+    const at = (): number => rel(start)[2] + fluidState().frac.z
+    const before = at()
+    frame(500)
+    const jumped = before - at()
+    // At most STALL_DT_MIN (0.05 s) at full speed: about 0.6 of a step, where the half second walked 3.
+    expect(jumped).toBeGreaterThan(0)
+    expect(jumped).toBeLessThanOrEqual(FLUID_MAX_SPEED * STALL_DT_MIN + 1e-9)
+    // And the next frames walk at full speed again.
+    const after = at()
+    frames(160)
+    expect(after - at()).toBeCloseTo(FLUID_MAX_SPEED * 0.16, 1)
+    up('KeyW')
   })
 
   it('a tap is a short nudge: about three quarters of a step (FLUID_NUDGE_STEPS) whatever the speed, into the next gibson', () => {

@@ -29,6 +29,7 @@ import {
 } from '../lib/fluidWalk'
 import { moveDirection } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
+import { STALL_DT_MAX, clampStall, stallClamp } from '../lib/stallDt'
 import { walkFacing, walkFall, walkFallUp, walkGlide, walkRise } from '../lib/walkEye'
 import { WORLD_DOWN, heightOf, raised, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
@@ -49,8 +50,8 @@ export const GLIDE_TAU_S = 0.09
 /** Past this many steps the anchor jumped too far to glide (a respawn, a hyperjump): the eye cuts. */
 const GLIDE_MAX = 64
 
-/** The longest frame walked, in seconds; a longer gap (a hidden tab) is cut to it. */
-const MAX_DT = 0.25
+/** The longest frame the feet and the step's floor ease over, in seconds; a longer gap (a hidden tab) is cut to it. The walk itself is cut by lib/stallDt.ts. */
+const MAX_DT = STALL_DT_MAX
 
 /** A frame is walked in steps of at most this, in seconds. */
 const SUB_DT = 1 / 60
@@ -83,6 +84,8 @@ const st = {
   scaleExp: 0,
   /** The last frame, ms. */
   last: null as number | null,
+  /** What its frames spent of late: a frame after a stall walks only a few of theirs (lib/stallDt.ts). */
+  clamp: stallClamp(),
   /** A fall was in the air at the last frame: its landing's change of height is the fall's, not a jump of the anchor. */
   wasFalling: false,
   /** Faces and edges that held a crossing from this anchor, by `axis` and sign. */
@@ -150,6 +153,7 @@ export function resetFluid(): void {
   st.glide = zero()
   st.anchor = null
   st.last = null
+  st.clamp = stallClamp()
   st.wasFalling = false
   clearAsked()
   writeEye(false)
@@ -197,7 +201,9 @@ function stepsBetween(a: Position, b: Position, length: bigint): Vec {
  */
 export function tickFluid(now: number = performance.now()): boolean {
   const cs = useCyberspace.getState()
-  const dt = st.last === null ? 0 : Math.min(MAX_DT, Math.max(0, (now - st.last) / 1000))
+  // A frame after a stall walks only a few frames' worth (lib/stallDt.ts):
+  // walked whole, the walker jumped up to a quarter of a second at once.
+  const dt = st.last === null ? 0 : clampStall(st.clamp, (now - st.last) / 1000)
   st.last = now
   // The fluid pause, every frame too: a fall's mid-air hops are module
   // state, which no store change reports.

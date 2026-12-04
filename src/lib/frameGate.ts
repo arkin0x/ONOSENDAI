@@ -49,6 +49,11 @@ export class FrameGate {
     this.awakeUntil = now + WAKE_HOLD_MS
   }
 
+  /** Whether the view is at full rate now (inside the wake hold), as opposed to idling. Busy is the caller's to add. */
+  awake(now: number): boolean {
+    return now < this.awakeUntil
+  }
+
   /** Whether to draw this display frame. `busy`: something is animating that a stamp cannot see (viewBusy). */
   shouldDraw(now: number, busy: boolean): boolean {
     if (this.awakeUntil === Infinity) this.awakeUntil = now + WAKE_HOLD_MS

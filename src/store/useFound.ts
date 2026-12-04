@@ -22,6 +22,7 @@ import { create } from 'zustand'
 import type { NostrEvent } from '../lib/events'
 import type { Hidden, RegionOrigin } from '../lib/hidden'
 import { HIDDEN_KIND } from '../lib/hidden'
+import { frameBudget, yieldTask } from '../lib/hopStage'
 import { FOUND_BUDGET_BYTES, deletedRows, forgetOpened, foundRow, keepsOver, lookupOf, openRow, rowKeyOf, setFoundSink, toEvict } from '../lib/foundCache'
 import { deleteFound, openFoundDb, readFound, writeFound, type FoundBag } from '../lib/foundDb'
 import { placePosition } from '../lib/starred'
@@ -271,7 +272,12 @@ export const useFound = create<FoundState>((set, get) => ({
     // screen after a few rows, not after the last of hundreds.
     const here = useCyberspace.getState()
     let done = 0
+    // A frame drawn every 8 ms of this (lib/hopStage.ts): a row that is dropped or kept over goes on at once, with no
+    // wait of its own, and a long run of them must not hold the page as the one read of every row did.
+    const pause = frameBudget(8, () => yieldTask('found'))
     for (const row of nearFirst(stored, here.position, here.headPlane)) {
+      await pause()
+      if (get().owner !== owner) return
       const items = await openRow(row)
       if (get().owner !== owner) return
       if (!items) { bad.push(row.rowKey); continue }

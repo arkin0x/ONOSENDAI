@@ -340,6 +340,31 @@ describe('on load, the nearest first and handed over as they open', () => {
     expect(added[0].map((h) => h.text).sort()).toEqual([4, 5, 6, 7, 8, 9, 10, 11].map((i) => `bag ${i}`).sort())
   })
 
+  it('more rows than one read takes (lib/foundDb.ts READ_PAGE): every one back, the nearest still in the first piece', async () => {
+    const { READ_PAGE } = await import('../../lib/foundDb')
+    const n = READ_PAGE + 4
+    await keepBags(n)
+    standing = { x: 90_000n + BigInt(n - 1) * 4_000_000n, y: 4_000n, z: 71n }
+    const b = await boot()
+    expect(b.found.loadedRows()).toHaveLength(n)
+    expect(added[0].map((h) => h.text).sort()).toEqual(Array.from({ length: 8 }, (_, i) => `bag ${n - 8 + i}`).sort())
+  })
+
+  it('the rows are opened with a frame drawn every 8 ms of it, not in one go', async () => {
+    await keepBags(10)
+    vi.resetModules()
+    identityListeners = []
+    const stats = await import('../../lib/taskStats')
+    const counting = stats.countTasks()
+    const found = await import('../useFound')
+    // Each look at the clock is 5 ms on: past the budget every other row.
+    let clock = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 5))
+    await found.useFound.getState().load(ME)
+    expect(found.loadedRows()).toHaveLength(10)
+    expect(counting.take().get('yield:found')?.n ?? 0).toBeGreaterThanOrEqual(4)
+  })
+
   it('switching identity mid-load leaves none of the last identity\'s finds, and the old load hands over nothing more', async () => {
     await keepBags(12)
     vi.resetModules()

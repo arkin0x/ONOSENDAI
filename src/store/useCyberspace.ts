@@ -122,7 +122,7 @@ import {
   type SelfCheck,
 } from '../lib/chainHold'
 import { findDivergence, foldBranchConflict, relayVersion, type BranchConflict } from '../lib/branchConflict'
-import { idsOf, sortIncoming } from '../lib/chainOrphans'
+import { idsOf, sortIncoming, withoutLosingSpawns } from '../lib/chainOrphans'
 import {
   ACTION_KIND,
   actionLink,
@@ -1932,6 +1932,10 @@ export function adoptMayReadMarks(s: { chainConflict: unknown; held: boolean; ev
     if (!found) return true
   }
   return false
+}
+/** The spawn of the chain in hand, its first event, when it is there (adoptChain's old-spawn filter). */
+function spawnInHand(s: { genesisId: string; events: NostrEvent[] }): NostrEvent | undefined {
+  return s.genesisId && s.events[0]?.id === s.genesisId ? s.events[0] : undefined
 }
 export function setMarkFlusher(fn: (() => void) | null): void { markFlusher = fn }
 function flushPublishMarksNow(): void { markFlusher?.() }
@@ -8067,7 +8071,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // back a move already in hand (every step's own echo) decides nothing with
     // them, and writing them there would put the publish window back inside
     // that relay's message.
-    if (adoptMayReadMarks(get(), incoming)) flushPublishMarksNow()
+    // Not the old spawns every relay-asked head look carries (withoutLosingSpawns
+    // below): never in hand, each made this look through the whole chain and
+    // write the marks inside that relay's message, for an answer that changes nothing.
+    if (adoptMayReadMarks(get(), withoutLosingSpawns(incoming, spawnInHand(get())))) flushPublishMarksNow()
     const cur = get()
     const me = cur.identity.pubkey
     let mine = incoming.filter((e) => e.pubkey === me)
@@ -8102,6 +8109,16 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       const conflict = foldBranchConflict(cur.chainConflict, mine, cur.events, cur.published, Date.now())
       if (conflict && conflict !== cur.chainConflict) set({ chainConflict: conflict })
       return
+    }
+    // A spawn older than the chain in hand's own cannot change it (newest
+    // spawn wins), and every head look asked of the relays brings back every
+    // spawn this identity ever signed: taken out here, an answer of moves
+    // already in hand ends at the early return below instead of building the
+    // whole chain (lib/chainOrphans.ts withoutLosingSpawns).
+    const spawn = spawnInHand(cur)
+    if (spawn) {
+      mine = withoutLosingSpawns(mine, spawn)
+      if (mine.length === 0) return
     }
     // A local commit owns the head while it computes; a relay echo must not
     // race it. What arrives is held back, not dropped (foldDeferred). But a

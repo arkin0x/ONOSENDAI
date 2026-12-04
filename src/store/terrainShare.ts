@@ -62,6 +62,7 @@
 import { NO_BROADCAST, holdingBroadcast, withNoBroadcast } from '../lib/noBroadcast'
 import { create } from 'zustand'
 import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
+import { LOOK_RING } from '../terrain/lookCentre'
 import { regionKeyAt, encryptForRegion } from '../lib/shardCrypto'
 import { reachDistance } from '../lib/terrain/world'
 import {
@@ -218,6 +219,8 @@ export interface ShareHost {
   } | null
   /** Where you stand: the walk's gibson, else your head. */
   head: () => Position
+  /** Where a third-person camera looks, when far from you (terrain/lookCentre.ts), or null: others' layers round it are drawn from the device (drawLook). */
+  look?: () => Position | null
   /** TERRAIN is open. */
   active: () => boolean
   /** Fold a chunk's log into its layer on the device (before it is published). */
@@ -488,11 +491,14 @@ export function resetShare(): void {
 export function chunkRegionKey(base: ChunkBase): { key: Uint8Array; lookupId: string } {
   const k = `${base.x}:${base.y}:${base.z}`
   let v = keys.get(k)
+  // Kept at the end while used: the ones let go are those used longest ago.
+  if (v) { keys.delete(k); keys.set(k, v) }
   if (!v) {
     const rk = regionKeyAt(base, 5, 5)
     v = { key: rk.key, lookupId: rk.lookupId }
     keys.set(k, v)
-    while (keys.size > 256) keys.delete(keys.keys().next().value as string)
+    // Room for the chunks round you and round the look centre (terrain/lookCentre.ts), 125 each.
+    while (keys.size > 512) keys.delete(keys.keys().next().value as string)
   }
   return v
 }
@@ -535,7 +541,8 @@ function db(): IDBDatabase | null {
   return host?.field()?.db ?? null
 }
 
-async function rowOf(s: Session, key: string): Promise<ShareRow> {
+/** A chunk's row, read from the device once. `wait` false: changes kept in it do not wait to be published (prepareChunk). */
+async function rowOf(s: Session, key: string, wait = true): Promise<ShareRow> {
   const have = s.rows.get(key)
   if (have) return have
   let p = s.loading.get(key)
@@ -555,7 +562,7 @@ async function rowOf(s: Session, key: string): Promise<ShareRow> {
       }
       // Chunks built before sharing existed are not published on their own: the first change made in one shares it (ruling A).
       s.rows.set(key, row)
-      if (row.dirty && !s.waiting.has(key)) s.waiting.set(key, 1)
+      if (wait && row.dirty && !s.waiting.has(key)) s.waiting.set(key, 1)
       return row
     })()
     s.loading.set(key, p)
@@ -596,13 +603,17 @@ function saveRow(s: Session, key: string, row: ShareRow): void {
   void putMany(d, META, [{ key: rowKey(s.owner, key), value: { dirty: row.dirty, explicit: row.explicit, carried: row.carried } }, { key: pubKey(s.owner, key), value: pub }]).catch(() => { /* kept in memory */ })
 }
 
-/** Read a chunk's row before it is drawn. */
-export async function prepareChunk(key: string): Promise<void> {
+/**
+ * Read a chunk's row before it is drawn. `schedule` false (a chunk drawn only because the camera looks there,
+ * terrain/lookCentre.ts): its changes kept from before do not wait to be published from here; they do once the chunks
+ * round you reach it.
+ */
+export async function prepareChunk(key: string, schedule = true): Promise<void> {
   const s = sessionFor()
   if (!s) return
-  const row = await rowOf(s, key)
+  const row = await rowOf(s, key, schedule)
   // Changes kept from before (another visit, or a chunk let go while they waited) wait again now it is here.
-  if (row.dirty && !s.waiting.has(key)) { s.waiting.set(key, 1); arm(s); say(s) }
+  if (schedule && row.dirty && !s.waiting.has(key)) { s.waiting.set(key, 1); arm(s); say(s) }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1833,6 +1844,37 @@ export function readNear(force = false): Promise<void> {
     if (readAgain) { readAgain = false; void readNear(true) }
   })
   return reading
+}
+
+/**
+ * The chunks round the look centre that are not round you, nearest it first (terrain/lookCentre.ts): drawn from what
+ * this device kept of them (drawLook), never asked of the relay.
+ */
+export function lookBases(look: Position | null, head: Position, plane: number): ChunkBase[] {
+  if (!look) return []
+  const hc = chunkOf(head.x, head.y, head.z, plane)
+  const lc = chunkOf(look.x, look.y, look.z, plane)
+  const apart = (b: ChunkBase, c: ChunkBase): number => Math.max(
+    Math.abs(Number((b.x - c.x) / 32n)),
+    Math.abs(Number((b.y - c.y) / 32n)),
+    Math.abs(Number((b.z - c.z) / 32n)),
+  )
+  return chunksAround(look, plane, LOOK_RING).filter((b) => apart(b, hc) > READ_RING).sort((a, b) => apart(a, lc) - apart(b, lc))
+}
+
+/**
+ * Others' layers in the chunks round the look centre (terrain/lookCentre.ts), from this device alone: what this page
+ * already holds of them stays, and what the device kept of them (lib/terrain/layerCache.ts, with the builder-key
+ * verdicts it kept) is drawn, nearest the look centre first. The relay is never asked for them (owner, 2026-12-03:
+ * "chunks should load from memory, not relays ... or rather, from disk"): a chunk the device never kept shows only
+ * what you built there over its generated ground, and others' builds come once the chunks round you reach it (readNear)
+ * or a subscription already open brings them.
+ */
+export function drawLook(): Promise<void> {
+  const s = sessionFor()
+  if (!s || !host || drawing === 0) return Promise.resolve()
+  const round = lookBases(host.look?.() ?? null, host.head(), s.plane)
+  return round.length ? drawCached(s, round) : Promise.resolve()
 }
 
 /** One ask of the relay for layers: its lookup ids, and `since` for a read of what changed (none: in full). */

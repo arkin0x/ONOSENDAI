@@ -16714,6 +16714,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
    block's distance under PLACE and SURVEY under SMASH, level with the pad's row under it (38px). Each cell is always
    kept, so nothing moves when one comes or goes. Every tool is --tool-w wide (86px, narrower on a phone held upright). */
 .terrain-tools { --tool-w: 86px; display: grid; grid-template-columns: var(--tool-w) var(--tool-w); grid-template-rows: 54px 38px; column-gap: 4px; row-gap: 4px; }
+/* The /demo tour's walk step: the tools stand hidden in their slots (terrain/TerrainView.tsx). */
+.terrain-tools.is-tour-hidden { visibility: hidden; pointer-events: none; }
 .terrain-tools > .terrain-act--place { grid-column: 1; grid-row: 1; }
 .terrain-tools > .terrain-tools__slot--smash { grid-column: 2; grid-row: 1; height: 54px; }
 .terrain-tools > .terrain-tools__slot--air { grid-column: 1; grid-row: 2; height: 38px; }

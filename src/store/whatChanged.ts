@@ -28,7 +28,7 @@ import { useTerrain } from './useTerrain'
 import { useHopHold } from './hopHold'
 import { fingerInput } from '../hooks/useFingerInput'
 import { useTv } from './useTv'
-import { useDemo } from './useDemo'
+import { isTourKey, useDemo } from './useDemo'
 
 /** The card's seen flag, per npub. */
 export const CHANGED_PREFIX = 'onosendai:changed:'
@@ -103,6 +103,15 @@ export function hintWords(id: HintId): string {
   return fingerInput() ? HINT_WORDS[id].finger : HINT_WORDS[id].keys
 }
 
+/** The card and both hints marked seen for the identity on screen: it learned the modes as they are now. */
+export function tourTaught(): void {
+  const pubkey = useCyberspace.getState().identity.pubkey
+  if (!pubkey) return
+  kvSet(CHANGED_PREFIX + pubkey, '1')
+  markHint('view')
+  markHint('hop')
+}
+
 /** Show the hint that matters now, if it has not been seen: only past the tour, after the card. */
 export function offerHints(): void {
   const cs = useCyberspace.getState()
@@ -149,8 +158,13 @@ export function watchWhatChanged(waitMs = 4000): () => void {
     useHopHold.subscribe((h, prev) => { if (h.phase === 'holding' && prev.phase !== 'holding') markHint('hop') }),
     // TV over: the card it held back, or the hint for where TV left you.
     useTv.subscribe((t, prev) => { if (prev.on && !t.on) consider() }),
-    // The /demo tour over: the same.
-    useDemo.subscribe((d, prev) => { if (prev.active && !d.active) consider() }),
+    // The /demo tour over: the same, except for a key the tour made itself (store/useDemo.ts isTourKey), whose only
+    // history is the tour: it learned MAIN, VIEW and HOP HERE there, so nothing changed for it.
+    useDemo.subscribe((d, prev) => {
+      if (!prev.active || d.active) return
+      if (isTourKey()) tourTaught()
+      consider()
+    }),
   ]
   return () => {
     if (timer) clearTimeout(timer)

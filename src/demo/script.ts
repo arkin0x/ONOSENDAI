@@ -165,6 +165,7 @@ export const DEMO_SCRIPT: DemoScript = {
       gate: true,
       aim: { up: 3, right: 3, forward: 3, scale: 0 },
       hint: 'Hold HOP HERE (or Enter) to make the hop.',
+      hintFinger: 'Hold HOP HERE to make the hop.',
     },
     {
       id: 'relays', chapter: 'nostr', title: 'Relays',
@@ -187,6 +188,7 @@ export const DEMO_SCRIPT: DemoScript = {
       gate: true,
       gateUnlessHadHops: true,
       hint: 'Move the cursor (W A S D), then hold HOP HERE (or Enter).',
+      hintFinger: 'Tap where to go, or use NUDGE. Then hold HOP HERE.',
     },
     {
       id: 'portable', chapter: 'nostr', title: 'Yours, not ours',
@@ -249,6 +251,7 @@ export const DEMO_SCRIPT: DemoScript = {
       scene: { target: 'self', scale: 0, layers: { boxes: true } },
       wait: 'walk',
       hint: 'Tap VIEW (V or Tab).',
+      hintFinger: 'Tap VIEW.',
     },
 
     // 5. Hidden in place

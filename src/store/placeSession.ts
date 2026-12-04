@@ -15,7 +15,7 @@
  * ends when what it placed is done (hidden, canceled, DONE). VIEW stays standing where it was; a VIEW opened for the
  * placement from MAIN goes back to MAIN.
  *
- * The newcomer view, the tour, /demo and TV keep BUILD as a mode on the teaching list, as before.
+ * The newcomer view and a tour run keep BUILD as a mode on the teaching list, as before.
  */
 
 import { create } from 'zustand'

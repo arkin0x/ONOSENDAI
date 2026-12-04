@@ -193,6 +193,11 @@ function hasHop(events: ReadonlyArray<{ tags: string[][] }>): boolean {
   return events.some((e) => { const a = e.tags.find((t) => t[0] === 'A')?.[1]; return a === 'hop' || a === 'sidestep' })
 }
 
+/** The instruction a waiting step shows: its touch words on a touch screen, else its keys (DemoStep hintFinger). */
+export function hintFor(step: DemoStep, finger: boolean): string | undefined {
+  return finger && step.hintFinger ? step.hintFinger : step.hint
+}
+
 /** Whether a step's gate is open now: done, or a hop gate the identity came in past. */
 export function gateHeld(step: DemoStep | undefined, done: boolean): boolean {
   if (!step?.gate || done) return false

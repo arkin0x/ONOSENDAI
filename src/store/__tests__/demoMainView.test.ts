@@ -73,7 +73,7 @@ vi.mock('../padMode', async (importOriginal) => {
 
 import type { NostrEvent } from 'nostr-tools'
 import { samePosition, useCyberspace, VIEW_FOCUS_LABEL } from '../useCyberspace'
-import { oldHopStanding, tourHeads, useDemo } from '../useDemo'
+import { hintFor, isTourKey, oldHopStanding, TOUR_KEY_KEY, tourHeads, useDemo } from '../useDemo'
 import { useTerrain } from '../useTerrain'
 import { useWalk } from '../useWalk'
 import { useHyperspace } from '../useHyperspace'
@@ -82,9 +82,10 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode } from '../padMode'
 import { customModesApply, effectiveModes, MAIN_VIEW_MODES } from '../modeOrder'
 import { hopInProgress, watchMainOrView } from '../mainOrView'
-import { pressView } from '../viewToggle'
+import { mainReachable, pressView } from '../viewToggle'
 import { HOP_HOLD_MS, hopRefusal, resetHopHold, startHopHold, useHopHold } from '../hopHold'
-import { changedCardDue } from '../whatChanged'
+import { CHANGED_PREFIX, changedCardDue, watchWhatChanged } from '../whatChanged'
+import { kvGet, kvRemove } from '../../lib/kvStore'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { coordPlace } from '../../lib/coordRoute'
 import { moveDirection } from '../../lib/moves'
@@ -182,6 +183,35 @@ describe('/demo off the teaching list', () => {
     // Every way on is named with its key (owner's UI rules: every shortcut gets a printed key hint).
     for (const s of hop) expect(s.hint, s.id).toMatch(/hold HOP HERE \(or Enter\)/i)
     expect(DEMO_SCRIPT.steps.find((s) => s.id === 'walk')!.hint).toBe('Tap VIEW (V or Tab).')
+  })
+
+  it('a touch screen reads the buttons, a mouse and keys the keys (hintFinger)', () => {
+    const at = (id: string) => DEMO_SCRIPT.steps.find((s) => s.id === id)!
+    for (const id of ['verify', 'chain', 'walk']) {
+      expect(hintFor(at(id), false), id).toBe(at(id).hint)
+      expect(hintFor(at(id), true), id).toBe(at(id).hintFinger)
+      expect(at(id).hintFinger, id).not.toMatch(/W A S D|Enter|\bTab\b|\(V/)
+    }
+    expect(hintFor(at('chain'), true)).toBe('Tap where to go, or use NUDGE. Then hold HOP HERE.')
+    // A step with no touch words reads its one hint either way.
+    expect(hintFor(at('district'), true)).toBe(at('district').hint)
+  })
+
+  it('a newcomer-view player is on MAIN and VIEW too while the tour runs, and back on the newcomer view after', () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    expect(customModesApply()).toBe(false)
+    useDemo.getState().start('walk')
+    expect(customModesApply()).toBe(true)
+    expect(effectiveModes()).toBe(MAIN_VIEW_MODES)
+    expect(currentPadMode()).toBe('view')
+    // "Tap VIEW to walk": VIEW again is MAIN.
+    expect(mainReachable()).toBe(true)
+    expect(pressView()).toBe('terrain')
+    expect(useDemo.getState().done).toBe(true)
+    useDemo.getState().exit()
+    expect(customModesApply()).toBe(false)
+    expect(currentPadMode()).toBe('hop') // the newcomer view's own pad, as before the tour
+    useNewcomer.setState({ record: { seen: [] } })
   })
 })
 
@@ -328,6 +358,27 @@ describe('what the teaching list gave /demo for free, kept by name', () => {
     useDemo.getState().exit()
     await flush()
     expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('a key the tour made itself never sees WHAT CHANGED after the tour: it learned the modes there', async () => {
+    const pubkey = S().identity.pubkey
+    kvRemove(CHANGED_PREFIX + pubkey)
+    vi.useFakeTimers()
+    const stop = watchWhatChanged(10)
+    try {
+      useDemo.getState().start('welcome')
+      localStorage.setItem(TOUR_KEY_KEY, pubkey) // the tour's own key (decided at start for a key with no chain yet)
+      expect(isTourKey()).toBe(true)
+      useDemo.getState().exit()
+      vi.advanceTimersByTime(50)
+      expect(kvGet(CHANGED_PREFIX + pubkey)).toBe('1')
+      expect(changedCardDue()).toBe(false)
+    } finally {
+      stop()
+      vi.useRealTimers()
+      localStorage.removeItem(TOUR_KEY_KEY)
+      kvRemove(CHANGED_PREFIX + pubkey)
+    }
   })
 
   it('WHAT CHANGED waits for the tour', () => {

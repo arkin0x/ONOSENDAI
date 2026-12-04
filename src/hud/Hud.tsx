@@ -661,7 +661,7 @@ function Controls(): JSX.Element {
   const scanning = useScan((s) => s.active)
   const terrain = useTerrain((s) => s.active)
   const mode = padMode(walking, building, viewing, scanning, terrain)
-  // VIEW's keys past the tour (owner, 2026-12-04); the tour and /demo keep the ones they teach.
+  // VIEW's keys past the tour and in /demo (owner, 2026-12-04); a tour run and the newcomer view keep the ones they teach.
   const pastTour = useEffectiveModes() === MAIN_VIEW_MODES
   const { title, rows: modeRows, hint } = mode === 'view' && !pastTour ? VIEW_TOUR_ROWS : mode === 'scan' && pastTour ? SCAN_PAST_ROWS : MODE_ROWS[mode]
   // Past the tour C flies down in VIEW and SCAN (their rows say so): the canonical view is C's elsewhere only.

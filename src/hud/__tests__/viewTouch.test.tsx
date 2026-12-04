@@ -345,3 +345,35 @@ describe('GOAL only in VIEW, and only with the cursor off your avatar', () => {
     expect(goalButtonState(S(), null)).not.toBeNull()
   })
 })
+
+describe('the SCAN toggle in VIEW, by touch and with a mouse (owner, 2026-12-03: "I still don\'t see scan controls")', () => {
+  /** Every element under `el`, itself included. */
+  const under = (el: El): El[] => tree(() => el)
+
+  it('a mouse in VIEW: SCAN over the row\'s right end, as with a finger (hud-style-3: VIEW\'s layout is MAIN\'s), and turns SCAN on and off with VIEW kept', () => {
+    setFingerInput(false)
+    S().viewHere()
+    const els = tree(TouchControls)
+    const visor = find(els, 'scanvisor')
+    expect(visor).toBeDefined()
+    expect(under(find(els, 'touchops')!).some((x) => has(x, 'scanvisor'))).toBe(false)
+    press(visor!)
+    expect(useScan.getState().active).toBe(true)
+    expect(S().viewing()).toBe(true)
+    const on = find(tree(TouchControls), 'scanvisor')!
+    expect(has(on, 'is-on')).toBe(true)
+    press(on)
+    expect(useScan.getState().active).toBe(false)
+    expect(S().viewing()).toBe(true)
+  })
+
+  it('a finger in VIEW: SCAN over the row\'s right end, out of the row, as before', () => {
+    setFingerInput(true)
+    S().viewHere()
+    const els = tree(TouchControls)
+    const visor = find(els, 'scanvisor')!
+    expect(under(find(els, 'touchops')!).some((x) => has(x, 'scanvisor'))).toBe(false)
+    press(visor)
+    expect(useScan.getState().active).toBe(true)
+  })
+})

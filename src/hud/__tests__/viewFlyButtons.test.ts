@@ -43,7 +43,7 @@ import { useBuilder } from '../../store/useBuilder'
 
 type Handlers = Record<string, (e?: unknown) => void>
 
-/** The fly buttons as rendered now: each in a row of its own, its key on it (none for forward, SHIFT on back). */
+/** The fly buttons as rendered now: each in a row of its own, its key on it (SPACE forward, SHIFT back). */
 function buttons(): Array<ReactElement<Handlers & { className: string; 'aria-label': string; children: ReactNode }>> {
   let tree: ReactNode = null
   renderToString(createElement(() => { tree = ViewFlyButtons(); return null }))
@@ -78,7 +78,9 @@ describe('the fly buttons', () => {
     const [fwd, back] = buttons()
     expect(fwd.props['aria-label']).toBe('Fly forward')
     expect(back.props['aria-label']).toBe('Fly back')
-    expect((fwd.props.children as ReactElement).type).toBe(ForwardArrow3D)
+    const fwdKids = fwd.props.children as ReactElement[]
+    expect(fwdKids[0].type).toBe(ForwardArrow3D)
+    expect(renderToString(fwdKids[1])).toContain('SPACE')
     const backKids = back.props.children as ReactElement[]
     expect(backKids[0].type).toBe(ReverseArrow3D)
     // Its key printed on it, as a pad key has its letter (owner, 2026-12-03: every button has its key on it).
@@ -88,10 +90,10 @@ describe('the fly buttons', () => {
     expect(html.match(/<svg/g)).toHaveLength(2)
   })
 
-  it('never name Space, which is HOP HERE in VIEW now (review of #1093): back says SHIFT, forward no key', () => {
+  it('forward says SPACE again and back says SHIFT (owner, 2026-12-03: "spacebar can be the forward key for VIEW mode")', () => {
     useCyberspace.getState().viewHere()
     const html = renderToString(createElement(ViewFlyButtons))
-    expect(html).not.toMatch(/SPACE|Space/)
+    expect(html).toMatch(/flyorb__key[^>]*>SPACE</)
     expect(html).toContain('SHIFT')
   })
 

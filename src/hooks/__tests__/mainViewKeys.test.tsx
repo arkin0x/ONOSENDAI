@@ -65,6 +65,7 @@ import { resetHopHold, useHopHold } from '../../store/hopHold'
 import { moveDirection } from '../../lib/moves'
 import { terrainKeys } from '../../terrain/TerrainView'
 import { closeSavedChunks, useSavedChunksUi } from '../../terrain/savedChunksUi'
+import { useBlueprintTool } from '../../store/useBlueprintTool'
 
 const S = () => useCyberspace.getState()
 
@@ -258,7 +259,12 @@ describe('TERRAIN\'s own keys in MAIN (terrainKeys): T and Escape never leave MA
       press('KeyT')
       expect(useSavedChunksUi.getState().open).toBe(false)
       expect(currentPadMode()).toBe('terrain')
-    } finally { stop(); closeSavedChunks() }
+      // While a blueprint records, T is still the RECORD strip's BACK (the strip prints T), never SAVED.
+      useBlueprintTool.getState().set({ capturing: true })
+      press('KeyT')
+      expect(useBlueprintTool.getState().capturing).toBe(false)
+      expect(useSavedChunksUi.getState().open).toBe(false)
+    } finally { stop(); closeSavedChunks(); useBlueprintTool.getState().set({ capturing: false, open: false }) }
   })
 
   it('Escape with nothing to close stays in MAIN, with no answer and no HOP', () => {

@@ -326,8 +326,8 @@ export function useKeyboard(): void {
       }
 
       // T past the tour: SAVED, the saved chunks and places, open or shut, and nothing else (owner, 2026-12-03: "We
-      // need a keyboard shortcut for SAVED modal ... I suggest T"; terrain/savedActs.ts savedByKey). In MAIN,
-      // TERRAIN's own keys hear it first (terrain/TerrainView.tsx terrainKeys) and do the same.
+      // need a keyboard shortcut for SAVED modal ... I suggest T"; terrain/savedActs.ts savedByKey). TERRAIN's own keys
+      // leave T to this past the tour, unless a blueprint is recording (terrain/TerrainView.tsx terrainKeys).
       if (event.code === 'KeyT' && customModesApply()) {
         event.preventDefault()
         if (!event.repeat) savedByKey()

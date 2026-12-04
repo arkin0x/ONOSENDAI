@@ -42,7 +42,6 @@ import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWant
 import { topEscape } from '../hooks/useEscape'
 import { leaveTerrain } from '../store/padMode'
 import { customModesApply } from '../store/modeOrder'
-import { savedByKey } from './savedActs'
 import { useTutorial } from '../store/useTutorial'
 import { usePad } from '../store/usePad'
 import { resetTerrainInput, slotKey, terrainInput } from './terrainInput'
@@ -759,14 +758,12 @@ export function recordBack(): void {
   leaveTerrain()
 }
 
-/**
- * T or Esc in TERRAIN: BACK to the blueprint tool while recording one (the strip prints T). Otherwise, past the tour,
- * T is SAVED open or shut (owner, 2026-12-03: "I suggest T"; terrain/savedActs.ts savedByKey) and Escape has nothing
- * left to close and stays in MAIN; on the teaching list both go back to the mode you came from.
- */
-function leaveOrBack(key: 'KeyT' | 'Escape'): void {
+/** T or Esc leaving TERRAIN: BACK to the blueprint tool while recording one (the strip prints T), else back to the mode you came from. */
+function leaveOrBack(): void {
   if (useBlueprintTool.getState().capturing) { recordBack(); return }
-  if (customModesApply()) { if (key === 'KeyT') savedByKey(); return }
+  // MAIN, past the tour (owner, 2026-12-03: only MAIN and VIEW): nothing to leave for. T and Escape change nothing and
+  // MAIN stays (T is to open SAVED). The teaching list keeps TERRAIN's way back.
+  if (customModesApply()) return
   leaveTerrain()
 }
 
@@ -774,8 +771,8 @@ function leaveOrBack(key: 'KeyT' | 'Escape'): void {
  * TERRAIN's own keys, heard on `on` (the window, in capture) ahead of the rest:
  * the tools, K (the prize strip's TAKE ALL, while it shows), J (CHUNK LOCK's
  * UNLOCK, while STAY IN THIS CHUNK is on), T and Esc (BACK to
- * the blueprint tool while one is being recorded, as the RECORD strip's BACK; past the tour T answers once
- * and Esc stays in MAIN, leaveOrBack);
+ * the blueprint tool while one is being recorded, as the RECORD strip's BACK; past the tour T is
+ * left to the rest and Esc stays in MAIN, leaveOrBack);
  * G is a hold (surveyHold.ts), its repeats ignored and its
  * release before the end a cancel. With the FIELD SURVEY card open, G closes it
  * (owner, 2026-12-01: "I want G to close the Field Survey if it's open"): the
@@ -815,8 +812,9 @@ export function terrainKeys(on: EventTarget): () => void {
     if (target?.closest?.('input, textarea, [contenteditable="true"]')) return
     const st = useTerrain.getState()
     const take = (): void => { e.preventDefault(); e.stopImmediatePropagation() }
-    if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer()) st.setSheet(false) } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveOrBack('Escape') } return }
-    if (e.code === 'KeyT') { take(); if (!e.repeat) leaveOrBack('KeyT'); return }
+    if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer()) st.setSheet(false) } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveOrBack() } return }
+    // Past the tour T is no TERRAIN key (it is to open SAVED, hooks/useKeyboard.ts): left to the rest unless a blueprint is recording.
+    if (e.code === 'KeyT') { if (customModesApply() && !useBlueprintTool.getState().capturing) return; take(); if (!e.repeat) leaveOrBack(); return }
     // I opens the bag and frees the mouse for it; I closing it takes the mouse back (hooks/useMouseLock.ts closeAndRecapture).
     if (e.code === 'KeyI') { take(); if (!e.repeat) { if (st.sheet) closeAndRecapture(() => useTerrain.getState().setSheet(false)); else st.setSheet(true) } return }
     // J: UNLOCK on the CHUNK LOCK chip, while STAY IN THIS CHUNK is on (chunkStay.ts unlockByKey); heard with the mouse

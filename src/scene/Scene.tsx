@@ -50,7 +50,7 @@ import { WalkEyeRig } from './walkEyeRig'
 import { useAvatars } from '../store/useAvatars'
 import { tryEyeFor } from '../store/tryEye'
 import { clearWalkLook, lookRadPerPx, takeWalkLook, takeWalkLookRad, walkLookBy } from '../lib/walkLook'
-import { clampStall, stallClamp } from '../lib/stallDt'
+import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
 import { STEP_UP_MAX } from '../store/walkStep'
@@ -978,16 +978,16 @@ function Rig(): JSX.Element {
   // Scratch for drag-to-steer's orbit (lib/viewFly.ts steerBy): nothing allocated per frame.
   const steerVec = useMemo(() => new Vector3(), [])
   const steerSph = useMemo(() => new Spherical(), [])
-  // The frames' running average, for handDt below.
-  const handClamp = useMemo(stallClamp, [])
 
   useFrame((state, dt) => {
     const c = controls.current
     if (!c) return
     // What the look and the follow may spend this frame: after a stall, a few
     // frames' worth, so the turn the mouse made meanwhile and the catch-up
-    // to where you are go in over the next frames, not in one (lib/stallDt.ts).
-    const handDt = clampStall(handClamp, dt)
+    // to where you are go in over the next frames, not in one. The same tick
+    // moves the walk's clock (walkNow), which the walk, the fall and a jump
+    // read below (lib/stallDt.ts). Once a frame, first.
+    const handDt = dt > 0 ? tickWalkClock() : 0
     // Drag-to-steer: a drag on a held Forward or Back fly button orbits the
     // camera about its target by the drag (lib/viewFly.ts), the way a drag on
     // open scene would. Applied before anything reads the orbit, so the frame
@@ -1246,7 +1246,7 @@ function Rig(): JSX.Element {
     // than a fixed fraction so the rate does not change with frame rate. A
     // hyperspace fly-to stretches the time constant so the camera sails to
     // the selected stop instead of flicking.
-    if (glideLeft.current > 0) glideLeft.current = Math.max(0, glideLeft.current - dt)
+    if (glideLeft.current > 0) glideLeft.current = Math.max(0, glideLeft.current - handDt)
     // The follow's own time constant grows with how far it has to go
     // (lib/cameraFollow.ts followTau): a step of a cell or two is crisp, a
     // jump of tens or hundreds of cells that came without a fly (a portal, a

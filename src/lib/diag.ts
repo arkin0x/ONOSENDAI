@@ -23,6 +23,7 @@ import { getPool, getSignerPool } from './relay'
 import { countVerifies } from './verifiedSigs'
 import { countTasks } from './taskStats'
 import { countLanes } from './walkLaneStats'
+import { mouseLookGuard, takeLookSpikeStats } from './lookSpike'
 import { countChunkCache } from './terrain/chunkCacheStats'
 import { useCalibration } from './calibration'
 import { modalUp } from '../hooks/useEscape'
@@ -447,6 +448,9 @@ export function startDiag(): void {
     if (cc.size) chunkCache.push([row.t, [...cc].map(([label, k]) => [safeLabel(label), k.n, Math.round(k.ms * 10) / 10, Math.round(k.max * 10) / 10])])
     row.workersMade = workers.made; row.workersLive = workers.made - workers.ended
     row.timeouts = timers.timeouts; row.intervals = timers.intervals
+    // The spike theory of the owner's look jumps (lib/lookSpike.ts), confirmed or ruled out by his next capture.
+    const look = takeLookSpikeStats(mouseLookGuard)
+    row.lookDrop = look.dropped; row.lookMaxPx = look.maxPx
     timers.timeouts = 0; timers.intervals = 0
 
     row.dom = document.getElementsByTagName('*').length

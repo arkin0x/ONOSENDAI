@@ -383,6 +383,8 @@ export const DIAG_COLUMNS = [
   'workersMade', 'workersLive', 'timeouts', 'intervals', 'resN', 'resB', 'dom', 'canvases', 'idbB', 'storeB', 'thumbs', 'thumbQueue', 'selfMs', 'ui',
   // Added 2026-11-21, at the end so a reader by position still reads the columns before them.
   'rxEv', 'rxOk', 'rxEose',
+  // Added 2026-12-04: the captured mouse's moves let go as spikes, and its largest raw move in CSS px (lib/lookSpike.ts).
+  'lookDrop', 'lookMaxPx',
 ] as const
 
 export type DiagColumn = (typeof DIAG_COLUMNS)[number]

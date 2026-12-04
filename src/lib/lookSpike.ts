@@ -11,12 +11,19 @@
  * not stall at all (the stall catch-ups are lib/stallDt.ts's).
  *
  * A move is judged by its speed, its pixels over the time since the move
- * before (so the moves a stall heaped into one event, at the speed the hand
- * really went, pass), against the recent run of moves. One that is far faster
+ * before, against the recent run of moves. That time is cut to about two
+ * frames, so a pause before a jump does not water it down (a 1000 px jump the
+ * wrong way after 100 ms still is one), unless the frames themselves stalled:
+ * then the time is the stall's too, and the moves a stall heaped into one
+ * event, at the speed the hand really went, pass. The first move of a capture,
+ * where Chromium's own jump on taking the mouse lands, is judged as one from a
+ * still mouse. One that is far faster
  * than the run AND past a speed no hand reaches is held, not turned. If the
- * next move carries on that fast in the same direction it was a real flick,
- * and the held move is turned with it (one event late); if not, or if nothing
- * follows soon, the held move was a spike and is let go. A flick that builds
+ * next move carries on in the same direction at a tenth of its speed or more,
+ * it was a real flick, and the held move is turned with it (one event late);
+ * if not, or if nothing follows soon, the held move was a spike and is let go.
+ * "Soon" and the follower's speed are on the frames' time: a stall between the
+ * two does not count against a real whip. A flick that builds
  * up, as a hand's does, passes untouched: each move is only a few times the
  * run before it. A held move nothing follows is never turned.
  *
@@ -35,15 +42,31 @@ export const SPIKE_TIMES = 10
 export const SPIKE_MIN_PX = 250
 /** ... and only past this speed, CSS px a second: across a 1440 px screen in a tenth of a second. */
 export const SPIKE_MIN_RATE = 15_000
-/** With no run to compare with (the mouse was still), only a move past both of these is held. */
+/** With no run to compare with (the mouse was still, or the capture just began), only a move past both of these is held. */
 export const SPIKE_ALONE_PX = 500
 export const SPIKE_ALONE_RATE = 40_000
 /** Speeds are taken over at least this long, ms: two events in the same millisecond are not infinitely fast. */
 const MIN_GAP_MS = 4
-/** A held move whose follower comes later than this, ms, was a spike. */
+/**
+ * The time a move's speed is taken over is at most two frames, and never less
+ * than this, ms (two frames at 60 a second): a pause before a move is not time
+ * the move took.
+ */
+export const SPEED_MAX_MS = 34
+/** A frame's length when none has been seen yet, ms. */
+const FRAME_MS = 1000 / 60
+/** Frames this far apart or more are a stall, not a slow device, and do not set the frame length: ms. */
+const FRAME_MAX_MS = 100
+/**
+ * The first move of a capture has no move before it: its time is taken as one
+ * report of a slow (125 Hz) mouse, ms, so the still-mouse limits read as
+ * "more than SPIKE_ALONE_PX in one event".
+ */
+export const FIRST_MOVE_MS = 8
+/** A held move whose follower comes later than this, ms of the frames' time, was a spike. */
 export const HOLD_MS = 100
 /** A follower this share of the held move's speed or more, the same way, makes it a real flick. */
-const CARRY_ON = 0.3
+export const CARRY_ON = 0.1
 
 interface Held { dx: number; dy: number; rate: number; at: number }
 
@@ -54,19 +77,47 @@ export interface LookSpikeGuard {
   last: number | null
   /** A move held as a possible spike. */
   held: Held | null
-  /** Moves let go as spikes, for the diagnostics. */
+  /** When the last frame was drawn (noteLookFrame), ms; null when none has been seen. */
+  frameAt: number | null
+  /** A frame's length lately, ms. */
+  frameMs: number
+  /** Moves let go as spikes, for the diagnostics: all of them, never reset. */
   dropped: number
+  /** `dropped` at the last takeLookSpikeStats. */
+  droppedTaken: number
+  /** The largest raw move since the last takeLookSpikeStats, CSS px. */
+  maxPx: number
 }
 
 export function lookSpikeGuard(): LookSpikeGuard {
-  return { run: [], last: null, held: null, dropped: 0 }
+  return { run: [], last: null, held: null, frameAt: null, frameMs: FRAME_MS, dropped: 0, droppedTaken: 0, maxPx: 0 }
 }
 
-/** Start again (the capture ended or began): nothing before it is the run. */
+/** The guard for the captured mouse (hooks/useMouseLock.ts), which the diagnostics read (lib/diag.ts). */
+export const mouseLookGuard = lookSpikeGuard()
+
+/** Start again (the capture ended or began): nothing before it is the run. The diagnostics' counts go on. */
 export function resetLookSpikeGuard(g: LookSpikeGuard): void {
   g.run = []
   g.last = null
   g.held = null
+}
+
+/** A frame was drawn at `at` ms (a requestAnimationFrame time): how a move tells a stall from a pause. */
+export function noteLookFrame(g: LookSpikeGuard, at: number): void {
+  if (g.frameAt !== null) {
+    const gap = at - g.frameAt
+    if (gap > 0 && gap < FRAME_MAX_MS) g.frameMs += (gap - g.frameMs) * 0.1
+  }
+  g.frameAt = at
+}
+
+/** The moves let go as spikes and the largest raw move since the last take, for one window of the diagnostics. */
+export function takeLookSpikeStats(g: LookSpikeGuard): { dropped: number; maxPx: number } {
+  const out = { dropped: g.dropped - g.droppedTaken, maxPx: Math.round(g.maxPx) }
+  g.droppedTaken = g.dropped
+  g.maxPx = 0
+  return out
 }
 
 /**
@@ -92,17 +143,24 @@ function median(xs: number[]): number {
 export function guardLookMove(g: LookSpikeGuard, dx: number, dy: number, at: number): [number, number] {
   if (!Number.isFinite(dx) || !Number.isFinite(dy)) return [0, 0]
   const px = Math.hypot(dx, dy)
-  const gap = g.last === null ? Infinity : Math.max(MIN_GAP_MS, at - g.last)
+  if (px > g.maxPx) g.maxPx = px
+  const first = g.last === null
+  const gap = first ? Infinity : Math.max(MIN_GAP_MS, at - (g.last as number))
   g.last = at
-  const rate = gap === Infinity ? 0 : (px * 1000) / gap
+  // About two frames, and how far the frames are behind that: a stall, during which the hand went on and its moves were heaped.
+  const twoFrames = Math.max(SPEED_MAX_MS, 2 * g.frameMs)
+  const stall = g.frameAt === null ? 0 : Math.max(0, at - g.frameAt - twoFrames)
+  const rate = (px * 1000) / (first ? FIRST_MOVE_MS : Math.max(MIN_GAP_MS, Math.min(gap, twoFrames + stall)))
   let outX = 0
   let outY = 0
-  // A move held before this one: a real flick if this one carries on as fast, the same way.
+  // A move held before this one: a real flick if this one carries on the same way, on the frames' time.
   const held = g.held
   let confirmed = false
   if (held) {
     g.held = null
-    const carries = at - held.at <= HOLD_MS && rate >= held.rate * CARRY_ON && dx * held.dx + dy * held.dy > 0
+    const since = at - held.at - stall
+    const followRate = (px * 1000) / Math.max(MIN_GAP_MS, Math.min(since, twoFrames))
+    const carries = since <= HOLD_MS && followRate >= held.rate * CARRY_ON && dx * held.dx + dy * held.dy > 0
     if (carries) {
       confirmed = true
       outX += held.dx
@@ -121,7 +179,6 @@ export function guardLookMove(g: LookSpikeGuard, dx: number, dy: number, at: num
     g.held = { dx, dy, rate, at }
     return [outX, outY]
   }
-  if (gap !== Infinity && px > 0) g.run.push({ at, rate })
+  if (!first && px > 0) g.run.push({ at, rate })
   return [outX + dx, outY + dy]
 }
-

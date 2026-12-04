@@ -40,7 +40,7 @@ import { flushSync } from 'react-dom'
 import { create } from 'zustand'
 import { topEscape } from './useEscape'
 import { walkLookBy } from '../lib/walkLook'
-import { guardLookMove, lookSpikeGuard, resetLookSpikeGuard } from '../lib/lookSpike'
+import { guardLookMove, mouseLookGuard, noteLookFrame, resetLookSpikeGuard } from '../lib/lookSpike'
 import { SCENE_CANVAS } from '../scene/sceneCanvas'
 
 /** What TERRAIN says (once) and WALK shows (calmly) the first time the mouse is captured. */
@@ -216,16 +216,24 @@ export function recaptureOnTap(): boolean {
 }
 
 /** The captured mouse's recent moves, for telling a lone impossible jump from a turn (lib/lookSpike.ts). */
-const spikes = lookSpikeGuard()
+const spikes = mouseLookGuard
 
 function install(): () => void {
   const sync = (): void => { useMouseLock.setState({ wanted: claims.length > 0, locked: mouseLocked() }) }
   // Whether the mouse was captured at the last change: only a capture that ends is a loss (Esc's window, escFreedMouse).
   let held = mouseLocked()
+  // While captured, when each frame is drawn: how the guard tells a stall (moves heaped into one) from a pause (lib/lookSpike.ts).
+  let raf = 0
+  const frame = (t: number): void => {
+    noteLookFrame(spikes, t)
+    raf = mouseLocked() ? requestAnimationFrame(frame) : 0
+  }
+  if (held && typeof requestAnimationFrame === 'function') raf = requestAnimationFrame(frame)
   const change = (): void => {
     // A capture begun or ended: the moves before it are no run to judge by.
     resetLookSpikeGuard(spikes)
     if (mouseLocked()) {
+      if (!raf && typeof requestAnimationFrame === 'function') raf = requestAnimationFrame(frame)
       held = true
       const first = !hinted
       hinted = true
@@ -267,6 +275,8 @@ function install(): () => void {
   }, 200)
   return () => {
     window.clearInterval(watch)
+    if (raf) cancelAnimationFrame(raf)
+    raf = 0
     document.removeEventListener('pointerlockchange', change)
     document.removeEventListener('pointerlockerror', refused)
     document.removeEventListener('pointermove', move, true)

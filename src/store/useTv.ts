@@ -43,10 +43,8 @@ import { getStopByHeight } from './useHyperspace'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
 import { spectate, stopSpectating } from '../lib/spectator'
 import { useBuilder } from './useBuilder'
-import { useTerrain } from './useTerrain'
 import { useWalk } from './useWalk'
-import { moveInFlight, usePortals, walkIdle } from './usePortals'
-import { resetHopHold } from './hopHold'
+import { moveInFlight, walkIdle } from './walkIdle'
 import { findHidden, useShards } from './useShards'
 import { useDemo } from './useDemo'
 import { useCoordRoute } from './useCoordRoute'
@@ -1403,23 +1401,27 @@ type CyberspaceSnapshot = ReturnType<typeof useCyberspace.getState>
 let before: Before | null = null
 
 /**
- * Whether the player is past the tour (store/modeOrder.ts customModesApply), told by modeOrder, which this module may
- * not import (modeOrder reaches back here through the tour). Until it says, nobody is: MAIN then blocks TV as WALK did.
+ * What TV asks of MAIN and the pad, told by store/mainOrView.ts (the MAIN or VIEW watcher, which App loads): this
+ * module loads with the app's lightest ones (the newcomer view, the tutorial and the HUD import it), so it never loads
+ * TERRAIN, portals or HOP HERE, with their watchers, itself.
  */
-let pastTour: () => boolean = () => false
-
-/** modeOrder's word on what "past the tour" is (customModesApply). */
-export function setTvPastTour(read: () => boolean): void {
-  pastTour = read
+export interface TvMainHooks {
+  /** MAIN past the tour (owner, 2026-12-03: only MAIN and VIEW): TERRAIN on, walking under it, not a tour step's TERRAIN. */
+  inMain: () => boolean
+  /** End MAIN quietly (TERRAIN off, the walk ended at your head, the zoom MAIN took given back). True when it ended. */
+  leaveMain: () => boolean
+  /** A portal is taking you. */
+  portalEntering: () => boolean
+  /** Let a held HOP HERE go, nothing sent. */
+  releaseHopHold: () => void
 }
 
-/**
- * MAIN past the tour (owner, 2026-12-03: only MAIN and VIEW): TERRAIN on, walking under it. TV starts from it once
- * nothing of the walk is still landing, and ends it quietly (start): the watcher opens MAIN again once TV is off
- * (store/mainOrView.ts). On the teaching list TERRAIN is a tour step's, and blocks TV as WALK always did.
- */
-function inMain(): boolean {
-  return useTerrain.getState().active && pastTour()
+/** Until the watcher says, nothing is MAIN: walking blocks TV as WALK always did. */
+let hooks: TvMainHooks = { inMain: () => false, leaveMain: () => false, portalEntering: () => false, releaseHopHold: () => {} }
+
+/** store/mainOrView.ts's word on MAIN, portals and HOP HERE. */
+export function setTvMainHooks(h: TvMainHooks): void {
+  hooks = h
 }
 
 /**
@@ -1442,7 +1444,7 @@ export function tvBlocked(): string | null {
   const cs = useCyberspace.getState()
   if (useWalk.getState().riding) return 'Not while riding'
   if (cs.walking) {
-    if (!inMain()) return 'Not during WALK'
+    if (!hooks.inMain()) return 'Not during WALK'
     if (!walkIdle()) return 'Not while your last steps are landing'
   }
   if (moveInFlight(cs)) return 'Not while a hop is being proved'
@@ -1451,7 +1453,7 @@ export function tvBlocked(): string | null {
   if (b.active) return b.quiet ? 'Not while placing' : 'Not during BUILD'
   const sh = useShards.getState()
   if (sh.pending || sh.deployStatus === 'working') return 'Not while deploying'
-  if (usePortals.getState().entering) return 'Not while a portal takes you'
+  if (hooks.portalEntering()) return 'Not while a portal takes you'
   if (useDemo.getState().active) return 'Not during the tour'
   return null
 }
@@ -1484,13 +1486,10 @@ export const useTv = create<TvState>((set, get) => ({
     if (get().on) return true
     if (tvBlocked() !== null) return false
     // A HOP HERE held: TV hears no keys, so the Enter let go would never reach it and a full bar would hop under TV.
-    resetHopHold()
-    // From MAIN: MAIN ends quietly (TERRAIN off, the walk ended at your head, the zoom MAIN took given back), as the
-    // VIEW key leaves it, so TV starts from your head and puts that back. TV off, the watcher opens MAIN again.
-    if (inMain()) {
-      void useTerrain.getState().exit()
-      if (useTerrain.getState().active || useCyberspace.getState().walking) return false
-    }
+    hooks.releaseHopHold()
+    // From MAIN: MAIN ends quietly, as the VIEW key leaves it, so TV starts from your head and puts that back. TV off,
+    // the watcher opens MAIN again.
+    if (hooks.inMain() && !hooks.leaveMain()) return false
     const cs = useCyberspace.getState()
     before = {
       focus: cs.focus, anchor: { ...cs.anchor }, anchorPlane: cs.anchorPlane, cursor: { ...cs.cursor }, pin: cs.pin,

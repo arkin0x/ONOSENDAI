@@ -68,7 +68,6 @@ import type { PadMode } from './padMode'
 import { useCyberspace } from './useCyberspace'
 import { useTutorial } from './useTutorial'
 import { useDemo } from './useDemo'
-import { setTvPastTour } from './useTv'
 import { newcomerViewOf, useNewcomer } from '../newcomer/useNewcomer'
 import { useTutorialSwitch } from '../tutorial/gate'
 
@@ -377,9 +376,6 @@ export function customModesApply(): boolean {
   if (useTutorial.getState().active || useDemo.getState().active) return false
   return true
 }
-
-// TV starts from MAIN only past the tour (store/useTv.ts tvBlocked): useTv may not import this module.
-setTvPastTour(customModesApply)
 
 /** Whether the tour step on screen lets TERRAIN through the teaching list (TutorialStep `allows`). */
 export function terrainTaught(s: Pick<ReturnType<typeof useTutorial.getState>, 'active' | 'index' | 'script'> = useTutorial.getState()): boolean {

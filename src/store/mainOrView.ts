@@ -29,7 +29,8 @@ import { customModesApply } from './modeOrder'
 import { arrivalModePending } from './arrivalMode'
 import { useTutorial } from './useTutorial'
 import { useDemo } from './useDemo'
-import { useTv } from './useTv'
+import { setTvMainHooks, useTv } from './useTv'
+import { resetHopHold } from './hopHold'
 import { useNewcomer } from '../newcomer/useNewcomer'
 import { headSettled } from './startMode'
 import { viewOrMain } from './viewToggle'
@@ -44,6 +45,18 @@ import { useWorkshop } from './useWorkshop'
 import { useWalk } from './useWalk'
 import { useTryEye } from './tryEye'
 import { moveUnderWay } from '../lib/buildCursor'
+
+// What Cyberspace TV asks of MAIN (store/useTv.ts tvBlocked and start): TV starts from MAIN past the tour, ending it
+// quietly, and this watcher opens MAIN again once TV is off (hopInProgress keeps it quiet meanwhile).
+setTvMainHooks({
+  inMain: () => useTerrain.getState().active && customModesApply(),
+  leaveMain: () => {
+    void useTerrain.getState().exit()
+    return !useTerrain.getState().active && !useCyberspace.getState().walking
+  },
+  portalEntering: () => usePortals.getState().entering,
+  releaseHopHold: resetHopHold,
+})
 
 /** After MAIN would not open (the field not ready, a refusal), the next try waits this long, ms. */
 export const RETRY_MS = 1000

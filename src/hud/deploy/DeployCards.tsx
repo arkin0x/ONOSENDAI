@@ -5,12 +5,14 @@
  *
  * Every card is in the DOM, side by side in a track that scroll-snaps one
  * card at a time, so a swipe sideways, a wheel turn over the bar (either
- * way), a tap on the pager, Shift+W / Shift+S while something is lined up
+ * way), a tap on the pager, PageUp / PageDown while something is lined up
  * and the arrow keys with focus in the bar all flip it. The next card's edge
  * shows at the right.
  *
- * The keys (owner, 2026-12-03, in place of PageUp and PageDown): Shift+W and
- * Shift+S the card before and after; Shift+A and Shift+D move a focus ring
+ * The keys: PageUp and PageDown the card before and after (review of #1109:
+ * paging takes no Shift, which VIEW's fly and the owner's later rulings use;
+ * [ and ] step the chain, and aim the cursor while placing, so they are not
+ * free; owner, 2026-12-03, had Shift+W / Shift+S); Shift+A and Shift+D move a focus ring
  * between the options on the card in view; Space presses the option in the
  * ring (the browser's own press of a focused button; hooks/useKeyboard.ts
  * leaves Space alone there); Ctrl+Enter is the bar's main button (HIDE, EDIT,
@@ -90,17 +92,15 @@ export function flipTo(index: number, by: number, count: number): number {
 export type DeckKey = { kind: 'flip'; by: 1 | -1 } | { kind: 'focus'; by: 1 | -1 } | { kind: 'hide' }
 
 /**
- * The deck's keys (owner, 2026-12-03): Shift+W / Shift+S the card before and
- * after, Shift+A / Shift+D the option before and after on the card in view,
+ * The deck's keys: PageUp / PageDown the card before and after (no Shift;
+ * review of #1109), Shift+A / Shift+D the option before and after on the card in view,
  * Ctrl+Enter (Cmd+Enter on a Mac too) the main button. Anything else is not the deck's.
  */
 export function deckKey(e: Pick<KeyboardEvent, 'code' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey'>): DeckKey | null {
   if (e.altKey) return null
   if (e.ctrlKey || e.metaKey) return !e.shiftKey && (e.code === 'Enter' || e.code === 'NumpadEnter') ? { kind: 'hide' } : null
-  if (!e.shiftKey) return null
+  if (!e.shiftKey) return e.code === 'PageUp' ? { kind: 'flip', by: -1 } : e.code === 'PageDown' ? { kind: 'flip', by: 1 } : null
   switch (e.code) {
-    case 'KeyW': return { kind: 'flip', by: -1 }
-    case 'KeyS': return { kind: 'flip', by: 1 }
     case 'KeyA': return { kind: 'focus', by: -1 }
     case 'KeyD': return { kind: 'focus', by: 1 }
     default: return null
@@ -406,8 +406,8 @@ function PagerTile({ card, on, first, onPick }: { card: DeployCardSpec; on: bool
 }
 
 /** The deck's keys, printed on a wide screen beside the card's place, and spelled out in its tooltip. */
-export const DECK_KEYS = 'SHIFT WASD'
-export const DECK_KEYS_TIP = 'Shift+W / Shift+S: card before / after. Shift+A / Shift+D: pick an option. Space: press it. Ctrl+Enter: HIDE'
+export const DECK_KEYS = 'PGUP PGDN'
+export const DECK_KEYS_TIP = 'PageUp / PageDown: card before / after. Shift+A / Shift+D: pick an option. Space: press it. Ctrl+Enter: HIDE'
 
 function Card({ card, i, n, current }: { card: DeployCardSpec; i: number; n: number; current: boolean }): JSX.Element {
   const Art = CARD_ART[card.art]
@@ -423,7 +423,9 @@ function Card({ card, i, n, current }: { card: DeployCardSpec; i: number; n: num
       <div className="dcard__head">
         <span className="dcard__label">{card.label}</span>
         {/* A deck of one card (SELECT picking the endpoint, or any mode with a single card) has nowhere to page to: no count, no keys. */}
-        {n > 1 && <span className="dcard__n">{i + 1}/{n}<span className="dcard__keys" title={DECK_KEYS_TIP}> · {DECK_KEYS}</span></span>}
+        {/* The paging keys boxed, as every printed key is (terrain/TerrainKey.tsx), with a mouse only (styles.css). */}
+        {n > 1 && <span className="dcard__n">{i + 1}/{n}</span>}
+        {n > 1 && <span className="dcard__keys" title={DECK_KEYS_TIP}>{DECK_KEYS.split(' ').map((k) => <kbd key={k} className="dcard__key">{k}</kbd>)}</span>}
       </div>
       {card.body}
     </section>

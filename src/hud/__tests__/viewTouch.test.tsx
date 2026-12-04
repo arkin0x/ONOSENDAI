@@ -1,7 +1,7 @@
 /**
  * viewTouch.test.tsx - VIEW on a touch screen (owner, 2026-12-03, the touch
- * cursor in VIEW): with a finger the 3 by 3 pad stands behind NUDGE and the
- * CAMERA spheres go, a mouse keeps both; NUDGE opens the pad's arrows and step
+ * cursor in VIEW): the 3 by 3 pad stands behind NUDGE (a mouse too) and the
+ * CAMERA spheres go with a finger (a mouse keeps them); NUDGE opens the pad's arrows and step
  * and they move the cursor; the bottom row takes MAIN's slots (the lit VIEW in
  * MAIN's VIEW slot); a tap on a shard puts the cursor on it first and opens it
  * once the cursor is there; a tap in empty space or on a block puts the
@@ -55,7 +55,10 @@ vi.mock('zustand', async (importOriginal) => {
   return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
 })
 
-import { nudgeOwnClick, TouchControls } from '../TouchControls'
+import { nudgeOwnClick, TouchControls, ViewStar } from '../TouchControls'
+import { useStarredChunks } from '../../store/starredChunks'
+import { useSavedChunksUi } from '../../terrain/savedChunksUi'
+import { hereOf } from '../../terrain/savedHere'
 import { ViewFlyButtons } from '../ViewFlyButtons'
 import { goalButtonState, StarGoalGroup } from '../GoalButton'
 import { ChatDock } from '../ChatDock'
@@ -128,21 +131,66 @@ describe('VIEW with a finger: the pad behind NUDGE, no CAMERA spheres', () => {
     expect(find(els, 'nudgebtn')).toBeDefined()
     expect(has(find(els, 'touchops')!, 'touchops--viewdock')).toBe(true)
     expect(find(els, 'terraindock--view')).toBeDefined()
-    expect(renderToString(createElement(ViewFlyButtons))).toBe('')
+    // The fly buttons are drawn whatever pressed last (no layout jump at a key on a phone); a touch screen never shows
+    // them (a finger flies by dragging), nor a screen under 700px wide (review of #1109).
+    expect(renderToString(createElement(ViewFlyButtons))).toContain('flyorbs')
+    expect(CSS).toMatch(/@media \(max-width: 699px\), \(hover: none\), \(pointer: coarse\) \{\s*\.app:has\(\.terraindock--view\) \.flyorbs \{ display: none; \}/)
     // Shut means not drawn; the arrows, opened, are 44px keys over NUDGE.
     expect(rule('.app .touchpad.touchpad--nudge:not(.is-open)')).toContain('display: none;')
     expect(rule('.app .touchpad.touchpad--nudge')).toContain('grid-template-columns: repeat(3, 44px);')
     expect(rule('.nudgebtn')).toContain('height: 44px;')
   })
 
-  it('a mouse in VIEW: the pad open as it was, the spheres there, no NUDGE', () => {
+  it('a mouse in VIEW: the same row on MAIN\'s slots and NUDGE (owner, 2026-12-03: VIEW\'s layout is MAIN\'s); the fly buttons stay', () => {
     setFingerInput(false)
     S().viewHere()
     const els = tree(TouchControls)
-    expect(has(find(els, 'touchpad')!, 'touchpad--nudge')).toBe(false)
-    expect(find(els, 'nudgebtn')).toBeUndefined()
-    expect(has(find(els, 'touchops')!, 'touchops--viewdock')).toBe(false)
+    expect(has(find(els, 'touchpad')!, 'touchpad--nudge')).toBe(true)
+    expect(find(els, 'nudgebtn')).toBeDefined()
+    expect(has(find(els, 'touchops')!, 'touchops--viewdock')).toBe(true)
+    expect(find(els, 'terraindock--view')).toBeDefined()
+    // Only the tap that puts the cursor is a finger's: a mouse keeps its fly buttons.
     expect(renderToString(createElement(ViewFlyButtons))).toContain('class="flyorbs"')
+  })
+
+  it('VIEW\'s star keeps MAIN\'s rule (terrain/savedHere.ts, #1113): gold only while where you are is saved; a tap opens SAVED on its tab, as T', () => {
+    S().viewHere()
+    const keys = useStarredChunks.getState().keys
+    try {
+      useStarredChunks.setState({ keys: new Set<string>() })
+      let html = renderToString(createElement(ViewStar))
+      expect(html).not.toContain('is-saved')
+      expect(html).toContain('fill="none"')
+      useStarredChunks.setState({ keys: new Set([hereOf().chunk]) })
+      html = renderToString(createElement(ViewStar))
+      expect(html).toMatch(/class="viewstar[^"]*is-saved/)
+      expect(html).toContain('>T</kbd>')
+      useSavedChunksUi.setState({ open: false })
+      let star: El | null = null
+      renderToString(createElement(() => { star = ViewStar() as El; return null }))
+      ;(star!.props.onClick as (e: unknown) => void)({ currentTarget: { blur: () => {} } })
+      expect(useSavedChunksUi.getState()).toMatchObject({ open: true, tab: 'chunks' })
+      ;(star!.props.onClick as (e: unknown) => void)({ currentTarget: { blur: () => {} } })
+      expect(useSavedChunksUi.getState().open).toBe(false)
+    } finally { useStarredChunks.setState({ keys }); useSavedChunksUi.setState({ open: false }) }
+  })
+
+  it('placing in VIEW (the quiet session: PLACE, DEPLOY, PLACE IT, MOVE, EDIT, AGAIN) keeps VIEW\'s row, a finger or a mouse; BUILD itself does not (review of #1109)', () => {
+    for (const finger of [true, false]) {
+      setFingerInput(finger)
+      S().viewHere()
+      useBuilder.setState({ active: true, quiet: true })
+      let els = tree(TouchControls)
+      expect(find(els, 'nudgebtn')).toBeDefined()
+      expect(has(find(els, 'touchops')!, 'touchops--viewdock')).toBe(true)
+      expect(find(els, 'terraindock--view')).toBeDefined()
+      expect(els.some((x) => x.type === ViewStar)).toBe(true)
+      useBuilder.setState({ quiet: false })
+      els = tree(TouchControls)
+      expect(find(els, 'terraindock--view')).toBeUndefined()
+      expect(find(els, 'nudgebtn')).toBeUndefined()
+      useBuilder.setState({ active: false, quiet: false })
+    }
   })
 
   it('a finger outside VIEW: nothing changes (no NUDGE at your head)', () => {
@@ -215,14 +263,12 @@ describe('CHAT, the star and GOAL in VIEW with a finger', () => {
   const dock = (): El[] => tree(ChatDock)
   const isGroup = (e: El): boolean => e.type === StarGoalGroup
 
-  it('CHAT stays on its plate and the star and GOAL stand beside it; a mouse keeps the star in CHAT\'s place', () => {
+  it('CHAT stays on its plate and the star and GOAL stand beside it, with a mouse as with a finger', () => {
     S().viewHere()
     placeViewCursorAnyway()
     let els = dock()
     expect(els.some(isGroup)).toBe(true)
-    expect(find(els, 'chatdock__chip')).toBeUndefined()
-    // With a mouse the group's own box is guarded.
-    expect(els.find(isGroup)!.props.guardRef).toBeTypeOf('function')
+    expect(find(els, 'chatdock__chip')).toBeDefined()
     setFingerInput(true)
     els = dock()
     expect(els.some(isGroup)).toBe(true)
@@ -243,7 +289,7 @@ describe('CHAT, the star and GOAL in VIEW with a finger', () => {
     const goal = rule('.app:has(.terraindock--view) .goalgroup > .chip.goalchip')
     expect(goal).toContain('left: calc(50% - var(--dock-w) / 2 + max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + 8px);')
     expect(goal).toContain('bottom: var(--nudge-bottom);')
-    expect(rule('.app:has(.terraindock--view)')).toContain('--nudge-bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);')
+    expect(rule('.app:has(.terraindock--view)')).toContain('--nudge-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + 26px);')
     expect(rule('.nudgebtn')).toContain('bottom: var(--nudge-bottom);')
     for (const w of [360, 375]) {
       const slot = Math.min(42, (w - 28) / 9), gap = 2
@@ -350,16 +396,13 @@ describe('the SCAN toggle in VIEW, by touch and with a mouse (owner, 2026-12-03:
   /** Every element under `el`, itself included. */
   const under = (el: El): El[] => tree(() => el)
 
-  it('a mouse in VIEW: SCAN stands on the row, over HOP HERE, and turns SCAN on and off with VIEW kept', () => {
+  it('a mouse in VIEW: SCAN over the row\'s right end, as with a finger (hud-style-3: VIEW\'s layout is MAIN\'s), and turns SCAN on and off with VIEW kept', () => {
     setFingerInput(false)
     S().viewHere()
     const els = tree(TouchControls)
     const visor = find(els, 'scanvisor')
     expect(visor).toBeDefined()
-    expect(has(visor!, 'scanvisor--desk')).toBe(true)
-    // Inside the row, so it rides the row wherever the row stands.
-    expect(under(find(els, 'touchops')!).some((x) => has(x, 'scanvisor'))).toBe(true)
-    expect(rule('.touchops > .scanvisor--desk')).toContain('bottom: calc(100% + 4px);')
+    expect(under(find(els, 'touchops')!).some((x) => has(x, 'scanvisor'))).toBe(false)
     press(visor!)
     expect(useScan.getState().active).toBe(true)
     expect(S().viewing()).toBe(true)
@@ -375,7 +418,6 @@ describe('the SCAN toggle in VIEW, by touch and with a mouse (owner, 2026-12-03:
     S().viewHere()
     const els = tree(TouchControls)
     const visor = find(els, 'scanvisor')!
-    expect(has(visor, 'scanvisor--desk')).toBe(false)
     expect(under(find(els, 'touchops')!).some((x) => has(x, 'scanvisor'))).toBe(false)
     press(visor)
     expect(useScan.getState().active).toBe(true)

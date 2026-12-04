@@ -28,7 +28,7 @@ export function StarChip({ guardRef }: { guardRef?: (el: HTMLElement | null) => 
   return (
     <button
       ref={guardRef}
-      className={`chip chatdock__chip starchip ${starred ? 'is-starred' : ''}`}
+      className={`chip chatdock__chip starchip chamfered ${starred ? 'is-starred' : ''}`}
       onClick={() => openSaved('places')}
       aria-label={starred ? `Saved: ${name}. Open your saved places` : `Save ${name}, or open your saved places`}
       title={starred ? 'Saved. Open SAVED' : 'SAVED: save this coord, or open your saved places and chunks'}

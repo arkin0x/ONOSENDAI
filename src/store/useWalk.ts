@@ -157,6 +157,7 @@ import { noteWallContact } from './wallHint'
 import { noteHeldAtEdge } from '../terrain/stayLock'
 import { FLUID_EASE_FROM, FLUID_LINE_SLACK, onLine } from '../lib/fluidWalk'
 import { countingLanes, laneRecord } from '../lib/walkLaneStats'
+import { walkNow } from '../lib/stallDt'
 
 /**
  * The first count of events ahead (store/walkAhead.ts) at which the LOSING
@@ -801,7 +802,8 @@ function refreshDown(): boolean {
   return true
 }
 
-const nowMs = (): number => performance.now()
+/** The walk's time (lib/stallDt.ts walkNow): a stall cuts a fall and a jump as it cuts the walk across. */
+const nowMs = (): number => walkNow()
 
 /** When Up was last pressed in the air (ms), or null: within BOUNCE_BOOST_MS before a bounce's landing it adds JUMP_HEIGHT. */
 let upInAirAt: number | null = null

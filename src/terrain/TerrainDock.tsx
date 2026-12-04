@@ -25,16 +25,13 @@
  * count or a gravity change renders only the part it changes, never the row.
  */
 
-import { useLayoutEffect, useRef } from 'react'
 import { Backpack, Eye, Octagon, Star } from 'lucide-react'
 import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { useCyberspace } from '../store/useCyberspace'
-import { useSurveyHold } from './surveyHold'
 import { pressView } from '../store/viewToggle'
 import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 import { useHereSaved } from './savedHere'
-import { isCompiler } from '../lib/terrain/terrainDb'
 import { useRevealClass } from '../newcomer/useNewcomer'
 import { noCallout } from '../hooks/useRepeatable'
 import { Key } from './TerrainKey'
@@ -165,49 +162,5 @@ export function TerrainDock(): JSX.Element {
       <DockBag />
       <DockView veil={veil('pad.modes')} />
     </div>
-  )
-}
-
-/**
- * A desktop's keys, printed once in a line under the hotbar, only the ones
- * that do something now (the decluttered layout's desktop): a mouse has no
- * thumb buttons, so this is where the keys are learnt. Shown with a mouse
- * only (styles.css).
- */
-export function TerrainKeyLine({ target, card }: { target: boolean; card: boolean }): JSX.Element {
-  const compiler = useTerrain((s) => isCompiler(s.inventory.hotbar[s.inventory.slot]))
-  const gravity = useWalk((s) => s.gravity)
-  const developing = useSurveyHold((s) => s.since !== null && s.offer)
-  const keys: Array<[string, string]> = [
-    ['WASD', 'MOVE'],
-    ['SPACE', 'JUMP'],
-    ...(gravity ? [] : [['C', 'DOWN'] as [string, string]]),
-    ['Q', 'MINE'],
-    ['HOLD F', 'SMASH'],
-    ...(compiler ? [] : [['E', 'PLACE'] as [string, string]]),
-    ...(developing ? [['⇧', 'DEVELOP'] as [string, string]] : card ? [['G', 'CARD'] as [string, string]] : target ? [['HOLD G', 'SURVEY'] as [string, string]] : []),
-    ['Z', 'GRAVITY'],
-    ['1-9', 'SLOT'],
-    ['I', 'BAG'],
-    ['V', 'VIEW'],
-    ['T / ESC', 'EXIT'],
-  ]
-  // The line wraps to the scene's width (a narrow window, the menu's columns open): its height, as --terrain-keys-h on
-  // the page, lifts the hotbar over it by exactly that (styles.css), so the two never overlap.
-  const line = useRef<HTMLParagraphElement | null>(null)
-  useLayoutEffect(() => {
-    const el = line.current
-    const root = typeof document !== 'undefined' ? document.documentElement : null
-    if (!el || !root) return
-    const note = (): void => { root.style.setProperty('--terrain-keys-h', `${Math.ceil(el.getBoundingClientRect().height)}px`) }
-    note()
-    const watch = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(note) : null
-    watch?.observe(el)
-    return () => { watch?.disconnect(); root.style.removeProperty('--terrain-keys-h') }
-  }, [])
-  return (
-    <p ref={line} className="terrainkeys" aria-label="Keys">
-      {keys.map(([k, w]) => <span key={w} className="terrainkeys__item"><kbd className="terrainkeys__key">{k}</kbd>{w}</span>)}
-    </p>
   )
 }

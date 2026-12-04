@@ -817,16 +817,57 @@ describe('the in-game viewer keeps each author\'s pages for the visit (owner, 20
       expect(got.get(k)).toBe('valid')
     }
     const hint = asked.filter((f) => f.limit === HINT_PAGE)
-    // A few looks for a late naming (RELOOK_KEYS keys a window, a few pages each), not one per key per check: under
-    // 80 asks and 3,500 moves in the ten minutes (56 and about 3,000 now; it was 789 asks and 148,000 moves before this bound).
+    // A few looks for a late naming (RELOOK_KEYS keys a window, NEAR_FAR_PAGES back each), not one per key per check:
+    // under 150 asks and 16,000 moves in the ten minutes (104 and about 15,000 now; 789 and 148,000 before this bound).
     expect(hint.length).toBeGreaterThan(0)
-    expect(hint.length).toBeLessThanOrEqual(RELOOK_KEYS * 2 * 4)
-    expect(asked.length).toBeLessThan(80)
-    expect(relay.bytes()).toBeLessThan(3_500 * 7_200)
+    expect(hint.length).toBeLessThanOrEqual(RELOOK_KEYS * 2 * NEAR_FAR_PAGES)
+    expect(asked.length).toBeLessThan(150)
+    expect(relay.bytes()).toBeLessThan(16_000 * 7_200)
     // An hour on, the ones still asked for may be looked for once more; still void.
     now += RELOOK_S * 1000
     const later = await checks.status(canonicalLike(held), author, strays)
     for (const x of strays) expect(later.get(x)).toBe('void')
+  })
+
+  it('the one look for a late naming reads as far back as near first use does: a naming 1,500 moves before the key\'s first layer is found', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const k = getPublicKey(generateSecretKey())
+    const held = [fake(author, at(1), [['builder', k]])]
+    for (let i = 2; i <= 8_000; i++) held.push(fake(author, at(i)))
+    let now = 1_000_000
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now, nowS: () => nowS() + Math.floor((now - 1_000_000) / 1000) })
+    expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('valid')
+    // Named between moves 5,000 and 5,001, reaching the relay only now; first used 1,500 moves on.
+    const k2 = getPublicKey(generateSecretKey())
+    held.push(fake(author, at(5_000) + 1, [['builder', k2]]), layer(k2, at(6_500)))
+    now += 60_000
+    expect((await checks.status(canonicalLike(held), author, [k2])).get(k2)).toBe('valid')
+  })
+
+  it('a key never looked for takes the room for a late naming before throwaway keys due again each hour', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const k = getPublicKey(generateSecretKey())
+    const held = [fake(author, at(1), [['builder', k]])]
+    for (let i = 2; i <= 2_000; i++) held.push(fake(author, at(i)))
+    let now = 1_000_000
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, now: () => now, nowS: () => nowS() + Math.floor((now - 1_000_000) / 1000) })
+    expect((await checks.status(canonicalLike(held), author, [k])).get(k)).toBe('valid')
+    // Twelve throwaway keys, asked for every ten minutes for an hour (RELOOK_KEYS a window): each looked for once, void.
+    expect(RELOOK_KEYS).toBe(2)
+    const strays = Array.from({ length: 12 }, () => getPublicKey(generateSecretKey()))
+    strays.forEach((x, j) => held.push(layer(x, at(1_500 + j))))
+    for (let w = 0; w < 6; w++) {
+      now += 10 * 60_000
+      const got = await checks.status(canonicalLike(held), author, strays)
+      for (const x of strays) expect(got.get(x)).toBe('void')
+    }
+    // An hour on, all twelve due again; a real key named late asked for with them, last: it is looked for first.
+    now += RELOOK_S * 1000
+    const real = getPublicKey(generateSecretKey())
+    held.push(fake(author, at(1_800), [['builder', real]]), layer(real, at(1_850)))
+    const got = await checks.status(canonicalLike(held), author, [...strays, real])
+    expect(got.get(real)).toBe('valid')
+    for (const x of strays) expect(got.get(x)).toBe('void')
   })
 
   it('a retirement with its R tag voids a key at once, between the catch-ups', async () => {

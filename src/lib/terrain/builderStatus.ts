@@ -257,7 +257,7 @@ export interface AuthorWalk {
 
 /** How long a key a read to the author's first action found named nowhere stays void before a late naming of it may be looked for again (s). */
 export const RELOOK_S = 60 * 60
-/** The looks for a late naming of an author's keys (near first use, or a short history read afresh) made in a RELOOK_WINDOW_S: RELOOK_KEYS at most. */
+/** The looks for a late naming of an author's keys (near first use, NEAR_FAR_PAGES back, or a short history read afresh) made in a RELOOK_WINDOW_S: RELOOK_KEYS at most. */
 export const RELOOK_KEYS = 2
 export const RELOOK_WINDOW_S = 10 * 60
 
@@ -481,8 +481,7 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
       for (const [i, point] of points.get(k)!.entries()) {
         if (!reading(k)) break
         let until = point + HINT_AFTER_S
-        // A look for a late naming reads HINT_PAGES from each point: the naming is just before the key's first use.
-        const pages = more.nearFirstUse === 'after' && i === 0 && !relooking.length ? NEAR_FAR_PAGES : HINT_PAGES
+        const pages = more.nearFirstUse === 'after' && i === 0 ? NEAR_FAR_PAGES : HINT_PAGES
         for (let page = 0; page < pages && reading(k); page++) {
           if (!budget()) { cut = true; break }
           spent++
@@ -603,12 +602,14 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
       for (const k of left) { out.set(k, 'void'); voids()[k] = nowSec }
       return out
     }
-    for (const k of left) {
+    // Keys never looked for first, then those looked for over RELOOK_S ago: a flood of throwaway keys due again each
+    // hour never takes the room from a key not looked for yet. One over the room is void now, and still first in a
+    // later window (nothing is noted of it).
+    const order = [...left].sort((a, b) => Number(walk.voids?.[a] !== undefined) - Number(walk.voids?.[b] !== undefined))
+    for (const k of order) {
       if (stillVoid(k)) { out.set(k, 'void'); continue }
       if (relookRoom()) { relooking.push(k); continue }
       out.set(k, 'void')
-      // Looked for in a later window, if still asked for.
-      voids()[k] ??= nowSec - RELOOK_S
     }
     left = relooking
     if (!left.length) return out

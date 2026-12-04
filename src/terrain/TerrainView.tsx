@@ -43,6 +43,7 @@ import { topEscape } from '../hooks/useEscape'
 import { leaveTerrain } from '../store/padMode'
 import { customModesApply } from '../store/modeOrder'
 import { useTutorial } from '../store/useTutorial'
+import { useDemo } from '../store/useDemo'
 import { usePad } from '../store/usePad'
 import { resetTerrainInput, slotKey, terrainInput } from './terrainInput'
 import { blockKind, blockName } from '../lib/terrain/blocks'
@@ -932,6 +933,9 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   useEffect(() => { if (folded) { stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() } }, [folded])
   // A tour run guides TERRAIN itself (the blocks steps, tutorial/terrainRoute.ts): its own three steps wait until after, their slot kept.
   const touring = useTutorial((s) => s.active)
+  // The /demo tour's walk step is MAIN for walking (tour-main-view PLAN.md 3.1): no blocks course card, and the tools
+  // stand hidden in their slots (nothing moves when the tour ends).
+  const demo = useDemo((s) => s.active)
 
   // TERRAIN's own keys, ahead of the rest (capture): the tools, T and Esc. WALK's keys go on to WALK (hooks/useKeyboard.ts).
   useEffect(() => terrainKeys(window), [])
@@ -967,7 +971,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
             <button className="prize-strip__btn prize-strip__btn--go" onClick={recordAtCursor}>RECORD<Key>R</Key></button>
             <button className="prize-strip__btn" onClick={recordBack} aria-keyshortcuts="T" title="Back to the blueprint tool (T)">BACK<Key desktop>T</Key></button>
           </span>
-        ) : here.length > 0 ? <PrizeStrip here={here} /> : !loading && hint < HINT_DONE && !touring && (
+        ) : here.length > 0 ? <PrizeStrip here={here} /> : !loading && hint < HINT_DONE && !touring && !demo && (
           <span className="terrain-hint__box"><span className="terrain-hint__step">{hint + 1} of 3</span>{HINT_STEPS[hint]}</span>
         )}
       </div>
@@ -977,7 +981,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           under PLACE, SURVEY (a hold, while one is offered) under SMASH, the bottom row level with the pad's row under
           FORWARD: just right of WALK's walk pad (owner, 2026-11-24), clear of the right column the menu opens over. Every
           slot is always kept, so nothing moves. Mining is a tap on the scene. */}
-      <div ref={toolsGuard} className="terrain-tools" aria-label="Place, smash and survey">
+      <div ref={toolsGuard} className={`terrain-tools${demo ? ' is-tour-hidden' : ''}`} aria-label="Place, smash and survey" aria-hidden={demo || undefined}>
         <button className={`terrain-act terrain-act--place${typed ? ' is-dim' : ''}`} {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); terrainInput.action = { kind: 'place', at: null } }} title={typed ? 'Place this in VIEW: the VIEW button, then PLACE HERE' : 'Place the chosen block (E, or right click)'} aria-label="Place (E)"><Box size={15} strokeWidth={2.25} aria-hidden />PLACE<Key>E</Key></button>
         {/* SMASH, a hold (smashHold.ts; the times are lib/blueprint/smash.ts COMPILER_HOLD_MS and BARE_HOLD_MS). A hammer
             with the Compiler in hand, a fist with a bare hand (owner, 2026-11-27). Its slot is always there. */}

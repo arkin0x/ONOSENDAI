@@ -362,18 +362,22 @@ export function resetModes(): void {
 }
 
 /**
- * Whether the player's own list applies now: not in the newcomer view, a
- * tour run or the /demo tour, which all teach the default pad. Cyberspace TV
- * is not one of them (tour-main-view PLAN.md 3.2): it has no pad and no keys,
- * and a player past the tour starts it from MAIN or VIEW and comes back there,
- * so it leaves the list as it was. What the teaching list gave TV for free is
- * kept by name: the MAIN or VIEW watcher stays quiet while TV is on
- * (store/mainOrView.ts hopInProgress), and so does WHAT CHANGED
- * (store/whatChanged.ts).
+ * Whether the player's own list applies now: not in the newcomer view or a
+ * tour run, which teach the default pad. Cyberspace TV is not one of them
+ * (tour-main-view PLAN.md 3.2): it has no pad and no keys, and a player past
+ * the tour starts it from MAIN or VIEW and comes back there, so it leaves the
+ * list as it was. Nor is the /demo tour (PLAN.md 3.1): its scenes stand you in
+ * VIEW at your avatar, its hops are HOP HERE held, and its walk step is MAIN,
+ * for every visitor while it runs, a newcomer-view player too (the newcomer
+ * view's own list comes back when the tour ends).
+ * What the teaching list gave TV and /demo for free is kept by name: the MAIN
+ * or VIEW watcher stays quiet while either runs (store/mainOrView.ts
+ * hopInProgress), and so does WHAT CHANGED (store/whatChanged.ts).
  */
 export function customModesApply(): boolean {
+  if (useDemo.getState().active) return true
   if (newcomerViewOf(useNewcomer.getState().record)) return false
-  if (useTutorial.getState().active || useDemo.getState().active) return false
+  if (useTutorial.getState().active) return false
   return true
 }
 
@@ -412,9 +416,12 @@ export function useEffectiveModes(): ModeSettings {
   const taught = useTutorial((s) => terrainTaught(s))
   const demo = useDemo((s) => s.active)
   return useMemo(() => {
-    // The tour (and only a run going) lets TERRAIN through on a step that teaches it. TV draws no pad (App.tsx).
-    if (taught && !demo) return TERRAIN_TEACHING_MODES
-    if (newcomerViewOf(record) || touring || demo) return TEACHING_MODES
+    // /demo stands on MAIN and VIEW for everyone while it runs, the newcomer view included (customModesApply).
+    if (demo) return MAIN_VIEW_MODES
+    // The tour (and only a run going) lets TERRAIN through on a step that teaches it. TV draws no pad (App.tsx), and
+    // /demo stands on MAIN and VIEW as a player past the tour does.
+    if (taught) return TERRAIN_TEACHING_MODES
+    if (newcomerViewOf(record) || touring) return TEACHING_MODES
     return MAIN_VIEW_MODES
     // tourSwitch: newcomerViewOf reads the tutorial's switch. me, pubkey and saved: the list kept in MODES, no longer read.
     // eslint-disable-next-line react-hooks/exhaustive-deps

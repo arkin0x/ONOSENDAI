@@ -33,6 +33,7 @@ import { useCyberspace, VIEW_FOCUS_LABEL, type ViewHow } from './useCyberspace'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
+import { setDemoPadHooks } from './useDemo'
 
 interface ViewToggle {
   /** True while the VIEW on screen was opened from MAIN's VIEW button (or V there). */
@@ -194,3 +195,6 @@ export function openViewAt(position: Position, plane: Plane, label: string, scal
   if (currentPadMode() === 'terrain') pressView()
   useCyberspace.getState().viewAt(position, plane, label, scaleExp, how)
 }
+
+// The tour's pad (store/useDemo.ts setDemoPadHooks): handed in from here, so useDemo never loads padMode.
+setDemoPadHooks({ mode: currentPadMode, pressView: () => { pressView() } })

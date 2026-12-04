@@ -141,7 +141,7 @@ describe('H, V, Y', () => {
   // Into HOP, WALK and BUILD by H, Y and B, and the ring's turns past them, were these tests: only MAIN and VIEW now
   // (owner, 2026-12-03); the keys answer once instead (hooks/__tests__/mainViewKeys.test.tsx).
 
-  it('T opens TERRAIN turned off in MODES too, and in it T is SAVED; the newcomer view, a tour run, /demo and TV keep it shut', async () => {
+  it('T opens TERRAIN turned off in MODES too, and in it T is SAVED; the newcomer view, a tour run and TV keep it shut, /demo does not', async () => {
     expect(Object.fromEntries(MODES.map((m) => [m.id, m.key])).terrain).toBe('T')
     updateModes((s) => setModeOn(s, 'terrain', false))
     press('KeyT')
@@ -164,14 +164,18 @@ describe('H, V, Y', () => {
     press('KeyT')
     expect(currentPadMode()).toBe('hop')
     useTutorial.setState({ active: false })
-    useDemo.setState({ active: true })
-    press('KeyT')
-    expect(currentPadMode()).toBe('hop')
-    useDemo.setState({ active: false })
     useTv.setState({ on: true })
     press('KeyT')
     expect(currentPadMode()).toBe('hop')
     useTv.setState({ on: false })
+    // The /demo tour stands on MAIN and VIEW (tour-main-view PLAN.md 3.1): T is MAIN there, as past the tour.
+    useDemo.setState({ active: true })
+    press('KeyT')
+    await settled()
+    expect(currentPadMode()).toBe('terrain')
+    leaveTerrain()
+    await settled()
+    useDemo.setState({ active: false })
   })
 
   it('follow the default list in the newcomer view and a tour run, and nothing in TV', () => {

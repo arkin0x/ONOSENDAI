@@ -53,6 +53,7 @@ import { BlueprintLanding } from './BlueprintLanding'
 import { ExamineSheet, constructionWords, materialsWords, prizeShort } from './ExamineSheet'
 import type { Position } from '../../lib/space'
 import type { NostrEvent } from '../../lib/events'
+import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
 
 const STEPS = ['ARRANGEMENT', 'PRIZE', 'SETTINGS', 'SEAL'] as const
 const VIEW_WORDS: Record<PrizeView, string> = { x: 'FROM +X', y: 'FROM ABOVE', z: 'FACING THE SUN', iso: 'ISOMETRIC' }
@@ -386,6 +387,8 @@ function SealStep(): JSX.Element {
   const missing = useMemo(() => { try { return st.prize ? prizeModelOf(st.prize.shard, me).missing : 0 } catch { return 0 } }, [st.prize, me])
   const seal = async (): Promise<void> => {
     if (!st.prize || st.sealing) return
+    // The tour builds nothing (store/tourBuilds.ts).
+    if (tourBuildsNothing()) { st.set({ error: TOUR_BUILDS_NOTHING }); return }
     // The pieces it places from your workshop go inside it, as a chest carries them, so a finder gets the whole object;
     // then the format's own check, as a chest's (useShards chestShardRefusal). The record's size is make.ts's.
     let whole: ShardModel

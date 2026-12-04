@@ -18,7 +18,7 @@
  *
  * BUILD's Z turns what is lined up a quarter about Y (store/buildTurnKey.ts).
  * Shift with W A S D turns the view 90 degrees on the teaching list (the tour,
- * /demo), but not in its BUILD or with a deploy lined up. Past the tour Shift
+ * the newcomer view), but not in its BUILD or with a deploy lined up. Past the tour Shift
  * has no meaning in VIEW (owner, 2026-12-04): W A S D with Shift are W A S D,
  * the deploy bar pages with PageUp and PageDown and picks with - and =
  * (hud/deploy/DeployCards.tsx), and Shift+Enter is HOP HERE at once.
@@ -384,8 +384,8 @@ export function useKeyboard(): void {
       const scanning = !building && useScan.getState().active && store.viewing()
       const flies = canFly(store, building) && !scanning
       // VIEW's keys past the tour, in VIEW, SCAN's visor on it and a placing session in it (viewKeysApply): W A S D,
-      // Space and C fly the camera, or with NUDGE open step the cursor a cell; the arrows step it on screen. The tour,
-      // /demo and its BUILD and SCAN keep the cursor keys they had (TV hears no keys).
+      // Space and C fly the camera, or with NUDGE open step the cursor a cell; the arrows step it on screen. A tour run,
+      // the newcomer view and its BUILD and SCAN keep the cursor keys they had (TV hears no keys; /demo has VIEW's).
       const viewKeys = viewKeysApply()
       const nudging = viewKeys && useNudge.getState().open
 
@@ -443,7 +443,7 @@ export function useKeyboard(): void {
         else enterTerrainMode()
         return
       }
-      // On the teaching list, T is TERRAIN, as every mode's key (store/padMode.ts enterTerrainMode); not for newcomers, in the tour, /demo or TV.
+      // On the teaching list, T is TERRAIN, as every mode's key (store/padMode.ts enterTerrainMode); not for newcomers or in a tour run (/demo and TV are off the list).
       if (event.code === 'KeyT' && !useTerrain.getState().active) {
         event.preventDefault()
         if (!event.repeat) enterTerrainMode()

@@ -87,6 +87,7 @@ import { noteMining } from './miningStats'
 import { noteDug, stayWallFor } from '../terrain/stayLock'
 import { loadedInventory, noteInventory, nudgeInventory, onInventoryMerged, syncedInventory } from './inventorySync'
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
+import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 
 /** The first-visit hint's steps: mine one, place one, open the inventory; then done. */
 export const HINT_DONE = 3
@@ -508,6 +509,8 @@ async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () 
   const st = useTerrain.getState()
   const s = terrainSession
   if (!s || st.surveying.includes(key)) return
+  // The tour builds nothing (store/tourBuilds.ts): a claim is shared like any change.
+  if (tourBuildsNothing()) { st.say(TOUR_BUILDS_NOTHING); return }
   const refused = claimRefused(key, choice)
   if (refused) { st.say(refused); return }
   // A first claim's base comes from others' layers: never from the device's copy before the relay has answered.
@@ -621,6 +624,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   mine: (hit) => {
     const s = terrainSession
     if (!s || !hit) return false
+    // The tour builds nothing (store/tourBuilds.ts): a scene tap or Q mines nothing, and nothing waits to be sent.
+    if (tourBuildsNothing()) { get().say(TOUR_BUILDS_NOTHING); return false }
     if (!cellInReach(s, hit.cell)) { get().say(OUT_OF_REACH); return false }
     const [dx, dy, dz] = hit.cell
     const id = s.world.blockCs(dx, dy, dz)
@@ -657,6 +662,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   place: (hit, air) => {
     const s = terrainSession
     if (!s) return false
+    // The tour builds nothing (store/tourBuilds.ts): E places nothing, not even a charge.
+    if (tourBuildsNothing()) { get().say(TOUR_BUILDS_NOTHING); return false }
     // A hit always comes first; with none, the ghost's cell in open air.
     const target = placeTarget(hit, hit ? null : air?.cell ?? null)
     const inv = get().inventory
@@ -770,7 +777,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   blast: (cells, from) => {
     const s = terrainSession
     const out: Array<{ at: [number, number, number]; id: number; carry: number }> = []
-    if (!s) return out
+    // The tour builds nothing (store/tourBuilds.ts): a charge armed before it takes nothing while it runs.
+    if (!s || tourBuildsNothing()) return out
     const changes: Change[] = []
     const head = from ?? headNow()
     for (const c of cells) {
@@ -796,6 +804,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   clear: (cells) => {
     const s = terrainSession
     if (!s) return 'Nothing to clear here.'
+    // The tour builds nothing (store/tourBuilds.ts): a smash clears nothing.
+    if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
     if (cells.some((c) => !cellInReach(s, c))) return OUT_OF_REACH
     const slots = new Set<ChunkSlot | null>(cells.map((c) => s.world.slotAtCs(c[0], c[1], c[2])))
     for (const sl of slots) if (lockedHere(s, sl)) return NEWER_NEEDED

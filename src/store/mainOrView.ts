@@ -15,7 +15,9 @@
  * entering, a game, the workshop, and Cyberspace TV, tuning or on: TV started from MAIN leaves the old HOP standing at
  * your head until its first shot, and from VIEW a VIEW opened under TV would end it (store/useTv.ts, "any other view
  * taking over ends TV"); TV off, the watcher looks again and opens MAIN (a VIEW TV put back is VIEW already). The
- * teaching list (the newcomer view, the tour, /demo) keeps HOP as a mode.
+ * /demo tour, which sets its own scenes (VIEW at your avatar, plain looks at its places, MAIN on its walk step:
+ * store/useDemo.ts applyScene); once it ends, the watcher opens MAIN. The teaching list (the newcomer view, the tour)
+ * keeps HOP as a mode.
  *
  * Start-up: it waits for the identity's saved chain and the relays' check of its head (at most HEAD_WAIT_MS, then it
  * goes on anyway), so MAIN starts at your avatar's real place; a route that names its own screen (/tutorial, /demo,
@@ -74,6 +76,8 @@ export function hopInProgress(): boolean {
   if (useGame.getState().session !== null || useWorkshop.getState().open) return true
   // Cyberspace TV has the screen, tuning included: MAIN or VIEW opened under it would end it.
   if (useTv.getState().on) return true
+  // The /demo tour sets its own scenes, each in VIEW, MAIN or a plain look (store/useDemo.ts applyScene).
+  if (useDemo.getState().active) return true
   // The address asked for VIEW (?mode=view or ?mode=region): it wins, applied once the chain is in (store/arrivalMode.ts).
   if (arrivalModePending()) return true
   return false
@@ -100,8 +104,7 @@ export function strandedInWalk(): boolean {
 }
 
 /**
- * The player just moved past the tour (the tour finished or skipped, the newcomer view left, Settings' "Show everything",
- * /demo ended): a BUILD started on the teaching list is a mode, decided when it began (useBuilder `quiet`), and
+ * The player just moved past the tour (the tour finished or skipped, the newcomer view left, Settings' "Show everything"): a BUILD started on the teaching list is a mode, decided when it began (useBuilder `quiet`), and
  * there is no BUILD mode past the tour. With nothing lined up it ends, the cursor kept, and the watcher then opens VIEW
  * on it (or MAIN on your avatar). With something lined up it goes on as a placing session, VIEW to the player, so the
  * deploy is kept for PLACE or CANCEL (store/placeSession.ts).
@@ -203,9 +206,10 @@ export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = ch
     useGame.subscribe((s, prev) => { if (s.session !== prev.session) schedule() }),
     useWorkshop.subscribe((s, prev) => { if (s.open !== prev.open) schedule() }),
     // What decides "past the tour" (modeOrder customModesApply): the tour ending or skipped on any step, the newcomer
-    // view left (Settings' "Show everything"), /demo ending. The pad may be in HOP, BUILD or WALK then.
+    // view left (Settings' "Show everything"). The pad may be in HOP, BUILD or WALK then.
     useTutorial.subscribe((s, prev) => { if (s.active !== prev.active) schedule() }),
     useNewcomer.subscribe((s, prev) => { if (s.record !== prev.record) schedule() }),
+    // /demo ending (hopInProgress): back to MAIN from the old HOP its EXIT leaves at your head.
     useDemo.subscribe((s, prev) => { if (s.active !== prev.active) schedule() }),
     // TV ending (hopInProgress): back to MAIN from the old HOP TV leaves at your head.
     useTv.subscribe((s, prev) => { if (s.on !== prev.on) schedule() }),

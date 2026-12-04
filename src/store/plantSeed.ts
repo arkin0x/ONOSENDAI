@@ -19,6 +19,7 @@
 import { describeDuration, expectedTries, nonceTagged, type MineTemplate } from '../lib/avatarMine'
 import { MineCancelled, mineInWorker, type AvatarMiner, type MineProgress } from '../lib/avatarWorker'
 import { publishMany, query, relaySet } from '../lib/relay'
+import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { attributed } from '../lib/client'
 import type { EventTemplate, NostrEvent } from '../lib/events'
 import type { Plane } from 'cyberspace-core'
@@ -72,6 +73,8 @@ const keyOf = (owner: string, d: SeedDraft): string => `${owner}|${d.caps.vertic
 
 /** The first relay that takes an event, or null. */
 async function publishTo(ev: NostrEvent): Promise<string | null> {
+  // The tour publishes nothing (store/tourBuilds.ts): a seed's deploy is refused before this; nothing gets past it.
+  if (tourBuildsNothing()) throw new Error(TOUR_BUILDS_NOTHING)
   const urls = relaySet()
   if (urls.length === 0) return null
   const sent = await publishMany(urls, ev)

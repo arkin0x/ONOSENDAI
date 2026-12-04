@@ -37,6 +37,7 @@ import { readRecord, toolCount, type Prize, type RecordEvent } from './format'
 import { isQuarry } from '../terrain/terrainDb'
 import type { ToyRow } from './blueprintDb'
 import { noteMining } from '../../store/miningStats'
+import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
 import { TOO_BIG_LINE, nearMiss, nearMissLine, naturalOf, tooBigBare } from './nearMiss'
 import { askBeforeSmash, dropSmashAsk, smashAsk, smashAsking, smashAskingFor } from './smashConfirm'
 
@@ -45,6 +46,8 @@ export { compilerInHand } from '../../store/useTerrain'
 
 /** Start the smash hold at the block under the cross: COMPILER_HOLD_MS with the Compiler, BARE_HOLD_MS bare (lib/blueprint/smash.ts). */
 export function holdSmash(): void {
+  // The tour builds nothing (store/tourBuilds.ts): F starts no hold and no swing.
+  if (tourBuildsNothing()) { useTerrain.getState().say(TOUR_BUILDS_NOTHING); return }
   const s = terrainSession
   const hit = terrainCursor.hit
   // Nothing to hit, or out of reach: a brief downswing at nothing, no words (owner, 2026-12-03, decision 3 (b): SMASH is

@@ -43,6 +43,23 @@ describe('the rig\'s tour camera (review of #523)', () => {
     expect(atOwnPlace(null, BLOCK)).toBe(false)
   })
 
+  it('own place at your head: VIEW at your avatar counts, a view elsewhere does not (tour-main-view PLAN.md 3.1)', () => {
+    const HEAD = { x: 1n, y: 2n, z: 3n }
+    expect(atOwnPlace(null, { ...HEAD }, HEAD)).toBe(true)
+    expect(atOwnPlace(null, BLOCK, HEAD)).toBe(false)
+    expect(atOwnPlace(null, null, HEAD)).toBe(true)
+    // A step's own place is its own, wherever you stand.
+    expect(atOwnPlace(BLOCK, { ...HEAD }, HEAD)).toBe(false)
+    const t = new TourCameraState()
+    t.step(cube, 26)
+    t.take(true)
+    // Coming home to VIEW at your avatar (the cube steps stand you there): the cube's framing comes back.
+    t.reframed(true, { ...HEAD }, HEAD)
+    expect(t.take(true)).toEqual({ distance: 12, dir: null })
+    t.reframed(true, BLOCK, HEAD)
+    expect(t.take(true)).toBeNull()
+  })
+
   it('L1: a reframe gives the step\'s camera back only when the view has just arrived at its own place', () => {
     const t = new TourCameraState()
     t.step(landfall, 26)

@@ -23,10 +23,13 @@ import { connected } from './arrangement'
 import { bytesToHex, type NostrEvent } from '../events'
 import { BLUEPRINT_RELAY_READY } from './format'
 import { publishMany, relaySet } from '../relay'
+import { tourBuildsNothing } from '../../store/tourBuilds'
 
 /** A sealed record to the relays when blueprints are live and the app is LIVE: 'sent', 'kept' (LOCAL, or not live) or 'failed'. */
 export async function publishRecord(record: RecordEvent, live: boolean, send: (ev: NostrEvent) => Promise<{ ok: boolean }> = (ev) => publishMany(relaySet(), ev)): Promise<'sent' | 'kept' | 'failed'> {
   if (!BLUEPRINT_RELAY_READY || !live) return 'kept'
+  // The tour publishes nothing (store/tourBuilds.ts): SEAL is refused before this; nothing gets past it.
+  if (tourBuildsNothing()) return 'failed'
   try { return (await send(record as unknown as NostrEvent)).ok ? 'sent' : 'failed' } catch { return 'failed' }
 }
 

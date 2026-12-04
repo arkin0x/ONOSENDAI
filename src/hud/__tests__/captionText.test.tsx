@@ -13,7 +13,7 @@ const cube = DEMO_SCRIPT.steps.find((s) => s.id === 'cube')!
 describe('the scaling step', () => {
   it('reads as arkinox wrote it, at 2^84', () => {
     expect(cube.title).toBe('Scaling up and down')
-    expect(cube.caption).toBe('The {icon:plus} and {icon:minus} buttons change your zoom by powers of 2. The 2^X button shows your zoom and resets it to 2^0, where 1 cell is 1 gibson. Each zoom out increases the gibsons per cell: 2, 4, 8, 16, etc. The globe button zooms to Earth scale and the cube button zooms all the way out to cyberspace scale.')
+    expect(cube.caption).toBe('The {icon:plus} and {icon:minus} buttons in NUDGE (Q and E) change your zoom by powers of 2. The 2^X button shows your zoom and resets it to 2^0, where 1 cell is 1 gibson. Each zoom out increases the gibsons per cell: 2, 4, 8, 16, etc. The globe button zooms to Earth scale and the cube button zooms all the way out to cyberspace scale.')
     expect(cube.scene.scale).toBe(84)
   })
 
@@ -54,7 +54,7 @@ describe('caption tokens', () => {
 describe('what SPEAK reads', () => {
   it('reads the icons as words and the exponents as words', () => {
     const said = spokenText(cube.caption)
-    expect(said).toMatch(/^The plus and minus buttons change your zoom by powers of 2\. The two to the X button shows your zoom and resets it to two to the zero, where 1 cell is 1 gibson\./)
+    expect(said).toMatch(/^The plus and minus buttons in NUDGE \(Q and E\) change your zoom by powers of 2\. The two to the X button shows your zoom and resets it to two to the zero, where 1 cell is 1 gibson\./)
     expect(spokenText('At 2^34 gibsons, 2^h leaves, (2^85)')).toBe('At two to the 34 gibsons, two to the h leaves, (two to the 85)')
   })
 

@@ -174,7 +174,7 @@ export function viewOrMain(): PadMode | null {
 
 /**
  * The cursor onto `target` for a hop there: past the tour VIEW opens on it (from MAIN as the bottom row's VIEW does),
- * so holding HOP HERE or Space hops there; on the teaching list the cursor moves at your head, HOP's way. Returns
+ * so holding HOP HERE or Enter hops there; on the teaching list the cursor moves at your head, HOP's way. Returns
  * whether VIEW holds it.
  */
 export function lineUpHop(target: Position, plane: Plane): boolean {
@@ -187,7 +187,7 @@ export function lineUpHop(target: Position, plane: Plane): boolean {
 
 /**
  * VIEW there, the cursor on it and HOP HERE ready (owner, 2026-12-03: only MAIN and VIEW; a saved chunk, a GOAL or a
- * place you go to opens VIEW with the cursor set, and holding HOP HERE or Space hops there). From MAIN, VIEW opens as
+ * place you go to opens VIEW with the cursor set, and holding HOP HERE or Enter hops there). From MAIN, VIEW opens as
  * the bottom row's VIEW does, so VIEW again comes back. Nothing is signed.
  */
 export function openViewAt(position: Position, plane: Plane, label: string, scaleExp?: number, how?: ViewHow): void {

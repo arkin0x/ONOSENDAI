@@ -67,6 +67,7 @@ import { useWorkshop } from '../../store/useWorkshop'
 import { useHyperspace } from '../../store/useHyperspace'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode, leaveTerrain, switchMode, watchLastRing } from '../../store/padMode'
+import { closeSavedChunks, useSavedChunksUi } from '../../terrain/savedChunksUi'
 import { useDemo } from '../../store/useDemo'
 import { MODES, resetModes, setModeOn, updateModes, useModes } from '../../store/modeOrder'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
@@ -140,12 +141,18 @@ describe('H, V, Y', () => {
   // Into HOP, WALK and BUILD by H, Y and B, and the ring's turns past them, were these tests: only MAIN and VIEW now
   // (owner, 2026-12-03); the keys answer once instead (hooks/__tests__/mainViewKeys.test.tsx).
 
-  it('T opens TERRAIN turned off in MODES too; the newcomer view, a tour run, /demo and TV keep it shut', async () => {
+  it('T opens TERRAIN turned off in MODES too, and in it T is SAVED; the newcomer view, a tour run, /demo and TV keep it shut', async () => {
     expect(Object.fromEntries(MODES.map((m) => [m.id, m.key])).terrain).toBe('T')
     updateModes((s) => setModeOn(s, 'terrain', false))
     press('KeyT')
     await settled()
     expect(currentPadMode()).toBe('terrain')
+    // Caught in the old HOP, T was MAIN and SAVED stays shut; in MAIN, T is SAVED (owner, 2026-12-03).
+    expect(useSavedChunksUi.getState().open).toBe(false)
+    press('KeyT')
+    expect(useSavedChunksUi.getState().open).toBe(true)
+    expect(currentPadMode()).toBe('terrain')
+    closeSavedChunks()
     leaveTerrain()
     await settled()
     expect(currentPadMode()).toBe('hop')

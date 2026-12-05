@@ -399,6 +399,13 @@ function blockToSlot(id: number): void {
  * (terrain/bagOpen.ts). While it is open nothing of the HUD shows but the hotbar, which stays on top, under the card
  * (styles.css .app--bag): the bag's row of slots.
  */
+/** What scrolls the bag's list: the body itself on a short screen, else the list inside it (SHARDS' tiles, ITEMS' rows). */
+function listScroller(body: HTMLElement | null): HTMLElement | null {
+  if (!body || typeof getComputedStyle === 'undefined') return null
+  if (getComputedStyle(body).overflowY === 'auto') return body
+  return body.querySelector<HTMLElement>('.bagshards__scroll, .items-modal__scroll')
+}
+
 function BagCard(): JSX.Element {
   const tab = useBagOpen((s) => s.tab)
   // Closed, the next opening is a plain one again (the BAG button, I), and a slot tapped under it is spent.
@@ -409,6 +416,12 @@ function BagCard(): JSX.Element {
   useEscape('modal', true, closeBagByHand)
   // An action going out into the world (PLACE, VIEW on where an item was found) puts it away, as it does every window.
   useLeftWith(true, shutBag)
+  const body = useRef<HTMLDivElement | null>(null)
+  // Back from a placement, the list scrolled where it was (terrain/bagOpen.ts restoreView): once, as the bag opens.
+  useEffect(() => {
+    const top = useBagOpen.getState().scroll
+    if (top > 0) { const el = listScroller(body.current); if (el) el.scrollTop = top }
+  }, [])
   const fill = BAG_TABS.find((t) => t.id === tab)
   const Panel = fill?.Panel ?? BAG_SETTINGS.find((t) => t.id === tab)?.Panel ?? BagResources
   return (
@@ -434,7 +447,7 @@ function BagCard(): JSX.Element {
           ))}
         </div>
         {/* What scrolls, under a title line and tabs that stay: the card's frame and fill stand still around it. */}
-        <div className={`terrain-sheet__body terrain-sheet__body--${tab}`} role="tabpanel">
+        <div ref={body} className={`terrain-sheet__body terrain-sheet__body--${tab}`} role="tabpanel" onScrollCapture={(e) => { if (e.target === listScroller(body.current)) useBagOpen.setState({ scroll: (e.target as HTMLElement).scrollTop }) }}>
           {fill && <BagPick tab={fill.id} />}
           <Panel />
         </div>

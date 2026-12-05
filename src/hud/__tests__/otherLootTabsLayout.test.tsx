@@ -201,7 +201,8 @@ async function stripPlaces(width: number): Promise<Array<{ chosen: string; place
 it('ALL is the very list v2 drew before the tabs, row for row', () => {
   const before = listIn(V2_MARKUP)
   expect((before.match(/data-actions-row=/g) ?? []).length).toBe(11)
-  expect(listIn(mixMarkup)).toBe(before)
+  // The one thing the bag adds to a row: it takes keyboard focus (tabindex), so Enter or Space picks it.
+  expect(listIn(mixMarkup).replace(/ tabindex="0"/g, '')).toBe(before)
 })
 
 describe.skipIf(!HAVE_CHROMIUM)('OTHER LOOT\'s tabs in a real browser', () => {

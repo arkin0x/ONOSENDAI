@@ -9,6 +9,8 @@
  *   the hotbar slot tapped under the bag (terrain/SlotStrip.tsx useSlotPick). Something that cannot be placed says why.
  * - A refusal (a tool's slot, the hotbar still loading, the tour) for a moment, in its place.
  *
+ * Its words may take two lines (a refusal, the why under a name), in a height kept for two, so none is cut off.
+ *
  * Esc lets go of what is picked before it closes the bag.
  */
 
@@ -40,8 +42,14 @@ export function BagPick({ tab }: { tab: FillTab }): JSX.Element {
     const entry = pick.entry
     body = (
       <>
-        <span className="bagpick__name" title={pick.name}>{pick.name}</span>
-        {entry ? (
+        {entry ? <span className="bagpick__name" title={pick.name}>{pick.name}</span> : (
+          // Can't be placed: its name over why, in plain words, two short lines in the line's own height.
+          <span className="bagpick__stack">
+            <span className="bagpick__name" title={pick.name}>{pick.name}</span>
+            <span className="bagpick__why">{pick.why}</span>
+          </span>
+        )}
+        {entry && (
           <span className="bagpick__acts">
             <button
               type="button"
@@ -51,7 +59,7 @@ export function BagPick({ tab }: { tab: FillTab }): JSX.Element {
             ><MapPin size={13} strokeWidth={2.25} aria-hidden />PLACE</button>
             <ToSlotButton entry={entry} className="bagpick__btn bagpick__equip" onEquipped={() => noteFilled(tab)} />
           </span>
-        ) : <span className="bagpick__why">{pick.why}</span>}
+        )}
       </>
     )
   }

@@ -53,6 +53,7 @@ import { HotbarSlots } from '../Hotbar'
 import { InventorySheet } from '../TerrainView'
 import { TerrainDock } from '../TerrainDock'
 import { useBagOpen, type FillTab } from '../bagOpen'
+import { itemEntry } from '../bagPlace'
 // Imported for what they lend the bag: its ITEMS and BLUEPRINTS tabs (terrain/bagPanels.ts).
 import '../../hud/InventoryPanel'
 import '../../hud/blueprint/BlueprintsModal'
@@ -88,14 +89,20 @@ const piece = (name: string): string => JSON.stringify({ v: 2, name, unit: 0, mo
 const picture = (c: string): string => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><path d="M40 12 66 40 40 68 14 40Z" fill="${c}" fill-opacity=".85"/><path d="M40 12 40 68" stroke="#02121a" stroke-width="2"/></svg>`)}`
 
 const SIZES: Array<[string, number, number, boolean]> = [
-  ['360x800-touch', 360, 800, true], ['412x915-touch', 412, 915, true], ['844x390-touch', 844, 390, true], ['1280x800-mouse', 1280, 800, false],
+  ['360x800-touch', 360, 800, true], ['412x915-touch', 412, 915, true], ['844x390-touch', 844, 390, true], ['740x360-touch', 740, 360, true], ['1280x800-mouse', 1280, 800, false],
 ]
+/** Phones on their side: the whole body scrolls, and at least two rows show at once on every tab. */
+const SHORT = new Set(['844x390-touch', '740x360-touch'])
 const TABS: FillTab[] = ['resources', 'shards', 'items', 'blueprints']
 
 let browser: Browser | null = null
 /** The bag on each tab, nothing picked; and ITEMS and BLUEPRINTS with a row picked (PLACE and EQUIP n in the line). */
 const plain: Partial<Record<FillTab, string>> = {}
 const picked: Partial<Record<FillTab, string>> = {}
+/** ITEMS on KEY ITEMS (MINE, FEED and PASTE over its rows), the fullest top of any list. */
+let keysPlain = ''
+/** ITEMS with found loot picked: it cannot be placed, and the line says why. */
+let refusedPick = ''
 
 type Box = [number, number, number, number]
 type Measure = {
@@ -108,6 +115,28 @@ type Measure = {
   wide: string[]
   dim: string[]
   slotsTop: number
+}
+
+/** Rows of the list shown (grouped by their top), as far as each is seen in what scrolls, with the first row scrolled to its top. */
+async function rowsShown(html: string, w: number, h: number, touch: boolean): Promise<{ whole: boolean; seen: number[] }> {
+  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
+  const tab = await ctx.newPage()
+  await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+  await tab.setContent(page(html))
+  const out = await tab.evaluate(() => {
+    const body = document.querySelector('.terrain-sheet__body') as HTMLElement
+    const scroller = getComputedStyle(body).overflowY === 'auto' ? body : (body.querySelector('.bagshards__scroll, .items-modal__scroll') as HTMLElement)
+    const rows = [...body.querySelectorAll('.terrain-kind, .bagshard, li[data-actions-row]')] as HTMLElement[]
+    const first = rows[0]!
+    scroller.scrollTop += first.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+    const view = scroller.getBoundingClientRect()
+    const byTop = new Map<number, DOMRect>()
+    for (const r of rows) { const b = r.getBoundingClientRect(); const k = Math.round(b.top); if (!byTop.has(k)) byTop.set(k, b) }
+    const seen = [...byTop.values()].map((b) => Math.max(0, Math.min(b.bottom, view.bottom) - Math.max(b.top, view.top)) / b.height)
+    return { whole: scroller.scrollHeight > scroller.clientHeight, seen }
+  })
+  await ctx.close()
+  return out
 }
 
 async function open(html: string, w: number, h: number, touch: boolean, shot: string | null): Promise<Measure> {
@@ -124,7 +153,7 @@ async function open(html: string, w: number, h: number, touch: boolean, shot: st
       return { word: e.textContent ?? '', top: Math.round(r.top), fits: (e as HTMLElement).scrollWidth <= (e as HTMLElement).clientWidth, l: r.left, r: r.right }
     })
     const icons = [...document.querySelectorAll('.terrain-sheet__icontab')].map((e) => ({ word: e.textContent ?? '', box: box(e) }))
-    const closeEl = document.querySelector('.terrain-sheet__head .modal-close')
+    const closeEl = document.querySelector('.terrain-sheet__card .modal-close')
     const headEl = document.querySelector('.terrain-sheet__head')
     const lineEl = document.querySelector('.bagpick')!
     const buttons = [...lineEl.querySelectorAll('button')].map((b) => ({ word: (b.textContent ?? '').trim(), box: box(b), whole: (b as HTMLElement).scrollWidth <= (b as HTMLElement).clientWidth + 0.5, live: !(b as HTMLButtonElement).disabled }))
@@ -189,8 +218,15 @@ beforeAll(async () => {
     useBagOpen.setState({ tab: t, forSlot: false, pick: null, itemsChip: 'loot', blueprintsList: null })
     plain[t] = main()
   }
-  useBagOpen.setState({ tab: 'items', pick: { tab: 'items', key: loot[1]!.id, name: loot[1]!.name, entry: { kind: 'item', id: loot[1]!.id, name: loot[1]!.name } } })
+  useBagOpen.setState({ tab: 'items', itemsChip: 'keys', pick: null })
+  keysPlain = main()
+  // Picks as a tap makes them (terrain/bagPlace.ts itemEntry): a key you forged can be placed; loot you found cannot.
+  const yours = itemEntry(forged[0]!, me)
+  useBagOpen.setState({ tab: 'items', itemsChip: 'keys', pick: { tab: 'items', key: forged[0]!.id, name: forged[0]!.name, entry: yours.entry, why: yours.why } })
   picked.items = main()
+  const found = itemEntry(loot[1]!, me)
+  useBagOpen.setState({ tab: 'items', itemsChip: 'loot', pick: { tab: 'items', key: loot[1]!.id, name: loot[1]!.name, entry: found.entry, why: found.why } })
+  refusedPick = main()
   useBagOpen.setState({ tab: 'blueprints', pick: { tab: 'blueprints', key: cards[0]!.rowKey, name: 'Sky Shrine', entry: { kind: 'blueprint', id: cards[0]!.rowKey, name: 'Sky Shrine' } } })
   picked.blueprints = main()
   useBagOpen.setState({ tab: 'shards', pick: { tab: 'shards', key: 's2', name: SHARD_NAMES[2]!, entry: { kind: 'shard', id: 's2', name: SHARD_NAMES[2]! } } })
@@ -220,8 +256,9 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with its four tabs in a real browser', 
         expect(m.close).not.toBeNull()
         for (const x of m.icons) {
           expect(x.box[2], `${x.word} left of the ✕`).toBeLessThanOrEqual(m.close![0])
-          expect(x.box[1]).toBeGreaterThanOrEqual(m.head![1] - 0.5)
-          expect(x.box[3]).toBeLessThanOrEqual(m.head![3] + 0.5)
+          // On the ✕'s line: their middles level.
+          expect(Math.abs((x.box[1] + x.box[3]) / 2 - (m.close![1] + m.close![3]) / 2), `${x.word} level with the ✕`).toBeLessThanOrEqual(1)
+          expect(x.box[2]).toBeLessThanOrEqual(m.card[2])
         }
         // On the screen, above the hotbar, and exactly where RESOURCES had it.
         expect(m.card[0]).toBeGreaterThanOrEqual(0)
@@ -235,6 +272,37 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with its four tabs in a real browser', 
         expect(m.dim, `${t}: grey words ${JSON.stringify(m.dim)}`).toEqual([])
       }
     }, 60_000)
+
+    it(`${name}: found loot picked: its name and why, in plain words, nothing cut off, the line no taller`, async () => {
+      const base = await open(plain.items!, w, h, touch, null)
+      const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
+      const tab = await ctx.newPage()
+      await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+      await tab.setContent(page(refusedPick))
+      if (SHOTS) await tab.screenshot({ path: `${SHOTS}/after-items-cannot-${name}.png` })
+      const line = await tab.evaluate(() => {
+        const l = document.querySelector('.bagpick') as HTMLElement
+        const cut = [...l.querySelectorAll('.bagpick__why, .bagpick__words, .bagpick__stack')].filter((e) => (e as HTMLElement).scrollWidth > (e as HTMLElement).clientWidth + 0.5 || (e as HTMLElement).scrollHeight > (e as HTMLElement).clientHeight + 0.5).map((e) => e.className)
+        return { h: l.getBoundingClientRect().height, why: l.querySelector('.bagpick__why')?.textContent ?? '', buttons: l.querySelectorAll('button').length, cut, lineCut: l.scrollHeight > l.clientHeight + 0.5 }
+      })
+      await ctx.close()
+      expect(line.why).toBe("You didn't make this.")
+      expect(line.buttons).toBe(0)
+      expect(line.cut).toEqual([])
+      expect(line.lineCut).toBe(false)
+      expect(line.h).toBe(base.line.h)
+    }, 60_000)
+
+    if (SHORT.has(name)) {
+      it(`${name}: the whole body scrolls under the tabs, and at least two rows show at once on every tab`, async () => {
+        const lists: Array<[string, string]> = [['resources', plain.resources!], ['shards', plain.shards!], ['items', plain.items!], ['items, KEY ITEMS', keysPlain], ['blueprints', plain.blueprints!]]
+        for (const [what, html] of lists) {
+          const r = await rowsShown(html, w, h, touch)
+          // RESOURCES holds one row of tiles here: then that row is seen whole.
+          expect(r.seen.filter((f) => f >= 0.9).length, `${what}: rows seen ${JSON.stringify(r.seen.map((f) => Math.round(f * 100) / 100))}`).toBeGreaterThanOrEqual(Math.min(2, r.seen.length))
+        }
+      }, 60_000)
+    }
 
     it(`${name}: something picked: its name, PLACE and EQUIP n whole and inside the card, the line no taller`, async () => {
       const base = await open(plain.items!, w, h, touch, null)

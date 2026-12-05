@@ -15913,6 +15913,76 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* Picked: a mint bar down its left and a faint wash, the frame of its picture white (the row's own words untouched). */
 .bagitems .held__row.is-picked { background: linear-gradient(90deg, rgba(124, 255, 196, 0.1), rgba(124, 255, 196, 0.02)); box-shadow: inset 2px 0 0 #7cffc4; }
 .bagitems .held__row.is-picked > .chamfer { --chamfer-line: #fff; }
+/* A blueprint row draws its drafting grid in a layer of its own (.bp-row, isolation), over the wash and the edge
+   above: the picked mark goes over the grid instead, a mint frame drawn as the row's outline (review of #1145). */
+.bagitems .bp-row.is-picked { outline: 2px solid #7cffc4; outline-offset: -2px; }
+.bagitems .bp-row.is-picked::before { content: ''; position: absolute; inset: 0; z-index: 3; pointer-events: none; background: rgba(124, 255, 196, 0.1); box-shadow: inset 4px 0 0 #7cffc4; }
+/* From the keyboard: a row with focus is framed in white. */
+.bagitems .held__row[data-actions-row]:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+
+/* ---- The bag on a short screen (a phone on its side, 520px tall or less; review of #1145): the title line and the four
+   tabs share one row, so the list gets that row's height back, and the whole body scrolls as one (the line, the chips,
+   the kinds and the rows), so at least two rows show at once under the tabs, which stay on top. ---- */
+@media (max-height: 520px) {
+  .terrain-sheet__card--bag {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+    grid-template-rows: auto minmax(0, 1fr);
+    column-gap: 8px;
+    align-items: center;
+    padding: 6px 12px;
+  }
+  .terrain-sheet__card--bag > .terrain-sheet__head { display: contents; }
+  .terrain-sheet__card--bag > .terrain-sheet__head > svg { grid-column: 1; grid-row: 1; }
+  .terrain-sheet__card--bag > .terrain-sheet__head > h2 { grid-column: 2; grid-row: 1; flex: none; }
+  .terrain-sheet__card--bag > .terrain-sheet__tabs { grid-column: 3; grid-row: 1; margin: 0; }
+  .terrain-sheet__card--bag > .terrain-sheet__head > .terrain-sheet__icontabs { grid-column: 4; grid-row: 1; margin-left: 0; }
+  .terrain-sheet__card--bag > .terrain-sheet__head > .modal-close { grid-column: 5; grid-row: 1; margin-left: 0; }
+  .terrain-sheet__card--bag > .terrain-sheet__body { grid-column: 1 / -1; grid-row: 2; align-self: stretch; margin-top: 4px; }
+  /* The sheet closer to the screen's top and the hotbar, and SHARDS' rows closer together: two rows of tiles fit. */
+  .app--bag .terrain-sheet:has(> .terrain-sheet__card--bag) {
+    padding-top: max(6px, env(safe-area-inset-top, 0px));
+    padding-bottom: calc(var(--hotbar-bottom, 56px) + max(44px, var(--dock-slot, 44px)) + 6px);
+  }
+  /* SHARDS' tiles lie on their side: the 80px picture, its name and slot beside it, a few to a row; two rows show. */
+  .bagshards__grid { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 4px 6px; }
+  .bagshards .bagshard__hit {
+    display: grid;
+    grid-template-columns: 80px minmax(0, 1fr);
+    grid-template-rows: 1fr auto auto 1fr;
+    column-gap: 8px;
+    row-gap: 2px;
+    align-items: center;
+    justify-items: start;
+    padding: 0;
+    text-align: left;
+  }
+  .bagshards .bagshard__hit > .chamfer { grid-column: 1; grid-row: 1 / -1; }
+  .bagshards .bagshard__hit > .bagshard__name { grid-column: 2; grid-row: 2; }
+  .bagshards .bagshard__hit > .bagshard__status { grid-column: 2; grid-row: 3; }
+  .terrain-sheet__card--bag { width: min(640px, 100%); }
+  .terrain-sheet__card--bag .terrain-sheet__tab { height: 40px; font-size: 10px; letter-spacing: 0.04em; }
+  /* One scroll for the whole body: nothing inside it keeps a scroll of its own. */
+  .terrain-sheet__body:has(> .bagshards, > .bagitems) {
+    display: block;
+    overflow-y: auto;
+    margin-right: -10px;
+    padding-right: 10px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 8px);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 8px);
+  }
+  .bagshards, .bagitems, .bagitems__kind { display: block; min-height: 0; }
+  .bagitems__kind > * + *, .bagitems > * + * { margin-top: 6px; }
+  .bagshards__scroll, .bagitems .items-modal__scroll {
+    overflow: visible;
+    margin-right: 0;
+    padding-right: 0;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .bagitems .items-modal .held__list > .held__row, .bagitems .held__list > .held__row { padding: 4px 0; }
+  .terrain-sheet__sub.bagpick { margin: 0 0 4px; }
+}
 
 /* ---- The line over the bag's list (terrain/BagPick.tsx): its words, or what is picked with PLACE and EQUIP n side by
    side. One height whatever it holds, so nothing under it moves. ---- */
@@ -15925,8 +15995,11 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   margin: 2px 0 8px;
   overflow: hidden;
 }
-.bagpick__words, .bagpick__why { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bagpick__why { flex: 1 1 auto; color: #fff; }
+/* Two lines kept for the words (36px holds two of 12px at 17px), so a refusal wraps rather than being cut off. */
+.bagpick__words { flex: 1 1 auto; min-width: 0; line-height: 17px; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* Something that cannot be placed: its name over why, one line each. */
+.bagpick__stack { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; line-height: 17px; }
+.bagpick__why { min-width: 0; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bagpick__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; letter-spacing: 0.04em; color: #fff; }
 .bagpick__acts { flex: none; display: flex; gap: 6px; }
 .bagpick__btn {
@@ -16687,6 +16760,13 @@ body:has(.deploybar--main) .terrain-held { visibility: hidden; }
 /* The card from the top of the screen to just over the hotbar's row (its slots at least 44px tall, and a gap). */
 .app--bag .terrain-sheet {
   padding: max(12px, env(safe-area-inset-top, 0px)) 12px calc(var(--hotbar-bottom, 56px) + max(44px, var(--dock-slot, 44px)) + 10px);
+}
+
+/* The bag in a room of its own (App.tsx bagAlone: no MAIN, no VIEW hotbar drawn): no hotbar's row to keep clear, only
+   the menu button's corner on a phone. */
+.app--bag .terrain-bagroom--alone .terrain-sheet { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
+@media (max-width: 1100px) {
+  .app--bag .terrain-bagroom--alone .terrain-sheet { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 64px); }
 }
 
 /* CHAT's chip with no room for its word on the bottom row (hud/ChatDock.tsx chipCrowded): the bubble alone, the chip as
@@ -19924,7 +20004,8 @@ body:has(.deploybar--main) .terrain-held { visibility: hidden; }
   .objpick__list li:has(> .objpick__acts) > .objpick__row { flex-basis: 100%; }
 }
 .slotstrip { display: flex; flex-wrap: wrap; gap: 0; margin: 0 0 4px; }
-/* SEED's EQUIP, under its DNA picker, at its own width. */
+/* SEED's EQUIP, under its DNA picker, at its own width; with every slot full, the nine slots under it to choose one. */
+.seed__equipwrap { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .seed__equip { align-self: flex-start; }
 /* A 36 by 44 tap area round a small face; on a narrow card the nine wrap to a second row rather than shrink. */
 .slotstrip__slot {

@@ -78,7 +78,7 @@ describe('PLACE in ITEMS', () => {
       const items = [forged, found, own, their, coin]
       // The rule (useShards placeCopyOf): what you made, never what someone else made, nor a coin.
       expect(items.map((it) => itemEntry(it, me).entry !== null)).toEqual([true, false, true, false, false])
-      expect(itemEntry({ ...forged, archived: 1 }, me)).toMatchObject({ entry: null, why: expect.stringContaining('UNARCHIVE') })
+      expect(itemEntry({ ...forged, archived: 1 }, me)).toMatchObject({ entry: null, why: expect.stringContaining('Unarchive') })
       // In the bag: PLACE for yours, beside EQUIP; for the rest, why not, in the same line.
       expect(await tapIn(items, me, 'keys', 'My Key')).toMatchObject({ place: true })
       expect(await tapIn(items, me, 'keys', 'Their Key')).toMatchObject({ place: false, line: expect.stringContaining('Their Key') })

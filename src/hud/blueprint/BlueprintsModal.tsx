@@ -50,6 +50,9 @@ import { startPlaceBlueprint } from '../../lib/blueprint/place'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { useBagOpen } from '../../terrain/bagOpen'
 import { BAG_ARCHIVED, placeFromBag, useBagRow } from '../../terrain/bagPlace'
+
+/** Why the game's own blueprint is not placed, in the bag's line (its row says the whole of it). */
+const BAG_GAME_CARD = "Everyone has this one: it isn't placed."
 import { lendBagPanel } from '../../terrain/bagPanels'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -243,7 +246,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
   const game = isGameCard(card)
   // What the bag's PLACE and EQUIP n act on (terrain/BagPick.tsx): never an archived card, never the game's own.
   const slotEntry: HeldEntry | null = !card.archived && !game ? { kind: 'blueprint', id: card.rowKey, name } : null
-  const bag = useBagRow('blueprints', card.rowKey, name, slotEntry, card.archived ? BAG_ARCHIVED : game ? gameNoDeploy(card) : undefined, focused)
+  const bag = useBagRow('blueprints', card.rowKey, name, slotEntry, card.archived ? BAG_ARCHIVED : game ? BAG_GAME_CARD : undefined, focused)
   const thumb = itemChamfer(card, 'bp-items__thumb')
   const acts = (
     <>
@@ -257,7 +260,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
     </>
   )
   return (
-    <li ref={ref} className={`secrets__row held__row held__row--loot bp-items__row bp-row${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} style={ITEM_STYLE} data-actions-row={card.rowKey} data-blueprint={card.rowKey} data-item={thumb.item || undefined} onClick={bag.onClick}>
+    <li ref={ref} className={`secrets__row held__row held__row--loot bp-items__row bp-row${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} style={ITEM_STYLE} data-actions-row={card.rowKey} data-blueprint={card.rowKey} data-item={thumb.item || undefined} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
       <Chamfer className={thumb.className} decorative={false}>
         <BlueprintModel view={view} size={THUMB_PX} label={`${views.full ? `${name}: every block, as you made it` : `${name}: as a finder sees it`}${thumb.item ? ', an item blueprint' : ''}`} />
         {thumb.item && <ItemTab />}

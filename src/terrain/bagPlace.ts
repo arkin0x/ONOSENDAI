@@ -13,18 +13,35 @@
  * DONE or CANCEL brings the bag back (hud/stash.ts).
  */
 
-import type { MouseEvent } from 'react'
+import type { KeyboardEvent, MouseEvent } from 'react'
 import { useEffect } from 'react'
 import { useTerrain } from '../store/useTerrain'
 import { startHeld } from '../store/hotbarPlace'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../store/tourBuilds'
-import { placeCopyOf } from '../store/useShards'
+import { PLACE_ARCHIVED, PLACE_COIN, PLACE_KIND, PLACE_NOT_YOURS, placeCopyOf, useShards } from '../store/useShards'
+import { beginMainPlacing, endMainPlacing } from '../store/mainPlace'
+// BUILD retired (store/placeSession.ts buildRetired) is this; placeSession itself is not loaded from here.
+import { customModesApply } from '../store/modeOrder'
+import { currentPadMode } from '../store/padMode'
 import type { HeldItem } from '../lib/inventory'
 import type { HeldEntry } from '../lib/terrain/hotbarSlots'
 import { bagView, noteFilled, noteRefused, pickInBag, useBagOpen, type FillTab } from './bagOpen'
 
 /** Why an archived row is neither placed nor equipped. */
-export const BAG_ARCHIVED = 'Archived. UNARCHIVE it to place or equip it.'
+export const BAG_ARCHIVED = 'Archived. Unarchive it first.'
+
+/** The bag's line says why in a few plain words (review of #1145: the long reasons were cut off on a phone). */
+const SHORT_WHY: Record<string, string> = {
+  [PLACE_NOT_YOURS]: "You didn't make this.",
+  [PLACE_COIN]: "A coin can't be copied.",
+  [PLACE_KIND]: "Can't place this kind.",
+  [PLACE_ARCHIVED]: BAG_ARCHIVED,
+}
+
+/** `why` as the bag's line says it: the short words for a known reason, else as it came. */
+export function bagWhy(why: string): string {
+  return SHORT_WHY[why] ?? why
+}
 
 /**
  * Start a placement from the bag's `tab`: `start` lines it up and says why not (null when it went). On its way the bag
@@ -32,11 +49,26 @@ export const BAG_ARCHIVED = 'Archived. UNARCHIVE it to place or equip it.'
  */
 export function placeFromBag(tab: FillTab, start: () => string | null): string | null {
   if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
+  // In MAIN the cards open where its crosshair points (store/mainPlace.ts): aimed first, as the hotbar's PLACE is, so
+  // a spot your body takes is refused here, in the bag's line, with the bag and what is picked left as they were.
+  const inMain = customModesApply() && currentPadMode() === 'terrain'
+  if (inMain) {
+    const close = beginMainPlacing()
+    if (close) return close
+  }
   // Set first: what a deploy lining up sets off reads it.
-  useBagOpen.setState({ returnTo: bagView(tab), menuBack: false })
+  const view = bagView(tab)
+  useBagOpen.setState({ returnTo: view, menuBack: false })
   let why: string | null
   try { why = start() } catch { why = 'That could not be placed.' }
-  if (why) { useBagOpen.setState({ returnTo: null }); return why }
+  if (why) {
+    if (inMain) {
+      if (useShards.getState().pending !== null) useShards.getState().cancelDeploy()
+      endMainPlacing()
+    }
+    useBagOpen.setState({ returnTo: null, menuBack: view.menuBack ?? false })
+    return why
+  }
   if (useTerrain.getState().sheet) useTerrain.getState().setSheet(false)
   return null
 }
@@ -58,7 +90,7 @@ export function equipFromBag(tab: FillTab, entry: HeldEntry): boolean {
 export function itemEntry(item: HeldItem, me: string): { entry: HeldEntry | null; why?: string } {
   if (item.archived) return { entry: null, why: BAG_ARCHIVED }
   const p = placeCopyOf(item, me)
-  return typeof p === 'string' ? { entry: null, why: p } : { entry: { kind: 'item', id: item.id, name: item.name } }
+  return typeof p === 'string' ? { entry: null, why: bagWhy(p) } : { entry: { kind: 'item', id: item.id, name: item.name } }
 }
 
 /** A tap on something in a row that does its own thing (a button, a field, an open card): not the row's tap. */
@@ -68,18 +100,27 @@ export function tapIsInside(target: EventTarget | null): boolean {
 }
 
 /**
+ * Whether a click that reached a row came from outside the row's own elements: a confirmation the row opened (DELETE,
+ * PUBLISH, INFO) is drawn in a portal on the page's body, but React still hands its clicks to the row it was opened
+ * from (review of #1145). Such a click is never the row's tap.
+ */
+export function tapFromElsewhere(ev: { target: EventTarget | null; currentTarget: EventTarget | null }): boolean {
+  const row = ev.currentTarget as { contains?: (n: unknown) => boolean } | null
+  return !!row?.contains && !!ev.target && !row.contains(ev.target)
+}
+
+/**
  * A row's tap in the bag: for a slot, it equips; otherwise it picks the row for PLACE and EQUIP n. `focused` (a menu
  * tile tapped for it) picks it once as it opens. Returns whether it is picked, and the tap for the row.
  */
-export function useBagRow(tab: FillTab, key: string, name: string, entry: HeldEntry | null, why: string | undefined, focused = false): { picked: boolean; onClick: (ev: MouseEvent) => void } {
+export function useBagRow(tab: FillTab, key: string, name: string, entry: HeldEntry | null, why: string | undefined, focused = false): { picked: boolean; onClick: (ev: MouseEvent) => void; onKeyDown: (ev: KeyboardEvent) => void } {
   const picked = useBagOpen((s) => s.pick !== null && s.pick.tab === tab && s.pick.key === key)
   useEffect(() => {
     if (focused && !useBagOpen.getState().forSlot) useBagOpen.setState({ pick: { tab, key, name, entry, why } })
   // Once, as the row a tile was tapped for opens.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focused])
-  const onClick = (ev: MouseEvent): void => {
-    if (tapIsInside(ev?.target ?? null)) return
+  const act = (): void => {
     if (useBagOpen.getState().forSlot) {
       if (entry) equipFromBag(tab, entry)
       else noteRefused(why)
@@ -87,5 +128,17 @@ export function useBagRow(tab: FillTab, key: string, name: string, entry: HeldEn
     }
     pickInBag({ tab, key, name, entry, why })
   }
-  return { picked, onClick }
+  const onClick = (ev: MouseEvent): void => {
+    if (ev && tapFromElsewhere(ev)) return
+    if (tapIsInside(ev?.target ?? null)) return
+    act()
+  }
+  // From the keyboard: the row takes focus (Tab), and Enter or Space on the row itself does what a tap does.
+  const onKeyDown = (ev: KeyboardEvent): void => {
+    if (ev.key !== 'Enter' && ev.key !== ' ') return
+    if (ev.target !== ev.currentTarget) return
+    ev.preventDefault()
+    act()
+  }
+  return { picked, onClick, onKeyDown }
 }

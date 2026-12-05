@@ -60,6 +60,12 @@ export interface BagView {
   folder: string | null
   itemsChip: ItemsChip
   blueprintsList: BlueprintsList | null
+  /** What was picked, picked again on the way back (absent: nothing). */
+  pick?: BagPick | null
+  /** Opened from the menu: closing it by hand after the way back still gives the menu back. */
+  menuBack?: boolean
+  /** How far its list was scrolled (absent: the top). */
+  scroll?: number
 }
 
 interface BagOpen {
@@ -87,12 +93,14 @@ interface BagOpen {
   menuBack: boolean
   /** A placement from the bag is under way, started from this view: DONE or CANCEL comes back to it (hud/stash.ts). */
   returnTo: BagView | null
+  /** How far the list shown is scrolled, kept by the bag's body as it scrolls (terrain/TerrainView.tsx), for the way back. */
+  scroll: number
 }
 
 const PLAIN = { forSlot: false, focus: null, pick: null, refusal: null, menuBack: false } as const
 
 export const useBagOpen = create<BagOpen>(() => ({
-  tab: 'resources', lastFill: null, query: '', folder: null, itemsChip: 'loot', blueprintsList: null, returnTo: null, ...PLAIN,
+  tab: 'resources', lastFill: null, query: '', folder: null, itemsChip: 'loot', blueprintsList: null, returnTo: null, scroll: 0, ...PLAIN,
 }))
 
 /** How long a refusal stays in the line. */
@@ -113,7 +121,7 @@ export function aimOpenBagAtEmpty(): void {
 export function showTab(tab: BagTab): void {
   const s = useBagOpen.getState()
   if (s.tab === tab) return
-  useBagOpen.setState({ tab, pick: null, refusal: null })
+  useBagOpen.setState({ tab, pick: null, refusal: null, scroll: 0 })
 }
 
 /** Pick `p` (null: nothing); the same one again lets it go. */
@@ -144,12 +152,13 @@ export function takeMenuBack(): boolean {
 /** What the bag shows now on a tab that fills a slot, kept for the way back from a placement started there. */
 export function bagView(tab: FillTab): BagView {
   const s = useBagOpen.getState()
-  return { tab, query: s.query, folder: s.folder, itemsChip: s.itemsChip, blueprintsList: s.blueprintsList }
+  return { tab, query: s.query, folder: s.folder, itemsChip: s.itemsChip, blueprintsList: s.blueprintsList, pick: s.pick, menuBack: s.menuBack, scroll: s.scroll }
 }
 
-/** The next opening shows `view` again (the way back from a placement): the caller opens the bag. */
+/** The next opening shows `view` again (the way back from a placement), its pick and its scroll: the caller opens the bag. */
 export function restoreView(view: BagView): void {
-  useBagOpen.setState({ ...view, ...PLAIN })
+  const { pick = null, menuBack = false, scroll = 0, ...shown } = view
+  useBagOpen.setState({ ...shown, ...PLAIN, pick, menuBack, scroll })
 }
 
 /**
@@ -158,7 +167,7 @@ export function restoreView(view: BagView): void {
  */
 export function bagClosed(): void {
   clearTimeout(refusalTimer)
-  useBagOpen.setState({ tab: 'resources', query: '', folder: null, itemsChip: 'loot', blueprintsList: null, ...PLAIN })
+  useBagOpen.setState({ tab: 'resources', query: '', folder: null, itemsChip: 'loot', blueprintsList: null, scroll: 0, ...PLAIN })
 }
 
 /** How the bag comes back after a placement, lent by terrain/openBag.ts (which has TERRAIN's store); none until it loads. */

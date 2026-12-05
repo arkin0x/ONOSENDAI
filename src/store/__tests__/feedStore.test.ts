@@ -45,7 +45,6 @@ import { LISTING } from '../../lib/__tests__/listingFixture'
 import { newShard } from 'sno-core/shards'
 import { feedRelays, useFeed } from '../useFeed'
 import { MAX_THUMBS, useThumbs } from '../useThumbs'
-import { defaultSource } from '../../hud/PlaceObjectPicker'
 
 describe('the Shard Feed store', () => {
   it('reads your relays and the ones objects are published to, each once', () => {
@@ -94,12 +93,5 @@ describe('the thumbnail queue', () => {
     expect(Object.keys(useThumbs.getState().urls)).toHaveLength(MAX_THUMBS)
     expect(useThumbs.getState().urls.k0).toBeUndefined()
     expect(useThumbs.getState().urls[`k${MAX_THUMBS}`]).toBe(`data:${MAX_THUMBS}`)
-  })
-})
-
-describe('PLACE OBJECT', () => {
-  it('opens on FEED when you have no models, and on MINE when you do', () => {
-    expect(defaultSource([])).toBe('feed')
-    expect(defaultSource([newShard('mine')])).toBe('mine')
   })
 })

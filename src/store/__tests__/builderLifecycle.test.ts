@@ -35,8 +35,7 @@ import { useWorkshop } from '../useWorkshop'
 import { useHyperspace } from '../useHyperspace'
 import { useToast } from '../useToast'
 import { useBuilder } from '../useBuilder'
-import { useStash } from '../../hud/stash'
-import { openWorkshopFromPicker } from '../../hud/PlaceObjectPicker'
+import { useTerrain } from '../useTerrain'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { moveDirection } from '../../lib/moves'
 import { moveUnderWay } from '../../lib/buildCursor'
@@ -89,14 +88,14 @@ describe('the view moving away ends BUILD mode and keeps the work', () => {
     expect(B().messageDraft).toBeNull()
   })
 
-  it('a lined-up shard is canceled with the model untouched, and the Models modal does not jump back up', () => {
+  it('a lined-up shard is canceled with the model untouched, and the bag does not jump back up', () => {
     const shard = benchShard()
-    useStash.getState().deployModel(shard.id)
+    useShards.getState().startDeployShard(shard.id)
     expect(B().active).toBe(true)
     // A deployment tapped in the stash.
     S().focusItem({ x: 1n, y: 2n, z: 3n }, 0, 'a shard')
     expect(B().active).toBe(false)
-    expect(useStash.getState().models).toBe(false)
+    expect(useTerrain.getState().sheet).toBe(false)
     expect(useToast.getState().toast).toMatchObject({ label: 'BUILD MODE ENDED', meta: '' })
     expect(useWorkshop.getState().shards[0].id).toBe(shard.id)
   })
@@ -214,22 +213,5 @@ describe('the BuildBar warning', () => {
     expect(moveUnderWay({ proof: { status: 'idle' }, plan: { status: 'running' } })).toBe(true)
     expect(moveUnderWay({ proof: { status: 'idle' }, plan: { status: 'paused' } })).toBe(false)
     expect(moveUnderWay({ proof: { status: 'infeasible' }, plan: { status: 'failed' } })).toBe(false)
-  })
-})
-
-describe('PLACE OBJECT with no models yet', () => {
-  it('OPEN WORKSHOP leaves BUILD mode as EXIT does and opens the workshop', () => {
-    useWorkshop.setState({ shards: [], currentId: null, open: false })
-    B().enter('build')
-    up(2)
-    useStash.getState().openModels()
-    openWorkshopFromPicker()
-    expect(B().active).toBe(false)
-    expect(useStash.getState().models).toBe(false)
-    expect(useWorkshop.getState().open).toBe(true)
-    // As EXIT: back to HOP at your head, under the workshop.
-    expect(S().focus).toBeNull()
-    expect(S().atHead()).toBe(true)
-    useWorkshop.setState({ open: false })
   })
 })

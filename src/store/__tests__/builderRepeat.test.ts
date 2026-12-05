@@ -7,7 +7,7 @@
  *
  * A placement lines the same thing up again with every setting it went out
  * with and the STEP kept (useShards `placedLast`); a copy exactly on top of
- * the last one is refused; switching is CANCEL and PLACE OBJECT; CANCEL
+ * the last one is refused; switching is CANCEL and PLACE on another in the bag; CANCEL
  * stands the copy down where a placement used to leave you and PLACE AGAIN
  * brings it back; a failed placement keeps everything. A key, a chest, a
  * message with cashu in it, a move and an aim into a chest do not repeat.
@@ -37,6 +37,10 @@ import { newShard, type ShardModel, type ShardPayload } from 'sno-core/shards'
 import { forgeKey } from '../../lib/chests'
 import { moveDirection } from '../../lib/moves'
 import { useStash } from '../../hud/stash'
+import { useTerrain } from '../useTerrain'
+import { bagClosed, useBagOpen } from '../../terrain/bagOpen'
+import { placeFromBag } from '../../terrain/bagPlace'
+import '../../terrain/openBag'
 import { stepBuild } from '../buildStep'
 import { editPlaced, useBuilder } from '../useBuilder'
 import { useCyberspace } from '../useCyberspace'
@@ -72,6 +76,14 @@ function bench(): { lantern: ShardModel; pebble: ShardModel } {
   return { lantern, pebble }
 }
 
+/** A model lined up, as its PLACE anywhere outside the bag does. */
+const pick = (id: string): void => { S().startDeployShard(id) }
+/** PLACE on a model in the bag open on SHARDS: the bag goes for the cards, and CANCEL brings it back. */
+const pickFromBag = (id: string): void => {
+  useBagOpen.setState({ tab: 'shards', source: 'mine' })
+  useTerrain.setState({ sheet: true })
+  placeFromBag('shards', () => { S().startDeployShard(id); return null })
+}
 const payloadOf = (i: number): ShardPayload => JSON.parse(S().mine[i].inner.content) as ShardPayload
 const coin = 'cashuA' + btoa(JSON.stringify({ token: [{ mint: 'https://mint.example', proofs: [{ id: '00ad', amount: 21, secret: 'a', C: '02aa' }] }], unit: 'sat' })).replace(/=+$/, '')
 
@@ -79,7 +91,10 @@ beforeEach(async () => {
   useShards.setState({ mine: [], deleted: {}, discovered: {}, pending: null, placedLast: null, chestBack: null, workshopBack: null, deployHeight: 0, deployUnit: 0, deployTurn: [0, 0, 0], deployStatus: 'idle', deployError: null })
   B().exit()
   useBuilder.setState({ itemDraft: null, messageDraft: null })
-  useStash.setState({ models: false, chest: false, returnToModels: false, returnToFeed: false, returnToChest: false })
+  useStash.setState({ chest: false, returnToChest: false })
+  useTerrain.setState({ sheet: false })
+  bagClosed()
+  useBagOpen.setState({ returnTo: null })
   useWorkshop.setState({ open: false })
   useInventory.setState({ owner: C().identity.pubkey, items: {}, storage: 'memory' })
   useToast.getState().dismiss()
@@ -95,8 +110,7 @@ beforeEach(async () => {
 describe('a placement lines the same thing up again', () => {
   it('placing twice in a row places the same model twice without picking it again', async () => {
     const { lantern } = bench()
-    useStash.getState().openModels()
-    useStash.getState().deployModel(lantern.id)
+    pickFromBag(lantern.id)
     await S().deploy()
     expect(S().deployError).toBeNull()
     expect(S().mine).toHaveLength(1)
@@ -104,7 +118,7 @@ describe('a placement lines the same thing up again', () => {
     // modal does not jump back up.
     expect(S().pending).toMatchObject({ type: 'shard', shardId: lantern.id })
     expect(B().active).toBe(true)
-    expect(useStash.getState().models).toBe(false)
+    expect(useTerrain.getState().sheet).toBe(false)
     expect(S().placedLast?.count).toBe(1)
 
     up(1)
@@ -118,7 +132,7 @@ describe('a placement lines the same thing up again', () => {
 
   it('a changed scale, turn, height and STEP carry over to the second placement', async () => {
     const { lantern } = bench()
-    useStash.getState().deployModel(lantern.id)
+    pick(lantern.id)
     S().setDeployUnit(20)
     S().turnDeploy(1)
     S().turnDeploy(2)
@@ -152,7 +166,7 @@ describe('a placement lines the same thing up again', () => {
 
   it('refuses a copy exactly on top of the last one, and places once something changes', async () => {
     const { lantern } = bench()
-    useStash.getState().deployModel(lantern.id)
+    pick(lantern.id)
     await S().deploy()
     // A second press, or Space held: nothing more.
     await S().deploy()
@@ -166,7 +180,7 @@ describe('a placement lines the same thing up again', () => {
 
   it('a failed placement keeps the object and every setting', async () => {
     const { lantern } = bench()
-    useStash.getState().deployModel(lantern.id)
+    pick(lantern.id)
     S().setDeployUnit(18)
     const lined = S().pending
     const real = C().signEvent
@@ -184,19 +198,18 @@ describe('a placement lines the same thing up again', () => {
 })
 
 describe('switching, canceling and leaving', () => {
-  it('a switch is honored: CANCEL, then PLACE OBJECT, and the new pick starts at its own settings', async () => {
+  it('a switch is honored: CANCEL, then PLACE in the bag, and the new pick starts at its own settings', async () => {
     const { lantern, pebble } = bench()
-    useStash.getState().deployModel(lantern.id)
+    pick(lantern.id)
     S().setDeployUnit(20)
     await S().deploy()
     S().cancelDeploy(true)
     // Stood down where a placement leaves you: BUILD mode, no Models modal.
     expect(S().pending).toBeNull()
     expect(B().active).toBe(true)
-    expect(useStash.getState().models).toBe(false)
+    expect(useTerrain.getState().sheet).toBe(false)
 
-    useStash.getState().openModels()
-    useStash.getState().deployModel(pebble.id)
+    pickFromBag(pebble.id)
     expect(S().pending).toMatchObject({ type: 'shard', shardId: pebble.id })
     expect(S().deployUnit).toBe(3)
     up(1)
@@ -207,7 +220,7 @@ describe('switching, canceling and leaving', () => {
 
   it('CANCEL keeps the selection: PLACE AGAIN lines it up with its settings and STEP', async () => {
     const { lantern } = bench()
-    useStash.getState().deployModel(lantern.id)
+    pick(lantern.id)
     S().setDeployUnit(22)
     S().turnDeploy(1)
     stepBuild(-1)
@@ -232,12 +245,12 @@ describe('switching, canceling and leaving', () => {
     expect(payloadOf(1).unit).toBe(22)
   })
 
-  it('CANCEL before anything is placed still goes back to the Models modal', () => {
+  it('CANCEL before anything is placed still goes back to the bag', async () => {
     const { lantern } = bench()
-    useStash.getState().openModels()
-    useStash.getState().deployModel(lantern.id)
+    pickFromBag(lantern.id)
     S().cancelDeploy(true)
-    expect(useStash.getState().models).toBe(true)
+    await new Promise((r) => setTimeout(r, 5))
+    expect(useTerrain.getState().sheet).toBe(true)
     expect(S().placedLast).toBeNull()
     expect(S().placeAgain()).toBe(false)
   })
@@ -257,7 +270,7 @@ describe('switching, canceling and leaving', () => {
 
   it('leaving right after a placement works as before: EXIT (and B) stand the copy down and leave', async () => {
     const { lantern } = bench()
-    useStash.getState().deployModel(lantern.id)
+    pick(lantern.id)
     await S().deploy()
     expect(S().pending).not.toBeNull()
     B().exit()
@@ -265,13 +278,13 @@ describe('switching, canceling and leaving', () => {
     expect(S().pending).toBeNull()
     expect(S().placedLast).toBeNull()
     expect(againName(S())).toBeNull()
-    expect(useStash.getState().models).toBe(false)
+    expect(useTerrain.getState().sheet).toBe(false)
     expect(S().mine).toHaveLength(1)
 
     // B is the same call.
     B().enter('build')
     up(1)
-    useStash.getState().deployModel(lantern.id)
+    pick(lantern.id)
     await S().deploy()
     B().toggle()
     expect(B().active).toBe(false)
@@ -280,7 +293,7 @@ describe('switching, canceling and leaving', () => {
 
   it('a deploy not yet placed still holds EXIT, as before', () => {
     const { lantern } = bench()
-    useStash.getState().deployModel(lantern.id)
+    pick(lantern.id)
     B().exit()
     expect(B().active).toBe(true)
     expect(S().pending).not.toBeNull()
@@ -314,7 +327,7 @@ describe('switching, canceling and leaving', () => {
 
   it('BUILD mode ending while it hides: nothing lined up again, and the mode stays off', async () => {
     const { lantern } = bench()
-    useStash.getState().deployModel(lantern.id)
+    pick(lantern.id)
     const hiding = S().deploy()
     expect(S().deployStatus).toBe('working')
     // A tap on the globe.
@@ -329,7 +342,7 @@ describe('switching, canceling and leaving', () => {
 
   it('EDIT on a placed shard stands the lined-up copy down and moves that one', async () => {
     const { lantern } = bench()
-    useStash.getState().deployModel(lantern.id)
+    pick(lantern.id)
     await S().deploy()
     const placed = S().mine[0].eventId
     editPlaced(placed)
@@ -340,7 +353,7 @@ describe('switching, canceling and leaving', () => {
 describe('the bag controls are the bag\'s', () => {
   it('a copy is seeded from the bag just written; PLACE AGAIN into another region never carries the riddle', async () => {
     const { lantern } = bench()
-    useStash.getState().deployModel(lantern.id)
+    pick(lantern.id)
     useShards.setState({ deployHeightAuto: false })
     S().setDeployHeight(2)
     S().setDeployBag({ riddle: 'under the oak' })
@@ -400,7 +413,7 @@ describe('what does not repeat', () => {
 
   it('a move (EDIT): the shard stands where it was put', async () => {
     const { lantern } = bench()
-    useStash.getState().deployModel(lantern.id)
+    pick(lantern.id)
     await S().deploy()
     editPlaced(S().mine[0].eventId)
     up(3)

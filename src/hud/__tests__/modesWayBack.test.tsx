@@ -417,7 +417,7 @@ describe('MAIN by touch alone (owner, 2026-12-03: "There is only MAIN and VIEW")
 })
 
 describe('the tour\'s build step from TERRAIN (review of #1084 and #1092: no mode button to tap, no B on a phone)', () => {
-  const facts: BuildFacts = { menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: true, building: false, picking: false, lined: false }
+  const facts: BuildFacts = { menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: true, building: false, lined: false }
 
   it('the shard moved: PLACE IT on its row, or off script the menu and CREATE\'s BUILD; a real button glows every time', () => {
     switchMode('terrain')

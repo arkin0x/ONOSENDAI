@@ -77,6 +77,8 @@ export interface BagView {
   menuBack?: boolean
   /** How far its list was scrolled (absent: the top). */
   scroll?: number
+  /** SHARDS › MINE's order as it was drawn, kept on the way back though a placement made its shard the newest (absent: sorted afresh). */
+  order?: readonly string[] | null
 }
 
 interface BagOpen {
@@ -108,12 +110,14 @@ interface BagOpen {
   returnTo: BagView | null
   /** How far the list shown is scrolled, kept by the bag's body as it scrolls (terrain/TerrainView.tsx), for the way back. */
   scroll: number
+  /** SHARDS › MINE held in the order it was left in (the way back from a placement, owner 2026-12-02), or null: sorted afresh. */
+  order: readonly string[] | null
 }
 
 const PLAIN = { forSlot: false, focus: null, pick: null, refusal: null, menuBack: false } as const
 
 export const useBagOpen = create<BagOpen>(() => ({
-  tab: 'resources', lastFill: null, query: '', folder: null, itemsChip: 'loot', blueprintsList: null, source: 'mine', returnTo: null, scroll: 0, ...PLAIN,
+  tab: 'resources', lastFill: null, query: '', folder: null, itemsChip: 'loot', blueprintsList: null, source: 'mine', returnTo: null, scroll: 0, order: null, ...PLAIN,
 }))
 
 /** How long a refusal stays in the line. */
@@ -165,13 +169,21 @@ export function takeMenuBack(): boolean {
 /** What the bag shows now on a tab a placement can start from, kept for the way back from a placement started there. */
 export function bagView(tab: PlaceTab): BagView {
   const s = useBagOpen.getState()
-  return { tab, query: s.query, folder: s.folder, itemsChip: s.itemsChip, blueprintsList: s.blueprintsList, source: s.source, pick: s.pick, menuBack: s.menuBack, scroll: s.scroll }
+  return { tab, query: s.query, folder: s.folder, itemsChip: s.itemsChip, blueprintsList: s.blueprintsList, source: s.source, pick: s.pick, menuBack: s.menuBack, scroll: s.scroll, order: tab === 'shards' ? s.order ?? drawnShards : null }
+}
+
+/** SHARDS › MINE's order as last drawn (terrain/BagShards.tsx), read by `bagView`; not state, so noting it draws nothing. */
+let drawnShards: readonly string[] | null = null
+
+/** BagShards notes the order it drew MINE in, for the way back. */
+export function noteShardOrder(order: readonly string[] | null): void {
+  drawnShards = order
 }
 
 /** The next opening shows `view` again (the way back from a placement), its pick and its scroll: the caller opens the bag. */
 export function restoreView(view: BagView): void {
-  const { pick = null, menuBack = false, scroll = 0, source = 'mine', ...shown } = view
-  useBagOpen.setState({ ...shown, ...PLAIN, pick, menuBack, scroll, source })
+  const { pick = null, menuBack = false, scroll = 0, source = 'mine', order = null, ...shown } = view
+  useBagOpen.setState({ ...shown, ...PLAIN, pick, menuBack, scroll, source, order })
 }
 
 /** SHARDS on `source` (MINE or FEED): what was picked and the folder go, the search stays for the other list. */
@@ -186,7 +198,7 @@ export function showSource(source: ShardsSource): void {
  */
 export function bagClosed(): void {
   clearTimeout(refusalTimer)
-  useBagOpen.setState({ tab: 'resources', query: '', folder: null, itemsChip: 'loot', blueprintsList: null, source: 'mine', scroll: 0, ...PLAIN })
+  useBagOpen.setState({ tab: 'resources', query: '', folder: null, itemsChip: 'loot', blueprintsList: null, source: 'mine', scroll: 0, order: null, ...PLAIN })
 }
 
 /** How the bag comes back after a placement, lent by terrain/openBag.ts (which has TERRAIN's store); none until it loads. */

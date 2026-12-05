@@ -32,7 +32,7 @@ import { ItemThumb } from '../hud/ItemThumb'
 import { scrollRootOf } from '../hud/ShardThumb'
 import { matches, searchKey } from '../lib/shardSearch'
 import { slotOf, type HeldEntry } from '../lib/terrain/hotbarSlots'
-import { pickInBag, showSource, useBagOpen, type ShardsSource } from './bagOpen'
+import { noteShardOrder, pickInBag, showSource, useBagOpen, type ShardsSource } from './bagOpen'
 import { equipFromBag } from './bagPlace'
 import { useBagPanels } from './bagPanels'
 
@@ -72,7 +72,10 @@ export function shardsShown(list: readonly ShardModel[], query: string, inside: 
 
 export function BagShards(): JSX.Element {
   const shards = useWorkshop((s) => s.shards)
-  const list: ShardModel[] = useNewestFirst(shards, modelRef, modelEditedAt)
+  // Held in the order it was left in on the way back from a placement (bagOpen `order`), else newest first.
+  const held = useBagOpen((s) => s.order)
+  const list: ShardModel[] = useNewestFirst(shards, modelRef, modelEditedAt, held)
+  useEffect(() => { noteShardOrder(list.map(modelRef)); return () => noteShardOrder(null) }, [list])
   const tree = useShardFolders((s) => s.tree)
   const query = useBagOpen((s) => s.query)
   const folder = useBagOpen((s) => s.folder)

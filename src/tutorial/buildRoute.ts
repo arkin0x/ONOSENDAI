@@ -81,7 +81,8 @@ export interface BuildFacts {
 
 /** The next press, from what the player has done, the latest first so any order of doing it lands right. Pure. */
 export function buildStage(f: BuildFacts): BuildStage {
-  const bag = f.bagTab ?? null
+  // The bag's tab; ITEMS when only `itemsOpen` is told.
+  const bag = f.bagTab !== undefined ? f.bagTab : f.itemsOpen !== null ? 'items' : null
   if (f.lined) return 'place'
   if (f.placeIt && f.itemsOpen === 'loot') return 'placeit'
   if (f.inWorkshop) {

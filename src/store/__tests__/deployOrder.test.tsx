@@ -38,8 +38,14 @@ import { forgeKey } from '../../lib/chests'
 import { OBJECT_KIND } from '../../lib/hidden'
 import { EMPTY_TREE, buildTree, newestFirst } from '../../lib/shardFolders'
 import { modelEditedAt, modelRef } from '../../hud/ShardFolders'
-import { PlaceObjectPicker } from '../../hud/PlaceObjectPicker'
-import { donePlacing, useStash } from '../../hud/stash'
+import { donePlacing } from '../../hud/stash'
+import { BagShards } from '../../terrain/BagShards'
+import { bagClosed, noteShardOrder, useBagOpen } from '../../terrain/bagOpen'
+import { placeFromBag } from '../../terrain/bagPlace'
+import { useTerrain } from '../useTerrain'
+import { placeSpawn } from '../fixtures/placeSpawn'
+import { moveDirection } from '../../lib/moves'
+import '../../terrain/openBag'
 import { useCyberspace } from '../useCyberspace'
 import { useBuilder } from '../useBuilder'
 import { useShardFolders } from '../useShardFolders'
@@ -67,15 +73,14 @@ function drawn(): { top: string[]; kit: string[] } {
   return { top: built.items.map((s) => s.id), kit: built.folders[0]?.items.map((s) => s.id) ?? [] }
 }
 
-/** PLACE OBJECT's MINE as it renders: the rows' names in drawing order. */
+/** The bag's SHARDS › MINE as it renders: the tiles' names in drawing order. */
 function placeRows(): string[] {
-  useStash.setState({ pickTab: 'mine' })
   // A server render reads each store's initial state (as hud/__tests__/shardFoldersList does).
   Object.assign(useWorkshop.getInitialState(), useWorkshop.getState())
   Object.assign(useShardFolders.getInitialState(), useShardFolders.getState())
-  Object.assign(useStash.getInitialState(), useStash.getState())
-  const html = renderToStaticMarkup(<ul><PlaceObjectPicker /></ul>)
-  return [...html.matchAll(/class="objpick__name">([^<]*)</g)].map((m) => m[1])
+  Object.assign(useBagOpen.getInitialState(), useBagOpen.getState(), { tab: 'shards', source: 'mine' })
+  const html = renderToStaticMarkup(<BagShards />)
+  return [...html.matchAll(/class="bagshard(?: [^"]*)?"[^>]*>.*?aria-label="([^":]+):/g)].map((m) => m[1])
 }
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5))
@@ -122,28 +127,39 @@ describe('a deploy that goes through', () => {
     useWorkshop.getState().closeWorkshop()
   })
 
-  it('shows in a list as drawn (PLACE OBJECT MINE)', async () => {
-    expect(placeRows()).toEqual(['B', 'C', 'A', 'D'])
+  it("shows in a list as drawn (the bag's SHARDS › MINE)", async () => {
+    // The bag draws MINE flat, newest first (its folders are chips that filter it, terrain/BagShards.tsx).
+    expect(placeRows()).toEqual(['A', 'B', 'C', 'D'])
     S().startDeployShard('C')
     await S().deploy()
-    expect(placeRows()).toEqual(['C', 'B', 'A', 'D'])
+    expect(placeRows()).toEqual(['C', 'A', 'B', 'D'])
   })
 
   it('back from a pick by DONE, MINE keeps the order it was picked from (owner, 2026-12-02)', async () => {
     // BUILD on and off the avatar, where a placement lines a copy up again (useBuilder).
-    useBuilder.setState({ active: true, via: 'build', leftAvatar: true })
-    useStash.getState().openModels()
-    useStash.getState().deployModel('C', ['B', 'C', 'A', 'D'])
+    await placeSpawn()
+    useBuilder.getState().enter('build')
+    const cs = useCyberspace.getState()
+    cs.moveCursor(moveDirection(cs.axes(), 'up'))
+    cs.moveCursor(moveDirection(useCyberspace.getState().axes(), 'up'))
+    // The bag on SHARDS › MINE as drawn, then PLACE on C.
+    useBagOpen.setState({ tab: 'shards', source: 'mine' })
+    useTerrain.setState({ sheet: true })
+    expect(placeRows()).toEqual(['A', 'B', 'C', 'D'])
+    // As BagShards notes it once drawn (a server render runs no effects).
+    noteShardOrder(['A', 'B', 'C', 'D'])
+    expect(placeFromBag('shards', () => { S().startDeployShard('C'); return null })).toBeNull()
     await S().deploy()
     donePlacing()
-    expect(useStash.getState().models).toBe(true)
-    expect(placeRows()).toEqual(['B', 'C', 'A', 'D'])
-    // A fresh PLACE OBJECT sorts afresh: C, just placed, first.
-    useStash.getState().close()
-    useStash.getState().openModels()
-    expect(placeRows()).toEqual(['C', 'B', 'A', 'D'])
-    useStash.getState().close()
-    useBuilder.setState({ active: false, via: null, leftAvatar: false })
+    await tick()
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState().order).toEqual(['A', 'B', 'C', 'D'])
+    expect(placeRows()).toEqual(['A', 'B', 'C', 'D'])
+    // A fresh opening sorts afresh: C, just placed, first.
+    useTerrain.setState({ sheet: false })
+    bagClosed()
+    expect(placeRows()).toEqual(['C', 'A', 'B', 'D'])
+    useBuilder.getState().exit()
   })
 
   it('moves every shard a chest hid', async () => {
@@ -241,7 +257,7 @@ function sources(dir: string): string[] {
 describe('every list of your shards', () => {
   it('is sorted through the one helper, so the lists cannot drift apart', () => {
     const lists = sources(join(__dirname, '..', '..')).filter((p) => /<ShardFolders\b/.test(readFileSync(p, 'utf8')) && !p.endsWith('ShardFolders.tsx'))
-    expect(lists.map((p) => p.split(/[\\/]/).pop()).sort()).toEqual(['ChestCompose.tsx', 'LookPicker.tsx', 'MenuSheet.tsx', 'PlaceObjectPicker.tsx', 'StampLibrary.tsx'])
+    expect(lists.map((p) => p.split(/[\\/]/).pop()).sort()).toEqual(['ChestCompose.tsx', 'LookPicker.tsx', 'MenuSheet.tsx', 'StampLibrary.tsx'])
     for (const p of lists) {
       const text = readFileSync(p, 'utf8')
       // The items it hands the folders are the helper's.

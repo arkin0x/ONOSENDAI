@@ -110,6 +110,7 @@ import { ScanControls } from './hud/ScanControls'
 import { SyncWarning } from './hud/SyncWarning'
 import { RouteOverlay } from './hud/RouteOverlay'
 import { ViewMenu } from './hud/ViewMenu'
+import { MenuButton } from './hud/MenuButton'
 import { Compass3D } from './scene/Compass3D'
 import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
@@ -125,10 +126,10 @@ import { useCanvasTap } from './hooks/useCanvasTap'
 import { placeViewCursor, viewTouchNow } from './hooks/useViewTouch'
 import { takeViewTap } from './lib/viewTap'
 import { setMenuCovering, useKeyboard } from './hooks/useKeyboard'
-import { useEscape, useModalUp } from './hooks/useEscape'
+import { useModalUp } from './hooks/useEscape'
 import { useProofListener } from './hooks/useProofListener'
 import { useIsMobile } from './hooks/useIsMobile'
-import { menuFocusFollows, useMenuFocus, useMenuIsOpen, useMenuOpen } from './hooks/useMenuOpen'
+import { useMenuIsOpen, useMenuOpen } from './hooks/useMenuOpen'
 import { armMenuSlide } from './hooks/useMenuInset'
 import { useTargets } from './hooks/useTargets'
 import { startCalibration } from './lib/calibration'
@@ -158,7 +159,7 @@ import { useShards } from './store/useShards'
 import { useBuilder } from './store/useBuilder'
 import { useNoHud, usePeoplePointers, useXorBits } from './store/hudSwitches'
 import { useFingerInput } from './hooks/useFingerInput'
-import { badNoticeUp, menuPressOnlyReveals, noHudApplies, revealMenuButton, useMenuReveal, useNoHudKeys } from './hud/noHud'
+import { badNoticeUp, noHudApplies, useMenuReveal, useNoHudKeys } from './hud/noHud'
 import { withoutPeople } from './lib/targets'
 import { CHAT_COVERS_PAD, linkChatAndPad, tapScene, usePad } from './store/usePad'
 
@@ -407,8 +408,7 @@ export default function App(): JSX.Element {
   // overlay chips"). On a desktop too, where the panels start open beside
   // the scene: one order everywhere, and the hamburger puts them back. Only
   // while they are on screen, so the HOSAKA card standing them aside, or
-  // spectating locking them, leaves Escape for what is showing instead.
-  useEscape('menu', showPanels && !offerUp, () => { menuFocusFollows(); setPanelsOpen(false) })
+  // spectating locking them, leaves Escape for what is showing instead. The menu button keeps it (hud/MenuButton.tsx).
 
   // The anchor backfill runs full tilt while the panels are open (the sync
   // numbers are being watched) and breathes between batches while they are
@@ -482,9 +482,6 @@ export default function App(): JSX.Element {
   const chipsRef = useCallback((el: HTMLElement | null) => { chipsGuard(el); rowHeight(el) }, [chipsGuard, rowHeight])
   const compassGuard = useGuard(!compassHidden)
   const menuGuard = useGuard()
-  // Focus follows the menu's own open and close: on the button, which is the ✕ while open (hooks/useMenuOpen.ts useMenuFocus).
-  const menuFocus = useMenuFocus(showPanels)
-  const menuRef = useCallback((el: HTMLButtonElement | null) => { menuGuard(el); menuFocus(el) }, [menuGuard, menuFocus])
   // Settings > Interface > No HUD (hud/noHud.ts; owner, 2026-12-03): with the
   // menu closed, the 3D view alone, the menu button shown for a few seconds
   // by a key or a tap in its corner. Every part of the screen below but the
@@ -732,32 +729,20 @@ export default function App(): JSX.Element {
       <BrokenChainModal />
       {/* A brought key that needs its password, over everything: nothing signs until it is answered (hud/KeyLock.tsx). */}
       <KeyLockGate />
-      {/* Open, its lines turn to a ✕ on its own plate in the screen's bottom-left corner, the same in MAIN and VIEW at
-          every size (owner, 2026-12-05: "should be left corner. must looks the same as in the other mode"; "view mode has
-          it correct"; styles.css .hamburger-menu--open). Shut, it stands on MAIN's or VIEW's row in the MENU slot. */}
-      <button
-        ref={menuRef}
-        // In TERRAIN its plate is the bottom row's (terrain/TerrainDock.tsx), hidden with the rest by No HUD: the button
-        // draws the plate itself then, so a reveal shows MENU as it stands on the row (styles.css).
-        // Elsewhere it stands on its own, on the HUD plate (styles.css "hud-style-3"); over a row's MENU plate it draws no line.
-        className={`hamburger-menu${veil('menu')}${showPanels ? ' hamburger-menu--open chamfered' : !terrainOn || noHudNow ? ' chamfered' : ''}`}
-        onContextMenu={(e) => e.preventDefault()}
-        // Hidden by No HUD, the first press only shows it (hud/noHud.ts); shown, it opens the menu.
-        onClick={() => { if (menuPressOnlyReveals(noHudNow, useMenuReveal.getState().shown)) revealMenuButton(); else { menuFocusFollows(); setPanelsOpen((open) => !open) } }}
-        disabled={spectating}
-        aria-expanded={showPanels}
-        aria-label={spectating ? 'Panels locked while spectating' : panelsOpen ? 'Hide panels' : 'Show panels'}
-        aria-keyshortcuts="M"
-        title={panelsOpen ? 'Hide panels (M)' : 'Show panels (M)'}
-      >
-        {/* M opens and shuts it (hooks/useKeyboard.ts), shown with a mouse only (styles.css). */}
-        <kbd className="hamburger-key" aria-hidden>M</kbd>
-        <span className={`hamburger-icon ${panelsOpen ? 'hamburger-icon--open' : ''}`}>
-          <span></span>
-          <span></span>
-          <span></span>
-        </span>
-      </button>
+      {/* The menu button, its ✕ while the menu is open (hud/MenuButton.tsx): in the bottom-left corner on its own plate
+          where the open menu covers the scene, in the row's MENU slot where the row stays beside it. */}
+      <MenuButton
+        open={showPanels}
+        panelsOpen={panelsOpen}
+        setPanelsOpen={setPanelsOpen}
+        covering={menuCrowded}
+        terrainOn={terrainOn}
+        noHudNow={noHudNow}
+        offerUp={offerUp}
+        spectating={spectating}
+        veil={veil('menu')}
+        guard={menuGuard}
+      />
     </div>
   )
 }

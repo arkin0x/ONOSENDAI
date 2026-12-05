@@ -76,39 +76,45 @@ export function toggleMenuOpen(): void {
   if (opening) {
     try { if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock() } catch { /* nothing captured */ }
   }
-  menuFocusFollows()
+  menuFocusFollows('key')
   external((open) => !open)
 }
 
-/**
- * Whether the next open or close came from the menu's own controls (the menu button, its ✕, M, Escape): keyboard
- * focus follows it then (useMenuFocus). Anything else that opens or folds the menu (the tutorial, a PLACE, a hidden
- * thing opening) leaves focus where it is, so a modal's field never loses it.
- */
-let focusFollows = false
+/** What opened or closed the menu: a pointer's click on the menu button, or a key (M, Escape, or Enter or Space on the
+ * focused button, which the browser turns into a click with no pointer: `detail` 0). */
+export type MenuFocusCause = 'click' | 'key'
 
-/** The open or close about to happen is the menu's own control's: focus follows it (useMenuFocus). */
-export function menuFocusFollows(): void {
-  focusFollows = true
+/**
+ * What the next open or close of the menu's own controls was (the menu button, M, Escape): keyboard focus follows it
+ * then (useMenuFocus). Anything else that opens or folds the menu (the tutorial, a PLACE, a hidden thing opening)
+ * leaves it null, and focus where it is, so a modal's field never loses it.
+ */
+let focusFollows: MenuFocusCause | null = null
+
+/** The open or close about to happen is the menu's own control's, by `cause`: focus follows it (useMenuFocus). */
+export function menuFocusFollows(cause: MenuFocusCause): void {
+  focusFollows = cause
 }
 
 /**
- * Keyboard focus across the menu's open and close (review of #1130): open, the menu button gives way to the ✕
- * (hud/ui/ModalClose.tsx, App), and focus went with the button that left. Now, opened by the button or M, focus goes
- * to the ✕; closed by the ✕, M or Escape, back to the menu button. Returns the ref both controls take (only one is
- * mounted at a time); `focus` is how an element is focused (a test records it).
+ * Keyboard focus across the menu's open and close (reviews of #1130 and #1134). The menu button is the ✕ while the
+ * menu is open (hud/MenuButton.tsx), so: opened by the button or M, focus goes to it. Closed by a key (M, Escape, or
+ * Enter or Space on the focused ✕), focus leaves it and the keys go back to the game, so the next Enter is HOP HERE
+ * and never opens the menu again (held, it no longer opens and shuts it over and over). Closed by a pointer's click,
+ * focus stays on the button, where the click put it. Returns the ref the button takes.
  */
-export function useMenuFocus(open: boolean, focus: (el: HTMLElement) => void = (el) => el.focus()): (el: HTMLElement | null) => void {
+export function useMenuFocus(open: boolean): (el: HTMLElement | null) => void {
   const el = useRef<HTMLElement | null>(null)
   const seen = useRef(open)
   useEffect(() => {
     if (seen.current === open) return
     seen.current = open
-    const follows = focusFollows
-    focusFollows = false
-    if (follows && el.current) focus(el.current)
-    // focus: how, not when; a new function each render changes nothing.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const cause = focusFollows
+    focusFollows = null
+    const node = el.current
+    if (!cause || !node) return
+    if (open || cause === 'click') node.focus()
+    else node.blur()
   }, [open])
   return useCallback((node: HTMLElement | null) => { el.current = node }, [])
 }

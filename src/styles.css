@@ -18847,7 +18847,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
    blue like every other button"); VIEW's star the same (.viewstar). */
 .terraindock__btn--star { grid-column: 3; color: var(--accent, #00e5ff); }
 /* Gold only while the chunk you are in or the gibson you stand on is saved (owner, 2026-12-03). */
-.terraindock__btn--star.is-saved { color: #ffd76a; }
+.terraindock__btn--star.is-saved { color: #ffd84d; }
 .terraindock__cell--stop { grid-column: 6; display: block; height: var(--dock-row); }
 .terraindock__btn--stop { width: 100%; flex-direction: column; gap: 2px; font-size: 7px; letter-spacing: 0.1em; color: #ffb020; --border-c: rgba(255, 176, 32, 0.7); }
 .terraindock__btn--bag { grid-column: 7; color: var(--terrain); --border-c: rgba(124, 255, 196, 0.5); }
@@ -19579,27 +19579,28 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .app > .hamburger-menu.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .app:not(.app--nohud):has(.terraindock--view) > .hamburger-menu.chamfered { --border-w: 0px; --fill: transparent; }
 
-/* The open menu's ✕ (App): the menu button itself, its lines turned to a ✕, on its own plate in the screen's bottom-left
-   corner, the same in MAIN and VIEW at every size (owner, 2026-12-05: "X close button is in a weird spot here, should
-   be left corner. must looks the same as in the other mode", and of VIEW's "view mode has it correct"). The way VIEW
-   drew it with the row hidden under the open menu: the button's own corner (--menu-left, --menu-bottom, --menu-size),
-   slid inboard of the menu's left column on a wide screen (--hud-shift-l), the HUD plate, the ✕ at full size. Over
-   either row (MAIN's TERRAIN view stays mounted under the menu; VIEW's row is up beside it on a wide screen) the row's
-   placing gives way to this. The panels keep room under their last row for it (.hud's padding-bottom). */
-:root .app.app > .hamburger-menu.hamburger-menu--open.chamfered {
+/* The open menu's ✕ where the open menu covers the scene (hud/MenuButton.tsx --corner: under 1100 wide, App's
+   menuCrowded): the menu button itself, its lines turned to a ✕, on its own plate in the screen's bottom-left corner,
+   the same in MAIN and VIEW (owner, 2026-12-05: "should be left corner. must looks the same as in the other mode", and
+   of VIEW's "view mode has it correct"). Exactly as VIEW drew it before #1130 (be142998), with its row unmounted under
+   the menu: the button's own corner and size (--menu-left, --menu-bottom, --menu-size), the HUD plate, the ✕ at full
+   size. MAIN's TERRAIN view stays mounted under the menu, so its row's placing gives way to this. Nothing to slide
+   from: the HUD's shifts are a wide screen's, where the ✕ stays in the row's MENU slot instead. The panels keep room
+   under their last row for it (.hud's padding-bottom). */
+:root .app.app > .hamburger-menu.hamburger-menu--corner.chamfered {
   left: var(--menu-left);
   bottom: var(--menu-bottom);
   width: var(--menu-size);
   height: var(--menu-size);
-  translate: var(--hud-shift-l) 0;
+  translate: none;
   background: rgba(6, 14, 22, 0.85);
   backdrop-filter: blur(8px);
   --border-w: 1px;
   --fill: var(--hudplate-fill);
 }
-:root .app.app > .hamburger-menu.hamburger-menu--open.chamfered:hover { --fill: rgba(4, 10, 16, 0.95); transform: none; }
-:root .app.app > .hamburger-menu.hamburger-menu--open.chamfered:focus-visible { --border-w: 2px; --border-c: #fff; }
-:root .app.app > .hamburger-menu.hamburger-menu--open .hamburger-icon { transform: none; }
+:root .app.app > .hamburger-menu.hamburger-menu--corner.chamfered:hover { --fill: rgba(4, 10, 16, 0.95); transform: none; }
+:root .app.app > .hamburger-menu.hamburger-menu--corner.chamfered:focus-visible { --border-w: 2px; --border-c: #fff; }
+:root .app.app > .hamburger-menu.hamburger-menu--corner .hamburger-icon { transform: none; }
 
 /* CHAT, the star and GOAL beside it: 44px plates level with MENU's middle, their marks inside the plate (the clip
    would cut a dot or a glow standing outside it). Over the row's plates (MAIN; VIEW with a finger) no line of their own. */
@@ -19756,7 +19757,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 /* Gold only while where you are is saved, as MAIN's star (terrain/savedHere.ts); cyan while SAVED is open. */
 .viewstar.is-on { color: var(--terrain, #7cffc4); }
-.viewstar.is-saved { color: #ffd76a; }
+.viewstar.is-saved { color: #ffd84d; }
 .viewstar:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
 .app:has(.goalgroup > .starchip) .viewstar { visibility: hidden; pointer-events: none; }
 

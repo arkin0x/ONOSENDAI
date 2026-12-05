@@ -14228,6 +14228,58 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .items-modal__note { margin: 0; font-size: 10px; line-height: 1.5; color: var(--dim); }
 .items-modal .held__views { align-items: center; }
 .held__tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+/* A row of tabs from a list (hud/ui/TabStrip.tsx): the BAG's tab look (.terrain-sheet__tab), 44px with a line under
+   each lit on the chosen one, in a strip that scrolls sideways when they do not fit, the edge with more faded out.
+   --tab-accent is the chosen tab's colour (the BAG's green unless a surface says otherwise). */
+/* contain: inline-size: the tabs never make what holds the strip wider (OTHER LOOT's card stays the width it was). */
+.tabstrip { --tab-accent: 124, 255, 196; position: relative; display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; contain: inline-size; }
+.tabstrip__tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.tabstrip__tabs::-webkit-scrollbar { display: none; }
+.tabstrip[data-edges='end'] .tabstrip__tabs { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
+.tabstrip[data-edges='start'] .tabstrip__tabs { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
+.tabstrip[data-edges='both'] .tabstrip__tabs { -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
+.tabstrip__tab {
+  flex: 1 0 auto;
+  height: 44px;
+  padding: 0 12px 0 calc(12px + 0.16em);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.03);
+  border: 0;
+  border-bottom: 2px solid rgba(var(--tab-accent), 0.2);
+  cursor: pointer;
+}
+.tabstrip__count { font-weight: 400; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.6); }
+.tabstrip__tab.is-on { color: rgb(var(--tab-accent)); background: rgba(var(--tab-accent), 0.08); border-bottom-color: rgb(var(--tab-accent)); }
+.tabstrip__tab.is-on .tabstrip__count { color: inherit; }
+.tabstrip__tab:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.tabstrip__keys { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .tabstrip__tab:not(.is-on):hover { color: #fff; background: rgba(255, 255, 255, 0.06); }
+  /* The keys that switch tabs, printed with a mouse (a phone has no keys), in the house kbd look. */
+  .tabstrip__keys { display: flex; gap: 2px; flex: none; }
+  .tabstrip__keys kbd { font-size: 9px; padding: 1px 4px; color: #fff; }
+}
+/* OTHER LOOT's kinds, in the modal's cyan. */
+.items-modal__kinds { --tab-accent: 0, 229, 255; }
 /* FEED: who listed it, their picture and name one tap to their profile; NOT FOUND in the warning colour. */
 /* "listed by" and the lister side by side, the lister's name cut first, so a narrow card (OPENS WITH in a door's card) never hides it behind an ellipsis. */
 .items-feed__src { display: flex; align-items: center; gap: 0.6ch; min-width: 0; }

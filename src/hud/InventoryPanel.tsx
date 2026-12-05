@@ -52,7 +52,7 @@
 
 import { nameLabel } from '../lib/nameLabel'
 import { fetchRef } from '../lib/parts'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { create } from 'zustand'
 import { ConfirmModal } from './ConfirmModal'
 import { useEscape } from '../hooks/useEscape'
@@ -65,6 +65,8 @@ import { ItemThumb } from './ItemThumb'
 import { Copyable, HeldRowLine } from './HeldRowLine'
 import { KeyListingRow } from './KeyListingRow'
 import { ModalClose } from './ui/ModalClose'
+import { TabStrip } from './ui/TabStrip'
+import { inLootTab, lootTabs, type LootTab } from '../lib/lootTabs'
 import { chestsOpenedBy, heldKeypairs, isKeyItem, keyText, splitPanels, type HeldItem } from '../lib/inventory'
 import { regionLabel } from '../lib/loot'
 import { provenanceOf } from '../lib/provenance'
@@ -715,6 +717,15 @@ function FeedList({ held, scroller }: { held: ReadonlySet<string>; scroller: Ref
  * button filters at the top of the key items modal"), and ARCHIVED once a
  * key item is filed away. OTHER LOOT has INVENTORY, the rest of what you
  * hold, and ARCHIVED likewise. No CLEAR ALL (owner, 2026-11-14).
+ *
+ * OTHER LOOT has a tab per kind along its top (owner, 2026-12-05: "other
+ * loot modal needs a tab for each item type to keep them separate. first
+ * tab should be ALL which has everything as is currently"): ALL, then each
+ * kind held with how many (lib/lootTabs.ts), over INVENTORY or ARCHIVED,
+ * whichever is shown. A kind with none has no tab. The tab chosen stays
+ * while the modal is open; it opens on ALL. Switching between kinds holds
+ * the card's height, so a short tab does not pull the ✕ and the tabs down
+ * the screen; ALL, INVENTORY and ARCHIVED size the card as they always did.
  */
 function ItemsModal({ kind }: { kind: ItemsKind }): JSX.Element {
   const items = useInventory((s) => s.items)
@@ -770,23 +781,44 @@ function ItemsModal({ kind }: { kind: ItemsKind }): JSX.Element {
   }, [focus])
   const isFresh = (id: string): boolean => fresh.current?.has(id) ?? false
 
-  const rows = showing === 'archived' ? archivedHere : mineHere
+  const listed = showing === 'archived' ? archivedHere : mineHere
+  // OTHER LOOT's kinds: the tab chosen, or ALL once it has nothing left in it (its last row archived, or ARCHIVED shown).
+  const [kindTab, setKindTab] = useState<LootTab>('all')
+  const kindTabs = useMemo(() => (kind === 'loot' ? lootTabs(listed) : []), [kind, listed])
+  const kindShown: LootTab = kindTabs.some((t) => t.id === kindTab) ? kindTab : 'all'
+  // A fallback is remembered: SEEDS emptied then refilled (ARCHIVED shown) does not light again by itself.
+  if (kindShown !== kindTab) setKindTab(kindShown)
+  const rows = kind === 'loot' ? inLootTab(listed, kindShown) : listed
+  const card = useRef<HTMLDivElement | null>(null)
+  const lock = useSwitchLock(card)
+  const chooseKind = (id: LootTab): void => {
+    if (id !== kindShown) lock.hold()
+    setKindTab(id)
+    if (scroller.current) scroller.current.scrollTop = 0
+  }
+  // Only a switch between kinds holds the card's height: back on ALL, or INVENTORY and ARCHIVED, it is as it always was.
+  useLayoutEffect(() => { if (kindShown === 'all') lock.release() }, [kindShown, lock])
+  const chooseView = (id: typeof view): void => {
+    lock.release()
+    setView(id)
+  }
   const row = (it: HeldItem): JSX.Element => (isKeyItem(it)
     ? <KeyRow key={it.id} item={it} opens={it.key ? chestsOpenedBy(it.key, chests).length : 0} fresh={isFresh(it.id)} focused={it.id === focus} />
     : <TakenRow key={it.id} item={it} fresh={isFresh(it.id)} focused={it.id === focus} />)
   const tab = (id: typeof view, label: string): JSX.Element => (
-    <button className={`tag tag--tap ${showing === id ? 'is-on' : ''}`} role="tab" aria-selected={showing === id} onClick={() => setView(id)}>{label}</button>
+    <button className={`tag tag--tap ${showing === id ? 'is-on' : ''}`} role="tab" aria-selected={showing === id} onClick={() => chooseView(id)}>{label}</button>
   )
   const title = kind === 'keys' ? KEY_ITEMS_LABEL : OTHER_LOOT_LABEL
   const Icon = KIND_ICON[kind]
   return (
     <Stacked>
       <div className={`modal items-modal items-modal--${kind}`} role="dialog" aria-modal="true" aria-label={kind === 'keys' ? 'Key items' : 'Other loot'} onPointerDown={close}>
-        <div className="modal__card secrets__box items-modal__card" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="modal__card secrets__box items-modal__card" ref={card} onPointerDown={(e) => e.stopPropagation()}>
           <header className="panel__head secrets__head">
             <h2 className="items-modal__title"><Icon className="items-modal__icon" size={14} strokeWidth={2.5} aria-hidden />{title}</h2>
             <ModalClose onClose={close} />
           </header>
+          {kind === 'loot' && <TabStrip tabs={kindTabs} value={kindShown} onChange={chooseKind} label="Kinds of loot" idBase="loot-kinds" className="items-modal__kinds" />}
           {(kind === 'keys' || archivedHere.length > 0) && (
             <div className="held__views">
               <span className="held__tabs" role="tablist">
@@ -796,7 +828,7 @@ function ItemsModal({ kind }: { kind: ItemsKind }): JSX.Element {
               </span>
             </div>
           )}
-          <div className="items-modal__scroll" ref={scroller}>
+          <div className="items-modal__scroll" ref={scroller} {...(kind === 'loot' ? { id: 'loot-kinds-panel', role: 'tabpanel', 'aria-labelledby': `loot-kinds-tab-${kindShown}` } : {})}>
             {showing === 'feed' ? (
               <>
                 <p className="items-modal__note">{FEED_LINE}</p>
@@ -826,6 +858,30 @@ function ItemsModal({ kind }: { kind: ItemsKind }): JSX.Element {
       </div>
     </Stacked>
   )
+}
+
+/**
+ * The card's height held while OTHER LOOT switches between kinds: `hold`, as
+ * a kind tab is chosen, makes the tallest the card has been since its least
+ * height, so a tab with fewer rows leaves the title, ✕ and tabs where they
+ * were; `release` lets it be its own height again (back on ALL, or INVENTORY
+ * and ARCHIVED chosen). Never taller than the modal's room (100%).
+ */
+function useSwitchLock(ref: RefObject<HTMLElement | null>): { hold: () => void; release: () => void } {
+  const tallest = useRef(0)
+  return useMemo(() => ({
+    hold: (): void => {
+      const el = ref.current
+      if (!el || typeof el.getBoundingClientRect !== 'function') return
+      tallest.current = Math.max(tallest.current, el.getBoundingClientRect().height)
+      el.style.minHeight = `min(${Math.ceil(tallest.current)}px, 100%)`
+    },
+    release: (): void => {
+      if (tallest.current === 0) return
+      tallest.current = 0
+      if (ref.current?.style) ref.current.style.minHeight = ''
+    },
+  }), [ref])
 }
 
 /**

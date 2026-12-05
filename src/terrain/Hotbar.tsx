@@ -14,9 +14,9 @@
  * In VIEW the bar stays with the same slots, in the same places (`view`):
  * blocks place and tools (the Compiler, the Quarry Charges) work in first
  * person only, so their slots are greyed with a thin amber slash, nothing
- * moving, and choosing one says TOOLS AND BLOCKS WORK IN FIRST PERSON in the
- * line over the bar (store/hotbarPlace.ts). A tool's slot is not even chosen
- * there: nothing is armed from VIEW.
+ * moving, and choosing one says nothing (owner, 2026-12-05: no line explaining a
+ * dead end a button can fix); PLACE HERE with one in hand goes back to MAIN with
+ * it, where it works. Everything else places from VIEW too, at the cursor.
  */
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
@@ -26,7 +26,7 @@ import { useTerrain } from '../store/useTerrain'
 import { isCompiler, isQuarry } from '../lib/terrain/terrainDb'
 import { heldAt, toolSlot } from '../lib/terrain/hotbarSlots'
 import { blockName } from '../lib/terrain/blocks'
-import { resolveHeld, BLOCKS_FIRST_PERSON, placeHeldFromView } from '../store/hotbarPlace'
+import { resolveHeld, placeHeldFromView } from '../store/hotbarPlace'
 import { useViewToggle } from '../store/viewToggle'
 import { useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
@@ -39,6 +39,7 @@ import { useGuard } from '../hooks/useCover'
 import { noCallout } from '../hooks/useRepeatable'
 import { useEscape } from '../hooks/useEscape'
 import { LONG_PRESS_MS, SlotCount } from './TerrainView'
+import { HudLine } from './HudLine'
 
 /** A slot's long-press menu: which slot it is open on, and a MOVE waiting for the slot it goes to. */
 export const useSlotMenu = create<{ open: number | null; moving: number | null }>(() => ({ open: null, moving: null }))
@@ -46,21 +47,16 @@ export const useSlotMenu = create<{ open: number | null; moving: number | null }
 /** How far a press may wander, CSS pixels, and still be a long press. */
 const PRESS_SLOP = 8
 
-/** The words a VIEW's line says (store/hotbarPlace.ts), kept for a moment. */
-export const useViewLine = create<{ words: string | null; at: number }>(() => ({ words: null, at: 0 }))
-let viewLineTimer: ReturnType<typeof setTimeout> | undefined
-/** Say something in the line over the bar in VIEW for a few seconds. */
+/** Say something in VIEW: the same line MAIN says things in (terrain/HudLine.tsx), for a moment. */
 export function sayInView(words: string): void {
-  clearTimeout(viewLineTimer)
-  useViewLine.setState({ words, at: Date.now() })
-  viewLineTimer = setTimeout(() => useViewLine.setState({ words: null }), 3200)
+  useTerrain.getState().say(words)
 }
 
 /**
- * A tap on slot `i`: a MOVE waiting goes there; otherwise the slot is chosen. In VIEW a block slot says why it will not
- * place, and a tool's slot (the Compiler, the Quarry Charges) says so and is not chosen, so nothing is armed from VIEW.
+ * A tap on slot `i`: a MOVE waiting goes there; otherwise the slot is chosen, in MAIN and in VIEW alike. Nothing is
+ * armed from VIEW: a tool or a block only works once PLACE HERE has taken it back to MAIN.
  */
-export function tapSlot(i: number, view = false): void {
+export function tapSlot(i: number, _view = false): void {
   const m = useSlotMenu.getState()
   if (m.moving !== null) {
     useSlotMenu.setState({ open: null, moving: null })
@@ -68,13 +64,7 @@ export function tapSlot(i: number, view = false): void {
     return
   }
   if (m.open !== null) useSlotMenu.setState({ open: null })
-  const st = useTerrain.getState()
-  const id = st.inventory.hotbar[i]
-  if (view && id) {
-    sayInView(BLOCKS_FIRST_PERSON)
-    if (isCompiler(id) || isQuarry(id)) return
-  }
-  st.selectSlot(i)
+  useTerrain.getState().selectSlot(i)
 }
 
 /** One slot's button, with its long press. */
@@ -99,10 +89,10 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
     : isQuarry(id) ? `Quarry Charges, ${left} left, slot ${i + 1}`
       : id ? `${blockName(id)}, ${n} carried, slot ${i + 1}`
         : thing ? `${thing.name}, slot ${i + 1}` : `Empty slot ${i + 1}`
-  const title = offInView && tool ? `${isCompiler(id) ? 'The Compiler' : 'Quarry Charges'}: tools work in first person (${i + 1})`
+  const title = offInView && tool ? `${isCompiler(id) ? 'The Compiler' : 'Quarry Charges'}: works in MAIN (${i + 1})`
     : isCompiler(id) ? `The Compiler: hold SMASH (${i + 1})`
     : isQuarry(id) ? (left ? `Quarry Charges: ${left}. PLACE one to loosen a 7x7x7 area (${i + 1})` : `No Quarry Charges left: compile more (${i + 1})`)
-      : offInView ? `${blockName(id)}: blocks place in first person (${i + 1})`
+      : offInView ? `${blockName(id)}: places in MAIN, PLACE HERE takes you there (${i + 1})`
         : id ? `${blockName(id)}: ${n} (${i + 1})`
           : thing ? `${thing.name}${thing.missing ? ': gone from where it was kept' : ''}. PLACE puts it where you aim (${i + 1}). Hold for EMPTY SLOT or MOVE`
             : `Empty slot (${i + 1})`
@@ -204,21 +194,16 @@ export function HotbarSlots({ view = false, after }: { view?: boolean; after?: J
   )
 }
 
-/** The line over the bar in VIEW (its slot always there, so nothing moves), and the key that places. */
-export function ViewLine(): JSX.Element {
-  const words = useViewLine((s) => s.words)
-  return <div className="terrain-viewline" role="status" aria-live="polite">{words ? <span className="terrain-viewline__text">{words}</span> : null}</div>
-}
-
-/** PLACE HERE beside the bar in VIEW: a typed slot at the view's cursor, at any distance (E). Dim with a block or nothing in hand. */
+/** PLACE HERE beside the bar in VIEW: a typed slot at the view's cursor, at any distance (E); a block back in MAIN, where blocks place. Dim with nothing in hand. */
 function PlaceHere(): JSX.Element {
   const typed = useTerrain((s) => heldAt(s.inventory, s.inventory.slot) !== null)
+  const block = useTerrain((s) => !!s.inventory.hotbar[s.inventory.slot])
   return (
     <button
       type="button"
-      className={`terrain-placehere chamfered${typed ? '' : ' is-dim'}`}
+      className={`terrain-placehere chamfered${typed || block ? '' : ' is-dim'}`}
       aria-keyshortcuts="E"
-      title={typed ? 'Place it at the cursor: the cards open there (E)' : 'Choose a shard, an item, a seed or a blueprint to place it here'}
+      title={typed ? 'Place it at the cursor: the cards open there (E)' : block ? 'Blocks place in MAIN: back to MAIN with it in hand' : 'Choose a shard, an item, a seed or a blueprint to place it here'}
       onClick={(e) => { e?.currentTarget?.blur?.(); placeHeldFromView(sayInView) }}
     >PLACE HERE<Key desktop>E</Key></button>
   )
@@ -227,7 +212,7 @@ function PlaceHere(): JSX.Element {
 /**
  * The hotbar in a VIEW opened from MAIN (store/viewToggle.ts): the same nine
  * slots in the same places, 1 to 9 choosing, E placing a typed slot at the
- * cursor; a block or tool slot greyed in place (TOOLS AND BLOCKS WORK IN FIRST PERSON).
+ * cursor; a block or tool slot greyed in place (PLACE HERE takes it back to MAIN).
  */
 export function ViewHotbar(): JSX.Element | null {
   const fromMain = useViewToggle((v) => v.fromMain)
@@ -255,9 +240,15 @@ export function ViewHotbar(): JSX.Element | null {
   }, [shown])
   if (!shown) return null
   return (
-    <div className="terrain-viewbar">
-      <ViewLine />
-      <HotbarSlots view after={<PlaceHere />} />
-    </div>
+    <>
+      {/* The one line MAIN and VIEW say things in (terrain/HudLine.tsx), outside the bar: the bar's centring transform
+          would carry a fixed line with it. */}
+      <HudLine />
+      <div className="terrain-viewbar">
+        {/* The line's old slot, kept so the bar stays where it was. */}
+        <div className="terrain-viewline" aria-hidden />
+        <HotbarSlots view after={<PlaceHere />} />
+      </div>
+    </>
   )
 }

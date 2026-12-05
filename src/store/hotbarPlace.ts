@@ -24,7 +24,8 @@
  * MAIN, TERRAIN's own way back kept.
  *
  * In that VIEW (store/viewToggle.ts) the hotbar stays; a block slot is
- * greyed with an amber slash, and choosing it says BLOCKS_FIRST_PERSON.
+ * greyed with an amber slash, and choosing it, or PLACE HERE with a block in
+ * hand, goes back to MAIN, where blocks place.
  */
 
 import { create } from 'zustand'
@@ -38,7 +39,7 @@ import { useWorkshop } from './useWorkshop'
 import { useInventory } from './useInventory'
 import { useBlueprints } from './useBlueprints'
 import { currentPadMode, enterTerrainMode, switchMode, type PadMode } from './padMode'
-import { useViewToggle } from './viewToggle'
+import { pressView, useViewToggle } from './viewToggle'
 import { customModesApply } from './modeOrder'
 import { buildPlane, placedCursor } from '../lib/buildCursor'
 import { useStash } from '../hud/stash'
@@ -49,8 +50,6 @@ import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import type { Position } from '../lib/space'
 import { beginMainPlacing, endMainPlacing, mainPlacing, pressPlaced } from './mainPlace'
 
-/** The line over the hotbar when a block slot is chosen in VIEW. */
-export const BLOCKS_FIRST_PERSON = 'TOOLS AND BLOCKS WORK IN FIRST PERSON'
 
 /** What a typed slot points at, resolved: its name, and whether it is still there to place. */
 export interface HeldThing {
@@ -196,14 +195,14 @@ export function placeHeldFromMain(atPoint = false): boolean {
 
 /**
  * PLACE HERE in a VIEW opened from MAIN: a typed slot at the view's cursor,
- * at any distance; a block slot is refused with BLOCKS_FIRST_PERSON. True
- * when it was handled.
+ * at any distance; a block or a tool in hand goes back to MAIN, where it
+ * works. True when it was handled.
  */
 export function placeHeldFromView(say: (words: string) => void): boolean {
   const st = useTerrain.getState()
   const inv = st.inventory
   const e = heldInHand(inv)
-  if (!e) { if (inv.hotbar[inv.slot]) say(BLOCKS_FIRST_PERSON); return !!inv.hotbar[inv.slot] }
+  if (!e) { if (inv.hotbar[inv.slot]) pressView(); return !!inv.hotbar[inv.slot] }
   if (resolveHeld(e).missing) { say(missingWords(e)); return true }
   const why = busy()
   if (why) { say(why); return true }

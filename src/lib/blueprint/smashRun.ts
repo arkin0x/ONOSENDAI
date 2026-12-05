@@ -222,7 +222,7 @@ export const NOT_LOADED_LINE = 'Your blocks are still loading.'
 export const MEMORY_ONLY_LINE = 'Taken. No storage in this browser: gone when you close the page.'
 
 /** When more matched than one smash opens. */
-export const MORE_LINE = 'More may be waiting than one smash opens.'
+export const MORE_LINE = 'One smash opens only so many. More may be waiting.'
 
 /** The ITEMS row of a SNO prize: the shard as its creator made it, from this blueprint (DECK-0010 §6.3). */
 function prizeEvent(prize: Extract<Prize, { type: 'sno' }>, record: RecordEvent | undefined, maker: string): NostrEvent {

@@ -12868,7 +12868,7 @@ a.feed__act { text-decoration: none; }
 }
 /* A short screen (a phone on its side) has no height for the LOOK ball over GRAVITY under the compass: it stands
    beside the column, inboard of GRAVITY, its bottom over the middle of the screen, so TERRAIN's line and message
-   beside the cross (.terrain-smash-preview, .terrain-message) stay clear under it. */
+   beside the cross (.terrain-smash-preview) stays clear under it. */
 @media (max-height: 520px) {
   .orbsquare.walklook {
     right: calc(var(--controls-right) + var(--walkside-width) + var(--routeov-gap));
@@ -15283,38 +15283,33 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   --chamfer: 2px;
   box-shadow: 0 0 3px #000;
 }
-.terrain-message {
-  position: absolute;
+/* The one line MAIN and VIEW say things in (terrain/HudLine.tsx; owner, 2026-12-05: never over the reticle): just over
+   the hotbar, or over the controls standing above its middle, measured there (left, width and bottom set on it); the
+   HUD plate's look, as the toast chips have it, white words. Its slot is fixed and the words grow upward, so nothing
+   moves. Until measured, a safe place over the bottom of the screen. */
+.hudline {
+  position: fixed;
   left: 16px;
   right: 16px;
-  bottom: calc(50% + var(--terrain-over-cross) + 16px + 6px);
+  bottom: 30%;
+  z-index: 6;
   display: flex;
   align-items: flex-end;
   justify-content: center;
   pointer-events: none;
 }
-/* On its side: right of the ring and its plate, under the preview line, short of LOOK and JUMP at the right edge. */
-@media (max-height: 520px) {
-  .terrain-message {
-    bottom: auto;
-    top: calc(50% + 14px);
-    left: calc(50% + 44px);
-    right: 144px;
-    align-items: flex-start;
-    justify-content: flex-start;
-  }
-  .terrainview .terrain-message__text { text-align: left; }
-}
-.terrain-message__text {
-  max-width: 420px;
-  padding: 4px 10px;
-  border-radius: 4px;
-  background: rgba(2, 5, 9, 0.55);
+.hudline__text {
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: rgba(242, 247, 255, 0.55);
+  max-width: 100%;
+  padding: 6px 12px;
+  background: var(--hudplate-fill);
+  backdrop-filter: blur(8px);
   color: #fff;
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1.35;
+  letter-spacing: 0.04em;
   text-align: center;
-  text-shadow: 0 1px 3px #000;
 }
 .terrain-crosshair {
   position: absolute;
@@ -15338,7 +15333,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* A hold's progress at the cross (terrain/HoldRing.tsx; owner, 2026-11-27: "my thumb covers the bar"): a thin ring round
    the cross, filling clockwise from the top over the hold in the action's colour (--hold-colour), four short ticks
    outside it, and the action's name and the seconds left under it in white on a small chamfered plate. The message
-   stands over the cross, clear of them (.terrain-message). A plain linear fill: nothing pulses. */
+   stands in its own line, clear of the cross (terrain/HudLine.tsx). A plain linear fill: nothing pulses. */
 .hold-ring {
   position: absolute;
   left: 50%;
@@ -15389,7 +15384,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
    and a message stand beside the ring: the steps' box gives way while either shows (its slot kept, so nothing moves).
    Only with a mouse: on a phone on its side the steps stand clear over the cross, and a new player's step must stay. */
 @media (hover: hover) and (pointer: fine) and (max-height: 520px) {
-  .terrainview:has(.terrain-smash-preview__text, .terrain-message__text) .terrain-hint__box { visibility: hidden; }
+  .terrainview:has(.terrain-smash-preview__text) .terrain-hint__box { visibility: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
   .hold-ring { animation: none; }
@@ -16797,7 +16792,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .terrain-slot--quarry.is-out .terrain-slot__charge,
 .terrain-kind--quarry.is-out .terrain-kind__charge { filter: grayscale(1) brightness(0.7); opacity: 0.45; }
 /* COMPILING under the cross while the answer is late: an ember's colour, breathing. */
-.terrain-message__text--compiling { color: #ffc27a; letter-spacing: 0.24em; animation: bp-compiling 1.1s ease-in-out infinite alternate; }
+.hudline__text--compiling { color: #ffc27a; letter-spacing: 0.24em; animation: bp-compiling 1.1s ease-in-out infinite alternate; }
 @keyframes bp-compiling { from { opacity: 0.55; } to { opacity: 1; } }
 
 /* The held Compiler: a canvas the whole screen wide, under every control and the menu, never taking a tap (as the carried
@@ -16933,7 +16928,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
   .prize-flight { animation-duration: 300ms; }
-  .terrain-message__text--compiling { animation: none; }
+  .hudline__text--compiling { animation: none; }
 }
 /* ITEMS with three kinds: each button's name over its count, so nothing is cut at a third of the panel. */
 .items-kinds__label { display: inline-flex; flex-direction: column; align-items: flex-start; line-height: 1.15; }
@@ -19464,8 +19459,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 /* As strong as the rules for MAIN's bar beside the menu's columns (a grid of five, shifted), and after them, so none reaches this one. */
 .app .terrain-viewbar .terrain-hotbar { --terrain-slot: min(42px, calc((100vw - 28px) / 9)); position: relative; left: auto; bottom: auto; transform: none; translate: none; display: flex; gap: 2px; pointer-events: auto; }
 .terrain-viewbar .terrain-slot { height: max(44px, var(--terrain-slot)); }
-.terrain-viewline { min-height: 18px; display: flex; align-items: flex-end; justify-content: center; }
-.terrain-viewline__text { font-size: 11px; letter-spacing: 0.12em; color: #ffc27a; text-shadow: 0 1px 3px #000; text-align: center; }
+/* The line's old slot over VIEW's bar, kept so the bar stays where it was; the words are the one line's (.hudline). */
+.terrain-viewline { min-height: 18px; }
 .terrain-placehere {
   --chamfer: 6px;
   --border-c: rgba(255, 210, 125, 0.7);

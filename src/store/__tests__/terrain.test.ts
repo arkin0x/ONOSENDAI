@@ -251,6 +251,24 @@ describe('mining and placing', () => {
     expect(T().hint).toBe(2)
   })
 
+  it('PLACE with the Compiler in hand places the first block you carry and chooses its slot; with none, says so', async () => {
+    await openSurveyed()
+    const s = terrainSession!
+    const [x, y, z] = solidCells(4000).find(([cx, cy, cz]) => cy > 0 && s.world.blockCs(cx, cy - 1, cz) !== EMPTY && !(cx === 16 && cy === 16 && cz === 16))!
+    useTerrain.setState({ inventory: { ...withCompiler(T().inventory, 'made'), slot: 0 }, message: null })
+    expect(T().place({ cell: [x, y - 1, z], normal: [0, 1, 0], distance: 1 })).toBe(false)
+    expect(T().message).toBe('Nothing to place: mine a block.')
+    const id = s.world.blockCs(x, y, z)
+    expect(T().mine(hitAt(x, y, z))).toBe(true)
+    T().selectSlot(0)
+    expect(T().inventory.hotbar[0]).toBe(COMPILER_ID)
+    useTerrain.setState({ message: null })
+    expect(T().place({ cell: [x, y - 1, z], normal: [0, 1, 0], distance: 1 })).toBe(true)
+    expect(s.world.blockCs(x, y, z)).toBe(id)
+    expect(T().inventory.hotbar[T().inventory.slot]).toBe(id)
+    expect(T().message).toBeNull()
+  })
+
   it('Tidewater and Magmaflow mine into the inventory and place back like any block (owner, 2026-11-28)', async () => {
     await openSurveyed()
     const s = terrainSession!

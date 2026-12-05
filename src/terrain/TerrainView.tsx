@@ -85,6 +85,7 @@ import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedCh
 import { TerrainDock } from './TerrainDock'
 import { HotbarSlots, tapSlot } from './Hotbar'
 import { mainPlacing } from '../store/mainPlace'
+import { HudLine } from './HudLine'
 
 /** Space then G within this many ms, Space still down, is the G + Space chord (terrainKeys). */
 export const CHORD_MS = 250
@@ -896,7 +897,6 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   // The pad put away (on a phone the open chat takes its column, usePad): PLACE, SURVEY, the hotbar, the steps and the
   // carried block go with it and LOOK (hud/WalkLookSphere.tsx), each keeping its place, and come back with CONTROLS.
   const folded = usePad((st) => !st.open)
-  const message = useTerrain((s) => s.message)
   const hint = useTerrain((s) => s.hint)
   const loading = useTerrain((s) => s.loading)
   const surveying = useTerrain((s) => s.surveying.length > 0)
@@ -952,15 +952,15 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
       {/* A smash that would waste recipe materials without compiling asks first (lib/blueprint/smashConfirm.ts). */}
       <SmashConfirm />
 
-      {/* What just happened (a refusal, a survey), in a slot of its own, nothing moves: over the preview line, growing
-          upward, clear of the hold ring and its plate under the cross and of the controls under it (review of #948);
-          on a screen on its side, beside the ring instead (styles.css). */}
-      <div className="terrain-message" role="status" aria-live="polite">{message ? <span className="terrain-message__text">{message}</span> : compiling ? <span className="terrain-message__text terrain-message__text--compiling">COMPILING</span> : catching ? <span className="terrain-message__text">{standing}</span> : null}</div>
+      {/* What just happened (a refusal, a survey) and what is under way (LOADING, SURVEYING, COMPILING): the one line MAIN
+          and VIEW say things in, never over the cross (owner, 2026-12-05), just over the hotbar or the controls over
+          it (terrain/HudLine.tsx). */}
+      <HudLine idle={compiling ? 'COMPILING' : catching ? standing : null} kind={compiling ? 'compiling' : undefined} />
 
       {/* The first visit's three steps, the RECORD strip or the prize strip, just over the hotbar, in a slot of its own.
           While a SMASH or SURVEY hold's ring is up, the whole slot is hidden, its place kept, on every screen (on a short
           one it reaches the cross). Separately, in a short mouse window only, the steps' box also gives way while the
-          preview line or a message shows (styles.css). */}
+          preview line shows (styles.css). */}
       <div className={`terrain-hint${holding || smashing ? ' is-under-hold' : ''}`} aria-live="polite">
         {capturing ? (
           <span className="prize-strip prize-strip--record" role="group" aria-label="Record a blueprint">

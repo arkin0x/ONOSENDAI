@@ -14,8 +14,9 @@
  * gibson across, standing on its own point, for scale.
  *
  * The picture has the screen's own shape (upright on a phone) and WALK's
- * field of view and near plane (scene/camera FOV, CAMERA_NEAR), so it shows
- * what WALK will show. An avatar small enough to be drawn as the icosahedron
+ * field of view and near plane (scene/camera FOV, CAMERA_NEAR; upright, the
+ * angle Settings > Field of view (portrait) gives, store/portraitFov.ts
+ * lensFov), so it shows what WALK will show. An avatar small enough to be drawn as the icosahedron
  * looks from the icosahedron's eye (MARKER_EYE), and draws nothing of its own
  * from inside, as in WALK.
  *
@@ -38,6 +39,7 @@ import { walkEyeLocal } from '../lib/avatarEye'
 import { keepPrograms } from '../lib/keepPrograms'
 import { BG } from '../lib/palette'
 import { CAMERA_NEAR, FOV } from '../scene/camera'
+import { lensFov, usePortraitAcross } from '../store/portraitFov'
 import { ShardLights } from '../scene/shardLight'
 import { ShardMesh } from '../scene/ShardMesh'
 import { useWorkshop } from '../store/useWorkshop'
@@ -81,15 +83,16 @@ function useWindowSize(): { w: number; h: number } {
 }
 
 /** The camera at the eye, looking level along the nose (render -Z). */
-function EyeCamera({ eye }: { eye: [number, number, number] }): null {
+function EyeCamera({ eye, fov }: { eye: [number, number, number]; fov: number }): null {
   const camera = useThree((s) => s.camera) as PerspectiveCamera
   const invalidate = useThree((s) => s.invalidate)
   useLayoutEffect(() => {
+    camera.fov = fov
     camera.position.set(eye[0], eye[1], eye[2])
     camera.lookAt(eye[0], eye[1], eye[2] - 1)
     camera.updateProjectionMatrix()
     invalidate()
-  }, [camera, invalidate, eye])
+  }, [camera, invalidate, eye, fov])
   return null
 }
 
@@ -123,9 +126,13 @@ function PreviewScene({ shard }: { shard: ShardModel }): JSX.Element {
   const eye = useMemo<[number, number, number]>(() => [e[0], e[1], e[2]], [e[0], e[1], e[2]]) // eslint-disable-line react-hooks/exhaustive-deps
   const marker = shard.vertices.length === 0 || avatarDraw(shard, 0) === 'marker'
   const k = avatarScale(shard)
+  // The main view's angle at the picture's shape: Field of view (portrait) while upright, else FOV (store/portraitFov.ts lensFov).
+  const width = useThree((s) => s.size.width)
+  const height = useThree((s) => s.size.height)
+  const fov = lensFov(usePortraitAcross(), height > 0 ? width / height : 1, false)
   return (
     <>
-      <EyeCamera eye={eye} />
+      <EyeCamera eye={eye} fov={fov} />
       <ShardLights />
       <SampleFloor />
       {/* The icosahedron draws nothing from inside (AvatarShape firstPerson); a shape draws unlit, backs culled, opaque, still (DECK-0003 §3.3). Not lit: lit draws the backs too, darker. */}

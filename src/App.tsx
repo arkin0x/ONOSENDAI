@@ -111,7 +111,7 @@ import { ScanControls } from './hud/ScanControls'
 import { SyncWarning } from './hud/SyncWarning'
 import { RouteOverlay } from './hud/RouteOverlay'
 import { ViewMenu } from './hud/ViewMenu'
-import { ModalClose } from './hud/ui/ModalClose'
+import { MenuButton } from './hud/MenuButton'
 import { Compass3D } from './scene/Compass3D'
 import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
@@ -124,10 +124,10 @@ import { useChat } from './store/useChat'
 import { watchConnectivity, watchTabReturn } from './lib/relay'
 import { Scene } from './scene/Scene'
 import { useCanvasTap } from './hooks/useCanvasTap'
-import { placeViewCursor, useViewDock, viewTouchNow } from './hooks/useViewTouch'
+import { placeViewCursor, viewTouchNow } from './hooks/useViewTouch'
 import { takeViewTap } from './lib/viewTap'
 import { setMenuCovering, useKeyboard } from './hooks/useKeyboard'
-import { useEscape, useModalUp } from './hooks/useEscape'
+import { useModalUp } from './hooks/useEscape'
 import { useProofListener } from './hooks/useProofListener'
 import { useIsMobile } from './hooks/useIsMobile'
 import { useMenuIsOpen, useMenuOpen } from './hooks/useMenuOpen'
@@ -160,7 +160,7 @@ import { useShards } from './store/useShards'
 import { useBuilder } from './store/useBuilder'
 import { useNoHud, usePeoplePointers, useXorBits } from './store/hudSwitches'
 import { useFingerInput } from './hooks/useFingerInput'
-import { badNoticeUp, menuPressOnlyReveals, noHudApplies, revealMenuButton, useMenuReveal, useNoHudKeys } from './hud/noHud'
+import { badNoticeUp, noHudApplies, useMenuReveal, useNoHudKeys } from './hud/noHud'
 import { withoutPeople } from './lib/targets'
 import { CHAT_COVERS_PAD, linkChatAndPad, tapScene, usePad } from './store/usePad'
 
@@ -380,15 +380,12 @@ export default function App(): JSX.Element {
   const menuCrowded = isMobile && showPanels
   // TERRAIN's compass has the chunk you are in at its centre, your cell a red dot in it (scene/Compass3D).
   const terrainOn = useTerrain((s) => s.active)
-  // MAIN's row or VIEW's (hooks/useViewTouch.ts useViewDock): MENU stands in the row's first slot, open or shut.
-  const viewDock = useViewDock()
   // The BAG, in MAIN or in a VIEW opened from MAIN (terrain/Hotbar.tsx ViewHotbar), at every size: nothing of the HUD
   // shows behind it but the hotbar (owner, 2026-12-05). What is drawn over the scene steps aside (crowded) and comes
   // back when it closes; the pad, the rows and the hotbar stay mounted, hidden in place (styles.css .app--bag), so
   // nothing moves.
   const viewBag = useViewBag()
   const bagOpen = useTerrain((s) => s.sheet) && (terrainOn || viewBag)
-  const onRow = terrainOn || viewDock
   const crowded = menuCrowded || bagOpen
   // The menu, the workshop or a game opening puts the bag away, so it never comes back over them.
   const workshopOpen = useWorkshop((s) => s.open)
@@ -414,8 +411,7 @@ export default function App(): JSX.Element {
   // overlay chips"). On a desktop too, where the panels start open beside
   // the scene: one order everywhere, and the hamburger puts them back. Only
   // while they are on screen, so the HOSAKA card standing them aside, or
-  // spectating locking them, leaves Escape for what is showing instead.
-  useEscape('menu', showPanels && !offerUp, () => setPanelsOpen(false))
+  // spectating locking them, leaves Escape for what is showing instead. The menu button keeps it (hud/MenuButton.tsx).
 
   // The anchor backfill runs full tilt while the panels are open (the sync
   // numbers are being watched) and breathes between batches while they are
@@ -654,7 +650,7 @@ export default function App(): JSX.Element {
         {/* VIEW's fly, forward and back, in the dock above the menu button
             (ViewFlyButtons.tsx). */}
         {!crowded && !offerUp && !deploying && <ViewFlyButtons />}
-        {/* SCAN's height and SCAN button, in the fly buttons' place (ScanControls.tsx). */}
+        {/* SCAN's height and SCAN button, on VIEW's row in the hotbar's band (ScanControls.tsx). */}
         {!crowded && !offerUp && !deploying && <ScanControls />}
       </div>
       {/* Off-head too: tapping a block hides the pad like any scene tap, and
@@ -736,42 +732,20 @@ export default function App(): JSX.Element {
       <BrokenChainModal />
       {/* A brought key that needs its password, over everything: nothing signs until it is answered (hud/KeyLock.tsx). */}
       <KeyLockGate />
-      {/* Open, the menu closes with the one modal close (hud/ui/ModalClose.tsx), the same from MAIN, VIEW or anywhere
-          else (owner, 2026-12-05: "VIEW mode menu close button is different than MAIN mode"): centred where the menu
-          button stands shut, on MAIN's and VIEW's row in its MENU slot, so nothing moves; M printed beside it. */}
-      {showPanels ? (
-        <ModalClose
-          ref={menuGuard}
-          className={`menu-close${onRow ? ' menu-close--row' : ''}${veil('menu')}`}
-          onClose={() => setPanelsOpen(false)}
-          label="Hide panels"
-          title="Hide panels (M)"
-          keyHint="M"
-          expanded
-        />
-      ) : <button
-        ref={menuGuard}
-        // In TERRAIN its plate is the bottom row's (terrain/TerrainDock.tsx), hidden with the rest by No HUD: the button
-        // draws the plate itself then, so a reveal shows MENU as it stands on the row (styles.css).
-        // Elsewhere it stands on its own, on the HUD plate (styles.css "hud-style-3"); over a row's MENU plate it draws no line.
-        className={`hamburger-menu${veil('menu')}${!terrainOn || noHudNow ? ' chamfered' : ''}`}
-        onContextMenu={(e) => e.preventDefault()}
-        // Hidden by No HUD, the first press only shows it (hud/noHud.ts); shown, it opens the menu.
-        onClick={() => { if (menuPressOnlyReveals(noHudNow, useMenuReveal.getState().shown)) revealMenuButton(); else setPanelsOpen((open) => !open) }}
-        disabled={spectating}
-        aria-expanded={showPanels}
-        aria-label={spectating ? 'Panels locked while spectating' : panelsOpen ? 'Hide panels' : 'Show panels'}
-        aria-keyshortcuts="M"
-        title={panelsOpen ? 'Hide panels (M)' : 'Show panels (M)'}
-      >
-        {/* M opens and shuts it (hooks/useKeyboard.ts), shown with a mouse only (styles.css). */}
-        <kbd className="hamburger-key" aria-hidden>M</kbd>
-        <span className={`hamburger-icon ${panelsOpen ? 'hamburger-icon--open' : ''}`}>
-          <span></span>
-          <span></span>
-          <span></span>
-        </span>
-      </button>}
+      {/* The menu button, its ✕ while the menu is open (hud/MenuButton.tsx): in the bottom-left corner on its own plate
+          where the open menu covers the scene, in the row's MENU slot where the row stays beside it. */}
+      <MenuButton
+        open={showPanels}
+        panelsOpen={panelsOpen}
+        setPanelsOpen={setPanelsOpen}
+        covering={menuCrowded}
+        terrainOn={terrainOn}
+        noHudNow={noHudNow}
+        offerUp={offerUp}
+        spectating={spectating}
+        veil={veil('menu')}
+        guard={menuGuard}
+      />
     </div>
   )
 }

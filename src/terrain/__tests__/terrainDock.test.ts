@@ -96,10 +96,12 @@ describe('the right thumb\'s column, left of JUMP and DOWN', () => {
     // The column stops 8px short of JUMP and DOWN's column: 8px past its right edge is theirs. Their width, but never under
     // 132px (three 44px cells, review of #1092), centred under them where they are narrower.
     expect(air).toContain('--air-w: max(var(--walkside-width), 132px);')
-    expect(air).toContain('left: calc(100% + 8px + (var(--walkside-width) - var(--air-w)) / 2);')
+    // Where the hotbar's row has room (--air-room), on it, its bottom the hotbar's and its right edge DOWN's
+    // (owner, 2026-12-05; measured in src/hud/__tests__/airStripLayout.test.ts).
+    expect(air).toContain('left: calc(100% + 8px + (var(--walkside-width) - var(--air-w)) / 2 - clamp(0px, 1000 * var(--air-room), (var(--air-w) - var(--walkside-width)) / 2));')
     expect(air).toContain('width: var(--air-w);')
-    // The column's bottom, 8px over the hotbar.
-    expect(air).toContain('bottom: 0;')
+    // Else the column's bottom, 8px over the hotbar.
+    expect(air).toContain('bottom: calc(-1 * clamp(0px, 1000 * var(--air-room), var(--tools-bottom) - var(--hotbar-bottom)));')
     expect(air).toContain('height: 44px;')
     expect(rule('.app:has(.terrainview) .terrain-tools .terrain-air')).toContain('grid-template-columns: repeat(3, 1fr);')
     // Never over the column any more, so the first visit's steps never rise for it.
@@ -156,14 +158,15 @@ describe('a desktop: no key line, and no thumb buttons', () => {
 })
 
 describe('No HUD (hud/noHud.ts, #1085) in MAIN', () => {
-  const APP = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
+  const MENU_BUTTON = readFileSync(new URL('../../hud/MenuButton.tsx', import.meta.url), 'utf8')
   it('the row and the column go with TERRAIN\'s screen; the menu button draws its row plate itself', () => {
     // TERRAIN's screen is one of the app's own children, which No HUD hides (all but the view, the menu button, a dialog).
     expect(CSS).toContain('.app--nohud > :not(.scene-view):not(.hamburger-menu)')
     expect(VIEW).toContain('<TerrainDock />')
     expect(VIEW).not.toContain('<TerrainKeyLine')
-    // In MAIN the row draws MENU's plate, so the button draws it only under No HUD; elsewhere it is always plated.
-    expect(APP).toContain("${!terrainOn || noHudNow ? ' chamfered' : ''}")
+    // In MAIN the row draws MENU's plate, so the button draws it only under No HUD; elsewhere it is always plated, and
+    // open over a covered scene (the ✕ in the bottom-left corner, MAIN and VIEW alike) it is plated on its own.
+    expect(MENU_BUTTON).toContain("${corner ? ' hamburger-menu--corner chamfered' : !terrainOn || noHudNow ? ' chamfered' : ''}")
     const plate = rule('.app.app--nohud:has(.terrainview) > .hamburger-menu.chamfered')
     expect(plate).toContain('--chamfer: 6px;')
     expect(plate).toContain('background: rgba(6, 14, 22, 0.82);')

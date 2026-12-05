@@ -59,7 +59,7 @@ export const COUNT_SEL = '.statchip'
  * counted. It stands under the top room, whose top is the chips' top.
  */
 export const STACK_SKIP = '.hyperbar--toast'
-/** The right column at the top: the compass (and the plane chip under it), the tools, the LOOK ball, JUMP and DOWN. */
+/** The right column at the top: the compass (the plane letter on it), RECENTER, the tools, the LOOK ball, JUMP and DOWN. */
 export const RIGHT_SEL = ['.compassdock', '.terrain-tools', '.walkside', '.orbsquare']
 /** MAIN's bottom row (terrain/TerrainDock.tsx), and its two columns held empty for HOP HERE. */
 export const DOCK_SEL = '.terrainview .terraindock'

@@ -1,6 +1,9 @@
 /**
  * planechip-layout.mjs: the plane button under the compass (hud/PlaneChip.tsx; owner, 2026-11-29).
  *
+ * Superseded (owner, 2026-12-05): the plate under the compass is gone in every mode, the plane is a letter on the
+ * compass and the view menu's first button flips it; scripts/plane-letter-layout.mjs checks that. Kept for the record.
+ *
  * At 375x667, 390x844, 430x932 and 844x390 (and a desktop), in HOP and in TERRAIN (whose compass is larger), with the view
  * menu shut and open: the button sits directly under the compass, exactly its width (same left and right edges, a gap of
  * 2 to 12px), as tall as GRAVITY (24px), meets neither the compass, the view menu, the menu button nor the top-left stack,

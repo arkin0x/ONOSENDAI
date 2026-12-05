@@ -5,10 +5,10 @@
  * Shift+WASD to snap the axes ninety degrees, Tab for the previous view, TOP for
  * top-down (a button only since Escape stopped doing it, arkinox 2026-10-01), C
  * for the canonical orientation facing the black sun. The plane (P) is the
- * button under the compass (hud/PlaneChip.tsx) in the views with a cursor, so
- * it has no seat here there (owner, 2026-11-29); in first person (WALK and
- * TERRAIN) the compass carries only its letter, and the flip is the first
- * thing here (owner, 2026-12-03). HYPERSPACE opens the block line's scrubber
+ * first thing here in every mode: the compass carries only its letter
+ * (hud/PlaneChip.tsx; owner, 2026-12-03 in first person, and 2026-12-05 in
+ * VIEW and every view that does not walk, where a plate under the compass
+ * held it before). HYPERSPACE opens the block line's scrubber
  * (hud/LineScrubber.tsx), whose chip is a notice that comes and goes now. On a
  * phone they have no home, and they do not deserve permanent screen space
  * either, because you reach for them once and then navigate for a while.
@@ -40,8 +40,6 @@ interface Props {
 
 export function ViewMenu({ onClose }: Props): JSX.Element {
   const canGoBack = useCyberspace((s) => s.viewHistory.length > 0)
-  // First person: the plane button is only a letter on the compass, so its flip is here, first.
-  const firstPerson = useCyberspace((s) => s.walking)
   // BUILD and SCAN from VIEW by touch (owner, 2026-12-03: VIEW's row is MENU, CHAT, the star, HOP and VIEW, so no mode
   // button there): here until they fold into VIEW too, as B and N go (padMode hotkeyMode, its guards and all).
   const viewingNow = useCyberspace((s) => s.viewing())
@@ -71,15 +69,14 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
 
   return (
     <div className="viewmenu" role="dialog" aria-label="View controls">
-      {firstPerson && (
-        <button
-          className={`planechip planechip--${plane === 1 ? 1 : 0} chamfered viewmenu__plane`}
-          aria-label={`Plane: ${PLANE_WORDS[plane === 1 ? 1 : 0]}. Press for ${PLANE_WORDS[plane === 1 ? 0 : 1]}.`}
-          aria-keyshortcuts="P"
-          onContextMenu={noCallout.onContextMenu}
-          onPointerDown={press(togglePlane)}
-        ><span className="planechip__word">{PLANE_WORDS[plane === 1 ? 1 : 0]}</span><span className="planechip__key" aria-hidden>P</span></button>
-      )}
+      {/* The plane, first: the compass carries only its letter, in every mode. */}
+      <button
+        className={`planechip planechip--${plane === 1 ? 1 : 0} chamfered viewmenu__plane`}
+        aria-label={`Plane: ${PLANE_WORDS[plane === 1 ? 1 : 0]}. Press for ${PLANE_WORDS[plane === 1 ? 0 : 1]}.`}
+        aria-keyshortcuts="P"
+        onContextMenu={noCallout.onContextMenu}
+        onPointerDown={press(togglePlane)}
+      ><span className="planechip__word">{PLANE_WORDS[plane === 1 ? 1 : 0]}</span><span className="planechip__key" aria-hidden>P</span></button>
       {/* Each arrow fires the OPPOSITE rotation: the pad steers the scene,
           not the camera. Pressing right should bring the world's right side
           around to face you, which is what dragging the camera LEFT does;

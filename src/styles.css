@@ -17016,6 +17016,63 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
   .terrain-held-charge__dip.is-dip-a,
   .terrain-held-charge__dip.is-dip-b { animation: none; }
 }
+/* A seed, a blueprint or a flat item in hand (terrain/HeldShard.tsx): its icon on a card, where a carried block is, tilted
+   as the block is, swaying with a walk as the Quarry Charge does. */
+/* Up to 1100px wide (the phone and tablet layout, max-width 1100px) the carried block's box stands mostly under the
+   hotbar, and only its top shows. A shard or a card in hand would show a sliver there (review of #1139), so it gets a
+   box of its own in the bottom right, 88px at most, under every control:
+   - from 600px, in the empty corner right of the hotbar and the bottom row, its foot on the row's (--dock-bottom). The
+     air strip that stands there never shows with a shard in hand, and JUMP and DOWN stand over the hotbar's height.
+   - under 600px the hotbar and its row fill the width, so the corner is theirs: the box stands in the pocket right of
+     the tools and under JUMP and DOWN, its foot on the hotbar's top (--dock-top).
+   A shard is drawn a little past its box, and a tall or a wide one grows up or to the left (HeldShard.tsx heldShardFit).
+   --held-up, --held-down and --held-left say how far past the box's middle it may reach, in boxes, so it stops short of
+   DOWN's foot, the hotbar and the tools' right side; it shrinks, its proportions kept, rather than go behind them
+   (heldShardLayout.test.tsx measures it). Wider than 1100px, it stays in the carried block's own place, with no limit. */
+@media (max-width: 1100px) {
+  .terrain-held--shard,
+  .terrain-held--card {
+    --held: 88px;
+    right: calc(var(--controls-right) + 6px);
+    bottom: var(--dock-bottom, 6px);
+  }
+  /* DOWN's foot stands 42px over the box and the tools' right side 36px left of it: 3px short of both. */
+  .terrain-held--shard { --held-up: 0.9; --held-left: 0.87; }
+  /* The icon sized to its card (about 32px on the 88px box's card, 29px in a phone's pocket), not a fixed 44px. */
+  .terrain-held-card svg { width: 60%; height: 60%; }
+}
+@media (max-width: 599px) {
+  .terrain-held--shard,
+  .terrain-held--card {
+    bottom: var(--dock-top, 99px);
+    /* No taller than the room between the hotbar's top and DOWN's foot (DOWN's own place in .walkside), 2px clear. */
+    --held: min(88px, calc(var(--walkside-bottom) + var(--walkside-lift) + var(--gravity-h) + var(--arc-gap) - var(--dock-top, 99px) - 2px));
+  }
+  /* All of it in the box, under DOWN's foot: its top a few pixels under the box's top, its foot on the hotbar's top edge,
+     its left side a few pixels short of the tools' right side. */
+  .terrain-held--shard { --held-up: 0.42; --held-down: 0.48; --held-left: 0.95; }
+}
+.terrain-held-card__dip { position: absolute; inset: 0; display: block; }
+.terrain-held-card__sway { position: absolute; inset: 0; display: block; }
+.terrain-held.is-walking .terrain-held-card__sway { animation: terrain-held-charge-sway 900ms ease-in-out infinite alternate; }
+.terrain-held-card {
+  --chamfer: 10px;
+  --border-c: rgba(124, 255, 196, 0.6);
+  position: absolute;
+  left: 20%;
+  top: 12%;
+  width: 62%;
+  height: 62%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--hudplate-fill);
+  color: #7cffc4;
+  transform: rotate(-12deg) skewY(4deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .terrain-held.is-walking .terrain-held-card__sway { animation: none; }
+}
 /* The Tri-Pack's picture in the hotbar and the bag: its dark ground dropped into the slot's (screen), its light kept. */
 .terrain-slot__charge { width: 30px; height: 30px; margin: -4px 0 -2px; mix-blend-mode: screen; pointer-events: none; }
 .terrain-kind__charge { width: 58px; height: 58px; mix-blend-mode: screen; pointer-events: none; }

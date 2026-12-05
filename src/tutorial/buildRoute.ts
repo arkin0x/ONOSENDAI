@@ -52,7 +52,7 @@ import { usePanelLayout } from '../store/usePanelLayout'
 import { useMenuIsOpen } from '../hooks/useMenuOpen'
 import { useOpenActions, usePlaceIt } from '../hud/InventoryPanel'
 import { useTerrain } from '../store/useTerrain'
-import { useBagOpen, type BagTab } from '../terrain/bagOpen'
+import { setBagPickOnly, useBagOpen, type BagTab } from '../terrain/bagOpen'
 import { MENU_SHUT } from './script'
 
 /** Where the player is in placing something. */
@@ -138,6 +138,8 @@ registerTutorialEffect('teach-build', () => {
   const layout = usePanelLayout.getState()
   layout.setFront('items')
   layout.setFrontOnly(true)
+  // A bag opened from an empty slot picks here too, so the shard tapped is the one the step places.
+  setBagPickOnly(true)
   const point = (): void => {
     const open = useOpenActions.getState().open
     const hasDoc = typeof document !== 'undefined'
@@ -175,6 +177,7 @@ registerTutorialEffect('teach-build', () => {
   ]
   return () => {
     for (const off of offs) off()
+    setBagPickOnly(false)
     const l = usePanelLayout.getState()
     l.setFrontOnly(false)
     if (l.front === 'items' || l.front === 'create') l.setFront(null)

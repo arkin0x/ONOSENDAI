@@ -124,14 +124,27 @@ export const useBagOpen = create<BagOpen>(() => ({
 export const REFUSAL_MS = 3200
 let refusalTimer: ReturnType<typeof setTimeout> | undefined
 
+/**
+ * While the tour's build step is up (tutorial/buildRoute.ts), an empty slot opens the bag as any opening does, so a
+ * shard tapped there is picked for PLACE, as the step asks, never equipped into the slot (review of #1147: the step
+ * stalled on a bag opened from an empty slot).
+ */
+let pickOnly = false
+
+/** The tour's build step holds every opening to picking (true), or lets empty slots fill again (false). */
+export function setBagPickOnly(on: boolean): void {
+  pickOnly = on
+  if (on && useBagOpen.getState().forSlot) useBagOpen.setState({ forSlot: false, pick: null })
+}
+
 /** The next opening is for an empty slot (the caller has chosen it): on the tab last used to fill one, else RESOURCES. The caller opens the bag. */
 export function aimBagAtEmpty(): void {
-  useBagOpen.setState((s) => ({ tab: s.lastFill ?? 'resources', forSlot: true, pick: null, focus: null }))
+  useBagOpen.setState((s) => ({ tab: s.lastFill ?? 'resources', forSlot: !pickOnly, pick: null, focus: null }))
 }
 
 /** An empty slot tapped with the bag already open: it is for that slot now, on the tab it shows. */
 export function aimOpenBagAtEmpty(): void {
-  useBagOpen.setState({ forSlot: true, pick: null })
+  useBagOpen.setState({ forSlot: !pickOnly, pick: null })
 }
 
 /** Show `tab`: what was picked on another tab is let go. */

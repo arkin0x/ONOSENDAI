@@ -21,7 +21,9 @@ vi.hoisted(() => {
     setItem: (k: string, v: string) => { m.set(k, String(v)) },
   }
 })
-vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publish: vi.fn(async () => ({ ok: true, accepted: [] })), publishMany: vi.fn(async () => ({ ok: true, accepted: [] })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []), relaySet: () => ['wss://relay.test'] }))
+vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publish: vi.fn(async () => ({ ok: true, accepted: [] })), publishMany: vi.fn(async () => ({ ok: true, accepted: [] })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []), queryEach: vi.fn(async () => []), relaySet: () => ['wss://relay.test'], readRelaySet: () => ['wss://relay.test'] }))
+// TERRAIN opening reads your follows off the general relays (store/terrainShare.ts loadFollows): none here.
+vi.mock('../../lib/contacts', async (orig) => ({ ...(await orig() as object), fetchContacts: vi.fn(async () => []), followsOf: vi.fn(async () => []) }))
 vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
 
 import { newShard, type ShardModel } from 'sno-core/shards'
@@ -35,7 +37,7 @@ import { useTerrain } from '../../store/useTerrain'
 import { useMenuIsOpen } from '../../hooks/useMenuOpen'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { moveDirection } from '../../lib/moves'
-import { bagClosed, pickInBag, showSource, showTab, useBagOpen } from '../../terrain/bagOpen'
+import { aimBagAtEmpty, aimOpenBagAtEmpty, bagClosed, pickInBag, showSource, showTab, useBagOpen } from '../../terrain/bagOpen'
 import { placeEntryFromBag } from '../../terrain/bagPlace'
 import { openBagOnMake } from '../../terrain/openBag'
 import { TUTORIAL_SCRIPT } from '../script'
@@ -43,6 +45,9 @@ import { BUILD_STAGES, type BuildStage } from '../buildRoute'
 
 const T = () => useTutorial.getState()
 const id = (): string => T().script.steps[T().index].id
+/** An empty hotbar slot tapped with the bag shut, as terrain/Hotbar.tsx pressSlot does: the bag aimed at it, then opened. */
+const emptySlotTapped = (): void => { aimBagAtEmpty(); useTerrain.setState({ sheet: true }) }
+
 /** The step points at `stage`: its words and its glow. */
 const at = (stage: BuildStage): void => {
   expect(T().stepNote, stage).toBe(BUILD_STAGES[stage].note)
@@ -124,5 +129,31 @@ describe('BUILD SOMETHING through the bag', () => {
     expect(useShards.getState().deployError).toBeNull()
     expect(useShards.getState().mine).toHaveLength(1)
     expect(T().done).toBe(true)
+  })
+
+  it('a bag opened from an empty slot during the step picks the shard, as the step asks; past the step it fills slots again (review of #1147)', async () => {
+    await import('../buildRoute')
+    const tee = model('basilica-hedge-tee')
+    useWorkshop.setState({ shards: [tee], currentId: tee.id })
+    T().start({ at: 'choice' })
+    T().choose('build')
+    useBuilder.getState().toggle()
+    // The bag opened from an empty slot, not from BUILD: no slot to fill while the step is up.
+    emptySlotTapped()
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState().forSlot).toBe(false)
+    showTab('shards')
+    at('pick')
+    pickInBag({ tab: 'shards', key: tee.id, name: tee.name, entry: { kind: 'shard', id: tee.id, name: tee.name } })
+    at('placeshard')
+    // An empty slot tapped with the bag open holds to picking too.
+    aimOpenBagAtEmpty()
+    expect(useBagOpen.getState().forSlot).toBe(false)
+    // Past the step, an empty slot opens the bag for itself again.
+    T().pause()
+    useTerrain.setState({ sheet: false })
+    bagClosed()
+    emptySlotTapped()
+    expect(useBagOpen.getState().forSlot).toBe(true)
   })
 })

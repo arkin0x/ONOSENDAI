@@ -15462,12 +15462,6 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .hold-ring__secs { min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }
 /* On a short screen the first-visit steps reach the cross: they give way while the ring is up, their slot kept. */
 .terrain-hint.is-under-hold { visibility: hidden; }
-/* A short desktop window (a mouse, under about 520px high) puts the steps on the cross's line, where the preview line
-   and a message stand beside the ring: the steps' box gives way while either shows (its slot kept, so nothing moves).
-   Only with a mouse: on a phone on its side the steps stand clear over the cross, and a new player's step must stay. */
-@media (hover: hover) and (pointer: fine) and (max-height: 520px) {
-  .terrainview:has(.terrain-smash-preview__text, .terrain-message__text) .terrain-hint__box { visibility: hidden; }
-}
 @media (prefers-reduced-motion: reduce) {
   .hold-ring { animation: none; }
 }
@@ -19251,6 +19245,44 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
    beside the cross. The distance is under JUMP and DOWN now, never over the column, so they never rise for it. */
 @media (min-height: 521px) {
   .app:has(.terrainview):not(:has(.hud__col)) .terrainview .terrain-hint { bottom: calc(var(--tools-bottom) + 158px); right: 16px; }
+}
+/* A short screen (under 521px tall: a phone on its side, a short window): no room over the walk pad and under the
+   cross, so the steps stand in clear room measured by terrain/hintRoom.ts (owner, 2026-12-05: at 640x360 and 568x320
+   the box stood over HYPERSPACE RETRYING, the back button and the stack's fold arrow). data-room says where:
+   'top', between the top-left stack (at its widest) and the right column, the step's count over its words when the
+   room is narrow; 'row', the bottom row's two columns held for HOP HERE, the count over the step's short words;
+   'none', out of sight. The RECORD and
+   prize strips keep their place over the walk pad. */
+.terrain-hint__short { display: none; }
+@media (max-height: 520px) {
+  .app .terrainview .terrain-hint:has(> .terrain-hint__box) {
+    top: var(--hint-t, 12px);
+    bottom: auto;
+    left: var(--hint-l, 16px);
+    right: var(--hint-r, 16px);
+    height: auto;
+    translate: none;
+    container: terrain-hint / inline-size;
+  }
+  .app .terrainview .terrain-hint__box { max-width: 100%; }
+  /* Not measured yet, or no clear room: out of sight, never over anything. */
+  .app .terrainview .terrain-hint:not([data-room='top'], [data-room='row']):has(> .terrain-hint__box) { visibility: hidden; }
+  .app .terrainview .terrain-hint[data-room='row']:has(> .terrain-hint__box) { height: var(--hint-h, 44px); align-items: center; }
+  /* The row's own cell height (44px), so it reads as part of the row. */
+  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__box { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 2px; box-sizing: border-box; width: 100%; height: 100%; padding: 3px 6px; font-size: 10px; line-height: 1.2; }
+  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__step { display: block; font-size: 8px; line-height: 10px; }
+  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__mouse { display: none; }
+  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__short { display: block; }
+  /* The full words stay for a screen reader. */
+  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* With a mouse the short words say click and the right button (PLACE gives way there). */
+@media (max-height: 520px) and (hover: hover) and (pointer: fine) {
+  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__touch { display: none; }
+  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__mouse { display: inline; }
+}
+@container terrain-hint (max-width: 320px) {
+  .terrain-hint:not([data-room='row']) > .terrain-hint__box { flex-direction: column; align-items: flex-start; gap: 2px; }
 }
 
 /* A desktop: no thumb buttons. The stick's box, JUMP and DOWN, PLACE, SMASH and SURVEY give way (the keys and the mouse

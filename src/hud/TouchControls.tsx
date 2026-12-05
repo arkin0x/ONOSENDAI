@@ -113,7 +113,7 @@ import { useWalk } from '../store/useWalk'
 import { onAvatar, useBuilder } from '../store/useBuilder'
 import { buildHeld, commitSettling, cycleMode, goBack, leaveWalk, padMode, pressSecond, recall, wayBack, type PadMode } from '../store/padMode'
 import { DEFAULT_MODES, MAIN_VIEW_MODES, modeInfo, nextInRing, useEffectiveModes, useModeRoles, useModes } from '../store/modeOrder'
-import { useCover, type GuardFolds } from '../hooks/useCover'
+import { useCover, useGuard, type GuardFolds } from '../hooks/useCover'
 import { ForwardArrow3D, ReverseArrow3D } from './ui/FlyArrows'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { useFingerInput } from '../hooks/useFingerInput'
@@ -309,6 +309,9 @@ export function TouchControls(): JSX.Element {
   // kept while they are folded away, so a tap never moves it (hooks/useCover GuardFolds).
   const padRef = useCover('bottom', true, { markers: false, guard: true, folds: PAD_FOLDS })
   const opsRef = useCover('bottom', true, { markers: false, guard: true, folds: OPS_FOLDS })
+  // JUMP and DOWN, and VIEW's bottom row: HUD a scene label fades against and an edge marker keeps clear of (useGuard).
+  const sideGuard = useGuard()
+  const viewRowGuard = useGuard(true, true)
   const proof = useCyberspace((s) => s.proof)
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
@@ -729,7 +732,7 @@ export function TouchControls(): JSX.Element {
           DOWN's other face now (owner, 2026-12-03: store/downGravity.ts), so the chip that stood under them is gone and
           they keep their places. */}
       {walking && (
-        <div className="walkside" role="group" aria-label="Jump and down">
+        <div ref={sideGuard} className="walkside" role="group" aria-label="Jump and down">
           {sideKeys.map(padKey)}
         </div>
       )}
@@ -737,7 +740,7 @@ export function TouchControls(): JSX.Element {
       {/* VIEW with a finger: MENU and CHAT's plates in the bottom row, as MAIN draws them (terrain/TerrainDock.tsx), and
           NUDGE over the row's left end, which opens the pad above it (see the file's head). */}
       {viewDock && (
-        <div className="terraindock terraindock--touch terraindock--view">
+        <div ref={viewRowGuard} className="terraindock terraindock--touch terraindock--view">
           <span className={`terraindock__plate terraindock__plate--menu chamfered${veil('menu')}`} aria-hidden />
           <span className="terraindock__plate terraindock__plate--chat chamfered" aria-hidden />
           <span className="terraindock__plate terraindock__plate--star chamfered" aria-hidden />

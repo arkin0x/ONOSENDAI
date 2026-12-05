@@ -103,13 +103,22 @@ export function BuildBar(): JSX.Element | null {
             {plane === 0 ? 'DATASPACE' : 'IDEASPACE'} · 2^{scaleExp} · {formatCellSize(scaleExp)}
           </span>
         </span>
-        {/* Not rendered when it would do nothing. Its cell in the header
-            is EXIT's left on a wide bar and the row under EXIT on a narrow
-            one, kept while it is gone (styles.css .buildbar__head), so
-            nothing moves when it comes and goes. X does the same. */}
-        {showHome && (
-          <button className="buildbar__act buildbar__home" onClick={() => useBuilder.getState().toAvatar()} onFocus={() => { homeFocused.current = true }} onBlur={() => { homeFocused.current = false }} aria-label="Return to avatar" title="Return to avatar: bring the build cursor and the view back to your avatar, still building (X)"><House className="buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />RETURN TO AVATAR</button>
-        )}
+        {/* The header's second row: BUILD (and TERRAIN), with RETURN TO AVATAR at its right end while it has something to
+            do. The row is there whether it is or not, a button tall, so nothing moves when it comes and goes and no empty
+            row is kept for it (styles.css .buildbar__row); on a wide bar the row's buttons go into the header's own cells,
+            RETURN TO AVATAR just left of EXIT. X does the same as RETURN TO AVATAR. */}
+        {/* What can be made is the BAG's MAKE now (decision 3, ruled A): one BUILD that opens it, its wrench as the bar's.
+            TERRAIN beside it where the teaching list lets TERRAIN through. The tooltips keep the verbs, and the
+            accessible names hold their visible word (WCAG 2.5.3, label in name). */}
+        <div className="buildbar__row">
+          <div className="buildbar__acts">
+            <button className="buildbar__act buildbar__make" onClick={openBagOnMake} aria-label="Build: make something" title="Build: make a message, an item, a chest and more, or place a shard; it lands at the build cursor"><PackagePlus className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />BUILD</button>
+            {terrainOffered && <button className="buildbar__act" onClick={() => { enterTerrainMode() }} aria-label="Terrain" title="Terrain: walk, mine and place blocks near your avatar (T)"><Blocks className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />TERRAIN</button>}
+          </div>
+          {showHome && (
+            <button className="buildbar__act buildbar__home" onClick={() => useBuilder.getState().toAvatar()} onFocus={() => { homeFocused.current = true }} onBlur={() => { homeFocused.current = false }} aria-label="Return to avatar" title="Return to avatar: bring the build cursor and the view back to your avatar, still building (X)"><House className="buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />RETURN TO AVATAR</button>
+          )}
+        </div>
         <button ref={exitRef} className="hyperbar__end buildbar__exit" onClick={() => useBuilder.getState().exit()} title="Leave build mode, back to HOP at your avatar (Esc, or B)">EXIT</button>
       </div>
 
@@ -119,14 +128,6 @@ export function BuildBar(): JSX.Element | null {
           <button className="buildbar__stop" onClick={stop} title="Stop that move (X)">STOP</button>
         </div>
       )}
-
-      {/* What can be made is the BAG's MAKE now (decision 3, ruled A): one BUILD that opens it, its wrench as the bar's.
-          TERRAIN beside it where the teaching list lets TERRAIN through. The tooltips keep the verbs, and the
-          accessible names hold their visible word (WCAG 2.5.3, label in name). */}
-      <div className="buildbar__acts">
-        <button className="buildbar__act buildbar__make" onClick={openBagOnMake} aria-label="Build: make something" title="Build: make a message, an item, a chest and more, or place a shard; it lands at the build cursor"><PackagePlus className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />BUILD</button>
-        {terrainOffered && <button className="buildbar__act" onClick={() => { enterTerrainMode() }} aria-label="Terrain" title="Terrain: walk, mine and place blocks near your avatar (T)"><Blocks className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />TERRAIN</button>}
-      </div>
 
       <Explanation>
         <ul className="buildbar__explain">

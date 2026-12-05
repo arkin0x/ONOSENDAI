@@ -101,7 +101,8 @@ type Measure = {
   hud: string[]
   slots: Array<{ top: number; shown: boolean; onTop: boolean }>
   dim: string[]
-  bar: { box: Box; buttons: string[] } | null
+  bar: { box: Box; buttons: string[]; gap: number; home: Box | null; build: Box | null } | null
+  explain: { chamfered: boolean; radius: string } | null
 }
 
 async function open(html: string, w: number, h: number, touch: boolean, shot: string | null, bag = true): Promise<Measure> {
@@ -152,8 +153,20 @@ async function open(html: string, w: number, h: number, touch: boolean, shot: st
     const dim = [...document.querySelectorAll('.terrain-sheet__sub, .bagmake__word, .bagmake__placed, .bagshards__chip, .terrain-kind__name')]
       .filter((e) => (e.textContent ?? '').trim() !== '' && !ok.has(getComputedStyle(e).color)).map((e) => `${String(e.className).split(' ')[0]}: ${getComputedStyle(e).color}`)
     const barEl = document.querySelector('.buildbar')
-    const bar = barEl ? { box: box(barEl), buttons: [...barEl.querySelectorAll('.buildbar__act')].map((b) => (b.textContent ?? '').trim()) } : null
-    return { card: cardEl ? box(cardEl) : [0, 0, 0, 0] as [number, number, number, number], tabs, tabKey, tiles, placed, sources, feed, hud, slots, dim, bar }
+    const text = barEl?.querySelector('.hyperbar__text')
+    const buildEl = barEl?.querySelector('.buildbar__make')
+    const homeEl = barEl?.querySelector('.buildbar__home')
+    const bar = barEl ? {
+      box: box(barEl),
+      buttons: [...barEl.querySelectorAll('.buildbar__act:not(.buildbar__home)')].map((b) => (b.textContent ?? '').trim()),
+      // From BUILD's line down to the BUILD button: no empty row kept between them.
+      gap: buildEl && text ? buildEl.getBoundingClientRect().top - text.getBoundingClientRect().bottom : 0,
+      home: homeEl ? box(homeEl) : null,
+      build: buildEl ? box(buildEl) : null,
+    } : null
+    const pill = document.querySelector('.bagfeed .explain__pill')
+    const explain = pill ? { chamfered: pill.classList.contains('chamfered'), radius: getComputedStyle(pill).borderTopLeftRadius } : null
+    return { card: cardEl ? box(cardEl) : [0, 0, 0, 0] as [number, number, number, number], tabs, tabKey, tiles, placed, sources, feed, hud, slots, dim, bar, explain }
   }, HUD)
   if (shot) await tab.screenshot({ path: shot })
   await ctx.close()
@@ -165,6 +178,7 @@ let resourcesBag = ''
 let feedBag = ''
 let viewMake = ''
 let buildBar = ''
+let buildBarHome = ''
 
 beforeAll(async () => {
   const shards: ShardModel[] = NAMES.map((n, i) => ({ ...fromPayload(JSON.parse(piece(n)), `s${i}`)!, updatedAt: 100 - i }))
@@ -196,6 +210,10 @@ beforeAll(async () => {
   useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
   useBuilder.setState({ active: true, quiet: false })
   buildBar = renderToString(createElement(BuildBar))
+  // The build cursor off your avatar: RETURN TO AVATAR shows.
+  const cs = useCyberspace.getState()
+  useCyberspace.setState({ cursor: { ...cs.position, x: cs.position.x + 3n } })
+  buildBarHome = renderToString(createElement(BuildBar))
   useBuilder.setState({ active: false })
   useNewcomer.setState({ record: { seen: [] } })
   useBagOpen.setState({ tab: 'resources' })
@@ -257,6 +275,8 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with MAKE in a real browser', () => {
       onlyTheHotbar(m, w, h)
       expect(m.card).toEqual(r.card)
       expect(m.sources).toEqual(['MINE', 'FEED'])
+      // EXPLAIN wears the bag's chamfer, not the menu's round pill.
+      expect(m.explain).toEqual({ chamfered: true, radius: '0px' })
       expect(m.feed.length).toBeGreaterThan(0)
       for (const t of m.feed) {
         expect(t.box[0]).toBeGreaterThanOrEqual(m.card[0] - 0.5)
@@ -271,15 +291,27 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with MAKE in a real browser', () => {
       expect(m.tiles.length).toBe(9)
     }, 30_000)
 
-    it(`${name}: the teaching BUILD bar: one BUILD (no TERRAIN on the teaching list), on the screen`, async () => {
+    it(`${name}: the teaching BUILD bar: one BUILD (no TERRAIN on the teaching list) right under its line, RETURN TO AVATAR moving nothing`, async () => {
       const m = await open(buildBar, w, h, touch, SHOTS && `${SHOTS}/after-buildbar-${name}.png`, false)
       expect(m.bar).not.toBeNull()
       expect(m.bar!.buttons).toEqual(['BUILD'])
+      expect(m.bar!.home).toBeNull()
       const [l, t, r, b] = m.bar!.box
       expect(l).toBeGreaterThanOrEqual(0)
       expect(t).toBeGreaterThanOrEqual(0)
       expect(r).toBeLessThanOrEqual(w)
       expect(b).toBeLessThanOrEqual(h)
+      // No empty row kept for RETURN TO AVATAR: BUILD sits right under BUILD's line.
+      expect(m.bar!.gap).toBeLessThanOrEqual(12)
+      // RETURN TO AVATAR coming moves nothing: the bar keeps its box and BUILD its place; it is inside the bar, clear of BUILD.
+      const withHome = await open(buildBarHome, w, h, touch, SHOTS && `${SHOTS}/after-buildbar-home-${name}.png`, false)
+      expect(withHome.bar!.home).not.toBeNull()
+      expect(withHome.bar!.box).toEqual(m.bar!.box)
+      expect(withHome.bar!.build).toEqual(m.bar!.build)
+      const hb = withHome.bar!.home!
+      expect(hb[0]).toBeGreaterThanOrEqual(l)
+      expect(hb[2]).toBeLessThanOrEqual(r)
+      expect(hb[0] >= withHome.bar!.build![2] || hb[3] <= withHome.bar!.build![1]).toBe(true)
     }, 30_000)
   }
 })

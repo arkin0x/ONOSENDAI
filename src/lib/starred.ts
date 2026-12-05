@@ -189,9 +189,16 @@ function axesText(position: Position): { label: string; input: string } {
  * Which chip stands at the bottom center while the chat is folded: the star
  * when the spot on screen is somewhere other than your avatar, CHAT when it
  * is your avatar. An unfolded chat is left alone either way.
+ *
+ * Walking, the cursor is your avatar (store/usePortals.ts walkerNow): WALK
+ * shows each step before its proof lands, so the cursor runs ahead of the
+ * proven head, and that is never the spot being elsewhere. CHAT stays, and
+ * MAIN keeps its one star (owner, 2026-12-05: "it looks like a totally
+ * different star button while walking ... while walking, the same star button
+ * that you see while still should be there"; terrain/TerrainDock.tsx DockStar).
  */
-export function bottomChip(s: StarSource): 'star' | 'chat' {
-  return spotAt(s) ? 'star' : 'chat'
+export function bottomChip(s: StarSource & { walking?: boolean }): 'star' | 'chat' {
+  return !s.walking && spotAt(s) ? 'star' : 'chat'
 }
 
 /** Whether `entry` (by its text and plane, as RECENT matches) is in the list. */

@@ -192,7 +192,8 @@ export function BagFeed(): JSX.Element {
   return (
     <div className="bagfeed">
       <FeedList onOpen={(o) => usePublicShard.getState().open(o)} actions={(o) => <FeedActions object={o} />} query={query} scrollName="shard-feed" />
-      <Explanation>
+      {/* EXPLAIN in the bag's chamfered look, as its chips (styles.css .bagfeed .explain__pill). */}
+      <Explanation pillClassName="chamfered">
         Everyone&apos;s published objects, newest first. Tap one to open its card: who made it, its reactions and comments. PLACE A COPY puts one where you aim as a copy that credits its author (LIVE LINK on the placing cards follows their edits instead). REMIX copies it into your workshop as your own, still credited. A tile with a price is for sale by its author through a key service: its shape stays sealed until someone buys it, so it cannot be placed or remixed here. BUY opens the seller&apos;s page in a new tab, and the domain beside it is where that page is.
       </Explanation>
     </div>

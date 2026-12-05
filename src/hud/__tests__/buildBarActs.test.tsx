@@ -114,7 +114,9 @@ describe('the BUILD bar: one BUILD, which opens the bag on MAKE', () => {
 describe('the BUILD bar: RETURN TO AVATAR beside EXIT', () => {
   const S = () => useCyberspace.getState()
   const head = (bar: Mounted): Host => bar.all().find((h) => h.props.className === 'buildbar__head')!
-  const headButtons = (bar: Mounted): string[] => head(bar).children.filter((c): c is Host => typeof c !== 'string' && c.type === 'button').map(textOf)
+  // The header's buttons, its second row's RETURN TO AVATAR among them (BUILD's own row of makers left out).
+  const headButtons = (bar: Mounted): string[] => head(bar).children.flatMap((c) => (typeof c !== 'string' && c.props.className === 'buildbar__row' ? c.children : [c]))
+    .filter((c): c is Host => typeof c !== 'string' && c.type === 'button').map(textOf)
   const home = (bar: Mounted): Host | undefined => bar.buttons('RETURN TO AVATAR')[0]
   // A real session, as BUILD (B) opens one: the build cursor starts on your avatar. BUILD as a mode is the teaching
   // list's (the newcomer view, the tour): past the tour BUILD opens the bag on MAKE (hud/BagMake.tsx).

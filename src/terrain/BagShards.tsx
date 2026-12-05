@@ -10,6 +10,8 @@
  * the bag was opened (decision 1, ruled A; terrain/bagPlace.ts): opened for an empty slot, it EQUIPs into that slot
  * (store/useTerrain.ts toSlot, the same HeldEntry an EQUIP button sends) and the bag stays open; opened any other way,
  * it picks the tile, and the line over the tiles shows its PLACE and EQUIP n (terrain/BagPick.tsx).
+ * A tile held (or dragged with a mouse) and let go over a hotbar slot is EQUIP into that slot, by the same function
+ * (terrain/bagDrag.ts).
  *
  * Two chips over the search (unified BAG plan, PR 6): MINE, the workshop's shards as above, and FEED, everyone's
  * published shards (hud/StashModals.tsx BagFeed, lent through terrain/bagPanels.ts: the SHARD FEED window's body, the
@@ -35,6 +37,7 @@ import { slotOf, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { noteShardOrder, pickInBag, showSource, useBagOpen, type ShardsSource } from './bagOpen'
 import { equipFromBag } from './bagPlace'
 import { useBagPanels } from './bagPanels'
+import { bagDragProps, useLifted } from './bagDrag'
 
 /** SHARDS' two chips, MINE then FEED. */
 export const SHARDS_SOURCES: ReadonlyArray<{ id: ShardsSource; word: string; title: string }> = [
@@ -53,9 +56,12 @@ export function shardEntry(s: ShardModel): HeldEntry | null {
   return emptyShard(s) ? null : { kind: 'shard', id: s.id, name: s.name }
 }
 
-/** EQUIP from a tile, the bag opened for a slot: into that slot. True when it went in; a refusal is said as blocks' are. */
-export function shardToSlot(entry: HeldEntry): boolean {
-  return equipFromBag('shards', entry)
+/**
+ * EQUIP from a tile: into the bag's slot (opened for a slot), or into `slot` (the one it was dropped on:
+ * terrain/bagDrag.ts). True when it went in; a refusal is said as blocks' are.
+ */
+export function shardToSlot(entry: HeldEntry, slot?: number): boolean {
+  return equipFromBag('shards', entry, slot)
 }
 
 /** A tap on a tile: for a slot, EQUIP; otherwise pick it for PLACE and EQUIP n (terrain/BagPick.tsx). */
@@ -141,8 +147,9 @@ function ShardTiles({ shown, query }: { shown: ShardModel[]; query: string }): J
 }
 
 /**
- * One shard: its picture, its name, and where it is on the bar. A tap equips it (the bag for a slot) or picks it; the
- * tile carries its entry (data-held-*), so a drag from the tile can carry the same thing later.
+ * One shard: its picture, its name, and where it is on the bar. A tap equips it (the bag for a slot) or picks it; held
+ * (or dragged with a mouse) onto a hotbar slot, it is equipped there (terrain/bagDrag.ts). The tile names what it
+ * carries (data-held-*).
  */
 function ShardTile({ s, entry, query }: { s: ShardModel; entry: HeldEntry | null; query: string }): JSX.Element {
   const inv = useTerrain((st) => st.inventory)
@@ -152,16 +159,18 @@ function ShardTile({ s, entry, query }: { s: ShardModel; entry: HeldEntry | null
   const on = at >= 0 && at === inv.slot
   const name = s.name || 'Shard'
   const status = !entry ? 'Nothing in it yet' : at >= 0 ? `In slot ${at + 1}` : ''
+  const lifted = useLifted((l) => l.kind === 'held' && l.entry.kind === 'shard' && l.entry.id === s.id)
   return (
     <li className={`bagshard${on ? ' is-on' : ''}${picked ? ' is-picked' : ''}`} data-held-kind={entry?.kind} data-held-id={entry?.id}>
       <button
         type="button"
-        className="terrain-kind bagshard__hit"
+        className={`terrain-kind bagshard__hit${lifted ? ' is-lifted' : ''}`}
         disabled={!entry}
         aria-pressed={forSlot ? on : picked}
         aria-label={!entry ? `${name}: nothing in it yet` : forSlot ? `${name}: equip in slot ${inv.slot + 1}` : `${name}: place or equip it`}
         title={!entry ? 'Nothing in it to place or equip yet' : forSlot ? `Equip it in slot ${inv.slot + 1}` : 'PLACE or EQUIP it'}
         onClick={(ev) => { ev?.currentTarget?.blur?.(); if (entry) tapShard(s, entry) }}
+        {...bagDragProps(entry && { kind: 'held', entry }, (slot) => { if (entry) shardToSlot(entry, slot) }, () => { if (entry) tapShard(s, entry) })}
       >
         <ItemThumb type="shard" shard={s} />
         <span className="terrain-kind__name bagshard__name"><Highlight text={name} query={query} /></span>

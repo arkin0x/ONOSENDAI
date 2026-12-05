@@ -848,7 +848,7 @@ body {
   /* The plane button under the compass, GRAVITY's height and the compass's width, and where the view menu starts below
      it (hud/PlaneChip.tsx). */
   --planechip-h: var(--gravity-h);
-  --viewmenu-top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) + 6px);
+  --viewmenu-top: calc(12px + var(--compass-size) + 6px);
   --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px);
   /* The stack's left edge on the page: its inset, or the safe area where that is wider. */
   --instruments-x: max(var(--instruments-left), env(safe-area-inset-left, 0px));
@@ -6456,7 +6456,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   touch-action: none;
 }
 /* Back to the default view after a pan (hud/RecentreButton.tsx; arkinox, 2026-12-03):
- * under the compass and its plane chip, where the view menu opens; in the
+ * right under the compass (the plane is a letter on it now), where the view menu opens; in the
  * corner itself while the compass is away (placing a shard). Fixed, so its
  * coming and going moves nothing.
  *
@@ -6508,12 +6508,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 .recentre__icon { flex: none; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); }
 .recentre__key { font-size: 7px; color: var(--dim); }
-/* A phone on its side: the pad's column starts right under the plane chip,
- * so the plate stands to the left of the compass, level with the chip,
- * clear of both. */
-@media (max-height: 520px) {
-  .recentre { top: calc(12px + var(--compass-size) + 6px); right: calc(var(--compass-right) + var(--compass-size) + 6px); }
-}
+/* A phone on its side too: right under the compass, in the box the plane chip held there (the pad's column starts under
+ * it), so it stood left of the compass while the chip was there (owner, 2026-12-05: the chip went, the plane is a
+ * letter on the compass now). */
 .recentre--high { top: 12px; right: var(--compass-right); }
 .recentre:active { --fill: var(--hudplate-press); }
 .recentre:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
@@ -6551,7 +6548,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .app:has(.terrainview):not(:has(.instruments .hudpanel)) { --compass-size: var(--compass-full); }
 :root { --compass-ease: --compass-size 240ms cubic-bezier(0.2, 0.7, 0.2, 1); }
 .app {
-  --viewmenu-top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) + 6px);
+  --viewmenu-top: calc(12px + var(--compass-size) + 6px);
   --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px);
   --compass-reserve-full: calc(var(--compass-right) + var(--compass-full) + 8px);
 }
@@ -6561,7 +6558,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .viewmenu,
 .instruments .hudpanel { transition: var(--compass-ease); }
 .recentre,
-.viewmenu { --viewmenu-top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) + 6px); }
+.viewmenu { --viewmenu-top: calc(12px + var(--compass-size) + 6px); }
 .instruments .hudpanel { --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px); }
 /* A panel is new as it opens: it starts at the full compass's reserve, so it widens as the compass eases small. */
 @starting-style {
@@ -19291,7 +19288,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .liveswitch__line--kept { color: var(--warn); }
 .explorer__count { font-size: 9px; letter-spacing: 0.16em; color: #9fc3d3; }
 .explorer__count b { color: #fff; font-size: 11px; letter-spacing: 0.08em; }
-/* The plane: a letter on the compass's corner in first person; the button (as wide as the compass, 44px, its key under the word) elsewhere. */
+/* The plane: a letter on the compass's corner in every mode (hud/PlaneChip.tsx); the view menu's first button flips it. */
 .planeletter {
   position: absolute;
   right: 4px;

@@ -632,7 +632,7 @@ export default function App(): JSX.Element {
       <div ref={compassGuard} className="compassdock">
         {/* No HUD hides it too, so it draws nothing while out of sight (hud/noHud.ts). */}
         <Compass3D chunk={terrainOn} hidden={compassHidden || noHudNow} onTap={() => setViewMenuOpen((open) => !open)} />
-        {/* D-SPACE | I-SPACE under the compass, out of the way with it (hud/PlaneChip). */}
+        {/* D or I, the plane, on the compass's corner, out of the way with it (hud/PlaneChip). */}
         <PlaneChip hidden={compassHidden || noHudNow} />
       </div>
       {/* Back to the default view while a pan holds it off the cursor: under the plane chip, in the view menu's place (hud/RecentreButton). */}

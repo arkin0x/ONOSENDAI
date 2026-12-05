@@ -123,14 +123,14 @@ async function measure(html: string, w: number, h: number, touch: boolean, shot:
   const out = await tab.evaluate(() => {
     const box = (e: Element): Box => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom] }
     const card = box(document.querySelector('.terrain-sheet__card')!)
-    const rowOf = (name: string, row: Element, tabs: Element[]) => {
+    const rowOf = (name: string, tabs: Element[]) => {
       const tops = [...new Set(tabs.map((t) => Math.round(t.getBoundingClientRect().top)))]
       return { row: name, tops, oneLine: tops.length === 1 }
     }
     const rows = [
-      rowOf('the bag\'s tabs', document.querySelector('.terrain-sheet__tabs')!, [...document.querySelectorAll('.terrain-sheet__tab')]),
-      ...[...document.querySelectorAll('.bagitems__chiprow')].map((r) => rowOf('ITEMS\' chips', r, [...r.querySelectorAll('.bagitems__chip')])),
-      ...[...document.querySelectorAll('.terrain-sheet__body [role="tablist"]')].map((r) => rowOf(r.getAttribute('aria-label') ?? 'tabs', r, [...r.querySelectorAll('[role="tab"]')])),
+      rowOf('the bag\'s tabs', [...document.querySelectorAll('.terrain-sheet__tab')]),
+      ...[...document.querySelectorAll('.bagitems__chiprow')].map((r) => rowOf('ITEMS\' chips', [...r.querySelectorAll('.bagitems__chip')])),
+      ...[...document.querySelectorAll('.terrain-sheet__body [role="tablist"]')].map((r) => rowOf(r.getAttribute('aria-label') ?? 'tabs', [...r.querySelectorAll('[role="tab"]')])),
     ]
     const fit = [...document.querySelectorAll('.tabstrip--fit .tabstrip__tab')].map((t) => {
       const el = t as HTMLElement

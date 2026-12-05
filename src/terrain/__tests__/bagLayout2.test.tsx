@@ -87,9 +87,9 @@ const tabWords = (m: Mounted): string[] => m.all().filter((h) => has(h, 'terrain
 /** The words of a tab strip's tabs, by its accessible name. */
 const stripTabs = (m: Mounted, label: string): Host[] => {
   const list = m.all().find((h) => h.props.role === 'tablist' && h.props['aria-label'] === label)
-  return list ? m.all().filter((h) => h.props.role === 'tab' && String(h.props.id ?? '').length > 0 && isUnder(m, h, list)) : []
+  return list ? m.all().filter((h) => h.props.role === 'tab' && String(h.props.id ?? '').length > 0 && isUnder(h, list)) : []
 }
-const isUnder = (m: Mounted, h: Host, root: Host): boolean => {
+const isUnder = (h: Host, root: Host): boolean => {
   const walk = (n: Host | string): boolean => typeof n !== 'string' && (n === h || n.children.some(walk))
   return walk(root)
 }
@@ -288,7 +288,7 @@ describe('the words gone', () => {
     const mine = getPublicKey(sk)
     useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: mine } })
     const ev = finalizeEvent(messageInnerTemplate('their words', { x: 1n, y: 2n, z: 3n }, 0, 7), generateSecretKey()) as NostrEvent
-    const item: HeldItem = { rowKey: `${mine}/${ev.id}`, owner: mine, id: ev.id, type: 'message', name: 'their words', event: ev, author: ev.pubkey, verified: true, source: 'taken', place: { lookupId: 'l', bagId: 'b', at: { x: '1', y: '2', z: '3' }, plane: 0, height: 4 }, at: 7, text: 'their words' }
+    const item: HeldItem = { rowKey: `${mine}/${ev.id}`, owner: mine, id: ev.id, type: 'message', name: 'their words', event: ev, author: ev.pubkey, verified: true, source: 'taken', place: { lookupId: 'l', bagId: 'b', at: { x: '1', y: '2', z: '3' }, plane: 0, height: 4 }, from: { chestId: 'c'.repeat(64), chestName: 'Crate' }, at: 7, text: 'their words' }
     useInventory.setState({ owner: mine, items: { [item.id]: item }, storage: 'memory' })
     const m = await mountItemsAndBag({ open: 'loot' })
     try {

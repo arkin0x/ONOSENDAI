@@ -7,7 +7,7 @@
  *   - a placement from anywhere (the workshop's PLACE IT and PLACE from the inventory, chest AIM, the hotbar's PLACE):
  *     in VIEW, at VIEW's cursor; in MAIN, over MAIN at the spot its crosshair points at, with no VIEW and no session
  *     (store/mainPlace.ts; owner, 2026-12-05: "view mode is for VIEWING");
- *   - CREATE's PLACE (in place of BUILD): the same VIEW, with the PLACE chooser (OBJECT, MESSAGE, AUDIO, ITEM, CHEST,
+ *   - CREATE's BUILD: the same VIEW, with the BUILD chooser (OBJECT, MESSAGE, AUDIO, ITEM, CHEST,
  *     DOOR, SEED, BLUEPRINT and AGAIN) where the BUILD bar stood (hud/BuildBar.tsx);
  *   - MOVE, EDIT and ADD on a thing you placed: VIEW on that thing.
  * The Builder (store/useBuilder.ts) still does the work under the cards, as a quiet session: the build cursor is
@@ -35,7 +35,7 @@ import type { Position } from '../lib/space'
 interface PlacingState {
   /** The VIEW on screen was opened for a placement from MAIN: MAIN comes back when the placing session ends. */
   fromMain: boolean
-  /** The PLACE chooser was asked for (CREATE's PLACE), for the session about to begin. */
+  /** The BUILD chooser was asked for (CREATE's BUILD), for the session about to begin. */
   chooser: boolean
 }
 
@@ -82,7 +82,7 @@ export function openPlacingView(at?: Position, plane?: Plane, label: string = VI
 }
 
 /**
- * CREATE's PLACE: VIEW (at MAIN's crosshair from MAIN) and the PLACE chooser over it, or the chooser away again when
+ * CREATE's BUILD: VIEW (at MAIN's crosshair from MAIN) and the BUILD chooser over it, or the chooser away again when
  * a placing session with nothing lined up is on. Returns whether a session is on afterwards.
  */
 export function togglePlacing(): boolean {
@@ -131,7 +131,7 @@ useTerrain.subscribe((s, prev) => {
 })
 
 // A placing session ends with what it placed (hidden, canceled, or DONE on a copy lined up again): there is no mode to
-// stay in. The PLACE chooser keeps it, for the next thing or AGAIN, until it is closed; so does a door just sealed, for
+// stay in. The BUILD chooser keeps it, for the next thing or AGAIN, until it is closed; so does a door just sealed, for
 // what goes into the door's room next (useShards `deployInto`).
 useShards.subscribe((s, prev) => {
   const b = useBuilder.getState()

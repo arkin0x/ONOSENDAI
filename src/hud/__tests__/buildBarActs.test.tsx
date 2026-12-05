@@ -347,7 +347,7 @@ describe('the BUILD bar: RETURN TO AVATAR beside EXIT', () => {
   })
 })
 
-describe('PLACE HERE past the tour (store/placeSession.ts): the chooser where the BUILD bar stood', () => {
+describe('the BUILD chooser past the tour (store/placeSession.ts): where the BUILD bar stood, titled BUILD (owner, 2026-12-05)', () => {
   it('the same acts, BLUEPRINT and AGAIN, with the shared ✕ and no BUILD or EXIT; nothing while a deploy is lined up', async () => {
     useNewcomer.setState({ record: { seen: [] } })
     useBuilder.setState({ active: true, quiet: true })
@@ -357,7 +357,9 @@ describe('PLACE HERE past the tour (store/placeSession.ts): the chooser where th
     try {
       const labels = acts(bar).map(textOf)
       expect(labels).toEqual(['OBJECT', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT', 'AGAIN'])
-      expect(bar.says('PLACE HERE')).toBe(true)
+      expect(bar.says('BUILD')).toBe(true)
+      expect(bar.says('PLACE HERE')).toBe(false)
+      expect(bar.all().some((h) => h.props['aria-label'] === 'Build')).toBe(true)
       expect(bar.says('EXIT')).toBe(false)
       expect(bar.all().some((h) => h.props['aria-label'] === 'Build mode')).toBe(false)
       useShards.setState({ pending: { type: 'message', text: 'hi' } as never })

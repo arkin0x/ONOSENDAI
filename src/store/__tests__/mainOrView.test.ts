@@ -71,7 +71,10 @@ import { usePortals, walkAgainAfterPortal } from '../usePortals'
 import { useGoal } from '../useGoal'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode } from '../padMode'
-import { RETRY_MS, strandedInHop, strandedInWalk, watchMainOrView } from '../mainOrView'
+import { oldPadHeld, RETRY_MS, strandedInHop, strandedInWalk, useOldPadHeld, watchMainOrView } from '../mainOrView'
+import { setMenuOpen, toggleMenuOpen, useMenuOpen } from '../../hooks/useMenuOpen'
+import { pressView } from '../viewToggle'
+import { mountHook, settle } from '../../test/hookRoot'
 import { useWalk } from '../useWalk'
 import { useTryEye } from '../tryEye'
 import { useBuilder } from '../useBuilder'
@@ -381,5 +384,114 @@ describe('?mode=view on arrival wins over the watcher', () => {
     expect(currentPadMode()).toBe('terrain')
     expect(applyArrivalMode('view')).toBe(true)
     expect(currentPadMode()).toBe('view')
+  })
+})
+
+// Owner, 2026-12-05: "refresh > menu > close menu > old ui and then it zooms into first person and gets MAIN ui". The
+// watcher waited for the relays' check of the head (up to 15 s) with the old HOP pad on screen. Now it waits for the
+// saved chain only, and the old pad is not drawn while MAIN or VIEW is about to open (oldPadHeld, App).
+describe('past the tour the old pad never shows: a load, the menu opened and closed, Escape', () => {
+  /** The modes whose pad is the old one (the teaching list's). */
+  const OLD = ['hop', 'walk', 'build', 'scan']
+  /** App's menu and its pad, as App reads them: the menu open or shut, and whether the pad is held back. */
+  const harness = () => mountHook(() => { const [open] = useMenuOpen(false); return { open, held: useOldPadHeld() } }, {})
+  let h: ReturnType<typeof harness> | null = null
+  /** The old pad on screen now: the pad in an old mode and not held back. Checked after every step. */
+  const steps: string[] = []
+  const look = async (step: string): Promise<void> => {
+    await settle()
+    const shown = OLD.includes(currentPadMode()) && !h!.current().held
+    steps.push(`${step}: ${currentPadMode()}${h!.current().held ? ' (held)' : ''}`)
+    expect(shown, `${step}: the old ${currentPadMode()} pad on screen (${steps.join(', ')})`).toBe(false)
+  }
+  afterEach(async () => { vi.useRealTimers(); await h?.unmount(); h = null; steps.length = 0; setMenuOpen(false) })
+
+  it('MAIN: the menu opened and closed before the chain is in, then after; Escape and M too; every step checked', async () => {
+    arm(true)
+    h = harness()
+    await look('loaded, the chain not in')
+    expect(currentPadMode()).toBe('hop')
+    setMenuOpen(true)
+    await look('menu opened')
+    expect(h.current().open).toBe(true)
+    setMenuOpen(false)
+    await look('menu closed')
+    release()
+    await flush()
+    await look('the chain in')
+    expect(currentPadMode()).toBe('terrain')
+    setMenuOpen(true)
+    await look('menu opened in MAIN')
+    // Escape folds the menu as its close does (App useEscape('menu')).
+    setMenuOpen(false)
+    await look('menu closed by Escape in MAIN')
+    toggleMenuOpen()
+    await look('M opens it')
+    toggleMenuOpen()
+    await look('M closes it')
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('VIEW: the menu opened and closed, Escape and M, stays VIEW; back to MAIN with VIEW again', async () => {
+    arm()
+    h = harness()
+    await flush()
+    await look('loaded')
+    expect(pressView()).toBe('view')
+    await look('VIEW')
+    setMenuOpen(true)
+    await look('menu opened in VIEW')
+    setMenuOpen(false)
+    await look('menu closed in VIEW')
+    toggleMenuOpen()
+    await look('M opens it in VIEW')
+    toggleMenuOpen()
+    await look('M closes it in VIEW')
+    expect(currentPadMode()).toBe('view')
+    pressView()
+    await flush()
+    await look('VIEW again')
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('MAIN closing into HOP (a respawn, X with nothing to stop): held back until MAIN opens again', async () => {
+    vi.useFakeTimers()
+    arm()
+    h = harness()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(currentPadMode()).toBe('terrain')
+    useCyberspace.setState({ walking: false })
+    useTerrain.setState({ active: false })
+    expect(currentPadMode()).toBe('hop')
+    expect(oldPadHeld()).toBe(true)
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('a try refused (MAIN would not open) gives the old pad back as the way on, never no controls', async () => {
+    vi.useFakeTimers()
+    field.ready = false
+    arm()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(currentPadMode()).toBe('hop')
+    expect(oldPadHeld()).toBe(false)
+    field.ready = true
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('terrain')
+    expect(oldPadHeld()).toBe(false)
+  })
+
+  it('the teaching list keeps its HOP pad: nothing held', () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    expect(currentPadMode()).toBe('hop')
+    expect(oldPadHeld()).toBe(false)
+  })
+
+  it('the default start waits for the saved chain only, not the relays\' check of the head', async () => {
+    useCyberspace.setState({ selfCheck: { pubkey: S().identity.pubkey, status: 'checking' } as never })
+    stop = watchMainOrView()
+    for (let i = 0; i < 40 && currentPadMode() !== 'terrain'; i++) await new Promise((r) => setTimeout(r, 5))
+    expect(S().selfCheck.status).toBe('checking')
+    expect(currentPadMode()).toBe('terrain')
   })
 })

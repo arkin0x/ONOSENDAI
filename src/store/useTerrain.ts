@@ -731,6 +731,10 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const inv = get().inventory
     const at = slot ?? inv.slot
     if (at < 0 || at >= HOTBAR_SLOTS) return
+    // The same guards as TO SLOT (toSlot below): not before the saved hotbar is read (the read would put it back as it
+    // was), and not over typed slots a later build kept (a block in one would push its typed thing off the bar).
+    if (!fieldLoaded(terrainSession)) { get().say(HOTBAR_LOADING); return }
+    if (terrainSession && slotsFromNewer(terrainSession.owner)) { get().say(HOTBAR_NEWER); return }
     // Slot 1 holds the Compiler for good once it is made (owner, 2026-11-27), and the charges keep theirs.
     if (isCompiler(inv.hotbar[at])) { get().say('Slot 1 holds the Compiler.'); return }
     if (isQuarry(inv.hotbar[at])) { get().say(`Slot ${at + 1} holds the Quarry Charges.`); return }

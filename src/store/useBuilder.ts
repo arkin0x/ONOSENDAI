@@ -523,7 +523,10 @@ useShards.subscribe((s, prev) => {
   // this reads that as the deploy ending.
   if (s.pending !== null && s.deployStatus === 'done' && prev.deployStatus === 'working') {
     const w = useBuilder.getState()
-    if (!w.active || (w.via === 'deploy' && !w.leftAvatar && !w.quiet)) {
+    // Over MAIN no session runs (store/mainPlace.ts), and the copy stays under its cards as it does in VIEW: AGAIN
+    // is the deploy's own there, until DONE (found in review of #1147: a real HIDE over MAIN stood it down).
+    const overMain = useCyberspace.getState().placeAim !== null
+    if ((!w.active && !overMain) || (w.active && w.via === 'deploy' && !w.leftAvatar && !w.quiet)) {
       useShards.setState({ pending: null, placedLast: null })
       return
     }

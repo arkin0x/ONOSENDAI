@@ -165,6 +165,57 @@ describe('a DOOR made from MAKE in MAIN (review of #1147)', () => {
     expect(inRoom(far, room.at, room.height)).toBe(false)
   })
 
+  it('another identity: the sealed door\'s room height held in MAIN, and AGAIN, go with the switch, and nothing is drawn', async () => {
+    const was = { ...C().identity }
+    try {
+      openBagOnMake()
+      makeTile('door')
+      S().setDeployHeight(HEIGHT)
+      S().placeChest()
+      const lock = forgeKey('Silver Key')
+      await S().sealPlacedChest({ name: 'North Door', lock: { pubkey: lock.itemPubkey, label: lock.name }, requires: 'the Silver Key', contents: [] })
+      expect(S().deployInto).toBe(HEIGHT)
+      await tick()
+      expect(drawn()).toHaveLength(1)
+      useCyberspace.setState({ identity: { pubkey: 'c3'.repeat(32), npub: 'npub-other' } })
+      expect(S().deployInto).toBeNull()
+      expect(S().placedLast).toBeNull()
+      expect(drawn()).toEqual([])
+    } finally {
+      useCyberspace.setState({ identity: was })
+    }
+  })
+
+  it('another identity after DONE over MAIN: AGAIN is gone, and mid-placement the copy lined up stands down', async () => {
+    const was = { ...C().identity }
+    try {
+      openBagOnMake()
+      makeTile('message')
+      S().startDeployMessage('only mine')
+      expect(C().placeAim).not.toBeNull()
+      await S().deploy()
+      expect(S().deployError).toBeNull()
+      // The copy lined up again over MAIN, with AGAIN kept.
+      expect(S().pending).toMatchObject({ type: 'message', text: 'only mine' })
+      expect(S().placedLast).not.toBeNull()
+      useCyberspace.setState({ identity: { pubkey: 'c3'.repeat(32), npub: 'npub-other' } })
+      expect(S().pending).toBeNull()
+      expect(S().placedLast).toBeNull()
+      expect(C().placeAim).toBeNull()
+      // Back as the first identity, placed and DONE: the switch still takes AGAIN.
+      useCyberspace.setState({ identity: was })
+      makeTile('message')
+      S().startDeployMessage('only mine again')
+      await S().deploy()
+      useShards.getState().cancelDeploy(false)
+      expect(S().placedLast).not.toBeNull()
+      useCyberspace.setState({ identity: { pubkey: 'c3'.repeat(32), npub: 'npub-other' } })
+      expect(S().placedLast).toBeNull()
+    } finally {
+      useCyberspace.setState({ identity: was })
+    }
+  })
+
   it('nothing is drawn in MAIN while nothing is being placed', () => {
     useShards.setState({ mine: [] })
     expect(roomsShown(false, null, null)).toBe(false)

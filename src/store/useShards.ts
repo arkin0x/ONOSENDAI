@@ -6156,7 +6156,10 @@ export const useShards = create<ShardsState>((set, get) => {
           // started, as its spot was; the bar itself is left as it stands.
           // The bag controls are the bag's just written here, so moving into
           // a region with no bag of yours resets them (seedDeployBag).
-          const again = repeatable(pending) ? againOf(pending) : null
+          // Another identity since it set out: it lands, but nothing of the old identity is lined up again or kept
+          // for AGAIN (review of #1147: an item's copy carries its forged keypair).
+          const switched = cyber().identity.pubkey !== owner
+          const again = !switched && repeatable(pending) ? againOf(pending) : null
           const s = get()
           const placedLast: PlacedLast | null = again
             ? {
@@ -6164,7 +6167,7 @@ export const useShards = create<ShardsState>((set, get) => {
               settings: { deployHeight: chosen, deployHeightAuto: s.deployHeightAuto, deployUnit, deployUp, deploySpin, deployTurn: [...deployTurn] as Turns, deployFollow: s.deployFollow, deployLink },
               step: cs.buildStep, spot, count: s.placedLast?.pending === pending ? s.placedLast.count + 1 : 1,
             }
-            : s.placedLast
+            : switched ? null : s.placedLast
           // A room's settings are the room's: left out of it, the next placement starts as any other.
           // Fresh controls name no bag, so the bar seeds them from your bag under the cursor, if any (seedDeployBag).
           const bag = again ? (into ? { ...freshBag(deployHeight), deployBagFrom: null } : { ...bagStart(settings, deployHeight), deployBagFrom: ownBagIn(s.mine, regionOf(at, plane, deployHeight)) }) : {}
@@ -6856,6 +6859,13 @@ function followIdentity(tries = 0): void {
     const closes = selectedSecret !== null && left.some((d) => d.eventId === selectedSecret) && !mine.some((d) => d.eventId === selectedSecret)
     useShards.setState(closes ? { mine, selectedSecret: null } : { mine })
     claim(owner)
+    // What AGAIN would place, and the room a sealed door holds the next placement to, were the old identity's: an
+    // item's copy carries its forged keypair, so the next identity could hide the old one's item (review of #1147).
+    // Both go with a switch, a session on or not, MAIN or VIEW; a copy of it lined up stands down quietly first
+    // (asked before placedLast goes, which is how a copy is told). A placement already on its way finishes.
+    const sh = useShards.getState()
+    if (copyLinedUp(sh)) sh.cancelDeploy()
+    if (useShards.getState().placedLast !== null || useShards.getState().deployInto !== null) useShards.setState({ placedLast: null, deployInto: null })
   })
   // The room a placement joins follows the build cursor (syncRoomSnap).
   useCyberspace.subscribe((s, prev) => {

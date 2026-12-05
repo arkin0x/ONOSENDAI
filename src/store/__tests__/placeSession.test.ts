@@ -56,7 +56,7 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode } from '../padMode'
 import { pressView } from '../viewToggle'
 import { usePlacing } from '../placeSession'
-import { againName } from '../useShards'
+import { againName, copyLinedUp } from '../useShards'
 import { useTerrain } from '../useTerrain'
 import { moveDirection } from '../../lib/moves'
 import { donePlacing, useStash } from '../../hud/stash'
@@ -171,6 +171,64 @@ describe('AGAIN in VIEW, as in MAIN (review of #1147)', () => {
     makeTile('again')
     expect(useShards.getState().pending).toMatchObject({ type: 'message', text: 'meet at the skyway' })
     expect(B().quiet).toBe(true)
+  })
+})
+
+describe('AGAIN is one identity\'s (review of #1147)', () => {
+  const other = 'c3'.repeat(32)
+  let was: { pubkey: string; npub: string }
+  beforeEach(() => { was = { ...S().identity } })
+  afterEach(() => { useCyberspace.setState({ identity: was }) })
+
+  /**
+   * MAKE's MESSAGE in VIEW, placed with HIDE: its copy lined up again for AGAIN. (A key is never lined up again, being
+   * one item; what AGAIN carries is what any repeatable placement carries, hidden audio's file key among them.)
+   */
+  async function placeOne(): Promise<void> {
+    S().viewAt(away(), S().plane, VIEW_FOCUS_LABEL)
+    openBagOnMake()
+    makeTile('message')
+    useShards.getState().startDeployMessage('only mine')
+    expect(B().quiet).toBe(true)
+    S().moveCursor(moveDirection(S().axes(), 'up'))
+    await useShards.getState().deploy()
+    expect(useShards.getState().deployError).toBeNull()
+  }
+
+  it('after DONE: another identity finds no AGAIN, so the old one\'s placement cannot be placed again', async () => {
+    await placeOne()
+    donePlacing()
+    expect(B().active).toBe(false)
+    expect(useShards.getState().placedLast?.pending).toMatchObject({ type: 'message', text: 'only mine' })
+    useCyberspace.setState({ identity: { pubkey: other, npub: 'npub-other' } })
+    expect(useShards.getState().placedLast).toBeNull()
+    expect(againName(useShards.getState())).toBeNull()
+  })
+
+  it('mid-session, the copy lined up: the switch stands it down and AGAIN goes with it', async () => {
+    await placeOne()
+    expect(B().active).toBe(true)
+    expect(useShards.getState().pending).toMatchObject({ type: 'message', text: 'only mine' })
+    useCyberspace.setState({ identity: { pubkey: other, npub: 'npub-other' } })
+    expect(useShards.getState().pending).toBeNull()
+    expect(useShards.getState().placedLast).toBeNull()
+    expect(B().active).toBe(false)
+    // The copy was placed already: it is never kept as a draft for the next identity's composer.
+    expect(useBuilder.getState().messageDraft).toBeNull()
+  })
+
+  it('a switch while one is on its way: refused, it is never lined up again as a copy nor kept for AGAIN', async () => {
+    S().viewAt(away(), S().plane, VIEW_FOCUS_LABEL)
+    openBagOnMake()
+    makeTile('message')
+    useShards.getState().startDeployMessage('on its way')
+    S().moveCursor(moveDirection(S().axes(), 'up'))
+    const going = useShards.getState().deploy()
+    useCyberspace.setState({ identity: { pubkey: other, npub: 'npub-other' } })
+    await going
+    expect(useShards.getState().deployError).toMatch(/switched identity/)
+    expect(useShards.getState().placedLast).toBeNull()
+    expect(copyLinedUp(useShards.getState())).toBe(false)
   })
 })
 

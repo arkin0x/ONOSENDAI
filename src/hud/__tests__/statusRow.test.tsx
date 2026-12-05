@@ -144,7 +144,7 @@ describe('the chip in the row: one size in every state', () => {
     const m = await mount(createElement(ChainExplorer))
     tap(byClass(m, 'explorer__toggle--compact')[0])
     await settled()
-    expect(m.says('WHO SEES WHAT YOU DO')).toBe(true)
+    expect(m.says('ACTIONS ARE NOT PUBLISHED')).toBe(true)
     expect(m.says('3 / 3')).toBe(true)
     await m.unmount()
   })
@@ -305,7 +305,17 @@ describe('LOCAL and LIVE where the chain chip is not drawn', () => {
     const m = await mount(createElement(LiveChip))
     ;(byClass(m, 'statchip--live')[0].props.onClick as (e: unknown) => void)({ detail: 0 })
     await settled()
-    expect(m.says('WHO SEES WHAT YOU DO')).toBe(true)
+    expect(m.says(useCyberspace.getState().live ? 'ACTIONS ARE PUBLIC' : 'ACTIONS ARE NOT PUBLISHED')).toBe(true)
+    await m.unmount()
+  })
+
+  it('the head says ACTIONS ARE PUBLIC when LIVE and ACTIONS ARE NOT PUBLISHED when LOCAL', async () => {
+    useCyberspace.setState({ live: true })
+    const m = await mount(createElement(LiveSwitch))
+    expect(m.says('ACTIONS ARE PUBLIC')).toBe(true)
+    expect(m.says('WHO SEES WHAT YOU DO')).toBe(false)
+    useCyberspace.setState({ live: false }); await settled()
+    expect(m.says('ACTIONS ARE NOT PUBLISHED')).toBe(true)
     await m.unmount()
   })
 

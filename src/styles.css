@@ -12942,7 +12942,7 @@ a.feed__act { text-decoration: none; }
    the hotbar stands down while SCAN is on (terrain/Hotbar.tsx ViewHotbar), so the band is free and the same size at
    every width and for every pointer. On the row's own nine columns and gaps: down in column 1, the height in 2 to 6,
    up in 7, the SCAN button in 8 and 9 over the lit VIEW and under the SCAN visor; turning SCAN on or off moves nothing. The status line stands on NUDGE's row between GOAL and
-   the visor (no fly buttons in SCAN), the pay terms between the two rows. The house chamfer and the plate's fill, SCAN's
+   the visor (no fly buttons in SCAN), the pay terms over the visor. The house chamfer and the plate's fill, SCAN's
    purple for the line. Only with VIEW's row: a folded pad folds these with it. */
 :root { --scanorbs-edge: 0 0 1px #000, 0 0 2px rgba(0, 0, 0, 0.95), 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.6); }
 .scanorbs {
@@ -13011,14 +13011,17 @@ a.feed__act { text-decoration: none; }
   color: #fff;
   text-shadow: var(--scanorbs-edge);
 }
-.scanorbs__value b { font-size: 11px; line-height: 13px; font-weight: 700; letter-spacing: 0.08em; }
+.scanorbs__value b { font-size: 11px; line-height: 12px; font-weight: 700; letter-spacing: 0.08em; }
 .scanorbs__value b,
 .scanorbs__tags { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.scanorbs__tag { font-size: 9px; line-height: 12px; font-weight: 600; letter-spacing: 0.08em; }
+/* The tags' own line box at the tags' size, so the two lines measure 23px and sit centred clear of the MAX line. */
+.scanorbs__tags { font-size: 9px; line-height: 11px; }
+.scanorbs__tag { font-size: 9px; line-height: 11px; font-weight: 600; letter-spacing: 0.08em; }
 .scanorbs__tag + .scanorbs__tag::before { content: '\00b7'; margin: 0 0.5em; }
-/* At the top of the range only: the two lines above stay centred on the plate while it is empty. */
-.scanorbs__max { height: 10px; font-size: 8px; line-height: 10px; font-weight: 700; letter-spacing: 0.12em; }
-.scanorbs__max:empty { display: none; }
+/* At the top of the range only, pinned to the plate's bottom edge out of the flow: the two lines above stay centred
+   and never move when it comes or goes (review of #1132). */
+.scanorbs__value { position: relative; }
+.scanorbs__max { position: absolute; left: 0; right: 0; bottom: 1px; height: 9px; font-size: 8px; line-height: 9px; font-weight: 700; letter-spacing: 0.12em; text-align: center; }
 /* SCAN, the one button that runs a scan: lit, solid purple with dark words, as the lit VIEW under it is solid amber,
    so it never reads as the visor's switched-off twin (the visor over it is SCAN's see-through toggle). HOSAKA's solid
    blue at a height HOSAKA computes (it sells), white-lined when armed (the second press pays). While a scan runs it is
@@ -13097,6 +13100,21 @@ a.feed__act { text-decoration: none; }
   translate: var(--hud-skew, 0) 0;
 }
 .app:has(.terraindock--view):has(.scanorbs, .deploybar) .hosaka-pulse { display: none; }
+/* MAIN's layout, and VIEW with its pad folded (no row, the hotbar alone): its own place over the menu button is the
+   hotbar's left end there (review of #1132: 21px over slots 1 and 2 on a phone). Over the hotbar's left end instead,
+   one gap up, clear of the bar, of VIEW's line over it, and of the stick, which stands right of it. */
+.app:has(.terrainview, .terrain-viewbar):not(:has(.terraindock--view)) .hosaka-pulse {
+  left: calc(50% - var(--dock-w, calc(9 * min(42px, calc((100vw - 28px) / 9)) + 16px)) / 2);
+  bottom: calc(var(--dock-top, calc(max(6px, env(safe-area-inset-bottom, 0px)) + 49px + max(44px, min(42px, calc((100vw - 28px) / 9))))) + 8px);
+  width: 44px;
+  height: auto;
+  aspect-ratio: 308 / 334;
+  translate: var(--hud-skew, 0) 0;
+}
+/* VIEW's hotbar carries its line over the slots (terrain/Hotbar.tsx ViewLine, 18px and a 4px gap). */
+.app:has(.terrain-viewbar):not(:has(.terraindock--view, .terrainview)) .hosaka-pulse {
+  bottom: calc(max(6px, env(safe-area-inset-bottom, 0px)) + 49px + max(44px, min(42px, calc((100vw - 28px) / 9))) + 22px + 8px);
+}
 
 /* ---------- LOSING SYNC ----------
  *
@@ -14344,9 +14362,11 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .cloud__topup-form .payterms, .offer__body .payterms { margin: 0; }
 .payterms--scene { margin: 0; color: rgba(255, 255, 255, 0.78); font-weight: 600; text-shadow: var(--scanorbs-edge); }
 .payterms--scene a:hover, .payterms--scene a:focus-visible { color: #fff; }
-/* SCAN's pay terms, between VIEW's row and NUDGE's row, centred on the controls (hud/ScanControls.tsx). The room is
-   kept when empty, so the line coming at a HOSAKA height moves nothing; only the words take a tap. */
-.scanorbs__terms { position: absolute; left: 0; right: 0; bottom: calc(100% + 7px); height: 12px; white-space: nowrap; text-align: center; }
+/* SCAN's pay terms (hud/ScanControls.tsx). The room is kept when empty, so the line coming at a HOSAKA height moves
+   nothing; only the words take a tap. */
+/* Over the SCAN visor, right-aligned, one gap up: NUDGE's row comes down onto the controls now (owner, 2026-12-05), so
+   there is no room between the rows; the HOSAKA mark's place there is free in SCAN, and NUDGE opens its pad on the left. */
+.scanorbs__terms { position: absolute; right: 0; bottom: calc(var(--nudge-bottom, 103px) - var(--hotbar-bottom, 55px) + 44px + 6px); height: 12px; white-space: nowrap; text-align: right; }
 .scanorbs__terms .payterms { display: inline-block; }
 
 /* ---------- Search under a list of shards (hud/ui/SearchField.tsx) ----------
@@ -19019,9 +19039,13 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   --dock-bottom: max(6px, env(safe-area-inset-bottom, 0px));
   --dock-w: calc(9 * var(--dock-slot) + 8 * var(--dock-gap));
   --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px);
-  /* NUDGE and GOAL over the hotbar and its line, whether the hotbar is shown or not (a placement, SCAN, a VIEW not
-     opened from MAIN): one height, so nothing moves when it comes or goes (review of #1109). */
-  --nudge-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + 26px);
+  /* The gap the hotbar keeps over the bottom row (5px a finger, 8px a mouse). */
+  --dock-rise: calc(var(--hotbar-bottom) - var(--dock-bottom) - var(--dock-row));
+  /* NUDGE and GOAL over the hotbar with the same gap the hotbar keeps over the row (owner, 2026-12-05: "why is there so
+     much space above the hotbar? that space should not be there. bring the nudge row of buttons down"; it was 26px,
+     room for VIEW's line, which now stands over NUDGE's row), whether the hotbar is shown or not (a placement, SCAN, a
+     VIEW not opened from MAIN): one height, so nothing moves when it comes or goes (review of #1109). */
+  --nudge-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + var(--dock-rise));
 }
 .app .touchops.touchops--viewdock {
   right: auto;
@@ -19294,7 +19318,11 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
-.scanvisor.is-on { --border-c: #b278ff; color: #fff; --fill: rgba(120, 60, 220, 0.42); }
+/* On: the dark HUD plate with a bright purple line and a purple icon (review of #1132). Only the button that runs the scan
+   (hud/ScanControls.tsx .scanorb) is solid, as only VIEW is solid amber; a filled visor read as a second lit SCAN over
+   a pale scene. */
+.scanvisor.is-on { --border-c: #c7a0ff; --border-w: 2px; color: #fff; --fill: var(--hudplate-fill, rgba(4, 10, 16, 0.82)); }
+.scanvisor.is-on svg { color: #b88cff; }
 .scanvisor:focus-visible { --border-w: 2px; --border-c: #fff; }
 
 /* ---- The hotbar takes anything (terrain/Hotbar.tsx, terrain/SlotStrip.tsx, store/hotbarPlace.ts) ----
@@ -19472,12 +19500,12 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 /* No room beside the bar on a phone: PLACE HERE over its right end. */
 @media (max-width: 699px) {
-  .terrain-placehere { left: auto; right: 0; top: auto; bottom: calc(100% + 26px); translate: none; }
+  .terrain-placehere { left: auto; right: 0; top: auto; bottom: calc(100% + var(--dock-rise, 5px)); translate: none; }
 }
 /* The slot menu over every MAIN control while it is open: the right thumb's column stands over the bar's middle. */
 .terrain-hotbar:has(> .slotmenu) { z-index: 4; }
 /* With the hotbar in VIEW, NUDGE and GOAL (and the pad NUDGE opens) stand a row higher, over the bar and its line. */
-.app:has(.terrain-viewbar) { --nudge-bottom: calc(var(--hotbar-bottom, calc(var(--dock-bottom) + var(--dock-row) + 5px)) + max(44px, var(--dock-slot)) + 26px); }
+.app:has(.terrain-viewbar) { --nudge-bottom: calc(var(--hotbar-bottom, calc(var(--dock-bottom) + var(--dock-row) + 5px)) + max(44px, var(--dock-slot)) + var(--dock-rise, 5px)); }
 
 /* ---- hud-style-3: VIEW on MAIN's frame and the HUD plate (owner, 2026-12-03) ----
    VIEW keeps MAIN's layout with a mouse as with a finger (hooks/useViewTouch.ts useViewDock: the row on MAIN's slots,
@@ -19524,6 +19552,18 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   }
 }
 .app:has(.terraindock--view) .terrain-viewbar { bottom: var(--hotbar-bottom); translate: var(--hud-skew) 0; }
+/* VIEW's line (a slot that works only in first person, PLACE HERE with nothing typed; terrain/Hotbar.tsx sayInView,
+   3 s) no longer takes room between the hotbar and NUDGE's row (owner, 2026-12-05: "bring the nudge row of buttons
+   down"): out of the flow, one gap over NUDGE's row, right of where NUDGE opens its pad and left of the HOSAKA mark's
+   place over SCAN, growing up from there. */
+.app:has(.terraindock--view) .terrain-viewbar .terrain-viewline {
+  position: absolute;
+  left: calc(3 * 44px + 8px);
+  right: 52px;
+  bottom: calc(100% + var(--dock-rise) + 44px + 6px);
+  min-height: 0;
+  pointer-events: none;
+}
 .app:has(.terraindock--view) .terrain-viewbar .terrain-hotbar { --terrain-slot: var(--dock-slot); gap: var(--dock-gap); }
 /* Each button's key in its corner, with a mouse (a phone has no keys): X on RECALL, V on VIEW. */
 @media (hover: hover) and (pointer: fine) {
@@ -19723,14 +19763,14 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { width: calc(2 * var(--dock-slot) + var(--dock-gap)); min-width: 76px; padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
 }
 @media (min-width: 700px) and (max-width: 779px) {
-  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { left: auto; right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap)); top: auto; bottom: calc(100% + 26px); translate: none; width: calc(2 * var(--dock-slot) + var(--dock-gap)); padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
+  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { left: auto; right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap)); top: auto; bottom: calc(100% + var(--dock-rise, 5px)); translate: none; width: calc(2 * var(--dock-slot) + var(--dock-gap)); padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
 }
 @media (min-width: 1101px) and (max-width: 1439px) {
   .app:has(.hud__col) .terrain-viewbar .terrain-placehere {
     left: auto;
     right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap));
     top: auto;
-    bottom: calc(100% + 26px);
+    bottom: calc(100% + var(--dock-rise, 5px));
     translate: none;
     width: calc(2 * var(--dock-slot) + var(--dock-gap));
     padding: 0 4px;

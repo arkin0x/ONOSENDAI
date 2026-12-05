@@ -26,7 +26,7 @@ if (!HAVE_CHROMIUM) console.warn('desktopTouchLayout: Playwright Chromium is not
 const slot = (n: number, cls = ''): string => `<button class="terrain-slot${cls}"><span class="terrain-slot__num">${n}</span><span class="terrain-slot__count"></span></button>`
 
 /** MAIN's bottom: the hotbar, the right thumb's column (the distance shown), the walk pad, JUMP and DOWN, the bottom row. */
-function page(touch: boolean, menu: boolean): string {
+function page(touch: boolean, menu: boolean, pulse = false): string {
   const slots = [slot(1, ' terrain-slot--compiler'), slot(2, ' is-on'), ...[3, 4, 5, 6, 7, 8, 9].map((n) => slot(n))].join('')
   const root = menu ? '--hud-cover-l: 336px; --hud-cover-r: 316px; --terrain-keys-h: 33px;' : '--terrain-keys-h: 14px;'
   return `<!doctype html><html style="${root}"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CSS}</style></head><body>`
@@ -43,23 +43,25 @@ function page(touch: boolean, menu: boolean): string {
     + `<div class="terraindock${touch ? ' terraindock--touch' : ''}"></div>`
     + '</div>'
     + '<div><div class="touchpad touchpad--mode-walk touchpad--terrain"><span class="walkstick-slot"><div class="walkstick-home walkstick-home--keys is-terrain"><span class="walkstick-home__caps"><span class="walkstick-home__cap walkstick-home__cap--w">W</span><span class="walkstick-home__cap walkstick-home__cap--a">A</span><span class="walkstick-home__cap walkstick-home__cap--s">S</span><span class="walkstick-home__cap walkstick-home__cap--d">D</span></span><span class="walkstick-home__word">MOVE</span></div></span></div></div>'
+    // HOSAKA's mark while a job computes (hud/HosakaPulse.tsx), when asked for.
+    + (pulse ? '<img class="hosaka-pulse" alt="HOSAKA job in progress" width="308" height="334">' : '')
     + '<div><div class="walkside"><button class="touchpad__key touchpad__key--jump"><span class="touchpad__sub">JUMP</span><span class="touchpad__keyhint">SPACE</span></button><button class="touchpad__key touchpad__key--down"><span class="touchpad__sub">DOWN</span><span class="touchpad__keyhint">C</span></button></div></div>'
     + '</div></body></html>'
 }
 
-interface Seen { thumbs: number; overlaps: string[] }
+interface Seen { thumbs: number; overlaps: string[]; mark: { shown: boolean; onScreen: boolean; meets: string[] } | null }
 
 describe.skipIf(!HAVE_CHROMIUM)('MAIN\'s bottom on a desktop with a touch screen, in a real browser', () => {
   let browser: Browser
   beforeAll(async () => { browser = await chromium.launch() }, 30_000)
   afterAll(async () => { await browser?.close() })
 
-  const look = async (viewport: { width: number; height: number }, touch: boolean, menu: boolean, phone = false): Promise<Seen> => {
+  const look = async (viewport: { width: number; height: number }, touch: boolean, menu: boolean, phone = false, pulse = false): Promise<Seen> => {
     const ctx = await browser.newContext({ viewport, isMobile: phone, hasTouch: phone })
     try {
       const p = await ctx.newPage()
       await p.route('**/*', (r) => r.abort())
-      await p.setContent(page(touch, menu))
+      await p.setContent(page(touch, menu, pulse))
       return await p.evaluate(() => {
         const shown = (e: Element): boolean => {
           const s = getComputedStyle(e)
@@ -74,7 +76,13 @@ describe.skipIf(!HAVE_CHROMIUM)('MAIN\'s bottom on a desktop with a touch screen
         const overlaps: string[] = []
         for (const a of thumbs) for (const b of [...bar, ...tools]) if (meet(a.r, b.r)) overlaps.push(`${a.name} on ${b.name}`)
         for (const a of tools) for (const b of bar) if (meet(a.r, b.r)) overlaps.push(`${a.name} on ${b.name}`)
-        return { thumbs: thumbs.length, overlaps }
+        const markEl = document.querySelector('.hosaka-pulse')
+        const mark = markEl ? (() => {
+          const r = markEl.getBoundingClientRect()
+          const all = [...thumbs, ...tools, ...bar]
+          return { shown: shown(markEl), onScreen: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, meets: all.filter((x) => meet(r, x.r)).map((x) => x.name) }
+        })() : null
+        return { thumbs: thumbs.length, overlaps, mark }
       })
     } finally {
       await ctx.close()
@@ -97,6 +105,17 @@ describe.skipIf(!HAVE_CHROMIUM)('MAIN\'s bottom on a desktop with a touch screen
     expect(seen.thumbs).toBe(0)
     expect(seen.overlaps).toEqual([])
   }, 30_000)
+
+  // HOSAKA's mark in MAIN (review of #1132: 21px over slots 1 and 2 at 412 and 360 wide, where it stood over the menu
+  // button): over the hotbar's left end, clear of the bar, the right thumb's column, JUMP, DOWN and the stick.
+  for (const [w, h, phone] of [[360, 800, true], [412, 915, true], [840, 1000, true], [844, 390, true], [1000, 800, false], [1280, 800, false]] as const) {
+    it(`MAIN at ${w}x${h}${phone ? ', a finger' : ', a mouse'}: the HOSAKA mark on screen and on nothing`, async () => {
+      const seen = await look({ width: w, height: h }, phone, false, phone, true)
+      expect(seen.mark?.shown).toBe(true)
+      expect(seen.mark?.onScreen).toBe(true)
+      expect(seen.mark?.meets).toEqual([])
+    }, 30_000)
+  }
 
   for (const [w, h] of [[360, 740], [412, 915], [844, 390]] as const) {
     it(`a phone at ${w}x${h} keeps its layout: nothing on anything`, async () => {

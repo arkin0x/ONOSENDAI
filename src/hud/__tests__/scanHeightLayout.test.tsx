@@ -72,7 +72,7 @@ import { ViewFlyButtons } from '../ViewFlyButtons'
 import { ChatDock } from '../ChatDock'
 import { ScanControls } from '../ScanControls'
 import { HosakaPulse } from '../HosakaPulse'
-import { ViewHotbar } from '../../terrain/Hotbar'
+import { ViewHotbar, useViewLine } from '../../terrain/Hotbar'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useScan } from '../../store/useScan'
@@ -101,6 +101,8 @@ type Box = { name: string; l: number; t: number; r: number; b: number }
 let browser: Browser | null = null
 /** VIEW with SCAN off (the hotbar up) and on. */
 let viewMarkup = ''
+/** VIEW with its line saying something (terrain/Hotbar.tsx sayInView). */
+let viewLineMarkup = ''
 let scanMarkup = ''
 /** SCAN on with a long failure on the status line. */
 let scanErrorMarkup = ''
@@ -109,6 +111,10 @@ let scanHosakaMarkup = ''
 /** VIEW and SCAN while HOSAKA computes: its mark up. */
 let viewPulseMarkup = ''
 let scanPulseMarkup = ''
+/** VIEW with its pad folded (no row: App draws no TouchControls) while HOSAKA computes, the CONTROLS chip up. */
+let foldedPulseMarkup = ''
+/** SCAN at the top of this device's range: DEVICE MAX on the plate. */
+let scanTopMarkup = ''
 
 const draw = (): string => [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons, ScanControls, HosakaPulse].map((c) => renderToString(createElement(c))).join('')
 
@@ -126,6 +132,9 @@ beforeAll(async () => {
   useCyberspace.setState({ cursor: { ...s.cursor, x: s.cursor.x + 4n } })
   useNewcomer.setState({ record: { seen: [] } })
   viewMarkup = draw()
+  useViewLine.setState({ words: 'TOOLS AND BLOCKS WORK IN FIRST PERSON' })
+  viewLineMarkup = draw()
+  useViewLine.setState({ words: null })
   useScan.getState().enter()
   if (!useScan.getState().active) throw new Error('SCAN did not come on')
   useScan.getState().setHeight(13)
@@ -133,6 +142,10 @@ beforeAll(async () => {
   useScan.setState({ result: { kind: 'failed', height: 13, message: 'HOSAKA could not take the job right now because its queue is full. Try again in a few minutes or scan a lower height here.' } })
   scanErrorMarkup = draw()
   useScan.setState({ result: null })
+  useScan.getState().setHeight(99)
+  scanTopMarkup = draw()
+  if (!/scanorbs__max">DEVICE MAX</.test(scanTopMarkup)) throw new Error('no DEVICE MAX at the top')
+  useScan.getState().setHeight(13)
   const cs = useCyberspace.getState()
   useCyberspace.setState({
     cloud: { ...cs.cloud, status: 'idle', job: null, limits: LIMITS as never, provider: PROVIDER as never },
@@ -146,6 +159,8 @@ beforeAll(async () => {
   scanPulseMarkup = draw()
   useScan.getState().exit(true)
   viewPulseMarkup = draw()
+  foldedPulseMarkup = [ViewHotbar, ChatDock, HosakaPulse].map((c) => renderToString(createElement(c))).join('')
+    + '<button class="chip touchhint" aria-label="Show controls">CONTROLS</button>'
   if (!viewPulseMarkup.includes('hosaka-pulse') || useScan.getState().active) throw new Error('no HOSAKA mark in VIEW')
   if (HAVE_CHROMIUM) browser = await chromium.launch()
 }, 60_000)
@@ -162,6 +177,10 @@ type Measured = {
   edges: Record<'menu' | 'chat' | 'recall' | 'view', Box | null>
   /** The HOSAKA mark, shown or not. */
   pulse: (Box & { shown: boolean }) | null
+  /** The height plate's own lines: SCAN HEIGHT, the tags, the MAX line (when it says something). */
+  plate: { b: Box | null; tags: Box | null; max: Box | null }
+  /** The lit visor's fill colour and the SCAN button's fill image. */
+  looks: { visorFill: string; goImage: string }
   /** How many printed keys show on SCAN's controls. */
   keys: number
 }
@@ -193,6 +212,8 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       ...pick('.scanorbs__line', () => 'the status line'),
       ...pick('.scanorbs__terms .payterms', () => 'the pay terms'),
       ...pick('.hosaka-pulse', () => 'HOSAKA mark'),
+      ...pick('.terrain-viewline', () => 'VIEW\'s line'),
+      ...pick('.touchhint', () => 'CONTROLS'),
     ]
     const scan = ['.scanorbs__step--down', '.scanorbs__value', '.scanorbs__step--up', '.scanorb'].map((sel) => {
       const e = document.querySelector(sel)
@@ -202,7 +223,7 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
     const first = lineEl?.firstElementChild as HTMLElement | null
     return {
       boxes,
-      row: box(document.querySelector('.terraindock--view')!, 'the row'),
+      row: (() => { const e = document.querySelector('.terraindock--view'); return e ? box(e, 'the row') : { name: 'the row', l: 0, t: 0, r: 0, b: 0 } })(),
       scan,
       line: lineEl ? box(lineEl, 'the status line') : null,
       // How far the words run past the line's own room.
@@ -215,6 +236,15 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
         view: (() => { const e = document.querySelector('.touchops > .touchops__commit'); return e ? box(e, 'VIEW') : null })(),
       },
       pulse: (() => { const e = document.querySelector('.hosaka-pulse'); return e ? { ...box(e, 'HOSAKA mark'), shown: shown(e) } : null })(),
+      plate: {
+        b: (() => { const e = document.querySelector('.scanorbs__value b'); return e ? box(e, 'SCAN HEIGHT') : null })(),
+        tags: (() => { const e = document.querySelector('.scanorbs__tags'); return e ? box(e, 'the tags') : null })(),
+        max: (() => { const e = document.querySelector('.scanorbs__max'); return e && e.textContent ? box(e, 'the MAX line') : null })(),
+      },
+      looks: {
+        visorFill: (() => { const e = document.querySelector('.scanvisor'); return e ? getComputedStyle(e).backgroundColor : '' })(),
+        goImage: (() => { const e = document.querySelector('.scanorb'); return e ? getComputedStyle(e).backgroundImage : '' })(),
+      },
     }
   })
   await ctx.close()
@@ -296,7 +326,20 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
       }
       // The controls stand where the hotbar stood (its band), so the one swaps for the other.
       const slot1 = before.boxes.find((b) => b.name === 'slot 1')
-      if (slot1) expect(Math.abs(down.b - slot1.b), 'on the hotbar\'s foot').toBeLessThanOrEqual(1)
+      expect(slot1, 'the hotbar in VIEW').toBeDefined()
+      near(down.b, slot1!.b, 'on the hotbar\'s foot'); near(down.t, slot1!.t, 'the hotbar\'s height')
+      // NUDGE's row keeps the gap the hotbar keeps over the row, in VIEW and in SCAN (owner, 2026-12-05: "why is there so
+      // much space above the hotbar? that space should not be there. bring the nudge row of buttons down").
+      const nudgeV = before.boxes.find((b) => b.name === 'NUDGE')!, nudgeS = m.boxes.find((b) => b.name === 'NUDGE')!
+      near(slot1!.t - nudgeV.b, before.row.t - slot1!.b, 'VIEW: NUDGE\'s row to the hotbar, as the hotbar to the row')
+      near(down.t - nudgeS.b, m.row.t - down.b, 'SCAN: NUDGE\'s row to the controls, as the controls to the row')
+      // VIEW's line, saying something, stands over NUDGE's row and meets nothing.
+      const said = await measure(w, h, touch, menu, viewLineMarkup)
+      const line = said.boxes.find((b) => b.name === 'VIEW\'s line')
+      expect(line, 'VIEW\'s line shown').toBeDefined()
+      expect(line!.l >= -0.5 && line!.r <= w + 0.5 && line!.t >= -0.5, 'VIEW\'s line on screen').toBe(true)
+      expect(line!.b, 'over NUDGE\'s row').toBeLessThanOrEqual(nudgeV.t)
+      expect(overlaps(said.boxes)).toEqual([])
     }, 30_000)
   }
 
@@ -319,6 +362,41 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
       const sc = await measure(w, h, touch, menu, scanPulseMarkup)
       expect(sc.pulse?.shown, 'the mark in SCAN').toBe(false)
       expect(overlaps(sc.boxes)).toEqual([])
+    }, 30_000)
+  }
+
+  it('the lit visor keeps the dark plate; only the button that runs the scan is solid (review of #1132: both read lit over a pale scene)', async () => {
+    const m = await measure(412, 915, true, false, scanMarkup)
+    const rgb = /rgba?\((\d+), (\d+), (\d+)/.exec(m.looks.visorFill)
+    expect(rgb, m.looks.visorFill).not.toBeNull()
+    expect(Math.max(Number(rgb![1]), Number(rgb![2]), Number(rgb![3])), 'the lit visor\'s fill is the dark plate').toBeLessThan(40)
+    expect(m.looks.goImage).toMatch(/linear-gradient/)
+  }, 30_000)
+
+  for (const [name, w, h, touch] of [['a 360 phone', 360, 800, true], ['a 412 phone', 412, 915, true], ['the foldable', 840, 1000, true], ['1280 with a mouse', 1280, 800, false]] as const) {
+    it(`${name}: DEVICE MAX at the top of the range moves neither line on the plate and meets neither`, async () => {
+      const mid = await measure(w, h, touch, false, scanMarkup)
+      const top = await measure(w, h, touch, false, scanTopMarkup)
+      expect(mid.plate.max, 'no MAX line below the top').toBeNull()
+      const { b, tags, max } = top.plate
+      expect(b && tags && max).toBeTruthy()
+      expect(Math.abs(b!.t - mid.plate.b!.t), 'SCAN HEIGHT moved').toBeLessThanOrEqual(0.5)
+      expect(Math.abs(tags!.t - mid.plate.tags!.t), 'the tags moved').toBeLessThanOrEqual(0.5)
+      // Centred on the plate, and the MAX line on its bottom edge, inside it, under the tags.
+      const value = top.scan[1]
+      expect(Math.abs((b!.t + tags!.b) / 2 - (value.t + value.b) / 2), 'the two lines centred').toBeLessThanOrEqual(1)
+      expect(max!.t, 'MAX under the tags').toBeGreaterThanOrEqual(tags!.b - 0.5)
+      expect(max!.b, 'MAX inside the plate').toBeLessThanOrEqual(value.b + 0.5)
+    }, 30_000)
+  }
+
+  for (const [w, h] of [[360, 800], [412, 915], [840, 1000]] as const) {
+    it(`VIEW with the pad folded at ${w}x${h}: the HOSAKA mark meets nothing`, async () => {
+      const m = await measure(w, h, true, false, foldedPulseMarkup)
+      const mark = m.boxes.find((b) => b.name === 'HOSAKA mark')
+      expect(mark, 'the mark shown').toBeDefined()
+      expect(mark!.l >= -0.5 && mark!.r <= w + 0.5 && mark!.t >= -0.5 && mark!.b <= h + 0.5, 'the mark on screen').toBe(true)
+      expect(overlaps(m.boxes).filter((x) => x.includes('HOSAKA mark'))).toEqual([])
     }, 30_000)
   }
 

@@ -16,8 +16,9 @@
  * takes, from its benchmark (store/useScan.ts scanSeconds); COMPLETE for a
  * cube already held, which SCAN only asks the relays about again; HOSAKA
  * above the device max, the price on the SCAN button. At the top of the
- * range, DEVICE MAX or HOSAKA MAX on a line of its own under those, kept
- * when empty, so it coming never moves a thing. The words are white with a
+ * range, DEVICE MAX or HOSAKA MAX on a line of its own, pinned to the
+ * plate's bottom edge out of the flow, so it coming never moves the two
+ * lines above it (they stay centred). The words are white with a
  * dark edge, readable over the brightest scene. Every key is printed on
  * its button (arkinox, 2026-11-15: "the scan keyboard hints - i wanted them
  * like the keyboard hints in the Controls pad"): , on down, . on up, SPACE
@@ -43,10 +44,12 @@
  * same size at every width: down, the height, up, and the SCAN button under
  * the SCAN visor, on the row's own nine columns, so turning SCAN on or off
  * moves nothing. SCAN itself is lit, solid purple with dark words like the
- * lit VIEW under it, so it never reads as the visor's switched-off twin. The status line stands on NUDGE's row between GOAL and the visor
- * (the fly buttons are not shown in SCAN), the pay terms between the two
- * rows. The house chamfer; the keys printed as the row prints them (boxed,
- * in the corner, with a mouse only); , and . only while the key does
+ * lit VIEW under it, so it never reads as the visor's switched-off twin.
+ * The status line stands on NUDGE's row between GOAL and the visor (the fly
+ * buttons are not shown in SCAN), the pay terms over the visor. NUDGE's row
+ * keeps the hotbar's own gap over the controls (owner, 2026-12-05: "bring
+ * the nudge row of buttons down"). The house chamfer; the keys printed as
+ * the row prints them (boxed, in the corner, with a mouse only); , and . only while the key does
  * something, SPACE kept in its corner unseen, so SCAN's word never moves.
  */
 
@@ -221,7 +224,7 @@ function ScanDock(): JSX.Element {
             <span key={words} className="scanorbs__tag">{words}</span>
           ))}
         </span>
-        {/* At the top, why up stops. Its line is kept when empty, so it coming never moves a thing. */}
+        {/* At the top, why up stops: pinned to the plate's bottom edge (styles.css), so it coming never moves the lines above. */}
         <span className="scanorbs__max">{height >= range.top && !job ? (range.cloud ? 'HOSAKA MAX' : 'DEVICE MAX') : ''}</span>
       </span>
       <button className="scanorbs__step scanorbs__step--up chamfered" {...bind(() => s().stepHeight(1))} disabled={upOff} title={height < range.top ? 'Raise the scan height (.)' : range.cloud ? 'The highest height HOSAKA scans' : 'This device\'s max. Turn HOSAKA on to scan higher'} aria-label="Raise the scan height">

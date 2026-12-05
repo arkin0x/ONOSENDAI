@@ -8,8 +8,9 @@
  * reaches a relay: every request off this machine is refused, every socket is answered here, and nothing is published.
  *
  * Usage: start the dev server (node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5391), then
- *   SHOTS=<dir> TAG=<before|after> [STATES=1] node scripts/scan-height-shots.mjs [http://127.0.0.1:5391/]
- * With STATES=1, also a scan running, a HOSAKA height (price and pay terms) and plain VIEW with HOSAKA's mark.
+ *   SHOTS=<dir> TAG=<before|after> [STATES=1] [ONLY=412x915-touch,...] node scripts/scan-height-shots.mjs [http://127.0.0.1:5391/]
+ * With STATES=1, also a scan running, the top of the range (DEVICE MAX), a HOSAKA height (price and pay terms), and
+ * plain VIEW and MAIN with HOSAKA's mark.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -27,7 +28,7 @@ const SIZES = [
 fs.mkdirSync(SHOTS, { recursive: true })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
-for (const size of SIZES) {
+for (const size of SIZES.filter((x) => !process.env.ONLY || process.env.ONLY.split(',').includes(x.name))) {
   const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, ...(size.touch ? { isMobile: true, hasTouch: true } : {}) })
   await ctx.route((u) => !/^https?:\/\/(localhost|127\.0\.0\.1)/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => {
@@ -52,8 +53,11 @@ for (const size of SIZES) {
     const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace
     const s = cs.getState()
     cs.setState({ cursor: { ...s.cursor, x: s.cursor.x + 4n } })
-    vt.toggleScanVisor()
   })
+  await sleep(1500)
+  // Plain VIEW first: NUDGE's row over the hotbar over the row.
+  await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}-view.png`) })
+  await page.evaluate(async () => { (await import(/* @vite-ignore */ '/src/store/viewToggle.ts')).toggleScanVisor() })
   await sleep(2500)
   const found = await page.evaluate(() => {
     const at = (sel) => [...document.querySelectorAll(sel)].map((e) => {
@@ -76,6 +80,8 @@ for (const size of SIZES) {
     await set(`const sc = (await m('/src/store/useScan.ts')).useScan; const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace
       sc.getState().setHeight(13); sc.setState({ job: { at: cs.getState().cursor, plane: 0, height: 13, route: 'local', startedAt: Date.now() - 4000, estSeconds: 10, asking: false } })`)
     await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}-running.png`) })
+    await set(`const sc = (await m('/src/store/useScan.ts')).useScan; sc.setState({ job: null, result: null }); sc.getState().setHeight(99)`)
+    await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}-top.png`) })
     await set(`const sc = (await m('/src/store/useScan.ts')).useScan; const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace
       sc.setState({ job: null, result: null })
       const s = cs.getState()
@@ -85,6 +91,10 @@ for (const size of SIZES) {
     await set(`const sc = (await m('/src/store/useScan.ts')).useScan; const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace
       sc.getState().setHeight(13); sc.getState().exit(true); cs.setState({ cloud: { ...cs.getState().cloud, status: 'computing' } })`)
     await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}-view-hosaka-mark.png`) })
+    // Back to MAIN (VIEW's lit button), HOSAKA still computing: its mark over MAIN's hotbar's left end.
+    await set(`const vt = await m('/src/store/viewToggle.ts'); vt.pressView()`)
+    await sleep(1500)
+    await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}-main-hosaka-mark.png`) })
   }
   await ctx.close()
 }

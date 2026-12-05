@@ -1,7 +1,7 @@
 /**
  * viewMenuPlace.test.tsx: the view menu's BUILD past the tour (owner, 2026-12-03: "there should only be 2 modes").
- * Past the tour it is PLACE, the PLACE HERE chooser at VIEW's cursor with VIEW staying (store/placeSession.ts
- * togglePlacing), never a BUILD mode; the teaching list (the newcomer view, the tour, /demo, TV) keeps BUILD. No network.
+ * Past the tour it is BUILD (owner, 2026-12-05: "I think BUILD was better"), the BUILD chooser at VIEW's cursor with
+ * VIEW staying (store/placeSession.ts togglePlacing), never a BUILD mode; the teaching list (the newcomer view, the tour, /demo, TV) keeps BUILD. No network.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -45,11 +45,11 @@ afterEach(() => {
 })
 
 describe('the view menu in VIEW', () => {
-  it('past the tour: PLACE, which opens the PLACE HERE chooser and no BUILD mode', async () => {
+  it('past the tour: BUILD, which opens the BUILD chooser and no BUILD mode', async () => {
     useCyberspace.setState({ viewing: () => true } as never)
     const m = await mount(<ViewMenu onClose={() => {}} />)
     const b = buildBtn(m)!
-    expect(words(b)).toBe('PLACE')
+    expect(words(b)).toBe('BUILD')
     press(b)
     expect(calls.placing).toBe(1)
     expect(calls.modes).toEqual([])

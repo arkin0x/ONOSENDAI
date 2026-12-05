@@ -75,6 +75,17 @@ describe('the Create panel', () => {
     const html = render(<ShardsPanel />)
     for (const t of ['DEPLOY AN OBJECT', 'WRITE A MESSAGE', 'FORGE AN ITEM', 'SEAL A CHEST', 'SEAL A DOOR', 'PLACE AUDIO', 'shards__textarea']) expect(html).not.toContain(t)
     expect(html).toMatch(/class="[^"]*shards__build[^"]*" aria-pressed="false"/)
+    // Its word is BUILD (owner, 2026-12-05: "you renamed BUILD to PLACE. I think BUILD was better.").
+    expect(html).toMatch(/shards__build[^"]*"[^>]*>(?:<svg.*?<\/svg>)? BUILD<\/button>/)
+  })
+
+  it('while BUILD is open, its button says EXIT BUILD, as the tour\'s does', () => {
+    useBuilder.setState({ active: true })
+    try {
+      const html = render(<ShardsPanel />)
+      expect(html).toMatch(/shards__build[^"]*"[^>]*>(?:<svg.*?<\/svg>)? ?EXIT BUILD<\/button>/)
+      expect(html).not.toContain('DONE PLACING')
+    } finally { useBuilder.setState({ active: false }) }
   })
 })
 

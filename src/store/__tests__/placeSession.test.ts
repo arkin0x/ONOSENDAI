@@ -1,7 +1,7 @@
 /**
  * placeSession.test.ts - placing without a BUILD mode past the tour (store/placeSession.ts; owner, 2026-12-03: only
  * MAIN and VIEW; PROPOSAL-v2.md phase 5). A deploy opens VIEW at its cursor and the Builder works under the cards as
- * a quiet session; CREATE's PLACE is VIEW with the PLACE HERE chooser; the teaching list keeps BUILD.
+ * a quiet session; CREATE's BUILD is VIEW with the BUILD chooser; the teaching list keeps the BUILD mode.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -118,7 +118,7 @@ describe('placing past the tour: VIEW, never a BUILD mode (owner, 2026-12-03)', 
     expect(currentPadMode()).toBe('view')
   })
 
-  it('CREATE\'s PLACE: VIEW with the PLACE HERE chooser; closed, VIEW stays; a placement keeps the chooser for the next one', () => {
+  it('CREATE\'s BUILD: VIEW with the BUILD chooser; closed, VIEW stays; a placement keeps the chooser for the next one', () => {
     S().viewAt(away(), S().plane, VIEW_FOCUS_LABEL)
     expect(togglePlacing()).toBe(true)
     expect(usePlacing.getState().chooser).toBe(true)

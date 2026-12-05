@@ -86,9 +86,10 @@ export function placeEntryFromBag(tab: FillTab, entry: HeldEntry): string | null
 }
 
 /** EQUIP into the lit slot (the bag opened for a slot): true when it went in; a refusal is said in the line. */
-export function equipFromBag(tab: FillTab, entry: HeldEntry): boolean {
+export function equipFromBag(tab: FillTab, entry: HeldEntry, slot?: number): boolean {
   const st = useTerrain.getState()
-  const ok = st.toSlot(entry, st.inventory.slot)
+  // `slot`: the hotbar slot a tile was dropped on (terrain/bagDrag.ts); else the bag's own (the chosen one).
+  const ok = st.toSlot(entry, slot ?? st.inventory.slot)
   if (ok) { noteFilled(tab); noteRefused(null) } else noteRefused(useTerrain.getState().message)
   return ok
 }

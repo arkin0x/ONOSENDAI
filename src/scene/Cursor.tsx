@@ -172,8 +172,6 @@ export function Cursor({ axes }: Props): JSX.Element | null {
   // BUILD mode rides the free view: the same cube, white and labeled, as
   // the build cursor (store/useBuilder.ts).
   const building = useBuilder((s) => s.active)
-  // A placing session past the tour (store/placeSession.ts): nothing says BUILD.
-  const quiet = useBuilder((s) => s.quiet)
   // Region mode draws its own box and a spinning glyph (scene/RegionSelectBox.tsx),
   // so the free view's cursor cube stands down for it.
   const regionActive = useRegion((s) => s.active)
@@ -399,7 +397,7 @@ export function Cursor({ axes }: Props): JSX.Element | null {
       )}
       {building && atHead && !placing && (
         <WorldLabel
-          text={`${quiet ? 'PLACE' : 'BUILD'} · 2^${scaleExp}`}
+          text={`BUILD · 2^${scaleExp}`}
           color={BUILD}
           offset={[1.5, 0.7, 0]}
           opacity={0.9}

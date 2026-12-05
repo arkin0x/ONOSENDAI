@@ -24,6 +24,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ShardModel } from 'sno-core/shards'
 import type { HiddenType } from '../lib/hidden'
+import type { HeldItem } from '../lib/inventory'
 import type { ItemModelRef } from '../lib/itemModel'
 import { isPictureUri } from '../lib/itemPicture'
 import { useItemModel } from '../hooks/useItemModel'
@@ -56,6 +57,19 @@ interface Props {
   letter?: { colour: string; initial: string; broken: boolean }
   /** For hidden audio: the file, drawn as its waveform. */
   audio?: { hash: string }
+  /** Added to the frame's classes (a hotbar slot's picture, a row's drag handle). */
+  className?: string
+}
+
+/**
+ * What a held item's picture is drawn from, the one place a row of ITEMS and a hotbar slot both read (owner,
+ * 2026-12-05: the slot shows "the same picture its ITEMS row shows"): a key item its own picture or model; anything
+ * else its kind, a shard's model, a sound's file; a message carrying a Cashu token is the coin (`coin`, as the row
+ * reads it).
+ */
+export function heldThumbProps(item: Pick<HeldItem, 'type' | 'key' | 'shard' | 'audio'>, coin = false): Pick<Props, 'type' | 'coin' | 'shard' | 'image' | 'model' | 'audio'> {
+  if (item.type === 'key') return { type: 'key', image: item.key?.image, model: item.key?.model }
+  return { type: item.type, coin, shard: item.type === 'shard' ? item.shard : undefined, audio: item.type === 'audio' ? item.audio : undefined }
 }
 
 function ModelThumb({ model, size, fallback }: { model: ItemModelRef; size: number; fallback: JSX.Element }): JSX.Element {
@@ -77,9 +91,9 @@ function NearModelThumb({ model, size, fallback }: { model: ItemModelRef; size: 
   return <span ref={box} className="itemthumb__wait">{fallback}</span>
 }
 
-export function ItemThumb({ type, coin = false, shard, image, model, size = THUMB_PX, lazy = false, letter, audio }: Props): JSX.Element {
-  if (type === 'message' && !coin && letter) return <LetterThumb colour={letter.colour} initial={letter.initial} broken={letter.broken} size={size} />
-  if (type === 'audio' && audio?.hash) return <WaveThumb audio={audio} size={size} />
+export function ItemThumb({ type, coin = false, shard, image, model, size = THUMB_PX, lazy = false, letter, audio, className }: Props): JSX.Element {
+  if (type === 'message' && !coin && letter) return <LetterThumb colour={letter.colour} initial={letter.initial} broken={letter.broken} size={size} className={className} />
+  if (type === 'audio' && audio?.hash) return <WaveThumb audio={audio} size={size} className={className} />
   const kind = coin ? 'cashu' : type
   const icon = <ItemIcon className={`itemthumb__icon itemthumb__icon--${kind}`} type={type} coin={coin} size={Math.round(size * (THUMB_ICON_PX / THUMB_PX))} strokeWidth={1.75} />
   const own = image && isPictureUri(image) ? <img className="itemthumb__pic" src={image} alt="" width={size} height={size} draggable={false} /> : null
@@ -88,5 +102,5 @@ export function ItemThumb({ type, coin = false, shard, image, model, size = THUM
     : model
       ? lazy ? <NearModelThumb model={model} size={size} fallback={own ?? icon} /> : <ModelThumb model={model} size={size} fallback={own ?? icon} />
       : own ?? icon
-  return <Chamfer className="itemthumb" size={size}>{inner}</Chamfer>
+  return <Chamfer className={className ? `itemthumb ${className}` : 'itemthumb'} size={size}>{inner}</Chamfer>
 }

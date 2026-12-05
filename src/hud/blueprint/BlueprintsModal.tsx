@@ -50,7 +50,7 @@ import { startPlaceBlueprint } from '../../lib/blueprint/place'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { useBagOpen } from '../../terrain/bagOpen'
 import { BAG_ARCHIVED, placeFromBag, useBagRow } from '../../terrain/bagPlace'
-import { lendBagPanel } from '../../terrain/bagPanels'
+import { lendBagPanel, lendSlotArt } from '../../terrain/bagPanels'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useItemsSeen } from '../../store/useItemsSeen'
@@ -93,11 +93,16 @@ export function makerView(secret: BlueprintCard['secret']): FinderView | null {
   return fullView({ size: [x, y, z], cells })
 }
 
-/** A card as the rows and tiles draw it, or null when its record does not read (it is then not listed). */
+/** Each card's views, read once per card (a card changed is a new object, read again): the list and a hotbar slot share them. */
+const viewsKept = new WeakMap<BlueprintCard, CardViews | null>()
+
+/** A card as the rows, tiles and hotbar slots draw it, or null when its record does not read (it is then not listed). */
 export function cardViews(card: BlueprintCard): CardViews | null {
+  if (viewsKept.has(card)) return viewsKept.get(card)!
   const record = readRecord(card.record)
-  if (!record) return null
-  return { record, finder: finderView(record), full: card.source === 'made' ? makerView(card.secret) : null }
+  const views = record ? { record, finder: finderView(record), full: card.source === 'made' ? makerView(card.secret) : null } : null
+  viewsKept.set(card, views)
+  return views
 }
 
 /**
@@ -488,3 +493,22 @@ export function BagBlueprints(): JSX.Element {
 }
 
 lendBagPanel('blueprints', BagBlueprints)
+
+/**
+ * A blueprint's picture in a hotbar slot (owner, 2026-12-05: "blueprint in the hotbar should have a proper image
+ * preview"): the model its BLUEPRINTS row shows (your own every block, a found one as a finder sees it), by the row's
+ * own renderer, drawn once and still (no drifting smoke, nothing every frame), from the card's views read once
+ * (cardViews). Lent to the hotbar (terrain/bagPanels.ts lendSlotArt). The fallback when the card is gone.
+ */
+function BlueprintSlotArt({ id, size, fallback }: { id: string; size: number; fallback: JSX.Element }): JSX.Element {
+  const card = useBlueprints((s) => s.cards.find((c) => c.rowKey === id))
+  const views = card ? cardViews(card) : null
+  if (!card || !views) return fallback
+  return (
+    <Chamfer className="slotart__frame" size={size}>
+      <BlueprintModel view={views.full ?? views.finder} size={size} still />
+    </Chamfer>
+  )
+}
+
+lendSlotArt('blueprint', BlueprintSlotArt)

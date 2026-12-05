@@ -34,6 +34,7 @@ import { isCompiler, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
 import { freeSlot, heldAt, slotOf, tidyHeldEntry, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { heldShard, resolveHeld } from '../store/hotbarPlace'
 import { slotKey } from './terrainInput'
+import { useSlotArt } from './bagPanels'
 import { Swatch } from './Swatch'
 import { ShardThumb } from '../hud/ShardThumb'
 import { ItemIcon } from '../hud/ItemIcon'
@@ -73,19 +74,31 @@ function itemType(id: string): HiddenType {
   return (useInventory.getState().items[id]?.type ?? 'key') as HiddenType
 }
 
-/** A typed slot's picture: the shard's own thumbnail, else the kind's icon (lucide, never an emoji). */
-export function HeldFace({ e, size = 22 }: { e: HeldEntry; size?: number }): JSX.Element {
+/** The side, in CSS pixels, a typed slot's picture is drawn at (sharp in the largest slot on a 2x screen); the stylesheet fits it to the slot's art area. */
+export const SLOT_ART_PX = 64
+
+/**
+ * A typed slot's picture, the one its row shows (owner, 2026-12-05): a shard's own thumbnail; an item's or a
+ * blueprint's picture as its ITEMS or BLUEPRINTS row draws it, lent by that row's module (terrain/bagPanels.ts
+ * lendSlotArt), so the hotbar loads no renderer of its own; a seed, or anything before its picture is lent, the kind's
+ * icon (lucide, never an emoji). Drawn inside .terrain-slot__art, the block tile's box (styles.css).
+ */
+export function HeldFace({ e, size = SLOT_ART_PX }: { e: HeldEntry; size?: number }): JSX.Element {
   // One shard looked up by id for its picture (never a list of them, which draws through ShardFolders).
   const shard = useWorkshop((s) => (e.kind === 'shard' ? heldShard(s, e.id) : null))
-  if (shard) return <ShardThumb shard={shard} size={size} className="terrain-slot__thumb" />
+  const Art = useSlotArt((s) => (e.kind === 'item' || e.kind === 'blueprint' ? s[e.kind] : undefined))
   const type: HiddenType = e.kind === 'item' ? itemType(e.id) : e.kind === 'seed' ? 'seed' : e.kind === 'blueprint' ? 'blueprint' : 'shard'
-  return <ItemIcon type={type} size={Math.round(size * 0.72)} className="terrain-slot__icon" />
+  const icon = <ItemIcon type={type} size={size} className="terrain-slot__icon" />
+  const face = shard ? <ShardThumb shard={shard} size={size} className="terrain-slot__thumb" />
+    : Art ? <Art id={e.id} size={size} fallback={icon} />
+      : icon
+  return <span className="terrain-slot__art" data-art={e.kind}>{face}</span>
 }
 
 /** What slot `i` shows: a block's swatch, the Compiler's hammer, the charges, a typed thing's face, or nothing. */
-export function SlotFace({ inv, i, size = 22 }: { inv: Inventory; i: number; size?: number }): JSX.Element | null {
+export function SlotFace({ inv, i, size }: { inv: Inventory; i: number; size?: number }): JSX.Element | null {
   const id = inv.hotbar[i]
-  if (isCompiler(id)) return <Hammer size={Math.round(size * 0.8)} strokeWidth={2} aria-hidden />
+  if (isCompiler(id)) return <Hammer size={Math.round((size ?? 22) * 0.8)} strokeWidth={2} aria-hidden />
   if (isQuarry(id)) return <img className="terrain-slot__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
   if (id) return <Swatch id={id} />
   const e = heldAt(inv, i)

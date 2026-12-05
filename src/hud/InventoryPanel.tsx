@@ -68,7 +68,7 @@ import { Key, Sparkles, type LucideIcon } from 'lucide-react'
 import { useProfile } from '../hooks/useProfile'
 import { cashuLabel, readCashuToken } from '../lib/cashu'
 import { hasNftLink } from '../lib/nftLink'
-import { ItemThumb } from './ItemThumb'
+import { ItemThumb, heldThumbProps } from './ItemThumb'
 import { Copyable, HeldRowLine } from './HeldRowLine'
 import { KeyListingRow } from './KeyListingRow'
 import { TabStrip } from './ui/TabStrip'
@@ -108,7 +108,7 @@ import { startHeld } from '../store/hotbarPlace'
 import { useBagOpen, type ItemsChip } from '../terrain/bagOpen'
 import { itemEntry, placeFromBag, useBagRow } from '../terrain/bagPlace'
 import { openBagOn } from '../terrain/openBag'
-import { lendBagPanel } from '../terrain/bagPanels'
+import { lendBagPanel, lendSlotArt } from '../terrain/bagPanels'
 
 /** How a held item came to be held, in a word for the row. */
 const SOURCE: Record<HeldItem['source'], string> = { forged: 'forged by you', found: 'found', taken: 'taken', pasted: 'pasted' }
@@ -374,7 +374,7 @@ function KeyRow({ item, opens, fresh = false, focused = false }: { item: HeldIte
     // it opens and LISTED as chips, ACTIONS under the words on the right, so
     // it never squeezes the name (owner, 2026-11-15).
     <li ref={focusRef} className={`secrets__row held__row held__row--item${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} data-actions-row={item.id} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
-      <ItemThumb type="key" image={item.key?.image} model={item.key?.model} />
+      <ItemThumb {...heldThumbProps(item)} />
       <HeldRowLine
         name={item.name}
         source={item.source === 'forged' ? 'forged by you' : `forged by ${who}`}
@@ -562,7 +562,7 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
   return (
     // Laid out as a key item row (HeldRowLine), the same picture size for every kind (owner, 2026-11-15).
     <li ref={focusRef} className={`secrets__row held__row held__row--loot${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} data-actions-row={item.id} data-kind={item.type} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
-      <ItemThumb type={item.type} coin={coin} shard={item.type === 'shard' ? item.shard : undefined} audio={item.type === 'audio' ? item.audio : undefined} />
+      <ItemThumb {...heldThumbProps(item, coin)} />
       {item.type === 'chest' && item.chest
         ? <ChestBlock id={item.id} chest={item.chest} author={item.author} verified={item.verified} place={item.place} sealer={item.verified ? item.event.pubkey : undefined} contentsIn={contents} />
         : (
@@ -847,6 +847,19 @@ export function BagItems(): JSX.Element {
 }
 
 lendBagPanel('items', BagItems)
+
+/**
+ * An item's picture in a hotbar slot: the very picture its row of ITEMS shows (heldThumbProps; owner, 2026-12-05: a
+ * key item's artwork, a sound's waveform), drawn by the row's own renderer and its caches (a model fetched and measured
+ * once per address, a shard's picture drawn once per shape), nothing drawn every frame. Lent to the hotbar
+ * (terrain/bagPanels.ts lendSlotArt), so it never loads ITEMS itself. The fallback when the item is gone.
+ */
+function ItemSlotArt({ id, size, fallback }: { id: string; size: number; fallback: JSX.Element }): JSX.Element {
+  const item = useInventory((s) => s.items[id])
+  return item ? <ItemThumb {...heldThumbProps(item)} size={size} className="slotart__frame" /> : fallback
+}
+
+lendSlotArt('item', ItemSlotArt)
 
 /**
  * ITEMS in the menu: buttons over previews (owner, 2026-11-14: "I want to have everything replaced with two buttons

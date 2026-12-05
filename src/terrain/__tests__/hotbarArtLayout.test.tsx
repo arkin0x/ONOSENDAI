@@ -225,7 +225,7 @@ async function measure(w: number, h: number, touch: boolean, shot: string | null
         const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
         return !!hit && (hit === e || e.contains(hit))
       }
-      const words = (e: Element | null) => (e ? { box: box(e), text: (e.textContent ?? '').trim(), colour: getComputedStyle(e).color, px: parseFloat(getComputedStyle(e).fontSize), onTop: onTop(e) } : null)
+      const words = (e: Element | null) => (e && (e.textContent ?? '').trim() !== '' ? { box: box(e), text: (e.textContent ?? '').trim(), colour: getComputedStyle(e).color, px: parseFloat(getComputedStyle(e).fontSize), onTop: onTop(e) } : null)
       return [...document.querySelectorAll('.terrain-hotbar .terrain-slot')].map((s, i) => {
         const art = [...s.children].find((c) => !c.matches('.terrain-slot__num, .terrain-slot__count, .terrain-slot__slash')) ?? null
         const drawnEl = art ? (art.matches('img, canvas, svg') ? art : art.querySelector('img, canvas, .wavethumb__bars, svg')) : null

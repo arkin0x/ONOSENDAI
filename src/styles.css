@@ -20211,11 +20211,36 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    as BUILD names what it places. A long press opens EMPTY SLOT and MOVE over the bar. In VIEW a block slot is greyed with
    a thin amber slash, in place. Past 16 the cross rings amber and PLACE dims, in place. */
 .terrain-slot--held { color: #ffd27d; }
-.terrain-slot__thumb { width: calc(var(--terrain-slot) * 0.66); height: calc(var(--terrain-slot) * 0.66); pointer-events: none; }
-.terrain-slot__thumb img { width: 100%; height: 100%; }
+/* A typed slot's picture (terrain/SlotStrip.tsx HeldFace; owner, 2026-12-05: "can we make the shard image area inside
+   the hotbar larger?"): the block tile's box (.terrain-slot .terrain-swatch, 56% of the slot), centred as the tile is,
+   and the picture fills it: a shard's or a model's own picture drawn a quarter larger, so its frame's empty margin
+   goes past the edges and the shape itself reaches them as a tile does; a key's pixel art, a blueprint's model, a
+   sound's waveform as their rows draw them, with no frame of their own inside the slot's (the row's chamfer line and
+   fill are dropped). Under the slot's number and count, which stay on top. */
+.terrain-slot__art {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--terrain-slot, 40px) * 0.56);
+  height: calc(var(--terrain-slot, 40px) * 0.56);
+  pointer-events: none;
+}
+.terrain-slot__art > * { width: 100% !important; height: 100% !important; flex: none; }
+.terrain-slot__art .shardthumb { background: none; border-radius: 0; overflow: visible; }
+.terrain-slot__art .shardthumb img { transform: scale(1.25); }
+.terrain-slot__art .slotart__frame { --chamfer-line-w: 0px; --chamfer-line: transparent; --chamfer-fill: transparent; --chamfer-cut: 0px; }
+.terrain-slot__art .slotart__frame .chamfer__in { inset: 0; overflow: visible; clip-path: none; }
+.terrain-slot__art .slotart__frame .chamfer__in > .shardthumb,
+.terrain-slot__art .slotart__frame .chamfer__in > .itemthumb__wait,
+.terrain-slot__art .slotart__frame .bp-model { width: 100% !important; height: 100% !important; }
+.terrain-slot__art .slotart__frame .itemthumb__icon { width: 80%; height: 80%; }
+.terrain-slot__art .slotart__frame .wavethumb__bars { width: 100%; height: 70%; gap: 1px; }
 .terrain-slot__icon { color: #ffd27d; filter: drop-shadow(0 0 3px rgba(255, 190, 90, 0.55)); }
-.terrain-slot--held.is-out .terrain-slot__thumb,
-.terrain-slot--held.is-out .terrain-slot__icon { opacity: 0.35; }
+.terrain-slot--held.is-out .terrain-slot__art { opacity: 0.35; }
+/* The number and the count over the picture, white (owner: white text), never under it. */
+.terrain-slot__num, .terrain-slot__count { z-index: 1; color: #fff; text-shadow: 0 1px 2px #000; }
 .terrain-slot.is-view-off { --terrain-line: rgba(255, 255, 255, 0.2); }
 .terrain-slot.is-view-off > :not(.terrain-slot__num):not(.terrain-slot__slash) { opacity: 0.32; filter: grayscale(1); }
 .terrain-slot__slash {
@@ -20322,7 +20347,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .slotstrip__num { position: absolute; top: 0; left: 2px; font-size: 7px; opacity: 0.75; }
 .slotstrip__slot .terrain-swatch { width: 13px !important; height: 13px !important; }
 .slotstrip__slot .terrain-slot__charge { width: 16px; height: 16px; margin: 0; }
-.slotstrip__slot .terrain-slot__thumb { width: 16px; height: 16px; }
+.slotstrip__slot .terrain-slot__art { width: 16px; height: 16px; }
 
 /* The hotbar in a VIEW opened from MAIN: the same slots, over the bottom row, and PLACE HERE beside it. */
 .terrain-viewbar {

@@ -24,21 +24,20 @@ import { create } from 'zustand'
 import { ArrowLeftRight, Eraser } from 'lucide-react'
 import { useTerrain } from '../store/useTerrain'
 import { isCompiler, isQuarry } from '../lib/terrain/terrainDb'
-import { heldAt, toolSlot } from '../lib/terrain/hotbarSlots'
+import { heldAt, slotEmpty, toolSlot } from '../lib/terrain/hotbarSlots'
 import { blockName } from '../lib/terrain/blocks'
 import { resolveHeld, BLOCKS_FIRST_PERSON, placeHeldFromView } from '../store/hotbarPlace'
-import { useViewToggle } from '../store/viewToggle'
-import { useCyberspace } from '../store/useCyberspace'
-import { useBuilder } from '../store/useBuilder'
-import { useScan } from '../store/useScan'
 import { useWorkshop } from '../store/useWorkshop'
 import { slotKey } from './terrainInput'
 import { Key } from './TerrainKey'
 import { SlotFace, slotDropProps, slotWords } from './SlotStrip'
 import { useGuard } from '../hooks/useCover'
 import { noCallout } from '../hooks/useRepeatable'
-import { useEscape } from '../hooks/useEscape'
-import { LONG_PRESS_MS, SlotCount } from './TerrainView'
+import { escapeTop, modalUp, useEscape } from '../hooks/useEscape'
+import { InventorySheet, LONG_PRESS_MS, SlotCount } from './TerrainView'
+import { useViewBag } from './TerrainDock'
+import { aimBagAtEmpty } from './bagOpen'
+import { closeCrewLayer } from './CrewPanel'
 
 /** A slot's long-press menu: which slot it is open on, and a MOVE waiting for the slot it goes to. */
 export const useSlotMenu = create<{ open: number | null; moving: number | null }>(() => ({ open: null, moving: null }))
@@ -77,6 +76,20 @@ export function tapSlot(i: number, view = false): void {
   st.selectSlot(i)
 }
 
+/**
+ * A tap (or a click) on slot `i`, not a number key: as tapSlot, and an empty slot also opens the bag for it, to pick
+ * what goes in (owner, 2026-12-05: "tapping an empty hotbar slot should open the bag to pick something to put into
+ * it"; terrain/bagOpen.ts). A slot that holds something is only chosen, as ever; a MOVE waiting goes there.
+ */
+export function pressSlot(i: number, view = false): void {
+  const st = useTerrain.getState()
+  const opens = useSlotMenu.getState().moving === null && slotEmpty(st.inventory, i)
+  tapSlot(i, view)
+  if (!opens || st.sheet) return
+  aimBagAtEmpty()
+  useTerrain.getState().setSheet(true)
+}
+
 /** One slot's button, with its long press. */
 function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
@@ -98,14 +111,14 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   const label = isCompiler(id) ? `The Compiler, slot ${i + 1}`
     : isQuarry(id) ? `Quarry Charges, ${left} left, slot ${i + 1}`
       : id ? `${blockName(id)}, ${n} carried, slot ${i + 1}`
-        : thing ? `${thing.name}, slot ${i + 1}` : `Empty slot ${i + 1}`
+        : thing ? `${thing.name}, slot ${i + 1}` : `Empty slot ${i + 1}: open the bag to equip something`
   const title = offInView && tool ? `${isCompiler(id) ? 'The Compiler' : 'Quarry Charges'}: tools work in first person (${i + 1})`
     : isCompiler(id) ? `The Compiler: hold SMASH (${i + 1})`
     : isQuarry(id) ? (left ? `Quarry Charges: ${left}. PLACE one to loosen a 7x7x7 area (${i + 1})` : `No Quarry Charges left: compile more (${i + 1})`)
       : offInView ? `${blockName(id)}: blocks place in first person (${i + 1})`
         : id ? `${blockName(id)}: ${n} (${i + 1})`
           : thing ? `${thing.name}${thing.missing ? ': gone from where it was kept' : ''}. PLACE puts it where you aim (${i + 1}). Hold for EMPTY SLOT or MOVE`
-            : `Empty slot (${i + 1})`
+            : `Empty slot: tap to equip something from your bag (${i + 1})`
   const startPress = (ev: ReactPointerEvent): void => {
     if (!menuable || (ev.pointerType === 'mouse' && ev.button !== 0)) return
     const p = { x: ev.clientX, y: ev.clientY, long: false, timer: setTimeout(() => { p.long = true; useSlotMenu.setState({ open: i, moving: null }) }, LONG_PRESS_MS) }
@@ -142,7 +155,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
         // The click a long press ends in is the menu's, not a choice.
         if (press.current?.long) { press.current = null; return }
         press.current = null
-        tapSlot(i, view)
+        pressSlot(i, view)
       }}
       aria-label={label}
       aria-pressed={i === inv.slot}
@@ -230,18 +243,27 @@ function PlaceHere(): JSX.Element {
  * cursor; a block or tool slot greyed in place (TOOLS AND BLOCKS WORK IN FIRST PERSON).
  */
 export function ViewHotbar(): JSX.Element | null {
-  const fromMain = useViewToggle((v) => v.fromMain)
-  const viewing = useCyberspace((s) => s.viewing())
-  const building = useBuilder((b) => b.active)
-  const scanning = useScan((s) => s.active)
-  const shown = fromMain && viewing && !building && !scanning
+  const shown = useViewBag()
+  const bag = useTerrain((s) => s.sheet)
+  // The bag goes with VIEW's hotbar: leaving it (MAIN opens its own, shut), placing or SCAN puts it away.
+  useEffect(() => { if (!shown && !useTerrain.getState().active && useTerrain.getState().sheet) useTerrain.getState().setSheet(false) }, [shown])
   useEffect(() => {
     if (!shown || typeof window === 'undefined') return
     const down = (ev: KeyboardEvent): void => {
       // The workshop open over the view: 1 to 6 and E are the bench's (as useKeyboard steps aside for it).
       if (ev.metaKey || ev.ctrlKey || ev.altKey || useWorkshop.getState().open) return
       const t = ev.target as HTMLElement | null
-      if (t?.closest?.('input, textarea, select, [contenteditable="true"]') || document.querySelector('[aria-modal="true"]')) return
+      if (t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+      // I opens the bag and shuts it, as in MAIN (the BAG button prints it); Esc shuts it.
+      const sheet = useTerrain.getState().sheet
+      if (ev.code === 'KeyI' && (sheet || (!modalUp() && !document.querySelector('[aria-modal="true"]')))) {
+        ev.preventDefault(); ev.stopImmediatePropagation()
+        if (!ev.repeat) useTerrain.getState().setSheet(!sheet)
+        return
+      }
+      // Esc closes what is on top first (the Crew picker, a search's text), then the bag, as in MAIN.
+      if (ev.code === 'Escape' && sheet) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!closeCrewLayer() && !escapeTop()) useTerrain.getState().setSheet(false); return }
+      if (document.querySelector('[aria-modal="true"]')) return
       const i = slotKey(ev.code)
       if (i !== null) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat) tapSlot(i, true); return }
       // E places a typed slot at the cursor; with a block or nothing in hand it is left to VIEW's zoom, as before.
@@ -255,9 +277,13 @@ export function ViewHotbar(): JSX.Element | null {
   }, [shown])
   if (!shown) return null
   return (
-    <div className="terrain-viewbar">
-      <ViewLine />
-      <HotbarSlots view after={<PlaceHere />} />
-    </div>
+    <>
+      <div className="terrain-viewbar">
+        <ViewLine />
+        <HotbarSlots view after={<PlaceHere />} />
+      </div>
+      {/* The bag in VIEW: MAIN's own (TerrainView.tsx InventorySheet), in a room of its own over VIEW's HUD. */}
+      {bag && <div className="terrain-bagroom"><InventorySheet /></div>}
+    </>
   )
 }

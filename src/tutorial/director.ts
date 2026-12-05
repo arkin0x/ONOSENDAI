@@ -42,7 +42,7 @@ import { TUTORIAL_DNA_EVENT } from './dna'
 import type { NostrEvent } from '../lib/events'
 import { viewHyperspace } from '../store/useHyperspace'
 import { EARTH_SCALE_EXP, earthFrameDistance } from '../lib/hyperspace/interest'
-import { FOV } from '../scene/camera'
+import { sceneFov } from '../store/portraitFov'
 import { FINISH_CHEST, PLOT_STAND, atStart, courseToFrame, onDeck, onPlot, onTarget, targetAt } from './course'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
 import type { Position } from '../lib/space'
@@ -746,7 +746,8 @@ registerTutorialEffect('view-earth', () => {
   viewHyperspace({ x: 1n << 84n, y: 1n << 84n, z: 1n << 84n }, 0, 'EARTH', EARTH_SCALE_EXP, null)
   // Out far enough for the whole planet, on a phone held upright too: the
   // orbit was left where the course or the workshop had it (owner, 2026-11-13).
-  setTutorialZoom(earthFrameDistance(FOV, screenAspect(), COACH_COVER))
+  // The camera's angle now: a portrait field of view chosen in Settings changes it (store/portraitFov.ts).
+  setTutorialZoom(earthFrameDistance(sceneFov(), screenAspect(), COACH_COVER))
 })
 
 /** About how much of the screen's height the coach's card covers at its top (a fifth on a desktop, a quarter on a phone). */

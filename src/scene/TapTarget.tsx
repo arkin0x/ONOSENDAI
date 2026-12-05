@@ -70,7 +70,7 @@
 import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import { useThree, type ThreeEvent } from '@react-three/fiber'
 import { BackSide, Box3, FrontSide, Mesh, PerspectiveCamera, Raycaster, Vector3, type Camera, type Intersection, type Material, type Object3D, type Ray } from 'three'
-import { CAMERA_NEAR, FOV } from './camera'
+import { CAMERA_NEAR, FOV_VERTICAL_MIN } from './camera'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { tapsPassThrough } from './BuildOccluders'
 import { hitDepth, isSoftHit } from './softPick'
@@ -148,7 +148,10 @@ export const CULL_EXTENT_MIN = 64
  * placed objects. Worked out from the worst case rather than chosen: a model
  * `extent` each side of the origin (2 x extent + 1 units per axis, measured
  * along the diagonal), as close to the camera as anything is drawn
- * (CAMERA_NEAR), on a MAX_VIEWPORT_PX tall screen. At the usual size it is 22:
+ * (CAMERA_NEAR), on a MAX_VIEWPORT_PX tall screen, under the narrowest vertical
+ * angle the camera is ever given (FOV_VERTICAL_MIN: Settings' portrait field
+ * of view can narrow it, and a narrower angle draws things bigger). At the
+ * usual size it is 22, as it was at FOV:
  * a shard of up to 64 units at unit 2^X is never visible from 2^(X + 22) out.
  * A larger shard (the bound is 4,096 units since 2026-11-23, DECK-0003 §1.8)
  * earns its own bound, a doubling per doubling of its size, and only for
@@ -159,7 +162,7 @@ export const CULL_EXTENT_MIN = 64
  */
 export function farCullDoublings(extent: number = CULL_EXTENT_MIN): number {
   const span = Math.sqrt(3) * (2 * Math.max(CULL_EXTENT_MIN, extent) + 1)
-  return Math.ceil(Math.log2((span * pxPerUnit(FOV, MAX_VIEWPORT_PX, CAMERA_NEAR)) / MIN_VISIBLE_PX))
+  return Math.ceil(Math.log2((span * pxPerUnit(FOV_VERTICAL_MIN, MAX_VIEWPORT_PX, CAMERA_NEAR)) / MIN_VISIBLE_PX))
 }
 
 /** Pixels per world unit at `distance` from a perspective camera. */

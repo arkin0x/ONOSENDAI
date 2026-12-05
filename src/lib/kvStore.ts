@@ -132,6 +132,8 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:people-pointers:',
   'onosendai:no-hud:',
   'onosendai:xor-bits:',
+  // Settings > Interface > Field of view (portrait) per player (store/portraitFov.ts): degrees across, or default.
+  'onosendai:portrait-fov:',
 ]
 
 /**

@@ -33,3 +33,39 @@ export const ORBIT_MIN_DISTANCE = 2
  * further at fine zooms (buildZoom.ts orbitMaxDistance).
  */
 export const ORBIT_MAX_DISTANCE = 96
+
+/**
+ * The narrowest vertical angle the main view's camera is ever given, degrees
+ * (the Settings slider for a screen taller than wide, store/portraitFov.ts).
+ * The far cull's worst case is worked out at this angle (TapTarget
+ * farCullDoublings): at 35 it still gives the same 22 doublings that 55 does,
+ * so no lens setting can show a shard the cull has dropped.
+ */
+export const FOV_VERTICAL_MIN = 35
+
+/**
+ * The widest vertical angle the main view's camera is ever given, degrees:
+ * well short of 180, where the picture would turn inside out.
+ */
+export const FOV_VERTICAL_MAX = 120
+
+const RAD = Math.PI / 360
+
+/**
+ * The angle across, degrees, of a camera whose vertical angle is `vertical`
+ * on a screen of `aspect` (width over height).
+ */
+export function acrossFov(vertical: number, aspect: number): number {
+  return (Math.atan(Math.tan(vertical * RAD) * aspect) * 360) / Math.PI
+}
+
+/**
+ * The vertical angle, degrees, that gives `across` degrees across on a screen
+ * of `aspect` (width over height), kept between FOV_VERTICAL_MIN and
+ * FOV_VERTICAL_MAX.
+ */
+export function verticalFov(across: number, aspect: number): number {
+  if (!(aspect > 0) || !(across > 0)) return FOV
+  const v = (Math.atan(Math.tan(across * RAD) / aspect) * 360) / Math.PI
+  return Math.min(FOV_VERTICAL_MAX, Math.max(FOV_VERTICAL_MIN, v))
+}

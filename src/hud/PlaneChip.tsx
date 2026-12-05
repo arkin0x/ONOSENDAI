@@ -6,7 +6,9 @@
  * show the one that you're currently in. Pressing toggles it.").
  *
  * One button, as wide as the compass: D-SPACE in DATASPACE's cyan or I-SPACE in
- * IDEASPACE's violet (styles.css .planechip), its key (P) printed under the word. A
+ * IDEASPACE's violet (styles.css .planechip), its key (P) printed under the word, the
+ * two as one block in the middle of the plate by their capitals (owner, 2026-12-05:
+ * "i-space is not vertically centered as it should be"). A
  * press flips the plane, the same as the view menu's button and the P key
  * (hooks/usePlaneToggle). It shows wherever the compass shows and is hidden with it.
  *
@@ -41,6 +43,6 @@ export function PlaneChip({ hidden = false }: { hidden?: boolean }): JSX.Element
       aria-keyshortcuts="P"
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); toggle() }}
-    >{PLANE_WORDS[p]}<span className="planechip__key" aria-hidden>P</span></button>
+    ><span className="planechip__word">{PLANE_WORDS[p]}</span><span className="planechip__key" aria-hidden>P</span></button>
   )
 }

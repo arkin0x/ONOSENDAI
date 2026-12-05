@@ -135,6 +135,8 @@ import { canNudge, cursorDistance, distanceWords, nudgeAway, useHotbarReturn } f
 import '../store/placeSession'
 import { useBuilder } from '../store/useBuilder'
 import { mainPlacing } from '../store/mainPlace'
+import { stepCursor } from '../store/cursorStep'
+import { cursorMoveKeys, type CursorMoveKey } from './cursorMoves'
 import { Key } from '../terrain/TerrainKey'
 import { useWorkshop } from '../store/useWorkshop'
 import { ItemIcon } from './ItemIcon'
@@ -593,8 +595,14 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const moveStep = useCyberspace(moveStepOf)
   // Placed from the hotbar: the MOVE card says how far it is from you (store/hotbarPlace.ts).
   const fromHotbar = useHotbarReturn((r) => r.on)
-  const away = useCyberspace((s) => (fromHotbar ? cursorDistance(s) : 0))
-  const farOk = useCyberspace((s) => fromHotbar && canNudge(1, s))
+  // The MOVE card, with the six arrows NUDGE's pad has (owner, 2026-12-05: "the 'move' card should have all 6 degrees
+  // of movement like the nudge buttons. then we can get rid of the NUDGE button altogether during hide"): wherever the
+  // cards are up past the tour, VIEW's placing session (NUDGE stands down then: hud/TouchControls.tsx) and over MAIN
+  // alike, one flow; and from the hotbar, as before.
+  const quietSession = useBuilder((s) => s.active && s.quiet)
+  const reachOn = useCyberspace((s) => fromHotbar || quietSession || mainPlacing(s))
+  const away = useCyberspace((s) => (reachOn ? cursorDistance(s) : 0))
+  const farOk = useCyberspace((s) => reachOn && canNudge(1, s))
   // A door being placed or moved: its own rows.
   const door = useShards((s) => s.pending?.type === 'chest' && !!s.pending.door)
   // The door what is being placed seals to, at exactly its height (4.3): the
@@ -912,16 +920,29 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     ),
   } : null
 
-  // MOVE, first, for something placed from the hotbar (store/hotbarPlace.ts, from VIEW): how far the cursor is from
-  // you, and NEAR and FAR to bring it in or send it out a STEP along the way you placed it. A VIEW places at any
-  // distance, so the number has no cap and no warning colour.
-  const moveCard: DeployCardSpec | null = fromHotbar ? {
-    id: 'reach', label: 'MOVE', icon: MoveHorizontal, art: 'step',
+  // MOVE, first, while placing (above, reachOn): how far it is from you, the six arrows NUDGE's pad has, the same
+  // arrows in the same places (FAR, up, NEAR over left, down, right) stepping it the same way (hud/cursorMoves.tsx,
+  // store/cursorStep.ts stepCursor), and NEAR and FAR to bring it in or send it out a STEP along the way you placed it.
+  // A VIEW places at any distance, so the number has no cap and no warning colour. The arrows stand where the card's
+  // picture stands on the others, the three below them on the controls' row, so the card is no taller than any other.
+  // Their keys are printed with a mouse in VIEW (the arrow keys, R and F step the cursor there); over MAIN those keys
+  // walk, so nothing is printed.
+  const moves = cursorMoveKeys((_letter, arrow) => arrow)
+  const moveKey = (k: CursorMoveKey): JSX.Element => (
+    <button key={k.cell} type="button" className={`dcard__btn dmove__key dmove__key--${k.cell} chamfered`} data-cell={k.cell} {...bind(() => stepCursor(k.cell))} title={overMain ? k.title.replace(/ \(.*\)$/, '') : k.title} aria-label={k.title.replace(/ \(.*\)$/, '')}>
+      {k.glyph}
+      {!overMain && <span className="dmove__keyhint" aria-hidden>{k.keyHint}</span>}
+    </button>
+  )
+  const moveCard: DeployCardSpec | null = reachOn ? {
+    id: 'reach', label: 'MOVE', icon: MoveHorizontal, art: 'step', className: 'dcard--moves',
     body: (
       <>
+        <div className="dmove dmove--top" role="group" aria-label="Move it: far, up, near">{moves.slice(0, 3).map(moveKey)}</div>
         <CardValue tip={`${away.toLocaleString('en-US')} gibsons from your avatar`}>{distanceWords(away)}</CardValue>
         <CardFoot>{away === 1 ? '1 GIBSON AWAY' : 'GIBSONS AWAY'}</CardFoot>
-        <CardControls label="Nearer or farther">
+        <CardControls label="Move it: left, down, right; nearer or farther">
+          <span className="dmove dmove--low">{moves.slice(3).map(moveKey)}</span>
           <button className="dcard__btn chamfered" {...bind(() => nudgeAway(-1))} disabled={away === 0} aria-label="Nearer to you" title="Bring it a step nearer">NEAR</button>
           <button className="dcard__btn chamfered" {...bind(() => nudgeAway(1))} disabled={!farOk} aria-label="Farther from you" title={away !== 0 && !farOk ? 'At the edge of space this way' : 'Send it a step farther'}>FAR</button>
         </CardControls>

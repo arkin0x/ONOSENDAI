@@ -6069,6 +6069,30 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .dcard.is-dim .dcard__controls { opacity: 0.42; }
 .dcards--locked .dcard__controls { opacity: 0.5; }
 
+/* MOVE while placing (owner, 2026-12-05: "the 'move' card should have all 6 degrees of movement like the nudge buttons";
+   hud/DeployBar.tsx): NUDGE's six arrows in NUDGE's own order, FAR, up and NEAR where the other cards draw their picture,
+   left, down and right right under them at the start of the controls' row, NEAR and FAR after them. Every key 40px, the
+   house chamfer, and the card no taller than the others, so flipping to or from it moves nothing. */
+.dcard.dcard--moves {
+  --dmove-key: 40px;
+  --dmove-gap: 5px;
+  --dmove-w: calc(3 * var(--dmove-key) + 2 * var(--dmove-gap));
+  grid-template-columns: var(--dmove-w) minmax(0, 1fr);
+}
+.dcard.dcard--moves > .dcard__art { display: none; }
+.dcard.dcard--moves > .dmove--top { grid-column: 1; grid-row: 1 / 6; align-self: end; }
+.dcard.dcard--moves > .dcard__controls { margin-top: var(--dmove-gap); }
+.dmove { display: grid; grid-template-columns: repeat(3, var(--dmove-key)); grid-auto-rows: var(--dmove-key); gap: var(--dmove-gap); }
+.dmove--low { flex: none; grid-auto-rows: 100%; height: 100%; }
+.dmove__key { position: relative; padding: 0; font-size: 14px; letter-spacing: 0; line-height: 1; }
+.dmove__key--away, .dmove__key--toward { color: var(--accent, #00e5ff); }
+.dmove__key svg { flex: none; }
+/* The key under each arrow, as the pad prints it, with a mouse only (hud/DeployBar.tsx prints none over MAIN). */
+.dmove__keyhint { display: none; position: absolute; left: 0; right: 0; bottom: 2px; font-size: 7px; letter-spacing: 0.04em; text-align: center; color: #fff; opacity: 0.6; }
+@media (hover: hover) and (pointer: fine) {
+  .dmove__keyhint { display: block; }
+}
+
 /* From 900px wide: the bar beside the scene is wider, the status line beside
    the name, and the pager a list of every card's name in two columns. */
 @media (min-width: 900px) {
@@ -20353,6 +20377,22 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
     --deck-top: 84px;
   }
 }
+/* Placing (TouchControls.tsx terraindock--placing; owner, 2026-12-05: "scan goes away during hide overlay", "shore up
+   extra space under hide overlay", and the MOVE card holds NUDGE's arrows, so NUDGE goes): NUDGE and SCAN stand down
+   while the cards are up, so the cards stand the house 8px over the row itself, the row's width, at every size. Up to
+   --deck-top they clear the toast at the top left; the compass at the top right stands beside the row's columns from a
+   screen 634px wide, and over 522px tall (541px a mouse) they stop under it (128px) as before. While they stand over the
+   row's left end the HOSAKA mark there stands down, as it does on a phone (below, "The HOSAKA mark on VIEW's row"). */
+.app:has(.terraindock--placing) .deploybar {
+  left: calc(50% - var(--dock-w) / 2);
+  width: var(--dock-w);
+  bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
+  height: min(294px, calc(100dvh - var(--dock-bottom) - var(--dock-row) - 8px - var(--deck-top)));
+}
+@media (max-height: 522px), (hover: hover) and (pointer: fine) and (max-height: 541px) {
+  .app:has(.terraindock--placing) .deploybar { --deck-top: 84px; }
+}
+.app:has(.terraindock--placing) .hosaka-pulse { display: none; }
 /* A card shorter than it is drawn (a short screen; review of #1109, round 6: HEIGHT's - / + / AUTO were cut off, and
    nothing scrolled): its controls come first, whole, under one line with the card's name and value; the animation
    and the meter go, and the foot's line takes what is left. The card track is the container its height is read from
@@ -20411,6 +20451,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The compact card's controls at 36px, the step keys' least. */
 @container dtrack (max-height: 124px) {
   .dcards__track > .dcard > .dcard__controls { height: 36px; }
+}
+/* MOVE's compact face: the six arrows in one row under its name and value, FAR, up and NEAR then left, down and right,
+   NEAR and FAR after them, every key 36px. */
+@container dtrack (max-height: 124px) {
+  .dcards__track > .dcard.dcard--moves { --dmove-key: 36px; --dmove-gap: 4px; grid-template-columns: var(--dmove-w) minmax(0, 1fr); column-gap: var(--dmove-gap); }
+  .dcards__track > .dcard.dcard--moves > .dmove--top { grid-column: 1; grid-row: 2; align-self: stretch; }
+  .dcards__track > .dcard.dcard--moves > .dcard__controls { grid-column: 2; grid-row: 2; gap: var(--dmove-gap); }
 }
 /* The deck's paging keys (PageUp / PageDown; no Shift, review of #1109) boxed beside the card's place, as every printed
    key is (terrain/TerrainKey.tsx), with a mouse only, and not on a compact card (its one line is its name and value). */

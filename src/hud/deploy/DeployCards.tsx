@@ -55,6 +55,8 @@ export interface DeployCardSpec {
   warn?: 'amber' | 'red' | null
   /** The pager's divider before the first card of a group. */
   group?: 'BAG'
+  /** A class of its own on the card, for a card laid out its own way (MOVE's arrows: `dcard--moves`). */
+  className?: string
   body: ReactNode
 }
 
@@ -421,7 +423,7 @@ function Card({ card, i, n, current }: { card: DeployCardSpec; i: number; n: num
   const overMain = useCyberspace((s) => s.placeAim !== null)
   return (
     <section
-      className={`dcard chamfered${current ? ' is-current' : ''}${card.dim ? ' is-dim' : ''}${card.room ? ' is-room' : ''}`}
+      className={`dcard chamfered${card.className ? ` ${card.className}` : ''}${current ? ' is-current' : ''}${card.dim ? ' is-dim' : ''}${card.room ? ' is-room' : ''}`}
       data-card-i={i}
       role="group"
       aria-roledescription="card"

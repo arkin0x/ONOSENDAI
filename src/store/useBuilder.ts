@@ -397,6 +397,13 @@ export const useBuilder = create<BuilderState>((set, get) => ({
     // While spectating, aimed rather than re-focused, which would end the
     // spectation: you are still watching them.
     if (cs.spectate) cs.aimView(cs.position, cs.plane)
+    // A placing session (quiet) rides VIEW: home is VIEW's own RECALL (padMode viewToAvatar), a fly landed first, VIEW,
+    // its row and the cards staying (owner, 2026-12-05: "if i press the person button, the old controls and layout
+    // return. this should not happen"). A BUILD focus here ended VIEW, and the old HOP pad came back.
+    else if (get().quiet) {
+      landFly(true)
+      useCyberspace.getState().focusOn(cs.position, cs.plane, VIEW_FOCUS_LABEL, undefined, true, false, { view: true })
+    }
     else cs.focusOn(cs.position, cs.plane, BUILD_FOCUS_LABEL, undefined, true)
   },
 

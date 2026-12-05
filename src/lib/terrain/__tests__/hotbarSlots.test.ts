@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   COMPILER_ID, QUARRY_ID, carriedInto, emptyInventory, keptInventory, META, openTerrainDb, readOwner, slotsFromNewer, slotsKey, withCharges, withCompiler, withoutCompiler, writeInventory, type Inventory,
 } from '../terrainDb'
-import { carriedHeld, emptiedSlot, freeSlot, heldAt, heldInHand, keptTools, movedSlot, ownsTool, slotOf, tapTarget, tidyHeld, withHeld, withSlotId, type HeldEntry } from '../hotbarSlots'
+import { carriedHeld, emptiedSlot, freeSlot, heldAt, heldInHand, keptTools, movedSlot, ownsTool, slotOf, equipTarget, tapTarget, tidyHeld, withHeld, withSlotId, type HeldEntry } from '../hotbarSlots'
 import { inventoryFrom } from '../../inventoryRecord'
 import { request } from '../../idb'
 
@@ -307,5 +307,21 @@ describe('where a RESOURCES tile\'s tap sends it (tapTarget; review of #1157)', 
   it('any other block: the chosen slot, as always', () => {
     expect(tapTarget(T([5, 0], 0), 7, null)).toEqual({ at: 0, select: false })
     expect(tapTarget(T([5, 7], 0), 7, null)).toEqual({ at: 0, select: false })
+  })
+})
+
+describe('where EQUIP from the bag sends a thing with no slot dropped on (equipTarget; review of #1157)', () => {
+  const T = (hotbar: number[], slot: number, held?: Array<HeldEntry | null>) => ({ ...inv(hotbar, { slot }), ...(held ? { held } : {}) })
+  it('a slot asked for: that one, a tool\'s too', () => {
+    expect(equipTarget(T([COMPILER_ID, 5], 1), shard, 0)).toBe(0)
+  })
+  it('the chosen slot when no tool is in it, as before', () => {
+    expect(equipTarget(T([5, 0], 0), shard, null)).toBe(0)
+    expect(equipTarget(T([5, 0], 1), shard, null)).toBe(1)
+  })
+  it('a tool chosen (the Compiler just made): its own slot when on the bar, else the first empty, else the chosen', () => {
+    expect(equipTarget(T([COMPILER_ID, 5], 0), shard, null)).toBe(2)
+    expect(equipTarget(T([COMPILER_ID, QUARRY_ID, 5], 1, [null, null, null, shard, null, null, null, null, null]), shard, null)).toBe(3)
+    expect(equipTarget(T([COMPILER_ID, 1, 2, 3, 4, 5, 6, 7, 8], 0), shard, null)).toBe(0)
   })
 })

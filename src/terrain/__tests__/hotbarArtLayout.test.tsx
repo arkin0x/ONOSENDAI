@@ -336,6 +336,12 @@ describe.skipIf(!HAVE_CHROMIUM)('the hotbar\'s pictures in a real browser', () =
       expect(Math.abs(shape - typed.shard.art!.h * 0.96), `the lantern ${shape.toFixed(1)}px tall in a ${typed.shard.art!.h}px box`).toBeLessThanOrEqual(typed.shard.art!.h * 0.05)
       const top = typed.shard.drawn!.box.t + typed.shard.drawn!.box.h * (30 / 160)
       expect(Math.abs(top + shape / 2 - mid(typed.shard.art!)[1]), 'the lantern centred down the box').toBeLessThanOrEqual(1.5)
+      // The Compiler's hammer in slot 1: in the art box a block's tile and a shard's picture have, filling it (review of
+      // #1157: it read thin and small).
+      expect(seen[0]!.art, 'slot 1 holds the hammer').not.toBeNull()
+      expect(Math.abs(seen[0]!.art!.w - tile.art!.w)).toBeLessThanOrEqual(1)
+      expect(seen[0]!.drawn?.tag).toBe('svg')
+      expect(Math.abs(seen[0]!.drawn!.box.w - tile.art!.w)).toBeLessThanOrEqual(1)
       // The Quarry Charge's own picture in slot 2.
       expect(seen[1]!.drawn?.tag).toBe('img')
       expect(seen[1]!.drawn?.loaded, 'the charge picture drawn').toBe(true)
@@ -377,10 +383,12 @@ describe.skipIf(!HAVE_CHROMIUM)('MINING with the Compiler off the bar, its tile 
           // In a portal on the page's body, as the app draws it.
           document.body.appendChild(g)
           const gw = g.getBoundingClientRect().width
-          g.style.transform = `translate3d(${Math.round(r.left + r.width / 2 - gw / 2)}px, ${Math.round(r.top - clear - gw)}px, 0)`
+          // Never closer than half its width to the screen's edge (ghostCentre), so it is whole over slot 1 on a phone.
+          const cx = Math.min(Math.max(r.left + r.width / 2, gw / 2), innerWidth - gw / 2)
+          g.style.transform = `translate3d(${Math.round(cx - gw / 2)}px, ${Math.round(r.top - clear - gw)}px, 0)`
           const gb = g.getBoundingClientRect()
           const tools = [...document.querySelectorAll('.terrain-sheet__grid--tools .terrain-kind')].map((b) => ({ label: b.getAttribute('aria-label'), lifted: b.classList.contains('is-lifted'), disabled: (b as HTMLButtonElement).disabled, visible: b.getBoundingClientRect().height > 0 }))
-          return { tools, slotEmpty: !slot.querySelector('svg, img, .terrain-swatch, .terrain-slot__art'), ghostBottom: gb.bottom, slotTop: r.top, ghostOverSlot: gb.left < r.right && gb.right > r.left }
+          return { tools, slotEmpty: !slot.querySelector('svg, img, .terrain-swatch, .terrain-slot__art'), ghostBottom: gb.bottom, slotTop: r.top, ghostOverSlot: gb.left < r.right && gb.right > r.left, ghostWhole: gb.left >= 0 && gb.right <= innerWidth }
         }, GHOST_CLEAR_PX)
         expect(seen.tools).toEqual([
           { label: 'The Compiler: equip it', lifted: true, disabled: false, visible: true },
@@ -388,6 +396,7 @@ describe.skipIf(!HAVE_CHROMIUM)('MINING with the Compiler off the bar, its tile 
         ])
         expect(seen.slotEmpty).toBe(true)
         expect(seen.ghostOverSlot).toBe(true)
+        expect(seen.ghostWhole, 'the ghost whole on the screen').toBe(true)
         expect(seen.ghostBottom).toBeLessThanOrEqual(seen.slotTop)
         if (SHOT_KIND) await tab.screenshot({ path: `${SHOTS}/${SHOT_KIND}-mining-drag-${name}.png` })
       } finally {

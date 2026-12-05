@@ -197,6 +197,21 @@ export function tapTarget(inv: Pick<Inventory, 'hotbar' | 'held' | 'slot'>, id: 
   return { at: free >= 0 ? free : inv.slot, select: false }
 }
 
+/**
+ * Where EQUIP from the bag sends `e` when no slot was dropped on (review of #1157): a slot asked for (tapped while the
+ * bag is open) takes it, whatever it holds. Otherwise the chosen slot, unless a tool is in it (the Compiler just made,
+ * say): then `e`'s own slot when it is on the bar already, else the first slot holding nothing, else (a full bar) the
+ * chosen slot, the tool staying yours.
+ */
+export function equipTarget(inv: Pick<Inventory, 'hotbar' | 'held' | 'slot'>, e: Pick<HeldEntry, 'kind' | 'id'>, asked: number | null): number {
+  if (asked !== null) return asked
+  if (!isTool(inv.hotbar[inv.slot])) return inv.slot
+  const on = slotOf(inv, e)
+  if (on >= 0) return on
+  const free = freeSlot(inv)
+  return free >= 0 ? free : inv.slot
+}
+
 /** The typed list with nine places, every place null. */
 function blank(): Array<HeldEntry | null> {
   return new Array<HeldEntry | null>(HOTBAR_SLOTS).fill(null)

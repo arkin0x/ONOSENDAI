@@ -105,7 +105,9 @@ export function HeldFace({ e, size = SLOT_ART_PX }: { e: HeldEntry; size?: numbe
 /** What slot `i` shows: a block's swatch, the Compiler's hammer, the charges, a typed thing's face, or nothing. */
 export function SlotFace({ inv, i, size }: { inv: Inventory; i: number; size?: number }): JSX.Element | null {
   const id = inv.hotbar[i]
-  if (isCompiler(id)) return <Hammer size={Math.round((size ?? 22) * 0.8)} strokeWidth={2} aria-hidden />
+  // The hammer in the same art box as a block's tile and a shard's picture, its line heavier (review of #1157: it read
+  // thin and small beside them).
+  if (isCompiler(id)) return <span className="terrain-slot__art" data-art="compiler"><Hammer size={size ?? SLOT_ART_PX} strokeWidth={2.4} aria-hidden /></span>
   if (isQuarry(id)) return <img className="terrain-slot__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
   if (id) return <Swatch id={id} />
   const e = heldAt(inv, i)

@@ -24,7 +24,8 @@ import { beginMainPlacing, endMainPlacing, mainPlacing } from '../store/mainPlac
 import { customModesApply } from '../store/modeOrder'
 import { currentPadMode } from '../store/padMode'
 import type { HeldItem } from '../lib/inventory'
-import { sameEntry, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { equipTarget, sameEntry, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { useSlotPick } from './SlotStrip'
 import { bagView, noteFilled, noteRefused, pickInBag, useBagOpen, type FillTab, type PlaceTab } from './bagOpen'
 import { bagDragProps, useLifted } from './bagDrag'
 
@@ -88,11 +89,14 @@ export function placeEntryFromBag(tab: FillTab, entry: HeldEntry): string | null
   return placeFromBag(tab, () => startHeld(entry))
 }
 
-/** EQUIP into the lit slot (the bag opened for a slot): true when it went in; a refusal is said in the line. */
+/**
+ * EQUIP into the lit slot (the bag opened for a slot): true when it went in; a refusal is said in the line. `slot`:
+ * the hotbar slot a tile was dropped on (terrain/bagDrag.ts), always taken; else a slot tapped while the bag is open,
+ * else the chosen one, never pushing a tool off the bar by surprise (lib/terrain/hotbarSlots.ts equipTarget).
+ */
 export function equipFromBag(tab: FillTab, entry: HeldEntry, slot?: number): boolean {
   const st = useTerrain.getState()
-  // `slot`: the hotbar slot a tile was dropped on (terrain/bagDrag.ts); else the bag's own (the chosen one).
-  const ok = st.toSlot(entry, slot ?? st.inventory.slot)
+  const ok = st.toSlot(entry, slot ?? equipTarget(st.inventory, entry, useSlotPick.getState().slot))
   if (ok) { noteFilled(tab); noteRefused(null) } else noteRefused(useTerrain.getState().message)
   return ok
 }

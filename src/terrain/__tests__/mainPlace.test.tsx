@@ -10,8 +10,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// The held Compiler is a WebGL canvas of its own; TerrainView is mounted here for its buttons.
+// The held Compiler and a held shard (v2 #1139) are WebGL canvases of their own; TerrainView is mounted here for its buttons.
 vi.mock('../../terrain/HeldCompiler', () => ({ HeldCompiler: () => null }))
+vi.mock('../../terrain/HeldShard', () => ({ HeldShard: () => null }))
 
 ;(globalThis as { window?: unknown }).window ??= globalThis
 ;(globalThis as { addEventListener?: unknown }).addEventListener ??= () => {}

@@ -55,10 +55,11 @@ export const ROW_SEL = '.statusrow'
 export const CHAIN_SEL = '.explorer__toggle--compact'
 export const COUNT_SEL = '.statchip'
 /**
- * What comes and goes in the stack for a moment, under its chips (a toast: "Haven't finished the tutorial yet?"): not
- * counted. It stands under the top room, whose top is the chips' top.
+ * What comes and goes in the stack for a moment, under its chips (a toast: "Haven't finished the tutorial yet?"; the
+ * OPEN chip a tap on a shard shows, hud/ShardOfferChip.tsx): not counted. It stands under the top room, whose top is
+ * the chips' top, so the step box never moves for it.
  */
-export const STACK_SKIP = '.hyperbar--toast'
+export const STACK_SKIP = '.hyperbar--toast, .shardoffer-line'
 /** The right column at the top: the compass (the plane letter on it), RECENTER, the tools, the LOOK ball, JUMP and DOWN. */
 export const RIGHT_SEL = ['.compassdock', '.terrain-tools', '.walkside', '.orbsquare']
 /** MAIN's bottom row (terrain/TerrainDock.tsx), and its two columns held empty for HOP HERE. */

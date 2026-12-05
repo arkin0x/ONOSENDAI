@@ -30,6 +30,8 @@ import { NotificationsModal, NotificationsToast, useNotificationsLoop } from './
 import { AgentTalkHost } from './hud/AgentTalk'
 import { useAgentDmWatch } from './hooks/useAgentDmWatch'
 import { NearbyChip } from './hud/NearbyChip'
+import { ShardOfferLine, useShardOfferWatch } from './hud/ShardOfferChip'
+import { useShardOffer } from './hud/shardOffer'
 import { NowPlayingChip, SoundChip } from './hud/NowPlaying'
 import { watchNearbyReturn } from './lib/nearbyReturn'
 import { watchDoorReturn } from './lib/doorReturn'
@@ -483,6 +485,10 @@ export default function App(): JSX.Element {
   // does nothing (it used to fold the hidden pad: review of #370).
   const tv = useTv((s) => s.on)
   useCanvasTap(onSceneTap, !crowded && !tv)
+  // A tap on a shard offers its card on the OPEN chip; any other tap on the scene, a switch of mode, identity or TV takes
+  // that away (hud/shardOffer.ts, hud/ShardOfferChip.tsx).
+  useShardOfferWatch()
+  const shardOffered = useShardOffer((s) => s.offer !== null)
   // A target marker on the screen's edge stands clear of the chips, the compass while it shows, and the menu button (hooks/useCover useGuard).
   const chipsGuard = useGuard()
   // The status row's real height for the panels it opens (it wraps on a narrow phone; hud/InstrumentStack.tsx).
@@ -505,8 +511,10 @@ export default function App(): JSX.Element {
     guided: tutorialActive || touring,
     task: building || deploying || secretOpen || offerUp,
     elsewhere: workshopOpen || inGame || tv || tvLanding,
-    // A chip that stops you or a red notice: hidden, a phone could never see it (the open menu covers the chips).
-    waiting: chipStops || noticeUp,
+    // A chip that stops you or a red notice: hidden, a phone could never see it (the open menu covers the chips). The
+    // OPEN chip a tap on a shard shows too: the HUD comes back with it, so the shard's card is one tap away, and goes
+    // again once the chip is gone (hud/ShardOfferChip.tsx).
+    waiting: chipStops || noticeUp || shardOffered,
     // Away from your head with the way back on the HUD; with a finger there is no Escape to leave by.
     away: viewing || driving || stationView || viewingSecret || regionOn || terrainOn,
     finger,
@@ -615,6 +623,9 @@ export default function App(): JSX.Element {
           }} />
           {/* Under the last chip, or alone in the corner while they are away. */}
           {foldOffered && <ChipFold phase={chipPhase} folded={chipsFolded} />}
+          {/* OPEN and a shard's name after a tap on it (hud/ShardOfferChip.tsx): the stack's last line, under the arrow,
+              folded or not, where its coming and going moves nothing. */}
+          <ShardOfferLine />
         </div>
       )}
       {/* While placing, the stack steps aside for the scene, all but its toast:

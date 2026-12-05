@@ -37,9 +37,9 @@ export function markSceneTapHandled(): void {
 }
 
 /** How far a press may wander and still count as a tap, in CSS pixels. */
-const SLOP = 12
+export const SLOP = 12
 /** How long it may last, in milliseconds. */
-const MAX_MS = 400
+export const MAX_MS = 400
 /**
  * Canvases that are not the scene: the compass, the workshop's bench, the
  * thumbnail stage, a card's turning shard. A press on one is that control's

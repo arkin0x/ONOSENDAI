@@ -561,7 +561,7 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
         <div className={`explorer__body hudplate hudpanel chamfered${atHead || building ? '' : ' is-history'}`}>
           {/* The counts the closed chip no longer prints, first, as mocked. */}
           <div className="explorer__count">
-            <b>{(index + 1).toLocaleString('en-US')} / {actions.length.toLocaleString('en-US')}</b>
+            <b>{(index + 1).toLocaleString('en-US')} / {actions.length.toLocaleString('en-US')}</b> EVENTS
             {atHead || building ? (spectate ? ' THEIR CHAIN' : '') : ' HISTORY'}
           </div>
           {/* LOCAL and LIVE, in the open chip (owner, 2026-12-02), for your own chain only. */}

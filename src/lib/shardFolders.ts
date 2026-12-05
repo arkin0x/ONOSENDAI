@@ -441,18 +441,37 @@ export function guardOp(tree: FolderTree, op: FolderOp): { tree: FolderTree; ref
 }
 
 /**
- * The folder path a shard's id names when the id is a zip path (lib/shardZip
- * kitIds: 'maze-kit/forest/oak' is in maze-kit, forest): every part but the
- * last, the file's own name. [] for an id with no '/' (a workshop UUID).
+ * The folder path a zip import filed a shard in, read back from its id, as
+ * far as the id can say it (lib/shardZip.ts kitIds). A zip whose every file
+ * sits under a top folder gives each piece its path without the extension
+ * ('maze-kit/forest/oak'), and the import files it in that path's folders, so
+ * the folders are every part of the id but the last. A zip with files at its
+ * top puts the zip's own name in front instead ('trees/oak'), and files a
+ * piece in its folder inside the zip without that name: none at all for a
+ * file at the top. One slash can be either ('trees/oak' is a file in the top
+ * folder trees, or oak.json at the top of trees.zip), so an id with a single
+ * slash names no path here: a folder named after a zip is never made where
+ * the import made none (review of #1151). Two or more slashes name the path
+ * of the first kind; rebuildable leaves out the kits that show the second.
  */
 export function pathFromRef(ref: string): string[] {
-  if (!ref.includes('/')) return []
-  return ref.split('/').slice(0, -1).map(cleanName).filter((n) => n !== '')
+  const parts = ref.split('/')
+  if (parts.length < 3) return []
+  return parts.slice(0, -1).map(cleanName).filter((n) => n !== '')
 }
 
-/** The shards REBUILD FOLDERS FROM SHARD PATHS would file: at the top, with a zip path for an id. */
+/**
+ * The shards REBUILD FOLDERS FROM SHARD PATHS would file: at the top, with a
+ * zip path for an id (pathFromRef), and not of a kit whose ids show a zip
+ * with files at its top. `refs` is the whole list, which is what shows that:
+ * such a zip always brings at least one piece with a single slash in its id,
+ * and under it a piece's id carries the zip's name the import never filed
+ * under, so none of that kit's shards is offered.
+ */
 export function rebuildable(tree: FolderTree, refs: readonly string[]): string[] {
-  return refs.filter((r) => folderOf(tree, r) === null && pathFromRef(r).length > 0)
+  const loose = new Set<string>()
+  for (const r of refs) { const parts = r.split('/'); if (parts.length === 2) loose.add(parts[0]) }
+  return refs.filter((r) => folderOf(tree, r) === null && !loose.has(r.split('/')[0]) && pathFromRef(r).length > 0)
 }
 
 /**

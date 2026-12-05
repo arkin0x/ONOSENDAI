@@ -52,13 +52,18 @@ function chips(storage: FolderStorage, tree: FolderTree = TREE): string {
 afterEach(() => { useShardFolders.setState({ tree: EMPTY_TREE, storage: 'loading' }); Object.assign(useShardFolders.getInitialState(), useShardFolders.getState()) })
 
 describe('a shard list whose folders are not read', () => {
-  it('while loading says "Folders loading" and draws no shard at the top', () => {
+  it('while loading says "Folders loading" over the shards drawn flat, read only', () => {
+    // Even with a tree half made by early changes: flat, so nothing is drawn in a folder that may not be there.
     const html = render('loading')
     expect(html).toContain('Folders loading')
     expect(html).toContain('role="status"')
-    expect(html).not.toContain('data-row=')
+    for (const i of ITEMS) expect(html).toContain(`data-row="${i.id}"`)
+    expect(html).not.toContain('maze-kit</span>')
     expect(html).not.toContain('FOLDER</button>')
+    expect(html).not.toContain('SELECT</button>')
     expect(html).not.toContain('RETRY')
+    expect(html.match(/<button class="sfold__mini"[^>]*disabled=""/g)?.length).toBe(ITEMS.length)
+    expect(html).not.toContain('draggable')
   })
 
   it('when they could not be read says so, with RETRY, and changes nothing', () => {
@@ -120,9 +125,10 @@ describe('a shard list whose folders are not read', () => {
 })
 
 describe('the chips (the bag\'s SHARDS, the prize picker)', () => {
-  it('say "Folders loading", then could not be read with RETRY, and never filter by a chip kept from before', () => {
-    expect(chips('loading')).toContain('Folders loading')
-    expect(chips('loading')).not.toContain('ALL')
+  it('say nothing for a load that answers at once, then could not be read with RETRY, and never filter by a chip kept from before', () => {
+    // Under LOADING_SHOWN_AFTER_MS no row at all: nothing flashes for someone with no folders.
+    expect(chips('loading')).toBe('')
+    expect(chips('loading', EMPTY_TREE)).toBe('')
     const failed = chips('failed', EMPTY_TREE)
     expect(failed).toContain('Folders could not be read')
     expect(failed).toContain('RETRY')
@@ -139,15 +145,25 @@ describe('the chips (the bag\'s SHARDS, the prize picker)', () => {
 
 describe('REBUILD FOLDERS FROM SHARD PATHS', () => {
   it('shows in the workshop\'s list only while shards with zip-path ids sit at the top, and files them', () => {
-    expect(render('memory', TREE, false)).not.toContain('Rebuild folders from shard paths')
-    expect(render('failed', EMPTY_TREE, true)).not.toContain('Rebuild folders from shard paths')
-    expect(render('memory', TREE, true)).toContain('Rebuild folders from shard paths')
+    expect(render('memory', TREE, false)).not.toContain('REBUILD FOLDERS FROM SHARD PATHS')
+    expect(render('failed', EMPTY_TREE, true)).not.toContain('REBUILD FOLDERS FROM SHARD PATHS')
+    expect(render('loading', TREE, true)).not.toContain('REBUILD FOLDERS FROM SHARD PATHS')
+    const shown = render('memory', TREE, true)
+    expect(shown).toContain('REBUILD FOLDERS FROM SHARD PATHS')
+    expect(shown).toContain('class="modal-close sfold__rebuild-x" aria-label="Hide for now"')
     useShardFolders.setState({ tree: TREE, storage: 'memory' })
     expect(useShardFolders.getState().rebuildFromPaths(ITEMS.map(refOf))).toBe(2)
     const t = useShardFolders.getState().tree
     expect(folderOf(t, 'maze-kit/hall/arch')).not.toBeNull()
     expect(folderOf(t, 'oak')).toBe('kit')
     expect(folderOf(t, 'pond')).toBeNull()
-    expect(render('memory', t, true)).not.toContain('Rebuild folders from shard paths')
+    expect(render('memory', t, true)).not.toContain('REBUILD FOLDERS FROM SHARD PATHS')
+  })
+
+  it('its ✕ puts it away for the session', () => {
+    expect(render('memory', TREE, true)).toContain('REBUILD FOLDERS FROM SHARD PATHS')
+    useShardFolders.getState().hideRebuild()
+    expect(render('memory', TREE, true)).not.toContain('REBUILD FOLDERS FROM SHARD PATHS')
+    useShardFolders.setState({ rebuildHidden: false })
   })
 })

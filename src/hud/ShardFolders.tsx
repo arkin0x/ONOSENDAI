@@ -27,18 +27,19 @@
  *
  * Folders not read are never drawn as no folders (owner, 2026-12-05: every
  * folder gone, 1000+ shards at the top, when the database did not answer).
- * While they load, the bar says "Folders loading" and nothing else is drawn;
- * when they could not be read it says so, with RETRY, over the tree peeked at
- * on disk or over the shards alone, and every tool that changes a folder or a
- * filing is off (store/useShardFolders.ts foldersWritable). The workshop's
- * own list (`rebuild`) also offers REBUILD FOLDERS FROM SHARD PATHS while
- * shards that came from a zip sit at the top.
+ * While they load, the bar says "Folders loading" over the shards drawn flat,
+ * so a list is usable at once (review of #1151); when they could not be read
+ * it says so, with RETRY, over the tree peeked at on disk or over the shards
+ * alone. Either way every tool that changes a folder or a filing is off
+ * (store/useShardFolders.ts foldersWritable). The workshop's own list
+ * (`rebuild`) also offers REBUILD FOLDERS FROM SHARD PATHS while shards that
+ * came from a zip sit at the top, with a ✕ that puts it away for the session.
  */
 
 import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Folder as FolderIcon, FolderInput, FolderPlus, FolderTree as FolderTreeIcon, Pencil, RotateCw, X } from 'lucide-react'
-import { buildTree, canonical, contentsOf, flatFolders, newestFirst, parentOf, folderOf, isWithin, pathOf, rebuildable, type FolderNode, type FolderTree } from '../lib/shardFolders'
+import { EMPTY_TREE, buildTree, canonical, contentsOf, flatFolders, newestFirst, parentOf, folderOf, isWithin, pathOf, rebuildable, type FolderNode, type FolderTree } from '../lib/shardFolders'
 import { foldersWritable, useShardFolders, type FolderStorage } from '../store/useShardFolders'
 import { useEscape } from '../hooks/useEscape'
 import { ConfirmModal } from './ConfirmModal'
@@ -252,9 +253,12 @@ export function moveTo(moving: Moving, to: string | null): void {
 }
 
 export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, query = '', keptFolds, rebuild = false }: Props<T>): JSX.Element {
-  const tree = useShardFolders((s) => s.tree)
   const storage = useShardFolders((s) => s.storage)
+  // Loading: the shards drawn flat, read only, under the bar's line (not a tree half made by early changes).
+  const stored = useShardFolders((s) => s.tree)
+  const tree = storage === 'loading' ? EMPTY_TREE : stored
   const writable = foldersWritable(storage)
+  const rebuildHidden = useShardFolders((s) => s.rebuildHidden)
   // The device's folders, the same whoever is signed in (store/useShardFolders.ts).
   useEffect(() => {
     if (useShardFolders.getState().storage === 'loading') void useShardFolders.getState().load()
@@ -315,7 +319,7 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
     setMoving(null); setDeleting(null); setRenaming(null); setSelecting(false); setPicked(new Set())
   }, [writable])
   // REBUILD FOLDERS FROM SHARD PATHS: only in the workshop's list, only while it would file something.
-  const loose = useMemo(() => (rebuild && writable ? rebuildable(tree, items.map(refOf)) : []), [rebuild, writable, tree, items, refOf])
+  const loose = useMemo(() => (rebuild && writable && !rebuildHidden ? rebuildable(tree, items.map(refOf)) : []), [rebuild, writable, rebuildHidden, tree, items, refOf])
 
   const dropOn = (folder: string | null) => (!writable ? {} : {
     onDragOver: (e: DragEvent) => {
@@ -433,15 +437,6 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
   const askedUp = asked ? (pathOf(tree, asked.parent).pop() ?? 'the top') : ''
   const askedNode = asked && deleteContents ? findNode(built.folders, asked.id) : undefined
 
-  // Loading: the line alone, and no shard, so a list never shows every shard at the top before its folders arrive.
-  if (storage === 'loading') {
-    return (
-      <li className="sfold__bar">
-        <FolderNotice storage={storage} />
-      </li>
-    )
-  }
-
   return (
     <>
       <li className={`sfold__bar ${over === '' ? 'is-over' : ''}`} {...dropOn(null)} title={drag && writable ? 'Drop here to take it out of its folder' : undefined}>
@@ -469,8 +464,9 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
             title={`Files ${loose.length === 1 ? 'the 1 shard' : `the ${loose.length} shards`} at the top that came from a zip into the zip's folders. Shards already in a folder stay where they are.`}
             onClick={() => { f().rebuildFromPaths(items.map(refOf)) }}
           >
-            <FolderTreeIcon size={12} strokeWidth={2.25} aria-hidden /> Rebuild folders from shard paths
+            <FolderTreeIcon size={12} strokeWidth={2.25} aria-hidden /> REBUILD FOLDERS FROM SHARD PATHS
           </button>
+          <ModalClose className="sfold__rebuild-x" label="Hide for now" title="Hide this until the app is opened again" onClose={() => f().hideRebuild()} />
         </li>
       )}
       {(filtered ?? built).folders.map(folderRow)}

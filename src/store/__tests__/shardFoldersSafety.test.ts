@@ -215,6 +215,43 @@ describe('an open that fails', () => {
   })
 })
 
+describe('a save whose reopen fails (review of #1151)', () => {
+  it('drops the change from the screen too, goes read only, and tries again', async () => {
+    await seedDevice()
+    const real = await dbMod()
+    let fail = false
+    let conn: IDBDatabase | null = null
+    vi.resetModules()
+    vi.doMock('../../lib/shardFoldersDb', async () => ({
+      ...real,
+      openShardFoldersDb: async (ms?: number) => { if (fail) throw new Error('UnknownError: the database could not be opened'); conn = await real.openShardFoldersDb(ms); return conn },
+      peekStored: (ms?: number) => (fail ? Promise.reject(new Error('UnknownError')) : real.peekStored(ms)),
+    }))
+    const b = await import('../useShardFolders')
+    booted.push(b)
+    b.folderTiming.retryMs = 20
+    await b.useShardFolders.getState().load()
+    expect(b.useShardFolders.getState().storage).toBe('indexeddb')
+    // The browser closes the connection (a tab long in the background), and opening again now fails.
+    conn!.onclose?.(new Event('close'))
+    fail = true
+    b.createFolderPath(['unsaved'])
+    expect(names(b.useShardFolders.getState().tree)).toContain('unsaved')
+    await b.useShardFolders.getState().flush()
+    await b.useShardFolders.getState().flush()
+    const s = b.useShardFolders.getState()
+    expect(b.foldersWritable(s.storage)).toBe(false)
+    expect(s.storage).toBe('readonly')
+    // The screen is what is on disk: the change that was never saved is gone from it.
+    expect(names(s.tree)).toEqual(['forest', 'kit', 'props'])
+    expect(b.createFolderPath(['refused'])).toBeNull()
+    // And a retry was set: once the open works again, the folders come back writable.
+    fail = false
+    await vi.waitFor(() => expect(b.useShardFolders.getState().storage).toBe('indexeddb'), { timeout: 2000 })
+    expect(names(b.useShardFolders.getState().tree)).toEqual(['forest', 'kit', 'props'])
+  })
+})
+
 describe('a read that hangs', () => {
   it('shows the tree peeked at on disk, read only, and keeps trying', async () => {
     await seedDevice()
@@ -254,7 +291,7 @@ describe('a read that hangs', () => {
     await seedDevice()
     const real = await dbMod()
     vi.resetModules()
-    vi.doMock('../../lib/shardFoldersDb', async () => ({ ...real, readTree: () => new Promise(() => undefined), peekTree: () => new Promise(() => undefined) }))
+    vi.doMock('../../lib/shardFoldersDb', async () => ({ ...real, readTree: () => new Promise(() => undefined), peekStored: () => new Promise(() => undefined) }))
     const b = await import('../useShardFolders')
     booted.push(b)
     b.folderTiming.readMs = 20
@@ -273,7 +310,7 @@ describe('a read that hangs', () => {
     vi.doMock('../../lib/shardFoldersDb', async () => ({
       ...real,
       readTree: (d: IDBDatabase) => (hang ? new Promise(() => undefined) : real.readTree(d)),
-      peekTree: (d: IDBDatabase) => (hang ? new Promise(() => undefined) : real.peekTree(d)),
+      peekStored: (ms?: number) => (hang ? new Promise(() => undefined) : real.peekStored(ms)),
     }))
     const b = await import('../useShardFolders')
     booted.push(b)

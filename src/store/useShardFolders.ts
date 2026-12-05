@@ -49,7 +49,7 @@
 import { create } from 'zustand'
 import { describeError } from '../lib/secrets/db'
 import { EMPTY_TREE, applyOp, canonical, childrenOf, cleanName, folderOf, guardOp, newFolderId, pathFromRef, rebuildable, type Folder, type FolderOp, type FolderTree, type LoosePath } from '../lib/shardFolders'
-import { OPEN_TIMEOUT_MS, commitOps, openShardFoldersDb, peekTree, readTree } from '../lib/shardFoldersDb'
+import { OPEN_TIMEOUT_MS, commitOps, openShardFoldersDb, peekStored, readTree } from '../lib/shardFoldersDb'
 import { fileCopiesWith, readLastUsedFrom } from './useWorkshop'
 
 export type FolderStorage = 'loading' | 'indexeddb' | 'readonly' | 'failed' | 'memory'
@@ -120,6 +120,9 @@ interface ShardFoldersState {
   flush: () => Promise<void>
   /** Resolves once the tree is read (loading it if need be): true when it may be changed. */
   whenLoaded: () => Promise<boolean>
+  /** REBUILD FOLDERS FROM SHARD PATHS put away with its ✕, for this session (shards left at the top on purpose). */
+  rebuildHidden: boolean
+  hideRebuild: () => void
 }
 
 interface Queued { op: FolderOp }
@@ -212,6 +215,9 @@ function announce(): void {
   try { channel?.postMessage({ changed: true }) } catch { /* closed */ }
 }
 
+/** The tree as the database last answered it (a read or a commit), for what is shown when a later one fails. */
+let lastStored: FolderTree | null = null
+
 /** The last load's read, for whenLoaded to wait on. */
 let reading: Promise<void> | null = null
 
@@ -269,7 +275,9 @@ export const useShardFolders = create<ShardFoldersState>((set, get) => {
   const unreadable = (seen: FolderTree | null): void => {
     const was = get().storage
     if (seen) set({ storage: 'readonly', tree: seen })
-    else if (was === 'indexeddb' || was === 'readonly') set({ storage: 'readonly' })
+    // What the database last answered, not what is on screen: a change that
+    // was never saved does not stay drawn as if it were (review of #1151).
+    else if (lastStored && (was === 'indexeddb' || was === 'readonly')) set({ storage: 'readonly', tree: lastStored })
     else set({ storage: 'failed', tree: EMPTY_TREE })
     retryLater()
   }
@@ -290,13 +298,16 @@ export const useShardFolders = create<ShardFoldersState>((set, get) => {
     try { stored = await within(readTree(d), folderTiming.readMs, 'Reading the folders') } catch (err) {
       console.warn(`[folders] could not read folders: ${describeError(err)}`)
       // Shown from what is on disk, read only, rather than none.
-      let seen: FolderTree | null = null
-      try { seen = await within(peekTree(d), folderTiming.peekMs, 'Peeking at the folders') } catch { /* nothing readable either */ }
-      // A connection that did not answer is not trusted with the next try.
+      // A connection that did not answer is not trusted with the next try, nor
+      // with the peek: that opens one of its own, so it never waits behind the
+      // hung read on this one (review of #1151).
       forget(d)
+      let seen: FolderTree | null = null
+      try { seen = await within(peekStored(folderTiming.peekMs), folderTiming.peekMs, 'Peeking at the folders') } catch { /* nothing readable either */ }
       unreadable(seen)
       return
     }
+    lastStored = stored
     stopFolderRetries()
     set({ tree: replay(stored), storage: 'indexeddb' })
   })
@@ -337,9 +348,13 @@ export const useShardFolders = create<ShardFoldersState>((set, get) => {
       try {
         // Not read (an open or a read that failed while this waited): nothing is written.
         if (get().storage === 'readonly' || get().storage === 'failed') { console.warn(`[folders] the folders are not read, so a change was not saved (${op.op})`); return }
-        try { d = await database() } catch { failed = true; return }
+        // An open that fails goes to the catch below like a write that fails:
+        // the change is dropped and the stored tree read again, so the folders
+        // go read only (or not read) and a retry is set (review of #1151).
+        d = await database()
         if (!d) return
         const stored = await within(commitOps(d, [op]), folderTiming.writeMs, 'Saving a folder change')
+        lastStored = stored
         drop(entry)
         // What the database answered is the whole stored tree: read, as a read is.
         if (get().storage !== 'memory') set({ tree: replay(stored), storage: 'indexeddb' })
@@ -362,6 +377,8 @@ export const useShardFolders = create<ShardFoldersState>((set, get) => {
   return {
     tree: EMPTY_TREE,
     storage: 'loading',
+    rebuildHidden: false,
+    hideRebuild: () => set({ rebuildHidden: true }),
 
     load: async () => {
       if (!watching) {

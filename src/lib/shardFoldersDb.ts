@@ -149,8 +149,15 @@ function inTransaction(db: IDBDatabase, ops: readonly FolderOp[]): Promise<Folde
   })
 }
 
-/** The device's tree; on the first read, made from the trees each identity kept before (and written). */
-export function readTree(db: IDBDatabase): Promise<FolderTree> {
+/**
+ * The device's tree; on the first read, made from the trees each identity
+ * kept before (and written). When the device's row is there, as on every read
+ * after the first, it is read in a readonly transaction on the trees store
+ * alone, so a read never waits for, nor holds up, a write (review of #1151).
+ */
+export async function readTree(db: IDBDatabase): Promise<FolderTree> {
+  const row = await request(db.transaction(TREES_STORE, 'readonly').objectStore(TREES_STORE).get(DEVICE_OWNER)) as Row | undefined
+  if (row) return normalizeTree(row.tree)
   return inTransaction(db, [])
 }
 
@@ -176,6 +183,16 @@ export async function peekTree(db: IDBDatabase): Promise<FolderTree> {
 export async function readBackups(db: IDBDatabase): Promise<Backup[]> {
   const rows = await request(db.transaction(BACKUPS_STORE, 'readonly').objectStore(BACKUPS_STORE).getAll()) as Backup[]
   return rows.map((b) => ({ ...b, tree: normalizeTree(b.tree) }))
+}
+
+/**
+ * peekTree through a connection of its own, opened for it and closed after:
+ * for when a read on the open connection did not answer, so the peek never
+ * queues behind that read.
+ */
+export async function peekStored(timeoutMs: number = OPEN_TIMEOUT_MS): Promise<FolderTree> {
+  const db = await openShardFoldersDb(timeoutMs)
+  try { return await peekTree(db) } finally { db.close() }
 }
 
 /** One identity's tree as a build before 2026-11-19 kept it; for tests and diagnosis. */

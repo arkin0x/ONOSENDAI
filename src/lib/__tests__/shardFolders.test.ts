@@ -433,7 +433,9 @@ describe('the drop guard (owner, 2026-12-05: every folder gone, 1000+ shards at 
 describe('fileLoose and the paths in shard ids', () => {
   it('reads a zip path out of an id, and nothing out of a plain one', () => {
     expect(pathFromRef('maze-kit/forest/oak')).toEqual(['maze-kit', 'forest'])
-    expect(pathFromRef('kit/oak')).toEqual(['kit'])
+    // One slash: a file in the top folder kit, or oak.json at the top of kit.zip. Never a folder named after a zip.
+    expect(pathFromRef('kit/oak')).toEqual([])
+    expect(pathFromRef('kit/hall/oak')).toEqual(['kit', 'hall'])
     expect(pathFromRef('/oak')).toEqual([])
     expect(pathFromRef('3f2a-uuid')).toEqual([])
   })
@@ -447,6 +449,8 @@ describe('fileLoose and the paths in shard ids', () => {
     expect(folderOf(t, 'loose')).toBe('forest')
     expect(folderOf(t, 'pond')).toBe('water')
     expect(t.folders.x1).toBeUndefined()
-    expect(rebuildable(t, ['oak', 'kit/a/b', 'kit/c', 'plain'])).toEqual(['kit/a/b', 'kit/c'])
+    expect(rebuildable(t, ['oak', 'kit/a/b', 'kit/a/c', 'plain'])).toEqual(['kit/a/b', 'kit/a/c'])
+    // A kit with a piece at a single slash may be a zip with files at its top (its name in front of every id): none of it is offered.
+    expect(rebuildable(t, ['trees/oak', 'trees/sub/pine', 'maze-kit/hall/arch'])).toEqual(['maze-kit/hall/arch'])
   })
 })

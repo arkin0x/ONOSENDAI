@@ -13721,7 +13721,9 @@ html.tv-broadcast body { overflow: hidden; }
 .sfold__retry:focus-visible { --border-w: 2px; --border-c: #fff; }
 .bagshards__chips .sfold__status, .bagshards__chips .sfold__retry { flex: none; height: 32px; }
 .bpt-chips .sfold__status, .bpt-chips .sfold__retry { flex: none; height: 28px; }
-.sfold__bar--rebuild .sfold__btn { letter-spacing: 0.04em; font-size: 10px; }
+.sfold__bar--rebuild { flex-wrap: nowrap; }
+.sfold__bar--rebuild .sfold__btn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sfold__bar--rebuild .sfold__rebuild-x { flex: 0 0 auto; }
 /* The chest composer's + SHARD list (ChestCompose), the folder tree as everywhere else. */
 .compose__models { margin: 2px 0 4px; }
 

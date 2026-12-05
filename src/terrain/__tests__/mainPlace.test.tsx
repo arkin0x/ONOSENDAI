@@ -39,13 +39,22 @@ vi.mock('../../store/padMode', async (orig) => {
     enterTerrainMode: () => { pad.entered++; pad.mode = 'terrain'; return true },
   }
 })
+// The mouse capture, watched: whether it is held, and how often it was taken back.
+const lock = vi.hoisted(() => ({ locked: false, back: 0 }))
+vi.mock('../../hooks/useMouseLock', async (orig) => ({
+  ...(await orig<typeof import('../../hooks/useMouseLock')>()),
+  mouseLocked: () => lock.locked,
+  freeMouse: () => { lock.locked = false },
+  recapture: () => { lock.back++; lock.locked = true; return true },
+  recaptureSoon: () => false,
+}))
 // Past the tour: every placement opens the cards (store/placeSession.ts buildRetired).
 vi.mock('../../store/modeOrder', async (orig) => ({ ...(await orig<typeof import('../../store/modeOrder')>()), customModesApply: () => true }))
 // VIEW opened for a placement handed over from MAIN: counted, not opened.
 vi.mock('../../store/viewToggle', async (orig) => ({ ...(await orig<typeof import('../../store/viewToggle')>()), openViewAt: () => { pad.views++; pad.mode = 'view' } }))
 
 import { createElement } from 'react'
-import { mount, settled, type Host, type Mounted } from '../../test/elementRoot'
+import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { QUARRY_ID, emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { withHeld, type HeldEntry } from '../../lib/terrain/hotbarSlots'
@@ -60,6 +69,7 @@ import { useBuilder } from '../../store/useBuilder'
 import { useStash } from '../../hud/stash'
 import { useCyberspace } from '../../store/useCyberspace'
 import { TerrainView } from '../TerrainView'
+import { lineDock } from '../HudLine'
 
 const shardEntry: HeldEntry = { kind: 'shard', id: 'lantern-1', name: 'Lantern' }
 const seedEntry: HeldEntry = { kind: 'seed', id: 'winter star' }
@@ -80,6 +90,8 @@ beforeEach(() => {
   terrainCursor.air = null
   terrainCursor.ahead = [0, 0, 3]
   pad.mode = 'terrain'
+  lock.locked = false
+  lock.back = 0
   pad.entered = 0
   pad.views = 0
 })
@@ -267,6 +279,60 @@ describe('another slot picked with the cards up over MAIN (review of #1135)', ()
     expect(useShards.getState().pending).toBeNull()
     expect(mainPlacing()).toBe(false)
   })
+
+  it('EQUIP from the BAG into the chosen slot swaps too: the new thing comes up, never the old one', async () => {
+    useWorkshop.setState({ shards: [...useWorkshop.getState().shards, { ...useWorkshop.getState().shards[0]!, id: 'lamp-2', name: 'Lamp' }] })
+    placeHeldFromMain()
+    const p1 = useShards.getState().pending
+    expect(p1 && p1.type === 'shard' ? p1.shardId : null).toBe('lantern-1')
+    // The BAG's EQUIP puts the Lamp into slot 2, the one in hand: the slot number never changes.
+    useTerrain.setState({ inventory: withHeld(useTerrain.getState().inventory, { kind: 'shard', id: 'lamp-2', name: 'Lamp' }, 1) })
+    await settled()
+    expect(useTerrain.getState().inventory.slot).toBe(1)
+    const p2 = useShards.getState().pending
+    expect(p2 && p2.type === 'shard' ? p2.shardId : null).toBe('lamp-2')
+    expect(mainPlacing()).toBe(true)
+  })
+
+  it('the same thing moved to another slot changes nothing: the cards stay as they are', async () => {
+    placeHeldFromMain()
+    const p1 = useShards.getState().pending
+    const inv = useTerrain.getState().inventory
+    const held = [...(inv.held ?? [])]
+    held[3] = held[1] ?? null
+    held[1] = null
+    useTerrain.setState({ inventory: { ...inv, held, slot: 3 } })
+    await settled()
+    expect(useShards.getState().pending).toBe(p1)
+  })
+
+  it('a mouse captured before the cards stays free across a swap and is taken back when the last cards close', async () => {
+    useWorkshop.setState({ shards: [...useWorkshop.getState().shards, { ...useWorkshop.getState().shards[0]!, id: 'lamp-2', name: 'Lamp' }] })
+    useTerrain.setState({ inventory: withHeld(useTerrain.getState().inventory, { kind: 'shard', id: 'lamp-2', name: 'Lamp' }, 2) })
+    useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 1 } })
+    lock.locked = true
+    placeHeldFromMain()
+    expect(lock.locked).toBe(false)
+    useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 2 } })
+    await settled()
+    expect(useShards.getState().pending?.type).toBe('shard')
+    // Not taken back between the two.
+    expect(lock.back).toBe(0)
+    expect(lock.locked).toBe(false)
+    useShards.getState().cancelDeploy(true)
+    await settled()
+    expect(lock.back).toBe(1)
+    expect(lock.locked).toBe(true)
+  })
+
+  it('swapped for a block, the cards close and the mouse is taken back at once', async () => {
+    lock.locked = true
+    placeHeldFromMain()
+    useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 0 } })
+    await settled()
+    expect(mainPlacing()).toBe(false)
+    expect(lock.back).toBe(1)
+  })
 })
 
 describe('any placement lined up in MAIN', () => {
@@ -287,6 +353,35 @@ describe('any placement lined up in MAIN', () => {
     expect(mainPlacing()).toBe(false)
     expect(useShards.getState().pending?.type).toBe('shard')
     expect(useBuilder.getState().active).toBe(true)
+  })
+})
+
+describe('where Too close to you shows (review of #1135)', () => {
+  it('on the one line above the hotbar (terrain/HudLine.tsx), never the old line by the reticle', async () => {
+    const cs = useCyberspace.getState()
+    const was = { cursor: cs.cursor, position: cs.position, walking: cs.walking }
+    const feet = { x: 1001n, y: 2003n, z: 3003n }
+    useCyberspace.setState({ cursor: { ...feet }, position: { ...feet }, walking: true })
+    useTerrain.setState({ active: true, loading: false, sheet: false })
+    const m = await mount(createElement(TerrainView))
+    try {
+      placeHeldFromMain()
+      await settled()
+      expect(useTerrain.getState().message).toBe('Too close to you')
+      expect(TOO_CLOSE).toBe('Too close to you')
+      const said = m.all().filter((h) => textOf(h) === TOO_CLOSE && h.type === 'span')
+      expect(said).toHaveLength(1)
+      expect(String(said[0]!.props.className)).toContain('hudline__text')
+      expect(m.all().some((h) => String(h.props.className ?? '').includes('terrain-message'))).toBe(false)
+      // The line stands on the hotbar's top: a hotbar 99px up on a 915px phone puts it 8px over that, nowhere near the middle.
+      const dock = lineDock({ left: 0, top: 816, right: 412, bottom: 915, width: 412, height: 99 } as never, [], 412, 915)
+      expect(dock.bottom).toBe(915 - 816 + 8)
+      expect(915 - dock.bottom).toBeGreaterThan(915 / 2 + 60)
+    } finally {
+      await m.unmount()
+      useTerrain.setState({ active: false })
+      useCyberspace.setState(was)
+    }
   })
 })
 

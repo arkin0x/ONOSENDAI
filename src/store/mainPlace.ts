@@ -79,10 +79,23 @@ function releaseMouse(): void {
   }
 }
 
-/** The cards are gone from MAIN: the aim goes, and a mouse captured before them is taken back. */
+/** Whether one set of cards is being swapped for another (acrossSwap): the mouse stays free between them. */
+let swapping = false
+
+/**
+ * `swap` closes the cards up and opens others in their place (another thing in hand): the mouse captured before the
+ * first is kept free between them, and taken back when the last closes, or now when none came up.
+ */
+export function acrossSwap(swap: () => void): void {
+  swapping = true
+  try { swap() } finally { swapping = false }
+  if (useCyberspace.getState().placeAim === null) endMainPlacing()
+}
+
+/** The cards are gone from MAIN: the aim goes, and a mouse captured before them is taken back (not mid-swap). */
 export function endMainPlacing(): void {
   if (useCyberspace.getState().placeAim !== null) useCyberspace.setState({ placeAim: null })
-  if (!wasLocked) return
+  if (swapping || !wasLocked) return
   wasLocked = false
   if (!recapture()) recaptureSoon()
 }

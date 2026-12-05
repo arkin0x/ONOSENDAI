@@ -47,8 +47,9 @@ import { startPlaceBlueprint } from '../lib/blueprint/place'
 import { readRecord } from '../lib/blueprint/format'
 import { SEED_DNAS } from '../lib/seeds/seedDnas'
 import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import type { Inventory } from '../lib/terrain/terrainDb'
 import type { Position } from '../lib/space'
-import { beginMainPlacing, endMainPlacing, mainPlacing, pressPlaced } from './mainPlace'
+import { acrossSwap, beginMainPlacing, endMainPlacing, mainPlacing, pressPlaced } from './mainPlace'
 
 
 /** What a typed slot points at, resolved: its name, and whether it is still there to place. */
@@ -329,13 +330,22 @@ export function nudgeAway(dir: 1 | -1): void {
   cs.moveCursor({ axis: way.axis, dir: (way.sign * dir) as 1 | -1 })
 }
 
-// Another slot picked while the cards are up over MAIN (review of #1135: PLACE then placed the old one): what was lined
-// up goes, and a typed thing in the new slot comes up in its place; a block or an empty slot leaves MAIN as it was.
-// Never while it is being sent.
+/** What is in hand now, as one word: the block's id and the typed thing's kind and id in the chosen slot. */
+function inHandKey(inv: Inventory): string {
+  const e = heldInHand(inv)
+  return `${inv.hotbar[inv.slot] ?? 0}|${e ? `${e.kind}:${e.id}` : ''}`
+}
+
+// Something else in hand while the cards are up over MAIN, by another slot or by EQUIP from the BAG into the chosen one
+// (review of #1135: PLACE then placed the old one): what was lined up goes, and a typed thing now in hand comes up in its
+// place; a block or nothing leaves MAIN as it was. The same thing in another slot (MOVE) changes nothing. Never while it
+// is being sent. The mouse captured before the cards is taken back when the last of them closes (mainPlace acrossSwap).
 useTerrain.subscribe((s, prev) => {
-  if (s.inventory.slot === prev.inventory.slot || !mainPlacing()) return
+  if (s.inventory === prev.inventory || !mainPlacing() || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
   const sh = useShards.getState()
   if (sh.pending === null || sh.deployStatus === 'working') return
-  sh.cancelDeploy()
-  if (heldInHand(s.inventory)) placeHeldFromMain()
+  acrossSwap(() => {
+    sh.cancelDeploy()
+    if (heldInHand(s.inventory)) placeHeldFromMain()
+  })
 })

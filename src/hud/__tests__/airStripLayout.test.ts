@@ -120,10 +120,13 @@ describe.skipIf(!HAVE_CHROMIUM)('the ghost block\'s distance in MAIN, in a real 
     }
   }, 60_000)
 
-  it('the menu\'s columns open at 1280x800 (no room on the row): the strip keeps v2\'s place under DOWN and JUMP and DOWN rise clear of it', async () => {
+  it('the menu\'s columns open on a 1280x800 touch screen: the strip stays at the edge, JUMP and DOWN slide inboard and never rise (as on v2)', async () => {
     const seen = await look(1280, 800, true, true)
+    const shut = await look(1280, 800, true, false)
     expect(seen.others.filter((b) => meet(seen.strip, b)).map((b) => b.name)).toEqual([])
-    expect(seen.strip.top - seen.down!.bottom).toBeGreaterThanOrEqual(8 - 0.5)
+    expect(seen.jump!.top).toBeCloseTo(shut.jump!.top, 0)
+    expect(seen.down!.top).toBeCloseTo(shut.down!.top, 0)
+    expect(seen.down!.right).toBeLessThan(seen.strip.left)
   }, 30_000)
 
   it('a mouse at 1280x800: the distance beside PLACE\'s cell as on v2, on nothing', async () => {

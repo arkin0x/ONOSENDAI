@@ -18781,6 +18781,11 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   /* No room: JUMP and DOWN rise just enough that DOWN stands 8px over the distance, which keeps its place under them. */
   --air-raise: clamp(0px, -1000 * var(--air-room), var(--tools-bottom) + 44px + 8px - var(--walkside-bottom) - var(--walkside-lift) - var(--gravity-h) - var(--arc-gap));
 }
+/* A touch screen 1101px and up with the menu's columns open: the strip stays at the screen edge (the tools never slide
+   inboard on touch) while JUMP and DOWN slide inboard with the menu, so they never meet. No raise: as on v2 (review of #1141). */
+@media (min-width: 1101px) {
+  .app:has(.terrainview):has(.hud__col) { --air-raise: 0px; }
+}
 @media (hover: hover) and (pointer: fine) {
   .app:has(.terrainview) {
     --dock-gap: 4px;

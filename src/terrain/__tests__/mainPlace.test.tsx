@@ -62,7 +62,11 @@ import { withHeld, type HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { TOO_CLOSE, mainCell, terrainCursor } from '../../lib/terrain/terrainCursor'
 import { buildCursorOf } from '../../lib/buildCursor'
 import { placeHeldFromMain } from '../../store/hotbarPlace'
-import { mainPlacing } from '../../store/mainPlace'
+import { followCross, mainPlacing } from '../../store/mainPlace'
+import { CROSS_SETTLE_MS, aimHeld, canStepCursor, canStepDir, stepBuildCursor } from '../../store/cursorStep'
+import { canNudge, nudgeAway } from '../../store/hotbarPlace'
+import { solid } from '../../lib/terrain/blocks'
+import type { Position } from '../../lib/space'
 import '../../store/placeSession'
 import { useWorkshop } from '../../store/useWorkshop'
 import { putBackSelect, useShards } from '../../store/useShards'
@@ -402,5 +406,112 @@ describe('MAIN\'s PLACE button and the line over the cross', () => {
       useTerrain.setState({ active: false })
       useCyberspace.setState({ walking: false })
     }
+  })
+})
+
+describe('the MOVE card\'s arrows over MAIN (review of #1149)', () => {
+  // A block, somewhere in the field: the first id that is solid.
+  const STONE = Array.from({ length: 200 }, (_, i) => i + 1).find((id) => solid(id))!
+  const at = (c: [number, number, number]): Position => ({ x: origin.x + BigInt(c[0]), y: origin.y + BigInt(c[1]), z: origin.z + BigInt(c[2]) })
+  let blocks: Set<string>
+  let you: Position
+
+  beforeEach(() => {
+    blocks = new Set()
+    const cs = useCyberspace.getState()
+    setTerrainSession({ owner: cs.identity.pubkey || 'local', plane: cs.plane, kept: 'memory', db: null, pending: new Map(), ready: new Promise(() => {}), world: { origin, blockCs: (x: number, y: number, z: number) => (blocks.has(`${x},${y},${z}`) ? STONE : 0) } } as unknown as TerrainSession)
+    // You stand two cells short of where the cross aims (the cell over the block it looks at: [1, 3, 3]).
+    you = at([1, 3, 1])
+    terrainCursor.eye = null
+    useCyberspace.setState({ walking: false, position: you, cursor: { ...you } })
+  })
+  afterEach(() => { terrainCursor.eye = null })
+
+  it('never into you: NEAR stops a cell short of your own, the aim stays, and NEAR is dimmed', () => {
+    placeHeldFromMain()
+    expect(useCyberspace.getState().placeAim).toEqual(at([1, 3, 3]))
+    expect(canNudge(-1)).toBe(true)
+    nudgeAway(-1)
+    expect(useCyberspace.getState().placeAim).toEqual(at([1, 3, 2]))
+    // The next is your own cell: refused, nothing moves, nothing is said.
+    expect(canNudge(-1)).toBe(false)
+    nudgeAway(-1)
+    stepBuildCursor({ axis: 'z', dir: -1 })
+    expect(useCyberspace.getState().placeAim).toEqual(at([1, 3, 2]))
+    expect(canStepDir({ axis: 'z', dir: -1 })).toBe(false)
+    expect(useTerrain.getState().message).toBeNull()
+    // Every other way is open.
+    for (const d of [{ axis: 'x', dir: 1 }, { axis: 'x', dir: -1 }, { axis: 'y', dir: 1 }, { axis: 'z', dir: 1 }] as const) expect(canStepDir(d), `${d.axis}${d.dir}`).toBe(true)
+  })
+
+  it('never into a solid block: that arrow moves nothing and is dimmed', () => {
+    blocks.add('2,3,3')
+    placeHeldFromMain()
+    expect(canStepDir({ axis: 'x', dir: 1 })).toBe(false)
+    stepBuildCursor({ axis: 'x', dir: 1 })
+    expect(useCyberspace.getState().placeAim).toEqual(at([1, 3, 3]))
+    // A refused step does not hold the aim: it still follows the cross.
+    expect(aimHeld()).toBe(false)
+    // The block it looks at, under the aim, is solid too.
+    blocks.add('1,2,3')
+    expect(canStepDir({ axis: 'y', dir: -1 })).toBe(false)
+    // One of the six named arrows, as the card asks it: some arrow is now dimmed, and not all of them.
+    const dim = (['away', 'up', 'toward', 'left', 'down', 'right'] as const).filter((m) => !canStepCursor(m))
+    expect(dim.length).toBeGreaterThan(0)
+    expect(dim.length).toBeLessThan(6)
+    stepBuildCursor({ axis: 'x', dir: -1 })
+    expect(useCyberspace.getState().placeAim).toEqual(at([0, 3, 3]))
+  })
+
+  it('a step holds the aim; the cross resting on another cell lets it go, and the aim follows the look again', () => {
+    placeHeldFromMain()
+    const start = at([1, 3, 3])
+    stepBuildCursor({ axis: 'x', dir: 1 })
+    expect(aimHeld()).toBe(true)
+    // The cross where it was: the stepped aim stays.
+    followCross(start, 1000)
+    followCross(start, 5000)
+    expect(useCyberspace.getState().placeAim).toEqual(at([2, 3, 3]))
+    // The cross on another cell: not at once (a twitch), but once it rests there.
+    const there = at([4, 3, 6])
+    followCross(there, 6000)
+    expect(useCyberspace.getState().placeAim).toEqual(at([2, 3, 3]))
+    followCross(there, 6000 + CROSS_SETTLE_MS - 1)
+    expect(aimHeld()).toBe(true)
+    followCross(there, 6000 + CROSS_SETTLE_MS)
+    expect(aimHeld()).toBe(false)
+    expect(useCyberspace.getState().placeAim).toEqual(there)
+    // And from then on it follows the cross frame by frame.
+    followCross(start, 7000)
+    expect(useCyberspace.getState().placeAim).toEqual(start)
+  })
+
+  it('AGAIN lets the held aim go', async () => {
+    placeHeldFromMain()
+    stepBuildCursor({ axis: 'x', dir: 1 })
+    expect(aimHeld()).toBe(true)
+    const again = { ...useShards.getState().pending! }
+    useShards.setState({ pending: again, deployStatus: 'done', placedLast: { pending: again, settings: {}, step: 0, spot: 'x', count: 1 } as never })
+    await settled()
+    expect(mainPlacing()).toBe(true)
+    expect(aimHeld()).toBe(false)
+  })
+
+  it('another thing in hand lets the held aim go', async () => {
+    useWorkshop.setState({ shards: [...useWorkshop.getState().shards, { ...useWorkshop.getState().shards[0]!, id: 'lamp-2', name: 'Lamp' }] })
+    useTerrain.setState({ inventory: withHeld(withHeld(bar([5]), shardEntry, 1), { kind: 'shard', id: 'lamp-2', name: 'Lamp' }, 2) })
+    useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 1 } })
+    placeHeldFromMain()
+    stepBuildCursor({ axis: 'x', dir: 1 })
+    expect(aimHeld()).toBe(true)
+    useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 2 } })
+    await settled()
+    const p = useShards.getState().pending
+    expect(p && p.type === 'shard' ? p.shardId : null).toBe('lamp-2')
+    expect(aimHeld()).toBe(false)
+    // An edit of what is lined up (its settings) is not another thing: a hold made now stays.
+    stepBuildCursor({ axis: 'x', dir: 1 })
+    useShards.setState({ pending: { ...useShards.getState().pending! } })
+    expect(aimHeld()).toBe(true)
   })
 })

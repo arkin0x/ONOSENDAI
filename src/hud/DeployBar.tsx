@@ -109,7 +109,7 @@
  * takes it out (owner, 2026-12-02: a move may leave its room).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { Archive, AudioWaveform, Blocks, BrickWall, Cloud, Coins, Compass, Cpu, DoorClosedLocked, Eye, Globe, Grid3x3, Hash, Link, LoaderCircle, MapPin, Maximize2, MessageSquareText, Move, MoveHorizontal, Package, Play, Repeat, RotateCcw, Rotate3d, Scaling, Scan, Scissors, Shapes, TriangleAlert, Users, Volume2, type LucideIcon } from 'lucide-react'
 import { inRoom, roomOf } from '../lib/doors'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
@@ -127,7 +127,7 @@ import { BAG_SAFE_BYTES } from '../lib/bagSize'
 import { lookTagsSize, sealedLookLimit } from '../lib/sealedLooks'
 import { findCashuToken } from '../lib/cashu'
 import { AXIS_BITS, SECTOR_HEIGHT, SECTOR_HINT, isSectorHint, searchExponent } from '../lib/hint'
-import { deployPoint, type Position } from '../lib/space'
+import { MAX_SCALE_EXP, deployPoint, type Position } from '../lib/space'
 import { buildAt, buildPlane, buildStepOf, moveStepOf } from '../lib/buildCursor'
 import { stepBuild } from '../store/buildStep'
 import { canNudge, cursorDistance, distanceWords, nudgeAway, useHotbarReturn } from '../store/hotbarPlace'
@@ -135,6 +135,9 @@ import { canNudge, cursorDistance, distanceWords, nudgeAway, useHotbarReturn } f
 import '../store/placeSession'
 import { useBuilder } from '../store/useBuilder'
 import { mainPlacing } from '../store/mainPlace'
+import { canStepCursor, stepCursor } from '../store/cursorStep'
+import type { MoveName } from '../lib/moves'
+import { cursorMoveKeys, type CursorMoveKey } from './cursorMoves'
 import { Key } from '../terrain/TerrainKey'
 import { useWorkshop } from '../store/useWorkshop'
 import { ItemIcon } from './ItemIcon'
@@ -211,7 +214,8 @@ export const MAIN_DOCK_GAP = 8
 /**
  * Up over MAIN (store/mainPlace.ts), the cards dock just over the hotbar, where MAIN's controls stood (they step
  * aside while the cards are up: styles.css .deploybar--main), so no slot is covered: the bar's `bottom`, measured
- * from the hotbar itself, which sits differently on every screen and with the menu open. Null away from MAIN.
+ * from the hotbar itself, which sits differently on every screen and with the menu open (also as --main-dock, for the
+ * height a short screen gives them). Null away from MAIN.
  */
 function useMainDock(on: boolean): number | null {
   const [bottom, setBottom] = useState<number | null>(null)
@@ -238,6 +242,9 @@ function useMainDock(on: boolean): number | null {
  * knows this spot.
  */
 export const PAST_HEIGHT_LINE = `Past height ${SCAN_MAX_HEIGHT}, discovery will not surface this automatically, not even on your other devices. Only someone who already knows this spot and height can compute the region and open it.`
+
+/** The six arrows' moves, in the MOVE card's order (hud/cursorMoves.tsx). */
+const MOVE_NAMES: readonly MoveName[] = ['away', 'up', 'toward', 'left', 'down', 'right']
 
 /** The lucide icon for each status line (deploy/strip.ts). */
 const STRIP_ICONS: Record<StripIcon, LucideIcon> = { alert: TriangleAlert, door: DoorClosedLocked, users: Users, eye: Eye, device: Cpu, chest: Archive, comments: MessageSquareText, cut: Scissors, pin: MapPin }
@@ -475,11 +482,35 @@ export function pressMain(button: HTMLButtonElement | null): boolean {
 /** The deploy bar narrows as the pad folds: kept at its widest (hooks/useCover). */
 const WIDEST: GuardFolds = { kind: 'widest' }
 
+/**
+ * A short screen on its side (styles.css "Placing on a phone on its side"): the cards dock at the left, MAIN's place,
+ * in VIEW as over MAIN, one flow (review of #1149: across the screen they left VIEW under 30% of the height, and the
+ * ghost sat under them). Not where the menu's columns open over the screen's edges (from 1101px). The same query as
+ * the stylesheet's.
+ */
+export const SIDE_DOCK_QUERY = '(max-height: 522px) and (orientation: landscape) and (max-width: 1100px)'
+
+/** Whether SIDE_DOCK_QUERY matches now, kept up to date. */
+function useSideDock(): boolean {
+  return useSyncExternalStore(
+    (on) => {
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {}
+      const m = window.matchMedia(SIDE_DOCK_QUERY)
+      m.addEventListener('change', on)
+      return () => m.removeEventListener('change', on)
+    },
+    () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(SIDE_DOCK_QUERY).matches,
+    () => false,
+  )
+}
+
 function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
-  // Covers the scene from below: BUILD frames the cursor above it (hooks/useCover).
+  // Covers the scene from below: BUILD frames the cursor above it (hooks/useCover); docked at the left on a short
+  // screen on its side, from the left, so the framing puts the ghost in the scene beside it.
   // The target markers do not dodge it: it narrows as the pad folds, and they would jump.
   // A target marker behind you stands clear of it at its widest, so the pad folding never moves it (hooks/useCover GuardFolds).
-  const coverRef = useCover('bottom', true, { markers: false, guard: true, folds: WIDEST })
+  const sideDock = useSideDock()
+  const coverRef = useCover(sideDock ? 'left' : 'bottom', true, { markers: false, guard: true, folds: WIDEST })
   // The main button, for Ctrl+Enter (pressMain); none while HOSAKA's ask has its row.
   const mainRef = useRef<HTMLButtonElement | null>(null)
   const pending = useShards((s) => s.pending)
@@ -593,8 +624,18 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const moveStep = useCyberspace(moveStepOf)
   // Placed from the hotbar: the MOVE card says how far it is from you (store/hotbarPlace.ts).
   const fromHotbar = useHotbarReturn((r) => r.on)
-  const away = useCyberspace((s) => (fromHotbar ? cursorDistance(s) : 0))
-  const farOk = useCyberspace((s) => fromHotbar && canNudge(1, s))
+  // The MOVE card, with the six arrows NUDGE's pad has (owner, 2026-12-05: "the 'move' card should have all 6 degrees
+  // of movement like the nudge buttons. then we can get rid of the NUDGE button altogether during hide"): wherever the
+  // cards are up past the tour, VIEW's placing session (NUDGE stands down then: hud/TouchControls.tsx) and over MAIN
+  // alike, one flow; and from the hotbar, as before.
+  const quietSession = useBuilder((s) => s.active && s.quiet)
+  const reachOn = useCyberspace((s) => fromHotbar || quietSession || mainPlacing(s))
+  const away = useCyberspace((s) => (reachOn ? cursorDistance(s) : 0))
+  const farOk = useCyberspace((s) => reachOn && canNudge(1, s))
+  const nearOk = useCyberspace((s) => reachOn && canNudge(-1, s))
+  // Over MAIN an arrow that would put it into you or into a block is dimmed (store/cursorStep.ts canStepCursor): it
+  // moves nothing, and nothing is said. One word, so the bar draws again only when that changes.
+  const stuck = useCyberspace((s) => (reachOn && s.placeAim !== null ? MOVE_NAMES.filter((m) => !canStepCursor(m, s)).join(' ') : ''))
   // A door being placed or moved: its own rows.
   const door = useShards((s) => s.pending?.type === 'chest' && !!s.pending.door)
   // The door what is being placed seals to, at exactly its height (4.3): the
@@ -912,18 +953,32 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     ),
   } : null
 
-  // MOVE, first, for something placed from the hotbar (store/hotbarPlace.ts, from VIEW): how far the cursor is from
-  // you, and NEAR and FAR to bring it in or send it out a STEP along the way you placed it. A VIEW places at any
-  // distance, so the number has no cap and no warning colour.
-  const moveCard: DeployCardSpec | null = fromHotbar ? {
-    id: 'reach', label: 'MOVE', icon: MoveHorizontal, art: 'step',
+  // MOVE, first, while placing (above, reachOn): how far it is from you, the six arrows NUDGE's pad has, the same
+  // arrows in the same places (FAR, up, NEAR over left, down, right) stepping it the same way (hud/cursorMoves.tsx,
+  // store/cursorStep.ts stepCursor), and NEAR and FAR to bring it in or send it out a STEP along the way you placed it.
+  // A VIEW places at any distance, so the number has no cap and no warning colour. The arrows stand where the card's
+  // picture stands on the others, the three below them on the controls' row, so the card is no taller than any other.
+  // Their keys are printed with a mouse in VIEW (the arrow keys, R and F step the cursor there); over MAIN those keys
+  // walk, so nothing is printed.
+  const moves = cursorMoveKeys((_letter, arrow) => arrow)
+  const moveKey = (k: CursorMoveKey): JSX.Element => (
+    <button key={k.cell} type="button" className={`dcard__btn dmove__key dmove__key--${k.cell} chamfered`} data-cell={k.cell} {...bind(() => stepCursor(k.cell))} disabled={stuck.split(' ').includes(k.cell)} title={overMain ? k.title.replace(/ \(.*\)$/, '') : k.title} aria-label={k.title.replace(/ \(.*\)$/, '')}>
+      {k.glyph}
+      {!overMain && <span className="dmove__keyhint" aria-hidden>{k.keyHint}</span>}
+    </button>
+  )
+  const moveCard: DeployCardSpec | null = reachOn ? {
+    id: 'reach', label: 'MOVE', icon: MoveHorizontal, art: 'step', className: 'dcard--moves',
     body: (
       <>
         <CardValue tip={`${away.toLocaleString('en-US')} gibsons from your avatar`}>{distanceWords(away)}</CardValue>
         <CardFoot>{away === 1 ? '1 GIBSON AWAY' : 'GIBSONS AWAY'}</CardFoot>
-        <CardControls label="Nearer or farther">
-          <button className="dcard__btn chamfered" {...bind(() => nudgeAway(-1))} disabled={away === 0} aria-label="Nearer to you" title="Bring it a step nearer">NEAR</button>
-          <button className="dcard__btn chamfered" {...bind(() => nudgeAway(1))} disabled={!farOk} aria-label="Farther from you" title={away !== 0 && !farOk ? 'At the edge of space this way' : 'Send it a step farther'}>FAR</button>
+        {/* The arrows and NEAR / FAR in one group, laid out by the card's width (styles.css "MOVE while placing"). */}
+        <CardControls label="Move it">
+          <span className="dmove dmove--top">{moves.slice(0, 3).map(moveKey)}</span>
+          <span className="dmove dmove--low">{moves.slice(3).map(moveKey)}</span>
+          <button className="dcard__btn dmove__near chamfered" {...bind(() => nudgeAway(-1))} disabled={!nearOk} aria-label="Nearer to you" title="Bring it a step nearer">NEAR</button>
+          <button className="dcard__btn dmove__far chamfered" {...bind(() => nudgeAway(1))} disabled={!farOk} aria-label="Farther from you" title={away !== 0 && !farOk ? 'At the edge of space this way' : 'Send it a step farther'}>FAR</button>
         </CardControls>
       </>
     ),
@@ -938,7 +993,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         <CardFoot>KEYS , AND .</CardFoot>
         <CardControls>
           <button className="dcard__btn dcard__step chamfered" {...bind(() => stepBuild(-1))} disabled={!stepOpen || moveStep <= 0} aria-label="Finer step (comma)" title="Finer step (,)">−</button>
-          <button className="dcard__btn dcard__step chamfered" {...bind(() => stepBuild(1))} disabled={!stepOpen || moveStep >= scaleExp} aria-label="Coarser step (period)" title="Coarser step (.)">+</button>
+          {/* At the zoom, + zooms out (store/buildStep.ts): the one size control while placing. */}
+          <button className="dcard__btn dcard__step chamfered" {...bind(() => stepBuild(1))} disabled={!stepOpen || (moveStep >= scaleExp && scaleExp >= MAX_SCALE_EXP)} aria-label={moveStep >= scaleExp ? 'Bigger steps (period)' : 'Coarser step (period)'} title={moveStep >= scaleExp ? 'Bigger steps: zooms out (.)' : 'Coarser step (.)'}>+</button>
         </CardControls>
       </>
     ),
@@ -1135,11 +1191,15 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
               : pending.type === 'seed'
                 ? [turnCard, heightCard, stepCard, roomCard, earthCard, spinCard]
                 : [heightCard, stepCard, roomCard]
-  // While SELECT picks the endpoint, the other cards read the cursor, which is not where the portal goes: PORTAL alone.
-  const cards = selecting && portalCards.length > 0 ? [portalCards[0]] : [...(moveCard && !intoChest ? [moveCard] : []), ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
+  // While SELECT picks the endpoint, the other cards read the cursor, which is not where the portal goes: PORTAL alone,
+  // after MOVE, which steps that cursor.
+  // MOVE leads in every one of them, AIM into a chest and SELECT included (review of #1149): with NUDGE down while the
+  // cards are up, its arrows are the only way to step the cursor on a phone.
+  const lead = moveCard ? [moveCard] : []
+  const cards = selecting && portalCards.length > 0 ? [...lead, portalCards[0]] : [...lead, ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
 
   return (
-    <div ref={coverRef} className={`${deployBarClass(pad, overMain)} chamfered`} style={mainDock !== null ? { bottom: mainDock } : undefined} role="dialog" aria-label={intoChest ? 'Aim shard for chest' : pending.type === 'shard' ? 'Place shard' : door ? 'Hide door' : `Hide ${pending.type}`}>
+    <div ref={coverRef} className={`${deployBarClass(pad, overMain)} chamfered`} style={mainDock !== null ? ({ bottom: mainDock, '--main-dock': `${mainDock}px` } as CSSProperties) : undefined} role="dialog" aria-label={intoChest ? 'Aim shard for chest' : pending.type === 'shard' ? 'Place shard' : door ? 'Hide door' : `Hide ${pending.type}`}>
       {/* The name and the icon on the first line, the buttons on the second
           (owner, 2026-11-29). The action is one short word at one width;
           what the hide is doing, and why it did not happen, is said in the

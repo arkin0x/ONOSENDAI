@@ -114,6 +114,8 @@ interface StashModals {
   bag: string | null
   /** The Builder's HIDE MESSAGE composer. */
   message: boolean
+  /** The HIDE CASHU composer: a token pasted, lined up as the message that carries it (hud/CashuCompose.tsx). */
+  cashu: boolean
   /** The FORGE AN ITEM composer (Keys and Chests B1 §3.1; the item is a keypair, so the name says key). */
   key: boolean
   /** The chest modal for the chest just placed (SEAL A CHEST, then PLACE CHEST: useShards placeChest). */
@@ -149,6 +151,8 @@ interface StashModals {
   openBag: (lookupId: string) => void
   /** Write a message to hide at the build cursor. */
   openMessage: () => void
+  /** Paste a cashu token to hide where you aim. */
+  openCashu: () => void
   /** Forge a key to hide at the build cursor. */
   openKey: () => void
   /** EDIT or ADD on a chest of yours. */
@@ -164,12 +168,13 @@ interface StashModals {
 export type DoneTo = { to: 'workshop'; shardId: string } | { to: 'bag'; view: BagView }
 
 /** Every modal closed: what each open sets before opening its own. */
-const NONE_OPEN = { bags: false, bag: null, message: false, key: false, chest: false, chestEdit: null, audio: false, seed: false, seedPick: null }
+const NONE_OPEN = { bags: false, bag: null, message: false, cashu: false, key: false, chest: false, chestEdit: null, audio: false, seed: false, seedPick: null }
 
 export const useStash = create<StashModals>((set) => ({
   bags: false,
   bag: null,
   message: false,
+  cashu: false,
   key: false,
   chest: false,
   chestEdit: null,
@@ -182,6 +187,7 @@ export const useStash = create<StashModals>((set) => ({
   openBags: () => set({ ...NONE_OPEN, bags: true }),
   openBag: (lookupId) => set({ ...NONE_OPEN, bag: lookupId }),
   openMessage: () => set({ ...NONE_OPEN, message: true }),
+  openCashu: () => set({ ...NONE_OPEN, cashu: true }),
   openKey: () => set({ ...NONE_OPEN, key: true }),
   openChestEdit: (eventId, fields) => set({ ...NONE_OPEN, chestEdit: { eventId, fields } }),
   openAudio: () => set({ ...NONE_OPEN, audio: true }),

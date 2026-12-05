@@ -24,7 +24,7 @@ describe('placing a composed message', () => {
   it('waits for the mint, then goes by its answer', () => {
     expect(composeVerdict(true, view({ found: true, token, state: 'checking' })).ready).toBe(false)
     const ok = composeVerdict(true, view({ found: true, token, state: 'unclaimed' }))
-    expect(ok).toEqual({ ready: true, tone: 'ok', note: '21 sat, unclaimed at mint.minibits.cash.' })
+    expect(ok).toEqual({ ready: true, tone: 'ok', note: '21 sats, unclaimed at mint.minibits.cash.' })
     expect(composeVerdict(true, view({ found: true, token, state: 'redeemed' }))).toMatchObject({ ready: false, tone: 'warn' })
     expect(composeVerdict(true, view({ found: true, token, state: 'pending' }))).toMatchObject({ ready: false, tone: 'warn' })
   })

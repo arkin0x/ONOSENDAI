@@ -2,7 +2,7 @@
  * bagMake.test.tsx - the BAG's MAKE tab and every way into it (unified BAG plan, PR 6; owner, 2026-12-05: "I want the
  * Bag modal to replace the BUILD overlay ... you should be able to create new things (message, forge, seal, etc.)").
  *
- * - The tiles: NEW SHARD, MESSAGE, AUDIO, ITEM, CHEST, DOOR, SEED, BLUEPRINT, then AGAIN once there is a placement to
+ * - The tiles: NEW SHARD, MESSAGE, AUDIO, ITEM, CHEST, DOOR, SEED, BLUEPRINT, CASHU, then AGAIN once there is a placement to
  *   repeat; the teaching list leaves BLUEPRINT out. PLACED BY YOU counts what you placed and opens the Stashed bags.
  * - Each tile opens today's composer over the bag (or lines its thing up at once: CHEST, DOOR, AGAIN); what it lines
  *   up closes the bag for the cards and keeps MAKE for the way back.
@@ -87,8 +87,8 @@ afterEach(() => {
 
 describe('the tiles', () => {
   it('past the tour: every maker in the BUILD bar\'s order; the teaching list leaves BLUEPRINT out', () => {
-    expect(makeTiles(false).map((t) => t.word)).toEqual(['NEW SHARD', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT'])
-    expect(makeTiles(true).map((t) => t.word)).toEqual(['NEW SHARD', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED'])
+    expect(makeTiles(false).map((t) => t.word)).toEqual(['NEW SHARD', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT', 'CASHU'])
+    expect(makeTiles(true).map((t) => t.word)).toEqual(['NEW SHARD', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'CASHU'])
     // Plain words, no em dash, and a tooltip on every tile.
     for (const t of MAKE_TILES) {
       expect(t.title.length).toBeGreaterThan(10)
@@ -100,7 +100,7 @@ describe('the tiles', () => {
   it('drawn: the tiles, AGAIN last only after a placement, and PLACED BY YOU with its count opening the Stashed bags', async () => {
     useShards.setState({ mine: [{} as never, {} as never, {} as never] })
     const m = await mount(<BagMake />)
-    expect(tiles(m).map(textOf)).toEqual(['NEW SHARD', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT'])
+    expect(tiles(m).map(textOf)).toEqual(['NEW SHARD', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT', 'CASHU'])
     expect(m.says(MAKE_LINE)).toBe(true)
     const placed = m.all().find((h) => h.type === 'button' && String(h.props.className).includes('bagmake__placed'))!
     expect(textOf(placed)).toContain('PLACED BY YOU')

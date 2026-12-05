@@ -8,17 +8,19 @@
  * again, its angle and distance kept (ViewFly.ts viewRig.recentre). The 0 key
  * does the same on a desktop (hooks/useKeyboard.ts).
  *
- * Shown only while a pan holds the view off the cursor (useViewPan), under
- * the compass and its plane chip, where the view menu opens (it steps aside
+ * Shown only while a pan holds the view off the cursor (useViewPan), 6px
+ * under the compass, where the view menu opens (it steps aside
  * while that is open); at the top right corner itself when the compass is
  * hidden (placing a shard). Fixed in place, so nothing moves when it comes
  * and goes.
  *
- * A plate like the plane chip over it (owner, 2026-12-05: "this target button
- * has weird edges and no explanation. unacceptable"): the compass's width and
- * the chip's height, the house chamfer's line (hud/ui/chamfer.css) and never a
- * button's own bevelled border, the crosshair over the word RECENTER, and with
- * a mouse its key (0) printed under the word as the chip prints P.
+ * A plate like the view menu's plane button (owner, 2026-12-05: "this target
+ * button has weird edges and no explanation. unacceptable"): the compass's
+ * width and that button's 44px height, the house chamfer's line
+ * (hud/ui/chamfer.css) and never a button's own bevelled border, the crosshair
+ * over the word RECENTER, and with a mouse its key (0) printed under the word.
+ * The plane is a letter on the compass in every mode (hud/PlaneChip.tsx), so
+ * no chip stands between them.
  */
 
 import { LocateFixed } from 'lucide-react'

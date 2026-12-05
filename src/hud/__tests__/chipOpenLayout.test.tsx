@@ -18,7 +18,8 @@
  *   - upright, the overlay ends above the reticle; on its side, it stops short of it.
  * With the CHAIN chip's panel open: the compass is small and the panel reaches to just short of it. In MAIN, with any
  * panel open or none, the plane is the letter on the compass's corner, inside the compass's box, never a plate of its
- * own. Closed again, every chip in the stack and the compass are back in the boxes they had before.
+ * own (in VIEW too, owner, 2026-12-05). Closed again, every chip in the stack and the compass are back in the boxes
+ * they had before.
  * scripts/hyperspace-top-layout.mjs checks the same in the whole app.
  * Nothing is fetched: the page is set from a string. With CHIPOPEN_SHOTS=1 each case is also saved as a picture
  * (onosendai/hyperspace-top/shots/test-*.png). Skipped, saying so, where Playwright's Chromium is not installed.
@@ -210,8 +211,8 @@ describe.skipIf(!HAVE_CHROMIUM)('a top chip open, in a real browser', () => {
         if (w < 600) expect(gap, `chain panel ${chain.chain!.r} to just short of the compass ${chain.compass.l}`).toBeLessThanOrEqual(10)
         expect(gap).toBeGreaterThanOrEqual(4)
 
-        // In MAIN the plane is the letter inside the compass's box, open or closed: never a plate of its own.
-        if (mode === 'MAIN') {
+        // The plane is the letter inside the compass's box, in MAIN and in VIEW, open or closed: never a plate of its own.
+        {
           for (const [k, s] of [['closed', closed], ['hyperspace', scrub], ['chain', chain], ['again', again]] as const) {
             expect(s.plate, `${k}: no plane plate`).toBeNull()
             expect(s.letter, `${k}: the plane letter`).not.toBeNull()

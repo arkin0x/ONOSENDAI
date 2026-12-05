@@ -60,7 +60,7 @@ export const COUNT_SEL = '.statchip'
  * the chips' top, so the step box never moves for it.
  */
 export const STACK_SKIP = '.hyperbar--toast, .shardoffer-line'
-/** The right column at the top: the compass (and the plane chip under it), the tools, the LOOK ball, JUMP and DOWN. */
+/** The right column at the top: the compass (the plane letter on it), RECENTER, the tools, the LOOK ball, JUMP and DOWN. */
 export const RIGHT_SEL = ['.compassdock', '.terrain-tools', '.walkside', '.orbsquare']
 /** MAIN's bottom row (terrain/TerrainDock.tsx), and its two columns held empty for HOP HERE. */
 export const DOCK_SEL = '.terrainview .terraindock'

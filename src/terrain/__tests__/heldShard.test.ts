@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { LONG_MAX, SHORT_MIN, heldShardFit, heldShardReach } from '../HeldShard'
+import { LONG_MAX, SHORT_MIN, heldShardFit, heldShardReach, placedOut } from '../HeldShard'
 import { HELD_SHARE, LEAN, TILT, TURN, heldChargeFit } from '../HeldCharge'
 
 const SRC = readFileSync(join(__dirname, '..', 'HeldShard.tsx'), 'utf8')
@@ -170,6 +170,17 @@ describe('the held shard in MAIN', () => {
   it('dips when a placement goes out, as the block and the Charge do', () => {
     expect(SRC).toContain("st.deployStatus === 'done' && was.deployStatus !== 'done'")
     expect(SRC).toContain('terrain-held-charge__dip${dipCls}')
+  })
+
+  it('dips once per placement from MAIN, the cards staying up for AGAIN (store/mainPlace.ts, useShards repeatable)', () => {
+    // A shard placed from MAIN's cards: sent, done with the same shard lined up again, then placed again, then DONE.
+    const steps = ['idle', 'working', 'done', 'done', 'working', 'done', 'idle'].map((deployStatus) => ({ deployStatus }))
+    const dips = steps.slice(1).filter((st, i) => placedOut(st, steps[i])).length
+    expect(dips).toBe(2)
+  })
+
+  it('goes from the corner while the placing cards are up over MAIN, as under the bag', () => {
+    expect(CSS).toContain('body:has(.deploybar--main) .terrain-held { visibility: hidden; }')
   })
 
   it('is mounted beside the carried block, on its own demand canvas, made once and only hidden for another slot', () => {

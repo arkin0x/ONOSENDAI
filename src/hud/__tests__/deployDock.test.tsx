@@ -8,8 +8,9 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
-import { deployBarClass } from '../DeployBar'
+import { describe, expect, it, vi } from 'vitest'
+import { deployBarClass, usePlaceKey } from '../DeployBar'
+import { mountHook, settle } from '../../test/hookRoot'
 import { CardValue } from '../deploy/DeployCards'
 
 const BAR = readFileSync(join(__dirname, '..', 'DeployBar.tsx'), 'utf8')
@@ -27,6 +28,12 @@ describe('deployBarClass', () => {
   it('stops short of the controls only while the pad is on screen', () => {
     expect(deployBarClass(true)).toBe('deploybar deploybar--pad')
     expect(deployBarClass(false)).toBe('deploybar')
+  })
+
+  it('up over MAIN, docks over the hotbar and MAIN\'s controls step aside in their places (store/mainPlace.ts)', () => {
+    expect(deployBarClass(true, true)).toBe('deploybar deploybar--main')
+    expect(deployBarClass(false, true)).toBe('deploybar deploybar--main')
+    expect(CSS).toContain('.app:has(.deploybar--main) :is(.terrain-tools, .walkstick, .walkstick-home, .walkside, .touchpad--mode-walk) { visibility: hidden; pointer-events: none; }')
   })
 })
 
@@ -71,5 +78,49 @@ describe('the dock rules', () => {
     expect(base).toContain('right: calc(var(--controls-right) + var(--hud-shift-l) + var(--hud-shift-r))')
     expect(CSS).not.toMatch(/\.deploybar \{\s*left: 332px/)
     expect(CSS).not.toMatch(/\.deploybar \{\s*max-height: 30vh/)
+  })
+})
+
+describe('one placing flow from MAIN and from VIEW (owner, 2026-12-05: "as uniform and good-ux and intuitive as possible")', () => {
+  it('E presses the main button, with its E printed, whether the cards came up over MAIN or from PLACE HERE in VIEW', () => {
+    expect(BAR).toContain('const placeKey = overMain || fromHotbar')
+    expect(BAR).toContain("aria-keyshortcuts={placeKey ? 'E' : 'Control+Enter'}")
+    expect(BAR).toContain('{placeKey && !working && <Key desktop>E</Key>}')
+    // VIEW's own E (zoom) gives way only while a hotbar placement is up; over MAIN, MAIN's E already presses it.
+    expect(BAR).toContain('usePlaceKey(fromHotbar && !overMain, mainRef)')
+    expect(BAR).toMatch(/window\.addEventListener\('keydown', down, true\)/)
+  })
+
+  it('usePlaceKey: E clicks the main button, ahead of VIEW\'s zoom; not with a modifier, not while typing, not a repeat, and only while on', async () => {
+    const keys: Array<(e: unknown) => void> = []
+    vi.stubGlobal('window', { addEventListener: (t: string, f: (e: unknown) => void, cap?: boolean) => { if (t === 'keydown' && cap) keys.push(f) }, removeEventListener: (_t: string, f: (e: unknown) => void) => { const i = keys.indexOf(f); if (i >= 0) keys.splice(i, 1) } })
+    let clicks = 0
+    const button = { disabled: false, click: () => { clicks++ } } as unknown as HTMLButtonElement
+    const main = { current: button }
+    let stopped = 0
+    const press = (more: Record<string, unknown> = {}): void => { for (const f of [...keys]) f({ code: 'KeyE', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false, target: null, preventDefault: () => {}, stopImmediatePropagation: () => { stopped++ }, ...more }) }
+    try {
+      const h = mountHook((on: boolean) => usePlaceKey(on, main), true as boolean)
+      await settle()
+      press()
+      expect(clicks).toBe(1)
+      expect(stopped).toBe(1)
+      press({ ctrlKey: true })
+      press({ repeat: true })
+      press({ target: { closest: () => ({}) } })
+      press({ code: 'KeyQ' })
+      expect(clicks).toBe(1)
+      ;(button as unknown as { disabled: boolean }).disabled = true
+      press()
+      expect(clicks).toBe(1)
+      ;(button as unknown as { disabled: boolean }).disabled = false
+      await h.render(false)
+      press()
+      expect(clicks).toBe(1)
+      expect(keys).toHaveLength(0)
+      await h.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

@@ -26,10 +26,10 @@ vi.mock('../../store/padMode', async (orig) => {
 import { HOTBAR_LOADING, setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { COMPILER_ID, QUARRY_ID, emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { heldAt, slotOf, withHeld, type HeldEntry } from '../../lib/terrain/hotbarSlots'
-import { HotbarSlots, ViewHotbar, pressSlot, tapSlot, useSlotMenu, useViewLine } from '../Hotbar'
+import { HotbarSlots, ViewHotbar, pressSlot, tapSlot, useSlotMenu } from '../Hotbar'
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { SLOT_DRAG_TYPE, SlotStrip, ToSlotButton, sendByKey, slotDropProps, suggestSlot, useSlotPick } from '../SlotStrip'
-import { BLOCKS_FIRST_PERSON, PLACE_IN_VIEW, backToMain, canNudge, distanceWords, placeHeldFromMain, placeHeldFromView, useHotbarReturn } from '../../store/hotbarPlace'
+import { backToMain, canNudge, distanceWords, placeHeldFromMain, placeHeldFromView, useHotbarReturn } from '../../store/hotbarPlace'
 import { useViewToggle } from '../../store/viewToggle'
 import { AXIS_MAX } from 'cyberspace-core'
 import { LONG_PRESS_MS } from '../TerrainView'
@@ -230,14 +230,17 @@ describe('PLACE from a typed slot', () => {
     useViewToggle.setState({ fromMain: true, terrainFrom: useTerrain.getState().from })
   }
 
-  it('in MAIN a typed slot never leaves TERRAIN: PLACE says to place it in VIEW and opens nothing', () => {
+  it('in MAIN a typed slot never leaves TERRAIN: PLACE opens its cards over MAIN (terrain/__tests__/mainPlace.test.tsx)', () => {
     useTerrain.setState({ inventory: withHeld(bar([5]), shardEntry, 1) })
     expect(placeHeldFromMain()).toBe(true)
-    expect(useTerrain.getState().message).toBe(PLACE_IN_VIEW)
+    expect(useTerrain.getState().message).toBeNull()
     expect(pad.mode).toBe('terrain')
     expect(useBuilder.getState().active).toBe(false)
-    expect(useShards.getState().pending).toBeNull()
+    expect(useShards.getState().pending?.type).toBe('shard')
+    expect(useCyberspace.getState().placeAim).not.toBeNull()
     expect(useHotbarReturn.getState().on).toBe(false)
+    useShards.getState().cancelDeploy()
+    expect(useCyberspace.getState().placeAim).toBeNull()
     // A block in hand: not the hotbar's to place.
     useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 0 } })
     expect(placeHeldFromMain()).toBe(false)
@@ -338,40 +341,44 @@ describe('the MOVE card', () => {
 })
 
 describe('the hotbar in VIEW', () => {
-  it('a block slot is greyed with its slash in place; choosing it says blocks place in first person', async () => {
+  it('a block slot is greyed with its slash in place; choosing it stays in VIEW, says nothing; PLACE HERE with it goes back to MAIN', async () => {
+    pad.mode = 'view'
+    useViewToggle.setState({ fromMain: true, terrainFrom: null })
+    useTerrain.setState({ message: null })
     const m = await mount(createElement(HotbarSlots, { view: true }))
     const block = slotButtons(m.all())[0]
     expect(String(block.props.className)).toContain('is-view-off')
     expect(block.children.some((c) => typeof c !== 'string' && String(c.props.className).includes('terrain-slot__slash'))).toBe(true)
     tapSlot(0, true)
-    expect(useViewLine.getState().words).toBe(BLOCKS_FIRST_PERSON)
+    expect(pad.mode).toBe('view')
+    expect(useTerrain.getState().inventory.slot).toBe(0)
+    expect(useTerrain.getState().message).toBeNull()
+    // PLACE HERE with a block in hand: back to MAIN, where blocks place, nothing said.
     const said: string[] = []
     expect(placeHeldFromView((w) => said.push(w))).toBe(true)
-    expect(said).toEqual([BLOCKS_FIRST_PERSON])
+    expect(said).toEqual([])
+    expect(pad.mode).toBe('terrain')
+    useViewToggle.setState({ fromMain: false, terrainFrom: null })
     await m.unmount()
   })
 
-  it('the tools\' slots (the Compiler, the Quarry Charges) are greyed too; choosing one says so and arms nothing', async () => {
-    useTerrain.setState({ inventory: bar([COMPILER_ID, QUARRY_ID, 5], { charges: 17, slot: 2 }) })
+  it('the tools\' slots (the Compiler, the Quarry Charges) are greyed too; choosing one arms nothing and says nothing', async () => {
+    useTerrain.setState({ inventory: bar([COMPILER_ID, QUARRY_ID, 5], { charges: 17, slot: 2 }), message: null })
     const m = await mount(createElement(HotbarSlots, { view: true }))
     const [compiler, quarry, block] = slotButtons(m.all())
     for (const b of [compiler, quarry, block]) {
       expect(String(b.props.className)).toContain('is-view-off')
       expect(b.children.some((c) => typeof c !== 'string' && String(c.props.className).includes('terrain-slot__slash'))).toBe(true)
     }
-    // A tap or its number key (the same tapSlot): the line says it, and the slot in hand stays the block's.
-    useViewLine.setState({ words: null })
-    tapSlot(0, true)
-    expect(useViewLine.getState().words).toBe(BLOCKS_FIRST_PERSON)
-    expect(useTerrain.getState().inventory.slot).toBe(2)
+    // A tap or its number key (the same tapSlot): chosen, still VIEW, nothing armed and nothing said.
+    pad.mode = 'view'
+    useViewToggle.setState({ fromMain: true, terrainFrom: null })
     tapSlot(1, true)
-    expect(useTerrain.getState().inventory.slot).toBe(2)
+    expect(pad.mode).toBe('view')
+    expect(useTerrain.getState().inventory.slot).toBe(1)
     expect(useTerrain.getState().inventory.charges).toBe(17)
-    // PLACE HERE (E) with the block still in hand: refused with the same words, nothing chosen or armed.
-    const said: string[] = []
-    expect(placeHeldFromView((w) => said.push(w))).toBe(true)
-    expect(said).toEqual([BLOCKS_FIRST_PERSON])
-    expect(useTerrain.getState().inventory.slot).toBe(2)
+    expect(useTerrain.getState().message).toBeNull()
+    useViewToggle.setState({ fromMain: false, terrainFrom: null })
     // In MAIN the same taps choose them, as always.
     tapSlot(1)
     expect(useTerrain.getState().inventory.slot).toBe(1)

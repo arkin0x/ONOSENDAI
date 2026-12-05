@@ -76,7 +76,9 @@ import { ViewFlyButtons } from '../ViewFlyButtons'
 import { ChatDock } from '../ChatDock'
 import { ScanControls } from '../ScanControls'
 import { HosakaPulse } from '../HosakaPulse'
-import { ViewHotbar, useViewLine } from '../../terrain/Hotbar'
+import { ViewHotbar } from '../../terrain/Hotbar'
+import { HUD_LINE_DECK, HUD_LINE_UNDER, planLine, readLine } from '../../terrain/HudLine'
+import { useTerrain } from '../../store/useTerrain'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useScan } from '../../store/useScan'
@@ -105,7 +107,7 @@ type Box = { name: string; l: number; t: number; r: number; b: number }
 let browser: Browser | null = null
 /** VIEW with SCAN off (the hotbar up) and on. */
 let viewMarkup = ''
-/** VIEW with its line saying something (terrain/Hotbar.tsx sayInView). */
+/** VIEW with its line saying something (terrain/Hotbar.tsx sayInView: the one line, terrain/HudLine.tsx). */
 let viewLineMarkup = ''
 let scanMarkup = ''
 /** SCAN on with a long failure on the status line. */
@@ -154,12 +156,12 @@ beforeAll(async () => {
   useCyberspace.setState({ cursor: { ...s.cursor, x: s.cursor.x + 4n } })
   useNewcomer.setState({ record: { seen: [] } })
   viewMarkup = draw()
-  useViewLine.setState({ words: 'TOOLS AND BLOCKS WORK IN FIRST PERSON' })
+  useTerrain.setState({ message: 'TOOLS AND BLOCKS WORK IN FIRST PERSON' })
   viewLineMarkup = draw()
-  useViewLine.setState({ words: LONG })
+  useTerrain.setState({ message: LONG })
   viewLongLineMarkup = draw()
-  for (const words of REAL) { useViewLine.setState({ words }); viewRealLineMarkup.push(draw()) }
-  useViewLine.setState({ words: null })
+  for (const words of REAL) { useTerrain.setState({ message: words }); viewRealLineMarkup.push(draw()) }
+  useTerrain.setState({ message: null })
   useScan.getState().enter()
   if (!useScan.getState().active) throw new Error('SCAN did not come on')
   useScan.getState().setHeight(13)
@@ -190,10 +192,10 @@ beforeAll(async () => {
   const folded = (): string => [ViewHotbar, ChatDock, ViewFlyButtons, HosakaPulse].map((c) => renderToString(createElement(c))).join('')
     + '<button class="chip touchhint" aria-label="Show controls">CONTROLS</button>'
   foldedPulseMarkup = folded()
-  useViewLine.setState({ words: LONG })
+  useTerrain.setState({ message: LONG })
   viewPulseLineMarkup = draw()
   foldedLineMarkup = folded()
-  useViewLine.setState({ words: null })
+  useTerrain.setState({ message: null })
   if (!foldedLineMarkup.includes('terrain-placehere') || !foldedLineMarkup.includes('flyorb')) throw new Error('no PLACE HERE or fly buttons with the pad folded')
   if (!viewPulseMarkup.includes('hosaka-pulse') || useScan.getState().active) throw new Error('no HOSAKA mark in VIEW')
   if (HAVE_CHROMIUM) browser = await chromium.launch()
@@ -228,7 +230,20 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
   const tab = await ctx.newPage()
   await tab.route('**/*', (r) => r.abort())
   await tab.setContent(page(html, menu))
-  const out = await tab.evaluate(() => {
+  // The one line (terrain/HudLine.tsx) picks its own spot with its own code, run as it is in the page, from the app's
+  // own layer (where HudLine portals it).
+  await tab.addScriptTag({ content: `window.__plan = ${planLine.toString()};\nwindow.__read = ${readLine.toString()};` })
+  const out = await tab.evaluate((sel) => {
+    const hud = document.querySelector('.hudline') as HTMLElement | null
+    if (hud) {
+      document.querySelector('.app')!.append(hud)
+      const w = window as unknown as { __plan: unknown; __read: (...a: unknown[]) => { left: number; top: number; width: number; small?: boolean } | 'hold' | null }
+      for (let i = 0; i < 2; i++) {
+        const spot = w.__read(document, window, hud, hud.querySelector('.hudline__probe'), w.__plan, sel)
+        if (spot && spot !== 'hold') Object.assign(hud.style, { left: `${spot.left}px`, top: `${spot.top}px`, width: `${spot.width}px`, right: 'auto', bottom: 'auto' })
+        hud.classList.toggle('hudline--small', !!(spot && spot !== 'hold' && spot.small))
+      }
+    }
     const box = (e: Element, name: string): Box => { const r = e.getBoundingClientRect(); return { name, l: r.left, t: r.top, r: r.right, b: r.bottom } }
     const shown = (e: Element): boolean => { const cs = getComputedStyle(e); const r = e.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0 && e.closest('[style*="display:none"], [hidden]') === null }
     const pick = (sel: string, name: (e: Element, i: number) => string): Box[] => [...document.querySelectorAll(sel)].filter(shown).map((e, i) => box(e, name(e, i)))
@@ -251,7 +266,7 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       ...pick('.scanorbs__line', () => 'the status line'),
       ...pick('.scanorbs__terms .payterms', () => 'the pay terms'),
       ...pick('.hosaka-pulse', () => 'HOSAKA mark'),
-      ...pick('.terrain-viewline', () => 'VIEW\'s line'),
+      ...pick('.hudline__text:not(.hudline__probe)', () => 'VIEW\'s line'),
       ...pick('.touchhint', () => 'CONTROLS'),
     ]
     const scan = ['.scanorbs__step--down', '.scanorbs__value', '.scanorbs__step--up', '.scanorb'].map((sel) => {
@@ -272,7 +287,7 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       truncated: [...document.querySelectorAll('.scanorbs__value b, .scanorbs__tags, .scanorbs__tags > .scanorbs__tag')]
         .filter((e) => shown(e) && getComputedStyle(e).display !== 'inline' && e.scrollWidth > e.clientWidth)
         .map((e) => e.textContent ?? ''),
-      lineCut: (() => { const e = document.querySelector('.terrain-viewline__text'); return !!e && shown(e) && e.scrollHeight > e.clientHeight + 1 })(),
+      lineCut: (() => { const e = document.querySelector('.hudline__text:not(.hudline__probe)'); return !!e && shown(e) && (e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1) })(),
       edges: {
         menu: (() => { const e = document.querySelector('.terraindock__plate--menu'); return e ? box(e, 'MENU plate') : null })(),
         chat: (() => { const e = document.querySelector('.terraindock__plate--chat'); return e ? box(e, 'CHAT plate') : null })(),
@@ -290,7 +305,8 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
         goImage: (() => { const e = document.querySelector('.scanorb'); return e ? getComputedStyle(e).backgroundImage : '' })(),
       },
     }
-  })
+  }, { under: HUD_LINE_UNDER, deck: HUD_LINE_DECK })
+
   await ctx.close()
   return out
 }
@@ -394,15 +410,15 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
       const line = said.boxes.find((b) => b.name === 'VIEW\'s line')
       expect(line, 'VIEW\'s line shown').toBeDefined()
       expect(line!.l >= -0.5 && line!.r <= w + 0.5 && line!.t >= -0.5, 'VIEW\'s line on screen').toBe(true)
-      // Over NUDGE's row; on a short screen beside it, right of the visor.
-      const visorV = before.boxes.find((b) => b.name === 'SCAN visor')!
+      // Where the one line stands (terrain/HudLine.tsx, #1137): its top edge 60px or more under the middle, or on a short
+      // screen as far beside the cross; never cut, meeting nothing (the visor, NUDGE's row, the hotbar).
       const placed = (l: Box, what: string): void => {
-        if (h <= 520) {
-          expect(l.l, `${what} right of the visor`).toBeGreaterThanOrEqual(visorV.r)
-          expect(l.b, `${what} on NUDGE's row`).toBeLessThanOrEqual(nudgeV.b + 0.5)
-        } else expect(l.b, `${what} over NUDGE's row`).toBeLessThanOrEqual(nudgeV.t)
+        const under = l.t >= h / 2 + 59.5
+        if (h <= 520) expect(under || l.l >= w / 2 + 59.5 || l.r <= w / 2 - 59.5, `${what} under the cut or beside the cross`).toBe(true)
+        else expect(under, `${what} under the cut`).toBe(true)
       }
       placed(line!, 'the line')
+      expect(said.lineCut, 'the line cut short').toBe(false)
       expect(overlaps(said.boxes)).toEqual([])
       // Its longest words too, and either way clear of the screen's centre, where the cursor stands in VIEW (review of
       // #1132: at 844x390 the line sat on it).
@@ -410,6 +426,7 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
       const longLine = long.boxes.find((b) => b.name === 'VIEW\'s line')!
       expect(longLine.l >= -0.5 && longLine.r <= w + 0.5 && longLine.t >= -0.5, 'the long line on screen').toBe(true)
       placed(longLine, 'the long line')
+      expect(long.lineCut, 'the long line cut short').toBe(false)
       expect(overlaps(long.boxes)).toEqual([])
       for (const l of [line!, longLine]) expect(clearOfCentre(l, w, h), `the line clear of the centre: ${JSON.stringify(l)}`).toBe(true)
     }, 30_000)
@@ -442,13 +459,13 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
   }
 
   for (const [w, h] of [[667, 375], [640, 360], [568, 320]] as const) {
-    it(`a small phone on its side, ${w}x${h}: every real message VIEW says reads whole in the room right of the visor, clear of the centre (review of #1132: three lines cut them all at 568)`, async () => {
+    it(`a small phone on its side, ${w}x${h}: every real message VIEW says reads whole, clear of the visor and the centre (review of #1132: three lines cut them all at 568)`, async () => {
       for (const html of viewRealLineMarkup) {
         const m = await measure(w, h, true, false, html)
         const line = m.boxes.find((b) => b.name === 'VIEW\'s line')!
         const visor = m.boxes.find((b) => b.name === 'SCAN visor')!
         expect(m.lineCut, 'the message cut short').toBe(false)
-        expect(line.l, 'right of the visor').toBeGreaterThanOrEqual(visor.r)
+        expect(visor, 'the visor').toBeDefined()
         expect(line.r <= w + 0.5 && line.t >= -0.5, 'on screen').toBe(true)
         expect(clearOfCentre(line, w, h), 'clear of the centre').toBe(true)
         expect(overlaps(m.boxes)).toEqual([])
@@ -457,14 +474,13 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
   }
 
   for (const [w, h] of [[667, 375], [568, 320]] as const) {
-    it(`a small phone on its side, ${w}x${h}: words longer than any real message keep to six lines in the thin room right of the visor, clear of the centre`, async () => {
+    it(`a small phone on its side, ${w}x${h}: words longer than any real message read whole too (never cut), clear of the visor and the centre`, async () => {
       const m = await measure(w, h, true, false, viewLongLineMarkup)
       const line = m.boxes.find((b) => b.name === 'VIEW\'s line')!
       const visor = m.boxes.find((b) => b.name === 'SCAN visor')!
       expect(line && visor).toBeTruthy()
-      expect(line.l, 'right of the visor').toBeGreaterThanOrEqual(visor.r)
       expect(line.r <= w + 0.5 && line.t >= -0.5, 'on screen').toBe(true)
-      expect(line.b - line.t, 'six lines at most').toBeLessThanOrEqual(92)
+      expect(m.lineCut, 'cut short').toBe(false)
       expect(clearOfCentre(line, w, h), 'clear of the centre').toBe(true)
       expect(overlaps(m.boxes)).toEqual([])
     }, 30_000)

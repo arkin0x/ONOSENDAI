@@ -3,10 +3,10 @@
  * folds into these"; PROPOSAL-v2.md phase 5: BUILD retired as a mode, its entries open the cards at the VIEW cursor or
  * the crosshair).
  *
- * Past the tour (store/modeOrder.ts customModesApply) every way to place something opens the deploy cards in VIEW:
- *   - a deploy from anywhere (the workshop's DEPLOY, PLACE IT and PLACE from the inventory, chest AIM, the hotbar's
- *     PLACE in VIEW): in VIEW, at VIEW's cursor; from MAIN, VIEW opens first on the spot MAIN's crosshair points at
- *     (lib/terrain/terrainCursor.ts crosshairSpot), or your avatar when it points at nothing;
+ * Past the tour (store/modeOrder.ts customModesApply) every way to place something opens the deploy cards:
+ *   - a placement from anywhere (the workshop's PLACE IT and PLACE from the inventory, chest AIM, the hotbar's PLACE):
+ *     in VIEW, at VIEW's cursor; in MAIN, over MAIN at the spot its crosshair points at, with no VIEW and no session
+ *     (store/mainPlace.ts; owner, 2026-12-05: "view mode is for VIEWING");
  *   - CREATE's PLACE (in place of BUILD): the same VIEW, with the PLACE chooser (OBJECT, MESSAGE, AUDIO, ITEM, CHEST,
  *     DOOR, SEED, BLUEPRINT and AGAIN) where the BUILD bar stood (hud/BuildBar.tsx);
  *   - MOVE, EDIT and ADD on a thing you placed: VIEW on that thing.
@@ -23,12 +23,13 @@ import type { Plane } from 'cyberspace-core'
 import { setPlacingHooks, useBuilder } from './useBuilder'
 import { useShards } from './useShards'
 import { useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
-import { headNow, terrainSession } from './useTerrain'
+import { headNow, terrainSession, useTerrain } from './useTerrain'
 import { currentPadMode } from './padMode'
 import { customModesApply } from './modeOrder'
 import { openViewAt, pressView } from './viewToggle'
 import { crosshairSpot } from '../lib/terrain/terrainCursor'
 import { onTourStandDown } from './tourBuilds'
+import { beginMainPlacing, endMainPlacing } from './mainPlace'
 import type { Position } from '../lib/space'
 
 interface PlacingState {
@@ -96,12 +97,37 @@ export function togglePlacing(): boolean {
   return useBuilder.getState().active
 }
 
-// A deploy lined up past the tour with no session on: VIEW first (at MAIN's crosshair from MAIN), then the session at
-// VIEW's cursor. useBuilder's own subscription stands aside for this (buildRetired there).
+// A placement lined up past the tour with no session on: in MAIN, the cards over MAIN at its crosshair
+// (store/mainPlace.ts); anywhere else VIEW, then the session at VIEW's cursor. useBuilder's own subscription stands
+// aside for this (buildRetired there).
 useShards.subscribe((s, prev) => {
   if (s.pending === null || s.pending === prev.pending || useBuilder.getState().active || !buildRetired()) return
+  if (currentPadMode() === 'terrain') { beginOrRefuse(); return }
   openPlacingView()
   useBuilder.getState().enter('deploy')
+})
+
+/** The cards over MAIN at its crosshair; when the only spot is one your body takes, nothing is lined up, and MAIN says why. */
+function beginOrRefuse(): void {
+  const close = beginMainPlacing()
+  if (!close) return
+  useShards.getState().cancelDeploy()
+  useTerrain.getState().say(close)
+}
+
+// MAIN left while its cards are up (VIEW, the menu's places, a ride): the aim goes with MAIN. What is still lined up
+// goes on in VIEW, at its cursor, as a placement begun there would, or comes back over MAIN if MAIN is on again.
+useTerrain.subscribe((s, prev) => {
+  if (s.active || !prev.active || useCyberspace.getState().placeAim === null) return
+  const sending = useShards.getState().deployStatus === 'working'
+  endMainPlacing()
+  if (sending) return
+  queueMicrotask(() => {
+    if (useShards.getState().pending === null || useBuilder.getState().active || !buildRetired()) return
+    if (currentPadMode() === 'terrain') { beginOrRefuse(); return }
+    openPlacingView()
+    useBuilder.getState().enter('deploy')
+  })
 })
 
 // A placing session ends with what it placed (hidden, canceled, or DONE on a copy lined up again): there is no mode to

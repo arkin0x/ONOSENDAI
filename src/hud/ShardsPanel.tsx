@@ -94,14 +94,14 @@ export function ShardsPanel(): JSX.Element {
             aria-pressed={building}
             disabled={building && deploying}
             onClick={() => useBuilder.getState().toggle()}
-            title={building && deploying ? 'Hide or cancel the deploy first; leaving build mode would cancel it' : building ? 'Leave build mode, back to HOP at your avatar (B)' : 'Place objects and messages anywhere, without moving your avatar (B)'}
+            title={building && deploying ? 'Hide or cancel the placement first; leaving build mode would cancel it' : building ? 'Leave build mode, back to HOP at your avatar (B)' : 'Place objects and messages anywhere, without moving your avatar (B)'}
           >{building ? 'EXIT BUILD' : <><Wrench className="shards__build-icon" size={13} strokeWidth={2.5} aria-hidden /> BUILD</>}</button>}
         </div>
       </div>
 
       {mine.length > 0 && (
         <div className="shards__section">
-          <span className="legend__label">Deployed: hidden in cyberspace</span>
+          <span className="legend__label">Placed: hidden in cyberspace</span>
           {/* Anything deployed while LOCAL was signed and kept but never sent.
               It stays that way until it is broadcast, which needs LIVE. */}
           {localCount > 0 && (

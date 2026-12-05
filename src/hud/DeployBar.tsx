@@ -33,7 +33,7 @@
  * costs to find.
  *
  * A shard also has a size of its own, its `unit`, which the workshop sets as
- * DEPLOY SCALE MULTIPLIER. SCALE here is the same quantity for this one
+ * PLACE SCALE MULTIPLIER. SCALE here is the same quantity for this one
  * deployment: it starts at the shard's own unit and changing it places the
  * shard at that size without editing the model on the bench, so the same shard
  * goes out as a trinket in one place and a monument in another. A message has
@@ -128,12 +128,14 @@ import { lookTagsSize, sealedLookLimit } from '../lib/sealedLooks'
 import { findCashuToken } from '../lib/cashu'
 import { AXIS_BITS, SECTOR_HEIGHT, SECTOR_HINT, isSectorHint, searchExponent } from '../lib/hint'
 import { deployPoint, type Position } from '../lib/space'
-import { buildPlane, buildStepOf, moveStepOf } from '../lib/buildCursor'
+import { buildAt, buildPlane, buildStepOf, moveStepOf } from '../lib/buildCursor'
 import { stepBuild } from '../store/buildStep'
 import { canNudge, cursorDistance, distanceWords, nudgeAway, useHotbarReturn } from '../store/hotbarPlace'
 // Placing past the tour opens VIEW, not BUILD: its subscriptions live there (loaded with the bar, always mounted).
 import '../store/placeSession'
 import { useBuilder } from '../store/useBuilder'
+import { mainPlacing } from '../store/mainPlace'
+import { Key } from '../terrain/TerrainKey'
 import { useWorkshop } from '../store/useWorkshop'
 import { ItemIcon } from './ItemIcon'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
@@ -179,8 +181,52 @@ export function clearOf(h: number, avoid: ReadonlySet<number>, ceiling: number):
  * it closed, the bar has the bottom left up to the screen's right gutter
  * (styles.css, "Route overlay") (arkinox, 2026-10-12).
  */
-export function deployBarClass(pad: boolean): string {
-  return pad ? 'deploybar deploybar--pad' : 'deploybar'
+export function deployBarClass(pad: boolean, main = false): string {
+  return main ? 'deploybar deploybar--main' : pad ? 'deploybar deploybar--pad' : 'deploybar'
+}
+
+/**
+ * E presses the main button while a placement lined up from the hotbar in VIEW is up (PLACE HERE's E), as it does over
+ * MAIN (terrain/TerrainLayer.tsx placeHeldFromMain). Ahead of VIEW's own E (zoom, hooks/useKeyboard.ts), never while
+ * typing or with a modifier.
+ */
+export function usePlaceKey(on: boolean, main: { current: HTMLButtonElement | null }): void {
+  useEffect(() => {
+    if (!on || typeof window === 'undefined') return
+    const down = (ev: KeyboardEvent): void => {
+      if (ev.code !== 'KeyE' || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return
+      const t = ev.target as HTMLElement | null
+      if (t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+      ev.preventDefault(); ev.stopImmediatePropagation()
+      if (!ev.repeat) pressMain(main.current)
+    }
+    window.addEventListener('keydown', down, true)
+    return () => window.removeEventListener('keydown', down, true)
+  }, [on, main])
+}
+
+/** The gap between MAIN's hotbar and the cards docked over it, CSS pixels. */
+export const MAIN_DOCK_GAP = 8
+
+/**
+ * Up over MAIN (store/mainPlace.ts), the cards dock just over the hotbar, where MAIN's controls stood (they step
+ * aside while the cards are up: styles.css .deploybar--main), so no slot is covered: the bar's `bottom`, measured
+ * from the hotbar itself, which sits differently on every screen and with the menu open. Null away from MAIN.
+ */
+function useMainDock(on: boolean): number | null {
+  const [bottom, setBottom] = useState<number | null>(null)
+  useEffect(() => {
+    if (!on || typeof window === 'undefined') { setBottom(null); return }
+    const measure = (): void => {
+      const bar = document.querySelector('.terrainview .terrain-hotbar')
+      const r = bar?.getBoundingClientRect()
+      setBottom(r && r.height > 0 ? Math.max(0, Math.round(window.innerHeight - r.top + MAIN_DOCK_GAP)) : null)
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [on])
+  return bottom
 }
 
 
@@ -508,12 +554,12 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   }, [look, unit, turn, constrain])
   // The region the deploy would land in, as a string, so the bar re-renders
   // when the cursor crosses into another region and not on every step.
-  const region = useCyberspace((s) => (held ? regionOf(held.at, held.plane, height) : regionOf(deployPoint(s.cursor, buildStepOf(s), height), buildPlane(s), height)))
+  const region = useCyberspace((s) => (held ? regionOf(held.at, held.plane, height) : regionOf(deployPoint(buildAt(s), buildStepOf(s), height), buildPlane(s), height)))
   const existing = useMemo(() => ownBagIn(mine, region), [mine, region])
   // Hidden audio (DECK-0007 §4.1): the distance to the region's nearest wall
   // where it would land, half of which is FADE START's AUTO. Both spheres
   // may reach past that wall, up to their caps (fadeCap, fadeEndCap).
-  const fadeRoom = useCyberspace((s) => inscribedRadius(sourceLocal(held ? held.at : deployPoint(s.cursor, buildStepOf(s), height), height), 2 ** height))
+  const fadeRoom = useCyberspace((s) => inscribedRadius(sourceLocal(held ? held.at : deployPoint(buildAt(s), buildStepOf(s), height), height), 2 ** height))
   // Hooks stay above the early return below. The controls take this region's
   // bag settings when the cursor's region changes (seedDeployBag decides).
   useEffect(() => {
@@ -536,7 +582,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // height is still automatic: a new deploy starts there, and it follows the
   // cursor, zoom and scale until + or - is pressed (arkinox, 2026-10-01).
   const heightAuto = useShards((s) => s.deployHeightAuto)
-  const liveCursor = useCyberspace((s) => s.cursor)
+  const liveCursor = useCyberspace(buildAt)
   const cursor = held?.cursor ?? liveCursor
   const scaleExp = useCyberspace((s) => s.scaleExp)
   // The cell the placement snaps to (store/buildStep.ts): the zoom until STEP
@@ -613,7 +659,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const meter: BagMeter | null = useMemo(() => {
     if (!planned) return null
     const s = useCyberspace.getState()
-    const place = bagRows[0] ? { at: positionOf(bagRows[0]), plane: bagRows[0].plane } : { at: held ? held.at : deployPoint(s.cursor, buildStepOf(s), height), plane }
+    const place = bagRows[0] ? { at: positionOf(bagRows[0]), plane: bagRows[0].plane } : { at: held ? held.at : deployPoint(buildAt(s), buildStepOf(s), height), plane }
     return deployBagMeter(bagRows, planned, { height, settings: bag, owner: me, room: sealingId !== null, place, edit: editRow ?? undefined })
   }, [planned, bagRows, height, bag, me, sealingId, editRow, plane, held])
   // Too big for its bag even with entries moved out: the deploy would refuse it, so the button is off and the BAG row says what to do.
@@ -711,6 +757,13 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // STEP changes only the build cursor: in BUILD mode, its view drivable, not
   // at your head, and not while hiding (store/buildStep.ts stepOpen).
   const building = useBuilder((s) => s.active)
+  // Up over MAIN (store/mainPlace.ts): PLACE's E presses the main button, and it says so.
+  const overMain = useCyberspace(mainPlacing)
+  const mainDock = useMainDock(overMain)
+  // Lined up from the hotbar in VIEW (PLACE HERE, store/hotbarPlace.ts): the same flow as from MAIN (owner, 2026-12-05:
+  // "as uniform and good-ux and intuitive as possible"), so E presses the main button there too and says so.
+  const placeKey = overMain || fromHotbar
+  usePlaceKey(fromHotbar && !overMain, mainRef)
   const drivable = useCyberspace((s) => s.canDrive() && !s.atHead())
   // A placement lined up again (useShards `placedLast`): how many are placed,
   // and the spot the last one landed on, where an identical copy is refused.
@@ -749,7 +802,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // dataspace (DECK-0008 §5.7; owner ruling 2026-11-10). Its scale is set in SEED.
   const seedStands = pending.type === 'seed'
   const snapHere = seedStands ? seedSnapOffered(plane) : !isMessage && !link && snapOffered(plane, height)
-  const title = intoChest ? 'AIM' : moving ? (pending.type === 'shard' ? 'EDIT' : 'MOVE') : pending.type === 'shard' ? 'DEPLOY' : door ? 'HIDE DOOR' : pending.type === 'blueprint' ? 'LEAVE BLUEPRINT' : `HIDE ${pending.type.toUpperCase()}`
+  const title = intoChest ? 'AIM' : moving ? (pending.type === 'shard' ? 'EDIT' : 'MOVE') : pending.type === 'shard' ? 'PLACE' : door ? 'HIDE DOOR' : pending.type === 'blueprint' ? 'LEAVE BLUEPRINT' : `HIDE ${pending.type.toUpperCase()}`
   // A blueprint card, or a chest with one inside, stays on this device until blueprints go live (useShards cardsStayLocal).
   const cardsLocal = cardsStayLocal(pending)
   const name = pendingName(pending, shard)
@@ -1086,7 +1139,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const cards = selecting && portalCards.length > 0 ? [portalCards[0]] : [...(moveCard && !intoChest ? [moveCard] : []), ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
 
   return (
-    <div ref={coverRef} className={`${deployBarClass(pad)} chamfered`} role="dialog" aria-label={intoChest ? 'Aim shard for chest' : pending.type === 'shard' ? 'Deploy shard' : door ? 'Hide door' : `Hide ${pending.type}`}>
+    <div ref={coverRef} className={`${deployBarClass(pad, overMain)} chamfered`} style={mainDock !== null ? { bottom: mainDock } : undefined} role="dialog" aria-label={intoChest ? 'Aim shard for chest' : pending.type === 'shard' ? 'Place shard' : door ? 'Hide door' : `Hide ${pending.type}`}>
       {/* The name and the icon on the first line, the buttons on the second
           (owner, 2026-11-29). The action is one short word at one width;
           what the hide is doing, and why it did not happen, is said in the
@@ -1104,7 +1157,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             <button
               ref={mainRef}
               className="deploybar__deploy chamfered"
-              aria-keyshortcuts="Control+Enter"
+              aria-keyshortcuts={placeKey ? 'E' : 'Control+Enter'}
               disabled={selecting ? working || selfLoop : empty || working || here || !!lookRefusal || tooBig || portalTooBig || pasteBad}
               aria-busy={working || undefined}
               title={selecting ? (selfLoop ? 'Move the cursor off the portal to pick where it leads' : 'Lead the portal here') : pasteBad ? 'Not a coordinate: paste its 64 hex or a /C/ link' : portalTooBig ? PORTAL_TOO_BIG : lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one is here. Move, or change how it goes out, to place another' : route === 'cloud' ? 'Its key is computed by HOSAKA' : localEst)}
@@ -1113,6 +1166,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             >
               {working && <LoaderCircle className="deploybar__spin" size={12} strokeWidth={2.5} aria-hidden />}
               {selecting ? 'CONFIRM' : placing ? <>{verb}<GoArrow /></> : empty ? `${pending.type.toUpperCase()} IS EMPTY` : here && !working ? 'PLACED HERE' : verb}
+              {placeKey && !working && <Key desktop>E</Key>}
             </button>
             {/* Once hiding, it finishes where it was placed: CANCEL would only pretend. Except while a seed's work is mining (DECK-0008 §7).
                 After a placement it is DONE (owner, 2026-12-02), at the same width: back where the deploy came from. */}
@@ -1146,7 +1200,7 @@ function audioNow(): { a: AudioItem; inner: number; outer: number; room: number;
   if (s.pending?.type !== 'audio') return null
   const cs = useCyberspace.getState()
   const step = buildStepOf(cs)
-  const at = deployPoint(cs.cursor, step, s.deployHeight)
+  const at = deployPoint(buildAt(cs), step, s.deployHeight)
   const { inner, outer } = placingSpheres(s.pending.audio, at, s.deployHeight, step)
   const source = sourceLocal(at, s.deployHeight)
   return { a: s.pending.audio, inner, outer, room: inscribedRadius(source, 2 ** s.deployHeight), cap: fadeCap(s.deployHeight), endCap: fadeEndCap(s.deployHeight), height: s.deployHeight }

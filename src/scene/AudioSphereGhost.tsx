@@ -17,7 +17,7 @@ import { useFrame } from '@react-three/fiber'
 import { BufferGeometry, Float32BufferAttribute, type Group } from 'three'
 import { placingSpheres } from '../lib/audioItem'
 import { deployPoint } from '../lib/space'
-import { buildStepOf } from '../lib/buildCursor'
+import { buildAt, buildStepOf } from '../lib/buildCursor'
 import { useCyberspace } from '../store/useCyberspace'
 import { useShards } from '../store/useShards'
 
@@ -57,9 +57,9 @@ export function pendingRadii(): { inner: number; outer: number } {
   const cs = useCyberspace.getState()
   const step = buildStepOf(cs)
   const c = placing
-  if (c && c.pending === pending && c.cursor === cs.cursor && c.step === step && c.height === height) return c.radii
-  const radii = placingSpheres(pending.audio, deployPoint(cs.cursor, step, height), height, step)
-  placing = { pending, cursor: cs.cursor, step, height, radii }
+  if (c && c.pending === pending && c.cursor === buildAt(cs) && c.step === step && c.height === height) return c.radii
+  const radii = placingSpheres(pending.audio, deployPoint(buildAt(cs), step, height), height, step)
+  placing = { pending, cursor: buildAt(cs), step, height, radii }
   return radii
 }
 

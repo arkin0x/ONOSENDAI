@@ -39,7 +39,7 @@ vi.mock('../../store/useWorkshop', () => ({ useWorkshop: (stores.workshop = crea
 vi.mock('../../store/useGame', () => ({ useGame: (stores.game = create(() => ({ session: null }))) }))
 
 import {
-  FREED_HINT, LOCKED_HINT, claimMouseLock, closeAndRecapture, escFreedMouse, lockSwallowedPress, lockWanted, mouseLocked,
+  FREED_HINT, LOCKED_HINT, claimMouseLock, closeAndRecapture, escFreedMouse, freeMouse, lockSwallowedPress, lockWanted, mouseLocked,
   lateCaptureAllowed, recapture, recaptureOnTap, recaptureSoon, resetMouseLockForTests, useMouseLock,
 } from '../useMouseLock'
 import { registerEscape } from '../useEscape'
@@ -209,6 +209,18 @@ describe('a claim', () => {
     doc.exitPointerLock()
     expect(escFreedMouse()).toBe(true)
     expect(escFreedMouse(performance.now() + 1000)).toBe(false)
+  })
+
+  it('a mouse the page lets go itself (MAIN\'s placing cards) is no Esc: the Esc right after is heard (review of #1135)', () => {
+    claimMouseLock()
+    expect(mouseLocked()).toBe(true)
+    freeMouse()
+    expect(mouseLocked()).toBe(false)
+    expect(escFreedMouse()).toBe(false)
+    // A real Esc afterwards is still remembered.
+    canvas.requestPointerLock()
+    doc.exitPointerLock()
+    expect(escFreedMouse()).toBe(true)
   })
 })
 

@@ -21,7 +21,7 @@
 import { useMemo } from 'react'
 import { BoxGeometry, EdgesGeometry } from 'three'
 import { alignTo, cellDelta, type ViewAxes } from '../lib/space'
-import { buildStepOf } from '../lib/buildCursor'
+import { buildAt, buildStepOf } from '../lib/buildCursor'
 import { BUILD } from '../lib/palette'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { useShards } from '../store/useShards'
@@ -37,7 +37,7 @@ export function StepBox({ axes }: Props): JSX.Element | null {
   const pending = useShards((s) => s.pending !== null)
   const height = useShards((s) => s.deployHeight)
   const step = useCyberspace(buildStepOf)
-  const cursor = useCyberspace((s) => s.cursor)
+  const cursor = useCyberspace(buildAt)
   const anchor = useCyberspace((s) => s.anchor)
   const scaleExp = useCyberspace((s) => s.scaleExp)
 

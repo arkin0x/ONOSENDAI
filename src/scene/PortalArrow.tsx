@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { AdditiveBlending, ConeGeometry, CylinderGeometry, Group, Quaternion, ShaderMaterial, Vector3, type Mesh } from 'three'
-import { buildStepOf } from '../lib/buildCursor'
+import { buildAt, buildStepOf } from '../lib/buildCursor'
 import { deployPoint, itemCentre, MAX_SCALE_EXP, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { usePortalDraft } from '../store/portalDraft'
@@ -78,7 +78,8 @@ export function PortalArrow({ axes }: { axes: ViewAxes }): JSX.Element | null {
     const cs = useCyberspace.getState()
     const origin = alignedOrigin(cs.anchor, cs.scaleExp)
     const pa = itemCentre(held.at, origin, cs.scaleExp, axes)
-    const pb = itemCentre(deployPoint(cs.cursor, buildStepOf(cs), MAX_SCALE_EXP), origin, cs.scaleExp, axes)
+    // Over MAIN the endpoint is picked with the aim, not the walker (lib/buildCursor.ts buildAt).
+    const pb = itemCentre(deployPoint(buildAt(cs), buildStepOf(cs), MAX_SCALE_EXP), origin, cs.scaleExp, axes)
     tmp.a.set(pa[0], pa[1], pa[2])
     tmp.b.set(pb[0], pb[1], pb[2])
     tmp.d.subVectors(tmp.b, tmp.a)

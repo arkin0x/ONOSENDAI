@@ -30,7 +30,7 @@ export const GUIDE_TEXT: Record<GuideStep, string> = {
 const NEXT: Record<GuideStep, string> = {
   stamp: 'NEXT: TURN IT',
   turn: 'NEXT: PAINT IT',
-  paint: 'THEN DEPLOY',
+  paint: 'THEN PLACE',
 }
 
 /** How long DEPLOY glows once the guide is done. */
@@ -93,7 +93,7 @@ export function Guide(): JSX.Element | null {
       else {
         b().finish()
         b().setGlow('deploy')
-        useWorkshop.setState({ notice: 'That is a shard. DEPLOY puts it in the world.' })
+        useWorkshop.setState({ notice: 'That is a shard. PLACE puts it in the world.' })
         glowTimer.current = window.setTimeout(() => { if (useBeginner.getState().glow === 'deploy') useBeginner.getState().setGlow(null) }, DEPLOY_GLOW_MS)
       }
     })

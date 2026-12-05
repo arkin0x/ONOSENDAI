@@ -115,6 +115,15 @@ export function useViewBag(): boolean {
   return fromMain && viewing && !building && !scanning
 }
 
+/** Whether VIEW from MAIN says things on the one line (terrain/HudLine.tsx): with its hotbar, and in SCAN too, where the
+ * line stands clear of SCAN's controls (review of #1137 against #1132). Not while placing (the Builder's own HUD). */
+export function useViewSays(): boolean {
+  const fromMain = useViewToggle((v) => v.fromMain)
+  const viewing = useCyberspace((s) => s.viewing())
+  const building = useBuilder((b) => b.active)
+  return fromMain && viewing && !building
+}
+
 /** BAG, the inventory (I), lit while it is open: MAIN's row, and VIEW's in the same column (hud/TouchControls.tsx). */
 export function DockBag(): JSX.Element {
   const open = useTerrain((s) => s.sheet)

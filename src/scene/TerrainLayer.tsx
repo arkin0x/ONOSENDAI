@@ -55,7 +55,7 @@ import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
-import { terrainCursor } from '../lib/terrain/terrainCursor'
+import { mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
 import { CURSOR_REACH, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
 import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
@@ -82,9 +82,10 @@ import { SurveyGlow } from './SurveyGlow'
 import { ChunkWall } from './ChunkWall'
 import { StarredChunkMarks } from './StarredChunkMarks'
 import { PlotOutline } from './PlotOutline'
-import { airCellInto, type Cell } from '../lib/terrain/airPlace'
+import { airCellInto, bodyCells, type Cell } from '../lib/terrain/airPlace'
 import { isQuarry, placeable } from '../lib/terrain/terrainDb'
 import { placeHeldFromMain } from '../store/hotbarPlace'
+import { aimFollows, moveAim } from '../store/mainPlace'
 import { ITEM_ORANGE } from '../lib/blueprint/itemMark'
 import { useSurveyHold } from '../terrain/surveyHold'
 import { edgeSegments, outlineLines, outlineMaterial as sharedOutline, sizeOutline } from './hiddenParts'
@@ -680,6 +681,11 @@ function heldPlaceable(): number | null {
 interface AirScratch { cell: Cell; eye: [number, number, number] }
 const hoverAir: AirScratch = { cell: [0, 0, 0], eye: [0, 0, 0] }
 const pressAir: AirScratch = { cell: [0, 0, 0], eye: [0, 0, 0] }
+/** The cell as far along the look as the ghost would stand, whatever is in hand (terrainCursor `ahead`), and the cross's own while placing in MAIN. */
+const aheadCell: Cell = [0, 0, 0]
+/** The eye in the field's cells, for the body MAIN's placing never aims into (store/mainPlace.ts bodyNow). */
+const eyeNow: [number, number, number] = [0, 0, 0]
+const followCell: Cell = [0, 0, 0]
 
 /**
  * The ghost along a ray in the field's frame (`from`, `toward`, as Marks
@@ -690,6 +696,21 @@ function airAimInto(out: AirScratch, hit: RayHit | null, origin: Vector3, dir: V
   if (hit || heldPlaceable() === null || !airPlacing()) return null
   out.eye[0] = origin.x - 0.5; out.eye[1] = origin.y - 0.5; out.eye[2] = origin.z - 0.5
   return airCellInto(out.cell, out.eye[0], out.eye[1], out.eye[2], dir.x, dir.y, dir.z, distance) ? out : null
+}
+
+/**
+ * The placement from MAIN onto what the cross points at now (lib/terrain/terrainCursor.ts mainCell: the cell on the
+ * face it looks at, else as far along as the ghost would stand), written only when it changes (moveAim). Never past
+ * the block it looks at: when that cell is one your body takes (looking down at your feet), the aim stays where it was.
+ */
+function followAim(s: TerrainSession, aim: (p: null) => RayHit | null, airDistance: number): void {
+  const hit = aim(null)
+  const eye: [number, number, number] = [from.x - 0.5, from.y - 0.5, from.z - 0.5]
+  const ahead = !hit && airCellInto(followCell, eye[0], eye[1], eye[2], toward.x, toward.y, toward.z, airDistance) ? followCell : null
+  const m = mainCell({ hit, air: null, ahead }, bodyCells(offsetOf(s, headNow()), eye))
+  if (!m || !('cell' in m)) return
+  const o = s.world.origin
+  moveAim({ x: o.x + BigInt(m.cell[0]), y: o.y + BigInt(m.cell[1]), z: o.z + BigInt(m.cell[2]) })
 }
 
 const ray = new Raycaster()
@@ -760,6 +781,10 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const airDistance = useAirPlace.getState().distance
     terrainCursor.hit = aim(terrainInput.hover)
     terrainCursor.air = airAimInto(hoverAir, terrainCursor.hit, from, toward, airDistance)
+    // Where a placement from MAIN lands with no block met and no ghost (a shard in hand): as far along as the ghost would stand.
+    terrainCursor.ahead = airCellInto(aheadCell, from.x - 0.5, from.y - 0.5, from.z - 0.5, toward.x, toward.y, toward.z, airDistance) ? aheadCell : null
+    eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
+    terrainCursor.eye = eyeNow
     const act = terrainInput.action
     const now = performance.now()
     if (act) {
@@ -775,8 +800,8 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       const toy = pickToy(from, toward, hit ? hit.distance + 0.5 : air ? airDistance + 0.5 : CURSOR_REACH + 1)
       if (toy) { usePrizePick.getState().select(toy); hidden.current = false; return }
       if (act.kind === 'mine') st.mine(hit)
-      // A typed slot's PLACE says to place it in VIEW (store/hotbarPlace.ts); a block's places as ever.
-      else if (!placeHeldFromMain()) st.place(hit, air)
+      // A typed slot's PLACE opens its cards over MAIN, and with them up PLACE presses theirs (store/hotbarPlace.ts); a block's places as ever.
+      else if (!placeHeldFromMain(act.at !== null)) st.place(hit, air)
       if (act.at) { terrainCursor.hit = hit; terrainCursor.air = air }
       hidden.current = false
     } else if (terrainCursor.hit && now - looked.current >= SHARD_LOOK_MS) {
@@ -825,6 +850,9 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       const at = s.world.locate(hit.cell[0], hit.cell[1], hit.cell[2])
       ;(o.material as LineBasicMaterial).color.set(cellInReach(s, hit.cell) ? AIM_COLORS[aimAt(at.slot?.key ?? null, at.cell)] : OUTLINE_FAR)
     }
+    // The cards up over MAIN (store/mainPlace.ts): the placement follows the cross as you look round, never the mouse
+    // resting on the cards. Last, as the cross's ray is cast again here.
+    if (cs.placeAim !== null && aimFollows()) followAim(s, aim, airDistance)
     if (now - last.current < 200) return
     last.current = now
     // The chunks in reach of where the walk has taken you, and the one SURVEY would fill.

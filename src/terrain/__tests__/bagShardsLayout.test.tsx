@@ -75,7 +75,7 @@ const sizes: Array<[string, number, number, boolean]> = [
 ]
 
 /** Every part of the HUD that may be on screen behind the bag (the hotbar's slots aside). */
-const HUD = '.hamburger-menu, .terraindock__btn, .terraindock__plate, .touchops > button, .nudgebtn, .scanvisor, .viewstar, .flyorb, .chatdock__chip, .terrain-placehere, .terrain-gravity, .terrain-viewline__text'
+const HUD = '.hamburger-menu, .terraindock__btn, .terraindock__plate, .touchops > button, .nudgebtn, .scanvisor, .viewstar, .flyorb, .chatdock__chip, .terrain-placehere, .terrain-gravity, .hudline__text'
 
 type Measure = {
   tabs: Array<{ word: string; fits: boolean }>; card: [number, number, number, number]; thumbs: number[]; cut: number; bar: boolean; dim: string[]; bagKey: string | null

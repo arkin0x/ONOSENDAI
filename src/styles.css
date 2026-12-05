@@ -18742,10 +18742,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 @media (hover: hover) and (pointer: fine) {
   .app:has(.terrainview .terraindock--touch) { --walkside-bottom: calc(var(--tools-bottom) + 4px); }
   .app:has(.terrainview .terraindock--touch) .touchpad--mode-walk { bottom: var(--walkside-bottom); }
-  .app:has(.terrainview .terraindock--touch) .terrain-tools { translate: calc(-1 * var(--hud-shift-r)) 0; }
-  /* The ghost block's distance stays under DOWN in a short window too: the phone-on-its-side place on the hotbar's row
-     (max-height: 520px below) is on the hotbar here once the menu's columns move the column over it (1280x500). */
-  .app:has(.terrainview .terraindock--touch) .terrain-tools > .terrain-tools__slot--air { bottom: 0; }
+  /* The wheel's hint would stand under the distance, on the hotbar where the distance hangs under DOWN: its fingers have
+     − and +, and the wheel still works. */
+  .app:has(.terrainview .terraindock--touch) .terrain-air__hint { display: none; }
   /* Gravity is DOWN's face here, as on any touch screen: no chip over the hotbar's end to meet the column. */
   .app:has(.terrainview .terraindock--touch) .terrain-gravity { display: none; }
 }
@@ -18769,6 +18768,23 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   --dock-top: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)));
   /* The right thumb's column stands 8px over the hotbar. JUMP, DOWN and the stick keep v2's own --walkside-bottom. */
   --tools-bottom: calc(var(--dock-top) + 8px);
+  /* The ghost block's distance by JUMP and DOWN: its gap, size, and whether the hotbar's row has room for it (see
+     ".terrain-tools__slot--air" below). */
+  --air-gap: 8px;
+  --air-h: 44px;
+  /* Never under three 44px cells (review of #1092): on JUMP and DOWN's 122px column it runs 10px past their right edge. */
+  --air-w: max(var(--walkside-width), 132px);
+  /* The room on the hotbar's row: JUMP's left edge (the column of JUMP and DOWN slides with the menu's right column,
+     --hud-shift-r) less the hotbar's right end (the row's centre slides by --hud-skew) less the gap. */
+  --air-room: calc(50vw - var(--controls-right) - var(--walkside-width) - var(--hud-shift-r) - var(--dock-w) / 2 - var(--hud-skew) - var(--air-gap));
+  /* DOWN's bottom edge, as .walkside and its keys place it. */
+  --air-down: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--gravity-h) + var(--arc-gap));
+  /* No room on the row and DOWN too low to hang the distance under it clear of the hotbar (a phone on its side under
+     682px wide, a desktop with a touch screen and the menu open): JUMP and DOWN rise just enough. Elsewhere 0, and
+     JUMP and DOWN stay where v2 put them. clamp() is the switch: room left, the middle term is negative, so 0. */
+  --air-raise: clamp(0px, -1000 * var(--air-room), max(0px, var(--tools-bottom) + var(--air-h) + var(--air-gap) - var(--air-down)));
+  /* The distance's bottom: on the hotbar's row with room, else the gap under DOWN. */
+  --air-bottom: calc(var(--hotbar-bottom) + clamp(0px, -1000 * var(--air-room), var(--air-down) + var(--air-raise) - var(--air-gap) - var(--air-h) - var(--hotbar-bottom)));
 }
 @media (hover: hover) and (pointer: fine) {
   .app:has(.terrainview) {
@@ -18958,28 +18974,29 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .app:has(.terrainview) .terrain-tools > .terrain-tools__slot--survey { grid-column: 2; grid-row: 2; height: 44px; }
 .app:has(.terrainview) .terrain-tools > .terrain-act--place { grid-column: 2; grid-row: 3; }
 .app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air { grid-column: 1; grid-row: 3; align-self: end; height: 44px; }
-/* The ghost block's distance for a finger, small and tucked under JUMP and DOWN, just over the hotbar's right end (owner,
-   2026-12-03: "make it small and tuck it underneath the jump and down buttons adjacent to the hot bar"): out of the
-   column's grid, its left edge on JUMP and DOWN's column (the tools' column stops 8px short of it), its width theirs,
-   its bottom the column's, 8px over the hotbar. Nearer, the distance (a tap: air placing off and on) and farther, a
-   third each, 44px tall. JUMP, DOWN and the stick do not move. */
+/* The ghost block's distance for a finger, small, by JUMP and DOWN (owner, 2026-12-03: "make it small and tuck it
+   underneath the jump and down buttons adjacent to the hot bar"; 2026-12-05: "there should be consistent spacing between
+   the air placement button and the gravity/jump buttons ... bump down the air placement button to the same row as the
+   hotbar"). Out of the column's grid: its left edge on JUMP's (the column's own 8px gap, --air-gap, from PLACE), 44px
+   tall, three 44px cells (nearer, the distance: a tap turns air placing off and on, farther). Where the hotbar leaves room
+   on its right (JUMP's left edge at least the gap past the hotbar's right end) it stands on the hotbar's row, its bottom
+   the hotbar's; where it does not (a phone held upright, a narrow window) it hangs the gap under DOWN, never lower than
+   the column's bottom, 8px over the hotbar. Which of the two is worked out here from the very lengths that place the
+   hotbar, JUMP and DOWN (the menu's columns open included), so no width is guessed; nothing moves with the ghost, since
+   the slot is always kept. Measured at every size in src/hud/__tests__/airStripLayout.test.ts. */
+/* On any touch screen the column slides with JUMP and DOWN while the menu's right column is open, so the distance under
+   them and the column beside them keep their gaps (TerrainDock.tsx touchCapable: a phone, a tablet, a laptop's screen). */
+.app:has(.terrainview .terraindock--touch) .terrain-tools { translate: calc(-1 * var(--hud-shift-r)) 0; }
+.app:has(.terrainview) .walkside { bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise)); }
 .app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air {
-  /* Each cell at least 44px wide: where JUMP and DOWN's column is narrower than 132px (a phone), the distance is that
-     wide, centred under them, a few px past their edges each side, still clear of PLACE and the screen's edge. */
-  --air-w: max(var(--walkside-width), 132px);
   grid-area: auto;
   position: absolute;
-  left: calc(100% + 8px + (var(--walkside-width) - var(--air-w)) / 2);
-  bottom: 0;
+  left: calc(100% + var(--air-gap));
+  bottom: calc(var(--air-bottom) - var(--tools-bottom));
   width: var(--air-w);
-  height: 44px;
+  height: var(--air-h);
 }
 .app:has(.terrainview) .terrain-tools .terrain-air { width: 100%; grid-template-columns: repeat(3, 1fr); }
-/* A phone on its side: JUMP and DOWN stand lower beside a shorter column, and the hotbar stops well short of them, so the
-   distance sits on the hotbar's own row, right of it, its bottom the hotbar's, clear under DOWN. */
-@media (max-height: 520px) {
-  .app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air { bottom: calc(var(--hotbar-bottom) - var(--tools-bottom)); }
-}
 .app:has(.terrainview) .terrain-tools .terrain-act {
   width: var(--col-w);
   flex-direction: column;
@@ -19006,6 +19023,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
      DOWN here to tuck it under. */
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > .terrain-tools__slot--air { grid-column: 1; grid-row: 3; align-self: end; position: relative; left: auto; bottom: auto; width: auto; height: 38px; }
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools .terrain-air { width: 86px; grid-template-columns: 26px 1fr 26px; }
+  /* The wheel's hint over the distance, in the column's empty cells: under it, the hotbar's GRAVITY chip reaches it
+     (1024 wide). */
+  .app:has(.terraindock:not(.terraindock--touch)) .terrain-air__hint { top: auto; bottom: calc(100% + 6px); }
 }
 
 /* A phone on its side: under a tall stack (a notice, the tutorial's offer) the stack's arrow (hud/ChipFold.tsx) came down

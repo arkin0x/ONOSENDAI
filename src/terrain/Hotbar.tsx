@@ -211,12 +211,17 @@ export function HotbarSlots({ view = false, after }: { view?: boolean; after?: J
 function PlaceHere(): JSX.Element {
   const typed = useTerrain((s) => heldAt(s.inventory, s.inventory.slot) !== null)
   const block = useTerrain((s) => !!s.inventory.hotbar[s.inventory.slot])
+  // What PLACE HERE does with it in hand (store/hotbarPlace.ts placeHeldFromView): a block or a tool goes back to MAIN.
+  const tool = useTerrain((s) => { const id = s.inventory.hotbar[s.inventory.slot]; return isCompiler(id) ? 'compiler' : isQuarry(id) ? 'quarry' : null })
   return (
     <button
       type="button"
       className={`terrain-placehere chamfered${typed || block ? '' : ' is-dim'}`}
       aria-keyshortcuts="E"
-      title={typed ? 'Place it at the cursor: the cards open there (E)' : block ? 'Blocks place in MAIN: back to MAIN with it in hand' : 'Choose a shard, an item, a seed or a blueprint to place it here'}
+      title={typed ? 'Place it at the cursor: the cards open there (E)'
+        : tool === 'compiler' ? 'The Compiler smashes in MAIN: back to MAIN with it in hand'
+          : tool === 'quarry' ? 'Quarry Charges place in MAIN: back to MAIN with them in hand'
+            : block ? 'Blocks place in MAIN: back to MAIN with it in hand' : 'Choose a shard, an item, a seed or a blueprint to place it here'}
       onClick={(e) => { e?.currentTarget?.blur?.(); placeHeldFromView(sayInView) }}
     >PLACE HERE<Key desktop>E</Key></button>
   )

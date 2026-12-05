@@ -21,10 +21,13 @@ const LABEL = process.argv[4] ?? 'after'
 mkdirSync(OUT, { recursive: true })
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 
-const SCREENS = [
-  { name: '412x915-touch', viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
-  { name: '1280x800-mouse', viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
-]
+const touch = (w, h) => ({ name: `${w}x${h}-touch`, viewport: { width: w, height: h }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
+const ALL = [touch(412, 915), touch(568, 320), touch(844, 390), touch(360, 800), { name: '1280x800-mouse', viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 }]
+// PROBE_SCREENS=568x320-touch,844x390-touch picks screens (default: the upright phone and the desktop).
+const pick = process.env.PROBE_SCREENS?.split(',')
+const SCREENS = pick ? ALL.filter((s) => pick.includes(s.name)) : [ALL[0], ALL[4]]
+/** Every case where the drawn words cover a control or come within 60px of the cross (review of #1137). */
+const faults = []
 const WORDS = 'Survey this chunk first.'
 
 for (const screen of SCREENS) {
@@ -63,33 +66,64 @@ for (const screen of SCREENS) {
   await page.evaluate(() => { for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click() })
   await page.waitForTimeout(1500)
 
-  const boxes = (mode) => page.evaluate((mode) => {
-    const box = (q) => { const el = document.querySelector(q); if (!el) return null; const r = el.getBoundingClientRect(); return r.width > 0 ? { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) } : null }
-    const lineQ = ['.hudline__text', '.terrain-message__text', '.terrain-viewline__text'].find((q) => document.querySelector(q))
-    const line = lineQ ? document.querySelector(lineQ) : null
-    const cross = { x: innerWidth / 2 - 12, y: innerHeight / 2 - 12, w: 24, h: 24 }
-    const lb = lineQ ? box(lineQ) : null
-    const overCross = !!lb && lb.x < cross.x + cross.w && lb.x + lb.w > cross.x && lb.y < cross.y + 60 + cross.h && lb.y + lb.h > cross.y - 60
-    const cs = line ? getComputedStyle(line) : null
-    return {
-      mode,
-      line: lb ? { q: lineQ, text: line.textContent, ...lb, spacing: cs.letterSpacing, size: cs.fontSize, colour: cs.color } : null,
-      lineNearCross: overCross,
-      hotbar: box('.terrain-hotbar'),
-      tools: box('.terrain-tools'),
-      jump: box('.walkside'),
-      // What stands over the hotbar under the line (terrain/HudLine.tsx HUD_LINE_UNDER), highest first.
-      under: (() => { const hb = document.querySelector('.terrain-hotbar')?.getBoundingClientRect(); if (!hb) return null; return [...document.querySelectorAll('button, .walkside, .walkstick-home, .terrain-hint > *')].filter((el) => { const c = getComputedStyle(el); const r = el.getBoundingClientRect(); return c.visibility !== 'hidden' && c.display !== 'none' && c.opacity !== '0' && r.width > 0 && r.bottom <= hb.top + 1 && r.bottom >= hb.top - 240 && r.top >= innerHeight / 2 + 60 }).map((el) => { const r = el.getBoundingClientRect(); return [String(el.className).slice(0, 40), Math.round(r.top), Math.round(r.left), Math.round(r.width)] }).sort((a, b) => a[1] - b[1]).slice(0, 4) })(),
-      lineHost: (() => { const h = document.querySelector('.hudline'); if (!h) return null; const r = h.getBoundingClientRect(); return { html: h.outerHTML.slice(0, 200), x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), vis: getComputedStyle(h).visibility, disp: getComputedStyle(h).display } })(),
+  // The drawn words against every control on the screen and the cross (terrain/HudLine.tsx: never on a control; the top
+  // edge 60px or more under the middle, or on a short screen as far beside it).
+  const check = (mode) => page.evaluate((mode) => {
+    const line = document.querySelector('.hudline__text:not(.hudline__probe)')
+    if (!line) return { mode, line: null, faults: [`${mode}: no line drawn`] }
+    const t = line.getBoundingClientRect()
+    const host = line.closest('.hudline')
+    const over = !!host?.classList.contains('hudline--over')
+    const shown = (n) => { const c = getComputedStyle(n); const r = n.getBoundingClientRect(); return c.visibility !== 'hidden' && c.display !== 'none' && Number(c.opacity) > 0.05 && r.width > 0 && r.height > 0 }
+    const deck = [...document.querySelectorAll('.deploybar')].find(shown)
+    const hit = (r) => Math.min(t.right, r.right) - Math.max(t.left, r.left) > 0.5 && Math.min(t.bottom, r.bottom) - Math.max(t.top, r.top) > 0.5
+    const out = []
+    for (const n of document.querySelectorAll('button, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d, .terrain-hotbar')) {
+      if (host?.contains(n) || !shown(n) || (over && deck?.contains(n))) continue
+      const r = n.getBoundingClientRect()
+      if (hit(r)) out.push(`${mode}: on ${(n.getAttribute('aria-label') || n.textContent || n.className).toString().trim().slice(0, 30)} @${Math.round(r.left)},${Math.round(r.top)}`)
     }
+    if (deck && !over && hit(deck.getBoundingClientRect())) out.push(`${mode}: on the deck, under it`)
+    const cx = innerWidth / 2, cy = innerHeight / 2
+    const under = t.top >= cy + 59.5
+    const beside = innerHeight <= 520 && (t.left >= cx + 59.5 || t.right <= cx - 59.5 || t.bottom <= cy - 59.5)
+    if (!under && !beside) out.push(`${mode}: ${Math.round(t.top - cy)}px from the middle`)
+    return { mode, text: line.textContent, box: [t.left, t.top, t.right, t.bottom].map(Math.round), over, cls: host?.className, z: getComputedStyle(host).zIndex, faults: out }
   }, mode)
+  const record = async (mode) => { const c = await check(mode); console.log(`[${name}]`, JSON.stringify(c)); for (const f of c.faults) faults.push(`[${name}] ${f}`) }
   const shot = async (step) => { await page.screenshot({ path: `${OUT}/${LABEL}-${name}-${step}.png`, timeout: 120000 }) }
 
   // Set straight into the store, with no timer: on a loaded machine a shot takes longer than the line's 3.2 seconds.
   await page.evaluate(async (w) => { (await import('/src/store/useTerrain.ts')).useTerrain.setState({ message: w }) }, WORDS)
   await page.waitForTimeout(400)
-  console.log(`[${name}] MAIN`, JSON.stringify(await boxes('main')))
+  await record('main')
   await shot('line-main')
+  // The first visit's steps over the hotbar, with words said.
+  await page.evaluate(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.setState({ hint: 0, message: "Nakamura's build. Only you see your changes until Nakamura adds you to their crew." }) })
+  await page.waitForTimeout(900)
+  await record('steps')
+  await shot('line-steps')
+  // The placing cards up over MAIN (a shard of your own lined up), with words said.
+  await page.evaluate(async () => {
+    const t = await import('/src/store/useTerrain.ts')
+    t.useTerrain.setState({ hint: 3, message: null })
+    const { useWorkshop } = await import('/src/store/useWorkshop.ts')
+    const made = useWorkshop.getState().addShard({ unit: 0, extent: 8, mode: 'solid', vertices: [{ p: [0, 0, 0], c: [1, 1, 1] }, { p: [2, 0, 0], c: [1, 1, 1] }, { p: [0, 2, 0], c: [1, 1, 1] }], faces: [[0, 1, 2]], up: false, spin: 0 }, 'Probe')
+    if (made) await made.saved
+    const sh = (await import('/src/store/useShards.ts')).useShards
+    // Aimed where the cursor is (the camera may face the ground right at your feet, which is too close to place on).
+    const cy = (await import('/src/store/useCyberspace.ts')).useCyberspace
+    cy.setState({ placeAim: { ...cy.getState().cursor } })
+    sh.getState().startDeployShard(made.id)
+    return { made: !!made, pending: sh.getState().pending !== null, said: t.useTerrain.getState().message }
+  }).then((r) => console.log(`[${name}] deck`, JSON.stringify(r)))
+  await page.waitForTimeout(2500)
+  await page.evaluate(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.setState({ message: 'Too close to you' }) })
+  await page.waitForTimeout(900)
+  await record('deck')
+  await shot('line-deck')
+  await page.evaluate(async () => { (await import('/src/store/useShards.ts')).useShards.getState().cancelDeploy(); (await import('/src/store/useTerrain.ts')).useTerrain.setState({ message: null }) })
+  await page.waitForTimeout(800)
   // VIEW from MAIN, and something said there: before, a block slot chosen (VIEW's own amber line); after, a block slot
   // goes back to MAIN, so the words are said straight into VIEW's line.
   await page.evaluate(async () => { (await import('/src/store/viewToggle.ts')).pressView() })
@@ -98,12 +132,14 @@ for (const screen of SCREENS) {
     const t = (await import('/src/store/useTerrain.ts')).useTerrain
     t.setState({ message: null })
     const h = await import('/src/terrain/Hotbar.tsx')
-    if (label === 'before') h.useViewLine.setState({ words: 'TOOLS AND BLOCKS WORK IN FIRST PERSON' })
-    else t.setState({ message: 'This shard is gone from where it was kept.' })
+    void h
+    t.setState({ message: 'This shard is gone from where it was kept.' })
   }, LABEL)
-  await page.waitForTimeout(400)
-  console.log(`[${name}] VIEW`, JSON.stringify(await boxes('view')))
+  await page.waitForTimeout(900)
+  await record('view')
   await shot('line-view')
   await ctx.close()
 }
 await browser.close()
+console.log(faults.length ? `FAULTS:\n${faults.join('\n')}` : 'CLEAR: the line covers no control and keeps clear of the cross')
+process.exitCode = faults.length ? 1 : 0

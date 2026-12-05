@@ -994,7 +994,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
       {/* What just happened (a refusal, a survey) and what is under way (LOADING, SURVEYING, COMPILING): the one line MAIN
           and VIEW say things in, never over the cross (owner, 2026-12-05), just over the hotbar or the controls over
           it (terrain/HudLine.tsx). */}
-      <HudLine idle={compiling ? 'COMPILING' : catching ? standing : null} kind={compiling ? 'compiling' : undefined} />
+      <HudLine idle={compiling ? 'COMPILING' : catching ? standing : null} kind={compiling ? 'compiling' : undefined} hidden={covered} />
 
       {/* The first visit's three steps, the RECORD strip or the prize strip, just over the hotbar, in a slot of its own.
           While a SMASH or SURVEY hold's ring is up, the whole slot is hidden, its place kept, on every screen (on a short

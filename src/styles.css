@@ -15293,11 +15293,20 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   right: 16px;
   bottom: 30%;
   z-index: 6;
+  box-sizing: border-box;
   display: flex;
   align-items: flex-end;
   justify-content: center;
   pointer-events: none;
 }
+/* With the placing cards up and no room round them, inside their top: drawn over them (z 101), under menus and modals. */
+.hudline--over { z-index: 110; }
+/* No room elsewhere: the line takes the place of the first visit's steps, or on a phone on its side the compass's, and
+   they give way while it shows (their slot kept, so nothing moves). */
+.app:has(.hudline--yield-steps) .terrain-hint > *,
+.app:has(.hudline--yield-compass) .compass-3d { visibility: hidden; }
+/* The words on one line, unseen, for their size (terrain/HudLine.tsx planLine). */
+.hudline__text.hudline__probe { position: absolute; left: 0; top: 0; visibility: hidden; white-space: nowrap; max-width: none; }
 .hudline__text {
   --chamfer: var(--hudplate-chamfer);
   --border-c: rgba(242, 247, 255, 0.55);

@@ -69,7 +69,7 @@ import { useBuilder } from '../../store/useBuilder'
 import { useStash } from '../../hud/stash'
 import { useCyberspace } from '../../store/useCyberspace'
 import { TerrainView } from '../TerrainView'
-import { lineDock } from '../HudLine'
+import { LINE_CLEAR, planLine } from '../HudLine'
 
 const shardEntry: HeldEntry = { kind: 'shard', id: 'lantern-1', name: 'Lantern' }
 const seedEntry: HeldEntry = { kind: 'seed', id: 'winter star' }
@@ -369,14 +369,15 @@ describe('where Too close to you shows (review of #1135)', () => {
       await settled()
       expect(useTerrain.getState().message).toBe('Too close to you')
       expect(TOO_CLOSE).toBe('Too close to you')
-      const said = m.all().filter((h) => textOf(h) === TOO_CLOSE && h.type === 'span')
+      const said = m.all().filter((h) => textOf(h) === TOO_CLOSE && h.type === 'span' && !String(h.props.className).includes('hudline__probe'))
       expect(said).toHaveLength(1)
       expect(String(said[0]!.props.className)).toContain('hudline__text')
       expect(m.all().some((h) => String(h.props.className ?? '').includes('terrain-message'))).toBe(false)
-      // The line stands on the hotbar's top: a hotbar 99px up on a 915px phone puts it 8px over that, nowhere near the middle.
-      const dock = lineDock({ left: 0, top: 816, right: 412, bottom: 915, width: 412, height: 99 } as never, [], 412, 915)
-      expect(dock.bottom).toBe(915 - 816 + 8)
-      expect(915 - dock.bottom).toBeGreaterThan(915 / 2 + 60)
+      // The line stands over the hotbar: a hotbar 99px up on a 915px phone puts it 8px over that, its top edge well
+      // under the cut (hudLineLayout.test.tsx measures it over the real controls).
+      const spot = planLine({ vw: 412, vh: 915 }, { left: 0, top: 816, right: 412, bottom: 915 }, [], null, [], [], { nat: 120, oneLine: 28, lh: 16, pad: 28 })!
+      expect(spot.top + 28).toBe(816 - 8)
+      expect(spot.top).toBeGreaterThanOrEqual(915 / 2 + LINE_CLEAR)
     } finally {
       await m.unmount()
       useTerrain.setState({ active: false })

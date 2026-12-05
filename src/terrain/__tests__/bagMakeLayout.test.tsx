@@ -83,7 +83,7 @@ const picture = (c: string): string => `data:image/svg+xml,${encodeURIComponent(
 
 let browser: Browser | null = null
 const SIZES: Array<[string, number, number, boolean]> = [
-  ['360x800', 360, 800, true], ['412x915', 412, 915, true], ['844x390', 844, 390, true], ['740x360', 740, 360, true], ['1280x800', 1280, 800, false],
+  ['320x640', 320, 640, true], ['360x800', 360, 800, true], ['412x915', 412, 915, true], ['768x1024', 768, 1024, true], ['844x390', 844, 390, true], ['740x360', 740, 360, true], ['1280x800', 1280, 800, false],
 ]
 
 /** Every part of the HUD that may be on screen behind the bag (the hotbar's slots aside). */
@@ -102,7 +102,8 @@ type Measure = {
   slots: Array<{ top: number; shown: boolean; onTop: boolean }>
   dim: string[]
   bar: { box: Box; buttons: string[]; gap: number; home: Box | null; build: Box | null } | null
-  explain: { chamfered: boolean; radius: string } | null
+  explain: { chamfered: boolean; radius: string; box: Box } | null
+  refresh: Box | null
 }
 
 async function open(html: string, w: number, h: number, touch: boolean, shot: string | null, bag = true): Promise<Measure> {
@@ -159,14 +160,16 @@ async function open(html: string, w: number, h: number, touch: boolean, shot: st
     const bar = barEl ? {
       box: box(barEl),
       buttons: [...barEl.querySelectorAll('.buildbar__act:not(.buildbar__home)')].map((b) => (b.textContent ?? '').trim()),
-      // From BUILD's line down to the BUILD button: no empty row kept between them.
-      gap: buildEl && text ? buildEl.getBoundingClientRect().top - text.getBoundingClientRect().bottom : 0,
+      // From the header's first row (its line, EXIT) down to the BUILD button: no empty row kept between them.
+      gap: buildEl && text ? buildEl.getBoundingClientRect().top - Math.max(text.getBoundingClientRect().bottom, barEl.querySelector('.buildbar__exit')?.getBoundingClientRect().bottom ?? 0) : 0,
       home: homeEl ? box(homeEl) : null,
       build: buildEl ? box(buildEl) : null,
     } : null
     const pill = document.querySelector('.bagfeed .explain__pill')
-    const explain = pill ? { chamfered: pill.classList.contains('chamfered'), radius: getComputedStyle(pill).borderTopLeftRadius } : null
-    return { card: cardEl ? box(cardEl) : [0, 0, 0, 0] as [number, number, number, number], tabs, tabKey, tiles, placed, sources, feed, hud, slots, dim, bar, explain }
+    const explain = pill ? { chamfered: pill.classList.contains('chamfered'), radius: getComputedStyle(pill).borderTopLeftRadius, box: box(pill) } : null
+    const refreshEl = document.querySelector('.bagfeed .feed__refresh')
+    const refresh = refreshEl ? box(refreshEl) : null
+    return { card: cardEl ? box(cardEl) : [0, 0, 0, 0] as [number, number, number, number], tabs, tabKey, tiles, placed, sources, feed, hud, slots, dim, bar, explain, refresh }
   }, HUD)
   if (shot) await tab.screenshot({ path: shot })
   await ctx.close()
@@ -276,7 +279,16 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with MAKE in a real browser', () => {
       expect(m.card).toEqual(r.card)
       expect(m.sources).toEqual(['MINE', 'FEED'])
       // EXPLAIN wears the bag's chamfer, not the menu's round pill.
-      expect(m.explain).toEqual({ chamfered: true, radius: '0px' })
+      expect(m.explain).toMatchObject({ chamfered: true, radius: '0px' })
+      // REFRESH and EXPLAIN on one row under the list (review of #1147): side by side, middles level, both in the card.
+      const [rl, rt, rr, rb] = m.refresh!
+      const [el, et, er, eb] = m.explain!.box
+      expect(Math.abs((rt + rb) / 2 - (et + eb) / 2)).toBeLessThanOrEqual(2)
+      expect(el).toBeGreaterThanOrEqual(rr)
+      expect(rl).toBeGreaterThanOrEqual(m.card[0] - 0.5)
+      expect(er).toBeLessThanOrEqual(m.card[2] + 0.5)
+      // On a short screen the bag's body scrolls as one (styles.css, max-height 520px): the row is under the list there, in that scroll.
+      if (h > 520) expect(eb).toBeLessThanOrEqual(m.card[3] + 0.5)
       expect(m.feed.length).toBeGreaterThan(0)
       for (const t of m.feed) {
         expect(t.box[0]).toBeGreaterThanOrEqual(m.card[0] - 0.5)
@@ -301,7 +313,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with MAKE in a real browser', () => {
       expect(t).toBeGreaterThanOrEqual(0)
       expect(r).toBeLessThanOrEqual(w)
       expect(b).toBeLessThanOrEqual(h)
-      // No empty row kept for RETURN TO AVATAR: BUILD sits right under BUILD's line.
+      // No empty row kept for RETURN TO AVATAR: BUILD sits right under the line and EXIT.
       expect(m.bar!.gap).toBeLessThanOrEqual(12)
       // RETURN TO AVATAR coming moves nothing: the bar keeps its box and BUILD its place; it is inside the bar, clear of BUILD.
       const withHome = await open(buildBarHome, w, h, touch, SHOTS && `${SHOTS}/after-buildbar-home-${name}.png`, false)

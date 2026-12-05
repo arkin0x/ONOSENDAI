@@ -78,6 +78,19 @@ describe('the BUILD bar: one BUILD, which opens the bag on MAKE', () => {
     await bar.unmount()
   })
 
+  it('says BUILD once, on its button (no BUILD label in the header too), and every button wears the house chamfer (review of #1147)', async () => {
+    useBuilder.setState({ leftAvatar: true })
+    const bar = await mount(<BuildBar />)
+    const head = bar.all().find((h) => h.props.className === 'buildbar__head')!
+    expect(textOf(head).match(/BUILD/g)).toHaveLength(1)
+    expect(bar.all().some((h) => h.props.className === 'hyperbar__label')).toBe(false)
+    const buttons = bar.all().filter((h) => h.type === 'button' && /buildbar__act|buildbar__exit|explain__pill/.test(String(h.props.className)))
+    expect(buttons.length).toBeGreaterThanOrEqual(4)
+    for (const b of buttons) expect(String(b.props.className).split(' '), textOf(b)).toContain('chamfered')
+    await bar.unmount()
+    useBuilder.setState({ leftAvatar: false })
+  })
+
   it('names BUILD by a phrase holding its word, and keeps the verbs in its tooltip; TERRAIN prints its key', async () => {
     const bar = await mount(<BuildBar />)
     const build = act(bar, 'BUILD')

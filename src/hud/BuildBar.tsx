@@ -95,8 +95,8 @@ export function BuildBar(): JSX.Element | null {
     <div ref={coverRef} className="hyperbar buildbar" role="group" aria-label="Build mode">
       <div className="buildbar__head">
         <Wrench className="buildbar__glyph" size={14} strokeWidth={2.25} aria-hidden />
+        {/* No BUILD here: the row's BUILD button says it once (review of #1147); the wrench and the line name the bar. */}
         <span className="hyperbar__text">
-          <span className="hyperbar__label">BUILD</span>
           {/* The plane, and the cell a placement lands in, which the zoom
               sets: one line. No coordinate (arkinox, 2026-11-02). */}
           <span className="hyperbar__meta">
@@ -112,14 +112,14 @@ export function BuildBar(): JSX.Element | null {
             accessible names hold their visible word (WCAG 2.5.3, label in name). */}
         <div className="buildbar__row">
           <div className="buildbar__acts">
-            <button className="buildbar__act buildbar__make" onClick={openBagOnMake} aria-label="Build: make something" title="Build: make a message, an item, a chest and more, or place a shard; it lands at the build cursor"><PackagePlus className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />BUILD</button>
-            {terrainOffered && <button className="buildbar__act" onClick={() => { enterTerrainMode() }} aria-label="Terrain" title="Terrain: walk, mine and place blocks near your avatar (T)"><Blocks className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />TERRAIN</button>}
+            <button className="buildbar__act buildbar__make chamfered" onClick={openBagOnMake} aria-label="Build: make something" title="Build: make a message, an item, a chest and more, or place a shard; it lands at the build cursor"><PackagePlus className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />BUILD</button>
+            {terrainOffered && <button className="buildbar__act chamfered" onClick={() => { enterTerrainMode() }} aria-label="Terrain" title="Terrain: walk, mine and place blocks near your avatar (T)"><Blocks className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />TERRAIN</button>}
           </div>
           {showHome && (
-            <button className="buildbar__act buildbar__home" onClick={() => useBuilder.getState().toAvatar()} onFocus={() => { homeFocused.current = true }} onBlur={() => { homeFocused.current = false }} aria-label="Return to avatar" title="Return to avatar: bring the build cursor and the view back to your avatar, still building (X)"><House className="buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />RETURN TO AVATAR</button>
+            <button className="buildbar__act buildbar__home chamfered" onClick={() => useBuilder.getState().toAvatar()} onFocus={() => { homeFocused.current = true }} onBlur={() => { homeFocused.current = false }} aria-label="Return to avatar" title="Return to avatar: bring the build cursor and the view back to your avatar, still building (X)"><House className="buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />RETURN TO AVATAR</button>
           )}
         </div>
-        <button ref={exitRef} className="hyperbar__end buildbar__exit" onClick={() => useBuilder.getState().exit()} title="Leave build mode, back to HOP at your avatar (Esc, or B)">EXIT</button>
+        <button ref={exitRef} className="hyperbar__end buildbar__exit chamfered" onClick={() => useBuilder.getState().exit()} title="Leave build mode, back to HOP at your avatar (Esc, or B)">EXIT</button>
       </div>
 
       {moving && (
@@ -129,7 +129,7 @@ export function BuildBar(): JSX.Element | null {
         </div>
       )}
 
-      <Explanation>
+      <Explanation pillClassName="chamfered">
         <ul className="buildbar__explain">
           <li>The white cube marked BUILD is the build cursor: what you place lands in its cell.</li>
           <li>Move it with the pad or W A S D (R and F for depth). + and − (Q and E on a keyboard) make the cells bigger or smaller. VIEW in the View panel jumps it anywhere; P switches the plane.</li>

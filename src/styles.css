@@ -11381,6 +11381,34 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .buildbar__act:hover {
   background: rgba(242, 247, 255, 0.1);
 }
+/* The teaching BUILD bar's buttons wear the house chamfer (hud/ui/chamfer.css), as the bag they open does (review of
+   #1147): the line is the ring, never a border. */
+.buildbar__act.chamfered {
+  --chamfer: 6px;
+  --border-c: rgba(242, 247, 255, 0.45);
+  border: 0;
+  border-radius: 0;
+}
+.buildbar__act.chamfered:hover { --border-c: rgba(242, 247, 255, 0.75); }
+.buildbar__act.chamfered:focus-visible { --border-w: 2px; --border-c: #fff; outline: none; }
+.buildbar .hyperbar__end.chamfered {
+  --chamfer: 6px;
+  --border-c: var(--build);
+  border: 0;
+  border-radius: 0;
+}
+.buildbar .hyperbar__end.chamfered:focus-visible { --border-w: 2px; --border-c: #fff; outline: none; }
+.buildbar .explain__pill.chamfered {
+  --chamfer: 6px;
+  --border-c: rgba(242, 247, 255, 0.3);
+  border: 0;
+  border-radius: 0;
+  padding: 5px 10px;
+  color: #fff;
+}
+.buildbar .explain__pill.chamfered:hover { --border-c: rgba(242, 247, 255, 0.6); }
+.buildbar .explain__pill.chamfered.is-on { --border-c: var(--build); color: var(--build); }
+.buildbar .explain__pill.chamfered:focus-visible { --border-w: 2px; --border-c: #fff; outline: none; }
 .buildbar .explain {
   letter-spacing: 0.04em;
 }
@@ -15912,8 +15940,23 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* FEED (hud/StashModals.tsx BagFeed, the Shard Feed's body): the feed's own list is what scrolls, filling the room under
    the bar (its observer reads more as its end comes near), its REFRESH and EXPLAIN under it. */
 .bagshards--feed .bagshards__scroll { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; -webkit-mask-image: none; mask-image: none; }
-.bagfeed { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
-.bagfeed .feed { flex: 1 1 auto; min-height: 0; }
+/* REFRESH and EXPLAIN on one row under the list, at any width (review of #1147): the feed's and EXPLAIN's boxes give
+   their children to the grid, the list over both, EXPLAIN's words, when open, under the row. */
+.bagfeed {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 6px;
+}
+.bagfeed .feed, .bagfeed .explain { display: contents; }
+.bagfeed .feed__list { grid-column: 1 / -1; grid-row: 1; align-self: stretch; }
+.bagfeed .feed__refresh { grid-column: 1; grid-row: 2; align-self: center; }
+.bagfeed .explain__pill { grid-column: 2; grid-row: 2; align-self: center; }
+.bagfeed .explain__well { grid-column: 1 / -1; grid-row: 3; }
 .bagfeed .feed__list {
   flex: 1 1 auto;
   min-height: 0;
@@ -15924,7 +15967,6 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 .bagfeed .feed__tile { background: rgba(124, 255, 196, 0.03); border-color: rgba(124, 255, 196, 0.18); }
 .bagfeed .feed__name { color: #fff; }
-.bagfeed .feed__refresh { flex: none; align-self: flex-start; }
 /* EXPLAIN in the bag: the bag's chamfered chip, not the round pill the menu's panels wear (house chamfer, ui/chamfer.css). */
 .bagfeed .explain { margin-top: 0; }
 .bagfeed .explain__pill.chamfered {
@@ -16118,7 +16160,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   }
   /* FEED keeps a scroll of its own (its observer reads more as its end comes near), as tall as the screen allows. */
   .bagshards--feed .bagshards__scroll { display: block; }
-  .bagfeed { display: block; }
+  /* The body scrolls as one here: the list as tall as it is, REFRESH and EXPLAIN still on one row under it. */
+  .bagfeed { grid-template-rows: auto auto auto; }
   .bagfeed .feed__list { max-height: max(160px, calc(100dvh - 190px)); }
   /* A blueprint's buttons stand at the row's right, beside its words rather than under them (the card is wide here),
      so the row is no taller than its picture. */

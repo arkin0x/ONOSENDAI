@@ -29,7 +29,7 @@
  * key hints, the shared ✕, colons in copy.
  */
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Radar, ScrollText, Star } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import quarryIcon from '../assets/quarry-charge.png'
@@ -52,6 +52,7 @@ import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { noCallout } from '../hooks/useRepeatable'
 import { useGuard } from '../hooks/useCover'
+import { keepHintPlaced } from './hintRoom'
 import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
@@ -888,9 +889,15 @@ export function terrainKeys(on: EventTarget): () => void {
   }
 }
 
-function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
+/** TERRAIN on screen: its tools, hotbar, row, cross and step box (exported for the layout tests). */
+export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   // A target marker on the screen's edge stands clear of PLACE, SMASH and SURVEY (hooks/useCover useGuard).
   const toolsGuard = useGuard()
+  // The first visit's step box too: a scene label fades where it meets it (scene/WorldLabel.tsx, lib/labelClear.ts).
+  const hintGuard = useGuard()
+  // Its slot, placed on a short screen in the clear room at the top between the stack and the right column (hintRoom.ts).
+  const hintPlaced = useRef<(() => void) | null>(null)
+  const hintSlot = useCallback((el: HTMLDivElement | null) => { hintPlaced.current?.(); hintPlaced.current = el ? keepHintPlaced(el) : null }, [])
   // The bag open: on a phone it covers the screen as the menu does (styles.css .is-bag; App's crowded hides the rest).
   const bag = useTerrain((st) => st.sheet)
   // The pad put away (on a phone the open chat takes its column, usePad): PLACE, SURVEY, the hotbar, the steps and the
@@ -960,11 +967,10 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           on a screen on its side, beside the ring instead (styles.css). */}
       <div className="terrain-message" role="status" aria-live="polite">{message ? <span className="terrain-message__text">{message}</span> : typed ? <span className="terrain-message__text terrain-message__text--hint">{PLACE_IN_VIEW}</span> : compiling ? <span className="terrain-message__text terrain-message__text--compiling">COMPILING</span> : catching ? <span className="terrain-message__text">{standing}</span> : null}</div>
 
-      {/* The first visit's three steps, the RECORD strip or the prize strip, just over the hotbar, in a slot of its own.
-          While a SMASH or SURVEY hold's ring is up, the whole slot is hidden, its place kept, on every screen (on a short
-          one it reaches the cross). Separately, in a short mouse window only, the steps' box also gives way while the
-          preview line or a message shows (styles.css). */}
-      <div className={`terrain-hint${holding || smashing ? ' is-under-hold' : ''}`} aria-live="polite">
+      {/* The first visit's three steps, the RECORD strip or the prize strip, in a slot of its own: over the tools on a
+          tall screen; on a short one at the top, in the clear room between the top-left stack and the right column,
+          measured (hintRoom.ts). While a SMASH or SURVEY hold's ring is up, the whole slot is hidden, its place kept. */}
+      <div ref={hintSlot} className={`terrain-hint${holding || smashing ? ' is-under-hold' : ''}`} aria-live="polite">
         {capturing ? (
           <span className="prize-strip prize-strip--record" role="group" aria-label="Record a blueprint">
             <span className="prize-strip__count">Aim at an air gapped build</span>
@@ -972,7 +978,7 @@ function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
             <button className="prize-strip__btn" onClick={recordBack} aria-keyshortcuts="T" title="Back to the blueprint tool (T)">BACK<Key desktop>T</Key></button>
           </span>
         ) : here.length > 0 ? <PrizeStrip here={here} /> : !loading && hint < HINT_DONE && !touring && !demo && (
-          <span className="terrain-hint__box"><span className="terrain-hint__step">{hint + 1} of 3</span>{HINT_STEPS[hint]}</span>
+          <span ref={hintGuard} className="terrain-hint__box"><span className="terrain-hint__step">{hint + 1} of 3</span>{HINT_STEPS[hint]}</span>
         )}
       </div>
 

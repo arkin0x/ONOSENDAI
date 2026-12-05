@@ -105,9 +105,10 @@ function widen(el: HTMLElement, box: Box): Box {
 function measure(): void {
   const next: Cover[] = []
   // The markers alone have no use for the covers they do not keep clear of.
-  const all = watchers.has('lens') || [...watchers].some((w) => w !== 'targets' && w !== 'guards')
-  // The guards, only while a marker stands on the screen's edge (hud/Targets.tsx).
-  const guarding = watchers.has('guards')
+  const all = watchers.has('lens') || [...watchers].some((w) => w !== 'targets' && w !== 'guards' && w !== 'labels')
+  // The guards, only while a marker stands on the screen's edge (hud/Targets.tsx) or a scene label is drawn
+  // (scene/WorldLabel.tsx: it fades where it meets the HUD, lib/labelClear.ts).
+  const guarding = watchers.has('guards') || watchers.has('labels')
   const nextGuards: Guard[] = []
   for (const [el, { edge, markers, guard, cover, folds }] of entries) {
     const asCover = cover && (markers || all)
@@ -236,7 +237,7 @@ export function registerCover(el: HTMLElement, edge: CoverEdge, markers = true, 
   observer?.observe(el)
   // A pad coming back is measured at once, watched or not, so its unfolded
   // box is known before it next folds away (one read per unfold).
-  if (folds?.kind === 'keep' && !watchers.has('guards')) keepNow(el, folds.slot)
+  if (folds?.kind === 'keep' && !watchers.has('guards') && !watchers.has('labels')) keepNow(el, folds.slot)
   remeasure()
   return () => {
     if (!entries.delete(el)) return

@@ -1,0 +1,152 @@
+/**
+ * tutorialBoxLayout.test.tsx - the first visit's step box ("1 of 3 Mine a block: tap or click it (Q).") always stands
+ * in clear space (owner, 2026-12-05: "we are refining a product... always be improving the ui"; at 640x360 and 568x320
+ * it covered the top-left stack: HYPERSPACE RETRYING, the back button and the stack's fold arrow), measured in a real
+ * browser at 568x320, 640x360 and 667x375 on their side, 412x915 and 360x800 upright, and a 1280x800 desktop: it
+ * touches none of the cross (and the air round it), the top-left stack, the compass, the tools, the right column, the
+ * walk pad, the hotbar or the bottom row, with each of the three steps in it.
+ *
+ * TERRAIN is drawn as the app draws it (TerrainScreen: the tools, the hotbar, the bottom row, the cross and the step
+ * box, server-rendered), with the top-left stack (CHAIN and the presence chip, HYPERSPACE RETRYING, the fold arrow) and
+ * the compass in their own markup and classes, the walk pad and JUMP and DOWN likewise, and the app's own stylesheet,
+ * in headless Chromium. The box's room on a short screen is measured in the page by the app's own code
+ * (terrain/hintRoom.ts placeHint, built for the page). Nothing is fetched. With TUTBOX_SHOTS=<dir>, a screenshot of
+ * each size is saved there.
+ *
+ * Skipped, saying so, where Playwright's Chromium is not installed (set PLAYWRIGHT_BROWSERS_PATH to where it is).
+ */
+
+import 'fake-indexeddb/auto'
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
+import { chromium, type Browser } from 'playwright'
+import { transformWithEsbuild } from 'vite'
+
+vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+// Nothing here may reach a relay.
+vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), relaySet: () => ['wss://relay.test'] }))
+// A server render reads a zustand store's initial state; here each hook reads the live state.
+vi.mock('zustand', async (importOriginal) => {
+  const real = await importOriginal<typeof import('zustand')>()
+  const live = (init: Parameters<typeof real.create>[0]) => { const hook = real.create(init); return Object.assign((sel: (s: unknown) => unknown = (x) => x) => sel(hook.getState()), hook) }
+  return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
+})
+
+import { HINT_STEPS, TerrainScreen } from '../TerrainView'
+import { useTerrain } from '../../store/useTerrain'
+import { emptyInventory } from '../../lib/terrain/terrainDb'
+
+const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
+const CHAMFER = readFileSync(fileURLToPath(new URL('../../hud/ui/chamfer.css', import.meta.url)), 'utf8')
+const ROOM_SRC = readFileSync(fileURLToPath(new URL('../hintRoom.ts', import.meta.url)), 'utf8')
+const HAVE_CHROMIUM = (() => { try { return existsSync(chromium.executablePath()) } catch { return false } })()
+if (!HAVE_CHROMIUM) console.warn('tutorialBoxLayout: Playwright Chromium is not installed here; the layout test is skipped')
+const SHOTS = process.env.TUTBOX_SHOTS ?? null
+
+/**
+ * The top-left stack as the app draws it in TERRAIN with no relay answering: CHAIN with the presence chip beside it,
+ * HYPERSPACE RETRYING under them, the fold arrow (App.tsx .instruments, hud/ChipFold.tsx).
+ */
+const STACK = '<div class="instruments instruments--shown">'
+  + '<div class="statusrow">'
+  + '<button type="button" class="explorer__toggle explorer__toggle--compact hudnotice chamfered"><span class="hudplate chamfered"></span><span class="explorer__label">CHAIN</span><span class="explorer__meter" style="display:inline-block;width:34px;height:4px"></span></button>'
+  + '<button type="button" class="statchip statchip--presence chamfered"><span class="hudplate chamfered"></span><span>··</span></button>'
+  + '</div>'
+  + '<div class="explorer linescrub"><button type="button" class="hudnotice hudnotice--warn chamfered linescrub__chip"><span class="hudnotice__text">HYPERSPACE RETRYING</span></button></div>'
+  + '<button type="button" class="chipfold" aria-label="Fold the chips"><span class="chipfold__plate hudplate chamfered"><span class="chipfold__body">&lt;</span></span></button>'
+  + '</div>'
+/** The compass at the top right (scene/Compass3D, its WebGL canvas aside). */
+const COMPASS = '<div class="compassdock"><div class="compass-3d compass-3d--tappable compass-3d--terrain"><span class="compass-3d__plate hudplate chamfered"></span></div></div>'
+/** The walk pad, and JUMP and DOWN (hud/TouchControls.tsx, hud/WalkStick.tsx). */
+const PAD = '<div><div class="touchpad touchpad--mode-walk touchpad--terrain"><span class="walkstick-slot"><div class="walkstick-home is-terrain"><span class="walkstick-home__word">MOVE</span></div></span></div></div>'
+  + '<div><div class="walkside"><button class="touchpad__key touchpad__key--jump"><span class="touchpad__sub">JUMP</span></button><button class="touchpad__key touchpad__key--down"><span class="touchpad__sub">DOWN</span></button></div></div>'
+
+const page = (screen: string, room: string): string => '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
+  + `<style>${CHAMFER}\n${CSS}\nbody{background:linear-gradient(160deg,#0a2a3a,#03070c)}</style></head>`
+  + `<body><div class="app">${STACK}${COMPASS}${PAD}${screen}`
+  + '<button type="button" class="hamburger-menu" aria-label="Show panels"><span class="hamburger-menu__bars"></span></button></div>'
+  + `<script>${room}</script></body></html>`
+
+const SIZES: Array<[string, number, number, boolean]> = [
+  ['568x320', 568, 320, true], ['640x360', 640, 360, true], ['667x375', 667, 375, true],
+  ['412x915', 412, 915, true], ['360x800', 360, 800, true], ['1280x800', 1280, 800, false],
+]
+
+/** Everything the box must not touch, by name: the HUD's parts, and the cross with 20px of air round it. */
+const HUD: Record<string, string> = {
+  stack: '.instruments button, .instruments .hudnotice, .instruments .chipfold__plate',
+  compass: '.compassdock .compass-3d',
+  tools: '.terrain-tools > *',
+  hotbar: '.terrain-hotbar',
+  row: '.terraindock > *',
+  pad: '.touchpad',
+  side: '.walkside > *',
+  menu: '.hamburger-menu',
+}
+
+interface Seen { box: [number, number, number, number] | null; hits: string[]; lines: number }
+
+let browser: Browser | null = null
+const screens: string[] = []
+let room = ''
+
+beforeAll(async () => {
+  useTerrain.setState({ active: true, loading: false, sheet: false, message: null, inventory: { ...emptyInventory(), counts: { 1: 12 }, hotbar: [1, 0, 0, 0, 0, 0, 0, 0, 0], slot: 0 } })
+  for (let i = 0; i < HINT_STEPS.length; i++) {
+    useTerrain.setState({ hint: i })
+    screens.push(renderToString(createElement(TerrainScreen, { covered: false })))
+  }
+  // The app's own measuring, built for the page: placeHint on the step box's slot, after layout.
+  const built = await transformWithEsbuild(ROOM_SRC, 'hintRoom.ts', { loader: 'ts', format: 'iife', globalName: 'HintRoom' })
+  room = `${built.code}\naddEventListener('load', () => { HintRoom.placeHint(document.querySelector('.terrain-hint')); document.documentElement.dataset.placed = '1' })`
+  if (HAVE_CHROMIUM) browser = await chromium.launch()
+}, 60_000)
+afterAll(async () => { await browser?.close() })
+
+async function look(screen: string, w: number, h: number, touch: boolean, shot: string | null): Promise<Seen> {
+  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
+  try {
+    const tab = await ctx.newPage()
+    await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+    await tab.setContent(page(screen, room))
+    await tab.waitForFunction(() => document.documentElement.dataset.placed === '1')
+    const seen = await tab.evaluate((hud) => {
+      const shown = (e: Element): boolean => { const s = getComputedStyle(e); const b = e.getBoundingClientRect(); return s.display !== 'none' && s.visibility !== 'hidden' && b.width > 0 && b.height > 0 }
+      const el = document.querySelector('.terrain-hint__box')
+      if (!el || !shown(el)) return { box: null, hits: [], lines: 0 }
+      const b = el.getBoundingClientRect()
+      const meet = (r: { left: number; top: number; right: number; bottom: number }): boolean => b.left < r.right && r.left < b.right && b.top < r.bottom && r.top < b.bottom
+      const hits: string[] = []
+      for (const [name, sel] of Object.entries(hud)) for (const e of document.querySelectorAll(sel)) if (shown(e) && meet(e.getBoundingClientRect())) hits.push(`${name} ${String(e.className).split(' ')[0]}`)
+      const cross = document.querySelector('.terrain-crosshair')?.getBoundingClientRect()
+      if (cross && meet({ left: cross.left - 20, top: cross.top - 20, right: cross.right + 20, bottom: cross.bottom + 20 })) hits.push('the cross')
+      if (b.left < 0 || b.top < 0 || b.right > innerWidth || b.bottom > innerHeight) hits.push('off the screen')
+      const words = el.lastChild as Node
+      const range = document.createRange()
+      range.selectNodeContents(words)
+      const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size
+      return { box: [b.left, b.top, b.right, b.bottom] as [number, number, number, number], hits, lines }
+    }, HUD)
+    if (shot) await tab.screenshot({ path: shot })
+    return seen
+  } finally {
+    await ctx.close()
+  }
+}
+
+describe.skipIf(!HAVE_CHROMIUM)('the first visit\'s step box in a real browser', () => {
+  for (const [name, w, h, touch] of SIZES) {
+    it(`${name}: each step's box shows, on the screen, touching nothing of the HUD and clear of the cross`, async () => {
+      for (const [i, screen] of screens.entries()) {
+        const seen = await look(screen, w, h, touch, SHOTS && i === 0 ? `${SHOTS}/after-test-${name}.png` : null)
+        expect(seen.box, `step ${i + 1}`).not.toBeNull()
+        expect(seen.hits, `step ${i + 1} at ${JSON.stringify(seen.box)}`).toEqual([])
+        // Whole words on few lines: never a sliver of a column.
+        expect(seen.lines, `step ${i + 1}`).toBeLessThanOrEqual(4)
+      }
+    }, 60_000)
+  }
+})

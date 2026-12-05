@@ -6,6 +6,8 @@
  * hidden compass, TERRAIN's hotbar folded with the pad) is left out. The
  * pad's unfolded box is kept while it is folded away and the deploy bar's
  * widest while it narrows, until the layout changes (the phone turned).
+ * They are measured too while a scene label is drawn (the 'labels' watch): a
+ * label fades where it meets them (scene/WorldLabel.tsx).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -35,7 +37,7 @@ function el(box: { left: number; top: number; right: number; bottom: number }, s
 
 const offs: Array<() => void> = []
 afterEach(() => {
-  for (const w of ['targets', 'guards', 'lens']) setCoverWatch(false, w)
+  for (const w of ['targets', 'guards', 'lens', 'labels']) setCoverWatch(false, w)
   while (offs.length) offs.pop()!()
 })
 
@@ -82,6 +84,20 @@ describe('the guards', () => {
     reg(hidden, true, false)
     setCoverWatch(true, 'guards')
     expect(boxes()).toEqual([{ left: 280, top: 12, right: 365, bottom: 130 }])
+  })
+
+  it('are measured while a scene label is drawn (scene/WorldLabel.tsx fades against them), never pulling in a cover', () => {
+    const hotbar = el({ left: 8, top: 700, right: 367, bottom: 744 })
+    const pad = el({ left: 230, top: 520, right: 375, bottom: 700 })
+    reg(hotbar, true, false)
+    reg(pad, true, true, false)
+    setCoverWatch(true, 'labels')
+    expect(boxes()).toEqual([{ left: 8, top: 700, right: 367, bottom: 744 }, { left: 230, top: 520, right: 375, bottom: 700 }])
+    expect(readCovers()).toEqual([])
+    setCoverWatch(false, 'labels')
+    const before = hotbar.reads
+    setCoverWatch(true, 'targets')
+    expect(hotbar.reads).toBe(before)
   })
 
   it('stop being measured when the edge is empty again', () => {

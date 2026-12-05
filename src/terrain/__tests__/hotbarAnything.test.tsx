@@ -72,19 +72,19 @@ describe('getting things into slots', () => {
   it('TO SLOT n lights its receiving slot; a tap on another slot of the strip changes n', async () => {
     const m = await mount(createElement('div', null, createElement(ToSlotButton, { entry: shardEntry }), createElement(SlotStrip, { entry: shardEntry })))
     // The chosen slot holds blocks: the first slot holding nothing receives it.
-    expect(m.buttons('EQUIP IN SLOT 2')).toHaveLength(1)
+    expect(m.buttons('EQUIP 2')).toHaveLength(1)
     const lit = m.all().filter((h) => String(h.props.className ?? '').includes('slotstrip__slot') && String(h.props.className).includes('is-on'))
     expect(lit.map((h) => h.props['aria-label'])).toEqual(['Slot 2: nothing'])
     await m.press('5')
-    expect(m.buttons('EQUIP IN SLOT 5')).toHaveLength(1)
-    await m.press('EQUIP IN SLOT 5')
+    expect(m.buttons('EQUIP 5')).toHaveLength(1)
+    await m.press('EQUIP 5')
     expect(heldAt(useTerrain.getState().inventory, 4)).toEqual(shardEntry)
     expect(m.buttons('IN SLOT 5')).toHaveLength(1)
     // The tap counted for that one TO SLOT: the next thing goes to the next free slot from the left again.
     expect(useSlotPick.getState().slot).toBeNull()
     await m.unmount()
     const n = await mount(createElement(ToSlotButton, { entry: seedEntry }))
-    expect(n.buttons('EQUIP IN SLOT 2')).toHaveLength(1)
+    expect(n.buttons('EQUIP 2')).toHaveLength(1)
     await n.unmount()
   })
 
@@ -106,7 +106,7 @@ describe('getting things into slots', () => {
     expect(pick).toHaveLength(1)
     expect(pick[0].props.disabled).toBe(true)
     await m.press('4')
-    await m.press('EQUIP IN SLOT 4')
+    await m.press('EQUIP 4')
     expect(heldAt(useTerrain.getState().inventory, 3)).toEqual(shardEntry)
     expect(heldAt(useTerrain.getState().inventory, 5)).toEqual({ kind: 'seed', id: 'dna-5' })
     await m.unmount()

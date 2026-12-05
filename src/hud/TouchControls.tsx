@@ -87,7 +87,7 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Eye, Globe, Move, Scan, ScanSearch, Star } from 'lucide-react'
+import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Eye, Globe, LocateFixed, Move, Octagon, RotateCcw, Scan, ScanSearch, Star } from 'lucide-react'
 import { Key } from '../terrain/TerrainKey'
 import { toggleSavedChunks, useSavedChunksUi } from '../terrain/savedChunksUi'
 import { useHereSaved } from '../terrain/savedHere'
@@ -847,7 +847,11 @@ export function TouchControls(): JSX.Element {
             recall()
           }}
         >
-          {withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : say('RECALL', plain), 'X')}
+          {viewDock && !plain && !walking
+            // On VIEW's row, one column wide (MAIN's STOP column): its icon and its key, as BAG and the star beside it
+            // show theirs; the word stays for a screen reader (review of #1133).
+            ? <>{computing || stopping ? <Octagon size={17} strokeWidth={2} aria-hidden /> : regionActive && regionGrown ? <RotateCcw size={17} strokeWidth={2} aria-hidden /> : <LocateFixed size={17} strokeWidth={2} aria-hidden />}<span className="touchops__sr">{computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : 'RECALL'}</span></>
+            : withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : say('RECALL', plain), 'X')}
           {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse. */}
           {viewDock && !plain && !walking && <Key desktop>X</Key>}
         </button>}

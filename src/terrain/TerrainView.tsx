@@ -39,7 +39,7 @@ import { terrainCursor } from '../scene/TerrainLayer'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
 import { HoldRing } from './HoldRing'
 import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture } from '../hooks/useMouseLock'
-import { topEscape } from '../hooks/useEscape'
+import { escapeTop, topEscape, useEscape } from '../hooks/useEscape'
 import { leaveTerrain } from '../store/padMode'
 import { customModesApply } from '../store/modeOrder'
 import { useTutorial } from '../store/useTutorial'
@@ -87,7 +87,7 @@ import { HotbarSlots, tapSlot } from './Hotbar'
 import { heldInHand } from '../lib/terrain/hotbarSlots'
 import { PLACE_IN_VIEW } from '../store/hotbarPlace'
 import { BagShards } from './BagShards'
-import { bagClosed, noteFilled, useBagOpen, type BagTab } from './bagOpen'
+import { bagClosed, noteFilled, noteRefused, useBagOpen, type BagTab } from './bagOpen'
 
 /** Space then G within this many ms, Space still down, is the G + Space chord (terrainKeys). */
 export const CHORD_MS = 250
@@ -354,23 +354,26 @@ function blockToSlot(id: number): void {
   const st = useTerrain.getState()
   st.assignSlot(id)
   const inv = useTerrain.getState().inventory
-  if (inv.hotbar[inv.slot] === id) noteFilled('resources')
+  if (inv.hotbar[inv.slot] === id) { noteFilled('resources'); noteRefused(null) } else noteRefused(useTerrain.getState().message)
 }
 
 /**
  * The bag, open: the title line, the tabs and the tab shown. The card keeps its height whichever tab is shown (styles.css).
- * It opens on RESOURCES, or, for an empty slot tapped, on the tab last used to fill one, the title line naming that slot
- * (terrain/bagOpen.ts; owner, 2026-12-05).
+ * It opens on RESOURCES, or, for an empty slot tapped, on the tab last used to fill one; the line over the tiles names
+ * the slot (terrain/bagOpen.ts; owner, 2026-12-05). While it is open nothing of the HUD shows but the hotbar, which
+ * stays on top, under the card (styles.css .app--bag).
  */
 function BagCard(): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
   // A refusal (a tool's slot, the hotbar still loading) is said in the line that names the slot: the cross is under the card.
-  const said = useTerrain((s) => s.message)
+  const said = useBagOpen((s) => s.refusal)
   const [tab, setTab] = useState<BagTab>(() => useBagOpen.getState().opensOn)
-  const [forSlot] = useState<number | null>(() => useBagOpen.getState().forSlot)
   // Closed, the next opening is a plain one again (the BAG button, I).
   useEffect(() => bagClosed, [])
+  // An open window, as every dialog is (hooks/useEscape.ts): Tab and the mode keys stand down behind it, and Esc closes
+  // what is on top first (the Crew picker, then a search's text, then the bag), from a focused field too.
   const close = (): void => useTerrain.getState().setSheet(false)
+  useEscape('modal', true, close)
   const target = inv.slot + 1
   const shown = BAG_TABS.find((t) => t.id === tab) ?? BAG_TABS[0]
   return (
@@ -380,7 +383,6 @@ function BagCard(): JSX.Element {
           <Backpack size={16} strokeWidth={2} aria-hidden />
           {/* BAG over its tabs, so RESOURCES is not said twice and CREW or ADVANCED is not under it (review of #1097). */}
           <h2>BAG</h2>
-          {forSlot !== null && <span className="terrain-sheet__for">FOR SLOT {target}</span>}
           <ModalClose onClose={close} title="Close (I or Esc)" />
         </div>
         <div className="terrain-sheet__tabs" role="tablist" aria-label="Bag">
@@ -850,7 +852,7 @@ export function terrainKeys(on: EventTarget): () => void {
     if (target?.closest?.('input, textarea, [contenteditable="true"]')) return
     const st = useTerrain.getState()
     const take = (): void => { e.preventDefault(); e.stopImmediatePropagation() }
-    if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer()) st.setSheet(false) } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveOrBack() } return }
+    if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer() && !escapeTop()) st.setSheet(false) } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveOrBack() } return }
     // Past the tour T is no TERRAIN key (it is to open SAVED, hooks/useKeyboard.ts): left to the rest unless a blueprint is recording.
     if (e.code === 'KeyT') { if (customModesApply() && !useBlueprintTool.getState().capturing) return; take(); if (!e.repeat) leaveOrBack(); return }
     // I opens the bag and frees the mouse for it; I closing it takes the mouse back (hooks/useMouseLock.ts closeAndRecapture).

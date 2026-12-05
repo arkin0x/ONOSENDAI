@@ -2,7 +2,8 @@
  * BagShards.tsx - the BAG's SHARDS tab (owner, 2026-12-05: "Add a Shards tab that shows your whole workshop inventory
  * and has a search bar. the folder tabs in the blueprint selector would be handy").
  *
- * Every shard in your workshop (store/useWorkshop.ts, kept per identity on this device), newest first as every shard
+ * Every shard in the workshop (store/useWorkshop.ts: the workshop is this device's, shared by every identity used on
+ * it; the hotbar it equips into is kept per npub), newest first as every shard
  * list draws them (hud/ShardFolders.tsx useNewestFirst), as tiles of the shared 80px chamfered picture
  * (hud/ItemThumb.tsx). Over them, pinned while the tiles scroll: the search, which filters by name as you type, and
  * the folder chips the blueprint tool's prize picker has (hud/FolderChips.tsx). A tap on a tile is TO SLOT into the
@@ -14,7 +15,7 @@
  * (hud/ShardThumb.tsx).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ShardModel } from 'sno-core/shards'
 import { useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
@@ -26,7 +27,7 @@ import { ItemThumb } from '../hud/ItemThumb'
 import { scrollRootOf } from '../hud/ShardThumb'
 import { matches, searchKey } from '../lib/shardSearch'
 import { slotOf, type HeldEntry } from '../lib/terrain/hotbarSlots'
-import { noteFilled, useBagOpen } from './bagOpen'
+import { noteFilled, noteRefused, useBagOpen } from './bagOpen'
 
 /** How many tiles are drawn at first, and how many more each time the end of the list comes near. */
 export const SHARDS_PAGE = 48
@@ -43,7 +44,7 @@ export function shardEntry(s: ShardModel): HeldEntry | null {
 export function shardToSlot(entry: HeldEntry): boolean {
   const st = useTerrain.getState()
   const ok = st.toSlot(entry, st.inventory.slot)
-  if (ok) noteFilled('shards')
+  if (ok) { noteFilled('shards'); noteRefused(null) } else noteRefused(useTerrain.getState().message)
   return ok
 }
 
@@ -63,15 +64,18 @@ export function BagShards(): JSX.Element {
   if (list.length === 0) return <p className="terrain-sheet__empty">No shards yet: make one in the WORKSHOP and it shows here.</p>
   return (
     <div className="bagshards">
-      {/* Pinned over the tiles while they scroll: the search, then the folders. */}
+      {/* Over the tiles, standing still while they scroll under it: the search, then the folders. */}
       <div className="bagshards__bar">
         <SearchField className="bagshards__search" value={query} onChange={(q) => useBagOpen.setState({ query: q })} placeholder="Search your shards" label="Search your shards by name" />
         <FolderChips value={folder} onChange={(f) => useBagOpen.setState({ folder: f })} rowClass="bagshards__chips" chipClass="bagshards__chip chamfered" />
       </div>
-      {shown.length === 0
-        ? <p className="terrain-sheet__empty">{query.trim() ? 'No shard by that name here.' : 'Nothing in this folder.'}</p>
-        // Keyed on what is asked, so a new search or folder starts again from the first page, at the top.
-        : <ShardTiles key={`${folder ?? ''}\u0000${searchKey(query)}`} shown={shown} query={query} />}
+      {/* What scrolls: the tiles alone, fading out at the bar's edge (styles.css .bagshards__scroll). */}
+      <div className="bagshards__scroll">
+        {shown.length === 0
+          ? <p className="terrain-sheet__empty">{query.trim() ? 'No shard by that name here.' : 'Nothing in this folder.'}</p>
+          // Keyed on what is asked, so a new search or folder starts again from the first page, at the top.
+          : <ShardTiles key={`${folder ?? ''}\u0000${searchKey(query)}`} shown={shown} query={query} />}
+      </div>
     </div>
   )
 }
@@ -80,7 +84,13 @@ export function BagShards(): JSX.Element {
 function ShardTiles({ shown, query }: { shown: ShardModel[]; query: string }): JSX.Element {
   const [count, setCount] = useState(SHARDS_PAGE)
   const end = useRef<HTMLLIElement>(null)
+  const grid = useRef<HTMLUListElement>(null)
   const more = count < shown.length
+  // A new search or folder (this list is keyed on them) starts at the top, the first tiles under the bar.
+  useLayoutEffect(() => {
+    const scroller = grid.current?.parentElement
+    if (scroller) scroller.scrollTop = 0
+  }, [])
   useEffect(() => {
     const el = end.current
     if (!el || !more) return
@@ -91,7 +101,7 @@ function ShardTiles({ shown, query }: { shown: ShardModel[]; query: string }): J
     return () => io.disconnect()
   }, [more, count, shown.length])
   return (
-    <ul className="bagshards__grid" aria-label="Your shards">
+    <ul ref={grid} className="bagshards__grid" aria-label="Your shards">
       {shown.slice(0, count).map((s) => <ShardTile key={s.id} s={s} entry={shardEntry(s)} query={query} />)}
       {more && <li ref={end} className="bagshards__more" aria-hidden />}
     </ul>

@@ -229,7 +229,7 @@ describe('the BLUEPRINTS modal', () => {
     expect(String(row.props.className)).toContain('held__row--focus')
     const acts = under(row, (n) => n.props.role === 'group').map((g) => under(g, (n) => n.type === 'button').map(textOf))[0]
     // TO SLOT is one action in the line; the nine slots it sends to are a labelled group of their own under it.
-    expect(acts).toEqual(['EXAMINE', 'PLACE HERE', 'PUT IN A CHEST', 'EQUIP IN SLOT 1', 'ARCHIVE'])
+    expect(acts).toEqual(['EXAMINE', 'PLACE HERE', 'PUT IN A CHEST', 'EQUIP 1', 'ARCHIVE'])
     // On a wide screen the actions are on the row: no ACTIONS button over them.
     expect(under(row, (n) => n.type === 'button' && textOf(n) === 'ACTIONS')).toHaveLength(0)
     await press(buttonIn(row, 'PLACE HERE'))
@@ -250,7 +250,7 @@ describe('the BLUEPRINTS modal', () => {
     const groups = (): Host[] => under(rowOf(m, shrine.rowKey), (n) => n.props.role === 'group' && String(n.props['aria-label'] ?? '').startsWith('Actions for'))
     expect(groups()).toHaveLength(0)
     await press(buttonIn(rowOf(m, shrine.rowKey), 'ACTIONS'))
-    expect(groups().map((g) => under(g, (n) => n.type === 'button').map(textOf))).toEqual([['EXAMINE', 'PLACE HERE', 'PUT IN A CHEST', 'EQUIP IN SLOT 1', 'ARCHIVE']])
+    expect(groups().map((g) => under(g, (n) => n.type === 'button').map(textOf))).toEqual([['EXAMINE', 'PLACE HERE', 'PUT IN A CHEST', 'EQUIP 1', 'ARCHIVE']])
     await m.unmount()
   })
 

@@ -148,8 +148,11 @@ function PickRow({ s, f, list }: { s: ShardModel; f: RowKit; list: ShardModel[] 
         <span className="objpick__name">{f.mark(s.name)}</span>
         <span className="objpick__meta">{empty ? 'EMPTY' : `${s.vertices.length} v · ${s.faces.length} f${s.parts?.length ? ` · ${s.parts.length} obj` : ''}`}</span>
       </button>
-      {entry && <ToSlotButton entry={entry} className="objpick__toslot" />}
-      {f.tool}
+      {/* EQUIP and the folder button together, so on a narrow phone they go under the row as one (styles.css). */}
+      <span className="objpick__acts">
+        {entry && <ToSlotButton entry={entry} className="objpick__toslot" />}
+        {f.tool}
+      </span>
     </li>
   )
 }

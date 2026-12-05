@@ -62,6 +62,7 @@ import { GameView } from './game/GameView'
 import { useGuard } from './hooks/useCover'
 import { TerrainView } from './terrain/TerrainView'
 import { ViewHotbar } from './terrain/Hotbar'
+import { useViewBag } from './terrain/TerrainDock'
 import { useTerrain } from './store/useTerrain'
 import { useWorkshop } from './store/useWorkshop'
 import { useGame } from './store/useGame'
@@ -377,17 +378,18 @@ export default function App(): JSX.Element {
   // Only a phone has to choose between reading the panels and driving. On a
   // desktop there is room for both at once.
   const menuCrowded = isMobile && showPanels
-  // TERRAIN's bag covers a phone as the menu does: the pad, LOOK, JUMP, the
-  // instruments and the tutorial card step aside under it and come back when
-  // it closes (terrain/TerrainView.tsx hides its own hotbar, PLACE and SURVEY).
   // TERRAIN's compass has the chunk you are in at its centre, your cell a red dot in it (scene/Compass3D).
   const terrainOn = useTerrain((s) => s.active)
   // MAIN's row or VIEW's (hooks/useViewTouch.ts useViewDock): MENU stands in the row's first slot, open or shut.
   const viewDock = useViewDock()
-  // The same bag in a VIEW opened from MAIN (terrain/Hotbar.tsx ViewHotbar) covers a phone the same way.
-  const bagOpen = useTerrain((s) => s.sheet) && (terrainOn || viewDock)
+  // The BAG, in MAIN or in a VIEW opened from MAIN (terrain/Hotbar.tsx ViewHotbar), at every size: nothing of the HUD
+  // shows behind it but the hotbar (owner, 2026-12-05). What is drawn over the scene steps aside (crowded) and comes
+  // back when it closes; the pad, the rows and the hotbar stay mounted, hidden in place (styles.css .app--bag), so
+  // nothing moves.
+  const viewBag = useViewBag()
+  const bagOpen = useTerrain((s) => s.sheet) && (terrainOn || viewBag)
   const onRow = terrainOn || viewDock
-  const crowded = menuCrowded || (isMobile && bagOpen)
+  const crowded = menuCrowded || bagOpen
   // The menu, the workshop or a game opening puts the bag away, so it never comes back over them.
   const workshopOpen = useWorkshop((s) => s.open)
   const inGame = useGame((s) => !!s.session)
@@ -458,7 +460,7 @@ export default function App(): JSX.Element {
   // Past the tour the old pad never shows: not while MAIN or VIEW is about to open (a load, a switch, MAIN closing into
   // HOP), and so not when the menu closes over it either (store/mainOrView.ts oldPadHeld; owner, 2026-12-05).
   const oldPadHeld = useOldPadHeld()
-  const showPad = padOpen && !crowded && !oldPadHeld
+  const showPad = padOpen && !menuCrowded && !oldPadHeld
 
   const onSceneTap = useCallback(() => {
     // WALK on a desktop: a tap on open scene takes the mouse again for looking (hooks/useMouseLock.ts), and folds nothing.
@@ -522,7 +524,7 @@ export default function App(): JSX.Element {
   }
 
   return (
-    <div className={`app${noHudNow ? ' app--nohud' : ''}${noHudNow && menuShown ? ' app--nohud-shown' : ''}`}>
+    <div className={`app${bagOpen ? ' app--bag' : ''}${noHudNow ? ' app--nohud' : ''}${noHudNow && menuShown ? ' app--nohud-shown' : ''}`}>
       <WorldScans />
       <OfferWatch hidden={crowded || secretOpen} onChange={setOfferUp} />
       {/* A 3D view that cannot start (no WebGL 2 context on an old iPad, say)
@@ -677,7 +679,7 @@ export default function App(): JSX.Element {
       <Guard where="the tutorial" onClose={() => useTutorial.getState().pause()}><TutorialCoach /></Guard>
       {/* WALK's lag, centered over everything and touching nothing. */}
       <SyncWarning />
-      {crowded && <div className="mobile-overlay" />}
+      {menuCrowded && <div className="mobile-overlay" />}
       <Workshop />
       {/* In-game mode: the game's world over everything, while you play one (DECK-0002 §2.3). */}
       <GameView />

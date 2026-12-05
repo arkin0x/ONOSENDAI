@@ -33,10 +33,11 @@ import { Key } from './TerrainKey'
 import { SlotFace, slotDropProps, slotWords } from './SlotStrip'
 import { useGuard } from '../hooks/useCover'
 import { noCallout } from '../hooks/useRepeatable'
-import { useEscape } from '../hooks/useEscape'
+import { escapeTop, modalUp, useEscape } from '../hooks/useEscape'
 import { InventorySheet, LONG_PRESS_MS, SlotCount } from './TerrainView'
 import { useViewBag } from './TerrainDock'
-import { aimBagAt } from './bagOpen'
+import { aimBagAtEmpty } from './bagOpen'
+import { closeCrewLayer } from './CrewPanel'
 
 /** A slot's long-press menu: which slot it is open on, and a MOVE waiting for the slot it goes to. */
 export const useSlotMenu = create<{ open: number | null; moving: number | null }>(() => ({ open: null, moving: null }))
@@ -85,7 +86,7 @@ export function pressSlot(i: number, view = false): void {
   const opens = useSlotMenu.getState().moving === null && slotEmpty(st.inventory, i)
   tapSlot(i, view)
   if (!opens || st.sheet) return
-  aimBagAt(i)
+  aimBagAtEmpty()
   useTerrain.getState().setSheet(true)
 }
 
@@ -255,12 +256,13 @@ export function ViewHotbar(): JSX.Element | null {
       if (t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
       // I opens the bag and shuts it, as in MAIN (the BAG button prints it); Esc shuts it.
       const sheet = useTerrain.getState().sheet
-      if (ev.code === 'KeyI' && (sheet || !document.querySelector('[aria-modal="true"]'))) {
+      if (ev.code === 'KeyI' && (sheet || (!modalUp() && !document.querySelector('[aria-modal="true"]')))) {
         ev.preventDefault(); ev.stopImmediatePropagation()
         if (!ev.repeat) useTerrain.getState().setSheet(!sheet)
         return
       }
-      if (ev.code === 'Escape' && sheet) { ev.preventDefault(); ev.stopImmediatePropagation(); useTerrain.getState().setSheet(false); return }
+      // Esc closes what is on top first (the Crew picker, a search's text), then the bag, as in MAIN.
+      if (ev.code === 'Escape' && sheet) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!closeCrewLayer() && !escapeTop()) useTerrain.getState().setSheet(false); return }
       if (document.querySelector('[aria-modal="true"]')) return
       const i = slotKey(ev.code)
       if (i !== null) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat) tapSlot(i, true); return }

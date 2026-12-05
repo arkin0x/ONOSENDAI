@@ -2,8 +2,9 @@
  * bagShards.test.tsx - the BAG's SHARDS tab and the ways into the bag (owner, 2026-12-05): every workshop shard as a
  * tile of the shared 80px picture, the search filtering by name as you type, the blueprint tool's folder chips, a tap
  * EQUIPping into the bag's slot with the same HeldEntry TO SLOT sends, a big workshop drawn a page at a time; an empty
- * hotbar slot tapped opening the bag for that slot (on RESOURCES, or on the tab last used to fill a slot, the title
- * line naming the slot) while a filled one is only chosen; and the bag in VIEW: its BAG button, I and Esc.
+ * hotbar slot tapped opening the bag for that slot (on RESOURCES, or on the tab last used to fill a slot, the line over
+ * the tiles naming the slot) while a filled one is only chosen and a number key opens nothing; the bag as an open
+ * window (Esc order: the Crew picker, the search's text, then the bag); and the bag in VIEW: I, Esc and their guards.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -27,11 +28,13 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useViewToggle } from '../../store/viewToggle'
 import { COMPILER_ID, emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { heldAt } from '../../lib/terrain/hotbarSlots'
-import { InventorySheet } from '../TerrainView'
+import { InventorySheet, terrainKeys } from '../TerrainView'
 import { HotbarSlots, ViewHotbar, pressSlot, useSlotMenu } from '../Hotbar'
 import { DockBag } from '../TerrainDock'
 import { SHARDS_PAGE, shardEntry, shardsShown } from '../BagShards'
 import { bagClosed, useBagOpen } from '../bagOpen'
+import { useCrewLayer } from '../CrewPanel'
+import { escapeTop, topEscape } from '../../hooks/useEscape'
 
 const shard = (id: string, name: string, at: number, empty = false): ShardModel => ({ id, name, vertices: empty ? [] : [[0, 0, 0]], faces: [], updatedAt: at } as unknown as ShardModel)
 const bar = (hotbar: number[], extra: Partial<Inventory> = {}): Inventory => ({ ...emptyInventory(), hotbar: [...hotbar, ...new Array(9 - hotbar.length).fill(0)], counts: { 5: 3 }, ...extra })
@@ -132,14 +135,36 @@ describe('SHARDS', () => {
       await m.press('SHARDS')
       await m.press('Torch')
       expect(m.says('Slot 1 holds the Compiler.')).toBe(true)
+      // Only refusals: another message of the line under the cross never shows here.
+      useTerrain.setState({ message: 'You are standing on the edge.' })
+      await settled()
+      expect(m.says('You are standing on the edge.')).toBe(false)
     } finally { await m.unmount() }
   })
 
-  it('a big workshop is drawn a page at a time', () => {
-    const many = Array.from({ length: 300 }, (_, i) => shard(`s${i}`, `Shard ${i}`, i))
-    expect(shardsShown(many, '', () => true)).toHaveLength(300)
-    expect(shardsShown(many, 'shard 29', () => true).map((s) => s.name)).toEqual(['Shard 29', ...Array.from({ length: 10 }, (_, i) => `Shard ${290 + i}`)])
-    expect(SHARDS_PAGE).toBeLessThan(100)
+  it('a big workshop is drawn 48 at a time as the end comes near: every shard once, in order, none dropped or repeated', async () => {
+    const many = Array.from({ length: 130 }, (_, i) => shard(`s${i}`, `Shard ${i}`, 1000 - i))
+    expect(shardsShown(many, 'shard 29', () => true).map((s) => s.name)).toEqual(['Shard 29'])
+    useWorkshop.setState({ shards: many })
+    // The end of the list, watched: each call says it came near.
+    const seen: Array<(e: Array<{ isIntersecting: boolean }>) => void> = []
+    vi.stubGlobal('IntersectionObserver', class { constructor(cb: (e: Array<{ isIntersecting: boolean }>) => void) { seen.push(cb) } observe(): void {} disconnect(): void {} unobserve(): void {} })
+    useTerrain.setState({ sheet: true })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press('SHARDS')
+      const ids = (): string[] => tiles(m).map((t) => String(t.props['data-held-id']))
+      expect(SHARDS_PAGE).toBe(48)
+      expect(ids()).toEqual(many.slice(0, 48).map((s) => s.id))
+      const near = async (): Promise<void> => { seen[seen.length - 1]([{ isIntersecting: true }]); await settled() }
+      await near()
+      expect(ids()).toEqual(many.slice(0, 96).map((s) => s.id))
+      await near()
+      expect(ids()).toEqual(many.map((s) => s.id))
+      expect(new Set(ids()).size).toBe(130)
+      // All drawn: nothing left to watch.
+      expect(m.all().some((h) => cls(h) === 'bagshards__more')).toBe(false)
+    } finally { await m.unmount() }
   })
 
   it('no shards: says where they come from', async () => {
@@ -169,8 +194,9 @@ describe('an empty hotbar slot opens the bag for it', () => {
       expect(useTerrain.getState().inventory.slot).toBe(6)
       expect(useTerrain.getState().sheet).toBe(true)
       expect(selected(m)).toEqual(['RESOURCES'])
-      expect(head(m)).toContain('FOR SLOT 7')
+      // The slot named once, in the line over the tiles (not on the title line too).
       expect(m.says('Tap a block to equip it in slot 7.')).toBe(true)
+      expect(head(m)).not.toMatch(/SLOT/)
     } finally { await m.unmount() }
   })
 
@@ -185,26 +211,87 @@ describe('an empty hotbar slot opens the bag for it', () => {
       await settled()
       await m.press(/^8/)
       expect(selected(m)).toEqual(['SHARDS'])
-      expect(head(m)).toContain('FOR SLOT 8')
+      expect(m.says('Tap a shard to equip it in slot 8.')).toBe(true)
       useTerrain.getState().setSheet(false)
       await settled()
       // The BAG button: RESOURCES, no slot named.
       ;(m.all().find((h) => h.type === 'button' && cls(h).includes('terraindock__btn--bag'))!.props.onClick as (e: unknown) => void)({ currentTarget: { blur: () => {} } })
       await settled()
       expect(selected(m)).toEqual(['RESOURCES'])
-      expect(head(m)).not.toContain('FOR SLOT')
     } finally { await m.unmount() }
   })
 
-  it('a MOVE waiting goes to the empty slot and opens nothing; a number key never opens the bag', () => {
+  it('a MOVE waiting goes to the empty slot and opens nothing', () => {
     useSlotMenu.setState({ open: null, moving: 0 })
     pressSlot(6)
     expect(useTerrain.getState().sheet).toBe(false)
     expect(useTerrain.getState().inventory.hotbar[6]).toBe(5)
   })
+
+  it('a number key on an empty slot chooses it and never opens the bag', () => {
+    const on = new EventTarget()
+    const stop = terrainKeys(on)
+    try {
+      const e = new Event('keydown', { cancelable: true })
+      Object.assign(e, { code: 'Digit7', key: '7', repeat: false, metaKey: false, ctrlKey: false, altKey: false })
+      on.dispatchEvent(e)
+      expect(e.defaultPrevented).toBe(true)
+      expect(useTerrain.getState().inventory.slot).toBe(6)
+      expect(useTerrain.getState().sheet).toBe(false)
+    } finally { stop() }
+  })
+})
+
+describe('the bag is an open window', () => {
+  it('registers as one while open, and Esc closes the Crew picker, then the search\'s text, then the bag', async () => {
+    useTerrain.setState({ sheet: true })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      expect(topEscape()?.layer).toBe('modal')
+      await m.press('SHARDS')
+      await type(m, 'lante')
+      useCrewLayer.setState({ open: { kind: 'add' } })
+      await settled()
+      // The Crew picker first (it registers too).
+      expect(escapeTop()).toBe(true)
+      await settled()
+      expect(useCrewLayer.getState().open).toBeNull()
+      expect(useTerrain.getState().sheet).toBe(true)
+      // Then the search's text, the bag still open.
+      expect(escapeTop()).toBe(true)
+      await settled()
+      expect(search(m).props.value).toBe('')
+      expect(useTerrain.getState().sheet).toBe(true)
+      // Then the bag.
+      expect(escapeTop()).toBe(true)
+      await settled()
+      expect(useTerrain.getState().sheet).toBe(false)
+      expect(topEscape()).toBeNull()
+    } finally { await m.unmount() }
+  })
+
+  it('MAIN\'s Esc with the search holding text clears it first, then closes the bag', async () => {
+    useTerrain.setState({ sheet: true })
+    const m = await mount(createElement(InventorySheet))
+    const on = new EventTarget()
+    const stop = terrainKeys(on)
+    const esc = (): void => { const e = new Event('keydown', { cancelable: true }); Object.assign(e, { code: 'Escape', key: 'Escape', repeat: false, metaKey: false, ctrlKey: false, altKey: false }); on.dispatchEvent(e) }
+    try {
+      await m.press('SHARDS')
+      await type(m, 'torch')
+      esc()
+      await settled()
+      expect(search(m).props.value).toBe('')
+      expect(useTerrain.getState().sheet).toBe(true)
+      esc()
+      await settled()
+      expect(useTerrain.getState().sheet).toBe(false)
+    } finally { stop(); await m.unmount() }
+  })
 })
 
 describe('the bag in VIEW', () => {
+
   it('VIEW\'s hotbar carries the bag: I opens it, Esc shuts it, and an empty slot tapped opens it for that slot', async () => {
     const realViewing = useCyberspace.getState().viewing
     const keys: Array<(e: unknown) => void> = []
@@ -224,7 +311,44 @@ describe('the bag in VIEW', () => {
       expect(useTerrain.getState().sheet).toBe(false)
       await m.press(/^3/)
       expect(useTerrain.getState().sheet).toBe(true)
-      expect(m.says('FOR SLOT 3')).toBe(true)
+      expect(m.says('Tap a block to equip it in slot 3.')).toBe(true)
+    } finally {
+      await m.unmount()
+      useCyberspace.setState({ viewing: realViewing })
+      useViewToggle.setState({ fromMain: false, terrainFrom: null })
+    }
+  })
+
+  it('I stands down with another window open or the focus in a field; Esc closes the Crew picker before the bag', async () => {
+    const realViewing = useCyberspace.getState().viewing
+    const keys: Array<(e: unknown) => void> = []
+    let dialog: unknown = null
+    vi.stubGlobal('window', { innerWidth: 412, innerHeight: 915, addEventListener: (t: string, f: (e: unknown) => void) => { if (t === 'keydown') keys.push(f) }, removeEventListener: () => {}, setInterval: () => 0, clearInterval: () => {}, setTimeout: (f: () => void, ms: number) => setTimeout(f, ms), clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t) })
+    vi.stubGlobal('document', { querySelector: (q: string) => (q.includes('aria-modal') ? dialog : null) })
+    useCyberspace.setState({ viewing: () => true })
+    useViewToggle.setState({ fromMain: true, terrainFrom: null })
+    const m = await mount(createElement(ViewHotbar))
+    const field = { closest: (q: string) => (q.includes('input') ? {} : null) }
+    const press = async (code: string, target: unknown = null): Promise<void> => { for (const f of keys) f({ ...fakeEvent, code, metaKey: false, ctrlKey: false, altKey: false, repeat: false, target }); await settled() }
+    try {
+      // Another window open (a dialog of its own): I is not the bag's.
+      dialog = {}
+      await press('KeyI')
+      expect(useTerrain.getState().sheet).toBe(false)
+      dialog = null
+      // Typing I in a field: a letter, not the bag.
+      await press('KeyI', field)
+      expect(useTerrain.getState().sheet).toBe(false)
+      await press('KeyI')
+      expect(useTerrain.getState().sheet).toBe(true)
+      // The Crew picker over the bag: Esc closes it first, then the bag.
+      useCrewLayer.setState({ open: { kind: 'add' } })
+      await settled()
+      await press('Escape')
+      expect(useCrewLayer.getState().open).toBeNull()
+      expect(useTerrain.getState().sheet).toBe(true)
+      await press('Escape')
+      expect(useTerrain.getState().sheet).toBe(false)
     } finally {
       await m.unmount()
       useCyberspace.setState({ viewing: realViewing })

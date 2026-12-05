@@ -26,6 +26,7 @@ const events = vi.hoisted(() => {
 })
 
 import { readCovers, readGuards, registerCover, remeasureCovers, setCoverWatch, type GuardFolds } from '../useCover'
+import { meetsHud } from '../../lib/labelClear'
 
 interface FakeEl { reads: number; seen: boolean; getBoundingClientRect: () => DOMRect; checkVisibility: () => boolean }
 
@@ -184,21 +185,52 @@ describe('the guards', () => {
     expect(readGuards().find((g) => g.folds)).toEqual({ box: PAD, folds: true })
   })
 
-  it('are measured for the labels alone with no clock: on a change, or when asked (HUD moved without resizing)', () => {
+  it('are measured for the labels alone on a change, when asked, and on a slow sweep, never twice a second', () => {
     const spy = vi.spyOn(globalThis, 'setInterval')
     try {
       const hint = el({ left: 300, top: 12, right: 430, bottom: 60 })
       reg(hint, true, false)
       setCoverWatch(true, 'labels')
-      expect(spy).not.toHaveBeenCalled()
+      expect(spy).toHaveBeenCalledTimes(1)
+      expect(spy.mock.calls[0][1]).toBe(2000)
       const before = hint.reads
       remeasureCovers()
       expect(hint.reads).toBe(before + 1)
-      // A marker on the edge brings the clock back; it goes with the marker.
+      // A marker on the edge brings the twice-a-second clock.
       setCoverWatch(true, 'guards')
-      expect(spy).toHaveBeenCalledTimes(1)
+      expect(spy).toHaveBeenCalledTimes(2)
+      expect(spy.mock.calls[1][1]).toBe(500)
     } finally {
       spy.mockRestore()
+    }
+  })
+
+  it('follow HUD that moves without resizing (JUMP and DOWN easing up) once its transition ends, and a label then fades against it', () => {
+    const jump = el({ left: 520, top: 200, right: 580, bottom: 260 })
+    reg(jump, true, false)
+    setCoverWatch(true, 'labels')
+    // EARTH's label, just over where JUMP stood.
+    const label = { left: 503, top: 128, right: 530, bottom: 153 }
+    expect(meetsHud(label, readGuards())).toBe(false)
+    // JUMP eases up 80px: the same size, so no ResizeObserver hears it.
+    jump.getBoundingClientRect = () => ({ left: 520, top: 120, right: 580, bottom: 180, width: 60, height: 60, x: 520, y: 120, toJSON: () => ({}) }) as DOMRect
+    events.fire('transitionend')
+    expect(meetsHud(label, readGuards())).toBe(true)
+  })
+
+  it('let a label come back once HUD over it goes out of sight with no transition (the chat hiding), on the slow sweep', () => {
+    vi.useFakeTimers()
+    try {
+      const chat = el({ left: 100, top: 100, right: 300, bottom: 200 })
+      reg(chat, true, false)
+      setCoverWatch(true, 'labels')
+      const label = { left: 150, top: 150, right: 250, bottom: 162 }
+      expect(meetsHud(label, readGuards())).toBe(true)
+      chat.seen = false
+      vi.advanceTimersByTime(2000)
+      expect(meetsHud(label, readGuards())).toBe(false)
+    } finally {
+      vi.useRealTimers()
     }
   })
 

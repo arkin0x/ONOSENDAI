@@ -39,6 +39,11 @@ import { whileVisible } from '../lib/whileVisible'
 
 /** How often the boxes are measured again while anyone watches them, ms. */
 const REMEASURE_MS = 500
+/**
+ * How often, while only the scene labels watch, ms: a slow sweep for what no event tells of (HUD put out of sight with
+ * visibility and no transition, the chat hiding), the moves themselves heard as their transitions end (review of #1140).
+ */
+const LABELS_SWEEP_MS = 2000
 
 /** What an overlay says about itself when it opts in. */
 interface Entry {
@@ -82,6 +87,10 @@ const keptBoxes = new Map<string, Box>()
 const widestBoxes = new Map<HTMLElement, Box>()
 let observer: ResizeObserver | null = null
 let timer: number | null = null
+/** The period `timer` runs at, ms. */
+let timerMs = 0
+/** A measure asked for on the next frame (a transition's end), so a slide of many parts measures once. */
+let settleFrame: number | null = null
 let watching = false
 /** Who is watching: the boxes are measured while anyone is. */
 const watchers = new Set<string>()
@@ -212,25 +221,43 @@ function stop(): void {
   window.removeEventListener('orientationchange', turned)
 }
 
+/** A transition or an animation ended somewhere: the HUD may stand somewhere new. Measured once on the next frame. */
+function settled(): void {
+  if (!watching) return
+  if (typeof requestAnimationFrame !== 'function') { measure(); return }
+  if (settleFrame !== null) return
+  settleFrame = requestAnimationFrame(() => { settleFrame = null; remeasure() })
+}
+
 /**
  * Starts or stops `who`'s watch (the scene's lens shift by default; the
  * target markers as 'targets'). While anyone watches: measured at once, then
- * on every change, and twice a second while anyone but the scene labels
- * does. Once nobody does: nothing is read until the next watch. One watcher
- * ending never stops another's.
+ * on every change (a size, the window, a transition or animation ending), and
+ * twice a second while anyone but the scene labels does, every two seconds
+ * while only they do. Once nobody does: nothing is read until the next
+ * watch. One watcher ending never stops another's.
  */
 export function setCoverWatch(on: boolean, who = 'lens'): void {
   if (on) watchers.add(who)
   else watchers.delete(who)
   const any = watchers.size > 0
-  // The scene labels alone are measured for when something changes size, the window does, or HUD comes or goes, never on
-  // the clock: a label is drawn nearly all the time, and a layout read twice a second for it bought nothing (review of
-  // #1140).
-  const clocked = [...watchers].some((w) => w !== 'labels')
+  // The scene labels alone are measured when something changes size, the window does, HUD comes or goes or a transition
+  // ends, and on a slow sweep: a label is drawn nearly all the time, and a layout read twice a second for it bought
+  // nothing (review of #1140).
+  // HUD that moves without changing size (JUMP and DOWN easing up, the menu's slide) is measured as its transition or
+  // animation ends, and the labels alone keep a slow sweep for what no event tells of (review of #1140).
+  const ms = [...watchers].some((w) => w !== 'labels') ? REMEASURE_MS : any ? LABELS_SWEEP_MS : 0
+  if (any !== watching && typeof window.addEventListener === 'function') {
+    for (const type of ['transitionend', 'animationend']) {
+      if (any) window.addEventListener(type, settled, true)
+      else window.removeEventListener(type, settled, true)
+    }
+  }
   watching = any
-  if (clocked !== (timer !== null)) {
+  if (ms !== timerMs) {
     if (timer !== null) window.clearInterval(timer)
-    timer = clocked ? window.setInterval(whileVisible(measure), REMEASURE_MS) : null
+    timer = ms > 0 ? window.setInterval(whileVisible(measure), ms) : null
+    timerMs = ms
   }
   // Begun, or someone else joined or left: the covers worth measuring may have changed. Ended: the last snapshot stands.
   if (any) measure()

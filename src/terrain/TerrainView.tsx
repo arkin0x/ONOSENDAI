@@ -105,11 +105,14 @@ export const HINT_STEPS = [
   'Open your bag: the last slot of the bar (I).',
 ] as const
 
-/** Each step in a few words, for the bottom row's free columns on a short screen (terrain/hintRoom.ts 'row'). */
+/**
+ * Each step in a few words that keep the how, for the bottom row's free columns on a short screen (terrain/hintRoom.ts
+ * 'row'): with a finger, and with a mouse, where PLACE gives way to the right button (styles.css shows the one that fits).
+ */
 export const HINT_SHORT = [
-  'Mine a block',
-  'Place it back',
-  'Open the BAG',
+  ['Tap a block', 'Click a block'],
+  ['Tap PLACE', 'Right click'],
+  ['Tap BAG', 'Click BAG'],
 ] as const
 
 /** The chunk you stand in, or null. */
@@ -1020,7 +1023,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
             <button className="prize-strip__btn" onClick={recordBack} aria-keyshortcuts="T" title="Back to the blueprint tool (T)">BACK<Key desktop>T</Key></button>
           </span>
         ) : here.length > 0 ? <PrizeStrip here={here} /> : !loading && hint < HINT_DONE && !touring && !demo && (
-          <span ref={hintGuard} className="terrain-hint__box"><span className="terrain-hint__step">{hint + 1} of 3</span><span className="terrain-hint__words">{HINT_STEPS[hint]}</span><span className="terrain-hint__short" aria-hidden>{HINT_SHORT[hint]}</span></span>
+          <span ref={hintGuard} className="terrain-hint__box"><span className="terrain-hint__step">{hint + 1} of 3</span><span className="terrain-hint__words">{HINT_STEPS[hint]}</span><span className="terrain-hint__short" aria-hidden><span className="terrain-hint__touch">{HINT_SHORT[hint][0]}</span><span className="terrain-hint__mouse">{HINT_SHORT[hint][1]}</span></span></span>
         )}
       </div>
 

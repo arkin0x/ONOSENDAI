@@ -2,9 +2,9 @@
  * tutorialBoxLayout.test.tsx - the first visit's step box ("1 of 3 Mine a block: tap or click it (Q).") always stands
  * in clear space (owner, 2026-12-05: "we are refining a product... always be improving the ui"; at 640x360 and 568x320
  * it covered the top-left stack: HYPERSPACE RETRYING, the back button and the stack's fold arrow), measured in a real
- * browser at 568x320, 640x360 and 667x375 on their side, 412x915 and 360x800 upright, and a 1280x800 desktop: it
- * touches none of the cross (and the air round it), the top-left stack, the compass, the tools, the right column, the
- * walk pad, the hotbar or the bottom row, with each of the three steps in it.
+ * browser at 568x320, 640x360, 667x375, 844x390, 915x412 and 932x430 on their side, 412x915 and 360x800 upright, and
+ * a 1280x800 desktop: it touches none of the cross (and the air round it), the top-left stack, the compass, the tools,
+ * the right column, the walk pad, the hotbar or the bottom row, with each of the three steps in it.
  *
  * And it never moves while a step shows (review of #1140): the top-left stack's chips come and go (who is here shows
  * "…" while it looks and then goes; NEARBY comes when someone is), and the box stands where it stood through all of
@@ -85,6 +85,7 @@ const page = (screen: string, room: string, row: string): string => '<!doctype h
 
 const SIZES: Array<[string, number, number, boolean]> = [
   ['568x320', 568, 320, true], ['640x360', 640, 360, true], ['667x375', 667, 375, true],
+  ['844x390', 844, 390, true], ['915x412', 915, 412, true], ['932x430', 932, 430, true],
   ['412x915', 412, 915, true], ['360x800', 360, 800, true], ['1280x800', 1280, 800, false],
 ]
 
@@ -137,7 +138,7 @@ function measureBox(arg: { hud: Record<string, string>; air: number }): Seen {
   if (b.left < 0 || b.top < 0 || b.right > innerWidth || b.bottom > innerHeight) hits.push('off the screen')
   // The words on show: the short ones in the row, else the full ones.
   const short = el.querySelector('.terrain-hint__short')
-  const words = short && getComputedStyle(short).display !== 'none' ? short : el.querySelector('.terrain-hint__words')
+  const words = short && getComputedStyle(short).display !== 'none' ? [...short.children].find((c) => getComputedStyle(c).display !== 'none') : el.querySelector('.terrain-hint__words')
   const range = document.createRange()
   range.selectNodeContents(words as Node)
   const lines = new Set([...range.getClientRects()].filter((r) => r.height > 2).map((r) => Math.round(r.top))).size
@@ -183,6 +184,8 @@ describe.skipIf(!HAVE_CHROMIUM)('the first visit\'s step box in a real browser',
           expect(seen.hits, `${at} at ${JSON.stringify(seen.box)} in ${seen.room}`).toEqual([])
           // Whole words on few lines: never a sliver of a column; in the row, a line or two.
           expect(seen.lines, at).toBeLessThanOrEqual(seen.room === 'row' ? 2 : 4)
+          // In the row, the row's own cell height.
+          if (seen.room === 'row' && seen.box) expect(Math.round(seen.box[3] - seen.box[1]), at).toBe(44)
           // Where it stood when the step showed.
           expect(seen.box, at).toEqual(all[0].box)
         }
@@ -193,7 +196,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the first visit\'s step box in a real browser',
   for (const [name, w, h, touch] of SIZES.filter(([, , h]) => h <= 520)) {
     it(`${name}: a stack wider than any room at the top sends the box to the bottom row's middle, touching nothing`, async () => {
       for (const [i, screen] of screens.entries()) {
-        const [seen] = await look(screen, w, h, touch, CHAIN('width:420px') + NEARBY + PRESENCE('12'), [], null)
+        const [seen] = await look(screen, w, h, touch, CHAIN(`width:${w}px`) + NEARBY + PRESENCE('12'), [], null)
         expect(seen.room, `step ${i + 1}`).toBe('row')
         expect(seen.hits, `step ${i + 1} at ${JSON.stringify(seen.box)}`).toEqual([])
         expect(seen.lines, `step ${i + 1}`).toBeLessThanOrEqual(2)

@@ -1,16 +1,17 @@
 /**
  * deployDone.test.ts - DONE on the deploy bar (owner, 2026-12-02: "change
  * the Cancel button to Done. When you hit Done, it should return to the
- * Place an object modal and retain your search and filtered results").
+ * Place an object modal and retain your search and filtered results"; that
+ * list is the BAG now, unified BAG plan PR 5 and PR 6).
  *
  * After a placement the copy lined up again (useShards `placedLast`) has a
  * DONE where CANCEL was (hud/stash.ts donePlacing): back where the deploy
- * came from, as CANCEL before the first placement goes. PLACE OBJECT comes
- * back on its tab with its search and the folders tapped under it; the SHARD
- * FEED window comes back; a DEPLOY from the workshop goes back to the
- * workshop on the model; anything else only closes the bar. Leaving BUILD
- * mode on a copy never brings the modal back. Relays are mocked; nothing is
- * published.
+ * came from, as CANCEL before the first placement goes. The bag comes back on
+ * its tab with its search, folder, chip and scroll (SHARDS' MINE or FEED);
+ * something made in MAKE comes back to MAKE; a DEPLOY from the workshop goes
+ * back to the workshop on the model; anything else only closes the bar.
+ * Leaving BUILD mode on a copy never brings the bag back. Relays are mocked;
+ * nothing is published.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -39,9 +40,16 @@ import { useBuilder } from '../useBuilder'
 import { useCyberspace } from '../useCyberspace'
 import { useShards } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
+import { useTerrain } from '../useTerrain'
 import { placeSpawn } from '../fixtures/placeSpawn'
-import { attachScrollMemory, forgetScrollMemory, recallScroll, rememberScroll, scrollKey } from '../../lib/scrollMemory'
+import { attachScrollMemory, forgetScrollMemory, scrollKey } from '../../lib/scrollMemory'
 import { heldOrder } from '../../hud/ShardFolders'
+import { bagClosed, useBagOpen } from '../../terrain/bagOpen'
+import { placeFromBag } from '../../terrain/bagPlace'
+import { startHeld } from '../hotbarPlace'
+// The bag's way back is lent by terrain/openBag.ts as it loads, and MAKE's by hud/BagMake.tsx.
+import '../../terrain/openBag'
+import '../../hud/BagMake'
 
 /** A scrolling list as a browser has it: scrollTop clamps to what the rows laid out so far reach. */
 class Box {
@@ -60,7 +68,11 @@ const S = () => useShards.getState()
 const B = () => useBuilder.getState()
 const C = () => useCyberspace.getState()
 const P = () => useStash.getState()
+const G = () => useBagOpen.getState()
+const sheet = (): boolean => useTerrain.getState().sheet
 const up = (n = 1): void => { for (let i = 0; i < n; i++) C().moveCursor(moveDirection(C().axes(), 'up')) }
+/** The bag comes back a task later (terrain/openBag.ts reopenBag). */
+const later = (): Promise<void> => new Promise((r) => setTimeout(r, 5))
 
 function model(name: string): ShardModel {
   return {
@@ -77,18 +89,24 @@ function bench(): ShardModel {
   return tee
 }
 
-/** PLACE OBJECT as the owner left it: MINE, a search typed, a folder tapped shut under it. */
-function pickerLeft(): void {
-  P().openModels()
-  P().setPickTab('mine')
-  P().setPickQuery('hedge')
-  P().setPickFolds({ key: 'hedge', open: { garden: false } })
+/** The bag as the owner left it: SHARDS › MINE, a search typed, a folder chosen, the list scrolled. */
+function bagLeft(): void {
+  useBagOpen.setState({ tab: 'shards', source: 'mine', query: 'hedge', folder: 'garden', scroll: 340 })
+  useTerrain.setState({ sheet: true })
+}
+
+/** PLACE on a shard in the bag, as the line over the tiles does it. */
+function placeShard(tee: ShardModel): string | null {
+  return placeFromBag('shards', () => startHeld({ kind: 'shard', id: tee.id, name: tee.name }))
 }
 
 beforeEach(async () => {
-  useShards.setState({ mine: [], deleted: {}, discovered: {}, pending: null, placedLast: null, chestBack: null, workshopBack: null, deployHeight: 0, deployUnit: 0, deployTurn: [0, 0, 0], deployStatus: 'idle', deployError: null })
+  useShards.setState({ mine: [], deleted: {}, discovered: {}, pending: null, placedLast: null, chestBack: null, workshopBack: null, deployHeight: 0, deployUnit: 0, deployTurn: [0, 0, 0], deployStatus: 'idle', deployError: null, deployInto: null })
   B().exit()
-  useStash.setState({ models: false, feed: false, chest: false, returnToModels: false, returnToFeed: false, returnToChest: false, doneTo: null, pickTab: null, pickQuery: '', pickFolds: { key: '', open: {} } })
+  useStash.setState({ chest: false, message: false, returnToChest: false, doneTo: null })
+  useTerrain.setState({ sheet: false })
+  bagClosed()
+  useBagOpen.setState({ returnTo: null })
   useWorkshop.setState({ open: false })
   C().clearFocus()
   useCyberspace.setState({ live: false, scaleExp: 6, buildStep: null })
@@ -98,33 +116,33 @@ beforeEach(async () => {
   up(2)
 })
 
-describe('DONE after a placement from PLACE OBJECT', () => {
-  it('goes back to PLACE OBJECT with the tab, the search and the folds kept, BUILD still on', async () => {
+describe('DONE after a placement from the bag', () => {
+  it('goes back to the bag on SHARDS with the search, the folder and the scroll kept, BUILD still on', async () => {
     const tee = bench()
-    pickerLeft()
-    P().deployModel(tee.id)
-    expect(P().models).toBe(false)
+    bagLeft()
+    expect(placeShard(tee)).toBeNull()
+    // The bag goes for the cards.
+    expect(sheet()).toBe(false)
     await S().deploy()
     expect(S().mine).toHaveLength(1)
-    // The copy is lined up, and the modal stays down until DONE.
+    // The copy is lined up, and the bag stays down until DONE.
     expect(S().pending).toMatchObject({ shardId: tee.id })
-    expect(P().models).toBe(false)
-    expect(P().doneTo).toEqual({ to: 'models' })
+    expect(sheet()).toBe(false)
+    expect(P().doneTo).toMatchObject({ to: 'bag', view: { tab: 'shards', source: 'mine', query: 'hedge', folder: 'garden', scroll: 340 } })
 
     donePlacing()
     expect(S().pending).toBeNull()
-    expect(P().models).toBe(true)
-    expect(P().pickTab).toBe('mine')
-    expect(P().pickQuery).toBe('hedge')
-    expect(P().pickFolds).toEqual({ key: 'hedge', open: { garden: false } })
+    await later()
+    expect(sheet()).toBe(true)
+    expect(G()).toMatchObject({ tab: 'shards', source: 'mine', query: 'hedge', folder: 'garden', scroll: 340 })
     expect(P().doneTo).toBeNull()
     expect(B().active).toBe(true)
   })
 
-  it('after several copies, still back to PLACE OBJECT', async () => {
+  it('after several copies, still back to the bag', async () => {
     const tee = bench()
-    pickerLeft()
-    P().deployModel(tee.id)
+    bagLeft()
+    placeShard(tee)
     await S().deploy()
     up(1)
     await S().deploy()
@@ -132,67 +150,132 @@ describe('DONE after a placement from PLACE OBJECT', () => {
     await S().deploy()
     expect(S().placedLast?.count).toBe(3)
     donePlacing()
-    expect(P().models).toBe(true)
-    expect(P().pickQuery).toBe('hedge')
+    await later()
+    expect(sheet()).toBe(true)
+    expect(G().query).toBe('hedge')
   })
 
-  it('CANCEL before placing comes back with the search kept too', () => {
+  it('CANCEL before placing comes back with the search kept too', async () => {
     const tee = bench()
-    pickerLeft()
-    P().deployModel(tee.id)
+    bagLeft()
+    placeShard(tee)
     S().cancelDeploy(true)
-    expect(P().models).toBe(true)
-    expect(P().pickQuery).toBe('hedge')
-    expect(P().pickFolds.key).toBe('hedge')
+    await later()
+    expect(sheet()).toBe(true)
+    expect(G()).toMatchObject({ tab: 'shards', query: 'hedge', folder: 'garden' })
   })
 
-  it('a fresh PLACE OBJECT starts with no search', () => {
-    pickerLeft()
-    P().close()
-    P().openModels()
-    expect(P().pickQuery).toBe('')
-    expect(P().pickFolds).toEqual({ key: '', open: {} })
-    // The tab is still the one last used.
-    expect(P().pickTab).toBe('mine')
-  })
-
-  it('leaving BUILD mode on the copy never brings the modal back', async () => {
+  it('from SHARDS › FEED: back on FEED', async () => {
     const tee = bench()
-    pickerLeft()
-    P().deployModel(tee.id)
+    useBagOpen.setState({ tab: 'shards', source: 'feed', query: 'tee' })
+    useTerrain.setState({ sheet: true })
+    // A model standing in for the feed object: the way back is the bag's, whatever is lined up.
+    placeShard(tee)
+    await S().deploy()
+    expect(P().doneTo).toMatchObject({ to: 'bag', view: { tab: 'shards', source: 'feed', query: 'tee' } })
+    donePlacing()
+    await later()
+    expect(G()).toMatchObject({ tab: 'shards', source: 'feed', query: 'tee' })
+  })
+
+  it('leaving BUILD mode on the copy never brings the bag back', async () => {
+    const tee = bench()
+    bagLeft()
+    placeShard(tee)
     await S().deploy()
     B().exit()
+    await later()
     expect(S().pending).toBeNull()
     expect(B().active).toBe(false)
-    expect(P().models).toBe(false)
+    expect(sheet()).toBe(false)
     expect(P().doneTo).toBeNull()
   })
 
   it('something else lined up over the copy forgets where DONE went', async () => {
     const tee = bench()
-    pickerLeft()
-    P().deployModel(tee.id)
+    bagLeft()
+    placeShard(tee)
     await S().deploy()
     S().startDeployMessage('hello')
     expect(P().doneTo).toBeNull()
   })
 })
 
-describe('the list comes back where it was scrolled to', () => {
-  it('PLACE OBJECT\'s list after DONE: once its rows have laid out, at the same place', async () => {
+describe('DONE and CANCEL after something made in MAKE', () => {
+  /** The bag open on MAKE, as BUILD opens it. */
+  const onMake = (): void => { useBagOpen.setState({ tab: 'make' }); useTerrain.setState({ sheet: true }) }
+
+  it('a message from its composer: the bag goes for the cards, and DONE brings MAKE back', async () => {
+    onMake()
+    // The composer's PLACE MESSAGE, over the bag.
+    S().startDeployMessage('a note')
+    expect(sheet()).toBe(false)
+    expect(G().returnTo).toMatchObject({ tab: 'make' })
+    await S().deploy()
+    expect(S().pending).toMatchObject({ type: 'message' })
+    expect(P().doneTo).toMatchObject({ to: 'bag', view: { tab: 'make' } })
+    donePlacing()
+    await later()
+    expect(S().pending).toBeNull()
+    expect(sheet()).toBe(true)
+    expect(G().tab).toBe('make')
+    expect(B().active).toBe(true)
+  })
+
+  it('CANCEL on what a composer lined up: MAKE again', async () => {
+    onMake()
+    S().startDeployMessage('a note')
+    S().cancelDeploy(true)
+    await later()
+    expect(sheet()).toBe(true)
+    expect(G().tab).toBe('make')
+  })
+
+  it('an item, which lines up no copy: hidden, the bag stays shut', async () => {
+    onMake()
+    S().startDeployMessage('a note')
+    // As a key placed: no copy after it (useShards repeatable). Stood in for by ending the deploy as placed.
+    useShards.setState({ pending: null, deployStatus: 'done' })
+    await later()
+    expect(sheet()).toBe(false)
+    expect(G().returnTo).toBeNull()
+  })
+
+  it('AGAIN from MAKE: DONE comes back to MAKE', async () => {
+    const tee = bench()
+    bagLeft()
+    placeShard(tee)
+    await S().deploy()
+    donePlacing()
+    await later()
+    useBagOpen.setState({ tab: 'make' })
+    expect(placeFromBag('make', () => (S().placeAgain() ? null : 'nothing'))).toBeNull()
+    expect(sheet()).toBe(false)
+    await S().deploy()
+    donePlacing()
+    await later()
+    expect(sheet()).toBe(true)
+    expect(G().tab).toBe('make')
+  })
+})
+
+describe('the feed comes back where it was scrolled to', () => {
+  it("SHARDS › FEED's list after DONE: once its rows have laid out, at the same place", async () => {
     forgetScrollMemory()
     const tee = bench()
-    // PLACE OBJECT open on the FEED, scrolled well down, then a pick (the modal unmounts).
-    const key = scrollKey('place-object-feed', C().identity.pubkey)
-    pickerLeft()
+    // The feed in the bag (hud/StashModals.tsx BagFeed names its list shard-feed), scrolled well down, then a PLACE A COPY.
+    const key = scrollKey('shard-feed', C().identity.pubkey)
+    useBagOpen.setState({ tab: 'shards', source: 'feed' })
+    useTerrain.setState({ sheet: true })
     const first = new Box(9000)
     const watched = attachScrollMemory(first, key)
     first.scrollTo(2480)
-    P().deployModel(tee.id)
+    placeShard(tee)
     watched.detach()
     await S().deploy()
     donePlacing()
-    expect(P().models).toBe(true)
+    await later()
+    expect(sheet()).toBe(true)
     // Drawn again: the rows are still being laid out (pictures, a page still being read), so it waits rather than stop part way.
     let ready = false
     const again = new Box(1200)
@@ -204,59 +287,15 @@ describe('the list comes back where it was scrolled to', () => {
     expect(again.scrollTop).toBe(2480)
     back.detach()
   })
-})
-
-describe('the list keeps its order on the way back', () => {
-  it('MINE comes back in the order it was picked from, though the placement made its model the newest', async () => {
-    const tee = bench()
-    pickerLeft()
-    const order = ['m1', tee.id, 'm2']
-    P().deployModel(tee.id, order)
-    await S().deploy()
-    donePlacing()
-    expect(P().pickOrder).toEqual(order)
-    // A fresh PLACE OBJECT sorts afresh.
-    P().close()
-    P().openModels()
-    expect(P().pickOrder).toBeNull()
-  })
 
   it('heldOrder: the held order, anything new first', () => {
     const m = (id: string) => ({ id })
     const ref = (x: { id: string }) => x.id
     expect(heldOrder([m('b'), m('a'), m('new'), m('c')], ['a', 'b', 'c', 'gone'], ref).map(ref)).toEqual(['new', 'a', 'b', 'c'])
   })
-
-  it('a fresh PLACE OBJECT after a search starts its lists at the top', () => {
-    const me = C().identity.pubkey
-    rememberScroll(scrollKey('place-object-mine', me), 900)
-    rememberScroll(scrollKey('place-object-feed', me), 500)
-    pickerLeft()
-    P().close()
-    P().openModels()
-    expect(recallScroll(scrollKey('place-object-mine', me))).toBe(0)
-    expect(recallScroll(scrollKey('place-object-feed', me))).toBe(0)
-    // Without a search, the place is kept, as it always was.
-    rememberScroll(scrollKey('place-object-mine', me), 700)
-    P().close()
-    P().openModels()
-    expect(recallScroll(scrollKey('place-object-mine', me))).toBe(700)
-  })
 })
 
 describe('DONE from the other ways in', () => {
-  it('the SHARD FEED window: back to the window', async () => {
-    const tee = bench()
-    // As DEPLOY AN INSTANCE leaves it (stash useFromFeed), with a model standing in for the feed object.
-    useStash.setState({ feed: false, returnToFeed: true })
-    S().startDeployShard(tee.id)
-    await S().deploy()
-    expect(P().doneTo).toEqual({ to: 'feed' })
-    donePlacing()
-    expect(P().feed).toBe(true)
-    expect(P().models).toBe(false)
-  })
-
   it('DEPLOY from the workshop: back to the workshop on the model', async () => {
     const tee = bench()
     S().startDeployShard(tee.id, 'workshop')
@@ -272,30 +311,18 @@ describe('DONE from the other ways in', () => {
     expect(S().pending).toBeNull()
     expect(useWorkshop.getState().open).toBe(true)
     expect(useWorkshop.getState().currentId).toBe(tee.id)
-    expect(P().models).toBe(false)
+    expect(sheet()).toBe(false)
   })
 
-  it('a message from its composer: the bar only closes, BUILD stays on', async () => {
+  it('a message lined up outside the bag: the bar only closes, BUILD stays on', async () => {
     S().startDeployMessage('a note')
     await S().deploy()
     expect(S().pending).toMatchObject({ type: 'message' })
     expect(P().doneTo).toBeNull()
     donePlacing()
+    await later()
     expect(S().pending).toBeNull()
     expect(B().active).toBe(true)
-    expect(P().models || P().feed || P().message).toBe(false)
-  })
-
-  it('AGAIN on the build bar: the bar only closes', async () => {
-    const tee = bench()
-    pickerLeft()
-    P().deployModel(tee.id)
-    await S().deploy()
-    donePlacing()
-    P().close()
-    expect(S().placeAgain()).toBe(true)
-    donePlacing()
-    expect(S().pending).toBeNull()
-    expect(P().models).toBe(false)
+    expect(sheet() || P().message).toBe(false)
   })
 })

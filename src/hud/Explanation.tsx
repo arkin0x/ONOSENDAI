@@ -11,11 +11,12 @@
 
 import { useState, type ReactNode } from 'react'
 
-export function Explanation({ children }: { children: ReactNode }): JSX.Element {
+/** `pillClassName`: more classes on EXPLAIN itself (the bag's chamfered look, `chamfered`). */
+export function Explanation({ children, pillClassName = '' }: { children: ReactNode; pillClassName?: string }): JSX.Element {
   const [open, setOpen] = useState(false)
   return (
     <div className={`explain ${open ? 'is-open' : ''}`}>
-      <button type="button" className={`explain__pill ${open ? 'is-on' : ''}`} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button type="button" className={`explain__pill ${pillClassName} ${open ? 'is-on' : ''}`} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         {open ? 'HIDE' : 'EXPLAIN'}
       </button>
       {open && <div className="explain__well legend__note">{children}</div>}

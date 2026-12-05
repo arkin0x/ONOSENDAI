@@ -53,6 +53,7 @@ import { scanBuying, scanSpace, useScan } from '../store/useScan'
 import { useTerrain } from '../store/useTerrain'
 import { enterTerrainMode } from '../store/padMode'
 import { oldKeyAnswer, toggleScanVisor, viewKey } from '../store/viewToggle'
+import { buildKey } from '../terrain/openBag'
 import { savedByKey } from '../terrain/savedActs'
 import { customModesApply } from '../store/modeOrder'
 import { commitHopHoldNow, releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
@@ -409,15 +410,14 @@ export function useKeyboard(): void {
         return
       }
 
-      // B: into BUILD mode, or out of it, like the BUILD control. Leaving is
-      // refused while a deploy is lined up (useBuilder `exit`): that is
-      // CANCEL's (or Escape's) to end, not a letter's.
+      // B: on the teaching list into BUILD mode, or out of it, like the BUILD control. Leaving is refused while a deploy
+      // is lined up (useBuilder `exit`): that is CANCEL's (or Escape's) to end, not a letter's.
       if (event.code === 'KeyB') {
         event.preventDefault()
-        // Only MAIN and VIEW now (owner, 2026-12-03): B answers with where building went, and leaves a BUILD still up.
-        // Past the tour B never opens or leaves a BUILD mode, from any mode (owner, 2026-12-03: the old keys "still
-        // activate them"): it only answers.
-        if (customModesApply()) { if (!event.repeat) oldKeyAnswer('KeyB'); return }
+        // Past the tour there is no BUILD mode (owner, 2026-12-03): B opens BUILD, the BAG on MAKE, from MAIN or VIEW
+        // (unified BAG plan, PR 6; terrain/openBag.ts buildKey), never over another window. With the bag open, MAIN's
+        // and VIEW's own keys hear B first (terrain/TerrainView.tsx terrainKeys, terrain/Hotbar.tsx).
+        if (customModesApply()) { if (!event.repeat && !modalUp() && !useShards.getState().pending) buildKey(); return }
         useBuilder.getState().toggle()
         return
       }

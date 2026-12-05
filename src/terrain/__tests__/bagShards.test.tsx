@@ -104,7 +104,7 @@ describe('SHARDS', () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press('SHARDS')
-      const chips = m.all().filter((h) => h.type === 'button' && cls(h).includes('bagshards__chip')).map(textOf)
+      const chips = m.all().filter((h) => h.type === 'button' && cls(h).includes('bagshards__chip') && !cls(h).includes('bagshards__source')).map(textOf)
       expect(chips).toEqual(['ALL', 'Lights'])
       await m.press('Lights')
       expect(tileNames(m)).toEqual(['Lantern', 'Torch'])

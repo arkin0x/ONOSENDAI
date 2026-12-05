@@ -4,7 +4,7 @@
  * Shut, it stands on MAIN's or VIEW's row in the MENU slot (terrain/TerrainDock.tsx and hud/TouchControls.tsx draw the
  * slot's plate), or in its own corner on the HUD plate where there is no row. Open, its lines turn to a ✕:
  *
- * - Where the open menu covers the scene (a phone or a tablet held upright, under 1100 wide: App's menuCrowded), the
+ * - Where the open menu covers the scene (a phone or a tablet held upright, 1100 wide or less: App's menuCrowded), the
  *   row is hidden under it, and the ✕ stands on its own chamfered plate in the screen's bottom-left corner, as VIEW
  *   drew it before #1130 (be142998), now in MAIN too (owner, 2026-12-05: "should be left corner. must looks the same as
  *   in the other mode"; "view mode has it correct"; styles.css .hamburger-menu--corner).

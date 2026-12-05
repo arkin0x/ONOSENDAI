@@ -8,7 +8,7 @@
  * ViewHotbar and ViewFlyButtons, which stand down in SCAN), with the app's own stylesheet, in headless Chromium, at
  * phones, a foldable unfolded, a tablet and desktops, with a finger and with a mouse. Down, the height, up and SCAN are
  * shown, inside the screen, 44px tall at the least, in the hotbar's band on the row's own column edges (down on MENU's
- * column, the height from CHAT's to RECALL's left half, up on RECALL's right half, SCAN on the lit VIEW and under the
+ * column, the height from CHAT's column to RECALL's, up on BAG's (column 7, BAG stands down in SCAN), SCAN on the lit VIEW and under the
  * visor); nothing overlaps anything, the status line's room and the pay terms included; the keys are printed with a
  * mouse and only with a mouse; turning SCAN on moves nothing that stays; and the HOSAKA mark, while HOSAKA computes,
  * meets nothing on VIEW's row and stands down in SCAN (review of #1132: it stood on the down button and NUDGE). VIEW's
@@ -213,6 +213,8 @@ type Measured = {
   looks: { visorFill: string; goImage: string }
   /** How many printed keys show on SCAN's controls. */
   keys: number
+  /** The height's lines cut short. */
+  truncated: string[]
 }
 
 async function measure(width: number, height: number, touch: boolean, menu: boolean, html: string): Promise<Measured> {
@@ -229,6 +231,7 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       ...pick('.terrain-placehere', () => 'PLACE HERE'),
       ...pick('.touchops > button', (e) => String(e.className).split(' ')[0]),
       ...pick('.nudgebtn', () => 'NUDGE'),
+      ...pick('.terraindock__btn--bag', () => 'BAG'),
       ...pick('.scanvisor', () => 'SCAN visor'),
       ...pick('.flyorb', (e) => String(e.className).split(' ')[1]),
       ...pick('.hamburger-menu', () => 'MENU'),
@@ -259,6 +262,10 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       // How far the words run past the line's own room.
       lineSpill: lineEl && first ? Math.max(0, first.getBoundingClientRect().bottom - lineEl.getBoundingClientRect().bottom) : 0,
       keys: [...document.querySelectorAll('.scanorbs .terrain-key')].filter(shown).length,
+      // The height's lines cut short (an ellipsis): SCAN HEIGHT, the tags' line, and each tag where it is a line.
+      truncated: [...document.querySelectorAll('.scanorbs__value b, .scanorbs__tags, .scanorbs__tags > .scanorbs__tag')]
+        .filter((e) => shown(e) && getComputedStyle(e).display !== 'inline' && e.scrollWidth > e.clientWidth)
+        .map((e) => e.textContent ?? ''),
       edges: {
         menu: (() => { const e = document.querySelector('.terraindock__plate--menu'); return e ? box(e, 'MENU plate') : null })(),
         chat: (() => { const e = document.querySelector('.terraindock__plate--chat'); return e ? box(e, 'CHAT plate') : null })(),
@@ -334,10 +341,10 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
       const near = (a: number, b: number, what: string): void => { expect(Math.abs(a - b), what).toBeLessThanOrEqual(1) }
       near(down.l, menuPlate!.l, 'down on MENU\'s column, left'); near(down.r, menuPlate!.r, 'down on MENU\'s column, right')
       near(value.l, chat!.l, 'the height from CHAT\'s column')
-      near(up.r, recall!.r, 'up on RECALL\'s right half, right')
+      // The height to RECALL's right edge (column 6), up in column 7, where BAG stands while the hotbar is up (#1133).
+      near(value.r, recall!.r, 'the height to RECALL\'s right edge')
       near(up.r - up.l, down.r - down.l, 'up one column wide, as down')
       expect(value.r, 'the height ends before up').toBeLessThan(up.l)
-      expect(value.r, 'the height runs past RECALL\'s left edge').toBeGreaterThan(recall!.l)
       near(go.l, view!.l, 'SCAN on VIEW\'s columns, left'); near(go.r, view!.r, 'SCAN on VIEW\'s columns, right')
       expect(down.b).toBeLessThan(m.row.t)
       // SCAN under the visor: the same right edge; the same left edge too, unless the visor's 84px least width makes it
@@ -361,6 +368,10 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
         expect(Math.abs(b!.t - a!.t), `${n} moved`).toBeLessThanOrEqual(0.5)
         expect(Math.abs(b!.l - a!.l), `${n} moved`).toBeLessThanOrEqual(0.5)
       }
+      const bag = before.boxes.find((b) => b.name === 'BAG')
+      expect(bag, 'BAG on VIEW\'s row (VIEW from MAIN)').toBeDefined()
+      near(up.l, bag!.l, 'up on BAG\'s column, left'); near(up.r, bag!.r, 'up on BAG\'s column, right')
+      expect(m.boxes.find((b) => b.name === 'BAG'), 'BAG stands down in SCAN').toBeUndefined()
       // The controls stand where the hotbar stood (its band), so the one swaps for the other.
       const slot1 = before.boxes.find((b) => b.name === 'slot 1')
       expect(slot1, 'the hotbar in VIEW').toBeDefined()

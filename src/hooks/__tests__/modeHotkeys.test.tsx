@@ -73,6 +73,8 @@ import { MODES, resetModes, setModeOn, updateModes, useModes } from '../../store
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { chipsFolded, setChipsFolded } from '../../store/chipsFold'
 import { registerEscape } from '../useEscape'
+import { useTerrain } from '../../store/useTerrain'
+import { InventorySheet } from '../../terrain/TerrainView'
 import { useRegion } from '../../store/useRegion'
 import { useRoomOutline } from '../../store/useRoomOutline'
 import { rememberOpened, resetOpenedChests } from '../../store/useOpenedChests'
@@ -292,12 +294,18 @@ describe('H, V, Y', () => {
     press('KeyT')
     await settled()
     expect(currentPadMode()).toBe('terrain')
-    const closeBag = registerEscape('modal', () => {})
+    // The real bag, open (terrain/TerrainView.tsx InventorySheet): it registers as an open window itself.
+    useTerrain.getState().setSheet(true)
+    const bag = await mount(createElement(InventorySheet))
     try {
+      expect(bag.says('BAG')).toBe(true)
       press('Tab')
       await settled()
       expect(currentPadMode()).toBe('terrain')
-    } finally { closeBag() }
+    } finally {
+      useTerrain.getState().setSheet(false)
+      await bag.unmount()
+    }
     for (const role of ['[role="dialog"]', '[role="menu"]', '[role="tablist"]']) {
       press('Tab', { tagName: 'BUTTON', closest: (q: string) => (q.includes(role) ? {} : null) })
       expect(currentPadMode()).toBe('terrain')

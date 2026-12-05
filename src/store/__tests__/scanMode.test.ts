@@ -376,7 +376,7 @@ describe('the height', () => {
     // NUDGE's and the visor's, in the corner of a positioned button.
     expect(css).not.toMatch(/scanorbs[^{}]*touchpad__keyhint|scanorbs__hint|\.scanorbs \.flyorb__key/)
     expect(css).toMatch(/:is\(\.touchops--viewdock, \.nudgebtn, \.scanvisor, \.viewstar, \.scanorbs\) \.terrain-key \{/)
-    expect(css).toMatch(/:is\(\.touchops--viewdock, \.nudgebtn, \.scanvisor, \.viewstar, \.scanorbs\) \.terrain-key--desktop \{ display: none; \}/)
+    expect(css).toMatch(/:is\(\.touchops--viewdock, \.nudgebtn, \.scanvisor, \.viewstar, \.terraindock--view, \.scanorbs\) \.terrain-key--desktop \{ display: none; \}/)
     expect(css).toMatch(/\n\.scanorb \{[^}]*position:\s*relative|\n\.scanorbs__step,\n\.scanorb \{[^}]*position:\s*relative/)
   })
 })

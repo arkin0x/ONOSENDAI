@@ -109,7 +109,7 @@
  * takes it out (owner, 2026-12-02: a move may leave its room).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Archive, AudioWaveform, Blocks, BrickWall, Cloud, Coins, Compass, Cpu, DoorClosedLocked, Eye, Globe, Grid3x3, Hash, Link, LoaderCircle, MapPin, Maximize2, MessageSquareText, Move, MoveHorizontal, Package, Play, Repeat, RotateCcw, Rotate3d, Scaling, Scan, Scissors, Shapes, TriangleAlert, Users, Volume2, type LucideIcon } from 'lucide-react'
 import { inRoom, roomOf } from '../lib/doors'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
@@ -213,7 +213,8 @@ export const MAIN_DOCK_GAP = 8
 /**
  * Up over MAIN (store/mainPlace.ts), the cards dock just over the hotbar, where MAIN's controls stood (they step
  * aside while the cards are up: styles.css .deploybar--main), so no slot is covered: the bar's `bottom`, measured
- * from the hotbar itself, which sits differently on every screen and with the menu open. Null away from MAIN.
+ * from the hotbar itself, which sits differently on every screen and with the menu open (also as --main-dock, for the
+ * height a short screen gives them). Null away from MAIN.
  */
 function useMainDock(on: boolean): number | null {
   const [bottom, setBottom] = useState<number | null>(null)
@@ -938,13 +939,14 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     id: 'reach', label: 'MOVE', icon: MoveHorizontal, art: 'step', className: 'dcard--moves',
     body: (
       <>
-        <div className="dmove dmove--top" role="group" aria-label="Move it: far, up, near">{moves.slice(0, 3).map(moveKey)}</div>
         <CardValue tip={`${away.toLocaleString('en-US')} gibsons from your avatar`}>{distanceWords(away)}</CardValue>
         <CardFoot>{away === 1 ? '1 GIBSON AWAY' : 'GIBSONS AWAY'}</CardFoot>
-        <CardControls label="Move it: left, down, right; nearer or farther">
+        {/* The arrows and NEAR / FAR in one group, laid out by the card's width (styles.css "MOVE while placing"). */}
+        <CardControls label="Move it">
+          <span className="dmove dmove--top">{moves.slice(0, 3).map(moveKey)}</span>
           <span className="dmove dmove--low">{moves.slice(3).map(moveKey)}</span>
-          <button className="dcard__btn chamfered" {...bind(() => nudgeAway(-1))} disabled={away === 0} aria-label="Nearer to you" title="Bring it a step nearer">NEAR</button>
-          <button className="dcard__btn chamfered" {...bind(() => nudgeAway(1))} disabled={!farOk} aria-label="Farther from you" title={away !== 0 && !farOk ? 'At the edge of space this way' : 'Send it a step farther'}>FAR</button>
+          <button className="dcard__btn dmove__near chamfered" {...bind(() => nudgeAway(-1))} disabled={away === 0} aria-label="Nearer to you" title="Bring it a step nearer">NEAR</button>
+          <button className="dcard__btn dmove__far chamfered" {...bind(() => nudgeAway(1))} disabled={!farOk} aria-label="Farther from you" title={away !== 0 && !farOk ? 'At the edge of space this way' : 'Send it a step farther'}>FAR</button>
         </CardControls>
       </>
     ),
@@ -1160,7 +1162,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const cards = selecting && portalCards.length > 0 ? [portalCards[0]] : [...(moveCard && !intoChest ? [moveCard] : []), ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
 
   return (
-    <div ref={coverRef} className={`${deployBarClass(pad, overMain)} chamfered`} style={mainDock !== null ? { bottom: mainDock } : undefined} role="dialog" aria-label={intoChest ? 'Aim shard for chest' : pending.type === 'shard' ? 'Place shard' : door ? 'Hide door' : `Hide ${pending.type}`}>
+    <div ref={coverRef} className={`${deployBarClass(pad, overMain)} chamfered`} style={mainDock !== null ? ({ bottom: mainDock, '--main-dock': `${mainDock}px` } as CSSProperties) : undefined} role="dialog" aria-label={intoChest ? 'Aim shard for chest' : pending.type === 'shard' ? 'Place shard' : door ? 'Hide door' : `Hide ${pending.type}`}>
       {/* The name and the icon on the first line, the buttons on the second
           (owner, 2026-11-29). The action is one short word at one width;
           what the hide is doing, and why it did not happen, is said in the

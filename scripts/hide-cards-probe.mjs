@@ -107,10 +107,31 @@ for (const screen of SCREENS) {
         const s = cs.getState()
         s.aimView({ x: s.cursor.x + 3n, y: s.cursor.y, z: s.cursor.z }, s.anchorPlane)
         await new Promise((r) => setTimeout(r, 600))
+        // NUDGE's pad first, the cards down: each of its six arrows once, from the same spot (the camera unmoved).
+        const nudge = await import('/src/store/nudge.ts')
+        nudge.useNudge.setState({ open: true })
+        await new Promise((r) => setTimeout(r, 400))
+        const out = {}
+        for (const cell of ['away', 'up', 'toward', 'left', 'down', 'right']) {
+          const b = document.querySelector(`.touchpad--nudge.is-open .touchpad__key--${cell}`)
+          if (!b) { out[cell] = 'no key'; continue }
+          const start = { ...cs.getState().cursor }
+          b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 7, isPrimary: true }))
+          b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7, isPrimary: true }))
+          await new Promise((r) => setTimeout(r, 120))
+          const now = cs.getState().cursor
+          out[cell] = `${now.x - start.x},${now.y - start.y},${now.z - start.z}`
+          cs.getState().aimView(start, cs.getState().anchorPlane)
+          await new Promise((r) => setTimeout(r, 60))
+        }
+        window.__padMoves = out
+        nudge.useNudge.setState({ open: false })
+        await new Promise((r) => setTimeout(r, 300))
         hp.placeHeldFromView(() => {})
       }
       return !!(await import('/src/store/useShards.ts')).useShards.getState().pending
     }, [flow])
+    const padMoves = flow === 'view' ? await page.evaluate(() => window.__padMoves) : null
     await page.waitForTimeout(2500)
 
     const state = () => page.evaluate(async () => {
@@ -187,6 +208,11 @@ for (const screen of SCREENS) {
       })
       console.log(`[${tag}] 2 moves`, JSON.stringify(cmp))
       row.moves = cmp
+      if (padMoves) {
+        row.padMoves = padMoves
+        row.sameAsNudge = cmp.every((m) => padMoves[m.cell] === m.moved)
+        console.log(`[${tag}] 2 NUDGE's pad`, JSON.stringify(padMoves), 'same:', row.sameAsNudge)
+      }
     }
 
     // Each tool tab once, measuring that the cards keep their box.

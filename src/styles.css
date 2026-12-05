@@ -5691,6 +5691,12 @@ select.avatars__input option:checked {
  * MAIN's controls (the walk pad, PLACE, SMASH and SURVEY, JUMP and DOWN) step aside in their places while it is up, so
  * nothing moves and nothing shows through. The scene still turns on a drag. */
 .app:has(.deploybar--main) :is(.terrain-tools, .walkstick, .walkstick-home, .walkside, .touchpad--mode-walk) { visibility: hidden; pointer-events: none; }
+/* A phone on its side (review of the placing cards, 2026-12-05): 35% of 390px left the cards no room under HIDE and
+ * the tabs, so no card showed at all. Wide enough that the cards stand clear of the cross (from 800px), they rise to
+ * 84px from the top, as VIEW's do there, and take the compact faces VIEW's cards take on a short screen. */
+@media (max-height: 522px) and (min-width: 800px) {
+  .deploybar.deploybar--main { max-height: none; height: min(294px, calc(100dvh - var(--main-dock, 0px) - 84px)); }
+}
 .routeov,
 .deploybar--pad {
   right: calc(var(--controls-right) + var(--controls-width) + var(--routeov-gap) + var(--hud-shift-l) + var(--hud-shift-r));
@@ -6070,20 +6076,32 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .dcards--locked .dcard__controls { opacity: 0.5; }
 
 /* MOVE while placing (owner, 2026-12-05: "the 'move' card should have all 6 degrees of movement like the nudge buttons";
-   hud/DeployBar.tsx): NUDGE's six arrows in NUDGE's own order, FAR, up and NEAR where the other cards draw their picture,
-   left, down and right right under them at the start of the controls' row, NEAR and FAR after them. Every key 40px, the
-   house chamfer, and the card no taller than the others, so flipping to or from it moves nothing. */
+   hud/DeployBar.tsx): NUDGE's six arrows in NUDGE's own order, every key 40px in the house chamfer, and the card no
+   taller than the others, so flipping to or from it moves nothing. Laid out by the card's own width:
+   - a phone's card (260px inside or more): left, down and right at the start of the controls' row, NEAR and FAR after
+     them, and FAR, up and NEAR right over left, down and right, where the other cards draw their picture; the distance
+     beside them;
+   - a narrow card (the pager's column beside it, from 900px wide): the distance across the top, then the arrows in
+     their two rows with NEAR and FAR in a column beside them;
+   - the compact card (a short screen, below): all of it in one row under the name and the distance. */
 .dcard.dcard--moves {
+  container: dmove / inline-size;
   --dmove-key: 40px;
   --dmove-gap: 5px;
   --dmove-w: calc(3 * var(--dmove-key) + 2 * var(--dmove-gap));
   grid-template-columns: var(--dmove-w) minmax(0, 1fr);
 }
 .dcard.dcard--moves > .dcard__art { display: none; }
-.dcard.dcard--moves > .dmove--top { grid-column: 1; grid-row: 1 / 6; align-self: end; }
-.dcard.dcard--moves > .dcard__controls { margin-top: var(--dmove-gap); }
-.dmove { display: grid; grid-template-columns: repeat(3, var(--dmove-key)); grid-auto-rows: var(--dmove-key); gap: var(--dmove-gap); }
-.dmove--low { flex: none; grid-auto-rows: 100%; height: 100%; }
+.dcard.dcard--moves > .dcard__controls {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--dmove-w) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: 100%;
+  gap: var(--dmove-gap);
+  margin-top: var(--dmove-gap);
+}
+.dmove { display: grid; grid-template-columns: repeat(3, var(--dmove-key)); grid-template-rows: 100%; gap: var(--dmove-gap); min-width: 0; }
+.dcard--moves .dmove--top { position: absolute; left: 0; bottom: calc(100% + var(--dmove-gap)); height: var(--dmove-key); }
 .dmove__key { position: relative; padding: 0; font-size: 14px; letter-spacing: 0; line-height: 1; }
 .dmove__key--away, .dmove__key--toward { color: var(--accent, #00e5ff); }
 .dmove__key svg { flex: none; }
@@ -6091,6 +6109,14 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .dmove__keyhint { display: none; position: absolute; left: 0; right: 0; bottom: 2px; font-size: 7px; letter-spacing: 0.04em; text-align: center; color: #fff; opacity: 0.6; }
 @media (hover: hover) and (pointer: fine) {
   .dmove__keyhint { display: block; }
+}
+@container dmove (max-width: 259px) {
+  .dcard.dcard--moves > :not(.dcard__controls) { grid-column: 1 / -1; }
+  .dcard.dcard--moves > .dcard__controls { height: auto; grid-template-columns: var(--dmove-w) minmax(0, 1fr); grid-template-rows: var(--dmove-key) var(--dmove-key); }
+  .dcard--moves .dmove--top { position: static; grid-column: 1; grid-row: 1; height: auto; }
+  .dcard--moves .dmove--low { grid-column: 1; grid-row: 2; }
+  .dcard--moves .dmove__near { grid-column: 2; grid-row: 1; }
+  .dcard--moves .dmove__far { grid-column: 2; grid-row: 2; }
 }
 
 /* From 900px wide: the bar beside the scene is wider, the status line beside
@@ -20380,8 +20406,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* Placing (TouchControls.tsx terraindock--placing; owner, 2026-12-05: "scan goes away during hide overlay", "shore up
    extra space under hide overlay", and the MOVE card holds NUDGE's arrows, so NUDGE goes): NUDGE and SCAN stand down
    while the cards are up, so the cards stand the house 8px over the row itself, the row's width, at every size. Up to
-   --deck-top they clear the toast at the top left; the compass at the top right stands beside the row's columns from a
-   screen 634px wide, and over 522px tall (541px a mouse) they stop under it (128px) as before. While they stand over the
+   --deck-top they clear the toast at the top left; on a short screen they rise to 84px and stop short of the compass's
+   column at the top right, and over 522px tall (541px a mouse) they stop under it (128px) as before. While they stand over the
    row's left end the HOSAKA mark there stands down, as it does on a phone (below, "The HOSAKA mark on VIEW's row"). */
 .app:has(.terraindock--placing) .deploybar {
   left: calc(50% - var(--dock-w) / 2);
@@ -20390,7 +20416,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   height: min(294px, calc(100dvh - var(--dock-bottom) - var(--dock-row) - 8px - var(--deck-top)));
 }
 @media (max-height: 522px), (hover: hover) and (pointer: fine) and (max-height: 541px) {
-  .app:has(.terraindock--placing) .deploybar { --deck-top: 84px; }
+  /* Up to 84px from the top, beside the compass's 120px column (a mouse's wider row reaches it under 680px wide). */
+  .app:has(.terraindock--placing) .deploybar { --deck-top: 84px; width: min(var(--dock-w), calc(50vw + var(--dock-w) / 2 - 128px)); }
 }
 .app:has(.terraindock--placing) .hosaka-pulse { display: none; }
 /* A card shorter than it is drawn (a short screen; review of #1109, round 6: HEIGHT's - / + / AUTO were cut off, and
@@ -20436,6 +20463,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    count placed (x2) goes (review of #1109, round 8). Under 178px the pager goes as well: the cards still page with a
    swipe, a sideways wheel and PageUp / PageDown. PLACE / HIDE, CANCEL and the status line stay, always. */
 .app:has(.terraindock--view) .deploybar { container: deck / size; }
+@media (max-height: 522px) and (min-width: 800px) {
+  .deploybar.deploybar--main { container: deck / size; }
+  .deploybar.deploybar--main .dcards__track { container: dtrack / size; }
+}
 @container deck (max-height: 201px) {
   .deploybar__head { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 4px 6px; }
   .deploybar__head > .deploybar__actions { grid-column: 1 / -1; grid-row: 1; }
@@ -20455,9 +20486,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* MOVE's compact face: the six arrows in one row under its name and value, FAR, up and NEAR then left, down and right,
    NEAR and FAR after them, every key 36px. */
 @container dtrack (max-height: 124px) {
-  .dcards__track > .dcard.dcard--moves { --dmove-key: 36px; --dmove-gap: 4px; grid-template-columns: var(--dmove-w) minmax(0, 1fr); column-gap: var(--dmove-gap); }
-  .dcards__track > .dcard.dcard--moves > .dmove--top { grid-column: 1; grid-row: 2; align-self: stretch; }
-  .dcards__track > .dcard.dcard--moves > .dcard__controls { grid-column: 2; grid-row: 2; gap: var(--dmove-gap); }
+  .dcards__track > .dcard.dcard--moves { --dmove-key: 36px; --dmove-gap: 4px; }
+  .dcards__track > .dcard.dcard--moves > .dcard__controls { grid-template-columns: var(--dmove-w) var(--dmove-w) minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: 100%; }
+  .dcards__track > .dcard.dcard--moves .dmove--top { position: static; grid-column: 1; grid-row: 1; height: auto; }
+  .dcards__track > .dcard.dcard--moves .dmove--low { grid-column: 2; grid-row: 1; }
+  .dcards__track > .dcard.dcard--moves .dmove__near { grid-column: 3; grid-row: 1; }
+  .dcards__track > .dcard.dcard--moves .dmove__far { grid-column: 4; grid-row: 1; }
 }
 /* The deck's paging keys (PageUp / PageDown; no Shift, review of #1109) boxed beside the card's place, as every printed
    key is (terrain/TerrainKey.tsx), with a mouse only, and not on a compact card (its one line is its name and value). */

@@ -352,6 +352,16 @@ export interface WorldItem {
  * object a LIVE LINK places, or the author a chest's entry claims, or by its
  * own id or the lineage a moved item keeps. Never one of yours.
  */
+/**
+ * A refusal deploy() asks first, set from outside this store (store/mainPlace.ts: MAIN looking back along your chain
+ * comes back to the latest and sends nothing). True when it took the press, so nothing is signed or sent.
+ */
+let deployHeld: (() => boolean) | null = null
+/** Set the refusal deploy() asks first (deployHeld). */
+export function holdDeployWhen(held: (() => boolean) | null): void {
+  deployHeld = held
+}
+
 export function worldItemHidden(w: Pick<WorldItem, 'mine' | 'author' | 'event' | 'target' | 'key' | 'lineage'>, muted: Muted, me: string): boolean {
   return hidesThing(muted, muteSubject(w), me)
 }
@@ -5259,6 +5269,8 @@ export const useShards = create<ShardsState>((set, get) => {
     declineDeploy: () => set({ deployAsk: null }),
 
     deploy: async (confirmed = false) => {
+      // Held from outside (deployHeld): MAIN's history comes back to the latest, and nothing is signed or sent.
+      if (deployHeld?.()) return
       // The tour builds nothing (store/tourBuilds.ts): nothing is signed or sent while it runs.
       if (tourBuildsNothing()) { if (get().pending) get().cancelDeploy(); return }
       // The room under the placement, joined now, whatever the subscriptions saw last.

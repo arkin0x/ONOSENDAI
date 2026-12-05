@@ -42,6 +42,7 @@ import { useGuard } from '../hooks/useCover'
 import { useViewDock } from '../hooks/useViewTouch'
 import { bottomChip } from '../lib/starred'
 import { StarGoalGroup } from './GoalButton'
+import { useMainHistory } from '../store/mainHistory'
 import { useBuilder } from '../store/useBuilder'
 import { usePresence } from '../store/usePresence'
 import { useProfiles, profileLabel } from '../store/useProfiles'
@@ -154,7 +155,10 @@ export function ChatDock(): JSX.Element {
   const sendError = useChat((s) => s.sendError)
   const current = useSecrets((s) => s.current)
   const atHead = useCyberspace((s) => s.atHead())
-  const chip = useCyberspace((s) => bottomChip(s))
+  // MAIN looking back along your chain (store/mainHistory.ts) keeps MAIN's row as it was: CHAT on its plate, never the
+  // lone star the spot on screen being elsewhere would put there (MAIN's own star stays in its column).
+  const mainBack = useMainHistory()
+  const chip = useCyberspace((s) => (mainBack ? 'chat' : bottomChip(s)))
   // BUILD mode is off your avatar by design, but the star is not what that
   // spot is for while building: the Builder's overlay and its PLACE buttons
   // own the moment, so the plain CHAT chip stays instead (useBuilder).

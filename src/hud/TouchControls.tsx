@@ -109,6 +109,7 @@ import { useUiHints } from '../store/useUiHints'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { moveUnderWay } from '../lib/buildCursor'
 import { useTerrain } from '../store/useTerrain'
+import { backToLatest, useMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
 import { onAvatar, useBuilder } from '../store/useBuilder'
 import { buildHeld, commitSettling, cycleMode, goBack, leaveWalk, padMode, pressSecond, recall, wayBack, type PadMode } from '../store/padMode'
@@ -243,6 +244,8 @@ export function padTap(b: PadKey): {
     onPointerDown: (e) => {
       e.preventDefault()
       e.stopPropagation()
+      // In MAIN's history a press comes back to the latest, and only that (store/mainHistory.ts).
+      if (backToLatest()) return
       b.act()
     },
     onPointerUp: end,
@@ -273,6 +276,8 @@ export function padHold(b: PadKey): {
       // Keeps the press off the canvas, and off a scroll or a synthetic click.
       e.preventDefault()
       e.stopPropagation()
+      // In MAIN's history a press comes back to the latest, and only that (store/mainHistory.ts).
+      if (backToLatest()) return
       // Any other key of the pad is no half of DOWN's double press (store/downGravity.ts).
       if (b.cell !== 'down') otherPadPress()
       if (b.onPress?.()) return
@@ -333,12 +338,15 @@ export function TouchControls(): JSX.Element {
   // of the line the field draws and which regime owns the frame, so the pad
   // stays, at its own size and in its own place, with those cells emptied.
   // Hiding the whole pad instead left EARTH opening at 2^52 with no way down.
-  const atHead = useCyberspace((s) => s.canDrive())
+  // MAIN looking back along your chain (store/mainHistory.ts): the walk has stopped, but MAIN's controls stand exactly
+  // as at your head, and a press of one comes back to the latest first. So the layout below reads WALK and your head.
+  const mainBack = useMainHistory()
+  const atHead = useCyberspace((s) => s.canDrive()) || mainBack
   // The commit row is for a move of your own: only at your head, and while
   // the pad's VIEW is on, where it holds RECALL and the lit VIEW.
-  const home = useCyberspace((s) => s.atHead())
+  const home = useCyberspace((s) => s.atHead()) || mainBack
   const viewing = useCyberspace((s) => s.viewing())
-  const walking = useCyberspace((s) => s.walking)
+  const walking = useCyberspace((s) => s.walking) || mainBack
   // No move planned or under way, and no cloud job: with the cursor home, RECALL's slot is WALK.
   const resting = useCyberspace((s) => s.plan === null && !moveUnderWay(s) && s.cloud.status === 'idle')
   // Your own head is there to walk from once VIEW or BUILD's view lets go of it (padMode enterWalk).
@@ -352,7 +360,7 @@ export function TouchControls(): JSX.Element {
   const flown = useViewFly((s) => s.flown || flyAsked(s))
   // A WALK key held as the pad goes away (the menu covers it, an offer comes
   // up) or WALK ends gets no pointerup: let go of it here.
-  useEffect(() => { if (!walking) holdEndAll('pad:') }, [walking])
+  useEffect(() => { if (!walking || mainBack) holdEndAll('pad:') }, [walking, mainBack])
   useEffect(() => () => holdEndAll('pad:'), [])
   // Steps pressed in WALK and not yet proven, queued or still being walked:
   // STOP has something to stop.
@@ -474,6 +482,8 @@ export function TouchControls(): JSX.Element {
   const tooFar = action === 'too-far'
 
   const move = (name: MoveName) => () => {
+    // In MAIN's history a press comes back to the latest, and only that (store/mainHistory.ts).
+    if (backToLatest()) return
     const s = useCyberspace.getState()
     // In WALK a press is a step, committed now (store/useWalk.ts).
     if (s.walking) { useWalk.getState().press(name); return }
@@ -724,7 +734,7 @@ export function TouchControls(): JSX.Element {
       {/* The stick's zone: the lower left, under every button, a finger's only (hud/WalkStick.tsx). With the menu
           open on a wide screen it works too (owner, 2026-11-29: "the move joystick doesnt work with the menu open"),
           kept to the scene between the panels (styles.css .walkstick); on a phone the open menu hides the pad and this. */}
-      {walking && atHead && finger && <WalkStickZone terrain={terrainOn} onHeld={setStickHeld} veil={veil('pad.arrows')} />}
+      {walking && atHead && finger && <WalkStickZone terrain={terrainOn} onHeld={setStickHeld} veil={veil('pad.arrows')} onLand={backToLatest} />}
 
       {/* WALK's right: JUMP and DOWN, round, on a thumb's arc (owner, 2026-11-28), where they always stood. GRAVITY is
           DOWN's other face now (owner, 2026-12-03: store/downGravity.ts), so the chip that stood under them is gone and

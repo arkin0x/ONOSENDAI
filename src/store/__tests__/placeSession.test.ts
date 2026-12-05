@@ -56,13 +56,14 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode } from '../padMode'
 import { pressView } from '../viewToggle'
 import { usePlacing } from '../placeSession'
-import { againName, copyLinedUp } from '../useShards'
+import { againName } from '../useShards'
 import { useTerrain } from '../useTerrain'
 import { moveDirection } from '../../lib/moves'
 import { donePlacing, useStash } from '../../hud/stash'
 import { makeTile } from '../../hud/BagMake'
 import { useBagOpen, bagClosed } from '../../terrain/bagOpen'
 import { openBagOnMake } from '../../terrain/openBag'
+import { forgeKey } from '../../lib/chests'
 import { crosshairSpot } from '../../lib/terrain/terrainCursor'
 import { stopSpectating } from '../../lib/spectator'
 import { placeSpawn } from '../fixtures/placeSpawn'
@@ -180,6 +181,9 @@ describe('AGAIN is one identity\'s (review of #1147)', () => {
   beforeEach(() => { was = { ...S().identity } })
   afterEach(() => { useCyberspace.setState({ identity: was }) })
 
+  /** Everything this device keeps in localStorage, key by key: a switch deletes none of it. */
+  const storedNow = (): Record<string, string | null> => Object.fromEntries(Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).map((k) => [k, localStorage.getItem(k)]))
+
   /**
    * MAKE's MESSAGE in VIEW, placed with HIDE: its copy lined up again for AGAIN. (A key is never lined up again, being
    * one item; what AGAIN carries is what any repeatable placement carries, hidden audio's file key among them.)
@@ -217,7 +221,8 @@ describe('AGAIN is one identity\'s (review of #1147)', () => {
     expect(useBuilder.getState().messageDraft).toBeNull()
   })
 
-  it('a switch while one is on its way: refused, it is never lined up again as a copy nor kept for AGAIN', async () => {
+  it('a switch while one is on its way: refused, it stands down with its error, and goes back to the identity that lined it up', async () => {
+    const me = S().identity.pubkey
     S().viewAt(away(), S().plane, VIEW_FOCUS_LABEL)
     openBagOnMake()
     makeTile('message')
@@ -226,9 +231,44 @@ describe('AGAIN is one identity\'s (review of #1147)', () => {
     const going = useShards.getState().deploy()
     useCyberspace.setState({ identity: { pubkey: other, npub: 'npub-other' } })
     await going
-    expect(useShards.getState().deployError).toMatch(/switched identity/)
+    // The new identity sees none of it: nothing lined up, no error, no AGAIN, no draft.
+    expect(useShards.getState().pending).toBeNull()
+    expect(useShards.getState().deployError).toBeNull()
+    expect(useShards.getState().deployStatus).toBe('idle')
     expect(useShards.getState().placedLast).toBeNull()
-    expect(copyLinedUp(useShards.getState())).toBe(false)
+    expect(useBuilder.getState().messageDraft).toBeNull()
+    // Back as the first identity: its message waits in the composer.
+    useCyberspace.setState({ identity: { pubkey: me, npub: was.npub } })
+    expect(useBuilder.getState().messageDraft).toBe('on its way')
+  })
+
+  it('an item lined up in VIEW: the switch takes its forged key away from the new identity, and switching back finds it', async () => {
+    const me = S().identity.pubkey
+    S().viewAt(away(), S().plane, VIEW_FOCUS_LABEL)
+    openBagOnMake()
+    makeTile('key')
+    const key = forgeKey('Silver Key')
+    useShards.getState().startDeployKey(key)
+    expect(B().active).toBe(true)
+    const stored = storedNow()
+    useCyberspace.setState({ identity: { pubkey: other, npub: 'npub-other' } })
+    expect(useShards.getState().pending).toBeNull()
+    expect(useBuilder.getState().itemDraft).toBeNull()
+    expect(useBuilder.getState().messageDraft).toBeNull()
+    // With no draft, the new identity's ITEM composer forges a key of its own (hud/KeyCompose.tsx), and nothing stored changed.
+    expect(useBuilder.getState().takeItemDraft('key')).toBeNull()
+    expect(storedNow()).toEqual(stored)
+    // Back as the first identity: its item, the same keypair, waits for its composer; nothing stored was lost.
+    useCyberspace.setState({ identity: { pubkey: me, npub: was.npub } })
+    expect(useBuilder.getState().itemDraft).toMatchObject({ type: 'key', key: { itemPubkey: key.itemPubkey, name: 'Silver Key' } })
+    expect(storedNow()).toEqual(stored)
+  })
+
+  it('a composer open at the switch closes, so nothing typed or forged as one identity is placed as another', () => {
+    useStash.getState().openKey()
+    expect(useStash.getState().key).toBe(true)
+    useCyberspace.setState({ identity: { pubkey: other, npub: 'npub-other' } })
+    expect(useStash.getState().key).toBe(false)
   })
 })
 

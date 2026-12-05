@@ -2286,6 +2286,14 @@ export function storedMine(mine: readonly MyDeployment[]): string {
 
 const BAG_NOT_READ = 'No relay answered, so this bag could not be read. Nothing was changed. Try again when one answers.'
 const SWITCHED = 'You switched identity while this was on its way, so it was not sent.'
+
+/**
+ * Where a placement refused because the identity switched while it was on its way goes: back to the identity that
+ * lined it up (useBuilder files it as that identity's draft), never to the one signed in now. useBuilder registers
+ * this: it imports this store, so this store cannot import it.
+ */
+let handBackOnSwitch: ((owner: string, pending: DeployPending) => void) | null = null
+export function onSwitchHandBack(fn: (owner: string, pending: DeployPending) => void): void { handBackOnSwitch = fn }
 /** The room's newest bag does not open with its key (lib/hidden.ts BagUnreadable): its rows are left as they are. */
 const ROOM_UNREADABLE = 'The room behind this door does not open with its key. Nothing has changed.'
 /** The deploy bar's note while a hide waits for a HIDE AGAIN or BROADCAST to land (holdBags). */
@@ -6202,6 +6210,14 @@ export const useShards = create<ShardsState>((set, get) => {
         // CANCEL while a seed's work was mining: nothing was signed or placed, and nothing failed.
         if (err instanceof MineCancelled) return
         const reason = err instanceof Error ? err.message : String(err)
+        // Refused because another identity is signed in now (review of #1147): the old identity's placement and its
+        // error stand down, so the new identity never sees either; the placement goes back to whoever lined it up.
+        if (cyber().identity.pubkey !== owner) {
+          // Not through cancelDeploy: a chest it was aimed into would come back as the new identity's draft (chestBack).
+          if (get().pending === pending) set({ pending: null, deployStatus: 'idle', deployNote: null, deployMining: false, deployError: null, deployAsk: null })
+          handBackOnSwitch?.(owner, pending)
+          return
+        }
         if (get().pending === pending) set({ deployStatus: 'error', deployNote: null, deployMining: false, deployError: reason })
         else useToast.getState().show({ label: 'AN EARLIER HIDE FAILED', meta: `${reason} Nothing from it was placed.`, mark: 'build' })
       }

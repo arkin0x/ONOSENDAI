@@ -186,7 +186,9 @@ describe('a deletion is only ever signed by the identity whose object or bag it 
     relay.onPublish = async (e) => { if (e.kind === OBJECT_KIND) signIn(Y); return false }
     S().startDeployShard(shard.id); S().setDeployHeight(HEIGHT)
     await S().deploy()
-    expect(S().deployError).toMatch(/switched identity/)
+    // Refused for the switch, it stands down with its error: the next identity sees neither (review of #1147).
+    expect(S().deployError).toBeNull()
+    expect(S().pending).toBeNull()
     expect(relay.events.map((e) => e.kind)).toEqual([OBJECT_KIND])
     expect(deletions()).toEqual([])
   })
@@ -434,7 +436,9 @@ describe('one bag rewrite at a time beside a hide (review of #595)', () => {
     release()
     expect(await again).toMatch(/switched identity/)
     await placing
-    expect(S().deployError).toMatch(/switched identity/)
+    // Refused for the switch, it stands down with its error: the next identity sees neither (review of #1147).
+    expect(S().deployError).toBeNull()
+    expect(S().pending).toBeNull()
     expect(relay.events.slice(sentAtSwitch)).toEqual([])
   })
 

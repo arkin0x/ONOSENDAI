@@ -115,7 +115,7 @@
 
 import { create } from 'zustand'
 import { samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
-import { copyLinedUp, movable, movingId, placingCopy, positionOf, useShards, type DeployPending } from './useShards'
+import { copyLinedUp, movable, movingId, onSwitchHandBack, placingCopy, positionOf, useShards, type DeployPending } from './useShards'
 import { useWorkshop } from './useWorkshop'
 import { deployPoint, placedStep } from '../lib/space'
 import { useHyperspace } from './useHyperspace'
@@ -423,6 +423,17 @@ export const useBuilder = create<BuilderState>((set, get) => ({
  * except when a placement already on its way still lands where it was aimed:
  * then one line says so, so nobody places it again and makes two.
  */
+/**
+ * What a placement stood down before it went out leaves for its composer: a message's text, or an item, a chest or
+ * hidden audio whole; nothing for a move, a copy, a door or a shard.
+ */
+function draftOf(pending: DeployPending): Pick<BuilderState, 'messageDraft'> | Pick<BuilderState, 'itemDraft'> | null {
+  if (movingId(pending) !== null || placingCopy(pending)) return null
+  if (pending.type === 'message') return { messageDraft: pending.text }
+  if (pending.type === 'audio' || pending.type === 'key' || (pending.type === 'chest' && !pending.door)) return { itemDraft: pending }
+  return null
+}
+
 function endUnder(switched = false): void {
   // A copy lined up after a placement was placed already: asked before the
   // mode goes off, which forgets `placedLast`. It stands down quietly, with
@@ -446,9 +457,8 @@ function endUnder(switched = false): void {
     // A move of anything leaves it where it stood: it is placed already, and
     // a draft of it would hide a second copy. PLACE from ITEMS is the same:
     // the item is still in ITEMS, one tap from PLACE again.
-    const moving = movingId(pending) !== null || placingCopy(pending)
-    if (pending.type === 'message' && !moving) useBuilder.setState({ messageDraft: pending.text })
-    else if (!moving && (pending.type === 'audio' || pending.type === 'key' || (pending.type === 'chest' && !pending.door))) useBuilder.setState({ itemDraft: pending })
+    const draft = draftOf(pending)
+    if (draft) useBuilder.setState(draft)
     // Not back to the chest composer: the view went somewhere on purpose.
     useStash.setState({ returnToChest: false })
     shards.cancelDeploy()
@@ -495,6 +505,45 @@ useCyberspace.subscribe((s, prev) => {
     if (!same) useBuilder.setState({ scrub: null })
   }
   if (!b.leftAvatar && !onAvatar(s)) useBuilder.setState({ leftAvatar: true })
+})
+
+/**
+ * Each identity's composer drafts (`messageDraft`, `itemDraft`), filed by pubkey (review of #1147: an item's draft
+ * holds its forged keypair, which must never reach another identity). They live in this tab's memory only, as they
+ * always did, so nothing stored is touched: a switch files the old identity's away and brings back the new one's, and
+ * switching back finds them again.
+ */
+const draftsByOwner = new Map<string, Pick<BuilderState, 'messageDraft' | 'itemDraft'>>()
+
+/** File `owner`'s draft of a placement stood down under another identity (useShards onSwitchHandBack). */
+function fileDraftFor(owner: string, pending: DeployPending): void {
+  // A shard aimed into a chest leaves the chest's draft, as its CANCEL does (useShards chestBack).
+  const draft = pending.type === 'shard' && pending.intoChest ? { itemDraft: { type: 'chest' as const, ...pending.intoChest.draft } } : draftOf(pending)
+  if (!draft || !owner) return
+  if (owner === useCyberspace.getState().identity.pubkey) { useBuilder.setState(draft); return }
+  draftsByOwner.set(owner, { ...(draftsByOwner.get(owner) ?? { messageDraft: null, itemDraft: null }), ...draft })
+}
+onSwitchHandBack(fileDraftFor)
+
+// After the session's own ending above (endUnder, which drafts what was lined up): a placement still lined up with no
+// session (over MAIN, or one refused earlier) is the old identity's too, drafted for it and stood down; a composer
+// open on it closes; then the drafts change hands. A placement on its way finishes, or is refused and handed back.
+useCyberspace.subscribe((s, prev) => {
+  const from = prev.identity.pubkey
+  const to = s.identity.pubkey
+  if (to === from) return
+  const sh = useShards.getState()
+  if (sh.pending !== null && sh.deployStatus !== 'working') {
+    const draft = draftOf(sh.pending)
+    if (draft) useBuilder.setState(draft)
+    sh.cancelDeploy()
+  }
+  useStash.getState().close()
+  const b = useBuilder.getState()
+  if (from && (b.messageDraft !== null || b.itemDraft !== null)) draftsByOwner.set(from, { messageDraft: b.messageDraft, itemDraft: b.itemDraft })
+  const back = draftsByOwner.get(to)
+  draftsByOwner.delete(to)
+  useBuilder.setState({ messageDraft: back?.messageDraft ?? null, itemDraft: back?.itemDraft ?? null })
 })
 
 useShards.subscribe((s, prev) => {

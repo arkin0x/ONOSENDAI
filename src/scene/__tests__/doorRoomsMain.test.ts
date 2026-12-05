@@ -216,6 +216,27 @@ describe('a DOOR made from MAKE in MAIN (review of #1147)', () => {
     }
   })
 
+  it('an item lined up over MAIN: the switch stands it down and takes its key away; switching back finds it as a draft', () => {
+    const was = { ...C().identity }
+    try {
+      openBagOnMake()
+      makeTile('key')
+      const key = forgeKey('Brass Key')
+      S().startDeployKey(key)
+      expect(C().placeAim).not.toBeNull()
+      expect(useBuilder.getState().active).toBe(false)
+      useCyberspace.setState({ identity: { pubkey: 'c3'.repeat(32), npub: 'npub-other' } })
+      expect(S().pending).toBeNull()
+      expect(C().placeAim).toBeNull()
+      expect(useBuilder.getState().itemDraft).toBeNull()
+      useCyberspace.setState({ identity: was })
+      expect(useBuilder.getState().itemDraft).toMatchObject({ type: 'key', key: { itemPubkey: key.itemPubkey } })
+    } finally {
+      useCyberspace.setState({ identity: was })
+      useBuilder.setState({ itemDraft: null, messageDraft: null })
+    }
+  })
+
   it('nothing is drawn in MAIN while nothing is being placed', () => {
     useShards.setState({ mine: [] })
     expect(roomsShown(false, null, null)).toBe(false)

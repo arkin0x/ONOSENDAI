@@ -29,7 +29,12 @@ import { useCyberspace } from '../../store/useCyberspace'
 ;(globalThis as { window?: unknown }).window ??= globalThis
 
 const chips = (m: Mounted): Host[] => m.all().filter((h) => typeof h.props.className === 'string' && (h.props.className as string).split(' ').includes('planechip'))
-const textOf = (h: Host): string => { const c = h.props.children; return Array.isArray(c) ? String(c[0]) : String(c) }
+/** What a chip says: its first child's text (the word, in its own span since the plates are centred by their ink). */
+const textOf = (h: Host): string => {
+  const c = h.props.children
+  const first = Array.isArray(c) ? c[0] : c
+  return typeof first === 'object' && first !== null ? String((first as { props: { children: unknown } }).props.children) : String(first)
+}
 const press = (h: Host): void => { (h.props.onPointerDown as (e: unknown) => void)({ preventDefault() {}, stopPropagation() {} }) }
 const CSS = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
 /** The first rule for exactly `sel`, its body. */

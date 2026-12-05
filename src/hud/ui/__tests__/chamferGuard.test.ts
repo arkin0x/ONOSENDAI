@@ -221,6 +221,12 @@ describe('the chamfer guard itself', () => {
     expect(checkCss([{ name: 'is.css', css: is }], utility)).toEqual([])
   })
 
+  it('takes a browser\'s own border off everything it outlines: no grey outset bevel under the ring (owner, 2026-12-05)', () => {
+    const ring = utility.css.slice(utility.css.indexOf('/* ---- RING'), utility.css.indexOf(')::before {'))
+    const body = ring.slice(ring.lastIndexOf('{'))
+    expect(body).toMatch(/\n\s*border: 0;/)
+  })
+
   it('keeps the diagonal as thick as the sides: the inset is the line width x (sqrt 2 - 1), and (2 - sqrt 2) in the inner box', () => {
     const k = /var\(--_b\) \* ([\d.]+)/.exec(utility.css)
     const inner = /var\(--border-w, 1px\) \* ([\d.]+)/.exec(utility.css)

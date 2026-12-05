@@ -6443,41 +6443,67 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   touch-action: none;
 }
 /* Back to the default view after a pan (hud/RecentreButton.tsx; arkinox, 2026-12-03):
- * under the compass and its plane chip, where the view menu opens, flush with
- * the compass's right edge; in the corner itself while the compass is away
- * (placing a shard). Fixed, so its coming and going moves nothing. A white
- * crosshair in the house chamfer, a ground like the plane chip's. */
+ * under the compass and its plane chip, where the view menu opens; in the
+ * corner itself while the compass is away (placing a shard). Fixed, so its
+ * coming and going moves nothing.
+ *
+ * A plate like the plane chip over it, so the column reads as one set (owner,
+ * 2026-12-05: "this target button has weird edges and no explanation.
+ * unacceptable"): the compass's width and edges, the chip's height, the same
+ * 6px gap the dock keeps, the chip's type, the HUD plate's line and ground
+ * (the compass's frame), the white crosshair over RECENTER and, with a
+ * mouse, the key (0) under the word as the chip prints P. The button's own
+ * outset border is off: the house chamfer's ring is the only line. */
 .recentre {
   position: fixed;
   top: var(--viewmenu-top);
   right: var(--compass-right);
   z-index: 10;
-  width: 40px;
-  height: 40px;
+  box-sizing: border-box;
+  width: var(--compass-size);
+  height: var(--planechip-h);
+  border: 0;
+  border-radius: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 3px;
   padding: 0;
+  margin: 0;
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  line-height: 1;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
   color: #fff;
-  --chamfer: 9px;
-  --border-c: rgba(255, 255, 255, 0.7);
-  --fill: rgba(6, 14, 22, 0.72);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  /* The HUD plate's line and ground, as the compass's frame over it has them. */
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: var(--hudplate-line);
+  --fill: var(--hudplate-fill);
   background: var(--fill);
   backdrop-filter: blur(6px);
   cursor: pointer;
   touch-action: none;
   pointer-events: auto;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9));
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
+.recentre__icon { flex: none; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); }
+.recentre__key { font-size: 7px; color: var(--dim); }
 /* A phone on its side: the pad's column starts right under the plane chip,
- * so the button stands to the left of the compass, its foot level with the
- * chip's, clear of both. */
+ * so the plate stands to the left of the compass, level with the chip,
+ * clear of both. */
 @media (max-height: 520px) {
-  .recentre { top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) - 40px); right: calc(var(--compass-right) + var(--compass-size) + 6px); }
+  .recentre { top: calc(12px + var(--compass-size) + 6px); right: calc(var(--compass-right) + var(--compass-size) + 6px); }
 }
 .recentre--high { top: 12px; right: var(--compass-right); }
-.recentre:active { --fill: rgba(255, 255, 255, 0.22); }
-.recentre:focus-visible { --border-w: 2px; --border-c: #fff; }
+.recentre:active { --fill: var(--hudplate-press); }
+.recentre:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .planechip--0 { --plane-c: var(--accent, #00e5ff); --plane-rgb: 0, 229, 255; }
 .planechip--1 { --plane-c: #c07dff; --plane-rgb: 192, 125, 255; }
 .planechip:active { --fill: linear-gradient(rgba(var(--plane-rgb), 0.4), rgba(var(--plane-rgb), 0.4)), rgba(6, 14, 22, 0.72); }
@@ -13235,6 +13261,13 @@ a.feed__act { text-decoration: none; }
 :root[style*="--demo-coach-h"] .instruments { top: calc(20px + var(--demo-coach-h)); }
 :root[style*="--demo-coach-c"] .compassdock { top: calc(20px + var(--demo-coach-c)); }
 :root[style*="--demo-coach-c"] .viewmenu { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
+/* RECENTER moves down with the compass and its chip, 6px under the chip as ever (hud/RecentreButton.tsx): beside the
+   compass on a phone on its side, in the corner itself while the compass is away. */
+:root[style*="--demo-coach-c"] .recentre { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
+@media (max-height: 520px) {
+  :root[style*="--demo-coach-c"] .recentre { top: calc(20px + var(--compass-size) + 6px + var(--demo-coach-c)); }
+}
+:root[style*="--demo-coach-c"] .recentre--high { top: calc(20px + var(--demo-coach-c)); }
 .demo {
   position: fixed;
   top: calc(8px + env(safe-area-inset-top, 0px));
@@ -18820,6 +18853,31 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
 .planeletter--1 { color: #c88bff; }
 .planechip { flex-direction: column; gap: 3px; font-size: 7.5px; letter-spacing: 0.1em; }
 .planechip__key { font-size: 7px; color: var(--dim); letter-spacing: 0.1em; }
+/* The words of a plate in the top right column (the plane chip, RECENTER) in its middle by their ink (owner,
+ * 2026-12-05: "i-space is not vertically centered as it should be"). A line's box is the font's ascent and descent,
+ * and capitals with no descender sit high in it: centred by their boxes, the word and its key read 1.5 to 2px high
+ * on a 44px plate. Each line is trimmed to its capitals (text-box), so the flex column centres what the eye sees;
+ * the gap is then the space between the capitals themselves. The letter spacing trails the last letter: the same
+ * width on the left keeps the word in the middle side to side. */
+.planechip__word,
+.planechip__key,
+.recentre__word,
+.recentre__key {
+  display: block;
+  padding-left: 0.1em;
+  text-box: trim-both cap alphabetic;
+}
+/* Trimmed, the gap is all the space between the lines: what the font's own spacing and the 3px gave before. */
+@supports (text-box: trim-both cap alphabetic) {
+  .planechip,
+  .recentre { gap: 6px; }
+}
+/* A key is for a keyboard: the chip's P and RECENTER's 0 printed with a mouse, never on a touch screen (after the line
+   rule above, which would show them again). */
+@media (hover: none), (pointer: coarse) {
+  .planechip__key,
+  .recentre__key { display: none; }
+}
 .viewmenu__plane { width: 100%; height: 44px; margin-bottom: 6px; }
 .hyper__btn--line {
   display: inline-flex;

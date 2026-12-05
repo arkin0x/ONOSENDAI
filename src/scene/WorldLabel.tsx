@@ -24,7 +24,7 @@ import { CREDIT_FADE, LABEL_GAP_PX, MARK_RECEDE_FLOOR, NAME_FADE, fadeShare, lab
 import { bearingDepth } from '../lib/bearing'
 import { headlampUniforms } from './headlamp'
 import { readGuards, setCoverWatch } from '../hooks/useCover'
-import { easeShare, meetsHud } from '../lib/labelClear'
+import { LABEL_HUD_AIR, LABEL_HUD_BACK_AIR, easeShare, farFromHud, meetsHud } from '../lib/labelClear'
 import type { Box } from '../lib/coverBand'
 
 /** How many labels are drawn: while any is, the HUD's boxes are measured for them (hooks/useCover 'labels'). */
@@ -41,24 +41,65 @@ type LaidOut = Object3D & { textRenderInfo?: { blockBounds?: ArrayLike<number> }
 const cornerScratch = new Vector3()
 
 /**
- * The box on screen, CSS pixels from the viewport's corner, of the text meshes given (those laid out),
- * from where they were last drawn; null when none is laid out or every corner is behind the eye.
+ * The box on screen, CSS pixels from the viewport's corner, of the text meshes given (those laid out), from where
+ * they were last drawn; null when none is laid out or every corner is behind the eye. Written into `out` when one is
+ * given, so a label measured every frame makes no garbage (review of #1140).
  */
-export function screenBoxOf(meshes: ReadonlyArray<Object3D | null>, camera: import('three').Camera, size: { width: number; height: number; left?: number; top?: number }): Box | null {
+export function screenBoxOf(meshes: ArrayLike<Object3D | null>, camera: import('three').Camera, size: { width: number; height: number; left?: number; top?: number }, out?: Box): Box | null {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
-  for (const m of meshes) {
+  for (let i = 0; i < meshes.length; i++) {
+    const m = meshes[i]
     const b = (m as LaidOut | null)?.textRenderInfo?.blockBounds
     // Measured faded out too (a faded line is hidden), so a label that gave way can tell when it is clear again.
     if (!m || !b) continue
-    for (const [x, y] of [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]]) {
-      cornerScratch.set(x, y, 0).applyMatrix4(m.matrixWorld).project(camera)
+    // Its four corners: bit 0 picks the right edge, bit 1 the top.
+    for (let c = 0; c < 4; c++) {
+      cornerScratch.set(c & 1 ? b[2] : b[0], c & 2 ? b[3] : b[1], 0).applyMatrix4(m.matrixWorld).project(camera)
       if (cornerScratch.z > 1) continue
       const sx = (size.left ?? 0) + ((cornerScratch.x + 1) / 2) * size.width
       const sy = (size.top ?? 0) + ((1 - cornerScratch.y) / 2) * size.height
-      left = Math.min(left, sx); right = Math.max(right, sx); top = Math.min(top, sy); bottom = Math.max(bottom, sy)
+      if (sx < left) left = sx
+      if (sx > right) right = sx
+      if (sy < top) top = sy
+      if (sy > bottom) bottom = sy
     }
   }
-  return left <= right && top <= bottom ? { left, top, right, bottom } : null
+  if (!(left <= right && top <= bottom)) return null
+  if (!out) return { left, top, right, bottom }
+  out.left = left; out.top = top; out.right = right; out.bottom = bottom
+  return out
+}
+
+/** One label's box, measured into each frame (labels draw one at a time). */
+const boxScratch: Box = { left: 0, top: 0, right: 0, bottom: 0 }
+/** Where a label's anchor stands on screen, each frame. */
+const spotScratch = new Vector3()
+/** How much a label may grow between two measures, CSS pixels, in its reach round its anchor (a zoom, a lift). */
+const REACH_SLACK = 48
+
+/**
+ * Whether the label `g` with lines `meshes` stands against the HUD now (lib/labelClear.ts), `was` whether it did last
+ * frame (it needs more air to come back than to give way). `reach` holds how far from its anchor it last reached on
+ * screen: a label whose anchor is farther than that from every HUD box is not measured at all.
+ */
+function againstHud(g: Object3D, meshes: ArrayLike<Object3D | null>, state: RootState, was: boolean, reach: { current: number }): boolean {
+  const hud = readGuards()
+  if (hud.length === 0) return false
+  const camera = state.camera as unknown as import('three').Camera
+  const size = state.size
+  spotScratch.setFromMatrixPosition(g.matrixWorld).project(camera)
+  const air = was ? LABEL_HUD_BACK_AIR : LABEL_HUD_AIR
+  if (spotScratch.z <= 1) {
+    const x = size.left + ((spotScratch.x + 1) / 2) * size.width
+    const y = size.top + ((1 - spotScratch.y) / 2) * size.height
+    if (farFromHud(x, y, reach.current + air + REACH_SLACK, hud)) return false
+    const box = screenBoxOf(meshes, camera, size, boxScratch)
+    if (!box) return false
+    reach.current = Math.max(x - box.left, box.right - x, y - box.top, box.bottom - y)
+    return meetsHud(box, hud, air)
+  }
+  const box = screenBoxOf(meshes, camera, size, boxScratch)
+  return !!box && meetsHud(box, hud, air)
 }
 
 /**
@@ -239,6 +280,11 @@ export function WorldLabel({
   const parentTurn = useMemo(() => new Quaternion(), [])
   // How much of it shows where it stands against the HUD: 1 clear, 0 against a control, eased between.
   const hud = useRef(1)
+  /** Whether it stood against the HUD last frame, and how far it reached round its anchor on screen when last measured. */
+  const against = useRef(false)
+  const reachOnScreen = useRef(Infinity)
+  /** Its lines, in one array for the measure (filled each frame, never made again). */
+  const lines = useMemo<Array<Object3D | null>>(() => [null, null, null], [])
   /** The HUD share last put on its lines, so a label clear of the HUD costs nothing frame to frame. */
   const hudShown = useRef(1)
   useEffect(labelUp, [])
@@ -292,15 +338,19 @@ export function WorldLabel({
       // would leave the last shrunk offset (review of #518).
       inner.current.position.set((offsetPx[0] / px) * near, (offsetPx[1] / px) * near, 0)
     }
-    // Against the HUD on screen it gives way (lib/labelClear.ts), measured where it was last drawn: a frame behind,
-    // which an ease of a tenth of a second hides.
-    const hudBoxes = readGuards()
-    const box = hudBoxes.length > 0 ? screenBoxOf([line.current, second.current, caption.current], state.camera as unknown as import('three').Camera, state.size) : null
-    hud.current = easeShare(hud.current, box && meetsHud(box, hudBoxes) ? 0 : 1, dt)
-    const away = hud.current
     // Far off a name fades, its credit line first (lib/markerSize.ts fadeShare).
-    if (recede === 'name' || recede === 'credit') {
-      const own = recede === 'name' ? fadeShare(depth, reach, NAME_FADE[0], NAME_FADE[1]) : fadeShare(depth, reach, CREDIT_FADE[0], CREDIT_FADE[1])
+    const receding = recede === 'name' || recede === 'credit'
+    const own = !receding ? 1 : recede === 'name' ? fadeShare(depth, reach, NAME_FADE[0], NAME_FADE[1]) : fadeShare(depth, reach, CREDIT_FADE[0], CREDIT_FADE[1])
+    // Against the HUD on screen it gives way (lib/labelClear.ts), measured where it was last drawn: a frame behind,
+    // which an ease of a tenth of a second hides. One hidden for its own reasons (put away, faded with distance) is
+    // not measured: it keeps what it last knew.
+    if (g.visible && own * (fade?.current ?? 1) > 0) {
+      lines[0] = line.current; lines[1] = second.current; lines[2] = caption.current
+      against.current = againstHud(g, lines, state, against.current, reachOnScreen)
+    }
+    hud.current = easeShare(hud.current, against.current ? 0 : 1, dt)
+    const away = hud.current
+    if (receding) {
       const level = (fade?.current ?? 1) * away
       fadeTo(line.current, opacity, own * level)
       fadeTo(second.current, opacity, own * level)

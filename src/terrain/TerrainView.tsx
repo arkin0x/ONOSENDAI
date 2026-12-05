@@ -51,7 +51,7 @@ import { tileUrl } from '../lib/terrain/tiles'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { noCallout } from '../hooks/useRepeatable'
-import { useGuard } from '../hooks/useCover'
+import { remeasureCovers, useGuard } from '../hooks/useCover'
 import { keepHintPlaced } from './hintRoom'
 import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
@@ -103,6 +103,13 @@ export const HINT_STEPS = [
   'Mine a block: tap or click it (Q).',
   'Place it back: PLACE, or right click (E).',
   'Open your bag: the last slot of the bar (I).',
+] as const
+
+/** Each step in a few words, for the bottom row's free columns on a short screen (terrain/hintRoom.ts 'row'). */
+export const HINT_SHORT = [
+  'Mine a block',
+  'Place it back',
+  'Open the BAG',
 ] as const
 
 /** The chunk you stand in, or null. */
@@ -932,7 +939,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const hintGuard = useGuard()
   // Its slot, placed on a short screen in the clear room at the top between the stack and the right column (hintRoom.ts).
   const hintPlaced = useRef<(() => void) | null>(null)
-  const hintSlot = useCallback((el: HTMLDivElement | null) => { hintPlaced.current?.(); hintPlaced.current = el ? keepHintPlaced(el) : null }, [])
+  const hintSlot = useCallback((el: HTMLDivElement | null) => { hintPlaced.current?.(); hintPlaced.current = el ? keepHintPlaced(el, remeasureCovers) : null }, [])
   // The bag open: on a phone it covers the screen as the menu does (styles.css .is-bag; App's crowded hides the rest).
   const bag = useTerrain((st) => st.sheet)
   // The pad put away (on a phone the open chat takes its column, usePad): PLACE, SURVEY, the hotbar, the steps and the
@@ -1013,7 +1020,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
             <button className="prize-strip__btn" onClick={recordBack} aria-keyshortcuts="T" title="Back to the blueprint tool (T)">BACK<Key desktop>T</Key></button>
           </span>
         ) : here.length > 0 ? <PrizeStrip here={here} /> : !loading && hint < HINT_DONE && !touring && !demo && (
-          <span ref={hintGuard} className="terrain-hint__box"><span className="terrain-hint__step">{hint + 1} of 3</span>{HINT_STEPS[hint]}</span>
+          <span ref={hintGuard} className="terrain-hint__box"><span className="terrain-hint__step">{hint + 1} of 3</span><span className="terrain-hint__words">{HINT_STEPS[hint]}</span><span className="terrain-hint__short" aria-hidden>{HINT_SHORT[hint]}</span></span>
         )}
       </div>
 

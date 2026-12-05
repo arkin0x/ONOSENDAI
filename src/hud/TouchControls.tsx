@@ -311,7 +311,7 @@ export function TouchControls(): JSX.Element {
   const opsRef = useCover('bottom', true, { markers: false, guard: true, folds: OPS_FOLDS })
   // JUMP and DOWN, and VIEW's bottom row: HUD a scene label fades against and an edge marker keeps clear of (useGuard).
   const sideGuard = useGuard()
-  const viewRowGuard = useGuard()
+  const viewRowGuard = useGuard(true, true)
   const proof = useCyberspace((s) => s.proof)
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)

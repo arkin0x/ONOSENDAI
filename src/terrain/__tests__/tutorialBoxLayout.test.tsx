@@ -6,10 +6,15 @@
  * touches none of the cross (and the air round it), the top-left stack, the compass, the tools, the right column, the
  * walk pad, the hotbar or the bottom row, with each of the three steps in it.
  *
+ * And it never moves while a step shows (review of #1140): the top-left stack's chips come and go (who is here shows
+ * "…" while it looks and then goes; NEARBY comes when someone is), and the box stands where it stood through all of
+ * it: entered with CHAIN and who is here scanning, who is here gone, then NEARBY and who is here both up, at their
+ * widest. A stack too wide for any room at the top sends the box to the bottom row's middle, still touching nothing.
+ *
  * TERRAIN is drawn as the app draws it (TerrainScreen: the tools, the hotbar, the bottom row, the cross and the step
- * box, server-rendered), with the top-left stack (CHAIN and the presence chip, HYPERSPACE RETRYING, the fold arrow) and
- * the compass in their own markup and classes, the walk pad and JUMP and DOWN likewise, and the app's own stylesheet,
- * in headless Chromium. The box's room on a short screen is measured in the page by the app's own code
+ * box, server-rendered), with the top-left stack (CHAIN at its real width, the count chips, HYPERSPACE RETRYING, the
+ * fold arrow) and the compass in their own markup and classes, the walk pad and JUMP and DOWN likewise, and the app's
+ * own stylesheet, in headless Chromium. The box's room on a short screen is measured in the page by the app's own code
  * (terrain/hintRoom.ts placeHint, built for the page). Nothing is fetched. With TUTBOX_SHOTS=<dir>, a screenshot of
  * each size is saved there.
  *
@@ -36,6 +41,7 @@ vi.mock('zustand', async (importOriginal) => {
 })
 
 import { HINT_STEPS, TerrainScreen } from '../TerrainView'
+import { RETICLE_AIR } from '../hintRoom'
 import { useTerrain } from '../../store/useTerrain'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
 
@@ -46,15 +52,22 @@ const HAVE_CHROMIUM = (() => { try { return existsSync(chromium.executablePath()
 if (!HAVE_CHROMIUM) console.warn('tutorialBoxLayout: Playwright Chromium is not installed here; the layout test is skipped')
 const SHOTS = process.env.TUTBOX_SHOTS ?? null
 
+/** An icon as lucide draws one, `n` pixels square. */
+const icon = (cls: string, n: number): string => `<svg class="${cls}" width="${n}" height="${n}" viewBox="0 0 24 24" aria-hidden="true"></svg>`
+/** CHAIN as hud/ChainExplorer.tsx draws it: the link icon, the word, the fill bar, the LIVE dot and the chevron. */
+const CHAIN = (style = ''): string => `<button type="button" class="explorer__toggle explorer__toggle--compact chamfered is-ok"${style ? ` style="${style}"` : ''}>`
+  + `${icon('explorer__icon', 13)}<span class="aheadchip__words">CHAIN</span><span class="explorer__bar"><i style="transform:scaleX(0.6)"></i></span><span class="livedot livedot--live"></span>${icon('explorer__chev', 12)}</button>`
+/** NEARBY with a count and new arrivals (hud/NearbyChip.tsx), at its widest. */
+const NEARBY = `<button type="button" class="statchip statchip--nearby chamfered">${icon('', 13)}<span class="statchip__n">15</span><span class="statchip__plus">+3</span></button>`
+/** Who is here (hud/PresenceChip.tsx), saying `n`: "…" while it looks. */
+const PRESENCE = (n: string): string => `<div class="statchip-wrap" role="status"><button type="button" class="statchip statchip--presence chamfered">${icon('', 13)}<span class="statchip__n">${n}</span></button></div>`
+
 /**
- * The top-left stack as the app draws it in TERRAIN with no relay answering: CHAIN with the presence chip beside it,
- * HYPERSPACE RETRYING under them, the fold arrow (App.tsx .instruments, hud/ChipFold.tsx).
+ * The top-left stack as the app draws it in TERRAIN (App.tsx .instruments, hud/ChipFold.tsx): the status row holding
+ * `row`, HYPERSPACE RETRYING under it, the fold arrow.
  */
-const STACK = '<div class="instruments instruments--shown">'
-  + '<div class="statusrow">'
-  + '<button type="button" class="explorer__toggle explorer__toggle--compact hudnotice chamfered"><span class="hudplate chamfered"></span><span class="explorer__label">CHAIN</span><span class="explorer__meter" style="display:inline-block;width:34px;height:4px"></span></button>'
-  + '<button type="button" class="statchip statchip--presence chamfered"><span class="hudplate chamfered"></span><span>··</span></button>'
-  + '</div>'
+const STACK = (row: string): string => '<div class="instruments instruments--shown">'
+  + `<div class="explorer"><div class="explorer__chiprow statusrow">${row}</div></div>`
   + '<div class="explorer linescrub"><button type="button" class="hudnotice hudnotice--warn chamfered linescrub__chip"><span class="hudnotice__text">HYPERSPACE RETRYING</span></button></div>'
   + '<button type="button" class="chipfold" aria-label="Fold the chips"><span class="chipfold__plate hudplate chamfered"><span class="chipfold__body">&lt;</span></span></button>'
   + '</div>'
@@ -64,9 +77,9 @@ const COMPASS = '<div class="compassdock"><div class="compass-3d compass-3d--tap
 const PAD = '<div><div class="touchpad touchpad--mode-walk touchpad--terrain"><span class="walkstick-slot"><div class="walkstick-home is-terrain"><span class="walkstick-home__word">MOVE</span></div></span></div></div>'
   + '<div><div class="walkside"><button class="touchpad__key touchpad__key--jump"><span class="touchpad__sub">JUMP</span></button><button class="touchpad__key touchpad__key--down"><span class="touchpad__sub">DOWN</span></button></div></div>'
 
-const page = (screen: string, room: string): string => '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
+const page = (screen: string, room: string, row: string): string => '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
   + `<style>${CHAMFER}\n${CSS}\nbody{background:linear-gradient(160deg,#0a2a3a,#03070c)}</style></head>`
-  + `<body><div class="app">${STACK}${COMPASS}${PAD}${screen}`
+  + `<body><div class="app">${STACK(row)}${COMPASS}${PAD}${screen}`
   + '<button type="button" class="hamburger-menu" aria-label="Show panels"><span class="hamburger-menu__bars"></span></button></div>'
   + `<script>${room}</script></body></html>`
 
@@ -75,19 +88,21 @@ const SIZES: Array<[string, number, number, boolean]> = [
   ['412x915', 412, 915, true], ['360x800', 360, 800, true], ['1280x800', 1280, 800, false],
 ]
 
-/** Everything the box must not touch, by name: the HUD's parts, and the cross with 20px of air round it. */
+/** Everything the box must not touch, by name: the HUD's parts, and the cross with RETICLE_AIR round it. */
 const HUD: Record<string, string> = {
   stack: '.instruments button, .instruments .hudnotice, .instruments .chipfold__plate',
   compass: '.compassdock .compass-3d',
   tools: '.terrain-tools > *',
   hotbar: '.terrain-hotbar',
-  row: '.terraindock > *',
+  // Every cell of the bottom row but the two columns held empty for HOP HERE (STOP's column counts: STOP comes and goes).
+  row: '.terraindock > :not(.terraindock__cell--back)',
   pad: '.touchpad',
   side: '.walkside > *',
   menu: '.hamburger-menu',
 }
 
-interface Seen { box: [number, number, number, number] | null; hits: string[]; lines: number }
+type Rect = [number, number, number, number]
+interface Seen { box: Rect | null; hits: string[]; lines: number; room: string | null }
 
 let browser: Browser | null = null
 const screens: string[] = []
@@ -106,47 +121,97 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => { await browser?.close() })
 
-async function look(screen: string, w: number, h: number, touch: boolean, shot: string | null): Promise<Seen> {
+/** What the page's step box touches now, where it stands, how many lines its words take and the room it is in. */
+function measureBox(arg: { hud: Record<string, string>; air: number }): Seen {
+  const shown = (e: Element): boolean => { const s = getComputedStyle(e); const b = e.getBoundingClientRect(); return s.display !== 'none' && s.visibility !== 'hidden' && b.width > 0 && b.height > 0 }
+  const slot = document.querySelector<HTMLElement>('.terrain-hint')
+  const el = document.querySelector('.terrain-hint__box')
+  const roomNow = innerHeight <= 520 ? slot?.dataset.room ?? null : null
+  if (!el || !shown(el)) return { box: null, hits: [], lines: 0, room: roomNow }
+  const b = el.getBoundingClientRect()
+  const meet = (r: { left: number; top: number; right: number; bottom: number }): boolean => b.left < r.right && r.left < b.right && b.top < r.bottom && r.top < b.bottom
+  const hits: string[] = []
+  for (const [name, sel] of Object.entries(arg.hud)) for (const e of document.querySelectorAll(sel)) if (shown(e) && meet(e.getBoundingClientRect())) hits.push(`${name} ${String(e.className).split(' ')[0]}`)
+  const cross = document.querySelector('.terrain-crosshair')?.getBoundingClientRect()
+  if (cross && meet({ left: cross.left - arg.air, top: cross.top - arg.air, right: cross.right + arg.air, bottom: cross.bottom + arg.air })) hits.push('the cross')
+  if (b.left < 0 || b.top < 0 || b.right > innerWidth || b.bottom > innerHeight) hits.push('off the screen')
+  // The words on show: the short ones in the row, else the full ones.
+  const short = el.querySelector('.terrain-hint__short')
+  const words = short && getComputedStyle(short).display !== 'none' ? short : el.querySelector('.terrain-hint__words')
+  const range = document.createRange()
+  range.selectNodeContents(words as Node)
+  const lines = new Set([...range.getClientRects()].filter((r) => r.height > 2).map((r) => Math.round(r.top))).size
+  return { box: [b.left, b.top, b.right, b.bottom], hits, lines, room: roomNow }
+}
+
+/**
+ * Opens a page at `w` by `h` with `screen` and the stack's row holding `row`, then runs each of `then` in turn (a change
+ * to the stack, and the app measuring again), measuring the box at the start and after each.
+ */
+async function look(screen: string, w: number, h: number, touch: boolean, row: string, then: string[], shot: string | null): Promise<Seen[]> {
   const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
   try {
     const tab = await ctx.newPage()
     await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
-    await tab.setContent(page(screen, room))
+    await tab.setContent(page(screen, room, row))
     await tab.waitForFunction(() => document.documentElement.dataset.placed === '1')
-    const seen = await tab.evaluate((hud) => {
-      const shown = (e: Element): boolean => { const s = getComputedStyle(e); const b = e.getBoundingClientRect(); return s.display !== 'none' && s.visibility !== 'hidden' && b.width > 0 && b.height > 0 }
-      const el = document.querySelector('.terrain-hint__box')
-      if (!el || !shown(el)) return { box: null, hits: [], lines: 0 }
-      const b = el.getBoundingClientRect()
-      const meet = (r: { left: number; top: number; right: number; bottom: number }): boolean => b.left < r.right && r.left < b.right && b.top < r.bottom && r.top < b.bottom
-      const hits: string[] = []
-      for (const [name, sel] of Object.entries(hud)) for (const e of document.querySelectorAll(sel)) if (shown(e) && meet(e.getBoundingClientRect())) hits.push(`${name} ${String(e.className).split(' ')[0]}`)
-      const cross = document.querySelector('.terrain-crosshair')?.getBoundingClientRect()
-      if (cross && meet({ left: cross.left - 20, top: cross.top - 20, right: cross.right + 20, bottom: cross.bottom + 20 })) hits.push('the cross')
-      if (b.left < 0 || b.top < 0 || b.right > innerWidth || b.bottom > innerHeight) hits.push('off the screen')
-      const words = el.lastChild as Node
-      const range = document.createRange()
-      range.selectNodeContents(words)
-      const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size
-      return { box: [b.left, b.top, b.right, b.bottom] as [number, number, number, number], hits, lines }
-    }, HUD)
+    const arg = { hud: HUD, air: RETICLE_AIR }
+    const seen = [await tab.evaluate(measureBox, arg)]
     if (shot) await tab.screenshot({ path: shot })
+    for (const step of then) {
+      await tab.evaluate((js) => { new Function(js)(); (window as unknown as { HintRoom: { placeHint: (e: Element) => void } }).HintRoom.placeHint(document.querySelector('.terrain-hint')!) }, step)
+      seen.push(await tab.evaluate(measureBox, arg))
+    }
     return seen
   } finally {
     await ctx.close()
   }
 }
 
+/** Who is here stops looking and goes; then NEARBY and who is here come, both at their widest. */
+const PRESENCE_GOES = "document.querySelector('.statchip-wrap').remove()"
+const BOTH_COME = `document.querySelector('.statusrow').insertAdjacentHTML('beforeend', ${JSON.stringify(NEARBY + PRESENCE('12'))})`
+
 describe.skipIf(!HAVE_CHROMIUM)('the first visit\'s step box in a real browser', () => {
   for (const [name, w, h, touch] of SIZES) {
-    it(`${name}: each step's box shows, on the screen, touching nothing of the HUD and clear of the cross`, async () => {
+    it(`${name}: each step's box shows, on the screen, touching nothing of the HUD, clear of the cross, and never moves as the chips come and go`, async () => {
       for (const [i, screen] of screens.entries()) {
-        const seen = await look(screen, w, h, touch, SHOTS && i === 0 ? `${SHOTS}/after-test-${name}.png` : null)
-        expect(seen.box, `step ${i + 1}`).not.toBeNull()
-        expect(seen.hits, `step ${i + 1} at ${JSON.stringify(seen.box)}`).toEqual([])
-        // Whole words on few lines: never a sliver of a column.
-        expect(seen.lines, `step ${i + 1}`).toBeLessThanOrEqual(4)
+        const all = await look(screen, w, h, touch, CHAIN() + PRESENCE('…'), [PRESENCE_GOES, BOTH_COME], SHOTS && i === 0 ? `${SHOTS}/after-test-${name}.png` : null)
+        for (const [j, seen] of all.entries()) {
+          const at = `step ${i + 1}, ${['who is here looking', 'who is here gone', 'NEARBY and who is here up'][j]}`
+          expect(seen.box, at).not.toBeNull()
+          expect(seen.hits, `${at} at ${JSON.stringify(seen.box)} in ${seen.room}`).toEqual([])
+          // Whole words on few lines: never a sliver of a column; in the row, a line or two.
+          expect(seen.lines, at).toBeLessThanOrEqual(seen.room === 'row' ? 2 : 4)
+          // Where it stood when the step showed.
+          expect(seen.box, at).toEqual(all[0].box)
+        }
       }
-    }, 60_000)
+    }, 90_000)
   }
+
+  for (const [name, w, h, touch] of SIZES.filter(([, , h]) => h <= 520)) {
+    it(`${name}: a stack wider than any room at the top sends the box to the bottom row's middle, touching nothing`, async () => {
+      for (const [i, screen] of screens.entries()) {
+        const [seen] = await look(screen, w, h, touch, CHAIN('width:420px') + NEARBY + PRESENCE('12'), [], null)
+        expect(seen.room, `step ${i + 1}`).toBe('row')
+        expect(seen.hits, `step ${i + 1} at ${JSON.stringify(seen.box)}`).toEqual([])
+        expect(seen.lines, `step ${i + 1}`).toBeLessThanOrEqual(2)
+      }
+    }, 90_000)
+  }
+
+  it('CHAIN is drawn at its real width here (about 140px, as the app draws it)', async () => {
+    const ctx = await browser!.newContext({ viewport: { width: 640, height: 360 }, hasTouch: true, isMobile: true })
+    try {
+      const tab = await ctx.newPage()
+      await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+      await tab.setContent(page(screens[0], room, CHAIN() + NEARBY + PRESENCE('12')))
+      const widths = await tab.evaluate(() => [...document.querySelectorAll('.statusrow > *')].map((e) => Math.round(e.getBoundingClientRect().width)))
+      expect(widths[0]).toBeGreaterThanOrEqual(125)
+      expect(widths[1]).toBeGreaterThanOrEqual(50)
+    } finally {
+      await ctx.close()
+    }
+  }, 30_000)
 })

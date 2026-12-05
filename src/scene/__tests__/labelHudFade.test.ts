@@ -62,3 +62,14 @@ describe('a scene label\'s box on screen', () => {
     expect(meetsHud(box, [far])).toBe(false)
   })
 })
+
+describe('measured every frame without garbage', () => {
+  it('writes the box into the one it is given, and gives that same box back', () => {
+    const out = { left: 0, top: 0, right: 0, bottom: 0 }
+    const lines = [line(0, 0, 0, 4, 0.5), null, null]
+    const got = screenBoxOf(lines, camera(), size, out)
+    expect(got).toBe(out)
+    expect(out.left).toBeCloseTo(320, 0)
+    expect(screenBoxOf([null, null, null], camera(), size, out)).toBeNull()
+  })
+})

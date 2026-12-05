@@ -19108,10 +19108,13 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
   .app:has(.terrainview):not(:has(.hud__col)) .terrainview .terrain-hint { bottom: calc(var(--tools-bottom) + 158px); right: 16px; }
 }
 /* A short screen (under 521px tall: a phone on its side, a short window): no room over the walk pad and under the
-   cross, so the steps stand at the top, in the clear room between the top-left stack and the right column, measured
-   (terrain/hintRoom.ts --hint-l, --hint-r, --hint-t; owner, 2026-12-05: at 640x360 and 568x320 the box stood over
-   HYPERSPACE RETRYING, the back button and the stack's fold arrow). Narrow room, the step's count over its words. The
-   RECORD and prize strips keep their place over the walk pad. */
+   cross, so the steps stand in clear room measured by terrain/hintRoom.ts (owner, 2026-12-05: at 640x360 and 568x320
+   the box stood over HYPERSPACE RETRYING, the back button and the stack's fold arrow). data-room says where:
+   'top', between the top-left stack (at its widest) and the right column, the step's count over its words when the
+   room is narrow; 'row', the bottom row's two columns held for HOP HERE, the count over the step's short words;
+   'none', out of sight. The RECORD and
+   prize strips keep their place over the walk pad. */
+.terrain-hint__short { display: none; }
 @media (max-height: 520px) {
   .app .terrainview .terrain-hint:has(> .terrain-hint__box) {
     top: var(--hint-t, 12px);
@@ -19123,9 +19126,17 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
     container: terrain-hint / inline-size;
   }
   .app .terrainview .terrain-hint__box { max-width: 100%; }
+  /* Not measured yet, or no clear room: out of sight, never over anything. */
+  .app .terrainview .terrain-hint:not([data-room='top'], [data-room='row']):has(> .terrain-hint__box) { visibility: hidden; }
+  .app .terrainview .terrain-hint[data-room='row']:has(> .terrain-hint__box) { height: var(--hint-h, 44px); align-items: center; }
+  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__box { display: block; width: 100%; padding: 3px 6px; font-size: 10px; line-height: 1.2; }
+  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__step { display: block; font-size: 8px; line-height: 10px; }
+  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__short { display: inline; }
+  /* The full words stay for a screen reader. */
+  .app .terrainview .terrain-hint[data-room='row'] .terrain-hint__words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @container terrain-hint (max-width: 320px) {
-  .terrain-hint__box { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .terrain-hint:not([data-room='row']) > .terrain-hint__box { flex-direction: column; align-items: flex-start; gap: 2px; }
 }
 
 /* A desktop: no thumb buttons. The stick's box, JUMP and DOWN, PLACE, SMASH and SURVEY give way (the keys and the mouse

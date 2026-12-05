@@ -72,7 +72,7 @@ export const MAKE_TILES: readonly MakeTile[] = [
   { id: 'chest', word: 'CHEST', kind: 'chest', title: 'Place a chest, then seal a message, a shard or an item in it' },
   { id: 'door', word: 'DOOR', title: 'Place a door: whatever you place in its red cube at its height is sealed to it' },
   { id: 'seed', word: 'SEED', kind: 'seed', title: 'Pick a DNA, see what it grows, and plant it where you aim' },
-  { id: 'blueprint', word: 'BLUEPRINT', kind: 'blueprint', title: 'A blueprint: an air gapped build that compiles into a prize when smashed', teaching: false },
+  { id: 'blueprint', word: 'BLUEPRINT', kind: 'blueprint', title: 'Blueprint: an air gapped build that compiles into a prize when smashed', teaching: false },
 ]
 
 /** The line over the grid with nothing to say. */

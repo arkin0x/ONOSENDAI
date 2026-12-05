@@ -8,7 +8,8 @@
  * reaches a relay: every request off this machine is refused, every socket is answered here, and nothing is published.
  *
  * Usage: start the dev server (node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5391), then
- *   SHOTS=<dir> TAG=<before|after> node scripts/scan-height-shots.mjs [http://127.0.0.1:5391/]
+ *   SHOTS=<dir> TAG=<before|after> [STATES=1] node scripts/scan-height-shots.mjs [http://127.0.0.1:5391/]
+ * With STATES=1, also a scan running, a HOSAKA height (price and pay terms) and plain VIEW with HOSAKA's mark.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -68,6 +69,23 @@ for (const size of SIZES) {
   for (const p of found.parts) console.log(`  ${p.sel} ${p.shown ? `at ${p.l},${p.t} to ${p.r},${p.b}` : 'NOT SHOWN'}`)
   if (!found.parts.some((p) => p.sel === '.scanorbs__step')) console.log('  .scanorbs__step NOT DRAWN')
   await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}.png`) })
+  if (process.env.STATES) {
+    // The other faces, set in the stores (nothing is computed or bought): a local scan running, then a height HOSAKA
+    // computes with its price and the pay terms, then plain VIEW while HOSAKA computes (its mark over the visor).
+    const set = async (body) => { await page.evaluate(async (body) => { const m = (p) => import(/* @vite-ignore */ p); await (0, eval)(`(async (m) => { ${body} })`)(m) }, body); await sleep(900) }
+    await set(`const sc = (await m('/src/store/useScan.ts')).useScan; const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace
+      sc.getState().setHeight(13); sc.setState({ job: { at: cs.getState().cursor, plane: 0, height: 13, route: 'local', startedAt: Date.now() - 4000, estSeconds: 10, asking: false } })`)
+    await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}-running.png`) })
+    await set(`const sc = (await m('/src/store/useScan.ts')).useScan; const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace
+      sc.setState({ job: null, result: null })
+      const s = cs.getState()
+      cs.setState({ cloud: { ...s.cloud, status: 'idle', job: null, limits: { max_hop_height: 30, max_sidestep_height: 31, hop_min_msats: 1000, deposit_min_msats: 1000, deposit_max_msats: 10000000, invoice_ttl_seconds: 600 }, provider: { version: 1, name: 'HOSAKA', pricing: { hop: [], region_key: [{ max_height: 24, sats: 21, est_time: 'about 1 min', est_seconds: 60 }, { max_height: 30, sats: 900, est_time: 'about 10 min', est_seconds: 600 }] } } }, cloudPrefs: { ...s.cloudPrefs, mode: 'ask' } })
+      sc.getState().setHeight(22)`)
+    await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}-hosaka.png`) })
+    await set(`const sc = (await m('/src/store/useScan.ts')).useScan; const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace
+      sc.getState().setHeight(13); sc.getState().exit(true); cs.setState({ cloud: { ...cs.getState().cloud, status: 'computing' } })`)
+    await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}-view-hosaka-mark.png`) })
+  }
   await ctx.close()
 }
 await browser.close()

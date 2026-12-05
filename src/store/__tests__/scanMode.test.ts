@@ -233,10 +233,11 @@ describe('the height', () => {
     expect(out).toContain('>HOSAKA<')
     const orb = button(out, /^Scan for/)
     expect(orb).toMatch(/scanorb__word[^>]*>SCAN<.*scanorb__sats[^>]*>21 SATS<.*>SPACE</)
-    // No price yet: the button is disabled and Space does nothing, so no SPACE.
+    expect(orb).toContain('<span class="scanorb__key">')
+    // No price yet: the button is disabled and Space does nothing, so SPACE is kept in its corner, unseen.
     const limits = S().cloud
     useCyberspace.setState({ cloud: { ...limits, provider: null } })
-    expect(key(button(html(), /^Scan$/))).toBeNull()
+    expect(button(html(), /^Scan$/)).toMatch(/<span class="scanorb__key is-off"><kbd class="terrain-key terrain-key--desktop">SPACE<\/kbd><\/span>/)
     useCyberspace.setState({ cloud: limits })
     expect(out).not.toMatch(/>(DEVICE|HOSAKA) MAX</)
     // At the top: why up stops, on the label's last line; no . on up.
@@ -281,7 +282,7 @@ describe('the height', () => {
     const row = (out: string): string => out.slice(0, out.indexOf('<div class="scanorbs__line'))
       // What changes inside them (the words, the disabled state, the orb's own look) is not where they are.
       .replace(/>[^<]*</g, '><').replace(/ (disabled|title|aria-label)="[^"]*"/g, '').replace(/ disabled=""/g, '')
-      .replace(/class="scanorb chamfered[^"]*"/g, 'class="scanorb chamfered"').replace(/<kbd[^>]*><\/kbd>/g, '')
+      .replace(/class="scanorb chamfered[^"]*"/g, 'class="scanorb chamfered"').replace(/ is-off/g, '').replace(/<kbd[^>]*><\/kbd>/g, '')
       .replace(/<span class="scanorbs__tag"><\/span>/g, '').replace(/<span class="scanorb__sats"><\/span>/g, '')
     SC().enter()
     cloudOn(true, 'ask')
@@ -312,10 +313,11 @@ describe('the height', () => {
     useScan.setState({ result: { kind: 'failed', height: 13, message: 'HOSAKA could not take the job right now because its queue is full. Try again in a few minutes or scan a lower height here.' } })
     states.error = html()
     useScan.setState({ result: null })
-    // While a scan runs, Space does nothing (X cancels): no SPACE on the button; idle and armed, SPACE.
-    const orbKey = (out: string): boolean => /<button[^>]*class="scanorb chamfered[^"]*"[^>]*>(?:(?!<\/button>).)*<kbd[^>]*>SPACE<\/kbd>/.test(out)
-    for (const k of ['scanning', 'asking', 'hosaka']) expect(orbKey(states[k]), k).toBe(false)
-    for (const k of ['idle', 'confirm', 'result']) expect(orbKey(states[k]), k).toBe(true)
+    // While a scan runs, Space does nothing (X cancels): SPACE unseen in its corner; idle and armed, seen. Always there,
+    // so SCAN's word never moves.
+    const orbKey = (out: string): string => /<button[^>]*class="scanorb chamfered[^"]*"[^>]*>(?:(?!<\/button>).)*<span class="(scanorb__key[^"]*)"><kbd[^>]*>SPACE<\/kbd>/.exec(out)?.[1] ?? ''
+    for (const k of ['scanning', 'asking', 'hosaka']) expect(orbKey(states[k]), k).toBe('scanorb__key is-off')
+    for (const k of ['idle', 'confirm', 'result']) expect(orbKey(states[k]), k).toBe('scanorb__key')
     // One slot in every state, the same element, empty or not.
     for (const out of Object.values(states)) expect(slot(out).count).toBe(1)
     expect(slot(states.idle).text).toBe('')

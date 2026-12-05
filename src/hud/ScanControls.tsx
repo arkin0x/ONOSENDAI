@@ -41,11 +41,13 @@
  * a mouse the old column stood over the row. The hotbar stands down while
  * SCAN is on (terrain/Hotbar.tsx ViewHotbar), so its band is free and the
  * same size at every width: down, the height, up, and the SCAN button under
- * the SCAN visor, on the row's columns, so turning SCAN on or off moves
- * nothing. The status line stands on NUDGE's row between GOAL and the visor
+ * the SCAN visor, on the row's own nine columns, so turning SCAN on or off
+ * moves nothing. SCAN itself is lit, solid purple with dark words like the
+ * lit VIEW under it, so it never reads as the visor's switched-off twin. The status line stands on NUDGE's row between GOAL and the visor
  * (the fly buttons are not shown in SCAN), the pay terms between the two
  * rows. The house chamfer; the keys printed as the row prints them (boxed,
- * in the corner, with a mouse only), and only while the key does something.
+ * in the corner, with a mouse only); , and . only while the key does
+ * something, SPACE kept in its corner unseen, so SCAN's word never moves.
  */
 
 import { useEffect, useState } from 'react'
@@ -255,8 +257,9 @@ function ScanDock(): JSX.Element {
       >
         <span className="scanorb__word">{word}</span>
         {orbSats && <span className="scanorb__sats">{orbSats}</span>}
-        {/* Space does nothing while a scan runs (X cancels) or where the button is disabled. */}
-        {!job && !goDisabled && <Key desktop>SPACE</Key>}
+        {/* Space does nothing while a scan runs (X cancels) or where the button is disabled: SPACE keeps its corner
+            then, unseen, so the word never moves. */}
+        <span className={`scanorb__key${job || goDisabled ? ' is-off' : ''}`}><Key desktop>SPACE</Key></span>
       </button>
       {/* On NUDGE's row between GOAL and SCAN, always there at one height, empty or not: nothing moves. */}
       <div className={`scanorbs__line${line && result?.kind === 'failed' && !job && !armed ? ' is-error' : ''}${line && percent !== null ? ' has-bar' : ''}`} role="status" title={line ?? undefined}>

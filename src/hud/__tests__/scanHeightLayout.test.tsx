@@ -7,9 +7,11 @@
  * VIEW's bottom with SCAN on, as the app draws it (TouchControls, ChatDock with the star and GOAL, ScanControls, and
  * ViewHotbar and ViewFlyButtons, which stand down in SCAN), with the app's own stylesheet, in headless Chromium, at
  * phones, a foldable unfolded, a tablet and desktops, with a finger and with a mouse. Down, the height, up and SCAN are
- * shown, inside the screen, 44px at the least, on the row's columns in the hotbar's band, SCAN under the visor; nothing
- * overlaps anything, the status line's room included; the keys are printed with a mouse and only with a mouse; and
- * turning SCAN on moves nothing that stays. The menu's columns are stood in for as viewRowLayout.test.tsx does. Nothing
+ * shown, inside the screen, 44px tall at the least, in the hotbar's band on the row's own column edges (down on MENU's
+ * column, the height from CHAT's to RECALL's left half, up on RECALL's right half, SCAN on the lit VIEW and under the
+ * visor); nothing overlaps anything, the status line's room and the pay terms included; the keys are printed with a
+ * mouse and only with a mouse; turning SCAN on moves nothing that stays; and the HOSAKA mark, while HOSAKA computes,
+ * meets nothing on VIEW's row and stands down in SCAN (review of #1132: it stood on the down button and NUDGE). The menu's columns are stood in for as viewRowLayout.test.tsx does. Nothing
  * is fetched: the page is set from a string.
  *
  * Skipped, saying so, where Playwright's Chromium is not installed (set PLAYWRIGHT_BROWSERS_PATH to where it is).
@@ -69,6 +71,7 @@ import { TouchControls } from '../TouchControls'
 import { ViewFlyButtons } from '../ViewFlyButtons'
 import { ChatDock } from '../ChatDock'
 import { ScanControls } from '../ScanControls'
+import { HosakaPulse } from '../HosakaPulse'
 import { ViewHotbar } from '../../terrain/Hotbar'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -101,8 +104,17 @@ let viewMarkup = ''
 let scanMarkup = ''
 /** SCAN on with a long failure on the status line. */
 let scanErrorMarkup = ''
+/** SCAN on at a height HOSAKA computes: the price on SCAN and the pay terms between the rows. */
+let scanHosakaMarkup = ''
+/** VIEW and SCAN while HOSAKA computes: its mark up. */
+let viewPulseMarkup = ''
+let scanPulseMarkup = ''
 
-const draw = (): string => [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons, ScanControls].map((c) => renderToString(createElement(c))).join('')
+const draw = (): string => [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons, ScanControls, HosakaPulse].map((c) => renderToString(createElement(c))).join('')
+
+/** HOSAKA as scanMode.test.ts sets it up: on, ASK, its caps and prices known. */
+const LIMITS = { max_hop_height: 30, max_sidestep_height: 31, hop_min_msats: 1000, deposit_min_msats: 1000, deposit_max_msats: 10_000_000, invoice_ttl_seconds: 600 }
+const PROVIDER = { version: 1, name: 'HOSAKA', pricing: { hop: [], region_key: [{ max_height: 24, sats: 21, est_time: 'about 1 min', est_seconds: 60 }, { max_height: 30, sats: 900, est_time: 'about 10 min', est_seconds: 600 }] } }
 
 beforeAll(async () => {
   await placeSpawn()
@@ -121,6 +133,20 @@ beforeAll(async () => {
   useScan.setState({ result: { kind: 'failed', height: 13, message: 'HOSAKA could not take the job right now because its queue is full. Try again in a few minutes or scan a lower height here.' } })
   scanErrorMarkup = draw()
   useScan.setState({ result: null })
+  const cs = useCyberspace.getState()
+  useCyberspace.setState({
+    cloud: { ...cs.cloud, status: 'idle', job: null, limits: LIMITS as never, provider: PROVIDER as never },
+    cloudPrefs: { ...cs.cloudPrefs, mode: 'ask', autoMaxSats: 100 },
+  })
+  useScan.getState().setHeight(22)
+  scanHosakaMarkup = draw()
+  if (!scanHosakaMarkup.includes('payterms')) throw new Error('no pay terms at a HOSAKA height')
+  useScan.getState().setHeight(13)
+  useCyberspace.setState({ cloud: { ...useCyberspace.getState().cloud, status: 'computing' } })
+  scanPulseMarkup = draw()
+  useScan.getState().exit(true)
+  viewPulseMarkup = draw()
+  if (!viewPulseMarkup.includes('hosaka-pulse') || useScan.getState().active) throw new Error('no HOSAKA mark in VIEW')
   if (HAVE_CHROMIUM) browser = await chromium.launch()
 }, 60_000)
 afterAll(async () => { await browser?.close() })
@@ -132,6 +158,10 @@ type Measured = {
   scan: Array<Box & { shown: boolean }>
   line: Box | null
   lineSpill: number
+  /** The row's plates and buttons whose column edges the controls share. */
+  edges: Record<'menu' | 'chat' | 'recall' | 'view', Box | null>
+  /** The HOSAKA mark, shown or not. */
+  pulse: (Box & { shown: boolean }) | null
   /** How many printed keys show on SCAN's controls. */
   keys: number
 }
@@ -161,6 +191,8 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       ...pick('.scanorbs__step--up', () => 'height up'),
       ...pick('.scanorb', () => 'SCAN button'),
       ...pick('.scanorbs__line', () => 'the status line'),
+      ...pick('.scanorbs__terms .payterms', () => 'the pay terms'),
+      ...pick('.hosaka-pulse', () => 'HOSAKA mark'),
     ]
     const scan = ['.scanorbs__step--down', '.scanorbs__value', '.scanorbs__step--up', '.scanorb'].map((sel) => {
       const e = document.querySelector(sel)
@@ -176,6 +208,13 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       // How far the words run past the line's own room.
       lineSpill: lineEl && first ? Math.max(0, first.getBoundingClientRect().bottom - lineEl.getBoundingClientRect().bottom) : 0,
       keys: [...document.querySelectorAll('.scanorbs .terrain-key')].filter(shown).length,
+      edges: {
+        menu: (() => { const e = document.querySelector('.terraindock__plate--menu'); return e ? box(e, 'MENU plate') : null })(),
+        chat: (() => { const e = document.querySelector('.terraindock__plate--chat'); return e ? box(e, 'CHAT plate') : null })(),
+        recall: (() => { const e = document.querySelector('.touchops > .touchops__cancel'); return e ? box(e, 'RECALL') : null })(),
+        view: (() => { const e = document.querySelector('.touchops > .touchops__commit'); return e ? box(e, 'VIEW') : null })(),
+      },
+      pulse: (() => { const e = document.querySelector('.hosaka-pulse'); return e ? { ...box(e, 'HOSAKA mark'), shown: shown(e) } : null })(),
     }
   })
   await ctx.close()
@@ -220,18 +259,26 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
         expect(c.b - c.t, `${c.name} tall enough to tap`).toBeGreaterThanOrEqual(44)
       }
       const [down, value, up, go] = m.scan
-      for (const b of [down, up, go]) expect(b.r - b.l, `${b.name} wide enough to tap`).toBeGreaterThanOrEqual(44)
       expect(value.r - value.l, 'the height wide enough for its words').toBeGreaterThanOrEqual(120)
-      // On the row's columns: from the row's left edge to its right edge, in the hotbar's band over it.
-      expect(Math.abs(down.l - m.row.l)).toBeLessThanOrEqual(1)
-      expect(Math.abs(go.r - m.row.r)).toBeLessThanOrEqual(1)
+      // On the row's own column edges, in the hotbar's band over it (review of #1132: at 360 down was 44px against
+      // MENU's 37px column, up stood mid-RECALL and SCAN ran 8px wider than VIEW).
+      const { menu: menuPlate, chat, recall, view } = m.edges
+      expect(menuPlate && chat && recall && view, 'the row\'s plates and buttons').toBeTruthy()
+      const near = (a: number, b: number, what: string): void => { expect(Math.abs(a - b), what).toBeLessThanOrEqual(1) }
+      near(down.l, menuPlate!.l, 'down on MENU\'s column, left'); near(down.r, menuPlate!.r, 'down on MENU\'s column, right')
+      near(value.l, chat!.l, 'the height from CHAT\'s column')
+      near(up.r, recall!.r, 'up on RECALL\'s right half, right')
+      near(up.r - up.l, down.r - down.l, 'up one column wide, as down')
+      expect(value.r, 'the height ends before up').toBeLessThan(up.l)
+      expect(value.r, 'the height runs past RECALL\'s left edge').toBeGreaterThan(recall!.l)
+      near(go.l, view!.l, 'SCAN on VIEW\'s columns, left'); near(go.r, view!.r, 'SCAN on VIEW\'s columns, right')
       expect(down.b).toBeLessThan(m.row.t)
-      expect(down.l < value.l && value.l < up.l && up.l < go.l, 'down, the height, up, SCAN').toBe(true)
-      // SCAN under the visor, its very columns.
+      // SCAN under the visor: the same right edge; the same left edge too, unless the visor's 84px least width makes it
+      // wider (phones under 400px wide).
       const visor = m.boxes.find((b) => b.name === 'SCAN visor')!
       expect(visor).toBeDefined()
-      expect(Math.abs(go.l - visor.l)).toBeLessThanOrEqual(1)
-      expect(Math.abs(go.r - visor.r)).toBeLessThanOrEqual(1)
+      near(go.r, visor.r, 'SCAN under the visor')
+      expect(Math.abs(go.l - visor.l)).toBeLessThanOrEqual(Math.max(0, 84 - (view!.r - view!.l)) + 1)
       // Nothing overlaps anything, the status line's kept room included.
       expect(m.boxes.find((b) => b.name === 'GOAL')).toBeDefined()
       expect(overlaps(m.boxes)).toEqual([])
@@ -250,6 +297,28 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
       // The controls stand where the hotbar stood (its band), so the one swaps for the other.
       const slot1 = before.boxes.find((b) => b.name === 'slot 1')
       if (slot1) expect(Math.abs(down.b - slot1.b), 'on the hotbar\'s foot').toBeLessThanOrEqual(1)
+    }, 30_000)
+  }
+
+  for (const [name, w, h, touch, menu] of cases) {
+    it(`${name}: at a HOSAKA height the pay terms show between the rows, on screen, meeting nothing`, async () => {
+      const m = await measure(w, h, touch, menu, scanHosakaMarkup)
+      const terms = m.boxes.find((b) => b.name === 'the pay terms')
+      expect(terms, 'the pay terms shown').toBeDefined()
+      expect(terms!.l >= -0.5 && terms!.r <= w + 0.5, 'the pay terms on screen').toBe(true)
+      expect(terms!.b, 'over the controls').toBeLessThanOrEqual(m.scan[0].t)
+      expect(overlaps(m.boxes)).toEqual([])
+    }, 30_000)
+
+    it(`${name}: the HOSAKA mark meets nothing on VIEW's row while HOSAKA computes, and stands down in SCAN`, async () => {
+      const v = await measure(w, h, touch, menu, viewPulseMarkup)
+      expect(v.pulse?.shown, 'the mark shown in VIEW').toBe(true)
+      const p = v.pulse!
+      expect(p.l >= -0.5 && p.r <= w + 0.5 && p.t >= -0.5 && p.b <= h + 0.5, 'the mark on screen').toBe(true)
+      expect(overlaps(v.boxes)).toEqual([])
+      const sc = await measure(w, h, touch, menu, scanPulseMarkup)
+      expect(sc.pulse?.shown, 'the mark in SCAN').toBe(false)
+      expect(overlaps(sc.boxes)).toEqual([])
     }, 30_000)
   }
 

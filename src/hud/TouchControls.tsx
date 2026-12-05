@@ -614,8 +614,8 @@ export function TouchControls(): JSX.Element {
   // SCAN, VIEW's visor (owner, 2026-12-03: "SCAN UI is missing in VIEW", then "I still don't see scan controls": N was a
   // desktop's only way in; PROPOSAL-v2.1 "VIEW in the same slots": B becomes SCAN). It stands over the row's right end,
   // across from NUDGE, with a finger and with a mouse alike (VIEW's layout is MAIN's for every pointer, hud-style-3).
-  // While on, SCAN's cube sits on the cursor, its HEIGHT and SCAN button stand in the left column (hud/ScanControls.tsx)
-  // and Space scans; VIEW stays up.
+  // While on, SCAN's cube sits on the cursor, its height and SCAN button stand in the hotbar's band on the row's columns
+  // (hud/ScanControls.tsx), the SCAN button under this visor, and Space scans; VIEW stays up.
   const scanVisor = viewFromMain ? (
     <button
       key="scan-visor"
@@ -652,7 +652,7 @@ export function TouchControls(): JSX.Element {
 
   return (
     <>
-      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${viewDock ? ` touchpad--nudge${nudgeOpen ? ' is-open' : ''}${scanning ? ' touchpad--nudge-scan' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
+      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${viewDock ? ` touchpad--nudge${nudgeOpen ? ' is-open' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
         {/* The purple cube: the scale key taken to its end, 2^84, in one press.
             It changes the scale and nothing else, so whatever you are looking
             at stays what you are looking at, only seen from the top of the
@@ -747,7 +747,7 @@ export function TouchControls(): JSX.Element {
       {viewDock && (
         <button
           type="button"
-          className={`nudgebtn chamfered${nudgeOpen ? ' is-on' : ''}${scanning ? ' nudgebtn--scan' : ''}${veil('pad.arrows')}`}
+          className={`nudgebtn chamfered${nudgeOpen ? ' is-on' : ''}${veil('pad.arrows')}`}
           aria-pressed={nudgeOpen}
           aria-expanded={nudgeOpen}
           title={nudgeOpen ? 'Shut the cursor arrows' : 'Nudge the cursor: the six arrows and the step'}
@@ -767,7 +767,7 @@ export function TouchControls(): JSX.Element {
 
       {/* SCAN, VIEW's visor (owner, 2026-12-03: "SCAN UI is missing in VIEW"; PROPOSAL-v2.1 "VIEW in the same slots": B
           becomes SCAN): on and off over the row's right end, across from NUDGE. While on, SCAN's cube sits on the cursor,
-          its HEIGHT and SCAN button stand in the left column (hud/ScanControls.tsx) and Space scans; VIEW stays up. With a
+          its height and SCAN button stand in the hotbar's band under it (hud/ScanControls.tsx) and Space scans; VIEW stays up. With a
           mouse too: VIEW's layout is MAIN's for every pointer (hud-style-3). */}
       {viewDock && scanVisor}
 

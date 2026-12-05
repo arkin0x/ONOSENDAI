@@ -18,7 +18,7 @@ import { copyLinedUp, useShards } from '../store/useShards'
 import { useWorkshop } from '../store/useWorkshop'
 import { useBuilder } from '../store/useBuilder'
 import { Explanation } from './Explanation'
-import { Wrench } from 'lucide-react'
+import { PackagePlus, Wrench } from 'lucide-react'
 import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
 import { openBagOnMake } from '../terrain/openBag'
 import { bagsOf, useStash } from './stash'
@@ -83,7 +83,7 @@ export function ShardsPanel(): JSX.Element {
               className="avatars__go shards__compose-open shards__build"
               onClick={openBagOnMake}
               title="Build: what you have and what you can make (B)"
-            ><Wrench className="shards__build-icon" size={13} strokeWidth={2.5} aria-hidden /> BUILD</button>
+            ><PackagePlus className="shards__build-icon" size={13} strokeWidth={2.5} aria-hidden /> BUILD</button>
           ) : <button
             className={`avatars__go shards__compose-open shards__build ${building ? 'is-on' : ''}`}
             aria-pressed={building}

@@ -38,7 +38,7 @@ import { axisDistance } from '../lib/nearby'
 import { Explanation } from './Explanation'
 import { useCover } from '../hooks/useCover'
 import { useLayoutEffect, useRef } from 'react'
-import { Blocks, House, Wrench } from 'lucide-react'
+import { Blocks, House, PackagePlus, Wrench } from 'lucide-react'
 import { enterTerrainMode } from '../store/padMode'
 import { TEACHING_MODES, useEffectiveModes } from '../store/modeOrder'
 import { openBagOnMake } from '../terrain/openBag'
@@ -124,7 +124,7 @@ export function BuildBar(): JSX.Element | null {
           TERRAIN beside it where the teaching list lets TERRAIN through. The tooltips keep the verbs, and the
           accessible names hold their visible word (WCAG 2.5.3, label in name). */}
       <div className="buildbar__acts">
-        <button className="buildbar__act buildbar__make" onClick={openBagOnMake} aria-label="Build: make something" title="Build: make a message, an item, a chest and more, or place a shard; it lands at the build cursor"><Wrench className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />BUILD</button>
+        <button className="buildbar__act buildbar__make" onClick={openBagOnMake} aria-label="Build: make something" title="Build: make a message, an item, a chest and more, or place a shard; it lands at the build cursor"><PackagePlus className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />BUILD</button>
         {terrainOffered && <button className="buildbar__act" onClick={() => { enterTerrainMode() }} aria-label="Terrain" title="Terrain: walk, mine and place blocks near your avatar (T)"><Blocks className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />TERRAIN</button>}
       </div>
 

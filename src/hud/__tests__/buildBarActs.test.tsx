@@ -84,7 +84,7 @@ describe('the BUILD bar: one BUILD, which opens the bag on MAKE', () => {
     expect(String(build.props['aria-label']).toUpperCase()).toContain('BUILD')
     expect(build.props.title).toMatch(/message, an item, a chest/)
     expect(act(bar, 'TERRAIN').props.title).toMatch(/^Terrain: .*\(T\)$/)
-    expect(bar.all().some((h) => h.type === 'svg' && String(h.props.className).includes('lucide-wrench'))).toBe(true)
+    expect(bar.all().some((h) => h.type === 'svg' && String(h.props.className).includes('lucide-package-plus'))).toBe(true)
     await bar.unmount()
   })
 

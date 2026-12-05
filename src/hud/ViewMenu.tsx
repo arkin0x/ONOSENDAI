@@ -19,7 +19,7 @@
  * needs no label.
  */
 
-import { Box, Earth, Hammer, Scan, Wrench, Zap } from 'lucide-react'
+import { Box, Earth, Hammer, PackagePlus, Scan, Zap } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
 import { useHyperspace } from '../store/useHyperspace'
 import { syncChipLabel, syncPercentOf, toggleScrubber } from './LineScrubber'
@@ -131,7 +131,7 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
               title="Build: what you have and what you can make, placed at the view's cursor (B)"
               onContextMenu={noCallout.onContextMenu}
               onPointerDown={press(() => { onClose(); openBagOnMake() })}
-            ><Wrench size={12} strokeWidth={2.25} aria-hidden /> BUILD</button>
+            ><PackagePlus size={12} strokeWidth={2.25} aria-hidden /> BUILD</button>
           ) : (
             <button
               className="hyper__btn hyper__btn--build"

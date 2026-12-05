@@ -88,7 +88,7 @@ export function ShardsPanel(): JSX.Element {
               disabled={building && deploying}
               onClick={() => { togglePlacing() }}
               title={building && deploying ? 'Place or cancel what is lined up first' : building ? 'Close BUILD: VIEW stays' : 'Build: place objects and messages at the view\'s cursor, or where you are looking in MAIN'}
-            ><PackagePlus className="shards__build-icon" size={13} strokeWidth={2.5} aria-hidden /> {building ? 'DONE PLACING' : 'BUILD'}</button>
+            ><PackagePlus className="shards__build-icon" size={13} strokeWidth={2.5} aria-hidden /> {building ? 'EXIT BUILD' : 'BUILD'}</button>
           ) : <button
             className={`avatars__go shards__compose-open shards__build ${building ? 'is-on' : ''}`}
             aria-pressed={building}

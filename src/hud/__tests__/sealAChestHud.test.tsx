@@ -78,6 +78,15 @@ describe('the Create panel', () => {
     // Its word is BUILD (owner, 2026-12-05: "you renamed BUILD to PLACE. I think BUILD was better.").
     expect(html).toMatch(/shards__build[^"]*"[^>]*>(?:<svg.*?<\/svg>)? BUILD<\/button>/)
   })
+
+  it('while BUILD is open, its button says EXIT BUILD, as the tour\'s does', () => {
+    useBuilder.setState({ active: true })
+    try {
+      const html = render(<ShardsPanel />)
+      expect(html).toMatch(/shards__build[^"]*"[^>]*>(?:<svg.*?<\/svg>)? ?EXIT BUILD<\/button>/)
+      expect(html).not.toContain('DONE PLACING')
+    } finally { useBuilder.setState({ active: false }) }
+  })
 })
 
 describe('the chest modal after PLACE CHEST', () => {

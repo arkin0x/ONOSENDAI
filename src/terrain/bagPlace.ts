@@ -170,8 +170,10 @@ export function useBagRow(tab: FillTab, key: string, name: string, entry: HeldEn
  * already names who made it). Returns the props for the picture's frame, and its classes: `held__grab` while it can
  * be picked up (styles.css: the grab cursor, no callout), `is-lifted` while it is the one up (dimmed in place).
  */
-export function useRowGrab(tab: FillTab, entry: HeldEntry | null, tap: () => void): { props: ReturnType<typeof bagDragProps>; className: string } {
+export function useRowGrab(tab: FillTab, entry: HeldEntry | null, tap: () => void): { props: Partial<ReturnType<typeof bagDragProps>>; className: string } {
   const lifted = useLifted((l) => l.kind === 'held' && sameEntry(l.entry, entry))
-  const props = bagDragProps(entry && { kind: 'held', entry }, (slot) => { if (entry) equipFromBag(tab, entry, slot) }, tap)
-  return { props, className: entry ? `held__grab${lifted ? ' is-lifted' : ''}` : '' }
+  // Nothing at all on a picture that cannot be picked up: it stays the plain picture it was.
+  if (!entry) return { props: {}, className: '' }
+  const props = bagDragProps({ kind: 'held', entry }, (slot) => equipFromBag(tab, entry, slot), tap)
+  return { props, className: `held__grab${lifted ? ' is-lifted' : ''}` }
 }

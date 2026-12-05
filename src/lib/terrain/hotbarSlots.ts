@@ -165,7 +165,7 @@ export function keptTools(raw: readonly unknown[], owns: { compiler: boolean; ch
  */
 export function withSlotId(inv: Inventory, id: number, at: number = inv.slot): Inventory {
   if (at < 0 || at >= HOTBAR_SLOTS) return inv
-  if (isTool(id) ? !ownsTool(inv, id) : !(Number.isInteger(id) && id > 0 && id < 255)) return inv
+  if (isTool(id) ? !ownsTool(inv, id) : !(Number.isInteger(id) && id > 0 && id < 256)) return inv
   if (inv.hotbar[at] === id && !heldAt(inv, at)) return inv.slot === at ? inv : { ...inv, slot: at }
   const hotbar = inv.hotbar.map((h) => (h === id ? 0 : h))
   hotbar[at] = id

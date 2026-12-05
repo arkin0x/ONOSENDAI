@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   COMPILER_ID, QUARRY_ID, carriedInto, emptyInventory, keptInventory, META, openTerrainDb, readOwner, slotsFromNewer, slotsKey, withCharges, withCompiler, withoutCompiler, writeInventory, type Inventory,
 } from '../terrainDb'
-import { carriedHeld, emptiedSlot, freeSlot, heldAt, heldInHand, movedSlot, slotOf, tidyHeld, withHeld, type HeldEntry } from '../hotbarSlots'
+import { carriedHeld, emptiedSlot, freeSlot, heldAt, heldInHand, keptTools, movedSlot, ownsTool, slotOf, tidyHeld, withHeld, withSlotId, type HeldEntry } from '../hotbarSlots'
 import { inventoryFrom } from '../../inventoryRecord'
 import { request } from '../../idb'
 
@@ -189,5 +189,97 @@ describe('reading what was kept', () => {
     expect(theirs.inventory.held).toBeUndefined()
     expect(theirs.inventory.hotbar[0]).toBe(7)
     db.close()
+  })
+})
+
+describe('slots 1 and 2 take anything (owner, 2026-12-05: "we should be able to put anything in hotbar slot 1 and 2")', () => {
+  const OLD_ROW = { counts: { 5: 2, 7: 3, 9: 1 }, hotbar: [COMPILER_ID, QUARRY_ID, 5, 7, 0, 0, 0, 0, 9], slot: 2, compiler: 'made', charges: 4 }
+
+  it('a bar saved by an older build (the Compiler pinned in slot 1, the charges in 2) reads exactly as it was: nothing moved, nothing lost', () => {
+    const k = keptInventory(OLD_ROW, { v: 1, slots: [null, null, null, null, shard, key, null, null, null] })
+    expect(k.hotbar).toEqual([COMPILER_ID, QUARRY_ID, 5, 7, 0, 0, 0, 0, 9])
+    expect(k.slot).toBe(2)
+    expect(k.compiler).toBe('made')
+    expect(k.charges).toBe(4)
+    expect(k.counts).toEqual({ 5: 2, 7: 3, 9: 1 })
+    expect(heldAt(k, 4)).toEqual(shard)
+    expect(heldAt(k, 5)).toEqual(key)
+  })
+
+  it('round trip through the terrain database: an old pinned row, then the tools moved and one emptied, each read back as saved', async () => {
+    const db = await openTerrainDb()
+    const me = 'd'.repeat(64)
+    await request(db.transaction(META, 'readwrite').objectStore(META).put({ key: `${me}|inventory`, value: OLD_ROW }))
+    const first = (await readOwner(db, me)).inventory
+    expect(first.hotbar).toEqual(OLD_ROW.hotbar)
+    // Move the Compiler to slot 7, a shard into slot 1, the charges taken off the bar.
+    const moved = emptiedSlot(withHeld(movedSlot(first, 0, 6), shard, 0), 1)
+    expect(moved.hotbar).toEqual([0, 0, 5, 7, 0, 0, COMPILER_ID, 0, 9])
+    await writeInventory(db, me, moved)
+    const back = (await readOwner(db, me)).inventory
+    expect(back.hotbar).toEqual([0, 0, 5, 7, 0, 0, COMPILER_ID, 0, 9])
+    expect(heldAt(back, 0)).toEqual(shard)
+    // Off the bar, still yours: the flag and the count are kept.
+    expect(back.compiler).toBe('made')
+    expect(back.charges).toBe(4)
+    // The old row keeps its shape: numbers only, the typed list under its own key.
+    const row = await request(db.transaction(META, 'readonly').objectStore(META).get(`${me}|inventory`)) as { value: Record<string, unknown> }
+    expect(row.value.hotbar).toEqual([0, 0, 5, 7, 0, 0, COMPILER_ID, 0, 9])
+    expect(row.value.held).toBeUndefined()
+    db.close()
+  })
+
+  it('reading keeps each tool you own where it was saved, the first of each only; a tool you do not own, or junk, is no tool', () => {
+    expect(keptTools([5, COMPILER_ID, 0, QUARRY_ID, COMPILER_ID, QUARRY_ID, 300, -1, 'x'], { compiler: true, charges: true })).toEqual([5, COMPILER_ID, 0, QUARRY_ID, 0, 0, 0, 0, 0])
+    expect(keptTools([COMPILER_ID, QUARRY_ID, 5], { compiler: false, charges: false })).toEqual([0, 0, 5, 0, 0, 0, 0, 0, 0])
+    expect(ownsTool({ compiler: 'granted' }, COMPILER_ID)).toBe(true)
+    expect(ownsTool({}, COMPILER_ID)).toBe(false)
+    expect(ownsTool({ charges: 0 }, QUARRY_ID)).toBe(true)
+    expect(ownsTool({}, QUARRY_ID)).toBe(false)
+  })
+
+  it('a block or a tool you own goes into any slot; it leaves its old slot, what the slot held leaves the bar, nothing lost', () => {
+    const a = keptInventory(OLD_ROW, undefined)
+    const b = withSlotId(a, 7, 0)
+    expect(b.hotbar).toEqual([7, QUARRY_ID, 5, 0, 0, 0, 0, 0, 9])
+    expect(b.slot).toBe(0)
+    expect(b.counts).toEqual(a.counts)
+    expect(b.compiler).toBe('made')
+    const c = withSlotId(b, COMPILER_ID, 4)
+    expect(c.hotbar).toEqual([7, QUARRY_ID, 5, 0, COMPILER_ID, 0, 0, 0, 9])
+    const d = withSlotId(withHeld(c, shard, 5), QUARRY_ID, 5)
+    expect(d.hotbar).toEqual([7, 0, 5, 0, COMPILER_ID, QUARRY_ID, 0, 0, 9])
+    expect(slotOf(d, shard)).toBe(-1)
+    // A tool you do not own, or no kind at all: unchanged.
+    expect(withSlotId(inv([5]), COMPILER_ID, 2)).toEqual(inv([5]))
+    const e = inv([5])
+    expect(withSlotId(e, 0, 2)).toBe(e)
+    expect(withSlotId(e, 7, 9)).toBe(e)
+  })
+
+  it('made again, or compiled again, the tools only change their flag or count: a tool taken off the bar stays off', () => {
+    const off = emptiedSlot(emptiedSlot(keptInventory(OLD_ROW, undefined), 0), 1)
+    expect(off.hotbar.slice(0, 2)).toEqual([0, 0])
+    const granted = withCompiler({ ...off, compiler: 'granted' }, 'made')
+    expect(granted.compiler).toBe('made')
+    expect(granted.hotbar).toEqual(off.hotbar)
+    expect(withCompiler(off, 'granted')).toBe(off)
+    const more = withCharges(off, 11)
+    expect(more.charges).toBe(11)
+    expect(more.hotbar).toEqual(off.hotbar)
+    // Moved elsewhere: left there.
+    const moved = movedSlot(keptInventory(OLD_ROW, undefined), 1, 7)
+    expect(withCharges(moved, 2).hotbar).toEqual(moved.hotbar)
+  })
+
+  it('the first time they join, a full bar shifts and the last slot that is not a tool is pushed off; a tool never is', () => {
+    const full = inv([1, 2, 3, 4, 5, 6, 7, 8, QUARRY_ID], { charges: 3 })
+    const a = withCompiler(full, 'made')
+    expect(a.hotbar).toEqual([COMPILER_ID, 1, 2, 3, 4, 5, 6, 7, QUARRY_ID])
+    // Their blocks stay in the bag.
+    expect(a.counts).toEqual(full.counts)
+    const b = withCharges(inv([COMPILER_ID, 1, 2, 3, 4, 5, 6, 7, 8], { compiler: 'made' }), 7)
+    expect(b.hotbar).toEqual([COMPILER_ID, QUARRY_ID, 1, 2, 3, 4, 5, 6, 7])
+    expect(b.charges).toBe(7)
   })
 })

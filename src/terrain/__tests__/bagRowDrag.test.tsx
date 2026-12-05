@@ -240,13 +240,14 @@ describe('a BLUEPRINTS row\'s picture dropped on a slot', () => {
   })
 
   it('an archived blueprint, which its EQUIP refuses, is never picked up', async () => {
-    useBlueprints.setState({ cards: [{ ...card, archived: true }] })
-    useBagOpen.setState({ blueprintsList: 'archived' as never })
-    const m = await bagOn('blueprints')
+    useBlueprints.setState({ cards: [{ ...card, archived: SEEN_SINCE + 2 }] })
+    openBagOn('blueprints', { focus: null })
+    useBagOpen.setState({ blueprintsList: 'archived' })
+    const m = await mount(createElement(InventorySheet))
     try {
-      const row = m.all().find((h) => h.type === 'li' && textOf(h).includes('Little Gate'))
-      // Archived cards may sit behind their own list; wherever it is drawn, its picture is no handle.
-      if (row) expect(handles(row)).toEqual([])
+      const row = rowOf(m, 'Little Gate')
+      expect(handles(row)).toEqual([])
+      expect(cls(pictureOf(row))).not.toContain('held__grab')
     } finally { await m.unmount() }
   })
 })

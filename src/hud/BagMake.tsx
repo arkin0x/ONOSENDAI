@@ -36,7 +36,7 @@ import { useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { workshopReading } from '../store/workshopStorage'
 import { busy } from '../store/hotbarPlace'
-import { beginMainPlacing, mainAim } from '../store/mainPlace'
+import { beginMainPlacing, mainRefusal } from '../store/mainPlace'
 import { currentPadMode } from '../store/padMode'
 import { customModesApply, TEACHING_MODES, useEffectiveModes } from '../store/modeOrder'
 import { lendBagPanel } from '../terrain/bagPanels'
@@ -85,13 +85,7 @@ export function makeTiles(teaching: boolean): readonly MakeTile[] {
 
 /** Why nothing can be made now (the tour, a hide sending, something lined up; in MAIN, a spot your body takes), or null. */
 export function makeRefusal(): string | null {
-  const held = busy()
-  if (held) return held
-  if (customModesApply() && currentPadMode() === 'terrain') {
-    const at = mainAim()
-    if ('refused' in at) return at.refused
-  }
-  return null
+  return busy() ?? mainRefusal()
 }
 
 /** A copy lined up after a placement is no work of yours to lose: it stands down before something new is made, as the hotbar's PLACE does. */
@@ -145,7 +139,8 @@ export function makeTile(id: MakeId): void {
     case 'door': why = lineUp(sealADoor); break
     case 'again': why = lineUp(() => useShards.getState().placeAgain()); break
     case 'blueprint':
-      why = makeRefusal()
+      // The Blueprint tool places nothing where you aim (it captures a build), so a crosshair on your body never refuses it.
+      why = busy()
       if (!why) useBlueprintTool.getState().openTool()
       break
   }

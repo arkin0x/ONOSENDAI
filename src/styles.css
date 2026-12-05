@@ -19964,3 +19964,30 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   .dcard__head { flex-wrap: wrap; row-gap: 3px; }
   .dcard__keys { flex-basis: 100%; justify-content: flex-end; }
 }
+
+/* Settings > Interface: Field of view (portrait), a slider, its number and RESET (hud/PortraitFovSetting.tsx).
+   Fixed widths for the number and RESET, so moving the slider moves nothing else. */
+.pfov { flex-direction: column; align-items: stretch; gap: 8px; }
+.pfov__controls { display: flex; align-items: center; gap: 10px; }
+.pfov__range { flex: 1 1 auto; min-width: 0; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.pfov__value { flex: none; width: 52px; display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums; }
+.pfov__across { font-size: 14px; line-height: 1.1; color: #fff; }
+.pfov__tall { font-size: 9px; letter-spacing: 0.04em; color: #fff; opacity: 0.75; }
+.pfov__reset {
+  --cham-cut: 6px;
+  --cham-line: rgba(0, 229, 255, 0.4);
+  --cham-fill: rgba(6, 14, 22, 0.92);
+  flex: none;
+  width: 76px;
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #fff;
+  cursor: pointer;
+}
+.pfov__reset:disabled { opacity: 0.4; cursor: default; }

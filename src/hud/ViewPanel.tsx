@@ -14,7 +14,8 @@
  * gravity, fluid walk, optimize chain), Interface (look sphere, ask before a wasted smash, people pointers, no HUD), Effects (headlamp, glow, hide avatar,
  * sound effects) and Sync (sync hidden list). Interface also holds the
  * screen's two ways, SHOW EVERYTHING and NEWCOMER VIEW
- * (hud/NewcomerSetting.tsx); in the newcomer view only Interface shows. Each row is a title and a gray line under it, in
+ * (hud/NewcomerSetting.tsx), and last the portrait field of view slider
+ * (hud/PortraitFovSetting.tsx); in the newcomer view only Interface shows. Each row is a title and a gray line under it, in
  * the style the trail switch had; its switch keeps the id it always had, so a
  * link that opens Settings at a row (hud/settingsLink.ts) still finds it.
  *
@@ -63,6 +64,7 @@ import { Field, Switch } from './ui/Switch'
 import { Explanation } from './Explanation'
 import { WALK_LIMITS_ROW } from './settingsLink'
 import { NewcomerSetting } from './NewcomerSetting'
+import { PortraitFovSetting } from './PortraitFovSetting'
 import { useNewcomerView } from '../newcomer/useNewcomer'
 
 interface ViewRow {
@@ -427,6 +429,7 @@ export function ViewPanel(): JSX.Element {
                 <Switch id={r.id} checked={r.on} onCheckedChange={r.set} />
               </Field>
             ))}
+            {g.id === 'interface' && <PortraitFovSetting />}
           </div>
         </Fragment>
       ))}
@@ -475,7 +478,13 @@ export function ViewPanel(): JSX.Element {
         while the menu is closed. Press any key, or tap where the menu button
         sits, and the menu button shows for a few seconds; press it then to
         open the menu, where everything is back. Both are kept for each
-        identity you sign in as.
+        identity you sign in as. Field of view (portrait) sets how wide the
+        view is while the screen is taller than wide, in degrees across:
+        higher shows more around you and makes things smaller, lower shows
+        less and makes them bigger. Under the number is how tall the view is
+        then. Held sideways, on a computer and on Cyberspace TV the view keeps
+        its usual angle. RESET goes back to the usual view. It is kept for
+        each identity you sign in as.
         In Effects, Headlamp lights shards from your view, as a flashlight would:
         a face turned away from you, or far off, is darker, so shapes of one
         color show their depth; off, every face is exactly its own color.

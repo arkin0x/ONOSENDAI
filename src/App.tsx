@@ -408,7 +408,7 @@ export default function App(): JSX.Element {
   // and modal host) on every WALK press and every landing (arkinox,
   // 2026-10-30: walking stuttered).
   const [offerUp, setOfferUp] = useState(false)
-  // The compass and the plane chip under it go out of the way together.
+  // The compass and the plane letter on it go out of the way together.
   const compassHidden = crowded || offerUp || deploying || !shows('compass')
 
   // Escape closes the menu after any modal and before any chip (arkinox,
@@ -628,14 +628,14 @@ export default function App(): JSX.Element {
       {showPanels && !offerUp && <CrashNote where="the menu"><Hud menuOpen={menuCrowded} /></CrashNote>}
       <SpectateBar />
       {/* Hidden, never unmounted, while out of the way: each mount is a new WebGL context (scene/Compass3D). */}
-      {/* The compass and, flowing directly under it, the plane chip (styles.css .compassdock). */}
+      {/* The compass, the plane letter on its corner (styles.css .compassdock). */}
       <div ref={compassGuard} className="compassdock">
         {/* No HUD hides it too, so it draws nothing while out of sight (hud/noHud.ts). */}
         <Compass3D chunk={terrainOn} hidden={compassHidden || noHudNow} onTap={() => setViewMenuOpen((open) => !open)} />
-        {/* D-SPACE | I-SPACE under the compass, out of the way with it (hud/PlaneChip). */}
+        {/* D or I, the plane, on the compass's corner, out of the way with it (hud/PlaneChip). */}
         <PlaneChip hidden={compassHidden || noHudNow} />
       </div>
-      {/* Back to the default view while a pan holds it off the cursor: under the plane chip, in the view menu's place (hud/RecentreButton). */}
+      {/* Back to the default view while a pan holds it off the cursor: under the compass, in the view menu's place (hud/RecentreButton). */}
       {!crowded && !offerUp && !modalUp && !viewMenuOpen && <RecentreButton high={compassHidden} />}
       {/* Not while spectating: the spectate bar owns the bottom of the screen,
           and on a foldable's wide screen the folded CHAT chip sat on top of

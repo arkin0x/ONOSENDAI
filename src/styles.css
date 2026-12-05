@@ -15576,18 +15576,27 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* The bag keeps one height whatever it holds, so its title and ✕ never move as blocks or people come and go; the body scrolls. */
 .terrain-sheet__card--bag { height: min(680px, 100%); }
 /* The bag's tabs (terrain/TerrainView.tsx InventorySheet): INVENTORY | CREW | ADVANCED, 44px, under the title line; the card keeps its height. */
-.terrain-sheet__tabs { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 4px 0 8px; }
+/* RESOURCES | SHARDS | CREW | ADVANCED (owner, 2026-12-05): one row, as many columns as there are tabs (TerrainView.tsx
+   BAG_TABS), readable on a 360px phone. */
+.terrain-sheet__tabs { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; margin: 4px 0 8px; }
 .terrain-sheet__tab {
   height: 44px;
+  min-width: 0;
+  padding: 0 2px;
   font: inherit;
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
   color: rgba(255, 255, 255, 0.55);
   background: rgba(255, 255, 255, 0.03);
   border: 0;
   border-bottom: 2px solid rgba(124, 255, 196, 0.2);
   cursor: pointer;
+}
+/* On a narrow phone (320 to 380 wide) the words close up a little, so RESOURCES still fits its column. */
+@media (max-width: 380px) {
+  .terrain-sheet__tab { font-size: 10px; letter-spacing: 0.02em; }
 }
 .terrain-sheet__tab.is-on { color: rgb(124, 255, 196); background: rgba(124, 255, 196, 0.08); border-bottom-color: rgb(124, 255, 196); }
 /* ADVANCED (terrain/ShareLine.tsx): where sharing stands, then the builder key in plain words and its button. */
@@ -15623,6 +15632,102 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .terrain-share > .crew-btn { flex: none; min-width: 136px; }  /* fits TAP AGAIN TO RETIRE, so the words beside it wrap the same while it asks */
 .terrain-sheet__head { display: flex; align-items: center; gap: 8px; color: var(--terrain); }
 .terrain-sheet__head h2 { flex: 1; margin: 0; font-size: 13px; letter-spacing: 0.14em; color: var(--terrain); }
+
+/* ---- The bag's SHARDS (terrain/BagShards.tsx): the search and the folders pinned over tiles of the 80px picture ----
+   Inspired by sci-fi inventories that keep the filter rail fixed over a grid of framed tiles (Destiny 2's inventory,
+   Deus Ex's grid of framed items), drawn with the house chamfer. */
+.bagshards__bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 6px;
+}
+/* SHARDS: the bar stands still and only the tiles scroll, under it, so the bar needs no fill of its own and matches the
+   card whatever its fill (VIEW's is lighter); the tiles fade out at its edge (review of #1133). */
+.terrain-sheet__body:has(> .bagshards) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  margin-right: 0;
+  padding-right: 0;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.bagshards { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.terrain-sheet__body:has(> .bagshards) > .terrain-sheet__sub { flex: none; }
+.bagshards__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-right: -10px;
+  padding: 4px 10px 4px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
+}
+.bagshards__search { margin: 0; }
+.bagshards__chips {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  /* More chips past the edge: the last fades out, so the row reads as one to scroll. */
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+  padding-right: 28px;
+}
+.bagshards__chips::-webkit-scrollbar { display: none; }
+.bagshards__chip {
+  --chamfer: 6px;
+  --border-c: rgba(124, 255, 196, 0.3);
+  --fill: rgba(124, 255, 196, 0.04);
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  color: #fff;
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.bagshards__chip.is-on { --border-c: var(--terrain); --fill: rgba(124, 255, 196, 0.12); color: var(--terrain); }
+.bagshards__chip:focus-visible { --border-w: 2px; --border-c: #fff; }
+.bagshards__grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  /* Three to a row on a 360px phone (the 80px picture and a little air). */
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 10px 6px;
+}
+.bagshard { min-width: 0; }
+.bagshard__hit { width: 100%; min-width: 0; }
+.bagshard__hit:disabled { cursor: default; opacity: 0.55; }
+.bagshard .chamfer { --chamfer-line: rgba(255, 255, 255, 0.3); }
+.bagshard.is-on .chamfer { --chamfer-line: var(--terrain); }
+.bagshard__hit:focus-visible .chamfer { --chamfer-line: #fff; }
+.bagshard__name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* One line kept whether it says anything or not, so the tiles line up and nothing moves as a shard goes on the bar. */
+.bagshard__status { height: 14px; font-size: 10px; line-height: 14px; letter-spacing: 0.08em; color: var(--terrain); white-space: nowrap; }
+.bagshards__more { grid-column: 1 / -1; height: 1px; }
+
+/* The bag in a VIEW opened from MAIN (terrain/Hotbar.tsx ViewHotbar): the same sheet, in a room of its own over VIEW's
+   HUD and under the modals (from 300), as MAIN's is on a phone. */
+.terrain-bagroom {
+  --terrain: #7cffc4;
+  --terrain-line: rgba(124, 255, 196, 0.55);
+  --terrain-fill: rgba(4, 10, 14, 0.82);
+  --terrain-cut: 8px;
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  color: #fff;
+}
 .terrain-sheet__sub,
 .terrain-sheet__foot,
 .terrain-sheet__empty { margin: 10px 0; font-size: 12px; line-height: 1.45; color: #fff; }
@@ -16309,9 +16414,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 body:has(.terrainview.is-covered) :is(.terrain-held-vignette, .terrain-held-halo),
 body:has(.terrainview.is-folded) .terrain-held-halo { visibility: hidden; }
-@media (max-width: 1099px) {
-  body:has(.terrainview.is-bag) :is(.terrain-held-vignette, .terrain-held-halo) { visibility: hidden; }
-}
+body:has(.terrainview.is-bag) :is(.terrain-held-vignette, .terrain-held-halo) { visibility: hidden; }
 
 /* Under the open menu on a phone TERRAIN's controls go, as WALK's pad does (App crowded). */
 .terrainview.is-covered { visibility: hidden; }
@@ -16320,13 +16423,29 @@ body:has(.terrainview.is-folded) .terrain-held-halo { visibility: hidden; }
    moves, and come back with CONTROLS. */
 .terrainview.is-folded :is(.terrain-tools, .terrain-hotbar, .terrain-hint) { visibility: hidden; }
 body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
-/* TERRAIN's bag on a phone covers everything as the menu does (App crowded): above every HUD (and under the modals, from
-   300, so a card that comes up on its own still shows), with TERRAIN's own
-   hotbar, PLACE, SURVEY, hint, chip and cross and the carried block out of sight under it until it closes. */
-@media (max-width: 1099px) {
-  .terrainview.is-bag { z-index: 250; }
-  .terrainview.is-bag > :not(.terrain-sheet) { visibility: hidden; }
-  body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
+/* ---- The BAG open, in MAIN and in VIEW, at every size (owner, 2026-12-05: "why is only the menu button visible behind
+   the modal? i dont like that"; "hotbar shouldnt be in the background of the modal") ----
+   Nothing of the HUD shows behind the bag but the hotbar: App drops what it draws over the scene (crowded), and what
+   stays mounted so nothing moves (MENU, the bottom row, the pad and its buttons, NUDGE, SCAN, PLACE HERE, SURVEY, the
+   carried block) is hidden in place, as the open chat hides it. The bag stands over all of it, under the modals (from
+   300), the card ending above the hotbar's row; the hotbar stays where it stands, on top, its slots live. */
+.terrainview.is-bag { z-index: 250; }
+.terrainview.is-bag > :not(.terrain-sheet, .terrain-hotbar) { visibility: hidden !important; pointer-events: none !important; }
+.terrainview.is-bag > .terrain-sheet { z-index: 1; }
+.terrainview.is-bag > .terrain-hotbar { z-index: 2; visibility: visible; }
+body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
+.app--bag :is(
+  .hamburger-menu, .touchpad, .touchops, .walkside, .walkstick, .terraindock, .nudgebtn, .scanvisor, .viewstar, .flyorbs,
+  .scanorbs, .terrain-viewline, .hudline, .terrain-placehere, .terrain-gravity, .chatdock__chip, .goalgroup, .deploybar, .routeov,
+  .viewaim, .slotmenu
+) {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+.app--bag .terrain-viewbar { z-index: 260; }
+/* The card from the top of the screen to just over the hotbar's row (its slots at least 44px tall, and a gap). */
+.app--bag .terrain-sheet {
+  padding: max(12px, env(safe-area-inset-top, 0px)) 12px calc(var(--hotbar-bottom, 56px) + max(44px, var(--dock-slot, 44px)) + 10px);
 }
 
 /* CHAT's chip with no room for its word on the bottom row (hud/ChatDock.tsx chipCrowded): the bubble alone, the chip as
@@ -19063,7 +19182,11 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   pointer-events: auto;
 }
 .app .touchops.touchops--viewdock > .touchops__commit { grid-column: 8 / span 2; grid-row: 1; }
-.app .touchops.touchops--viewdock > .touchops__cancel { grid-column: 6 / span 2; grid-row: 1; }
+/* RECALL in MAIN's STOP column, so MAIN's BAG keeps column 7 in VIEW too (owner, 2026-12-05: "view mode needs the bag
+   button too"; TouchControls.tsx). */
+.app .touchops.touchops--viewdock > .touchops__cancel { grid-column: 6; grid-row: 1; min-width: 0; padding: 0; display: flex; align-items: center; justify-content: center; }
+/* Its word for a screen reader only: the icon and the key show (TouchControls.tsx). */
+.touchops__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .app .touchops.touchops--viewdock > .touchops__back { grid-column: 4 / span 2; grid-row: 1; --border-c: rgba(var(--onward-rgb), 0.5); }
 .app .touchops.touchops--viewdock > .touchops__hop.is-armed { --border-c: var(--accent, #00e5ff); }
 .app .touchops.touchops--viewdock > .touchops__hop.is-armed.is-offload { --border-c: #2f81f7; }
@@ -19396,7 +19519,17 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .toslot.is-there { color: #7cffc4; --border-c: rgba(124, 255, 196, 0.55); --fill: rgba(124, 255, 196, 0.08); cursor: default; }
 .toslot:disabled:not(.is-there) { opacity: 0.45; cursor: default; }
-.objpick__toslot { flex: none; min-height: 36px; }
+/* One width on every row, EQUIP n or IN SLOT n alike, so the rows line up and a name keeps its room on a 320px phone
+   (review of #1133); PICK A SLOT, when every slot holds something, takes two lines in it. */
+.objpick__toslot { flex: none; width: 76px; min-height: 36px; padding: 0 6px; letter-spacing: 0.06em; white-space: normal; line-height: 1.15; text-align: center; }
+.objpick__acts { flex: none; display: flex; gap: 4px; align-items: center; margin-left: auto; }
+.objpick__list li:has(> .objpick__acts) > .objpick__row { flex: 1 1 0; }
+/* On a phone under 340px wide every row puts EQUIP and the folder button on a line of their own under it, at the same
+   right edge, so a name keeps whole words even deep in folders and every row is drawn the same way. */
+@media (max-width: 339px) {
+  .objpick__list li:has(> .objpick__acts) { flex-wrap: wrap; row-gap: 4px; }
+  .objpick__list li:has(> .objpick__acts) > .objpick__row { flex-basis: 100%; }
+}
 .slotstrip { display: flex; flex-wrap: wrap; gap: 0; margin: 0 0 4px; }
 .toslot-wrap .slotstrip { margin: 0; }
 /* A row's slots under its actions, a group of their own (hud/InventoryPanel.tsx ItemSlots, BlueprintsModal): the whole row's width, to the right as the actions are. */
@@ -19800,7 +19933,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 :is(.touchops--viewdock > .touchops__cancel, .nudgebtn, .scanvisor, .viewstar) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { display: flex; align-items: center; justify-content: center; gap: 7px; }
 @media (hover: none), (pointer: coarse) {
-  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar) .terrain-key--desktop { display: none; }
+  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar, .terraindock--view) .terrain-key--desktop { display: none; }
 }
 /* On the row the star and CHAT are their columns' width, as every slot there is (at 360 wide a 44px least width ran
    the star onto CHAT and HOP HERE). */

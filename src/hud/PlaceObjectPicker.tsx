@@ -124,7 +124,7 @@ function ModelsSource({ toFeed, query }: { toFeed: () => void; query: string }):
   }
   return (
     <>
-      <p className="login__note">Choose one of your models. You aim and place it next; CANCEL or DONE brings you back here. TO SLOT puts it on your hotbar, in the lit slot.</p>
+      <p className="login__note">Choose one of your models. You aim and place it next; CANCEL or DONE brings you back here. EQUIP puts it on your hotbar, in the lit slot.</p>
       {/* The hotbar's nine slots, small: the lit one receives TO SLOT; a tap changes it, a row dropped on one goes there (terrain/SlotStrip.tsx). */}
       <SlotStrip />
       <ul className="objpick__list" ref={listScroll}>
@@ -148,8 +148,11 @@ function PickRow({ s, f, list }: { s: ShardModel; f: RowKit; list: ShardModel[] 
         <span className="objpick__name">{f.mark(s.name)}</span>
         <span className="objpick__meta">{empty ? 'EMPTY' : `${s.vertices.length} v · ${s.faces.length} f${s.parts?.length ? ` · ${s.parts.length} obj` : ''}`}</span>
       </button>
-      {entry && <ToSlotButton entry={entry} className="objpick__toslot" />}
-      {f.tool}
+      {/* EQUIP and the folder button together, so on a narrow phone they go under the row as one (styles.css). */}
+      <span className="objpick__acts">
+        {entry && <ToSlotButton entry={entry} className="objpick__toslot" />}
+        {f.tool}
+      </span>
     </li>
   )
 }

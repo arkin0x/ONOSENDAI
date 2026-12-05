@@ -16560,6 +16560,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .terrainview.is-bag > .terrain-sheet { z-index: 1; }
 .terrainview.is-bag > .terrain-hotbar { z-index: 2; visibility: visible; }
 body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
+/* The placing cards up over MAIN (store/mainPlace.ts, with a shard, an item, a seed or a blueprint in hand): what is in
+   hand goes from the corner while they are up, as the bag hides it, and comes back when they close. */
+body:has(.deploybar--main) .terrain-held { visibility: hidden; }
 .app--bag :is(
   .hamburger-menu, .touchpad, .touchops, .walkside, .walkstick, .terraindock, .nudgebtn, .scanvisor, .viewstar, .flyorbs,
   .scanorbs, .terrain-viewline, .hudline, .terrain-placehere, .terrain-gravity, .chatdock__chip, .goalgroup, .deploybar, .routeov,

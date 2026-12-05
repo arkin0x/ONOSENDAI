@@ -41,6 +41,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure
 import type { NostrEvent } from '../../lib/events'
 import { HeldFace, SLOT_ART_PX } from '../SlotStrip'
 import { useSlotArt, type SlotArt } from '../bagPanels'
+import { fitOf, fitStyle } from '../slotFit'
 import { heldThumbProps } from '../../hud/ItemThumb'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useThumbs } from '../../store/useThumbs'
@@ -162,5 +163,25 @@ describe('a typed hotbar slot\'s picture', () => {
     expect(face({ kind: 'item', id: 'k9', name: 'K' }, 40)).toContain('data-stub="k9"')
     expect(face({ kind: 'blueprint', id: 'b9', name: 'B' })).toContain('data-stub="b9"')
     expect(asked).toEqual([{ id: 'k9', size: 40, icon: true }, { id: 'b9', size: SLOT_ART_PX, icon: true }])
+  })
+})
+
+describe('a shard\'s picture fitted by its longest side (terrain/slotFit.ts; review of #1157)', () => {
+  it('a tall thin shape is scaled until its height spans the box, and moved so it is centred', () => {
+    // The lantern: 56 wide, 100 tall, from (52, 30), in a 160px picture.
+    const f = fitOf(160, 160, 52, 30, 108, 130)!
+    expect(f.scale).toBeCloseTo(0.96 / (100 / 160), 5)
+    expect(f.x).toBeCloseTo(0, 5)
+    expect(f.y).toBeCloseTo(((80 - 80) / 160) * 100, 5)
+    const off = fitOf(160, 160, 0, 0, 40, 80)!
+    expect(off.x).toBeCloseTo(((80 - 20) / 160) * 100, 5)
+    expect(off.y).toBeCloseTo(((80 - 40) / 160) * 100, 5)
+  })
+  it('never shrinks a shape that fills its picture already, never blows a speck past 3x; nothing opaque, no fit', () => {
+    expect(fitOf(160, 160, 0, 0, 160, 160)!.scale).toBe(1)
+    expect(fitOf(160, 160, 79, 79, 81, 81)!.scale).toBe(3)
+    expect(fitOf(160, 160, 160, 160, 0, 0)).toBeNull()
+    expect(fitStyle(null)).toBeUndefined()
+    expect(fitStyle({ scale: 1.5, x: 2, y: -3 })).toEqual({ '--fit': 1.5, '--fit-x': '2%', '--fit-y': '-3%' })
   })
 })

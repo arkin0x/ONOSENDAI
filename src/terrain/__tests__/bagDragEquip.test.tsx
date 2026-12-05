@@ -32,6 +32,7 @@ import { HotbarSlots, ViewHotbar } from '../Hotbar'
 import { useViewToggle } from '../../store/viewToggle'
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { HOLD_MS, IDLE, cancelBagDrag, useBagDrag } from '../bagDrag'
+import { useSlotPick } from '../SlotStrip'
 
 const shard = (id: string, name: string, at: number, empty = false): ShardModel => ({ id, name, vertices: empty ? [] : [[0, 0, 0]], faces: [], updatedAt: at } as unknown as ShardModel)
 const bar = (hotbar: number[], extra: Partial<Inventory> = {}): Inventory => ({ ...emptyInventory(), hotbar: [...hotbar, ...new Array(9 - hotbar.length).fill(0)], counts: { 5: 3, 7: 2 }, ...extra })
@@ -202,6 +203,115 @@ describe('RESOURCES dropped on a slot', () => {
       expect(inv.hotbar.filter((id) => id === QUARRY_ID)).toHaveLength(1)
       expect(inv.compiler).toBe('made')
       expect(inv.slot).toBe(0)
+    } finally { await m.unmount() }
+  })
+})
+
+describe('a RESOURCES tile tapped never pushes a tool off the bar by surprise (review of #1157)', () => {
+  const tap = async (_m: Mounted, h: Host): Promise<void> => { (h.props.onClick as () => void)(); await settled() }
+  const chargesOf = (m: Mounted): Host => m.all().find((h) => h.type === 'button' && cls(h).includes('terrain-kind--quarry'))!
+  const T = () => useTerrain.getState()
+  afterEach(() => { useSlotPick.setState({ slot: null }) })
+
+  it('the charges on the bar: their tile chooses their slot and moves nothing ([Compiler, Charges, 5] stays as it is)', async () => {
+    useTerrain.setState({ inventory: bar([COMPILER_ID, QUARRY_ID, 5], { compiler: 'made', charges: 3, slot: 2 } as Partial<Inventory>) })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await tap(m, chargesOf(m))
+      expect(T().inventory.hotbar.slice(0, 3)).toEqual([COMPILER_ID, QUARRY_ID, 5])
+      expect(T().inventory.slot).toBe(1)
+    } finally { await m.unmount() }
+  })
+
+  it('the charges off the bar: into the chosen slot when it is empty, else the first empty slot', async () => {
+    useTerrain.setState({ inventory: bar([COMPILER_ID, 0, 5], { compiler: 'made', charges: 3, slot: 0 } as Partial<Inventory>) })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      // The Compiler chosen: the charges take the first empty slot, the Compiler stays.
+      await tap(m, chargesOf(m))
+      expect(T().inventory.hotbar.slice(0, 3)).toEqual([COMPILER_ID, QUARRY_ID, 5])
+      expect(T().inventory.slot).toBe(1)
+    } finally { await m.unmount() }
+    useTerrain.setState({ inventory: bar([COMPILER_ID, 0, 5], { compiler: 'made', charges: 3, slot: 4 } as Partial<Inventory>) })
+    const n = await mount(createElement(InventorySheet))
+    try {
+      await tap(n, chargesOf(n))
+      expect(T().inventory.hotbar.slice(0, 5)).toEqual([COMPILER_ID, 0, 5, 0, QUARRY_ID])
+      expect(T().inventory.slot).toBe(4)
+    } finally { await n.unmount() }
+  })
+
+  it('the charges off a full bar: into the chosen slot, the block there staying in the bag', async () => {
+    useTerrain.setState({ inventory: bar([COMPILER_ID, 1, 2, 3, 4, 5, 6, 7, 8], { compiler: 'made', charges: 3, slot: 3, counts: { 1: 1, 2: 1, 3: 4, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1 } } as Partial<Inventory>) })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await tap(m, chargesOf(m))
+      expect(T().inventory.hotbar).toEqual([COMPILER_ID, 1, 2, QUARRY_ID, 4, 5, 6, 7, 8])
+      expect(T().inventory.counts[3]).toBe(4)
+    } finally { await m.unmount() }
+  })
+
+  it('a block tapped with the Compiler chosen just after making it goes into the first empty slot; the Compiler stays', async () => {
+    useTerrain.setState({ inventory: bar([5]) })
+    T().gainCompiler()
+    expect(T().inventory.hotbar.slice(0, 2)).toEqual([COMPILER_ID, 5])
+    expect(T().inventory.slot).toBe(1)
+    T().selectSlot(0)
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await tap(m, tile(m, blockName(7)))
+      expect(T().inventory.hotbar.slice(0, 3)).toEqual([COMPILER_ID, 5, 7])
+      expect(T().inventory.slot).toBe(2)
+    } finally { await m.unmount() }
+  })
+
+  it('a block on the bar already, tapped with a tool chosen: its own slot is chosen, nothing moves', async () => {
+    useTerrain.setState({ inventory: bar([COMPILER_ID, 5, 7], { compiler: 'made', slot: 0 } as Partial<Inventory>) })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await tap(m, tile(m, blockName(7)))
+      expect(T().inventory.hotbar.slice(0, 3)).toEqual([COMPILER_ID, 5, 7])
+      expect(T().inventory.slot).toBe(2)
+    } finally { await m.unmount() }
+  })
+
+  it('a block tapped with a tool chosen and the bar full: into the chosen slot, the tool staying yours', async () => {
+    useTerrain.setState({ inventory: bar([COMPILER_ID, 1, 2, 3, 4, 5, 6, 8, 9], { compiler: 'made', slot: 0, counts: { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 2, 8: 1, 9: 1 } } as Partial<Inventory>) })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await tap(m, tile(m, blockName(7)))
+      expect(T().inventory.hotbar).toEqual([7, 1, 2, 3, 4, 5, 6, 8, 9])
+      expect(T().inventory.compiler).toBe('made')
+    } finally { await m.unmount() }
+  })
+
+  it('a slot asked for (tapped while the bag is open, or the bag opened for it) takes the tile, a tool\'s slot too; once', async () => {
+    useTerrain.setState({ inventory: bar([COMPILER_ID, 5], { compiler: 'made', slot: 0 } as Partial<Inventory>) })
+    useSlotPick.setState({ slot: 0 })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await tap(m, tile(m, blockName(7)))
+      expect(T().inventory.hotbar.slice(0, 2)).toEqual([7, 5])
+      expect(T().inventory.compiler).toBe('made')
+      // The tapped slot counted for that one tap.
+      expect(useSlotPick.getState().slot).toBeNull()
+    } finally { await m.unmount() }
+    useTerrain.setState({ inventory: bar([COMPILER_ID, QUARRY_ID, 0, 5], { compiler: 'made', charges: 2, slot: 2 } as Partial<Inventory>) })
+    useBagOpen.setState({ forSlot: true })
+    const n = await mount(createElement(InventorySheet))
+    try {
+      await tap(n, chargesOf(n))
+      expect(T().inventory.hotbar.slice(0, 4)).toEqual([COMPILER_ID, 0, QUARRY_ID, 5])
+      expect(T().inventory.slot).toBe(2)
+    } finally { await n.unmount() }
+  })
+
+  it('any other block tapped goes into the chosen slot, as a tap always put it', async () => {
+    useTerrain.setState({ inventory: bar([5, 0, 0], { slot: 0 }) })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await tap(m, tile(m, blockName(7)))
+      expect(T().inventory.hotbar.slice(0, 2)).toEqual([7, 0])
     } finally { await m.unmount() }
   })
 })

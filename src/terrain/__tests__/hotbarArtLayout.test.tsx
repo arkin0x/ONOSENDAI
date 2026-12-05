@@ -84,6 +84,7 @@ const ENTRY = `
 import { createRoot } from 'react-dom/client'
 import { BlueprintModel } from '../../hud/blueprint/BlueprintModel'
 import { fullView } from '../../lib/blueprint/format'
+import { fitStyle, measureFit } from '../slotFit'
 const view = fullView({ size: window.__gate.size, cells: Uint16Array.from(window.__gate.cells) })
 for (const cv of document.querySelectorAll('.terrain-hotbar canvas.bp-model')) {
   const size = parseFloat(cv.style.width) || cv.width
@@ -92,7 +93,17 @@ for (const cv of document.querySelectorAll('.terrain-hotbar canvas.bp-model')) {
   cv.replaceWith(host)
   createRoot(host).render(<BlueprintModel view={view} size={size} className={String(cv.className).replace('bp-model', '').trim()} still />)
 }
-window.__drawn = true
+// A shard's picture fitted by its shape's longest side, as HeldFace does once the picture is in (terrain/slotFit.ts).
+const fits = [...document.querySelectorAll('.terrain-hotbar .terrain-slot__art[data-art="shard"]')].map(async (art) => {
+  const img = art.querySelector('img')
+  if (!img) return
+  if (!img.complete) await new Promise((r) => { img.onload = img.onerror = r })
+  const fit = measureFit(img)
+  if (!fit) return
+  art.classList.add('is-fitted')
+  for (const [k, v] of Object.entries(fitStyle(fit))) art.style.setProperty(k, String(v))
+})
+Promise.all(fits).then(() => { window.__drawn = true })
 `
 
 const page = (m: string, script: string): string => '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -178,6 +189,9 @@ beforeAll(async () => {
     },
   })
   html = `<div class="terrainview">${renderToString(createElement(HotbarSlots))}${renderToString(createElement(TerrainDock))}</div>`
+  // The app's own pictures (the Quarry Charge's), inlined: the page fetches nothing.
+  const charge = `data:image/png;base64,${readFileSync(fileURLToPath(new URL('../../assets/quarry-charge.png', import.meta.url))).toString('base64')}`
+  html = html.replace(/src="[^"]*quarry-charge[^"]*\.png"/g, `src="${charge}"`)
   const out = await build({
     stdin: { contents: ENTRY, resolveDir: HERE, loader: 'tsx', sourcefile: 'hotbar-art.tsx' },
     bundle: true, write: false, format: 'iife', jsx: 'automatic', target: 'es2020', minify: true,
@@ -284,6 +298,15 @@ describe.skipIf(!HAVE_CHROMIUM)('the hotbar\'s pictures in a real browser', () =
       // The shard's picture is drawn larger than the art area: its frame's empty margin goes past the edges, so the shard
       // itself reaches them as a tile does.
       expect(typed.shard.drawn!.box.w).toBeGreaterThan(typed.shard.art!.w * 1.2)
+      // Fitted by its longest side (review of #1157): the lantern is tall and thin (100 of its picture's 160 pixels
+      // tall), so its height spans the art box, centred down it.
+      const shape = typed.shard.drawn!.box.h * (100 / 160)
+      expect(Math.abs(shape - typed.shard.art!.h * 0.96), `the lantern ${shape.toFixed(1)}px tall in a ${typed.shard.art!.h}px box`).toBeLessThanOrEqual(typed.shard.art!.h * 0.05)
+      const top = typed.shard.drawn!.box.t + typed.shard.drawn!.box.h * (30 / 160)
+      expect(Math.abs(top + shape / 2 - mid(typed.shard.art!)[1]), 'the lantern centred down the box').toBeLessThanOrEqual(1.5)
+      // The Quarry Charge's own picture in slot 2.
+      expect(seen[1]!.drawn?.tag).toBe('img')
+      expect(seen[1]!.drawn?.loaded, 'the charge picture drawn').toBe(true)
       for (const s of seen) {
         // The number: on the slot, white, on top of the picture, at least 8px.
         expect(inside(s.num.box, s.slot), `slot ${s.i + 1}: its number on the slot`).toBe(true)

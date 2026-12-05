@@ -116,11 +116,14 @@ describe('the step', () => {
 })
 
 describe('which slot lights', () => {
-  it('a block or a shard lights any slot but a tool\'s; the charges only their own', () => {
+  it('any slot lights for anything, the tools\' slots too (owner, 2026-12-05: "we should be able to put anything in hotbar slot 1 and 2"); none out of range', () => {
     const inv = { hotbar: [COMPILER_ID, QUARRY_ID, 0, 5, 0, 0, 0, 0, 0] }
-    expect(inv.hotbar.map((_, i) => bagDropTakes(BLOCK, inv, i))).toEqual([false, false, true, true, true, true, true, true, true])
-    expect(inv.hotbar.map((_, i) => bagDropTakes(SHARD, inv, i))).toEqual([false, false, true, true, true, true, true, true, true])
-    expect(inv.hotbar.map((_, i) => bagDropTakes({ kind: 'charges' }, inv, i))).toEqual([false, true, false, false, false, false, false, false, false])
+    const all = new Array(9).fill(true)
+    expect(inv.hotbar.map((_, i) => bagDropTakes(BLOCK, inv, i))).toEqual(all)
+    expect(inv.hotbar.map((_, i) => bagDropTakes(SHARD, inv, i))).toEqual(all)
+    expect(inv.hotbar.map((_, i) => bagDropTakes({ kind: 'charges' }, inv, i))).toEqual(all)
+    expect(bagDropTakes(BLOCK, inv, -1)).toBe(false)
+    expect(bagDropTakes(BLOCK, inv, 9)).toBe(false)
   })
 })
 

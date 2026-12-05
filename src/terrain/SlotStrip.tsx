@@ -35,6 +35,7 @@ import { freeSlot, heldAt, slotOf, tidyHeldEntry, type HeldEntry } from '../lib/
 import { heldShard, resolveHeld } from '../store/hotbarPlace'
 import { slotKey } from './terrainInput'
 import { useSlotArt } from './bagPanels'
+import { fitStyle, useSlotFit } from './slotFit'
 import { Swatch } from './Swatch'
 import { ShardThumb } from '../hud/ShardThumb'
 import { ItemIcon } from '../hud/ItemIcon'
@@ -88,11 +89,14 @@ export function HeldFace({ e, size = SLOT_ART_PX }: { e: HeldEntry; size?: numbe
   const shard = useWorkshop((s) => (e.kind === 'shard' ? heldShard(s, e.id) : null))
   const Art = useSlotArt((s) => (e.kind === 'item' || e.kind === 'blueprint' ? s[e.kind] : undefined))
   const type: HiddenType = e.kind === 'item' ? itemType(e.id) : e.kind === 'seed' ? 'seed' : e.kind === 'blueprint' ? 'blueprint' : 'shard'
+  // A shard's picture is fitted by the shape's longest side once its picture is in (slotFit.ts).
+  const box = useRef<HTMLSpanElement>(null)
+  const fit = useSlotFit(box, shard)
   const icon = <ItemIcon type={type} size={size} className="terrain-slot__icon" />
   const face = shard ? <ShardThumb shard={shard} size={size} className="terrain-slot__thumb" />
     : Art ? <Art id={e.id} size={size} fallback={icon} />
       : icon
-  return <span className="terrain-slot__art" data-art={e.kind}>{face}</span>
+  return <span ref={box} className={fit ? 'terrain-slot__art is-fitted' : 'terrain-slot__art'} data-art={e.kind} style={fitStyle(fit)}>{face}</span>
 }
 
 /** What slot `i` shows: a block's swatch, the Compiler's hammer, the charges, a typed thing's face, or nothing. */

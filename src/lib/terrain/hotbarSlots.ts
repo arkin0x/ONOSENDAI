@@ -172,6 +172,31 @@ export function withSlotId(inv: Inventory, id: number, at: number = inv.slot): I
   return settle({ ...inv, hotbar, slot: at }, inv.held ?? blank())
 }
 
+/**
+ * Where a tap on a RESOURCES tile (a block kind, the Compiler, the Quarry Charges) sends it, so a tap never pushes a
+ * tool off the bar by surprise (review of #1157):
+ * - A slot asked for (the bag opened for that slot, or a slot tapped while it is open): that slot, whatever it holds.
+ * - A tool already on the bar: its slot is chosen, and nothing moves.
+ * - A tool off the bar: the chosen slot when it holds nothing, else the first slot holding nothing; with the bar full,
+ *   the chosen slot (what it held stays where it is kept).
+ * - A block with a tool in the chosen slot: the block's own slot is chosen when it is on the bar already; else the first
+ *   slot holding nothing; with the bar full, the chosen slot (the tool stays yours, to equip again from the bag).
+ * - Any other block: the chosen slot, as a tap always put it.
+ * `select`: only choose `at`, nothing moves.
+ */
+export function tapTarget(inv: Pick<Inventory, 'hotbar' | 'held' | 'slot'>, id: number, asked: number | null): { at: number; select: boolean } {
+  if (asked !== null) return { at: asked, select: false }
+  const on = inv.hotbar.indexOf(id)
+  const free = freeSlot(inv)
+  if (isTool(id)) {
+    if (on >= 0) return { at: on, select: true }
+    return { at: slotEmpty(inv, inv.slot) ? inv.slot : free >= 0 ? free : inv.slot, select: false }
+  }
+  if (!isTool(inv.hotbar[inv.slot])) return { at: inv.slot, select: false }
+  if (on >= 0) return { at: on, select: true }
+  return { at: free >= 0 ? free : inv.slot, select: false }
+}
+
 /** The typed list with nine places, every place null. */
 function blank(): Array<HeldEntry | null> {
   return new Array<HeldEntry | null>(HOTBAR_SLOTS).fill(null)

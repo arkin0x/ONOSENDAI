@@ -49,6 +49,7 @@ import { usePad } from '../store/usePad'
 import { resetTerrainInput, slotKey, terrainInput } from './terrainInput'
 import { blockKind, blockName } from '../lib/terrain/blocks'
 import { tileUrl } from '../lib/terrain/tiles'
+import { tapTarget } from '../lib/terrain/hotbarSlots'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { noCallout } from '../hooks/useRepeatable'
@@ -95,7 +96,7 @@ import { bagClosed, noteFilled, noteRefused, showTab, useBagOpen, type BagTab, t
 import { BagPick } from './BagPick'
 import { buildKey, closeBagByHand } from './openBag'
 import { useBagPanels, type LentTab } from './bagPanels'
-import { forgetSlotPick } from './SlotStrip'
+import { forgetSlotPick, useSlotPick } from './SlotStrip'
 import { useLeftWith } from '../hud/modalStack'
 
 /** Space then G within this many ms, Space still down, is the G + Space chord (terrainKeys). */
@@ -404,25 +405,40 @@ export function InventorySheet(): JSX.Element | null {
  * that took it remembers RESOURCES as the tab that fills (terrain/bagOpen.ts).
  */
 function blockToSlot(id: number, slot?: number): void {
+  tileToSlot(id, slot)
+}
+
+/**
+ * A RESOURCES tile (a block kind, the Quarry Charges) into the slot it was dropped on, or for a tap where
+ * lib/terrain/hotbarSlots.ts tapTarget sends it: the slot asked for (the bag opened for it, or a slot tapped while it
+ * is open), else never pushing a tool off the bar (a tool on the bar is only chosen). A slot that took it remembers
+ * RESOURCES as the tab that fills (terrain/bagOpen.ts); a refusal is said in the bag's line.
+ */
+function tileToSlot(id: number, slot?: number): void {
   const st = useTerrain.getState()
-  st.assignSlot(id, slot)
+  const picked = useSlotPick.getState().slot
+  const asked = slot ?? (picked ?? (useBagOpen.getState().forSlot ? st.inventory.slot : null))
+  const go = tapTarget(st.inventory, id, asked)
+  if (go.select) st.selectSlot(go.at)
+  else st.assignSlot(id, go.at)
   const inv = useTerrain.getState().inventory
-  if (inv.hotbar[slot ?? inv.slot] === id) { noteFilled('resources'); noteRefused(null) } else noteRefused(useTerrain.getState().message)
+  if (inv.hotbar[go.at] === id) {
+    noteFilled('resources')
+    noteRefused(null)
+    if (slot === undefined) forgetSlotPick()
+  } else noteRefused(useTerrain.getState().message)
 }
 
 /** What the Quarry Charges' tile carries when it is picked up. */
 const CHARGES: BagLoad = { kind: 'charges' }
 
 /**
- * The Quarry Charges' tile, as a block's: into the bag's slot (the chosen one), or into `slot` (the one it was dropped
- * on: terrain/bagDrag.ts). Any slot takes them (owner, 2026-12-05: "we should be able to put anything in hotbar slot 1
- * and 2"); the slot they were in, if any, is left empty, and what the new slot held stays where it is kept.
+ * The Quarry Charges' tile, as a block's (tileToSlot): dropped on a slot, into it (owner, 2026-12-05: "we should be
+ * able to put anything in hotbar slot 1 and 2"), the slot they were in left empty; tapped while on the bar, their slot
+ * is chosen and nothing moves; tapped while off it, into the chosen slot when empty, else the first empty one.
  */
 function chooseCharges(slot?: number): void {
-  const st = useTerrain.getState()
-  st.assignSlot(QUARRY_ID, slot)
-  const inv = useTerrain.getState().inventory
-  if (isQuarry(inv.hotbar[slot ?? inv.slot])) { noteFilled('resources'); noteRefused(null) } else noteRefused(useTerrain.getState().message)
+  tileToSlot(QUARRY_ID, slot)
 }
 
 /**

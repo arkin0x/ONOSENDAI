@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   COMPILER_ID, QUARRY_ID, carriedInto, emptyInventory, keptInventory, META, openTerrainDb, readOwner, slotsFromNewer, slotsKey, withCharges, withCompiler, withoutCompiler, writeInventory, type Inventory,
 } from '../terrainDb'
-import { carriedHeld, emptiedSlot, freeSlot, heldAt, heldInHand, keptTools, movedSlot, ownsTool, slotOf, tidyHeld, withHeld, withSlotId, type HeldEntry } from '../hotbarSlots'
+import { carriedHeld, emptiedSlot, freeSlot, heldAt, heldInHand, keptTools, movedSlot, ownsTool, slotOf, tapTarget, tidyHeld, withHeld, withSlotId, type HeldEntry } from '../hotbarSlots'
 import { inventoryFrom } from '../../inventoryRecord'
 import { request } from '../../idb'
 
@@ -281,5 +281,31 @@ describe('slots 1 and 2 take anything (owner, 2026-12-05: "we should be able to 
     const b = withCharges(inv([COMPILER_ID, 1, 2, 3, 4, 5, 6, 7, 8], { compiler: 'made' }), 7)
     expect(b.hotbar).toEqual([COMPILER_ID, QUARRY_ID, 1, 2, 3, 4, 5, 6, 7])
     expect(b.charges).toBe(7)
+  })
+})
+
+describe('where a RESOURCES tile\'s tap sends it (tapTarget; review of #1157)', () => {
+  const T = (hotbar: number[], slot: number, held?: Array<HeldEntry | null>) => ({ ...inv(hotbar, { slot }), ...(held ? { held } : {}) })
+  it('a slot asked for: that slot, whatever it holds', () => {
+    expect(tapTarget(T([COMPILER_ID, QUARRY_ID, 5], 2), QUARRY_ID, 0)).toEqual({ at: 0, select: false })
+    expect(tapTarget(T([COMPILER_ID, 5], 1), 7, 0)).toEqual({ at: 0, select: false })
+  })
+  it('a tool on the bar: its slot chosen, nothing moves', () => {
+    expect(tapTarget(T([COMPILER_ID, QUARRY_ID, 5], 2), QUARRY_ID, null)).toEqual({ at: 1, select: true })
+    expect(tapTarget(T([5, 0, COMPILER_ID], 0), COMPILER_ID, null)).toEqual({ at: 2, select: true })
+  })
+  it('a tool off the bar: the chosen slot when empty, else the first empty (a typed slot is not empty), else the chosen', () => {
+    expect(tapTarget(T([COMPILER_ID, 0, 5], 1), QUARRY_ID, null)).toEqual({ at: 1, select: false })
+    expect(tapTarget(T([COMPILER_ID, 0, 5], 0, [null, shard, null, null, null, null, null, null, null]), QUARRY_ID, null)).toEqual({ at: 3, select: false })
+    expect(tapTarget(T([1, 2, 3, 4, 5, 6, 7, 8, 9], 3), COMPILER_ID, null)).toEqual({ at: 3, select: false })
+  })
+  it('a block with a tool chosen: its own slot when on the bar, else the first empty, else the chosen', () => {
+    expect(tapTarget(T([COMPILER_ID, 5, 7], 0), 7, null)).toEqual({ at: 2, select: true })
+    expect(tapTarget(T([COMPILER_ID, 5], 0), 7, null)).toEqual({ at: 2, select: false })
+    expect(tapTarget(T([COMPILER_ID, 1, 2, 3, 4, 5, 6, 8, 9], 0), 7, null)).toEqual({ at: 0, select: false })
+  })
+  it('any other block: the chosen slot, as always', () => {
+    expect(tapTarget(T([5, 0], 0), 7, null)).toEqual({ at: 0, select: false })
+    expect(tapTarget(T([5, 7], 0), 7, null)).toEqual({ at: 0, select: false })
   })
 })

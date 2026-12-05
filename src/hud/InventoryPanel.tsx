@@ -860,7 +860,10 @@ lendBagPanel('items', BagItems)
  */
 function ItemSlotArt({ id, size, fallback }: { id: string; size: number; fallback: JSX.Element }): JSX.Element {
   const item = useInventory((s) => s.items[id])
-  return item ? <ItemThumb {...heldThumbProps(item)} size={size} className="slotart__frame" /> : fallback
+  if (!item) return fallback
+  // A message holding a coin shows the coin, as its row does (TakenRow).
+  const coin = readCashuToken(item.type === 'message' ? item.text : null).raw !== null
+  return <ItemThumb {...heldThumbProps(item, coin)} size={size} className="slotart__frame" />
 }
 
 lendSlotArt('item', ItemSlotArt)

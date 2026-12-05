@@ -110,7 +110,6 @@ import { ScanControls } from './hud/ScanControls'
 import { SyncWarning } from './hud/SyncWarning'
 import { RouteOverlay } from './hud/RouteOverlay'
 import { ViewMenu } from './hud/ViewMenu'
-import { ModalClose } from './hud/ui/ModalClose'
 import { Compass3D } from './scene/Compass3D'
 import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
@@ -123,13 +122,13 @@ import { useChat } from './store/useChat'
 import { watchConnectivity, watchTabReturn } from './lib/relay'
 import { Scene } from './scene/Scene'
 import { useCanvasTap } from './hooks/useCanvasTap'
-import { placeViewCursor, useViewDock, viewTouchNow } from './hooks/useViewTouch'
+import { placeViewCursor, viewTouchNow } from './hooks/useViewTouch'
 import { takeViewTap } from './lib/viewTap'
 import { setMenuCovering, useKeyboard } from './hooks/useKeyboard'
 import { useEscape, useModalUp } from './hooks/useEscape'
 import { useProofListener } from './hooks/useProofListener'
 import { useIsMobile } from './hooks/useIsMobile'
-import { useMenuIsOpen, useMenuOpen } from './hooks/useMenuOpen'
+import { menuFocusFollows, useMenuFocus, useMenuIsOpen, useMenuOpen } from './hooks/useMenuOpen'
 import { armMenuSlide } from './hooks/useMenuInset'
 import { useTargets } from './hooks/useTargets'
 import { startCalibration } from './lib/calibration'
@@ -383,9 +382,6 @@ export default function App(): JSX.Element {
   const bagOpen = useTerrain((s) => s.active && s.sheet)
   // TERRAIN's compass has the chunk you are in at its centre, your cell a red dot in it (scene/Compass3D).
   const terrainOn = useTerrain((s) => s.active)
-  // MAIN's row or VIEW's (hooks/useViewTouch.ts useViewDock): MENU stands in the row's first slot, open or shut.
-  const viewDock = useViewDock()
-  const onRow = terrainOn || viewDock
   const crowded = menuCrowded || (isMobile && bagOpen)
   // The menu, the workshop or a game opening puts the bag away, so it never comes back over them.
   const workshopOpen = useWorkshop((s) => s.open)
@@ -412,7 +408,7 @@ export default function App(): JSX.Element {
   // the scene: one order everywhere, and the hamburger puts them back. Only
   // while they are on screen, so the HOSAKA card standing them aside, or
   // spectating locking them, leaves Escape for what is showing instead.
-  useEscape('menu', showPanels && !offerUp, () => setPanelsOpen(false))
+  useEscape('menu', showPanels && !offerUp, () => { menuFocusFollows(); setPanelsOpen(false) })
 
   // The anchor backfill runs full tilt while the panels are open (the sync
   // numbers are being watched) and breathes between batches while they are
@@ -486,6 +482,9 @@ export default function App(): JSX.Element {
   const chipsRef = useCallback((el: HTMLElement | null) => { chipsGuard(el); rowHeight(el) }, [chipsGuard, rowHeight])
   const compassGuard = useGuard(!compassHidden)
   const menuGuard = useGuard()
+  // Focus follows the menu's own open and close: on the button, which is the ✕ while open (hooks/useMenuOpen.ts useMenuFocus).
+  const menuFocus = useMenuFocus(showPanels)
+  const menuRef = useCallback((el: HTMLButtonElement | null) => { menuGuard(el); menuFocus(el) }, [menuGuard, menuFocus])
   // Settings > Interface > No HUD (hud/noHud.ts; owner, 2026-12-03): with the
   // menu closed, the 3D view alone, the menu button shown for a few seconds
   // by a key or a tap in its corner. Every part of the screen below but the
@@ -733,28 +732,18 @@ export default function App(): JSX.Element {
       <BrokenChainModal />
       {/* A brought key that needs its password, over everything: nothing signs until it is answered (hud/KeyLock.tsx). */}
       <KeyLockGate />
-      {/* Open, the menu closes with the one modal close (hud/ui/ModalClose.tsx), the same from MAIN, VIEW or anywhere
-          else (owner, 2026-12-05: "VIEW mode menu close button is different than MAIN mode"): centred where the menu
-          button stands shut, on MAIN's and VIEW's row in its MENU slot, so nothing moves; M printed beside it. */}
-      {showPanels ? (
-        <ModalClose
-          ref={menuGuard}
-          className={`menu-close${onRow ? ' menu-close--row' : ''}${veil('menu')}`}
-          onClose={() => setPanelsOpen(false)}
-          label="Hide panels"
-          title="Hide panels (M)"
-          keyHint="M"
-          expanded
-        />
-      ) : <button
-        ref={menuGuard}
+      {/* Open, its lines turn to a ✕ on its own plate in the screen's bottom-left corner, the same in MAIN and VIEW at
+          every size (owner, 2026-12-05: "should be left corner. must looks the same as in the other mode"; "view mode has
+          it correct"; styles.css .hamburger-menu--open). Shut, it stands on MAIN's or VIEW's row in the MENU slot. */}
+      <button
+        ref={menuRef}
         // In TERRAIN its plate is the bottom row's (terrain/TerrainDock.tsx), hidden with the rest by No HUD: the button
         // draws the plate itself then, so a reveal shows MENU as it stands on the row (styles.css).
         // Elsewhere it stands on its own, on the HUD plate (styles.css "hud-style-3"); over a row's MENU plate it draws no line.
-        className={`hamburger-menu${veil('menu')}${!terrainOn || noHudNow ? ' chamfered' : ''}`}
+        className={`hamburger-menu${veil('menu')}${showPanels ? ' hamburger-menu--open chamfered' : !terrainOn || noHudNow ? ' chamfered' : ''}`}
         onContextMenu={(e) => e.preventDefault()}
         // Hidden by No HUD, the first press only shows it (hud/noHud.ts); shown, it opens the menu.
-        onClick={() => { if (menuPressOnlyReveals(noHudNow, useMenuReveal.getState().shown)) revealMenuButton(); else setPanelsOpen((open) => !open) }}
+        onClick={() => { if (menuPressOnlyReveals(noHudNow, useMenuReveal.getState().shown)) revealMenuButton(); else { menuFocusFollows(); setPanelsOpen((open) => !open) } }}
         disabled={spectating}
         aria-expanded={showPanels}
         aria-label={spectating ? 'Panels locked while spectating' : panelsOpen ? 'Hide panels' : 'Show panels'}
@@ -768,7 +757,7 @@ export default function App(): JSX.Element {
           <span></span>
           <span></span>
         </span>
-      </button>}
+      </button>
     </div>
   )
 }

@@ -16,7 +16,7 @@
  */
 
 import { create } from 'zustand'
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 
 export const MENU_OPEN_KEY = 'onosendai:menu-open'
 
@@ -76,7 +76,41 @@ export function toggleMenuOpen(): void {
   if (opening) {
     try { if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock() } catch { /* nothing captured */ }
   }
+  menuFocusFollows()
   external((open) => !open)
+}
+
+/**
+ * Whether the next open or close came from the menu's own controls (the menu button, its ✕, M, Escape): keyboard
+ * focus follows it then (useMenuFocus). Anything else that opens or folds the menu (the tutorial, a PLACE, a hidden
+ * thing opening) leaves focus where it is, so a modal's field never loses it.
+ */
+let focusFollows = false
+
+/** The open or close about to happen is the menu's own control's: focus follows it (useMenuFocus). */
+export function menuFocusFollows(): void {
+  focusFollows = true
+}
+
+/**
+ * Keyboard focus across the menu's open and close (review of #1130): open, the menu button gives way to the ✕
+ * (hud/ui/ModalClose.tsx, App), and focus went with the button that left. Now, opened by the button or M, focus goes
+ * to the ✕; closed by the ✕, M or Escape, back to the menu button. Returns the ref both controls take (only one is
+ * mounted at a time); `focus` is how an element is focused (a test records it).
+ */
+export function useMenuFocus(open: boolean, focus: (el: HTMLElement) => void = (el) => el.focus()): (el: HTMLElement | null) => void {
+  const el = useRef<HTMLElement | null>(null)
+  const seen = useRef(open)
+  useEffect(() => {
+    if (seen.current === open) return
+    seen.current = open
+    const follows = focusFollows
+    focusFollows = false
+    if (follows && el.current) focus(el.current)
+    // focus: how, not when; a new function each render changes nothing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+  return useCallback((node: HTMLElement | null) => { el.current = node }, [])
 }
 
 /** useState for the menu's open state, starting where it was last left and saving every change. */

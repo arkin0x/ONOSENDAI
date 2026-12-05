@@ -18843,7 +18843,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .terraindock__btn:focus-visible { --border-w: 2px; --border-c: #fff; }
 .terraindock__btn.is-on { --border-c: var(--terrain); color: var(--terrain); }
-.terraindock__btn--star { grid-column: 3; }
+/* The star's icon in the row's blue, as MENU's lines and CHAT's icon beside it (owner, 2026-12-05: "star icon should be
+   blue like every other button"); VIEW's star the same (.viewstar). */
+.terraindock__btn--star { grid-column: 3; color: var(--accent, #00e5ff); }
 /* Gold only while the chunk you are in or the gibson you stand on is saved (owner, 2026-12-03). */
 .terraindock__btn--star.is-saved { color: #ffd76a; }
 .terraindock__cell--stop { grid-column: 6; display: block; height: var(--dock-row); }
@@ -19577,50 +19579,27 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .app > .hamburger-menu.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .app:not(.app--nohud):has(.terraindock--view) > .hamburger-menu.chamfered { --border-w: 0px; --fill: transparent; }
 
-/* The open menu's ✕ (App): the one modal close (hud/ui/ModalClose.tsx, .modal-close above), the same from MAIN, VIEW
-   or anywhere else (owner, 2026-12-05: "VIEW mode menu close button is different than MAIN mode"). It is centred where
-   the menu button stands shut, so opening and closing moves nothing: on MAIN's and VIEW's row in the MENU slot, which
-   it measures for itself (the row is hidden under the open menu on a phone), elsewhere in the button's own corner. A
-   fill of its own, as it stands over the panels' text on a phone, where a modal's ✕ has the modal behind it. */
-.app > .modal-close.menu-close {
-  position: fixed;
-  z-index: 100;
-  margin: 0;
-  left: calc(var(--menu-left) + (var(--menu-size) - 26px) / 2);
-  bottom: calc(var(--menu-bottom) + (var(--menu-size) - 26px) / 2);
+/* The open menu's ✕ (App): the menu button itself, its lines turned to a ✕, on its own plate in the screen's bottom-left
+   corner, the same in MAIN and VIEW at every size (owner, 2026-12-05: "X close button is in a weird spot here, should
+   be left corner. must looks the same as in the other mode", and of VIEW's "view mode has it correct"). The way VIEW
+   drew it with the row hidden under the open menu: the button's own corner (--menu-left, --menu-bottom, --menu-size),
+   slid inboard of the menu's left column on a wide screen (--hud-shift-l), the HUD plate, the ✕ at full size. Over
+   either row (MAIN's TERRAIN view stays mounted under the menu; VIEW's row is up beside it on a wide screen) the row's
+   placing gives way to this. The panels keep room under their last row for it (.hud's padding-bottom). */
+:root .app.app > .hamburger-menu.hamburger-menu--open.chamfered {
+  left: var(--menu-left);
+  bottom: var(--menu-bottom);
+  width: var(--menu-size);
+  height: var(--menu-size);
   translate: var(--hud-shift-l) 0;
-  background: rgba(6, 14, 22, 0.92);
+  background: rgba(6, 14, 22, 0.85);
+  backdrop-filter: blur(8px);
+  --border-w: 1px;
+  --fill: var(--hudplate-fill);
 }
-:root[data-hud-slide] .app > .modal-close.menu-close { transition: var(--hud-slide); }
-.app > .modal-close.menu-close--row {
-  --mc-gap: 2px;
-  --mc-slot: min(42px, calc((100vw - 28px) / 9));
-  --mc-bottom: max(6px, env(safe-area-inset-bottom, 0px));
-  left: calc(50% - (9 * var(--mc-slot) + 8 * var(--mc-gap)) / 2 + (var(--mc-slot) - 26px) / 2);
-  bottom: calc(var(--mc-bottom) + (44px - 26px) / 2);
-  translate: var(--hud-skew) 0;
-}
-/* Its key (M) beside it, inside the MENU slot, with a mouse only: a phone has no M. */
-.modal-close__key { display: none; }
-@media (hover: hover) and (pointer: fine) {
-  .app > .modal-close.menu-close--row {
-    --mc-gap: 4px;
-    --mc-slot: min(48px, calc((100vw - 28px - 8 * var(--mc-gap)) / 9));
-    --mc-bottom: 16px;
-  }
-  .modal-close__key {
-    display: block;
-    position: absolute;
-    top: 50%;
-    left: calc(100% + 2px);
-    transform: translateY(-50%);
-    font-size: 7px;
-    padding: 0 3px;
-    color: #fff;
-    opacity: 0.75;
-    pointer-events: none;
-  }
-}
+:root .app.app > .hamburger-menu.hamburger-menu--open.chamfered:hover { --fill: rgba(4, 10, 16, 0.95); transform: none; }
+:root .app.app > .hamburger-menu.hamburger-menu--open.chamfered:focus-visible { --border-w: 2px; --border-c: #fff; }
+:root .app.app > .hamburger-menu.hamburger-menu--open .hamburger-icon { transform: none; }
 
 /* CHAT, the star and GOAL beside it: 44px plates level with MENU's middle, their marks inside the plate (the clip
    would cut a dot or a glow standing outside it). Over the row's plates (MAIN; VIEW with a finger) no line of their own. */
@@ -19771,7 +19750,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   padding: 0;
   border: 0;
   background: transparent;
-  color: #e6fbff;
+  color: var(--accent, #00e5ff);
   cursor: pointer;
   z-index: 100;
 }
@@ -19801,8 +19780,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   :is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar) .terrain-key--desktop { display: none; }
 }
 /* On the row the star and CHAT are their columns' width, as every slot there is (at 360 wide a 44px least width ran
-   the star onto CHAT and HOP HERE). */
-.app:has(.terraindock--view) :is(.goalgroup > .chip.starchip, .chip.chatdock__chip:not(.goalgroup, .starchip, .goalchip)) { min-width: 0; }
+   the star onto CHAT and HOP HERE). MAIN's row too: CHAT kept the chip's 44px there, 2px over its 42px column on a
+   phone, its icon a little right of VIEW's (owner, 2026-12-05: "chat button inconsistency, slight shift needs fixing"). */
+.app:has(.terrainview, .terraindock--view) :is(.goalgroup > .chip.starchip, .chip.chatdock__chip:not(.goalgroup, .starchip, .goalchip)) { min-width: 0; }
 
 /* WHAT CHANGED, once per returning identity (hud/WhatChangedCard.tsx; PROPOSAL-v2.md section 6): violet like the hints. */
 .modal__card.changed {

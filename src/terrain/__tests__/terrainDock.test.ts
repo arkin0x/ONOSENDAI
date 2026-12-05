@@ -162,8 +162,9 @@ describe('No HUD (hud/noHud.ts, #1085) in MAIN', () => {
     expect(CSS).toContain('.app--nohud > :not(.scene-view):not(.hamburger-menu)')
     expect(VIEW).toContain('<TerrainDock />')
     expect(VIEW).not.toContain('<TerrainKeyLine')
-    // In MAIN the row draws MENU's plate, so the button draws it only under No HUD; elsewhere it is always plated.
-    expect(APP).toContain("${!terrainOn || noHudNow ? ' chamfered' : ''}")
+    // In MAIN the row draws MENU's plate, so the button draws it only under No HUD; elsewhere it is always plated, and
+    // open (the ✕ in the bottom-left corner, MAIN and VIEW alike) it is plated on its own.
+    expect(APP).toContain("${showPanels ? ' hamburger-menu--open chamfered' : !terrainOn || noHudNow ? ' chamfered' : ''}")
     const plate = rule('.app.app--nohud:has(.terrainview) > .hamburger-menu.chamfered')
     expect(plate).toContain('--chamfer: 6px;')
     expect(plate).toContain('background: rgba(6, 14, 22, 0.82);')

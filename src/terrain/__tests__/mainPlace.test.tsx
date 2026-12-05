@@ -49,13 +49,13 @@ import { mount, settled, type Host, type Mounted } from '../../test/elementRoot'
 import { setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { QUARRY_ID, emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { withHeld, type HeldEntry } from '../../lib/terrain/hotbarSlots'
-import { terrainCursor } from '../../lib/terrain/terrainCursor'
+import { TOO_CLOSE, mainCell, terrainCursor } from '../../lib/terrain/terrainCursor'
 import { buildCursorOf } from '../../lib/buildCursor'
 import { placeHeldFromMain } from '../../store/hotbarPlace'
 import { mainPlacing } from '../../store/mainPlace'
 import '../../store/placeSession'
 import { useWorkshop } from '../../store/useWorkshop'
-import { useShards } from '../../store/useShards'
+import { putBackSelect, useShards } from '../../store/useShards'
 import { useBuilder } from '../../store/useBuilder'
 import { useStash } from '../../hud/stash'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -187,6 +187,84 @@ describe('PLACE in MAIN with a typed slot', () => {
     expect(placeHeldFromMain()).toBe(false)
     useTerrain.setState({ inventory: bar([QUARRY_ID], { charges: 2 }) })
     expect(placeHeldFromMain()).toBe(false)
+    expect(mainPlacing()).toBe(false)
+  })
+})
+
+describe('never inside you, a wall or the ground (review of #1135)', () => {
+  const you: Array<readonly [number, number, number]> = [[0, 0, 0], [0, 1, 0]]
+
+  it('at a wall: the cell on the face it looks at, never a step past the block', () => {
+    // Looking along +z at a wall block two cells ahead: the cell on its near face.
+    expect(mainCell({ hit: { cell: [0, 1, 2], normal: [0, 0, -1], distance: 2 }, air: null, ahead: [0, 1, 5] }, you)).toEqual({ cell: [0, 1, 1] })
+    // At arm's length, the face's cell is the one your head takes: refused, never pushed on into the wall.
+    expect(mainCell({ hit: { cell: [0, 1, 1], normal: [0, 0, -1], distance: 1 }, air: null, ahead: [0, 1, 5] }, you)).toEqual({ refused: TOO_CLOSE })
+  })
+
+  it('at your feet: the ground\'s top face is the cell you stand in, so it says Too close', () => {
+    expect(mainCell({ hit: { cell: [0, -1, 0], normal: [0, 1, 0], distance: 1.6 }, air: null, ahead: [0, -3, 0] }, you)).toEqual({ refused: TOO_CLOSE })
+  })
+
+  it('at the sky: as far along the look as the ghost would stand; at nothing at all, nothing', () => {
+    expect(mainCell({ hit: null, air: null, ahead: [0, 4, 3] }, you)).toEqual({ cell: [0, 4, 3] })
+    expect(mainCell({ hit: null, air: { cell: [2, 1, 0], eye: null }, ahead: [0, 4, 3] }, you)).toEqual({ cell: [2, 1, 0] })
+    expect(mainCell({ hit: null, air: null, ahead: null }, you)).toBeNull()
+  })
+
+  it('PLACE looking down at your feet says Too close, and nothing is aimed or lined up', () => {
+    const cs = useCyberspace.getState()
+    const was = { cursor: cs.cursor, position: cs.position, walking: cs.walking }
+    // You stand in the cell over the block the cross looks at.
+    const feet = { x: 1001n, y: 2003n, z: 3003n }
+    useCyberspace.setState({ cursor: { ...feet }, position: { ...feet }, walking: true })
+    try {
+      expect(placeHeldFromMain()).toBe(true)
+      expect(useTerrain.getState().message).toBe(TOO_CLOSE)
+      expect(mainPlacing()).toBe(false)
+      expect(useShards.getState().pending).toBeNull()
+      // A placement lined up from elsewhere (the workshop's PLACE IT) is refused the same way.
+      useShards.getState().startDeployShard('lantern-1')
+      expect(useShards.getState().pending).toBeNull()
+      expect(mainPlacing()).toBe(false)
+    } finally {
+      useCyberspace.setState(was)
+    }
+  })
+})
+
+describe('a portal\'s SELECT over MAIN (review of #1135)', () => {
+  it('puts back the aim, never the walker: you stay where you walked to', () => {
+    const cs = useCyberspace.getState()
+    const walker = { x: 1005n, y: 2001n, z: 3009n }
+    const was = { cursor: cs.cursor }
+    useCyberspace.setState({ cursor: { ...walker }, placeAim: { x: 1001n, y: 2003n, z: 3003n } })
+    try {
+      const held = { at: { x: 1001n, y: 2003n, z: 3003n }, plane: cs.plane, cursor: { x: 1001n, y: 2003n, z: 3003n }, buildStep: null, height: 0, heightAuto: true }
+      expect(putBackSelect(held as never)).toBe(true)
+      expect(useCyberspace.getState().cursor).toEqual(walker)
+      expect(useCyberspace.getState().placeAim).toEqual(held.cursor)
+    } finally {
+      useCyberspace.setState({ cursor: was.cursor, placeAim: null })
+    }
+  })
+})
+
+describe('another slot picked with the cards up over MAIN (review of #1135)', () => {
+  it('a typed thing comes up in place of the old one; a block slot closes the cards', async () => {
+    useWorkshop.setState({ shards: [...useWorkshop.getState().shards, { ...useWorkshop.getState().shards[0]!, id: 'lamp-2', name: 'Lamp' }] })
+    useTerrain.setState({ inventory: withHeld(withHeld(bar([5]), shardEntry, 1), { kind: 'shard', id: 'lamp-2', name: 'Lamp' }, 2) })
+    useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 1 } })
+    placeHeldFromMain()
+    const p1 = useShards.getState().pending
+    expect(p1 && p1.type === 'shard' ? p1.shardId : null).toBe('lantern-1')
+    useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 2 } })
+    await settled()
+    const p2 = useShards.getState().pending
+    expect(p2 && p2.type === 'shard' ? p2.shardId : null).toBe('lamp-2')
+    expect(mainPlacing()).toBe(true)
+    useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 0 } })
+    await settled()
+    expect(useShards.getState().pending).toBeNull()
     expect(mainPlacing()).toBe(false)
   })
 })

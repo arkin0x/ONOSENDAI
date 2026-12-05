@@ -154,7 +154,7 @@ function ItemRow({ d, onGo, onMove }: { d: MyDeployment; onGo: () => void; onMov
 const ICON = 12
 
 /**
- * DEPLOY AN INSTANCE and OPEN IN WORKSHOP (REMIX on someone else's) on a feed tile. ADD TO LIST arrives with SNO
+ * PLACE A COPY and OPEN IN WORKSHOP (REMIX on someone else's) on a feed tile. ADD TO LIST arrives with SNO
  * lists (PR 4); a disabled button until then would only be noise.
  */
 function FeedActions({ object }: { object: FeedObject }): JSX.Element {
@@ -166,7 +166,7 @@ function FeedActions({ object }: { object: FeedObject }): JSX.Element {
   const remix = (): void => openFeedObjectInWorkshop(object, me)
   return (
     <>
-      <button className="feed__act" onClick={use} title="Place it at the build cursor, as a copy that credits its author"><Sparkles size={ICON} strokeWidth={2.25} aria-hidden />DEPLOY AN INSTANCE</button>
+      <button className="feed__act" onClick={use} title="Place it at the build cursor, as a copy that credits its author"><Sparkles size={ICON} strokeWidth={2.25} aria-hidden />PLACE A COPY</button>
       <button className="feed__act" onClick={remix} title={own ? 'Open it in your workshop under its own address, so PUBLISH edits it in place' : 'Copy it into your workshop as your own, still credited'}>{own ? <Pencil size={ICON} strokeWidth={2.25} aria-hidden /> : <GitFork size={ICON} strokeWidth={2.25} aria-hidden />}{own ? 'OPEN IN WORKSHOP' : 'REMIX'}</button>
     </>
   )
@@ -212,7 +212,7 @@ export function StashModals(): JSX.Element | null {
       <Shell title="Shard Feed" onClose={close}>
         <FeedList onOpen={(o) => usePublicShard.getState().open(o)} actions={(o) => <FeedActions object={o} />} scrollName="shard-feed" />
         <Explanation>
-          Everyone&apos;s published objects, newest first. Tap one to open its card: who made it, its reactions and comments. DEPLOY AN INSTANCE puts one at the build cursor as a copy that credits its author (LIVE LINK on the deploy bar follows their edits instead). REMIX copies it into your workshop as your own, still credited. A tile with a price is for sale by its author through a key service: its shape stays sealed until someone buys it, so it cannot be deployed or remixed here. BUY opens the seller's page in a new tab, and the domain beside it is where that page is.
+          Everyone&apos;s published objects, newest first. Tap one to open its card: who made it, its reactions and comments. PLACE A COPY puts one at the build cursor as a copy that credits its author (LIVE LINK on the placing cards follows their edits instead). REMIX copies it into your workshop as your own, still credited. A tile with a price is for sale by its author through a key service: its shape stays sealed until someone buys it, so it cannot be placed or remixed here. BUY opens the seller's page in a new tab, and the domain beside it is where that page is.
         </Explanation>
       </Shell>
     )

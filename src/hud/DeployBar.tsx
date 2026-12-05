@@ -33,7 +33,7 @@
  * costs to find.
  *
  * A shard also has a size of its own, its `unit`, which the workshop sets as
- * DEPLOY SCALE MULTIPLIER. SCALE here is the same quantity for this one
+ * PLACE SCALE MULTIPLIER. SCALE here is the same quantity for this one
  * deployment: it starts at the shard's own unit and changing it places the
  * shard at that size without editing the model on the bench, so the same shard
  * goes out as a trinket in one place and a monument in another. A message has

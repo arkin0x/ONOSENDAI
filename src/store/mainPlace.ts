@@ -18,26 +18,39 @@
  * presses their main button; CANCEL or Esc closes them, and MAIN is as it was.
  *
  * No Builder session runs under the cards here: the Builder rides a view (store/useBuilder.ts), and MAIN has none.
- * So there is no STEP finer than MAIN's 2^0 and no AGAIN: after a placement the cards close, and PLACE lines up the
- * next one.
+ * So there is no STEP finer than MAIN's 2^0. AGAIN is the deploy's own (useShards `placedLast`): after a placement the
+ * same thing is lined up again, the cards stay, and DONE closes them, as in VIEW.
+ *
+ * Never inside you, a wall or the ground (review of #1135): the aim is the face cell the cross looks at, or the cell
+ * ahead in open air; when that cell is one your body takes, PLACE says TOO_CLOSE and nothing opens, and while the cards
+ * are up the aim stays where it was.
  */
 
 import type { Position } from '../lib/space'
 import { useCyberspace } from './useCyberspace'
 import { useShards } from './useShards'
-import { headNow, terrainSession } from './useTerrain'
-import { crosshairSpot } from '../lib/terrain/terrainCursor'
-import { mouseLocked, recapture, recaptureSoon } from '../hooks/useMouseLock'
+import { headNow, offsetOf, terrainSession } from './useTerrain'
+import { cellAt, mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
+import { bodyCells } from '../lib/terrain/airPlace'
+import { freeMouse, mouseLocked, recapture, recaptureSoon } from '../hooks/useMouseLock'
 
 /** Whether the cards are up over MAIN now (or SEED's composer, opened from MAIN's PLACE, before them). */
 export function mainPlacing(s: { placeAim: Position | null } = useCyberspace.getState()): boolean {
   return s.placeAim !== null
 }
 
-/** Where a placement from MAIN lands now: the crosshair's spot, else your avatar. */
-export function mainAim(): Position {
-  const at = crosshairSpot(terrainSession?.world.origin ?? null) ?? headNow()
-  return { ...at }
+/** The cells your body takes now in TERRAIN's field: the walker's, and those up to the eye. */
+export function bodyNow(): ReadonlyArray<readonly [number, number, number]> {
+  const s = terrainSession
+  return s ? bodyCells(offsetOf(s, headNow()), terrainCursor.eye ?? null) : []
+}
+
+/** Where a placement from MAIN lands now (lib/terrain/terrainCursor.ts mainCell), or the word why not. */
+export function mainAim(): Position | { refused: string } {
+  const s = terrainSession
+  const m = s ? mainCell(terrainCursor, bodyNow()) : null
+  if (m && 'refused' in m) return m
+  return m && s ? cellAt(s.world.origin, m.cell) : { ...headNow() }
 }
 
 /** Whether the mouse was captured when the cards came up, so closing them takes it back. */
@@ -45,13 +58,24 @@ let wasLocked = false
 
 /**
  * The cards come up over MAIN, aimed at the crosshair (kept when they are up already: SEED's composer measured its
- * seed for that spot). The mouse is let go for them.
+ * seed for that spot). The mouse is let go for them. The word why not (TOO_CLOSE), with nothing changed, when the only
+ * spot is one your body takes.
  */
-export function beginMainPlacing(): void {
-  if (useCyberspace.getState().placeAim === null) useCyberspace.setState({ placeAim: mainAim() })
+export function beginMainPlacing(): string | null {
+  if (useCyberspace.getState().placeAim === null) {
+    const at = mainAim()
+    if ('refused' in at) return at.refused
+    useCyberspace.setState({ placeAim: at })
+  }
+  releaseMouse()
+  return null
+}
+
+/** The mouse let go for the cards, taken back when they close. */
+function releaseMouse(): void {
   if (mouseLocked()) {
     wasLocked = true
-    try { document.exitPointerLock() } catch { /* already free */ }
+    freeMouse()
   }
 }
 

@@ -105,7 +105,7 @@ function LandingTile({ card, views, fresh }: { card: BlueprintCard; views: CardV
       ) : (
         <>
           <button type="button" className="bp-land__go" onClick={() => place('here')} title="Leave a copy here for others to find">
-            <MapPin size={13} strokeWidth={2.25} aria-hidden />DEPLOY
+            <MapPin size={13} strokeWidth={2.25} aria-hidden />PLACE
           </button>
           <button type="button" className="bp-land__chest" onClick={() => place('chest')} title="Put a copy in a new chest">
             <PackagePlus size={12} strokeWidth={2.25} aria-hidden />PUT IN A CHEST

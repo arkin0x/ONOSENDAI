@@ -184,7 +184,8 @@ export function placeHeldFromMain(atPoint = false): boolean {
   const why = busy()
   if (why) { st.say(why); return true }
   // Aimed first: SEED's composer measures its seed for the spot it will land on.
-  beginMainPlacing()
+  const close = beginMainPlacing()
+  if (close) { st.say(close); return true }
   const refused = startHeld(e)
   if (refused) {
     if (useShards.getState().pending !== null) useShards.getState().cancelDeploy()
@@ -328,3 +329,14 @@ export function nudgeAway(dir: 1 | -1): void {
   if (!way || !canNudge(dir, cs)) return
   cs.moveCursor({ axis: way.axis, dir: (way.sign * dir) as 1 | -1 })
 }
+
+// Another slot picked while the cards are up over MAIN (review of #1135: PLACE then placed the old one): what was lined
+// up goes, and a typed thing in the new slot comes up in its place; a block or an empty slot leaves MAIN as it was.
+// Never while it is being sent.
+useTerrain.subscribe((s, prev) => {
+  if (s.inventory.slot === prev.inventory.slot || !mainPlacing()) return
+  const sh = useShards.getState()
+  if (sh.pending === null || sh.deployStatus === 'working') return
+  sh.cancelDeploy()
+  if (heldInHand(s.inventory)) placeHeldFromMain()
+})

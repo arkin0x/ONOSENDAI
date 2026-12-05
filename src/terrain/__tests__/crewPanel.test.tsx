@@ -91,9 +91,9 @@ afterEach(() => { useCrewLayer.setState({ open: null }) })
 describe('the bag', () => {
   it('lists no keys: each is printed on its own button', () => {
     const view = readFileSync(resolve(__dirname, '../TerrainView.tsx'), 'utf8')
-    const sheet = view.slice(view.indexOf('function InventorySheet'), view.indexOf('/** The status line'))
+    const sheet = view.slice(view.indexOf('function BagResources'), view.indexOf('/** The status line'))
     expect(sheet).not.toMatch(/terrain-sheet__keys|<dl\b|W A S D|SPACE|RIGHT CLICK/)
-    expect(sheet).toMatch(/<CrewPanel \/>/)
+    expect(sheet).toMatch(/Panel: CrewPanel\b/)
     expect(sheet).toMatch(/<CrewLayer \/>/)
     expect(readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')).not.toMatch(/terrain-sheet__keys/)
   })

@@ -4,7 +4,7 @@
  * (message, forge, seal, etc.)").
  *
  * A grid of tiles in the 80px chamfered frames every picture in the bag wears: NEW SHARD (the workshop, on a new
- * shard), MESSAGE, AUDIO, ITEM (forge), CHEST (seal), DOOR (seal), SEED, BLUEPRINT, and AGAIN while there is a last
+ * shard), MESSAGE, AUDIO, ITEM (forge), CHEST (seal), DOOR (seal), SEED, BLUEPRINT, CASHU, and AGAIN while there is a last
  * placement to repeat. Under them, PLACED BY YOU with how many things you have placed: the Stashed bags list. Tiles that
  * need TERRAIN or blueprints are not offered on the teaching list (newcomers, the tour), as the BUILD bar left them out
  * (store/modeOrder.ts TEACHING_MODES): BLUEPRINT.
@@ -50,7 +50,7 @@ import { GoArrow } from './ui/GoArrow'
 import type { HiddenType } from '../lib/hidden'
 
 /** What MAKE can make. */
-export type MakeId = 'shard' | 'message' | 'audio' | 'key' | 'chest' | 'door' | 'seed' | 'blueprint' | 'again'
+export type MakeId = 'shard' | 'message' | 'audio' | 'key' | 'chest' | 'door' | 'seed' | 'blueprint' | 'cashu' | 'again'
 
 interface MakeTile {
   id: MakeId
@@ -59,6 +59,8 @@ interface MakeTile {
   title: string
   /** The kind whose picture the tile wears (hud/ItemIcon.tsx), else its own lucide icon. */
   kind?: HiddenType
+  /** A message's picture as a coin: lucide's Bitcoin in the coin's orange (hud/ItemIcon.tsx). */
+  coin?: true
   /** Not on the teaching list: it needs TERRAIN or blueprints, which the teaching list leaves out. */
   teaching?: false
 }
@@ -73,6 +75,8 @@ export const MAKE_TILES: readonly MakeTile[] = [
   { id: 'door', word: 'DOOR', title: 'Place a door: whatever you place in its red cube at its height is sealed to it' },
   { id: 'seed', word: 'SEED', kind: 'seed', title: 'Pick a DNA, see what it grows, and plant it where you aim' },
   { id: 'blueprint', word: 'BLUEPRINT', kind: 'blueprint', title: 'Blueprint: an air gapped build that compiles into a prize when smashed', teaching: false },
+  // Last (owner, 2026-12-05: "lets add cashu as a final option here").
+  { id: 'cashu', word: 'CASHU', kind: 'message', coin: true, title: 'Paste a cashu token and hide it where you aim: whoever finds it can claim the sats' },
 ]
 
 /** The line over the grid with nothing to say. */
@@ -94,7 +98,7 @@ function standCopyDown(): void {
   if (copyLinedUp(sh)) sh.cancelDeploy()
 }
 
-/** A composer over the bag (MESSAGE, AUDIO, ITEM, SEED): its last button places, and the bag keeps MAKE for the way back. */
+/** A composer over the bag (MESSAGE, CASHU, AUDIO, ITEM, SEED): its last button places, and the bag keeps MAKE for the way back. */
 function openComposer(open: () => void): string | null {
   const why = makeRefusal()
   if (why) return why
@@ -126,6 +130,7 @@ export function makeTile(id: MakeId): void {
   switch (id) {
     case 'shard': newShard(); break
     case 'message': why = openComposer(() => useStash.getState().openMessage()); break
+    case 'cashu': why = openComposer(() => useStash.getState().openCashu()); break
     case 'audio': why = openComposer(() => useStash.getState().openAudio()); break
     case 'key': why = openComposer(() => useStash.getState().openKey()); break
     case 'seed':
@@ -149,7 +154,7 @@ export function makeTile(id: MakeId): void {
 
 /** A tile's picture: its kind's, or its own icon in the same frame. */
 function TilePicture({ t }: { t: MakeTile }): JSX.Element {
-  if (t.kind) return <ItemThumb type={t.kind} />
+  if (t.kind) return <ItemThumb type={t.kind} coin={t.coin} />
   const Icon = t.id === 'door' ? DoorClosedLocked : CopyPlus
   return <Chamfer className="itemthumb"><Icon className={`itemthumb__icon itemthumb__icon--${t.id}`} size={THUMB_ICON_PX} strokeWidth={1.75} aria-hidden /></Chamfer>
 }

@@ -47,7 +47,7 @@
 
 import type { PadMode } from './padMode'
 import { create } from 'zustand'
-import { useCyberspace } from './useCyberspace'
+import { useCyberspace, type CyberspaceState } from './useCyberspace'
 import { airPlacing, hintAirOff } from './airSwitch'
 import { useShards } from './useShards'
 import { useWalk } from './useWalk'
@@ -1431,6 +1431,28 @@ function follow(): void {
 // A tap on the scene mines in TERRAIN: it never folds the controls or the chat (owner, 2026-11-24).
 takeSceneTaps(() => useTerrain.getState().active)
 
+/**
+ * Looking back along your own chain: the CHAIN chip's history ([ ], the scrubber, the Chain panel), and nothing else
+ * taking you off your head (no spectation, no view, no ride in transit). MAIN stays open through it (store/mainHistory.ts).
+ */
+export function lookingBack(s: Pick<CyberspaceState, 'exploreIndex' | 'spectate' | 'focus' | 'transit'>): boolean {
+  return s.exploreIndex !== null && s.spectate === null && s.focus === null && s.transit === null
+}
+
+/**
+ * Back at the latest from history in MAIN: the walk takes up again at your head, with nothing queued, no fall asked
+ * for (GRAVITY waits for the first press, so coming back publishes nothing) and its way back kept. True when it walks.
+ */
+function resumeWalk(): boolean {
+  const cs = useCyberspace.getState()
+  if (!cs.atHead()) return false
+  const from = useWalk.getState().from
+  useWalk.getState().enter({ noFall: true })
+  if (!useCyberspace.getState().walking) return false
+  useWalk.setState({ from })
+  return true
+}
+
 /** Each identity's LIVE or LOCAL as last seen on screen (in memory): what decides whether its waiting changes go out when it is switched away from. */
 const liveSeen = new Map<string, boolean>()
 {
@@ -1446,8 +1468,14 @@ useCyberspace.subscribe((c, prev) => {
   if (c.live !== prev.live && c.identity.pubkey === prev.identity.pubkey) liveChanged(c.live)
   // Every step, in any mode: a chunk left by more than 4 blocks shares what waits, and the layers round you are read (store/terrainShare.ts).
   if (c.cursor !== prev.cursor || c.position !== prev.position || c.walking !== prev.walking) noteMove()
-  // WALK ending under TERRAIN (its button, X, a respawn) ends TERRAIN: TERRAIN is WALK.
-  if (prev.walking && !c.walking && useTerrain.getState().active) void useTerrain.getState().exit()
+  // WALK ending under TERRAIN (its button, X, a respawn, a spectation) ends TERRAIN: TERRAIN is WALK. Your own history
+  // is the one exception (owner, 2026-12-05: "Everything should stay the same as it was ... where I'm not running back
+  // my chain"): the walk stops, as leaving your head stops it (store/useWalk.ts), and the scene goes to the action you
+  // stepped back to, but MAIN stays open, its controls where they were (store/mainHistory.ts). Back at the latest, the
+  // walk takes up again at your head; out of history any other way (VIEW HERE, a spectation), MAIN closes as before.
+  if (!c.walking && useTerrain.getState().active && !lookingBack(c) && (prev.walking || lookingBack(prev))) {
+    if (!(lookingBack(prev) && resumeWalk())) void useTerrain.getState().exit()
+  }
   follow()
 })
 useTerrain.subscribe((t, prev) => { if (t.active !== prev.active) follow() })

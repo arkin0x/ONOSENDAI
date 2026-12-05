@@ -55,17 +55,20 @@ export const ROW_SEL = '.statusrow'
 export const CHAIN_SEL = '.explorer__toggle--compact'
 export const COUNT_SEL = '.statchip'
 /**
- * What comes and goes in the stack for a moment, under its chips (a toast: "Haven't finished the tutorial yet?"): not
- * counted. It stands under the top room, whose top is the chips' top.
+ * What comes and goes in the stack for a moment, under its chips (a toast: "Haven't finished the tutorial yet?"; the
+ * OPEN chip a tap on a shard shows, hud/ShardOfferChip.tsx): not counted. It stands under the top room, whose top is
+ * the chips' top, so the step box never moves for it.
  */
-export const STACK_SKIP = '.hyperbar--toast'
-/** The right column at the top: the compass (and the plane chip under it), the tools, the LOOK ball, JUMP and DOWN. */
+export const STACK_SKIP = '.hyperbar--toast, .shardoffer-line'
+/** The right column at the top: the compass (the plane letter on it), RECENTER, the tools, the LOOK ball, JUMP and DOWN. */
 export const RIGHT_SEL = ['.compassdock', '.terrain-tools', '.walkside', '.orbsquare']
 /** MAIN's bottom row (terrain/TerrainDock.tsx), and its two columns held empty for HOP HERE. */
 export const DOCK_SEL = '.terrainview .terraindock'
 export const FREE_SEL = '.terraindock__cell--back'
 /** The cross. */
 export const CROSS_SEL = '.terrain-crosshair'
+/** A panel a top chip opens (styles.css .hudpanel): laid over what is under the stack while it is open. */
+export const PANEL_SEL = '.hudpanel'
 
 /**
  * How far right the stack may reach: the widest of what it draws now (`drawn`, the status row left out) and the
@@ -105,16 +108,22 @@ const DRAWN = 'button, a, input, .chamfered, .hudplate, .hudnotice, .statchip'
 /**
  * The union of the shown boxes of what `el` draws: its leaves and its controls and plates, not its wrappers, which a
  * wide child stretches; leaving out any inside `skip`. `el`'s own box when nothing in it shows.
+ *
+ * `inner`: `el` itself may be out of sight with something in it shown (the top-left stack while one chip's panel is
+ * open: the stack is hidden, the open chip and its panel shown over it, styles.css .instruments:has(...)); what shows
+ * in it counts, and nothing when nothing does.
  */
-function boxOf(el: Element, skip?: string): Room | null {
-  if (!seen(el)) return null
+function boxOf(el: Element, skip?: string, inner = false): Room | null {
+  if (inner) { const r = el.getBoundingClientRect(); if (getComputedStyle(el).display === 'none' || (r.width <= 0 && r.height <= 0 && el.childElementCount === 0)) return null }
+  else if (!seen(el)) return null
   let box: Room | null = null
   for (const c of el.querySelectorAll('*')) {
-    if ((skip && c.closest(skip)) || (c.childElementCount > 0 && !c.matches(DRAWN)) || !seen(c)) continue
+    // An open chip's panel always counts, wherever it hangs from (who is here hangs from its chip in the row).
+    if ((skip && c.closest(skip) && !c.closest(PANEL_SEL)) || (c.childElementCount > 0 && !c.matches(DRAWN)) || !seen(c)) continue
     const b = rect(c)
     box = box ? { left: Math.min(box.left, b.left), top: Math.min(box.top, b.top), right: Math.max(box.right, b.right), bottom: Math.max(box.bottom, b.bottom) } : b
   }
-  return box ?? rect(el)
+  return box ?? (inner ? null : rect(el))
 }
 
 /**
@@ -133,7 +142,9 @@ export function placeHint(slot: HTMLElement): RoomKind {
   const rowStyle = rowEl ? getComputedStyle(rowEl) : null
   const gap = rowStyle ? parseFloat(rowStyle.columnGap) || 6 : 6
   const rowMax = rowStyle ? parseFloat(rowStyle.maxWidth) || Infinity : Infinity
-  const drawn = stackEl ? boxOf(stackEl, `${STACK_SKIP}, ${ROW_SEL}`) : null
+  // What the stack shows, a chip's open panel too (the HYPERSPACE chip's overlay lies over the top room on a phone on
+  // its side, from the stack's top): the box steps right of it (review of #1152).
+  const drawn = stackEl ? boxOf(stackEl, `${STACK_SKIP}, ${ROW_SEL}`, true) : null
   const row = rowEl && seen(rowEl) ? rect(rowEl) : null
   const kept = settled.get(slot)
   const was = kept && kept.width === width ? kept : null
@@ -198,6 +209,17 @@ export function keepHintPlaced(slot: HTMLElement, moved?: () => void): () => voi
     ro.observe(slot)
     for (const sel of [STACK_SEL, ...RIGHT_SEL, DOCK_SEL]) for (const e of document.querySelectorAll(sel)) ro.observe(e)
   }
+  // A chip's panel opening lies over the stack without changing its size: heard as it comes, not a second later, and
+  // followed as it widens (it eases wider as the compass eases small, styles.css .hudpanel).
+  let mo: MutationObserver | null = null
+  const stackNow = document.querySelector(STACK_SEL)
+  if (stackNow && typeof MutationObserver !== 'undefined') {
+    mo = new MutationObserver(() => {
+      if (ro) for (const p of stackNow.querySelectorAll(PANEL_SEL)) ro.observe(p)
+      again()
+    })
+    mo.observe(stackNow, { childList: true, subtree: true })
+  }
   const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') again() }, AGAIN_MS)
-  return () => { window.removeEventListener('resize', again); ro?.disconnect(); window.clearInterval(timer) }
+  return () => { window.removeEventListener('resize', again); ro?.disconnect(); mo?.disconnect(); window.clearInterval(timer) }
 }

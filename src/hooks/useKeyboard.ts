@@ -51,6 +51,7 @@ import { buildToScan, currentPadMode, hotkeyMode, inRing, leaveWalk, MODE_HOTKEY
 import { toggleMenuOpen } from './useMenuOpen'
 import { scanBuying, scanSpace, useScan } from '../store/useScan'
 import { useTerrain } from '../store/useTerrain'
+import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { enterTerrainMode } from '../store/padMode'
 import { oldKeyAnswer, toggleScanVisor, viewKey } from '../store/viewToggle'
 import { buildKey } from '../terrain/openBag'
@@ -114,7 +115,17 @@ export function escapeKey(event: Pick<KeyboardEvent, 'code' | 'defaultPrevented'
  * covered and the workshop shut, so the bench keeps its own Z (undo).
  */
 export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey' | 'preventDefault'> & { repeat?: boolean }): boolean {
-  if (!useCyberspace.getState().walking || walkMenuCovering() || useWorkshop.getState().open || useGame.getState().session) return false
+  if (walkMenuCovering() || useWorkshop.getState().open || useGame.getState().session) return false
+  // Looking back along your chain from MAIN (store/mainHistory.ts): WALK's keys come back to the latest, and only that.
+  // The next press walks, from your head.
+  if (inMainHistory()) {
+    const plainZ = event.code === 'KeyZ' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+    if (!walkMove(event) && event.code !== 'Space' && !plainZ) return false
+    event.preventDefault()
+    if (!event.repeat) backToLatest()
+    return true
+  }
+  if (!useCyberspace.getState().walking) return false
   const step = walkMove(event)
   if (step) {
     event.preventDefault()

@@ -142,6 +142,8 @@ function prepareMove(arrow: HTMLElement): void {
     target = last.offsetTop + last.offsetHeight - shift + gap
   }
   arrow.style.setProperty('--fold-dy', `${target - arrow.offsetTop}px`)
+  // The OPEN chip under the arrow (hud/ShardOfferChip.tsx) never folds either: it glides with the arrow.
+  stack.querySelector?.<HTMLElement>(':scope > .shardoffer-line')?.style.setProperty('--fold-dy', `${target - arrow.offsetTop}px`)
   // The held start is laid out before the next frame lets it go.
   void arrow.offsetWidth
 }

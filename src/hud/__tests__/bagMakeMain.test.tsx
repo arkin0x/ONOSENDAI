@@ -3,6 +3,7 @@
  * - BLUEPRINT opens its tool all the same: it captures a build and places nothing where you aim.
  * - MESSAGE's PLACE MESSAGE, refused as too close, keeps the composer open with what was typed and says why in the
  *   composer; typing clears the word; aimed away, the same press lines the message up.
+ * - CASHU's PLACE the same: refused as too close, the token kept and the word said in the composer; aimed away, it places.
  * No network.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -49,6 +50,7 @@ import { mount, settled, textOf, type Host } from '../../test/elementRoot'
 import { TOO_CLOSE, terrainCursor } from '../../lib/terrain/terrainCursor'
 import { makeTile } from '../BagMake'
 import { MessageCompose } from '../MessageCompose'
+import { CashuCompose } from '../CashuCompose'
 import { SETTLE_MS } from '../useCashu'
 import { useStash } from '../stash'
 import '../../store/placeSession'
@@ -123,5 +125,26 @@ describe('MAKE in MAIN with the crosshair on your body (review of #1147)', () =>
     expect(useShards.getState().pending).toMatchObject({ type: 'message', text: 'meet me here!' })
     expect(useCyberspace.getState().placeAim).not.toBeNull()
     await m.unmount()
+  })
+
+  it('CASHU\'s PLACE refused as too close keeps the composer and the token, and says why there; aimed away, it places', async () => {
+    const t = 'cashuA' + btoa(JSON.stringify({ token: [{ mint: 'https://mint.example', proofs: [{ id: '00ad', amount: 21, secret: 'main-1', C: '02aa' }] }], unit: 'sat' }))
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ states: [{ state: 'UNSPENT' }] }) })))
+    let done = 0
+    const m = await mount(createElement(CashuCompose, { onDone: () => { done++ } }))
+    await type(m.all(), t)
+    await settled(20)
+    await m.press('PLACE 21 SATS')
+    expect(done).toBe(0)
+    expect(useShards.getState().pending).toBeNull()
+    expect(textarea(m.all()).props.value).toBe(t)
+    expect(m.says(TOO_CLOSE)).toBe(true)
+    terrainCursor.hit = { cell: [1, 2, 9], normal: [0, 1, 0], distance: 6 }
+    await m.press('PLACE 21 SATS')
+    expect(done).toBe(1)
+    expect(useShards.getState().pending).toMatchObject({ type: 'message', text: t })
+    expect(useCyberspace.getState().placeAim).not.toBeNull()
+    await m.unmount()
+    vi.unstubAllGlobals()
   })
 })

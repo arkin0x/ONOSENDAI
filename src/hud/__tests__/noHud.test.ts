@@ -47,8 +47,9 @@ describe('when No HUD applies', () => {
   it('steps aside while a chip that stops you or a notice waits: on a phone the open menu covers them, so hidden they would never show', () => {
     expect(noHudApplies({ ...PLAY, waiting: true })).toBe(false)
     expect(noHudApplies({ ...PLAY, waiting: true, finger: true })).toBe(false)
-    // App: RELOAD TO MOVE, a broken chain, a stalled signer, a game left open and CHUNK LOCK (useChipStops), or a red notice on the line.
-    expect(APP).toContain('waiting: chipStops || noticeUp,')
+    // App: RELOAD TO MOVE, a broken chain, a stalled signer, a game left open and CHUNK LOCK (useChipStops), a red notice
+    // on the line, or the OPEN chip a tap on a shard shows (hud/ShardOfferChip.tsx).
+    expect(APP).toContain('waiting: chipStops || noticeUp || shardOffered,')
     expect(APP).toContain('const chipStops = useChipStops()')
     expect(APP).toContain('const noticeUp = useNotices((s) => badNoticeUp(s.items))')
     // The fold's pip and No HUD read the same list of stops.

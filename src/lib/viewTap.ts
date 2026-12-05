@@ -35,7 +35,7 @@
  * no three.js; the scene feeds it the camera and reads the answer back.
  */
 
-import { clampAxis, type AxisName, type Position, type ViewAxes } from './space'
+import { aimCentres, alignTo, clampAxis, type AxisName, type Position, type ViewAxes } from './space'
 
 /** How far a finger may move, in CSS pixels, and still be a tap; past it the press is the camera's orbit. */
 export const TAP_SLOP_PX = 8
@@ -130,6 +130,25 @@ export function heldAlongRay(origin: Vec3, dir: Vec3, centre: Vec3, max: number,
 /** A point in render space as whole cells from `centre`, each axis rounded to the nearest cell. */
 export function cellsFrom(point: Vec3, centre: Vec3): [number, number, number] {
   return [Math.round(point[0] - centre[0]) + 0, Math.round(point[1] - centre[1]) + 0, Math.round(point[2] - centre[2]) + 0]
+}
+
+/** How far short of a surface a hit on it is taken, in render cells: a point on a cell's face counts as the cell in front. */
+export const SURFACE_BACKOFF = 1e-3
+
+/**
+ * The cell a tap's ray hit a shard's surface in (owner, 2026-12-05: "tapping should always go to where you tapped for
+ * the cursor not to the shard's origin"), as the cursor would stand there: the hit `point` (render space, the frame
+ * anchored at `anchor`'s aligned cell at `scaleExp`, turned to `axes`), taken SURFACE_BACKOFF back toward the eye along
+ * `dir` so a point on a face between two cells is the cell in front of it (the cell a block placed there would fill, as
+ * a tap on a block gives), in whole cells from the cursor's own and snapped to the cursor's step, as a tap on open
+ * space is (cursorMovedBy).
+ */
+export function surfaceCell(point: Vec3, dir: Vec3, cursor: Position, anchor: Position, scaleExp: number, axes: ViewAxes, stepExp: number = scaleExp): Position {
+  const n = len(dir) || 1
+  const back: Vec3 = [point[0] - (dir[0] / n) * SURFACE_BACKOFF, point[1] - (dir[1] / n) * SURFACE_BACKOFF, point[2] - (dir[2] / n) * SURFACE_BACKOFF]
+  const origin = { x: alignTo(anchor.x, scaleExp), y: alignTo(anchor.y, scaleExp), z: alignTo(anchor.z, scaleExp) }
+  const centre = aimCentres(cursor, origin, scaleExp, axes).cell
+  return cursorMovedBy(cursor, cellsFrom(back, centre), axes, scaleExp, stepExp)
 }
 
 /**

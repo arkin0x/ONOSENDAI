@@ -845,10 +845,10 @@ body {
   --instruments-left: 8px;
   --compass-right: 12px;
   --compass-size: 84px;
-  /* The plane button under the compass, GRAVITY's height and the compass's width, and where the view menu starts below
-     it (hud/PlaneChip.tsx). */
+  /* The plane button's height, GRAVITY's, first in the view menu (hud/ViewMenu.tsx), and RECENTER's; the view menu and
+     RECENTER start 6px under the compass (the plane is a letter on it, hud/PlaneChip.tsx). */
   --planechip-h: var(--gravity-h);
-  --viewmenu-top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) + 6px);
+  --viewmenu-top: calc(12px + var(--compass-size) + 6px);
   --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px);
   /* The stack's left edge on the page: its inset, or the safe area where that is wider. */
   --instruments-x: max(var(--instruments-left), env(safe-area-inset-left, 0px));
@@ -1016,6 +1016,11 @@ body {
 .instruments--arriving .chipfold { translate: 0 var(--fold-dy, 0px); }
 .instruments--leaving .chipfold { transition: translate 300ms var(--fold-glide) 40ms; }
 .instruments--entering .chipfold { transition: translate 320ms var(--fold-glide); }
+/* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) never folds: it glides with the arrow, as the working bars do. */
+.instruments--leaving .shardoffer-line,
+.instruments--arriving .shardoffer-line { translate: 0 var(--fold-dy, 0px); }
+.instruments--leaving .shardoffer-line { transition: translate 300ms var(--fold-glide) 40ms; }
+.instruments--entering .shardoffer-line { transition: translate 320ms var(--fold-glide); }
 
 /* The plate: the status row's chip (the house chamfer, the HUD plate's line and fill: .hudplate), the chevron the way
    it goes (owner, 2026-12-03: "I want every hud element to have the same style"). */
@@ -1093,6 +1098,8 @@ body {
   .instruments--hidden .chipfold,
   .instruments--entering .chipfold { transition: opacity 180ms ease; }
   .chipfold__icon { transition: none; }
+  .instruments--leaving .shardoffer-line,
+  .instruments--arriving .shardoffer-line { translate: none; }
 }
 /* A sticky toast's way out: the whole chip dismisses, the ✕ says so. */
 .toast__dismiss {
@@ -2695,6 +2702,48 @@ select.avatars__input option:checked {
 
 /* The card's gap spaces the EXPLAIN pill like everything else in it. */
 .cashucard .explain { margin-top: 0; }
+
+/* HIDE CASHU (hud/CashuCompose.tsx). The window keeps to what shows of the screen (StashModals Shell fitKeyboard: the
+ * overlay follows the visual viewport above a phone's keyboard): its head and the CANCEL / PLACE row stay, and the boxes
+ * between them scroll. Nothing moves as the token is read: the head keeps the amount's height, the line its lines, the
+ * line under the note one. */
+.modal__card.stash-modal.stash-modal--cashu { display: flex; flex-direction: column; max-height: 100%; overflow: hidden; }
+.stash-modal--cashu > .login__head { flex: none; }
+.stash-modal--cashu > .cashucompose { flex: 1 1 auto; min-height: 0; }
+.cashucompose { min-height: 0; }
+.cashucompose__body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; overscroll-behavior: contain; }
+.cashucompose__body > * { flex: none; }
+.cashucompose__acts { flex: none; }
+.cashucompose .cashucompose__intro { margin: 0 0 4px; }
+.cashucompose__token { word-break: break-all; resize: none; }
+.cashucompose .cashucompose__card { margin: 0; }
+.cashucompose .cashucard__head { min-height: 27px; align-items: center; }
+.cashucompose .cashucard__line { min-height: calc(11px * 1.5 * 3); }
+.cashucard__status--empty { color: var(--dim); border-color: var(--dim); }
+.cashucompose__none { color: var(--dim) !important; }
+.cashucompose__note { width: 100%; font-size: 11px; padding: 8px; }
+.cashucompose__say { min-height: calc(9px * 1.5); }
+/* White words (the owner's rule); the chip alone carries the state's colour. */
+.cashucompose .cashucard__line, .cashucompose .cashucard__amount, .cashucompose .cashucard__facts dd, .login__note.cashucompose__intro { color: #fff; }
+/* A short screen (a phone on its side): two rows of token, a tighter card, its line two lines, the line about claiming under the boxes. */
+@media (max-height: 520px) {
+  .cashucompose__token { height: calc(11px * 1.5 * 2 + 18px); }
+  .cashucompose .cashucompose__card { gap: 6px; padding: 8px 10px; }
+  .cashucompose .cashucard__head { min-height: 22px; }
+  .cashucompose .cashucard__amount { font-size: 15px; }
+  .cashucompose .cashucard__state { flex-direction: row; align-items: flex-start; gap: 8px; }
+  .cashucompose .cashucard__status { flex: none; white-space: nowrap; }
+  .cashucompose .cashucard__line { min-height: calc(11px * 1.5 * 2); }
+  /* What runs past the bottom fades out above the row rather than being cut through a line; scrolled to the end, the
+   * padding lifts the last line clear of the fade. */
+  .cashucompose__body {
+    padding-bottom: 14px;
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+  }
+  /* Under the boxes, so the token box is the first thing in sight, with the keyboard up too. */
+  .cashucompose .cashucompose__intro { order: 1; margin: 2px 0 0; font-size: 10px; line-height: 1.45; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .cashucard__status--checking { animation: none; }
@@ -6470,6 +6519,10 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   translate: none;
   flex: none;
 }
+/* The drawing stretched to the box: while the compass eases small and back (a top chip opening, .app:has(...) below),
+   the canvas's own size follows only once the size holds still (R3F measures it after a pause), so the picture scales
+   with the box meanwhile instead of standing cut off or in a corner, and is drawn sharp again at its new size. */
+.compassdock .compass-3d:not(.compass-3d--bench) canvas { width: 100% !important; height: 100% !important; }
 /* The plane button (owner, 2026-11-29: "the dspace/ispace toggle should be the exact width
  * of the compass. the text is way too large. i imagine it like the gravity button. very
  * thin. it should be purple for ideaspace active and blue for dataspace ... If both D
@@ -6508,11 +6561,11 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   touch-action: none;
 }
 /* Back to the default view after a pan (hud/RecentreButton.tsx; arkinox, 2026-12-03):
- * under the compass and its plane chip, where the view menu opens; in the
+ * right under the compass (the plane is a letter on it now), where the view menu opens; in the
  * corner itself while the compass is away (placing a shard). Fixed, so its
  * coming and going moves nothing.
  *
- * A plate like the plane chip over it, so the column reads as one set (owner,
+ * A plate like the view menu's plane button, so the column reads as one set (owner,
  * 2026-12-05: "this target button has weird edges and no explanation.
  * unacceptable"): the compass's width and edges, the chip's height, the same
  * 6px gap the dock keeps, the chip's type, the HUD plate's line and ground
@@ -6560,12 +6613,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 .recentre__icon { flex: none; display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.9)); }
 .recentre__key { font-size: 7px; color: var(--dim); }
-/* A phone on its side: the pad's column starts right under the plane chip,
- * so the plate stands to the left of the compass, level with the chip,
- * clear of both. */
-@media (max-height: 520px) {
-  .recentre { top: calc(12px + var(--compass-size) + 6px); right: calc(var(--compass-right) + var(--compass-size) + 6px); }
-}
+/* A phone on its side too: right under the compass, in the box the plane chip held there (the pad's column starts under
+ * it), so it stood left of the compass while the chip was there (owner, 2026-12-05: the chip went, the plane is a
+ * letter on the compass now). */
 .recentre--high { top: 12px; right: var(--compass-right); }
 .recentre:active { --fill: var(--hudplate-press); }
 .recentre:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
@@ -6578,19 +6628,49 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
  * maybe we should make the box much bigger"): 128px on a phone (84px in every
  * other mode), 112px on a phone on its side, 160px on a desktop (120px). The
  * size is the one variable everything at the top right is laid out by: the
- * plane chip under it follows in the dock, and the two values worked out from
+ * letter on it follows, and the two values worked out from
  * it on :root are worked out again here, so the bars that stop short of the
- * compass (the reserve) and the view menu under the chip follow too. */
-.app:has(.terrainview) {
-  --compass-size: 128px;
-  --viewmenu-top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) + 6px);
-  --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px);
-}
+ * compass (the reserve) and the view menu and RECENTER under it follow too. */
+.app:has(.terrainview) { --compass-full: 128px; }
 @media (max-height: 520px) {
-  .app:has(.terrainview) { --compass-size: 112px; }
+  .app:has(.terrainview) { --compass-full: 112px; }
 }
 @media (min-width: 1101px) {
-  .app:has(.terrainview) { --compass-size: 160px; }
+  .app:has(.terrainview) { --compass-full: 160px; }
+}
+/* A top chip open: the compass small (owner, 2026-12-05, of the CHAIN chip's panel beside the small compass: "I do like
+ * that the panel is larger ... and the 3D compass shrinks. I think that could be useful for whenever we open up a
+ * chip. That could be the default behavior and then the compass comes back to full size when the chip is closed").
+ * While any panel opened from the top-left stack is on the page (each is a .hudpanel: the CHAIN explorer, who is here,
+ * the LIVE dot's switch, the notices' +N list, the line scrubber, XOR BITS), TERRAIN's big compass is the size it is
+ * everywhere else, the mockup's 52px (68px on a desktop), and the open panel reaches into the room it gives back. The
+ * size is registered, so it eases both ways, on the few things laid out by it, never the whole page (review of #1152):
+ * the compass's dock (the compass and the plane letter on its corner inherit the eased size from it), RECENTER and the
+ * view menu under it, and the open panel, whose width reaches to the compass; each works out its own values from the
+ * size as it moves. The chips in the stack keep the full compass's reserve (--compass-reserve-full) and so their boxes:
+ * a row that wraps beside the big compass does not unwrap under an open panel, and nothing jumps when it closes. */
+@property --compass-size { syntax: '<length>'; inherits: true; initial-value: 52px; }
+.app:has(.terrainview):not(:has(.instruments .hudpanel)) { --compass-size: var(--compass-full); }
+:root { --compass-ease: --compass-size 240ms cubic-bezier(0.2, 0.7, 0.2, 1); }
+.app {
+  --viewmenu-top: calc(12px + var(--compass-size) + 6px);
+  --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px);
+  --compass-reserve-full: calc(var(--compass-right) + var(--compass-full) + 8px);
+}
+.instruments { --compass-reserve: var(--compass-reserve-full); }
+.compassdock,
+.recentre,
+.viewmenu,
+.instruments .hudpanel { transition: var(--compass-ease); }
+.recentre,
+.viewmenu { --viewmenu-top: calc(12px + var(--compass-size) + 6px); }
+.instruments .hudpanel { --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px); }
+/* A panel is new as it opens: it starts at the full compass's reserve, so it widens as the compass eases small. */
+@starting-style {
+  .instruments .hudpanel { --compass-size: var(--compass-full); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --compass-ease: --compass-size 0s; }
 }
 
 /* ---------- Summoned controls: view menu, hint chip ---------- */
@@ -7896,14 +7976,27 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .linescrub { position: relative; }
 /* The scrubber's body laid over what is under its chip (.hudpanel: above every chip, capped, nothing moves). */
 .linescrub .explorer__body { position: absolute; top: calc(100% + 6px); left: 0; }
+/* Open, the chip goes to the very top of the stack, the first chip's place while the chips show, and the overlay hangs
+ * right under it (owner, 2026-12-05: "When I open hyperspace from the overlay from the 3D compass, I feel like this
+ * could be moved up closer to the top of the screen. There's a lot of wasted space ... We should still see the
+ * hyperspace button at the very top and the overlay just below it"). Every other chip is out of sight while it is open
+ * (.instruments:has(...) below), each keeping its box; taken out of the flow, the chip moves nothing in sight, and
+ * closed it is back in its own slot (or gone, with no destination set). */
+.instruments .linescrub:has(> .explorer__body) { position: absolute; top: 0; left: 0; }
 .linescrub .explorer__body {
   /* The border stays the chain explorer's color on purpose: the two
      expanded rails are the same instrument pointed at different lines.
      The meta row's content changes length between PORT and LANDFALL stops;
-     a fixed body width keeps the rail from resizing under the pointer. */
-  width: 380px;
-  max-width: calc(100vw - 28px);
+     a fixed body width keeps the rail from resizing under the pointer.
+     380px, or to just short of the compass (small while it is open), as the CHAIN chip's panel. */
+  width: min(380px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)));
   box-sizing: border-box;
+}
+/* On its side the overlay reaches down past the screen's middle: it stops short of the reticle there. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .linescrub .explorer__body {
+    width: min(380px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)), calc(50vw - var(--instruments-x) - var(--hud-shift-l, 0px) - 24px));
+  }
 }
 
 /* The rail stretches to fill the row so the fast-forward button is the
@@ -13401,12 +13494,9 @@ a.feed__act { text-decoration: none; }
 :root[style*="--demo-coach-h"] .instruments { top: calc(20px + var(--demo-coach-h)); }
 :root[style*="--demo-coach-c"] .compassdock { top: calc(20px + var(--demo-coach-c)); }
 :root[style*="--demo-coach-c"] .viewmenu { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
-/* RECENTER moves down with the compass and its chip, 6px under the chip as ever (hud/RecentreButton.tsx): beside the
-   compass on a phone on its side, in the corner itself while the compass is away. */
+/* RECENTER moves down with the compass, 6px under it as ever (hud/RecentreButton.tsx), at every size; in the corner
+   itself while the compass is away. */
 :root[style*="--demo-coach-c"] .recentre { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
-@media (max-height: 520px) {
-  :root[style*="--demo-coach-c"] .recentre { top: calc(20px + var(--compass-size) + 6px + var(--demo-coach-c)); }
-}
 :root[style*="--demo-coach-c"] .recentre--high { top: calc(20px + var(--demo-coach-c)); }
 .demo {
   position: fixed;
@@ -14843,6 +14933,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 ) {
   transition: var(--hud-slide);
 }
+/* Sliding with a column, the compass's dock, RECENTER and the view menu still ease the compass's size (above). */
+:root[data-hud-slide] :is(.compassdock, .viewmenu, .recentre) { transition: var(--hud-slide), var(--compass-ease); }
 /* These already ease something of their own; the slide joins it. */
 :root[data-hud-slide] .hamburger-menu { transition: background 0.2s ease, transform 0.2s ease, var(--hud-slide); }
 :root[data-hud-slide] :is(.touchpad, .walkside) { transition: bottom 160ms ease, var(--hud-slide); }
@@ -19290,13 +19382,17 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
  */
 :root {
   --row-h: 44px;
-  --compass-size: 52px;
+  /* --compass-full: the compass's size in this mode; --compass-size: its size now, the full one unless a top chip's
+     panel is open (the .app:has(.terrainview) rules above). */
+  --compass-full: 52px;
+  --compass-size: var(--compass-full);
+  /* The view menu's plane button and RECENTER, 44px tall. */
   --planechip-h: 44px;
 }
 /* TERRAIN keeps its big compass (owner, 2026-11-29: "much bigger"), 128px, 112px on its side, 160px on a desktop
    (the .app:has(.terrainview) rules above); everywhere else it is the mockup's 52px, 68px on a desktop. */
 @media (min-width: 1101px) {
-  :root { --compass-size: 68px; }
+  :root { --compass-full: 68px; }
 }
 .statusrow {
   position: relative;
@@ -19423,6 +19519,32 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .statchip.is-open { --border-c: var(--accent, #00e5ff); }
 .statchip.is-arrival { --border-c: rgba(255, 176, 32, 0.9); }
 .statchip__plus { color: #ff8a1f; font-size: 9.5px; font-weight: 700; }
+/* OPEN and a shard's name, after a tap on the shard (hud/ShardOfferChip.tsx; owner, 2026-12-05): the stack's last
+   line, under the fold arrow. A status row chip's plate and height, the HUD's capitals and spacing as CHAIN's word, the
+   pyramid every shard wears (ItemIcon) in the HUD's cyan. Small: at most 320px, and never past the compass's reserve; a
+   long name ends in an ellipsis, so the chip keeps one line. */
+.statchip--offer {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  justify-content: flex-start;
+  gap: 7px;
+  padding: 0 10px;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.statchip--offer svg { color: #5ff3ff; }
+.statchip__words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Its line: 7px more than the stack's gap under the arrow, so it starts 4px under the arrow's taller tap area
+   (.chipfold::after reaches 11px under the plate): a press just under the arrow folds, one just over the chip opens.
+   The stack's own 8px alone would put the chip's top inside that tap area. */
+.shardoffer-line {
+  display: flex;
+  margin-top: 7px;
+  pointer-events: none;
+  max-width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)));
+}
 /* The names, laid over what is under the row, from its left edge (.hudpanel: above every chip, nothing moves). The
    HUD plate, as the chips: the amber is the people icon's accent and the heading's, not a frame. The list scrolls
    inside the panel's height. */
@@ -19577,7 +19699,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .liveswitch__line--kept { color: var(--warn); }
 .explorer__count { font-size: 9px; letter-spacing: 0.16em; color: #9fc3d3; }
 .explorer__count b { color: #fff; font-size: 11px; letter-spacing: 0.08em; }
-/* The plane: a letter on the compass's corner in first person; the button (as wide as the compass, 44px, its key under the word) elsewhere. */
+/* The plane: a letter on the compass's corner in every mode (hud/PlaneChip.tsx); the view menu's first button flips it. */
 .planeletter {
   position: absolute;
   right: 4px;
@@ -19594,7 +19716,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .planeletter--1 { color: #c88bff; }
 .planechip { flex-direction: column; gap: 3px; font-size: 7.5px; letter-spacing: 0.1em; }
 .planechip__key { font-size: 7px; color: var(--dim); letter-spacing: 0.1em; }
-/* The words of a plate in the top right column (the plane chip, RECENTER) in its middle by their ink (owner,
+/* The words of a plate in the top right column (RECENTER, the view menu's plane button) in its middle by their ink (owner,
  * 2026-12-05: "i-space is not vertically centered as it should be"). A line's box is the font's ascent and descent,
  * and capitals with no descender sit high in it: centred by their boxes, the word and its key read 1.5 to 2px high
  * on a 44px plate. Each line is trimmed to its capitals (text-box), so the flex column centres what the eye sees;
@@ -19983,6 +20105,19 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (max-height: 520px) {
   .app:has(.terrainview) .instruments > .chipfold:not(.chipfold--out) {
     margin-left: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
+  }
+  /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) keeps the arrow's column, clear of the ring, while the arrow
+     stands there; with the chips folded the arrow is back in the corner and the chip under it with it. */
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .shardoffer-line {
+    --offer-indent: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
+    margin-left: var(--offer-indent);
+  }
+}
+/* On its side the chip's line comes down level with the crosshair: it stops short of it, as the line scrubber's
+   overlay does (#1152), from wherever the chip starts (its indent above). */
+@media (orientation: landscape) and (max-height: 520px) {
+  .app:has(.terrainview) .instruments > .shardoffer-line {
+    max-width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)), calc(50vw - var(--instruments-x) - var(--hud-shift-l, 0px) - var(--offer-indent, 0px) - 24px));
   }
 }
 

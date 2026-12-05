@@ -13261,6 +13261,13 @@ a.feed__act { text-decoration: none; }
 :root[style*="--demo-coach-h"] .instruments { top: calc(20px + var(--demo-coach-h)); }
 :root[style*="--demo-coach-c"] .compassdock { top: calc(20px + var(--demo-coach-c)); }
 :root[style*="--demo-coach-c"] .viewmenu { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
+/* RECENTER moves down with the compass and its chip, 6px under the chip as ever (hud/RecentreButton.tsx): beside the
+   compass on a phone on its side, in the corner itself while the compass is away. */
+:root[style*="--demo-coach-c"] .recentre { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
+@media (max-height: 520px) {
+  :root[style*="--demo-coach-c"] .recentre { top: calc(20px + var(--compass-size) + 6px + var(--demo-coach-c)); }
+}
+:root[style*="--demo-coach-c"] .recentre--high { top: calc(20px + var(--demo-coach-c)); }
 .demo {
   position: fixed;
   top: calc(8px + env(safe-area-inset-top, 0px));
@@ -18746,9 +18753,10 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   .planechip,
   .recentre { gap: 6px; }
 }
-/* RECENTER's key is for a keyboard: printed with a mouse, never on a touch screen (after the line rule above, which
-   would show it again). */
+/* A key is for a keyboard: the chip's P and RECENTER's 0 printed with a mouse, never on a touch screen (after the line
+   rule above, which would show them again). */
 @media (hover: none), (pointer: coarse) {
+  .planechip__key,
   .recentre__key { display: none; }
 }
 .viewmenu__plane { width: 100%; height: 44px; margin-bottom: 6px; }

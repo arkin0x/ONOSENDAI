@@ -10,7 +10,8 @@
  *     bottom and side to side (centred by their font boxes the capitals read 1.5px high: the owner's report);
  *   - nothing in the column has a border that is not solid: no button's own outset bevel under the chamfer's line;
  *   - RECENTER says RECENTER, and with a mouse prints its key (0) under the word, as the chip prints P; on a finger,
- *     no key.
+ *     neither key;
+ *   - under the /demo coach's (or the tutorial's) panel, RECENTER moves down with the compass and the chip.
  * scripts/topright-layout.mjs checks the same in the whole app, in MAIN and in VIEW after a real pan.
  * Nothing is fetched: the page is set from a string.
  *
@@ -82,13 +83,14 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => { await browser?.close() })
 
-async function measure(w: number, h: number, touch: boolean): Promise<Measured> {
+/** `coach`: the /demo coach's or the tutorial's panel over the top, as hud/DemoCoach.tsx sets its height on the root. */
+async function measure(w: number, h: number, touch: boolean, coach = 0): Promise<Measured> {
   const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
   const tab = await ctx.newPage()
   // A finger's screen as a phone reports it (hover: none, pointer: coarse): Chromium's mobile emulation alone keeps a mouse's.
   if (touch) await (await ctx.newCDPSession(tab)).send('Emulation.setEmulatedMedia', { features: [{ name: 'hover', value: 'none' }, { name: 'pointer', value: 'coarse' }] })
   await tab.route('**/*', (r) => r.abort())
-  await tab.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CHAMFER}\n${CSS}</style></head><body><div class="app">${markup}</div></body></html>`)
+  await tab.setContent(`<!doctype html><html${coach ? ` style="--demo-coach-h: ${coach}px; --demo-coach-c: ${coach}px;"` : ''}><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CHAMFER}\n${CSS}</style></head><body><div class="app">${markup}</div></body></html>`)
   const out = await tab.evaluate(() => {
     const box = (e: Element): Box => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } }
     const cv = document.createElement('canvas').getContext('2d')!
@@ -158,7 +160,23 @@ describe.skipIf(!HAVE_CHROMIUM)('the top right column in a real browser', () => 
       expect(m.chip.shown).toContain('I-SPACE')
       if (touch) expect(m.recentre.shown).not.toContain('0')
       else expect(m.recentre.shown).toContain('0')
-      expect(m.chip.shown).toContain('P')
+      // P, as 0, is for a keyboard: printed with a mouse, not on a touch screen.
+      if (touch) expect(m.chip.shown).not.toContain('P')
+      else expect(m.chip.shown).toContain('P')
+    }, 30_000)
+  }
+
+  // Review of #1136: on a phone in /demo RECENTER stayed at y 120 under the tour panel while the compass and the chip
+  // moved down by the panel's height.
+  for (const { name, w, h, touch } of [SIZES[1], SIZES[3]]) {
+    it(`${name}, under the /demo coach's panel: RECENTER moves down with the compass and the chip, 6px under the chip`, async () => {
+      const coach = 180
+      const plain = await measure(w, h, touch)
+      const m = await measure(w, h, touch, coach)
+      expect(m.compass.t - plain.compass.t, 'the compass moves down by the panel').toBeCloseTo(coach + 8, 0)
+      expect(m.recentre.box.t - plain.recentre.box.t, 'RECENTER moves down with it').toBeCloseTo(coach + 8, 0)
+      expect(m.recentre.box.t - m.chip.box.b, 'RECENTER under the chip, the dock\'s gap').toBeCloseTo(6, 0)
+      expect(Math.abs(m.recentre.box.r - m.compass.r), 'RECENTER on the compass\'s right edge').toBeLessThanOrEqual(1)
     }, 30_000)
   }
 })

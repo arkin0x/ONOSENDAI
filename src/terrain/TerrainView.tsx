@@ -35,6 +35,7 @@ import { HeldCharge } from './HeldCharge'
 import { HeldShard } from './HeldShard'
 import quarryIcon from '../assets/quarry-charge.png'
 import { HINT_DONE, SURVEY_WAITS, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
+import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
 import { terrainCursor } from '../scene/TerrainLayer'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
@@ -277,7 +278,7 @@ export function GravityChip(): JSX.Element {
       aria-pressed={gravity}
       aria-keyshortcuts="Z"
       title="Gravity (Z)"
-      onClick={(e) => { e.currentTarget.blur(); useWalk.getState().setGravity(!gravity) }}
+      onClick={(e) => { e.currentTarget.blur(); if (backToLatest()) return; useWalk.getState().setGravity(!gravity) }}
     >GRAVITY<Key>Z</Key></button>
   )
 }
@@ -589,8 +590,9 @@ export { canLockMouse, escFreedMouse, mouseLocked } from '../hooks/useMouseLock'
 /** Capture the mouse for TERRAIN's visit; returns what lets it go. */
 export function terrainMouseLock(): () => void {
   return claimMouseLock({
-    // The bag, or the cards of a placement up over MAIN (store/mainPlace.ts): the mouse is theirs.
-    busy: () => useTerrain.getState().sheet || mainPlacing(),
+    // The bag, or the cards of a placement up over MAIN (store/mainPlace.ts): the mouse is theirs. Looking back along
+    // your chain from MAIN too (store/mainHistory.ts): the mouse is free for the CHAIN chip and the scene's drag.
+    busy: () => useTerrain.getState().sheet || mainPlacing() || inMainHistory(),
     onLocked: (first) => { if (first) useTerrain.getState().say(LOCKED_HINT) },
   })
 }
@@ -614,6 +616,9 @@ export function terrainPointer(on: EventTarget): () => void {
     terrainInput.swallowTap = false
     const c = onScene(e)
     if (!c || useTerrain.getState().sheet) return
+    // Looking back along your chain from MAIN (store/mainHistory.ts): the scene is the past, and nothing is mined or
+    // placed there, nor is the mouse taken. A drag looks round it and a tap on a shard opens it, as anywhere else.
+    if (inMainHistory()) return
     // The wheel pressed (owner: "clicking the mouse wheel should toggle off/on air placement"), captured or not: the number
     // under PLACE flips, and where it is hidden (no ghost belongs) a short word says so. Scrolling is a wheel event, not this.
     if (e.pointerType === 'mouse' && e.button === 1) {
@@ -902,6 +907,9 @@ function leaveOrBack(): void {
   leaveTerrain()
 }
 
+/** TERRAIN's keys that act on the blocks where you stand: in MAIN's history each comes back to the latest instead (store/mainHistory.ts). */
+const HISTORY_BACK_CODES = new Set(['KeyF', 'KeyG', 'KeyQ', 'KeyE'])
+
 /**
  * TERRAIN's own keys, heard on `on` (the window, in capture) ahead of the rest:
  * the tools, K (the prize strip's TAKE ALL, while it shows), J (CHUNK LOCK's
@@ -958,6 +966,9 @@ export function terrainKeys(on: EventTarget): () => void {
     // captured, where the chip's button cannot be pressed, and with the bag open. With the lock off it is left alone.
     if (e.code === UNLOCK_CODE && unlockByKey(e.repeat)) { take(); return }
     if (st.sheet) return
+    // Looking back along your chain from MAIN (store/mainHistory.ts): SMASH, SURVEY, Q and E come back to the latest,
+    // and only that. The next press acts, at your head.
+    if (HISTORY_BACK_CODES.has(e.code) && inMainHistory()) { take(); if (!e.repeat) backToLatest(); return }
     const slot = slotKey(e.code)
     if (slot !== null) { take(); tapSlot(slot); return }
     // K: the prize strip's TAKE ALL, while it shows (PrizePanel.tsx takeAllByKey); otherwise left alone.
@@ -1115,7 +1126,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           FORWARD: just right of WALK's walk pad (owner, 2026-11-24), clear of the right column the menu opens over. Every
           slot is always kept, so nothing moves. Mining is a tap on the scene. */}
       <div ref={toolsGuard} className={`terrain-tools${demo ? ' is-tour-hidden' : ''}`} aria-label="Place, smash and survey" aria-hidden={demo || undefined}>
-        <button className="terrain-act terrain-act--place" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); terrainInput.action = { kind: 'place', at: null } }} title="Place what is in your hand where you look (E, or right click)" aria-label="Place (E)"><Box size={15} strokeWidth={2.25} aria-hidden />PLACE<Key>E</Key></button>
+        <button className="terrain-act terrain-act--place" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (backToLatest()) return; terrainInput.action = { kind: 'place', at: null } }} title="Place what is in your hand where you look (E, or right click)" aria-label="Place (E)"><Box size={15} strokeWidth={2.25} aria-hidden />PLACE<Key>E</Key></button>
         {/* SMASH, a hold (smashHold.ts; the times are lib/blueprint/smash.ts COMPILER_HOLD_MS and BARE_HOLD_MS). A hammer
             with the Compiler in hand, a fist with a bare hand (owner, 2026-11-27). Its slot is always there. */}
         <span className={`terrain-tools__slot terrain-tools__slot--smash${offering ? ' is-developing' : ''}`}>
@@ -1128,6 +1139,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
             onPointerDown={(e) => {
               e.preventDefault(); e.stopPropagation()
               try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
+              // In MAIN's history a press comes back to the latest, and only that (store/mainHistory.ts).
+              if (backToLatest()) return
               holdSmash()
             }}
             onPointerUp={cancelSmashHold}
@@ -1179,6 +1192,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
                 // Let go of the implicit capture, so a finger sliding off the button leaves it and cancels.
                 try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
                 if (surveying) return
+                // In MAIN's history a press comes back to the latest, and only that (store/mainHistory.ts).
+                if (backToLatest()) return
                 if (showCard) pressCard()
                 else holdSurvey()
                 // Where DEVELOP is offered, the finger is followed past SURVEY's box: up onto DEVELOP and back.

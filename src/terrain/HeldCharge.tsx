@@ -33,7 +33,9 @@ import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 
-const FOV = 40
+/** The held canvas's field of view, degrees: a shard in hand (HeldShard.tsx) is drawn through the same lens. */
+export const HELD_FOV = 40
+const FOV = HELD_FOV
 const HALF_TAN = Math.tan((FOV * Math.PI) / 360)
 /** How far in front of the eye it is held. */
 const DEPTH = 4

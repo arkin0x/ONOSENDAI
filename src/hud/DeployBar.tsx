@@ -185,6 +185,26 @@ export function deployBarClass(pad: boolean, main = false): string {
   return main ? 'deploybar deploybar--main' : pad ? 'deploybar deploybar--pad' : 'deploybar'
 }
 
+/**
+ * E presses the main button while a placement lined up from the hotbar in VIEW is up (PLACE HERE's E), as it does over
+ * MAIN (terrain/TerrainLayer.tsx placeHeldFromMain). Ahead of VIEW's own E (zoom, hooks/useKeyboard.ts), never while
+ * typing or with a modifier.
+ */
+export function usePlaceKey(on: boolean, main: { current: HTMLButtonElement | null }): void {
+  useEffect(() => {
+    if (!on || typeof window === 'undefined') return
+    const down = (ev: KeyboardEvent): void => {
+      if (ev.code !== 'KeyE' || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return
+      const t = ev.target as HTMLElement | null
+      if (t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+      ev.preventDefault(); ev.stopImmediatePropagation()
+      if (!ev.repeat) pressMain(main.current)
+    }
+    window.addEventListener('keydown', down, true)
+    return () => window.removeEventListener('keydown', down, true)
+  }, [on, main])
+}
+
 /** The gap between MAIN's hotbar and the cards docked over it, CSS pixels. */
 export const MAIN_DOCK_GAP = 8
 
@@ -740,6 +760,10 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // Up over MAIN (store/mainPlace.ts): PLACE's E presses the main button, and it says so.
   const overMain = useCyberspace(mainPlacing)
   const mainDock = useMainDock(overMain)
+  // Lined up from the hotbar in VIEW (PLACE HERE, store/hotbarPlace.ts): the same flow as from MAIN (owner, 2026-12-05:
+  // "as uniform and good-ux and intuitive as possible"), so E presses the main button there too and says so.
+  const placeKey = overMain || fromHotbar
+  usePlaceKey(fromHotbar && !overMain, mainRef)
   const drivable = useCyberspace((s) => s.canDrive() && !s.atHead())
   // A placement lined up again (useShards `placedLast`): how many are placed,
   // and the spot the last one landed on, where an identical copy is refused.
@@ -1133,7 +1157,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             <button
               ref={mainRef}
               className="deploybar__deploy chamfered"
-              aria-keyshortcuts={overMain ? 'E' : 'Control+Enter'}
+              aria-keyshortcuts={placeKey ? 'E' : 'Control+Enter'}
               disabled={selecting ? working || selfLoop : empty || working || here || !!lookRefusal || tooBig || portalTooBig || pasteBad}
               aria-busy={working || undefined}
               title={selecting ? (selfLoop ? 'Move the cursor off the portal to pick where it leads' : 'Lead the portal here') : pasteBad ? 'Not a coordinate: paste its 64 hex or a /C/ link' : portalTooBig ? PORTAL_TOO_BIG : lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one is here. Move, or change how it goes out, to place another' : route === 'cloud' ? 'Its key is computed by HOSAKA' : localEst)}
@@ -1142,7 +1166,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             >
               {working && <LoaderCircle className="deploybar__spin" size={12} strokeWidth={2.5} aria-hidden />}
               {selecting ? 'CONFIRM' : placing ? <>{verb}<GoArrow /></> : empty ? `${pending.type.toUpperCase()} IS EMPTY` : here && !working ? 'PLACED HERE' : verb}
-              {overMain && !working && <Key desktop>E</Key>}
+              {placeKey && !working && <Key desktop>E</Key>}
             </button>
             {/* Once hiding, it finishes where it was placed: CANCEL would only pretend. Except while a seed's work is mining (DECK-0008 §7).
                 After a placement it is DONE (owner, 2026-12-02), at the same width: back where the deploy came from. */}

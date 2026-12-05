@@ -87,7 +87,7 @@ export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number,
   // its surface in, as its own tap puts the cursor there (owner, 2026-12-05: "tapping should always go to where you
   // tapped for the cursor not to the shard's origin"; scene/WorldShards.tsx shardAimAt).
   const claim = targets.length > 0 ? nearestTapClaim(ray, targets) : null
-  const shardAt = claim ? (claim.object.userData.aimAt as ((r: Ray) => Position | null) | undefined)?.(ray.ray) ?? null : null
+  const shardAt = claim ? (claim.object.userData.aimAt as ((r: Ray, c: Camera) => Position | null) | undefined)?.(ray.ray, camera) ?? null : null
   const onShard = (): ViewTapAim => ({ position: shardAt!, render: aimCentres(shardAt!, origin, scale, axes).cell, plane: null })
 
   // A block of your field under the finger, within reach of the cursor: the face's cell.

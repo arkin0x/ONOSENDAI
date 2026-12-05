@@ -74,9 +74,10 @@ export function placeViewCursor(p: Position): boolean {
 }
 
 /**
- * A tap on a shard in VIEW with a finger: the cursor goes onto the shard's
- * cell first; a tap on a shard the cursor is already on opens its card, as
- * any tap on it did before. True when the tap was the cursor's.
+ * A tap on a shard or a seed in VIEW with a finger, at the cell `at`: the cursor goes there. For a shard that is the
+ * cell the tap hit on its surface (scene/WorldShards.tsx tapPlaced), and the same tap offers its card on the OPEN chip;
+ * for a seed it is the seed's own cell, and a tap on a seed the cursor is already on opens its card, as any tap on it
+ * did before. True when the tap moved the cursor.
  */
 export function shardTapMovesCursor(at: Position | null): boolean {
   if (!at || !viewTouchNow()) return false

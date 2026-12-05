@@ -19415,10 +19415,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .statchip--offer svg { color: #5ff3ff; }
 .statchip__words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Its line: 4px more than the stack's gap under the arrow, clear of the arrow's taller tap area (.chipfold::after). */
+/* Its line: 7px more than the stack's gap under the arrow, so it starts 4px under the arrow's taller tap area
+   (.chipfold::after reaches 11px under the plate): a press just under the arrow folds, one just over the chip opens.
+   The stack's own 8px alone would put the chip's top inside that tap area. */
 .shardoffer-line {
   display: flex;
-  margin-top: 4px;
+  margin-top: 7px;
   pointer-events: none;
   max-width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)));
 }
@@ -19983,9 +19985,18 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .app:has(.terrainview) .instruments > .chipfold:not(.chipfold--out) {
     margin-left: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
   }
-  /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) keeps the arrow's column, clear of the ring. */
+  /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) keeps the arrow's column, clear of the ring, while the arrow
+     stands there; with the chips folded the arrow is back in the corner and the chip under it with it. */
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .shardoffer-line {
+    --offer-indent: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
+    margin-left: var(--offer-indent);
+  }
+}
+/* On its side the chip's line comes down level with the crosshair: it stops short of it, as the line scrubber's
+   overlay does (#1152), from wherever the chip starts (its indent above). */
+@media (orientation: landscape) and (max-height: 520px) {
   .app:has(.terrainview) .instruments > .shardoffer-line {
-    margin-left: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
+    max-width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)), calc(50vw - var(--instruments-x) - var(--hud-shift-l, 0px) - var(--offer-indent, 0px) - 24px));
   }
 }
 

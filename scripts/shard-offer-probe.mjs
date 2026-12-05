@@ -43,6 +43,7 @@ const SIZES = [
   { name: '412x915t', viewport: { width: 412, height: 915 }, touch: true },
   { name: '360x800t', viewport: { width: 360, height: 800 }, touch: true },
   { name: '844x390t', viewport: { width: 844, height: 390 }, touch: true },
+  { name: '740x360t', viewport: { width: 740, height: 360 }, touch: true },
   { name: '1280x800', viewport: { width: 1280, height: 800 }, touch: false },
 ].filter((s) => !process.env.SIZES || process.env.SIZES.split(',').includes(s.name))
 
@@ -161,7 +162,7 @@ const scene = (page) => page.evaluate(() => {
     .map((el) => ({ key: (el.getAttribute('aria-label') || el.textContent || el.className).slice(0, 40), box: r(el) }))
   const compass = document.querySelector('.compassdock .compass-3d')
   const chain = document.querySelector('.explorer__toggle--compact, .statchip--live')
-  const reticle = document.querySelector('.reticle, .walk-reticle, .crosshair')
+  const reticle = document.querySelector('.terrain-crosshair')
   // Everything else a finger presses, outside the stack: the bottom row, the pad, the walk stick, the plane chip, RECENTRE.
   const controls = [...document.querySelectorAll('button, [role="button"], .walkstick, .walkside, .touchpad')]
     .filter((el) => !el.closest('.instruments') && !el.closest('.modal'))
@@ -199,7 +200,13 @@ async function layout(page, tag, name) {
   check(over.length === 0, `${tag}: over no other chip (${over.join(' | ')})`)
   if (now.compass) check(c.x + c.w <= now.compass.x - 4 && !hit(c, now.compass), `${tag}: short of the compass (right ${Math.round(c.x + c.w)}, compass ${Math.round(now.compass.x)})`)
   check(c.x >= 0 && c.x + c.w <= now.vw, `${tag}: inside the screen`)
-  if (now.reticle) check(!hit(c, now.reticle), `${tag}: nowhere near the reticle`)
+  // The crosshair: never under the chip, and on a screen where the chip comes down level with it (a phone on its side),
+  // the chip ends 8px or more short of it.
+  if (now.reticle) {
+    const t = now.reticle
+    const level = c.y < t.y + t.h + 24 && t.y < c.y + c.h + 24
+    check(!hit(c, t) && (!level || c.x + c.w <= t.x - 8), `${tag}: short of the crosshair (chip right ${Math.round(c.x + c.w)}, crosshair ${Math.round(t.x)}-${Math.round(t.x + t.w)} at y ${Math.round(t.y)}, level ${level})`)
+  } else if (tag.includes('MAIN')) check(false, `${tag}: found the crosshair to measure against`)
   const under = now.controls.filter((o) => hit(o.box, c)).map((o) => o.key)
   check(under.length === 0, `${tag}: over none of the other controls (${under.join(' | ')})`)
   check(same(before.chips, now.chips), `${tag}: no other chip moved as it came`)
@@ -231,7 +238,21 @@ async function panelCase(page, size, tag) {
   check(same(restChips.chips, backChips.chips), `${tag}: closed, every chip back in its place`)
 }
 
-/** The chips folded away with the arrow: the OPEN chip stays, under the arrow; unfolded, all back. */
+/** The chip's and the arrow's boxes, sampled through a fold's glide (every frame for `ms`). */
+async function glide(page, ms) {
+  return page.evaluate(async (ms) => {
+    const r = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height } }
+    const out = []
+    const end = performance.now() + ms
+    while (performance.now() < end) {
+      out.push({ chip: r(document.querySelector('.statchip--offer')), arrow: r(document.querySelector('.chipfold')) })
+      await new Promise((res) => requestAnimationFrame(res))
+    }
+    return out
+  }, ms)
+}
+
+/** The chips folded away with the arrow: the OPEN chip stays, under the arrow, in its column; unfolded, all back. */
 async function foldCase(page, size, tag) {
   const arrow = () => page.evaluate(() => { const el = document.querySelector('.chipfold'); if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height } })
   const a = await arrow()
@@ -239,20 +260,110 @@ async function foldCase(page, size, tag) {
   await page.evaluate(async () => { try { const m = await import('/src/store/usePresence.ts'); m.usePresence.setState({ loading: true }) } catch {} })
   await settle(page, 300)
   const rest = await scene(page)
-  await tapAt(page, size, a.x + a.w / 2, a.y + a.h / 2)
-  await settle(page, 1200)
+  const restChip = (await state(page)).chip
+  if (restChip) check(Math.abs(restChip.box.x - a.x) < 1, `${tag} unfolded: the chip's left edge is the arrow's (chip ${Math.round(restChip.box.x)}, arrow ${Math.round(a.x)})`)
+  // Fold, sampling the glide: the chip keeps the arrow's left edge and its place under it all the way.
+  const press = size.touch ? page.touchscreen.tap(a.x + a.w / 2, a.y + a.h / 2) : page.mouse.click(a.x + a.w / 2, a.y + a.h / 2)
+  const [, goingUp] = await Promise.all([press, glide(page, 900)])
+  await settle(page, 600)
   const folded = await state(page)
   const a2 = await arrow()
   check(!!folded.chip && folded.chip.seen, `${tag} folded: the chip stays`)
-  if (folded.chip && a2) check(folded.chip.box.y >= a2.y + a2.h, `${tag} folded: under the arrow (chip ${Math.round(folded.chip.box.y)}, arrow bottom ${Math.round(a2.y + a2.h)})`)
+  if (folded.chip && a2) {
+    check(folded.chip.box.y >= a2.y + a2.h, `${tag} folded: under the arrow (chip ${Math.round(folded.chip.box.y)}, arrow bottom ${Math.round(a2.y + a2.h)})`)
+    check(Math.abs(folded.chip.box.x - a2.x) < 1, `${tag} folded: the chip's left edge is the arrow's (chip ${Math.round(folded.chip.box.x)}, arrow ${Math.round(a2.x)})`)
+  }
+  const offLine = (frames) => frames.filter((f) => f.chip && f.arrow && (Math.abs(f.chip.x - f.arrow.x) >= 1 || f.chip.y < f.arrow.y + f.arrow.h))
+  const badUp = offLine(goingUp)
+  check(badUp.length === 0, `${tag} folding: the chip follows the arrow through the glide, its left edge on the arrow's, under it (${goingUp.length} frames, ${badUp.length} off: ${JSON.stringify(badUp[0] ?? null)})`)
   await page.screenshot({ path: `${out}/${prefix}-${size.name}-folded.png` })
-  if (a2) await tapAt(page, size, a2.x + a2.w / 2, a2.y + a2.h / 2)
-  await settle(page, 1200)
+  if (a2) {
+    const press2 = size.touch ? page.touchscreen.tap(a2.x + a2.w / 2, a2.y + a2.h / 2) : page.mouse.click(a2.x + a2.w / 2, a2.y + a2.h / 2)
+    const [, goingDown] = await Promise.all([press2, glide(page, 900)])
+    const badDown = offLine(goingDown)
+    check(badDown.length === 0, `${tag} unfolding: the chip follows the arrow back down (${goingDown.length} frames, ${badDown.length} off: ${JSON.stringify(badDown[0] ?? null)})`)
+  }
+  await settle(page, 600)
   await page.evaluate(async () => { try { const m = await import('/src/store/usePresence.ts'); m.usePresence.setState({ loading: true }) } catch {} })
   await settle(page, 300)
   const back = (await scene(page)).chips
   if (!same(rest.chips, back)) console.log(`     rest ${JSON.stringify(rest.chips)}\n     back ${JSON.stringify(back)}`)
   check(same(rest.chips, back), `${tag} unfolded: every chip back in its place`)
+  const a3 = await arrow()
+  const backChip = (await state(page)).chip
+  if (backChip && a3) check(Math.abs(backChip.box.x - a3.x) < 1, `${tag} unfolded again: the chip's left edge is the arrow's (chip ${Math.round(backChip.box.x)}, arrow ${Math.round(a3.x)})`)
+}
+
+/** The first visit's step box (terrain/hintRoom.ts): in the same spot before the chip, while it shows, and after. */
+async function stepBoxCase(page, size, tag) {
+  await page.evaluate(async () => { const m = await import('/src/store/useTerrain.ts'); m.useTerrain.setState({ hint: 0 }) })
+  await page.evaluate(() => window.__shardOffer.setState({ offer: null }))
+  await settle(page, 800)
+  const box = () => page.evaluate(() => { const el = document.querySelector('.terrain-hint__box'); if (!el) return null; const b = el.getBoundingClientRect(); return b.width > 0 ? { x: b.left, y: b.top, w: b.width, h: b.height, room: el.closest('.terrain-hint')?.dataset.room ?? null } : null })
+  const before = await box()
+  if (!before) { check(false, `${tag}: the step box shows (1 of 3)`); return }
+  await page.evaluate((n) => window.__shardOffer.setState({ offer: { key: 'probe-shard', name: n } }), LONG)
+  await settle(page, 800)
+  const during = await box()
+  if (size.shot) await page.screenshot({ path: `${out}/${prefix}-${size.name}-stepbox.png` })
+  const chip = (await state(page)).chip
+  await page.evaluate(() => window.__shardOffer.setState({ offer: null }))
+  await settle(page, 800)
+  const after = await box()
+  const at = (b) => b ? `${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}x${Math.round(b.h)} ${b.room}` : 'none'
+  const still = (a, b) => !!a && !!b && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.w - b.w) < 1
+  check(still(before, during) && still(before, after), `${tag}: the step box stays put before, during and after the chip (${at(before)} / ${at(during)} / ${at(after)})`)
+  if (chip && during) check(!hit(chip.box, during), `${tag}: the chip is not under the step box`)
+  await page.evaluate(async () => { const m = await import('/src/store/useTerrain.ts'); m.useTerrain.setState({ hint: m.HINT_DONE }) })
+  await settle(page, 300)
+}
+
+/**
+ * No HUD on: a shard's chip brings the HUD back, with no card, and the HUD goes again once the chip is gone. No HUD only
+ * applies at a desktop with the menu closed here: with a finger in MAIN (TERRAIN) or VIEW it steps aside anyway (away
+ * with a finger, hud/noHud.ts), so a finger's shard tap there is the same as with No HUD off.
+ */
+async function noHudCase(page, size, tag, canvas) {
+  const nohud = () => page.evaluate(() => !!document.querySelector('.app--nohud'))
+  const press = async (label) => { const b = await page.evaluate((l) => { const el = document.querySelector(`button[aria-label="${l}"]`); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } }, label); if (b) await tapAt(page, size, b.x, b.y); return !!b }
+  await page.evaluate(async () => { const m = await import('/src/store/hudSwitches.ts'); m.noHud.set(true) })
+  await settle(page, 500)
+  if (size.touch) {
+    check(!(await nohud()), `${tag} No HUD: with a finger away from your head it steps aside (as before), so the chip shows as with it off`)
+    await page.evaluate(async () => { const m = await import('/src/store/hudSwitches.ts'); m.noHud.set(false) })
+    await settle(page, 300)
+    return
+  }
+  const closed = await press('Hide panels')
+  await settle(page, 400)
+  const on = await nohud()
+  if (!on) console.log('     ' + JSON.stringify(await page.evaluate(async () => {
+    const h = await import('/src/store/hudSwitches.ts')
+    const n = await import('/src/hud/NoticeLine.tsx').catch(() => null)
+    return { switch: h.noHud.on(), notices: n ? Object.entries(n.useNotices.getState().items).map(([k, v]) => `${k}:${v.tone}`) : '?', menu: !!document.querySelector('.panels, .menu--open, .app-menu'), focus: window.__store.getState().focus, cls: document.querySelector('.app')?.className }
+  })))
+  check(on, `${tag} No HUD: on, the HUD hidden`)
+  if (on) {
+    await tapAt(page, size, canvas.x, canvas.y)
+    const s = await state(page)
+    check(s.offer?.key === 'probe-shard' && s.secret === null && !s.card, `${tag} No HUD: a shard's tap offers it and opens no card (${JSON.stringify(s.offer)}, ${s.secret})`)
+    check(!(await nohud()) && !!s.chip && s.chip.seen, `${tag} No HUD: the HUD is back with the chip on it`)
+    if (size.shot) await page.screenshot({ path: `${out}/${prefix}-${size.name}-nohud-chip.png` })
+    if (s.chip) {
+      await tapAt(page, size, s.chip.box.x + s.chip.box.w / 2, s.chip.box.y + s.chip.box.h / 2)
+      const t = await state(page)
+      check(t.secret === 'probe-shard' && t.card, `${tag} No HUD: the chip's tap opens the card (${t.secret})`)
+      await closeCard(page)
+    }
+    await page.evaluate(() => window.__shardOffer.setState({ offer: { key: 'probe-shard', name: 'Probe Tower' } }))
+    await settle(page, 300)
+    await page.evaluate(() => window.__shardOffer.setState({ offer: null }))
+    await settle(page, 500)
+    check(await nohud(), `${tag} No HUD: hidden again once the chip is gone`)
+  }
+  await page.evaluate(async () => { const m = await import('/src/store/hudSwitches.ts'); m.noHud.set(false) })
+  await settle(page, 400)
+  if (closed) { await press('Show panels'); await settle(page, 400) }
 }
 
 for (const size of SIZES) {
@@ -341,6 +452,8 @@ for (const size of SIZES) {
     if (esc.offer !== null) console.log(`     after Escape: lock ${await page.evaluate(() => String(document.pointerLockElement?.tagName))} offer ${JSON.stringify(esc.offer)} chip ${JSON.stringify(esc.chip)}`)
     check(esc.offer === null, `${tag}: Escape clears it`)
 
+    if (mode === 'main') await stepBoxCase(page, { ...size, shot: true }, tag)
+    if (mode === 'view') await noHudCase(page, { ...size, shot: true }, tag, canvas)
     for (const [label, name] of [['short', SHORT], ['long', LONG]]) {
       await page.evaluate(() => window.__shardOffer.setState({ offer: null }))
       await settle(page, 200)

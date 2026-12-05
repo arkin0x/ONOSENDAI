@@ -13,11 +13,13 @@
  * keeps one line and stays short of the compass (styles.css .statchip--offer).
  */
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { ItemIcon } from './ItemIcon'
 import { clearShardOffer, installShardOfferTaps, offerWords, takeShardOffer, useShardOffer } from './shardOffer'
 import { useShards } from '../store/useShards'
 import { useEscape } from '../hooks/useEscape'
+import { useCyberspace } from '../store/useCyberspace'
+import { useTv } from '../store/useTv'
 
 /** Open the offered shard's card, the chip away. */
 export function openOfferedShard(): void {
@@ -53,10 +55,23 @@ export function ShardOfferLine(): JSX.Element | null {
   return offered ? <div className="shardoffer-line"><ShardOfferChip /></div> : null
 }
 
-/** Any other tap on the scene takes the offer away (hud/shardOffer.ts installShardOfferTaps), for as long as App is up. */
-export function useShardOfferTaps(): void {
+/**
+ * Takes the offer away, for as long as App is up: any other tap on the scene (hud/shardOffer.ts
+ * installShardOfferTaps), and a switch between MAIN and VIEW, to another identity, or into Cyberspace TV, as the chip
+ * would stand for a shard tapped somewhere you are no longer looking from. A shard no longer drawn (a far landing, out
+ * of reach) is the scene's to tell (scene/WorldShards.tsx setDrawnShards).
+ */
+export function useShardOfferWatch(): void {
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
     return installShardOfferTaps(window)
   }, [])
+  const viewing = useCyberspace((s) => s.focus !== null)
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const tv = useTv((s) => s.on)
+  const first = useRef(true)
+  useEffect(() => {
+    if (first.current) { first.current = false; return }
+    clearShardOffer()
+  }, [viewing, me, tv])
 }

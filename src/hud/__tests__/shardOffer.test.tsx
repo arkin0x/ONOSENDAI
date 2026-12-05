@@ -32,13 +32,16 @@ vi.mock('../../hooks/useViewTouch', async (orig) => ({
   shardTapMovesCursor: (at: unknown) => { view.asked.push(at); return view.moves },
 }))
 
-import { clearShardOffer, installShardOfferTaps, offerShard, offerWords, takeShardOffer, useShardOffer } from '../shardOffer'
-import { openOfferedShard, ShardOfferChip, ShardOfferLine } from '../ShardOfferChip'
-import { placedAimAt, shardHitCell, tapPlaced } from '../../scene/WorldShards'
+import { clearShardOffer, installShardOfferTaps, offerShard, offerWords, setDrawnShards, takeShardOffer, useShardOffer } from '../shardOffer'
+import { openOfferedShard, ShardOfferChip, ShardOfferLine, useShardOfferWatch } from '../ShardOfferChip'
+import { AIM_EVERY_MS, placedAimAt, shardHitCell, tapPlaced } from '../../scene/WorldShards'
 import { useCyberspace } from '../../store/useCyberspace'
 import { cursorMovedBy, surfaceCell } from '../../lib/viewTap'
 import { canonicalQuaternion, viewAxes } from '../../lib/space'
-import { BoxGeometry, Mesh, MeshBasicMaterial, Ray, Vector3 } from 'three'
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Ray, Sprite, SpriteMaterial, Vector3 } from 'three'
+import { useTv } from '../../store/useTv'
+import { noHudApplies } from '../noHud'
+import { STACK_SKIP } from '../../terrain/hintRoom'
 import { useShards, type WorldItem } from '../../store/useShards'
 import { escapeTop } from '../../hooks/useEscape'
 
@@ -140,7 +143,7 @@ describe('the other kinds still open at once', () => {
       expect(src(f), f).not.toMatch(/shardOffer|offerShard/)
     }
     // The placed shard's target goes through tapPlaced, the one scene entry that offers.
-    expect(src('WorldShards.tsx')).toMatch(/const tap = useCallback\(\(ray: Ray\) => tapPlaced\(shardKey, ray, drawn\.current\), \[shardKey\]\)/)
+    expect(src('WorldShards.tsx')).toMatch(/const tap = useCallback\(\(ray: Ray, camera\?: Camera\) => tapPlaced\(shardKey, ray, drawn\.current, camera\), \[shardKey\]\)/)
     expect(src('WorldShards.tsx').match(/selectSecret\(/g)).toHaveLength(1)
   })
 })
@@ -197,6 +200,67 @@ describe('VIEW with a finger: the cursor goes where the tap hit the shard, never
   it('a seed keeps its origin\'s cell (only shards were asked for)', () => {
     tapPlaced('seed2', look(2, 1), drawn())
     expect(view.asked).toEqual([origin])
+  })
+
+  it('a shard turned and scaled in a group: the cell of the face the ray meets as it is drawn, not as it was made', () => {
+    // A unit box scaled 5 by 3 by 7, turned a quarter about up, in a group ten cells along the view: drawn 7 wide, 3
+    // high and 5 deep, its near face at -7.5. Unturned it would be 5 wide with its near face at -6.5.
+    const g = new Group()
+    g.position.set(0, 0, -10)
+    g.rotation.y = Math.PI / 2
+    const m = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial())
+    m.scale.set(5, 3, 7)
+    g.add(m)
+    g.updateMatrixWorld(true)
+    expect(shardHitCell(look(3, 1), g)).toEqual(cursorMovedBy(cursor, [3, 1, -7], axes, 0))
+    expect(shardHitCell(look(-3, -1), g)).toEqual(cursorMovedBy(cursor, [-3, -1, -7], axes, 0))
+    // Past its height (1.5 each way) and its turned width (3.5 each way): no cell.
+    expect(shardHitCell(look(0, 1.6), g)).toBeNull()
+    expect(shardHitCell(look(3.6, 0), g)).toBeNull()
+  })
+
+  it('what is hidden is passed over: the ray meets what is drawn behind it, and a hidden shard is met nowhere', () => {
+    const g = new Group()
+    const front = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial())
+    front.position.set(0, 0, -6)
+    front.visible = false
+    g.add(front, drawn())
+    g.updateMatrixWorld(true)
+    expect(shardHitCell(look(0, 0), g)).toEqual(cursorMovedBy(cursor, [0, 0, -7], axes, 0))
+    g.visible = false
+    expect(shardHitCell(look(0, 0), g)).toBeNull()
+  })
+
+  it('with the view\'s camera, what is drawn facing it (a sprite) is met too', () => {
+    const sprite = new Sprite(new SpriteMaterial())
+    sprite.position.set(0, 0, -10)
+    sprite.scale.set(2, 2, 1)
+    sprite.updateMatrixWorld(true)
+    const camera = new PerspectiveCamera(60, 1, 0.1, 100)
+    camera.position.set(0, 0, 10)
+    camera.updateMatrixWorld(true)
+    expect(shardHitCell(look(0.3, 0.3), sprite, camera)).toEqual(cursorMovedBy(cursor, [0, 0, -10], axes, 0))
+  })
+
+  it('a held finger measures again only when it moves, and then at most every AIM_EVERY_MS', () => {
+    const d = drawn()
+    const first = cursorMovedBy(cursor, [2, 1, -7], axes, 0)
+    expect(placedAimAt('big', look(2, 1), d, undefined, 1000)).toEqual(first)
+    // The shard pushed back to -20: a finger moving within AIM_EVERY_MS of the last measure keeps that cell.
+    d.position.set(0, 0, -20)
+    d.updateMatrixWorld(true)
+    expect(placedAimAt('big', look(1, 1), d, undefined, 1000 + AIM_EVERY_MS / 2)).toEqual(first)
+    // Past it, measured again.
+    const back = cursorMovedBy(cursor, [1, 1, -17], axes, 0)
+    expect(placedAimAt('big', look(1, 1), d, undefined, 1000 + AIM_EVERY_MS)).toEqual(back)
+    // Held still, never measured again, however long: the ghost does not flicker (the shard moved home meanwhile).
+    d.position.set(0, 0, -10)
+    d.updateMatrixWorld(true)
+    expect(placedAimAt('big', look(1, 1), d, undefined, 9000)).toEqual(back)
+    // The tap itself always measures afresh.
+    view.moves = true
+    tapPlaced('big', look(-1, 0), d)
+    expect(view.asked).toEqual([cursorMovedBy(cursor, [-1, 0, -7], axes, 0)])
   })
 
   it('surfaceCell: a point on a face between cells is the cell on the eye\'s side, snapped to the cursor\'s step', () => {
@@ -362,6 +426,59 @@ describe('what takes the chip away', () => {
     tap(win, { target: button })
     expect(useShardOffer.getState().offer?.key).toBe('tower')
     off()
+  })
+})
+
+describe('a chip for where you no longer are goes', () => {
+  it('its shard no longer drawn (out of reach after a far landing, another plane): the scene tells it, and it goes', () => {
+    offerShard('tower', 'Tower')
+    setDrawnShards(['tower', 'hall'])
+    expect(useShardOffer.getState().offer?.key).toBe('tower')
+    setDrawnShards(['hall'])
+    expect(useShardOffer.getState().offer).toBeNull()
+  })
+
+  function Watch(): null { useShardOfferWatch(); return null }
+
+  it('a switch between MAIN and VIEW, to another identity, or into Cyberspace TV takes it away', async () => {
+    const was = useCyberspace.getState()
+    const tvWas = useTv.getState().on
+    const m = await mount(createElement(Watch))
+    try {
+      offerShard('tower', 'Tower')
+      await settled()
+      expect(useShardOffer.getState().offer?.key).toBe('tower')
+      useCyberspace.setState({ focus: { view: true } } as never)
+      await settled()
+      expect(useShardOffer.getState().offer).toBeNull()
+      offerShard('tower', 'Tower')
+      useCyberspace.setState({ identity: { ...was.identity, pubkey: 'f'.repeat(64) } } as never)
+      await settled()
+      expect(useShardOffer.getState().offer).toBeNull()
+      offerShard('tower', 'Tower')
+      useTv.setState({ on: true } as never)
+      await settled()
+      expect(useShardOffer.getState().offer).toBeNull()
+    } finally {
+      await m.unmount()
+      useCyberspace.setState({ focus: was.focus, identity: was.identity } as never)
+      useTv.setState({ on: tvWas } as never)
+    }
+  })
+})
+
+describe('No HUD and the step box', () => {
+  it('No HUD gives way while a shard is offered, so its chip shows, and comes back once the chip is gone', () => {
+    const scene = { on: true, menuOpen: false, menuReachable: true, guided: false, task: false, elsewhere: false, waiting: false, away: false, finger: true }
+    expect(noHudApplies(scene)).toBe(true)
+    expect(noHudApplies({ ...scene, waiting: true })).toBe(false)
+    const app = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
+    expect(app).toMatch(/const shardOffered = useShardOffer\(\(s\) => s\.offer !== null\)/)
+    expect(app).toMatch(/waiting: chipStops \|\| noticeUp \|\| shardOffered,/)
+  })
+
+  it('the first visit\'s step box leaves the chip out of the stack it measures, so the box never moves for it', () => {
+    expect(STACK_SKIP.split(',').map((x) => x.trim())).toContain('.shardoffer-line')
   })
 })
 

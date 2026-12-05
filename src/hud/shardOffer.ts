@@ -17,6 +17,10 @@
  * - any other tap on the scene: on nothing, on a block, on one of the other
  *   kinds (installShardOfferTaps below). A drag is the camera's and leaves it;
  * - Escape (the chip's place on the Escape stack);
+ * - its shard no longer drawn in the scene (setDrawnShards: out of reach after
+ *   a far landing, another plane, muted, deleted), a switch between MAIN and
+ *   VIEW, another identity, Cyberspace TV (hud/ShardOfferChip.tsx
+ *   useShardOfferWatch);
  * - the chip's own tap, which opens the card.
  * No timeout: the chip waits for the player, as every way of clearing it is
  * something they did.
@@ -45,6 +49,19 @@ export function offerShard(key: string, name: string): void {
   const now = useShardOffer.getState().offer
   if (now && now.key === key && now.name === name) return
   useShardOffer.setState({ offer: { key, name } })
+}
+
+/**
+ * The shards the scene draws now, within its reach (scene/WorldShards.tsx tells it on every change): an offer whose
+ * shard is not among them goes, as nothing in the scene stands behind it any more.
+ */
+let drawn: ReadonlySet<string> = new Set()
+
+/** The scene's shards drawn now (their item keys); an offered shard not among them is cleared. */
+export function setDrawnShards(keys: Iterable<string>): void {
+  drawn = new Set(keys)
+  const now = useShardOffer.getState().offer
+  if (now && !drawn.has(now.key)) clearShardOffer()
 }
 
 /** The chip away, with nothing opened. */

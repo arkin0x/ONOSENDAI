@@ -40,6 +40,7 @@ import { useInventory } from '../../store/useInventory'
 import { useShards, type MyDeployment } from '../../store/useShards'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useBuilder } from '../../store/useBuilder'
+import { useNewcomer } from '../../newcomer/useNewcomer'
 import { SecretModal } from '../SecretModal'
 import { ShardsPanel } from '../ShardsPanel'
 import { ChestCompose } from '../ChestCompose'
@@ -47,7 +48,7 @@ import { ChestCompose } from '../ChestCompose'
 const at = { x: 1n, y: 2n, z: 3n }
 
 function render(el: JSX.Element): string {
-  for (const store of [useShards, useInventory, useCyberspace, useWorkshop, useBuilder] as const) Object.assign(store.getInitialState(), store.getState())
+  for (const store of [useShards, useInventory, useCyberspace, useWorkshop, useBuilder, useNewcomer] as const) Object.assign(store.getInitialState(), store.getState())
   return renderToStaticMarkup(el)
 }
 
@@ -69,23 +70,25 @@ const actions = (html: string): string[] => {
   return [...row.slice(0, row.indexOf('</div>')).matchAll(/<button[^>]*>(?:<svg.*?<\/svg>)?([^<]*)<\/button>/g)].map((m) => m[1])
 }
 
-// The Create panel places nothing itself; BUILD has every one (arkinox, 2026-11-11).
+// The Create panel places nothing itself; BUILD has every one (arkinox, 2026-11-11), in the bag's MAKE now.
 describe('the Create panel', () => {
-  it('has no place buttons of its own, and keeps BUILD', () => {
+  it('has no place buttons of its own, and keeps BUILD: past the tour a plain button that opens the bag on MAKE', () => {
     const html = render(<ShardsPanel />)
-    for (const t of ['DEPLOY AN OBJECT', 'WRITE A MESSAGE', 'FORGE AN ITEM', 'SEAL A CHEST', 'SEAL A DOOR', 'PLACE AUDIO', 'shards__textarea']) expect(html).not.toContain(t)
-    expect(html).toMatch(/class="[^"]*shards__build[^"]*" aria-pressed="false"/)
-    // Its word is BUILD (owner, 2026-12-05: "you renamed BUILD to PLACE. I think BUILD was better.").
+    for (const t of ['DEPLOY AN OBJECT', 'WRITE A MESSAGE', 'FORGE AN ITEM', 'SEAL A CHEST', 'SEAL A DOOR', 'PLACE AUDIO', 'shards__textarea', 'SHARD FEED']) expect(html).not.toContain(t)
+    // Its word is BUILD (owner, 2026-12-05: "you renamed BUILD to PLACE. I think BUILD was better."); no mode to press in.
     expect(html).toMatch(/shards__build[^"]*"[^>]*>(?:<svg.*?<\/svg>)? BUILD<\/button>/)
+    expect(html).not.toMatch(/shards__build[^"]*" aria-pressed/)
+    expect(html).toMatch(/title="Build: what you have and what you can make \(B\)"/)
   })
 
-  it('while BUILD is open, its button says EXIT BUILD, as the tour\'s does', () => {
+  it('on the teaching list, while BUILD is open, its button says EXIT BUILD, as the tour\'s does', () => {
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
     useBuilder.setState({ active: true })
     try {
       const html = render(<ShardsPanel />)
       expect(html).toMatch(/shards__build[^"]*"[^>]*>(?:<svg.*?<\/svg>)? ?EXIT BUILD<\/button>/)
       expect(html).not.toContain('DONE PLACING')
-    } finally { useBuilder.setState({ active: false }) }
+    } finally { useBuilder.setState({ active: false }); useNewcomer.setState({ record: { seen: [] } }) }
   })
 })
 

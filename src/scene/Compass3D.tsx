@@ -591,7 +591,7 @@ export function compassStep(drawn: Drawn, pose: Quaternion, dirs: Dirs, width: n
 /** Where the dot finds you: the walk's gibson while walking, your head otherwise (store/useTerrain.ts headNow, the field's own rule). */
 const headOf = (s: { walking: boolean; cursor: Position; position: Position }): Position => (s.walking ? s.cursor : s.position)
 
-export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = false }: { onLabelsUpdate: (labels: LabelPosition[]) => void; onSun: (bearing: SunBearing) => void; pose: Quaternion; given?: Dirs; sun: boolean; chunk?: boolean }): JSX.Element {
+export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = false }: { onLabelsUpdate: (labels: LabelPosition[], width: number, height: number) => void; onSun: (bearing: SunBearing) => void; pose: Quaternion; given?: Dirs; sun: boolean; chunk?: boolean }): JSX.Element {
   const view = useCyberspace((s) => s.view)
   const axes = useMemo(() => useCyberspace.getState().axes(), [view])
   const camera = useThree((s) => s.camera)
@@ -660,7 +660,7 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
       l.screen.x = (projected.x * 0.5 + 0.5) * size.width
       l.screen.y = (-projected.y * 0.5 + 0.5) * size.height
     }
-    onLabelsUpdate(labels.current)
+    onLabelsUpdate(labels.current, size.width, size.height)
     if (step === 'draw') gl.render(scene, camera)
   }, 1)
 
@@ -750,13 +750,20 @@ export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidde
   const terrain = chunk && !bench
   const viewLabel = sun && sunWord ? `View controls. ${SUN_WORDS[sunWord]}.` : 'View controls'
 
-  /** Puts one label where the arrows last were, if its span is there. */
+  // The size the labels' places were measured in (the canvas as R3F last measured it, CSS pixels).
+  const drawnAt = useRef({ width: 0, height: 0 })
+  /**
+   * Puts one label where the arrows last were, if its span is there: as a share of the compass's box, so while the box
+   * eases to another size (a top chip opening shrinks MAIN's compass, styles.css) and the canvas stretches with it
+   * before R3F measures it again, the label moves with the drawing instead of standing where the old size put it.
+   */
   const place = useCallback((axis: LabelPosition['axis']): void => {
     const span = spans.current[axis]
     const at = placed.current.find((l) => l.axis === axis)
     if (!span || !at) return
-    span.style.left = `${at.screen.x}px`
-    span.style.top = `${at.screen.y}px`
+    const { width, height } = drawnAt.current
+    span.style.left = width > 0 ? `${(at.screen.x / width) * 100}%` : `${at.screen.x}px`
+    span.style.top = height > 0 ? `${(at.screen.y / height) * 100}%` : `${at.screen.y}px`
   }, [])
   // A span placed as it arrives: positions that came in between the render
   // and its arrival are not lost.
@@ -771,8 +778,10 @@ export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidde
   // The scene hands the same three places over on each drawn frame, written
   // over in place; they are copied here, in place too, so a turn allocates
   // nothing, and a span moves only when its label moved half a pixel or more.
-  const handleLabelsUpdate = useCallback((newLabels: LabelPosition[]) => {
+  const handleLabelsUpdate = useCallback((newLabels: LabelPosition[], width: number, height: number) => {
     const prev = placed.current
+    const resized = drawnAt.current.width !== width || drawnAt.current.height !== height
+    drawnAt.current = { width, height }
     if (prev.length === 0) {
       placed.current = newLabels.map((l) => ({ axis: l.axis, screen: { x: l.screen.x, y: l.screen.y } }))
       setShown(true)
@@ -780,7 +789,7 @@ export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidde
     }
     for (let i = 0; i < newLabels.length; i++) {
       const p = prev[i], n = newLabels[i]
-      if (Math.abs(p.screen.x - n.screen.x) < 0.5 && Math.abs(p.screen.y - n.screen.y) < 0.5) continue
+      if (!resized && Math.abs(p.screen.x - n.screen.x) < 0.5 && Math.abs(p.screen.y - n.screen.y) < 0.5) continue
       p.screen.x = n.screen.x; p.screen.y = n.screen.y
       place(p.axis)
     }

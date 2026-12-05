@@ -12,6 +12,8 @@
  *   A tap on the scene mines nothing, and the mouse is left free.
  * - A placement asked for from anywhere while MAIN looks back (the BAG's PLACE, ITEMS', BLUEPRINTS', the workshop's)
  *   lines nothing up and comes back; cards already up stand down, and a slot change under them lines nothing up.
+ * - MAKE's tiles and composers (MESSAGE's PLACE, CHEST) refuse the same way: back to the latest, nothing opened or
+ *   lined up, what was typed kept.
  * - A send under way when MAIN looks back is left to finish; when it ends (failed, or done with AGAIN lining the
  *   same thing up) with MAIN still looking back, the cards stand down. deploy() in MAIN's history comes back to the
  *   latest and sends nothing.
@@ -102,7 +104,9 @@ import { PlaneChip } from '../PlaneChip'
 import { WalkLookSphere } from '../WalkLookSphere'
 import { WalkStickZone } from '../WalkStick'
 import { placeFromBag } from '../../terrain/bagPlace'
-import { BACK_AT_LATEST, beginMainPlacing } from '../../store/mainPlace'
+import { BACK_AT_LATEST, beginMainPlacing, mainRefusal } from '../../store/mainPlace'
+import { makeTile } from '../BagMake'
+import { useStash } from '../stash'
 import '../../store/placeSession'
 import { useShards } from '../../store/useShards'
 import { DeployBar } from '../DeployBar'
@@ -514,5 +518,24 @@ describe('MAIN in history (owner, 2026-12-05)', () => {
     expect(S().exploreIndex).toBeNull()
     expect(S().walking).toBe(true)
     expect(published.n).toBe(0)
+  })
+
+  it('MAKE refuses in history the same way: back to the latest, no composer, nothing lined up', () => {
+    // A composer's PLACE (MESSAGE asks mainRefusal before it lines anything up): the word, and back.
+    stepChain(-1)
+    expect(mainRefusal()).toBe(BACK_AT_LATEST)
+    cameBack()
+    // A composer's tile: it does not open.
+    useStash.setState({ message: false })
+    stepChain(-1)
+    makeTile('message')
+    expect(useStash.getState().message).toBe(false)
+    cameBack()
+    // A tile that lines up at once (CHEST), through the bag's PLACE.
+    stepChain(-1)
+    makeTile('chest')
+    expect(useShards.getState().pending).toBeNull()
+    expect(S().placeAim).toBeNull()
+    cameBack()
   })
 })

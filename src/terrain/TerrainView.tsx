@@ -95,7 +95,7 @@ import { bagDragProps, escapeBagDrag, useBagDrag, useBagDragGuards, useLifted, t
 import { BagDragGhost } from './BagDragGhost'
 import { bagClosed, noteFilled, noteRefused, showTab, useBagOpen, type BagTab, type FillTab } from './bagOpen'
 import { BagPick } from './BagPick'
-import { closeBagByHand } from './openBag'
+import { buildKey, closeBagByHand } from './openBag'
 import { useBagPanels, type LentTab } from './bagPanels'
 import { forgetSlotPick } from './SlotStrip'
 import { useLeftWith } from '../hud/modalStack'
@@ -367,16 +367,23 @@ function lent(tab: LentTab): () => JSX.Element | null {
 }
 
 /**
- * The bag's tabs, as data (owner, 2026-12-03 and 2026-12-05; unified BAG plan, PR 5): what you have, in one row of
- * four worded tabs that fits a 360px phone: the blocks, the shards, the items, the blueprints. Each fills a slot, and
- * the line over its list says how (terrain/BagPick.tsx).
+ * The bag's tabs, as data (owner, 2026-12-03 and 2026-12-05; unified BAG plan, PR 5 and PR 6): what you have, then
+ * what you can make, in one row of five worded tabs that fits a 360px phone, each as wide as its word needs: the
+ * blocks, the shards, the items, the blueprints, and MAKE (hud/BagMake.tsx). The first four fill a slot (`fills`), and
+ * the line over their list says how (terrain/BagPick.tsx); MAKE has its own line.
  */
-export const BAG_TABS: ReadonlyArray<{ id: FillTab; word: string; Panel: () => JSX.Element | null }> = [
-  { id: 'resources', word: 'RESOURCES', Panel: BagResources },
-  { id: 'shards', word: 'SHARDS', Panel: BagShards },
-  { id: 'items', word: 'ITEMS', Panel: lent('items') },
-  { id: 'blueprints', word: 'BLUEPRINTS', Panel: lent('blueprints') },
+export const BAG_TABS: ReadonlyArray<{ id: FillTab | 'make'; word: string; Panel: () => JSX.Element | null; fills: boolean }> = [
+  { id: 'resources', word: 'RESOURCES', Panel: BagResources, fills: true },
+  { id: 'shards', word: 'SHARDS', Panel: BagShards, fills: true },
+  { id: 'items', word: 'ITEMS', Panel: lent('items'), fills: true },
+  { id: 'blueprints', word: 'BLUEPRINTS', Panel: lent('blueprints'), fills: true },
+  { id: 'make', word: 'MAKE', Panel: lent('make'), fills: false },
 ]
+
+/** Whether a tab fills a slot (its line is terrain/BagPick.tsx's). */
+function fillTab(tab: BagTab): FillTab | null {
+  return BAG_TABS.find((t) => t.id === tab && t.fills)?.id as FillTab | undefined ?? null
+}
 
 /**
  * The block settings few will need, the Crew and the builder key, as two icon tabs on the title line beside the ✕ (the
@@ -427,11 +434,11 @@ function chooseCharges(slot?: number): void {
  * (terrain/bagOpen.ts). While it is open nothing of the HUD shows but the hotbar, which stays on top, under the card
  * (styles.css .app--bag): the bag's row of slots.
  */
-/** What scrolls the bag's list: the body itself on a short screen, else the list inside it (SHARDS' tiles, ITEMS' rows). */
+/** What scrolls the bag's list: the body itself on a short screen, else the list inside it (SHARDS' tiles or FEED, ITEMS' rows, MAKE's tiles). */
 function listScroller(body: HTMLElement | null): HTMLElement | null {
   if (!body || typeof getComputedStyle === 'undefined') return null
   if (getComputedStyle(body).overflowY === 'auto') return body
-  return body.querySelector<HTMLElement>('.bagshards__scroll, .items-modal__scroll')
+  return body.querySelector<HTMLElement>('.bagshards__scroll, .items-modal__scroll, .bagmake')
 }
 
 function BagCard(): JSX.Element {
@@ -452,8 +459,9 @@ function BagCard(): JSX.Element {
     const top = useBagOpen.getState().scroll
     if (top > 0) { const el = listScroller(body.current); if (el) el.scrollTop = top }
   }, [])
-  const fill = BAG_TABS.find((t) => t.id === tab)
-  const Panel = fill?.Panel ?? BAG_SETTINGS.find((t) => t.id === tab)?.Panel ?? BagResources
+  const shown = BAG_TABS.find((t) => t.id === tab)
+  const fill = fillTab(tab)
+  const Panel = shown?.Panel ?? BAG_SETTINGS.find((t) => t.id === tab)?.Panel ?? BagResources
   return (
     <div className="terrain-sheet" role="dialog" aria-modal="true" aria-label="Bag" onPointerDown={(e) => { if (e.target === e.currentTarget) closeBagByHand() }}>
       <div className="terrain-sheet__card terrain-sheet__card--bag">
@@ -473,12 +481,16 @@ function BagCard(): JSX.Element {
         </div>
         <div className="terrain-sheet__tabs" role="tablist" aria-label="Bag">
           {BAG_TABS.map((t) => (
-            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`terrain-sheet__tab${tab === t.id ? ' is-on' : ''}`} onClick={() => showTab(t.id)}>{t.word}</button>
+            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} data-tab={t.id} className={`terrain-sheet__tab${tab === t.id ? ' is-on' : ''}`} onClick={() => showTab(t.id)} title={t.id === 'make' ? 'Make something new (B)' : undefined}>
+              {t.word}
+              {/* MAKE's key, B, printed with a mouse (a touch screen shows none). */}
+              {t.id === 'make' && <kbd className="terrain-key terrain-key--desktop terrain-sheet__tabkey" aria-hidden>B</kbd>}
+            </button>
           ))}
         </div>
         {/* What scrolls, under a title line and tabs that stay: the card's frame and fill stand still around it. */}
         <div ref={body} className={`terrain-sheet__body terrain-sheet__body--${tab}`} role="tabpanel" onScrollCapture={(e) => { if (e.target === listScroller(body.current)) useBagOpen.setState({ scroll: (e.target as HTMLElement).scrollTop }) }}>
-          {fill && <BagPick tab={fill.id} />}
+          {fill && <BagPick tab={fill} />}
           <Panel />
         </div>
       </div>
@@ -486,6 +498,11 @@ function BagCard(): JSX.Element {
       <BagDragGhost />
     </div>
   )
+}
+
+/** Whether a window stands over the open bag (a MAKE composer, the Stashed bags list, a card): its keys, not the bag's. */
+export function overBag(): boolean {
+  return typeof document !== 'undefined' && typeof document.querySelector === 'function' && document.querySelector('.modal[aria-modal="true"], .modal[role="dialog"]') !== null
 }
 
 /** The bag put away by something else (PLACE, VIEW out into the world): no menu comes back. */
@@ -979,6 +996,9 @@ export function terrainKeys(on: EventTarget): () => void {
     if (e.code === 'KeyT') { if (customModesApply() && !useBlueprintTool.getState().capturing) return; take(); if (!e.repeat) leaveOrBack(); return }
     // I opens the bag and frees the mouse for it; I closing it takes the mouse back (hooks/useMouseLock.ts closeAndRecapture).
     if (e.code === 'KeyI') { take(); if (!e.repeat) { if (st.sheet) closeAndRecapture(closeBagByHand); else st.setSheet(true) } return }
+    // B with the bag open, past the tour: MAKE shown, or the bag closed from MAKE, the mouse taken back as I does
+    // (terrain/openBag.ts buildKey). Not under a window opened over the bag (a composer): B is that window's to ignore.
+    if (e.code === 'KeyB' && st.sheet && customModesApply()) { take(); if (!e.repeat && !overBag()) buildKey(); return }
     // J: UNLOCK on the CHUNK LOCK chip, while STAY IN THIS CHUNK is on (chunkStay.ts unlockByKey); heard with the mouse
     // captured, where the chip's button cannot be pressed, and with the bag open. With the lock off it is left alone.
     if (e.code === UNLOCK_CODE && unlockByKey(e.repeat)) { take(); return }

@@ -144,11 +144,11 @@ export function toggleScanVisor(): boolean {
 
 /**
  * The old mode keys, answered once a press with where the thing went (owner, 2026-12-03: only MAIN and VIEW;
- * PROPOSAL-v2.md 6, the drafts there are his to edit): a short toast in the line toasts use, never a mode change.
+ * PROPOSAL-v2.md 6, the drafts there are his to edit): a short toast in the line toasts use, never a mode change. B is
+ * no old key any more: it opens BUILD, the BAG on MAKE (terrain/openBag.ts buildKey; unified BAG plan, PR 6).
  */
 export const OLD_KEY_ANSWERS: Readonly<Record<string, { label: string; meta: string }>> = {
   KeyH: { label: 'HOP: HOLD ENTER IN VIEW', meta: 'Or hold HOP HERE. TAB or V opens VIEW.' },
-  KeyB: { label: 'PLACE FROM THE HOTBAR', meta: 'Building is in MAIN and VIEW now: put a thing on the hotbar and PLACE it.' },
   KeyY: { label: 'YOU ARE WALKING', meta: 'MAIN walks. TAB or V for VIEW.' },
 }
 

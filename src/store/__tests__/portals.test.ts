@@ -53,6 +53,7 @@ import { makeReturnPortal, portalMeta, portalTitle } from '../../hud/PortalChip'
 import { pastedDestination } from '../../hud/deploy/portalCards'
 import type { WorldItem } from '../useShards'
 import type { Position } from '../../lib/space'
+import { useTerrain } from '../useTerrain'
 
 const S = () => useCyberspace.getState()
 /** The proof at rest, as the store starts it. */
@@ -552,13 +553,16 @@ describe('review of #1013, second pass', () => {
     expect(returnCovered({ ...back, nearPlane: 0 }, [ret])).toBe(true)
   })
 
-  it('a RETURN lined up and never placed goes when BUILD ends, and on reset (a new identity)', () => {
+  it('a RETURN lined up and never placed goes when the bag MAKE opened is closed, and on reset (a new identity)', async () => {
     const stop = watchPortals()
     try {
       usePortals.setState({ returnOffer: { to: portalTo(positionHex(padAt, 0)), boxes: [], near: dest, nearPlane: 0 } })
       makeReturnPortal()
       expect(usePortalDraft.getState().prefill).not.toBeNull()
-      useBuilder.getState().exit()
+      // MAKE opens the bag on SHARDS › MINE (hud/PortalChip.tsx); shut with nothing placed, the RETURN goes.
+      expect(useTerrain.getState().sheet).toBe(true)
+      useTerrain.getState().setSheet(false)
+      await Promise.resolve()
       expect(usePortalDraft.getState().prefill).toBeNull()
       usePortalDraft.setState({ prefill: { to: portalTo(positionHex(padAt, 0)), label: '' } })
       resetPortalWatch()

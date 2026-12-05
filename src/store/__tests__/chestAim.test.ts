@@ -93,7 +93,7 @@ beforeEach(() => {
   useShards.setState({ mine: [], deleted: {}, discovered: {}, pending: null, chestBack: null, deployHeight: 0, deployUnit: 0, deployTurn: [0, 0, 0], deployStatus: 'idle', deployError: null })
   B().exit()
   useBuilder.setState({ itemDraft: null, messageDraft: null })
-  useStash.setState({ chest: false, returnToChest: false, returnToModels: false, returnToFeed: false })
+  useStash.setState({ chest: false, returnToChest: false })
   useInventory.setState({ owner: C().identity.pubkey, items: {}, storage: 'memory' })
   useToast.getState().dismiss()
   C().clearFocus()

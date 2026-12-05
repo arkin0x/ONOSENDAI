@@ -24,13 +24,23 @@
  * shows only the matches and the folders on the way to them, opened for the
  * search alone, and the row kit's `mark` marks the matched part of a name
  * (lib/shardSearch.ts; arkinox, 2026-11-16).
+ *
+ * Folders not read are never drawn as no folders (owner, 2026-12-05: every
+ * folder gone, 1000+ shards at the top, when the database did not answer).
+ * While they load, the bar says "Folders loading" over the shards drawn flat,
+ * so a list is usable at once (review of #1151); when they could not be read
+ * it says so, with RETRY, over the tree peeked at on disk or over the shards
+ * alone. Either way every tool that changes a folder or a filing is off
+ * (store/useShardFolders.ts foldersWritable). The workshop's own list
+ * (`rebuild`) also offers REBUILD FOLDERS FROM SHARD PATHS while shards that
+ * came from a zip sit at the top, with a ✕ that puts it away for the session.
  */
 
 import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Folder as FolderIcon, FolderInput, FolderPlus, Pencil, X } from 'lucide-react'
-import { buildTree, canonical, contentsOf, flatFolders, newestFirst, parentOf, folderOf, isWithin, pathOf, type FolderNode, type FolderTree } from '../lib/shardFolders'
-import { useShardFolders } from '../store/useShardFolders'
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Folder as FolderIcon, FolderInput, FolderPlus, FolderTree as FolderTreeIcon, Pencil, RotateCw, X } from 'lucide-react'
+import { EMPTY_TREE, buildTree, canonical, contentsOf, flatFolders, newestFirst, parentOf, folderOf, isWithin, pathOf, rebuildable, type FolderNode, type FolderTree } from '../lib/shardFolders'
+import { foldersWritable, useShardFolders, type FolderStorage } from '../store/useShardFolders'
 import { useEscape } from '../hooks/useEscape'
 import { ConfirmModal } from './ConfirmModal'
 import { Field, Switch } from './ui/Switch'
@@ -91,6 +101,52 @@ interface Props<T> {
    * Without it they are the list's own, dropped when it unmounts.
    */
   keptFolds?: { folds: SearchFolds; set: (folds: SearchFolds) => void }
+  /**
+   * The workshop's own list: REBUILD FOLDERS FROM SHARD PATHS shows while
+   * shards whose ids are zip paths sit at the top (store/useShardFolders.ts
+   * rebuildFromPaths).
+   */
+  rebuild?: boolean
+}
+
+/** What a list says in place of its folders while they are not read; null once they are. */
+export function folderNotice(storage: FolderStorage): { text: string; retry: boolean } | null {
+  if (storage === 'loading') return { text: 'Folders loading', retry: false }
+  if (storage === 'readonly' || storage === 'failed') return { text: 'Folders could not be read', retry: true }
+  return null
+}
+
+/** How long the folders may take to load before a list or a chip row says so. */
+export const LOADING_SHOWN_AFTER_MS = 400
+
+/** Whether the folders have been loading for longer than LOADING_SHOWN_AFTER_MS: most loads answer first, and nothing flashes. */
+export function useSlowLoading(storage: FolderStorage): boolean {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (storage !== 'loading') { setSlow(false); return }
+    const t = setTimeout(() => setSlow(true), LOADING_SHOWN_AFTER_MS)
+    return () => clearTimeout(t)
+  }, [storage])
+  return storage === 'loading' && slow
+}
+
+/**
+ * The line that says so, chamfered, the height of the bar's buttons, so nothing moves when it goes.
+ * `quiet`: there, holding its place, but not shown (a load not yet slow).
+ */
+export function FolderNotice({ storage, className = '', quiet = false }: { storage: FolderStorage; className?: string; quiet?: boolean }): JSX.Element | null {
+  const notice = folderNotice(storage)
+  if (!notice) return null
+  return (
+    <>
+      <span className={['sfold__status', 'chamfered', className, quiet ? 'is-quiet' : ''].filter(Boolean).join(' ')} role="status" aria-hidden={quiet || undefined}>{notice.text}</span>
+      {notice.retry && (
+        <button type="button" className="sfold__retry chamfered" onClick={() => { void useShardFolders.getState().load() }}>
+          <RotateCw size={12} strokeWidth={2.25} aria-hidden /> RETRY
+        </button>
+      )}
+    </>
+  )
 }
 
 /** How a list deletes its shards, for DELETE CONTENTS. Local only: nothing is retracted. */
@@ -204,14 +260,24 @@ export function makeFolder(parent: string | null): string | null {
   return id
 }
 
-/** Move what the chooser holds into `to`. A folded folder stays folded (arkinox, 2026-10-23). */
+/**
+ * Move what the chooser holds into `to`. A folded folder stays folded (arkinox, 2026-10-23).
+ * Shards taken to the top are the user's ask (the drop guard's `confirmed`).
+ */
 export function moveTo(moving: Moving, to: string | null): void {
-  if (moving.kind === 'shards') useShardFolders.getState().assignToFolder(moving.refs, to)
+  if (moving.kind === 'shards') useShardFolders.getState().assignToFolder(moving.refs, to, to === null)
   else useShardFolders.getState().moveFolder(moving.id, to)
 }
 
-export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, query = '', keptFolds }: Props<T>): JSX.Element {
-  const tree = useShardFolders((s) => s.tree)
+export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, query = '', keptFolds, rebuild = false }: Props<T>): JSX.Element {
+  const storage = useShardFolders((s) => s.storage)
+  // Loading: the shards drawn flat, read only, under the bar's line (not a tree half made by early changes).
+  const stored = useShardFolders((s) => s.tree)
+  const tree = storage === 'loading' ? EMPTY_TREE : stored
+  const writable = foldersWritable(storage)
+  // "Folders loading" holds its place in the bar from the start, and shows once the load is slow.
+  const slowLoad = useSlowLoading(storage)
+  const rebuildHidden = useShardFolders((s) => s.rebuildHidden)
   // The device's folders, the same whoever is signed in (store/useShardFolders.ts).
   useEffect(() => {
     if (useShardFolders.getState().storage === 'loading') void useShardFolders.getState().load()
@@ -266,8 +332,15 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
     const id = makeFolder(parent)
     if (id) setRenaming(id)
   }
+  // Folders that stop being writable (a read that failed) close whatever was changing them.
+  useEffect(() => {
+    if (writable) return
+    setMoving(null); setDeleting(null); setRenaming(null); setSelecting(false); setPicked(new Set())
+  }, [writable])
+  // REBUILD FOLDERS FROM SHARD PATHS: only in the workshop's list, only while it would file something.
+  const loose = useMemo(() => (rebuild && writable && !rebuildHidden ? rebuildable(tree, items.map(refOf)) : []), [rebuild, writable, rebuildHidden, tree, items, refOf])
 
-  const dropOn = (folder: string | null) => ({
+  const dropOn = (folder: string | null) => (!writable ? {} : {
     onDragOver: (e: DragEvent) => {
       if (!ours(e)) return
       // A folder is never dropped into itself or under itself: no highlight, no drop.
@@ -284,7 +357,8 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
       setOver(null)
       const d = readDrag(e)
       if (!d) return
-      if (d.kind === 'shards') f().assignToFolder(d.refs, folder)
+      // Dropped on the bar: taken to the top, the user's ask.
+      if (d.kind === 'shards') f().assignToFolder(d.refs, folder, folder === null)
       else if (d.id !== folder) f().moveFolder(d.id, folder)
     },
   })
@@ -308,12 +382,12 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
         aria-label={`Select ${nameOf(item)}`}
       />
     ) : (
-      <button className="sfold__mini" title="Move to a folder" aria-label={`Move ${nameOf(item)} to a folder`} onClick={() => setMoving({ kind: 'shards', refs: [ref], label: nameOf(item) })}>
+      <button className="sfold__mini" title={writable ? 'Move to a folder' : 'Folders could not be read'} aria-label={`Move ${nameOf(item)} to a folder`} disabled={!writable} onClick={() => setMoving({ kind: 'shards', refs: [ref], label: nameOf(item) })}>
         <FolderInput size={13} strokeWidth={2.25} aria-hidden />
       </button>
     )
     const kit = { tool, selecting, picked: selecting && picked.has(ref), toggle, mark }
-    if (!drag) return { drag: {}, ...kit }
+    if (!drag || !writable) return { drag: {}, ...kit }
     return {
       ...kit,
       drag: {
@@ -334,8 +408,8 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
       <li key={folder.id} className={`sfold ${over === folder.id ? 'is-over' : ''}`}>
         <div
           className="sfold__head"
-          draggable={drag && renaming !== folder.id ? true : undefined}
-          onDragStart={drag ? (e) => startDrag(e, { kind: 'folder', id: folder.id }) : undefined}
+          draggable={drag && writable && renaming !== folder.id ? true : undefined}
+          onDragStart={drag && writable ? (e) => startDrag(e, { kind: 'folder', id: folder.id }) : undefined}
           onDragEnd={() => { draggingFolder = null; setOver(null) }}
           {...dropOn(folder.id)}
         >
@@ -351,17 +425,18 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
           )}
           {renaming !== folder.id && (
             <>
-              <button className="sfold__mini" title="Rename" aria-label={`Rename ${folder.name}`} onClick={() => setRenaming(folder.id)}><Pencil size={12} strokeWidth={2.25} aria-hidden /></button>
-              <button className="sfold__mini" title="New folder inside" aria-label={`New folder inside ${folder.name}`} onClick={() => newFolder(folder.id)}><FolderPlus size={13} strokeWidth={2.25} aria-hidden /></button>
-              <button className="sfold__mini" title="Move this folder" aria-label={`Move ${folder.name}`} onClick={() => setMoving({ kind: 'folder', id: folder.id, label: folder.name })}><FolderInput size={13} strokeWidth={2.25} aria-hidden /></button>
+              <button className="sfold__mini" title="Rename" aria-label={`Rename ${folder.name}`} disabled={!writable} onClick={() => setRenaming(folder.id)}><Pencil size={12} strokeWidth={2.25} aria-hidden /></button>
+              <button className="sfold__mini" title="New folder inside" aria-label={`New folder inside ${folder.name}`} disabled={!writable} onClick={() => newFolder(folder.id)}><FolderPlus size={13} strokeWidth={2.25} aria-hidden /></button>
+              <button className="sfold__mini" title="Move this folder" aria-label={`Move ${folder.name}`} disabled={!writable} onClick={() => setMoving({ kind: 'folder', id: folder.id, label: folder.name })}><FolderInput size={13} strokeWidth={2.25} aria-hidden /></button>
               <button
                 className="sfold__mini sfold__mini--danger"
                 title={deleteContents ? 'Delete folder' : 'Delete folder; what is in it moves up'}
                 aria-label={`Delete ${folder.name}`}
+                disabled={!writable}
                 onClick={() => {
                   // Whether it is empty is asked of the whole folder, not of what a search shows of it.
                   const whole = filtered ? findNode(built.folders, folder.id) ?? node : node
-                  if (whole.count === 0 && whole.folders.length === 0) f().deleteFolder(folder.id); else setDeleting(folder.id)
+                  if (whole.count === 0 && whole.folders.length === 0) f().deleteFolder(folder.id, true); else setDeleting(folder.id)
                 }}
               ><X size={14} strokeWidth={2.25} aria-hidden /></button>
             </>
@@ -383,8 +458,10 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
 
   return (
     <>
-      <li className={`sfold__bar ${over === '' ? 'is-over' : ''}`} {...dropOn(null)} title={drag ? 'Drop here to take it out of its folder' : undefined}>
-        <button className="sfold__btn" onClick={() => newFolder(null)}><FolderPlus size={12} strokeWidth={2.25} aria-hidden /> FOLDER</button>
+      <li className={`sfold__bar ${over === '' ? 'is-over' : ''}`} {...dropOn(null)} title={drag && writable ? 'Drop here to take it out of its folder' : undefined}>
+        {writable
+          ? <button className="sfold__btn" onClick={() => newFolder(null)}><FolderPlus size={12} strokeWidth={2.25} aria-hidden /> FOLDER</button>
+          : <FolderNotice storage={storage} quiet={storage === 'loading' && !slowLoad} />}
         {shown.length > 0 && (
           <button className="sfold__btn sfold__foldall" onClick={foldAll} title={anyOpen ? 'Collapse all folders' : 'Expand all folders'} aria-label={anyOpen ? 'Collapse all folders' : 'Expand all folders'}>
             {anyOpen ? <ChevronsDownUp size={13} strokeWidth={2.25} aria-hidden /> : <ChevronsUpDown size={13} strokeWidth={2.25} aria-hidden />}
@@ -396,9 +473,21 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
             <button className="sfold__btn" onClick={stopSelecting}>DONE</button>
           </>
         ) : (
-          items.length > 1 && <button className="sfold__btn" onClick={() => setSelecting(true)} title="Pick several to move together">SELECT</button>
+          writable && items.length > 1 && <button className="sfold__btn" onClick={() => setSelecting(true)} title="Pick several to move together">SELECT</button>
         )}
       </li>
+      {loose.length > 0 && !searching && (
+        <li className="sfold__bar sfold__bar--rebuild">
+          <button
+            className="sfold__btn"
+            title={`Files ${loose.length === 1 ? 'the 1 shard' : `the ${loose.length} shards`} at the top that came from a zip into the zip's folders. Shards already in a folder stay where they are.`}
+            onClick={() => { f().rebuildFromPaths(items.map(refOf)) }}
+          >
+            <FolderTreeIcon size={12} strokeWidth={2.25} aria-hidden /> REBUILD FOLDERS FROM SHARD PATHS
+          </button>
+          <ModalClose className="sfold__rebuild-x" label="Hide for now" title="Hide this until the app is opened again" onClose={() => f().hideRebuild()} />
+        </li>
+      )}
       {(filtered ?? built).folders.map(folderRow)}
       {rows((filtered ?? built).items)}
       {filtered && filtered.folders.length === 0 && filtered.items.length === 0 && <li className="sfold__none" role="status">No matches</li>}
@@ -430,7 +519,7 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
           title={`Delete folder "${asked.name}"?`}
           body={<>No shard is deleted. What is in it moves up to {askedUp === 'the top' ? 'the top' : `"${askedUp}"`}.</>}
           confirmLabel="DELETE FOLDER"
-          onConfirm={() => { f().deleteFolder(asked.id); setDeleting(null) }}
+          onConfirm={() => { f().deleteFolder(asked.id, true); setDeleting(null) }}
           onCancel={() => setDeleting(null)}
         />
       )}
@@ -470,10 +559,13 @@ export function deleteFolderCopy(all: boolean, up: string, shards: number, folde
  * whether the folders went.
  */
 export async function deleteFolderNow<T>(node: FolderNode<T>, all: boolean, refOf: (item: T) => string, deleteContents: DeleteContents): Promise<boolean> {
-  if (!all) { useShardFolders.getState().deleteFolder(node.folder.id); return true }
+  // Both are the user's ask, from the confirmation (the drop guard's `confirmed`).
+  if (!all) { useShardFolders.getState().deleteFolder(node.folder.id, true); return true }
+  // Folders not read: no shard is deleted either, so the two never come apart.
+  if (!foldersWritable(useShardFolders.getState().storage)) return false
   let saved = false
   try { saved = await deleteContents.remove(contentsOf(node).items.map(refOf)) } catch { saved = false }
-  if (saved) useShardFolders.getState().purgeFolder(node.folder.id)
+  if (saved) useShardFolders.getState().purgeFolder(node.folder.id, true)
   return saved
 }
 

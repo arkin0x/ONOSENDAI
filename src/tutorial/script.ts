@@ -447,7 +447,7 @@ export const FRIEND: TutorialStep = {
   branch: true,
 }
 
-/** BUILD: move a shard from ITEMS to the workshop, then place it with BUILD's OBJECT (feedback item 11b). */
+/** BUILD: move a shard from ITEMS to the workshop, then place it from the bag: PLACE IT, or SHARDS and PLACE (feedback item 11b; tutorial/buildRoute.ts). */
 export const BUILD_PLACE: TutorialStep = {
   id: 'build-place',
   title: 'Build something',

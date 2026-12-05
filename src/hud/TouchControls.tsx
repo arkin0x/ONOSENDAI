@@ -87,7 +87,7 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Eye, Globe, Move, Octagon, RotateCcw, Scan, ScanSearch, Star, UserRound } from 'lucide-react'
+import { ArrowBigDownDash, ArrowBigUpDash, ArrowDownToLine, Box, Eye, Globe, Move, Octagon, RotateCcw, Scan, ScanSearch, Star, Undo2 } from 'lucide-react'
 import { Key } from '../terrain/TerrainKey'
 import { toggleSavedChunks, useSavedChunksUi } from '../terrain/savedChunksUi'
 import { useHereSaved } from '../terrain/savedHere'
@@ -98,7 +98,7 @@ import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/do
 import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
 import { releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
 import { busyLabel, samePosition, useCyberspace } from '../store/useCyberspace'
-import { moveDirection, type MoveName } from '../lib/moves'
+import type { MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
 import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
 import { useShards } from '../store/useShards'
@@ -115,7 +115,8 @@ import { onAvatar, useBuilder } from '../store/useBuilder'
 import { buildHeld, commitSettling, cycleMode, goBack, leaveWalk, padMode, pressSecond, recall, wayBack, type PadMode } from '../store/padMode'
 import { DEFAULT_MODES, MAIN_VIEW_MODES, modeInfo, nextInRing, useEffectiveModes, useModeRoles, useModes } from '../store/modeOrder'
 import { useCover, useGuard, type GuardFolds } from '../hooks/useCover'
-import { ForwardArrow3D, ReverseArrow3D } from './ui/FlyArrows'
+import { cursorMoveKeys } from './cursorMoves'
+import { stepCursor } from '../store/cursorStep'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { useFingerInput } from '../hooks/useFingerInput'
 import { regionAtOriginalSize, toggleRegion, useRegion } from '../store/useRegion'
@@ -400,7 +401,11 @@ export function TouchControls(): JSX.Element {
   const nudgeOpen = useNudge((n) => n.open)
   // The pointer that last pressed NUDGE (and toggled it), so that press's own click is not a second toggle.
   const nudgePressId = useRef<number | null>(null)
-  useEffect(() => { if (!viewDock) shutNudge() }, [viewDock])
+  // While placing, the MOVE card holds the six arrows (hud/DeployBar.tsx; owner, 2026-12-05: "then we can get rid of the
+  // NUDGE button altogether during hide"), so NUDGE, its pad and SCAN's visor stand down until the cards close.
+  const cardsUp = placing && deploying
+  const nudgeShown = viewDock && !cardsUp
+  useEffect(() => { if (!nudgeShown) shutNudge() }, [nudgeShown])
   // The row's buttons wear the house chamfer there, as MAIN's row does (styles.css "hud-style-3").
   const plated = viewDock
   const cham = plated ? ' chamfered' : ''
@@ -482,7 +487,7 @@ export function TouchControls(): JSX.Element {
     const s = useCyberspace.getState()
     // In WALK a press is a step, committed now (store/useWalk.ts).
     if (s.walking) { useWalk.getState().press(name); return }
-    s.moveCursor(moveDirection(s.screenAxes ?? s.axes(), name))
+    stepCursor(name)
   }
   const scale = (delta: number) => () => useCyberspace.getState().adjustScale(delta)
 
@@ -494,21 +499,14 @@ export function TouchControls(): JSX.Element {
   // letters, which still step the cursor there.
   const arrowKeys = modes === MAIN_VIEW_MODES && viewing && !buildMode
   const padHint = (letter: string, arrow: string): string => (arrowKeys ? arrow : letter)
+  // The six arrows are the MOVE card's too (hud/cursorMoves.tsx): one list, one step (store/cursorStep.ts stepCursor).
+  const six = Object.fromEntries(cursorMoveKeys(padHint).map((k) => [k.cell, { ...k, act: move(k.cell) }])) as Record<MoveName, PadKey>
   const pad: PadKey[] = walking ? walkPad(gravity, move) : [
-    // The physics convention for a vector through the page: a tail seen from
-    // behind going in, an arrow tip seen head-on coming out. It is the right
-    // symbol and it is not enough on its own, because the two differ only by a
-    // small mark inside the circle and that mark is the first thing to go at
-    // this size. The word carries the meaning; the glyph carries the convention.
-    // FAR and NEAR wear the forward and reverse arrows VIEW's fly buttons and
-    // WALK's forward wear (hud/ui/FlyArrows.tsx; arkinox, 2026-11-11), full
-    // size and with no word on the face: the arrow says it, and FAR/NEAR stay
-    // in the title for a reader (arkinox, review, 2026-11-11).
-    { cell: 'away', glyph: <ForwardArrow3D size={24} />, title: 'FAR: away from camera (R)', keyHint: 'R', act: move('away') },
-    { cell: 'up', glyph: '▲', title: `Up (${padHint('W', '↑')})`, keyHint: padHint('W', '↑'), act: move('up') },
-    { cell: 'toward', glyph: <ReverseArrow3D size={24} />, title: 'NEAR: toward camera (F)', keyHint: 'F', act: move('toward') },
-    { cell: 'left', glyph: '◀', title: `Left (${padHint('A', '←')})`, keyHint: padHint('A', '←'), act: move('left') },
-    { cell: 'right', glyph: '▶', title: `Right (${padHint('D', '→')})`, keyHint: padHint('D', '→'), act: move('right') },
+    six.away,
+    six.up,
+    six.toward,
+    six.left,
+    six.right,
     // Left is Q and right is E, matching where those keys sit on a keyboard.
     // Q raises the exponent and E lowers it, so the left button is the plus.
     // Putting the minus on the left made the pad and the keys disagree about
@@ -522,7 +520,7 @@ export function TouchControls(): JSX.Element {
     // would promise a remedy it cannot deliver.
     { cell: 'zoomout', glyph: '+', title: 'Coarser scale (Q)', keyHint: 'Q', act: scale(1), disabled: scaleExp >= MAX_SCALE_EXP,
       hint: coveringClipped && scaleExp < MAX_SCALE_EXP, scale: true },
-    { cell: 'down', glyph: '▼', title: `Down (${padHint('S', '↓')})`, keyHint: padHint('S', '↓'), act: move('down') },
+    six.down,
     { cell: 'zoomin', glyph: '−', title: 'Finer scale (E)', keyHint: 'E', act: scale(-1), disabled: scaleExp <= 0, scale: true },
   ]
 
@@ -667,7 +665,7 @@ export function TouchControls(): JSX.Element {
 
   return (
     <>
-      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${viewDock ? ` touchpad--nudge${nudgeOpen ? ' is-open' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
+      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${viewDock ? ` touchpad--nudge${nudgeOpen && nudgeShown ? ' is-open' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
         {/* The purple cube: the scale key taken to its end, 2^84, in one press.
             It changes the scale and nothing else, so whatever you are looking
             at stays what you are looking at, only seen from the top of the
@@ -750,7 +748,7 @@ export function TouchControls(): JSX.Element {
       {/* VIEW with a finger: MENU and CHAT's plates in the bottom row, as MAIN draws them (terrain/TerrainDock.tsx), and
           NUDGE over the row's left end, which opens the pad above it (see the file's head). */}
       {viewDock && (
-        <div ref={viewRowGuard} className="terraindock terraindock--touch terraindock--view">
+        <div ref={viewRowGuard} className={`terraindock terraindock--touch terraindock--view${cardsUp ? ' terraindock--placing' : ''}`}>
           <span className={`terraindock__plate terraindock__plate--menu chamfered${veil('menu')}`} aria-hidden />
           <span className="terraindock__plate terraindock__plate--chat chamfered" aria-hidden />
           <span className="terraindock__plate terraindock__plate--star chamfered" aria-hidden />
@@ -762,7 +760,7 @@ export function TouchControls(): JSX.Element {
       {/* The star in column 3 at all times, as MAIN's row has it (no slot that comes and goes). Off your avatar the
           bottom star (hud/StarChip.tsx, SAVE THIS COORD for the spot) stands in its place instead. */}
       {viewDock && <ViewStar />}
-      {viewDock && (
+      {nudgeShown && (
         <button
           type="button"
           className={`nudgebtn chamfered${nudgeOpen ? ' is-on' : ''}${veil('pad.arrows')}`}
@@ -787,7 +785,7 @@ export function TouchControls(): JSX.Element {
           becomes SCAN): on and off over the row's right end, across from NUDGE. While on, SCAN's cube sits on the cursor,
           its height and SCAN button stand in the hotbar's band under it (hud/ScanControls.tsx) and Space scans; VIEW stays up. With a
           mouse too: VIEW's layout is MAIN's for every pointer (hud-style-3). */}
-      {viewDock && scanVisor}
+      {nudgeShown && scanVisor}
 
       {opsUp && <div ref={opsRef} className={`touchops touchops--mode-${mode}${terrainOn ? ' touchops--terrain' : ''}${plain ? ' touchops--plain' : ''}${viewDock ? ' touchops--viewdock' : ''}`}>
         {/* HOP HERE in VIEW, where MAIN's HOP stood (above: hopButton); with SCAN on, Space scans and the slot is held. */}
@@ -863,8 +861,9 @@ export function TouchControls(): JSX.Element {
           {viewDock && !plain && !walking
             // On VIEW's row, one column wide (MAIN's STOP column): its icon and its key, as BAG and the star beside it
             // show theirs; the word stays for a screen reader (review of #1133).
-            // RECALL brings the view back to you: UserRound, not LocateFixed, which the recentre button uses (review 2 of #1133).
-            ? <>{computing || stopping ? <Octagon size={17} strokeWidth={2} aria-hidden /> : regionActive && regionGrown ? <RotateCcw size={17} strokeWidth={2} aria-hidden /> : <UserRound size={17} strokeWidth={2} aria-hidden />}<span className="touchops__sr">{computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : 'RECALL'}</span></>
+            // RECALL brings the cursor back to you: an undo arrow (owner, 2026-12-05: "the return icon is a person. it should
+            // be like an undo arrow"), not LocateFixed, which the recentre button uses (review 2 of #1133).
+            ? <>{computing || stopping ? <Octagon size={17} strokeWidth={2} aria-hidden /> : regionActive && regionGrown ? <RotateCcw size={17} strokeWidth={2} aria-hidden /> : <Undo2 size={17} strokeWidth={2} aria-hidden />}<span className="touchops__sr">{computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : 'RECALL'}</span></>
             : withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : say('RECALL', plain), 'X')}
           {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse. */}
           {viewDock && !plain && !walking && <Key desktop>X</Key>}

@@ -91,7 +91,7 @@ const SIZES: Array<[string, number, number, boolean]> = [
 
 /** Everything the box must not touch, by name: the HUD's parts, and the cross with RETICLE_AIR round it. */
 const HUD: Record<string, string> = {
-  stack: '.instruments button, .instruments .hudnotice, .instruments .chipfold__plate',
+  stack: '.instruments button, .instruments .hudnotice, .instruments .chipfold__plate, .instruments .hudpanel',
   compass: '.compassdock .compass-3d',
   tools: '.terrain-tools > *',
   hotbar: '.terrain-hotbar',
@@ -172,6 +172,12 @@ async function look(screen: string, w: number, h: number, touch: boolean, row: s
 /** Who is here stops looking and goes; then NEARBY and who is here come, both at their widest. */
 const PRESENCE_GOES = "document.querySelector('.statchip-wrap').remove()"
 const BOTH_COME = `document.querySelector('.statusrow').insertAdjacentHTML('beforeend', ${JSON.stringify(NEARBY + PRESENCE('12'))})`
+/**
+ * The line scrubber opened (hud/LineScrubber.tsx): its chip with the overlay under it, as tall as its cap lets it be
+ * (what does not fit scrolls inside), and where its ref measures its top (statusPanels.ts trackPanelTop).
+ */
+const SCRUB_OPENS = `document.querySelector('.linescrub').innerHTML = ${JSON.stringify('<button type="button" class="hudnotice hudnotice--info chamfered linescrub__chip"><span class="hudnotice__text">HYPERSPACE READY</span></button>'
+  + '<div class="explorer__body hudplate hudpanel chamfered" style="--hudpanel-top: 50px"><span class="linescrub__headline">FROM YOUR STATION</span><div style="height: 400px"></div></div>')}`
 
 describe.skipIf(!HAVE_CHROMIUM)('the first visit\'s step box in a real browser', () => {
   for (const [name, w, h, touch] of SIZES) {
@@ -200,6 +206,19 @@ describe.skipIf(!HAVE_CHROMIUM)('the first visit\'s step box in a real browser',
         expect(seen.room, `step ${i + 1}`).toBe('row')
         expect(seen.hits, `step ${i + 1} at ${JSON.stringify(seen.box)}`).toEqual([])
         expect(seen.lines, `step ${i + 1}`).toBeLessThanOrEqual(2)
+      }
+    }, 90_000)
+  }
+
+  // The HYPERSPACE chip opened over the stack (review of #1152): the chip goes to the stack's top and its overlay hangs
+  // under it, across the top room on a phone on its side; the box steps clear of both, and touches nothing else.
+  for (const [name, w, h] of [['740x360', 740, 360], ['844x390', 844, 390]] as const) {
+    it(`${name}: the box standing at the top steps clear of the HYPERSPACE chip's overlay as it opens`, async () => {
+      for (const [i, screen] of screens.entries()) {
+        const [before, open] = await look(screen, w, h, true, CHAIN() + PRESENCE('…'), [SCRUB_OPENS], SHOTS && i === 0 ? `${SHOTS}/after-test-${name}-scrub.png` : null)
+        expect(before.room, `step ${i + 1} before`).toBe('top')
+        expect(open.hits, `step ${i + 1} open at ${JSON.stringify(open.box)} in ${open.room}`).toEqual([])
+        expect(open.box, `step ${i + 1} open`).not.toBeNull()
       }
     }, 90_000)
   }

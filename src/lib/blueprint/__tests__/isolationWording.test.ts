@@ -20,6 +20,7 @@ const FORBIDDEN = /stand-alone|standalone|stand alone|\bstands?\b|\bstanding\b|g
 
 const FILES = [
   'hud/BuildBar.tsx',
+  'hud/BagMake.tsx',
   'hud/blueprint/BlueprintTool.tsx',
   'hud/blueprint/BlueprintsModal.tsx',
   'hud/blueprint/BlueprintLanding.tsx',
@@ -38,7 +39,8 @@ describe("blueprint copy keeps the owner's wording", () => {
   })
 
   it('the BLUEPRINT button, RECORD and the capture refusal say it the owner\'s way', () => {
-    expect(read('hud/BuildBar.tsx')).toContain('title="Blueprint: an air gapped build that compiles into a prize when smashed"')
+    // The BLUEPRINT tile on the bag's MAKE (the BUILD bar's button until unified BAG plan PR 6).
+    expect(read('hud/BagMake.tsx')).toContain("title: 'Blueprint: an air gapped build that compiles into a prize when smashed'")
     expect(read('hud/blueprint/BlueprintTool.tsx')).toContain('Aim at an air gapped build and press RECORD.')
     // TERRAIN's RECORD strip (TerrainView.tsx keeps a `standing` variable of its own, so it is checked by its line).
     const view = read('terrain/TerrainView.tsx')

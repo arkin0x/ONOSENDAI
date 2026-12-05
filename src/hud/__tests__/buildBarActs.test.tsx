@@ -1,10 +1,10 @@
 /**
- * buildBarActs.test.tsx: the BUILD bar's buttons (arkinox, 2026-11-09: "the
- * BUILD mode overlay should have buttons for Item, Chest, Door. Remove the
- * verb prefixes from each button ... We want them to sit nicely in the same
- * spot every time"). Nouns in a fixed order, every one always there, each
- * doing what its verb did; the verbs stay in the tooltips. Pressed through
- * their real onClick (elementRoot.ts). No network.
+ * buildBarActs.test.tsx: the teaching BUILD bar's buttons. Its row of makers
+ * (arkinox, 2026-11-09) is one BUILD button now, which opens the BAG on MAKE
+ * where the makers are (owner, 2026-12-05: "I want the Bag modal to replace
+ * the BUILD overlay"; unified BAG plan, PR 6, decision 3 ruled A), with
+ * TERRAIN beside it where the list lets TERRAIN through. Past the tour there
+ * is no bar. Pressed through their real onClick (elementRoot.ts). No network.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -38,16 +38,17 @@ import { usePlacing } from '../../store/placeSession'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useShards, type PlacedLast } from '../../store/useShards'
 import { useStash } from '../stash'
+import { useTerrain } from '../../store/useTerrain'
+import { bagClosed, useBagOpen } from '../../terrain/bagOpen'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { moveDirection } from '../../lib/moves'
 import { useKeyboard } from '../../hooks/useKeyboard'
 import { BuildBar } from '../BuildBar'
 
-const ORDER = ['OBJECT', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT', 'TERRAIN', 'AGAIN']
-/** A message placed once, so AGAIN has something to line up. */
+/** A message placed once: AGAIN is MAKE's now, never the bar's. */
 const placedOnce = (): void => useShards.setState({ placedLast: { pending: { type: 'message', text: 'hello' } } as unknown as PlacedLast })
 
-const acts = (bar: Mounted): Host[] => bar.all().filter((h) => h.type === 'button' && h.props.className === 'buildbar__act')
+const acts = (bar: Mounted): Host[] => bar.all().filter((h) => h.type === 'button' && String(h.props.className).split(' ')[0] === 'buildbar__act' && !String(h.props.className).includes('buildbar__home'))
 const act = (bar: Mounted, label: string): Host => acts(bar).find((h) => textOf(h) === label)!
 
 beforeEach(() => {
@@ -59,99 +60,60 @@ beforeEach(() => {
 
 afterEach(() => {
   useNewcomer.setState({ record: { seen: [] } })
-  usePlacing.setState({ chooser: false })
+  usePlacing.setState({ fromMain: false })
+  useTerrain.setState({ sheet: false })
+  bagClosed()
   useBuilder.setState({ quiet: false })
   if (useShards.getState().pending) useShards.getState().cancelDeploy()
   useStash.getState().close()
   useBuilder.setState({ active: false })
 })
 
-describe('the BUILD bar: ITEM, CHEST, DOOR, and no verbs', () => {
-  it('shows every button by its noun, in one fixed order', async () => {
+describe('the BUILD bar: one BUILD, which opens the bag on MAKE', () => {
+  it('shows BUILD, then TERRAIN where TERRAIN is offered, and none of the old makers', async () => {
     placedOnce()
     const bar = await mount(<BuildBar />)
-    expect(acts(bar).map(textOf)).toEqual(ORDER)
-    for (const verb of ['PLACE OBJECT', 'HIDE MESSAGE', 'PLACE AUDIO', 'PLACE AGAIN', 'FORGE AN ITEM', 'SEAL A CHEST', 'SEAL A DOOR', 'PLANT A SEED']) expect(bar.says(verb)).toBe(false)
+    expect(acts(bar).map(textOf)).toEqual(['BUILD', 'TERRAIN'])
+    for (const old of ['OBJECT', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT', 'AGAIN']) expect(acts(bar).some((h) => textOf(h) === old)).toBe(false)
     await bar.unmount()
   })
 
-  it('keeps the verbs in the tooltips', async () => {
+  it('says BUILD once, on its button (no BUILD label in the header too), and every button wears the house chamfer (review of #1147)', async () => {
+    useBuilder.setState({ leftAvatar: true })
     const bar = await mount(<BuildBar />)
-    expect(act(bar, 'ITEM').props.title).toMatch(/^Forge an item/)
-    expect(act(bar, 'CHEST').props.title).toMatch(/^Seal a chest/)
-    expect(act(bar, 'DOOR').props.title).toMatch(/^Seal a door/)
-    expect(act(bar, 'OBJECT').props.title).toMatch(/^Place object/)
-    // TERRAIN, after SEED and before AGAIN, so no button that was there moved; its key printed.
+    const head = bar.all().find((h) => h.props.className === 'buildbar__head')!
+    expect(textOf(head).match(/BUILD/g)).toHaveLength(1)
+    expect(bar.all().some((h) => h.props.className === 'hyperbar__label')).toBe(false)
+    const buttons = bar.all().filter((h) => h.type === 'button' && /buildbar__act|buildbar__exit|explain__pill/.test(String(h.props.className)))
+    expect(buttons.length).toBeGreaterThanOrEqual(4)
+    for (const b of buttons) expect(String(b.props.className).split(' '), textOf(b)).toContain('chamfered')
+    await bar.unmount()
+    useBuilder.setState({ leftAvatar: false })
+  })
+
+  it('names BUILD by a phrase holding its word, and keeps the verbs in its tooltip; TERRAIN prints its key', async () => {
+    const bar = await mount(<BuildBar />)
+    const build = act(bar, 'BUILD')
+    expect(String(build.props['aria-label']).toUpperCase()).toContain('BUILD')
+    expect(build.props.title).toMatch(/message, an item, a chest/)
     expect(act(bar, 'TERRAIN').props.title).toMatch(/^Terrain: .*\(T\)$/)
+    expect(bar.all().some((h) => h.type === 'svg' && String(h.props.className).includes('lucide-package-plus'))).toBe(true)
     await bar.unmount()
   })
 
-  it('names each button by its full phrase, its visible word inside it (label in name)', async () => {
-    placedOnce()
+  it('BUILD opens the bag on MAKE, BUILD mode still on', async () => {
     const bar = await mount(<BuildBar />)
-    const names = ['Place object', 'Hide message', 'Place audio', 'Forge an item', 'Seal a chest', 'Seal a door', 'Plant a seed', 'Make a blueprint', 'Terrain', 'Place again']
-    expect(acts(bar).map((h) => h.props['aria-label'])).toEqual(names)
-    for (const h of acts(bar)) expect(String(h.props['aria-label']).toUpperCase()).toContain(textOf(h))
+    await bar.press(/^BUILD$/)
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState().tab).toBe('make')
+    expect(useBuilder.getState().active).toBe(true)
     await bar.unmount()
   })
 
-  // AGAIN is copy-plus, and gone while there is nothing to place again (arkinox, 2026-11-11).
-  it('leaves AGAIN out when there is nothing to place again, the rest in their order', async () => {
+  it('nothing is drawn for a quiet placing session past the tour', async () => {
+    useBuilder.setState({ active: true, quiet: true })
     const bar = await mount(<BuildBar />)
-    expect(acts(bar).map(textOf)).toEqual(ORDER.slice(0, -1))
-    await bar.unmount()
-  })
-
-  it('shows AGAIN with the copy-plus icon after a placement', async () => {
-    placedOnce()
-    const bar = await mount(<BuildBar />)
-    expect(act(bar, 'AGAIN').props.title).toBe('Place "hello" again, with the same settings')
-    expect(bar.all().some((h) => h.type === 'svg' && String(h.props.className).includes('lucide-copy-plus'))).toBe(true)
-    await bar.unmount()
-  })
-
-  it('SEED opens the seed composer (DECK-0008)', async () => {
-    const bar = await mount(<BuildBar />)
-    expect(act(bar, 'SEED').props.title).toMatch(/^Plant a seed/)
-    await bar.press(/^SEED$/)
-    expect(useStash.getState().seed).toBe(true)
-    await bar.unmount()
-  })
-
-  it('ITEM opens the item composer, as FORGE AN ITEM did', async () => {
-    const bar = await mount(<BuildBar />)
-    await bar.press(/^ITEM$/)
-    expect(useStash.getState().key).toBe(true)
-    await bar.unmount()
-  })
-
-  it('CHEST lines an empty chest up on the hide bar to place first, as SEAL A CHEST did', async () => {
-    const bar = await mount(<BuildBar />)
-    await bar.press(/^CHEST$/)
-    const p = useShards.getState().pending
-    expect(p?.type).toBe('chest')
-    expect(p?.type === 'chest' && p.door).toBeFalsy()
-    await bar.unmount()
-  })
-
-  it('DOOR lines a door up on the hide bar to place first, as SEAL A DOOR did', async () => {
-    const bar = await mount(<BuildBar />)
-    await bar.press(/^DOOR$/)
-    const p = useShards.getState().pending
-    expect(p?.type === 'chest' && p.door).toBe(true)
-    await bar.unmount()
-  })
-
-  it('OBJECT, MESSAGE and AUDIO open what they opened before', async () => {
-    const bar = await mount(<BuildBar />)
-    await bar.press(/^OBJECT$/)
-    expect(useStash.getState().models).toBe(true)
-    useStash.getState().close()
-    await bar.press(/^MESSAGE$/)
-    expect(useStash.getState().message).toBe(true)
-    useStash.getState().close()
-    await bar.press(/^AUDIO$/)
-    expect(useStash.getState().audio).toBe(true)
+    expect(bar.all()).toHaveLength(0)
     await bar.unmount()
   })
 })
@@ -165,10 +127,12 @@ describe('the BUILD bar: ITEM, CHEST, DOOR, and no verbs', () => {
 describe('the BUILD bar: RETURN TO AVATAR beside EXIT', () => {
   const S = () => useCyberspace.getState()
   const head = (bar: Mounted): Host => bar.all().find((h) => h.props.className === 'buildbar__head')!
-  const headButtons = (bar: Mounted): string[] => head(bar).children.filter((c): c is Host => typeof c !== 'string' && c.type === 'button').map(textOf)
+  // The header's buttons, its second row's RETURN TO AVATAR among them (BUILD's own row of makers left out).
+  const headButtons = (bar: Mounted): string[] => head(bar).children.flatMap((c) => (typeof c !== 'string' && c.props.className === 'buildbar__row' ? c.children : [c]))
+    .filter((c): c is Host => typeof c !== 'string' && c.type === 'button').map(textOf)
   const home = (bar: Mounted): Host | undefined => bar.buttons('RETURN TO AVATAR')[0]
   // A real session, as BUILD (B) opens one: the build cursor starts on your avatar. BUILD as a mode is the teaching
-  // list's (the newcomer view, the tour): past the tour a session is VIEW's PLACE HERE (store/placeSession.ts).
+  // list's (the newcomer view, the tour): past the tour BUILD opens the bag on MAKE (hud/BagMake.tsx).
   const enter = async (): Promise<void> => {
     useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
     useBuilder.getState().exit()
@@ -202,8 +166,8 @@ describe('the BUILD bar: RETURN TO AVATAR beside EXIT', () => {
     away()
     const bar = await mount(<BuildBar />)
     expect(headButtons(bar)).toEqual(['RETURN TO AVATAR', 'EXIT'])
-    // The teaching list's bar: no BLUEPRINT or TERRAIN, which it does not teach.
-    expect(acts(bar).map(textOf)).toEqual(ORDER.filter((w) => w !== 'BLUEPRINT' && w !== 'TERRAIN' && w !== 'AGAIN'))
+    // The teaching list's bar: BUILD alone, no TERRAIN, which it does not teach.
+    expect(acts(bar).map(textOf)).toEqual(['BUILD'])
     const b = home(bar)!
     expect(b.props.disabled).toBeFalsy()
     expect(b.props['aria-label']).toBe('Return to avatar')
@@ -344,29 +308,5 @@ describe('the BUILD bar: RETURN TO AVATAR beside EXIT', () => {
     await bar.press('RETURN TO AVATAR')
     expect(toAvatar).toHaveBeenCalledTimes(1)
     await bar.unmount()
-  })
-})
-
-describe('the BUILD chooser past the tour (store/placeSession.ts): where the BUILD bar stood, titled BUILD (owner, 2026-12-05)', () => {
-  it('the same acts, BLUEPRINT and AGAIN, with the shared ✕ and no BUILD or EXIT; nothing while a deploy is lined up', async () => {
-    useNewcomer.setState({ record: { seen: [] } })
-    useBuilder.setState({ active: true, quiet: true })
-    usePlacing.setState({ chooser: true })
-    placedOnce()
-    const bar = await mount(<BuildBar />)
-    try {
-      const labels = acts(bar).map(textOf)
-      expect(labels).toEqual(['OBJECT', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT', 'AGAIN'])
-      expect(bar.says('BUILD')).toBe(true)
-      expect(bar.says('PLACE HERE')).toBe(false)
-      expect(bar.all().some((h) => h.props['aria-label'] === 'Build')).toBe(true)
-      expect(bar.says('EXIT')).toBe(false)
-      expect(bar.all().some((h) => h.props['aria-label'] === 'Build mode')).toBe(false)
-      useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
-      await settled()
-      expect(acts(bar)).toHaveLength(0)
-    } finally {
-      await bar.unmount()
-    }
   })
 })

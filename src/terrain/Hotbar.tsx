@@ -35,8 +35,8 @@ import { SlotFace, slotDropProps, slotWords, useSlotPick } from './SlotStrip'
 import { useGuard } from '../hooks/useCover'
 import { noCallout } from '../hooks/useRepeatable'
 import { escapeTop, modalUp, useEscape } from '../hooks/useEscape'
-import { InventorySheet, LONG_PRESS_MS, SlotCount } from './TerrainView'
-import { closeBagByHand as closeBag } from './openBag'
+import { InventorySheet, LONG_PRESS_MS, SlotCount, overBag } from './TerrainView'
+import { buildKey, closeBagByHand as closeBag } from './openBag'
 import { HudLine } from './HudLine'
 import { useViewBag, useViewSays } from './TerrainDock'
 import { aimBagAtEmpty, aimOpenBagAtEmpty } from './bagOpen'
@@ -272,6 +272,9 @@ export function ViewHotbar(): JSX.Element | null {
       // ACTIONS, the Crew picker, what is picked, a search's text); then the bag.
       if (ev.code === 'Escape' && escapeBagDrag()) { ev.preventDefault(); ev.stopImmediatePropagation(); return }
       if (ev.code === 'Escape' && sheet) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!closeCrewLayer() && !escapeTop()) closeBag(); return }
+      // B with the bag open: MAKE shown, or the bag closed from MAKE, as in MAIN (terrain/openBag.ts buildKey); not
+      // under a window opened over the bag. Shut, B is hooks/useKeyboard.ts's, which opens the bag on MAKE.
+      if (ev.code === 'KeyB' && sheet) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat && !overBag()) buildKey(); return }
       if (document.querySelector('[aria-modal="true"]')) return
       const i = slotKey(ev.code)
       if (i !== null) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat) tapSlot(i, true); return }

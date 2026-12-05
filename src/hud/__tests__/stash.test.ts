@@ -1,7 +1,8 @@
 /**
  * stash.test.ts - bags in the Stash (arkinox, 2026-09-26): deployments group
- * into bags by lookup id, newest first; a deploy started from the Models modal
- * returns to it when cancelled and not when placed.
+ * into bags by lookup id, newest first; a deploy started from the BAG returns
+ * to it when cancelled and not when placed, but for a door sealed from MAKE,
+ * whose room takes what is placed next.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -26,7 +27,8 @@ vi.mock('../../lib/relay', () => ({
 import type { MyDeployment } from '../../store/useShards'
 import { useShards } from '../../store/useShards'
 import { useWorkshop } from '../../store/useWorkshop'
-import { bagsOf, useStash } from '../stash'
+import { bagsOf, doorSealed, useStash } from '../stash'
+import { lendReopen, useBagOpen } from '../../terrain/bagOpen'
 
 const dep = (eventId: string, lookupId: string, createdAt: number, over: Partial<MyDeployment> = {}): MyDeployment => ({
   eventId, lookupId, createdAt, type: 'message', text: eventId, height: 12, plane: 0, published: true,
@@ -45,35 +47,55 @@ describe('bagsOf', () => {
   })
 })
 
-describe('Models modal and the deploy it starts', () => {
+describe('the way back to the bag after something lined up from it', () => {
+  const reopened: string[] = []
   beforeEach(() => {
     useShards.setState({ mine: [], deleted: {}, discovered: {}, pending: null, deployStatus: 'idle', deployError: null })
-    useStash.setState({ models: false, bags: false, bag: null, returnToModels: false })
+    useStash.setState({ bags: false, bag: null, returnToChest: false, doneTo: null })
     useWorkshop.setState({ shards: [], currentId: null })
+    reopened.length = 0
+    lendReopen((view) => { reopened.push(view.tab) })
   })
 
-  it('cancelling a deploy started from the modal brings the modal back', () => {
+  const from = (tab: 'make' | 'shards'): void => { useBagOpen.setState({ returnTo: { tab, query: '', folder: null, itemsChip: 'loot', blueprintsList: null } }) }
+
+  it('CANCEL brings the bag back on the tab it came from', () => {
     const id = useWorkshop.getState().create('tile')
-    useStash.getState().openModels()
-    useStash.getState().deployModel(id)
-    expect(useStash.getState().models).toBe(false)
-    expect(useShards.getState().pending).not.toBeNull()
+    from('shards')
+    useShards.getState().startDeployShard(id)
     useShards.getState().cancelDeploy()
-    expect(useStash.getState().models).toBe(true)
-    expect(useStash.getState().returnToModels).toBe(false)
+    expect(reopened).toEqual(['shards'])
+    expect(useBagOpen.getState().returnTo).toBeNull()
   })
 
-  it('a deploy that places does not reopen it', () => {
+  it('a placement that lines up no copy does not bring it back', () => {
     const id = useWorkshop.getState().create('tile')
-    useStash.getState().deployModel(id)
+    from('make')
+    useShards.getState().startDeployShard(id)
     useShards.setState({ deployStatus: 'done', pending: null })
-    expect(useStash.getState().models).toBe(false)
+    expect(reopened).toEqual([])
+  })
+
+  it('a door sealed from MAKE brings MAKE back, for what goes into its room', () => {
+    from('make')
+    useShards.getState().startPlaceDoor()
+    expect(useShards.getState().pending).toMatchObject({ type: 'chest', door: expect.anything() })
+    useShards.setState({ deployStatus: 'done', pending: null })
+    expect(reopened).toEqual(['make'])
   })
 
   it('a deploy started anywhere else never opens it', () => {
     const id = useWorkshop.getState().create('tile')
+    useBagOpen.setState({ returnTo: null })
     useShards.getState().startDeployShard(id)
     useShards.getState().cancelDeploy()
-    expect(useStash.getState().models).toBe(false)
+    expect(reopened).toEqual([])
+  })
+
+  it('doorSealed: a door being sealed, not a door moved, nor a chest', () => {
+    expect(doorSealed({ type: 'chest', door: 1 } as never)).toBe(true)
+    expect(doorSealed({ type: 'chest', door: 1, move: 'e1' } as never)).toBe(false)
+    expect(doorSealed({ type: 'chest' } as never)).toBe(false)
+    expect(doorSealed(null)).toBe(false)
   })
 })

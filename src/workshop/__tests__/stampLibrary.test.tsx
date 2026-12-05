@@ -45,6 +45,8 @@ beforeEach(() => {
   useCyberspace.setState((s) => ({ identity: { ...s.identity, pubkey: PK } }))
   const a = tile('Ridge'), b = tile('Valley')
   useWorkshop.setState({ shards: [a, b], currentId: b.id, stampForm: 'copy', stampObject: null, stampSnap: true, stampFacing: 0, plane: 1, level: 0 })
+  // The folders read (a list says "Folders loading" in place of its shards until they are).
+  useShardFolders.setState({ storage: 'memory' })
 })
 
 describe('StampLibrary', () => {

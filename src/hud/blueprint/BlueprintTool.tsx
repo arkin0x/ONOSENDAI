@@ -46,7 +46,7 @@ import { shardRefusal } from '../../lib/hidden'
 import { usePublished } from '../../store/usePublished'
 import { modelEditedAt, modelRef, useNewestFirst } from '../ShardFolders'
 import { useShardFolders } from '../../store/useShardFolders'
-import { FolderChips, inFolder } from '../FolderChips'
+import { FolderChips, chipWhileRead, inFolder } from '../FolderChips'
 import { Stacked, useModalStack } from '../modalStack'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintLanding } from './BlueprintLanding'
@@ -260,7 +260,9 @@ function PrizeStep(): JSX.Element {
   const items = useInventory((s) => s.items)
   const ledger = usePublished((s) => s.ledger)
   const tree = useShardFolders((s) => s.tree)
-  const [folder, setFolder] = useState<string | null>(null)
+  const [chosenFolder, setFolder] = useState<string | null>(null)
+  // A chip filters nothing while the folders are not read (hud/FolderChips.tsx).
+  const folder = chipWhileRead(useShardFolders((s) => s.storage), chosenFolder)
   const loot = useMemo(() => Object.values(items).filter((i) => i.type === 'shard' && i.shard && !i.cleared && !i.archived && !isKeyItem(i)), [items])
   const me = useCyberspace((s) => s.identity.pubkey)
   // A read-only filter by the workshop's folders (hud/FolderChips.tsx): no folder is made, renamed, moved or deleted here.
@@ -269,7 +271,7 @@ function PrizeStep(): JSX.Element {
   return (
     <div className="bpt-body">
       <h3 className="bpt-h">FROM THE WORKSHOP</h3>
-      <FolderChips value={folder} onChange={setFolder} />
+      <FolderChips value={chosenFolder} onChange={setFolder} />
       {shown.length ? (
         <ul className="bpt-tiles">
           {shown.map((s) => {

@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { EMPTY_TREE, applyOp, applyOps, buildTree, canonical, contentsOf, flatFolders, folderOf, mergeTrees, newestFirst, normalizeTree, pathOf, type FolderNode, type FolderOp, type FolderTree } from '../shardFolders'
+import { DROP_GUARD_FILINGS, EMPTY_TREE, applyOp, applyOps, buildTree, canonical, contentsOf, dropsOf, flatFolders, folderOf, guardOp, mergeTrees, newestFirst, normalizeTree, pathFromRef, pathOf, rebuildable, type FolderNode, type FolderOp, type FolderTree } from '../shardFolders'
 
 const mk = (id: string, name: string, parent: string | null = null): FolderOp => ({ op: 'create', id, name, parent, at: 1 })
 const file = (refs: string[], folder: string | null): FolderOp => ({ op: 'assign', refs, folder })
@@ -385,5 +385,68 @@ describe('mergeTrees aliases (review of #822)', () => {
     const m = mergeTrees([a, b])
     expect(canonical(m, 'b1')).toBe('a1')
     expect(Object.keys(m.folders)).toEqual(['a1'])
+  })
+})
+
+describe('the drop guard (owner, 2026-12-05: every folder gone, 1000+ shards at the top)', () => {
+  const six = ['a', 'b', 'c', 'd', 'e', 'f']
+  const filed = (): FolderTree => applyOps(kit(), [file(six, 'water')])
+
+  it('lets an op through that drops nothing, or five filings or fewer', () => {
+    expect(guardOp(kit(), file(['loose'], 'water'))).toMatchObject({ refused: false, backup: null })
+    expect(guardOp(kit(), { op: 'move', id: 'water', parent: null })).toMatchObject({ refused: false, backup: null })
+    const five = guardOp(filed(), file(six.slice(0, DROP_GUARD_FILINGS), null))
+    expect(five.refused).toBe(false)
+    expect(folderOf(five.tree, 'a')).toBeNull()
+  })
+
+  it('refuses more than five filings to the top, or any folder, unless the user asked', () => {
+    const t = filed()
+    const many = guardOp(t, file(six, null))
+    expect(many.refused).toBe(true)
+    expect(many.tree).toBe(t)
+    expect(guardOp(t, { op: 'delete', id: 'trees' }).refused).toBe(true)
+    expect(guardOp(t, { op: 'purge', id: 'kit' }).refused).toBe(true)
+    // Moving them into another folder drops nothing.
+    expect(guardOp(t, file(six, 'trees')).refused).toBe(false)
+  })
+
+  it('allows the drop asked for, and asks for a backup of the tree before it', () => {
+    const t = filed()
+    const asked = guardOp(t, { ...file(six, null), confirmed: true })
+    expect(asked).toMatchObject({ refused: false, backup: 'assign' })
+    expect(six.every((r) => folderOf(asked.tree, r) === null)).toBe(true)
+    expect(guardOp(t, { op: 'purge', id: 'kit', confirmed: true }).backup).toBe('purge')
+    expect(guardOp(t, { op: 'delete', id: 'trees', confirmed: true }).backup).toBe('delete')
+    // An empty folder deleted alone is not worth one of the backups.
+    const empty = applyOps(t, [mk('e1', 'empty')])
+    expect(guardOp(empty, { op: 'delete', id: 'e1', confirmed: true })).toMatchObject({ refused: false, backup: null })
+  })
+
+  it('counts what an op drops', () => {
+    const t = kit()
+    expect(dropsOf(t, applyOp(t, { op: 'purge', id: 'forest' }))).toEqual({ folders: 2, filings: 3, emptyOnly: false })
+    expect(dropsOf(t, applyOp(t, { op: 'delete', id: 'trees' }))).toEqual({ folders: 1, filings: 0, emptyOnly: false })
+  })
+})
+
+describe('fileLoose and the paths in shard ids', () => {
+  it('reads a zip path out of an id, and nothing out of a plain one', () => {
+    expect(pathFromRef('maze-kit/forest/oak')).toEqual(['maze-kit', 'forest'])
+    expect(pathFromRef('kit/oak')).toEqual(['kit'])
+    expect(pathFromRef('/oak')).toEqual([])
+    expect(pathFromRef('3f2a-uuid')).toEqual([])
+  })
+
+  it('files only what sits at the top, making a path only for a shard that goes in it', () => {
+    const t = applyOp(kit(), { op: 'fileLoose', at: 2, paths: [
+      { ids: ['n1', 'n2'], names: ['maze-kit', 'forest'], refs: ['oak', 'loose'] },
+      { ids: ['x1'], names: ['never'], refs: ['pond'] },
+    ] })
+    expect(folderOf(t, 'oak')).toBe('trees')
+    expect(folderOf(t, 'loose')).toBe('forest')
+    expect(folderOf(t, 'pond')).toBe('water')
+    expect(t.folders.x1).toBeUndefined()
+    expect(rebuildable(t, ['oak', 'kit/a/b', 'kit/c', 'plain'])).toEqual(['kit/a/b', 'kit/c'])
   })
 })

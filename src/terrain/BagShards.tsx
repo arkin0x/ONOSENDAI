@@ -24,7 +24,7 @@ import { useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { useShardFolders } from '../store/useShardFolders'
 import { modelEditedAt, modelRef, useNewestFirst } from '../hud/ShardFolders'
-import { FolderChips, inFolder } from '../hud/FolderChips'
+import { FolderChips, chipWhileRead, inFolder } from '../hud/FolderChips'
 import { SearchField, Highlight } from '../hud/ui/SearchField'
 import { ItemThumb } from '../hud/ItemThumb'
 import { scrollRootOf } from '../hud/ShardThumb'
@@ -70,7 +70,8 @@ export function BagShards(): JSX.Element {
   const list: ShardModel[] = useNewestFirst(shards, modelRef, modelEditedAt)
   const tree = useShardFolders((s) => s.tree)
   const query = useBagOpen((s) => s.query)
-  const folder = useBagOpen((s) => s.folder)
+  // A chip kept from before filters nothing while the folders are not read (hud/FolderChips.tsx).
+  const folder = chipWhileRead(useShardFolders((s) => s.storage), useBagOpen((s) => s.folder))
   const shown = useMemo(() => shardsShown(list, query, (s) => inFolder(tree, modelRef(s), folder)), [list, query, tree, folder])
   if (list.length === 0) return <p className="terrain-sheet__empty">No shards yet: make one in the WORKSHOP and it shows here.</p>
   return (

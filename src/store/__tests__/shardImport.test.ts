@@ -337,6 +337,65 @@ describe('folders', () => {
     await imp().start()
     expect(mine().filter((s) => s.name === 'hall-straight')).toHaveLength(2)
   })
+
+  // Owner, 2026-12-05: every folder gone, 1000+ shards at the top, and importing ALL again did not file them.
+  it('a re-import files a skipped shard of yours that sits at the top, and leaves one you filed where it is', async () => {
+    await imp().openZip(kitZip())
+    await imp().start()
+    imp().close()
+    const createFolderPath = vi.fn((path: readonly string[]) => path.join('/'))
+    const assignToFolder = vi.fn()
+    const filed: Record<string, string[]> = { 'maze-kit/forest/rotunda': ['mine'] }
+    vi.mocked(folderApi).mockReturnValue({ createFolderPath, assignToFolder, folderPathOf: (id) => filed[id] ?? [] })
+    await imp().openZip(kitZip())
+    expect(imp().dupMode).toBe('skip')
+    await imp().start()
+    expect(rowOf('hall-straight').run).toBe('skipped')
+    expect(assignToFolder).toHaveBeenCalledWith('maze-kit/forest/hall-straight', 'maze-kit/forest')
+    expect(assignToFolder).toHaveBeenCalledWith('maze-kit/shared/tetra', 'maze-kit/shared')
+    expect(assignToFolder).not.toHaveBeenCalledWith('maze-kit/forest/rotunda', expect.anything())
+    expect(mine()).toHaveLength(3)
+  })
+
+  it('an UPDATE files your shard at the top through the store\'s fileLoose, which checks the stored tree', async () => {
+    await imp().openZip(kitZip())
+    await imp().start()
+    imp().close()
+    const fileLoose = vi.fn()
+    const assignToFolder = vi.fn()
+    vi.mocked(folderApi).mockReturnValue({ createFolderPath: (p) => p.join('/'), assignToFolder, fileLoose, folderPathOf: () => [] })
+    await imp().openZip(kitZip())
+    imp().setDupMode('update')
+    await imp().start()
+    expect(fileLoose).toHaveBeenCalledWith('maze-kit/forest/rotunda', ['maze-kit', 'forest'])
+    expect(fileLoose).toHaveBeenCalledWith('maze-kit/shared/tetra', ['maze-kit', 'shared'])
+    expect(assignToFolder).not.toHaveBeenCalled()
+  })
+
+  it('holds the filing until the folders are read, and files nothing when they could not be', async () => {
+    let answer: (ok: boolean) => void = () => undefined
+    const ready = vi.fn(() => new Promise<boolean>((resolve) => { answer = resolve }))
+    const assignToFolder = vi.fn()
+    vi.mocked(folderApi).mockReturnValue({ createFolderPath: (p) => p.join('/'), assignToFolder, ready })
+    await imp().openZip(kitZip())
+    const run = imp().start()
+    await vi.waitFor(() => expect(ready).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, 20))
+    expect(assignToFolder).not.toHaveBeenCalled()
+    expect(mine()).toHaveLength(0)
+    answer(true)
+    await run
+    expect(assignToFolder).toHaveBeenCalledWith('maze-kit/shared/tetra', 'maze-kit/shared')
+
+    useWorkshop.setState({ shards: [] })
+    imp().close()
+    assignToFolder.mockClear()
+    vi.mocked(folderApi).mockReturnValue({ createFolderPath: (p) => p.join('/'), assignToFolder, ready: async () => false })
+    await imp().openZip(kitZip())
+    await imp().start()
+    expect(mine()).toHaveLength(3)
+    expect(assignToFolder).not.toHaveBeenCalled()
+  })
 })
 
 describe('review fixes', () => {

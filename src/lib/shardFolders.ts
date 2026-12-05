@@ -56,7 +56,13 @@ export interface FolderTree {
   used?: Record<string, number>
 }
 
-export type FolderOp =
+/**
+ * A folder path to make or find, with the shards to file in its last folder
+ * when they sit at the top ('fileLoose'). Its ids work as a 'path' op's do.
+ */
+export interface LoosePath { ids: string[]; names: string[]; refs: string[] }
+
+export type FolderOp = (
   | { op: 'create'; id: string; name: string; parent: string | null; at: number }
   | { op: 'path'; ids: string[]; names: string[]; at: number }
   | { op: 'rename'; id: string; name: string }
@@ -66,6 +72,22 @@ export type FolderOp =
   | { op: 'assign'; refs: string[]; folder: string | null }
   | { op: 'collapse'; id: string; collapsed: boolean }
   | { op: 'use'; refs: string[]; at: number }
+  /**
+   * File each shard named here in its path's last folder, making the path
+   * when needed, but only a shard that sits at the top in the tree it lands
+   * on: one already filed is never moved. For an import that finds a shard
+   * it skips or updates loose at the top, and for REBUILD FOLDERS FROM SHARD
+   * PATHS, which also asks for a backup first (`backup`).
+   */
+  | { op: 'fileLoose'; paths: LoosePath[]; at: number; backup?: true }
+) & {
+  /**
+   * The user asked for this drop: DELETE on a folder, DELETE CONTENTS, or a
+   * move of shards to the top. Without it an op that would take away any
+   * folder, or more than DROP_GUARD_FILINGS filings, is refused (guardOp).
+   */
+  confirmed?: true
+}
 
 /** The longest folder name kept, as a shard's name is capped (useWorkshop rename). */
 export const MAX_NAME = 64
@@ -355,7 +377,82 @@ export function applyOp(tree: FolderTree, op: FolderOp): FolderTree {
       for (const ref of op.refs) if (ref && Number.isFinite(op.at) && !((used?.[ref] ?? 0) >= op.at)) used = { ...used, [ref]: op.at }
       return used === tree.used ? tree : { ...tree, used }
     }
+    case 'fileLoose': {
+      let t = tree
+      for (const p of op.paths) {
+        // Only what sits at the top here; a path is made only for a shard that goes in it.
+        const refs = p.refs.filter((r) => r && folderOf(t, r) === null)
+        if (refs.length === 0) continue
+        let last: string | null = null
+        const n = Math.min(p.ids.length, p.names.length)
+        for (let i = 0; i < n; i += 1) if (cleanName(p.names[i])) last = p.ids[i]
+        if (last === null) continue
+        t = applyOp(t, { op: 'path', ids: p.ids, names: p.names, at: op.at })
+        t = applyOp(t, { op: 'assign', refs, folder: last })
+      }
+      return t
+    }
   }
+}
+
+/**
+ * The most filings one op may take away without the user asking for it
+ * (FolderOp `confirmed`). Any folder taken away needs the ask too.
+ */
+export const DROP_GUARD_FILINGS = 5
+
+/** What an op takes away from a tree: folders gone, shards no longer filed, and whether every folder gone held nothing. */
+export function dropsOf(before: FolderTree, after: FolderTree): { folders: number; filings: number; emptyOnly: boolean } {
+  const gone = Object.keys(before.folders).filter((id) => !after.folders[id])
+  let filings = 0
+  const held = new Set<string>()
+  for (const ref of Object.keys(before.assign)) {
+    const at = folderOf(before, ref)
+    if (at === null) continue
+    held.add(at)
+    if (folderOf(after, ref) === null) filings += 1
+  }
+  const emptyOnly = gone.every((id) => !held.has(id) && childrenOf(before, id).length === 0)
+  return { folders: gone.length, filings, emptyOnly }
+}
+
+/** Why a backup of the tree is kept: the op that dropped from it, the first merge of the old rows, or a rebuild. */
+export type BackupReason = 'delete' | 'purge' | 'assign' | 'merge' | 'rebuild'
+
+/**
+ * An op as the store and the database apply it: the tree after it, whether
+ * it was refused, and whether the tree before it should be kept as a backup.
+ * Refused: it would take away a folder, or more than DROP_GUARD_FILINGS
+ * filings, and the user did not ask for that (`confirmed`). This is what
+ * keeps a tree read wrong, or a stale tab, from wiping the stored folders.
+ * A confirmed drop is backed up first, unless all it takes away is folders
+ * with nothing in them (those are not worth one of the few backups kept).
+ */
+export function guardOp(tree: FolderTree, op: FolderOp): { tree: FolderTree; refused: boolean; backup: BackupReason | null } {
+  const next = applyOp(tree, op)
+  if (next === tree) return { tree, refused: false, backup: null }
+  if (op.op === 'fileLoose') return { tree: next, refused: false, backup: op.backup ? 'rebuild' : null }
+  // Only these can take a folder or a filing away; every other op only adds or moves.
+  if (op.op !== 'delete' && op.op !== 'purge' && !(op.op === 'assign' && op.folder === null)) return { tree: next, refused: false, backup: null }
+  const d = dropsOf(tree, next)
+  if (d.folders === 0 && d.filings <= DROP_GUARD_FILINGS) return { tree: next, refused: false, backup: null }
+  if (!op.confirmed) return { tree, refused: true, backup: null }
+  return { tree: next, refused: false, backup: d.filings === 0 && d.emptyOnly ? null : op.op }
+}
+
+/**
+ * The folder path a shard's id names when the id is a zip path (lib/shardZip
+ * kitIds: 'maze-kit/forest/oak' is in maze-kit, forest): every part but the
+ * last, the file's own name. [] for an id with no '/' (a workshop UUID).
+ */
+export function pathFromRef(ref: string): string[] {
+  if (!ref.includes('/')) return []
+  return ref.split('/').slice(0, -1).map(cleanName).filter((n) => n !== '')
+}
+
+/** The shards REBUILD FOLDERS FROM SHARD PATHS would file: at the top, with a zip path for an id. */
+export function rebuildable(tree: FolderTree, refs: readonly string[]): string[] {
+  return refs.filter((r) => folderOf(tree, r) === null && pathFromRef(r).length > 0)
 }
 
 /**

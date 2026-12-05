@@ -13698,6 +13698,30 @@ html.tv-broadcast body { overflow: hidden; }
 .sfold__new { display: flex; gap: 6px; align-items: stretch; }
 .sfold__new .login__input { flex: 1 1 auto; min-width: 0; margin: 0; }
 .sfold__new .login__act { flex: 0 0 auto; margin: 0; }
+.sfold__mini:disabled { opacity: 0.35; cursor: default; }
+.sfold__mini:disabled:hover { color: var(--dim); border-color: rgba(0, 229, 255, 0.25); }
+/* Folders not read (hud/ShardFolders.tsx FolderNotice): white words on a chamfered line, as tall as the
+   bar's buttons (or the chips beside it), so nothing moves when the folders arrive. No jargon, no spinner. */
+.sfold__status {
+  --chamfer: 6px;
+  --border-c: rgba(255, 255, 255, 0.3);
+  --fill: rgba(6, 14, 22, 0.8);
+  display: inline-flex; align-items: center; height: 26px; padding: 0 10px; flex: 0 1 auto; min-width: 0;
+  font-size: 11px; letter-spacing: 0.04em; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sfold__retry {
+  --chamfer: 6px;
+  --border-c: rgba(255, 255, 255, 0.55);
+  --fill: rgba(6, 14, 22, 0.8);
+  font-family: inherit; font-size: 9px; letter-spacing: 0.12em; height: 26px; padding: 0 10px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: 0 0 auto;
+  border: 0; color: #fff; cursor: pointer; white-space: nowrap; -webkit-tap-highlight-color: transparent;
+}
+.sfold__retry:hover { --border-c: #fff; }
+.sfold__retry:focus-visible { --border-w: 2px; --border-c: #fff; }
+.bagshards__chips .sfold__status, .bagshards__chips .sfold__retry { flex: none; height: 32px; }
+.bpt-chips .sfold__status, .bpt-chips .sfold__retry { flex: none; height: 28px; }
+.sfold__bar--rebuild .sfold__btn { letter-spacing: 0.04em; font-size: 10px; }
 /* The chest composer's + SHARD list (ChestCompose), the folder tree as everywhere else. */
 .compose__models { margin: 2px 0 4px; }
 

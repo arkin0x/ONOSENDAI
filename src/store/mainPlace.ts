@@ -33,6 +33,7 @@ import { headNow, offsetOf, terrainSession } from './useTerrain'
 import { cellAt, mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
 import { bodyCells } from '../lib/terrain/airPlace'
 import { freeMouse, mouseLocked, recapture, recaptureSoon } from '../hooks/useMouseLock'
+import { backToLatest, inMainHistory } from './mainHistory'
 
 /** Whether the cards are up over MAIN now (or SEED's composer, opened from MAIN's PLACE, before them). */
 export function mainPlacing(s: { placeAim: Position | null } = useCyberspace.getState()): boolean {
@@ -53,6 +54,24 @@ export function mainAim(): Position | { refused: string } {
   return m && s ? cellAt(s.world.origin, m.cell) : { ...headNow() }
 }
 
+/**
+ * What a placement asked for from MAIN's history says (beginMainPlacing): it came back to the latest instead, and the
+ * next press places. In the bag's line, or MAIN's one line, where every refusal is said.
+ */
+export const BACK_AT_LATEST = 'Back at the latest.'
+
+/**
+ * MAIN's history begun with cards up (lined up at your head, then a step back): they stand down, unless what they
+ * hold is being sent already, aimed at your head before you looked back. Nothing is placed from a past position.
+ */
+function standDownForHistory(): void {
+  if (useCyberspace.getState().placeAim === null) return
+  const sh = useShards.getState()
+  if (sh.deployStatus === 'working') return
+  if (sh.pending !== null) sh.cancelDeploy()
+  endMainPlacing()
+}
+
 /** Whether the mouse was captured when the cards came up, so closing them takes it back. */
 let wasLocked = false
 
@@ -62,6 +81,10 @@ let wasLocked = false
  * spot is one your body takes.
  */
 export function beginMainPlacing(): string | null {
+  // Looking back along your chain from MAIN (store/mainHistory.ts): the crosshair looks at the past, so nothing is
+  // aimed there. Back to the latest, as MAIN's own PLACE comes back, and nothing lines up on this press: the next one
+  // aims at the crosshair from your head.
+  if (backToLatest()) return BACK_AT_LATEST
   if (useCyberspace.getState().placeAim === null) {
     const at = mainAim()
     if ('refused' in at) return at.refused
@@ -124,4 +147,12 @@ export function moveAim(at: Position): void {
 useShards.subscribe((s, prev) => {
   if (s.pending !== null || prev.pending === null || useCyberspace.getState().placeAim === null) return
   endMainPlacing()
+})
+
+// Into MAIN's history (a step back in the CHAIN chip, [ ], the Chain panel): any cards up over MAIN stand down.
+let lookedBack = false
+useCyberspace.subscribe(() => {
+  const now = inMainHistory()
+  if (now && !lookedBack) standDownForHistory()
+  lookedBack = now
 })

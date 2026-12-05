@@ -65,6 +65,7 @@ import { HeldCompiler } from './HeldCompiler'
 import { HeldHalo, HeldVignette, useHeldGlow } from './HeldGlow'
 import { useSmashHold } from './smashHold'
 import { cancelSmashHold, holdSmash } from '../lib/blueprint/smashRun'
+import { dropSmashAsk } from '../lib/blueprint/smashConfirm'
 import { useSmashFx } from '../store/useSmashFx'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS } from '../lib/blueprint/smash'
 import { PrizeCard, PrizeFlights, PrizePicker, PrizeStrip, takeAllByKey, TAKE_ALL_CODE, usePrizesHere } from './PrizePanel'
@@ -588,11 +589,18 @@ function onScene(e: Event): HTMLCanvasElement | null {
 export { canLockMouse, escFreedMouse, mouseLocked } from '../hooks/useMouseLock'
 
 /** Capture the mouse for TERRAIN's visit; returns what lets it go. */
+/**
+ * Whether TERRAIN leaves the mouse free now: the bag, or the cards of a placement up over MAIN (store/mainPlace.ts),
+ * whose mouse it is; looking back along your chain from MAIN too (store/mainHistory.ts), where it is free for the
+ * CHAIN chip and the scene's drag.
+ */
+export function terrainMouseBusy(): boolean {
+  return useTerrain.getState().sheet || mainPlacing() || inMainHistory()
+}
+
 export function terrainMouseLock(): () => void {
   return claimMouseLock({
-    // The bag, or the cards of a placement up over MAIN (store/mainPlace.ts): the mouse is theirs. Looking back along
-    // your chain from MAIN too (store/mainHistory.ts): the mouse is free for the CHAIN chip and the scene's drag.
-    busy: () => useTerrain.getState().sheet || mainPlacing() || inMainHistory(),
+    busy: terrainMouseBusy,
     onLocked: (first) => { if (first) useTerrain.getState().say(LOCKED_HINT) },
   })
 }
@@ -907,6 +915,15 @@ function leaveOrBack(): void {
   leaveTerrain()
 }
 
+// Into MAIN's history (store/mainHistory.ts): a SMASH hold, the smash confirm, a SURVEY or DEVELOP hold and a CARD press
+// begun at your head let go, so none of them finishes, and publishes, while you look back.
+let lookedBack = false
+useCyberspace.subscribe(() => {
+  const now = inMainHistory()
+  if (now && !lookedBack) { stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold(); dropSmashAsk() }
+  lookedBack = now
+})
+
 /** TERRAIN's keys that act on the blocks where you stand: in MAIN's history each comes back to the latest instead (store/mainHistory.ts). */
 const HISTORY_BACK_CODES = new Set(['KeyF', 'KeyG', 'KeyQ', 'KeyE'])
 
@@ -966,9 +983,11 @@ export function terrainKeys(on: EventTarget): () => void {
     // captured, where the chip's button cannot be pressed, and with the bag open. With the lock off it is left alone.
     if (e.code === UNLOCK_CODE && unlockByKey(e.repeat)) { take(); return }
     if (st.sheet) return
-    // Looking back along your chain from MAIN (store/mainHistory.ts): SMASH, SURVEY, Q and E come back to the latest,
-    // and only that. The next press acts, at your head.
-    if (HISTORY_BACK_CODES.has(e.code) && inMainHistory()) { take(); if (!e.repeat) backToLatest(); return }
+    // Looking back along your chain from MAIN (store/mainHistory.ts): F (SMASH), G (SURVEY), Q and E come back to the
+    // latest, and only that. The next press acts, at your head. G with the survey card open is the card's (it closes,
+    // below), never a way back.
+    const cardsG = e.code === 'KeyG' && useSurveyCard.getState().open !== null
+    if (HISTORY_BACK_CODES.has(e.code) && !cardsG && inMainHistory()) { take(); if (!e.repeat) backToLatest(); return }
     const slot = slotKey(e.code)
     if (slot !== null) { take(); tapSlot(slot); return }
     // K: the prize strip's TAKE ALL, while it shows (PrizePanel.tsx takeAllByKey); otherwise left alone.

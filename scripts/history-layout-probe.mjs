@@ -7,8 +7,10 @@
  * stick's place, SMASH, SURVEY, PLACE, JUMP, GRAVITY, the hotbar, MENU, CHAT, the star, BAG, VIEW) is measured at the
  * head, then after a real press of the chip's back one, and must stand in the same box; the old pad (the zoom keys,
  * the globe and cube, the 2^n hub) must never show. Then every way back (RETURN TO LATEST, the go-to-head button,
- * closing the chip) must put MAIN back walking, every box unmoved. In history a press of SMASH comes back to the
- * latest and mines nothing, and a tap on the scene mines nothing.
+ * closing the chip) must put MAIN back walking, every box unmoved. In history the compass keeps its plane letter (no
+ * plane plate comes up) and LOOK stays as it was. [ with the chip shut steps back with the chip opened, so RETURN TO
+ * LATEST is on screen, and the chip shuts again at the head. In history a press of SMASH comes back to the latest and
+ * mines nothing, and a tap on the scene mines nothing.
  *
  * Never on the wire: LOCAL before anything (the run aborts otherwise), every origin but localhost refused, and every
  * WebSocket answered by an empty in-process relay that refuses EVENTs. A throwaway key, made here and never kept, signs.
@@ -158,6 +160,15 @@ const oldPad = (page) => page.evaluate(() => {
   return [...document.querySelectorAll('.touchpad__hub, .touchpad__key--earth, .touchpad__key--cube, .touchpad__key--zoomout, .touchpad__key--zoomin, .hamburger-menu--corner, .stargoal, .starchip')].filter(vis).map((el) => el.className.toString().slice(0, 50))
 })
 
+/** The compass's plane (a letter in first person, else the full-width plate) and the LOOK ball, as shown. */
+const planeLook = (page) => page.evaluate(() => {
+  const box = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); const cs = getComputedStyle(el); return b.width > 0 && b.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' ? `${Math.round(b.left)},${Math.round(b.top)},${Math.round(b.width)}x${Math.round(b.height)}` : null }
+  return { plate: box(document.querySelector('.planechip')), letter: box(document.querySelector('.planeletter')), look: box(document.querySelector('.walklook')), lookDrawn: !!document.querySelector('.walklook') }
+})
+
+/** RETURN TO LATEST in the open chip, where it shows. */
+const returnButton = (page) => page.evaluate(() => { const b = [...document.querySelectorAll('.explorer__chiprow ~ .explorer__body button')].find((el) => /RETURN TO LATEST/.test(el.textContent)); if (!b) return null; const r = b.getBoundingClientRect(); return r.width > 0 ? { x: r.left, y: r.top, w: r.width, h: r.height } : null })
+
 function compare(tag, a, b) {
   const byKey = new Map(a.map((c) => [c.key, c]))
   const missing = a.filter((c) => !b.some((d) => d.key === c.key)).map((c) => c.key)
@@ -193,9 +204,14 @@ for (const size of SIZES) {
   const tag = size.name
   let st = await state(page)
   check(st.terrain && st.walking, `${tag}: MAIN open and walking at the start (${JSON.stringify(st)})`)
+  // The LOOK ball on (the View panel's "Look sphere in WALK"; off by default), so history can be seen to keep it.
+  await page.evaluate(async () => { (await import('/src/store/useLayers.ts')).useLayers.getState().setLayer('walkLookSphere', true) })
   check(await openChip(page, size), `${tag}: the CHAIN chip opened`)
   await settle(page, 800)
   const head = await controls(page)
+  const headPlane = await planeLook(page)
+  console.log(`${tag}: plane and LOOK at the head: ${JSON.stringify(headPlane)}`)
+  check(headPlane.look !== null || !size.touch, `${tag}: LOOK is up at the head (${headPlane.look})`)
   console.log(`${tag}: controls at the head: ${head.map((c) => c.key).join(' ')}`)
   check(head.length >= 8, `${tag}: MAIN's controls measured at the head (${head.length})`)
   await page.screenshot({ path: `${out}/${prefix}-${tag}-1-head.png` })
@@ -209,9 +225,13 @@ for (const size of SIZES) {
   compare(`${tag} history`, head, await controls(page))
   const old = await oldPad(page)
   check(old.length === 0, `${tag} history: no old pad, corner MENU or lone star (${old.join(' | ')})`)
+  const histPlane = await planeLook(page)
+  check(histPlane.plate === null && histPlane.plate === headPlane.plate, `${tag} history: no plane plate (${histPlane.plate})`)
+  check(histPlane.letter === headPlane.letter, `${tag} history: the plane letter stays on the compass (${headPlane.letter} -> ${histPlane.letter})`)
+  check(histPlane.look === headPlane.look, `${tag} history: LOOK unchanged (${headPlane.look} -> ${histPlane.look})`)
 
   // 2. RETURN TO LATEST.
-  const ret = await page.evaluate(() => { const b = [...document.querySelectorAll('.explorer__chiprow ~ .explorer__body button')].find((el) => /RETURN TO LATEST/.test(el.textContent)); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height } })
+  const ret = await returnButton(page)
   check(!!ret, `${tag}: RETURN TO LATEST shows in history`)
   if (ret) await press(page, size, ret)
   await settle(page, 1200)
@@ -237,6 +257,24 @@ for (const size of SIZES) {
   st = await state(page)
   check(st.exploreIndex === null && st.terrain && st.walking, `${tag}: closing the chip: MAIN walking at the head (${JSON.stringify(st)})`)
   const closedHead = await controls(page)
+
+  // 4b. Into history with the chip shut ([ on the keyboard): the chip opens with RETURN TO LATEST, and shuts again after.
+  await dismissCard(page)
+  await page.keyboard.press('BracketLeft')
+  await settle(page, 1200)
+  st = await state(page)
+  check(st.exploreIndex !== null && st.terrain, `${tag}: [ with the chip shut steps back, MAIN open (${JSON.stringify(st)})`)
+  const keyRet = await returnButton(page)
+  check(!!keyRet, `${tag}: [ with the chip shut: RETURN TO LATEST on screen`)
+  await page.screenshot({ path: `${out}/${prefix}-${tag}-4-bracket-history.png` })
+  const keyPlane = await planeLook(page)
+  check(keyPlane.plate === null && keyPlane.look === headPlane.look, `${tag}: [ history: no plane plate, LOOK unchanged (${JSON.stringify(keyPlane)})`)
+  if (keyRet) await press(page, size, keyRet)
+  await settle(page, 1200)
+  st = await state(page)
+  check(st.exploreIndex === null && st.terrain && st.walking, `${tag}: [ then RETURN TO LATEST: MAIN walking at the head (${JSON.stringify(st)})`)
+  check(!(await boxOf(page, '.explorer__chiprow ~ .explorer__body')), `${tag}: the chip opened for history shut again at the head`)
+  compare(`${tag} after [ and RETURN TO LATEST`, closedHead, await controls(page))
 
   // 5. SMASH in history: back to the latest, nothing mined. A tap on the scene in history: nothing mined, still history.
   check(await openChip(page, size), `${tag}: the chip opened again`)

@@ -759,7 +759,9 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     // Looking back along your chain from MAIN (store/mainHistory.ts), the eye is out of your head: no outline, no ghost,
     // and a press that reached here is dropped, never made from the past position or later at your head.
     const lookingBackNow = st.active && !cs.walking && lookingBack(cs)
-    if (lookingBackNow) terrainInput.action = null
+    // The look-ahead cell a placement from MAIN falls back on goes too (store/mainPlace.ts mainAim): it was cast from
+    // your head before you looked back, and nothing may be aimed by it until the eye is home and casts again.
+    if (lookingBackNow) { terrainInput.action = null; terrainCursor.ahead = null }
     const on = !!s && st.active && s.plane === cs.plane && !lookingBackNow
     f.visible = on
     if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; useAirPlace.getState().setGhost('off'); return }

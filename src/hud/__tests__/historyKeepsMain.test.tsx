@@ -7,8 +7,13 @@
  *   flight), and the pad is MAIN's (the stick's place, JUMP and DOWN, VIEW) with none of the old pad (the zoom keys,
  *   the globe and cube, the 2^n hub); MAIN's tools, hotbar and bottom row are drawn; the folded chat stays CHAT.
  * - RETURN TO LATEST, the go-to-head step and closing the chip each bring MAIN back walking at your head.
- * - A press of a MAIN control in history (JUMP, the stick's letters, SMASH's key) comes back to the latest and does
- *   nothing else: no step is queued.
+ * - A press of a MAIN control in history comes back to the latest and does nothing else, nothing queued, mined or
+ *   published: JUMP, DOWN, the stick's tap, W, Space, Z, GRAVITY, F, G, Q, E and the PLACE, SMASH and SURVEY buttons.
+ *   A tap on the scene mines nothing, and the mouse is left free.
+ * - A placement asked for from anywhere while MAIN looks back (the BAG's PLACE, ITEMS', BLUEPRINTS', the workshop's)
+ *   lines nothing up and comes back; cards already up stand down, and a slot change under them lines nothing up.
+ * - A SMASH hold, its confirm, a SURVEY hold and a CARD press begun at the head let go when MAIN looks back.
+ * - The plane stays a letter on the compass, LOOK stays, and the CHAIN chip is open whenever MAIN looks back.
  * - VIEW HERE still opens VIEW at the action in history; a spectation from history closes MAIN, as before.
  */
 
@@ -35,14 +40,32 @@ vi.hoisted(() => {
     removeEventListener(): void {}
   }
   ;(globalThis as { window?: unknown }).window ??= globalThis
+  const g = globalThis as { addEventListener?: unknown; removeEventListener?: unknown }
+  g.addEventListener ??= () => {}
+  g.removeEventListener ??= () => {}
 })
+// A finger on the screen or not (the stick's place is drawn for a finger): off unless a test turns it on.
+const finger = vi.hoisted(() => ({ on: false }))
+vi.mock('../../hooks/useFingerInput', async (orig) => ({
+  ...(await orig() as object),
+  useFingerInput: () => finger.on,
+}))
 vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
 const published = vi.hoisted(() => ({ n: 0 }))
+// Every way the app sends an event, counted: none may run while MAIN looks back.
 vi.mock('../../lib/relay', async (orig) => ({
   ...(await orig() as object),
+  publish: vi.fn(async () => { published.n++; return { ok: true } }),
   publishMany: vi.fn(async () => { published.n++; return { ok: true } }),
+  publishOnceTo: vi.fn(async () => { published.n++; return { ok: true } }),
+  publishLight: vi.fn(async () => { published.n++; return true }),
+  publishFirst: vi.fn(async () => { published.n++; return { ok: true } }),
   query: vi.fn(async () => []),
   relaySet: () => ['wss://relay.test'],
+}))
+vi.mock('../../lib/inbox', async (orig) => ({
+  ...(await orig() as object),
+  publishTo: vi.fn(async () => { published.n++; return { ok: true } }),
 }))
 vi.mock('../../lib/chains', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/chains')>()),
@@ -70,6 +93,20 @@ import { stepChain, walkChain } from '../../store/useBuilder'
 import { currentPadMode, switchMode } from '../../store/padMode'
 import { inMainHistory } from '../../store/mainHistory'
 import { walkKeyDown } from '../../hooks/useKeyboard'
+import { GravityChip, TerrainScreen, terrainKeys, terrainMouseBusy, terrainPointer, pressCard, releaseCard } from '../../terrain/TerrainView'
+import { terrainInput } from '../../terrain/terrainInput'
+import { PlaneChip } from '../PlaneChip'
+import { WalkLookSphere } from '../WalkLookSphere'
+import { WalkStickZone } from '../WalkStick'
+import { placeFromBag } from '../../terrain/bagPlace'
+import { BACK_AT_LATEST, beginMainPlacing } from '../../store/mainPlace'
+import '../../store/placeSession'
+import { useShards } from '../../store/useShards'
+import { startSmashHold, useSmashHold } from '../../terrain/smashHold'
+import { startSurveyHold, useSurveyHold } from '../../terrain/surveyHold'
+import { askBeforeSmash, useSmashConfirm } from '../../lib/blueprint/smashConfirm'
+import { useSurveyCard } from '../../terrain/surveyCard'
+import { terrainCursor } from '../../lib/terrain/terrainCursor'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { provedHop } from '../../store/fixtures/provedHop'
 
@@ -77,10 +114,10 @@ const S = () => useCyberspace.getState()
 
 type El = ReactElement<Record<string, unknown> & { className?: string; children?: ReactNode }>
 
-/** Every element the pad draws, its hooks run inside a render. */
-function pad(): El[] {
+/** Every element `draw` returns (its own, not its children components'), its hooks run inside a render. */
+function tree(draw: () => ReactNode): El[] {
   let out: ReactNode = null
-  renderToString(createElement(() => { out = TouchControls(); return null }))
+  renderToString(createElement(() => { out = draw(); return null }))
   const all: El[] = []
   const walk = (n: ReactNode): void => {
     if (Array.isArray(n)) { n.forEach(walk); return }
@@ -91,6 +128,8 @@ function pad(): El[] {
   walk(out)
   return all
 }
+/** Every element the pad draws. */
+const pad = (): El[] => tree(() => TouchControls())
 const classes = (els: El[]): string[] => els.map((x) => String(x.props.className ?? '')).filter(Boolean)
 const has = (el: El, cls: string): boolean => String(el.props.className ?? '').split(' ').includes(cls)
 const press = (b: El): void => { (b.props.onPointerDown as (e: unknown) => void)({ preventDefault: () => {}, stopPropagation: () => {}, pointerId: 1, pointerType: 'touch' }) }
@@ -131,6 +170,9 @@ beforeEach(async () => {
   await placeSpawn()
   if (S().actions().length < 3) { await land(1n); await land(1n) }
   S().cancel()
+  useCyberspace.setState({ placeAim: null })
+  if (useShards.getState().pending) useShards.getState().cancelDeploy()
+  useSurveyCard.setState({ open: null })
   useChainUi.setState({ explorerOpen: false })
   switchMode('terrain')
   expect(currentPadMode()).toBe('terrain')
@@ -225,5 +267,217 @@ describe('MAIN in history (owner, 2026-12-05)', () => {
     expect(useTerrain.getState().active).toBe(false)
     expect(inMainHistory()).toBe(false)
     S().endSpectate()
+  })
+
+  /** Back at the latest, walking, nothing queued, mined or published. */
+  const cameBack = (): void => {
+    expect(S().exploreIndex).toBeNull()
+    expect(S().walking).toBe(true)
+    expect(useTerrain.getState().active).toBe(true)
+    expect(walkIdle()).toBe(true)
+    expect(terrainInput.action).toBeNull()
+    expect(useSmashHold.getState().since).toBeNull()
+    expect(useSurveyHold.getState().since).toBeNull()
+    expect(published.n).toBe(0)
+  }
+  const keys = (code: string) => ({ code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, repeat: false })
+  /** A key as WALK's handler reads it. */
+  const key = (code: string) => ({ ...keys(code), preventDefault: () => {} })
+  /** A key as the window hears it, in capture (TERRAIN's keys). */
+  const keyEvent = (type: string, code: string): Event => Object.assign(new Event(type, { cancelable: true }), keys(code))
+
+  it('every MAIN press in history comes back to the latest and does only that', () => {
+    terrainInput.action = null
+    const events = S().events.length
+    const btn = (els: El[], cls: string): El => { const b = els.find((x) => x.type === 'button' && has(x, cls)); if (!b) throw new Error(`no ${cls}`); return b }
+    // The pad: JUMP, DOWN, and a tap on the stick's place.
+    for (const cls of ['touchpad__key--jump', 'touchpad__key--down']) {
+      stepChain(-1)
+      press(btn(pad(), cls))
+      cameBack()
+    }
+    finger.on = true
+    try {
+      stepChain(-1)
+      const stick = pad().find((x) => x.type === WalkStickZone)
+      expect(stick).toBeDefined()
+      expect((stick!.props.onLand as () => boolean)()).toBe(true)
+      cameBack()
+    } finally { finger.on = false }
+    // WALK's keys: W, Space, Z.
+    for (const code of ['KeyW', 'Space', 'KeyZ']) {
+      stepChain(-1)
+      expect(walkKeyDown(key(code))).toBe(true)
+      cameBack()
+    }
+    expect(useWalk.getState().gravity).toBe(false)
+    // GRAVITY.
+    stepChain(-1)
+    ;(btn(tree(() => GravityChip()), 'terrain-gravity').props.onClick as (e: unknown) => void)({ currentTarget: { blur: () => {} } })
+    expect(useWalk.getState().gravity).toBe(false)
+    cameBack()
+    // TERRAIN's keys: F, G, Q, E (heard on the window in capture).
+    const win = new EventTarget()
+    const stop = terrainKeys(win)
+    try {
+      for (const code of ['KeyF', 'KeyG', 'KeyQ', 'KeyE']) {
+        stepChain(-1)
+        const e = keyEvent('keydown', code)
+        win.dispatchEvent(e)
+        expect(e.defaultPrevented).toBe(true)
+        cameBack()
+        win.dispatchEvent(keyEvent('keyup', code))
+      }
+    } finally { stop() }
+    // The PLACE, SMASH and SURVEY buttons (SURVEY shown by a hold's state, as while one is offered).
+    for (const cls of ['terrain-act--place', 'terrain-act--smash', 'terrain-act--survey']) {
+      stepChain(-1)
+      const survey = cls === 'terrain-act--survey'
+      // SURVEY's button is drawn while a chunk is open to survey, or a hold's state says one is under way.
+      if (survey) useSurveyHold.setState({ since: 1, offer: false })
+      const b = btn(tree(() => TerrainScreen({ covered: false })), cls)
+      if (survey) useSurveyHold.setState({ since: null })
+      ;(b.props.onPointerDown as (e: unknown) => void)({ preventDefault: () => {}, stopPropagation: () => {}, pointerId: 1, currentTarget: { releasePointerCapture: () => {} } })
+      cameBack()
+    }
+    // A key that acts on nothing in the world (P, the plane) goes on as ever.
+    stepChain(-1)
+    expect(walkKeyDown(key('KeyP'))).toBe(false)
+    expect(S().exploreIndex).toBe(1)
+    walkChain(null)
+    expect(S().events.length).toBe(events)
+    expect(published.n).toBe(0)
+  })
+
+  it('a tap on the scene in history mines nothing, stays in history, and the mouse is left free', () => {
+    class FakeCanvas extends EventTarget {
+      tagName = 'CANVAS'
+      dataset = { scene: 'main' }
+      closest(): null { return null }
+      getBoundingClientRect() { return { left: 0, top: 0, width: 400, height: 800 } }
+    }
+    const canvas = new FakeCanvas()
+    const at = (type: string): void => { canvas.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { pointerId: 1, pointerType: 'touch', button: 0, clientX: 200, clientY: 400, movementX: 0, movementY: 0 })) }
+    const stop = terrainPointer(canvas)
+    try {
+      expect(terrainMouseBusy()).toBe(false)
+      stepChain(-1)
+      terrainInput.action = null
+      at('pointerdown'); at('pointerup')
+      expect(terrainInput.action).toBeNull()
+      expect(inMainHistory()).toBe(true)
+      expect(terrainMouseBusy()).toBe(true)
+      walkChain(null)
+      expect(terrainMouseBusy()).toBe(false)
+      // At the head the same tap mines, as ever.
+      at('pointerdown'); at('pointerup')
+      expect((terrainInput.action as { kind: string } | null)?.kind).toBe('mine')
+    } finally {
+      stop()
+      terrainInput.action = null
+    }
+  })
+
+  it('a placement asked for in history (BAG, ITEMS, BLUEPRINTS, the workshop) lines nothing up and comes back', () => {
+    for (const tab of ['shards', 'items', 'blueprints'] as const) {
+      stepChain(-1)
+      const start = vi.fn(() => null)
+      expect(placeFromBag(tab as never, start)).toBe(BACK_AT_LATEST)
+      expect(start).not.toHaveBeenCalled()
+      expect(S().placeAim).toBeNull()
+      expect(useShards.getState().pending).toBeNull()
+      cameBack()
+    }
+    // Lined up from elsewhere (the workshop's PLACE IT): refused over MAIN's history, and back at the latest.
+    stepChain(-1)
+    useShards.setState({ pending: { type: 'shard', shardId: 'a'.repeat(64), from: 'workshop' } as never })
+    expect(useShards.getState().pending).toBeNull()
+    expect(S().placeAim).toBeNull()
+    cameBack()
+    // The choke point itself, with a look-ahead cell left from before the step back: nothing aimed by it.
+    stepChain(-1)
+    terrainCursor.ahead = [1, 1, 1] as never
+    expect(beginMainPlacing()).toBe(BACK_AT_LATEST)
+    expect(S().placeAim).toBeNull()
+    terrainCursor.ahead = null
+    cameBack()
+  })
+
+  it('cards up over MAIN stand down when it looks back; a slot change under them lines nothing up', () => {
+    useShards.setState({ pending: { type: 'shard', shardId: 'b'.repeat(64) } as never })
+    useCyberspace.setState({ placeAim: { ...S().position } })
+    stepChain(-1)
+    expect(inMainHistory()).toBe(true)
+    expect(S().placeAim).toBeNull()
+    expect(useShards.getState().pending).toBeNull()
+    const inv = useTerrain.getState().inventory
+    useTerrain.getState().selectSlot((inv.slot + 1) % inv.hotbar.length)
+    expect(S().placeAim).toBeNull()
+    expect(useShards.getState().pending).toBeNull()
+    expect(inMainHistory()).toBe(true)
+    expect(published.n).toBe(0)
+    walkChain(null)
+  })
+
+  it('a SMASH hold, its confirm, a SURVEY hold and a CARD press begun at the head let go when MAIN looks back', async () => {
+    const smashed = vi.fn()
+    const surveyed = vi.fn()
+    const go = vi.fn()
+    startSmashHold([0, 0, 0], 40, true, smashed)
+    startSurveyHold(surveyed)
+    askBeforeSmash({ words: 'x', count: 1, rare: [], miss: null } as never, go)
+    pressCard()
+    expect(useSmashHold.getState().since).not.toBeNull()
+    expect(useSurveyHold.getState().since).not.toBeNull()
+    expect(useSmashConfirm.getState().ask).not.toBeNull()
+    stepChain(-1)
+    expect(useSmashHold.getState().since).toBeNull()
+    expect(useSurveyHold.getState().since).toBeNull()
+    expect(useSmashConfirm.getState().ask).toBeNull()
+    expect(releaseCard()).toBe(false)
+    await new Promise((r) => setTimeout(r, 2500))
+    expect(smashed).not.toHaveBeenCalled()
+    expect(surveyed).not.toHaveBeenCalled()
+    expect(go).not.toHaveBeenCalled()
+    expect(published.n).toBe(0)
+    walkChain(null)
+  }, 10_000)
+
+  it('the plane stays a letter on the compass and LOOK stays where it was', () => {
+    const plane = renderToString(createElement(PlaneChip))
+    const look = renderToString(createElement(WalkLookSphere))
+    expect(plane).toContain('planeletter')
+    stepChain(-1)
+    expect(renderToString(createElement(PlaneChip))).toBe(plane)
+    expect(renderToString(createElement(PlaneChip))).not.toContain('planechip')
+    expect(renderToString(createElement(WalkLookSphere))).toBe(look)
+    walkChain(null)
+  })
+
+  it('the CHAIN chip opens when MAIN looks back with it shut, and shuts again back at the latest', () => {
+    expect(useChainUi.getState().explorerOpen).toBe(false)
+    stepChain(-1)
+    expect(useChainUi.getState().explorerOpen).toBe(true)
+    walkChain(null)
+    expect(useChainUi.getState().explorerOpen).toBe(false)
+    // Opened by hand first, it stays open after.
+    useChainUi.getState().setExplorerOpen(true)
+    stepChain(-1)
+    walkChain(null)
+    expect(useChainUi.getState().explorerOpen).toBe(true)
+  })
+
+  it('G with the survey card open closes the card, not the history', () => {
+    stepChain(-1)
+    useSurveyCard.setState({ open: 'k' })
+    const win = new EventTarget()
+    const stop = terrainKeys(win)
+    try {
+      win.dispatchEvent(keyEvent('keydown', 'KeyG'))
+      win.dispatchEvent(keyEvent('keyup', 'KeyG'))
+    } finally { stop() }
+    expect(useSurveyCard.getState().open).toBeNull()
+    expect(inMainHistory()).toBe(true)
+    walkChain(null)
   })
 })

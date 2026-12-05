@@ -20,6 +20,7 @@
  */
 import { usePlaneToggle } from '../hooks/usePlaneToggle'
 import { useCyberspace } from '../store/useCyberspace'
+import { useMainHistory } from '../store/mainHistory'
 
 /** What the button says for each plane. */
 export const PLANE_WORDS = ['D-SPACE', 'I-SPACE'] as const
@@ -28,8 +29,10 @@ export const PLANE_LETTERS = ['D', 'I'] as const
 
 export function PlaneChip({ hidden = false }: { hidden?: boolean }): JSX.Element | null {
   const { plane, toggle } = usePlaneToggle()
-  // First person: the letter only (decision 1 A).
-  const firstPerson = useCyberspace((s) => s.walking)
+  // First person: the letter only (decision 1 A). MAIN looking back along your chain is still MAIN's first person here,
+  // so the letter stays and no plate comes up (store/mainHistory.ts).
+  const mainBack = useMainHistory()
+  const firstPerson = useCyberspace((s) => s.walking) || mainBack
   if (hidden) return null
   const p = plane === 1 ? 1 : 0
   if (firstPerson) {

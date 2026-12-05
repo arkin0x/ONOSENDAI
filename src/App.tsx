@@ -62,6 +62,7 @@ import { GameView } from './game/GameView'
 import { useGuard } from './hooks/useCover'
 import { InventorySheet, TerrainView } from './terrain/TerrainView'
 import { ViewHotbar } from './terrain/Hotbar'
+import { SlotPulse } from './terrain/SlotPulse'
 import { useViewBag } from './terrain/TerrainDock'
 import { useTerrain } from './store/useTerrain'
 import { useWorkshop } from './store/useWorkshop'
@@ -689,6 +690,8 @@ export default function App(): JSX.Element {
       <TerrainView covered={menuCrowded} />
       {/* The hotbar stays in a VIEW opened from MAIN: a typed slot places at the cursor (terrain/Hotbar.tsx ViewHotbar). */}
       {!menuCrowded && <ViewHotbar />}
+      {/* The outline that closes in on a hotbar slot as it takes something (terrain/SlotPulse.tsx), over whichever bar is drawn. */}
+      <SlotPulse />
       {/* The bag anywhere MAIN and VIEW's hotbar are not (bagAlone above): the same card, in a room of its own. */}
       {bagAlone && !menuCrowded && <div className="terrain-bagroom terrain-bagroom--alone"><InventorySheet /></div>}
       {/* WALK captures the mouse on a desktop, as TERRAIN does, with no cross: only a calm line that fades (WalkMouseLock.tsx). */}

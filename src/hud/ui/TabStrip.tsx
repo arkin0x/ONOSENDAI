@@ -16,6 +16,11 @@
  * changes. The strip never widens what it is in: its width is its parent's
  * (contain: inline-size, styles.css).
  *
+ * `fit`: each tab only as wide as its words (owner, 2026-12-05: "can the tab
+ * just be the width it needs to be to show its text instead of spanning the
+ * whole width?"), and a little shorter, for the rows under the BAG's own
+ * tabs: OTHER LOOT's kinds, KEY ITEMS' MINE and FEED, BLUEPRINTS' lists.
+ *
  * Keyboard, as tabs are (WAI-ARIA tabs, choosing as focus moves): with a tab
  * focused, Left and Right go to the one beside it, Home and End to the ends.
  * Only the chosen tab is in the Tab order. With a mouse the keys are printed
@@ -40,6 +45,10 @@ interface Props<T extends string> {
   /** The prefix of each tab's id, `${idBase}-tab-${id}`; its panel is `${idBase}-panel`. */
   idBase: string
   className?: string
+  /** Each tab only as wide as its words (the BAG's sub-tabs), never stretched to fill the row. */
+  fit?: boolean
+  /** The id of the panel the tabs show, when it is not `${idBase}-panel` (one list under two rows of tabs). */
+  panelId?: string
 }
 
 /** Which ends of the strip have tabs past them. */
@@ -64,7 +73,7 @@ export function sidewaysBy(e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode'
   return e.deltaY * unit
 }
 
-export function TabStrip<T extends string>({ tabs, value, onChange, label, idBase, className }: Props<T>): JSX.Element {
+export function TabStrip<T extends string>({ tabs, value, onChange, label, idBase, className, fit = false, panelId }: Props<T>): JSX.Element {
   const strip = useRef<HTMLDivElement | null>(null)
   const buttons = useRef<Array<HTMLButtonElement | null>>([])
   const [edges, setEdges] = useState<Edges>('none')
@@ -118,7 +127,7 @@ export function TabStrip<T extends string>({ tabs, value, onChange, label, idBas
   }
 
   return (
-    <div className={className ? `tabstrip ${className}` : 'tabstrip'} data-edges={edges}>
+    <div className={['tabstrip', fit ? 'tabstrip--fit' : '', className ?? ''].filter(Boolean).join(' ')} data-edges={edges}>
       <div className="tabstrip__tabs" role="tablist" aria-label={label} ref={strip} onKeyDown={onKeyDown}>
         {tabs.map((t, i) => {
           const on = t.id === value
@@ -130,7 +139,7 @@ export function TabStrip<T extends string>({ tabs, value, onChange, label, idBas
               type="button"
               role="tab"
               aria-selected={on}
-              aria-controls={`${idBase}-panel`}
+              aria-controls={panelId ?? `${idBase}-panel`}
               tabIndex={on || (at < 0 && i === 0) ? 0 : -1}
               className={`tabstrip__tab${on ? ' is-on' : ''}`}
               onClick={() => onChange(t.id)}

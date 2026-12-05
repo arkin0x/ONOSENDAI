@@ -9,7 +9,7 @@
  * the folder chips the blueprint tool's prize picker has (hud/FolderChips.tsx). What a tap on a tile does follows why
  * the bag was opened (decision 1, ruled A; terrain/bagPlace.ts): opened for an empty slot, it EQUIPs into that slot
  * (store/useTerrain.ts toSlot, the same HeldEntry an EQUIP button sends) and the bag stays open; opened any other way,
- * it picks the tile, and the line over the tiles shows its PLACE and EQUIP n (terrain/BagPick.tsx).
+ * it picks the tile, and the line over the tiles has its EQUIP and PLACE (terrain/BagPick.tsx).
  * A tile held (or dragged with a mouse) and let go over a hotbar slot is EQUIP into that slot, by the same function
  * (terrain/bagDrag.ts).
  *
@@ -38,6 +38,7 @@ import { noteShardOrder, pickInBag, showSource, useBagOpen, type ShardsSource } 
 import { equipFromBag } from './bagPlace'
 import { useBagPanels } from './bagPanels'
 import { bagDragProps, useLifted } from './bagDrag'
+import { BagPick } from './BagPick'
 
 /** SHARDS' two chips, MINE then FEED. */
 export const SHARDS_SOURCES: ReadonlyArray<{ id: ShardsSource; word: string; title: string }> = [
@@ -64,7 +65,7 @@ export function shardToSlot(entry: HeldEntry, slot?: number): boolean {
   return equipFromBag('shards', entry, slot)
 }
 
-/** A tap on a tile: for a slot, EQUIP; otherwise pick it for PLACE and EQUIP n (terrain/BagPick.tsx). */
+/** A tap on a tile: for a slot, EQUIP; otherwise pick it for EQUIP and PLACE (terrain/BagPick.tsx). */
 export function tapShard(s: ShardModel, entry: HeldEntry): void {
   if (useBagOpen.getState().forSlot) { shardToSlot(entry); return }
   pickInBag({ tab: 'shards', key: s.id, name: s.name || 'Shard', entry })
@@ -104,6 +105,8 @@ export function BagShards(): JSX.Element {
         )}
         {!feed && list.length > 0 && <FolderChips value={folder} onChange={(f) => useBagOpen.setState({ folder: f })} rowClass="bagshards__chips" chipClass="bagshards__chip chamfered" />}
       </div>
+      {/* EQUIP and PLACE for the tile picked, right over the tiles (on FEED, what a tap there does). */}
+      <BagPick tab="shards" />
       {/* What scrolls: the tiles alone (or the feed), fading out at the bar's edge (styles.css .bagshards__scroll). */}
       <div className="bagshards__scroll">
         {feed

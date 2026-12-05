@@ -92,7 +92,7 @@ import { BagShards } from './BagShards'
 import { bagDragProps, escapeBagDrag, useBagDrag, useBagDragGuards, useLifted, type BagLoad } from './bagDrag'
 import { BagDragGhost } from './BagDragGhost'
 import { bagClosed, noteFilled, noteRefused, showTab, useBagOpen, type BagTab, type FillTab } from './bagOpen'
-import { BagPick } from './BagPick'
+import { pulseSlot } from './slotPulse'
 import { buildKey, closeBagByHand } from './openBag'
 import { useBagPanels, type LentTab } from './bagPanels'
 import { forgetSlotPick } from './SlotStrip'
@@ -317,33 +317,72 @@ function InventorySync(): JSX.Element {
 }
 
 /**
- * RESOURCES: the Quarry Charges, the blocks you carry, and where they are kept. A tap puts a block in the bag's slot;
- * a tile held (or dragged with a mouse) and let go over a hotbar slot puts it there, by the same function
+ * A section's heading in the bag (MINING's TOOLS and BLOCKS): its word and a thin line running on to the card's edge,
+ * in the house look. `status` stands at the line's end for a moment: why a tap did not go in a slot (a tool's slot,
+ * the hotbar still loading), in the heading's own height, so nothing under it moves.
+ */
+export function BagSection({ word, status }: { word: string; status?: string | null }): JSX.Element {
+  return (
+    <h3 className="bagsection" data-section={word.toLowerCase()}>
+      <span className="bagsection__word">{word}</span>
+      <span className="bagsection__rule" aria-hidden="true" />
+      {status !== undefined && <span className="bagsection__status" role="status">{status ?? ''}</span>}
+    </h3>
+  )
+}
+
+/** MINING's two sections. */
+export const MINING_TOOLS = 'TOOLS'
+export const MINING_BLOCKS = 'BLOCKS'
+
+/**
+ * MINING (owner, 2026-12-05 evening: "RESOURCES should be renamed MINING"; "The Compiler and Quarry Charge should
+ * always be at the top of the RESOURCES tab so you can put them into your hotbar again later"; "could use a nice
+ * separation between TOOLS and BLOCKS"): TOOLS, the Compiler and the Quarry Charges, always shown, on the hotbar or
+ * not; then BLOCKS, the blocks you carry; then where they are kept. A tap on a tool chooses the slot it keeps, a tap on
+ * a block puts it in the bag's slot, and the slot's outline closes in on it (terrain/SlotPulse.tsx). A block or the
+ * charges held (or dragged with a mouse) and let go over a hotbar slot goes there, by the same function
  * (terrain/bagDrag.ts).
  */
 function BagResources(): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
   const kinds = Object.entries(inv.counts).map(([id, n]) => [Number(id), n] as const).filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0])
-  const target = inv.slot + 1
   const chargesUp = useLifted((l) => l.kind === 'charges')
   const liftedBlock = useBagDrag((d) => (d.phase === 'dragging' && d.load?.kind === 'block' ? d.load.id : null))
+  const refusal = useBagOpen((s) => s.refusal)
+  const compiler = !!inv.compiler
+  const charges = inv.charges !== undefined
+  const tools = compiler || charges
   return (
     <>
-      {inv.charges !== undefined && (
-        <div className="terrain-sheet__grid terrain-sheet__grid--tools">
-          <button className={`terrain-kind terrain-kind--quarry${inv.charges === 0 ? ' is-out' : ''}${isQuarry(inv.hotbar[inv.slot]) ? ' is-on' : ''}${chargesUp ? ' is-lifted' : ''}`} disabled={inv.charges === 0} onClick={() => chooseCharges()} {...bagDragProps(inv.charges === 0 ? null : CHARGES, chooseCharges, () => chooseCharges())} aria-label={`Quarry Charges, ${inv.charges}: choose them`}>
-            <Chamfer size={64}><img className="terrain-kind__charge" src={quarryIcon} alt="" aria-hidden draggable={false} /></Chamfer>
-            <span className="terrain-kind__name">Quarry Charge</span>
-            <span className="terrain-kind__count">{inv.charges}</span>
-          </button>
-        </div>
+      {tools && (
+        <>
+          <BagSection word={MINING_TOOLS} status={refusal} />
+          <div className="terrain-sheet__grid terrain-sheet__grid--tools">
+            {compiler && (
+              <button className={`terrain-kind terrain-kind--compiler${isCompiler(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => chooseCompiler()} aria-label="The Compiler: choose it">
+                <Chamfer size={64}><Hammer className="terrain-kind__tool" size={30} strokeWidth={1.75} aria-hidden /></Chamfer>
+                <span className="terrain-kind__name">Compiler</span>
+                <span className="terrain-kind__count" aria-hidden="true">{'\u00a0'}</span>
+              </button>
+            )}
+            {charges && (
+              <button className={`terrain-kind terrain-kind--quarry${inv.charges === 0 ? ' is-out' : ''}${isQuarry(inv.hotbar[inv.slot]) ? ' is-on' : ''}${chargesUp ? ' is-lifted' : ''}`} disabled={inv.charges === 0} onClick={() => chooseCharges()} {...bagDragProps(inv.charges === 0 ? null : CHARGES, chooseCharges, () => chooseCharges())} aria-label={`Quarry Charges, ${inv.charges}: choose them`}>
+                <Chamfer size={64}><img className="terrain-kind__charge" src={quarryIcon} alt="" aria-hidden draggable={false} /></Chamfer>
+                <span className="terrain-kind__name">Quarry Charge</span>
+                <span className="terrain-kind__count">{inv.charges}</span>
+              </button>
+            )}
+          </div>
+        </>
       )}
+      <BagSection word={MINING_BLOCKS} status={tools ? undefined : refusal} />
       {kinds.length === 0
         ? <p className="terrain-sheet__empty">Nothing yet: mine a block to carry it.</p>
         : (
           <div className="terrain-sheet__grid">
             {kinds.map(([id, n]) => (
-              <button key={id} className={`terrain-kind${inv.hotbar[inv.slot] === id ? ' is-on' : ''}${liftedBlock === id ? ' is-lifted' : ''}`} onClick={() => blockToSlot(id)} {...bagDragProps({ kind: 'block', id }, (at) => blockToSlot(id, at), () => blockToSlot(id))} aria-label={`${blockName(id)}, ${n}: equip in slot ${target}`}>
+              <button key={id} className={`terrain-kind${inv.hotbar[inv.slot] === id ? ' is-on' : ''}${liftedBlock === id ? ' is-lifted' : ''}`} onClick={() => blockToSlot(id)} {...bagDragProps({ kind: 'block', id }, (at) => blockToSlot(id, at), () => blockToSlot(id))} aria-label={`${blockName(id)}, ${n}: equip it`}>
                 <Chamfer size={64}><Swatch id={id} size={34} /></Chamfer>
                 <span className="terrain-kind__name">{blockName(id)}</span>
                 <span className="terrain-kind__count">{n}</span>
@@ -366,22 +405,19 @@ function lent(tab: LentTab): () => JSX.Element | null {
 
 /**
  * The bag's tabs, as data (owner, 2026-12-03 and 2026-12-05; unified BAG plan, PR 5 and PR 6): what you have, then
- * what you can make, in one row of five worded tabs that fits a 360px phone, each as wide as its word needs: the
- * blocks, the shards, the items, the blueprints, and MAKE (hud/BagMake.tsx). The first four fill a slot (`fills`), and
- * the line over their list says how (terrain/BagPick.tsx); MAKE has its own line.
+ * what you can make, in one row of five worded tabs that fits a 360px phone, each as wide as its word needs. Their
+ * order is the owner's (2026-12-05 evening: "So, MINING, BLUEPRINTS, SHARDS, ITEMS"), MAKE (hud/BagMake.tsx) last:
+ * the blocks and tools (MINING; its id stays 'resources', never shown), the blueprints, the shards, the items. The
+ * first four fill a slot (`fills`): SHARDS, ITEMS and BLUEPRINTS draw EQUIP and PLACE over their list
+ * (terrain/BagPick.tsx), and MINING's tap equips.
  */
 export const BAG_TABS: ReadonlyArray<{ id: FillTab | 'make'; word: string; Panel: () => JSX.Element | null; fills: boolean }> = [
-  { id: 'resources', word: 'RESOURCES', Panel: BagResources, fills: true },
+  { id: 'resources', word: 'MINING', Panel: BagResources, fills: true },
+  { id: 'blueprints', word: 'BLUEPRINTS', Panel: lent('blueprints'), fills: true },
   { id: 'shards', word: 'SHARDS', Panel: BagShards, fills: true },
   { id: 'items', word: 'ITEMS', Panel: lent('items'), fills: true },
-  { id: 'blueprints', word: 'BLUEPRINTS', Panel: lent('blueprints'), fills: true },
   { id: 'make', word: 'MAKE', Panel: lent('make'), fills: false },
 ]
-
-/** Whether a tab fills a slot (its line is terrain/BagPick.tsx's). */
-function fillTab(tab: BagTab): FillTab | null {
-  return BAG_TABS.find((t) => t.id === tab && t.fills)?.id as FillTab | undefined ?? null
-}
 
 /**
  * The block settings few will need, the Crew and the builder key, as two icon tabs on the title line beside the ✕ (the
@@ -401,7 +437,7 @@ export function InventorySheet(): JSX.Element | null {
 
 /**
  * A block into the bag's slot (the chosen one), or into `slot` (the one it was dropped on: terrain/bagDrag.ts); a slot
- * that took it remembers RESOURCES as the tab that fills (terrain/bagOpen.ts).
+ * that took it remembers MINING as the tab that fills (terrain/bagOpen.ts).
  */
 function blockToSlot(id: number, slot?: number): void {
   const st = useTerrain.getState()
@@ -414,8 +450,8 @@ function blockToSlot(id: number, slot?: number): void {
 const CHARGES: BagLoad = { kind: 'charges' }
 
 /**
- * The Quarry Charges' tile: their own slot is chosen (they keep it). Dropped on another slot (terrain/bagDrag.ts), the
- * line over the tiles says they keep theirs, and nothing changes.
+ * The Quarry Charges' tile: their own slot is chosen (they keep it), and its outline closes in on it. Dropped on
+ * another slot (terrain/bagDrag.ts), MINING's heading says they keep theirs, and nothing changes.
  */
 function chooseCharges(slot?: number): void {
   const st = useTerrain.getState()
@@ -423,11 +459,23 @@ function chooseCharges(slot?: number): void {
   if (at < 0) return
   if (slot !== undefined && slot !== at) { noteRefused(`The Quarry Charges keep slot ${at + 1}.`); return }
   st.selectSlot(at)
+  noteRefused(null)
+  pulseSlot(at)
+}
+
+/** The Compiler's tile: the slot it keeps is chosen, and its outline closes in on it. */
+function chooseCompiler(): void {
+  const st = useTerrain.getState()
+  const at = st.inventory.hotbar.findIndex(isCompiler)
+  if (at < 0) return
+  st.selectSlot(at)
+  noteRefused(null)
+  pulseSlot(at)
 }
 
 /**
- * The bag, open: the title line (BAG, CREW and ADVANCED, the ✕), the four tabs and the tab shown under the line over
- * its list. The card keeps its height whichever tab is shown (styles.css), so nothing jumps. It opens on RESOURCES, or
+ * The bag, open: the title line (BAG, CREW and ADVANCED, the ✕), the five tabs and the tab shown, its own sub-tabs
+ * first, right under them. The card keeps its height whichever tab is shown (styles.css), so nothing jumps. It opens on MINING, or
  * for an empty slot tapped on the tab last used to fill one, or from the menu on ITEMS or BLUEPRINTS
  * (terrain/bagOpen.ts). While it is open nothing of the HUD shows but the hotbar, which stays on top, under the card
  * (styles.css .app--bag): the bag's row of slots.
@@ -458,14 +506,13 @@ function BagCard(): JSX.Element {
     if (top > 0) { const el = listScroller(body.current); if (el) el.scrollTop = top }
   }, [])
   const shown = BAG_TABS.find((t) => t.id === tab)
-  const fill = fillTab(tab)
   const Panel = shown?.Panel ?? BAG_SETTINGS.find((t) => t.id === tab)?.Panel ?? BagResources
   return (
     <div className="terrain-sheet" role="dialog" aria-modal="true" aria-label="Bag" onPointerDown={(e) => { if (e.target === e.currentTarget) closeBagByHand() }}>
       <div className="terrain-sheet__card terrain-sheet__card--bag">
         <div className="terrain-sheet__head">
           <Backpack size={16} strokeWidth={2} aria-hidden />
-          {/* BAG over its tabs, so RESOURCES is not said twice (review of #1097). */}
+          {/* BAG over its tabs, so MINING is not said twice (review of #1097). */}
           <h2>BAG</h2>
           <span className="terrain-sheet__icontabs" role="tablist" aria-label="Bag settings">
             {BAG_SETTINGS.map(({ id, word, Icon }) => (
@@ -488,7 +535,6 @@ function BagCard(): JSX.Element {
         </div>
         {/* What scrolls, under a title line and tabs that stay: the card's frame and fill stand still around it. */}
         <div ref={body} className={`terrain-sheet__body terrain-sheet__body--${tab}`} role="tabpanel" onScrollCapture={(e) => { if (e.target === listScroller(body.current)) useBagOpen.setState({ scroll: (e.target as HTMLElement).scrollTop }) }}>
-          {fill && <BagPick tab={fill} />}
           <Panel />
         </div>
       </div>

@@ -1082,7 +1082,7 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
     nextSeq: 1, db: null, version: 0, ready: Promise.resolve(), kept: 'loading',
   }
   // Another identity's field (or the first): the inventory in memory starts empty before the read, so the identity
-  // before's counts never show for this one, in the bag or in ITEMS' RESOURCES, even when the read fails ('memory').
+  // before's counts never show for this one, in the bag or in ITEMS' MINING, even when the read fails ('memory').
   // The same identity's new field (another plane, far away) keeps it: with no storage it is this visit's only copy.
   if (terrainSession?.owner !== owner) useTerrain.setState({ inventory: emptyInventory() })
   s.ready = (async () => {

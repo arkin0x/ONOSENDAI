@@ -51,7 +51,7 @@ export type ShardsSource = 'mine' | 'feed'
 /** A tab a placement can start from, and so come back to: the tabs that fill a slot, and MAKE. */
 export type PlaceTab = FillTab | 'make'
 
-/** A tile or row picked (not for a slot): what PLACE and EQUIP n act on, or why it cannot be placed. */
+/** A tile or row picked (not for a slot): what EQUIP and PLACE act on, or why it cannot be placed. */
 export interface BagPick {
   tab: FillTab
   /** Its key in the list (a shard's id, an item's id, a blueprint's row key). */
@@ -100,7 +100,7 @@ interface BagOpen {
   source: ShardsSource
   /** A row the menu's tile was tapped for: lit, scrolled to and picked once, then forgotten. */
   focus: string | null
-  /** What is picked, for PLACE and EQUIP n; null for nothing. */
+  /** What is picked, for EQUIP and PLACE; null for nothing. */
   pick: BagPick | null
   /** Why the last tap did not go in a slot, for a moment; null otherwise. */
   refusal: string | null

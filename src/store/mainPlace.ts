@@ -11,7 +11,8 @@
  * rides, so the placement never moves it: the aim is useCyberspace `placeAim`, which everything that reads the build
  * cursor reads first (lib/buildCursor.ts buildAt). While the cards are up it follows the cross as you look round
  * (scene/TerrainLayer.tsx followAim), except while it is being sent, or for a seed, whose height SEED measured for
- * the spot it was composed at.
+ * the spot it was composed at, or once the MOVE card's six arrows (or NEAR and FAR) stepped it: it stays where they
+ * put it until the cards close (store/cursorStep.ts).
  *
  * With a mouse the capture is let go while the cards are up, so they can be used, and taken back when they close
  * (closing them was a press, the gesture a browser asks for). PLACE (E, or the PLACE button) while they are up
@@ -33,6 +34,7 @@ import { headNow, offsetOf, terrainSession } from './useTerrain'
 import { cellAt, mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
 import { bodyCells } from '../lib/terrain/airPlace'
 import { freeMouse, mouseLocked, recapture, recaptureSoon } from '../hooks/useMouseLock'
+import { aimHeld, releaseAim } from './cursorStep'
 
 /** Whether the cards are up over MAIN now (or SEED's composer, opened from MAIN's PLACE, before them). */
 export function mainPlacing(s: { placeAim: Position | null } = useCyberspace.getState()): boolean {
@@ -65,6 +67,7 @@ export function beginMainPlacing(): string | null {
   if (useCyberspace.getState().placeAim === null) {
     const at = mainAim()
     if ('refused' in at) return at.refused
+    releaseAim()
     useCyberspace.setState({ placeAim: at })
   }
   releaseMouse()
@@ -94,6 +97,7 @@ export function acrossSwap(swap: () => void): void {
 
 /** The cards are gone from MAIN: the aim goes, and a mouse captured before them is taken back (not mid-swap). */
 export function endMainPlacing(): void {
+  releaseAim()
   if (useCyberspace.getState().placeAim !== null) useCyberspace.setState({ placeAim: null })
   if (swapping || !wasLocked) return
   wasLocked = false
@@ -107,10 +111,13 @@ export function pressPlaced(): void {
   if (main && !main.disabled) main.click()
 }
 
-/** Whether the aim should follow the cross now: not while it is being sent, nor for a seed (its height was measured for its spot). */
+/**
+ * Whether the aim should follow the cross now: not while it is being sent, nor for a seed (its height was measured for
+ * its spot), nor once the MOVE card's arrows stepped it (store/cursorStep.ts aimHeld: it stays where they put it).
+ */
 export function aimFollows(): boolean {
   const sh = useShards.getState()
-  return sh.pending !== null && sh.deployStatus !== 'working' && sh.pending.type !== 'seed'
+  return sh.pending !== null && sh.deployStatus !== 'working' && sh.pending.type !== 'seed' && !aimHeld()
 }
 
 /** The aim onto `at`, when it moved. */

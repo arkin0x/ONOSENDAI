@@ -130,7 +130,7 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => { await browser?.close() })
 
-type Measured = { boxes: Box[]; rowLeft: number; barLeft: number; plates: Record<string, Box | undefined>; cards: { act: Box[]; steps: Box[]; eye: Box | null; local: Array<Box & { shown: boolean }>; faces: Array<{ name: string; spill: number; controls: boolean }>; spill: [number, number] } | null }
+type Measured = { boxes: Box[]; rowLeft: number; barLeft: number; plates: Record<string, Box | undefined>; cards: { act: Box[]; steps: Box[]; moves: Array<Box & { inCard: boolean }>; eye: Box | null; local: Array<Box & { shown: boolean }>; faces: Array<{ name: string; spill: number; controls: boolean }>; spill: [number, number] } | null }
 
 /** Every part of VIEW's bottom on screen, the row's plates, and the row's and the hotbar's left edges. */
 async function measure(width: number, height: number, touch: boolean, menu: boolean, html: string = markup): Promise<Measured> {
@@ -171,6 +171,11 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
     const cards = deck ? {
       act: [...deck.querySelectorAll('.deploybar__deploy, .deploybar__cancel')].map((e) => box(e, String(e.className).split(' ')[0])),
       steps: [...deck.querySelectorAll('.dcard__step')].map((e) => box(e, 'a step key')),
+      // The MOVE card's six arrows (NUDGE's, while it stands down), each in its own card's box.
+      moves: [...deck.querySelectorAll('.dmove__key')].map((e) => {
+        const c = e.closest('.dcard')!.getBoundingClientRect()
+        return { ...box(e, `arrow ${(e as HTMLElement).dataset.cell}`), inCard: e.getBoundingClientRect().left >= c.left - 0.5 && e.getBoundingClientRect().right <= c.right + 0.5 && e.getBoundingClientRect().top >= c.top - 0.5 && e.getBoundingClientRect().bottom <= c.bottom + 0.5 }
+      }),
       // What is being placed, and LOCAL (nothing published) when it is: drawn, whatever the room (review of #1109, round 8).
       eye: (() => { const e = deck.querySelector('.deploybar__eye'); return e ? box(e, 'the item\'s icon') : null })(),
       local: [...deck.querySelectorAll('.deploybar__local')].map((e) => ({ ...box(e, 'LOCAL'), shown: getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden' })),
@@ -268,8 +273,9 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
     }, 30_000)
   }
 
-  // Placing in VIEW (review of #1109, rounds 3 to 5): the hotbar stands down, and NUDGE's row (NUDGE, SCAN), the row
-  // and MENU stay exactly where they stood; the cards stand on nothing, clear of the top, whole. A grid of phones on
+  // Placing in VIEW (review of #1109, rounds 3 to 5): the hotbar stands down, and the row and MENU stay exactly where
+  // they stood; NUDGE and SCAN stand down (owner, 2026-12-05), and the cards stand just over the row, on nothing, clear
+  // of the top, whole, the MOVE card's six arrows with them. A grid of phones on
   // their side (640 to 932 wide, 360 to 430 tall) with a finger and a mouse, phones upright, and desktops short and
   // tall with the menu's columns shut and open.
   const placingCases: Array<[string, number, number, boolean, boolean]> = []
@@ -308,12 +314,19 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       const deck = named(boxes, 'the cards')!
       expect(deck).toBeDefined()
       expect(named(boxes, 'slot 1')).toBeUndefined()
-      for (const n of ['NUDGE', 'SCAN', 'touchops__cancel', 'touchops__commit', 'MENU', 'star']) {
+      for (const n of ['touchops__cancel', 'touchops__commit', 'MENU', 'star']) {
         const a = named(before.boxes, n), b = named(boxes, n)
         expect(b, n).toBeDefined()
         expect(Math.abs(b!.t - a!.t), `${n} moved`).toBeLessThanOrEqual(0.5)
         expect(Math.abs(b!.l - a!.l), `${n} moved`).toBeLessThanOrEqual(0.5)
       }
+      // NUDGE and SCAN stand down while the cards are up (owner, 2026-12-05: "scan goes away during hide overlay"; the MOVE
+      // card holds NUDGE's arrows), and the cards stand the house 8px over the row, the row's width.
+      expect(named(boxes, 'NUDGE')).toBeUndefined()
+      expect(named(boxes, 'SCAN')).toBeUndefined()
+      const rowTop = Math.min(...['touchops__cancel', 'touchops__commit', 'MENU', 'star'].map((n) => named(boxes, n)!.t))
+      expect(rowTop - deck.b, 'the gap under the cards').toBeGreaterThanOrEqual(4)
+      expect(rowTop - deck.b, 'the gap under the cards').toBeLessThanOrEqual(12)
       expect(overlaps(boxes)).toEqual([])
       expect(outside(boxes, w, menu)).toEqual([])
       for (const corner of topCorners(w)) expect(overlaps([deck, corner])).toEqual([])
@@ -331,6 +344,13 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
         expect(b.r - b.l, 'a step key wide').toBeGreaterThanOrEqual(36)
         expect(b.b - b.t, 'a step key tall').toBeGreaterThanOrEqual(36)
       }
+      expect(cards!.moves.map((m) => m.name)).toEqual(['away', 'up', 'toward', 'left', 'down', 'right'].map((c) => `arrow ${c}`))
+      for (const m of cards!.moves) {
+        expect(m.inCard, `${m.name} inside its card`).toBe(true)
+        expect(m.r - m.l, `${m.name} wide`).toBeGreaterThanOrEqual(36)
+        expect(m.b - m.t, `${m.name} tall`).toBeGreaterThanOrEqual(36)
+      }
+      expect(overlaps(cards!.moves), 'the arrows apart').toEqual([])
       expect(cards!.spill[0], 'nothing clipped across').toBeLessThanOrEqual(1)
       expect(cards!.spill[1], 'nothing clipped down').toBeLessThanOrEqual(1)
       // The item's icon and LOCAL in view in the cards, at every size (review of #1109, round 8: under 202px of cards

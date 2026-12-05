@@ -1,0 +1,233 @@
+/**
+ * hideCardsLayout.test.tsx - the placing cards measured in a real browser with the app's own stylesheet (owner,
+ * 2026-12-05: "scan goes away during hide overlay", "shore up extra space under hide overlay", the MOVE card with "all 6
+ * degrees of movement like the nudge buttons", and "if i press the person button, the old controls and layout return").
+ *
+ * The cards up in MAIN (over MAIN, store/mainPlace.ts: TouchControls and TerrainView, the cards docked over the hotbar
+ * as DeployBar useMainDock docks them) and in VIEW (VIEW's placing session: TouchControls, ViewHotbar, the fly buttons),
+ * a shard lined up, at 412x915, 360x800 and 390x844 with a finger, 844x390 with a finger and 1280x800 with a mouse:
+ *   - no SCAN and no NUDGE;
+ *   - the cards stand the house 8px over what is under them (the hotbar in MAIN, the row in VIEW), 12px at the most;
+ *   - the MOVE card is first and holds the six arrows, in NUDGE's order, each at least 36px, inside the card, none over
+ *     another, with NEAR, FAR and the distance; no card spills;
+ *   - in VIEW the return button stands on the row with its undo arrow; after it (VIEW stays: hideCards.test.tsx) the
+ *     same markup is drawn, so the same cards and layout stay.
+ *
+ * Nothing is fetched: the page is set from a string. With HIDECARDS_SHOTS=1 each case is also saved as a picture in
+ * onosendai/hide-cards/shots/layout-*.png. Skipped, saying so, where Playwright's Chromium is not installed.
+ */
+
+import 'fake-indexeddb/auto'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
+import { chromium, type Browser } from 'playwright'
+
+vi.hoisted(() => {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage ??= { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, String(v)) }, removeItem: (k: string) => { mem.delete(k) }, clear: () => { mem.clear() } }
+  ;(globalThis as { WebSocket?: unknown }).WebSocket = class { static OPEN = 1; readyState = 0; send(): void {} close(): void {} addEventListener(): void {} removeEventListener(): void {} }
+  ;(globalThis as { window?: unknown }).window ??= globalThis
+})
+vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+// Nothing here may reach a relay.
+vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), relaySet: () => ['wss://relay.test'] }))
+vi.mock('../../lib/chains', async (o) => ({ ...(await o<typeof import('../../lib/chains')>()), fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async () => []), watchAuthor: vi.fn(() => () => {}) }))
+// The held things are WebGL canvases of their own: not drawn here.
+vi.mock('../../terrain/HeldCompiler', () => ({ HeldCompiler: () => null }))
+vi.mock('../../terrain/HeldCharge', async (o) => ({ ...(await o<typeof import('../../terrain/HeldCharge')>()), HeldCharge: () => null }))
+// A server render reads a zustand store's initial state; here each hook reads the live state.
+vi.mock('zustand', async (importOriginal) => {
+  const real = await importOriginal<typeof import('zustand')>()
+  const live = (init: Parameters<typeof real.create>[0]) => { const hook = real.create(init); return Object.assign((sel: (s: unknown) => unknown = (x) => x) => sel(hook.getState()), hook) }
+  return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
+})
+
+import { TouchControls } from '../TouchControls'
+import { DeployBar, MAIN_DOCK_GAP } from '../DeployBar'
+import { ViewFlyButtons } from '../ViewFlyButtons'
+import { ViewHotbar } from '../../terrain/Hotbar'
+import { TerrainView } from '../../terrain/TerrainView'
+import { HINT_DONE, useTerrain } from '../../store/useTerrain'
+import { useCyberspace } from '../../store/useCyberspace'
+import { useBuilder } from '../../store/useBuilder'
+import { useShards } from '../../store/useShards'
+import { useWorkshop } from '../../store/useWorkshop'
+import { useNewcomer } from '../../newcomer/useNewcomer'
+import { useViewToggle } from '../../store/viewToggle'
+import { recall } from '../../store/padMode'
+import { endMainPlacing } from '../../store/mainPlace'
+import { placeSpawn } from '../../store/fixtures/placeSpawn'
+import { emptyInventory } from '../../lib/terrain/terrainDb'
+
+const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
+const CHAMFER = readFileSync(fileURLToPath(new URL('../ui/chamfer.css', import.meta.url)), 'utf8')
+const HAVE_CHROMIUM = (() => { try { return existsSync(chromium.executablePath()) } catch { return false } })()
+if (!HAVE_CHROMIUM) console.warn('hideCardsLayout: Playwright Chromium is not installed here; the placing cards layout test is skipped')
+const SHOTS = process.env.HIDECARDS_SHOTS === '1' ? '/data/Sync/agents/claude/onosendai/hide-cards/shots' : null
+
+const page = (body: string): string => '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
+  + `<style>${CHAMFER}\n${CSS}\nbody{background:linear-gradient(160deg,#0a2a3a,#03070c)}</style></head><body><div class="app">`
+  + '<button type="button" class="hamburger-menu" aria-label="Show panels"><span class="hamburger-menu__bars"></span></button>'
+  + `${body}</div></body></html>`
+
+let browser: Browser | null = null
+const scenes: Record<'main' | 'view' | 'viewAfterReturn', string> = { main: '', view: '', viewAfterReturn: '' }
+
+beforeAll(async () => {
+  await placeSpawn()
+  useNewcomer.setState({ record: { seen: [] } })
+  useCyberspace.setState({ live: false })
+  useWorkshop.setState({ shards: [{ id: 'lantern-1', name: 'Lantern', unit: 0, extent: 4, mode: 'solid', vertices: [{ p: [0, 0, 0], c: [1, 1, 1] }, { p: [1, 0, 0], c: [1, 1, 1] }, { p: [0, 1, 0], c: [1, 1, 1] }], faces: [[0, 1, 2]], up: false, spin: 0 } as never] })
+  const inv = { ...emptyInventory(), counts: { 1: 12, 5: 4 }, hotbar: [1, 5, 0, 0, 0, 0, 0, 0, 0], held: [null, null, null, { kind: 'shard' as const, id: 'lantern-1', name: 'Lantern' }, null, null, null, null, null], slot: 3 }
+  // MAIN, walking, the cards up over it at an aim three cells off.
+  useCyberspace.setState({ walking: true })
+  useTerrain.setState({ active: true, loading: false, sheet: false, hint: HINT_DONE, inventory: inv })
+  const p = useCyberspace.getState().position
+  useCyberspace.setState({ placeAim: { x: p.x + 3n, y: p.y, z: p.z } })
+  useShards.getState().startDeployShard('lantern-1')
+  if (useShards.getState().pending?.type !== 'shard') throw new Error('MAIN: nothing lined up')
+  scenes.main = [TouchControls, TerrainView].map((c) => renderToString(createElement(c))).join('') + renderToString(createElement(DeployBar, { pad: true }))
+  useShards.getState().cancelDeploy()
+  endMainPlacing()
+  // VIEW opened from MAIN, the cursor three cells off, the same shard lined up: VIEW's placing session.
+  useTerrain.setState({ active: false })
+  useCyberspace.setState({ walking: false })
+  useCyberspace.getState().cancel()
+  useCyberspace.getState().viewHere()
+  useViewToggle.setState({ fromMain: true })
+  const c = useCyberspace.getState().cursor
+  useCyberspace.setState({ cursor: { ...c, x: c.x + 3n } })
+  useShards.getState().startDeployShard('lantern-1')
+  if (!useBuilder.getState().active || !useBuilder.getState().quiet) throw new Error('VIEW: the placement is not a quiet session')
+  const view = (): string => [TouchControls, ViewHotbar, ViewFlyButtons].map((k) => renderToString(createElement(k))).join('') + renderToString(createElement(DeployBar, { pad: true }))
+  scenes.view = view()
+  // The return button pressed: the ghost home, VIEW and the cards staying.
+  recall()
+  scenes.viewAfterReturn = view()
+  useShards.getState().cancelDeploy()
+  useBuilder.getState().exit()
+  if (HAVE_CHROMIUM) browser = await chromium.launch()
+}, 90_000)
+afterAll(async () => { await browser?.close() })
+
+type Box = { name: string; l: number; t: number; r: number; b: number }
+type Measured = {
+  scan: boolean; nudge: boolean; cards: Box | null; under: Box | null; recallIcon: string | null; first: string | null
+  moves: Array<Box & { inCard: boolean }>; near: boolean; far: boolean; away: boolean; spill: number[]; layout: Box[]
+}
+
+async function measure(scene: keyof typeof scenes, w: number, h: number, touch: boolean, shot: string | null): Promise<Measured> {
+  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
+  const tab = await ctx.newPage()
+  await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+  await tab.setContent(page(scenes[scene]))
+  const out = await tab.evaluate(({ main, gap }) => {
+    const bar = document.querySelector('.deploybar') as HTMLElement | null
+    // Over MAIN the cards dock over the hotbar by its measured top, as DeployBar useMainDock docks them.
+    if (main && bar) {
+      const hot = document.querySelector('.terrainview .terrain-hotbar')!.getBoundingClientRect()
+      const bottom = Math.round(window.innerHeight - hot.top + gap)
+      bar.style.bottom = `${bottom}px`
+      bar.style.setProperty('--main-dock', `${bottom}px`)
+    }
+    const box = (e: Element, name: string): Box => { const r = e.getBoundingClientRect(); return { name, l: r.left, t: r.top, r: r.right, b: r.bottom } }
+    const shown = (e: Element | null): boolean => { if (!e) return false; const cs = getComputedStyle(e); const r = e.getBoundingClientRect(); return cs.visibility !== 'hidden' && cs.display !== 'none' && r.width > 0 && r.height > 0 }
+    const cards = bar ? box(bar, 'the cards') : null
+    // What stands under the cards: the hotbar in MAIN, the row in VIEW (the nearest top of anything shown below them).
+    let under: Box | null = null
+    if (cards) {
+      for (const e of document.querySelectorAll('.terrain-hotbar .terrain-slot, .terraindock__btn, .terraindock__plate, .touchops > button, .viewstar, .hamburger-menu')) {
+        if (!shown(e)) continue
+        const b = box(e, String((e as HTMLElement).className).split(' ')[0])
+        if (b.t >= cards.b - 1 && b.r > cards.l && b.l < cards.r && (under === null || b.t < under.t)) under = b
+      }
+    }
+    const first = bar?.querySelector('.dcard')
+    const moves = [...(bar?.querySelectorAll('.dmove__key') ?? [])].map((e) => {
+      const c = e.closest('.dcard')!.getBoundingClientRect(); const r = e.getBoundingClientRect()
+      return { ...box(e, `arrow ${(e as HTMLElement).dataset.cell}`), inCard: r.left >= c.left - 0.5 && r.right <= c.right + 0.5 && r.top >= c.top - 0.5 && r.bottom <= c.bottom + 0.5 }
+    })
+    const reach = bar?.querySelector('.dcard--moves')
+    return {
+      scan: shown(document.querySelector('.scanvisor')),
+      nudge: shown(document.querySelector('.nudgebtn')),
+      cards,
+      under,
+      recallIcon: document.querySelector('.touchops__cancel svg')?.getAttribute('class') ?? null,
+      first: first?.getAttribute('aria-label') ?? null,
+      moves,
+      near: shown(reach?.querySelector('.dmove__near') ?? null),
+      far: shown(reach?.querySelector('.dmove__far') ?? null),
+      away: (reach?.textContent ?? '').includes('GIBSONS AWAY'),
+      // How far each card's parts run past its own clipped box.
+      spill: [...(bar?.querySelectorAll('.dcard') ?? [])].map((c) => { const r = c.getBoundingClientRect(); return Math.max(0, ...[...c.querySelectorAll('*')].filter((k) => k.getBoundingClientRect().height > 0 && getComputedStyle(k).display !== 'none').map((k) => k.getBoundingClientRect().bottom - r.bottom)) }),
+      // The whole layout, to compare after the return button.
+      layout: [...document.querySelectorAll('.deploybar, .dcard--moves, .touchops > button, .terraindock__plate, .terrain-slot')].filter(shown).map((e) => box(e, String((e as HTMLElement).className).split(' ')[0])),
+    }
+  }, { main: scene === 'main', gap: MAIN_DOCK_GAP })
+  if (shot) { mkdirSync(SHOTS!, { recursive: true }); await tab.screenshot({ path: `${SHOTS}/layout-${shot}.png` }) }
+  await ctx.close()
+  return out
+}
+
+/** Each pair of boxes that overlap by more than a hairline. */
+function overlaps(boxes: Box[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i], b = boxes[j]
+      if (Math.min(a.r, b.r) - Math.max(a.l, b.l) > 0.5 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 0.5) out.push(`${a.name} x ${b.name}`)
+    }
+  }
+  return out
+}
+
+describe.skipIf(!HAVE_CHROMIUM)('the placing cards in a real browser, in MAIN and in VIEW', () => {
+  const sizes: Array<[string, number, number, boolean]> = [
+    ['412x915 touch', 412, 915, true],
+    ['360x800 touch', 360, 800, true],
+    ['390x844 touch', 390, 844, true],
+    ['844x390 touch', 844, 390, true],
+    ['1280x800 mouse', 1280, 800, false],
+  ]
+  for (const scene of ['main', 'view'] as const) {
+    for (const [name, w, h, touch] of sizes) {
+      it(`${scene.toUpperCase()}, ${name}: no SCAN, no NUDGE, the cards just over the ${scene === 'main' ? 'hotbar' : 'row'}, MOVE first with its six arrows whole`, async () => {
+        const m = await measure(scene, w, h, touch, SHOTS ? `${scene}-${w}x${h}` : null)
+        expect(m.scan, 'SCAN').toBe(false)
+        expect(m.nudge, 'NUDGE').toBe(false)
+        expect(m.cards).not.toBeNull()
+        expect(m.under, 'something under the cards').not.toBeNull()
+        const gap = m.under!.t - m.cards!.b
+        expect(gap, `the gap over ${m.under!.name}`).toBeGreaterThanOrEqual(4)
+        expect(gap, `the gap over ${m.under!.name}`).toBeLessThanOrEqual(12)
+        expect(m.cards!.l).toBeGreaterThanOrEqual(-0.5)
+        expect(m.cards!.r).toBeLessThanOrEqual(w + 0.5)
+        // Clear of the toast at the top left (80px) and inside the screen.
+        expect(m.cards!.t, 'the cards\' top').toBeGreaterThanOrEqual(80)
+        expect(m.first).toMatch(/^MOVE, 1 of /)
+        expect(m.moves.map((x) => x.name)).toEqual(['away', 'up', 'toward', 'left', 'down', 'right'].map((c) => `arrow ${c}`))
+        for (const k of m.moves) {
+          expect(k.inCard, `${k.name} inside the card`).toBe(true)
+          expect(k.r - k.l, `${k.name} wide`).toBeGreaterThanOrEqual(36)
+          expect(k.b - k.t, `${k.name} tall`).toBeGreaterThanOrEqual(36)
+        }
+        expect(overlaps(m.moves)).toEqual([])
+        expect(m.near && m.far && m.away, 'NEAR, FAR and the distance').toBe(true)
+        for (const s of m.spill) expect(s, 'nothing clipped under a card').toBeLessThanOrEqual(1)
+        if (scene === 'view') expect(m.recallIcon ?? '', 'the return button wears the undo arrow').toContain('lucide-undo')
+      }, 30_000)
+    }
+  }
+  for (const [name, w, h, touch] of sizes) {
+    it(`VIEW, ${name}: the return button keeps the same cards and the same layout`, async () => {
+      const before = await measure('view', w, h, touch, null)
+      const after = await measure('viewAfterReturn', w, h, touch, SHOTS ? `view-${w}x${h}-after-return` : null)
+      expect(after.layout).toEqual(before.layout)
+      expect(after.nudge || after.scan).toBe(false)
+    }, 30_000)
+  }
+})

@@ -2696,18 +2696,40 @@ select.avatars__input option:checked {
 /* The card's gap spaces the EXPLAIN pill like everything else in it. */
 .cashucard .explain { margin-top: 0; }
 
-/* HIDE CASHU (hud/CashuCompose.tsx): the token box, the card for what it holds, the note. Nothing moves as the token is
- * read: the head keeps the amount's height, the line four lines, the line under the note one. */
-.cashucompose__token { word-break: break-all; }
+/* HIDE CASHU (hud/CashuCompose.tsx). The window keeps to what shows of the screen (StashModals Shell fitKeyboard: the
+ * overlay follows the visual viewport above a phone's keyboard): its head and the CANCEL / PLACE row stay, and the boxes
+ * between them scroll. Nothing moves as the token is read: the head keeps the amount's height, the line its lines, the
+ * line under the note one. */
+.modal__card.stash-modal.stash-modal--cashu { display: flex; flex-direction: column; max-height: 100%; overflow: hidden; }
+.stash-modal--cashu > .login__head { flex: none; }
+.stash-modal--cashu > .cashucompose { flex: 1 1 auto; min-height: 0; }
+.cashucompose { min-height: 0; }
+.cashucompose__body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; overscroll-behavior: contain; }
+.cashucompose__body > * { flex: none; }
+.cashucompose__acts { flex: none; }
+.cashucompose .cashucompose__intro { margin: 0 0 4px; }
+.cashucompose__token { word-break: break-all; resize: none; }
 .cashucompose .cashucompose__card { margin: 0; }
 .cashucompose .cashucard__head { min-height: 27px; align-items: center; }
-.cashucompose .cashucard__line { min-height: calc(11px * 1.5 * 4); }
+.cashucompose .cashucard__line { min-height: calc(11px * 1.5 * 3); }
 .cashucard__status--empty { color: var(--dim); border-color: var(--dim); }
 .cashucompose__none { color: var(--dim) !important; }
 .cashucompose__note { width: 100%; font-size: 11px; padding: 8px; }
 .cashucompose__say { min-height: calc(9px * 1.5); }
 /* White words (the owner's rule); the chip alone carries the state's colour. */
 .cashucompose .cashucard__line, .cashucompose .cashucard__amount, .cashucompose .cashucard__facts dd, .login__note.cashucompose__intro { color: #fff; }
+/* A short screen (a phone on its side): two rows of token, a tighter card, its line two lines, the line about claiming under the boxes. */
+@media (max-height: 520px) {
+  .cashucompose__token { height: calc(11px * 1.5 * 2 + 18px); }
+  .cashucompose .cashucompose__card { gap: 6px; padding: 8px 10px; }
+  .cashucompose .cashucard__head { min-height: 22px; }
+  .cashucompose .cashucard__amount { font-size: 15px; }
+  .cashucompose .cashucard__state { flex-direction: row; align-items: flex-start; gap: 8px; }
+  .cashucompose .cashucard__status { flex: none; white-space: nowrap; }
+  .cashucompose .cashucard__line { min-height: calc(11px * 1.5 * 2); }
+  /* Under the boxes, so the token box is the first thing in sight, with the keyboard up too. */
+  .cashucompose .cashucompose__intro { order: 1; margin: 2px 0 0; font-size: 10px; line-height: 1.45; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .cashucard__status--checking { animation: none; }

@@ -107,19 +107,35 @@ export function useCashu(text: string | null | undefined): CashuView {
   const { raw, token } = readCashuToken(text)
   // A coin this device already knows is spent is spent from the first frame,
   // not orange until the mint is asked.
-  const [state, setState] = useState<CashuState | 'checking'>(() => priorState(raw))
+  // The answer is kept with the token it was asked for (review of #1158): in the render where the text has just become
+  // another token, before the effect below has run, the last token's answer must not stand for the new one (a compose
+  // box's PLACE was on for that frame). Any other token is what is known of it already, else still checking.
+  const [answer, setAnswer] = useState<{ raw: string | null; state: CashuState | 'checking' }>(() => ({ raw, state: priorState(raw) }))
   useEffect(() => {
     if (!raw) return
     const token = decodeCashuToken(raw)
     if (!token) return
     let live = true
-    // A new token starts from what is known of it, not from the last token's answer.
-    setState(priorState(raw))
-    void stateOf(raw, token).then((s) => { if (live) setState(s) })
+    setAnswer({ raw, state: priorState(raw) })
+    void stateOf(raw, token).then((s) => { if (live) setAnswer({ raw, state: s }) })
     return () => { live = false }
   }, [raw])
   if (!raw) return { found: false, token: null, state: 'unknown' }
+  const state = answer.raw === raw ? answer.state : priorState(raw)
   return { found: true, token, state: token ? state : 'unreadable' }
+}
+
+/**
+ * Ask the mint about a token now, whatever was asked a moment ago: what a compose box asks as PLACE is pressed, so a
+ * token spent since the box last asked is not published (review of #1158). Shares a request already on its way; the
+ * answer is kept as any other (a spent one remembered), and `unknown` when the mint cannot be reached.
+ */
+export function recheckCashu(raw: string, token: CashuToken): Promise<CashuState> {
+  const c = cache.get(raw)
+  if (c?.pending) return c.pending
+  if (c && c.state === 'redeemed') return Promise.resolve('redeemed')
+  if (c) c.at = 0
+  return stateOf(raw, token)
 }
 
 /** UNCLAIMED, REDEEMED, PENDING, CHECKING, UNREADABLE, or nothing to say. */

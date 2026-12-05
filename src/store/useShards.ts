@@ -722,7 +722,12 @@ export type DeployPending =
    * (lib/hidden.ts movedTemplate), so its reactions, mutes, once-triggers
    * and notifications follow it as an EDIT's do.
    */
-  | { type: 'message'; text: string; move?: { eventId: string }; copy?: NostrEvent }
+  /**
+   * `cashu`: lined up from HIDE CASHU (hud/CashuCompose.tsx), so a placement stood down hands its text back to that
+   * composer's draft (useBuilder `cashuDraft`), not MESSAGE's. It is never published: the event is built from `text`
+   * alone, so it is the message MESSAGE would publish for the same text.
+   */
+  | { type: 'message'; text: string; move?: { eventId: string }; copy?: NostrEvent; cashu?: true }
   /**
    * A key forged in the composer: the keypair is made there, so its public key can be shown and sealed to before it is hidden.
    *
@@ -1932,7 +1937,8 @@ interface ShardsState {
   startDeployShard: (shardId: string, from?: 'workshop') => void
   /** Move a shard you hid (EDIT): the deploy starts at its place, height, size and pose. */
   startEditShard: (eventId: string) => void
-  startDeployMessage: (text: string) => void
+  /** `from` 'cashu': lined up by HIDE CASHU, whose draft it goes back to if it is stood down. */
+  startDeployMessage: (text: string, from?: 'cashu') => void
   /** Hide a key the composer forged (B1 §3.1). */
   startDeployKey: (key: KeyItem) => void
   /** Leave a card of a blueprint you hold at the build cursor (DECK-0010 §7.3, §7.5). LOCAL only until blueprints go live. */
@@ -4610,7 +4616,7 @@ export const useShards = create<ShardsState>((set, get) => {
       deployStatus: 'idle',
       deployError: null,
     }),
-    startDeployMessage: (text) => set({ pending: { type: 'message', text }, ...freshDeploy() }),
+    startDeployMessage: (text, from) => set({ pending: from === 'cashu' ? { type: 'message', text, cashu: true } : { type: 'message', text }, ...freshDeploy() }),
     startDeployKey: (key) => set({ pending: { type: 'key', key }, ...freshDeploy() }),
     startDeployBlueprint: (card) => set({ pending: { type: 'blueprint', card }, ...freshDeploy() }),
     // Its height fits the largest bloom its scale allows (DeployBar seedReach), until + or - is pressed.

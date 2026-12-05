@@ -5,8 +5,11 @@
  * - the tile grid: CASHU last before AGAIN, its 80px picture the coin's Bitcoin in orange, its word whole and white,
  *   every tile inside the card;
  * - the composer: on the screen, nothing past its card; the token card, the note and PLACE stand in the same place and
- *   at the same size whether the box is empty, the token is unclaimed, spent or cut short (no layout jumps); one ✕;
- *   the words white.
+ *   at the same size whether the box is empty, or the token is being checked, unclaimed, spent, being spent, not
+ *   checked (the mint unreachable) or cut short (no layout jumps); one ✕; the words white;
+ * - CANCEL and PLACE always inside what shows of the screen: at every size, and with a phone's keyboard up (the visual
+ *   viewport cut short, the window placed on it as hooks/useVisualViewport places it), the boxes scrolling between the
+ *   window's head and that row.
  *
  * The composer is drawn with its token already in the box (the draft it takes back) and the mint's answer given
  * (useCashu mocked): nothing reaches a mint or a relay, and the page is set from a string with every request refused.
@@ -56,6 +59,7 @@ import { useTerrain } from '../../store/useTerrain'
 import { useShards, type PlacedLast } from '../../store/useShards'
 import { useBuilder } from '../../store/useBuilder'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
+import { visualBox } from '../../hooks/useVisualViewport'
 import type { CashuView } from '../useCashu'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
@@ -78,13 +82,18 @@ const page = (m: string): string => '<!doctype html><html><head><meta name="view
   + `<body><div class="app app--bag">${m}</div></body></html>`
 
 const SIZES: Array<[string, number, number, boolean]> = [['360x800', 360, 800, true], ['412x915', 412, 915, true], ['844x390', 844, 390, true], ['1280x800', 1280, 800, false]]
+/** What shows above a keyboard at each size: a phone's keyboard takes 40% to 50% of a portrait screen, most of a landscape one. */
+const KEYBOARD: Record<string, number> = { '360x800': 430, '412x915': 520, '844x390': 200, '1280x800': 500 }
 
 const TOKEN = 'cashuA' + btoa(JSON.stringify({ token: [{ mint: 'https://mint.minibits.cash/Bitcoin', proofs: [{ id: '00ad', amount: 16, secret: 'x1', C: '02aa' }, { id: '00ad', amount: 5, secret: 'x2', C: '02bb' }] }], unit: 'sat' })) + 'A'.repeat(900)
 const read = { mint: 'https://mint.minibits.cash/Bitcoin', unit: 'sat', memo: null, amount: 21, proofs: [{ amount: 16, secret: 'x1' }, { amount: 5, secret: 'x2' }], version: 3 as const }
 const STATES: Array<[string, string | null, CashuView]> = [
   ['empty', null, { found: false, token: null, state: 'unknown' }],
+  ['checking', TOKEN, { found: true, token: read, state: 'checking' }],
   ['unclaimed', TOKEN, { found: true, token: read, state: 'unclaimed' }],
   ['spent', TOKEN, { found: true, token: read, state: 'redeemed' }],
+  ['pending', TOKEN, { found: true, token: read, state: 'pending' }],
+  ['not-checked', TOKEN, { found: true, token: read, state: 'unknown' }],
   ['unreadable', TOKEN.slice(0, 80), { found: true, token: null, state: 'unreadable' }],
 ]
 
@@ -101,7 +110,7 @@ beforeAll(async () => {
   useShards.setState({ placedLast: null })
   for (const [name, field, view] of STATES) {
     mint.view = view
-    useBuilder.setState({ messageDraft: field ? cashuMessageText(field, name === 'unclaimed' ? 'for whoever climbs up here' : '') : null })
+    useBuilder.setState({ cashuDraft: field ? cashuMessageText(field, name === 'unclaimed' ? 'for whoever climbs up here' : '') : null })
     useStash.getState().openCashu()
     composer[name] = withBody(() => renderToString(createElement(StashModals)))
   }
@@ -110,12 +119,15 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => { await browser?.close() })
 
-async function measure<T>(html: string, w: number, h: number, touch: boolean, shot: string | null, fn: () => T): Promise<T> {
+/** What shows of the screen with a keyboard up, or null for the whole of it. */
+type Shows = { top: number; height: number } | null
+
+async function measure<T>(html: string, w: number, h: number, touch: boolean, shot: string | null, fn: (arg: Shows) => T, arg: Shows): Promise<T> {
   const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
   const tab = await ctx.newPage()
   await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
   await tab.setContent(page(html))
-  const out = await tab.evaluate(fn)
+  const out = await tab.evaluate(fn, arg)
   if (shot) await tab.screenshot({ path: shot })
   await ctx.close()
   return out as T
@@ -132,7 +144,16 @@ function gridNow() {
   return { card, tiles }
 }
 
-function composerNow() {
+/** The composer measured; with `kb`, first placed on a visual viewport cut short by a keyboard, as useVisualViewport places the overlay. */
+function composerNow(kb: Shows) {
+  const overlay = document.querySelector('.modal') as HTMLElement
+  if (kb) {
+    overlay.style.top = `${kb.top}px`
+    overlay.style.height = `${kb.height}px`
+    overlay.style.bottom = 'auto'
+    overlay.style.paddingBottom = '16px'
+  }
+  const shows = kb ?? { top: 0, height: window.innerHeight }
   const box = (e: Element | null): [number, number, number, number] | null => { if (!e) return null; const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom] }
   const modal = document.querySelector('.modal__card')!
   const inner = [...modal.querySelectorAll('*')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 })
@@ -148,6 +169,10 @@ function composerNow() {
     place: box([...modal.querySelectorAll('button')].find((b) => (b.textContent ?? '').startsWith('PLACE')) ?? null),
     placeWord: [...modal.querySelectorAll('button')].find((b) => (b.textContent ?? '').startsWith('PLACE'))?.textContent ?? '',
     placeOff: ([...modal.querySelectorAll('button')].find((b) => (b.textContent ?? '').startsWith('PLACE')) as HTMLButtonElement | undefined)?.disabled ?? null,
+    cancel: box([...modal.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === 'CANCEL') ?? null),
+    token: box(modal.querySelector('.cashucompose__token')),
+    bodyBottom: box(modal.querySelector('.cashucompose__body'))?.[3] ?? null,
+    shows,
     over,
     white,
     vw: window.innerWidth,
@@ -158,7 +183,7 @@ function composerNow() {
 describe.skipIf(!HAVE_CHROMIUM)('CASHU on MAKE in a real browser', () => {
   for (const [name, w, h, touch] of SIZES) {
     it(`${name}: the tile grid ends in CASHU (then AGAIN), the coin in orange in an 80px frame, its word whole and white`, async () => {
-      const g = await measure(makeBag, w, h, touch, SHOTS && `${SHOTS}/after-grid-${name}.png`, gridNow)
+      const g = await measure(makeBag, w, h, touch, SHOTS && `${SHOTS}/after-grid-${name}.png`, gridNow, null)
       expect(g.tiles.map((t) => t.word)).toEqual(['NEW SHARD', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT', 'CASHU', 'AGAIN'])
       const cashu = g.tiles.find((t) => t.id === 'cashu')!
       expect(cashu.icon).toContain('lucide-bitcoin')
@@ -172,30 +197,56 @@ describe.skipIf(!HAVE_CHROMIUM)('CASHU on MAKE in a real browser', () => {
       }
     }, 30_000)
 
-    it(`${name}: HIDE CASHU on the screen, one ✕, white words, and nothing moves between empty, unclaimed, spent and cut short`, async () => {
+    it(`${name}: HIDE CASHU on the screen, PLACE in sight, one ✕, white words, and nothing moves whatever the token says`, async () => {
       const seen: Record<string, ReturnType<typeof composerNow>> = {}
-      for (const [state] of STATES) seen[state] = await measure(composer[state], w, h, touch, SHOTS && `${SHOTS}/after-compose-${state}-${name}.png`, composerNow)
+      for (const [state] of STATES) seen[state] = await measure(composer[state], w, h, touch, SHOTS && `${SHOTS}/after-compose-${state}-${name}.png`, composerNow, null)
       for (const [state] of STATES) {
         const c = seen[state]
         expect(c.title).toBe('Hide cashu')
         expect(c.closes).toBe(1)
         expect(c.modal[0]).toBeGreaterThanOrEqual(0)
         expect(c.modal[2]).toBeLessThanOrEqual(w)
+        expect(c.modal[1]).toBeGreaterThanOrEqual(0)
+        expect(c.modal[3]).toBeLessThanOrEqual(h)
+        // CANCEL and PLACE wholly on the screen.
+        for (const b of [c.place!, c.cancel!]) {
+          expect(b[1], `${state} row top`).toBeGreaterThanOrEqual(0)
+          expect(b[3], `${state} row bottom`).toBeLessThanOrEqual(h)
+        }
         expect(c.over, state).toEqual([])
         expect(c.white, state).toEqual([])
       }
       // The card, the note and PLACE keep their place and size whatever the token says.
       const e = seen.empty
-      for (const state of ['unclaimed', 'spent', 'unreadable']) {
+      for (const state of STATES.map(([s]) => s).filter((s) => s !== 'empty')) {
         expect(seen[state].card, `${state} card`).toEqual(e.card)
         expect(seen[state].note, `${state} note`).toEqual(e.note)
         expect(seen[state].place?.[1], `${state} PLACE top`).toBe(e.place?.[1])
       }
       expect(seen.unclaimed.placeWord).toBe('PLACE 21 SATS')
       expect(seen.unclaimed.placeOff).toBe(false)
-      expect(seen.spent.placeOff).toBe(true)
-      expect(seen.unreadable.placeOff).toBe(true)
-      expect(e.placeOff).toBe(true)
+      expect(seen['not-checked'].placeOff).toBe(false)
+      for (const state of ['empty', 'checking', 'spent', 'pending', 'unreadable']) expect(seen[state].placeOff, state).toBe(true)
+    }, 90_000)
+
+    it(`${name}: with a keyboard up, CANCEL and PLACE stay above it and the token box is in sight`, async () => {
+      const kb = visualBox(h, { height: KEYBOARD[name], offsetTop: 0, scale: 1 })
+      expect(kb).not.toBeNull()
+      for (const state of ['empty', 'unclaimed']) {
+        const c = await measure(composer[state], w, h, touch, SHOTS && `${SHOTS}/after-keyboard-${state}-${name}.png`, composerNow, kb)
+        const top = c.shows.top
+        const bottom = c.shows.top + c.shows.height
+        expect(c.modal[1], state).toBeGreaterThanOrEqual(top - 0.5)
+        expect(c.modal[3], state).toBeLessThanOrEqual(bottom + 0.5)
+        for (const b of [c.place!, c.cancel!]) {
+          expect(b[1], `${state} row top`).toBeGreaterThanOrEqual(top)
+          expect(b[3], `${state} row bottom`).toBeLessThanOrEqual(bottom)
+        }
+        // The box being typed in is in sight, under the window's head, two lines of it at least, clear of the row.
+        expect(c.token![1], state).toBeGreaterThanOrEqual(top)
+        expect(Math.min(c.token![3], c.bodyBottom!) - c.token![1], state).toBeGreaterThanOrEqual(11 * 1.5 * 2)
+        expect(c.bodyBottom!, state).toBeLessThanOrEqual(c.place![1])
+      }
     }, 60_000)
   }
 })

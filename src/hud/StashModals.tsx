@@ -10,7 +10,7 @@
  * lends ITEMS and BLUEPRINTS (terrain/bagPanels.ts).
  */
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { formatCellSize } from 'sno-core/scale'
 import { cashuLabel } from '../lib/cashu'
@@ -21,7 +21,8 @@ import { bagsOf, depName, goToDeployment, openFeedObjectInWorkshop, useStash, ty
 import { PublishSwitch } from './PublishSwitch'
 import { useEscape } from '../hooks/useEscape'
 import { MessageCompose } from './MessageCompose'
-import { CashuCompose, CASHU_INTRO } from './CashuCompose'
+import { CashuCompose } from './CashuCompose'
+import { useVisualViewport } from '../hooks/useVisualViewport'
 import { KeyCompose } from './KeyCompose'
 import { SeedCompose } from './SeedCompose'
 import { ChestCompose } from './ChestCompose'
@@ -44,14 +45,20 @@ import './BagMake'
 export const BAG_EXPLAINER =
   'A bag is a collection of one or more messages, objects, or cashu tokens encrypted to (hidden at) a location. All users can see a bag exists but they have no information about where to find it. Bags are opened automatically by attempting decryption with all your collected Region Keys.'
 
-/** The stash's windows over the bag (the Stashed bags list, a bag, a deployment): one card, Esc closing it. */
-function Shell({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }): JSX.Element {
+/**
+ * The stash's windows over the bag (the Stashed bags list, a bag, a deployment): one card, Esc closing it.
+ * `fitKeyboard`: the window keeps to the part of the screen that shows, above a phone's keyboard
+ * (hooks/useVisualViewport), with `cardClass` laying it out to fit (HIDE CASHU: its PLACE row stays in sight).
+ */
+function Shell({ title, onClose, children, cardClass, fitKeyboard = false }: { title: string; onClose: () => void; children: React.ReactNode; cardClass?: string; fitKeyboard?: boolean }): JSX.Element {
   // Escape closes it as a tap outside does (arkinox, 2026-10-01). One Shell
   // serves all three views, so moving between them keeps its place.
   useEscape('modal', true, onClose)
+  const overlay = useRef<HTMLDivElement>(null)
+  useVisualViewport(overlay, fitKeyboard)
   return createPortal(
-    <div className="modal" role="dialog" aria-modal="true" aria-label={title} onPointerDown={onClose}>
-      <div className="modal__card login stash-modal" onPointerDown={(e) => e.stopPropagation()}>
+    <div ref={overlay} className="modal" role="dialog" aria-modal="true" aria-label={title} onPointerDown={onClose}>
+      <div className={cardClass ? `modal__card login stash-modal ${cardClass}` : 'modal__card login stash-modal'} onPointerDown={(e) => e.stopPropagation()}>
         <div className="login__head">
           <h2 className="modal__title">{title}</h2>
           <ModalClose onClose={onClose} />
@@ -248,8 +255,7 @@ export function StashModals(): JSX.Element | null {
   }
   if (cashu) {
     return (
-      <Shell title="Hide cashu" onClose={close}>
-        <p className="login__note cashucompose__intro">{CASHU_INTRO}</p>
+      <Shell title="Hide cashu" onClose={close} cardClass="stash-modal--cashu" fitKeyboard>
         <CashuCompose onDone={close} />
       </Shell>
     )

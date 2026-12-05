@@ -8,29 +8,32 @@
  * finder sees the coin and claims it as every coin is claimed today (CashuCard). Nothing new is published.
  *
  * The token is read, and its mint asked, as MESSAGE asks it: once the box has held still for SETTLE_MS (useCashu,
- * shared with every other place the token shows). What the mint says is shown in the cashu card's look: the amount,
- * the mint, and whether it is still unclaimed. A token that will not read, or one already spent or being spent, cannot
- * be placed, and why is said in the card, never in a toast. A mint that cannot be reached is a warning, not a stop, as
- * in MESSAGE (useCashu composeVerdict).
+ * shared with every other place the token shows). What the mint says is shown in the cashu card's look: the amount in
+ * the token's own unit, the mint, and one status word, which the sentence beside it repeats. A token that will not
+ * read, one drawing on more than one mint (only the first would be asked), or one the mint calls spent or being spent
+ * cannot be placed, and why is said in the card, never in a toast. A mint that cannot be reached is a warning, not a
+ * stop, as in MESSAGE (useCashu composeVerdict). The mint's "unspent" is only that: it is said as what the mint says.
  *
- * The card keeps its place and its height while the token changes (no layout jumps): its line is held to four lines
- * (styles.css .cashucompose).
+ * PLACE asks the mint once more before anything is lined up (useCashu recheckCashu): a token spent since the box last
+ * asked is refused in the card. A mint that cannot be reached then is the same warning, and PLACE goes.
  *
- * The draft is MESSAGE's draft (useBuilder `messageDraft`): a coin whose placement ended under it (the view moved, the
- * identity switched) comes back as its text, filed per identity in this tab's memory only, nothing stored. This
- * composer takes it back when it holds exactly one token, split into the token and the note; any other draft is left
- * for MESSAGE.
+ * The window fits the part of the screen that shows, above a phone's keyboard (StashModals Shell `fitKeyboard`,
+ * hooks/useVisualViewport): the boxes scroll between the window's head and the CANCEL / PLACE row, which stays in
+ * sight. The card keeps its place and height while the token changes (no layout jumps; styles.css .cashucompose).
+ *
+ * The draft is this composer's own (useBuilder `cashuDraft`), apart from MESSAGE's: a coin whose placement ended under
+ * it (the view moved, the identity switched) comes back as its text, filed per identity in this tab's memory only,
+ * nothing stored. It is taken back only in this composer's own form (`cashuDraftOf`): anything else is left alone.
  */
 
-import { useEffect, useState } from 'react'
-import { cashuTokensAsWritten, mintHost, textWithoutToken } from '../lib/cashu'
+import { useEffect, useRef, useState } from 'react'
+import { cashuLabel, cashuTokensAsWritten, findCashuToken, mintHost, textWithoutToken, type CashuState } from '../lib/cashu'
 import { MAX_MESSAGE_LENGTH } from '../lib/hidden'
 import { mainRefusal } from '../store/mainPlace'
 import { useBuilder } from '../store/useBuilder'
 import { useShards } from '../store/useShards'
-import { cashuCardModel } from './cashuCardModel'
 import { ItemIcon } from './ItemIcon'
-import { SETTLE_MS, useCashu, type CashuView } from './useCashu'
+import { SETTLE_MS, recheckCashu, useCashu, type CashuView } from './useCashu'
 import { useSettled } from './useSettled'
 import { GoArrow } from './ui/GoArrow'
 
@@ -53,12 +56,23 @@ export function cashuMessageText(token: string, note: string): string {
   return n ? `${n}\n\n${token}` : token
 }
 
-/** A draft this composer takes back: a message with exactly one token in it, as the token and the note around it. */
+/**
+ * A draft this composer takes back: only text in its own form (cashuMessageText), a token alone or a note of one line
+ * and at most CASHU_NOTE_MAX characters, a blank line, then the token. Anything else (a letter with a token in it) is
+ * not this composer's to cut down: null, and it is left where it is (review of #1158).
+ */
 export function cashuDraftOf(text: string | null): { token: string; note: string } | null {
   if (!text) return null
-  const tokens = cashuTokensAsWritten(text)
-  if (tokens.length !== 1) return null
-  return { token: tokens[0], note: textWithoutToken(text).slice(0, CASHU_NOTE_MAX) }
+  const whole = (t: string): boolean => { const found = cashuTokensAsWritten(t); return found.length === 1 && found[0] === t }
+  if (whole(text)) return { token: text, note: '' }
+  const at = text.lastIndexOf('\n\n')
+  if (at < 0) return null
+  const note = text.slice(0, at)
+  const token = text.slice(at + 2)
+  if (!whole(token)) return null
+  if (!note || note !== note.trim() || note.includes('\n') || note.length > CASHU_NOTE_MAX) return null
+  if (cashuTokensAsWritten(note).length > 0) return null
+  return { token, note }
 }
 
 export interface CashuCheck {
@@ -66,13 +80,13 @@ export interface CashuCheck {
   token: string | null
   /** PLACE may go. */
   ready: boolean
-  /** The status chip's word. */
+  /** The status chip's word; the line says the same word. */
   status: string
   /** The chip's colour: `cashucard__status--<tone>`. */
-  tone: CashuView['state'] | 'empty'
+  tone: 'empty' | 'checking' | 'unclaimed' | 'redeemed' | 'pending' | 'unknown' | 'unreadable'
   /** One plain sentence: what the token is, or why it cannot be placed. */
   line: string
-  /** "21 sats", once the token reads. */
+  /** "21 sats" or "$1.00", once the token reads. */
   amount: string | null
   /** The mint's host, once the token reads. */
   mint: string | null
@@ -85,48 +99,61 @@ export interface CashuCheck {
 export function cashuCheck(field: string, settled: boolean, view: CashuView): CashuCheck {
   const none = { token: null, ready: false, amount: null, mint: null }
   const text = field.trim()
-  if (!text) return { ...none, status: 'NO TOKEN', tone: 'empty', line: 'Paste a token from your cashu wallet to see how much it holds and where it was minted.' }
+  if (!text) return { ...none, status: 'NO TOKEN', tone: 'empty', line: 'No token yet. Paste one from your cashu wallet to see what it holds.' }
   if (!settled) return { ...none, status: 'READING', tone: 'checking', line: 'Reading the token…' }
   const tokens = cashuTokensAsWritten(text)
-  if (tokens.length === 0) return { ...none, status: 'NOT A TOKEN', tone: 'unreadable', line: 'This is not a cashu token. A token starts with cashuA or cashuB: copy it again from your wallet.' }
-  if (tokens.length > 1) return { ...none, status: 'TWO TOKENS', tone: 'unreadable', line: 'Paste one token at a time. Each one is found and claimed on its own.' }
-  if (textWithoutToken(text)) return { ...none, status: 'MORE THAN A TOKEN', tone: 'unreadable', line: 'Only the token goes in this box. Put any words in the note below.' }
-  const card = cashuCardModel(view)
-  if (!view.token) return { ...none, status: card.status, tone: 'unreadable', line: 'This token will not read. It may be cut short: copy it again from your wallet.' }
-  const host = mintHost(view.token.mint)
-  const amount = card.amount
-  const base = { token: tokens[0], amount, mint: host, status: card.status, tone: view.state }
+  if (tokens.length === 0) return { ...none, status: 'NOT A TOKEN', tone: 'unreadable', line: 'This is not a token. A cashu token starts with cashuA or cashuB.' }
+  if (tokens.length > 1) return { ...none, status: 'TWO TOKENS', tone: 'unreadable', line: 'There are two tokens here. Paste one token at a time.' }
+  if (textWithoutToken(text)) return { ...none, status: 'NOT JUST A TOKEN', tone: 'unreadable', line: 'There are words here, not just a token. Put words in the note.' }
+  if (!view.token) return { ...none, status: 'UNREADABLE', tone: 'unreadable', line: 'This token is unreadable. It may be cut short: copy it again.' }
+  if ((view.token.mints?.length ?? 1) > 1) return { ...none, status: 'MIXED MINTS', tone: 'unreadable', line: 'This token has mixed mints, and only the first could be checked. Paste one mint\'s token.' }
+  const amount = cashuLabel(view.token)
+  const base = { token: tokens[0], amount, mint: mintHost(view.token.mint) }
   switch (view.state) {
-    case 'checking': return { ...base, ready: false, line: `Asking ${host} whether this token is still good.` }
-    case 'unclaimed': return { ...base, ready: true, line: `Still good. Whoever finds it can claim the ${amount} into their own cashu wallet.` }
-    case 'redeemed': return { ...base, ready: false, line: `Already spent at ${host}. There is nothing left in it to claim, so it cannot be placed.` }
-    case 'pending': return { ...base, ready: false, line: `${host} says this token is being spent right now, so it cannot be placed. Wait, or paste another.` }
-    default: return { ...base, ready: true, line: `${host} could not be reached to check it. You can still place it, and a finder's wallet will say whether it is spent.` }
+    case 'checking': return { ...base, ready: false, status: 'CHECKING', tone: 'checking', line: 'Checking with the mint whether this token is spent.' }
+    case 'unclaimed': return { ...base, ready: true, status: 'UNCLAIMED', tone: 'unclaimed', line: `The mint says this is unclaimed so far. Whoever finds it can claim the ${amount}.` }
+    case 'redeemed': return { ...base, ready: false, status: 'SPENT', tone: 'redeemed', line: 'The mint says this token is spent. Nothing is left to claim, so it cannot be placed.' }
+    case 'pending': return { ...base, ready: false, status: 'BEING SPENT', tone: 'pending', line: 'The mint says this token is being spent right now. Wait, or paste another.' }
+    default: return { ...base, ready: true, status: 'NOT CHECKED', tone: 'unknown', line: 'The mint could not be reached, so it is not checked. You can still place it.' }
   }
 }
 
 /** `onDone` runs on CANCEL and once the token has been lined up. */
 export function CashuCompose({ onDone }: { onDone: () => void }): JSX.Element {
-  // A coin whose placement ended under it comes back here (useBuilder `messageDraft`): read in the initializer and
+  // A coin whose placement ended under it comes back here (useBuilder `cashuDraft`): read in the initializer and
   // taken in an effect, as MESSAGE does, since React may run an initializer twice in development.
-  const [draft] = useState(() => cashuDraftOf(useBuilder.getState().messageDraft))
+  const [draft] = useState(() => cashuDraftOf(useBuilder.getState().cashuDraft))
   const [field, setField] = useState(draft?.token ?? '')
   const [note, setNote] = useState(draft?.note ?? '')
-  useEffect(() => { if (draft) useBuilder.getState().takeMessageDraft() }, [draft])
+  useEffect(() => { if (draft) useBuilder.getState().takeCashuDraft() }, [draft])
   const settled = useSettled(field, SETTLE_MS) === field
   const cashu = useCashu(settled ? field : null)
-  const check = cashuCheck(field, settled, cashu)
+  // What the mint said when PLACE asked again, for the token it was asked about: it stands over the box's answer.
+  const [fresh, setFresh] = useState<{ token: string; state: CashuState } | null>(null)
+  const asked = cashuCheck(field, settled, cashu)
+  const check = fresh && fresh.token === asked.token ? cashuCheck(field, settled, { ...cashu, state: fresh.state }) : asked
   // A token in the note would be a second coin nobody sees coming.
   const noteToken = cashuTokensAsWritten(note).length > 0
 
   // Why PLACE was refused (in MAIN, a crosshair on your own body): said here, with the token kept, until it changes.
   const [refused, setRefused] = useState<string | null>(null)
-  const ready = check.ready && !noteToken && check.token !== null
-  const place = (): void => {
-    if (!ready || !check.token) return
+  const [placing, setPlacing] = useState(false)
+  const alive = useRef(true)
+  useEffect(() => () => { alive.current = false }, [])
+  const ready = check.ready && !noteToken && check.token !== null && !placing
+  const place = async (): Promise<void> => {
+    if (!ready || !check.token || !cashu.token) return
+    const token = check.token
+    const before = mainRefusal()
+    if (before) { setRefused(before); return }
+    setPlacing(true)
+    const now = await recheckCashu(findCashuToken(token) ?? token, cashu.token)
+    if (!alive.current) return
+    setPlacing(false)
+    if (now === 'redeemed' || now === 'pending') { setFresh({ token, state: now }); return }
     const why = mainRefusal()
     if (why) { setRefused(why); return }
-    useShards.getState().startDeployMessage(cashuMessageText(check.token, note))
+    useShards.getState().startDeployMessage(cashuMessageText(token, note), 'cashu')
     setField('')
     setNote('')
     onDone()
@@ -134,46 +161,53 @@ export function CashuCompose({ onDone }: { onDone: () => void }): JSX.Element {
 
   return (
     <div className="shards__compose cashucompose">
-      <textarea
-        className="shards__textarea cashucompose__token"
-        value={field}
-        onChange={(e) => { setField(e.target.value.slice(0, TOKEN_MAX)); setRefused(null) }}
-        placeholder="Paste a cashu token"
-        aria-label="Cashu token"
-        rows={3}
-        spellCheck={false}
-        autoCapitalize="off"
-        autoCorrect="off"
-        autoFocus
-      />
-      <section className={`cashucard cashucompose__card cashucard--${check.tone}`} aria-label="The token">
-        <div className="cashucard__head">
-          <span className="cashucard__title"><ItemIcon type="message" coin size={14} /> CASHU</span>
-          {check.amount && <span className="cashucard__amount">{check.amount}</span>}
-        </div>
-        <div className="cashucard__state" aria-live="polite">
-          <span className={`cashucard__status cashucard__status--${check.tone}`}>{check.status}</span>
-          <p className="cashucard__line">{check.line}</p>
-        </div>
-        <dl className="cashucard__facts">
-          <div><dt>Mint</dt><dd className={check.mint ? undefined : 'cashucompose__none'}>{check.mint ?? 'none yet'}</dd></div>
-        </dl>
-      </section>
-      <input
-        className="avatars__input cashucompose__note"
-        value={note}
-        onChange={(e) => { setNote(e.target.value.slice(0, CASHU_NOTE_MAX)); setRefused(null) }}
-        placeholder="Add a note (optional)"
-        aria-label="Note"
-        maxLength={CASHU_NOTE_MAX}
-      />
-      {/* One line, its height kept: why PLACE is refused, or a token in the note. */}
-      <span className={`shards__compose-note cashucompose__say${refused || noteToken ? ' shards__compose-note--warn' : ''}`} role="status">
-        {refused ?? (noteToken ? 'The note cannot hold a token. Paste the token in the box above.' : '')}
-      </span>
-      <div className="shards__actions">
+      {/* What scrolls when the window is short (a phone on its side, the keyboard up): the row under it stays. */}
+      <div className="cashucompose__body">
+        <p className="login__note cashucompose__intro">{CASHU_INTRO}</p>
+        <textarea
+          className="shards__textarea cashucompose__token"
+          value={field}
+          onChange={(e) => { setField(e.target.value.slice(0, TOKEN_MAX)); setRefused(null); setFresh(null) }}
+          placeholder="Paste a cashu token"
+          aria-label="Cashu token"
+          rows={3}
+          readOnly={placing}
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+          autoFocus
+        />
+        <section className={`cashucard cashucompose__card cashucard--${check.tone}`} aria-label="The token">
+          <div className="cashucard__head">
+            <span className="cashucard__title"><ItemIcon type="message" coin size={14} /> CASHU</span>
+            {check.amount && <span className="cashucard__amount">{check.amount}</span>}
+          </div>
+          <div className="cashucard__state" aria-live="polite">
+            <span className={`cashucard__status cashucard__status--${check.tone}`}>{check.status}</span>
+            <p className="cashucard__line">{check.line}</p>
+          </div>
+          <dl className="cashucard__facts">
+            <div><dt>Mint</dt><dd className={check.mint ? undefined : 'cashucompose__none'}>{check.mint ?? 'none yet'}</dd></div>
+          </dl>
+        </section>
+        <input
+          className="avatars__input cashucompose__note"
+          value={note}
+          onChange={(e) => { setNote(e.target.value.slice(0, CASHU_NOTE_MAX)); setRefused(null) }}
+          placeholder="Add a note (optional)"
+          aria-label="Note"
+          maxLength={CASHU_NOTE_MAX}
+        />
+        {/* One line, its height kept: why PLACE is refused, or a token in the note. */}
+        <span className={`shards__compose-note cashucompose__say${refused || noteToken ? ' shards__compose-note--warn' : ''}`} role="status">
+          {refused ?? (noteToken ? 'The note cannot hold a token. Paste the token in the box above.' : '')}
+        </span>
+      </div>
+      <div className="shards__actions cashucompose__acts">
         <button className="avatars__go" onClick={() => { setField(''); setNote(''); onDone() }}>CANCEL</button>
-        <button className="avatars__go" disabled={!ready} onClick={place}>{ready && check.amount ? `PLACE ${check.amount.toUpperCase()}` : 'PLACE CASHU'}<GoArrow /></button>
+        <button className="avatars__go" disabled={!ready} onClick={() => { void place() }}>
+          {placing ? 'CHECKING…' : check.ready && !noteToken && check.amount ? `PLACE ${check.amount.toUpperCase()}` : 'PLACE CASHU'}<GoArrow />
+        </button>
       </div>
     </div>
   )

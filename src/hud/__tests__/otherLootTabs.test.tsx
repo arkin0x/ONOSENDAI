@@ -49,7 +49,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
 import { useShards } from '../../store/useShards'
 import { escapeTop, topEscape } from '../../hooks/useEscape'
-import { InventoryPanel, useItemsModal } from '../InventoryPanel'
+import { itemsShown, mountItemsAndBag, openBagAt, shutBag } from '../../test/bagMount'
 import { TabStrip, sidewaysBy } from '../ui/TabStrip'
 import { MIX_NOW_MS, MIX_OWNER, otherLootMix } from './fixtures/otherLootMix'
 
@@ -101,7 +101,7 @@ beforeEach(() => {
   me = getPublicKey(generateSecretKey())
   useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: me } })
   useShards.setState({ discovered: {} })
-  useItemsModal.setState({ open: null, focus: null })
+  shutBag()
 })
 
 describe('lootTabs: the tabs from the rows', () => {
@@ -146,8 +146,7 @@ describe('OTHER LOOT', () => {
       me = MIX_OWNER
       useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: me } })
       hold(otherLootMix())
-      useItemsModal.setState({ open: 'loot', focus: null })
-      const m = await mount(createElement(InventoryPanel))
+      const m = await mountItemsAndBag({ open: 'loot' })
       expect(chosen(m)).toBe('ALL11')
       expect(V2_ROWS).toHaveLength(11)
       expect(rowNames(m)).toEqual(V2_ROWS)
@@ -162,8 +161,7 @@ describe('OTHER LOOT', () => {
     useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: me } })
     const items = otherLootMix()
     hold(items)
-    useItemsModal.setState({ open: 'loot', focus: null })
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag({ open: 'loot' })
     expect(tabWords(m)).toEqual(['ALL11', 'CHESTS1', 'DOORS1', 'MESSAGES3', 'SOUNDS1', 'SHARDS2', 'SEEDS1', 'DNA1', 'BLUEPRINTS1'])
     const shown = items.filter((it) => !it.archived).sort((a, b) => b.at - a.at)
     const named = (...names: string[]): string[] => shown.filter((it) => names.includes(it.name)).map((it) => it.id)
@@ -182,8 +180,7 @@ describe('OTHER LOOT', () => {
   it('each tab lists its kind alone; zero-count kinds have no tab', async () => {
     const items = mix()
     hold(items)
-    useItemsModal.setState({ open: 'loot', focus: null })
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag({ open: 'loot' })
     expect(tabWords(m).some((w) => /CHESTS|DOORS|BLUEPRINTS|DNA/.test(w))).toBe(false)
     const ids = (type: HiddenType): string[] => items.filter((it) => it.type === type).sort((a, b) => b.at - a.at).map((it) => it.id)
     await m.press('SHARDS3')
@@ -206,8 +203,7 @@ describe('OTHER LOOT', () => {
 
   it('Left and Right switch tabs when the strip has focus, wrapping; Home and End go to the ends; other keys are left alone', async () => {
     hold(mix())
-    useItemsModal.setState({ open: 'loot', focus: null })
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag({ open: 'loot' })
     await key(m, 'ArrowRight')
     expect(chosen(m)).toBe('MESSAGES2')
     await key(m, 'ArrowRight')
@@ -232,7 +228,7 @@ describe('OTHER LOOT', () => {
     expect(topEscape()?.layer).toBe('modal')
     expect(escapeTop()).toBe(true)
     await settled()
-    expect(useItemsModal.getState().open).toBeNull()
+    expect(itemsShown()).toBeNull()
     expect(tabsOf(m)).toHaveLength(0)
     expect(m.all().some((h) => h.props.role === 'dialog')).toBe(false)
     await m.unmount()
@@ -240,8 +236,7 @@ describe('OTHER LOOT', () => {
 
   it('remembers the tab while it stays open, and opens on ALL again', async () => {
     hold(mix())
-    useItemsModal.setState({ open: 'loot', focus: null })
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag({ open: 'loot' })
     await m.press('SHARDS3')
     // Something else changing (a new row taken) leaves the tab as it was, with its count up to date.
     const more = taken('shard', 'Trampoline', 95)
@@ -249,10 +244,10 @@ describe('OTHER LOOT', () => {
     await settled()
     expect(chosen(m)).toBe('SHARDS4')
     expect(rowNames(m)[0]).toBe(more.id)
-    useItemsModal.setState({ open: null, focus: null })
+    shutBag()
     await settled()
     expect(tabsOf(m)).toHaveLength(0)
-    useItemsModal.setState({ open: 'loot', focus: null })
+    openBagAt('loot')
     await settled()
     expect(chosen(m)).toBe('ALL8')
     await m.unmount()
@@ -261,8 +256,7 @@ describe('OTHER LOOT', () => {
   it('a tab whose last row goes away falls back to ALL', async () => {
     const items = mix()
     hold(items)
-    useItemsModal.setState({ open: 'loot', focus: null })
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag({ open: 'loot' })
     await m.press('SEEDS1')
     const seed = items.find((it) => it.type === 'seed')!
     useInventory.setState((s) => ({ items: { ...s.items, [seed.id]: { ...seed, archived: 100 } } }))
@@ -281,8 +275,7 @@ describe('OTHER LOOT', () => {
 
   it('KEY ITEMS has no kind tabs', async () => {
     hold(mix())
-    useItemsModal.setState({ open: 'keys', focus: null })
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag({ open: 'keys' })
     expect(tabsOf(m)).toHaveLength(0)
     await m.unmount()
   })

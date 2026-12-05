@@ -52,6 +52,21 @@ function Tile({ k, id }) {
     </button>
   )
 }
+// SHARDS' tile as the bag draws it (terrain/BagShards.tsx), on its side on a short screen (styles.css).
+function ShardTile({ k }) {
+  const entry = { kind: 'shard', id: 's' + k, name: 'Shard ' + k }
+  const lifted = useLifted((l) => l.kind === 'held' && l.entry.id === entry.id)
+  return (
+    <li className="bagshard">
+      <button type="button" className={'terrain-kind bagshard__hit' + (lifted ? ' is-lifted' : '')} data-tile={k}
+        onClick={() => log.push('tap ' + k)} {...bagDragProps({ kind: 'held', entry }, (slot) => log.push('drop ' + k + ' ' + slot), () => log.push('tap ' + k))}>
+        <Chamfer size={80}><Swatch id={1 + (k % 12)} size={40} /></Chamfer>
+        <span className="terrain-kind__name bagshard__name">Shard {k}</span>
+        <span className="bagshard__status"></span>
+      </button>
+    </li>
+  )
+}
 function Slot({ i }) {
   const load = useBagDrag((d) => (d.phase === 'dragging' && d.over === i ? d.load : null))
   const lit = !!load && bagDropTakes(load, { hotbar: HOTBAR }, i)
@@ -62,7 +77,9 @@ function App() {
   return (
     <>
       <div className="harness__list" data-list>
-        <div className="terrain-sheet__grid">{IDS.map((id, k) => <Tile key={k} k={k} id={id} />)}</div>
+        {window.__shards
+          ? <div className="bagshards"><ul className="bagshards__grid">{IDS.map((_, k) => <ShardTile key={k} k={k} />)}</ul></div>
+          : <div className="terrain-sheet__grid">{IDS.map((id, k) => <Tile key={k} k={k} id={id} />)}</div>}
       </div>
       <div className="terrain-hotbar harness__bar">{HOTBAR.map((_, i) => <Slot key={i} i={i} />)}</div>
       <BagDragGhost />
@@ -101,13 +118,13 @@ beforeAll(async () => {
 
 afterAll(async () => { await browser?.close() })
 
-const html = (): string => `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CHAMFER}\n${CSS}\n${HARNESS}</style></head><body><div id="root"></div><script>${script.replace(/<\/script/g, '<\\/script')}</script></body></html>`
+const html = (shards = false): string => `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CHAMFER}\n${CSS}\n${HARNESS}</style></head><body><div id="root"></div><script>window.__shards = ${shards}</script><script>${script.replace(/<\/script/g, '<\\/script')}</script></body></html>`
 
-async function openPage(w: number, h: number, touch: boolean): Promise<{ page: Page; cdp: CDPSession; close: () => Promise<void> }> {
+async function openPage(w: number, h: number, touch: boolean, shards = false): Promise<{ page: Page; cdp: CDPSession; close: () => Promise<void> }> {
   const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
   const page = await ctx.newPage()
   await page.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
-  await page.setContent(html())
+  await page.setContent(html(shards))
   await page.waitForSelector('[data-tile="0"]')
   const cdp = await ctx.newCDPSession(page)
   return { page, cdp, close: () => ctx.close() }
@@ -156,6 +173,37 @@ async function glide(move: (p: { x: number; y: number }) => Promise<unknown>, fr
     await pause(page, gap)
   }
 }
+
+describe.skipIf(!HAVE_CHROMIUM)('a SHARDS tile on its side (a phone held sideways, 740x360) onto the hotbar, by touch', () => {
+  it('lies on its side; a hold picks it up, the slot under it lights, let go there it drops there; a tap is a tap', async () => {
+    const { page, cdp, close } = await openPage(740, 360, true, true)
+    try {
+      // On its side: the 80px picture with its name beside it, not under it.
+      const side = await page.evaluate(() => {
+        const hit = document.querySelector('[data-tile="4"]')!
+        const pic = hit.querySelector('.chamfer')!.getBoundingClientRect()
+        const name = hit.querySelector('.bagshard__name')!.getBoundingClientRect()
+        return { beside: name.left >= pic.right, h: hit.getBoundingClientRect().height }
+      })
+      expect(side).toEqual({ beside: true, h: 80 })
+      const f = finger(cdp)
+      const tile = await centre(page, '[data-tile="4"]')
+      const slot = await centre(page, '[data-hotbar-slot="6"]')
+      await f.down(tile)
+      await pause(page, HOLD_MS + 120)
+      expect((await seen(page)).lifted).toEqual([4])
+      await glide(f.move, tile, slot, 10, page)
+      expect((await seen(page)).lit).toEqual([6])
+      await f.up()
+      await pause(page, 150)
+      expect(await log(page)).toEqual(['drop 4 6'])
+      const next = await centre(page, '[data-tile="5"]')
+      await page.touchscreen.tap(next.x, next.y)
+      await pause(page, 150)
+      expect(await log(page)).toEqual(['drop 4 6', 'tap 5'])
+    } finally { await close() }
+  })
+})
 
 describe.skipIf(!HAVE_CHROMIUM)('a BAG tile onto the hotbar, by touch at 412x915', () => {
   it('a hold picks it up; the ghost stands over the finger; the slot under it lights; let go there, it drops there only', async () => {

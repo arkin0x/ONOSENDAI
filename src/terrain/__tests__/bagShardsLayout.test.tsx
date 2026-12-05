@@ -1,7 +1,7 @@
 /**
  * bagShardsLayout.test.tsx - the BAG with SHARDS (owner, 2026-12-05) measured in a real browser, with the app's own
  * stylesheet, at 412x915, 360x800 and 320x640 phones, an 840x1000 touch screen (a foldable open) and a 1280x800
- * desktop: the four tabs each fit their word on one line; the card stays on the screen and ends above the hotbar; the
+ * desktop: the four tabs (RESOURCES, SHARDS, ITEMS, BLUEPRINTS) each fit their word on one line; the card stays on the screen and ends above the hotbar; the
  * search and the folder chips stand over the tiles, three to a row from 360 up; every picture is 80px; no tile is cut
  * off at the side; the words are white or the bag's mint. While the bag is open, in MAIN and in VIEW, nothing of the
  * HUD shows but the hotbar, which stays on top and clear of the card. VIEW's row has MAIN's BAG; PLACE OBJECT's rows,
@@ -161,9 +161,9 @@ beforeAll(async () => {
   // Lantern in slot 4 already, the bag on slot 5.
   useTerrain.setState({ sheet: true, inventory: { ...emptyInventory(), counts: { 1: 12, 2: 30, 5: 4 }, hotbar: [1, 2, 5, 0, 0, 0, 0, 0, 0], held: [null, null, null, { kind: 'shard', id: 's0', name: 'Lantern' }, null, null, null, null, null], slot: 4 } })
   const main = (): string => `<div class="terrainview is-bag">${renderToString(createElement(HotbarSlots))}${renderToString(createElement(TerrainDock))}${renderToString(createElement(InventorySheet))}</div>`
-  useBagOpen.setState({ opensOn: 'shards' })
+  useBagOpen.setState({ tab: 'shards', forSlot: true })
   shardsBag = main()
-  useBagOpen.setState({ opensOn: 'resources' })
+  useBagOpen.setState({ tab: 'resources', forSlot: true })
   slotBag = main()
   // PLACE OBJECT, as StashModals.tsx's Shell draws it (one long name among them, as the owner's own pieces have).
   useWorkshop.setState({ shards: [...shards, { ...shards[1], id: 's9', name: 'Basilica Cloister Archway', updatedAt: 1 }] })
@@ -179,9 +179,9 @@ beforeAll(async () => {
   useTerrain.setState({ sheet: false })
   viewRow = [TouchControls, ViewHotbar, ChatDock].map((c) => renderToString(createElement(c))).join('')
   useTerrain.setState({ sheet: true })
-  useBagOpen.setState({ opensOn: 'shards' })
+  useBagOpen.setState({ tab: 'shards', forSlot: true })
   viewBag = [TouchControls, ViewHotbar, ChatDock].map((c) => renderToString(createElement(c))).join('')
-  useBagOpen.setState({ opensOn: 'resources' })
+  useBagOpen.setState({ tab: 'resources', forSlot: false })
   if (HAVE_CHROMIUM) browser = await chromium.launch()
 }, 60_000)
 afterAll(async () => { await browser?.close() })
@@ -203,7 +203,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with SHARDS in a real browser', () => {
   for (const [name, w, h, touch] of sizes) {
     it(`${name}: four tabs that fit, search and folders over 80px tiles (three to a row from 360), nothing cut, white words; only the hotbar beside it`, async () => {
       const m = await open(shardsBag, w, h, touch, SHOTS && `${SHOTS}/after-main-shards-${name}.png`)
-      expect(m.tabs.map((t) => t.word)).toEqual(['RESOURCES', 'SHARDS', 'CREW', 'ADVANCED'])
+      expect(m.tabs.map((t) => t.word)).toEqual(['RESOURCES', 'SHARDS', 'ITEMS', 'BLUEPRINTS'])
       expect(m.tabs.filter((t) => !t.fits)).toEqual([])
       onlyTheHotbar(m, w, h)
       expect(m.bar).toBe(true)

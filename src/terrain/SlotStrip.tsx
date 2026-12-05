@@ -4,9 +4,10 @@
  *
  * How a shard, an item, a seed or a blueprint gets onto the bar, as planned
  * with the owner (2026-12-03):
- * - Its card or row says TO SLOT n, with the receiving slot lit on a small
- *   strip of the nine slots beside it; a tap on another slot of the strip
- *   changes n (useSlotPick). n is the first slot holding nothing, from the
+ * - Its card or row says EQUIP n. In the BAG the real hotbar under the card is
+ *   the row of slots: a tap on one of its slots changes n (useSlotPick;
+ *   terrain/Hotbar.tsx pressSlot). PLACE OBJECT still draws a small strip of
+ *   the nine slots for it, whose tap does the same. n is the first slot holding nothing, from the
  *   left; a slot that holds something is only ever replaced when the player
  *   taps it. The tap counts for one TO SLOT: after it (and when the list
  *   closes) n is the next free slot again.
@@ -223,7 +224,7 @@ export function SlotStrip({ entry }: { entry?: HeldEntry }): JSX.Element {
  * TO SLOT n: `entry` into the receiving slot; says IN SLOT n once it is there.
  * `act`: drawn as one of a row's actions (chest__act, like the rest of its line).
  */
-export function ToSlotButton({ entry, className = '', act = false }: { entry: HeldEntry; className?: string; act?: boolean }): JSX.Element {
+export function ToSlotButton({ entry, className = '', act = false, onEquipped }: { entry: HeldEntry; className?: string; act?: boolean; onEquipped?: () => void }): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
   const at = useReceivingSlot(entry)
   const ready = useHotbarReady()
@@ -235,19 +236,10 @@ export function ToSlotButton({ entry, className = '', act = false }: { entry: He
       className={act ? `chest__act${there ? ' is-on' : ''} ${className}` : `toslot chamfered${there ? ' is-there' : ''} ${className}`}
       disabled={!ready || there || full}
       title={!ready ? 'Your hotbar is still loading' : there ? `In slot ${at + 1}` : full ? 'Every slot holds something: tap the one to equip it in' : `Equip it in hotbar slot ${at + 1}`}
-      onClick={(ev) => { ev?.currentTarget?.blur?.(); if (at >= 0) useTerrain.getState().toSlot(entry, at); forgetSlotPick() }}
+      onClick={(ev) => { ev?.currentTarget?.blur?.(); if (at >= 0 && useTerrain.getState().toSlot(entry, at)) onEquipped?.(); forgetSlotPick() }}
       // Short, so a row's name keeps its room on a 320px phone (review of #1133): EQUIP and the slot's number, the lit
       // slot of the strip beside it; the title says it in full.
     >{there ? `IN SLOT ${at + 1}` : full ? 'PICK A SLOT' : `EQUIP ${at + 1}`}</button>
   )
 }
 
-/** TO SLOT with its strip, for a card or a row's actions. */
-export function ToSlot({ entry }: { entry: HeldEntry }): JSX.Element {
-  return (
-    <div className="toslot-wrap">
-      <ToSlotButton entry={entry} />
-      <SlotStrip entry={entry} />
-    </div>
-  )
-}

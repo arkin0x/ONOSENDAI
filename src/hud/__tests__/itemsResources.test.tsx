@@ -30,7 +30,8 @@ vi.mock('../../store/useTerrain', async () => {
   let field: unknown = null
   return {
     NO_CHARGES: 'No Quarry Charges left: compile more.',
-    useTerrain: create(() => ({ inventory: emptyInventory() })),
+    // The bag's open state too: a tile opens it (terrain/openBag.ts).
+    useTerrain: create<{ inventory: unknown; sheet: boolean; setSheet: (v: boolean) => void }>((set) => ({ inventory: emptyInventory(), sheet: false, setSheet: (v) => set({ sheet: v }) })),
     fieldLoaded: (s: { kept?: string } | null) => !!s && s.kept !== 'loading',
     get terrainSession() { return field },
     setTerrainSession: (s: unknown) => { field = s },
@@ -42,6 +43,7 @@ import { mount, settled, textOf, type Host } from '../../test/elementRoot'
 import { emptyInventory, withCharges, withCompiler, type Inventory } from '../../lib/terrain/terrainDb'
 import { useCyberspace } from '../../store/useCyberspace'
 import { NO_CHARGES, setTerrainSession, terrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
+import { useBagOpen } from '../../terrain/bagOpen'
 import { COMPILER_NOTE, NO_RESOURCES, RESOURCE_COLUMNS, ResourcesSection, blockNote, resourcesOf } from '../ResourcesSection'
 
 const ME = 'a'.repeat(64)
@@ -94,38 +96,49 @@ describe('the tiles', () => {
     expect(countOf(tileFor(all, 'b8'))).toBe('1')
     expect(countOf(tileFor(all, 'quarry'))).toBe('7')
     expect(countOf(tileFor(all, 'compiler'))).toBe('')
-    expect(tileFor(all, 'b1')!.props['aria-label']).toBe('Gridstone, 12')
+    expect(tileFor(all, 'b1')!.props['aria-label']).toBe('Gridstone, 12: open RESOURCES in your bag')
     // The last row filled out with blank slots: four tiles, four blanks.
     expect(blanksIn(all)).toBe(RESOURCE_COLUMNS - 4)
     expect(m.says(NO_RESOURCES)).toBe(false)
     await m.unmount()
   })
 
-  it('follow a mine, a place and a compile at once, and the picked tile\'s line follows its count', async () => {
+  it('follow a mine, a place and a compile at once, each tile\'s words following its count', async () => {
     useTerrain.setState({ inventory: holding({ 1: 2 }) })
     const m = await mount(createElement(ResourcesSection))
-    ;(tileFor(m.all(), 'b1')!.props.onClick as () => void)()
-    await settled()
-    expect(noteOf(m.all())).toBe(blockNote('Gridstone', 2))
-    expect(tileFor(m.all(), 'b1')!.props['aria-pressed']).toBe(true)
+    expect(tileFor(m.all(), 'b1')!.props.title).toBe(blockNote('Gridstone', 2))
     // A mine of another kind, and one more Gridstone.
     useTerrain.setState({ inventory: holding({ 1: 3, 5: 1 }) })
     await settled()
     expect(countOf(tileFor(m.all(), 'b1'))).toBe('3')
     expect(countOf(tileFor(m.all(), 'b5'))).toBe('1')
-    expect(noteOf(m.all())).toBe(blockNote('Gridstone', 3))
-    // Every Gridstone placed: its tile and its line go.
+    expect(tileFor(m.all(), 'b1')!.props.title).toBe(blockNote('Gridstone', 3))
+    // Every Gridstone placed: its tile goes.
     useTerrain.setState({ inventory: holding({ 5: 1 }) })
     await settled()
     expect(tileFor(m.all(), 'b1')).toBeUndefined()
-    expect(noteOf(m.all())).toBe('')
     // A compile: the Compiler joins first.
     useTerrain.setState({ inventory: holding({ 5: 1 }, (i) => withCompiler(i)) })
     await settled()
     expect(tiles(m.all()).map((h) => h.props['data-res'])).toEqual(['compiler', 'b5'])
-    ;(tileFor(m.all(), 'compiler')!.props.onClick as () => void)()
+    expect(tileFor(m.all(), 'compiler')!.props.title).toBe(COMPILER_NOTE)
+    await m.unmount()
+  })
+
+  it('a tile or the heading opens the BAG on RESOURCES, where blocks are equipped (unified BAG plan, PR 5)', async () => {
+    useTerrain.setState({ inventory: holding({ 1: 2 }) })
+    useBagOpen.setState({ tab: 'shards' })
+    const m = await mount(createElement(ResourcesSection))
+    ;(tileFor(m.all(), 'b1')!.props.onClick as () => void)()
     await settled()
-    expect(noteOf(m.all())).toBe(COMPILER_NOTE)
+    expect((useTerrain.getState() as unknown as { sheet: boolean }).sheet).toBe(true)
+    expect(useBagOpen.getState()).toMatchObject({ tab: 'resources', forSlot: false })
+    ;(useTerrain.getState() as unknown as { setSheet: (v: boolean) => void }).setSheet(false)
+    useBagOpen.setState({ tab: 'shards' })
+    await m.press(/^RESOURCES$/)
+    expect((useTerrain.getState() as unknown as { sheet: boolean }).sheet).toBe(true)
+    expect(useBagOpen.getState().tab).toBe('resources')
+    ;(useTerrain.getState() as unknown as { setSheet: (v: boolean) => void }).setSheet(false)
     await m.unmount()
   })
 })
@@ -152,11 +165,7 @@ describe('nothing held', () => {
     expect(tiles(m.all()).map((h) => h.props['data-res'])).toEqual(['compiler'])
     expect(m.all().some((h) => String(h.props.className ?? '') === 'items-grid__empty')).toBe(false)
     expect(noteOf(m.all())).toBe(NO_RESOURCES)
-    // A tile picked says its own line; a block mined, the line goes.
-    ;(tileFor(m.all(), 'compiler')!.props.onClick as () => void)()
-    await settled()
-    expect(noteOf(m.all())).toBe(COMPILER_NOTE)
-    ;(tileFor(m.all(), 'compiler')!.props.onClick as () => void)()
+    // A block mined, the line goes.
     useTerrain.setState({ inventory: holding({ 1: 1 }, (i) => withCompiler(i)) })
     await settled()
     expect(noteOf(m.all())).toBe('')

@@ -6,10 +6,12 @@
  * it; the hotbar it equips into is kept per npub), newest first as every shard
  * list draws them (hud/ShardFolders.tsx useNewestFirst), as tiles of the shared 80px chamfered picture
  * (hud/ItemThumb.tsx). Over them, pinned while the tiles scroll: the search, which filters by name as you type, and
- * the folder chips the blueprint tool's prize picker has (hud/FolderChips.tsx). A tap on a tile is TO SLOT into the
- * bag's slot (the chosen one, as RESOURCES' blocks go: store/useTerrain.ts toSlot), the same HeldEntry a TO SLOT
- * button sends. A tile held (or dragged with a mouse) and let go over a hotbar slot carries exactly that, into that
- * slot, by the same function (terrain/bagDrag.ts).
+ * the folder chips the blueprint tool's prize picker has (hud/FolderChips.tsx). What a tap on a tile does follows why
+ * the bag was opened (decision 1, ruled A; terrain/bagPlace.ts): opened for an empty slot, it EQUIPs into that slot
+ * (store/useTerrain.ts toSlot, the same HeldEntry an EQUIP button sends) and the bag stays open; opened any other way,
+ * it picks the tile, and the line over the tiles shows its PLACE and EQUIP n (terrain/BagPick.tsx).
+ * A tile held (or dragged with a mouse) and let go over a hotbar slot is EQUIP into that slot, by the same function
+ * (terrain/bagDrag.ts).
  *
  * A big workshop stays quick: the tiles are drawn a page at a time, the next page as the end of the list comes near
  * (no button, nothing moves), and each picture is drawn only once its tile is near the visible part of the list
@@ -28,7 +30,8 @@ import { ItemThumb } from '../hud/ItemThumb'
 import { scrollRootOf } from '../hud/ShardThumb'
 import { matches, searchKey } from '../lib/shardSearch'
 import { slotOf, type HeldEntry } from '../lib/terrain/hotbarSlots'
-import { noteFilled, noteRefused, useBagOpen } from './bagOpen'
+import { pickInBag, useBagOpen } from './bagOpen'
+import { equipFromBag } from './bagPlace'
 import { bagDragProps, useLifted } from './bagDrag'
 
 /** How many tiles are drawn at first, and how many more each time the end of the list comes near. */
@@ -43,14 +46,17 @@ export function shardEntry(s: ShardModel): HeldEntry | null {
 }
 
 /**
- * TO SLOT from a tile: into the bag's slot (the chosen one), or into `slot` (the one it was dropped on:
+ * EQUIP from a tile: into the bag's slot (opened for a slot), or into `slot` (the one it was dropped on:
  * terrain/bagDrag.ts). True when it went in; a refusal is said as blocks' are.
  */
 export function shardToSlot(entry: HeldEntry, slot?: number): boolean {
-  const st = useTerrain.getState()
-  const ok = st.toSlot(entry, slot ?? st.inventory.slot)
-  if (ok) { noteFilled('shards'); noteRefused(null) } else noteRefused(useTerrain.getState().message)
-  return ok
+  return equipFromBag('shards', entry, slot)
+}
+
+/** A tap on a tile: for a slot, EQUIP; otherwise pick it for PLACE and EQUIP n (terrain/BagPick.tsx). */
+export function tapShard(s: ShardModel, entry: HeldEntry): void {
+  if (useBagOpen.getState().forSlot) { shardToSlot(entry); return }
+  pickInBag({ tab: 'shards', key: s.id, name: s.name || 'Shard', entry })
 }
 
 /** The shards that show for a search and a folder, in the order given. */
@@ -114,27 +120,30 @@ function ShardTiles({ shown, query }: { shown: ShardModel[]; query: string }): J
 }
 
 /**
- * One shard: its picture, its name, and where it is on the bar. A tap puts `entry` in the bag's slot; held (or dragged
- * with a mouse) onto a hotbar slot, it goes there (terrain/bagDrag.ts). The tile names what it carries (data-held-*).
+ * One shard: its picture, its name, and where it is on the bar. A tap equips it (the bag for a slot) or picks it; held
+ * (or dragged with a mouse) onto a hotbar slot, it is equipped there (terrain/bagDrag.ts). The tile names what it
+ * carries (data-held-*).
  */
 function ShardTile({ s, entry, query }: { s: ShardModel; entry: HeldEntry | null; query: string }): JSX.Element {
   const inv = useTerrain((st) => st.inventory)
+  const forSlot = useBagOpen((st) => st.forSlot)
+  const picked = useBagOpen((st) => !st.forSlot && st.pick?.tab === 'shards' && st.pick.key === s.id)
   const at = entry ? slotOf(inv, entry) : -1
   const on = at >= 0 && at === inv.slot
   const name = s.name || 'Shard'
   const status = !entry ? 'Nothing in it yet' : at >= 0 ? `In slot ${at + 1}` : ''
   const lifted = useLifted((l) => l.kind === 'held' && l.entry.kind === 'shard' && l.entry.id === s.id)
   return (
-    <li className={`bagshard${on ? ' is-on' : ''}`} data-held-kind={entry?.kind} data-held-id={entry?.id}>
+    <li className={`bagshard${on ? ' is-on' : ''}${picked ? ' is-picked' : ''}`} data-held-kind={entry?.kind} data-held-id={entry?.id}>
       <button
         type="button"
         className={`terrain-kind bagshard__hit${lifted ? ' is-lifted' : ''}`}
         disabled={!entry}
-        aria-pressed={on}
-        aria-label={entry ? `${name}: equip in slot ${inv.slot + 1}` : `${name}: nothing in it yet`}
-        title={entry ? `Equip it in slot ${inv.slot + 1}` : 'Nothing in it to equip yet'}
-        onClick={(ev) => { ev?.currentTarget?.blur?.(); if (entry) shardToSlot(entry) }}
-        {...bagDragProps(entry && { kind: 'held', entry }, (slot) => { if (entry) shardToSlot(entry, slot) }, () => { if (entry) shardToSlot(entry) })}
+        aria-pressed={forSlot ? on : picked}
+        aria-label={!entry ? `${name}: nothing in it yet` : forSlot ? `${name}: equip in slot ${inv.slot + 1}` : `${name}: place or equip it`}
+        title={!entry ? 'Nothing in it to place or equip yet' : forSlot ? `Equip it in slot ${inv.slot + 1}` : 'PLACE or EQUIP it'}
+        onClick={(ev) => { ev?.currentTarget?.blur?.(); if (entry) tapShard(s, entry) }}
+        {...bagDragProps(entry && { kind: 'held', entry }, (slot) => { if (entry) shardToSlot(entry, slot) }, () => { if (entry) tapShard(s, entry) })}
       >
         <ItemThumb type="shard" shard={s} />
         <span className="terrain-kind__name bagshard__name"><Highlight text={name} query={query} /></span>

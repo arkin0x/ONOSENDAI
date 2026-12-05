@@ -23,6 +23,8 @@ import { usePublished } from '../store/usePublished'
 import { ownObjectCredit } from '../lib/published'
 import { NO_FOLDS, type SearchFolds } from '../lib/shardSearch'
 import { rememberScroll, scrollKey } from '../lib/scrollMemory'
+import { reopenBagLater, useBagOpen, type BagView } from '../terrain/bagOpen'
+import { onTourStandDown } from '../store/tourBuilds'
 
 /** PLACE OBJECT's two lists, as hooks/useScrollMemory names them (PlaceObjectPicker). */
 export const PICK_LISTS = ['place-object-mine', 'place-object-feed'] as const
@@ -195,8 +197,8 @@ interface StashModals {
   deployObject: (object: FeedObject) => void
 }
 
-/** Where DONE goes: PLACE OBJECT, the SHARD FEED window, the workshop on the model, or nowhere (the bar only closes). */
-export type DoneTo = { to: 'models' } | { to: 'feed' } | { to: 'workshop'; shardId: string }
+/** Where DONE goes: PLACE OBJECT, the SHARD FEED window, the workshop on the model, the BAG as it was, or nowhere (the bar only closes). */
+export type DoneTo = { to: 'models' } | { to: 'feed' } | { to: 'workshop'; shardId: string } | { to: 'bag'; view: BagView }
 
 /** Every modal closed: what each open sets before opening its own. */
 const NONE_OPEN = { models: false, bags: false, bag: null, message: false, key: false, chest: false, chestEdit: null, audio: false, seed: false, seedPick: null, feed: false }
@@ -278,10 +280,24 @@ export function donePlacing(): void {
   if (useShards.getState().pending !== null || !back) return
   if (back.to === 'models') useStash.setState({ ...NONE_OPEN, models: true })
   else if (back.to === 'feed') useStash.setState({ ...NONE_OPEN, feed: true })
+  else if (back.to === 'bag') reopenBagLater(back.view, lined)
 }
 
+/** Something lined up or sending: the BAG waits rather than come back over it. */
+function lined(): boolean {
+  const s = useShards.getState()
+  return s.pending !== null || s.deployStatus === 'working'
+}
+
+// The tour starting or ending (store/tourBuilds.ts): a placement from the BAG it stood down has no way back.
+onTourStandDown(() => {
+  if (useBagOpen.getState().returnTo === null) return false
+  useBagOpen.setState({ returnTo: null })
+  return true
+})
+
 // A deploy that ends without placing anything, started from the Models
-// modal, returns to it; one that places, or any other ending, forgets. An
+// modal or the BAG, returns to it; one that places, or any other ending, forgets. An
 // aim into a chest returns to the composer either way: it placed nothing
 // in the world, and the chest is still to be hidden.
 // A placement lined up again (useShards `placedLast`) has placed: the return
@@ -303,11 +319,14 @@ useShards.subscribe((s, prev) => {
     const st = useStash.getState()
     // The first placement says where the deploy came from; the copies after it keep that.
     const from = prev.pending
+    const bag = useBagOpen.getState().returnTo
     const doneTo: DoneTo | null = from?.type === 'shard' && from.from === 'workshop' ? { to: 'workshop', shardId: from.shardId }
       : st.returnToModels ? { to: 'models' }
         : st.returnToFeed ? { to: 'feed' }
-          : st.doneTo
+          : bag ? { to: 'bag', view: bag }
+            : st.doneTo
     useStash.setState({ returnToModels: false, returnToFeed: false, doneTo })
+    if (bag) useBagOpen.setState({ returnTo: null })
     return
   }
   // The copy ended, or something else was lined up in its place: DONE has nowhere to go back to.
@@ -315,6 +334,13 @@ useShards.subscribe((s, prev) => {
   if (prev.pending === null || s.pending !== null) return
   const { returnToModels, returnToFeed, returnToChest } = useStash.getState()
   if (returnToChest) { useStash.setState({ ...NONE_OPEN, returnToChest: false, chest: true }); return }
+  // CANCEL on something lined up from the BAG: the bag again, as it was (DONE after a placement goes by doneTo).
+  const bag = useBagOpen.getState().returnTo
+  if (bag) {
+    useBagOpen.setState({ returnTo: null })
+    if (s.deployStatus !== 'done') reopenBagLater(bag, lined)
+    return
+  }
   if (returnToFeed) { useStash.setState({ returnToFeed: false, feed: s.deployStatus !== 'done' }); return }
   if (!returnToModels) return
   useStash.setState({ returnToModels: false, models: s.deployStatus !== 'done' })

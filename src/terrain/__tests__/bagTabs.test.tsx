@@ -35,7 +35,7 @@ vi.mock('../../lib/contacts', async (importOriginal) => ({
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createElement } from 'react'
-import { mount, type Host, type Mounted } from '../../test/elementRoot'
+import { mount, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { useTerrain } from '../../store/useTerrain'
 import { useShare } from '../../store/terrainShare'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
@@ -43,7 +43,7 @@ import { InventorySheet } from '../TerrainView'
 
 const cls = (h: Host): string => String(h.props.className ?? '')
 const tabs = (m: Mounted): Host[] => m.all().filter((h) => h.type === 'button' && h.props.role === 'tab')
-const selected = (m: Mounted): string[] => tabs(m).filter((h) => h.props['aria-selected'] === true).map((h) => String(h.props.children))
+const selected = (m: Mounted): string[] => tabs(m).filter((h) => h.props['aria-selected'] === true).map(textOf)
 
 beforeEach(() => {
   calls.retired = 0
@@ -53,10 +53,18 @@ beforeEach(() => {
 afterEach(() => { useTerrain.setState({ sheet: false, inventory: emptyInventory() }) })
 
 describe('the bag\'s tabs', () => {
-  it('RESOURCES | SHARDS | CREW | ADVANCED, on RESOURCES: the blocks and the sync line, no Crew, no key', async () => {
+  it('RESOURCES | SHARDS | ITEMS | BLUEPRINTS in words, CREW and ADVANCED as icons on the title line; on RESOURCES: the blocks and the sync line, no Crew, no key', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
-      expect(tabs(m).map((h) => h.props.children)).toEqual(['RESOURCES', 'SHARDS', 'CREW', 'ADVANCED'])
+      const worded = tabs(m).filter((h) => cls(h).split(' ').includes('terrain-sheet__tab'))
+      expect(worded.map((h) => h.props.children)).toEqual(['RESOURCES', 'SHARDS', 'ITEMS', 'BLUEPRINTS'])
+      // CREW and ADVANCED: a lucide icon each, their word for assistive tech and as the tooltip.
+      const icons = tabs(m).filter((h) => cls(h).split(' ').includes('terrain-sheet__icontab'))
+      expect(icons.map(textOf)).toEqual(['CREW', 'ADVANCED'])
+      for (const b of icons) {
+        expect((b.children[0] as Host).type).toBe('svg')
+        expect(String(b.props.title)).toMatch(/^(Crew|Advanced): /)
+      }
       expect(selected(m)).toEqual(['RESOURCES'])
       expect(m.says('Tap a block to equip it in slot')).toBe(true)
       expect(m.says('INVENTORY')).toBe(false)

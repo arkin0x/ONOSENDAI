@@ -43,7 +43,6 @@ vi.mock('../ConfirmModal', async () => {
   }
 })
 
-import { createElement } from 'react'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import type { NostrEvent } from '../../lib/events'
 import { forgeKey } from '../../lib/chests'
@@ -53,7 +52,8 @@ import { mount, textOf, type Host } from '../../test/elementRoot'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
 import { useShards } from '../../store/useShards'
-import { InventoryPanel, deleteWarning, useItemsModal } from '../InventoryPanel'
+import { deleteWarning } from '../InventoryPanel'
+import { mountItemsAndBag, shutBag } from '../../test/bagMount'
 
 const at = { x: 1n, y: 2n, z: 3n }
 const place = { lookupId: 'l', bagId: 'b', at: { x: '1', y: '2', z: '3' }, plane: 0 as const, height: 4 }
@@ -78,7 +78,7 @@ function seed(archived: Array<'key' | 'note' | 'coin'> = []): { key: HeldItem; n
   for (const [name, it] of [['key', key], ['note', note], ['coin', coin]] as const) rows[it.id] = archived.includes(name) ? { ...it, archived: 9 } : it
   useShards.setState({ mine: [], discovered: {}, deleted: {} })
   useInventory.setState({ owner: me, items: rows, storage: 'memory' })
-  return { key, note, coin, restore: () => { useItemsModal.setState({ open: null }); useCyberspace.setState({ identity: was }) } }
+  return { key, note, coin, restore: () => { shutBag(); useCyberspace.setState({ identity: was }) } }
 }
 
 const cls = (h: Host): string => String(h.props.className ?? '')
@@ -113,7 +113,7 @@ beforeEach(() => {
 })
 
 async function open(label: RegExp): Promise<Awaited<ReturnType<typeof mount>>> {
-  const m = await mount(createElement(InventoryPanel))
+  const m = await mountItemsAndBag()
   await m.press(label)
   return m
 }
@@ -182,7 +182,7 @@ describe('DELETE', () => {
       expect(loot.buttons(/DELETE/)).toHaveLength(0)
     }
     await loot.unmount()
-    useItemsModal.setState({ open: null })
+    shutBag()
     const keys = await open(/^KEY ITEMS · 1$/)
     await keys.press(/^ACTIONS$/)
     expect(rowButtons(keys.all(), 'Silver Key')).toContain('ARCHIVE')

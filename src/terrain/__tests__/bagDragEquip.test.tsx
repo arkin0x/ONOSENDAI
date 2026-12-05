@@ -119,7 +119,9 @@ describe('a shard dropped on a slot', () => {
       expect(heldAt(inv, 6)).toEqual({ kind: 'shard', id: 'lamp', name: 'Lantern' })
       expect(inv.slot).toBe(6)
       expect(useBagOpen.getState().lastFill).toBe('shards')
-      expect(m.says('Tap a shard to equip it in slot 7.')).toBe(true)
+      // The bag opened by hand (not for a slot): its line is the plain one, and nothing was picked by the drop.
+      expect(m.says('Tap a shard to place or equip it.')).toBe(true)
+      expect(useBagOpen.getState().pick).toBeNull()
     } finally { await m.unmount() }
   })
 

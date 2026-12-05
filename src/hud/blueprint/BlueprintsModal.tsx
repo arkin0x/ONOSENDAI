@@ -1,9 +1,9 @@
 /**
- * BlueprintsModal.tsx - ITEMS › BLUEPRINTS: the blueprints this identity
+ * BlueprintsModal.tsx - the BAG's BLUEPRINTS: the blueprints this identity
  * holds, and the prizes its builds made (design page craft-design/block-uses,
- * section 4 and 4.5). Opened by the panel's third button or one of its tiles
- * (BlueprintsGrid), stacked over the menu as KEY ITEMS and OTHER LOOT are
- * (modalStack), and closed by the shared ✕, a tap outside or Escape.
+ * section 4 and 4.5). Once a window of its own, now the body of the bag's
+ * BLUEPRINTS tab (unified BAG plan, PR 5; terrain/bagPanels.ts), opened by
+ * the menu's third button or one of its tiles (BlueprintsGrid) on that tab.
  *
  * Tabs, as the design page has them (FEED comes later):
  * - MINE: the blueprints you made. The picture shows the whole arrangement;
@@ -17,19 +17,20 @@
  *
  * Each row: the 80px chamfered smoke model, the title, who made it and who
  * left it there, its three settings in one short line, and its actions:
- * EXAMINE, PLACE HERE, PUT IN A CHEST and ARCHIVE. On a wide screen they sit
- * on the row itself; on a phone (under 520px) one ACTIONS button opens them
- * under the row (InventoryPanel useRowActions: one row's actions open at a
- * time across ITEMS). Never both.
+ * EXAMINE, PUT IN A CHEST and ARCHIVE. On a wide screen they sit on the row
+ * itself; on a phone (under 520px) one ACTIONS button opens them under the
+ * row (InventoryPanel useRowActions: one row's actions open at a time across
+ * ITEMS). Never both. A tap on the row picks it for the bag's PLACE and
+ * EQUIP n, or equips it straight into the slot the bag was opened for
+ * (terrain/bagPlace.ts useBagRow); the game's own is never placed.
  *
  * Opening the list is looking at it: every card in it is seen (NEW, kept per
  * identity by store/useItemsSeen). The rows that were NEW when it opened
  * keep saying so while it stays open.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Archive, Hammer, PackageCheck, DraftingCompass, Undo2 } from 'lucide-react'
-import { create } from 'zustand'
 import { fromPayload } from 'sno-core/shards'
 import { useProfile } from '../../hooks/useProfile'
 import { keepOwnTable } from '../../lib/carried'
@@ -46,19 +47,22 @@ import { GAME_MAKER, gameNoDeploy, gamePrizeName, isGameCard, isQuarryPrize, too
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { ITEM_ORANGE, isItemBlueprint } from '../../lib/blueprint/itemMark'
 import { startPlaceBlueprint } from '../../lib/blueprint/place'
-import { SlotStrip, ToSlotButton } from '../../terrain/SlotStrip'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
+import { useBagOpen } from '../../terrain/bagOpen'
+import { BAG_ARCHIVED, placeFromBag, useBagRow } from '../../terrain/bagPlace'
+import { lendBagPanel } from '../../terrain/bagPanels'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useItemsSeen } from '../../store/useItemsSeen'
 import { ItemThumb } from '../ItemThumb'
 import { NewChip, useOpenActions, useRowActions } from '../InventoryPanel'
 import { Chamfer, THUMB_PX } from '../ui/Chamfer'
-import { ModalClose } from '../ui/ModalClose'
-import { Stacked, useModalStack } from '../modalStack'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintGrid, BlueprintKind } from '../ItemRows'
 import { ExamineSheet, constructionWords, materialsWords, prizeShort } from './ExamineSheet'
+
+/** Why the game's own blueprint is not placed, in the bag's line (its row says the whole of it). */
+const BAG_GAME_CARD = "Everyone has this one: it isn't placed."
 
 /** The panel's third button and the modal's title. */
 export const BLUEPRINTS_LABEL = 'BLUEPRINTS'
@@ -67,9 +71,6 @@ export const NO_BLUEPRINTS = 'No blueprints yet.'
 export const NO_MINE = 'None of your own yet. Make one in BUILD with the BLUEPRINT tool.'
 export const NO_HELD = 'None found yet. Blueprints wait in the world, in chests and behind doors.'
 export const NO_BUILT = 'Nothing built yet. Build a blueprint and smash it.'
-
-/** Whether BLUEPRINTS is open, and the row a tile was tapped for. A store, so a tile, the tutorial or a test can open it. */
-export const useBlueprintsModal = create<{ open: boolean; focus: string | null }>(() => ({ open: false, focus: null }))
 
 export type BlueprintsTab = 'mine' | 'held' | 'built' | 'archived'
 
@@ -231,9 +232,10 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
   // Your own shows the whole arrangement; a found one what a finder sees.
   const view = views.full ?? views.finder
   const name = views.record.title
-  const place = (where: 'here' | 'chest'): void => {
+  // PUT IN A CHEST: a new chest lined up with the card inside, from the bag as PLACE is (closed, and back after).
+  const putInChest = (): void => {
     setRefusal(null)
-    const why: unknown = startPlaceBlueprint(card, where)
+    const why: unknown = placeFromBag('blueprints', () => { const w: unknown = startPlaceBlueprint(card, 'chest'); return typeof w === 'string' && w ? w : null })
     if (typeof why === 'string' && why) setRefusal(why)
   }
   const archive = (on: boolean): void => {
@@ -242,26 +244,23 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
     if (on) onArchive?.()
   }
   const game = isGameCard(card)
+  // What the bag's PLACE and EQUIP n act on (terrain/BagPick.tsx): never an archived card, never the game's own.
   const slotEntry: HeldEntry | null = !card.archived && !game ? { kind: 'blueprint', id: card.rowKey, name } : null
-  // The nine slots under the actions, a labelled group of their own: a slot is never one of the row's actions.
-  const slots = slotEntry ? <div className="held__slots"><SlotStrip entry={slotEntry} /></div> : null
+  const bag = useBagRow('blueprints', card.rowKey, name, slotEntry, card.archived ? BAG_ARCHIVED : game ? BAG_GAME_CARD : undefined, focused)
   const thumb = itemChamfer(card, 'bp-items__thumb')
   const acts = (
     <>
       <button className="chest__act" onClick={() => setExamining(true)} title="Every clue on one drafting sheet">EXAMINE</button>
-      {/* The game's own is never placed: a plain line where PLACE HERE and PUT IN A CHEST would be. */}
+      {/* The game's own is never placed: a plain line where PUT IN A CHEST would be. */}
       {!card.archived && game && <span className="bp-items__gameline">{gameNoDeploy(card)}</span>}
-      {!card.archived && !game && <button className="chest__act" onClick={() => place('here')} title="Leave it where you are, for others to find. They each take a copy">PLACE HERE</button>}
-      {!card.archived && !game && <button className="chest__act" onClick={() => place('chest')} title="Put a copy in one of your chests">PUT IN A CHEST</button>}
-      {/* On the hotbar: PLACE HERE from its slot in VIEW, the same deploy as PLACE HERE here (store/hotbarPlace.ts). */}
-      {slotEntry && <ToSlotButton entry={slotEntry} act />}
+      {!card.archived && !game && <button className="chest__act" onClick={putInChest} title="Put a copy in a new chest of yours">PUT IN A CHEST</button>}
       {card.archived
         ? <button className="chest__act" onClick={() => archive(false)} title="Back to its list">UNARCHIVE</button>
         : <button className="chest__act" onClick={() => archive(true)} title="File it away under ARCHIVED. UNDO brings it straight back">ARCHIVE</button>}
     </>
   )
   return (
-    <li ref={ref} className={`secrets__row held__row held__row--loot bp-items__row bp-row${focused ? ' held__row--focus' : ''}`} style={ITEM_STYLE} data-actions-row={card.rowKey} data-blueprint={card.rowKey} data-item={thumb.item || undefined}>
+    <li ref={ref} className={`secrets__row held__row held__row--loot bp-items__row bp-row${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} style={ITEM_STYLE} data-actions-row={card.rowKey} data-blueprint={card.rowKey} data-item={thumb.item || undefined} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
       <Chamfer className={thumb.className} decorative={false}>
         <BlueprintModel view={view} size={THUMB_PX} label={`${views.full ? `${name}: every block, as you made it` : `${name}: as a finder sees it`}${thumb.item ? ', an item blueprint' : ''}`} />
         {thumb.item && <ItemTab />}
@@ -289,14 +288,8 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
         <>
           <span className="held__acts">{actions.button}</span>
           {actions.group(acts)}
-          {actions.open && slots}
         </>
-      ) : (
-        <>
-          <span className="held__acts bp-items__acts" role="group" aria-label={`Actions for ${name}`}>{acts}</span>
-          {slots}
-        </>
-      )}
+      ) : <span className="held__acts bp-items__acts" role="group" aria-label={`Actions for ${name}`}>{acts}</span>}
       {refusal && <span className="held__refusal" role="status">{refusal}</span>}
       {examining && <BlueprintExamine card={card} views={views} onClose={() => setExamining(false)} />}
       <BlueprintGrid />
@@ -372,9 +365,12 @@ export function useListedCards(): Listed[] {
   }, [cards])
 }
 
-export function BlueprintsModal(): JSX.Element {
-  const close = useCallback((): void => useBlueprintsModal.setState({ open: false, focus: null }), [])
-  useModalStack(true, close)
+/**
+ * The BAG's BLUEPRINTS tab: MINE, HELD, BUILT and ARCHIVED, then the list. The list chosen stays while the bag is open
+ * and comes back with it after a placement (terrain/bagOpen.ts `blueprintsList`); otherwise it opens on the list a
+ * menu tile's card is in, else the first with something in it. Lent to the bag (terrain/bagPanels.ts).
+ */
+export function BagBlueprints(): JSX.Element {
   const listed = useListedCards()
   const toys = useBlueprints((s) => s.toys)
   const owner = useBlueprints((s) => s.owner)
@@ -386,15 +382,24 @@ export function BlueprintsModal(): JSX.Element {
     }
     return t
   }, [listed])
-  const [focus] = useState(() => useBlueprintsModal.getState().focus ?? null)
-  const [tab, setTab] = useState<BlueprintsTab>(() => {
-    const f = focus ? listed.find((l) => l.card.rowKey === focus) : undefined
-    if (f) return tabOf(f.card)
+  // A tile tapped for one card: asked once (terrain/bagOpen.ts `focus`).
+  const [focus] = useState(() => useBagOpen.getState().focus ?? null)
+  const chosen = useBagOpen((s) => s.blueprintsList)
+  const [first] = useState<BlueprintsTab>(() => {
     if (by.mine.length) return 'mine'
     if (by.held.length) return 'held'
     if (toys.length || by.built.length) return 'built'
     return 'mine'
   })
+  // The tile's card's list, looked for until it is found (a card read a moment after the bag opens still gets its
+  // list), then kept: a card archived from there does not take the list with it.
+  const focusTab = useRef<BlueprintsTab | null>(null)
+  if (focus && focusTab.current === null) {
+    const f = listed.find((l) => l.card.rowKey === focus)
+    if (f) focusTab.current = tabOf(f.card)
+  }
+  const tab = chosen ?? focusTab.current ?? first
+  const setTab = (t: BlueprintsTab): void => useBagOpen.setState({ blueprintsList: t, pick: null })
   const showing: BlueprintsTab = tab === 'archived' && by.archived.length === 0 ? 'mine' : tab
 
   // Opening the list is looking at it: every card is seen, once this identity's record has been read.
@@ -413,6 +418,7 @@ export function BlueprintsModal(): JSX.Element {
   // A tile tapped for one row: its ACTIONS open and their button focused.
   useEffect(() => {
     if (!focus) return
+    useBagOpen.setState({ focus: null })
     useOpenActions.setState({ open: focus })
     if (typeof document !== 'undefined') document.getElementById?.(`held-actions-${focus}-toggle`)?.focus?.()
   }, [focus])
@@ -449,43 +455,36 @@ export function BlueprintsModal(): JSX.Element {
   const tabButton = (id: BlueprintsTab, label: string): JSX.Element => (
     <button className={`tag tag--tap ${showing === id ? 'is-on' : ''}`} role="tab" aria-selected={showing === id} onClick={() => setTab(id)}>{label}</button>
   )
-  const Icon = BLUEPRINTS_ICON
   return (
-    <Stacked>
-      <div className="modal items-modal items-modal--blueprints" role="dialog" aria-modal="true" aria-label="Blueprints" onPointerDown={close}>
-        <div className="modal__card secrets__box items-modal__card" onPointerDown={(e) => e.stopPropagation()}>
-          <header className="panel__head secrets__head">
-            <h2 className="items-modal__title"><Icon className="items-modal__icon" size={14} strokeWidth={2.5} aria-hidden />{BLUEPRINTS_LABEL}</h2>
-            <ModalClose onClose={close} />
-          </header>
-          <div className="held__views">
-            <span className="held__tabs" role="tablist">
-              {tabButton('mine', `MINE ${by.mine.length}`)}
-              {tabButton('held', `HELD ${by.held.length}`)}
-              {tabButton('built', `BUILT ${toys.length + by.built.length}`)}
-              {by.archived.length > 0 && tabButton('archived', `ARCHIVED ${by.archived.length}`)}
-            </span>
-          </div>
-          <div className="items-modal__scroll">
-            {showing === 'built' ? (
-              <>
-                {toys.length > 0 && <span className="legend__label">WAITING TO BE TAKEN</span>}
-                {toys.length > 0 && <ul className="secrets__list held__list">{toys.map((t) => <PrizeRow key={t.rowKey} toy={t} />)}</ul>}
-                {by.built.length > 0 && <span className="legend__label">YOU HAVE BUILT</span>}
-                <ul className="secrets__list held__list">
-                  {toys.length === 0 && by.built.length === 0 && !(undo && undo.list === 'built') && <li className="secrets__empty">{NO_BUILT}</li>}
-                  {rowsOf('built')}
-                </ul>
-              </>
-            ) : (
-              <ul className="secrets__list held__list">
-                {by[showing].length === 0 && !(undo && undo.list === showing) && <li className="secrets__empty">{showing === 'held' ? NO_HELD : NO_MINE}</li>}
-                {rowsOf(showing)}
-              </ul>
-            )}
-          </div>
-        </div>
+    <div className="bagitems bagitems--blueprints items-modal items-modal--blueprints" aria-label="Blueprints">
+      <div className="held__views">
+        <span className="held__tabs" role="tablist">
+          {tabButton('mine', `MINE ${by.mine.length}`)}
+          {tabButton('held', `HELD ${by.held.length}`)}
+          {tabButton('built', `BUILT ${toys.length + by.built.length}`)}
+          {by.archived.length > 0 && tabButton('archived', `ARCHIVED ${by.archived.length}`)}
+        </span>
       </div>
-    </Stacked>
+      <div className="items-modal__scroll">
+        {showing === 'built' ? (
+          <>
+            {toys.length > 0 && <span className="legend__label">WAITING TO BE TAKEN</span>}
+            {toys.length > 0 && <ul className="secrets__list held__list">{toys.map((t) => <PrizeRow key={t.rowKey} toy={t} />)}</ul>}
+            {by.built.length > 0 && <span className="legend__label">YOU HAVE BUILT</span>}
+            <ul className="secrets__list held__list">
+              {toys.length === 0 && by.built.length === 0 && !(undo && undo.list === 'built') && <li className="secrets__empty">{NO_BUILT}</li>}
+              {rowsOf('built')}
+            </ul>
+          </>
+        ) : (
+          <ul className="secrets__list held__list">
+            {by[showing].length === 0 && !(undo && undo.list === showing) && <li className="secrets__empty">{showing === 'held' ? NO_HELD : NO_MINE}</li>}
+            {rowsOf(showing)}
+          </ul>
+        )}
+      </div>
+    </div>
   )
 }
+
+lendBagPanel('blueprints', BagBlueprints)

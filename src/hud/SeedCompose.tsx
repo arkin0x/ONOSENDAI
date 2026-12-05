@@ -54,7 +54,8 @@ import { bloomShard } from '../lib/seeds/bloomShard'
 import { dnaResolver, headerBook, trustedTip } from '../lib/seeds/seedSources'
 import { GoArrow } from './ui/GoArrow'
 import { useStash } from './stash'
-import { ToSlot } from '../terrain/SlotStrip'
+import { SlotStrip, ToSlotButton, forgetSlotPick, useReceivingSlot, useSlotPick } from '../terrain/SlotStrip'
+import type { HeldEntry } from '../lib/terrain/hotbarSlots'
 
 /** The largest DNA text a written DNA may be (DECK-0008 §3.1), so an import reads no more. */
 const MAX_DNA_BYTES = 8192
@@ -247,8 +248,8 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
         HIDE HEIGHT {seedFit.state === 'pending' && ok ? '…' : hideHeight}
       </p>
 
-      {/* A listed DNA can sit on the hotbar: PLACE from its slot opens this composer on it where you aim (store/hotbarPlace.ts). */}
-      {pick !== 'paste' && <ToSlot entry={{ kind: 'seed', id: SEED_DNAS[pick].name }} />}
+      {/* A listed DNA can sit on the hotbar: EQUIP puts it in the first free slot (or the one it is in), and PLACE from that slot opens this composer on it where you aim (store/hotbarPlace.ts). */}
+      {pick !== 'paste' && <SeedEquip entry={{ kind: 'seed', id: SEED_DNAS[pick].name }} />}
       <div className="shards__actions">
         <button className="avatars__go" onClick={onDone}>CANCEL</button>
         <button className="avatars__go" disabled={!ok || seedFit.state === 'pending' || (ownerId !== null && owned.state !== 'ok')} onClick={plant} title="Aim it at the build cursor; its work is mined when you hide it">PLANT<GoArrow /></button>
@@ -261,6 +262,24 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
           <li>Planting pays once, in work mined on this device.</li>
         </ul>
       </Explanation>
+    </div>
+  )
+}
+
+/**
+ * SEED's EQUIP. The composer covers the hotbar, so the hotbar cannot be the row of slots here as it is under the bag:
+ * with every slot holding something (EQUIP says PICK A SLOT), the nine slots show under it to choose the one to
+ * replace, and stay while one is chosen (review of #1145).
+ */
+function SeedEquip({ entry }: { entry: HeldEntry }): JSX.Element {
+  const at = useReceivingSlot(entry)
+  const picked = useSlotPick((s) => s.slot !== null)
+  // The composer closing (or PASTE picked) forgets a slot chosen here, so the next EQUIP anywhere goes to a free slot.
+  useEffect(() => forgetSlotPick, [])
+  return (
+    <div className="seed__equipwrap">
+      <ToSlotButton entry={entry} className="seed__equip" />
+      {(at < 0 || picked) && <SlotStrip entry={entry} />}
     </div>
   )
 }

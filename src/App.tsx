@@ -60,7 +60,7 @@ import './tutorial/straylight'
 import './tutorial/dungeon'
 import { GameView } from './game/GameView'
 import { useGuard } from './hooks/useCover'
-import { TerrainView } from './terrain/TerrainView'
+import { InventorySheet, TerrainView } from './terrain/TerrainView'
 import { ViewHotbar } from './terrain/Hotbar'
 import { useViewBag } from './terrain/TerrainDock'
 import { useTerrain } from './store/useTerrain'
@@ -384,13 +384,18 @@ export default function App(): JSX.Element {
   // shows behind it but the hotbar (owner, 2026-12-05). What is drawn over the scene steps aside (crowded) and comes
   // back when it closes; the pad, the rows and the hotbar stay mounted, hidden in place (styles.css .app--bag), so
   // nothing moves.
+  // Opened anywhere else (the menu's ITEMS past a VIEW of a far place, the newcomer's modes), it stands in a room of its
+  // own (bagAlone), so the menu's ITEMS buttons always open it and no mode is changed to show it.
   const viewBag = useViewBag()
-  const bagOpen = useTerrain((s) => s.sheet) && (terrainOn || viewBag)
+  const sheetOpen = useTerrain((s) => s.sheet)
+  const bagAlone = sheetOpen && !terrainOn && !viewBag
+  const bagOpen = sheetOpen && (terrainOn || viewBag || bagAlone)
   const crowded = menuCrowded || bagOpen
-  // The menu, the workshop or a game opening puts the bag away, so it never comes back over them.
+  // The menu, the workshop, a game, the tour (/demo) or TV starting puts the bag away, so it never comes back over them.
   const workshopOpen = useWorkshop((s) => s.open)
   const inGame = useGame((s) => !!s.session)
-  const coveredByMore = showPanels || workshopOpen || inGame
+  const tvOn = useTv((s) => s.on)
+  const coveredByMore = showPanels || workshopOpen || inGame || touring || tvOn
   useEffect(() => { if (coveredByMore && useTerrain.getState().sheet) useTerrain.getState().setSheet(false) }, [coveredByMore])
   // The keys stand down with the pad while the menu covers the scene.
   useEffect(() => { setMenuCovering(crowded) }, [crowded])
@@ -684,6 +689,8 @@ export default function App(): JSX.Element {
       <TerrainView covered={menuCrowded} />
       {/* The hotbar stays in a VIEW opened from MAIN: a typed slot places at the cursor (terrain/Hotbar.tsx ViewHotbar). */}
       {!menuCrowded && <ViewHotbar />}
+      {/* The bag anywhere MAIN and VIEW's hotbar are not (bagAlone above): the same card, in a room of its own. */}
+      {bagAlone && !menuCrowded && <div className="terrain-bagroom terrain-bagroom--alone"><InventorySheet /></div>}
       {/* WALK captures the mouse on a desktop, as TERRAIN does, with no cross: only a calm line that fades (WalkMouseLock.tsx). */}
       <WalkMouseLock />
       {/* The one hidden canvas that draws every list's shard pictures, there only while it has some to draw. */}

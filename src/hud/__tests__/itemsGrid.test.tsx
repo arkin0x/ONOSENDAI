@@ -34,20 +34,21 @@ vi.mock('../../lib/relay', () => ({
   relaySet: () => ['wss://relay.test'],
 }))
 
-import { createElement } from 'react'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import type { NostrEvent } from '../../lib/events'
 import { forgeKey } from '../../lib/chests'
 import { keyInnerTemplate, messageInnerTemplate } from '../../lib/hidden'
 import { heldFromForged, type HeldItem } from '../../lib/inventory'
 import { SEEN_SINCE, isNewItem } from '../../lib/itemsSeen'
-import { mount, settled, textOf, type Host } from '../../test/elementRoot'
+import { settled, textOf, type Host } from '../../test/elementRoot'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
 import { itemsSeenList, useItemsSeen } from '../../store/useItemsSeen'
 import { useShards } from '../../store/useShards'
 import { NEW_MARK } from '../ItemsGrid'
-import { InventoryPanel, NO_KEY_ITEMS, NO_OTHER_LOOT, useItemsModal, useOpenActions } from '../InventoryPanel'
+import { NO_KEY_ITEMS, NO_OTHER_LOOT, useOpenActions } from '../InventoryPanel'
+import { itemsShown, mountItemsAndBag, shutBag } from '../../test/bagMount'
+import { useBagOpen } from '../../terrain/bagOpen'
 
 const at = { x: 1n, y: 2n, z: 3n }
 const place = { lookupId: 'l', bagId: 'b', at: { x: '1', y: '2', z: '3' }, plane: 0 as const, height: 4 }
@@ -95,13 +96,13 @@ beforeEach(async () => {
   me = getPublicKey(sk)
   useCyberspace.setState({ identity: { ...was, pubkey: me }, live: false })
   useShards.setState({ mine: [], discovered: {}, deleted: {} })
-  useItemsModal.setState({ open: null, focus: null })
+  shutBag()
   await itemsSeenList.setOwner(me)
   for (let i = 0; i < 200 && !(useItemsSeen.getState().ready && useItemsSeen.getState().owner === me); i++) await new Promise((r) => setTimeout(r, 1))
   expect(useItemsSeen.getState()).toMatchObject({ owner: me, ready: true })
 })
 afterEach(() => {
-  useItemsModal.setState({ open: null, focus: null })
+  shutBag()
   useOpenActions.setState({ open: null })
   useCyberspace.setState({ identity: was })
 })
@@ -114,7 +115,7 @@ describe('the ITEMS grids', () => {
     const k1 = keyItem('Iron Key', SEEN_SINCE + 2)
     const k2 = keyItem('Glass Key', SEEN_SINCE + 7)
     hold([a, k1, c, b, k2])
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag()
     const [left, right] = grids(m)
     expect(left!.props['data-grid']).toBe('loot')
     expect(right!.props['data-grid']).toBe('keys')
@@ -132,7 +133,7 @@ describe('the ITEMS grids', () => {
   it('past six, the newest five and a "+N more" tile that opens the full list', async () => {
     const many = Array.from({ length: 9 }, (_, i) => note(`Note ${i}`, SEEN_SINCE + i + 1))
     hold(many)
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag()
     const [left] = grids(m)
     expect(tiles(left!).map((t) => t.props.title)).toEqual(['Note 8', 'Note 7', 'Note 6', 'Note 5', 'Note 4'])
     expect(blanks(left!)).toHaveLength(0)
@@ -141,14 +142,14 @@ describe('the ITEMS grids', () => {
     expect(more).toHaveLength(1)
     expect(more[0]!.props['aria-label']).toBe('4 more, some new: open other loot')
     await m.press(/^\+4MORE/)
-    expect(useItemsModal.getState().open).toBe('loot')
+    expect(itemsShown()).toBe('loot')
     expect(m.all().filter((h) => h.type === 'li' && String(h.props.className).includes('held__row'))).toHaveLength(9)
     await m.unmount()
   })
 
   it('exactly six fit with no "+N more"; past six, a NEW item behind "+N more" puts NEW on that tile', async () => {
     hold(Array.from({ length: 6 }, (_, i) => note(`Six ${i}`, SEEN_SINCE - 100 - i)))
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag()
     expect(tiles(grids(m)[0]!)).toHaveLength(6)
     expect(m.buttons(/MORE/)).toHaveLength(0)
     // Seven, the oldest of them NEW (held after NEW began, older than the rest): it is behind "+2 more".
@@ -163,7 +164,7 @@ describe('the ITEMS grids', () => {
 
   it('an empty side says so in a quiet line over its blank tiles, and has nothing to tap', async () => {
     hold([])
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag()
     const [left, right] = grids(m)
     expect(textOf(left!)).toBe(NO_OTHER_LOOT)
     expect(textOf(right!)).toBe(NO_KEY_ITEMS)
@@ -186,7 +187,7 @@ describe('NEW', () => {
     const fresh = note('Fresh note', SEEN_SINCE + 4)
     const k = keyItem('Glass Key', SEEN_SINCE + 6)
     hold([before, fresh, k])
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag()
     expect(marked(grids(m)[0]!)).toEqual([fresh.id])
     expect(marked(grids(m)[1]!)).toEqual([k.id])
     expect(tiles(grids(m)[0]!).find((t) => t.props['data-tile'] === fresh.id)!.props['aria-label']).toBe('Fresh note, new')
@@ -201,7 +202,7 @@ describe('NEW', () => {
 
     // Kept: the next mount (the menu shown again) still has it seen.
     await itemsSeenList.flush()
-    const again = await mount(createElement(InventoryPanel))
+    const again = await mountItemsAndBag()
     expect(marked(grids(again)[0]!)).toEqual([])
     await again.unmount()
   })
@@ -210,9 +211,9 @@ describe('NEW', () => {
     const fresh = note('Fresh note', SEEN_SINCE + 4)
     hold([fresh])
     const first = me
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag()
     await m.press(/^OTHER LOOT · 1$/)
-    useItemsModal.setState({ open: null })
+    shutBag()
     await settled()
     expect(marked(grids(m)[0]!)).toEqual([])
     // Another identity, holding the same note: NEW for it.
@@ -236,7 +237,7 @@ describe('NEW', () => {
     const fresh = note('Fresh note', SEEN_SINCE + 4)
     hold([fresh])
     useItemsSeen.setState({ ready: false })
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag()
     await m.press(/^OTHER LOOT · 1$/)
     expect(isNewItem(useItemsSeen.getState().seen, fresh)).toBe(true)
     useItemsSeen.setState({ ready: true })
@@ -248,7 +249,7 @@ describe('NEW', () => {
   it('draws no NEW before this identity\'s record is read', async () => {
     hold([note('Fresh note', SEEN_SINCE + 4)])
     useItemsSeen.setState({ ready: false })
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag()
     expect(marked(grids(m)[0]!)).toEqual([])
     useItemsSeen.setState({ ready: true })
     await settled()
@@ -262,9 +263,11 @@ describe('a tap on a tile', () => {
     const a = note('First note', SEEN_SINCE + 1)
     const b = note('Second note', SEEN_SINCE + 2)
     hold([a, b])
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag()
     await press(tiles(grids(m)[0]!).find((t) => t.props['data-tile'] === a.id)!)
-    expect(useItemsModal.getState()).toMatchObject({ open: 'loot', focus: a.id })
+    expect(itemsShown()).toBe('loot')
+    // Picked too, for the bag's PLACE and EQUIP (terrain/BagPick.tsx).
+    expect(useBagOpen.getState().pick).toMatchObject({ tab: 'items', key: a.id })
     expect(useOpenActions.getState().open).toBe(a.id)
     const lit = m.all().filter((h) => h.type === 'li' && String(h.props.className).includes('held__row--focus'))
     expect(lit.map((h) => h.props['data-actions-row'])).toEqual([a.id])
@@ -277,11 +280,11 @@ describe('a tap on a tile', () => {
     const k1 = keyItem('Iron Key', SEEN_SINCE + 2)
     const k2 = keyItem('Glass Key', SEEN_SINCE + 7)
     hold([k1, k2])
-    const m = await mount(createElement(InventoryPanel))
+    const m = await mountItemsAndBag()
     await press(tiles(grids(m)[1]!).find((t) => t.props['data-tile'] === k1.id)!)
     const card = m.all().find((h) => h.props.role === 'dialog')
     expect(card?.props['aria-label']).toBe('Key item Iron Key')
-    expect(useItemsModal.getState().open).toBeNull()
+    expect(itemsShown()).toBeNull()
     expect(isNewItem(useItemsSeen.getState().seen, k1)).toBe(false)
     expect(isNewItem(useItemsSeen.getState().seen, k2)).toBe(true)
     expect(marked(grids(m)[1]!)).toEqual([k2.id])

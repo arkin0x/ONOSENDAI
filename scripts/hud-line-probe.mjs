@@ -80,7 +80,7 @@ for (const screen of SCREENS) {
     // Never within 8px of a control (HUD_LINE_GAP: touching, it reads as that control's tooltip).
     const hit = (r, g = 7.5) => Math.min(t.right, r.right + g) - Math.max(t.left, r.left - g) > 0.5 && Math.min(t.bottom, r.bottom + g) - Math.max(t.top, r.top - g) > 0.5
     const out = []
-    for (const n of document.querySelectorAll('button, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d, .terrain-hotbar, .scanorbs > *, .scanorbs__terms, .scanvisor, .hosaka-pulse')) {
+    for (const n of document.querySelectorAll('button, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d, .terrain-hotbar, .scanorbs > *, .scanorbs__terms, .scanvisor, .hosaka-pulse, .instruments :is(.hyperbar, .hudnotice, .hudplate, .chamfered, .statchip), .terrain-held')) {
       if (host?.contains(n) || !shown(n)) continue
       const r = n.getBoundingClientRect()
       if (hit(r)) out.push(`${mode}: on ${(n.getAttribute('aria-label') || n.textContent || n.className).toString().trim().slice(0, 30)} @${Math.round(r.left)},${Math.round(r.top)}`)
@@ -96,11 +96,21 @@ for (const screen of SCREENS) {
     if (line.scrollHeight > line.clientHeight + 1 || line.scrollWidth > line.clientWidth + 1) out.push(`${mode}: words cut off`)
     if (expect.text && line.textContent !== expect.text) out.push(`${mode}: says "${line.textContent}", not "${expect.text}"`)
     if (expect.compassKept && host?.classList.contains('hudline--yield-compass')) out.push(`${mode}: hides the compass`)
-    return { mode, text: line.textContent, box: [t.left, t.top, t.right, t.bottom].map(Math.round), cls: host?.className, faults: out }
+    const stack = [...document.querySelectorAll('.instruments .hyperbar, .instruments .hudnotice')].filter(shown).map((n) => (n.textContent ?? '').trim().slice(0, 18))
+    return { mode, text: line.textContent, box: [t.left, t.top, t.right, t.bottom].map(Math.round), cls: host?.className, stack, faults: out }
   }, [mode, expect])
+  // The top-left stack's toasts up (review of #1137: at 568x320 in SCAN the line slid under them): a blueprint found,
+  // held so it stays, and the tutorial's prompt offered to this identity; HYPERSPACE RETRYING shows on its own here (no relay).
+  const stackUp = () => page.evaluate(async () => {
+    const t = (await import('/src/store/useToast.ts')).useToast
+    t.getState().show({ label: 'BLUEPRINT', meta: 'You found the Compiler blueprint', mark: 'build', held: true })
+    const cy = (await import('/src/store/useCyberspace.ts')).useCyberspace
+    ;(await import('/src/tutorial/toast.ts')).useTutorialToast.setState({ offer: cy.getState().identity.pubkey })
+  })
   const record = async (mode, expect) => { const c = await check(mode, expect); console.log(`[${name}]`, JSON.stringify(c)); for (const f of c.faults) faults.push(`[${name}] ${f}`); return c }
   const shot = async (step) => { await page.screenshot({ path: `${OUT}/${LABEL}-${name}-${step}.png`, timeout: 120000 }) }
 
+  await stackUp()
   // Set straight into the store, with no timer: on a loaded machine a shot takes longer than the line's 3.2 seconds.
   await page.evaluate(async (w) => { (await import('/src/store/useTerrain.ts')).useTerrain.setState({ message: w }) }, WORDS)
   await page.waitForTimeout(400)
@@ -183,6 +193,7 @@ for (const screen of SCREENS) {
   await page.waitForTimeout(2500)
   const scanOn = await page.evaluate(async () => (await import('/src/store/useScan.ts')).useScan.getState().active)
   if (!scanOn) faults.push(`[${name}] SCAN did not come on`)
+  await stackUp()
   for (const pad of ['open', 'folded']) {
     if (pad === 'folded') { await page.evaluate(async () => { (await import('/src/store/usePad.ts')).usePad.getState().setOpen(false) }); await page.waitForTimeout(1500) }
     for (const [step, words] of [['short', 'This shard is gone from where it was kept.'], ['crew', crew]]) {

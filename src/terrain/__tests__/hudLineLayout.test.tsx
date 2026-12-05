@@ -45,6 +45,9 @@ import { TouchControls } from '../../hud/TouchControls'
 import { WalkLookSphere } from '../../hud/WalkLookSphere'
 import { DeployBar } from '../../hud/DeployBar'
 import { ViewHotbar } from '../Hotbar'
+import { ScanControls } from '../../hud/ScanControls'
+import { ChatDock } from '../../hud/ChatDock'
+import { useScan } from '../../store/useScan'
 import { TerrainView } from '../TerrainView'
 import { HUD_LINE_DECK, HUD_LINE_GAP, HUD_LINE_UNDER, LINE_CLEAR, planLine, readLine } from '../HudLine'
 import { HINT_DONE, useTerrain } from '../../store/useTerrain'
@@ -72,6 +75,20 @@ const TWO = "Nakamura's build. Only you see your changes until Nakamura adds you
 
 let browser: Browser | null = null
 const scenes: Record<string, string> = {}
+
+/**
+ * The top-left stack as App.tsx draws it on a first visit's return (InstrumentStack.tsx groups, each piece's own classes):
+ * the chain chip, HYPERSPACE RETRYING (hud/LineScrubber.tsx), a blueprint found (hud/ToastChip.tsx) and the tutorial's
+ * prompt (hud/TutorialToast.tsx). They draw over the line, so it stands clear of them (review of #1137 against v2).
+ */
+const STACK = '<div class="instruments instruments--shown">'
+  + '<div class="instruments__group instruments__group--row"><div class="statusrow"><button type="button" class="explorer__toggle explorer__toggle--compact chamfered">CHAIN</button></div></div>'
+  + '<div class="instruments__group instruments__group--return"></div>'
+  + '<div class="instruments__group instruments__group--status"><div class="explorer linescrub"><button class="hudnotice hudnotice--info chamfered linescrub__chip">HYPERSPACE RETRYING</button></div></div>'
+  + '<div class="instruments__group instruments__group--toast">'
+  + '<div class="hyperbar hyperbar--found hyperbar--toast hyperbar--buildtoast"><span class="hyperbar__text"><span class="hyperbar__label">BLUEPRINT</span><span class="hyperbar__meta">You found the Compiler blueprint</span></span></div>'
+  + '<div class="hyperbar hyperbar--toast hyperbar--buildtoast tutorialtoast"><span class="hyperbar__text" role="status"><span class="hyperbar__meta">Haven\'t finished the tutorial yet? There\'s a treasure chest waiting for you!</span></span><button class="hyperbar__end tutorialtoast__start">START</button><button class="hyperbar__end tutorialtoast__later">LATER</button></div>'
+  + '</div></div>'
 
 const lineHtml = (words: string): string => `<div class="hudline" role="status"><span class="hudline__text chamfered">${words}</span><span class="hudline__text hudline__probe" aria-hidden="true">${words}</span></div>`
 
@@ -105,6 +122,16 @@ beforeAll(async () => {
   useCyberspace.getState().viewHere()
   useViewToggle.setState({ fromMain: true })
   scenes.view = [TouchControls, ViewHotbar].map((c) => renderToString(createElement(c))).join('')
+  // SCAN on in VIEW: its controls in the hotbar's band, the visor, the status line; with the pad folded (App draws no
+  // TouchControls), SCAN's own column. Each with the top-left stack's toasts and the tutorial's prompt up.
+  useScan.getState().enter()
+  if (!useScan.getState().active) throw new Error('SCAN did not come on')
+  useScan.getState().setHeight(12)
+  scenes.scan = STACK + [TouchControls, ViewHotbar, ChatDock, ScanControls].map((c) => renderToString(createElement(c))).join('')
+  scenes.scanFolded = STACK + [ViewHotbar, ChatDock, ScanControls].map((c) => renderToString(createElement(c))).join('')
+    + '<button class="chip touchhint" aria-label="Show controls">CONTROLS</button>'
+  useScan.getState().exit(true)
+  scenes.mainPrompt = STACK + scenes.main
   if (HAVE_CHROMIUM) browser = await chromium.launch()
 }, 90_000)
 afterAll(async () => { await browser?.close() })
@@ -154,8 +181,9 @@ async function place(scene: string, w: number, h: number, touch: boolean, shot: 
       const d = held ? null : deckEl?.getBoundingClientRect() ?? null
       const hit = (r: DOMRect, g = 0): boolean => Math.min(text.right, r.right + g) - Math.max(text.left, r.left - g) > 0.5 && Math.min(text.bottom, r.bottom + g) - Math.max(text.top, r.top - g) > 0.5
       const name = (n: Element): string => `${n.getAttribute('aria-label') ?? ((n.textContent ?? '').trim().slice(0, 24) || String(n.getAttribute('class')))} @${Math.round(n.getBoundingClientRect().left)},${Math.round(n.getBoundingClientRect().top)}`
-      // Every control drawn, the hotbar too, with the gap round it (the line never touches one).
-      const under = [...document.querySelectorAll(`${sel.under}, .terrain-hotbar`)].filter((n) => !line.contains(n) && shown(n)).filter((n) => hit(n.getBoundingClientRect(), gap)).map(name)
+      // Every control drawn, the hotbar too, the top-left stack's plates and toasts and what is in hand (named here, apart
+      // from the line's own list, so a piece left out of that list shows), with the gap round it (the line never touches one).
+      const under = [...document.querySelectorAll(`${sel.under}, .terrain-hotbar, .instruments :is(.hyperbar, .hudnotice, .hudplate, .chamfered, .statchip), .terrain-held`)].filter((n) => !line.contains(n) && shown(n)).filter((n) => hit(n.getBoundingClientRect(), gap)).map(name)
       const result = {
         spot,
         steady,
@@ -210,6 +238,17 @@ describe.skipIf(!HAVE_CHROMIUM)('the line over the real controls', () => {
     ['deck', 'deck-412x915', 412, 915, true],
     ['deck', 'deck-844x390', 844, 390, true],
     ['deck', 'deck-1280x800', 1280, 800, false],
+    // The top-left stack's toasts and the tutorial's prompt up (review of #1137: at 568x320 in SCAN the line slid under
+    // them, hidden whole with the pad open, its top lines cut with it folded).
+    ['scan', 'scan-stack-568x320', 568, 320, true],
+    ['scanFolded', 'scan-folded-stack-568x320', 568, 320, true],
+    ['scan', 'scan-stack-844x390', 844, 390, true],
+    ['scanFolded', 'scan-folded-stack-844x390', 844, 390, true],
+    ['scan', 'scan-stack-412x915', 412, 915, true],
+    ['scanFolded', 'scan-folded-stack-412x915', 412, 915, true],
+    ['mainPrompt', 'main-stack-568x320', 568, 320, true],
+    ['mainPrompt', 'main-stack-640x360', 640, 360, true],
+    ['mainPrompt', 'main-stack-844x390', 844, 390, true],
   ]
   for (const [scene, name, w, h, touch] of cases) {
     it(`${name}: covers no control or card, clear of the cross by ${LINE_CLEAR}px or more, whole`, async () => {

@@ -42,13 +42,16 @@ export const LINE_CLEAR = 60
  * What the line never covers: every control (buttons: MAIN's tools, VIEW's NUDGE, FAR and NEAR, PLACE HERE, SCAN, the
  * bottom row, JUMP and DOWN), the hotbar's slots, the walk pad's rest, LOOK, a first visit's steps or the prize strip
  * (over the tools, at the top, or in the bottom row's free columns on a short screen: hintRoom.ts), the compass, and
- * SCAN's controls (the height, its steps, the status line, the pay terms, the visor) and the HOSAKA mark.
+ * SCAN's controls (the height, its steps, the status line, the pay terms, the visor), the HOSAKA mark, the top-left
+ * stack's plates, notices and toasts (the chain chip, HYPERSPACE RETRYING, a blueprint found, the tutorial's prompt:
+ * App.tsx .instruments, which hintRoom.ts measures too; they draw over the line) and what is in hand (a block, a Charge,
+ * a shard or a card in the bottom right corner or the hotbar's pocket: HeldShard.tsx).
  */
-export const HUD_LINE_UNDER = 'button, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d:not(.compass-3d--hidden), .scanorbs > *, .scanorbs__terms, .scanvisor, .hosaka-pulse'
+export const HUD_LINE_UNDER = 'button, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d:not(.compass-3d--hidden), .scanorbs > *, .scanorbs__terms, .scanvisor, .hosaka-pulse, .instruments :is(.hyperbar, .hudnotice, .hudplate, .chamfered, .statchip), .terrain-held'
 /** The placing cards: the line stands clear of them, or waits for them to close. */
 export const HUD_LINE_DECK = '.deploybar'
 /** What the line watches for a change of size while it shows (one ResizeObserver): the bar, the cards, the controls. */
-export const HUD_LINE_WATCH = `.terrain-hotbar, ${HUD_LINE_DECK}, .terrain-hint, .terrain-tools, .walkside, .touchpad, .terraindock, .terrain-viewbar, .scanorbs`
+export const HUD_LINE_WATCH = `.terrain-hotbar, ${HUD_LINE_DECK}, .terrain-hint, .terrain-tools, .walkside, .touchpad, .terraindock, .terrain-viewbar, .scanorbs, .instruments, .terrain-held`
 
 export interface LineBox { left: number; top: number; right: number; bottom: number }
 /** What gives way to the line (hidden while it stands there): the first visit's steps, the compass on a short screen. */

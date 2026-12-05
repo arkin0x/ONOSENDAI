@@ -18553,8 +18553,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   top: calc(100% + 6px);
   left: 0;
   width: max-content;
-  min-width: 220px;
-  max-width: calc(100vw - var(--instruments-x) - 12px);
+  /* Short of the compass, as the CHAIN explorer is (at 360 wide its 220px lay over the big compass). */
+  min-width: min(220px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)));
+  max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px));
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -18642,7 +18643,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .hudnotices__more:focus-visible { --border-w: 2px; --border-c: #fff; }
 /* LOCAL and LIVE where the chain chip is not drawn (BUILD, ?nochip=1, the tour): the dot, its switch dropping under the row. */
-.livechip__drop { position: absolute; top: calc(100% + 6px); left: 0; width: max-content; }
+/* Under the dot, the first chip in the row, wrapped or not. */
+.livechip__drop { position: absolute; top: calc(var(--row-h, 44px) + 6px); --hudpanel-top: calc(var(--row-h, 44px) + 6px); left: 0; width: max-content; }
 /* It stops short of the compass column, as the explorer does (at 360 it lay over the D-SPACE chip in BUILD). */
 .livechip__drop { max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)); box-sizing: border-box; }
 /* Why the view menu's HYPERSPACE is greyed: the line's own words under it. */
@@ -18653,7 +18655,20 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .explorer__chiprow ~ .explorer__body { max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)); }
 /* The CHAIN chip's explorer, laid over what is under the row (.hudpanel), never pushing it: from the row's left edge. */
 .explorer:has(> .explorer__chiprow) { position: relative; }
-.explorer__chiprow ~ .explorer__body { position: absolute; top: calc(100% + 6px); left: 0; width: max-content; box-sizing: border-box; }
+/* Directly under the chip itself, the first in the row, never under the whole row: on a narrow phone the row wraps (the
+   count chips under CHAIN), and those chips step out of sight while it is open (.instruments:has(...) below), so the
+   panel lay a whole row below its chip (owner, 2026-12-05). One width whatever the action says (380px, or to the
+   compass), so stepping along the chain never makes it grow or shrink; the scrubber reads that width
+   (container chainpanel). */
+.explorer__chiprow ~ .explorer__body {
+  position: absolute;
+  top: calc(var(--row-h, 44px) + 6px);
+  --hudpanel-top: calc(var(--row-h, 44px) + 6px);
+  left: 0;
+  width: min(380px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)));
+  box-sizing: border-box;
+  container: chainpanel / inline-size;
+}
 .liveswitch { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid rgba(0, 229, 255, 0.18); }
 .liveswitch:last-child { padding-bottom: 0; border-bottom: 0; }
 .liveswitch__head { font-size: 8px; letter-spacing: 0.2em; color: var(--dim); }
@@ -20009,3 +20024,124 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   .dcard__head { flex-wrap: wrap; row-gap: 3px; }
   .dcard__keys { flex-basis: 100%; justify-content: flex-end; }
 }
+
+/* ---------- One chip open: the others out of sight (owner, 2026-12-05) ----------
+ *
+ * "just hide all chips while one chip is open." While a panel opened from the top-left stack is on the page (the
+ * CHAIN explorer, who is here, the LIVE dot's switch, the notices' +N list, the line scrubber, XOR BITS), every chip
+ * in the stack but the one that opened it is out of sight and out of reach: the row's other chips, the notices, the
+ * statuses, RETURN and BUILD's bar, the toasts and the fold arrow. Hidden, not removed: each keeps its box, so the open
+ * chip stays where it was and closing it puts everything back with nothing moving. Read off the page itself (:has),
+ * so a panel that is not drawn (the chain's flag left on in BUILD) never hides the stack with nothing over it.
+ */
+.instruments:has(.explorer__chiprow ~ .explorer__body, .presence--drop, .livechip__drop, .hudnotices__rest, .linescrub .explorer__body, .bits__grid) { visibility: hidden; }
+.instruments:has(.explorer__chiprow ~ .explorer__body) :is(.explorer__toggle--compact, .explorer__chiprow ~ .explorer__body),
+.instruments:has(.presence--drop) :is(.statchip--presence, .presence--drop),
+.instruments:has(.livechip__drop) :is(.statchip--live, .livechip__drop),
+.instruments:has(.hudnotices__rest) .hudnotices,
+.instruments:has(.linescrub .explorer__body) .linescrub,
+.instruments:has(.bits__grid) .bits { visibility: visible; }
+
+/* ---------- The CHAIN explorer's scrubber (hud/ChainExplorer.tsx StepButton; owner, 2026-12-05) ----------
+ *
+ * Spawn, back one, the rail, forward one, the head. Each step a 44px chamfered plate that never shrinks (they were
+ * 26px glyph boxes that shrank to 19px beside the rail on a phone), a white lucide chevron, its key under it with a
+ * mouse. Disabled at an end, the plate stays and only the icon dims. The thumb rides a track inset 9px inside the
+ * rail, so it never hangs over a button (it covered ◀ at the spawn and ▶ at the head, where a tap scrubbed instead).
+ * Where the panel is too narrow for a useful rail between the steps (under 96px of rail: a phone upright beside the
+ * big compass), the rail takes its own line above them, the steps under it, two at each end.
+ */
+.explorer__scrub {
+  display: grid;
+  grid-template-columns: 44px 44px minmax(0, 1fr) 44px 44px;
+  grid-template-areas: 'first back rail fwd last';
+  align-items: center;
+  gap: 4px 6px;
+}
+@container chainpanel (max-width: 295px) {
+  /* 2px between the plates: at 360 wide beside the big compass the panel holds 184px, the four plates and three gaps. */
+  .explorer__scrub { grid-template-areas: 'rail rail rail rail rail' 'first back . fwd last'; column-gap: 2px; }
+}
+.explorer__step--first { grid-area: first; }
+.explorer__step--back { grid-area: back; }
+.explorer__step--fwd { grid-area: fwd; }
+.explorer__step--last { grid-area: last; }
+.explorer__step {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-family: var(--mono);
+  color: #fff;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  --chamfer: 6px;
+  --border-c: var(--hudplate-line);
+  --fill: rgba(6, 14, 22, 0.9);
+}
+.explorer__step:active:not(:disabled) { --fill: var(--hudplate-press); --border-c: var(--accent, #00e5ff); }
+.explorer__step:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+.explorer__step:disabled { cursor: default; --border-c: rgba(0, 229, 255, 0.18); }
+.explorer__stepicon { flex: none; transition: opacity 120ms ease; }
+.explorer__step:disabled .explorer__stepicon { opacity: 0.3; }
+.explorer__stepkey { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .explorer__stepkey { display: block; font-size: 7.5px; line-height: 1; letter-spacing: 0.12em; color: #9fc3d3; }
+  .explorer__step:disabled .explorer__stepkey { opacity: 0.4; }
+  .explorer__step:hover:not(:disabled) { --border-c: var(--accent, #00e5ff); }
+}
+.explorer__scrub .explorer__rail { grid-area: rail; width: auto; min-width: 0; max-width: none; height: 44px; }
+.explorer__track { position: absolute; left: 9px; right: 9px; top: 0; bottom: 0; }
+.explorer__scrub .explorer__line,
+.explorer__scrub .explorer__walked { top: 21px; }
+.explorer__scrub .explorer__tick { top: 18px; }
+.explorer__scrub .explorer__tick--quiet { top: 20px; }
+.explorer__scrub .explorer__mark { top: 15px; width: 14px; height: 14px; margin-left: -7px; }
+
+/* The fields under it: the label in its own column, a long value (the sector's three numbers) wrapping under the
+   value, never under the label; the sector breaks at its dashes (a zero width space after each, in ChainExplorer). */
+.explorer__chiprow ~ .explorer__body .explorer__detail {
+  display: grid;
+  grid-template-columns: 9.5ch minmax(0, 1fr);
+  align-items: baseline;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+/* Its buttons in the house chamfer, as tall as a finger needs. */
+.explorer__chiprow ~ .explorer__body .explorer__comments {
+  border: 0;
+  border-radius: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  gap: 7px;
+  --chamfer: 6px;
+  --border-c: rgba(0, 229, 255, 0.45);
+  --fill: rgba(0, 229, 255, 0.06);
+  background: var(--fill);
+}
+.explorer__chiprow ~ .explorer__body .explorer__comments:active { --fill: rgba(0, 229, 255, 0.2); }
+.explorer__chiprow ~ .explorer__body .explorer__comments:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+.explorer__chiprow ~ .explorer__body .explorer__return {
+  border: 0;
+  border-radius: 0;
+  min-height: 32px;
+  padding: 0 10px;
+  --chamfer: 5px;
+  --border-c: var(--warn);
+  --fill: var(--warn);
+  background: var(--fill);
+}
+.explorer__chiprow ~ .explorer__body .explorer__return:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+/* The type, the time, the key and LATEST on one line at the head, as tall as the buttons that take LATEST's place in
+   history, so stepping off the head moves nothing under them. */
+.explorer__chiprow ~ .explorer__body .explorer__meta { min-height: 32px; }

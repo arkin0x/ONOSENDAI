@@ -47,19 +47,31 @@
  * bar of ticks in its bottom padding, on whichever face the chip has
  * (ChainAhead.tsx; arkinox, 2026-11-17). Only on your own chain at its
  * head, and the chip is the same size with it and without.
+ *
+ * THE STEPS (owner, 2026-12-05: "chain scrubber buttons are broken"). The
+ * four buttons were 26px glyph boxes that shrank beside the rail on a phone
+ * (19px at 412 wide, the |◀ wrapping into a bar over a triangle), dimmed
+ * whole at the ends, and the rail's thumb hung 6px past its ends over ◀ at
+ * the spawn and over ▶ at the head, so a tap there scrubbed instead. Now each
+ * is a 44px chamfered plate that never shrinks, with a lucide chevron (its
+ * key printed under it with a mouse: Home, [, ], End), the thumb rides a
+ * track inset inside the rail so it never leaves it, and a disabled end keeps
+ * its plate and dims only its icon. On a panel too narrow for the rail
+ * between them the rail takes its own line above the four (styles.css
+ * .explorer__scrub).
  */
 
 // One status-row panel open at a time: the explorer's flag is wired to the others there.
 import './statusPanels'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, GitMerge, Link2, MessageCircle, RefreshCw, TriangleAlert, Upload, type LucideIcon } from 'lucide-react'
+import { ChevronDown, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, GitMerge, Link2, MessageCircle, RefreshCw, TriangleAlert, Upload, type LucideIcon } from 'lucide-react'
 import { LiveChip, LiveSwitch } from './LiveSwitch'
 import { setNotice } from './NoticeLine'
 import { useRevealClass } from '../newcomer/useNewcomer'
 import { ItemIcon } from './ItemIcon'
 import { findLcaHeight } from 'cyberspace-core'
 import { keyStateForAction, useSecrets } from '../store/useSecrets'
-import { noCallout, useRepeatable } from '../hooks/useRepeatable'
+import { keyPress, noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { CopyValue } from './ui/CopyValue'
 import { formatAgo, formatStamp, shortHex } from '../lib/time'
 import { useCyberspace, type CyberspaceState } from '../store/useCyberspace'
@@ -285,6 +297,52 @@ export function timeLeftWords(seconds: number): string {
   return seconds < 60 ? `${Math.max(5, Math.ceil(seconds / 5) * 5)} S LEFT` : `${Math.ceil(seconds / 60)} MIN LEFT`
 }
 
+/** The sector as shown: a zero width space after each dash, so its three numbers wrap at the dashes, never inside one (what is copied is the sector as it is). */
+export function sectorShown(sector: string): string {
+  return sector.replace(/-/g, '-\u200b')
+}
+
+/** What a step button does when pressed: a pointer press (held to repeat for the single steps) and Enter or Space on it. */
+interface StepPress {
+  onPointerDown: (e: React.PointerEvent) => void
+  onPointerUp?: () => void
+  onPointerCancel?: () => void
+  onPointerLeave?: () => void
+  onClick: (e: React.MouseEvent) => void
+}
+
+/**
+ * One of the scrubber's four steps: a 44px chamfered plate, its lucide
+ * chevron, and with a mouse its key printed under it (styles.css
+ * .explorer__stepkey). Disabled, the plate stays and only the icon dims.
+ */
+export function StepButton({ slot, label, title, keyName, keyShown, Icon, disabled, press }: {
+  slot: 'first' | 'back' | 'fwd' | 'last'
+  label: string
+  title: string
+  keyName: string
+  keyShown: string
+  Icon: LucideIcon
+  disabled: boolean
+  press: StepPress
+}): JSX.Element {
+  return (
+    <button
+      type="button"
+      className={`explorer__step explorer__step--${slot} chamfered`}
+      title={title}
+      aria-label={label}
+      aria-keyshortcuts={keyName}
+      disabled={disabled}
+      {...noCallout}
+      {...press}
+    >
+      <Icon className="explorer__stepicon" size={16} strokeWidth={2.25} aria-hidden />
+      <span className="explorer__stepkey" aria-hidden>{keyShown}</span>
+    </button>
+  )
+}
+
 function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
   // LOCAL or LIVE, for the dot on the chip.
   const live = useCyberspace((s) => s.live)
@@ -392,7 +450,7 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
   const step = (d: number) => () => stepChain(d)
 
   // The rail: press or drag anywhere on it to land on the nearest action.
-  const rail = useRef<HTMLDivElement>(null)
+  const rail = useRef<HTMLSpanElement>(null)
   const dragging = useRef(false)
   const scrubTo = (clientX: number): void => {
     const r = rail.current?.getBoundingClientRect()
@@ -513,14 +571,14 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
           </div>
           {/* LOCAL and LIVE, in the open chip (owner, 2026-12-02), for your own chain only. */}
           {spectate === null && <LiveSwitch kept={chipState.startsWith('local:') ? Number(chipState.slice(6)) : 0} />}
-          <div className="explorer__row">
-            <button className="explorer__btn" title="Spawn (Home)" aria-label="Go to spawn" disabled={index === 0} {...noCallout}
-              onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); go(0) }}>|◀</button>
-            <button className="explorer__btn" title="Back (hold to repeat, [ key)" aria-label="Back one action" disabled={index === 0} {...bind(step(-1))}>◀</button>
+          <div className="explorer__scrub">
+            <StepButton slot="first" label="Go to spawn" title="Spawn (Home)" keyName="Home" keyShown="HOME" Icon={ChevronFirst} disabled={index === 0}
+              press={{ onPointerDown: (e) => { e.preventDefault(); e.stopPropagation(); go(0) }, onClick: keyPress(() => go(0)) }} />
+            <StepButton slot="back" label="Back one action" title="Back (hold to repeat, [ key)" keyName="[" keyShown="[" Icon={ChevronLeft} disabled={index === 0}
+              press={{ ...bind(step(-1)), onClick: keyPress(step(-1)) }} />
 
             <div
               className="explorer__rail"
-              ref={rail}
               role="slider"
               aria-label="Chain position"
               aria-valuemin={1}
@@ -537,21 +595,25 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
               onPointerUp={() => { dragging.current = false }}
               onPointerCancel={() => { dragging.current = false }}
             >
-              <span className="explorer__line" />
-              <span className="explorer__walked" style={{ width: `${fraction * 100}%` }} />
-              {ticks.map((t, i) => {
-                const role = actions[i]?.role
-                const kind = i === 0 ? 'explorer__tick--spawn'
-                  : role === 'enter' || role === 'virtual' || role === 'exit' ? 'explorer__tick--game'
-                  : role === 'skipped' || role === 'broken' || actions[i]?.breaks !== undefined ? 'explorer__tick--quiet' : ''
-                return <span key={i} className={`explorer__tick ${kind}`} style={{ left: `${t * 100}%` }} />
-              })}
-              <span className="explorer__mark" style={{ left: `${fraction * 100}%` }} />
+              {/* The track, inset by half the thumb and a margin: the thumb stays inside the rail at both ends. */}
+              <span className="explorer__track" ref={rail}>
+                <span className="explorer__line" />
+                <span className="explorer__walked" style={{ width: `${fraction * 100}%` }} />
+                {ticks.map((t, i) => {
+                  const role = actions[i]?.role
+                  const kind = i === 0 ? 'explorer__tick--spawn'
+                    : role === 'enter' || role === 'virtual' || role === 'exit' ? 'explorer__tick--game'
+                    : role === 'skipped' || role === 'broken' || actions[i]?.breaks !== undefined ? 'explorer__tick--quiet' : ''
+                  return <span key={i} className={`explorer__tick ${kind}`} style={{ left: `${t * 100}%` }} />
+                })}
+                <span className="explorer__mark" style={{ left: `${fraction * 100}%` }} />
+              </span>
             </div>
 
-            <button className="explorer__btn" title="Forward (hold to repeat, ] key)" aria-label="Forward one action" disabled={index >= last} {...bind(step(1))}>▶</button>
-            <button className="explorer__btn" title="Head (End)" aria-label="Go to head" disabled={index >= last} {...noCallout}
-              onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); go(null) }}>▶|</button>
+            <StepButton slot="fwd" label="Forward one action" title="Forward (hold to repeat, ] key)" keyName="]" keyShown="]" Icon={ChevronRight} disabled={index >= last}
+              press={{ ...bind(step(1)), onClick: keyPress(step(1)) }} />
+            <StepButton slot="last" label="Go to head" title="Head (End)" keyName="End" keyShown="END" Icon={ChevronLast} disabled={index >= last}
+              press={{ onPointerDown: (e) => { e.preventDefault(); e.stopPropagation(); go(null) }, onClick: keyPress(() => go(null)) }} />
           </div>
 
           <div className="explorer__meta">
@@ -574,10 +636,12 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
             ) : (
               <>
                 {/* VIEW HERE: this action's place becomes your VIEW (arkinox, 2026-11-11). */}
-                {!building && <button className="explorer__return" title="VIEW from here: move the cursor, pick a region; RECALL goes home" {...noCallout}
-                  onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useCyberspace.getState().viewHere() }}>VIEW HERE</button>}
-                <button className="explorer__return" {...noCallout}
-                  onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); go(null) }}>{spectate ? 'TO THEIR HEAD' : 'RETURN TO LATEST'}</button>
+                {!building && <button className="explorer__return chamfered" title="VIEW from here: move the cursor, pick a region; RECALL goes home" {...noCallout}
+                  onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useCyberspace.getState().viewHere() }}
+                  onClick={keyPress(() => useCyberspace.getState().viewHere())}>VIEW HERE</button>}
+                <button className="explorer__return chamfered" {...noCallout}
+                  onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); go(null) }}
+                  onClick={keyPress(() => go(null))}>{spectate ? 'TO THEIR HEAD' : 'RETURN TO LATEST'}</button>
               </>
             )}
           </div>
@@ -589,7 +653,7 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
             <span className="explorer__key">coord </span><CopyValue value={action.coordHex} shown={shortHex(action.coordHex, 8, 6)} />
           </div>
           <div className="explorer__detail">
-            <span className="explorer__key">sector </span><CopyValue value={action.sector} />
+            <span className="explorer__key">sector </span><CopyValue value={action.sector} shown={sectorShown(action.sector)} />
           </div>
           {/* Inside a game the coord above is where the identity entered from
               and still is; this is where the action puts it in the game. */}
@@ -617,8 +681,9 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
               <span className="explorer__key">proof </span><CopyValue value={action.proofHash} shown={shortHex(action.proofHash, 8, 6)} />
             </div>
           )}
-          <button className="explorer__comments" {...noCallout}
+          <button className="explorer__comments chamfered" {...noCallout}
             onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useSocialUi.getState().openAction(action) }}
+            onClick={keyPress(() => useSocialUi.getState().openAction(action))}
           ><MessageCircle size={11} strokeWidth={2.25} aria-hidden />Comments{commentCount === null ? '' : ` (${commentCount})`}</button>
         </div>
       )}

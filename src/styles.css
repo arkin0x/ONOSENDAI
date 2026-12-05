@@ -2696,6 +2696,19 @@ select.avatars__input option:checked {
 /* The card's gap spaces the EXPLAIN pill like everything else in it. */
 .cashucard .explain { margin-top: 0; }
 
+/* HIDE CASHU (hud/CashuCompose.tsx): the token box, the card for what it holds, the note. Nothing moves as the token is
+ * read: the head keeps the amount's height, the line four lines, the line under the note one. */
+.cashucompose__token { word-break: break-all; }
+.cashucompose .cashucompose__card { margin: 0; }
+.cashucompose .cashucard__head { min-height: 27px; align-items: center; }
+.cashucompose .cashucard__line { min-height: calc(11px * 1.5 * 4); }
+.cashucard__status--empty { color: var(--dim); border-color: var(--dim); }
+.cashucompose__none { color: var(--dim) !important; }
+.cashucompose__note { width: 100%; font-size: 11px; padding: 8px; }
+.cashucompose__say { min-height: calc(9px * 1.5); }
+/* White words (the owner's rule); the chip alone carries the state's colour. */
+.cashucompose .cashucard__line, .cashucompose .cashucard__amount, .cashucompose .cashucard__facts dd, .login__note.cashucompose__intro { color: #fff; }
+
 @media (prefers-reduced-motion: reduce) {
   .cashucard__status--checking { animation: none; }
 }

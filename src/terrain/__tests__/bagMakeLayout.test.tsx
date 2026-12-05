@@ -258,7 +258,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with MAKE in a real browser', () => {
       fiveTabs(m, touch)
       onlyTheHotbar(m, w, h)
       expect(m.card, 'the card does not move or resize').toEqual(r.card)
-      expect(m.tiles.map((t) => t.word)).toEqual(['NEW SHARD', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT', 'AGAIN'])
+      expect(m.tiles.map((t) => t.word)).toEqual(['NEW SHARD', 'MESSAGE', 'AUDIO', 'ITEM', 'CHEST', 'DOOR', 'SEED', 'BLUEPRINT', 'CASHU', 'AGAIN'])
       expect(new Set(m.tiles.map((t) => t.thumb))).toEqual(new Set([80]))
       expect(m.tiles.filter((t) => !t.whole).map((t) => t.word)).toEqual([])
       for (const t of m.tiles) {
@@ -300,7 +300,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with MAKE in a real browser', () => {
       const m = await open(viewMake, w, h, touch, SHOTS && `${SHOTS}/after-view-make-${name}.png`)
       fiveTabs(m, touch)
       onlyTheHotbar(m, w, h)
-      expect(m.tiles.length).toBe(9)
+      expect(m.tiles.length).toBe(10)
     }, 30_000)
 
     it(`${name}: the teaching BUILD bar: one BUILD (no TERRAIN on the teaching list) right under its line, RETURN TO AVATAR moving nothing`, async () => {

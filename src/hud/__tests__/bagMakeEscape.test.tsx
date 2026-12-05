@@ -63,4 +63,22 @@ describe('Escape over MAKE', () => {
     expect(useTerrain.getState().sheet).toBe(false)
     await m.unmount()
   })
+
+  it('CASHU the same: Escape closes HIDE CASHU first, the bag back on MAKE, then the bag', async () => {
+    useTerrain.setState({ inventory: { ...emptyInventory() } })
+    const m = await mount(<><InventorySheet /><StashModals /></>)
+    await act(async () => { openBagOnMake() })
+    await act(async () => { makeTile('cashu') })
+    expect(useStash.getState().cashu).toBe(true)
+    expect(m.says('Hide cashu')).toBe(true)
+
+    await act(async () => { escapeTop() })
+    expect(useStash.getState().cashu).toBe(false)
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState().tab).toBe('make')
+
+    await act(async () => { escapeTop() })
+    expect(useTerrain.getState().sheet).toBe(false)
+    await m.unmount()
+  })
 })

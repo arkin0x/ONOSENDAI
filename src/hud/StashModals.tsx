@@ -1,6 +1,6 @@
 /**
  * StashModals.tsx - the Stash's Bags and Bag Contents modals, the Hide a
- * Message composer, the Forge a Key and Seal a Chest composers (Keys and
+ * Message composer, Hide Cashu, the Forge a Key and Seal a Chest composers (Keys and
  * Chests B1 §3.1), Place Audio (DECK-0007) and Plant a Seed: the composers the
  * BAG's MAKE opens (hud/BagMake.tsx), over the bag. State in hud/stash.ts;
  * mounted once at the app root.
@@ -21,6 +21,7 @@ import { bagsOf, depName, goToDeployment, openFeedObjectInWorkshop, useStash, ty
 import { PublishSwitch } from './PublishSwitch'
 import { useEscape } from '../hooks/useEscape'
 import { MessageCompose } from './MessageCompose'
+import { CashuCompose, CASHU_INTRO } from './CashuCompose'
 import { KeyCompose } from './KeyCompose'
 import { SeedCompose } from './SeedCompose'
 import { ChestCompose } from './ChestCompose'
@@ -203,7 +204,7 @@ export function BagFeed(): JSX.Element {
 lendBagPanel('feed', BagFeed)
 
 export function StashModals(): JSX.Element | null {
-  const { bags, bag, message, key, chest, chestEdit, audio, seed } = useStash()
+  const { bags, bag, message, cashu, key, chest, chestEdit, audio, seed } = useStash()
   const mine = useShards((s) => s.mine)
   const close = useStash.getState().close
   const all = bagsOf(mine)
@@ -242,6 +243,14 @@ export function StashModals(): JSX.Element | null {
       <Shell title="Hide a message" onClose={close}>
         <p className="login__note">Write the message, then aim it: it lands where you aim, and the cards that come next set how far away someone can be and still find it. Placing does not move your avatar.</p>
         <MessageCompose onDone={close} />
+      </Shell>
+    )
+  }
+  if (cashu) {
+    return (
+      <Shell title="Hide cashu" onClose={close}>
+        <p className="login__note cashucompose__intro">{CASHU_INTRO}</p>
+        <CashuCompose onDone={close} />
       </Shell>
     )
   }

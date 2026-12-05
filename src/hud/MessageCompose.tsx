@@ -17,6 +17,7 @@ import { useSettled } from './useSettled'
 import { MAX_MESSAGE_LENGTH } from '../lib/hidden'
 import { useShards } from '../store/useShards'
 import { useBuilder } from '../store/useBuilder'
+import { mainRefusal } from '../store/mainPlace'
 import { GoArrow } from './ui/GoArrow'
 
 /** `onDone` runs on CANCEL and once the message has been handed to the deploy. */
@@ -31,9 +32,13 @@ export function MessageCompose({ onDone }: { onDone: () => void }): JSX.Element 
   const cashu = useCashu(settled ? message : null)
   const verdict = composeVerdict(settled, cashu)
 
+  // Why PLACE MESSAGE was refused (in MAIN, a crosshair on your own body): said here, with the message kept, until it changes.
+  const [refused, setRefused] = useState<string | null>(null)
   const place = (): void => {
     const t = message.trim()
     if (!t) return
+    const why = mainRefusal()
+    if (why) { setRefused(why); return }
     useShards.getState().startDeployMessage(t)
     setMessage('')
     onDone()
@@ -44,12 +49,14 @@ export function MessageCompose({ onDone }: { onDone: () => void }): JSX.Element 
       <textarea
         className="shards__textarea"
         value={message}
-        onChange={(e) => setMessage(e.target.value.slice(0, MAX_MESSAGE_LENGTH))}
+        onChange={(e) => { setMessage(e.target.value.slice(0, MAX_MESSAGE_LENGTH)); setRefused(null) }}
         placeholder="A message left in cyberspace, readable only from where you place it…"
         rows={3}
         autoFocus
       />
-      {verdict.note && <span className={`shards__compose-note shards__compose-note--${verdict.tone}`} role="status">{verdict.note}</span>}
+      {refused
+        ? <span className="shards__compose-note shards__compose-note--warn" role="status">{refused}</span>
+        : verdict.note && <span className={`shards__compose-note shards__compose-note--${verdict.tone}`} role="status">{verdict.note}</span>}
       <div className="shards__actions">
         <button className="avatars__go" onClick={() => { setMessage(''); onDone() }}>CANCEL</button>
         <button className="avatars__go" disabled={!message.trim() || !verdict.ready} onClick={place}>PLACE MESSAGE<GoArrow /></button>

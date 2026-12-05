@@ -1,10 +1,10 @@
 /**
- * bagItemsLayout.test.tsx - the BAG with its four tabs, RESOURCES, SHARDS, ITEMS and BLUEPRINTS (owner, 2026-12-05:
+ * bagItemsLayout.test.tsx - the BAG with its five tabs, RESOURCES, SHARDS, ITEMS, BLUEPRINTS and MAKE (owner, 2026-12-05:
  * "I want the Bag modal to replace the BUILD overlay ... we need a unified 1 interface"; unified BAG plan, PR 5),
  * measured in a real browser with the app's own stylesheet at 360x800 and 412x915 phones, an 844x390 phone on its side
  * and a 1280x800 desktop:
  *
- * - the four worded tabs stand on one line, each word whole, and CREW and ADVANCED are icons on the title line beside
+ * - the five worded tabs stand on one line, each word whole, and CREW and ADVANCED are icons on the title line beside
  *   the ✕, inside the card;
  * - the card is on the screen, above the hotbar, and stands exactly where it stood whichever tab is shown (no jump);
  * - the line over the list (terrain/BagPick.tsx) is one height with nothing picked and with PLACE and EQUIP n in it,
@@ -52,11 +52,12 @@ import type { NostrEvent } from '../../lib/events'
 import { HotbarSlots } from '../Hotbar'
 import { InventorySheet } from '../TerrainView'
 import { TerrainDock } from '../TerrainDock'
-import { useBagOpen, type FillTab } from '../bagOpen'
+import { useBagOpen, type FillTab, type PlaceTab } from '../bagOpen'
 import { itemEntry } from '../bagPlace'
 // Imported for what they lend the bag: its ITEMS and BLUEPRINTS tabs (terrain/bagPanels.ts).
 import '../../hud/InventoryPanel'
 import '../../hud/blueprint/BlueprintsModal'
+import '../../hud/BagMake'
 import { setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useThumbs } from '../../store/useThumbs'
@@ -93,11 +94,11 @@ const SIZES: Array<[string, number, number, boolean]> = [
 ]
 /** Phones on their side: the whole body scrolls, and at least two rows show at once on every tab. */
 const SHORT = new Set(['844x390-touch', '740x360-touch'])
-const TABS: FillTab[] = ['resources', 'shards', 'items', 'blueprints']
+const TABS: PlaceTab[] = ['resources', 'shards', 'items', 'blueprints', 'make']
 
 let browser: Browser | null = null
 /** The bag on each tab, nothing picked; and ITEMS and BLUEPRINTS with a row picked (PLACE and EQUIP n in the line). */
-const plain: Partial<Record<FillTab, string>> = {}
+const plain: Partial<Record<PlaceTab, string>> = {}
 const picked: Partial<Record<FillTab, string>> = {}
 /** ITEMS on KEY ITEMS (MINE, FEED and PASTE over its rows), the fullest top of any list. */
 let keysPlain = ''
@@ -178,7 +179,9 @@ async function open(html: string, w: number, h: number, touch: boolean, shot: st
     const card = box(cardEl)
     const tabs = [...document.querySelectorAll('.terrain-sheet__tab')].map((e) => {
       const r = e.getBoundingClientRect()
-      return { word: e.textContent ?? '', top: Math.round(r.top), fits: (e as HTMLElement).scrollWidth <= (e as HTMLElement).clientWidth, l: r.left, r: r.right }
+      // Its word, the printed key (MAKE's B) left out.
+      const word = [...e.childNodes].filter((n) => !(n instanceof Element && n.classList.contains('terrain-key'))).map((n) => n.textContent).join('')
+      return { word, top: Math.round(r.top), fits: (e as HTMLElement).scrollWidth <= (e as HTMLElement).clientWidth, l: r.left, r: r.right }
     })
     const icons = [...document.querySelectorAll('.terrain-sheet__icontab')].map((e) => ({ word: e.textContent ?? '', box: box(e) }))
     const closeEl = document.querySelector('.terrain-sheet__card .modal-close')
@@ -264,15 +267,15 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => { setTerrainSession(null); await browser?.close() })
 
-describe.skipIf(!HAVE_CHROMIUM)('the BAG with its four tabs in a real browser', () => {
+describe.skipIf(!HAVE_CHROMIUM)('the BAG with its five tabs in a real browser', () => {
   for (const [name, w, h, touch] of SIZES) {
-    it(`${name}: four worded tabs on one line, each word whole; CREW and ADVANCED icons beside the ✕; the card still across tabs, above the hotbar`, async () => {
+    it(`${name}: five worded tabs on one line, each word whole; CREW and ADVANCED icons beside the ✕; the card still across tabs, above the hotbar`, async () => {
       const seen: Measure[] = []
       for (const t of TABS) seen.push(await open(plain[t]!, w, h, touch, SHOTS && `${SHOTS}/after-${t}-${name}.png`))
       const first = seen[0]!
       for (const [i, m] of seen.entries()) {
         const t = TABS[i]
-        expect(m.tabs.map((x) => x.word), t).toEqual(['RESOURCES', 'SHARDS', 'ITEMS', 'BLUEPRINTS'])
+        expect(m.tabs.map((x) => x.word), t).toEqual(['RESOURCES', 'SHARDS', 'ITEMS', 'BLUEPRINTS', 'MAKE'])
         expect(m.tabs.filter((x) => !x.fits).map((x) => x.word), `${t}: words cut`).toEqual([])
         expect(new Set(m.tabs.map((x) => x.top)).size, `${t}: one line`).toBe(1)
         for (const x of m.tabs) {

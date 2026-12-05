@@ -6,7 +6,8 @@
  * (hud/TouchControls.tsx), so a desktop had it only there; now every screen
  * reaches it from the chip.
  *
- * WHO SEES WHAT YOU DO, two 44px buttons (the current one lit) and one line
+ * Two 44px buttons (no head: the line under them says it all, owner
+ * 2026-12-05) (the current one lit) and one line
  * saying what that means. Going LIVE asks first, with arkinox's words exactly
  * as he wrote them (GO_LIVE_BODY), in the same ConfirmModal; going LOCAL
  * needs no question. The switch is not moved until the confirm, so a cancel,
@@ -67,7 +68,6 @@ export function LiveSwitch({ kept = 0 }: { kept?: number }): JSX.Element {
   const extra = !live ? keptLine(kept) : ''
   return (
     <div className={`liveswitch${veil('pad.publish')}`} role="group" aria-label="Publishing mode">
-      <span className="liveswitch__head">WHO SEES WHAT YOU DO</span>
       <div className="liveswitch__row">
         <button
           type="button"

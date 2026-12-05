@@ -32,7 +32,7 @@ import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
 import { hotkeyMode } from '../store/padMode'
 import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
-import { togglePlacing } from '../store/placeSession'
+import { openBagOnMake } from '../terrain/openBag'
 
 interface Props {
   onClose: () => void
@@ -46,9 +46,9 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
   const buildingNow = useBuilder((b) => b.active)
   const scanningNow = useScan((n) => n.active)
   const inView = viewingNow && !buildingNow && !scanningNow
-  // Past the tour BUILD is no mode (owner, 2026-12-03: "there should only be 2 modes"): the menu's BUILD opens the
-  // BUILD chooser at VIEW's cursor, VIEW staying (store/placeSession.ts togglePlacing), as CREATE's BUILD does. Its
-  // word stayed BUILD (owner, 2026-12-05: "you renamed BUILD to PLACE. I think BUILD was better.").
+  // Past the tour BUILD is no mode (owner, 2026-12-03: "there should only be 2 modes"): the menu's BUILD opens the BAG on
+  // MAKE, VIEW staying under it, as CREATE's BUILD and B do (unified BAG plan, PR 6). What MAKE makes is placed at
+  // VIEW's cursor. Its word stayed BUILD (owner, 2026-12-05: "you renamed BUILD to PLACE. I think BUILD was better.").
   const buildRetired = useEffectiveModes() === MAIN_VIEW_MODES
   const { plane, toggle: togglePlane } = usePlaneToggle()
   const lineReady = useHyperspace((s) => s.sync.status === 'ready' && s.tipHeight !== null)
@@ -125,9 +125,9 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
           {buildRetired ? (
             <button
               className="hyper__btn hyper__btn--build"
-              title="Build: objects and messages at the view's cursor, VIEW stays"
+              title="Build: what you have and what you can make, placed at the view's cursor (B)"
               onContextMenu={noCallout.onContextMenu}
-              onPointerDown={press(() => { onClose(); togglePlacing() })}
+              onPointerDown={press(() => { onClose(); openBagOnMake() })}
             ><PackagePlus size={12} strokeWidth={2.25} aria-hidden /> BUILD</button>
           ) : (
             <button

@@ -62,7 +62,7 @@ export const ShardList = memo(function ShardList({ currentId, onOpen, query = ''
     <ul className="workshop__list">
       {/* Last edited first: updatedAt moves on every edit and never on opening (arkinox, 2026-09-26).
           A deploy counts as an edit here, inside its folder (arkinox, 2026-10-23). */}
-      <ShardFolders items={byRecent} refOf={modelRef} nameOf={modelName} deleteContents={DELETE_CONTENTS} query={query} row={(s, f) => (
+      <ShardFolders items={byRecent} refOf={modelRef} nameOf={modelName} deleteContents={DELETE_CONTENTS} query={query} rebuild row={(s, f) => (
         <li key={s.id} className={s.id === currentId ? 'is-current' : ''} {...f.drag}>
           <button className="workshop__pick" aria-pressed={f.selecting ? f.picked : undefined} onClick={() => { if (f.selecting) { f.toggle(); return } w().select(s.id); onOpen() }}>
             <ShardThumb shard={s} own />

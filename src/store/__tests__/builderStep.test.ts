@@ -139,11 +139,13 @@ describe('STEP', () => {
     expect(placed().z).toBe(center.z + 1n)
   })
 
-  it('never exceeds the zoom: + stops at the zoom, and zoomed in below it a move steps the zoom', () => {
+  it('never exceeds the zoom: + at the zoom zooms out with it (review of #1149), and zoomed in below it a move steps the zoom', () => {
     lineUp(15, 20)
     stepBuild(1)
-    expect(buildStepOf(S())).toBe(15)
+    expect(S().scaleExp).toBe(16)
+    expect(moveStepOf(S())).toBe(16)
     expect(S().buildStep).toBeNull()
+    S().adjustScale(-1)
 
     stepTo(10)
     S().adjustScale(-7)

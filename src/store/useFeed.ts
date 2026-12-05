@@ -14,8 +14,8 @@
  * bought, so nothing that draws or places objects is handed one.
  *
  * One feed for the app, read when it is first shown and kept while the app
- * runs, so moving between the PLACE OBJECT picker and the SHARD FEED window
- * does not read the relays again. REFRESH starts it over.
+ * runs, so leaving the bag's SHARDS › FEED and coming back (a placement,
+ * another tab) does not read the relays again. REFRESH starts it over.
  */
 
 import { create } from 'zustand'

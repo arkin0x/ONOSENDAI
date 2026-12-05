@@ -215,8 +215,8 @@ describe('SELECT in the bar', () => {
     expect(stripFor({ ...QUIET, portalTooBig: 'too big' })).toMatchObject({ tone: 'red', label: 'TOO BIG', go: 'portal' })
   })
 
-  it('the deck shows PORTAL alone, HIDE reads CONFIRM (off on the portal itself), and CANCEL and Escape go back to aiming', async () => {
-    expect(BAR).toContain('const cards = selecting && portalCards.length > 0 ? [portalCards[0]] :')
+  it('the deck shows PORTAL alone after MOVE (its arrows step the cursor: review of #1149), HIDE reads CONFIRM (off on the portal itself), and CANCEL and Escape go back to aiming', async () => {
+    expect(BAR).toContain('const cards = selecting && portalCards.length > 0 ? [...lead, portalCards[0]] :')
     expect(BAR).toContain("{selecting ? 'CONFIRM' :")
     expect(BAR).toContain('disabled={selecting ? working || selfLoop :')
     expect(BAR.match(/if \(usePortalDraft\.getState\(\)\.selecting\) cancelPortalSelect\(\)/g)?.length).toBe(2)

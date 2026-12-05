@@ -144,8 +144,9 @@ describe('the chip in the row: one size in every state', () => {
     const m = await mount(createElement(ChainExplorer))
     tap(byClass(m, 'explorer__toggle--compact')[0])
     await settled()
-    expect(m.says('WHO SEES WHAT YOU DO')).toBe(true)
     expect(m.says('3 / 3')).toBe(true)
+    expect(m.says('EVENTS')).toBe(true)
+    expect(m.says('WHO SEES WHAT YOU DO')).toBe(false)
     await m.unmount()
   })
 
@@ -305,7 +306,14 @@ describe('LOCAL and LIVE where the chain chip is not drawn', () => {
     const m = await mount(createElement(LiveChip))
     ;(byClass(m, 'statchip--live')[0].props.onClick as (e: unknown) => void)({ detail: 0 })
     await settled()
-    expect(m.says('WHO SEES WHAT YOU DO')).toBe(true)
+    expect(byClass(m, 'liveswitch')).toHaveLength(1)
+    await m.unmount()
+  })
+
+  it('the switch has no head: the line under it says what LIVE and LOCAL mean', async () => {
+    const m = await mount(createElement(LiveSwitch))
+    expect(byClass(m, 'liveswitch__head')).toHaveLength(0)
+    expect(m.says('WHO SEES WHAT YOU DO')).toBe(false)
     await m.unmount()
   })
 

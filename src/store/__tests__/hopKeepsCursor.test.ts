@@ -205,16 +205,16 @@ describe('the tour', () => {
   /** The facts BUILD SOMETHING reads with the shard moved and the menu shut. */
   const facts = (): BuildFacts => ({
     menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: true,
-    building: B().active, picking: false, lined: false,
+    building: B().active, lined: false,
   })
 
-  it('BUILD SOMETHING: a cursor kept off the avatar asks for no RECALL (no mode button now); into BUILD, OBJECT', () => {
+  it('BUILD SOMETHING: a cursor kept off the avatar asks for no RECALL (no mode button now); into BUILD, the BUILD bar BUILD, the bag on MAKE', () => {
     inModeAway('scan')
     switchMode('hop')
     expect(samePosition(S().cursor, S().position)).toBe(false)
     expect(buildStage(facts())).toBe('reopen')
     B().enter('build')
-    expect(buildStage(facts())).toBe('object')
+    expect(buildStage(facts())).toBe('make')
     B().exit()
   })
 })

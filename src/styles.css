@@ -845,8 +845,8 @@ body {
   --instruments-left: 8px;
   --compass-right: 12px;
   --compass-size: 84px;
-  /* The plane button under the compass, GRAVITY's height and the compass's width, and where the view menu starts below
-     it (hud/PlaneChip.tsx). */
+  /* The plane button's height, GRAVITY's, first in the view menu (hud/ViewMenu.tsx), and RECENTER's; the view menu and
+     RECENTER start 6px under the compass (the plane is a letter on it, hud/PlaneChip.tsx). */
   --planechip-h: var(--gravity-h);
   --viewmenu-top: calc(12px + var(--compass-size) + 6px);
   --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px);
@@ -5691,6 +5691,15 @@ select.avatars__input option:checked {
  * MAIN's controls (the walk pad, PLACE, SMASH and SURVEY, JUMP and DOWN) step aside in their places while it is up, so
  * nothing moves and nothing shows through. The scene still turns on a drag. */
 .app:has(.deploybar--main) :is(.terrain-tools, .walkstick, .walkstick-home, .walkside, .touchpad--mode-walk) { visibility: hidden; pointer-events: none; }
+/* Placing on a phone on its side (reviews of #1149): 35% of 390px left the cards no room under HIDE and the tabs, so
+ * no card showed, and 360px wide reached the cross on a smaller phone. On a short screen on its side, up to 1100px wide
+ * (past it the menu's columns open over the edges), the cards dock at the left in MAIN and in VIEW alike (VIEW's below,
+ * "Placing (TouchControls.tsx terraindock--placing"; DeployBar SIDE_DOCK_QUERY, which makes them a cover from the left,
+ * so VIEW frames the ghost beside them): no wider than reaches 28px short of the cross, from 84px down to their dock,
+ * with the compact faces (below). */
+@media (max-height: 522px) and (orientation: landscape) and (max-width: 1100px) {
+  .deploybar.deploybar--main { max-height: none; width: min(360px, calc(50vw - var(--menu-left, 12px) - 28px)); height: min(294px, calc(100dvh - var(--main-dock, 0px) - 84px)); }
+}
 .routeov,
 .deploybar--pad {
   right: calc(var(--controls-right) + var(--controls-width) + var(--routeov-gap) + var(--hud-shift-l) + var(--hud-shift-r));
@@ -6068,6 +6077,53 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .dcard.is-dim .dcard__value,
 .dcard.is-dim .dcard__controls { opacity: 0.42; }
 .dcards--locked .dcard__controls { opacity: 0.5; }
+
+/* MOVE while placing (owner, 2026-12-05: "the 'move' card should have all 6 degrees of movement like the nudge buttons";
+   hud/DeployBar.tsx): NUDGE's six arrows in NUDGE's own order, every key 40px in the house chamfer, and the card no
+   taller than the others, so flipping to or from it moves nothing. Laid out by the card's own width:
+   - a phone's card (260px inside or more): left, down and right at the start of the controls' row, NEAR and FAR after
+     them, and FAR, up and NEAR straight over left, down and right, the gap between the rows the gap between the
+     columns, so the six read as one 3 by 2 pad, as NUDGE's (re-review of #1149); the distance beside them;
+   - a narrow card (the pager's column beside it, from 900px wide): the distance across the top, then the arrows in
+     their two rows with NEAR and FAR in a column beside them;
+   - the compact card (a short screen, below): all of it in one row under the name and the distance. */
+.dcard.dcard--moves {
+  container: dmove / inline-size;
+  --dmove-key: 40px;
+  --dmove-gap: 5px;
+  --dmove-w: calc(3 * var(--dmove-key) + 2 * var(--dmove-gap));
+  grid-template-columns: var(--dmove-w) minmax(0, 1fr);
+}
+.dcard.dcard--moves > .dcard__art { display: none; }
+.dcard.dcard--moves { position: relative; }
+.dcard.dcard--moves > .dcard__controls {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--dmove-w) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: 100%;
+  gap: var(--dmove-gap);
+  margin-top: var(--dmove-gap);
+}
+.dmove { display: grid; grid-template-columns: repeat(3, var(--dmove-key)); grid-template-rows: 100%; gap: var(--dmove-gap); min-width: 0; }
+.dcard--moves .dmove--top { position: absolute; left: 0; bottom: calc(100% + var(--dmove-gap)); height: var(--dmove-key); }
+.dmove__key { position: relative; padding: 0; font-size: 14px; letter-spacing: 0; line-height: 1; }
+.dmove__key--away, .dmove__key--toward { color: var(--accent, #00e5ff); }
+.dmove__key svg { flex: none; }
+/* The key under each arrow, as the pad prints it, with a mouse only (hud/DeployBar.tsx prints none over MAIN). */
+.dmove__keyhint { display: none; position: absolute; left: 0; right: 0; bottom: 2px; font-size: 9px; line-height: 9px; letter-spacing: 0.04em; text-align: center; color: #fff; opacity: 0.75; }
+@media (hover: hover) and (pointer: fine) {
+  .dmove__keyhint { display: block; }
+  .dmove__key:has(.dmove__keyhint) { padding-bottom: 10px; }
+  .dmove__key:has(.dmove__keyhint) svg { width: 18px; height: 18px; }
+}
+@container dmove (max-width: 259px) {
+  .dcard.dcard--moves > :not(.dcard__controls) { grid-column: 1 / -1; }
+  .dcard.dcard--moves > .dcard__controls { height: auto; grid-template-columns: var(--dmove-w) minmax(0, 1fr); grid-template-rows: var(--dmove-key) var(--dmove-key); }
+  .dcard--moves .dmove--top { position: static; grid-column: 1; grid-row: 1; height: auto; }
+  .dcard--moves .dmove--low { grid-column: 1; grid-row: 2; }
+  .dcard--moves .dmove__near { grid-column: 2; grid-row: 1; }
+  .dcard--moves .dmove__far { grid-column: 2; grid-row: 2; }
+}
 
 /* From 900px wide: the bar beside the scene is wider, the status line beside
    the name, and the pager a list of every card's name in two columns. */
@@ -6460,7 +6516,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
  * corner itself while the compass is away (placing a shard). Fixed, so its
  * coming and going moves nothing.
  *
- * A plate like the plane chip over it, so the column reads as one set (owner,
+ * A plate like the view menu's plane button, so the column reads as one set (owner,
  * 2026-12-05: "this target button has weird edges and no explanation.
  * unacceptable"): the compass's width and edges, the chip's height, the same
  * 6px gap the dock keeps, the chip's type, the HUD plate's line and ground
@@ -6523,9 +6579,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
  * maybe we should make the box much bigger"): 128px on a phone (84px in every
  * other mode), 112px on a phone on its side, 160px on a desktop (120px). The
  * size is the one variable everything at the top right is laid out by: the
- * plane chip under it follows in the dock, and the two values worked out from
+ * letter on it follows, and the two values worked out from
  * it on :root are worked out again here, so the bars that stop short of the
- * compass (the reserve) and the view menu under the chip follow too. */
+ * compass (the reserve) and the view menu and RECENTER under it follow too. */
 .app:has(.terrainview) { --compass-full: 128px; }
 @media (max-height: 520px) {
   .app:has(.terrainview) { --compass-full: 112px; }
@@ -11273,18 +11329,19 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   --border-c: rgba(242, 247, 255, 0.55);
 }
 /* The wrench, BUILD with its line, then EXIT at the right edge, always in
- * the first row. RETURN TO AVATAR (only while it has something to do) goes
- * in the row under EXIT, on the right, when the bar is narrow, and just left
- * of EXIT when there is room (arkinox, 2026-11-09: "move Avatar up to the
- * same row as the exit button"). The narrow bar keeps that row, its 30px
- * and the gap above it, while the button is gone, so neither EXIT nor any
- * row below the header moves when it comes and goes, and the cover the bar
- * reports (hooks/useCover) holds still: nothing after a button moves
- * (#643). BUILD's line keeps its room on a phone. */
+ * the first row. The second row is BUILD's own (BUILD, TERRAIN where it is
+ * offered), with RETURN TO AVATAR (only while it has something to do) at its
+ * right end. The row is always there, one button tall, so nothing moves when
+ * RETURN TO AVATAR comes and goes and no empty row is kept for it, and the
+ * cover the bar reports (hooks/useCover) holds still (#643). When there is
+ * room, RETURN TO AVATAR goes just left of EXIT instead (arkinox,
+ * 2026-11-09: "move Avatar up to the same row as the exit button"): the row
+ * gives its buttons to the header's own cells. BUILD's line keeps its room
+ * on a phone. */
 .buildbar__head {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-rows: auto 30px;
+  grid-template-rows: auto auto;
   align-items: center;
   column-gap: 10px;
   row-gap: 6px;
@@ -11292,23 +11349,29 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .buildbar__head > .buildbar__glyph { grid-column: 1; grid-row: 1; }
 .buildbar__head > .hyperbar__text { grid-column: 2; grid-row: 1; }
 .buildbar__head > .buildbar__exit { grid-column: 3; grid-row: 1; }
-/* The BUILD chooser (a placing session past the tour): no RETURN TO AVATAR row under the head, so no row is kept for it. */
-.buildbar--place .buildbar__head { grid-template-rows: auto; }
-.buildbar__head > .buildbar__close { grid-column: 3; grid-row: 1; }
-.buildbar__head > .buildbar__home {
-  grid-column: 2 / 4;
+.buildbar__head > .buildbar__row {
+  grid-column: 1 / -1;
   grid-row: 2;
-  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+}
+.buildbar__row > .buildbar__acts { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+/* Each its own width whatever else is on the row, so BUILD stands still as RETURN TO AVATAR comes and goes. */
+.buildbar__row > .buildbar__acts > .buildbar__act { flex: none; min-width: 96px; }
+.buildbar__row > .buildbar__home {
+  flex: none;
+  margin-left: auto;
   height: 30px;
   padding: 0 10px;
 }
-/* Room for the button, EXIT and a BUILD line of about 150px: one row. */
+/* Room for the button, EXIT and a BUILD line of about 150px: RETURN TO AVATAR beside EXIT, BUILD's row under them. */
 @container buildbar (min-width: 380px) {
-  .buildbar__head {
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
-    grid-template-rows: auto;
-  }
-  .buildbar__head > .buildbar__home { grid-column: 3; grid-row: 1; }
+  .buildbar__head { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+  .buildbar__head > .buildbar__row { display: contents; }
+  .buildbar__row > .buildbar__acts { grid-column: 1 / -1; grid-row: 2; min-height: 30px; align-content: center; }
+  .buildbar__row > .buildbar__home { grid-column: 3; grid-row: 1; margin-left: 0; }
   .buildbar__head > .buildbar__exit { grid-column: 4; }
 }
 /* Three full axis values and a plane do not fit one line beside EXIT. */
@@ -11418,6 +11481,34 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .buildbar__act:hover {
   background: rgba(242, 247, 255, 0.1);
 }
+/* The teaching BUILD bar's buttons wear the house chamfer (hud/ui/chamfer.css), as the bag they open does (review of
+   #1147): the line is the ring, never a border. */
+.buildbar__act.chamfered {
+  --chamfer: 6px;
+  --border-c: rgba(242, 247, 255, 0.45);
+  border: 0;
+  border-radius: 0;
+}
+.buildbar__act.chamfered:hover { --border-c: rgba(242, 247, 255, 0.75); }
+.buildbar__act.chamfered:focus-visible { --border-w: 2px; --border-c: #fff; outline: none; }
+.buildbar .hyperbar__end.chamfered {
+  --chamfer: 6px;
+  --border-c: var(--build);
+  border: 0;
+  border-radius: 0;
+}
+.buildbar .hyperbar__end.chamfered:focus-visible { --border-w: 2px; --border-c: #fff; outline: none; }
+.buildbar .explain__pill.chamfered {
+  --chamfer: 6px;
+  --border-c: rgba(242, 247, 255, 0.3);
+  border: 0;
+  border-radius: 0;
+  padding: 5px 10px;
+  color: #fff;
+}
+.buildbar .explain__pill.chamfered:hover { --border-c: rgba(242, 247, 255, 0.6); }
+.buildbar .explain__pill.chamfered.is-on { --border-c: var(--build); color: var(--build); }
+.buildbar .explain__pill.chamfered:focus-visible { --border-w: 2px; --border-c: #fff; outline: none; }
 .buildbar .explain {
   letter-spacing: 0.04em;
 }
@@ -13354,12 +13445,9 @@ a.feed__act { text-decoration: none; }
 :root[style*="--demo-coach-h"] .instruments { top: calc(20px + var(--demo-coach-h)); }
 :root[style*="--demo-coach-c"] .compassdock { top: calc(20px + var(--demo-coach-c)); }
 :root[style*="--demo-coach-c"] .viewmenu { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
-/* RECENTER moves down with the compass and its chip, 6px under the chip as ever (hud/RecentreButton.tsx): beside the
-   compass on a phone on its side, in the corner itself while the compass is away. */
+/* RECENTER moves down with the compass, 6px under it as ever (hud/RecentreButton.tsx), at every size; in the corner
+   itself while the compass is away. */
 :root[style*="--demo-coach-c"] .recentre { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
-@media (max-height: 520px) {
-  :root[style*="--demo-coach-c"] .recentre { top: calc(20px + var(--compass-size) + 6px + var(--demo-coach-c)); }
-}
 :root[style*="--demo-coach-c"] .recentre--high { top: calc(20px + var(--demo-coach-c)); }
 .demo {
   position: fixed;
@@ -13742,6 +13830,34 @@ html.tv-broadcast body { overflow: hidden; }
 .sfold__new { display: flex; gap: 6px; align-items: stretch; }
 .sfold__new .login__input { flex: 1 1 auto; min-width: 0; margin: 0; }
 .sfold__new .login__act { flex: 0 0 auto; margin: 0; }
+.sfold__mini:disabled { opacity: 0.35; cursor: default; }
+.sfold__mini:disabled:hover { color: var(--dim); border-color: rgba(0, 229, 255, 0.25); }
+/* Folders not read (hud/ShardFolders.tsx FolderNotice): white words on a chamfered line, as tall as the
+   bar's buttons (or the chips beside it), so nothing moves when the folders arrive. No jargon, no spinner. */
+.sfold__status {
+  --chamfer: 6px;
+  --border-c: rgba(255, 255, 255, 0.3);
+  --fill: rgba(6, 14, 22, 0.8);
+  display: inline-flex; align-items: center; height: 26px; padding: 0 10px; flex: 0 1 auto; min-width: 0;
+  font-size: 11px; letter-spacing: 0.04em; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sfold__retry {
+  --chamfer: 6px;
+  --border-c: rgba(255, 255, 255, 0.55);
+  --fill: rgba(6, 14, 22, 0.8);
+  font-family: inherit; font-size: 9px; letter-spacing: 0.12em; height: 26px; padding: 0 10px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: 0 0 auto;
+  border: 0; color: #fff; cursor: pointer; white-space: nowrap; -webkit-tap-highlight-color: transparent;
+}
+/* A load not yet slow: the line holds its place in the bar, unseen, so it never flashes and nothing moves. */
+.sfold__status.is-quiet { visibility: hidden; }
+.sfold__retry:hover { --border-c: #fff; }
+.sfold__retry:focus-visible { --border-w: 2px; --border-c: #fff; }
+.bagshards__chips .sfold__status, .bagshards__chips .sfold__retry { flex: none; height: 32px; }
+.bpt-chips .sfold__status, .bpt-chips .sfold__retry { flex: none; height: 28px; }
+.sfold__bar--rebuild { flex-wrap: nowrap; }
+.sfold__bar--rebuild .sfold__btn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sfold__bar--rebuild .sfold__rebuild-x { flex: 0 0 auto; }
 /* The chest composer's + SHARD list (ChestCompose), the folder tree as everywhere else. */
 .compose__models { margin: 2px 0 4px; }
 
@@ -15751,14 +15867,17 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 /* The bag keeps one height whatever it holds, so its title and ✕ never move as blocks or people come and go; the body scrolls. */
 .terrain-sheet__card--bag { height: min(680px, 100%); }
-/* The bag's tabs (terrain/TerrainView.tsx BAG_TABS): RESOURCES | SHARDS | ITEMS | BLUEPRINTS (owner, 2026-12-05;
-   unified BAG plan, PR 5), 44px, one row of four equal columns under the title line, each word whole on a 360px phone;
+/* The bag's tabs (terrain/TerrainView.tsx BAG_TABS): RESOURCES | SHARDS | ITEMS | BLUEPRINTS | MAKE (owner,
+   2026-12-05; unified BAG plan, PR 5 and PR 6), 44px, one row under the title line, each word whole on a 360px phone;
    CREW and ADVANCED are icon tabs on the title line. The card keeps its height whichever is shown. */
-.terrain-sheet__tabs { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; margin: 4px 0 8px; }
+/* Five worded tabs since MAKE joined (unified BAG plan, PR 6): each as wide as its word and the room left shared out,
+   so BLUEPRINTS keeps its word whole at 360 where five equal columns would cut it. */
+.terrain-sheet__tabs { flex: none; display: flex; gap: 4px; margin: 4px 0 8px; }
 .terrain-sheet__tab {
+  flex: 1 1 auto;
   height: 44px;
   min-width: 0;
-  padding: 0 2px;
+  padding: 0 4px;
   font: inherit;
   font-size: 11px;
   font-weight: 700;
@@ -15770,13 +15889,31 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   border-bottom: 2px solid rgba(124, 255, 196, 0.2);
   cursor: pointer;
 }
-/* On a narrow phone (320 to 380 wide) the words close up a little, so BLUEPRINTS still fits its column; under 340 they
-   stand letter to letter. */
+/* On a narrow phone (320 to 380 wide) the words close up a little, so all five fit whole; under 340 they stand letter
+   to letter, with less air at the sides. */
 @media (max-width: 380px) {
-  .terrain-sheet__tab { font-size: 10px; letter-spacing: 0.02em; }
+  .terrain-sheet__tab { font-size: 10px; letter-spacing: 0.02em; padding: 0 3px; }
 }
 @media (max-width: 339px) {
-  .terrain-sheet__tab { letter-spacing: 0; }
+  .terrain-sheet__tab { letter-spacing: 0; padding: 0 1px; }
+}
+/* MAKE's key, B, printed after its word with a mouse (terrain/TerrainKey.tsx's small box); a touch screen shows none. */
+.terrain-sheet__tabkey {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 3px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 3px;
+  font: inherit;
+  font-size: 8px;
+  font-weight: 400;
+  line-height: 1.3;
+  color: #fff;
+  opacity: 0.85;
+  vertical-align: 1px;
+}
+@media (hover: none), (pointer: coarse) {
+  .terrain-sheet__tabkey { display: none; }
 }
 /* CREW and ADVANCED (BAG_SETTINGS): two icon tabs on the title line, beside the ✕ and as tall, the house chamfer, mint
    when chosen; a finger's reach round each as the ✕ has. Their words are the tooltip and the accessible name. */
@@ -15851,7 +15988,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 /* SHARDS: the bar stands still and only the tiles scroll, under it, so the bar needs no fill of its own and matches the
    card whatever its fill (VIEW's is lighter); the tiles fade out at its edge (review of #1133). */
-.terrain-sheet__body:has(> .bagshards, > .bagitems) {
+.terrain-sheet__body:has(> .bagshards, > .bagitems, > .bagmake) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -15861,7 +15998,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   mask-image: none;
 }
 .bagshards { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.terrain-sheet__body:has(> .bagshards, > .bagitems) > .terrain-sheet__sub { flex: none; }
+.terrain-sheet__body:has(> .bagshards, > .bagitems, > .bagmake) > .terrain-sheet__sub { flex: none; }
 .bagshards__scroll {
   flex: 1 1 auto;
   min-height: 0;
@@ -15924,6 +16061,116 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* One line kept whether it says anything or not, so the tiles line up and nothing moves as a shard goes on the bar. */
 .bagshard__status { height: 14px; font-size: 10px; line-height: 14px; letter-spacing: 0.08em; color: var(--terrain); white-space: nowrap; }
 .bagshards__more { grid-column: 1 / -1; height: 1px; }
+/* MINE and FEED: the first row of the bar, two chips of one width. */
+.bagshards__sources { padding-right: 0; -webkit-mask-image: none; mask-image: none; }
+.bagshards__source { min-width: 72px; font-weight: 700; }
+/* FEED (hud/StashModals.tsx BagFeed, the Shard Feed's body): the feed's own list is what scrolls, filling the room under
+   the bar (its observer reads more as its end comes near), its REFRESH and EXPLAIN under it. */
+.bagshards--feed .bagshards__scroll { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; -webkit-mask-image: none; mask-image: none; }
+/* REFRESH and EXPLAIN on one row under the list, at any width (review of #1147): the feed's and EXPLAIN's boxes give
+   their children to the grid, the list over both, EXPLAIN's words, when open, under the row. */
+.bagfeed {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 6px;
+}
+.bagfeed .feed, .bagfeed .explain { display: contents; }
+.bagfeed .feed__list { grid-column: 1 / -1; grid-row: 1; align-self: stretch; }
+.bagfeed .feed__refresh { grid-column: 1; grid-row: 2; align-self: center; }
+.bagfeed .explain__pill { grid-column: 2; grid-row: 2; align-self: center; }
+.bagfeed .explain__well { grid-column: 1 / -1; grid-row: 3; }
+.bagfeed .feed__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  padding-top: 2px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
+}
+.bagfeed .feed__tile { background: rgba(124, 255, 196, 0.03); border-color: rgba(124, 255, 196, 0.18); }
+.bagfeed .feed__name { color: #fff; }
+/* EXPLAIN in the bag: the bag's chamfered chip, not the round pill the menu's panels wear (house chamfer, ui/chamfer.css). */
+.bagfeed .explain { margin-top: 0; }
+.bagfeed .explain__pill.chamfered {
+  --chamfer: 6px;
+  --border-c: rgba(124, 255, 196, 0.3);
+  --fill: rgba(124, 255, 196, 0.04);
+  border: 0;
+  border-radius: 0;
+  height: 28px;
+  padding: 0 12px;
+  color: #fff;
+}
+.bagfeed .explain__pill.chamfered:hover { --border-c: rgba(124, 255, 196, 0.55); }
+.bagfeed .explain__pill.chamfered.is-on { --border-c: var(--terrain); --fill: rgba(124, 255, 196, 0.12); color: var(--terrain); }
+.bagfeed .explain__pill.chamfered:focus-visible { --border-w: 2px; --border-c: #fff; }
+
+/* ---- The bag's MAKE (hud/BagMake.tsx): what can be made, as tiles of the same 80px chamfered picture as SHARDS', then
+   PLACED BY YOU under them. The tiles scroll, fading out under the line, as SHARDS' do. ---- */
+.bagmake {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-right: -10px;
+  padding: 4px 10px 6px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 16px);
+}
+.bagmake__grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 10px 6px;
+}
+.bagmake__cell { min-width: 0; }
+.bagmake__tile { width: 100%; min-width: 0; }
+.bagmake__word { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; letter-spacing: 0.08em; }
+.bagmake__tile:focus-visible .chamfer { --chamfer-line: #fff; }
+@media (hover: hover) and (pointer: fine) {
+  .bagmake__tile:hover .chamfer { --chamfer-line: var(--terrain); }
+}
+.bagmake__tile:active .chamfer { --chamfer-line: var(--terrain); }
+.itemthumb__icon--door { color: #ff8a8a; }
+.itemthumb__icon--again { color: #fff; }
+/* PLACED BY YOU: one full-width row under the tiles, the house chamfer, its count in mint and the arrow at its end. */
+.bagmake__placed {
+  --chamfer: 8px;
+  --border-c: rgba(124, 255, 196, 0.3);
+  --fill: rgba(124, 255, 196, 0.04);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  color: #fff;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-align: left;
+  cursor: pointer;
+}
+.bagmake__placed > svg { flex: none; color: var(--terrain); }
+.bagmake__placedword { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bagmake__count { flex: none; color: var(--terrain); }
+.bagmake__placed:focus-visible { --border-w: 2px; --border-c: #fff; }
+@media (hover: hover) and (pointer: fine) {
+  .bagmake__placed:hover { --border-c: var(--terrain); }
+}
 
 /* ---- The bag's ITEMS and BLUEPRINTS (hud/InventoryPanel.tsx BagItems, hud/blueprint/BlueprintsModal.tsx BagBlueprints):
    what were two windows, as tabs. As SHARDS: what sorts the list stands still over it (ITEMS' chips, OTHER LOOT's kinds,
@@ -16010,7 +16257,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   .terrain-sheet__card--bag { width: min(640px, 100%); }
   .terrain-sheet__card--bag .terrain-sheet__tab { height: 40px; font-size: 10px; letter-spacing: 0.04em; }
   /* One scroll for the whole body: nothing inside it keeps a scroll of its own. */
-  .terrain-sheet__body:has(> .bagshards, > .bagitems) {
+  .terrain-sheet__body:has(> .bagshards, > .bagitems, > .bagmake) {
     display: block;
     overflow-y: auto;
     margin-right: -10px;
@@ -16031,13 +16278,18 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   }
   .bagshards, .bagitems, .bagitems__kind { display: block; min-height: 0; }
   .bagitems__kind > * + *, .bagitems > * + * { margin-top: 6px; }
-  .bagshards__scroll, .bagitems .items-modal__scroll {
+  .bagshards__scroll, .bagitems .items-modal__scroll, .bagmake {
     overflow: visible;
     margin-right: 0;
     padding-right: 0;
     -webkit-mask-image: none;
     mask-image: none;
   }
+  /* FEED keeps a scroll of its own (its observer reads more as its end comes near), as tall as the screen allows. */
+  .bagshards--feed .bagshards__scroll { display: block; }
+  /* The body scrolls as one here: the list as tall as it is, REFRESH and EXPLAIN still on one row under it. */
+  .bagfeed { grid-template-rows: auto auto auto; }
+  .bagfeed .feed__list { max-height: max(160px, calc(100dvh - 190px)); }
   /* A blueprint's buttons stand at the row's right, beside its words rather than under them (the card is wide here),
      so the row is no taller than its picture. */
   .bagitems .bp-row { grid-template-columns: var(--chamfer-size, 80px) minmax(0, 1fr) auto; }
@@ -19001,6 +19253,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
      panel is open (the .app:has(.terrainview) rules above). */
   --compass-full: 52px;
   --compass-size: var(--compass-full);
+  /* The view menu's plane button and RECENTER, 44px tall. */
   --planechip-h: 44px;
 }
 /* TERRAIN keeps its big compass (owner, 2026-11-29: "much bigger"), 128px, 112px on its side, 160px on a desktop
@@ -19260,7 +19513,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .liveswitch { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid rgba(0, 229, 255, 0.18); }
 .liveswitch:last-child { padding-bottom: 0; border-bottom: 0; }
-.liveswitch__head { font-size: 8px; letter-spacing: 0.2em; color: var(--dim); }
 .liveswitch__row { display: flex; gap: 6px; }
 .liveswitch__opt {
   border: 0;
@@ -19305,7 +19557,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .planeletter--1 { color: #c88bff; }
 .planechip { flex-direction: column; gap: 3px; font-size: 7.5px; letter-spacing: 0.1em; }
 .planechip__key { font-size: 7px; color: var(--dim); letter-spacing: 0.1em; }
-/* The words of a plate in the top right column (the plane chip, RECENTER) in its middle by their ink (owner,
+/* The words of a plate in the top right column (RECENTER, the view menu's plane button) in its middle by their ink (owner,
  * 2026-12-05: "i-space is not vertically centered as it should be"). A line's box is the font's ascent and descent,
  * and capitals with no descender sit high in it: centred by their boxes, the word and its key read 1.5 to 2px high
  * on a 44px plate. Each line is trimmed to its capitals (text-box), so the flex column centres what the eye sees;
@@ -20080,17 +20332,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .toslot.is-there { color: #7cffc4; --border-c: rgba(124, 255, 196, 0.55); --fill: rgba(124, 255, 196, 0.08); cursor: default; }
 .toslot:disabled:not(.is-there) { opacity: 0.45; cursor: default; }
-/* One width on every row, EQUIP n or IN SLOT n alike, so the rows line up and a name keeps its room on a 320px phone
-   (review of #1133); PICK A SLOT, when every slot holds something, takes two lines in it. */
-.objpick__toslot { flex: none; width: 76px; min-height: 36px; padding: 0 6px; letter-spacing: 0.06em; white-space: normal; line-height: 1.15; text-align: center; }
-.objpick__acts { flex: none; display: flex; gap: 4px; align-items: center; margin-left: auto; }
-.objpick__list li:has(> .objpick__acts) > .objpick__row { flex: 1 1 0; }
-/* On a phone under 340px wide every row puts EQUIP and the folder button on a line of their own under it, at the same
-   right edge, so a name keeps whole words even deep in folders and every row is drawn the same way. */
-@media (max-width: 339px) {
-  .objpick__list li:has(> .objpick__acts) { flex-wrap: wrap; row-gap: 4px; }
-  .objpick__list li:has(> .objpick__acts) > .objpick__row { flex-basis: 100%; }
-}
 .slotstrip { display: flex; flex-wrap: wrap; gap: 0; margin: 0 0 4px; }
 /* SEED's EQUIP, under its DNA picker, at its own width; with every slot full, the nine slots under it to choose one. */
 .seed__equipwrap { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
@@ -20609,6 +20850,28 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
     --deck-top: 84px;
   }
 }
+/* Placing (TouchControls.tsx terraindock--placing; owner, 2026-12-05: "scan goes away during hide overlay", "shore up
+   extra space under hide overlay", and the MOVE card holds NUDGE's arrows, so NUDGE goes): NUDGE and SCAN stand down
+   while the cards are up, so the cards stand the house 8px over the row itself, the row's width, at every size. Up to
+   --deck-top they clear the toast at the top left; on a short screen they rise to 84px and stop short of the compass's
+   column at the top right, and over 522px tall (541px a mouse) they stop under it (128px) as before. While they stand over the
+   row's left end the HOSAKA mark there stands down, as it does on a phone (below, "The HOSAKA mark on VIEW's row"). */
+.app:has(.terraindock--placing) .deploybar {
+  left: calc(50% - var(--dock-w) / 2);
+  width: var(--dock-w);
+  bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
+  height: min(294px, calc(100dvh - var(--dock-bottom) - var(--dock-row) - 8px - var(--deck-top)));
+}
+@media (max-height: 522px), (hover: hover) and (pointer: fine) and (max-height: 541px) {
+  /* Up to 84px from the top, beside the compass's 120px column (a mouse's wider row reaches it under 680px wide). */
+  .app:has(.terraindock--placing) .deploybar { --deck-top: 84px; width: min(var(--dock-w), calc(50vw + var(--dock-w) / 2 - 128px)); }
+}
+/* A short screen on its side: MAIN's place, at the left, no wider than reaches 28px short of the cross, still 8px
+   over the row (above, "Placing on a phone on its side"). */
+@media (max-height: 522px) and (orientation: landscape) and (max-width: 1100px) {
+  .app:has(.terraindock--placing) .deploybar { left: var(--menu-left, 12px); width: min(360px, calc(50vw - var(--menu-left, 12px) - 28px)); }
+}
+.app:has(.terraindock--placing) .hosaka-pulse { display: none; }
 /* A card shorter than it is drawn (a short screen; review of #1109, round 6: HEIGHT's - / + / AUTO were cut off, and
    nothing scrolled): its controls come first, whole, under one line with the card's name and value; the animation
    and the meter go, and the foot's line takes what is left. The card track is the container its height is read from
@@ -20652,6 +20915,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    count placed (x2) goes (review of #1109, round 8). Under 178px the pager goes as well: the cards still page with a
    swipe, a sideways wheel and PageUp / PageDown. PLACE / HIDE, CANCEL and the status line stay, always. */
 .app:has(.terraindock--view) .deploybar { container: deck / size; }
+@media (max-height: 522px) and (orientation: landscape) and (max-width: 1100px) {
+  .deploybar.deploybar--main { container: deck / size; }
+  .deploybar.deploybar--main .dcards__track { container: dtrack / size; }
+}
 @container deck (max-height: 201px) {
   .deploybar__head { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 4px 6px; }
   .deploybar__head > .deploybar__actions { grid-column: 1 / -1; grid-row: 1; }
@@ -20667,6 +20934,35 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The compact card's controls at 36px, the step keys' least. */
 @container dtrack (max-height: 124px) {
   .dcards__track > .dcard > .dcard__controls { height: 36px; }
+}
+/* MOVE's compact face: the six arrows in one row under its name and value, FAR, up and NEAR then left, down and right,
+   NEAR and FAR after them, every key 36px. */
+@container dtrack (max-height: 124px) {
+  .dcards__track > .dcard.dcard--moves { --dmove-key: 36px; --dmove-gap: 4px; }
+  .dcards__track > .dcard.dcard--moves > .dcard__controls { grid-template-columns: var(--dmove-w) var(--dmove-w) minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: 100%; }
+  .dcards__track > .dcard.dcard--moves .dmove--top { position: static; grid-column: 1; grid-row: 1; height: auto; }
+  .dcards__track > .dcard.dcard--moves .dmove--low { grid-column: 2; grid-row: 1; }
+  .dcards__track > .dcard.dcard--moves .dmove__near { grid-column: 3; grid-row: 1; }
+  .dcards__track > .dcard.dcard--moves .dmove__far { grid-column: 4; grid-row: 1; }
+}
+/* A compact MOVE card too narrow for the one row (a short phone on its side, the cards docked at the left short of the
+   cross; review of #1149: NEAR and FAR were 8 to 24px wide): the six arrows across the top, NEAR and FAR under the
+   first and last two with the distance between them, the name line gone (the tab says MOVE). NEAR and FAR take what
+   height is left, 30px at most, so it fits from a card 70px tall (a phone on its side with its browser's bars). */
+@container dtrack (max-height: 124px) {
+  @container dmove (max-width: 329px) {
+    .dcards__track > .dcard.dcard--moves { --dcard-pad: 4px; }
+    .dcards__track > .dcard.dcard--moves > .dcard__head,
+    .dcards__track > .dcard.dcard--moves > .dcard__foot { display: none; }
+    .dcards__track > .dcard.dcard--moves > .dcard__controls { grid-column: 1 / -1; grid-row: 1 / -1; align-self: stretch; justify-content: center; align-content: start; height: auto; margin: 0; grid-template-columns: repeat(6, var(--dmove-key)); grid-template-rows: var(--dmove-key) minmax(0, 30px); column-gap: var(--dmove-gap); row-gap: 3px; }
+    .dcards__track > .dcard.dcard--moves .dmove--top { grid-column: 1 / 4; grid-row: 1; }
+    .dcards__track > .dcard.dcard--moves .dmove--low { grid-column: 4 / 7; grid-row: 1; }
+    .dcards__track > .dcard.dcard--moves .dmove__near { grid-column: 1 / 3; grid-row: 2; }
+    .dcards__track > .dcard.dcard--moves .dmove__far { grid-column: 5 / 7; grid-row: 2; }
+    .dcards__track > .dcard.dcard--moves > .dcard__value { grid-column: 1 / -1; grid-row: 1 / -1; position: absolute; left: 0; right: 0; top: calc(var(--dmove-key) + 3px); height: min(30px, calc(100% - var(--dmove-key) - 3px)); display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 0; font-size: 15px; line-height: 16px; pointer-events: none; }
+    /* Its unit under it, so the number reads (re-review of #1149: a bare 3 between NEAR and FAR). */
+    .dcards__track > .dcard.dcard--moves > .dcard__value::after { content: 'AWAY'; font-size: 8px; line-height: 9px; letter-spacing: 0.14em; color: var(--dim); }
+  }
 }
 /* The deck's paging keys (PageUp / PageDown; no Shift, review of #1109) boxed beside the card's place, as every printed
    key is (terrain/TerrainKey.tsx), with a mouse only, and not on a compact card (its one line is its name and value). */

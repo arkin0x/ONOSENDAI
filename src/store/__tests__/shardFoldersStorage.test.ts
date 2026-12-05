@@ -153,9 +153,9 @@ describe('shard folders in IndexedDB', () => {
     await tabA.useShardFolders.getState().flush()
     const tabB = await boot()
     const kit = Object.values(tabA.useShardFolders.getState().tree.folders).find((f) => f.name === 'kit')!.id
-    tabA.useShardFolders.getState().deleteFolder(kit)
+    tabA.useShardFolders.getState().deleteFolder(kit, true)
     const forest = Object.values(tabA.useShardFolders.getState().tree.folders).find((f) => f.name === 'forest')!.id
-    tabA.useShardFolders.getState().deleteFolder(forest)
+    tabA.useShardFolders.getState().deleteFolder(forest, true)
     await tabA.useShardFolders.getState().flush()
     // Tab B has not reread: it still shows kit/forest, and files oak there.
     const id = tabB.createFolderPath(['kit', 'forest'])!
@@ -193,8 +193,8 @@ describe('shard folders in IndexedDB', () => {
     a.assignToFolder('oak', trees)
     a.assignToFolder('moss', forest)
     a.assignToFolder('gate', kit)
-    a.useShardFolders.getState().deleteFolder(forest)
-    a.useShardFolders.getState().deleteFolder(kit)
+    a.useShardFolders.getState().deleteFolder(forest, true)
+    a.useShardFolders.getState().deleteFolder(kit, true)
     await a.useShardFolders.getState().flush()
 
     const b = await boot()
@@ -257,8 +257,8 @@ describe('shard folders in IndexedDB', () => {
     expect(Object.values(c.useShardFolders.getState().tree.folders).map((f) => f.name).sort()).toEqual(['from-a', 'from-b'])
   })
 
-  it('lasts the session in memory where IndexedDB cannot open, through a switch', async () => {
-    ;(globalThis as { indexedDB?: unknown }).indexedDB = { open: () => { throw new Error('blocked') } }
+  it('lasts the session in memory where the browser has no IndexedDB at all, through a switch', async () => {
+    delete (globalThis as { indexedDB?: unknown }).indexedDB
     const a = await boot()
     expect(a.useShardFolders.getState().storage).toBe('memory')
     const id = a.createFolderPath(['kit'])!
@@ -352,9 +352,10 @@ describe('the trees older builds kept per identity', () => {
     await a.useShardFolders.getState().load()
     vi.doUnmock('../../lib/shardFoldersDb')
     const t = a.useShardFolders.getState().tree
-    expect(a.useShardFolders.getState().storage).toBe('memory')
+    expect(a.useShardFolders.getState().storage).toBe('readonly')
     expect(pathOf(t, folderOf(t, 'cactus'))).toEqual(['kit', 'desert'])
     expect(Object.keys(t.folders)).toHaveLength(4)
+    a.stopFolderRetries()
   })
 
   it('two tabs loading at once merge once', async () => {

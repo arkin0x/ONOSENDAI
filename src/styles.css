@@ -13717,6 +13717,8 @@ html.tv-broadcast body { overflow: hidden; }
   display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: 0 0 auto;
   border: 0; color: #fff; cursor: pointer; white-space: nowrap; -webkit-tap-highlight-color: transparent;
 }
+/* A load not yet slow: the line holds its place in the bar, unseen, so it never flashes and nothing moves. */
+.sfold__status.is-quiet { visibility: hidden; }
 .sfold__retry:hover { --border-c: #fff; }
 .sfold__retry:focus-visible { --border-w: 2px; --border-c: #fff; }
 .bagshards__chips .sfold__status, .bagshards__chips .sfold__retry { flex: none; height: 32px; }

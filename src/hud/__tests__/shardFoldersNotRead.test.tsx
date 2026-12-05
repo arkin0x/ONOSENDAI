@@ -52,11 +52,11 @@ function chips(storage: FolderStorage, tree: FolderTree = TREE): string {
 afterEach(() => { useShardFolders.setState({ tree: EMPTY_TREE, storage: 'loading' }); Object.assign(useShardFolders.getInitialState(), useShardFolders.getState()) })
 
 describe('a shard list whose folders are not read', () => {
-  it('while loading says "Folders loading" over the shards drawn flat, read only', () => {
+  it('while loading holds a "Folders loading" line unseen (shown once slow) over the shards drawn flat, read only', () => {
     // Even with a tree half made by early changes: flat, so nothing is drawn in a folder that may not be there.
     const html = render('loading')
-    expect(html).toContain('Folders loading')
-    expect(html).toContain('role="status"')
+    // Under LOADING_SHOWN_AFTER_MS it is there but hidden: its place kept, nothing flashes.
+    expect(html).toContain('class="sfold__status chamfered is-quiet" role="status" aria-hidden="true">Folders loading')
     for (const i of ITEMS) expect(html).toContain(`data-row="${i.id}"`)
     expect(html).not.toContain('maze-kit</span>')
     expect(html).not.toContain('FOLDER</button>')

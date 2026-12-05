@@ -275,9 +275,13 @@ export const useShardFolders = create<ShardFoldersState>((set, get) => {
   const unreadable = (seen: FolderTree | null): void => {
     const was = get().storage
     if (seen) set({ storage: 'readonly', tree: seen })
+    // Read only already: what is drawn came from disk (a peek, or the last
+    // answer), never from an unsaved change, so it stays; a retry that fails
+    // must not turn it back into every shard at the top (re-review of #1151).
+    else if (was === 'readonly') set({ storage: 'readonly' })
     // What the database last answered, not what is on screen: a change that
     // was never saved does not stay drawn as if it were (review of #1151).
-    else if (lastStored && (was === 'indexeddb' || was === 'readonly')) set({ storage: 'readonly', tree: lastStored })
+    else if (lastStored && was === 'indexeddb') set({ storage: 'readonly', tree: lastStored })
     else set({ storage: 'failed', tree: EMPTY_TREE })
     retryLater()
   }
@@ -303,7 +307,8 @@ export const useShardFolders = create<ShardFoldersState>((set, get) => {
       // hung read on this one (review of #1151).
       forget(d)
       let seen: FolderTree | null = null
-      try { seen = await within(peekStored(folderTiming.peekMs), folderTiming.peekMs, 'Peeking at the folders') } catch { /* nothing readable either */ }
+      // peekStored keeps its own deadline and closes its connection; this one only makes sure the read goes on.
+      try { seen = await within(peekStored(folderTiming.peekMs), folderTiming.peekMs + 50, 'Peeking at the folders') } catch { /* nothing readable either */ }
       unreadable(seen)
       return
     }

@@ -116,13 +116,30 @@ export function folderNotice(storage: FolderStorage): { text: string; retry: boo
   return null
 }
 
-/** The line that says so, chamfered, the height of the bar's buttons, so nothing moves when it goes. */
-export function FolderNotice({ storage, className = '' }: { storage: FolderStorage; className?: string }): JSX.Element | null {
+/** How long the folders may take to load before a list or a chip row says so. */
+export const LOADING_SHOWN_AFTER_MS = 400
+
+/** Whether the folders have been loading for longer than LOADING_SHOWN_AFTER_MS: most loads answer first, and nothing flashes. */
+export function useSlowLoading(storage: FolderStorage): boolean {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (storage !== 'loading') { setSlow(false); return }
+    const t = setTimeout(() => setSlow(true), LOADING_SHOWN_AFTER_MS)
+    return () => clearTimeout(t)
+  }, [storage])
+  return storage === 'loading' && slow
+}
+
+/**
+ * The line that says so, chamfered, the height of the bar's buttons, so nothing moves when it goes.
+ * `quiet`: there, holding its place, but not shown (a load not yet slow).
+ */
+export function FolderNotice({ storage, className = '', quiet = false }: { storage: FolderStorage; className?: string; quiet?: boolean }): JSX.Element | null {
   const notice = folderNotice(storage)
   if (!notice) return null
   return (
     <>
-      <span className={`sfold__status chamfered ${className}`} role="status">{notice.text}</span>
+      <span className={['sfold__status', 'chamfered', className, quiet ? 'is-quiet' : ''].filter(Boolean).join(' ')} role="status" aria-hidden={quiet || undefined}>{notice.text}</span>
       {notice.retry && (
         <button type="button" className="sfold__retry chamfered" onClick={() => { void useShardFolders.getState().load() }}>
           <RotateCw size={12} strokeWidth={2.25} aria-hidden /> RETRY
@@ -258,6 +275,8 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
   const stored = useShardFolders((s) => s.tree)
   const tree = storage === 'loading' ? EMPTY_TREE : stored
   const writable = foldersWritable(storage)
+  // "Folders loading" holds its place in the bar from the start, and shows once the load is slow.
+  const slowLoad = useSlowLoading(storage)
   const rebuildHidden = useShardFolders((s) => s.rebuildHidden)
   // The device's folders, the same whoever is signed in (store/useShardFolders.ts).
   useEffect(() => {
@@ -442,7 +461,7 @@ export function ShardFolders<T>({ items, refOf, nameOf, row, deleteContents, que
       <li className={`sfold__bar ${over === '' ? 'is-over' : ''}`} {...dropOn(null)} title={drag && writable ? 'Drop here to take it out of its folder' : undefined}>
         {writable
           ? <button className="sfold__btn" onClick={() => newFolder(null)}><FolderPlus size={12} strokeWidth={2.25} aria-hidden /> FOLDER</button>
-          : <FolderNotice storage={storage} />}
+          : <FolderNotice storage={storage} quiet={storage === 'loading' && !slowLoad} />}
         {shown.length > 0 && (
           <button className="sfold__btn sfold__foldall" onClick={foldAll} title={anyOpen ? 'Collapse all folders' : 'Expand all folders'} aria-label={anyOpen ? 'Collapse all folders' : 'Expand all folders'}>
             {anyOpen ? <ChevronsDownUp size={13} strokeWidth={2.25} aria-hidden /> : <ChevronsUpDown size={13} strokeWidth={2.25} aria-hidden />}

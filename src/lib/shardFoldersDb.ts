@@ -188,11 +188,29 @@ export async function readBackups(db: IDBDatabase): Promise<Backup[]> {
 /**
  * peekTree through a connection of its own, opened for it and closed after:
  * for when a read on the open connection did not answer, so the peek never
- * queues behind that read.
+ * queues behind that read. The whole of it, open and read, answers within
+ * `timeoutMs` or fails; its connection is closed then too, or as soon as it
+ * arrives when it arrives late, and it steps aside for a newer build's
+ * upgrade, so a peek never leaves a connection open to block one.
  */
-export async function peekStored(timeoutMs: number = OPEN_TIMEOUT_MS): Promise<FolderTree> {
-  const db = await openShardFoldersDb(timeoutMs)
-  try { return await peekTree(db) } finally { db.close() }
+export function peekStored(timeoutMs: number = OPEN_TIMEOUT_MS): Promise<FolderTree> {
+  let late = false
+  let conn: IDBDatabase | null = null
+  const work = (async (): Promise<FolderTree> => {
+    const db = await openShardFoldersDb(timeoutMs)
+    if (late) { db.close(); throw new Error('The peek did not answer in time') }
+    conn = db
+    db.onversionchange = () => db.close()
+    try { return await peekTree(db) } finally { db.close(); conn = null }
+  })()
+  return new Promise<FolderTree>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      late = true
+      conn?.close()
+      reject(new Error(`Peeking at the folders did not answer in ${timeoutMs} ms`))
+    }, timeoutMs)
+    work.then((tree) => { clearTimeout(timer); resolve(tree) }, (err: unknown) => { clearTimeout(timer); reject(err) })
+  })
 }
 
 /** One identity's tree as a build before 2026-11-19 kept it; for tests and diagnosis. */

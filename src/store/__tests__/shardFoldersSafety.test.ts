@@ -302,6 +302,48 @@ describe('a read that hangs', () => {
     expect(b.createFolderPath(['new'])).toBeNull()
   })
 
+  it('read only from a peek, a retry whose read and peek both fail still shows the folders (re-review of #1151)', async () => {
+    await seedDevice()
+    const real = await dbMod()
+    let peekWorks = true
+    vi.resetModules()
+    vi.doMock('../../lib/shardFoldersDb', async () => ({
+      ...real,
+      readTree: () => new Promise(() => undefined),
+      peekStored: (ms?: number) => (peekWorks ? real.peekStored(ms) : Promise.reject(new Error('UnknownError'))),
+    }))
+    const b = await import('../useShardFolders')
+    booted.push(b)
+    b.folderTiming.readMs = 20
+    await b.useShardFolders.getState().load()
+    expect(b.useShardFolders.getState().storage).toBe('readonly')
+    expect(names(b.useShardFolders.getState().tree)).toEqual(['forest', 'kit', 'props'])
+    // RETRY, and this time nothing answers: never every shard back at the top.
+    peekWorks = false
+    await b.useShardFolders.getState().load()
+    const s = b.useShardFolders.getState()
+    expect(s.storage).toBe('readonly')
+    expect(names(s.tree)).toEqual(['forest', 'kit', 'props'])
+    expect(folderOf(s.tree, 's1')).not.toBeNull()
+  })
+
+  it('a peek leaves no connection open, when it answers and when it does not', async () => {
+    await seedDevice()
+    const { peekStored } = await dbMod()
+    expect(names(await peekStored(500))).toEqual(['forest', 'kit', 'props'])
+    // A peek that times out (nothing can answer in 0 ms) closes its connection when it arrives.
+    await expect(peekStored(0)).rejects.toThrow()
+    await new Promise((r) => setTimeout(r, 50))
+    // A newer version opens with nothing blocking it: neither peek left a connection open.
+    const upgrade = (version: number): Promise<'opened' | 'blocked'> => new Promise((resolve, reject) => {
+      const req = indexedDB.open('sno:shard-folders', version)
+      req.onblocked = () => resolve('blocked')
+      req.onsuccess = () => { req.result.close(); resolve('opened') }
+      req.onerror = () => reject(req.error)
+    })
+    expect(await upgrade(3)).toBe('opened')
+  })
+
   it('a read that fails after the folders were read keeps them on screen, read only', async () => {
     await seedDevice()
     const real = await dbMod()

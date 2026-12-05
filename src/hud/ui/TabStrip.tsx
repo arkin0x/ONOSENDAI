@@ -145,7 +145,8 @@ export function TabStrip<T extends string>({ tabs, value, onChange, label, idBas
               onClick={() => onChange(t.id)}
             >
               <span className="tabstrip__word">{t.label}</span>
-              {t.count !== undefined && <span className="tabstrip__count">{t.count}</span>}
+              {/* A space between the words and the count for assistive tech ("MINE 2"); the flex gap draws it. */}
+              {t.count !== undefined && <>{' '}<span className="tabstrip__count">{t.count}</span></>}
             </button>
           )
         })}

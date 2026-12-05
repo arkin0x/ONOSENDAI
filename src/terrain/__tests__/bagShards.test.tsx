@@ -2,7 +2,7 @@
  * bagShards.test.tsx - the BAG's SHARDS tab and the ways into the bag (owner, 2026-12-05): every workshop shard as a
  * tile of the shared 80px picture, the search filtering by name as you type, the blueprint tool's folder chips, a tap
  * EQUIPping into the bag's slot with the same HeldEntry TO SLOT sends, a big workshop drawn a page at a time; an empty
- * hotbar slot tapped opening the bag for that slot (on RESOURCES, or on the tab last used to fill a slot, the line over
+ * hotbar slot tapped opening the bag for that slot (on MINING, or on the tab last used to fill a slot, the line over
  * the tiles naming the slot) while a filled one is only chosen and a number key opens nothing; the bag as an open
  * window (Esc order: the Crew picker, the search's text, then the bag); and the bag in VIEW: I, Esc and their guards.
  */
@@ -73,7 +73,8 @@ describe('SHARDS', () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press('SHARDS')
-      expect(m.says('Tap a shard to equip it in slot 5.')).toBe(true)
+      expect(useBagOpen.getState().forSlot).toBe(true)
+      expect(m.says('to equip it in slot')).toBe(false)
       expect(tileNames(m)).toEqual(['Silver Key', 'Lantern', 'Torch', 'Blank'])
       // The thumb's own default size: THUMB_PX, 80 (hud/ui/Chamfer.tsx).
       expect(m.all().filter((h) => h.type === 'i' && h.props['data-thumb'] !== undefined).map((h) => h.props['data-size'])).toEqual(['default', 'default', 'default', 'default'])
@@ -139,20 +140,20 @@ describe('SHARDS', () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press('SHARDS')
-      expect(m.says('Tap a shard to place or equip it.')).toBe(true)
+      expect(m.says('to place or equip it')).toBe(false)
       await m.press('Lantern')
       expect(cls(tiles(m)[1])).toContain('is-picked')
       expect(m.buttons(/^PLACE$/)).toHaveLength(1)
       // Slot 1 holds a block: the first free slot is 2 (SlotStrip.tsx suggestSlot), as TO SLOT always chose.
-      expect(m.buttons(/^EQUIP 2$/)).toHaveLength(1)
+      expect(m.buttons(/^EQUIP$/)).toHaveLength(1)
       // Nothing went in a slot by the tap itself.
       expect(heldAt(useTerrain.getState().inventory, 1)).toBeNull()
-      await m.press(/^EQUIP 2$/)
+      await m.press(/^EQUIP$/)
       expect(heldAt(useTerrain.getState().inventory, 1)).toEqual({ kind: 'shard', id: 'lamp', name: 'Lantern' })
       expect(useBagOpen.getState().lastFill).toBe('shards')
       // The same tile again lets it go.
       await m.press('Lantern')
-      expect(m.buttons(/^PLACE$/)).toHaveLength(0)
+      expect(m.buttons(/^PLACE$/)[0]?.props.disabled).toBe(true)
     } finally { await m.unmount() }
   })
 
@@ -253,7 +254,7 @@ describe('an empty hotbar slot opens the bag for it', () => {
   const head = (m: Mounted): string => textOf(m.all().find((h) => cls(h) === 'terrain-sheet__head')!)
   const selected = (m: Mounted): string[] => m.all().filter((h) => h.type === 'button' && h.props.role === 'tab' && h.props['aria-selected'] === true && cls(h).includes('terrain-sheet__tab')).map(textOf)
 
-  it('a tap on an empty slot opens the bag on RESOURCES, the title line naming that slot; a filled slot is only chosen', async () => {
+  it('a tap on an empty slot opens the bag on MINING, no line of words naming the slot; a filled slot is only chosen', async () => {
     const m = await mount(createElement('div', null, createElement(HotbarSlots), createElement(InventorySheet)))
     try {
       // Slot 1 holds blocks: chosen, no bag.
@@ -264,9 +265,10 @@ describe('an empty hotbar slot opens the bag for it', () => {
       await m.press(/^7/)
       expect(useTerrain.getState().inventory.slot).toBe(6)
       expect(useTerrain.getState().sheet).toBe(true)
-      expect(selected(m)).toEqual(['RESOURCES'])
+      expect(selected(m)).toEqual(['MINING'])
       // The slot named once, in the line over the tiles (not on the title line too).
-      expect(m.says('Tap a block to equip it in slot 7.')).toBe(true)
+      expect(useBagOpen.getState().forSlot).toBe(true)
+      expect(m.says('to equip it in slot')).toBe(false)
       expect(head(m)).not.toMatch(/SLOT/)
     } finally { await m.unmount() }
   })
@@ -282,13 +284,14 @@ describe('an empty hotbar slot opens the bag for it', () => {
       await settled()
       await m.press(/^8/)
       expect(selected(m)).toEqual(['SHARDS'])
-      expect(m.says('Tap a shard to equip it in slot 8.')).toBe(true)
+      expect(useBagOpen.getState().forSlot).toBe(true)
+      expect(m.says('to equip it in slot')).toBe(false)
       useTerrain.getState().setSheet(false)
       await settled()
-      // The BAG button: RESOURCES, no slot named.
+      // The BAG button: MINING, plainly.
       ;(m.all().find((h) => h.type === 'button' && cls(h).includes('terraindock__btn--bag'))!.props.onClick as (e: unknown) => void)({ currentTarget: { blur: () => {} } })
       await settled()
-      expect(selected(m)).toEqual(['RESOURCES'])
+      expect(selected(m)).toEqual(['MINING'])
     } finally { await m.unmount() }
   })
 
@@ -377,12 +380,13 @@ describe('the bag in VIEW', () => {
       await press('KeyI')
       expect(useTerrain.getState().sheet).toBe(true)
       expect(m.all().some((h) => cls(h) === 'terrain-bagroom')).toBe(true)
-      expect(m.buttons('RESOURCES')).toHaveLength(1)
+      expect(m.buttons('MINING')).toHaveLength(1)
       await press('Escape')
       expect(useTerrain.getState().sheet).toBe(false)
       await m.press(/^3/)
       expect(useTerrain.getState().sheet).toBe(true)
-      expect(m.says('Tap a block to equip it in slot 3.')).toBe(true)
+      expect(useBagOpen.getState().forSlot).toBe(true)
+      expect(m.says('to equip it in slot')).toBe(false)
     } finally {
       await m.unmount()
       useCyberspace.setState({ viewing: realViewing })

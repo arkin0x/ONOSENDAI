@@ -1,7 +1,7 @@
 /**
  * bagShardsLayout.test.tsx - the BAG with SHARDS (owner, 2026-12-05) measured in a real browser, with the app's own
  * stylesheet, at 412x915, 360x800 and 320x640 phones, an 840x1000 touch screen (a foldable open) and a 1280x800
- * desktop: the five tabs (RESOURCES, SHARDS, ITEMS, BLUEPRINTS, MAKE) each fit their word on one line; the card stays on the screen and ends above the hotbar; the
+ * desktop: the five tabs (MINING, BLUEPRINTS, SHARDS, ITEMS, MAKE) each fit their word on one line; the card stays on the screen and ends above the hotbar; the
  * search and the folder chips stand over the tiles, three to a row from 360 up; every picture is 80px; no tile is cut
  * off at the side; the words are white or the bag's mint. While the bag is open, in MAIN and in VIEW, nothing of the
  * HUD shows but the hotbar, which stays on top and clear of the card. VIEW's row has MAIN's BAG. (PLACE OBJECT, whose
@@ -182,7 +182,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with SHARDS in a real browser', () => {
   for (const [name, w, h, touch] of sizes) {
     it(`${name}: five tabs that fit, search and folders over 80px tiles (three to a row from 360), nothing cut, white words; only the hotbar beside it`, async () => {
       const m = await open(shardsBag, w, h, touch, SHOTS && `${SHOTS}/after-main-shards-${name}.png`)
-      expect(m.tabs.map((t) => t.word)).toEqual(['RESOURCES', 'SHARDS', 'ITEMS', 'BLUEPRINTS', 'MAKE'])
+      expect(m.tabs.map((t) => t.word)).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'MAKE'])
       expect(m.tabs.filter((t) => !t.fits)).toEqual([])
       onlyTheHotbar(m, w, h)
       expect(m.bar).toBe(true)
@@ -193,7 +193,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with SHARDS in a real browser', () => {
       expect(m.dim).toEqual([])
     }, 30_000)
 
-    it(`${name}: RESOURCES, opened for an empty slot, fits its tabs and words`, async () => {
+    it(`${name}: MINING, opened for an empty slot, fits its tabs and words`, async () => {
       const m = await open(slotBag, w, h, touch, SHOTS && `${SHOTS}/after-main-emptyslot-${name}.png`)
       expect(m.tabs.filter((t) => !t.fits)).toEqual([])
       onlyTheHotbar(m, w, h)

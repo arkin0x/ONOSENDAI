@@ -3,9 +3,9 @@
  * the app's own stylesheet, at 360x800 and 412x915 phones, 844x390 and 740x360 phones on their side, and a 1280x800
  * desktop:
  *
- * - the five worded tabs (RESOURCES, SHARDS, ITEMS, BLUEPRINTS, MAKE) stand on one line, each word whole, inside the
+ * - the five worded tabs (MINING, BLUEPRINTS, SHARDS, ITEMS, MAKE) stand on one line, each word whole, inside the
  *   card; MAKE's B printed with a mouse only;
- * - on MAKE the card stands exactly where it stands on RESOURCES (no jump), on the screen and above the hotbar, with
+ * - on MAKE the card stands exactly where it stands on MINING (no jump), on the screen and above the hotbar, with
  *   only the hotbar beside it; every tile wears an 80px picture, its word whole, none past the card's sides; PLACED BY
  *   YOU is inside the card and reached by scrolling the body where it does not fit; the words are white or the mint;
  * - SHARDS › FEED: MINE and FEED over the feed's tiles, the card where it stood, every feed tile inside it;
@@ -239,7 +239,7 @@ function onlyTheHotbar(m: Measure, w: number, h: number): void {
 
 /** Five worded tabs on one line, each whole and inside the card; MAKE's B printed with a mouse only. */
 function fiveTabs(m: Measure, touch: boolean): void {
-  expect(m.tabs.map((x) => x.word)).toEqual(['RESOURCES', 'SHARDS', 'ITEMS', 'BLUEPRINTS', 'MAKE'])
+  expect(m.tabs.map((x) => x.word)).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'MAKE'])
   expect(m.tabs.filter((x) => !x.fits).map((x) => x.word)).toEqual([])
   expect(new Set(m.tabs.map((x) => x.top)).size).toBe(1)
   for (const x of m.tabs) {
@@ -252,7 +252,7 @@ function fiveTabs(m: Measure, touch: boolean): void {
 
 describe.skipIf(!HAVE_CHROMIUM)('the BAG with MAKE in a real browser', () => {
   for (const [name, w, h, touch] of SIZES) {
-    it(`${name}: MAKE where RESOURCES stands, five whole tabs, 80px tiles with whole words, PLACED BY YOU in reach, only the hotbar beside it`, async () => {
+    it(`${name}: MAKE where MINING stands, five whole tabs, 80px tiles with whole words, PLACED BY YOU in reach, only the hotbar beside it`, async () => {
       const m = await open(makeBag, w, h, touch, SHOTS && `${SHOTS}/after-make-${name}.png`)
       const r = await open(resourcesBag, w, h, touch, null)
       fiveTabs(m, touch)

@@ -16160,8 +16160,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* A row's picture stands off the row's left line by the row's own inner padding (owner, 2026-12-05 evening: "the left
    side of the item picture is touching the left side of the row line"; "blueprints tab - the preview image needs a
    left padding"): ITEMS' rows and BLUEPRINTS' rows alike. */
-.bagitems .held__list > .held__row--item,
-.bagitems .held__list > .held__row--loot { padding-left: 8px; }
+.bagitems .held__list > .held__row { padding-left: 8px; }
 /* White names, as every word in the bag is (owner: white text); the line under a name in the bag's pale white. */
 .bagitems .item__name { color: #fff; }
 .bagitems .item__meta { color: rgba(230, 251, 255, 0.82); }

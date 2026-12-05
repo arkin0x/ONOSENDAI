@@ -43,7 +43,7 @@ import { watchArrivalMode } from './store/arrivalMode'
 import { startModes } from './store/modeOrder'
 import { watchLastRing } from './store/padMode'
 import { watchStartMode } from './store/startMode'
-import { watchMainOrView } from './store/mainOrView'
+import { useOldPadHeld, watchMainOrView } from './store/mainOrView'
 import { watchWhatChanged } from './store/whatChanged'
 import { WhatChangedCard } from './hud/WhatChangedCard'
 // The tutorial's staged things and the waits on them (registered on load; stages only while it runs).
@@ -110,6 +110,7 @@ import { ScanControls } from './hud/ScanControls'
 import { SyncWarning } from './hud/SyncWarning'
 import { RouteOverlay } from './hud/RouteOverlay'
 import { ViewMenu } from './hud/ViewMenu'
+import { ModalClose } from './hud/ui/ModalClose'
 import { Compass3D } from './scene/Compass3D'
 import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
@@ -122,7 +123,7 @@ import { useChat } from './store/useChat'
 import { watchConnectivity, watchTabReturn } from './lib/relay'
 import { Scene } from './scene/Scene'
 import { useCanvasTap } from './hooks/useCanvasTap'
-import { placeViewCursor, viewTouchNow } from './hooks/useViewTouch'
+import { placeViewCursor, useViewDock, viewTouchNow } from './hooks/useViewTouch'
 import { takeViewTap } from './lib/viewTap'
 import { setMenuCovering, useKeyboard } from './hooks/useKeyboard'
 import { useEscape, useModalUp } from './hooks/useEscape'
@@ -382,6 +383,9 @@ export default function App(): JSX.Element {
   const bagOpen = useTerrain((s) => s.active && s.sheet)
   // TERRAIN's compass has the chunk you are in at its centre, your cell a red dot in it (scene/Compass3D).
   const terrainOn = useTerrain((s) => s.active)
+  // MAIN's row or VIEW's (hooks/useViewTouch.ts useViewDock): MENU stands in the row's first slot, open or shut.
+  const viewDock = useViewDock()
+  const onRow = terrainOn || viewDock
   const crowded = menuCrowded || (isMobile && bagOpen)
   // The menu, the workshop or a game opening puts the bag away, so it never comes back over them.
   const workshopOpen = useWorkshop((s) => s.open)
@@ -450,7 +454,10 @@ export default function App(): JSX.Element {
   // body, so a hidden pad still shows it; the pad's open state is kept, so
   // it is back the moment the last modal closes.
   const modalUp = useModalUp()
-  const showPad = padOpen && !crowded
+  // Past the tour the old pad never shows: not while MAIN or VIEW is about to open (a load, a switch, MAIN closing into
+  // HOP), and so not when the menu closes over it either (store/mainOrView.ts oldPadHeld; owner, 2026-12-05).
+  const oldPadHeld = useOldPadHeld()
+  const showPad = padOpen && !crowded && !oldPadHeld
 
   const onSceneTap = useCallback(() => {
     // WALK on a desktop: a tap on open scene takes the mouse again for looking (hooks/useMouseLock.ts), and folds nothing.
@@ -726,7 +733,20 @@ export default function App(): JSX.Element {
       <BrokenChainModal />
       {/* A brought key that needs its password, over everything: nothing signs until it is answered (hud/KeyLock.tsx). */}
       <KeyLockGate />
-      <button
+      {/* Open, the menu closes with the one modal close (hud/ui/ModalClose.tsx), the same from MAIN, VIEW or anywhere
+          else (owner, 2026-12-05: "VIEW mode menu close button is different than MAIN mode"): centred where the menu
+          button stands shut, on MAIN's and VIEW's row in its MENU slot, so nothing moves; M printed beside it. */}
+      {showPanels ? (
+        <ModalClose
+          ref={menuGuard}
+          className={`menu-close${onRow ? ' menu-close--row' : ''}${veil('menu')}`}
+          onClose={() => setPanelsOpen(false)}
+          label="Hide panels"
+          title="Hide panels (M)"
+          keyHint="M"
+          expanded
+        />
+      ) : <button
         ref={menuGuard}
         // In TERRAIN its plate is the bottom row's (terrain/TerrainDock.tsx), hidden with the rest by No HUD: the button
         // draws the plate itself then, so a reveal shows MENU as it stands on the row (styles.css).
@@ -748,7 +768,7 @@ export default function App(): JSX.Element {
           <span></span>
           <span></span>
         </span>
-      </button>
+      </button>}
     </div>
   )
 }

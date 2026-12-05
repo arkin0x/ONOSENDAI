@@ -6414,6 +6414,10 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   translate: none;
   flex: none;
 }
+/* The drawing stretched to the box: while the compass eases small and back (a top chip opening, .app:has(...) below),
+   the canvas's own size follows only once the size holds still (R3F measures it after a pause), so the picture scales
+   with the box meanwhile instead of standing cut off or in a corner, and is drawn sharp again at its new size. */
+.compassdock .compass-3d:not(.compass-3d--bench) canvas { width: 100% !important; height: 100% !important; }
 /* The plane button (owner, 2026-11-29: "the dspace/ispace toggle should be the exact width
  * of the compass. the text is way too large. i imagine it like the gravity button. very
  * thin. it should be purple for ideaspace active and blue for dataspace ... If both D
@@ -6525,16 +6529,37 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
  * plane chip under it follows in the dock, and the two values worked out from
  * it on :root are worked out again here, so the bars that stop short of the
  * compass (the reserve) and the view menu under the chip follow too. */
-.app:has(.terrainview) {
-  --compass-size: 128px;
-  --viewmenu-top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) + 6px);
-  --compass-reserve: calc(var(--compass-right) + var(--compass-size) + 8px);
-}
+.app:has(.terrainview) { --compass-full: 128px; }
 @media (max-height: 520px) {
-  .app:has(.terrainview) { --compass-size: 112px; }
+  .app:has(.terrainview) { --compass-full: 112px; }
 }
 @media (min-width: 1101px) {
-  .app:has(.terrainview) { --compass-size: 160px; }
+  .app:has(.terrainview) { --compass-full: 160px; }
+}
+/* A top chip open: the compass small (owner, 2026-12-05, of the CHAIN chip's panel beside the small compass: "I do like
+ * that the panel is larger ... and the 3D compass shrinks. I think that could be useful for whenever we open up a
+ * chip. That could be the default behavior and then the compass comes back to full size when the chip is closed").
+ * While any panel opened from the top-left stack is on the page (each is a .hudpanel: the CHAIN explorer, who is here,
+ * the LIVE dot's switch, the notices' +N list, the line scrubber, XOR BITS), TERRAIN's big compass is the size it is
+ * everywhere else, the mockup's 52px (68px on a desktop), and the open panel reaches into the room it gives back. The
+ * size is registered, so it eases both ways, and everything laid out by it (the plane letter on its corner, RECENTER,
+ * the view menu, the panel's width) eases with it. The values worked out from it are worked out on .app, so they
+ * follow the size as it moves. The chips in the stack keep the full compass's reserve (--compass-reserve-full) and so
+ * their boxes: a row that wraps beside the big compass does not unwrap under an open panel, and nothing jumps when it
+ * closes. Only the open panel takes the reserve of the compass as it is now. */
+@property --compass-size { syntax: '<length>'; inherits: true; initial-value: 52px; }
+.app:has(.terrainview):not(:has(.instruments .hudpanel)) { --compass-size: var(--compass-full); }
+.app {
+  --viewmenu-top: calc(12px + var(--compass-size) + 6px + var(--planechip-h) + 6px);
+  --compass-reserve-now: calc(var(--compass-right) + var(--compass-size) + 8px);
+  --compass-reserve-full: calc(var(--compass-right) + var(--compass-full) + 8px);
+  --compass-reserve: var(--compass-reserve-now);
+  transition: --compass-size 240ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.instruments { --compass-reserve: var(--compass-reserve-full); }
+.instruments .hudpanel { --compass-reserve: var(--compass-reserve-now); }
+@media (prefers-reduced-motion: reduce) {
+  .app { transition: none; }
 }
 
 /* ---------- Summoned controls: view menu, hint chip ---------- */
@@ -7840,14 +7865,27 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .linescrub { position: relative; }
 /* The scrubber's body laid over what is under its chip (.hudpanel: above every chip, capped, nothing moves). */
 .linescrub .explorer__body { position: absolute; top: calc(100% + 6px); left: 0; }
+/* Open, the chip goes to the very top of the stack, the first chip's place while the chips show, and the overlay hangs
+ * right under it (owner, 2026-12-05: "When I open hyperspace from the overlay from the 3D compass, I feel like this
+ * could be moved up closer to the top of the screen. There's a lot of wasted space ... We should still see the
+ * hyperspace button at the very top and the overlay just below it"). Every other chip is out of sight while it is open
+ * (.instruments:has(...) below), each keeping its box; taken out of the flow, the chip moves nothing in sight, and
+ * closed it is back in its own slot (or gone, with no destination set). */
+.instruments .linescrub:has(> .explorer__body) { position: absolute; top: 0; left: 0; }
 .linescrub .explorer__body {
   /* The border stays the chain explorer's color on purpose: the two
      expanded rails are the same instrument pointed at different lines.
      The meta row's content changes length between PORT and LANDFALL stops;
-     a fixed body width keeps the rail from resizing under the pointer. */
-  width: 380px;
-  max-width: calc(100vw - 28px);
+     a fixed body width keeps the rail from resizing under the pointer.
+     380px, or to just short of the compass (small while it is open), as the CHAIN chip's panel. */
+  width: min(380px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)));
   box-sizing: border-box;
+}
+/* On its side the overlay reaches down past the screen's middle: it stops short of the reticle there. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .linescrub .explorer__body {
+    width: min(380px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)), calc(50vw - var(--instruments-x) - var(--hud-shift-l, 0px) - 24px));
+  }
 }
 
 /* The rail stretches to fill the row so the fast-forward button is the
@@ -18951,13 +18989,16 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
  */
 :root {
   --row-h: 44px;
-  --compass-size: 52px;
+  /* --compass-full: the compass's size in this mode; --compass-size: its size now, the full one unless a top chip's
+     panel is open (the .app:has(.terrainview) rules above). */
+  --compass-full: 52px;
+  --compass-size: var(--compass-full);
   --planechip-h: 44px;
 }
 /* TERRAIN keeps its big compass (owner, 2026-11-29: "much bigger"), 128px, 112px on its side, 160px on a desktop
    (the .app:has(.terrainview) rules above); everywhere else it is the mockup's 52px, 68px on a desktop. */
 @media (min-width: 1101px) {
-  :root { --compass-size: 68px; }
+  :root { --compass-full: 68px; }
 }
 .statusrow {
   position: relative;

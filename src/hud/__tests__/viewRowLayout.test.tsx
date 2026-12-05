@@ -1,8 +1,8 @@
 /**
  * viewRowLayout.test.tsx - VIEW's bottom on MAIN's frame (owner, 2026-12-03: "The VIEW mode menu button and
  * everything else is still a totally different layout and totally inconsistent with what I view to be the correct
- * layout in MAIN"), measured in a real browser: VIEW's row (MENU, CHAT and the star's plates, HOP HERE, RECALL, the lit
- * VIEW), NUDGE and SCAN over it, and the hotbar with PLACE HERE, as TouchControls and ViewHotbar draw them with the
+ * layout in MAIN"), measured in a real browser: VIEW's row (MENU, CHAT and the star's plates, HOP HERE, RECALL, MAIN's
+ * BAG, the lit VIEW), NUDGE and SCAN over it, and the hotbar with PLACE HERE, as TouchControls and ViewHotbar draw them with the
  * app's own stylesheet, in headless Chromium at a phone and at desktop widths, with the menu's columns shut and open.
  * Nothing overlaps anything else, and the hotbar stands on the row's columns (at 1280 with the menu open the hotbar sat
  * 10px off the row and PLACE HERE ran toward HOP HERE).
@@ -148,6 +148,7 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       ...pick('.terrain-viewbar .terrain-slot', (_e, i) => `slot ${i + 1}`),
       ...pick('.terrain-placehere', () => 'PLACE HERE'),
       ...pick('.touchops > button', (e) => String(e.className).split(' ')[0]),
+      ...pick('.terraindock__btn--bag', () => 'BAG'),
       ...pick('.nudgebtn', () => 'NUDGE'),
       ...pick('.scanvisor', () => 'SCAN'),
       ...pick('.flyorb', (e) => String(e.className).split(' ')[1]),
@@ -253,6 +254,10 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       expect(named('PLACE HERE')).toBeDefined()
       expect(named('touchops__back')).toBeDefined()
       expect(named('GOAL')).toBeDefined()
+      // MAIN's BAG in VIEW's row, in MAIN's column 7 (owner, 2026-12-05), RECALL beside it in column 6.
+      expect(named('BAG')).toBeDefined()
+      expect(Math.abs(centre(named('BAG')!)[0] - centre(named('slot 7')!)[0])).toBeLessThanOrEqual(1)
+      expect(Math.abs(centre(named('touchops__cancel')!)[0] - centre(named('slot 6')!)[0])).toBeLessThanOrEqual(1)
       expect(boxes.some((b) => b.name.startsWith('flyorb--'))).toBe(fly)
       expect(overlaps(boxes)).toEqual([])
       expect(outside(boxes, w, menu)).toEqual([])

@@ -46,7 +46,7 @@ import { shardRefusal } from '../../lib/hidden'
 import { usePublished } from '../../store/usePublished'
 import { modelEditedAt, modelRef, useNewestFirst } from '../ShardFolders'
 import { useShardFolders } from '../../store/useShardFolders'
-import { flatFolders, folderOf, isWithin, pathOf } from '../../lib/shardFolders'
+import { FolderChips, inFolder } from '../FolderChips'
 import { Stacked, useModalStack } from '../modalStack'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintLanding } from './BlueprintLanding'
@@ -261,24 +261,15 @@ function PrizeStep(): JSX.Element {
   const ledger = usePublished((s) => s.ledger)
   const tree = useShardFolders((s) => s.tree)
   const [folder, setFolder] = useState<string | null>(null)
-  useEffect(() => { if (useShardFolders.getState().storage === 'loading') void useShardFolders.getState().load() }, [])
   const loot = useMemo(() => Object.values(items).filter((i) => i.type === 'shard' && i.shard && !i.cleared && !i.archived && !isKeyItem(i)), [items])
   const me = useCyberspace((s) => s.identity.pubkey)
-  // A read-only filter by the workshop's folders: no folder is made, renamed, moved or deleted here.
-  const folders = useMemo(() => flatFolders(tree), [tree])
-  const shown = folder ? newest.filter((s) => isWithin(tree, folderOf(tree, modelRef(s)), folder)) : newest
+  // A read-only filter by the workshop's folders (hud/FolderChips.tsx): no folder is made, renamed, moved or deleted here.
+  const shown = folder ? newest.filter((s) => inFolder(tree, modelRef(s), folder)) : newest
   const choose = (shard: ShardModel, from: 'workshop' | 'items'): void => st.set({ prize: { name: shard.name || 'object', shard, from }, title: st.title || '' })
   return (
     <div className="bpt-body">
       <h3 className="bpt-h">FROM THE WORKSHOP</h3>
-      {folders.length > 0 && (
-        <div className="bpt-chips" role="tablist" aria-label="Folders">
-          <button role="tab" aria-selected={folder === null} className={`bpt-chip${folder === null ? ' is-on' : ''}`} onClick={() => setFolder(null)}>ALL</button>
-          {folders.map(({ folder: f }) => (
-            <button key={f.id} role="tab" aria-selected={folder === f.id} className={`bpt-chip${folder === f.id ? ' is-on' : ''}`} onClick={() => setFolder(f.id)}>{pathOf(tree, f.id).join(' / ')}</button>
-          ))}
-        </div>
-      )}
+      <FolderChips value={folder} onChange={setFolder} />
       {shown.length ? (
         <ul className="bpt-tiles">
           {shown.map((s) => {

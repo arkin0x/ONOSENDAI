@@ -73,7 +73,7 @@ export function flyHold(source: FlyHold, dir: Exclude<FlyDir, 0>) {
 
 export function ViewFlyButtons(): JSX.Element | null {
   const building = useBuilder((s) => s.active)
-  // SCAN's height and SCAN button stand here instead (ScanControls.tsx).
+  // Not in SCAN: W A S D still fly there (#1118), and SCAN's status line takes NUDGE's row between GOAL and the visor (ScanControls.tsx).
   const scanning = useScan((s) => s.active)
   // On VIEW's row (useViewDock) they are drawn whatever pressed last, and the stylesheet says where they show (a mouse's
   // screen 700px wide or more; never on a touch screen, where a finger flies by dragging): a key pressed on a phone or

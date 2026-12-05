@@ -28,7 +28,7 @@
  * here and carried to the deploy (plant.ts seedHideHeight).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { ShardModel } from 'sno-core/shards'
 import { BASE_CAPS, capsPrice, type Caps } from 'sno-core/seeds'
 import { CardSpin } from '../scene/CardSpin'
@@ -222,7 +222,7 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
       </div>
       <label className="seedc__row seedc__slider">
         <span className="secret__label">DAY</span>
-        <input type="range" min={0} max={lastDay} step={1} value={day} onChange={(e) => { const d = Number(e.target.value); setDay(d >= lastDay ? null : d) }} aria-label="Block age in days" />
+        <input type="range" min={0} max={lastDay} className="ui-range" style={{ '--frac': lastDay > 0 ? day / lastDay : 1 } as CSSProperties} step={1} value={day} onChange={(e) => { const d = Number(e.target.value); setDay(d >= lastDay ? null : d) }} aria-label="Block age in days" />
         <span className="seedc__value">{day}</span>
       </label>
       <div className="seedc__row">

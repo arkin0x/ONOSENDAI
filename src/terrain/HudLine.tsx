@@ -40,13 +40,15 @@ export const LINE_CLEAR = 60
 
 /**
  * What the line never covers: every control (buttons: MAIN's tools, VIEW's NUDGE, FAR and NEAR, PLACE HERE, SCAN, the
- * bottom row, JUMP and DOWN), the hotbar's slots, the walk pad's rest, LOOK, a first visit's steps or the prize strip.
+ * bottom row, JUMP and DOWN), the hotbar's slots, the walk pad's rest, LOOK, a first visit's steps or the prize strip
+ * (over the tools, at the top, or in the bottom row's free columns on a short screen: hintRoom.ts), the compass, and
+ * SCAN's controls (the height, its steps, the status line, the pay terms, the visor) and the HOSAKA mark.
  */
-export const HUD_LINE_UNDER = 'button, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d:not(.compass-3d--hidden)'
+export const HUD_LINE_UNDER = 'button, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d:not(.compass-3d--hidden), .scanorbs > *, .scanorbs__terms, .scanvisor, .hosaka-pulse'
 /** The placing cards: the line stands clear of them, or waits for them to close. */
 export const HUD_LINE_DECK = '.deploybar'
 /** What the line watches for a change of size while it shows (one ResizeObserver): the bar, the cards, the controls. */
-export const HUD_LINE_WATCH = `.terrain-hotbar, ${HUD_LINE_DECK}, .terrain-hint, .terrain-tools, .walkside, .touchpad, .terraindock, .terrain-viewbar`
+export const HUD_LINE_WATCH = `.terrain-hotbar, ${HUD_LINE_DECK}, .terrain-hint, .terrain-tools, .walkside, .touchpad, .terraindock, .terrain-viewbar, .scanorbs`
 
 export interface LineBox { left: number; top: number; right: number; bottom: number }
 /** What gives way to the line (hidden while it stands there): the first visit's steps, the compass on a short screen. */
@@ -184,7 +186,8 @@ export function readLine(doc: Document, win: Window, self: Element | null, measu
     return c.visibility !== 'hidden' && c.display !== 'none' && Number(c.opacity) > 0.05 && r.width > 0 && r.height > 0
   }
   const boxOf = (el: Element): LineBox => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } }
-  const bar = [...doc.querySelectorAll('.terrain-hotbar')].find(shown) ?? null
+  // What the line stands over: the hotbar, or in SCAN (the hotbar stepped down) SCAN's controls in its band.
+  const bar = [...doc.querySelectorAll('.terrain-hotbar')].find(shown) ?? [...doc.querySelectorAll('.scanorbs')].find(shown) ?? null
   const deckEl = [...doc.querySelectorAll(sel.deck)].find(shown) ?? null
   const mine = (el: Element): boolean => !!self && self.contains(el)
   const under: LineBox[] = []
@@ -196,7 +199,9 @@ export function readLine(doc: Document, win: Window, self: Element | null, measu
   for (const el of doc.querySelectorAll(sel.under)) {
     if (mine(el)) continue
     if (el.matches('.terrain-hint > *')) {
-      if (laid(el)) soft.push({ ...boxOf(el), kind: 'steps' })
+      // Only steps that show where they stand (not hidden by their own slot: no room for them, a hold's ring, the pad folded).
+      const slot = el.parentElement
+      if (laid(el) && (!slot || win.getComputedStyle(slot).visibility !== 'hidden')) soft.push({ ...boxOf(el), kind: 'steps' })
       continue
     }
     // The compass, upright and on a desktop: never covered.

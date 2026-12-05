@@ -36,7 +36,7 @@ import { noCallout } from '../hooks/useRepeatable'
 import { escapeTop, modalUp, useEscape } from '../hooks/useEscape'
 import { InventorySheet, LONG_PRESS_MS, SlotCount } from './TerrainView'
 import { HudLine } from './HudLine'
-import { useViewBag } from './TerrainDock'
+import { useViewBag, useViewSays } from './TerrainDock'
 import { aimBagAtEmpty } from './bagOpen'
 import { closeCrewLayer } from './CrewPanel'
 
@@ -234,6 +234,7 @@ function PlaceHere(): JSX.Element {
  */
 export function ViewHotbar(): JSX.Element | null {
   const shown = useViewBag()
+  const says = useViewSays()
   const bag = useTerrain((s) => s.sheet)
   // The bag goes with VIEW's hotbar: leaving it (MAIN opens its own, shut), placing or SCAN puts it away.
   useEffect(() => { if (!shown && !useTerrain.getState().active && useTerrain.getState().sheet) useTerrain.getState().setSheet(false) }, [shown])
@@ -265,7 +266,8 @@ export function ViewHotbar(): JSX.Element | null {
     window.addEventListener('keydown', down, true)
     return () => window.removeEventListener('keydown', down, true)
   }, [shown])
-  if (!shown) return null
+  // In SCAN the hotbar steps down for SCAN's controls; the line stays, clear of them.
+  if (!shown) return says ? <HudLine /> : null
   return (
     <>
       {/* The one line MAIN and VIEW say things in (terrain/HudLine.tsx), outside the bar: the bar's centring transform

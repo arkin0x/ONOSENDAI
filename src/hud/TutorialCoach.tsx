@@ -89,10 +89,10 @@ function around(boxes: readonly Box[]): Box | null {
 
 /**
  * What is docked at the foot of the screen, which the coach at the foot sits
- * above: the menu button (its ✕ while open), the pad and its row of buttons, the deploy bar
+ * above: the menu button, the pad and its row of buttons, the deploy bar
  * (the ones that register as covering the bottom, hooks/useCover), the chat.
  */
-const DOCKED_AT_FOOT = '.hamburger-menu, .menu-close, .touchpad, .touchops, .deploybar, .chatdock'
+const DOCKED_AT_FOOT = '.hamburger-menu, .touchpad, .touchops, .deploybar, .chatdock'
 
 /** The safe area's top and bottom, px (a notch, a home indicator), read off a probe the size of them. */
 function safeArea(): { top: number; bottom: number } {

@@ -123,6 +123,7 @@ import { Travel } from './Travel'
 import { TvLayer } from './TvLayer'
 import { TvScreenEffect } from './TvScreenEffect'
 import { useTv } from '../store/useTv'
+import { PortraitFovLens } from './PortraitFovLens'
 import { CAMERA_FAR, CAMERA_NEAR, FOV, ORBIT_MAX_DISTANCE, ORBIT_MIN_DISTANCE } from './camera'
 import { headlampReach, headlampUniforms } from './headlamp'
 import { lineFade } from './nearFade'
@@ -148,9 +149,9 @@ const START_DISTANCE = 26
  * Clamped to the orbit's own limit so the camera never starts somewhere it
  * cannot be dollied back to.
  */
-function startDistance(hasSphere: boolean): number {
+function startDistance(hasSphere: boolean, fov: number = FOV): number {
   if (!hasSphere) return START_DISTANCE
-  return Math.min(ORBIT_MAX_DISTANCE, sphereFrameDistance(FOV))
+  return Math.min(ORBIT_MAX_DISTANCE, sphereFrameDistance(fov))
 }
 
 /**
@@ -498,7 +499,8 @@ const NO_SHIFT = { x: 0, y: 0 }
  * across as the 16:9 stream's camera is from top to bottom (portraitFov), so
  * a shot frames its subject across the narrow frame as it does on the wide
  * one and the tall frame fills with the world above and below. Mounted on
- * that stream alone; everywhere else the camera keeps FOV.
+ * that stream alone; everywhere else PortraitFovLens sets the camera's angle
+ * (FOV unless Settings asks for another while the screen is taller than wide).
  */
 function PortraitLens(): null {
   const camera = useThree((s) => s.camera) as PerspectiveCamera
@@ -907,7 +909,7 @@ function Rig(): JSX.Element {
     const [x, y, z] = s.cursorOffset()
     smooth.current.set(x, y, z)
     c.target.copy(smooth.current)
-    c.object.position.set(x, y, z + startDistance(interestSphere(s.focus, s.scaleExp) !== null))
+    c.object.position.set(x, y, z + startDistance(interestSphere(s.focus, s.scaleExp) !== null, (c.object as { fov?: number }).fov))
     prevOrigin.current = null
     c.update()
     reposeTour(arrived)
@@ -1569,7 +1571,7 @@ export const Scene = memo(function Scene(): JSX.Element {
       <Rig />
       <HeadlampRig />
       <LensShift />
-      {isPortraitBroadcast() && <PortraitLens />}
+      {isPortraitBroadcast() ? <PortraitLens /> : <PortraitFovLens />}
       <CameraShare />
       <ScreenAxes />
       {/* Glow halos here keep the bloom's tag, follow the Settings switch, and are strangers' unless a shard is trusted (scene/PointBillboards.tsx). */}

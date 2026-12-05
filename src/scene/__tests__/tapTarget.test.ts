@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { MAX_EXTENT } from 'sno-core/shards'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3 } from 'three'
 import { MAX_SCREENS, MAX_VIEWPORT_PX, MIN_TARGET_PX, MIN_VISIBLE_PX, farCullDoublings, pxPerUnit, tapRaycast, targetSpan, yieldsTap, type TapSpec, type TapView } from '../TapTarget'
-import { CAMERA_NEAR, FOV } from '../camera'
+import { CAMERA_NEAR, FOV, FOV_VERTICAL_MIN, verticalFov } from '../camera'
 import { tapsPassThrough } from '../BuildOccluders'
 import { setDimmed } from '../../store/useBuildDim'
 import { useBuilder } from '../../store/useBuilder'
@@ -47,8 +47,14 @@ describe('targetSpan', () => {
 })
 
 describe('the far bound (arkinox, 2026-10-01)', () => {
-  // The largest model, along its diagonal, at the nearest drawn distance on the tallest screen.
-  const worstPx = (doublings: number, extent = 64): number => Math.sqrt(3) * (2 * extent + 1) * 2 ** -doublings * pxPerUnit(FOV, MAX_VIEWPORT_PX, CAMERA_NEAR)
+  // The largest model, along its diagonal, at the nearest drawn distance on the tallest screen, under the narrowest angle the camera is given.
+  const worstPx = (doublings: number, extent = 64): number => Math.sqrt(3) * (2 * extent + 1) * 2 ** -doublings * pxPerUnit(FOV_VERTICAL_MIN, MAX_VIEWPORT_PX, CAMERA_NEAR)
+
+  it('is the same 22 doublings at FOV as at the narrowest angle, and no portrait setting goes narrower', () => {
+    const atFov = Math.ceil(Math.log2((Math.sqrt(3) * 129 * pxPerUnit(FOV, MAX_VIEWPORT_PX, CAMERA_NEAR)) / MIN_VISIBLE_PX))
+    expect(atFov).toBe(farCullDoublings())
+    for (const aspect of [0.3, 0.45, 0.75, 0.99]) for (const across of [1, 25, 60, 100]) expect(verticalFov(across, aspect)).toBeGreaterThanOrEqual(FOV_VERTICAL_MIN)
+  })
 
   it('is 22 doublings at the shipped constants', () => {
     expect(farCullDoublings()).toBe(22)

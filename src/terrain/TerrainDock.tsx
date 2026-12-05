@@ -37,6 +37,7 @@ import { useHereSaved } from './savedHere'
 import { useRevealClass } from '../newcomer/useNewcomer'
 import { noCallout } from '../hooks/useRepeatable'
 import { Key } from './TerrainKey'
+import { useGuard } from '../hooks/useCover'
 
 /** STOP's slot: the walk still being proved (the pad's own rule, hud/TouchControls.tsx `stopping`). */
 function useStopping(): boolean {
@@ -114,6 +115,15 @@ export function useViewBag(): boolean {
   return fromMain && viewing && !building && !scanning
 }
 
+/** Whether VIEW from MAIN says things on the one line (terrain/HudLine.tsx): with its hotbar, and in SCAN too, where the
+ * line stands clear of SCAN's controls (review of #1137 against #1132). Not while placing (the Builder's own HUD). */
+export function useViewSays(): boolean {
+  const fromMain = useViewToggle((v) => v.fromMain)
+  const viewing = useCyberspace((s) => s.viewing())
+  const building = useBuilder((b) => b.active)
+  return fromMain && viewing && !building
+}
+
 /** BAG, the inventory (I), lit while it is open: MAIN's row, and VIEW's in the same column (hud/TouchControls.tsx). */
 export function DockBag(): JSX.Element {
   const open = useTerrain((s) => s.sheet)
@@ -167,8 +177,11 @@ const TOUCH = touchCapable()
 /** MAIN's bottom row (see the file's head). */
 export function TerrainDock(): JSX.Element {
   const veil = useRevealClass()
+  // HUD that a marker on the screen's edge and a scene label keep clear of (hooks/useCover useGuard, scene/WorldLabel.tsx):
+  // each cell, not the empty columns between them, where the tutorial's step box may stand on a short screen.
+  const guardRef = useGuard(true, true)
   return (
-    <div className={`terraindock${TOUCH ? ' terraindock--touch' : ''}`} role="toolbar" aria-label="Menu, chat, saved chunks, bag and view">
+    <div ref={guardRef} className={`terraindock${TOUCH ? ' terraindock--touch' : ''}`} role="toolbar" aria-label="Menu, chat, saved chunks, bag and view">
       <span className={`terraindock__plate terraindock__plate--menu chamfered${veil('menu')}`} aria-hidden />
       <span className="terraindock__plate terraindock__plate--chat chamfered" aria-hidden />
       <DockStar />

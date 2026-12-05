@@ -80,7 +80,7 @@ for (const screen of SCREENS) {
     // Never within 8px of a control (HUD_LINE_GAP: touching, it reads as that control's tooltip).
     const hit = (r, g = 7.5) => Math.min(t.right, r.right + g) - Math.max(t.left, r.left - g) > 0.5 && Math.min(t.bottom, r.bottom + g) - Math.max(t.top, r.top - g) > 0.5
     const out = []
-    for (const n of document.querySelectorAll('button, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d, .terrain-hotbar')) {
+    for (const n of document.querySelectorAll('button, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d, .terrain-hotbar, .scanorbs > *, .scanorbs__terms, .scanvisor, .hosaka-pulse')) {
       if (host?.contains(n) || !shown(n)) continue
       const r = n.getBoundingClientRect()
       if (hit(r)) out.push(`${mode}: on ${(n.getAttribute('aria-label') || n.textContent || n.className).toString().trim().slice(0, 30)} @${Math.round(r.left)},${Math.round(r.top)}`)
@@ -176,6 +176,22 @@ for (const screen of SCREENS) {
   await page.waitForTimeout(900)
   await record('view')
   await shot('line-view')
+  // SCAN on in VIEW (its controls in the hotbar's band, its line on NUDGE's row, the visor), the pad open, then folded
+  // (SCAN's own column): a short message and the crew hint, each clear of SCAN's controls and the visor, whole (review of
+  // #1137 against #1132).
+  await page.evaluate(async () => { (await import('/src/store/viewToggle.ts')).toggleScanVisor() })
+  await page.waitForTimeout(2500)
+  const scanOn = await page.evaluate(async () => (await import('/src/store/useScan.ts')).useScan.getState().active)
+  if (!scanOn) faults.push(`[${name}] SCAN did not come on`)
+  for (const pad of ['open', 'folded']) {
+    if (pad === 'folded') { await page.evaluate(async () => { (await import('/src/store/usePad.ts')).usePad.getState().setOpen(false) }); await page.waitForTimeout(1500) }
+    for (const [step, words] of [['short', 'This shard is gone from where it was kept.'], ['crew', crew]]) {
+      await page.evaluate(async (w) => { (await import('/src/store/useTerrain.ts')).useTerrain.setState({ message: w }) }, words)
+      await page.waitForTimeout(900)
+      await record(`view-scan-${pad}-${step}`, { text: words })
+      await shot(`line-view-scan-${pad}-${step}`)
+    }
+  }
   await ctx.close()
 }
 await browser.close()

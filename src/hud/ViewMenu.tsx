@@ -77,7 +77,7 @@ export function ViewMenu({ onClose }: Props): JSX.Element {
           aria-keyshortcuts="P"
           onContextMenu={noCallout.onContextMenu}
           onPointerDown={press(togglePlane)}
-        >{PLANE_WORDS[plane === 1 ? 1 : 0]}<span className="planechip__key" aria-hidden>P</span></button>
+        ><span className="planechip__word">{PLANE_WORDS[plane === 1 ? 1 : 0]}</span><span className="planechip__key" aria-hidden>P</span></button>
       )}
       {/* Each arrow fires the OPPOSITE rotation: the pad steers the scene,
           not the camera. Pressing right should bring the world's right side

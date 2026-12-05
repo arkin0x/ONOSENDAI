@@ -127,6 +127,10 @@
   --border-w: 1px;
   --border-c: rgba(0, 229, 255, 0.45);
   --fill: initial;
+  /* No browser's own border under the ring: a button's grey outset bevel, an input's inset (owner, 2026-12-05, of
+     the recentre button: "this target button has weird edges"). A stylesheet beats the browser's whatever the
+     specificity, so this holds at none; a rule of the element's own never sets a border here anyway (THE RULE). */
+  border: 0;
   position: relative;
   background: var(--fill);
   clip-path: polygon(var(--chamfer, 8px) 0, 100% 0, 100% calc(100% - var(--chamfer, 8px)), calc(100% - var(--chamfer, 8px)) 100%, 0 100%, 0 var(--chamfer, 8px));

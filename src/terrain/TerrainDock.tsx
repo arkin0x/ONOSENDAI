@@ -13,7 +13,7 @@
  * | 3 | the star: SAVED (T), gold while where you are is saved | terrain/savedChunksUi.ts (T, G + Space) |
  * | 4 and 5 | empty, kept so nothing moves: VIEW is MAIN's only mode button (owner, 2026-12-03); in VIEW the mode button stands here | hud/TouchControls.tsx |
  * | 6 | STOP, only while the walk is still being proved | the pad's STOP (store/useWalk.ts stopPressed) |
- * | 7 | BAG (I), out of the hotbar | the inventory sheet (useTerrain setSheet) |
+ * | 7 | BAG (I), out of the hotbar; VIEW's row has it in the same column | the inventory sheet (useTerrain setSheet) |
  * | 8 and 9 | VIEW | store/viewToggle.ts: the pad's TERRAIN mode block is gone from MAIN |
  *
  * MENU and CHAT stay the elements they always were (the tour, the newcomer
@@ -29,7 +29,9 @@ import { Backpack, Eye, Octagon, Star } from 'lucide-react'
 import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { useCyberspace } from '../store/useCyberspace'
-import { pressView } from '../store/viewToggle'
+import { pressView, useViewToggle } from '../store/viewToggle'
+import { useBuilder } from '../store/useBuilder'
+import { useScan } from '../store/useScan'
 import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 import { useHereSaved } from './savedHere'
 import { useRevealClass } from '../newcomer/useNewcomer'
@@ -100,8 +102,21 @@ export function DockStar(): JSX.Element {
   )
 }
 
-/** BAG, the inventory (I), lit while it is open. */
-function DockBag(): JSX.Element {
+/**
+ * Whether a VIEW opened from MAIN is up with its hotbar (terrain/Hotbar.tsx ViewHotbar): the hotbar, the BAG button in
+ * the row and the bag itself go together (owner, 2026-12-05: "view mode needs the bag button too"). Not while placing
+ * or with SCAN on, where the hotbar stands down.
+ */
+export function useViewBag(): boolean {
+  const fromMain = useViewToggle((v) => v.fromMain)
+  const viewing = useCyberspace((s) => s.viewing())
+  const building = useBuilder((b) => b.active)
+  const scanning = useScan((s) => s.active)
+  return fromMain && viewing && !building && !scanning
+}
+
+/** BAG, the inventory (I), lit while it is open: MAIN's row, and VIEW's in the same column (hud/TouchControls.tsx). */
+export function DockBag(): JSX.Element {
   const open = useTerrain((s) => s.sheet)
   return (
     <button

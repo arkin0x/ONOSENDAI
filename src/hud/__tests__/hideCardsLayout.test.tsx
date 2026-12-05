@@ -228,6 +228,16 @@ describe.skipIf(!HAVE_CHROMIUM)('the placing cards in a real browser, in MAIN an
           expect(k.b - k.t, `${k.name} tall`).toBeGreaterThanOrEqual(36)
         }
         expect(overlaps(m.moves)).toEqual([])
+        // One 3 by 2 pad, as NUDGE's (re-review of #1149): FAR, up and NEAR straight over left, down and right, the
+        // gap between the rows the gap between the columns, within 2px.
+        // (A short card puts all six in one row: no rows to compare.)
+        const [away, up, , left, down] = m.moves
+        if (left.t > away.b) {
+          const colGap = up.l - away.r
+          expect(Math.abs(away.l - left.l), 'FAR over left').toBeLessThanOrEqual(2)
+          expect(Math.abs(up.l - down.l), 'up over down').toBeLessThanOrEqual(2)
+          expect(Math.abs((left.t - away.b) - colGap), `the rows ${Math.round(left.t - away.b)}px apart, the columns ${Math.round(colGap)}px`).toBeLessThanOrEqual(2)
+        }
         expect(m.near && m.far && m.away, 'NEAR, FAR and the distance').toBe(true)
         for (const s of m.spill) expect(s, 'nothing clipped under a card').toBeLessThanOrEqual(1)
         if (scene === 'view') expect(m.recallIcon ?? '', 'the return button wears the undo arrow').toContain('lucide-undo')

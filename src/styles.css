@@ -6081,9 +6081,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 /* MOVE while placing (owner, 2026-12-05: "the 'move' card should have all 6 degrees of movement like the nudge buttons";
    hud/DeployBar.tsx): NUDGE's six arrows in NUDGE's own order, every key 40px in the house chamfer, and the card no
    taller than the others, so flipping to or from it moves nothing. Laid out by the card's own width:
-   - a phone's card (260px inside or more): FAR, up and NEAR at the top left, where the other cards draw their picture
-     (review of #1149: no empty band over them), the distance beside them, and left, down and right at the start of
-     the controls' row at the foot, as the other cards' controls, NEAR and FAR after them;
+   - a phone's card (260px inside or more): left, down and right at the start of the controls' row, NEAR and FAR after
+     them, and FAR, up and NEAR straight over left, down and right, the gap between the rows the gap between the
+     columns, so the six read as one 3 by 2 pad, as NUDGE's (re-review of #1149); the distance beside them;
    - a narrow card (the pager's column beside it, from 900px wide): the distance across the top, then the arrows in
      their two rows with NEAR and FAR in a column beside them;
    - the compact card (a short screen, below): all of it in one row under the name and the distance. */
@@ -6097,6 +6097,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .dcard.dcard--moves > .dcard__art { display: none; }
 .dcard.dcard--moves { position: relative; }
 .dcard.dcard--moves > .dcard__controls {
+  position: relative;
   display: grid;
   grid-template-columns: var(--dmove-w) minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: 100%;
@@ -6104,7 +6105,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   margin-top: var(--dmove-gap);
 }
 .dmove { display: grid; grid-template-columns: repeat(3, var(--dmove-key)); grid-template-rows: 100%; gap: var(--dmove-gap); min-width: 0; }
-.dcard--moves .dmove--top { position: absolute; left: var(--dcard-pad, 9px); top: var(--dcard-pad, 9px); height: var(--dmove-key); }
+.dcard--moves .dmove--top { position: absolute; left: 0; bottom: calc(100% + var(--dmove-gap)); height: var(--dmove-key); }
 .dmove__key { position: relative; padding: 0; font-size: 14px; letter-spacing: 0; line-height: 1; }
 .dmove__key--away, .dmove__key--toward { color: var(--accent, #00e5ff); }
 .dmove__key svg { flex: none; }
@@ -20517,7 +20518,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
     .dcards__track > .dcard.dcard--moves .dmove--low { grid-column: 4 / 7; grid-row: 1; }
     .dcards__track > .dcard.dcard--moves .dmove__near { grid-column: 1 / 3; grid-row: 2; }
     .dcards__track > .dcard.dcard--moves .dmove__far { grid-column: 5 / 7; grid-row: 2; }
-    .dcards__track > .dcard.dcard--moves > .dcard__value { grid-column: 1 / -1; grid-row: 1 / -1; position: absolute; left: 0; right: 0; top: calc(var(--dmove-key) + 3px); height: min(30px, calc(100% - var(--dmove-key) - 3px)); display: grid; place-items: center; margin: 0; font-size: 16px; pointer-events: none; }
+    .dcards__track > .dcard.dcard--moves > .dcard__value { grid-column: 1 / -1; grid-row: 1 / -1; position: absolute; left: 0; right: 0; top: calc(var(--dmove-key) + 3px); height: min(30px, calc(100% - var(--dmove-key) - 3px)); display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 0; font-size: 15px; line-height: 16px; pointer-events: none; }
+    /* Its unit under it, so the number reads (re-review of #1149: a bare 3 between NEAR and FAR). */
+    .dcards__track > .dcard.dcard--moves > .dcard__value::after { content: 'AWAY'; font-size: 8px; line-height: 9px; letter-spacing: 0.14em; color: var(--dim); }
   }
 }
 /* The deck's paging keys (PageUp / PageDown; no Shift, review of #1109) boxed beside the card's place, as every printed

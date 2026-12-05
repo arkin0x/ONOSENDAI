@@ -994,7 +994,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
         <CardControls>
           <button className="dcard__btn dcard__step chamfered" {...bind(() => stepBuild(-1))} disabled={!stepOpen || moveStep <= 0} aria-label="Finer step (comma)" title="Finer step (,)">−</button>
           {/* At the zoom, + zooms out (store/buildStep.ts): the one size control while placing. */}
-          <button className="dcard__btn dcard__step chamfered" {...bind(() => stepBuild(1))} disabled={!stepOpen || (moveStep >= scaleExp && scaleExp >= MAX_SCALE_EXP)} aria-label={moveStep >= scaleExp ? 'Bigger cells (period)' : 'Coarser step (period)'} title={moveStep >= scaleExp ? 'Bigger cells: zooms out (.)' : 'Coarser step (.)'}>+</button>
+          <button className="dcard__btn dcard__step chamfered" {...bind(() => stepBuild(1))} disabled={!stepOpen || (moveStep >= scaleExp && scaleExp >= MAX_SCALE_EXP)} aria-label={moveStep >= scaleExp ? 'Bigger steps (period)' : 'Coarser step (period)'} title={moveStep >= scaleExp ? 'Bigger steps: zooms out (.)' : 'Coarser step (.)'}>+</button>
         </CardControls>
       </>
     ),

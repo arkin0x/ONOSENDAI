@@ -282,12 +282,12 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
 })
 
 describe('STEP is the one size control while placing (review of #1149: NUDGE\'s + and − were the only touch route to the zoom)', () => {
-  it('on a phone, STEP\'s + at the zoom zooms out, so a bigger cell is one tap away; below the zoom it coarsens the step', () => {
+  it('on a phone, STEP\'s + at the zoom zooms out, so a bigger step is one tap away; below the zoom it coarsens the step', () => {
     setFingerInput(true)
     useCyberspace.setState({ scaleExp: 3 })
     lineUp()
     const stepKey = (label: RegExp): El => all(tree(() => DeployBar({ pad: true })), 'dcard__step').find((b) => label.test(String(b.props['aria-label'])))!
-    const plus = (): El => stepKey(/^(Coarser step|Bigger cells)/)
+    const plus = (): El => stepKey(/^(Coarser step|Bigger steps)/)
     const minus = (): El => stepKey(/^Finer step/)
     // At the zoom: + is open (it used to stop here), and zooms out a size, the step with it.
     expect(plus().props.disabled).toBe(false)

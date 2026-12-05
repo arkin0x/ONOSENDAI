@@ -351,6 +351,9 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
         expect(m.b - m.t, `${m.name} tall`).toBeGreaterThanOrEqual(36)
       }
       expect(overlaps(cards!.moves), 'the arrows apart').toEqual([])
+      // One 3 by 2 pad where there are two rows (re-review of #1149): the rows as far apart as the columns, within 2px.
+      const [ma, mu, , ml] = cards!.moves
+      if (ml.t > ma.b) expect(Math.abs((ml.t - ma.b) - (mu.l - ma.r)), 'the arrows\' rows as far apart as their columns').toBeLessThanOrEqual(2)
       expect(cards!.spill[0], 'nothing clipped across').toBeLessThanOrEqual(1)
       expect(cards!.spill[1], 'nothing clipped down').toBeLessThanOrEqual(1)
       // The item's icon and LOCAL in view in the cards, at every size (review of #1109, round 8: under 202px of cards

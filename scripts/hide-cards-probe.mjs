@@ -1,6 +1,7 @@
 /**
  * hide-cards-probe.mjs: the placing cards (the HIDE / PLACE overlay) in MAIN and in VIEW, at a phone held upright
- * (412x915, 360x800, 390x844 with a finger), a phone on its side (844x390) and a desktop (1280x800 with a mouse).
+ * (412x915, 360x800, 390x844 with a finger), phones on their side (844x390, 740x360, 667x375) and a desktop (1280x800
+ * with a mouse).
  *
  * For each screen and each flow (MAIN: PLACE with a shard in hand, over MAIN; VIEW: PLACE HERE in a VIEW opened from
  * MAIN) it opens the cards, then prints and shoots:
@@ -34,6 +35,8 @@ const SCREENS = [
   { name: '360x800-touch', viewport: { width: 360, height: 800 }, ...TOUCH },
   { name: '390x844-touch', viewport: { width: 390, height: 844 }, ...TOUCH },
   { name: '844x390-touch', viewport: { width: 844, height: 390 }, ...TOUCH },
+  { name: '740x360-touch', viewport: { width: 740, height: 360 }, ...TOUCH },
+  { name: '667x375-touch', viewport: { width: 667, height: 375 }, ...TOUCH },
   { name: '1280x800-mouse', viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
 ].filter((s) => !ONLY || ONLY.includes(s.name))
 

@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import type { ShardModel } from 'sno-core/shards'
 
+// A placement's end goes home to MAIN (store/hotbarPlace.ts); here MAIN's engine is never started, so going home is a mark.
+vi.mock('../../store/padMode', async (orig) => ({ ...(await orig<typeof import('../../store/padMode')>()), enterTerrainMode: vi.fn() }))
 vi.mock('../../hud/ItemThumb', async () => {
   const { createElement: h } = await import('react')
   return { ItemThumb: ({ shard, size }: { shard?: { name?: string }; size?: number }) => h('i', { 'data-thumb': shard?.name ?? '', 'data-size': size ?? 'default' }) }
@@ -65,6 +67,8 @@ afterEach(() => {
 
 describe('SHARDS', () => {
   it('lists every workshop shard newest first, each the shared 80px picture, under the line naming the slot', async () => {
+    // Opened for an empty slot (terrain/bagOpen.ts aimBagAtEmpty).
+    useBagOpen.setState({ forSlot: true })
     useTerrain.setState({ sheet: true })
     const m = await mount(createElement(InventorySheet))
     try {
@@ -112,7 +116,8 @@ describe('SHARDS', () => {
     } finally { await m.unmount() }
   })
 
-  it('a tap equips it in the bag\'s slot with TO SLOT\'s own entry, and the tile then says so', async () => {
+  it('opened for an empty slot, a tap equips it there with TO SLOT\'s own entry, the tile then says so, and the bag stays open', async () => {
+    useBagOpen.setState({ forSlot: true })
     useTerrain.setState({ sheet: true })
     const m = await mount(createElement(InventorySheet))
     try {
@@ -125,10 +130,76 @@ describe('SHARDS', () => {
       expect(textOf(tiles(m)[1])).toContain('In slot 5')
       expect(tiles(m)[1].props['data-held-id']).toBe('lamp')
       expect(useBagOpen.getState().lastFill).toBe('shards')
+      expect(useTerrain.getState().sheet).toBe(true)
     } finally { await m.unmount() }
   })
 
+  it('opened any other way, a tap picks it: PLACE and EQUIP n side by side over the tiles; EQUIP puts it in the first free slot', async () => {
+    useTerrain.setState({ sheet: true })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press('SHARDS')
+      expect(m.says('Tap a shard to place or equip it.')).toBe(true)
+      await m.press('Lantern')
+      expect(cls(tiles(m)[1])).toContain('is-picked')
+      expect(m.buttons(/^PLACE$/)).toHaveLength(1)
+      // Slot 1 holds a block: the first free slot is 2 (SlotStrip.tsx suggestSlot), as TO SLOT always chose.
+      expect(m.buttons(/^EQUIP 2$/)).toHaveLength(1)
+      // Nothing went in a slot by the tap itself.
+      expect(heldAt(useTerrain.getState().inventory, 1)).toBeNull()
+      await m.press(/^EQUIP 2$/)
+      expect(heldAt(useTerrain.getState().inventory, 1)).toEqual({ kind: 'shard', id: 'lamp', name: 'Lantern' })
+      expect(useBagOpen.getState().lastFill).toBe('shards')
+      // The same tile again lets it go.
+      await m.press('Lantern')
+      expect(m.buttons(/^PLACE$/)).toHaveLength(0)
+    } finally { await m.unmount() }
+  })
+
+  it('PLACE closes the bag and lines the shard up; CANCEL brings the bag back on SHARDS with the search it had', async () => {
+    const { useShards } = await import('../../store/useShards')
+    await import('../../hud/stash')
+    useShards.setState({ pending: null, deployStatus: 'idle' })
+    useTerrain.setState({ sheet: true })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press('SHARDS')
+      await type(m, 'lant')
+      await m.press('Lantern')
+      await m.press(/^PLACE$/)
+      expect(useTerrain.getState().sheet).toBe(false)
+      expect(useShards.getState().pending).not.toBeNull()
+      expect(useBagOpen.getState().returnTo).toMatchObject({ tab: 'shards', query: 'lant' })
+      useShards.getState().cancelDeploy()
+      for (let i = 0; i < 20 && !useTerrain.getState().sheet; i++) await settled()
+      expect(useTerrain.getState().sheet).toBe(true)
+      expect(useBagOpen.getState()).toMatchObject({ tab: 'shards', query: 'lant', returnTo: null })
+      expect(tileNames(m)).toEqual(['Lantern'])
+    } finally {
+      useShards.setState({ pending: null, deployStatus: 'idle' })
+      await m.unmount()
+    }
+  })
+
+  it('during /demo, PLACE from the bag builds nothing: refused in the line, nothing lined up, the bag left open', async () => {
+    const { setTouring, TOUR_BUILDS_NOTHING } = await import('../../store/tourBuilds')
+    const { useShards } = await import('../../store/useShards')
+    useTerrain.setState({ sheet: true })
+    const m = await mount(createElement(InventorySheet))
+    setTouring(true)
+    try {
+      await m.press('SHARDS')
+      await m.press('Lantern')
+      await m.press(/^PLACE$/)
+      expect(m.says(TOUR_BUILDS_NOTHING)).toBe(true)
+      expect(useShards.getState().pending).toBeNull()
+      expect(useTerrain.getState().sheet).toBe(true)
+      expect(useBagOpen.getState().returnTo).toBeNull()
+    } finally { setTouring(false); await m.unmount() }
+  })
+
   it('a refusal (a tool\'s slot) is said in the line over the tiles, where the slot is named', async () => {
+    useBagOpen.setState({ forSlot: true })
     useTerrain.setState({ sheet: true, inventory: bar([5], { compiler: 'made', slot: 0, hotbar: [COMPILER_ID, 5, 0, 0, 0, 0, 0, 0, 0] } as Partial<Inventory>) })
     const m = await mount(createElement(InventorySheet))
     try {

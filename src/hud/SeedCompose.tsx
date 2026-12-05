@@ -54,7 +54,7 @@ import { bloomShard } from '../lib/seeds/bloomShard'
 import { dnaResolver, headerBook, trustedTip } from '../lib/seeds/seedSources'
 import { GoArrow } from './ui/GoArrow'
 import { useStash } from './stash'
-import { ToSlot } from '../terrain/SlotStrip'
+import { ToSlotButton } from '../terrain/SlotStrip'
 
 /** The largest DNA text a written DNA may be (DECK-0008 §3.1), so an import reads no more. */
 const MAX_DNA_BYTES = 8192
@@ -247,8 +247,8 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
         HIDE HEIGHT {seedFit.state === 'pending' && ok ? '…' : hideHeight}
       </p>
 
-      {/* A listed DNA can sit on the hotbar: PLACE from its slot opens this composer on it where you aim (store/hotbarPlace.ts). */}
-      {pick !== 'paste' && <ToSlot entry={{ kind: 'seed', id: SEED_DNAS[pick].name }} />}
+      {/* A listed DNA can sit on the hotbar: EQUIP puts it in the first free slot (or the one it is in), and PLACE from that slot opens this composer on it where you aim (store/hotbarPlace.ts). The row of nine slots went: the hotbar is the row of slots (unified BAG plan, PR 5). */}
+      {pick !== 'paste' && <ToSlotButton entry={{ kind: 'seed', id: SEED_DNAS[pick].name }} className="seed__equip" />}
       <div className="shards__actions">
         <button className="avatars__go" onClick={onDone}>CANCEL</button>
         <button className="avatars__go" disabled={!ok || seedFit.state === 'pending' || (ownerId !== null && owned.state !== 'ok')} onClick={plant} title="Aim it at the build cursor; its work is mined when you hide it">PLANT<GoArrow /></button>

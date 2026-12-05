@@ -14213,6 +14213,10 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
   text-shadow: 0 1px 2px #000;
 }
 .items-res__head > svg { color: var(--terrain); flex: none; }
+/* RESOURCES' heading opens the bag on RESOURCES (hud/ResourcesSection.tsx), as each tile does. */
+.items-res__open { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; }
+.items-res__open > svg { color: var(--terrain); flex: none; }
+.items-res__open:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .items-res__grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .items-res__tile > .chamfer { --chamfer-cut: 7px; }
 .items-res__tile .terrain-swatch { width: 58% !important; height: 58% !important; }
@@ -15686,9 +15690,9 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 /* The bag keeps one height whatever it holds, so its title and ✕ never move as blocks or people come and go; the body scrolls. */
 .terrain-sheet__card--bag { height: min(680px, 100%); }
-/* The bag's tabs (terrain/TerrainView.tsx InventorySheet): INVENTORY | CREW | ADVANCED, 44px, under the title line; the card keeps its height. */
-/* RESOURCES | SHARDS | CREW | ADVANCED (owner, 2026-12-05): one row, as many columns as there are tabs (TerrainView.tsx
-   BAG_TABS), readable on a 360px phone. */
+/* The bag's tabs (terrain/TerrainView.tsx BAG_TABS): RESOURCES | SHARDS | ITEMS | BLUEPRINTS (owner, 2026-12-05;
+   unified BAG plan, PR 5), 44px, one row of four equal columns under the title line, each word whole on a 360px phone;
+   CREW and ADVANCED are icon tabs on the title line. The card keeps its height whichever is shown. */
 .terrain-sheet__tabs { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; margin: 4px 0 8px; }
 .terrain-sheet__tab {
   height: 44px;
@@ -15705,10 +15709,40 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   border-bottom: 2px solid rgba(124, 255, 196, 0.2);
   cursor: pointer;
 }
-/* On a narrow phone (320 to 380 wide) the words close up a little, so RESOURCES still fits its column. */
+/* On a narrow phone (320 to 380 wide) the words close up a little, so BLUEPRINTS still fits its column; under 340 they
+   stand letter to letter. */
 @media (max-width: 380px) {
   .terrain-sheet__tab { font-size: 10px; letter-spacing: 0.02em; }
 }
+@media (max-width: 339px) {
+  .terrain-sheet__tab { letter-spacing: 0; }
+}
+/* CREW and ADVANCED (BAG_SETTINGS): two icon tabs on the title line, beside the ✕ and as tall, the house chamfer, mint
+   when chosen; a finger's reach round each as the ✕ has. Their words are the tooltip and the accessible name. */
+.terrain-sheet__icontabs { display: flex; gap: 8px; margin-left: auto; }
+.terrain-sheet__icontab {
+  --chamfer: 6px;
+  --border-c: rgba(124, 255, 196, 0.3);
+  --fill: rgba(124, 255, 196, 0.03);
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  color: #fff;
+  cursor: pointer;
+}
+.terrain-sheet__icontab::after { content: ''; position: absolute; inset: -9px -4px; }
+.terrain-sheet__icontab.is-on { --border-c: var(--terrain); --fill: rgba(124, 255, 196, 0.12); color: var(--terrain); }
+.terrain-sheet__icontab:focus-visible { --border-w: 2px; --border-c: #fff; }
+@media (hover: hover) and (pointer: fine) {
+  .terrain-sheet__icontab:not(.is-on):hover { --border-c: rgba(124, 255, 196, 0.6); }
+}
+.terrain-sheet__icontabs + .modal-close { margin-left: 4px; }
+/* Words for assistive tech (and a test's press) where a picture says it on screen. */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .terrain-sheet__tab.is-on { color: rgb(124, 255, 196); background: rgba(124, 255, 196, 0.08); border-bottom-color: rgb(124, 255, 196); }
 /* ADVANCED (terrain/ShareLine.tsx): where sharing stands, then the builder key in plain words and its button. */
 .terrain-adv { display: flex; flex-direction: column; gap: 10px; }
@@ -15756,7 +15790,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 /* SHARDS: the bar stands still and only the tiles scroll, under it, so the bar needs no fill of its own and matches the
    card whatever its fill (VIEW's is lighter); the tiles fade out at its edge (review of #1133). */
-.terrain-sheet__body:has(> .bagshards) {
+.terrain-sheet__body:has(> .bagshards, > .bagitems) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -15766,7 +15800,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   mask-image: none;
 }
 .bagshards { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.terrain-sheet__body:has(> .bagshards) > .terrain-sheet__sub { flex: none; }
+.terrain-sheet__body:has(> .bagshards, > .bagitems) > .terrain-sheet__sub { flex: none; }
 .bagshards__scroll {
   flex: 1 1 auto;
   min-height: 0;
@@ -15821,11 +15855,89 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .bagshard__hit:disabled { cursor: default; opacity: 0.55; }
 .bagshard .chamfer { --chamfer-line: rgba(255, 255, 255, 0.3); }
 .bagshard.is-on .chamfer { --chamfer-line: var(--terrain); }
+/* Picked for PLACE and EQUIP (terrain/BagPick.tsx): the frame white and thicker, and a mint wash under it. */
+.bagshard.is-picked .chamfer { --chamfer-line: #fff; --chamfer-line-w: 2px; }
+.bagshard.is-picked .bagshard__hit { background: rgba(124, 255, 196, 0.08); }
 .bagshard__hit:focus-visible .chamfer { --chamfer-line: #fff; }
 .bagshard__name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* One line kept whether it says anything or not, so the tiles line up and nothing moves as a shard goes on the bar. */
 .bagshard__status { height: 14px; font-size: 10px; line-height: 14px; letter-spacing: 0.08em; color: var(--terrain); white-space: nowrap; }
 .bagshards__more { grid-column: 1 / -1; height: 1px; }
+
+/* ---- The bag's ITEMS and BLUEPRINTS (hud/InventoryPanel.tsx BagItems, hud/blueprint/BlueprintsModal.tsx BagBlueprints):
+   what were two windows, as tabs. As SHARDS: what sorts the list stands still over it (ITEMS' chips, OTHER LOOT's kinds,
+   MINE and ARCHIVED) and only the rows scroll, fading out at its edge; PASTE stays under them. ---- */
+.bagitems, .bagitems__kind { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.bagitems__kind { gap: 6px; }
+.bagitems .bagshards__bar { padding-bottom: 0; }
+.bagitems__chip { display: inline-flex; align-items: center; gap: 6px; }
+.bagitems__chip > svg { flex: none; }
+/* The chips in a row with THIS SESSION beside them (only when IndexedDB could not be opened); the chips scroll, it stays. */
+.bagitems__chiprow { flex-direction: row; align-items: center; }
+.bagitems__chiprow > .bagshards__chips { flex: 1 1 auto; min-width: 0; }
+.bagitems__session { flex: none; align-self: center; }
+.bagitems .items-modal__scroll {
+  margin-right: -10px;
+  padding: 2px 10px 4px 0;
+  overscroll-behavior: contain;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
+}
+/* White names, as every word in the bag is (owner: white text); the line under a name in the bag's pale white. */
+.bagitems .item__name { color: #fff; }
+.bagitems .item__meta { color: rgba(230, 251, 255, 0.82); }
+/* OTHER LOOT's kinds in the bag's mint, as its own tabs are. */
+.bagitems .items-modal__kinds { --tab-accent: 124, 255, 196; }
+.bagitems .loot__paste { flex: none; margin: 0; }
+.bagitems .held__views { flex: none; }
+/* MINE, HELD, FEED, ARCHIVED: white words, the one shown in the bag's mint, a finger's height. */
+.bagitems .held__views .tag--tap { min-height: 30px; padding: 0 10px; color: #fff; border-color: rgba(124, 255, 196, 0.3); }
+.bagitems .held__views .tag--tap.is-on { color: #7cffc4; border-color: #7cffc4; background: rgba(124, 255, 196, 0.08); }
+/* A row is a tap: it picks the row for PLACE and EQUIP n, or equips it into the slot the bag was opened for. */
+.bagitems .held__row[data-actions-row] { cursor: pointer; }
+/* Picked: a mint bar down its left and a faint wash, the frame of its picture white (the row's own words untouched). */
+.bagitems .held__row.is-picked { background: linear-gradient(90deg, rgba(124, 255, 196, 0.1), rgba(124, 255, 196, 0.02)); box-shadow: inset 2px 0 0 #7cffc4; }
+.bagitems .held__row.is-picked > .chamfer { --chamfer-line: #fff; }
+
+/* ---- The line over the bag's list (terrain/BagPick.tsx): its words, or what is picked with PLACE and EQUIP n side by
+   side. One height whatever it holds, so nothing under it moves. ---- */
+.terrain-sheet__sub.bagpick {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  margin: 2px 0 8px;
+  overflow: hidden;
+}
+.bagpick__words, .bagpick__why { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bagpick__why { flex: 1 1 auto; color: #fff; }
+.bagpick__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; letter-spacing: 0.04em; color: #fff; }
+.bagpick__acts { flex: none; display: flex; gap: 6px; }
+.bagpick__btn {
+  --chamfer: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 34px;
+  min-width: 78px;
+  padding: 0 10px;
+  border: 0;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+/* PLACE in the bag's mint, solid; EQUIP keeps the hotbar's amber (.toslot), so the two read apart at a glance. */
+.bagpick__place { --border-c: #7cffc4; --fill: rgba(124, 255, 196, 0.16); color: #7cffc4; }
+.bagpick__place:focus-visible, .bagpick__equip:focus-visible { --border-w: 2px; --border-c: #fff; }
+@media (hover: hover) and (pointer: fine) {
+  .bagpick__place:hover { --fill: rgba(124, 255, 196, 0.26); }
+}
+.bagpick__equip.toslot { min-height: 34px; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; }
 
 /* The bag in a VIEW opened from MAIN (terrain/Hotbar.tsx ViewHotbar): the same sheet, in a room of its own over VIEW's
    HUD and under the modals (from 300), as MAIN's is on a phone. */
@@ -19767,8 +19879,7 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
 .terrain-act--place.is-dim { opacity: 0.42; }
 .terrain-message__text--hint { letter-spacing: 0.12em; }
 
-/* TO SLOT and its strip of the nine slots (in PLACE OBJECT, ITEMS, SEED, BLUEPRINTS). */
-.toslot-wrap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* EQUIP n (terrain/SlotStrip.tsx ToSlotButton): PLACE OBJECT's rows with their strip of nine slots, SEED, the bag's line. */
 .toslot {
   --chamfer: 5px;
   --border-c: rgba(255, 210, 125, 0.65);
@@ -19797,9 +19908,8 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
   .objpick__list li:has(> .objpick__acts) > .objpick__row { flex-basis: 100%; }
 }
 .slotstrip { display: flex; flex-wrap: wrap; gap: 0; margin: 0 0 4px; }
-.toslot-wrap .slotstrip { margin: 0; }
-/* A row's slots under its actions, a group of their own (hud/InventoryPanel.tsx ItemSlots, BlueprintsModal): the whole row's width, to the right as the actions are. */
-.held__slots { grid-column: 1 / -1; display: flex; justify-content: flex-end; min-width: 0; }
+/* SEED's EQUIP, under its DNA picker, at its own width. */
+.seed__equip { align-self: flex-start; }
 /* A 36 by 44 tap area round a small face; on a narrow card the nine wrap to a second row rather than shrink. */
 .slotstrip__slot {
   --terrain-slot: 26px;

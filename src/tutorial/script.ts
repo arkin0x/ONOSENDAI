@@ -210,7 +210,7 @@ export const INVENTORY: TutorialStep = {
   title: 'Your items',
   caption: "Whatever you take from chests appears in ITEMS in the menu. That's your stuff.",
   hint: 'Look in ITEMS in the menu: KEY ITEMS and OTHER LOOT.',
-  explain: 'A shard in ITEMS can be placed in the world, built with, or changed in the workshop.',
+  explain: 'Tap KEY ITEMS or OTHER LOOT and your BAG opens on them: tap a thing there to PLACE it in the world or EQUIP it on your hotbar.',
   // The ITEMS panel by its slot id (its two buttons, KEY ITEMS and OTHER LOOT): DISCOVERED shares the .panel--loot class.
   scene: { target: 'keep', highlight: '[data-panel-id="items"]' },
   effect: 'teach-inventory',
@@ -451,10 +451,10 @@ export const FRIEND: TutorialStep = {
 export const BUILD_PLACE: TutorialStep = {
   id: 'build-place',
   title: 'Build something',
-  caption: 'Move a shard from ITEMS to your workshop, then place it in the world.',
+  caption: 'Move a shard from your BAG to your workshop, then place it in the world.',
   captionDone: 'It stands in the world now, for everyone who finds it.',
   hint: 'Open the menu.',
-  explain: 'PLACE IT puts the shard into the world where the cursor is. The workshop is where you change or make a shard; it will not interrupt this.',
+  explain: 'OTHER LOOT in the menu opens your BAG on ITEMS. PLACE IT puts the shard into the world where the cursor is. The workshop is where you change or make a shard; it will not interrupt this.',
   // One press at a time (owner, 2026-11-23): each press's line and its pulsing control, worked out from what the player has done (tutorial/buildRoute.ts).
   scene: { target: 'keep', highlight: MENU_SHUT },
   effect: 'teach-build',

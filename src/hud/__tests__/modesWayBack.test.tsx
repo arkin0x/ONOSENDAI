@@ -422,7 +422,7 @@ describe('the tour\'s build step from TERRAIN (review of #1084 and #1092: no mod
   it('the shard moved: PLACE IT on its row, or off script the menu and CREATE\'s BUILD; a real button glows every time', () => {
     switchMode('terrain')
     expect(buildStage({ ...facts, menuOpen: true, itemsOpen: 'loot', placeIt: true })).toBe('placeit')
-    expect(BUILD_STAGES.placeit.glow).toBe('.items-modal--loot .held__place')
+    expect(BUILD_STAGES.placeit.glow).toBe('.terrain-sheet .items-modal--loot .held__place')
     expect(buildStage(facts)).toBe('reopen')
     expect(buildStage({ ...facts, menuOpen: true })).toBe('build')
     for (const s of Object.values(BUILD_STAGES)) expect(s.glow).not.toBeNull()

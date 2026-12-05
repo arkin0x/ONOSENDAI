@@ -14,21 +14,24 @@
  * hud/TutorialCoach.tsx markPulse):
  *
  *   1. menu      the menu button, while the menu is shut;
- *   2. loot      OTHER LOOT, with ITEMS alone in the menu;
- *   3. actions   ACTIONS on a shard's row; then
+ *   2. loot      OTHER LOOT, with ITEMS alone in the menu: the BAG opens on
+ *                its ITEMS tab, OTHER LOOT chosen (unified BAG plan, PR 5:
+ *                the lists live only in the bag), and the menu shuts;
+ *   3. actions   ACTIONS on a shard's row in the bag; then
  *      move      MOVE TO WORKSHOP under it;
  *   4. placeit   PLACE IT on the row that now says MOVED INTO WORKSHOP: the
- *                shard is lined up at the cursor and the menu shuts (owner,
+ *                shard is lined up at the cursor and the bag shuts (owner,
  *                2026-12-03: only MAIN and VIEW, no mode button, so the tour
  *                places from the inventory, PROPOSAL-v2.md phase 5); the same
  *                press on a touch screen and with a mouse, no key needed;
  *   5. place     HIDE on the placing bar, aimed with the arrows.
  *
  * Off script, the shard already in the workshop with no PLACE IT row (the
- * row gone, or moved before the step): KEY ITEMS or OTHER LOOT open, its ✕
- * ('close'); the menu shut, the menu button ('reopen'); then BUILD in
- * CREATE, the menu's own BUILD button ('build'), OBJECT ('object') and the
- * shard ('pick'). KEY ITEMS opened by mistake: its ✕ ('keys').
+ * row gone, or moved before the step): the bag open on ITEMS, its ✕
+ * ('close'), which gives the menu back; the menu shut, the menu button
+ * ('reopen'); then BUILD in CREATE, the menu's own BUILD button ('build'),
+ * OBJECT ('object') and the shard ('pick'). The bag on KEY ITEMS: its OTHER
+ * LOOT chip ('keys').
  *
  * The step waits for 'placed' (something placed since it came up) and stays
  * on its ✓ with FINISH (TutorialStep stay); BACK and SKIP stay as on every
@@ -42,8 +45,10 @@ import { useShards } from '../store/useShards'
 import { useWorkshop } from '../store/useWorkshop'
 import { usePanelLayout } from '../store/usePanelLayout'
 import { useMenuIsOpen } from '../hooks/useMenuOpen'
-import { useItemsModal, useOpenActions, usePlaceIt } from '../hud/InventoryPanel'
+import { useOpenActions, usePlaceIt } from '../hud/InventoryPanel'
 import { useStash } from '../hud/stash'
+import { useTerrain } from '../store/useTerrain'
+import { useBagOpen } from '../terrain/bagOpen'
 import { MENU_SHUT } from './script'
 
 /** Where the player is in placing something. */
@@ -52,7 +57,7 @@ export type BuildStage = 'menu' | 'loot' | 'keys' | 'actions' | 'move' | 'placei
 /** What buildStage reads: the player's real state, nothing the tour keeps. */
 export interface BuildFacts {
   menuOpen: boolean
-  /** The ITEMS card open: 'loot' for OTHER LOOT. */
+  /** The BAG open on ITEMS: 'loot' for its OTHER LOOT chip, 'keys' for KEY ITEMS. */
   itemsOpen: 'keys' | 'loot' | null
   /** ACTIONS open on a shard's row in OTHER LOOT. */
   shardActionsOpen: boolean
@@ -86,11 +91,12 @@ export function buildStage(f: BuildFacts): BuildStage {
 export const BUILD_STAGES: Readonly<Record<BuildStage, { note: string; glow: string | null }>> = {
   menu: { note: 'Open the menu.', glow: MENU_SHUT },
   loot: { note: 'Tap OTHER LOOT.', glow: '[data-panel-id="items"] .items-kinds__go--loot' },
-  keys: { note: 'Your shards are in OTHER LOOT: close KEY ITEMS.', glow: '.items-modal--keys .modal-close' },
-  actions: { note: 'Pick a shard: tap its ACTIONS.', glow: '.items-modal--loot [data-kind="shard"] .held__acts .chest__act' },
-  move: { note: 'Tap MOVE TO WORKSHOP.', glow: '.items-modal--loot .held__move' },
-  placeit: { note: 'Tap PLACE IT to put it in the world.', glow: '.items-modal--loot .held__place' },
-  close: { note: 'It is in your workshop: close this card.', glow: '.items-modal .modal-close' },
+  // The BAG's ITEMS tab (hud/InventoryPanel.tsx BagItems): its chips, then OTHER LOOT's rows.
+  keys: { note: 'Your shards are in OTHER LOOT: tap OTHER LOOT.', glow: '.bagitems__chip[data-chip="loot"]' },
+  actions: { note: 'Pick a shard: tap its ACTIONS.', glow: '.terrain-sheet .items-modal--loot [data-kind="shard"] .held__acts .chest__act' },
+  move: { note: 'Tap MOVE TO WORKSHOP.', glow: '.terrain-sheet .items-modal--loot .held__move' },
+  placeit: { note: 'Tap PLACE IT to put it in the world.', glow: '.terrain-sheet .items-modal--loot .held__place' },
+  close: { note: 'It is in your workshop: close the bag.', glow: '.terrain-sheet__card--bag .terrain-sheet__head .modal-close' },
   reopen: { note: 'Open the menu: CREATE has BUILD.', glow: MENU_SHUT },
   build: { note: 'Tap BUILD in CREATE.', glow: '[data-panel-id="create"] .shards__build' },
   object: { note: 'Tap OBJECT.', glow: '.buildbar__act[aria-label="Place object"]' },
@@ -120,10 +126,10 @@ registerTutorialEffect('teach-build', () => {
     const hasDoc = typeof document !== 'undefined'
     const facts: BuildFacts = {
       menuOpen: useMenuIsOpen.getState().open,
-      itemsOpen: useItemsModal.getState().open,
+      itemsOpen: useTerrain.getState().sheet && useBagOpen.getState().tab === 'items' ? useBagOpen.getState().itemsChip : null,
       shardActionsOpen: open !== null && hasDoc && document.querySelector(`[data-actions-row="${CSS.escape(open)}"][data-kind="shard"]`) !== null,
       // A row saying MOVED INTO WORKSHOP counts at once, while the move is still fetching its pieces.
-      inWorkshop: ownShards() > 0 || (hasDoc && document.querySelector('.items-modal--loot .held__row--moved') !== null),
+      inWorkshop: ownShards() > 0 || (hasDoc && document.querySelector('.terrain-sheet .items-modal--loot .held__row--moved') !== null),
       placeIt: usePlaceIt.getState().ready > 0,
       building: useBuilder.getState().active,
       picking: useStash.getState().models,
@@ -139,7 +145,8 @@ registerTutorialEffect('teach-build', () => {
   point()
   const offs = [
     useMenuIsOpen.subscribe(point),
-    useItemsModal.subscribe(point),
+    useTerrain.subscribe((s, prev) => { if (s.sheet !== prev.sheet) point() }),
+    useBagOpen.subscribe((s, prev) => { if (s.tab !== prev.tab || s.itemsChip !== prev.itemsChip) point() }),
     useOpenActions.subscribe(point),
     usePlaceIt.subscribe(point),
     useWorkshop.subscribe((s, prev) => { if (s.shards !== prev.shards) point() }),

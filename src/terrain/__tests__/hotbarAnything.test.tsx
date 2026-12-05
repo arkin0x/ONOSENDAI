@@ -26,7 +26,8 @@ vi.mock('../../store/padMode', async (orig) => {
 import { HOTBAR_LOADING, setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { COMPILER_ID, QUARRY_ID, emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { heldAt, slotOf, withHeld, type HeldEntry } from '../../lib/terrain/hotbarSlots'
-import { HotbarSlots, ViewHotbar, tapSlot, useSlotMenu, useViewLine } from '../Hotbar'
+import { HotbarSlots, ViewHotbar, pressSlot, tapSlot, useSlotMenu, useViewLine } from '../Hotbar'
+import { bagClosed, useBagOpen } from '../bagOpen'
 import { SLOT_DRAG_TYPE, SlotStrip, ToSlotButton, sendByKey, slotDropProps, suggestSlot, useSlotPick } from '../SlotStrip'
 import { BLOCKS_FIRST_PERSON, PLACE_IN_VIEW, backToMain, canNudge, distanceWords, placeHeldFromMain, placeHeldFromView, useHotbarReturn } from '../../store/hotbarPlace'
 import { useViewToggle } from '../../store/viewToggle'
@@ -173,6 +174,38 @@ describe('getting things into slots', () => {
     await settled()
     await m.press('EMPTY SLOT')
     expect(slotOf(useTerrain.getState().inventory, shardEntry)).toBe(-1)
+    await m.unmount()
+  })
+})
+
+describe('the hotbar under the BAG: its drop row (unified BAG plan, PR 5: the rows\' slot strips went)', () => {
+  afterEach(() => { useTerrain.setState({ sheet: false }); bagClosed(); useBagOpen.setState({ lastFill: null }) })
+
+  it('shut, an empty slot tapped opens the bag for it, on the tab last used to fill one', () => {
+    useBagOpen.setState({ lastFill: 'items' })
+    pressSlot(3)
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useTerrain.getState().inventory.slot).toBe(3)
+    expect(useBagOpen.getState()).toMatchObject({ forSlot: true, tab: 'items' })
+  })
+
+  it('open, a slot tapped is where EQUIP n sends what is picked; an empty one makes the bag\'s taps equip there', async () => {
+    useTerrain.setState({ sheet: true })
+    const m = await mount(createElement(ToSlotButton, { entry: shardEntry }))
+    expect(m.buttons(/^EQUIP 2$/)).toHaveLength(1)
+    // A full slot: EQUIP n follows it, and the bag stays as it was opened.
+    useTerrain.setState({ inventory: bar([5, 6], { counts: { 5: 3, 6: 1 } }) })
+    pressSlot(1)
+    await settled()
+    expect(useSlotPick.getState().slot).toBe(1)
+    expect(m.buttons(/^EQUIP 2$/)).toHaveLength(1)
+    expect(useBagOpen.getState().forSlot).toBe(false)
+    // An empty slot: the bag is for that slot now.
+    pressSlot(6)
+    await settled()
+    expect(m.buttons(/^EQUIP 7$/)).toHaveLength(1)
+    expect(useBagOpen.getState().forSlot).toBe(true)
+    expect(useTerrain.getState().sheet).toBe(true)
     await m.unmount()
   })
 })

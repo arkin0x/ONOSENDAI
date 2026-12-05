@@ -1,16 +1,29 @@
 /**
- * itemsPlace.test.tsx: PLACE on an ITEMS row, only for what you made
- * (arkinox, 2026-11-06). Rendered to a string, each store brought up to date,
- * once per row with that row's ACTIONS open (arkinox, 2026-11-12).
+ * itemsPlace.test.tsx: PLACE for an ITEMS row, only for what you made
+ * (arkinox, 2026-11-06). It is the BAG's PLACE now (unified BAG plan, PR 5):
+ * a row tapped shows PLACE and EQUIP n over the list (terrain/BagPick.tsx),
+ * and a row that cannot be placed says why there instead. Mounted, each
+ * store brought up to date first.
  */
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
+;(globalThis as { window?: unknown }).window ??= globalThis
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
   ;(globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v) }, removeItem: (k: string) => { mem.delete(k) }, clear: () => mem.clear() }
 }
-vi.mock('../../lib/relay', () => ({ publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []), relaySet: () => ['wss://relay.test'] }))
+vi.mock('../../scene/CardSpin', () => ({ CardSpin: () => null }))
+vi.mock('../../lib/relay', () => ({
+  onAuthChange: () => () => {},
+  onCanonicalSignIn: () => () => {},
+  signInFailed: () => false,
+  queryChecked: vi.fn(async () => ({ events: [], trouble: null })),
+  queryEach: vi.fn(async () => []),
+  publishMany: vi.fn(async () => ({ ok: true })),
+  query: vi.fn(async () => []),
+  queryAny: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+}))
 
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import type { NostrEvent } from '../../lib/events'
@@ -20,36 +33,29 @@ import { heldFromEntry, heldFromFind, heldFromForged, type HeldItem, type HeldPl
 import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
 import { useShards } from '../../store/useShards'
-import { InventoryPanel, useItemsModal, useOpenActions } from '../InventoryPanel'
+import { textOf, type Host } from '../../test/elementRoot'
+import { mountItemsAndBag, shutBag, tapRow } from '../../test/bagMount'
+import { itemEntry } from '../../terrain/bagPlace'
+import { useBagOpen } from '../../terrain/bagOpen'
 
 const at = { x: 1n, y: 2n, z: 3n }
 const place: HeldPlace = { lookupId: 'l', bagId: 'b', at: { x: '1', y: '2', z: '3' }, plane: 0, height: 4 }
 const COIN = 'cashuAeyJ0b2tlbiI6W3sibWludCI6Imh0dHBzOi8vbWludC50ZXN0IiwicHJvb2ZzIjpbXX1dfQ'
 
-/** The panel with one row's ACTIONS open, as a string. */
-function render(items: HeldItem[], me: string, open: string): string {
+/** The bag on `chip`, `name`'s row (its words, or its id) tapped: whether PLACE shows over the list, and what the line says. */
+async function tapIn(items: HeldItem[], me: string, chip: 'loot' | 'keys', name: string): Promise<{ place: boolean; line: string }> {
   useInventory.setState({ owner: me, items: Object.fromEntries(items.map((it) => [it.id, it])), storage: 'memory' })
-  useOpenActions.setState({ open })
-  // Both modals, KEY ITEMS then OTHER LOOT, so every row is drawn once.
-  const html = (['keys', 'loot'] as const).map((kind) => {
-    useItemsModal.setState({ open: kind })
-    for (const store of [useShards, useInventory, useCyberspace, useOpenActions, useItemsModal] as const) Object.assign(store.getInitialState(), store.getState())
-    return renderToStaticMarkup(<InventoryPanel />)
-  }).join('')
-  useItemsModal.setState({ open: null })
-  Object.assign(useItemsModal.getInitialState(), { open: null })
-  return html
-}
-
-/** The PLACE buttons in the row of `item`, its ACTIONS open, and in the whole panel then. */
-function placesIn(items: HeldItem[], me: string, item: HeldItem, name: string): { row: number; all: number } {
-  const html = render(items, me, item.id)
-  const rows = html.split('<li').filter((r) => r.includes(name))
-  return { row: rows.reduce((n, r) => n + (r.match(/>PLACE</g)?.length ?? 0), 0), all: html.split('>PLACE<').length - 1 }
+  const m = await mountItemsAndBag({ open: chip })
+  const row = m.all().find((h: Host) => h.type === 'li' && h.props['data-actions-row'] !== undefined && (h.props['data-actions-row'] === name || textOf(h).includes(name)))!
+  await tapRow(row)
+  const line = textOf(m.all().find((h: Host) => String(h.props.className ?? '').split(' ').includes('bagpick'))!)
+  const place = m.buttons(/^PLACE$/).length === 1
+  await m.unmount()
+  return { place, line }
 }
 
 describe('PLACE in ITEMS', () => {
-  it('on an item and a message you made; never on what someone else made, nor on a coin', () => {
+  it('on an item and a message you made; never on what someone else made, nor on a coin', async () => {
     const sk = generateSecretKey()
     const me = getPublicKey(sk)
     const them = generateSecretKey()
@@ -70,17 +76,19 @@ describe('PLACE in ITEMS', () => {
       const their = note('their words', them)
       const coin = note(COIN, sk)
       const items = [forged, found, own, their, coin]
-      // Closed, no row shows PLACE: it is behind ACTIONS.
-      expect(render(items, me, '').split('>PLACE<').length - 1).toBe(0)
-      // Open, PLACE on what you made and only in the row that is open.
-      expect(placesIn(items, me, forged, 'My Key')).toEqual({ row: 1, all: 1 })
-      expect(placesIn(items, me, found, 'Their Key')).toEqual({ row: 0, all: 0 })
-      expect(placesIn(items, me, own, 'my own words')).toEqual({ row: 1, all: 1 })
-      expect(placesIn(items, me, their, 'their words')).toEqual({ row: 0, all: 0 })
-      expect(placesIn(items, me, coin, 'Wind Chest').all).toBe(0)
+      // The rule (useShards placeCopyOf): what you made, never what someone else made, nor a coin.
+      expect(items.map((it) => itemEntry(it, me).entry !== null)).toEqual([true, false, true, false, false])
+      expect(itemEntry({ ...forged, archived: 1 }, me)).toMatchObject({ entry: null, why: expect.stringContaining('UNARCHIVE') })
+      // In the bag: PLACE for yours, beside EQUIP; for the rest, why not, in the same line.
+      expect(await tapIn(items, me, 'keys', 'My Key')).toMatchObject({ place: true })
+      expect(await tapIn(items, me, 'keys', 'Their Key')).toMatchObject({ place: false, line: expect.stringContaining('Their Key') })
+      expect(await tapIn(items, me, 'loot', 'my own words')).toMatchObject({ place: true })
+      expect((await tapIn(items, me, 'loot', 'their words')).place).toBe(false)
+      expect((await tapIn(items, me, 'loot', coin.id)).place).toBe(false)
     } finally {
-      useOpenActions.setState({ open: null })
-      Object.assign(useOpenActions.getInitialState(), { open: null })
+      shutBag()
+      useBagOpen.setState({ pick: null })
+      useShards.setState({ pending: null })
       useCyberspace.setState({ identity: was })
     }
   })

@@ -61,7 +61,7 @@ import { useInventory } from '../../store/useInventory'
 import { useSecrets } from '../../store/useSecrets'
 import { useShards } from '../../store/useShards'
 import { setGuideBags } from '../../tutorial/guideBags'
-import { InventoryPanel } from '../InventoryPanel'
+import { mountItemsAndBag } from '../../test/bagMount'
 import { SecretModal } from '../SecretModal'
 import { ChestContents } from '../ItemRows'
 import { Row } from '../NearbyLootModal'
@@ -104,7 +104,7 @@ async function post(m: Mounted, words: string): Promise<void> {
 
 /** KEY ITEMS > MINE, the one row's ACTIONS open. */
 async function mineActions(): Promise<Mounted> {
-  const m = await mount(createElement(InventoryPanel))
+  const m = await mountItemsAndBag()
   await m.press(/^KEY ITEMS · 1$/)
   await m.press(/^ACTIONS$/)
   return m

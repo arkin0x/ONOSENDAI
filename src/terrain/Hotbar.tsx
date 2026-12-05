@@ -30,13 +30,14 @@ import { resolveHeld, BLOCKS_FIRST_PERSON, placeHeldFromView } from '../store/ho
 import { useWorkshop } from '../store/useWorkshop'
 import { slotKey } from './terrainInput'
 import { Key } from './TerrainKey'
-import { SlotFace, slotDropProps, slotWords } from './SlotStrip'
+import { SlotFace, slotDropProps, slotWords, useSlotPick } from './SlotStrip'
 import { useGuard } from '../hooks/useCover'
 import { noCallout } from '../hooks/useRepeatable'
 import { escapeTop, modalUp, useEscape } from '../hooks/useEscape'
 import { InventorySheet, LONG_PRESS_MS, SlotCount } from './TerrainView'
+import { closeBagByHand as closeBag } from './openBag'
 import { useViewBag } from './TerrainDock'
-import { aimBagAtEmpty } from './bagOpen'
+import { aimBagAtEmpty, aimOpenBagAtEmpty } from './bagOpen'
 import { closeCrewLayer } from './CrewPanel'
 
 /** A slot's long-press menu: which slot it is open on, and a MOVE waiting for the slot it goes to. */
@@ -80,12 +81,22 @@ export function tapSlot(i: number, view = false): void {
  * A tap (or a click) on slot `i`, not a number key: as tapSlot, and an empty slot also opens the bag for it, to pick
  * what goes in (owner, 2026-12-05: "tapping an empty hotbar slot should open the bag to pick something to put into
  * it"; terrain/bagOpen.ts). A slot that holds something is only chosen, as ever; a MOVE waiting goes there.
+ *
+ * With the bag open the hotbar under it is the bag's row of slots (unified BAG plan, PR 5, in place of the strips of
+ * nine slots the lists drew): the slot tapped is the one EQUIP n fills next (terrain/SlotStrip.tsx useSlotPick), and
+ * an empty one makes the bag for that slot, a tap on a tile equipping straight into it.
  */
 export function pressSlot(i: number, view = false): void {
   const st = useTerrain.getState()
-  const opens = useSlotMenu.getState().moving === null && slotEmpty(st.inventory, i)
+  const moving = useSlotMenu.getState().moving !== null
+  const opens = !moving && slotEmpty(st.inventory, i)
   tapSlot(i, view)
-  if (!opens || st.sheet) return
+  if (st.sheet) {
+    if (!moving && !toolSlot(st.inventory, i)) useSlotPick.setState({ slot: i })
+    if (opens) aimOpenBagAtEmpty()
+    return
+  }
+  if (!opens) return
   aimBagAtEmpty()
   useTerrain.getState().setSheet(true)
 }
@@ -258,11 +269,11 @@ export function ViewHotbar(): JSX.Element | null {
       const sheet = useTerrain.getState().sheet
       if (ev.code === 'KeyI' && (sheet || (!modalUp() && !document.querySelector('[aria-modal="true"]')))) {
         ev.preventDefault(); ev.stopImmediatePropagation()
-        if (!ev.repeat) useTerrain.getState().setSheet(!sheet)
+        if (!ev.repeat) { if (sheet) closeBag(); else useTerrain.getState().setSheet(true) }
         return
       }
       // Esc closes what is on top first (the Crew picker, a search's text), then the bag, as in MAIN.
-      if (ev.code === 'Escape' && sheet) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!closeCrewLayer() && !escapeTop()) useTerrain.getState().setSheet(false); return }
+      if (ev.code === 'Escape' && sheet) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!closeCrewLayer() && !escapeTop()) closeBag(); return }
       if (document.querySelector('[aria-modal="true"]')) return
       const i = slotKey(ev.code)
       if (i !== null) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat) tapSlot(i, true); return }

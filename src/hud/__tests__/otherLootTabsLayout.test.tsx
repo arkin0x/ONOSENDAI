@@ -1,16 +1,16 @@
 /**
- * otherLootTabsLayout.test.tsx - OTHER LOOT's tabs (owner, 2026-12-05) measured in a real browser: the modal as
- * InventoryPanel draws it, with the app's own stylesheet, in headless Chromium at 320x700, 360x800, 412x915 and
- * 1280x800, holding every kind of loot so the strip has more tabs than a phone fits. Each tab is 44px tall or more,
- * on one line (the strip scrolls sideways, never wraps), inside the card, under the title and its ✕; at 320 and 360
- * the strip has more than it shows and the edge with more fades out; a tab's words are white enough to read; and the
- * tabs stand exactly where they stood whichever is chosen. Nothing is fetched: the page is set from a string.
+ * otherLootTabsLayout.test.tsx - OTHER LOOT's tabs (owner, 2026-12-05) measured in a real browser: OTHER LOOT in the
+ * BAG's ITEMS tab (unified BAG plan, PR 5: the window went into the bag), with the app's own stylesheet, in headless
+ * Chromium at 320x700, 360x800, 412x915 and 1280x800, holding every kind of loot so the strip has more tabs than a
+ * phone fits. Each tab is 44px tall or more, on one line (the strip scrolls sideways, never wraps), inside the card,
+ * under the bag's title line and its chips; at 320 and 360 the strip has more than it shows and the edge with more
+ * fades out; a tab's words are white enough to read; and the tabs stand exactly where they stood whichever is chosen.
+ * Nothing is fetched: the page is set from a string.
  *
- * Against v2 as it was before the tabs (review of #1138: the strip had widened the card 4px each side on phones):
- * fixtures/otherLootV2.modal.html is OTHER LOOT rendered by v2's own InventoryPanel.tsx (origin/v2 aed7b351) with
- * fixtures/otherLootMix.ts at MIX_NOW_MS. Its list must be the same markup as ALL's now, and its card must stand at the
- * same x with the same width at every size. To make it again from another v2: put v2's InventoryPanel.tsx beside this
- * one under another name, render it as `mixMarkup` is rendered here, and write the result over the fixture.
+ * Against v2 as it was before the tabs: fixtures/otherLootV2.modal.html is OTHER LOOT rendered by v2's own
+ * InventoryPanel.tsx (origin/v2 aed7b351) with fixtures/otherLootMix.ts at MIX_NOW_MS. Its list must be the same
+ * markup as ALL's now, in the bag. To make it again from another v2: put v2's InventoryPanel.tsx beside this one under
+ * another name, render it as `mixMarkup` is rendered here, and write the result over the fixture.
  *
  * Skipped, saying so, where Playwright's Chromium is not installed (set PLAYWRIGHT_BROWSERS_PATH to where it is).
  */
@@ -31,9 +31,12 @@ vi.hoisted(() => {
     removeItem: (k: string) => { mem.delete(k) },
     clear: () => { mem.clear() },
   }
+  ;(globalThis as { WebSocket?: unknown }).WebSocket = class { static OPEN = 1; readyState = 0; send(): void {} close(): void {} addEventListener(): void {} removeEventListener(): void {} }
   ;(globalThis as { window?: unknown }).window ??= globalThis
 })
 vi.mock('../../scene/CardSpin', () => ({ CardSpin: () => null }))
+vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+vi.mock('../../lib/chains', async (o) => ({ ...(await o<typeof import('../../lib/chains')>()), fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async () => []), watchAuthor: vi.fn(() => () => {}) }))
 vi.mock('../../lib/relay', async (orig) => ({
   ...(await orig() as object),
   publishMany: vi.fn(async () => ({ ok: true })),
@@ -59,7 +62,10 @@ import { messageInnerTemplate, type HiddenType } from '../../lib/hidden'
 import type { HeldItem } from '../../lib/inventory'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
-import { InventoryPanel, useItemsModal } from '../InventoryPanel'
+import '../InventoryPanel'
+import { InventorySheet } from '../../terrain/TerrainView'
+import { useTerrain } from '../../store/useTerrain'
+import { useBagOpen } from '../../terrain/bagOpen'
 import { TabStrip } from '../ui/TabStrip'
 import { lootTabs, type LootTab } from '../../lib/lootTabs'
 import { MIX_NOW_MS, MIX_OWNER, otherLootMix } from './fixtures/otherLootMix'
@@ -115,8 +121,10 @@ beforeAll(async () => {
     taken('dna', 'Fern DNA', 94), taken('chest', 'Little chest', 93), taken('blueprint', 'Smash crate', 92), taken('shard', 'Trampoline', 91),
   ]
   useInventory.setState({ owner: me, items: Object.fromEntries(held.map((it) => [it.id, it])), storage: 'memory' })
-  useItemsModal.setState({ open: 'loot', focus: null })
-  markup = renderToString(createElement(InventoryPanel))
+  // The bag open on ITEMS, OTHER LOOT chosen.
+  useTerrain.setState({ sheet: true })
+  useBagOpen.setState({ tab: 'items', itemsChip: 'loot', forSlot: false, pick: null })
+  markup = renderToString(createElement(InventorySheet))
   const tabs = lootTabs(held)
   for (const t of tabs) stripMarkup.push([t.id, renderToString(createElement(TabStrip<LootTab>, { tabs, value: t.id, onChange: () => {}, label: 'Kinds of loot', idBase: 'loot-kinds', className: 'items-modal__kinds' }))])
   // The fixture's mix, at the fixture's moment, so "N d ago" reads the same.
@@ -126,7 +134,7 @@ beforeAll(async () => {
   useCyberspace.setState({ identity: { ...was, pubkey: MIX_OWNER } })
   const mix = otherLootMix()
   useInventory.setState({ owner: MIX_OWNER, items: Object.fromEntries(mix.map((it) => [it.id, it])), storage: 'memory' })
-  mixMarkup = renderToString(createElement(InventoryPanel))
+  mixMarkup = renderToString(createElement(InventorySheet))
   vi.useRealTimers()
   useCyberspace.setState({ identity: was })
   if (HAVE_CHROMIUM) browser = await chromium.launch()
@@ -164,9 +172,9 @@ async function measure(width: number, height: number, touch: boolean): Promise<M
     return {
       tabs: [...list.querySelectorAll('[role="tab"]')].map((t) => ({ ...box(t), words: t.textContent ?? '', colour: getComputedStyle(t).color })),
       strip: { ...box(list), scrollW: list.scrollWidth, clientW: list.clientWidth, overflowX: getComputedStyle(list).overflowX },
-      card: box(modal.querySelector('.items-modal__card')!),
-      head: box(modal.querySelector('.items-modal__title')!),
-      close: box(modal.querySelector('.modal-close')!),
+      card: box(document.querySelector('.terrain-sheet__card')!),
+      head: box(document.querySelector('.bagitems__chips')!),
+      close: box(document.querySelector('.terrain-sheet__head .modal-close')!),
       rows: modal.querySelectorAll('li[data-actions-row]').length,
       maskEnd,
       maskNone,
@@ -183,24 +191,9 @@ async function stripPlaces(width: number): Promise<Array<{ chosen: string; place
   await tab.route('**/*', (r) => r.abort())
   const out: Array<{ chosen: string; places: string }> = []
   for (const [id, html] of stripMarkup) {
-    await tab.setContent(page(`<div class="modal items-modal items-modal--loot"><div class="modal__card secrets__box items-modal__card">${html}</div></div>`))
+    await tab.setContent(page(`<div class="terrain-sheet"><div class="terrain-sheet__card terrain-sheet__card--bag"><div class="terrain-sheet__body"><div class="bagitems"><div class="bagitems__kind items-modal items-modal--loot">${html}</div></div></div></div></div>`))
     out.push({ chosen: id, places: await tab.evaluate(() => [...document.querySelectorAll('[role="tab"]')].map((t) => { const r = t.getBoundingClientRect(); return `${r.left},${r.top},${r.width},${r.height}` }).join(' ')) })
   }
-  await ctx.close()
-  return out
-}
-
-/** Where OTHER LOOT's card and its first row stand, in a page of this markup. */
-async function cardAt(html: string, width: number, height: number, touch: boolean): Promise<{ card: Box; row: Box; rows: number }> {
-  const ctx = await browser!.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch })
-  const tab = await ctx.newPage()
-  await tab.route('**/*', (r) => r.abort())
-  await tab.setContent(page(html))
-  const out = await tab.evaluate(() => {
-    const box = (e: Element): Box => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } }
-    const modal = document.querySelector('.items-modal--loot')!
-    return { card: box(modal.querySelector('.items-modal__card')!), row: box(modal.querySelector('li[data-actions-row]')!), rows: modal.querySelectorAll('li[data-actions-row]').length }
-  })
   await ctx.close()
   return out
 }
@@ -228,10 +221,10 @@ describe.skipIf(!HAVE_CHROMIUM)('OTHER LOOT\'s tabs in a real browser', () => {
         expect(t.b - t.t, `${t.words} tall`).toBeGreaterThanOrEqual(44)
         expect(Math.abs(t.t - m.tabs[0].t), `${t.words} on the first tab's line`).toBeLessThanOrEqual(0.5)
       }
-      // White words on every tab but the chosen one, which is in the modal's cyan.
-      expect(m.tabs[0].colour, 'ALL, chosen').toBe('rgb(0, 229, 255)')
+      // White words on every tab but the chosen one, which is in the bag's mint.
+      expect(m.tabs[0].colour, 'ALL, chosen').toBe('rgb(124, 255, 196)')
       for (const t of m.tabs.slice(1)) expect(t.colour, `${t.words} white`).toBe('rgba(255, 255, 255, 0.78)')
-      // The strip: one row, inside the card and the screen, under the title line.
+      // The strip: one row, inside the card and the screen, under the bag's title line and ITEMS' chips.
       expect(m.strip.b - m.strip.t).toBeLessThan(60)
       expect(m.strip.l).toBeGreaterThanOrEqual(m.card.l)
       expect(m.strip.r).toBeLessThanOrEqual(m.card.r + 0.5)
@@ -243,18 +236,6 @@ describe.skipIf(!HAVE_CHROMIUM)('OTHER LOOT\'s tabs in a real browser', () => {
       // The edge with more fades out; with nothing past either edge, no fade.
       expect(m.maskEnd).toContain('linear-gradient')
       expect(m.maskNone).toBe('none')
-    }, 30_000)
-
-    it(`${name}: the card stands where v2's did, at its width, and so do the rows`, async () => {
-      const before = await cardAt(V2_MARKUP, w, h, touch)
-      const now = await cardAt(mixMarkup, w, h, touch)
-      expect(now.rows).toBe(before.rows)
-      expect(now.card.l).toBe(before.card.l)
-      expect(now.card.r - now.card.l).toBe(before.card.r - before.card.l)
-      expect(now.row.l).toBe(before.row.l)
-      expect(now.row.r - now.row.l).toBe(before.row.r - before.row.l)
-      // In the middle, as v2's is: as far in from each side.
-      expect(now.card.l).toBeCloseTo(w - now.card.r, 5)
     }, 30_000)
 
     it(`${name}: the tabs stand where they stood whichever is chosen`, async () => {

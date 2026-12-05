@@ -71,6 +71,8 @@ interface BlueprintsState {
   /** One more build of a held blueprint. */
   noteBuilt: (lookup: string) => void
   archive: (rowKey: string, archived: boolean) => void
+  /** Whether a card you made went to the relays when it was sealed (BlueprintTool after publishRecord). */
+  markPublished: (rowKey: string, published: boolean) => void
   /**
    * DELETE from ARCHIVED: the card leaves this identity's lists on this
    * device, a tombstone kept in its row, and a hotbar slot pointing at it
@@ -101,6 +103,7 @@ export const NOT_HELD = 'That blueprint is no longer held.'
  */
 export interface CardSlots {
   forget: (rowKey: string, owner: string) => number
+  /** UNDO: any emptying still waiting is called off, and the card goes back in slot `at` (-1: none) if that is still empty. */
   putBack: (rowKey: string, name: string, at: number, owner: string) => boolean
 }
 let slots: CardSlots = { forget: () => -1, putBack: () => false }
@@ -286,6 +289,17 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     void persist((d) => writeCards(d, changed))
   },
 
+  markPublished: (rowKey, published) => {
+    const changed: BlueprintCard[] = []
+    const cards = get().cards.map((c) => {
+      if (c.rowKey !== rowKey || c.source !== 'made') return c
+      const n = { ...c, published }
+      changed.push(n)
+      return n
+    })
+    if (changed.length) { set({ cards }); void persist((d) => writeCards(d, changed)) }
+  },
+
   remove: (rowKey) => {
     const owner = get().owner
     const card = get().cards.find((c) => c.rowKey === rowKey)
@@ -309,7 +323,8 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     if (!owner || card.owner !== owner || !get().gone.has(card.rowKey) || get().cards.some((c) => c.rowKey === card.rowKey)) return false
     set({ cards: [...get().cards, card].sort((a, b) => b.at - a.at), gone: without(get().gone, card.rowKey) })
     void persist((d) => writeCards(d, [card]))
-    if (slot >= 0) slots.putBack(card.rowKey, readRecord(card.record)?.title ?? '', slot, owner)
+    // Always told, even with no slot to put back: a slot still waiting to be emptied (a field that was loading) stays as it is.
+    slots.putBack(card.rowKey, readRecord(card.record)?.title ?? '', slot, owner)
     return true
   },
 }))

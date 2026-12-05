@@ -47,6 +47,12 @@ export interface BlueprintCard {
   leftBy?: string
   /** The maker's own: the whole arrangement (its box, its block ids in scan order as base64 of 16-bit cells) and the key, hex. */
   secret?: { cells: string; key: string; size: [number, number, number] }
+  /**
+   * The maker's own (MINE): whether its record went to the relays when it was sealed (make.ts publishRecord): true
+   * when a relay took it, false when it was kept here (LOCAL, or no relay took it). Absent on cards sealed before this
+   * was kept, and on cards found.
+   */
+  published?: boolean
   /** Times this identity compiled it. */
   built?: number
   /** Archived out of the lists. Only an archived card can be deleted, behind a confirmation (BlueprintsModal BlueprintDelete). */

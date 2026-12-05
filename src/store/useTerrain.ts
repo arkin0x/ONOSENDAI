@@ -231,8 +231,9 @@ export interface TerrainState {
    */
   forgetHeld: (entry: Pick<HeldEntry, 'kind' | 'id'>, owner: string) => number
   /**
-   * UNDO of forgetHeld: `entry` back in slot `at` of `owner`'s hotbar, only
-   * while that slot still holds nothing. The chosen slot stays as it is.
+   * UNDO of forgetHeld: an emptying still waiting for the field is called
+   * off, and `entry` goes back in slot `at` of `owner`'s hotbar (-1: none),
+   * only while that slot still holds nothing. The chosen slot stays as it is.
    */
   putBackHeld: (entry: HeldEntry, at: number, owner: string) => boolean
   /** MOVE: slot `from`'s thing to slot `to`, `to`'s back to `from`. */
@@ -789,21 +790,21 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   forgetHeld: (entry, owner) => {
     const s = terrainSession
     if (!s || s.owner !== owner) return -1
+    const key = forgetKey(entry, owner)
     if (!fieldLoaded(s)) {
-      void s.ready.then(() => { if (terrainSession === s && fieldLoaded(s)) get().forgetHeld(entry, owner) })
+      // Emptied once the saved hotbar is read, unless UNDO calls it off first (putBackHeld).
+      forgetting.add(key)
+      void s.ready.then(() => { if (forgetting.delete(key) && terrainSession === s && fieldLoaded(s)) emptyWhere(entry) })
       return -1
     }
-    const inv = get().inventory
-    const at = slotOf(inv, entry)
-    if (at < 0) return -1
-    const next = emptiedSlot(inv, at)
-    if (next !== inv) saveInventory(next)
-    return at
+    forgetting.delete(key)
+    return emptyWhere(entry)
   },
 
   putBackHeld: (entry, at, owner) => {
+    forgetting.delete(forgetKey(entry, owner))
     const s = terrainSession
-    if (!s || s.owner !== owner || !fieldLoaded(s) || slotsFromNewer(owner)) return false
+    if (at < 0 || !s || s.owner !== owner || !fieldLoaded(s) || slotsFromNewer(owner)) return false
     const inv = get().inventory
     if (!slotEmpty(inv, at) || slotOf(inv, entry) >= 0) return false
     const next = withHeld(inv, entry, at)
@@ -999,6 +1000,20 @@ function recordMany(s: TerrainSession, changes: readonly Change[]): void {
 function count(what: keyof TerrainState['tally']): void {
   const t = useTerrain.getState().tally
   useTerrain.setState({ tally: { ...t, [what]: t[what] + 1 } })
+}
+
+/** Emptyings waiting for a loading field's saved hotbar (forgetHeld), by owner and entry: UNDO deletes its own. */
+const forgetting = new Set<string>()
+const forgetKey = (e: Pick<HeldEntry, 'kind' | 'id'>, owner: string): string => `${owner}|${e.kind}:${e.id}`
+
+/** The slot pointing at `entry` emptied (nothing else changes): the slot it was in, or -1. */
+function emptyWhere(entry: Pick<HeldEntry, 'kind' | 'id'>): number {
+  const inv = useTerrain.getState().inventory
+  const at = slotOf(inv, entry)
+  if (at < 0) return -1
+  const next = emptiedSlot(inv, at)
+  if (next !== inv) saveInventory(next)
+  return at
 }
 
 function saveInventory(given: Inventory): void {

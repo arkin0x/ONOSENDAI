@@ -229,15 +229,23 @@ export function BlueprintExamine({ card, views, onClose }: { card: BlueprintCard
   )
 }
 
+/** Where your own blueprint's record is, in the DELETE confirmation: on the relays, only here, or not known (sealed before this was kept). */
+export function recordWhere(published: boolean | undefined): string {
+  if (published === true) return 'Its record stays on the relays, so it can still be built.'
+  if (published === false) return 'It was never published, so this is the only copy.'
+  return 'If its record was published, it stays on the relays, so it can still be built.'
+}
+
 /**
  * What the DELETE confirmation says is lost (owner taste: "a confirmation
  * that says what is lost"). Your own takes its whole arrangement and its key
- * with it, so it can never be placed again; a found one can be found again.
- * Nothing in the world moves and no record is taken back.
+ * with it, and says whether its record is on the relays or this is the only
+ * copy; a found one can be found again. Nothing in the world moves and no
+ * record is taken back.
  */
-export function blueprintDeleteWarning(card: Pick<BlueprintCard, 'source'>): string {
+export function blueprintDeleteWarning(card: Pick<BlueprintCard, 'source' | 'published'>): string {
   if (card.source === 'made') {
-    return 'It leaves your blueprints on this device, with its whole arrangement and its key. Copies you placed in the world stay where they are, and everyone who took one keeps theirs. Its record stays wherever it was published, so it can still be built. You will not be able to place it again.'
+    return `It leaves your blueprints on this device, with its whole arrangement and its key. Copies you placed in the world stay where they are, and everyone who took one keeps theirs. ${recordWhere(card.published)} You can only place it again if you find a copy of it in the world.`
   }
   return 'It leaves your blueprints on this device. Copies in the world stay where they are, so you can find it and take it again.'
 }
@@ -249,7 +257,7 @@ export function blueprintDeleteWarning(card: Pick<BlueprintCard, 'source'>): str
  * DELETE FOREVER; CANCEL, Escape, the ✕ or a tap outside keeps it.
  * `onDeleted` is told what went, so the list can offer UNDO.
  */
-export function BlueprintDelete({ card, name, onDeleted }: { card: Pick<BlueprintCard, 'rowKey' | 'source'>; name: string; onDeleted?: (removed: Removed) => void }): JSX.Element {
+export function BlueprintDelete({ card, name, onDeleted }: { card: Pick<BlueprintCard, 'rowKey' | 'source' | 'published'>; name: string; onDeleted?: (removed: Removed) => void }): JSX.Element {
   const filedAway = (): boolean => !!useBlueprints.getState().cards.find((c) => c.rowKey === card.rowKey)?.archived
   const [confirming, setConfirming] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
@@ -412,10 +420,10 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
 }
 
 /**
- * A card just archived or deleted: where its row was, so UNDO can stand in its place. A delete keeps what went
- * (store/useBlueprints.ts Removed), so UNDO puts back exactly that.
+ * A card just archived or deleted: where its row was, so UNDO can stand in its place, and whose it was (the line is
+ * that identity's alone). A delete keeps what went (store/useBlueprints.ts Removed), so UNDO puts back exactly that.
  */
-interface Undo { rowKey: string; name: string; list: BlueprintsTab; index: number; removed?: Removed }
+interface Undo { rowKey: string; owner: string; name: string; list: BlueprintsTab; index: number; removed?: Removed }
 
 /** The line a card leaves when it is archived or deleted: what happened, and UNDO. */
 function UndoLine({ undo, onUndo }: { undo: Undo; onUndo: (u: Undo) => void }): JSX.Element {
@@ -480,8 +488,10 @@ export function BagBlueprints(): JSX.Element {
   }
   const tab = chosen ?? focusTab.current ?? first
   const setTab = (t: BlueprintsTab): void => useBagOpen.setState({ blueprintsList: t, pick: null })
-  // ARCHIVE's and DELETE's UNDO: a line where the row was, for a few seconds.
-  const [undo, setUndo] = useState<Undo | null>(null)
+  // ARCHIVE's and DELETE's UNDO: a line where the row was, for a few seconds, for the identity whose card it was.
+  // Another identity switched to never sees it (and it is let go: below).
+  const [undoKept, setUndo] = useState<Undo | null>(null)
+  const undo = undoKept && undoKept.owner === owner ? undoKept : null
   // The last archived card deleted: ARCHIVED stays while its UNDO line stands, so nothing jumps away under the finger.
   const deleting = !!undo?.removed && undo.list === 'archived'
   const showing: BlueprintsTab = tab === 'archived' && by.archived.length === 0 && !deleting ? 'mine' : tab
@@ -508,10 +518,12 @@ export function BagBlueprints(): JSX.Element {
   }, [focus])
 
   useEffect(() => {
-    if (!undo) return
-    const t = setTimeout(() => setUndo((u) => (u === undo ? null : u)), UNDO_MS)
+    if (!undoKept) return
+    const t = setTimeout(() => setUndo((u) => (u === undoKept ? null : u)), UNDO_MS)
     return () => clearTimeout(t)
-  }, [undo])
+  }, [undoKept])
+  // An identity switch lets the line go: switching back does not bring an UNDO for a moment long past.
+  useEffect(() => { setUndo((u) => (u && u.owner !== owner ? null : u)) }, [owner])
   const undoLast = (u: Undo): void => {
     if (u.removed) useBlueprints.getState().restore(u.removed)
     else useBlueprints.getState().archive(u.rowKey, false)
@@ -524,8 +536,8 @@ export function BagBlueprints(): JSX.Element {
       views={l.views}
       fresh={fresh.current?.has(l.card.rowKey) ?? false}
       focused={l.card.rowKey === focus}
-      onArchive={() => setUndo({ rowKey: l.card.rowKey, name: l.views.record.title, list, index })}
-      onDelete={(removed) => setUndo({ rowKey: l.card.rowKey, name: l.views.record.title, list, index, removed })}
+      onArchive={() => setUndo({ rowKey: l.card.rowKey, owner: l.card.owner, name: l.views.record.title, list, index })}
+      onDelete={(removed) => setUndo({ rowKey: l.card.rowKey, owner: l.card.owner, name: l.views.record.title, list, index, removed })}
     />
   )
   /** A tab's rows, with the UNDO line in the place of the row just filed away (still archived) or deleted (still gone). */

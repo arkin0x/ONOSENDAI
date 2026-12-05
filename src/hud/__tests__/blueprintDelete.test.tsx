@@ -270,8 +270,8 @@ describe('the game\'s own cards are never deleted', () => {
 })
 
 describe('the confirmation names the blueprint and says what is lost', () => {
-  it('your own (MINE): its arrangement and key go, copies in the world stay, the record stays published, never placed again', async () => {
-    const filed = made('Watchtower', SEEN_SINCE + 4, { archived: ARCHIVED_AT })
+  it('your own (MINE), made in LOCAL: its arrangement and key go, copies in the world stay, this is the only copy', async () => {
+    const filed = made('Watchtower', SEEN_SINCE + 4, { archived: ARCHIVED_AT, published: false })
     hold([filed])
     const m = await openArchived()
     await press(buttonIn(rowOf(m, filed.rowKey)!, 'DELETE'))
@@ -279,8 +279,8 @@ describe('the confirmation names the blueprint and says what is lost', () => {
     expect(String(c.props.className)).toContain('confirm--danger')
     expect(textOf(under(c, (n) => n.type === 'h3')[0]!)).toBe('Delete “Watchtower”?')
     const body = textOf(under(c, (n) => n.type === 'p')[0]!)
-    expect(body).toBe(blueprintDeleteWarning({ source: 'made' }))
-    expect(body).toBe('It leaves your blueprints on this device, with its whole arrangement and its key. Copies you placed in the world stay where they are, and everyone who took one keeps theirs. Its record stays wherever it was published, so it can still be built. You will not be able to place it again.')
+    expect(body).toBe(blueprintDeleteWarning({ source: 'made', published: false }))
+    expect(body).toBe('It leaves your blueprints on this device, with its whole arrangement and its key. Copies you placed in the world stay where they are, and everyone who took one keeps theirs. It was never published, so this is the only copy. You can only place it again if you find a copy of it in the world.')
     expect(buttonsIn(c)).toEqual(['CANCEL', 'DELETE FOREVER'])
     expect(body).not.toContain('—')
     // CANCEL keeps it.
@@ -288,6 +288,22 @@ describe('the confirmation names the blueprint and says what is lost', () => {
     expect(confirm(m)).toBeUndefined()
     expect(B().cards).toHaveLength(1)
     await m.unmount()
+  })
+
+  it('your own, published: its record stays on the relays; sealed before this was kept: says so only if it was published', () => {
+    expect(blueprintDeleteWarning({ source: 'made', published: true })).toBe('It leaves your blueprints on this device, with its whole arrangement and its key. Copies you placed in the world stay where they are, and everyone who took one keeps theirs. Its record stays on the relays, so it can still be built. You can only place it again if you find a copy of it in the world.')
+    expect(blueprintDeleteWarning({ source: 'made' })).toContain('If its record was published, it stays on the relays, so it can still be built.')
+    expect(blueprintDeleteWarning({ source: 'found', published: true })).not.toContain('relays')
+  })
+
+  it('SEAL keeps on the card whether its record went to the relays', () => {
+    hold([])
+    const card = B().addMade({ lookup: 'cd'.repeat(32), record: record('Sealed', sk, 'cd'.repeat(32)), secret: { cells: '', key: '00'.repeat(32), size: [2, 1, 1] }, prizeKind: 'sno' })
+    expect(card.published).toBeUndefined()
+    B().markPublished(card.rowKey, true)
+    expect(B().cards[0]!.published).toBe(true)
+    B().markPublished(card.rowKey, false)
+    expect(B().cards[0]!.published).toBe(false)
   })
 
   it('a found one (HELD): copies in the world stay, so it can be found and taken again', async () => {
@@ -341,6 +357,29 @@ describe('DELETE FOREVER', () => {
     expect(m.buttons(/^UNDO$/)).toHaveLength(0)
     expect(m.buttons(/^ARCHIVED/)).toHaveLength(0)
     expect(m.buttons(/^MINE 1$/)).toHaveLength(1)
+    await m.unmount()
+  })
+
+  it('an identity switched to within the six seconds never sees the UNDO line or an empty ARCHIVED, and switching back does not bring it', async () => {
+    const filed = made('Watchtower', SEEN_SINCE + 4, { archived: ARCHIVED_AT })
+    const shrine = made('Sky Shrine', SEEN_SINCE + 5)
+    hold([filed, shrine])
+    const m = await openArchived()
+    await press(buttonIn(rowOf(m, filed.rowKey)!, 'DELETE'))
+    await press(buttonIn(confirm(m)!, 'DELETE FOREVER'))
+    expect(m.says('Watchtower is deleted.')).toBe(true)
+    expect(m.buttons(/^ARCHIVED 0$/)).toHaveLength(1)
+    const other = getPublicKey(generateSecretKey())
+    useBlueprints.setState({ owner: other, cards: [], gone: new Map() })
+    await settled()
+    expect(m.says('is deleted.')).toBe(false)
+    expect(m.buttons(/^UNDO$/)).toHaveLength(0)
+    expect(m.buttons(/^ARCHIVED/)).toHaveLength(0)
+    // Back to the first identity, still inside the six seconds: the line was let go.
+    useBlueprints.setState({ owner: me, cards: [shrine], gone: new Map([[filed.rowKey, { rowKey: filed.rowKey, owner: me, id: filed.record.id, deleted: ARCHIVED_AT + 1 }]]) })
+    await settled()
+    expect(m.buttons(/^UNDO$/)).toHaveLength(0)
+    expect(m.buttons(/^ARCHIVED/)).toHaveLength(0)
     await m.unmount()
   })
 
@@ -432,6 +471,28 @@ describe('DELETE FOREVER', () => {
     expect(B().restore(out)).toBe(true)
     expect(useTerrain.getState().inventory.held?.[2]).toMatchObject({ kind: 'blueprint', id: filed.rowKey })
     expect(useTerrain.getState().inventory.slot).toBe(0)
+  })
+
+  it('a field still loading at the delete empties the slot once its hotbar is read, unless UNDO came first', async () => {
+    const filed = made('Watchtower', SEEN_SINCE + 4, { archived: ARCHIVED_AT })
+    const entry: HeldEntry = { kind: 'blueprint', id: filed.rowKey, name: 'Watchtower' }
+    for (const undo of [true, false]) {
+      hold([filed])
+      hotbarWith(me, entry)
+      let read = (): void => {}
+      const field = terrainSession as TerrainSession
+      field.kept = 'loading'
+      field.ready = new Promise<void>((r) => { read = r })
+      const out = B().remove(filed.rowKey)
+      if ('refused' in out) throw new Error(out.refused)
+      expect(out.slot).toBe(-1)
+      if (undo) expect(B().restore(out)).toBe(true)
+      field.kept = 'ready'
+      read()
+      await settled()
+      if (undo) expect(useTerrain.getState().inventory.held?.[2]).toMatchObject({ kind: 'blueprint', id: filed.rowKey })
+      else expect(useTerrain.getState().inventory.held?.[2] ?? null).toBeNull()
+    }
   })
 
   it('another identity\'s hotbar is never touched', () => {

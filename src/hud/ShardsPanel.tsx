@@ -80,15 +80,15 @@ export function ShardsPanel(): JSX.Element {
           {/* BUILD mode, beside the workshop it is the other half of: the
               workshop makes objects, the Builder places them (useBuilder). */}
           {retired ? (
-            // Past the tour BUILD is no mode (owner, 2026-12-03): PLACE opens VIEW (at MAIN's crosshair from MAIN) with
-            // what can be placed at its cursor (store/placeSession.ts).
+            // Past the tour BUILD is no mode (owner, 2026-12-03): BUILD opens VIEW (at MAIN's crosshair from MAIN) with
+            // what can be placed at its cursor (store/placeSession.ts). Its word stayed BUILD (owner, 2026-12-05).
             <button
               className={`avatars__go shards__compose-open shards__build ${building ? 'is-on' : ''}`}
               aria-pressed={building}
               disabled={building && deploying}
               onClick={() => { togglePlacing() }}
-              title={building && deploying ? 'Place or cancel what is lined up first' : building ? 'Close PLACE HERE: VIEW stays' : 'Place objects and messages at the view\'s cursor, or where you are looking in MAIN'}
-            ><PackagePlus className="shards__build-icon" size={13} strokeWidth={2.5} aria-hidden /> {building ? 'DONE PLACING' : 'PLACE'}</button>
+              title={building && deploying ? 'Place or cancel what is lined up first' : building ? 'Close BUILD: VIEW stays' : 'Build: place objects and messages at the view\'s cursor, or where you are looking in MAIN'}
+            ><PackagePlus className="shards__build-icon" size={13} strokeWidth={2.5} aria-hidden /> {building ? 'DONE PLACING' : 'BUILD'}</button>
           ) : <button
             className={`avatars__go shards__compose-open shards__build ${building ? 'is-on' : ''}`}
             aria-pressed={building}

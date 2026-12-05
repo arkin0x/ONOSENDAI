@@ -109,6 +109,8 @@ describe('the right thumb\'s column, left of JUMP and DOWN', () => {
       '--walkside-width: 122px;',
       '--walkside-lift: -4px;',
       '--walkside-h: calc(var(--gravity-h) + var(--arc-gap) + var(--jump-rise) + var(--jump-size));',
+      // MAIN on a small phone on its side: smaller JUMP and DOWN, the same sum (airStripLayout.test.ts measures it).
+      '--walkside-h: calc(var(--gravity-h) + var(--arc-gap) + var(--jump-rise) + var(--jump-size));',
       '--walkside-bottom: calc(92px + var(--terrain-lift));',
       '--walkside-lift: 0px;',
     ])

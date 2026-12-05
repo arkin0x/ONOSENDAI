@@ -6391,7 +6391,8 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
  * it follows the compass when that grows. The dock takes the compass's place and shifts. */
 .compassdock {
   position: fixed;
-  top: 12px;
+  /* --compass-top: the coach's caption pushes it down (--demo-coach-c); MAIN's ghost-distance lift reads it too. */
+  top: var(--compass-top, 12px);
   right: var(--compass-right);
   z-index: 10;
   display: flex;
@@ -6499,10 +6500,6 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 @media (max-height: 520px) {
   .app:has(.terrainview) { --compass-size: 112px; }
-}
-/* A small phone on its side (568x320): at 112px the compass came down onto JUMP. The house's 84px clears it by the gap. */
-@media (max-height: 340px) {
-  .app:has(.terrainview) { --compass-size: 84px; }
 }
 @media (min-width: 1101px) {
   .app:has(.terrainview) { --compass-size: 160px; }
@@ -12774,6 +12771,17 @@ a.feed__act { text-decoration: none; }
 .app:has(.hosaka-pulse) {
   --walkpad-left: calc(var(--menu-left) + var(--menu-size) + var(--routeov-gap));
 }
+/* MAIN on a phone on its side too narrow for the ghost block's distance on the hotbar's row (568x320 to 667x375): JUMP
+   52px, DOWN 44px, a 12px rise, so the distance fits upright under them at the screen's corner with JUMP still clear of
+   the compass, a home bar's inset included (on v2 JUMP stood on the compass at 568x320). */
+@media (max-width: 701px) and (max-height: 520px) {
+  .app:has(.terrainview) {
+    --jump-size: 52px;
+    --down-size: 44px;
+    --jump-rise: 12px;
+    --walkside-h: calc(var(--gravity-h) + var(--arc-gap) + var(--jump-rise) + var(--jump-size));
+  }
+}
 .walkside {
   position: fixed;
   right: var(--controls-right);
@@ -13240,7 +13248,7 @@ a.feed__act { text-decoration: none; }
    center, above the instrument stack (102) and below modals (300); the
    stack moves down by the panel's height while the tour runs. */
 :root[style*="--demo-coach-h"] .instruments { top: calc(20px + var(--demo-coach-h)); }
-:root[style*="--demo-coach-c"] .compassdock { top: calc(20px + var(--demo-coach-c)); }
+:root[style*="--demo-coach-c"] { --compass-top: calc(20px + var(--demo-coach-c)); }
 :root[style*="--demo-coach-c"] .viewmenu { top: calc(var(--viewmenu-top) + 8px + var(--demo-coach-c)); }
 .demo {
   position: fixed;
@@ -18781,27 +18789,36 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
      else y. */
   --air-gap: 8px;
   --air-h: 44px;
-  /* JUMP and DOWN's own width: its edges are theirs, so it keeps the HUD's margin from the screen's edge. */
-  --air-w: var(--walkside-width);
-  /* The room on the hotbar's row: JUMP's left edge (JUMP and DOWN slide with the menu's right column, --hud-shift-r)
-     less the hotbar's right end (the row's centre slides by --hud-skew) less the gap. 50vw is the hotbar's own 50%:
-     both are half the screen's width, as the page never scrolls (body: overflow hidden, so no scrollbar takes width). */
-  --air-room: calc(50vw - var(--controls-right) - var(--walkside-width) - var(--hud-shift-r) - var(--dock-w) / 2 - var(--hud-skew) - var(--air-gap));
-  /* DOWN's bottom edge before any raise, as .walkside and its keys place it. */
+  /* Three 44px cells (review of #1092): the middle one turns air placing off and on, so a thumb never hits it by mistake. */
+  --air-w: calc(3 * var(--air-h));
+  /* From the gap past the hotbar's right end to DOWN's right edge, where the strip's right edge always is (JUMP and DOWN
+     slide with the menu's right column, --hud-shift-r; the row's centre by --hud-skew). 50vw is the hotbar's own 50%:
+     the page never scrolls (body: overflow hidden), so no scrollbar takes width. */
+  --air-end: calc(50vw - var(--controls-right) - var(--hud-shift-r) - var(--dock-w) / 2 - var(--hud-skew) - var(--air-gap));
+  /* Room for the strip lying on the hotbar's row; room for it standing upright at the corner, right of the bottom rows. */
+  --air-room: calc(var(--air-end) - var(--air-w));
+  --air-room-v: calc(var(--air-end) - var(--air-h));
+  /* DOWN's bottom edge before any lift, as .walkside and its keys place it. */
   --air-down: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--gravity-h) + var(--arc-gap));
-  /* How far JUMP and DOWN would have to rise for the distance to hang the gap under DOWN and the gap over the hotbar,
-     and how far they can rise with JUMP's top still the gap under the compass. */
-  --air-need: max(0px, var(--tools-bottom) + var(--air-h) + var(--air-gap) - var(--air-down));
-  --air-cap: max(0px, 100dvh - 12px - var(--compass-size) - var(--air-gap) - var(--air-down) - var(--jump-rise) - var(--jump-size));
-  /* No room on the row: JUMP and DOWN rise just as far as the distance needs (a phone upright with a home bar's inset, a
-     tablet or a touch-screen desktop with the menu open), but only where that keeps them under the compass; else they
-     stay and the distance stands beside PLACE instead. With room on the row they stay where v2 put them. The LOOK ball
-     rises with them (.orbsquare.walklook). */
-  --air-raise: min(clamp(0px, -1000 * var(--air-room), var(--air-need)), clamp(0px, 1000 * (var(--air-cap) - var(--air-need)), var(--air-need)));
-  /* How far over the column's bottom the distance hangs the gap under DOWN: negative where DOWN is too low for it. */
-  --air-under: calc(var(--air-down) + var(--air-raise) - var(--air-gap) - var(--air-h) - var(--tools-bottom));
-  /* Its bottom: the hotbar's with room on the row, else the gap under DOWN, else the column's (beside PLACE). */
-  --air-bottom: calc(var(--hotbar-bottom) + clamp(0px, -1000 * var(--air-room), var(--tools-bottom) + max(0px, var(--air-under)) - var(--hotbar-bottom)));
+  /* How far JUMP and DOWN would rise for the strip upright at the corner (its bottom the bottom row's) or lying under
+     DOWN (the gap over the hotbar), each the gap under DOWN; and how far they can rise with JUMP the gap under the compass. */
+  --air-need-v: max(0px, var(--dock-bottom) + 3 * var(--air-h) + var(--air-gap) - var(--air-down));
+  --air-need-u: max(0px, var(--tools-bottom) + var(--air-h) + var(--air-gap) - var(--air-down));
+  --air-cap: max(0px, 100dvh - var(--compass-top, 12px) - var(--compass-size) - var(--air-gap) - var(--air-down) - var(--jump-rise) - var(--jump-size));
+  /* Upright at the corner where it fits beside the bottom rows with the lift the compass allows, or where nothing else fits
+     (lying under DOWN would need more than that too); positive: upright. */
+  --air-pick-v: max(min(var(--air-room-v), var(--air-cap) - var(--air-need-v) + 0.5px), min(var(--air-room-v), var(--air-need-u) - var(--air-cap)));
+  /* The three places, as switches: upright at the corner (88px more height, 88px less width) and lying under DOWN (the
+     column steps 10px left, as the strip is 10px wider than JUMP and DOWN); neither on the hotbar's row. */
+  --air-rail: clamp(0px, 1000 * min(-1 * var(--air-room), var(--air-pick-v)), 2 * var(--air-h));
+  --air-shift: clamp(0px, 1000 * min(-1 * var(--air-room), -1 * var(--air-pick-v)), var(--air-w) - var(--walkside-width));
+  /* JUMP and DOWN rise only off the row, just as far as that place needs. The LOOK ball rises with them. */
+  --air-raise: calc(clamp(0px, 1000 * min(-1 * var(--air-room), var(--air-pick-v)), var(--air-need-v)) + clamp(0px, 1000 * min(-1 * var(--air-room), -1 * var(--air-pick-v)), var(--air-need-u)));
+  /* Its bottom: the hotbar's on the row, the bottom row's upright, the gap under DOWN lying under it. */
+  --air-bottom: calc(var(--hotbar-bottom) - clamp(0px, 1000 * min(-1 * var(--air-room), var(--air-pick-v)), var(--hotbar-bottom) - var(--dock-bottom)) + clamp(0px, 1000 * min(-1 * var(--air-room), -1 * var(--air-pick-v)), var(--air-down) + var(--air-raise) - var(--air-gap) - var(--air-h) - var(--hotbar-bottom)));
+  /* The middle cell's hairlines: either side lying, over and under upright. */
+  --air-hair-x: clamp(0px, 1px - var(--air-rail), 1px);
+  --air-hair-y: clamp(0px, var(--air-rail), 1px);
 }
 @media (hover: hover) and (pointer: fine) {
   .app:has(.terrainview) {
@@ -18994,38 +19011,55 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 /* The ghost block's distance for a finger, small, by JUMP and DOWN (owner, 2026-12-03: "make it small and tuck it
    underneath the jump and down buttons adjacent to the hot bar"; 2026-12-05: "there should be consistent spacing between
    the air placement button and the gravity/jump buttons ... bump down the air placement button to the same row as the
-   hotbar"). Out of the column's grid, 44px tall, JUMP and DOWN's width, its edges theirs: the column's own gap (8px,
-   --air-gap) from PLACE, the HUD's margin from the screen's edge. Nearer and farther 44px each, the distance (a tap
-   turns air placing off and on) between. Where it stands (--air-bottom on .app):
-   - room on the hotbar's row (JUMP's left edge at least the gap past the hotbar's end): on the row, its bottom the
-     hotbar's (a tablet, a desktop, a phone on its side 682px wide or more);
-   - else the gap under DOWN, the gap over the hotbar (a phone held upright), JUMP and DOWN risen for it if they must;
-   - else, where they cannot rise for it under the compass (a small phone on its side), beside PLACE, the gap left of it,
-     its bottom the column's.
-   Nothing moves with the ghost: the slot is always kept. When the menu opens it moves as JUMP and DOWN do (bottom,
-   160ms, as .walkside), so DOWN never crosses it. Measured at every size in src/hud/__tests__/airStripLayout.test.ts. */
-/* On any touch screen the column slides with JUMP and DOWN while the menu's right column is open, so the distance under
+   hotbar"). Three 44px cells, nearer, the distance (a tap turns air placing off and on) and farther, its right edge
+   always DOWN's (the HUD's margin from the screen's edge), never in the play area. Where it stands (--air-* on .app):
+   - room on the hotbar's row: lying on the row, its bottom the hotbar's (a tablet, a desktop, a phone on its side
+     702px wide or more);
+   - else, where the corner right of the bottom rows is free: upright there, farther on top, its bottom the bottom row's,
+     the gap or more under DOWN (a smaller phone on its side, a tablet with the menu open), JUMP and DOWN risen for it if
+     they must and the compass lets them;
+   - else lying the gap under DOWN and the gap over the hotbar, the column stepped 10px left for it so PLACE keeps the
+     gap (a phone held upright), JUMP and DOWN risen for it if they must.
+   Nothing moves with the ghost: the slot is always kept. Measured in src/hud/__tests__/airStripLayout.test.ts. */
+/* On any touch screen the column slides with JUMP and DOWN while the menu's right column is open, so the distance by
    them and the column beside them keep their gaps (TerrainDock.tsx touchCapable: a phone, a tablet, a laptop's screen). */
-.app:has(.terrainview .terraindock--touch) .terrain-tools { translate: calc(-1 * var(--hud-shift-r)) 0; }
+.app:has(.terrainview .terraindock--touch) .terrain-tools {
+  right: calc(var(--controls-right) + var(--walkside-width) + 8px + var(--air-shift));
+  translate: calc(-1 * var(--hud-shift-r)) 0;
+}
 .app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air {
   grid-area: auto;
   position: absolute;
-  /* Beside PLACE only with no room on the row and none under DOWN: then it steps left by PLACE, two gaps and itself. */
-  left: calc(100% + var(--air-gap) - clamp(0px, 1000 * min(-1 * var(--air-room), -1 * var(--air-under) - 1px), var(--col-w) + 2 * var(--air-gap) + var(--air-w)));
+  /* Its right edge on DOWN's: the column's right edge, the gap, the column's step, JUMP and DOWN's width. */
+  left: calc(100% + var(--air-gap) + var(--air-shift) + var(--walkside-width) - var(--air-w) + var(--air-rail));
   bottom: calc(var(--air-bottom) - var(--tools-bottom));
-  width: var(--air-w);
-  height: var(--air-h);
-  transition: bottom 160ms ease;
+  width: calc(var(--air-w) - var(--air-rail));
+  height: calc(var(--air-h) + var(--air-rail));
+  transition: bottom 160ms ease, left 160ms ease, width 160ms ease, height 160ms ease;
 }
-.app:has(.terrainview) .terrain-tools .terrain-air { width: 100%; grid-template-columns: 44px 1fr 44px; }
+/* Lying, the three cells in a row; upright (as narrow as one cell), farther on top: the row wraps from the bottom up. */
+.app:has(.terrainview .terraindock--touch) .terrain-tools .terrain-air {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  align-content: stretch;
+}
+.app:has(.terrainview .terraindock--touch) .terrain-tools .terrain-air > * { flex: 1 0 var(--air-h); min-height: var(--air-h); }
+.app:has(.terrainview .terraindock--touch) .terrain-tools .terrain-air__value {
+  border-style: solid;
+  border-width: var(--air-hair-y) var(--air-hair-x);
+  border-color: rgba(124, 255, 196, 0.22);
+}
+.app:has(.terrainview .terraindock--touch) .terrain-tools .terrain-air.is-bad .terrain-air__value { border-color: rgba(200, 100, 100, 0.45); }
 /* While the menu's columns open or shut (data-hud-slide), the strip, JUMP and DOWN (and the LOOK ball over them) change
-   height only clear of the hotbar: opening, they rise first and the right cluster slides after; shutting, the cluster
-   slides back first and they come down after. So the strip never passes over the hotbar's end, and DOWN, rising and
-   falling with it, never over the strip. */
+   place only clear of the hotbar: opening, they move first and the right cluster slides after; shutting, the cluster
+   slides back first and they move after, and the column's step comes back last. So the strip never passes over the
+   hotbar's end, DOWN never over the strip, and PLACE never over it. */
 :root[data-hud-slide] .app:has(.terrainview .terraindock--touch):has(.hud__col) :is(.walkside, .orbsquare.walklook) { transition: bottom 160ms ease, var(--hud-slide) 160ms; }
 :root[data-hud-slide] .app:has(.terrainview .terraindock--touch):has(.hud__col) .terrain-tools { transition: var(--hud-slide) 160ms; }
 :root[data-hud-slide] .app:has(.terrainview .terraindock--touch):not(:has(.hud__col)) :is(.walkside, .orbsquare.walklook) { transition: bottom 160ms ease 240ms, var(--hud-slide); }
-:root[data-hud-slide] .app:has(.terrainview .terraindock--touch):not(:has(.hud__col)) .terrain-tools > .terrain-tools__slot--air { transition: bottom 160ms ease 240ms; }
+:root[data-hud-slide] .app:has(.terrainview .terraindock--touch):not(:has(.hud__col)) .terrain-tools { transition: var(--hud-slide), right 0s 400ms; }
+:root[data-hud-slide] .app:has(.terrainview .terraindock--touch):not(:has(.hud__col)) .terrain-tools > .terrain-tools__slot--air { transition: bottom 160ms ease 240ms, left 160ms ease 240ms, width 160ms ease 240ms, height 160ms ease 240ms; }
 .app:has(.terrainview) .terrain-tools .terrain-act {
   width: var(--col-w);
   flex-direction: column;

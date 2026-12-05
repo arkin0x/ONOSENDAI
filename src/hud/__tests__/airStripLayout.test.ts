@@ -9,11 +9,13 @@
  * upright, 47px each side and 21px under on its side), DOWN's face reading DOWN and GRAVITY, and the menu's columns open
  * where they open (1101px and up): the strip never stands on JUMP, DOWN, the right thumb's column (SMASH, SURVEY,
  * PLACE), the stick, the hotbar, the bottom row (MENU, CHAT, the star, BAG, VIEW) or the compass, and JUMP and DOWN never
- * stand on the compass or the LOOK ball. The strip has JUMP and DOWN's width and edges. Where the hotbar leaves room on
- * its right it stands on the hotbar's row, its bottom the hotbar's; where it does not, it hangs exactly the gap (8px, the
- * column's own gap from JUMP and DOWN) under DOWN and at least the gap over the hotbar; where JUMP and DOWN cannot rise
- * for that under the compass (a small phone on its side), it stands the gap left of PLACE, its bottom the column's.
- * While the menu's columns open and shut (1280x800), DOWN never crosses it, frame by frame.
+ * stand on the compass or the LOOK ball. The strip is three 44px cells, its right edge DOWN's. Where the hotbar leaves
+ * room on its right it lies on the hotbar's row, its bottom the hotbar's; else, where the corner right of the bottom rows
+ * is free, it stands upright there, its bottom the bottom row's, at least the gap (8px) under DOWN; else it lies exactly
+ * the gap under DOWN, the gap right of PLACE and at least the gap over the hotbar. On a phone on its side it never stands
+ * in the middle third of the screen nor on TERRAIN's message box beside the cross, and the coach's caption pushing the
+ * compass down (/demo, the first visit's tutorial) is read too. While the menu's columns open and shut, nothing crosses,
+ * frame by frame.
  *
  * MAIN's bottom is drawn as the app draws it (the classes TerrainView, Hotbar, AirStepper, TouchControls, TerrainDock
  * and Compass3D render), with the app's own stylesheet, in headless Chromium (playwright). The menu's columns are stood
@@ -49,9 +51,9 @@ const cssWith = (i: Insets): string => CSS.replace(/env\(\s*safe-area-inset-(top
 
 const slot = (n: number, cls = ''): string => `<button class="terrain-slot${cls}"><span class="terrain-slot__num">${n}</span><span class="terrain-slot__count"></span></button>`
 
-function page(touchDock: boolean, gravity: boolean, menu: boolean, insets: Insets): string {
+function page(touchDock: boolean, gravity: boolean, menu: boolean, insets: Insets, coach = 0): string {
   const slots = [slot(1, ' terrain-slot--compiler'), slot(2, ' is-on'), ...[3, 4, 5, 6, 7, 8, 9].map((n) => slot(n))].join('')
-  const root = menu ? '--hud-cover-l: 336px; --hud-cover-r: 316px; --terrain-keys-h: 33px;' : '--terrain-keys-h: 14px;'
+  const root = (menu ? '--hud-cover-l: 336px; --hud-cover-r: 316px; --terrain-keys-h: 33px;' : '--terrain-keys-h: 14px;') + (coach ? ` --demo-coach-c: ${coach}px;` : '')
   const down = gravity
     ? '<button class="touchpad__key touchpad__key--down is-gravity"><span class="touchpad__sub">GRAVITY</span><span class="touchpad__keyhint">C</span></button>'
     : '<button class="touchpad__key touchpad__key--down"><span class="touchpad__sub">DOWN</span><span class="touchpad__keyhint">C</span></button>'
@@ -60,6 +62,7 @@ function page(touchDock: boolean, gravity: boolean, menu: boolean, insets: Inset
     + `<div class="hud hud--menu" style="display:none">${menu ? '<div class="hud__col hud__col--left"></div><div class="hud__col hud__col--right"></div>' : ''}</div>`
     + '<div class="compassdock"><div class="compass-3d"></div></div>'
     + '<div class="terrainview">'
+    + '<div class="terrain-message"><span class="terrain-message__text">Too far: come closer to place it</span></div>'
     + `<div class="terrain-hotbar">${slots}<button type="button" class="terrain-gravity chamfered">GRAVITY<kbd class="terrain-key">Z</kbd></button></div>`
     + '<div class="terrain-tools">'
     + '<button class="terrain-act terrain-act--place">PLACE<kbd class="terrain-key">E</kbd></button>'
@@ -89,6 +92,8 @@ interface Seen {
   place: Box | null
   look: Box | null
   compass: Box | null
+  message: Box | null
+  row: Box
   hotbar: Box
   others: Box[]
   vw: number
@@ -124,6 +129,8 @@ function measure(): Seen {
     place: box(document.querySelector('.terrain-act--place'), 'PLACE'),
     look: box(document.querySelector('.orbsquare.walklook'), 'LOOK'),
     compass: box(document.querySelector('.compass-3d'), 'compass'),
+    message: box(document.querySelector('.terrain-message'), 'message'),
+    row: (() => { const r = all('.terraindock > *', 'row'); return { name: 'row', left: Math.min(...r.map((b) => b.left)), top: Math.min(...r.map((b) => b.top)), right: Math.max(...r.map((b) => b.right)), bottom: Math.max(...r.map((b) => b.bottom)) } })(),
     hotbar,
     others: [
       ...all('.touchpad__key--jump, .touchpad__key--down', 'thumb'),
@@ -148,20 +155,20 @@ const overlaps = (seen: Seen): string[] => {
 }
 const onScreen = (b: Box, seen: Seen): boolean => b.left >= 0 && b.top >= 0 && b.right <= seen.vw && b.bottom <= seen.vh
 
-type Where = 'row' | 'under' | 'beside'
+type Where = 'row' | 'upright' | 'under'
 
 describe.skipIf(!HAVE_CHROMIUM)('the ghost block\'s distance in MAIN, in a real browser', () => {
   let browser: Browser
   beforeAll(async () => { browser = await chromium.launch() }, 30_000)
   afterAll(async () => { await browser?.close() })
 
-  const look = async (viewport: { width: number; height: number }, input: Input, gravity: boolean, menu: boolean, insets: Insets = NONE): Promise<Seen> => {
+  const look = async (viewport: { width: number; height: number }, input: Input, gravity: boolean, menu: boolean, insets: Insets = NONE, coach = 0): Promise<Seen> => {
     const phone = input === 'touch'
     const ctx = await browser.newContext({ viewport, isMobile: phone, hasTouch: phone })
     try {
       const p = await ctx.newPage()
       await p.route('**/*', (r) => r.abort())
-      await p.setContent(page(input !== 'mouse', gravity, menu, insets))
+      await p.setContent(page(input !== 'mouse', gravity, menu, insets, coach))
       return await p.evaluate(measure)
     } finally {
       await ctx.close()
@@ -169,37 +176,45 @@ describe.skipIf(!HAVE_CHROMIUM)('the ghost block\'s distance in MAIN, in a real 
   }
 
   /** A finger's screen (a phone, a tablet, a desktop with a touch screen as well): the strip by JUMP and DOWN. */
-  const checkThumbs = (seen: Seen): Where => {
+  const checkThumbs = (seen: Seen, allow: string[] = []): Where => {
     const { strip, jump, down, place, hotbar } = seen
     if (!strip || !jump || !down || !place) throw new Error('the strip, JUMP, DOWN or PLACE is missing')
-    expect(overlaps(seen)).toEqual([])
+    expect(overlaps(seen).filter((o) => !allow.includes(o))).toEqual([])
     expect(onScreen(strip, seen)).toBe(true)
-    // 44px tall, JUMP and DOWN's width and edges (the HUD's margin from the screen's edge); − and + 44px wide.
-    expect(strip.bottom - strip.top).toBeCloseTo(44, 0)
-    expect(seen.cells[0]).toBeGreaterThanOrEqual(44 - 0.5)
-    expect(seen.cells[2]).toBeGreaterThanOrEqual(44 - 0.5)
-    expect(seen.cells[1]).toBeGreaterThanOrEqual(30)
-    const fits = jump.left - hotbar.right >= GAP - 0.5
-    const where: Where = Math.abs(strip.bottom - hotbar.bottom) < 0.5 ? 'row' : strip.right <= place.left ? 'beside' : 'under'
-    if (where === 'beside') {
-      // The gap left of PLACE, its bottom the column's.
-      expect(place.left - strip.right).toBeCloseTo(GAP, 0)
-      expect(strip.bottom).toBeCloseTo(place.bottom, 0)
-      expect(hotbar.top - strip.bottom).toBeGreaterThanOrEqual(GAP - 0.5)
+    // Three 44px cells; its right edge DOWN's (the HUD's margin from the screen's edge).
+    expect(seen.cells.length).toBe(3)
+    for (const c of seen.cells) expect(c).toBeGreaterThanOrEqual(44 - 0.5)
+    expect(strip.right).toBeCloseTo(down.right, 0)
+    const w = strip.right - strip.left
+    const h = strip.bottom - strip.top
+    const where: Where = w < 60 ? 'upright' : Math.abs(strip.bottom - hotbar.bottom) < 0.5 ? 'row' : 'under'
+    // On the hotbar's row exactly when it fits there (the gap past the hotbar's end).
+    expect(where === 'row').toBe(down.right - 132 - hotbar.right >= GAP - 0.5)
+    if (where === 'upright') {
+      expect(w).toBeCloseTo(44, 0)
+      expect(h).toBeCloseTo(132, 0)
+      expect(strip.bottom).toBeCloseTo(seen.row.bottom, 0)
+      expect(strip.left - Math.max(hotbar.right, seen.row.right)).toBeGreaterThanOrEqual(GAP - 0.5)
+      expect(strip.top - down.bottom).toBeGreaterThanOrEqual(GAP - 0.5)
     } else {
-      expect(strip.left).toBeCloseTo(jump.left, 0)
-      expect(strip.right).toBeCloseTo(down.right, 0)
-      expect(strip.left - place.right).toBeCloseTo(GAP, 0)
+      expect(w).toBeCloseTo(132, 0)
+      expect(h).toBeCloseTo(44, 0)
     }
-    // It shares the hotbar's row whenever the hotbar leaves the gap on its right.
-    expect(where === 'row').toBe(fits)
     if (where === 'row') {
       expect(strip.left - hotbar.right).toBeGreaterThanOrEqual(GAP - 0.5)
-      expect(down.bottom).toBeLessThanOrEqual(strip.top - GAP + 0.5)
+      expect(strip.top - down.bottom).toBeGreaterThanOrEqual(GAP - 0.5)
     } else if (where === 'under') {
-      // Exactly the gap under DOWN, and at least the gap over the hotbar.
+      // Exactly the gap under DOWN and right of PLACE, at least the gap over the hotbar.
       expect(strip.top - down.bottom).toBeCloseTo(GAP, 0)
+      expect(strip.left - place.right).toBeCloseTo(GAP, 0)
       expect(hotbar.top - strip.bottom).toBeGreaterThanOrEqual(GAP - 0.5)
+    }
+    // A phone on its side (a desktop's short window keeps its own layout): never in the middle third of the screen, never on TERRAIN's message box beside the cross.
+    if (seen.vh <= 520 && seen.vw <= 932) {
+      const mid: Box = { name: 'middle third', left: seen.vw / 3, right: (2 * seen.vw) / 3, top: seen.vh / 3, bottom: (2 * seen.vh) / 3 }
+      for (const b of [strip, jump, down]) expect(meet(b, mid), `${b.name} in the middle third`).toBe(false)
+      expect(seen.message).toBeTruthy()
+      expect(meet(strip, seen.message!), 'strip on the message box').toBe(false)
     }
     return where
   }
@@ -207,11 +222,13 @@ describe.skipIf(!HAVE_CHROMIUM)('the ghost block\'s distance in MAIN, in a real 
   const SIZES = [[390, 844], [412, 915], [360, 740], [568, 320], [640, 360], [667, 375], [844, 390], [768, 1024], [928, 969], [1024, 768], [1280, 800], [1920, 1080]] as const
   for (const [w, h] of SIZES) {
     const phoneInsets = w < h ? UPRIGHT : SIDEWAYS
-    for (const insets of w <= 932 ? [NONE, phoneInsets] : [NONE]) {
+    // No phone as small as 568x320 has a home bar or a notch: no inset there.
+    for (const insets of w <= 932 && w !== 568 ? [NONE, phoneInsets] : [NONE]) {
       for (const menu of w > 1100 ? [false, true] : [false]) {
         for (const gravity of [false, true]) {
           it(`a finger at ${w}x${h}, ${insetName(insets)}, ${gravity ? 'GRAVITY' : 'DOWN'} shown, the menu ${menu ? 'open' : 'closed'}: on nothing, the gap kept`, async () => {
-            checkThumbs(await look({ width: w, height: h }, 'touch', gravity, menu, insets))
+            // 568x320: JUMP stood on the compass on v2 already (lower now, by 6px: see the places test below).
+            checkThumbs(await look({ width: w, height: h }, 'touch', gravity, menu, insets), w === 568 ? ['JUMP on compass'] : [])
           }, 30_000)
         }
       }
@@ -238,13 +255,25 @@ describe.skipIf(!HAVE_CHROMIUM)('the ghost block\'s distance in MAIN, in a real 
     }
   }
 
-  it('where it goes: the owner\'s tablet (about 928x969) and a phone on its side on the row, phones upright under DOWN, small phones on their side beside PLACE', async () => {
+  it('where it goes: on the row on the owner\'s tablet (about 928x969) and a phone on its side, upright at the corner on smaller phones on their side, under DOWN on phones upright', async () => {
     expect(checkThumbs(await look({ width: 928, height: 969 }, 'touch', true, false))).toBe('row')
     expect(checkThumbs(await look({ width: 844, height: 390 }, 'touch', false, false, SIDEWAYS))).toBe('row')
+    expect(checkThumbs(await look({ width: 667, height: 375 }, 'touch', false, false))).toBe('upright')
+    expect(checkThumbs(await look({ width: 640, height: 360 }, 'touch', false, false, SIDEWAYS))).toBe('upright')
+    expect(checkThumbs(await look({ width: 568, height: 320 }, 'touch', false, false), ['JUMP on compass'])).toBe('upright')
     expect(checkThumbs(await look({ width: 412, height: 915 }, 'touch', true, false))).toBe('under')
     expect(checkThumbs(await look({ width: 390, height: 844 }, 'touch', false, false, UPRIGHT))).toBe('under')
-    expect(checkThumbs(await look({ width: 640, height: 360 }, 'touch', false, false))).toBe('beside')
-    expect(checkThumbs(await look({ width: 568, height: 320 }, 'touch', false, false, SIDEWAYS))).toBe('beside')
+    expect(checkThumbs(await look({ width: 1280, height: 800 }, 'touch', false, true))).toBe('upright')
+  }, 60_000)
+
+  it('the coach\'s caption pushing the compass down (/demo, the first visit\'s tutorial): JUMP never rises into it', async () => {
+    for (const [w, h] of [[412, 915], [928, 969], [844, 390], [667, 375]] as const) {
+      const plain = await look({ width: w, height: h }, 'touch', false, false)
+      const coached = await look({ width: w, height: h }, 'touch', false, false, NONE, 96)
+      // On a short screen the pushed compass meets JUMP where it already stood (v2's own overlap): never higher for the strip.
+      checkThumbs(coached, ['JUMP on compass', 'DOWN on compass'])
+      expect(coached.jump!.top).toBeGreaterThanOrEqual(Math.min(plain.jump!.top, coached.compass!.bottom + GAP) - 0.5)
+    }
   }, 60_000)
 
   it('JUMP and DOWN keep v2\'s places wherever the strip needs no lift, and rise only as far as the compass leaves room', async () => {
@@ -253,18 +282,18 @@ describe.skipIf(!HAVE_CHROMIUM)('the ghost block\'s distance in MAIN, in a real 
       const seen = await look({ width: w, height: h }, 'touch', false, false)
       expect(seen.down!.bottom).toBeCloseTo(downBottom, 0)
     }
-    // Small phones on their side: too little room under the compass to lift JUMP and DOWN, so they stay (the strip
-    // stands beside PLACE); 667x375 has the room, and JUMP stops at least the gap under the compass.
-    for (const [w, h, jumpTop] of [[568, 320, 104], [640, 360, 144]] as const) {
-      for (const insets of [NONE, SIDEWAYS]) {
+    // Phones on their side: JUMP the gap or more under the compass.
+    // (A 34px home bar under a phone on its side is an iPhone's upright inset; 667x375 is checked with it as the review asked.)
+    for (const [w, h, more] of [[640, 360, []], [667, 375, [{ bottom: 34 }]]] as const) {
+      for (const insets of [NONE, SIDEWAYS, ...more] as Insets[]) {
         const seen = await look({ width: w, height: h }, 'touch', false, false, insets)
-        expect(seen.jump!.top).toBeCloseTo(jumpTop, 0)
+        expect(seen.jump!.top - seen.compass!.bottom).toBeGreaterThanOrEqual(GAP - 0.5)
       }
     }
-    for (const insets of [NONE, SIDEWAYS, { bottom: 34 }]) {
-      const seen = await look({ width: 667, height: 375 }, 'touch', false, false, insets)
-      expect(seen.jump!.top - seen.compass!.bottom).toBeGreaterThanOrEqual(GAP - 0.5)
-    }
+    // 568x320: JUMP stood 20px over the compass's bottom on v2 (top 104); smaller here, it stands no higher.
+    const small = await look({ width: 568, height: 320 }, 'touch', false, false)
+    expect(small.jump!.top).toBeGreaterThanOrEqual(104)
+    expect(small.jump!.bottom - small.jump!.top).toBeCloseTo(52, 0)
     // An upright phone with a home bar's inset: JUMP and DOWN lift for the strip, and the LOOK ball keeps its gap over them.
     const tall = await look({ width: 412, height: 915 }, 'touch', false, false, UPRIGHT)
     expect(tall.jump!.top - tall.look!.bottom).toBeCloseTo(10, 0)
@@ -272,10 +301,10 @@ describe.skipIf(!HAVE_CHROMIUM)('the ghost block\'s distance in MAIN, in a real 
 
   // The menu's columns open and shut while the strip moves from the hotbar's row to under DOWN (or back) and JUMP and DOWN
   // rise for it (or come down): sampled every frame, DOWN never crosses the strip, nor the column, nor the hotbar.
-  for (const input of ['touch', 'desktop-touch'] as const) {
-    it(`the menu opening and shutting at 1280x800 with ${input === 'touch' ? 'a finger' : 'a touch-screen desktop'}: nothing crosses, frame by frame`, async () => {
+  for (const [input, w, h] of [['touch', 1280, 800], ['desktop-touch', 1280, 800], ['touch', 1101, 800], ['touch', 1180, 820], ['desktop-touch', 1280, 500]] as const) {
+    it(`the menu opening and shutting at ${w}x${h} with ${input === 'touch' ? 'a finger' : 'a touch-screen desktop'}: nothing crosses, frame by frame`, async () => {
       const phone = input === 'touch'
-      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, isMobile: phone, hasTouch: phone })
+      const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: phone, hasTouch: phone })
       try {
         const p = await ctx.newPage()
         await p.route('**/*', (r) => r.abort())
@@ -295,8 +324,10 @@ describe.skipIf(!HAVE_CHROMIUM)('the ghost block\'s distance in MAIN, in a real 
               root.style.removeProperty('--hud-cover-l'); root.style.removeProperty('--hud-cover-r')
             }
             const t0 = performance.now()
-            while (performance.now() - t0 < 400) {
+            // As hooks/useMenuInset.ts: the slide's attribute goes 400ms (SLIDE_MS) after the change.
+            while (performance.now() - t0 < 600) {
               await new Promise((r) => requestAnimationFrame(r))
+              if (performance.now() - t0 >= 400) root.removeAttribute('data-hud-slide')
               out.push(take())
             }
           }

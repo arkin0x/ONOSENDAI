@@ -69,7 +69,7 @@ import { useBuilder } from '../../store/useBuilder'
 import { useStash } from '../../hud/stash'
 import { useCyberspace } from '../../store/useCyberspace'
 import { TerrainView } from '../TerrainView'
-import { LINE_CLEAR, planLine } from '../HudLine'
+import { LINE_CLEAR, planLine, type LineSpot } from '../HudLine'
 
 const shardEntry: HeldEntry = { kind: 'shard', id: 'lantern-1', name: 'Lantern' }
 const seedEntry: HeldEntry = { kind: 'seed', id: 'winter star' }
@@ -375,7 +375,7 @@ describe('where Too close to you shows (review of #1135)', () => {
       expect(m.all().some((h) => String(h.props.className ?? '').includes('terrain-message'))).toBe(false)
       // The line stands over the hotbar: a hotbar 99px up on a 915px phone puts it 8px over that, its top edge well
       // under the cut (hudLineLayout.test.tsx measures it over the real controls).
-      const spot = planLine({ vw: 412, vh: 915 }, { left: 0, top: 816, right: 412, bottom: 915 }, [], null, [], [], { nat: 120, oneLine: 28, lh: 16, pad: 28 })!
+      const spot = planLine({ vw: 412, vh: 915 }, { left: 0, top: 816, right: 412, bottom: 915 }, [], null, [], [], { nat: 120, oneLine: 28, lh: 16, pad: 28 }) as LineSpot
       expect(spot.top + 28).toBe(816 - 8)
       expect(spot.top).toBeGreaterThanOrEqual(915 / 2 + LINE_CLEAR)
     } finally {

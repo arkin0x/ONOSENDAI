@@ -4,8 +4,8 @@
  * a 360x800 phone with the first visit's steps, a 412x915 phone and a 1280x800 desktop with the placing cards up. The
  * line's own code picks its spot (planLine and readLine, run as they are in the page); then, for one line of words and
  * for two, the drawn words cover no control and their top edge stands at least LINE_CLEAR below the screen's middle
- * (on a phone on its side, where nothing fits there, LINE_CLEAR beside the cross).
- * With the cards up and no room round them it may stand inside the deck's top, drawn over it.
+ * (on a phone on its side, where nothing fits there, LINE_CLEAR beside the cross), never on the cards, and show whole.
+ * With the cards up and no room outside them the words are held; the cards close, and they are placed then.
  *
  * Nothing is fetched: the page is set from a string. With HUDLINE_SHOTS=1 each case is also saved as a picture
  * (onosendai/main-place/shots/line-*.png). Skipped, saying so, where Playwright's Chromium is not installed.
@@ -109,7 +109,7 @@ beforeAll(async () => {
 }, 90_000)
 afterAll(async () => { await browser?.close() })
 
-type Placed = { spot: unknown; steady: boolean; words: string; text: [number, number, number, number]; under: string[]; over: boolean; overDeck: boolean; deck: [number, number, number, number] | null; z: number; vh: number }
+type Placed = { spot: unknown; steady: boolean; words: string; text: [number, number, number, number]; under: string[]; overDeck: boolean; held: boolean; whole: boolean; vh: number }
 
 async function place(scene: string, w: number, h: number, touch: boolean, shot: string | null): Promise<Placed[]> {
   const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
@@ -126,66 +126,50 @@ async function place(scene: string, w: number, h: number, touch: boolean, shot: 
       app.insertAdjacentHTML('beforeend', html)
       const line = app.querySelector('.hudline') as HTMLElement
       const probe = line.querySelector('.hudline__probe') as HTMLElement
-      const w = window as unknown as { __plan: unknown; __read: (...a: unknown[]) => { left: number; top: number; width: number; over: boolean; yields?: string[]; small?: boolean; lines?: number; tick?: number } | null }
+      type Spot = { left: number; top: number; width: number; yields?: string[]; small?: boolean }
+      const w = window as unknown as { __plan: unknown; __read: (...a: unknown[]) => Spot | 'hold' | null }
       const seen = line.querySelector('.hudline__text:not(.hudline__probe)') as HTMLElement
-      const apply = (): ReturnType<typeof w.__read> => {
+      // As HudLine draws it: at its spot, a size smaller when asked, what it stands on giving way; held, not drawn.
+      const apply = (): Spot | 'hold' | null => {
         const spot = w.__read(document, window, line, probe, w.__plan, sel)
-        if (spot) Object.assign(line.style, { left: `${spot.left}px`, top: `${spot.top}px`, width: `${spot.width}px`, right: 'auto', bottom: 'auto' })
-        line.classList.toggle('hudline--over', !!spot?.over)
-        line.classList.toggle('hudline--small', !!spot?.small)
-        for (const y of ['steps', 'compass', 'title']) line.classList.toggle(`hudline--yield-${y}`, !!spot?.yields?.includes(y))
-        // As HudLine draws it: as many lines as the room holds.
-        seen.innerHTML = ''
-        const inner = document.createElement('span')
-        inner.textContent = words
-        if (spot?.tick) {
-          inner.className = 'hudline__tick'
-          inner.innerHTML = '<span class="hudline__tickwords"></span>'
-          const wordsEl = inner.firstElementChild as HTMLElement
-          wordsEl.textContent = words
-          wordsEl.style.setProperty('--tick-by', `-${spot.tick}px`)
-        } else if (spot?.lines) { inner.className = 'hudline__clamp'; Object.assign(inner.style, { display: '-webkit-box', webkitBoxOrient: 'vertical', webkitLineClamp: String(spot.lines), overflow: 'hidden' }) }
-        seen.append(spot?.lines ? inner : document.createTextNode(words))
+        seen.style.display = spot === 'hold' ? 'none' : ''
+        if (spot && spot !== 'hold') Object.assign(line.style, { left: `${spot.left}px`, top: `${spot.top}px`, width: `${spot.width}px`, right: 'auto', bottom: 'auto' })
+        const at = spot && spot !== 'hold' ? spot : null
+        line.classList.toggle('hudline--small', !!at?.small)
+        for (const y of ['steps', 'compass']) line.classList.toggle(`hudline--yield-${y}`, !!at?.yields?.includes(y))
         return spot
       }
+      const shown = (n: Element): boolean => { const cs = getComputedStyle(n); const r = n.getBoundingClientRect(); return cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0.05 && r.width > 0 && r.height > 0 }
       // Placed, then placed again from where it now stands, as the line measures itself again (it must not drift).
       const first = apply()
-      const spot = apply()
+      let spot = apply()
       const steady = JSON.stringify(first) === JSON.stringify(spot)
-      const text = line.querySelector('.hudline__text:not(.hudline__probe)')!.getBoundingClientRect()
-      const shown = (n: Element): boolean => { const cs = getComputedStyle(n); const r = n.getBoundingClientRect(); return cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0.05 && r.width > 0 && r.height > 0 }
+      // Held while the cards are up: the cards close, and the words are placed (and must show whole).
+      const held = spot === 'hold'
       const deckEl = [...document.querySelectorAll(sel.deck)].find(shown) ?? null
-      const d = deckEl?.getBoundingClientRect() ?? null
+      const put = deckEl ? { parent: deckEl.parentNode!, next: deckEl.nextSibling } : null
+      if (held && deckEl) { deckEl.remove(); spot = apply() }
+      const text = seen.getBoundingClientRect()
+      const whole = seen.scrollHeight <= seen.clientHeight + 1 && seen.scrollWidth <= seen.clientWidth + 1 && text.height > 0
+      const d = held ? null : deckEl?.getBoundingClientRect() ?? null
       const hit = (r: DOMRect, g = 0): boolean => Math.min(text.right, r.right + g) - Math.max(text.left, r.left - g) > 0.5 && Math.min(text.bottom, r.bottom + g) - Math.max(text.top, r.top - g) > 0.5
       const name = (n: Element): string => `${n.getAttribute('aria-label') ?? ((n.textContent ?? '').trim().slice(0, 24) || String(n.getAttribute('class')))} @${Math.round(n.getBoundingClientRect().left)},${Math.round(n.getBoundingClientRect().top)}`
-      // Every control drawn, the hotbar too, with the gap round it (the line never touches one); inside the deck only when
-      // the line is not drawn over it.
-      const under = [...document.querySelectorAll(`${sel.under}, .terrain-hotbar`)].filter((n) => !line.contains(n) && shown(n) && !(spot?.over && deckEl?.contains(n))).filter((n) => hit(n.getBoundingClientRect(), gap))
-        .map(name)
-      // Drawn over the cards: none of what they show is covered (their buttons, words, icons, plates), bar the title row
-      // when it gives way.
-      const titleEl = deckEl?.querySelector('.deploybar__titleline') ?? null
-      if (spot?.over && deckEl) {
-        for (const n of deckEl.querySelectorAll('*')) {
-          const own = n.matches('button, svg, img, .chamfered') || [...n.childNodes].some((c) => c.nodeType === 3 && (c.textContent ?? '').trim() !== '')
-          if (!own || !shown(n) || (n.parentElement?.closest('button, svg') && deckEl.contains(n.parentElement.closest('button, svg')))) continue
-          if (spot.yields?.includes('title') && titleEl?.contains(n)) continue
-          // In the title row's place the cards' own spacing stands for the gap (the row's foot to what is under it).
-          if (hit(n.getBoundingClientRect(), spot.yields?.includes('title') ? 0 : gap)) under.push(`on the cards: ${name(n)}`)
-        }
-      }
-      return {
+      // Every control drawn, the hotbar too, with the gap round it (the line never touches one).
+      const under = [...document.querySelectorAll(`${sel.under}, .terrain-hotbar`)].filter((n) => !line.contains(n) && shown(n)).filter((n) => hit(n.getBoundingClientRect(), gap)).map(name)
+      const result = {
         spot,
         steady,
         words,
         text: [text.left, text.top, text.right, text.bottom] as [number, number, number, number],
         under,
-        over: !!spot?.over,
-        overDeck: !!d && hit(d),
-        deck: d ? [d.left, d.top, d.right, d.bottom] as [number, number, number, number] : null,
-        z: Number(getComputedStyle(line).zIndex) || 0,
+        // Never in or on the cards (their box, with the gap round it).
+        overDeck: !!d && hit(d, gap),
+        held,
+        whole,
         vh: window.innerHeight,
       }
+      if (held && deckEl && put) put.parent.insertBefore(deckEl, put.next)
+      return result
     }, { words, html: lineHtml(words), sel: { under: HUD_LINE_UNDER, deck: HUD_LINE_DECK }, gap: HUD_LINE_GAP - 0.5 }))
     if (shot) await tab.screenshot({ path: `${shot}-${words === ONE ? 'one' : 'two'}.png` })
   }
@@ -193,27 +177,22 @@ async function place(scene: string, w: number, h: number, touch: boolean, shot: 
   return out
 }
 
-/** No control covered, the top edge clear of the cross, on the screen; drawn over the deck only from inside its top. */
+/** No control covered, clear of the cross, on the screen, never on the cards; shown whole. */
 function clear(p: Placed, w: number): void {
   expect(p.under, `${p.words} ${JSON.stringify(p.spot)} text ${p.text.map(Math.round)} on ${JSON.stringify(p.under)}`).toEqual([])
   expect(p.steady, `${p.words}: placed again, it stays`).toBe(true)
+  expect(p.overDeck, `${p.words}: on the cards`).toBe(false)
+  expect(p.whole, `${p.words}: shown whole`).toBe(true)
   const under = p.text[1] >= p.vh / 2 + LINE_CLEAR - 0.5
   // A phone on its side with no room under the cut: beside the cross by as much, as the old line stood (review of #1137),
-  // or with nowhere else, over it by as much.
+  // or with the cards down and nowhere else, over it by as much.
   const beside = p.vh <= 520 && (p.text[0] >= w / 2 + LINE_CLEAR - 0.5 || p.text[2] <= w / 2 - LINE_CLEAR + 0.5 || p.text[3] <= p.vh / 2 - LINE_CLEAR + 0.5)
-  expect(under || beside || (p.over && !!p.deck && p.text[1] >= p.deck[1]), `${p.words}: clear of the cross ${p.text.map(Math.round)}`).toBe(true)
-  // Upright and on a desktop, under the cut; in the cards' title row, never nearer the cross than the cards' own top.
-  if (p.vh > 520) expect(under || (p.over && !!p.deck && p.text[1] >= p.deck[1]), `${p.words}: top edge`).toBe(true)
+  expect(under || beside, `${p.words}: clear of the cross ${p.text.map(Math.round)}`).toBe(true)
+  // Upright and on a desktop, always under the cut, the cards up or not.
+  if (p.vh > 520) expect(under, `${p.words}: top edge`).toBe(true)
   expect(p.text[0]).toBeGreaterThanOrEqual(0)
   expect(p.text[2], `${p.words} ${JSON.stringify(p.spot)} right edge`).toBeLessThanOrEqual(w)
   expect(p.text[3]).toBeLessThanOrEqual(p.vh)
-  if (p.overDeck) {
-    expect(p.over).toBe(true)
-    // Drawn over the cards (z 101).
-    expect(p.z).toBeGreaterThan(101)
-    // In their top: reaching up past it only as far as the cut.
-    expect(p.text[1]).toBeGreaterThanOrEqual(Math.min(p.deck![1], p.vh / 2 + LINE_CLEAR) - 0.5)
-  }
 }
 
 const shotAt = (name: string): string | null => (SHOTS ? `${SHOTS}/line-${name}` : null)
@@ -233,9 +212,12 @@ describe.skipIf(!HAVE_CHROMIUM)('the line over the real controls', () => {
     ['deck', 'deck-1280x800', 1280, 800, false],
   ]
   for (const [scene, name, w, h, touch] of cases) {
-    it(`${name}: covers no control, clear of the cross by ${LINE_CLEAR}px or more`, async () => {
+    it(`${name}: covers no control or card, clear of the cross by ${LINE_CLEAR}px or more, whole`, async () => {
       const placed = await place(scene, w, h, touch, shotAt(name))
       for (const p of placed) clear(p, w)
+      // The crew hint with the cards up on an upright phone: no room outside them, so held, then whole once they close
+      // (review of #1137, round 3).
+      if (scene === 'deck' && w <= 412) expect(placed.find((p) => p.words === TWO)!.held, 'the crew hint held').toBe(true)
     }, 90_000)
   }
 })

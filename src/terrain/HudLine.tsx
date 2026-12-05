@@ -12,18 +12,20 @@
  *     hotbar and its row, a first visit's steps, the placing cards), as near the hotbar's middle as there is room: just
  *     over the hotbar, over the controls over it, or beside them (a phone on its side, LINE_BESIDE from the cross where
  *     there is room). Never touching a control either: every box grown by HUD_LINE_GAP (touching, it reads as that
- *     control's tooltip). Where nothing fits at its size, a size smaller. With the placing cards up and no room round
- *     them, inside the cards clear of all they show, else in their title row's place (the title gives way), a size
- *     smaller if need be, and on one line that cannot hold the words, the words slide along it (review of #1137).
+ *     control's tooltip). Where nothing fits at its size, a size smaller; only then the first visit's steps give way to
+ *     it, and as the very last resort the compass on a phone on its side. With the placing cards up the line stands
+ *     only outside them and under the cut (or beside the cross on a phone on its side); words with no room there are
+ *     held and said when the cards close (review of #1137, round 3: none of them is about the placement, whose own
+ *     errors show on the cards).
  *   - measured again on known events only (review of #1137, round 2: no timer): the words change, the cards come or
  *     go, the steps change, the mode or the pad's fold changes, the window resizes or turns, a control's size changes
  *     (one ResizeObserver), or a control's slide or fade ends (transitionend, animationend).
  *
- * The line is drawn in the app's own layer (a portal to `.app`), over the cards, under the menus and modals; the bag
- * hides it (.app--bag), and so does TERRAIN covered.
+ * The line is drawn in the app's own layer (a portal to `.app`), under the menus and modals; the bag hides it
+ * (.app--bag), and so does TERRAIN covered.
  */
 
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTerrain } from '../store/useTerrain'
 import { useShards } from '../store/useShards'
@@ -41,20 +43,18 @@ export const LINE_CLEAR = 60
  * bottom row, JUMP and DOWN), the hotbar's slots, the walk pad's rest, LOOK, a first visit's steps or the prize strip.
  */
 export const HUD_LINE_UNDER = 'button, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d:not(.compass-3d--hidden)'
-/** The placing cards: the line stands clear of them, or failing that inside their top, drawn over them. */
+/** The placing cards: the line stands clear of them, or waits for them to close. */
 export const HUD_LINE_DECK = '.deploybar'
 /** What the line watches for a change of size while it shows (one ResizeObserver): the bar, the cards, the controls. */
 export const HUD_LINE_WATCH = `.terrain-hotbar, ${HUD_LINE_DECK}, .terrain-hint, .terrain-tools, .walkside, .touchpad, .terraindock, .terrain-viewbar`
 
 export interface LineBox { left: number; top: number; right: number; bottom: number }
 /** What gives way to the line (hidden while it stands there): the first visit's steps, the compass on a short screen. */
-export type LineYield = 'steps' | 'compass' | 'title'
-/**
- * Where the line stands; `over`: inside the deck's top, drawn over it; `yields`: what it stands on, which gives way while
- * it shows; `small`: its words a size smaller (the cards' title row is all there is); `lines`: as many lines as show there;
- * `tick`: on one line that cannot hold them, how far the words slide along to show the rest (px).
- */
-export interface LineSpot { left: number; top: number; width: number; over: boolean; yields?: LineYield[]; small?: boolean; lines?: number; tick?: number }
+export type LineYield = 'steps' | 'compass'
+/** Where the line stands; `yields`: what it stands on, which gives way while it shows; `small`: its words a size smaller. */
+export interface LineSpot { left: number; top: number; width: number; yields?: LineYield[]; small?: boolean }
+/** No room for the words while the placing cards are up: held, and said when they close. */
+export const LINE_HOLD = 'hold' as const
 /** How far beside the cross a line on a phone on its side would rather stand (LINE_CLEAR is the least). */
 export const LINE_BESIDE = 80
 
@@ -65,11 +65,11 @@ export const LINE_BESIDE = 80
  * (`deck`) and what they hold (`inDeck`), as near as can be to just over the middle of `hotbar`. The words wrap to a
  * narrower box when a narrower one fits where the widest does not: `nat` is their width on one line, `oneLine` the
  * box's height then, `lh` a line's height, `pad` the plate's own sides (`small`, `heightAt(w, true)`: the same a size
- * smaller). Every box in the way is grown by `gap`. With no such box: on what may give way to it (`soft`: the first
- * visit's steps, the compass on a short screen; hidden while it shows, `yields`); then the same a size smaller; on a short
- * screen only then, over the cross with its bottom edge `clear` above the middle; else, with the cards up, inside them
- * clear of all they show, else in their title row's place (`over`, drawn over them; see below); else the box that
- * covers least. Null with no hotbar.
+ * smaller). Every box in the way is grown by `gap`. Each try at the words' size, then a size smaller: clear of
+ * everything; where the first visit's steps give way (`soft`, hidden while it shows: `yields`); on a short screen with the
+ * cards down, over the cross with its bottom edge `clear` above the middle; last of all where the compass gives way (a
+ * short screen). With the cards up and none of that, LINE_HOLD: the words wait for the cards to close (never in or over
+ * them, never nearer the cross than the cut). Else the box that covers least. Null with no hotbar.
  */
 export function planLine(
   view: { vw: number; vh: number },
@@ -78,9 +78,9 @@ export function planLine(
   deck: LineBox | null,
   inDeck: readonly LineBox[],
   soft: readonly (LineBox & { kind: LineYield })[],
-  text: { nat: number; oneLine: number; lh: number; pad: number; heightAt?: (w: number, small?: boolean) => number; small?: { oneLine: number; lh: number; nat?: number } },
+  text: { nat: number; oneLine: number; lh: number; pad: number; heightAt?: (w: number, small?: boolean) => number; small?: { oneLine: number; lh: number } },
   opts: { max: number; gap: number; clear: number; short: number; beside: number } = { max: 420, gap: 8, clear: 60, short: 520, beside: 80 },
-): LineSpot | null {
+): LineSpot | typeof LINE_HOLD | null {
   if (!hotbar) return null
   const { vw, vh } = view
   const cx = vw / 2, cy = vh / 2
@@ -141,92 +141,43 @@ export function planLine(
     }
     return { best, least }
   }
-  const first = search([...all, ...soft])
-  const least = first.least
   const spotOf = (f: Found, little: boolean): LineSpot => {
     // What it stands on gives way (touching only, by less than the gap, is not standing on it).
     const yields = [...new Set(soft.filter((o) => hits(f.r, [o], 0) > 0).map((o) => o.kind))]
-    return { left: Math.round(f.r.left), top: Math.round(f.r.top), width: f.w, over: false, ...(yields.length ? { yields } : {}), ...(little ? { small: true } : {}) }
+    return { left: Math.round(f.r.left), top: Math.round(f.r.top), width: f.w, ...(yields.length ? { yields } : {}), ...(little ? { small: true } : {}) }
   }
-  // Clear of everything; else in the place of what may give way to it (the first visit's steps, the compass on a phone on
-  // its side), hidden while the words show; each first at the words' own size, then a size smaller.
-  if (first.best) return spotOf(first.best, false)
-  const freed = (little: boolean): Found | null => (soft.length ? search(all, clearOf, little).best : null)
-  const normalFreed = freed(false)
-  if (normalFreed) return spotOf(normalFreed, false)
-  const smallPlain = search([...all, ...soft], clearOf, true).best
-  if (smallPlain) return spotOf(smallPlain, true)
-  const smallFreed = freed(true)
-  if (smallFreed) return spotOf(smallFreed, true)
-  // A phone on its side with no room under the cross or beside it (long words while the steps and the controls fill
-  // the rest): over the cross, its bottom edge `clear` above the middle, the steps and the compass giving way.
-  if (side) {
+  const steps = soft.filter((o) => o.kind === 'steps')
+  const compass = soft.filter((o) => o.kind === 'compass')
+  // On a phone on its side, with the cards down: over the cross, its bottom edge `clear` above the middle.
+  const high = (r: LineBox): boolean => clearOf(r) || r.bottom <= cy - opts.clear + 0.5
+  // In order, each at the words' size and then a size smaller: clear of everything; where the first visit's steps give
+  // way; (a phone on its side, the cards down) over the cross; and last of all, where the compass gives way.
+  const tries: Array<[readonly LineBox[], (r: LineBox) => boolean]> = [[[...all, ...soft], clearOf]]
+  if (steps.length) tries.push([[...all, ...compass], clearOf])
+  if (side && !deck) tries.push([[...all, ...compass], high])
+  if (compass.length) tries.push([all, clearOf])
+  if (compass.length && side && !deck) tries.push([all, high])
+  let least: (Found & { area: number }) | null = null
+  for (const [i, [boxes, clear]] of tries.entries()) {
     for (const little of [false, true]) {
-      const high = search(all, (r) => clearOf(r) || r.bottom <= cy - opts.clear + 0.5, little).best
-      if (high) return spotOf(high, little)
+      const found = search(boxes, clear, little)
+      if (found.best) return spotOf(found.best, little)
+      if (i === 0 && !little) least = found.least
     }
   }
-  // The cards up and no room round them: inside them, drawn over them, clear of everything else and of what the cards
-  // show (their buttons, title, labels, icons and plates: `inDeck`).
-  if (deck) {
-    const title = soft.find((o) => o.kind === 'title') ?? null
-    const others = [...under, ...soft.filter((o) => o.kind !== 'title')]
-    const inside = (o: LineBox, b: LineBox): boolean => o.left >= b.left - 1 && o.right <= b.right + 1 && o.top >= b.top - 1 && o.bottom <= b.bottom + 1
-    const fits = (r: LineBox, blockers: readonly LineBox[]): boolean => clearOf(r) && hits(r, blockers) === 0
-    for (const w of widths) {
-      const fit = Math.min(w, deck.right - deck.left - 12)
-      if (fit < 60) continue
-      const h = heightAt(fit)
-      for (let top = Math.max(deck.top + 6, edge); top + h <= Math.min(deck.bottom, vh - edge); top += 4) {
-        for (const x0 of [(deck.left + deck.right) / 2 - fit / 2, deck.left + 6, deck.right - 6 - fit]) {
-          const left = Math.max(edge, Math.min(vw - edge - fit, x0))
-          const r = { left, top, right: left + fit, bottom: top + h }
-          if (fits(r, [...others, ...inDeck])) return { left: Math.round(left), top: Math.round(top), width: fit, over: true }
-        }
-      }
-    }
-    // Only the cards' title row: the line in its place (the title gives way while it shows), reaching up from it as far
-    // as the cut allows (or, where the cards themselves stand over the cut, as far as their own top: never nearer the
-    // cross than the cards are), down to the row's foot (the cards' own spacing under it); its words a size smaller if
-    // they do not fit, and as many lines of them as the room holds if even those do not (the whole words kept for the
-    // screen reader and a long press).
-    if (title) {
-      const cards = inDeck.filter((o) => !inside(o, title))
-      const high = Math.max(Math.min(cy + opts.clear, deck.top + 4), edge)
-      const foot = title.bottom
-      // The row's own width (the cards' row may run on past the cards' plate), a little past its ends.
-      const full = Math.max(60, Math.min(vw - 2 * edge, deck.right - deck.left - 12, title.right - title.left + 12))
-      const sizes = [full, ...widths.filter((w) => w < full)]
-      const free = (r: LineBox): boolean => hits(r, others) === 0 && hits(r, cards, 0) === 0
-      let roomiest: { left: number; top: number; width: number; room: number } | null = null
-      for (const little of [false, true]) {
-        for (const w of sizes) {
-          const h = heightAt(w, little)
-          for (const x0 of [title.left - 6, title.right + 6 - w, (title.left + title.right) / 2 - w / 2]) {
-            const left = Math.max(edge, Math.min(vw - edge - w, x0))
-            const r = { left, top: Math.max(high, foot - h), right: left + w, bottom: foot }
-            if (r.top <= foot - h + 0.5 && free(r)) return { left: Math.round(left), top: Math.round(r.top), width: w, over: true, yields: ['title'], ...(little ? { small: true } : {}) }
-            if (little && free({ ...r, top: high }) && (!roomiest || foot - high > roomiest.room || (foot - high === roomiest.room && w > roomiest.width))) roomiest = { left, top: high, width: w, room: foot - high }
-          }
-        }
-      }
-      const at = roomiest ?? { left: Math.max(edge, title.left - 6), top: high, width: full, room: foot - high }
-      const lines = Math.max(1, Math.floor((at.room - (small.oneLine - small.lh)) / small.lh))
-      // One line only: the words slide along it to show the rest, rather than end in an ellipsis.
-      const slide = lines === 1 && small.nat ? Math.ceil(small.nat - at.width) : 0
-      return { left: Math.round(at.left), top: Math.round(Math.max(high, foot - (small.oneLine + (lines - 1) * small.lh))), width: at.width, over: true, yields: ['title'], small: true, lines, ...(slide > 0 ? { tick: slide } : {}) }
-    }
-  }
-  if (least) return { left: Math.round(least.r.left), top: Math.round(least.r.top), width: least.w, over: false }
+  // The cards up and no room outside them under the cut: the words wait for the cards to close.
+  // (Spelt out, not LINE_HOLD: the layout test runs this function alone in a page.)
+  if (deck) return 'hold'
+  if (least) return { left: Math.round(least.r.left), top: Math.round(least.r.top), width: least.w }
   const w = widths[0]!
-  return { left: Math.round(Math.max(edge, home.x - w / 2)), top: Math.round(cy + opts.clear), width: w, over: false }
+  return { left: Math.round(Math.max(edge, home.x - w / 2)), top: Math.round(cy + opts.clear), width: w }
 }
 
 /**
  * The line's spot on this page now: the boxes of what it stands clear of, read from the page (self-contained, as
  * planLine, and run as is by the layout test). `self` is the line itself, `measure` its words on one line.
  */
-export function readLine(doc: Document, win: Window, self: Element | null, measure: HTMLElement | null, plan: typeof planLine, sel: { under: string; deck: string }): LineSpot | null {
+export function readLine(doc: Document, win: Window, self: Element | null, measure: HTMLElement | null, plan: typeof planLine, sel: { under: string; deck: string }): LineSpot | typeof LINE_HOLD | null {
   const shown = (el: Element): boolean => {
     const c = win.getComputedStyle(el)
     const r = el.getBoundingClientRect()
@@ -237,7 +188,6 @@ export function readLine(doc: Document, win: Window, self: Element | null, measu
   const deckEl = [...doc.querySelectorAll(sel.deck)].find(shown) ?? null
   const mine = (el: Element): boolean => !!self && self.contains(el)
   const under: LineBox[] = []
-  const inDeck: LineBox[] = []
   const soft: (LineBox & { kind: LineYield })[] = []
   // What gives way to the line: counted while laid out, even hidden (hidden by the line itself, it must not then let
   // the line stand there only because it hid them). The compass gives way only on a short screen (a phone on its side).
@@ -256,19 +206,7 @@ export function readLine(doc: Document, win: Window, self: Element | null, measu
     under.push(boxOf(el))
   }
   if (bar) under.push(boxOf(bar))
-  // What the cards show: their buttons and slots, and every word, icon and plate on them. Their title row may give way to
-  // the line (counted while laid out, even hidden by it, as the steps are).
-  const title = deckEl ? deckEl.querySelector('.deploybar__titleline') : null
-  if (title && laid(title)) soft.push({ ...boxOf(title), kind: 'title' })
-  if (deckEl) {
-    for (const el of deckEl.querySelectorAll('*')) {
-      if (mine(el)) continue
-      const own = el.matches(sel.under) || el.matches('svg, img, .chamfered') || [...el.childNodes].some((n) => n.nodeType === 3 && (n.textContent ?? '').trim() !== '')
-      if (!own || (el.parentElement && el.parentElement.closest('button, svg') && deckEl.contains(el.parentElement.closest('button, svg')))) continue
-      if (title && title.contains(el) ? !laid(el) : !shown(el)) continue
-      inDeck.push(boxOf(el))
-    }
-  }
+  // (What the cards show is inside their box, which the line stands clear of.)
   // The deck's box with all it shows (its cards may stand past its own box).
   let deck: LineBox | null = deckEl ? boxOf(deckEl) : null
   if (deck) {
@@ -304,15 +242,14 @@ export function readLine(doc: Document, win: Window, self: Element | null, measu
     return h
   } : undefined
   // A size smaller: one line's box, and a line.
-  let smallSize: { oneLine: number; lh: number; nat: number } | undefined
+  let smallSize: { oneLine: number; lh: number } | undefined
   if (measure && heightAt) {
     measure.classList.add('hudline__text--small')
     const lhSmall = parseFloat(win.getComputedStyle(measure).lineHeight) || lh * 0.875
-    const natSmall = measure.getBoundingClientRect().width
     measure.classList.remove('hudline__text--small')
-    smallSize = { oneLine: heightAt(0, true), lh: lhSmall, nat: natSmall }
+    smallSize = { oneLine: heightAt(0, true), lh: lhSmall }
   }
-  return plan({ vw: win.innerWidth, vh: win.innerHeight }, bar ? boxOf(bar) : null, under, deck, inDeck, soft, { nat: one ? one.width : 240, oneLine: one ? one.height : 28, lh, pad, heightAt, small: smallSize })
+  return plan({ vw: win.innerWidth, vh: win.innerHeight }, bar ? boxOf(bar) : null, under, deck, [], soft, { nat: one ? one.width : 240, oneLine: one ? one.height : 28, lh, pad, heightAt, small: smallSize })
 }
 
 /** The line, with `idle` while nothing is said. `kind` marks a standing state's words (COMPILING's colour). */
@@ -328,7 +265,15 @@ export function HudLine({ idle = null, kind, hidden = false }: { idle?: string |
   const words = hidden || bag ? null : message ?? idle
   const ref = useRef<HTMLDivElement>(null)
   const probe = useRef<HTMLSpanElement>(null)
-  const [spot, setSpot] = useState<LineSpot | null>(null)
+  const [spot, setSpot] = useState<LineSpot | typeof LINE_HOLD | null>(null)
+  // Words with no room while the cards are up: said again when they close (the latest only).
+  const held = useRef<string | null>(null)
+  useEffect(() => {
+    if (deckUp || held.current === null) return
+    const words = held.current
+    held.current = null
+    useTerrain.getState().say(words)
+  }, [deckUp])
   // The app's own layer, once there is a page: over the placing cards (TERRAIN's own layer is under them).
   const [host, setHost] = useState<Element | null>(null)
   useLayoutEffect(() => {
@@ -344,7 +289,8 @@ export function HudLine({ idle = null, kind, hidden = false }: { idle?: string |
     const measure = (): void => {
       frame = 0
       const next = readLine(document, window, ref.current, probe.current, planLine, { under: HUD_LINE_UNDER, deck: HUD_LINE_DECK })
-      setSpot((was) => (was && next && was.left === next.left && was.top === next.top && was.width === next.width && was.over === next.over && String(was.yields) === String(next.yields) && was.small === next.small && was.lines === next.lines && was.tick === next.tick ? was : next))
+      if (next === LINE_HOLD && message !== null) held.current = message
+      setSpot((was) => (was === next || (was && next && was !== LINE_HOLD && next !== LINE_HOLD && was.left === next.left && was.top === next.top && was.width === next.width && String(was.yields) === String(next.yields) && was.small === next.small) ? was : next))
       if (!sizes) return
       for (const el of document.querySelectorAll(HUD_LINE_WATCH)) if (!seen.has(el)) { seen.add(el); sizes.observe(el) }
       if (probe.current && !seen.has(probe.current)) { seen.add(probe.current); sizes.observe(probe.current) }
@@ -366,20 +312,18 @@ export function HudLine({ idle = null, kind, hidden = false }: { idle?: string |
       seen.clear()
       if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
     }
-  }, [words, deckUp, steps, walking, viewing, folded])
-  // As many lines as the room holds (the cards' title row at its narrowest): clipped inside the plate's padding, not by it.
-  const clamp = spot?.lines ? { display: '-webkit-box', WebkitBoxOrient: 'vertical' as const, WebkitLineClamp: spot.lines, overflow: 'hidden' } : undefined
+  }, [words, message, deckUp, steps, walking, viewing, folded])
+  const at = spot && spot !== LINE_HOLD ? spot : null
   const line = (
     <div
       ref={ref}
-      className={`hudline${spot?.over ? ' hudline--over' : ''}${spot?.small ? ' hudline--small' : ''}${(spot?.yields ?? []).map((y) => ` hudline--yield-${y}`).join('')}`}
+      className={`hudline${at?.small ? ' hudline--small' : ''}${(at?.yields ?? []).map((y) => ` hudline--yield-${y}`).join('')}`}
       role="status"
       aria-live="polite"
-      style={spot ? { left: spot.left, top: spot.top, width: spot.width, right: 'auto', bottom: 'auto' } : undefined}
+      style={at ? { left: at.left, top: at.top, width: at.width, right: 'auto', bottom: 'auto' } : undefined}
     >
-      {words ? <span className={`hudline__text chamfered${message === null && kind ? ` hudline__text--${kind}` : ''}`} title={spot?.lines ? words : undefined}>{spot?.tick
-        ? <span className="hudline__tick"><span className="hudline__tickwords" style={{ '--tick-by': `-${spot.tick}px` } as CSSProperties}>{words}</span></span>
-        : clamp ? <span className="hudline__clamp" style={clamp}>{words}</span> : words}</span> : null}
+      {/* Held while the cards are up and there is no room: nothing shown until they close. */}
+      {words && spot !== LINE_HOLD ? <span className={`hudline__text chamfered${message === null && kind ? ` hudline__text--${kind}` : ''}`}>{words}</span> : null}
       {/* The words on one line, unseen: how wide and high they are before the spot is picked. */}
       {words ? <span ref={probe} className="hudline__text hudline__probe" aria-hidden>{words}</span> : null}
     </div>

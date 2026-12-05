@@ -15299,23 +15299,16 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   justify-content: center;
   pointer-events: none;
 }
-/* With the placing cards up and no room round them, inside their top: drawn over them (z 101), under menus and modals. */
-.hudline--over { z-index: 110; }
-/* No room elsewhere: the line takes the place of the first visit's steps, or on a phone on its side the compass's, and
-   they give way while it shows (their slot kept, so nothing moves). */
+/* No room elsewhere, even a size smaller: the line takes the place of the first visit's steps, or last of all on a
+   phone on its side the compass's (its plane letter with it), and they give way while it shows (their slot kept). */
 .app:has(.hudline--yield-steps) .terrain-hint > *,
-.app:has(.hudline--yield-compass) .compass-3d { visibility: hidden; }
+.app:has(.hudline--yield-compass) .compass-3d,
+.app:has(.hudline--yield-compass) .planeletter { visibility: hidden; }
 /* The words on one line, unseen, for their size (terrain/HudLine.tsx planLine). */
 .hudline__text.hudline__probe { position: absolute; left: 0; top: 0; visibility: hidden; white-space: nowrap; max-width: none; }
-/* With the cards up and only their title row free: the row gives way, the words a size smaller (HudLine planLine). */
-.app:has(.hudline--yield-title) .deploybar__titleline > * { visibility: hidden; }
+/* A size smaller, where nothing fits at the words' own size. */
 .hudline--small .hudline__text:not(.hudline__probe),
 .hudline__text.hudline__probe.hudline__text--small { font-size: 10.5px; line-height: 1.3; padding: 3px 10px; }
-/* One line in the title row that cannot hold the words: they slide along it, after a beat, and back (compositor only). */
-.hudline__tick { display: block; overflow: hidden; white-space: nowrap; text-align: left; text-overflow: ellipsis; }
-.hudline__tickwords { display: inline-block; animation: hudline-tick 3.4s ease-in-out 0.5s infinite alternate; }
-@keyframes hudline-tick { 0%, 12% { transform: translateX(0); } 88%, 100% { transform: translateX(var(--tick-by, 0)); } }
-@media (prefers-reduced-motion: reduce) { .hudline__tickwords { display: inline; animation: none; } }
 .hudline__text {
   --chamfer: var(--hudplate-chamfer);
   --border-c: rgba(242, 247, 255, 0.55);

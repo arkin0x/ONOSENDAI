@@ -13,7 +13,7 @@
 
 import { useEffect, useState } from 'react'
 import { bytesToHex, sha256 } from 'cyberspace-core'
-import { checkCashuState, decodeCashuToken, mintHost, readCashuToken, type CashuState, type CashuToken } from '../lib/cashu'
+import { cashuLabel, checkCashuState, decodeCashuToken, mintHost, readCashuToken, type CashuState, type CashuToken } from '../lib/cashu'
 
 const RECHECK_MS = 60_000
 const cache = new Map<string, { state: CashuState; at: number; pending: Promise<CashuState> | null }>()
@@ -125,17 +125,33 @@ export function useCashu(text: string | null | undefined): CashuView {
   return { found: true, token, state: token ? state : 'unreadable' }
 }
 
+/** How long PLACE waits for the mint when it asks again before placing: past this the mint counts as unreachable. */
+export const RECHECK_LIMIT_MS = 8_000
+
 /**
  * Ask the mint about a token now, whatever was asked a moment ago: what a compose box asks as PLACE is pressed, so a
  * token spent since the box last asked is not published (review of #1158). Shares a request already on its way; the
  * answer is kept as any other (a spent one remembered), and `unknown` when the mint cannot be reached.
+ *
+ * Never longer than `limitMs` (review of #1158: a mint that answered once and then stalls held PLACE for minutes):
+ * past it the answer is `unknown`, and the stalled request is let go, so the next ask starts a fresh one rather than
+ * joining it.
  */
-export function recheckCashu(raw: string, token: CashuToken): Promise<CashuState> {
+export function recheckCashu(raw: string, token: CashuToken, limitMs = RECHECK_LIMIT_MS): Promise<CashuState> {
   const c = cache.get(raw)
-  if (c?.pending) return c.pending
-  if (c && c.state === 'redeemed') return Promise.resolve('redeemed')
-  if (c) c.at = 0
-  return stateOf(raw, token)
+  if (c && !c.pending) {
+    if (c.state === 'redeemed') return Promise.resolve('redeemed')
+    c.at = 0
+  }
+  const asking = stateOf(raw, token)
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      const now = cache.get(raw)
+      if (now?.pending === asking) cache.set(raw, { ...now, at: 0, pending: null })
+      resolve('unknown')
+    }, limitMs)
+    void asking.then((s) => { clearTimeout(timer); resolve(s) })
+  })
 }
 
 /** UNCLAIMED, REDEEMED, PENDING, CHECKING, UNREADABLE, or nothing to say. */
@@ -170,7 +186,7 @@ export function composeVerdict(settled: boolean, view: CashuView): ComposeVerdic
   if (!settled) return { ready: false, note: null, tone: 'dim' }
   if (!view.found) return { ready: true, note: null, tone: 'dim' }
   if (!view.token) return { ready: false, tone: 'warn', note: 'This cashu token will not decode: it is cut short or malformed. Fix it or take it out before placing.' }
-  const sats = `${view.token.amount.toLocaleString()} ${view.token.unit}`
+  const sats = cashuLabel(view.token)
   const host = mintHost(view.token.mint)
   switch (view.state) {
     case 'checking': return { ready: false, tone: 'dim', note: `Asking ${host} about this ${sats} token…` }

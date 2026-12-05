@@ -51,10 +51,10 @@ import { BagMake, MAKE_TILES, makeTile, makeTiles } from '../BagMake'
 import { CASHU_INTRO, CashuCompose, cashuCheck, cashuDraftOf, cashuMessageText } from '../CashuCompose'
 import { MessageCompose } from '../MessageCompose'
 import { StashModals } from '../StashModals'
-import { SETTLE_MS, useCashu, type CashuView } from '../useCashu'
+import { RECHECK_LIMIT_MS, SETTLE_MS, recheckCashu, useCashu, type CashuView } from '../useCashu'
 import { useStash } from '../stash'
 import { messageInnerTemplate } from '../../lib/hidden'
-import { cashuLabel, decodeCashuToken } from '../../lib/cashu'
+import { cashuLabel, decodeCashuToken, findCashuToken } from '../../lib/cashu'
 import { useBuilder } from '../../store/useBuilder'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useShards, type PlacedLast } from '../../store/useShards'
@@ -88,7 +88,8 @@ const S = () => useShards.getState()
 const tiles = (m: Mounted): Host[] => m.all().filter((h) => h.type === 'button' && h.props['data-make'] !== undefined)
 const box = (m: Mounted): Host => m.all().find((h) => h.type === 'textarea')!
 const noteBox = (m: Mounted): Host => m.all().find((h) => h.type === 'input' && h.props['aria-label'] === 'Note')!
-const placeButton = (m: Mounted): Host => m.buttons(/^PLACE/)[0]
+/** The row's last button: PLACE, or CHECKING… while it asks the mint again. */
+const placeButton = (m: Mounted): Host => m.buttons(/^(PLACE|CHECKING)/)[0]
 const write = async (h: Host, text: string): Promise<void> => {
   await act(async () => { (h.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: text } }) })
 }
@@ -225,6 +226,60 @@ describe('the composer', () => {
     expect(placeButton(m).props.disabled).toBe(true)
     expect(useTerrain.getState().message).toBeNull()
     await m.unmount()
+  })
+
+  it('under StrictMode (as the app boots, effects run twice): PLACE still asks, and goes', async () => {
+    let done = 0
+    const m = await mount(createElement(CashuCompose, { onDone: () => { done++ } }), { strict: true })
+    await write(box(m), token())
+    await settle()
+    expect(textOf(placeButton(m))).toBe('PLACE 21 SATS')
+    await m.press('PLACE 21 SATS')
+    await settled(30)
+    expect(textOf(placeButton(m))).not.toBe('CHECKING…')
+    expect(done).toBe(1)
+    expect(S().pending).toMatchObject({ type: 'message', cashu: true })
+    await m.unmount()
+  })
+
+  it('a mint that answered, then stalls when PLACE asks again: CHECKING… for at most 8s, then the warning, and it goes; the boxes are locked meanwhile', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let done = 0
+      const m = await mount(createElement(CashuCompose, { onDone: () => { done++ } }))
+      await write(box(m), token())
+      await settle()
+      mintSays = 'HANG'
+      await m.press('PLACE 21 SATS')
+      expect(textOf(placeButton(m))).toBe('CHECKING…')
+      expect(placeButton(m).props.disabled).toBe(true)
+      expect(box(m).props.readOnly).toBe(true)
+      expect(noteBox(m).props.readOnly).toBe(true)
+      // The fake clock also moves with real time (shouldAdvanceTime): a wide margin either side of the limit.
+      await act(async () => { vi.advanceTimersByTime(RECHECK_LIMIT_MS - 2000) })
+      expect(done).toBe(0)
+      expect(textOf(placeButton(m))).toBe('CHECKING…')
+      await act(async () => { vi.advanceTimersByTime(2500) })
+      await settled(20)
+      expect(done).toBe(1)
+      expect(S().pending).toMatchObject({ type: 'message', cashu: true })
+      await m.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a recheck that timed out does not hold the next one: a retry asks the mint afresh', async () => {
+    const t = token()
+    const read = decodeCashuToken(t)!
+    const raw = findCashuToken(t)!
+    mintSays = 'HANG'
+    const before = asked.length
+    expect(await recheckCashu(raw, read, 30)).toBe('unknown')
+    expect(asked.length).toBe(before + 1)
+    mintSays = 'UNSPENT'
+    expect(await recheckCashu(raw, read, 1000)).toBe('unclaimed')
+    expect(asked.length).toBe(before + 2)
   })
 
   it('a mint gone quiet when PLACE asks again is the same warning as before: PLACE goes', async () => {

@@ -2727,6 +2727,13 @@ select.avatars__input option:checked {
   .cashucompose .cashucard__state { flex-direction: row; align-items: flex-start; gap: 8px; }
   .cashucompose .cashucard__status { flex: none; white-space: nowrap; }
   .cashucompose .cashucard__line { min-height: calc(11px * 1.5 * 2); }
+  /* What runs past the bottom fades out above the row rather than being cut through a line; scrolled to the end, the
+   * padding lifts the last line clear of the fade. */
+  .cashucompose__body {
+    padding-bottom: 14px;
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+  }
   /* Under the boxes, so the token box is the first thing in sight, with the keyboard up too. */
   .cashucompose .cashucompose__intro { order: 1; margin: 2px 0 0; font-size: 10px; line-height: 1.45; }
 }

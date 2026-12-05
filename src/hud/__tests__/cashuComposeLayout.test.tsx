@@ -172,6 +172,18 @@ function composerNow(kb: Shows) {
     cancel: box([...modal.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === 'CANCEL') ?? null),
     token: box(modal.querySelector('.cashucompose__token')),
     bodyBottom: box(modal.querySelector('.cashucompose__body'))?.[3] ?? null,
+    ...(() => {
+      // How the scrolling part ends: whether it runs past its box, its fade, and, scrolled to the end, how far the last
+      // line stands above its bottom edge.
+      const body = modal.querySelector('.cashucompose__body') as HTMLElement
+      const st = getComputedStyle(body)
+      const overflows = body.scrollHeight > body.clientHeight + 1
+      const last = [...body.children].filter((e) => (e.textContent ?? '').trim()).map((e) => e.getBoundingClientRect().bottom)
+      body.scrollTop = body.scrollHeight
+      const endGap = body.getBoundingClientRect().bottom - Math.max(...[...body.children].filter((e) => (e.textContent ?? '').trim()).map((e) => e.getBoundingClientRect().bottom))
+      body.scrollTop = 0
+      return { overflows, fade: st.maskImage || st.webkitMaskImage || 'none', endGap, lastAtTop: Math.max(...last) }
+    })(),
     shows,
     over,
     white,
@@ -215,6 +227,13 @@ describe.skipIf(!HAVE_CHROMIUM)('CASHU on MAKE in a real browser', () => {
         }
         expect(c.over, state).toEqual([])
         expect(c.white, state).toEqual([])
+        // Nothing cut through a line above the row: on a tall screen nothing runs past; on a short one what does fades
+        // out, and scrolled to the end the last line clears the 14px fade.
+        if (h > 520) expect(c.overflows, `${state} overflows`).toBe(false)
+        else if (c.overflows) {
+          expect(c.fade, state).toContain('linear-gradient')
+          expect(c.endGap, state).toBeGreaterThanOrEqual(13.5)
+        }
       }
       // The card, the note and PLACE keep their place and size whatever the token says.
       const e = seen.empty

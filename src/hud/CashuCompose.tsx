@@ -14,8 +14,9 @@
  * cannot be placed, and why is said in the card, never in a toast. A mint that cannot be reached is a warning, not a
  * stop, as in MESSAGE (useCashu composeVerdict). The mint's "unspent" is only that: it is said as what the mint says.
  *
- * PLACE asks the mint once more before anything is lined up (useCashu recheckCashu): a token spent since the box last
- * asked is refused in the card. A mint that cannot be reached then is the same warning, and PLACE goes.
+ * PLACE asks the mint once more before anything is lined up (useCashu recheckCashu), the boxes locked meanwhile: a
+ * token spent since the box last asked is refused in the card. A mint that cannot be reached then, or does not answer
+ * within RECHECK_LIMIT_MS, is the same warning, and PLACE goes.
  *
  * The window fits the part of the screen that shows, above a phone's keyboard (StashModals Shell `fitKeyboard`,
  * hooks/useVisualViewport): the boxes scroll between the window's head and the CANCEL / PLACE row, which stays in
@@ -139,7 +140,12 @@ export function CashuCompose({ onDone }: { onDone: () => void }): JSX.Element {
   const [refused, setRefused] = useState<string | null>(null)
   const [placing, setPlacing] = useState(false)
   const alive = useRef(true)
-  useEffect(() => () => { alive.current = false }, [])
+  // Set in the body as well as cleared: StrictMode (boot.tsx) runs a mount's effect, its cleanup, then the effect again
+  // in development, and a flag only ever cleared left PLACE on CHECKING… for good (review of #1158).
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
   const ready = check.ready && !noteToken && check.token !== null && !placing
   const place = async (): Promise<void> => {
     if (!ready || !check.token || !cashu.token) return
@@ -196,6 +202,7 @@ export function CashuCompose({ onDone }: { onDone: () => void }): JSX.Element {
           onChange={(e) => { setNote(e.target.value.slice(0, CASHU_NOTE_MAX)); setRefused(null) }}
           placeholder="Add a note (optional)"
           aria-label="Note"
+          readOnly={placing}
           maxLength={CASHU_NOTE_MAX}
         />
         {/* One line, its height kept: why PLACE is refused, or a token in the note. */}

@@ -367,11 +367,13 @@ describe('a tap puts the cursor there', () => {
   })
 })
 
-describe('the plane under the compass', () => {
-  it('in VIEW the D-SPACE / I-SPACE button; in first person only the letter on the compass\'s corner', () => {
+describe('the plane on the compass', () => {
+  it('in VIEW and in first person alike only the letter on the compass\'s corner, never a plate (owner, 2026-12-05)', () => {
     setFingerInput(true)
     S().viewHere()
-    expect(renderToString(createElement(PlaneChip))).toContain('planechip')
+    const view = renderToString(createElement(PlaneChip))
+    expect(view).toContain('planeletter')
+    expect(view).not.toContain('planechip')
     S().clearFocus()
     useCyberspace.setState({ walking: true })
     const html = renderToString(createElement(PlaneChip))

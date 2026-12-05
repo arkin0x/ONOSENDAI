@@ -16,6 +16,11 @@ export interface CashuProof { amount: number; secret: string }
 export interface CashuToken {
   /** The mint's URL, as written in the token. */
   mint: string
+  /**
+   * Every mint the token draws on, `mint` first. A v4 token has one; a v3 token may list several, and then only the
+   * first is asked by checkCashuState, so a compose box refuses it rather than vouch for the rest.
+   */
+  mints?: string[]
   unit: string
   memo: string | null
   amount: number
@@ -167,7 +172,8 @@ export function decodeCashuToken(token: string): CashuToken | null {
       if (!mint) return null
       const proofs: CashuProof[] = []
       for (const e of entries) for (const p of e.proofs ?? []) if (typeof p.amount === 'number' && typeof p.secret === 'string') proofs.push({ amount: p.amount, secret: p.secret })
-      return { mint, unit: json.unit ?? 'sat', memo: json.memo ?? null, amount: proofs.reduce((a, p) => a + p.amount, 0), proofs, version: 3 }
+      const mints = [...new Set(entries.flatMap((e) => (typeof e.mint === 'string' && (e.proofs ?? []).length > 0 ? [e.mint.replace(/\/+$/, '')] : [])))]
+      return { mint, mints: mints.length > 0 ? mints : [mint], unit: json.unit ?? 'sat', memo: json.memo ?? null, amount: proofs.reduce((a, p) => a + p.amount, 0), proofs, version: 3 }
     }
     if (token.startsWith('cashuB')) {
       const v = decodeCbor(base64ToBytes(token.slice(6))) as { m?: Cbor; u?: Cbor; d?: Cbor; t?: Cbor }
@@ -178,7 +184,7 @@ export function decodeCashuToken(token: string): CashuToken | null {
           if (typeof p.a === 'number' && typeof p.s === 'string') proofs.push({ amount: p.a, secret: p.s })
         }
       }
-      return { mint: v.m, unit: typeof v.u === 'string' ? v.u : 'sat', memo: typeof v.d === 'string' ? v.d : null, amount: proofs.reduce((a, p) => a + p.amount, 0), proofs, version: 4 }
+      return { mint: v.m, mints: [v.m], unit: typeof v.u === 'string' ? v.u : 'sat', memo: typeof v.d === 'string' ? v.d : null, amount: proofs.reduce((a, p) => a + p.amount, 0), proofs, version: 4 }
     }
   } catch { /* not a token this reader understands */ }
   return null
@@ -244,8 +250,19 @@ export async function checkCashuState(token: CashuToken, fetchFn: typeof fetch =
   }
 }
 
-/** "21 sats" or "1 sat", in the token's unit. */
+/** Fiat units a mint counts in cents (NUT-00: the amount is in the currency's minor unit), with their sign. */
+const FIAT: Record<string, string> = { usd: '$', eur: '€', gbp: '£' }
+
+/**
+ * What a token holds, in its own unit: "21 sats" or "1 sat"; whole sats for a msat token that holds them, else
+ * "1,500 msat"; "$1.00" for a usd token of 100 (its amount is in cents, review of #1158); any other unit as written.
+ */
 export function cashuLabel(token: CashuToken): string {
-  const unit = token.unit === 'sat' ? (token.amount === 1 ? 'sat' : 'sats') : token.unit
-  return `${token.amount.toLocaleString('en-US')} ${unit}`
+  const unit = token.unit.toLowerCase()
+  const n = (x: number): string => x.toLocaleString('en-US')
+  if (unit === 'sat') return `${n(token.amount)} ${token.amount === 1 ? 'sat' : 'sats'}`
+  if (unit === 'msat') return token.amount % 1000 === 0 ? `${n(token.amount / 1000)} ${token.amount === 1000 ? 'sat' : 'sats'}` : `${n(token.amount)} msat`
+  const sign = FIAT[unit]
+  if (sign) return `${sign}${(token.amount / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  return `${n(token.amount)} ${token.unit}`
 }

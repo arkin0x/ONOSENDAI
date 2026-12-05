@@ -1,8 +1,8 @@
 /**
- * bagTabs.test.tsx - the TERRAIN bag's tabs (owner, 2026-12-03; INVENTORY renamed RESOURCES and SHARDS added,
- * 2026-12-05): RESOURCES (the blocks and the sync line), SHARDS (terrain/__tests__/bagShards.test.tsx), CREW (the Crew,
+ * bagTabs.test.tsx - the TERRAIN bag's tabs (owner, 2026-12-03; INVENTORY renamed RESOURCES and SHARDS added, then MINING
+ * 2026-12-05): MINING (the blocks and the sync line), SHARDS (terrain/__tests__/bagShards.test.tsx), CREW (the Crew,
  * as it was), ADVANCED (where sharing stands, and this device's builder key explained in plain words, with its button
- * asked twice). RESOURCES each time the bag opens; the card keeps one height.
+ * asked twice). MINING each time the bag opens; the card keeps one height.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -53,12 +53,12 @@ beforeEach(() => {
 afterEach(() => { useTerrain.setState({ sheet: false, inventory: emptyInventory() }) })
 
 describe('the bag\'s tabs', () => {
-  it('RESOURCES | SHARDS | ITEMS | BLUEPRINTS | MAKE in words, CREW and ADVANCED as icons on the title line; on RESOURCES: the blocks and the sync line, no Crew, no key', async () => {
+  it('MINING | BLUEPRINTS | SHARDS | ITEMS | MAKE in words (the owner\'s order, MAKE last), CREW and ADVANCED as icons on the title line; on MINING: the blocks and the sync line, no Crew, no key', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       const worded = tabs(m).filter((h) => cls(h).split(' ').includes('terrain-sheet__tab'))
       // MAKE last, its B printed for a mouse (unified BAG plan, PR 6).
-      expect(worded.map((h) => [h.props.children].flat().filter((c) => typeof c === 'string').join(''))).toEqual(['RESOURCES', 'SHARDS', 'ITEMS', 'BLUEPRINTS', 'MAKE'])
+      expect(worded.map((h) => [h.props.children].flat().filter((c) => typeof c === 'string').join(''))).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'MAKE'])
       expect(String(worded[4]!.props.title)).toMatch(/\(B\)$/)
       // CREW and ADVANCED: a lucide icon each, their word for assistive tech and as the tooltip.
       const icons = tabs(m).filter((h) => cls(h).split(' ').includes('terrain-sheet__icontab'))
@@ -67,8 +67,10 @@ describe('the bag\'s tabs', () => {
         expect((b.children[0] as Host).type).toBe('svg')
         expect(String(b.props.title)).toMatch(/^(Crew|Advanced): /)
       }
-      expect(selected(m)).toEqual(['RESOURCES'])
-      expect(m.says('Tap a block to equip it in slot')).toBe(true)
+      expect(selected(m)).toEqual(['MINING'])
+      // No line of words over the tiles: the BLOCKS heading, then the blocks (no Compiler or charges held here: no TOOLS).
+      expect(m.says('to equip it in slot')).toBe(false)
+      expect(m.all().filter((h) => cls(h) === 'bagsection').map(textOf)).toEqual(['BLOCKS'])
       expect(m.says('INVENTORY')).toBe(false)
       expect(m.all().some((h) => cls(h).includes('terrain-invsync-wrap'))).toBe(true)
       expect(m.all().some((h) => cls(h).includes('crew'))).toBe(false)
@@ -114,7 +116,7 @@ describe('the bag\'s tabs', () => {
     }
   })
 
-  it('opens on RESOURCES each time', async () => {
+  it('opens on MINING each time', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press('ADVANCED')
@@ -122,13 +124,13 @@ describe('the bag\'s tabs', () => {
       await new Promise((r) => setTimeout(r, 10))
       useTerrain.setState({ sheet: true })
       await new Promise((r) => setTimeout(r, 10))
-      expect(selected(m)).toEqual(['RESOURCES'])
+      expect(selected(m)).toEqual(['MINING'])
     } finally {
       await m.unmount()
     }
   })
 
-  it('the first frame after opening again is RESOURCES already, never the last tab (review of #1097)', async () => {
+  it('the first frame after opening again is MINING already, never the last tab (review of #1097)', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press('CREW')
@@ -138,15 +140,15 @@ describe('the bag\'s tabs', () => {
       useTerrain.setState({ sheet: true })
       await Promise.resolve()
       const first = selected(m)
-      expect(first.length === 0 || (first.length === 1 && first[0] === 'RESOURCES')).toBe(true)
+      expect(first.length === 0 || (first.length === 1 && first[0] === 'MINING')).toBe(true)
       await new Promise((r) => setTimeout(r, 10))
-      expect(selected(m)).toEqual(['RESOURCES'])
+      expect(selected(m)).toEqual(['MINING'])
     } finally {
       await m.unmount()
     }
   })
 
-  it('the title is BAG over its tabs, so RESOURCES is never said twice nor stands over CREW or ADVANCED (review of #1097)', async () => {
+  it('the title is BAG over its tabs, so MINING is never said twice nor stands over CREW or ADVANCED (review of #1097)', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       const title = (): string[] => m.all().filter((h) => h.type === 'h2').map((h) => String(h.props.children))

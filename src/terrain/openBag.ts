@@ -1,7 +1,7 @@
 /**
  * openBag.ts - opening and closing the BAG from outside it (terrain/bagOpen.ts has what it shows).
  *
- * - openBagOn: the menu's ITEMS buttons, grids and RESOURCES open the bag on that tab (ITEMS on a chip, with a row
+ * - openBagOn: the menu's ITEMS buttons, grids and MINING open the bag on that tab (ITEMS on a chip, with a row
  *   picked when a tile was tapped for it). The menu closes, so the bag is what is seen, and comes back when the bag is
  *   closed by hand (`menuBack`), as the old ITEMS windows went back to it. CREATE's BUILD, the compass menu's BUILD and
  *   B (past the tour), and the teaching BUILD bar's BUILD, open it on MAKE (unified BAG plan, PR 6; decision 3, ruled

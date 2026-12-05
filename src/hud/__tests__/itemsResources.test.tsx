@@ -1,5 +1,5 @@
 /**
- * itemsResources.test.tsx: RESOURCES in ITEMS (owner, 2026-11-30: "add a
+ * itemsResources.test.tsx: MINING (once RESOURCES) in ITEMS (owner, 2026-11-30: "add a
  * resources section to the items panel in the menu that shows the blocks
  * that you've mined in terrain mode"; hud/ResourcesSection.tsx). The tiles
  * and their counts are TERRAIN's inventory as the store holds it, in the
@@ -96,7 +96,7 @@ describe('the tiles', () => {
     expect(countOf(tileFor(all, 'b8'))).toBe('1')
     expect(countOf(tileFor(all, 'quarry'))).toBe('7')
     expect(countOf(tileFor(all, 'compiler'))).toBe('')
-    expect(tileFor(all, 'b1')!.props['aria-label']).toBe('Gridstone, 12: open RESOURCES in your bag')
+    expect(tileFor(all, 'b1')!.props['aria-label']).toBe('Gridstone, 12: open MINING in your bag')
     // The last row filled out with blank slots: four tiles, four blanks.
     expect(blanksIn(all)).toBe(RESOURCE_COLUMNS - 4)
     expect(m.says(NO_RESOURCES)).toBe(false)
@@ -125,7 +125,7 @@ describe('the tiles', () => {
     await m.unmount()
   })
 
-  it('a tile or the heading opens the BAG on RESOURCES, where blocks are equipped (unified BAG plan, PR 5)', async () => {
+  it('a tile or the heading opens the BAG on MINING, where blocks are equipped (unified BAG plan, PR 5)', async () => {
     useTerrain.setState({ inventory: holding({ 1: 2 }) })
     useBagOpen.setState({ tab: 'shards' })
     const m = await mount(createElement(ResourcesSection))
@@ -135,7 +135,7 @@ describe('the tiles', () => {
     expect(useBagOpen.getState()).toMatchObject({ tab: 'resources', forSlot: false })
     ;(useTerrain.getState() as unknown as { setSheet: (v: boolean) => void }).setSheet(false)
     useBagOpen.setState({ tab: 'shards' })
-    await m.press(/^RESOURCES$/)
+    await m.press(/^MINING$/)
     expect((useTerrain.getState() as unknown as { sheet: boolean }).sheet).toBe(true)
     expect(useBagOpen.getState().tab).toBe('resources')
     ;(useTerrain.getState() as unknown as { setSheet: (v: boolean) => void }).setSheet(false)
@@ -208,7 +208,7 @@ describe('in ITEMS', () => {
     expect(panel.indexOf('<ResourcesSection />')).toBeGreaterThan(panel.indexOf('<BlueprintsGrid />'))
     const section = readFileSync(resolve(__dirname, '../ResourcesSection.tsx'), 'utf8')
     expect(section).toContain('<Chamfer')
-    // No bare clip-path on a bordered RESOURCES element: the cut corners are the house chamfer's, outlined.
+    // No bare clip-path on a bordered MINING element: the cut corners are the house chamfer's, outlined.
     const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8')
     const rules = css.split('}').filter((r) => /\.items-res/.test(r.slice(r.lastIndexOf('\n', r.indexOf('{')) + 1, r.indexOf('{'))))
     expect(rules.length).toBeGreaterThan(5)

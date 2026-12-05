@@ -43,15 +43,18 @@ const place: HeldPlace = { lookupId: 'l', bagId: 'b', at: { x: '1', y: '2', z: '
 const COIN = 'cashuAeyJ0b2tlbiI6W3sibWludCI6Imh0dHBzOi8vbWludC50ZXN0IiwicHJvb2ZzIjpbXX1dfQ'
 
 /** The bag on `chip`, `name`'s row (its words, or its id) tapped: whether PLACE shows over the list, and what the line says. */
-async function tapIn(items: HeldItem[], me: string, chip: 'loot' | 'keys', name: string): Promise<{ place: boolean; line: string }> {
+async function tapIn(items: HeldItem[], me: string, chip: 'loot' | 'keys', name: string): Promise<{ place: boolean; line: string; title: string }> {
   useInventory.setState({ owner: me, items: Object.fromEntries(items.map((it) => [it.id, it])), storage: 'memory' })
   const m = await mountItemsAndBag({ open: chip })
   const row = m.all().find((h: Host) => h.type === 'li' && h.props['data-actions-row'] !== undefined && (h.props['data-actions-row'] === name || textOf(h).includes(name)))!
   await tapRow(row)
   const line = textOf(m.all().find((h: Host) => String(h.props.className ?? '').split(' ').includes('bagpick'))!)
-  const place = m.buttons(/^PLACE$/).length === 1
+  // PLACE is always there; it can be pressed only for what can be placed, and says why not in its tooltip.
+  const btn = m.buttons(/^PLACE$/)[0]
+  const place = !!btn && !btn.props.disabled
+  const title = String(btn?.props.title ?? '')
   await m.unmount()
-  return { place, line }
+  return { place, line, title }
 }
 
 describe('PLACE in ITEMS', () => {
@@ -79,9 +82,10 @@ describe('PLACE in ITEMS', () => {
       // The rule (useShards placeCopyOf): what you made, never what someone else made, nor a coin.
       expect(items.map((it) => itemEntry(it, me).entry !== null)).toEqual([true, false, true, false, false])
       expect(itemEntry({ ...forged, archived: 1 }, me)).toMatchObject({ entry: null, why: expect.stringContaining('Unarchive') })
-      // In the bag: PLACE for yours, beside EQUIP; for the rest, why not, in the same line.
-      expect(await tapIn(items, me, 'keys', 'My Key')).toMatchObject({ place: true })
-      expect(await tapIn(items, me, 'keys', 'Their Key')).toMatchObject({ place: false, line: expect.stringContaining('Their Key') })
+      // In the bag: PLACE for yours, beside EQUIP; for the rest PLACE is off, why in its tooltip, and the line says no
+      // words (owner, 2026-12-05 evening: the name again and "You didn't make this" are gone; the row says who made it).
+      expect(await tapIn(items, me, 'keys', 'My Key')).toMatchObject({ place: true, line: 'EQUIPPLACE' })
+      expect(await tapIn(items, me, 'keys', 'Their Key')).toMatchObject({ place: false, line: 'EQUIPPLACE', title: "You didn't make this." })
       expect(await tapIn(items, me, 'loot', 'my own words')).toMatchObject({ place: true })
       expect((await tapIn(items, me, 'loot', 'their words')).place).toBe(false)
       expect((await tapIn(items, me, 'loot', coin.id)).place).toBe(false)

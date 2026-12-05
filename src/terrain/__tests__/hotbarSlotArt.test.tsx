@@ -42,6 +42,7 @@ import type { NostrEvent } from '../../lib/events'
 import { HeldFace, SLOT_ART_PX } from '../SlotStrip'
 import { useSlotArt, type SlotArt } from '../bagPanels'
 import { fitOf, fitStyle } from '../slotFit'
+import { MESSAGE_PICTURE, MESSAGE_PICTURE_SMALL } from '../../hud/MessageThumb'
 import { heldThumbProps } from '../../hud/ItemThumb'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useThumbs } from '../../store/useThumbs'
@@ -64,6 +65,9 @@ const GATE: Arrangement = { size: [3, 3, 1], cells: Uint16Array.from([12, 0, 12,
 let lent: { item?: SlotArt; blueprint?: SlotArt } = {}
 let key: HeldItem
 let sound: HeldItem
+let letter: HeldItem
+let coinNote: HeldItem
+const COIN = 'cashuAeyJ0b2tlbiI6W3sibWludCI6Imh0dHBzOi8vbWludC50ZXN0IiwicHJvb2ZzIjpbXX1dfQ'
 let card: BlueprintCard
 
 const face = (e: HeldEntry, size?: number): string => renderToString(createElement(HeldFace, { e, size }))
@@ -88,7 +92,11 @@ beforeAll(async () => {
     rowKey: `${me}/${ev.id}`, owner: me, id: ev.id, type: 'audio', name: 'Night Drive', event: ev, author: me, verified: true, source: 'forged', place, at: 90,
     audio: { title: 'Night Drive', about: '', url: `https://blossom.test/${'ab'.repeat(32)}`, mime: 'audio/mpeg', hash: 'ab'.repeat(32), originalHash: '', size: 0, keyHex: '00'.repeat(32), nonceHex: '00'.repeat(12) },
   } as HeldItem
-  useInventory.setState({ owner: me, items: { [key.id]: key, [sound.id]: sound }, storage: 'indexeddb' })
+  const note = finalizeEvent(messageInnerTemplate('Meet me at the gate', at, 0, 95), sk) as NostrEvent
+  letter = { rowKey: `${me}/${note.id}`, owner: me, id: note.id, type: 'message', name: 'Meet me at the gate', text: 'Meet me at the gate', event: note, author: me, verified: true, source: 'forged', place, at: 95 } as HeldItem
+  const cashuEv = finalizeEvent(messageInnerTemplate(COIN, at, 0, 96), sk) as NostrEvent
+  coinNote = { rowKey: `${me}/${cashuEv.id}`, owner: me, id: cashuEv.id, type: 'message', name: 'cashu', text: COIN, event: cashuEv, author: me, verified: true, source: 'forged', place, at: 96 } as HeldItem
+  useInventory.setState({ owner: me, items: { [key.id]: key, [sound.id]: sound, [letter.id]: letter, [coinNote.id]: coinNote }, storage: 'indexeddb' })
   const sheet: Sheet = { ...sheetShape(GATE, () => true), lock: 'standard', prize: { reveal: 'silhouette', views: { iso: 'data:image/png;base64,AAAA' } } }
   const rec = finalizeEvent(recordTemplate({ lookup: '7'.repeat(64), sheet, sealed: 'AAAA', title: 'Little Gate', createdAt: SEEN_SINCE }), sk) as NostrEvent
   card = { rowKey: `${me}/${rec.id}`, owner: me, lookup: rec.tags[0]![1]!, record: rec, source: 'made', at: SEEN_SINCE + 1, secret: makerSecret(GATE, new Uint8Array(32)) }
@@ -121,8 +129,10 @@ describe('a typed hotbar slot\'s picture', () => {
   it('the row and the slot hand a key the same picture and model; a sound its file; a shard item its shard', () => {
     const model = { address: 'a', lookup: 'l' } as never
     expect(heldThumbProps({ type: 'key', key: { image: KEY_PNG, model } } as never)).toEqual({ type: 'key', image: KEY_PNG, model })
-    expect(heldThumbProps(sound)).toEqual({ type: 'audio', coin: false, shard: undefined, audio: sound.audio })
-    expect(heldThumbProps({ type: 'message' } as never, true)).toEqual({ type: 'message', coin: true, shard: undefined, audio: undefined })
+    expect(heldThumbProps(sound)).toEqual({ type: 'audio', coin: false, shard: undefined, audio: sound.audio, picture: false })
+    expect(heldThumbProps({ type: 'message' } as never, true)).toEqual({ type: 'message', coin: true, shard: undefined, audio: undefined, picture: false })
+    // A message that is no coin: its picture (#1156), on its row and in its slot.
+    expect(heldThumbProps({ type: 'message' } as never)).toEqual({ type: 'message', coin: false, shard: undefined, audio: undefined, picture: true })
   })
 
   it('a sound: the waveform its ITEMS row draws', () => {
@@ -130,6 +140,21 @@ describe('a typed hotbar slot\'s picture', () => {
     expect(artBox(html)).toBe('<span class="terrain-slot__art" data-art="item">')
     expect(html).toMatch(/class="[^"]*bars/)
     expect(html).not.toContain('terrain-slot__icon')
+  })
+
+  it('a message: the world\'s sealed letter, the small picture (the letter alone) though drawn at 64px (#1156); a coin message the coin', () => {
+    const html = face({ kind: 'item', id: letter.id, name: letter.name })
+    expect(artBox(html)).toBe('<span class="terrain-slot__art" data-art="item">')
+    expect(html).toContain('messageface')
+    expect(html).toContain(`src="${MESSAGE_PICTURE_SMALL}"`)
+    expect(html).not.toContain(`src="${MESSAGE_PICTURE}"`)
+    // Gone from ITEMS (or not lent yet): still the letter, never the line icon.
+    useSlotArt.setState({}, true)
+    expect(face({ kind: 'item', id: letter.id, name: letter.name })).toContain(`src="${MESSAGE_PICTURE_SMALL}"`)
+    useSlotArt.setState(lent, true)
+    const coin = face({ kind: 'item', id: coinNote.id, name: 'cashu' })
+    expect(coin).not.toContain('messageface')
+    expect(coin).toContain('itemthumb__icon--cashu')
   })
 
   it('a blueprint: its model drawn on a canvas, as its BLUEPRINTS row', () => {

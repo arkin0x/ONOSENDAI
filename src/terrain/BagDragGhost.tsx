@@ -7,13 +7,14 @@
 
 import { createPortal } from 'react-dom'
 import type { CSSProperties } from 'react'
+import { Hammer } from 'lucide-react'
 import quarryIcon from '../assets/quarry-charge.png'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { HeldFace } from './SlotStrip'
 import { Swatch } from './Swatch'
 import { useBagDrag, type BagLoad } from './bagDrag'
 
-/** The ghost's size, CSS pixels: the RESOURCES tiles' picture. */
+/** The ghost's size, CSS pixels: the MINING tiles' picture. */
 export const GHOST_PX = 64
 /** How far over a finger the ghost's middle stands, CSS pixels: its bottom edge clears the fingertip and a slot under it. */
 export const GHOST_LIFT_TOUCH_PX = 66
@@ -28,10 +29,11 @@ export function ghostCentre(x: number, y: number, touch: boolean, overTop: numbe
   return { x, y: overTop === null ? lifted : Math.min(lifted, overTop - GHOST_CLEAR_PX - GHOST_PX / 2) }
 }
 
-/** The face a load shows: a block's swatch, the charges' picture, a shard's thumbnail (or its kind's icon). */
+/** The face a load shows: a block's swatch, the charges' picture, the Compiler's hammer, a shard's thumbnail (or its kind's icon). */
 function Face({ load }: { load: BagLoad }): JSX.Element {
   if (load.kind === 'block') return <Swatch id={load.id} size={34} />
   if (load.kind === 'charges') return <img className="terrain-kind__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
+  if (load.kind === 'compiler') return <Hammer className="terrain-kind__tool" size={30} strokeWidth={1.75} aria-hidden />
   return <HeldFace e={load.entry} size={GHOST_PX - 8} />
 }
 

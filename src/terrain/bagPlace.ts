@@ -2,10 +2,10 @@
  * bagPlace.ts - what a tile or a row in the BAG does (unified BAG plan, section 2.2 and decision 1, ruled A).
  *
  * - The bag opened for an empty hotbar slot: a tap EQUIPs the thing into the lit slot (store/useTerrain.ts toSlot,
- *   the very entry the hotbar keeps) and the bag stays open, as RESOURCES' blocks always went.
- * - Opened any other way: a tap picks it, and the line over the list shows its PLACE and EQUIP n side by side
+ *   the very entry the hotbar keeps) and the bag stays open, as MINING's blocks always went.
+ * - Opened any other way: a tap picks it, and the line over the list has its EQUIP and PLACE side by side
  *   (terrain/BagPick.tsx). A thing that cannot be placed or equipped (found, not made by you; archived; the game's own
- *   blueprint) says why in that line instead.
+ *   blueprint) is picked all the same, both buttons off with why in their tooltip.
  * - A row's picture held (or dragged with a mouse) and let go over a hotbar slot: EQUIP into that slot (useRowGrab).
  *
  * PLACE goes through the same entries a typed hotbar slot's PLACE uses (store/hotbarPlace.ts startHeld: a shard's
@@ -31,7 +31,7 @@ import { bagDragProps, useLifted } from './bagDrag'
 /** Why an archived row is neither placed nor equipped. */
 export const BAG_ARCHIVED = 'Archived. Unarchive it first.'
 
-/** The bag's line says why in a few plain words (review of #1145: the long reasons were cut off on a phone). */
+/** Why EQUIP and PLACE are off, in a few plain words, for their tooltip (review of #1145: the long reasons were cut off on a phone). */
 const SHORT_WHY: Record<string, string> = {
   [PLACE_NOT_YOURS]: "You didn't make this.",
   [PLACE_COIN]: "A coin can't be copied.",
@@ -40,7 +40,7 @@ const SHORT_WHY: Record<string, string> = {
   [PLACE_ARCHIVED]: BAG_ARCHIVED,
 }
 
-/** `why` as the bag's line says it: the short words for a known reason, else as it came. */
+/** `why` as the bag's tooltip says it: the short words for a known reason, else as it came. */
 export function bagWhy(why: string): string {
   return SHORT_WHY[why] ?? why
 }
@@ -123,7 +123,7 @@ export function tapFromElsewhere(ev: { target: EventTarget | null; currentTarget
 }
 
 /**
- * A row's tap in the bag: for a slot, it equips; otherwise it picks the row for PLACE and EQUIP n. `focused` (a menu
+ * A row's tap in the bag: for a slot, it equips; otherwise it picks the row for EQUIP and PLACE. `focused` (a menu
  * tile tapped for it) picks it once as it opens. Returns whether it is picked, the row's click and key, and `tap`, what
  * a tap does (for a slow tap on its picture: useRowGrab).
  */
@@ -135,11 +135,10 @@ export function useBagRow(tab: FillTab, key: string, name: string, entry: HeldEn
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focused])
   const act = (): void => {
-    if (useBagOpen.getState().forSlot) {
-      if (entry) equipFromBag(tab, entry)
-      else noteRefused(why)
-      return
-    }
+    // For a slot, it goes straight in. Something that cannot go in is picked instead, so EQUIP and PLACE show off with
+    // the reason in their tooltip (terrain/BagPick.tsx), never a line of words saying it.
+    // Whatever an earlier tap picked (one that could not go in) lets go, so no row stays marked.
+    if (useBagOpen.getState().forSlot && entry) { useBagOpen.setState({ pick: null }); equipFromBag(tab, entry); return }
     pickInBag({ tab, key, name, entry, why })
   }
   const onClick = (ev: MouseEvent): void => {

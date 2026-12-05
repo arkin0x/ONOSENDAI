@@ -9,7 +9,7 @@
  * Your own blueprint's tile shows every block, as you made it; a found one
  * shows what a finder sees. An item blueprint wears the orange mark (an
  * orange outline and a hammer tab). A tap opens the BAG on BLUEPRINTS at that
- * row, picked for PLACE and EQUIP n (terrain/openBag.ts openBagOn).
+ * row, picked for EQUIP and PLACE (terrain/openBag.ts openBagOn).
  */
 
 import { GRID_SLOTS, gridOf, isNewBlueprint } from '../../lib/itemsSeen'

@@ -32,13 +32,14 @@ import type { Position } from '../lib/space'
 import { useCyberspace } from './useCyberspace'
 import { customModesApply } from './modeOrder'
 import { currentPadMode } from './padMode'
-import { useShards } from './useShards'
+import { holdDeployWhen, useShards } from './useShards'
 import { headNow, offsetOf, terrainSession } from './useTerrain'
 import { cellAt, mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
 import { airProblem, bodyCells } from '../lib/terrain/airPlace'
 import { solid as isSolid } from '../lib/terrain/blocks'
 import { freeMouse, mouseLocked, recapture, recaptureSoon } from '../hooks/useMouseLock'
 import { crossAt, releaseAim, setStepGuard } from './cursorStep'
+import { backToLatest, inMainHistory } from './mainHistory'
 
 /** Whether the cards are up over MAIN now (or SEED's composer, opened from MAIN's PLACE, before them). */
 export function mainPlacing(s: { placeAim: Position | null } = useCyberspace.getState()): boolean {
@@ -76,11 +77,32 @@ export function mainAim(): Position | { refused: string } {
 }
 
 /**
+ * What a placement asked for from MAIN's history says (beginMainPlacing): it came back to the latest instead, and the
+ * next press places. In the bag's line, or MAIN's one line, where every refusal is said.
+ */
+export const BACK_AT_LATEST = 'Back at the latest.'
+
+/**
+ * MAIN's history begun with cards up (lined up at your head, then a step back): they stand down, unless what they
+ * hold is being sent already, aimed at your head before you looked back. Nothing is placed from a past position.
+ */
+function standDownForHistory(): void {
+  if (useCyberspace.getState().placeAim === null) return
+  const sh = useShards.getState()
+  if (sh.deployStatus === 'working') return
+  if (sh.pending !== null) sh.cancelDeploy()
+  endMainPlacing()
+}
+
+/**
  * Why a placement lined up now would be refused in MAIN (TOO_CLOSE: the only spot is one your body takes), or null:
  * also null outside MAIN, on the tour, and while the cards are up (their aim stands). MAKE's tiles and the composers
  * over the bag ask before they line anything up, so the word shows where you are and nothing typed is lost.
  */
 export function mainRefusal(): string | null {
+  // In MAIN's history (store/mainHistory.ts) a composer's PLACE comes back to the latest, as beginMainPlacing does,
+  // and lines nothing up: the word says so, and what was typed stays for the next press.
+  if (backToLatest()) return BACK_AT_LATEST
   if (!customModesApply() || currentPadMode() !== 'terrain' || useCyberspace.getState().placeAim !== null) return null
   const at = mainAim()
   return 'refused' in at ? at.refused : null
@@ -95,6 +117,10 @@ let wasLocked = false
  * spot is one your body takes.
  */
 export function beginMainPlacing(): string | null {
+  // Looking back along your chain from MAIN (store/mainHistory.ts): the crosshair looks at the past, so nothing is
+  // aimed there. Back to the latest, as MAIN's own PLACE comes back, and nothing lines up on this press: the next one
+  // aims at the crosshair from your head.
+  if (backToLatest()) return BACK_AT_LATEST
   // A new aim follows the cross until an arrow steps it (store/cursorStep.ts). One already up is kept, held or not:
   // this runs again for every edit of what is lined up (store/placeSession.ts), which is not another thing.
   if (useCyberspace.getState().placeAim === null) {
@@ -181,4 +207,24 @@ useShards.subscribe((s, prev) => {
   if (s.pending === null) { if (prev.pending !== null) endMainPlacing(); return }
   // AGAIN (a copy lined up after a placement) or another thing lined up in its place: the aim follows the cross again.
   if (s.placedLast !== prev.placedLast || (prev.pending !== null && lineupOf(s.pending) !== lineupOf(prev.pending))) releaseAim()
+})
+
+// A send under way when MAIN looked back was left to finish (standDownForHistory): when it ends with MAIN still looking
+// back, failed (what it held stays lined up) or done (AGAIN lines the same thing up), the cards stand down then, so
+// nothing is lined up, or sent, from the past position.
+useShards.subscribe((s, prev) => {
+  if (prev.deployStatus !== 'working' || s.deployStatus === 'working' || !inMainHistory()) return
+  standDownForHistory()
+})
+
+// deploy() itself, however it is pressed (DEPLOY on the cards, E, Space, AGAIN): in MAIN's history it comes back to
+// the latest and sends nothing, as E does.
+holdDeployWhen(() => backToLatest())
+
+// Into MAIN's history (a step back in the CHAIN chip, [ ], the Chain panel): any cards up over MAIN stand down.
+let lookedBack = false
+useCyberspace.subscribe(() => {
+  const now = inMainHistory()
+  if (now && !lookedBack) standDownForHistory()
+  lookedBack = now
 })

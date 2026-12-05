@@ -1,5 +1,5 @@
 /**
- * blockSlotGuards.test.ts - a block into a hotbar slot (useTerrain assignSlot, the BAG's RESOURCES tap) has TO SLOT's
+ * blockSlotGuards.test.ts - a block into a hotbar slot (useTerrain assignSlot, the BAG's MINING tap) has TO SLOT's
  * guards (useTerrain toSlot): not before the saved hotbar is read, and not while a later ONOSENDAI's typed slots are
  * kept, each refused with the same words TO SLOT says and nothing changed. With the field read and this build's own
  * slots, a block goes in as before. A later build's slots are set up the real way: its row written to the terrain

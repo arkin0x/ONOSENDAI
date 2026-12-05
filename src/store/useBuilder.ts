@@ -181,6 +181,8 @@ export interface BuilderState {
    * is lost. Taken, and cleared, by the next composer that opens.
    */
   messageDraft: string | null
+  /** The same for HIDE CASHU (its message's text, note and token), apart from MESSAGE's so neither overwrites the other. */
+  cashuDraft: string | null
   /**
    * A key, a chest or hidden audio whose deploy BUILD mode had to end, kept
    * whole the way a message's text is: the composer that opens next starts
@@ -230,6 +232,8 @@ export interface BuilderState {
   toAvatar: () => void
   /** The composer took the kept message. */
   takeMessageDraft: () => string | null
+  /** HIDE CASHU took its kept text. */
+  takeCashuDraft: () => string | null
   /** The kept key, chest or audio draft of that type, taken: the composer owns it now. */
   takeItemDraft: (type: 'key' | 'chest' | 'audio') => DeployPending | null
 }
@@ -297,6 +301,7 @@ export const useBuilder = create<BuilderState>((set, get) => ({
   via: null,
   leftAvatar: false,
   messageDraft: null,
+  cashuDraft: null,
   itemDraft: null,
   scrub: null,
 
@@ -417,6 +422,12 @@ export const useBuilder = create<BuilderState>((set, get) => ({
     return draft
   },
 
+  takeCashuDraft: () => {
+    const draft = get().cashuDraft
+    if (draft !== null) set({ cashuDraft: null })
+    return draft
+  },
+
   takeItemDraft: (type) => {
     const draft = get().itemDraft
     if (!draft || draft.type !== type) return null
@@ -438,9 +449,9 @@ export const useBuilder = create<BuilderState>((set, get) => ({
  * What a placement stood down before it went out leaves for its composer: a message's text, or an item, a chest or
  * hidden audio whole; nothing for a move, a copy, a door or a shard.
  */
-function draftOf(pending: DeployPending): Pick<BuilderState, 'messageDraft'> | Pick<BuilderState, 'itemDraft'> | null {
+function draftOf(pending: DeployPending): Pick<BuilderState, 'messageDraft'> | Pick<BuilderState, 'cashuDraft'> | Pick<BuilderState, 'itemDraft'> | null {
   if (movingId(pending) !== null || placingCopy(pending)) return null
-  if (pending.type === 'message') return { messageDraft: pending.text }
+  if (pending.type === 'message') return pending.cashu ? { cashuDraft: pending.text } : { messageDraft: pending.text }
   if (pending.type === 'audio' || pending.type === 'key' || (pending.type === 'chest' && !pending.door)) return { itemDraft: pending }
   return null
 }
@@ -519,12 +530,14 @@ useCyberspace.subscribe((s, prev) => {
 })
 
 /**
- * Each identity's composer drafts (`messageDraft`, `itemDraft`), filed by pubkey (review of #1147: an item's draft
+ * Each identity's composer drafts (`messageDraft`, `cashuDraft`, `itemDraft`), filed by pubkey (review of #1147: an item's draft
  * holds its forged keypair, which must never reach another identity). They live in this tab's memory only, as they
  * always did, so nothing stored is touched: a switch files the old identity's away and brings back the new one's, and
  * switching back finds them again.
  */
-const draftsByOwner = new Map<string, Pick<BuilderState, 'messageDraft' | 'itemDraft'>>()
+type Drafts = Pick<BuilderState, 'messageDraft' | 'cashuDraft' | 'itemDraft'>
+const NO_DRAFTS: Drafts = { messageDraft: null, cashuDraft: null, itemDraft: null }
+const draftsByOwner = new Map<string, Drafts>()
 
 /** File `owner`'s draft of a placement stood down under another identity (useShards onSwitchHandBack). */
 function fileDraftFor(owner: string, pending: DeployPending): void {
@@ -532,7 +545,7 @@ function fileDraftFor(owner: string, pending: DeployPending): void {
   const draft = pending.type === 'shard' && pending.intoChest ? { itemDraft: { type: 'chest' as const, ...pending.intoChest.draft } } : draftOf(pending)
   if (!draft || !owner) return
   if (owner === useCyberspace.getState().identity.pubkey) { useBuilder.setState(draft); return }
-  draftsByOwner.set(owner, { ...(draftsByOwner.get(owner) ?? { messageDraft: null, itemDraft: null }), ...draft })
+  draftsByOwner.set(owner, { ...(draftsByOwner.get(owner) ?? NO_DRAFTS), ...draft })
 }
 onSwitchHandBack(fileDraftFor)
 
@@ -551,10 +564,10 @@ useCyberspace.subscribe((s, prev) => {
   }
   useStash.getState().close()
   const b = useBuilder.getState()
-  if (from && (b.messageDraft !== null || b.itemDraft !== null)) draftsByOwner.set(from, { messageDraft: b.messageDraft, itemDraft: b.itemDraft })
-  const back = draftsByOwner.get(to)
+  if (from && (b.messageDraft !== null || b.cashuDraft !== null || b.itemDraft !== null)) draftsByOwner.set(from, { messageDraft: b.messageDraft, cashuDraft: b.cashuDraft, itemDraft: b.itemDraft })
+  const back = draftsByOwner.get(to) ?? NO_DRAFTS
   draftsByOwner.delete(to)
-  useBuilder.setState({ messageDraft: back?.messageDraft ?? null, itemDraft: back?.itemDraft ?? null })
+  useBuilder.setState({ messageDraft: back.messageDraft, cashuDraft: back.cashuDraft, itemDraft: back.itemDraft })
 })
 
 useShards.subscribe((s, prev) => {

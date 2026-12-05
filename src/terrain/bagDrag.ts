@@ -37,7 +37,7 @@ export const MOUSE_START_PX = 5
 export const SWALLOW_CLICK_MS = 500
 
 /** What a tile carries: a block, the Quarry Charges, or a typed thing (a shard, an item, a blueprint), as its equip puts it in. */
-export type BagLoad = { kind: 'block'; id: number } | { kind: 'charges' } | { kind: 'held'; entry: HeldEntry }
+export type BagLoad = { kind: 'block'; id: number } | { kind: 'charges' } | { kind: 'compiler' } | { kind: 'held'; entry: HeldEntry }
 
 export type DragPhase = 'idle' | 'pressing' | 'dragging'
 

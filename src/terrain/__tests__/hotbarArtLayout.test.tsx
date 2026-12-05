@@ -49,6 +49,12 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure
 import type { NostrEvent } from '../../lib/events'
 import { HotbarSlots } from '../Hotbar'
 import { TerrainDock } from '../TerrainDock'
+import { InventorySheet } from '../TerrainView'
+import { useBagOpen } from '../bagOpen'
+import { IDLE, useBagDrag } from '../bagDrag'
+import { GHOST_CLEAR_PX, GHOST_PX } from '../BagDragGhost'
+import { Chamfer } from '../../hud/ui/Chamfer'
+import { Hammer } from 'lucide-react'
 // Imported for what they lend (terrain/bagPanels.ts): the bag's tabs, and the pictures a slot borrows.
 import '../../hud/InventoryPanel'
 import '../../hud/blueprint/BlueprintsModal'
@@ -115,6 +121,7 @@ const SIZES: Array<[string, number, number, boolean]> = [['412x915', 412, 915, t
 
 let browser: Browser | null = null
 let html = ''
+let mining = ''
 let script = ''
 
 /** A signed blueprint record of the gate, made by you. */
@@ -173,7 +180,10 @@ beforeAll(async () => {
     rowKey: `${me}/${ev.id}`, owner: me, id: ev.id, type: 'audio', name: 'Night Drive', event: ev, author: me, verified: true, source: 'forged', place, at: 90,
     audio: { title: 'Night Drive', about: '', url: `https://blossom.test/${'ab'.repeat(32)}`, mime: 'audio/mpeg', hash: 'ab'.repeat(32), originalHash: '', size: 0, keyHex: '00'.repeat(32), nonceHex: '00'.repeat(12) },
   } as HeldItem
-  useInventory.setState({ owner: me, items: { [key.id]: key, [sound.id]: sound }, storage: 'indexeddb' })
+  // The message in slot 9, yours: the world's sealed letter (#1156).
+  const noteEv = finalizeEvent(messageInnerTemplate('Meet me at the gate', at, 0, 95), sk) as NostrEvent
+  const note: HeldItem = { rowKey: `${me}/${noteEv.id}`, owner: me, id: noteEv.id, type: 'message', name: 'Meet me at the gate', text: 'Meet me at the gate', event: noteEv, author: me, verified: true, source: 'forged', place, at: 95 } as HeldItem
+  useInventory.setState({ owner: me, items: { [key.id]: key, [sound.id]: sound, [note.id]: note }, storage: 'indexeddb' })
   // The blueprint in slot 7.
   const card = blueprint('Little Gate', sk, me)
   useBlueprints.setState({ owner: me, cards: [card], toys: [], fresh: new Set() })
@@ -183,15 +193,31 @@ beforeAll(async () => {
     active: true, loading: false, sheet: false,
     inventory: {
       ...emptyInventory(), compiler: 'made', charges: 17, counts: { 1: 4735, 5: 312, 9: 8 },
-      hotbar: [COMPILER_ID, QUARRY_ID, 1, 5, 0, 0, 0, 0, 9],
-      held: [null, null, null, null, { kind: 'shard', id: 's0', name: 'Lantern' }, { kind: 'item', id: key.id, name: key.name }, { kind: 'blueprint', id: card.rowKey, name: 'Little Gate' }, { kind: 'item', id: sound.id, name: sound.name }, null],
+      hotbar: [COMPILER_ID, QUARRY_ID, 1, 5, 0, 0, 0, 0, 0],
+      held: [null, null, null, null, { kind: 'shard', id: 's0', name: 'Lantern' }, { kind: 'item', id: key.id, name: key.name }, { kind: 'blueprint', id: card.rowKey, name: 'Little Gate' }, { kind: 'item', id: sound.id, name: sound.name }, { kind: 'item', id: note.id, name: note.name }],
       slot: 2,
     },
   })
   html = `<div class="terrainview">${renderToString(createElement(HotbarSlots))}${renderToString(createElement(TerrainDock))}</div>`
+  // MINING with the Compiler off the bar (emptied by hand), its tile up and dragged towards slot 1 (#1156's TOOLS).
+  useTerrain.setState({ sheet: true, inventory: { ...useTerrain.getState().inventory, hotbar: [0, QUARRY_ID, 1, 5, 0, 0, 0, 0, 0], slot: 2 } })
+  useBagOpen.setState({ tab: 'resources', forSlot: false, pick: null })
+  useBagDrag.setState({ ...IDLE, phase: 'dragging', load: { kind: 'compiler' }, moved: true, over: 0 }, true)
+  const ghost = renderToString(createElement('div', { className: 'bagdrag-ghost', 'data-ghost': '' }, createElement(Chamfer, { size: GHOST_PX, children: createElement(Hammer, { className: 'terrain-kind__tool', size: 30, strokeWidth: 1.75 }) })))
+  mining = `<div class="terrainview is-bag">${renderToString(createElement(HotbarSlots))}${renderToString(createElement(TerrainDock))}${renderToString(createElement(InventorySheet))}${ghost}</div>`
+  useBagDrag.setState(IDLE, true)
+  useTerrain.setState({ sheet: false, inventory: { ...useTerrain.getState().inventory, hotbar: [COMPILER_ID, QUARRY_ID, 1, 5, 0, 0, 0, 0, 0] } })
   // The app's own pictures (the Quarry Charge's), inlined: the page fetches nothing.
   const charge = `data:image/png;base64,${readFileSync(fileURLToPath(new URL('../../assets/quarry-charge.png', import.meta.url))).toString('base64')}`
   html = html.replace(/src="[^"]*quarry-charge[^"]*\.png"/g, `src="${charge}"`)
+  mining = mining.replace(/src="[^"]*quarry-charge[^"]*\.png"/g, `src="${charge}"`)
+  // The message pictures (#1156), inlined the same way.
+  for (const f of ['message-picture-small.png', 'message-picture.png']) {
+    const uri = `data:image/png;base64,${readFileSync(fileURLToPath(new URL(`../../assets/${f}`, import.meta.url))).toString('base64')}`
+    const re = new RegExp(`src="[^"]*${f.replace('.', '\\.')}"`, 'g')
+    html = html.replace(re, `src="${uri}"`)
+    mining = mining.replace(re, `src="${uri}"`)
+  }
   const out = await build({
     stdin: { contents: ENTRY, resolveDir: HERE, loader: 'tsx', sourcefile: 'hotbar-art.tsx' },
     bundle: true, write: false, format: 'iife', jsx: 'automatic', target: 'es2020', minify: true,
@@ -211,7 +237,7 @@ type SlotSeen = {
   /** The slot's picture (its first child that is not the number, the count or VIEW's slash). */
   art: Box | null
   /** What is drawn inside it: the picture's own element (img, canvas, the waveform's bars, an icon). */
-  drawn: { tag: string; box: Box; loaded: boolean } | null
+  drawn: { tag: string; box: Box; loaded: boolean; src: string; natural: number } | null
   num: { box: Box; text: string; colour: string; px: number; onTop: boolean }
   count: { box: Box; text: string; colour: string; px: number; onTop: boolean } | null
   /** A frame's line drawn round the picture inside the slot (a frame in a frame). */
@@ -254,7 +280,7 @@ async function measure(w: number, h: number, touch: boolean, shot: string | null
           i,
           slot: box(s),
           art: art ? box(art) : null,
-          drawn: drawnEl ? { tag: drawnEl.tagName.toLowerCase() + (drawnEl.matches('.wavethumb__bars') ? '.bars' : ''), box: box(drawnEl), loaded } : null,
+          drawn: drawnEl ? { tag: drawnEl.tagName.toLowerCase() + (drawnEl.matches('.wavethumb__bars') ? '.bars' : ''), box: box(drawnEl), loaded, src: drawnEl instanceof HTMLImageElement ? drawnEl.src.slice(0, 32) : '', natural: drawnEl instanceof HTMLImageElement ? drawnEl.naturalWidth : 0 } : null,
           num: words(s.querySelector('.terrain-slot__num'))!,
           count: words(s.querySelector('.terrain-slot__count')),
           framed,
@@ -277,7 +303,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the hotbar\'s pictures in a real browser', () =
       expect(seen).toHaveLength(9)
       const tile = seen[2]!
       expect(tile.art, 'slot 3 holds a block').not.toBeNull()
-      const typed = { shard: seen[4]!, key: seen[5]!, blueprint: seen[6]!, sound: seen[7]! }
+      const typed = { shard: seen[4]!, key: seen[5]!, blueprint: seen[6]!, sound: seen[7]!, message: seen[8]! }
       for (const [kind, s] of Object.entries(typed)) {
         expect(s.art, `${kind}: a picture`).not.toBeNull()
         // The art area: the block tile's box, give or take a pixel, centred where the tile is.
@@ -295,6 +321,12 @@ describe.skipIf(!HAVE_CHROMIUM)('the hotbar\'s pictures in a real browser', () =
       expect(typed.key.drawn!.tag).toBe('img')
       expect(typed.blueprint.drawn!.tag).toBe('canvas')
       expect(typed.sound.drawn!.tag).toBe('span.bars')
+      // The message: the world's sealed letter, the small picture (#1156), as wide as the art box.
+      expect(typed.message.drawn!.tag).toBe('img')
+      expect(typed.message.drawn!.src).toMatch(/^data:image\/png/)
+      // The letter alone (message-picture-small.png, 144px), not the ring (240px), though the slot draws it at 64.
+      expect(typed.message.drawn!.natural).toBe(144)
+      expect(Math.abs(typed.message.drawn!.box.w - typed.message.art!.w)).toBeLessThanOrEqual(1)
       // The shard's picture is drawn larger than the art area: its frame's empty margin goes past the edges, so the shard
       // itself reaches them as a tile does.
       expect(typed.shard.drawn!.box.w).toBeGreaterThan(typed.shard.art!.w * 1.2)
@@ -321,7 +353,43 @@ describe.skipIf(!HAVE_CHROMIUM)('the hotbar\'s pictures in a real browser', () =
         }
       }
       // The counts: the charges' and each block's, whole.
-      expect(seen.map((s) => s.count?.text ?? null)).toEqual([null, '17', '4735', '312', null, null, null, null, '8'])
+      expect(seen.map((s) => s.count?.text ?? null)).toEqual([null, '17', '4735', '312', null, null, null, null, null])
+    }, 60_000)
+  }
+})
+
+describe.skipIf(!HAVE_CHROMIUM)('MINING with the Compiler off the bar, its tile dragged onto slot 1, in a real browser', () => {
+  for (const [name, w, h, touch] of SIZES) {
+    it(`at ${name}: TOOLS shows the Compiler to equip and the charges; the ghost stands clear above the lit slot 1`, async () => {
+      const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 2 })
+      try {
+        const tab = await ctx.newPage()
+        await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+        await tab.setContent(page(mining, '').replace('<div class="app">', '<div class="app app--bag">'))
+        await tab.evaluate(() => Promise.all([...document.images].map((im) => (im.complete ? null : new Promise((r) => { im.onload = im.onerror = r })))))
+        const seen = await tab.evaluate((clear) => {
+          const slot = [...document.querySelectorAll('[data-hotbar-slot="0"]')].find((e) => e.getClientRects().length > 0)!
+          const r = slot.getBoundingClientRect()
+          slot.classList.add('is-over')
+          // Where terrain/BagDragGhost.tsx stands it: over the slot, its bottom edge clear above the slot's top.
+          const g = document.querySelector('[data-ghost]') as HTMLElement
+          const gw = g.getBoundingClientRect().width
+          g.style.transform = `translate3d(${Math.round(r.left + r.width / 2 - gw / 2)}px, ${Math.round(r.top - clear - gw)}px, 0)`
+          const gb = g.getBoundingClientRect()
+          const tools = [...document.querySelectorAll('.terrain-sheet__grid--tools .terrain-kind')].map((b) => ({ label: b.getAttribute('aria-label'), lifted: b.classList.contains('is-lifted'), disabled: (b as HTMLButtonElement).disabled, visible: b.getBoundingClientRect().height > 0 }))
+          return { tools, slotEmpty: !slot.querySelector('svg, img, .terrain-swatch, .terrain-slot__art'), ghostBottom: gb.bottom, slotTop: r.top, ghostOverSlot: gb.left < r.right && gb.right > r.left }
+        }, GHOST_CLEAR_PX)
+        expect(seen.tools).toEqual([
+          { label: 'The Compiler: equip it', lifted: true, disabled: false, visible: true },
+          { label: 'Quarry Charges, 17: choose them', lifted: false, disabled: false, visible: true },
+        ])
+        expect(seen.slotEmpty).toBe(true)
+        expect(seen.ghostOverSlot).toBe(true)
+        expect(seen.ghostBottom).toBeLessThanOrEqual(seen.slotTop)
+        if (SHOT_KIND) await tab.screenshot({ path: `${SHOTS}/${SHOT_KIND}-mining-drag-${name}.png` })
+      } finally {
+        await ctx.close()
+      }
     }, 60_000)
   }
 })

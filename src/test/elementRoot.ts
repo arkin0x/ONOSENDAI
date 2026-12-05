@@ -96,9 +96,14 @@ export async function settled(rounds = 12): Promise<void> {
   for (let i = 0; i < rounds; i++) await new Promise((r) => setTimeout(r, 1))
 }
 
-export async function mount(el: ReactElement): Promise<Mounted> {
+/**
+ * `strict`: a concurrent root in strict mode, as the app boots (boot.tsx <React.StrictMode> under createRoot): in
+ * development every mount's effects run, are cleaned up, and run again, which a legacy root never does. Its updates
+ * are scheduled, not synchronous; `settled` lets them run.
+ */
+export async function mount(el: ReactElement, { strict = false }: { strict?: boolean } = {}): Promise<Mounted> {
   const root: Parent = { children: [] }
-  const container = renderer.createContainer(root, 0, null, false, null, '', (e: unknown) => { throw e }, null)
+  const container = renderer.createContainer(root, strict ? 1 : 0, null, strict, null, '', (e: unknown) => { throw e }, null)
   renderer.updateContainer(el, container, null, null)
   await settled()
   const all = (): Host[] => { const out: Host[] = []; for (const c of root.children) walk(c, out); return out }

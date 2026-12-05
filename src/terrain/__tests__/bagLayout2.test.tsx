@@ -475,7 +475,7 @@ describe('a pick never outlives its row (review of #1156)', () => {
       // The chip switch let go already; pick it again to be sure the good tap is what clears it.
       useBagOpen.setState({ pick: { tab: 'items', key: found.id, name: found.name, entry: null, why: "You didn't make this." } })
       await tapRow(m, key.id)
-      expect(useTerrain.getState().inventory.held.some((e) => e?.id === key.id)).toBe(true)
+      expect(useTerrain.getState().inventory.held?.some((e) => e?.id === key.id)).toBe(true)
       expect(useBagOpen.getState().pick).toBeNull()
     } finally { await m.unmount(); shutBag() }
   })

@@ -278,9 +278,26 @@ describe('the words gone', () => {
           const words = allText(m)
           expect(words, `${t.word}${forSlot ? ' for a slot' : ''}`).not.toMatch(/to equip it in slot/)
           expect(words, `${t.word}${forSlot ? ' for a slot' : ''}`).not.toMatch(/to place or equip it/)
+          expect(words, `${t.word}${forSlot ? ' for a slot' : ''}`).not.toMatch(/\bTap an? /)
         }
       }
     } finally { await m.unmount(); shutBag() }
+  })
+
+  it('SHARDS on FEED: no "Tap a shard to see who made it." over the tiles; the line keeps its place, empty, for a refusal', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press(/^SHARDS$/)
+      useBagOpen.setState({ source: 'feed' })
+      await settled()
+      const line = m.all().find((h) => has(h, 'bagpick'))!
+      expect(line).toBeDefined()
+      expect(textOf(line)).toBe('')
+      expect(allText(m)).not.toMatch(/see who made it|\bTap an? /)
+      useBagOpen.setState({ refusal: 'Your hotbar is still loading.' })
+      await settled()
+      expect(textOf(m.all().find((h) => has(h, 'bagpick'))!)).toBe('Your hotbar is still loading.')
+    } finally { await m.unmount(); useBagOpen.setState({ source: 'mine', refusal: null }) }
   })
 
   it('found loot picked: no name repeated, no "You didn\'t make this.", EQUIP and PLACE off with why in their tooltip', async () => {

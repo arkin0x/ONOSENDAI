@@ -11,7 +11,8 @@
  *   words say which. PLACE closes the bag and lines it up where its own PLACE always did (terrain/bagPlace.ts).
  * - Picked but neither placeable nor equippable (found, not made by you; archived; the game's own blueprint): both
  *   disabled, the reason in their tooltip. The row already says who made it, so no words repeat it here.
- * - SHARDS on FEED, where a tile's own buttons place a copy or remix it: what a tap on one does.
+ * - SHARDS on FEED, where a tile's own buttons place a copy or remix it: the line stands empty, its height kept, with
+ *   no words telling what a tap does (owner, 2026-12-05 evening: no "Tap a ___ to ..." line on any tab).
  * - A refusal (the hotbar still loading, a placement already lined up, the tour) for a moment, in its place.
  *
  * Esc lets go of what is picked before it closes the bag.
@@ -21,9 +22,6 @@ import { useEscape } from '../hooks/useEscape'
 import { ToSlotButton } from './SlotStrip'
 import { noteFilled, noteRefused, pickInBag, useBagOpen, type FillTab } from './bagOpen'
 import { placeEntryFromBag } from './bagPlace'
-
-/** SHARDS' line on FEED: a tile's own buttons place a copy or remix it, and a tap opens its card. */
-export const FEED_LINE = 'Tap a shard to see who made it.'
 
 /** EQUIP's and PLACE's tooltip with nothing picked. */
 export const NOTHING_PICKED = 'Choose something in the list first'
@@ -38,7 +36,7 @@ export function BagPick({ tab }: { tab: FillTab }): JSX.Element {
   useEscape('modal', pick !== null, () => pickInBag(null))
   let body: JSX.Element
   if (said) body = <span className="bagpick__words">{said}</span>
-  else if (feed) body = <span className="bagpick__words">{FEED_LINE}</span>
+  else if (feed) body = <span className="bagpick__words" />
   else {
     const entry = pick?.entry ?? null
     // Why both are off: nothing picked, or what is picked cannot be either (in plain words, from bagPlace.ts).

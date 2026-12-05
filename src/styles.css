@@ -1016,6 +1016,11 @@ body {
 .instruments--arriving .chipfold { translate: 0 var(--fold-dy, 0px); }
 .instruments--leaving .chipfold { transition: translate 300ms var(--fold-glide) 40ms; }
 .instruments--entering .chipfold { transition: translate 320ms var(--fold-glide); }
+/* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) never folds: it glides with the arrow, as the working bars do. */
+.instruments--leaving .shardoffer-line,
+.instruments--arriving .shardoffer-line { translate: 0 var(--fold-dy, 0px); }
+.instruments--leaving .shardoffer-line { transition: translate 300ms var(--fold-glide) 40ms; }
+.instruments--entering .shardoffer-line { transition: translate 320ms var(--fold-glide); }
 
 /* The plate: the status row's chip (the house chamfer, the HUD plate's line and fill: .hudplate), the chevron the way
    it goes (owner, 2026-12-03: "I want every hud element to have the same style"). */
@@ -1093,6 +1098,8 @@ body {
   .instruments--hidden .chipfold,
   .instruments--entering .chipfold { transition: opacity 180ms ease; }
   .chipfold__icon { transition: none; }
+  .instruments--leaving .shardoffer-line,
+  .instruments--arriving .shardoffer-line { translate: none; }
 }
 /* A sticky toast's way out: the whole chip dismisses, the ✕ says so. */
 .toast__dismiss {
@@ -19168,6 +19175,30 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .statchip.is-open { --border-c: var(--accent, #00e5ff); }
 .statchip.is-arrival { --border-c: rgba(255, 176, 32, 0.9); }
 .statchip__plus { color: #ff8a1f; font-size: 9.5px; font-weight: 700; }
+/* OPEN and a shard's name, after a tap on the shard (hud/ShardOfferChip.tsx; owner, 2026-12-05): the stack's last
+   line, under the fold arrow. A status row chip's plate and height, the HUD's capitals and spacing as CHAIN's word, the
+   pyramid every shard wears (ItemIcon) in the HUD's cyan. Small: at most 320px, and never past the compass's reserve; a
+   long name ends in an ellipsis, so the chip keeps one line. */
+.statchip--offer {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  justify-content: flex-start;
+  gap: 7px;
+  padding: 0 10px;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.statchip--offer svg { color: #5ff3ff; }
+.statchip__words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Its line: 4px more than the stack's gap under the arrow, clear of the arrow's taller tap area (.chipfold::after). */
+.shardoffer-line {
+  display: flex;
+  margin-top: 4px;
+  pointer-events: none;
+  max-width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)));
+}
 /* The names, laid over what is under the row, from its left edge (.hudpanel: above every chip, nothing moves). The
    HUD plate, as the chips: the amber is the people icon's accent and the heading's, not a frame. The list scrolls
    inside the panel's height. */
@@ -19727,6 +19758,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    ring's column. Folded, it is alone at the top and stays in the corner. */
 @media (max-height: 520px) {
   .app:has(.terrainview) .instruments > .chipfold:not(.chipfold--out) {
+    margin-left: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
+  }
+  /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) keeps the arrow's column, clear of the ring. */
+  .app:has(.terrainview) .instruments > .shardoffer-line {
     margin-left: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
   }
 }

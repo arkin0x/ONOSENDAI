@@ -30,6 +30,7 @@ import { NotificationsModal, NotificationsToast, useNotificationsLoop } from './
 import { AgentTalkHost } from './hud/AgentTalk'
 import { useAgentDmWatch } from './hooks/useAgentDmWatch'
 import { NearbyChip } from './hud/NearbyChip'
+import { ShardOfferLine, useShardOfferTaps } from './hud/ShardOfferChip'
 import { NowPlayingChip, SoundChip } from './hud/NowPlaying'
 import { watchNearbyReturn } from './lib/nearbyReturn'
 import { watchDoorReturn } from './lib/doorReturn'
@@ -483,6 +484,8 @@ export default function App(): JSX.Element {
   // does nothing (it used to fold the hidden pad: review of #370).
   const tv = useTv((s) => s.on)
   useCanvasTap(onSceneTap, !crowded && !tv)
+  // A tap on a shard offers its card on the OPEN chip; any other tap on the scene takes that away (hud/shardOffer.ts).
+  useShardOfferTaps()
   // A target marker on the screen's edge stands clear of the chips, the compass while it shows, and the menu button (hooks/useCover useGuard).
   const chipsGuard = useGuard()
   // The status row's real height for the panels it opens (it wraps on a narrow phone; hud/InstrumentStack.tsx).
@@ -615,6 +618,9 @@ export default function App(): JSX.Element {
           }} />
           {/* Under the last chip, or alone in the corner while they are away. */}
           {foldOffered && <ChipFold phase={chipPhase} folded={chipsFolded} />}
+          {/* OPEN and a shard's name after a tap on it (hud/ShardOfferChip.tsx): the stack's last line, under the arrow,
+              folded or not, where its coming and going moves nothing. */}
+          <ShardOfferLine />
         </div>
       )}
       {/* While placing, the stack steps aside for the scene, all but its toast:

@@ -6,8 +6,9 @@
  * pinch, lib/viewCamera.ts PanGesture), works out where a finger points, and
  * draws it while the finger is down:
  *
- * - On a shard (nearer than any block under the finger): the shard's cell, as
- *   its own tap puts the cursor there. A ghost cursor only.
+ * - On a shard (nearer than any block under the finger): the cell the finger's
+ *   ray meets its surface in, as its own tap puts the cursor there (never its
+ *   origin: owner, 2026-12-05). A ghost cursor only.
  * - On a block of your field (within MAX_TAP_CELLS of the cursor): the cell on
  *   the face the finger points at, the cell a placed block would fill (the
  *   cursor's ray rules, lib/terrain/raycast.ts). A ghost cursor only. Only a
@@ -34,7 +35,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { BoxGeometry, BufferGeometry, EdgesGeometry, Float32BufferAttribute, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, Raycaster, Vector2, Vector3, type Camera, type Object3D } from 'three'
+import { BoxGeometry, BufferGeometry, EdgesGeometry, Float32BufferAttribute, Group, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, Raycaster, Vector2, Vector3, type Camera, type Object3D, type Ray } from 'three'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { aimCentres, type Position } from '../lib/space'
 import { moveStepOf } from '../lib/buildCursor'
@@ -82,9 +83,11 @@ export function aimViewTap(camera: Camera, canvas: HTMLElement, clientX: number,
   const o: Vec3 = [ray.ray.origin.x, ray.ray.origin.y, ray.ray.origin.z]
   const d: Vec3 = [ray.ray.direction.x, ray.ray.direction.y, ray.ray.direction.z]
 
-  // A shard under the finger (its tap target's own claim, as the click would judge it): its cell.
+  // A shard under the finger (its tap target's own claim, as the click would judge it): the cell the finger's ray meets
+  // its surface in, as its own tap puts the cursor there (owner, 2026-12-05: "tapping should always go to where you
+  // tapped for the cursor not to the shard's origin"; scene/WorldShards.tsx shardAimAt).
   const claim = targets.length > 0 ? nearestTapClaim(ray, targets) : null
-  const shardAt = claim ? (claim.object.userData.aimAt as (() => Position | null) | undefined)?.() ?? null : null
+  const shardAt = claim ? (claim.object.userData.aimAt as ((r: Ray) => Position | null) | undefined)?.(ray.ray) ?? null : null
   const onShard = (): ViewTapAim => ({ position: shardAt!, render: aimCentres(shardAt!, origin, scale, axes).cell, plane: null })
 
   // A block of your field under the finger, within reach of the cursor: the face's cell.

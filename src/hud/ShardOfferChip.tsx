@@ -1,0 +1,62 @@
+/**
+ * ShardOfferChip.tsx - OPEN and a shard's name, top left, after a
+ * tap on the shard in the scene (owner, 2026-12-05; hud/shardOffer.ts says
+ * what offers it and what takes it away). Its tap opens the shard's card, the
+ * one a tap on the shard opened before (SecretModal), and the chip goes.
+ *
+ * The stack's last line, under the fold arrow (App.tsx), folded or not: its
+ * coming and going moves no other chip, and folding the chips never hides it,
+ * so a shard's tap always shows something. Not in the status row: on a phone
+ * the row has about 78px left beside the compass at 412px wide and none at
+ * 360px, so the chip there read OPEN… with no name, or wrapped the row and
+ * pushed every chip under it down. A long name ends in an ellipsis: the chip
+ * keeps one line and stays short of the compass (styles.css .statchip--offer).
+ */
+
+import { useEffect } from 'react'
+import { ItemIcon } from './ItemIcon'
+import { clearShardOffer, installShardOfferTaps, offerWords, takeShardOffer, useShardOffer } from './shardOffer'
+import { useShards } from '../store/useShards'
+import { useEscape } from '../hooks/useEscape'
+
+/** Open the offered shard's card, the chip away. */
+export function openOfferedShard(): void {
+  const key = takeShardOffer()
+  if (key) useShards.getState().selectSecret(key)
+}
+
+export function ShardOfferChip(): JSX.Element | null {
+  const offer = useShardOffer((s) => s.offer)
+  // A shard deleted, muted or blocked since its tap offers nothing: the chip goes, as an open card closes (SecretModal).
+  const gone = useShards((s) => (offer ? s.secretByEvent(offer.key) === null : false))
+  useEffect(() => { if (offer && gone) clearShardOffer() }, [offer, gone])
+  useEscape('chip', offer !== null && !gone, clearShardOffer)
+  if (!offer || gone) return null
+  const words = offerWords(offer.name)
+  return (
+    <button
+      type="button"
+      className="statchip statchip--offer chamfered"
+      onClick={openOfferedShard}
+      title={words}
+      aria-label={words}
+    >
+      <ItemIcon type="shard" size={13} />
+      <span className="statchip__words">{words}</span>
+    </button>
+  )
+}
+
+/** The OPEN chip on its own line at the foot of the stack; nothing at all while nothing is offered, so no gap is left. */
+export function ShardOfferLine(): JSX.Element | null {
+  const offered = useShardOffer((s) => s.offer !== null)
+  return offered ? <div className="shardoffer-line"><ShardOfferChip /></div> : null
+}
+
+/** Any other tap on the scene takes the offer away (hud/shardOffer.ts installShardOfferTaps), for as long as App is up. */
+export function useShardOfferTaps(): void {
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+    return installShardOfferTaps(window)
+  }, [])
+}

@@ -11,10 +11,13 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { followsVersion, onFollows, readFollows, trustedPlacement } from '../lib/trust'
 import { useFrame } from '@react-three/fiber'
-import type { Group, Material, Object3D } from 'three'
+import { Raycaster, type Group, type Material, type Object3D, type Ray } from 'three'
 import { GRID_RADIUS, itemCentre, type Position, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { shardTapMovesCursor } from '../hooks/useViewTouch'
+import { offerShard } from '../hud/shardOffer'
+import { surfaceCell } from '../lib/viewTap'
+import { moveStepOf } from '../lib/buildCursor'
 import { useCeremony } from '../store/useCeremony'
 import { editingId, useShards, type WorldItem } from '../store/useShards'
 import { WALL_BREATH_SECONDS } from './Rooms'
@@ -410,6 +413,63 @@ export function PlacedShard({ w, birth, moving = false, tappable = true, drawnRe
 }
 
 /**
+ * A tap on a placed shard or seed in the scene (PlacedShardBody's target), in
+ * MAIN and VIEW, with a finger or the mouse. A shard is offered, not opened
+ * (owner, 2026-12-05): the OPEN chip in the top-left stack names it, and its
+ * tap opens the card (hud/shardOffer.ts). A seed, drawn here as a shard is,
+ * opens its card at once, as messages, chests, doors, sounds, blueprints and
+ * items do.
+ *
+ * VIEW with a finger keeps its cursor rule (hooks/useViewTouch.ts
+ * shardTapMovesCursor): the tap puts the cursor on a cell of the item. For a
+ * shard that is the cell the tap's `ray` met its surface in (`drawn`, what
+ * it draws), never its origin (owner, 2026-12-05: "tapping should always go
+ * to where you tapped for the cursor not to the shard's origin"), and the
+ * same tap offers it, since the chip, not a second tap, now stands between a
+ * stray tap and the card. A seed keeps its origin's cell, and a tap with the
+ * cursor already there opens it, as before.
+ */
+export function tapPlaced(key: string, ray?: Ray, drawn?: Object3D | null): void {
+  const s = useShards.getState()
+  const w = s.drawnItems().find((d) => d.key === key)
+  const moved = shardTapMovesCursor(w ? aimOf(w, ray, drawn) : null)
+  if (w?.type === 'shard') { offerShard(key, w.shard?.name ?? ''); return }
+  if (moved) return
+  s.selectSecret(key)
+}
+
+/** Where a finger in VIEW on the placed item `key` puts the cursor, for the tap's `ray` (TapTarget aimAt): see aimOf. */
+export function placedAimAt(key: string, ray: Ray | undefined, drawn: Object3D | null | undefined): Position | null {
+  const w = useShards.getState().drawnItems().find((d) => d.key === key)
+  return w ? aimOf(w, ray, drawn) : null
+}
+
+/** A shard: the cell `ray` meets what it draws in (shardHitCell), its origin's cell when the ray meets none of it (a fingertip's tap beside a speck). A seed: its origin's. */
+function aimOf(w: Pick<WorldItem, 'type' | 'at'>, ray: Ray | undefined, drawn: Object3D | null | undefined): Position {
+  return (w.type === 'shard' && ray && drawn ? shardHitCell(ray, drawn) : null) ?? w.at
+}
+
+/** The ray for a shard's surface: a point or a line within half a cell counts as met. */
+const surfaceRay = new Raycaster()
+
+/**
+ * The cell the cursor would stand in where `ray` (render space) first meets
+ * what a shard draws (`drawn`: its faces, points and lines, its placed
+ * objects), as the cursor stands now (lib/viewTap.ts surfaceCell); null when
+ * the ray meets none of it.
+ */
+export function shardHitCell(ray: Ray, drawn: Object3D): Position | null {
+  surfaceRay.set(ray.origin, ray.direction)
+  surfaceRay.params.Points = { threshold: 0.5 }
+  surfaceRay.params.Line = { threshold: 0.5 }
+  const hit = surfaceRay.intersectObject(drawn, true)[0]
+  if (!hit) return null
+  const c = useCyberspace.getState()
+  const p = hit.point
+  return surfaceCell([p.x, p.y, p.z], [ray.direction.x, ray.direction.y, ray.direction.z], c.cursor, c.anchor, c.scaleExp, c.axes(), moveStepOf(c))
+}
+
+/**
  * A world shard's place in the size cull (scene/farCull.ts), while `on`: its
  * entry kept current with what it draws, at what scale, and whether it is
  * moving or being born, and the pose and cut its box is measured for. The
@@ -484,14 +544,10 @@ const PlacedShardBody = memo(function PlacedShardBody({ shardKey, shard, trusted
   const dim = useBuildDimmed(occludes && !moving ? shardKey : undefined, drawn)
   // Its placed objects are drawn within the scene's budget, by trust and nearest first (scene/meshBudget.ts).
   const budget = useMemo(() => ({ key: shardKey, trusted, centre, scale }), [shardKey, trusted, centre, scale])
-  // VIEW with a finger: the first tap puts the cursor on the shard's cell, a tap with the cursor already there opens it
-  // (hooks/useViewTouch.ts shardTapMovesCursor).
-  // A finger held on it aims there too (scene/ViewTapLayer.tsx), and the ghost shows it while the finger is down.
-  const aimAt = useCallback(() => useShards.getState().drawnItems().find((w) => w.key === shardKey)?.at ?? null, [shardKey])
-  const tap = useCallback(() => {
-    if (shardTapMovesCursor(aimAt())) return
-    useShards.getState().selectSecret(shardKey)
-  }, [shardKey, aimAt])
+  // A finger held on it in VIEW aims at the cell its ray meets the surface in (scene/ViewTapLayer.tsx), and the ghost
+  // shows it while the finger is down; its tap puts the cursor there (tapPlaced).
+  const aimAt = useCallback((ray: Ray) => placedAimAt(shardKey, ray, drawn.current), [shardKey])
+  const tap = useCallback((ray: Ray) => tapPlaced(shardKey, ray, drawn.current), [shardKey])
   const softMoving = useMemo(() => moving && softModel(shard), [moving, shard])
   // Moving (EDIT): drawn as a ghost is, with ordinary blending, since a world
   // face writes its colour opaque whatever its opacity (ShardMesh TAG_BLEND),

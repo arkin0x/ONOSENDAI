@@ -184,7 +184,8 @@ export function targetSpan(drawn: [number, number, number], pxPerWorld: number, 
 }
 
 interface Props {
-  onTap: () => void
+  /** What the tap does; it is handed the tap's ray (render space), for a target that puts the cursor where it was hit. */
+  onTap: (ray: Ray) => void
   /** The drawn object to measure (a shard). */
   measure?: RefObject<Object3D>
   /** A fixed on-screen size instead, in pixels, centred at `at` (a message's mark). */
@@ -221,8 +222,11 @@ interface Props {
    * absent, a shard's rules (what surrounds you is not a thing to tap).
    */
   upClose?: number
-  /** Where a finger held on it in VIEW puts the cursor (scene/ViewTapLayer.tsx nearestTapClaim): a shard's cell. */
-  aimAt?: () => Position | null
+  /**
+   * Where a finger in VIEW puts the cursor, for the tap's ray (scene/ViewTapLayer.tsx nearestTapClaim, and the tap's
+   * own handler): the cell the ray meets a shard's surface in (WorldShards shardAimAt).
+   */
+  aimAt?: (ray: Ray) => Position | null
 }
 
 /**
@@ -594,7 +598,7 @@ export function TapTarget({ onTap, measure, px, side, minVisible, at, yields = f
     if (claim.soft ? softYields(e.intersections, hit.current, e.ray, claim.distance) : solidYields(e.intersections, hit.current, e.ray, claim.distance)) return
     e.stopPropagation()
     markSceneTapHandled()
-    onTap()
+    onTap(e.ray)
   }
 
   return (

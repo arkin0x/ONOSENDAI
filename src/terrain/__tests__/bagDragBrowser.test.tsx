@@ -7,7 +7,7 @@
  * wired as the bag's are (bagDragProps, useBagDragGuards, useLifted), the hotbar's nine slots lit as Hotbar.tsx lights
  * them (data-hotbar-slot, bagDropTakes, slot 1 the Compiler and slot 2 the charges), and the real ghost. Each tile's
  * tap and drop only write down what they were asked, so what is measured is the gesture: by touch, a hold picks up,
- * the ghost stands over the finger, the slot under it lights (never a tool's for a block), a let-go over a slot drops
+ * the ghost stands over the finger, the slot under it lights (a tool's too: any slot takes anything), a let-go over a slot drops
  * there and nowhere else, the ghost clear above the lit slot and its number, a quick swipe scrolls the list and drops
  * nothing, a tap is a tap (a quick one right after a drop too), a slow tap equips as a tap and raises no menu and
  * selects nothing, and the page never scrolls; with a mouse, a drag picks up and drops, the ghost just over
@@ -67,6 +67,23 @@ function ShardTile({ k }) {
     </li>
   )
 }
+// An ITEMS or BLUEPRINTS row as the bag draws it (hud/InventoryPanel.tsx KeyRow, terrain/bagPlace.ts useRowGrab): the
+// row a tap; its 80px picture the drag handle, for what you made only (a found row's picture carries no load).
+function Row({ k }) {
+  const found = k % 3 === 2
+  const entry = found ? null : { kind: 'item', id: 'r' + k, name: 'Key ' + k }
+  const lifted = useLifted((l) => l.kind === 'held' && !!entry && l.entry.id === entry.id)
+  const tap = () => log.push('row ' + k)
+  return (
+    <li className="secrets__row held__row held__row--item" data-row={k} role="button" tabIndex={0} onClick={tap}>
+      <Chamfer className={entry ? 'itemthumb held__grab' + (lifted ? ' is-lifted' : '') : 'itemthumb'} {...bagDragProps(entry && { kind: 'held', entry }, (slot) => log.push('drop r' + k + ' ' + slot), tap)}>
+        <Swatch id={1 + (k % 12)} size={40} />
+      </Chamfer>
+      <span className="item__line held__line"><span className="item__name" data-words={k}>{(found ? 'Found key ' : 'Key ') + k}</span></span>
+      <span className="held__acts"><button type="button" className="chest__act" data-acts={k} onClick={(e) => { e.stopPropagation(); log.push('acts ' + k) }}>ACTIONS</button></span>
+    </li>
+  )
+}
 function Slot({ i }) {
   const load = useBagDrag((d) => (d.phase === 'dragging' && d.over === i ? d.load : null))
   const lit = !!load && bagDropTakes(load, { hotbar: HOTBAR }, i)
@@ -77,9 +94,11 @@ function App() {
   return (
     <>
       <div className="harness__list" data-list>
-        {window.__shards
-          ? <div className="bagshards"><ul className="bagshards__grid">{IDS.map((_, k) => <ShardTile key={k} k={k} />)}</ul></div>
-          : <div className="terrain-sheet__grid">{IDS.map((id, k) => <Tile key={k} k={k} id={id} />)}</div>}
+        {window.__rows
+          ? <div className="bagitems"><ul className="secrets__list held__list">{IDS.map((_, k) => <Row key={k} k={k} />)}</ul></div>
+          : window.__shards
+            ? <div className="bagshards"><ul className="bagshards__grid">{IDS.map((_, k) => <ShardTile key={k} k={k} />)}</ul></div>
+            : <div className="terrain-sheet__grid">{IDS.map((id, k) => <Tile key={k} k={k} id={id} />)}</div>}
       </div>
       <div className="terrain-hotbar harness__bar">{HOTBAR.map((_, i) => <Slot key={i} i={i} />)}</div>
       <BagDragGhost />
@@ -96,6 +115,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: linear-gradi
 .harness__list { position: fixed; left: 12px; right: 12px; top: 12px; height: 60vh; overflow-y: auto; }
 .harness__bar { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; gap: 4px; --terrain-slot: 44px; }
 .harness__bar .terrain-slot { position: relative; }
+.harness__list .held__list { max-height: none; overflow: visible; }
 `
 
 let browser: Browser | null = null
@@ -118,14 +138,14 @@ beforeAll(async () => {
 
 afterAll(async () => { await browser?.close() })
 
-const html = (shards = false): string => `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CHAMFER}\n${CSS}\n${HARNESS}</style></head><body><div id="root"></div><script>window.__shards = ${shards}</script><script>${script.replace(/<\/script/g, '<\\/script')}</script></body></html>`
+const html = (shards = false, rows = false): string => `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CHAMFER}\n${CSS}\n${HARNESS}</style></head><body><div id="root"></div><script>window.__shards = ${shards}; window.__rows = ${rows}</script><script>${script.replace(/<\/script/g, '<\\/script')}</script></body></html>`
 
-async function openPage(w: number, h: number, touch: boolean, shards = false): Promise<{ page: Page; cdp: CDPSession; close: () => Promise<void> }> {
+async function openPage(w: number, h: number, touch: boolean, shards = false, rows = false): Promise<{ page: Page; cdp: CDPSession; close: () => Promise<void> }> {
   const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
   const page = await ctx.newPage()
   await page.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
-  await page.setContent(html(shards))
-  await page.waitForSelector('[data-tile="0"]')
+  await page.setContent(html(shards, rows))
+  await page.waitForSelector(rows ? '[data-row="0"]' : '[data-tile="0"]')
   const cdp = await ctx.newCDPSession(page)
   return { page, cdp, close: () => ctx.close() }
 }
@@ -154,6 +174,7 @@ const seen = (page: Page) => page.evaluate(() => {
     })(),
     lit: [...document.querySelectorAll('.terrain-slot.is-over')].map((e) => Number(e.getAttribute('data-hotbar-slot'))),
     lifted: [...document.querySelectorAll('.terrain-kind.is-lifted')].map((e) => Number(e.getAttribute('data-tile'))),
+    liftedRows: [...document.querySelectorAll('.held__grab.is-lifted')].map((e) => Number(e.closest('[data-row]')!.getAttribute('data-row'))),
     listTop: (document.querySelector('[data-list]') as HTMLElement).scrollTop,
     pageTop: document.scrollingElement?.scrollTop ?? 0,
     selected: getSelection()?.toString() ?? '',
@@ -250,7 +271,7 @@ describe.skipIf(!HAVE_CHROMIUM)('a BAG tile onto the hotbar, by touch at 412x915
     } finally { await close() }
   })
 
-  it('a tool\'s slot never lights for a block; let go anywhere but a slot, nothing happens', async () => {
+  it('a tool\'s slot lights for a block too (owner, 2026-12-05: anything in slots 1 and 2); let go anywhere but a slot, nothing happens', async () => {
     const { page, cdp, close } = await openPage(412, 915, true)
     try {
       const f = finger(cdp)
@@ -259,7 +280,7 @@ describe.skipIf(!HAVE_CHROMIUM)('a BAG tile onto the hotbar, by touch at 412x915
       await f.down(tile)
       await pause(page, HOLD_MS + 120)
       await glide(f.move, tile, compiler, 10, page)
-      expect((await seen(page)).lit).toEqual([])
+      expect((await seen(page)).lit).toEqual([0])
       // Off the bar, into the open, and let go.
       await glide(f.move, compiler, { x: 206, y: 700 }, 6, page)
       await f.up()
@@ -359,6 +380,114 @@ describe.skipIf(!HAVE_CHROMIUM)('a BAG tile onto the hotbar, with a mouse at 128
       await pause(page, 100)
       expect(await log(page)).toEqual([])
       expect((await seen(page)).ghost).toBeNull()
+    } finally { await close() }
+  })
+})
+
+describe.skipIf(!HAVE_CHROMIUM)('a row\'s picture in ITEMS or BLUEPRINTS onto the hotbar (owner, 2026-12-05: "can we drag and drop other items/key items into the hotbar?")', () => {
+  const pic = (k: number): string => `[data-row="${k}"] .chamfer`
+  it('by touch at 412x915: a hold on the picture picks it up, the slot under it lights, let go there it drops there; a swipe from the picture scrolls; the words and the picture tap as the row', async () => {
+    const { page, cdp, close } = await openPage(412, 915, true, false, true)
+    try {
+      const f = finger(cdp)
+      const p = await centre(page, pic(1))
+      const slot = await centre(page, '[data-hotbar-slot="6"]')
+      await f.down(p)
+      await pause(page, HOLD_MS + 120)
+      expect((await seen(page)).liftedRows).toEqual([1])
+      await glide(f.move, p, slot, 10, page)
+      const over = await seen(page)
+      expect(over.lit).toEqual([6])
+      expect(over.ghost).not.toBeNull()
+      await f.up()
+      await pause(page, 150)
+      expect(await log(page)).toEqual(['drop r1 6'])
+      expect((await seen(page)).ghost).toBeNull()
+      // Onto slot 1 (the Compiler's): it takes it too.
+      await clearLog(page)
+      await f.down(p)
+      await pause(page, HOLD_MS + 120)
+      const one = await centre(page, '[data-hotbar-slot="0"]')
+      await glide(f.move, p, one, 10, page)
+      expect((await seen(page)).lit).toEqual([0])
+      await f.up()
+      await pause(page, 150)
+      expect(await log(page)).toEqual(['drop r1 0'])
+      await clearLog(page)
+      // A quick swipe that starts on a picture scrolls the list, picking nothing up.
+      const q = await centre(page, pic(4))
+      await f.down(q)
+      await glide(f.move, q, { x: q.x, y: q.y - 220 }, 8, page, 8)
+      await f.up()
+      await pause(page, 400)
+      const swiped = await seen(page)
+      expect(swiped.listTop).toBeGreaterThan(100)
+      expect(swiped.ghost).toBeNull()
+      expect(await log(page)).toEqual([])
+      // A tap on the picture, and one on the words, are the row's tap; its button is its own.
+      const r = await centre(page, pic(7))
+      await page.touchscreen.tap(r.x, r.y)
+      await pause(page, 150)
+      const w = await centre(page, '[data-words="7"]')
+      await page.touchscreen.tap(w.x, w.y)
+      await pause(page, 150)
+      const a = await centre(page, '[data-acts="7"]')
+      await page.touchscreen.tap(a.x, a.y)
+      await pause(page, 150)
+      expect(await log(page)).toEqual(['row 7', 'row 7', 'acts 7'])
+    } finally { await close() }
+  })
+
+  it('a found item\'s picture is never picked up: held and carried to a slot, nothing lifts, nothing lights, nothing drops, no menu', async () => {
+    const { page, cdp, close } = await openPage(412, 915, true, false, true)
+    try {
+      const f = finger(cdp)
+      const p = await centre(page, pic(2))
+      const slot = await centre(page, '[data-hotbar-slot="5"]')
+      await f.down(p)
+      await pause(page, HOLD_MS + 200)
+      const held = await seen(page)
+      expect(held.ghost).toBeNull()
+      expect(held.liftedRows).toEqual([])
+      await glide(f.move, p, slot, 10, page)
+      expect((await seen(page)).lit).toEqual([])
+      await f.up()
+      await pause(page, 200)
+      const l = await log(page)
+      expect(l.filter((x) => x.startsWith('drop'))).toEqual([])
+      expect(l).not.toContain('menu shown')
+    } finally { await close() }
+  })
+
+  it('with a mouse at 1280x800: a drag from the picture drops on the slot let go over; a click on the picture is the row\'s tap', async () => {
+    const { page, close } = await openPage(1280, 800, false, false, true)
+    try {
+      const p = await centre(page, pic(3))
+      const slot = await centre(page, '[data-hotbar-slot="4"]')
+      await page.mouse.move(p.x, p.y)
+      await page.mouse.down()
+      await page.mouse.move(p.x + 12, p.y + 12, { steps: 3 })
+      expect((await seen(page)).liftedRows).toEqual([3])
+      await page.mouse.move(slot.x, slot.y, { steps: 10 })
+      expect((await seen(page)).lit).toEqual([4])
+      await page.mouse.up()
+      await pause(page, 100)
+      expect(await log(page)).toEqual(['drop r3 4'])
+      expect((await seen(page)).selected).toBe('')
+      await clearLog(page)
+      await page.mouse.click(p.x, p.y)
+      await pause(page, 100)
+      expect(await log(page)).toEqual(['row 3'])
+      // A found item's picture with a mouse: no drag, and a click is the row's tap.
+      await clearLog(page)
+      const f = await centre(page, pic(5))
+      await page.mouse.move(f.x, f.y)
+      await page.mouse.down()
+      await page.mouse.move(slot.x, slot.y, { steps: 10 })
+      expect((await seen(page)).ghost).toBeNull()
+      await page.mouse.up()
+      await pause(page, 100)
+      expect((await log(page)).filter((x) => x.startsWith('drop'))).toEqual([])
     } finally { await close() }
   })
 })

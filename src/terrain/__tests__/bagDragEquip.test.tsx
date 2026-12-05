@@ -3,9 +3,9 @@
  * (terrain/bagDrag.ts; owner, 2026-12-05: "touch-hold-drag from bag modal to hotbar should be a feature"). The real
  * bag (InventorySheet) and the real hotbar, a pointer driven through a stand-in window: a shard into the slot it is let
  * go over (TO SLOT's entry, the slot chosen, SHARDS remembered), refused as a tap is when a newer ONOSENDAI saved the
- * hotbar or it is still loading; a block into its slot, refused on the Compiler's; the Quarry Charges only onto their
- * own slot; an empty shard never picked up; let go off the bar, nothing. Under the drag the slot lights only when it
- * would take it. The gestures themselves, in a real browser: bagDragBrowser.test.tsx. No network.
+ * hotbar or it is still loading; a block into its slot, the Compiler's too (owner, 2026-12-05: anything in slots 1 and
+ * 2); the Quarry Charges into any slot; an empty shard never picked up; let go off the bar, nothing. Under the drag the
+ * slot under it lights, every slot taking anything. The gestures themselves, in a real browser: bagDragBrowser.test.tsx. No network.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -164,7 +164,7 @@ describe('a shard dropped on a slot', () => {
 })
 
 describe('RESOURCES dropped on a slot', () => {
-  it('a block goes into that slot, chosen, RESOURCES remembered; on the Compiler\'s slot it is refused and said', async () => {
+  it('a block goes into that slot, chosen, RESOURCES remembered; into the Compiler\'s slot too, the Compiler staying yours', async () => {
     useTerrain.setState({ inventory: bar([COMPILER_ID, 5], { compiler: 'made', slot: 1 } as Partial<Inventory>) })
     const m = await mount(createElement(InventorySheet))
     try {
@@ -176,24 +176,32 @@ describe('RESOURCES dropped on a slot', () => {
       expect(useBagOpen.getState().lastFill).toBe('resources')
       dragTo(tile(m, blockName(7)), SLOT(0))
       await settled()
-      expect(useTerrain.getState().inventory.hotbar[0]).toBe(COMPILER_ID)
-      expect(m.says('Slot 1 holds the Compiler.')).toBe(true)
+      expect(useTerrain.getState().inventory.hotbar[0]).toBe(7)
+      expect(useTerrain.getState().inventory.hotbar.includes(COMPILER_ID)).toBe(false)
+      expect(useTerrain.getState().inventory.compiler).toBe('made')
     } finally { await m.unmount() }
   })
 
-  it('the Quarry Charges: onto their own slot they are chosen; onto another the line says they keep theirs, nothing changes', async () => {
+  it('the Quarry Charges go into any slot they are dropped on, chosen; the slot they were in is left empty', async () => {
     useTerrain.setState({ inventory: bar([COMPILER_ID, QUARRY_ID, 5], { compiler: 'made', charges: 3, slot: 2 } as Partial<Inventory>) })
     const m = await mount(createElement(InventorySheet))
     try {
       const charges = m.all().find((h) => h.type === 'button' && cls(h).includes('terrain-kind--quarry'))!
       dragTo(charges, SLOT(5))
       await settled()
-      expect(useTerrain.getState().inventory.slot).toBe(2)
-      expect(useTerrain.getState().inventory.hotbar[5]).toBe(0)
-      expect(m.says('The Quarry Charges keep slot 2.')).toBe(true)
-      dragTo(charges, SLOT(1))
+      let inv = useTerrain.getState().inventory
+      expect(inv.hotbar[5]).toBe(QUARRY_ID)
+      expect(inv.hotbar[1]).toBe(0)
+      expect(inv.slot).toBe(5)
+      expect(inv.charges).toBe(3)
+      // Onto the Compiler's slot: the Compiler leaves the bar and stays yours.
+      dragTo(charges, SLOT(0))
       await settled()
-      expect(useTerrain.getState().inventory.slot).toBe(1)
+      inv = useTerrain.getState().inventory
+      expect(inv.hotbar[0]).toBe(QUARRY_ID)
+      expect(inv.hotbar.filter((id) => id === QUARRY_ID)).toHaveLength(1)
+      expect(inv.compiler).toBe('made')
+      expect(inv.slot).toBe(0)
     } finally { await m.unmount() }
   })
 })
@@ -244,7 +252,7 @@ describe('Esc with a tile up', () => {
 })
 
 describe('the slot under the drag', () => {
-  it('lights when it would take what is up, and only then; it says which slot it is', async () => {
+  it('lights the slot under what is up, any slot for anything (the tools\' too); it says which slot it is', async () => {
     useTerrain.setState({ sheet: false, inventory: bar([COMPILER_ID, QUARRY_ID, 5], { compiler: 'made', charges: 3 } as Partial<Inventory>) })
     const m = await mount(createElement(HotbarSlots))
     try {
@@ -253,11 +261,14 @@ describe('the slot under the drag', () => {
       expect(slots().map((h) => h.props['data-hotbar-slot'])).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
       const up = async (load: unknown, over: number | null, phase: 'dragging' | 'pressing' = 'dragging'): Promise<number[]> => { useBagDrag.setState({ ...IDLE, phase, load: load as never, over, moved: true }, true); await settled(); return lit() }
       expect(await up({ kind: 'block', id: 7 }, 4)).toEqual([4])
-      expect(await up({ kind: 'block', id: 7 }, 0)).toEqual([])
-      expect(await up({ kind: 'held', entry: { kind: 'shard', id: 'lamp', name: 'Lantern' } }, 1)).toEqual([])
+      expect(await up({ kind: 'block', id: 7 }, 0)).toEqual([0])
+      expect(await up({ kind: 'held', entry: { kind: 'shard', id: 'lamp', name: 'Lantern' } }, 1)).toEqual([1])
       expect(await up({ kind: 'held', entry: { kind: 'shard', id: 'lamp', name: 'Lantern' } }, 2)).toEqual([2])
+      expect(await up({ kind: 'held', entry: { kind: 'item', id: 'k', name: 'Key' } }, 0)).toEqual([0])
       expect(await up({ kind: 'charges' }, 1)).toEqual([1])
-      expect(await up({ kind: 'charges' }, 6)).toEqual([])
+      expect(await up({ kind: 'charges' }, 6)).toEqual([6])
+      // Over no slot: nothing lit.
+      expect(await up({ kind: 'block', id: 7 }, null)).toEqual([])
       // Pressed but not yet up: nothing lit.
       expect(await up({ kind: 'block', id: 7 }, 4, 'pressing')).toEqual([])
       // Held long enough to be meant, short of the slot menu's long press.

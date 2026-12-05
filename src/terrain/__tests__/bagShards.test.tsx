@@ -23,7 +23,7 @@ vi.mock('../../lib/contacts', async (importOriginal) => ({
 }))
 
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
-import { setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
+import { HOTBAR_LOADING, setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { useWorkshop } from '../../store/useWorkshop'
 import { useShardFolders } from '../../store/useShardFolders'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -198,14 +198,23 @@ describe('SHARDS', () => {
     } finally { setTouring(false); await m.unmount() }
   })
 
-  it('a refusal (a tool\'s slot) is said in the line over the tiles, where the slot is named', async () => {
+  it('a refusal (the hotbar still loading) is said in the line over the tiles; a tool\'s slot takes a shard (owner, 2026-12-05)', async () => {
     useBagOpen.setState({ forSlot: true })
     useTerrain.setState({ sheet: true, inventory: bar([5], { compiler: 'made', slot: 0, hotbar: [COMPILER_ID, 5, 0, 0, 0, 0, 0, 0, 0] } as Partial<Inventory>) })
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press('SHARDS')
+      // Slot 1 holds the Compiler: the shard goes in, and the Compiler stays yours, off the bar.
       await m.press('Torch')
-      expect(m.says('Slot 1 holds the Compiler.')).toBe(true)
+      expect(useTerrain.getState().inventory.hotbar[0]).toBe(0)
+      expect(useTerrain.getState().inventory.compiler).toBe('made')
+      expect(useTerrain.getState().inventory.held?.[0]?.kind).toBe('shard')
+      // Still loading: refused, and said in the line.
+      const cs = useCyberspace.getState()
+      setTerrainSession({ owner: cs.identity.pubkey || 'local', plane: cs.plane, kept: 'loading', db: null, pending: new Map(), ready: new Promise(() => {}), world: { origin: { ...cs.position } } } as unknown as TerrainSession)
+      useTerrain.setState({ message: null })
+      await m.press('Lantern')
+      expect(m.says(HOTBAR_LOADING)).toBe(true)
       // Only refusals: another message of the line under the cross never shows here.
       useTerrain.setState({ message: 'You are standing on the edge.' })
       await settled()

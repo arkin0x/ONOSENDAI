@@ -68,11 +68,24 @@ describe('a block into a slot', () => {
     expect(T().message).toBe(HOTBAR_NEWER)
   })
 
-  it('still keeps the Compiler\'s slot', () => {
+  it('goes into the Compiler\'s slot too (owner, 2026-12-05: anything in slots 1 and 2); the Compiler stays yours, off the bar', () => {
     setTerrainSession(session('a'.repeat(64), 'memory'))
     useTerrain.setState({ inventory: bar([COMPILER_ID, 5], { compiler: 'made', slot: 1 } as Partial<Inventory>) })
     T().assignSlot(7, 0)
-    expect(T().inventory.hotbar[0]).toBe(COMPILER_ID)
-    expect(T().message).toBe('Slot 1 holds the Compiler.')
+    expect(T().inventory.hotbar[0]).toBe(7)
+    expect(T().inventory.hotbar.includes(COMPILER_ID)).toBe(false)
+    expect(T().inventory.compiler).toBe('made')
+    expect(T().message).toBeNull()
+    // And back, into any slot: the Compiler by its id, as the bag's tile sends it.
+    T().assignSlot(COMPILER_ID, 6)
+    expect(T().inventory.hotbar[6]).toBe(COMPILER_ID)
+    expect(T().inventory.slot).toBe(6)
+  })
+
+  it('never puts a tool you do not own on the bar', () => {
+    setTerrainSession(session('a'.repeat(64), 'memory'))
+    useTerrain.setState({ inventory: bar([5]) })
+    T().assignSlot(COMPILER_ID, 2)
+    expect(T().inventory.hotbar[2]).toBe(0)
   })
 })

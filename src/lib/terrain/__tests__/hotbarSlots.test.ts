@@ -38,16 +38,30 @@ describe('typed slots', () => {
     expect(heldInHand(a)).toEqual(key)
   })
 
-  it('refuses the Compiler slot and the charges slot', () => {
+  it('slots 1 and 2 take anything (owner, 2026-12-05): TO SLOT, EMPTY SLOT and MOVE on the tools\' slots, the tools staying yours', () => {
     const tools = withCharges(withCompiler(inv([5]), 'made'), 4)
     expect(tools.hotbar.slice(0, 3)).toEqual([COMPILER_ID, QUARRY_ID, 5])
-    expect(withHeld(tools, shard, 0)).toBe(tools)
-    expect(withHeld(tools, shard, 1)).toBe(tools)
-    expect(emptiedSlot(tools, 0)).toBe(tools)
-    expect(movedSlot(tools, 1, 4)).toBe(tools)
+    // A shard over the Compiler: the Compiler leaves the bar and stays yours.
+    const a = withHeld(tools, shard, 0)
+    expect(heldAt(a, 0)).toEqual(shard)
+    expect(a.hotbar[0]).toBe(0)
+    expect(a.compiler).toBe('made')
+    // A key over the charges: they leave the bar, their count kept.
+    const b = withHeld(a, key, 1)
+    expect(heldAt(b, 1)).toEqual(key)
+    expect(b.hotbar.includes(QUARRY_ID)).toBe(false)
+    expect(b.charges).toBe(4)
+    // EMPTY SLOT on a tool's slot; MOVE a tool anywhere.
+    const c = emptiedSlot(tools, 0)
+    expect(c.hotbar[0]).toBe(0)
+    expect(c.compiler).toBe('made')
+    const d = movedSlot(tools, 1, 4)
+    expect(d.hotbar[4]).toBe(QUARRY_ID)
+    expect(d.hotbar[1]).toBe(0)
+    expect(d.charges).toBe(4)
   })
 
-  it('EMPTY SLOT clears a typed slot or a block slot, never a tool', () => {
+  it('EMPTY SLOT clears a typed slot or a block slot', () => {
     const a = withHeld(inv([5]), seed, 2)
     const b = emptiedSlot(a, 2)
     expect(heldAt(b, 2)).toBeNull()

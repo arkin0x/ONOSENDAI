@@ -16577,6 +16577,29 @@ body:has(.deploybar--main) .terrain-held { visibility: hidden; }
   padding: max(12px, env(safe-area-inset-top, 0px)) 12px calc(var(--hotbar-bottom, 56px) + max(44px, var(--dock-slot, 44px)) + 10px);
 }
 
+/* A BAG tile picked up for the hotbar (terrain/bagDrag.ts, terrain/BagDragGhost.tsx; owner, 2026-12-05): a long press
+   on a tile raises no menu and selects no text; the tile up is dimmed in place (nothing moves); its picture follows the
+   finger or the pointer, gold-lined as a typed slot is, over everything and taking no touch; the slot under it lights
+   as a slot does for a drop (.terrain-slot.is-over). */
+.terrain-kind,
+.bagshard__hit { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.terrain-kind.is-lifted { opacity: 0.4; }
+.bagdrag-ghost {
+  --terrain-slot: 84px;
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 10000;
+  pointer-events: none;
+  will-change: transform;
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.7)) drop-shadow(0 0 6px rgba(255, 190, 90, 0.45));
+}
+.bagdrag-ghost .chamfer { --chamfer-line: #ffd27d; --chamfer-fill: rgba(6, 10, 16, 0.92); }
+.bagdrag-ghost .chamfer__in { display: flex; align-items: center; justify-content: center; }
+.bagdrag-ghost .terrain-kind__charge { width: 70%; height: 70%; object-fit: contain; }
+html.is-bagdragging,
+html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
+
 /* CHAT's chip with no room for its word on the bottom row (hud/ChatDock.tsx chipCrowded): the bubble alone, the chip as
    tall and at least as wide as it is tall, so the tap is as easy as before. */
 .chatdock__chip.is-tight { min-width: 29px; justify-content: center; padding-left: 8px; padding-right: 8px; }

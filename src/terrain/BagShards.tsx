@@ -8,7 +8,8 @@
  * (hud/ItemThumb.tsx). Over them, pinned while the tiles scroll: the search, which filters by name as you type, and
  * the folder chips the blueprint tool's prize picker has (hud/FolderChips.tsx). A tap on a tile is TO SLOT into the
  * bag's slot (the chosen one, as RESOURCES' blocks go: store/useTerrain.ts toSlot), the same HeldEntry a TO SLOT
- * button sends, so a drag from a tile later carries exactly that.
+ * button sends. A tile held (or dragged with a mouse) and let go over a hotbar slot carries exactly that, into that
+ * slot, by the same function (terrain/bagDrag.ts).
  *
  * A big workshop stays quick: the tiles are drawn a page at a time, the next page as the end of the list comes near
  * (no button, nothing moves), and each picture is drawn only once its tile is near the visible part of the list
@@ -28,6 +29,7 @@ import { scrollRootOf } from '../hud/ShardThumb'
 import { matches, searchKey } from '../lib/shardSearch'
 import { slotOf, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { noteFilled, noteRefused, useBagOpen } from './bagOpen'
+import { bagDragProps, useLifted } from './bagDrag'
 
 /** How many tiles are drawn at first, and how many more each time the end of the list comes near. */
 export const SHARDS_PAGE = 48
@@ -40,10 +42,13 @@ export function shardEntry(s: ShardModel): HeldEntry | null {
   return emptyShard(s) ? null : { kind: 'shard', id: s.id, name: s.name }
 }
 
-/** TO SLOT from a tile: into the bag's slot (the chosen one). True when it went in; a refusal is said as blocks' are. */
-export function shardToSlot(entry: HeldEntry): boolean {
+/**
+ * TO SLOT from a tile: into the bag's slot (the chosen one), or into `slot` (the one it was dropped on:
+ * terrain/bagDrag.ts). True when it went in; a refusal is said as blocks' are.
+ */
+export function shardToSlot(entry: HeldEntry, slot?: number): boolean {
   const st = useTerrain.getState()
-  const ok = st.toSlot(entry, st.inventory.slot)
+  const ok = st.toSlot(entry, slot ?? st.inventory.slot)
   if (ok) { noteFilled('shards'); noteRefused(null) } else noteRefused(useTerrain.getState().message)
   return ok
 }
@@ -109,8 +114,8 @@ function ShardTiles({ shown, query }: { shown: ShardModel[]; query: string }): J
 }
 
 /**
- * One shard: its picture, its name, and where it is on the bar. A tap puts `entry` in the bag's slot; the tile carries
- * it (data-held-*), so a drag from the tile can carry the same thing later.
+ * One shard: its picture, its name, and where it is on the bar. A tap puts `entry` in the bag's slot; held (or dragged
+ * with a mouse) onto a hotbar slot, it goes there (terrain/bagDrag.ts). The tile names what it carries (data-held-*).
  */
 function ShardTile({ s, entry, query }: { s: ShardModel; entry: HeldEntry | null; query: string }): JSX.Element {
   const inv = useTerrain((st) => st.inventory)
@@ -118,16 +123,18 @@ function ShardTile({ s, entry, query }: { s: ShardModel; entry: HeldEntry | null
   const on = at >= 0 && at === inv.slot
   const name = s.name || 'Shard'
   const status = !entry ? 'Nothing in it yet' : at >= 0 ? `In slot ${at + 1}` : ''
+  const lifted = useLifted((l) => l.kind === 'held' && l.entry.kind === 'shard' && l.entry.id === s.id)
   return (
     <li className={`bagshard${on ? ' is-on' : ''}`} data-held-kind={entry?.kind} data-held-id={entry?.id}>
       <button
         type="button"
-        className="terrain-kind bagshard__hit"
+        className={`terrain-kind bagshard__hit${lifted ? ' is-lifted' : ''}`}
         disabled={!entry}
         aria-pressed={on}
         aria-label={entry ? `${name}: equip in slot ${inv.slot + 1}` : `${name}: nothing in it yet`}
         title={entry ? `Equip it in slot ${inv.slot + 1}` : 'Nothing in it to equip yet'}
         onClick={(ev) => { ev?.currentTarget?.blur?.(); if (entry) shardToSlot(entry) }}
+        {...bagDragProps(entry && { kind: 'held', entry }, (slot) => { if (entry) shardToSlot(entry, slot) }, () => { if (entry) shardToSlot(entry) })}
       >
         <ItemThumb type="shard" shard={s} />
         <span className="terrain-kind__name bagshard__name"><Highlight text={name} query={query} /></span>

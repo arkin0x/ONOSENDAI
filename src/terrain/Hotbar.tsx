@@ -9,7 +9,8 @@
  * its two actions over the bar: EMPTY SLOT (the thing stays where it is kept,
  * nothing is lost) and MOVE (then tap the slot it goes to; the two swap). A
  * tile dragged here from a list goes into the slot it is dropped on
- * (terrain/SlotStrip.tsx).
+ * (terrain/SlotStrip.tsx), and so does a BAG tile held and dragged here
+ * (terrain/bagDrag.ts): the slot under it lights when it would take it.
  *
  * In VIEW the bar stays with the same slots, in the same places (`view`):
  * blocks place and tools (the Compiler, the Quarry Charges) work in first
@@ -39,6 +40,7 @@ import { HudLine } from './HudLine'
 import { useViewBag, useViewSays } from './TerrainDock'
 import { aimBagAtEmpty } from './bagOpen'
 import { closeCrewLayer } from './CrewPanel'
+import { bagDropTakes, escapeBagDrag, useBagDrag } from './bagDrag'
 
 /** A slot's long-press menu: which slot it is open on, and a MOVE waiting for the slot it goes to. */
 export const useSlotMenu = create<{ open: number | null; moving: number | null }>(() => ({ open: null, moving: null }))
@@ -86,6 +88,8 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   const menuOpen = useSlotMenu((s) => s.open === i)
   const moving = useSlotMenu((s) => s.moving)
   const [over, setOver] = useState(false)
+  // A BAG tile up over this slot (terrain/bagDrag.ts): lit when the slot would take it.
+  const bagLoad = useBagDrag((d) => (d.phase === 'dragging' && d.over === i ? d.load : null))
   const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout>; long: boolean } | null>(null)
   useEffect(() => () => { if (press.current) clearTimeout(press.current.timer) }, [])
   const id = inv.hotbar[i]
@@ -128,7 +132,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   if (offInView) cls.push('is-view-off')
   if (menuOpen) cls.push('is-menu')
   if (moving !== null) cls.push(moving === i ? 'is-moving' : 'is-move-target')
-  if (over) cls.push('is-over')
+  if (over || (bagLoad && bagDropTakes(bagLoad, inv, i))) cls.push('is-over')
   return (
     <button
       className={cls.join(' ')}
@@ -151,6 +155,7 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
       aria-pressed={i === inv.slot}
       aria-haspopup={menuable ? 'menu' : undefined}
       title={title}
+      data-hotbar-slot={i}
       {...slotDropProps(i, setOver)}
     >
       <span className="terrain-slot__num">{i + 1}</span>
@@ -253,6 +258,8 @@ export function ViewHotbar(): JSX.Element | null {
         return
       }
       // Esc closes what is on top first (the Crew picker, a search's text), then the bag, as in MAIN.
+      // Esc with a bag tile up puts it down, and only that: the bag stays open (terrain/bagDrag.ts).
+      if (ev.code === 'Escape' && escapeBagDrag()) { ev.preventDefault(); ev.stopImmediatePropagation(); return }
       if (ev.code === 'Escape' && sheet) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!closeCrewLayer() && !escapeTop()) useTerrain.getState().setSheet(false); return }
       if (document.querySelector('[aria-modal="true"]')) return
       const i = slotKey(ev.code)

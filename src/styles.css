@@ -16814,9 +16814,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
     /* No taller than the room between the hotbar's top and DOWN's foot (DOWN's own place in .walkside), 2px clear. */
     --held: min(88px, calc(var(--walkside-bottom) + var(--walkside-lift) + var(--gravity-h) + var(--arc-gap) - var(--dock-top, 99px) - 2px));
   }
-  /* All of it in the box, under DOWN's foot: its top a few pixels under the box's top, its foot at most a few pixels behind
-     the hotbar's top edge, its left side a few pixels short of the tools' right side. */
-  .terrain-held--shard { --held-up: 0.42; --held-down: 0.55; --held-left: 0.95; }
+  /* All of it in the box, under DOWN's foot: its top a few pixels under the box's top, its foot on the hotbar's top edge,
+     its left side a few pixels short of the tools' right side. */
+  .terrain-held--shard { --held-up: 0.42; --held-down: 0.48; --held-left: 0.95; }
 }
 .terrain-held-card__dip { position: absolute; inset: 0; display: block; }
 .terrain-held-card__sway { position: absolute; inset: 0; display: block; }

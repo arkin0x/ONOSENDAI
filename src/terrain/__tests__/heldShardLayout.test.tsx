@@ -9,8 +9,7 @@
  * What a shard draws reaches a little past its box, and a tall or a wide one further (heldShardFit). Up to 1100px wide
  * the room the stylesheet gives it (--held-up, --held-left) is read from the page, and the reach of a tall candle stand,
  * a thin pole, a wide platform, a long bar and a gem, placed by heldShardFit in that room, is checked against the same
- * controls (its foot may dip behind the hotbar's top edge, as the held block's does: the box itself never stands on a
- * slot). The probe (scripts/held-shard-probe.mjs) checks the pixels the real app paints.
+ * controls. The probe (scripts/held-shard-probe.mjs) checks the pixels the real app paints.
  *
  * Nothing is fetched: the page is set from a string. Skipped, saying so, where Playwright's Chromium is not installed.
  */
@@ -142,7 +141,8 @@ const under = (a: Omit<Rect, 'name'>, controls: Rect[]): string[] => controls
 function reachOf(shape: { min: number[]; max: number[] }, m: Seen): Omit<Rect, 'name'> {
   const size = m.box.r - m.box.l, mx = (m.box.l + m.box.r) / 2, my = (m.box.t + m.box.b) / 2
   const r = heldShardReach(shape, m.room)
-  return { l: mx + r.left * size - SLACK, r: mx + r.right * size + SLACK, t: my - r.top * size - SLACK, b: my - r.foot * size + SLACK }
+  // Its foot stands on the hotbar's top in the pocket: a pixel there, for the edge's antialiasing.
+  return { l: mx + r.left * size - SLACK, r: mx + r.right * size + SLACK, t: my - r.top * size - SLACK, b: my - r.foot * size + 1 }
 }
 
 describe.skipIf(!HAVE_CHROMIUM)('the held shard stands under no control', () => {
@@ -172,12 +172,9 @@ describe.skipIf(!HAVE_CHROMIUM)('the held shard stands under no control', () => 
       expect(Number.isFinite(m.room.up)).toBe(true)
       for (const [name, shape] of Object.entries(SHAPES)) {
         const reach = reachOf(shape, m)
-        // Its foot may dip a few pixels behind the hotbar's top edge, as the held block's does (the box never stands on
-        // a slot): the slots are measured against the rest of it, down to the box's foot.
-        const slots = m.controls.filter((c) => c.name.includes('slot'))
-        expect(under(reach, m.controls.filter((c) => !slots.includes(c))).map((c) => `${name} under ${c}`)).toEqual([])
-        expect(under({ ...reach, b: Math.min(reach.b, m.box.b) }, slots).map((c) => `${name} under ${c}`)).toEqual([])
-        expect(reach.b - m.box.b).toBeLessThanOrEqual(w < 600 ? 0.05 * (m.box.r - m.box.l) + SLACK + 0.5 : Infinity)
+        // In the pocket its foot stands on the hotbar's top (within the slack); in the corner it may run off the screen's
+        // bottom edge, as the held block's does.
+        expect(under(reach, m.controls).map((c) => `${name} under ${c}`)).toEqual([])
         expect(reach.r - SLACK).toBeLessThanOrEqual(w)
       }
     }, 60_000)

@@ -83,8 +83,8 @@ describe('heldShardFit', () => {
     expect(heldShardFit(cube, { up: 5, down: 5, left: 5 })).toEqual(heldShardFit(cube))
   })
 
-  it('in a phone\'s pocket, room below kept as well: whatever it is, it stands in the box, drawn smaller rather than sink behind the hotbar', () => {
-    const room = { up: 0.42, down: 0.55, left: 0.95 }
+  it('in a phone\'s pocket, room below kept as well: whatever it is, it stands in the box, drawn smaller rather than go behind the hotbar', () => {
+    const room = { up: 0.42, down: 0.48, left: 0.95 }
     for (const box of [{ min: [-1, 0, -1], max: [1, 30, 1] }, { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] }, { min: [-40, 0, -40], max: [40, 2, 40] }, { min: [0, 0, 0], max: [40, 2, 2] }]) {
       const r = heldShardReach(box, room)
       // As the camera draws it, its near corners larger: inside the room, to a thousandth of a box.
@@ -102,7 +102,7 @@ describe('heldShardFit', () => {
     const platform = { min: [-40, 0, -40], max: [40, 2, 40] }
     const free = heldShardReach(platform)
     expect(free.left).toBeLessThan(-1)
-    const r = heldShardReach(platform, { up: 0.42, down: 0.55, left: 1 })
+    const r = heldShardReach(platform, { up: 0.42, down: 0.48, left: 1 })
     expect(r.left).toBeGreaterThanOrEqual(-1 - 1e-3)
     expect(r.left).toBeLessThan(-0.95)
     expect(Math.abs(r.right - HELD_SHARE / 2)).toBeLessThan(0.1)
@@ -155,7 +155,7 @@ describe('the held shard in MAIN', () => {
     expect(pocket).toContain('bottom: var(--dock-top, 99px);')
     // Never taller than the room under DOWN's foot, and room kept above and to the left (heldShardLayout.test.tsx measures both).
     expect(pocket).toContain('--held: min(88px, calc(var(--walkside-bottom) + var(--walkside-lift) + var(--gravity-h) + var(--arc-gap) - var(--dock-top, 99px) - 2px));')
-    expect(pocket).toContain('.terrain-held--shard { --held-up: 0.42; --held-down: 0.55; --held-left: 0.95; }')
+    expect(pocket).toContain('.terrain-held--shard { --held-up: 0.42; --held-down: 0.48; --held-left: 0.95; }')
     // The component reads the room from the stylesheet, again when the window changes.
     expect(SRC).toContain("getPropertyValue(k)")
     expect(SRC).toContain("addEventListener('resize', read)")

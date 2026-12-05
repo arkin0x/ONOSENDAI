@@ -12895,7 +12895,7 @@ a.feed__act { text-decoration: none; }
 }
 /* A short screen (a phone on its side) has no height for the LOOK ball over GRAVITY under the compass: it stands
    beside the column, inboard of GRAVITY, its bottom over the middle of the screen, so TERRAIN's line and message
-   beside the cross (.terrain-smash-preview, .terrain-message) stay clear under it. */
+   beside the cross (.terrain-smash-preview) stays clear under it. */
 @media (max-height: 520px) {
   .orbsquare.walklook {
     right: calc(var(--controls-right) + var(--walkside-width) + var(--routeov-gap));
@@ -15404,38 +15404,44 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   --chamfer: 2px;
   box-shadow: 0 0 3px #000;
 }
-.terrain-message {
-  position: absolute;
+/* The one line MAIN and VIEW say things in (terrain/HudLine.tsx; owner, 2026-12-05: never over the reticle): just over
+   the hotbar, or over the controls standing above its middle, measured there (left, width and bottom set on it); the
+   HUD plate's look, as the toast chips have it, white words. Its slot is fixed and the words grow upward, so nothing
+   moves. Until measured, a safe place over the bottom of the screen. */
+.hudline {
+  position: fixed;
   left: 16px;
   right: 16px;
-  bottom: calc(50% + var(--terrain-over-cross) + 16px + 6px);
+  bottom: 30%;
+  z-index: 6;
+  box-sizing: border-box;
   display: flex;
   align-items: flex-end;
   justify-content: center;
   pointer-events: none;
 }
-/* On its side: right of the ring and its plate, under the preview line, short of LOOK and JUMP at the right edge. */
-@media (max-height: 520px) {
-  .terrain-message {
-    bottom: auto;
-    top: calc(50% + 14px);
-    left: calc(50% + 44px);
-    right: 144px;
-    align-items: flex-start;
-    justify-content: flex-start;
-  }
-  .terrainview .terrain-message__text { text-align: left; }
-}
-.terrain-message__text {
-  max-width: 420px;
-  padding: 4px 10px;
-  border-radius: 4px;
-  background: rgba(2, 5, 9, 0.55);
+/* No room elsewhere, even a size smaller: the line takes the place of the first visit's steps, or last of all on a
+   phone on its side the compass's (its plane letter with it), and they give way while it shows (their slot kept). */
+.app:has(.hudline--yield-steps) .terrain-hint > *,
+.app:has(.hudline--yield-compass) .compass-3d,
+.app:has(.hudline--yield-compass) .planeletter { visibility: hidden; }
+/* The words on one line, unseen, for their size (terrain/HudLine.tsx planLine). */
+.hudline__text.hudline__probe { position: absolute; left: 0; top: 0; visibility: hidden; white-space: nowrap; max-width: none; }
+/* A size smaller, where nothing fits at the words' own size. */
+.hudline--small .hudline__text:not(.hudline__probe),
+.hudline__text.hudline__probe.hudline__text--small { font-size: 10.5px; line-height: 1.3; padding: 3px 10px; }
+.hudline__text {
+  --chamfer: var(--hudplate-chamfer);
+  --border-c: rgba(242, 247, 255, 0.55);
+  max-width: 100%;
+  padding: 6px 12px;
+  background: var(--hudplate-fill);
+  backdrop-filter: blur(8px);
   color: #fff;
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1.35;
+  letter-spacing: 0.04em;
   text-align: center;
-  text-shadow: 0 1px 3px #000;
 }
 .terrain-crosshair {
   position: absolute;
@@ -15459,7 +15465,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* A hold's progress at the cross (terrain/HoldRing.tsx; owner, 2026-11-27: "my thumb covers the bar"): a thin ring round
    the cross, filling clockwise from the top over the hold in the action's colour (--hold-colour), four short ticks
    outside it, and the action's name and the seconds left under it in white on a small chamfered plate. The message
-   stands over the cross, clear of them (.terrain-message). A plain linear fill: nothing pulses. */
+   stands in its own line, clear of the cross (terrain/HudLine.tsx). A plain linear fill: nothing pulses. */
 .hold-ring {
   position: absolute;
   left: 50%;
@@ -16559,7 +16565,7 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
 body:has(.deploybar--main) .terrain-held { visibility: hidden; }
 .app--bag :is(
   .hamburger-menu, .touchpad, .touchops, .walkside, .walkstick, .terraindock, .nudgebtn, .scanvisor, .viewstar, .flyorbs,
-  .scanorbs, .terrain-viewline, .terrain-placehere, .terrain-gravity, .chatdock__chip, .goalgroup, .deploybar, .routeov,
+  .scanorbs, .terrain-viewline, .hudline, .terrain-placehere, .terrain-gravity, .chatdock__chip, .goalgroup, .deploybar, .routeov,
   .viewaim, .slotmenu
 ) {
   visibility: hidden !important;
@@ -17091,7 +17097,7 @@ body:has(.deploybar--main) .terrain-held { visibility: hidden; }
 .terrain-slot--quarry.is-out .terrain-slot__charge,
 .terrain-kind--quarry.is-out .terrain-kind__charge { filter: grayscale(1) brightness(0.7); opacity: 0.45; }
 /* COMPILING under the cross while the answer is late: an ember's colour, breathing. */
-.terrain-message__text--compiling { color: #ffc27a; letter-spacing: 0.24em; animation: bp-compiling 1.1s ease-in-out infinite alternate; }
+.hudline__text--compiling { color: #ffc27a; letter-spacing: 0.24em; animation: bp-compiling 1.1s ease-in-out infinite alternate; }
 @keyframes bp-compiling { from { opacity: 0.55; } to { opacity: 1; } }
 
 /* The held Compiler: a canvas the whole screen wide, under every control and the menu, never taking a tap (as the carried
@@ -17227,7 +17233,7 @@ body:has(.deploybar--main) .terrain-held { visibility: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
   .prize-flight { animation-duration: 300ms; }
-  .terrain-message__text--compiling { animation: none; }
+  .hudline__text--compiling { animation: none; }
 }
 /* ITEMS with three kinds: each button's name over its count, so nothing is cut at a third of the panel. */
 .items-kinds__label { display: inline-flex; flex-direction: column; align-items: flex-start; line-height: 1.15; }
@@ -19868,8 +19874,8 @@ body:has(.deploybar--main) .terrain-held { visibility: hidden; }
 /* As strong as the rules for MAIN's bar beside the menu's columns (a grid of five, shifted), and after them, so none reaches this one. */
 .app .terrain-viewbar .terrain-hotbar { --terrain-slot: min(42px, calc((100vw - 28px) / 9)); position: relative; left: auto; bottom: auto; transform: none; translate: none; display: flex; gap: 2px; pointer-events: auto; }
 .terrain-viewbar .terrain-slot { height: max(44px, var(--terrain-slot)); }
-.terrain-viewline { min-height: 18px; display: flex; align-items: flex-end; justify-content: center; }
-.terrain-viewline__text { font-size: 11px; letter-spacing: 0.12em; color: #ffc27a; text-shadow: 0 1px 3px #000; text-align: center; }
+/* The line's old slot over VIEW's bar, kept so the bar stays where it was; the words are the one line's (.hudline). */
+.terrain-viewline { min-height: 18px; }
 .terrain-placehere {
   --chamfer: 6px;
   --border-c: rgba(255, 210, 125, 0.7);
@@ -19950,68 +19956,10 @@ body:has(.deploybar--main) .terrain-held { visibility: hidden; }
   }
 }
 .app:has(.terraindock--view) .terrain-viewbar { bottom: var(--hotbar-bottom); translate: var(--hud-skew) 0; }
-/* VIEW's line (a slot that works only in first person, PLACE HERE with nothing typed; terrain/Hotbar.tsx sayInView,
-   3 s). It stood in the 26px between the hotbar and NUDGE's row, which is gone (owner, 2026-12-05: "bring the nudge row
-   of buttons down"). So on VIEW's row it has its own room just over NUDGE's row, out of the flow, centred on the row,
-   as wide as it needs up to the screen (620px at most), growing up: clear of the row, PLACE HERE and the screen's
-   centre. On a short screen (a phone on its side) it keeps to one line, so it stays clear of the centre. With NUDGE's
-   pad open it stands right of the pad; where the HOSAKA mark stands over NUDGE's row (above), right of the mark. */
-.app:has(.terraindock--view) .terrain-viewbar .terrain-viewline {
-  position: absolute;
-  left: 50%;
-  translate: -50% 0;
-  width: max-content;
-  max-width: min(calc(100vw - 24px), 620px);
-  bottom: calc(100% + var(--dock-rise) + 44px + 6px);
-  min-height: 0;
-  pointer-events: none;
-}
-.app:has(.terraindock--view):has(.touchpad--nudge.is-open) .terrain-viewbar .terrain-viewline {
-  left: calc(3 * 44px + 8px);
-  right: 0;
-  translate: none;
-  width: auto;
-  max-width: none;
-}
-@media (max-width: 529px), (max-width: 599px) and (hover: hover) and (pointer: fine) {
-  .app:has(.terraindock--view):has(.hosaka-pulse):not(:has(.scanorbs, .touchpad--nudge.is-open)) .terrain-viewbar .terrain-viewline {
-    left: calc(12px + 56px + 8px - (50vw - var(--dock-w) / 2));
-    right: 0;
-    translate: none;
-    width: auto;
-    max-width: none;
-  }
-}
-/* A short screen (a phone on its side): over NUDGE's row the line hung right under the cursor (review of #1132). There
-   it stands in the free room right of the visor on NUDGE's row instead, centred on the row, wrapping, as wide as the
-   room (260px at most). */
-@media (max-height: 520px) {
-  .app:has(.terraindock--view) .terrain-viewbar .terrain-viewline,
-  .app:has(.terraindock--view):has(.touchpad--nudge.is-open) .terrain-viewbar .terrain-viewline {
-    left: calc(100% + 8px);
-    right: auto;
-    translate: none;
-    width: min(260px, calc(50vw - var(--dock-w) / 2 - 20px));
-    max-width: none;
-    bottom: calc(100% + var(--dock-rise));
-    min-height: 44px;
-    align-items: center;
-    justify-content: flex-start;
-  }
-  /* In a thin room (a phone narrower than 844 on its side: 67px at 568x320) the line grows upward from NUDGE's row,
-     far right of the cross, so every real message reads whole (five lines at 568x320); six lines at most, room the
-     column keeps under the plane chip, so only words longer than any message the app says could ever be cut. */
-  .app:has(.terraindock--view) .terrain-viewbar .terrain-viewline__text { text-align: left; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; }
-}
-/* VIEW with its pad folded (no row: the hotbar alone, its line in the flow over it, as on v2): the line yields to the
-   HOSAKA mark in the corner and to PLACE HERE over the bar's right end on a phone, so a long line never runs under
-   either. */
-.app:has(.terrain-viewbar):has(.hosaka-pulse):not(:has(.terraindock--view)) .terrain-viewline {
-  margin-left: max(0px, calc(12px + 56px + 4px - (50vw - (9 * min(42px, calc((100vw - 28px) / 9)) + 16px) / 2)));
-}
-@media (max-width: 699px) {
-  .app:has(.terrain-viewbar):not(:has(.terraindock--view)) .terrain-viewline { margin-right: 92px; }
-}
+/* VIEW's old line slot (terrain/Hotbar.tsx), empty now: its words are the one line's (terrain/HudLine.tsx), which finds
+   its own clear spot, never on SCAN's controls or visor and never cut (review of #1137 against #1132). On VIEW's row the
+   slot stays out of the flow, as #1132 had it, so turning SCAN on or off moves nothing. */
+.app:has(.terraindock--view) .terrain-viewbar .terrain-viewline { position: absolute; min-height: 0; pointer-events: none; }
 .app:has(.terraindock--view) .terrain-viewbar .terrain-hotbar { --terrain-slot: var(--dock-slot); gap: var(--dock-gap); }
 /* Each button's key in its corner, with a mouse (a phone has no keys): X on RECALL, V on VIEW. */
 @media (hover: hover) and (pointer: fine) {

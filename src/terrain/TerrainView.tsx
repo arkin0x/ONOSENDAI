@@ -87,6 +87,7 @@ import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedCh
 import { TerrainDock } from './TerrainDock'
 import { HotbarSlots, tapSlot } from './Hotbar'
 import { mainPlacing } from '../store/mainPlace'
+import { HudLine } from './HudLine'
 import { BagShards } from './BagShards'
 import { bagClosed, noteFilled, noteRefused, useBagOpen, type BagTab } from './bagOpen'
 
@@ -543,10 +544,10 @@ export function terrainPointer(on: EventTarget): () => void {
       if (useAirPlace.getState().ghost === 'off') useTerrain.getState().say(on ? 'AIR PLACEMENT ON' : 'AIR PLACEMENT OFF')
       return
     }
-    // The cards up over MAIN (store/mainPlace.ts): a tap or click on the scene does nothing (review of #1135: it mined, and in
-    // LIVE a mine publishes), nor opens a shard under it, nor takes the mouse back from the cards. A right click is PLACE,
-    // as E is: it presses the cards' main button (store/hotbarPlace.ts placeHeldFromMain).
-    if (mainPlacing() && !(e.pointerType === 'mouse' && e.button === 2)) { terrainInput.swallowTap = true; return }
+    // The cards up over MAIN (store/mainPlace.ts): a tap or a click of either button on the scene does nothing (review of
+    // #1135: a tap mined, and in LIVE a mine publishes), nor opens a shard under it, nor takes the mouse back from the
+    // cards. E and the cards' own button place.
+    if (mainPlacing()) { terrainInput.swallowTap = true; return }
     // The mouse captured (terrainMouseLock): a click mines and a right click places at the cross.
     if (e.pointerType === 'mouse' && mouseLocked()) {
       if (e.button === 0) terrainInput.action = { kind: 'mine', at: null }
@@ -953,7 +954,6 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   // The pad put away (on a phone the open chat takes its column, usePad): PLACE, SURVEY, the hotbar, the steps and the
   // carried block go with it and LOOK (hud/WalkLookSphere.tsx), each keeping its place, and come back with CONTROLS.
   const folded = usePad((st) => !st.open)
-  const message = useTerrain((s) => s.message)
   const hint = useTerrain((s) => s.hint)
   const loading = useTerrain((s) => s.loading)
   const surveying = useTerrain((s) => s.surveying.length > 0)
@@ -1009,10 +1009,10 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
       {/* A smash that would waste recipe materials without compiling asks first (lib/blueprint/smashConfirm.ts). */}
       <SmashConfirm />
 
-      {/* What just happened (a refusal, a survey), in a slot of its own, nothing moves: over the preview line, growing
-          upward, clear of the hold ring and its plate under the cross and of the controls under it (review of #948);
-          on a screen on its side, beside the ring instead (styles.css). */}
-      <div className="terrain-message" role="status" aria-live="polite">{message ? <span className="terrain-message__text">{message}</span> : compiling ? <span className="terrain-message__text terrain-message__text--compiling">COMPILING</span> : catching ? <span className="terrain-message__text">{standing}</span> : null}</div>
+      {/* What just happened (a refusal, a survey) and what is under way (LOADING, SURVEYING, COMPILING): the one line MAIN
+          and VIEW say things in, never over the cross (owner, 2026-12-05), just over the hotbar or the controls over
+          it (terrain/HudLine.tsx). */}
+      <HudLine idle={compiling ? 'COMPILING' : catching ? standing : null} kind={compiling ? 'compiling' : undefined} hidden={covered} />
 
       {/* The first visit's three steps, the RECORD strip or the prize strip, in a slot of its own: over the tools on a
           tall screen; on a short one at the top, in the clear room between the top-left stack and the right column,

@@ -11,6 +11,7 @@
 import type { RayHit } from './raycast'
 import type { AirAim } from '../../store/useTerrain'
 import type { Position } from '../space'
+import { AIR_TOO_CLOSE } from './airPlace'
 
 export const terrainCursor: {
   hit: RayHit | null
@@ -20,8 +21,12 @@ export const terrainCursor: {
   eye?: readonly [number, number, number] | null
 } = { hit: null, air: null, ahead: null, eye: null }
 
-/** The word when the only spot the cross offers is one your own body takes (looking down at your feet, or into a wall at arm's length). */
-export const TOO_CLOSE = 'Too close'
+/**
+ * The word when the only spot the cross offers is one your own body takes (looking down at your feet, or into a wall at
+ * arm's length): the air ghost's own (lib/terrain/airPlace.ts), so a block and a shard say it alike, and it says what
+ * to do (step back).
+ */
+export const TOO_CLOSE = AIR_TOO_CLOSE
 
 type Cell3 = readonly [number, number, number]
 

@@ -181,8 +181,32 @@ export function clearOf(h: number, avoid: ReadonlySet<number>, ceiling: number):
  * it closed, the bar has the bottom left up to the screen's right gutter
  * (styles.css, "Route overlay") (arkinox, 2026-10-12).
  */
-export function deployBarClass(pad: boolean): string {
-  return pad ? 'deploybar deploybar--pad' : 'deploybar'
+export function deployBarClass(pad: boolean, main = false): string {
+  return main ? 'deploybar deploybar--main' : pad ? 'deploybar deploybar--pad' : 'deploybar'
+}
+
+/** The gap between MAIN's hotbar and the cards docked over it, CSS pixels. */
+export const MAIN_DOCK_GAP = 8
+
+/**
+ * Up over MAIN (store/mainPlace.ts), the cards dock just over the hotbar, where MAIN's controls stood (they step
+ * aside while the cards are up: styles.css .deploybar--main), so no slot is covered: the bar's `bottom`, measured
+ * from the hotbar itself, which sits differently on every screen and with the menu open. Null away from MAIN.
+ */
+function useMainDock(on: boolean): number | null {
+  const [bottom, setBottom] = useState<number | null>(null)
+  useEffect(() => {
+    if (!on || typeof window === 'undefined') { setBottom(null); return }
+    const measure = (): void => {
+      const bar = document.querySelector('.terrainview .terrain-hotbar')
+      const r = bar?.getBoundingClientRect()
+      setBottom(r && r.height > 0 ? Math.max(0, Math.round(window.innerHeight - r.top + MAIN_DOCK_GAP)) : null)
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [on])
+  return bottom
 }
 
 
@@ -715,6 +739,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const building = useBuilder((s) => s.active)
   // Up over MAIN (store/mainPlace.ts): PLACE's E presses the main button, and it says so.
   const overMain = useCyberspace(mainPlacing)
+  const mainDock = useMainDock(overMain)
   const drivable = useCyberspace((s) => s.canDrive() && !s.atHead())
   // A placement lined up again (useShards `placedLast`): how many are placed,
   // and the spot the last one landed on, where an identical copy is refused.
@@ -1090,7 +1115,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const cards = selecting && portalCards.length > 0 ? [portalCards[0]] : [...(moveCard && !intoChest ? [moveCard] : []), ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
 
   return (
-    <div ref={coverRef} className={`${deployBarClass(pad)} chamfered`} role="dialog" aria-label={intoChest ? 'Aim shard for chest' : pending.type === 'shard' ? 'Deploy shard' : door ? 'Hide door' : `Hide ${pending.type}`}>
+    <div ref={coverRef} className={`${deployBarClass(pad, overMain)} chamfered`} style={mainDock !== null ? { bottom: mainDock } : undefined} role="dialog" aria-label={intoChest ? 'Aim shard for chest' : pending.type === 'shard' ? 'Place shard' : door ? 'Hide door' : `Hide ${pending.type}`}>
       {/* The name and the icon on the first line, the buttons on the second
           (owner, 2026-11-29). The action is one short word at one width;
           what the hide is doing, and why it did not happen, is said in the

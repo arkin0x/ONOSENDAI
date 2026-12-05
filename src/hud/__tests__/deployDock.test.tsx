@@ -28,6 +28,12 @@ describe('deployBarClass', () => {
     expect(deployBarClass(true)).toBe('deploybar deploybar--pad')
     expect(deployBarClass(false)).toBe('deploybar')
   })
+
+  it('up over MAIN, docks over the hotbar and MAIN\'s controls step aside in their places (store/mainPlace.ts)', () => {
+    expect(deployBarClass(true, true)).toBe('deploybar deploybar--main')
+    expect(deployBarClass(false, true)).toBe('deploybar deploybar--main')
+    expect(CSS).toContain('.app:has(.deploybar--main) :is(.terrain-tools, .walkstick, .walkstick-home, .walkside, .touchpad--mode-walk) { visibility: hidden; pointer-events: none; }')
+  })
 })
 
 describe('the green unit notes (owner, 2026-11-30: "not really helpful for users, not even for me")', () => {

@@ -5687,6 +5687,10 @@ select.avatars__input option:checked {
   max-height: 35vh;
   max-height: 35dvh;
 }
+/* Up over MAIN (store/mainPlace.ts): docked just over the hotbar (its bottom measured: DeployBar useMainDock), and
+ * MAIN's controls (the walk pad, PLACE, SMASH and SURVEY, JUMP and DOWN) step aside in their places while it is up, so
+ * nothing moves and nothing shows through. The scene still turns on a drag. */
+.app:has(.deploybar--main) :is(.terrain-tools, .walkstick, .walkstick-home, .walkside, .touchpad--mode-walk) { visibility: hidden; pointer-events: none; }
 .routeov,
 .deploybar--pad {
   right: calc(var(--controls-right) + var(--controls-width) + var(--routeov-gap) + var(--hud-shift-l) + var(--hud-shift-r));

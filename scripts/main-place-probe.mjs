@@ -98,9 +98,10 @@ for (const screen of SCREENS) {
       line: msg ? { text: msg.textContent, className: msg.className, spacing: getComputedStyle(msg).letterSpacing } : null,
       message: t.message,
       mouseCaptured: !!document.pointerLockElement,
+      fps: await new Promise((r) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 1000) requestAnimationFrame(f); else r(n) }; requestAnimationFrame(f) }),
     }
   })
-  const shot = async (step) => { await page.screenshot({ path: `${OUT}/${LABEL}-${name}-${step}.png` }) }
+  const shot = async (step) => { await page.screenshot({ path: `${OUT}/${LABEL}-${name}-${step}.png`, timeout: 120000 }) }
 
   // The mouse captured first, as MAIN has it on a desktop (a click on the scene).
   if (!opts.hasTouch) { await page.mouse.click(opts.viewport.width / 2, opts.viewport.height / 3); await page.waitForTimeout(600) }

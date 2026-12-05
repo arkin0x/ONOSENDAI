@@ -82,7 +82,7 @@ import { SurveyGlow } from './SurveyGlow'
 import { ChunkWall } from './ChunkWall'
 import { StarredChunkMarks } from './StarredChunkMarks'
 import { PlotOutline } from './PlotOutline'
-import { airCellInto, type Cell } from '../lib/terrain/airPlace'
+import { airCellInto, bodyCells, type Cell } from '../lib/terrain/airPlace'
 import { isQuarry, placeable } from '../lib/terrain/terrainDb'
 import { placeHeldFromMain } from '../store/hotbarPlace'
 import { aimFollows, moveAim } from '../store/mainPlace'
@@ -703,7 +703,10 @@ function airAimInto(out: AirScratch, hit: RayHit | null, origin: Vector3, dir: V
 function followAim(s: TerrainSession, aim: (p: null) => RayHit | null, airDistance: number): void {
   const hit = aim(null)
   if (hit) { followCell[0] = hit.cell[0] + hit.normal[0]; followCell[1] = hit.cell[1] + hit.normal[1]; followCell[2] = hit.cell[2] + hit.normal[2] }
-  else if (!airCellInto(followCell, from.x - 0.5, from.y - 0.5, from.z - 0.5, toward.x, toward.y, toward.z, airDistance)) return
+  // No block met, or the face's cell is one your own body takes (looking down at your feet): as far along as the ghost would stand.
+  const eye: [number, number, number] = [from.x - 0.5, from.y - 0.5, from.z - 0.5]
+  const mine = hit !== null && bodyCells(offsetOf(s, headNow()), eye).some((c) => c[0] === followCell[0] && c[1] === followCell[1] && c[2] === followCell[2])
+  if ((!hit || mine) && !airCellInto(followCell, eye[0], eye[1], eye[2], toward.x, toward.y, toward.z, airDistance)) return
   const o = s.world.origin
   moveAim({ x: o.x + BigInt(followCell[0]), y: o.y + BigInt(followCell[1]), z: o.z + BigInt(followCell[2]) })
 }

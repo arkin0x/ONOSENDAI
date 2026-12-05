@@ -117,6 +117,9 @@ let viewPulseMarkup = ''
 let scanPulseMarkup = ''
 /** VIEW with its line saying its longest words, with and without the HOSAKA mark. */
 let viewLongLineMarkup = ''
+/** VIEW's line saying the longest messages the app really says there (the tour's refusal, a missing shard). */
+const REAL = ['The tour builds nothing. Build once it ends.', 'That shard is no longer in your workshop.', 'Finish or cancel what is lined up first.']
+const viewRealLineMarkup: string[] = []
 let viewPulseLineMarkup = ''
 /** VIEW with its pad folded (no row: App draws no TouchControls) while HOSAKA computes, the CONTROLS chip up; and the
  * same with the line saying its longest words. */
@@ -155,6 +158,7 @@ beforeAll(async () => {
   viewLineMarkup = draw()
   useViewLine.setState({ words: LONG })
   viewLongLineMarkup = draw()
+  for (const words of REAL) { useViewLine.setState({ words }); viewRealLineMarkup.push(draw()) }
   useViewLine.setState({ words: null })
   useScan.getState().enter()
   if (!useScan.getState().active) throw new Error('SCAN did not come on')
@@ -215,6 +219,8 @@ type Measured = {
   keys: number
   /** The height's lines cut short. */
   truncated: string[]
+  /** VIEW's line clamped (its words run past the lines it shows). */
+  lineCut: boolean
 }
 
 async function measure(width: number, height: number, touch: boolean, menu: boolean, html: string): Promise<Measured> {
@@ -266,6 +272,7 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       truncated: [...document.querySelectorAll('.scanorbs__value b, .scanorbs__tags, .scanorbs__tags > .scanorbs__tag')]
         .filter((e) => shown(e) && getComputedStyle(e).display !== 'inline' && e.scrollWidth > e.clientWidth)
         .map((e) => e.textContent ?? ''),
+      lineCut: (() => { const e = document.querySelector('.terrain-viewline__text'); return !!e && shown(e) && e.scrollHeight > e.clientHeight + 1 })(),
       edges: {
         menu: (() => { const e = document.querySelector('.terraindock__plate--menu'); return e ? box(e, 'MENU plate') : null })(),
         chat: (() => { const e = document.querySelector('.terraindock__plate--chat'); return e ? box(e, 'CHAT plate') : null })(),
@@ -434,15 +441,30 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
     }, 30_000)
   }
 
+  for (const [w, h] of [[667, 375], [640, 360], [568, 320]] as const) {
+    it(`a small phone on its side, ${w}x${h}: every real message VIEW says reads whole in the room right of the visor, clear of the centre (review of #1132: three lines cut them all at 568)`, async () => {
+      for (const html of viewRealLineMarkup) {
+        const m = await measure(w, h, true, false, html)
+        const line = m.boxes.find((b) => b.name === 'VIEW\'s line')!
+        const visor = m.boxes.find((b) => b.name === 'SCAN visor')!
+        expect(m.lineCut, 'the message cut short').toBe(false)
+        expect(line.l, 'right of the visor').toBeGreaterThanOrEqual(visor.r)
+        expect(line.r <= w + 0.5 && line.t >= -0.5, 'on screen').toBe(true)
+        expect(clearOfCentre(line, w, h), 'clear of the centre').toBe(true)
+        expect(overlaps(m.boxes)).toEqual([])
+      }
+    }, 60_000)
+  }
+
   for (const [w, h] of [[667, 375], [568, 320]] as const) {
-    it(`a small phone on its side, ${w}x${h}: VIEW's longest line keeps to three lines in the thin room right of the visor, clear of the centre`, async () => {
+    it(`a small phone on its side, ${w}x${h}: words longer than any real message keep to six lines in the thin room right of the visor, clear of the centre`, async () => {
       const m = await measure(w, h, true, false, viewLongLineMarkup)
       const line = m.boxes.find((b) => b.name === 'VIEW\'s line')!
       const visor = m.boxes.find((b) => b.name === 'SCAN visor')!
       expect(line && visor).toBeTruthy()
       expect(line.l, 'right of the visor').toBeGreaterThanOrEqual(visor.r)
       expect(line.r <= w + 0.5 && line.t >= -0.5, 'on screen').toBe(true)
-      expect(line.b - line.t, 'three lines at most').toBeLessThanOrEqual(46)
+      expect(line.b - line.t, 'six lines at most').toBeLessThanOrEqual(92)
       expect(clearOfCentre(line, w, h), 'clear of the centre').toBe(true)
       expect(overlaps(m.boxes)).toEqual([])
     }, 30_000)

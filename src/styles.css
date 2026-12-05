@@ -19818,8 +19818,10 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
     align-items: center;
     justify-content: flex-start;
   }
-  /* Three lines at most in a thin room (a phone narrower than 844 on its side), then an ellipsis. */
-  .app:has(.terraindock--view) .terrain-viewbar .terrain-viewline__text { text-align: left; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  /* In a thin room (a phone narrower than 844 on its side: 67px at 568x320) the line grows upward from NUDGE's row,
+     far right of the cross, so every real message reads whole (five lines at 568x320); six lines at most, room the
+     column keeps under the plane chip, so only words longer than any message the app says could ever be cut. */
+  .app:has(.terraindock--view) .terrain-viewbar .terrain-viewline__text { text-align: left; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; }
 }
 /* VIEW with its pad folded (no row: the hotbar alone, its line in the flow over it, as on v2): the line yields to the
    HOSAKA mark in the corner and to PLACE HERE over the bar's right end on a phone, so a long line never runs under

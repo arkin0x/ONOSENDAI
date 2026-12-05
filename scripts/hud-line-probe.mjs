@@ -76,7 +76,8 @@ for (const screen of SCREENS) {
     const over = !!host?.classList.contains('hudline--over')
     const shown = (n) => { const c = getComputedStyle(n); const r = n.getBoundingClientRect(); return c.visibility !== 'hidden' && c.display !== 'none' && Number(c.opacity) > 0.05 && r.width > 0 && r.height > 0 }
     const deck = [...document.querySelectorAll('.deploybar')].find(shown)
-    const hit = (r) => Math.min(t.right, r.right) - Math.max(t.left, r.left) > 0.5 && Math.min(t.bottom, r.bottom) - Math.max(t.top, r.top) > 0.5
+    // Never within 8px of a control (HUD_LINE_GAP: touching, it reads as that control's tooltip).
+    const hit = (r, g = 7.5) => Math.min(t.right, r.right + g) - Math.max(t.left, r.left - g) > 0.5 && Math.min(t.bottom, r.bottom + g) - Math.max(t.top, r.top - g) > 0.5
     const out = []
     for (const n of document.querySelectorAll('button, .terrain-slot, .walkstick-home, .walklook, .terrain-hint > *, .compass-3d, .terrain-hotbar')) {
       if (host?.contains(n) || !shown(n) || (over && deck?.contains(n))) continue
@@ -84,11 +85,23 @@ for (const screen of SCREENS) {
       if (hit(r)) out.push(`${mode}: on ${(n.getAttribute('aria-label') || n.textContent || n.className).toString().trim().slice(0, 30)} @${Math.round(r.left)},${Math.round(r.top)}`)
     }
     if (deck && !over && hit(deck.getBoundingClientRect())) out.push(`${mode}: on the deck, under it`)
+    // Over the cards: none of their buttons, words, icons or plates covered, bar the title row when it gives way.
+    if (deck && over) {
+      const title = deck.querySelector('.deploybar__titleline')
+      const yieldsTitle = !!host?.classList.contains('hudline--yield-title')
+      for (const n of deck.querySelectorAll('*')) {
+        const own = n.matches('button, svg, img, .chamfered') || [...n.childNodes].some((c) => c.nodeType === 3 && (c.textContent ?? '').trim() !== '')
+        if (!own || !shown(n) || (n.parentElement?.closest('button, svg') && deck.contains(n.parentElement.closest('button, svg')))) continue
+        if (yieldsTitle && title?.contains(n)) continue
+        if (hit(n.getBoundingClientRect(), yieldsTitle ? 0 : 7.5)) out.push(`${mode}: on the cards' ${(n.textContent || n.getAttribute('class') || n.tagName).toString().trim().slice(0, 24)}`)
+      }
+    }
     const cx = innerWidth / 2, cy = innerHeight / 2
-    const under = t.top >= cy + 59.5
+    const under = t.top >= cy + 59.5 || (over && deck && t.top >= Math.min(deck.getBoundingClientRect().top, cy + 60) - 0.5)
     const beside = innerHeight <= 520 && (t.left >= cx + 59.5 || t.right <= cx - 59.5 || t.bottom <= cy - 59.5)
     if (!under && !beside) out.push(`${mode}: ${Math.round(t.top - cy)}px from the middle`)
-    return { mode, text: line.textContent, box: [t.left, t.top, t.right, t.bottom].map(Math.round), over, cls: host?.className, z: getComputedStyle(host).zIndex, faults: out }
+    if (t.left < -0.5 || t.top < -0.5 || t.right > innerWidth + 0.5 || t.bottom > innerHeight + 0.5) out.push(`${mode}: off the screen`)
+    return { mode, text: line.textContent, box: [t.left, t.top, t.right, t.bottom].map(Math.round), over, cls: host?.className, at: host?.getAttribute('style'), inner: line.innerHTML.slice(0, 160), hostBox: (() => { const b = host.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round) })(), z: getComputedStyle(host).zIndex, faults: out }
   }, mode)
   const record = async (mode) => { const c = await check(mode); console.log(`[${name}]`, JSON.stringify(c)); for (const f of c.faults) faults.push(`[${name}] ${f}`) }
   const shot = async (step) => { await page.screenshot({ path: `${OUT}/${LABEL}-${name}-${step}.png`, timeout: 120000 }) }
@@ -98,6 +111,17 @@ for (const screen of SCREENS) {
   await page.waitForTimeout(400)
   await record('main')
   await shot('line-main')
+  // Quiet while nothing moves (review of #1137, round 2: no timer): box reads by the page over 3 seconds with the words up.
+  const reads = await page.evaluate(async () => {
+    const proto = Element.prototype
+    const was = proto.getBoundingClientRect
+    let n = 0
+    proto.getBoundingClientRect = function (...a) { n++; return was.apply(this, a) }
+    await new Promise((ok) => setTimeout(ok, 3000))
+    proto.getBoundingClientRect = was
+    return n
+  })
+  console.log(`[${name}] box reads in 3s with the line up and nothing moving: ${reads}`)
   // The first visit's steps over the hotbar, with words said.
   await page.evaluate(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.setState({ hint: 0, message: "Nakamura's build. Only you see your changes until Nakamura adds you to their crew." }) })
   await page.waitForTimeout(900)
@@ -122,6 +146,13 @@ for (const screen of SCREENS) {
   await page.waitForTimeout(900)
   await record('deck')
   await shot('line-deck')
+  // The crew hint (about 80 characters) and a storage refusal with the cards up (review of #1137, round 2).
+  for (const [step, words] of [['deck-crew', "Nakamura's build. Only you see your changes until Nakamura adds you to their crew."], ['deck-storage', 'No storage in this browser']]) {
+    await page.evaluate(async (w) => { (await import('/src/store/useTerrain.ts')).useTerrain.setState({ message: w }) }, words)
+    await page.waitForTimeout(900)
+    await record(step)
+    await shot(`line-${step}`)
+  }
   await page.evaluate(async () => { (await import('/src/store/useShards.ts')).useShards.getState().cancelDeploy(); (await import('/src/store/useTerrain.ts')).useTerrain.setState({ message: null }) })
   await page.waitForTimeout(800)
   // VIEW from MAIN, and something said there: before, a block slot chosen (VIEW's own amber line); after, a block slot

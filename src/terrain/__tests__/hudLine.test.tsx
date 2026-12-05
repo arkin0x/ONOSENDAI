@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { HUD_LINE_GAP, HUD_LINE_MAX, HudLine, LINE_CLEAR, planLine } from '../HudLine'
+import { HUD_LINE_GAP, HUD_LINE_MAX, HudLine, LINE_BESIDE, LINE_CLEAR, planLine } from '../HudLine'
 import { sayInView } from '../Hotbar'
 import { useTerrain } from '../../store/useTerrain'
 import { mount, settled, textOf } from '../../test/elementRoot'
@@ -70,8 +70,10 @@ describe('where the line stands (planLine)', () => {
     const under = [hotbar, box(10, 150, 130, 115), box(460, 150, 98, 115), box(150, 236, 100, 30)]
     const s = planLine({ vw: 568, vh: 320 }, hotbar, under, null, [], [], TEXT)!
     const r = rect(s)
-    expect(under.some((u) => touches(r, u))).toBe(false)
-    expect(r.top).toBeGreaterThanOrEqual(160 + LINE_CLEAR)
+    // Never on a control, nor within the gap of one.
+    expect(under.some((u) => touches(r, { left: u.left - HUD_LINE_GAP + 0.5, top: u.top - HUD_LINE_GAP + 0.5, right: u.right + HUD_LINE_GAP - 0.5, bottom: u.bottom + HUD_LINE_GAP - 0.5 }))).toBe(false)
+    // Under the cut, or (no room there with the gap kept) beside the cross, LINE_CLEAR from it at least.
+    expect(r.top >= 160 + LINE_CLEAR || r.left >= 284 + LINE_CLEAR || r.right <= 284 - LINE_CLEAR).toBe(true)
   })
 
   it('a first visit\'s steps over the bar, reaching toward the cross: the line goes round them, never above the cut', () => {
@@ -106,6 +108,38 @@ describe('where the line stands (planLine)', () => {
     expect(s.yields).toEqual(['steps'])
     expect(s.top).toBeGreaterThanOrEqual(400 + LINE_CLEAR)
     expect(under.some((u) => touches(rect(s, LONG), u))).toBe(false)
+  })
+
+  it('a wide phone on its side, beside the cross: LINE_BESIDE from it, not just the least LINE_CLEAR', () => {
+    // 844 by 390: the rows over and under the hotbar full, the scene beside the cross free.
+    const hotbar = box(225, 300, 394, 44)
+    const under = [hotbar, box(0, 248, 844, 44), box(0, 352, 844, 38)]
+    const s = planLine({ vw: 844, vh: 390 }, hotbar, under, null, [], [], TEXT)!
+    expect(s.left >= 422 + LINE_BESIDE || s.left + s.width <= 422 - LINE_BESIDE).toBe(true)
+  })
+
+  it('the cards up with no room round them: in their title row, never on HIDE, CANCEL or a word of theirs (review of #1137, round 2)', () => {
+    // 412 by 915: the deck from just under the cut to the hotbar, its title row, then HIDE and CANCEL, then the rest.
+    const phoneBar = box(9, 816, 394, 44)
+    const deck = box(12, 543, 360, 290)
+    const title = { ...box(24, 555, 336, 20), kind: 'title' as const }
+    const cards = [box(24, 556, 60, 18), box(300, 556, 50, 18), box(23, 581, 248, 40), box(277, 581, 84, 40), box(23, 628, 338, 22), box(23, 690, 324, 135)]
+    const s = planLine({ vw: 412, vh: 915 }, phoneBar, [phoneBar, box(0, 864, 412, 51)], deck, cards, [title], LONG)!
+    expect(s.over).toBe(true)
+    expect(s.yields).toEqual(['title'])
+    // Its box stands clear of HIDE, CANCEL and everything under them, and never nearer the cross than the cut.
+    // Its height as planLine reckons it with no page to ask (a size smaller: 22px a line's box, 14px a line).
+    const h = s.small ? 22 + (Math.min(s.lines ?? 99, Math.ceil((LONG.nat * 0.875 - LONG.pad) / (s.width - LONG.pad))) - 1) * 14 : 28 + (Math.ceil((LONG.nat - LONG.pad) / (s.width - LONG.pad)) - 1) * 16
+    for (const c of cards.slice(2)) expect(Math.min(s.left + s.width, c.right) - Math.max(s.left, c.left) > 0.5 && Math.min(s.top + h, c.bottom) - Math.max(s.top, c.top) > 0.5).toBe(false)
+    expect(s.top).toBeGreaterThanOrEqual(915 / 2 + LINE_CLEAR - 0.5)
+  })
+
+  it('looked at again on known events only: no timer, one ResizeObserver while the words show (review of #1137, round 2)', () => {
+    const src = readFileSync(join(__dirname, '..', 'HudLine.tsx'), 'utf8')
+    expect(src).not.toMatch(/setInterval\(/)
+    expect(src.match(/new ResizeObserver\(/g)?.length).toBe(1)
+    expect(src).toMatch(/addEventListener\('transitionend'/)
+    expect(src).toMatch(/addEventListener\('animationend'/)
   })
 
   it('no hotbar on the page: nowhere to stand', () => {

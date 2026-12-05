@@ -371,7 +371,8 @@ describe('the bag\'s BLUEPRINTS', () => {
     expect(m.buttons(/^BLUEPRINTS · 0$/)).toHaveLength(1)
     await m.press(/^ARCHIVED 1$/)
     expect(textOf(rowOf(m, shrine.rowKey))).toContain('ARCHIVED')
-    expect(m.buttons(/^DELETE/)).toHaveLength(0)
+    // DELETE only here, on the archived row (blueprintDelete.test.tsx has the rest of it).
+    expect(m.buttons(/^DELETE$/)).toHaveLength(1)
     await press(buttonIn(rowOf(m, shrine.rowKey), 'UNARCHIVE'))
     expect(useBlueprints.getState().cards[0]!.archived).toBeUndefined()
     expect(m.buttons(/^MINE 1$/)).toHaveLength(1)

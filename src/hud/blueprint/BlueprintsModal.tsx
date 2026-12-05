@@ -11,13 +11,27 @@
  * - HELD: the blueprints you found, in the world, a chest or behind a door.
  * - BUILT: prizes from your smashes still waiting to be taken, each with
  *   TAKE, then the blueprints you have built and how many times.
- * - ARCHIVED, once something is filed away: UNARCHIVE brings it back. A
- *   blueprint is never deleted by a tap here. ARCHIVE leaves a line in the
- *   row's place for a few seconds with UNDO, so a stray tap costs nothing.
+ * - ARCHIVED, once something is filed away: UNARCHIVE brings it back, and
+ *   DELETE, red, deletes it (owner, 2026-12-03: "a proper way to delete a
+ *   blueprint out of the archive"). DELETE is only ever on an ARCHIVED row
+ *   and asks first: a confirmation naming the blueprint and saying what is
+ *   lost, and only DELETE FOREVER there removes it (BlueprintDelete, as
+ *   ITEMS' DeleteItem; owner taste: "DELETE only from the archive, red,
+ *   behind a confirmation that says what is lost"). It is checked again at
+ *   each step, so a row unarchived meanwhile is refused. The card leaves this
+ *   identity's blueprints on this device, a tombstone kept in its place
+ *   (store/useBlueprints.ts remove), and a hotbar slot pointing at it
+ *   empties; nothing in the world moves and no record is retracted. The
+ *   game's own cards are never deleted (the inventory would only give them
+ *   back): their archived row says so instead.
+ *   ARCHIVE and DELETE FOREVER each leave a line in the row's place for a few
+ *   seconds with UNDO, so a stray tap costs nothing: UNDO after a delete puts
+ *   the card back exactly as it was, and its hotbar slot if still empty.
  *
  * Each row: the 80px chamfered smoke model, the title, who made it and who
  * left it there, its three settings in one short line, and its actions:
- * EXAMINE, PUT IN A CHEST and ARCHIVE. On a wide screen they sit on the row
+ * EXAMINE, PUT IN A CHEST and ARCHIVE (archived: EXAMINE, UNARCHIVE and
+ * DELETE). On a wide screen they sit on the row
  * itself; on a phone (under 520px) one ACTIONS button opens them under the
  * row (InventoryPanel useRowActions: one row's actions open at a time across
  * ITEMS). Never both. A tap on the row picks it for the bag's EQUIP and
@@ -30,7 +44,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { Archive, Hammer, PackageCheck, DraftingCompass, Undo2 } from 'lucide-react'
+import { Archive, Hammer, PackageCheck, DraftingCompass, Trash2, Undo2 } from 'lucide-react'
 import { fromPayload } from 'sno-core/shards'
 import { useProfile } from '../../hooks/useProfile'
 import { keepOwnTable } from '../../lib/carried'
@@ -53,7 +67,8 @@ import { BAG_ARCHIVED, placeFromBag, useBagRow } from '../../terrain/bagPlace'
 import { BagPick } from '../../terrain/BagPick'
 import { TabStrip, type TabEntry } from '../ui/TabStrip'
 import { lendBagPanel } from '../../terrain/bagPanels'
-import { useBlueprints } from '../../store/useBlueprints'
+import { GAME_NOT_DELETED, NOT_ARCHIVED, useBlueprints, type Removed } from '../../store/useBlueprints'
+import { ConfirmModal } from '../ConfirmModal'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useItemsSeen } from '../../store/useItemsSeen'
 import { ItemThumb } from '../ItemThumb'
@@ -214,6 +229,61 @@ export function BlueprintExamine({ card, views, onClose }: { card: BlueprintCard
   )
 }
 
+/**
+ * What the DELETE confirmation says is lost (owner taste: "a confirmation
+ * that says what is lost"). Your own takes its whole arrangement and its key
+ * with it, so it can never be placed again; a found one can be found again.
+ * Nothing in the world moves and no record is taken back.
+ */
+export function blueprintDeleteWarning(card: Pick<BlueprintCard, 'source'>): string {
+  if (card.source === 'made') {
+    return 'It leaves your blueprints on this device, with its whole arrangement and its key. Copies you placed in the world stay where they are, and everyone who took one keeps theirs. Its record stays wherever it was published, so it can still be built. You will not be able to place it again.'
+  }
+  return 'It leaves your blueprints on this device. Copies in the world stay where they are, so you can find it and take it again.'
+}
+
+/**
+ * DELETE, red, and its confirmation (ITEMS' DeleteItem, InventoryPanel.tsx):
+ * drawn only on an archived row, and the store asked again at each step, so
+ * a card unarchived meanwhile is refused, never deleted. Nothing goes until
+ * DELETE FOREVER; CANCEL, Escape, the ✕ or a tap outside keeps it.
+ * `onDeleted` is told what went, so the list can offer UNDO.
+ */
+export function BlueprintDelete({ card, name, onDeleted }: { card: Pick<BlueprintCard, 'rowKey' | 'source'>; name: string; onDeleted?: (removed: Removed) => void }): JSX.Element {
+  const filedAway = (): boolean => !!useBlueprints.getState().cards.find((c) => c.rowKey === card.rowKey)?.archived
+  const [confirming, setConfirming] = useState(false)
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const ask = (): void => {
+    if (!filedAway()) { setRefusal(NOT_ARCHIVED); return }
+    setRefusal(null)
+    setConfirming(true)
+  }
+  const remove = (): void => {
+    if (!filedAway()) { setConfirming(false); setRefusal(NOT_ARCHIVED); return }
+    const out = useBlueprints.getState().remove(card.rowKey)
+    setConfirming(false)
+    if ('refused' in out) { setRefusal(out.refused); return }
+    onDeleted?.(out)
+  }
+  return (
+    <>
+      <button className="chest__act chest__act--danger" onClick={ask} title="Delete it from this device. Asks first">DELETE</button>
+      {refusal && <span className="held__refusal" role="status">{refusal}</span>}
+      {confirming && (
+        <ConfirmModal
+          title={`Delete \u201c${name}\u201d?`}
+          body={blueprintDeleteWarning(card)}
+          confirmLabel="DELETE FOREVER"
+          cancelLabel="CANCEL"
+          danger
+          onConfirm={remove}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
+    </>
+  )
+}
+
 /** A row a tile was tapped for: scrolled to the middle of the list, so the eye lands on it. */
 function useFocused(focused: boolean): RefObject<HTMLLIElement> {
   const ref = useRef<HTMLLIElement>(null)
@@ -223,9 +293,10 @@ function useFocused(focused: boolean): RefObject<HTMLLIElement> {
 
 /**
  * One blueprint: its smoke model, its words and settings, and its actions.
- * `onArchive` is told after ARCHIVE files it away, so the list can offer UNDO.
+ * `onArchive` is told after ARCHIVE files it away, and `onDelete` after
+ * DELETE FOREVER, so the list can offer UNDO.
  */
-export function BlueprintRow({ card, views, fresh = false, focused = false, onArchive }: { card: BlueprintCard; views: CardViews; fresh?: boolean; focused?: boolean; onArchive?: () => void }): JSX.Element {
+export function BlueprintRow({ card, views, fresh = false, focused = false, onArchive, onDelete }: { card: BlueprintCard; views: CardViews; fresh?: boolean; focused?: boolean; onArchive?: () => void; onDelete?: (removed: Removed) => void }): JSX.Element {
   const narrow = useNarrow()
   const actions = useRowActions(card.rowKey, views.record.title, narrow)
   const ref = useFocused(focused)
@@ -256,9 +327,12 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
       {/* The game's own is never placed: a plain line where PUT IN A CHEST would be. */}
       {!card.archived && game && <span className="bp-items__gameline">{gameNoDeploy(card)}</span>}
       {!card.archived && !game && <button className="chest__act" onClick={putInChest} title="Put a copy in a new chest of yours">PUT IN A CHEST</button>}
+      {/* The game's own is never deleted (it would only come back): a plain line says so where DELETE would be. */}
+      {card.archived && game && <span className="bp-items__gameline">{GAME_NOT_DELETED}</span>}
       {card.archived
         ? <button className="chest__act" onClick={() => archive(false)} title="Back to its list">UNARCHIVE</button>
         : <button className="chest__act" onClick={() => archive(true)} title="File it away under ARCHIVED. UNDO brings it straight back">ARCHIVE</button>}
+      {card.archived && !game && <BlueprintDelete card={card} name={name} onDeleted={(r) => { actions.close(); onDelete?.(r) }} />}
     </>
   )
   return (
@@ -337,16 +411,20 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
   )
 }
 
-/** A card just archived: where its row was, so UNDO can stand in its place. */
-interface Undo { rowKey: string; name: string; list: BlueprintsTab; index: number }
+/**
+ * A card just archived or deleted: where its row was, so UNDO can stand in its place. A delete keeps what went
+ * (store/useBlueprints.ts Removed), so UNDO puts back exactly that.
+ */
+interface Undo { rowKey: string; name: string; list: BlueprintsTab; index: number; removed?: Removed }
 
-/** The line a card leaves when it is archived: what happened, and UNDO. */
+/** The line a card leaves when it is archived or deleted: what happened, and UNDO. */
 function UndoLine({ undo, onUndo }: { undo: Undo; onUndo: (u: Undo) => void }): JSX.Element {
+  const Icon = undo.removed ? Trash2 : Archive
   return (
     <li className="secrets__row bp-items__undo" data-undo={undo.rowKey} role="status">
-      <Archive className="bp-items__undo-icon" size={16} strokeWidth={2} aria-hidden />
-      <span className="bp-items__undo-words"><b title={undo.name}>{undo.name}</b> is filed under ARCHIVED.</span>
-      <button className="chest__act bp-items__undo-go" onClick={() => onUndo(undo)} title="Bring it straight back"><Undo2 size={12} strokeWidth={2.25} aria-hidden />UNDO</button>
+      <Icon className="bp-items__undo-icon" size={16} strokeWidth={2} aria-hidden />
+      <span className="bp-items__undo-words"><b title={undo.name}>{undo.name}</b> {undo.removed ? 'is deleted.' : 'is filed under ARCHIVED.'}</span>
+      <button className="chest__act bp-items__undo-go" onClick={() => onUndo(undo)} title={undo.removed ? 'Put it back as it was' : 'Bring it straight back'}><Undo2 size={12} strokeWidth={2.25} aria-hidden />UNDO</button>
     </li>
   )
 }
@@ -402,7 +480,11 @@ export function BagBlueprints(): JSX.Element {
   }
   const tab = chosen ?? focusTab.current ?? first
   const setTab = (t: BlueprintsTab): void => useBagOpen.setState({ blueprintsList: t, pick: null })
-  const showing: BlueprintsTab = tab === 'archived' && by.archived.length === 0 ? 'mine' : tab
+  // ARCHIVE's and DELETE's UNDO: a line where the row was, for a few seconds.
+  const [undo, setUndo] = useState<Undo | null>(null)
+  // The last archived card deleted: ARCHIVED stays while its UNDO line stands, so nothing jumps away under the finger.
+  const deleting = !!undo?.removed && undo.list === 'archived'
+  const showing: BlueprintsTab = tab === 'archived' && by.archived.length === 0 && !deleting ? 'mine' : tab
 
   // Opening the list is looking at it: every card is seen, once this identity's record has been read.
   const me = owner || useCyberspace.getState().identity.pubkey
@@ -425,15 +507,14 @@ export function BagBlueprints(): JSX.Element {
     if (typeof document !== 'undefined') document.getElementById?.(`held-actions-${focus}-toggle`)?.focus?.()
   }, [focus])
 
-  // ARCHIVE's UNDO: a line where the row was, for a few seconds.
-  const [undo, setUndo] = useState<Undo | null>(null)
   useEffect(() => {
     if (!undo) return
     const t = setTimeout(() => setUndo((u) => (u === undo ? null : u)), UNDO_MS)
     return () => clearTimeout(t)
   }, [undo])
-  const undoArchive = (u: Undo): void => {
-    useBlueprints.getState().archive(u.rowKey, false)
+  const undoLast = (u: Undo): void => {
+    if (u.removed) useBlueprints.getState().restore(u.removed)
+    else useBlueprints.getState().archive(u.rowKey, false)
     setUndo(null)
   }
   const row = (l: Listed, index: number, list: BlueprintsTab): JSX.Element => (
@@ -444,13 +525,15 @@ export function BagBlueprints(): JSX.Element {
       fresh={fresh.current?.has(l.card.rowKey) ?? false}
       focused={l.card.rowKey === focus}
       onArchive={() => setUndo({ rowKey: l.card.rowKey, name: l.views.record.title, list, index })}
+      onDelete={(removed) => setUndo({ rowKey: l.card.rowKey, name: l.views.record.title, list, index, removed })}
     />
   )
-  /** A tab's rows, with ARCHIVE's UNDO line in the place of the row just filed away. */
+  /** A tab's rows, with the UNDO line in the place of the row just filed away (still archived) or deleted (still gone). */
   const rowsOf = (list: BlueprintsTab): JSX.Element[] => {
     const out = by[list].map((l, i) => row(l, i, list))
-    if (undo && undo.list === list && by.archived.some((l) => l.card.rowKey === undo.rowKey)) {
-      out.splice(Math.min(undo.index, out.length), 0, <UndoLine key={`undo-${undo.rowKey}`} undo={undo} onUndo={undoArchive} />)
+    const stands = undo && (undo.removed ? !listed.some((l) => l.card.rowKey === undo.rowKey) : by.archived.some((l) => l.card.rowKey === undo.rowKey))
+    if (undo && undo.list === list && stands) {
+      out.splice(Math.min(undo.index, out.length), 0, <UndoLine key={`undo-${undo.rowKey}`} undo={undo} onUndo={undoLast} />)
     }
     return out
   }
@@ -460,7 +543,7 @@ export function BagBlueprints(): JSX.Element {
     { id: 'mine', label: 'MINE', count: by.mine.length },
     { id: 'held', label: 'HELD', count: by.held.length },
     { id: 'built', label: 'BUILT', count: toys.length + by.built.length },
-    ...(by.archived.length > 0 ? [{ id: 'archived' as const, label: 'ARCHIVED', count: by.archived.length }] : []),
+    ...(by.archived.length > 0 || deleting ? [{ id: 'archived' as const, label: 'ARCHIVED', count: by.archived.length }] : []),
   ]
   return (
     <div className="bagitems bagitems--blueprints items-modal items-modal--blueprints" aria-label="Blueprints">

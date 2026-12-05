@@ -19,12 +19,22 @@
  * store/useDemo.ts applyScene); once it ends, the watcher opens MAIN. The teaching list (the newcomer view, the tour)
  * keeps HOP as a mode.
  *
- * Start-up: it waits for the identity's saved chain and the relays' check of its head (at most HEAD_WAIT_MS, then it
- * goes on anyway), so MAIN starts at your avatar's real place; a route that names its own screen (/tutorial, /demo,
- * /tv, /workshop, a /C/ link, ?mode=view or ?mode=region) has opened it by then, and HOP is never what it opened.
+ * Start-up: it waits for the identity's saved chain on this device, and no longer for the relays' check of its head
+ * (owner, 2026-12-05: "refresh > menu > close menu > old ui and then it zooms into first person and gets MAIN ui").
+ * That check could take up to HEAD_WAIT_MS, 15 s, and all that time the old HOP pad stood on screen. MAIN opens at the
+ * saved head now, and a newer head the relays bring later moves MAIN's eye to it, as another device's move always
+ * does (store/useWalk.ts). A route that names its own screen (/tutorial, /demo, /tv, /workshop, a /C/ link, ?mode=view
+ * or ?mode=region) has opened it by then, and HOP is never what it opened.
+ *
+ * The old pad never shows past the tour: while the pad is in HOP (or WALK) with MAIN or VIEW about to open, the pad
+ * is not drawn (oldPadHeld, App). That covers the first frames of a load, an identity switch, and MAIN closing into
+ * HOP until the watcher opens it again. Only a try that was refused (MAIN would not open) gives the old pad back, so
+ * a player is never left with no controls.
  * Armed by App (watchMainOrView); a test that wants it arms it.
  */
 
+import { useSyncExternalStore } from 'react'
+import { create } from 'zustand'
 import { savedChainLoaded, samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { buildHeld, currentPadMode, enterTerrainMode } from './padMode'
 import { customModesApply } from './modeOrder'
@@ -34,7 +44,6 @@ import { useDemo } from './useDemo'
 import { setTvMainHooks, useTv } from './useTv'
 import { resetHopHold } from './hopHold'
 import { useNewcomer } from '../newcomer/useNewcomer'
-import { headSettled } from './startMode'
 import { viewOrMain } from './viewToggle'
 import { useBuilder } from './useBuilder'
 import { useShards } from './useShards'
@@ -59,6 +68,17 @@ setTvMainHooks({
   portalEntering: () => usePortals.getState().entering,
   releaseHopHold: resetHopHold,
 })
+
+/**
+ * Whether the watcher's last try left the pad where it was (MAIN refused, the field not in): the old pad shows then,
+ * as the way on. Cleared once MAIN or VIEW is open, or nothing is stranded, or the identity changes.
+ */
+export const useMainOrViewTry = create<{ refused: boolean }>(() => ({ refused: false }))
+
+/** Set useMainOrViewTry's `refused`, telling its listeners only on a change. */
+function setRefused(refused: boolean): void {
+  if (useMainOrViewTry.getState().refused !== refused) useMainOrViewTry.setState({ refused })
+}
 
 /** After MAIN would not open (the field not ready, a refusal), the next try waits this long, ms. */
 export const RETRY_MS = 1000
@@ -118,17 +138,42 @@ export function endTeachingBuild(): void {
   if (!cs.viewing() && cs.spectate === null) cs.viewAt({ ...cs.cursor }, cs.plane, VIEW_FOCUS_LABEL)
 }
 
-/** The identity's saved chain in, and the relays' check of its head answered (or HEAD_WAIT_MS gone by). */
-async function chainAndHeadIn(pubkey: string): Promise<void> {
+/**
+ * Past the tour with the old pad about to give way (see the head): HOP or WALK standing with MAIN or VIEW next, or HOP
+ * held for the address's VIEW (?mode=view or ?mode=region). The pad is not drawn then (App). False once a try was
+ * refused, so the old pad comes back as the way on rather than no controls at all.
+ */
+export function oldPadHeld(): boolean {
+  if (useMainOrViewTry.getState().refused) return false
+  if (strandedInHop() || strandedInWalk()) return true
+  return customModesApply() && currentPadMode() === 'hop' && arrivalModePending()
+}
+
+/** Every store oldPadHeld reads: any change looks again. */
+const PAD_STORES = [useCyberspace, useBuilder, useTerrain, useScan, useShards, useHyperspace, usePortals, useWalk, useTryEye,
+  useGame, useWorkshop, useTutorial, useNewcomer, useDemo, useTv, useMainOrViewTry] as const
+
+/** Listen to every PAD_STORES store; returns what stops it (useSyncExternalStore). */
+function subscribePadStores(onChange: () => void): () => void {
+  const offs = PAD_STORES.map((store) => (store as { subscribe: (l: () => void) => () => void }).subscribe(onChange))
+  return () => { for (const off of offs) off() }
+}
+
+/** oldPadHeld, for React: App leaves the pad out while it holds. */
+export function useOldPadHeld(): boolean {
+  return useSyncExternalStore(subscribePadStores, oldPadHeld, oldPadHeld)
+}
+
+/** The identity's saved chain on this device in (see the head: the relays' check of its head is not waited for). */
+async function chainIn(): Promise<void> {
   try { await savedChainLoaded() } catch { /* go on where the app knows */ }
-  await headSettled(pubkey)
 }
 
 /**
  * Watch for the old HOP standing empty past the tour, and send it to MAIN or VIEW (see the head). Returns what stops
  * the watching (App's effect).
  */
-export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = chainAndHeadIn): () => void {
+export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = chainIn): () => void {
   let stopped = false
   let scheduled = false
   let waitUntil = 0
@@ -152,11 +197,13 @@ export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = ch
     // The address's mode still to come: look again in a while, as it applies or is dropped with no change seen here.
     if (arrivalModePending() && currentPadMode() === 'hop') { later(RETRY_MS); return }
     const walk = strandedInWalk()
-    if (!walk && !strandedInHop()) return
+    if (!walk && !strandedInHop()) { setRefused(false); return }
     const now = Date.now()
     if (now < waitUntil) { later(waitUntil - now); return }
     if (walk) enterTerrainMode()
     else viewOrMain()
+    // Refused: the old pad shows as the way on until a try opens MAIN or VIEW (oldPadHeld).
+    setRefused(currentPadMode() === 'hop' || currentPadMode() === 'walk')
     // MAIN would not open (the field not in yet, a refusal): try again in a while, not on every change. Opened, the next
     // move waits as long too, so a MAIN that keeps closing at once is never a loop.
     waitUntil = now + RETRY_MS
@@ -189,7 +236,7 @@ export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = ch
 
   const offs = [
     useCyberspace.subscribe((s, prev) => {
-      if (s.identity.pubkey !== prev.identity.pubkey) { readyFor = null; waitUntil = 0 }
+      if (s.identity.pubkey !== prev.identity.pubkey) { readyFor = null; waitUntil = 0; setRefused(false) }
       // The cursor alone moving in HOP is a press under way (a key, a tap), not an end: only the state's own changes.
       if (s.focus !== prev.focus || s.walking !== prev.walking || s.spectate !== prev.spectate || s.exploreIndex !== prev.exploreIndex
         || s.transit !== prev.transit || s.plan !== prev.plan || s.proof.status !== prev.proof.status || s.cloud.status !== prev.cloud.status
@@ -214,6 +261,7 @@ export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = ch
     // TV ending (hopInProgress): back to MAIN from the old HOP TV leaves at your head.
     useTv.subscribe((s, prev) => { if (s.on !== prev.on) schedule() }),
   ]
+  setRefused(false)
   schedule()
   return () => {
     stopped = true

@@ -19577,6 +19577,51 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .app > .hamburger-menu.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
 .app:not(.app--nohud):has(.terraindock--view) > .hamburger-menu.chamfered { --border-w: 0px; --fill: transparent; }
 
+/* The open menu's ✕ (App): the one modal close (hud/ui/ModalClose.tsx, .modal-close above), the same from MAIN, VIEW
+   or anywhere else (owner, 2026-12-05: "VIEW mode menu close button is different than MAIN mode"). It is centred where
+   the menu button stands shut, so opening and closing moves nothing: on MAIN's and VIEW's row in the MENU slot, which
+   it measures for itself (the row is hidden under the open menu on a phone), elsewhere in the button's own corner. A
+   fill of its own, as it stands over the panels' text on a phone, where a modal's ✕ has the modal behind it. */
+.app > .modal-close.menu-close {
+  position: fixed;
+  z-index: 100;
+  margin: 0;
+  left: calc(var(--menu-left) + (var(--menu-size) - 26px) / 2);
+  bottom: calc(var(--menu-bottom) + (var(--menu-size) - 26px) / 2);
+  translate: var(--hud-shift-l) 0;
+  background: rgba(6, 14, 22, 0.92);
+}
+:root[data-hud-slide] .app > .modal-close.menu-close { transition: var(--hud-slide); }
+.app > .modal-close.menu-close--row {
+  --mc-gap: 2px;
+  --mc-slot: min(42px, calc((100vw - 28px) / 9));
+  --mc-bottom: max(6px, env(safe-area-inset-bottom, 0px));
+  left: calc(50% - (9 * var(--mc-slot) + 8 * var(--mc-gap)) / 2 + (var(--mc-slot) - 26px) / 2);
+  bottom: calc(var(--mc-bottom) + (44px - 26px) / 2);
+  translate: var(--hud-skew) 0;
+}
+/* Its key (M) beside it, inside the MENU slot, with a mouse only: a phone has no M. */
+.modal-close__key { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .app > .modal-close.menu-close--row {
+    --mc-gap: 4px;
+    --mc-slot: min(48px, calc((100vw - 28px - 8 * var(--mc-gap)) / 9));
+    --mc-bottom: 16px;
+  }
+  .modal-close__key {
+    display: block;
+    position: absolute;
+    top: 50%;
+    left: calc(100% + 2px);
+    transform: translateY(-50%);
+    font-size: 7px;
+    padding: 0 3px;
+    color: #fff;
+    opacity: 0.75;
+    pointer-events: none;
+  }
+}
+
 /* CHAT, the star and GOAL beside it: 44px plates level with MENU's middle, their marks inside the plate (the clip
    would cut a dot or a glow standing outside it). Over the row's plates (MAIN; VIEW with a finger) no line of their own. */
 .chip.chatdock__chip.chamfered {

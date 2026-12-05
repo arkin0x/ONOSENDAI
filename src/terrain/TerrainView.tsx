@@ -86,6 +86,8 @@ import { TerrainDock } from './TerrainDock'
 import { HotbarSlots, tapSlot } from './Hotbar'
 import { heldInHand } from '../lib/terrain/hotbarSlots'
 import { PLACE_IN_VIEW } from '../store/hotbarPlace'
+import { BagShards } from './BagShards'
+import { bagClosed, noteFilled, useBagOpen, type BagTab } from './bagOpen'
 
 /** Space then G within this many ms, Space still down, is the G + Space chord (terrainKeys). */
 export const CHORD_MS = 250
@@ -295,33 +297,90 @@ function InventorySync(): JSX.Element {
   )
 }
 
-/** The bag's three tabs (owner, 2026-12-03): the blocks, the Crew, and the key settings few will need. */
-export type BagTab = 'inventory' | 'crew' | 'advanced'
-const BAG_TABS: ReadonlyArray<{ id: BagTab; word: string }> = [
-  { id: 'inventory', word: 'INVENTORY' },
-  { id: 'crew', word: 'CREW' },
-  { id: 'advanced', word: 'ADVANCED' },
+/** RESOURCES: the Quarry Charges, the blocks you carry, and where they are kept. A tap puts a block in the bag's slot. */
+function BagResources(): JSX.Element {
+  const inv = useTerrain((s) => s.inventory)
+  const kinds = Object.entries(inv.counts).map(([id, n]) => [Number(id), n] as const).filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0])
+  const target = inv.slot + 1
+  return (
+    <>
+      {inv.charges !== undefined && (
+        <div className="terrain-sheet__grid terrain-sheet__grid--tools">
+          <button className={`terrain-kind terrain-kind--quarry${inv.charges === 0 ? ' is-out' : ''}${isQuarry(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} disabled={inv.charges === 0} onClick={() => { const at = inv.hotbar.findIndex(isQuarry); if (at >= 0) useTerrain.getState().selectSlot(at) }} aria-label={`Quarry Charges, ${inv.charges}: choose them`}>
+            <Chamfer size={64}><img className="terrain-kind__charge" src={quarryIcon} alt="" aria-hidden draggable={false} /></Chamfer>
+            <span className="terrain-kind__name">Quarry Charge</span>
+            <span className="terrain-kind__count">{inv.charges}</span>
+          </button>
+        </div>
+      )}
+      {kinds.length === 0
+        ? <p className="terrain-sheet__empty">Nothing yet: mine a block to carry it.</p>
+        : (
+          <div className="terrain-sheet__grid">
+            {kinds.map(([id, n]) => (
+              <button key={id} className={`terrain-kind${inv.hotbar[inv.slot] === id ? ' is-on' : ''}`} onClick={() => blockToSlot(id)} aria-label={`${blockName(id)}, ${n}: equip in slot ${target}`}>
+                <Chamfer size={64}><Swatch id={id} size={34} /></Chamfer>
+                <span className="terrain-kind__name">{blockName(id)}</span>
+                <span className="terrain-kind__count">{n}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      <InventorySync />
+    </>
+  )
+}
+
+/**
+ * The bag's tabs, as data (owner, 2026-12-03 and 2026-12-05): a later tab (blueprints, items, seeds, MAKE) is one more
+ * entry. `thing` is what a tap on one of its tiles puts in the bag's slot, said in the line over them; a tab with none
+ * fills no slot.
+ */
+export const BAG_TABS: ReadonlyArray<{ id: BagTab; word: string; thing?: string; Panel: () => JSX.Element | null }> = [
+  { id: 'resources', word: 'RESOURCES', thing: 'a block', Panel: BagResources },
+  { id: 'shards', word: 'SHARDS', thing: 'a shard', Panel: BagShards },
+  { id: 'crew', word: 'CREW', Panel: CrewPanel },
+  { id: 'advanced', word: 'ADVANCED', Panel: ShareLine },
 ]
 
 export function InventorySheet(): JSX.Element | null {
   const open = useTerrain((s) => s.sheet)
-  // A fresh card each time the bag opens, so it opens on INVENTORY with no frame of the last tab (review of #1097).
+  // A fresh card each time the bag opens, so it opens on its tab (terrain/bagOpen.ts) with no frame of the last one (review of #1097).
   return open ? <BagCard /> : null
 }
 
-/** The bag, open: the title line, the tabs and the tab shown. The card keeps its height whichever tab is shown (styles.css). */
+/** A block into the bag's slot (the chosen one); a slot that took it remembers RESOURCES as the tab that fills (terrain/bagOpen.ts). */
+function blockToSlot(id: number): void {
+  const st = useTerrain.getState()
+  st.assignSlot(id)
+  const inv = useTerrain.getState().inventory
+  if (inv.hotbar[inv.slot] === id) noteFilled('resources')
+}
+
+/**
+ * The bag, open: the title line, the tabs and the tab shown. The card keeps its height whichever tab is shown (styles.css).
+ * It opens on RESOURCES, or, for an empty slot tapped, on the tab last used to fill one, the title line naming that slot
+ * (terrain/bagOpen.ts; owner, 2026-12-05).
+ */
 function BagCard(): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
-  const [tab, setTab] = useState<BagTab>('inventory')
-  const kinds = Object.entries(inv.counts).map(([id, n]) => [Number(id), n] as const).filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0])
+  // A refusal (a tool's slot, the hotbar still loading) is said in the line that names the slot: the cross is under the card.
+  const said = useTerrain((s) => s.message)
+  const [tab, setTab] = useState<BagTab>(() => useBagOpen.getState().opensOn)
+  const [forSlot] = useState<number | null>(() => useBagOpen.getState().forSlot)
+  // Closed, the next opening is a plain one again (the BAG button, I).
+  useEffect(() => bagClosed, [])
   const close = (): void => useTerrain.getState().setSheet(false)
+  const target = inv.slot + 1
+  const shown = BAG_TABS.find((t) => t.id === tab) ?? BAG_TABS[0]
   return (
     <div className="terrain-sheet" role="dialog" aria-modal="true" aria-label="Bag" onPointerDown={(e) => { if (e.target === e.currentTarget) close() }}>
       <div className="terrain-sheet__card terrain-sheet__card--bag">
         <div className="terrain-sheet__head">
           <Backpack size={16} strokeWidth={2} aria-hidden />
-          {/* BAG over its tabs, so INVENTORY is not said twice and CREW or ADVANCED is not under INVENTORY (review of #1097). */}
+          {/* BAG over its tabs, so RESOURCES is not said twice and CREW or ADVANCED is not under it (review of #1097). */}
           <h2>BAG</h2>
+          {forSlot !== null && <span className="terrain-sheet__for">FOR SLOT {target}</span>}
           <ModalClose onClose={close} title="Close (I or Esc)" />
         </div>
         <div className="terrain-sheet__tabs" role="tablist" aria-label="Bag">
@@ -331,34 +390,8 @@ function BagCard(): JSX.Element {
         </div>
         {/* What scrolls, under a title line and tabs that stay: the card's frame and fill stand still around it. */}
         <div className="terrain-sheet__body" role="tabpanel">
-          {tab === 'inventory' && <>
-          <p className="terrain-sheet__sub">Tap a block to put it in slot&nbsp;{inv.slot + 1}.</p>
-          {inv.charges !== undefined && (
-            <div className="terrain-sheet__grid terrain-sheet__grid--tools">
-              <button className={`terrain-kind terrain-kind--quarry${inv.charges === 0 ? ' is-out' : ''}${isQuarry(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} disabled={inv.charges === 0} onClick={() => { const at = inv.hotbar.findIndex(isQuarry); if (at >= 0) useTerrain.getState().selectSlot(at) }} aria-label={`Quarry Charges, ${inv.charges}: choose them`}>
-                <Chamfer size={64}><img className="terrain-kind__charge" src={quarryIcon} alt="" aria-hidden draggable={false} /></Chamfer>
-                <span className="terrain-kind__name">Quarry Charge</span>
-                <span className="terrain-kind__count">{inv.charges}</span>
-              </button>
-            </div>
-          )}
-          {kinds.length === 0
-            ? <p className="terrain-sheet__empty">Nothing yet: mine a block to carry it.</p>
-            : (
-              <div className="terrain-sheet__grid">
-                {kinds.map(([id, n]) => (
-                  <button key={id} className={`terrain-kind${inv.hotbar[inv.slot] === id ? ' is-on' : ''}`} onClick={() => useTerrain.getState().assignSlot(id)} aria-label={`${blockName(id)}, ${n}: put in slot ${inv.slot + 1}`}>
-                    <Chamfer size={64}><Swatch id={id} size={34} /></Chamfer>
-                    <span className="terrain-kind__name">{blockName(id)}</span>
-                    <span className="terrain-kind__count">{n}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          <InventorySync />
-          </>}
-          {tab === 'crew' && <CrewPanel />}
-          {tab === 'advanced' && <ShareLine />}
+          {shown.thing && <p className="terrain-sheet__sub" role="status">{said ?? `Tap ${shown.thing} to equip it in slot\u00a0${target}.`}</p>}
+          <shown.Panel />
         </div>
       </div>
       <CrewLayer />

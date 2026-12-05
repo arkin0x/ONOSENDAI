@@ -124,7 +124,7 @@ function ModelsSource({ toFeed, query }: { toFeed: () => void; query: string }):
   }
   return (
     <>
-      <p className="login__note">Choose one of your models. You aim and place it next; CANCEL or DONE brings you back here. TO SLOT puts it on your hotbar, in the lit slot.</p>
+      <p className="login__note">Choose one of your models. You aim and place it next; CANCEL or DONE brings you back here. EQUIP puts it on your hotbar, in the lit slot.</p>
       {/* The hotbar's nine slots, small: the lit one receives TO SLOT; a tap changes it, a row dropped on one goes there (terrain/SlotStrip.tsx). */}
       <SlotStrip />
       <ul className="objpick__list" ref={listScroll}>

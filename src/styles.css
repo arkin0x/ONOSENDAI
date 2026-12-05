@@ -15572,13 +15572,18 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 /* The bag keeps one height whatever it holds, so its title and ✕ never move as blocks or people come and go; the body scrolls. */
 .terrain-sheet__card--bag { height: min(680px, 100%); }
 /* The bag's tabs (terrain/TerrainView.tsx InventorySheet): INVENTORY | CREW | ADVANCED, 44px, under the title line; the card keeps its height. */
-.terrain-sheet__tabs { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 4px 0 8px; }
+/* RESOURCES | SHARDS | CREW | ADVANCED (owner, 2026-12-05): one row, as many columns as there are tabs (TerrainView.tsx
+   BAG_TABS), readable on a 360px phone. */
+.terrain-sheet__tabs { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; margin: 4px 0 8px; }
 .terrain-sheet__tab {
   height: 44px;
+  min-width: 0;
+  padding: 0 2px;
   font: inherit;
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
   color: rgba(255, 255, 255, 0.55);
   background: rgba(255, 255, 255, 0.03);
   border: 0;
@@ -15619,6 +15624,74 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .terrain-share > .crew-btn { flex: none; min-width: 136px; }  /* fits TAP AGAIN TO RETIRE, so the words beside it wrap the same while it asks */
 .terrain-sheet__head { display: flex; align-items: center; gap: 8px; color: var(--terrain); }
 .terrain-sheet__head h2 { flex: 1; margin: 0; font-size: 13px; letter-spacing: 0.14em; color: var(--terrain); }
+/* The slot the bag was opened for (an empty slot tapped: terrain/bagOpen.ts), on the title line, before the ✕. */
+.terrain-sheet__for { flex: none; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; color: #fff; }
+
+/* ---- The bag's SHARDS (terrain/BagShards.tsx): the search and the folders pinned over tiles of the 80px picture ----
+   Inspired by sci-fi inventories that keep the filter rail fixed over a grid of framed tiles (Destiny 2's inventory,
+   Deus Ex's grid of framed items), drawn with the house chamfer. */
+.bagshards { display: flex; flex-direction: column; }
+.bagshards__bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 8px;
+  background: var(--terrain-fill, rgba(4, 10, 14, 0.96));
+}
+.bagshards__search { margin: 0; }
+.bagshards__chips { display: flex; gap: 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.bagshards__chips::-webkit-scrollbar { display: none; }
+.bagshards__chip {
+  --chamfer: 6px;
+  --border-c: rgba(124, 255, 196, 0.3);
+  --fill: rgba(124, 255, 196, 0.04);
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  color: #fff;
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.bagshards__chip.is-on { --border-c: var(--terrain); --fill: rgba(124, 255, 196, 0.12); color: var(--terrain); }
+.bagshards__chip:focus-visible { --border-w: 2px; --border-c: #fff; }
+.bagshards__grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 10px 8px;
+}
+.bagshard { min-width: 0; }
+.bagshard__hit { width: 100%; min-width: 0; }
+.bagshard__hit:disabled { cursor: default; opacity: 0.55; }
+.bagshard .chamfer { --chamfer-line: rgba(255, 255, 255, 0.3); }
+.bagshard.is-on .chamfer { --chamfer-line: var(--terrain); }
+.bagshard__hit:focus-visible .chamfer { --chamfer-line: #fff; }
+.bagshard__name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* One line kept whether it says anything or not, so the tiles line up and nothing moves as a shard goes on the bar. */
+.bagshard__status { height: 14px; font-size: 10px; line-height: 14px; letter-spacing: 0.08em; color: var(--terrain); white-space: nowrap; }
+.bagshards__more { grid-column: 1 / -1; height: 1px; }
+
+/* The bag in a VIEW opened from MAIN (terrain/Hotbar.tsx ViewHotbar): the same sheet, in a room of its own over VIEW's
+   HUD and under the modals (from 300), as MAIN's is on a phone. */
+.terrain-bagroom {
+  --terrain: #7cffc4;
+  --terrain-line: rgba(124, 255, 196, 0.55);
+  --terrain-fill: rgba(4, 10, 14, 0.82);
+  --terrain-cut: 8px;
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  color: #fff;
+}
 .terrain-sheet__sub,
 .terrain-sheet__foot,
 .terrain-sheet__empty { margin: 10px 0; font-size: 12px; line-height: 1.45; color: #fff; }
@@ -19059,7 +19132,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   pointer-events: auto;
 }
 .app .touchops.touchops--viewdock > .touchops__commit { grid-column: 8 / span 2; grid-row: 1; }
-.app .touchops.touchops--viewdock > .touchops__cancel { grid-column: 6 / span 2; grid-row: 1; }
+/* RECALL in MAIN's STOP column, so MAIN's BAG keeps column 7 in VIEW too (owner, 2026-12-05: "view mode needs the bag
+   button too"; TouchControls.tsx). */
+.app .touchops.touchops--viewdock > .touchops__cancel { grid-column: 6; grid-row: 1; min-width: 0; padding: 0; font-size: 9px; letter-spacing: 0.02em; }
 .app .touchops.touchops--viewdock > .touchops__back { grid-column: 4 / span 2; grid-row: 1; --border-c: rgba(var(--onward-rgb), 0.5); }
 .app .touchops.touchops--viewdock > .touchops__hop.is-armed { --border-c: var(--accent, #00e5ff); }
 .app .touchops.touchops--viewdock > .touchops__hop.is-armed.is-offload { --border-c: #2f81f7; }
@@ -19798,7 +19873,7 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 :is(.touchops--viewdock > .touchops__cancel, .nudgebtn, .scanvisor, .viewstar) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { display: flex; align-items: center; justify-content: center; gap: 7px; }
 @media (hover: none), (pointer: coarse) {
-  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar) .terrain-key--desktop { display: none; }
+  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar, .terraindock--view) .terrain-key--desktop { display: none; }
 }
 /* On the row the star and CHAT are their columns' width, as every slot there is (at 360 wide a 44px least width ran
    the star onto CHAT and HOP HERE). */

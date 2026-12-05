@@ -234,9 +234,9 @@ export function ToSlotButton({ entry, className = '', act = false }: { entry: He
       type="button"
       className={act ? `chest__act${there ? ' is-on' : ''} ${className}` : `toslot chamfered${there ? ' is-there' : ''} ${className}`}
       disabled={!ready || there || full}
-      title={!ready ? 'Your hotbar is still loading' : there ? `In slot ${at + 1}` : full ? 'Every slot holds something: tap the one to put it in' : `Put it in hotbar slot ${at + 1}`}
+      title={!ready ? 'Your hotbar is still loading' : there ? `In slot ${at + 1}` : full ? 'Every slot holds something: tap the one to equip it in' : `Equip it in hotbar slot ${at + 1}`}
       onClick={(ev) => { ev?.currentTarget?.blur?.(); if (at >= 0) useTerrain.getState().toSlot(entry, at); forgetSlotPick() }}
-    >{there ? `IN SLOT ${at + 1}` : full ? 'PICK A SLOT' : `TO SLOT ${at + 1}`}</button>
+    >{there ? `IN SLOT ${at + 1}` : full ? 'PICK A SLOT' : `EQUIP IN SLOT ${at + 1}`}</button>
   )
 }
 

@@ -380,11 +380,12 @@ export default function App(): JSX.Element {
   // TERRAIN's bag covers a phone as the menu does: the pad, LOOK, JUMP, the
   // instruments and the tutorial card step aside under it and come back when
   // it closes (terrain/TerrainView.tsx hides its own hotbar, PLACE and SURVEY).
-  const bagOpen = useTerrain((s) => s.active && s.sheet)
   // TERRAIN's compass has the chunk you are in at its centre, your cell a red dot in it (scene/Compass3D).
   const terrainOn = useTerrain((s) => s.active)
   // MAIN's row or VIEW's (hooks/useViewTouch.ts useViewDock): MENU stands in the row's first slot, open or shut.
   const viewDock = useViewDock()
+  // The same bag in a VIEW opened from MAIN (terrain/Hotbar.tsx ViewHotbar) covers a phone the same way.
+  const bagOpen = useTerrain((s) => s.sheet) && (terrainOn || viewDock)
   const onRow = terrainOn || viewDock
   const crowded = menuCrowded || (isMobile && bagOpen)
   // The menu, the workshop or a game opening puts the bag away, so it never comes back over them.

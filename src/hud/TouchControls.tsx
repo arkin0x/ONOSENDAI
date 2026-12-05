@@ -77,8 +77,8 @@
  * (lib/viewTap.ts), so the 3 by 3 pad no longer stands open. NUDGE, at the
  * left thumb over the bottom row, opens it (the same keys: the six arrows,
  * the step and its reset, the region, Earth and cube jumps) and shuts it
- * again. RECALL and the lit VIEW stand in the bottom row on MAIN's slot
- * rhythm, the slot left of RECALL held empty for HOP HERE (MAIN's HOP and the
+ * again. RECALL, MAIN's BAG and the lit VIEW stand in the bottom row on MAIN's slot
+ * rhythm (RECALL in STOP's column, BAG in BAG's), the slots left of RECALL held empty for HOP HERE (MAIN's HOP and the
  * mode button are gone: owner, 2026-12-03, "VIEW is the only mode button
  * there"), the lit VIEW in the very slot MAIN's VIEW button has
  * (terrain/TerrainDock.tsx), with MENU and CHAT on their plates as in MAIN,
@@ -92,6 +92,7 @@ import { Key } from '../terrain/TerrainKey'
 import { toggleSavedChunks, useSavedChunksUi } from '../terrain/savedChunksUi'
 import { useHereSaved } from '../terrain/savedHere'
 import { useViewDock } from '../hooks/useViewTouch'
+import { DockBag, useViewBag } from '../terrain/TerrainDock'
 import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
@@ -384,6 +385,7 @@ export function TouchControls(): JSX.Element {
   // VIEW: the pad behind NUDGE, the row on MAIN's slots (see the file's head), with a finger and with a mouse alike
   // (owner, 2026-12-03: VIEW's layout is MAIN's; hooks/useViewTouch.ts useViewDock).
   const viewDock = useViewDock()
+  const viewBag = useViewBag()
   const nudgeOpen = useNudge((n) => n.open)
   // The pointer that last pressed NUDGE (and toggled it), so that press's own click is not a second toggle.
   const nudgePressId = useRef<number | null>(null)
@@ -735,10 +737,13 @@ export function TouchControls(): JSX.Element {
       {/* VIEW with a finger: MENU and CHAT's plates in the bottom row, as MAIN draws them (terrain/TerrainDock.tsx), and
           NUDGE over the row's left end, which opens the pad above it (see the file's head). */}
       {viewDock && (
-        <div className="terraindock terraindock--touch terraindock--view" aria-hidden>
-          <span className={`terraindock__plate terraindock__plate--menu chamfered${veil('menu')}`} />
-          <span className="terraindock__plate terraindock__plate--chat chamfered" />
-          <span className="terraindock__plate terraindock__plate--star chamfered" />
+        <div className="terraindock terraindock--touch terraindock--view">
+          <span className={`terraindock__plate terraindock__plate--menu chamfered${veil('menu')}`} aria-hidden />
+          <span className="terraindock__plate terraindock__plate--chat chamfered" aria-hidden />
+          <span className="terraindock__plate terraindock__plate--star chamfered" aria-hidden />
+          {/* MAIN's BAG (I), in MAIN's column 7, while VIEW's hotbar is up (owner, 2026-12-05: "view mode needs the bag
+              button too"); RECALL beside it in column 6, where MAIN's STOP stands. */}
+          {viewBag && <DockBag />}
         </div>
       )}
       {/* The star in column 3 at all times, as MAIN's row has it (no slot that comes and goes). Off your avatar the

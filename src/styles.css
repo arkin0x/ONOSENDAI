@@ -14197,7 +14197,8 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 /* A row of tabs from a list (hud/ui/TabStrip.tsx): the BAG's tab look (.terrain-sheet__tab), 44px with a line under
    each lit on the chosen one, in a strip that scrolls sideways when they do not fit, the edge with more faded out.
    --tab-accent is the chosen tab's colour (the BAG's green unless a surface says otherwise). */
-.tabstrip { --tab-accent: 124, 255, 196; position: relative; display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
+/* contain: inline-size: the tabs never make what holds the strip wider (OTHER LOOT's card stays the width it was). */
+.tabstrip { --tab-accent: 124, 255, 196; position: relative; display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; contain: inline-size; }
 .tabstrip__tabs {
   flex: 1 1 auto;
   min-width: 0;

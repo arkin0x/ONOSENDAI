@@ -723,8 +723,9 @@ function FeedList({ held, scroller }: { held: ReadonlySet<string>; scroller: Ref
  * tab should be ALL which has everything as is currently"): ALL, then each
  * kind held with how many (lib/lootTabs.ts), over INVENTORY or ARCHIVED,
  * whichever is shown. A kind with none has no tab. The tab chosen stays
- * while the modal is open; it opens on ALL. The card never shrinks while it
- * is open, so a short tab does not pull the ✕ and the tabs down the screen.
+ * while the modal is open; it opens on ALL. Switching between kinds holds
+ * the card's height, so a short tab does not pull the ✕ and the tabs down
+ * the screen; ALL, INVENTORY and ARCHIVED size the card as they always did.
  */
 function ItemsModal({ kind }: { kind: ItemsKind }): JSX.Element {
   const items = useInventory((s) => s.items)
@@ -785,18 +786,27 @@ function ItemsModal({ kind }: { kind: ItemsKind }): JSX.Element {
   const [kindTab, setKindTab] = useState<LootTab>('all')
   const kindTabs = useMemo(() => (kind === 'loot' ? lootTabs(listed) : []), [kind, listed])
   const kindShown: LootTab = kindTabs.some((t) => t.id === kindTab) ? kindTab : 'all'
+  // A fallback is remembered: SEEDS emptied then refilled (ARCHIVED shown) does not light again by itself.
+  if (kindShown !== kindTab) setKindTab(kindShown)
   const rows = kind === 'loot' ? inLootTab(listed, kindShown) : listed
+  const card = useRef<HTMLDivElement | null>(null)
+  const lock = useSwitchLock(card)
   const chooseKind = (id: LootTab): void => {
+    if (id !== kindShown) lock.hold()
     setKindTab(id)
     if (scroller.current) scroller.current.scrollTop = 0
   }
-  const card = useRef<HTMLDivElement | null>(null)
-  useNoShrink(card, kind === 'loot')
+  // Only a switch between kinds holds the card's height: back on ALL, or INVENTORY and ARCHIVED, it is as it always was.
+  useLayoutEffect(() => { if (kindShown === 'all') lock.release() }, [kindShown, lock])
+  const chooseView = (id: typeof view): void => {
+    lock.release()
+    setView(id)
+  }
   const row = (it: HeldItem): JSX.Element => (isKeyItem(it)
     ? <KeyRow key={it.id} item={it} opens={it.key ? chestsOpenedBy(it.key, chests).length : 0} fresh={isFresh(it.id)} focused={it.id === focus} />
     : <TakenRow key={it.id} item={it} fresh={isFresh(it.id)} focused={it.id === focus} />)
   const tab = (id: typeof view, label: string): JSX.Element => (
-    <button className={`tag tag--tap ${showing === id ? 'is-on' : ''}`} role="tab" aria-selected={showing === id} onClick={() => setView(id)}>{label}</button>
+    <button className={`tag tag--tap ${showing === id ? 'is-on' : ''}`} role="tab" aria-selected={showing === id} onClick={() => chooseView(id)}>{label}</button>
   )
   const title = kind === 'keys' ? KEY_ITEMS_LABEL : OTHER_LOOT_LABEL
   const Icon = KIND_ICON[kind]
@@ -851,22 +861,27 @@ function ItemsModal({ kind }: { kind: ItemsKind }): JSX.Element {
 }
 
 /**
- * A card that never gets shorter while it is open: the tallest it has been
- * is its least height, so switching to a tab with fewer rows leaves its
- * title, ✕ and tabs where they were. Never taller than the modal's room
- * (100%), so a window made shorter, or a phone turned, still fits it.
+ * The card's height held while OTHER LOOT switches between kinds: `hold`, as
+ * a kind tab is chosen, makes the tallest the card has been since its least
+ * height, so a tab with fewer rows leaves the title, ✕ and tabs where they
+ * were; `release` lets it be its own height again (back on ALL, or INVENTORY
+ * and ARCHIVED chosen). Never taller than the modal's room (100%).
  */
-function useNoShrink(ref: RefObject<HTMLElement | null>, on: boolean): void {
+function useSwitchLock(ref: RefObject<HTMLElement | null>): { hold: () => void; release: () => void } {
   const tallest = useRef(0)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!on || !el || typeof el.getBoundingClientRect !== 'function') return
-    const h = el.getBoundingClientRect().height
-    if (h > tallest.current) {
-      tallest.current = h
-      el.style.minHeight = `min(${Math.ceil(h)}px, 100%)`
-    }
-  })
+  return useMemo(() => ({
+    hold: (): void => {
+      const el = ref.current
+      if (!el || typeof el.getBoundingClientRect !== 'function') return
+      tallest.current = Math.max(tallest.current, el.getBoundingClientRect().height)
+      el.style.minHeight = `min(${Math.ceil(tallest.current)}px, 100%)`
+    },
+    release: (): void => {
+      if (tallest.current === 0) return
+      tallest.current = 0
+      if (ref.current?.style) ref.current.style.minHeight = ''
+    },
+  }), [ref])
 }
 
 /**

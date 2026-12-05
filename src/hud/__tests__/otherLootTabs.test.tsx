@@ -35,19 +35,27 @@ vi.mock('../../lib/relay', () => ({
   relaySet: () => ['wss://relay.test'],
 }))
 
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import type { NostrEvent } from '../../lib/events'
 import type { HiddenType } from '../../lib/hidden'
 import { messageInnerTemplate } from '../../lib/hidden'
-import { splitPanels, type HeldItem } from '../../lib/inventory'
+import type { HeldItem } from '../../lib/inventory'
 import { LOOT_KINDS, inLootTab, lootKindOf, lootTabs } from '../../lib/lootTabs'
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
 import { useShards } from '../../store/useShards'
+import { escapeTop, topEscape } from '../../hooks/useEscape'
 import { InventoryPanel, useItemsModal } from '../InventoryPanel'
-import { TabStrip } from '../ui/TabStrip'
+import { TabStrip, sidewaysBy } from '../ui/TabStrip'
+import { MIX_NOW_MS, MIX_OWNER, otherLootMix } from './fixtures/otherLootMix'
+
+/** OTHER LOOT as v2 drew it before its tabs, with otherLootMix (fixtures/otherLootV2.modal.html): its rows, top to bottom. */
+const V2_HTML = readFileSync(fileURLToPath(new URL('./fixtures/otherLootV2.modal.html', import.meta.url)), 'utf8')
+const V2_ROWS = [...V2_HTML.matchAll(/data-actions-row="([0-9a-f]{64})"/g)].map((m) => m[1])
 
 const at = { x: 1n, y: 2n, z: 3n }
 const place = { lookupId: 'l', bagId: 'b', at: { x: '1', y: '2', z: '3' }, plane: 0 as const, height: 4 }
@@ -81,11 +89,12 @@ const tabWords = (m: Mounted): string[] => tabsOf(m).map((t) => textOf(t))
 const chosen = (m: Mounted): string => textOf(tabsOf(m).find((t) => t.props['aria-selected'] === true)!)
 const rowNames = (m: Mounted): string[] => m.all().filter((h) => h.type === 'li' && h.props['data-actions-row'] !== undefined).map((h) => String(h.props['data-actions-row']))
 const strip = (m: Mounted): Host => m.all().find((h) => h.props.role === 'tablist' && h.props['aria-label'] === 'Kinds of loot')!
-async function key(m: Mounted, k: string): Promise<{ prevented: boolean }> {
+async function key(m: Mounted, k: string): Promise<{ prevented: boolean; stopped: boolean }> {
   let prevented = false
-  ;(strip(m).props.onKeyDown as (e: unknown) => void)({ key: k, altKey: false, ctrlKey: false, metaKey: false, preventDefault: () => { prevented = true }, stopPropagation: () => {} })
+  let stopped = false
+  ;(strip(m).props.onKeyDown as (e: unknown) => void)({ key: k, altKey: false, ctrlKey: false, metaKey: false, preventDefault: () => { prevented = true }, stopPropagation: () => { stopped = true } })
   await settled()
-  return { prevented }
+  return { prevented, stopped }
 }
 
 beforeEach(() => {
@@ -130,16 +139,43 @@ describe('lootTabs: the tabs from the rows', () => {
 })
 
 describe('OTHER LOOT', () => {
-  it('opens on ALL, listing exactly what OTHER LOOT listed before, in its order', async () => {
-    const items = mix()
+  it('opens on ALL, listing exactly the rows v2 listed before its tabs, in the same order', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(MIX_NOW_MS)
+    try {
+      me = MIX_OWNER
+      useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: me } })
+      hold(otherLootMix())
+      useItemsModal.setState({ open: 'loot', focus: null })
+      const m = await mount(createElement(InventoryPanel))
+      expect(chosen(m)).toBe('ALL11')
+      expect(V2_ROWS).toHaveLength(11)
+      expect(rowNames(m)).toEqual(V2_ROWS)
+      await m.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('every kind gets its tab: chests, doors, DNA and blueprints as well, each listing its own rows', async () => {
+    me = MIX_OWNER
+    useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: me } })
+    const items = otherLootMix()
     hold(items)
     useItemsModal.setState({ open: 'loot', focus: null })
     const m = await mount(createElement(InventoryPanel))
-    expect(tabWords(m)).toEqual(['ALL7', 'MESSAGES2', 'SOUNDS1', 'SHARDS3', 'SEEDS1'])
-    expect(chosen(m)).toBe('ALL7')
-    // Today's list: every taken row, newest first (splitPanels), as the modal had it.
-    expect(rowNames(m)).toEqual(splitPanels([], items).loot.taken.map((it) => it.id))
-    expect(rowNames(m)).toHaveLength(7)
+    expect(tabWords(m)).toEqual(['ALL11', 'CHESTS1', 'DOORS1', 'MESSAGES3', 'SOUNDS1', 'SHARDS2', 'SEEDS1', 'DNA1', 'BLUEPRINTS1'])
+    const shown = items.filter((it) => !it.archived).sort((a, b) => b.at - a.at)
+    const named = (...names: string[]): string[] => shown.filter((it) => names.includes(it.name)).map((it) => it.id)
+    for (const [tab, names] of [
+      ['CHESTS1', ['Little chest']], ['DOORS1', ['Back door']], ['DNA1', ['Fern DNA']], ['BLUEPRINTS1', ['Smash crate']],
+      ['MESSAGES3', ['"deliver to the skyway court"', 'Pieces for a course of your own', 'cashuAeyJ0b2tlbiI6W119']],
+      ['SHARDS2', ['basilica-prop-candle-stand', 'Start line']], ['SOUNDS1', ['Night Drive']], ['SEEDS1', ['Moss seed']],
+    ] as const) {
+      await m.press(tab)
+      expect(chosen(m)).toBe(tab)
+      expect(rowNames(m), tab).toEqual(named(...names))
+    }
     await m.unmount()
   })
 
@@ -188,11 +224,17 @@ describe('OTHER LOOT', () => {
     expect(chosen(m)).toBe('SEEDS1')
     await key(m, 'Home')
     expect(chosen(m)).toBe('ALL7')
-    // Escape is the modal's (it closes as before), never taken by the strip.
-    expect((await key(m, 'Escape')).prevented).toBe(false)
-    expect(chosen(m)).toBe('ALL7')
     // Only the chosen tab is in the Tab order.
     expect(tabsOf(m).map((t) => t.props.tabIndex)).toEqual([0, -1, -1, -1, -1])
+    // Escape is the modal's: the strip leaves it to go on (not prevented, not stopped), and it closes the modal as before.
+    const esc = await key(m, 'Escape')
+    expect(esc).toEqual({ prevented: false, stopped: false })
+    expect(topEscape()?.layer).toBe('modal')
+    expect(escapeTop()).toBe(true)
+    await settled()
+    expect(useItemsModal.getState().open).toBeNull()
+    expect(tabsOf(m)).toHaveLength(0)
+    expect(m.all().some((h) => h.props.role === 'dialog')).toBe(false)
     await m.unmount()
   })
 
@@ -227,6 +269,13 @@ describe('OTHER LOOT', () => {
     await settled()
     expect(tabWords(m)).toEqual(['ALL6', 'MESSAGES2', 'SOUNDS1', 'SHARDS3'])
     expect(chosen(m)).toBe('ALL6')
+    // The fallback is remembered: ARCHIVED, where the seed now is, opens on ALL, and SEEDS does not light by itself.
+    await m.press(/^ARCHIVED 1$/)
+    expect(tabWords(m)).toEqual(['ALL1', 'SEEDS1'])
+    expect(chosen(m)).toBe('ALL1')
+    expect(rowNames(m)).toEqual([seed.id])
+    await m.press(/^INVENTORY 6$/)
+    expect(chosen(m)).toBe('ALL6')
     await m.unmount()
   })
 
@@ -260,5 +309,17 @@ describe('TabStrip: tabs from a list', () => {
     await m.press('CATS')
     expect(picked).toEqual(['c'])
     await m.unmount()
+  })
+
+  it('a mouse wheel over it scrolls it sideways, in pixels, lines or pages; never a sideways swipe, a pinch, or a strip that fits', () => {
+    const wide = { scrollWidth: 600, clientWidth: 300 }
+    const turn = (deltaY: number, more: Partial<WheelEvent> = {}) => ({ deltaX: 0, deltaY, deltaMode: 0, ctrlKey: false, ...more })
+    expect(sidewaysBy(turn(100), wide)).toBe(100)
+    expect(sidewaysBy(turn(-40), wide)).toBe(-40)
+    expect(sidewaysBy(turn(3, { deltaMode: 1 }), wide)).toBe(48)
+    expect(sidewaysBy(turn(1, { deltaMode: 2 }), wide)).toBe(300)
+    expect(sidewaysBy(turn(10, { deltaX: 30 }), wide)).toBeNull()
+    expect(sidewaysBy(turn(100, { ctrlKey: true }), wide)).toBeNull()
+    expect(sidewaysBy(turn(100), { scrollWidth: 300, clientWidth: 300 })).toBeNull()
   })
 })

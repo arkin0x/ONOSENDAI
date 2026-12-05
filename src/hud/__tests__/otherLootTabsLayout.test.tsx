@@ -6,6 +6,12 @@
  * the strip has more than it shows and the edge with more fades out; a tab's words are white enough to read; and the
  * tabs stand exactly where they stood whichever is chosen. Nothing is fetched: the page is set from a string.
  *
+ * Against v2 as it was before the tabs (review of #1138: the strip had widened the card 4px each side on phones):
+ * fixtures/otherLootV2.modal.html is OTHER LOOT rendered by v2's own InventoryPanel.tsx (origin/v2 aed7b351) with
+ * fixtures/otherLootMix.ts at MIX_NOW_MS. Its list must be the same markup as ALL's now, and its card must stand at the
+ * same x with the same width at every size. To make it again from another v2: put v2's InventoryPanel.tsx beside this
+ * one under another name, render it as `mixMarkup` is rendered here, and write the result over the fixture.
+ *
  * Skipped, saying so, where Playwright's Chromium is not installed (set PLAYWRIGHT_BROWSERS_PATH to where it is).
  */
 
@@ -56,6 +62,24 @@ import { useInventory } from '../../store/useInventory'
 import { InventoryPanel, useItemsModal } from '../InventoryPanel'
 import { TabStrip } from '../ui/TabStrip'
 import { lootTabs, type LootTab } from '../../lib/lootTabs'
+import { MIX_NOW_MS, MIX_OWNER, otherLootMix } from './fixtures/otherLootMix'
+
+/** OTHER LOOT as v2 drew it, before the tabs (see above). */
+const V2_MARKUP = readFileSync(fileURLToPath(new URL('./fixtures/otherLootV2.modal.html', import.meta.url)), 'utf8')
+
+/** The first `<ul class="...">` with this class list and everything in it, nested lists included. */
+function listIn(html: string, cls = 'secrets__list held__list'): string {
+  const start = html.indexOf(`<ul class="${cls}"`)
+  if (start < 0) return ''
+  let depth = 0
+  const tag = /<(\/?)ul\b[^>]*>/g
+  tag.lastIndex = start
+  for (let m = tag.exec(html); m; m = tag.exec(html)) {
+    depth += m[1] ? -1 : 1
+    if (depth === 0) return html.slice(start, m.index + m[0].length)
+  }
+  return ''
+}
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
 const CHAMFER = readFileSync(fileURLToPath(new URL('../ui/chamfer.css', import.meta.url)), 'utf8')
@@ -72,6 +96,8 @@ function page(markup: string): string {
 
 let browser: Browser | null = null
 let markup = ''
+/** OTHER LOOT now with the same mix v2's fixture was drawn with. */
+let mixMarkup = ''
 let held: HeldItem[] = []
 /** The strip alone, once per tab chosen, for where its tabs stand. */
 const stripMarkup: Array<[LootTab, string]> = []
@@ -93,6 +119,16 @@ beforeAll(async () => {
   markup = renderToString(createElement(InventoryPanel))
   const tabs = lootTabs(held)
   for (const t of tabs) stripMarkup.push([t.id, renderToString(createElement(TabStrip<LootTab>, { tabs, value: t.id, onChange: () => {}, label: 'Kinds of loot', idBase: 'loot-kinds', className: 'items-modal__kinds' }))])
+  // The fixture's mix, at the fixture's moment, so "N d ago" reads the same.
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(MIX_NOW_MS)
+  const was = useCyberspace.getState().identity
+  useCyberspace.setState({ identity: { ...was, pubkey: MIX_OWNER } })
+  const mix = otherLootMix()
+  useInventory.setState({ owner: MIX_OWNER, items: Object.fromEntries(mix.map((it) => [it.id, it])), storage: 'memory' })
+  mixMarkup = renderToString(createElement(InventoryPanel))
+  vi.useRealTimers()
+  useCyberspace.setState({ identity: was })
   if (HAVE_CHROMIUM) browser = await chromium.launch()
 }, 60_000)
 afterAll(async () => { await browser?.close() })
@@ -154,12 +190,26 @@ async function stripPlaces(width: number): Promise<Array<{ chosen: string; place
   return out
 }
 
-/** The alpha of a computed colour, 1 when it has none. */
-function alpha(colour: string): number {
-  const m = /rgba?\(([^)]+)\)/.exec(colour)
-  const parts = m ? m[1].split(/[ ,/]+/).filter(Boolean).map(Number) : []
-  return parts.length === 4 ? parts[3] : 1
+/** Where OTHER LOOT's card and its first row stand, in a page of this markup. */
+async function cardAt(html: string, width: number, height: number, touch: boolean): Promise<{ card: Box; row: Box; rows: number }> {
+  const ctx = await browser!.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch })
+  const tab = await ctx.newPage()
+  await tab.route('**/*', (r) => r.abort())
+  await tab.setContent(page(html))
+  const out = await tab.evaluate(() => {
+    const box = (e: Element): Box => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } }
+    const modal = document.querySelector('.items-modal--loot')!
+    return { card: box(modal.querySelector('.items-modal__card')!), row: box(modal.querySelector('li[data-actions-row]')!), rows: modal.querySelectorAll('li[data-actions-row]').length }
+  })
+  await ctx.close()
+  return out
 }
+
+it('ALL is the very list v2 drew before the tabs, row for row', () => {
+  const before = listIn(V2_MARKUP)
+  expect((before.match(/data-actions-row=/g) ?? []).length).toBe(11)
+  expect(listIn(mixMarkup)).toBe(before)
+})
 
 describe.skipIf(!HAVE_CHROMIUM)('OTHER LOOT\'s tabs in a real browser', () => {
   const cases: Array<[string, number, number, boolean, boolean]> = [
@@ -177,9 +227,10 @@ describe.skipIf(!HAVE_CHROMIUM)('OTHER LOOT\'s tabs in a real browser', () => {
       for (const t of m.tabs) {
         expect(t.b - t.t, `${t.words} tall`).toBeGreaterThanOrEqual(44)
         expect(Math.abs(t.t - m.tabs[0].t), `${t.words} on the first tab's line`).toBeLessThanOrEqual(0.5)
-        expect(alpha(t.colour), `${t.words} readable`).toBeGreaterThanOrEqual(0.75)
-        expect(t.colour.startsWith('rgba(255, 255, 255') || t.colour.startsWith('rgb('), `${t.words} white or the accent`).toBe(true)
       }
+      // White words on every tab but the chosen one, which is in the modal's cyan.
+      expect(m.tabs[0].colour, 'ALL, chosen').toBe('rgb(0, 229, 255)')
+      for (const t of m.tabs.slice(1)) expect(t.colour, `${t.words} white`).toBe('rgba(255, 255, 255, 0.78)')
       // The strip: one row, inside the card and the screen, under the title line.
       expect(m.strip.b - m.strip.t).toBeLessThan(60)
       expect(m.strip.l).toBeGreaterThanOrEqual(m.card.l)
@@ -192,6 +243,18 @@ describe.skipIf(!HAVE_CHROMIUM)('OTHER LOOT\'s tabs in a real browser', () => {
       // The edge with more fades out; with nothing past either edge, no fade.
       expect(m.maskEnd).toContain('linear-gradient')
       expect(m.maskNone).toBe('none')
+    }, 30_000)
+
+    it(`${name}: the card stands where v2's did, at its width, and so do the rows`, async () => {
+      const before = await cardAt(V2_MARKUP, w, h, touch)
+      const now = await cardAt(mixMarkup, w, h, touch)
+      expect(now.rows).toBe(before.rows)
+      expect(now.card.l).toBe(before.card.l)
+      expect(now.card.r - now.card.l).toBe(before.card.r - before.card.l)
+      expect(now.row.l).toBe(before.row.l)
+      expect(now.row.r - now.row.l).toBe(before.row.r - before.row.l)
+      // In the middle, as v2's is: as far in from each side.
+      expect(now.card.l).toBeCloseTo(w - now.card.r, 5)
     }, 30_000)
 
     it(`${name}: the tabs stand where they stood whichever is chosen`, async () => {

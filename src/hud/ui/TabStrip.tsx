@@ -11,8 +11,10 @@
  * are variables (--tab-accent) for a surface in another colour.
  *
  * More tabs than fit scroll sideways, never wrap (no layout jump as a count
- * changes), with the edge that has more faded out. The chosen tab is
- * scrolled into the strip when it changes.
+ * changes), with the edge that has more faded out; a mouse wheel over them
+ * scrolls them sideways. The chosen tab is scrolled into the strip when it
+ * changes. The strip never widens what it is in: its width is its parent's
+ * (contain: inline-size, styles.css).
  *
  * Keyboard, as tabs are (WAI-ARIA tabs, choosing as focus moves): with a tab
  * focused, Left and Right go to the one beside it, Home and End to the ends.
@@ -51,6 +53,17 @@ function edgesOf(el: HTMLElement): Edges {
   return left && right ? 'both' : left ? 'start' : right ? 'end' : 'none'
 }
 
+/**
+ * How far a wheel turn over the strip scrolls it sideways, in pixels, or null when it is not the strip's to take:
+ * a mostly sideways swipe (the browser scrolls it already), a pinch (ctrl), or a strip with nothing past its edges.
+ */
+export function sidewaysBy(e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode' | 'ctrlKey'>, el: Pick<HTMLElement, 'scrollWidth' | 'clientWidth'>): number | null {
+  if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX) || el.scrollWidth <= el.clientWidth) return null
+  // Lines (a wheel on some systems) and pages, in pixels.
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1
+  return e.deltaY * unit
+}
+
 export function TabStrip<T extends string>({ tabs, value, onChange, label, idBase, className }: Props<T>): JSX.Element {
   const strip = useRef<HTMLDivElement | null>(null)
   const buttons = useRef<Array<HTMLButtonElement | null>>([])
@@ -65,9 +78,17 @@ export function TabStrip<T extends string>({ tabs, value, onChange, label, idBas
     const update = (): void => setEdges(edgesOf(el))
     update()
     el.addEventListener('scroll', update, { passive: true })
+    // A mouse wheel over the strip scrolls it sideways (a wheel only goes up and down); a trackpad's sideways swipe is the browser's.
+    const wheel = (e: WheelEvent): void => {
+      const by = sidewaysBy(e, el)
+      if (by === null) return
+      e.preventDefault()
+      el.scrollLeft += by
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
     const seen = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
     seen?.observe(el)
-    return () => { el.removeEventListener('scroll', update); seen?.disconnect() }
+    return () => { el.removeEventListener('scroll', update); el.removeEventListener('wheel', wheel); seen?.disconnect() }
   }, [words])
 
   // The chosen tab in view inside the strip, sideways only: never the page or the modal's list scrolled.

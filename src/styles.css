@@ -4815,14 +4815,14 @@ select.avatars__input option:checked {
    (z-index 101): with the buttons up, the chat starts past the row instead
    (review of #592). */
 @media (max-height: 520px) and (min-width: 641px) {
-  .app:has(.flyorbs):not(:has(.terraindock--view)) .chatdock {
+  .app:has(.flyorbs, .scanorbs):not(:has(.terraindock--view)) .chatdock {
     left: calc(var(--menu-left) + 3 * var(--menu-size) + 2 * var(--routeov-gap) + 16px + var(--hud-mid));
   }
 }
 /* A phone upright: the chat spans the width from 80px up, which is where the
    column of buttons stands over the menu button. It starts past the column. */
 @media (max-width: 640px) and (min-height: 521px) {
-  .app:has(.flyorbs):not(:has(.terraindock--view)) .chatdock {
+  .app:has(.flyorbs, .scanorbs):not(:has(.terraindock--view)) .chatdock {
     left: calc(var(--menu-left) + var(--menu-size) + var(--routeov-gap));
   }
 }
@@ -12943,7 +12943,7 @@ a.feed__act { text-decoration: none; }
    every width and for every pointer. On the row's own nine columns and gaps: down in column 1, the height in 2 to 6,
    up in 7, the SCAN button in 8 and 9 over the lit VIEW and under the SCAN visor; turning SCAN on or off moves nothing. The status line stands on NUDGE's row between GOAL and
    the visor (no fly buttons in SCAN), the pay terms over the visor. The house chamfer and the plate's fill, SCAN's
-   purple for the line. Only with VIEW's row: a folded pad folds these with it. */
+   purple for the line. With the pad folded (no row) they stand where v2 stood them, below. */
 :root { --scanorbs-edge: 0 0 1px #000, 0 0 2px rgba(0, 0, 0, 0.95), 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.6); }
 .scanorbs {
   /* NUDGE's, GOAL's and the visor's width on NUDGE's row (two columns, 84px at the least), for the status line. */
@@ -12961,7 +12961,6 @@ a.feed__act { text-decoration: none; }
   /* The room between the controls and the empty room kept for the line reach the scene. */
   pointer-events: none;
 }
-.app:not(:has(.terraindock--view)) .scanorbs { display: none; }
 .scanorbs__step--down { grid-column: 1; }
 .scanorbs__value { grid-column: 2 / span 5; }
 .scanorbs__step--up { grid-column: 7; }
@@ -13085,6 +13084,49 @@ a.feed__act { text-decoration: none; }
 .scanorbs__line.has-bar > span:first-child { -webkit-line-clamp: 2; line-clamp: 2; }
 .scanorbs__bar { display: block; width: min(100%, 160px); height: 3px; border-radius: 2px; background: rgba(var(--scan-rgb), 0.2); overflow: hidden; }
 .scanorbs__bar > span { display: block; height: 100%; background: var(--scan); }
+/* VIEW with its pad folded (a tap on the scene folds it; SCAN stays on): no row, so the controls stand where v2 stood
+   them, in the fly buttons' dock over the menu button (.flyorbs), which the fly buttons leave in SCAN. Up, the height
+   and down in a 112px column, SCAN to its right, the status line under the column, the pay terms under that; moved
+   up by the HOSAKA mark as the dock is. The chat starts past the dock as v2 has it (above, by .flyorbs, and below).
+   A phone on its side had the dock beside the menu button, where CHAT, the star and GOAL stand now (they cover the
+   fly buttons there today), so there they keep the hotbar's band, free in SCAN, as on VIEW's row, the status line and
+   the pay terms right of them. */
+:root { --scanorbs-col: 112px; --scanorbs-gap: 8px; --scanorbs-w: calc(var(--scanorbs-col) + var(--scanorbs-gap) + var(--menu-size)); }
+@media (min-height: 521px) {
+  .app:not(:has(.terraindock--view)) .scanorbs {
+    z-index: 100;
+    left: var(--menu-left);
+    bottom: calc(var(--menu-bottom) + var(--menu-size) + var(--routeov-gap));
+    width: auto;
+    height: auto;
+    translate: var(--hud-shift-l, 0) 0;
+    grid-template-columns: var(--scanorbs-col) var(--menu-size);
+    grid-template-rows: 44px 48px 44px var(--scanorbs-line-h) auto;
+    column-gap: var(--scanorbs-gap);
+    row-gap: 2px;
+  }
+  .app:has(.hosaka-pulse):not(:has(.terraindock--view)) .scanorbs {
+    bottom: calc(var(--menu-bottom) + var(--menu-size) * (1 + 334 / 308) + 2 * var(--routeov-gap));
+  }
+  .app:not(:has(.terraindock--view)) .scanorbs__step--up { grid-area: 1 / 1; justify-self: center; width: 44px; }
+  .app:not(:has(.terraindock--view)) .scanorbs__value { grid-area: 2 / 1; }
+  .app:not(:has(.terraindock--view)) .scanorbs__step--down { grid-area: 3 / 1; justify-self: center; width: 44px; }
+  .app:not(:has(.terraindock--view)) .scanorb { grid-area: 1 / 2 / 4 / 3; align-self: center; height: var(--menu-size); }
+  .app:not(:has(.terraindock--view)) .scanorbs__line { grid-area: 4 / 1; position: static; margin-top: 2px; }
+  .app:not(:has(.terraindock--view)) .scanorbs__terms { grid-area: 5 / 1 / 6 / 3; position: static; text-align: center; margin-top: 2px; }
+}
+@media (max-height: 520px) {
+  .app:not(:has(.terraindock--view)) .scanorbs__line {
+    left: calc(100% + 8px);
+    right: auto;
+    width: min(200px, calc(50vw - var(--dock-w, 394px) / 2 - 20px));
+    bottom: calc((max(44px, var(--dock-slot, 42px)) - var(--scanorbs-line-h)) / 2);
+  }
+  .app:not(:has(.terraindock--view)) .scanorbs__terms { left: calc(100% + 8px); right: auto; bottom: calc(100% + 4px); text-align: left; }
+}
+@media (min-width: 641px) and (min-height: 521px) {
+  .app:has(.scanorbs):not(:has(.terraindock--view)) .chatdock { left: calc(var(--menu-left) + var(--scanorbs-w) + 16px + var(--hud-mid)); }
+}
 
 /* The HOSAKA mark on VIEW's row (hud/HosakaPulse.tsx) keeps its own place over the menu button's corner. In SCAN it
    stands down: it stood on the height's down button and NUDGE, and the status line says HOSAKA SCANNING. Where VIEW's
@@ -19549,9 +19591,6 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   min-height: 0;
   pointer-events: none;
 }
-@media (max-height: 520px) {
-  .app:has(.terraindock--view) .terrain-viewbar .terrain-viewline__text { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-}
 .app:has(.terraindock--view):has(.touchpad--nudge.is-open) .terrain-viewbar .terrain-viewline {
   left: calc(3 * 44px + 8px);
   right: 0;
@@ -19567,6 +19606,24 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
     width: auto;
     max-width: none;
   }
+}
+/* A short screen (a phone on its side): over NUDGE's row the line hung right under the cursor (review of #1132). There
+   it stands in the free room right of the visor on NUDGE's row instead, centred on the row, wrapping, as wide as the
+   room (260px at most). */
+@media (max-height: 520px) {
+  .app:has(.terraindock--view) .terrain-viewbar .terrain-viewline,
+  .app:has(.terraindock--view):has(.touchpad--nudge.is-open) .terrain-viewbar .terrain-viewline {
+    left: calc(100% + 8px);
+    right: auto;
+    translate: none;
+    width: min(260px, calc(50vw - var(--dock-w) / 2 - 20px));
+    max-width: none;
+    bottom: calc(100% + var(--dock-rise));
+    min-height: 44px;
+    align-items: center;
+    justify-content: flex-start;
+  }
+  .app:has(.terraindock--view) .terrain-viewbar .terrain-viewline__text { text-align: left; }
 }
 /* VIEW with its pad folded (no row: the hotbar alone, its line in the flow over it, as on v2): the line yields to the
    HOSAKA mark in the corner and to PLACE HERE over the bar's right end on a phone, so a long line never runs under

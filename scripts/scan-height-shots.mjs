@@ -10,7 +10,8 @@
  * Usage: start the dev server (node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5391), then
  *   SHOTS=<dir> TAG=<before|after> [STATES=1] [ONLY=412x915-touch,...] node scripts/scan-height-shots.mjs [http://127.0.0.1:5391/]
  * With STATES=1, also a scan running, the top of the range (DEVICE MAX), a HOSAKA height (price and pay terms), and
- * plain VIEW and MAIN with HOSAKA's mark, VIEW's longest line with the mark, and the same with the pad folded.
+ * plain VIEW and MAIN with HOSAKA's mark, VIEW's longest line with the mark, and the same with the pad folded. Always
+ * SCAN with the pad folded too.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -75,6 +76,12 @@ for (const size of SIZES.filter((x) => !process.env.ONLY || process.env.ONLY.spl
   for (const p of found.parts) console.log(`  ${p.sel} ${p.shown ? `at ${p.l},${p.t} to ${p.r},${p.b}` : 'NOT SHOWN'}`)
   if (!found.parts.some((p) => p.sel === '.scanorbs__step')) console.log('  .scanorbs__step NOT DRAWN')
   await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}.png`) })
+  // SCAN on with the pad folded (a tap on the scene folds it): the controls where v2 stood them.
+  await page.evaluate(async () => { (await import(/* @vite-ignore */ '/src/store/usePad.ts')).usePad.getState().setOpen(false) })
+  await sleep(900)
+  await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}-scan-folded.png`) })
+  await page.evaluate(async () => { (await import(/* @vite-ignore */ '/src/store/usePad.ts')).usePad.getState().setOpen(true) })
+  await sleep(900)
   if (process.env.STATES) {
     // The other faces, set in the stores (nothing is computed or bought): a local scan running, then a height HOSAKA
     // computes with its price and the pay terms, then plain VIEW while HOSAKA computes (its mark at its own place, or over NUDGE's row on a phone).

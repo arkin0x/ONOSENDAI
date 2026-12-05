@@ -122,12 +122,19 @@ let viewPulseLineMarkup = ''
  * same with the line saying its longest words. */
 let foldedPulseMarkup = ''
 let foldedLineMarkup = ''
+/** SCAN on with the pad folded (no row: App draws no TouchControls): plain, at a HOSAKA height, and while HOSAKA
+ * computes (its mark up). */
+let scanFoldedMarkup = ''
+let scanFoldedHosakaMarkup = ''
+let scanFoldedPulseMarkup = ''
 /** SCAN at the top of this device's range: DEVICE MAX on the plate. */
 let scanTopMarkup = ''
 
 /** VIEW's longest line (terrain/Hotbar.tsx sayInView). */
 const LONG = 'THAT SHARD IS NOT IN YOUR BAG ANY MORE. PICK ANOTHER ONE FROM THE BAG FIRST'
 
+const drawFolded = (): string => [ViewHotbar, ChatDock, ViewFlyButtons, ScanControls, HosakaPulse].map((c) => renderToString(createElement(c))).join('')
+  + '<button class="chip touchhint" aria-label="Show controls">CONTROLS</button>'
 const draw = (): string => [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons, ScanControls, HosakaPulse].map((c) => renderToString(createElement(c))).join('')
 
 /** HOSAKA as scanMode.test.ts sets it up: on, ASK, its caps and prices known. */
@@ -153,6 +160,7 @@ beforeAll(async () => {
   if (!useScan.getState().active) throw new Error('SCAN did not come on')
   useScan.getState().setHeight(13)
   scanMarkup = draw()
+  scanFoldedMarkup = drawFolded()
   useScan.setState({ result: { kind: 'failed', height: 13, message: 'HOSAKA could not take the job right now because its queue is full. Try again in a few minutes or scan a lower height here.' } })
   scanErrorMarkup = draw()
   useScan.setState({ result: null })
@@ -167,10 +175,12 @@ beforeAll(async () => {
   })
   useScan.getState().setHeight(22)
   scanHosakaMarkup = draw()
+  scanFoldedHosakaMarkup = drawFolded()
   if (!scanHosakaMarkup.includes('payterms')) throw new Error('no pay terms at a HOSAKA height')
   useScan.getState().setHeight(13)
   useCyberspace.setState({ cloud: { ...useCyberspace.getState().cloud, status: 'computing' } })
   scanPulseMarkup = draw()
+  scanFoldedPulseMarkup = drawFolded()
   useScan.getState().exit(true)
   viewPulseMarkup = draw()
   const folded = (): string => [ViewHotbar, ChatDock, ViewFlyButtons, HosakaPulse].map((c) => renderToString(createElement(c))).join('')
@@ -271,8 +281,9 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
   return out
 }
 
-/** Clear of the screen's centre, where the cursor stands in VIEW: nothing within 24px of it either way. */
-const RETICLE = 24
+/** Clear of the screen's centre, where the cursor's cube stands in VIEW: its box (about 32px across at VIEW's distance)
+ * and 40px more, either way (review of #1132: 26px under the centre still read as words hanging off the cursor). */
+const RETICLE = 56
 function clearOfCentre(b: Box, w: number, h: number): boolean {
   return b.r <= w / 2 - RETICLE || b.l >= w / 2 + RETICLE || b.b <= h / 2 - RETICLE || b.t >= h / 2 + RETICLE
 }
@@ -364,14 +375,22 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
       const line = said.boxes.find((b) => b.name === 'VIEW\'s line')
       expect(line, 'VIEW\'s line shown').toBeDefined()
       expect(line!.l >= -0.5 && line!.r <= w + 0.5 && line!.t >= -0.5, 'VIEW\'s line on screen').toBe(true)
-      expect(line!.b, 'over NUDGE\'s row').toBeLessThanOrEqual(nudgeV.t)
+      // Over NUDGE's row; on a short screen beside it, right of the visor.
+      const visorV = before.boxes.find((b) => b.name === 'SCAN visor')!
+      const placed = (l: Box, what: string): void => {
+        if (h <= 520) {
+          expect(l.l, `${what} right of the visor`).toBeGreaterThanOrEqual(visorV.r)
+          expect(l.b, `${what} on NUDGE's row`).toBeLessThanOrEqual(nudgeV.b + 0.5)
+        } else expect(l.b, `${what} over NUDGE's row`).toBeLessThanOrEqual(nudgeV.t)
+      }
+      placed(line!, 'the line')
       expect(overlaps(said.boxes)).toEqual([])
       // Its longest words too, and either way clear of the screen's centre, where the cursor stands in VIEW (review of
       // #1132: at 844x390 the line sat on it).
       const long = await measure(w, h, touch, menu, viewLongLineMarkup)
       const longLine = long.boxes.find((b) => b.name === 'VIEW\'s line')!
       expect(longLine.l >= -0.5 && longLine.r <= w + 0.5 && longLine.t >= -0.5, 'the long line on screen').toBe(true)
-      expect(longLine.b, 'the long line over NUDGE\'s row').toBeLessThanOrEqual(nudgeV.t)
+      placed(longLine, 'the long line')
       expect(overlaps(long.boxes)).toEqual([])
       for (const l of [line!, longLine]) expect(clearOfCentre(l, w, h), `the line clear of the centre: ${JSON.stringify(l)}`).toBe(true)
     }, 30_000)
@@ -514,3 +533,56 @@ describe.skipIf(!HAVE_CHROMIUM || V2_CSS === null)('MAIN as v2 left it, the HOSA
     }, 30_000)
   }
 })
+
+describe.skipIf(!HAVE_CHROMIUM)('SCAN on with the pad folded: the controls where v2 stood them, over the menu button (review of #1132)', () => {
+  // [name, width, height, a finger]
+  const sizes: Array<[string, number, number, boolean]> = [
+    ['1280x800 with a mouse', 1280, 800, false],
+    ['a phone on its side, 844x390', 844, 390, true],
+    ['a 412x915 phone', 412, 915, true],
+    ['a 360x800 phone', 360, 800, true],
+    ['a foldable unfolded, 840x1000', 840, 1000, true],
+    ['1920x1080 with a mouse', 1920, 1080, false],
+  ]
+  for (const [name, w, h, touch] of sizes) {
+    it(`${name}: down, the height, up and SCAN shown, on screen, in v2's dock over the menu button (a phone on its side: the hotbar's band), meeting nothing`, async () => {
+      for (const html of [scanFoldedMarkup, scanFoldedHosakaMarkup, scanFoldedPulseMarkup]) {
+        const m = await measure(w, h, touch, false, html)
+        for (const c of m.scan) {
+          expect(c.shown, `${c.name} shown`).toBe(true)
+          expect(c.l >= -0.5 && c.r <= w + 0.5 && c.t >= -0.5 && c.b <= h + 0.5, `${c.name} on screen`).toBe(true)
+          expect(c.b - c.t, `${c.name} tall enough to tap`).toBeGreaterThanOrEqual(44)
+        }
+        const [down, value, up, go] = m.scan
+        expect(go.l).toBeGreaterThanOrEqual(value.r)
+        const menuBtn = m.boxes.find((b) => b.name === 'MENU')!
+        expect(menuBtn, 'the menu button').toBeDefined()
+        if (h > 520) {
+          // v2's dock: up, the height and down in one column, SCAN to its right, over the menu button on its left edge.
+          expect(up.b).toBeLessThanOrEqual(value.t + 0.5)
+          expect(value.b).toBeLessThanOrEqual(down.t + 0.5)
+          expect(Math.abs(up.l + 22 - (value.l + value.r) / 2), 'up over the height').toBeLessThanOrEqual(1)
+          expect(Math.abs(value.l - menuBtn.l), 'the dock on the menu button\'s left edge').toBeLessThanOrEqual(1)
+          expect(down.b, 'over the menu button').toBeLessThanOrEqual(menuBtn.t)
+        } else {
+          // A phone on its side: v2's place beside the menu button is CHAT's, the star's and GOAL's now, so the hotbar's
+          // band (free in SCAN), as on VIEW's row: down, the height, up and SCAN in a row, clear of the centre.
+          const slot1 = (await measure(w, h, touch, false, foldedPulseMarkup)).boxes.find((b) => b.name === 'slot 1')!
+          expect(Math.abs(down.b - slot1.b), 'on the hotbar\'s foot').toBeLessThanOrEqual(1)
+          expect(Math.abs(down.l - slot1.l), 'from the hotbar\'s left').toBeLessThanOrEqual(1)
+          for (const n of ['the status line', 'the pay terms']) {
+            const b = m.boxes.find((x) => x.name === n)
+            if (b) expect(clearOfCentre(b, w, h), `${n} clear of the centre`).toBe(true)
+          }
+        }
+        // SCAN's controls, its line, its pay terms and the HOSAKA mark meet nothing.
+        const ours = new Set(['height down', 'the height', 'height up', 'SCAN button', 'the status line', 'the pay terms', 'HOSAKA mark'])
+        expect(overlaps(m.boxes).filter((x) => x.split(' x ').some((n) => ours.has(n)))).toEqual([])
+        if (html === scanFoldedHosakaMarkup) expect(m.boxes.find((b) => b.name === 'the pay terms'), 'the pay terms shown').toBeDefined()
+        if (html === scanFoldedPulseMarkup) expect(m.pulse?.shown, 'the HOSAKA mark, as on v2').toBe(true)
+        expect(m.keys).toBe(touch ? 0 : 3)
+      }
+    }, 30_000)
+  }
+})
+

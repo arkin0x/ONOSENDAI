@@ -20058,10 +20058,6 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   align-items: center;
   gap: 4px 6px;
 }
-@container chainpanel (max-width: 295px) {
-  /* 2px between the plates: at 360 wide beside the big compass the panel holds 184px, the four plates and three gaps. */
-  .explorer__scrub { grid-template-areas: 'rail rail rail rail rail' 'first back . fwd last'; column-gap: 2px; }
-}
 .explorer__step--first { grid-area: first; }
 .explorer__step--back { grid-area: back; }
 .explorer__step--fwd { grid-area: fwd; }
@@ -20107,41 +20103,16 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .explorer__scrub .explorer__tick { top: 18px; }
 .explorer__scrub .explorer__tick--quiet { top: 20px; }
 .explorer__scrub .explorer__mark { top: 15px; width: 14px; height: 14px; margin-left: -7px; }
+/* After the rules above, so its heights win at the same specificity. */
+@container chainpanel (max-width: 295px) {
+  /* 2px between the plates: at 360 wide beside the big compass the panel holds 184px, the four plates and three gaps. */
+  .explorer__scrub { grid-template-areas: 'rail rail rail rail rail' 'first back . fwd last'; column-gap: 2px; row-gap: 2px; }
+  /* On its own line the rail is 30px, its v2 height and a bit: the panel grows by the steps' row and no more. */
+  .explorer__scrub .explorer__rail { height: 30px; }
+  .explorer__scrub .explorer__line,
+  .explorer__scrub .explorer__walked { top: 14px; }
+  .explorer__scrub .explorer__tick { top: 11px; }
+  .explorer__scrub .explorer__tick--quiet { top: 13px; }
+  .explorer__scrub .explorer__mark { top: 8px; }
+}
 
-/* The fields under it: the label in its own column, a long value (the sector's three numbers) wrapping under the
-   value, never under the label; the sector breaks at its dashes (a zero width space after each, in ChainExplorer). */
-.explorer__chiprow ~ .explorer__body .explorer__detail {
-  display: grid;
-  grid-template-columns: 9.5ch minmax(0, 1fr);
-  align-items: baseline;
-  white-space: normal;
-  overflow-wrap: break-word;
-}
-/* Its buttons in the house chamfer, as tall as a finger needs. */
-.explorer__chiprow ~ .explorer__body .explorer__comments {
-  border: 0;
-  border-radius: 0;
-  min-height: 44px;
-  padding: 0 14px;
-  gap: 7px;
-  --chamfer: 6px;
-  --border-c: rgba(0, 229, 255, 0.45);
-  --fill: rgba(0, 229, 255, 0.06);
-  background: var(--fill);
-}
-.explorer__chiprow ~ .explorer__body .explorer__comments:active { --fill: rgba(0, 229, 255, 0.2); }
-.explorer__chiprow ~ .explorer__body .explorer__comments:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
-.explorer__chiprow ~ .explorer__body .explorer__return {
-  border: 0;
-  border-radius: 0;
-  min-height: 32px;
-  padding: 0 10px;
-  --chamfer: 5px;
-  --border-c: var(--warn);
-  --fill: var(--warn);
-  background: var(--fill);
-}
-.explorer__chiprow ~ .explorer__body .explorer__return:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
-/* The type, the time, the key and LATEST on one line at the head, as tall as the buttons that take LATEST's place in
-   history, so stepping off the head moves nothing under them. */
-.explorer__chiprow ~ .explorer__body .explorer__meta { min-height: 32px; }

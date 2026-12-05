@@ -256,6 +256,23 @@ for (const size of SIZES) {
       check(p.over.length === 0, `${tag} ${o.name}: over nothing outside the stack (${p.over.join(' | ')})`)
       if (o.name === 'chain') {
         if (size.shot) await page.screenshot({ path: `${out}/${prefix}-${size.name}-${mode}-chain.png` })
+        // The panel's height at the head and in history (VIEW HERE and RETURN TO LATEST wrap there on a phone), and
+        // whether it ends above the first-visit hint ("1 of 3"), where there is one.
+        for (const where of ['head', 'history']) {
+          await page.evaluate((w) => window.__store.getState().explore(w === 'head' ? null : 12), where)
+          await settle(page, 500)
+          const m = await page.evaluate((s) => {
+            const b = document.querySelector(s).getBoundingClientRect()
+            const hint = document.querySelector('.terrain-hint__box')
+            const h = hint && hint.getBoundingClientRect().height > 0 ? hint.getBoundingClientRect().top : null
+            return { top: Math.round(b.top), bottom: Math.round(b.bottom), h: Math.round(b.height), hint: h === null ? null : Math.round(h) }
+          }, o.panel)
+          console.log(`MEASURE ${tag} chain ${where}: panel ${m.top}-${m.bottom} (${m.h}px) hint ${m.hint}`)
+          if (m.hint !== null) check(m.bottom <= m.hint, `${tag} chain ${where}: the panel ends above the hint (${m.bottom} <= ${m.hint})`)
+          if (size.shot || size.name === '360x800t') await page.screenshot({ path: `${out}/${prefix}-${size.name}-${mode}-chain-${where}.png` })
+        }
+        await page.evaluate(() => window.__store.getState().explore(null))
+        await settle(page)
         await chainChecks(page, size, `${tag} chain`)
       }
       // Closed with its own chip: every chip back where it was.

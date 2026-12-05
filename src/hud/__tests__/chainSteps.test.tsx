@@ -9,7 +9,7 @@
  * lucide chevron with its key, disabled at its end; and the stylesheet keeps
  * them 44px plates that never shrink, the thumb inside the rail, a disabled
  * plate whole, the panel under its chip and the other chips hidden while it
- * is open. The real boxes are measured in a browser by
+ * is open, and the rest of the panel as v2 had it. The real boxes are measured in a browser by
  * scripts/chain-chip-probe.mjs.
  */
 import { readFileSync } from 'node:fs'
@@ -30,7 +30,7 @@ vi.mock('../../lib/workers', async (orig) => ({ ...(await orig() as object), pos
 vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), relaySet: () => ['wss://relay.test'] }))
 vi.mock('../../hooks/useSocial', () => ({ useActionComments: () => ({ comments: [], loading: false, refresh: () => {} }) }))
 
-import { ChainExplorer, sectorShown } from '../ChainExplorer'
+import { ChainExplorer } from '../ChainExplorer'
 import { useChainUi } from '../../store/useChainUi'
 import { useCyberspace } from '../../store/useCyberspace'
 
@@ -163,19 +163,6 @@ describe('the four steps', () => {
   })
 })
 
-describe('the sector', () => {
-  it('wraps at its dashes and copies as it is', async () => {
-    expect(sectorShown(SECTOR)).toBe('25200497907045552-​36003453695486078-​14837699276459992')
-    expect(sectorShown(SECTOR).replace(/​/g, '')).toBe(SECTOR)
-    chainOf(3)
-    useChainUi.setState({ explorerOpen: true })
-    const m = await mount(<ChainExplorer />)
-    const copy = m.all().find((h) => cls(h).includes('copyv') && String(h.props.title ?? '').startsWith(SECTOR))
-    expect(copy).toBeTruthy()
-    await m.unmount()
-  })
-})
-
 describe('the stylesheet', () => {
   const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
   const rule = (sel: string): string => {
@@ -190,7 +177,12 @@ describe('the stylesheet', () => {
     expect(rule('.explorer__scrub')).toContain("grid-template-areas: 'first back rail fwd last';")
     // Too narrow for a rail between them: the rail on its own line, over the four.
     expect(css).toContain("@container chainpanel (max-width: 295px) {")
-    expect(css).toContain(".explorer__scrub { grid-template-areas: 'rail rail rail rail rail' 'first back . fwd last'; column-gap: 2px; }")
+    expect(css).toContain(".explorer__scrub { grid-template-areas: 'rail rail rail rail rail' 'first back . fwd last'; column-gap: 2px; row-gap: 2px; }")
+    // On its own line the rail is short, so the panel grows by the steps' row alone.
+    expect(css).toContain('  .explorer__scrub .explorer__rail { height: 30px; }')
+    // After the base rail rule, or that rule's 44px wins at the same specificity (it did in the first cut of this).
+    expect(css.indexOf('@container chainpanel (max-width: 295px) {')).toBeGreaterThan(css.lastIndexOf('\n.explorer__scrub .explorer__rail {'))
+    expect(css.indexOf('@container chainpanel (max-width: 295px) {')).toBeGreaterThan(css.lastIndexOf('\n.explorer__scrub .explorer__mark {'))
   })
 
   it('keeps the thumb inside the rail, and a disabled step its plate', () => {
@@ -210,6 +202,13 @@ describe('the stylesheet', () => {
     expect(body).toContain('--hudpanel-top: calc(var(--row-h, 44px) + 6px);')
     expect(body).toContain('width: min(380px,')
     expect(body).not.toContain('max-content')
+  })
+
+  it('leaves the rest of the panel as it was: COMMENTS, the meta line, RETURN and the fields', () => {
+    expect(css).not.toContain('.explorer__chiprow ~ .explorer__body .explorer__comments')
+    expect(css).not.toContain('.explorer__chiprow ~ .explorer__body .explorer__meta')
+    expect(css).not.toContain('.explorer__chiprow ~ .explorer__body .explorer__return')
+    expect(css).not.toContain('.explorer__chiprow ~ .explorer__body .explorer__detail')
   })
 
   it('hides every other chip while one is open, and keeps the open one and its panel', () => {

@@ -297,11 +297,6 @@ export function timeLeftWords(seconds: number): string {
   return seconds < 60 ? `${Math.max(5, Math.ceil(seconds / 5) * 5)} S LEFT` : `${Math.ceil(seconds / 60)} MIN LEFT`
 }
 
-/** The sector as shown: a zero width space after each dash, so its three numbers wrap at the dashes, never inside one (what is copied is the sector as it is). */
-export function sectorShown(sector: string): string {
-  return sector.replace(/-/g, '-\u200b')
-}
-
 /** What a step button does when pressed: a pointer press (held to repeat for the single steps) and Enter or Space on it. */
 interface StepPress {
   onPointerDown: (e: React.PointerEvent) => void
@@ -636,12 +631,10 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
             ) : (
               <>
                 {/* VIEW HERE: this action's place becomes your VIEW (arkinox, 2026-11-11). */}
-                {!building && <button className="explorer__return chamfered" title="VIEW from here: move the cursor, pick a region; RECALL goes home" {...noCallout}
-                  onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useCyberspace.getState().viewHere() }}
-                  onClick={keyPress(() => useCyberspace.getState().viewHere())}>VIEW HERE</button>}
-                <button className="explorer__return chamfered" {...noCallout}
-                  onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); go(null) }}
-                  onClick={keyPress(() => go(null))}>{spectate ? 'TO THEIR HEAD' : 'RETURN TO LATEST'}</button>
+                {!building && <button className="explorer__return" title="VIEW from here: move the cursor, pick a region; RECALL goes home" {...noCallout}
+                  onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useCyberspace.getState().viewHere() }}>VIEW HERE</button>}
+                <button className="explorer__return" {...noCallout}
+                  onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); go(null) }}>{spectate ? 'TO THEIR HEAD' : 'RETURN TO LATEST'}</button>
               </>
             )}
           </div>
@@ -653,7 +646,7 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
             <span className="explorer__key">coord </span><CopyValue value={action.coordHex} shown={shortHex(action.coordHex, 8, 6)} />
           </div>
           <div className="explorer__detail">
-            <span className="explorer__key">sector </span><CopyValue value={action.sector} shown={sectorShown(action.sector)} />
+            <span className="explorer__key">sector </span><CopyValue value={action.sector} />
           </div>
           {/* Inside a game the coord above is where the identity entered from
               and still is; this is where the action puts it in the game. */}
@@ -681,9 +674,8 @@ function ChainExplorerChip({ beside }: { beside: ReactNode }): JSX.Element {
               <span className="explorer__key">proof </span><CopyValue value={action.proofHash} shown={shortHex(action.proofHash, 8, 6)} />
             </div>
           )}
-          <button className="explorer__comments chamfered" {...noCallout}
+          <button className="explorer__comments" {...noCallout}
             onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); useSocialUi.getState().openAction(action) }}
-            onClick={keyPress(() => useSocialUi.getState().openAction(action))}
           ><MessageCircle size={11} strokeWidth={2.25} aria-hidden />Comments{commentCount === null ? '' : ` (${commentCount})`}</button>
         </div>
       )}

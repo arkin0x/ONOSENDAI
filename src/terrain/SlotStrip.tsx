@@ -14,9 +14,9 @@
  * - With a mouse: a number key with the pointer over a tile sends it to that
  *   slot (useSlotKeys), and a tile dragged onto a slot of the strip, or of the
  *   hotbar itself, goes there (slotDragProps, readSlotDrag).
- * - Things picked up fill from the left (hotbarSlots.ts carriedHeld); the
- *   Compiler keeps slot 1 and its charges the slot after (their slots are
- *   never offered here).
+ * - Things picked up fill from the left (hotbarSlots.ts carriedHeld). Any
+ *   slot takes anything, the Compiler's and the charges' too (owner,
+ *   2026-12-05): the tool leaves the bar and stays yours.
  * - A long press on a hotbar slot offers EMPTY SLOT and MOVE (TerrainView's
  *   Hotbar); the thing stays where it is kept, nothing is lost.
  *
@@ -31,7 +31,7 @@ import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { useInventory } from '../store/useInventory'
 import { isCompiler, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
-import { freeSlot, heldAt, slotOf, tidyHeldEntry, toolSlot, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { freeSlot, heldAt, slotOf, tidyHeldEntry, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { heldShard, resolveHeld } from '../store/hotbarPlace'
 import { slotKey } from './terrainInput'
 import { Swatch } from './Swatch'
@@ -61,11 +61,11 @@ export function suggestSlot(inv: Pick<Inventory, 'hotbar' | 'held' | 'slot'>, e?
   return freeSlot(inv)
 }
 
-/** The receiving slot for `e`: the one tapped on the strip (when it is not a tool's), else suggestSlot; -1 when the bar is full and none was tapped. */
+/** The receiving slot for `e`: the one tapped on the strip (any slot), else suggestSlot; -1 when the bar is full and none was tapped. */
 export function useReceivingSlot(e?: Pick<HeldEntry, 'kind' | 'id'>): number {
   const inv = useTerrain((s) => s.inventory)
   const picked = useSlotPick((s) => s.slot)
-  return picked !== null && !toolSlot(inv, picked) ? picked : suggestSlot(inv, e)
+  return picked !== null ? picked : suggestSlot(inv, e)
 }
 
 /** The kind an ITEMS row's icon is drawn as. */
@@ -183,8 +183,8 @@ export function useHotbarReady(): boolean {
 
 /**
  * The nine slots, small: the receiving slot lit; a tap on another changes it
- * (useSlotPick); a tile dragged onto one goes there. The Compiler's and the
- * charges' slots are drawn but never offered.
+ * (useSlotPick); a tile dragged onto one goes there. Every slot is offered, the
+ * Compiler's and the charges' too.
  */
 export function SlotStrip({ entry }: { entry?: HeldEntry }): JSX.Element {
   const inv = useTerrain((s) => s.inventory)
@@ -195,16 +195,14 @@ export function SlotStrip({ entry }: { entry?: HeldEntry }): JSX.Element {
   return (
     <div className="slotstrip" role="group" aria-label="Hotbar slots: tap one to send it there">
       {inv.hotbar.map((_, i) => {
-        const tool = toolSlot(inv, i)
         return (
           <button
             key={i}
             type="button"
-            className={`slotstrip__slot${i === at ? ' is-on' : ''}${tool ? ' is-tool' : ''}${over === i ? ' is-over' : ''}`}
-            disabled={tool}
+            className={`slotstrip__slot${i === at ? ' is-on' : ''}${over === i ? ' is-over' : ''}`}
             aria-pressed={i === at}
             aria-label={`Slot ${i + 1}: ${slotWords(inv, i)}`}
-            title={tool ? `Slot ${i + 1} keeps ${slotWords(inv, i)}` : `Slot ${i + 1}: ${slotWords(inv, i)}`}
+            title={`Slot ${i + 1}: ${slotWords(inv, i)}`}
             onClick={(ev) => { ev?.currentTarget?.blur?.(); useSlotPick.setState({ slot: i }) }}
             {...slotDropProps(i, (o) => setOver(o ? i : null))}
           >

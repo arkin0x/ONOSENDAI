@@ -3,7 +3,9 @@
  * bag modal to hotbar should be a feature").
  *
  * While the BAG is open the hotbar stays on top, under the card, as the row things drop into (#1133). A tile of the
- * bag (RESOURCES' blocks and Quarry Charges, SHARDS' shards) is picked up:
+ * bag (RESOURCES' blocks and Quarry Charges, SHARDS' shards), or the picture of a row of ITEMS or BLUEPRINTS (owner,
+ * 2026-12-05: "can we drag and drop other items/key items into the hotbar?"; the picture only, so the row's buttons and
+ * words do what they did), is picked up:
  *   - by a finger (or a pen) held still on it for HOLD_MS. A finger that moves more than SLOP_PX first is a scroll, and
  *     the list scrolls as it always did; one lifted first is a tap, which does what a tap does. A slow tap, held past
  *     HOLD_MS and lifted without moving past SLOP_PX, is a tap too: it equips as a tap does;
@@ -22,8 +24,8 @@
 
 import { useEffect, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { create } from 'zustand'
-import { toolSlot, type HeldEntry } from '../lib/terrain/hotbarSlots'
-import { isQuarry, type Inventory } from '../lib/terrain/terrainDb'
+import type { HeldEntry } from '../lib/terrain/hotbarSlots'
+import { HOTBAR_SLOTS, type Inventory } from '../lib/terrain/terrainDb'
 
 /** How long a finger stays still on a tile to pick it up, in ms (the browser's own long press menu is stopped). */
 export const HOLD_MS = 380
@@ -34,7 +36,7 @@ export const MOUSE_START_PX = 5
 /** How long after a drag ends a click is the drag's own (a finger let go over its tile), not a tap, in ms. */
 export const SWALLOW_CLICK_MS = 500
 
-/** What a tile carries: a block, the Quarry Charges, or a typed thing (a shard), as its tap equips it. */
+/** What a tile carries: a block, the Quarry Charges, or a typed thing (a shard, an item, a blueprint), as its equip puts it in. */
 export type BagLoad = { kind: 'block'; id: number } | { kind: 'charges' } | { kind: 'held'; entry: HeldEntry }
 
 export type DragPhase = 'idle' | 'pressing' | 'dragging'
@@ -111,13 +113,12 @@ export function stepDrag(s: DragState, i: DragInput): { s: DragState; out: DragO
 export const useBagDrag = create<DragState>(() => IDLE)
 
 /**
- * Whether slot `i` takes a BAG tile dropped on it, so it lights under the drag: a block or a shard any slot but a
- * tool's (the Compiler, the charges), the Quarry Charges only their own slot. The drop itself still goes through the
- * tile's equip, which says why when it does not take it.
+ * Whether slot `i` takes a BAG tile dropped on it, so it lights under the drag: any slot takes anything (owner,
+ * 2026-12-05: "we should be able to put anything in hotbar slot 1 and 2"), a tool's slot and the tools themselves
+ * included. The drop itself still goes through the tile's equip, which says why when it does not take it.
  */
-export function bagDropTakes(load: BagLoad, inv: Pick<Inventory, 'hotbar'>, i: number): boolean {
-  if (load.kind === 'charges') return isQuarry(inv.hotbar[i])
-  return !toolSlot(inv, i)
+export function bagDropTakes(_load: BagLoad, _inv: Pick<Inventory, 'hotbar'>, i: number): boolean {
+  return Number.isInteger(i) && i >= 0 && i < HOTBAR_SLOTS
 }
 
 /** The hotbar slot at a point on the screen (the slot button's data-hotbar-slot) and its top edge, or null. */

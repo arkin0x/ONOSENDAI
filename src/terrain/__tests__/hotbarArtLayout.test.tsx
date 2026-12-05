@@ -1,0 +1,304 @@
+/**
+ * hotbarArtLayout.test.tsx - what a hotbar slot shows for a shard, a key item, a blueprint and a sound (owner,
+ * 2026-12-05: "can we make the shard image area inside the hotbar larger?", "key item in hotbar should have proper
+ * preview image", "blueprint in the hotbar should have a proper image preview", "sound in hotbar should have the same
+ * icon as it has in the modal row"), measured in a real browser with the app's own stylesheet in MAIN at a 412x915 and
+ * a 360x800 phone and a 1280x800 desktop.
+ *
+ * The bar holds the Compiler in slot 1, the Quarry Charges in 2, blocks in 3, 4 and 9, and a shard, a key item, a
+ * blueprint and a sound in 5 to 8. Each typed slot's picture fills the slot's art area the way a block's tile does:
+ * the same box, centred as the tile is; the shard's picture is the shard drawn large in it, not a small square; the key
+ * shows its own picture, the blueprint its drawn model, the sound its waveform (each as its ITEMS or BLUEPRINTS row
+ * does). Every slot's number, and every count, stays on the slot, white, and on top of the picture.
+ *
+ * The bar is the real HotbarSlots rendered on the server with the stores filled; the blueprint's canvas is then drawn in
+ * the page by the real BlueprintModel (bundled from its module, nothing fetched). With HOTBAR_ART_SHOTS=before|after
+ * each size is also saved as a picture for the owner (onosendai/hotbar-art/shots/). Skipped, saying so, where
+ * Playwright's Chromium is not installed.
+ */
+
+import 'fake-indexeddb/auto'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
+import { build } from 'esbuild'
+import { chromium, type Browser } from 'playwright'
+import { fromPayload, type ShardModel } from 'sno-core/shards'
+
+vi.hoisted(() => {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage ??= { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, String(v)) }, removeItem: (k: string) => { mem.delete(k) }, clear: () => { mem.clear() } }
+  ;(globalThis as { WebSocket?: unknown }).WebSocket = class { static OPEN = 1; readyState = 0; send(): void {} close(): void {} addEventListener(): void {} removeEventListener(): void {} }
+  ;(globalThis as { window?: unknown }).window ??= globalThis
+})
+vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+// Nothing here may reach a relay.
+vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []), queryEach: vi.fn(async () => []), queryChecked: vi.fn(async () => ({ events: [], trouble: null })), relaySet: () => ['wss://relay.test'] }))
+vi.mock('../../lib/chains', async (o) => ({ ...(await o<typeof import('../../lib/chains')>()), fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async () => []), watchAuthor: vi.fn(() => () => {}) }))
+vi.mock('../../scene/CardSpin', () => ({ CardSpin: () => null }))
+// A server render reads a zustand store's initial state; here each hook reads the live state.
+vi.mock('zustand', async (importOriginal) => {
+  const real = await importOriginal<typeof import('zustand')>()
+  const live = (init: Parameters<typeof real.create>[0]) => { const hook = real.create(init); return Object.assign((sel: (s: unknown) => unknown = (x) => x) => sel(hook.getState()), hook) }
+  return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
+})
+
+import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+import type { NostrEvent } from '../../lib/events'
+import { HotbarSlots } from '../Hotbar'
+import { TerrainDock } from '../TerrainDock'
+// Imported for what they lend (terrain/bagPanels.ts): the bag's tabs, and the pictures a slot borrows.
+import '../../hud/InventoryPanel'
+import '../../hud/blueprint/BlueprintsModal'
+import { setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
+import { useWorkshop } from '../../store/useWorkshop'
+import { useThumbs } from '../../store/useThumbs'
+import { useInventory } from '../../store/useInventory'
+import { useBlueprints } from '../../store/useBlueprints'
+import { useCyberspace } from '../../store/useCyberspace'
+import { thumbKeyOf } from '../../lib/thumbKey'
+import { COMPILER_ID, QUARRY_ID, emptyInventory } from '../../lib/terrain/terrainDb'
+import { forgeKey } from '../../lib/chests'
+import { keyInnerTemplate, messageInnerTemplate } from '../../lib/hidden'
+import { heldFromForged, type HeldItem } from '../../lib/inventory'
+import type { BlueprintCard } from '../../lib/blueprint/blueprintDb'
+import { recordTemplate, sheetShape, type Arrangement, type Sheet } from '../../lib/blueprint/format'
+import { makerSecret } from '../../lib/blueprint/make'
+import { SEEN_SINCE } from '../../lib/itemsSeen'
+
+const HERE = fileURLToPath(new URL('.', import.meta.url))
+const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
+const CHAMFER = readFileSync(fileURLToPath(new URL('../../hud/ui/chamfer.css', import.meta.url)), 'utf8')
+const HAVE_CHROMIUM = (() => { try { return existsSync(chromium.executablePath()) } catch { return false } })()
+if (!HAVE_CHROMIUM) console.warn('hotbarArtLayout: Playwright Chromium is not installed here; the hotbar art test is skipped')
+const SHOT_KIND = process.env.HOTBAR_ART_SHOTS === 'before' || process.env.HOTBAR_ART_SHOTS === 'after' ? process.env.HOTBAR_ART_SHOTS : null
+const SHOTS = '/data/Sync/agents/claude/onosendai/hotbar-art/shots'
+
+/** The blueprint in slot 7: a little gate, every block shown as its maker sees it. */
+const GATE: Arrangement = { size: [3, 3, 1], cells: Uint16Array.from([12, 0, 12, 12, 0, 12, 7, 7, 7]) }
+
+/** The page's own script: each blueprint canvas the server left blank, drawn by the real BlueprintModel. */
+const ENTRY = `
+import { createRoot } from 'react-dom/client'
+import { BlueprintModel } from '../../hud/blueprint/BlueprintModel'
+import { fullView } from '../../lib/blueprint/format'
+const view = fullView({ size: window.__gate.size, cells: Uint16Array.from(window.__gate.cells) })
+for (const cv of document.querySelectorAll('.terrain-hotbar canvas.bp-model')) {
+  const size = parseFloat(cv.style.width) || cv.width
+  const host = document.createElement('span')
+  host.style.display = 'contents'
+  cv.replaceWith(host)
+  createRoot(host).render(<BlueprintModel view={view} size={size} className={String(cv.className).replace('bp-model', '').trim()} still />)
+}
+window.__drawn = true
+`
+
+const page = (m: string, script: string): string => '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
+  + `<style>${CHAMFER}\n${CSS}\nbody{background:linear-gradient(160deg,#16303a,#03070c)}</style></head>`
+  + `<body><div class="app">${m}</div><script>window.__gate = ${JSON.stringify({ size: GATE.size, cells: [...GATE.cells] })}</script>`
+  + `<script>${script.replace(/<\/script/g, '<\\/script')}</script></body></html>`
+
+const SIZES: Array<[string, number, number, boolean]> = [['412x915', 412, 915, true], ['360x800', 360, 800, true], ['1280x800', 1280, 800, false]]
+
+let browser: Browser | null = null
+let html = ''
+let script = ''
+
+/** A signed blueprint record of the gate, made by you. */
+function blueprint(title: string, signer: Uint8Array, me: string): BlueprintCard {
+  const sheet: Sheet = { ...sheetShape(GATE, () => true), lock: 'standard', prize: { reveal: 'silhouette', views: { iso: 'data:image/png;base64,AAAA' } } }
+  const rec = finalizeEvent(recordTemplate({ lookup: '7'.repeat(64), sheet, sealed: 'AAAA', title, createdAt: SEEN_SINCE }), signer) as NostrEvent
+  return { rowKey: `${me}/${rec.id}`, owner: me, lookup: rec.tags[0]![1]!, record: rec, source: 'made', at: SEEN_SINCE + 1, secret: makerSecret(GATE, new Uint8Array(32)) }
+}
+
+/** Pictures drawn in the browser, as the app makes them: a shard's (160px, transparent, the shape framed with room round it, as scene/ThumbStage leaves it) and a key's own pixel art (16px). */
+async function pictures(b: Browser): Promise<{ shard: string; key: string }> {
+  const ctx = await b.newContext()
+  try {
+    const tab = await ctx.newPage()
+    await tab.setContent('<!doctype html><body></body>')
+    return await tab.evaluate(() => {
+      const shard = document.createElement('canvas')
+      shard.width = shard.height = 160
+      const g = shard.getContext('2d')!
+      // A lantern: a cap, a glowing body, a foot, about two thirds of the frame tall.
+      g.fillStyle = '#7a5a2a'; g.fillRect(62, 30, 36, 10)
+      g.fillStyle = '#ffd27d'; g.fillRect(56, 40, 48, 64)
+      g.fillStyle = '#fff3c4'; g.fillRect(66, 50, 28, 44)
+      g.fillStyle = '#7a5a2a'; g.fillRect(52, 104, 56, 12); g.fillRect(70, 116, 20, 14)
+      const key = document.createElement('canvas')
+      key.width = key.height = 16
+      const k = key.getContext('2d')!
+      k.fillStyle = '#e8c547'
+      k.fillRect(2, 3, 6, 6); k.clearRect(4, 5, 2, 2)
+      k.fillRect(8, 5, 7, 2); k.fillRect(12, 7, 2, 3); k.fillRect(9, 7, 2, 2)
+      return { shard: shard.toDataURL('image/png'), key: key.toDataURL('image/png') }
+    })
+  } finally {
+    await ctx.close()
+  }
+}
+
+beforeAll(async () => {
+  if (!HAVE_CHROMIUM) return
+  browser = await chromium.launch()
+  const pic = await pictures(browser)
+  const sk = generateSecretKey()
+  const me = getPublicKey(sk)
+  useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: me }, live: false })
+  // The shard in slot 5, in your workshop with its picture.
+  const lantern: ShardModel = { ...fromPayload({ v: 2, name: 'Lantern', unit: 0, mode: 'solid', vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], colors: [0, 0, 0, 0], faces: [[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]] }, 's0')!, updatedAt: 100 }
+  useWorkshop.setState({ shards: [lantern] })
+  useThumbs.setState({ urls: { [thumbKeyOf(lantern)]: pic.shard } })
+  // The key item in slot 6, forged by you with its own picture; the sound in slot 8, yours, with its file.
+  const at = { x: 1n, y: 2n, z: 3n }
+  const place = { lookupId: 'l', bagId: 'b', at: { x: '1', y: '2', z: '3' }, plane: 0 as const, height: 4 }
+  const lock = { ...forgeKey('Silver Key'), image: pic.key }
+  const key = heldFromForged(me, finalizeEvent(keyInnerTemplate(lock, at, 0, 80), sk) as NostrEvent, lock, place, 80)
+  const ev = finalizeEvent(messageInnerTemplate('Night Drive', at, 0, 90), sk) as NostrEvent
+  const sound: HeldItem = {
+    rowKey: `${me}/${ev.id}`, owner: me, id: ev.id, type: 'audio', name: 'Night Drive', event: ev, author: me, verified: true, source: 'forged', place, at: 90,
+    audio: { title: 'Night Drive', about: '', url: `https://blossom.test/${'ab'.repeat(32)}`, mime: 'audio/mpeg', hash: 'ab'.repeat(32), originalHash: '', size: 0, keyHex: '00'.repeat(32), nonceHex: '00'.repeat(12) },
+  } as HeldItem
+  useInventory.setState({ owner: me, items: { [key.id]: key, [sound.id]: sound }, storage: 'indexeddb' })
+  // The blueprint in slot 7.
+  const card = blueprint('Little Gate', sk, me)
+  useBlueprints.setState({ owner: me, cards: [card], toys: [], fresh: new Set() })
+  const cs = useCyberspace.getState()
+  setTerrainSession({ owner: me, plane: cs.plane, kept: 'memory', db: null, pending: new Map(), ready: new Promise(() => {}), world: { origin: { ...cs.position } } } as unknown as TerrainSession)
+  useTerrain.setState({
+    active: true, loading: false, sheet: false,
+    inventory: {
+      ...emptyInventory(), compiler: 'made', charges: 17, counts: { 1: 4735, 5: 312, 9: 8 },
+      hotbar: [COMPILER_ID, QUARRY_ID, 1, 5, 0, 0, 0, 0, 9],
+      held: [null, null, null, null, { kind: 'shard', id: 's0', name: 'Lantern' }, { kind: 'item', id: key.id, name: key.name }, { kind: 'blueprint', id: card.rowKey, name: 'Little Gate' }, { kind: 'item', id: sound.id, name: sound.name }, null],
+      slot: 2,
+    },
+  })
+  html = `<div class="terrainview">${renderToString(createElement(HotbarSlots))}${renderToString(createElement(TerrainDock))}</div>`
+  const out = await build({
+    stdin: { contents: ENTRY, resolveDir: HERE, loader: 'tsx', sourcefile: 'hotbar-art.tsx' },
+    bundle: true, write: false, format: 'iife', jsx: 'automatic', target: 'es2020', minify: true,
+    loader: { '.png': 'dataurl', '.svg': 'dataurl', '.webp': 'dataurl' },
+    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+    logLevel: 'silent',
+  })
+  script = out.outputFiles[0].text
+  if (SHOT_KIND) mkdirSync(SHOTS, { recursive: true })
+}, 120_000)
+afterAll(async () => { setTerrainSession(null); await browser?.close() })
+
+type Box = { l: number; t: number; r: number; b: number; w: number; h: number }
+type SlotSeen = {
+  i: number
+  slot: Box
+  /** The slot's picture (its first child that is not the number, the count or VIEW's slash). */
+  art: Box | null
+  /** What is drawn inside it: the picture's own element (img, canvas, the waveform's bars, an icon). */
+  drawn: { tag: string; box: Box; loaded: boolean } | null
+  num: { box: Box; text: string; colour: string; px: number; onTop: boolean }
+  count: { box: Box; text: string; colour: string; px: number; onTop: boolean } | null
+  /** A frame's line drawn round the picture inside the slot (a frame in a frame). */
+  framed: boolean
+}
+
+async function measure(w: number, h: number, touch: boolean, shot: string | null): Promise<SlotSeen[]> {
+  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, deviceScaleFactor: 2 })
+  try {
+    const tab = await ctx.newPage()
+    await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+    await tab.setContent(page(html, script))
+    await tab.waitForFunction(() => (window as unknown as { __drawn?: boolean }).__drawn === true)
+    await tab.evaluate(() => Promise.all([...document.images].map((im) => (im.complete ? null : new Promise((r) => { im.onload = im.onerror = r })))))
+    await tab.waitForTimeout(100)
+    if (shot) {
+      const bar = await tab.locator('.terrain-hotbar').boundingBox()
+      await tab.screenshot({ path: shot, clip: bar ? { x: Math.max(0, bar.x - 8), y: Math.max(0, bar.y - 8), width: Math.min(w - Math.max(0, bar.x - 8), bar.width + 16), height: bar.height + 16 } : undefined })
+      await tab.screenshot({ path: shot.replace(/\.png$/, '-full.png') })
+    }
+    return await tab.evaluate(() => {
+      const box = (e: Element): Box => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height } }
+      const onTop = (e: Element): boolean => {
+        const r = e.getBoundingClientRect()
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        return !!hit && (hit === e || e.contains(hit))
+      }
+      const words = (e: Element | null) => (e ? { box: box(e), text: (e.textContent ?? '').trim(), colour: getComputedStyle(e).color, px: parseFloat(getComputedStyle(e).fontSize), onTop: onTop(e) } : null)
+      return [...document.querySelectorAll('.terrain-hotbar .terrain-slot')].map((s, i) => {
+        const art = [...s.children].find((c) => !c.matches('.terrain-slot__num, .terrain-slot__count, .terrain-slot__slash')) ?? null
+        const drawnEl = art ? (art.matches('img, canvas, svg') ? art : art.querySelector('img, canvas, .wavethumb__bars, svg')) : null
+        const loaded = !drawnEl ? false
+          : drawnEl instanceof HTMLImageElement ? drawnEl.complete && drawnEl.naturalWidth > 0
+            : drawnEl instanceof HTMLCanvasElement ? (() => { const d = drawnEl.getContext('2d')!.getImageData(0, 0, drawnEl.width, drawnEl.height).data; for (let k = 3; k < d.length; k += 4) if (d[k] > 0) return true; return false })()
+              : drawnEl.matches('.wavethumb__bars') ? drawnEl.children.length > 0 : true
+        const frame = art?.matches('.chamfer') ? art : art?.querySelector('.chamfer')
+        const framed = !!frame && getComputedStyle(frame, '::before').content !== 'none' && getComputedStyle(frame, '::before').backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(frame, '::before').display !== 'none'
+          && getComputedStyle(frame).getPropertyValue('--border-w').trim() !== '0px'
+        return {
+          i,
+          slot: box(s),
+          art: art ? box(art) : null,
+          drawn: drawnEl ? { tag: drawnEl.tagName.toLowerCase() + (drawnEl.matches('.wavethumb__bars') ? '.bars' : ''), box: box(drawnEl), loaded } : null,
+          num: words(s.querySelector('.terrain-slot__num'))!,
+          count: words(s.querySelector('.terrain-slot__count')),
+          framed,
+        }
+      })
+    })
+  } finally {
+    await ctx.close()
+  }
+}
+
+const WHITE = new Set(['rgb(255, 255, 255)'])
+const inside = (a: Box, b: Box, slack = 0.5): boolean => a.l >= b.l - slack && a.t >= b.t - slack && a.r <= b.r + slack && a.b <= b.b + slack
+const mid = (b: Box): [number, number] => [(b.l + b.r) / 2, (b.t + b.b) / 2]
+
+describe.skipIf(!HAVE_CHROMIUM)('the hotbar\'s pictures in a real browser', () => {
+  for (const [name, w, h, touch] of SIZES) {
+    it(`at ${name}: a shard, a key, a blueprint and a sound fill the art area as a block's tile does; numbers and counts readable`, async () => {
+      const seen = await measure(w, h, touch, SHOT_KIND && `${SHOTS}/${SHOT_KIND}-hotbar-${name}.png`)
+      expect(seen).toHaveLength(9)
+      const tile = seen[2]!
+      expect(tile.art, 'slot 3 holds a block').not.toBeNull()
+      const typed = { shard: seen[4]!, key: seen[5]!, blueprint: seen[6]!, sound: seen[7]! }
+      for (const [kind, s] of Object.entries(typed)) {
+        expect(s.art, `${kind}: a picture`).not.toBeNull()
+        // The art area: the block tile's box, give or take a pixel, centred where the tile is.
+        expect(Math.abs(s.art!.w - tile.art!.w), `${kind}: as wide as a block's tile (${s.art!.w} vs ${tile.art!.w})`).toBeLessThanOrEqual(1)
+        expect(Math.abs(s.art!.h - tile.art!.h), `${kind}: as tall as a block's tile`).toBeLessThanOrEqual(1)
+        const [ax, ay] = mid(s.art!), [sx, sy] = mid(s.slot)
+        const [tx, ty] = mid(tile.art!), [ux, uy] = mid(tile.slot)
+        expect(Math.abs((ax - sx) - (tx - ux)), `${kind}: centred as the tile is, across`).toBeLessThanOrEqual(1)
+        expect(Math.abs((ay - sy) - (ty - uy)), `${kind}: centred as the tile is, down`).toBeLessThanOrEqual(1)
+        expect(s.framed, `${kind}: no frame drawn inside the slot's own`).toBe(false)
+        expect(s.drawn?.loaded, `${kind}: its picture drawn`).toBe(true)
+      }
+      // What each draws: the shard's picture and the key's own (images), the blueprint's model (a canvas), the sound's waveform.
+      expect(typed.shard.drawn!.tag).toBe('img')
+      expect(typed.key.drawn!.tag).toBe('img')
+      expect(typed.blueprint.drawn!.tag).toBe('canvas')
+      expect(typed.sound.drawn!.tag).toBe('span.bars')
+      // The shard's picture is drawn larger than the art area: its frame's empty margin goes past the edges, so the shard
+      // itself reaches them as a tile does.
+      expect(typed.shard.drawn!.box.w).toBeGreaterThan(typed.shard.art!.w * 1.2)
+      for (const s of seen) {
+        // The number: on the slot, white, on top of the picture, at least 8px.
+        expect(inside(s.num.box, s.slot), `slot ${s.i + 1}: its number on the slot`).toBe(true)
+        expect(s.num.text).toBe(String(s.i + 1))
+        expect(WHITE.has(s.num.colour) || s.num.colour === 'rgb(124, 255, 196)', `slot ${s.i + 1}: number colour ${s.num.colour}`).toBe(true)
+        expect(s.num.px).toBeGreaterThanOrEqual(8)
+        expect(s.num.onTop, `slot ${s.i + 1}: its number on top of the picture`).toBe(true)
+        if (s.count) {
+          expect(inside(s.count.box, s.slot), `slot ${s.i + 1}: its count on the slot`).toBe(true)
+          expect(s.count.px).toBeGreaterThanOrEqual(9)
+          expect(s.count.onTop, `slot ${s.i + 1}: its count on top of the picture`).toBe(true)
+        }
+      }
+      // The counts: the charges' and each block's, whole.
+      expect(seen.map((s) => s.count?.text ?? null)).toEqual([null, '17', '4735', '312', null, null, null, null, '8'])
+    }, 60_000)
+  }
+})

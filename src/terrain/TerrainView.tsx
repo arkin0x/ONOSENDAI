@@ -57,7 +57,7 @@ import { keepHintPlaced } from './hintRoom'
 import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
-import { isCompiler, isQuarry } from '../lib/terrain/terrainDb'
+import { QUARRY_ID, isCompiler, isQuarry } from '../lib/terrain/terrainDb'
 import { inventorySyncLine, localFor as inventoryLocalFor, nudgeInventory, useInventorySync } from '../store/inventorySync'
 import { useCyberspace } from '../store/useCyberspace'
 import { HeldCompiler } from './HeldCompiler'
@@ -414,15 +414,15 @@ function blockToSlot(id: number, slot?: number): void {
 const CHARGES: BagLoad = { kind: 'charges' }
 
 /**
- * The Quarry Charges' tile: their own slot is chosen (they keep it). Dropped on another slot (terrain/bagDrag.ts), the
- * line over the tiles says they keep theirs, and nothing changes.
+ * The Quarry Charges' tile, as a block's: into the bag's slot (the chosen one), or into `slot` (the one it was dropped
+ * on: terrain/bagDrag.ts). Any slot takes them (owner, 2026-12-05: "we should be able to put anything in hotbar slot 1
+ * and 2"); the slot they were in, if any, is left empty, and what the new slot held stays where it is kept.
  */
 function chooseCharges(slot?: number): void {
   const st = useTerrain.getState()
-  const at = st.inventory.hotbar.findIndex(isQuarry)
-  if (at < 0) return
-  if (slot !== undefined && slot !== at) { noteRefused(`The Quarry Charges keep slot ${at + 1}.`); return }
-  st.selectSlot(at)
+  st.assignSlot(QUARRY_ID, slot)
+  const inv = useTerrain.getState().inventory
+  if (isQuarry(inv.hotbar[slot ?? inv.slot])) { noteFilled('resources'); noteRefused(null) } else noteRefused(useTerrain.getState().message)
 }
 
 /**

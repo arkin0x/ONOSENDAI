@@ -20319,7 +20319,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .slotstrip__slot.is-on .slotstrip__face { --border-c: #ffd27d; --fill: rgba(255, 210, 125, 0.22); }
 .slotstrip__slot.is-over .slotstrip__face { --border-c: #ffd27d; --fill: rgba(255, 210, 125, 0.32); }
 .slotstrip__slot:focus-visible .slotstrip__face { --border-w: 2px; --border-c: #fff; }
-.slotstrip__slot.is-tool { color: #ffb36b; cursor: default; opacity: 0.6; }
 .slotstrip__num { position: absolute; top: 0; left: 2px; font-size: 7px; opacity: 0.75; }
 .slotstrip__slot .terrain-swatch { width: 13px !important; height: 13px !important; }
 .slotstrip__slot .terrain-slot__charge { width: 16px; height: 16px; margin: 0; }

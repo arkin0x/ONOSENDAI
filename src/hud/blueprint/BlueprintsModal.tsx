@@ -49,7 +49,7 @@ import { ITEM_ORANGE, isItemBlueprint } from '../../lib/blueprint/itemMark'
 import { startPlaceBlueprint } from '../../lib/blueprint/place'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { useBagOpen } from '../../terrain/bagOpen'
-import { BAG_ARCHIVED, placeFromBag, useBagRow } from '../../terrain/bagPlace'
+import { BAG_ARCHIVED, placeFromBag, useBagRow, useRowGrab } from '../../terrain/bagPlace'
 import { lendBagPanel, lendSlotArt } from '../../terrain/bagPanels'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -252,7 +252,9 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
   // What the bag's PLACE and EQUIP n act on (terrain/BagPick.tsx): never an archived card, never the game's own.
   const slotEntry: HeldEntry | null = !card.archived && !game ? { kind: 'blueprint', id: card.rowKey, name } : null
   const bag = useBagRow('blueprints', card.rowKey, name, slotEntry, card.archived ? BAG_ARCHIVED : game ? BAG_GAME_CARD : undefined, focused)
-  const thumb = itemChamfer(card, 'bp-items__thumb')
+  // Its picture is its drag handle onto the hotbar, by the row's own EQUIP and guards (terrain/bagPlace.ts useRowGrab).
+  const grab = useRowGrab('blueprints', slotEntry, bag.tap)
+  const thumb = itemChamfer(card, `bp-items__thumb ${grab.className}`)
   const acts = (
     <>
       <button className="chest__act" onClick={() => setExamining(true)} title="Every clue on one drafting sheet">EXAMINE</button>
@@ -266,7 +268,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
   )
   return (
     <li ref={ref} className={`secrets__row held__row held__row--loot bp-items__row bp-row${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} style={ITEM_STYLE} data-actions-row={card.rowKey} data-blueprint={card.rowKey} data-item={thumb.item || undefined} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
-      <Chamfer className={thumb.className} decorative={false}>
+      <Chamfer className={thumb.className} decorative={false} {...grab.props}>
         <BlueprintModel view={view} size={THUMB_PX} label={`${views.full ? `${name}: every block, as you made it` : `${name}: as a finder sees it`}${thumb.item ? ', an item blueprint' : ''}`} />
         {thumb.item && <ItemTab />}
       </Chamfer>

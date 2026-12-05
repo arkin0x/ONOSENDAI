@@ -106,7 +106,7 @@ import { ResourcesSection } from './ResourcesSection'
 import { useBlueprints } from '../store/useBlueprints'
 import { startHeld } from '../store/hotbarPlace'
 import { useBagOpen, type ItemsChip } from '../terrain/bagOpen'
-import { itemEntry, placeFromBag, useBagRow } from '../terrain/bagPlace'
+import { itemEntry, placeFromBag, useBagRow, useRowGrab } from '../terrain/bagPlace'
 import { openBagOn } from '../terrain/openBag'
 import { lendBagPanel, lendSlotArt } from '../terrain/bagPanels'
 
@@ -340,6 +340,8 @@ function KeyRow({ item, opens, fresh = false, focused = false }: { item: HeldIte
   const me = useCyberspace((s) => s.identity.pubkey)
   const can = itemEntry(item, me)
   const bag = useBagRow('items', item.id, item.name, can.entry, can.why, focused)
+  // Its picture is its drag handle onto the hotbar, only for what you made (terrain/bagPlace.ts useRowGrab).
+  const grab = useRowGrab('items', can.entry, bag.tap)
   const profile = useProfile(item.author || null)
   const who = nameLabel(item.author, me, profile?.name)
   const [open, setOpen] = useState(false)
@@ -374,7 +376,7 @@ function KeyRow({ item, opens, fresh = false, focused = false }: { item: HeldIte
     // it opens and LISTED as chips, ACTIONS under the words on the right, so
     // it never squeezes the name (owner, 2026-11-15).
     <li ref={focusRef} className={`secrets__row held__row held__row--item${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} data-actions-row={item.id} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
-      <ItemThumb {...heldThumbProps(item)} />
+      <ItemThumb {...heldThumbProps(item)} className={grab.className || undefined} handle={grab.props} />
       <HeldRowLine
         name={item.name}
         source={item.source === 'forged' ? 'forged by you' : `forged by ${who}`}
@@ -522,6 +524,8 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
   // Never open behind MOVED INTO WORKSHOP, so Escape is not spent on it.
   const actions = useRowActions(item.id, label, !moved)
   const bag = useBagRow('items', item.id, label, can.entry, can.why, focused)
+  // Its picture is its drag handle onto the hotbar, only for what you made (terrain/bagPlace.ts useRowGrab).
+  const grab = useRowGrab('items', can.entry, bag.tap)
   // A chest's contents are listed across the whole row, under its words and ACTIONS, as DISCOVERED NEARBY lists them (ChestBlock contentsIn).
   const [contents, setContents] = useState<HTMLElement | null>(null)
   // The workshop copy's id once the move has it, for PLACE IT.
@@ -562,7 +566,7 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
   return (
     // Laid out as a key item row (HeldRowLine), the same picture size for every kind (owner, 2026-11-15).
     <li ref={focusRef} className={`secrets__row held__row held__row--loot${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} data-actions-row={item.id} data-kind={item.type} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
-      <ItemThumb {...heldThumbProps(item, coin)} />
+      <ItemThumb {...heldThumbProps(item, coin)} className={grab.className || undefined} handle={grab.props} />
       {item.type === 'chest' && item.chest
         ? <ChestBlock id={item.id} chest={item.chest} author={item.author} verified={item.verified} place={item.place} sealer={item.verified ? item.event.pubkey : undefined} contentsIn={contents} />
         : (

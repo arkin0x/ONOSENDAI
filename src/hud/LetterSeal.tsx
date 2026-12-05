@@ -12,7 +12,7 @@
  */
 
 import type { CSSProperties } from 'react'
-import { Chamfer, THUMB_PX } from './ui/Chamfer'
+import { Chamfer, THUMB_PX, type ChamferHandle } from './ui/Chamfer'
 
 /** The hexagon, pointed top and bottom, in a 40 by 46 box. */
 const HEX = '20,1 39,12 39,34 20,45 1,34 1,12'
@@ -65,10 +65,10 @@ const PAPER = '12,0 150,0 150,86 138,98 0,98 0,12'
 const FLAP = '0,12 75,58 150,0'
 
 /** The letter with its seal, whole or broken, as a row's picture. */
-export function LetterThumb({ colour, initial, broken, size = THUMB_PX, className }: { colour: string; initial: string; broken: boolean; size?: number; className?: string }): JSX.Element {
+export function LetterThumb({ colour, initial, broken, size = THUMB_PX, className, handle }: { colour: string; initial: string; broken: boolean; size?: number; className?: string; handle?: ChamferHandle }): JSX.Element {
   const w = Math.round(size * 0.78)
   return (
-    <Chamfer className={`itemthumb letterthumb${broken ? ' letterthumb--read' : ''}${className ? ` ${className}` : ''}`} size={size}>
+    <Chamfer {...handle} className={`itemthumb letterthumb${broken ? ' letterthumb--read' : ''}${className ? ` ${className}` : ''}`} size={size}>
       <span className="letterthumb__paper" style={{ width: w, height: (w * 98) / 150 }}>
         <svg viewBox="-3 -3 156 104" width="100%" height="100%" aria-hidden="true">
           <polygon points={PAPER} className="letterthumb__sheet" />

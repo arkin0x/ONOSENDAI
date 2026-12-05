@@ -17047,6 +17047,10 @@ body:has(.deploybar--main) .terrain-held { visibility: hidden; }
 .terrain-kind,
 .bagshard__hit { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .terrain-kind.is-lifted { opacity: 0.4; }
+/* A row's picture in ITEMS and BLUEPRINTS is its drag handle (terrain/bagPlace.ts useRowGrab), only for what you made:
+   the grab cursor, no long press menu and no selection on it; the picture up is dimmed in place. */
+.held__grab { cursor: grab; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.held__grab.is-lifted { opacity: 0.4; }
 .bagdrag-ghost {
   --terrain-slot: 84px;
   position: fixed;

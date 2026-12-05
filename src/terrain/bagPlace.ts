@@ -6,6 +6,7 @@
  * - Opened any other way: a tap picks it, and the line over the list shows its PLACE and EQUIP n side by side
  *   (terrain/BagPick.tsx). A thing that cannot be placed or equipped (found, not made by you; archived; the game's own
  *   blueprint) says why in that line instead.
+ * - A row's picture held (or dragged with a mouse) and let go over a hotbar slot: EQUIP into that slot (useRowGrab).
  *
  * PLACE goes through the same entries a typed hotbar slot's PLACE uses (store/hotbarPlace.ts startHeld: a shard's
  * deploy, an item's copy, a blueprint's card), so it is checked and placed exactly as the thing's own PLACE always
@@ -23,8 +24,9 @@ import { beginMainPlacing, endMainPlacing, mainPlacing } from '../store/mainPlac
 import { customModesApply } from '../store/modeOrder'
 import { currentPadMode } from '../store/padMode'
 import type { HeldItem } from '../lib/inventory'
-import type { HeldEntry } from '../lib/terrain/hotbarSlots'
+import { sameEntry, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { bagView, noteFilled, noteRefused, pickInBag, useBagOpen, type FillTab, type PlaceTab } from './bagOpen'
+import { bagDragProps, useLifted } from './bagDrag'
 
 /** Why an archived row is neither placed nor equipped. */
 export const BAG_ARCHIVED = 'Archived. Unarchive it first.'
@@ -122,9 +124,10 @@ export function tapFromElsewhere(ev: { target: EventTarget | null; currentTarget
 
 /**
  * A row's tap in the bag: for a slot, it equips; otherwise it picks the row for PLACE and EQUIP n. `focused` (a menu
- * tile tapped for it) picks it once as it opens. Returns whether it is picked, and the tap for the row.
+ * tile tapped for it) picks it once as it opens. Returns whether it is picked, the row's click and key, and `tap`, what
+ * a tap does (for a slow tap on its picture: useRowGrab).
  */
-export function useBagRow(tab: FillTab, key: string, name: string, entry: HeldEntry | null, why: string | undefined, focused = false): { picked: boolean; onClick: (ev: MouseEvent) => void; onKeyDown: (ev: KeyboardEvent) => void } {
+export function useBagRow(tab: FillTab, key: string, name: string, entry: HeldEntry | null, why: string | undefined, focused = false): { picked: boolean; onClick: (ev: MouseEvent) => void; onKeyDown: (ev: KeyboardEvent) => void; tap: () => void } {
   const picked = useBagOpen((s) => s.pick !== null && s.pick.tab === tab && s.pick.key === key)
   useEffect(() => {
     if (focused && !useBagOpen.getState().forSlot) useBagOpen.setState({ pick: { tab, key, name, entry, why } })
@@ -151,5 +154,24 @@ export function useBagRow(tab: FillTab, key: string, name: string, entry: HeldEn
     ev.preventDefault()
     act()
   }
-  return { picked, onClick, onKeyDown }
+  return { picked, onClick, onKeyDown, tap: act }
+}
+
+/**
+ * A row's picture as its drag handle (owner, 2026-12-05: "can we drag and drop other items/key items into the
+ * hotbar?"): held still on it (a finger) or dragged (a mouse), the picture is picked up and let go over a hotbar slot
+ * EQUIPs the row's thing there, by the row's own EQUIP (equipFromBag: the store's TO SLOT, every guard it has). Only
+ * the picture: the row's buttons and words do what they always did, and a tap on the picture is the row's tap (`tap`,
+ * for a slow one; a quick one reaches the row's click as before).
+ *
+ * `entry` null (a found item, archived, the game's own blueprint: the row's EQUIP would refuse it) and the picture is
+ * never picked up at all, rather than picked up and refused on the drop: nothing follows the finger that could not go
+ * anywhere, the list scrolls under it as under any picture, and no line is needed to say why after the fact (the row
+ * already names who made it). Returns the props for the picture's frame, and its classes: `held__grab` while it can
+ * be picked up (styles.css: the grab cursor, no callout), `is-lifted` while it is the one up (dimmed in place).
+ */
+export function useRowGrab(tab: FillTab, entry: HeldEntry | null, tap: () => void): { props: ReturnType<typeof bagDragProps>; className: string } {
+  const lifted = useLifted((l) => l.kind === 'held' && sameEntry(l.entry, entry))
+  const props = bagDragProps(entry && { kind: 'held', entry }, (slot) => { if (entry) equipFromBag(tab, entry, slot) }, tap)
+  return { props, className: entry ? `held__grab${lifted ? ' is-lifted' : ''}` : '' }
 }

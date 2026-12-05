@@ -16782,6 +16782,28 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   .terrain-held-charge__dip.is-dip-a,
   .terrain-held-charge__dip.is-dip-b { animation: none; }
 }
+/* A seed, a blueprint or a flat item in hand (terrain/HeldShard.tsx): its icon on a card, where a carried block is, tilted
+   as the block is, swaying with a walk as the Quarry Charge does. */
+.terrain-held-card__sway { position: absolute; inset: 0; display: block; }
+.terrain-held.is-walking .terrain-held-card__sway { animation: terrain-held-charge-sway 900ms ease-in-out infinite alternate; }
+.terrain-held-card {
+  --chamfer: 10px;
+  --border-c: rgba(124, 255, 196, 0.6);
+  position: absolute;
+  left: 20%;
+  top: 12%;
+  width: 62%;
+  height: 62%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--hudplate-fill);
+  color: #7cffc4;
+  transform: rotate(-12deg) skewY(4deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .terrain-held.is-walking .terrain-held-card__sway { animation: none; }
+}
 /* The Tri-Pack's picture in the hotbar and the bag: its dark ground dropped into the slot's (screen), its light kept. */
 .terrain-slot__charge { width: 30px; height: 30px; margin: -4px 0 -2px; mix-blend-mode: screen; pointer-events: none; }
 .terrain-kind__charge { width: 58px; height: 58px; mix-blend-mode: screen; pointer-events: none; }

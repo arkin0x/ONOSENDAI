@@ -36,7 +36,10 @@ import { forgetLinkCopies, useShards } from '../useShards'
 import { useWorkshop, creditOf } from '../useWorkshop'
 import { useBuilder } from '../useBuilder'
 import { HIDDEN_KIND, OBJECT_KIND, SHARD_KIND, unbag } from '../../lib/hidden'
-import { useStash } from '../../hud/stash'
+import { useTerrain } from '../useTerrain'
+import { bagClosed, useBagOpen } from '../../terrain/bagOpen'
+import { placeFromBag } from '../../terrain/bagPlace'
+import '../../terrain/openBag'
 import { hexToBytes, type NostrEvent } from '../../lib/events'
 
 /** Someone else's published object, signed by them, as the feed reads it. */
@@ -191,22 +194,16 @@ describe('REMIX', () => {
 })
 
 describe('cancelling a deploy picked from the feed', () => {
-  it('from PLACE OBJECT\'s FEED: back to PLACE OBJECT, on the FEED tab', () => {
-    useStash.getState().openModels()
-    useStash.getState().deployObject(published('Bench'))
-    expect(useStash.getState().models).toBe(false)
+  it("from SHARDS › FEED in the bag (PLACE A COPY): back to the bag, on FEED with its search", async () => {
+    useBagOpen.setState({ tab: 'shards', source: 'feed', query: 'bench' })
+    useTerrain.setState({ sheet: true })
+    expect(placeFromBag('shards', () => { useShards.getState().startDeployObject(published('Bench')); return null })).toBeNull()
+    expect(useTerrain.getState().sheet).toBe(false)
     useShards.getState().cancelDeploy()
-    expect(useStash.getState().models).toBe(true)
-    expect(useStash.getState().pickTab).toBe('feed')
-    useStash.getState().close()
-  })
-
-  it('from the SHARD FEED window (DEPLOY AN INSTANCE): back to the window', () => {
-    useStash.getState().openFeed()
-    useStash.getState().useFromFeed(published('Bench'))
-    expect(useStash.getState().feed).toBe(false)
-    useShards.getState().cancelDeploy()
-    expect(useStash.getState().feed).toBe(true)
-    useStash.getState().close()
+    await new Promise((r) => setTimeout(r, 5))
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState()).toMatchObject({ tab: 'shards', source: 'feed', query: 'bench' })
+    useTerrain.setState({ sheet: false })
+    bagClosed()
   })
 })

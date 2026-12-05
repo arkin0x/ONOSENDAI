@@ -1,11 +1,11 @@
 /**
  * bagShardsLayout.test.tsx - the BAG with SHARDS (owner, 2026-12-05) measured in a real browser, with the app's own
  * stylesheet, at 412x915, 360x800 and 320x640 phones, an 840x1000 touch screen (a foldable open) and a 1280x800
- * desktop: the four tabs (RESOURCES, SHARDS, ITEMS, BLUEPRINTS) each fit their word on one line; the card stays on the screen and ends above the hotbar; the
+ * desktop: the five tabs (RESOURCES, SHARDS, ITEMS, BLUEPRINTS, MAKE) each fit their word on one line; the card stays on the screen and ends above the hotbar; the
  * search and the folder chips stand over the tiles, three to a row from 360 up; every picture is 80px; no tile is cut
  * off at the side; the words are white or the bag's mint. While the bag is open, in MAIN and in VIEW, nothing of the
- * HUD shows but the hotbar, which stays on top and clear of the card. VIEW's row has MAIN's BAG; PLACE OBJECT's rows,
- * each with EQUIP, keep their names whole and line up.
+ * HUD shows but the hotbar, which stays on top and clear of the card. VIEW's row has MAIN's BAG. (PLACE OBJECT, whose
+ * rows this measured too, is gone: unified BAG plan, PR 6; MAKE is measured in bagMakeLayout.test.tsx.)
  *
  * Nothing is fetched: the page is set from a string. With BAG_SHOTS=1 each case is also saved as a picture for the
  * owner (onosendai/bag-shards/shots/after-*.png). Skipped, saying so, where Playwright's Chromium is not installed.
@@ -52,7 +52,6 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useViewToggle } from '../../store/viewToggle'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
-import { PlaceObjectPicker } from '../../hud/PlaceObjectPicker'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
 const CHAMFER = readFileSync(fileURLToPath(new URL('../../hud/ui/chamfer.css', import.meta.url)), 'utf8')
@@ -80,7 +79,6 @@ const HUD = '.hamburger-menu, .terraindock__btn, .terraindock__plate, .touchops 
 type Measure = {
   tabs: Array<{ word: string; fits: boolean }>; card: [number, number, number, number]; thumbs: number[]; cut: number; bar: boolean; dim: string[]; bagKey: string | null
   columns: number; hud: string[]; slots: Array<{ top: number; shown: boolean; onTop: boolean }>
-  pick: { box: number; rows: Array<{ name: number; eq: number; eqRight: number; right: number; words: boolean }> }
   recall: { icon: boolean; clear: boolean; inside: boolean } | null
 }
 
@@ -92,7 +90,8 @@ async function open(html: string, w: number, h: number, touch: boolean, shot: st
   const out = await tab.evaluate((hudSel) => {
     const card = document.querySelector('.terrain-sheet__card')?.getBoundingClientRect()
     const body = document.querySelector('.terrain-sheet__body')?.getBoundingClientRect()
-    const tabs = [...document.querySelectorAll('.terrain-sheet__tab')].map((e) => ({ word: e.textContent ?? '', fits: (e as HTMLElement).scrollWidth <= (e as HTMLElement).clientWidth }))
+    // Its word, the printed key (MAKE's B) left out.
+    const tabs = [...document.querySelectorAll('.terrain-sheet__tab')].map((e) => ({ word: [...e.childNodes].filter((n) => !(n instanceof Element && n.classList.contains('terrain-key'))).map((n) => n.textContent).join(''), fits: (e as HTMLElement).scrollWidth <= (e as HTMLElement).clientWidth }))
     const thumbs = [...document.querySelectorAll('.bagshard .itemthumb')].map((e) => Math.round(e.getBoundingClientRect().width))
     // A tile whose box runs past the body's sides (the scroll bar's room aside).
     const cut = body ? [...document.querySelectorAll('.bagshard')].filter((e) => { const r = e.getBoundingClientRect(); return r.left < body.left - 0.5 || r.right > body.right + 0.5 }).length : 0
@@ -114,21 +113,6 @@ async function open(html: string, w: number, h: number, touch: boolean, shot: st
       const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)
       return { top: r.top, shown: getComputedStyle(e).visibility !== 'hidden', onTop: !!hit && (hit === e || e.contains(hit)) }
     })
-    // PLACE OBJECT's rows (hud/PlaceObjectPicker.tsx): the name's room, EQUIP's width and right edge, the row's right
-    // edge, and whether every word of the name fits whole on a line of its own (no word broken in the middle).
-    const pickBox = document.querySelector('.stash-modal')?.getBoundingClientRect().right ?? 0
-    const rows = [...document.querySelectorAll('.objpick__list li')].filter((li) => li.querySelector(':scope > .objpick__acts > .objpick__toslot')).map((li) => {
-      const name = li.querySelector('.objpick__name') as HTMLElement
-      const eq = li.querySelector(':scope > .objpick__acts > .objpick__toslot')!.getBoundingClientRect()
-      const row = li.querySelector(':scope > .objpick__row')!.getBoundingClientRect()
-      const probe = document.createElement('span')
-      probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap'
-      name.appendChild(probe)
-      const words = (name.textContent ?? '').split(/\s+/).filter(Boolean).every((w) => { probe.textContent = w; return probe.getBoundingClientRect().width <= name.clientWidth + 0.5 })
-      probe.remove()
-      return { name: row.width, eq: eq.width, eqRight: eq.right, right: li.getBoundingClientRect().right, words }
-    })
-    const pick = { box: pickBox, rows }
     // VIEW's RECALL, one column wide: its icon, and its key (with a mouse) clear of the icon, both inside the button.
     const rb = document.querySelector('.touchops--viewdock > .touchops__cancel')
     const icon = rb?.querySelector('svg')?.getBoundingClientRect()
@@ -140,7 +124,7 @@ async function open(html: string, w: number, h: number, touch: boolean, shot: st
       clear: !kr || !icon || kr.right <= icon.left || kr.left >= icon.right || kr.bottom <= icon.top || kr.top >= icon.bottom,
       inside: [icon, kr].every((r) => !r || (r.left >= br.left - 0.5 && r.right <= br.right + 0.5 && r.top >= br.top - 0.5 && r.bottom <= br.bottom + 0.5)),
     } : null
-    return { recall, pick, columns, hud, slots, bagKey, tabs, card: card ? [card.left, card.top, card.right, card.bottom] as [number, number, number, number] : [0, 0, 0, 0] as [number, number, number, number], thumbs, cut, bar, dim }
+    return { recall, columns, hud, slots, bagKey, tabs, card: card ? [card.left, card.top, card.right, card.bottom] as [number, number, number, number] : [0, 0, 0, 0] as [number, number, number, number], thumbs, cut, bar, dim }
   }, HUD)
   if (shot) await tab.screenshot({ path: shot })
   await ctx.close()
@@ -151,7 +135,6 @@ let shardsBag = ''
 let slotBag = ''
 let viewRow = ''
 let viewBag = ''
-let picker = ''
 
 beforeAll(async () => {
   const shards: ShardModel[] = NAMES.map((n, i) => ({ ...fromPayload(JSON.parse(piece(n)), `s${i}`)!, updatedAt: 100 - i }))
@@ -165,10 +148,6 @@ beforeAll(async () => {
   shardsBag = main()
   useBagOpen.setState({ tab: 'resources', forSlot: true })
   slotBag = main()
-  // PLACE OBJECT, as StashModals.tsx's Shell draws it (one long name among them, as the owner's own pieces have).
-  useWorkshop.setState({ shards: [...shards, { ...shards[1], id: 's9', name: 'Basilica Cloister Archway', updatedAt: 1 }] })
-  picker = '<div class="modal modal--fill" role="dialog" aria-modal="true"><div class="modal__card login stash-modal stash-modal--fill">'
-    + `<div class="login__head"><h2 class="modal__title">Place an object</h2></div>${renderToString(createElement(PlaceObjectPicker))}</div></div>`
   useWorkshop.setState({ shards })
   await placeSpawn()
   useCyberspace.getState().cancel()
@@ -201,9 +180,9 @@ function onlyTheHotbar(m: Measure, w: number, h: number): void {
 
 describe.skipIf(!HAVE_CHROMIUM)('the BAG with SHARDS in a real browser', () => {
   for (const [name, w, h, touch] of sizes) {
-    it(`${name}: four tabs that fit, search and folders over 80px tiles (three to a row from 360), nothing cut, white words; only the hotbar beside it`, async () => {
+    it(`${name}: five tabs that fit, search and folders over 80px tiles (three to a row from 360), nothing cut, white words; only the hotbar beside it`, async () => {
       const m = await open(shardsBag, w, h, touch, SHOTS && `${SHOTS}/after-main-shards-${name}.png`)
-      expect(m.tabs.map((t) => t.word)).toEqual(['RESOURCES', 'SHARDS', 'ITEMS', 'BLUEPRINTS'])
+      expect(m.tabs.map((t) => t.word)).toEqual(['RESOURCES', 'SHARDS', 'ITEMS', 'BLUEPRINTS', 'MAKE'])
       expect(m.tabs.filter((t) => !t.fits)).toEqual([])
       onlyTheHotbar(m, w, h)
       expect(m.bar).toBe(true)
@@ -230,19 +209,6 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with SHARDS in a real browser', () => {
       onlyTheHotbar(m, w, h)
       expect(m.thumbs.length).toBe(NAMES.length)
       expect(m.columns).toBeGreaterThanOrEqual(w >= 360 ? 3 : 2)
-    }, 30_000)
-
-    it(`${name}: PLACE OBJECT's rows fit, EQUIP one width on every row, every name whole`, async () => {
-      const m = await open(picker, w, h, touch, SHOTS && `${SHOTS}/after-picker-${name}.png`, false)
-      expect(m.pick.rows.length).toBeGreaterThan(0)
-      expect(new Set(m.pick.rows.map((r) => Math.round(r.eq))).size).toBe(1)
-      expect(new Set(m.pick.rows.map((r) => Math.round(r.eqRight))).size).toBe(1)
-      for (const r of m.pick.rows) {
-        expect(r.right).toBeLessThanOrEqual(m.pick.box)
-        // The row's room for its picture and its name.
-        expect(r.name).toBeGreaterThanOrEqual(140)
-        expect(r.words).toBe(true)
-      }
     }, 30_000)
   }
 })

@@ -1,8 +1,8 @@
 /**
- * returnPortalPlace.test.ts: MAKE on RETURN PORTAL (hud/PortalChip.tsx makeReturnPortal; review of #1105). Past the
- * tour it opens the placing view as every other PLACE does (store/placeSession.ts openPlacingView: from MAIN at its
- * crosshair, remembered, so MAIN comes back when the session ends) before the session starts; on the teaching list
- * BUILD starts as before. No network.
+ * returnPortalPlace.test.ts: MAKE on RETURN PORTAL (hud/PortalChip.tsx makeReturnPortal; review of #1105). It opens
+ * the bag on SHARDS › MINE (unified BAG plan, PR 6): the shard PLACEd from there is placed where every PLACE places it,
+ * and its portal cards take the way back (store/portalDraft.ts prefill). Closed with nothing placed, the way back is
+ * dropped. No network.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -27,44 +27,48 @@ vi.hoisted(() => {
   }
 })
 
-const seen = vi.hoisted(() => ({ past: true, order: [] as string[], active: false }))
-vi.mock('../../store/placeSession', () => ({
-  buildRetired: () => seen.past,
-  openPlacingView: () => { seen.order.push('view'); return true },
-}))
-vi.mock('../../store/useBuilder', () => ({
-  useBuilder: { getState: () => ({ active: seen.active, enter: (via: string) => { seen.order.push(`enter:${via}`) } }) },
-}))
-vi.mock('../stash', () => ({ useStash: { getState: () => ({ openModels: () => { seen.order.push('models') } }) } }))
-
 import { makeReturnPortal } from '../PortalChip'
 import { usePortals } from '../../store/usePortals'
+import { usePortalDraft } from '../../store/portalDraft'
+import { useTerrain } from '../../store/useTerrain'
+import { useShards } from '../../store/useShards'
+import { bagClosed, useBagOpen } from '../../terrain/bagOpen'
+import { placeFromBag } from '../../terrain/bagPlace'
 
-const offer = (): void => { usePortals.setState({ returnOffer: { to: {} as never, boxes: [], near: { x: 0n, y: 0n, z: 0n }, nearPlane: 0 } as never }) }
+const offer = (): void => { usePortals.setState({ returnOffer: { to: { hex: 'ab' } as never, boxes: [], near: { x: 0n, y: 0n, z: 0n }, nearPlane: 0 } as never }) }
+const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 
 beforeEach(() => {
-  seen.past = true
-  seen.active = false
-  seen.order = []
+  useShards.setState({ pending: null, deployStatus: 'idle' })
+  useTerrain.setState({ sheet: false })
+  bagClosed()
+  useBagOpen.setState({ returnTo: null, source: 'feed' })
+  usePortalDraft.setState({ prefill: null })
   offer()
 })
 
 describe('MAKE on RETURN PORTAL', () => {
-  it('past the tour: the placing view first (MAIN remembered there), then the session, then the models', () => {
+  it('opens the bag on SHARDS › MINE, the portal back kept for the next portal placed', () => {
     makeReturnPortal()
-    expect(seen.order).toEqual(['view', 'enter:build', 'models'])
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState()).toMatchObject({ tab: 'shards', source: 'mine', forSlot: false })
+    expect(usePortalDraft.getState().prefill).toMatchObject({ to: { hex: 'ab' }, label: '' })
     expect(usePortals.getState().returnOffer).toBeNull()
   })
 
-  it('on the teaching list: BUILD as before, no placing view', () => {
-    seen.past = false
+  it('the bag closed with nothing placed: the portal back is not carried to another portal later', async () => {
     makeReturnPortal()
-    expect(seen.order).toEqual(['enter:build', 'models'])
+    useTerrain.setState({ sheet: false })
+    await tick()
+    expect(usePortalDraft.getState().prefill).toBeNull()
   })
 
-  it('a session already on: no new view, no new session', () => {
-    seen.active = true
+  it('a shard placed from the bag keeps it, for the portal cards to take', async () => {
     makeReturnPortal()
-    expect(seen.order).toEqual(['models'])
+    expect(placeFromBag('shards', () => { useShards.setState({ pending: { type: 'shard', shardId: 'x' } as never }); return null })).toBeNull()
+    expect(useTerrain.getState().sheet).toBe(false)
+    await tick()
+    expect(usePortalDraft.getState().prefill).not.toBeNull()
+    useShards.setState({ pending: null })
   })
 })

@@ -24,7 +24,7 @@ import { customModesApply } from '../store/modeOrder'
 import { currentPadMode } from '../store/padMode'
 import type { HeldItem } from '../lib/inventory'
 import type { HeldEntry } from '../lib/terrain/hotbarSlots'
-import { bagView, noteFilled, noteRefused, pickInBag, useBagOpen, type FillTab } from './bagOpen'
+import { bagView, noteFilled, noteRefused, pickInBag, useBagOpen, type FillTab, type PlaceTab } from './bagOpen'
 
 /** Why an archived row is neither placed nor equipped. */
 export const BAG_ARCHIVED = 'Archived. Unarchive it first.'
@@ -44,10 +44,11 @@ export function bagWhy(why: string): string {
 }
 
 /**
- * Start a placement from the bag's `tab`: `start` lines it up and says why not (null when it went). On its way the bag
- * closes, so the cards have the screen, and remembers the view for DONE and CANCEL. Returns why not, or null.
+ * Start a placement from the bag's `tab` (a tile's PLACE, or a MAKE tile that lines its thing up at once: CHEST, DOOR,
+ * AGAIN): `start` lines it up and says why not (null when it went). On its way the bag closes, so the cards have the
+ * screen, and remembers the view for DONE and CANCEL. Returns why not, or null.
  */
-export function placeFromBag(tab: FillTab, start: () => string | null): string | null {
+export function placeFromBag(tab: PlaceTab, start: () => string | null): string | null {
   // A placement lined up already, or a hide still sending, is never stood on: refused here, before anything is aimed,
   // as the hotbar's PLACE refuses it (review of #1145: the cleanup below once cancelled it, mid-hide too).
   const held = busy()

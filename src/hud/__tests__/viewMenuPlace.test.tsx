@@ -1,7 +1,7 @@
 /**
  * viewMenuPlace.test.tsx: the view menu's BUILD past the tour (owner, 2026-12-03: "there should only be 2 modes").
- * Past the tour it is PLACE, the PLACE HERE chooser at VIEW's cursor with VIEW staying (store/placeSession.ts
- * togglePlacing), never a BUILD mode; the teaching list (the newcomer view, the tour, /demo, TV) keeps BUILD. No network.
+ * Past the tour it is BUILD (owner, 2026-12-05: "I think BUILD was better"), which closes the menu and opens the BAG on
+ * MAKE (terrain/openBag.ts openBagOnMake; unified BAG plan, PR 6), never a BUILD mode; the teaching list (the newcomer view, the tour, /demo, TV) keeps BUILD. No network.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -15,10 +15,10 @@ vi.hoisted(() => {
   }
 })
 
-const calls = vi.hoisted(() => ({ placing: 0, modes: [] as string[] }))
-vi.mock('../../store/placeSession', async (orig) => ({
+const calls = vi.hoisted(() => ({ placing: 0, closed: 0, modes: [] as string[] }))
+vi.mock('../../terrain/openBag', async (orig) => ({
   ...(await orig() as object),
-  togglePlacing: () => { calls.placing++; return true },
+  openBagOnMake: () => { calls.placing++ },
 }))
 vi.mock('../../store/padMode', async (orig) => ({
   ...(await orig() as object),
@@ -41,16 +41,19 @@ afterEach(() => {
   useCyberspace.setState({ viewing: realViewing } as never)
   useNewcomer.setState({ record: { seen: [] } })
   calls.placing = 0
+  calls.closed = 0
   calls.modes = []
 })
 
 describe('the view menu in VIEW', () => {
-  it('past the tour: PLACE, which opens the PLACE HERE chooser and no BUILD mode', async () => {
+  it('past the tour: BUILD, which closes the menu and opens the bag on MAKE, no BUILD mode', async () => {
     useCyberspace.setState({ viewing: () => true } as never)
-    const m = await mount(<ViewMenu onClose={() => {}} />)
+    const m = await mount(<ViewMenu onClose={() => { calls.closed++ }} />)
     const b = buildBtn(m)!
-    expect(words(b)).toBe('PLACE')
+    expect(words(b)).toBe('BUILD')
+    expect(String(b.props.title)).toMatch(/\(B\)$/)
     press(b)
+    expect(calls.closed).toBe(1)
     expect(calls.placing).toBe(1)
     expect(calls.modes).toEqual([])
     await m.unmount()

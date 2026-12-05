@@ -7,8 +7,8 @@
  *   - a placement from anywhere (the workshop's PLACE IT and PLACE from the inventory, chest AIM, the hotbar's PLACE):
  *     in VIEW, at VIEW's cursor; in MAIN, over MAIN at the spot its crosshair points at, with no VIEW and no session
  *     (store/mainPlace.ts; owner, 2026-12-05: "view mode is for VIEWING");
- *   - CREATE's PLACE (in place of BUILD): the same VIEW, with the PLACE chooser (OBJECT, MESSAGE, AUDIO, ITEM, CHEST,
- *     DOOR, SEED, BLUEPRINT and AGAIN) where the BUILD bar stood (hud/BuildBar.tsx);
+ *   - what the BAG's MAKE makes (hud/BagMake.tsx; CREATE's BUILD, the compass menu's BUILD and B open it): its
+ *     composer's last button lines it up like any other placement, so in VIEW at VIEW's cursor, in MAIN over MAIN;
  *   - MOVE, EDIT and ADD on a thing you placed: VIEW on that thing.
  * The Builder (store/useBuilder.ts) still does the work under the cards, as a quiet session: the build cursor is
  * VIEW's cursor, STEP, rooms and AGAIN work as they did, but the pad is VIEW's, nothing says BUILD, and the session
@@ -35,18 +35,16 @@ import type { Position } from '../lib/space'
 interface PlacingState {
   /** The VIEW on screen was opened for a placement from MAIN: MAIN comes back when the placing session ends. */
   fromMain: boolean
-  /** The PLACE chooser was asked for (CREATE's PLACE), for the session about to begin. */
-  chooser: boolean
 }
 
-export const usePlacing = create<PlacingState>(() => ({ fromMain: false, chooser: false }))
+export const usePlacing = create<PlacingState>(() => ({ fromMain: false }))
 
 // The tour starting or ending (store/tourBuilds.ts): the BUILD or placing session under a deploy it stood down ends,
 // and nothing is kept to go back to.
 onTourStandDown(() => {
   const on = useBuilder.getState().active
   if (on) useBuilder.getState().exit()
-  if (usePlacing.getState().fromMain || usePlacing.getState().chooser) usePlacing.setState({ fromMain: false, chooser: false })
+  if (usePlacing.getState().fromMain) usePlacing.setState({ fromMain: false })
   return on
 })
 
@@ -79,22 +77,6 @@ export function openPlacingView(at?: Position, plane?: Plane, label: string = VI
   // keeps its own view, which the session rides (useBuilder enter).
   else if (!cs.viewing() && cs.spectate === null && !cs.walking && cs.transit === null) cs.viewHere()
   return useCyberspace.getState().viewing()
-}
-
-/**
- * CREATE's PLACE: VIEW (at MAIN's crosshair from MAIN) and the PLACE chooser over it, or the chooser away again when
- * a placing session with nothing lined up is on. Returns whether a session is on afterwards.
- */
-export function togglePlacing(): boolean {
-  const b = useBuilder.getState()
-  if (b.active) {
-    if (useShards.getState().pending === null) b.exit()
-    return useBuilder.getState().active
-  }
-  openPlacingView()
-  usePlacing.setState({ chooser: true })
-  useBuilder.getState().enter('build')
-  return useBuilder.getState().active
 }
 
 // A placement lined up past the tour with no session on: in MAIN, the cards over MAIN at its crosshair
@@ -131,20 +113,20 @@ useTerrain.subscribe((s, prev) => {
 })
 
 // A placing session ends with what it placed (hidden, canceled, or DONE on a copy lined up again): there is no mode to
-// stay in. The PLACE chooser keeps it, for the next thing or AGAIN, until it is closed; so does a door just sealed, for
-// what goes into the door's room next (useShards `deployInto`).
+// stay in. A door just sealed keeps it, for what goes into the door's room next (useShards `deployInto`, read as it is
+// now: useBuilder sets it from the same change, after this was handed it), with MAKE back over it for the next thing
+// (hud/BagMake.tsx), until the bag is closed.
 useShards.subscribe((s, prev) => {
   const b = useBuilder.getState()
   if (s.pending !== null || prev.pending === null || !b.active || !b.quiet || s.deployStatus === 'working') return
-  if (usePlacing.getState().chooser || s.deployInto !== null) return
+  if (useShards.getState().deployInto !== null) return
   b.exit()
 })
 
-// The session ended: the chooser goes with it; a VIEW opened for it from MAIN goes back to MAIN, after whatever else
-// the end set off (a hotbar placement's own way home, store/hotbarPlace.ts).
+// The session ended: a VIEW opened for it from MAIN goes back to MAIN, after whatever else the end set off (a hotbar
+// placement's own way home, store/hotbarPlace.ts).
 useBuilder.subscribe((b, prev) => {
   if (b.active || !prev.active) return
-  if (usePlacing.getState().chooser) usePlacing.setState({ chooser: false })
   if (!usePlacing.getState().fromMain) return
   usePlacing.setState({ fromMain: false })
   queueMicrotask(() => {

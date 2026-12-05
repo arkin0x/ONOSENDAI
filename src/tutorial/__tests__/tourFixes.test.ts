@@ -253,7 +253,7 @@ describe('the tour steps that wait on a press', () => {
   })
 
   it('works out the next press from what the player has really done, in any order (MAIN and VIEW only: PLACE IT, no mode button)', () => {
-    const base: BuildFacts = { menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: false, building: false, picking: false, lined: false }
+    const base: BuildFacts = { menuOpen: false, itemsOpen: null, shardActionsOpen: false, inWorkshop: false, building: false, lined: false }
     const walk: Array<[Partial<BuildFacts>, string]> = [
       [{}, 'menu'],
       [{ menuOpen: true }, 'loot'],
@@ -266,13 +266,19 @@ describe('the tour steps that wait on a press', () => {
     // Off script: the menu shut before OTHER LOOT points back at the menu; KEY ITEMS opened by mistake points at its ✕.
     expect(buildStage({ ...base, menuOpen: false })).toBe('menu')
     expect(buildStage({ ...base, menuOpen: true, itemsOpen: 'keys' })).toBe('keys')
-    // The shard in the workshop and no PLACE IT row: the card's ✕, the menu, CREATE's BUILD, OBJECT, the shard, HIDE.
-    expect(buildStage({ ...base, menuOpen: true, itemsOpen: 'loot', inWorkshop: true })).toBe('close')
+    // The shard in the workshop and no PLACE IT row, all through the bag (unified BAG plan, PR 6): SHARDS, MINE, the
+    // shard, PLACE; the bag shut, the menu, CREATE's BUILD, the BUILD bar's BUILD (the bag on MAKE), then SHARDS.
+    expect(buildStage({ ...base, menuOpen: true, itemsOpen: 'loot', inWorkshop: true })).toBe('shards')
+    expect(buildStage({ ...base, inWorkshop: true, bagTab: 'make' })).toBe('shards')
+    expect(buildStage({ ...base, inWorkshop: true, bagTab: 'feed' })).toBe('mine')
+    expect(buildStage({ ...base, inWorkshop: true, bagTab: 'shards' })).toBe('pick')
+    expect(buildStage({ ...base, inWorkshop: true, bagTab: 'shards', shardPicked: true })).toBe('placeshard')
     expect(buildStage({ ...base, inWorkshop: true })).toBe('reopen')
     expect(buildStage({ ...base, menuOpen: true, inWorkshop: true })).toBe('build')
-    expect(buildStage({ ...base, inWorkshop: true, building: true })).toBe('object')
-    expect(buildStage({ ...base, inWorkshop: true, building: true, picking: true })).toBe('pick')
-    expect(buildStage({ ...base, building: true })).toBe('object')
+    expect(buildStage({ ...base, inWorkshop: true, building: true })).toBe('make')
+    expect(buildStage({ ...base, inWorkshop: true, building: true, bagTab: 'make' })).toBe('shards')
+    // Before the move, the bag on another tab: ITEMS.
+    expect(buildStage({ ...base, bagTab: 'make' })).toBe('items')
   })
 
   it('every stage glows a real button (a phone has no B key), none of them a mode button', () => {
@@ -283,6 +289,10 @@ describe('the tour steps that wait on a press', () => {
     }
     expect(BUILD_STAGES.placeit.glow).toContain('.held__place')
     expect(BUILD_STAGES.build.glow).toContain('[data-panel-id="create"] .shards__build')
+    // None points at what PR 6 took away: the PLACE HERE chooser, Place an object, its rows.
+    for (const s of Object.values(BUILD_STAGES)) expect(s.glow ?? '').not.toMatch(/objpick|Place object|buildbar__act\[/)
+    expect(BUILD_STAGES.make.glow).toBe('.buildbar__make')
+    expect(BUILD_STAGES.placeshard.glow).toContain('.bagpick__place')
   })
 })
 

@@ -69,6 +69,7 @@ import { terrainKeys } from '../../terrain/TerrainView'
 import { closeSavedChunks, useSavedChunksUi } from '../../terrain/savedChunksUi'
 import { useBlueprintTool } from '../../store/useBlueprintTool'
 import { useTerrain } from '../../store/useTerrain'
+import { useBagOpen } from '../../terrain/bagOpen'
 import { postProof } from '../../lib/workers'
 import { setFlyStopper, useViewFly } from '../../lib/viewFly'
 import { useNudge } from '../../store/nudge'
@@ -706,12 +707,24 @@ describe('N: SCAN, a visor of VIEW\'s', () => {
   })
 })
 
-describe('H, B, Y: an answer, once; T: SAVED', () => {
-  it.each([['KeyB', 'terrain'], ['KeyY', 'terrain']])('%s in MAIN answers and stays in MAIN', (code, mode) => {
+describe('H, Y: an answer, once; B: BUILD, the bag on MAKE; T: SAVED', () => {
+  it('Y in MAIN answers and stays in MAIN', () => {
     inMain()
-    press(code)
-    expect(currentPadMode()).toBe(mode)
-    expect(useToast.getState().toast?.label).toBe(OLD_KEY_ANSWERS[code].label)
+    press('KeyY')
+    expect(currentPadMode()).toBe('terrain')
+    expect(useToast.getState().toast?.label).toBe(OLD_KEY_ANSWERS.KeyY.label)
+  })
+
+  it('B in MAIN opens the bag on MAKE, no toast, and MAIN stays (unified BAG plan, PR 6)', () => {
+    inMain()
+    useToast.setState({ toast: null })
+    press('KeyB')
+    expect(currentPadMode()).toBe('terrain')
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState().tab).toBe('make')
+    expect(useToast.getState().toast).toBeNull()
+    expect(OLD_KEY_ANSWERS.KeyB).toBeUndefined()
+    useTerrain.getState().setSheet(false)
   })
 
   it('H in MAIN opens VIEW, where HOP HERE is, and says to hold Enter', () => {
@@ -721,15 +734,22 @@ describe('H, B, Y: an answer, once; T: SAVED', () => {
     expect(useToast.getState().toast?.label).toBe(OLD_KEY_ANSWERS.KeyH.label)
   })
 
-  it('in VIEW: H, B and Y answer and VIEW stays; T opens and shuts SAVED, says nothing, and VIEW stays (owner, 2026-12-03)', () => {
+  it('in VIEW: H and Y answer and VIEW stays; B opens the bag on MAKE; T opens and shuts SAVED, says nothing, and VIEW stays (owner, 2026-12-03)', () => {
     inMain()
     press('KeyV')
-    for (const code of ['KeyH', 'KeyB', 'KeyY']) {
+    for (const code of ['KeyH', 'KeyY']) {
       useToast.setState({ toast: null })
       press(code)
       expect(currentPadMode()).toBe('view')
       expect(useToast.getState().toast?.label).toBe(OLD_KEY_ANSWERS[code].label)
     }
+    useToast.setState({ toast: null })
+    press('KeyB')
+    expect(currentPadMode()).toBe('view')
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState().tab).toBe('make')
+    expect(useToast.getState().toast).toBeNull()
+    useTerrain.getState().setSheet(false)
     useToast.setState({ toast: null })
     press('KeyT')
     expect(useSavedChunksUi.getState().open).toBe(true)
@@ -771,6 +791,8 @@ describe('H, B, Y: an answer, once; T: SAVED', () => {
       expect(['terrain', 'view', mode], `${code} from ${mode} went to ${now}`).toContain(now)
       expect(useBuilder.getState().active && !useBuilder.getState().quiet && mode !== 'build').toBe(false)
       expect(useScan.getState().active).toBe(false)
+      // B opens the bag on MAKE (never a mode): shut again for the next key.
+      if (useTerrain.getState().sheet) useTerrain.getState().setSheet(false)
     }
   })
 
@@ -785,9 +807,9 @@ describe('H, B, Y: an answer, once; T: SAVED', () => {
 
   it('a held key answers once', () => {
     inMain()
-    press('KeyB')
+    press('KeyY')
     useToast.setState({ toast: null })
-    fire('keydown', 'KeyB', true)
+    fire('keydown', 'KeyY', true)
     expect(useToast.getState().toast).toBeNull()
   })
 

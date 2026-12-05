@@ -1,7 +1,8 @@
 /**
  * placeSession.test.ts - placing without a BUILD mode past the tour (store/placeSession.ts; owner, 2026-12-03: only
  * MAIN and VIEW; PROPOSAL-v2.md phase 5). A deploy opens VIEW at its cursor and the Builder works under the cards as
- * a quiet session; CREATE's PLACE is VIEW with the PLACE HERE chooser; the teaching list keeps BUILD.
+ * a quiet session; a door just sealed keeps the session for its room (MAKE comes back over it, hud/BagMake.tsx); the
+ * teaching list keeps the BUILD mode. CREATE's BUILD opens the bag on MAKE now (tested in hud/__tests__/bagMake.test.tsx).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -54,7 +55,7 @@ import { useScan } from '../useScan'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode } from '../padMode'
 import { pressView } from '../viewToggle'
-import { togglePlacing, usePlacing } from '../placeSession'
+import { usePlacing } from '../placeSession'
 import { crosshairSpot } from '../../lib/terrain/terrainCursor'
 import { stopSpectating } from '../../lib/spectator'
 import { placeSpawn } from '../fixtures/placeSpawn'
@@ -72,7 +73,7 @@ beforeEach(async () => {
   B().exit()
   useScan.getState().exit()
   S().clearFocus()
-  usePlacing.setState({ fromMain: false, chooser: false })
+  usePlacing.setState({ fromMain: false })
   await placeSpawn()
   S().cancel()
 })
@@ -118,19 +119,18 @@ describe('placing past the tour: VIEW, never a BUILD mode (owner, 2026-12-03)', 
     expect(currentPadMode()).toBe('view')
   })
 
-  it('CREATE\'s PLACE: VIEW with the PLACE HERE chooser; closed, VIEW stays; a placement keeps the chooser for the next one', () => {
+  it('a door just sealed keeps the session for its room; it ends once nothing goes into a room', () => {
     S().viewAt(away(), S().plane, VIEW_FOCUS_LABEL)
-    expect(togglePlacing()).toBe(true)
-    expect(usePlacing.getState().chooser).toBe(true)
-    expect(B().quiet).toBe(true)
-    expect(currentPadMode()).toBe('view')
     useShards.setState({ pending: message })
-    useShards.getState().cancelDeploy()
-    // The chooser keeps the session for the next thing or AGAIN.
+    expect(B().quiet).toBe(true)
+    // useBuilder sets the room from the same change that ends the door's deploy.
+    useShards.setState({ pending: null, deployStatus: 'done', deployInto: 1 })
     expect(B().active).toBe(true)
-    expect(togglePlacing()).toBe(false)
-    expect(usePlacing.getState().chooser).toBe(false)
     expect(currentPadMode()).toBe('view')
+    // Closing the bag over the room (hud/BagMake.tsx) lets go of it, and the quiet session ends with it.
+    useShards.setState({ deployInto: null })
+    B().exit()
+    expect(B().active).toBe(false)
     expect(S().cursor).toEqual(away())
   })
 })

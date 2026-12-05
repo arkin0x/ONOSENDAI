@@ -3,8 +3,10 @@
  *
  * One outline per door of yours in view: its room, the aligned cube of its
  * height, so you can see where what you place is sealed to it. For you alone
- * and only in BUILD or DEPLOY: it is drawn from your own door rows, and only
- * while the Builder is on. A door being placed has one too, which follows its
+ * and only while placing: it is drawn from your own door rows, while the
+ * Builder is on in VIEW, while the cards are up over MAIN (which runs no
+ * Builder), and while a door just sealed holds the next placement to its
+ * height (roomsShown). A door being placed has one too, which follows its
  * height (4.2). A room too big for the view is drawn clipped, as the green
  * region box is (DeployRegionBox drawnRegion): about the door, or about you
  * while you stand in the room, so the walls near you are its real ones.
@@ -45,7 +47,7 @@ import { buildAt, buildPlane, buildStepOf } from '../lib/buildCursor'
 import type { OwnDoor } from '../lib/doors'
 import { useBuilder } from '../store/useBuilder'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
-import { doorDepth, ownDoors, placedDoorHeight, sealingDoor, useShards, type MyDeployment } from '../store/useShards'
+import { doorDepth, ownDoors, placedDoorHeight, sealingDoor, useShards, type DeployPending, type MyDeployment } from '../store/useShards'
 import { ClipWalls, type ClipFace } from './ClipWalls'
 import { drawnRegion, type DrawnRegion } from './DeployRegionBox'
 import { GRID_SPAN_CELLS, UNIT_BOX, WALL_RENDER_ORDER, gridMaterial, setGrid, tickWallClock } from './Rooms'
@@ -101,7 +103,7 @@ export const roomGridPool = {
 }
 
 /**
- * Which rooms to outline: none outside BUILD and DEPLOY (R8), and only your
+ * Which rooms to outline: none while nothing is being placed (R8), and only your
  * own doors, in the plane on show. Rows of one room are one outline.
  */
 export function roomOutlines(mine: readonly MyDeployment[], me: string, building: boolean, plane: number): Array<OwnDoor & { depth: number }> {
@@ -134,7 +136,7 @@ export interface RoomSpec {
 
 /**
  * Every room to draw: your doors' rooms and the one a door being placed
- * would have, or none while the Builder is off (R8).
+ * would have, or none while nothing is being placed (R8, roomsShown).
  */
 export function doorRooms(
   mine: readonly MyDeployment[], me: string, building: boolean, plane: number,
@@ -268,8 +270,58 @@ export function roomBoxes(rooms: readonly RoomSpec[], viewer: Position, origin: 
   })
 }
 
+/**
+ * Whether the rooms are drawn now: while the Builder runs (BUILD, or a quiet placing session in VIEW), while the
+ * cards are up over MAIN (store/mainPlace.ts: MAIN runs no Builder), and while a door just sealed holds the next
+ * placement to its height (useShards `deployInto`), so that in MAIN too, after sealing, you see whether the next
+ * thing lands inside the room (review of #1147).
+ */
+export function roomsShown(builderActive: boolean, placeAim: Position | null, deployInto: number | null): boolean {
+  return builderActive || placeAim !== null || deployInto !== null
+}
+
+/** What DoorRooms reads to draw: the Builder's switch, and the deploy settings a door being placed is measured by. */
+export interface RoomsInput {
+  building: boolean
+  mine: SealInput['mine']
+  me: string
+  plane: number
+  /** The build cursor (lib/buildCursor.ts buildAt): VIEW's cursor, or MAIN's aim. */
+  cursor: Position
+  step: number
+  height: number
+  chosenRoom: SealInput['deployDoorHeight']
+  leaveOut: SealInput['deployLeaveOut']
+  snap: Exclude<SealInput['deployRoomSnap'], undefined>
+  pending: DeployPending | null
+}
+
+type SealInput = Parameters<typeof sealingDoor>[0]
+
+/** A door being placed (not moved): its cube follows the height (4.2); a spot already chosen, or true for the cursor's. */
+export function doorPlacing(pending: DeployPending | null): Position | true | null {
+  return pending?.type === 'chest' && pending.door && !pending.move ? pending.spot?.at ?? true : null
+}
+
+/** Every room to draw now, the cube of a door being placed among them (doorRooms). */
+export function roomSpecs(r: RoomsInput): RoomSpec[] {
+  const placing = doorPlacing(r.pending)
+  let place: { at: Position; height: number; depth: number } | null = null
+  if (r.building && placing) {
+    const at = placing === true ? deployPoint(r.cursor, r.step, r.height) : placing
+    // Lower than a room of yours it would seal into: as deep as it will stand.
+    const into = sealingDoor({ mine: r.mine, pending: r.pending, deployLeaveOut: r.leaveOut, deployDoorHeight: r.chosenRoom, deployRoomSnap: r.snap }, r.me, at, r.plane, r.height)
+    const outer = into ? r.mine.find((m) => m.eventId === into.eventId) : undefined
+    place = { at, height: placedDoorHeight({ deployHeight: r.height, deployDoorHeight: r.chosenRoom, deployRoomSnap: r.snap }), depth: outer ? doorDepth(r.mine, outer) + 1 : 1 }
+  }
+  return doorRooms(r.mine, r.me, r.building, r.plane, place)
+}
+
 export function DoorRooms({ axes }: { axes: ViewAxes }): JSX.Element | null {
-  const building = useBuilder((s) => s.active)
+  const builder = useBuilder((s) => s.active)
+  const aim = useCyberspace((s) => s.placeAim)
+  const into = useShards((s) => s.deployInto)
+  const building = roomsShown(builder, aim, into)
   const mine = useShards((s) => s.mine)
   const me = useCyberspace((s) => s.identity.pubkey)
   const plane = useCyberspace(buildPlane)
@@ -285,23 +337,15 @@ export function DoorRooms({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const snap = useShards((s) => s.deployRoomSnap)
   const pending = useShards((s) => s.pending)
   // A door being placed: its cube follows the height (4.2).
-  const placing = useShards((s) => (s.pending?.type === 'chest' && s.pending.door && !s.pending.move ? s.pending.spot?.at ?? true : null))
   const geometry = useMemo(() => new EdgesGeometry(new BoxGeometry(1, 1, 1)), [])
   useEffect(() => () => geometry.dispose(), [geometry])
 
   // Further out as the orbit pulls back, so the fog never shows a room popping in (buildZoom.ts).
   const reach = useDrawReach((s) => Math.max(REACH, s.reach))
   const boxes = useMemo(() => {
-    let place: { at: Position; height: number; depth: number } | null = null
-    if (building && placing) {
-      const at = placing === true ? deployPoint(cursor, step, height) : placing
-      // Lower than a room of yours it would seal into: as deep as it will stand.
-      const into = sealingDoor({ mine, pending, deployLeaveOut: leaveOut, deployDoorHeight: chosenRoom, deployRoomSnap: snap }, me, at, plane, height)
-      const outer = into ? mine.find((m) => m.eventId === into.eventId) : undefined
-      place = { at, height: placedDoorHeight({ deployHeight: height, deployDoorHeight: chosenRoom, deployRoomSnap: snap }), depth: outer ? doorDepth(mine, outer) + 1 : 1 }
-    }
-    return roomBoxes(doorRooms(mine, me, building, plane, place), cursor, alignedOrigin(anchor, scaleExp), scaleExp, axes, reach)
-  }, [mine, me, building, plane, anchor, scaleExp, axes, placing, cursor, step, height, chosenRoom, leaveOut, snap, pending, reach])
+    const rooms = roomSpecs({ building, mine, me, plane, cursor, step, height, chosenRoom, leaveOut, snap, pending })
+    return roomBoxes(rooms, cursor, alignedOrigin(anchor, scaleExp), scaleExp, axes, reach)
+  }, [mine, me, building, plane, anchor, scaleExp, axes, cursor, step, height, chosenRoom, leaveOut, snap, pending, reach])
 
   // The grids breathe on the walls' shared clock (Rooms.tsx).
   const anyGrid = boxes.some((b) => b.grid)

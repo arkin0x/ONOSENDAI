@@ -56,6 +56,13 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode } from '../padMode'
 import { pressView } from '../viewToggle'
 import { usePlacing } from '../placeSession'
+import { againName } from '../useShards'
+import { useTerrain } from '../useTerrain'
+import { moveDirection } from '../../lib/moves'
+import { donePlacing, useStash } from '../../hud/stash'
+import { makeTile } from '../../hud/BagMake'
+import { useBagOpen, bagClosed } from '../../terrain/bagOpen'
+import { openBagOnMake } from '../../terrain/openBag'
 import { crosshairSpot } from '../../lib/terrain/terrainCursor'
 import { stopSpectating } from '../../lib/spectator'
 import { placeSpawn } from '../fixtures/placeSpawn'
@@ -78,6 +85,10 @@ beforeEach(async () => {
   S().cancel()
 })
 afterEach(() => {
+  useStash.getState().close()
+  useTerrain.setState({ sheet: false })
+  bagClosed()
+  useBagOpen.setState({ returnTo: null })
   useShards.setState({ pending: null, placedLast: null })
   B().exit()
   S().clearFocus()
@@ -132,6 +143,34 @@ describe('placing past the tour: VIEW, never a BUILD mode (owner, 2026-12-03)', 
     B().exit()
     expect(B().active).toBe(false)
     expect(S().cursor).toEqual(away())
+  })
+})
+
+describe('AGAIN in VIEW, as in MAIN (review of #1147)', () => {
+  it('a real place, HIDE and DONE in VIEW from MAKE: the session ends, AGAIN stays, and MAKE\'s AGAIN lines it up again', async () => {
+    S().viewAt(away(), S().plane, VIEW_FOCUS_LABEL)
+    // MAKE's MESSAGE, its composer's PLACE MESSAGE: the session starts at VIEW's cursor.
+    openBagOnMake()
+    makeTile('message')
+    expect(useStash.getState().message).toBe(true)
+    useShards.getState().startDeployMessage('meet at the skyway')
+    expect(B().quiet).toBe(true)
+    // Off your avatar, then HIDE.
+    S().moveCursor(moveDirection(S().axes(), 'up'))
+    await useShards.getState().deploy()
+    expect(useShards.getState().deployError).toBeNull()
+    expect(useShards.getState().mine).toHaveLength(1)
+    // DONE on the copy lined up again: the quiet session ends with it, and AGAIN outlives it.
+    donePlacing()
+    expect(B().active).toBe(false)
+    expect(againName(useShards.getState())).toBe('meet at the skyway')
+    // Back on MAKE, AGAIN lines up the same message again.
+    await new Promise((r) => setTimeout(r, 5))
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState().tab).toBe('make')
+    makeTile('again')
+    expect(useShards.getState().pending).toMatchObject({ type: 'message', text: 'meet at the skyway' })
+    expect(B().quiet).toBe(true)
   })
 })
 

@@ -627,7 +627,10 @@ useBuilder.subscribe((s, prev) => {
   if (s.active === prev.active) return
   offEscape?.()
   offEscape = s.active ? registerEscape('chip', () => useBuilder.getState().exit()) : null
-  // What PLACE AGAIN would place belongs to one session: each starts fresh.
+  // What PLACE AGAIN would place belongs to one BUILD mode session: each starts fresh. A quiet placing session past
+  // the tour (store/placeSession.ts) is no mode: it starts and ends with each placement, and AGAIN outlives it, as it
+  // does in MAIN, where no session runs, so MAKE shows AGAIN in VIEW exactly as in MAIN (review of #1147).
+  if (s.quiet || prev.quiet) return
   if (useShards.getState().placedLast !== null) useShards.setState({ placedLast: null })
 })
 

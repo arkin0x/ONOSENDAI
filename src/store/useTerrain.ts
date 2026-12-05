@@ -318,7 +318,7 @@ export const NO_CHARGES = 'No Quarry Charges left: compile more.'
 export { quarryHooks } from './quarryHooks'
 
 /** The plain words for a block out of reach. */
-export const OUT_OF_REACH = `Too far from your avatar: you build within ${REACH} blocks of it. Hop closer to build here.`
+export const OUT_OF_REACH = `Too far. You build within ${REACH} blocks of your avatar.`
 
 const nowSeconds = (): number => Math.floor(Date.now() / 1000)
 
@@ -419,7 +419,7 @@ function homeWaiting(s: TerrainSession, slot: ChunkSlot): boolean {
  * ground; and it is not in someone else's home who has built there.
  */
 /** Said when SURVEY waits for the relay's answer on a chunk drawn from the device's copy (surveyWaits). */
-export const SURVEY_WAITS = 'Checking this chunk with the relays. SURVEY in a moment.'
+export const SURVEY_WAITS = 'Checking with the relays. SURVEY in a moment.'
 
 /**
  * Whether SURVEY waits on a chunk: others' layers there are drawn from the device's copy alone (store/terrainShare.ts
@@ -666,15 +666,22 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (tourBuildsNothing()) { get().say(TOUR_BUILDS_NOTHING); return false }
     // A hit always comes first; with none, the ghost's cell in open air.
     const target = placeTarget(hit, hit ? null : air?.cell ?? null)
-    const inv = get().inventory
-    const id = inv.hotbar[inv.slot]
+    let inv = get().inventory
+    let id = inv.hotbar[inv.slot]
     if (!target) {
       // Nothing at the cross with air placing switched off (store/airSwitch.ts): nothing happens, and the first time a
       // page, one quiet word on turning it back on, never a message at every press.
       if (!hit && !airPlacing() && placeable(inv) !== null) hintAirOff(get().say)
       return false
     }
-    if (isCompiler(id)) { get().say('Choose a block to place.'); return false }
+    // PLACE with the Compiler in hand places the first block you carry, its slot chosen, rather than a word about
+    // choosing one (owner, 2026-12-05: no line explaining a dead end a button can fix).
+    if (isCompiler(id)) {
+      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && (inv.counts[h] ?? 0) > 0)
+      if (at < 0) { get().say('Nothing to place: mine a block.'); return false }
+      inv = { ...inv, slot: at }
+      id = inv.hotbar[at]
+    }
     if (isQuarry(id) && !((inv.charges ?? 0) > 0)) { get().say(NO_CHARGES); return false }
     if (!isQuarry(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }
     const cell = target.cell

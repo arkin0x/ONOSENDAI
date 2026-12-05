@@ -44,7 +44,7 @@ export const TV_CARD: RouteCard = {
 export const WORKSHOP_CARD: RouteCard = {
   url: 'https://www.onosendai.tech/workshop',
   title: 'SHARD WORKSHOP · ONOSENDAI',
-  description: 'Make a 3D object in your browser: stamp shapes, color the points, then deploy it to hide it in cyberspace at a place you choose.',
+  description: 'Make a 3D object in your browser: stamp shapes, color the points, then place it to hide it in cyberspace at a place you choose.',
   image: 'https://www.onosendai.tech/og.png?v=3',
   imageType: 'image/png',
   imageAlt: 'The ONOSENDAI wordmark and its yellow mark beside a scene from the app: the violet ring of the Black Sun, a cyan hyperjump beam with an avatar inside it, and a neon structure beyond.',

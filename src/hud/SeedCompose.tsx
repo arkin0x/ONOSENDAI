@@ -36,7 +36,7 @@ import { Explanation } from './Explanation'
 import { useCyberspace } from '../store/useCyberspace'
 import { useShards } from '../store/useShards'
 import { useHyperspace, getStopByHeight } from '../store/useHyperspace'
-import { buildPlane, buildStepOf } from '../lib/buildCursor'
+import { buildAt, buildPlane, buildStepOf } from '../lib/buildCursor'
 import { deployPoint } from '../lib/space'
 import { positionHex } from '../lib/events'
 import { useCalibration } from '../lib/calibration'
@@ -149,7 +149,7 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
   const fileRef = useRef<HTMLInputElement>(null)
   // The free caps or the DNA's own (a pasted DNA's: the original DNAs'); null follows the pick (a listed DNA its own, a pasted DNA the free caps).
   const [capsPick, setCapsPick] = useState<'small' | 'large' | null>(null)
-  const cursor = useCyberspace((s) => s.cursor)
+  const cursor = useCyberspace(buildAt)
   const plane = useCyberspace(buildPlane)
   const step = useCyberspace(buildStepOf)
   const sha256PerSec = useCalibration((s) => s.sha256PerSec)

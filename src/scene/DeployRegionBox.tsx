@@ -29,6 +29,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BoxGeometry, EdgesGeometry, type Mesh } from 'three'
 import { alignTo, cellDelta, type ViewAxes } from '../lib/space'
+import { buildAt } from '../lib/buildCursor'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { useShards } from '../store/useShards'
 import { ClipWalls, type ClipFace } from './ClipWalls'
@@ -125,7 +126,7 @@ export function drawnRegion(
 export function DeployRegionBox({ axes }: Props): JSX.Element | null {
   const pending = useShards((s) => s.pending)
   const height = useShards((s) => s.deployHeight)
-  const cursor = useCyberspace((s) => s.cursor)
+  const cursor = useCyberspace(buildAt)
   const anchor = useCyberspace((s) => s.anchor)
   const scaleExp = useCyberspace((s) => s.scaleExp)
 

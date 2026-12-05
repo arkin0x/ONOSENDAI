@@ -141,7 +141,7 @@ describe('the BLUEPRINT tool\'s first page', () => {
     expect(textOf(tiles(m)[1]!)).toMatch(/Pocket Cipherby npub1/)
     expect(under(tiles(m)[0]!, (n) => n.type === 'i')[0]!.props['data-shown']).toBe(2)
     expect(under(tiles(m)[1]!, (n) => n.type === 'i')[0]!.props['data-shown']).toBe(1)
-    expect(under(tiles(m)[0]!, (n) => n.type === 'button').map(textOf)).toEqual(['NEW', 'DEPLOY', 'PUT IN A CHEST'])
+    expect(under(tiles(m)[0]!, (n) => n.type === 'button').map(textOf)).toEqual(['NEW', 'PLACE', 'PUT IN A CHEST'])
     await m.unmount()
   })
 
@@ -149,7 +149,7 @@ describe('the BLUEPRINT tool\'s first page', () => {
     const shrine = made('Sky Shrine', SEEN_SINCE + 5)
     useBlueprints.setState({ owner: me, cards: [shrine], toys: [] })
     const m = await mount(createElement(BlueprintLanding, { onCreate: () => {} }))
-    await press(buttonIn(tiles(m)[0]!, 'DEPLOY'))
+    await press(buttonIn(tiles(m)[0]!, 'PLACE'))
     expect(placed.calls).toEqual([[shrine.rowKey, 'here']])
     expect(useBlueprintTool.getState().open).toBe(false)
     useBlueprintTool.setState({ open: true })
@@ -164,7 +164,7 @@ describe('the BLUEPRINT tool\'s first page', () => {
     useBlueprints.setState({ owner: me, cards: [shrine], toys: [] })
     placed.refuse = 'Finish or cancel what is lined up first.'
     const m = await mount(createElement(BlueprintLanding, { onCreate: () => {} }))
-    await press(buttonIn(tiles(m)[0]!, 'DEPLOY'))
+    await press(buttonIn(tiles(m)[0]!, 'PLACE'))
     expect(useBlueprintTool.getState().open).toBe(true)
     const status = under(tiles(m)[0]!, (n) => n.props.role === 'status')[0]!
     expect(textOf(status)).toBe('Finish or cancel what is lined up first.')
@@ -200,7 +200,7 @@ describe('the BLUEPRINT tool\'s first page', () => {
     useBlueprints.setState({ owner: me, cards: [tool], toys: [] })
     const m = await mount(createElement(BlueprintLanding, { onCreate: () => {} }))
     expect(under(tiles(m)[0]!, (n) => n.props.className === 'bp-item-tab')).toHaveLength(1)
-    expect(under(tiles(m)[0]!, (n) => n.type === 'button').map(textOf).filter(Boolean)).toEqual(['DEPLOY', 'PUT IN A CHEST'])
+    expect(under(tiles(m)[0]!, (n) => n.type === 'button').map(textOf).filter(Boolean)).toEqual(['PLACE', 'PUT IN A CHEST'])
     await m.unmount()
   })
 

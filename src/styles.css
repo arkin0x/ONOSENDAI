@@ -4724,7 +4724,7 @@ select.avatars__input option:checked {
      breathes in the other corner, over the menu button, so it never moves
      the ball. */
   /* Computed here, not on :root, so the TERRAIN lift and the chain strip's lift (set on .app) count. */
-  bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--walkside-h) + var(--routeov-gap));
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px) + var(--walkside-h) + var(--routeov-gap));
   z-index: 100;
   width: 112px;
   height: 112px;
@@ -12771,7 +12771,8 @@ a.feed__act { text-decoration: none; }
 .walkside {
   position: fixed;
   right: var(--controls-right);
-  bottom: calc(var(--walkside-bottom) + var(--walkside-lift));
+  /* --air-raise: MAIN lifts JUMP and DOWN clear of the ghost block's distance where it must (0 elsewhere). */
+  bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px));
   z-index: 103;
   width: var(--walkside-width);
   height: var(--walkside-h);
@@ -12863,7 +12864,7 @@ a.feed__act { text-decoration: none; }
 @media (max-height: 520px) {
   .orbsquare.walklook {
     right: calc(var(--controls-right) + var(--walkside-width) + var(--routeov-gap));
-    bottom: max(calc(50% + 18px), calc(var(--walkside-bottom) + var(--walkside-lift)));
+    bottom: max(calc(50% + 18px), calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px)));
   }
 }
 
@@ -18741,6 +18742,8 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
    hotbar to clear. */
 @media (hover: hover) and (pointer: fine) {
   .app:has(.terrainview .terraindock--touch) { --walkside-bottom: calc(var(--tools-bottom) + 4px); }
+  /* DOWN already stands over the distance here, which keeps its place under it: neither moves for the hotbar's row. */
+  .app:has(.terrainview .terraindock--touch) { --air-room: -1px; --air-raise: 0px; }
   .app:has(.terrainview .terraindock--touch) .touchpad--mode-walk { bottom: var(--walkside-bottom); }
   .app:has(.terrainview .terraindock--touch) .terrain-tools { translate: calc(-1 * var(--hud-shift-r)) 0; }
   /* The ghost block's distance stays under DOWN in a short window too: the phone-on-its-side place on the hotbar's row
@@ -18769,6 +18772,14 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   --dock-top: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)));
   /* The right thumb's column stands 8px over the hotbar. JUMP, DOWN and the stick keep v2's own --walkside-bottom. */
   --tools-bottom: calc(var(--dock-top) + 8px);
+  /* The ghost block's distance (owner, 2026-12-05: "move the air placement button down to the hotbar row and leave the
+     jump/down buttons where they are. if you cant move the air placement down to the hotbar level, then move the
+     jump/down buttons up so they dont overlap"): the room right of the hotbar, past an 8px gap, for its 132px up to DOWN's
+     right edge (the menu's right column moves JUMP and DOWN, its centre the hotbar). 50vw is the hotbar's 50%: the page
+     never scrolls. clamp(0px, 1000 * x, y) is 0 while x is negative, else y. */
+  --air-room: calc(50vw - var(--controls-right) - var(--hud-shift-r) - var(--dock-w) / 2 - var(--hud-skew) - 8px - 132px + 0.5px);
+  /* No room: JUMP and DOWN rise just enough that DOWN stands 8px over the distance, which keeps its place under them. */
+  --air-raise: clamp(0px, -1000 * var(--air-room), var(--tools-bottom) + 44px + 8px - var(--walkside-bottom) - var(--walkside-lift) - var(--gravity-h) - var(--arc-gap));
 }
 @media (hover: hover) and (pointer: fine) {
   .app:has(.terrainview) {
@@ -18969,17 +18980,13 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   --air-w: max(var(--walkside-width), 132px);
   grid-area: auto;
   position: absolute;
-  left: calc(100% + 8px + (var(--walkside-width) - var(--air-w)) / 2);
-  bottom: 0;
+  /* With room on the hotbar's row: there, its bottom the hotbar's, its right edge DOWN's. */
+  left: calc(100% + 8px + (var(--walkside-width) - var(--air-w)) / 2 - clamp(0px, 1000 * var(--air-room), (var(--air-w) - var(--walkside-width)) / 2));
+  bottom: calc(-1 * clamp(0px, 1000 * var(--air-room), var(--tools-bottom) - var(--hotbar-bottom)));
   width: var(--air-w);
   height: 44px;
 }
 .app:has(.terrainview) .terrain-tools .terrain-air { width: 100%; grid-template-columns: repeat(3, 1fr); }
-/* A phone on its side: JUMP and DOWN stand lower beside a shorter column, and the hotbar stops well short of them, so the
-   distance sits on the hotbar's own row, right of it, its bottom the hotbar's, clear under DOWN. */
-@media (max-height: 520px) {
-  .app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air { bottom: calc(var(--hotbar-bottom) - var(--tools-bottom)); }
-}
 .app:has(.terrainview) .terrain-tools .terrain-act {
   width: var(--col-w);
   flex-direction: column;

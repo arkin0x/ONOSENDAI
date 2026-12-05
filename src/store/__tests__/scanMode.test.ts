@@ -196,50 +196,54 @@ describe('the height', () => {
     expect(scanOrbSats(true, true, 32)).toBeNull()
   })
 
-  it('renders the keys inside their buttons in the Controls pad\'s style (. up, , down, SPACE in SCAN, HOSAKA\'s range too) and the status words (arkinox, 2026-11-15: "i wanted them like the keyboard hints in the Controls pad")', () => {
+  it('prints each key on its button as VIEW\'s row prints keys (, down, . up, SPACE on SCAN; a mouse only), none while the key does nothing, and the status words (arkinox, 2026-11-15: "i wanted them like the keyboard hints in the Controls pad")', () => {
     const html = (): string => renderToString(createElement(ScanControls))
-    /** Each button's inner HTML, by its aria-label's start, and the key hint inside it. */
+    /** Each button's inner HTML, by its aria-label's start, and the key printed inside it. */
     const button = (out: string, label: RegExp): string => {
       const m = [...out.matchAll(/<button([^>]*)>(.*?)<\/button>/g)].find(([, attrs]) => label.test(/aria-label="([^"]*)"/.exec(attrs)?.[1] ?? ''))
       return m?.[2] ?? ''
     }
-    const hint = (inner: string): { cls: string; key: string } | null => {
-      const m = /<span class="(touchpad__keyhint[^"]*)" aria-hidden="true">([^<]*)<\/span>/.exec(inner)
-      return m ? { cls: m[1], key: m[2] } : null
-    }
+    const key = (inner: string): string | null => /<kbd class="terrain-key terrain-key--desktop">([^<]*)<\/kbd>/.exec(inner)?.[1] ?? null
     SC().enter()
     SC().setHeight(13)
     let out = html()
-    expect(hint(button(out, /^Raise/))).toEqual({ cls: 'touchpad__keyhint is-mark', key: '.' })
-    expect(hint(button(out, /^Lower/))).toEqual({ cls: 'touchpad__keyhint is-mark', key: ',' })
-    expect(hint(button(out, /^Scan$/))).toEqual({ cls: 'touchpad__keyhint', key: 'SPACE' })
-    // One hint each, all inside a button: the old labels outside them are gone.
-    expect(out.match(/touchpad__keyhint/g)).toHaveLength(3)
-    expect(out.replace(/<button[^>]*>.*?<\/button>/g, '')).not.toContain('touchpad__keyhint')
-    expect(out).not.toMatch(/flyorb__key|scanorbs__hint/)
+    expect(key(button(out, /^Raise/))).toBe('.')
+    expect(key(button(out, /^Lower/))).toBe(',')
+    expect(key(button(out, /^Scan$/))).toBe('SPACE')
+    // One key each, all inside a button, all a mouse's only (a touch screen hides terrain-key--desktop).
+    expect(out.match(/<kbd/g)).toHaveLength(3)
+    expect(out.replace(/<button[^>]*>.*?<\/button>/g, '')).not.toContain('<kbd')
+    expect(out).not.toMatch(/touchpad__keyhint|flyorb|scanorbs__hint/)
     expect(out).toContain('>UNKNOWN<')
-    // At the bottom, down does nothing: its hint stays in place, unseen.
+    // The house chamfer on every button and on the height.
+    expect(out.match(/class="scanorbs__step[^"]* chamfered"/g)).toHaveLength(2)
+    expect(out).toMatch(/class="scanorbs__value chamfered"/)
+    expect(out).toMatch(/class="scanorb chamfered"/)
+    // Down, the height, up, SCAN: , and . in the keyboard's order.
+    expect(out.indexOf('Lower the scan height')).toBeLessThan(out.indexOf('scanorbs__value'))
+    expect(out.indexOf('scanorbs__value')).toBeLessThan(out.indexOf('Raise the scan height'))
+    expect(out.indexOf('Raise the scan height')).toBeLessThan(out.indexOf('class="scanorb '))
+    // At the bottom, down does nothing: no key on it.
     SC().setHeight(SCAN_MIN_HEIGHT)
-    expect(hint(button(html(), /^Lower/))?.cls).toBe('touchpad__keyhint is-mark is-off')
-    // A HOSAKA height: HOSAKA under the height, the price on the button with SPACE under it in the orb.
+    expect(key(button(html(), /^Lower/))).toBeNull()
+    // A HOSAKA height: HOSAKA under the height, the price on the button with SPACE on it.
     cloudOn()
     SC().setHeight(22)
     out = html()
     expect(out).toContain('>HOSAKA<')
     const orb = button(out, /^Scan for/)
     expect(orb).toMatch(/scanorb__word[^>]*>SCAN<.*scanorb__sats[^>]*>21 SATS<.*>SPACE</)
-    expect(hint(orb)).toEqual({ cls: 'touchpad__keyhint', key: 'SPACE' })
-    // No price yet: the orb is disabled and Space does nothing, so SPACE is unseen.
+    // No price yet: the button is disabled and Space does nothing, so no SPACE.
     const limits = S().cloud
     useCyberspace.setState({ cloud: { ...limits, provider: null } })
-    expect(hint(button(html(), /^Scan$/))?.cls).toBe('touchpad__keyhint is-off')
+    expect(key(button(html(), /^Scan$/))).toBeNull()
     useCyberspace.setState({ cloud: limits })
     expect(out).not.toMatch(/>(DEVICE|HOSAKA) MAX</)
-    // At the top: why up stops, on the label's last line; up's . unseen.
+    // At the top: why up stops, on the label's last line; no . on up.
     SC().setHeight(30)
     out = html()
     expect(out).toMatch(/<span class="scanorbs__max">HOSAKA MAX<\/span><\/span>/)
-    expect(hint(button(out, /^Raise/))?.cls).toBe('touchpad__keyhint is-mark is-off')
+    expect(key(button(out, /^Raise/))).toBeNull()
     cloudOn(false)
     SC().setHeight(99)
     expect(html()).toMatch(/<span class="scanorbs__max">DEVICE MAX<\/span>/)
@@ -277,7 +281,7 @@ describe('the height', () => {
     const row = (out: string): string => out.slice(0, out.indexOf('<div class="scanorbs__line'))
       // What changes inside them (the words, the disabled state, the orb's own look) is not where they are.
       .replace(/>[^<]*</g, '><').replace(/ (disabled|title|aria-label)="[^"]*"/g, '').replace(/ disabled=""/g, '')
-      .replace(/class="flyorb scanorb[^"]*"/g, 'class="flyorb scanorb"').replace(/ is-off/g, '')
+      .replace(/class="scanorb chamfered[^"]*"/g, 'class="scanorb chamfered"').replace(/<kbd[^>]*><\/kbd>/g, '')
       .replace(/<span class="scanorbs__tag"><\/span>/g, '').replace(/<span class="scanorb__sats"><\/span>/g, '')
     SC().enter()
     cloudOn(true, 'ask')
@@ -308,10 +312,10 @@ describe('the height', () => {
     useScan.setState({ result: { kind: 'failed', height: 13, message: 'HOSAKA could not take the job right now because its queue is full. Try again in a few minutes or scan a lower height here.' } })
     states.error = html()
     useScan.setState({ result: null })
-    // While a scan runs, Space does nothing (X cancels): SPACE in the orb is unseen; idle and armed, seen.
-    const orbHint = (out: string): string => /<button[^>]*class="flyorb scanorb[^"]*"[^>]*>.*?<span class="(touchpad__keyhint[^"]*)"/.exec(out)?.[1] ?? ''
-    for (const k of ['scanning', 'asking', 'hosaka']) expect(orbHint(states[k])).toBe('touchpad__keyhint is-off')
-    for (const k of ['idle', 'confirm', 'result']) expect(orbHint(states[k])).toBe('touchpad__keyhint')
+    // While a scan runs, Space does nothing (X cancels): no SPACE on the button; idle and armed, SPACE.
+    const orbKey = (out: string): boolean => /<button[^>]*class="scanorb chamfered[^"]*"[^>]*>(?:(?!<\/button>).)*<kbd[^>]*>SPACE<\/kbd>/.test(out)
+    for (const k of ['scanning', 'asking', 'hosaka']) expect(orbKey(states[k]), k).toBe(false)
+    for (const k of ['idle', 'confirm', 'result']) expect(orbKey(states[k]), k).toBe(true)
     // One slot in every state, the same element, empty or not.
     for (const out of Object.values(states)) expect(slot(out).count).toBe(1)
     expect(slot(states.idle).text).toBe('')
@@ -333,9 +337,11 @@ describe('the height', () => {
     const line = rule('.scanorbs__line')
     expect(line).toMatch(/\bheight:\s*var\(--scanorbs-line-h\)/)
     expect(line).not.toMatch(/min-height|max-height/)
-    expect(line).toMatch(/flex:\s*0 0 auto/)
     const lineH = Number(/line-height:\s*(\d+)px/.exec(line)?.[1])
     expect(px('scanorbs-line-h')).toBe(3 * lineH)
+    // On NUDGE's row, inside its 44px.
+    expect(line).toMatch(/position:\s*absolute/)
+    expect(px('scanorbs-line-h')).toBeLessThanOrEqual(44)
     expect(css).toMatch(/\.scanorbs__line > span:first-child \{[^}]*line-clamp: 3/)
     // Two lines over the bar: two lines, the gap and the bar fit the same room.
     expect(css).toMatch(/\.scanorbs__line\.has-bar > span:first-child \{[^}]*line-clamp: 2/)
@@ -345,43 +351,31 @@ describe('the height', () => {
     expect(bar).toBeGreaterThan(0)
     expect(2 * lineH + gap + bar).toBeLessThanOrEqual(px('scanorbs-line-h'))
     // The empty room takes no taps: they reach the scene, as before it was kept.
-    expect(css).toMatch(/\.flyorbs\.scanorbs \{ pointer-events: none; \}/)
+    expect(rule('.scanorbs')).toMatch(/pointer-events: none;/)
     expect(css).toMatch(/\.scanorbs__line:not\(:empty\)[^{]*\{ pointer-events: auto; \}/)
-    const value = rule('.scanorbs__value')
-    expect(value).toMatch(/\bheight:\s*var\(--scanorbs-value-h\)/)
-    expect(value).not.toMatch(/min-height/)
-    // SCAN HEIGHT, two tag lines and the max line fit the label's room.
+    // SCAN HEIGHT, the tag line and the max line fit the band (44px at the least).
+    expect(rule('.scanorbs')).toMatch(/\bheight:\s*max\(44px,/)
     const bLine = Number(/\.scanorbs__value b \{[^}]*line-height:\s*(\d+)px/.exec(css)?.[1])
     const tagLine = Number(/\.scanorbs__tag \{[^}]*line-height:\s*(\d+)px/.exec(css)?.[1])
-    const maxRule = rule('.scanorbs__max')
-    const maxLine = Number(/\bheight:\s*(\d+)px/.exec(maxRule)?.[1])
+    const maxLine = Number(/\bheight:\s*(\d+)px/.exec(rule('.scanorbs__max'))?.[1])
     expect(maxLine).toBeGreaterThan(0)
-    expect(maxRule).toMatch(/margin-top:\s*auto/)
-    expect(bLine + 2 * tagLine + maxLine).toBeLessThanOrEqual(px('scanorbs-value-h'))
+    expect(bLine + tagLine + maxLine).toBeLessThanOrEqual(44)
     // The max line is always there, empty or not, the last thing in the label.
     for (const out of Object.values(states)) expect(out.match(/<span class="scanorbs__max">[^<]*<\/span><\/span>/g)).toHaveLength(1)
-    // The open chat starts past the dock's own width, read from the same numbers.
-    const width = /--scanorbs-w:\s*calc\(([^;]*)\);/.exec(css)?.[1] ?? ''
-    for (const part of ['--scanorbs-col', '--scanorbs-gap', '--menu-size']) expect(width).toContain(`var(${part})`)
   })
 
-  it('keeps the old words out of SCAN\'s code, and its key hints the pad\'s own, restyled nowhere', () => {
+  it('keeps the old words out of SCAN\'s code, and its keys the row\'s own', () => {
     const src = readFileSync(join(process.cwd(), 'src/hud/ScanControls.tsx'), 'utf8')
     // The code, its comments left out (they quote the owner's words about the old ones).
     const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
     expect(code).not.toMatch(/\b(FREE|HELD|INSTANT)\b/)
     const css = readFileSync(join(process.cwd(), 'src/styles.css'), 'utf8')
-    // SCAN only hides a hint whose key does nothing, and sizes up a lone . or , (a speck at 6px):
-    // font, colour, opacity and place are the pad's, and SPACE's size too.
-    const scanHintRules = [...css.matchAll(/\n([^{}\n]*touchpad__keyhint[^{}\n]*)\{([^}]*)\}/g)].filter(([, sel]) => /scan/.test(sel))
-    expect(scanHintRules.map(([, sel, body]) => [sel.trim(), body.trim()])).toEqual([
-      ['.scanorbs .touchpad__keyhint.is-off', 'visibility: hidden;'],
-      ['.scanorbs .touchpad__keyhint.is-mark', 'font-size: 18px; font-weight: 700;'],
-    ])
-    // The buttons hold them as the pad's keys do: positioned, so the hint sits at their bottom edge.
-    expect(css).toMatch(/\n\.scanorbs__step \{[^}]*position:\s*relative/)
-    expect(css).toMatch(/\n\.flyorb \{[^}]*position:\s*relative/)
-    expect(css).not.toMatch(/scanorbs__hint|\.scanorbs \.flyorb__key/)
+    // The keys are the row's own boxed keys (terrain/TerrainKey.tsx), styled and hidden on a touch screen with
+    // NUDGE's and the visor's, in the corner of a positioned button.
+    expect(css).not.toMatch(/scanorbs[^{}]*touchpad__keyhint|scanorbs__hint|\.scanorbs \.flyorb__key/)
+    expect(css).toMatch(/:is\(\.touchops--viewdock, \.nudgebtn, \.scanvisor, \.viewstar, \.scanorbs\) \.terrain-key \{/)
+    expect(css).toMatch(/:is\(\.touchops--viewdock, \.nudgebtn, \.scanvisor, \.viewstar, \.scanorbs\) \.terrain-key--desktop \{ display: none; \}/)
+    expect(css).toMatch(/\n\.scanorb \{[^}]*position:\s*relative|\n\.scanorbs__step,\n\.scanorb \{[^}]*position:\s*relative/)
   })
 })
 

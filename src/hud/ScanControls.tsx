@@ -8,12 +8,9 @@
  * Maybe that button is to the right of the height up and down buttons that
  * are styled like the view fly buttons and it says scan."
  *
- * Where VIEW's fly buttons stand (and in their dock, `.flyorbs`, so every
- * rule that moves them moves these too: the HOSAKA mark, a phone on its
- * side, the chat): the workshop rail's up, value and down (workshop/shell/
- * Rail.tsx), reading SCAN HEIGHT and the height, and to their right a glass
- * orb like the fly buttons, in purple, that says SCAN, over a faint watermark
- * of concentric cubes. Under the height (arkinox, 2026-11-15: "Can you make
+ * They stood first where VIEW's fly buttons stood: the workshop rail's up,
+ * value and down, reading SCAN HEIGHT and the height, and a SCAN button
+ * beside them. Under the height (arkinox, 2026-11-15: "Can you make
  * them say a time estimate in white text for how long that height will take
  * to scan?", then: never FREE or HELD): UNKNOWN and how long this device
  * takes, from its benchmark (store/useScan.ts scanSeconds); COMPLETE for a
@@ -21,14 +18,11 @@
  * above the device max, the price on the SCAN button. At the top of the
  * range, DEVICE MAX or HOSAKA MAX on a line of its own under those, kept
  * when empty, so it coming never moves a thing. The words are white with a
- * dark edge, readable over the brightest scene. The keys are inside their
- * buttons as the Controls pad prints them (arkinox, 2026-11-15: "the scan
- * keyboard hints - i wanted them like the keyboard hints in the Controls
- * pad"): the pad's own `.touchpad__keyhint` (TouchControls.tsx), tiny and
- * dim at the bottom centre, . in up, , in down (a size up, or a lone mark
- * is a speck), SPACE in the SCAN orb (the word the pad prints for WALK's
- * jump), and unseen while the key does nothing. While a scan runs the orb
- * is CANCEL and a line centred under the height says how far along it is;
+ * dark edge, readable over the brightest scene. Every key is printed on
+ * its button (arkinox, 2026-11-15: "the scan keyboard hints - i wanted them
+ * like the keyboard hints in the Controls pad"): , on down, . on up, SPACE
+ * on SCAN, and none while the key does nothing. While a scan runs the button
+ * is CANCEL and the status line says how far along it is;
  * then what it found. That line has its room kept in every state, as tall as
  * its longest (three lines), so it showing or going never moves a button
  * (arkinox, 2026-11-15: "I don't like the layout jump here. 'press again to
@@ -38,11 +32,26 @@
  * (store/useScan.ts scanSpace); the line says only PRESS AGAIN TO PAY, the
  * price being on the button already. A HOSAKA scan paid for has no CANCEL:
  * it finishes, and the key is held as bought.
+ *
+ * Where they stand now (owner, 2026-12-05: "scan height adjustment buttons
+ * are missing..."): on VIEW's row, in the hotbar's place. #1109 put VIEW on
+ * MAIN's frame and moved the fly buttons' dock (.flyorbs, which these wore)
+ * onto NUDGE's row, hidden on a touch screen and under 700px wide, so on a
+ * phone or a foldable SCAN had no height and no SCAN button at all, and with
+ * a mouse the old column stood over the row. The hotbar stands down while
+ * SCAN is on (terrain/Hotbar.tsx ViewHotbar), so its band is free and the
+ * same size at every width: down, the height, up, and the SCAN button under
+ * the SCAN visor, on the row's columns, so turning SCAN on or off moves
+ * nothing. The status line stands on NUDGE's row between GOAL and the visor
+ * (the fly buttons are not shown in SCAN), the pay terms between the two
+ * rows. The house chamfer; the keys printed as the row prints them (boxed,
+ * in the corner, with a mouse only), and only while the key does something.
  */
 
 import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { PayTerms } from './ui/PayTerms'
+import { Key } from '../terrain/TerrainKey'
 import { useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
 import { useSecrets } from '../store/useSecrets'
@@ -126,17 +135,6 @@ export function scanPercent(job: ScanJob | null, now: number): number | null {
 }
 
 /**
- * A button's keyboard key, the Controls pad's way (TouchControls.tsx
- * PadKey.keyHint): its class, so the two are one style. Kept in place,
- * unseen, while the key does nothing.
- */
-function KeyHint({ keyName, off }: { keyName: string; off: boolean }): JSX.Element {
-  // A lone . or , a size up (styles.css): at the pad's size it is a speck.
-  const mark = keyName === '.' || keyName === ','
-  return <span className={`touchpad__keyhint${mark ? ' is-mark' : ''}${off ? ' is-off' : ''}`} aria-hidden>{keyName}</span>
-}
-
-/**
  * Only in SCAN: a thin gate, so the controls' subscriptions (the cursor, the
  * keys, the cloud) cost nothing in the other modes.
  */
@@ -203,72 +201,70 @@ function ScanDock(): JSX.Element {
   const orbSats = scanOrbSats(cloud, job !== null, price)
   const s = useScan.getState
 
+  const downOff = job !== null || height <= SCAN_MIN_HEIGHT
+  const upOff = job !== null || height >= range.top
+
   return (
-    <div className="flyorbs scanorbs" role="group" aria-label="Scan">
-      <div className="scanorbs__row">
-        <div className="scanorbs__stepper" role="group" aria-label="Scan height">
-          <button className="scanorbs__step" {...bind(() => s().stepHeight(1))} disabled={job !== null || height >= range.top} title={height < range.top ? 'Raise the scan height (.)' : range.cloud ? 'The highest height HOSAKA scans' : 'This device\'s max. Turn HOSAKA on to scan higher'} aria-label="Raise the scan height">
-            <ChevronUp size={18} strokeWidth={2.25} aria-hidden />
-            <KeyHint keyName="." off={job !== null || height >= range.top} />
-          </button>
-          <span className="scanorbs__value" title={scanTag(height, range, held, seconds)}>
-            <b>SCAN HEIGHT {height}</b>
-            {/* A line each, so the dock stays as narrow as SCAN HEIGHT and the orb never moves. */}
-            {scanTagLines(height, range, held, seconds).map((words) => (
-              <span key={words} className="scanorbs__tag">{words}</span>
-            ))}
-            {/* At the top, why up stops. Its line is kept when empty, so it coming never moves a thing. */}
-            <span className="scanorbs__max">{height >= range.top && !job ? (range.cloud ? 'HOSAKA MAX' : 'DEVICE MAX') : ''}</span>
-          </span>
-          <button className="scanorbs__step" {...bind(() => s().stepHeight(-1))} disabled={job !== null || height <= SCAN_MIN_HEIGHT} title="Lower the scan height (,)" aria-label="Lower the scan height">
-            <ChevronDown size={18} strokeWidth={2.25} aria-hidden />
-            <KeyHint keyName="," off={job !== null || height <= SCAN_MIN_HEIGHT} />
-          </button>
-        </div>
-        <div className="scanorbs__go">
-          {/* A click, not a press: a touch that only starts on the orb never pays. */}
-          <button
-            className={`flyorb scanorb${job ? ' is-busy' : ''}${cloud && !job ? ' is-hosaka' : ''}${armed ? ' is-armed' : ''}`}
-            disabled={goDisabled}
-            title={job ? (cancellable ? 'Cancel the scan (X)' : 'HOSAKA is on it. The key lands in your keyring when it is done')
-              : armed ? `Press again to pay ${confirm.sats} sats to HOSAKA for this cube (Space)`
-              : cloud ? (price === null ? 'HOSAKA has not given a price for this height yet' : `Scan the purple cube. HOSAKA computes it for ${price} sats${seconds === null ? '' : `, in ${scanTime(seconds).toLowerCase()}`}. With Space, press twice to pay`)
-              : 'Scan the purple cube for hidden things (Space)'}
-            aria-label={job ? (cancellable ? 'Cancel the scan' : 'HOSAKA is scanning') : armed ? `Confirm: pay ${confirm.sats} sats` : cloud && price !== null ? `Scan for ${price} sats` : 'Scan'}
-            {...noCallout}
-            onPointerDown={(e) => e.stopPropagation()}
-            // Space or Enter on the focused orb are Space in SCAN: never one press to pay,
-            // never again while held (store/useScan.ts scanSpace), and no click after.
-            onKeyDown={(e) => {
-              if (e.key !== ' ' && e.key !== 'Enter') return
-              e.preventDefault()
-              e.stopPropagation()
-              if (job) { if (!e.repeat) s().cancel() } else scanSpace(e.repeat)
-            }}
-            onKeyUp={(e) => { if (e.key === ' ') e.preventDefault() }}
-            onClick={(e) => {
-              e.stopPropagation()
-              if (job) s().cancel()
-              // A click with no pointer (a screen reader's) asks twice too, as Space does.
-              else if (!goDisabled) void s().start({ route, sats: cloud ? price : undefined, confirmFirst: e.detail === 0 })
-            }}
-          >
-            <span className="scanorb__word">{word}</span>
-            {orbSats && <span className="scanorb__sats">{orbSats}</span>}
-            {/* Space does nothing while a scan runs (X cancels) or where the orb is disabled. */}
-            <KeyHint keyName="SPACE" off={job !== null || goDisabled} />
-          </button>
-        </div>
-      </div>
-      {/* Always here, at one height (the longest line's), empty or not: the row above never moves. */}
+    <div className="scanorbs" role="group" aria-label="Scan">
+      {/* Down, the height, up: , and . in that order, as on the keyboard. */}
+      <button className="scanorbs__step scanorbs__step--down chamfered" {...bind(() => s().stepHeight(-1))} disabled={downOff} title="Lower the scan height (,)" aria-label="Lower the scan height">
+        <ChevronDown size={18} strokeWidth={2.25} aria-hidden />
+        {!downOff && <Key desktop>,</Key>}
+      </button>
+      <span className="scanorbs__value chamfered" title={scanTag(height, range, held, seconds)}>
+        <b>SCAN HEIGHT {height}</b>
+        {/* One line under the height: UNKNOWN and the time, COMPLETE, or HOSAKA. */}
+        <span className="scanorbs__tags">
+          {scanTagLines(height, range, held, seconds).map((words) => (
+            <span key={words} className="scanorbs__tag">{words}</span>
+          ))}
+        </span>
+        {/* At the top, why up stops. Its line is kept when empty, so it coming never moves a thing. */}
+        <span className="scanorbs__max">{height >= range.top && !job ? (range.cloud ? 'HOSAKA MAX' : 'DEVICE MAX') : ''}</span>
+      </span>
+      <button className="scanorbs__step scanorbs__step--up chamfered" {...bind(() => s().stepHeight(1))} disabled={upOff} title={height < range.top ? 'Raise the scan height (.)' : range.cloud ? 'The highest height HOSAKA scans' : 'This device\'s max. Turn HOSAKA on to scan higher'} aria-label="Raise the scan height">
+        <ChevronUp size={18} strokeWidth={2.25} aria-hidden />
+        {!upOff && <Key desktop>.</Key>}
+      </button>
+      {/* A click, not a press: a touch that only starts on it never pays. */}
+      <button
+        className={`scanorb chamfered${job ? ' is-busy' : ''}${cloud && !job ? ' is-hosaka' : ''}${armed ? ' is-armed' : ''}`}
+        disabled={goDisabled}
+        title={job ? (cancellable ? 'Cancel the scan (X)' : 'HOSAKA is on it. The key lands in your keyring when it is done')
+          : armed ? `Press again to pay ${confirm.sats} sats to HOSAKA for this cube (Space)`
+          : cloud ? (price === null ? 'HOSAKA has not given a price for this height yet' : `Scan the purple cube. HOSAKA computes it for ${price} sats${seconds === null ? '' : `, in ${scanTime(seconds).toLowerCase()}`}. With Space, press twice to pay`)
+          : 'Scan the purple cube for hidden things (Space)'}
+        aria-label={job ? (cancellable ? 'Cancel the scan' : 'HOSAKA is scanning') : armed ? `Confirm: pay ${confirm.sats} sats` : cloud && price !== null ? `Scan for ${price} sats` : 'Scan'}
+        {...noCallout}
+        onPointerDown={(e) => e.stopPropagation()}
+        // Space or Enter on the focused button are Space in SCAN: never one press to pay,
+        // never again while held (store/useScan.ts scanSpace), and no click after.
+        onKeyDown={(e) => {
+          if (e.key !== ' ' && e.key !== 'Enter') return
+          e.preventDefault()
+          e.stopPropagation()
+          if (job) { if (!e.repeat) s().cancel() } else scanSpace(e.repeat)
+        }}
+        onKeyUp={(e) => { if (e.key === ' ') e.preventDefault() }}
+        onClick={(e) => {
+          e.stopPropagation()
+          if (job) s().cancel()
+          // A click with no pointer (a screen reader's) asks twice too, as Space does.
+          else if (!goDisabled) void s().start({ route, sats: cloud ? price : undefined, confirmFirst: e.detail === 0 })
+        }}
+      >
+        <span className="scanorb__word">{word}</span>
+        {orbSats && <span className="scanorb__sats">{orbSats}</span>}
+        {/* Space does nothing while a scan runs (X cancels) or where the button is disabled. */}
+        {!job && !goDisabled && <Key desktop>SPACE</Key>}
+      </button>
+      {/* On NUDGE's row between GOAL and SCAN, always there at one height, empty or not: nothing moves. */}
       <div className={`scanorbs__line${line && result?.kind === 'failed' && !job && !armed ? ' is-error' : ''}${line && percent !== null ? ' has-bar' : ''}`} role="status" title={line ?? undefined}>
         {line && <span>{line}</span>}
         {line && percent !== null && <span className="scanorbs__bar" aria-hidden><span style={{ width: `${percent}%` }} /></span>}
       </div>
-      {/* The pay terms while the orb sells a HOSAKA scan. Its room is there
-          whenever HOSAKA scans at all, empty or not, as the line's is, so
-          stepping across the device max moves nothing; with HOSAKA off the
-          dock is as it was. */}
+      {/* The pay terms while the button sells a HOSAKA scan, over the controls. Its room is there whenever HOSAKA
+          scans at all, empty or not, so stepping across the device max moves nothing. */}
       {range.cloud && <div className="scanorbs__terms">{cloud && <PayTerms scene />}</div>}
     </div>
   )

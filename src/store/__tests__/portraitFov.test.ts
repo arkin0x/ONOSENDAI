@@ -8,8 +8,8 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
-  PORTRAIT_FOV_MAX, PORTRAIT_FOV_MIN, PORTRAIT_FOV_PREFIX, acrossFor, lensFov, parseAcross, portraitAcross,
-  resetPortraitFov, setPortraitAcross, storedAcrossFor, urlAcross,
+  PORTRAIT_FOV_FLOOR, PORTRAIT_FOV_MAX, PORTRAIT_FOV_MIN, PORTRAIT_FOV_PREFIX, acrossFor, acrossRange, lensFov, parseAcross, portraitAcross,
+  realAngles, resetPortraitFov, setPortraitAcross, storedAcrossFor, uprightOf, urlAcross,
 } from '../portraitFov'
 import { kvGet, movesToKv } from '../../lib/kvStore'
 import { useCyberspace } from '../useCyberspace'
@@ -78,9 +78,9 @@ describe('the setting, kept per identity', () => {
     expect(kvGet(PORTRAIT_FOV_PREFIX + ALICE)).toBe('default')
   })
 
-  it('holds a choice to the slider\'s ends and whole degrees', () => {
+  it('holds a choice to the kept ends and whole degrees', () => {
     setPortraitAcross(5)
-    expect(portraitAcross()).toBe(PORTRAIT_FOV_MIN)
+    expect(portraitAcross()).toBe(PORTRAIT_FOV_FLOOR)
     setPortraitAcross(300)
     expect(portraitAcross()).toBe(PORTRAIT_FOV_MAX)
     setPortraitAcross(61.6)
@@ -97,7 +97,7 @@ describe('the setting, kept per identity', () => {
 describe('?fov=NN', () => {
   it('reads the angle across from the address, held to the slider\'s ends', () => {
     expect(urlAcross('?fov=60')).toBe(60)
-    expect(urlAcross('?tv=1&fov=10')).toBe(PORTRAIT_FOV_MIN)
+    expect(urlAcross('?tv=1&fov=3')).toBe(PORTRAIT_FOV_FLOOR)
     expect(urlAcross('?fov=500')).toBe(PORTRAIT_FOV_MAX)
     expect(urlAcross('?fov=wide')).toBeNull()
     expect(urlAcross('')).toBeNull()
@@ -155,6 +155,56 @@ describe('the camera angle it makes (lensFov)', () => {
       const v = lensFov(a, aspect, false)
       expect(v).toBeGreaterThanOrEqual(FOV_VERTICAL_MIN)
       expect(v).toBeLessThanOrEqual(FOV_VERTICAL_MAX)
+    }
+  })
+})
+
+describe('the slider\'s range on this screen (acrossRange) and the angle the camera really gets (realAngles)', () => {
+  const TALL_PHONE = uprightOf(412, 915)
+  const NEAR_SQUARE = uprightOf(800, 900)
+
+  it('stops on a 412 by 915 phone where the widest vertical angle does: 76 across, not 100', () => {
+    expect(acrossRange(TALL_PHONE)).toEqual({ min: PORTRAIT_FOV_MIN, max: 76 })
+    expect(acrossFov(FOV_VERTICAL_MAX, TALL_PHONE)).toBeCloseTo(76, 0)
+  })
+
+  it('starts on a near-square upright screen where the narrowest vertical angle does: 31 across, not 25', () => {
+    expect(acrossRange(NEAR_SQUARE)).toEqual({ min: 31, max: PORTRAIT_FOV_MAX })
+  })
+
+  it('starts at today\'s look on a screen so narrow that it is under 25 across, so the thumb and the number agree', () => {
+    const cover = uprightOf(904, 2316)
+    expect(acrossRange(cover).min).toBe(realAngles(null, cover).across)
+    expect(acrossRange(cover).min).toBeLessThan(PORTRAIT_FOV_MIN)
+  })
+
+  it('reads the screen upright whichever way it is held, and a phone shape when the size is unknown', () => {
+    expect(uprightOf(915, 412)).toBe(uprightOf(412, 915))
+    expect(uprightOf(0, 800)).toBeCloseTo(9 / 19.5, 9)
+  })
+
+  it('always holds today\'s look inside the range', () => {
+    for (const upright of [0.2, TALL_PHONE, 0.625, NEAR_SQUARE, 1]) {
+      const { min, max } = acrossRange(upright)
+      const today = realAngles(null, upright).across
+      expect(min).toBeLessThanOrEqual(today)
+      expect(max).toBeGreaterThanOrEqual(today)
+      expect(realAngles(null, upright).tall).toBe(FOV)
+    }
+  })
+
+  it('shows the angle across the camera got, not the one asked for, when the screen cannot show it', () => {
+    expect(realAngles(100, TALL_PHONE)).toEqual({ across: 76, tall: FOV_VERTICAL_MAX })
+    expect(realAngles(25, NEAR_SQUARE)).toEqual({ across: 31, tall: FOV_VERTICAL_MIN })
+  })
+
+  it('has no dead stretch: every stop on the slider is an angle the camera really gets', () => {
+    for (const upright of [0.2, TALL_PHONE, 0.5625, 0.625, 0.75, NEAR_SQUARE, 0.99]) {
+      const { min, max } = acrossRange(upright)
+      for (let a = min; a <= max; a++) {
+        expect(realAngles(a, upright).across).toBe(a)
+        expect(acrossFov(lensFov(a, upright, false), upright)).toBeCloseTo(a, 0)
+      }
     }
   })
 })

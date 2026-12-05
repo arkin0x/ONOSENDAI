@@ -1,8 +1,9 @@
 /**
  * portraitFovSetting.test.tsx: the Settings row for Field of view (portrait)
- * (hud/PortraitFovSetting.tsx): its words, a slider of 25 to 100 degrees
- * across sitting at today's look with RESET dimmed, the chosen angle with
- * RESET lit, and the row in the Interface group.
+ * (hud/PortraitFovSetting.tsx): its words, a slider that runs only as far
+ * as the scene canvas's shape lets the camera go, sitting at today's look
+ * with RESET dimmed, the angle the camera really got with RESET lit, and the
+ * note and dimming while the canvas is wide.
  */
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -17,8 +18,8 @@ if (typeof localStorage === 'undefined') {
   }
 }
 
-import { PORTRAIT_FOV_HINT, PORTRAIT_FOV_TITLE, PortraitFovSetting } from '../PortraitFovSetting'
-import { PORTRAIT_FOV_PREFIX, resetPortraitFov, setPortraitAcross } from '../../store/portraitFov'
+import { PORTRAIT_FOV_HINT, PORTRAIT_FOV_TITLE, PORTRAIT_FOV_WIDE_NOTE, PortraitFovSetting } from '../PortraitFovSetting'
+import { PORTRAIT_FOV_PREFIX, noteSceneSize, resetPortraitFov, setPortraitAcross } from '../../store/portraitFov'
 import { useCyberspace } from '../../store/useCyberspace'
 
 const pubkey = (): string => useCyberspace.getState().identity.pubkey
@@ -39,8 +40,10 @@ describe('the Field of view (portrait) row', () => {
   })
 
   it('sits at today\'s look with no choice made: 55 degrees tall, RESET dimmed', () => {
+    noteSceneSize(412, 915)
     const html = renderToStaticMarkup(<PortraitFovSetting />)
-    expect(html).toMatch(/type="range" min="25" max="100" step="1"/)
+    expect(html).toMatch(/type="range" min="25" max="76" step="1"/)
+    expect(html).toMatch(/value="26"/)
     expect(html).toContain('55° tall')
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*RESET/)
   })
@@ -51,5 +54,48 @@ describe('the Field of view (portrait) row', () => {
     expect(html).toMatch(/value="60"/)
     expect(html).toContain('60°')
     expect(html).not.toMatch(/<button[^>]*disabled=""/)
+  })
+
+  it('runs only as far as a 412 by 915 canvas lets the camera go, and says the angle it really got', () => {
+    noteSceneSize(412, 915)
+    setPortraitAcross(100)
+    const html = renderToStaticMarkup(<PortraitFovSetting />)
+    expect(html).toMatch(/min="25" max="76"/)
+    expect(html).toMatch(/value="76"/)
+    expect(html).toContain('>76°<')
+    expect(html).toContain('120° tall')
+    expect(html).not.toContain('100°')
+  })
+
+  it('starts higher on a near-square upright canvas, where 25 is really 31 across', () => {
+    noteSceneSize(800, 900)
+    setPortraitAcross(25)
+    const html = renderToStaticMarkup(<PortraitFovSetting />)
+    expect(html).toMatch(/min="31" max="100"/)
+    expect(html).toMatch(/value="31"/)
+    expect(html).toContain('>31°<')
+    expect(html).toContain('35° tall')
+  })
+
+  it('follows the canvas, not a guess: a new canvas size changes the range', () => {
+    noteSceneSize(412, 915)
+    const tall = renderToStaticMarkup(<PortraitFovSetting />)
+    noteSceneSize(600, 900)
+    const shorter = renderToStaticMarkup(<PortraitFovSetting />)
+    expect(tall).toMatch(/max="76"/)
+    expect(shorter).toMatch(/max="98"/)
+  })
+
+  it('on a wide canvas says it is for the phone held upright and dims the slider, which still moves', () => {
+    noteSceneSize(1280, 800)
+    const html = renderToStaticMarkup(<PortraitFovSetting />)
+    expect(html).toContain(PORTRAIT_FOV_WIDE_NOTE)
+    expect(html).toMatch(/class="ui-field pfov is-wide"/)
+    expect(html).not.toMatch(/<input[^>]*disabled/)
+    expect(html).not.toMatch(/—|–/)
+    noteSceneSize(412, 915)
+    const upright = renderToStaticMarkup(<PortraitFovSetting />)
+    expect(upright).not.toContain(PORTRAIT_FOV_WIDE_NOTE)
+    expect(upright).not.toContain('is-wide')
   })
 })

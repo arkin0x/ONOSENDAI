@@ -481,8 +481,9 @@ export function ViewPanel(): JSX.Element {
         identity you sign in as. Field of view (portrait) sets how wide the
         view is while the screen is taller than wide, in degrees across:
         higher shows more around you and makes things smaller, lower shows
-        less and makes them bigger. Under the number is how tall the view is
-        then. Held sideways, on a computer and on Cyberspace TV the view keeps
+        less and makes them bigger. The slider goes only as far as your
+        screen can show, and the number is the angle you really get, with
+        how tall the view is under it. Held sideways, on a computer and on Cyberspace TV the view keeps
         its usual angle. RESET goes back to the usual view. It is kept for
         each identity you sign in as.
         In Effects, Headlamp lights shards from your view, as a flashlight would:

@@ -31,15 +31,27 @@
 import { create } from 'zustand'
 import { kvGet, kvSet } from '../lib/kvStore'
 import { useCyberspace } from './useCyberspace'
-import { FOV, verticalFov } from '../scene/camera'
+import { FOV, FOV_VERTICAL_MAX, FOV_VERTICAL_MIN, acrossFov, verticalFov } from '../scene/camera'
 
 /** The record's prefix; the pubkey follows. */
 export const PORTRAIT_FOV_PREFIX = 'onosendai:portrait-fov:'
 
-/** The slider's ends and step, degrees across. */
+/**
+ * The widest ends the slider ever has, and its step, degrees across. On a
+ * given screen it runs only as far as the camera can go there
+ * (acrossRange): the vertical angle stays between FOV_VERTICAL_MIN and
+ * FOV_VERTICAL_MAX, which on a 412 by 915 phone is 25 to 76 across.
+ */
 export const PORTRAIT_FOV_MIN = 25
 export const PORTRAIT_FOV_MAX = 100
 export const PORTRAIT_FOV_STEP = 1
+
+/**
+ * The lowest choice kept, degrees across: below PORTRAIT_FOV_MIN, for a
+ * screen so narrow that today's look is under 25 across (a folding phone's
+ * outer screen, about 23), where the slider starts at today's look instead.
+ */
+export const PORTRAIT_FOV_FLOOR = 10
 
 /** The address parameter that sets the angle across for a quick test. */
 export const PORTRAIT_FOV_PARAM = 'fov'
@@ -61,11 +73,11 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   window.addEventListener('storage', (e: StorageEvent) => { if (e.key?.startsWith(PORTRAIT_FOV_PREFIX)) flipped() })
 }
 
-/** A whole number of degrees across within the slider's ends, or null for anything else. */
+/** A whole number of degrees across between PORTRAIT_FOV_FLOOR and PORTRAIT_FOV_MAX, or null for anything else. */
 export function parseAcross(text: string | null | undefined): number | null {
   if (text == null || !/^\s*\d+(\.\d+)?\s*$/.test(text)) return null
   const n = Math.round(Number(text))
-  return Number.isFinite(n) ? Math.min(PORTRAIT_FOV_MAX, Math.max(PORTRAIT_FOV_MIN, n)) : null
+  return Number.isFinite(n) ? Math.min(PORTRAIT_FOV_MAX, Math.max(PORTRAIT_FOV_FLOOR, n)) : null
 }
 
 /** The angle across `?fov=NN` asks for in `search`, or null when it asks for none. */
@@ -125,6 +137,54 @@ export function lensFov(across: number | null, aspect: number, tv: boolean): num
   return verticalFov(across, aspect)
 }
 
+/** The screen's shape held upright, its short side over its long side, from a width and height; 9 by 19.5 when either is unknown. */
+export function uprightOf(width: number, height: number): number {
+  if (!(width > 0) || !(height > 0)) return 9 / 19.5
+  return Math.min(width, height) / Math.max(width, height)
+}
+
+/**
+ * The slider's ends on a screen of `upright` shape (short side over long),
+ * whole degrees across: no lower than the narrowest vertical angle gives
+ * there, and within PORTRAIT_FOV_MIN (or today's look, where that is
+ * lower) and PORTRAIT_FOV_MAX, rounded to whole degrees. Every whole angle from one end
+ * to the other is one the camera really gets (to within half a degree at
+ * the ends), so no stretch of the slider is dead and the number beside it
+ * always matches where it sits. Today's look (FOV) always lies
+ * inside, since FOV lies between the two vertical limits.
+ */
+export function acrossRange(upright: number): { min: number; max: number } {
+  const low = Math.min(PORTRAIT_FOV_MIN, Math.round(acrossFov(FOV, upright)))
+  const min = Math.max(low, Math.round(acrossFov(FOV_VERTICAL_MIN, upright)))
+  const max = Math.min(PORTRAIT_FOV_MAX, Math.round(acrossFov(FOV_VERTICAL_MAX, upright)))
+  return { min, max: Math.max(min, max) }
+}
+
+/** The vertical angle `across` (or no choice, null) gives on a screen of `upright` shape: FOV with no choice. */
+export function uprightVertical(across: number | null, upright: number): number {
+  return across === null ? FOV : verticalFov(across, upright)
+}
+
+/**
+ * What the camera really gets on a screen of `upright` shape, whole degrees:
+ * the angle across and the angle from top to bottom. A choice past what this
+ * screen can show is held at its edge, and this says the held angle, not the
+ * one asked for.
+ */
+export function realAngles(across: number | null, upright: number): { across: number; tall: number } {
+  const tall = uprightVertical(across, upright)
+  return { across: Math.round(acrossFov(tall, upright)), tall: Math.round(tall) }
+}
+
+/** The scene canvas's size in CSS pixels, as the lens last saw it (0 by 0 until it runs). Read with getState() after subscribing, as usePortraitAcross does, so a render away from the page reads it too. */
+export const useSceneSize = create<{ width: number; height: number }>(() => ({ width: 0, height: 0 }))
+
+/** The lens says the scene canvas's size. */
+export function noteSceneSize(width: number, height: number): void {
+  const s = useSceneSize.getState()
+  if (s.width !== width || s.height !== height) useSceneSize.setState({ width, height })
+}
+
 /** The vertical angle the lens last gave the main view's camera (FOV until it runs). */
 let applied = FOV
 
@@ -143,4 +203,5 @@ export function resetPortraitFov(search = ''): void {
   unsaved.clear()
   override = urlAcross(search)
   applied = FOV
+  useSceneSize.setState({ width: 0, height: 0 })
 }

@@ -9,7 +9,8 @@
  * out again on every resize and every change in Settings, so the view
  * changes as the slider moves. Everything that reads the camera's angle
  * (the far dots, the culls, taps, the framings) reads `camera.fov`, so it
- * follows.
+ * follows. It also tells the Settings row the canvas's size, which sets
+ * the slider's ends and the angles it shows (useSceneSize).
  */
 
 import { useLayoutEffect } from 'react'
@@ -17,7 +18,7 @@ import { useThree } from '@react-three/fiber'
 import type { PerspectiveCamera } from 'three'
 import { useTv } from '../store/useTv'
 import { isBroadcast } from '../lib/tv/broadcast'
-import { lensFov, noteLensFov, usePortraitAcross } from '../store/portraitFov'
+import { lensFov, noteLensFov, noteSceneSize, usePortraitAcross } from '../store/portraitFov'
 
 export function PortraitFovLens(): null {
   const camera = useThree((s) => s.camera) as PerspectiveCamera
@@ -27,6 +28,7 @@ export function PortraitFovLens(): null {
   const across = usePortraitAcross()
   useLayoutEffect(() => {
     if (!camera.isPerspectiveCamera || !(height > 0)) return
+    noteSceneSize(width, height)
     const fov = lensFov(across, width / height, tv || isBroadcast())
     noteLensFov(fov)
     if (camera.fov === fov) return

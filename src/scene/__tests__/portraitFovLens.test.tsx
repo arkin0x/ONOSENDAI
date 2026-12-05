@@ -21,7 +21,7 @@ if (typeof localStorage === 'undefined') {
 
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import { PortraitFovLens } from '../PortraitFovLens'
-import { PORTRAIT_FOV_PREFIX, resetPortraitFov, sceneFov, setPortraitAcross } from '../../store/portraitFov'
+import { PORTRAIT_FOV_PREFIX, resetPortraitFov, sceneFov, setPortraitAcross, useSceneSize } from '../../store/portraitFov'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useTv } from '../../store/useTv'
 import { FOV, acrossFov } from '../camera'
@@ -88,7 +88,7 @@ describe('the portrait lens', () => {
     expect(camera().fov).toBe(FOV)
   })
 
-  it('keeps FOV on a screen as wide as tall or wider, and follows a turn of the phone', async () => {
+  it('keeps FOV on a screen as wide as tall or wider, and follows a turn of the phone, telling Settings the canvas size', async () => {
     setPortraitAcross(60)
     await mount(915, 412)
     expect(camera().fov).toBe(FOV)
@@ -98,6 +98,7 @@ describe('the portrait lens', () => {
     expect(acrossFov(camera().fov, 412 / 915)).toBeCloseTo(60, 6)
     await size(915, 412)
     expect(camera().fov).toBe(FOV)
+    expect(useSceneSize.getState()).toEqual({ width: 915, height: 412 })
   })
 
   it('never applies on Cyberspace TV', async () => {

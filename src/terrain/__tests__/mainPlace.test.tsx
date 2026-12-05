@@ -129,6 +129,22 @@ describe('PLACE in MAIN with a typed slot', () => {
     expect(useTerrain.getState().message).toBeNull()
   })
 
+  it('after a placement the same thing is lined up again (AGAIN, as in VIEW): the cards and the aim stay; DONE ends it', async () => {
+    placeHeldFromMain()
+    const lined = useShards.getState().pending!
+    // What a hide that went out does (useShards deploy): the same thing lined up again, with what was placed.
+    const again = { ...lined }
+    useShards.setState({ pending: again, deployStatus: 'done', placedLast: { pending: again, settings: {}, step: 0, spot: 'x', count: 1 } as never })
+    await settled()
+    expect(mainPlacing()).toBe(true)
+    expect(useCyberspace.getState().placeAim).not.toBeNull()
+    useShards.getState().cancelDeploy(false)
+    await settled()
+    expect(mainPlacing()).toBe(false)
+    expect(pad.mode).toBe('terrain')
+    expect(pad.views).toBe(0)
+  })
+
   it('with the cards up, PLACE presses their main button and a right click at a point does nothing', () => {
     placeHeldFromMain()
     const lined = useShards.getState().pending

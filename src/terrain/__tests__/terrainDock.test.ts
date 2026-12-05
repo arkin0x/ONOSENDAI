@@ -96,10 +96,12 @@ describe('the right thumb\'s column, left of JUMP and DOWN', () => {
     // The column stops 8px short of JUMP and DOWN's column: 8px past its right edge is theirs. Their width, but never under
     // 132px (three 44px cells, review of #1092), centred under them where they are narrower.
     expect(air).toContain('--air-w: max(var(--walkside-width), 132px);')
-    expect(air).toContain('left: calc(100% + 8px + (var(--walkside-width) - var(--air-w)) / 2);')
+    // Where the hotbar's row has room (--air-room), on it, its bottom the hotbar's and its right edge DOWN's
+    // (owner, 2026-12-05; measured in src/hud/__tests__/airStripLayout.test.ts).
+    expect(air).toContain('left: calc(100% + 8px + (var(--walkside-width) - var(--air-w)) / 2 - clamp(0px, 1000 * var(--air-room), (var(--air-w) - var(--walkside-width)) / 2));')
     expect(air).toContain('width: var(--air-w);')
-    // The column's bottom, 8px over the hotbar.
-    expect(air).toContain('bottom: 0;')
+    // Else the column's bottom, 8px over the hotbar.
+    expect(air).toContain('bottom: calc(-1 * clamp(0px, 1000 * var(--air-room), var(--tools-bottom) - var(--hotbar-bottom)));')
     expect(air).toContain('height: 44px;')
     expect(rule('.app:has(.terrainview) .terrain-tools .terrain-air')).toContain('grid-template-columns: repeat(3, 1fr);')
     // Never over the column any more, so the first visit's steps never rise for it.

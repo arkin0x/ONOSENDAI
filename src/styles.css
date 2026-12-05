@@ -4815,14 +4815,14 @@ select.avatars__input option:checked {
    (z-index 101): with the buttons up, the chat starts past the row instead
    (review of #592). */
 @media (max-height: 520px) and (min-width: 641px) {
-  .app:has(.flyorbs):not(:has(.terraindock--view)) .chatdock {
+  .app:has(.flyorbs, .scanorbs):not(:has(.terraindock--view)) .chatdock {
     left: calc(var(--menu-left) + 3 * var(--menu-size) + 2 * var(--routeov-gap) + 16px + var(--hud-mid));
   }
 }
 /* A phone upright: the chat spans the width from 80px up, which is where the
    column of buttons stands over the menu button. It starts past the column. */
 @media (max-width: 640px) and (min-height: 521px) {
-  .app:has(.flyorbs):not(:has(.terraindock--view)) .chatdock {
+  .app:has(.flyorbs, .scanorbs):not(:has(.terraindock--view)) .chatdock {
     left: calc(var(--menu-left) + var(--menu-size) + var(--routeov-gap));
   }
 }
@@ -12963,139 +12963,140 @@ a.feed__act { text-decoration: none; }
   font-weight: 700;
 }
 
-/* SCAN's controls, in the fly buttons' dock (.flyorbs, so the HOSAKA mark,
-   a phone on its side and the chat move them as they move those): the
-   workshop rail's up, value and down (.ws__railbtn, .ws__level-value), and
-   to its right a fly orb in purple that says SCAN. */
-.flyorbs.scanorbs { flex-direction: column; align-items: flex-start; gap: 4px; }
-/* The empty room kept for the status line is not a wall: a tap there, or on
-   the dock between its controls' columns as before, reaches the scene; only
-   the controls and a line that says something take one. */
-.flyorbs.scanorbs { pointer-events: none; }
-.scanorbs__row > *, .scanorbs__line:not(:empty) { pointer-events: auto; }
-/* The dock's width: the stepper's column, the gap, the orb. The open chat
-   starts past it (below), so the two read the same numbers. */
-:root { --scanorbs-gap: 8px; --scanorbs-w: calc(var(--scanorbs-col) + var(--scanorbs-gap) + var(--menu-size)); }
-.scanorbs__row { display: flex; align-items: center; gap: var(--scanorbs-gap); }
-.scanorbs__go { display: flex; }
-.scanorbs__stepper {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  /* One width, so the status line under the row can share its centre line. */
-  width: var(--scanorbs-col);
+/* SCAN's controls on VIEW's row (hud/ScanControls.tsx; owner, 2026-12-05: "scan height adjustment buttons are
+   missing..."). #1109 moved the fly buttons' dock (.flyorbs, which these wore) onto NUDGE's row and hid it on a touch
+   screen and under 700px wide, so SCAN lost its height and its SCAN button there. They stand in the hotbar's band now:
+   the hotbar stands down while SCAN is on (terrain/Hotbar.tsx ViewHotbar), so the band is free and the same size at
+   every width and for every pointer. On the row's own nine columns and gaps: down in column 1, the height in 2 to 6,
+   up in 7, the SCAN button in 8 and 9 over the lit VIEW and under the SCAN visor; turning SCAN on or off moves nothing. The status line stands on NUDGE's row between GOAL and
+   the visor (no fly buttons in SCAN), the pay terms over the visor. The house chamfer and the plate's fill, SCAN's
+   purple for the line. With the pad folded (no row) they stand where v2 stood them, below. */
+:root { --scanorbs-edge: 0 0 1px #000, 0 0 2px rgba(0, 0, 0, 0.95), 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.6); }
+.scanorbs {
+  /* NUDGE's, GOAL's and the visor's width on NUDGE's row (two columns, 84px at the least), for the status line. */
+  --scanorbs-pair: max(84px, calc(2 * var(--dock-slot, 42px) + var(--dock-gap, 2px)));
+  position: fixed;
+  z-index: 103;
+  left: calc(50% - var(--dock-w, 394px) / 2);
+  bottom: var(--hotbar-bottom, 55px);
+  width: var(--dock-w, 394px);
+  height: max(44px, var(--dock-slot, 42px));
+  translate: var(--hud-skew, 0) 0;
+  display: grid;
+  grid-template-columns: repeat(9, var(--dock-slot, 42px));
+  column-gap: var(--dock-gap, 2px);
+  /* The room between the controls and the empty room kept for the line reach the scene. */
+  pointer-events: none;
 }
-:root { --scanorbs-col: 112px; }
-.scanorbs__step {
+.scanorbs__step--down { grid-column: 1; }
+.scanorbs__value { grid-column: 2 / span 5; }
+.scanorbs__step--up { grid-column: 7; }
+.scanorb { grid-column: 8 / span 2; }
+.scanorbs > button, .scanorbs__line:not(:empty), .scanorbs__terms .payterms { pointer-events: auto; }
+.scanorbs__step,
+.scanorb {
+  --chamfer: 6px;
+  --border-c: rgba(var(--scan-rgb), 0.6);
+  --fill: var(--hudplate-fill, rgba(4, 10, 16, 0.82));
   position: relative;
-  width: 44px;
-  height: 44px;
+  height: 100%;
   padding: 0;
-  display: inline-flex;
+  border: 0;
+  border-radius: 0;
+  display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 50%;
-  color: var(--scan);
-  background: rgba(6, 14, 22, 0.72);
-  border: 1px solid rgba(var(--scan-rgb), 0.45);
-  backdrop-filter: blur(6px);
+  font: inherit;
+  color: #fff;
   cursor: pointer;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
-.scanorbs__step:active { background: rgba(var(--scan-rgb), 0.3); }
-.scanorbs__step:disabled { opacity: 0.3; cursor: default; }
+.scanorbs__step { color: rgb(214, 200, 255); }
+.scanorbs__step:active { --fill: rgba(var(--scan-rgb), 0.32); --border-c: rgb(var(--scan-rgb)); }
+.scanorbs__step:focus-visible, .scanorb:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+/* As the pad's keys: the plate keeps its fill, only the line and the chevron dim, so it never reads as a hole. */
+.scanorbs__step:disabled { --border-c: rgba(var(--scan-rgb), 0.2); color: rgba(214, 200, 255, 0.3); cursor: default; }
+/* The height, on a plate of its own, so the words read over the brightest scene: SCAN HEIGHT, then UNKNOWN and the
+   time, COMPLETE, or HOSAKA (the price is on SCAN), then DEVICE MAX or HOSAKA MAX at the top, its line kept empty. */
 .scanorbs__value {
+  --chamfer: 6px;
+  --border-c: rgba(var(--scan-rgb), 0.3);
+  --fill: rgba(4, 10, 16, 0.72);
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  /* One height for one tag line or two (UNKNOWN and the time) and the max
-     line, so a change of height never moves the down button or the orb:
-     SCAN HEIGHT stays at the top, the tags hang under it, the max line sits
-     at the bottom. */
-  height: var(--scanorbs-value-h);
-  justify-content: flex-start;
+  justify-content: center;
+  padding: 0 6px;
   font-variant-numeric: tabular-nums;
-  text-shadow: var(--scanorbs-edge);
   white-space: nowrap;
+  overflow: hidden;
+  color: #fff;
+  text-shadow: var(--scanorbs-edge);
 }
-/* White with a dark edge (arkinox, 2026-11-15: "I can't read this text. Make
-   it white instead."): purple and grey vanished over a pale lavender scene.
-   The edge is a tight dark outline and a soft dark halo, so the words read
-   over the brightest cube and still sit lightly over a dark one. */
-:root { --scanorbs-edge: 0 0 1px #000, 0 0 2px rgba(0, 0, 0, 0.95), 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.6); }
-:root { --scanorbs-value-h: 48px; }
-.scanorbs__value b { font-size: 11px; line-height: 14px; font-weight: 700; letter-spacing: 0.08em; color: #fff; }
-/* UNKNOWN and how long it takes here, COMPLETE, or HOSAKA (its price is on the SCAN button). */
-.scanorbs__tag { font-size: 9px; line-height: 12px; font-weight: 600; letter-spacing: 0.08em; color: #fff; }
-/* At the top of the range, why up stops: DEVICE MAX or HOSAKA MAX, on the
-   label's last line, kept when empty (the . key's old place is gone). */
-.scanorbs__max { margin-top: auto; height: 10px; font-size: 8px; line-height: 10px; font-weight: 700; letter-spacing: 0.12em; color: #fff; }
-.flyorb.scanorb {
+.scanorbs__value b { font-size: 11px; line-height: 12px; font-weight: 700; letter-spacing: 0.08em; }
+.scanorbs__value b,
+.scanorbs__tags { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+/* The tags' own line box at the tags' size, so the two lines measure 23px and sit centred clear of the MAX line. */
+.scanorbs__tags { font-size: 9px; line-height: 11px; }
+.scanorbs__tag { font-size: 9px; line-height: 11px; font-weight: 600; letter-spacing: 0.08em; }
+.scanorbs__tag + .scanorbs__tag::before { content: '\00b7'; margin: 0 0.5em; }
+/* At the top of the range only, pinned to the plate's bottom edge out of the flow: the two lines above stay centred
+   and never move when it comes or goes (review of #1132). */
+.scanorbs__value { position: relative; }
+.scanorbs__max { position: absolute; left: 0; right: 0; bottom: 1px; height: 9px; font-size: 8px; line-height: 9px; font-weight: 700; letter-spacing: 0.12em; text-align: center; }
+/* SCAN, the one button that runs a scan: lit, solid purple with dark words, as the lit VIEW under it is solid amber,
+   so it never reads as the visor's switched-off twin (the visor over it is SCAN's see-through toggle). HOSAKA's solid
+   blue at a height HOSAKA computes (it sells), white-lined when armed (the second press pays). While a scan runs it is
+   CANCEL on the dark plate, its purple line breathing. Disabled (no price yet, PAID) keeps the plate and dims the rest. */
+.scanorb {
+  --fill: linear-gradient(180deg, #bb97ff, #8f63f2);
+  --border-c: #e2d4ff;
   flex-direction: column;
-  border-color: rgba(var(--scan-rgb), 0.55);
-  background: radial-gradient(circle at 36% 32%, rgba(var(--scan-rgb), 0.32), rgba(6, 14, 22, 0.72) 62%, rgba(6, 14, 22, 0.88));
-  box-shadow: 0 0 12px rgba(var(--scan-rgb), 0.18), inset 0 0 16px rgba(0, 0, 0, 0.45);
-  color: rgb(200, 184, 255);
+  gap: 1px;
+  color: #13081f;
 }
-/* A watermark of concentric cubes, faint on the purple glass, in place of
-   the LOOK button's turning ovals (arkinox, 2026-11-15). */
-.flyorb.scanorb::before {
-  inset: 6px;
-  border: 0;
-  border-radius: 0;
-  transform: none;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='none' stroke='rgb(225,212,255)' stroke-width='1.6' stroke-linejoin='round'%3E%3Cpath stroke-opacity='0.2' d='M84.6 70.0 L50.0 90.0 L15.4 70.0 L15.4 30.0 L50.0 10.0 L84.6 30.0 Z M50 50 L50.0 90.0 M50 50 L15.4 30.0 M50 50 L84.6 30.0'/%3E%3Cpath stroke-opacity='0.15' d='M73.4 63.5 L50.0 77.0 L26.6 63.5 L26.6 36.5 L50.0 23.0 L73.4 36.5 Z M50 50 L50.0 77.0 M50 50 L26.6 36.5 M50 50 L73.4 36.5'/%3E%3Cpath stroke-opacity='0.11' d='M62.1 57.0 L50.0 64.0 L37.9 57.0 L37.9 43.0 L50.0 36.0 L62.1 43.0 Z M50 50 L50.0 64.0 M50 50 L37.9 43.0 M50 50 L62.1 43.0'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-.flyorb.scanorb::after { display: none; }
-.flyorb.scanorb:active {
-  background: radial-gradient(circle at 36% 32%, rgba(var(--scan-rgb), 0.6), rgba(6, 14, 22, 0.66) 62%, rgba(6, 14, 22, 0.86));
-  border-color: var(--scan);
-}
-.flyorb.scanorb:disabled { opacity: 0.4; cursor: not-allowed; }
-.flyorb.scanorb.is-hosaka { border-color: rgba(0, 229, 255, 0.6); }
-/* Armed by a first press: the second pays. HOSAKA's blue, lit. */
-.flyorb.scanorb.is-armed {
-  border-color: var(--accent);
-  background: radial-gradient(circle at 36% 32%, rgba(0, 229, 255, 0.5), rgba(6, 14, 22, 0.7) 62%, rgba(6, 14, 22, 0.88));
-  color: #e8fbff;
-}
-.flyorb.scanorb.is-busy { animation: scanorb-busy 1.2s ease-in-out infinite; }
+.scanorb:active { --fill: linear-gradient(180deg, #d0b6ff, #a47ef7); --border-c: #fff; }
+.scanorb.is-hosaka { --fill: linear-gradient(180deg, #6cf2ff, #12bcd9); --border-c: #c8faff; color: #03141a; }
+.scanorb.is-hosaka:active { --fill: linear-gradient(180deg, #a6f8ff, #4fd6ec); }
+.scanorb.is-armed { --fill: linear-gradient(180deg, #8ff6ff, #2fd3ec); --border-c: #fff; --border-w: 2px; color: #03141a; }
+.scanorb.is-busy { --fill: var(--hudplate-fill, rgba(4, 10, 16, 0.82)); color: #fff; animation: scanorb-busy 1.2s ease-in-out infinite; }
 @keyframes scanorb-busy {
-  0%, 100% { box-shadow: 0 0 8px rgba(var(--scan-rgb), 0.2), inset 0 0 16px rgba(0, 0, 0, 0.45); }
-  50% { box-shadow: 0 0 18px rgba(var(--scan-rgb), 0.6), inset 0 0 16px rgba(0, 0, 0, 0.45); }
+  0%, 100% { --border-c: rgba(var(--scan-rgb), 0.35); }
+  50% { --border-c: rgb(var(--scan-rgb)); }
 }
-@media (prefers-reduced-motion: reduce) { .flyorb.scanorb.is-busy { animation: none; } }
-.scanorb__word { position: relative; z-index: 1; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
-.scanorb__sats { position: relative; z-index: 1; font-size: 7.5px; letter-spacing: 0.06em; color: var(--accent); }
-/* The keys, inside their buttons in the Controls pad's own style
-   (.touchpad__keyhint; arkinox, 2026-11-15: "i wanted them like the
-   keyboard hints in the Controls pad"): . in up, , in down, SPACE in the
-   orb. Kept in place while the key does nothing, unseen. */
-.scanorbs .touchpad__keyhint.is-off { visibility: hidden; }
-/* A lone . or , at the pad's 6px is a one-pixel speck where a letter reads
-   (a mark is about a tenth of its size in ink): three times the size and
-   bold, so it reads as a key at all. Its box grows up from the same bottom
-   edge, so the mark sits where the pad's letters sit. Nothing else differs. */
-.scanorbs .touchpad__keyhint.is-mark { font-size: 18px; font-weight: 700; }
-/* How far along a scan is, then what it found. Always there and always one
-   height, the longest line's (three lines; a scan's line and its bar are
-   less), empty or not: it showing or going never moves the row above it
-   (arkinox, 2026-11-15: "I don't like the layout jump here."). */
+@media (prefers-reduced-motion: reduce) { .scanorb.is-busy { animation: none; --border-c: rgb(var(--scan-rgb)); } }
+.scanorb:disabled { --fill: var(--hudplate-fill, rgba(4, 10, 16, 0.82)); --border-c: rgba(var(--scan-rgb), 0.3); color: rgba(255, 255, 255, 0.5); cursor: not-allowed; animation: none; }
+.scanorb__word { font-size: 11px; line-height: 13px; font-weight: 700; letter-spacing: 0.14em; }
+.scanorb__sats { font-size: 8px; line-height: 10px; font-weight: 700; letter-spacing: 0.06em; }
+.scanorb:is(.is-busy, :disabled) .scanorb__word { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
+/* Its key in the words' colour on the lit face. */
+.scanorbs .scanorb .terrain-key { color: inherit; border-color: currentColor; opacity: 0.75; }
+/* SPACE keeps its corner while Space does nothing (a scan running, no price), unseen, so the word never moves. */
+.scanorb__key.is-off .terrain-key { visibility: hidden; }
+/* With a mouse the key stands in the corner (as on NUDGE and the visor): the words sit under it, always. */
+@media (hover: hover) and (pointer: fine) {
+  .scanorb { padding-top: 10px; }
+}
+/* How far along a scan is, then what it found, on NUDGE's row between GOAL and the visor, always there at one height,
+   empty or not (arkinox, 2026-11-15: "I don't like the layout jump here."). Three lines at most (two over the bar);
+   the whole of it is the tooltip. */
 :root { --scanorbs-line-h: 36px; }
 .scanorbs__line {
+  position: absolute;
+  /* Centred in NUDGE's row's 44px. */
+  bottom: calc(var(--nudge-bottom, 125px) - var(--hotbar-bottom, 55px) + (44px - var(--scanorbs-line-h)) / 2);
+  left: calc(var(--scanorbs-pair) + 8px + 44px + 8px);
+  right: calc(var(--scanorbs-pair) + 8px);
+  height: var(--scanorbs-line-h);
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
   gap: 3px;
-  flex: 0 0 auto;
-  height: var(--scanorbs-line-h);
-  /* Under the stepper and centred on the same line as SCAN HEIGHT; a long one wraps. */
-  width: var(--scanorbs-col);
   line-height: 12px;
   text-align: center;
   text-wrap: balance;
@@ -13106,29 +13107,67 @@ a.feed__act { text-decoration: none; }
   text-shadow: var(--scanorbs-edge);
 }
 .scanorbs__line.is-error { color: var(--warn); font-weight: 600; letter-spacing: 0.02em; }
-/* A long line stays three lines in the column (two over the bar), inside
-   its room; the whole of it is the tooltip. */
 .scanorbs__line > span:first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
 .scanorbs__line.has-bar > span:first-child { -webkit-line-clamp: 2; line-clamp: 2; }
-.scanorbs__bar { display: block; width: 100%; height: 3px; border-radius: 2px; background: rgba(var(--scan-rgb), 0.2); overflow: hidden; }
+.scanorbs__bar { display: block; width: min(100%, 160px); height: 3px; border-radius: 2px; background: rgba(var(--scan-rgb), 0.2); overflow: hidden; }
 .scanorbs__bar > span { display: block; height: 100%; background: var(--scan); }
-/* A phone on its side: the dock is a row beside the menu button there. */
+/* VIEW with its pad folded (a tap on the scene folds it; SCAN stays on): no row, so the controls stand where v2 stood
+   them, in the fly buttons' dock over the menu button (.flyorbs), which the fly buttons leave in SCAN. Up, the height
+   and down in a 112px column, SCAN to its right, the status line under the column, the pay terms under that; moved
+   up by the HOSAKA mark as the dock is. The chat starts past the dock as v2 has it (above, by .flyorbs, and below).
+   A phone on its side had the dock beside the menu button, where CHAT, the star and GOAL stand now (they cover the
+   fly buttons there today), so there they keep the hotbar's band, free in SCAN, as on VIEW's row, the status line and
+   the pay terms right of them. */
+:root { --scanorbs-col: 112px; --scanorbs-gap: 8px; --scanorbs-w: calc(var(--scanorbs-col) + var(--scanorbs-gap) + var(--menu-size)); }
+@media (min-height: 521px) {
+  .app:not(:has(.terraindock--view)) .scanorbs {
+    z-index: 100;
+    left: var(--menu-left);
+    bottom: calc(var(--menu-bottom) + var(--menu-size) + var(--routeov-gap));
+    width: auto;
+    height: auto;
+    translate: var(--hud-shift-l, 0) 0;
+    grid-template-columns: var(--scanorbs-col) var(--menu-size);
+    grid-template-rows: 44px 48px 44px var(--scanorbs-line-h) auto;
+    column-gap: var(--scanorbs-gap);
+    row-gap: 2px;
+  }
+  .app:has(.hosaka-pulse):not(:has(.terraindock--view)) .scanorbs {
+    bottom: calc(var(--menu-bottom) + var(--menu-size) * (1 + 334 / 308) + 2 * var(--routeov-gap));
+  }
+  .app:not(:has(.terraindock--view)) .scanorbs__step--up { grid-area: 1 / 1; justify-self: center; width: 44px; }
+  .app:not(:has(.terraindock--view)) .scanorbs__value { grid-area: 2 / 1; justify-content: flex-start; padding-top: 2px; }
+  /* The column is too narrow for the tags on one line (review of #1132: UNKNOWN · UNDER 1 SEC cut short): a line each,
+     as v2's column had them, SCAN HEIGHT at the top and the MAX line on the plate's foot. */
+  .app:not(:has(.terraindock--view)) .scanorbs__tags { display: flex; flex-direction: column; align-items: center; }
+  .app:not(:has(.terraindock--view)) .scanorbs__tag + .scanorbs__tag::before { content: none; }
+  .app:not(:has(.terraindock--view)) .scanorbs__step--down { grid-area: 3 / 1; justify-self: center; width: 44px; }
+  .app:not(:has(.terraindock--view)) .scanorb { grid-area: 1 / 2 / 4 / 3; align-self: center; height: var(--menu-size); }
+  .app:not(:has(.terraindock--view)) .scanorbs__line { grid-area: 4 / 1; position: static; margin-top: 2px; }
+  .app:not(:has(.terraindock--view)) .scanorbs__terms { grid-area: 5 / 1 / 6 / 3; position: static; text-align: center; margin-top: 2px; }
+}
 @media (max-height: 520px) {
-  .flyorbs.scanorbs { flex-direction: row; align-items: flex-end; }
-  /* Not beside the orb: over the stepper, on SCAN HEIGHT's centre line, where there is room. */
-  .scanorbs__line { position: absolute; left: 0; bottom: calc(100% + 4px); justify-content: flex-end; }
+  .app:not(:has(.terraindock--view)) .scanorbs__line {
+    left: calc(100% + 8px);
+    right: auto;
+    width: min(200px, calc(50vw - var(--dock-w, 394px) / 2 - 20px));
+    bottom: calc((max(44px, var(--dock-slot, 42px)) - var(--scanorbs-line-h)) / 2);
+  }
+  .app:not(:has(.terraindock--view)) .scanorbs__terms { left: calc(100% + 8px); right: auto; bottom: calc(100% + 4px); text-align: left; }
 }
-/* The open chat (z-index 101) starts past SCAN's dock, which is wider than
-   the fly buttons' column, as it starts past theirs (review of #592): on a
-   desktop or a tablet, on a phone upright, and on a phone on its side. */
-@media (min-width: 641px) {
-  .app:has(.scanorbs) .chatdock { left: calc(var(--menu-left) + var(--scanorbs-w) + 16px + var(--hud-mid)); }
+@media (min-width: 641px) and (min-height: 521px) {
+  .app:has(.scanorbs):not(:has(.terraindock--view)) .chatdock { left: calc(var(--menu-left) + var(--scanorbs-w) + 16px + var(--hud-mid)); }
 }
-@media (max-width: 640px) and (min-height: 521px) {
-  .app:has(.scanorbs) .chatdock { left: calc(var(--menu-left) + var(--scanorbs-w) + var(--routeov-gap)); }
-}
-@media (max-height: 520px) and (min-width: 641px) {
-  .app:has(.scanorbs) .chatdock { left: calc(var(--menu-left) + var(--menu-size) + var(--routeov-gap) + var(--scanorbs-w) + 16px + var(--hud-mid)); }
+
+/* The HOSAKA mark on VIEW's row (hud/HosakaPulse.tsx) keeps its own place over the menu button's corner. In SCAN it
+   stands down: it stood on the height's down button and NUDGE, and the status line says HOSAKA SCANNING. Where VIEW's
+   row reaches the screen's left edge (a phone; a mouse's window under 600px) that place is the hotbar's and NUDGE's,
+   so there it moves straight up, just over NUDGE's row, and stands down while NUDGE's pad is open there or the
+   placing cards stand over the row. */
+.app:has(.terraindock--view):has(.scanorbs) .hosaka-pulse { display: none; }
+@media (max-width: 529px), (max-width: 599px) and (hover: hover) and (pointer: fine) {
+  .app:has(.terraindock--view) .hosaka-pulse { bottom: calc(var(--nudge-bottom, 103px) + 44px + 8px); }
+  .app:has(.terraindock--view):has(.touchpad--nudge.is-open, .deploybar) .hosaka-pulse { display: none; }
 }
 
 /* ---------- LOSING SYNC ----------
@@ -14436,16 +14475,12 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .cloud__topup-form .payterms, .offer__body .payterms { margin: 0; }
 .payterms--scene { margin: 0; color: rgba(255, 255, 255, 0.78); font-weight: 600; text-shadow: var(--scanorbs-edge); }
 .payterms--scene a:hover, .payterms--scene a:focus-visible { color: #fff; }
-/* Under the scan's status line, one line across the dock's width (the
-   stepper's column is too narrow for it). The room is kept when empty, so the
-   line coming at a HOSAKA height moves nothing. */
-.scanorbs__terms { flex: 0 0 auto; height: 12px; width: var(--scanorbs-w); white-space: nowrap; text-align: center; }
-/* Only the words take a tap; the rest of the room reaches the scene, as the dock's does. */
-.scanorbs__terms .payterms { display: inline-block; pointer-events: auto; }
-/* A phone on its side: over the status line, as the line is over the stepper. */
-@media (max-height: 520px) {
-  .scanorbs__terms { position: absolute; left: 0; bottom: calc(100% + 8px + var(--scanorbs-line-h)); }
-}
+/* SCAN's pay terms (hud/ScanControls.tsx). The room is kept when empty, so the line coming at a HOSAKA height moves
+   nothing; only the words take a tap. */
+/* Over the SCAN visor, right-aligned, one gap up: NUDGE's row comes down onto the controls now (owner, 2026-12-05), so
+   there is no room between the rows; the HOSAKA mark's place there is free in SCAN, and NUDGE opens its pad on the left. */
+.scanorbs__terms { position: absolute; right: 0; bottom: calc(var(--nudge-bottom, 103px) - var(--hotbar-bottom, 55px) + 44px + 6px); height: 12px; white-space: nowrap; text-align: right; }
+.scanorbs__terms .payterms { display: inline-block; }
 
 /* ---------- Search under a list of shards (hud/ui/SearchField.tsx) ----------
  * The client's own input with a search icon inside it at the left and a
@@ -19321,9 +19356,13 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
   --dock-bottom: max(6px, env(safe-area-inset-bottom, 0px));
   --dock-w: calc(9 * var(--dock-slot) + 8 * var(--dock-gap));
   --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px);
-  /* NUDGE and GOAL over the hotbar and its line, whether the hotbar is shown or not (a placement, SCAN, a VIEW not
-     opened from MAIN): one height, so nothing moves when it comes or goes (review of #1109). */
-  --nudge-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + 26px);
+  /* The gap the hotbar keeps over the bottom row (5px a finger, 8px a mouse). */
+  --dock-rise: calc(var(--hotbar-bottom) - var(--dock-bottom) - var(--dock-row));
+  /* NUDGE and GOAL over the hotbar with the same gap the hotbar keeps over the row (owner, 2026-12-05: "why is there so
+     much space above the hotbar? that space should not be there. bring the nudge row of buttons down"; it was 26px,
+     room for VIEW's line, which now stands over NUDGE's row), whether the hotbar is shown or not (a placement, SCAN, a
+     VIEW not opened from MAIN): one height, so nothing moves when it comes or goes (review of #1109). */
+  --nudge-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + var(--dock-rise));
 }
 .app .touchops.touchops--viewdock {
   right: auto;
@@ -19404,12 +19443,9 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
 }
 .nudgebtn.is-on { --border-c: var(--warn, #ffb020); --fill: rgba(255, 176, 32, 0.22); color: #fff; }
 .nudgebtn:focus-visible { --border-w: 2px; --border-c: #fff; }
-/* A short landscape screen with SCAN on: SCAN's round button and its height stand where NUDGE is (review of #1093,
- * 844x390), and a tap moves the cursor anyway, so NUDGE and its arrows step aside until SCAN is off. */
-@media (orientation: landscape) and (max-height: 520px) {
-  .nudgebtn.nudgebtn--scan,
-  .app .touchpad.touchpad--nudge.touchpad--nudge-scan { display: none; }
-}
+/* NUDGE stays with SCAN on at every size: SCAN's height and button stand in the hotbar's band now, not where NUDGE is
+ * (the old rule hid NUDGE on a short landscape screen in SCAN, review of #1093), and NUDGE open steps the cursor in
+ * SCAN (#1118). */
 /* MENU and CHAT onto the row's first two plates, as MAIN moves them. */
 .app:has(.terraindock--view) .hamburger-menu {
   left: calc(50% - var(--dock-w) / 2);
@@ -19603,7 +19639,11 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
-.scanvisor.is-on { --border-c: #b278ff; color: #fff; --fill: rgba(120, 60, 220, 0.42); }
+/* On: the dark HUD plate with a bright purple line and a purple icon (review of #1132). Only the button that runs the scan
+   (hud/ScanControls.tsx .scanorb) is solid, as only VIEW is solid amber; a filled visor read as a second lit SCAN over
+   a pale scene. */
+.scanvisor.is-on { --border-c: #c7a0ff; --border-w: 2px; color: #fff; --fill: var(--hudplate-fill, rgba(4, 10, 16, 0.82)); }
+.scanvisor.is-on svg { color: #b88cff; }
 .scanvisor:focus-visible { --border-w: 2px; --border-c: #fff; }
 
 /* ---- The hotbar takes anything (terrain/Hotbar.tsx, terrain/SlotStrip.tsx, store/hotbarPlace.ts) ----
@@ -19791,12 +19831,12 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
 }
 /* No room beside the bar on a phone: PLACE HERE over its right end. */
 @media (max-width: 699px) {
-  .terrain-placehere { left: auto; right: 0; top: auto; bottom: calc(100% + 26px); translate: none; }
+  .terrain-placehere { left: auto; right: 0; top: auto; bottom: calc(100% + var(--dock-rise, 26px)); translate: none; }
 }
 /* The slot menu over every MAIN control while it is open: the right thumb's column stands over the bar's middle. */
 .terrain-hotbar:has(> .slotmenu) { z-index: 4; }
 /* With the hotbar in VIEW, NUDGE and GOAL (and the pad NUDGE opens) stand a row higher, over the bar and its line. */
-.app:has(.terrain-viewbar) { --nudge-bottom: calc(var(--hotbar-bottom, calc(var(--dock-bottom) + var(--dock-row) + 5px)) + max(44px, var(--dock-slot)) + 26px); }
+.app:has(.terrain-viewbar) { --nudge-bottom: calc(var(--hotbar-bottom, calc(var(--dock-bottom) + var(--dock-row) + 5px)) + max(44px, var(--dock-slot)) + var(--dock-rise, 26px)); }
 
 /* ---- hud-style-3: VIEW on MAIN's frame and the HUD plate (owner, 2026-12-03) ----
    VIEW keeps MAIN's layout with a mouse as with a finger (hooks/useViewTouch.ts useViewDock: the row on MAIN's slots,
@@ -19843,6 +19883,68 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
   }
 }
 .app:has(.terraindock--view) .terrain-viewbar { bottom: var(--hotbar-bottom); translate: var(--hud-skew) 0; }
+/* VIEW's line (a slot that works only in first person, PLACE HERE with nothing typed; terrain/Hotbar.tsx sayInView,
+   3 s). It stood in the 26px between the hotbar and NUDGE's row, which is gone (owner, 2026-12-05: "bring the nudge row
+   of buttons down"). So on VIEW's row it has its own room just over NUDGE's row, out of the flow, centred on the row,
+   as wide as it needs up to the screen (620px at most), growing up: clear of the row, PLACE HERE and the screen's
+   centre. On a short screen (a phone on its side) it keeps to one line, so it stays clear of the centre. With NUDGE's
+   pad open it stands right of the pad; where the HOSAKA mark stands over NUDGE's row (above), right of the mark. */
+.app:has(.terraindock--view) .terrain-viewbar .terrain-viewline {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  max-width: min(calc(100vw - 24px), 620px);
+  bottom: calc(100% + var(--dock-rise) + 44px + 6px);
+  min-height: 0;
+  pointer-events: none;
+}
+.app:has(.terraindock--view):has(.touchpad--nudge.is-open) .terrain-viewbar .terrain-viewline {
+  left: calc(3 * 44px + 8px);
+  right: 0;
+  translate: none;
+  width: auto;
+  max-width: none;
+}
+@media (max-width: 529px), (max-width: 599px) and (hover: hover) and (pointer: fine) {
+  .app:has(.terraindock--view):has(.hosaka-pulse):not(:has(.scanorbs, .touchpad--nudge.is-open)) .terrain-viewbar .terrain-viewline {
+    left: calc(12px + 56px + 8px - (50vw - var(--dock-w) / 2));
+    right: 0;
+    translate: none;
+    width: auto;
+    max-width: none;
+  }
+}
+/* A short screen (a phone on its side): over NUDGE's row the line hung right under the cursor (review of #1132). There
+   it stands in the free room right of the visor on NUDGE's row instead, centred on the row, wrapping, as wide as the
+   room (260px at most). */
+@media (max-height: 520px) {
+  .app:has(.terraindock--view) .terrain-viewbar .terrain-viewline,
+  .app:has(.terraindock--view):has(.touchpad--nudge.is-open) .terrain-viewbar .terrain-viewline {
+    left: calc(100% + 8px);
+    right: auto;
+    translate: none;
+    width: min(260px, calc(50vw - var(--dock-w) / 2 - 20px));
+    max-width: none;
+    bottom: calc(100% + var(--dock-rise));
+    min-height: 44px;
+    align-items: center;
+    justify-content: flex-start;
+  }
+  /* In a thin room (a phone narrower than 844 on its side: 67px at 568x320) the line grows upward from NUDGE's row,
+     far right of the cross, so every real message reads whole (five lines at 568x320); six lines at most, room the
+     column keeps under the plane chip, so only words longer than any message the app says could ever be cut. */
+  .app:has(.terraindock--view) .terrain-viewbar .terrain-viewline__text { text-align: left; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; }
+}
+/* VIEW with its pad folded (no row: the hotbar alone, its line in the flow over it, as on v2): the line yields to the
+   HOSAKA mark in the corner and to PLACE HERE over the bar's right end on a phone, so a long line never runs under
+   either. */
+.app:has(.terrain-viewbar):has(.hosaka-pulse):not(:has(.terraindock--view)) .terrain-viewline {
+  margin-left: max(0px, calc(12px + 56px + 4px - (50vw - (9 * min(42px, calc((100vw - 28px) / 9)) + 16px) / 2)));
+}
+@media (max-width: 699px) {
+  .app:has(.terrain-viewbar):not(:has(.terraindock--view)) .terrain-viewline { margin-right: 92px; }
+}
 .app:has(.terraindock--view) .terrain-viewbar .terrain-hotbar { --terrain-slot: var(--dock-slot); gap: var(--dock-gap); }
 /* Each button's key in its corner, with a mouse (a phone has no keys): X on RECALL, V on VIEW. */
 @media (hover: hover) and (pointer: fine) {
@@ -20020,14 +20122,14 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
   .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { width: calc(2 * var(--dock-slot) + var(--dock-gap)); min-width: 76px; padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
 }
 @media (min-width: 700px) and (max-width: 779px) {
-  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { left: auto; right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap)); top: auto; bottom: calc(100% + 26px); translate: none; width: calc(2 * var(--dock-slot) + var(--dock-gap)); padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
+  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { left: auto; right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap)); top: auto; bottom: calc(100% + var(--dock-rise, 26px)); translate: none; width: calc(2 * var(--dock-slot) + var(--dock-gap)); padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
 }
 @media (min-width: 1101px) and (max-width: 1439px) {
   .app:has(.hud__col) .terrain-viewbar .terrain-placehere {
     left: auto;
     right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap));
     top: auto;
-    bottom: calc(100% + 26px);
+    bottom: calc(100% + var(--dock-rise, 26px));
     translate: none;
     width: calc(2 * var(--dock-slot) + var(--dock-gap));
     padding: 0 4px;
@@ -20065,7 +20167,7 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
 
 /* Keys printed as MAIN prints them (terrain/TerrainKey.tsx: a small box): VIEW's lit button the eye, the word and V as
    MAIN's VIEW; RECALL's X, NUDGE's WASD and SCAN's N in the corner, as MAIN's row does. A touch screen shows none. */
-:is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar) .terrain-key {
+:is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar, .scanorbs) .terrain-key {
   display: inline-block;
   padding: 0 3px;
   border: 1px solid rgba(255, 255, 255, 0.45);
@@ -20077,10 +20179,10 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
   color: #fff;
   opacity: 0.85;
 }
-:is(.touchops--viewdock > .touchops__cancel, .nudgebtn, .scanvisor, .viewstar) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
+:is(.touchops--viewdock > .touchops__cancel, .nudgebtn, .scanvisor, .viewstar, .scanorbs) .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; }
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { display: flex; align-items: center; justify-content: center; gap: 7px; }
 @media (hover: none), (pointer: coarse) {
-  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar, .terraindock--view) .terrain-key--desktop { display: none; }
+  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .viewstar, .terraindock--view, .scanorbs) .terrain-key--desktop { display: none; }
 }
 /* On the row the star and CHAT are their columns' width, as every slot there is (at 360 wide a 44px least width ran
    the star onto CHAT and HOP HERE). MAIN's row too: CHAT kept the chip's 44px there, 2px over its 42px column on a

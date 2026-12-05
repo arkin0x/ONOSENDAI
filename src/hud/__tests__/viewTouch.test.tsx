@@ -289,7 +289,9 @@ describe('CHAT, the star and GOAL in VIEW with a finger', () => {
     const goal = rule('.app:has(.terraindock--view) .goalgroup > .chip.goalchip')
     expect(goal).toContain('left: calc(50% - var(--dock-w) / 2 + max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + 8px);')
     expect(goal).toContain('bottom: var(--nudge-bottom);')
-    expect(rule('.app:has(.terraindock--view)')).toContain('--nudge-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + 26px);')
+    // NUDGE's row keeps the hotbar's own gap over the row (owner, 2026-12-05: "bring the nudge row of buttons down").
+    expect(rule('.app:has(.terraindock--view)')).toContain('--dock-rise: calc(var(--hotbar-bottom) - var(--dock-bottom) - var(--dock-row));')
+    expect(rule('.app:has(.terraindock--view)')).toContain('--nudge-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + var(--dock-rise));')
     expect(rule('.nudgebtn')).toContain('bottom: var(--nudge-bottom);')
     for (const w of [360, 375]) {
       const slot = Math.min(42, (w - 28) / 9), gap = 2

@@ -650,7 +650,7 @@ export default function App(): JSX.Element {
         {/* VIEW's fly, forward and back, in the dock above the menu button
             (ViewFlyButtons.tsx). */}
         {!crowded && !offerUp && !deploying && <ViewFlyButtons />}
-        {/* SCAN's height and SCAN button, in the fly buttons' place (ScanControls.tsx). */}
+        {/* SCAN's height and SCAN button, on VIEW's row in the hotbar's band (ScanControls.tsx). */}
         {!crowded && !offerUp && !deploying && <ScanControls />}
       </div>
       {/* Off-head too: tapping a block hides the pad like any scene tap, and

@@ -163,7 +163,7 @@ export function BuildBar(): JSX.Element | null {
   )
 }
 
-/** What can be placed, one button each: the BUILD bar's and the PLACE chooser's row. */
+/** What can be placed, one button each: the BUILD bar's and the BUILD chooser's row. */
 function PlaceActs(): JSX.Element {
   return (
     <>
@@ -179,17 +179,18 @@ function PlaceActs(): JSX.Element {
 }
 
 /**
- * PLACE HERE: what can be placed at VIEW's cursor, in a placing session past the tour (store/placeSession.ts; owner,
- * 2026-12-03: only MAIN and VIEW). CREATE's PLACE opens it, and so does a door just sealed, for what goes into its room.
+ * BUILD: what can be placed at VIEW's cursor, in a placing session past the tour (store/placeSession.ts; owner,
+ * 2026-12-03: only MAIN and VIEW). CREATE's BUILD opens it, and so does a door just sealed, for what goes into its room.
+ * Titled BUILD again after a while as PLACE HERE (owner, 2026-12-05: "I think BUILD was better").
  * The shared ✕ (or Escape, or VIEW again) closes it and VIEW stays. Choosing one opens its maker, then the deploy cards.
  */
 function PlaceChooser({ coverRef, plane, scaleExp, again }: { coverRef: (el: HTMLElement | null) => void; plane: number; scaleExp: number; again: string | null }): JSX.Element {
   return (
-    <div ref={coverRef} className="hyperbar buildbar buildbar--place" role="group" aria-label="Place here">
+    <div ref={coverRef} className="hyperbar buildbar buildbar--place" role="group" aria-label="Build">
       <div className="buildbar__head">
         <PackagePlus className="buildbar__glyph" size={14} strokeWidth={2.25} aria-hidden />
         <span className="hyperbar__text">
-          <span className="hyperbar__label">PLACE HERE</span>
+          <span className="hyperbar__label">BUILD</span>
           <span className="hyperbar__meta">
             {plane === 0 ? 'DATASPACE' : 'IDEASPACE'} · 2^{scaleExp} · {formatCellSize(scaleExp)}
           </span>

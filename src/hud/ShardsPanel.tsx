@@ -6,9 +6,11 @@
  * message, placed at a coordinate and published. Deleting a model and deleting
  * an instance are different acts with different warnings, so they live in
  * different sections. Tapping a deployment flies the scene to it and opens its
- * record. Placing anything (an object, a message, audio, an item, a chest or
- * a door) is BUILD mode's (BuildBar), not this panel's (arkinox, 2026-11-11:
- * the panel's own place buttons removed, BUILD has them all).
+ * record. Making and placing anything (an object, a message, audio, an item,
+ * a chest or a door) is BUILD's, not this panel's (arkinox, 2026-11-11: the
+ * panel's own place buttons removed, BUILD has them all): past the tour its
+ * BUILD opens the BAG on MAKE (unified BAG plan, PR 6), where everyone's
+ * published shards are too (SHARDS › FEED, once the SHARD FEED button here).
  */
 
 import { useCyberspace } from '../store/useCyberspace'
@@ -16,9 +18,9 @@ import { copyLinedUp, useShards } from '../store/useShards'
 import { useWorkshop } from '../store/useWorkshop'
 import { useBuilder } from '../store/useBuilder'
 import { Explanation } from './Explanation'
-import { PackagePlus, Rss, Wrench } from 'lucide-react'
+import { PackagePlus, Wrench } from 'lucide-react'
 import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
-import { togglePlacing } from '../store/placeSession'
+import { openBagOnMake } from '../terrain/openBag'
 import { bagsOf, useStash } from './stash'
 import { BagRow } from './StashModals'
 
@@ -73,22 +75,15 @@ export function ShardsPanel(): JSX.Element {
       <div className="shards__section">
         <div className="shards__modes">
           <button className="avatars__go shards__compose-open" onClick={() => useWorkshop.getState().openWorkshop()}>OPEN WORKSHOP</button>
-          {/* Everyone's published objects, beside the workshop where yours are made (the Shard Feed). */}
-          <button className="avatars__go shards__compose-open shards__feed" onClick={() => useStash.getState().openFeed()} title="Browse everyone's published objects: place one, or remix it as your own">
-            <Rss className="shards__build-icon" size={13} strokeWidth={2.5} aria-hidden /> SHARD FEED
-          </button>
-          {/* BUILD mode, beside the workshop it is the other half of: the
-              workshop makes objects, the Builder places them (useBuilder). */}
+          {/* BUILD, beside the workshop it is the other half of: the workshop makes objects, BUILD places them. */}
           {retired ? (
-            // Past the tour BUILD is no mode (owner, 2026-12-03): BUILD opens VIEW (at MAIN's crosshair from MAIN) with
-            // what can be placed at its cursor (store/placeSession.ts). Its word stayed BUILD (owner, 2026-12-05).
+            // Past the tour BUILD is no mode (owner, 2026-12-03): BUILD opens the BAG on MAKE, the menu shut behind it
+            // and back when the bag is closed (terrain/openBag.ts). Its word stayed BUILD (owner, 2026-12-05).
             <button
-              className={`avatars__go shards__compose-open shards__build ${building ? 'is-on' : ''}`}
-              aria-pressed={building}
-              disabled={building && deploying}
-              onClick={() => { togglePlacing() }}
-              title={building && deploying ? 'Place or cancel what is lined up first' : building ? 'Close BUILD: VIEW stays' : 'Build: place objects and messages at the view\'s cursor, or where you are looking in MAIN'}
-            ><PackagePlus className="shards__build-icon" size={13} strokeWidth={2.5} aria-hidden /> {building ? 'EXIT BUILD' : 'BUILD'}</button>
+              className="avatars__go shards__compose-open shards__build"
+              onClick={openBagOnMake}
+              title="Build: what you have and what you can make (B)"
+            ><PackagePlus className="shards__build-icon" size={13} strokeWidth={2.5} aria-hidden /> BUILD</button>
           ) : <button
             className={`avatars__go shards__compose-open shards__build ${building ? 'is-on' : ''}`}
             aria-pressed={building}
@@ -121,9 +116,10 @@ export function ShardsPanel(): JSX.Element {
       )}
 
       <Explanation>
-        Make 3D objects in the workshop. BUILD places objects, messages, audio,
-        items, chests and doors, encrypted at a location in cyberspace for
-        others to find. Everything you hide at one place travels together as
+        Make 3D objects in the workshop. BUILD holds what you have and what you
+        can make: objects, messages, audio, items, chests and doors. PLACE puts
+        one in the world where you aim, encrypted at that location for others
+        to find. Everything you hide at one place travels together as
         one bag. Your list of hidden things is saved to the relay, encrypted so
         only you can read it. Any device signed in as you shows the same list.
         Nothing is saved while you are LOCAL, or if your signer has no NIP-44

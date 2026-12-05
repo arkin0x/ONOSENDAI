@@ -295,7 +295,7 @@ export function cancelLabel(placed: boolean, mining: boolean): 'DONE' | 'CANCEL'
 
 /** DONE's tooltip: where it goes back to. */
 export function doneTitle(back: DoneTo | null): string {
-  const to = back === null ? 'Stop placing copies' : back.to === 'models' ? 'Back to Place an object' : back.to === 'feed' ? 'Back to the Shard Feed' : back.to === 'bag' ? 'Back to your bag' : 'Back to the workshop'
+  const to = back === null ? 'Stop placing copies' : back.to === 'bag' ? (back.view.tab === 'make' ? 'Back to MAKE' : 'Back to your bag') : 'Back to the workshop'
   return `${to}. Esc does the same`
 }
 

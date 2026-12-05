@@ -53,11 +53,13 @@ beforeEach(() => {
 afterEach(() => { useTerrain.setState({ sheet: false, inventory: emptyInventory() }) })
 
 describe('the bag\'s tabs', () => {
-  it('RESOURCES | SHARDS | ITEMS | BLUEPRINTS in words, CREW and ADVANCED as icons on the title line; on RESOURCES: the blocks and the sync line, no Crew, no key', async () => {
+  it('RESOURCES | SHARDS | ITEMS | BLUEPRINTS | MAKE in words, CREW and ADVANCED as icons on the title line; on RESOURCES: the blocks and the sync line, no Crew, no key', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       const worded = tabs(m).filter((h) => cls(h).split(' ').includes('terrain-sheet__tab'))
-      expect(worded.map((h) => h.props.children)).toEqual(['RESOURCES', 'SHARDS', 'ITEMS', 'BLUEPRINTS'])
+      // MAKE last, its B printed for a mouse (unified BAG plan, PR 6).
+      expect(worded.map((h) => [h.props.children].flat().filter((c) => typeof c === 'string').join(''))).toEqual(['RESOURCES', 'SHARDS', 'ITEMS', 'BLUEPRINTS', 'MAKE'])
+      expect(String(worded[4]!.props.title)).toMatch(/\(B\)$/)
       // CREW and ADVANCED: a lucide icon each, their word for assistive tech and as the tooltip.
       const icons = tabs(m).filter((h) => cls(h).split(' ').includes('terrain-sheet__icontab'))
       expect(icons.map(textOf)).toEqual(['CREW', 'ADVANCED'])

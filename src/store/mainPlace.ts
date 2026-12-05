@@ -30,6 +30,8 @@
 
 import type { Position } from '../lib/space'
 import { useCyberspace } from './useCyberspace'
+import { customModesApply } from './modeOrder'
+import { currentPadMode } from './padMode'
 import { useShards } from './useShards'
 import { headNow, offsetOf, terrainSession } from './useTerrain'
 import { cellAt, mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
@@ -71,6 +73,17 @@ export function mainAim(): Position | { refused: string } {
   const m = s ? mainCell(terrainCursor, bodyNow()) : null
   if (m && 'refused' in m) return m
   return m && s ? cellAt(s.world.origin, m.cell) : { ...headNow() }
+}
+
+/**
+ * Why a placement lined up now would be refused in MAIN (TOO_CLOSE: the only spot is one your body takes), or null:
+ * also null outside MAIN, on the tour, and while the cards are up (their aim stands). MAKE's tiles and the composers
+ * over the bag ask before they line anything up, so the word shows where you are and nothing typed is lost.
+ */
+export function mainRefusal(): string | null {
+  if (!customModesApply() || currentPadMode() !== 'terrain' || useCyberspace.getState().placeAim !== null) return null
+  const at = mainAim()
+  return 'refused' in at ? at.refused : null
 }
 
 /** Whether the mouse was captured when the cards came up, so closing them takes it back. */

@@ -117,8 +117,11 @@ type Measure = {
   slotsTop: number
 }
 
-/** Rows of the list shown (grouped by their top), as far as each is seen in what scrolls, with the first row scrolled to its top. */
-async function rowsShown(html: string, w: number, h: number, touch: boolean): Promise<{ whole: boolean; seen: number[] }> {
+/**
+ * Rows of the list shown (grouped by their top), as far as each is seen in what scrolls below the bag's line (which
+ * stays at the top of it), with the first row scrolled to just under the line.
+ */
+async function rowsShown(html: string, w: number, h: number, touch: boolean): Promise<{ seen: number[]; lineShown: boolean }> {
   const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
   const tab = await ctx.newPage()
   await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
@@ -126,15 +129,40 @@ async function rowsShown(html: string, w: number, h: number, touch: boolean): Pr
   const out = await tab.evaluate(() => {
     const body = document.querySelector('.terrain-sheet__body') as HTMLElement
     const scroller = getComputedStyle(body).overflowY === 'auto' ? body : (body.querySelector('.bagshards__scroll, .items-modal__scroll') as HTMLElement)
+    const line = document.querySelector('.bagpick') as HTMLElement
     const rows = [...body.querySelectorAll('.terrain-kind, .bagshard, li[data-actions-row]')] as HTMLElement[]
     const first = rows[0]!
-    scroller.scrollTop += first.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-    const view = scroller.getBoundingClientRect()
+    const under = (): number => Math.max(scroller.getBoundingClientRect().top, scroller === body ? line.getBoundingClientRect().bottom : -Infinity)
+    scroller.scrollTop += first.getBoundingClientRect().top - under()
+    const top = under()
+    const bottom = scroller.getBoundingClientRect().bottom
     const byTop = new Map<number, DOMRect>()
     for (const r of rows) { const b = r.getBoundingClientRect(); const k = Math.round(b.top); if (!byTop.has(k)) byTop.set(k, b) }
-    const seen = [...byTop.values()].map((b) => Math.max(0, Math.min(b.bottom, view.bottom) - Math.max(b.top, view.top)) / b.height)
-    return { whole: scroller.scrollHeight > scroller.clientHeight, seen }
+    const seen = [...byTop.values()].map((b) => Math.max(0, Math.min(b.bottom, bottom) - Math.max(b.top, top)) / b.height)
+    const l = line.getBoundingClientRect()
+    const lineShown = document.elementFromPoint(l.left + 4, l.top + l.height / 2)?.closest('.bagpick') === line
+    return { seen, lineShown }
   })
+  await ctx.close()
+  return out
+}
+
+/** With the list scrolled to its end, whether each of the line's buttons is on screen and takes a tap at its middle. */
+async function buttonsAfterScroll(html: string, w: number, h: number, touch: boolean, shot: string | null): Promise<Array<{ word: string; reachable: boolean }>> {
+  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
+  const tab = await ctx.newPage()
+  await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+  await tab.setContent(page(html))
+  await tab.evaluate(() => {
+    const body = document.querySelector('.terrain-sheet__body') as HTMLElement
+    for (const el of [body, ...body.querySelectorAll<HTMLElement>('.bagshards__scroll, .items-modal__scroll')]) el.scrollTop = el.scrollHeight
+  })
+  if (shot) await tab.screenshot({ path: shot })
+  const out = await tab.evaluate(() => [...document.querySelectorAll('.bagpick button')].map((b) => {
+    const r = b.getBoundingClientRect()
+    const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+    return { word: (b.textContent ?? '').trim(), reachable: r.top >= 0 && r.bottom <= window.innerHeight && (hit === b || b.contains(hit)) }
+  }))
   await ctx.close()
   return out
 }
@@ -298,8 +326,17 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with its four tabs in a real browser', 
         const lists: Array<[string, string]> = [['resources', plain.resources!], ['shards', plain.shards!], ['items', plain.items!], ['items, KEY ITEMS', keysPlain], ['blueprints', plain.blueprints!]]
         for (const [what, html] of lists) {
           const r = await rowsShown(html, w, h, touch)
+          expect(r.lineShown, `${what}: the line on screen`).toBe(true)
           // RESOURCES holds one row of tiles here: then that row is seen whole.
           expect(r.seen.filter((f) => f >= 0.9).length, `${what}: rows seen ${JSON.stringify(r.seen.map((f) => Math.round(f * 100) / 100))}`).toBeGreaterThanOrEqual(Math.min(2, r.seen.length))
+        }
+      }, 60_000)
+
+      it(`${name}: scrolled down to a row and picked, PLACE and EQUIP are still on screen and take a tap`, async () => {
+        for (const t of ['shards', 'items', 'blueprints'] as const) {
+          const b = await buttonsAfterScroll(picked[t]!, w, h, touch, SHOTS && `${SHOTS}/after-${t}-picked-scrolled-${name}.png`)
+          expect(b.map((x) => x.word), t).toEqual(['PLACE', 'EQUIP 5'])
+          expect(b.filter((x) => !x.reachable).map((x) => x.word), `${t}: out of reach`).toEqual([])
         }
       }, 60_000)
     }

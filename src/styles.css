@@ -15942,7 +15942,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   /* The sheet closer to the screen's top and the hotbar, and SHARDS' rows closer together: two rows of tiles fit. */
   .app--bag .terrain-sheet:has(> .terrain-sheet__card--bag) {
     padding-top: max(6px, env(safe-area-inset-top, 0px));
-    padding-bottom: calc(var(--hotbar-bottom, 56px) + max(44px, var(--dock-slot, 44px)) + 6px);
+    padding-bottom: calc(var(--hotbar-bottom, 56px) + max(44px, var(--dock-slot, 44px)) + 2px);
   }
   /* SHARDS' tiles lie on their side: the 80px picture, its name and slot beside it, a few to a row; two rows show. */
   .bagshards__grid { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 4px 6px; }
@@ -15954,6 +15954,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
     row-gap: 2px;
     align-items: center;
     justify-items: start;
+    height: 80px;
     padding: 0;
     text-align: left;
   }
@@ -15968,8 +15969,19 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
     overflow-y: auto;
     margin-right: -10px;
     padding-right: 10px;
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 8px);
-    mask-image: linear-gradient(to bottom, transparent 0, #000 8px);
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  /* The line (what is picked, PLACE and EQUIP n) stays at the top of what scrolls, under the tabs, on the card's fill
+     (twice over, so rows passing under it do not show through VIEW's lighter fill; review of #1145). */
+  .terrain-sheet__body > .terrain-sheet__sub.bagpick {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    height: 36px;
+    margin: 0;
+    padding-bottom: 2px;
+    background: linear-gradient(var(--terrain-fill), var(--terrain-fill)), linear-gradient(var(--terrain-fill), var(--terrain-fill));
   }
   .bagshards, .bagitems, .bagitems__kind { display: block; min-height: 0; }
   .bagitems__kind > * + *, .bagitems > * + * { margin-top: 6px; }
@@ -15980,8 +15992,12 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
     -webkit-mask-image: none;
     mask-image: none;
   }
-  .bagitems .items-modal .held__list > .held__row, .bagitems .held__list > .held__row { padding: 4px 0; }
-  .terrain-sheet__sub.bagpick { margin: 0 0 4px; }
+  /* A blueprint's buttons stand at the row's right, beside its words rather than under them (the card is wide here),
+     so the row is no taller than its picture. */
+  .bagitems .bp-row { grid-template-columns: var(--chamfer-size, 80px) minmax(0, 1fr) auto; }
+  .bagitems .bp-row > .bp-items__acts { grid-column: 3; grid-row: 1 / span 2; align-self: end; max-width: 260px; }
+  /* ITEMS' rows close up to the 80px picture and a pixel of air, so two show under the line at 360 tall. */
+  .bagitems .items-modal .held__list > .held__row, .bagitems .held__list > .held__row { padding: 1px 0; }
 }
 
 /* ---- The line over the bag's list (terrain/BagPick.tsx): its words, or what is picked with PLACE and EQUIP n side by

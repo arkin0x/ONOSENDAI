@@ -54,7 +54,7 @@ import { bloomShard } from '../lib/seeds/bloomShard'
 import { dnaResolver, headerBook, trustedTip } from '../lib/seeds/seedSources'
 import { GoArrow } from './ui/GoArrow'
 import { useStash } from './stash'
-import { SlotStrip, ToSlotButton, useReceivingSlot, useSlotPick } from '../terrain/SlotStrip'
+import { SlotStrip, ToSlotButton, forgetSlotPick, useReceivingSlot, useSlotPick } from '../terrain/SlotStrip'
 import type { HeldEntry } from '../lib/terrain/hotbarSlots'
 
 /** The largest DNA text a written DNA may be (DECK-0008 §3.1), so an import reads no more. */
@@ -274,6 +274,8 @@ export function SeedCompose({ onDone }: { onDone: () => void }): JSX.Element {
 function SeedEquip({ entry }: { entry: HeldEntry }): JSX.Element {
   const at = useReceivingSlot(entry)
   const picked = useSlotPick((s) => s.slot !== null)
+  // The composer closing (or PASTE picked) forgets a slot chosen here, so the next EQUIP anywhere goes to a free slot.
+  useEffect(() => forgetSlotPick, [])
   return (
     <div className="seed__equipwrap">
       <ToSlotButton entry={entry} className="seed__equip" />

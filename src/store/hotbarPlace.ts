@@ -145,8 +145,8 @@ onTourStandDown(() => {
   return true
 })
 
-/** Whether a deploy is lined up, or a hide still running, that PLACE must not stand on. */
-function busy(): string | null {
+/** Whether a deploy is lined up, or a hide still running, that PLACE must not stand on (the bag's PLACE asks too). */
+export function busy(): string | null {
   // The tour builds nothing (store/tourBuilds.ts): the hotbar's PLACE lines nothing up.
   if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
   const sh = useShards.getState()

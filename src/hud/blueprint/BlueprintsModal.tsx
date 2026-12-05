@@ -50,9 +50,6 @@ import { startPlaceBlueprint } from '../../lib/blueprint/place'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { useBagOpen } from '../../terrain/bagOpen'
 import { BAG_ARCHIVED, placeFromBag, useBagRow } from '../../terrain/bagPlace'
-
-/** Why the game's own blueprint is not placed, in the bag's line (its row says the whole of it). */
-const BAG_GAME_CARD = "Everyone has this one: it isn't placed."
 import { lendBagPanel } from '../../terrain/bagPanels'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -63,6 +60,9 @@ import { Chamfer, THUMB_PX } from '../ui/Chamfer'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintGrid, BlueprintKind } from '../ItemRows'
 import { ExamineSheet, constructionWords, materialsWords, prizeShort } from './ExamineSheet'
+
+/** Why the game's own blueprint is not placed, in the bag's line (its row says the whole of it). */
+const BAG_GAME_CARD = "Everyone has this one: it isn't placed."
 
 /** The panel's third button and the modal's title. */
 export const BLUEPRINTS_LABEL = 'BLUEPRINTS'
@@ -260,7 +260,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
     </>
   )
   return (
-    <li ref={ref} className={`secrets__row held__row held__row--loot bp-items__row bp-row${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} style={ITEM_STYLE} data-actions-row={card.rowKey} data-blueprint={card.rowKey} data-item={thumb.item || undefined} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
+    <li ref={ref} className={`secrets__row held__row held__row--loot bp-items__row bp-row${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} style={ITEM_STYLE} data-actions-row={card.rowKey} data-blueprint={card.rowKey} data-item={thumb.item || undefined} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
       <Chamfer className={thumb.className} decorative={false}>
         <BlueprintModel view={view} size={THUMB_PX} label={`${views.full ? `${name}: every block, as you made it` : `${name}: as a finder sees it`}${thumb.item ? ', an item blueprint' : ''}`} />
         {thumb.item && <ItemTab />}

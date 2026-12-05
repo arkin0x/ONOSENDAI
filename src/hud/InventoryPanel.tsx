@@ -373,7 +373,7 @@ function KeyRow({ item, opens, fresh = false, focused = false }: { item: HeldIte
     // Feed's size, the name on its own line, where and when under it, what
     // it opens and LISTED as chips, ACTIONS under the words on the right, so
     // it never squeezes the name (owner, 2026-11-15).
-    <li ref={focusRef} className={`secrets__row held__row held__row--item${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} data-actions-row={item.id} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
+    <li ref={focusRef} className={`secrets__row held__row held__row--item${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} data-actions-row={item.id} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
       <ItemThumb type="key" image={item.key?.image} model={item.key?.model} />
       <HeldRowLine
         name={item.name}
@@ -561,7 +561,7 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
   }
   return (
     // Laid out as a key item row (HeldRowLine), the same picture size for every kind (owner, 2026-11-15).
-    <li ref={focusRef} className={`secrets__row held__row held__row--loot${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} data-actions-row={item.id} data-kind={item.type} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
+    <li ref={focusRef} className={`secrets__row held__row held__row--loot${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} data-actions-row={item.id} data-kind={item.type} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
       <ItemThumb type={item.type} coin={coin} shard={item.type === 'shard' ? item.shard : undefined} audio={item.type === 'audio' ? item.audio : undefined} />
       {item.type === 'chest' && item.chest
         ? <ChestBlock id={item.id} chest={item.chest} author={item.author} verified={item.verified} place={item.place} sealer={item.verified ? item.event.pubkey : undefined} contentsIn={contents} />

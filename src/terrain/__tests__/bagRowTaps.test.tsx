@@ -9,17 +9,18 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const main = vi.hoisted(() => ({ retired: true, mode: 'terrain' as string, close: null as string | null, began: 0, ended: 0 }))
+const main = vi.hoisted(() => ({ retired: true, mode: 'terrain' as string, close: null as string | null, began: 0, ended: 0, aiming: false }))
 vi.mock('../../store/mainPlace', () => ({
   beginMainPlacing: () => { main.began++; return main.close },
   endMainPlacing: () => { main.ended++ },
-  mainPlacing: () => false,
+  mainPlacing: () => main.aiming,
 }))
 vi.mock('../../store/modeOrder', async (orig) => ({ ...(await orig<typeof import('../../store/modeOrder')>()), customModesApply: () => main.retired }))
 vi.mock('../../store/padMode', async (orig) => ({ ...(await orig<typeof import('../../store/padMode')>()), currentPadMode: () => main.mode }))
 
 import { mountHook } from '../../test/hookRoot'
 import { useTerrain } from '../../store/useTerrain'
+import { useShards } from '../../store/useShards'
 import { bagClosed, bagView, restoreView, useBagOpen, type BagPick } from '../bagOpen'
 import { placeFromBag, tapFromElsewhere, useBagRow } from '../bagPlace'
 
@@ -33,7 +34,7 @@ const row = { contains: (n: unknown) => n === inRow }
 
 beforeEach(() => {
   bagClosed()
-  Object.assign(main, { retired: true, mode: 'terrain', close: null, began: 0, ended: 0 })
+  Object.assign(main, { retired: true, mode: 'terrain', close: null, began: 0, ended: 0, aiming: false })
   useTerrain.setState({ sheet: true })
 })
 afterEach(() => { bagClosed(); useTerrain.setState({ sheet: false }) })
@@ -110,6 +111,47 @@ describe('PLACE from the bag in MAIN', () => {
     expect(main.began).toBe(1)
     expect(useTerrain.getState().sheet).toBe(false)
     expect(useBagOpen.getState().returnTo?.pick).toEqual(PICK)
+  })
+
+  it('with a placement lined up already (its cards up in MAIN): refused before aiming, and that placement is left alone', () => {
+    const lined = { kind: 'shard' } as unknown as NonNullable<ReturnType<typeof useShards.getState>['pending']>
+    const cancel = vi.fn()
+    const real = useShards.getState().cancelDeploy
+    useShards.setState({ pending: lined, placedLast: null, deployStatus: 'idle', cancelDeploy: cancel })
+    main.aiming = true
+    try {
+      useBagOpen.setState({ tab: 'items', pick: PICK })
+      const start = vi.fn(() => null)
+      expect(placeFromBag('items', start)).toBe('Finish or cancel what is lined up first.')
+      expect(start).not.toHaveBeenCalled()
+      expect(main.began).toBe(0)
+      expect(main.ended).toBe(0)
+      expect(cancel).not.toHaveBeenCalled()
+      expect(useShards.getState().pending).toBe(lined)
+      expect(useBagOpen.getState().pick).toEqual(PICK)
+      expect(useTerrain.getState().sheet).toBe(true)
+      // A hide still sending: refused too, in its own words.
+      useShards.setState({ pending: null, deployStatus: 'working' })
+      expect(placeFromBag('items', start)).toBe('Still sending. Try again in a moment.')
+      expect(cancel).not.toHaveBeenCalled()
+    } finally {
+      useShards.setState({ pending: null, placedLast: null, deployStatus: 'idle', cancelDeploy: real })
+    }
+  })
+
+  it('a refusal after aiming undoes only what this press started: the deploy it lined up, not an aim taken before', () => {
+    const cancel = vi.fn(() => useShards.setState({ pending: null }))
+    const real = useShards.getState().cancelDeploy
+    useShards.setState({ pending: null, placedLast: null, deployStatus: 'idle', cancelDeploy: cancel })
+    main.aiming = true
+    try {
+      const mine = { kind: 'shard' } as unknown as NonNullable<ReturnType<typeof useShards.getState>['pending']>
+      expect(placeFromBag('items', () => { useShards.setState({ pending: mine }); return 'That spot is taken.' })).toBe('That spot is taken.')
+      expect(cancel).toHaveBeenCalledTimes(1)
+      expect(main.ended).toBe(0)
+    } finally {
+      useShards.setState({ pending: null, cancelDeploy: real })
+    }
   })
 
   it('in BUILD (not retired) or out of MAIN, no aim is asked for', () => {

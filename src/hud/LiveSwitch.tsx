@@ -6,8 +6,8 @@
  * (hud/TouchControls.tsx), so a desktop had it only there; now every screen
  * reaches it from the chip.
  *
- * A head saying what the current state means (ACTIONS ARE PUBLIC / ACTIONS ARE
- * NOT PUBLISHED, owner 2026-12-05), two 44px buttons (the current one lit) and one line
+ * Two 44px buttons (no head: the line under them says it all, owner
+ * 2026-12-05) (the current one lit) and one line
  * saying what that means. Going LIVE asks first, with arkinox's words exactly
  * as he wrote them (GO_LIVE_BODY), in the same ConfirmModal; going LOCAL
  * needs no question. The switch is not moved until the confirm, so a cancel,
@@ -42,12 +42,6 @@ export const GO_LIVE_BODY = [
   'Switch to LIVE now?',
 ].join('\n')
 
-/** The switch's head, for each state (owner, 2026-12-05). */
-export const LIVE_HEAD = {
-  live: 'ACTIONS ARE PUBLIC',
-  local: 'ACTIONS ARE NOT PUBLISHED',
-} as const
-
 /** The one line under the switch, for each state. */
 export const LIVE_LINE = {
   live: 'LIVE: your moves and what you hide go to the relays.',
@@ -74,7 +68,6 @@ export function LiveSwitch({ kept = 0 }: { kept?: number }): JSX.Element {
   const extra = !live ? keptLine(kept) : ''
   return (
     <div className={`liveswitch${veil('pad.publish')}`} role="group" aria-label="Publishing mode">
-      <span className="liveswitch__head">{live ? LIVE_HEAD.live : LIVE_HEAD.local}</span>
       <div className="liveswitch__row">
         <button
           type="button"

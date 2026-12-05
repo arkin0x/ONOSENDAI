@@ -5687,6 +5687,10 @@ select.avatars__input option:checked {
   max-height: 35vh;
   max-height: 35dvh;
 }
+/* Up over MAIN (store/mainPlace.ts): docked just over the hotbar (its bottom measured: DeployBar useMainDock), and
+ * MAIN's controls (the walk pad, PLACE, SMASH and SURVEY, JUMP and DOWN) step aside in their places while it is up, so
+ * nothing moves and nothing shows through. The scene still turns on a drag. */
+.app:has(.deploybar--main) :is(.terrain-tools, .walkstick, .walkstick-home, .walkside, .touchpad--mode-walk) { visibility: hidden; pointer-events: none; }
 .routeov,
 .deploybar--pad {
   right: calc(var(--controls-right) + var(--controls-width) + var(--routeov-gap) + var(--hud-shift-l) + var(--hud-shift-r));
@@ -5745,6 +5749,11 @@ select.avatars__input option:checked {
   text-overflow: ellipsis;
   cursor: pointer;
   touch-action: none;
+}
+/* PLACE's E on the main button while the cards are up over MAIN (store/mainPlace.ts), as MAIN prints its keys. */
+.deploybar__deploy .terrain-key { display: inline-block; padding: 1px 4px; background: rgba(5, 7, 13, 0.2); font: inherit; font-size: 8px; font-weight: 700; letter-spacing: 0.06em; line-height: 1.3; }
+@media (hover: none), (pointer: coarse) {
+  .deploybar__deploy .terrain-key--desktop { display: none; }
 }
 .deploybar__deploy:disabled { --border-c: rgba(82, 227, 159, 0.4); --fill: rgba(82, 227, 159, 0.16); color: rgba(200, 245, 255, 0.5); cursor: default; }
 .deploybar__cancel {
@@ -16545,6 +16554,9 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 .terrainview.is-bag > .terrain-sheet { z-index: 1; }
 .terrainview.is-bag > .terrain-hotbar { z-index: 2; visibility: visible; }
 body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
+/* The placing cards up over MAIN (store/mainPlace.ts, with a shard, an item, a seed or a blueprint in hand): what is in
+   hand goes from the corner while they are up, as the bag hides it, and comes back when they close. */
+body:has(.deploybar--main) .terrain-held { visibility: hidden; }
 .app--bag :is(
   .hamburger-menu, .touchpad, .touchops, .walkside, .walkstick, .terraindock, .nudgebtn, .scanvisor, .viewstar, .flyorbs,
   .scanorbs, .terrain-viewline, .terrain-placehere, .terrain-gravity, .chatdock__chip, .goalgroup, .deploybar, .routeov,
@@ -19764,8 +19776,6 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
   cursor: pointer;
 }
 .slotmenu__btn:disabled { opacity: 0.4; cursor: default; }
-.terrain-act--place.is-dim { opacity: 0.42; }
-.terrain-message__text--hint { letter-spacing: 0.12em; }
 
 /* TO SLOT and its strip of the nine slots (in PLACE OBJECT, ITEMS, SEED, BLUEPRINTS). */
 .toslot-wrap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }

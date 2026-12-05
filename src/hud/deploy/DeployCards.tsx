@@ -39,6 +39,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import type { LucideIcon } from 'lucide-react'
 import { CARD_ART, type ArtName } from './cardArt'
 import { noCallout } from '../../hooks/useRepeatable'
+import { useCyberspace } from '../../store/useCyberspace'
 
 /** One card: what the pager and the card show, and its controls (`body`). */
 export interface DeployCardSpec {
@@ -416,6 +417,8 @@ export const DECK_KEYS_TIP = 'PageUp / PageDown: card before / after. - / =: pic
 
 function Card({ card, i, n, current }: { card: DeployCardSpec; i: number; n: number; current: boolean }): JSX.Element {
   const Art = CARD_ART[card.art]
+  // Over MAIN (store/mainPlace.ts) MAIN's own keys hold PageUp, PageDown, - and =: their prints would promise nothing.
+  const overMain = useCyberspace((s) => s.placeAim !== null)
   return (
     <section
       className={`dcard chamfered${current ? ' is-current' : ''}${card.dim ? ' is-dim' : ''}${card.room ? ' is-room' : ''}`}
@@ -431,7 +434,7 @@ function Card({ card, i, n, current }: { card: DeployCardSpec; i: number; n: num
         {/* The paging keys boxed, as every printed key is (terrain/TerrainKey.tsx), with a mouse only (styles.css). */}
         {n > 1 && <span className="dcard__n">{i + 1}/{n}</span>}
         {/* The option keys (- =) after them, on every card: a card of one still has options to pick. */}
-        <span className="dcard__keys" title={DECK_KEYS_TIP}>{(n > 1 ? `${DECK_KEYS} ${OPTION_KEYS}` : OPTION_KEYS).split(' ').map((k) => <kbd key={k} className="dcard__key">{k}</kbd>)}</span>
+        {!overMain && <span className="dcard__keys" title={DECK_KEYS_TIP}>{(n > 1 ? `${DECK_KEYS} ${OPTION_KEYS}` : OPTION_KEYS).split(' ').map((k) => <kbd key={k} className="dcard__key">{k}</kbd>)}</span>}
       </div>
       {card.body}
     </section>

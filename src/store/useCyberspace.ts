@@ -978,6 +978,13 @@ export interface CyberspaceState {
    * Cleared with the deploy and with BUILD mode, as the STEP is.
    */
   buildExact: boolean
+  /**
+   * Placing in MAIN (store/mainPlace.ts; owner, 2026-12-05: "view mode is for VIEWING"): the gibson MAIN's crosshair
+   * points at, standing in for the build cursor while the cards are up there. In MAIN the cursor is the walker, which
+   * the camera follows, so a placement cannot move it: everything that reads the build cursor reads this first
+   * (lib/buildCursor.ts buildAt). Null whenever nothing is being placed from MAIN.
+   */
+  placeAim: Position | null
   /** Current view quaternion (camera snaps instantly to this). */
   view: Quaternion
   viewHistory: Quaternion[]
@@ -6751,6 +6758,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   buildStep: null,
   buildSettle: null,
   buildExact: false,
+  placeAim: null,
   // Facing the black sun, the section 11.3 canonical orientation, the same
   // one the SUN button restores. The spec's left/right/above/below language
   // is defined against it, so it is what a first look should agree with; the

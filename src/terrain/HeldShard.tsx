@@ -247,14 +247,20 @@ function Held({ shard, box, room }: { shard: ShardModel; box: Box; room: HeldRoo
   )
 }
 
+/** Whether a placement just went out (useShards `deployStatus` reaching 'done'): once per placement, from MAIN's cards
+ * as from VIEW's, the cards staying up for AGAIN or not. */
+export function placedOut(st: { deployStatus: string }, was: { deployStatus: string }): boolean {
+  return st.deployStatus === 'done' && was.deployStatus !== 'done'
+}
+
 /**
- * A dip each time a placement goes out while a typed thing is in hand (useShards `deployStatus` reaching 'done'): the
- * carried block's and the Charge's dip, its two names taking turns so it starts again without remaking anything.
+ * A dip each time a placement goes out while a typed thing is in hand: the carried block's and the Charge's dip, its
+ * two names taking turns so it starts again without remaking anything.
  */
 function useHeldDip(holding: boolean): number {
   const [dip, setDip] = useState(0)
   useEffect(() => useShards.subscribe((st, was) => {
-    if (holding && st.deployStatus === 'done' && was.deployStatus !== 'done') setDip((d) => d + 1)
+    if (holding && placedOut(st, was)) setDip((d) => d + 1)
   }), [holding])
   return dip
 }

@@ -191,6 +191,23 @@ describe.skipIf(!HAVE_CHROMIUM)('the held shard stands under no control', () => 
     }
   }, 60_000)
 
+  it('goes from the corner while the placing cards are up over MAIN (store/mainPlace.ts), and is back when they close', async () => {
+    for (const [w, h] of [[412, 915], [844, 390], [1280, 800]] as const) {
+      const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: w < 1000, isMobile: w < 1000 })
+      try {
+        const tab = await ctx.newPage()
+        await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+        await tab.setContent(page(`${html}<div class="deploybar deploybar--main"></div>`))
+        const seen = (): Promise<string> => tab.evaluate(() => getComputedStyle(document.querySelector('.terrain-held--shard')!).visibility)
+        expect(await seen(), `${w}x${h}: under the cards`).toBe('hidden')
+        await tab.evaluate(() => document.querySelector('.deploybar--main')!.remove())
+        expect(await seen(), `${w}x${h}: the cards closed`).toBe('visible')
+      } finally {
+        await ctx.close()
+      }
+    }
+  }, 60_000)
+
   it('under 600px it stands on the hotbar\'s top, under DOWN\'s foot', async () => {
     const m = await measure(412, 915, true)
     const slot = m.controls.find((c) => c.name.includes('slot 9'))!

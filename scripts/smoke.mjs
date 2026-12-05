@@ -311,9 +311,9 @@ async function runDevice(device) {
     await openMenu()
     await page.locator('.shards__feed').first().click(); await sleep(2500)
     const t = await text()
-    const has = /DEPLOY AN INSTANCE/.test(t)
+    const has = /PLACE A COPY/.test(t)
     await page.keyboard.press('Escape'); await sleep(500)
-    return has || 'feed shows no DEPLOY AN INSTANCE (no objects listed?)'
+    return has || 'feed shows no PLACE A COPY (no objects listed?)'
   })
 
   await flow('deploy-shard-and-modal', async () => {
@@ -322,13 +322,13 @@ async function runDevice(device) {
     const before = await shardsHere()
     await openMenu()
     await page.locator('.shards__feed').first().click(); await sleep(2500)
-    const dep = page.locator('button', { hasText: 'DEPLOY AN INSTANCE' })
-    if (!await dep.count()) return 'no DEPLOY AN INSTANCE in the feed'
+    const dep = page.locator('button', { hasText: 'PLACE A COPY' })
+    if (!await dep.count()) return 'no PLACE A COPY in the feed'
     await dep.first().click(); await sleep(1500)
     await closeMenu()
     // The deploy bar's action says HIDE; LOCAL is a tag on its title line (the deploy cards).
     const place = page.locator('.deploybar__deploy', { hasText: /^HIDE$/ })
-    if (!await place.count()) return 'no HIDE on the deploy bar after DEPLOY AN INSTANCE'
+    if (!await place.count()) return 'no HIDE on the placing cards after PLACE A COPY'
     await place.first().click()
     if (!await waitFor(async () => (await shardsHere()) > before, 90_000, 500)) return 'the shard was not placed'
     await sleep(1500)

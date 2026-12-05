@@ -4,21 +4,24 @@
  *
  * A slot can point at a shard you made, an item of your own make (a key, a
  * letter, a sound), one of SEED's DNAs or a blueprint card (lib/terrain/
- * hotbarSlots.ts). Such a slot places from a VIEW opened from MAIN, at the
- * view's cursor at any distance (PLACE HERE, or E): the deploy cards open
- * through the entries that already exist (useShards startDeployShard,
- * placeFromItems, lib/blueprint/place.ts startPlaceBlueprint; a seed opens
- * SEED's composer on its DNA, which plants through startDeploySeed). VIEW
- * goes on into a placing session where it looks (store/placeSession.ts; padMode viewToBuild); after a placement
- * the same thing is lined up again with ×N (useShards `placedLast`): that is
- * AGAIN, the cards stay docked. DONE, CANCEL or Esc end it, and you are back
- * in MAIN, TERRAIN's own way back kept.
+ * hotbarSlots.ts). PLACE (E, a right click, the PLACE button) with one in hand
+ * opens its cards through the entries that already exist (useShards
+ * startDeployShard, placeFromItems, lib/blueprint/place.ts
+ * startPlaceBlueprint; a seed opens SEED's composer on its DNA, which plants
+ * through startDeploySeed).
  *
- * In MAIN itself (TERRAIN, first person) a typed slot does not place: PLACE
- * there would have to leave TERRAIN for BUILD, and leaving TERRAIN sends its
- * pending block changes while LIVE, stops a ride and resets the zoom, none of
- * which the player asked for (review of #1090). PLACE dims and the line over
- * the hotbar says PLACE_IN_VIEW; nothing is sent unless a deploy is confirmed.
+ * In MAIN (TERRAIN, first person) the cards come up over MAIN at the spot the
+ * crosshair points at, and MAIN stays: nothing leaves TERRAIN, so no pending
+ * block change is sent, no ride stops and the zoom stays (store/mainPlace.ts;
+ * owner, 2026-12-05: "view mode is for VIEWING"). CANCEL or Esc closes them,
+ * MAIN as it was; nothing is sent unless the placement is confirmed.
+ *
+ * From a VIEW opened from MAIN they open at the view's cursor at any distance
+ * (PLACE HERE, or E). VIEW goes on into a placing session where it looks
+ * (store/placeSession.ts; padMode viewToBuild); after a placement the same
+ * thing is lined up again with ×N (useShards `placedLast`): that is AGAIN,
+ * the cards stay docked. DONE, CANCEL or Esc end it, and you are back in
+ * MAIN, TERRAIN's own way back kept.
  *
  * In that VIEW (store/viewToggle.ts) the hotbar stays; a block slot is
  * greyed with an amber slash, and choosing it says BLOCKS_FIRST_PERSON.
@@ -44,9 +47,8 @@ import { readRecord } from '../lib/blueprint/format'
 import { SEED_DNAS } from '../lib/seeds/seedDnas'
 import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import type { Position } from '../lib/space'
+import { beginMainPlacing, endMainPlacing, mainPlacing, pressPlaced } from './mainPlace'
 
-/** The line over the hotbar while a typed slot is chosen in MAIN, and PLACE's answer there. */
-export const PLACE_IN_VIEW = 'PLACE THIS IN VIEW'
 /** The line over the hotbar when a block slot is chosen in VIEW. */
 export const BLOCKS_FIRST_PERSON = 'TOOLS AND BLOCKS WORK IN FIRST PERSON'
 
@@ -166,14 +168,30 @@ export function backToMain(): void {
 }
 
 /**
- * PLACE (E, a right click, the PLACE button) with a typed slot in hand in
- * MAIN: nothing placed and no mode left, the line says PLACE_IN_VIEW. True
- * when it was a typed slot's (so no block is placed in its stead).
+ * PLACE (E, a right click, the PLACE button) in MAIN. With the cards up over
+ * MAIN already, E and the button press their main button and a right click at
+ * a point does nothing (store/mainPlace.ts). With a typed slot in hand, its
+ * cards come up over MAIN at the crosshair (or SEED's composer on its DNA).
+ * True when it was handled, so no block is placed in its stead; false for a
+ * block slot, the Quarry Charges included, which place as ever.
  */
-export function placeHeldFromMain(): boolean {
+export function placeHeldFromMain(atPoint = false): boolean {
+  if (mainPlacing()) { if (!atPoint) pressPlaced(); return true }
   const st = useTerrain.getState()
-  if (!heldInHand(st.inventory)) return false
-  st.say(PLACE_IN_VIEW)
+  const e = heldInHand(st.inventory)
+  if (!e) return false
+  if (resolveHeld(e).missing) { st.say(missingWords(e)); return true }
+  const why = busy()
+  if (why) { st.say(why); return true }
+  // Aimed first: SEED's composer measures its seed for the spot it will land on.
+  const close = beginMainPlacing()
+  if (close) { st.say(close); return true }
+  const refused = startHeld(e)
+  if (refused) {
+    if (useShards.getState().pending !== null) useShards.getState().cancelDeploy()
+    endMainPlacing()
+    st.say(refused)
+  }
   return true
 }
 
@@ -253,6 +271,12 @@ useBuilder.subscribe((b, prev) => {
   })
 })
 
+// SEED's composer, opened by MAIN's PLACE, closed without planting (its ✕): nothing was lined up, MAIN as it was.
+useStash.subscribe((s, prev) => {
+  if (s.seed || !prev.seed || !mainPlacing()) return
+  queueMicrotask(() => { if (useShards.getState().pending === null) endMainPlacing() })
+})
+
 // SEED's composer closed without planting (its ✕): nothing was lined up, so back to MAIN.
 useStash.subscribe((s, prev) => {
   if (!useHotbarReturn.getState().on || s.seed || !prev.seed) return
@@ -305,3 +329,14 @@ export function nudgeAway(dir: 1 | -1): void {
   if (!way || !canNudge(dir, cs)) return
   cs.moveCursor({ axis: way.axis, dir: (way.sign * dir) as 1 | -1 })
 }
+
+// Another slot picked while the cards are up over MAIN (review of #1135: PLACE then placed the old one): what was lined
+// up goes, and a typed thing in the new slot comes up in its place; a block or an empty slot leaves MAIN as it was.
+// Never while it is being sent.
+useTerrain.subscribe((s, prev) => {
+  if (s.inventory.slot === prev.inventory.slot || !mainPlacing()) return
+  const sh = useShards.getState()
+  if (sh.pending === null || sh.deployStatus === 'working') return
+  sh.cancelDeploy()
+  if (heldInHand(s.inventory)) placeHeldFromMain()
+})

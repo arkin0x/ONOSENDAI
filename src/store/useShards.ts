@@ -155,7 +155,7 @@ import { useToast } from './useToast'
 import type { ShardModel } from 'sno-core/shards'
 import type { Plane } from 'cyberspace-core'
 import { deployPoint, type Position } from '../lib/space'
-import { buildCursorOf, buildPlane, buildStepOf } from '../lib/buildCursor'
+import { buildAt, buildCursorOf, buildPlane, buildStepOf } from '../lib/buildCursor'
 import type { NearbyReturn } from '../lib/nearbyReturn'
 import { turnShard, type Turns } from '../lib/turn'
 import { SECTOR_HINT, alignedBase, hintFits, type HintHeights } from '../lib/hint'
@@ -1636,6 +1636,13 @@ export function sentModel(model: ShardModel | null, pending: DeployPending | nul
  */
 export function putBackSelect(held: PortalSelecting): boolean {
   const cs = useCyberspace.getState()
+  // Over MAIN the build cursor is the aim (store/mainPlace.ts): it goes back, and the walker, which the camera rides,
+  // stays where you are; nor is MAIN's plane switched under you.
+  if (cs.placeAim !== null) {
+    useCyberspace.setState({ placeAim: { ...held.cursor }, buildStep: held.buildStep })
+    useShards.setState({ deployHeight: held.height, deployHeightAuto: held.heightAuto })
+    return true
+  }
   if (buildPlane(cs) !== held.plane) cs.setPlane(held.plane)
   if (buildPlane(useCyberspace.getState()) !== held.plane) return false
   useCyberspace.setState({ cursor: { ...held.cursor }, buildStep: held.buildStep })
@@ -5298,7 +5305,9 @@ export const useShards = create<ShardsState>((set, get) => {
         // (PLACED HERE, below), before SELECT, not silently after its endpoint is picked.
         if (atLastSpot(get(), cs)) return
         const built = buildCursorOf(cs)
-        beginSelect({ at: deployPoint(built.position, buildStepOf(cs), deployHeight), plane: built.plane, cursor: { ...cs.cursor }, buildStep: cs.buildStep, height: deployHeight, heightAuto: get().deployHeightAuto })
+        // The build cursor as it stands (lib/buildCursor.ts buildAt): over MAIN that is the aim, never the walker, which
+        // SELECT's putting back would otherwise snap home from wherever you walked (review of #1135).
+        beginSelect({ at: deployPoint(built.position, buildStepOf(cs), deployHeight), plane: built.plane, cursor: { ...buildAt(cs) }, buildStep: cs.buildStep, height: deployHeight, heightAuto: get().deployHeightAuto })
         return
       }
       // The center of the build cursor's cell at the zoom you are building in
@@ -6810,7 +6819,7 @@ useShards.subscribe((s, prev) => {
   const cs = useCyberspace.getState()
   const again = s.pending !== null && s.pending === s.placedLast?.pending
   const fit = s.pending?.type === 'seed' ? s.pending.seed.fit : undefined
-  const measured = fit !== undefined && fit.step === buildStepOf(cs) && fit.cursor === positionHex(cs.cursor, buildPlane(cs))
+  const measured = fit !== undefined && fit.step === buildStepOf(cs) && fit.cursor === positionHex(buildAt(cs), buildPlane(cs))
   if (s.pending === prev.pending || again || editingPending || measured) return
   if (cs.buildExact) useCyberspace.setState({ buildExact: false })
   if (cs.buildStep !== null || cs.buildSettle !== null) cs.setBuildStep(null)
@@ -6850,7 +6859,7 @@ function followIdentity(tries = 0): void {
   })
   // The room a placement joins follows the build cursor (syncRoomSnap).
   useCyberspace.subscribe((s, prev) => {
-    if (s.cursor === prev.cursor && s.plane === prev.plane && s.anchorPlane === prev.anchorPlane && s.focus === prev.focus && s.identity.pubkey === prev.identity.pubkey) return
+    if (s.cursor === prev.cursor && s.placeAim === prev.placeAim && s.plane === prev.plane && s.anchorPlane === prev.anchorPlane && s.focus === prev.focus && s.identity.pubkey === prev.identity.pubkey) return
     if (useShards.getState().pending) useShards.getState().syncRoomSnap()
   })
   // Stored rows changed under this list: the move finished, or another tab wrote.

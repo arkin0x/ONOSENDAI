@@ -13,8 +13,7 @@
  *   - after the card, in MAIN: TAB · VIEW (keys), TAP VIEW TO LOOK AROUND (a finger); seen once VIEW opens;
  *   - the first time VIEW's cursor is off your avatar: HOLD ENTER · HOP (keys), HOLD HOP HERE TO HOP (a finger); seen
  *     once a hop is held;
- *   - the old keys (H, B, T, Y) answer once already (store/viewToggle.ts oldKeyAnswer), and a typed hotbar slot in
- *     MAIN says PLACE THIS IN VIEW (store/hotbarPlace.ts), the "past 16" line's job.
+ *   - the old keys (H, B, T, Y) answer once already (store/viewToggle.ts oldKeyAnswer), the "past 16" line's job.
  * The words are drafts for the owner to edit.
  */
 

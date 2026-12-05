@@ -28,7 +28,7 @@
 
 import type { Position } from '../lib/space'
 import { useCyberspace } from './useCyberspace'
-import { useShards } from './useShards'
+import { holdDeployWhen, useShards } from './useShards'
 import { headNow, offsetOf, terrainSession } from './useTerrain'
 import { cellAt, mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
 import { bodyCells } from '../lib/terrain/airPlace'
@@ -148,6 +148,18 @@ useShards.subscribe((s, prev) => {
   if (s.pending !== null || prev.pending === null || useCyberspace.getState().placeAim === null) return
   endMainPlacing()
 })
+
+// A send under way when MAIN looked back was left to finish (standDownForHistory): when it ends with MAIN still looking
+// back, failed (what it held stays lined up) or done (AGAIN lines the same thing up), the cards stand down then, so
+// nothing is lined up, or sent, from the past position.
+useShards.subscribe((s, prev) => {
+  if (prev.deployStatus !== 'working' || s.deployStatus === 'working' || !inMainHistory()) return
+  standDownForHistory()
+})
+
+// deploy() itself, however it is pressed (DEPLOY on the cards, E, Space, AGAIN): in MAIN's history it comes back to
+// the latest and sends nothing, as E does.
+holdDeployWhen(() => backToLatest())
 
 // Into MAIN's history (a step back in the CHAIN chip, [ ], the Chain panel): any cards up over MAIN stand down.
 let lookedBack = false

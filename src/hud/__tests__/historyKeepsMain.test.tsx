@@ -12,6 +12,9 @@
  *   A tap on the scene mines nothing, and the mouse is left free.
  * - A placement asked for from anywhere while MAIN looks back (the BAG's PLACE, ITEMS', BLUEPRINTS', the workshop's)
  *   lines nothing up and comes back; cards already up stand down, and a slot change under them lines nothing up.
+ * - A send under way when MAIN looks back is left to finish; when it ends (failed, or done with AGAIN lining the
+ *   same thing up) with MAIN still looking back, the cards stand down. deploy() in MAIN's history comes back to the
+ *   latest and sends nothing.
  * - A SMASH hold, its confirm, a SURVEY hold and a CARD press begun at the head let go when MAIN looks back.
  * - The plane stays a letter on the compass, LOOK stays, and the CHAIN chip is open whenever MAIN looks back.
  * - VIEW HERE still opens VIEW at the action in history; a spectation from history closes MAIN, as before.
@@ -102,6 +105,7 @@ import { placeFromBag } from '../../terrain/bagPlace'
 import { BACK_AT_LATEST, beginMainPlacing } from '../../store/mainPlace'
 import '../../store/placeSession'
 import { useShards } from '../../store/useShards'
+import { DeployBar } from '../DeployBar'
 import { startSmashHold, useSmashHold } from '../../terrain/smashHold'
 import { startSurveyHold, useSurveyHold } from '../../terrain/surveyHold'
 import { askBeforeSmash, useSmashConfirm } from '../../lib/blueprint/smashConfirm'
@@ -171,6 +175,7 @@ beforeEach(async () => {
   if (S().actions().length < 3) { await land(1n); await land(1n) }
   S().cancel()
   useCyberspace.setState({ placeAim: null })
+  useShards.setState({ deployStatus: 'idle', deployError: null })
   if (useShards.getState().pending) useShards.getState().cancelDeploy()
   useSurveyCard.setState({ open: null })
   useChainUi.setState({ explorerOpen: false })
@@ -479,5 +484,35 @@ describe('MAIN in history (owner, 2026-12-05)', () => {
     expect(useSurveyCard.getState().open).toBeNull()
     expect(inMainHistory()).toBe(true)
     walkChain(null)
+  })
+
+  it.each([
+    ['fails', () => useShards.setState({ deployStatus: 'error', deployError: 'refused' })],
+    // (Done, store/useBuilder.ts also stands a copy down where no BUILD session runs; mainPlace stands it down first.)
+    ['is done and AGAIN lines the same up', () => useShards.setState({ deployStatus: 'done', pending: { type: 'shard', shardId: 'd'.repeat(64) } as never })],
+  ])('a send under way at the step back that then %s: the cards stand down, no DEPLOY, nothing sent from history', (_name, end) => {
+    const deployBar = (): string => renderToString(createElement(DeployBar, { pad: true }))
+    useShards.setState({ pending: { type: 'shard', shardId: 'c'.repeat(64) } as never })
+    useCyberspace.setState({ placeAim: { ...S().position } })
+    useShards.setState({ deployStatus: 'working' })
+    stepChain(-1)
+    // Under way, it is left to finish: it was aimed at your head before you looked back.
+    expect(inMainHistory()).toBe(true)
+    expect(S().placeAim).not.toBeNull()
+    end()
+    expect(inMainHistory()).toBe(true)
+    expect(S().placeAim).toBeNull()
+    expect(useShards.getState().pending).toBeNull()
+    expect(deployBar()).not.toContain('deploybar__deploy')
+    expect(published.n).toBe(0)
+    walkChain(null)
+  })
+
+  it('deploy() in MAIN\'s history comes back to the latest and sends nothing', async () => {
+    stepChain(-1)
+    await useShards.getState().deploy()
+    expect(S().exploreIndex).toBeNull()
+    expect(S().walking).toBe(true)
+    expect(published.n).toBe(0)
   })
 })

@@ -539,11 +539,14 @@ describe('the slot outline on every way into a slot', () => {
     expect(useSlotPulse.getState()).toMatchObject({ slot: 8, n: 2 })
   })
 
-  it('never on a refusal: a tool\'s slot takes nothing, so no slot is outlined', () => {
+  it('never on a refusal: before the saved hotbar is read nothing goes in, so no slot is outlined', () => {
+    // Slots 1 and 2 take anything now (#1157); the refusal that is left is the hotbar still loading.
+    setTerrainSession({ ...session(), kept: 'loading' } as TerrainSession)
     expect(useTerrain.getState().toSlot(lantern, 0)).toBe(false)
     useTerrain.getState().assignSlot(7, 1)
     expect(useTerrain.getState().inventory.hotbar[1]).toBe(QUARRY_ID)
     expect(useSlotPulse.getState().n).toBe(0)
+    setTerrainSession(session())
     expect(useTerrain.getState().toSlot(lantern, 4)).toBe(true)
     expect(useSlotPulse.getState()).toMatchObject({ slot: 4, n: 1 })
   })
@@ -657,7 +660,9 @@ describe('a message\'s picture', () => {
     } finally { await m.unmount() }
     // The callers: ITEMS' rows, a chest's contents and the menu's grid ask for it; MAKE does not.
     const src = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8')
-    expect(src('../../hud/InventoryPanel.tsx')).toMatch(/<ItemThumb type=\{item\.type\}[^>]*picture \/>/)
+    // ITEMS' rows through heldThumbProps, which asks for it for a message that is no coin (#1157; hotbarSlotArt.test.tsx).
+    expect(src('../../hud/InventoryPanel.tsx')).toMatch(/<ItemThumb \{\.\.\.heldThumbProps\(item, coin\)\}/)
+    expect(src('../../hud/ItemThumb.tsx')).toMatch(/picture: item\.type === 'message' && !coin/)
     expect(src('../../hud/ItemRows.tsx')).toMatch(/<ItemThumb type=\{type\}[^>]*picture \/>/)
     expect(src('../../hud/ItemsGrid.tsx')).toMatch(/size=\{TILE_PX\}[^>]*picture \/>/)
     expect(src('../../hud/BagMake.tsx')).not.toMatch(/<ItemThumb[^>]*picture/)

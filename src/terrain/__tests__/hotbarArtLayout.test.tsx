@@ -365,7 +365,8 @@ describe.skipIf(!HAVE_CHROMIUM)('MINING with the Compiler off the bar, its tile 
       try {
         const tab = await ctx.newPage()
         await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
-        await tab.setContent(page(mining, '').replace('<div class="app">', '<div class="app app--bag">'))
+        await tab.setContent(page(mining, script).replace('<div class="app">', '<div class="app app--bag">'))
+        await tab.waitForFunction(() => (window as unknown as { __drawn?: boolean }).__drawn === true)
         await tab.evaluate(() => Promise.all([...document.images].map((im) => (im.complete ? null : new Promise((r) => { im.onload = im.onerror = r })))))
         const seen = await tab.evaluate((clear) => {
           const slot = [...document.querySelectorAll('[data-hotbar-slot="0"]')].find((e) => e.getClientRects().length > 0)!
@@ -373,6 +374,8 @@ describe.skipIf(!HAVE_CHROMIUM)('MINING with the Compiler off the bar, its tile 
           slot.classList.add('is-over')
           // Where terrain/BagDragGhost.tsx stands it: over the slot, its bottom edge clear above the slot's top.
           const g = document.querySelector('[data-ghost]') as HTMLElement
+          // In a portal on the page's body, as the app draws it.
+          document.body.appendChild(g)
           const gw = g.getBoundingClientRect().width
           g.style.transform = `translate3d(${Math.round(r.left + r.width / 2 - gw / 2)}px, ${Math.round(r.top - clear - gw)}px, 0)`
           const gb = g.getBoundingClientRect()

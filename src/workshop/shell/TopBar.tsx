@@ -91,7 +91,7 @@ export function TopBar({ open, onArea }: { open: Area | null; onArea: (a: Area) 
         title="Place this object in the world"
       >
         <Play size={18} strokeWidth={2} aria-hidden />
-        <span>DEPLOY</span>
+        <span>PLACE</span>
       </button>
     </header>
   )

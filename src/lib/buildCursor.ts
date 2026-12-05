@@ -27,6 +27,8 @@ import type { Position } from './space'
 /** The slice of the cyberspace store these read. */
 export interface BuildCursorSource {
   cursor: Position
+  /** Placing in MAIN: where the crosshair points, in place of the cursor (useCyberspace `placeAim`). */
+  placeAim?: Position | null
   plane: Plane
   anchorPlane: Plane
   focus: { drive?: boolean } | null
@@ -37,9 +39,17 @@ export function buildPlane(s: BuildCursorSource): Plane {
   return s.focus?.drive ? s.anchorPlane : s.plane
 }
 
+/**
+ * Where the next placement is aimed: MAIN's crosshair while placing there (`placeAim`: in MAIN the cursor is the
+ * walker, and the camera rides it), else the cursor. Read the build cursor through this, never `cursor` itself.
+ */
+export function buildAt(s: { cursor: Position; placeAim?: Position | null }): Position {
+  return s.placeAim ?? s.cursor
+}
+
 /** The build cursor: the coordinate and plane the next placement is aimed at. */
 export function buildCursorOf(s: BuildCursorSource): { position: Position; plane: Plane } {
-  return { position: s.cursor, plane: buildPlane(s) }
+  return { position: buildAt(s), plane: buildPlane(s) }
 }
 
 /**

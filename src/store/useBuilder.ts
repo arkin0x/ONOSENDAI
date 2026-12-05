@@ -535,7 +535,8 @@ useShards.subscribe((s, prev) => {
   // A new deploy, not only the first: one lined up while an earlier one is
   // still hiding after the mode ended starts the mode again too.
   // Past the tour the placing session opens VIEW first, at MAIN's crosshair when it starts there (store/placeSession.ts).
-  if (s.pending !== null && s.pending !== prev.pending && !useBuilder.getState().active && !buildRetired()) useBuilder.getState().enter('deploy')
+  // Never under cards up over MAIN (store/mainPlace.ts `placeAim`): MAIN has no view for a session to ride.
+  if (s.pending !== null && s.pending !== prev.pending && !useBuilder.getState().active && !buildRetired() && useCyberspace.getState().placeAim === null) useBuilder.getState().enter('deploy')
   // CANCEL on a deploy from the workshop goes back to the workshop, not to
   // BUILD mode and then the view (arkinox, 2026-10-16): the mode the deploy
   // turned on ends with it, wherever the cursor went, and the bench reopens

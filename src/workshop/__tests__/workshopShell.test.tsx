@@ -93,7 +93,7 @@ function places(all: Host[]) {
   }
 }
 
-const TOP = ['Close the workshop', 'MENU', 'SHARD', 'MOTION', 'AVATAR', 'GRID', 'DEPLOY']
+const TOP = ['Close the workshop', 'MENU', 'SHARD', 'MOTION', 'AVATAR', 'GRID', 'PLACE']
 const RAIL = ['Undo', 'Redo', 'Raise the grid floor', 'Lower the grid floor', 'Groups']
 const DOCK = ['LOOK', 'STAMP', 'SELECT', 'PAINT', 'ADD', 'FACE', 'COLOR']
 
@@ -891,7 +891,7 @@ describe('the beginner path (phase 4)', () => {
     await tick()
     expect(byClass(m.all(), 'ws__guide').length).toBe(0)
     expect(localStorage.getItem('onosendai:workshop-intro')).toBe('1')
-    expect(byClass(m.all(), 'is-guide').map((h) => textOf(h))).toEqual(['DEPLOY'])
+    expect(byClass(m.all(), 'is-guide').map((h) => textOf(h))).toEqual(['PLACE'])
     benchPose.identity()
     await m.unmount()
   })

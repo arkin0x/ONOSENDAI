@@ -86,8 +86,8 @@ import { useStarredChunks } from '../store/starredChunks'
 import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 import { TerrainDock } from './TerrainDock'
 import { HotbarSlots, tapSlot } from './Hotbar'
-import { heldInHand } from '../lib/terrain/hotbarSlots'
-import { PLACE_IN_VIEW } from '../store/hotbarPlace'
+import { mainPlacing } from '../store/mainPlace'
+import { HudLine } from './HudLine'
 import { BagShards } from './BagShards'
 import { bagClosed, noteFilled, noteRefused, useBagOpen, type BagTab } from './bagOpen'
 
@@ -511,7 +511,8 @@ export { canLockMouse, escFreedMouse, mouseLocked } from '../hooks/useMouseLock'
 /** Capture the mouse for TERRAIN's visit; returns what lets it go. */
 export function terrainMouseLock(): () => void {
   return claimMouseLock({
-    busy: () => useTerrain.getState().sheet,
+    // The bag, or the cards of a placement up over MAIN (store/mainPlace.ts): the mouse is theirs.
+    busy: () => useTerrain.getState().sheet || mainPlacing(),
     onLocked: (first) => { if (first) useTerrain.getState().say(LOCKED_HINT) },
   })
 }
@@ -543,6 +544,10 @@ export function terrainPointer(on: EventTarget): () => void {
       if (useAirPlace.getState().ghost === 'off') useTerrain.getState().say(on ? 'AIR PLACEMENT ON' : 'AIR PLACEMENT OFF')
       return
     }
+    // The cards up over MAIN (store/mainPlace.ts): a tap or a click of either button on the scene does nothing (review of
+    // #1135: a tap mined, and in LIVE a mine publishes), nor opens a shard under it, nor takes the mouse back from the
+    // cards. E and the cards' own button place.
+    if (mainPlacing()) { terrainInput.swallowTap = true; return }
     // The mouse captured (terrainMouseLock): a click mines and a right click places at the cross.
     if (e.pointerType === 'mouse' && mouseLocked()) {
       if (e.button === 0) terrainInput.action = { kind: 'mine', at: null }
@@ -570,7 +575,7 @@ export function terrainPointer(on: EventTarget): () => void {
     const e = ev as PointerEvent
     const p = press
     if (!p || p.id !== e.pointerId) return
-    if (p.moved <= TAP_SLOP && performance.now() - p.t < LONG_MS) terrainInput.action = { kind: 'mine', at: ndc(p.canvas, p.x, p.y) }
+    if (p.moved <= TAP_SLOP && performance.now() - p.t < LONG_MS && !mainPlacing()) terrainInput.action = { kind: 'mine', at: ndc(p.canvas, p.x, p.y) }
     end()
   }
   const menu = (e: Event): void => { if (onScene(e)) e.preventDefault() }
@@ -949,7 +954,6 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   // The pad put away (on a phone the open chat takes its column, usePad): PLACE, SURVEY, the hotbar, the steps and the
   // carried block go with it and LOOK (hud/WalkLookSphere.tsx), each keeping its place, and come back with CONTROLS.
   const folded = usePad((st) => !st.open)
-  const message = useTerrain((s) => s.message)
   const hint = useTerrain((s) => s.hint)
   const loading = useTerrain((s) => s.loading)
   const surveying = useTerrain((s) => s.surveying.length > 0)
@@ -970,9 +974,6 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const smashing = useSmashHold((s) => s.since !== null)
   const smashMs = useSmashHold((s) => s.ms)
   const bare = useTerrain((s) => !isCompiler(s.inventory.hotbar[s.inventory.slot]))
-  // A typed slot in hand (a shard, an item, a seed, a blueprint) places from VIEW, not here: PLACE dims in place and
-  // the message slot says so (store/hotbarPlace.ts PLACE_IN_VIEW).
-  const typed = useTerrain((s) => heldInHand(s.inventory) !== null)
   const compiling = useCompiling()
   const here = usePrizesHere()
   const capturing = useBlueprintTool((s) => s.capturing)
@@ -1008,10 +1009,10 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
       {/* A smash that would waste recipe materials without compiling asks first (lib/blueprint/smashConfirm.ts). */}
       <SmashConfirm />
 
-      {/* What just happened (a refusal, a survey), in a slot of its own, nothing moves: over the preview line, growing
-          upward, clear of the hold ring and its plate under the cross and of the controls under it (review of #948);
-          on a screen on its side, beside the ring instead (styles.css). */}
-      <div className="terrain-message" role="status" aria-live="polite">{message ? <span className="terrain-message__text">{message}</span> : typed ? <span className="terrain-message__text terrain-message__text--hint">{PLACE_IN_VIEW}</span> : compiling ? <span className="terrain-message__text terrain-message__text--compiling">COMPILING</span> : catching ? <span className="terrain-message__text">{standing}</span> : null}</div>
+      {/* What just happened (a refusal, a survey) and what is under way (LOADING, SURVEYING, COMPILING): the one line MAIN
+          and VIEW say things in, never over the cross (owner, 2026-12-05), just over the hotbar or the controls over
+          it (terrain/HudLine.tsx). */}
+      <HudLine idle={compiling ? 'COMPILING' : catching ? standing : null} kind={compiling ? 'compiling' : undefined} hidden={covered} />
 
       {/* The first visit's three steps, the RECORD strip or the prize strip, in a slot of its own: over the tools on a
           tall screen; on a short one at the top, in the clear room between the top-left stack and the right column,
@@ -1034,7 +1035,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           FORWARD: just right of WALK's walk pad (owner, 2026-11-24), clear of the right column the menu opens over. Every
           slot is always kept, so nothing moves. Mining is a tap on the scene. */}
       <div ref={toolsGuard} className={`terrain-tools${demo ? ' is-tour-hidden' : ''}`} aria-label="Place, smash and survey" aria-hidden={demo || undefined}>
-        <button className={`terrain-act terrain-act--place${typed ? ' is-dim' : ''}`} {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); terrainInput.action = { kind: 'place', at: null } }} title={typed ? 'Place this in VIEW: the VIEW button, then PLACE HERE' : 'Place the chosen block (E, or right click)'} aria-label="Place (E)"><Box size={15} strokeWidth={2.25} aria-hidden />PLACE<Key>E</Key></button>
+        <button className="terrain-act terrain-act--place" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); terrainInput.action = { kind: 'place', at: null } }} title="Place what is in your hand where you look (E, or right click)" aria-label="Place (E)"><Box size={15} strokeWidth={2.25} aria-hidden />PLACE<Key>E</Key></button>
         {/* SMASH, a hold (smashHold.ts; the times are lib/blueprint/smash.ts COMPILER_HOLD_MS and BARE_HOLD_MS). A hammer
             with the Compiler in hand, a fist with a bare hand (owner, 2026-11-27). Its slot is always there. */}
         <span className={`terrain-tools__slot terrain-tools__slot--smash${offering ? ' is-developing' : ''}`}>

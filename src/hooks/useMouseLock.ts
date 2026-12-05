@@ -64,6 +64,8 @@ export const useMouseLock = create<{ wanted: boolean; locked: boolean }>(() => (
 const claims: MouseLockClaim[] = []
 /** When the lock last went away, for Esc: the press that freed the mouse does nothing else. */
 let lockLostAt = -Infinity
+/** Whether the page let the mouse go itself (freeMouse): that is no Esc, so no Esc after it is swallowed. */
+let freeing = false
 /** Whether the page's first capture has been said: shared by both modes, so the hint is said once, in whichever mode captures first. */
 let hinted = false
 /** The press that freed or took the mouse: nothing in the scene answers it (scene/TerrainLayer.tsx, App's scene tap). */
@@ -92,6 +94,17 @@ export function lockWanted(): boolean {
 }
 
 /** True when an Esc now is the one that just freed the mouse (the mode stays, nothing closes). */
+/**
+ * Let the mouse go from the page, for something that needs the pointer at once (MAIN's placing cards,
+ * store/mainPlace.ts): no Esc freed it, so an Esc pressed right after is heard (review of #1135: it was taken
+ * for the press that freed the mouse, and the cards stayed).
+ */
+export function freeMouse(): void {
+  if (!mouseLocked()) return
+  freeing = true
+  try { document.exitPointerLock() } catch { freeing = false }
+}
+
 export function escFreedMouse(now: number = performance.now()): boolean {
   return now - lockLostAt < 400
 }
@@ -240,8 +253,9 @@ function install(): () => void {
       for (const c of [...claims]) c.onLocked?.(first)
     } else if (held) {
       held = false
-      lockLostAt = performance.now()
+      if (!freeing) lockLostAt = performance.now()
     }
+    freeing = false
     sync()
   }
   // A refused capture loses nothing: no Esc is swallowed for it.
@@ -328,6 +342,7 @@ export function resetMouseLockForTests(): void {
   uninstall = null
   releasing = false
   lockLostAt = -Infinity
+  freeing = false
   hinted = false
   swallowed = false
   lastPointer = ''

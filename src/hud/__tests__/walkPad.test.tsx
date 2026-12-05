@@ -418,7 +418,8 @@ describe('JUMP and DOWN on the right (arkinox, 2026-11-10; owner, 2026-11-14, 20
     // The right cluster: the controls' edge and width, lifted over the commit block.
     expect(rule('.walkside')).toContain('right: var(--controls-right);')
     expect(rule('.walkside')).not.toContain('left:')
-    expect(rule('.walkside')).toContain('bottom: calc(var(--walkside-bottom) + var(--walkside-lift));')
+    // --air-raise: MAIN's lift for the ghost block's distance, 0 elsewhere (measured in airStripLayout.test.ts).
+    expect(rule('.walkside')).toContain('bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px));')
     expect(rule('.walkside')).toContain('width: var(--walkside-width);')
     expect(css).toContain('--walkside-bottom: 92px;')
     expect(rule('.touchpad')).toContain('bottom: 92px;')
@@ -461,8 +462,8 @@ describe('JUMP and DOWN on the right (arkinox, 2026-11-10; owner, 2026-11-14, 20
     expect(css).toContain('@media (hover: hover) and (pointer: fine) {\n  .walkside .touchpad__key--jump .touchpad__keyhint,')
     // The LOOK ball a gap above the cluster; beside it on a short screen.
     expect(rule('.orbsquare.walklook')).toContain('right: var(--controls-right);')
-    expect(rule('.orbsquare.walklook')).toContain('bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--walkside-h) + var(--routeov-gap));')
-    expect(css).toContain('@media (max-height: 520px) {\n  .orbsquare.walklook {\n    right: calc(var(--controls-right) + var(--walkside-width) + var(--routeov-gap));\n    bottom: max(calc(50% + 18px), calc(var(--walkside-bottom) + var(--walkside-lift)));')
+    expect(rule('.orbsquare.walklook')).toContain('bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px) + var(--walkside-h) + var(--routeov-gap));')
+    expect(css).toContain('@media (max-height: 520px) {\n  .orbsquare.walklook {\n    right: calc(var(--controls-right) + var(--walkside-width) + var(--routeov-gap));\n    bottom: max(calc(50% + 18px), calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px)));')
     expect(css).not.toContain('.app:has(.hosaka-pulse) .walklook')
     expect(css).toContain('.app:has(.touchpad--mode-walk) .chatdock {\n    left: calc(var(--walkpad-left) + var(--controls-width) + var(--routeov-gap) + var(--hud-mid));')
     // Reduced motion: nothing of the stick fades.

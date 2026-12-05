@@ -90,41 +90,15 @@ describe('the right thumb\'s column, left of JUMP and DOWN', () => {
     expect(rule('.app:has(.terrainview)')).toContain('--tools-bottom: calc(var(--dock-top) + 8px);')
   })
 
-  it('the distance, small, by JUMP and DOWN: on the hotbar\'s row with room, else the gap under DOWN (owner, 2026-12-05); 44px tall', () => {
-    const air = rule('.app:has(.terrainview) .terrain-tools > .terrain-tools__slot--air')
-    expect(air).toContain('position: absolute;')
-    // Its left edge on JUMP's: the column stops the gap short of JUMP and DOWN's column.
-    expect(air).toContain('left: calc(100% + var(--air-gap));')
-    expect(air).toContain('width: var(--air-w);')
-    expect(air).toContain('bottom: calc(var(--air-bottom) - var(--tools-bottom));')
-    expect(air).toContain('height: var(--air-h);')
-    const app = rule('.app:has(.terrainview)')
-    expect(app).toContain('--air-gap: 8px;')
-    expect(app).toContain('--air-h: 44px;')
-    // Never under three 44px cells (review of #1092).
-    expect(app).toContain('--air-w: max(var(--walkside-width), 132px);')
-    // The row or under DOWN, from the lengths that place the hotbar and JUMP and DOWN: no width guessed.
-    expect(app).toContain('--air-room: calc(50vw - var(--controls-right) - var(--walkside-width) - var(--hud-shift-r) - var(--dock-w) / 2 - var(--hud-skew) - var(--air-gap));')
-    expect(app).toContain('--air-bottom: calc(var(--hotbar-bottom) + clamp(0px, -1000 * var(--air-room),')
-    expect(rule('.app:has(.terrainview) .terrain-tools .terrain-air')).toContain('grid-template-columns: repeat(3, 1fr);')
-    // No phone-on-its-side special case and no desktop-touch bottom: 0 any more; the measure covers both.
-    expect(CSS).not.toContain('.terrain-tools__slot--air { bottom: calc(var(--hotbar-bottom) - var(--tools-bottom)); }')
-    expect(CSS).not.toContain('.terrain-tools > .terrain-tools__slot--air { bottom: 0; }')
-    // Never over the column any more, so the first visit's steps never rise for it.
-    expect(CSS).not.toContain('has(.terrain-tools__slot--air:not(.is-off)) .terrainview .terrain-hint')
-    expect(CSS).not.toContain('.terrain-tools__slot--air { grid-area: auto; position: absolute; right: 0; bottom: calc(100% + 6px); }')
-  })
+  // The ghost block's distance by JUMP and DOWN (on the hotbar's row with room, else the gap under DOWN, else beside
+  // PLACE) is measured in a real browser at every size: src/hud/__tests__/airStripLayout.test.ts.
 
   it('JUMP, DOWN and the stick keep v2\'s places (owner, 2026-12-03): the PR moves none of them', () => {
     const block = CSS.slice(CSS.indexOf("/* ---- MAIN's bottom, decluttered"))
     expect(block).not.toMatch(/--walkside-(bottom|lift|h)\s*:/)
     expect(block).not.toMatch(/--(gravity-h|arc-gap|jump-rise|jump-size|down-size)\s*:/)
     expect(block).not.toMatch(/\.touchpad \{ bottom/)
-    // The one .walkside rule there adds --air-raise, 0 save where the distance has no room on the hotbar's row and DOWN
-    // stands too low to hang it under clear of the hotbar (src/hud/__tests__/airStripLayout.test.ts).
-    expect([...block.matchAll(/^.*\.walkside \{.*$/gm)].map((m) => m[0])).toEqual([
-      '.app:has(.terrainview) .walkside { bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise)); }',
-    ])
+    expect(block).not.toMatch(/\.walkside \{/)
     // On a phone (no hover, a coarse pointer) they stand where v2 put them: every --walkside-* set anywhere is v2's own,
     // save the one a desktop with a touch screen as well sets, under hover and a fine pointer, in MAIN's dock only
     // (desktop-jump-overlap: there the mouse's taller hotbar rose into their row).

@@ -5,8 +5,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { LONG_MAX, SHORT_MIN, heldShardFit } from '../HeldShard'
-import { LEAN, TILT, TURN, heldChargeFit } from '../HeldCharge'
+import { LONG_MAX, SHORT_MIN, heldShardFit, heldShardReach } from '../HeldShard'
+import { HELD_SHARE, LEAN, TILT, TURN, heldChargeFit } from '../HeldCharge'
 
 const SRC = readFileSync(join(__dirname, '..', 'HeldShard.tsx'), 'utf8')
 const VIEW = readFileSync(join(__dirname, '..', 'TerrainView.tsx'), 'utf8')
@@ -58,6 +58,57 @@ describe('heldShardFit', () => {
     expect(platform.shift).toBeLessThanOrEqual(0)
   })
 
+  it('with room to keep (a phone\'s box), it stops short: a tall thing drawn smaller, its foot kept, never over the top it may reach', () => {
+    const candle = { min: [-1, 0, -1], max: [1, 30, 1] }
+    const free = heldShardReach(candle)
+    // With no limit it grows LONG_MAX footprints up from the footprint's foot, half a footprint under the middle (as
+    // the camera draws it, near corners larger: within about a tenth).
+    expect(Math.abs(free.foot + HELD_SHARE / 2)).toBeLessThan(0.05)
+    expect(Math.abs(free.top - (-HELD_SHARE / 2 + LONG_MAX * HELD_SHARE))).toBeLessThan(0.12)
+    for (const up of [0.9, 0.42]) {
+      const r = heldShardReach(candle, { up, down: Infinity, left: Infinity })
+      expect(r.top).toBeCloseTo(up, 3)
+      expect(Math.abs(r.foot + HELD_SHARE / 2)).toBeLessThan(0.05)
+      // Smaller, its proportions kept (one scale).
+      expect(heldShardFit(candle, { up, down: Infinity, left: Infinity }).scale).toBeLessThan(heldShardFit(candle).scale)
+    }
+    // A cube under a top lower than the footprint's: its top there, its foot about the footprint's (its near corner
+    // drawn a little larger and lower), drawn a little smaller to fit between.
+    const cube = { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] }
+    const c = heldShardReach(cube, { up: 0.42, down: Infinity, left: Infinity })
+    expect(c.top).toBeCloseTo(0.42, 3)
+    expect(c.foot).toBeGreaterThanOrEqual(-HELD_SHARE / 2 - 0.2)
+    expect(heldShardFit(cube, { up: 0.42, down: Infinity, left: Infinity }).scale).toBeLessThan(heldShardFit(cube).scale)
+    // Room it does not reach changes nothing.
+    expect(heldShardFit(cube, { up: 5, down: 5, left: 5 })).toEqual(heldShardFit(cube))
+  })
+
+  it('in a phone\'s pocket, room below kept as well: whatever it is, it stands in the box, drawn smaller rather than sink behind the hotbar', () => {
+    const room = { up: 0.42, down: 0.55, left: 0.95 }
+    for (const box of [{ min: [-1, 0, -1], max: [1, 30, 1] }, { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] }, { min: [-40, 0, -40], max: [40, 2, 40] }, { min: [0, 0, 0], max: [40, 2, 2] }]) {
+      const r = heldShardReach(box, room)
+      // As the camera draws it, its near corners larger: inside the room, to a thousandth of a box.
+      expect(r.top).toBeLessThanOrEqual(room.up + 1e-3)
+      expect(r.foot).toBeGreaterThanOrEqual(-room.down - 1e-3)
+      expect(r.left).toBeGreaterThanOrEqual(-room.left - 1e-3)
+      expect(r.right).toBeLessThanOrEqual(HELD_SHARE / 2 + 0.15)
+    }
+    // A cube, a footprint tall, is drawn a little smaller to stand in it.
+    const cube = { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] }
+    expect(heldShardFit(cube, room).scale).toBeLessThan(heldShardFit(cube).scale)
+  })
+
+  it('with room to keep on the left, a wide thing stops short of it, its right side kept', () => {
+    const platform = { min: [-40, 0, -40], max: [40, 2, 40] }
+    const free = heldShardReach(platform)
+    expect(free.left).toBeLessThan(-1)
+    const r = heldShardReach(platform, { up: 0.42, down: 0.55, left: 1 })
+    expect(r.left).toBeGreaterThanOrEqual(-1 - 1e-3)
+    expect(r.left).toBeLessThan(-0.95)
+    expect(Math.abs(r.right - HELD_SHARE / 2)).toBeLessThan(0.1)
+    expect(r.top).toBeLessThanOrEqual(0.42 + 1e-3)
+  })
+
   it('keeps its proportions (one scale for all three axes) and its middle on the box\'s middle', () => {
     const f = heldShardFit({ min: [2, 4, -6], max: [6, 20, -2] })
     expect(typeof f.scale).toBe('number')
@@ -88,13 +139,32 @@ describe('heldShardFit', () => {
 })
 
 describe('the held shard in MAIN', () => {
-  it('on a phone or a narrow window its box is lifted onto the hotbar\'s top, into the pocket right of PLACE; the block stays', () => {
-    const at = CSS.indexOf('@media (max-width: 1099px) {\n  .terrain-held--shard,\n  .terrain-held--card {')
+  it('up to 1100px wide its 88px box stands in the empty corner on the bottom row\'s line; under 600px in the pocket over the hotbar; the block stays', () => {
+    const at = CSS.indexOf('@media (max-width: 1100px) {\n  .terrain-held--shard,\n  .terrain-held--card {')
     expect(at).toBeGreaterThan(-1)
-    const rule = CSS.slice(at, CSS.indexOf('}', at))
-    expect(rule).toContain('bottom: var(--dock-top, 99px)')
-    expect(rule).toContain('--held: 88px')
-    expect(rule).not.toContain('.terrain-held {')
+    const wide = CSS.slice(at, CSS.indexOf('\n}', at))
+    expect(wide).toContain('bottom: var(--dock-bottom, 6px)')
+    expect(wide).toContain('right: calc(var(--controls-right) + 6px)')
+    expect(wide).toContain('--held: 88px')
+    expect(wide).toContain('.terrain-held--shard { --held-up: 0.9; --held-left: 0.87; }')
+    expect(wide).not.toContain('.terrain-held {')
+    // 1100 is the phone layout's last width (the stylesheet's max-width 1100px), so no width falls between the rules.
+    expect(CSS).not.toContain('@media (max-width: 1099px) {\n  .terrain-held--shard')
+    const from = CSS.indexOf('@media (max-width: 599px) {\n  .terrain-held--shard,')
+    const pocket = CSS.slice(from, CSS.indexOf('\n}', from))
+    expect(pocket).toContain('bottom: var(--dock-top, 99px);')
+    // Never taller than the room under DOWN's foot, and room kept above and to the left (heldShardLayout.test.tsx measures both).
+    expect(pocket).toContain('--held: min(88px, calc(var(--walkside-bottom) + var(--walkside-lift) + var(--gravity-h) + var(--arc-gap) - var(--dock-top, 99px) - 2px));')
+    expect(pocket).toContain('.terrain-held--shard { --held-up: 0.42; --held-down: 0.55; --held-left: 0.95; }')
+    // The component reads the room from the stylesheet, again when the window changes.
+    expect(SRC).toContain("getPropertyValue(k)")
+    expect(SRC).toContain("addEventListener('resize', read)")
+  })
+
+  it('a card\'s icon is sized to its card up to 1100px wide, not a fixed size; a desktop keeps its 44px', () => {
+    const at = CSS.indexOf('@media (max-width: 1100px) {\n  .terrain-held--shard,\n  .terrain-held--card {')
+    expect(CSS.slice(at, CSS.indexOf('\n}', at))).toContain('.terrain-held-card svg { width: 60%; height: 60%; }')
+    expect(SRC).toContain('size={44}')
   })
 
   it('dips when a placement goes out, as the block and the Charge do', () => {

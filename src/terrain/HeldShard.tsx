@@ -34,7 +34,7 @@ import { useShards } from '../store/useShards'
 import { heldShard } from '../store/hotbarPlace'
 import { measureModel, useItemModel } from '../hooks/useItemModel'
 import { ItemIcon } from '../hud/ItemIcon'
-import { HELD_FOV, LEAN, TILT, TURN, heldChargeFit } from './HeldCharge'
+import { HELD_FOV, LEAN, TILT, TURN, VIEW_SHARE, heldChargeFit } from './HeldCharge'
 
 type Box = { min: readonly number[]; max: readonly number[] }
 
@@ -61,16 +61,90 @@ export const SHORT_MIN = 0.5
 export const LONG_MAX = 1.4
 
 /**
+ * How far past the held box's middle a held thing may reach, up, down and to the left, in held boxes (styles.css
+ * --held-up, --held-down and --held-left: up to DOWN's foot, down to the hotbar's top, up to the tools' right side).
+ * Infinity: no limit (a desktop's held block's place).
+ */
+export type HeldRoom = { up: number; down: number; left: number }
+export const NO_ROOM_LIMIT: HeldRoom = { up: Infinity, down: Infinity, left: Infinity }
+
+/** One held box, in the model's units at its depth: the canvas is VIEW_SHARE boxes across (HeldCharge). */
+const boxUnits = (depth: number): number => (2 * depth * Math.tan((HELD_FOV * Math.PI) / 360)) / VIEW_SHARE
+
+type HeldFit = { scale: number; centre: [number, number, number]; depth: number; lift: number; shift: number }
+
+/**
  * How a model sits in the held box. HeldCharge's fit first (HELD_SHARE of the box at its tallest or widest, centred:
  * the footprint), then a thin or flat thing grows until its short side is SHORT_MIN of the footprint, its long side
  * LONG_MAX at most, so a platform reads as a slab and a candle stand as a stand; proportions are always kept (one
  * scale). `lift` and `shift` move it on screen: grown past the footprint it grows up and to the left (its foot and its
  * right side stay); short of it, its top stands where a held block's top does, rather than sinking low in the box.
+ * `room` stops it short of the controls round a phone's box (review of #1139): taller than the room between the top it
+ * may reach and its foot (the footprint's foot, or higher where `room.down` says), or wider than the room left of its
+ * right side, it is drawn smaller (proportions kept); otherwise it slides down, up or right just enough.
  */
-export function heldShardFit(box: Box): { scale: number; centre: [number, number, number]; depth: number; lift: number; shift: number } {
+export function heldShardFit(box: Box, room: HeldRoom = NO_ROOM_LIMIT): HeldFit {
+  return place(box, room).fit
+}
+
+/** Where a fit reaches on screen, in the model's units at its depth from the box's middle (up and right positive). */
+type Reach = { top: number; foot: number; left: number; right: number }
+
+/**
+ * Where a placed box reaches on screen, drawn as the canvas draws it: its eight corners turned (TILT, TURN, LEAN, as
+ * Held's group), scaled, moved by the fit and seen through the camera, so a deep thing's near corners count larger.
+ */
+function project(box: Box, fit: HeldFit): Reach {
+  const [cx, sx] = [Math.cos(TILT), Math.sin(TILT)], [cy, sy] = [Math.cos(TURN), Math.sin(TURN)], [cz, sz] = [Math.cos(LEAN), Math.sin(LEAN)]
+  const r: Reach = { top: -Infinity, foot: Infinity, left: Infinity, right: -Infinity }
+  for (const i of [0, 1]) for (const j of [0, 1]) for (const k of [0, 1]) {
+    const x0 = ((i ? box.max[0] : box.min[0]) - fit.centre[0]) * fit.scale
+    const y0 = ((j ? box.max[1] : box.min[1]) - fit.centre[1]) * fit.scale
+    const z0 = ((k ? box.max[2] : box.min[2]) - fit.centre[2]) * fit.scale
+    // Three's 'XYZ' order: the lean (Z) first, then the turn (Y), then the tilt (X).
+    const x1 = x0 * cz - y0 * sz, y1 = x0 * sz + y0 * cz
+    const x2 = x1 * cy + z0 * sy, z2 = -x1 * sy + z0 * cy
+    const y3 = y1 * cx - z2 * sx, z3 = y1 * sx + z2 * cx
+    const away = fit.depth - z3
+    const x = ((x2 + fit.shift) * fit.depth) / away, y = ((y3 + fit.lift) * fit.depth) / away
+    r.top = Math.max(r.top, y); r.foot = Math.min(r.foot, y); r.left = Math.min(r.left, x); r.right = Math.max(r.right, x)
+  }
+  return r
+}
+
+/**
+ * heldShardFit, and where it reaches on screen. Placed first on its flat reach (tall and wide as held); with room to
+ * keep, it is placed again, the room taken in by what the camera adds, until what it draws is inside it.
+ */
+function place(box: Box, room: HeldRoom): { fit: HeldFit; reach: Reach } {
   const w = box.max[0] - box.min[0], h = box.max[1] - box.min[1], d = box.max[2] - box.min[2]
   // A flat or empty thing (a single plane, a point) still gets a size: never a scale of infinity.
-  if (!(Math.max(w, h, d) > 1e-6)) return { ...heldChargeFit(UNIT), lift: 0, shift: 0 }
+  if (!(Math.max(w, h, d) > 1e-6)) return place(UNIT, room)
+  const unit = boxUnits(heldChargeFit(box).depth)
+  const want = { up: room.up * unit, down: room.down * unit, left: room.left * unit }
+  let fit = flatFit(box, want)
+  let reach = project(box, fit)
+  // No room to keep (a desktop): placed as it is. Otherwise only the sides with a limit are held to it.
+  if (want.up === Infinity && want.down === Infinity && want.left === Infinity) return { fit, reach }
+  // Each side taken in by what it drew past its limit (or let out by what it fell short, never past the limit itself).
+  const take = { ...want }
+  for (let n = 0; n < 12; n++) {
+    const over = { up: reach.top - want.up, down: -want.down - reach.foot, left: -want.left - reach.left }
+    // Done when no side is past its limit, and each side is at its limit or was never taken in.
+    const done = (k: keyof typeof over): boolean => Math.abs(over[k]) <= 1e-4 * unit || (over[k] < 0 && take[k] === want[k])
+    if (done('up') && done('down') && done('left')) break
+    take.up = Math.min(want.up, take.up - over.up)
+    take.down = Math.min(want.down, take.down - over.down)
+    take.left = Math.min(want.left, take.left - over.left)
+    fit = flatFit(box, take)
+    reach = project(box, fit)
+  }
+  return { fit, reach }
+}
+
+/** The fit on its flat reach (tall and wide as held, no perspective), kept inside `room` (the model's units). */
+function flatFit(box: Box, room: { up: number; down: number; left: number }): HeldFit {
+  const w = box.max[0] - box.min[0], h = box.max[1] - box.min[1], d = box.max[2] - box.min[2]
   const base = heldChargeFit(box)
   // Its on-screen reach, tall and wide, as it is held (tilted toward you, turned), unscaled.
   const tall0 = h * Math.cos(TILT) + d * Math.abs(Math.sin(TILT))
@@ -79,13 +153,48 @@ export function heldShardFit(box: Box): { scale: number; centre: [number, number
   const footprint = base.scale * long
   let scale = base.scale
   if (short * scale < SHORT_MIN * footprint) scale = short > 1e-9 ? Math.min((SHORT_MIN * footprint) / short, (LONG_MAX * footprint) / long) : (LONG_MAX * footprint) / long
+  // From its lowest foot (the footprint's, or higher where the room says) up to the top it may reach; from its right
+  // side (the footprint's) to the left. Taller or wider than that, it is drawn smaller.
+  const up = room.up, left = room.left, down = Math.min(room.down, footprint / 2)
+  const tallRoom = Math.max(up + down, 0.1 * footprint), wideRoom = Math.max(left + footprint / 2, 0.1 * footprint)
+  if (tall0 * scale > tallRoom) scale = tallRoom / tall0
+  if (wide0 * scale > wideRoom) scale = wideRoom / wide0
   const tall = tall0 * scale, wide = wide0 * scale
   return {
     ...base,
     scale,
-    lift: tall > footprint ? (tall - footprint) / 2 : (footprint - tall) / 2,
-    shift: wide > footprint ? -(wide - footprint) / 2 : 0,
+    lift: Math.max(Math.min(tall > footprint ? (tall - footprint) / 2 : (footprint - tall) / 2, up - tall / 2), tall / 2 - down),
+    shift: Math.max(wide > footprint ? -(wide - footprint) / 2 : 0, wide / 2 - left),
   }
+}
+
+/**
+ * Where a fit reaches on screen, in held boxes from the box's middle (up and right positive): its top, foot, left and
+ * right sides, as the canvas draws it (the perspective and the lean counted).
+ */
+export function heldShardReach(box: Box, room: HeldRoom = NO_ROOM_LIMIT): Reach {
+  const { fit, reach } = place(box, room)
+  const unit = boxUnits(fit.depth)
+  return { top: reach.top / unit, foot: reach.foot / unit, left: reach.left / unit, right: reach.right / unit }
+}
+
+/** The room round the held box as the stylesheet gives it now (--held-up, --held-down, --held-left), read again when the window changes. */
+function useHeldRoom(): [(el: HTMLDivElement | null) => void, HeldRoom] {
+  const [el, setEl] = useState<HTMLDivElement | null>(null)
+  const [room, setRoom] = useState<HeldRoom>(NO_ROOM_LIMIT)
+  useEffect(() => {
+    if (!el || typeof window === 'undefined') return
+    const read = (): void => {
+      const cs = getComputedStyle(el)
+      const n = (k: string): number => { const v = parseFloat(cs.getPropertyValue(k)); return Number.isFinite(v) ? v : Infinity }
+      const up = n('--held-up'), down = n('--held-down'), left = n('--held-left')
+      setRoom((was) => (was.up === up && was.down === down && was.left === left ? was : { up, down, left }))
+    }
+    read()
+    window.addEventListener('resize', read)
+    return () => window.removeEventListener('resize', read)
+  }, [el])
+  return [setEl, room]
 }
 
 /** Its bounds, measured with its parts once (async), the own points meanwhile; worked out again only when they change. */
@@ -125,8 +234,8 @@ function Pacer({ on, stamp }: { on: boolean; stamp: readonly unknown[] }): null 
   return null
 }
 
-function Held({ shard, box }: { shard: ShardModel; box: Box }): JSX.Element {
-  const fit = useMemo(() => heldShardFit(box), [box])
+function Held({ shard, box, room }: { shard: ShardModel; box: Box; room: HeldRoom }): JSX.Element {
+  const fit = useMemo(() => heldShardFit(box, room), [box, room])
   return (
     <group position={[fit.shift, fit.lift, -fit.depth]} rotation={[TILT, TURN, LEAN, 'XYZ']}>
       <group scale={fit.scale}>
@@ -157,6 +266,7 @@ export function HeldShard(): JSX.Element | null {
   const itemType = useInventory((s) => (e?.kind === 'item' ? s.items[e.id]?.type : undefined))
   const shard = useHeldModel(e)
   const box = useHeldBox(shard)
+  const [roomRef, room] = useHeldRoom()
   // The canvas, once made, stays for the visit (hidden for another slot), so no WebGL context is made twice.
   const [made, setMade] = useState(false)
   useEffect(() => { if (shard && !made) setMade(true) }, [shard, made])
@@ -167,14 +277,14 @@ export function HeldShard(): JSX.Element | null {
   return (
     <>
       {made && (
-        <div className={`terrain-held terrain-held--shard${walk}`} aria-hidden style={on ? undefined : { visibility: 'hidden' }} data-held={on ? e?.kind : undefined}>
+        <div ref={roomRef} className={`terrain-held terrain-held--shard${walk}`} aria-hidden style={on ? undefined : { visibility: 'hidden' }} data-held={on ? e?.kind : undefined}>
           <div className={`terrain-held-charge__dip${dipCls}`}>
           <div className="terrain-held-charge__sway">
             <div className="terrain-held-charge__view">
               <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: HELD_FOV, near: 0.05, far: 40, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
-                <Pacer on={on} stamp={[shard, box]} />
+                <Pacer on={on} stamp={[shard, box, room]} />
                 <ShardLights />
-                {on && <Held shard={shard!} box={box!} />}
+                {on && <Held shard={shard!} box={box!} room={room} />}
               </Canvas>
             </div>
           </div>

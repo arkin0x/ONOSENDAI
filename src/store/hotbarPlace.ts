@@ -50,7 +50,7 @@ import { heldInHand, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import type { Position } from '../lib/space'
 import { acrossSwap, beginMainPlacing, endMainPlacing, mainPlacing, pressPlaced } from './mainPlace'
-import { stepBuildCursor } from './cursorStep'
+import { canStepDir, stepBuildCursor } from './cursorStep'
 
 
 /** What a typed slot points at, resolved: its name, and whether it is still there to place. */
@@ -319,6 +319,8 @@ function awayAxis(cs: Reach): { axis: 'x' | 'y' | 'z'; sign: 1 | -1 } | null {
 export function canNudge(dir: 1 | -1, cs: Reach = useCyberspace.getState()): boolean {
   const way = awayAxis(cs)
   if (!way) return false
+  // Over MAIN, only where the crosshair could aim (store/cursorStep.ts canStepDir: never into you or a solid block).
+  if (cs.placeAim && !canStepDir({ axis: way.axis, dir: (way.sign * dir) as 1 | -1 }, cs as Parameters<typeof canStepDir>[1])) return false
   if (dir === -1) return true
   const at = buildAt(cs)[way.axis]
   return way.sign > 0 ? at < AXIS_MAX : at > 0n

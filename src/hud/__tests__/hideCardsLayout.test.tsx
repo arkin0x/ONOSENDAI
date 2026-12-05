@@ -46,7 +46,8 @@ vi.mock('zustand', async (importOriginal) => {
 })
 
 import { TouchControls } from '../TouchControls'
-import { DeployBar, MAIN_DOCK_GAP } from '../DeployBar'
+import { DeployBar, MAIN_DOCK_GAP, SIDE_DOCK_QUERY } from '../DeployBar'
+import { lensShift, uncoveredBand, type Cover, type CoverEdge } from '../../lib/coverBand'
 import { ViewFlyButtons } from '../ViewFlyButtons'
 import { ViewHotbar } from '../../terrain/Hotbar'
 import { TerrainView } from '../../terrain/TerrainView'
@@ -117,6 +118,7 @@ type Box = { name: string; l: number; t: number; r: number; b: number }
 type Measured = {
   scan: boolean; nudge: boolean; cards: Box | null; under: Box | null; recallIcon: string | null; first: string | null
   moves: Array<Box & { inCard: boolean }>; near: boolean; far: boolean; away: boolean; spill: number[]; layout: Box[]
+  nearFar: Box[]; moveCard: Box | null; covers: Cover[]
 }
 
 async function measure(scene: keyof typeof scenes, w: number, h: number, touch: boolean, shot: string | null): Promise<Measured> {
@@ -124,7 +126,7 @@ async function measure(scene: keyof typeof scenes, w: number, h: number, touch: 
   const tab = await ctx.newPage()
   await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
   await tab.setContent(page(scenes[scene]))
-  const out = await tab.evaluate(({ main, gap }) => {
+  const out = await tab.evaluate(({ main, gap, side }) => {
     const bar = document.querySelector('.deploybar') as HTMLElement | null
     // Over MAIN the cards dock over the hotbar by its measured top, as DeployBar useMainDock docks them.
     if (main && bar) {
@@ -164,10 +166,18 @@ async function measure(scene: keyof typeof scenes, w: number, h: number, touch: 
       away: (reach?.textContent ?? '').includes('GIBSONS AWAY'),
       // How far each card's parts run past its own clipped box.
       spill: [...(bar?.querySelectorAll('.dcard') ?? [])].map((c) => { const r = c.getBoundingClientRect(); return Math.max(0, ...[...c.querySelectorAll('*')].filter((k) => k.getBoundingClientRect().height > 0 && getComputedStyle(k).display !== 'none').map((k) => k.getBoundingClientRect().bottom - r.bottom)) }),
+      nearFar: [...(reach?.querySelectorAll('.dmove__near, .dmove__far') ?? [])].map((e) => box(e, String((e as HTMLElement).textContent))),
+      moveCard: reach ? box(reach, 'the MOVE card') : null,
+      // What BUILD's framing reads (hooks/useCover): the cards, from the left when docked there (DeployBar
+      // SIDE_DOCK_QUERY) or else from below, and the pad and the row's buttons from below, as they stand.
+      covers: [
+        ...(bar ? [{ edge: (matchMedia(side).matches ? 'left' : 'bottom') as CoverEdge, box: (() => { const r = bar.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } })() }] : []),
+        ...[...document.querySelectorAll('.touchpad, .touchops')].filter(shown).map((e) => { const r = e.getBoundingClientRect(); return { edge: 'bottom' as CoverEdge, box: { left: r.left, top: r.top, right: r.right, bottom: r.bottom } } }),
+      ],
       // The whole layout, to compare after the return button.
       layout: [...document.querySelectorAll('.deploybar, .dcard--moves, .touchops > button, .terraindock__plate, .terrain-slot')].filter(shown).map((e) => box(e, String((e as HTMLElement).className).split(' ')[0])),
     }
-  }, { main: scene === 'main', gap: MAIN_DOCK_GAP })
+  }, { main: scene === 'main', gap: MAIN_DOCK_GAP, side: SIDE_DOCK_QUERY })
   if (shot) { mkdirSync(SHOTS!, { recursive: true }); await tab.screenshot({ path: `${SHOTS}/layout-${shot}.png` }) }
   await ctx.close()
   return out
@@ -191,6 +201,8 @@ describe.skipIf(!HAVE_CHROMIUM)('the placing cards in a real browser, in MAIN an
     ['360x800 touch', 360, 800, true],
     ['390x844 touch', 390, 844, true],
     ['844x390 touch', 844, 390, true],
+    ['740x360 touch', 740, 360, true],
+    ['667x375 touch', 667, 375, true],
     ['1280x800 mouse', 1280, 800, false],
   ]
   for (const scene of ['main', 'view'] as const) {
@@ -219,6 +231,20 @@ describe.skipIf(!HAVE_CHROMIUM)('the placing cards in a real browser, in MAIN an
         expect(m.near && m.far && m.away, 'NEAR, FAR and the distance').toBe(true)
         for (const s of m.spill) expect(s, 'nothing clipped under a card').toBeLessThanOrEqual(1)
         if (scene === 'view') expect(m.recallIcon ?? '', 'the return button wears the undo arrow').toContain('lucide-undo')
+        // NEAR and FAR at a size a finger takes, and the MOVE card whole inside the cards.
+        for (const b of m.nearFar) {
+          expect(b.r - b.l, `${b.name} wide`).toBeGreaterThanOrEqual(36)
+          expect(b.b - b.t, `${b.name} tall`).toBeGreaterThanOrEqual(24)
+        }
+        expect(m.moveCard!.b, 'the MOVE card inside the cards').toBeLessThanOrEqual(m.cards!.b + 0.5)
+        // Where the ghost is on screen: over MAIN at the cross, the middle of the screen (first person); in VIEW where
+        // BUILD's framing puts it, the middle of the scene left uncovered (lib/coverBand.ts, from the covers as they
+        // stand). Never under the cards: 8px clear of the cross, 24px of the ghost about VIEW's cursor.
+        const ghost = scene === 'main' ? { x: w / 2, y: h / 2 } : (() => { const band = uncoveredBand(w, h, m.covers); const sh = lensShift(w, h, band); return { x: w / 2 - sh.x, y: h / 2 - sh.y } })()
+        const c = m.cards!
+        const k = scene === 'main' ? 8 : 24
+        const under = ghost.x > c.l - k && ghost.x < c.r + k && ghost.y > c.t - k && ghost.y < c.b + k
+        expect(under, `the ghost at ${Math.round(ghost.x)},${Math.round(ghost.y)} under the cards ${Math.round(c.l)}..${Math.round(c.r)} x ${Math.round(c.t)}..${Math.round(c.b)}`).toBe(false)
       }, 30_000)
     }
   }

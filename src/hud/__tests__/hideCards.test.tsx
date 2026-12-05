@@ -48,6 +48,12 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
   confirmChainEvents: vi.fn(async () => []),
   watchAuthor: vi.fn(() => () => {}),
 }))
+// A portal build's PORTAL card, when a test asks for one (SELECT); the real cards otherwise.
+const portal = vi.hoisted(() => ({ on: false }))
+vi.mock('../deploy/portalCards', async (orig) => {
+  const real = await orig<typeof import('../deploy/portalCards')>()
+  return { ...real, usePortalCards: (o: Parameters<typeof real.usePortalCards>[0]) => (portal.on ? [{ id: 'portal', label: 'PORTAL', icon: () => null, art: 'step', body: 'SELECT' }, { id: 'portalname', label: 'PORTAL NAME', icon: () => null, art: 'step', body: 'NAME' }] : real.usePortalCards(o)) }
+})
 // A server render reads a zustand store's initial state; here each hook reads the live state.
 vi.mock('zustand', async (importOriginal) => {
   const real = await importOriginal<typeof import('zustand')>()
@@ -71,7 +77,9 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useViewToggle } from '../../store/viewToggle'
 import { currentPadMode, recall } from '../../store/padMode'
 import { aimHeld, stepCursor } from '../../store/cursorStep'
-import { aimFollows, endMainPlacing } from '../../store/mainPlace'
+import { endMainPlacing, followCross } from '../../store/mainPlace'
+import { usePortalDraft } from '../../store/portalDraft'
+import { useWorkshop } from '../../store/useWorkshop'
 import { cursorDistance, nudgeAway } from '../../store/hotbarPlace'
 import { setFingerInput } from '../../hooks/useFingerInput'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
@@ -252,13 +260,15 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     const aim = { x: you.x + 3n, y: you.y, z: you.z }
     useCyberspace.setState({ placeAim: aim, cursor: { ...you } })
     useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
-    expect(aimFollows()).toBe(true)
     stepCursor('up')
     const now = S().placeAim!
     expect(delta(aim, now)).not.toBe('0,0,0')
     expect(S().cursor).toEqual(you)
     expect(aimHeld()).toBe(true)
-    expect(aimFollows()).toBe(false)
+    // The cross where it was does not take it back (the cross letting go is store/mainPlace.ts's: mainPlace.test.tsx).
+    followCross(aim, 1)
+    followCross(aim, 10_000)
+    expect(S().placeAim).toEqual(now)
     // NEAR and FAR and the distance read the aim over MAIN too.
     expect(cursorDistance()).toBeGreaterThan(0)
     const before = cursorDistance()
@@ -268,6 +278,70 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     endMainPlacing()
     expect(aimHeld()).toBe(false)
     expect(S().placeAim).toBeNull()
+  })
+})
+
+describe('STEP is the one size control while placing (review of #1149: NUDGE\'s + and − were the only touch route to the zoom)', () => {
+  it('on a phone, STEP\'s + at the zoom zooms out, so a bigger cell is one tap away; below the zoom it coarsens the step', () => {
+    setFingerInput(true)
+    useCyberspace.setState({ scaleExp: 3 })
+    lineUp()
+    const stepKey = (label: RegExp): El => all(tree(() => DeployBar({ pad: true })), 'dcard__step').find((b) => label.test(String(b.props['aria-label'])))!
+    const plus = (): El => stepKey(/^(Coarser step|Bigger cells)/)
+    const minus = (): El => stepKey(/^Finer step/)
+    // At the zoom: + is open (it used to stop here), and zooms out a size, the step with it.
+    expect(plus().props.disabled).toBe(false)
+    tap(plus())
+    expect(S().scaleExp).toBe(4)
+    expect(S().buildStep).toBeNull()
+    tap(plus())
+    expect(S().scaleExp).toBe(5)
+    // − makes the step finer and leaves the zoom where it is; + then coarsens the step back up to the zoom first.
+    tap(minus())
+    tap(minus())
+    expect(S().scaleExp).toBe(5)
+    expect(S().buildStep).toBe(3)
+    tap(plus())
+    expect(S().scaleExp).toBe(5)
+    expect(S().buildStep).toBe(4)
+    tap(plus())
+    tap(plus())
+    expect(S().scaleExp).toBe(6)
+    // Nothing on the pad brings back NUDGE's zoom keys meanwhile.
+    expect(find(tree(TouchControls), 'nudgebtn')).toBeUndefined()
+  })
+})
+
+describe('the MOVE card in AIM into a chest and in portal SELECT (review of #1149: no way to step the cursor there)', () => {
+  const sixIn = (): string[] => all(tree(() => DeployBar({ pad: true })), 'dmove__key').map((k) => k.props['data-cell'] as string)
+  const order = ['away', 'up', 'toward', 'left', 'down', 'right']
+  afterEach(() => { portal.on = false; usePortalDraft.setState({ selecting: null }) })
+
+  it('AIM into a chest: the MOVE card first, its six arrows stepping the cursor', () => {
+    setFingerInput(true)
+    useWorkshop.setState({ shards: [{ id: 'lantern-1', name: 'Lantern', unit: 0, extent: 4, mode: 'solid', vertices: [{ p: [0, 0, 0], c: [1, 1, 1] }, { p: [1, 0, 0], c: [1, 1, 1] }, { p: [0, 1, 0], c: [1, 1, 1] }], faces: [[0, 1, 2]], up: false, spin: 0 } as never] })
+    useShards.setState({ pending: { type: 'shard', shardId: 'lantern-1', intoChest: { draft: { name: 'Box', lock: null, requires: '', contents: [] }, contentIndex: 0 } } as never })
+    expect(useBuilder.getState()).toMatchObject({ active: true, quiet: true })
+    expect(find(tree(TouchControls), 'nudgebtn')).toBeUndefined()
+    expect(sixIn()).toEqual(order)
+    const start = { ...S().cursor }
+    tap(all(tree(() => DeployBar({ pad: true })), 'dmove__key')[1]!)
+    expect(delta(start, S().cursor)).not.toBe('0,0,0')
+  })
+
+  it('portal SELECT: MOVE beside the PORTAL card, its arrows stepping the cursor that picks where the portal leads', () => {
+    setFingerInput(true)
+    portal.on = true
+    lineUp()
+    const there = { ...S().cursor }
+    usePortalDraft.setState({ selecting: { at: there, plane: S().plane, cursor: there, buildStep: null, height: 4, heightAuto: false } })
+    const els = tree(() => DeployBar({ pad: true }))
+    const deck = els.find((e) => Array.isArray((e.props as { cards?: unknown }).cards))!
+    expect(((deck.props as { cards: Array<{ id: string }> }).cards).map((c) => c.id)).toEqual(['reach', 'portal'])
+    expect(sixIn()).toEqual(order)
+    const start = { ...S().cursor }
+    tap(all(els, 'dmove__key')[3]!)
+    expect(delta(start, S().cursor)).not.toBe('0,0,0')
   })
 })
 
@@ -289,6 +363,16 @@ describe('the return button while placing keeps the cards and VIEW (owner, 2026-
     // No old pad: the pad stays NUDGE's, shut, and the row's RECALL is still there.
     expect(has(find(els, 'touchpad')!, 'touchpad--nudge')).toBe(true)
     expect(find(els, 'touchops__cancel')).toBeDefined()
+  })
+
+  it('and, as VIEW\'s own RECALL does, the pin and the queued RETURN views go', () => {
+    lineUp()
+    useCyberspace.setState({ pin: { position: { ...S().position, x: S().position.x + 9n }, plane: 0, scaleExp: 0, label: 'there' } as never })
+    useShards.getState().setNearbyReturn({ position: { ...S().position }, plane: 0 } as never)
+    recall()
+    expect(S().pin).toBeNull()
+    expect(useShards.getState().nearbyReturn).toBeNull()
+    expect(S().viewing()).toBe(true)
   })
 
   it('so does X (the keyboard\'s RECALL goes through the Builder\'s own way home)', () => {

@@ -400,9 +400,13 @@ export const useBuilder = create<BuilderState>((set, get) => ({
     // A placing session (quiet) rides VIEW: home is VIEW's own RECALL (padMode viewToAvatar), a fly landed first, VIEW,
     // its row and the cards staying (owner, 2026-12-05: "if i press the person button, the old controls and layout
     // return. this should not happen"). A BUILD focus here ended VIEW, and the old HOP pad came back.
+    // As VIEW's RECALL does (padMode viewToAvatar), the queued RETURN views and the pin go too (review of #1149).
     else if (get().quiet) {
       landFly(true)
-      useCyberspace.getState().focusOn(cs.position, cs.plane, VIEW_FOCUS_LABEL, undefined, true, false, { view: true })
+      dropViewReturns()
+      const v = useCyberspace.getState()
+      v.clearPin()
+      v.focusOn(v.position, v.plane, VIEW_FOCUS_LABEL, undefined, true, false, { view: true })
     }
     else cs.focusOn(cs.position, cs.plane, BUILD_FOCUS_LABEL, undefined, true)
   },

@@ -155,7 +155,7 @@ import { useToast } from './useToast'
 import type { ShardModel } from 'sno-core/shards'
 import type { Plane } from 'cyberspace-core'
 import { deployPoint, type Position } from '../lib/space'
-import { buildCursorOf, buildPlane, buildStepOf } from '../lib/buildCursor'
+import { buildAt, buildCursorOf, buildPlane, buildStepOf } from '../lib/buildCursor'
 import type { NearbyReturn } from '../lib/nearbyReturn'
 import { turnShard, type Turns } from '../lib/turn'
 import { SECTOR_HINT, alignedBase, hintFits, type HintHeights } from '../lib/hint'
@@ -6810,7 +6810,7 @@ useShards.subscribe((s, prev) => {
   const cs = useCyberspace.getState()
   const again = s.pending !== null && s.pending === s.placedLast?.pending
   const fit = s.pending?.type === 'seed' ? s.pending.seed.fit : undefined
-  const measured = fit !== undefined && fit.step === buildStepOf(cs) && fit.cursor === positionHex(cs.cursor, buildPlane(cs))
+  const measured = fit !== undefined && fit.step === buildStepOf(cs) && fit.cursor === positionHex(buildAt(cs), buildPlane(cs))
   if (s.pending === prev.pending || again || editingPending || measured) return
   if (cs.buildExact) useCyberspace.setState({ buildExact: false })
   if (cs.buildStep !== null || cs.buildSettle !== null) cs.setBuildStep(null)
@@ -6850,7 +6850,7 @@ function followIdentity(tries = 0): void {
   })
   // The room a placement joins follows the build cursor (syncRoomSnap).
   useCyberspace.subscribe((s, prev) => {
-    if (s.cursor === prev.cursor && s.plane === prev.plane && s.anchorPlane === prev.anchorPlane && s.focus === prev.focus && s.identity.pubkey === prev.identity.pubkey) return
+    if (s.cursor === prev.cursor && s.placeAim === prev.placeAim && s.plane === prev.plane && s.anchorPlane === prev.anchorPlane && s.focus === prev.focus && s.identity.pubkey === prev.identity.pubkey) return
     if (useShards.getState().pending) useShards.getState().syncRoomSnap()
   })
   // Stored rows changed under this list: the move finished, or another tab wrote.

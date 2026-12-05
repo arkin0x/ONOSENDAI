@@ -28,7 +28,7 @@ import { COMPILER_ID, QUARRY_ID, emptyInventory, type Inventory } from '../../li
 import { heldAt, slotOf, withHeld, type HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { HotbarSlots, ViewHotbar, tapSlot, useSlotMenu, useViewLine } from '../Hotbar'
 import { SLOT_DRAG_TYPE, SlotStrip, ToSlotButton, sendByKey, slotDropProps, suggestSlot, useSlotPick } from '../SlotStrip'
-import { BLOCKS_FIRST_PERSON, PLACE_IN_VIEW, backToMain, canNudge, distanceWords, placeHeldFromMain, placeHeldFromView, useHotbarReturn } from '../../store/hotbarPlace'
+import { BLOCKS_FIRST_PERSON, backToMain, canNudge, distanceWords, placeHeldFromMain, placeHeldFromView, useHotbarReturn } from '../../store/hotbarPlace'
 import { useViewToggle } from '../../store/viewToggle'
 import { AXIS_MAX } from 'cyberspace-core'
 import { LONG_PRESS_MS } from '../TerrainView'
@@ -197,14 +197,17 @@ describe('PLACE from a typed slot', () => {
     useViewToggle.setState({ fromMain: true, terrainFrom: useTerrain.getState().from })
   }
 
-  it('in MAIN a typed slot never leaves TERRAIN: PLACE says to place it in VIEW and opens nothing', () => {
+  it('in MAIN a typed slot never leaves TERRAIN: PLACE opens its cards over MAIN (terrain/__tests__/mainPlace.test.tsx)', () => {
     useTerrain.setState({ inventory: withHeld(bar([5]), shardEntry, 1) })
     expect(placeHeldFromMain()).toBe(true)
-    expect(useTerrain.getState().message).toBe(PLACE_IN_VIEW)
+    expect(useTerrain.getState().message).toBeNull()
     expect(pad.mode).toBe('terrain')
     expect(useBuilder.getState().active).toBe(false)
-    expect(useShards.getState().pending).toBeNull()
+    expect(useShards.getState().pending?.type).toBe('shard')
+    expect(useCyberspace.getState().placeAim).not.toBeNull()
     expect(useHotbarReturn.getState().on).toBe(false)
+    useShards.getState().cancelDeploy()
+    expect(useCyberspace.getState().placeAim).toBeNull()
     // A block in hand: not the hotbar's to place.
     useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, slot: 0 } })
     expect(placeHeldFromMain()).toBe(false)

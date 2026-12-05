@@ -40,7 +40,7 @@ import { placeName } from '../../lib/starred'
 import { useCalibration, recommendedHopHeight } from '../../lib/calibration'
 import { usePortalDraft, portalDraftKey, seedPortalDraft, type PortalSource } from '../../store/portalDraft'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../../store/useCyberspace'
-import { buildPlane, buildStepOf } from '../../lib/buildCursor'
+import { buildAt, buildPlane, buildStepOf } from '../../lib/buildCursor'
 import { deployPoint, MAX_SCALE_EXP } from '../../lib/space'
 import { cancelPortalSelect } from '../../store/usePortals'
 import { useShards, positionOf } from '../../store/useShards'
@@ -144,7 +144,7 @@ export function usePortalCards({ on, editTags, tooBig = false }: { on: boolean; 
   const label = usePortalDraft((s) => s.label)
   const pasteBad = usePortalDraft((s) => s.source === 'paste' && s.pasteBad)
   const step = useCyberspace(buildStepOf)
-  const cursor = useCyberspace((s) => s.cursor)
+  const cursor = useCyberspace(buildAt)
   const plane = useCyberspace(buildPlane)
   const cantor = useCalibration((s) => s.cantorMsByHeight)
   const [pasted, setPasted] = useState('')

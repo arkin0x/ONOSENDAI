@@ -41,7 +41,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BoxGeometry, EdgesGeometry, MeshBasicMaterial, type BufferGeometry, type Material, type ShaderMaterial } from 'three'
 import { deployPoint, type Position, type ViewAxes } from '../lib/space'
-import { buildPlane, buildStepOf } from '../lib/buildCursor'
+import { buildAt, buildPlane, buildStepOf } from '../lib/buildCursor'
 import type { OwnDoor } from '../lib/doors'
 import { useBuilder } from '../store/useBuilder'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -277,7 +277,7 @@ export function DoorRooms({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const scaleExp = useCyberspace((s) => s.scaleExp)
   // The viewer: the build cursor, which the camera follows (buildCursor.ts)
   // and the green box is clipped about.
-  const cursor = useCyberspace((s) => s.cursor)
+  const cursor = useCyberspace(buildAt)
   const step = useCyberspace(buildStepOf)
   const height = useShards((s) => s.deployHeight)
   const chosenRoom = useShards((s) => s.deployDoorHeight)

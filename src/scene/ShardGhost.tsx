@@ -51,7 +51,7 @@ import { useFrame } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
 import { Group } from 'three'
 import { deployPoint, itemCentre, type ViewAxes } from '../lib/space'
-import { buildPlane, buildStepOf } from '../lib/buildCursor'
+import { buildAt, buildPlane, buildStepOf } from '../lib/buildCursor'
 import { bearingOf, csDirection, frameOf, placedPose, snapOffered, type V3 } from '../lib/pose'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { lookModelOf, sealingDoor, useShards } from '../store/useShards'
@@ -98,7 +98,7 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
   // Where the deploy will hide it, and the region it will be sealed to there:
   // the preview is cropped the way the placed shard will be, so what you see
   // is what lands.
-  const cursor = useCyberspace((s) => s.cursor)
+  const cursor = useCyberspace(buildAt)
   const deployHeight = useShards((s) => s.deployHeight)
   // The cell it snaps to is the build STEP's, the zoom's unless a finer one is set.
   const step = useCyberspace(buildStepOf)
@@ -143,7 +143,7 @@ export function ShardGhost({ axes }: Props): JSX.Element | null {
     const pd = useShards.getState().pending
     const spot = pd?.type === 'chest' ? pd.spot : undefined
     const draft = usePortalDraft.getState()
-    const p = spot?.at ?? draft.selecting?.at ?? draft.spot?.at ?? deployPoint(st.cursor, buildStepOf(st), useShards.getState().deployHeight)
+    const p = spot?.at ?? draft.selecting?.at ?? draft.spot?.at ?? deployPoint(buildAt(st), buildStepOf(st), useShards.getState().deployHeight)
     return itemCentre(p, alignedOrigin(st.anchor, st.scaleExp), st.scaleExp, axes)
   }
 

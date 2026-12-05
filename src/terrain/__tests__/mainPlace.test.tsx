@@ -1,0 +1,215 @@
+/**
+ * mainPlace.test.tsx - placing in MAIN, where you look (store/mainPlace.ts; owner, 2026-12-05: "view mode is for
+ * VIEWING"): PLACE with a typed slot (a shard, an item, a seed, a blueprint) opens its cards over MAIN, aimed at the
+ * crosshair's spot, with no VIEW and no BUILD session; the build cursor reads that aim; CANCEL leaves MAIN as it was;
+ * with the cards up PLACE presses their main button and a right click does nothing; a seed's composer is aimed the
+ * same way; a block slot (the Quarry Charges too) still places as ever; a placement lined up from anywhere in MAIN
+ * opens over MAIN too, and leaving MAIN with the cards up hands it to VIEW. The PLACE button is never dimmed and
+ * the line over the cross says nothing about VIEW.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// The held Compiler is a WebGL canvas of its own; TerrainView is mounted here for its buttons.
+vi.mock('../../terrain/HeldCompiler', () => ({ HeldCompiler: () => null }))
+
+;(globalThis as { window?: unknown }).window ??= globalThis
+;(globalThis as { addEventListener?: unknown }).addEventListener ??= () => {}
+;(globalThis as { removeEventListener?: unknown }).removeEventListener ??= () => {}
+if (typeof localStorage === 'undefined') {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+    key: () => null,
+    get length() { return mem.size },
+  }
+}
+
+// The pad's mode switches are the app's whole mode machine: here only what placing asks of them is watched.
+const pad = vi.hoisted(() => ({ mode: 'terrain' as string, entered: 0, views: 0 }))
+vi.mock('../../store/padMode', async (orig) => {
+  const real = await orig<typeof import('../../store/padMode')>()
+  return {
+    ...real,
+    currentPadMode: () => pad.mode,
+    switchMode: (to: string) => { pad.mode = to },
+    enterTerrainMode: () => { pad.entered++; pad.mode = 'terrain'; return true },
+  }
+})
+// Past the tour: every placement opens the cards (store/placeSession.ts buildRetired).
+vi.mock('../../store/modeOrder', async (orig) => ({ ...(await orig<typeof import('../../store/modeOrder')>()), customModesApply: () => true }))
+// VIEW opened for a placement handed over from MAIN: counted, not opened.
+vi.mock('../../store/viewToggle', async (orig) => ({ ...(await orig<typeof import('../../store/viewToggle')>()), openViewAt: () => { pad.views++; pad.mode = 'view' } }))
+
+import { createElement } from 'react'
+import { mount, settled, type Host, type Mounted } from '../../test/elementRoot'
+import { setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
+import { QUARRY_ID, emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
+import { withHeld, type HeldEntry } from '../../lib/terrain/hotbarSlots'
+import { terrainCursor } from '../../lib/terrain/terrainCursor'
+import { buildCursorOf } from '../../lib/buildCursor'
+import { placeHeldFromMain } from '../../store/hotbarPlace'
+import { mainPlacing } from '../../store/mainPlace'
+import '../../store/placeSession'
+import { useWorkshop } from '../../store/useWorkshop'
+import { useShards } from '../../store/useShards'
+import { useBuilder } from '../../store/useBuilder'
+import { useStash } from '../../hud/stash'
+import { useCyberspace } from '../../store/useCyberspace'
+import { TerrainView } from '../TerrainView'
+
+const shardEntry: HeldEntry = { kind: 'shard', id: 'lantern-1', name: 'Lantern' }
+const seedEntry: HeldEntry = { kind: 'seed', id: 'winter star' }
+const origin = { x: 1000n, y: 2000n, z: 3000n }
+
+function bar(hotbar: number[], extra: Partial<Inventory> = {}): Inventory {
+  return { ...emptyInventory(), hotbar: [...hotbar, ...new Array(9 - hotbar.length).fill(0)], counts: { 5: 3 }, ...extra }
+}
+
+beforeEach(() => {
+  const cs = useCyberspace.getState()
+  setTerrainSession({ owner: cs.identity.pubkey || 'local', plane: cs.plane, kept: 'memory', db: null, pending: new Map(), ready: new Promise(() => {}), world: { origin } } as unknown as TerrainSession)
+  useWorkshop.setState({ shards: [{ id: 'lantern-1', name: 'Lantern', unit: 0, extent: 4, mode: 'solid', vertices: [{ p: [0, 0, 0], c: [1, 1, 1] }, { p: [1, 0, 0], c: [1, 1, 1] }, { p: [0, 1, 0], c: [1, 1, 1] }], faces: [[0, 1, 2]], up: false, spin: 0 } as never] })
+  useShards.setState({ pending: null, placedLast: null, deployStatus: 'idle' })
+  useTerrain.setState({ inventory: withHeld(bar([5]), shardEntry, 1), message: null })
+  // The cross on a block's top face: the cell above it is where a block, or anything placed, goes.
+  terrainCursor.hit = { cell: [1, 2, 3], normal: [0, 1, 0], distance: 2 }
+  terrainCursor.air = null
+  terrainCursor.ahead = [0, 0, 3]
+  pad.mode = 'terrain'
+  pad.entered = 0
+  pad.views = 0
+})
+afterEach(() => {
+  useShards.getState().cancelDeploy()
+  useBuilder.setState({ active: false, via: null, leftAvatar: false, scrub: null })
+  useStash.getState().close()
+  useCyberspace.setState({ placeAim: null })
+  setTerrainSession(null)
+  terrainCursor.hit = null
+  terrainCursor.ahead = null
+})
+
+describe('PLACE in MAIN with a typed slot', () => {
+  it('opens its cards over MAIN at the crosshair: no VIEW, no BUILD, and the build cursor is the look target', async () => {
+    const walker = { ...useCyberspace.getState().cursor }
+    expect(placeHeldFromMain()).toBe(true)
+    await settled()
+    const p = useShards.getState().pending
+    expect(p && p.type === 'shard' ? p.shardId : null).toBe('lantern-1')
+    expect(pad.mode).toBe('terrain')
+    expect(pad.views).toBe(0)
+    expect(useBuilder.getState().active).toBe(false)
+    expect(useTerrain.getState().message).toBeNull()
+    const aim = { x: 1001n, y: 2003n, z: 3003n }
+    expect(useCyberspace.getState().placeAim).toEqual(aim)
+    expect(buildCursorOf(useCyberspace.getState()).position).toEqual(aim)
+    // The walker, which the camera rides, never moves for it.
+    expect(useCyberspace.getState().cursor).toEqual(walker)
+  })
+
+  it('looking at nothing, it lands as far along the look as the ghost would stand', () => {
+    terrainCursor.hit = null
+    placeHeldFromMain()
+    expect(useCyberspace.getState().placeAim).toEqual({ x: 1000n, y: 2000n, z: 3003n })
+  })
+
+  it('CANCEL closes the cards and MAIN is as it was', async () => {
+    placeHeldFromMain()
+    useShards.getState().cancelDeploy(true)
+    await settled()
+    expect(useShards.getState().pending).toBeNull()
+    expect(mainPlacing()).toBe(false)
+    expect(pad.mode).toBe('terrain')
+    expect(pad.entered).toBe(0)
+    expect(pad.views).toBe(0)
+    expect(useTerrain.getState().message).toBeNull()
+  })
+
+  it('with the cards up, PLACE presses their main button and a right click at a point does nothing', () => {
+    placeHeldFromMain()
+    const lined = useShards.getState().pending
+    const click = vi.fn()
+    vi.stubGlobal('document', { querySelector: (q: string) => (q === '.deploybar__deploy' ? { disabled: false, click } : null) })
+    try {
+      expect(placeHeldFromMain(true)).toBe(true)
+      expect(click).not.toHaveBeenCalled()
+      expect(placeHeldFromMain()).toBe(true)
+      expect(click).toHaveBeenCalledTimes(1)
+      // Nothing new lined up over it, and no refusal said.
+      expect(useShards.getState().pending).toBe(lined)
+      expect(useTerrain.getState().message).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('a seed opens SEED aimed at the crosshair; its ✕ leaves MAIN as it was', async () => {
+    useTerrain.setState({ inventory: withHeld(bar([5]), seedEntry, 1) })
+    placeHeldFromMain()
+    expect(useStash.getState().seed).toBe(true)
+    expect(useCyberspace.getState().placeAim).toEqual({ x: 1001n, y: 2003n, z: 3003n })
+    useStash.getState().close()
+    await settled()
+    expect(mainPlacing()).toBe(false)
+    expect(pad.mode).toBe('terrain')
+  })
+
+  it('a shard gone from the workshop says so, and nothing is aimed or lined up', () => {
+    useTerrain.setState({ inventory: withHeld(bar([5]), { kind: 'shard', id: 'gone' }, 1) })
+    expect(placeHeldFromMain()).toBe(true)
+    expect(useTerrain.getState().message).toBe('That shard is no longer in your workshop.')
+    expect(mainPlacing()).toBe(false)
+    expect(useShards.getState().pending).toBeNull()
+  })
+
+  it('a block slot and the Quarry Charges are not the hotbar\'s to place: they place as ever', () => {
+    useTerrain.setState({ inventory: bar([5]) })
+    expect(placeHeldFromMain()).toBe(false)
+    useTerrain.setState({ inventory: bar([QUARRY_ID], { charges: 2 }) })
+    expect(placeHeldFromMain()).toBe(false)
+    expect(mainPlacing()).toBe(false)
+  })
+})
+
+describe('any placement lined up in MAIN', () => {
+  it('opens over MAIN at the crosshair, not in VIEW (the workshop\'s PLACE IT, PLACE from ITEMS)', async () => {
+    useShards.getState().startDeployShard('lantern-1')
+    await settled()
+    expect(pad.views).toBe(0)
+    expect(useBuilder.getState().active).toBe(false)
+    expect(useCyberspace.getState().placeAim).toEqual({ x: 1001n, y: 2003n, z: 3003n })
+  })
+
+  it('MAIN left with the cards up: the aim goes, and what is lined up goes on in VIEW', async () => {
+    useTerrain.setState({ active: true })
+    placeHeldFromMain()
+    pad.mode = 'hop'
+    useTerrain.setState({ active: false })
+    await settled()
+    expect(mainPlacing()).toBe(false)
+    expect(useShards.getState().pending?.type).toBe('shard')
+    expect(useBuilder.getState().active).toBe(true)
+  })
+})
+
+describe('MAIN\'s PLACE button and the line over the cross', () => {
+  const place = (m: Mounted): Host | undefined => m.all().find((h) => String(h.props.className ?? '').includes('terrain-act--place'))
+  it('a typed slot in hand: PLACE is lit as for a block, and nothing says to go to VIEW', async () => {
+    useCyberspace.setState({ walking: true })
+    useTerrain.setState({ active: true, loading: false, sheet: false })
+    const m = await mount(createElement(TerrainView))
+    try {
+      expect(String(place(m)!.props.className)).not.toContain('is-dim')
+      expect(m.all().some((h) => /IN VIEW/.test(String(h.props.children ?? '')))).toBe(false)
+      expect(m.all().some((h) => String(h.props.className ?? '').includes('--hint'))).toBe(false)
+    } finally {
+      await m.unmount()
+      useTerrain.setState({ active: false })
+      useCyberspace.setState({ walking: false })
+    }
+  })
+})

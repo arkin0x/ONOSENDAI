@@ -236,9 +236,10 @@ beforeAll(async () => {
   const found = itemEntry(loot[1]!, me)
   show('items-loot-cannot', { tab: 'items', itemsChip: 'loot', pick: { tab: 'items', key: loot[1]!.id, name: loot[1]!.name, entry: found.entry, why: found.why } })
   show('blueprints-picked', { tab: 'blueprints', pick: { tab: 'blueprints', key: cards[0]!.rowKey, name: 'Sky Shrine', entry: { kind: 'blueprint', id: cards[0]!.rowKey, name: 'Sky Shrine' } } })
-  // KEY ITEMS on FEED: its view is the panel's own state, so its top is ITEMS' MINE with FEED's line in place of MINE's
-  // (what the panel draws over its list there), the list under it as MINE's.
+  // KEY ITEMS on FEED: its view is the panel's own state, so its top is ITEMS' MINE with what FEED draws in place of
+  // MINE's line (no line: only an empty holder for a refusal), the list under it as MINE's.
   const feedLine = renderToString(createElement(BagPick, { tab: 'items', feed: true }))
+  if (!feedLine.includes('bagpick-feed') || feedLine.includes('class="terrain-sheet__sub')) throw new Error(`FEED drew a line: ${feedLine}`)
   const mineLine = /<div class="terrain-sheet__sub bagpick[^"]*" role="status">[\s\S]*?<\/div>/
   if (!mineLine.test(views['items-keys']!)) throw new Error('no line in ITEMS on KEY ITEMS')
   feedTops['items-keys-feed'] = views['items-keys']!.replace(mineLine, feedLine)
@@ -279,28 +280,40 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG, round 2, in a real browser', () => {
       }
     }, 120_000)
 
-    it(`${name}: MINE and FEED put their lists at the same height (SHARDS, KEY ITEMS); FEED's line is not drawn and never sticks`, async () => {
-      const top = async (html: string): Promise<{ list: number; position: string; background: string; feed: boolean }> => {
+    it(`${name}: FEED keeps no empty band (its list right under the tabs or the search), and the tabs stand still from MINE to FEED`, async () => {
+      const measureTop = async (html: string, shot: string | null): Promise<{ tabs: number; above: number; first: number; band: boolean; lineGap: number; aboveGap: number }> => {
         const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
         const tab = await ctx.newPage()
         await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
         await tab.setContent(page(html))
         const out = await tab.evaluate(() => {
-          const list = document.querySelector('.bagshards__scroll, .items-modal__scroll')!.getBoundingClientRect().top
-          const line = document.querySelector('.bagpick') as HTMLElement
-          const cs = getComputedStyle(line)
-          return { list, position: cs.position, background: cs.backgroundImage === 'none' ? cs.backgroundColor : cs.backgroundImage, feed: line.classList.contains('bagpick--feed') }
+          const tabs = document.querySelector('.bagshards__sources, .items-modal__views')!.getBoundingClientRect()
+          // What stands right over the list: the search (SHARDS) or the tabs (ITEMS).
+          const above = (document.querySelector('.bagshards__search') ?? document.querySelector('.items-modal__views'))!.getBoundingClientRect().bottom
+          const list = document.querySelector('.bagshards__scroll, .items-modal__scroll')!
+          const firstEl = list.firstElementChild ?? list
+          const first = firstEl.getBoundingClientRect().top
+          // MINE's gap from its line to the first thing in its list: the bag's usual gap over a list.
+          const line = document.querySelector('.bagpick')
+          // ...and from what is over the line to the line: MINE's gaps are the bag's usual gaps.
+          return { tabs: tabs.top, above, first, band: !!line, lineGap: line ? first - line.getBoundingClientRect().bottom : NaN, aboveGap: line ? line.getBoundingClientRect().top - above : NaN }
         })
+        if (shot) await tab.screenshot({ path: shot })
         await ctx.close()
         return out
       }
-      for (const [mine, feed] of [[views['shards']!, views['shards-feed']!], [views['items-keys']!, feedTops['items-keys-feed']!]] as const) {
-        const a = await top(mine)
-        const b = await top(feed)
-        expect(b.feed).toBe(true)
-        expect(Math.abs(a.list - b.list), `${name}: the list moved by ${b.list - a.list}px`).toBeLessThan(0.5)
-        expect(b.position).toBe('static')
-        expect(b.background).toMatch(/^(none|rgba\(0, 0, 0, 0\))$/)
+      for (const [what, mine, feed] of [['shards', views['shards']!, views['shards-feed']!], ['items-keys', views['items-keys']!, feedTops['items-keys-feed']!]] as const) {
+        const a = await measureTop(mine, null)
+        const b = await measureTop(feed, SHOTS && what === 'items-keys' ? `${SHOTS}/after-items-keys-feed-${name}.png` : null)
+        expect(b.band, `${name} ${what}: FEED draws no line`).toBe(false)
+        expect(Math.abs(a.tabs - b.tabs), `${name} ${what}: the tabs moved by ${b.tabs - a.tabs}px`).toBeLessThan(0.5)
+        // The first thing on FEED sits right under what is over it: one of the gaps MINE has over and under its line, no
+        // more (with a line's room kept, it was a line's height and more).
+        // (The search bar keeps 10px under itself on a phone on its side: the bar's own spacing, not a band.)
+        const usual = Math.max(a.lineGap, a.aboveGap, 10)
+        expect(b.first - b.above, `${name} ${what}: FEED's band (MINE's gaps ${a.aboveGap}px, ${a.lineGap}px)`).toBeLessThanOrEqual(usual + 0.5)
+        expect(usual).toBeLessThan(24)
+        expect(b.first - b.above).toBeGreaterThanOrEqual(0)
       }
     }, 60_000)
 

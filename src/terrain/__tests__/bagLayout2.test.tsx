@@ -292,32 +292,31 @@ describe('the words gone', () => {
     } finally { await m.unmount(); shutBag() }
   })
 
-  it('both FEEDs: no line drawn (no words, no bar), only its place kept, see-through and not stuck; a refusal still shows there', async () => {
+  it('both FEEDs: no line and no room kept for one; a refusal floats over the list for its moment, taking no room', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press(/^SHARDS$/)
       useBagOpen.setState({ source: 'feed' })
       await settled()
-      const line = (): Host => m.all().find((h) => has(h, 'bagpick'))!
-      expect(has(line(), 'bagpick--feed')).toBe(true)
-      expect(textOf(line())).toBe('')
-      expect(lineButtons(m)).toEqual([])
+      expect(m.all().some((h) => has(h, 'bagpick'))).toBe(false)
+      const holder = (): Host => m.all().find((h) => has(h, 'bagpick-feed'))!
+      expect(holder().props.role).toBe('status')
+      expect(textOf(holder())).toBe('')
       expect(allText(m)).not.toMatch(/see who made it|\bTap an? /)
       useBagOpen.setState({ refusal: 'Your hotbar is still loading.' })
       await settled()
-      expect(textOf(line())).toBe('Your hotbar is still loading.')
+      expect(textOf(holder())).toBe('Your hotbar is still loading.')
     } finally { await m.unmount(); useBagOpen.setState({ source: 'mine', refusal: null }) }
     // KEY ITEMS' FEED: the same.
     const k = await mountItemsAndBag({ open: 'keys' })
     try {
       await k.press(/^FEED$/)
-      const line = k.all().find((h) => has(h, 'bagpick'))!
-      expect(has(line, 'bagpick--feed')).toBe(true)
-      expect(textOf(line)).toBe('')
-      expect(lineButtons(k)).toEqual([])
+      expect(k.all().some((h) => has(h, 'bagpick'))).toBe(false)
+      expect(textOf(k.all().find((h) => has(h, 'bagpick-feed'))!)).toBe('')
     } finally { await k.unmount(); shutBag() }
-    // The stylesheet: not stuck, nothing behind it.
-    expect(CSS).toMatch(/\.terrain-sheet__body \.terrain-sheet__sub\.bagpick\.bagpick--feed \{ position: static; background: none; \}/)
+    // The stylesheet: the holder no height and no gap; the words out of the flow.
+    expect(CSS).toMatch(/\.bagpick-feed \{ position: relative; z-index: 6; height: 0; margin: 0; overflow: visible; \}/)
+    expect(CSS).toMatch(/\.bagpick-feed__words \{\s*position: absolute;/)
   })
 
   it('found loot picked: no name repeated, no "You didn\'t make this.", EQUIP and PLACE off with why in their tooltip', async () => {

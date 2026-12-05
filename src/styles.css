@@ -16246,8 +16246,6 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
     padding-bottom: 2px;
     background: linear-gradient(var(--terrain-fill), var(--terrain-fill)), linear-gradient(var(--terrain-fill), var(--terrain-fill));
   }
-  /* FEED has no line: its place is kept but nothing stands there, so it neither sticks nor covers the rows. */
-  .terrain-sheet__body .terrain-sheet__sub.bagpick.bagpick--feed { position: static; background: none; }
   .bagshards, .bagitems, .bagitems__kind { display: block; min-height: 0; }
   .bagitems__kind > * + *, .bagitems > * + * { margin-top: 6px; }
   .bagshards__scroll, .bagitems .items-modal__scroll, .bagmake {
@@ -16280,6 +16278,21 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   height: 36px;
   margin: 2px 0 8px;
   overflow: hidden;
+}
+/* FEED has no line and keeps no room for one: a refusal from there floats over the top of the list for its moment, on
+   the card's fill, and nothing under it moves. The holder is no height at all and adds no gap. */
+.bagpick-feed { position: relative; z-index: 6; height: 0; margin: 0; overflow: visible; }
+.bagitems__kind > .bagpick-feed, .bagitems > .bagpick-feed { margin-top: 0; }
+.bagpick-feed__words {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 8px 10px;
+  line-height: 17px;
+  color: #fff;
+  background: var(--terrain-fill, #04121a);
+  box-shadow: 0 0 0 1px rgba(124, 255, 196, 0.35);
 }
 /* Two lines kept for the words (36px holds two of 12px at 17px), so a refusal wraps rather than being cut off. */
 .bagpick__words { flex: 1 1 auto; min-width: 0; line-height: 17px; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }

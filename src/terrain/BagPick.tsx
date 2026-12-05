@@ -11,9 +11,10 @@
  *   words say which. PLACE closes the bag and lines it up where its own PLACE always did (terrain/bagPlace.ts).
  * - Picked but neither placeable nor equippable (found, not made by you; archived; the game's own blueprint): both
  *   disabled, the reason in their tooltip. The row already says who made it, so no words repeat it here.
- * - On FEED (SHARDS' and KEY ITEMS'), whose rows are listings with buttons of their own: no line, nothing drawn, only
- *   its height held so the list stands where MINE's does (owner, 2026-12-05 evening: no "Tap a ___ to ..." line on any
- *   tab); a refusal still shows there for its moment.
+ * - On FEED (SHARDS' and KEY ITEMS'), whose rows are listings with buttons of their own: no line and no space kept
+ *   for one, so FEED's list starts right under its tabs and search (owner, 2026-12-05 evening: no "Tap a ___ to ..."
+ *   line on any tab; review of #1156: a kept space reads as something missing). A refusal from there (a copy that
+ *   could not be placed) floats over the top of the list for its moment, taking no room, so nothing moves.
  * - What is picked counts only while its row is in the list shown (`shown`): a search, a folder, a kind or a view that
  *   hides it lets go of it (the panels drop it as they change), and the buttons go off here too, so EQUIP and PLACE
  *   never act on a row that is not on screen.
@@ -43,8 +44,8 @@ export function BagPick({ tab, shown, feed: feedList = false }: { tab: FillTab; 
   const held = useBagOpen((s) => (s.pick && s.pick.tab === tab ? s.pick : null))
   const pick = held && (!shown || shown(held.key)) ? held : null
   useEscape('modal', pick !== null, () => pickInBag(null))
-  // FEED: the line's place held, empty and see-through, so MINE and FEED put their lists at the same height.
-  if (feed) return <div className="terrain-sheet__sub bagpick bagpick--feed" role="status">{said && <span className="bagpick__words">{said}</span>}</div>
+  // FEED: no line, no room kept; only a refusal, floating over the list's top for its moment.
+  if (feed) return <div className="bagpick-feed" role="status">{said && <span className="bagpick-feed__words">{said}</span>}</div>
   let body: JSX.Element
   if (said) body = <span className="bagpick__words">{said}</span>
   else {

@@ -31,6 +31,8 @@ const TILT_DEG = -6
 const GLYPH = 0.18
 /** The ring's glyphs, one fixed set (lib/glyphRing RING_CHARS: katakana, capitals and digits, a block now and then). */
 const GLYPHS = Array.from('オノセ7KンダイR▒4アZ0ウエX3カキ9ク▓M')
+/** The ring drawn this much smaller than the world's, so its glyphs stand clear of the frame's edge. */
+const RING_INSET = 0.95
 /** The seal's wax: one warm colour for every message. */
 const WAX = '#ffb85c'
 /** The ink pressed into the wax (lib/hiddenLook SEAL_INK). */
@@ -60,8 +62,9 @@ export function messageSvg(small: boolean): string {
   const hex = [-90, -30, 30, 90, 150, 210].map((d) => `${(fx + sr * Math.cos((d * Math.PI) / 180)).toFixed(2)},${(fy + sr * Math.sin((d * Math.PI) / 180)).toFixed(2)}`).join(' ')
   const inner = [-90, -30, 30, 90, 150, 210].map((d) => `${(fx + sr * 0.55 * Math.cos((d * Math.PI) / 180)).toFixed(2)},${(fy + sr * 0.55 * Math.sin((d * Math.PI) / 180)).toFixed(2)}`).join(' ')
   // The ring: each glyph on the circle, its foot to the letter; the idle wave's two crests a little brighter.
-  const r = RING_RADIUS * W
-  const size = GLYPH * W
+  // A touch inside the world's radius (RING_INSET), so the ring has air inside the frame (review of #1156).
+  const r = RING_RADIUS * W * RING_INSET
+  const size = GLYPH * W * RING_INSET
   const glyphs = GLYPHS.map((g, i) => {
     const a = (i / GLYPHS.length) * Math.PI * 2 - Math.PI / 2
     const x = c + Math.cos(a) * r

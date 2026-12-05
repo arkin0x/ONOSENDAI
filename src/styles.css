@@ -13135,7 +13135,11 @@ a.feed__act { text-decoration: none; }
     bottom: calc(var(--menu-bottom) + var(--menu-size) * (1 + 334 / 308) + 2 * var(--routeov-gap));
   }
   .app:not(:has(.terraindock--view)) .scanorbs__step--up { grid-area: 1 / 1; justify-self: center; width: 44px; }
-  .app:not(:has(.terraindock--view)) .scanorbs__value { grid-area: 2 / 1; }
+  .app:not(:has(.terraindock--view)) .scanorbs__value { grid-area: 2 / 1; justify-content: flex-start; padding-top: 2px; }
+  /* The column is too narrow for the tags on one line (review of #1132: UNKNOWN · UNDER 1 SEC cut short): a line each,
+     as v2's column had them, SCAN HEIGHT at the top and the MAX line on the plate's foot. */
+  .app:not(:has(.terraindock--view)) .scanorbs__tags { display: flex; flex-direction: column; align-items: center; }
+  .app:not(:has(.terraindock--view)) .scanorbs__tag + .scanorbs__tag::before { content: none; }
   .app:not(:has(.terraindock--view)) .scanorbs__step--down { grid-area: 3 / 1; justify-self: center; width: 44px; }
   .app:not(:has(.terraindock--view)) .scanorb { grid-area: 1 / 2 / 4 / 3; align-self: center; height: var(--menu-size); }
   .app:not(:has(.terraindock--view)) .scanorbs__line { grid-area: 4 / 1; position: static; margin-top: 2px; }
@@ -19814,7 +19818,8 @@ body:has(.terrainview.is-bag) .terrain-held { visibility: hidden; }
     align-items: center;
     justify-content: flex-start;
   }
-  .app:has(.terraindock--view) .terrain-viewbar .terrain-viewline__text { text-align: left; }
+  /* Three lines at most in a thin room (a phone narrower than 844 on its side), then an ellipsis. */
+  .app:has(.terraindock--view) .terrain-viewbar .terrain-viewline__text { text-align: left; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
 }
 /* VIEW with its pad folded (no row: the hotbar alone, its line in the flow over it, as on v2): the line yields to the
    HOSAKA mark in the corner and to PLACE HERE over the bar's right end on a phone, so a long line never runs under

@@ -359,6 +359,7 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
       if (menu) for (const c of m.scan) expect(c.l >= COVER_L - 0.5 && c.r <= w - COVER_R + 0.5, `${c.name} clear of the menu's columns`).toBe(true)
       // Keys printed with a mouse (, . SPACE), none on a touch screen.
       expect(m.keys).toBe(touch ? 0 : 3)
+      expect(m.truncated, 'the height\'s lines cut short').toEqual([])
       // Turning SCAN on moves nothing that stays: NUDGE, the visor, the row, MENU, CHAT, the star, GOAL.
       const before = await measure(w, h, touch, menu, viewMarkup)
       expect(before.scan.every((c) => !c.shown)).toBe(true)
@@ -430,6 +431,20 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
       const sc = await measure(w, h, touch, menu, scanPulseMarkup)
       expect(sc.pulse?.shown, 'the mark in SCAN').toBe(false)
       expect(overlaps(sc.boxes)).toEqual([])
+    }, 30_000)
+  }
+
+  for (const [w, h] of [[667, 375], [568, 320]] as const) {
+    it(`a small phone on its side, ${w}x${h}: VIEW's longest line keeps to three lines in the thin room right of the visor, clear of the centre`, async () => {
+      const m = await measure(w, h, true, false, viewLongLineMarkup)
+      const line = m.boxes.find((b) => b.name === 'VIEW\'s line')!
+      const visor = m.boxes.find((b) => b.name === 'SCAN visor')!
+      expect(line && visor).toBeTruthy()
+      expect(line.l, 'right of the visor').toBeGreaterThanOrEqual(visor.r)
+      expect(line.r <= w + 0.5 && line.t >= -0.5, 'on screen').toBe(true)
+      expect(line.b - line.t, 'three lines at most').toBeLessThanOrEqual(46)
+      expect(clearOfCentre(line, w, h), 'clear of the centre').toBe(true)
+      expect(overlaps(m.boxes)).toEqual([])
     }, 30_000)
   }
 
@@ -592,6 +607,8 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN on with the pad folded: the controls where
         if (html === scanFoldedHosakaMarkup) expect(m.boxes.find((b) => b.name === 'the pay terms'), 'the pay terms shown').toBeDefined()
         if (html === scanFoldedPulseMarkup) expect(m.pulse?.shown, 'the HOSAKA mark, as on v2').toBe(true)
         expect(m.keys).toBe(touch ? 0 : 3)
+        // The time estimate and the other tags whole (review of #1132: UNKNOWN · UNDER 1 SEC cut short in the column).
+        expect(m.truncated, 'the height\'s lines cut short').toEqual([])
       }
     }, 30_000)
   }

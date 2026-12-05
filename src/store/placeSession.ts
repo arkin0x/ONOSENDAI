@@ -102,10 +102,18 @@ export function togglePlacing(): boolean {
 // aside for this (buildRetired there).
 useShards.subscribe((s, prev) => {
   if (s.pending === null || s.pending === prev.pending || useBuilder.getState().active || !buildRetired()) return
-  if (currentPadMode() === 'terrain') { beginMainPlacing(); return }
+  if (currentPadMode() === 'terrain') { beginOrRefuse(); return }
   openPlacingView()
   useBuilder.getState().enter('deploy')
 })
+
+/** The cards over MAIN at its crosshair; when the only spot is one your body takes, nothing is lined up, and MAIN says why. */
+function beginOrRefuse(): void {
+  const close = beginMainPlacing()
+  if (!close) return
+  useShards.getState().cancelDeploy()
+  useTerrain.getState().say(close)
+}
 
 // MAIN left while its cards are up (VIEW, the menu's places, a ride): the aim goes with MAIN. What is still lined up
 // goes on in VIEW, at its cursor, as a placement begun there would, or comes back over MAIN if MAIN is on again.
@@ -116,7 +124,7 @@ useTerrain.subscribe((s, prev) => {
   if (sending) return
   queueMicrotask(() => {
     if (useShards.getState().pending === null || useBuilder.getState().active || !buildRetired()) return
-    if (currentPadMode() === 'terrain') { beginMainPlacing(); return }
+    if (currentPadMode() === 'terrain') { beginOrRefuse(); return }
     openPlacingView()
     useBuilder.getState().enter('deploy')
   })

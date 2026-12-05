@@ -199,6 +199,14 @@ describe('the deck\'s keys (paging without Shift, review of #1109)', () => {
     expect(DECK_KEYS_TIP).not.toMatch(/\u2014/)
   })
 
+  it('not printed over MAIN, whose own keys hold them (review of #1135: dead prints)', () => {
+    const cards = readFileSync(join(SRC, 'hud', 'deploy', 'DeployCards.tsx'), 'utf8')
+    expect(cards).toContain('const overMain = useCyberspace((s) => s.placeAim !== null)')
+    expect(cards).toContain('{!overMain && <span className="dcard__keys"')
+    // MAIN walks, and walking the deck's keys are off: the prints would promise nothing.
+    expect(BAR).toContain('return useCyberspace.getState().walking || useWorkshop.getState().open')
+  })
+
   it('the focus ring is the house one: a white 2px chamfer line, shown for the keyboard only', () => {
     expect(CSS).toContain('.dcard__btn:focus-visible, .dcards__tile:focus-visible')
     expect(CSS).toMatch(/\.dcard__btn:focus-visible[^{]*\{ outline: none; --border-w: 2px; --border-c: #fff; \}/)

@@ -55,7 +55,7 @@ import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
-import { terrainCursor } from '../lib/terrain/terrainCursor'
+import { mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
 import { CURSOR_REACH, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
 import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
@@ -683,6 +683,8 @@ const hoverAir: AirScratch = { cell: [0, 0, 0], eye: [0, 0, 0] }
 const pressAir: AirScratch = { cell: [0, 0, 0], eye: [0, 0, 0] }
 /** The cell as far along the look as the ghost would stand, whatever is in hand (terrainCursor `ahead`), and the cross's own while placing in MAIN. */
 const aheadCell: Cell = [0, 0, 0]
+/** The eye in the field's cells, for the body MAIN's placing never aims into (store/mainPlace.ts bodyNow). */
+const eyeNow: [number, number, number] = [0, 0, 0]
 const followCell: Cell = [0, 0, 0]
 
 /**
@@ -697,18 +699,18 @@ function airAimInto(out: AirScratch, hit: RayHit | null, origin: Vector3, dir: V
 }
 
 /**
- * The placement from MAIN onto what the cross points at now (lib/terrain/terrainCursor.ts crosshairSpot's order: the
- * cell on the face it looks at, else as far along as the ghost would stand), written only when it changes (moveAim).
+ * The placement from MAIN onto what the cross points at now (lib/terrain/terrainCursor.ts mainCell: the cell on the
+ * face it looks at, else as far along as the ghost would stand), written only when it changes (moveAim). Never past
+ * the block it looks at: when that cell is one your body takes (looking down at your feet), the aim stays where it was.
  */
 function followAim(s: TerrainSession, aim: (p: null) => RayHit | null, airDistance: number): void {
   const hit = aim(null)
-  if (hit) { followCell[0] = hit.cell[0] + hit.normal[0]; followCell[1] = hit.cell[1] + hit.normal[1]; followCell[2] = hit.cell[2] + hit.normal[2] }
-  // No block met, or the face's cell is one your own body takes (looking down at your feet): as far along as the ghost would stand.
   const eye: [number, number, number] = [from.x - 0.5, from.y - 0.5, from.z - 0.5]
-  const mine = hit !== null && bodyCells(offsetOf(s, headNow()), eye).some((c) => c[0] === followCell[0] && c[1] === followCell[1] && c[2] === followCell[2])
-  if ((!hit || mine) && !airCellInto(followCell, eye[0], eye[1], eye[2], toward.x, toward.y, toward.z, airDistance)) return
+  const ahead = !hit && airCellInto(followCell, eye[0], eye[1], eye[2], toward.x, toward.y, toward.z, airDistance) ? followCell : null
+  const m = mainCell({ hit, air: null, ahead }, bodyCells(offsetOf(s, headNow()), eye))
+  if (!m || !('cell' in m)) return
   const o = s.world.origin
-  moveAim({ x: o.x + BigInt(followCell[0]), y: o.y + BigInt(followCell[1]), z: o.z + BigInt(followCell[2]) })
+  moveAim({ x: o.x + BigInt(m.cell[0]), y: o.y + BigInt(m.cell[1]), z: o.z + BigInt(m.cell[2]) })
 }
 
 const ray = new Raycaster()
@@ -781,6 +783,8 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     terrainCursor.air = airAimInto(hoverAir, terrainCursor.hit, from, toward, airDistance)
     // Where a placement from MAIN lands with no block met and no ghost (a shard in hand): as far along as the ghost would stand.
     terrainCursor.ahead = airCellInto(aheadCell, from.x - 0.5, from.y - 0.5, from.z - 0.5, toward.x, toward.y, toward.z, airDistance) ? aheadCell : null
+    eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
+    terrainCursor.eye = eyeNow
     const act = terrainInput.action
     const now = performance.now()
     if (act) {

@@ -479,7 +479,7 @@ export function ItemCard({ item, onClose, published: object }: { item: WorldItem
               shard itself breathing where it stands until the move lands
               (arkinox, 2026-10-16). */}
           {movable && (
-            <button className="secret__act" title="Move it: aim the ghost, then deploy. The old one is taken down and its comments and reactions stay with it" onClick={() => { leave(); editPlaced(item.key) }}><Move3d size={ICON} strokeWidth={2.25} aria-hidden />EDIT</button>
+            <button className="secret__act" title="Move it: aim the ghost, then place it. The old one is taken down and its comments and reactions stay with it" onClick={() => { leave(); editPlaced(item.key) }}><Move3d size={ICON} strokeWidth={2.25} aria-hidden />EDIT</button>
           )}
           {/* MOVE: the same, for an item, a message or a sound of yours. It
               keeps its reactions, mutes and once-trigger (its lineage). */}

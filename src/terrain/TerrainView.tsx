@@ -497,6 +497,10 @@ export function terrainPointer(on: EventTarget): () => void {
       if (useAirPlace.getState().ghost === 'off') useTerrain.getState().say(on ? 'AIR PLACEMENT ON' : 'AIR PLACEMENT OFF')
       return
     }
+    // The cards up over MAIN (store/mainPlace.ts): a tap or click on the scene does nothing (review of #1135: it mined, and in
+    // LIVE a mine publishes), nor opens a shard under it, nor takes the mouse back from the cards. A right click is PLACE,
+    // as E is: it presses the cards' main button (store/hotbarPlace.ts placeHeldFromMain).
+    if (mainPlacing() && !(e.pointerType === 'mouse' && e.button === 2)) { terrainInput.swallowTap = true; return }
     // The mouse captured (terrainMouseLock): a click mines and a right click places at the cross.
     if (e.pointerType === 'mouse' && mouseLocked()) {
       if (e.button === 0) terrainInput.action = { kind: 'mine', at: null }
@@ -524,7 +528,7 @@ export function terrainPointer(on: EventTarget): () => void {
     const e = ev as PointerEvent
     const p = press
     if (!p || p.id !== e.pointerId) return
-    if (p.moved <= TAP_SLOP && performance.now() - p.t < LONG_MS) terrainInput.action = { kind: 'mine', at: ndc(p.canvas, p.x, p.y) }
+    if (p.moved <= TAP_SLOP && performance.now() - p.t < LONG_MS && !mainPlacing()) terrainInput.action = { kind: 'mine', at: ndc(p.canvas, p.x, p.y) }
     end()
   }
   const menu = (e: Event): void => { if (onScene(e)) e.preventDefault() }

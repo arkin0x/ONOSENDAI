@@ -1636,6 +1636,13 @@ export function sentModel(model: ShardModel | null, pending: DeployPending | nul
  */
 export function putBackSelect(held: PortalSelecting): boolean {
   const cs = useCyberspace.getState()
+  // Over MAIN the build cursor is the aim (store/mainPlace.ts): it goes back, and the walker, which the camera rides,
+  // stays where you are; nor is MAIN's plane switched under you.
+  if (cs.placeAim !== null) {
+    useCyberspace.setState({ placeAim: { ...held.cursor }, buildStep: held.buildStep })
+    useShards.setState({ deployHeight: held.height, deployHeightAuto: held.heightAuto })
+    return true
+  }
   if (buildPlane(cs) !== held.plane) cs.setPlane(held.plane)
   if (buildPlane(useCyberspace.getState()) !== held.plane) return false
   useCyberspace.setState({ cursor: { ...held.cursor }, buildStep: held.buildStep })
@@ -5298,7 +5305,9 @@ export const useShards = create<ShardsState>((set, get) => {
         // (PLACED HERE, below), before SELECT, not silently after its endpoint is picked.
         if (atLastSpot(get(), cs)) return
         const built = buildCursorOf(cs)
-        beginSelect({ at: deployPoint(built.position, buildStepOf(cs), deployHeight), plane: built.plane, cursor: { ...cs.cursor }, buildStep: cs.buildStep, height: deployHeight, heightAuto: get().deployHeightAuto })
+        // The build cursor as it stands (lib/buildCursor.ts buildAt): over MAIN that is the aim, never the walker, which
+        // SELECT's putting back would otherwise snap home from wherever you walked (review of #1135).
+        beginSelect({ at: deployPoint(built.position, buildStepOf(cs), deployHeight), plane: built.plane, cursor: { ...buildAt(cs) }, buildStep: cs.buildStep, height: deployHeight, heightAuto: get().deployHeightAuto })
         return
       }
       // The center of the build cursor's cell at the zoom you are building in

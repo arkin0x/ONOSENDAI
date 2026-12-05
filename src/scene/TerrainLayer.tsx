@@ -85,7 +85,7 @@ import { PlotOutline } from './PlotOutline'
 import { airCellInto, bodyCells, type Cell } from '../lib/terrain/airPlace'
 import { isQuarry, placeable } from '../lib/terrain/terrainDb'
 import { placeHeldFromMain } from '../store/hotbarPlace'
-import { aimFollows, moveAim } from '../store/mainPlace'
+import { aimFollows, followCross } from '../store/mainPlace'
 import { ITEM_ORANGE } from '../lib/blueprint/itemMark'
 import { useSurveyHold } from '../terrain/surveyHold'
 import { edgeSegments, outlineLines, outlineMaterial as sharedOutline, sizeOutline } from './hiddenParts'
@@ -700,7 +700,8 @@ function airAimInto(out: AirScratch, hit: RayHit | null, origin: Vector3, dir: V
 
 /**
  * The placement from MAIN onto what the cross points at now (lib/terrain/terrainCursor.ts mainCell: the cell on the
- * face it looks at, else as far along as the ghost would stand), written only when it changes (moveAim). Never past
+ * face it looks at, else as far along as the ghost would stand), written only when it changes (mainPlace followCross,
+ * which holds an aim the MOVE card stepped until the look settles elsewhere). Never past
  * the block it looks at: when that cell is one your body takes (looking down at your feet), the aim stays where it was.
  */
 function followAim(s: TerrainSession, aim: (p: null) => RayHit | null, airDistance: number): void {
@@ -710,7 +711,7 @@ function followAim(s: TerrainSession, aim: (p: null) => RayHit | null, airDistan
   const m = mainCell({ hit, air: null, ahead }, bodyCells(offsetOf(s, headNow()), eye))
   if (!m || !('cell' in m)) return
   const o = s.world.origin
-  moveAim({ x: o.x + BigInt(m.cell[0]), y: o.y + BigInt(m.cell[1]), z: o.z + BigInt(m.cell[2]) })
+  followCross({ x: o.x + BigInt(m.cell[0]), y: o.y + BigInt(m.cell[1]), z: o.z + BigInt(m.cell[2]) })
 }
 
 const ray = new Raycaster()

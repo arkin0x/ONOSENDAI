@@ -28,6 +28,11 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
 import { flyHold } from '../ViewFlyButtons'
 import { tourFlyUp } from '../../hooks/useKeyboard'
 import { flyDir, takeSteer, useViewFly } from '../../lib/viewFly'
+import { isValidElement, type ReactElement } from 'react'
+import { cursorMoveKeys } from '../cursorMoves'
+import { ForwardArrow3D, ReverseArrow3D } from '../ui/FlyArrows'
+import { stepCursor } from '../../store/cursorStep'
+import { useCyberspace } from '../../store/useCyberspace'
 
 const press = (pointerId = 7, x = 100, y = 100) => ({ pointerType: 'touch', button: 0, pointerId, clientX: x, clientY: y, preventDefault: () => {}, stopPropagation: () => {}, currentTarget: { setPointerCapture: () => {} } })
 
@@ -92,10 +97,38 @@ describe('the tour\'s Space and Shift fly the view in VIEW; past it W A S D, Spa
   })
 
   it('the pad no longer flies: FAR and NEAR bind their cursor step, arrow only, the word kept in the title', () => {
+    // The six arrows are one list, the pad's and the placing cards' MOVE card's (hud/cursorMoves.tsx).
+    const keys = cursorMoveKeys((letter) => letter)
+    const far = keys.find((k) => k.cell === 'away')!
+    const near = keys.find((k) => k.cell === 'toward')!
+    // Arrow only: the face is the 3D arrow at full size, no word on it; the word is in the title, with the key.
+    for (const [k, Arrow, word, key] of [[far, ForwardArrow3D, 'FAR', 'R'], [near, ReverseArrow3D, 'NEAR', 'F']] as const) {
+      expect(isValidElement(k.glyph)).toBe(true)
+      const g = k.glyph as ReactElement<{ size?: number }>
+      expect(g.type).toBe(Arrow)
+      expect(g.props.size).toBe(24)
+      expect(k.title.startsWith(`${word}: `)).toBe(true)
+      expect(k.title).toContain(`(${key})`)
+      expect(k.keyHint).toBe(key)
+    }
+    // Their press is a cursor step (store/cursorStep.ts stepCursor, which the pad's move and the MOVE card both call):
+    // the cursor moves a cell, opposite ways for FAR and NEAR, and nothing flies.
+    const cs = useCyberspace.getState()
+    const start = { ...cs.cursor }
+    stepCursor('away')
+    const a = useCyberspace.getState().cursor
+    const d1 = [a.x - start.x, a.y - start.y, a.z - start.z]
+    useCyberspace.setState({ cursor: start })
+    stepCursor('toward')
+    const b = useCyberspace.getState().cursor
+    const d2 = [b.x - start.x, b.y - start.y, b.z - start.z]
+    useCyberspace.setState({ cursor: start })
+    expect(d1.some((v) => v !== 0n)).toBe(true)
+    expect(d2).toEqual(d1.map((v) => -v))
+    expect(useViewFly.getState()).toMatchObject({ button: 0, pad: 0, key: 0, touch: 0 })
+    // The pad builds its six from that list, each bound to its own cursor step (hud/hideCards.test.tsx presses each and
+    // compares it with the MOVE card's); no fly hold on the pad, no FAR / NEAR words on its faces.
     const src = readFileSync('src/hud/TouchControls.tsx', 'utf8')
-    expect(src).toMatch(/glyph: <ForwardArrow3D size=\{24\} \/>, title: 'FAR: away from camera \(R\)', keyHint: 'R', act: move\('away'\)/)
-    expect(src).toMatch(/glyph: <ReverseArrow3D size=\{24\} \/>, title: 'NEAR: toward camera \(F\)', keyHint: 'F', act: move\('toward'\)/)
-    // No FAR/NEAR text on the face any more.
     expect(src).not.toMatch(/sub: 'FAR'/)
     expect(src).not.toMatch(/sub: 'NEAR'/)
     expect(src).not.toMatch(/flyHold\('pad'/)

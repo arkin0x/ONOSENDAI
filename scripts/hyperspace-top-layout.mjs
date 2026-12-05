@@ -12,7 +12,8 @@
  *   - the compass is at its small size (VIEW's) and the overlay ends short of it; closed, the compass is back to its size;
  *   - in MAIN the plane is the letter inside the compass, never a plate of its own;
  *   - the overlay stays clear of the reticle (the screen's middle) upright, and on its side stops short of it;
- * Closed again, every chip in the stack is back in the box it had before it opened.
+ * Closed again, every chip in the stack is back in the box it had before it opened. And with the compass's ease slowed
+ * so a sample lands mid-way, the X, Y and Z labels stay inside the compass's box as it eases small and back.
  * Nothing reaches a relay: every socket is answered here, and no EVENT goes out. With SHOTS=<dir>, a screenshot of the
  * whole screen in each state is saved there (TAG=<word> names them, default "after"). With NOCHECK=1 only the shots.
  *
@@ -104,6 +105,41 @@ for (const size of SIZES) {
     })
     // Past the compass's ease (240ms) and R3F's measure after it, on a slow software-drawn page.
     await page.waitForTimeout(2500)
+  }
+
+  // MAIN's compass easing small and back as the CHAIN chip's panel opens and closes, the ease slowed to 3s so a sample
+  // lands in the middle of it: the X, Y and Z labels stay on the drawing, inside the compass's box, all the way.
+  {
+    const ease = await page.addStyleTag({ content: ':root { --compass-ease: --compass-size 3s linear !important; }' })
+    const labels = () => page.evaluate(() => {
+      const c = document.querySelector('.compass-3d')?.getBoundingClientRect()
+      const ls = [...document.querySelectorAll('.compass-3d .compass-label')].map((e) => { const r = e.getBoundingClientRect(); return { axis: e.textContent, x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 } })
+      return { c: c ? { l: c.left, t: c.top, r: c.right, b: c.bottom } : null, ls }
+    })
+    // Each label's place as a share of the compass's box: the same at any size while the view holds still.
+    const share = (m, l) => ({ x: (l.x - m.c.l) / (m.c.r - m.c.l), y: (l.y - m.c.t) / (m.c.b - m.c.t) })
+    const settled = await labels()
+    const check = (what, m) => {
+      if (!m.c) { fail(`${size.name} ${what}: no compass`); return }
+      if (!m.ls.length) fail(`${size.name} ${what}: no axis labels`)
+      for (const l of m.ls) {
+        if (l.x < m.c.l - 1 || l.x > m.c.r + 1 || l.y < m.c.t - 1 || l.y > m.c.b + 1) fail(`${size.name} ${what}: label ${l.axis} at ${l.x.toFixed(0)},${l.y.toFixed(0)} outside the compass ${f(m.c)}`)
+        // On the drawing: where it sits on the settled compass, scaled to the box as it is now.
+        const was = settled.ls.find((k) => k.axis === l.axis)
+        if (!was || !settled.c) continue
+        const a = share(m, l), b = share(settled, was)
+        if (Math.abs(a.x - b.x) > 0.05 || Math.abs(a.y - b.y) > 0.05) fail(`${size.name} ${what}: label ${l.axis} at ${a.x.toFixed(2)},${a.y.toFixed(2)} of the box, ${b.x.toFixed(2)},${b.y.toFixed(2)} settled`)
+      }
+      console.log(`${size.name} ${what}: compass ${f(m.c)}, labels ${m.ls.map((l) => `${l.axis}@${l.x.toFixed(0)},${l.y.toFixed(0)}`).join(' ')}`)
+    }
+    const chain = (open) => page.evaluate(async (open) => { const u = await import('/src/store/useChainUi.ts'); u.useChainUi.setState({ explorerOpen: open }) }, open)
+    await chain(true); await page.waitForTimeout(1500); if (CHECK) check('mid-ease small', await labels())
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/${TAG}-${size.name}-compass-mid-small.png`, clip: { x: Math.max(0, size.w - 220), y: 0, width: Math.min(220, size.w), height: 200 } })
+    await page.waitForTimeout(3500)
+    await chain(false); await page.waitForTimeout(1500); if (CHECK) check('mid-ease full', await labels())
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/${TAG}-${size.name}-compass-mid-full.png`, clip: { x: Math.max(0, size.w - 220), y: 0, width: Math.min(220, size.w), height: 200 } })
+    await page.waitForTimeout(3500)
+    await ease.evaluate((e) => e.remove())
   }
 
   for (const mode of ['MAIN', 'VIEW']) {

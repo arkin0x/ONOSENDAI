@@ -89,7 +89,7 @@ import { HotbarSlots, tapSlot } from './Hotbar'
 import { heldInHand } from '../lib/terrain/hotbarSlots'
 import { PLACE_IN_VIEW } from '../store/hotbarPlace'
 import { BagShards } from './BagShards'
-import { bagDragProps, useBagDrag, useBagDragGuards, useLifted, type BagLoad } from './bagDrag'
+import { bagDragProps, escapeBagDrag, useBagDrag, useBagDragGuards, useLifted, type BagLoad } from './bagDrag'
 import { BagDragGhost } from './BagDragGhost'
 import { bagClosed, noteFilled, noteRefused, useBagOpen, type BagTab } from './bagOpen'
 
@@ -326,7 +326,7 @@ function BagResources(): JSX.Element {
     <>
       {inv.charges !== undefined && (
         <div className="terrain-sheet__grid terrain-sheet__grid--tools">
-          <button className={`terrain-kind terrain-kind--quarry${inv.charges === 0 ? ' is-out' : ''}${isQuarry(inv.hotbar[inv.slot]) ? ' is-on' : ''}${chargesUp ? ' is-lifted' : ''}`} disabled={inv.charges === 0} onClick={() => chooseCharges()} {...bagDragProps(inv.charges === 0 ? null : CHARGES, chooseCharges)} aria-label={`Quarry Charges, ${inv.charges}: choose them`}>
+          <button className={`terrain-kind terrain-kind--quarry${inv.charges === 0 ? ' is-out' : ''}${isQuarry(inv.hotbar[inv.slot]) ? ' is-on' : ''}${chargesUp ? ' is-lifted' : ''}`} disabled={inv.charges === 0} onClick={() => chooseCharges()} {...bagDragProps(inv.charges === 0 ? null : CHARGES, chooseCharges, () => chooseCharges())} aria-label={`Quarry Charges, ${inv.charges}: choose them`}>
             <Chamfer size={64}><img className="terrain-kind__charge" src={quarryIcon} alt="" aria-hidden draggable={false} /></Chamfer>
             <span className="terrain-kind__name">Quarry Charge</span>
             <span className="terrain-kind__count">{inv.charges}</span>
@@ -338,7 +338,7 @@ function BagResources(): JSX.Element {
         : (
           <div className="terrain-sheet__grid">
             {kinds.map(([id, n]) => (
-              <button key={id} className={`terrain-kind${inv.hotbar[inv.slot] === id ? ' is-on' : ''}${liftedBlock === id ? ' is-lifted' : ''}`} onClick={() => blockToSlot(id)} {...bagDragProps({ kind: 'block', id }, (at) => blockToSlot(id, at))} aria-label={`${blockName(id)}, ${n}: equip in slot ${target}`}>
+              <button key={id} className={`terrain-kind${inv.hotbar[inv.slot] === id ? ' is-on' : ''}${liftedBlock === id ? ' is-lifted' : ''}`} onClick={() => blockToSlot(id)} {...bagDragProps({ kind: 'block', id }, (at) => blockToSlot(id, at), () => blockToSlot(id))} aria-label={`${blockName(id)}, ${n}: equip in slot ${target}`}>
                 <Chamfer size={64}><Swatch id={id} size={34} /></Chamfer>
                 <span className="terrain-kind__name">{blockName(id)}</span>
                 <span className="terrain-kind__count">{n}</span>
@@ -893,6 +893,8 @@ export function terrainKeys(on: EventTarget): () => void {
     if (target?.closest?.('input, textarea, [contenteditable="true"]')) return
     const st = useTerrain.getState()
     const take = (): void => { e.preventDefault(); e.stopImmediatePropagation() }
+    // Esc with a bag tile up puts it down, and only that: the bag stays open (terrain/bagDrag.ts).
+    if (e.code === 'Escape' && escapeBagDrag()) { take(); return }
     if (e.code === 'Escape') { if (mouseLocked() || escFreedMouse()) { take(); return } if (st.sheet) { take(); if (!closeCrewLayer() && !escapeTop()) st.setSheet(false) } else if (crewChipAsking()) { /* the Crew chip's Esc dismisses it (TerrainCrew.tsx), never leaves TERRAIN */ } else if (topEscape() === null && !document.querySelector('[aria-modal="true"]')) { take(); leaveOrBack() } return }
     // Past the tour T is no TERRAIN key (it is to open SAVED, hooks/useKeyboard.ts): left to the rest unless a blueprint is recording.
     if (e.code === 'KeyT') { if (customModesApply() && !useBlueprintTool.getState().capturing) return; take(); if (!e.repeat) leaveOrBack(); return }

@@ -8,8 +8,9 @@
  * them (data-hotbar-slot, bagDropTakes, slot 1 the Compiler and slot 2 the charges), and the real ghost. Each tile's
  * tap and drop only write down what they were asked, so what is measured is the gesture: by touch, a hold picks up,
  * the ghost stands over the finger, the slot under it lights (never a tool's for a block), a let-go over a slot drops
- * there and nowhere else, a quick swipe scrolls the list and drops nothing, a tap is a tap, a long press raises no
- * menu and selects nothing, and the page never scrolls; with a mouse, a drag picks up and drops, the ghost just over
+ * there and nowhere else, the ghost clear above the lit slot and its number, a quick swipe scrolls the list and drops
+ * nothing, a tap is a tap (a quick one right after a drop too), a slow tap equips as a tap and raises no menu and
+ * selects nothing, and the page never scrolls; with a mouse, a drag picks up and drops, the ghost just over
  * the pointer, a click is a tap, and a drag let go over its own tile is not one. Real touches go in through the
  * DevTools protocol (Input.dispatchTouchEvent), as a finger's would.
  *
@@ -22,7 +23,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { build } from 'esbuild'
 import { chromium, type Browser, type Page, type CDPSession } from 'playwright'
 import { HOLD_MS } from '../bagDrag'
-import { GHOST_LIFT_PX, GHOST_PX } from '../BagDragGhost'
+import { GHOST_PX } from '../BagDragGhost'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
@@ -45,7 +46,7 @@ function Tile({ k, id }) {
   const lifted = useLifted((l) => l.kind === 'block' && l.id === k)
   return (
     <button type="button" className={'terrain-kind' + (lifted ? ' is-lifted' : '')} data-tile={k}
-      onClick={() => log.push('tap ' + k)} {...bagDragProps({ kind: 'block', id: k }, (slot) => log.push('drop ' + k + ' ' + slot))}>
+      onClick={() => log.push('tap ' + k)} {...bagDragProps({ kind: 'block', id: k }, (slot) => log.push('drop ' + k + ' ' + slot), () => log.push('tap ' + k))}>
       <Chamfer size={64}><Swatch id={id} size={34} /></Chamfer>
       <span className="terrain-kind__name">Block {k}</span>
     </button>
@@ -54,7 +55,7 @@ function Tile({ k, id }) {
 function Slot({ i }) {
   const load = useBagDrag((d) => (d.phase === 'dragging' && d.over === i ? d.load : null))
   const lit = !!load && bagDropTakes(load, { hotbar: HOTBAR }, i)
-  return <button type="button" className={'terrain-slot chamfered' + (lit ? ' is-over' : '')} data-hotbar-slot={i} onClick={() => log.push('slot ' + i)}>{i + 1}</button>
+  return <button type="button" className={'terrain-slot chamfered' + (lit ? ' is-over' : '')} data-hotbar-slot={i} onClick={() => log.push('slot ' + i)}><span className="terrain-slot__num">{i + 1}</span></button>
 }
 function App() {
   useBagDragGuards()
@@ -76,7 +77,8 @@ createRoot(document.getElementById('root')).render(<App />)
 const HARNESS = `
 html, body { margin: 0; height: 100%; overflow: hidden; background: linear-gradient(160deg,#0a2a3a,#03070c); color: #fff; font-family: monospace; }
 .harness__list { position: fixed; left: 12px; right: 12px; top: 12px; height: 60vh; overflow-y: auto; }
-.harness__bar { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; gap: 4px; --terrain-slot: 40px; }
+.harness__bar { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; gap: 4px; --terrain-slot: 44px; }
+.harness__bar .terrain-slot { position: relative; }
 `
 
 let browser: Browser | null = null
@@ -123,7 +125,16 @@ const pause = (page: Page, ms: number): Promise<void> => page.waitForTimeout(ms)
 const seen = (page: Page) => page.evaluate(() => {
   const g = document.querySelector('.bagdrag-ghost .chamfer')?.getBoundingClientRect()
   return {
-    ghost: g ? { x: g.left + g.width / 2, y: g.top + g.height / 2, w: g.width, h: g.height } : null,
+    ghost: g ? { x: g.left + g.width / 2, y: g.top + g.height / 2, w: g.width, h: g.height, bottom: g.bottom } : null,
+    // The lit slot's box and its number's, and whether the ghost's box meets either.
+    litBox: (() => {
+      const el = document.querySelector('.terrain-slot.is-over')
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      const n = el.querySelector('.terrain-slot__num')!.getBoundingClientRect()
+      const meets = (a: DOMRect, b: { left: number; right: number; top: number; bottom: number }) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+      return { top: r.top, coversSlot: !!g && meets(g, r), coversNumber: !!g && meets(g, n) }
+    })(),
     lit: [...document.querySelectorAll('.terrain-slot.is-over')].map((e) => Number(e.getAttribute('data-hotbar-slot'))),
     lifted: [...document.querySelectorAll('.terrain-kind.is-lifted')].map((e) => Number(e.getAttribute('data-tile'))),
     listTop: (document.querySelector('[data-list]') as HTMLElement).scrollTop,
@@ -164,11 +175,14 @@ describe.skipIf(!HAVE_CHROMIUM)('a BAG tile onto the hotbar, by touch at 412x915
       await glide(f.move, tile, slot, 12, page)
       const over = await seen(page)
       expect(over.lit).toEqual([5])
-      // The ghost: the tile's picture size, over the finger so it can be seen, whole on the screen, taking no touch.
+      // The ghost: the tile's picture size, over the finger and clear above the lit slot, so the slot and its number
+      // show; whole on the screen; taking no touch.
       expect(over.ghost!.w).toBe(GHOST_PX)
       expect(Math.abs(over.ghost!.x - slot.x)).toBeLessThanOrEqual(1)
-      expect(Math.abs(over.ghost!.y - (slot.y - GHOST_LIFT_PX))).toBeLessThanOrEqual(1)
-      expect(over.ghost!.y + over.ghost!.h / 2).toBeLessThan(915)
+      expect(over.litBox!.coversSlot).toBe(false)
+      expect(over.litBox!.coversNumber).toBe(false)
+      expect(over.ghost!.bottom).toBeLessThanOrEqual(over.litBox!.top)
+      expect(over.ghost!.y - over.ghost!.h / 2).toBeGreaterThan(0)
       expect(over.ghostTakesTouch).toBe(false)
       // Nothing scrolled while it was up.
       expect(over.listTop).toBe(120)
@@ -180,6 +194,11 @@ describe.skipIf(!HAVE_CHROMIUM)('a BAG tile onto the hotbar, by touch at 412x915
       expect(after.ghost).toBeNull()
       expect(after.lit).toEqual([])
       expect(after.selected).toBe('')
+      // A quick tap right after the drop is a tap, not eaten as the drop's click.
+      const next = await centre(page, '[data-tile="11"]')
+      await page.touchscreen.tap(next.x, next.y)
+      await pause(page, 150)
+      expect(await log(page)).toEqual(['drop 10 5', 'tap 11'])
     } finally { await close() }
   })
 
@@ -222,7 +241,7 @@ describe.skipIf(!HAVE_CHROMIUM)('a BAG tile onto the hotbar, by touch at 412x915
     } finally { await close() }
   })
 
-  it('a long press let go where it began: no tap, no drop, no menu, nothing selected', async () => {
+  it('a slow tap (held past the hold, let go where it began) equips as a tap, once: no drop, no menu, nothing selected', async () => {
     const { page, cdp, close } = await openPage(412, 915, true)
     try {
       const f = finger(cdp)
@@ -233,7 +252,7 @@ describe.skipIf(!HAVE_CHROMIUM)('a BAG tile onto the hotbar, by touch at 412x915
       await f.up()
       await pause(page, 200)
       const l = await log(page)
-      expect(l.filter((x) => x.startsWith('tap') || x.startsWith('drop'))).toEqual([])
+      expect(l.filter((x) => x.startsWith('tap') || x.startsWith('drop'))).toEqual(['tap 2'])
       expect(l).not.toContain('menu shown')
       expect((await seen(page)).selected).toBe('')
       await clearLog(page)
@@ -257,8 +276,10 @@ describe.skipIf(!HAVE_CHROMIUM)('a BAG tile onto the hotbar, with a mouse at 128
       const over = await seen(page)
       expect(over.lit).toEqual([6])
       expect(Math.abs(over.ghost!.x - slot.x)).toBeLessThanOrEqual(1)
-      // Over the pointer, as over a finger, so the lit slot under it shows.
-      expect(Math.abs(over.ghost!.y - (slot.y - GHOST_LIFT_PX))).toBeLessThanOrEqual(1)
+      // Clear above the lit slot, as over a finger, so the slot and its number show.
+      expect(over.litBox!.coversSlot).toBe(false)
+      expect(over.litBox!.coversNumber).toBe(false)
+      expect(over.ghost!.bottom).toBeLessThanOrEqual(over.litBox!.top)
       expect(over.ghostTakesTouch).toBe(false)
       await page.mouse.up()
       await pause(page, 100)

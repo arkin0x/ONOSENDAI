@@ -134,7 +134,7 @@ function ShardTile({ s, entry, query }: { s: ShardModel; entry: HeldEntry | null
         aria-label={entry ? `${name}: equip in slot ${inv.slot + 1}` : `${name}: nothing in it yet`}
         title={entry ? `Equip it in slot ${inv.slot + 1}` : 'Nothing in it to equip yet'}
         onClick={(ev) => { ev?.currentTarget?.blur?.(); if (entry) shardToSlot(entry) }}
-        {...bagDragProps(entry && { kind: 'held', entry }, (slot) => { if (entry) shardToSlot(entry, slot) })}
+        {...bagDragProps(entry && { kind: 'held', entry }, (slot) => { if (entry) shardToSlot(entry, slot) }, () => { if (entry) shardToSlot(entry) })}
       >
         <ItemThumb type="shard" shard={s} />
         <span className="terrain-kind__name bagshard__name"><Highlight text={name} query={query} /></span>

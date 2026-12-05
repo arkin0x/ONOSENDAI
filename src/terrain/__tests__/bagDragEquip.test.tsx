@@ -27,8 +27,9 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { COMPILER_ID, QUARRY_ID, emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { heldAt } from '../../lib/terrain/hotbarSlots'
 import { blockName } from '../../lib/terrain/blocks'
-import { InventorySheet } from '../TerrainView'
-import { HotbarSlots } from '../Hotbar'
+import { InventorySheet, terrainKeys } from '../TerrainView'
+import { HotbarSlots, ViewHotbar } from '../Hotbar'
+import { useViewToggle } from '../../store/viewToggle'
 import { bagClosed, useBagOpen } from '../bagOpen'
 import { HOLD_MS, IDLE, cancelBagDrag, useBagDrag } from '../bagDrag'
 
@@ -57,6 +58,7 @@ const stubPage = (): void => {
   win = new Win()
   const doc = Object.assign(new EventTarget(), {
     documentElement: { classList: { toggle: () => {} } },
+    querySelector: () => null,
     elementFromPoint: (x: number, y: number) => {
       const i = Math.round((x - 100) / 50)
       const hit = y === 900 && i >= 0 && i <= 8
@@ -68,15 +70,21 @@ const stubPage = (): void => {
 }
 const fire = (type: string, fields: Record<string, unknown>): void => { win.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), fields)) }
 
-/** Pick a button up with a mouse (moved past the start) and let it go at `at`. */
-function dragTo(b: Host, at: { clientX: number; clientY: number }): void {
+/** Pick a button up with a mouse (moved past the start) and carry it to `at`, still held. */
+function pickUp(b: Host, at: { clientX: number; clientY: number }): void {
   const down = b.props.onPointerDown as ((e: unknown) => void) | undefined
   if (!down) throw new Error(`${textOf(b)} cannot be picked up`)
   down({ pointerId: 1, pointerType: 'mouse', button: 0, clientX: 40, clientY: 300, preventDefault: () => {} })
   fire('pointermove', { pointerId: 1, clientX: 60, clientY: 320 })
   fire('pointermove', { pointerId: 1, ...at })
+}
+/** Pick a button up with a mouse and let it go at `at`. */
+function dragTo(b: Host, at: { clientX: number; clientY: number }): void {
+  pickUp(b, at)
   fire('pointerup', { pointerId: 1, ...at })
 }
+/** An Esc key event, as a keyboard sends it. */
+const escKey = (): Event => Object.assign(new Event('keydown', { cancelable: true }), { code: 'Escape', key: 'Escape', repeat: false, metaKey: false, ctrlKey: false, altKey: false })
 const tile = (m: Mounted, words: string): Host => {
   const b = m.buttons(words)[0]
   if (!b) throw new Error(`no tile says ${words}`)
@@ -188,6 +196,51 @@ describe('RESOURCES dropped on a slot', () => {
   })
 })
 
+describe('Esc with a tile up', () => {
+  it('in MAIN (its own key handler): the tile is put down, the bag stays open; the next Esc closes the bag', async () => {
+    const m = await mount(createElement(InventorySheet))
+    const on = new EventTarget()
+    const stop = terrainKeys(on)
+    try {
+      await m.press('SHARDS')
+      pickUp(tile(m, 'Lantern'), SLOT(6))
+      expect(useBagDrag.getState().phase).toBe('dragging')
+      on.dispatchEvent(escKey())
+      await settled()
+      expect(useBagDrag.getState().phase).toBe('idle')
+      expect(useTerrain.getState().sheet).toBe(true)
+      fire('pointerup', { pointerId: 1, ...SLOT(6) })
+      expect(heldAt(useTerrain.getState().inventory, 6)).toBeNull()
+      on.dispatchEvent(escKey())
+      await settled()
+      expect(useTerrain.getState().sheet).toBe(false)
+    } finally { stop(); await m.unmount() }
+  })
+
+  it('in VIEW (the view hotbar\'s key handler): the tile is put down, the bag stays open', async () => {
+    const realViewing = useCyberspace.getState().viewing
+    useCyberspace.setState({ viewing: () => true })
+    useViewToggle.setState({ fromMain: true, terrainFrom: null })
+    const m = await mount(createElement(ViewHotbar))
+    try {
+      await m.press('SHARDS')
+      pickUp(tile(m, 'Lantern'), SLOT(6))
+      expect(useBagDrag.getState().phase).toBe('dragging')
+      win.dispatchEvent(escKey())
+      await settled()
+      expect(useBagDrag.getState().phase).toBe('idle')
+      expect(useTerrain.getState().sheet).toBe(true)
+      win.dispatchEvent(escKey())
+      await settled()
+      expect(useTerrain.getState().sheet).toBe(false)
+    } finally {
+      await m.unmount()
+      useCyberspace.setState({ viewing: realViewing })
+      useViewToggle.setState({ fromMain: false, terrainFrom: null })
+    }
+  })
+})
+
 describe('the slot under the drag', () => {
   it('lights when it would take what is up, and only then; it says which slot it is', async () => {
     useTerrain.setState({ sheet: false, inventory: bar([COMPILER_ID, QUARRY_ID, 5], { compiler: 'made', charges: 3 } as Partial<Inventory>) })
@@ -196,7 +249,7 @@ describe('the slot under the drag', () => {
       const slots = (): Host[] => m.all().filter((h) => h.type === 'button' && cls(h).split(' ').includes('terrain-slot'))
       const lit = (): number[] => slots().filter((h) => cls(h).split(' ').includes('is-over')).map((h) => Number(h.props['data-hotbar-slot']))
       expect(slots().map((h) => h.props['data-hotbar-slot'])).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
-      const up = async (load: unknown, over: number | null, phase: 'dragging' | 'pressing' = 'dragging'): Promise<number[]> => { useBagDrag.setState({ ...IDLE, phase, load: load as never, over }, true); await settled(); return lit() }
+      const up = async (load: unknown, over: number | null, phase: 'dragging' | 'pressing' = 'dragging'): Promise<number[]> => { useBagDrag.setState({ ...IDLE, phase, load: load as never, over, moved: true }, true); await settled(); return lit() }
       expect(await up({ kind: 'block', id: 7 }, 4)).toEqual([4])
       expect(await up({ kind: 'block', id: 7 }, 0)).toEqual([])
       expect(await up({ kind: 'held', entry: { kind: 'shard', id: 'lamp', name: 'Lantern' } }, 1)).toEqual([])
@@ -205,6 +258,8 @@ describe('the slot under the drag', () => {
       expect(await up({ kind: 'charges' }, 6)).toEqual([])
       // Pressed but not yet up: nothing lit.
       expect(await up({ kind: 'block', id: 7 }, 4, 'pressing')).toEqual([])
+      // Held long enough to be meant, short of the slot menu's long press.
+      expect(HOLD_MS).toBeGreaterThanOrEqual(350)
       expect(HOLD_MS).toBeLessThan(420)
     } finally { await m.unmount() }
   })

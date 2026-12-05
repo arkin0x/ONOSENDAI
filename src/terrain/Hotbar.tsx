@@ -39,7 +39,7 @@ import { InventorySheet, LONG_PRESS_MS, SlotCount } from './TerrainView'
 import { useViewBag } from './TerrainDock'
 import { aimBagAtEmpty } from './bagOpen'
 import { closeCrewLayer } from './CrewPanel'
-import { bagDropTakes, useBagDrag } from './bagDrag'
+import { bagDropTakes, escapeBagDrag, useBagDrag } from './bagDrag'
 
 /** A slot's long-press menu: which slot it is open on, and a MOVE waiting for the slot it goes to. */
 export const useSlotMenu = create<{ open: number | null; moving: number | null }>(() => ({ open: null, moving: null }))
@@ -267,6 +267,8 @@ export function ViewHotbar(): JSX.Element | null {
         return
       }
       // Esc closes what is on top first (the Crew picker, a search's text), then the bag, as in MAIN.
+      // Esc with a bag tile up puts it down, and only that: the bag stays open (terrain/bagDrag.ts).
+      if (ev.code === 'Escape' && escapeBagDrag()) { ev.preventDefault(); ev.stopImmediatePropagation(); return }
       if (ev.code === 'Escape' && sheet) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!closeCrewLayer() && !escapeTop()) useTerrain.getState().setSheet(false); return }
       if (document.querySelector('[aria-modal="true"]')) return
       const i = slotKey(ev.code)

@@ -158,14 +158,15 @@ describe('a desktop: no key line, and no thumb buttons', () => {
 })
 
 describe('No HUD (hud/noHud.ts, #1085) in MAIN', () => {
-  const APP = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
+  const MENU_BUTTON = readFileSync(new URL('../../hud/MenuButton.tsx', import.meta.url), 'utf8')
   it('the row and the column go with TERRAIN\'s screen; the menu button draws its row plate itself', () => {
     // TERRAIN's screen is one of the app's own children, which No HUD hides (all but the view, the menu button, a dialog).
     expect(CSS).toContain('.app--nohud > :not(.scene-view):not(.hamburger-menu)')
     expect(VIEW).toContain('<TerrainDock />')
     expect(VIEW).not.toContain('<TerrainKeyLine')
-    // In MAIN the row draws MENU's plate, so the button draws it only under No HUD; elsewhere it is always plated.
-    expect(APP).toContain("${!terrainOn || noHudNow ? ' chamfered' : ''}")
+    // In MAIN the row draws MENU's plate, so the button draws it only under No HUD; elsewhere it is always plated, and
+    // open over a covered scene (the ✕ in the bottom-left corner, MAIN and VIEW alike) it is plated on its own.
+    expect(MENU_BUTTON).toContain("${corner ? ' hamburger-menu--corner chamfered' : !terrainOn || noHudNow ? ' chamfered' : ''}")
     const plate = rule('.app.app--nohud:has(.terrainview) > .hamburger-menu.chamfered')
     expect(plate).toContain('--chamfer: 6px;')
     expect(plate).toContain('background: rgba(6, 14, 22, 0.82);')

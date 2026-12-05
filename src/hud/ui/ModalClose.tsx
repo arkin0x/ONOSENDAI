@@ -11,13 +11,7 @@
  *
  * It only closes: what closing means stays the modal's own `onClose`, the
  * same one its Escape and its tap outside already call.
- *
- * The open menu closes with it too, in the menu button's place, the same
- * from MAIN, VIEW or anywhere else (App; owner, 2026-12-05: "VIEW mode menu
- * close button is different than MAIN mode"), its M printed beside it.
  */
-
-import { forwardRef } from 'react'
 
 interface Props {
   onClose: () => void
@@ -28,30 +22,19 @@ interface Props {
   /** While the modal cannot close (a confirmation under way): greyed, as its tap outside does nothing then. */
   disabled?: boolean
   className?: string
-  /**
-   * The key that closes it too, printed with a mouse (a phone has no keys): the menu's M (App, the menu
-   * open), beside the ✕. Also said to assistive tech (aria-keyshortcuts).
-   */
-  keyHint?: string
-  /** Whether what it closes is open, for a ✕ that is also the control that opened it (the menu button, App). */
-  expanded?: boolean
 }
 
-export const ModalClose = forwardRef<HTMLButtonElement, Props>(function ModalClose({ onClose, label = 'Close', title, disabled = false, className, keyHint, expanded }, ref): JSX.Element {
+export function ModalClose({ onClose, label = 'Close', title, disabled = false, className }: Props): JSX.Element {
   return (
     <button
-      ref={ref}
       type="button"
       className={className ? `modal-close ${className}` : 'modal-close'}
       onClick={onClose}
       disabled={disabled}
       aria-label={label}
       title={title ?? label}
-      aria-expanded={expanded}
-      aria-keyshortcuts={keyHint}
     >
       ✕
-      {keyHint && <kbd className="modal-close__key" aria-hidden>{keyHint}</kbd>}
     </button>
   )
-})
+}

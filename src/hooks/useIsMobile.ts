@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react'
 
+/** Whether a window this wide stacks: 1100 and under, as the stylesheet's `max-width: 1100px`. */
+export function stacks(width: number, breakpoint = 1100): boolean {
+  return width <= breakpoint
+}
+
 /**
  * True when the layout has to stack rather than sit in columns.
  *
@@ -10,14 +15,16 @@ import { useEffect, useState } from 'react'
  *
  * It also has to agree with the stylesheet. This was 768 while the media queries
  * were 900, so between those widths the CSS stacked the panels while React still
- * thought it was a desktop.
+ * thought it was a desktop. Exactly 1100 is narrow, as the stylesheet's
+ * `max-width: 1100px` stack says (review of #1134: at 1100 the menu stacked while
+ * React kept the HUD drawn over it).
  */
 export function useIsMobile(breakpoint = 1100): boolean {
-  const [isMobile, setIsMobile] = useState(() => window.innerWidth < breakpoint)
+  const [isMobile, setIsMobile] = useState(() => stacks(window.innerWidth, breakpoint))
 
   useEffect(() => {
     const handleResize = () => {
-      setIsMobile(window.innerWidth < breakpoint)
+      setIsMobile(stacks(window.innerWidth, breakpoint))
     }
 
     window.addEventListener('resize', handleResize)

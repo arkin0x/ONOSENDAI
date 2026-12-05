@@ -11,6 +11,10 @@
  * (store/useTerrain.ts toSlot, the same HeldEntry an EQUIP button sends) and the bag stays open; opened any other way,
  * it picks the tile, and the line over the tiles shows its PLACE and EQUIP n (terrain/BagPick.tsx).
  *
+ * Two chips over the search (unified BAG plan, PR 6): MINE, the workshop's shards as above, and FEED, everyone's
+ * published shards (hud/StashModals.tsx BagFeed, lent through terrain/bagPanels.ts: the SHARD FEED window's body, the
+ * window gone), searched by the same search; the folders are MINE's only. A portal's MAKE opens SHARDS on MINE.
+ *
  * A big workshop stays quick: the tiles are drawn a page at a time, the next page as the end of the list comes near
  * (no button, nothing moves), and each picture is drawn only once its tile is near the visible part of the list
  * (hud/ShardThumb.tsx).
@@ -28,8 +32,15 @@ import { ItemThumb } from '../hud/ItemThumb'
 import { scrollRootOf } from '../hud/ShardThumb'
 import { matches, searchKey } from '../lib/shardSearch'
 import { slotOf, type HeldEntry } from '../lib/terrain/hotbarSlots'
-import { pickInBag, useBagOpen } from './bagOpen'
+import { pickInBag, showSource, useBagOpen, type ShardsSource } from './bagOpen'
 import { equipFromBag } from './bagPlace'
+import { useBagPanels } from './bagPanels'
+
+/** SHARDS' two chips, MINE then FEED. */
+export const SHARDS_SOURCES: ReadonlyArray<{ id: ShardsSource; word: string; title: string }> = [
+  { id: 'mine', word: 'MINE', title: 'Your shards, from your workshop' },
+  { id: 'feed', word: 'FEED', title: "Everyone's published shards" },
+]
 
 /** How many tiles are drawn at first, and how many more each time the end of the list comes near. */
 export const SHARDS_PAGE = 48
@@ -65,21 +76,34 @@ export function BagShards(): JSX.Element {
   const tree = useShardFolders((s) => s.tree)
   const query = useBagOpen((s) => s.query)
   const folder = useBagOpen((s) => s.folder)
+  const source = useBagOpen((s) => s.source)
+  const Feed = useBagPanels((s) => s.feed)
   const shown = useMemo(() => shardsShown(list, query, (s) => inFolder(tree, modelRef(s), folder)), [list, query, tree, folder])
-  if (list.length === 0) return <p className="terrain-sheet__empty">No shards yet: make one in the WORKSHOP and it shows here.</p>
+  const feed = source === 'feed'
   return (
-    <div className="bagshards">
-      {/* Over the tiles, standing still while they scroll under it: the search, then the folders. */}
+    <div className={`bagshards bagshards--${source}`}>
+      {/* Over the tiles, standing still while they scroll under it: MINE and FEED, the search, then MINE's folders. */}
       <div className="bagshards__bar">
-        <SearchField className="bagshards__search" value={query} onChange={(q) => useBagOpen.setState({ query: q })} placeholder="Search your shards" label="Search your shards by name" />
-        <FolderChips value={folder} onChange={(f) => useBagOpen.setState({ folder: f })} rowClass="bagshards__chips" chipClass="bagshards__chip chamfered" />
+        <div className="bagshards__chips bagshards__sources" role="tablist" aria-label="Whose shards">
+          {SHARDS_SOURCES.map((c) => (
+            <button key={c.id} type="button" role="tab" aria-selected={source === c.id} data-source={c.id} className={`bagshards__chip bagshards__source chamfered${source === c.id ? ' is-on' : ''}`} title={c.title} onClick={() => showSource(c.id)}>{c.word}</button>
+          ))}
+        </div>
+        {(feed || list.length > 0) && (
+          <SearchField className="bagshards__search" value={query} onChange={(q) => useBagOpen.setState({ query: q })} placeholder={feed ? 'Search the feed' : 'Search your shards'} label={feed ? 'Search the feed by name' : 'Search your shards by name'} />
+        )}
+        {!feed && list.length > 0 && <FolderChips value={folder} onChange={(f) => useBagOpen.setState({ folder: f })} rowClass="bagshards__chips" chipClass="bagshards__chip chamfered" />}
       </div>
-      {/* What scrolls: the tiles alone, fading out at the bar's edge (styles.css .bagshards__scroll). */}
+      {/* What scrolls: the tiles alone (or the feed), fading out at the bar's edge (styles.css .bagshards__scroll). */}
       <div className="bagshards__scroll">
-        {shown.length === 0
-          ? <p className="terrain-sheet__empty">{query.trim() ? 'No shard by that name here.' : 'Nothing in this folder.'}</p>
-          // Keyed on what is asked, so a new search or folder starts again from the first page, at the top.
-          : <ShardTiles key={`${folder ?? ''}\u0000${searchKey(query)}`} shown={shown} query={query} />}
+        {feed
+          ? Feed ? <Feed /> : null
+          : list.length === 0
+            ? <p className="terrain-sheet__empty">No shards yet: make one in the WORKSHOP, or place one from the FEED.</p>
+            : shown.length === 0
+              ? <p className="terrain-sheet__empty">{query.trim() ? 'No shard by that name here.' : 'Nothing in this folder.'}</p>
+              // Keyed on what is asked, so a new search or folder starts again from the first page, at the top.
+              : <ShardTiles key={`${folder ?? ''}\u0000${searchKey(query)}`} shown={shown} query={query} />}
       </div>
     </div>
   )

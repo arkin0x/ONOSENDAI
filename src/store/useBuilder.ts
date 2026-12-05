@@ -449,8 +449,8 @@ function endUnder(switched = false): void {
     const moving = movingId(pending) !== null || placingCopy(pending)
     if (pending.type === 'message' && !moving) useBuilder.setState({ messageDraft: pending.text })
     else if (!moving && (pending.type === 'audio' || pending.type === 'key' || (pending.type === 'chest' && !pending.door))) useBuilder.setState({ itemDraft: pending })
-    // Not back to the Models modal, or the chest composer: the view went somewhere on purpose.
-    useStash.setState({ returnToModels: false, returnToFeed: false, returnToChest: false })
+    // Not back to the chest composer: the view went somewhere on purpose.
+    useStash.setState({ returnToChest: false })
     shards.cancelDeploy()
   }
   // A shard being signed into a chest publishes nothing: it goes back to the

@@ -21,27 +21,27 @@
  *
  * While a deploy is lined up the deploy bar is the working surface and the
  * instrument stack, this bar with it, steps aside (App.tsx), as it always has.
+ *
+ * BUILD mode is the teaching list's only (newcomers, the tour; store/modeOrder.ts TEACHING_MODES). Its row of makers
+ * became one BUILD button (unified BAG plan, decision 3, ruled A) that opens the BAG on MAKE (hud/BagMake.tsx), the one
+ * place everyone makes things, and what MAKE makes lands at the build cursor. TERRAIN stays beside it where a tour
+ * step lets TERRAIN through. Past the tour there is no BUILD mode and no bar: a placing session in VIEW shows only the
+ * deploy cards (store/placeSession.ts), and BUILD (CREATE, the compass menu, B) opens the bag on MAKE.
  */
 
-import { DraftingCompass } from 'lucide-react'
-import { useBlueprintTool } from '../store/useBlueprintTool'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
 import { samePosition, useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
-import { SCAN_MAX_HEIGHT, useAgainName, useShards } from '../store/useShards'
+import { SCAN_MAX_HEIGHT } from '../store/useShards'
 import { buildPlane, moveUnderWay } from '../lib/buildCursor'
 import { axisDistance } from '../lib/nearby'
 import { Explanation } from './Explanation'
-import { useStash } from './stash'
 import { useCover } from '../hooks/useCover'
 import { useLayoutEffect, useRef } from 'react'
-import { Blocks, CopyPlus, DoorClosedLocked, House, PackagePlus, Wrench } from 'lucide-react'
-import { ModalClose } from './ui/ModalClose'
-import { usePlacing } from '../store/placeSession'
+import { Blocks, House, Wrench } from 'lucide-react'
 import { enterTerrainMode } from '../store/padMode'
 import { TEACHING_MODES, useEffectiveModes } from '../store/modeOrder'
-import { ItemIcon } from './ItemIcon'
-import { sealAChest, sealADoor } from './ShardsPanel'
+import { openBagOnMake } from '../terrain/openBag'
 
 /** The buttons' icons, one size for all, matched to the 8px capitals beside them. */
 const ICON = 12
@@ -51,9 +51,6 @@ export function BuildBar(): JSX.Element | null {
   const coverRef = useCover('top')
   const active = useBuilder((s) => s.active)
   const quiet = useBuilder((s) => s.quiet)
-  // The chooser stands while nothing is lined up: the deploy cards are what you place with (hud/DeployBar.tsx).
-  const chooser = usePlacing((s) => s.chooser)
-  const lined = useShards((s) => s.pending !== null)
   // TERRAIN is off in the teaching list (newcomers, the tour, /demo, TV): no button for it there.
   const terrainOffered = useEffectiveModes() !== TEACHING_MODES
   const cursor = useCyberspace((s) => s.cursor)
@@ -67,8 +64,6 @@ export function BuildBar(): JSX.Element | null {
   // waiting on you and moves nothing. It is not the Builder's, and the bar
   // says so, with a STOP, since the pad's STOP is not shown while building.
   const moving = useCyberspace(moveUnderWay)
-  // The last placement, for AGAIN after a CANCEL: its name, or null.
-  const again = useAgainName()
   // A mark from the chain explorer ([ ] Home End) can stand with the cursor
   // on your avatar (your own head, a boarding head): RETURN TO AVATAR still
   // clears it (toAvatar), so it stays while the mark does.
@@ -86,9 +81,8 @@ export function BuildBar(): JSX.Element | null {
     homeFocused.current = false
     exitRef.current?.focus()
   }, [active, showHome])
-  if (!active) return null
-  // A placing session past the tour (store/placeSession.ts): no BUILD and no EXIT, the chooser of what to place here.
-  if (quiet) return chooser && !lined ? <PlaceChooser coverRef={coverRef} plane={plane} scaleExp={scaleExp} again={again} /> : null
+  // A placing session past the tour (store/placeSession.ts): no BUILD and no EXIT, only the deploy cards.
+  if (!active || quiet) return null
 
   const stop = (): void => {
     const s = useCyberspace.getState()
@@ -126,21 +120,12 @@ export function BuildBar(): JSX.Element | null {
         </div>
       )}
 
-      {/* Nouns, not verbs, each in the same cell every time (arkinox,
-          2026-11-09): what can be placed, then AGAIN. RETURN TO AVATAR moved
-          up beside EXIT the same day.
-          AGAIN wears copy-plus and is not shown at all while there is
-          nothing to place again (arkinox, 2026-11-11). It is the last cell,
-          so nothing else moves when it comes and goes. The tooltips keep the
-          verbs, and so do the accessible names, each holding its visible
-          word (WCAG 2.5.3, label in name). */}
+      {/* What can be made is the BAG's MAKE now (decision 3, ruled A): one BUILD that opens it, its wrench as the bar's.
+          TERRAIN beside it where the teaching list lets TERRAIN through. The tooltips keep the verbs, and the
+          accessible names hold their visible word (WCAG 2.5.3, label in name). */}
       <div className="buildbar__acts">
-        <PlaceActs />
-        {terrainOffered && <button className="buildbar__act" onClick={() => useBlueprintTool.getState().openTool()} aria-label="Make a blueprint" title="Blueprint: an air gapped build that compiles into a prize when smashed"><DraftingCompass className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />BLUEPRINT</button>}
+        <button className="buildbar__act buildbar__make" onClick={openBagOnMake} aria-label="Build: make something" title="Build: make a message, an item, a chest and more, or place a shard; it lands at the build cursor"><Wrench className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />BUILD</button>
         {terrainOffered && <button className="buildbar__act" onClick={() => { enterTerrainMode() }} aria-label="Terrain" title="Terrain: walk, mine and place blocks near your avatar (T)"><Blocks className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />TERRAIN</button>}
-        {again !== null && (
-          <button className="buildbar__act" onClick={() => useShards.getState().placeAgain()} aria-label="Place again" title={`Place "${again}" again, with the same settings`}><CopyPlus className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />AGAIN</button>
-        )}
       </div>
 
       <Explanation>
@@ -153,57 +138,12 @@ export function BuildBar(): JSX.Element | null {
           {/* The cutoff in words a touch screen shows: the deploy bar's chip
               explains itself only in a tooltip (arkinox, 2026-10-19). */}
           <li>At height {SCAN_MAX_HEIGHT} or less, any view that stops inside that box finds it; at {SCAN_MAX_HEIGHT + 1} or more, only someone who knows the spot and height.</li>
-          <li>After a placement, AGAIN lines it up with the same settings.</li>
+          <li>BUILD opens your bag on MAKE: what you make there lands at the build cursor. After a placement, AGAIN in MAKE lines it up with the same settings.</li>
           <li>While placing, STEP (, and . on a keyboard) moves and snaps it in smaller steps inside the cube, shown by the small white box, without moving the camera.</li>
           <li>Building never moves your avatar and signs no move.{onAvatar ? '' : ` Your avatar is ${formatDistance(axisDistance(cursor, position))} away.`}</li>
           <li>EXIT, Esc or B leaves build mode, back to HOP at your avatar.</li>
         </ul>
       </Explanation>
-    </div>
-  )
-}
-
-/** What can be placed, one button each: the BUILD bar's and the BUILD chooser's row. */
-function PlaceActs(): JSX.Element {
-  return (
-    <>
-      <button className="buildbar__act" onClick={() => useStash.getState().openModels()} aria-label="Place object" title="Place object: choose one of your models and place it at the build cursor"><ItemIcon type="shard" className="buildbar__icon" size={ICON} />OBJECT</button>
-      <button className="buildbar__act" onClick={() => useStash.getState().openMessage()} aria-label="Hide message" title="Hide message: write a message and hide it at the build cursor"><ItemIcon type="message" className="buildbar__icon" size={ICON} />MESSAGE</button>
-      <button className="buildbar__act" onClick={() => useStash.getState().openAudio()} aria-label="Place audio" title="Place audio: hide an audio file at the build cursor, encrypted; only finders can play it"><ItemIcon type="audio" className="buildbar__icon" size={ICON} />AUDIO</button>
-      <button className="buildbar__act" onClick={() => useStash.getState().openKey()} aria-label="Forge an item" title="Forge an item: a keypair hidden at the build cursor; whoever finds it can TAKE it, and a chest can be sealed to it"><ItemIcon type="key" className="buildbar__icon" size={ICON} />ITEM</button>
-      <button className="buildbar__act" onClick={sealAChest} aria-label="Seal a chest" title="Seal a chest: place a chest, then seal a message, a model or an item in it to an item or a person"><ItemIcon type="chest" className="buildbar__icon" size={ICON} />CHEST</button>
-      <button className="buildbar__act" onClick={sealADoor} aria-label="Seal a door" title="Seal a door: place a door, then whatever you place in its red cube at its height is sealed to it"><DoorClosedLocked className="item-icon buildbar__icon" size={ICON} strokeWidth={2.5} aria-hidden />DOOR</button>
-      <button className="buildbar__act" onClick={() => useStash.getState().openSeed()} aria-label="Plant a seed" title="Plant a seed: pick a DNA, see what it grows, and plant it at the build cursor; everyone who finds it grows the same bloom"><ItemIcon type="seed" className="buildbar__icon" size={ICON} />SEED</button>
-    </>
-  )
-}
-
-/**
- * BUILD: what can be placed at VIEW's cursor, in a placing session past the tour (store/placeSession.ts; owner,
- * 2026-12-03: only MAIN and VIEW). CREATE's BUILD opens it, and so does a door just sealed, for what goes into its room.
- * Titled BUILD again after a while as PLACE HERE (owner, 2026-12-05: "I think BUILD was better").
- * The shared ✕ (or Escape, or VIEW again) closes it and VIEW stays. Choosing one opens its maker, then the deploy cards.
- */
-function PlaceChooser({ coverRef, plane, scaleExp, again }: { coverRef: (el: HTMLElement | null) => void; plane: number; scaleExp: number; again: string | null }): JSX.Element {
-  return (
-    <div ref={coverRef} className="hyperbar buildbar buildbar--place" role="group" aria-label="Build">
-      <div className="buildbar__head">
-        <PackagePlus className="buildbar__glyph" size={14} strokeWidth={2.25} aria-hidden />
-        <span className="hyperbar__text">
-          <span className="hyperbar__label">BUILD</span>
-          <span className="hyperbar__meta">
-            {plane === 0 ? 'DATASPACE' : 'IDEASPACE'} · 2^{scaleExp} · {formatCellSize(scaleExp)}
-          </span>
-        </span>
-        <ModalClose onClose={() => useBuilder.getState().exit()} label="Close" title="Close: nothing is placed, VIEW stays (Esc)" className="buildbar__close" />
-      </div>
-      <div className="buildbar__acts">
-        <PlaceActs />
-        <button className="buildbar__act" onClick={() => useBlueprintTool.getState().openTool()} aria-label="Make a blueprint" title="Blueprint: an air gapped build that compiles into a prize when smashed"><DraftingCompass className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />BLUEPRINT</button>
-        {again !== null && (
-          <button className="buildbar__act" onClick={() => useShards.getState().placeAgain()} aria-label="Place again" title={`Place "${again}" again, with the same settings`}><CopyPlus className="item-icon buildbar__icon" size={ICON} strokeWidth={2.25} aria-hidden />AGAIN</button>
-        )}
-      </div>
     </div>
   )
 }

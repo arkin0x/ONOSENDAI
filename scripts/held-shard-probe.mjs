@@ -92,7 +92,7 @@ for (const screen of SCREENS) {
 
   const choose = (slot) => page.evaluate(async (slot) => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().selectSlot(slot) }, slot)
   const held = () => page.evaluate(() => {
-    const el = document.querySelector('.terrain-held--shard') ?? document.querySelector('.terrain-held--card') ?? document.querySelector('.terrain-held')
+    const el = [...document.querySelectorAll('.terrain-held')].find((h) => getComputedStyle(h).visibility !== 'hidden') ?? document.querySelector('.terrain-held')
     if (!el) return null
     const r = el.getBoundingClientRect()
     return { cls: String(el.className), kind: el.getAttribute('data-held'), visible: getComputedStyle(el).visibility, x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), canvases: document.querySelectorAll('canvas').length }
@@ -108,6 +108,21 @@ for (const screen of SCREENS) {
   for (const [slot, step] of [[3, 'tall'], [4, 'wide'], [5, 'small']]) {
     await choose(slot)
     await page.waitForTimeout(2500)
+    console.log(`[${name}] ${step}`, JSON.stringify(await held()))
+    await shot(step)
+  }
+  // A seed and a blueprint: no 3D form, so their icon on a card held there.
+  await page.evaluate(async () => {
+    const t = (await import('/src/store/useTerrain.ts')).useTerrain
+    const { withHeld } = await import('/src/lib/terrain/hotbarSlots.ts')
+    let inv = t.getState().inventory
+    inv = withHeld(inv, { kind: 'seed', id: 'probe-seed', name: 'Seed' }, 6)
+    inv = withHeld(inv, { kind: 'blueprint', id: 'probe-blueprint', name: 'Blueprint' }, 7)
+    t.setState({ inventory: inv })
+  })
+  for (const [slot, step] of [[6, 'seed'], [7, 'blueprint']]) {
+    await choose(slot)
+    await page.waitForTimeout(1500)
     console.log(`[${name}] ${step}`, JSON.stringify(await held()))
     await shot(step)
   }

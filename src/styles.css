@@ -16784,6 +16784,19 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 /* A seed, a blueprint or a flat item in hand (terrain/HeldShard.tsx): its icon on a card, where a carried block is, tilted
    as the block is, swaying with a walk as the Quarry Charge does. */
+/* On a phone or a narrow window the carried block's box stands mostly under the hotbar, and only its top shows. A shard
+   or a card in hand would show a sliver there (review of #1139), so its box is lifted into the free pocket right of
+   PLACE and under JUMP and DOWN, its foot on the hotbar's top: still in the bottom right, still under every control.
+   Wider than that, it stays in the carried block's own place. */
+@media (max-width: 1099px) {
+  .terrain-held--shard,
+  .terrain-held--card {
+    --held: 88px;
+    right: calc(var(--controls-right) + 6px);
+    bottom: var(--dock-top, 99px);
+  }
+}
+.terrain-held-card__dip { position: absolute; inset: 0; display: block; }
 .terrain-held-card__sway { position: absolute; inset: 0; display: block; }
 .terrain-held.is-walking .terrain-held-card__sway { animation: terrain-held-charge-sway 900ms ease-in-out infinite alternate; }
 .terrain-held-card {

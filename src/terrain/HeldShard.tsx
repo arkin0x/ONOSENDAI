@@ -30,6 +30,7 @@ import { useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { useInventory } from '../store/useInventory'
 import { useWalk } from '../store/useWalk'
+import { useShards } from '../store/useShards'
 import { heldShard } from '../store/hotbarPlace'
 import { measureModel, useItemModel } from '../hooks/useItemModel'
 import { ItemIcon } from '../hud/ItemIcon'
@@ -42,33 +43,54 @@ const UNIT: Box = { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] }
 
 /** Each model's bounds with its parts, measured once (useItemModel measureModel) and kept while the model lives. */
 const measured = new WeakMap<ShardModel, Box>()
+/** Each model's bounds from its own points, worked out once, for the moment before the measurement arrives. */
+const ownBounds = new WeakMap<ShardModel, Box>()
 
 /** Its bounds now: as measured with its parts once that is known, else its own points (sno-core placedBounds). */
 export function heldShardBox(shard: ShardModel): Box {
-  const known = measured.get(shard)
+  const known = measured.get(shard) ?? ownBounds.get(shard)
   if (known) return known
   const own = placedBounds(shard, [])
-  return own && [...own.min, ...own.max].every(Number.isFinite) ? own : UNIT
+  const box = own && [...own.min, ...own.max].every(Number.isFinite) ? own : UNIT
+  ownBounds.set(shard, box)
+  return box
 }
+
+/** A thin or flat thing's short side, at least, and any thing's long side, at most, in held-block footprints. */
+export const SHORT_MIN = 0.5
+export const LONG_MAX = 1.4
 
 /**
- * How a model sits in the held box: HeldCharge's fit (HELD_SHARE of the box at its tallest or widest, centred), and
- * `lift`, how far up it is moved so its top stands where a held block's top does. A wide, flat thing (a platform) would
- * otherwise sit low in the box, behind the hotbar, where a block's top shows over it.
+ * How a model sits in the held box. HeldCharge's fit first (HELD_SHARE of the box at its tallest or widest, centred:
+ * the footprint), then a thin or flat thing grows until its short side is SHORT_MIN of the footprint, its long side
+ * LONG_MAX at most, so a platform reads as a slab and a candle stand as a stand; proportions are always kept (one
+ * scale). `lift` and `shift` move it on screen: grown past the footprint it grows up and to the left (its foot and its
+ * right side stay); short of it, its top stands where a held block's top does, rather than sinking low in the box.
  */
-export function heldShardFit(box: Box): { scale: number; centre: [number, number, number]; depth: number; lift: number } {
+export function heldShardFit(box: Box): { scale: number; centre: [number, number, number]; depth: number; lift: number; shift: number } {
   const w = box.max[0] - box.min[0], h = box.max[1] - box.min[1], d = box.max[2] - box.min[2]
   // A flat or empty thing (a single plane, a point) still gets a size: never a scale of infinity.
-  if (!(Math.max(w, h, d) > 1e-6)) return { ...heldChargeFit(UNIT), lift: 0 }
-  const fit = heldChargeFit(box)
-  const tall = (h * Math.cos(TILT) + d * Math.abs(Math.sin(TILT))) * fit.scale
-  const wide = (w * Math.cos(TURN) + d * Math.abs(Math.sin(TURN))) * fit.scale
-  return { ...fit, lift: (Math.max(tall, wide) - tall) / 2 }
+  if (!(Math.max(w, h, d) > 1e-6)) return { ...heldChargeFit(UNIT), lift: 0, shift: 0 }
+  const base = heldChargeFit(box)
+  // Its on-screen reach, tall and wide, as it is held (tilted toward you, turned), unscaled.
+  const tall0 = h * Math.cos(TILT) + d * Math.abs(Math.sin(TILT))
+  const wide0 = w * Math.cos(TURN) + d * Math.abs(Math.sin(TURN))
+  const long = Math.max(tall0, wide0), short = Math.min(tall0, wide0)
+  const footprint = base.scale * long
+  let scale = base.scale
+  if (short * scale < SHORT_MIN * footprint) scale = short > 1e-9 ? Math.min((SHORT_MIN * footprint) / short, (LONG_MAX * footprint) / long) : (LONG_MAX * footprint) / long
+  const tall = tall0 * scale, wide = wide0 * scale
+  return {
+    ...base,
+    scale,
+    lift: tall > footprint ? (tall - footprint) / 2 : (footprint - tall) / 2,
+    shift: wide > footprint ? -(wide - footprint) / 2 : 0,
+  }
 }
 
-/** Its bounds, measured with its parts once (async), the own points meanwhile. */
+/** Its bounds, measured with its parts once (async), the own points meanwhile; worked out again only when they change. */
 function useHeldBox(shard: ShardModel | null): Box | null {
-  const [, bump] = useState(0)
+  const [got, bump] = useState(0)
   useEffect(() => {
     if (!shard || measured.has(shard)) return
     let live = true
@@ -79,7 +101,7 @@ function useHeldBox(shard: ShardModel | null): Box | null {
     }).catch(() => {})
     return () => { live = false }
   }, [shard])
-  return shard ? heldShardBox(shard) : null
+  return useMemo(() => (shard ? heldShardBox(shard) : null), [shard, got])
 }
 
 /** The model in hand, if the thing has a 3D form: a shard of yours, an ITEMS row's shard, a key's model. */
@@ -106,7 +128,7 @@ function Pacer({ on, stamp }: { on: boolean; stamp: readonly unknown[] }): null 
 function Held({ shard, box }: { shard: ShardModel; box: Box }): JSX.Element {
   const fit = useMemo(() => heldShardFit(box), [box])
   return (
-    <group position={[0, fit.lift, -fit.depth]} rotation={[TILT, TURN, LEAN, 'XYZ']}>
+    <group position={[fit.shift, fit.lift, -fit.depth]} rotation={[TILT, TURN, LEAN, 'XYZ']}>
       <group scale={fit.scale}>
         <group position={[-fit.centre[0], -fit.centre[1], -fit.centre[2]]}>
           <ShardMesh shard={shard} lit still />
@@ -114,6 +136,18 @@ function Held({ shard, box }: { shard: ShardModel; box: Box }): JSX.Element {
       </group>
     </group>
   )
+}
+
+/**
+ * A dip each time a placement goes out while a typed thing is in hand (useShards `deployStatus` reaching 'done'): the
+ * carried block's and the Charge's dip, its two names taking turns so it starts again without remaking anything.
+ */
+function useHeldDip(holding: boolean): number {
+  const [dip, setDip] = useState(0)
+  useEffect(() => useShards.subscribe((st, was) => {
+    if (holding && st.deployStatus === 'done' && was.deployStatus !== 'done') setDip((d) => d + 1)
+  }), [holding])
+  return dip
 }
 
 /** The typed thing in hand (TerrainView.tsx mounts it in MAIN beside the carried block, which shows for blocks only). */
@@ -128,10 +162,13 @@ export function HeldShard(): JSX.Element | null {
   useEffect(() => { if (shard && !made) setMade(true) }, [shard, made])
   const on = !!shard && !!box
   const walk = walking ? ' is-walking' : ''
+  const dip = useHeldDip(e !== null)
+  const dipCls = dip ? (dip % 2 ? ' is-dip-a' : ' is-dip-b') : ''
   return (
     <>
       {made && (
         <div className={`terrain-held terrain-held--shard${walk}`} aria-hidden style={on ? undefined : { visibility: 'hidden' }} data-held={on ? e?.kind : undefined}>
+          <div className={`terrain-held-charge__dip${dipCls}`}>
           <div className="terrain-held-charge__sway">
             <div className="terrain-held-charge__view">
               <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: HELD_FOV, near: 0.05, far: 40, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
@@ -141,12 +178,15 @@ export function HeldShard(): JSX.Element | null {
               </Canvas>
             </div>
           </div>
+          </div>
         </div>
       )}
       {e && !shard && (
         <div className={`terrain-held terrain-held--card${walk}`} aria-hidden data-held={e.kind}>
-          <span className="terrain-held-card__sway">
-            <span className="terrain-held-card chamfered"><ItemIcon type={iconType(e, itemType)} size={44} strokeWidth={1.75} /></span>
+          <span className={`terrain-held-card__dip terrain-held-charge__dip${dipCls}`}>
+            <span className="terrain-held-card__sway">
+              <span className="terrain-held-card chamfered"><ItemIcon type={iconType(e, itemType)} size={44} strokeWidth={1.75} /></span>
+            </span>
           </span>
         </div>
       )}

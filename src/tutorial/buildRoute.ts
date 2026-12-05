@@ -164,10 +164,19 @@ registerTutorialEffect('teach-build', () => {
     useTutorial.getState().noteStep(index, stage.note)
     useTutorial.getState().highlightStep(index, stage.glow)
   }
+  // The bag shown on ITEMS (opened there, or ITEMS tapped) while the shard is still in OTHER LOOT: ITEMS on OTHER LOOT
+  // at once, so the step needs no tap on its chip (ITEMS opens on KEY ITEMS otherwise). KEY ITEMS chosen after is
+  // left alone.
+  const toLoot = (): void => {
+    const b = useBagOpen.getState()
+    if (useTerrain.getState().sheet && b.tab === 'items' && b.itemsChip === 'keys' && ownShards() === 0) useBagOpen.setState({ itemsChip: 'loot' })
+  }
+  toLoot()
   point()
   const offs = [
     useMenuIsOpen.subscribe(point),
-    useTerrain.subscribe((s, prev) => { if (s.sheet !== prev.sheet) point() }),
+    useTerrain.subscribe((s, prev) => { if (s.sheet !== prev.sheet) { if (s.sheet) toLoot(); point() } }),
+    useBagOpen.subscribe((s, prev) => { if (s.tab === 'items' && prev.tab !== 'items') toLoot() }),
     useBagOpen.subscribe((s, prev) => { if (s.tab !== prev.tab || s.itemsChip !== prev.itemsChip || s.source !== prev.source || s.pick !== prev.pick || s.forSlot !== prev.forSlot) point() }),
     useOpenActions.subscribe(point),
     usePlaceIt.subscribe(point),

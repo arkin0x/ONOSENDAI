@@ -11,8 +11,12 @@
  *   words say which. PLACE closes the bag and lines it up where its own PLACE always did (terrain/bagPlace.ts).
  * - Picked but neither placeable nor equippable (found, not made by you; archived; the game's own blueprint): both
  *   disabled, the reason in their tooltip. The row already says who made it, so no words repeat it here.
- * - SHARDS on FEED, where a tile's own buttons place a copy or remix it: the line stands empty, its height kept, with
- *   no words telling what a tap does (owner, 2026-12-05 evening: no "Tap a ___ to ..." line on any tab).
+ * - On FEED (SHARDS' and KEY ITEMS'), whose rows are listings with buttons of their own: no line, nothing drawn, only
+ *   its height held so the list stands where MINE's does (owner, 2026-12-05 evening: no "Tap a ___ to ..." line on any
+ *   tab); a refusal still shows there for its moment.
+ * - What is picked counts only while its row is in the list shown (`shown`): a search, a folder, a kind or a view that
+ *   hides it lets go of it (the panels drop it as they change), and the buttons go off here too, so EQUIP and PLACE
+ *   never act on a row that is not on screen.
  * - A refusal (the hotbar still loading, a placement already lined up, the tour) for a moment, in its place.
  *
  * Esc lets go of what is picked before it closes the bag.
@@ -29,14 +33,20 @@ export const NOTHING_PICKED = 'Choose something in the list first'
 /** PLACE's tooltip when it can be pressed. */
 export const PLACE_TITLE = 'Put it in the world where you aim: the cards open there'
 
-export function BagPick({ tab }: { tab: FillTab }): JSX.Element {
+/**
+ * `shown`: whether a row is in the list on screen now (its pick key); left out, every pick counts. `feed`: the list is
+ * FEED's (SHARDS works that out itself).
+ */
+export function BagPick({ tab, shown, feed: feedList = false }: { tab: FillTab; shown?: (key: string) => boolean; feed?: boolean }): JSX.Element {
   const said = useBagOpen((s) => s.refusal)
-  const feed = useBagOpen((s) => tab === 'shards' && s.source === 'feed')
-  const pick = useBagOpen((s) => (s.pick && s.pick.tab === tab ? s.pick : null))
+  const feed = useBagOpen((s) => feedList || (tab === 'shards' && s.source === 'feed'))
+  const held = useBagOpen((s) => (s.pick && s.pick.tab === tab ? s.pick : null))
+  const pick = held && (!shown || shown(held.key)) ? held : null
   useEscape('modal', pick !== null, () => pickInBag(null))
+  // FEED: the line's place held, empty and see-through, so MINE and FEED put their lists at the same height.
+  if (feed) return <div className="terrain-sheet__sub bagpick bagpick--feed" role="status">{said && <span className="bagpick__words">{said}</span>}</div>
   let body: JSX.Element
   if (said) body = <span className="bagpick__words">{said}</span>
-  else if (feed) body = <span className="bagpick__words" />
   else {
     const entry = pick?.entry ?? null
     // Why both are off: nothing picked, or what is picked cannot be either (in plain words, from bagPlace.ts).

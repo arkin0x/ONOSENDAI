@@ -52,6 +52,7 @@ import { HotbarSlots } from '../Hotbar'
 import { InventorySheet } from '../TerrainView'
 import { TerrainDock } from '../TerrainDock'
 import { useBagOpen } from '../bagOpen'
+import { BagPick } from '../BagPick'
 import { itemEntry } from '../bagPlace'
 // Imported for what they lend the bag: its ITEMS and BLUEPRINTS tabs (terrain/bagPanels.ts).
 import '../../hud/InventoryPanel'
@@ -77,9 +78,12 @@ const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.u
 const CHAMFER = readFileSync(fileURLToPath(new URL('../../hud/ui/chamfer.css', import.meta.url)), 'utf8')
 const HAVE_CHROMIUM = (() => { try { return existsSync(chromium.executablePath()) } catch { return false } })()
 if (!HAVE_CHROMIUM) console.warn('bagLayout2Browser: Playwright Chromium is not installed here; the bag layout test is skipped')
-const page = (m: string): string => '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
+/** The app's own pictures (src/assets: the Quarry Charges, the message), put in the page as data, since nothing is fetched. */
+const ASSETS = fileURLToPath(new URL('../../assets/', import.meta.url))
+const withPictures = (m: string): string => m.replace(/src="[^"]*\/assets\/([\w-]+\.png)"/g, (_all, f: string) => `src="data:image/png;base64,${readFileSync(ASSETS + f).toString('base64')}"`)
+const page = (raw: string): string => { const m = withPictures(raw); return '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
   + `<style>${CHAMFER}\n${CSS}\nbody{background:linear-gradient(160deg,#0a2a3a,#03070c)}</style></head>`
-  + `<body><div class="app app--bag">${m}</div></body></html>`
+  + `<body><div class="app app--bag">${m}</div></body></html>` }
 
 const SHARD_NAMES = ['Lantern', 'Silver Key', 'Basilica Arch, west wing', 'Torch', 'Pillar', 'Gate', 'Crystal', 'Bench']
 const COLOURS = ['#7cffc4', '#ffd27d', '#8fe9ff', '#ff8fb1', '#c9a6ff', '#ffffff']
@@ -101,6 +105,8 @@ const SIZES: Array<[string, number, number, boolean]> = [
 ]
 
 let browser: Browser | null = null
+/** Views measured only for where their list starts (not shot, not in the card's sweep). */
+const feedTops: Record<string, string> = {}
 /** The bag in each view: its tabs, with ITEMS on each of its two chips and BLUEPRINTS on HELD too. */
 const views: Record<string, string> = {}
 
@@ -169,6 +175,9 @@ async function pulseShot(html: string, w: number, h: number, touch: boolean, i: 
     // As terrain/SlotPulse.tsx draws it, held at `ms` into its animation.
     const ring = Object.assign(document.createElement('span'), { className: 'slotpulse' })
     Object.assign(ring.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, animationDelay: `-${ms}ms`, animationPlayState: 'paused' })
+    const line = Object.assign(document.createElement('span'), { className: 'slotpulse__line chamfered' })
+    line.style.setProperty('--chamfer', getComputedStyle(slot).getPropertyValue('--chamfer').trim() || '8px')
+    ring.appendChild(line)
     document.body.appendChild(ring)
     return { slot: box(slot), ring: box(ring) }
   }, { i, ms })
@@ -204,10 +213,11 @@ beforeAll(async () => {
   // BLUEPRINTS: two you made, one you found (HELD).
   const cards = [blueprint('Sky Shrine', sk, me, SEEN_SINCE + 5, 'made'), blueprint('Low Gate', sk, me, SEEN_SINCE + 4, 'made'), blueprint('Old Arch', generateSecretKey(), me, SEEN_SINCE + 3, 'found')]
   useBlueprints.setState({ owner: me, cards, toys: [], fresh: new Set() })
-  // The hotbar: the Compiler and the Quarry Charges in 1 and 2, blocks in 3 to 5, Lantern in 6, the bag on slot 7.
+  // The hotbar: the Compiler and the Quarry Charges in 1 and 2, blocks in 3 to 5, Lantern in 6, a message in 8, the bag
+  // on slot 7.
   const cs = useCyberspace.getState()
   setTerrainSession({ owner: me, plane: cs.plane, kept: 'memory', db: null, pending: new Map(), ready: new Promise(() => {}), world: { origin: { ...cs.position } } } as unknown as TerrainSession)
-  useTerrain.setState({ sheet: true, inventory: { ...emptyInventory(), compiler: 'made', charges: 3, counts: { 1: 12, 2: 30, 5: 4, 9: 7 }, hotbar: [COMPILER_ID, QUARRY_ID, 1, 2, 5, 0, 0, 0, 0], held: [null, null, null, null, null, { kind: 'shard', id: 's0', name: 'Lantern' }, null, null, null], slot: 6 } })
+  useTerrain.setState({ sheet: true, inventory: { ...emptyInventory(), compiler: 'made', charges: 3, counts: { 1: 12, 2: 30, 5: 4, 9: 7 }, hotbar: [COMPILER_ID, QUARRY_ID, 1, 2, 5, 0, 0, 0, 0], held: [null, null, null, null, null, { kind: 'shard', id: 's0', name: 'Lantern' }, null, { kind: 'item', id: loot[0]!.id, name: loot[0]!.name }, null], slot: 6 } })
   const main = (): string => `<div class="terrainview is-bag">${renderToString(createElement(HotbarSlots))}${renderToString(createElement(TerrainDock))}${renderToString(createElement(InventorySheet))}</div>`
   const show = (name: string, s: Partial<ReturnType<typeof useBagOpen.getState>>): void => {
     useBagOpen.setState({ forSlot: false, pick: null, itemsChip: 'keys', blueprintsList: null, ...s })
@@ -217,6 +227,7 @@ beforeAll(async () => {
   show('blueprints', { tab: 'blueprints' })
   show('blueprints-held', { tab: 'blueprints', blueprintsList: 'held' })
   show('shards', { tab: 'shards' })
+  show('shards-feed', { tab: 'shards', source: 'feed' })
   show('items-keys', { tab: 'items' })
   show('items-loot', { tab: 'items', itemsChip: 'loot' })
   show('make', { tab: 'make' })
@@ -225,7 +236,13 @@ beforeAll(async () => {
   const found = itemEntry(loot[1]!, me)
   show('items-loot-cannot', { tab: 'items', itemsChip: 'loot', pick: { tab: 'items', key: loot[1]!.id, name: loot[1]!.name, entry: found.entry, why: found.why } })
   show('blueprints-picked', { tab: 'blueprints', pick: { tab: 'blueprints', key: cards[0]!.rowKey, name: 'Sky Shrine', entry: { kind: 'blueprint', id: cards[0]!.rowKey, name: 'Sky Shrine' } } })
-  useBagOpen.setState({ tab: 'resources', pick: null })
+  // KEY ITEMS on FEED: its view is the panel's own state, so its top is ITEMS' MINE with FEED's line in place of MINE's
+  // (what the panel draws over its list there), the list under it as MINE's.
+  const feedLine = renderToString(createElement(BagPick, { tab: 'items', feed: true }))
+  const mineLine = /<div class="terrain-sheet__sub bagpick[^"]*" role="status">[\s\S]*?<\/div>/
+  if (!mineLine.test(views['items-keys']!)) throw new Error('no line in ITEMS on KEY ITEMS')
+  feedTops['items-keys-feed'] = views['items-keys']!.replace(mineLine, feedLine)
+  useBagOpen.setState({ tab: 'resources', pick: null, source: 'mine' })
   if (HAVE_CHROMIUM) browser = await chromium.launch()
 }, 60_000)
 afterAll(async () => { setTerrainSession(null); await browser?.close() })
@@ -261,6 +278,31 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG, round 2, in a real browser', () => {
         if (view === 'mining') expect(m.rows.length, `${t}: only the bag's tabs`).toBe(1)
       }
     }, 120_000)
+
+    it(`${name}: MINE and FEED put their lists at the same height (SHARDS, KEY ITEMS); FEED's line is not drawn and never sticks`, async () => {
+      const top = async (html: string): Promise<{ list: number; position: string; background: string; feed: boolean }> => {
+        const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
+        const tab = await ctx.newPage()
+        await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+        await tab.setContent(page(html))
+        const out = await tab.evaluate(() => {
+          const list = document.querySelector('.bagshards__scroll, .items-modal__scroll')!.getBoundingClientRect().top
+          const line = document.querySelector('.bagpick') as HTMLElement
+          const cs = getComputedStyle(line)
+          return { list, position: cs.position, background: cs.backgroundImage === 'none' ? cs.backgroundColor : cs.backgroundImage, feed: line.classList.contains('bagpick--feed') }
+        })
+        await ctx.close()
+        return out
+      }
+      for (const [mine, feed] of [[views['shards']!, views['shards-feed']!], [views['items-keys']!, feedTops['items-keys-feed']!]] as const) {
+        const a = await top(mine)
+        const b = await top(feed)
+        expect(b.feed).toBe(true)
+        expect(Math.abs(a.list - b.list), `${name}: the list moved by ${b.list - a.list}px`).toBeLessThan(0.5)
+        expect(b.position).toBe('static')
+        expect(b.background).toMatch(/^(none|rgba\(0, 0, 0, 0\))$/)
+      }
+    }, 60_000)
 
     it(`${name}: the slot outline is drawn round its slot, larger at its start, closing in`, async () => {
       const p = await pulseShot(views['shards']!, w, h, touch, 5, SHOTS ? `${SHOTS}/after-pulse-${name}.png` : null)

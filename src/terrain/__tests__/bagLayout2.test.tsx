@@ -53,17 +53,20 @@ import { setTerrainSession, useTerrain, type TerrainSession } from '../../store/
 import { useWorkshop } from '../../store/useWorkshop'
 import { useInventory } from '../../store/useInventory'
 import { useCyberspace } from '../../store/useCyberspace'
+import { useShardFolders } from '../../store/useShardFolders'
+import { modelRef } from '../../hud/ShardFolders'
+import { EMPTY_TREE } from '../../lib/shardFolders'
 import { COMPILER_ID, QUARRY_ID, emptyInventory, type Inventory } from '../../lib/terrain/terrainDb'
 import { heldAt } from '../../lib/terrain/hotbarSlots'
 import { blockName } from '../../lib/terrain/blocks'
 import { BAG_TABS, InventorySheet, MINING_BLOCKS, MINING_TOOLS } from '../TerrainView'
 import { bagClosed, useBagOpen } from '../bagOpen'
-import { ToSlotButton, sendByKey, slotDropProps, SLOT_DRAG_TYPE } from '../SlotStrip'
+import { HeldFace, ToSlotButton, sendByKey, slotDropProps, SLOT_DRAG_TYPE } from '../SlotStrip'
 import { NOTHING_PICKED } from '../BagPick'
 import { pulseSlot, useSlotPulse } from '../slotPulse'
-import { PULSE_MS, PULSE_STILL_MS, SlotPulse } from '../SlotPulse'
+import { PULSE_MS, PULSE_STILL_MS, SlotPulse, slotElement } from '../SlotPulse'
 import { ItemThumb } from '../../hud/ItemThumb'
-import { MESSAGE_PICTURE } from '../../hud/MessageThumb'
+import { MESSAGE_PICTURE, MESSAGE_PICTURE_SMALL, messagePictureFor } from '../../hud/MessageThumb'
 import { TabStrip } from '../../hud/ui/TabStrip'
 import { KEY_ITEMS_NOTE } from '../../hud/InventoryPanel'
 import '../../hud/blueprint/BlueprintsModal'
@@ -165,6 +168,11 @@ describe('MINING', () => {
       expect(useTerrain.getState().inventory.slot).toBe(1)
       expect(useSlotPulse.getState()).toMatchObject({ slot: 1, n: 2 })
     } finally { await m.unmount() }
+  })
+
+  it('the headings\' words are white, as every word in the bag; the rule stays mint', () => {
+    expect(CSS).toMatch(/\.bagsection__word \{ flex: none; color: #fff; \}/)
+    expect(CSS).toMatch(/\.bagsection__rule \{[^}]*rgba\(124, 255, 196/)
   })
 
   it('no TOOLS heading with no tools; a refusal stands at the first heading\'s end, in its own height', async () => {
@@ -284,20 +292,32 @@ describe('the words gone', () => {
     } finally { await m.unmount(); shutBag() }
   })
 
-  it('SHARDS on FEED: no "Tap a shard to see who made it." over the tiles; the line keeps its place, empty, for a refusal', async () => {
+  it('both FEEDs: no line drawn (no words, no bar), only its place kept, see-through and not stuck; a refusal still shows there', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await m.press(/^SHARDS$/)
       useBagOpen.setState({ source: 'feed' })
       await settled()
-      const line = m.all().find((h) => has(h, 'bagpick'))!
-      expect(line).toBeDefined()
-      expect(textOf(line)).toBe('')
+      const line = (): Host => m.all().find((h) => has(h, 'bagpick'))!
+      expect(has(line(), 'bagpick--feed')).toBe(true)
+      expect(textOf(line())).toBe('')
+      expect(lineButtons(m)).toEqual([])
       expect(allText(m)).not.toMatch(/see who made it|\bTap an? /)
       useBagOpen.setState({ refusal: 'Your hotbar is still loading.' })
       await settled()
-      expect(textOf(m.all().find((h) => has(h, 'bagpick'))!)).toBe('Your hotbar is still loading.')
+      expect(textOf(line())).toBe('Your hotbar is still loading.')
     } finally { await m.unmount(); useBagOpen.setState({ source: 'mine', refusal: null }) }
+    // KEY ITEMS' FEED: the same.
+    const k = await mountItemsAndBag({ open: 'keys' })
+    try {
+      await k.press(/^FEED$/)
+      const line = k.all().find((h) => has(h, 'bagpick'))!
+      expect(has(line, 'bagpick--feed')).toBe(true)
+      expect(textOf(line)).toBe('')
+      expect(lineButtons(k)).toEqual([])
+    } finally { await k.unmount(); shutBag() }
+    // The stylesheet: not stuck, nothing behind it.
+    expect(CSS).toMatch(/\.terrain-sheet__body \.terrain-sheet__sub\.bagpick\.bagpick--feed \{ position: static; background: none; \}/)
   })
 
   it('found loot picked: no name repeated, no "You didn\'t make this.", EQUIP and PLACE off with why in their tooltip', async () => {
@@ -325,6 +345,138 @@ describe('the words gone', () => {
       expect(useBagOpen.getState().refusal).toBeNull()
       expect(useBagOpen.getState().pick).toMatchObject({ key: item.id, entry: null })
       expect(useSlotPulse.getState().n).toBe(0)
+    } finally { await m.unmount(); shutBag() }
+  })
+})
+
+describe('a pick never outlives its row (review of #1156)', () => {
+  const live = (m: Mounted): boolean[] => lineButtons(m).map((b) => !b.props.disabled)
+  const input = (m: Mounted, placeholder: string): Host => {
+    const h = m.all().find((x) => x.type === 'input' && x.props.placeholder === placeholder)
+    if (!h) throw new Error(`no input ${placeholder}`)
+    return h
+  }
+  const type = async (h: Host, value: string): Promise<void> => { (h.props.onChange as (e: unknown) => void)({ target: { value, closest: () => null } }); await settled() }
+
+  it('SHARDS: a search that hides the tile picked lets go of it; EQUIP never equips the hidden one', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press(/^SHARDS$/)
+      await m.press('Lantern')
+      expect(live(m)).toEqual([true, true])
+      await type(input(m, 'Search your shards'), 'torch')
+      expect(useBagOpen.getState().pick).toBeNull()
+      expect(live(m)).toEqual([false, false])
+      expect(lineButtons(m).map((b) => b.props.title)).toEqual([NOTHING_PICKED, NOTHING_PICKED])
+    } finally { await m.unmount(); useBagOpen.setState({ query: '' }) }
+  })
+
+  it('SHARDS: a folder that hides the tile picked lets go of it', async () => {
+    useShardFolders.setState({ storage: 'memory', tree: { folders: { f1: { id: 'f1', name: 'Lights', parent: null, at: 1 } }, assign: { [modelRef(useWorkshop.getState().shards[0]!)]: 'f1' }, collapsed: {}, alias: {} } })
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press(/^SHARDS$/)
+      await m.press('Torch')
+      expect(live(m)).toEqual([true, true])
+      await m.press(/^Lights$/)
+      expect(useBagOpen.getState().folder).toBe('f1')
+      expect(useBagOpen.getState().pick).toBeNull()
+      expect(live(m)).toEqual([false, false])
+    } finally { await m.unmount(); useBagOpen.setState({ folder: null }); useShardFolders.setState({ storage: 'loading', tree: EMPTY_TREE }) }
+  })
+
+  it('belt and braces: a pick whose row is not in the list shown leaves EQUIP and PLACE off, however it got there', async () => {
+    const m = await mount(createElement(InventorySheet))
+    try {
+      await m.press(/^SHARDS$/)
+      await m.press('Lantern')
+      // The search set straight in the store, past the field that lets go: the pick is kept, but its tile is hidden.
+      useBagOpen.setState({ query: 'torch' })
+      await settled()
+      expect(useBagOpen.getState().pick?.key).toBe('lamp')
+      expect(live(m)).toEqual([false, false])
+      await m.press(/^EQUIP$/).catch(() => {})
+      expect(heldAt(useTerrain.getState().inventory, 3)).toBeNull()
+      useBagOpen.setState({ query: '' })
+      await settled()
+      expect(live(m)).toEqual([true, true])
+    } finally { await m.unmount(); useBagOpen.setState({ query: '' }) }
+  })
+
+  /** You, a key you forged (and one archived), and two messages taken from a chest. */
+  const holdKeysAndLoot = (): { key: HeldItem; old: HeldItem; note: HeldItem } => {
+    const sk = generateSecretKey()
+    const mine = getPublicKey(sk)
+    useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: mine } })
+    const at = { x: 1n, y: 2n, z: 3n }
+    const place = { lookupId: 'l', bagId: 'b', at: { x: '1', y: '2', z: '3' }, plane: 0 as const, height: 4 }
+    const forge = (name: string, when: number): HeldItem => { const lock = forgeKey(name); return heldFromForged(mine, finalizeEvent(keyInnerTemplate(lock, at, 0, when), sk) as NostrEvent, lock, place, when) }
+    const key = forge('Silver Key', 5)
+    const old = { ...forge('Old Key', 4), archived: 9 }
+    const taken = (name: string, when: number): HeldItem => {
+      const ev = finalizeEvent(messageInnerTemplate(`${name} text`, at, 0, when), sk) as NostrEvent
+      return { rowKey: `${mine}/${ev.id}`, owner: mine, id: ev.id, type: 'message', name, event: ev, author: mine, verified: true, source: 'taken', place, from: { chestId: 'c'.repeat(64), chestName: 'Crate' }, at: when, text: `${name} text` }
+    }
+    const note = taken('my words', 6)
+    const shardLoot = { ...taken('Trampoline', 3), type: 'shard' as const }
+    useInventory.setState({ owner: mine, items: Object.fromEntries([key, old, note, shardLoot].map((it) => [it.id, it])), storage: 'memory' })
+    return { key, old, note }
+  }
+  const tapRow = async (m: Mounted, id: string): Promise<void> => {
+    const row = m.all().find((h) => h.type === 'li' && h.props['data-actions-row'] === id)
+    if (!row) throw new Error(`no row ${id}`)
+    await (row.props.onClick as (e: unknown) => Promise<void> | void)({ target: { closest: () => null }, currentTarget: row })
+    await settled()
+  }
+
+  it('KEY ITEMS: MINE to ARCHIVED lets go of the key picked', async () => {
+    const { key } = holdKeysAndLoot()
+    const m = await mountItemsAndBag({ open: 'keys' })
+    try {
+      await tapRow(m, key.id)
+      expect(useBagOpen.getState().pick?.key).toBe(key.id)
+      await m.press(/^ARCHIVED/)
+      expect(useBagOpen.getState().pick).toBeNull()
+      expect(live(m)).toEqual([false, false])
+    } finally { await m.unmount(); shutBag() }
+  })
+
+  it('OTHER LOOT: another kind lets go of the row picked', async () => {
+    const { note } = holdKeysAndLoot()
+    const m = await mountItemsAndBag({ open: 'loot' })
+    try {
+      await tapRow(m, note.id)
+      expect(useBagOpen.getState().pick?.key).toBe(note.id)
+      await m.press(/^SHARDS 1$/)
+      expect(useBagOpen.getState().pick).toBeNull()
+      expect(live(m)).toEqual([false, false])
+    } finally { await m.unmount(); shutBag() }
+  })
+
+  it('opened for an empty slot: a tap that could not go in, then one that did, leaves no row marked', async () => {
+    const sk = generateSecretKey()
+    const mine = getPublicKey(sk)
+    useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: mine } })
+    const at = { x: 1n, y: 2n, z: 3n }
+    const place = { lookupId: 'l', bagId: 'b', at: { x: '1', y: '2', z: '3' }, plane: 0 as const, height: 4 }
+    const theirs = finalizeEvent(messageInnerTemplate('their words', at, 0, 7), generateSecretKey()) as NostrEvent
+    const found: HeldItem = { rowKey: `${mine}/${theirs.id}`, owner: mine, id: theirs.id, type: 'message', name: 'their words', event: theirs, author: theirs.pubkey, verified: true, source: 'taken', place, from: { chestId: 'c'.repeat(64), chestName: 'Crate' }, at: 7, text: 'their words' }
+    const lock = forgeKey('Silver Key')
+    const key = heldFromForged(mine, finalizeEvent(keyInnerTemplate(lock, at, 0, 5), sk) as NostrEvent, lock, place, 5)
+    useInventory.setState({ owner: mine, items: { [found.id]: found, [key.id]: key }, storage: 'memory' })
+    const m = await mountItemsAndBag({ open: 'loot' })
+    try {
+      useBagOpen.setState({ forSlot: true })
+      await settled()
+      await tapRow(m, found.id)
+      expect(useBagOpen.getState().pick?.key).toBe(found.id)
+      useBagOpen.setState({ itemsChip: 'keys' })
+      await settled()
+      // The chip switch let go already; pick it again to be sure the good tap is what clears it.
+      useBagOpen.setState({ pick: { tab: 'items', key: found.id, name: found.name, entry: null, why: "You didn't make this." } })
+      await tapRow(m, key.id)
+      expect(useTerrain.getState().inventory.held.some((e) => e?.id === key.id)).toBe(true)
+      expect(useBagOpen.getState().pick).toBeNull()
     } finally { await m.unmount(); shutBag() }
   })
 })
@@ -400,13 +552,15 @@ describe('the slot outline on every way into a slot', () => {
 
 describe('the outline itself (SlotPulse)', () => {
   /** A stand-in page: slot `i` at (100 + 50i, 900), 44 square; reduced motion as asked. */
-  const page = (reduced: boolean): void => {
-    const slot = (i: number) => ({ getClientRects: () => [1], getBoundingClientRect: () => ({ left: 100 + 50 * i, top: 900, width: 44, height: 44, right: 144 + 50 * i, bottom: 944 }) })
-    vi.stubGlobal('document', { querySelectorAll: (sel: string) => { const i = Number(sel.match(/"(\d)"/)?.[1]); return Number.isInteger(i) ? [slot(i)] : [] } })
+  const page = (reduced: boolean, hiddenFirst = false): void => {
+    // A slot: drawn at (100 + 50i, 900), its chamfer cut 6px; a hidden hotbar's copy at the top left, cut 2px.
+    const slot = (i: number, hidden = false) => ({ hidden, getClientRects: () => [1], getBoundingClientRect: () => (hidden ? { left: 0, top: 0, width: 10, height: 10, right: 10, bottom: 10 } : { left: 100 + 50 * i, top: 900, width: 44, height: 44, right: 144 + 50 * i, bottom: 944 }) })
+    vi.stubGlobal('getComputedStyle', (el: { hidden: boolean }) => ({ visibility: el.hidden ? 'hidden' : 'visible', getPropertyValue: (k: string) => (k === '--chamfer' ? (el.hidden ? '2px' : ' 6px') : '') }))
+    vi.stubGlobal('document', { querySelectorAll: (sel: string) => { const i = Number(sel.match(/"(\d)"/)?.[1]); return Number.isInteger(i) ? (hiddenFirst ? [slot(i, true), slot(i)] : [slot(i)]) : [] } })
     vi.stubGlobal('window', Object.assign(globalThis, { matchMedia: (q: string) => ({ matches: reduced && q.includes('reduce'), addEventListener: () => {}, removeEventListener: () => {} }) }))
   }
 
-  it('draws a square line exactly round the slot, fixed, then takes it away after the animation', async () => {
+  it('draws the slot\'s chamfered line exactly round the slot, fixed, then takes it away after the animation', async () => {
     page(false)
     const m = await mount(createElement(SlotPulse))
     try {
@@ -417,8 +571,24 @@ describe('the outline itself (SlotPulse)', () => {
       expect(ring.props.style).toEqual({ left: 300, top: 900, width: 44, height: 44 })
       expect(ring.props['aria-hidden']).toBe('true')
       expect(has(ring, 'slotpulse--still')).toBe(false)
+      // The line in the slot's own chamfered shape: the house chamfer, the slot's cut.
+      const line = ring.children[0] as Host
+      expect(has(line, 'chamfered') && has(line, 'slotpulse__line')).toBe(true)
+      expect(line.props.style).toEqual({ '--chamfer': '6px' })
       await new Promise((r) => setTimeout(r, PULSE_MS + 120))
       expect(m.all().some((h) => has(h, 'slotpulse'))).toBe(false)
+    } finally { await m.unmount() }
+  })
+
+  it('a hotbar kept but hidden (visibility: hidden) is passed over for the one on screen', async () => {
+    page(false, true)
+    expect(slotElement(3)?.getBoundingClientRect().left).toBe(250)
+    const m = await mount(createElement(SlotPulse))
+    try {
+      pulseSlot(3)
+      await settled()
+      const ring = m.all().find((h) => has(h, 'slotpulse'))!
+      expect(ring.props.style).toEqual({ left: 250, top: 900, width: 44, height: 44 })
     } finally { await m.unmount() }
   })
 
@@ -440,6 +610,10 @@ describe('the outline itself (SlotPulse)', () => {
     expect(rule).toMatch(/position: fixed/)
     expect(rule).toMatch(/pointer-events: none/)
     expect(rule).toMatch(/animation: slotpulse 400ms/)
+    // The glow on the outer box (the ring's clip would cut its own shadow); no border of its own (THE RULE).
+    expect(rule).toMatch(/filter: drop-shadow/)
+    expect(rule).not.toMatch(/border/)
+    expect(CSS).toMatch(/\.slotpulse__line \{[^}]*--border-w: 2px; --border-c: #7cffc4; --fill: transparent;/)
     const frames = CSS.match(/@keyframes slotpulse \{([\s\S]*?)\n\}/)?.[1] ?? ''
     expect(frames).toMatch(/from \{ transform: scale\(1\.\d+\); opacity: 1; \}/)
     expect(frames).toMatch(/to \{ transform: scale\(1\); opacity: 0; \}/)
@@ -457,14 +631,11 @@ describe('the outline itself (SlotPulse)', () => {
 })
 
 describe('a message\'s picture', () => {
-  it('the world\'s sealed letter, one picture for every message, never a lucide icon; a coin keeps its icon', async () => {
-    expect(MESSAGE_PICTURE.startsWith('data:image/svg+xml,')).toBe(true)
-    const svg = decodeURIComponent(MESSAGE_PICTURE.slice('data:image/svg+xml,'.length))
-    // The letter (its sheet and fold), the seal, and the ring of glyphs: 24 of them, as the world's ring has.
-    expect(svg).toMatch(/<polygon points="[^"]+" fill="#0b1824"\/>/)
-    expect(svg).toMatch(/<polyline points=/)
-    expect((svg.match(/<text /g) ?? []).length).toBe(24)
-    const m = await mount(createElement('div', null, createElement(ItemThumb, { type: 'message' }), createElement(ItemThumb, { type: 'message' }), createElement(ItemThumb, { type: 'message', coin: true })))
+  it('ITEMS\' rows and chests\' contents: the world\'s sealed letter, one baked picture for every message; a coin keeps its icon', async () => {
+    // A baked image file (hud/__tests__/messagePicture.bake.test.tsx), not glyphs set as text.
+    expect(MESSAGE_PICTURE).toMatch(/message-picture\.png$/)
+    expect(MESSAGE_PICTURE_SMALL).toMatch(/message-picture-small\.png$/)
+    const m = await mount(createElement('div', null, createElement(ItemThumb, { type: 'message', picture: true }), createElement(ItemThumb, { type: 'message', picture: true }), createElement(ItemThumb, { type: 'message', coin: true, picture: true })))
     try {
       const imgs = m.all().filter((h) => h.type === 'img' && has(h, 'messagethumb__pic'))
       expect(imgs).toHaveLength(2)
@@ -474,6 +645,36 @@ describe('a message\'s picture', () => {
       // In the house chamfered frame, 80px.
       const frames = m.all().filter((h) => has(h, 'messagethumb'))
       expect(frames.map((h) => String((h.props.style as Record<string, string> | undefined)?.['--chamfer-size'] ?? ''))).toEqual(['80px', '80px'])
+    } finally { await m.unmount() }
+  })
+
+  it('small (the menu\'s 48px grid): the letter alone, no ring; not asked for (MAKE\'s tile): the line icon, as its neighbours', async () => {
+    expect(messagePictureFor(48)).toBe(MESSAGE_PICTURE_SMALL)
+    expect(messagePictureFor(80)).toBe(MESSAGE_PICTURE)
+    const m = await mount(createElement('div', null, createElement(ItemThumb, { type: 'message', picture: true, size: 48 }), createElement(ItemThumb, { type: 'message' })))
+    try {
+      expect(m.all().filter((h) => h.type === 'img').map((h) => h.props.src)).toEqual([MESSAGE_PICTURE_SMALL])
+      expect(m.all().filter((h) => h.type === 'svg' && cls(h).includes('itemthumb__icon--message'))).toHaveLength(1)
+    } finally { await m.unmount() }
+    // The callers: ITEMS' rows, a chest's contents and the menu's grid ask for it; MAKE does not.
+    const src = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8')
+    expect(src('../../hud/InventoryPanel.tsx')).toMatch(/<ItemThumb type=\{item\.type\}[^>]*picture \/>/)
+    expect(src('../../hud/ItemRows.tsx')).toMatch(/<ItemThumb type=\{type\}[^>]*picture \/>/)
+    expect(src('../../hud/ItemsGrid.tsx')).toMatch(/size=\{TILE_PX\}[^>]*picture \/>/)
+    expect(src('../../hud/BagMake.tsx')).not.toMatch(/<ItemThumb[^>]*picture/)
+  })
+
+  it('a message on the hotbar: the small picture in its slot', async () => {
+    const sk = generateSecretKey()
+    const mine = getPublicKey(sk)
+    const ev = finalizeEvent(messageInnerTemplate('my words', { x: 1n, y: 2n, z: 3n }, 0, 7), sk) as NostrEvent
+    const item: HeldItem = { rowKey: `${mine}/${ev.id}`, owner: mine, id: ev.id, type: 'message', name: 'my words', event: ev, author: mine, verified: true, source: 'taken', place: { lookupId: 'l', bagId: 'b', at: { x: '1', y: '2', z: '3' }, plane: 0, height: 4 }, from: { chestId: 'c'.repeat(64), chestName: 'Crate' }, at: 7, text: 'my words' }
+    useInventory.setState({ owner: mine, items: { [item.id]: item }, storage: 'memory' })
+    const m = await mount(createElement(HeldFace, { e: { kind: 'item', id: item.id, name: 'my words' }, size: 32 }))
+    try {
+      const img = m.all().find((h) => h.type === 'img')!
+      expect(img.props.src).toBe(MESSAGE_PICTURE_SMALL)
+      expect(has(img, 'terrain-slot__thumb')).toBe(true)
     } finally { await m.unmount() }
   })
 })

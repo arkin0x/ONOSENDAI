@@ -563,7 +563,7 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
   return (
     // Laid out as a key item row (HeldRowLine), the same picture size for every kind (owner, 2026-11-15).
     <li ref={focusRef} className={`secrets__row held__row held__row--loot${focused ? ' held__row--focus' : ''}${bag.picked ? ' is-picked' : ''}`} data-actions-row={item.id} data-kind={item.type} role="button" aria-pressed={bag.picked} tabIndex={0} onClick={bag.onClick} onKeyDown={bag.onKeyDown}>
-      <ItemThumb type={item.type} coin={coin} shard={item.type === 'shard' ? item.shard : undefined} audio={item.type === 'audio' ? item.audio : undefined} />
+      <ItemThumb type={item.type} coin={coin} shard={item.type === 'shard' ? item.shard : undefined} audio={item.type === 'audio' ? item.audio : undefined} picture />
       {item.type === 'chest' && item.chest
         ? <ChestBlock id={item.id} chest={item.chest} author={item.author} verified={item.verified} place={item.place} sealer={item.verified ? item.event.pubkey : undefined} contentsIn={contents} />
         : (
@@ -750,8 +750,10 @@ export function ItemsBody({ kind }: { kind: ItemsKind }): JSX.Element {
   // A fallback is remembered: SEEDS emptied then refilled (ARCHIVED shown) does not light again by itself.
   if (kindShown !== kindTab) setKindTab(kindShown)
   const rows = kind === 'loot' ? inLootTab(listed, kindShown) : listed
+  // A kind or a view that hides the row picked lets go of it: EQUIP and PLACE never act on a row not on screen.
   const chooseKind = (id: LootTab): void => {
     setKindTab(id)
+    useBagOpen.setState({ pick: null })
     if (scroller.current) scroller.current.scrollTop = 0
   }
   const row = (it: HeldItem): JSX.Element => (isKeyItem(it)
@@ -768,6 +770,7 @@ export function ItemsBody({ kind }: { kind: ItemsKind }): JSX.Element {
   }, [kind, keys.length, taken.length, archivedHere.length])
   const chooseView = (id: typeof view): void => {
     setView(id)
+    useBagOpen.setState({ pick: null })
     if (scroller.current) scroller.current.scrollTop = 0
   }
   // The list both rows of tabs show: named by the row nearest it.
@@ -779,8 +782,9 @@ export function ItemsBody({ kind }: { kind: ItemsKind }): JSX.Element {
       {(kind === 'keys' || archivedHere.length > 0) && (
         <TabStrip tabs={views} value={showing} onChange={chooseView} label={kind === 'keys' ? 'Key items to show' : 'Loot to show'} idBase="items-views" panelId={panelId} className="items-modal__views" fit />
       )}
-      {/* EQUIP and PLACE for the row picked, right over the rows; FEED's rows are only listings, so none there. */}
-      {showing !== 'feed' && <BagPick tab="items" />}
+      {/* EQUIP and PLACE for the row picked, right over the rows, while it is among them; FEED's rows are only
+          listings, so there only the line's place is kept, and the list stands where MINE's does. */}
+      <BagPick tab="items" feed={showing === 'feed'} shown={(id) => rows.some((r) => r.id === id)} />
       <div className="items-modal__scroll" ref={scroller} id={panelId} role="tabpanel" aria-labelledby={labelledBy}>
         {showing === 'feed' ? (
           <>

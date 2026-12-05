@@ -16235,7 +16235,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
     -webkit-mask-image: none;
     mask-image: none;
   }
-  /* The line (what is picked, PLACE and EQUIP n) stays at the top of what scrolls, under the tabs, on the card's fill
+  /* The line (EQUIP and PLACE) stays at the top of what scrolls, under the tabs, on the card's fill
      (twice over, so rows passing under it do not show through VIEW's lighter fill; review of #1145). */
   .terrain-sheet__body .terrain-sheet__sub.bagpick {
     position: sticky;
@@ -16246,6 +16246,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
     padding-bottom: 2px;
     background: linear-gradient(var(--terrain-fill), var(--terrain-fill)), linear-gradient(var(--terrain-fill), var(--terrain-fill));
   }
+  /* FEED has no line: its place is kept but nothing stands there, so it neither sticks nor covers the rows. */
+  .terrain-sheet__body .terrain-sheet__sub.bagpick.bagpick--feed { position: static; background: none; }
   .bagshards, .bagitems, .bagitems__kind { display: block; min-height: 0; }
   .bagitems__kind > * + *, .bagitems > * + * { margin-top: 6px; }
   .bagshards__scroll, .bagitems .items-modal__scroll, .bagmake {
@@ -16268,8 +16270,8 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   .bagitems .items-modal .held__list > .held__row, .bagitems .held__list > .held__row { padding-top: 1px; padding-bottom: 1px; }
 }
 
-/* ---- The line over the bag's list (terrain/BagPick.tsx): its words, or what is picked with PLACE and EQUIP n side by
-   side. One height whatever it holds, so nothing under it moves. ---- */
+/* ---- The line over the bag's list (terrain/BagPick.tsx): EQUIP and PLACE side by side, or a refusal's words. One
+   height whatever it holds, so nothing under it moves; on FEED only its place, empty. ---- */
 .terrain-sheet__sub.bagpick {
   flex: none;
   display: flex;
@@ -17516,7 +17518,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-kind--compiler .chamfer { --chamfer-line: rgba(255, 154, 60, 0.7); }
 .terrain-kind--compiler.is-on .chamfer { --chamfer-line: #ff9a3c; }
 .terrain-kind__tool { filter: drop-shadow(0 0 4px rgba(255, 140, 40, 0.8)); }
-/* MINING's TOOLS and BLOCKS (terrain/TerrainView.tsx BagSection): a small spaced word in the bag's mint and a thin line
+/* MINING's TOOLS and BLOCKS (terrain/TerrainView.tsx BagSection): a small spaced word in white and a thin mint line
    running on to the card's edge, as a drafting sheet's section marks; a refusal for a moment at its end, in white, in
    the heading's own height, so the tiles under it never move. */
 .bagsection {
@@ -17530,24 +17532,25 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   letter-spacing: 0.18em;
   color: var(--terrain, #7cffc4);
 }
-.bagsection__word { flex: none; }
+.bagsection__word { flex: none; color: #fff; }
 .bagsection__rule { flex: 1 1 auto; min-width: 16px; height: 1px; background: linear-gradient(90deg, rgba(124, 255, 196, 0.55), rgba(124, 255, 196, 0.08)); }
 .bagsection__status { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; letter-spacing: 0.02em; font-size: 11px; color: #fff; }
 .bagsection__status:empty { display: none; }
 
-/* A hotbar slot that just took something (terrain/SlotPulse.tsx): a square line round it that starts larger and draws
-   in to the slot's own size, fading to nothing as it goes (owner, 2026-12-05 evening). Fixed over the slot, a transform
-   and an opacity only: nothing moves and nothing takes a tap. With reduced motion it stays at the slot and fades. */
+/* A hotbar slot that just took something (terrain/SlotPulse.tsx): the slot's own chamfered shape as a line that starts
+   larger and draws in onto the slot, fading to nothing as it goes (owner, 2026-12-05 evening). Fixed over the slot, a
+   transform and an opacity only: nothing moves and nothing takes a tap. With reduced motion it stays at the slot and
+   fades. The line is the house chamfer's ring (hud/ui/chamfer.css), its cut the slot's; the glow is on the outer box,
+   as a drop-shadow, since the ring's clip would cut a shadow of its own. */
 .slotpulse {
   position: fixed;
   z-index: 280;
-  box-sizing: border-box;
-  border: 2px solid #7cffc4;
-  box-shadow: 0 0 10px rgba(124, 255, 196, 0.6);
   pointer-events: none;
   transform-origin: 50% 50%;
+  filter: drop-shadow(0 0 5px rgba(124, 255, 196, 0.7));
   animation: slotpulse 400ms cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
 }
+.slotpulse__line { display: block; width: 100%; height: 100%; --border-w: 2px; --border-c: #7cffc4; --fill: transparent; }
 @keyframes slotpulse {
   from { transform: scale(1.7); opacity: 1; }
   to { transform: scale(1); opacity: 0; }

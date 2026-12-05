@@ -27,6 +27,7 @@ import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { create } from 'zustand'
 import { Hammer } from 'lucide-react'
 import quarryIcon from '../assets/quarry-charge.png'
+import { MessageFace } from '../hud/MessageThumb'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { useInventory } from '../store/useInventory'
@@ -79,6 +80,8 @@ export function HeldFace({ e, size = 22 }: { e: HeldEntry; size?: number }): JSX
   const shard = useWorkshop((s) => (e.kind === 'shard' ? heldShard(s, e.id) : null))
   if (shard) return <ShardThumb shard={shard} size={size} className="terrain-slot__thumb" />
   const type: HiddenType = e.kind === 'item' ? itemType(e.id) : e.kind === 'seed' ? 'seed' : e.kind === 'blueprint' ? 'blueprint' : 'shard'
+  // A message: the world's sealed letter (small, so the letter alone), as ITEMS' rows show it (hud/MessageThumb.tsx).
+  if (type === 'message') return <MessageFace size={size} className="terrain-slot__thumb" />
   return <ItemIcon type={type} size={Math.round(size * 0.72)} className="terrain-slot__icon" />
 }
 

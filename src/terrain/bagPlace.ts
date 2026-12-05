@@ -134,7 +134,8 @@ export function useBagRow(tab: FillTab, key: string, name: string, entry: HeldEn
   const act = (): void => {
     // For a slot, it goes straight in. Something that cannot go in is picked instead, so EQUIP and PLACE show off with
     // the reason in their tooltip (terrain/BagPick.tsx), never a line of words saying it.
-    if (useBagOpen.getState().forSlot && entry) { equipFromBag(tab, entry); return }
+    // Whatever an earlier tap picked (one that could not go in) lets go, so no row stays marked.
+    if (useBagOpen.getState().forSlot && entry) { useBagOpen.setState({ pick: null }); equipFromBag(tab, entry); return }
     pickInBag({ tab, key, name, entry, why })
   }
   const onClick = (ev: MouseEvent): void => {

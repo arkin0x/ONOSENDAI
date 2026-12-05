@@ -67,7 +67,7 @@ export function shardToSlot(entry: HeldEntry, slot?: number): boolean {
 
 /** A tap on a tile: for a slot, EQUIP; otherwise pick it for EQUIP and PLACE (terrain/BagPick.tsx). */
 export function tapShard(s: ShardModel, entry: HeldEntry): void {
-  if (useBagOpen.getState().forSlot) { shardToSlot(entry); return }
+  if (useBagOpen.getState().forSlot) { useBagOpen.setState({ pick: null }); shardToSlot(entry); return }
   pickInBag({ tab: 'shards', key: s.id, name: s.name || 'Shard', entry })
 }
 
@@ -90,6 +90,7 @@ export function BagShards(): JSX.Element {
   const source = useBagOpen((s) => s.source)
   const Feed = useBagPanels((s) => s.feed)
   const shown = useMemo(() => shardsShown(list, query, (s) => inFolder(tree, modelRef(s), folder)), [list, query, tree, folder])
+  const shownIds = useMemo(() => new Set(shown.map((s) => s.id)), [shown])
   const feed = source === 'feed'
   return (
     <div className={`bagshards bagshards--${source}`}>
@@ -101,12 +102,13 @@ export function BagShards(): JSX.Element {
           ))}
         </div>
         {(feed || list.length > 0) && (
-          <SearchField className="bagshards__search" value={query} onChange={(q) => useBagOpen.setState({ query: q })} placeholder={feed ? 'Search the feed' : 'Search your shards'} label={feed ? 'Search the feed by name' : 'Search your shards by name'} />
+          <SearchField className="bagshards__search" value={query} onChange={(q) => useBagOpen.setState({ query: q, pick: null })} placeholder={feed ? 'Search the feed' : 'Search your shards'} label={feed ? 'Search the feed by name' : 'Search your shards by name'} />
         )}
-        {!feed && list.length > 0 && <FolderChips value={folder} onChange={(f) => useBagOpen.setState({ folder: f })} rowClass="bagshards__chips" chipClass="bagshards__chip chamfered" />}
+        {!feed && list.length > 0 && <FolderChips value={folder} onChange={(f) => useBagOpen.setState({ folder: f, pick: null })} rowClass="bagshards__chips" chipClass="bagshards__chip chamfered" />}
       </div>
-      {/* EQUIP and PLACE for the tile picked, right over the tiles (on FEED, what a tap there does). */}
-      <BagPick tab="shards" />
+      {/* EQUIP and PLACE for the tile picked, right over the tiles, while it is among them (a search or a folder that
+          hides it lets go of it); on FEED, only the line's place, kept. */}
+      <BagPick tab="shards" shown={(key) => shownIds.has(key)} />
       {/* What scrolls: the tiles alone (or the feed), fading out at the bar's edge (styles.css .bagshards__scroll). */}
       <div className="bagshards__scroll">
         {feed

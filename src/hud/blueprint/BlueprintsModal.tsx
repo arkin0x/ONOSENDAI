@@ -466,7 +466,7 @@ export function BagBlueprints(): JSX.Element {
     <div className="bagitems bagitems--blueprints items-modal items-modal--blueprints" aria-label="Blueprints">
       <TabStrip tabs={lists} value={showing} onChange={setTab} label="Blueprints to show" idBase="bp-lists" className="items-modal__views" fit />
       {/* EQUIP and PLACE for the row picked, right over the rows. */}
-      <BagPick tab="blueprints" />
+      <BagPick tab="blueprints" shown={(key) => by[showing].some((l) => l.card.rowKey === key)} />
       <div className="items-modal__scroll" id="bp-lists-panel" role="tabpanel" aria-labelledby={`bp-lists-tab-${showing}`}>
         {showing === 'built' ? (
           <>

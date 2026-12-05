@@ -13086,34 +13086,15 @@ a.feed__act { text-decoration: none; }
 .scanorbs__bar { display: block; width: min(100%, 160px); height: 3px; border-radius: 2px; background: rgba(var(--scan-rgb), 0.2); overflow: hidden; }
 .scanorbs__bar > span { display: block; height: 100%; background: var(--scan); }
 
-/* The HOSAKA mark on VIEW's layout (hud/HosakaPulse.tsx). Its own place, over the menu button, is the hotbar's on
-   VIEW's row, and in SCAN it stood on the height's down button and NUDGE. So on VIEW's row it stands over the SCAN
-   visor, at the right end of NUDGE's row, one gap up (NUDGE opens its pad on the left). In SCAN it stands down: the
-   status line says HOSAKA SCANNING. While placing it stands down too, as the cards stand over NUDGE's row. */
-.app:has(.terraindock--view) .hosaka-pulse {
-  left: auto;
-  right: calc(50% - var(--dock-w, 394px) / 2);
-  bottom: calc(var(--nudge-bottom, 125px) + 44px + 8px);
-  width: 44px;
-  height: auto;
-  aspect-ratio: 308 / 334;
-  translate: var(--hud-skew, 0) 0;
-}
-.app:has(.terraindock--view):has(.scanorbs, .deploybar) .hosaka-pulse { display: none; }
-/* MAIN's layout, and VIEW with its pad folded (no row, the hotbar alone): its own place over the menu button is the
-   hotbar's left end there (review of #1132: 21px over slots 1 and 2 on a phone). Over the hotbar's left end instead,
-   one gap up, clear of the bar, of VIEW's line over it, and of the stick, which stands right of it. */
-.app:has(.terrainview, .terrain-viewbar):not(:has(.terraindock--view)) .hosaka-pulse {
-  left: calc(50% - var(--dock-w, calc(9 * min(42px, calc((100vw - 28px) / 9)) + 16px)) / 2);
-  bottom: calc(var(--dock-top, calc(max(6px, env(safe-area-inset-bottom, 0px)) + 49px + max(44px, min(42px, calc((100vw - 28px) / 9))))) + 8px);
-  width: 44px;
-  height: auto;
-  aspect-ratio: 308 / 334;
-  translate: var(--hud-skew, 0) 0;
-}
-/* VIEW's hotbar carries its line over the slots (terrain/Hotbar.tsx ViewLine, 18px and a 4px gap). */
-.app:has(.terrain-viewbar):not(:has(.terraindock--view, .terrainview)) .hosaka-pulse {
-  bottom: calc(max(6px, env(safe-area-inset-bottom, 0px)) + 49px + max(44px, min(42px, calc((100vw - 28px) / 9))) + 22px + 8px);
+/* The HOSAKA mark on VIEW's row (hud/HosakaPulse.tsx) keeps its own place over the menu button's corner. In SCAN it
+   stands down: it stood on the height's down button and NUDGE, and the status line says HOSAKA SCANNING. Where VIEW's
+   row reaches the screen's left edge (a phone; a mouse's window under 600px) that place is the hotbar's and NUDGE's,
+   so there it moves straight up, just over NUDGE's row, and stands down while NUDGE's pad is open there or the
+   placing cards stand over the row. */
+.app:has(.terraindock--view):has(.scanorbs) .hosaka-pulse { display: none; }
+@media (max-width: 529px), (max-width: 599px) and (hover: hover) and (pointer: fine) {
+  .app:has(.terraindock--view) .hosaka-pulse { bottom: calc(var(--nudge-bottom, 103px) + 44px + 8px); }
+  .app:has(.terraindock--view):has(.touchpad--nudge.is-open, .deploybar) .hosaka-pulse { display: none; }
 }
 
 /* ---------- LOSING SYNC ----------
@@ -19500,12 +19481,12 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 /* No room beside the bar on a phone: PLACE HERE over its right end. */
 @media (max-width: 699px) {
-  .terrain-placehere { left: auto; right: 0; top: auto; bottom: calc(100% + var(--dock-rise, 5px)); translate: none; }
+  .terrain-placehere { left: auto; right: 0; top: auto; bottom: calc(100% + var(--dock-rise, 26px)); translate: none; }
 }
 /* The slot menu over every MAIN control while it is open: the right thumb's column stands over the bar's middle. */
 .terrain-hotbar:has(> .slotmenu) { z-index: 4; }
 /* With the hotbar in VIEW, NUDGE and GOAL (and the pad NUDGE opens) stand a row higher, over the bar and its line. */
-.app:has(.terrain-viewbar) { --nudge-bottom: calc(var(--hotbar-bottom, calc(var(--dock-bottom) + var(--dock-row) + 5px)) + max(44px, var(--dock-slot)) + var(--dock-rise, 5px)); }
+.app:has(.terrain-viewbar) { --nudge-bottom: calc(var(--hotbar-bottom, calc(var(--dock-bottom) + var(--dock-row) + 5px)) + max(44px, var(--dock-slot)) + var(--dock-rise, 26px)); }
 
 /* ---- hud-style-3: VIEW on MAIN's frame and the HUD plate (owner, 2026-12-03) ----
    VIEW keeps MAIN's layout with a mouse as with a finger (hooks/useViewTouch.ts useViewDock: the row on MAIN's slots,
@@ -19553,16 +19534,48 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
 }
 .app:has(.terraindock--view) .terrain-viewbar { bottom: var(--hotbar-bottom); translate: var(--hud-skew) 0; }
 /* VIEW's line (a slot that works only in first person, PLACE HERE with nothing typed; terrain/Hotbar.tsx sayInView,
-   3 s) no longer takes room between the hotbar and NUDGE's row (owner, 2026-12-05: "bring the nudge row of buttons
-   down"): out of the flow, one gap over NUDGE's row, right of where NUDGE opens its pad and left of the HOSAKA mark's
-   place over SCAN, growing up from there. */
+   3 s). It stood in the 26px between the hotbar and NUDGE's row, which is gone (owner, 2026-12-05: "bring the nudge row
+   of buttons down"). So on VIEW's row it has its own room just over NUDGE's row, out of the flow, centred on the row,
+   as wide as it needs up to the screen (620px at most), growing up: clear of the row, PLACE HERE and the screen's
+   centre. On a short screen (a phone on its side) it keeps to one line, so it stays clear of the centre. With NUDGE's
+   pad open it stands right of the pad; where the HOSAKA mark stands over NUDGE's row (above), right of the mark. */
 .app:has(.terraindock--view) .terrain-viewbar .terrain-viewline {
   position: absolute;
-  left: calc(3 * 44px + 8px);
-  right: 52px;
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  max-width: min(calc(100vw - 24px), 620px);
   bottom: calc(100% + var(--dock-rise) + 44px + 6px);
   min-height: 0;
   pointer-events: none;
+}
+@media (max-height: 520px) {
+  .app:has(.terraindock--view) .terrain-viewbar .terrain-viewline__text { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+.app:has(.terraindock--view):has(.touchpad--nudge.is-open) .terrain-viewbar .terrain-viewline {
+  left: calc(3 * 44px + 8px);
+  right: 0;
+  translate: none;
+  width: auto;
+  max-width: none;
+}
+@media (max-width: 529px), (max-width: 599px) and (hover: hover) and (pointer: fine) {
+  .app:has(.terraindock--view):has(.hosaka-pulse):not(:has(.scanorbs, .touchpad--nudge.is-open)) .terrain-viewbar .terrain-viewline {
+    left: calc(12px + 56px + 8px - (50vw - var(--dock-w) / 2));
+    right: 0;
+    translate: none;
+    width: auto;
+    max-width: none;
+  }
+}
+/* VIEW with its pad folded (no row: the hotbar alone, its line in the flow over it, as on v2): the line yields to the
+   HOSAKA mark in the corner and to PLACE HERE over the bar's right end on a phone, so a long line never runs under
+   either. */
+.app:has(.terrain-viewbar):has(.hosaka-pulse):not(:has(.terraindock--view)) .terrain-viewline {
+  margin-left: max(0px, calc(12px + 56px + 4px - (50vw - (9 * min(42px, calc((100vw - 28px) / 9)) + 16px) / 2)));
+}
+@media (max-width: 699px) {
+  .app:has(.terrain-viewbar):not(:has(.terraindock--view)) .terrain-viewline { margin-right: 92px; }
 }
 .app:has(.terraindock--view) .terrain-viewbar .terrain-hotbar { --terrain-slot: var(--dock-slot); gap: var(--dock-gap); }
 /* Each button's key in its corner, with a mouse (a phone has no keys): X on RECALL, V on VIEW. */
@@ -19763,14 +19776,14 @@ body:has(.terrainview.is-folded) .terrain-held { visibility: hidden; }
   .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { width: calc(2 * var(--dock-slot) + var(--dock-gap)); min-width: 76px; padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
 }
 @media (min-width: 700px) and (max-width: 779px) {
-  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { left: auto; right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap)); top: auto; bottom: calc(100% + var(--dock-rise, 5px)); translate: none; width: calc(2 * var(--dock-slot) + var(--dock-gap)); padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
+  .app:has(.scanvisor) .terrain-viewbar .terrain-placehere { left: auto; right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap)); top: auto; bottom: calc(100% + var(--dock-rise, 26px)); translate: none; width: calc(2 * var(--dock-slot) + var(--dock-gap)); padding: 0 4px; justify-content: center; white-space: normal; text-align: center; line-height: 1.15; }
 }
 @media (min-width: 1101px) and (max-width: 1439px) {
   .app:has(.hud__col) .terrain-viewbar .terrain-placehere {
     left: auto;
     right: calc(max(84px, 2 * var(--dock-slot) + var(--dock-gap)) + var(--dock-gap));
     top: auto;
-    bottom: calc(100% + var(--dock-rise, 5px));
+    bottom: calc(100% + var(--dock-rise, 26px));
     translate: none;
     width: calc(2 * var(--dock-slot) + var(--dock-gap));
     padding: 0 4px;

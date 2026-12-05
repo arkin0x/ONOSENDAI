@@ -11,13 +11,17 @@
  * column, the height from CHAT's to RECALL's left half, up on RECALL's right half, SCAN on the lit VIEW and under the
  * visor); nothing overlaps anything, the status line's room and the pay terms included; the keys are printed with a
  * mouse and only with a mouse; turning SCAN on moves nothing that stays; and the HOSAKA mark, while HOSAKA computes,
- * meets nothing on VIEW's row and stands down in SCAN (review of #1132: it stood on the down button and NUDGE). The menu's columns are stood in for as viewRowLayout.test.tsx does. Nothing
+ * meets nothing on VIEW's row and stands down in SCAN (review of #1132: it stood on the down button and NUDGE). VIEW's
+ * line clears the screen's centre; with the pad folded PLACE HERE, the line, the mark and the fly buttons meet none of
+ * each other; and MAIN, the mark up, is box for box what v2 drew. The menu's columns are stood in for as
+ * viewRowLayout.test.tsx does. Nothing
  * is fetched: the page is set from a string.
  *
  * Skipped, saying so, where Playwright's Chromium is not installed (set PLAYWRIGHT_BROWSERS_PATH to where it is).
  */
 
 import 'fake-indexeddb/auto'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -111,10 +115,18 @@ let scanHosakaMarkup = ''
 /** VIEW and SCAN while HOSAKA computes: its mark up. */
 let viewPulseMarkup = ''
 let scanPulseMarkup = ''
-/** VIEW with its pad folded (no row: App draws no TouchControls) while HOSAKA computes, the CONTROLS chip up. */
+/** VIEW with its line saying its longest words, with and without the HOSAKA mark. */
+let viewLongLineMarkup = ''
+let viewPulseLineMarkup = ''
+/** VIEW with its pad folded (no row: App draws no TouchControls) while HOSAKA computes, the CONTROLS chip up; and the
+ * same with the line saying its longest words. */
 let foldedPulseMarkup = ''
+let foldedLineMarkup = ''
 /** SCAN at the top of this device's range: DEVICE MAX on the plate. */
 let scanTopMarkup = ''
+
+/** VIEW's longest line (terrain/Hotbar.tsx sayInView). */
+const LONG = 'THAT SHARD IS NOT IN YOUR BAG ANY MORE. PICK ANOTHER ONE FROM THE BAG FIRST'
 
 const draw = (): string => [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons, ScanControls, HosakaPulse].map((c) => renderToString(createElement(c))).join('')
 
@@ -134,6 +146,8 @@ beforeAll(async () => {
   viewMarkup = draw()
   useViewLine.setState({ words: 'TOOLS AND BLOCKS WORK IN FIRST PERSON' })
   viewLineMarkup = draw()
+  useViewLine.setState({ words: LONG })
+  viewLongLineMarkup = draw()
   useViewLine.setState({ words: null })
   useScan.getState().enter()
   if (!useScan.getState().active) throw new Error('SCAN did not come on')
@@ -159,8 +173,14 @@ beforeAll(async () => {
   scanPulseMarkup = draw()
   useScan.getState().exit(true)
   viewPulseMarkup = draw()
-  foldedPulseMarkup = [ViewHotbar, ChatDock, HosakaPulse].map((c) => renderToString(createElement(c))).join('')
+  const folded = (): string => [ViewHotbar, ChatDock, ViewFlyButtons, HosakaPulse].map((c) => renderToString(createElement(c))).join('')
     + '<button class="chip touchhint" aria-label="Show controls">CONTROLS</button>'
+  foldedPulseMarkup = folded()
+  useViewLine.setState({ words: LONG })
+  viewPulseLineMarkup = draw()
+  foldedLineMarkup = folded()
+  useViewLine.setState({ words: null })
+  if (!foldedLineMarkup.includes('terrain-placehere') || !foldedLineMarkup.includes('flyorb')) throw new Error('no PLACE HERE or fly buttons with the pad folded')
   if (!viewPulseMarkup.includes('hosaka-pulse') || useScan.getState().active) throw new Error('no HOSAKA mark in VIEW')
   if (HAVE_CHROMIUM) browser = await chromium.launch()
 }, 60_000)
@@ -249,6 +269,12 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
   })
   await ctx.close()
   return out
+}
+
+/** Clear of the screen's centre, where the cursor stands in VIEW: nothing within 24px of it either way. */
+const RETICLE = 24
+function clearOfCentre(b: Box, w: number, h: number): boolean {
+  return b.r <= w / 2 - RETICLE || b.l >= w / 2 + RETICLE || b.b <= h / 2 - RETICLE || b.t >= h / 2 + RETICLE
 }
 
 function overlaps(boxes: Box[]): string[] {
@@ -340,6 +366,14 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
       expect(line!.l >= -0.5 && line!.r <= w + 0.5 && line!.t >= -0.5, 'VIEW\'s line on screen').toBe(true)
       expect(line!.b, 'over NUDGE\'s row').toBeLessThanOrEqual(nudgeV.t)
       expect(overlaps(said.boxes)).toEqual([])
+      // Its longest words too, and either way clear of the screen's centre, where the cursor stands in VIEW (review of
+      // #1132: at 844x390 the line sat on it).
+      const long = await measure(w, h, touch, menu, viewLongLineMarkup)
+      const longLine = long.boxes.find((b) => b.name === 'VIEW\'s line')!
+      expect(longLine.l >= -0.5 && longLine.r <= w + 0.5 && longLine.t >= -0.5, 'the long line on screen').toBe(true)
+      expect(longLine.b, 'the long line over NUDGE\'s row').toBeLessThanOrEqual(nudgeV.t)
+      expect(overlaps(long.boxes)).toEqual([])
+      for (const l of [line!, longLine]) expect(clearOfCentre(l, w, h), `the line clear of the centre: ${JSON.stringify(l)}`).toBe(true)
     }, 30_000)
   }
 
@@ -359,6 +393,10 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
       const p = v.pulse!
       expect(p.l >= -0.5 && p.r <= w + 0.5 && p.t >= -0.5 && p.b <= h + 0.5, 'the mark on screen').toBe(true)
       expect(overlaps(v.boxes)).toEqual([])
+      // VIEW's line yields to the mark.
+      const vl = await measure(w, h, touch, menu, viewPulseLineMarkup)
+      expect(vl.boxes.find((b) => b.name === 'VIEW\'s line'), 'VIEW\'s line shown').toBeDefined()
+      expect(overlaps(vl.boxes)).toEqual([])
       const sc = await measure(w, h, touch, menu, scanPulseMarkup)
       expect(sc.pulse?.shown, 'the mark in SCAN').toBe(false)
       expect(overlaps(sc.boxes)).toEqual([])
@@ -390,13 +428,21 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
     }, 30_000)
   }
 
-  for (const [w, h] of [[360, 800], [412, 915], [840, 1000]] as const) {
-    it(`VIEW with the pad folded at ${w}x${h}: the HOSAKA mark meets nothing`, async () => {
-      const m = await measure(w, h, true, false, foldedPulseMarkup)
-      const mark = m.boxes.find((b) => b.name === 'HOSAKA mark')
-      expect(mark, 'the mark shown').toBeDefined()
-      expect(mark!.l >= -0.5 && mark!.r <= w + 0.5 && mark!.t >= -0.5 && mark!.b <= h + 0.5, 'the mark on screen').toBe(true)
-      expect(overlaps(m.boxes).filter((x) => x.includes('HOSAKA mark'))).toEqual([])
+  // VIEW with its pad folded: the HOSAKA mark at its own place (as on v2), PLACE HERE, VIEW's line and the fly buttons
+  // meet none of each other (review of #1132: PLACE HERE stood 82x29 on the line at 412, the mark on the back button).
+  for (const [w, h, touch] of [[360, 800, true], [412, 915, true], [390, 844, true], [768, 1024, true], [844, 390, true], [840, 1000, true], [1000, 800, false]] as const) {
+    it(`VIEW with the pad folded at ${w}x${h}${touch ? '' : ' with a mouse'}: PLACE HERE, the line, the HOSAKA mark and the fly buttons meet none of each other`, async () => {
+      for (const html of [foldedPulseMarkup, foldedLineMarkup]) {
+        const m = await measure(w, h, touch, false, html)
+        const mark = m.boxes.find((b) => b.name === 'HOSAKA mark')
+        expect(mark, 'the mark shown').toBeDefined()
+        expect(mark!.l >= -0.5 && mark!.r <= w + 0.5 && mark!.t >= -0.5 && mark!.b <= h + 0.5, 'the mark on screen').toBe(true)
+        const four = m.boxes.filter((b) => b.name === 'PLACE HERE' || b.name === 'VIEW\'s line' || b.name === 'HOSAKA mark' || b.name.startsWith('flyorb--'))
+        if (html === foldedLineMarkup) expect(four.some((b) => b.name === 'VIEW\'s line'), 'the line shown').toBe(true)
+        expect(overlaps(four)).toEqual([])
+        const line = m.boxes.find((b) => b.name === 'VIEW\'s line')
+        if (line) expect(clearOfCentre(line, w, h), 'the line clear of the centre').toBe(true)
+      }
     }, 30_000)
   }
 
@@ -408,4 +454,63 @@ describe.skipIf(!HAVE_CHROMIUM)('SCAN\'s height controls on VIEW\'s row, in a re
       expect(overlaps(m.boxes)).toEqual([])
     }
   }, 30_000)
+})
+
+/** MAIN's bottom as desktopTouchLayout.test.ts draws it, with the HOSAKA mark up while a job computes. */
+function mainPage(css: string, touch: boolean, menu: boolean): string {
+  const slot = (n: number, cls = ''): string => `<button class="terrain-slot${cls}"><span class="terrain-slot__num">${n}</span><span class="terrain-slot__count"></span></button>`
+  const slots = [slot(1, ' terrain-slot--compiler'), slot(2, ' is-on'), ...[3, 4, 5, 6, 7, 8, 9].map((n) => slot(n))].join('')
+  const root = menu ? '--hud-cover-l: 336px; --hud-cover-r: 316px; --terrain-keys-h: 33px;' : '--terrain-keys-h: 14px;'
+  return `<!doctype html><html style="${root}"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CHAMFER}\n${css}</style></head><body>`
+    + '<div class="app">'
+    + (menu ? '<div class="hud hud--menu" style="display:none"><div class="hud__col hud__col--left"></div><div class="hud__col hud__col--right"></div></div>' : '')
+    + '<button type="button" class="hamburger-menu" aria-label="Show panels"><span class="hamburger-menu__bars"></span></button>'
+    + '<div class="terrainview">'
+    + `<div class="terrain-hotbar">${slots}<button type="button" class="terrain-gravity chamfered">GRAVITY<kbd class="terrain-key">Z</kbd></button></div>`
+    + '<div class="terrain-tools">'
+    + '<button class="terrain-act terrain-act--place">PLACE<kbd class="terrain-key">E</kbd></button>'
+    + '<span class="terrain-tools__slot terrain-tools__slot--smash"><button class="terrain-act terrain-act--smash is-bare">SMASH<kbd class="terrain-key">F</kbd><span class="terrain-act__bar"></span></button></span>'
+    + '<span class="terrain-tools__slot terrain-tools__slot--air"><span class="terrain-air"><button class="terrain-air__btn"></button><button class="terrain-air__value">3</button><button class="terrain-air__btn"></button></span><span class="terrain-air__hint">WHEEL</span></span>'
+    + '<span class="terrain-tools__slot terrain-tools__slot--survey"><button class="terrain-act terrain-act--survey">SURVEY<kbd class="terrain-key">G</kbd><span class="terrain-act__bar"></span></button></span>'
+    + '</div>'
+    + `<div class="terraindock${touch ? ' terraindock--touch' : ''}"></div>`
+    + '</div>'
+    + '<div><div class="touchpad touchpad--mode-walk touchpad--terrain"><span class="walkstick-slot"><div class="walkstick-home walkstick-home--keys is-terrain"><span class="walkstick-home__caps"><span class="walkstick-home__cap walkstick-home__cap--w">W</span><span class="walkstick-home__cap walkstick-home__cap--a">A</span><span class="walkstick-home__cap walkstick-home__cap--s">S</span><span class="walkstick-home__cap walkstick-home__cap--d">D</span></span><span class="walkstick-home__word">MOVE</span></div></span></div></div>'
+    + '<div><div class="walkside"><button class="touchpad__key touchpad__key--jump"><span class="touchpad__sub">JUMP</span><span class="touchpad__keyhint">SPACE</span></button><button class="touchpad__key touchpad__key--down"><span class="touchpad__sub">DOWN</span><span class="touchpad__keyhint">C</span></button></div></div>'
+    + '<img class="hosaka-pulse" src="data:," alt="" width="308" height="334">'
+    + '</div></body></html>'
+}
+
+/** The stylesheet where this branch left v2 (git merge-base), or null where git or v2 is not to hand. */
+const V2_CSS = ((): string | null => {
+  try {
+    const opts = { cwd: fileURLToPath(new URL('../../..', import.meta.url)), encoding: 'utf8' as const, stdio: ['ignore', 'pipe', 'ignore'] as ['ignore', 'pipe', 'ignore'] }
+    const base = execFileSync('git', ['merge-base', 'HEAD', 'origin/v2'], opts).trim()
+    return execFileSync('git', ['show', `${base}:src/styles.css`], { ...opts, maxBuffer: 64 * 1024 * 1024 })
+  } catch { return null }
+})()
+
+describe.skipIf(!HAVE_CHROMIUM || V2_CSS === null)('MAIN as v2 left it, the HOSAKA mark up (review of #1132: this change is VIEW\'s only)', () => {
+  const where = async (css: string, w: number, h: number, touch: boolean, menu: boolean): Promise<string[]> => {
+    const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
+    try {
+      const tab = await ctx.newPage()
+      await tab.route('**/*', (r) => r.abort())
+      await tab.setContent(mainPage(css, touch, menu))
+      return await tab.evaluate(() => [...document.querySelectorAll('.app *')].map((e) => {
+        const r = e.getBoundingClientRect(), cs = getComputedStyle(e)
+        return `${String(e.className)} ${cs.display} ${cs.visibility} ${r.left},${r.top},${r.width}x${r.height}`
+      }))
+    } finally {
+      await ctx.close()
+    }
+  }
+  for (const [w, h, touch, menu] of [[360, 800, true, false], [412, 915, true, false], [768, 1024, true, false], [840, 1000, true, false], [844, 390, true, false], [1000, 800, false, false], [1280, 800, true, false], [1280, 800, false, true], [1920, 1080, true, true]] as const) {
+    it(`${w}x${h}${touch ? ', a finger' : ', a mouse'}${menu ? ', the menu open' : ''}: every box in MAIN, the mark and the stick included, where v2 drew it`, async () => {
+      const now = await where(CSS, w, h, touch, menu)
+      const then = await where(V2_CSS!, w, h, touch, menu)
+      expect(now.some((x) => x.startsWith('hosaka-pulse '))).toBe(true)
+      expect(now).toEqual(then)
+    }, 30_000)
+  }
 })

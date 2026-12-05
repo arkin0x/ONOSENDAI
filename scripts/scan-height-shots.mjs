@@ -10,7 +10,7 @@
  * Usage: start the dev server (node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5391), then
  *   SHOTS=<dir> TAG=<before|after> [STATES=1] [ONLY=412x915-touch,...] node scripts/scan-height-shots.mjs [http://127.0.0.1:5391/]
  * With STATES=1, also a scan running, the top of the range (DEVICE MAX), a HOSAKA height (price and pay terms), and
- * plain VIEW and MAIN with HOSAKA's mark.
+ * plain VIEW and MAIN with HOSAKA's mark, VIEW's longest line with the mark, and the same with the pad folded.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -24,6 +24,8 @@ const SIZES = [
   { name: '840x1000-touch', w: 840, h: 1000, touch: true },
   { name: '412x915-touch', w: 412, h: 915, touch: true },
   { name: '1280x800-mouse', w: 1280, h: 800, touch: false },
+  { name: '844x390-touch', w: 844, h: 390, touch: true },
+  { name: '360x800-touch', w: 360, h: 800, touch: true },
 ]
 fs.mkdirSync(SHOTS, { recursive: true })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -75,7 +77,7 @@ for (const size of SIZES.filter((x) => !process.env.ONLY || process.env.ONLY.spl
   await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}.png`) })
   if (process.env.STATES) {
     // The other faces, set in the stores (nothing is computed or bought): a local scan running, then a height HOSAKA
-    // computes with its price and the pay terms, then plain VIEW while HOSAKA computes (its mark over the visor).
+    // computes with its price and the pay terms, then plain VIEW while HOSAKA computes (its mark at its own place, or over NUDGE's row on a phone).
     const set = async (body) => { await page.evaluate(async (body) => { const m = (p) => import(/* @vite-ignore */ p); await (0, eval)(`(async (m) => { ${body} })`)(m) }, body); await sleep(900) }
     await set(`const sc = (await m('/src/store/useScan.ts')).useScan; const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace
       sc.getState().setHeight(13); sc.setState({ job: { at: cs.getState().cursor, plane: 0, height: 13, route: 'local', startedAt: Date.now() - 4000, estSeconds: 10, asking: false } })`)
@@ -91,7 +93,15 @@ for (const size of SIZES.filter((x) => !process.env.ONLY || process.env.ONLY.spl
     await set(`const sc = (await m('/src/store/useScan.ts')).useScan; const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace
       sc.getState().setHeight(13); sc.getState().exit(true); cs.setState({ cloud: { ...cs.getState().cloud, status: 'computing' } })`)
     await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}-view-hosaka-mark.png`) })
-    // Back to MAIN (VIEW's lit button), HOSAKA still computing: its mark over MAIN's hotbar's left end.
+    const LONG = 'THAT SHARD IS NOT IN YOUR BAG ANY MORE. PICK ANOTHER ONE FROM THE BAG FIRST'
+    await set(`const h = await m('/src/terrain/Hotbar.tsx'); h.sayInView(${JSON.stringify(LONG)})`)
+    await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}-view-line-mark.png`) })
+    await set(`const pad = (await m('/src/store/usePad.ts')).usePad; pad.getState().setOpen(false)
+      const h = await m('/src/terrain/Hotbar.tsx'); h.sayInView(${JSON.stringify(LONG)})`)
+    await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}-view-folded-line-mark.png`) })
+    await set(`const pad = (await m('/src/store/usePad.ts')).usePad; pad.getState().setOpen(true)
+      const h = await m('/src/terrain/Hotbar.tsx'); h.useViewLine.setState({ words: null })`)
+    // Back to MAIN (VIEW's lit button), HOSAKA still computing: its mark where v2 puts it.
     await set(`const vt = await m('/src/store/viewToggle.ts'); vt.pressView()`)
     await sleep(1500)
     await page.screenshot({ path: path.join(SHOTS, `${TAG}-${size.name}-main-hosaka-mark.png`) })

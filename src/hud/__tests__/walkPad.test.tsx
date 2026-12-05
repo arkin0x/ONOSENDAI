@@ -420,7 +420,8 @@ describe('JUMP and DOWN on the right (arkinox, 2026-11-10; owner, 2026-11-14, 20
     expect(rule('.walkside')).not.toContain('left:')
     // --air-raise: MAIN's lift for the ghost block's distance, 0 elsewhere (measured in airStripLayout.test.ts).
     expect(rule('.walkside')).toContain('bottom: calc(var(--walkside-bottom) + var(--walkside-lift) + var(--air-raise, 0px));')
-    expect(rule('.walkside')).toContain('width: var(--walkside-width);')
+    // --air-shift, --air-narrow: MAIN's 10px for the ghost block's distance under DOWN, and its corner on a very short screen.
+    expect(rule('.walkside')).toContain('width: calc(var(--walkside-width) + var(--air-shift, 0px) - var(--air-narrow, 0px));')
     expect(css).toContain('--walkside-bottom: 92px;')
     expect(rule('.touchpad')).toContain('bottom: 92px;')
     // The commit block is 14 + 70 = 84px tall (one 70px row since LOCAL / LIVE moved into the chain chip, the old
@@ -438,7 +439,7 @@ describe('JUMP and DOWN on the right (arkinox, 2026-11-10; owner, 2026-11-14, 20
     const down = last('.walkside .touchpad__key--down')
     expect(rule('.walkside .touchpad__key--jump,\n.walkside .touchpad__key--down')).toContain('border-radius: 50%;')
     expect(jump).toContain('left: 0;')
-    expect(jump).toContain('bottom: calc(var(--gravity-h) + var(--arc-gap) + var(--jump-rise));')
+    expect(jump).toContain('bottom: calc(var(--gravity-h) + var(--arc-gap) + var(--jump-rise) + var(--air-jump-up, 0px));')
     expect(down).toContain('right: 0;')
     expect(down).toContain('bottom: calc(var(--gravity-h) + var(--arc-gap));')
     expect(px('--jump-size')).toBeGreaterThanOrEqual(60)

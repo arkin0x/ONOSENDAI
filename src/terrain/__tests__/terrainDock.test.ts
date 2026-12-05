@@ -90,8 +90,9 @@ describe('the right thumb\'s column, left of JUMP and DOWN', () => {
     expect(rule('.app:has(.terrainview)')).toContain('--tools-bottom: calc(var(--dock-top) + 8px);')
   })
 
-  // The ghost block's distance by JUMP and DOWN (on the hotbar's row with room, else the gap under DOWN, else beside
-  // PLACE) is measured in a real browser at every size: src/hud/__tests__/airStripLayout.test.ts.
+  // The ghost block's distance by JUMP and DOWN (on the hotbar's row with room, else upright at the corner, else the gap
+  // under DOWN, else the gap under the compass) is measured in a real browser at every size:
+  // src/hud/__tests__/airStripLayout.test.ts.
 
   it('JUMP, DOWN and the stick keep v2\'s places (owner, 2026-12-03): the PR moves none of them', () => {
     const block = CSS.slice(CSS.indexOf("/* ---- MAIN's bottom, decluttered"))
@@ -108,8 +109,6 @@ describe('the right thumb\'s column, left of JUMP and DOWN', () => {
       '--walkside-bottom: 92px;',
       '--walkside-width: 122px;',
       '--walkside-lift: -4px;',
-      '--walkside-h: calc(var(--gravity-h) + var(--arc-gap) + var(--jump-rise) + var(--jump-size));',
-      // MAIN on a small phone on its side: smaller JUMP and DOWN, the same sum (airStripLayout.test.ts measures it).
       '--walkside-h: calc(var(--gravity-h) + var(--arc-gap) + var(--jump-rise) + var(--jump-size));',
       '--walkside-bottom: calc(92px + var(--terrain-lift));',
       '--walkside-lift: 0px;',

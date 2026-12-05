@@ -20,8 +20,8 @@
  * EXAMINE, PUT IN A CHEST and ARCHIVE. On a wide screen they sit on the row
  * itself; on a phone (under 520px) one ACTIONS button opens them under the
  * row (InventoryPanel useRowActions: one row's actions open at a time across
- * ITEMS). Never both. A tap on the row picks it for the bag's PLACE and
- * EQUIP n, or equips it straight into the slot the bag was opened for
+ * ITEMS). Never both. A tap on the row picks it for the bag's EQUIP and
+ * PLACE, or equips it straight into the slot the bag was opened for
  * (terrain/bagPlace.ts useBagRow); the game's own is never placed.
  *
  * Opening the list is looking at it: every card in it is seen (NEW, kept per
@@ -50,6 +50,8 @@ import { startPlaceBlueprint } from '../../lib/blueprint/place'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { useBagOpen } from '../../terrain/bagOpen'
 import { BAG_ARCHIVED, placeFromBag, useBagRow } from '../../terrain/bagPlace'
+import { BagPick } from '../../terrain/BagPick'
+import { TabStrip, type TabEntry } from '../ui/TabStrip'
 import { lendBagPanel } from '../../terrain/bagPanels'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -244,7 +246,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
     if (on) onArchive?.()
   }
   const game = isGameCard(card)
-  // What the bag's PLACE and EQUIP n act on (terrain/BagPick.tsx): never an archived card, never the game's own.
+  // What the bag's EQUIP and PLACE act on (terrain/BagPick.tsx): never an archived card, never the game's own.
   const slotEntry: HeldEntry | null = !card.archived && !game ? { kind: 'blueprint', id: card.rowKey, name } : null
   const bag = useBagRow('blueprints', card.rowKey, name, slotEntry, card.archived ? BAG_ARCHIVED : game ? BAG_GAME_CARD : undefined, focused)
   const thumb = itemChamfer(card, 'bp-items__thumb')
@@ -452,20 +454,20 @@ export function BagBlueprints(): JSX.Element {
     }
     return out
   }
-  const tabButton = (id: BlueprintsTab, label: string): JSX.Element => (
-    <button className={`tag tag--tap ${showing === id ? 'is-on' : ''}`} role="tab" aria-selected={showing === id} onClick={() => setTab(id)}>{label}</button>
-  )
+  // MINE, HELD, BUILT and ARCHIVED as tabs, each as wide as its words, as ITEMS' are (owner, 2026-12-05 evening:
+  // "MINE/HELD/BUILT/ARCHIVED need to be tabs to follow the ui pattern for the rest of this modal").
+  const lists: Array<TabEntry<BlueprintsTab>> = [
+    { id: 'mine', label: 'MINE', count: by.mine.length },
+    { id: 'held', label: 'HELD', count: by.held.length },
+    { id: 'built', label: 'BUILT', count: toys.length + by.built.length },
+    ...(by.archived.length > 0 ? [{ id: 'archived' as const, label: 'ARCHIVED', count: by.archived.length }] : []),
+  ]
   return (
     <div className="bagitems bagitems--blueprints items-modal items-modal--blueprints" aria-label="Blueprints">
-      <div className="held__views">
-        <span className="held__tabs" role="tablist">
-          {tabButton('mine', `MINE ${by.mine.length}`)}
-          {tabButton('held', `HELD ${by.held.length}`)}
-          {tabButton('built', `BUILT ${toys.length + by.built.length}`)}
-          {by.archived.length > 0 && tabButton('archived', `ARCHIVED ${by.archived.length}`)}
-        </span>
-      </div>
-      <div className="items-modal__scroll">
+      <TabStrip tabs={lists} value={showing} onChange={setTab} label="Blueprints to show" idBase="bp-lists" className="items-modal__views" fit />
+      {/* EQUIP and PLACE for the row picked, right over the rows. */}
+      <BagPick tab="blueprints" shown={(key) => by[showing].some((l) => l.card.rowKey === key)} />
+      <div className="items-modal__scroll" id="bp-lists-panel" role="tabpanel" aria-labelledby={`bp-lists-tab-${showing}`}>
         {showing === 'built' ? (
           <>
             {toys.length > 0 && <span className="legend__label">WAITING TO BE TAKEN</span>}

@@ -120,7 +120,7 @@ describe('a shard dropped on a slot', () => {
       expect(inv.slot).toBe(6)
       expect(useBagOpen.getState().lastFill).toBe('shards')
       // The bag opened by hand (not for a slot): its line is the plain one, and nothing was picked by the drop.
-      expect(m.says('Tap a shard to place or equip it.')).toBe(true)
+      expect(m.says('to place or equip it')).toBe(false)
       expect(useBagOpen.getState().pick).toBeNull()
     } finally { await m.unmount() }
   })
@@ -163,8 +163,8 @@ describe('a shard dropped on a slot', () => {
   })
 })
 
-describe('RESOURCES dropped on a slot', () => {
-  it('a block goes into that slot, chosen, RESOURCES remembered; on the Compiler\'s slot it is refused and said', async () => {
+describe('MINING\'s blocks dropped on a slot', () => {
+  it('a block goes into that slot, chosen, MINING remembered; on the Compiler\'s slot it is refused and said', async () => {
     useTerrain.setState({ inventory: bar([COMPILER_ID, 5], { compiler: 'made', slot: 1 } as Partial<Inventory>) })
     const m = await mount(createElement(InventorySheet))
     try {

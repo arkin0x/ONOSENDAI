@@ -14369,7 +14369,7 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
   text-shadow: 0 1px 2px #000, 0 0 4px #000, 0 0 8px rgba(0, 0, 0, 0.8);
   pointer-events: none;
 }
-/* RESOURCES under the ITEMS grids (ResourcesSection.tsx; owner, 2026-11-30):
+/* MINING under the ITEMS grids (ResourcesSection.tsx; owner, 2026-11-30):
    what you carry in TERRAIN, in the same well and tiles, eight across, the
    last row filled out with blank slots so the well keeps its shape. The
    count sits by the cut corner, never over its outline, white; the picked
@@ -14389,7 +14389,7 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
   text-shadow: 0 1px 2px #000;
 }
 .items-res__head > svg { color: var(--terrain); flex: none; }
-/* RESOURCES' heading opens the bag on RESOURCES (hud/ResourcesSection.tsx), as each tile does. */
+/* MINING's heading opens the bag on MINING (hud/ResourcesSection.tsx), as each tile does. */
 .items-res__open { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; }
 .items-res__open > svg { color: var(--terrain); flex: none; }
 .items-res__open:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
@@ -14499,6 +14499,10 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 }
 /* OTHER LOOT's kinds, in the modal's cyan. */
 .items-modal__kinds { --tab-accent: 0, 229, 255; }
+/* The BAG's sub-tabs (TabStrip `fit`: OTHER LOOT's kinds, KEY ITEMS' MINE and FEED, BLUEPRINTS' lists; owner,
+   2026-12-05 evening: "can the tab just be the width it needs to be to show its text instead of spanning the whole
+   width?"): each only as wide as its words, a little shorter than the bag's own tabs, never stretched across the row. */
+.tabstrip--fit .tabstrip__tab { flex: 0 0 auto; height: 36px; padding: 0 10px 0 calc(10px + 0.16em); }
 /* FEED: who listed it, their picture and name one tap to their profile; NOT FOUND in the warning colour. */
 /* "listed by" and the lister side by side, the lister's name cut first, so a narrow card (OPENS WITH in a door's card) never hides it behind an ellipsis. */
 .items-feed__src { display: flex; align-items: center; gap: 0.6ch; min-width: 0; }
@@ -15874,7 +15878,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 }
 /* The bag keeps one height whatever it holds, so its title and ✕ never move as blocks or people come and go; the body scrolls. */
 .terrain-sheet__card--bag { height: min(680px, 100%); }
-/* The bag's tabs (terrain/TerrainView.tsx BAG_TABS): RESOURCES | SHARDS | ITEMS | BLUEPRINTS | MAKE (owner,
+/* The bag's tabs (terrain/TerrainView.tsx BAG_TABS): MINING | BLUEPRINTS | SHARDS | ITEMS | MAKE (owner,
    2026-12-05; unified BAG plan, PR 5 and PR 6), 44px, one row under the title line, each word whole on a 360px phone;
    CREW and ADVANCED are icon tabs on the title line. The card keeps its height whichever is shown. */
 /* Five worded tabs since MAKE joined (unified BAG plan, PR 6): each as wide as its word and the room left shared out,
@@ -16191,13 +16195,22 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .bagitems__chiprow { flex-direction: row; align-items: center; }
 .bagitems__chiprow > .bagshards__chips { flex: 1 1 auto; min-width: 0; }
 .bagitems__session { flex: none; align-self: center; }
+/* Rows fade out as they scroll up under what stands over them, but only in the top 8px, which nothing at rest stands in
+   (padding): the first line of the list, KEY ITEMS' MAY UNLOCK DOORS OR CHESTS or a row's top, is never faded (owner,
+   2026-12-05 evening: "the text under MINE and FEED is faded on top - need to remove the fade"). */
 .bagitems .items-modal__scroll {
   margin-right: -10px;
-  padding: 2px 10px 4px 0;
+  padding: 8px 10px 4px 0;
   overscroll-behavior: contain;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 8px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 8px);
 }
+/* KEY ITEMS' line over its rows: white, as every word in the bag is. */
+.items-modal__lead { margin: 0; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #fff; }
+/* A row's picture stands off the row's left line by the row's own inner padding (owner, 2026-12-05 evening: "the left
+   side of the item picture is touching the left side of the row line"; "blueprints tab - the preview image needs a
+   left padding"): ITEMS' rows and BLUEPRINTS' rows alike. */
+.bagitems .held__list > .held__row { padding-left: 8px; }
 /* White names, as every word in the bag is (owner: white text); the line under a name in the bag's pale white. */
 .bagitems .item__name { color: #fff; }
 .bagitems .item__meta { color: rgba(230, 251, 255, 0.82); }
@@ -16272,9 +16285,9 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
     -webkit-mask-image: none;
     mask-image: none;
   }
-  /* The line (what is picked, PLACE and EQUIP n) stays at the top of what scrolls, under the tabs, on the card's fill
+  /* The line (EQUIP and PLACE) stays at the top of what scrolls, under the tabs, on the card's fill
      (twice over, so rows passing under it do not show through VIEW's lighter fill; review of #1145). */
-  .terrain-sheet__body > .terrain-sheet__sub.bagpick {
+  .terrain-sheet__body .terrain-sheet__sub.bagpick {
     position: sticky;
     top: 0;
     z-index: 5;
@@ -16302,11 +16315,11 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   .bagitems .bp-row { grid-template-columns: var(--chamfer-size, 80px) minmax(0, 1fr) auto; }
   .bagitems .bp-row > .bp-items__acts { grid-column: 3; grid-row: 1 / span 2; align-self: end; max-width: 260px; }
   /* ITEMS' rows close up to the 80px picture and a pixel of air, so two show under the line at 360 tall. */
-  .bagitems .items-modal .held__list > .held__row, .bagitems .held__list > .held__row { padding: 1px 0; }
+  .bagitems .items-modal .held__list > .held__row, .bagitems .held__list > .held__row { padding-top: 1px; padding-bottom: 1px; }
 }
 
-/* ---- The line over the bag's list (terrain/BagPick.tsx): its words, or what is picked with PLACE and EQUIP n side by
-   side. One height whatever it holds, so nothing under it moves. ---- */
+/* ---- The line over the bag's list (terrain/BagPick.tsx): EQUIP and PLACE side by side, or a refusal's words. One
+   height whatever it holds, so nothing under it moves; on FEED only its place, empty. ---- */
 .terrain-sheet__sub.bagpick {
   flex: none;
   display: flex;
@@ -16316,13 +16329,31 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   margin: 2px 0 8px;
   overflow: hidden;
 }
+/* FEED has no line and keeps no room for one: a refusal from there floats over the top of the list for its moment, on
+   the card's fill, and nothing under it moves. The holder is no height at all and adds no gap. */
+.bagpick-feed { position: relative; z-index: 6; height: 0; margin: 0; overflow: visible; }
+.bagitems__kind > .bagpick-feed, .bagitems > .bagpick-feed { margin-top: 0; }
+.bagpick-feed__words {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 8px 10px;
+  line-height: 17px;
+  color: #fff;
+  background: var(--terrain-fill, #04121a);
+  box-shadow: 0 0 0 1px rgba(124, 255, 196, 0.35);
+}
 /* Two lines kept for the words (36px holds two of 12px at 17px), so a refusal wraps rather than being cut off. */
 .bagpick__words { flex: 1 1 auto; min-width: 0; line-height: 17px; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 /* Something that cannot be placed: its name over why, one line each. */
 .bagpick__stack { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; line-height: 17px; }
 .bagpick__why { min-width: 0; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bagpick__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; letter-spacing: 0.04em; color: #fff; }
-.bagpick__acts { flex: none; display: flex; gap: 6px; }
+.bagpick__acts { flex: none; display: flex; gap: 6px; margin-left: auto; }
+/* Nothing picked, or nothing that can go: EQUIP and PLACE stand off, dim, their tooltip saying why. */
+.bagpick__btn:disabled { cursor: default; }
+.bagpick__place:disabled { --border-c: rgba(124, 255, 196, 0.35); --fill: rgba(124, 255, 196, 0.04); color: rgba(124, 255, 196, 0.5); }
 .bagpick__btn {
   --chamfer: 6px;
   display: inline-flex;
@@ -16340,11 +16371,12 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   white-space: nowrap;
   cursor: pointer;
 }
-/* PLACE in the bag's mint, solid; EQUIP keeps the hotbar's amber (.toslot), so the two read apart at a glance. */
+/* EQUIP keeps the hotbar's amber (.toslot) and stands left of PLACE, in the bag's mint, solid, so the two read apart at
+   a glance (owner, 2026-12-05 evening). PLACE has no pin: its word is enough. */
 .bagpick__place { --border-c: #7cffc4; --fill: rgba(124, 255, 196, 0.16); color: #7cffc4; }
 .bagpick__place:focus-visible, .bagpick__equip:focus-visible { --border-w: 2px; --border-c: #fff; }
 @media (hover: hover) and (pointer: fine) {
-  .bagpick__place:hover { --fill: rgba(124, 255, 196, 0.26); }
+  .bagpick__place:not(:disabled):hover { --fill: rgba(124, 255, 196, 0.26); }
 }
 .bagpick__equip.toslot { min-height: 34px; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; }
 
@@ -17205,6 +17237,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 
 /* A message in a list: the folded letter with its seal, whole until read. */
 .letterthumb__paper { position: relative; display: block; }
+/* A message's row picture (hud/MessageThumb.tsx): the world's sealed letter in its glyph ring, filling the frame. */
+.messagethumb__pic { display: block; width: 100%; height: 100%; pointer-events: none; }
 .letterthumb__paper > svg { display: block; overflow: visible; }
 /* The world's letter (lib/hiddenLook): the paper #0b1824, its edge and its flap one outline, bright until read and steel after. */
 .letterthumb__sheet { fill: #0b1824; stroke: #c8f5ff; stroke-width: 3; }
@@ -17541,7 +17575,57 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-kind--quarry .chamfer { --chamfer-line: rgba(255, 154, 60, 0.7); }
 .terrain-kind--quarry.is-out { color: rgba(255, 255, 255, 0.4); cursor: default; }
 .terrain-kind--quarry.is-out .chamfer { --chamfer-line: rgba(255, 255, 255, 0.2); }
-.terrain-sheet__grid--tools { margin-bottom: 10px; }
+.terrain-sheet__grid--tools { margin-bottom: 14px; }
+/* The Compiler's tile in MINING's TOOLS: the orange its slot wears, the hammer drawn in it. */
+.terrain-kind--compiler { color: #ffb36b; }
+.terrain-kind--compiler .chamfer { --chamfer-line: rgba(255, 154, 60, 0.7); }
+.terrain-kind--compiler.is-on .chamfer { --chamfer-line: #ff9a3c; }
+.terrain-kind__tool { filter: drop-shadow(0 0 4px rgba(255, 140, 40, 0.8)); }
+/* MINING's TOOLS and BLOCKS (terrain/TerrainView.tsx BagSection): a small spaced word in white and a thin mint line
+   running on to the card's edge, as a drafting sheet's section marks; a refusal for a moment at its end, in white, in
+   the heading's own height, so the tiles under it never move. */
+.bagsection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 22px;
+  margin: 2px 0 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--terrain, #7cffc4);
+}
+.bagsection__word { flex: none; color: #fff; }
+.bagsection__rule { flex: 1 1 auto; min-width: 16px; height: 1px; background: linear-gradient(90deg, rgba(124, 255, 196, 0.55), rgba(124, 255, 196, 0.08)); }
+.bagsection__status { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; letter-spacing: 0.02em; font-size: 11px; color: #fff; }
+.bagsection__status:empty { display: none; }
+
+/* A hotbar slot that just took something (terrain/SlotPulse.tsx): the slot's own chamfered shape as a line that starts
+   larger and draws in onto the slot, fading to nothing as it goes (owner, 2026-12-05 evening). Fixed over the slot, a
+   transform and an opacity only: nothing moves and nothing takes a tap. With reduced motion it stays at the slot and
+   fades. The line is the house chamfer's ring (hud/ui/chamfer.css), its cut the slot's; the glow is on the outer box,
+   as a drop-shadow, since the ring's clip would cut a shadow of its own. */
+.slotpulse {
+  position: fixed;
+  z-index: 280;
+  pointer-events: none;
+  transform-origin: 50% 50%;
+  filter: drop-shadow(0 0 5px rgba(124, 255, 196, 0.7));
+  animation: slotpulse 400ms cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+.slotpulse__line { display: block; width: 100%; height: 100%; --border-w: 2px; --border-c: #7cffc4; --fill: transparent; }
+@keyframes slotpulse {
+  from { transform: scale(1.7); opacity: 1; }
+  to { transform: scale(1); opacity: 0; }
+}
+.slotpulse--still { animation: slotpulse-still 160ms linear forwards; }
+@keyframes slotpulse-still {
+  from { opacity: 0.9; }
+  to { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .slotpulse { animation: slotpulse-still 160ms linear forwards; }
+}
 /* The charge carried (terrain/HeldCharge.tsx): in the carried block's own box (.terrain-held, which places it, sizes it
    and hides it), on a canvas VIEW_SHARE boxes across centred on that box, so the tilted Tri-Pack fills the block's
    footprint. It sways with a walk and dips when one is placed on the block's own steps and timing, in 2D so the canvas

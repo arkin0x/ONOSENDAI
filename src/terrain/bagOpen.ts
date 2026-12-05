@@ -3,22 +3,22 @@
  * to (owner, 2026-12-05: "tapping an empty hotbar slot should open the bag to pick something to put into it"; "I want
  * the Bag modal to replace the BUILD overlay. You should be able to see all of the things you have").
  *
- * The BAG button and I open it on RESOURCES, as ever. A tap on an empty hotbar slot chooses that slot and opens the
- * bag for it (`forSlot`): on the tab last used to fill a slot, else RESOURCES, the line over the tiles naming the slot.
+ * The BAG button and I open it on MINING (its id is 'resources'), as ever. A tap on an empty hotbar slot chooses that
+ * slot and opens the bag for it (`forSlot`): on the tab last used to fill a slot, else MINING.
  * The menu's ITEMS buttons and tiles open it on ITEMS (a chip, a row) or BLUEPRINTS (terrain/openBag.ts openBagOn).
  *
  * What a tap on a tile does follows why the bag was opened (unified BAG plan, decision 1, ruled A):
  * - opened for an empty slot: a tap EQUIPs into that slot and the bag stays open;
- * - opened any other way: a tap picks the tile (`pick`) and the line over the tiles shows its PLACE and EQUIP n side
- *   by side (terrain/BagPick.tsx). Blocks only ever EQUIP: they are placed one at a time in MAIN.
+ * - opened any other way: a tap picks the tile (`pick`) and the line over the tiles has its EQUIP and PLACE side by
+ *   side (terrain/BagPick.tsx). Blocks only ever EQUIP: they are placed one at a time in MAIN.
  *
  * PLACE from the bag closes it and lines the thing up as its own PLACE always has (terrain/bagPlace.ts); `returnTo`
  * keeps the tab it came from with its search, folder and chips (`BagView`), so DONE or CANCEL brings the bag back as
  * it was (hud/stash.ts). A tab, search and chips are only memory for the page: nothing here is written anywhere, so switching
  * identity never loses or mixes anything (the things themselves are read from their own per-npub stores).
  *
- * A slot that would not take what was tapped (a tool's slot, the hotbar still loading) says why in that same line for
- * a moment (`refusal`): only those words, never the other messages of the line under the cross.
+ * A slot that would not take what was tapped (a tool's slot, the hotbar still loading) says why in that same line (on
+ * MINING, its heading) for a moment (`refusal`): only those words, never the other messages of the line under the cross.
  *
  * Opened from the menu, closing it by hand (✕, Esc, I, a tap outside) opens the menu again (`menuBack`), as the old
  * ITEMS windows went back to it; a placement or anything else closing it does not.
@@ -39,7 +39,7 @@ export type BagTab = 'resources' | 'shards' | 'items' | 'blueprints' | 'make' | 
 /** The tabs that fill a slot. */
 export type FillTab = Extract<BagTab, 'resources' | 'shards' | 'items' | 'blueprints'>
 
-/** ITEMS' two chips: what was taken from chests, and the key items. */
+/** ITEMS' two chips: the key items (first, and where ITEMS opens), and what was taken from chests. */
 export type ItemsChip = 'loot' | 'keys'
 
 /** BLUEPRINTS' lists. */
@@ -51,7 +51,7 @@ export type ShardsSource = 'mine' | 'feed'
 /** A tab a placement can start from, and so come back to: the tabs that fill a slot, and MAKE. */
 export type PlaceTab = FillTab | 'make'
 
-/** A tile or row picked (not for a slot): what PLACE and EQUIP n act on, or why it cannot be placed. */
+/** A tile or row picked (not for a slot): what EQUIP and PLACE act on, or why it cannot be placed. */
 export interface BagPick {
   tab: FillTab
   /** Its key in the list (a shard's id, an item's id, a blueprint's row key). */
@@ -100,7 +100,7 @@ interface BagOpen {
   source: ShardsSource
   /** A row the menu's tile was tapped for: lit, scrolled to and picked once, then forgotten. */
   focus: string | null
-  /** What is picked, for PLACE and EQUIP n; null for nothing. */
+  /** What is picked, for EQUIP and PLACE; null for nothing. */
   pick: BagPick | null
   /** Why the last tap did not go in a slot, for a moment; null otherwise. */
   refusal: string | null
@@ -117,7 +117,7 @@ interface BagOpen {
 const PLAIN = { forSlot: false, focus: null, pick: null, refusal: null, menuBack: false } as const
 
 export const useBagOpen = create<BagOpen>(() => ({
-  tab: 'resources', lastFill: null, query: '', folder: null, itemsChip: 'loot', blueprintsList: null, source: 'mine', returnTo: null, scroll: 0, order: null, ...PLAIN,
+  tab: 'resources', lastFill: null, query: '', folder: null, itemsChip: 'keys', blueprintsList: null, source: 'mine', returnTo: null, scroll: 0, order: null, ...PLAIN,
 }))
 
 /** How long a refusal stays in the line. */
@@ -137,7 +137,7 @@ export function setBagPickOnly(on: boolean): void {
   if (on && useBagOpen.getState().forSlot) useBagOpen.setState({ forSlot: false, pick: null })
 }
 
-/** The next opening is for an empty slot (the caller has chosen it): on the tab last used to fill one, else RESOURCES. The caller opens the bag. */
+/** The next opening is for an empty slot (the caller has chosen it): on the tab last used to fill one, else MINING. The caller opens the bag. */
 export function aimBagAtEmpty(): void {
   useBagOpen.setState((s) => ({ tab: s.lastFill ?? 'resources', forSlot: !pickOnly, pick: null, focus: null }))
 }
@@ -206,12 +206,12 @@ export function showSource(source: ShardsSource): void {
 }
 
 /**
- * The bag closed: the next opening is a plain one on RESOURCES, and SHARDS' search and folder and ITEMS' and
+ * The bag closed: the next opening is a plain one on MINING, and SHARDS' search and folder and ITEMS' and
  * BLUEPRINTS' chips are cleared. A placement from it under way has its own copy of them (`returnTo`).
  */
 export function bagClosed(): void {
   clearTimeout(refusalTimer)
-  useBagOpen.setState({ tab: 'resources', query: '', folder: null, itemsChip: 'loot', blueprintsList: null, source: 'mine', scroll: 0, order: null, ...PLAIN })
+  useBagOpen.setState({ tab: 'resources', query: '', folder: null, itemsChip: 'keys', blueprintsList: null, source: 'mine', scroll: 0, order: null, ...PLAIN })
 }
 
 /** How the bag comes back after a placement, lent by terrain/openBag.ts (which has TERRAIN's store); none until it loads. */

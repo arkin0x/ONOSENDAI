@@ -156,4 +156,32 @@ describe('BUILD SOMETHING through the bag', () => {
     emptySlotTapped()
     expect(useBagOpen.getState().forSlot).toBe(true)
   })
+
+  it('the shard still in OTHER LOOT: ITEMS opens on OTHER LOOT, no tap on its chip; KEY ITEMS chosen after stays (review of #1156)', async () => {
+    await import('../buildRoute')
+    useWorkshop.setState({ shards: [], currentId: null })
+    T().start({ at: 'choice' })
+    T().choose('build')
+    expect(id()).toBe('build-place')
+    // The bag opened on another tab, then ITEMS tapped: OTHER LOOT at once, the step on to ACTIONS.
+    useTerrain.setState({ sheet: true })
+    showTab('shards')
+    showTab('items')
+    expect(useBagOpen.getState().itemsChip).toBe('loot')
+    at('actions')
+    // KEY ITEMS chosen by hand is left alone, and the step points back at OTHER LOOT.
+    useBagOpen.setState({ itemsChip: 'keys' })
+    expect(useBagOpen.getState().itemsChip).toBe('keys')
+    at('keys')
+    // Shut and opened again on ITEMS: OTHER LOOT again.
+    useTerrain.setState({ sheet: false })
+    useTerrain.setState({ sheet: true })
+    expect(useBagOpen.getState().itemsChip).toBe('loot')
+    // With a shard of yours in the workshop already, ITEMS is not steered.
+    useWorkshop.setState({ shards: [model('basilica-hedge-tee')] })
+    useBagOpen.setState({ itemsChip: 'keys' })
+    showTab('shards')
+    showTab('items')
+    expect(useBagOpen.getState().itemsChip).toBe('keys')
+  })
 })

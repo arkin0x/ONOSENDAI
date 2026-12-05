@@ -1,5 +1,5 @@
 /**
- * ResourcesSection.tsx: RESOURCES in ITEMS, what you carry in TERRAIN (owner,
+ * ResourcesSection.tsx: MINING in ITEMS (once called RESOURCES), what you carry in TERRAIN (owner,
  * 2026-11-30: "Can we add a resources section to the items panel in the menu
  * that shows the blocks that you've mined in terrain mode? People are
  * confused that there's two different inventories, and I think they're
@@ -9,7 +9,7 @@
  * `inventory`), read here and never changed: the Compiler, the Quarry
  * Charges, then every block kind you hold with its count, in the bag's order
  * (by DECK id) and with the bag's swatches (terrain/Swatch.tsx). A preview:
- * a tap on a tile, or on the heading, opens the BAG on RESOURCES, where they
+ * a tap on a tile, or on the heading, opens the BAG on MINING, where they
  * are equipped (unified BAG plan, PR 5: the lists live only in the bag).
  *
  * It follows the store, so a mine, a place, a compile or a synced record
@@ -39,8 +39,8 @@ import { NO_CHARGES, fieldLoaded, terrainSession, useTerrain } from '../store/us
 import { openBagOn } from '../terrain/openBag'
 import { Chamfer } from './ui/Chamfer'
 
-/** The section's title. */
-export const RESOURCES_LABEL = 'RESOURCES'
+/** The section's title: the bag's tab it opens (owner, 2026-12-05 evening: "RESOURCES should be renamed MINING"). */
+export const RESOURCES_LABEL = 'MINING'
 /** Nothing carried yet. */
 export const NO_RESOURCES = 'No blocks yet. Mine in TERRAIN.'
 /** Tiles across the well; blank slots fill out the last row. */
@@ -107,7 +107,7 @@ function ResourceTile({ r }: { r: Resource }): JSX.Element {
       className={`items-tile items-res__tile${r.out ? ' is-out' : ''}`}
       data-res={r.key}
       onClick={() => openBagOn('resources')}
-      aria-label={`${label}: open RESOURCES in your bag`}
+      aria-label={`${label}: open MINING in your bag`}
       title={r.note}
     >
       <Chamfer size={40}>
@@ -134,7 +134,7 @@ export function ResourcesSection(): JSX.Element {
   return (
     <div className="items-res" data-section="resources">
       <h3 className="items-res__head">
-        <button type="button" className="items-res__open" onClick={() => openBagOn('resources')} title="Open RESOURCES in your bag"><Pickaxe size={12} strokeWidth={2.5} aria-hidden />{RESOURCES_LABEL}</button>
+        <button type="button" className="items-res__open" onClick={() => openBagOn('resources')} title="Open MINING in your bag"><Pickaxe size={12} strokeWidth={2.5} aria-hidden />{RESOURCES_LABEL}</button>
       </h3>
       <div className={`items-grid items-res__grid${empty ? ' is-empty' : ''}`} role="group" aria-label="What you carry">
         {list.map((r) => <ResourceTile key={r.key} r={r} />)}

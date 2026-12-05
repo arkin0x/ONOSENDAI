@@ -13,7 +13,7 @@ import { HeldFace } from './SlotStrip'
 import { Swatch } from './Swatch'
 import { useBagDrag, type BagLoad } from './bagDrag'
 
-/** The ghost's size, CSS pixels: the RESOURCES tiles' picture. */
+/** The ghost's size, CSS pixels: the MINING tiles' picture. */
 export const GHOST_PX = 64
 /** How far over a finger the ghost's middle stands, CSS pixels: its bottom edge clears the fingertip and a slot under it. */
 export const GHOST_LIFT_TOUCH_PX = 66

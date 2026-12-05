@@ -116,8 +116,8 @@ describe('the ITEMS panel', () => {
     const m = await mount(createElement(InventoryPanel))
     // Beside the house EXPLAIN toggle and the grids' tiles (itemsGrid.test): OTHER LOOT on the left, KEY ITEMS on the right (owner, 2026-11-26).
     const buttons = m.all().filter((h) => h.type === 'button' && h.props['data-tile'] === undefined).map(textOf)
-    // RESOURCES' heading under them is a button too, opening the bag on RESOURCES (itemsResources.test).
-    expect(buttons.filter((b) => !/^EXPLAIN|^HIDE|^RESOURCES$/i.test(b))).toEqual(['OTHER LOOT · 1', 'KEY ITEMS · 2', 'BLUEPRINTS · 0'])
+    // MINING's heading under them is a button too, opening the bag on MINING (itemsResources.test).
+    expect(buttons.filter((b) => !/^EXPLAIN|^HIDE|^MINING$/i.test(b))).toEqual(['OTHER LOOT · 1', 'KEY ITEMS · 2', 'BLUEPRINTS · 0'])
     expect(m.all().filter((h) => h.type === 'li')).toHaveLength(0)
     expect(m.all().filter((h) => h.type === 'input' || h.type === 'form')).toHaveLength(0)
     expect(m.says('Silver Key')).toBe(false)
@@ -164,7 +164,8 @@ describe('KEY ITEMS and OTHER LOOT in the bag', () => {
     expect(rowsOf(m.all(), false)).toHaveLength(0)
     expect(rowsOf(m.all(), true).map((r) => textOf(r))).toEqual([expect.stringContaining('Silver Key'), expect.stringContaining('Gold Key')])
     expect(m.says('A note')).toBe(false)
-    expect(m.all().filter((h) => cls(h) === 'legend__label').map(textOf)).toEqual([KEY_ITEMS_NOTE])
+    // Its line over the rows, white and never faded (items-modal__lead; owner, 2026-12-05 evening).
+    expect(m.all().filter((h) => cls(h) === 'items-modal__lead').map(textOf)).toEqual([KEY_ITEMS_NOTE])
     expect(m.buttons(/^PASTE$/)).toHaveLength(1)
     expect(m.buttons(/^CLEAR ALL$/)).toHaveLength(0)
     expect(m.buttons(/^MINE 2$/)).toHaveLength(1)
@@ -435,15 +436,16 @@ describe('the tutorial', () => {
 })
 
 describe('leaving the bag for the world', () => {
-  it('a row tapped shows its PLACE and EQUIP over the list; a PLACE that lines up closes the bag, so the scene is in view', async () => {
+  it('a row tapped shows its EQUIP and PLACE over the list; a PLACE that lines up closes the bag, so the scene is in view', async () => {
     const { restore } = seed()
     useShards.setState({ pending: null, deployStatus: 'idle' })
     const m = await openKind(KEY_ITEMS_LABEL)
     expect(stackedOpen()).toBe(1)
-    expect(m.says('Tap an item to place or equip it.')).toBe(true)
+    expect(m.says('Tap an item')).toBe(false)
     await tapRow(rowsOf(m.all(), true)[0])
     expect(m.buttons(/^PLACE$/)).toHaveLength(1)
-    expect(m.buttons(/^EQUIP \d$/)).toHaveLength(1)
+    expect(m.buttons(/^PLACE$/)[0]!.props.disabled).toBe(false)
+    expect(m.buttons(/^EQUIP$/)).toHaveLength(1)
     await m.press(/^PLACE$/)
     expect(useShards.getState().pending).not.toBeNull()
     expect(useTerrain.getState().sheet).toBe(false)

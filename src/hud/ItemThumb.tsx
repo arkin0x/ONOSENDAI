@@ -16,9 +16,13 @@
  *   (LetterSeal LetterThumb; owner, 2026-11-26).
  * - Hidden audio handed its file (`audio`) shows its waveform (WaveBars
  *   WaveThumb; direction 7, Voice line).
- * - Everything else (a coin, DNA, a seed, a chest, a message or a sound with
- *   neither) shows its kind's lucide icon, large and centred, in its kind's
- *   colour.
+ * - A message that is not a coin, where the caller asks for it (`picture`:
+ *   ITEMS' rows, a chest's contents, the menu's grid), shows what a message
+ *   looks like in the world, the sealed letter in its glyph ring, the same
+ *   picture for every one (MessageThumb; owner, 2026-12-05 evening);
+ *   elsewhere (MAKE's tiles) its line icon, as its neighbours have.
+ * - Everything else (a coin, DNA, a seed, a chest, a sound with no file)
+ *   shows its kind's lucide icon, large and centred, in its kind's colour.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -32,6 +36,7 @@ import { ShardThumb, scrollRootOf, watchNear } from './ShardThumb'
 import { Chamfer, THUMB_PX } from './ui/Chamfer'
 import { LetterThumb } from './LetterSeal'
 import { WaveThumb } from './WaveBars'
+import { MessageThumb } from './MessageThumb'
 
 /** How big a kind's icon is drawn inside the frame: big enough to read as the picture, with air around it. */
 export const THUMB_ICON_PX = 36
@@ -56,6 +61,8 @@ interface Props {
   letter?: { colour: string; initial: string; broken: boolean }
   /** For hidden audio: the file, drawn as its waveform. */
   audio?: { hash: string }
+  /** For a message that is not a coin: the world's sealed letter as a picture, rather than the line icon. */
+  picture?: boolean
 }
 
 function ModelThumb({ model, size, fallback }: { model: ItemModelRef; size: number; fallback: JSX.Element }): JSX.Element {
@@ -77,9 +84,11 @@ function NearModelThumb({ model, size, fallback }: { model: ItemModelRef; size: 
   return <span ref={box} className="itemthumb__wait">{fallback}</span>
 }
 
-export function ItemThumb({ type, coin = false, shard, image, model, size = THUMB_PX, lazy = false, letter, audio }: Props): JSX.Element {
+export function ItemThumb({ type, coin = false, shard, image, model, size = THUMB_PX, lazy = false, letter, audio, picture = false }: Props): JSX.Element {
   if (type === 'message' && !coin && letter) return <LetterThumb colour={letter.colour} initial={letter.initial} broken={letter.broken} size={size} />
   if (type === 'audio' && audio?.hash) return <WaveThumb audio={audio} size={size} />
+  // A message (not a coin) where its picture is asked for: the world's sealed letter, the same picture for every one.
+  if (type === 'message' && !coin && picture) return <MessageThumb size={size} />
   const kind = coin ? 'cashu' : type
   const icon = <ItemIcon className={`itemthumb__icon itemthumb__icon--${kind}`} type={type} coin={coin} size={Math.round(size * (THUMB_ICON_PX / THUMB_PX))} strokeWidth={1.75} />
   const own = image && isPictureUri(image) ? <img className="itemthumb__pic" src={image} alt="" width={size} height={size} draggable={false} /> : null

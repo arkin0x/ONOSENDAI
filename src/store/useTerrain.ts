@@ -88,6 +88,7 @@ import { noteDug, stayWallFor } from '../terrain/stayLock'
 import { loadedInventory, noteInventory, nudgeInventory, onInventoryMerged, syncedInventory } from './inventorySync'
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
+import { pulseSlot } from '../terrain/slotPulse'
 
 /** The first-visit hint's steps: mine one, place one, open the inventory; then done. */
 export const HINT_DONE = 3
@@ -743,6 +744,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // A typed thing in that slot leaves the bar (it stays where it is kept): saveInventory settles the typed list.
     saveInventory({ ...inv, hotbar, slot: at })
     count('picked')
+    // The slot's outline closes in on it (terrain/slotPulse.ts): where it went, in place of words saying so.
+    pulseSlot(at)
   },
 
   toSlot: (entry, slot) => {
@@ -758,6 +761,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (next === inv) return false
     saveInventory(next)
     count('picked')
+    pulseSlot(at)
     return true
   },
 
@@ -1078,7 +1082,7 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
     nextSeq: 1, db: null, version: 0, ready: Promise.resolve(), kept: 'loading',
   }
   // Another identity's field (or the first): the inventory in memory starts empty before the read, so the identity
-  // before's counts never show for this one, in the bag or in ITEMS' RESOURCES, even when the read fails ('memory').
+  // before's counts never show for this one, in the bag or in ITEMS' MINING, even when the read fails ('memory').
   // The same identity's new field (another plane, far away) keeps it: with no storage it is this visit's only copy.
   if (terrainSession?.owner !== owner) useTerrain.setState({ inventory: emptyInventory() })
   s.ready = (async () => {

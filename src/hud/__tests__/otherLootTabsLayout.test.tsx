@@ -2,7 +2,7 @@
  * otherLootTabsLayout.test.tsx - OTHER LOOT's tabs (owner, 2026-12-05) measured in a real browser: OTHER LOOT in the
  * BAG's ITEMS tab (unified BAG plan, PR 5: the window went into the bag), with the app's own stylesheet, in headless
  * Chromium at 320x700, 360x800, 412x915 and 1280x800, holding every kind of loot so the strip has more tabs than a
- * phone fits. Each tab is 44px tall or more, on one line (the strip scrolls sideways, never wraps), inside the card,
+ * phone fits. Each tab is 36px tall or more (the bag's sub-tabs, each as wide as its words), on one line (the strip scrolls sideways, never wraps), inside the card,
  * under the bag's title line and its chips; at 320 and 360 the strip has more than it shows and the edge with more
  * fades out; a tab's words are white enough to read; and the tabs stand exactly where they stood whichever is chosen.
  * Nothing is fetched: the page is set from a string.
@@ -201,9 +201,14 @@ async function stripPlaces(width: number): Promise<Array<{ chosen: string; place
 it('ALL is the very list v2 drew before the tabs, row for row', () => {
   const before = listIn(V2_MARKUP)
   expect((before.match(/data-actions-row=/g) ?? []).length).toBe(11)
-  // The one thing the bag adds to a row: it is a button for the keyboard (role, pressed when picked, tabindex), so
-  // Enter or Space picks it.
-  expect(listIn(mixMarkup).replace(/ role="button" aria-pressed="(true|false)" tabindex="0"/g, '')).toBe(before)
+  // The things the bag adds to a row: it is a button for the keyboard (role, pressed when picked, tabindex), so
+  // Enter or Space picks it; and a message's picture is the world's sealed letter, one picture for every message, where
+  // v2 drew its lucide icon (hud/MessageThumb.tsx; owner, 2026-12-05 evening). Both pictures read as one here.
+  const picture = (html: string): string => html
+    .replace(/<span class="chamfer itemthumb messagethumb"/g, '<span class="chamfer itemthumb"')
+    .replace(/<img class="messagethumb__pic"[^>]*\/?>/g, 'MESSAGE PICTURE')
+    .replace(/<svg [^>]*itemthumb__icon--message"[^>]*>[\s\S]*?<\/svg>/g, 'MESSAGE PICTURE')
+  expect(picture(listIn(mixMarkup).replace(/ role="button" aria-pressed="(true|false)" tabindex="0"/g, ''))).toBe(picture(before))
 })
 
 describe.skipIf(!HAVE_CHROMIUM)('OTHER LOOT\'s tabs in a real browser', () => {
@@ -214,13 +219,14 @@ describe.skipIf(!HAVE_CHROMIUM)('OTHER LOOT\'s tabs in a real browser', () => {
     ['1280x800 desktop', 1280, 800, false, false],
   ]
   for (const [name, w, h, touch, narrow] of cases) {
-    it(`${name}: tabs 44px on one line, inside the card under its title and ✕, readable${narrow ? ', scrolling sideways with a faded edge' : ''}`, async () => {
+    it(`${name}: tabs 36px on one line, inside the card under its title and ✕, readable${narrow ? ', scrolling sideways with a faded edge' : ''}`, async () => {
       const m = await measure(w, h, touch)
       // ALL, then the seven kinds held.
-      expect(m.tabs.map((t) => t.words)).toEqual(['ALL10', 'CHESTS1', 'MESSAGES2', 'SOUNDS1', 'SHARDS3', 'SEEDS1', 'DNA1', 'BLUEPRINTS1'])
+      expect(m.tabs.map((t) => t.words)).toEqual(['ALL 10', 'CHESTS 1', 'MESSAGES 2', 'SOUNDS 1', 'SHARDS 3', 'SEEDS 1', 'DNA 1', 'BLUEPRINTS 1'])
       expect(m.rows).toBe(10)
       for (const t of m.tabs) {
-        expect(t.b - t.t, `${t.words} tall`).toBeGreaterThanOrEqual(44)
+        // The bag's sub-tabs are a little shorter than its own tabs (TabStrip `fit`, 36px), and as wide as their words.
+        expect(t.b - t.t, `${t.words} tall`).toBeGreaterThanOrEqual(36)
         expect(Math.abs(t.t - m.tabs[0].t), `${t.words} on the first tab's line`).toBeLessThanOrEqual(0.5)
       }
       // White words on every tab but the chosen one, which is in the bag's mint.

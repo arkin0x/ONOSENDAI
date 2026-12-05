@@ -9,7 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
-import { mount, settled, type Host } from '../../test/elementRoot'
+import { mount, settled, type Host, type Mounted } from '../../test/elementRoot'
 
 // The pad's mode switches are the app's whole mode machine: here only what PLACE asks of them is watched.
 const pad = vi.hoisted(() => ({ mode: 'terrain' as string, entered: 0 }))
@@ -70,22 +70,25 @@ afterEach(() => {
 })
 
 describe('getting things into slots', () => {
-  it('TO SLOT n lights its receiving slot; a tap on another slot of the strip changes n', async () => {
+  it('EQUIP lights its receiving slot (its words never name it, its title does); a tap on another slot of the strip changes it', async () => {
     const m = await mount(createElement('div', null, createElement(ToSlotButton, { entry: shardEntry }), createElement(SlotStrip, { entry: shardEntry })))
+    const title = (h: Mounted): string => String(h.buttons('EQUIP')[0]?.props.title ?? '')
     // The chosen slot holds blocks: the first slot holding nothing receives it.
-    expect(m.buttons('EQUIP 2')).toHaveLength(1)
+    expect(m.buttons('EQUIP')).toHaveLength(1)
+    expect(m.buttons(/^EQUIP \d$/)).toHaveLength(0)
+    expect(title(m)).toBe('Equip it in hotbar slot 2')
     const lit = m.all().filter((h) => String(h.props.className ?? '').includes('slotstrip__slot') && String(h.props.className).includes('is-on'))
     expect(lit.map((h) => h.props['aria-label'])).toEqual(['Slot 2: nothing'])
     await m.press('5')
-    expect(m.buttons('EQUIP 5')).toHaveLength(1)
-    await m.press('EQUIP 5')
+    expect(title(m)).toBe('Equip it in hotbar slot 5')
+    await m.press('EQUIP')
     expect(heldAt(useTerrain.getState().inventory, 4)).toEqual(shardEntry)
-    expect(m.buttons('IN SLOT 5')).toHaveLength(1)
+    expect(m.buttons('EQUIPPED')).toHaveLength(1)
     // The tap counted for that one TO SLOT: the next thing goes to the next free slot from the left again.
     expect(useSlotPick.getState().slot).toBeNull()
     await m.unmount()
     const n = await mount(createElement(ToSlotButton, { entry: seedEntry }))
-    expect(n.buttons('EQUIP 2')).toHaveLength(1)
+    expect(title(n)).toBe('Equip it in hotbar slot 2')
     await n.unmount()
   })
 
@@ -107,7 +110,7 @@ describe('getting things into slots', () => {
     expect(pick).toHaveLength(1)
     expect(pick[0].props.disabled).toBe(true)
     await m.press('4')
-    await m.press('EQUIP 4')
+    await m.press('EQUIP')
     expect(heldAt(useTerrain.getState().inventory, 3)).toEqual(shardEntry)
     expect(heldAt(useTerrain.getState().inventory, 5)).toEqual({ kind: 'seed', id: 'dna-5' })
     await m.unmount()
@@ -189,21 +192,21 @@ describe('the hotbar under the BAG: its drop row (unified BAG plan, PR 5: the ro
     expect(useBagOpen.getState()).toMatchObject({ forSlot: true, tab: 'items' })
   })
 
-  it('open, a slot tapped is where EQUIP n sends what is picked; an empty one makes the bag\'s taps equip there', async () => {
+  it('open, a slot tapped is where EQUIP sends what is picked; an empty one makes the bag\'s taps equip there', async () => {
     useTerrain.setState({ sheet: true })
     const m = await mount(createElement(ToSlotButton, { entry: shardEntry }))
-    expect(m.buttons(/^EQUIP 2$/)).toHaveLength(1)
-    // A full slot: EQUIP n follows it, and the bag stays as it was opened.
+    expect(m.buttons(/^EQUIP$/)).toHaveLength(1)
+    // A full slot: EQUIP follows it, and the bag stays as it was opened.
     useTerrain.setState({ inventory: bar([5, 6], { counts: { 5: 3, 6: 1 } }) })
     pressSlot(1)
     await settled()
     expect(useSlotPick.getState().slot).toBe(1)
-    expect(m.buttons(/^EQUIP 2$/)).toHaveLength(1)
+    expect(m.buttons(/^EQUIP$/)).toHaveLength(1)
     expect(useBagOpen.getState().forSlot).toBe(false)
     // An empty slot: the bag is for that slot now.
     pressSlot(6)
     await settled()
-    expect(m.buttons(/^EQUIP 7$/)).toHaveLength(1)
+    expect(m.buttons(/^EQUIP$/)).toHaveLength(1)
     expect(useBagOpen.getState().forSlot).toBe(true)
     expect(useTerrain.getState().sheet).toBe(true)
     await m.unmount()

@@ -10,9 +10,14 @@
  * worked out from it at the screen's shape on every resize
  * (scene/camera.ts verticalFov) and applied by scene/PortraitFovLens.tsx.
  *
+ * With no choice made the view upright is as wide as this screen allows, the
+ * top of the slider (owner, 2026-12-06: "I have the new FOV maxed out on my
+ * phone and it makes portrait play feel great", then "yes, max fov in
+ * portrait"). RESET goes back there.
+ *
  * | Case | Camera |
  * |---|---|
- * | No choice made | FOV (55 vertical), today's look |
+ * | No choice made, screen taller than wide | the widest this screen allows, the slider's top (defaultAcross) |
  * | A choice, screen taller than wide | the vertical angle that gives that many degrees across |
  * | Screen as wide as tall or wider (landscape, desktop) | FOV |
  * | Cyberspace TV, in the app or on the stream | FOV (the upright stream keeps its own PortraitLens) |
@@ -48,15 +53,15 @@ export const PORTRAIT_FOV_STEP = 1
 
 /**
  * The lowest choice kept, degrees across: below PORTRAIT_FOV_MIN, for a
- * screen so narrow that today's look is under 25 across (a folding phone's
- * outer screen, about 23), where the slider starts at today's look instead.
+ * screen so narrow that FOV's look is under 25 across (a folding phone's
+ * outer screen, about 23), where the slider starts at FOV's look instead.
  */
 export const PORTRAIT_FOV_FLOOR = 10
 
 /** The address parameter that sets the angle across for a quick test. */
 export const PORTRAIT_FOV_PARAM = 'fov'
 
-/** What RESET writes: no choice, so the camera keeps FOV. */
+/** What RESET writes: no choice, so the camera takes the default (defaultAcross upright, FOV otherwise). */
 const NO_CHOICE = 'default'
 
 /** Choices that did not read back once written (storage refused, or none at all): kept for this page's life. */
@@ -98,7 +103,7 @@ export function storedAcrossFor(pubkey: string): number | null {
   return parseAcross(kvGet(PORTRAIT_FOV_PREFIX + pubkey))
 }
 
-/** The angle across in use for `pubkey`: the address's override, else its choice, else null (FOV). */
+/** The angle across in use for `pubkey`: the address's override, else its choice, else null (no choice: the default). */
 export function acrossFor(pubkey: string): number | null {
   return override ?? storedAcrossFor(pubkey)
 }
@@ -108,7 +113,7 @@ export function portraitAcross(): number | null {
   return acrossFor(identity())
 }
 
-/** Choose `across` degrees for `pubkey` (the identity on screen), or null to go back to FOV; ends the address's override. */
+/** Choose `across` degrees for `pubkey` (the identity on screen), or null to go back to the default; ends the address's override. */
 export function setPortraitAcross(across: number | null, pubkey: string = identity()): void {
   const value = across === null ? NO_CHOICE : String(parseAcross(String(across)) ?? NO_CHOICE)
   const kept = parseAcross(value)
@@ -128,13 +133,14 @@ export function usePortraitAcross(): number | null {
 }
 
 /**
- * The vertical angle the main view's camera takes: FOV on TV, on a screen as
- * wide as tall or wider, or with no angle across chosen; otherwise the one
- * that gives `across` degrees across at `aspect` (width over height).
+ * The vertical angle the main view's camera takes: FOV on TV or on a screen
+ * as wide as tall or wider; otherwise the one that gives `across` degrees
+ * across at `aspect` (width over height), and with no angle across chosen
+ * (null) the widest this screen allows (defaultAcross).
  */
 export function lensFov(across: number | null, aspect: number, tv: boolean): number {
-  if (tv || across === null || !(aspect > 0) || aspect >= 1) return FOV
-  return verticalFov(across, aspect)
+  if (tv || !(aspect > 0) || aspect >= 1) return FOV
+  return verticalFov(across ?? defaultAcross(aspect), aspect)
 }
 
 /** The screen's shape held upright, its short side over its long side, from a width and height; 9 by 19.5 when either is unknown. */
@@ -146,11 +152,11 @@ export function uprightOf(width: number, height: number): number {
 /**
  * The slider's ends on a screen of `upright` shape (short side over long),
  * whole degrees across: no lower than the narrowest vertical angle gives
- * there, and within PORTRAIT_FOV_MIN (or today's look, where that is
+ * there, and within PORTRAIT_FOV_MIN (or FOV's look, where that is
  * lower) and PORTRAIT_FOV_MAX, rounded to whole degrees. Every whole angle from one end
  * to the other is one the camera really gets (to within half a degree at
  * the ends), so no stretch of the slider is dead and the number beside it
- * always matches where it sits. Today's look (FOV) always lies
+ * always matches where it sits. FOV's look always lies
  * inside, since FOV lies between the two vertical limits.
  */
 export function acrossRange(upright: number): { min: number; max: number } {
@@ -160,9 +166,18 @@ export function acrossRange(upright: number): { min: number; max: number } {
   return { min, max: Math.max(min, max) }
 }
 
-/** The vertical angle `across` (or no choice, null) gives on a screen of `upright` shape: FOV with no choice. */
+/**
+ * The angle across with no choice made on a screen of `upright` shape (short
+ * side over long): the top of the slider there (acrossRange), the same as
+ * dragging it all the way up.
+ */
+export function defaultAcross(upright: number): number {
+  return acrossRange(upright).max
+}
+
+/** The vertical angle `across` (or no choice, null: defaultAcross) gives on a screen of `upright` shape. */
 export function uprightVertical(across: number | null, upright: number): number {
-  return across === null ? FOV : verticalFov(across, upright)
+  return verticalFov(across ?? defaultAcross(upright), upright)
 }
 
 /**

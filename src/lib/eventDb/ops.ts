@@ -9,12 +9,19 @@ import { postNote } from './channel'
 import { probeStore } from './probe'
 import { markChainVerdicts } from './chainVerdicts'
 import { budget, byAddress, byAuthorKind, byKind, byTag, getRows, ingest, seenSince, type IngestItem } from './store'
-import { chainBuilderTags, noteFirstSpawn, chainHead, checkChainRows, commitChain, flagRows, migrateChain, partedBranches, readChain, readChainPage, setAsideBranch, slimChainRows, markSeen, rehydrateRows, type ChainCommit, type ChainMigration, type ChainSource } from './chainRows'
+import { chainBuilderTags, noteFirstSpawn, chainHead, checkChainRows, commitChain, flagRows, migrateChain, partedBranches, readChain, readChainPage, setAsideBranch, slimChainRows, markSeen, rehydrateRows, type ChainCommit, type ChainMigration, type ChainRecord, type ChainSource } from './chainRows'
 
 /** Whether this runs in a worker (workers/events.worker.ts), and not on the page's main thread. */
 function inWorker(): boolean {
   const scope = (globalThis as { WorkerGlobalScope?: abstract new () => unknown }).WorkerGlobalScope
   return typeof scope === 'function' && globalThis instanceof scope
+}
+
+/** A chain's head as a look reads it: which action is the head, and how many actions the chain holds. */
+export interface ChainHeadAnswer { headId: string; length: number }
+
+function headOf(record: ChainRecord | null): ChainHeadAnswer | null {
+  return record ? { headId: record.headId, length: record.length } : null
 }
 
 export const eventDbOps = {
@@ -39,7 +46,9 @@ export const eventDbOps = {
     if (result.status === 'ok' && (result.changed || result.repeated)) postNote({ kind: 'chain', by, pubkey: c.pubkey, headId: c.headId, generation: result.generation, length: c.length })
     return result
   },
-  chainHead: (pubkey: string) => withEventDb((db) => chainHead(db, pubkey)),
+  // Only what a look before a move compares (lib/chainStore.ts rowsHead): the head and the length, not the whole record
+  // with its stats and verdict, copied to the page twice a WALK step.
+  chainHead: (pubkey: string) => withEventDb((db) => chainHead(db, pubkey)).then(headOf),
   // Signatures are checked only in the event worker: on the main thread they go to the signature worker (lib/chainStore.ts checkRows).
   checkChainRows: (pubkey: string, canonical?: string) => withEventDb((db) => checkChainRows(db, pubkey, { verify: inWorker(), canonical })),
   flagRows: (checked: NostrEvent[]) => withEventDb((db) => flagRows(db, checked)),

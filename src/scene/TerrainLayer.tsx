@@ -658,6 +658,49 @@ const OUTLINE = '#ffffff'
 const OUTLINE_FAR = '#c86464'
 const UNIT_EDGES = new EdgesGeometry(new BoxGeometry(1, 1, 1))
 
+/** The most chunks in reach outlined at once (the 2 by 2 by 2 round you). */
+export const REACH_BOXES = 8
+/** A chunk's twelve edges, as UNIT_EDGES scaled to a chunk's side. */
+const CHUNK_EDGE_POINTS = (UNIT_EDGES.getAttribute('position').array as Float32Array).map((v) => v * 32)
+
+/**
+ * The outlines of the chunks in reach, as one line set (placeReachBoxes): it was
+ * one LineSegments a chunk, eight draws for what is one colour and one material.
+ * Drawn the same: the same edges, in the same order, so where two chunks share
+ * an edge it is drawn twice, as before.
+ */
+export function makeReachBoxes(): BufferGeometry {
+  const g = new BufferGeometry()
+  const pos = new BufferAttribute(new Float32Array(CHUNK_EDGE_POINTS.length * REACH_BOXES), 3)
+  g.setAttribute('position', pos)
+  g.setDrawRange(0, 0)
+  g.userData.reachKey = ''
+  return g
+}
+
+/** Put the outlines on these chunks (their `off`, in chunks), only when the set changed; hidden when there are none. */
+export function placeReachBoxes(lines: { geometry: BufferGeometry; visible: boolean }, offs: ReadonlyArray<readonly number[]>): void {
+  const g = lines.geometry
+  const key = offs.map((o) => o.join(',')).join(';')
+  lines.visible = offs.length > 0
+  if (g.userData.reachKey === key) return
+  g.userData.reachKey = key
+  const pos = g.getAttribute('position') as BufferAttribute
+  const a = pos.array as Float32Array
+  const per = CHUNK_EDGE_POINTS.length
+  for (let b = 0; b < offs.length; b++) {
+    const cx = 32 * offs[b][0] + 16, cy = 32 * offs[b][1] + 16, cz = 32 * offs[b][2] + 16
+    for (let i = 0; i < per; i += 3) {
+      a[b * per + i] = CHUNK_EDGE_POINTS[i] + cx
+      a[b * per + i + 1] = CHUNK_EDGE_POINTS[i + 1] + cy
+      a[b * per + i + 2] = CHUNK_EDGE_POINTS[i + 2] + cz
+    }
+  }
+  pos.needsUpdate = true
+  g.setDrawRange(0, (offs.length * per) / 3)
+  g.computeBoundingSphere()
+}
+
 /**
  * The ghost at arm's length (lib/terrain/airPlace.ts): the block in hand, see
  * through, in its own colour, with the shared 1.5 px outline (lib/hiddenLook.ts
@@ -733,7 +776,9 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
   const frame = useRef<Group>(null)
   const outline = useRef<LineSegments>(null)
   const survey = useRef<LineSegments>(null)
-  const reachGroup = useRef<Group>(null)
+  const reachGroup = useRef<LineSegments>(null)
+  const reachBoxes = useMemo(makeReachBoxes, [])
+  useEffect(() => () => reachBoxes.dispose(), [reachBoxes])
   const last = useRef(0)
   /** When the outline last asked whether a shard stands in front of its block, and the answer. */
   const looked = useRef(-Infinity)
@@ -863,16 +908,12 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (now - last.current < 200) return
     last.current = now
     // The chunks in reach of where the walk has taken you, and the one SURVEY would fill.
-    let n = 0
+    const offs: Array<readonly number[]> = []
     for (const sl of s.world.slots) {
-      if (!slotInReach(s, sl.key)) continue
-      const box = rg.children[n] as LineSegments | undefined
-      if (!box) break
-      box.position.set(32 * sl.off[0] + 16, 32 * sl.off[1] + 16, 32 * sl.off[2] + 16)
-      box.visible = true
-      n++
+      if (offs.length >= REACH_BOXES) break
+      if (slotInReach(s, sl.key)) offs.push(sl.off)
     }
-    for (let i = n; i < rg.children.length; i++) rg.children[i].visible = false
+    placeReachBoxes(rg, offs)
     const key = surveyTarget(s)
     const sl = key ? s.world.slotByKey(key) : null
     // While SURVEY is held, its own chunk glows instead (SurveyGlow.tsx).
@@ -890,13 +931,10 @@ function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
         <mesh geometry={GHOST_BOX} material={ghost.fill} renderOrder={4} raycast={() => {}} />
         <primitive object={ghost.lines} renderOrder={5} />
       </group>
-      <group ref={reachGroup}>
-        {Array.from({ length: 8 }, (_, i) => (
-          <lineSegments key={i} geometry={UNIT_EDGES} scale={32} visible={false}>
-            <lineBasicMaterial color="#7cffc4" transparent opacity={0.18} {...NO_BLOOM_BLEND} />
-          </lineSegments>
-        ))}
-      </group>
+      {/* Every chunk in reach in one line set: one draw, not one a chunk. */}
+      <lineSegments ref={reachGroup} geometry={reachBoxes} visible={false}>
+        <lineBasicMaterial color="#7cffc4" transparent opacity={0.18} {...NO_BLOOM_BLEND} />
+      </lineSegments>
       <lineSegments ref={survey} geometry={UNIT_EDGES} scale={32} visible={false}>
         <lineBasicMaterial color="#7cffc4" transparent opacity={0.5} {...NO_BLOOM_BLEND} />
       </lineSegments>

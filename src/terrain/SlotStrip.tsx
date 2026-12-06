@@ -25,8 +25,8 @@
 
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { create } from 'zustand'
-import { Hammer } from 'lucide-react'
 import quarryIcon from '../assets/quarry-charge.png'
+import compilerHead from '../assets/compiler-head.png'
 import { MessageFace } from '../hud/MessageThumb'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
@@ -105,12 +105,12 @@ export function HeldFace({ e, size = SLOT_ART_PX }: { e: HeldEntry; size?: numbe
   return <span ref={box} className={fit ? 'terrain-slot__art is-fitted' : 'terrain-slot__art'} data-art={e.kind} style={fitStyle(fit)}>{face}</span>
 }
 
-/** What slot `i` shows: a block's swatch, the Compiler's hammer, the charges, a typed thing's face, or nothing. */
+/** What slot `i` shows: a block's swatch, the Compiler's head, the charges, a typed thing's face, or nothing. */
 export function SlotFace({ inv, i, size }: { inv: Inventory; i: number; size?: number }): JSX.Element | null {
   const id = inv.hotbar[i]
-  // The hammer in the same art box as a block's tile and a shard's picture, its line heavier (review of #1157: it read
-  // thin and small beside them).
-  if (isCompiler(id)) return <span className="terrain-slot__art" data-art="compiler"><Hammer size={size ?? SLOT_ART_PX} strokeWidth={2.4} aria-hidden /></span>
+  // The Compiler's head close up, filling the slot inside its line, the handle running down and to the left out of the
+  // frame (owner, 2026-12-06): a picture drawn once from its model, as the charges' is (styles.css .terrain-slot__compiler).
+  if (isCompiler(id)) return <img className="terrain-slot__compiler" src={compilerHead} alt="" aria-hidden draggable={false} />
   if (isQuarry(id)) return <img className="terrain-slot__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
   if (id) return <Swatch id={id} />
   const e = heldAt(inv, i)

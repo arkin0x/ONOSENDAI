@@ -26,7 +26,8 @@
 import { TAB_ID, WORKER_PATIENCE_MS, callEventDb, eventDbAvailable, probeWhereItRuns } from './eventDb/client'
 import { PROBE_VERSION } from './eventDb/probe'
 import { checkVersion, useVersionGate } from './versionGate'
-import { BATCH_FROM_ROWS, PAGE_ACKED, PAGE_CANONICAL, PAGE_CHECKED, PAGE_RULED, type ChainCommit, type ChainPage, type ChainRead, type ChainRecord, type ChainSource, type MigrationResult, type SlimRun } from './eventDb/chainRows'
+import { BATCH_FROM_ROWS, PAGE_ACKED, PAGE_CANONICAL, PAGE_CHECKED, PAGE_RULED, type ChainCommit, type ChainPage, type ChainRead, type ChainSource, type MigrationResult, type SlimRun } from './eventDb/chainRows'
+import type { ChainHeadAnswer } from './eventDb/ops'
 import type { Nip01Flag } from './eventDb/schema'
 import { CHAIN_ROWS_ON_WEBKIT, CHAIN_STORE_VERSION } from './chainStoreVersion'
 import { CHAIN_COMPACT } from './chainCompactVersion'
@@ -36,6 +37,7 @@ import { CANONICAL_URL, flushCanonicalNotes } from './canonicalHeld'
 import { eventBytes } from './slimEvent'
 import { rulesHeld, type NostrEvent } from './events'
 import { laneNow, laneSince } from './walkLaneStats'
+import { grownFrom } from './unsent'
 
 /** The patience of a read: the same 3 s the old store's reads have (lib/chainDb.ts). */
 let readPatienceMs = 3_000
@@ -383,10 +385,10 @@ function heldByVerdict(read: ChainRead): void {
  * on the main thread queue) must not hold a move; a look that does not answer
  * proves nothing, and the relays are asked as ever.
  */
-export async function rowsHead(pubkey: string): Promise<ChainRecord | null | 'unreadable'> {
+export async function rowsHead(pubkey: string): Promise<ChainHeadAnswer | null | 'unreadable'> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<'unreadable'>((resolve) => { timer = setTimeout(() => resolve('unreadable'), readPatienceMs) })
-  const look = (async (): Promise<ChainRecord | null | 'unreadable'> => {
+  const look = (async (): Promise<ChainHeadAnswer | null | 'unreadable'> => {
     try {
       // This tab's own commit first, but not for long: a long one (a whole
       // chain taken in from the relays, written in batches) must not leave
@@ -556,6 +558,12 @@ export interface ChainWant {
 interface Track {
   /** The ids by place, as last committed or read. This track's own array: a commit that only adds rows adds their ids to it (run). */
   committed: string[]
+  /**
+   * The chain array whose ids `committed` is, exactly, when it is one: set as a commit lands, and cleared wherever
+   * `committed` is set from anything else (a read). A save of that array plus new moves at its end then keeps all of
+   * `committed` without comparing every id (commitFor): twice a WALK step, a pass over the owner's 30,000 and more.
+   */
+  committedFrom?: readonly NostrEvent[] | null
   committedIds: Set<string>
   acked: Set<string>
   /**
@@ -620,6 +628,7 @@ export function noteCommitted(pubkey: string, ids: string[], published: string[]
   const t = trackOf(pubkey)
   // A copy: a later commit adds its ids to this array in place (run), never to the caller's.
   t.committed = ids.slice()
+  t.committedFrom = null
   t.committedIds = new Set(ids)
   t.acked = new Set(published)
   t.unacked = unackedOf(t.committed, t.acked)
@@ -764,10 +773,13 @@ let refusedHandler: ((pubkey: string, quota: boolean) => void) | null = null
 export function onChainRefused(handler: (pubkey: string, quota: boolean) => void): void { refusedHandler = handler }
 
 /** What differs from what has committed. */
-export function commitFor(pubkey: string, t: Pick<Track, 'committed' | 'acked'> & Partial<Pick<Track, 'unacked'>>, w: ChainWant): ChainCommit {
+export function commitFor(pubkey: string, t: Pick<Track, 'committed' | 'acked'> & Partial<Pick<Track, 'unacked' | 'committedFrom'>>, w: ChainWant): ChainCommit {
   let keep = 0
   const n = Math.min(t.committed.length, w.events.length)
-  while (keep < n && t.committed[keep] === w.events[keep].id) keep++
+  // The very events `committed` was made from, with moves added at the end: every committed id is kept, as the
+  // comparison below would find (the same objects, so the same ids).
+  if (t.committedFrom && t.committedFrom.length === t.committed.length && grownFrom(t.committedFrom, w.events)) keep = n
+  else while (keep < n && t.committed[keep] === w.events[keep].id) keep++
   const acks: string[] = []
   if (t.unacked) {
     // Only what is committed and not acked can become an ack: the few newest
@@ -854,6 +866,8 @@ async function run(pubkey: string, t: Track): Promise<void> {
         t.committed = w.events.map((e) => e.id)
         t.committedIds = new Set(t.committed)
       }
+      // Either way `committed` is now exactly the ids of this save's events (commitFor).
+      t.committedFrom = w.events
       for (const r of commit.rows) if (r.acked) t.acked.add(r.event.id)
       for (const id of commit.acks) { t.acked.add(id); t.unacked.delete(id) }
       if (!added) t.unacked = unackedOf(t.committed, t.acked)

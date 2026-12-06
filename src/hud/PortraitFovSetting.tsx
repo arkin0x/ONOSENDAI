@@ -11,7 +11,7 @@
  * really gets, in white, and under it the angle from top to bottom
  * (realAngles): a choice made on another screen that this one cannot show is
  * held at the edge, and the number says the held angle. With no choice made
- * it sits at today's look, FOV's angle across at this screen's shape, and
+ * it sits at the top, the widest this screen allows (defaultAcross), and
  * RESET goes back there. A move changes the view at once
  * (scene/PortraitFovLens.tsx).
  *

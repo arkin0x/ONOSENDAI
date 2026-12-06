@@ -19,9 +19,12 @@
  * | proof:h | (not a time) the step's tallest axis height: n steps, ms their sum, max the tallest |
  * | proof:K | (not a time) the step's K at its destination, the same way |
  * | proof:slow:hH:KK | a step whose proof took the worker SLOW_PROOF_MS or more, by its height and K | its worker time |
+ * | proof:sidestep:hH | a step signed as a sidestep (lib/walkSidestep.ts: a hop above h12 in WALK), by its height, lanes or route | its worker time |
+ * | proof:slow:sidestep:hH:KK | a sidestep step of SLOW_PROOF_MS or more | its worker time |
  * | check | the look at this device's saved chain before a proof (headCheckedHere) | its answer |
  * | turn | a proved step ready for its look at the relays | the step before it done with its own look (one at a time) |
  * | look | its look at the relays (confirmHead) | the answer |
+ * | look:why | (not a time) why a look asked the relays or not, by standingHead's reason: holds, first-look, moves-not-in-hand, pinned-not-current>holds and so on | n looks |
  * | sign | the signer asked | the signature back |
  * | wait | the step proved | the step on your chain |
  * | commit | a save of the chain asked of the store's worker | its answer |
@@ -34,6 +37,8 @@
  * worker 16,456 ms where they take 10 to 30. The step crossed a 2^17 line on
  * one axis, so its hop was an h17 one. The height, K and the wait before the
  * worker took it are counted now, so the next capture says which it was.
+ * Since the ruling of the same day, such a step sidesteps instead, and is
+ * listed as proof:sidestep:h17.
  */
 
 export interface LaneStat { n: number; ms: number; max: number }
@@ -77,6 +82,8 @@ export const SLOW_PROOF_MS = 1000
 
 /** What a local proof's answer says of itself (workers/proof.worker.ts ProofResponse 'done'). */
 export interface LaneProofDone {
+  /** What the step signs: a hop when absent. */
+  mode?: 'hop' | 'sidestep'
   elapsedMs: number
   /** performance.timeOrigin + performance.now() in the worker as it began. */
   startedAt?: number
@@ -96,10 +103,24 @@ export function laneProofDone(done: LaneProofDone, askedAt: number, now: number 
   const h = Math.max(done.lca.x, done.lca.y, done.lca.z)
   laneRecord('proof:h', h)
   laneRecord('proof:K', done.terrainK)
-  if (done.elapsedMs >= SLOW_PROOF_MS) laneRecord(`proof:slow:h${h}:K${done.terrainK}`, done.elapsedMs)
+  if (done.mode === 'sidestep') laneSidestepDone(done)
+  else if (done.elapsedMs >= SLOW_PROOF_MS) laneRecord(`proof:slow:h${h}:K${done.terrainK}`, done.elapsedMs)
   if (done.startedAt === undefined || !Number.isFinite(done.startedAt)) return
   // Both clocks as times since the epoch: the worker's time origin is its own.
   const origin = performance.timeOrigin
   laneRecord('proof:start', Math.max(0, done.startedAt - (origin + askedAt)))
   laneRecord('proof:back', Math.max(0, origin + now - (done.startedAt + done.elapsedMs)))
+}
+
+/**
+ * A WALK step signed as a sidestep: its worker time under proof:sidestep:hH.
+ * The lanes count it through laneProofDone; a route's sidestep (several
+ * events, store/useCyberspace.ts finishProof) is counted here directly. A
+ * slow one is listed as proof:slow:sidestep:hH:KK either way.
+ */
+export function laneSidestepDone(done: Pick<LaneProofDone, 'elapsedMs' | 'lca' | 'terrainK'>): void {
+  if (!stats) return
+  const h = Math.max(done.lca.x, done.lca.y, done.lca.z)
+  laneRecord(`proof:sidestep:h${h}`, done.elapsedMs)
+  if (done.elapsedMs >= SLOW_PROOF_MS) laneRecord(`proof:slow:sidestep:h${h}:K${done.terrainK}`, done.elapsedMs)
 }

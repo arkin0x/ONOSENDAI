@@ -53,6 +53,24 @@ const HUNG_REASON = 'relay hung, left alone for now'
 const hungUntil = new Map<string, number>()
 /** Full timeouts in a row, per relay. */
 const timeoutsInARow = new Map<string, number>()
+/** How long a general relay that refused a connection is left alone. */
+const DEAD_MS = 5 * 60_000
+/** Relays that refused a connection (to when they may be dialled again): never the canonical relay (noteRefused). */
+const deadUntil = new Map<string, number>()
+
+/**
+ * A relay refused a connection: left alone for DEAD_MS by the reads that skip
+ * such relays (reachable, askRelay `skipDead`). Never the canonical relay, as
+ * noteTimeout never marks it hung: it is where everyone meets, and the only
+ * relay TERRAIN reads blocks from. One missed connect there (a phone waking,
+ * a network handoff) left every read of it failing without a dial for 5
+ * minutes, and DEVELOP, which waits on that read (store/terrainShare.ts
+ * chunkRead), never showed until a reload (the owner, 2026-12-06).
+ */
+function noteRefused(url: string, now: number): void {
+  if (normalizeURL(url) === normalizeURL(CYBERSPACE_RELAY)) return
+  deadUntil.set(url, now + DEAD_MS)
+}
 /** When each relay's last full timeout was counted. */
 const lastTimeoutAt = new Map<string, number>()
 
@@ -82,6 +100,8 @@ function forgetHung(): void {
   hungUntil.clear()
   timeoutsInARow.clear()
   lastTimeoutAt.clear()
+  // A refused connection too: the device may have been offline or asleep, not the relay down.
+  deadUntil.clear()
 }
 
 function isHung(url: string): boolean {
@@ -1963,8 +1983,12 @@ export function troubleOf(answers: RelayAnswer[]): ReadTrouble | null {
   return canon.outcome === 'refused' && /^auth-required:/i.test(canon.reason) ? 'auth' : 'unreachable'
 }
 
-/** What a list read came to: every relay's events, and the canonical relay's trouble, if any. */
-export interface CheckedRead { events: NostrEvent[]; trouble: ReadTrouble | null }
+/**
+ * What a list read came to: every relay's events, and the canonical relay's trouble, if any. `whole`: every relay
+ * asked answered (none refused or unreachable), and none that answered nothing may be gating reads unseen
+ * (emptyAnswerTrusted), so nothing any of them holds is missing from `events`.
+ */
+export interface CheckedRead { events: NostrEvent[]; trouble: ReadTrouble | null; whole?: boolean }
 
 /** `query`, for a list that must not call a refusal "nothing". */
 /** How a list read waits for a relay still sending (ReadOptions.stream). */
@@ -1978,7 +2002,19 @@ const LIST_WAIT_MS = 20_000
 
 export async function queryChecked(filter: Filter): Promise<CheckedRead> {
   const answers = await queryEach(filter, LIST_WAIT_MS, { stream: LIST_STREAM })
-  return { events: mergeAnswers(answers), trouble: troubleOf(answers) }
+  return { events: mergeAnswers(answers), trouble: troubleOf(answers), whole: answers.length > 0 && answers.every((a) => a.outcome === 'answered' && (a.events.length > 0 || emptyAnswerTrusted(a.url))) }
+}
+
+/**
+ * Whether an empty answer from this relay can be taken as "nothing there": the page is signed in to it, or it is the
+ * canonical relay, whose reads are open to anyone, and it has not said this visit that it gates. Any other relay may
+ * gate reads without saying "auth-required:", answering a reader it does not know with an empty EOSE (askOne
+ * `decides`), so its empty answer is not counted as whole (CheckedRead `whole`).
+ */
+export function emptyAnswerTrusted(url: string): boolean {
+  if (signedIn(url)) return true
+  if (relayGates(url)) return false
+  return normalizeURL(url) === normalizeURL(CYBERSPACE_RELAY)
 }
 
 /** `queryAny`, the same way. */
@@ -2195,13 +2231,9 @@ export function queryEachSettled(
   })
 }
 
-/** How long a general relay that refused a connection is left alone. */
-const DEAD_MS = 5 * 60_000
-const deadUntil = new Map<string, number>()
-
 /**
  * The relays in `relays` that will take a connection now. One that refuses is
- * skipped for DEAD_MS: every profile and contact lookup used to knock on it
+ * skipped for DEAD_MS (never the canonical relay: noteRefused): every profile and contact lookup used to knock on it
  * again, and a relay that is down turned each lookup into a failed socket in
  * the console and a 3 s wait for nothing.
  */
@@ -2210,7 +2242,7 @@ async function reachable(relays: string[]): Promise<string[]> {
   const out: string[] = []
   await Promise.all(skipHung(relays).map(async (url) => {
     if ((deadUntil.get(url) ?? 0) > now) return
-    try { await getPool().ensureRelay(url); out.push(url) } catch { deadUntil.set(url, now + DEAD_MS) }
+    try { await getPool().ensureRelay(url); out.push(url) } catch { noteRefused(url, now) }
   }))
   return out
 }
@@ -2241,7 +2273,7 @@ export async function askRelay(
     try {
       await getPool().ensureRelay(norm, { connectionTimeout: Math.max(1_000, left()) })
     } catch (err) {
-      deadUntil.set(norm, Date.now() + DEAD_MS)
+      noteRefused(norm, Date.now())
       return { url: norm, outcome: 'unreachable', reason: err instanceof Error ? err.message : 'connection failed', events: [] }
     }
   }

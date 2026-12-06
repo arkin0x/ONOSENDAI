@@ -77,6 +77,8 @@ export interface BlueprintToolState {
   captured: (a: Arrangement, place: { lo: Position; plane: number }) => void
   set: (p: Partial<BlueprintToolState>) => void
   paint: (x: number, z: number) => void
+  /** CLEAR ALL: every block off the grid at once, as erasing each by hand would leave it. Returns the grid as it was, for UNDO. */
+  clearCage: () => Uint16Array
   /** Use the cage as the arrangement. */
   takeCage: (place: { lo: Position; plane: number }) => string | null
   toggleType: (id: number) => void
@@ -126,6 +128,11 @@ export const useBlueprintTool = create<BlueprintToolState>((set, get) => ({
     const i = x + CAGE * z + CAGE * CAGE * layer
     next[i] = next[i] === brush ? 0 : brush
     set({ cage: next })
+  },
+  clearCage: () => {
+    const was = get().cage
+    set({ cage: new Uint16Array(was.length) })
+    return was
   },
   takeCage: (place) => {
     const blocks: Array<{ at: [number, number, number]; id: number }> = []

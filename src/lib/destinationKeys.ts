@@ -40,13 +40,16 @@ function alignedBase(at: Position, height: number): HeldKey['base'] {
 }
 
 /** Scan the relay with a key just held: what it opens goes through the find ceremony and NEARBY's +N. */
-function scanKey(lookupId: string, keyHex: string): void {
-  void import('../store/useShards').then((m) => m.useShards.getState().rescan(lookupId, keyHex)).catch(() => { /* a miss is a miss */ })
+function scanKey(lookupId: string, keyHex: string, reuseFresh: boolean): void {
+  // Each destination cube above the scan's height is the same for step after step: asked again only once its last
+  // whole answer is a few minutes old (lib/regionAsks.ts RESCAN_FRESH_MS).
+  void import('../store/useShards').then((m) => m.useShards.getState().rescan(lookupId, keyHex, { reuseFresh })).catch(() => { /* a miss is a miss */ })
 }
 
 function holdAndScan(at: Position, plane: Plane, height: number, lookupId: string, keyHex: string, source: HeldKey['source'], eventId?: string): void {
   useSecrets.getState().hold([{ lookupId, keyHex, height, base: alignedBase(at, height), plane, source, eventId, at: Math.floor(Date.now() / 1000) }])
-  scanKey(lookupId, keyHex)
+  // A key HOSAKA sold is always asked about; a hop's own cubes reuse a fresh answer.
+  scanKey(lookupId, keyHex, source !== 'cloud')
 }
 
 let worker: Worker | null = null

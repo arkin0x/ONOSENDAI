@@ -1,7 +1,7 @@
 import { signerWaiting } from '../lib/authOpen'
 import { hopLanding, yieldTask } from '../lib/hopStage'
 import { statusMap, statusReader, withStatus, withStatuses } from '../lib/publishMap'
-import { laneNow, laneProofDone, laneSince } from '../lib/walkLaneStats'
+import { countingLanes, laneNow, laneProofDone, laneRecord, laneSidestepDone, laneSince } from '../lib/walkLaneStats'
 import { flyLanding } from '../lib/viewFly'
 import { chainHolders } from '../lib/chainHolders'
 import { bigintBitLimit, movementCapabilityIssue, rideCapabilityIssue } from '../lib/proofCapability'
@@ -205,6 +205,7 @@ import {
   formatWait,
 } from '../lib/cloud'
 import { nextStep, planSummary, type Ceilings, type PlanStep, type PlanSummary } from '../lib/movePlan'
+import { stepHeight, walkCeilings, walkHopCeiling, walkStepKind } from '../lib/walkSidestep'
 import { computeEnterProof } from '../lib/hyperspace/enter'
 import { addRecentView } from '../lib/viewAt'
 import { personalList } from './personalLists'
@@ -216,7 +217,8 @@ import { useSecrets } from './useSecrets'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { useChainUi } from './useChainUi'
 import type { SelfCrypto } from '../lib/muteList'
-import { forgetUnsent, unsentOf } from '../lib/unsent'
+import { forgetUnsent, grownFrom, unsentOf } from '../lib/unsent'
+import { newestEventOnRelays as newestOnRelaysOf } from '../lib/newestOnRelays'
 import { forgetOwnWatchMoves, freshenOwnWatch, ownWatchState, unexplainedMoves } from '../lib/ownWatch'
 import { kvGet, kvSet } from '../lib/kvStore'
 
@@ -274,11 +276,31 @@ function appendedTo(memo: { events: NostrEvent[]; actions: ActionEvent[]; named:
  */
 function settledChain(events: NostrEvent[], prevEventId: string, pubkey: string): boolean {
   // parsedChain reads every author's spawns, adoptChain only `pubkey`'s: the same chain when all of them are its.
-  if (!events.every((e) => e.pubkey === pubkey)) return false
+  if (!allBy(events, pubkey)) return false
   const order = parsedChain(events)
   if (order.length === 0) return true
   if (order[0].fork !== undefined) return true
   return order[order.length - 1].id === prevEventId && order.length === events.length
+}
+
+/**
+ * Whether every event of `events` is by `pubkey`. Kept for the chain asked last, so a chain that is that one plus
+ * events at its end reads only those (lib/unsent.ts grownFrom): every head look the relays answer asks it, and on a
+ * long chain a pass over every event at every WALK step was most of what such an answer cost.
+ */
+let allByKept: { events: readonly NostrEvent[]; pubkey: string; all: boolean } | null = null
+function allBy(events: readonly NostrEvent[], pubkey: string): boolean {
+  const k = allByKept
+  if (k && k.pubkey === pubkey && k.events === events) return k.all
+  let all: boolean
+  if (k && k.pubkey === pubkey && k.all && grownFrom(k.events, events)) {
+    all = true
+    for (let i = k.events.length; i < events.length; i++) if (events[i].pubkey !== pubkey) { all = false; break }
+  } else {
+    all = events.every((e) => e.pubkey === pubkey)
+  }
+  allByKept = { events, pubkey, all }
+  return all
 }
 
 /** What signing a game's event came to (enterGame, signGameAction, exitGame): the event, or why not. */
@@ -3317,20 +3339,32 @@ let chainEpoch = 0
  * which holds it without an answer.
  */
 export function standingHead(pubkey: string): 'holds' | 'quiet' | 'ask' {
+  return standingHeadWhy(pubkey).answer
+}
+
+/**
+ * standingHead's answer, and which of its conditions decided it: the diagnostics count the reasons
+ * (lib/walkLaneStats.ts `look:why`), since every 'ask' is a question to the relays on that step (diag of
+ * 2026-12-06: one per step at block 101, and nothing said why).
+ */
+function standingHeadWhy(pubkey: string): { answer: 'holds' | 'quiet' | 'ask'; why: string } {
   const relays = ownWatchState(pubkey)
-  if (!relays) return 'ask'
+  if (!relays) return { answer: 'ask', why: 'no-watch' }
   const s = useCyberspace.getState()
-  if (s.identity.pubkey !== pubkey || s.held || s.chainConflict) return 'ask'
+  if (s.identity.pubkey !== pubkey) return { answer: 'ask', why: 'other-identity' }
+  if (s.held) return { answer: 'ask', why: 'held' }
+  if (s.chainConflict) return { answer: 'ask', why: 'conflict' }
   // The page's first look at the chain (COMPARING WITH RELAYS) has answered:
   // until then, or while it could not, the move asks the relays itself.
-  if (s.chainSync?.pubkey !== pubkey || s.chainSync.status !== 'done') return 'ask'
+  if (s.chainSync?.pubkey !== pubkey || s.chainSync.status !== 'done') return { answer: 'ask', why: 'first-look' }
   const events = s.events
   const inHand = (id: string): boolean => {
     for (let i = events.length - 1; i >= 0; i--) if (events[i].id === id) return true
     return false
   }
-  if (unexplainedMoves(pubkey, inHand) !== 0) return 'ask'
-  return relays.some((r) => r.current && r.pinned) ? 'holds' : 'quiet'
+  if (unexplainedMoves(pubkey, inHand) !== 0) return { answer: 'ask', why: 'moves-not-in-hand' }
+  if (relays.some((r) => r.current && r.pinned)) return { answer: 'holds', why: 'holds' }
+  return { answer: 'quiet', why: relays.some((r) => r.pinned) ? 'pinned-not-current' : 'no-pinned' }
 }
 
 async function confirmHead(retrying: () => void): Promise<string | null | typeof STALE_CONFIRMATION> {
@@ -3361,12 +3395,15 @@ async function confirmHead(retrying: () => void): Promise<string | null | typeof
   // newer, without asking again. Otherwise (no relay current, a move not in
   // hand, a catch-up out) the relays are asked as below.
   // After a pause the pinned relays may only be quiet: one round trip for a frame from each (no events), then read.
-  let standing = standingHead(pubkey)
+  const first = standingHeadWhy(pubkey)
+  let standing = first.answer
   if (standing === 'quiet') {
     await freshenOwnWatch(pubkey)
     if (chainEpoch !== epoch) return STALE_CONFIRMATION
     standing = standingHead(pubkey)
   }
+  // For the diagnostics: why this look asked the relays, or did not (first answer, then after a freshen).
+  if (countingLanes()) laneRecord(`look:${first.why}${first.answer === 'quiet' ? `>${standing}` : ''}`, 0)
   if (standing === 'holds') {
     relaysConfirmed.add(pubkey)
     vouch(pubkey)
@@ -3480,10 +3517,8 @@ export function newestOnRelays(events: NostrEvent[], published: Record<string, P
  * confirmChainEvents `anchorId`).
  */
 export function newestEventOnRelays(events: NostrEvent[], published: Record<string, PublishStatus>): NostrEvent | undefined {
-  let newest: NostrEvent | undefined
-  const status = statusReader(published)
-  for (const e of events) if ((newest === undefined || e.created_at > newest.created_at) && status(e.id) === 'ok') newest = e
-  return newest
+  // From the head back, as far as an earlier event could be as new (lib/newestOnRelays.ts).
+  return newestOnRelaysOf(events, published)
 }
 
 /** Said while a chain action waits for the saved chain's signatures to be checked. */
@@ -4611,6 +4646,11 @@ let requestId = 0
 /** The request id of the one hop a WALK step asked for, when it was not a route (a route says so on its plan, MovePlan.walk). */
 let walkHopId: number | null = null
 
+/** The tallest hop a WALK step signs: h12, or this machine's ceiling when lower (lib/walkSidestep.ts). HOP keeps the machine's own. */
+function walkCeiling(): number {
+  return walkHopCeiling(Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight()))
+}
+
 /**
  * WALK's lanes (arkinox, 2026-11-18: "When roaming in walk mode with fluid
  * on, I can't explore for more than a few seconds until I have to wait for my
@@ -4640,14 +4680,18 @@ let walkHopId: number | null = null
  * dropped with it, and nothing after it is kept or sent. The chain rules, the
  * events and what is published are unchanged.
  *
- * Only plain hops within this machine's ceiling go down lanes; a route
- * (a sidestep), a first move, a game or a chain choice waits for the lanes to
- * empty and goes the old way, one at a time (commitToward).
+ * Hops within WALK's hop ceiling go down lanes, and so does a step that is
+ * one sidestep (arkinox, RULED 2026-12-06: a WALK step that would need a hop
+ * above h12 sidesteps instead; lib/walkSidestep.ts). A route (several events),
+ * a first move, a game or a chain choice waits for the lanes to empty and
+ * goes the old way, one at a time (commitToward).
  */
 interface WalkLane {
   /** Where it moves from: where the lane before it lands, or your head. */
   from: Position
   to: Position
+  /** What it signs (lib/walkSidestep.ts walkStepKind). */
+  kind: 'hop' | 'sidestep'
   /** It ends where it starts (a step that undid the one before): nothing to prove or sign. */
   still: boolean
   state: 'waiting' | 'proving' | 'proved' | 'signing' | 'signed'
@@ -4853,8 +4897,10 @@ function moveAction(action: HosakaAction): ProofMode {
  * get their ceremony and the Nearby Loot list. Imported lazily: the shards
  * store imports this one.
  */
-function scanHeldKey(lookupId: string, keyHex: string): void {
-  void import('./useShards').then((m) => m.useShards.getState().rescan(lookupId, keyHex)).catch(() => { /* the relay was asked; a miss is a miss */ })
+function scanHeldKey(lookupId: string, keyHex: string, byHop = false): void {
+  // A hop's own region: asked again only once its last whole answer is a few minutes old (lib/regionAsks.ts
+  // RESCAN_FRESH_MS); a key bought is always asked about.
+  void import('./useShards').then((m) => m.useShards.getState().rescan(lookupId, keyHex, { reuseFresh: byHop })).catch(() => { /* the relay was asked; a miss is a miss */ })
 }
 
 /**
@@ -6300,7 +6346,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // finishing in budget (lib/calibration.ts). Routing, the sidestep landing
     // and the worker all use the same number, so a hop the machine cannot
     // finish becomes a sidestep at the real ceiling instead of a stalled tab.
-    const ceiling = Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight())
+    // A WALK step's ceiling is h12 at most (lib/walkSidestep.ts; arkinox,
+    // RULED 2026-12-06): above it the walk sidesteps, and HOP keeps the
+    // machine's own ceiling.
+    const ceiling = walk ? walkCeiling() : Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight())
     const estimate = estimateHopCost(
       position.x, position.y, position.z,
       cursor.x, cursor.y, cursor.z,
@@ -6344,7 +6393,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // step is this machine's whenever it has one; HOSAKA's caps enter only
     // at a boundary this machine cannot cross (nextActionFor makes the same
     // choice). Only a step nobody can take is refused here.
-    const ceilings = cloudCeilings()
+    // WALK plans with its own hop ceiling. The walls from h13 up to this
+    // machine's own hop ceiling were WALK hops and sidestep now (the ruling);
+    // a wall above that ceiling keeps its old stop: the profile's offload
+    // height, never below one above the machine's ceiling, so under LOOT or
+    // TIME the walk stops there (WALK_NEEDS_HOSAKA_MESSAGE) and HOP offers the
+    // paid hop that leaves the key, exactly as before.
+    const ceilings: Ceilings = walk ? walkCeilings(cloudCeilings(), ceiling) : cloudCeilings()
     const step = nextStep(position, cursor, ceilings)
     if (!step) return
     if (step.source === 'infeasible') {
@@ -6457,7 +6512,15 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const event = lane.event!
     const plane = lanes.plane
     const now = get()
-    const stats: ChainStats = { ...now.chain, hops: now.chain.hops + 1, totalOps: now.chain.totalOps + msg.totalOps, totalMs: now.chain.totalMs + msg.elapsedMs }
+    const side = lane.kind === 'sidestep'
+    const stats: ChainStats = {
+      ...now.chain,
+      hops: now.chain.hops + (side ? 0 : 1),
+      sidesteps: now.chain.sidesteps + (side ? 1 : 0),
+      totalOps: now.chain.totalOps + (side ? 0 : msg.totalOps),
+      totalHashes: now.chain.totalHashes + (side ? msg.totalOps : 0),
+      totalMs: now.chain.totalMs + msg.elapsedMs,
+    }
     const nextEvents = [...now.events, event]
     const nextPublished = withStatus(now.published, event.id, 'queued')
     set({
@@ -6485,7 +6548,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         eventId: event.id,
         at: Math.floor(Date.now() / 1000),
       }])
-      scanHeldKey(msg.region.lookupId, msg.region.keyHex)
+      scanHeldKey(msg.region.lookupId, msg.region.keyHex, true)
       if (get().cloudPrefs.profile === 'loot') {
         const n = Math.max(...msg.region.heights)
         void holdDestinationCubes(lane.to, plane, destinationHeights(n, localKeyCeiling()), MAX_COMPUTE_HEIGHT, 'hop', event.id)
@@ -6601,9 +6664,16 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (!live()) return
       // The steps after it were proved from this very id.
       if (event.id !== lane.id) { failLanes(WALK_SIGNED_OTHER_MESSAGE); return }
-      // Level 1 under its own signed id before it is kept (spec 5.11), as every hop computed here is.
-      const failed = localHopFailures(event, lane.prevCoordHex!, lane.to, lanes.plane, lane.prevId!)
-      if (failed.length > 0) { failLanes(`${LOCAL_CHECK_FAILED_MESSAGE} (${failed.join(', ')})`); return }
+      // Level 1 under its own signed id before it is kept (spec 5.11, 8.7.2), as every move computed here is.
+      if (lane.kind === 'sidestep') {
+        // Off the main thread, as a COMMIT's sidestep is checked (lib/sidestepCheck.ts).
+        const failed = await localSidestepFailures(event, lane.prevCoordHex!, lane.to, lanes.plane, lane.prevId!)
+        if (!live()) return
+        if (failed.length > 0) { failLanes(`${LOCAL_SIDESTEP_CHECK_FAILED_MESSAGE} (${failed.join(', ')})`); return }
+      } else {
+        const failed = localHopFailures(event, lane.prevCoordHex!, lane.to, lanes.plane, lane.prevId!)
+        if (failed.length > 0) { failLanes(`${LOCAL_CHECK_FAILED_MESSAGE} (${failed.join(', ')})`); return }
+      }
       lane.event = event
       lane.state = 'signed'
       landLanes(true, true)
@@ -6669,8 +6739,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     lane.proofId = id
     lane.state = 'proving'
     lane.askedAt = laneNow()
-    set({ pendingTarget: { ...lane.to }, pendingPlane: lanes.plane })
-    postProof({ id, mode: 'hop', from: lane.from, to: lane.to, plane: lanes.plane, prevEventId: lane.prevId!, maxComputeHeight: Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight()) })
+    set({ pendingTarget: { ...lane.to }, pendingPlane: lanes.plane, ...(get().proof.mode !== lane.kind ? { proof: { ...get().proof, mode: lane.kind } } : {}) })
+    postProof({ id, mode: lane.kind, from: lane.from, to: lane.to, plane: lanes.plane, prevEventId: lane.prevId!, maxComputeHeight: walkCeiling() })
   }
 
   /**
@@ -6702,19 +6772,21 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (msg.prevEventId !== undefined && msg.prevEventId !== lane.prevId) { failLanes(headMovedWords(get().events, 'Re-aim from where you are now.'), false); return settled }
     let template: EventTemplate | null = null
     try {
-      template = msg.mode === 'hop' && msg.hop && msg.hop.sealHex === msg.proofHash
-        ? hopTemplate({
-            createdAt: Math.max(Math.floor(Date.now() / 1000), lane.prevCreatedAt),
-            genesisId: get().genesisId,
-            previousId: lane.prevId!,
-            prevCoordHex: lane.prevCoordHex!,
-            to: lane.to,
-            plane: lanes.plane,
-            proofHash: msg.proofHash,
-            mn: msg.hop.mnHex,
-            mp: msg.hop.mpHex,
-          })
-        : null
+      const link = {
+        createdAt: Math.max(Math.floor(Date.now() / 1000), lane.prevCreatedAt),
+        genesisId: get().genesisId,
+        previousId: lane.prevId!,
+        prevCoordHex: lane.prevCoordHex!,
+        to: lane.to,
+        plane: lanes.plane,
+        proofHash: msg.proofHash,
+      }
+      // Signed as the action it was asked for, never the other.
+      template = msg.mode !== lane.kind
+        ? null
+        : msg.mode === 'sidestep'
+          ? (msg.sidestep ? sidestepTemplate({ ...link, ...msg.sidestep }) : null)
+          : (msg.hop && msg.hop.sealHex === msg.proofHash ? hopTemplate({ ...link, mn: msg.hop.mnHex, mp: msg.hop.mpHex }) : null)
     } catch {
       template = null
     }
@@ -6760,10 +6832,14 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // The same cell is no move only in the plane you are in: after a switch,
     // a step back onto your own cell is a move to it in the plane on screen.
     const still = samePosition(from, to) && (!empty || s.plane === s.headPlane)
+    let kind: 'hop' | 'sidestep' = 'hop'
     if (!still) {
-      const ceiling = Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight())
-      if (estimateHopCost(from.x, from.y, from.z, to.x, to.y, to.z, s.plane, ceiling).exceedsLimit) return 'serial'
-      if (movementCapabilityIssue('hop', from, to, s.plane)) return 'serial'
+      // A hop above WALK's ceiling is a sidestep when one sidestep is the whole step, else a route (lib/walkSidestep.ts).
+      const step = walkStepKind(from, to, s.plane, walkCeiling(), recommendedSidestepHeight())
+      // Above this machine's own hop ceiling the commit's planner decides, as before (it may stop for HOSAKA).
+      if (step === 'route' || stepHeight(from, to) > Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight())) return 'serial'
+      kind = step
+      if (movementCapabilityIssue(kind, from, to, s.plane)) return 'serial'
     }
     if (empty) {
       lanes.ownId = requestId
@@ -6776,7 +6852,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       set({ proof: { ...IDLE_PROOF, status: 'computing', mode: 'hop' } })
     }
     lanes.list.push({
-      from: { ...from }, to: { ...to }, still, state: 'waiting', proofId: null, prevId: null, prevCoordHex: null, prevCreatedAt: 0,
+      from: { ...from }, to: { ...to }, kind, still, state: 'waiting', proofId: null, prevId: null, prevCoordHex: null, prevCreatedAt: 0,
       template: null, by: '', id: null, coordHex: null, createdAt: 0, msg: null, event: null, signing: null, askedAt: 0, provedAt: 0,
     })
     // Never inside the hand-off itself: a still lane could land at once, and
@@ -7304,6 +7380,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (get().chainConflict) { refuseSigning(msg, CHOOSE_FIRST_MESSAGE, true); return }
     if (get().prevEventId !== prevEventId) { headMovedUnder(isWalkProof(msg.id, msg.source)); return }
 
+    // A WALK route's sidestep, for ?diag=1 (lib/walkLaneStats.ts proof:sidestep:hH).
+    if (walking && msg.mode === 'sidestep' && msg.source !== 'cloud') laneSidestepDone(msg)
     const now = get()
     const stats: ChainStats = {
       // Rides are counted from the events (rideStatsOf), untouched here.
@@ -7371,7 +7449,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         eventId: event.id,
         at: Math.floor(Date.now() / 1000),
       }])
-      scanHeldKey(msg.region.lookupId, msg.region.keyHex)
+      scanHeldKey(msg.region.lookupId, msg.region.keyHex, true)
       // LOOT: the cubes around where it landed, up to what this machine computes.
       if (get().cloudPrefs.profile === 'loot') {
         const n = Math.max(...msg.region.heights)

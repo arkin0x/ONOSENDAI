@@ -503,7 +503,8 @@ const NO_SHIFT = { x: 0, y: 0 }
  * a shot frames its subject across the narrow frame as it does on the wide
  * one and the tall frame fills with the world above and below. Mounted on
  * that stream alone; everywhere else PortraitFovLens sets the camera's angle
- * (FOV unless Settings asks for another while the screen is taller than wide).
+ * (FOV while the screen is as wide as tall or wider; taller than wide, the
+ * Settings choice, or the widest the screen allows with none).
  */
 function PortraitLens(): null {
   const camera = useThree((s) => s.camera) as PerspectiveCamera

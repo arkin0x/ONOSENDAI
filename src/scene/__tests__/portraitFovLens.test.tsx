@@ -2,8 +2,9 @@
  * portraitFovLens.test.tsx: the lens gives the main view's camera the angle
  * Field of view (portrait) asks for (scene/PortraitFovLens.tsx), in a real
  * R3F root (test/r3fRoot.ts): only while the screen is taller than wide,
- * never on Cyberspace TV, live as the setting and the screen change, and the
- * camera untouched at FOV when no choice is made.
+ * never on Cyberspace TV, live as the setting and the screen change, the
+ * widest the screen allows when no choice is made, and the camera untouched
+ * at FOV on a wide screen.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { act, createElement } from 'react'
@@ -24,7 +25,7 @@ import { PortraitFovLens } from '../PortraitFovLens'
 import { PORTRAIT_FOV_PREFIX, resetPortraitFov, sceneFov, setPortraitAcross, useSceneSize } from '../../store/portraitFov'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useTv } from '../../store/useTv'
-import { FOV, acrossFov } from '../camera'
+import { FOV, FOV_VERTICAL_MAX, acrossFov } from '../camera'
 
 const ALICE = 'c'.repeat(64)
 let root: R3fRoot | null = null
@@ -60,9 +61,16 @@ afterEach(async () => {
 })
 
 describe('the portrait lens', () => {
-  it('leaves the camera at FOV, its projection untouched, with no choice made', async () => {
+  it('with no choice made gives the widest this upright screen allows: 76 across on 412 by 915', async () => {
+    await mount(412, 915)
+    expect(Math.round(acrossFov(camera().fov, 412 / 915))).toBe(76)
+    expect(Math.round(camera().fov)).toBe(FOV_VERTICAL_MAX)
+    expect(sceneFov()).toBe(camera().fov)
+  })
+
+  it('leaves the camera at FOV, its projection untouched, with no choice made on a wide screen', async () => {
     let updates = 0
-    root = await r3fRoot({ width: 412, height: 915 })
+    root = await r3fRoot({ width: 915, height: 412 })
     await root.render(null)
     camera().fov = FOV
     camera().updateProjectionMatrix()
@@ -85,7 +93,7 @@ describe('the portrait lens', () => {
     await change(() => setPortraitAcross(72))
     expect(acrossFov(camera().fov, 412 / 915)).toBeCloseTo(72, 6)
     await change(() => setPortraitAcross(null))
-    expect(camera().fov).toBe(FOV)
+    expect(Math.round(acrossFov(camera().fov, 412 / 915))).toBe(76)
   })
 
   it('keeps FOV on a screen as wide as tall or wider, and follows a turn of the phone, telling Settings the canvas size', async () => {

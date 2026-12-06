@@ -6,8 +6,9 @@
  * Mounted with the conversation stubbed: every message, yours and the
  * agent's, has the one COPY button (same title, same icon); tapping it on
  * yours writes exactly the text you sent (clipboard mocked) and shows
- * COPIED; SPEAK stays the agent's alone. COPY and COPIED share one cell, so
- * the copied state never changes the button's width.
+ * COPIED, then COPY again; a missing or refusing clipboard says FAILED, then
+ * COPY again; SPEAK stays the agent's alone. COPY, COPIED and FAILED share one
+ * cell, so no state changes the button's width.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -27,6 +28,8 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
   queryAny: vi.fn(async () => []),
   queryEach: vi.fn(async () => []),
   queryChecked: vi.fn(async () => ({ events: [], trouble: null })),
+  // The badge's profile lookup goes out after a pause, which the tests that wait out COPIED outlive.
+  askEach: vi.fn(async () => []),
 }))
 
 const ME = 'a'.repeat(64)
@@ -126,8 +129,8 @@ describe('COPY under my own messages in TALK (arkinox, 2026-12-06)', () => {
     expect(shown(after)).toBe('COPIED')
     // Both words stay in the cell, only one shown: the button keeps COPIED's width either way.
     const label = flat(after).find((h) => cls(h).includes('talk__act-label'))!
-    expect(label.children.map(textOf)).toEqual(['COPY', 'COPIED'])
-    expect(label.children.map((c) => (c as Host).props['aria-hidden'])).toEqual([true, false])
+    expect(label.children.map(textOf)).toEqual(['COPY', 'COPIED', 'FAILED'])
+    expect(label.children.map((c) => (c as Host).props['aria-hidden'])).toEqual([true, false, true])
     await m.unmount()
   })
 
@@ -136,6 +139,39 @@ describe('COPY under my own messages in TALK (arkinox, 2026-12-06)', () => {
     ;(copyIn(rows()[1]).props.onClick as () => void)()
     await settled()
     expect(writeText).toHaveBeenCalledWith(THEIRS)
+    await m.unmount()
+  })
+
+  it('COPIED goes back to COPY', async () => {
+    const m = await mount(createElement(AgentTalk, { agent: AGENT, onClose: () => {} }))
+    ;(copyIn(rows()[0]).props.onClick as () => void)()
+    await settled()
+    expect(shown(copyIn(rows()[0]))).toBe('COPIED')
+    await new Promise((r) => setTimeout(r, 1300))
+    await settled()
+    expect(shown(copyIn(rows()[0]))).toBe('COPY')
+    await m.unmount()
+  })
+
+  it('a refused clipboard says FAILED, then COPY again', async () => {
+    writeText.mockImplementationOnce(async () => { throw new Error('denied') })
+    const m = await mount(createElement(AgentTalk, { agent: AGENT, onClose: () => {} }))
+    ;(copyIn(rows()[0]).props.onClick as () => void)()
+    await settled()
+    expect(writeText).toHaveBeenCalledWith(MINE)
+    expect(shown(copyIn(rows()[0]))).toBe('FAILED')
+    await new Promise((r) => setTimeout(r, 1300))
+    await settled()
+    expect(shown(copyIn(rows()[0]))).toBe('COPY')
+    await m.unmount()
+  })
+
+  it('no clipboard at all says FAILED too', async () => {
+    Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true, writable: true })
+    const m = await mount(createElement(AgentTalk, { agent: AGENT, onClose: () => {} }))
+    ;(copyIn(rows()[0]).props.onClick as () => void)()
+    await settled()
+    expect(shown(copyIn(rows()[0]))).toBe('FAILED')
     await m.unmount()
   })
 })

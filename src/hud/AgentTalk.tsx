@@ -88,24 +88,31 @@ export function canSpeak(): boolean {
  * COPY, under every message: the agent's (arkinox, 2026-10-11) and your own
  * (arkinox, 2026-12-06: "i need a copy button on my messages to my Agent in
  * TALK, just like the copy button on my agent's messages"). It copies the
- * message's exact text. COPY and COPIED share one cell, the unshown word kept
- * hidden, so the button is always as wide as COPIED and tapping it never
- * moves anything.
+ * message's exact text. With no clipboard, or one that refuses, it says
+ * FAILED for as long as COPIED would show (the word, not COULD NOT COPY, so
+ * it fits the cell). COPY, COPIED and FAILED share one cell, the unshown
+ * words kept hidden, so the button is always as wide as the longest and
+ * tapping it never moves anything.
  */
 function CopyAction({ text }: { text: string }): JSX.Element {
-  const [copied, setCopied] = useState(false)
+  const [flash, setFlash] = useState<'copied' | 'failed' | null>(null)
+  const show = (f: 'copied' | 'failed'): void => { setFlash(f); window.setTimeout(() => setFlash(null), COPIED_MS) }
   const copy = (): void => {
-    navigator.clipboard?.writeText(text).then(
-      () => { setCopied(true); window.setTimeout(() => setCopied(false), COPIED_MS) },
-      () => { /* no clipboard here */ },
-    )
+    let wrote: Promise<void> | undefined
+    try { wrote = navigator.clipboard?.writeText(text) } catch { wrote = undefined }
+    if (!wrote) { show('failed'); return }
+    wrote.then(() => show('copied'), () => show('failed'))
   }
+  const word = (w: 'copied' | 'failed' | null, label: string): JSX.Element => (
+    <span className={flash === w ? '' : 'is-off'} aria-hidden={flash !== w}>{label}</span>
+  )
   return (
     <button className="talk__act" onClick={copy} title="Copy this message">
       <Copy size={10} aria-hidden />
       <span className="talk__act-label">
-        <span className={copied ? 'is-off' : ''} aria-hidden={copied}>COPY</span>
-        <span className={copied ? '' : 'is-off'} aria-hidden={!copied}>COPIED</span>
+        {word(null, 'COPY')}
+        {word('copied', 'COPIED')}
+        {word('failed', 'FAILED')}
       </span>
     </button>
   )

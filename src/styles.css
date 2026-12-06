@@ -12579,9 +12579,9 @@ a.feed__act { text-decoration: none; }
 .talk__act { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; font-family: inherit; font-size: 8px; letter-spacing: 0.14em; color: var(--accent); background: rgba(0, 229, 255, 0.06); border: 1px solid rgba(0, 229, 255, 0.4); border-radius: 4px; cursor: pointer; }
 .talk__act:hover { background: rgba(0, 229, 255, 0.16); }
 .talk__act.is-on { color: var(--ok); border-color: rgba(82, 227, 159, 0.45); }
-/* COPY and COPIED in one cell, the unshown word hidden, so COPIED never widens the button.
+/* COPY, COPIED and FAILED in one cell, the unshown words hidden, so the button never changes width; the spare width sits on the right.
  * COPY under your own messages sits at the bubble's right edge, mirroring the agent's at the left (arkinox, 2026-12-06). */
-.talk__act-label { display: inline-grid; justify-items: center; }
+.talk__act-label { display: inline-grid; justify-items: start; }
 .talk__act-label > span { grid-area: 1 / 1; }
 .talk__act-label > .is-off { visibility: hidden; }
 .talk__msg--mine .talk__acts { justify-content: flex-end; }

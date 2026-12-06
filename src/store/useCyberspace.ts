@@ -4897,8 +4897,10 @@ function moveAction(action: HosakaAction): ProofMode {
  * get their ceremony and the Nearby Loot list. Imported lazily: the shards
  * store imports this one.
  */
-function scanHeldKey(lookupId: string, keyHex: string): void {
-  void import('./useShards').then((m) => m.useShards.getState().rescan(lookupId, keyHex)).catch(() => { /* the relay was asked; a miss is a miss */ })
+function scanHeldKey(lookupId: string, keyHex: string, byHop = false): void {
+  // A hop's own region: asked again only once its last whole answer is a few minutes old (lib/regionAsks.ts
+  // RESCAN_FRESH_MS); a key bought is always asked about.
+  void import('./useShards').then((m) => m.useShards.getState().rescan(lookupId, keyHex, { reuseFresh: byHop })).catch(() => { /* the relay was asked; a miss is a miss */ })
 }
 
 /**
@@ -6546,7 +6548,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         eventId: event.id,
         at: Math.floor(Date.now() / 1000),
       }])
-      scanHeldKey(msg.region.lookupId, msg.region.keyHex)
+      scanHeldKey(msg.region.lookupId, msg.region.keyHex, true)
       if (get().cloudPrefs.profile === 'loot') {
         const n = Math.max(...msg.region.heights)
         void holdDestinationCubes(lane.to, plane, destinationHeights(n, localKeyCeiling()), MAX_COMPUTE_HEIGHT, 'hop', event.id)
@@ -7447,7 +7449,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         eventId: event.id,
         at: Math.floor(Date.now() / 1000),
       }])
-      scanHeldKey(msg.region.lookupId, msg.region.keyHex)
+      scanHeldKey(msg.region.lookupId, msg.region.keyHex, true)
       // LOOT: the cubes around where it landed, up to what this machine computes.
       if (get().cloudPrefs.profile === 'loot') {
         const n = Math.max(...msg.region.heights)

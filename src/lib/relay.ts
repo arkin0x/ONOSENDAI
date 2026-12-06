@@ -1983,8 +1983,12 @@ export function troubleOf(answers: RelayAnswer[]): ReadTrouble | null {
   return canon.outcome === 'refused' && /^auth-required:/i.test(canon.reason) ? 'auth' : 'unreachable'
 }
 
-/** What a list read came to: every relay's events, and the canonical relay's trouble, if any. */
-export interface CheckedRead { events: NostrEvent[]; trouble: ReadTrouble | null }
+/**
+ * What a list read came to: every relay's events, and the canonical relay's trouble, if any. `whole`: every relay
+ * asked answered (none refused or unreachable), and none that answered nothing may be gating reads unseen
+ * (emptyAnswerTrusted), so nothing any of them holds is missing from `events`.
+ */
+export interface CheckedRead { events: NostrEvent[]; trouble: ReadTrouble | null; whole?: boolean }
 
 /** `query`, for a list that must not call a refusal "nothing". */
 /** How a list read waits for a relay still sending (ReadOptions.stream). */
@@ -1998,7 +2002,19 @@ const LIST_WAIT_MS = 20_000
 
 export async function queryChecked(filter: Filter): Promise<CheckedRead> {
   const answers = await queryEach(filter, LIST_WAIT_MS, { stream: LIST_STREAM })
-  return { events: mergeAnswers(answers), trouble: troubleOf(answers) }
+  return { events: mergeAnswers(answers), trouble: troubleOf(answers), whole: answers.length > 0 && answers.every((a) => a.outcome === 'answered' && (a.events.length > 0 || emptyAnswerTrusted(a.url))) }
+}
+
+/**
+ * Whether an empty answer from this relay can be taken as "nothing there": the page is signed in to it, or it is the
+ * canonical relay, whose reads are open to anyone, and it has not said this visit that it gates. Any other relay may
+ * gate reads without saying "auth-required:", answering a reader it does not know with an empty EOSE (askOne
+ * `decides`), so its empty answer is not counted as whole (CheckedRead `whole`).
+ */
+export function emptyAnswerTrusted(url: string): boolean {
+  if (signedIn(url)) return true
+  if (relayGates(url)) return false
+  return normalizeURL(url) === normalizeURL(CYBERSPACE_RELAY)
 }
 
 /** `queryAny`, the same way. */

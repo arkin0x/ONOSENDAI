@@ -39,6 +39,8 @@ vi.mock('../../lib/relay', () => ({
   // The read that tells a refusal from nothing (rescan): this relay always answers.
   queryChecked: vi.fn(async (filter: { kinds: number[] }) => ({ events: relayHolds.filter((e) => filter.kinds.includes(e.kind)), trouble: null })),
   relaySet: () => ['wss://relay.test'],
+  // The relays a read asks: what a region's lookup is kept under (store/useShards.ts rescan).
+  readRelaySet: () => ['wss://relay.test'],
 }))
 
 import { useCyberspace } from '../useCyberspace'

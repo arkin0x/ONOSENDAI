@@ -207,10 +207,13 @@ beforeAll(async () => {
   mining = `<div class="terrainview is-bag">${renderToString(createElement(HotbarSlots))}${renderToString(createElement(TerrainDock))}${renderToString(createElement(InventorySheet))}${ghost}</div>`
   useBagDrag.setState(IDLE, true)
   useTerrain.setState({ sheet: false, inventory: { ...useTerrain.getState().inventory, hotbar: [COMPILER_ID, QUARRY_ID, 1, 5, 0, 0, 0, 0, 0] } })
-  // The app's own pictures (the Quarry Charge's), inlined: the page fetches nothing.
-  const charge = `data:image/png;base64,${readFileSync(fileURLToPath(new URL('../../assets/quarry-charge.png', import.meta.url))).toString('base64')}`
-  html = html.replace(/src="[^"]*quarry-charge[^"]*\.png"/g, `src="${charge}"`)
-  mining = mining.replace(/src="[^"]*quarry-charge[^"]*\.png"/g, `src="${charge}"`)
+  // The app's own pictures (the Quarry Charge's, the Compiler's head), inlined: the page fetches nothing.
+  for (const f of ['quarry-charge', 'compiler-head']) {
+    const uri = `data:image/png;base64,${readFileSync(fileURLToPath(new URL(`../../assets/${f}.png`, import.meta.url))).toString('base64')}`
+    const re = new RegExp(`src="[^"]*${f}[^"]*\\.png"`, 'g')
+    html = html.replace(re, `src="${uri}"`)
+    mining = mining.replace(re, `src="${uri}"`)
+  }
   // The message pictures (#1156), inlined the same way.
   for (const f of ['message-picture-small.png', 'message-picture.png']) {
     const uri = `data:image/png;base64,${readFileSync(fileURLToPath(new URL(`../../assets/${f}`, import.meta.url))).toString('base64')}`
@@ -237,7 +240,7 @@ type SlotSeen = {
   /** The slot's picture (its first child that is not the number, the count or VIEW's slash). */
   art: Box | null
   /** What is drawn inside it: the picture's own element (img, canvas, the waveform's bars, an icon). */
-  drawn: { tag: string; box: Box; loaded: boolean; src: string; natural: number } | null
+  drawn: { tag: string; box: Box; loaded: boolean; src: string; natural: number; z: string } | null
   num: { box: Box; text: string; colour: string; px: number; onTop: boolean }
   count: { box: Box; text: string; colour: string; px: number; onTop: boolean } | null
   /** A frame's line drawn round the picture inside the slot (a frame in a frame). */
@@ -280,7 +283,7 @@ async function measure(w: number, h: number, touch: boolean, shot: string | null
           i,
           slot: box(s),
           art: art ? box(art) : null,
-          drawn: drawnEl ? { tag: drawnEl.tagName.toLowerCase() + (drawnEl.matches('.wavethumb__bars') ? '.bars' : ''), box: box(drawnEl), loaded, src: drawnEl instanceof HTMLImageElement ? drawnEl.src.slice(0, 32) : '', natural: drawnEl instanceof HTMLImageElement ? drawnEl.naturalWidth : 0 } : null,
+          drawn: drawnEl ? { tag: drawnEl.tagName.toLowerCase() + (drawnEl.matches('.wavethumb__bars') ? '.bars' : ''), box: box(drawnEl), loaded, src: drawnEl instanceof HTMLImageElement ? drawnEl.src.slice(0, 32) : '', natural: drawnEl instanceof HTMLImageElement ? drawnEl.naturalWidth : 0, z: getComputedStyle(drawnEl).zIndex } : null,
           num: words(s.querySelector('.terrain-slot__num'))!,
           count: words(s.querySelector('.terrain-slot__count')),
           framed,
@@ -336,12 +339,17 @@ describe.skipIf(!HAVE_CHROMIUM)('the hotbar\'s pictures in a real browser', () =
       expect(Math.abs(shape - typed.shard.art!.h * 0.96), `the lantern ${shape.toFixed(1)}px tall in a ${typed.shard.art!.h}px box`).toBeLessThanOrEqual(typed.shard.art!.h * 0.05)
       const top = typed.shard.drawn!.box.t + typed.shard.drawn!.box.h * (30 / 160)
       expect(Math.abs(top + shape / 2 - mid(typed.shard.art!)[1]), 'the lantern centred down the box').toBeLessThanOrEqual(1.5)
-      // The Compiler's hammer in slot 1: in the art box a block's tile and a shard's picture have, filling it (review of
-      // #1157: it read thin and small).
-      expect(seen[0]!.art, 'slot 1 holds the hammer').not.toBeNull()
-      expect(Math.abs(seen[0]!.art!.w - tile.art!.w)).toBeLessThanOrEqual(1)
-      expect(seen[0]!.drawn?.tag).toBe('svg')
-      expect(Math.abs(seen[0]!.drawn!.box.w - tile.art!.w)).toBeLessThanOrEqual(1)
+      // The Compiler's head in slot 1 (owner, 2026-12-06): its own picture, close up, filling the slot inside its line
+      // (the handle leaves by the lower-left corner), drawn under the slot's line so the outline stays whole.
+      const comp = seen[0]!
+      expect(comp.drawn?.tag, 'slot 1 holds the Compiler\'s picture').toBe('img')
+      expect(comp.drawn!.loaded, 'the Compiler\'s picture drawn').toBe(true)
+      expect(comp.drawn!.src).toMatch(/^data:image\/png/)
+      expect(comp.drawn!.natural, 'the Compiler\'s head (192px), sharp in a slot on a 3x screen').toBe(192)
+      expect(inside(comp.drawn!.box, comp.slot), 'inside the slot').toBe(true)
+      expect(comp.drawn!.box.w, 'as wide as the slot inside its line').toBeGreaterThanOrEqual(comp.slot.w - 2.5)
+      expect(comp.drawn!.box.h, 'as tall as the slot inside its line').toBeGreaterThanOrEqual(comp.slot.h - 2.5)
+      expect(comp.drawn!.z, 'under the line (the ring is -1), over the fill').toBe('-2')
       // The Quarry Charge's own picture in slot 2.
       expect(seen[1]!.drawn?.tag).toBe('img')
       expect(seen[1]!.drawn?.loaded, 'the charge picture drawn').toBe(true)

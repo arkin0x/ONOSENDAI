@@ -16,7 +16,7 @@ import { AbstractSimplePool } from 'nostr-tools/abstract-pool'
 import type { AbstractRelay } from 'nostr-tools/abstract-relay'
 import { RATE_LIMITED, TOO_BIG, isRateLimited } from './rateLimit'
 import { deferCheck, verifyOnce, verifyUnlessDeferred } from './verifiedSigs'
-import { answerChecks } from './sigCheck'
+import { answerChecks, type KeepOptions } from './sigCheck'
 import type { Filter } from 'nostr-tools/filter'
 import type { EventTemplate, VerifiedEvent } from 'nostr-tools/core'
 import type { NostrEvent } from './events'
@@ -1654,7 +1654,7 @@ function askedFor(filter: Filter | Filter[]): number | undefined {
   return Array.isArray(filter.ids) ? filter.ids.length : undefined
 }
 
-export interface ReadOptions { evenHung?: boolean; offThread?: boolean; stream?: { quietMs: number; capMs: number }; untilSilent?: UntilSilent; graceMs?: number; written?: boolean; perRelay?: boolean; only?: string[]; onAnswers?: (answers: RelayAnswer[]) => void }
+export interface ReadOptions { evenHung?: boolean; offThread?: boolean; check?: KeepOptions; stream?: { quietMs: number; capMs: number }; untilSilent?: UntilSilent; graceMs?: number; written?: boolean; perRelay?: boolean; only?: string[]; onAnswers?: (answers: RelayAnswer[]) => void }
 
 /** `filter` may be several: one REQ, one EOSE, the union of their matches (NIP-01). */
 async function askOne(url: string, filter: Filter | Filter[], deadline: number, opts: AskOptions = {}): Promise<RelayAnswer> {
@@ -1923,7 +1923,7 @@ async function askChecked(relays: string[], filter: Filter, maxWait: number, opt
   if (!opts.offThread) {
     answers = await queryRelays(relays, filter, maxWait, opts)
   } else {
-    const checks = answerChecks<RelayAnswer>()
+    const checks = answerChecks<RelayAnswer>(opts.check)
     answers = await checks.kept(await queryRelays(relays, filter, maxWait, { evenHung: opts.evenHung, perRelay: opts.perRelay, written: opts.written, stream: opts.stream, untilSilent: opts.untilSilent, deferChecks: true, onAnswer: checks.onAnswer }))
   }
   opts.onAnswers?.(answers)
@@ -2260,10 +2260,22 @@ export function askEach(
   return Promise.all(urls.map((url) => askRelay(url, filter, onEvent, opts)))
 }
 
-/** Query an explicit set, for the few things that live elsewhere (profiles, contact lists). */
-export async function queryAny(relays: string[], filter: Filter, maxWait?: number): Promise<NostrEvent[]> {
+/** How queryAny may check what comes back: in the kept worker, each relay's answer apart (askChecked), and how. */
+export interface AnyOptions { offThread?: boolean; check?: KeepOptions }
+
+/**
+ * Query an explicit set, for the few things that live elsewhere (profiles,
+ * contact lists). With `offThread`, the signatures of each relay's answer are
+ * checked in the worker before the answers merge (askChecked), as `query`
+ * checks a chain: a bag's references come back from here, and each landed with
+ * a Schnorr check on the main thread (perf findings of 2026-12-06: 192 of kind
+ * 33331 in 774 ms on the owner's phone). The same events are kept or dropped.
+ */
+export async function queryAny(relays: string[], filter: Filter, maxWait?: number, opts: AnyOptions = {}): Promise<NostrEvent[]> {
   const up = await reachable(relays)
-  return up.length ? collect(up, filter, maxWait) : []
+  if (!up.length) return []
+  if (!opts.offThread) return collect(up, filter, maxWait)
+  return mergeAnswers(await askChecked(up, filter, maxWait ?? MAX_WAIT_MS, { offThread: true, check: opts.check }))
 }
 
 /** A live subscription across the configured relays; the returned function closes it. */

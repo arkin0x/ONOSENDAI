@@ -18,7 +18,7 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react'
-import { ArrowLeft, ArrowRight, Boxes, Check, DraftingCompass, Eye, EyeOff, Lock, MapPin, Minus, Plus, Radar, RotateCcw, ScanSearch, Stamp } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Boxes, Check, DraftingCompass, Eraser, Eye, EyeOff, Lock, MapPin, Minus, Plus, Radar, RotateCcw, ScanSearch, Stamp, Undo2 } from 'lucide-react'
 import { toPayload, type ShardModel } from 'sno-core/shards'
 import { useBlueprintTool, partsList, revealSummary, shownCell, type ToolStep } from '../../store/useBlueprintTool'
 import { useBlueprints } from '../../store/useBlueprints'
@@ -138,6 +138,38 @@ function usePixelSnap(): (el: HTMLElement | null) => void {
   return setEl
 }
 
+/** How long CLEAR ALL's UNDO stays: six seconds, as the BLUEPRINTS list's ARCHIVE and DELETE (BlueprintsModal UNDO_MS). */
+export const CLEAR_UNDO_MS = 6000
+
+/**
+ * CLEAR ALL on the compose grid (owner, 2026-12-06: "the blueprint arrangement
+ * screen where you place your blocks needs a clear all button"): every block
+ * off the grid at once, no confirm; then UNDO in its place for six seconds,
+ * which puts back the grid exactly as it was. Off while the grid is empty. One
+ * slot of one size whatever it says, so nothing moves.
+ */
+export function ClearAll(): JSX.Element {
+  const cage = useBlueprintTool((s) => s.cage)
+  const [kept, setKept] = useState<Uint16Array | null>(null)
+  useEffect(() => {
+    if (!kept) return
+    const t = setTimeout(() => setKept((k) => (k === kept ? null : k)), CLEAR_UNDO_MS)
+    return () => clearTimeout(t)
+  }, [kept])
+  if (kept) {
+    return (
+      <button className="bpt-mini bpt-clear is-undo" onClick={() => { useBlueprintTool.getState().set({ cage: kept }); setKept(null) }} title="Put every block back as it was">
+        <Undo2 size={14} aria-hidden />UNDO
+      </button>
+    )
+  }
+  return (
+    <button className="bpt-mini bpt-clear" disabled={!cage.some((id) => id !== 0)} onClick={() => setKept(useBlueprintTool.getState().clearCage())} title="Take every block off the grid">
+      <Eraser size={14} aria-hidden />CLEAR ALL
+    </button>
+  )
+}
+
 function Compose(): JSX.Element {
   const st = useBlueprintTool()
   const cageRef = usePixelSnap()
@@ -180,6 +212,7 @@ function Compose(): JSX.Element {
             ? <button type="button" className={`bpt-compose__preview${big ? ' is-big' : ''}`} onClick={() => setBig((b) => !b)} aria-label={big ? 'Make the preview small' : 'Make the preview bigger'} aria-pressed={big}><BlueprintModel view={preview} size={200} /></button>
             : <span className="bpt-compose__preview is-empty" aria-hidden />}
           <span className="bpt-layer__brush">{st.brush ? blockName(st.brush) : 'Erase'}</span>
+          <ClearAll />
         </div>
         <div className="bpt-cage-wrap">
           <span className="bpt-cage__axis bpt-cage__axis--x">+X →</span>

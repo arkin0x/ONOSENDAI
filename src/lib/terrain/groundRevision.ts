@@ -2,10 +2,12 @@
  * groundRevision.ts - which revision of the generated ground a chunk is
  * (DECK-0009 §3.10, §5.4 and §7.5, cyberspace #128).
  *
- * The ground has two revisions: 2, frozen (layers on relays name it), and 3,
- * which changes only the vein rolls (Glowcore from K 8, the cinder vent), so
- * the two meet without seams. A chunk keeps the revision it was first
- * surveyed at, so the ground never shifts under a build:
+ * The ground has three revisions: 2 and 3, both frozen (layers on relays
+ * name them), 3 changing only the vein rolls (Glowcore from K 8, the cinder
+ * vent); and 4 (the owner's rulings of 2026-12-06), which changes only the
+ * rare band (the doubling curve, and hardness |K - 8| at either end of K).
+ * Each meets the one before without seams. A chunk keeps the revision it
+ * was first surveyed at, so the ground never shifts under a build:
  *
  * - every surveyed plane of a layer names its revision (`ground`) and the
  *   date of its first survey (`surveyed`), carried forward unchanged;
@@ -20,7 +22,9 @@
  * it, so clients not yet updated do not set aside the first chunks surveyed
  * at it. Revision 3 was read from #957 on while revision 2 was still
  * written; GROUND_WRITE_REVISION is 3 since, so new surveys find Glowcore
- * and Cinderrock. Reverting this one constant goes back to 2.
+ * and Cinderrock. Revision 4 ships the same way: this release (release 1)
+ * reads it and still writes 3; release 2 sets GROUND_WRITE_REVISION to 4,
+ * and reverting that one constant goes back to 3.
  *
  * Open ground (§3.10a, cyberspace #130): `ground: 0` on a surveyed plane
  * develops it. Its base is every cell empty, and for §7.5 a develop is a
@@ -41,13 +45,14 @@ export const OPEN_GROUND = 0
 /** What a claimed plane's base can be (§3.10a): a revision of the ground, or open ground. */
 export type BaseGround = GroundRevision | typeof OPEN_GROUND
 
-/** Whether a `ground` value is one this client reads as a base: 2, 3 or open ground. */
+/** Whether a `ground` value is one this client reads as a base: 2, 3, 4 or open ground. */
 export const isBaseGround = (v: unknown): v is BaseGround => v === OPEN_GROUND || isGroundRevision(v)
 
 /**
  * The revision a fresh chunk is surveyed at: one nobody has surveyed in this
  * reader's view. 3: chunks already surveyed keep their own revision, 2 for
- * every one surveyed before.
+ * every one surveyed before. Still 3 while revision 4 is read but not
+ * written (release 1); release 2 makes it 4.
  */
 export const GROUND_WRITE_REVISION: GroundRevision = 3
 
@@ -75,7 +80,7 @@ export function readSurveyed(plane: { surveyed?: unknown }, createdAt: number): 
 
 /**
  * A surveyed row's stored revision as this client reads it (§3.10a, "Shipping
- * it"): 2 or 3 as stored; an old row with none (absent, or null) is 2, the
+ * it"): 2, 3 or 4 as stored; an old row with none (absent, or null) is 2, the
  * only revision written before 3; and any other stored value is unknown,
  * null: "do not draw, do not write", never read as a revision. Develops are
  * never stored as a surveyed row (lib/terrain/terrainDb.ts keeps them in a

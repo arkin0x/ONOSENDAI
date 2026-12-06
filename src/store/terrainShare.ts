@@ -38,7 +38,7 @@
  * co-builders count at its author's rank in the cells the author changed.
  *
  * THE GROUND'S REVISION (DECK-0009 §3.10, §7.5). Each layer's surveyed plane
- * is read against the ground of the revision it names (2 or 3), and what a
+ * is read against the ground of the revision it names (2, 3 or 4), and what a
  * cell nobody changed shows is the ground at the base revision: the first
  * counted survey by rank, then by its `surveyed` date. Every plane this
  * device writes names its chunk's own revision (the slot's) and the date

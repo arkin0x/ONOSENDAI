@@ -1,26 +1,29 @@
 /**
  * terrainGroundRevision.test.ts - the ground's revisions (DECK-0009 §3.9,
  * §3.10, §5.4, §7.5; cyberspace master f4d553f, #128), against the DECK's
- * own vectors (fixtures/deck0009-blocks-vectors.json: cyberspace #130's
- * decks/blocks-vectors.json byte for byte, at 95a4991, whose sections before
- * `develop` are master's unchanged):
+ * own vectors (fixtures/deck0009-blocks-vectors.json: the ground revision 4
+ * spec branch's decks/blocks-vectors.json byte for byte, whose revision 2
+ * and 3 sections are master's unchanged):
  *
  * - revision 2 is frozen: every revision 2 chunk of the file, byte for byte;
  * - revision 3: its feature table and its five chunks, each with its revision
  *   2 ground beside it, and the rock unchanged;
+ * - revision 4: its rare table and its seven chunks, each with its revision
+ *   3 ground beside it, differing only in the rare band's cells;
  * - the base revision of §7.5 (rank first, then `surveyed`, then author) and
  *   reading `surveyed` from a plane;
  * - the mixed chunk: a revision 3 layer that mines one cell over a revision 2
  *   base shows that cell mined and every other cell at revision 2;
- * - the write revision is 2 in this release, and one constant flips it.
+ * - the write revision is 3 in this release (revision 4 is read, not yet
+ *   written), and one constant flips it.
  */
 
 import { describe, expect, it, afterEach } from 'vitest'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { idx, type ChunkBase } from '../terrain/coords'
-import { B, FEATURES, FEATURES_R3, featuresOf, generate, isGroundRevision } from '../terrain/generate'
+import { B, FEATURES, FEATURES_R3, RARE_ODDS_R4, featuresOf, generate, isGroundRevision, type GroundRevision } from '../terrain/generate'
 import { GROUND_WRITE_REVISION, groundWriteRevision, readSurveyed, setGroundWriteRevisionForTests, storedRevision } from '../terrain/groundRevision'
-import { baseRevision, canonicalCells, decodePlane, encodePlane, nextPlaintext, parsePlaintext, plaintextJson, resolveStack, startAt, startFrom, changesOf, layerTags, LAYER_KIND, type StackLayer, type StackView } from '../terrain/blockLayer'
+import { planeGroundRevision, baseRevision, canonicalCells, decodePlane, encodePlane, nextPlaintext, parsePlaintext, plaintextJson, resolveStack, startAt, startFrom, changesOf, layerTags, LAYER_KIND, type StackLayer, type StackView } from '../terrain/blockLayer'
 import { readLayer } from '../terrain/layerReader'
 import { regionKeyAt, encryptForRegion } from '../shardCrypto'
 import { finalizeEvent, generateSecretKey, verifyEvent } from 'nostr-tools/pure'
@@ -111,8 +114,71 @@ describe('revision 3 (DECK-0009 §3.9, the owner\'s option B)', () => {
   })
 
   it('is refused for a revision this client does not make', () => {
-    expect(() => generate({ x: 0n, y: 0n, z: 0n, plane: 0 }, null, 4 as never)).toThrow()
-    expect([1, 2, 3, 4, '3', null].map(isGroundRevision)).toEqual([false, true, true, false, false, false])
+    expect(() => generate({ x: 0n, y: 0n, z: 0n, plane: 0 }, null, 5 as never)).toThrow()
+    expect(() => generate({ x: 0n, y: 0n, z: 0n, plane: 0 }, null, 1 as never)).toThrow()
+    expect([1, 2, 3, 4, 5, '3', '4', null].map(isGroundRevision)).toEqual([false, true, true, true, false, false, false, false])
+  })
+})
+
+describe('revision 4 (DECK-0009 §3.9: the doubling curve, and hardness at either end of K)', () => {
+  const RARE_IDS = new Set(RARE_ODDS_R4.map(([id]) => id))
+  it('has the DECK\'s rare table, and revision 3\'s features', () => {
+    expect(RARE_ODDS_R4.map((r) => [...r])).toEqual(M.revision_4.RARE_R4)
+    expect(featuresOf(4)).toBe(FEATURES_R3)
+    expect([M.revision_4.surveys_per_hour, M.revision_4.hunt_minutes]).toEqual([17, 30])
+  })
+
+  for (const c of M.revision_4.chunks) {
+    it(`the ${c.name} chunk at revision 4, with its revision 3 ground beside it, differing only in rare cells`, () => {
+      const b = base(c)
+      expect(c.revision).toBe(4)
+      const g4 = generate(b, null, 4)
+      const g3 = generate(b, null, 3)
+      expect(hex(sha256(g4.blocks))).toBe(c.ground_sha256)
+      expect(hex(sha256(g3.blocks))).toBe(c.revision_3_ground_sha256)
+      expect(counts(g4.blocks)).toEqual(c.counts)
+      expect(g4.family).toBe(c.family)
+      expect(g4.maxK).toBe(c.max_K)
+      expect(g4.maxHardness).toBe(c.max_hardness)
+      expect(g4.treeSites).toBe(c.tree_sites)
+      for (const s of c.samples) expect(g4.blocks[idx(s.x, s.y, s.z)], `${c.name} at ${s.x},${s.y},${s.z}`).toBe(s.id)
+      expect(c.rock_same_as_revision_3).toBe(true)
+      const differ: Array<{ x: number; y: number; z: number; revision_3: number; revision_4: number }> = []
+      for (let o = 0; o < g4.blocks.length; o++) if (g4.blocks[o] !== g3.blocks[o]) {
+        // Only the rare band moves: a cell that differs holds a rare block under one revision or the other.
+        expect(RARE_IDS.has(g4.blocks[o]) || RARE_IDS.has(g3.blocks[o]), `${c.name} cell ${o}`).toBe(true)
+        differ.push({ x: o & 31, y: o >> 10, z: (o >> 5) & 31, revision_3: g3.blocks[o], revision_4: g4.blocks[o] })
+      }
+      expect(differ).toEqual(c.cells_differing_from_revision_3)
+    })
+  }
+
+  it('the low-relic chunk: a Relic shard in a cheap cube (K 2, hardness 6), where revision 3 places nothing', () => {
+    const c = M.revision_4.chunks.find((v) => v.name === 'low-relic')!
+    const b = base(c)
+    expect([c.max_K, c.max_hardness]).toEqual([6, 6])
+    expect(counts(generate(b, null, 4).blocks)[String(B.RELIC)]).toBe(1)
+    const g3 = counts(generate(b, null, 3).blocks)
+    for (const id of RARE_IDS) expect(g3[String(id)]).toBeUndefined()
+  })
+
+  it('a surveyed plane naming revision 4 is read by this release, never set aside; a revision it does not make still is', () => {
+    expect(planeGroundRevision({ survey: true, ground: 4 })).toBe(4)
+    expect(planeGroundRevision({ survey: true, ground: 5 })).toBeNull()
+    const b = base(M.revision_4.chunks.find((v) => v.name === 'low-two')!)
+    const g4 = generate(b, null, 4).blocks
+    const cur = g4.slice()
+    cur[idx(4, 2, 13)] = 0 // the Voidpearl, mined
+    const l = encodeLayer(g4, cur, 0, 4)
+    expect(layerRevision(l)).toBe(4)
+    expect(applyLayer(g4, l, 4)).toEqual(cur)
+  })
+
+  it('the origin chunk: revision 3\'s Voidpearl stays in its cell (the first row reads the same draw, at a higher threshold)', () => {
+    const b = { x: 0n, y: 0n, z: 0n, plane: 0 as const }
+    const g3 = generate(b, null, 3).blocks, g4 = generate(b, null, 4).blocks
+    expect(g4.indexOf(B.VOIDPEARL)).toBe(g3.indexOf(B.VOIDPEARL))
+    expect(g3.indexOf(B.VOIDPEARL)).toBeGreaterThanOrEqual(0)
   })
 })
 
@@ -218,7 +284,7 @@ describe('writing a plane names its revision and its first survey (§5.4, §3.10
   it('a layer started from other keys\' layers names the base revision among them and the earliest survey (§5.6)', () => {
     const atR2 = nextPlaintext(null, 0, g2, g2, { revision: 2, surveyed: 100 })!
     const v3 = g3.slice(); const c3 = g3.findIndex((id) => id === B.GLOWCORE); v3[c3] = 0
-    const groundAt = (_p: 0 | 1, r: 2 | 3): Uint8Array => (r === 3 ? g3 : g2)
+    const groundAt = (_p: 0 | 1, r: GroundRevision): Uint8Array => (r === 3 ? g3 : g2)
     const mine = changesOf(nextPlaintext(null, 0, v3, g3, { revision: 3, surveyed: 900 })!, groundAt, 900)
     expect(mine.get(0)).toMatchObject({ revision: 3, surveyed: 900 })
     const start = startFrom([{ changes: changesOf(atR2, groundAt, 100), createdAt: 100, builder: pk(2), id: pk(20) }], mine, groundAt, [])
@@ -237,7 +303,7 @@ describe('your own layers on the device (layer.ts)', () => {
   const g2 = generate(b, null, 2).blocks
   const g3 = generate(b, null, 3).blocks
 
-  it('keep loading at the revision they name, either one', () => {
+  it('keep loading at the revision they name, any of them', () => {
     for (const [g, r] of [[g2, 2], [g3, 3]] as const) {
       const cur = g.slice()
       cur[100] = 0
@@ -265,7 +331,7 @@ describe('your own layers on the device (layer.ts)', () => {
 })
 
 describe('the write revision (§3.10: read a release before writing)', () => {
-  it('is 3 now (revision 3 was read a release first); the flip was GROUND_WRITE_REVISION alone', () => {
+  it('is 3 now (revision 3 was read a release first); revision 4 is read but not written yet; the flip is GROUND_WRITE_REVISION alone', () => {
     expect(GROUND_WRITE_REVISION).toBe(3)
     expect(groundWriteRevision()).toBe(3)
     setGroundWriteRevisionForTests(2)
@@ -275,7 +341,7 @@ describe('the write revision (§3.10: read a release before writing)', () => {
   })
 
   it('a stored row without a revision is revision 2', () => {
-    expect([undefined, null, 1, 2, 3, 4, '3', 0].map(storedRevision)).toEqual([2, 2, null, 2, 3, null, null, null])
+    expect([undefined, null, 1, 2, 3, 4, 5, '3', 0].map(storedRevision)).toEqual([2, 2, null, 2, 3, 4, null, null, null])
   })
 })
 

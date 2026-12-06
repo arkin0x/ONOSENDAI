@@ -4,19 +4,23 @@
  * space of the DECK's test vector chunks are revision 1's
  * (fixtures/deck0009-vectors.json, from the draft's blocks-vectors.json),
  * filled only by features; terrain K is the spec's; every feature and rare
- * block waits for the K it needs; the reach rule is the DECK's; a pinned
- * chunk stays block for block; and a chunk is fast enough for a phone.
+ * block waits for the K it needs (revision 4's rare band for the hardness,
+ * |K - 8|, of the chunk's most extreme cube, and inside that cube); the
+ * rare thresholds are the owner's targets, revision 4's recomputed exactly;
+ * the reach rule is the DECK's; a pinned chunk stays block for block; and a
+ * chunk is fast enough for a phone.
  */
 
 import { describe, expect, it } from 'vitest'
 import { bigintTo32Bytes, deriveRegionKeys, terrainK, xyzToCoord, coordToXyz } from 'cyberspace-core'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { fastCoordBytes, chunkKey, parseChunkKey, chunkOf, CELLS, type ChunkBase } from '../terrain/coords'
-import { B, FEATURES, MAXK_AT_LEAST, RARE, RARE_ODDS, RARE_TARGET, chacha20Keystream, chunkMaxK, cubeK, fineStream, generate, kAt, surveySeed } from '../terrain/generate'
+import { B, FEATURES, FEATURES_R3, HARDNESS_AT_LEAST, HUNT_MINUTES, MAXK_AT_LEAST, RARE, RARE_HOURS_R4, RARE_ODDS, RARE_ODDS_R4, RARE_TARGET, RARE_TARGET_R4, SURVEYS_PER_HOUR, chacha20Keystream, chunkMaxHardness, chunkMaxK, cubeK, fineStream, generate, hardness, kAt, rareOddsOf, rareOneInR4, rareTargetOf, surveySeed } from '../terrain/generate'
 import { reachDistance } from '../terrain/world'
 import { EMPTY, KINDS, blockKind, blockName, DECK_TO_KIND } from '../terrain/blocks'
 import { regionKeyAt } from '../shardCrypto'
 import VECTORS from './fixtures/deck0009-vectors.json'
+import M from './fixtures/deck0009-blocks-vectors.json'
 
 function rng(seed: number): () => number {
   let a = seed >>> 0
@@ -162,7 +166,97 @@ describe('terrain K decides', () => {
   })
 })
 
+describe('revision 4: the rare band reads hardness, |K - 8|, at either end of K', () => {
+  // The most extreme cube, as the DECK defines it: the greatest hardness, then the higher K, then the first in order.
+  const extreme = (kInt: Uint8Array): { cube: number; h: number } => {
+    let cube = 0, h = -1, k = -1
+    for (let c = 0; c < 64; c++) {
+      const kc = kInt[(c & 3) + 5 * (((c >> 2) & 3) + 5 * (c >> 4))]
+      if (hardness(kc) > h || (hardness(kc) === h && kc > k)) { cube = c; h = hardness(kc); k = kc }
+    }
+    return { cube, h }
+  }
+  it('places each rare block, one at most, only where the most extreme cube\'s hardness allows, and inside that cube', () => {
+    const r = rng(78)
+    const gate = new Map(RARE_ODDS_R4.map(([id, h]) => [id, h]))
+    // The DECK's revision 4 chunks too: low-relic and low-two have their most extreme cube at the cheap end.
+    const chunks = [...VECTORS.chunks.map(base), ...M.revision_4.chunks.map(base)]
+    for (let i = 0; i < 6; i++) chunks.push(randomChunk(r))
+    const odds = { features: FEATURES_R3, rare: RARE_ODDS_R4.map(([id, h]) => [id, h, 2 ** 32] as const) }
+    let seen = 0, low = 0
+    for (const c of chunks) {
+      const g = generate(c, odds, 4)
+      const e = extreme(g.kInt)
+      expect(g.maxHardness).toBe(e.h)
+      expect(chunkMaxHardness(c)).toBe(e.h)
+      const n = new Map<number, number>()
+      for (let o = 0; o < CELLS; o++) {
+        const min = gate.get(g.blocks[o])
+        if (min === undefined) continue
+        seen++
+        if (cubeK(g, o) < 8) low++
+        n.set(g.blocks[o], (n.get(g.blocks[o]) ?? 0) + 1)
+        expect(g.maxHardness).toBeGreaterThanOrEqual(min)
+        const x = o & 31, z = (o >> 5) & 31, y = o >> 10
+        expect((x >> 3) + 4 * ((z >> 3) + 4 * (y >> 3)), 'in the most extreme cube').toBe(e.cube)
+      }
+      for (const id of gate.keys()) expect(n.get(id) ?? 0).toBeLessThanOrEqual(1)
+    }
+    expect(seen).toBeGreaterThan(0)
+    expect(low, 'a cheap extreme cube holds rare blocks too').toBeGreaterThan(0)
+  })
+
+  it('a chunk\'s K spans at most 4, so from hardness 3 its most extreme cubes are at one end only', () => {
+    const r = rng(79)
+    for (let i = 0; i < 40; i++) {
+      const g = generate(randomChunk(r), null, 4)
+      const ks: number[] = []
+      for (let c = 0; c < 64; c++) ks.push(g.kInt[(c & 3) + 5 * (((c >> 2) & 3) + 5 * (c >> 4))])
+      expect(Math.max(...ks) - Math.min(...ks)).toBeLessThanOrEqual(4)
+      // Where the costly end is the more extreme (or ties), the most extreme cube is the costliest.
+      if (g.maxK - 8 >= 8 - Math.min(...ks)) expect(g.maxHardness).toBe(g.maxK - 8)
+    }
+  })
+})
+
+/** The exact share of chunks whose most extreme cube reaches hardness h, as a fraction [num, den] (DECK-0009 §3.9). */
+function hardnessShare(h: number): [bigint, bigint] {
+  const binom = (n: number, k: number): bigint => { let v = 1n; for (let i = 0; i < k; i++) v = (v * BigInt(n - i)) / BigInt(i + 1); return v }
+  const all = 16n ** 64n
+  let num = 0n
+  for (let s = 0; s <= 12; s++) {
+    let below = 0n
+    for (let n = 0; n <= 4; n++) if (Math.abs(s + n - 8) < h) below += binom(4, n)
+    num += binom(12, s) * (all - below ** 64n)
+  }
+  return [num, 4096n * all]
+}
+
 describe('the rare band\'s thresholds', () => {
+  it('revision 4: the doubling curve, 17 surveys an hour and a 30-minute hunt, over the exact share of each hardness', () => {
+    expect([SURVEYS_PER_HOUR, HUNT_MINUTES]).toEqual([17, 30])
+    expect(RARE_ODDS_R4.map(([id]) => RARE_HOURS_R4[id])).toEqual([2, 4, 8, 16, 32, 64, 128])
+    expect(RARE_ODDS_R4.map(([id]) => rareOneInR4(id))).toEqual([26, 60, 128, 264, 536, 1080, 2168])
+    // The least hardness is revision 3's least K less 8, row for row, in the same order.
+    expect(RARE_ODDS_R4.map(([id, h]) => [id, h + 8])).toEqual(RARE.map(([id, k]) => [id, k]))
+    for (const [id, h, t] of RARE_ODDS_R4) {
+      const [num, den] = hardnessShare(h)
+      expect(t).toBe(Number(((1n << 32n) * den) / (BigInt(rareOneInR4(id)) * num)))
+      expect(t).toBeLessThan(2 ** 32)
+      expect(RARE_TARGET_R4[id]).toBe(1 / rareOneInR4(id))
+      expect((HARDNESS_AT_LEAST[h] * t) / 4294967296).toBeCloseTo(RARE_TARGET_R4[id], 9)
+    }
+    for (let h = 0; h <= 8; h++) {
+      const [num, den] = hardnessShare(h)
+      expect(HARDNESS_AT_LEAST[h]).toBeCloseTo(Number((num * 10n ** 15n) / den) / 1e15, 12)
+    }
+    expect(rareOddsOf(4)).toBe(RARE_ODDS_R4)
+    expect(rareOddsOf(3)).toBe(RARE_ODDS)
+    expect(rareTargetOf(4)).toBe(RARE_TARGET_R4)
+    expect(rareTargetOf(3)).toBe(RARE_TARGET)
+  })
+
+
   it('are floor(2^32 x target / eligible share), so a surveyed chunk holds each at the owner\'s rate', () => {
     for (const [id, k, t] of RARE_ODDS) {
       expect(t).toBe(Math.floor(4294967296 * Math.min(1, RARE_TARGET[id] / MAXK_AT_LEAST[k])))

@@ -256,6 +256,13 @@ const builtAlready = new WeakMap<NostrEvent[], ActionEvent[]>()
  * slimmedChain), their openings let go. The rules read every slim action as they
  * read it whole, so only those actions' `mp` changes.
  */
+/** Under test only: two parses of one chain are the same, row for row (adoptChain's fold memo). */
+function assertSameChain(a: ActionEvent[], b: ActionEvent[]): void {
+  if (JSON.stringify(a, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v)) !== JSON.stringify(b, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v))) {
+    throw new Error('adoptChain: the chain noted for the fold differs from the one its events build')
+  }
+}
+
 function carryParse(from: NostrEvent[], to: NostrEvent[], ids: readonly string[]): void {
   const actions = actionsFor?.events === from ? actionsFor.actions : builtAlready.get(from)
   if (!actions) return
@@ -8291,7 +8298,11 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // about 0.5 s on a server for the owner's 20,000 moves, inside the relay
     // frame that brought the stretch (perf findings of 2026-12-06). Not a
     // forked chain, which keeps every event.
-    if (!forked && chainEvents.length === order.length) builtAlready.set(chainEvents, order)
+    if (!forked && chainEvents.length === order.length) {
+      // Under test, the claim is held to: the chain these events build is the one noted.
+      if (import.meta.env.MODE === 'test') assertSameChain(buildChain(chainEvents), order)
+      builtAlready.set(chainEvents, order)
+    }
     // Relay events are on the wire; keep whatever of ours was already published.
     const okIds = new Set<string>([
       ...mine.map((e) => e.id),

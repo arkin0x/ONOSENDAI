@@ -12,7 +12,7 @@
 
 import { getEventHash, verifyEvent, type VerifiedEvent } from 'nostr-tools/pure'
 import type { NostrEvent } from './events'
-import { alreadyChecked, checkedElsewhere, sigKnown, snapshotBody, verifyOnce, type BodySnapshot } from './verifiedSigs'
+import { alreadyChecked, checkedElsewhere, rememberChecked, sigKnown, snapshotBody, verifyOnce, type BodySnapshot } from './verifiedSigs'
 import type { SigCheckRequest, SigCheckResponse } from '../workers/sig.worker'
 
 /** How many events the main-thread fallback checks before it yields. */
@@ -92,19 +92,23 @@ export async function keepAuthentic(events: NostrEvent[], opts: KeepOptions = {}
  * Check these signatures ahead, in the kept worker, for a reader that is about
  * to check each of them itself, on the main thread, one by one (verifyOnce, as
  * lib/hidden.ts innerAuthentic and lib/foundCache.ts verifiedFresh do): each that
- * holds is remembered with its fields (checkedElsewhere), so that check is a
- * comparison of fields rather than a Schnorr check. Nothing is decided here:
- * one that fails, or one the worker never answered for, is checked by the
- * reader in full as before, and refused or kept exactly as before. Where there
- * is no worker, or it fails, nothing is done. Never rejects.
+ * holds is remembered with its fields (rememberChecked, no mark on the object),
+ * so that check is a comparison of fields rather than a Schnorr check. Nothing
+ * is decided here: one that fails, or one the worker never answered for, is
+ * checked by the reader in full as before, and refused or kept exactly as
+ * before. Where there is no worker, it fails, more than PRECHECK_MAX_QUEUED
+ * events wait on it already, or it has not answered in `waitMs`, nothing is
+ * done and the reader is not held longer than that. Never rejects.
  *
  * Why: a bag's signed entries and its referenced objects were checked on the
  * main thread as it opened, about 2 to 4 ms apiece on the owner's phone: some
  * 2.2 s of Schnorr checks as he arrived in a new area (perf findings of
  * 2026-12-06, fourth diag: 33331 192 in 774 ms, 3330 355 in 464 ms, ...).
  */
-export async function precheck(events: readonly unknown[]): Promise<void> {
+export async function precheck(events: readonly unknown[], waitMs = PRECHECK_WAIT_MS): Promise<void> {
   if (typeof Worker === 'undefined') return
+  // Behind a long queue (a catch-up's pages) the answer would come late: the reader checks now, as before.
+  if (kept && kept.queued > PRECHECK_MAX_QUEUED) return
   const fresh: NostrEvent[] = []
   const keys = new Set<string>()
   for (const x of events) {
@@ -122,11 +126,23 @@ export async function precheck(events: readonly unknown[]): Promise<void> {
   try {
     // The same turn as the post: the fields the worker is sent.
     bodies = fresh.map((e) => snapshotBody(e))
-    checked = await checkOnKeptOrNull(fresh, [])
+    // Waited for at most `waitMs`: past it the reader checks in full, and the worker is left to answer (or not) on its own deadline.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    checked = await Promise.race([
+      checkOnKeptOrNull(fresh, []),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), waitMs) }),
+    ])
+    clearTimeout(timer)
   } catch { return }
   if (!checked) return
-  fresh.forEach((e, i) => { if (!checked.has(e.id)) checkedElsewhere(e, bodies[i]) })
+  // Remembered by signature and fields only, never marked on the object (rememberChecked).
+  fresh.forEach((e, i) => { if (!checked.has(e.id)) rememberChecked(e, bodies[i]) })
 }
+
+/** How long precheck waits for the worker before the reader checks for itself. */
+export const PRECHECK_WAIT_MS = 400
+/** More events than this queued on the kept worker, precheck does not add to it. */
+export const PRECHECK_MAX_QUEUED = 300
 
 /**
  * Each relay's answer checked apart, before the answers merge, or a forged copy

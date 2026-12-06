@@ -250,6 +250,20 @@ export function checkedElsewhere(ev: NostrEvent, body?: BodySnapshot | null): vo
   ;(ev as unknown as Record<symbol, boolean>)[verifiedSymbol] = true
 }
 
+/**
+ * A check made ahead in a worker came back good (lib/sigCheck.ts precheck):
+ * the signature and the fields the worker hashed are remembered, and nothing
+ * is marked on the object. verifyEvent trusts that mark, and an object the
+ * reader still holds may change before it is read; remembered by key and
+ * fields, a later verifyOnce compares the fields it then has.
+ */
+export function rememberChecked(ev: NostrEvent, body: BodySnapshot | null): void {
+  const key = keyOf(ev)
+  if (key === null) return
+  remember(key)
+  if (body && !bodies.has(key)) keepBodyOf(key, body)
+}
+
 /** Whether this exact signature (`id:sig`) was checked on this page: what is worth sending to a worker is what is not. */
 export function sigKnown(ev: NostrEvent): boolean {
   const key = keyOf(ev)

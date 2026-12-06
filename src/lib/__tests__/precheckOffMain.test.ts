@@ -137,3 +137,56 @@ describe('a bag opening\'s signatures checked ahead in the worker', () => {
     expect(all).toEqual({ schnorr: 0, compared: kept.length })
   })
 })
+
+describe('precheck never holds a bag opening long, and marks nothing on the objects', () => {
+  /** A worker that takes `ms` to answer, the verdicts known beforehand. */
+  function slowWorker(forged: ReadonlySet<string>, ms: number): unknown {
+    return class {
+      onmessage: ((m: { data: { bad: string[]; seq?: number } }) => void) | null = null
+      onerror: (() => void) | null = null
+      postMessage(request: { events: NostrEvent[]; seq?: number }): void {
+        setTimeout(() => this.onmessage?.({ data: { bad: request.events.filter((e) => forged.has(e.id)).map((e) => e.id), seq: request.seq } }), ms)
+      }
+      terminate(): void {}
+    }
+  }
+
+  it('gives up after its own short wait, leaving every check to the reader in full', async () => {
+    const { events, forged } = mixed()
+    ;(globalThis as { Worker?: unknown }).Worker = slowWorker(forged, 200)
+    const t = performance.now()
+    await precheck(events, 30)
+    expect(performance.now() - t).toBeLessThan(150)
+    const count = countVerifies()
+    count.take()
+    for (const e of events) expect(verifyOnce(e)).toBe(!forged.has(e.id))
+    expect([...count.take().values()].reduce((a, k) => a + k.schnorr, 0)).toBe(300)
+  })
+
+  it('does not queue behind a long worker queue: nothing is posted', async () => {
+    const { events, forged } = mixed()
+    let posted = 0
+    ;(globalThis as { Worker?: unknown }).Worker = class {
+      onmessage: unknown = null
+      onerror: unknown = null
+      postMessage(): void { posted++ }
+      terminate(): void {}
+    }
+    // A catch-up's page of 1,000 queued and not yet answered.
+    void keepAuthentic(Array.from({ length: 1_000 }, (_, i) => events[i % events.length]))
+    expect(posted).toBe(1)
+    await precheck(events.filter((e) => !forged.has(e.id)), 30)
+    expect(posted).toBe(1)
+  })
+
+  it('marks no verified flag on the objects it checked', async () => {
+    const { events, forged } = mixed()
+    ;(globalThis as { Worker?: unknown }).Worker = standInWorker(forged)
+    await precheck(events)
+    for (const e of events) expect(Object.getOwnPropertySymbols(e)).toEqual([])
+    // Changed after the check: compared with the fields that were checked, and refused.
+    const good = events.find((e) => !forged.has(e.id))!
+    good.content = 'changed after the check'
+    expect(verifyOnce(good)).toBe(false)
+  })
+})

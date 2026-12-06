@@ -16,7 +16,7 @@ const stored = new Map<string, string>()
 ;(globalThis as { localStorage?: unknown }).localStorage ??= { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { stored.set(k, String(v)) }, removeItem: (k: string) => { stored.delete(k) } }
 ;(globalThis as { matchMedia?: unknown }).matchMedia ??= (q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {} })
 
-import { createElement } from 'react'
+import { Profiler, createElement } from 'react'
 import { Quaternion, Vector3 as V3c } from 'three'
 import type { BufferGeometry, Color, Mesh, ShaderMaterial, Vector3 } from 'three'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
@@ -253,6 +253,18 @@ describe('the hX wall in the scene', () => {
     const aim = (u().uAim.value as Array<{ x: number; y: number }>)[0]
     expect(aim.x).toBeCloseTo(4.5, 3)
     expect(aim.y).toBeCloseTo(2.5, 3)
+  })
+
+  it('a landing never re-renders it: it reads where you are in its frame loop, not by subscribing', async () => {
+    await root.unmount()
+    let commits = 0
+    root = await r3fRoot()
+    await root.render(createElement(Profiler, { id: 'hx', onRender: () => { commits++ } }, createElement(HxWall, { axes })))
+    await root.frame()
+    const before = commits
+    for (let i = 1n; i <= 5n; i++) await stand(at((1n << 17n) - 6n + i, B + 4096n, B + 4096n))
+    expect(wall().visible).toBe(true)
+    expect(commits).toBe(before)
   })
 
   it('one mesh, made once, one draw: the same geometry, material and uniforms every frame', async () => {

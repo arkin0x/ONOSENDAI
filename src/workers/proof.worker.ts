@@ -72,6 +72,14 @@ export type ProofResponse =
       id: number
       mode: ProofMode
       elapsedMs: number
+      /**
+       * When this worker began the proof, as performance.timeOrigin plus
+       * performance.now(), so the page can compare it with its own clock: the
+       * wait before the worker took the request (a worker still loading, or
+       * one busy) against the proof's own time, for ?diag=1
+       * (lib/walkLaneStats.ts laneProofDone). Absent on a cloud proof.
+       */
+      startedAt?: number
       proofHash: string
       terrainK: number
       lca: { x: number; y: number; z: number }
@@ -131,6 +139,7 @@ const PROGRESS_INTERVAL_MS = 60
 self.onmessage = (event: MessageEvent<ProofRequest>) => {
   const { id, mode, from, to, plane, prevEventId, maxComputeHeight } = event.data
   const started = performance.now()
+  const startedAt = performance.timeOrigin + started
   const hello: ProofWorkerMessage = { type: 'started', id }
   self.postMessage(hello)
 
@@ -168,6 +177,7 @@ self.onmessage = (event: MessageEvent<ProofRequest>) => {
         id,
         mode,
         prevEventId,
+        startedAt,
         elapsedMs: performance.now() - started,
         proofHash: proof.proofHash,
         terrainK: proof.terrainK,
@@ -229,6 +239,7 @@ self.onmessage = (event: MessageEvent<ProofRequest>) => {
       id,
       mode,
       prevEventId,
+      startedAt,
       elapsedMs: performance.now() - started,
       proofHash: proof.tags.proof,
       terrainK: proof.terrainK,

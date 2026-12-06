@@ -1,7 +1,7 @@
 import { signerWaiting } from '../lib/authOpen'
 import { hopLanding, yieldTask } from '../lib/hopStage'
 import { statusMap, statusReader, withStatus, withStatuses } from '../lib/publishMap'
-import { laneNow, laneRecord, laneSince } from '../lib/walkLaneStats'
+import { laneNow, laneProofDone, laneSince } from '../lib/walkLaneStats'
 import { flyLanding } from '../lib/viewFly'
 import { chainHolders } from '../lib/chainHolders'
 import { bigintBitLimit, movementCapabilityIssue, rideCapabilityIssue } from '../lib/proofCapability'
@@ -2882,6 +2882,19 @@ export function busyLabel(proof: { progress: number; message: string | null }): 
   if (proof.message === WAITING_SIGNER_MESSAGE) return 'SIGNER'
   if (proof.message === CHECKING_RELAYS_MESSAGE || proof.message === HEAD_RETRYING_MESSAGE) return 'RELAYS'
   return `${Math.round(proof.progress * 100)}%`
+}
+/**
+ * A WALK step's proof running this long shows how far it has got, on the
+ * WALK button (hud/TouchControls.tsx walkBusyLabel). Most steps prove in 10
+ * to 30 ms and say nothing, or the button would flicker at every step. A step
+ * across a tall grid line is a tall hop: on the owner's phone at block 101
+ * one crossed a 2^17 line and took 16 s, with nothing on screen to say why
+ * the walk had stopped (?diag=1, 2026-12-06).
+ */
+export const WALK_LONG_STEP_MS = 1000
+/** The WALK button's words while a long step proves, as HOP's button says them while a hop proves; null otherwise. */
+export function walkBusyLabel(proof: { status: ProofStatus; progress: number; elapsedMs: number; message: string | null }): string | null {
+  return proof.status === 'computing' && proof.elapsedMs >= WALK_LONG_STEP_MS ? busyLabel(proof) : null
 }
 /** A worker could not run on a tab an update has left behind: its file may be gone from the server. */
 export const NEW_VERSION_RELOAD_MESSAGE = 'A new version of ONOSENDAI is out. RELOAD to move again.'
@@ -6675,8 +6688,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const settled = Promise.resolve()
     if (!lanesAlive()) return settled
     laneSince('proof', lane.askedAt)
-    if (msg.type === 'done' && lane.askedAt !== 0) laneRecord('proof:worker', msg.elapsedMs)
+    if (msg.type === 'done') laneProofDone(msg, lane.askedAt)
     lanes.proving = false
+    // A long step's bar (applyProofMessage) is done with: the WALK button says WALK again, and the next step starts from nothing.
+    if (get().proof.elapsedMs !== 0) set({ proof: { ...get().proof, progress: 0, elapsedMs: 0 } })
     // A walk never pays: a HOSAKA result is never a lane's to sign.
     if (msg.type === 'done' && msg.source === 'cloud') { failLanes(WALK_NEEDS_HOSAKA_MESSAGE, false); return settled }
     if (msg.type === 'error') {
@@ -7109,6 +7124,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (lane) { await lane; return }
 
     if (msg.type === 'progress') {
+      // A WALK step's proof says nothing until it runs long (WALK_LONG_STEP_MS):
+      // one store update per step, re-rendering the pad, for a bar nobody sees.
+      if (msg.elapsedMs < WALK_LONG_STEP_MS && lanes.list.some((l) => l.proofId === msg.id && l.state === 'proving')) return
       set({
         proof: { ...get().proof, status: 'computing', progress: msg.fraction, elapsedMs: msg.elapsedMs },
       })

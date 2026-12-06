@@ -376,6 +376,24 @@ describe('per-chunk caching', () => {
   })
 })
 
+describe('ground revision 4 (release 1 reads it)', () => {
+  it('draws a chunk first surveyed at revision 4 on revision 4\'s ground, never setting it aside', async () => {
+    const a = who()
+    const g4 = generate(BASE, null, 4).blocks
+    const r = relay([await layerOf(a, { createdAt: 1000, revision: 4, set: [[airCells[0], 8]] }), moveOf(a, 900)])
+    r.valid.add(a.builderPk)
+    const reader = new TvTerrainReader(r.deps)
+    await reader.prepare([BASE])
+    const at = reader.asOf(BASE, 2000)!
+    expect(at.surveyed).toBe(true)
+    expect(at.baseRevision).toBe(4)
+    const blocks = (await reader.blocksAsOf(BASE, 2000))!
+    expect(blocks[airCells[0]]).toBe(8)
+    expect(blocks[solidCells[0]]).toBe(g4[solidCells[0]])
+    expect(r.grounds).toContain(`${chunkKey(BASE)}|4`)
+  })
+})
+
 describe('the relay\'s 500-event cap', () => {
   it('takes an answer for cut off when it fills the limit asked, or the relay\'s 500', () => {
     expect(cutOff(new Array(500))).toBe(true)

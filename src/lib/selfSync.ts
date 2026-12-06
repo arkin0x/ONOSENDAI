@@ -38,7 +38,8 @@
  * or fails costs a moment of a stale view, never a fork.
  */
 
-import { askChainEvents, fetchChainEvents, mergeEvents } from './chains'
+import { ChainGapError, askChainEvents, fetchChainEvents, mergeEvents } from './chains'
+import { countingLanes, laneRecord } from './walkLaneStats'
 import { outsideChain, reopenOwnWatch, retryWaitingOwnWatch, startOwnWatch } from './ownWatch'
 import { decideSelfCheck, type CheckVerdict } from './chainHold'
 import { onCanonicalSignIn, onResume, retryFailedAuth } from './relay'
@@ -159,13 +160,18 @@ async function check(pubkey: string): Promise<void> {
       setSync(pubkey, verdict.status === 'unknown' ? 'unreachable' : 'done')
     }
     void requeueMissingOnCanonical(pubkey, answers).catch(() => { /* the next check asks again */ })
-  } catch {
+  } catch (err) {
     // The query reports rather than throws; anything that escapes is a
-    // relay we could not ask.
+    // relay we could not ask, or a fault on this page, named for the next diag.
+    noteThrow('check', err)
     if (useCyberspace.getState().identity.pubkey === pubkey) {
       useCyberspace.getState().applySelfCheck(pubkey, { status: 'unknown', cause: online() ? { kind: 'unreachable', reason: 'query failed' } : { kind: 'offline' } })
     }
     setSync(pubkey, 'unreachable')
+    // A catch-up this check opened (its pages began) is tried again after a
+    // wait, never left open with nothing out: CATCHING UP 0 / 0 with every move
+    // held until the tab was left and shown again (the owner, 2026-12-06).
+    strandedAfter(pubkey, () => { void check(pubkey) })
   } finally {
     if (checking === pubkey) checking = null
     // A check that was not taken in (an identity switch) leaves no CHECKING behind.
@@ -275,7 +281,9 @@ export function catchUp(reason: CatchUpReason = 'focus'): void {
       const sync = useCyberspace.getState().chainSync
       if (failures === 0 && sync?.pubkey === pubkey && sync.status === 'unreachable') setSync(pubkey, 'done')
     })
-    .catch(() => {
+    .catch((err) => {
+      // A hole is an answer; anything else that escapes is named for the next diag.
+      if (!(err instanceof ChainGapError)) noteThrow('catchUp', err)
       // Unreachable, or a hole: the head check before any signature asks
       // again, and a stretch being caught up is tried again after a wait.
       // One that brought moves before it ended on a hole made progress, and
@@ -353,6 +361,8 @@ interface Backlog {
   /** Events this attempt brought so far. */
   added: number
   retry: ReturnType<typeof setTimeout> | null
+  /** Since when nothing has been out for it and nothing scheduled (watchBacklog), or null. */
+  quietSince: number | null
   /** The other device's newest move, shown already. */
   headId: string | null
 }
@@ -377,10 +387,10 @@ function openBacklog(pubkey: string): Backlog | null {
   if (cur) return cur
   dropBacklog()
   const since = newestOnRelays(s.events, s.published)
-  const b: Backlog = { pubkey, genesisId: s.genesisId, since, total: null, counting: false, countedAt: -Infinity, countRetry: null, samples: [], etaTick: null, idle: 0, added: 0, retry: null, headId: null }
+  const b: Backlog = { pubkey, genesisId: s.genesisId, since, total: null, counting: false, countedAt: -Infinity, countRetry: null, samples: [], etaTick: null, idle: 0, added: 0, retry: null, headId: null, quietSince: null }
   backlog = b
   showBacklog(b)
-  b.etaTick = setInterval(() => showBacklog(b), ETA_TICK_MS)
+  b.etaTick = setInterval(() => { showBacklog(b); watchBacklog(b) }, ETA_TICK_MS)
   return b
 }
 
@@ -463,6 +473,66 @@ function showBacklog(b: Backlog): void {
   const total = b.total === null ? null : Math.max(b.total, got)
   const eta = total === null ? null : catchUpEta(b.samples, total - got, now)
   useCyberspace.getState().setChainCatchUp({ pubkey: b.pubkey, got, total, stuck: b.idle >= STUCK_AFTER, headId: b.headId, eta })
+}
+
+/** How long a catch-up may stay open with no attempt out and none scheduled before one is started (watchBacklog). */
+export const STRANDED_MS = 10_000
+
+/**
+ * The watchdog, every ETA_TICK_MS while a catch-up is open: open with no
+ * check or catch-up out, no retry waiting, and not given up (STUCK_AFTER) for
+ * STRANDED_MS, an attempt is started; open for a chain no longer in hand, it
+ * is closed. Whatever path left it so (a throw, a race), the chip never sits
+ * on CATCHING UP holding every move until the tab is shown again.
+ */
+function watchBacklog(b: Backlog): void {
+  if (backlog !== b) return
+  if (!backlogFor(b.pubkey)) { closeBacklog(b.pubkey); return }
+  const out = checking === b.pubkey || catching || b.retry !== null || b.idle >= STUCK_AFTER
+  if (out) { b.quietSince = null; return }
+  const now = Date.now()
+  b.quietSince ??= now
+  if (now - b.quietSince < STRANDED_MS) return
+  b.quietSince = null
+  console.warn('[selfSync] catch-up open with nothing out: starting an attempt')
+  if (countingLanes()) laneRecord('selfsync:stranded', 0)
+  catchUp('retry')
+}
+
+/**
+ * A check or a catch-up ended on a throw: a catch-up left open for the chain in
+ * hand is tried again after its backoff (cutShort), unless a retry already
+ * waits; one for a chain no longer in hand is closed.
+ */
+function strandedAfter(pubkey: string, retry: () => void): void {
+  if (!backlog || backlog.pubkey !== pubkey) return
+  const b = backlogFor(pubkey)
+  if (!b) { closeBacklog(pubkey); return }
+  if (!b.retry) cutShort(pubkey, retry)
+}
+
+/**
+ * What threw where the self-check or a catch-up caught it, for the next
+ * diagnostics capture (?diag=1, lib/walkLaneStats.ts `selfsync:threw:...`) and
+ * the console: the error's name and message and the first line of its stack,
+ * cut short. Never an event's content.
+ */
+function noteThrow(where: string, err: unknown): void {
+  const e = err instanceof Error ? err : null
+  const message = (e ? `${e.name}: ${e.message}` : String(err)).replace(/\s+/g, ' ').slice(0, 120)
+  const at = (e?.stack ?? '').split('\n').map((l) => l.trim()).find((l) => l.startsWith('at ') || l.includes('@'))?.slice(0, 120) ?? ''
+  console.warn(`[selfSync] ${where} threw: ${message}${at ? ` (${at})` : ''}`)
+  if (countingLanes()) laneRecord(`selfsync:threw:${where}:${message}${at ? ` | ${at}` : ''}`, 0)
+}
+
+/** For tests: the retry a catch-up waits on is lost, as a path that forgot to set one leaves it (watchBacklog). */
+export function strandCatchUpForTests(): void {
+  if (backlog?.retry) { clearTimeout(backlog.retry); backlog.retry = null }
+}
+
+/** For tests: run the watchdog of the catch-up open now. */
+export function watchCatchUpForTests(): void {
+  if (backlog) watchBacklog(backlog)
 }
 
 /** Forget the catch-up without a word to the store (an identity switch resets it there). */

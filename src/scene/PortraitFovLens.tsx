@@ -1,8 +1,9 @@
 /**
  * PortraitFovLens.tsx: gives the main view's camera the vertical angle the
  * Field of view (portrait) setting asks for (store/portraitFov.ts lensFov):
- * the angle across that was chosen, while the screen is taller than wide, off
- * Cyberspace TV. Everywhere else it puts the camera back to FOV.
+ * the angle across that was chosen (with no choice, the widest this screen
+ * allows), while the screen is taller than wide, off Cyberspace TV.
+ * Everywhere else it puts the camera back to FOV.
  *
  * The one place the main camera's angle changes outside the upright stream,
  * which keeps its own PortraitLens (Scene.tsx) and never mounts this. Worked

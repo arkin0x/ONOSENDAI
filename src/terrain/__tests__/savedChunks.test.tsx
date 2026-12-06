@@ -889,13 +889,18 @@ describe('SAVED: where you are', () => {
     } finally { await m.unmount() }
   })
 
-  it('at 360 a long name takes two lines in the row\'s same height, in place of the date', () => {
+  it('on a phone a long name takes two lines in the row\'s same height, in place of the date, its actions in a row under it', () => {
     const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
-    const at = css.indexOf('@media (max-width: 400px) {\n  .saved-item .saved-row {')
+    const at = css.indexOf('@media (max-width: 480px) {\n  .saved-list {')
     expect(at).toBeGreaterThan(-1)
     const block = css.slice(at, css.indexOf('\n}', at))
     expect(block).toContain('-webkit-line-clamp: 2;')
     expect(block).toContain('.saved-item .saved-row__date { display: none; }')
+    // The row's picture stays (its best find's block); the actions take a row of their own under it, 34px tall
+    // (savedRowsLayout.test.tsx measures it in a real browser).
+    expect(block).not.toContain(':first-child { display: none; }')
+    expect(block).toContain('.saved-item { grid-template-columns: minmax(0, 1fr); gap: 2px; }')
+    expect(block).toContain('height: 34px;')
     expect(css).toMatch(/\.saved-row \{[^}]*height: 64px;/)
   })
 })

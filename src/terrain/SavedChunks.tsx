@@ -29,7 +29,9 @@
  * removed stays where it was, as one line with UNDO, for a while. Each row
  * carries TARGET, VIEW and PLOT on its right, in that order, the same three as
  * in its view, with the same words and icons (owner, 2026-12-03;
- * terrain/savedActs.ts says what each does).
+ * terrain/savedActs.ts says what each does). On a phone they stand in a short
+ * row of their own under the row, equally wide, one piece with it (owner,
+ * 2026-12-06; styles.css, the 480px query).
  *
  * THE VIEW, a tap on a row. Where it is: the distance in chunks and gibsons,
  * the way from where you look, the height above or below you, and a small
@@ -165,7 +167,7 @@ function useHead(): { head: { x: bigint; y: bigint; z: bigint }; plane: number }
   return { head, plane }
 }
 
-/** One of SAVED's actions: on a row, a 44px column, its icon over its word; in a chunk's view, a third of the row. */
+/** One of SAVED's actions: on a row, a 44px column, its icon over its word (on a phone, a short third under the row, its icon beside its word); in a chunk's view, a third of the row. */
 function Act({ icon: Icon, word, label, title, row, on, onPress }: { icon: LucideIcon; word: string; label: string; title: string; row?: boolean; on?: boolean; onPress: () => void }): JSX.Element {
   return (
     <button

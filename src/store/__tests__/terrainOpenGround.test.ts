@@ -515,6 +515,25 @@ async function keptRows(key: string): Promise<{ surveyed: unknown; develop: unkn
 }
 
 describe('DEVELOP: the write (§3.10a)', () => {
+  // The owner, 2026-12-06: DEVELOP missing on a SURVEY hold until a reload. DEVELOP waits on a relay read of the
+  // chunk this session (chunkRead), so a canonical relay that does not answer (lib/relay.ts queryAnyChecked throws
+  // through store/terrainShareLive.ts query) holds it off; the first read it answers offers it again. The relay side,
+  // that one missed connect no longer leaves the canonical relay unasked for minutes, is lib/__tests__/relayHang.test.ts.
+  it('stays off while the canonical relay does not answer the read, and is offered on the first read it answers', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    let down = true
+    setShareDeps({ query: async (f) => { if (down) throw new Error('canonical relay: unreachable'); return held.filter((e) => matches(f, e)) } })
+    resetShare()
+    sceneDraws(true)
+    await expect(readChunks([base])).rejects.toThrow(/unreachable/)
+    expect(chunkRead(key)).toBe(false)
+    expect(developOffered(key)).toBe(false)
+    down = false
+    await readChunks([base])
+    expect(developOffered(key)).toBe(true)
+  })
+
   it('is offered on a chunk nobody claimed once its layers are read; it makes an open plot, kept where earlier builds do not look, published as the DECK\'s develop-only plane', async () => {
     const { base } = await named(HEAD)
     const key = chunkKey(base)

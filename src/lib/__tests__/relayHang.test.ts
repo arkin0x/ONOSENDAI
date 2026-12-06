@@ -106,7 +106,7 @@ import { decideSelfCheck } from '../chainHold'
 import { askChainEvents, confirmChainEvents, fetchChainEvents, HEAD_CONFIRM_MS } from '../chains'
 import { noteChainHolders } from '../chainHolders'
 import { hopTemplate, spawnTemplate, type NostrEvent } from '../events'
-import { connectRelay, CYBERSPACE_RELAY, dropRelays, publishMany, queryAny, queryEachAt, subscribeOne, watchConnectivity } from '../relay'
+import { connectRelay, CYBERSPACE_RELAY, dropRelays, publishMany, queryAny, queryAnyChecked, queryEachAt, subscribeOne, watchConnectivity } from '../relay'
 
 const CANON = `${CYBERSPACE_RELAY}/`
 /** The old relay, read only while it is retired (useRelays READ_FALLBACK_RELAY): asked, never written to. */
@@ -285,10 +285,45 @@ describe('a relay that accepts and never finishes the handshake', () => {
     expect(dials(hung)).toBeGreaterThan(dialed)
     stop()
   })
+
+  it('a relay that refused a connection is asked again when the device comes back online, by a read too', async () => {
+    const listeners = new Map<string, () => void>()
+    vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: () => {}, removeEventListener: () => {} })
+    vi.stubGlobal('window', { addEventListener: (type: string, fn: () => void) => { listeners.set(type, fn) }, removeEventListener: () => {} })
+    const stop = watchConnectivity()
+    const down = 'wss://refused.online.example/'
+    net.rules.neverOpen.add(down)
+    expect((await within(CONNECT, queryAny([down], FILTER))).value).toEqual([])
+    net.rules.neverOpen.delete(down)
+    const dialed = dials(down)
+    listeners.get('online')?.()
+    await within(CONNECT, queryAny([down], FILTER))
+    expect(dials(down)).toBeGreaterThan(dialed)
+    stop()
+  })
 })
 
 describe('the canonical relay', () => {
   afterEach(() => { net.rules.neverOpen.delete(CANON); net.rules.neverOpen.delete(SECOND); net.rules.connectMs.delete(CANON); dropRelays([CANON, SECOND]) })
+
+  // The owner, 2026-12-06: "the DEVELOP button isnt appearing when i begin to hold survey ... refreshing the page fixed it".
+  // DEVELOP is offered only on a chunk the relay read has answered for this session (store/terrainShare.ts chunkRead),
+  // and that read asks the canonical relay alone, through queryAnyChecked. One missed connect (a phone waking, a
+  // network handoff) left it as refusing for 5 minutes: every read in that time failed without dialling, so no chunk
+  // round you was read and DEVELOP never showed, until a reload forgot it.
+  it('is never left alone by a read: after one missed connect the next read dials it again and is answered', async () => {
+    dropRelays([CANON])
+    net.rules.neverOpen.add(CANON)
+    const first = await within(30_000, queryAnyChecked([CANON], FILTER))
+    expect(first.settled).toBe(true)
+    expect(first.value?.trouble).toBe('unreachable')
+    net.rules.neverOpen.delete(CANON)
+    const dialed = dials(CANON)
+    const next = await within(30_000, queryAnyChecked([CANON], FILTER))
+    expect(next.settled).toBe(true)
+    expect(dials(CANON)).toBeGreaterThan(dialed)
+    expect(next.value?.trouble).toBeNull()
+  })
 
   it('is never left alone: a publish there is bounded, and the next one still dials it', async () => {
     dropRelays([CANON])

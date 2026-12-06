@@ -1,8 +1,8 @@
 /**
  * hopInView.test.ts - HOP in VIEW (owner, 2026-12-03: "Hop mode shouldn't be a separate mode. It should just be the
  * current view mode, but there's a commit button to travel to where that view cursor is"): a commit from your own VIEW
- * sends the move to the view's cursor and VIEW stays; a VIEW of the other plane, of history or of someone else sends
- * nothing.
+ * sends the move to the view's cursor and VIEW stays; a VIEW of the other plane sends it to the cursor in that plane
+ * (owner, 2026-12-06); a VIEW of history or of someone else sends nothing.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,7 +17,7 @@ if (typeof localStorage === 'undefined') {
   }
 }
 
-const posted: Array<{ mode: string; to: unknown }> = []
+const posted: Array<{ mode: string; to: unknown; plane?: number }> = []
 vi.mock('../../lib/relay', () => ({
   publishMany: vi.fn(async () => ({ ok: true })),
   query: vi.fn(async () => []),
@@ -30,7 +30,7 @@ vi.mock('../../lib/chains', async (orig) => ({
 }))
 vi.mock('../../lib/workers', async (orig) => ({
   ...(await orig() as object),
-  postProof: (m: { mode: string; to: unknown }) => { posted.push(m) },
+  postProof: (m: { mode: string; to: unknown; plane?: number }) => { posted.push(m) },
   cancelProof: () => {},
 }))
 
@@ -65,14 +65,20 @@ describe('HOP in VIEW', () => {
     S().cancel()
   })
 
-  it('a VIEW turned to the other plane sends nothing: its cursor is not a place you can hop to', async () => {
+  it('a VIEW turned to the other plane hops to the cursor in that plane (owner, 2026-12-06)', async () => {
     switchMode('view')
     S().moveCursor(moveDirection(S().axes(), 'right'))
-    useCyberspace.setState({ anchorPlane: S().plane === 0 ? 1 : 0 })
-    expect(hopHome(S())).toBe(false)
-    expect(nextAction()).toBeNull()
+    const other = S().headPlane === 0 ? 1 : 0
+    S().togglePlane()
+    expect(S().anchorPlane).toBe(other)
+    expect(hopHome(S())).toBe(true)
+    expect(nextAction()?.cursorKey.endsWith(`:${other}`)).toBe(true)
+    const aimed = { ...S().cursor }
     await S().commit()
-    expect(posted).toEqual([])
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toMatchObject({ mode: 'hop', to: aimed, plane: other })
+    expect(currentPadMode()).toBe('view')
+    S().cancel()
   })
 
   it('a view of history, or of someone else, is no place to hop from', () => {

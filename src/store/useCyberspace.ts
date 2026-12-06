@@ -6163,10 +6163,12 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // then is out at the last step queued; it stays aimed while the walk
     // still has it next.
     const aimedCursor = { ...(walk ? walk.target : get().cursor) }
-    const aimedPlane = get().plane
+    // The plane too: from your own VIEW, the plane the view shows, which may be the other one (hopPlane). A VIEW turned
+    // back while the commit waits is an aim changed, as a moved cursor is.
+    const aimedPlane = hopPlane(get())
     const lostAim = (): boolean => {
       const now = get()
-      if (hopHome(now) && (walk ? walk.stillAimed() : samePosition(now.cursor, aimedCursor)) && now.plane === aimedPlane) return false
+      if (hopHome(now) && (walk ? walk.stillAimed() : samePosition(now.cursor, aimedCursor)) && hopPlane(now) === aimedPlane) return false
       set({ pendingTarget: null, proof: { ...IDLE_PROOF, status: 'infeasible', message: hopHome(now) ? AIM_CHANGED_MESSAGE : LEFT_HEAD_MESSAGE } })
       return true
     }
@@ -6237,10 +6239,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // | unknown, or no answer in time | sign the spawn, and HOLD the chain on this device |
     if (get().events.length === 0) {
       // Nothing lined up is no reason to sign a spawn.
-      if (samePosition(get().position, aimedCursor) && get().plane === get().headPlane) return
+      if (samePosition(get().position, aimedCursor) && aimedPlane === get().headPlane) return
       if (!(await signFirstSpawn(lostAim))) return
     }
 
+    // The hop lands in the plane it was aimed in. From a VIEW of the other plane that plane is lined up now, so the
+    // proof, the route, HOSAKA's quote and the landing (applyProofMessage: headPlane) all read it as `plane`.
+    if (get().proof.status !== 'computing' && get().plane !== aimedPlane) set({ plane: aimedPlane })
     const { position, plane, headPlane, prevEventId, proof } = get()
     const cursor = aimedCursor
     if (proof.status === 'computing') return
@@ -7054,7 +7059,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       return
     }
     // Held (a move on its way in the plane on screen): it says why, briefly, rather than doing nothing.
-    const held = s.focus?.drive ? (s.proof.status === 'computing' ? PLANE_WAITS_MOVE : null) : s.atHead() ? planeSwitchHold(s) : null
+    // Your own VIEW holds it as your head does: the plane it shows is the plane HOP HERE lands in (hopPlane), so a move
+    // on its way there (a proof, a signature asked, a HOSAKA job) lands before the view turns.
+    const held = s.atHead() || hopHome(s) ? planeSwitchHold(s) : s.focus?.drive ? (s.proof.status === 'computing' ? PLANE_WAITS_MOVE : null) : null
     if (held) {
       // Never over a toast that waits for a tap, and once per press, not per key repeat.
       if (!opts?.quiet && !useToast.getState().toast?.sticky) useToast.getState().show({ label: 'PLANE', meta: held, mark: 'place', ms: BRIEF_TOAST_MS })
@@ -9586,18 +9593,38 @@ onV1HopList(() => {
 /** The spawn coordinate of this identity: where every chain of its starts. */
 export { SPAWN }
 
-/** Positions are equal when all three axes match. */
 /**
  * Where a hop can be made from: your head, or your own VIEW (owner, 2026-12-03: "Hop mode shouldn't be a separate mode.
  * It should just be the current view mode, but there's a commit button to travel to where that view cursor is"). A VIEW
  * counts when it is a free view of your own chain's present (VIEW mode's focus, driven, not history, not someone
- * else's, not mid-ride) and looks at the plane you stand in, so the cursor's coordinate is one you can hop to.
+ * else's, not mid-ride). It counts in either plane: a VIEW turned to the other plane hops there (hopPlane), because
+ * plane changes are valid hops (CYBERSPACE_V2 8.7.1 step 2; owner, 2026-12-06: "how would we ever switch planes if we
+ * cant hop between them?").
  */
-export function hopHome(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit' | 'anchorPlane' | 'plane'>): boolean {
+export function hopHome(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit'>): boolean {
   if (s.atHead()) return true
-  return s.focus?.view === true && s.focus.drive === true && s.exploreIndex === null && s.spectate === null && s.transit === null && s.anchorPlane === s.plane
+  return s.focus?.view === true && s.focus.drive === true && s.exploreIndex === null && s.spectate === null && s.transit === null
 }
 
+/**
+ * The plane the next hop lands in. At your head, the plane lined up (`plane`, which the scene shows there). In your own
+ * VIEW, the plane the view shows (`anchorPlane`): P there turns only the view, and HOP HERE goes to the view's cursor
+ * in the plane on screen, so a view of the other plane lines up a cross-plane hop, priced and proved for that plane
+ * (its K comes from the destination's plane bit, CYBERSPACE_V2 5.2). The commit lines it up as `plane` when it goes.
+ */
+export function hopPlane(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit' | 'anchorPlane' | 'plane'>): Plane {
+  return !s.atHead() && hopHome(s) ? s.anchorPlane : s.plane
+}
+
+/**
+ * A hop is lined up: the cursor is off your avatar, or on it in the other plane (the same X, Y and Z in the other plane
+ * is a plane switch, a hop in its own right).
+ */
+export function hopLinedUp(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit' | 'anchorPlane' | 'plane' | 'headPlane' | 'cursor' | 'position'>): boolean {
+  return !samePosition(s.cursor, s.position) || hopPlane(s) !== s.headPlane
+}
+
+/** Positions are equal when all three axes match. */
 export function samePosition(a: Position, b: Position): boolean {
   return a.x === b.x && a.y === b.y && a.z === b.z
 }

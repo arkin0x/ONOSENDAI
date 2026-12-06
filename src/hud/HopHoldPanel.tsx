@@ -23,7 +23,7 @@ import { offloadFrom } from '../lib/crossover'
 import { buildMovePlan, type PlanStep } from '../lib/movePlan'
 import { etaLabel, gibsonsBetween, portalEta } from '../lib/portal'
 import { xorReadout } from '../lib/bits'
-import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
+import { hopPlane, MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
 import { HOP_HOLD_MS, HOP_REFUSAL_WORDS, useHopHold } from '../store/hopHold'
 import { useFingerInput } from '../hooks/useFingerInput'
 import type { Plane } from 'cyberspace-core'
@@ -52,7 +52,10 @@ export function HopHoldPanel(): JSX.Element | null {
   const finger = useFingerInput()
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
-  const plane = useCyberspace((s) => s.plane)
+  // The plane the hop lands in: in a VIEW of the other plane, that one (hopPlane), whose K prices the hop.
+  const plane = useCyberspace(hopPlane)
+  // A hop into the other plane says so under the bar (the cursor may stand on your avatar: a plane switch).
+  const crossing = useCyberspace((s) => hopPlane(s) !== s.headPlane)
   const scaleExp = useCyberspace((s) => s.scaleExp)
   const axes = useCyberspace((s) => s.axes())
   const limits = useCyberspace((s) => s.cloud.limits)
@@ -115,7 +118,7 @@ export function HopHoldPanel(): JSX.Element | null {
         <span key={startedAt} className="hophold__fill" style={{ animationDuration: `${HOP_HOLD_MS}ms` }} />
       </div>
       <p className="hophold__line">
-        {done ? (paid ? 'SEE THE HOSAKA CARD' : 'PROVING') : paid ? <><CloudUpload size={12} strokeWidth={2.25} aria-hidden />A FULL BAR OPENS HOSAKA · NOTHING IS PAID YET</> : 'LET GO TO CANCEL'}
+        {done ? (paid ? 'SEE THE HOSAKA CARD' : 'PROVING') : paid ? <><CloudUpload size={12} strokeWidth={2.25} aria-hidden />A FULL BAR OPENS HOSAKA · NOTHING IS PAID YET</> : crossing ? `INTO ${plane === 0 ? 'DATASPACE' : 'IDEASPACE'} · LET GO TO CANCEL` : 'LET GO TO CANCEL'}
       </p>
       {/* XOR BITS while held: the XOR of your avatar and the cursor per axis; its highest set bit is the wall, h. */}
       <div className="hophold__xor" aria-label="XOR bits">

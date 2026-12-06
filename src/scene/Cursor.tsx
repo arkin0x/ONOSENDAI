@@ -45,6 +45,7 @@ import { aimCentres, placeCentre, type Position, type ViewAxes } from '../lib/sp
 import {
   alignedOrigin,
   hopHome,
+  hopPlane,
   samePosition,
   useCyberspace,
 } from '../store/useCyberspace'
@@ -205,7 +206,8 @@ export function Cursor({ axes }: Props): JSX.Element | null {
   // (useOffer): where it lands is where the ghost stands and where the tether
   // ends. The cursor may sit far beyond; the ghost says how far this commit
   // actually goes.
-  const plane = useCyberspace((s) => s.plane)
+  // The plane the hop lands in: in a VIEW of the other plane, that one (hopPlane).
+  const plane = useCyberspace(hopPlane)
   const hopCeil = useCalibration((s) => s.hopHeight)
   const sidestepCeil = useCalibration((s) => s.sidestepHeight)
   const limits = useCyberspace((s) => s.cloud.limits)

@@ -46,6 +46,8 @@ vi.mock('../../lib/relay', () => ({
   }),
   queryAny: vi.fn(async () => []),
   relaySet: () => ['wss://relay.test'],
+  // The relays a read asks: what a region's lookup is kept under (store/useShards.ts rescan).
+  readRelaySet: () => ['wss://relay.test'],
   // The canonical relay is the test's: a bag question it leaves unanswered is asked again.
   CYBERSPACE_RELAY: 'wss://relay.test',
   subscribe: vi.fn(() => () => {}),

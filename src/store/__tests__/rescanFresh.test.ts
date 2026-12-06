@@ -28,6 +28,7 @@ vi.mock('../../lib/relay', () => ({
   publishMany: vi.fn(async () => ({ ok: true })),
   query: vi.fn(async () => []),
   relaySet: () => ['wss://relay.test'],
+  readRelaySet: () => ['wss://relay.test'],
   queryChecked: vi.fn(async () => {
     relay.asked++
     if (relay.fail) throw new Error('socket closed')
@@ -37,7 +38,7 @@ vi.mock('../../lib/relay', () => ({
 
 import { useShards } from '../useShards'
 import { useCyberspace } from '../useCyberspace'
-import { forgetRescans, freshRescan, noteRescan, RESCAN_FRESH_MS } from '../../lib/regionAsks'
+import { forgetRescans, freshRescan, noteRescan, rescansKept, RESCAN_FRESH_MS, RESCAN_KEPT_MAX } from '../../lib/regionAsks'
 
 const L = 'cd'.repeat(32)
 const K = 'ef'.repeat(32)
@@ -122,5 +123,26 @@ describe('regionAsks rescan cache', () => {
     expect(await freshRescan('s', L, K, Date.now())).toBe(0)
     expect(freshRescan('other', L, K, Date.now())).toBeNull()
     expect(freshRescan('s', L, K, Date.now())).toBeNull()
+  })
+})
+
+describe('regionAsks rescan cache size', () => {
+  it('lets answers past the TTL go as new questions are noted, so a walk that never comes back keeps only the last few minutes', async () => {
+    let t = 0
+    for (let i = 0; i < 2_000; i++) {
+      t = i * 333
+      await noteRescan('walk', `r${i}`, K, Promise.resolve({ found: 0, whole: true }), () => t)
+    }
+    // Three steps a second for RESCAN_FRESH_MS, give or take one.
+    expect(rescansKept()).toBeLessThanOrEqual(Math.ceil(RESCAN_FRESH_MS / 333) + 1)
+    expect(await freshRescan('walk', 'r1999', K, t)).toBe(0)
+    expect(freshRescan('walk', 'r0', K, t)).toBeNull()
+  })
+
+  it('never keeps more than RESCAN_KEPT_MAX, the oldest asked going first', async () => {
+    for (let i = 0; i < RESCAN_KEPT_MAX + 50; i++) await noteRescan('burst', `r${i}`, K, Promise.resolve({ found: 0, whole: true }), () => 5)
+    expect(rescansKept()).toBe(RESCAN_KEPT_MAX)
+    expect(freshRescan('burst', 'r0', K, 5)).toBeNull()
+    expect(await freshRescan('burst', `r${RESCAN_KEPT_MAX + 49}`, K, 5)).toBe(0)
   })
 })

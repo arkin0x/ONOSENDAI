@@ -99,6 +99,13 @@ export function askShared(map: Map<string, SharedAsk>, regions: readonly string[
  */
 export const RESCAN_FRESH_MS = 3 * 60_000
 
+/**
+ * The most regions kept at once: past it the oldest asked goes first. A walk at three steps a second meets at most
+ * about 540 new regions in RESCAN_FRESH_MS, and answers past the TTL are let go as each new question is noted, so this
+ * only bounds the map should something ask far faster than a walk.
+ */
+export const RESCAN_KEPT_MAX = 1_024
+
 /** A region asked for by name: the question while it runs, then when a whole answer came back. */
 interface Rescan { keyHex: string; running: Promise<number> | null; answeredAt: number }
 const rescans = new Map<string, Rescan>()
@@ -129,6 +136,13 @@ export function freshRescan(scope: string, lookupId: string, keyHex: string, now
  */
 export function noteRescan(scope: string, lookupId: string, keyHex: string, asked: Promise<{ found: number; whole: boolean }>, now: () => number = Date.now): Promise<number> {
   const map = rescansOf(scope)
+  // Answers past the TTL are let go here, not only when their region is asked again: a walk that never comes back
+  // would otherwise keep every region it crossed for the whole visit.
+  const at = now()
+  for (const [id, r] of map) if (!r.running && at - r.answeredAt >= RESCAN_FRESH_MS) map.delete(id)
+  // Newest last: a region asked again moves to the end, so the first is always the oldest asked.
+  map.delete(lookupId)
+  while (map.size >= RESCAN_KEPT_MAX) map.delete(map.keys().next().value as string)
   const entry: Rescan = { keyHex, running: null, answeredAt: 0 }
   entry.running = asked.then((r) => {
     if (map.get(lookupId) === entry) {
@@ -141,6 +155,11 @@ export function noteRescan(scope: string, lookupId: string, keyHex: string, aske
   })
   map.set(lookupId, entry)
   return entry.running
+}
+
+/** How many regions are kept now, for tests. */
+export function rescansKept(): number {
+  return rescans.size
 }
 
 /** Let go of every region asked for by name: the next hop asks again (an identity switched, the relays changed, a reset). */

@@ -52,7 +52,7 @@ import { parseAddress } from 'sno-core/parts'
 import { snapOffered, wrapSpin } from '../lib/pose'
 import { create } from 'zustand'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
-import { publishMany as relayPublishMany, query, queryChecked, queryEach, relaySet } from '../lib/relay'
+import { publishMany as relayPublishMany, query, queryChecked, queryEach, readRelaySet, relaySet } from '../lib/relay'
 import { forgetRegionAsks, freshRescan, noteRescan } from '../lib/regionAsks'
 import { forgetReference, resolveReference } from '../lib/references'
 import { unbagRemembered } from '../lib/foundCache'
@@ -6332,7 +6332,8 @@ export const useShards = create<ShardsState>((set, get) => {
      */
     rescan: (lookupId, keyHex, opts) => {
       // Per identity and set of relays: another of either has asked nothing yet (lib/regionAsks.ts).
-      const scope = `${cyber().identity?.pubkey ?? ''}|${relaySet().join(',')}`
+      // The relays a read asks (readRelaySet: the player's, and the former canonical relay while it is retired), as queryChecked does.
+      const scope = `${cyber().identity?.pubkey ?? ''}|${readRelaySet().join(',')}`
       if (opts?.reuseFresh) {
         const fresh = freshRescan(scope, lookupId, keyHex, Date.now())
         if (fresh) return fresh

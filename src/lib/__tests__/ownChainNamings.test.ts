@@ -2,17 +2,21 @@
  * ownChainNamings.test.ts - the signed-in player's own builder keys judged
  * from their own chain as this device keeps it (lib/terrain/builderStatus.ts
  * KeyStatusMore `ownChain`), against the relay path on the same chain: the
- * same statuses, the same namings kept, the same walk kept. And what it costs:
- * on the owner's 20,000 moves the relay path read 20 pages of 500 and more on
- * every app load (owner's phone, 2026-12-06); the own chain asks for what is
- * newer than its head, one page. Unsigned stand-ins and a relay in memory; no
- * network.
+ * same statuses, the same namings kept, the same walk kept. Moves only this
+ * device holds never count, a naming from another device past the confirmed
+ * move is found, and a relay that fills pages short of the limit cuts nothing.
+ * And what it costs: on the owner's 20,000 moves the relay path read 20 pages
+ * of 500 and more on every app load (owner's phone, 2026-12-06); the own chain
+ * asks for what is newer than its newest confirmed move. Unsigned stand-ins and
+ * a relay in memory; no network.
  */
 
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import type { Filter } from 'nostr-tools/filter'
-import { CATCH_UP_OVERLAP_S, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, keyStatusOn, type AskRelay, type AuthorWalk, type FirstSpawns, type KeyHints, type OwnChain } from '../terrain/builderStatus'
+import { CATCH_UP_OVERLAP_S, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, keyStatusOn, ownChainReader, type AskRelay, type AuthorWalk, type KeyHints, type OwnChain } from '../terrain/builderStatus'
 import { eventBytes } from '../slimEvent'
 import type { NostrEvent } from '../events'
 
@@ -30,9 +34,11 @@ interface Count { asked: Filter[]; events: number; bytes: number }
 const counter = (): Count => ({ asked: [], events: 0, bytes: 0 })
 /** Pages of the author's moves: the questions with a limit (the `#R` ones have none). */
 const pagesOf = (c: Count): Filter[] => c.asked.filter((f) => f.kinds?.[0] === 3333 && f.limit !== undefined)
+/** The pages from the newest: limit NAMING_PAGE, no `since` (a catch-up has one). */
+const fromNewest = (c: Count): Filter[] => pagesOf(c).filter((f) => f.limit === NAMING_PAGE && f.since === undefined)
 
-/** A relay holding `held`, matching filters as the canonical relay does (terrainBuilderStatus.test.ts), counting. */
-function relay(held: NostrEvent[], c: Count = counter()): AskRelay {
+/** A relay holding `held`, matching filters as the canonical relay does (terrainBuilderStatus.test.ts), counting; `cap`: the most it hands back for any limit. */
+function relay(held: NostrEvent[], c: Count = counter(), cap = Infinity): AskRelay {
   return async (f) => {
     c.asked.push(f)
     const events = held.filter((e) => {
@@ -48,25 +54,29 @@ function relay(held: NostrEvent[], c: Count = counter()): AskRelay {
       }
       return true
     }).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1))
-    const out = f.limit ? events.slice(0, f.limit) : events
+    const out = events.slice(0, Math.min(f.limit ?? Infinity, cap))
     c.events += out.length
     for (const e of out) c.bytes += eventBytes(e)
     return { events: out, trouble: null }
   }
 }
 
-/** The chain as the event worker hands it (lib/eventDb/chainRows.ts chainBuilderTags): its tagged actions only. */
-function ownChainOf(chain: NostrEvent[], checked: (e: NostrEvent) => boolean = yes): OwnChain {
+/**
+ * The chain as the event worker hands it (lib/eventDb/chainRows.ts chainBuilderTags): its tagged actions up to the
+ * newest confirmed one (`confirmed` actions from the spawn; all by default), and the spawn's note.
+ */
+function ownChainOf(chain: NostrEvent[], o: { checked?: (e: NostrEvent) => boolean; confirmed?: number; spawnKnownFirst?: boolean } = {}): OwnChain {
+  const upTo = chain.slice(0, o.confirmed ?? chain.length)
   return {
-    tagged: chain.filter((e) => e.tags.some((t) => t[0] === 'builder' || t[0] === 'builder-retire')).map((event) => ({ event, checked: checked(event) })),
-    length: chain.length,
-    headAt: chain[chain.length - 1].created_at,
+    tagged: upTo.filter((e) => e.tags.some((t) => t[0] === 'builder' || t[0] === 'builder-retire')).map((event) => ({ event, checked: (o.checked ?? yes)(event) })),
+    confirmedLength: upTo.length,
+    confirmedAt: upTo[upTo.length - 1].created_at,
     spawnId: chain[0].id,
     spawnAt: chain[0].created_at,
+    spawnKnownFirst: o.spawnKnownFirst ?? false,
   }
 }
 
-const spawns = (): FirstSpawns & { set: Set<string> } => { const set = new Set<string>(); return { set, known: (id) => set.has(id), note: (id) => { set.add(id) } } }
 const sortedEntries = <V>(m: Map<string, V>): Array<[string, V]> => [...m.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))
 const byId = (es: NostrEvent[]): NostrEvent[] => [...es].sort((a, b) => (a.id < b.id ? -1 : 1))
 /** What a later check reads of a kept walk. `floorIds` and `pages` are where a read would go on from, and one read to the start never goes on. */
@@ -106,14 +116,14 @@ function scenario(len: number, after = 5) {
 }
 
 /** One in-game check by keyStatusOn, as KeyChecks makes the first of a visit (a fresh walk, due), on `ask`, with or without the own chain. */
-async function firstCheck(ask: AskRelay, author: string, keys: string[], nowS: number, own?: { chain: OwnChain | null; firstSpawns?: FirstSpawns }, hints?: KeyHints) {
+async function firstCheck(ask: AskRelay, author: string, keys: string[], nowS: number, own?: { chain: OwnChain | null; noteFirstSpawn?: (id: string) => void }, hints?: KeyHints) {
   const named = new Map<string, number>()
   const walks = new Map<string, AuthorWalk>()
   const upToDate = new Set<string>()
   const exhausted = new Set<string>()
   const out = await keyStatusOn(ask, author, keys, yes, named, {
     nearFirstUse: 'after', refresh: true, walks, upToDate, exhausted, nowS, hints,
-    ...(own ? { ownChain: async () => own.chain, firstSpawns: own.firstSpawns ?? spawns() } : {}),
+    ...(own ? { ownChain: async () => own.chain, noteFirstSpawn: own.noteFirstSpawn } : {}),
   })
   return { out, named, walk: walks.get(author), upToDate, exhausted }
 }
@@ -124,7 +134,8 @@ describe('own keys from the own chain: the same answer as the relay', () => {
     const keys = Object.values(s.k)
     const viaRelay = await firstCheck(relay(s.held), s.author, keys, s.nowS)
     const c = counter()
-    const viaChain = await firstCheck(relay(s.held, c), s.author, keys, s.nowS, { chain: ownChainOf(s.chain) })
+    const noted: string[] = []
+    const viaChain = await firstCheck(relay(s.held, c), s.author, keys, s.nowS, { chain: ownChainOf(s.chain), noteFirstSpawn: (id) => noted.push(id) })
     expect(sortedEntries(viaChain.out)).toEqual(sortedEntries(viaRelay.out))
     expect(sortedEntries(viaChain.named)).toEqual(sortedEntries(viaRelay.named))
     expect(walkView(viaChain.walk)).toEqual(walkView(viaRelay.walk))
@@ -136,11 +147,14 @@ describe('own keys from the own chain: the same answer as the relay', () => {
     })
     // The newest naming of a key named twice is the one kept.
     expect(viaChain.named.get(`${s.author}|${s.k.twice}`)).toBe(T0 + (3_000 - 3) * 30)
-    // Asked: whether anything is older than the spawn, then what is newer than the head, from the overlap before it.
-    expect(c.asked).toEqual([
+    // Asked: whether anything is older than the spawn (noted after), then what is newer than the confirmed move, from the
+    // overlap before it; never the pages from the newest.
+    expect(c.asked.slice(0, 2)).toEqual([
       { kinds: [3333], authors: [s.author], until: T0, limit: 2 },
       { kinds: [3333], authors: [s.author], limit: NAMING_PAGE, since: s.chain[s.chain.length - 1].created_at - CATCH_UP_OVERLAP_S },
     ])
+    expect(noted).toEqual([s.chain[0].id])
+    expect(fromNewest(c)).toHaveLength(0)
   })
 
   it('on short chains too (the walk kept says the same about reading a short history again)', async () => {
@@ -173,6 +187,90 @@ describe('own keys from the own chain: the same answer as the relay', () => {
     expect(sortedEntries(got)).toEqual(sortedEntries(await a.status(relay(held), s.author, later)))
     expect([got.get(fresh), got.get(s.k.afterAll)]).toEqual(['valid', 'void'])
   })
+
+  it('a spawn noted in this visit is not asked about again (KeyChecks), and the note goes to the store', async () => {
+    const s = scenario(1_200)
+    const noted: Array<[string, string]> = []
+    const checks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, nowS: () => s.nowS, ownChain: async () => ownChainOf(s.chain), noteFirstSpawn: (a, id) => { noted.push([a, id]) } })
+    await checks.status(relay(s.held), s.author, [s.k.afterAll])
+    expect(noted).toEqual([[s.author, s.chain[0].id]])
+    // A second identity's checker would ask again; this one's next first check (its walk let go) does not.
+    const again = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: yes, nowS: () => s.nowS, ownChain: async () => ownChainOf(s.chain, { spawnKnownFirst: true }) })
+    const c = counter()
+    expect((await again.status(relay(s.held, c), s.author, [s.k.afterAll])).get(s.k.afterAll)).toBe('valid')
+    expect(c.asked.some((f) => f.until === T0 && f.limit === 2)).toBe(false)
+  })
+})
+
+describe('moves the relay does not hold, another device, and short pages (review of #1165)', () => {
+  it('a retirement only this device holds (made while LOCAL, never sent) voids nothing here either', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const phone = key()
+    const chain: NostrEvent[] = [spawnOf(author, T0)]
+    for (let i = 1; i < 800; i++) chain.push(fake(author, T0 + i * 30, i === 100 ? [['builder', phone]] : []))
+    const confirmed = chain.length
+    // Then, LOCAL: the phone's key retired, never sent. The relay holds only the confirmed part.
+    for (let i = 0; i < 40; i++) chain.push(fake(author, T0 + (800 + i) * 30, i === 10 ? [['builder-retire', phone], ['R', phone]] : []))
+    const held = chain.slice(0, confirmed)
+    const nowS = T0 + 900 * 30
+    const viaRelay = await firstCheck(relay(held), author, [phone], nowS)
+    const viaChain = await firstCheck(relay(held), author, [phone], nowS, { chain: ownChainOf(chain, { confirmed }) })
+    expect(viaRelay.out.get(phone)).toBe('valid')
+    expect(viaChain.out.get(phone)).toBe('valid')
+  })
+
+  it('a local head far ahead of the relay (the laptop played LOCAL): the phone\'s naming since the confirmed move is found', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const newKey = key()
+    const chain: NostrEvent[] = [spawnOf(author, T0)]
+    for (let i = 1; i < 1_000; i++) chain.push(fake(author, T0 + i * 30))
+    const confirmed = chain.length
+    const confirmedAt = chain[confirmed - 1].created_at
+    // The laptop's LOCAL moves, an hour of them, never sent.
+    for (let i = 1; i <= 120; i++) chain.push(fake(author, confirmedAt + i * 30))
+    // The phone meanwhile named a key, 20 minutes after the laptop's last confirmed move: before the laptop's local head.
+    const held = [...chain.slice(0, confirmed), fake(author, confirmedAt + 20 * 60, [['builder', newKey]]), fake(author, confirmedAt + 21 * 60)]
+    const nowS = confirmedAt + 2 * 3600
+    const viaRelay = await firstCheck(relay(held), author, [newKey], nowS)
+    const c = counter()
+    const viaChain = await firstCheck(relay(held, c), author, [newKey], nowS, { chain: ownChainOf(chain, { confirmed }) })
+    expect(viaRelay.out.get(newKey)).toBe('valid')
+    expect(viaChain.out.get(newKey)).toBe('valid')
+    expect(pagesOf(c).find((f) => f.since !== undefined)?.since).toBe(confirmedAt - CATCH_UP_OVERLAP_S)
+  })
+
+  it('a relay that fills pages short of the limit cuts nothing from the catch-up', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const k = key()
+    const chain: NostrEvent[] = [spawnOf(author, T0)]
+    for (let i = 1; i < 600; i++) chain.push(fake(author, T0 + i * 30))
+    const head = chain[chain.length - 1].created_at
+    // 700 moves since, from another device; the naming among the oldest of them.
+    const newer: NostrEvent[] = []
+    for (let i = 1; i <= 700; i++) newer.push(fake(author, head + i * 30, i === 5 ? [['builder', k]] : []))
+    const held = [...chain, ...newer]
+    const nowS = head + 800 * 30
+    const viaRelay = await firstCheck(relay(held, counter(), 300), author, [k], nowS)
+    const c = counter()
+    const viaChain = await firstCheck(relay(held, c, 300), author, [k], nowS, { chain: ownChainOf(chain) })
+    expect(viaRelay.out.get(k)).toBe('valid')
+    expect(viaChain.out.get(k)).toBe('valid')
+    expect(pagesOf(c).filter((f) => f.since !== undefined).length).toBeGreaterThan(2)
+  })
+
+  it('a key the own chain names nowhere is still looked for near first use (a naming that reached the relay late)', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const late = key()
+    const chain: NostrEvent[] = [spawnOf(author, T0)]
+    for (let i = 1; i < 2_000; i++) chain.push(fake(author, T0 + i * 30))
+    // On the relay, dated inside the chain's span but not in this device's chain (another device, sent late).
+    const lateNaming = fake(author, T0 + 1_500 * 30 + 1, [['builder', late]])
+    const held = [...chain, lateNaming]
+    const nowS = T0 + 2_100 * 30
+    const hints = new Map([[late, T0 + 1_510 * 30]])
+    const viaChain = await firstCheck(relay(held), author, [late], nowS, { chain: ownChainOf(chain) }, hints)
+    expect(viaChain.out.get(late)).toBe('valid')
+  })
 })
 
 describe('when the own chain is not used: the relay path, exactly as before', () => {
@@ -189,46 +287,32 @@ describe('when the own chain is not used: the relay path, exactly as before', ()
   it('when the relay holds something of the author older than the spawn (a chain before a respawn): the pages are read', async () => {
     const s = scenario(1_200)
     const oldK = key()
-    const old = [fake(s.author, T0 - 600, [['builder', oldK]])]
-    const held = [...old, ...s.held]
+    const held = [fake(s.author, T0 - 600, [['builder', oldK]]), ...s.held]
     const keys = [...Object.values(s.k), oldK]
-    const first = spawns()
+    const noted: string[] = []
     const viaRelay = await firstCheck(relay(held), s.author, keys, s.nowS)
     const c = counter()
-    const viaChain = await firstCheck(relay(held, c), s.author, keys, s.nowS, { chain: ownChainOf(s.chain), firstSpawns: first })
+    const viaChain = await firstCheck(relay(held, c), s.author, keys, s.nowS, { chain: ownChainOf(s.chain), noteFirstSpawn: (id) => noted.push(id) })
     expect(sortedEntries(viaChain.out)).toEqual(sortedEntries(viaRelay.out))
-    expect(viaChain.out.get(oldK)).toBe(viaRelay.out.get(oldK))
-    expect(pagesOf(c).filter((f) => f.limit === NAMING_PAGE).length).toBeGreaterThan(1)
-    expect(first.set.size).toBe(0)
-  })
-
-  it('a spawn found to begin the history is not asked about again', async () => {
-    const s = scenario(1_200)
-    const first = spawns()
-    await firstCheck(relay(s.held), s.author, [s.k.afterAll], s.nowS, { chain: ownChainOf(s.chain), firstSpawns: first })
-    expect([...first.set]).toEqual([s.chain[0].id])
-    const c = counter()
-    const again = await firstCheck(relay(s.held, c), s.author, [s.k.afterAll], s.nowS, { chain: ownChainOf(s.chain), firstSpawns: first })
-    expect(again.out.get(s.k.afterAll)).toBe('valid')
-    expect(c.asked).toHaveLength(1)
-    expect(c.asked[0].since).toBe(s.chain[s.chain.length - 1].created_at - CATCH_UP_OVERLAP_S)
+    expect(fromNewest(c).length).toBeGreaterThan(1)
+    expect(noted).toHaveLength(0)
   })
 
   it('a tagged action the store never checked, whose signature fails here: the relay path', async () => {
     const s = scenario(1_200)
     const bad = s.chain.find((e) => e.tags.some((t) => t[0] === 'builder' && t[1] === s.k.afterAll))!
     const verify = (e: NostrEvent): boolean => e.id !== bad.id
-    const check = async (c: Count, own: boolean): Promise<Map<string, string>> => keyStatusOn(relay(s.held, c), s.author, [s.k.afterAll, s.k.never], verify, new Map(), { nearFirstUse: 'after', refresh: true, walks: new Map(), nowS: s.nowS, ...(own ? { ownChain: async () => ownChainOf(s.chain, (e) => e.id !== bad.id), firstSpawns: spawns() } : {}) })
+    const check = async (c: Count, own: boolean): Promise<Map<string, string>> => keyStatusOn(relay(s.held, c), s.author, [s.k.afterAll, s.k.never], verify, new Map(), { nearFirstUse: 'after', refresh: true, walks: new Map(), nowS: s.nowS, ...(own ? { ownChain: async () => ownChainOf(s.chain, { checked: (e) => e.id !== bad.id }) } : {}) })
     const a = counter()
     const b = counter()
     const viaRelay = await check(a, false)
     const viaChain = await check(b, true)
     expect(sortedEntries(viaChain)).toEqual(sortedEntries(viaRelay))
     expect(b.asked).toEqual(a.asked)
-    expect(pagesOf(b).filter((f) => f.limit === NAMING_PAGE && f.since === undefined).length).toBeGreaterThan(1)
+    expect(fromNewest(b).length).toBeGreaterThan(1)
   })
 
-  it('more since the head than the pages hold: read afresh from the relay, as the relay path reads it', async () => {
+  it('more since the confirmed move than the pages hold: read afresh from the relay, as the relay path reads it', async () => {
     const s = scenario(1_200, NAMING_PAGES * NAMING_PAGE + 10)
     const keys = Object.values(s.k)
     const viaRelay = await firstCheck(relay(s.held), s.author, keys, s.nowS + NAMING_PAGES * NAMING_PAGE * 30)
@@ -238,8 +322,55 @@ describe('when the own chain is not used: the relay path, exactly as before', ()
   })
 })
 
+describe('the identity gate and the soft deadline (store/terrainShareLive.ts ownChainReader)', () => {
+  const me = 'a'.repeat(64)
+  const other = 'b'.repeat(64)
+  const chainFor = (pubkey: string): OwnChain => ({ tagged: [], confirmedLength: 1, confirmedAt: T0, spawnId: pubkey, spawnAt: T0, spawnKnownFirst: true })
+
+  it('scans only for the signed-in player; anyone else is read from the relay without a scan', async () => {
+    const scanned: string[] = []
+    const r = ownChainReader({ me: () => me, scan: async (pk) => { scanned.push(pk); return chainFor(pk) }, softMs: 1_000 })
+    expect(await r.read(other)).toBeNull()
+    expect(scanned).toEqual([])
+    expect((await r.read(me))?.spawnId).toBe(me)
+    // Switched identity: the old one's chain is never handed out for anyone.
+    let who = me
+    const r2 = ownChainReader({ me: () => who, scan: async (pk) => chainFor(pk), softMs: 1_000 })
+    who = other
+    expect(await r2.read(me)).toBeNull()
+    expect((await r2.read(other))?.spawnId).toBe(other)
+  })
+
+  it('a scan that does not answer in time leaves the check to the relay, and holds it no longer', async () => {
+    const r = ownChainReader({ me: () => me, scan: () => new Promise<OwnChain | null>(() => {}), softMs: 20 })
+    const t = Date.now()
+    expect(await r.read(me)).toBeNull()
+    expect(Date.now() - t).toBeLessThan(1_000)
+  })
+
+  it('warm starts one scan, which the check then takes', async () => {
+    let scans = 0
+    const r = ownChainReader({ me: () => me, scan: async (pk) => { scans++; return chainFor(pk) }, softMs: 1_000 })
+    r.warm()
+    r.warm()
+    expect((await r.read(me))?.spawnId).toBe(me)
+    expect(scans).toBe(1)
+  })
+
+  it('the live wiring asks for the signed-in identity, and the scan in the worker for the canonical relay', () => {
+    const src = path.resolve(__dirname, '..', '..')
+    const live = fs.readFileSync(path.join(src, 'store/terrainShareLive.ts'), 'utf8')
+    expect(live).toMatch(/me: \(\) => useCyberspace\.getState\(\)\.identity\.pubkey/)
+    expect(live).toMatch(/callEventDb\('chainBuilderTags', \[pubkey, CANONICAL_URL\]/)
+    expect(live).toMatch(/ownChain: ownChain\.read/)
+    // On the main thread the scan answers null at once, never reading the rows there.
+    const ops = fs.readFileSync(path.join(src, 'lib/eventDb/ops.ts'), 'utf8')
+    expect(ops).toMatch(/chainBuilderTags: \(pubkey: string, canonical: string\) => \(inWorker\(\) \?/)
+  })
+})
+
 describe('what checking your own key costs on a 20,000-move chain (owner, 2026-12-06)', () => {
-  it('the relay path: 20 pages of 500 and more; the own chain: one page of what is newer than the head', async () => {
+  it('the relay path: 20 pages of 500 and more; the own chain: what is newer than its newest confirmed move', async () => {
     const author = getPublicKey(generateSecretKey())
     const k = key()
     // Named 19,446 moves before the head, as the owner's key was (builderStatus.ts keyStatusOn).
@@ -257,28 +388,28 @@ describe('what checking your own key costs on a 20,000-move chain (owner, 2026-1
     const relayMs = mark() - t
 
     const firstLoad = counter()
-    const first = spawns()
     t = mark()
-    const viaChain = await firstCheck(relay(chain, firstLoad), author, [k], nowS, { chain: ownChainOf(chain), firstSpawns: first }, hints)
+    const viaChain = await firstCheck(relay(chain, firstLoad), author, [k], nowS, { chain: ownChainOf(chain) }, hints)
     const chainMs = mark() - t
 
     const after = counter()
-    const viaChainAgain = await firstCheck(relay(chain, after), author, [k], nowS, { chain: ownChainOf(chain), firstSpawns: first }, hints)
+    const viaChainAgain = await firstCheck(relay(chain, after), author, [k], nowS, { chain: ownChainOf(chain, { spawnKnownFirst: true }) }, hints)
 
     expect(viaRelay.out.get(k)).toBe('valid')
     expect(viaChain.out.get(k)).toBe('valid')
     expect(viaChainAgain.out.get(k)).toBe('valid')
     expect(viaChain.named.get(`${author}|${k}`)).toBe(viaRelay.named.get(`${author}|${k}`))
 
-    const line = (name: string, c: Count): string => `${name}: ${c.asked.length} questions, ${pagesOf(c).length} pages, ${c.events} events, ${(c.bytes / 1e6).toFixed(1)} MB`
+    const line = (name: string, c: Count): string => `${name}: ${c.asked.length} questions, ${pagesOf(c).length} pages, ${c.events} events, ${(c.bytes / 1e6).toFixed(2)} MB`
     console.log(['[own-key namings, 20,000-move chain]', line('relay path', before), line('own chain, first load (spawn asked once)', firstLoad), line('own chain, every load after', after), `in-test time: relay path ${relayMs.toFixed(0)} ms, own chain ${chainMs.toFixed(0)} ms`].join('\n  '))
 
-    expect(pagesOf(before).filter((f) => f.limit === NAMING_PAGE).length).toBe(NAMING_PAGES)
+    expect(fromNewest(before)).toHaveLength(NAMING_PAGES)
     expect(before.events).toBeGreaterThanOrEqual(10_000)
-    expect(after.asked).toHaveLength(1)
-    expect(firstLoad.asked).toHaveLength(2)
-    // What is newer than the head, from the overlap before it: twenty moves 30 s apart, and the spawn on the first load.
-    expect(after.events).toBe(Math.floor(CATCH_UP_OVERLAP_S / 30) + 1)
+    // The catch-up: one page of what is newer, and one that brings nothing new (a page short of the limit is not taken as the end).
+    expect(after.asked).toHaveLength(2)
+    expect(firstLoad.asked).toHaveLength(3)
+    // Twenty moves 30 s apart in the overlap, the oldest of them again on the closing page, and the spawn on the first load.
+    expect(after.events).toBe(Math.floor(CATCH_UP_OVERLAP_S / 30) + 2)
     expect(firstLoad.events).toBe(after.events + 1)
   })
 })

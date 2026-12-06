@@ -9,7 +9,7 @@ import { postNote } from './channel'
 import { probeStore } from './probe'
 import { markChainVerdicts } from './chainVerdicts'
 import { budget, byAddress, byAuthorKind, byKind, byTag, getRows, ingest, seenSince, type IngestItem } from './store'
-import { chainBuilderTags, chainHead, checkChainRows, commitChain, flagRows, migrateChain, partedBranches, readChain, setAsideBranch, slimChainRows, markSeen, rehydrateRows, type ChainCommit, type ChainMigration, type ChainSource } from './chainRows'
+import { chainBuilderTags, noteFirstSpawn, chainHead, checkChainRows, commitChain, flagRows, migrateChain, partedBranches, readChain, setAsideBranch, slimChainRows, markSeen, rehydrateRows, type ChainCommit, type ChainMigration, type ChainSource } from './chainRows'
 
 /** Whether this runs in a worker (workers/events.worker.ts), and not on the page's main thread. */
 function inWorker(): boolean {
@@ -47,8 +47,11 @@ export const eventDbOps = {
   markSeen: (pubkey: string, ids: string[], relay: string) => withEventDb((db) => markSeen(db, pubkey, ids, relay)),
   rehydrateRows: (pubkey: string, whole: NostrEvent[]) => withEventDb((db) => rehydrateRows(db, pubkey, whole)),
   readChain: (pubkey: string, canonical?: string) => withEventDb((db) => readChain(db, pubkey, canonical)),
-  // Scanned here, so only the few actions that name or retire a builder key cross to the page (lib/terrain/builderStatus.ts OwnChain).
-  chainBuilderTags: (pubkey: string) => withEventDb((db) => chainBuilderTags(db, pubkey)),
+  // Scanned here, so only the few actions that name or retire a builder key cross to the page (lib/terrain/builderStatus.ts
+  // OwnChain). Only in the worker: on the main thread (the worker given up, or a call it had not answered run here) it
+  // answers null at once, and the caller reads the relay as ever, rather than reading every row of the chain on the page.
+  chainBuilderTags: (pubkey: string, canonical: string) => (inWorker() ? withEventDb((db) => chainBuilderTags(db, pubkey, canonical)) : Promise.resolve(null)),
+  noteFirstSpawn: (pubkey: string, spawnId: string) => withEventDb((db) => noteFirstSpawn(db, pubkey, spawnId)),
   async migrateChain(by: string, m: ChainMigration) {
     const result = await withEventDb((db) => migrateChain(db, m))
     if (result.status === 'switched') postNote({ kind: 'chain', by, pubkey: m.pubkey, headId: result.headId, generation: 1, length: result.rows })

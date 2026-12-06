@@ -12,7 +12,10 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { closeEventDb, withEventDb } from '../connection'
-import { chainBuilderTags, flagRows, markSeen, migrateChain, slimChainRows } from '../chainRows'
+import { chainBuilderTags, flagRows, markSeen, migrateChain, noteFirstSpawn, slimChainRows } from '../chainRows'
+import type { Filter } from 'nostr-tools/filter'
+import { keyStatusOn, type AskRelay, type AuthorWalk } from '../../terrain/builderStatus'
+import { verifyEvent } from 'nostr-tools/pure'
 import { eventDbOps } from '../ops'
 import { laneOf } from '../lanes'
 import { hopTemplate, positionHex, spawnTemplate, type NostrEvent } from '../../events'
@@ -40,10 +43,12 @@ function chainOf(n: number, extra: Record<number, string[][]> = {}): NostrEvent[
   return out
 }
 
-async function seeded(chain: NostrEvent[], flagged = true): Promise<void> {
-  await withEventDb((db) => migrateChain(db, { pubkey: pk, source: { events: chain, published: chain.map((e) => e.id), stats: {}, held: false, savedAt: 1 }, parted: [], from: ['test'] }))
+/** A chain in rows; the first `onRelay` actions (all by default) taken by the canonical relay and marked seen there. */
+async function seeded(chain: NostrEvent[], flagged = true, onRelay = chain.length): Promise<void> {
+  const sent = chain.slice(0, onRelay).map((e) => e.id)
+  await withEventDb((db) => migrateChain(db, { pubkey: pk, source: { events: chain, published: sent, stats: {}, held: false, savedAt: 1 }, parted: [], from: ['test'] }))
   if (flagged) await withEventDb((db) => flagRows(db, chain))
-  await withEventDb((db) => markSeen(db, pk, chain.map((e) => e.id), CANON))
+  await withEventDb((db) => markSeen(db, pk, sent, CANON))
 }
 
 beforeEach(() => {
@@ -51,19 +56,20 @@ beforeEach(() => {
   ;(globalThis as { indexedDB?: IDBFactory }).indexedDB = new IDBFactory()
 })
 
-describe('chainBuilderTags', () => {
+// Writes of whole signed chains through fake-indexeddb: seconds on a busy machine.
+describe('chainBuilderTags', { timeout: 60_000 }, () => {
   const extra = { 3: [['builder', K1]], 7: [['builder', K2]], 9: [['builder-retire', K1], ['R', K1]] }
 
   it('gives only the actions that name or retire a key, in chain order, with the head and the spawn', async () => {
     const chain = chainOf(12, extra)
     await seeded(chain)
-    const got = await withEventDb((db) => chainBuilderTags(db, pk))
+    const got = await withEventDb((db) => chainBuilderTags(db, pk, CANON))
     expect(got).not.toBeNull()
     expect(got!.tagged.map((t) => t.event.id)).toEqual([chain[3].id, chain[7].id, chain[9].id])
     expect(got!.tagged.every((t) => t.checked)).toBe(true)
     // Every tag kept, the R tag too: the `#R` questions are answered from them.
     expect(got!.tagged[2].event.tags).toEqual(chain[9].tags)
-    expect(got).toMatchObject({ length: 12, headId: chain[11].id, headAt: chain[11].created_at, spawnId: chain[0].id, spawnAt: chain[0].created_at })
+    expect(got).toMatchObject({ confirmedLength: 12, confirmedId: chain[11].id, confirmedAt: chain[11].created_at, spawnId: chain[0].id, spawnAt: chain[0].created_at, spawnKnownFirst: false })
   })
 
   it('reads compact rows as kept: every tag but the openings, vouched for by the store', async () => {
@@ -71,7 +77,7 @@ describe('chainBuilderTags', () => {
     await seeded(chain)
     const run = await withEventDb((db) => slimChainRows(db, pk, chain.map((e) => e.id), CANON))
     expect(run.slimmed).toBeGreaterThan(0)
-    const got = await withEventDb((db) => chainBuilderTags(db, pk))
+    const got = await withEventDb((db) => chainBuilderTags(db, pk, CANON))
     expect(got!.tagged.map((t) => t.event.id)).toEqual([chain[3].id, chain[7].id, chain[9].id])
     expect(got!.tagged.every((t) => isSlim(t.event) && t.checked)).toBe(true)
     expect(got!.tagged[0].event.tags.find((t) => t[0] === 'builder')).toEqual(['builder', K1])
@@ -80,21 +86,21 @@ describe('chainBuilderTags', () => {
   it('says which whole rows were never checked, for the page to check', async () => {
     const chain = chainOf(12, extra)
     await seeded(chain, false)
-    const got = await withEventDb((db) => chainBuilderTags(db, pk))
+    const got = await withEventDb((db) => chainBuilderTags(db, pk, CANON))
     expect(got!.tagged.map((t) => t.checked)).toEqual([false, false, false])
   })
 
   it('is null with no chain, a chain that does not begin at a spawn, or a link that does not join', async () => {
-    expect(await withEventDb((db) => chainBuilderTags(db, pk))).toBeNull()
+    expect(await withEventDb((db) => chainBuilderTags(db, pk, CANON))).toBeNull()
     const chain = chainOf(12, extra)
     // Kept from its second action on: not whole back to its spawn.
     await withEventDb((db) => migrateChain(db, { pubkey: pk, source: { events: chain.slice(1), published: [], stats: {}, held: false, savedAt: 1 }, parted: [], from: ['test'] }))
-    expect(await withEventDb((db) => chainBuilderTags(db, pk))).toBeNull()
+    expect(await withEventDb((db) => chainBuilderTags(db, pk, CANON))).toBeNull()
     closeEventDb()
     ;(globalThis as { indexedDB?: IDBFactory }).indexedDB = new IDBFactory()
     // An action left out in the middle: the next one's `previous` names one not kept.
     await withEventDb((db) => migrateChain(db, { pubkey: pk, source: { events: [...chain.slice(0, 5), ...chain.slice(6)], published: [], stats: {}, held: false, savedAt: 1 }, parted: [], from: ['test'] }))
-    expect(await withEventDb((db) => chainBuilderTags(db, pk))).toBeNull()
+    expect(await withEventDb((db) => chainBuilderTags(db, pk, CANON))).toBeNull()
   })
 
   it('reads a chain longer than one batch whole', async () => {
@@ -102,13 +108,77 @@ describe('chainBuilderTags', () => {
     const chain = chainOf(2, {})
     const spawn = chain[0]
     const rows: NostrEvent[] = [spawn]
-    for (let k = 1; k < 4_500; k++) {
+    for (let k = 1; k < 2_100; k++) {
       const id = (k).toString(16).padStart(64, '0')
       rows.push({ id, pubkey: pk, kind: 3333, created_at: 1_000 + k, tags: [['A', 'hop'], ['e', spawn.id, '', 'genesis'], ['e', rows[k - 1].id, '', 'previous']], content: '', sig: '' } as NostrEvent)
     }
     await withEventDb((db) => migrateChain(db, { pubkey: pk, source: { events: rows, published: [], stats: {}, held: false, savedAt: 1 }, parted: [], from: ['test'] }))
-    const got = await withEventDb((db) => chainBuilderTags(db, pk))
-    expect(got).toMatchObject({ length: 4_500, headId: rows[4_499].id, tagged: [] })
+    // Nothing of it on a relay: nothing confirmed, so null (the relay is read).
+    expect(await withEventDb((db) => chainBuilderTags(db, pk, CANON))).toBeNull()
+    closeEventDb()
+    ;(globalThis as { indexedDB?: IDBFactory }).indexedDB = new IDBFactory()
+    await withEventDb((db) => migrateChain(db, { pubkey: pk, source: { events: rows, published: rows.map((e) => e.id), stats: {}, held: false, savedAt: 1 }, parted: [], from: ['test'] }))
+    await withEventDb((db) => markSeen(db, pk, rows.map((e) => e.id), CANON))
+    expect(await withEventDb((db) => chainBuilderTags(db, pk, CANON))).toMatchObject({ confirmedLength: 2_100, confirmedId: rows[2_099].id, tagged: [] })
+  })
+
+  it('stops before the first tagged action the canonical relay is not known to hold (made while LOCAL, held, unsent)', async () => {
+    // Sent up to place 8; the retirement at 9 and everything after it only here.
+    const chain = chainOf(14, extra)
+    await seeded(chain, true, 9)
+    const got = await withEventDb((db) => chainBuilderTags(db, pk, CANON))
+    expect(got!.tagged.map((t) => t.event.id)).toEqual([chain[3].id, chain[7].id])
+    expect(got).toMatchObject({ confirmedLength: 9, confirmedId: chain[8].id, confirmedAt: chain[8].created_at })
+    // Seen by another relay only: not the canonical relay's evidence.
+    expect(await withEventDb((db) => chainBuilderTags(db, pk, 'wss://elsewhere.example/'))).toBeNull()
+  })
+
+  it('an untagged action not yet on the relay ends nothing before it, but is never the confirmed one', async () => {
+    const chain = chainOf(14, extra)
+    await seeded(chain, true, 12)
+    const got = await withEventDb((db) => chainBuilderTags(db, pk, CANON))
+    expect(got!.tagged.map((t) => t.event.id)).toEqual([chain[3].id, chain[7].id, chain[9].id])
+    expect(got).toMatchObject({ confirmedLength: 12, confirmedId: chain[11].id })
+  })
+
+  it('says when its spawn was noted to begin the history (META, by pubkey)', async () => {
+    const chain = chainOf(6, {})
+    await seeded(chain)
+    await withEventDb((db) => noteFirstSpawn(db, pk, chain[0].id))
+    expect((await withEventDb((db) => chainBuilderTags(db, pk, CANON)))!.spawnKnownFirst).toBe(true)
+    await withEventDb((db) => noteFirstSpawn(db, pk, 'f'.repeat(64)))
+    expect((await withEventDb((db) => chainBuilderTags(db, pk, CANON)))!.spawnKnownFirst).toBe(false)
+  })
+
+  it('fed to keyStatusOn: the same statuses and namings as the relay path on the same signed chain', async () => {
+    const K3 = getPublicKey(generateSecretKey())
+    const chain = chainOf(16, { ...extra, 12: [['builder', K3]], 14: [['builder-retire', K2]] })
+    // Sent up to place 13; the retirement of K2 at 14 only here, so it counts for nobody.
+    await seeded(chain, true, 14)
+    const held = chain.slice(0, 14)
+    const relay = (asked: Filter[]): AskRelay => async (f) => {
+      asked.push(f)
+      const events = held.filter((e) => (!f.until || e.created_at <= f.until) && (!f.since || e.created_at >= f.since)
+        && Object.entries(f).every(([k, v]) => !k.startsWith('#') || e.tags.some((t) => t[0] === k[1] && (v as string[]).includes(t[1]))))
+        .sort((a, b) => b.created_at - a.created_at)
+      return { events: f.limit ? events.slice(0, f.limit) : events, trouble: null }
+    }
+    const verify = (e: NostrEvent): boolean => verifyEvent(e as never)
+    const nowS = 1_000 + 20
+    const check = async (own: boolean) => {
+      const named = new Map<string, number>()
+      const walks = new Map<string, AuthorWalk>()
+      const asked: Filter[] = []
+      const local = own ? await withEventDb((db) => chainBuilderTags(db, pk, CANON)) : null
+      const out = await keyStatusOn(relay(asked), pk, [K1, K2, K3], verify, named, { nearFirstUse: 'after', refresh: true, walks, nowS, ...(own ? { ownChain: async () => local } : {}) })
+      return { out: [...out.entries()].sort(), named: [...named.entries()].sort(), asked }
+    }
+    const viaRelay = await check(false)
+    const viaChain = await check(true)
+    expect(viaChain.out).toEqual(viaRelay.out)
+    expect(viaChain.named).toEqual(viaRelay.named)
+    expect(Object.fromEntries(viaChain.out)).toEqual({ [K1]: 'void', [K2]: 'valid', [K3]: 'valid' })
+    expect(viaChain.asked.some((f) => f.limit === 500 && f.since === undefined)).toBe(false)
   })
 
   it('runs in the background lane, beside a commit', () => {

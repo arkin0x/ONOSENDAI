@@ -17,11 +17,33 @@ import { verifyOnce } from '../lib/verifiedSigs'
 import { keepAuthentic } from '../lib/sigCheck'
 import { LayerCache } from '../lib/terrain/layerCache'
 import { generateChunk } from '../lib/terrain/blocksClient'
-import { IN_GAME_KEY_CHECKS, KeyChecks, type FirstSpawns, type KeyHints, type OwnChain } from '../lib/terrain/builderStatus'
+import { IN_GAME_KEY_CHECKS, KeyChecks, ownChainReader, type KeyHints } from '../lib/terrain/builderStatus'
 import { callEventDb } from '../lib/eventDb/client'
 import { rowsWanted } from '../lib/chainStore'
+import { CANONICAL_URL } from '../lib/canonicalHeld'
 import type { KeyStatus } from '../lib/terrain/layerReader'
 import type { NostrEvent } from '../lib/events'
+
+/** How long a check waits for the scan of your own chain before it reads the relay instead (ownChainReader). */
+const OWN_CHAIN_SOFT_MS = 10_000
+/**
+ * The event worker's patience for that scan: only when the worker itself is given up (lib/eventDb/client.ts), as for a
+ * whole chain's read. The check never waits this long (OWN_CHAIN_SOFT_MS), and a scan run on the main thread instead
+ * answers null at once (lib/eventDb/ops.ts), so the page never reads every row.
+ */
+const OWN_CHAIN_PATIENCE_MS = 120_000
+
+/**
+ * The signed-in player's own chain, when this device keeps it in rows whole back to its spawn: only its actions that
+ * name or retire a builder key, up to the newest the canonical relay is known to hold, found by the event worker
+ * (lib/eventDb/chainRows.ts chainBuilderTags). Null for anyone else, without rows, late, or on any failure: the relay
+ * is read as ever.
+ */
+const ownChain = ownChainReader({
+  me: () => useCyberspace.getState().identity.pubkey,
+  scan: (pubkey) => (rowsWanted() ? callEventDb('chainBuilderTags', [pubkey, CANONICAL_URL], OWN_CHAIN_PATIENCE_MS) : Promise.resolve(null)),
+  softMs: OWN_CHAIN_SOFT_MS,
+})
 
 /**
  * Whether some of an author's builder keys are valid (DECK-0009 §4.4), asked
@@ -34,32 +56,17 @@ import type { NostrEvent } from '../lib/events'
  * R tag (against §4.3), made since is found then. Retirements with their R
  * tag are read on every check and void a key at once.
  */
-const keyChecks = new KeyChecks({ ...IN_GAME_KEY_CHECKS, verify: verifyOnce, ownChain, firstSpawns: firstSpawnsKept() })
-
-/** The worker's patience for a scan of a whole chain's rows (lib/eventDb/chainRows.ts chainBuilderTags): a read of every row, as a whole chain's read is. */
-const OWN_CHAIN_PATIENCE_MS = 120_000
-
-/**
- * The signed-in player's own chain, when this device keeps it in rows whole
- * back to its spawn: only its actions that name or retire a builder key, found
- * by the event worker (lib/eventDb/chainRows.ts chainBuilderTags). Null for
- * anyone else, without rows, or on any failure: the relay is read as ever.
- */
-function ownChain(author: string): Promise<OwnChain | null> {
-  if (author !== useCyberspace.getState().identity.pubkey || !rowsWanted()) return Promise.resolve(null)
-  return callEventDb('chainBuilderTags', [author], OWN_CHAIN_PATIENCE_MS).catch(() => null)
-}
-
-/** The spawns found to begin their author's history on the relay, kept across visits (one question each, ever). */
-function firstSpawnsKept(): FirstSpawns {
-  const KEY = 'onosendai:first-spawn:'
-  return {
-    known: (id) => { try { return localStorage.getItem(KEY + id) === '1' } catch { return false } },
-    note: (id) => { try { localStorage.setItem(KEY + id, '1') } catch { /* private mode: asked again next visit */ } },
-  }
-}
+const keyChecks = new KeyChecks({
+  ...IN_GAME_KEY_CHECKS,
+  verify: verifyOnce,
+  ownChain: ownChain.read,
+  // Kept with the identity's chain in the event database (its META, by pubkey): asked of the relay once per spawn.
+  noteFirstSpawn: (author, spawnId) => { void callEventDb('noteFirstSpawn', [author, spawnId]).catch(() => undefined) },
+})
 
 function keyStatus(author: string, keys: string[], hints?: KeyHints, skipped?: Set<string>): Promise<Map<string, KeyStatus>> {
+  // Your own chain's scan started with the first check of a read, whoever's: it is ready, or nearly, when your keys come up.
+  ownChain.warm()
   // Not checked as they land: the lookup checks the signatures of the few actions that name or retire a key (AskRelay).
   return keyChecks.status((filter) => queryAnyUnverified([CYBERSPACE_RELAY], filter), author, keys, hints, skipped)
 }

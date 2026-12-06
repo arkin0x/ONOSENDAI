@@ -54,10 +54,10 @@ const FOLLOW_CUT = 6
 const LOOK_MS = 200
 
 /** Additive in colour, the alpha under it kept: it lights the scene and never feeds the bloom (shardFaces NO_BLOOM_BLEND's rule). */
-const ADD_NO_BLOOM = { blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const
+export const ADD_NO_BLOOM = { blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const
 
 /** Three quads, one per face slot: corners at -1 and 1, and which slot each vertex is. Made once for the page. */
-function wallGeometry(): BufferGeometry {
+export function wallGeometry(): BufferGeometry {
   const corner: number[] = [], face: number[] = [], index: number[] = []
   for (let f = 0; f < 3; f++) {
     const n = f * 4
@@ -205,7 +205,7 @@ export function makeWallMaterial(): ShaderMaterial {
 }
 
 /** The axes a face's patch lies along, per axis it stands across: (u, v), v up where the face stands upright. */
-const FACE_AXES: ReadonlyArray<readonly [0 | 1 | 2, 0 | 1 | 2]> = [[2, 1], [0, 2], [0, 1]]
+export const FACE_AXES: ReadonlyArray<readonly [0 | 1 | 2, 0 | 1 | 2]> = [[2, 1], [0, 2], [0, 1]]
 
 /** Where the wall finds the field and the lock (the scene's own; a test passes its own). */
 export interface ChunkWallProps {

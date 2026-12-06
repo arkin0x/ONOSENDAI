@@ -27,7 +27,11 @@
  * way. An eighth, blockShading, darkens TERRAIN's blocks by the light that
  * reaches them (lib/terrain/light.ts; owner, 2026-11-26: more darkness and
  * depth in chunks); it defaults on, and off draws every block fully lit,
- * as before, and works out no light. These are view
+ * as before, and works out no light. A ninth, hxWalls, the Settings row
+ * "hX boundaries" (owner, 2026-12-06: "show an hX wall whenever it's above h12
+ * in first person"), draws a wall in WALK at each nearby 2^X line with X 13 or
+ * more, in its hX box's colour and labelled with its height
+ * (scene/HxWall.tsx); it defaults on. These are view
  * preferences only: nothing about the proof, the movement, the cursor or the
  * chain reads them.
  *
@@ -49,13 +53,13 @@
 
 import { create } from 'zustand'
 
-export type SceneLayer = 'dots' | 'boxes' | 'walkAvatarHidden' | 'walkLookSphere' | 'headlamp' | 'spatialAudio' | 'glow' | 'walkLimits' | 'blockShading'
+export type SceneLayer = 'dots' | 'boxes' | 'walkAvatarHidden' | 'walkLookSphere' | 'headlamp' | 'spatialAudio' | 'glow' | 'walkLimits' | 'blockShading' | 'hxWalls'
 
 export type SceneLayers = Record<SceneLayer, boolean>
 
 export const LAYERS_KEY = 'onosendai:layers'
 
-export const DEFAULT_LAYERS: SceneLayers = { dots: true, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true }
+export const DEFAULT_LAYERS: SceneLayers = { dots: true, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true }
 
 /**
  * Spatial Audio as stored: on only when the Spatial Audio switch itself was
@@ -110,6 +114,8 @@ export function loadLayers(): SceneLayers {
       walkLimits: p?.walkLimits !== false,
       // Block shading: on unless explicitly off.
       blockShading: p?.blockShading !== false,
+      // hX boundaries: on unless explicitly off.
+      hxWalls: p?.hxWalls !== false,
     }
   } catch {
     return { ...DEFAULT_LAYERS }
@@ -127,7 +133,7 @@ interface LayersState extends SceneLayers {
 
 export const useLayers = create<LayersState>((set, get) => {
   const put = (layer: SceneLayer, on: boolean): void => {
-    const next = { dots: get().dots, boxes: get().boxes, walkAvatarHidden: get().walkAvatarHidden, walkLookSphere: get().walkLookSphere, headlamp: get().headlamp, spatialAudio: get().spatialAudio, glow: get().glow, walkLimits: get().walkLimits, blockShading: get().blockShading, [layer]: on }
+    const next = { dots: get().dots, boxes: get().boxes, walkAvatarHidden: get().walkAvatarHidden, walkLookSphere: get().walkLookSphere, headlamp: get().headlamp, spatialAudio: get().spatialAudio, glow: get().glow, walkLimits: get().walkLimits, blockShading: get().blockShading, hxWalls: get().hxWalls, [layer]: on }
     set({ [layer]: on })
     saveLayers(next)
   }

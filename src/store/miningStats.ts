@@ -7,7 +7,8 @@
  * COUNTING. The TERRAIN code paths call noteMining (a survey completed, a
  * block mined or placed, a smash, a compile, a prize taken, the Compiler
  * crafted, a blueprint made, left or found), and the live wiring adds the
- * time in TERRAIN (store/miningStatsLive.ts). Nothing is counted while a
+ * time in TERRAIN spent in a surveyed or developed chunk
+ * (store/miningStatsLive.ts). Nothing is counted while a
  * tutorial run is going. Counts are kept per identity in IndexedDB
  * (lib/kvStore.ts, `onosendai:mining:<pubkey>`; owner, 2026-11-19: all local
  * data per npub, and switching never deletes), with this device's random id

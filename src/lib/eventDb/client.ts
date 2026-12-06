@@ -26,7 +26,7 @@ let here = typeof Worker === 'undefined'
 let calls = 0
 const waiting = new Map<number, Waiting>()
 /** Calls made on the main thread run one at a time per lane, in the order made, as the worker's do (lanes.ts). */
-const hereQueues: Record<'main' | 'background', Promise<unknown>> = { main: Promise.resolve(), background: Promise.resolve() }
+const hereQueues: Record<'main' | 'background' | 'scan', Promise<unknown>> = { main: Promise.resolve(), background: Promise.resolve(), scan: Promise.resolve() }
 
 /**
  * The worker answers each lane's calls one at a time, in order (lanes.ts),

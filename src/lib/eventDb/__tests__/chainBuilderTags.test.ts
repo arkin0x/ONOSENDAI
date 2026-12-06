@@ -44,8 +44,8 @@ function chainOf(n: number, extra: Record<number, string[][]> = {}): NostrEvent[
 }
 
 /** A chain in rows; the first `onRelay` actions (all by default) taken by the canonical relay and marked seen there. */
-async function seeded(chain: NostrEvent[], flagged = true, onRelay = chain.length): Promise<void> {
-  const sent = chain.slice(0, onRelay).map((e) => e.id)
+async function seeded(chain: NostrEvent[], flagged = true, onRelay: number | ((i: number) => boolean) = chain.length): Promise<void> {
+  const sent = chain.filter((_, i) => (typeof onRelay === 'number' ? i < onRelay : onRelay(i))).map((e) => e.id)
   await withEventDb((db) => migrateChain(db, { pubkey: pk, source: { events: chain, published: sent, stats: {}, held: false, savedAt: 1 }, parted: [], from: ['test'] }))
   if (flagged) await withEventDb((db) => flagRows(db, chain))
   await withEventDb((db) => markSeen(db, pk, sent, CANON))
@@ -141,6 +141,26 @@ describe('chainBuilderTags', { timeout: 60_000 }, () => {
     expect(got).toMatchObject({ confirmedLength: 12, confirmedId: chain[11].id })
   })
 
+  it('a confirmed naming after an unconfirmed one: cut before the unconfirmed one, and found again by the catch-up', async () => {
+    const K3 = getPublicKey(generateSecretKey())
+    // Place 5 names K2 and never reached the relay (made while LOCAL); place 9 names K3 and is on the relay, as is all else.
+    const chain = chainOf(12, { 3: [['builder', K1]], 5: [['builder', K2]], 9: [['builder', K3]] })
+    await seeded(chain, true, (i) => i !== 5)
+    const got = await withEventDb((db) => chainBuilderTags(db, pk, CANON))
+    expect(got!.tagged.map((t) => t.event.id)).toEqual([chain[3].id])
+    expect(got).toMatchObject({ confirmedLength: 5, confirmedId: chain[4].id, confirmedAt: chain[4].created_at })
+    // Judged: K3 from the relay's catch-up after place 4, K2 nowhere on the relay, so not valid.
+    const held = chain.filter((_, i) => i !== 5)
+    const ask: AskRelay = async (f) => ({
+      events: held.filter((e) => (!f.until || e.created_at <= f.until) && (!f.since || e.created_at >= f.since)
+        && Object.entries(f).every(([k, v]) => !k.startsWith('#') || e.tags.some((t) => t[0] === k[1] && (v as string[]).includes(t[1]))))
+        .sort((a, b) => b.created_at - a.created_at).slice(0, f.limit ?? Infinity),
+      trouble: null,
+    })
+    const out = await keyStatusOn(ask, pk, [K1, K2, K3], (e) => verifyEvent(e as never), new Map(), { nearFirstUse: 'after', refresh: true, walks: new Map(), nowS: 1_000 + 20, ownChain: async () => got })
+    expect([out.get(K1), out.get(K2), out.get(K3)]).toEqual(['valid', 'void', 'valid'])
+  })
+
   it('says when its spawn was noted to begin the history (META, by pubkey)', async () => {
     const chain = chainOf(6, {})
     await seeded(chain)
@@ -181,8 +201,10 @@ describe('chainBuilderTags', { timeout: 60_000 }, () => {
     expect(viaChain.asked.some((f) => f.limit === 500 && f.since === undefined)).toBe(false)
   })
 
-  it('runs in the background lane, beside a commit', () => {
+  it('runs in its own lane: never behind a verdict pass or a check of the rows, nor a commit', () => {
     expect(typeof eventDbOps.chainBuilderTags).toBe('function')
-    expect(laneOf('chainBuilderTags')).toBe('background')
+    expect(laneOf('chainBuilderTags')).toBe('scan')
+    expect(laneOf('markChainVerdicts')).toBe('background')
+    expect(laneOf('checkChainRows')).toBe('background')
   })
 })

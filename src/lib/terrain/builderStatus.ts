@@ -383,18 +383,15 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     return kept
   }
   const hex = keys.filter((k) => /^[0-9a-f]{64}$/.test(k))
+  // Asked of the relay on every check, the own chain's too (KeyStatusMore `ownChain`): a retirement on a branch set aside
+  // after it was sent, or on the other side of a fork, is on the relay and in no chain this device keeps.
   const retirements: NostrEvent[] = []
-  const askRetirements = async (): Promise<boolean> => {
-    for (const values of [hex, ['all']]) {
-      if (values.length === 0) continue
-      const r = await ask({ kinds: [ACTION], authors: [author], '#R': values })
-      if (r.trouble) return false
-      retirements.push(...own(r.events))
-    }
-    return true
+  for (const values of [hex, ['all']]) {
+    if (values.length === 0) continue
+    const r = await ask({ kinds: [ACTION], authors: [author], '#R': values })
+    if (r.trouble) return out
+    retirements.push(...own(r.events))
   }
-  /** An action the two `#R` questions would give: an R tag naming a key asked for, or `all`. */
-  const rFor = (e: NostrEvent): boolean => e.tags.some((t) => t[0] === 'R' && (t[1] === 'all' || hex.includes(t[1])))
   // The pages from the newest kept from an earlier check of this author (`walks`). One with no newest second is never
   // taken: it could not be brought up to date, and one that reached the start (an author with no actions yet) would
   // read a key they name later void. Read afresh (review of #1080).
@@ -408,9 +405,7 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   let walk: AuthorWalk = kept ? { ...kept, tagged: [...kept.tagged], floorIds: [...kept.floorIds], voids: kept.voids ?? {}, relook: kept.relook ?? { at: 0, n: 0 } } : freshWalk()
   // The author's own chain, whole on this device back to its spawn (KeyStatusMore `ownChain`): it stands for the pages
   // from the newest read to the start, and only what is newer than its head is asked of the relay (the catch-up below).
-  // Its retirements are what the `#R` questions would give (rFor), from the chain and from the catch-up.
   let fromLocal = false
-  const rLocal: NostrEvent[] = []
   if (!kept && more.ownChain) {
     const chain = await more.ownChain().catch(() => null)
     let usable = !!chain && chain.confirmedLength > 0 && chain.confirmedAt <= horizon
@@ -425,13 +420,11 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     if (chain && usable) {
       // Newest first, as a relay's pages come.
       const events = chain.tagged.map((t) => t.event).filter(namesOrRetires).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-      for (const e of events) if (rFor(e)) rLocal.push(slim(e))
       // As a read to the start leaves it: its floor the spawn, and its pages counted with the last, which found nothing new.
       walk = { tagged: events.map(slim), newest: chain.confirmedAt, floor: chain.spawnAt, floorIds: [chain.spawnId], pages: Math.min(NAMING_PAGES, Math.ceil(chain.confirmedLength / NAMING_PAGE) + 1), start: true, checkedTo: chain.confirmedAt, voids: walk.voids, relook: walk.relook }
       fromLocal = true
     }
   }
-  if (!fromLocal && !await askRetirements()) return out
   const nowSec = more.nowS ?? Math.floor(Date.now() / 1000)
   /** Keys looked for a late naming in this check (a walk kept to the first action): void when not found near first use. */
   const relooking: string[] = []
@@ -480,7 +473,6 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
       const fresh = got.events.filter((e) => !ids.has(e.id))
       for (const e of fresh) ids.add(e.id)
       keep(fresh)
-      if (fromLocal) rLocal.push(...own(fresh.filter(rFor)))
       // The own chain is held to its confirmed action, which the relay has: nothing since it is nothing new, without
       // asking for the newest action. Read on until a page brings nothing new, as ever: a relay that fills pages short of
       // the limit must not cut what is read.
@@ -506,11 +498,7 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   // The own chain brought up to now: more since its head than the pages hold reads as the relay path does, afresh.
   if (fromLocal) {
     if (!await catchUp(true)) return out
-    if (current) retirements.push(...rLocal)
-    else {
-      fromLocal = false
-      if (!await askRetirements()) return out
-    }
+    if (!current) fromLocal = false
   }
   // Retired with the R tag: void at once, on every check, whatever is kept.
   const rVoid = (k: string): boolean => retirements.some((e) => e.tags.some((t) => t[0] === 'builder-retire' && t[1] === k))

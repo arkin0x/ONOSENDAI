@@ -344,11 +344,13 @@ export interface ChainBuilderTags {
  * longer hash to its id) or when nothing of it is confirmed. Read only.
  */
 export async function chainBuilderTags(db: IDBDatabase, pubkey: string, canonical: string): Promise<ChainBuilderTags | null> {
-  const tx = db.transaction([CHAINS, EVENTS, META], 'readonly')
-  const record = await request(tx.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
-  if (!record || record.length < 1) return null
-  const firstNote = await request(tx.objectStore(META).get(firstSpawnKey(pubkey))) as { value?: unknown } | undefined
-  const index = tx.objectStore(EVENTS).index('byChain')
+  const first = db.transaction([CHAINS, META], 'readonly')
+  const record0 = await request(first.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
+  if (!record0 || record0.length < 1) return null
+  /** The chain's length and head as the latest batch's record says. */
+  let length = record0.length
+  let headId = record0.headId
+  const firstNote = await request(first.objectStore(META).get(firstSpawnKey(pubkey))) as { value?: unknown } | undefined
   const tagged: Array<{ event: NostrEvent; checked: boolean; n: number }> = []
   let spawn: NostrEvent | null = null
   let prev: NostrEvent | null = null
@@ -356,10 +358,19 @@ export async function chainBuilderTags(db: IDBDatabase, pubkey: string, canonica
   /** The newest confirmed action so far, while no unconfirmed tagged one came before it. */
   let confirmed: { n: number; e: NostrEvent } | null = null
   let blocked = false
-  for (let from = 0; from < record.length; from += TAG_SCAN_BATCH) {
+  // Each batch its own short read-only transaction, with the record read again beside its rows: a WALK step's commit
+  // (a read-write transaction) waits for none but the batch in hand, never the whole scan. A move committed meanwhile
+  // only adds places, read in their turn; a take-back or a fold rewrites the chain from some place to its end, so the
+  // first row read after it no longer names the last one read before it as its `previous`, and the scan is null.
+  for (let from = 0; from < length; from += TAG_SCAN_BATCH) {
+    const tx = db.transaction([CHAINS, EVENTS], 'readonly')
+    const record = await request(tx.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
+    if (!record || record.length <= from || (spawn && record.spawnId !== spawn.id)) return null
     const to = Math.min(from + TAG_SCAN_BATCH, record.length) - 1
-    const rows = await request(index.getAll(IDBKeyRange.bound([pubkey, from], [pubkey, to]))) as EventRow[]
+    const rows = await request(tx.objectStore(EVENTS).index('byChain').getAll(IDBKeyRange.bound([pubkey, from], [pubkey, to]))) as EventRow[]
     if (rows.length !== to - from + 1) return null
+    length = record.length
+    headId = record.headId
     for (const row of rows) {
       const e = eventOf(row)
       if (e.pubkey !== pubkey || e.kind !== 3333 || !Array.isArray(e.tags)) return null
@@ -387,7 +398,7 @@ export async function chainBuilderTags(db: IDBDatabase, pubkey: string, canonica
       tagged.push({ event: e, checked: slim || row.nip01 === 1, n })
     }
   }
-  if (!spawn || !prev || seen !== record.length || prev.id !== record.headId || !confirmed) return null
+  if (!spawn || !prev || seen !== length || prev.id !== headId || !confirmed) return null
   const upTo = confirmed.n
   return {
     tagged: tagged.filter((t) => t.n <= upTo).map(({ event, checked }) => ({ event, checked })),

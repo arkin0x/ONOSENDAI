@@ -147,9 +147,11 @@ describe('own keys from the own chain: the same answer as the relay', () => {
     })
     // The newest naming of a key named twice is the one kept.
     expect(viaChain.named.get(`${s.author}|${s.k.twice}`)).toBe(T0 + (3_000 - 3) * 30)
-    // Asked: whether anything is older than the spawn (noted after), then what is newer than the confirmed move, from the
-    // overlap before it; never the pages from the newest.
-    expect(c.asked.slice(0, 2)).toEqual([
+    // Asked: the two `#R` questions, as on every check; whether anything is older than the spawn (noted after); then what
+    // is newer than the confirmed move, from the overlap before it; never the pages from the newest.
+    expect(c.asked.slice(0, 4)).toEqual([
+      { kinds: [3333], authors: [s.author], '#R': keys.filter((kk) => HEX.test(kk)) },
+      { kinds: [3333], authors: [s.author], '#R': ['all'] },
       { kinds: [3333], authors: [s.author], until: T0, limit: 2 },
       { kinds: [3333], authors: [s.author], limit: NAMING_PAGE, since: s.chain[s.chain.length - 1].created_at - CATCH_UP_OVERLAP_S },
     ])
@@ -217,6 +219,21 @@ describe('moves the relay does not hold, another device, and short pages (review
     const viaChain = await firstCheck(relay(held), author, [phone], nowS, { chain: ownChainOf(chain, { confirmed }) })
     expect(viaRelay.out.get(phone)).toBe('valid')
     expect(viaChain.out.get(phone)).toBe('valid')
+  })
+
+  it('a retirement on the relay that is in no chain kept here (a branch set aside after it was sent, a fork): still voids', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const k = key()
+    const chain: NostrEvent[] = [spawnOf(author, T0)]
+    for (let i = 1; i < 800; i++) chain.push(fake(author, T0 + i * 30, i === 100 ? [['builder', k]] : []))
+    // On the relay, dated inside the chain's span, from a branch this device set aside after sending it.
+    const setAside = fake(author, T0 + 400 * 30 + 1, [['builder-retire', k], ['R', k]])
+    const held = [...chain, setAside]
+    const nowS = T0 + 900 * 30
+    const viaRelay = await firstCheck(relay(held), author, [k], nowS)
+    const viaChain = await firstCheck(relay(held), author, [k], nowS, { chain: ownChainOf(chain) })
+    expect(viaRelay.out.get(k)).toBe('void')
+    expect(viaChain.out.get(k)).toBe('void')
   })
 
   it('a local head far ahead of the relay (the laptop played LOCAL): the phone\'s naming since the confirmed move is found', async () => {
@@ -405,9 +422,11 @@ describe('what checking your own key costs on a 20,000-move chain (owner, 2026-1
 
     expect(fromNewest(before)).toHaveLength(NAMING_PAGES)
     expect(before.events).toBeGreaterThanOrEqual(10_000)
-    // The catch-up: one page of what is newer, and one that brings nothing new (a page short of the limit is not taken as the end).
-    expect(after.asked).toHaveLength(2)
-    expect(firstLoad.asked).toHaveLength(3)
+    // The two `#R` questions (a few events at most); the catch-up: one page of what is newer, and one that brings nothing
+    // new (a page short of the limit is not taken as the end).
+    expect(after.asked).toHaveLength(4)
+    expect(pagesOf(after)).toHaveLength(2)
+    expect(firstLoad.asked).toHaveLength(5)
     // Twenty moves 30 s apart in the overlap, the oldest of them again on the closing page, and the spawn on the first load.
     expect(after.events).toBe(Math.floor(CATCH_UP_OVERLAP_S / 30) + 2)
     expect(firstLoad.events).toBe(after.events + 1)

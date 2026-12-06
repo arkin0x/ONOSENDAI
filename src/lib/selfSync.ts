@@ -475,20 +475,24 @@ function showBacklog(b: Backlog): void {
   useCyberspace.getState().setChainCatchUp({ pubkey: b.pubkey, got, total, stuck: b.idle >= STUCK_AFTER, headId: b.headId, eta })
 }
 
-/** How long a catch-up may stay open with no attempt out and none scheduled before one is started (watchBacklog). */
+/**
+ * How long a catch-up may stay open with no attempt out and none scheduled before one is started (watchBacklog).
+ * Looked at on its ETA_TICK_MS tick, so an attempt starts 10 to 15 s after it went quiet.
+ */
 export const STRANDED_MS = 10_000
 
 /**
  * The watchdog, every ETA_TICK_MS while a catch-up is open: open with no
- * check or catch-up out, no retry waiting, and not given up (STUCK_AFTER) for
- * STRANDED_MS, an attempt is started; open for a chain no longer in hand, it
+ * check or catch-up out, no retry waiting, not given up (STUCK_AFTER), and the
+ * device online (offline, the network coming back asks again: onResume), for
+ * STRANDED_MS (10 to 15 s, on the tick), an attempt is started; open for a chain no longer in hand, it
  * is closed. Whatever path left it so (a throw, a race), the chip never sits
  * on CATCHING UP holding every move until the tab is shown again.
  */
 function watchBacklog(b: Backlog): void {
   if (backlog !== b) return
   if (!backlogFor(b.pubkey)) { closeBacklog(b.pubkey); return }
-  const out = checking === b.pubkey || catching || b.retry !== null || b.idle >= STUCK_AFTER
+  const out = checking === b.pubkey || catching || b.retry !== null || b.idle >= STUCK_AFTER || !online()
   if (out) { b.quietSince = null; return }
   const now = Date.now()
   b.quietSince ??= now
@@ -515,11 +519,12 @@ function strandedAfter(pubkey: string, retry: () => void): void {
  * What threw where the self-check or a catch-up caught it, for the next
  * diagnostics capture (?diag=1, lib/walkLaneStats.ts `selfsync:threw:...`) and
  * the console: the error's name and message and the first line of its stack,
- * cut short. Never an event's content.
+ * cut short. Never an event's content: a SyntaxError (JSON.parse quotes what it
+ * could not read) and anything thrown that is not an Error give their name alone.
  */
 function noteThrow(where: string, err: unknown): void {
   const e = err instanceof Error ? err : null
-  const message = (e ? `${e.name}: ${e.message}` : String(err)).replace(/\s+/g, ' ').slice(0, 120)
+  const message = (e ? (e instanceof SyntaxError ? e.name : `${e.name}: ${e.message}`) : typeof err).replace(/\s+/g, ' ').slice(0, 120)
   const at = (e?.stack ?? '').split('\n').map((l) => l.trim()).find((l) => l.startsWith('at ') || l.includes('@'))?.slice(0, 120) ?? ''
   console.warn(`[selfSync] ${where} threw: ${message}${at ? ` (${at})` : ''}`)
   if (countingLanes()) laneRecord(`selfsync:threw:${where}:${message}${at ? ` | ${at}` : ''}`, 0)
@@ -549,8 +554,9 @@ function closeBacklog(pubkey: string): void {
   if (!b || b.pubkey !== pubkey) return
   dropBacklog()
   const s = useCyberspace.getState()
-  settleBacklog(pubkey, idsOf(s.events), s.genesisId)
+  // The chip and the hold on moves first: nothing after can leave them up.
   if (s.chainCatchUp?.pubkey === pubkey) s.setChainCatchUp(null)
+  settleBacklog(pubkey, idsOf(s.events), s.genesisId)
 }
 
 /** How many of a stretch's newest moves stay whole (store/useCyberspace.ts FULL_TAIL). */

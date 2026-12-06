@@ -343,7 +343,7 @@ export interface PlaneAt {
  * be said and an older reader sets it aside unread. Any other ground throws.
  */
 export function encodePlane(plane: 0 | 1, survey: boolean, values: ArrayLike<number>, ground: Uint8Array, named: PlaneAt, explicit: ReadonlySet<number> = new Set()): PlaneObject {
-  if (!isBaseGround(named.revision)) throw new Error(`encodePlane: this release writes revisions 2, 3 and 4 and open ground only, not ${String(named.revision)}`)
+  if (!isBaseGround(named.revision)) throw new Error(`encodePlane: this release reads and carries revisions 2, 3 and 4 and open ground only, not ${String(named.revision)}`)
   const open = survey && named.revision === OPEN_GROUND
   const base = survey && !open ? ground : new Uint8Array(CELLS)
   const make = (form: 'diff' | 'whole'): PlaneObject => {

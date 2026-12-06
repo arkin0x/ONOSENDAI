@@ -93,6 +93,16 @@ function newestAt(found: NostrEvent[], ref: Reference): NostrEvent | null {
     .sort((a, b) => b.created_at - a.created_at)[0] ?? null
 }
 
+/**
+ * How a reference's answer is checked: each relay's answer in the kept worker
+ * (relay.ts queryAny offThread), however few, with the fields of each event
+ * that holds kept, so unbag's own check of it (lib/hidden.ts fromReference)
+ * compares fields rather than running a Schnorr check, or a hash of the whole
+ * object, on the main thread. A city is mostly references (perf findings of
+ * 2026-12-06: kind 33331, 192 Schnorr checks in 774 ms on the owner's phone).
+ */
+const CHECKED_OFF_THREAD = { offThread: true, check: { workerFrom: 1, keepBodies: true } } as const
+
 async function fetchGroup(group: string, waiting: Waiting[]): Promise<void> {
   const relays = relaysFor(waiting[0].ref)
   for (let i = 0; i < waiting.length; i += REFERENCE_BATCH) {
@@ -100,11 +110,11 @@ async function fetchGroup(group: string, waiting: Waiting[]): Promise<void> {
     let found: NostrEvent[] = []
     try {
       if (group.startsWith('e|')) {
-        found = await queryAny(relays, { ids: [...new Set(chunk.map((w) => w.ref[1]))] })
+        found = await queryAny(relays, { ids: [...new Set(chunk.map((w) => w.ref[1]))] }, undefined, CHECKED_OFF_THREAD)
       } else {
         const [kind, pubkey] = chunk[0].ref[1].split(':')
         const ds = [...new Set(chunk.map((w) => w.ref[1].split(':').slice(2).join(':')))]
-        found = await queryAny(relays, { kinds: [Number(kind)], authors: [pubkey], '#d': ds })
+        found = await queryAny(relays, { kinds: [Number(kind)], authors: [pubkey], '#d': ds }, undefined, CHECKED_OFF_THREAD)
       }
     } catch { found = [] }
     for (const w of chunk) w.done(w.ref[0] === 'e' ? found.find((e) => e.id === w.ref[1]) ?? null : newestAt(found, w.ref))

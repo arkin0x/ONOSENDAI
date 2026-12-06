@@ -1484,6 +1484,51 @@ export function firstBreak(chain: ActionEvent[]): { index: number; action: Actio
 }
 
 /**
+ * chainGap([...have, ...more], spawnId), for one `have` asked about with many
+ * `more` in turn (chains.ts gatherChain, after each answer): `have` is read
+ * once, as it is added (in as many parts as the caller likes, so it can let
+ * the page draw between them), and each gap() reads only `more` and the few of
+ * `have`'s events whose previous event `have` lacks. The same answer, the same
+ * event winning a tie: `have`'s candidates are weighed first, in their order,
+ * then `more`'s. Why: `have` is the whole chain in hand, 20,000 moves for the
+ * owner, and was read whole inside the relay frame that ended a catch-up's
+ * question (perf findings of 2026-12-06).
+ */
+export class ChainGapIndex {
+  private readonly ids = new Set<string>()
+  private readonly links: Readonly<ActionLink>[] = []
+  private open: Readonly<ActionLink>[] | null = null
+  constructor(readonly spawnId: string) {}
+
+  /** More of `have`, in order. */
+  add(events: readonly NostrEvent[]): void {
+    for (const ev of events) {
+      this.ids.add(ev.id)
+      const l = actionLink(ev)
+      if (l && l.genesisId === this.spawnId && l.previousId !== this.spawnId) this.links.push(l)
+    }
+    this.open = null
+  }
+
+  /** chainGap of everything added and `more`. */
+  gap(more: readonly NostrEvent[]): { until: number; missingId: string } | null {
+    this.open ??= this.links.filter((l) => !this.ids.has(l.previousId))
+    const moreIds = new Set(more.map((e) => e.id))
+    let gap: Readonly<ActionLink> | null = null
+    for (const l of this.open) {
+      if (moreIds.has(l.previousId)) continue
+      if (!gap || l.createdAt > gap.createdAt || (l.createdAt === gap.createdAt && l.id > gap.id)) gap = l
+    }
+    for (const ev of more) {
+      const l = actionLink(ev)
+      if (!l || l.genesisId !== this.spawnId || l.previousId === this.spawnId || this.ids.has(l.previousId) || moreIds.has(l.previousId)) continue
+      if (!gap || l.createdAt > gap.createdAt || (l.createdAt === gap.createdAt && l.id > gap.id)) gap = l
+    }
+    return gap ? { until: gap.createdAt, missingId: gap.previousId } : null
+  }
+}
+
+/**
  * The hole nearest the head in the chain a spawn starts, as far as `events`
  * hold it: of the events naming that spawn as their genesis, the newest one
  * whose `previous` is neither the spawn nor in hand. Null when every link is

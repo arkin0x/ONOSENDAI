@@ -231,6 +231,12 @@ function parsedChain(events: NostrEvent[]): ActionEvent[] {
   if (!actionsFor || actionsFor.events !== events) {
     const grown = appendedTo(actionsFor, events)
     actionsFor = grown ?? { events, actions: builtAlready.get(events) ?? buildChain(events), named: null }
+    // Noted by its array too (builtAlready), so another chain asked for in
+    // between (a take-back's, a game's) does not cost this one a whole build
+    // again when it is asked next: on the owner's 20,000-move chain one build is
+    // about 0.25 s on a server and a second or more on his phone, inside
+    // whatever asked (perf findings of 2026-12-06, the self-check's relay frame).
+    builtAlready.set(events, actionsFor.actions)
   }
   return actionsFor.actions
 }
@@ -245,6 +251,28 @@ function parsedChain(events: NostrEvent[]): ActionEvent[] {
  * concatenates), so the same array always has the same chain.
  */
 const builtAlready = new WeakMap<NostrEvent[], ActionEvent[]>()
+
+/**
+ * The parse of `from`, when the store holds one (parsedChain, builtAlready),
+ * noted for `to`: the same chain with the actions `ids` slimmed (lib/slimEvent.ts
+ * slimmedChain), their openings let go. The rules read every slim action as they
+ * read it whole, so only those actions' `mp` changes.
+ */
+/** Under test only: two parses of one chain are the same, row for row (adoptChain's fold memo). */
+function assertSameChain(a: ActionEvent[], b: ActionEvent[]): void {
+  if (JSON.stringify(a, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v)) !== JSON.stringify(b, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v))) {
+    throw new Error('adoptChain: the chain noted for the fold differs from the one its events build')
+  }
+}
+
+function carryParse(from: NostrEvent[], to: NostrEvent[], ids: readonly string[]): void {
+  const actions = actionsFor?.events === from ? actionsFor.actions : builtAlready.get(from)
+  if (!actions) return
+  const fresh = new Set(ids)
+  const slimMp = new Map<string, string | undefined>()
+  for (const e of to) if (fresh.has(e.id)) slimMp.set(e.id, e.tags.find((t) => t[0] === 'mp')?.[1])
+  builtAlready.set(to, actions.map((a) => ('mp' in a && slimMp.has(a.id) ? { ...a, mp: slimMp.get(a.id) } : a)))
+}
 
 /**
  * The chain of `events` from the one memoized, when `events` are its events
@@ -4534,7 +4562,8 @@ function statsFromChain(events: NostrEvent[], prev: ChainStats): ChainStats {
   let sidesteps = 0
   // Counted on the resolved chain, so a hop a game client signed inside a
   // bracket, which moves nobody (spec §8.11.4 rule 3), is not one of yours.
-  for (const a of buildChain(events)) {
+  // The chain parsedChain holds for this very array when there is one (adoptChain notes the one it built): never a second build.
+  for (const a of builtAlready.get(events) ?? buildChain(events)) {
     if (a.type === 'hop') hops++
     else if (a.type === 'sidestep') sidesteps++
   }
@@ -8340,6 +8369,18 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (!forked && head.id === cur.prevEventId && order.length === cur.events.length) return
     const byId = new Map(merged.map((e) => [e.id, e]))
     const chainEvents = forked ? merged : order.map((a) => byId.get(a.id)).filter((e): e is NostrEvent => !!e)
+    // The chain just built is the one these events build (builtAlready): the
+    // walk from the one spawn over exactly the events it visited, all of this
+    // key, meets the same single child at every row. So statsFromChain and
+    // derive below read it rather than building the whole chain twice more,
+    // about 0.5 s on a server for the owner's 20,000 moves, inside the relay
+    // frame that brought the stretch (perf findings of 2026-12-06). Not a
+    // forked chain, which keeps every event.
+    if (!forked && chainEvents.length === order.length) {
+      // Under test, the claim is held to: the chain these events build is the one noted.
+      if (import.meta.env.MODE === 'test') assertSameChain(buildChain(chainEvents), order)
+      builtAlready.set(chainEvents, order)
+    }
     // Relay events are on the wire; keep whatever of ours was already published.
     const okIds = new Set<string>([
       ...mine.map((e) => e.id),
@@ -8355,7 +8396,12 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // A catch-up's stretch goes into the chain, and its rows, already compact
     // (runDiet): the relays sent it and the pool checked it, so it is never
     // held or written whole only to be slimmed a moment later.
-    if (compactionKnownAllowed() && inRows(me)) d.events = slimmedChain(d.events, (id) => d.published[id] === 'ok' && !wantedWhole(id) && canonicalHolds(id), (e) => verifiedSigs.has(sigKey(e)), FULL_TAIL).events
+    if (compactionKnownAllowed() && inRows(me)) {
+      const slim = slimmedChain(d.events, (id) => d.published[id] === 'ok' && !wantedWhole(id) && canonicalHolds(id), (e) => verifiedSigs.has(sigKey(e)), FULL_TAIL)
+      // Its parse goes with it, as the diet's does (carryParse): not a whole build at the next read.
+      if (slim.events !== d.events) carryParse(d.events, slim.events, slim.ids)
+      d.events = slim.events
+    }
     const following = cur.atHead()
     // What this fold cost and what it brought. Dropped actions are this
     // device's own work the fold left out of the chain (a newer spawn took
@@ -9658,11 +9704,7 @@ async function dietOnce(): Promise<void> {
   // owner's chain: the 1,023 ms diet task at load in his diag of 2026-12-04 (a session's newest moves still whole).
   const fresh = new Set(ids)
   const slimNow = events.filter((e) => fresh.has(e.id))
-  if (actionsFor && actionsFor.events === s.events) {
-    const slimMp = new Map<string, string | undefined>()
-    for (const e of slimNow) slimMp.set(e.id, e.tags.find((t) => t[0] === 'mp')?.[1])
-    builtAlready.set(events, actionsFor.actions.map((a) => ('mp' in a && slimMp.has(a.id) ? { ...a, mp: slimMp.get(a.id) } : a)))
-  }
+  carryParse(s.events, events, ids)
   if (coveredFor === pubkey) for (const e of slimNow) if (coveredByRows.has(e.id)) coveredByRows.set(e.id, e)
   useCyberspace.setState({ events })
   void slimRows(pubkey, ids)

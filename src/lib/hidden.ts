@@ -58,6 +58,7 @@ import { doorHeightOf, isDoor } from './looks'
 import { doorRefusal } from './doors'
 import { getEventHash, getPublicKey } from 'nostr-tools/pure'
 import { verifyOnce } from './verifiedSigs'
+import { precheck } from './sigCheck'
 import { coordToXyz, hexToCoord, type Plane } from 'cyberspace-core'
 import { bytesToHex, hexToBytes, positionHex, type EventTemplate, type NostrEvent } from './events'
 import { fromPayload, toPayload, type ShardModel } from 'sno-core/shards'
@@ -1350,6 +1351,11 @@ export async function unbag(outer: NostrEvent, regionKey: Uint8Array, resolve?: 
   const regionHeight = height ?? heightHint(outer) ?? 0
   const facts: BagFacts = { height: regionHeight, bag: bagSettingsOf(outer, regionHeight, claimableHeld(entries)), ...(room ? { room } : {}) }
   const heightKnown = height !== undefined || heightHint(outer) !== null
+  // The signed entries this bag's signer placed inline, checked ahead in the
+  // kept worker (lib/sigCheck.ts precheck): each that holds is then compared
+  // by innerAuthentic below, not checked with Schnorr on the main thread, and
+  // one that does not is checked and refused there as before.
+  await precheck(entries.filter((e) => !!e && typeof e === 'object' && !Array.isArray(e) && ((e as Rumor).pubkey === outer.pubkey || (e as Rumor).kind === DNA_KIND)))
   const out: (Hidden | null)[] = entries.map((entry) => (Array.isArray(entry) ? null : fromInner(entry as Rumor, outer, keyHex, facts, heightKnown, origin)))
   const refs = entries.map((e, i) => [e, i] as const).filter(([e]) => isReference(e))
   const fetched = refs.slice(0, MAX_REFERENCES_PER_BAG)

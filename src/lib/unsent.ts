@@ -23,11 +23,21 @@ export type PublishedMap = Readonly<Record<string, string>>
 interface Kept { events: readonly NostrEvent[]; published: PublishedMap; unsent: NostrEvent[] }
 let kept: Kept | null = null
 
+/**
+ * The last answer for each chain array: several memos of the chain (this one, the ids in hand, the newest event on the
+ * relays) ask it of the same two arrays at every WALK step, and on a long chain each ask is a pass over every event.
+ */
+const grownAnswers = new WeakMap<readonly NostrEvent[], { before: readonly NostrEvent[]; grown: boolean }>()
+
 /** Whether `events` begins with every one of `before`, the same objects in the same order. */
-function grownFrom(before: readonly NostrEvent[], events: readonly NostrEvent[]): boolean {
+export function grownFrom(before: readonly NostrEvent[], events: readonly NostrEvent[]): boolean {
   if (events.length < before.length) return false
-  for (let i = 0; i < before.length; i++) if (events[i] !== before[i]) return false
-  return true
+  const known = grownAnswers.get(events)
+  if (known?.before === before) return known.grown
+  let grown = true
+  for (let i = 0; i < before.length; i++) if (events[i] !== before[i]) { grown = false; break }
+  grownAnswers.set(events, { before, grown })
+  return grown
 }
 
 /** The actions of `events` whose status in `published` is not 'ok', in chain order. Do not change the array handed back. */

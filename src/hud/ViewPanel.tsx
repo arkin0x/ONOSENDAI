@@ -122,8 +122,12 @@ export const NO_HUD_HINT = 'Only the scene while the menu is closed. A key or a 
 export const XOR_BITS_TITLE = 'XOR BITS'
 export const XOR_BITS_HINT = 'Shows what the move you are lining up costs, in bits.'
 
+/** The hX boundaries row (owner, 2026-12-06: "show an hX wall whenever it's above h12 in first person"; scene/HxWall.tsx). */
+export const HX_WALLS_ROW = 'view-hx-walls'
+export const HX_WALLS_HINT = 'In first person, walls on the faces of h13 and larger boxes.'
+
 export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: readonly string[] }> = [
-  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', 'view-region-keys', 'view-spatial-audio'] },
+  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', HX_WALLS_ROW, 'view-region-keys', 'view-spatial-audio'] },
   { id: 'movement', title: 'Movement', rows: ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', WALK_LIMITS_ROW] },
   { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask', 'view-people-pointers', 'view-no-hud', 'view-xor-bits'] },
   { id: 'effects', title: 'Effects', rows: ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx'] },
@@ -139,6 +143,7 @@ export function ViewPanel(): JSX.Element {
   const spatialAudio = useLayers((s) => s.spatialAudio)
   const glow = useLayers((s) => s.glow)
   const blockShading = useLayers((s) => s.blockShading)
+  const hxWalls = useLayers((s) => s.hxWalls)
   const walkLimits = useLayers((s) => s.walkLimits)
   const gravity = useWalk((s) => s.gravity)
   const hardGravity = useWalk((s) => s.hardGravity)
@@ -183,6 +188,14 @@ export function ViewPanel(): JSX.Element {
       hint: 'The math barriers where moving costs increase.',
       on: boxes,
       set: (v) => useLayers.getState().setLayer('boxes', v),
+    },
+    // The wall in first person at each nearby 2^X line above h12, in its hX box's colour and named by its height (scene/HxWall.tsx).
+    {
+      id: HX_WALLS_ROW,
+      title: <><span className="view__hx">h</span>X boundaries</>,
+      hint: HX_WALLS_HINT,
+      on: hxWalls,
+      set: (v) => useLayers.getState().setLayer('hxWalls', v),
     },
     // On means hidden: the camera is inside your avatar in WALK, and some
     // shapes are more in the way than they are worth seeing.
@@ -447,7 +460,10 @@ export function ViewPanel(): JSX.Element {
         the least through teal, green and amber to hot pink for the most;
         turning them off also stops the terrain scan. hX boxes are the nested
         power-of-two boundaries around you, named by their heights (h3, h4, h5
-        and up); a move that crosses a higher one costs more work. Region keys
+        and up); a move that crosses a higher one costs more work. hX
+        boundaries shows walls in first person on the faces of h13 and larger
+        boxes near you, in the color of that box and labelled with its height.
+        Region keys
         draws a green cage around each region you hold the key for. Spatial
         Audio shows each hidden sound you have found or placed, its box and
         the blue rings around it: inside the bright rings it plays at full

@@ -9,7 +9,8 @@
  * renamed. On a narrow phone (360, 390 and 412 wide, and both sides of the breakpoint) each saved item is one group: the
  * row's button the full width, its best find's block and its full name back in it, and under it, two pixels below,
  * TARGET, VIEW and PLOT (VIEW and PLOT on PLACES) in one row, equally wide, short, spanning exactly the button's width,
- * nothing overlapping; a clear gap to the next group; an UNDO or rename line exactly a group's height, so nothing moves.
+ * nothing overlapping, in the row's own line colour (a lit TARGET keeps its gold); a clear gap to the next group; an
+ * UNDO or rename line exactly a group's height, so nothing moves.
  * On wider screens (844x390, 1280x800, and the first width past the breakpoint) the actions stay beside the row, 44px
  * columns of the row's 64px height, as before. Nothing is fetched and nothing is published: the page is set from a
  * string. With SAVED_SHOTS set (dir/prefix), each case is saved as a picture there. Skipped, saying so, where
@@ -67,8 +68,8 @@ let renaming = ''
 let browser: Browser | null = null
 
 type Box = { l: number; t: number; r: number; b: number; w: number; h: number }
-interface Item { row: Box; acts: Box[]; nameCut: boolean; picture: boolean; chamfers: { row: string; acts: string[] } }
-interface Seen { items: Item[]; others: Box[]; lis: Box[]; overflow: number }
+interface Item { row: Box; acts: Box[]; nameCut: boolean; picture: boolean; chamfers: { row: string; acts: string[] }; lines: Array<{ c: string; on: boolean }> }
+interface Seen { items: Item[]; others: Box[]; lis: Box[]; overflow: number; rowLine: string }
 
 /** Every saved item's boxes: its row, its actions; the other rows (UNDO, rename); every row's li in order. */
 async function look(html: string, w: number, h: number, shot: string | null, body?: string): Promise<Seen> {
@@ -92,12 +93,16 @@ async function look(html: string, w: number, h: number, shot: string | null, bod
           nameCut: name.scrollWidth > name.clientWidth + 1 || name.scrollHeight > name.clientHeight + 1,
           picture: getComputedStyle(pic).display !== 'none' && pic.classList.contains('chamfer'),
           chamfers: { row: corners(row), acts: acts.map(corners) },
+          lines: acts.map((a) => ({ c: getComputedStyle(a).getPropertyValue('--border-c').trim(), on: a.classList.contains('is-on') })),
         }
       })
       const others = [...document.querySelectorAll('.saved-list > li:not(.saved-item)')].map(box)
       const lis = [...document.querySelectorAll('.saved-list > li')].map(box)
       const card = document.querySelector('.survey-card__body') as HTMLElement
-      return { items, others, lis, overflow: card.scrollWidth - card.clientWidth }
+      // A plain row's line (not where you are, not guided): the colour the actions under it wear.
+      const plain = document.querySelector('.saved-item > .saved-row:not(.is-here):not(.is-guided)')
+      const rowLine = plain ? getComputedStyle(plain).getPropertyValue('--border-c').trim() : ''
+      return { items, others, lis, overflow: card.scrollWidth - card.clientWidth, rowLine }
     })
     if (shot) {
       await tab.screenshot({ path: shot })
@@ -168,6 +173,7 @@ describe.skipIf(!HAVE_CHROMIUM)('SAVED\'s rows in a real browser', () => {
       for (const [k, [name]] of cases.entries()) {
         const seen = seens[k]
         expect(seen.overflow).toBeLessThanOrEqual(0)
+        expect(seen.rowLine).not.toBe('')
         expect(seen.items.length).toBeGreaterThanOrEqual(name === 'renaming' ? 2 : 3)
         const n = name === 'chunks' ? 3 : 2
         for (const it of seen.items) {
@@ -193,6 +199,11 @@ describe.skipIf(!HAVE_CHROMIUM)('SAVED\'s rows in a real browser', () => {
           expect(it.chamfers.row.split('/')[1].trim()).toBe('0px')
           expect(it.chamfers.acts.slice(0, -1).every((c) => c.trim() === '0px/0px')).toBe(true)
           expect(it.chamfers.acts[n - 1].split('/')[0].trim()).toBe('0px')
+          // One outline colour for the group: the actions wear the row's line; a lit TARGET keeps its gold.
+          for (const l of it.lines) {
+            if (l.on) expect(l.c).not.toBe(seen.rowLine)
+            else expect(l.c).toBe(seen.rowLine)
+          }
           // The row's picture and its full name are back.
           expect(it.picture).toBe(true)
           if (name === 'chunks') expect(it.nameCut).toBe(false)

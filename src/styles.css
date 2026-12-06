@@ -19149,7 +19149,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    back in it, the name taking two lines in place of the saved date inside the row's same 64px. Under it, 2px below,
    TARGET, VIEW and PLOT (VIEW and PLOT for a place) in one row, equally wide, 34px tall with the icon beside the word,
    edge to edge with the button. The group's two cuts are its own: the button keeps its top-left, the last action takes
-   the bottom-right, and every corner between is square (hud/ui/chamfer.css --chamfer-tl, --chamfer-br). 10px between
+   the bottom-right, and every corner between is square (hud/ui/chamfer.css --chamfer-tl, --chamfer-br), all in the
+   row's line colour. 10px between
    groups, and a line with UNDO or a rename stands exactly a group's height, so nothing moves. At 412 and 430 the actions
    beside the row squeezed its name to "Pris…" as 360 did (review of #1113: "Glowcore…" at 360), so this reaches 480. */
 @media (max-width: 480px) {
@@ -19164,6 +19165,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .saved-acts--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .saved-acts .saved-act--row { flex-direction: row; gap: 6px; width: auto; height: 34px; font-size: 9.5px; letter-spacing: 0.1em; --chamfer-tl: 0px; --chamfer-br: 0px; }
   .saved-acts .saved-act--row:last-child { --chamfer-br: 8px; }
+  /* The row's own line, so the group reads as one piece; a lit TARGET keeps its gold. */
+  .saved-acts .saved-act--row:not(.is-on) { --cham-line: rgba(211, 154, 60, 0.28); }
   .saved-acts .saved-act--row > svg { width: 14px; height: 14px; }
   .saved-row--removed, .saved-row--edit { height: 100px; }
 }

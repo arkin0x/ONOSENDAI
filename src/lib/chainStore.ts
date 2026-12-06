@@ -26,7 +26,7 @@
 import { TAB_ID, WORKER_PATIENCE_MS, callEventDb, eventDbAvailable, probeWhereItRuns } from './eventDb/client'
 import { PROBE_VERSION } from './eventDb/probe'
 import { checkVersion, useVersionGate } from './versionGate'
-import { BATCH_FROM_ROWS, type ChainCommit, type ChainRead, type ChainRecord, type ChainSource, type MigrationResult, type SlimRun } from './eventDb/chainRows'
+import { BATCH_FROM_ROWS, PAGE_ACKED, PAGE_CANONICAL, PAGE_CHECKED, PAGE_RULED, type ChainCommit, type ChainPage, type ChainRead, type ChainRecord, type ChainSource, type MigrationResult, type SlimRun } from './eventDb/chainRows'
 import type { Nip01Flag } from './eventDb/schema'
 import { CHAIN_ROWS_ON_WEBKIT, CHAIN_STORE_VERSION } from './chainStoreVersion'
 import { CHAIN_COMPACT } from './chainCompactVersion'
@@ -285,11 +285,78 @@ const READ_CHAIN_PATIENCE_MS = 120_000
 /** What a read found. As with lib/chainDb.ts: `unreadable` and `timeout` are never "none". */
 export type RowsRead = ChainRead | null | 'unreadable' | 'timeout'
 
+/**
+ * How many rows each page of a chain's read brings to the main thread
+ * (readChainPaged): about two megabytes of compact rows, so each page's copy
+ * is a short task of its own on a phone, where the whole chain in one answer
+ * was one task of 2.5 s (owner's diag, 2026-12-06, 20,000 moves). An
+ * object, so a test can make the pages small.
+ */
+export const readPaging = { rows: 2_000 }
+/** How many times a paged read starts again when the chain changes between its pages (another tab moved) before it reads the chain whole. */
+const PAGED_TRIES = 3
+
+/** A macrotask's turn, so what runs next is a task of its own and the page may draw in between. */
+const nextTask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+/**
+ * The chain as readChain reads it (lib/eventDb/chainRows.ts), brought over a
+ * page at a time (readChainPage), each page its own answer and so its own
+ * task here. Every page names its record's generation, length and head: a
+ * chain that changed between pages (a commit, a take-back or a fold of
+ * another tab) is read again from its start, and after PAGED_TRIES the whole
+ * chain is read in one answer, as before. Flags a background pass raises
+ * between pages may be read on some pages and not others; each only ever
+ * adds what is true (a check, a verdict, a relay's mark), so that is a read
+ * a moment older, never a wrong one. A compact row read beside a whole one
+ * is the same event either way.
+ */
+async function readChainPaged(pubkey: string): Promise<ChainRead | null> {
+  const size = readPaging.rows
+  for (let attempt = 0; attempt < PAGED_TRIES; attempt++) {
+    const first = await callEventDb('readChainPage', [pubkey, 0, size, CANONICAL_URL], READ_CHAIN_PATIENCE_MS)
+    if (!first) return null
+    const pages: ChainPage[] = [first]
+    let same = true
+    for (let from = size; from < first.length; from += size) {
+      const page = await callEventDb('readChainPage', [pubkey, from, size, CANONICAL_URL], READ_CHAIN_PATIENCE_MS)
+      if (!page || page.generation !== first.generation || page.length !== first.length || page.headId !== first.headId) { same = false; break }
+      pages.push(page)
+    }
+    if (same) return chainOfPages(pages)
+  }
+  return callEventDb('readChain', [pubkey, CANONICAL_URL], READ_CHAIN_PATIENCE_MS)
+}
+
+/** The pages of one read, as one ChainRead. Exported for the tests. */
+export function chainOfPages(pages: readonly ChainPage[]): ChainRead {
+  const first = pages[0]
+  const events: NostrEvent[] = []
+  const published: string[] = []
+  const checked: string[] = []
+  const ruled: string[] = []
+  const canonical: string[] = []
+  for (const p of pages) {
+    for (let i = 0; i < p.events.length; i++) {
+      const e = p.events[i]
+      const f = p.flags[i]
+      events.push(e)
+      if (f & PAGE_ACKED) published.push(e.id)
+      if (f & PAGE_CHECKED) checked.push(e.id)
+      if (f & PAGE_RULED) ruled.push(e.id)
+      if (f & PAGE_CANONICAL) canonical.push(e.id)
+    }
+  }
+  return { events, published, checked, ruled, canonical, stats: first.stats, held: first.held, savedAt: first.savedAt, generation: first.generation, headId: first.headId }
+}
+
 /** The chain kept in rows for `pubkey`, in at most the read's patience; `onLate` is handed the real answer when that ran out. */
 export function readRows(pubkey: string, onLate?: (late: ChainRead | null | 'unreadable') => void): Promise<RowsRead> {
   const read: Promise<ChainRead | null | 'unreadable'> = rowsSettled(pubkey)
-    .then(() => callEventDb('readChain', [pubkey, CANONICAL_URL], READ_CHAIN_PATIENCE_MS))
-    .then((r) => { if (r) heldByVerdict(r); return r })
+    .then(() => readChainPaged(pubkey))
+    // The chain's taking in (takeRows: its ids, its check, the chain built and drawn) is a task of its own, not the end of the last page's.
+    // A chain of one page needs no turn of its own.
+    .then(async (r) => { if (r && r.events.length > readPaging.rows) await nextTask(); if (r) heldByVerdict(r); return r })
     .catch(() => 'unreadable' as const)
   return new Promise<RowsRead>((resolve) => {
     let timedOut = false

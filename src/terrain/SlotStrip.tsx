@@ -41,6 +41,7 @@ import { Swatch } from './Swatch'
 import { ShardThumb } from '../hud/ShardThumb'
 import { ItemIcon } from '../hud/ItemIcon'
 import type { HiddenType } from '../lib/hidden'
+import { needWorkshop } from '../store/workshopStorage'
 
 /** The drag's own type, so nothing else dropped on a slot is read as one of ours. */
 export const SLOT_DRAG_TYPE = 'application/x-onosendai-slot'
@@ -88,6 +89,8 @@ export const SLOT_ART_PX = 64
 export function HeldFace({ e, size = SLOT_ART_PX }: { e: HeldEntry; size?: number }): JSX.Element {
   // One shard looked up by id for its picture (never a list of them, which draws through ShardFolders).
   const shard = useWorkshop((s) => (e.kind === 'shard' ? heldShard(s, e.id) : null))
+  // The library is read when something shows it: this slot's picture (boot.tsx).
+  useEffect(() => { if (e.kind === 'shard') needWorkshop() }, [e.kind])
   const Art = useSlotArt((s) => (e.kind === 'item' || e.kind === 'blueprint' ? s[e.kind] : undefined))
   const type: HiddenType = e.kind === 'item' ? itemType(e.id) : e.kind === 'seed' ? 'seed' : e.kind === 'blueprint' ? 'blueprint' : 'shard'
   // A shard's picture is fitted by the shape's longest side once its picture is in (slotFit.ts).

@@ -427,7 +427,7 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
 }
 
 /**
- * A card just archived or deleted: where its row was, so UNDO can stand in its place, and whose it was (the line is
+ * A card just archived or deleted: where its row was, so UNDO can take its place, and whose it was (the line is
  * that identity's alone). A delete keeps what went (store/useBlueprints.ts Removed), so UNDO puts back exactly that.
  */
 interface Undo { rowKey: string; owner: string; name: string; list: BlueprintsTab; index: number; removed?: Removed }
@@ -499,7 +499,7 @@ export function BagBlueprints(): JSX.Element {
   // Another identity switched to never sees it (and it is let go: below).
   const [undoKept, setUndo] = useState<Undo | null>(null)
   const undo = undoKept && undoKept.owner === owner ? undoKept : null
-  // The last archived card deleted: ARCHIVED stays while its UNDO line stands, so nothing jumps away under the finger.
+  // The last archived card deleted: ARCHIVED stays while its UNDO line is up, so nothing jumps away under the finger.
   const deleting = !!undo?.removed && undo.list === 'archived'
   const showing: BlueprintsTab = tab === 'archived' && by.archived.length === 0 && !deleting ? 'mine' : tab
 
@@ -550,8 +550,8 @@ export function BagBlueprints(): JSX.Element {
   /** A tab's rows, with the UNDO line in the place of the row just filed away (still archived) or deleted (still gone). */
   const rowsOf = (list: BlueprintsTab): JSX.Element[] => {
     const out = by[list].map((l, i) => row(l, i, list))
-    const stands = undo && (undo.removed ? !listed.some((l) => l.card.rowKey === undo.rowKey) : by.archived.some((l) => l.card.rowKey === undo.rowKey))
-    if (undo && undo.list === list && stands) {
+    const shown = undo && (undo.removed ? !listed.some((l) => l.card.rowKey === undo.rowKey) : by.archived.some((l) => l.card.rowKey === undo.rowKey))
+    if (undo && undo.list === list && shown) {
       out.splice(Math.min(undo.index, out.length), 0, <UndoLine key={`undo-${undo.rowKey}`} undo={undo} onUndo={undoLast} />)
     }
     return out

@@ -21,7 +21,6 @@ import { ShardMesh } from './ShardMesh'
 import { ShardLights } from './shardLight'
 import { keepPrograms } from '../lib/keepPrograms'
 import { frameOf, framedDistance, holdInClip, type ThumbFrame } from './ThumbStage'
-import { previewDpr } from './renderBudget'
 
 /** The camera's field of view, in degrees, as for the feed's pictures. */
 const FOV = 35
@@ -112,7 +111,7 @@ export function ShardSpin({ shard, size = 160, preserve = false, pace, ignoreOpa
   return (
     <div className="shardspin" style={{ width: wide ? '100%' : size, height: size }} aria-label={shard ? `${shard.name}, turning` : undefined} role={shard ? 'img' : undefined}>
       <Canvas
-        dpr={previewDpr()}
+        dpr={[1, 2]}
         gl={{ alpha: true, antialias: true, preserveDrawingBuffer: preserve }}
         camera={{ fov: FOV, near: 0.01, far: 100000 }}
         style={{ width: wide ? '100%' : size, height: size, pointerEvents: 'none' }}

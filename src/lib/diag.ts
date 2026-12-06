@@ -540,7 +540,7 @@ export function startDiag(): void {
       contexts: { made: contextsMade, lostEver: contextsLostEver, letGo: contextsLetGo },
       workers: { made: workers.made, ended: workers.ended },
       // `gone`: its context lost or let go of (a renderer unmounted and not yet collected), so not one the page draws with.
-      renderers: alive(renderers).map((r) => ({ w: r.domElement?.width, h: r.domElement?.height, pr: r.getPixelRatio?.(), geoms: r.info?.memory.geometries, textures: r.info?.memory.textures, programs: r.info?.programs?.length ?? 0, gone: r.getContext?.().isContextLost() ?? false })),
+      renderers: alive(renderers).map((r) => ({ w: r.domElement?.width, h: r.domElement?.height, pr: r.getPixelRatio?.(), geoms: r.info?.memory.geometries, textures: r.info?.memory.textures, programs: r.info?.programs?.length ?? 0, gone: r.getContext?.()?.isContextLost?.() ?? false })),
       largest: ledger.largest(ctxs, isLost),
       storage: { ...storage, localStorageKeys: lsKeys, localStorageChars: lsBytes, localStorageTop: largestKeys(lsSizes) },
       peak,

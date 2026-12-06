@@ -93,12 +93,22 @@ export function heldDpr(touch: boolean = touchScreen()): number | [number, numbe
 }
 
 /**
- * Every small canvas beside the view (the compass, a card's turning shard, an item's model in the forge, the
- * workshop's eye): a touch screen's at a ratio of 1, a desktop's 1 to 2 as ever. The compass alone drew 256 by 256
- * at the phone's ratio of 2 (?diag=1, 2026-12-06), four times the pixels for a 128 px plate.
+ * The working previews, asked for by name at their own canvas: the forge's item model (scene/ItemModelPreview.tsx)
+ * and the workshop's eye (workshop/EyePreview.tsx). A touch screen's at a ratio of 1, a desktop's 1 to 2 as ever.
+ * Never a card's turning shard (scene/ShardSpin.tsx, through CardSpin): bloom cards, chests, prizes and key items
+ * are showcase art, and keep the ratio they had.
  */
 export function previewDpr(touch: boolean = touchScreen()): number | [number, number] {
   return touch ? TOUCH_MIN_DPR : [1, 2]
+}
+
+/**
+ * The compass (scene/Compass3D.tsx), a HUD plate on screen the whole time: a touch screen's at no more than the
+ * view's most, 1.5, not its own 2 or more. It drew 256 by 256 at the phone's ratio of 2 for a 128 px plate
+ * (?diag=1, 2026-12-06); at 1.5, 192 by 192.
+ */
+export function compassDpr(touch: boolean = touchScreen()): number | [number, number] {
+  return touch ? [TOUCH_MIN_DPR, TOUCH_MAX_DPR] : [1, 2]
 }
 
 /** The touch screen's ratio as last set by the governor (frameDriver.tsx), so a new render of the canvas keeps it. */

@@ -29,7 +29,9 @@ import { mount, type Mounted } from '../../test/elementRoot'
 import { mountHook } from '../../test/hookRoot'
 import { canvasKeepMs, useCanvasKept } from '../canvasKeep'
 import { IDLE_DESKTOP_MS, IDLE_MS } from '../ThumbStage'
-import { heldDpr, previewDpr, TOUCH_MIN_DPR } from '../renderBudget'
+import { compassDpr, heldDpr, previewDpr, TOUCH_MAX_DPR, TOUCH_MIN_DPR } from '../renderBudget'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { HeldCharge } from '../../terrain/HeldCharge'
 import { useTerrain } from '../../store/useTerrain'
 
@@ -117,5 +119,20 @@ describe('the small canvases\' ratio', () => {
     expect(TOUCH_MIN_DPR).toBe(1)
     expect(heldDpr(false)).toEqual([1, 2])
     expect(previewDpr(false)).toEqual([1, 2])
+  })
+
+  it('the compass, a HUD plate always on screen, at up to 1.5 on a phone', () => {
+    expect(compassDpr(true)).toEqual([TOUCH_MIN_DPR, TOUCH_MAX_DPR])
+    expect(TOUCH_MAX_DPR).toBe(1.5)
+    expect(compassDpr(false)).toEqual([1, 2])
+  })
+
+  it('a card\'s turning shard keeps its ratio: CardSpin\'s showcase art is drawn through ShardSpin', () => {
+    const src = (f: string): string => readFileSync(resolve(__dirname, f), 'utf8')
+    expect(src('../ShardSpin.tsx')).toContain('dpr={[1, 2]}')
+    expect(src('../ShardSpin.tsx')).not.toContain('previewDpr')
+    expect(src('../ItemModelPreview.tsx')).toContain('dpr={previewDpr()}')
+    expect(src('../../workshop/EyePreview.tsx')).toContain('dpr={previewDpr()}')
+    expect(src('../Compass3D.tsx')).toContain('dpr={compassDpr()}')
   })
 })

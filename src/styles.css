@@ -19425,6 +19425,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   /* Beside TERRAIN's big compass on a narrow phone, NEARBY and who is here wrap under the chain chip, never under the compass. */
   flex-wrap: wrap;
   align-items: flex-start;
+  /* The row keeps its worst case's height (InstrumentStack.tsx reservedRowHeight): its lines stay at its top. */
+  align-content: flex-start;
   gap: 6px;
   pointer-events: none;
   max-width: calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px));

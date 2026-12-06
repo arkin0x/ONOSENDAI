@@ -11,7 +11,9 @@
  *   - the audio chip is exactly as tall as CHAIN, NEARBY and who is here, with their padding, font and chamfer;
  *   - it sits on the row's first line whenever the row has room for it, and wraps only when it has not;
  *   - its box never changes as the count goes from 1 to 2, or MUTE ALL turns on;
- *   - open, its list keeps one width whatever plays, and a long title ends in an ellipsis.
+ *   - open, its list keeps one width whatever plays, and a long title ends in an ellipsis;
+ * and at 360 and 390, in MAIN and VIEW, nothing under the row (the notice line, TAP FOR SOUND, the fold arrow) moves
+ * as NEARBY, its +N, who is here or NOW PLAYING come and go (the row keeps its worst case height, reservedRowHeight).
  * Nothing is fetched: the page is set from a string, every request but data: refused. With NOWPLAYING_SHOTS=1 each
  * case is also saved as a picture (onosendai/screenshots-audio-chip/after-*.png). Skipped, saying so, where
  * Playwright's Chromium is not installed.
@@ -23,7 +25,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
-import { chromium, type Browser } from 'playwright'
+import { chromium, type Browser, type Page } from 'playwright'
 
 vi.hoisted(() => {
   const mem = new Map<string, string>()
@@ -42,6 +44,7 @@ vi.mock('zustand', async (importOriginal) => {
 
 import { NowPlayingChip } from '../NowPlaying'
 import { useStatusPanel } from '../statusPanels'
+import { reservedRowHeight } from '../InstrumentStack'
 import { cardKey, useHiddenAudio, worldKey, type AudioEntry } from '../../store/useHiddenAudio'
 import { useSoundMutes } from '../../store/useSoundMutes'
 import { useTvMusic } from '../../store/useTvMusic'
@@ -66,15 +69,23 @@ const two: Record<string, AudioEntry> = { ...one, [cardKey('c1')]: { phase: 'pla
 
 const markup: Record<string, string> = {}
 
-/** The row as ChainExplorer.tsx draws it, CHAIN's chip with its marks, then App's beside: NEARBY, who is here, NOW PLAYING. */
-const stack = (audio: string, view: boolean): string => '<div class="instruments instruments--shown">'
+type Chips = { nearby: false | number | 'plus'; people: boolean }
+const ALL: Chips = { nearby: 4, people: true }
+
+/**
+ * The row as ChainExplorer.tsx draws it, CHAIN's chip with its marks, then App's beside: NEARBY (with a +N or not), who
+ * is here, NOW PLAYING; under it the notice line, TAP FOR SOUND among the statuses and the fold arrow.
+ */
+const stack = (audio: string, view: boolean, chips: Chips = ALL): string => '<div class="instruments instruments--shown">'
   + '<div class="instruments__group instruments__group--row"><div class="explorer"><div class="explorer__chiprow statusrow">'
   + '<button class="explorer__toggle explorer__toggle--compact chamfered is-ok"><svg class="explorer__icon" width="13" height="13"></svg><span class="explorer__words">CHAIN</span>'
   + '<span class="explorer__bar"><i></i></span><span class="livedot livedot--live"></span><svg class="explorer__chev" width="12" height="12"></svg></button>'
-  + '<button class="statchip statchip--nearby chamfered"><svg width="13" height="13"></svg><span class="statchip__n">4</span></button>'
-  + '<div class="statchip-wrap" role="status"><button class="statchip statchip--presence chamfered"><svg width="13" height="13"></svg><span class="statchip__n">2</span></button></div>'
-  + `${audio}</div></div></div>`
-  + '<div class="instruments__group instruments__group--return"></div><div class="instruments__group instruments__group--status"></div>'
+  + (chips.nearby === false ? '' : `<button class="statchip statchip--nearby chamfered${chips.nearby === 'plus' ? ' is-fresh' : ''}"><svg width="13" height="13"></svg><span class="statchip__n">${chips.nearby === 'plus' ? 168 : chips.nearby}</span>${chips.nearby === 'plus' ? '<span class="statchip__plus">+12</span>' : ''}</button>`)
+  + (chips.people ? '<div class="statchip-wrap" role="status"><button class="statchip statchip--presence chamfered"><svg width="13" height="13"></svg><span class="statchip__n">2</span></button></div>' : '')
+  + `${audio}</div></div>`
+  + '<div class="hudnotices" role="status"><div class="hudnotices__first"><button class="hudnotice hudnotice--warn chamfered"><span class="hudnotice__words">PUBLISHING PAUSED</span></button></div></div></div>'
+  + '<div class="instruments__group instruments__group--return"></div><div class="instruments__group instruments__group--status">'
+  + '<div class="hyperbar presence hyperbar--found" role="status"><button class="presence__head"><svg width="12" height="12"></svg><span class="hyperbar__label">TAP FOR SOUND 1</span></button></div></div>'
   + '<div class="instruments__group instruments__group--toast"></div>'
   + '<button class="chipfold chamfered" aria-label="Fold">‹</button></div>'
   + `<div class="compassdock"><div class="compass-3d compass-3d--tappable"><div class="compass-3d__plate chamfered"></div></div></div>`
@@ -101,6 +112,12 @@ let browser: Browser | null = null
 afterAll(async () => { await browser?.close() })
 
 type Box = { l: number; t: number; r: number; b: number }
+
+/** The stack drawn, then the row given its kept height, as the app's useStatusRowHeight does on every change. */
+async function setStack(tab: Page, html: string): Promise<void> {
+  await tab.evaluate((h) => { document.querySelector('.app')!.innerHTML = h }, html)
+  await tab.evaluate(`(() => { const row = document.querySelector('.statusrow'); row.style.minHeight = (${reservedRowHeight.toString()})(row) + 'px' })()`)
+}
 type Look = { h: string; pad: string; font: string; chamfer: string }
 type Measured = {
   row: Box; rowMax: number; chain: Box; nearby: Box; people: Box; audio: Box
@@ -115,7 +132,7 @@ async function measure(w: number, h: number, mode: 'MAIN' | 'VIEW'): Promise<Rec
     + `<style>${CHAMFER}\n${CSS}\nbody{background:linear-gradient(160deg,#0a2a3a,#03070c)} *{transition:none !important; animation:none !important}</style></head><body><div class="app"></div></body></html>`)
   const out = {} as Record<'one' | 'two' | 'muted' | 'open' | 'openOne', Measured>
   for (const k of ['one', 'two', 'muted', 'open', 'openOne'] as const) {
-    await tab.evaluate((html) => { document.querySelector('.app')!.innerHTML = html }, stack(markup[k]!, mode === 'VIEW'))
+    await setStack(tab, stack(markup[k]!, mode === 'VIEW'))
     out[k] = await tab.evaluate(() => {
       const box = (e: Element | null): { l: number; t: number; r: number; b: number } => {
         const r = e!.getBoundingClientRect()
@@ -189,6 +206,45 @@ describe.skipIf(!HAVE_CHROMIUM)('NOW PLAYING in the status row, in a real browse
         expect(m.open.drop!.r - m.open.drop!.l).toBeCloseTo(m.openOne.drop!.r - m.openOne.drop!.l, 1)
         expect(m.open.drop!.t).toBeGreaterThanOrEqual(c.row.b)
         expect(m.open.ellipsis, 'the long title truncates').toBe(true)
+      }, 60_000)
+    }
+  }
+})
+
+/** The chips that come and go while audio plays, and audio starting and stopping: each a state of the row. */
+const STATES: { name: string; chips: Chips; audio: boolean }[] = [
+  { name: 'all, audio playing', chips: ALL, audio: true },
+  { name: 'NEARBY gone', chips: { ...ALL, nearby: false }, audio: true },
+  { name: 'NEARBY with +12 and three figures', chips: { ...ALL, nearby: 'plus' }, audio: true },
+  { name: 'who is here gone', chips: { ...ALL, people: false }, audio: true },
+  { name: 'NEARBY and who is here gone', chips: { nearby: false, people: false }, audio: true },
+  { name: 'audio stopped', chips: ALL, audio: false },
+  { name: 'audio stopped, +12', chips: { ...ALL, nearby: 'plus' }, audio: false },
+  { name: 'nothing but CHAIN', chips: { nearby: false, people: false }, audio: false },
+]
+
+describe.skipIf(!HAVE_CHROMIUM)('nothing under the status row moves as its chips come and go', () => {
+  for (const { name, w, h } of SIZES.filter((s) => s.w < 400)) {
+    for (const mode of ['MAIN', 'VIEW'] as const) {
+      it(`${name} ${mode}: the notice line, TAP FOR SOUND and the fold arrow stay put`, async () => {
+        const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true })
+        const tab = await ctx.newPage()
+        await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+        await tab.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
+          + `<style>${CHAMFER}\n${CSS}\n*{transition:none !important; animation:none !important}</style></head><body><div class="app"></div></body></html>`)
+        const under: Record<string, number[]> = {}
+        for (const st of STATES) {
+          await setStack(tab, stack(st.audio ? markup.one! : '', mode === 'VIEW', st.chips))
+          under[st.name] = await tab.evaluate(() => ['.hudnotices', '.instruments__group--status > *', '.chipfold'].map((q) => document.querySelector(q)!.getBoundingClientRect().top))
+          if (SHOTS && (st.name === 'all, audio playing' || st.name === 'nothing but CHAIN')) {
+            await tab.screenshot({ path: `${SHOTS}/after-${w}x${h}-${mode.toLowerCase()}-${st.name === 'nothing but CHAIN' ? 'chain-only' : 'all'}.png` })
+          }
+        }
+        await ctx.close()
+        const first = under[STATES[0].name]
+        for (const st of STATES) {
+          under[st.name].forEach((t, i) => expect(Math.abs(t - first[i]), `${st.name}: ${['the notice line', 'TAP FOR SOUND', 'the fold arrow'][i]} at ${t}, was ${first[i]}`).toBeLessThanOrEqual(0.5))
+        }
       }, 60_000)
     }
   }

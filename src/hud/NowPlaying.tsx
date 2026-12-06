@@ -117,6 +117,9 @@ export function NowPlayingChip(): JSX.Element | null {
     if (r.stoppable) stopVoice(r.key)
   }
   const label = `NOW PLAYING ${rows.length}`
+  // MUTE ALL never covers TV: with TV's music still heard, the label says so.
+  const tvHeard = rows.some((r) => r.key === 'tv' && !r.silenced)
+  const mutedWords = master ? (tvHeard ? 'all muted but TV' : 'all muted') : ''
   // A count chip in the status row, beside NEARBY and who is here (owner, 2026-12-06: "the audio chip is a different
   // size than every other chip, and it gets its own row when it doesn't need it"): the audio mark and the count, the
   // row's 44px plate. Open, the list drops under the row (styles.css .nowplaying__drop), so the row never grows or moves.
@@ -127,7 +130,7 @@ export function NowPlayingChip(): JSX.Element | null {
         className={`statchip statchip--audio chamfered${open ? ' is-open' : ''}${master ? ' is-muted' : ''}`}
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        aria-label={master ? `${label}, all muted` : label}
+        aria-label={mutedWords ? `${label}, ${mutedWords}` : label}
         title="What is playing; tap one to open it"
       >
         <ItemIcon type="audio" size={13} />

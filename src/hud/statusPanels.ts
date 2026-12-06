@@ -3,7 +3,8 @@
  * "we shouldn't be able to open multiple of these at a time").
  *
  * The panels that open from the status row at the top left: the CHAIN chip's
- * explorer (useChainUi `explorerOpen`), who is here (PresenceChip), NEARBY
+ * explorer (useChainUi `explorerOpen`), who is here (PresenceChip), what is
+ * playing (NowPlayingChip), NEARBY
  * (useShards `nearbyOpen`), the notice line's +N list (NoticeLine) and, where
  * the chain chip is not drawn (BUILD, the tour), the LIVE dot's switch (LiveChip);
  * and under the row, the hyperspace line scrubber (useHyperspace
@@ -21,7 +22,7 @@ import { useChainUi } from '../store/useChainUi'
 import { useShards } from '../store/useShards'
 import { closeScrubber, useHyperspace } from '../store/useHyperspace'
 
-export type StatusPanel = 'chain' | 'people' | 'nearby' | 'notices' | 'live' | 'scrub' | 'bits'
+export type StatusPanel = 'chain' | 'people' | 'audio' | 'nearby' | 'notices' | 'live' | 'scrub' | 'bits'
 
 /** Which status-row panel is open, or null. */
 export const useStatusPanel = create<{ open: StatusPanel | null }>(() => ({ open: null }))

@@ -556,7 +556,8 @@ export default function App(): JSX.Element {
             row: tutorialActive
               ? (keepsChip('chain') ? <ChainExplorer beside={keepsChip('nearby') ? <NearbyChip /> : null} /> : <div className="statusrow"><LiveChip />{keepsChip('nearby') ? <NearbyChip /> : null}</div>)
               : <>
-                <ChainExplorer beside={<><NearbyChip /><PresenceChip /></>} />
+                {/* NOW PLAYING last, so its coming and going moves no chip before it (owner, 2026-12-06: one row, one size). */}
+                <ChainExplorer beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /></>} />
                 {/* What needs you, one notice at a time under the row, +N for the rest (hud/NoticeLine.tsx). */}
                 <NoticeLine />
               </>,
@@ -610,9 +611,8 @@ export default function App(): JSX.Element {
               {xorBitsOn && !building && !regionOn && !walkingNow && <BitReadout />}
               {/* Under XOR BITS while anything is unread (arkinox, 2026-09-28). */}
               <NotificationsToast />
-              {/* Hidden audio held back until a tap, then what cyberspace is playing (DECK-0007). */}
+              {/* Hidden audio held back until a tap (DECK-0007); what is playing is a count chip in the row above. */}
               <SoundChip />
-              <NowPlayingChip />
             </>,
             toast: <>
               {/* A remote signer that let a move run out of time: LOG OUT or PAIR AGAIN from here (SignerControls.tsx). */}

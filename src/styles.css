@@ -13929,12 +13929,11 @@ html.tv-broadcast body { overflow: hidden; }
 /* A refused block or mute, as a full row under the card's actions (BlockButton). */
 .block__refusal { flex-basis: 100%; }
 
-/* NOW PLAYING (hud/NowPlaying): a presence pill whose rows open what plays. */
+/* NOW PLAYING (hud/NowPlaying): a count chip in the status row whose list's rows open what plays (.statchip--audio,
+   .nowplaying__drop beside .presence--drop). */
 .nowplaying__row { gap: 6px; }
-/* The head, and MUTE ALL at its top right; the head still takes the rest of the pill's width. */
-.nowplaying__top { display: flex; align-items: center; }
-.nowplaying__top .presence__head { flex: 1 1 auto; min-width: 0; }
-.nowplaying__all { margin-right: 6px; }
+/* MUTE ALL and the close, together at the list's top right. */
+.nowplaying__acts { display: inline-flex; align-items: center; gap: 8px; flex: none; }
 /* A speaker switched off: amber, lit, so a muted track reads at a glance. */
 .nowplaying__mute.is-on { color: #ffb547; background: rgba(255, 181, 71, 0.1); border-color: rgba(255, 181, 71, 0.55); opacity: 1; }
 /* A muted track stays listed, dimmer. */
@@ -19541,6 +19540,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .statchip:focus-visible { --border-w: 2px; --border-c: #fff; }
 .statchip--nearby svg { color: #5ff3ff; }
 .statchip--presence svg { color: #ffb020; }
+/* NOW PLAYING's audio mark in the Bitcoin orange it wore as a pill; MUTE ALL on, the chip's line in the speaker's amber. */
+.statchip--audio svg { color: #f7931a; }
+.statchip.is-muted { --border-c: rgba(255, 181, 71, 0.7); }
 .statchip.is-fresh { --border-c: rgba(255, 138, 31, 0.7); }
 .statchip.is-open { --border-c: var(--accent, #00e5ff); }
 .statchip.is-arrival { --border-c: rgba(255, 176, 32, 0.9); }
@@ -19574,7 +19576,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The names, laid over what is under the row, from its left edge (.hudpanel: above every chip, nothing moves). The
    HUD plate, as the chips: the amber is the people icon's accent and the heading's, not a frame. The list scrolls
    inside the panel's height. */
-.presence--drop {
+.presence--drop, .nowplaying__drop {
   position: absolute;
   /* Under the whole row, wrapped or not (the row is its containing block). */
   top: calc(100% + 6px);
@@ -19593,7 +19595,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   --border-c: var(--hudplate-line);
   overflow: hidden;
 }
-.presence--drop .presence__list { flex: 1 1 auto; min-height: 0; max-height: none; }
+.presence--drop .presence__list, .nowplaying__drop .presence__list { flex: 1 1 auto; min-height: 0; max-height: none; }
+/* NOW PLAYING's list keeps one width whatever plays, so a title that changes never resizes it; a long one ends in an
+   ellipsis (.presence__name). */
+.nowplaying__drop { width: min(260px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
+.nowplaying__drop .presence__list { margin-top: 4px; }
 /* SEARCHING and SEARCH STOPPED's try-again line take the same box (three lines high, the longer one's), so the panel
    never grows or shrinks as the search ends or gives up (#1099's strings). */
 .presence--drop .presence__explain { box-sizing: border-box; min-height: calc(3 * 1.45em + 9px); }
@@ -21221,9 +21227,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
  * chip stays where it was and closing it puts everything back with nothing moving. Read off the page itself (:has),
  * so a panel that is not drawn (the chain's flag left on in BUILD) never hides the stack with nothing over it.
  */
-.instruments:has(.explorer__chiprow ~ .explorer__body, .presence--drop, .livechip__drop, .hudnotices__rest, .linescrub .explorer__body, .bits__grid) { visibility: hidden; }
+.instruments:has(.explorer__chiprow ~ .explorer__body, .presence--drop, .nowplaying__drop, .livechip__drop, .hudnotices__rest, .linescrub .explorer__body, .bits__grid) { visibility: hidden; }
 .instruments:has(.explorer__chiprow ~ .explorer__body) :is(.explorer__toggle--compact, .explorer__chiprow ~ .explorer__body),
 .instruments:has(.presence--drop) :is(.statchip--presence, .presence--drop),
+.instruments:has(.nowplaying__drop) :is(.statchip--audio, .nowplaying__drop),
 .instruments:has(.livechip__drop) :is(.statchip--live, .livechip__drop),
 .instruments:has(.hudnotices__rest) .hudnotices,
 .instruments:has(.linescrub .explorer__body) .linescrub,

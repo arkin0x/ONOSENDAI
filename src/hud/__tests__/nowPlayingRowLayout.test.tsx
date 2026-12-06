@@ -1,0 +1,195 @@
+/**
+ * nowPlayingRowLayout.test.tsx - NOW PLAYING in the status row, measured in a real browser (owner, 2026-12-06).
+ *
+ * "i noticed the audio chip is a different size than every other chip, and it gets its own row when it doesn't need
+ * it." It was the old presence pill (a 29px column with a 100% wide head) drawn among the statuses under the row, one
+ * line of its own. Now it is a count chip in the status row, after NEARBY and who is here (hud/NowPlaying.tsx).
+ *
+ * The real NowPlayingChip, rendered with the app's own stylesheet into the row as App.tsx and ChainExplorer.tsx draw
+ * it, in headless Chromium at 360x800, 390x844 and 430x932 upright and 844x390 on its side, in MAIN (TERRAIN's big
+ * compass) and in VIEW:
+ *   - the audio chip is exactly as tall as CHAIN, NEARBY and who is here, with their padding, font and chamfer;
+ *   - it sits on the row's first line whenever the row has room for it, and wraps only when it has not;
+ *   - its box never changes as the count goes from 1 to 2, or MUTE ALL turns on;
+ *   - open, its list keeps one width whatever plays, and a long title ends in an ellipsis.
+ * Nothing is fetched: the page is set from a string, every request but data: refused. With NOWPLAYING_SHOTS=1 each
+ * case is also saved as a picture (onosendai/screenshots-audio-chip/after-*.png). Skipped, saying so, where
+ * Playwright's Chromium is not installed.
+ */
+
+import 'fake-indexeddb/auto'
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
+import { chromium, type Browser } from 'playwright'
+
+vi.hoisted(() => {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage ??= { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, String(v)) }, removeItem: (k: string) => { mem.delete(k) }, clear: () => { mem.clear() } }
+  ;(globalThis as { WebSocket?: unknown }).WebSocket = class { static OPEN = 1; readyState = 0; send(): void {} close(): void {} addEventListener(): void {} removeEventListener(): void {} }
+  ;(globalThis as { window?: unknown }).window ??= globalThis
+})
+// Nothing here may reach a relay.
+vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), relaySet: () => ['wss://relay.test'] }))
+// A server render reads a zustand store's initial state; here each hook reads the live state.
+vi.mock('zustand', async (importOriginal) => {
+  const real = await importOriginal<typeof import('zustand')>()
+  const live = (init: Parameters<typeof real.create>[0]) => { const hook = real.create(init); return Object.assign((sel: (s: unknown) => unknown = (x) => x) => sel(hook.getState()), hook) }
+  return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
+})
+
+import { NowPlayingChip } from '../NowPlaying'
+import { useStatusPanel } from '../statusPanels'
+import { cardKey, useHiddenAudio, worldKey, type AudioEntry } from '../../store/useHiddenAudio'
+import { useSoundMutes } from '../../store/useSoundMutes'
+import { useTvMusic } from '../../store/useTvMusic'
+
+const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
+const CHAMFER = readFileSync(fileURLToPath(new URL('../ui/chamfer.css', import.meta.url)), 'utf8')
+const APP = readFileSync(fileURLToPath(new URL('../../App.tsx', import.meta.url)), 'utf8')
+const HAVE_CHROMIUM = (() => { try { return existsSync(chromium.executablePath()) } catch { return false } })()
+if (!HAVE_CHROMIUM) console.warn('nowPlayingRowLayout: Playwright Chromium is not installed here; the NOW PLAYING row layout test is skipped')
+const SHOTS = process.env.NOWPLAYING_SHOTS === '1' ? '/data/Sync/agents/claude/onosendai/screenshots-audio-chip' : null
+
+const SIZES = [
+  { name: '360x800', w: 360, h: 800 },
+  { name: '390x844', w: 390, h: 844 },
+  { name: '430x932', w: 430, h: 932 },
+  { name: '844x390', w: 844, h: 390 },
+]
+
+const LONG = 'A very long field recording of rain on a tin roof somewhere far out past the last sector anyone has walked'
+const one: Record<string, AudioEntry> = { [worldKey('w1')]: { phase: 'playing', title: 'Trickling water', mode: 'world', itemKey: 'w1', trackId: 't1' } }
+const two: Record<string, AudioEntry> = { ...one, [cardKey('c1')]: { phase: 'playing', title: LONG, mode: 'card', itemKey: 'c1', trackId: 't2' } }
+
+const markup: Record<string, string> = {}
+
+/** The row as ChainExplorer.tsx draws it, CHAIN's chip with its marks, then App's beside: NEARBY, who is here, NOW PLAYING. */
+const stack = (audio: string, view: boolean): string => '<div class="instruments instruments--shown">'
+  + '<div class="instruments__group instruments__group--row"><div class="explorer"><div class="explorer__chiprow statusrow">'
+  + '<button class="explorer__toggle explorer__toggle--compact chamfered is-ok"><svg class="explorer__icon" width="13" height="13"></svg><span class="explorer__words">CHAIN</span>'
+  + '<span class="explorer__bar"><i></i></span><span class="livedot livedot--live"></span><svg class="explorer__chev" width="12" height="12"></svg></button>'
+  + '<button class="statchip statchip--nearby chamfered"><svg width="13" height="13"></svg><span class="statchip__n">4</span></button>'
+  + '<div class="statchip-wrap" role="status"><button class="statchip statchip--presence chamfered"><svg width="13" height="13"></svg><span class="statchip__n">2</span></button></div>'
+  + `${audio}</div></div></div>`
+  + '<div class="instruments__group instruments__group--return"></div><div class="instruments__group instruments__group--status"></div>'
+  + '<div class="instruments__group instruments__group--toast"></div>'
+  + '<button class="chipfold chamfered" aria-label="Fold">‹</button></div>'
+  + `<div class="compassdock"><div class="compass-3d compass-3d--tappable"><div class="compass-3d__plate chamfered"></div></div></div>`
+  + (view ? '' : '<div class="terrainview"></div>')
+
+beforeAll(async () => {
+  useSoundMutes.setState({ tracks: new Set(), master: false, ready: true })
+  useTvMusic.setState({ track: null, muted: false })
+  useHiddenAudio.setState({ entries: one })
+  markup.one = renderToString(createElement(NowPlayingChip))
+  useHiddenAudio.setState({ entries: two })
+  markup.two = renderToString(createElement(NowPlayingChip))
+  useSoundMutes.setState({ master: true })
+  markup.muted = renderToString(createElement(NowPlayingChip))
+  useSoundMutes.setState({ master: false })
+  useStatusPanel.setState({ open: 'audio' })
+  markup.open = renderToString(createElement(NowPlayingChip))
+  useHiddenAudio.setState({ entries: one })
+  markup.openOne = renderToString(createElement(NowPlayingChip))
+  useStatusPanel.setState({ open: null })
+  if (HAVE_CHROMIUM) browser = await chromium.launch()
+}, 90_000)
+let browser: Browser | null = null
+afterAll(async () => { await browser?.close() })
+
+type Box = { l: number; t: number; r: number; b: number }
+type Look = { h: string; pad: string; font: string; chamfer: string }
+type Measured = {
+  row: Box; rowMax: number; chain: Box; nearby: Box; people: Box; audio: Box
+  looks: Record<'nearby' | 'people' | 'audio', Look>; icon: number; drop: Box | null; ellipsis: boolean
+}
+
+async function measure(w: number, h: number, mode: 'MAIN' | 'VIEW'): Promise<Record<'one' | 'two' | 'muted' | 'open' | 'openOne', Measured>> {
+  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true })
+  const tab = await ctx.newPage()
+  await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+  await tab.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
+    + `<style>${CHAMFER}\n${CSS}\nbody{background:linear-gradient(160deg,#0a2a3a,#03070c)} *{transition:none !important; animation:none !important}</style></head><body><div class="app"></div></body></html>`)
+  const out = {} as Record<'one' | 'two' | 'muted' | 'open' | 'openOne', Measured>
+  for (const k of ['one', 'two', 'muted', 'open', 'openOne'] as const) {
+    await tab.evaluate((html) => { document.querySelector('.app')!.innerHTML = html }, stack(markup[k]!, mode === 'VIEW'))
+    out[k] = await tab.evaluate(() => {
+      const box = (e: Element | null): { l: number; t: number; r: number; b: number } => {
+        const r = e!.getBoundingClientRect()
+        return { l: r.left, t: r.top, r: r.right, b: r.bottom }
+      }
+      const look = (sel: string): { h: string; pad: string; font: string; chamfer: string } => {
+        const s = getComputedStyle(document.querySelector(sel)!)
+        return { h: s.height, pad: `${s.paddingLeft} ${s.paddingRight}`, font: `${s.fontSize} ${s.fontFamily}`, chamfer: s.getPropertyValue('--chamfer').trim() }
+      }
+      const drop = document.querySelector('.nowplaying__drop')
+      const long = [...document.querySelectorAll('.nowplaying__drop .presence__name')].find((n) => (n.textContent ?? '').startsWith('A very long')) as HTMLElement | undefined
+      const row = document.querySelector('.statusrow')!
+      return {
+        row: box(row),
+        rowMax: parseFloat(getComputedStyle(row).maxWidth),
+        chain: box(document.querySelector('.explorer__toggle--compact')),
+        nearby: box(document.querySelector('.statchip--nearby')),
+        people: box(document.querySelector('.statchip--presence')),
+        audio: box(document.querySelector('.statchip--audio')),
+        looks: { nearby: look('.statchip--nearby'), people: look('.statchip--presence'), audio: look('.statchip--audio') },
+        icon: document.querySelector('.statchip--audio svg')!.getBoundingClientRect().width,
+        drop: drop ? box(drop) : null,
+        ellipsis: long ? long.scrollWidth > long.clientWidth && getComputedStyle(long).textOverflow === 'ellipsis' : false,
+      }
+    })
+    if (SHOTS) await tab.screenshot({ path: `${SHOTS}/after-${w}x${h}-${mode.toLowerCase()}-${k}.png` })
+  }
+  await ctx.close()
+  return out
+}
+
+describe('NOW PLAYING is in the status row', () => {
+  it('App hands it to the row with NEARBY and who is here, last, and no longer draws it among the statuses', () => {
+    expect(APP).toContain('beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /></>}')
+    expect(APP.match(/<NowPlayingChip \/>/g)).toHaveLength(1)
+  })
+})
+
+describe.skipIf(!HAVE_CHROMIUM)('NOW PLAYING in the status row, in a real browser', () => {
+  for (const { name, w, h } of SIZES) {
+    for (const mode of ['MAIN', 'VIEW'] as const) {
+      it(`${name} ${mode}: one size with every chip, on the row's line when there is room, steady as it changes`, async () => {
+        const m = await measure(w, h, mode)
+        const { one: c } = m
+        const height = (b: Box): number => b.b - b.t
+        // One size: CHAIN's, NEARBY's and who is here's height, padding, font and chamfer.
+        expect(height(c.audio), 'audio chip height').toBeCloseTo(height(c.chain), 1)
+        expect(height(c.audio)).toBeCloseTo(height(c.nearby), 1)
+        expect(c.looks.audio).toEqual(c.looks.nearby)
+        expect(c.looks.audio).toEqual(c.looks.people)
+        expect(c.icon, 'the audio mark at the row\'s 13px').toBeCloseTo(13, 0)
+        // On the row's first line when it fits there; wrapped only when it does not.
+        const needed = c.people.r + 6 + (c.audio.r - c.audio.l) - c.row.l
+        if (c.chain.t === c.people.t && needed <= c.rowMax) {
+          expect(c.audio.t, `audio top ${c.audio.t}, CHAIN's ${c.chain.t}`).toBeCloseTo(c.chain.t, 1)
+          expect(c.audio.l, 'right after who is here').toBeCloseTo(c.people.r + 6, 1)
+        } else {
+          // The row is genuinely full: the chip starts the next line, flush left, the row's gap under the line above.
+          expect(c.audio.t).toBeGreaterThan(c.chain.t)
+        }
+        // From 390 wide, VIEW's small compass leaves room for CHAIN and all three count chips on one line (at 360 the
+        // four do not fit short of the compass, so NOW PLAYING alone starts the next line).
+        if (mode === 'VIEW' && w >= 390) expect(c.audio.t, `${name}: VIEW's small compass leaves room for the whole row`).toBeCloseTo(c.chain.t, 1)
+        // Steady: two playing, MUTE ALL on, or open, the chip keeps its box and nothing in the row moves.
+        for (const k of ['two', 'muted', 'open', 'openOne'] as const) {
+          expect(m[k].audio, `${k}: the audio chip's box`).toEqual(c.audio)
+          expect(m[k].row, `${k}: the row's box`).toEqual(c.row)
+        }
+        // Open, the list under the row keeps one width whatever plays; a long title ends in an ellipsis.
+        expect(m.open.drop).not.toBeNull()
+        expect(m.open.drop!.r - m.open.drop!.l).toBeCloseTo(m.openOne.drop!.r - m.openOne.drop!.l, 1)
+        expect(m.open.drop!.t).toBeGreaterThanOrEqual(c.row.b)
+        expect(m.open.ellipsis, 'the long title truncates').toBe(true)
+      }, 60_000)
+    }
+  }
+})

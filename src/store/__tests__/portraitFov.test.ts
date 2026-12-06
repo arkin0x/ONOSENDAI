@@ -2,13 +2,14 @@
  * portraitFov.test.ts - Settings > Interface > Field of view (portrait)
  * (store/portraitFov.ts; owner, 2026-12-05): the angle across, kept per
  * identity in IndexedDB, `?fov=NN` over it for a page's life, and the camera
- * angle it makes: only on a screen taller than wide, never on TV, and FOV
- * whenever no choice is made.
+ * angle it makes: only on a screen taller than wide, never on TV, and with
+ * no choice made the widest the screen allows (owner, 2026-12-06: "yes, max
+ * fov in portrait").
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
-  PORTRAIT_FOV_FLOOR, PORTRAIT_FOV_MAX, PORTRAIT_FOV_MIN, PORTRAIT_FOV_PREFIX, acrossFor, acrossRange, lensFov, parseAcross, portraitAcross,
+  PORTRAIT_FOV_FLOOR, PORTRAIT_FOV_MAX, PORTRAIT_FOV_MIN, PORTRAIT_FOV_PREFIX, acrossFor, acrossRange, defaultAcross, lensFov, parseAcross, portraitAcross,
   realAngles, resetPortraitFov, setPortraitAcross, storedAcrossFor, uprightOf, urlAcross,
 } from '../portraitFov'
 import { kvGet, movesToKv } from '../../lib/kvStore'
@@ -122,8 +123,26 @@ describe('?fov=NN', () => {
 })
 
 describe('the camera angle it makes (lensFov)', () => {
-  it('is FOV with no choice made, upright or not, on TV or not: nothing changes at the default', () => {
-    for (const aspect of [PHONE, 0.75, 1, 16 / 9]) for (const tv of [false, true]) expect(lensFov(null, aspect, tv)).toBe(FOV)
+  it('with no choice made is the widest the screen allows while upright, the same as the slider all the way up', () => {
+    for (const aspect of [0.2, PHONE, 0.5625, 0.75, 0.99]) {
+      expect(defaultAcross(aspect)).toBe(acrossRange(aspect).max)
+      expect(lensFov(null, aspect, false)).toBe(lensFov(acrossRange(aspect).max, aspect, false))
+      expect(lensFov(null, aspect, false)).toBeGreaterThan(FOV)
+    }
+    expect(Math.round(acrossFov(lensFov(null, PHONE, false), PHONE))).toBe(76)
+  })
+
+  it('with no choice made stays FOV on a screen as wide as tall or wider, and on TV', () => {
+    for (const aspect of [1, 16 / 9, 0]) expect(lensFov(null, aspect, false)).toBe(FOV)
+    for (const aspect of [PHONE, 0.75, 1, 16 / 9]) expect(lensFov(null, aspect, true)).toBe(FOV)
+  })
+
+  it('keeps a choice already made, and RESET goes back to the widest', () => {
+    const widest = lensFov(acrossRange(PHONE).max, PHONE, false)
+    setPortraitAcross(40)
+    expect(acrossFov(lensFov(portraitAcross(), PHONE, false), PHONE)).toBeCloseTo(40, 6)
+    setPortraitAcross(null)
+    expect(lensFov(portraitAcross(), PHONE, false)).toBe(widest)
   })
 
   it('applies only while the screen is taller than wide', () => {
@@ -172,9 +191,9 @@ describe('the slider\'s range on this screen (acrossRange) and the angle the cam
     expect(acrossRange(NEAR_SQUARE)).toEqual({ min: 31, max: PORTRAIT_FOV_MAX })
   })
 
-  it('starts at today\'s look on a screen so narrow that it is under 25 across, so the thumb and the number agree', () => {
+  it('starts at FOV\'s look on a screen so narrow that it is under 25 across', () => {
     const cover = uprightOf(904, 2316)
-    expect(acrossRange(cover).min).toBe(realAngles(null, cover).across)
+    expect(acrossRange(cover).min).toBe(Math.round(acrossFov(FOV, cover)))
     expect(acrossRange(cover).min).toBeLessThan(PORTRAIT_FOV_MIN)
   })
 
@@ -183,13 +202,20 @@ describe('the slider\'s range on this screen (acrossRange) and the angle the cam
     expect(uprightOf(0, 800)).toBeCloseTo(9 / 19.5, 9)
   })
 
-  it('always holds today\'s look inside the range', () => {
+  it('always holds FOV\'s look inside the range', () => {
     for (const upright of [0.2, TALL_PHONE, 0.625, NEAR_SQUARE, 1]) {
       const { min, max } = acrossRange(upright)
-      const today = realAngles(null, upright).across
-      expect(min).toBeLessThanOrEqual(today)
-      expect(max).toBeGreaterThanOrEqual(today)
-      expect(realAngles(null, upright).tall).toBe(FOV)
+      const usual = Math.round(acrossFov(FOV, upright))
+      expect(min).toBeLessThanOrEqual(usual)
+      expect(max).toBeGreaterThanOrEqual(usual)
+    }
+  })
+
+  it('with no choice made sits at the top of the range: 76 across and 120 tall on a 412 by 915 phone', () => {
+    expect(realAngles(null, TALL_PHONE)).toEqual({ across: 76, tall: FOV_VERTICAL_MAX })
+    for (const upright of [0.2, TALL_PHONE, 0.625, NEAR_SQUARE, 0.99]) {
+      expect(realAngles(null, upright)).toEqual(realAngles(acrossRange(upright).max, upright))
+      expect(realAngles(null, upright).across).toBe(acrossRange(upright).max)
     }
   })
 

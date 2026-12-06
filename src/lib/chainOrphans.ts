@@ -24,6 +24,7 @@
  */
 
 import { actionLink, newestSpawn, type NostrEvent } from './events'
+import { grownFrom } from './unsent'
 
 /** The ids of `events`, kept per array: the store replaces its array on every change, so one Set serves every fold in between. */
 const idSets = new WeakMap<readonly NostrEvent[], ReadonlySet<string>>()
@@ -45,12 +46,57 @@ export function withoutLosingSpawns(incoming: NostrEvent[], spawn: NostrEvent | 
   return incoming.some(loses) ? incoming.filter((ev) => !loses(ev)) : incoming
 }
 
+/**
+ * The ids of a chain that is an earlier chain plus a few events at its end: the earlier chain's ids, shared and never
+ * changed, and the added ones beside them. Every WALK step makes a new chain array one event longer, and a whole new
+ * Set of every id each time was a pass over the chain and a Set of its size left behind as garbage at every step
+ * (about 1.8 ms a step on a 10,000-move chain in node; the owner's is 30,000 and more, on a phone). After GROWN_IDS_MAX
+ * added ids the whole Set is built once again, so a lookup stays two at most.
+ */
+class GrownIds implements ReadonlySet<string> {
+  constructor(private readonly base: ReadonlySet<string>, private readonly added: ReadonlySet<string>, readonly size: number) {}
+  has(id: string): boolean { return this.base.has(id) || this.added.has(id) }
+  /** Every id as one Set, built the first time something lists them (nothing on a WALK step does). */
+  private whole(): ReadonlySet<string> {
+    this.all ??= new Set([...this.base, ...this.added])
+    return this.all
+  }
+  private all: ReadonlySet<string> | undefined
+  values(): SetIterator<string> { return this.whole().values() }
+  keys(): SetIterator<string> { return this.whole().keys() }
+  entries(): SetIterator<[string, string]> { return this.whole().entries() }
+  [Symbol.iterator](): SetIterator<string> { return this.whole().values() }
+  forEach(fn: (value: string, key: string, set: ReadonlySet<string>) => void, thisArg?: unknown): void {
+    for (const id of this.whole()) fn.call(thisArg, id, id, this)
+  }
+  /** These ids and those of `more`: a new set, this one unchanged. Null once the added ids would pass GROWN_IDS_MAX. */
+  grown(more: readonly NostrEvent[]): GrownIds | null {
+    if (this.added.size + more.length > GROWN_IDS_MAX) return null
+    const added = new Set(this.added)
+    let size = this.size
+    for (const e of more) if (!this.base.has(e.id) && !added.has(e.id)) { added.add(e.id); size++ }
+    return new GrownIds(this.base, added, size)
+  }
+}
+
+/** How many ids a GrownIds holds beside its shared base before the whole Set is built again. */
+export const GROWN_IDS_MAX = 512
+
+/** The chain idsOf answered last, and its ids: the next chain is usually this one plus its newest move. */
+let lastIds: { events: readonly NostrEvent[]; ids: ReadonlySet<string> } | null = null
+
 export function idsOf(events: readonly NostrEvent[]): ReadonlySet<string> {
   let ids = idSets.get(events)
   if (!ids) {
-    ids = new Set(events.map((e) => e.id))
+    const prev = lastIds
+    if (prev && events.length > prev.events.length && grownFrom(prev.events, events)) {
+      const more = events.slice(prev.events.length)
+      ids = (prev.ids instanceof GrownIds ? prev.ids : new GrownIds(prev.ids, new Set(), prev.ids.size)).grown(more) ?? undefined
+    }
+    ids ??= new Set(events.map((e) => e.id))
     idSets.set(events, ids)
   }
+  lastIds = { events, ids }
   return ids
 }
 

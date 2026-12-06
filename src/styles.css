@@ -17613,10 +17613,23 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-act--smash .terrain-act__bar::after { background: linear-gradient(90deg, #ff5a1a, #ffd27a, #fff); }
 .terrain-act--smash.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 3s) linear forwards; }
 .terrain-act--smash:active { --terrain-face: rgba(255, 154, 60, 0.2); }
-/* The Compiler's slot, whichever slot it is in: an orange line, the hammer drawn in it. */
+/* The Compiler's slot, whichever slot it is in: an orange line, the Compiler's head drawn in it. */
 .terrain-slot--compiler { --terrain-line: rgba(255, 154, 60, 0.75); color: #ffb36b; }
 .terrain-slot--compiler.is-on { --terrain-line: #ff9a3c; }
-.terrain-slot--compiler svg { filter: drop-shadow(0 0 4px rgba(255, 140, 40, 0.8)); }
+/* The Compiler's head close up (terrain/SlotStrip.tsx SlotFace; owner, 2026-12-06: "make the compiler hotbar icon be the
+   head of the compiler, with the handle going down and to the left mostly out of frame"): a picture drawn once from its
+   model (assets/compiler-head.png), filling the slot inside its line, so the handle leaves by the square lower-left
+   corner. Under the line (the house chamfer's ring is z-index -1, over the fill), so the outline stays whole; the
+   number stays on top. The same in the strip's small slots. */
+.terrain-slot__compiler {
+  position: absolute;
+  inset: 1px;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  object-fit: cover;
+  z-index: -2;
+  pointer-events: none;
+}
 /* The Quarry Charges' slot, whichever slot it is in: the same orange; at 0 greyed out (DECK-0010 §8.6), its place and
    its count kept so nothing moves, and still a slot to choose, empty or move (owner, 2026-12-05). */
 .terrain-slot--quarry { --terrain-line: rgba(255, 154, 60, 0.75); color: #ffb36b; }
@@ -18280,6 +18293,32 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bpt-compose__preview.is-empty { outline: 1px dashed rgba(143, 233, 255, 0.22); cursor: default; }
 .bpt-compose__preview .bp-model { width: 100% !important; height: 100% !important; }
 .bpt-compose__side .bpt-layer__brush { margin-left: 0; font-size: 11px; }
+/* CLEAR ALL, and its UNDO in the same slot: one size whatever it says, at the row's end on a phone and over the
+   preview in the column (in sight in landscape), so nothing moves when it turns to UNDO and back. UNDO's bar runs down
+   to when it goes (--undo-ms, set from CLEAR_UNDO_MS). */
+.bpt-clear { flex: none; width: 112px; height: 32px; margin-left: auto; padding: 0 8px; white-space: nowrap; overflow: hidden; }
+/* A phone: the block's name gives way (an ellipsis) before the button leaves the card, and with the big preview on
+   the button is its icon alone, so the row fits down to 360 wide. */
+@media (max-width: 519px) {
+  .bpt-compose__side .bpt-layer__brush { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bpt-compose__side.has-big .bpt-clear { width: 40px; padding: 0; }
+  .bpt-compose__side.has-big .bpt-clear__words { display: none; }
+}
+.bpt-clear:disabled { --c-line: rgba(143, 233, 255, 0.14); color: rgba(255, 255, 255, 0.35); cursor: default; }
+.bpt-clear.is-undo { --c-line: var(--bp-ink); --c-fill: #0b2a46; }
+.bpt-clear.is-undo::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, rgba(0, 229, 255, 0.85), rgba(0, 229, 255, 0.25));
+  transform-origin: left center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bpt-clear.is-undo::after { animation: bp-items-undo-run var(--undo-ms, 6s) linear forwards; }
+}
 .bpt-cage-wrap { flex: 1 1 auto; min-width: 0; display: flex; justify-content: flex-start; }
 /* Wider: a column left of the grid, the grid shifted right (owner: "grid can be moved right so the preview has room"). */
 @media (min-width: 520px) {
@@ -18288,6 +18327,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .bpt-compose__preview { width: 120px; height: 120px; }
   .bpt-compose__preview.is-big { width: 120px; height: 120px; }
   .bpt-compose__side .bpt-layer__brush { text-align: center; }
+  .bpt-clear { order: -1; width: auto; margin-left: 0; }
 }
 @media (max-width: 420px) {
   .bpt-reveal { flex-direction: column; align-items: stretch; }

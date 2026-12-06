@@ -5,7 +5,7 @@
  * asks.
  */
 import { describe, expect, it } from 'vitest'
-import { countLanes, countingLanes, laneNow, laneProofDone, laneRecord, laneSince, SLOW_PROOF_MS } from '../walkLaneStats'
+import { countLanes, countingLanes, laneNow, laneProofDone, laneRecord, laneSidestepDone, laneSince, SLOW_PROOF_MS } from '../walkLaneStats'
 import { taskRow } from '../diagCore'
 
 describe('WALK step stages for the diagnostics', () => {
@@ -85,5 +85,22 @@ describe('WALK step stages for the diagnostics', () => {
     laneRecord('look', 400)
     laneRecord('proof', 3)
     expect(taskRow(7, lanes.take())).toEqual([7, [['look', 1, 400, 400], ['proof', 1, 3, 3]]])
+  })
+
+  it('lists a step signed as a sidestep by its height, and a slow one apart from slow hops (ruling of 2026-12-06)', () => {
+    const lanes = countLanes()
+    lanes.take()
+    const at = laneNow()
+    laneProofDone({ mode: 'sidestep', elapsedMs: 700, lca: { x: 17, y: 1, z: 0 }, terrainK: 8 }, at)
+    laneProofDone({ mode: 'sidestep', elapsedMs: SLOW_PROOF_MS + 1, lca: { x: 0, y: 17, z: 0 }, terrainK: 8 }, at)
+    laneProofDone({ elapsedMs: 20, lca: { x: 3, y: 0, z: 0 }, terrainK: 8 }, at)
+    // A route's sidestep is counted on its own.
+    laneSidestepDone({ elapsedMs: 50, lca: { x: 13, y: 0, z: 0 } })
+    const t = lanes.take()
+    expect(t.get('proof:sidestep:h17')).toEqual({ n: 2, ms: 700 + SLOW_PROOF_MS + 1, max: SLOW_PROOF_MS + 1 })
+    expect(t.get('proof:sidestep:h13')).toEqual({ n: 1, ms: 50, max: 50 })
+    expect(t.get(`proof:slow:sidestep:h17:K8`)).toMatchObject({ n: 1 })
+    expect(t.has('proof:slow:h17:K8')).toBe(false)
+    expect(t.has('proof:sidestep:h3')).toBe(false)
   })
 })

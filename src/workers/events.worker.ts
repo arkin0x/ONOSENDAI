@@ -10,7 +10,7 @@
 import { answer, type EventDbRequest, type EventDbResponse } from '../lib/eventDb/ops'
 import { laneOf } from '../lib/eventDb/lanes'
 
-const queues: Record<'main' | 'background', Promise<unknown>> = { main: Promise.resolve(), background: Promise.resolve() }
+const queues: Record<'main' | 'background' | 'scan', Promise<unknown>> = { main: Promise.resolve(), background: Promise.resolve(), scan: Promise.resolve() }
 
 self.onmessage = (message: MessageEvent<EventDbRequest>): void => {
   const { call } = message.data

@@ -23,7 +23,10 @@ export const NAMING_PAGE = 500
  * queryAnyUnverified): keyStatusOn checks the signature of every event it
  * decides anything on, the ones that name or retire a key, and takes the
  * rest only for where the next page starts. A relay can always leave events
- * out, so an unchecked one there gives it no power it did not have.
+ * out, so an unchecked one there gives it no power it did not have. Of an
+ * action that names or retires no key, the asker may hand back only its id
+ * and created_at (lib/terrain/namingPageClient.ts reads the in-game pages so,
+ * in a worker): nothing else of it is read here.
  */
 export type AskRelay = (filter: Filter) => Promise<{ events: NostrEvent[]; trouble: unknown }>
 
@@ -411,10 +414,12 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     let usable = !!chain && chain.confirmedLength > 0 && chain.confirmedAt <= horizon
       && chain.tagged.every(({ event: e, checked }) => e.pubkey === author && e.kind === ACTION && (checked || verify(e)))
     // Once per spawn: nothing of the author's older than it on the relay. A chain before a respawn may hold namings
-    // the relay still gives, which this chain does not: then the pages are read, as ever.
+    // the relay still gives, which this chain does not: then the pages are read, as ever. Any action but the spawn
+    // counts: the asker may hand back an action that names no key as its id and time alone (AskRelay), and one forged
+    // only sends this check to the pages.
     if (chain && usable && !chain.spawnKnownFirst) {
       const older = await ask({ kinds: [ACTION], authors: [author], until: chain.spawnAt, limit: 2 })
-      usable = !older.trouble && !older.events.some((e) => e.id !== chain.spawnId && e.pubkey === author && e.kind === ACTION && verify(e))
+      usable = !older.trouble && !older.events.some((e) => e.id !== chain.spawnId)
       if (usable) more.noteFirstSpawn?.(chain.spawnId)
     }
     if (chain && usable) {

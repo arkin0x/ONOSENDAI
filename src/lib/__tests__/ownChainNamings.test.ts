@@ -18,6 +18,7 @@ import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import type { Filter } from 'nostr-tools/filter'
 import { CATCH_UP_OVERLAP_S, IN_GAME_KEY_CHECKS, KeyChecks, NAMING_PAGE, NAMING_PAGES, keyStatusOn, ownChainReader, type AskRelay, type AuthorWalk, type KeyHints, type OwnChain } from '../terrain/builderStatus'
 import { eventBytes } from '../slimEvent'
+import { isActionRead, thinAction } from '../terrain/namingPage'
 import type { NostrEvent } from '../events'
 
 const HEX = /^[0-9a-f]{64}$/
@@ -59,6 +60,12 @@ function relay(held: NostrEvent[], c: Count = counter(), cap = Infinity): AskRel
     for (const e of out) c.bytes += eventBytes(e)
     return { events: out, trouble: null }
   }
+}
+
+/** `ask` as the in-game viewer's asker hands its pages (lib/terrain/namingPageClient.ts askThinned): an action that names or retires no key as its id and time alone. */
+const thinned = (ask: AskRelay, author: string): AskRelay => async (f) => {
+  const r = await ask(f)
+  return isActionRead(f, author) ? { ...r, events: r.events.map((e) => thinAction(e, author)) } : r
 }
 
 /**
@@ -287,6 +294,48 @@ describe('moves the relay does not hold, another device, and short pages (review
     const hints = new Map([[late, T0 + 1_510 * 30]])
     const viaChain = await firstCheck(relay(held), author, [late], nowS, { chain: ownChainOf(chain) }, hints)
     expect(viaChain.out.get(late)).toBe('valid')
+  })
+})
+
+describe('next to the thinned pages (#1164: the in-game asker hands untagged actions as id and time)', () => {
+  it('the same statuses, namings and walk kept as the relay path, both through the thinned asker', async () => {
+    const s = scenario(3_000)
+    const keys = Object.values(s.k)
+    const viaRelay = await firstCheck(thinned(relay(s.held), s.author), s.author, keys, s.nowS)
+    const c = counter()
+    const viaChain = await firstCheck(thinned(relay(s.held, c), s.author), s.author, keys, s.nowS, { chain: ownChainOf(s.chain) })
+    expect(sortedEntries(viaChain.out)).toEqual(sortedEntries(viaRelay.out))
+    expect(sortedEntries(viaChain.named)).toEqual(sortedEntries(viaRelay.named))
+    expect(walkView(viaChain.walk)).toEqual(walkView(viaRelay.walk))
+    expect(fromNewest(c)).toHaveLength(0)
+  })
+
+  it('an older action handed back thinned (a chain before a respawn) still sends the check to the pages', async () => {
+    const s = scenario(1_200)
+    const oldK = key()
+    // Untagged: the thinned asker hands it back as its id and time alone.
+    const held = [fake(s.author, T0 - 900), fake(s.author, T0 - 600, [['builder', oldK]]), ...s.held]
+    const keys = [...Object.values(s.k), oldK]
+    const noted: string[] = []
+    const viaRelay = await firstCheck(thinned(relay(held), s.author), s.author, keys, s.nowS)
+    const c = counter()
+    const viaChain = await firstCheck(thinned(relay(held, c), s.author), s.author, keys, s.nowS, { chain: ownChainOf(s.chain), noteFirstSpawn: (id) => noted.push(id) })
+    expect(sortedEntries(viaChain.out)).toEqual(sortedEntries(viaRelay.out))
+    expect(fromNewest(c).length).toBeGreaterThan(1)
+    expect(noted).toHaveLength(0)
+  })
+
+  it('a naming since the confirmed move, and a local head ahead of the relay, through the thinned asker', async () => {
+    const author = getPublicKey(generateSecretKey())
+    const newKey = key()
+    const chain: NostrEvent[] = [spawnOf(author, T0)]
+    for (let i = 1; i < 1_000; i++) chain.push(fake(author, T0 + i * 30))
+    const confirmed = chain.length
+    const confirmedAt = chain[confirmed - 1].created_at
+    for (let i = 1; i <= 120; i++) chain.push(fake(author, confirmedAt + i * 30))
+    const held = [...chain.slice(0, confirmed), fake(author, confirmedAt + 20 * 60, [['builder', newKey]]), fake(author, confirmedAt + 21 * 60)]
+    const got = await firstCheck(thinned(relay(held), author), author, [newKey], confirmedAt + 2 * 3600, { chain: ownChainOf(chain, { confirmed }) })
+    expect(got.out.get(newKey)).toBe('valid')
   })
 })
 

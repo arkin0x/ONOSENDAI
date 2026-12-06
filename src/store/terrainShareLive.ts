@@ -11,13 +11,14 @@ import { setDefaultShareDeps, NEAR_GIBSONS, type ShareDeps } from './terrainShar
 import { useCyberspace } from './useCyberspace'
 import { useMutes } from './useMutes'
 import { usePresence } from './usePresence'
-import { CYBERSPACE_RELAY, publishOnceTo, queryAnyChecked, queryAnyUnverified } from '../lib/relay'
+import { CYBERSPACE_RELAY, publishOnceTo, queryAnyChecked } from '../lib/relay'
 import { followsOf } from '../lib/contacts'
 import { verifyOnce } from '../lib/verifiedSigs'
 import { keepAuthentic } from '../lib/sigCheck'
 import { LayerCache } from '../lib/terrain/layerCache'
 import { generateChunk } from '../lib/terrain/blocksClient'
 import { IN_GAME_KEY_CHECKS, KeyChecks, ownChainReader, type KeyHints } from '../lib/terrain/builderStatus'
+import { askThinned } from '../lib/terrain/namingPageClient'
 import { callEventDb } from '../lib/eventDb/client'
 import { rowsWanted } from '../lib/chainStore'
 import { CANONICAL_URL } from '../lib/canonicalHeld'
@@ -68,7 +69,8 @@ function keyStatus(author: string, keys: string[], hints?: KeyHints, skipped?: S
   // Your own chain's scan started with the first check of a read, whoever's: it is ready, or nearly, when your keys come up.
   ownChain.warm()
   // Not checked as they land: the lookup checks the signatures of the few actions that name or retire a key (AskRelay).
-  return keyChecks.status((filter) => queryAnyUnverified([CYBERSPACE_RELAY], filter), author, keys, hints, skipped)
+  // The author's actions are read in a worker, which hands back only those whole (lib/terrain/namingPageClient.ts).
+  return keyChecks.status(askThinned([CYBERSPACE_RELAY], author), author, keys, hints, skipped)
 }
 
 /** The canonical relay's answer; it throws when the relay could not be heard, so nothing is taken as "none" on a failure. */

@@ -1086,9 +1086,33 @@ describe('MINING\'s time in TERRAIN (owner, 2026-12-06: only in a surveyed or de
     const walkTo = (x: bigint): void => { useCyberspace.setState({ cursor: { x, y: HEAD.y, z: HEAD.z }, position: { x, y: HEAD.y, z: HEAD.z } }) }
     walkTo(HEAD.x + 32n)
     expect(T().active).toBe(true)
-    expect(terrainSession!.surveyedKeys.has(chunkKey(chunkOf(HEAD.x + 32n, HEAD.y, HEAD.z, HEAD.plane)))).toBe(false)
+    // Loaded round you and in cyberspace, but unsurveyed: no blocks of its own, not claimed, nobody's survey shown.
+    const next = chunkKey(chunkOf(HEAD.x + 32n, HEAD.y, HEAD.z, HEAD.plane))
+    const slot = terrainSession!.world.slotByKey(next)
+    expect(slot).toBeTruthy()
+    expect(slot!.inSpace).toBe(true)
+    expect(slot!.own).toBeFalsy()
+    expect(terrainSession!.surveyedKeys.has(next)).toBe(false)
+    expect(surveyedForYou(next)).toBe(false)
+    expect(hereSurveyedBy()).toBeNull()
     expect(terrainTimeOwner()).toBe('')
     walkTo(HEAD.x)
+    expect(terrainTimeOwner()).toBe(me())
+  })
+
+  it('never counts from a field that is not the one on screen (another plane, another identity)', async () => {
+    const { base } = await named(HEAD)
+    const key = chunkKey(base)
+    await readChunks([base])
+    await T().survey(key)
+    expect(terrainTimeOwner()).toBe(me())
+    const s = terrainSession!
+    s.plane = s.plane === 0 ? 1 : 0
+    expect(terrainTimeOwner()).toBe('')
+    s.plane = HEAD.plane
+    s.owner = 'b'.repeat(64)
+    expect(terrainTimeOwner()).toBe('')
+    s.owner = me()
     expect(terrainTimeOwner()).toBe(me())
   })
 })

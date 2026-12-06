@@ -15,7 +15,7 @@
 
 import { CYBERSPACE_RELAY, publishMany, queryChecked, relaySet } from '../lib/relay'
 import { useCyberspace } from './useCyberspace'
-import { hereSurveyedBy, useTerrain } from './useTerrain'
+import { hereSurveyedBy, terrainSession, useTerrain } from './useTerrain'
 import { terrainClock } from './terrainClock'
 import { tutorialRunFor } from './useTutorial'
 import { addTerrainTime, identityChanged, nudgeMining, schedule, setMiningDeps, type MiningDeps } from './miningStats'
@@ -33,11 +33,17 @@ const visible = (): boolean => typeof document === 'undefined' || document.visib
 /**
  * Who time in TERRAIN counts for now: the identity on screen while TERRAIN is
  * on, the tab is on screen and you stand in a chunk surveyed or developed for
- * you; '' otherwise.
+ * you; '' otherwise. The field loaded must be the one on screen (its identity
+ * and plane): just after a switch the old field still answers for a moment,
+ * and its chunks never count for the new identity.
  */
 export function terrainTimeOwner(): string {
   if (!useTerrain.getState().active || !visible()) return ''
-  return hereSurveyedBy() ? useCyberspace.getState().identity.pubkey : ''
+  const cs = useCyberspace.getState()
+  const me = cs.identity.pubkey
+  const s = terrainSession
+  if (!me || !s || s.owner !== me || s.plane !== cs.plane) return ''
+  return hereSurveyedBy(s) ? me : ''
 }
 
 let started = false
@@ -67,8 +73,14 @@ export function startMiningStats(): void {
   // Time in TERRAIN, on screen, in a surveyed or developed chunk.
   const { tick, sample } = terrainClock({ now: () => Date.now(), counting: terrainTimeOwner, add: addTerrainTime })
   setInterval(tick, TICK_MS)
-  setInterval(sample, SAMPLE_MS)
-  useTerrain.subscribe((t, prev) => { if (t.active !== prev.active) tick() })
+  // The look for a crossing runs only while TERRAIN is open.
+  let sampling: ReturnType<typeof setInterval> | undefined
+  const sampleWhile = (on: boolean): void => {
+    if (on && sampling === undefined) sampling = setInterval(sample, SAMPLE_MS)
+    else if (!on && sampling !== undefined) { clearInterval(sampling); sampling = undefined }
+  }
+  sampleWhile(useTerrain.getState().active)
+  useTerrain.subscribe((t, prev) => { if (t.active !== prev.active) { tick(); sampleWhile(t.active) } })
 
   useCyberspace.subscribe((s, prev) => {
     if (s.identity.pubkey !== prev.identity.pubkey) { tick(); identityChanged() }

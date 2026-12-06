@@ -236,7 +236,9 @@ function Compose(): JSX.Element {
         <div className={`bpt-compose__side${big ? ' has-big' : ''}`}>
           {preview
             ? <button type="button" className={`bpt-compose__preview${big ? ' is-big' : ''}`} onClick={() => setBig((b) => !b)} aria-label={big ? 'Make the preview small' : 'Make the preview bigger'} aria-pressed={big}><BlueprintModel view={preview} size={200} /></button>
-            : <span className="bpt-compose__preview is-empty" aria-hidden />}
+            // The empty slot keeps the size chosen (big or not), so the row never shrinks when the grid empties: CLEAR
+            // ALL's UNDO stays under the finger that cleared.
+            : <span className={`bpt-compose__preview is-empty${big ? ' is-big' : ''}`} aria-hidden />}
           <span className="bpt-layer__brush">{st.brush ? blockName(st.brush) : 'Erase'}</span>
           <ClearAll />
         </div>

@@ -205,7 +205,7 @@ import {
   formatWait,
 } from '../lib/cloud'
 import { nextStep, planSummary, type Ceilings, type PlanStep, type PlanSummary } from '../lib/movePlan'
-import { walkHopCeiling, walkStepKind } from '../lib/walkSidestep'
+import { stepHeight, walkCeilings, walkHopCeiling, walkStepKind } from '../lib/walkSidestep'
 import { computeEnterProof } from '../lib/hyperspace/enter'
 import { addRecentView } from '../lib/viewAt'
 import { personalList } from './personalLists'
@@ -6357,10 +6357,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // step is this machine's whenever it has one; HOSAKA's caps enter only
     // at a boundary this machine cannot cross (nextActionFor makes the same
     // choice). Only a step nobody can take is refused here.
-    // WALK plans with its own hop ceiling, and HOSAKA only where this machine
-    // cannot cross at all (no offload height): a walk never pays, so a wall
-    // it can sidestep is never handed to HOSAKA's hop.
-    const ceilings: Ceilings = walk ? { ...cloudCeilings(), hop: ceiling, offloadFrom: undefined } : cloudCeilings()
+    // WALK plans with its own hop ceiling. The walls from h13 up to this
+    // machine's own hop ceiling were WALK hops and sidestep now (the ruling);
+    // a wall above that ceiling keeps its old stop: the profile's offload
+    // height, never below one above the machine's ceiling, so under LOOT or
+    // TIME the walk stops there (WALK_NEEDS_HOSAKA_MESSAGE) and HOP offers the
+    // paid hop that leaves the key, exactly as before.
+    const ceilings: Ceilings = walk ? walkCeilings(cloudCeilings(), ceiling) : cloudCeilings()
     const step = nextStep(position, cursor, ceilings)
     if (!step) return
     if (step.source === 'infeasible') {
@@ -6797,7 +6800,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (!still) {
       // A hop above WALK's ceiling is a sidestep when one sidestep is the whole step, else a route (lib/walkSidestep.ts).
       const step = walkStepKind(from, to, s.plane, walkCeiling(), recommendedSidestepHeight())
-      if (step === 'route') return 'serial'
+      // Above this machine's own hop ceiling the commit's planner decides, as before (it may stop for HOSAKA).
+      if (step === 'route' || stepHeight(from, to) > Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight())) return 'serial'
       kind = step
       if (movementCapabilityIssue(kind, from, to, s.plane)) return 'serial'
     }

@@ -102,9 +102,8 @@ export function laneProofDone(done: LaneProofDone, askedAt: number, now: number 
   const h = Math.max(done.lca.x, done.lca.y, done.lca.z)
   laneRecord('proof:h', h)
   laneRecord('proof:K', done.terrainK)
-  const side = done.mode === 'sidestep' ? 'sidestep:' : ''
-  if (side) laneSidestepDone(done)
-  if (done.elapsedMs >= SLOW_PROOF_MS) laneRecord(`proof:slow:${side}h${h}:K${done.terrainK}`, done.elapsedMs)
+  if (done.mode === 'sidestep') laneSidestepDone(done)
+  else if (done.elapsedMs >= SLOW_PROOF_MS) laneRecord(`proof:slow:h${h}:K${done.terrainK}`, done.elapsedMs)
   if (done.startedAt === undefined || !Number.isFinite(done.startedAt)) return
   // Both clocks as times since the epoch: the worker's time origin is its own.
   const origin = performance.timeOrigin
@@ -115,9 +114,12 @@ export function laneProofDone(done: LaneProofDone, askedAt: number, now: number 
 /**
  * A WALK step signed as a sidestep: its worker time under proof:sidestep:hH.
  * The lanes count it through laneProofDone; a route's sidestep (several
- * events, store/useCyberspace.ts finishProof) is counted here directly.
+ * events, store/useCyberspace.ts finishProof) is counted here directly. A
+ * slow one is listed as proof:slow:sidestep:hH:KK either way.
  */
-export function laneSidestepDone(done: Pick<LaneProofDone, 'elapsedMs' | 'lca'>): void {
+export function laneSidestepDone(done: Pick<LaneProofDone, 'elapsedMs' | 'lca' | 'terrainK'>): void {
   if (!stats) return
-  laneRecord(`proof:sidestep:h${Math.max(done.lca.x, done.lca.y, done.lca.z)}`, done.elapsedMs)
+  const h = Math.max(done.lca.x, done.lca.y, done.lca.z)
+  laneRecord(`proof:sidestep:h${h}`, done.elapsedMs)
+  if (done.elapsedMs >= SLOW_PROOF_MS) laneRecord(`proof:slow:sidestep:h${h}:K${done.terrainK}`, done.elapsedMs)
 }

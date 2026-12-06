@@ -15,6 +15,9 @@
  * | taller, and longer than 1 gibson on some axis | a route, the old way (lib/movePlan.ts with the hop ceiling at WALK_HOP_MAX): hops up to the wall, the sidestep, hops on |
  *
  * HOP, hyperjump and every other move are unchanged: they keep full proofs.
+ * So is a wall above this machine's own hop ceiling: it was never a WALK hop,
+ * and under LOOT or TIME the walk still stops there for HOP to offer the paid
+ * hop that leaves the key (walkCeilings).
  *
  * What a sidestep does not leave behind (spec 6.12): the key of the box the
  * hop would have crossed, and under the LOOT profile the destination cubes
@@ -25,6 +28,7 @@
 
 import { findLcaHeight, terrainK, TEMPORAL_MAX_COMPUTE_HEIGHT, type Plane } from 'cyberspace-core'
 import { isSpecSidestepMove } from './movePlan'
+import type { Ceilings } from './movePlan'
 import type { Position } from './space'
 
 /** The tallest hop WALK signs: the passive scan's ceiling (store/useShards.ts SCAN_MAX_HEIGHT, lib/scanCube.ts SCAN_MIN_HEIGHT). */
@@ -58,4 +62,15 @@ export function walkStepKind(from: Position, to: Position, plane: Plane, hopCeil
 /** Whether a WALK segment from `from` to `to` stays one hop WALK signs: false once it would cross a line above WALK_HOP_MAX. */
 export function withinWalkHop(from: Position, to: Position): boolean {
   return stepHeight(from, to) <= WALK_HOP_MAX
+}
+
+/**
+ * The route ceilings a WALK step plans with: the hop ceiling at WALK's
+ * (walkHopCeiling), and the profile's offload height kept, but never below
+ * one above this machine's own hop ceiling. The walls the ruling turned into
+ * sidesteps (h13 up to the machine's ceiling) are never handed to HOSAKA;
+ * the walls above it stop the walk as they always did.
+ */
+export function walkCeilings(c: Ceilings, walkHop: number): Ceilings {
+  return { ...c, hop: walkHop, offloadFrom: Math.max(c.offloadFrom ?? Infinity, c.hop + 1) }
 }

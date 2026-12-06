@@ -95,12 +95,15 @@ describe('WALK step stages for the diagnostics', () => {
     laneProofDone({ mode: 'sidestep', elapsedMs: SLOW_PROOF_MS + 1, lca: { x: 0, y: 17, z: 0 }, terrainK: 8 }, at)
     laneProofDone({ elapsedMs: 20, lca: { x: 3, y: 0, z: 0 }, terrainK: 8 }, at)
     // A route's sidestep is counted on its own.
-    laneSidestepDone({ elapsedMs: 50, lca: { x: 13, y: 0, z: 0 } })
+    laneSidestepDone({ elapsedMs: 50, lca: { x: 13, y: 0, z: 0 }, terrainK: 8 })
+    laneSidestepDone({ elapsedMs: SLOW_PROOF_MS, lca: { x: 14, y: 0, z: 0 }, terrainK: 6 })
     const t = lanes.take()
     expect(t.get('proof:sidestep:h17')).toEqual({ n: 2, ms: 700 + SLOW_PROOF_MS + 1, max: SLOW_PROOF_MS + 1 })
     expect(t.get('proof:sidestep:h13')).toEqual({ n: 1, ms: 50, max: 50 })
     expect(t.get(`proof:slow:sidestep:h17:K8`)).toMatchObject({ n: 1 })
     expect(t.has('proof:slow:h17:K8')).toBe(false)
     expect(t.has('proof:sidestep:h3')).toBe(false)
+    // A route's slow sidestep is listed apart too.
+    expect(t.get('proof:slow:sidestep:h14:K6')).toMatchObject({ n: 1 })
   })
 })

@@ -37,11 +37,14 @@ vi.mock('../../lib/workers', () => ({
   cancelProof: vi.fn(),
   setProofHandler: vi.fn(),
 }))
+/** This machine's hop ceiling: h20 unless a test lowers it. It sidesteps to h30. WALK still stops its hops at h12. */
+const machine = vi.hoisted(() => ({ hop: 20 }))
 vi.mock('../../lib/calibration', async (orig) => {
   const mod = await orig<typeof import('../../lib/calibration')>()
-  // A machine that hops to h20 and sidesteps to h30: WALK still stops its hops at h12.
-  return { ...mod, recommendedHopHeight: () => 20, recommendedSidestepHeight: () => 30 }
+  return { ...mod, recommendedHopHeight: () => machine.hop, recommendedSidestepHeight: () => 30 }
 })
+// No HOSAKA call, nor any other, leaves the test.
+vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('no network in tests') }))
 vi.mock('../../lib/relay', async (orig) => {
   const mod = await orig<typeof import('../../lib/relay')>()
   const { offlineRelay } = await import('../../test/offlineRelay')
@@ -56,7 +59,8 @@ vi.mock('../../lib/relay', async (orig) => {
 })
 
 import { coordToXyz, findLcaHeight, hexToCoord, verifyHopLevel1 } from 'cyberspace-core'
-import { useCyberspace } from '../useCyberspace'
+import { useCyberspace, WALK_NEEDS_HOSAKA_MESSAGE } from '../useCyberspace'
+import type { HosakaLimits } from '../../lib/hosaka'
 import { useWalk } from '../useWalk'
 import { useCalibration } from '../../lib/calibration'
 import { buildChain, positionHex, type NostrEvent } from '../../lib/events'
@@ -141,6 +145,7 @@ describe('WALK sidesteps above h12', () => {
   let right: { axis: 'x' | 'y' | 'z'; dir: 1n | -1n }
 
   beforeEach(async () => {
+    machine.hop = 20
     posted.length = 0
     useWalk.getState().exit()
     useCyberspace.setState({ cloudPrefs: { ...S().cloudPrefs, mode: 'off' }, scaleExp: 0 })
@@ -233,5 +238,77 @@ describe('WALK sidesteps above h12', () => {
     await vi.waitFor(() => expect(posted).toHaveLength(1))
     expect(posted[0]).toMatchObject({ mode: 'hop', to: across, maxComputeHeight: 20 })
     S().cancel()
+  })
+
+  describe('a wall above this machine\'s own hop ceiling keeps its old stop under LOOT (never a WALK hop)', () => {
+    const LIMITS: HosakaLimits = { max_hop_height: 25, max_sidestep_height: 29, hop_min_msats: 1000, deposit_min_msats: 1000, deposit_max_msats: 5e9, invoice_ttl_seconds: 3600, hop_proof_version: 2, hop_paused: false, hop_paused_reason: null }
+    /** HOSAKA on under LOOT, its caps known, and this machine's hop ceiling at h14. */
+    function lootAt14(): void {
+      machine.hop = 14
+      useCyberspace.setState({
+        cloud: { ...S().cloud, limits: LIMITS, status: 'idle', job: null, message: null, balance: null },
+        cloudPrefs: { mode: 'auto', autoMaxSats: 100, apiUrl: 'http://fake', profile: 'loot' },
+      })
+    }
+
+    it('lane path: a 1-gibson step across h15 stops with the HOSAKA words, nothing proved', async () => {
+      const wall = wallLeaf(S().position, right.axis, right.dir, 15)
+      await hopTo(wall)
+      lootAt14()
+      useWalk.getState().enter()
+      useWalk.getState().press('right')
+      useWalk.getState().settle()
+      await vi.waitFor(() => expect(S().proof.message).toBe(WALK_NEEDS_HOSAKA_MESSAGE), { timeout: 5000 })
+      expect(posted).toHaveLength(0)
+      expect(S().events).toHaveLength(2)
+    })
+
+    it('route path: a 4-gibson step across h15 stops the same way', async () => {
+      const wall = wallLeaf(S().position, right.axis, right.dir, 15)
+      await hopTo({ ...wall, [right.axis]: wall[right.axis] - right.dir })
+      lootAt14()
+      useCyberspace.setState({ scaleExp: 2 })
+      useWalk.getState().enter()
+      useWalk.getState().press('right')
+      useWalk.getState().settle()
+      await vi.waitFor(() => expect(S().proof.message).toBe(WALK_NEEDS_HOSAKA_MESSAGE), { timeout: 5000 })
+      expect(posted).toHaveLength(0)
+      useCyberspace.setState({ scaleExp: 0 })
+    })
+
+    it('a wall between h13 and the machine\'s ceiling still sidesteps under LOOT', async () => {
+      const wall = wallLeaf(S().position, right.axis, right.dir, 13)
+      await hopTo(wall)
+      lootAt14()
+      useWalk.getState().enter()
+      useWalk.getState().press('right')
+      useWalk.getState().settle()
+      await answer(1, 3)
+      expect(posted[0].mode).toBe('sidestep')
+      expect(tag(S().events[2], 'A')).toBe('sidestep')
+      expect(chainChecks(S().events)).toEqual([])
+    })
+
+    it('the route path also sidesteps a wall between h13 and the ceiling under LOOT', async () => {
+      const wall = wallLeaf(S().position, right.axis, right.dir, 13)
+      await hopTo({ ...wall, [right.axis]: wall[right.axis] - right.dir })
+      lootAt14()
+      useCyberspace.setState({ scaleExp: 2 })
+      useWalk.getState().enter()
+      useWalk.getState().press('right')
+      useWalk.getState().settle()
+      // hop to the wall, the sidestep, hops on: each its own event.
+      await vi.waitFor(() => expect(posted.length).toBeGreaterThan(0), { timeout: 5000 })
+      const modes: string[] = []
+      for (let i = 0; i < 3; i++) {
+        await vi.waitFor(() => expect(posted.length).toBeGreaterThan(i), { timeout: 5000 })
+        modes.push(posted[i].mode)
+        await S().applyProofMessage(done(posted[i]))
+      }
+      expect(modes).toEqual(['hop', 'sidestep', 'hop'])
+      await vi.waitFor(() => expect(S().events).toHaveLength(5), { timeout: 5000 })
+      expect(chainChecks(S().events)).toEqual([])
+      useCyberspace.setState({ scaleExp: 0 })
+    })
   })
 })

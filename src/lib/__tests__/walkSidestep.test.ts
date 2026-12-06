@@ -4,9 +4,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import { findLcaHeight } from 'cyberspace-core'
-import { WALK_HOP_MAX, walkHopCeiling, walkStepKind, withinWalkHop } from '../walkSidestep'
+import { WALK_HOP_MAX, walkCeilings, walkHopCeiling, walkStepKind, withinWalkHop } from '../walkSidestep'
 import { SCAN_MIN_HEIGHT } from '../scanCube'
-import { buildMovePlan } from '../movePlan'
+import { buildMovePlan, nextStep } from '../movePlan'
 
 /** The leaf touching the wall at height h, going up, in the block at `base`. */
 const wallAt = (base: bigint, h: number): bigint => base + (1n << BigInt(h - 1)) - 1n
@@ -56,5 +56,21 @@ describe('WALK step kind', () => {
     const w = wallAt(1n << 40n, 13)
     expect(withinWalkHop(at(w - 100n), at(w))).toBe(true)
     expect(withinWalkHop(at(w - 100n), at(w + 1n))).toBe(false)
+  })
+
+  it('keeps the old stop above this machine\'s hop ceiling: LOOT and TIME hand that wall to HOSAKA, COST never', () => {
+    const w15 = wallAt(1n << 40n, 15)
+    const w13 = wallAt(1n << 40n, 13)
+    const loot = { hop: 14, sidestep: 30, cloudHop: 25, cloudSidestep: 29, offloadFrom: 15 }
+    const time = { ...loot, offloadFrom: 13 }
+    const cost = { ...loot, offloadFrom: Infinity }
+    for (const c of [loot, time]) {
+      const wc = walkCeilings(c, 12)
+      expect(wc).toMatchObject({ hop: 12, offloadFrom: 15 })
+      expect(nextStep(at(w15), at(w15 + 1n), wc)?.source).toBe('cloud')
+      expect(nextStep(at(w13), at(w13 + 1n), wc)).toMatchObject({ kind: 'sidestep', source: 'local' })
+    }
+    const wc = walkCeilings(cost, 12)
+    expect(nextStep(at(w15), at(w15 + 1n), wc)).toMatchObject({ kind: 'sidestep', source: 'local' })
   })
 })

@@ -7,7 +7,9 @@
  *   whole device pixel, one pitch from the next, so its grid lines are crisp;
  *   the +X and +Z labels and the black sun stand clear of it;
  * - the compose step: USE THIS (at the top) and the preview are both on
- *   screen without scrolling at every size (owner, 2026-11-27);
+ *   screen without scrolling at every size (owner, 2026-11-27); CLEAR ALL,
+ *   its UNDO and the grid never move through a clear and a restore, with the
+ *   big preview off and on;
  * - the landing list (BUILD > BLUEPRINT): CREATE NEW and every DEPLOY are on
  *   the page, nothing wider than the screen;
  * - the prize step: no folder-edit control is there; tiles never overlap each
@@ -31,6 +33,8 @@ const SIZES = [
   { name: '375 dpr1', w: 375, h: 812, dpr: 1, touch: true },
   { name: '375 dpr2', w: 375, h: 812, dpr: 2, touch: true },
   { name: '375 dpr3', w: 375, h: 812, dpr: 3, touch: true },
+  // An iPhone's width, where the compose step's preview row is tightest with the big preview on.
+  { name: '390 dpr3', w: 390, h: 844, dpr: 3, touch: true },
   // A common Android width: three prize tiles to a row.
   { name: '412 dpr2', w: 412, h: 915, dpr: 2, touch: true },
   { name: '430 dpr3', w: 430, h: 932, dpr: 3, touch: true },
@@ -113,6 +117,31 @@ for (const size of SIZES.filter((s) => !process.env.ONLY || s.name.includes(proc
     const b = { left: cage.box[0], top: cage.box[1], right: cage.box[2], bottom: cage.box[3] }
     for (const k of ['x', 'z', 'sun']) if (cage[k] && overlap(cage[k], b)) problems.push(`${size.name}: ${k} overlaps the cage`)
   }
+  // CLEAR ALL and its UNDO stay in one place, the grid with them, through a clear and a restore, with the big preview
+  // off and on (owner: no layout jumps; the empty preview keeps its size). Pressed in the page, so nothing scrolls.
+  for (const big of [false, true]) {
+    const at = () => page.evaluate(() => {
+      const r = (q) => { const e = document.querySelector(q)?.getBoundingClientRect(); return e ? [e.left, e.top, e.width, e.height] : null }
+      return { btn: r('.bpt-clear'), cage: r('.bpt-cage'), words: document.querySelector('.bpt-clear')?.textContent?.trim() }
+    })
+    const press = async () => { await page.evaluate(() => document.querySelector('.bpt-clear')?.click()); await page.waitForTimeout(500) }
+    const count = () => page.evaluate(async () => (await import('/src/store/useBlueprintTool.ts')).useBlueprintTool.getState().cage.filter((v) => v).length)
+    if (big !== await page.evaluate(() => !!document.querySelector('.bpt-compose__preview.is-big'))) { await page.evaluate(() => document.querySelector('button.bpt-compose__preview')?.click()); await page.waitForTimeout(400) }
+    const was = await count()
+    const before = await at()
+    await press()
+    const during = await at()
+    const cleared = await count()
+    await press()
+    const after = await at()
+    const tag = `${size.name}${big ? ' (big preview)' : ''}`
+    if (before.words !== 'CLEAR ALL' || during.words !== 'UNDO' || after.words !== 'CLEAR ALL') problems.push(`${tag}: CLEAR ALL / UNDO / CLEAR ALL read ${before.words} / ${during.words} / ${after.words}`)
+    if (cleared !== 0 || (await count()) !== was) problems.push(`${tag}: CLEAR ALL left ${cleared} blocks, UNDO brought back ${await count()} of ${was}`)
+    for (const [k, b] of [['during UNDO', during], ['after the restore', after]]) {
+      for (const q of ['btn', 'cage']) if (!before[q] || !b[q] || before[q].some((v, i) => Math.abs(v - b[q][i]) > 0.5)) problems.push(`${tag}: ${q === 'btn' ? 'CLEAR ALL' : 'the grid'} moved ${k}: ${JSON.stringify(before[q])} then ${JSON.stringify(b[q])}`)
+    }
+  }
+  if (await page.evaluate(() => !!document.querySelector('.bpt-compose__preview.is-big'))) await page.evaluate(() => document.querySelector('button.bpt-compose__preview')?.click())
   // The prize step, with folders and tiles.
   await page.evaluate(async () => {
     const T = (await import('/src/store/useBlueprintTool.ts')).useBlueprintTool

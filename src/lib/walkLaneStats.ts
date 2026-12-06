@@ -24,6 +24,7 @@
  * | check | the look at this device's saved chain before a proof (headCheckedHere) | its answer |
  * | turn | a proved step ready for its look at the relays | the step before it done with its own look (one at a time) |
  * | look | its look at the relays (confirmHead) | the answer |
+ * | look:why | (not a time) why a look asked the relays or not, by standingHead's reason: holds, first-look, moves-not-in-hand, pinned-not-current>holds and so on | n looks |
  * | sign | the signer asked | the signature back |
  * | wait | the step proved | the step on your chain |
  * | commit | a save of the chain asked of the store's worker | its answer |

@@ -407,6 +407,8 @@ function SealStep(): JSX.Element {
       const card = useBlueprints.getState().addMade({ lookup: made.lookup, record: made.record as NostrEvent, secret: makerSecret(a, made.key), prizeKind: 'sno' })
       // LIVE, the record goes to the relays too, so a smash anywhere finds it.
       const went = await publishRecord(made.record, useCyberspace.getState().live)
+      // Kept on the card, so its DELETE can say whether this is the only copy (BlueprintsModal blueprintDeleteWarning).
+      useBlueprints.getState().markPublished(card.rowKey, went === 'sent')
       st.set({ sealing: false })
       useToast.getState().show({ label: 'BLUEPRINT', meta: SEALED_WORDS[went], mark: 'build', ms: BRIEF_TOAST_MS })
       // Back to the list, the new one first and marked NEW, so DEPLOY is one tap away (owner, 2026-11-27).

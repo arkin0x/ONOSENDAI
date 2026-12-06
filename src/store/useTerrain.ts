@@ -50,6 +50,7 @@ import { create } from 'zustand'
 import { useCyberspace, type CyberspaceState } from './useCyberspace'
 import { airPlacing, hintAirOff } from './airSwitch'
 import { useShards } from './useShards'
+import { setCardSlots } from './useBlueprints'
 import { useWalk } from './useWalk'
 import { useBlueprintTool } from './useBlueprintTool'
 import { walkLookDirection } from './walkFluid'
@@ -69,7 +70,7 @@ import {
   COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, QUARRY_ID, carriedInto, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeHint, writeInventory, writeOps, writeSurveyed,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
-import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
+import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted } from '../lib/blueprint/devGrant'
 import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
@@ -221,6 +222,20 @@ export interface TerrainState {
   toSlot: (entry: HeldEntry, slot?: number) => boolean
   /** EMPTY SLOT: slot `i` holds nothing; the thing stays where it is kept. */
   emptySlot: (i: number) => void
+  /**
+   * A thing gone from where it was kept (a blueprint deleted from ARCHIVED):
+   * the slot of `owner`'s hotbar pointing at it empties, nothing else. Slots
+   * are per device and per identity, so another identity's bar is never
+   * touched. Returns the slot it was in, or -1; a field still loading empties
+   * it once its saved hotbar is read.
+   */
+  forgetHeld: (entry: Pick<HeldEntry, 'kind' | 'id'>, owner: string) => number
+  /**
+   * UNDO of forgetHeld: an emptying still waiting for the field is called
+   * off, and `entry` goes back in slot `at` of `owner`'s hotbar (-1: none),
+   * only while that slot still holds nothing. The chosen slot stays as it is.
+   */
+  putBackHeld: (entry: HeldEntry, at: number, owner: string) => boolean
   /** MOVE: slot `from`'s thing to slot `to`, `to`'s back to `from`. */
   moveSlot: (from: number, to: number) => void
   /** The Compiler is yours: made the first time, it joins the bar in slot 1; made again while off the bar, it takes the first empty slot (made from its recipe: lib/blueprint/smash.ts). */
@@ -778,6 +793,32 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (next !== inv) saveInventory(next)
   },
 
+  forgetHeld: (entry, owner) => {
+    const s = terrainSession
+    if (!s || s.owner !== owner) return -1
+    const key = forgetKey(entry, owner)
+    if (!fieldLoaded(s)) {
+      // Emptied once the saved hotbar is read, unless UNDO calls it off first (putBackHeld).
+      forgetting.add(key)
+      void s.ready.then(() => { if (forgetting.delete(key) && terrainSession === s && fieldLoaded(s)) emptyWhere(entry) })
+      return -1
+    }
+    forgetting.delete(key)
+    return emptyWhere(entry)
+  },
+
+  putBackHeld: (entry, at, owner) => {
+    forgetting.delete(forgetKey(entry, owner))
+    const s = terrainSession
+    if (at < 0 || !s || s.owner !== owner || !fieldLoaded(s) || slotsFromNewer(owner)) return false
+    const inv = get().inventory
+    if (!slotEmpty(inv, at) || slotOf(inv, entry) >= 0) return false
+    const next = withHeld(inv, entry, at)
+    if (next === inv) return false
+    saveInventory({ ...next, slot: inv.slot })
+    return true
+  },
+
   moveSlot: (from, to) => {
     if (!fieldLoaded(terrainSession)) return
     const inv = get().inventory
@@ -974,6 +1015,20 @@ function recordMany(s: TerrainSession, changes: readonly Change[]): void {
 function count(what: keyof TerrainState['tally']): void {
   const t = useTerrain.getState().tally
   useTerrain.setState({ tally: { ...t, [what]: t[what] + 1 } })
+}
+
+/** Emptyings waiting for a loading field's saved hotbar (forgetHeld), by owner and entry: UNDO deletes its own. */
+const forgetting = new Set<string>()
+const forgetKey = (e: Pick<HeldEntry, 'kind' | 'id'>, owner: string): string => `${owner}|${e.kind}:${e.id}`
+
+/** The slot pointing at `entry` emptied (nothing else changes): the slot it was in, or -1. */
+function emptyWhere(entry: Pick<HeldEntry, 'kind' | 'id'>): number {
+  const inv = useTerrain.getState().inventory
+  const at = slotOf(inv, entry)
+  if (at < 0) return -1
+  const next = emptiedSlot(inv, at)
+  if (next !== inv) saveInventory(next)
+  return at
 }
 
 function saveInventory(given: Inventory): void {
@@ -1631,6 +1686,13 @@ export const terrainShareHost: Parameters<typeof connectShareHost>[0] & object =
   },
 }
 connectShareHost(terrainShareHost)
+
+// A blueprint deleted from ARCHIVED leaves the bar (store/useBlueprints.ts remove); its UNDO puts it back in the
+// same slot while that slot still holds nothing. Only the identity's own bar, on this device.
+setCardSlots({
+  forget: (id, owner) => useTerrain.getState().forgetHeld({ kind: 'blueprint', id }, owner),
+  putBack: (id, name, at, owner) => useTerrain.getState().putBackHeld(name ? { kind: 'blueprint', id, name } : { kind: 'blueprint', id }, at, owner),
+})
 
 // Development only: the field, for browser probes (never in a production build).
 if (import.meta.env.DEV && typeof window !== 'undefined') {

@@ -182,6 +182,44 @@ describe('the naming walk, read thinned, comes to the same', () => {
   })
 })
 
+describe('what is kept whole is what the walk decides on', () => {
+  it('namingPage.ts\'s test is builderStatus.ts\'s, word for word, for the same kind', async () => {
+    const fs = await import('node:fs')
+    const path = await import('node:path')
+    const read = (f: string): string => fs.readFileSync(path.resolve(__dirname, '../terrain', f), 'utf8')
+    const body = (src: string): string => /function namesOrRetires\(e: NostrEvent\): boolean \{\n([^]*?)\n\}/.exec(src)![1]
+    const kind = (src: string): string => /^const ACTION = (\d+)$/m.exec(src)![1]
+    expect(body(read('namingPage.ts'))).toBe(body(read('builderStatus.ts')))
+    expect(kind(read('namingPage.ts'))).toBe(kind(read('builderStatus.ts')))
+    expect(kind(read('namingPage.ts'))).toBe('3333')
+    // builderStatus.ts's walk takes an action only by the author, of that kind, naming or retiring a key (`own`).
+    expect(read('builderStatus.ts')).toContain('if (e.pubkey === author && e.kind === ACTION && namesOrRetires(e) && verify(e)) kept.push(slim(e))')
+  })
+
+  it('kept whole: by the author, a movement action, with a builder or builder-retire tag; anything else only as id and time', () => {
+    const author = 'a'.repeat(64)
+    const base = { id: 'e'.repeat(64), pubkey: author, created_at: T0, kind: 3333, content: '', sig: 'f'.repeat(128) }
+    const cases: Array<[string, unknown, boolean]> = [
+      ['a naming', { ...base, tags: [['A', 'hop'], ['builder', 'k']] }, true],
+      ['a retirement', { ...base, tags: [['builder-retire', 'k'], ['R', 'k']] }, true],
+      ['an `all`', { ...base, tags: [['builder-retire', 'all']] }, true],
+      ['a bare tag name', { ...base, tags: [['builder']] }, true],
+      ['an R tag alone', { ...base, tags: [['R', 'k']] }, false],
+      ['a near name', { ...base, tags: [['builders', 'k'], ['Builder', 'k']] }, false],
+      ['no tags', { ...base, tags: [] }, false],
+      ['tags not a list', { ...base, tags: 'builder' }, false],
+      ['a tag not a list', { ...base, tags: ['builder', 'k'] }, false],
+      ['someone else\'s', { ...base, pubkey: 'b'.repeat(64), tags: [['builder', 'k']] }, false],
+      ['another kind', { ...base, kind: 1, tags: [['builder', 'k']] }, false],
+    ]
+    for (const [what, e, whole] of cases) {
+      const got = thinAction(e as NostrEvent, author)
+      expect([what, got === e]).toEqual([what, whole])
+      if (!whole) expect([what, got]).toEqual([what, { id: base.id, created_at: T0 }])
+    }
+  })
+})
+
 describe('the page in the worker', () => {
   /** The real worker's onmessage, loaded once with a stand-in `self`. */
   let workerOnMessage: (m: { data: NamingPageRequest }) => void
@@ -199,16 +237,18 @@ describe('the page in the worker', () => {
     vi.useRealTimers()
   })
   /** A Worker that runs workers/namingPage.worker.ts in this thread, a turn later (or never, or failing), through a structured clone as postMessage does. */
-  function runsTheWorker(log: string[], mode: 'answers' | 'silent' | 'fails' = 'answers'): void {
+  function runsTheWorker(log: string[], mode: 'answers' | 'silent' | 'fails' | 'unreadable' = 'answers'): void {
     ;(globalThis as { Worker?: unknown }).Worker = class {
       onmessage: ((m: { data: NamingPageResponse }) => void) | null = null
       onerror: (() => void) | null = null
+      onmessageerror: (() => void) | null = null
       constructor() { log.push('made') }
       postMessage(request: NamingPageRequest): void {
         log.push(`asked ${request.frames.flat().length}`)
         if (mode === 'silent') return
         setTimeout(() => {
           if (mode === 'fails') { this.onerror?.(); return }
+          if (mode === 'unreadable') { this.onmessageerror?.(); return }
           reply = (a) => this.onmessage?.({ data: structuredClone(a) })
           workerOnMessage({ data: structuredClone(request) })
         }, 0)
@@ -235,10 +275,15 @@ describe('the page in the worker', () => {
     expect(expected.filter((e) => !e.sig).every((e) => Object.keys(e).join() === 'id,created_at')).toBe(true)
   })
 
-  it('a worker that fails, or never answers, is read on this thread instead; an idle one is ended', async () => {
+  it('a worker that fails, sends an answer that cannot be read, or never answers, is read on this thread instead; an idle one is ended', async () => {
     const log: string[] = []
     runsTheWorker(log, 'fails')
     expect(await thinOffThread([frames], filter, author)).toEqual([expected])
+    expect(log).toEqual(['made', 'asked 50', 'ended'])
+    const unreadable: string[] = []
+    runsTheWorker(unreadable, 'unreadable')
+    expect(await thinOffThread([frames], filter, author)).toEqual([expected])
+    expect(unreadable).toEqual(['made', 'asked 50', 'ended'])
     vi.useFakeTimers()
     const silent: string[] = []
     runsTheWorker(silent, 'silent')

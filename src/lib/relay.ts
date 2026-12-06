@@ -1783,7 +1783,7 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
             const challenge = (relay as unknown as AuthRelay).challenge
             // Only at a relay known to gate (relayGates), or for a read whose empty answer decides something
             // (`decides`): every relay challenges, and most serve reads to anyone.
-            if (events.size === 0 && challenge && (relayGates(url) || (decides && url !== normalizeURL(CYBERSPACE_RELAY))) && authedFor.get(url) !== challenge && !authTried && !relayTurnedDown(relay as unknown as AuthRelay, url)) {
+            if (events.size + (frames?.length ?? 0) === 0 && challenge && (relayGates(url) || (decides && url !== normalizeURL(CYBERSPACE_RELAY))) && authedFor.get(url) !== challenge && !authTried && !relayTurnedDown(relay as unknown as AuthRelay, url)) {
               authTried = true
               signingIn = true
               current = false

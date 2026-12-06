@@ -61,7 +61,9 @@ function keptWorker(): Kept {
     answer(message.data.events)
     if (k.waiting.size === 0 && kept === k) k.idle = setTimeout(() => dropKept(k), NAMING_WORKER_IDLE_MS)
   }
+  // A worker that fails, or an answer that cannot be read back: everything it owes is read on the main thread at once.
   k.worker.onerror = () => dropKept(k)
+  k.worker.onmessageerror = () => dropKept(k)
   kept = k
   return k
 }
@@ -76,6 +78,8 @@ export function thinOffThread(frames: string[][], filter: Filter, author: string
   try { k = keptWorker() } catch { return Promise.resolve(here()) }
   const seq = ++lastSeq
   return new Promise<NostrEvent[][] | null>((resolve) => {
+    // Past its deadline the worker is ended, and everything it owes is read here, not this request alone: it answers in
+    // the order asked, so whatever was asked after this one is stuck behind it too.
     const timer = setTimeout(() => dropKept(k), namingWorkerDeadlineMs(count))
     k.waiting.set(seq, (events) => { clearTimeout(timer); resolve(events) })
     const request: NamingPageRequest = { seq, frames, filter, author }

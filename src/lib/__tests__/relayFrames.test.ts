@@ -17,7 +17,7 @@ const net = vi.hoisted(() => {
     getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, String(v)) },
     removeItem: (k: string) => { m.delete(k) }, clear: () => { m.clear() },
   }
-  const state = { frames: [] as string[], checks: 0, handlerMs: 0 }
+  const state = { frames: [] as string[], checks: 0, handlerMs: 0, challenges: 0, prompts: 0, waiting: [] as (() => void)[] }
   class FakeSocket {
     static readonly CONNECTING = 0
     static readonly OPEN = 1
@@ -31,7 +31,12 @@ const net = vi.hoisted(() => {
     onerror?: ((e: unknown) => void) | null
     constructor(url: string | URL) {
       this.url = String(url)
-      setTimeout(() => { this.readyState = 1; this.onopen?.() }, 2)
+      setTimeout(() => {
+        this.readyState = 1
+        this.onopen?.()
+        // A relay that challenges on connect, and serves reads to anyone all the same.
+        if (this.url.includes('gated')) this.onmessage?.({ data: JSON.stringify(['AUTH', `challenge-${++state.challenges}`]) })
+      }, 2)
     }
     send(raw: string): void {
       const msg = JSON.parse(raw) as unknown[]
@@ -58,6 +63,19 @@ const net = vi.hoisted(() => {
   return state
 })
 
+// The store's signEvent, as an AUTH sees it: a signer that has not answered (Amber, away), bounded by signWithin.
+vi.mock('../../store/useCyberspace', async () => {
+  const { signWithin } = await import('../signWithin')
+  const signer = {
+    signEvent: async (t: Record<string, unknown>) => {
+      net.prompts++
+      await new Promise<void>((resolve) => { net.waiting.push(resolve) })
+      return { ...t, id: 'a'.repeat(64), pubkey: 'b'.repeat(64), sig: 'c'.repeat(128) }
+    },
+  }
+  return { useCyberspace: { getState: () => ({ signEvent: (t: never, patienceMs?: number, late?: (ev: never) => void) => signWithin(signer as never, t, patienceMs, late as never) }) } }
+})
+
 // The pool's check of each parsed event (nostr-tools calls it right after JSON.parse), counted.
 vi.mock('../verifiedSigs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../verifiedSigs')>()
@@ -65,7 +83,7 @@ vi.mock('../verifiedSigs', async (importOriginal) => {
 })
 
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
-import { queryAnyFrames, queryAnyUnverified } from '../relay'
+import { dropRelays, noteRelayGates, queryAnyFrames, queryAnyUnverified } from '../relay'
 import { askThinned } from '../terrain/namingPageClient'
 import { thinAction, thinFrames } from '../terrain/namingPage'
 import type { NostrEvent } from '../events'
@@ -132,5 +150,43 @@ describe('a builder key\'s pages from the frames', () => {
     console.log(`[naming page over the socket] 500 frames | before: main thread ${beforeMs.toFixed(1)} ms handling frames, ${before.length} events parsed | after: main thread ${framesMs.toFixed(1)} ms handling frames + ${handOffMs.toFixed(1)} ms hand-off, ${reached.events[0].filter((e) => e.sig).length} whole events + ${reached.events[0].filter((e) => !e.sig).length} id/time pairs; worker ${workerMs.toFixed(1)} ms`)
     expect(before).toHaveLength(500)
     expect(thinned[0]).toHaveLength(500)
+  }, 60_000)
+
+  it('at a relay that gates, with a signer that has not answered, a page that came is kept, not thrown away to sign in (review of #1164)', async () => {
+    const GATED = 'wss://gated.example/'
+    net.frames = actions.slice(0, 20).map(frame)
+    vi.useFakeTimers()
+    try {
+      /** How long a read takes on the fake clock, and what it came to. */
+      const timedRead = async <T,>(read: () => Promise<T>): Promise<{ ms: number; value: T }> => {
+        dropRelays([GATED])
+        noteRelayGates(GATED)
+        let value: T | undefined
+        let done = false
+        void read().then((v) => { value = v; done = true })
+        let ms = 0
+        while (!done && ms < 120_000) { await vi.advanceTimersByTimeAsync(250); ms += 250 }
+        expect(done).toBe(true)
+        return { ms, value: value as T }
+      }
+      const before = await timedRead(() => queryAnyUnverified([GATED], filter))
+      expect(before.value.trouble).toBeNull()
+      expect(before.value.events).toHaveLength(20)
+      const prompts = net.prompts
+      const after = await timedRead(() => queryAnyFrames([GATED], filter))
+      expect(after.value.trouble).toBeNull()
+      expect(after.value.answers[0].frames).toHaveLength(20)
+      // No longer than the old read, and no more asks of the signer: the frames that came are the answer.
+      expect(after.ms).toBeLessThanOrEqual(before.ms)
+      expect(net.prompts - prompts).toBeLessThanOrEqual(prompts)
+      const thinned = await timedRead(() => askThinned([GATED], author)(filter))
+      expect(thinned.value.trouble).toBeNull()
+      expect(thinned.value.events).toEqual(before.value.events.map((e) => thinAction(e, author)))
+    } finally {
+      for (const go of net.waiting.splice(0)) go()
+      await vi.advanceTimersByTimeAsync(0)
+      dropRelays(['wss://gated.example/'])
+      vi.useRealTimers()
+    }
   }, 60_000)
 })

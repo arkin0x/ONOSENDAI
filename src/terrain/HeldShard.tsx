@@ -37,7 +37,6 @@ import { heldShard } from '../store/hotbarPlace'
 import { measureModel, useItemModel } from '../hooks/useItemModel'
 import { ItemIcon } from '../hud/ItemIcon'
 import { HELD_FOV, LEAN, TILT, TURN, VIEW_SHARE, heldChargeFit } from './HeldCharge'
-import { needWorkshop } from '../store/workshopStorage'
 
 type Box = { min: readonly number[]; max: readonly number[] }
 
@@ -219,8 +218,6 @@ function useHeldBox(shard: ShardModel | null): Box | null {
 /** The model in hand, if the thing has a 3D form: a shard of yours, an ITEMS row's shard, a key's model. */
 function useHeldModel(e: HeldEntry | null): ShardModel | null {
   const own = useWorkshop((s) => (e?.kind === 'shard' ? heldShard(s, e.id) : null))
-  // The library is read when something shows it: the shard in hand (boot.tsx).
-  useEffect(() => { if (e?.kind === 'shard') needWorkshop() }, [e?.kind])
   const item = useInventory((s) => (e?.kind === 'item' ? s.items[e.id] ?? null : null))
   const worn = useItemModel(item && !item.shard ? item.key?.model ?? null : null)
   return own ?? item?.shard ?? worn?.shard ?? null

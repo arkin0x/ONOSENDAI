@@ -22,8 +22,7 @@
  */
 
 import { forgetSealedLooks } from './looks'
-import { verifyOnce } from './verifiedSigs'
-import { precheck } from './sigCheck'
+import { verifyEvent } from 'nostr-tools/pure'
 import { forgetSealedItems } from './sealed'
 import { BagUnreadable, HIDDEN_KIND, ciphertextOf, entryKey, forgetParsedObjects, unbag, type Hidden, type Reference, type RegionOrigin, type ResolveReference } from './hidden'
 import { bytesToHex, hexToBytes } from './events'
@@ -39,24 +38,16 @@ import { bytesOf } from './secrets/budget'
 export const FOUND_BUDGET_BYTES = 50 * 1024 * 1024
 
 /**
- * The signature check on a fresh copy of the event's fields. nostr-tools
- * remembers a verification on the event object itself, under a symbol that an
- * object spread carries along, so an event edited after it was once verified
- * would pass on the memory alone. A row read back from IndexedDB has no
- * symbol, but nothing here should depend on how a row arrived.
- *
- * Through lib/verifiedSigs verifyOnce, which never trusts that symbol either
- * (a copy carries none): a signature this page already checked against this
- * id passes when the copy's fields are those that hashed to it, or hash to it
- * again, and any other is checked in full. So a row whose events openRow had
- * checked ahead in the worker (precheck) is compared here, not checked with
- * Schnorr on the main thread: every stored bag was, at every load, its outer
- * event and each reference twice (perf findings of 2026-12-06, yield:found).
+ * verifyEvent on a fresh copy of the event's fields. nostr-tools remembers a
+ * verification on the event object itself, under a symbol that an object
+ * spread carries along, so an event edited after it was once verified would
+ * pass on the memory alone. A row read back from IndexedDB has no symbol,
+ * but nothing here should depend on how a row arrived.
  */
 export function verifiedFresh(e: NostrEvent): boolean {
   if (!e || typeof e !== 'object') return false
   const { id, pubkey, created_at, kind, tags, content, sig } = e
-  try { return verifyOnce({ id, pubkey, created_at, kind, tags, content, sig }) } catch { return false }
+  return verifyEvent({ id, pubkey, created_at, kind, tags, content, sig })
 }
 
 /** A bag's lookup id, its `d` tag. */
@@ -98,12 +89,7 @@ export function foundRow(owner: string, outer: NostrEvent, keyHex: string, items
  */
 export async function openRow(row: FoundBag, open: typeof unbag = unbag): Promise<Hidden[] | null> {
   const { outer } = row
-  if (!outer || outer.kind !== HIDDEN_KIND) return null
-  // The bag and the events stored for its references, checked ahead in the
-  // kept worker: what holds is compared below, and what does not is checked
-  // and refused below as before.
-  await precheck([outer, ...Object.values(row.refs ?? {})])
-  if (!verifiedFresh(outer)) return null
+  if (!outer || outer.kind !== HIDDEN_KIND || !verifiedFresh(outer)) return null
   if (rowKeyOf(row.owner, outer) !== row.rowKey) return null
   if (!/^[0-9a-f]{64}$/.test(row.keyHex)) return null
   // A reference opens only to the event stored for it, which unbag checks

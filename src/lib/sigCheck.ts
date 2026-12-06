@@ -12,7 +12,7 @@
 
 import { getEventHash, verifyEvent, type VerifiedEvent } from 'nostr-tools/pure'
 import type { NostrEvent } from './events'
-import { alreadyChecked, checkedElsewhere, rememberChecked, sigKnown, snapshotBody, verifyOnce, type BodySnapshot } from './verifiedSigs'
+import { alreadyChecked, checkedElsewhere, verifyOnce } from './verifiedSigs'
 import type { SigCheckRequest, SigCheckResponse } from '../workers/sig.worker'
 
 /** How many events the main-thread fallback checks before it yields. */
@@ -52,97 +52,20 @@ export function sigHolds(e: NostrEvent, known: ReadonlySet<string>): boolean {
 /** Below this many events a worker costs more to start than the checks. */
 export const WORKER_FROM = 32
 
-/** How keepAuthentic checks (lib/relay.ts queryAny with offThread). */
-export interface KeepOptions {
-  /** Below this many events they are checked here, at once: WORKER_FROM unless said. */
-  workerFrom?: number
-  /**
-   * Keep each good event's fields as the worker hashed them (verifiedSigs
-   * snapshotBody), so the reader's own verifyOnce of it later compares fields
-   * instead of hashing it again: for reads of a few large events that a reader
-   * checks again as it opens them (a bag's references, lib/references.ts).
-   */
-  keepBodies?: boolean
-}
-
 /**
  * Those of `events` that are authentic, checked off the main thread when there
  * are enough to matter, and remembered (lib/verifiedSigs) so a repeat view skips
  * the Schnorr checks. Whatever fails is dropped, as the pool drops one as it lands.
- * On the kept worker (checkOnKeptOrNull): a chain comes a page at a time from each
+ * On the kept worker (checkOnKept): a chain comes a page at a time from each
  * relay, and a new worker for each was about 120 ms apiece before any check.
  */
-export async function keepAuthentic(events: NostrEvent[], opts: KeepOptions = {}): Promise<NostrEvent[]> {
-  if (events.length === 0 || events.length < (opts.workerFrom ?? WORKER_FROM)) return events.filter((e) => verifyOnce(e))
-  // Taken in the same turn as the post below: the fields the worker is sent.
-  const bodies = opts.keepBodies ? events.map((e) => snapshotBody(e)) : null
-  const checked = await checkOnKeptOrNull(events, alreadyChecked(events))
-  // The worker gave no answer: checked here as before, and no body is kept (it is not what was checked).
-  const bad = checked ?? await inChunks(events, new Set(alreadyChecked(events)))
-  const good: NostrEvent[] = []
-  events.forEach((e, i) => {
-    if (bad.has(e.id)) return
-    checkedElsewhere(e, checked ? bodies?.[i] : undefined)
-    good.push(e)
-  })
+export async function keepAuthentic(events: NostrEvent[]): Promise<NostrEvent[]> {
+  if (events.length < WORKER_FROM) return events.filter((e) => verifyOnce(e))
+  const bad = await checkOnKept(events, alreadyChecked(events))
+  const good = events.filter((e) => !bad.has(e.id))
+  for (const e of good) checkedElsewhere(e)
   return good
 }
-
-/**
- * Check these signatures ahead, in the kept worker, for a reader that is about
- * to check each of them itself, on the main thread, one by one (verifyOnce, as
- * lib/hidden.ts innerAuthentic and lib/foundCache.ts verifiedFresh do): each that
- * holds is remembered with its fields (rememberChecked, no mark on the object),
- * so that check is a comparison of fields rather than a Schnorr check. Nothing
- * is decided here: one that fails, or one the worker never answered for, is
- * checked by the reader in full as before, and refused or kept exactly as
- * before. Where there is no worker, it fails, more than PRECHECK_MAX_QUEUED
- * events wait on it already, or it has not answered in `waitMs`, nothing is
- * done and the reader is not held longer than that. Never rejects.
- *
- * Why: a bag's signed entries and its referenced objects were checked on the
- * main thread as it opened, about 2 to 4 ms apiece on the owner's phone: some
- * 2.2 s of Schnorr checks as he arrived in a new area (perf findings of
- * 2026-12-06, fourth diag: 33331 192 in 774 ms, 3330 355 in 464 ms, ...).
- */
-export async function precheck(events: readonly unknown[], waitMs = PRECHECK_WAIT_MS): Promise<void> {
-  if (typeof Worker === 'undefined') return
-  // Behind a long queue (a catch-up's pages) the answer would come late: the reader checks now, as before.
-  if (kept && kept.queued > PRECHECK_MAX_QUEUED) return
-  const fresh: NostrEvent[] = []
-  const keys = new Set<string>()
-  for (const x of events) {
-    if (!x || typeof x !== 'object' || Array.isArray(x)) continue
-    const e = x as NostrEvent
-    if (typeof e.id !== 'string' || typeof e.sig !== 'string' || e.sig === '' || sigKnown(e)) continue
-    const key = `${e.id}:${e.sig}`
-    if (keys.has(key)) continue
-    keys.add(key)
-    fresh.push(e)
-  }
-  if (fresh.length === 0) return
-  let bodies: Array<BodySnapshot | null>
-  let checked: Set<string> | null
-  try {
-    // The same turn as the post: the fields the worker is sent.
-    bodies = fresh.map((e) => snapshotBody(e))
-    // Waited for at most `waitMs`: past it the reader checks in full, and the worker is left to answer (or not) on its own deadline.
-    let timer: ReturnType<typeof setTimeout> | undefined
-    checked = await Promise.race([
-      checkOnKeptOrNull(fresh, []),
-      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), waitMs) }),
-    ])
-    clearTimeout(timer)
-  } catch { return }
-  if (!checked) return
-  // Remembered by signature and fields only, never marked on the object (rememberChecked).
-  fresh.forEach((e, i) => { if (!checked.has(e.id)) rememberChecked(e, bodies[i]) })
-}
-
-/** How long precheck waits for the worker before the reader checks for itself. */
-export const PRECHECK_WAIT_MS = 400
-/** More events than this queued on the kept worker, precheck does not add to it. */
-export const PRECHECK_MAX_QUEUED = 300
 
 /**
  * Each relay's answer checked apart, before the answers merge, or a forged copy
@@ -152,11 +75,11 @@ export const PRECHECK_MAX_QUEUED = 300
  * every check. The kept worker takes them in turn and checks a later relay's
  * copy of what it already proved by its id alone.
  */
-export function answerChecks<A extends { events: NostrEvent[] }>(opts: KeepOptions = {}): { onAnswer: (a: A) => void; kept: (answers: A[]) => Promise<A[]> } {
+export function answerChecks<A extends { events: NostrEvent[] }>(): { onAnswer: (a: A) => void; kept: (answers: A[]) => Promise<A[]> } {
   const checking = new Map<A, Promise<NostrEvent[]>>()
   return {
-    onAnswer: (a) => { checking.set(a, keepAuthentic(a.events, opts)) },
-    kept: (answers) => Promise.all(answers.map(async (a) => ({ ...a, events: await (checking.get(a) ?? keepAuthentic(a.events, opts)) }))),
+    onAnswer: (a) => { checking.set(a, keepAuthentic(a.events)) },
+    kept: (answers) => Promise.all(answers.map(async (a) => ({ ...a, events: await (checking.get(a) ?? keepAuthentic(a.events)) }))),
   }
 }
 
@@ -208,17 +131,16 @@ function keptWorker(): Kept {
 }
 
 /**
- * checkSignatures on one worker kept for a while, its requests answered in
- * turn: the ids that fail, or null where there is no worker, it could not
- * start, or it gave no answer by its deadline. The deadline counts everything
- * queued ahead of it; a worker past one is ended, and the callers check what
- * it owed on the main thread (keepAuthentic) or leave it to the reader
- * (precheck). Never rejects. Posted in the turn this is called in.
+ * checkSignatures on one worker kept for a while, its requests answered in turn.
+ * The same guarantees: never rejects, never waits forever. Its deadline counts
+ * everything queued ahead of it; a worker past one is ended, and everything it
+ * owed is checked on the main thread.
  */
-function checkOnKeptOrNull(events: NostrEvent[], known: readonly string[]): Promise<Set<string> | null> {
-  if (typeof Worker === 'undefined') return Promise.resolve(null)
+function checkOnKept(events: NostrEvent[], known: readonly string[]): Promise<Set<string>> {
+  const knownSet = new Set(known)
+  if (typeof Worker === 'undefined') return inChunks(events, knownSet)
   let k: Kept
-  try { k = keptWorker() } catch { return Promise.resolve(null) }
+  try { k = keptWorker() } catch { return inChunks(events, knownSet) }
   const seq = ++lastSeq
   k.queued += events.length
   return new Promise<Set<string> | null>((resolve) => {
@@ -229,8 +151,8 @@ function checkOnKeptOrNull(events: NostrEvent[], known: readonly string[]): Prom
       resolve(bad)
     })
     const request: SigCheckRequest = { events, known, seq }
-    try { k.worker.postMessage(request) } catch { k.waiting.delete(seq); clearTimeout(timer); k.queued -= events.length; resolve(null) }
-  })
+    k.worker.postMessage(request)
+  }).then((bad) => bad ?? inChunks(events, knownSet))
 }
 
 /**

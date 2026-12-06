@@ -103,12 +103,8 @@ export async function readMigrated(db: IDBDatabase): Promise<MigratedMeta | null
   return v && typeof v === 'object' && typeof v.at === 'number' ? v : null
 }
 
-/**
- * How many records one request of readAll brings back. Each page is a task on
- * the page's thread (its copy and its parse): at 40 the worst was 510 ms on
- * the owner's phone, with a library of a thousand shards (2026-12-05).
- */
-export const READ_PAGE = 12
+/** How many records one request of readAll brings back. */
+export const READ_PAGE = 40
 
 export interface ReadOptions {
   /** Records per request, and so per `onPage` call. */

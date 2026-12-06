@@ -43,9 +43,50 @@ export function InstrumentStack({ groups, folded = false }: { groups: Partial<Re
 }
 
 /**
+ * How the status row fits its fullest case (owner rule: no layout jumps; owner, 2026-12-06: no row of its own when it
+ * is not needed). A chip coming or going (NEARBY, its +N, who is here, NOW PLAYING as audio starts or stops) must never
+ * wrap or unwrap the row and move everything under it. So the row is sized for its fullest case: its lead chip as drawn
+ * (CHAIN, or the LIVE dot's chip), then NEARBY with a three-figure count and a +N, who is here and NOW PLAYING, laid out
+ * unseen at the row's own width. Where that would wrap at the chips' full size, the row is drawn tight
+ * (styles.css .statusrow--tight: less padding, a narrower gap and CHAIN bar, count chips 40px wide at the least), which
+ * puts it on one line in VIEW on a phone. Only where even tight it wraps (beside TERRAIN's big compass) does the row
+ * keep its fullest case's height, `reserve` px; otherwise `reserve` is 0. Chips that come and go only fill that space.
+ * Self-contained (it runs in a page as it is, nowPlayingRowLayout.test.tsx).
+ */
+export function fitStatusRow(row: HTMLElement): { tight: boolean; reserve: number } {
+  const ghost = row.cloneNode(false) as HTMLElement
+  ghost.removeAttribute('style')
+  ghost.classList.remove('statusrow--tight')
+  ghost.setAttribute('aria-hidden', 'true')
+  ghost.style.cssText = 'position:absolute;left:0;top:0;width:max-content;min-height:0;visibility:hidden;pointer-events:none'
+  const lead = row.firstElementChild
+  const counted = (e: Element): boolean => e.matches('.statchip--nearby, .statchip--audio') || !!e.querySelector(':scope > .statchip--presence, :scope > .statchip--audio')
+  if (lead && !counted(lead)) {
+    const copy = lead.cloneNode(true) as HTMLElement
+    // A lead chip with its panel open: the panel is not the chip's width.
+    copy.querySelectorAll('.hudpanel').forEach((p) => p.remove())
+    ghost.appendChild(copy)
+  }
+  const chip = (plus: boolean): string => '<span class="statchip chamfered"><svg width="13" height="13"></svg><span class="statchip__n">999</span>'
+    + (plus ? '<span class="statchip__plus">+99</span>' : '') + '</span>'
+  ghost.insertAdjacentHTML('beforeend', chip(true) + chip(false) + chip(false))
+  ;(row.parentElement ?? row).appendChild(ghost)
+  const line = Math.max(...[...ghost.children].map((c) => (c as HTMLElement).offsetHeight))
+  const full = ghost.offsetHeight
+  ghost.classList.add('statusrow--tight')
+  const tight = ghost.offsetHeight
+  ghost.remove()
+  if (full <= line + 1) return { tight: false, reserve: 0 }
+  // Tight, if that saves a line; held at the fullest case's height only if it still wraps.
+  if (tight < full) return { tight: true, reserve: tight <= line + 1 ? 0 : tight }
+  return { tight: false, reserve: full }
+}
+
+/**
  * The status row's real height on the stack, as `--statusrow-h` (the row wraps beside TERRAIN's big compass on a
  * narrow phone): the panels it opens lie under all of it, and their height cap counts it (styles.css .hudpanel).
- * A callback ref for the stack; it follows the stack's size, which the row's wrapping changes.
+ * The row is first fitted to its fullest case (fitStatusRow), worked out again only when its width or its lead chip
+ * changes. A callback ref for the stack; it follows the stack's size, the window's, and chips coming and going.
  */
 export function useStatusRowHeight(): (el: HTMLElement | null) => void {
   const stop = useRef<(() => void) | null>(null)
@@ -53,8 +94,22 @@ export function useStatusRowHeight(): (el: HTMLElement | null) => void {
     stop.current?.()
     stop.current = null
     if (!el || typeof ResizeObserver === 'undefined') return
+    const fits = new WeakMap<HTMLElement, { key: string; tight: boolean; reserve: number }>()
     const measure = (): void => {
       const row = el.querySelector<HTMLElement>('.statusrow')
+      if (row) {
+        const lead = row.firstElementChild
+        const key = `${getComputedStyle(row).maxWidth}|${lead?.className.replace(/\bis-\S+/g, '') ?? ''}|${lead ? lead.childElementCount : 0}`
+        let fit = fits.get(row)
+        // Worked out again only on a change of width or lead, so the unseen copy's own coming and going ends here.
+        if (!fit || fit.key !== key) {
+          fit = { key, ...fitStatusRow(row) }
+          fits.set(row, fit)
+        }
+        // Kept on every pass: a redraw of the row may have put its class back.
+        row.classList.toggle('statusrow--tight', fit.tight)
+        row.style.minHeight = fit.reserve > 0 ? `${fit.reserve}px` : ''
+      }
       if (row && row.offsetHeight > 0) el.style.setProperty('--statusrow-h', `${row.offsetHeight}px`)
       else el.style.removeProperty('--statusrow-h')
       // A lower panel open while the stack changes (a chip came, the row wrapped) moves down: its cap follows it.
@@ -62,7 +117,11 @@ export function useStatusRowHeight(): (el: HTMLElement | null) => void {
     }
     const ro = new ResizeObserver(measure)
     ro.observe(el)
+    // A chip, the row or its lead coming or going (the row redrawn on entering BUILD, say) need not resize the stack.
+    const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(measure)
+    mo?.observe(el, { childList: true, subtree: true })
+    window.addEventListener('resize', measure)
     measure()
-    stop.current = () => ro.disconnect()
+    stop.current = () => { ro.disconnect(); mo?.disconnect(); window.removeEventListener('resize', measure) }
   }, [])
 }

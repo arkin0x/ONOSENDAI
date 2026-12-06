@@ -23,7 +23,10 @@ export const NAMING_PAGE = 500
  * queryAnyUnverified): keyStatusOn checks the signature of every event it
  * decides anything on, the ones that name or retire a key, and takes the
  * rest only for where the next page starts. A relay can always leave events
- * out, so an unchecked one there gives it no power it did not have.
+ * out, so an unchecked one there gives it no power it did not have. Of an
+ * action that names or retires no key, the asker may hand back only its id
+ * and created_at (lib/terrain/namingPageClient.ts reads the in-game pages so,
+ * in a worker): nothing else of it is read here.
  */
 export type AskRelay = (filter: Filter) => Promise<{ events: NostrEvent[]; trouble: unknown }>
 

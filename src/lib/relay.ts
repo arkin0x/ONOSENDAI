@@ -496,6 +496,15 @@ const AUTH_REQUIRED_FRAME = /^\["(?:CLOSED|OK)",\s*"[^"]*",\s*(?:false,\s*)?"aut
 const demandsHeard = new WeakSet<object>()
 
 /**
+ * The frame nostr-tools is handling right now, set around its handler
+ * (hearAuthDemands): what a question that keeps its frames unparsed
+ * (AskOptions `frames`) takes in alreadyHaveEvent, which nostr-tools calls in
+ * the same stack, before it parses (chainSigsOffThread.test.ts pins that).
+ * Null between frames, and on a socket not wrapped here.
+ */
+let frameInHand: string | null = null
+
+/**
  * Note every "auth-required:" this relay's socket sends, before nostr-tools
  * handles it, so the relay counts as gating (relayGates) from then on: its
  * next socket signs its challenge as it comes, and saves the refusal.
@@ -513,7 +522,8 @@ function hearAuthDemands(url: string, relay: AbstractRelay): void {
     // A label that cannot be made is never a frame lost.
     if (countingTasks()) { try { timeRestOfTask(relayFrameLabel(ev?.data, subs)) } catch { /* unlabelled */ } }
     if (typeof ev?.data === 'string' && AUTH_REQUIRED_FRAME.test(ev.data)) gatesSeen.add(url)
-    handle.call(ws, ev)
+    frameInHand = typeof ev?.data === 'string' ? ev.data : null
+    try { handle.call(ws, ev) } finally { frameInHand = null }
   }
 }
 
@@ -1557,6 +1567,14 @@ interface AskOptions {
    * what (ReadOptions `perRelay`, `written`).
    */
   shared?: Map<string, NostrEvent>
+  /**
+   * Every event frame this relay sends for the question, kept here as it came
+   * and never parsed on this thread (queryAnyFrames; with `deferChecks`, as
+   * nothing in it is checked). A frame that cannot be had (a socket
+   * hearAuthDemands did not wrap) is parsed as before and lands in the
+   * answer's events, its check deferred.
+   */
+  frames?: string[]
 }
 
 /**
@@ -1640,7 +1658,7 @@ export interface ReadOptions { evenHung?: boolean; offThread?: boolean; stream?:
 
 /** `filter` may be several: one REQ, one EOSE, the union of their matches (NIP-01). */
 async function askOne(url: string, filter: Filter | Filter[], deadline: number, opts: AskOptions = {}): Promise<RelayAnswer> {
-  const { answerMs, onSent, stop, onEvent, deferChecks, quietMs, capAt, shared, decides, untilSilent } = opts
+  const { answerMs, onSent, stop, onEvent, deferChecks, quietMs, capAt, shared, decides, untilSilent, frames } = opts
   const remaining = (): number => Math.max(0, deadline - Date.now())
   const late = (events: NostrEvent[] = []): RelayAnswer => ({ url, outcome: 'unreachable', reason: NO_ANSWER, events })
   if (stop?.aborted) return late()
@@ -1728,7 +1746,19 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
           stretch()
           onEvent?.(e)
           // More than it was asked for, and the slack besides: a relay that would never stop (untilSilent).
-          if (events.size > most) outOfTime()
+          if (events.size + (frames?.length ?? 0) > most) outOfTime()
+        }
+        // `frames`: this event frame kept as it came, not parsed here (true: nostr-tools reads no further). Counted as
+        // an event that landed, for the wait. Without the frame in hand, parsed as before, its check left to the asker.
+        const keepFrame = (id: string): boolean => {
+          const frame = frameInHand
+          if (frame === null || !frames) return deferCheck(id)
+          if (settled) return true
+          frames.push(frame)
+          ownAt = Date.now()
+          stretch()
+          if (events.size + frames.length > most) outOfTime()
+          return true
         }
         sub = relay.subscribe(Array.isArray(filter) ? filter : [filter], {
           // nostr-tools reads the id before parsing: one another relay of
@@ -1736,6 +1766,7 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
           // (receivedEvent) and not parsed or checked again.
           ...(deferChecks ? { alreadyHaveEvent: deferCheck } : {}),
           ...(shared && !deferChecks ? { alreadyHaveEvent: (id: string) => shared.has(id), receivedEvent: (_r: unknown, id: string) => { const had = shared.get(id); if (had) take(had) } } : {}),
+          ...(frames && deferChecks ? { alreadyHaveEvent: keepFrame } : {}),
           onevent: (e) => {
             // Checked as it landed (the pool's verifyEvent): the others may take it.
             shared?.set(e.id, e as NostrEvent)
@@ -1803,7 +1834,11 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
 }
 
 /** For queryRelays alone: `onAnswer` hears each relay's answer the moment it is in. */
-interface AskAll extends ReadOptions, Pick<AskOptions, 'deferChecks'> { onAnswer?: (a: RelayAnswer) => void }
+interface AskAll extends ReadOptions, Pick<AskOptions, 'deferChecks'> {
+  onAnswer?: (a: RelayAnswer) => void
+  /** Each relay's event frames, unparsed, by normalized URL (AskOptions `frames`): filled here, one list per relay asked. */
+  frames?: Map<string, string[]>
+}
 
 /**
  * One-shot query, each relay asked and answered on its own, then closed.
@@ -1838,15 +1873,22 @@ async function queryRelays(relays: string[], filter: Filter, maxWait = MAX_WAIT_
   // nothing has passed yet when it lands.
   const shared = new Map<string, NostrEvent>()
   const answers = await Promise.all(urls.map((url): Promise<RelayAnswer> => asked.includes(url)
-    ? signInWithin(url, signInMs).then((signedIn) => askOne(url, filter, deadlineFor(url, signedIn), { decides: !!(opts.perRelay || opts.written), deferChecks: opts.deferChecks, shared: opts.deferChecks || opts.written || opts.perRelay ? undefined : shared, stop: early.signal, ...(opts.stream ? { quietMs: opts.stream.quietMs, capAt: Date.now() + opts.stream.capMs } : {}), ...(opts.untilSilent ? { untilSilent: opts.untilSilent } : {}) })).then((a) => {
+    ? signInWithin(url, signInMs).then((signedIn) => askOne(url, filter, deadlineFor(url, signedIn), { decides: !!(opts.perRelay || opts.written), deferChecks: opts.deferChecks, shared: opts.deferChecks || opts.written || opts.perRelay ? undefined : shared, stop: early.signal, ...(opts.stream ? { quietMs: opts.stream.quietMs, capAt: Date.now() + opts.stream.capMs } : {}), ...(opts.untilSilent ? { untilSilent: opts.untilSilent } : {}), ...(opts.frames ? { frames: framesOf(opts.frames, url) } : {}) })).then((a) => {
       if (opts.graceMs !== undefined && a.outcome === 'answered' && pinned.includes(url)) setTimeout(() => early.abort(), opts.graceMs)
       opts.onAnswer?.(a)
       return a
     })
     : Promise.resolve({ url, outcome: 'unreachable', reason: HUNG_REASON, events: [] })))
   // Silent for a whole full-length question, with nothing sent: it hung. A short question says nothing.
-  if (maxWait >= CONNECT_MS && !early.signal.aborted) for (const a of answers) if (a.outcome === 'unreachable' && a.reason === NO_ANSWER && a.events.length === 0 && !shortened.has(a.url)) noteTimeout(a.url)
+  if (maxWait >= CONNECT_MS && !early.signal.aborted) for (const a of answers) if (a.outcome === 'unreachable' && a.reason === NO_ANSWER && a.events.length === 0 && !opts.frames?.get(a.url)?.length && !shortened.has(a.url)) noteTimeout(a.url)
   return answers
+}
+
+/** This relay's list in a question's frames (AskAll `frames`), made empty when it is asked. */
+function framesOf(all: Map<string, string[]>, url: string): string[] {
+  const list: string[] = []
+  all.set(url, list)
+  return list
 }
 
 /**
@@ -1964,6 +2006,30 @@ export async function queryAnyUnverified(relays: string[], filter: Filter, maxWa
   const down: RelayAnswer[] = urls.filter((u) => !up.includes(u)).map((url) => ({ url, outcome: 'unreachable', reason: 'connection failed', events: [] }))
   const answers = up.length ? await queryRelays(up, filter, maxWait ?? LIST_WAIT_MS, { stream: LIST_STREAM, deferChecks: true }) : []
   return { events: mergeAnswers(answers), trouble: troubleOf([...answers, ...down]) }
+}
+
+/** One relay's answer to queryAnyFrames: the events parsed here (a frame that could not be kept), and the frames kept unparsed. */
+export interface FramedAnswer { url: string; events: NostrEvent[]; frames: string[] }
+
+/**
+ * `queryAnyUnverified`, with each relay's event frames handed back as they
+ * came, unparsed, for a worker to read (lib/terrain/namingPage.ts): an
+ * author's movement actions paged for the few that name a builder key are
+ * 500 of about 8 KB a page, and parsed here each was about 2 to 4 ms of main
+ * thread on the owner's phone and most of the garbage behind its long
+ * collection pauses (perf findings of 2026-12-06, #1). Each relay's answer
+ * apart, in the order asked; nothing in them is checked, nor yet held to the
+ * filter (nostr-tools holds a parsed event to it; whoever reads the frames
+ * must). Nothing here may be taken as signed by its pubkey until the asker
+ * has checked it.
+ */
+export async function queryAnyFrames(relays: string[], filter: Filter, maxWait?: number): Promise<{ answers: FramedAnswer[]; trouble: ReadTrouble | null }> {
+  const urls = [...new Set(relays.map((r) => normalizeURL(r)))]
+  const up = await reachable(urls)
+  const down: RelayAnswer[] = urls.filter((u) => !up.includes(u)).map((url) => ({ url, outcome: 'unreachable', reason: 'connection failed', events: [] }))
+  const frames = new Map<string, string[]>()
+  const answers = up.length ? await queryRelays(up, filter, maxWait ?? LIST_WAIT_MS, { stream: LIST_STREAM, deferChecks: true, frames }) : []
+  return { answers: answers.map((a) => ({ url: a.url, events: a.events, frames: frames.get(a.url) ?? [] })), trouble: troubleOf([...answers, ...down]) }
 }
 
 /**

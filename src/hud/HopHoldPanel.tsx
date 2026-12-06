@@ -23,7 +23,7 @@ import { offloadFrom } from '../lib/crossover'
 import { buildMovePlan, type PlanStep } from '../lib/movePlan'
 import { etaLabel, gibsonsBetween, portalEta } from '../lib/portal'
 import { xorReadout } from '../lib/bits'
-import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
+import { hopPlane, MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
 import { HOP_HOLD_MS, HOP_REFUSAL_WORDS, useHopHold } from '../store/hopHold'
 import { useFingerInput } from '../hooks/useFingerInput'
 import type { Plane } from 'cyberspace-core'
@@ -52,7 +52,10 @@ export function HopHoldPanel(): JSX.Element | null {
   const finger = useFingerInput()
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
-  const plane = useCyberspace((s) => s.plane)
+  // The plane the hop lands in: in a VIEW of the other plane, that one (hopPlane), whose K prices the hop.
+  const plane = useCyberspace(hopPlane)
+  // A hop into the other plane says so on the title's row (the cursor may stand on your avatar: a plane switch).
+  const crossing = useCyberspace((s) => hopPlane(s) !== s.headPlane)
   const scaleExp = useCyberspace((s) => s.scaleExp)
   const axes = useCyberspace((s) => s.axes())
   const limits = useCyberspace((s) => s.cloud.limits)
@@ -103,6 +106,8 @@ export function HopHoldPanel(): JSX.Element | null {
           ? <img className="hophold__mark" src={provider?.logo ?? '/hosaka-mark.png'} alt="" width={308} height={334} decoding="async" />
           : <Crosshair size={14} strokeWidth={2.25} aria-hidden />}
         {done ? (paid ? 'HOSAKA OPENED' : 'HOP COMMITTED') : paid ? 'HOP HERE WITH HOSAKA' : 'HOP HERE'}
+        {/* Into the other plane, free or paid, held and done alike: on the title's own row, right, so nothing moves. */}
+        {crossing && <span className="hophold__into">{`INTO ${plane === 0 ? 'DATASPACE' : 'IDEASPACE'}`}</span>}
       </p>
       <dl className="hophold__stats">
         <div><dt>DISTANCE</dt><dd>{facts ? distanceWords(facts.distance) : ''}</dd></div>

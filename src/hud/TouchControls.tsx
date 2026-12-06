@@ -97,7 +97,7 @@ import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
 import { releaseHopHold, startHopHold, useHopHold } from '../store/hopHold'
-import { busyLabel, samePosition, useCyberspace } from '../store/useCyberspace'
+import { busyLabel, hopLinedUp, samePosition, useCyberspace } from '../store/useCyberspace'
 import type { MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
 import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
@@ -597,17 +597,18 @@ export function TouchControls(): JSX.Element {
   // With a mouse its key rides the HOLD line (HOLD ENTER), not the corner mark the mode buttons print: a corner mark
   // on a 62px plate covered HERE (review of #1110, 2).
   const hopInView = viewing && !building && !scanning && !spectating
-  const viewPlaneOff = useCyberspace((s) => s.anchorPlane !== s.plane)
+  // Lined up: the cursor off your avatar, or on it in the other plane (a plane switch: the view turned with P hops to
+  // the plane it shows, store/useCyberspace.ts hopPlane).
+  const hopArmed = useCyberspace(hopLinedUp)
   const holding = useHopHold((h) => h.phase === 'holding')
-  const hopReady = armed && !viewPlaneOff && !tooFar && !computing
+  const hopReady = hopArmed && !tooFar && !computing
   const hopButton = hopInView ? (
     <button
       key="view-hop"
       className={`touchops__back touchops__hop is-hop${hopReady ? ' is-armed' : ' is-dim'}${tooFar ? ' is-too-far' : offload ? ' is-offload' : computing ? ' is-busy' : ''}${holding ? ' is-holding' : ''}${veil('pad.modes')}${cham}`}
       aria-label={computing ? 'A move is being proved' : 'Hop here: press and hold'}
       title={computing ? 'A move is being proved: RECALL stops it (X)'
-        : viewPlaneOff ? 'The view looks at the other plane: flip back (P) to hop'
-        : !armed ? 'Move the cursor somewhere first, then hold HOP HERE to go there'
+        : !hopArmed ? 'Move the cursor somewhere first, then hold HOP HERE to go there'
         : tooFar ? 'Higher than anyone computes: bring the cursor nearer, or ride hyperspace'
         : offload ? 'This route needs HOSAKA: hold, and a full bar opens its card (hold Enter)'
         : 'Hold to hop to the cursor, still in VIEW (hold Enter, or Shift+Enter at once)'}

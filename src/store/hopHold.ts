@@ -16,15 +16,18 @@
  *    and the existing flow takes it from there (HosakaOffer, CloudApproval,
  *    InvoiceModal, PaidModal, CreditedModal). Nothing is paid by the hold.
  * 4. A hop that cannot go (the cursor on your avatar, too far for anyone, a
- *    proof already running, the view turned to the other plane, nothing yours
- *    to hop from) opens the panel with the reason and no bar.
+ *    proof already running, nothing yours to hop from) opens the panel with
+ *    the reason and no bar. A view turned to the other plane is no reason: the
+ *    hop goes to the cursor in the plane the view shows (useCyberspace.ts
+ *    hopPlane; owner, 2026-12-06), and the cursor on your avatar there is a
+ *    plane switch.
  *
  * The hold is timed here, not by the component, so a key and a finger share
  * it and a test can drive it with fake timers.
  */
 
 import { create } from 'zustand'
-import { hopHome, samePosition, useCyberspace } from './useCyberspace'
+import { hopHome, hopLinedUp, hopPlane, samePosition, useCyberspace } from './useCyberspace'
 import type { Position } from '../lib/space'
 import { nextAction, useOffer } from './useOffer'
 
@@ -55,13 +58,12 @@ export const HOP_AFTER_MS = 1600
 export type HopRoute = 'free' | 'paid'
 
 /** Why a hold cannot hop, in the panel's words. */
-export type HopRefusal = 'home' | 'far' | 'busy' | 'plane' | 'none'
+export type HopRefusal = 'home' | 'far' | 'busy' | 'none'
 
 export const HOP_REFUSAL_WORDS: Readonly<Record<HopRefusal, string>> = {
   home: 'MOVE THE CURSOR OFF YOUR AVATAR FIRST',
   far: 'TOO FAR FOR ANYONE · BRING THE CURSOR NEARER',
   busy: 'A MOVE IS BEING PROVED · X STOPS IT',
-  plane: 'THE VIEW LOOKS AT THE OTHER PLANE · P TO FLIP BACK',
   none: 'NOTHING HERE TO HOP FROM',
 }
 
@@ -87,6 +89,8 @@ const IDLE: HopHoldState = { phase: null, route: null, refusal: null, startedAt:
 
 /** The cursor the bar started on: moving it while held cancels the hold at once, nothing sent. */
 let heldCursor: Position | null = null
+/** The plane the bar started for (hopPlane): the view turned while held cancels the hold the same way. */
+let heldPlane: number | null = null
 
 export const useHopHold = create<HopHoldState>(() => ({ ...IDLE }))
 
@@ -110,9 +114,8 @@ export const HOP_REFUSED_MS = 5000
 export function hopRefusal(): HopRefusal | null {
   const s = useCyberspace.getState()
   if (s.proof.status === 'computing' || s.plan !== null) return 'busy'
-  if (s.anchorPlane !== s.plane) return 'plane'
   if (!hopHome(s)) return 'none'
-  if (samePosition(s.cursor, s.position)) return 'home'
+  if (!hopLinedUp(s)) return 'home'
   const next = nextAction()
   if (!next) return 'home'
   if (next.action === 'too-far') return 'far'
@@ -131,6 +134,7 @@ export function startHopHold(now: number = Date.now(), via: HopVia = 'pointer'):
   }
   const next = nextAction()!
   heldCursor = { ...useCyberspace.getState().cursor }
+  heldPlane = hopPlane(useCyberspace.getState())
   useHopHold.setState({ phase: 'holding', route: next.action === 'offload' ? 'paid' : 'free', refusal: null, startedAt: now, cursorKey: next.cursorKey, message: null, via })
   fillTimer = setTimeout(() => { fillTimer = null; fillHopHold() }, HOP_HOLD_MS)
   return true
@@ -195,13 +199,13 @@ export function resetHopHold(): void {
 
 // VIEW left while held (VIEW pressed, Escape, an identity switch): the hold ends with nothing sent.
 // viewing() reads the live state (get()), so the last answer is kept here rather than asked of `prev`.
-// The cursor moved while held (a key, a tap, a fly's landing): the hold ends at once with nothing sent, rather than a
-// refusal at the end of a full bar.
+// The cursor moved while held (a key, a tap, a fly's landing), or the view turned to the other plane (P): the hold ends
+// at once with nothing sent, rather than a refusal at the end of a full bar.
 let wasViewing = false
 useCyberspace.subscribe((s) => {
   const now = s.viewing()
   const holding = useHopHold.getState().phase === 'holding'
   if (wasViewing && !now && holding) resetHopHold()
-  else if (holding && heldCursor && !samePosition(heldCursor, s.cursor)) releaseHopHold()
+  else if (holding && heldCursor && (!samePosition(heldCursor, s.cursor) || hopPlane(s) !== heldPlane)) releaseHopHold()
   wasViewing = now
 })

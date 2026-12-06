@@ -123,16 +123,12 @@ describe('HOP HERE: press and hold', () => {
     } finally { offer.force = null }
   })
 
-  it('the cursor on your avatar, too far, a proof running or the other plane: the reason, no bar, nothing sent', () => {
+  it('the cursor on your avatar, too far or a proof running: the reason, no bar, nothing sent', () => {
     switchMode('view')
     vi.useFakeTimers()
     expect(startHopHold()).toBe(false)
     expect(useHopHold.getState()).toMatchObject({ phase: 'refused', refusal: 'home' })
     S().moveCursor(moveDirection(S().axes(), 'right'))
-    useCyberspace.setState({ anchorPlane: S().plane === 0 ? 1 : 0 })
-    expect(startHopHold()).toBe(false)
-    expect(useHopHold.getState().refusal).toBe('plane')
-    useCyberspace.setState({ anchorPlane: S().plane })
     useCyberspace.setState({ proof: { ...S().proof, status: 'computing' } })
     expect(startHopHold()).toBe(false)
     expect(useHopHold.getState().refusal).toBe('busy')

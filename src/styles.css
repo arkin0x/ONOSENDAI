@@ -20378,6 +20378,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .hophold--paid .hophold__title { color: var(--cloud, #ffd27d); }
 .hophold.is-done:not(.hophold--paid) .hophold__title { color: #3ddc97; }
 .hophold__mark { width: 14px; height: auto; }
+/* INTO DATASPACE / INTO IDEASPACE: a hop into the other plane, at the title row's right end (HopHoldPanel). */
+.hophold__into { margin-left: auto; font-size: 9px; letter-spacing: 0.08em; color: rgba(255, 255, 255, 0.75); white-space: nowrap; }
 .hophold__why { margin: 0; color: #fff; line-height: 1.4; }
 .hophold__stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0 0 7px; }
 .hophold__stats div { min-width: 0; }

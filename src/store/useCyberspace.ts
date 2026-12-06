@@ -577,6 +577,14 @@ export interface MovePlan {
   startedAt: number
   /** A WALK step's route (commitToward): a head that moves under it stops the walk instead of computing the step again (headMovedUnder). */
   walk?: true
+  /**
+   * The plane the route lands in, taken at commit time (hopPlane): from your own VIEW, the plane the view showed, which
+   * may be the other one. Every step's proof, HOSAKA's quote and submit, and the signing read it, never the lined-up
+   * `plane`, which changes only when a step lands (review of #1163). Absent on a route from before it: `plane`.
+   */
+  plane?: Plane
+  /** Started from your own VIEW (HOP HERE): P in that VIEW waits for it, as at your head (togglePlane). */
+  view?: true
 }
 
 export interface ChainStats {
@@ -838,6 +846,12 @@ export interface CyberspaceState {
   cursor: Position
   /** Destination of the in-flight proof; null when nothing is computing. */
   pendingTarget: Position | null
+  /**
+   * The plane of `pendingTarget`, set with it wherever it is set: the plane the proof is made for and the hop is
+   * signed in. A hop aimed from a VIEW of the other plane carries that plane here, and the lined-up `plane` follows
+   * only when it lands, so a refused, declined or set-aside move leaves `plane` as it was (review of #1163).
+   */
+  pendingPlane: Plane | null
   /** The route a commit beyond the ceiling is executing; null otherwise. */
   plan: MovePlan | null
   /**
@@ -5209,8 +5223,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
    * them up, and either ask for PAY or fund straight away within the budget.
    */
   const quoteRoute = async (id: number): Promise<void> => {
-    const { position, plane, cloudPrefs, plan } = get()
+    const { position, cloudPrefs, plan } = get()
     if (!plan) return
+    // The route's own plane (MovePlan.plane), not the lined-up one.
+    const plane = plan.plane ?? get().plane
     set({
       cloud: { ...get().cloud, status: 'quoting', quote: null, invoice: null, invoiceOpen: false, job: null, progress: null, message: 'Asking HOSAKA for a quote.', startedAt: Date.now() },
     })
@@ -5407,7 +5423,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
    * job the first attempt made rather than buying a second.
    */
   const startCloudStep = async (step: PlanStep, id: number): Promise<void> => {
-    const { plane, prevEventId, identity, cloudPrefs } = get()
+    const { prevEventId, identity, cloudPrefs } = get()
+    // The route's own plane (MovePlan.plane), not the lined-up one.
+    const plane = get().plan?.plane ?? get().plane
     const issue = movementCapabilityIssue(step.kind, step.from, step.to, plane, 'cloud')
     if (issue) { routeFail(issue); return }
     // The record this step writes would replace a kept one, which is paid
@@ -5431,6 +5449,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const client = cloudClient(cloudPrefs.apiUrl)
     set({
       pendingTarget: step.to,
+      pendingPlane: plane,
       proof: { ...IDLE_PROOF, status: 'computing', mode: step.kind, source: 'cloud' },
       cloud: {
         ...get().cloud,
@@ -6163,10 +6182,12 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // then is out at the last step queued; it stays aimed while the walk
     // still has it next.
     const aimedCursor = { ...(walk ? walk.target : get().cursor) }
-    const aimedPlane = get().plane
+    // The plane too: from your own VIEW, the plane the view shows, which may be the other one (hopPlane). A VIEW turned
+    // back while the commit waits is an aim changed, as a moved cursor is.
+    const aimedPlane = hopPlane(get())
     const lostAim = (): boolean => {
       const now = get()
-      if (hopHome(now) && (walk ? walk.stillAimed() : samePosition(now.cursor, aimedCursor)) && now.plane === aimedPlane) return false
+      if (hopHome(now) && (walk ? walk.stillAimed() : samePosition(now.cursor, aimedCursor)) && hopPlane(now) === aimedPlane) return false
       set({ pendingTarget: null, proof: { ...IDLE_PROOF, status: 'infeasible', message: hopHome(now) ? AIM_CHANGED_MESSAGE : LEFT_HEAD_MESSAGE } })
       return true
     }
@@ -6237,11 +6258,16 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // | unknown, or no answer in time | sign the spawn, and HOLD the chain on this device |
     if (get().events.length === 0) {
       // Nothing lined up is no reason to sign a spawn.
-      if (samePosition(get().position, aimedCursor) && get().plane === get().headPlane) return
+      if (samePosition(get().position, aimedCursor) && aimedPlane === get().headPlane) return
       if (!(await signFirstSpawn(lostAim))) return
     }
 
-    const { position, plane, headPlane, prevEventId, proof } = get()
+    // The hop lands in the plane it was aimed in. From a VIEW of the other plane that is the plane the view shows: it
+    // goes with the request (pendingPlane, the route's plane), never into the lined-up `plane`, which follows only when
+    // the hop lands, so a move refused, declined or set aside leaves MAIN as it was (review of #1163).
+    const plane = aimedPlane
+    const fromView = !get().atHead()
+    const { position, headPlane, prevEventId, proof } = get()
     const cursor = aimedCursor
     if (proof.status === 'computing') return
     // Nothing lined up: same cell, same plane.
@@ -6279,6 +6305,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       if (walk) walkHopId = id
       set({
         pendingTarget: to,
+        pendingPlane: plane,
         plan: null,
         proof: { ...IDLE_PROOF, status: 'computing', mode: 'hop' },
       })
@@ -6355,6 +6382,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         awaiting: null,
         startedAt: Date.now(),
         ...(walk ? { walk: true as const } : {}),
+        plane,
+        ...(fromView ? { view: true as const } : {}),
       },
     })
     if (funded) startPlanStep()
@@ -6627,7 +6656,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     lane.proofId = id
     lane.state = 'proving'
     lane.askedAt = laneNow()
-    set({ pendingTarget: { ...lane.to } })
+    set({ pendingTarget: { ...lane.to }, pendingPlane: lanes.plane })
     postProof({ id, mode: 'hop', from: lane.from, to: lane.to, plane: lanes.plane, prevEventId: lane.prevId!, maxComputeHeight: Math.min(MAX_COMPUTE_HEIGHT, recommendedHopHeight()) })
   }
 
@@ -6751,6 +6780,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   targets: {},
   cursor: initial.position,
   pendingTarget: null,
+  pendingPlane: null,
   plan: null,
   spentMsats: loadSpent(initial.genesisId),
   respawns: loadRespawns(pubkeyHex),
@@ -6922,7 +6952,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       set({
         plan: { ...plan, status: 'running', message: null, awaiting: null },
         pendingTarget: plan.step.to,
-        // A kept cloud proof goes in its job's plane (finishProof signs it there either way).
+        // A kept cloud proof goes in its job's plane (finishProof signs it there either way); a local one in the route's.
+        pendingPlane: msg.type === 'done' && msg.move ? coordToXyz(hexToCoord(msg.move.toHex)).plane : plan.plane ?? get().plane,
         ...(msg.type === 'done' && msg.move ? { plane: coordToXyz(hexToCoord(msg.move.toHex)).plane } : {}),
       })
       void get().finishProof(msg).then(() => {
@@ -7054,7 +7085,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       return
     }
     // Held (a move on its way in the plane on screen): it says why, briefly, rather than doing nothing.
-    const held = s.focus?.drive ? (s.proof.status === 'computing' ? PLANE_WAITS_MOVE : null) : s.atHead() ? planeSwitchHold(s) : null
+    // Your own VIEW: a proof computing holds it, as in any driven view, and so does a route HOP HERE started from this
+    // VIEW (MovePlan.view) while its signature is asked or HOSAKA has its job, as your head's routes hold your head: the
+    // plane on screen is the plane it lands in. A route from your head does not: it carries its own plane
+    // (MovePlan.plane, pendingPlane), so turning the view changes nothing it signs.
+    const held = s.atHead() ? planeSwitchHold(s)
+      : s.focus?.drive ? (s.proof.status === 'computing' ? PLANE_WAITS_MOVE : hopHome(s) && s.plan?.view ? planeSwitchHold(s) : null)
+      : null
     if (held) {
       // Never over a toast that waits for a tap, and once per press, not per key repeat.
       if (!opts?.quiet && !useToast.getState().toast?.sticky) useToast.getState().show({ label: 'PLANE', meta: held, mark: 'place', ms: BRIEF_TOAST_MS })
@@ -7141,7 +7178,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // A cloud proof is for its job's move, in the job's plane, whatever plane
     // is lined up now (a reload, or a flip between a declined signature and
     // RESUME, leaves the head's): it is signed there (review of #539).
-    const plane: Plane = msg.move ? coordToXyz(hexToCoord(msg.move.toHex)).plane : get().plane
+    // A local proof is for its request's plane (pendingPlane, set with pendingTarget), which a hop aimed from a VIEW
+    // of the other plane carries; `plane` only for a request from before it.
+    const plane: Plane = msg.move ? coordToXyz(hexToCoord(msg.move.toHex)).plane : get().pendingPlane ?? get().plane
     // A proof is for one move, from here to its pending target. With none
     // (a cut or a cancel cleared it), nothing says where this proof goes, and
     // signing it at the current position would name a C its proof was never
@@ -7271,8 +7310,11 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       position: newPosition,
       headPlane: plane,
       // The plane lined up goes with the plane landed in: a HOSAKA proof lands
-      // in its job's plane, which the chip (the plane lined up) has to read.
-      ...(following ? { anchor: newPosition, anchorPlane: plane, plane } : {}),
+      // in its job's plane, which the chip (the plane lined up) has to read,
+      // and a hop from your own VIEW in the plane the view showed, which MAIN
+      // then opens in. Only a landing moves it (review of #1163).
+      plane,
+      ...(following ? { anchor: newPosition, anchorPlane: plane } : {}),
       pendingTarget: null,
       proof: {
         status: 'done',
@@ -9120,6 +9162,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // The job's plane, with its destination: a plane-change job resumed
       // after a reload must sign C in the plane it was bought for.
       plane: record.plane,
+      pendingPlane: record.plane,
       proof: { ...IDLE_PROOF, status: 'computing', mode: moveAction(record.action), source: 'cloud' },
       cloud: {
         ...get().cloud,
@@ -9586,18 +9629,38 @@ onV1HopList(() => {
 /** The spawn coordinate of this identity: where every chain of its starts. */
 export { SPAWN }
 
-/** Positions are equal when all three axes match. */
 /**
  * Where a hop can be made from: your head, or your own VIEW (owner, 2026-12-03: "Hop mode shouldn't be a separate mode.
  * It should just be the current view mode, but there's a commit button to travel to where that view cursor is"). A VIEW
  * counts when it is a free view of your own chain's present (VIEW mode's focus, driven, not history, not someone
- * else's, not mid-ride) and looks at the plane you stand in, so the cursor's coordinate is one you can hop to.
+ * else's, not mid-ride). It counts in either plane: a VIEW turned to the other plane hops there (hopPlane), because
+ * plane changes are valid hops (CYBERSPACE_V2 8.7.1 step 2; owner, 2026-12-06: "how would we ever switch planes if we
+ * cant hop between them?").
  */
-export function hopHome(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit' | 'anchorPlane' | 'plane'>): boolean {
+export function hopHome(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit'>): boolean {
   if (s.atHead()) return true
-  return s.focus?.view === true && s.focus.drive === true && s.exploreIndex === null && s.spectate === null && s.transit === null && s.anchorPlane === s.plane
+  return s.focus?.view === true && s.focus.drive === true && s.exploreIndex === null && s.spectate === null && s.transit === null
 }
 
+/**
+ * The plane the next hop lands in. At your head, the plane lined up (`plane`, which the scene shows there). In your own
+ * VIEW, the plane the view shows (`anchorPlane`): P there turns only the view, and HOP HERE goes to the view's cursor
+ * in the plane on screen, so a view of the other plane lines up a cross-plane hop, priced and proved for that plane
+ * (its K comes from the destination's plane bit, CYBERSPACE_V2 5.2). The commit lines it up as `plane` when it goes.
+ */
+export function hopPlane(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit' | 'anchorPlane' | 'plane'>): Plane {
+  return !s.atHead() && hopHome(s) ? s.anchorPlane : s.plane
+}
+
+/**
+ * A hop is lined up: the cursor is off your avatar, or on it in the other plane (the same X, Y and Z in the other plane
+ * is a plane switch, a hop in its own right).
+ */
+export function hopLinedUp(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit' | 'anchorPlane' | 'plane' | 'headPlane' | 'cursor' | 'position'>): boolean {
+  return !samePosition(s.cursor, s.position) || hopPlane(s) !== s.headPlane
+}
+
+/** Positions are equal when all three axes match. */
 export function samePosition(a: Position, b: Position): boolean {
   return a.x === b.x && a.y === b.y && a.z === b.z
 }
@@ -9632,7 +9695,9 @@ function startPlanStep(): void {
     stepReplanner?.(plan.walk === true, ROUTE_MOVED_MESSAGE)
     return
   }
-  const issue = movementCapabilityIssue(plan.step.kind, plan.step.from, plan.step.to, s.plane, plan.step.source === 'cloud' ? 'cloud' : 'local')
+  // The route's own plane (MovePlan.plane), not the lined-up one.
+  const plane = plan.plane ?? s.plane
+  const issue = movementCapabilityIssue(plan.step.kind, plan.step.from, plan.step.to, plane, plan.step.source === 'cloud' ? 'cloud' : 'local')
   if (issue) {
     useCyberspace.setState({
       plan: { ...plan, status: 'failed', message: issue, awaiting: null },
@@ -9648,6 +9713,7 @@ function startPlanStep(): void {
   }
   useCyberspace.setState({
     pendingTarget: plan.step.to,
+    pendingPlane: plane,
     proof: { ...IDLE_PROOF, status: 'computing', mode: plan.step.kind, source: 'local' },
   })
   postProof({
@@ -9655,7 +9721,7 @@ function startPlanStep(): void {
     mode: plan.step.kind,
     from: plan.step.from,
     to: plan.step.to,
-    plane: s.plane,
+    plane,
     prevEventId: s.prevEventId,
     maxComputeHeight: plan.ceilings.hop,
   })

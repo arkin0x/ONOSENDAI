@@ -173,6 +173,27 @@ async function oldestLayerOf(ask: AskRelay, k: string): Promise<number | null | 
  */
 export type KeyHints = ReadonlyMap<string, number> | ((keys: string[]) => Promise<ReadonlyMap<string, number>>)
 
+/**
+ * The author's own chain as this device keeps it, whole back to its spawn
+ * (lib/eventDb/chainRows.ts chainBuilderTags): only its actions that name or
+ * retire a key, each with whether its signature was checked there (or it is
+ * compact, which only this device's own store vouches for; one not checked is
+ * checked here), the chain's length, and its head's and spawn's ids and times.
+ */
+export interface OwnChain {
+  tagged: Array<{ event: NostrEvent; checked: boolean }>
+  length: number
+  headAt: number
+  spawnId: string
+  spawnAt: number
+}
+
+/** Spawns found to begin their author's history on the relay (nothing of theirs older there): asked once per spawn (keyStatusOn). */
+export interface FirstSpawns {
+  known(spawnId: string): boolean
+  note(spawnId: string): void
+}
+
 /** What a caller knows besides the keys, and what it is told back. */
 export interface KeyStatusMore {
   /**
@@ -225,6 +246,20 @@ export interface KeyStatusMore {
   refresh?: boolean
   /** Filled with the author when the walk kept for them was brought up to now in this check (caught up, or read afresh from the newest) and kept. */
   upToDate?: Set<string>
+  /**
+   * The author's own chain, when it is the signed-in player's and this device
+   * keeps it whole back to its spawn (OwnChain), null otherwise. Asked only
+   * when no walk is kept for the author: the chain stands for the pages from
+   * the newest read to the start, and the relay is asked only for what is
+   * newer than its head (from CATCH_UP_OVERLAP_S before it), and, once per
+   * spawn (`firstSpawns`), whether anything of the author's is older than the
+   * spawn (a chain before a respawn, whose namings the relay still holds:
+   * then the pages are read as ever). The owner's 20,000 moves were 20 pages
+   * of 500 on every app load, about 90 MB and 26.6 s of the main thread, to
+   * find what this device already held (2026-12-06).
+   */
+  ownChain?: () => Promise<OwnChain | null>
+  firstSpawns?: FirstSpawns
 }
 
 /** What the pages from the newest read of one author, kept between checks. */
@@ -317,12 +352,17 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   }
   const hex = keys.filter((k) => /^[0-9a-f]{64}$/.test(k))
   const retirements: NostrEvent[] = []
-  for (const values of [hex, ['all']]) {
-    if (values.length === 0) continue
-    const r = await ask({ kinds: [ACTION], authors: [author], '#R': values })
-    if (r.trouble) return out
-    retirements.push(...own(r.events))
+  const askRetirements = async (): Promise<boolean> => {
+    for (const values of [hex, ['all']]) {
+      if (values.length === 0) continue
+      const r = await ask({ kinds: [ACTION], authors: [author], '#R': values })
+      if (r.trouble) return false
+      retirements.push(...own(r.events))
+    }
+    return true
   }
+  /** An action the two `#R` questions would give: an R tag naming a key asked for, or `all`. */
+  const rFor = (e: NostrEvent): boolean => e.tags.some((t) => t[0] === 'R' && (t[1] === 'all' || hex.includes(t[1])))
   // The pages from the newest kept from an earlier check of this author (`walks`). One with no newest second is never
   // taken: it could not be brought up to date, and one that reached the start (an author with no actions yet) would
   // read a key they name later void. Read afresh (review of #1080).
@@ -334,6 +374,32 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
   // The voids and the looks for late namings outlast a walk read afresh: they are the author's for the visit.
   const freshWalk = (was?: AuthorWalk): AuthorWalk => ({ tagged: [], newest: null, floor: null, floorIds: [], pages: 0, start: false, voids: was?.voids ?? {}, relook: was?.relook ?? { at: 0, n: 0 } })
   let walk: AuthorWalk = kept ? { ...kept, tagged: [...kept.tagged], floorIds: [...kept.floorIds], voids: kept.voids ?? {}, relook: kept.relook ?? { at: 0, n: 0 } } : freshWalk()
+  // The author's own chain, whole on this device back to its spawn (KeyStatusMore `ownChain`): it stands for the pages
+  // from the newest read to the start, and only what is newer than its head is asked of the relay (the catch-up below).
+  // Its retirements are what the `#R` questions would give (rFor), from the chain and from the catch-up.
+  let fromLocal = false
+  const rLocal: NostrEvent[] = []
+  if (!kept && more.ownChain) {
+    const chain = await more.ownChain().catch(() => null)
+    let usable = !!chain && chain.length > 0 && chain.headAt <= horizon
+      && chain.tagged.every(({ event: e, checked }) => e.pubkey === author && e.kind === ACTION && (checked || verify(e)))
+    // Once per spawn: nothing of the author's older than it on the relay. A chain before a respawn may hold namings
+    // the relay still gives, which this chain does not: then the pages are read, as ever.
+    if (chain && usable && !more.firstSpawns?.known(chain.spawnId)) {
+      const older = await ask({ kinds: [ACTION], authors: [author], until: chain.spawnAt, limit: 2 })
+      usable = !older.trouble && !older.events.some((e) => e.id !== chain.spawnId && e.pubkey === author && e.kind === ACTION && verify(e))
+      if (usable) more.firstSpawns?.note(chain.spawnId)
+    }
+    if (chain && usable) {
+      // Newest first, as a relay's pages come.
+      const events = chain.tagged.map((t) => t.event).filter(namesOrRetires).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      for (const e of events) if (rFor(e)) rLocal.push(slim(e))
+      // As a read to the start leaves it: its floor the spawn, and its pages counted with the last, which found nothing new.
+      walk = { tagged: events.map(slim), newest: chain.headAt, floor: chain.spawnAt, floorIds: [chain.spawnId], pages: Math.min(NAMING_PAGES, Math.ceil(chain.length / NAMING_PAGE) + 1), start: true, checkedTo: chain.headAt, voids: walk.voids, relook: walk.relook }
+      fromLocal = true
+    }
+  }
+  if (!fromLocal && !await askRetirements()) return out
   const nowSec = more.nowS ?? Math.floor(Date.now() / 1000)
   /** Keys looked for a late naming in this check (a walk kept to the first action): void when not found near first use. */
   const relooking: string[] = []
@@ -378,6 +444,15 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
       const fresh = got.events.filter((e) => !ids.has(e.id))
       for (const e of fresh) ids.add(e.id)
       keep(fresh)
+      if (fromLocal) rLocal.push(...own(fresh.filter(rFor)))
+      // The own chain is held to its head: nothing since it is nothing new, without asking for the newest action, and a
+      // page short of the limit is all there is since (the canonical relay fills a page to its limit, as near first use
+      // and a key's layers take it), so no page is asked only to find nothing.
+      if (fromLocal && (fresh.length === 0 || got.events.length < NAMING_PAGE)) {
+        if (fresh.length) { newest = Math.max(newest, ...timesUpToNow(got.events)) }
+        caught = true
+        break
+      }
       if (fresh.length === 0 && page === 0) {
         const last = await ask({ kinds: [ACTION], authors: [author], limit: 1 })
         if (last.trouble || !last.events.some((e) => e.created_at <= walk.newest!)) return false
@@ -396,14 +471,24 @@ export async function keyStatusOn(ask: AskRelay, author: string, keys: string[],
     }
     return true
   }
+  // The own chain brought up to now: more since its head than the pages hold reads as the relay path does, afresh.
+  if (fromLocal) {
+    if (!await catchUp(true)) return out
+    if (current) retirements.push(...rLocal)
+    else {
+      fromLocal = false
+      if (!await askRetirements()) return out
+    }
+  }
   // Retired with the R tag: void at once, on every check, whatever is kept.
   const rVoid = (k: string): boolean => retirements.some((e) => e.tags.some((t) => t[0] === 'builder-retire' && t[1] === k))
   for (const k of keys) if (rVoid(k)) out.set(k, 'void')
   // Due (more.refresh): the walk is brought up to now first, and the namings kept are judged with what it then holds.
   // The walk is kept for the whole visit, so only what is new is read: a retirement without its R tag dated before
   // the newest second kept is missed (ONOSENDAI writes R on every retirement since #927).
-  let trustNamed = true
-  if (more.refresh) {
+  // The own chain is a walk read afresh in this check: the namings kept are trusted as on one (below).
+  let trustNamed = !(fromLocal && more.refresh)
+  if (more.refresh && !fromLocal) {
     if (walk.newest !== null && !await catchUp(true)) return out
     // A short history (SHORT_REREAD_PAGES or fewer, read or to be read to the author's first action), with a key asked
     // for that it holds no naming of and none is kept for: read afresh this once. A naming that reached the relay long
@@ -704,9 +789,15 @@ export class KeyChecks {
   private walks = new Map<string, AuthorWalk>()
   /** When each author's pages were last brought up to now (ms, `now`). */
   private caughtUpAt = new Map<string, number>()
+  /** Spawns found to begin their author's history, for the visit, when no `firstSpawns` is given. */
+  private spawnsSeen = new Set<string>()
 
-  /** `nowS`: the clock the actions' dates are held to (KeyStatusMore `nowS`), when not this device's. */
-  constructor(private o: { verify: (e: NostrEvent) => boolean; nearFirstUse: 'before' | 'after'; catchUpMs?: number; now?: () => number; nowS?: () => number }) {}
+  /**
+   * `nowS`: the clock the actions' dates are held to (KeyStatusMore `nowS`), when not this device's. `ownChain`: the
+   * author's own chain when it is the signed-in player's and kept whole on this device (KeyStatusMore `ownChain`), and
+   * `firstSpawns` where the spawns found to begin their history are remembered (for the visit when left out).
+   */
+  constructor(private o: { verify: (e: NostrEvent) => boolean; nearFirstUse: 'before' | 'after'; catchUpMs?: number; now?: () => number; nowS?: () => number; ownChain?: (author: string) => Promise<OwnChain | null>; firstSpawns?: FirstSpawns }) {}
 
   private now(): number {
     return this.o.now ? this.o.now() : Date.now()
@@ -726,7 +817,10 @@ export class KeyChecks {
     if (ask1.length === 0) return out
     const exhausted = new Set<string>()
     const upToDate = new Set<string>()
-    for (const [k, st] of await keyStatusOn(ask, author, ask1, this.o.verify, this.named, { hints, exhausted, skipped, nearFirstUse: this.o.nearFirstUse, walks: this.walks, refresh, upToDate, ...(this.o.nowS ? { nowS: this.o.nowS() } : {}) })) out.set(k, st)
+    const ownChain = this.o.ownChain
+    const seen = this.spawnsSeen
+    const firstSpawns: FirstSpawns = this.o.firstSpawns ?? { known: (id) => seen.has(id), note: (id) => { seen.add(id) } }
+    for (const [k, st] of await keyStatusOn(ask, author, ask1, this.o.verify, this.named, { hints, exhausted, skipped, nearFirstUse: this.o.nearFirstUse, walks: this.walks, refresh, upToDate, ...(this.o.nowS ? { nowS: this.o.nowS() } : {}), ...(ownChain ? { ownChain: () => ownChain(author), firstSpawns } : {}) })) out.set(k, st)
     for (const k of exhausted) this.deepUnknown.set(`${author}|${k}`, now)
     if (upToDate.has(author)) { this.caughtUpAt.delete(author); this.caughtUpAt.set(author, now) }
     while (this.named.size > 2000) this.named.delete(this.named.keys().next().value as string)

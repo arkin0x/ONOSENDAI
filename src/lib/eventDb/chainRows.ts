@@ -303,6 +303,73 @@ export async function readChain(db: IDBDatabase, pubkey: string, canonical?: str
   return { events: rows.map(eventOf), published, checked, ruled, canonical: held, stats: record.stats, held: record.held, savedAt: record.savedAt, generation: record.generation, headId: record.headId }
 }
 
+/** How many rows one read of chainBuilderTags takes at a time: a compact row is about a kilobyte, so a couple of megabytes. */
+const TAG_SCAN_BATCH = 2_000
+
+/**
+ * The actions of a chain that name or retire a builder key (DECK-0009 §4.4),
+ * when the chain is whole back to its spawn: what lib/terrain/builderStatus.ts
+ * reads of its own author's moves (OwnChain). Only those actions leave the
+ * worker: the owner's 20,000 moves hold about 25 (2026-12-06).
+ */
+export interface ChainBuilderTags {
+  /** Each action with a `builder` or `builder-retire` tag, in chain order, as kept (a compact one keeps every tag but its openings); `checked`: its signature was checked (NIP-01 flag 1) or it is compact, which only this store vouches for. */
+  tagged: Array<{ event: NostrEvent; checked: boolean }>
+  length: number
+  headId: string
+  headAt: number
+  spawnId: string
+  spawnAt: number
+}
+
+/**
+ * The chain's actions that name or retire a key, scanned here in batches, or
+ * null when the chain is not whole back to its spawn as rows: no record, rows
+ * that do not match it, a first row that is no spawn, a link that does not
+ * join (each action's `previous` the action before, its `genesis` the spawn),
+ * an action not the identity's own movement, or one whose bytes no longer
+ * hash to its id (damaged). Read only: nothing is changed.
+ */
+export async function chainBuilderTags(db: IDBDatabase, pubkey: string): Promise<ChainBuilderTags | null> {
+  const tx = db.transaction([CHAINS, EVENTS], 'readonly')
+  const record = await request(tx.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
+  if (!record || record.length < 1) return null
+  const index = tx.objectStore(EVENTS).index('byChain')
+  const tagged: ChainBuilderTags['tagged'] = []
+  let spawn: NostrEvent | null = null
+  let prev: NostrEvent | null = null
+  let seen = 0
+  for (let from = 0; from < record.length; from += TAG_SCAN_BATCH) {
+    const to = Math.min(from + TAG_SCAN_BATCH, record.length) - 1
+    const rows = await request(index.getAll(IDBKeyRange.bound([pubkey, from], [pubkey, to]))) as EventRow[]
+    if (rows.length !== to - from + 1) return null
+    for (const row of rows) {
+      const e = eventOf(row)
+      if (e.pubkey !== pubkey || e.kind !== 3333 || !Array.isArray(e.tags)) return null
+      if (!spawn) {
+        if (row.id !== record.spawnId || actionLink(e) !== null || !e.tags.some((t) => t[0] === 'A' && t[1] === 'spawn')) return null
+        spawn = e
+      } else {
+        const link = actionLink(e)
+        if (!link || link.previousId !== prev!.id || link.genesisId !== spawn.id) return null
+      }
+      prev = e
+      seen++
+      if (!e.tags.some((t) => t[0] === 'builder' || t[0] === 'builder-retire')) continue
+      // A compact action vouches for its own bytes (isSlim); a whole one must still hash to its id.
+      const slim = isSlim(e)
+      if (!slim) {
+        let sound = false
+        try { sound = getEventHash(e) === e.id } catch { sound = false }
+        if (!sound) return null
+      }
+      tagged.push({ event: e, checked: slim || row.nip01 === 1 })
+    }
+  }
+  if (!spawn || !prev || seen !== record.length || prev.id !== record.headId) return null
+  return { tagged, length: record.length, headId: record.headId, headAt: prev.created_at, spawnId: spawn.id, spawnAt: spawn.created_at }
+}
+
 /** A branch of this device set aside: never written over, read by nothing that reads the chain. */
 export interface PartedBranch { pubkey: string; at: number; headId: string; ids: string[]; published: string[]; stats: Record<string, unknown>; held: boolean; savedAt: number }
 

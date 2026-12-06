@@ -39,7 +39,6 @@ import { equipFromBag } from './bagPlace'
 import { useBagPanels } from './bagPanels'
 import { bagDragProps, useLifted } from './bagDrag'
 import { BagPick } from './BagPick'
-import { needWorkshop } from '../store/workshopStorage'
 
 /** SHARDS' two chips, MINE then FEED. */
 export const SHARDS_SOURCES: ReadonlyArray<{ id: ShardsSource; word: string; title: string }> = [
@@ -80,8 +79,6 @@ export function shardsShown(list: readonly ShardModel[], query: string, inside: 
 
 export function BagShards(): JSX.Element {
   const shards = useWorkshop((s) => s.shards)
-  // The library is read when something shows it (boot.tsx).
-  useEffect(() => { needWorkshop() }, [])
   // Held in the order it was left in on the way back from a placement (bagOpen `order`), else newest first.
   const held = useBagOpen((s) => s.order)
   const list: ShardModel[] = useNewestFirst(shards, modelRef, modelEditedAt, held)

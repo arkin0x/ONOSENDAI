@@ -503,8 +503,6 @@ export function persist(list: readonly ShardModel[]): void {
   }
   if (mode === 'indexeddb') { void flush(); return }
   if (mode === 'unavailable') report(offline.message, offline.reason)
-  // A change made before the read (a TAKE, the tutorial's pieces) is written only once the read has landed: start it.
-  if (mode === 'pending') needWorkshop()
 }
 
 /** Resolves true once the list as it is now has committed; false when it could not be. */
@@ -969,7 +967,6 @@ async function rescue(d: IDBDatabase, raw: string, meta: MigratedMeta): Promise<
 export function hydrateWorkshop(): Promise<ShardStorage> {
   if (!hydrating) {
     hydrating = mode === 'pending' ? decide() : Promise.resolve(mode)
-    readStarted(hydrating)
     // What a save gate held before a reload comes back once the library is in; the load never waits on it.
     void hydrating.then(() => restoreHeld())
   }
@@ -1005,36 +1002,8 @@ export function workshopReading(): Promise<ShardStorage> | null {
 }
 
 let readExpected = false
-/**
- * boot.tsx, at the first draw: from now on anything that needs the library
- * starts its read (workshopReading, needWorkshop). Nothing starts it at the
- * first frame any more: with the bench closed nothing on screen shows it, and
- * on a phone its pages cost 0.6 to 1 s of every 5 s for the first 20 s of a
- * load (owner's diag, 2026-12-06), beside the chain and the relays' catch-up.
- * boot.tsx reads it in a quiet moment later if nothing asked first.
- */
+/** boot.tsx, at the first draw: the read will start in a frame or two, and anything that needs the library before then starts it. */
 export function expectWorkshopRead(): void { readExpected = true }
-
-/**
- * Something on screen needs the library (a hotbar slot holding one of your
- * shards, the bag's SHARDS, a look or chest picker, a blueprint): its read
- * starts once the frame in hand is on screen, if the app has drawn and it has
- * not started, so a slot drawn by the first render does not put the read in
- * front of that render. Safe to call on every render.
- */
-export function needWorkshop(): void {
-  if (mode !== 'pending' || hydrating || !readExpected) return
-  if (typeof requestAnimationFrame !== 'function') { void workshopReading(); return }
-  requestAnimationFrame(() => requestAnimationFrame(() => void workshopReading()))
-}
-
-let settleRead: ((mode: ShardStorage) => void) | null = null
-const readSettled = new Promise<ShardStorage>((resolve) => { settleRead = resolve })
-function readStarted(read: Promise<ShardStorage>): void {
-  void read.then((m) => settleRead?.(m), () => settleRead?.(mode))
-}
-/** Resolves when the library's read has finished, whoever started it (boot.tsx marks the boot step `workshop` then). */
-export function workshopRead(): Promise<ShardStorage> { return readSettled }
 
 async function decide(): Promise<ShardStorage> {
   listen()

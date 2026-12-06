@@ -86,7 +86,6 @@ import type { MyDeployment } from '../store/useShards'
 import { doorAsFound } from '../store/rooms'
 import { REGION_REQUIRES, RegionLockPicker } from './RegionLockPicker'
 import { RoomLockSelect } from './RoomLockSelect'
-import { needWorkshop } from '../store/workshopStorage'
 
 /** What opens it, as the LOCK block offers (arkinox, 2026-11-10): a key item, a person, a region, a room. */
 type LockMode = 'item' | 'person' | 'region' | 'room'
@@ -256,8 +255,6 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
   const mine = useShards((s) => s.mine)
   const keys = useMemo(() => sealableKeys(items, mine, me), [items, mine, me])
   const models = useWorkshop((s) => s.shards)
-  // The library is read when something shows it (boot.tsx).
-  useEffect(() => { needWorkshop() }, [])
   // + SHARD's list: last edited or deployed first, as the workshop's (Workshop.tsx).
   const byRecent = useNewestFirst(models, modelRef, modelEditedAt)
   const modelOf = (id: string): ShardModel | undefined => models.find((s) => s.id === id)

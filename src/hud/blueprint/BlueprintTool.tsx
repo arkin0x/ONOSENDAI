@@ -54,7 +54,6 @@ import { ExamineSheet, constructionWords, materialsWords, prizeShort } from './E
 import type { Position } from '../../lib/space'
 import type { NostrEvent } from '../../lib/events'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
-import { needWorkshop } from '../../store/workshopStorage'
 
 const STEPS = ['ARRANGEMENT', 'PRIZE', 'SETTINGS', 'SEAL'] as const
 const VIEW_WORDS: Record<PrizeView, string> = { x: 'FROM +X', y: 'FROM ABOVE', z: 'FACING THE SUN', iso: 'ISOMETRIC' }
@@ -318,8 +317,6 @@ function PrizeTile({ shard, chosen, status, note, choose }: { shard: ShardModel;
 function PrizeStep(): JSX.Element {
   const st = useBlueprintTool()
   const workshop = useWorkshop((s) => s.shards)
-  // The library is read when something shows it (boot.tsx).
-  useEffect(() => { needWorkshop() }, [])
   const newest: ShardModel[] = useNewestFirst(workshop, modelRef, modelEditedAt)
   const items = useInventory((s) => s.items)
   const ledger = usePublished((s) => s.ledger)

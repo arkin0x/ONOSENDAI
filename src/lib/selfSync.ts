@@ -48,7 +48,6 @@ import { actionLink, newestSpawn, type NostrEvent } from './events'
 import { idsOf, newestOrphan, sortIncoming } from './chainOrphans'
 import { backlogEvents, backlogSize, countBacklog, keepAnswers, keepEvents, resumeBacklog, settleBacklog } from './ownBacklog'
 import { verifyOnce } from './verifiedSigs'
-import { frameBudget, yieldTask } from './hopStage'
 import type { RelayAnswer } from './relayOutcome'
 import { requeueForCanonical } from './publisher'
 import { normalizeURL } from 'nostr-tools/utils'
@@ -158,7 +157,7 @@ async function check(pubkey: string): Promise<void> {
       if (verdict.status !== 'unknown') closeBacklog(pubkey)
       setSync(pubkey, verdict.status === 'unknown' ? 'unreachable' : 'done')
     }
-    void requeueMissingOnCanonical(pubkey, answers).catch(() => { /* the next check asks again */ })
+    requeueMissingOnCanonical(pubkey, answers)
   } catch {
     // The query reports rather than throws; anything that escapes is a
     // relay we could not ask.
@@ -598,17 +597,8 @@ function takeLive(pubkey: string, got: Array<{ ev: NostrEvent; url: string }>): 
  * Nothing is handed over when the canonical relay did not answer (a timeout,
  * a refusal, a hole: unknown, never missing), or when its newest spawn is
  * newer than this chain's (this chain is the old one then).
- *
- * Read a slice at a time, a frame drawn between (lib/hopStage.ts frameBudget),
- * from the chain as it was when the answer came, and handed over only if that
- * chain is still the one in hand. Whether each older action is compact is a
- * hash of it the first time it is asked on a page, and the first check after a
- * load asked it of the whole chain in one task, inside the relay frame that
- * ended the check: about 300 ms of a 680 ms task on a server, for a 20,000-move
- * chain, and the 2.5 s relay handler on the owner's phone (perf findings of
- * 2026-12-06, `relay:EOSE:k3333-a1-#e1-s-u`). The same actions are handed over.
  */
-async function requeueMissingOnCanonical(pubkey: string, answers: RelayAnswer[]): Promise<void> {
+function requeueMissingOnCanonical(pubkey: string, answers: RelayAnswer[]): void {
   const canonical = normalizeURL(DEFAULT_RELAY)
   const answer = answers.find((a) => normalizeURL(a.url) === canonical && a.outcome === 'answered')
   if (!answer) return
@@ -622,23 +612,11 @@ async function requeueMissingOnCanonical(pubkey: string, answers: RelayAnswer[])
   // hand, and never a compact one (lib/slimEvent.ts), which cannot be sent and
   // is only made of what the canonical relay holds (review of #1033, M1).
   const whole = new Map<string, NostrEvent>()
-  const pause = frameBudget(8, () => yieldTask('requeue'))
-  for (const a of answers) {
-    for (const e of a.events) if (!isSlim(e)) whole.set(e.id, e)
-    await pause()
-  }
-  const { events, published, genesisId } = s
-  const missing: NostrEvent[] = []
-  for (let i = 0; i < events.length; i++) {
-    if ((i & 127) === 0) await pause()
-    const e = events[i]
-    if (published[e.id] !== 'ok' || held.has(e.id)) continue
-    const send = whole.get(e.id) ?? e
-    if (!isSlim(send)) missing.push(send)
-  }
-  // Another identity, or another chain (a respawn, a chain taken over) since: this one's suspects are not its.
-  const now = useCyberspace.getState()
-  if (now.identity.pubkey !== pubkey || now.genesisId !== genesisId) return
+  for (const a of answers) for (const e of a.events) if (!isSlim(e)) whole.set(e.id, e)
+  const missing = s.events
+    .filter((e) => s.published[e.id] === 'ok' && !held.has(e.id))
+    .map((e) => whole.get(e.id) ?? e)
+    .filter((e) => !isSlim(e))
   if (missing.length > 0) requeueForCanonical(missing)
 }
 

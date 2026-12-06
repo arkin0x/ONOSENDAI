@@ -13,7 +13,9 @@
  *   - its box never changes as the count goes from 1 to 2, or MUTE ALL turns on;
  *   - open, its list keeps one width whatever plays, and a long title ends in an ellipsis;
  * and at 360 and 390, in MAIN and VIEW, nothing under the row (the notice line, TAP FOR SOUND, the fold arrow) moves
- * as NEARBY, its +N, who is here or NOW PLAYING come and go (the row keeps its worst case height, reservedRowHeight).
+ * as NEARBY, its +N, who is here or NOW PLAYING come and go, and in VIEW the fullest row (NEARBY 168 +12) is one
+ * line with no height kept for a second (fitStatusRow: tight before it wraps, a kept height only beside TERRAIN's big
+ * compass).
  * Nothing is fetched: the page is set from a string, every request but data: refused. With NOWPLAYING_SHOTS=1 each
  * case is also saved as a picture (onosendai/screenshots-audio-chip/after-*.png). Skipped, saying so, where
  * Playwright's Chromium is not installed.
@@ -44,7 +46,7 @@ vi.mock('zustand', async (importOriginal) => {
 
 import { NowPlayingChip } from '../NowPlaying'
 import { useStatusPanel } from '../statusPanels'
-import { reservedRowHeight } from '../InstrumentStack'
+import { fitStatusRow } from '../InstrumentStack'
 import { cardKey, useHiddenAudio, worldKey, type AudioEntry } from '../../store/useHiddenAudio'
 import { useSoundMutes } from '../../store/useSoundMutes'
 import { useTvMusic } from '../../store/useTvMusic'
@@ -113,14 +115,15 @@ afterAll(async () => { await browser?.close() })
 
 type Box = { l: number; t: number; r: number; b: number }
 
-/** The stack drawn, then the row given its kept height, as the app's useStatusRowHeight does on every change. */
+/** The stack drawn, then the row fitted to its fullest case, as the app's useStatusRowHeight does on every change. */
 async function setStack(tab: Page, html: string): Promise<void> {
   await tab.evaluate((h) => { document.querySelector('.app')!.innerHTML = h }, html)
-  await tab.evaluate(`(() => { const row = document.querySelector('.statusrow'); row.style.minHeight = (${reservedRowHeight.toString()})(row) + 'px' })()`)
+  await tab.evaluate(`(() => { const row = document.querySelector('.statusrow'); const fit = (${fitStatusRow.toString()})(row);`
+    + ` row.classList.toggle('statusrow--tight', fit.tight); row.style.minHeight = fit.reserve > 0 ? fit.reserve + 'px' : '' })()`)
 }
 type Look = { h: string; pad: string; font: string; chamfer: string }
 type Measured = {
-  row: Box; rowMax: number; chain: Box; nearby: Box; people: Box; audio: Box
+  row: Box; rowMax: number; gap: number; chain: Box; nearby: Box; people: Box; audio: Box
   looks: Record<'nearby' | 'people' | 'audio', Look>; icon: number; drop: Box | null; ellipsis: boolean
 }
 
@@ -148,6 +151,7 @@ async function measure(w: number, h: number, mode: 'MAIN' | 'VIEW'): Promise<Rec
       return {
         row: box(row),
         rowMax: parseFloat(getComputedStyle(row).maxWidth),
+        gap: parseFloat(getComputedStyle(row).columnGap),
         chain: box(document.querySelector('.explorer__toggle--compact')),
         nearby: box(document.querySelector('.statchip--nearby')),
         people: box(document.querySelector('.statchip--presence')),
@@ -185,17 +189,16 @@ describe.skipIf(!HAVE_CHROMIUM)('NOW PLAYING in the status row, in a real browse
         expect(c.looks.audio).toEqual(c.looks.people)
         expect(c.icon, 'the audio mark at the row\'s 13px').toBeCloseTo(13, 0)
         // On the row's first line when it fits there; wrapped only when it does not.
-        const needed = c.people.r + 6 + (c.audio.r - c.audio.l) - c.row.l
+        const needed = c.people.r + c.gap + (c.audio.r - c.audio.l) - c.row.l
         if (c.chain.t === c.people.t && needed <= c.rowMax) {
           expect(c.audio.t, `audio top ${c.audio.t}, CHAIN's ${c.chain.t}`).toBeCloseTo(c.chain.t, 1)
-          expect(c.audio.l, 'right after who is here').toBeCloseTo(c.people.r + 6, 1)
+          expect(c.audio.l, 'right after who is here').toBeCloseTo(c.people.r + c.gap, 1)
         } else {
           // The row is genuinely full: the chip starts the next line, flush left, the row's gap under the line above.
           expect(c.audio.t).toBeGreaterThan(c.chain.t)
         }
-        // From 390 wide, VIEW's small compass leaves room for CHAIN and all three count chips on one line (at 360 the
-        // four do not fit short of the compass, so NOW PLAYING alone starts the next line).
-        if (mode === 'VIEW' && w >= 390) expect(c.audio.t, `${name}: VIEW's small compass leaves room for the whole row`).toBeCloseTo(c.chain.t, 1)
+        // VIEW's small compass leaves room for CHAIN and all three count chips on one line, tight where it must be.
+        if (mode === 'VIEW') expect(c.audio.t, `${name}: VIEW's small compass leaves room for the whole row`).toBeCloseTo(c.chain.t, 1)
         // Steady: two playing, MUTE ALL on, or open, the chip keeps its box and nothing in the row moves.
         for (const k of ['two', 'muted', 'open', 'openOne'] as const) {
           expect(m[k].audio, `${k}: the audio chip's box`).toEqual(c.audio)
@@ -233,14 +236,34 @@ describe.skipIf(!HAVE_CHROMIUM)('nothing under the status row moves as its chips
         await tab.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
           + `<style>${CHAMFER}\n${CSS}\n*{transition:none !important; animation:none !important}</style></head><body><div class="app"></div></body></html>`)
         const under: Record<string, number[]> = {}
+        const rows: Record<string, { h: number; kept: string; tight: boolean; tops: number[]; widths: number[] }> = {}
         for (const st of STATES) {
           await setStack(tab, stack(st.audio ? markup.one! : '', mode === 'VIEW', st.chips))
           under[st.name] = await tab.evaluate(() => ['.hudnotices', '.instruments__group--status > *', '.chipfold'].map((q) => document.querySelector(q)!.getBoundingClientRect().top))
-          if (SHOTS && (st.name === 'all, audio playing' || st.name === 'nothing but CHAIN')) {
-            await tab.screenshot({ path: `${SHOTS}/after-${w}x${h}-${mode.toLowerCase()}-${st.name === 'nothing but CHAIN' ? 'chain-only' : 'all'}.png` })
+          rows[st.name] = await tab.evaluate(() => {
+            const row = document.querySelector('.statusrow') as HTMLElement
+            const kids = [...row.querySelectorAll('.explorer__toggle--compact, .statchip')].map((k) => k.getBoundingClientRect())
+            return { h: row.getBoundingClientRect().height, kept: row.style.minHeight, tight: row.classList.contains('statusrow--tight'), tops: kids.map((k) => k.top), widths: [...row.querySelectorAll('.statchip--presence, .statchip--audio')].map((k) => k.getBoundingClientRect().width) }
+          })
+          if (SHOTS && (st.name === 'all, audio playing' || st.name === 'nothing but CHAIN' || st.name === 'NEARBY with +12 and three figures')) {
+            const what = st.name === 'nothing but CHAIN' ? 'chain-only' : st.name.startsWith('NEARBY with') ? 'fullest' : 'all'
+            await tab.screenshot({ path: `${SHOTS}/after-${w}x${h}-${mode.toLowerCase()}-${what}.png` })
           }
         }
         await ctx.close()
+        // Which size and mode keep a height for a second line, and how much (the report reads this line).
+        console.log(`statusrow ${name} ${mode}: tight ${rows[STATES[0].name].tight}, kept height ${rows[STATES[0].name].kept || 'none'}`)
+        // Tight or not is the fullest case's, whatever is drawn: the chips never change size as others come and go.
+        for (const st of STATES) expect(rows[st.name].tight, `${st.name}: tight as the fullest case decided`).toBe(rows[STATES[0].name].tight)
+        // Who is here and NOW PLAYING alike, in every state.
+        for (const st of STATES) if (rows[st.name].widths.length === 2) expect(rows[st.name].widths[0]).toBeCloseTo(rows[st.name].widths[1], 1)
+        if (mode === 'VIEW') {
+          // VIEW: the fullest row on one line, and no height kept for a second.
+          const fullest = rows['NEARBY with +12 and three figures']
+          expect(fullest.tops.every((t) => Math.abs(t - fullest.tops[0]) <= 0.5), `fullest row on one line: ${fullest.tops.join(', ')}`).toBe(true)
+          expect(rows[STATES[0].name].kept, 'VIEW keeps no second line').toBe('')
+          expect(fullest.h).toBeCloseTo(44, 0)
+        }
         const first = under[STATES[0].name]
         for (const st of STATES) {
           under[st.name].forEach((t, i) => expect(Math.abs(t - first[i]), `${st.name}: ${['the notice line', 'TAP FOR SOUND', 'the fold arrow'][i]} at ${t}, was ${first[i]}`).toBeLessThanOrEqual(0.5))

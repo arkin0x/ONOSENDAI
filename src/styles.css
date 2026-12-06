@@ -19425,7 +19425,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   /* Beside TERRAIN's big compass on a narrow phone, NEARBY and who is here wrap under the chain chip, never under the compass. */
   flex-wrap: wrap;
   align-items: flex-start;
-  /* The row keeps its worst case's height (InstrumentStack.tsx reservedRowHeight): its lines stay at its top. */
+  /* Beside TERRAIN's big compass the row keeps its fullest case's height (InstrumentStack.tsx fitStatusRow): its lines stay at its top. */
   align-content: flex-start;
   gap: 6px;
   pointer-events: none;
@@ -19549,6 +19549,15 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .statchip.is-open { --border-c: var(--accent, #00e5ff); }
 .statchip.is-arrival { --border-c: rgba(255, 176, 32, 0.9); }
 .statchip__plus { color: #ff8a1f; font-size: 9.5px; font-weight: 700; }
+/* Tight (InstrumentStack.tsx fitStatusRow): where the row's fullest case (CHAIN, NEARBY 999 +99, who is here, NOW
+   PLAYING) would wrap at full size, every chip in it gives up some padding, the gap narrows and CHAIN's bar shortens,
+   so on a phone in VIEW it stays one line (owner, 2026-12-06). Every count chip alike, 40px wide at the least and the
+   row's 44px tall, a finger's target still. Decided by the fullest case, not by the chips drawn, so a chip coming or
+   going never resizes the others. */
+.statusrow--tight { gap: 3px; }
+.statusrow--tight .statchip { min-width: 40px; padding: 0 5px; gap: 3px; }
+.statusrow--tight .explorer__toggle--compact { padding: 0 7px; gap: 4px; }
+.statusrow--tight .explorer__bar { width: 18px; }
 /* OPEN and a shard's name, after a tap on the shard (hud/ShardOfferChip.tsx; owner, 2026-12-05): the stack's last
    line, under the fold arrow. A status row chip's plate and height, the HUD's capitals and spacing as CHAIN's word, the
    pyramid every shard wears (ItemIcon) in the HUD's cyan. Small: at most 320px, and never past the compass's reserve; a

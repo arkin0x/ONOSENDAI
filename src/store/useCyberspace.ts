@@ -1,7 +1,7 @@
 import { signerWaiting } from '../lib/authOpen'
 import { hopLanding, yieldTask } from '../lib/hopStage'
 import { statusMap, statusReader, withStatus, withStatuses } from '../lib/publishMap'
-import { laneNow, laneProofDone, laneSince } from '../lib/walkLaneStats'
+import { countingLanes, laneNow, laneProofDone, laneRecord, laneSince } from '../lib/walkLaneStats'
 import { flyLanding } from '../lib/viewFly'
 import { chainHolders } from '../lib/chainHolders'
 import { bigintBitLimit, movementCapabilityIssue, rideCapabilityIssue } from '../lib/proofCapability'
@@ -216,7 +216,8 @@ import { useSecrets } from './useSecrets'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { useChainUi } from './useChainUi'
 import type { SelfCrypto } from '../lib/muteList'
-import { forgetUnsent, unsentOf } from '../lib/unsent'
+import { forgetUnsent, grownFrom, unsentOf } from '../lib/unsent'
+import { newestEventOnRelays as newestOnRelaysOf } from '../lib/newestOnRelays'
 import { forgetOwnWatchMoves, freshenOwnWatch, ownWatchState, unexplainedMoves } from '../lib/ownWatch'
 import { kvGet, kvSet } from '../lib/kvStore'
 
@@ -274,11 +275,31 @@ function appendedTo(memo: { events: NostrEvent[]; actions: ActionEvent[]; named:
  */
 function settledChain(events: NostrEvent[], prevEventId: string, pubkey: string): boolean {
   // parsedChain reads every author's spawns, adoptChain only `pubkey`'s: the same chain when all of them are its.
-  if (!events.every((e) => e.pubkey === pubkey)) return false
+  if (!allBy(events, pubkey)) return false
   const order = parsedChain(events)
   if (order.length === 0) return true
   if (order[0].fork !== undefined) return true
   return order[order.length - 1].id === prevEventId && order.length === events.length
+}
+
+/**
+ * Whether every event of `events` is by `pubkey`. Kept for the chain asked last, so a chain that is that one plus
+ * events at its end reads only those (lib/unsent.ts grownFrom): every head look the relays answer asks it, and on a
+ * long chain a pass over every event at every WALK step was most of what such an answer cost.
+ */
+let allByKept: { events: readonly NostrEvent[]; pubkey: string; all: boolean } | null = null
+function allBy(events: readonly NostrEvent[], pubkey: string): boolean {
+  const k = allByKept
+  if (k && k.pubkey === pubkey && k.events === events) return k.all
+  let all: boolean
+  if (k && k.pubkey === pubkey && k.all && grownFrom(k.events, events)) {
+    all = true
+    for (let i = k.events.length; i < events.length; i++) if (events[i].pubkey !== pubkey) { all = false; break }
+  } else {
+    all = events.every((e) => e.pubkey === pubkey)
+  }
+  allByKept = { events, pubkey, all }
+  return all
 }
 
 /** What signing a game's event came to (enterGame, signGameAction, exitGame): the event, or why not. */
@@ -3317,20 +3338,32 @@ let chainEpoch = 0
  * which holds it without an answer.
  */
 export function standingHead(pubkey: string): 'holds' | 'quiet' | 'ask' {
+  return standingHeadWhy(pubkey).answer
+}
+
+/**
+ * standingHead's answer, and which of its conditions decided it: the diagnostics count the reasons
+ * (lib/walkLaneStats.ts `look:why`), since every 'ask' is a question to the relays on that step (diag of
+ * 2026-12-06: one per step at block 101, and nothing said why).
+ */
+function standingHeadWhy(pubkey: string): { answer: 'holds' | 'quiet' | 'ask'; why: string } {
   const relays = ownWatchState(pubkey)
-  if (!relays) return 'ask'
+  if (!relays) return { answer: 'ask', why: 'no-watch' }
   const s = useCyberspace.getState()
-  if (s.identity.pubkey !== pubkey || s.held || s.chainConflict) return 'ask'
+  if (s.identity.pubkey !== pubkey) return { answer: 'ask', why: 'other-identity' }
+  if (s.held) return { answer: 'ask', why: 'held' }
+  if (s.chainConflict) return { answer: 'ask', why: 'conflict' }
   // The page's first look at the chain (COMPARING WITH RELAYS) has answered:
   // until then, or while it could not, the move asks the relays itself.
-  if (s.chainSync?.pubkey !== pubkey || s.chainSync.status !== 'done') return 'ask'
+  if (s.chainSync?.pubkey !== pubkey || s.chainSync.status !== 'done') return { answer: 'ask', why: 'first-look' }
   const events = s.events
   const inHand = (id: string): boolean => {
     for (let i = events.length - 1; i >= 0; i--) if (events[i].id === id) return true
     return false
   }
-  if (unexplainedMoves(pubkey, inHand) !== 0) return 'ask'
-  return relays.some((r) => r.current && r.pinned) ? 'holds' : 'quiet'
+  if (unexplainedMoves(pubkey, inHand) !== 0) return { answer: 'ask', why: 'moves-not-in-hand' }
+  if (relays.some((r) => r.current && r.pinned)) return { answer: 'holds', why: 'holds' }
+  return { answer: 'quiet', why: relays.some((r) => r.pinned) ? 'pinned-not-current' : 'no-pinned' }
 }
 
 async function confirmHead(retrying: () => void): Promise<string | null | typeof STALE_CONFIRMATION> {
@@ -3361,12 +3394,15 @@ async function confirmHead(retrying: () => void): Promise<string | null | typeof
   // newer, without asking again. Otherwise (no relay current, a move not in
   // hand, a catch-up out) the relays are asked as below.
   // After a pause the pinned relays may only be quiet: one round trip for a frame from each (no events), then read.
-  let standing = standingHead(pubkey)
+  const first = standingHeadWhy(pubkey)
+  let standing = first.answer
   if (standing === 'quiet') {
     await freshenOwnWatch(pubkey)
     if (chainEpoch !== epoch) return STALE_CONFIRMATION
     standing = standingHead(pubkey)
   }
+  // For the diagnostics: why this look asked the relays, or did not (first answer, then after a freshen).
+  if (countingLanes()) laneRecord(`look:${first.why}${first.answer === 'quiet' ? `>${standing}` : ''}`, 0)
   if (standing === 'holds') {
     relaysConfirmed.add(pubkey)
     vouch(pubkey)
@@ -3480,10 +3516,8 @@ export function newestOnRelays(events: NostrEvent[], published: Record<string, P
  * confirmChainEvents `anchorId`).
  */
 export function newestEventOnRelays(events: NostrEvent[], published: Record<string, PublishStatus>): NostrEvent | undefined {
-  let newest: NostrEvent | undefined
-  const status = statusReader(published)
-  for (const e of events) if ((newest === undefined || e.created_at > newest.created_at) && status(e.id) === 'ok') newest = e
-  return newest
+  // From the head back, as far as an earlier event could be as new (lib/newestOnRelays.ts).
+  return newestOnRelaysOf(events, published)
 }
 
 /** Said while a chain action waits for the saved chain's signatures to be checked. */

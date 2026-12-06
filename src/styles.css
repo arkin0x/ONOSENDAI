@@ -17614,10 +17614,23 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-act--smash .terrain-act__bar::after { background: linear-gradient(90deg, #ff5a1a, #ffd27a, #fff); }
 .terrain-act--smash.is-holding .terrain-act__bar::after { animation: terrain-hold var(--hold-ms, 3s) linear forwards; }
 .terrain-act--smash:active { --terrain-face: rgba(255, 154, 60, 0.2); }
-/* The Compiler's slot, whichever slot it is in: an orange line, the hammer drawn in it. */
+/* The Compiler's slot, whichever slot it is in: an orange line, the Compiler's head drawn in it. */
 .terrain-slot--compiler { --terrain-line: rgba(255, 154, 60, 0.75); color: #ffb36b; }
 .terrain-slot--compiler.is-on { --terrain-line: #ff9a3c; }
-.terrain-slot--compiler svg { filter: drop-shadow(0 0 4px rgba(255, 140, 40, 0.8)); }
+/* The Compiler's head close up (terrain/SlotStrip.tsx SlotFace; owner, 2026-12-06: "make the compiler hotbar icon be the
+   head of the compiler, with the handle going down and to the left mostly out of frame"): a picture drawn once from its
+   model (assets/compiler-head.png), filling the slot inside its line, so the handle leaves by the square lower-left
+   corner. Under the line (the house chamfer's ring is z-index -1, over the fill), so the outline stays whole; the
+   number stays on top. The same in the strip's small slots. */
+.terrain-slot__compiler {
+  position: absolute;
+  inset: 1px;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  object-fit: cover;
+  z-index: -2;
+  pointer-events: none;
+}
 /* The Quarry Charges' slot, whichever slot it is in: the same orange; at 0 greyed out (DECK-0010 §8.6), its place and
    its count kept so nothing moves, and still a slot to choose, empty or move (owner, 2026-12-05). */
 .terrain-slot--quarry { --terrain-line: rgba(255, 154, 60, 0.75); color: #ffb36b; }

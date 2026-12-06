@@ -4,10 +4,11 @@
  * blocks needs a clear all button"). It takes every block off the grid at
  * once, leaving it as erasing each by hand would, with no confirm; UNDO then
  * stands in its slot for six seconds (as the BLUEPRINTS list's DELETE) and
- * puts back the exact grid; after that it goes. Off while the grid is empty.
- * Composing places kinds without spending them, so no count of blocks held
- * moves either way: the palette is the same before, during and after.
- * Mounted with no DOM; nothing here reaches a relay.
+ * puts back the exact grid; after that it goes, and any edit to the grid in
+ * that time lets it go too. A double tap is one press. Off while the grid is
+ * empty. Composing places kinds without spending them, so there is no count
+ * of blocks held to give back: the cleared grid is the one erasing every
+ * block by hand leaves. Mounted with no DOM; nothing here reaches a relay.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -33,7 +34,7 @@ vi.mock('../blueprint/BlueprintModel', async () => {
 vi.mock('../blueprint/ExamineSheet', () => ({ ExamineSheet: () => null, constructionWords: () => '', materialsWords: () => '', prizeShort: () => '' }))
 
 import { mount, textOf, type Host } from '../../test/elementRoot'
-import { CLEAR_UNDO_MS, ClearAll } from '../blueprint/BlueprintTool'
+import { CLEAR_TAP_GUARD_MS, CLEAR_UNDO_MS, ClearAll } from '../blueprint/BlueprintTool'
 import { useBlueprintTool } from '../../store/useBlueprintTool'
 import { KINDS } from '../../lib/terrain/blocks'
 import { MAX_SIDE } from '../../lib/blueprint/format'
@@ -41,7 +42,8 @@ import { MAX_SIDE } from '../../lib/blueprint/format'
 const tool = useBlueprintTool.getState
 const empty = (): Uint16Array => new Uint16Array(MAX_SIDE * MAX_SIDE * MAX_SIDE)
 const placedCount = (): number => tool().cage.reduce((n, id) => n + (id ? 1 : 0), 0)
-const kindsOnShow = (): number[] => KINDS.map((k) => k.id)
+/** Past the double-tap guard, so the next tap is a new press. */
+const pause = (): Promise<void> => new Promise((r) => setTimeout(r, CLEAR_TAP_GUARD_MS + 20))
 
 /** Places blocks of three kinds on three layers by tapping cells, as the grid does. Returns where they went. */
 function placeSome(): Array<[number, number, number]> {
@@ -87,7 +89,6 @@ describe('CLEAR ALL on the compose grid', () => {
     // By hand first: every placed block erased one tap at a time.
     const where = placeSome()
     const before = tool().cage.slice()
-    const palette = kindsOnShow()
     for (const [x, z, layer] of where) { tool().set({ layer, brush: 0 }); tool().paint(x, z) }
     const byHand = tool().cage.slice()
     expect(byHand.every((id) => id === 0)).toBe(true)
@@ -98,11 +99,10 @@ describe('CLEAR ALL on the compose grid', () => {
     expect(slot(m).props.disabled).toBeFalsy()
     await m.press('CLEAR ALL')
 
-    // Empty, the same as by hand; nothing to use; the palette (nothing is spent composing) as it was.
+    // Empty, the same as by hand; nothing left to use.
     expect(placedCount()).toBe(0)
     expect([...tool().cage]).toEqual([...byHand])
     expect(tool().takeCage({ lo: { x: 0n, y: 0n, z: 0n }, plane: 0 })).toBe('Place at least one block on the grid.')
-    expect(kindsOnShow()).toEqual(palette)
     expect(tool().layer).toBe(2)
     expect(tool().brush).toBe(KINDS[0].id)
 
@@ -110,6 +110,9 @@ describe('CLEAR ALL on the compose grid', () => {
     const undo = slot(m)
     expect(textOf(undo)).toBe('UNDO')
     expect(String(undo.props.className)).toContain('bpt-clear')
+    // Its bar runs for as long as it stays.
+    expect((undo.props.style as Record<string, string>)['--undo-ms']).toBe(`${CLEAR_UNDO_MS}ms`)
+    await pause()
     await m.press('UNDO')
     expect([...tool().cage]).toEqual([...before])
     expect(placedCount()).toBe(6)
@@ -139,6 +142,48 @@ describe('CLEAR ALL on the compose grid', () => {
     expect(b.props.disabled).toBe(true)
     expect(placedCount()).toBe(0)
     vi.useRealTimers()
+    await m.unmount()
+  })
+
+  it('lets UNDO go at any edit, so it never drops a block placed since, even after an erase back to empty', async () => {
+    placeSome()
+    const m = await mount(createElement(ClearAll))
+    await m.press('CLEAR ALL')
+    expect(textOf(slot(m))).toBe('UNDO')
+    tool().set({ layer: 0, brush: KINDS[1].id })
+    tool().paint(8, 8)
+    await new Promise((r) => setTimeout(r, 30))
+    expect(textOf(slot(m))).toBe('CLEAR ALL')
+    expect(placedCount()).toBe(1)
+    // The block placed since stays; an erase back to empty does not bring UNDO back either.
+    tool().paint(8, 8)
+    await new Promise((r) => setTimeout(r, 30))
+    const b = slot(m)
+    expect(textOf(b)).toBe('CLEAR ALL')
+    expect(b.props.disabled).toBe(true)
+    await m.unmount()
+  })
+
+  it('takes a double tap as one press: CLEAR ALL then UNDO cannot both fire, nor UNDO then CLEAR ALL', async () => {
+    placeSome()
+    const before = tool().cage.slice()
+    const m = await mount(createElement(ClearAll))
+    const tapTwice = async (): Promise<void> => {
+      ;(slot(m).props.onClick as () => void)()
+      await new Promise((r) => setTimeout(r, 30))
+      ;(slot(m).props.onClick as () => void)()
+      await new Promise((r) => setTimeout(r, 30))
+    }
+    await tapTwice()
+    expect(placedCount()).toBe(0)
+    expect(textOf(slot(m))).toBe('UNDO')
+    await pause()
+    await tapTwice()
+    expect([...tool().cage]).toEqual([...before])
+    expect(textOf(slot(m))).toBe('CLEAR ALL')
+    await pause()
+    await m.press('CLEAR ALL')
+    expect(placedCount()).toBe(0)
     await m.unmount()
   })
 

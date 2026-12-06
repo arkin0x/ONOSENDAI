@@ -18282,8 +18282,16 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bpt-compose__preview .bp-model { width: 100% !important; height: 100% !important; }
 .bpt-compose__side .bpt-layer__brush { margin-left: 0; font-size: 11px; }
 /* CLEAR ALL, and its UNDO in the same slot: one size whatever it says, at the row's end on a phone and over the
-   preview in the column (in sight in landscape), so nothing moves when it turns to UNDO and back. UNDO's bar runs down to when it goes. */
+   preview in the column (in sight in landscape), so nothing moves when it turns to UNDO and back. UNDO's bar runs down
+   to when it goes (--undo-ms, set from CLEAR_UNDO_MS). */
 .bpt-clear { flex: none; width: 112px; height: 32px; margin-left: auto; padding: 0 8px; white-space: nowrap; overflow: hidden; }
+/* A phone: the block's name gives way (an ellipsis) before the button leaves the card, and with the big preview on
+   the button is its icon alone, so the row fits down to 360 wide. */
+@media (max-width: 519px) {
+  .bpt-compose__side .bpt-layer__brush { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bpt-compose__side.has-big .bpt-clear { width: 40px; padding: 0; }
+  .bpt-compose__side.has-big .bpt-clear__words { display: none; }
+}
 .bpt-clear:disabled { --c-line: rgba(143, 233, 255, 0.14); color: rgba(255, 255, 255, 0.35); cursor: default; }
 .bpt-clear.is-undo { --c-line: var(--bp-ink); --c-fill: #0b2a46; }
 .bpt-clear.is-undo::after {
@@ -18297,7 +18305,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   transform-origin: left center;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .bpt-clear.is-undo::after { animation: bp-items-undo-run 6s linear forwards; }
+  .bpt-clear.is-undo::after { animation: bp-items-undo-run var(--undo-ms, 6s) linear forwards; }
 }
 .bpt-cage-wrap { flex: 1 1 auto; min-width: 0; display: flex; justify-content: flex-start; }
 /* Wider: a column left of the grid, the grid shifted right (owner: "grid can be moved right so the preview has room"). */

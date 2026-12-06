@@ -29,8 +29,8 @@ export const HX_MIN = 13
 export const HX_FAR = 12
 export const HX_NEAR = 2
 /** The patch lit round the point nearest you: its radius in gibsons and where its soft edge starts. */
-export const HX_PATCH_RADIUS = 7
-export const HX_PATCH_SOFT_FROM = 2
+export const HX_PATCH_RADIUS = 9
+export const HX_PATCH_SOFT_FROM = 3
 
 /** One hX boundary near you. */
 export interface HxFace {
@@ -102,4 +102,45 @@ export function hxColour(height: number): string {
 /** The words on the wall: its height. */
 export function hxLabel(height: number): string {
   return `h${height}`
+}
+
+/** No label within this angle of the line of sight (radians, about 12.6 degrees): never near the reticle, straight on or at a slant. */
+export const LABEL_CLEAR_ANGLE = 0.22
+
+/** A point in the wall's frame. */
+export type V3 = readonly [number, number, number]
+
+/**
+ * Where the line of sight (from `eye` along `look`, the wall's frame) meets
+ * the plane `axis` = `plane`, as the plane's own (u, v) = (coordinate `ua`,
+ * coordinate `va`), written into `out`. Looking away from the plane or along
+ * it, the point far ahead on the line of sight, dropped onto the plane: the
+ * part of the wall nearest where you look. scene/HxWall.tsx writes it to the
+ * shader every frame (uAim).
+ */
+export function aimOnPlane(eye: V3, look: V3, axis: number, plane: number, ua: number, va: number, out: [number, number]): [number, number] {
+  const d = look[axis]
+  const t = Math.abs(d) > 1e-6 ? (plane - eye[axis]) / d : -1
+  const s = t > 0 ? t : 1e4
+  out[0] = eye[ua] + look[ua] * s
+  out[1] = eye[va] + look[va] * s
+  return out
+}
+
+/**
+ * Whether a label (its box centred at `centre` in the plane's (u, v), `box`
+ * across and up) stands clear of the reticle: the box's point nearest the aim
+ * point (aimOnPlane) is more than LABEL_CLEAR_ANGLE off the line of sight.
+ * The shader decides each label this way, for the whole label at once
+ * (scene/HxWall.tsx FRAGMENT), so a label is shown whole or not at all.
+ */
+export function labelOffReticle(eye: V3, look: V3, axis: number, plane: number, ua: number, va: number, centre: readonly [number, number], box: readonly [number, number], aim: readonly [number, number], clearAngle = LABEL_CLEAR_ANGLE): boolean {
+  const qu = Math.min(Math.max(aim[0], centre[0] - box[0] / 2), centre[0] + box[0] / 2)
+  const qv = Math.min(Math.max(aim[1], centre[1] - box[1] / 2), centre[1] + box[1] / 2)
+  const q = [0, 0, 0]
+  q[axis] = plane; q[ua] = qu; q[va] = qv
+  const dx = q[0] - eye[0], dy = q[1] - eye[1], dz = q[2] - eye[2]
+  const len = Math.hypot(dx, dy, dz), ll = Math.hypot(look[0], look[1], look[2])
+  if (len < 1e-9 || ll < 1e-9) return false
+  return (dx * look[0] + dy * look[1] + dz * look[2]) / (len * ll) < Math.cos(clearAngle)
 }

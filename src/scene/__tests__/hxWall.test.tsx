@@ -17,11 +17,12 @@ const stored = new Map<string, string>()
 ;(globalThis as { matchMedia?: unknown }).matchMedia ??= (q: string) => ({ matches: false, media: q, addEventListener: () => {}, removeEventListener: () => {} })
 
 import { createElement } from 'react'
-import { Quaternion } from 'three'
+import { Quaternion, Vector3 as V3c } from 'three'
 import type { BufferGeometry, Color, Mesh, ShaderMaterial, Vector3 } from 'three'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import { HxWall } from '../HxWall'
-import { HX_FAR, HX_MIN, HX_NEAR, hxColour, hxLabel, hxStrength, lineHeight, makeHxFaces, nearHxFaces } from '../../lib/hxWall'
+import { HX_FAR, HX_MIN, HX_NEAR, LABEL_CLEAR_ANGLE, aimOnPlane, hxColour, hxLabel, hxStrength, labelOffReticle, lineHeight, makeHxFaces, nearHxFaces } from '../../lib/hxWall'
+import { LABEL_BOX } from '../HxWall'
 import { boundaryColor, latticeShade } from '../../lib/palette'
 import { DEFAULT_LAYERS, loadLayers, useLayers } from '../../store/useLayers'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -83,6 +84,43 @@ describe('the hX wall\'s numbers', () => {
   it('the label is the height', () => {
     expect(hxLabel(17)).toBe('h17')
     expect(hxLabel(13)).toBe('h13')
+  })
+})
+
+describe('no label near the reticle', () => {
+  // The wall x = 6 in its frame, seen from the origin; along it z (u) and y (v), as FACE_AXES has a wall across x.
+  const eye = [0, 0, 0] as const
+  const box = LABEL_BOX
+  const shown = (look: readonly [number, number, number], centre: [number, number]): boolean => {
+    const aim = aimOnPlane(eye, look, 0, 6, 2, 1, [0, 0])
+    return labelOffReticle(eye, look, 0, 6, 2, 1, centre, box, aim)
+  }
+
+  it('the aim point is where the line of sight meets the wall, or the wall\'s part nearest it when looking away', () => {
+    expect(aimOnPlane(eye, [1, 0, 0], 0, 6, 2, 1, [0, 0])).toEqual([0, 0])
+    const s = aimOnPlane(eye, [1, 0, 0.8], 0, 6, 2, 1, [0, 0])
+    expect(s[0]).toBeCloseTo(4.8)
+    expect(s[1]).toBeCloseTo(0)
+    // Looking away, the part of the wall straight on along the look: far along +z.
+    expect(aimOnPlane(eye, [-1, 0, 0.5], 0, 6, 2, 1, [0, 0])[0]).toBeGreaterThan(100)
+  })
+
+  it('straight on: a label over the reticle is hidden, its edge near it too; one well clear shows', () => {
+    expect(shown([1, 0, 0], [0, 0])).toBe(false)
+    // Its near end a gibson right of where you look: within the clear angle at 6 steps.
+    expect(shown([1, 0, 0], [1 + box[0] / 2, 0])).toBe(false)
+    // A row up and well along: clear.
+    expect(shown([1, 0, 0], [box[0] / 2 + 2, 2.6])).toBe(true)
+  })
+
+  it('at a slant: the label where the line of sight meets the wall is hidden, though far from the wall\'s nearest point', () => {
+    const look = [1, -0.1, 0.8] as const
+    const aim = aimOnPlane(eye, look, 0, 6, 2, 1, [0, 0])
+    expect(shown(look, [aim[0], aim[1]])).toBe(false)
+    expect(shown(look, [aim[0] + box[0] / 2 + 0.4, aim[1]])).toBe(false)
+    // Every label whose box comes within the clear angle is hidden; one far along the wall is shown.
+    expect(shown(look, [aim[0] + box[0] / 2 + 8, aim[1]])).toBe(true)
+    expect(LABEL_CLEAR_ANGLE).toBeGreaterThan(0.17)
   })
 })
 
@@ -165,6 +203,23 @@ describe('the hX wall in the scene', () => {
     useLayers.setState({ hxWalls: true })
     await root.frame()
     expect(wall().visible).toBe(true)
+  })
+
+  it('writes where the line of sight meets the wall, at a slant too', async () => {
+    await stand(at((1n << 17n) - 6n, B + 4096n, B + 4096n))
+    const m = wall()
+    m.updateWorldMatrix(true, false)
+    // A point on the wall in its frame (the line is at x 6 from your gibson's low corner), off to the side and up.
+    const target = new V3c(6, 2.5, 4.5).applyMatrix4(m.matrixWorld)
+    const eyeW = new V3c(0.5, 0.5, 0.5).applyMatrix4(m.matrixWorld)
+    const cam = root.state().camera
+    cam.position.copy(eyeW)
+    cam.lookAt(target)
+    cam.updateMatrixWorld()
+    await root.frame()
+    const aim = (u().uAim.value as Array<{ x: number; y: number }>)[0]
+    expect(aim.x).toBeCloseTo(4.5, 3)
+    expect(aim.y).toBeCloseTo(2.5, 3)
   })
 
   it('one mesh, made once, one draw: the same geometry, material and uniforms every frame', async () => {

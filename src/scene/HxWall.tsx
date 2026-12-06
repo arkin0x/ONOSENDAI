@@ -12,10 +12,16 @@
  * drawn on it and a slow shimmer (still with reduced motion), additive and
  * kept out of the bloom. One face per axis, so up to three where lines meet.
  * Its colour is that height's hX box colour (lib/hxWall.ts hxColour), and its
- * height is written on it in white ("h17"), repeated in a grid on the wall so
- * one reads near or far, and never on the patch's middle, the point straight
- * ahead when you face it, where the reticle is. The words turn to read left to
- * right and upright from whichever side you look.
+ * height is written on it, "h17 BOUNDARY" (owner, 2026-12-06: "send me a
+ * screenshot with "boundary" added"), in the in-world typeface (Monaspace
+ * Krypton, lib/font.ts) with the HUD's letter spacing, in the wall's own hue
+ * at full brightness with a soft glow of the same hue. It repeats in a
+ * staggered grid on the wall so one reads near or far, and never near the
+ * reticle: a label is shown whole or not at all, and not when any of it is
+ * within LABEL_CLEAR_ANGLE of the line of sight (lib/hxWall.ts
+ * labelOffReticle), straight on or at a slant, nor on the patch's middle.
+ * The words turn to read left to right and upright from whichever side you
+ * look, decided for each wall (with a little hysteresis), never per pixel.
  *
  * Only in WALK (first person), never on Cyberspace TV (Scene.tsx does not
  * mount it there). It never collides: WALK's walls never read it.
@@ -30,29 +36,50 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { CanvasTexture, Color, DoubleSide, LinearFilter, LinearMipmapLinearFilter, ShaderMaterial, Vector2, Vector3, type Mesh, type Texture } from 'three'
+import { CanvasTexture, Color, DoubleSide, LinearFilter, LinearMipmapLinearFilter, Matrix4, ShaderMaterial, Vector2, Vector3, type Mesh, type Texture } from 'three'
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { useReducedMotion } from '../hooks/useReducedMotion'
+import { WORLD_FONT } from '../lib/font'
 import { ADD_NO_BLOOM, FACE_AXES, wallGeometry } from './ChunkWall'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
-import { HX_PATCH_RADIUS, HX_PATCH_SOFT_FROM, hxColour, makeHxFaces, nearHxFaces } from '../lib/hxWall'
+import { HX_PATCH_RADIUS, HX_PATCH_SOFT_FROM, LABEL_CLEAR_ANGLE, aimOnPlane, hxColour, makeHxFaces, nearHxFaces } from '../lib/hxWall'
 import type { Position, ViewAxes } from '../lib/space'
 
 /** The patch's fill and grid at full strength: stronger than the chunk wall's (0.05, 0.5), so a deep blue or violet reads over the scene's blue. */
 export const HX_FILL = 0.18
 export const HX_GRID = 0.85
-/** The labels: one in each cell of this grid on the wall (gibsons, along and up), each this big (gibsons), none within LABEL_CLEAR of the patch's middle. */
-export const LABEL_TILE: readonly [number, number] = [4, 3]
-export const LABEL_BOX: readonly [number, number] = [1.5, 0.7]
+/** The glyphs in the label texture, in order: the ten digits, h, then a space and BOUNDARY, laid out as the label reads after its digits. */
+const GLYPHS = '0123456789h BOUNDARY'
+/** The label's characters: h, two digits, a space, BOUNDARY. */
+export const LABEL_CHARS = 12
+/** The label's height on the wall, gibsons (its cell, the glyphs with room for their glow): the type is LABEL_HEIGHT / 1.3 tall, as large as the first labels. */
+export const LABEL_HEIGHT = 0.72
+/**
+ * The label glyphs' cells in the texture, pixels: a glyph's advance (0.6em in
+ * Monaspace) plus the HUD's uppercase letter spacing (0.18em, styles.css),
+ * and 1.3em tall, room round each glyph for its glow.
+ */
+const GLYPH_PX = 84
+const CELL_W = Math.round(GLYPH_PX * (0.6 + 0.18))
+const CELL_H = Math.round(GLYPH_PX * 1.3)
+/** The label's box on the wall, gibsons (along, up). */
+export const LABEL_BOX: readonly [number, number] = [LABEL_CHARS * LABEL_HEIGHT * CELL_W / CELL_H, LABEL_HEIGHT]
+/** The labels: one in each cell of this grid on the wall (gibsons, along and up), each other row shifted half a cell along; none within LABEL_CLEAR of the patch's middle. */
+export const LABEL_TILE: readonly [number, number] = [LABEL_BOX[0] + 2, 2.6]
 export const LABEL_CLEAR = 1.8
+/** The glow round each glyph, pixels of the texture (canvas shadow blur). */
+const GLOW_PX = 9
+/** The in-world typeface's family, as styles.css names it for WORLD_FONT. */
+const WORLD_FAMILY = 'Monaspace Krypton'
+/** Which way a wall's words read turns over only past this much (the dot of its axis with the screen's): no flicker seen edge on. */
+const FLIP_HYSTERESIS = 0.08
 /** How quickly the patch follows a step, seconds, and the jump that is a cut, not a step (ChunkWall's). */
 const FOLLOW_TAU_S = 0.09
 const FOLLOW_CUT = 6
 /** Past this far from the frame's origin (gibsons, on any axis) the origin moves to you, so a float stays exact. */
 const REBASE = 1n << 20n
-/** The glyphs in the label texture, in order: the ten digits, then h. */
-const GLYPHS = '0123456789h'
+const KEYS = ['x', 'y', 'z'] as const
 
 const VERTEX = /* glsl */ `
   attribute vec2 aCorner;
@@ -64,7 +91,14 @@ const VERTEX = /* glsl */ `
   uniform float uStrength[3];
   uniform vec3 uColours[3];
   uniform float uHeights[3];
+  uniform vec2 uAim[3];
+  uniform vec2 uFlip[3];
   uniform float uRadius;
+  varying vec3 vPos;
+  varying vec3 vU;
+  varying vec3 vV;
+  varying vec2 vAim;
+  varying vec2 vFlip;
   varying vec2 vGrid;
   varying vec2 vLocal;
   varying vec3 vColour;
@@ -79,6 +113,11 @@ const VERTEX = /* glsl */ `
     vHeight = uHeights[f];
     vStrength = uStrength[f];
     vec3 p = uCentre[f] + uU[f] * local.x + uV[f] * local.y;
+    vPos = p;
+    vU = uU[f];
+    vV = uV[f];
+    vAim = uAim[f];
+    vFlip = uFlip[f];
     // A face not showing draws nothing (all its corners at one point).
     gl_Position = vStrength > 0.001 ? projectionMatrix * modelViewMatrix * vec4(p, 1.0) : vec4(0.0, 0.0, 2.0, 1.0);
   }
@@ -95,48 +134,79 @@ const FRAGMENT = /* glsl */ `
   uniform vec2 uTile;
   uniform vec2 uBox;
   uniform float uClear;
+  uniform vec3 uEye;
+  uniform vec3 uLook;
+  uniform float uClearCos;
   uniform sampler2D uGlyphs;
+  varying vec3 vPos;
+  varying vec3 vU;
+  varying vec3 vV;
+  varying vec2 vAim;
+  varying vec2 vFlip;
   varying vec2 vGrid;
   varying vec2 vLocal;
   varying vec3 vColour;
   varying float vHeight;
   varying float vStrength;
   void main() {
-    // Derivatives first, outside any branch.
     vec2 w = max(fwidth(vGrid), vec2(1e-4));
-    float flipX = dFdx(vGrid.x) < 0.0 ? 1.0 : 0.0;
-    float flipY = dFdy(vGrid.y) < 0.0 ? 1.0 : 0.0;
     float r = length(vLocal);
     float fall = 1.0 - smoothstep(uSoftFrom, uRadius, r);
-    // The label in this cell of the label grid: its box, from 0 to 1 across, read left to right and upright on screen.
-    vec2 centre = (floor(vGrid / uTile) + 0.5) * uTile;
+    // The label in this cell of the label grid (each other row shifted half a cell along): its box, 0 to 1 across, read left to right and upright.
+    float row = floor(vGrid.y / uTile.y);
+    float shift = mod(row, 2.0) * 0.5 * uTile.x;
+    vec2 centre = vec2((floor((vGrid.x - shift) / uTile.x) + 0.5) * uTile.x + shift, (row + 0.5) * uTile.y);
     vec2 t = (vGrid - centre) / uBox + 0.5;
-    t.x = mix(t.x, 1.0 - t.x, flipX);
-    t.y = mix(t.y, 1.0 - t.y, flipY);
+    t.x = mix(t.x, 1.0 - t.x, vFlip.x);
+    t.y = mix(t.y, 1.0 - t.y, vFlip.y);
     float inside = step(0.0, t.x) * step(t.x, 1.0) * step(0.0, t.y) * step(t.y, 1.0);
-    // None on the patch's middle (vGrid - vLocal), straight ahead as you face the wall.
+    // Not on the patch's middle (vGrid - vLocal), straight ahead as you face the wall.
     inside *= step(uClear, length(centre - (vGrid - vLocal))) * uLabel;
-    // Three glyphs: h, then the height's two digits.
-    float slot = clamp(floor(t.x * 3.0), 0.0, 2.0);
+    // Never near the reticle: the box's point nearest where you look (vAim) is more than the clear angle off the line
+    // of sight (lib/hxWall.ts labelOffReticle). The same point for every pixel of a label: shown whole or not at all.
+    vec2 q = clamp(vAim, centre - 0.5 * uBox, centre + 0.5 * uBox);
+    vec3 toQ = vPos + vU * (q.x - vGrid.x) + vV * (q.y - vGrid.y) - uEye;
+    inside *= step(dot(normalize(toQ), uLook), uClearCos);
+    // h, the height's two digits, a space, BOUNDARY.
+    float slot = clamp(floor(t.x * ${LABEL_CHARS}.0), 0.0, ${LABEL_CHARS - 1}.0);
     float tens = floor(vHeight / 10.0 + 0.001);
     float units = floor(vHeight - tens * 10.0 + 0.5);
-    float glyph = slot < 0.5 ? 10.0 : (slot < 1.5 ? tens : units);
-    vec2 uv = vec2((glyph + fract(clamp(t.x, 0.0, 0.999) * 3.0)) / 11.0, clamp(t.y, 0.0, 1.0));
+    float glyph = slot < 0.5 ? 10.0 : (slot < 1.5 ? tens : (slot < 2.5 ? units : slot + 8.0));
+    vec2 uv = vec2((glyph + fract(clamp(t.x, 0.0, 0.9999) * ${LABEL_CHARS}.0)) / ${GLYPHS.length}.0, clamp(t.y, 0.0, 1.0));
     // Mip level from the label's own smooth coordinate, never from uv (it jumps between glyphs): no seam, no shimmer at a slant.
-    vec2 tc = vec2(t.x * 3.0 / 11.0, t.y);
-    float text = textureGrad(uGlyphs, uv, dFdx(tc), dFdy(tc)).a * inside;
+    vec2 tc = vec2(t.x * ${LABEL_CHARS}.0 / ${GLYPHS.length}.0, t.y);
+    // The glyph texture: red the strokes, green their soft glow (glyphTexture).
+    vec2 ink = textureGrad(uGlyphs, uv, dFdx(tc), dFdy(tc)).rg * inside;
     if (fall <= 0.0) discard;
+    float core = ink.r, halo = ink.g;
+    // In the wall's own hue: the strokes at its full brightness, lifted a touch; the glow in the hue itself.
+    vec3 bright = vColour / max(max(vColour.r, vColour.g), max(vColour.b, 1e-3));
+    vec3 coreColour = mix(bright, vec3(1.0), 0.2);
     // The gibson grid, a pixel and a bit wide at any distance, kept off the words.
     vec2 toLine = abs(fract(vGrid + 0.5) - 0.5);
     vec2 line = 1.0 - smoothstep(w * 0.5, w * 1.6, toLine);
-    float grid = max(line.x, line.y) * (1.0 - inside);
+    float grid = max(line.x, line.y) * (1.0 - smoothstep(0.0, 0.1, halo));
     float shimmer = 1.0 + uShimmer * 0.28 * sin(uTime * 1.9 + (vGrid.x + vGrid.y) * 0.55);
-    float a = (uFill + grid * uGrid) * fall * shimmer + text * 0.95 * fall;
-    gl_FragColor = vec4(mix(vColour, vec3(1.0), clamp(text, 0.0, 1.0)), clamp(a * vStrength, 0.0, 1.0));
+    float wallA = (uFill + grid * uGrid) * shimmer;
+    float glowA = halo * 0.6;
+    float a = max(wallA + glowA, core) * fall;
+    vec3 colour = mix(mix(vColour, bright, clamp(glowA / max(wallA + glowA, 1e-3), 0.0, 1.0)), coreColour, clamp(core, 0.0, 1.0));
+    gl_FragColor = vec4(colour, clamp(a * vStrength, 0.0, 1.0));
   }
 `
 
-/** The label glyphs (GLYPHS) in white, drawn once into one texture in the house monospace; null where there is no canvas. */
+/** Whether the glyph texture holds the glyphs yet: drawn once the in-world typeface has loaded, never in a stand-in font. */
+let glyphsReady = false
+export function glyphsDrawn(): boolean { return glyphsReady }
+
+/**
+ * The label glyphs (GLYPHS) in the in-world typeface (lib/font.ts WORLD_FONT,
+ * Monaspace Krypton, the one every scene label is drawn in), one texture for
+ * every wall: the strokes in red, a soft glow round them in green, on black,
+ * so the shader tints both with the wall's colour. Made at once and drawn as
+ * soon as the typeface has loaded (the labels stay hidden until then); null
+ * where there is no canvas.
+ */
 let glyphMap: Texture | null | undefined
 export function glyphTexture(): Texture | null {
   if (glyphMap !== undefined) return glyphMap
@@ -145,20 +215,48 @@ export function glyphTexture(): Texture | null {
     const c = typeof document !== 'undefined' ? document.createElement('canvas') : null
     const g = c?.getContext('2d')
     if (!c || !g) return null
-    const cw = 64, ch = 96
-    c.width = cw * GLYPHS.length
-    c.height = ch
-    g.fillStyle = '#fff'
-    g.textAlign = 'center'
-    g.textBaseline = 'middle'
-    g.font = `700 ${Math.round(ch * 0.82)}px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace`
-    for (let i = 0; i < GLYPHS.length; i++) g.fillText(GLYPHS[i], cw * i + cw / 2, ch / 2 + 2)
+    c.width = CELL_W * GLYPHS.length
+    c.height = CELL_H
     const tex = new CanvasTexture(c)
     // Mipmapped, so a label seen at a slant or far off stays smooth; the shader picks the level from the label's own coordinate.
     tex.generateMipmaps = true
     tex.minFilter = LinearMipmapLinearFilter
     tex.magFilter = LinearFilter
     glyphMap = tex
+    const draw = (): void => {
+      const font = `400 ${GLYPH_PX}px "${WORLD_FAMILY}"`
+      g.globalCompositeOperation = 'source-over'
+      g.shadowBlur = 0
+      g.fillStyle = '#000'
+      g.fillRect(0, 0, c.width, c.height)
+      g.font = font
+      g.textAlign = 'center'
+      g.textBaseline = 'middle'
+      g.globalCompositeOperation = 'lighter'
+      // The glow: green, blurred round each stroke.
+      g.fillStyle = '#00ff00'
+      g.shadowColor = '#00ff00'
+      g.shadowBlur = GLOW_PX
+      for (let i = 0; i < GLYPHS.length; i++) g.fillText(GLYPHS[i], CELL_W * i + CELL_W / 2, CELL_H / 2)
+      // The strokes: red, sharp.
+      g.shadowBlur = 0
+      g.fillStyle = '#ff0000'
+      for (let i = 0; i < GLYPHS.length; i++) g.fillText(GLYPHS[i], CELL_W * i + CELL_W / 2, CELL_H / 2)
+      tex.needsUpdate = true
+      glyphsReady = true
+    }
+    const fonts = (document as Document & { fonts?: FontFaceSet }).fonts
+    const face = `400 ${GLYPH_PX}px "${WORLD_FAMILY}"`
+    if (!fonts) draw()
+    else if (fonts.check(face)) draw()
+    else {
+      // styles.css's @font-face for the family, or the file itself when the sheet has none (lib/font.ts).
+      fonts.load(face).then((got) => {
+        if (got.length) return draw()
+        const ff = new FontFace(WORLD_FAMILY, `url(${WORLD_FONT})`)
+        return ff.load().then((f) => { fonts.add(f); draw() })
+      }).catch(() => { /* the typeface failed: no labels rather than a stand-in font */ })
+    }
   } catch { glyphMap = null }
   return glyphMap
 }
@@ -181,10 +279,15 @@ export function makeHxMaterial(): ShaderMaterial {
       uShimmer: { value: 1 },
       uFill: { value: HX_FILL },
       uGrid: { value: HX_GRID },
-      uLabel: { value: glyphs ? 1 : 0 },
+      uLabel: { value: glyphs && glyphsReady ? 1 : 0 },
       uTile: { value: new Vector2(LABEL_TILE[0], LABEL_TILE[1]) },
       uBox: { value: new Vector2(LABEL_BOX[0], LABEL_BOX[1]) },
       uClear: { value: LABEL_CLEAR },
+      uAim: { value: [new Vector2(1e9, 1e9), new Vector2(1e9, 1e9), new Vector2(1e9, 1e9)] },
+      uFlip: { value: [new Vector2(), new Vector2(), new Vector2()] },
+      uEye: { value: new Vector3() },
+      uLook: { value: new Vector3(0, 0, -1) },
+      uClearCos: { value: Math.cos(LABEL_CLEAR_ANGLE) },
       uGlyphs: { value: glyphs },
     },
     vertexShader: VERTEX,
@@ -226,7 +329,12 @@ export function HxWall({ axes }: { axes: ViewAxes }): JSX.Element {
     cursor: null as Position | null, shown: 0, target: [0, 0, 0] as [number, number, number], at: [0, 0, 0] as [number, number, number],
     placed: false, faces: makeHxFaces(), time: 0,
   }), [])
-  useFrame((_, delta) => {
+  // Scratch for the line of sight and the walls' facing, made once.
+  const sight = useMemo(() => ({
+    inv: new Matrix4(), eyeW: new Vector3(), lookW: new Vector3(), ahead: new Vector3(), axisW: new Vector3(), right: new Vector3(), up: new Vector3(),
+    eye: [0, 0, 0] as [number, number, number], look: [0, 0, 0] as [number, number, number], aim: [0, 0] as [number, number],
+  }), [])
+  useFrame((state, delta) => {
     const m = mesh.current
     if (!m) return
     const k = keep
@@ -258,23 +366,48 @@ export function HxWall({ axes }: { axes: ViewAxes }): JSX.Element {
     const u = material.uniforms
     const strength = u.uStrength.value as number[]
     const heights = u.uHeights.value as number[]
-    const keys = ['x', 'y', 'z'] as const
+    // The line of sight in the wall's frame, and the screen's right and up in the world, for the labels.
+    m.updateWorldMatrix(true, false)
+    const sg = sight
+    sg.inv.copy(m.matrixWorld).invert()
+    const cam = state.camera
+    cam.updateWorldMatrix(true, false)
+    cam.getWorldPosition(sg.eyeW)
+    cam.getWorldDirection(sg.lookW)
+    sg.ahead.copy(sg.eyeW).add(sg.lookW).applyMatrix4(sg.inv)
+    sg.eyeW.applyMatrix4(sg.inv)
+    sg.ahead.sub(sg.eyeW).normalize()
+    sg.eye[0] = sg.eyeW.x; sg.eye[1] = sg.eyeW.y; sg.eye[2] = sg.eyeW.z
+    sg.look[0] = sg.ahead.x; sg.look[1] = sg.ahead.y; sg.look[2] = sg.ahead.z
+    ;(u.uEye.value as Vector3).copy(sg.eyeW)
+    ;(u.uLook.value as Vector3).copy(sg.ahead)
+    sg.right.setFromMatrixColumn(cam.matrixWorld, 0).normalize()
+    sg.up.setFromMatrixColumn(cam.matrixWorld, 1).normalize()
     for (let f = 0; f < 3; f++) {
       const face = k.faces[f]
       strength[f] = face.strength
       if (face.strength <= 0) continue
       const axes2 = FACE_AXES[face.axis]
       const ua = axes2[0], va = axes2[1]
-      const plane = Number(face.line - o[keys[face.axis]])
+      const plane = Number(face.line - o[KEYS[face.axis]])
       ;(u.uCentre.value as Vector3[])[f].set(k.at[0], k.at[1], k.at[2]).setComponent(face.axis, plane)
       ;(u.uU.value as Vector3[])[f].set(0, 0, 0).setComponent(ua, 1)
       ;(u.uV.value as Vector3[])[f].set(0, 0, 0).setComponent(va, 1)
       ;(u.uAt.value as Vector2[])[f].set(k.at[ua], k.at[va])
+      aimOnPlane(sg.eye, sg.look, face.axis, plane, ua, va, sg.aim)
+      ;(u.uAim.value as Vector2[])[f].set(sg.aim[0], sg.aim[1])
+      // Which way the words read on this wall: along its u as the screen's right shows it, up its v as the screen's up; turned over only past the hysteresis.
+      const flip = (u.uFlip.value as Vector2[])[f]
+      const dx = sg.axisW.setFromMatrixColumn(m.matrixWorld, ua).normalize().dot(sg.right)
+      flip.x = flip.x > 0.5 ? (dx < FLIP_HYSTERESIS ? 1 : 0) : (dx < -FLIP_HYSTERESIS ? 1 : 0)
+      const dy = sg.axisW.setFromMatrixColumn(m.matrixWorld, va).normalize().dot(sg.up)
+      flip.y = flip.y > 0.5 ? (dy < FLIP_HYSTERESIS ? 1 : 0) : (dy < -FLIP_HYSTERESIS ? 1 : 0)
       if (heights[f] !== face.height) { heights[f] = face.height; (u.uColours.value as Color[])[f].set(colourFor(face.height)) }
     }
     k.time += dt
     u.uTime.value = k.time
     u.uShimmer.value = calm.current ? 0 : 1
+    u.uLabel.value = u.uGlyphs.value && glyphsReady ? 1 : 0
     m.visible = true
   })
   return <mesh ref={mesh} name="hx-boundary-wall" geometry={geometry} material={material} renderOrder={6} frustumCulled={false} visible={false} matrixAutoUpdate={false} raycast={() => {}} />

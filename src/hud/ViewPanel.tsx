@@ -124,7 +124,7 @@ export const XOR_BITS_HINT = 'Shows what the move you are lining up costs, in bi
 
 /** The hX boundaries row (owner, 2026-12-06: "show an hX wall whenever it's above h12 in first person"; scene/HxWall.tsx). */
 export const HX_WALLS_ROW = 'view-hx-walls'
-export const HX_WALLS_HINT = 'In first person, a wall where a step crosses h13 or higher, in that box\'s color.'
+export const HX_WALLS_HINT = 'In first person, walls on the faces of h13 and larger boxes.'
 
 export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: readonly string[] }> = [
   { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', 'view-chain-settle', 'view-terrain-dots', 'view-hx-boxes', HX_WALLS_ROW, 'view-region-keys', 'view-spatial-audio'] },
@@ -461,8 +461,8 @@ export function ViewPanel(): JSX.Element {
         turning them off also stops the terrain scan. hX boxes are the nested
         power-of-two boundaries around you, named by their heights (h3, h4, h5
         and up); a move that crosses a higher one costs more work. hX
-        boundaries shows a wall in first person wherever a step would cross
-        h13 or higher, in the color of that box and labelled with its height.
+        boundaries shows walls in first person on the faces of h13 and larger
+        boxes near you, in the color of that box and labelled with its height.
         Region keys
         draws a green cage around each region you hold the key for. Spatial
         Audio shows each hidden sound you have found or placed, its box and

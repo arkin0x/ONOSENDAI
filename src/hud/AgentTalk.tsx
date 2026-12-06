@@ -85,11 +85,14 @@ export function canSpeak(): boolean {
 }
 
 /**
- * COPY and SPEAK under one of the agent's messages (arkinox, 2026-10-11).
- * SPEAK reads it aloud with the browser's own voice; tapped again, or when
- * another message starts speaking, it stops. Nothing leaves the device.
+ * COPY, under every message: the agent's (arkinox, 2026-10-11) and your own
+ * (arkinox, 2026-12-06: "i need a copy button on my messages to my Agent in
+ * TALK, just like the copy button on my agent's messages"). It copies the
+ * message's exact text. COPY and COPIED share one cell, the unshown word kept
+ * hidden, so the button is always as wide as COPIED and tapping it never
+ * moves anything.
  */
-function MessageActions({ id, text, speaking, setSpeaking }: { id: string; text: string; speaking: string | null; setSpeaking: (id: string | null) => void }): JSX.Element {
+function CopyAction({ text }: { text: string }): JSX.Element {
   const [copied, setCopied] = useState(false)
   const copy = (): void => {
     navigator.clipboard?.writeText(text).then(
@@ -97,6 +100,23 @@ function MessageActions({ id, text, speaking, setSpeaking }: { id: string; text:
       () => { /* no clipboard here */ },
     )
   }
+  return (
+    <button className="talk__act" onClick={copy} title="Copy this message">
+      <Copy size={10} aria-hidden />
+      <span className="talk__act-label">
+        <span className={copied ? 'is-off' : ''} aria-hidden={copied}>COPY</span>
+        <span className={copied ? '' : 'is-off'} aria-hidden={!copied}>COPIED</span>
+      </span>
+    </button>
+  )
+}
+
+/**
+ * COPY and SPEAK under one of the agent's messages (arkinox, 2026-10-11).
+ * SPEAK reads it aloud with the browser's own voice; tapped again, or when
+ * another message starts speaking, it stops. Nothing leaves the device.
+ */
+function MessageActions({ id, text, speaking, setSpeaking }: { id: string; text: string; speaking: string | null; setSpeaking: (id: string | null) => void }): JSX.Element {
   const on = speaking === id
   const speak = (): void => {
     const synth = window.speechSynthesis
@@ -110,9 +130,7 @@ function MessageActions({ id, text, speaking, setSpeaking }: { id: string; text:
   }
   return (
     <span className="talk__acts">
-      <button className="talk__act" onClick={copy} title="Copy this message">
-        <Copy size={10} aria-hidden /> {copied ? 'COPIED' : 'COPY'}
-      </button>
+      <CopyAction text={text} />
       {canSpeak() && (
         <button className={`talk__act ${on ? 'is-on' : ''}`} onClick={speak} title={on ? 'Stop reading aloud' : 'Read this message aloud'} aria-pressed={on}>
           {on ? <Square size={10} aria-hidden /> : <Volume2 size={10} aria-hidden />} {on ? 'STOP' : 'SPEAK'}
@@ -287,7 +305,9 @@ export function AgentTalk({ agent, onClose }: { agent: string; onClose: () => vo
                 </span>
                 <span className="talk__text">{m.text}</span>
                 {talk.reactions[m.id] && <Reactions list={talk.reactions[m.id]} me={talk.me} agentName={agentName} />}
-                {!mine && <MessageActions id={m.id} text={m.text} speaking={speaking} setSpeaking={setSpeaking} />}
+                {mine
+                  ? <span className="talk__acts"><CopyAction text={m.text} /></span>
+                  : <MessageActions id={m.id} text={m.text} speaking={speaking} setSpeaking={setSpeaking} />}
               </li>
             )
           })}

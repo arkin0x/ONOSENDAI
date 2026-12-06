@@ -853,6 +853,32 @@ describe('the read after the first frame (boot.tsx, 2026-11-22)', () => {
     expect(t.ws.useWorkshop.getState().shards).toHaveLength(1)
   })
 
+  it('needWorkshop before the first draw starts nothing; after it, the read starts and the boot step resolves', async () => {
+    seedLocal([bigShard('a', 2, 1)])
+    await boot()
+    lastTab?.st.closeForTests()
+    const t = await openTab()
+    lastTab = t
+    t.st.needWorkshop()
+    expect(t.st.storageMode()).toBe('pending')
+    t.st.expectWorkshopRead()
+    t.st.needWorkshop()
+    expect(await t.st.workshopRead()).toBe('indexeddb')
+    expect(t.ws.useWorkshop.getState().shards).toHaveLength(1)
+  })
+
+  it('a change made before the read (a TAKE) starts the read, so it is written', async () => {
+    seedLocal([bigShard('a', 2, 1)])
+    await boot()
+    lastTab?.st.closeForTests()
+    const t = await openTab()
+    lastTab = t
+    t.st.expectWorkshopRead()
+    t.ws.useWorkshop.getState().create('made before the read')
+    expect(await t.st.workshopRead()).toBe('indexeddb')
+    expect(t.ws.useWorkshop.getState().shards.map((s) => s.name)).toContain('made before the read')
+  })
+
   it('a store never loaded (a test, or a page before its read starts) opens at once, as before', async () => {
     const t = await openTab()
     expect(t.st.workshopReading()).toBeNull()

@@ -10,7 +10,7 @@ import { TvStandby } from './hud/TvStandby'
 import { CrashNote } from './hud/CrashNote'
 import { preflightPage } from './lib/preflight'
 import { hydrateWorkshop } from './store/useWorkshop'
-import { expectWorkshopRead } from './store/workshopStorage'
+import { expectWorkshopRead, workshopRead } from './store/workshopStorage'
 import { chainReadyToDraw } from './store/useCyberspace'
 import { hydrateHidden } from './store/hiddenStorage'
 import { wireLocalObjects } from './store/localObjects'
@@ -60,11 +60,14 @@ wireLocalObjects()
  * Not waited for: the workshop's shards (store/workshopStorage.ts). Only the
  * workshop, the bench and a hide being placed read them, all after a tap, and
  * OPEN WORKSHOP waits for the read (useWorkshop openWorkshop). Its read starts
- * after the first frame, so its pages neither hold the first render nor sit in
- * front of the chain's read in the browser's database queue. Until it lands,
- * changes are kept and written once it has (workshopStorage `pending`). On
- * /workshop (lib/workshopRoute.ts), which opens it at once, it is waited for
- * as before.
+ * when something needs it (workshopStorage needWorkshop: a hotbar slot holding
+ * one of your shards, the bag's SHARDS, a picker), or in a quiet moment once
+ * the load is over (WORKSHOP_IDLE_AFTER_MS), never in the first seconds where
+ * the chain and the relays' catch-up are: on the owner's phone its pages took
+ * 0.6 to 1 s of every 5 s there, with the bench closed (2026-12-06). Until it
+ * lands, changes are kept and written once it has (workshopStorage `pending`).
+ * On /workshop (lib/workshopRoute.ts), which opens it at once, it is waited
+ * for as before.
  *
  * A database that does not answer cannot hold the page: past HYDRATE_WAIT_MS
  * the app draws anyway, and each store fills in when its read lands, with any
@@ -79,12 +82,28 @@ const HYDRATE_WAIT_MS = 10_000
  * black, nor the chip blank, while it comes.
  */
 const CHAIN_DRAW_WAIT_MS = 1_000
-/** The workshop's read starts at the first frame, or after this when no frame comes (a tab loaded hidden draws none). */
-const WORKSHOP_AFTER_MS = 1_500
+/**
+ * When nothing has asked for the workshop's shards, they are read this long
+ * after the first draw, in the first quiet moment the browser offers (or
+ * WORKSHOP_IDLE_WAIT_MS later at the latest): whatever reads them without
+ * asking still finds them, only later.
+ */
+const WORKSHOP_IDLE_AFTER_MS = 45_000
+const WORKSHOP_IDLE_WAIT_MS = 15_000
 
-let workshopRead: Promise<unknown> | null = null
+// The boot step, whoever started the read.
+void workshopRead().then(() => markBoot('workshop'))
 function readWorkshop(): Promise<unknown> {
-  return workshopRead ??= hydrateWorkshop().finally(() => markBoot('workshop'))
+  return hydrateWorkshop()
+}
+
+/** The workshop's read in a quiet moment (WORKSHOP_IDLE_AFTER_MS), unless something asked for it first. */
+function readWorkshopWhenQuiet(): void {
+  setTimeout(() => {
+    const idle = (globalThis as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback
+    if (typeof idle === 'function') idle(() => void readWorkshop(), { timeout: WORKSHOP_IDLE_WAIT_MS })
+    else void readWorkshop()
+  }, WORKSHOP_IDLE_AFTER_MS)
 }
 
 let drawn = false
@@ -106,9 +125,9 @@ function draw(): void {
       {isBroadcast() ? <TvStandby><App /></TvStandby> : <CrashNote where="the app" closable={false}><App /></CrashNote>}
     </React.StrictMode>,
   )
-  // The frame after the first render is the one on screen; then the workshop.
-  requestAnimationFrame(() => requestAnimationFrame(() => { markBoot('painted'); void readWorkshop() }))
-  setTimeout(() => void readWorkshop(), WORKSHOP_AFTER_MS)
+  // The frame after the first render is the one on screen.
+  requestAnimationFrame(() => requestAnimationFrame(() => markBoot('painted')))
+  if (!isWorkshopPath(location.pathname)) readWorkshopWhenQuiet()
 }
 /** How long the app waits for the capture's chunk before drawing without it. */
 const DIAG_WAIT_MS = 3_000

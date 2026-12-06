@@ -303,6 +303,59 @@ export async function readChain(db: IDBDatabase, pubkey: string, canonical?: str
   return { events: rows.map(eventOf), published, checked, ruled, canonical: held, stats: record.stats, held: record.held, savedAt: record.savedAt, generation: record.generation, headId: record.headId }
 }
 
+/** A row's flags in a ChainPage, one byte each: what readChain lists by id. */
+export const PAGE_ACKED = 1
+export const PAGE_CHECKED = 2
+export const PAGE_RULED = 4
+export const PAGE_CANONICAL = 8
+
+/**
+ * One stretch of a chain, places `from` up to `from + count - 1`, read in one
+ * transaction beside its record, so the page can be told apart from a chain
+ * that changed between pages (the record's generation, length and head).
+ * What crosses to the page is the events and one flag byte per row
+ * (PAGE_ACKED and the rest), not four lists of ids: on the owner's 20,000
+ * moves those lists were a fifth of the copy.
+ */
+export interface ChainPage {
+  from: number
+  events: NostrEvent[]
+  flags: Uint8Array
+  length: number
+  headId: string
+  generation: number
+  stats: Record<string, unknown>
+  held: boolean
+  savedAt: number
+}
+
+/**
+ * A page of one identity's chain (ChainPage), or null when none is kept. A
+ * page past the chain's end is empty. Throws when the rows and the record
+ * disagree, which a commit cannot leave, as readChain does.
+ */
+export async function readChainPage(db: IDBDatabase, pubkey: string, from: number, count: number, canonical?: string): Promise<ChainPage | null> {
+  const tx = db.transaction([CHAINS, EVENTS], 'readonly')
+  const record = await request(tx.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
+  if (!record) return null
+  const to = Math.min(from + count, record.length)
+  const rows = to > from ? await request(tx.objectStore(EVENTS).index('byChain').getAll(IDBKeyRange.bound([pubkey, from], [pubkey, to - 1]))) as EventRow[] : []
+  if (record.length < 1 || rows.length !== Math.max(0, to - from) || (to === record.length && to > from && rows[rows.length - 1]?.id !== record.headId)) {
+    throw new Error(`the rows of a chain do not match its record: ${rows.length} rows from ${from} for ${record.length}`)
+  }
+  const flags = new Uint8Array(rows.length)
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i]
+    let f = 0
+    if (r.acked === 1) f |= PAGE_ACKED
+    if (r.nip01 === 1) f |= PAGE_CHECKED
+    if (verdictOf(r, CHAIN_RULES_EPOCH) === 1) f |= PAGE_RULED
+    if (canonical && r.seen?.includes(canonical)) f |= PAGE_CANONICAL
+    flags[i] = f
+  }
+  return { from, events: rows.map(eventOf), flags, length: record.length, headId: record.headId, generation: record.generation, stats: record.stats, held: record.held, savedAt: record.savedAt }
+}
+
 /** How many rows one read of chainBuilderTags takes at a time: a compact row is about a kilobyte, so a couple of megabytes. */
 const TAG_SCAN_BATCH = 2_000
 
